@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { App, Button, Card, Form, Input, Select, Skeleton, Space, Tabs, Typography } from 'antd'
-import { useEffect } from 'react'
+import { useEffect, type RefObject } from 'react'
 import { useSearchParams } from 'react-router'
 import { fetchNotifySettings, saveNotifySettings, testNotifySettings, type NotifySettings } from '../api'
 import { AIModelSettings, IntelLookupSettings } from '../components/AISettings'
@@ -33,7 +33,8 @@ export function SettingsPage() {
 }
 
 // 通知：出口只有一个——IM 群，填地址、点测试、保存
-export function NotifySettingsCard() {
+// submitRef：引导页用它在「下一步」时保存；表单没动过直接放行，校验或保存失败返回 false
+export function NotifySettingsCard({ submitRef }: { submitRef?: RefObject<(() => Promise<boolean>) | null> }) {
   const { t } = useI18n()
   const { message } = App.useApp()
   const [form] = Form.useForm<NotifySettings>()
@@ -49,6 +50,10 @@ export function NotifySettingsCard() {
     onSuccess: () => message.success(t('notifySaved')),
     onError: e => message.error(errText(e, t)),
   })
+  if (submitRef) submitRef.current = async () => {
+    if (!form.isFieldsTouched()) return true
+    try { await save.mutateAsync(await form.validateFields()); return true } catch { return false }
+  }
   const test = useMutation({
     mutationFn: (v: NotifySettings) => testNotifySettings(v),
     onSuccess: () => message.success(t('notifyTestOk')),

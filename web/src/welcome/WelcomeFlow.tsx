@@ -2,7 +2,7 @@ import { ArrowRightOutlined, CheckOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Checkbox, ConfigProvider, Empty, Input, Space, Tag, Typography, theme } from 'antd'
 import { AnimatePresence, motion, useReducedMotion, type Variants } from 'motion/react'
-import { Component, Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { acceptAgreement, createGroup, fetchAssets, finishOnboarding, type SetupState } from '../api'
 import { useSession } from '../app/session'
 import { AddHostModal } from '../components/AddHostModal'
@@ -215,8 +215,18 @@ function Wizard({ c }: { c: Copy }) {
     onSuccess: () => client.invalidateQueries({ queryKey: ['setup'] }),
     onError: e => message.error(errText(e, t)),
   })
+  // 第 0 步（AI）与第 3 步（通知）是表单：下一步/完成前先保存，失败停在本步；跳过不保存
+  const aiSubmit = useRef<(() => Promise<boolean>) | null>(null)
+  const notifySubmit = useRef<(() => Promise<boolean>) | null>(null)
+  const [saving, setSaving] = useState(false)
   const last = step === STEP_KEYS.length - 1
-  const advance = (skip: boolean) => {
+  const advance = async (skip: boolean) => {
+    const submit = skip ? null : [aiSubmit, null, null, notifySubmit][step]?.current
+    if (submit) {
+      setSaving(true)
+      const ok = await submit().finally(() => setSaving(false))
+      if (!ok) return
+    }
     const next = skip ? [...new Set([...skipped, STEP_KEYS[step]])] : skipped.filter(k => k !== STEP_KEYS[step])
     setSkipped(next)
     if (last) finish.mutate(next)
@@ -241,10 +251,10 @@ function Wizard({ c }: { c: Copy }) {
             <h2>{c.steps[step]}</h2>
             <p className="wl-lead">{c.stepHints[step]}</p>
             <div className="wl-step-body">
-              {step === 0 && <AIModelSettings />}
+              {step === 0 && <AIModelSettings submitRef={aiSubmit} />}
               {step === 1 && <ProjectStep c={c} />}
               {step === 2 && <AssetStep c={c} />}
-              {step === 3 && <NotifySettingsCard />}
+              {step === 3 && <NotifySettingsCard submitRef={notifySubmit} />}
             </div>
           </motion.div>
         </AnimatePresence>
@@ -252,8 +262,8 @@ function Wizard({ c }: { c: Copy }) {
           <Typography.Text className="wl-later">{c.later}</Typography.Text>
           <Space wrap>
             {step > 0 && <Button type="text" onClick={() => setStep(step - 1)}>{c.back}</Button>}
-            <Button onClick={() => advance(true)} disabled={finish.isPending}>{c.skip}</Button>
-            <Button type="primary" size="large" loading={finish.isPending} onClick={() => advance(false)}>{last ? c.finish : c.next}</Button>
+            <Button onClick={() => advance(true)} disabled={finish.isPending || saving}>{c.skip}</Button>
+            <Button type="primary" size="large" loading={finish.isPending || saving} onClick={() => advance(false)}>{last ? c.finish : c.next}</Button>
           </Space>
         </footer>
       </div>

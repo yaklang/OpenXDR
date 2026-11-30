@@ -13,6 +13,15 @@ docker compose up -d
 
 数据库表由 server 启动时自动创建，无需手动迁移。
 
+从源码 `docker compose` 部署时 `HOST_CREDENTIAL_KEY` 默认为空，控制台（含首次引导）就存不了 AI 模型、外部情报等 API 密钥，
+主机凭据导入和系统集成也不可用。启动前在仓库根目录的 `.env` 里生成一把并妥善备份（丢了已加密的密钥就解不开；HA 各节点须一致）：
+
+```bash
+echo "HOST_CREDENTIAL_KEY=$(openssl rand -base64 32)" >> .env
+```
+
+已经启动过的，加完后再执行一次 `docker compose up -d`（不要只带 server 服务名，否则 web 不跟着重启，控制台可能报 502）。一行安装脚本（[install.md](install.md)）会自动生成，无需此步。
+
 首次启动会创建 `admin` 账号：密码取 `ADMIN_PASSWORD` 环境变量，
 未配置则随机生成并打印在 server 日志里（`docker compose logs server | grep admin`）。
 登录后可在界面里建号，角色三档：admin（用户管理）/ analyst（研判与处置）/ viewer（只读）。

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, App, Button, Card, Form, Input, InputNumber, Select, Skeleton, Space, Switch, Tag, Typography } from 'antd'
-import { useState } from 'react'
+import { useState, type RefObject } from 'react'
 import { fetchAIModels, fetchAISettings, saveAISettings, testAISettings, type AISettings, type AISettingsPatch, type AIProviderPatch } from '../api'
 import { useI18n } from '../i18n'
 import { LoadError } from './LoadError'
@@ -74,7 +74,8 @@ function diff(v: Record<string, unknown>, view: AISettings, keys: (keyof AISetti
   return p as AISettingsPatch
 }
 
-export function AIModelSettings() {
+// submitRef：引导页用它在「下一步」时保存；表单没动过直接放行，校验或保存失败返回 false
+export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Promise<boolean>) | null> }) {
   const { t } = useI18n()
   const { message } = App.useApp()
   const [models, setModels] = useState<string[]>([])
@@ -93,13 +94,23 @@ export function AIModelSettings() {
       ...(p.apiKey !== undefined ? { apiKey: p.apiKey } : {}),
     })),
   })
+  const commit = async () => {
+    if (!(await save(patch()))) return false
+    form.setFieldsValue({ apiKey: '', providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => ({ ...p, apiKey: undefined })) })
+    return true
+  }
+  if (submitRef) submitRef.current = async () => {
+    if (!form.isFieldsTouched()) return true
+    try { await form.validateFields() } catch { return false }
+    return commit()
+  }
 
   return (
     <Card title={t('settingsAI')}>
       <Typography.Paragraph type="secondary">{t('settingsAIHint')}</Typography.Paragraph>
       {!view.canSaveSecrets && <Alert type="info" showIcon style={{ marginBottom: 16 }} title={t('noVaultHint')} />}
       <Form form={form} layout="vertical" style={{ maxWidth: 640 }} disabled={busy} initialValues={view} key={JSON.stringify(view)}
-        onFinish={async () => { if (await save(patch())) form.setFieldsValue({ apiKey: '', providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => ({ ...p, apiKey: undefined })) }) }}>
+        onFinish={commit}>
         <Form.Item name="baseUrl" label={<Space>{t('aiBaseUrl')}<Source field="baseUrl" view={view} onReset={reset} /></Space>} extra={t('aiBaseUrlHint')}
           rules={[{ required: true, pattern: /^https?:\/\/\S+$/, message: t('aiBaseUrlHint') }]}>
           <Input style={{ maxWidth: 520 }} placeholder="https://…/v1" />
