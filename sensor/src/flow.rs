@@ -1,7 +1,8 @@
 //! 流表：五元组 → 会话状态。
 //!
 //! 每 worker 一张独立流表，无锁——FANOUT_HASH 保证同一条流恒定落到同一 worker。
-//! 老化策略：TCP 见 FIN/RST 立即结束；否则空闲超时；长流按最大生存期强制切分。
+//! 老化策略：TCP 见 RST、或两个方向都见过 FIN 即结束；只见单向 FIN 的半关闭流走较短的空闲超时；
+//! 否则空闲超时；长流按最大生存期强制切分。
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -116,7 +117,19 @@ pub struct Flow {
     /// 默认空 Vec 无堆分配，只有 TLS 流才会 push。
     pub tls_hs_buf: Vec<u8>,
     pub tls_client: TlsClient,
+    /// 分方向记见过的 FIN（FIN_A_TO_B / FIN_B_TO_A）：一侧 FIN 只是半关闭，
+    /// 另一侧的 FIN+ACK 与半关闭期间的数据仍属于这条流
+    pub fin_dirs: u8,
 }
+
+/// a→b 方向见过 FIN
+const FIN_A_TO_B: u8 = 1;
+/// b→a 方向见过 FIN
+const FIN_B_TO_A: u8 = 2;
+
+/// 只见单向 FIN 的半关闭流的空闲超时（10s，不超过常规空闲超时）：正常挥手另一侧 FIN 一个 RTT 内就到，
+/// 迟迟不到的多半是丢包或对端异常，不必按常规空闲超时久等
+const HALF_CLOSED_IDLE_NS: u64 = 10_000_000_000;
 
 /// 默认每 worker 未完成 TLS 服务端握手重组缓冲总上限（32 MiB），防止半截 ServerHello 洪泛 OOM
 pub const DEFAULT_MAX_TLS_HS_BYTES: usize = 32 * 1024 * 1024;
@@ -189,7 +202,20 @@ impl TlsBufBudget {
 
 impl Flow {
     fn finished(&self) -> bool {
-        self.key.proto == IPPROTO_TCP && self.tcp_flags & (TCP_FIN | TCP_RST) != 0
+        self.key.proto == IPPROTO_TCP
+            && (self.tcp_flags & TCP_RST != 0 || self.fin_dirs == FIN_A_TO_B | FIN_B_TO_A)
+    }
+
+    /// 该导出了：已结束、空闲超时（半关闭流用较短的超时）或超过最大生存期
+    fn due(&self, now_ns: u64, idle_ns: u64, lifetime_ns: u64) -> bool {
+        let idle_ns = if self.fin_dirs != 0 {
+            idle_ns.min(HALF_CLOSED_IDLE_NS)
+        } else {
+            idle_ns
+        };
+        self.finished()
+            || now_ns.saturating_sub(self.last_ns) >= idle_ns
+            || now_ns.saturating_sub(self.start_ns) >= lifetime_ns
     }
 
     /// 空/短连接流判定：TCP 纯 SYN 半开连接，或双向合计不超过 1 个包。
@@ -199,6 +225,14 @@ impl Flow {
             self.key.proto == IPPROTO_TCP && (self.tcp_flags & (TCP_SYN | TCP_ACK)) == TCP_SYN;
         syn_only || self.a_to_b_packets.saturating_add(self.b_to_a_packets) <= 1
     }
+}
+
+/// 首包不是 SYN / SYN+ACK 时按端口猜 a 侧是不是客户端：一端是知名端口（<1024）而另一端不是，
+/// 或一端落在临时端口区（≥32768）而另一端不在，端口小的那侧是服务端。
+/// 两端同在一个区间（含端口相等、无端口的协议）说不准，返回 None
+fn client_is_a_by_port(a_port: u16, b_port: u16) -> Option<bool> {
+    let crosses = |limit: u16| (a_port < limit) != (b_port < limit);
+    (crosses(1024) || crosses(32768)).then_some(a_port > b_port)
 }
 
 pub struct FlowTable {
@@ -264,10 +298,7 @@ impl FlowTable {
         self.last_sweep_ns = now_ns;
         let mut room = MAX_PENDING_EXPIRED.saturating_sub(self.pending_expired.len());
         for (_, mut flow) in self.flows.extract_if(|_, flow| {
-            let due = flow.finished()
-                || now_ns.saturating_sub(flow.last_ns) >= idle
-                || now_ns.saturating_sub(flow.start_ns) >= lifetime;
-            if due && room > 0 {
+            if flow.due(now_ns, idle, lifetime) && room > 0 {
                 room -= 1;
                 return true;
             }
@@ -325,11 +356,12 @@ impl FlowTable {
         }
 
         // 方向判定：SYN 且无 ACK 的发送方是客户端；SYN+ACK 的发送方是服务端；
-        // 都不是（UDP、或从中途开始观察的 TCP）则以首包发送方为客户端。
+        // 都不是（UDP、或从中途开始观察的 TCP，如空闲超时 / 最大生存期切开后服务端先发包）
+        // 先按端口猜，端口说不准再以首包发送方为客户端。
         let client_is_a = match pkt.tcp_flags & (TCP_SYN | TCP_ACK) {
             TCP_SYN => forward,
             f if f == TCP_SYN | TCP_ACK => !forward,
-            _ => forward,
+            _ => client_is_a_by_port(key.a_port, key.b_port).unwrap_or(forward),
         };
 
         let flow = self.flows.entry(key).or_insert_with(|| Flow {
@@ -347,10 +379,14 @@ impl FlowTable {
             client_is_a,
             tls_hs_buf: Vec::new(),
             tls_client: TlsClient::default(),
+            fin_dirs: 0,
         });
 
         flow.last_ns = ts_ns;
         flow.tcp_flags |= pkt.tcp_flags;
+        if pkt.tcp_flags & TCP_FIN != 0 {
+            flow.fin_dirs |= if forward { FIN_A_TO_B } else { FIN_B_TO_A };
+        }
         if forward {
             flow.a_to_b_packets += 1;
             flow.a_to_b_bytes += pkt.frame_len as u64;
@@ -361,7 +397,7 @@ impl FlowTable {
         Some((flow, forward, &mut self.tls_budget))
     }
 
-    /// 导出已结束/超时的流。TCP 的 FIN/RST 流在扫描周期内导出，其余按超时。
+    /// 导出已结束/超时的流。TCP 见 RST 或双向 FIN 的流在扫描周期内导出，其余按超时。
     /// 未到扫描间隔时不做全表遍历，但会交付满表清理时暂存的到期流。
     pub fn expire(&mut self, now_ns: u64, out: &mut Vec<Flow>) {
         if !self.pending_expired.is_empty() {
@@ -376,11 +412,10 @@ impl FlowTable {
         let idle = self.idle_timeout_ns;
         let lifetime = self.max_lifetime_ns;
         let before = self.flows.len();
-        for (_, mut flow) in self.flows.extract_if(|_, flow| {
-            flow.finished()
-                || now_ns.saturating_sub(flow.last_ns) >= idle
-                || now_ns.saturating_sub(flow.start_ns) >= lifetime
-        }) {
+        for (_, mut flow) in self
+            .flows
+            .extract_if(|_, flow| flow.due(now_ns, idle, lifetime))
+        {
             self.tls_budget.release(&mut flow.tls_hs_buf);
             out.push(flow);
         }
@@ -485,7 +520,7 @@ mod tests {
         let _ = ft2.update(&sa, 0);
         assert!(!ft2.flows.values().next().unwrap().client_is_a);
 
-        // UDP：首包发送方即客户端
+        // UDP：首包发送方是临时端口一侧，即客户端
         let mut ft3 = FlowTable::new(&Config::default());
         let udp = Packet {
             proto: IPPROTO_UDP,
@@ -493,6 +528,100 @@ mod tests {
         };
         let _ = ft3.update(&udp, 0);
         assert!(ft3.flows.values().next().unwrap().client_is_a);
+    }
+
+    /// 首包不是 SYN / SYN+ACK 时按端口认服务端：切开后服务端先发包也不反转方向
+    #[test]
+    fn client_direction_by_port_when_mid_stream() {
+        let first = |p: Packet<'static>| {
+            let mut ft = FlowTable::new(&Config::default());
+            let (flow, forward, _) = ft.update(&p, 0).unwrap();
+            // 返回首包发送方是不是客户端
+            forward == flow.client_is_a
+        };
+        let udp = |p: Packet<'static>| Packet {
+            proto: IPPROTO_UDP,
+            ..p
+        };
+        // ssh 服务端（22）先发数据包，对端是临时端口
+        assert!(!first(pkt(
+            v4(1, 0, 0, 1),
+            v4(9, 0, 0, 9),
+            22,
+            51000,
+            TCP_ACK,
+            100
+        )));
+        // 服务端地址更大时同样成立
+        assert!(!first(pkt(
+            v4(9, 0, 0, 9),
+            v4(1, 0, 0, 1),
+            22,
+            51000,
+            TCP_ACK,
+            100
+        )));
+        // UDP DNS 应答先到：53 是服务端
+        assert!(!first(udp(pkt(
+            v4(8, 8, 8, 8),
+            v4(10, 0, 0, 2),
+            53,
+            40000,
+            0,
+            80
+        ))));
+        // 非知名端口的服务（MySQL 3306）对临时端口区
+        assert!(!first(pkt(
+            v4(10, 0, 0, 1),
+            v4(10, 0, 0, 2),
+            3306,
+            45678,
+            TCP_ACK,
+            100
+        )));
+        // 客户端先发：照旧是客户端
+        assert!(first(pkt(
+            v4(10, 0, 0, 2),
+            v4(10, 0, 0, 1),
+            45678,
+            3306,
+            TCP_ACK,
+            100
+        )));
+        // 两端同区间说不准，退回首包发送方
+        assert!(first(udp(pkt(
+            v4(10, 0, 0, 2),
+            v4(10, 0, 0, 1),
+            123,
+            123,
+            0,
+            80
+        ))));
+        assert!(first(pkt(
+            v4(10, 0, 0, 2),
+            v4(10, 0, 0, 1),
+            5000,
+            6000,
+            TCP_ACK,
+            100
+        )));
+        assert!(first(pkt(
+            v4(10, 0, 0, 2),
+            v4(10, 0, 0, 1),
+            50000,
+            60000,
+            TCP_ACK,
+            100
+        )));
+        // SYN 永远以发送方为客户端，不看端口
+        assert!(first(pkt(
+            v4(10, 0, 0, 2),
+            v4(10, 0, 0, 1),
+            22,
+            51000,
+            TCP_SYN,
+            60
+        )));
     }
 
     #[test]
@@ -697,18 +826,59 @@ mod tests {
         assert_eq!(out.len(), 1, "空闲超时应导出");
     }
 
-    /// FIN/RST 立即结束，跨小间隔也能被收走。
+    /// RST 立即结束，跨小间隔也能被收走。
     #[test]
-    fn expire_fin_immediate() {
+    fn expire_rst_immediate() {
         let cfg = Config {
             sweep_interval_secs: 0,
             ..Config::default()
         };
         let mut ft = FlowTable::new(&cfg);
-        let _ = ft.update(&pkt(v4(1, 0, 0, 1), v4(2, 0, 0, 2), 1, 80, TCP_FIN, 60), 0);
+        let _ = ft.update(&pkt(v4(1, 0, 0, 1), v4(2, 0, 0, 2), 1, 80, TCP_RST, 60), 0);
         let mut out = Vec::new();
         ft.expire(1, &mut out);
-        assert_eq!(out.len(), 1, "收到 FIN 的流应立即导出");
+        assert_eq!(out.len(), 1, "收到 RST 的流应立即导出");
+    }
+
+    /// 一侧 FIN 只是半关闭：另一侧的数据与 FIN+ACK 仍记在同一条流上，双向都见过 FIN 才结束
+    #[test]
+    fn expire_fin_needs_both_directions() {
+        let cfg = Config {
+            sweep_interval_secs: 0,
+            ..Config::default()
+        };
+        let mut ft = FlowTable::new(&cfg);
+        let (c, srv) = (v4(10, 0, 0, 9), v4(10, 0, 0, 1));
+        let _ = ft.update(&pkt(c, srv, 40000, 80, TCP_FIN | TCP_ACK, 60), 0);
+        let mut out = Vec::new();
+        ft.expire(1, &mut out);
+        assert!(out.is_empty(), "只见单向 FIN 不应导出");
+
+        let _ = ft.update(&pkt(srv, c, 80, 40000, TCP_ACK, 1500), 2);
+        let _ = ft.update(&pkt(srv, c, 80, 40000, TCP_FIN | TCP_ACK, 60), 3);
+        assert_eq!(ft.len(), 1, "半关闭期间的数据与 FIN+ACK 不应另起一条流");
+        ft.expire(4, &mut out);
+        assert_eq!(out.len(), 1, "双向都见过 FIN 应导出");
+        assert_eq!(out[0].a_to_b_packets + out[0].b_to_a_packets, 3);
+    }
+
+    /// 只见单向 FIN 的流走较短的空闲超时，不按常规空闲超时久等
+    #[test]
+    fn expire_half_closed_shorter_idle() {
+        let cfg = Config {
+            idle_timeout_secs: 30,
+            sweep_interval_secs: 0,
+            ..Config::default()
+        };
+        let mut ft = FlowTable::new(&cfg);
+        let _ = ft.update(&pkt(v4(1, 0, 0, 1), v4(2, 0, 0, 2), 1, 80, TCP_FIN, 60), 0);
+        let _ = ft.update(&pkt(v4(3, 0, 0, 3), v4(4, 0, 0, 4), 1, 80, TCP_ACK, 60), 0);
+        let mut out = Vec::new();
+        ft.expire(HALF_CLOSED_IDLE_NS - 1, &mut out);
+        assert!(out.is_empty());
+        ft.expire(HALF_CLOSED_IDLE_NS, &mut out);
+        assert_eq!(out.len(), 1, "半关闭流到短超时应导出，普通流不受影响");
+        assert_eq!(out[0].key.a_ip, v4(1, 0, 0, 1));
     }
 
     /// 重组流量按最大生存期强制切分。

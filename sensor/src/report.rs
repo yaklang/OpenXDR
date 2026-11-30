@@ -297,6 +297,7 @@ mod tests {
             client_is_a,
             tls_hs_buf: Vec::new(),
             tls_client: Default::default(),
+            fin_dirs: 0,
         }
     }
 
