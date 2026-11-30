@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -259,7 +260,7 @@ func Reconcile(ctx context.Context, db *ent.Client, now time.Time) error {
 
 	liftRows, err := db.Containment.Query().
 		Where(entcontainment.LiftCommandIDNotNil(),
-			entcontainment.StateIn(entcontainment.StateActive, entcontainment.StateExecuted, entcontainment.StateExpired, entcontainment.StateLifted)).
+			entcontainment.StateIn(entcontainment.StatePending, entcontainment.StateActive, entcontainment.StateExecuted, entcontainment.StateExpired, entcontainment.StateLifted)).
 		All(ctx)
 	if err != nil {
 		return err
@@ -288,7 +289,7 @@ func Reconcile(ctx context.Context, db *ent.Client, now time.Time) error {
 			}
 			switch cmd.Status {
 			case "succeeded":
-				if c.State == entcontainment.StateActive || c.State == entcontainment.StateExecuted || c.EndedAt == nil {
+				if c.State == entcontainment.StatePending || c.State == entcontainment.StateActive || c.State == entcontainment.StateExecuted || c.EndedAt == nil {
 					if c.LiftedBy != nil && *c.LiftedBy != "" {
 						if err := db.Containment.Update().Where(
 							entcontainment.IDEQ(c.ID),
@@ -857,11 +858,14 @@ func (e *Engine) fuse(ctx context.Context, a action) (string, error) {
 }
 
 // expire 处理到期的租约：配了模型就先请 AI 复核，续期则推迟、解除才下发恢复动作；没配模型或租约已满最长期限就直接解除。
-// 解除下发失败（agent 离线）就推迟重试，租约保持生效，不能当成已解除；sent/pending/unknown/unsupported 不重复建指令、待回执对账
+// 解除下发失败（agent 离线）就推迟重试，租约保持生效，不能当成已解除；sent/pending/unknown/unsupported 不重复建指令、待回执对账。
+// 初次指令结果未知（unknown）而停在 pending 的租约同样到期处理：可能已经生效，不能永远封着、占着隔离配额
 func (e *Engine) expire(ctx context.Context) error {
 	now := e.now()
 	due, err := e.DB.Containment.Query().
-		Where(entcontainment.StateEQ(entcontainment.StateActive), entcontainment.ExpiresAtLTE(now)).
+		Where(entcontainment.ExpiresAtLTE(now), entcontainment.Or(
+			entcontainment.StateEQ(entcontainment.StateActive),
+			entcontainment.And(entcontainment.StateEQ(entcontainment.StatePending), initialUnknown()))).
 		All(ctx)
 	if err != nil {
 		return err
@@ -874,7 +878,7 @@ func (e *Engine) expire(ctx context.Context) error {
 		if existingCmd != nil {
 			if c.LiftCommandID == nil || *c.LiftCommandID != existingCmd.ID {
 				if err := e.DB.Containment.Update().
-					Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateActive), sameLiftCommandPredicate(c)).
+					Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), sameLiftCommandPredicate(c)).
 					SetLiftCommandID(existingCmd.ID).Exec(ctx); err != nil {
 					return err
 				}
@@ -882,13 +886,13 @@ func (e *Engine) expire(ctx context.Context) error {
 			if existingCmd.Status == "succeeded" {
 				if c.LiftedBy != nil && *c.LiftedBy != "" {
 					if err := e.DB.Containment.Update().
-						Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateActive), entcontainment.LiftCommandIDEQ(existingCmd.ID)).
+						Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), entcontainment.LiftCommandIDEQ(existingCmd.ID)).
 						SetState(entcontainment.StateLifted).SetEndedAt(now).Exec(ctx); err != nil {
 						return err
 					}
 				} else {
 					n, err := e.DB.Containment.Update().
-						Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateActive), entcontainment.LiftCommandIDEQ(existingCmd.ID),
+						Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), entcontainment.LiftCommandIDEQ(existingCmd.ID),
 							entcontainment.Or(entcontainment.LiftedByIsNil(), entcontainment.LiftedByEQ(""))).
 						SetState(entcontainment.StateExpired).SetEndedAt(now).Save(ctx)
 					if err != nil {
@@ -901,9 +905,9 @@ func (e *Engine) expire(ctx context.Context) error {
 			}
 			continue
 		}
-		// LiftCommandID 已是 cmdID 却没有这条指令：上次预留后在建单前失败或进程中断，接着用同一个 ID 下发（Hub.Issue 按 ID 幂等）
-
-		reviewed := prevFailedID != uuid.Nil
+		// LiftCommandID 已是 cmdID 却没有这条指令：上次预留后在建单前失败或进程中断，接着用同一个 ID 下发（Hub.Issue 按 ID 幂等）。
+		// 预留了就说明上次已经决定解除，不再请 AI 复核：续期的 update 要求 LiftCommandID 为空、匹配不到，只会每轮白调模型、租约冻住
+		reviewed := prevFailedID != uuid.Nil || c.LiftCommandID != nil
 		reason := c.Reason
 		if !reviewed {
 			switch {
@@ -918,7 +922,7 @@ func (e *Engine) expire(ctx context.Context) error {
 						next = now.Add(reviewRetry)
 					}
 					n, err := e.DB.Containment.Update().
-						Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateActive), entcontainment.LiftCommandIDIsNil()).
+						Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), entcontainment.LiftCommandIDIsNil()).
 						SetExpiresAt(next).AddReviews(1).SetReason(c.Reason + "；AI 复核续期：" + v.why).Save(ctx)
 					if err != nil {
 						return err
@@ -933,7 +937,7 @@ func (e *Engine) expire(ctx context.Context) error {
 		}
 
 		reserve := e.DB.Containment.Update().
-			Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateActive), sameLiftCommandPredicate(c)).
+			Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), sameLiftCommandPredicate(c)).
 			SetLiftCommandID(cmdID).
 			SetReason(reason)
 		n, err := reserve.Save(ctx)
@@ -953,7 +957,7 @@ func (e *Engine) expire(ctx context.Context) error {
 			slog.Warn("自主响应解除下发失败，稍后重试", "containment", c.ID, "err", issueErr)
 			wctx, cancel := detached(ctx)
 			upd := e.DB.Containment.Update().
-				Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateActive), entcontainment.LiftCommandIDEQ(cmdID)).
+				Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), entcontainment.LiftCommandIDEQ(cmdID)).
 				SetExpiresAt(now.Add(liftRetry)).SetReason(reason)
 			clearLift := cmd != nil && cmd.Status == "failed"
 			if cmd == nil {
@@ -974,7 +978,7 @@ func (e *Engine) expire(ctx context.Context) error {
 		if cmd != nil && cmd.Status == "unsupported" {
 			reason = appendReasonOnce(reason, "解除指令不被 agent 支持，保持生效")
 			if err := e.DB.Containment.Update().
-				Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateActive), entcontainment.LiftCommandIDEQ(cmdID)).
+				Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), entcontainment.LiftCommandIDEQ(cmdID)).
 				SetReason(reason).Exec(ctx); err != nil {
 				return err
 			}
@@ -982,7 +986,7 @@ func (e *Engine) expire(ctx context.Context) error {
 		}
 		if cmd != nil && cmd.Status == "succeeded" {
 			n, err := e.DB.Containment.Update().
-				Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateActive), entcontainment.LiftCommandIDEQ(cmdID),
+				Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), entcontainment.LiftCommandIDEQ(cmdID),
 					entcontainment.Or(entcontainment.LiftedByIsNil(), entcontainment.LiftedByEQ(""))).
 				SetState(entcontainment.StateExpired).SetEndedAt(now).SetReason(reason).Save(ctx)
 			if err != nil {
@@ -996,9 +1000,16 @@ func (e *Engine) expire(ctx context.Context) error {
 		if (cmd != nil && cmd.Status == "unknown") || errors.Is(issueErr, response.ErrDeliveryUnknown) {
 			reason = appendReasonOnce(reason, "解除执行结果未知（禁止自动重发）")
 			_ = e.DB.Containment.Update().
-				Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateActive), entcontainment.LiftCommandIDEQ(cmdID)).
+				Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), entcontainment.LiftCommandIDEQ(cmdID)).
 				SetReason(reason).Exec(ctx)
 		}
 	}
 	return nil
+}
+
+// initialUnknown 初次处置指令的回执是 unknown（结果未知、禁止自动重发）
+func initialUnknown() predicate.Containment {
+	return func(s *entsql.Selector) {
+		s.Where(entsql.ExprP(`EXISTS (SELECT 1 FROM commands cmd WHERE cmd.id = ` + s.C(entcontainment.FieldCommandID) + ` AND cmd.status = 'unknown')`))
+	}
 }

@@ -4,6 +4,9 @@ package containment
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	"openxdr/server/ent"
 	entcontainment "openxdr/server/ent/containment"
 	"openxdr/server/ent/hook"
+	"openxdr/server/internal/triage"
 )
 
 // 解除下发在建单前因调用方取消而失败：回查与回滚不跟着取消，预留的解除指令 ID 要撤掉
@@ -57,7 +61,18 @@ func TestOrphanLiftReservationIsReissued(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
+				// 配了模型：预留说明已决定解除，不该再请 AI 复核（续期匹配不到预留的记录，只会每轮白调模型）
+				calls := 0
+				llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls++
+					_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": `{"decision":"extend","reason":"仍在活动"}`}, "finish_reason": "stop"}}})
+				}))
+				t.Cleanup(llm.Close)
+				f.engine.LLM = triage.NewLLM(llm.URL, "fake", "", 5*time.Second)
 				f.tick(t)
+				if calls != 0 {
+					t.Fatalf("孤儿预留不应再请 AI 复核，实际调用 %d 次", calls)
+				}
 			}
 			cmd, err := f.db.Command.Get(f.ctx, orphan)
 			if err != nil || cmd.Kind != "unblock_network" {

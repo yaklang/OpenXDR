@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -48,10 +49,7 @@ func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.Reg
 	if host, bound := certHostname(ctx); bound && host != req.Hostname {
 		return nil, status.Error(codes.PermissionDenied, "hostname 与证书绑定的主机不符")
 	}
-	a, err := s.DB.Asset.Query().Where(asset.HostnameEQ(req.Hostname)).First(ctx)
-	if ent.IsNotFound(err) {
-		a, err = s.DB.Asset.Create().SetHostname(req.Hostname).Save(ctx)
-	}
+	a, err := assetByHostname(ctx, s.DB, req.Hostname, req.Os)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +88,37 @@ func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.Reg
 		}
 	}
 	return resp, nil
+}
+
+// assetByHostname 按主机名取资产，没有就建。查与建放在同一个可串行化事务里（做法同 hostimport）：
+// 同名首次注册并发时后提交的那个报序列化冲突，重来一次就能看到先建的那条，不会建出两条同名资产
+func assetByHostname(ctx context.Context, db *ent.Client, hostname, osName string) (*ent.Asset, error) {
+	for attempt := 1; ; attempt++ {
+		a, err := assetByHostnameTx(ctx, db, hostname, osName)
+		var pgErr *pgconn.PgError
+		if err == nil || attempt >= 5 || !errors.As(err, &pgErr) || pgErr.Code != "40001" {
+			return a, err
+		}
+	}
+}
+
+func assetByHostnameTx(ctx context.Context, db *ent.Client, hostname, osName string) (*ent.Asset, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	a, err := tx.Asset.Query().Where(asset.HostnameEQ(hostname)).First(ctx)
+	if ent.IsNotFound(err) {
+		a, err = tx.Asset.Create().SetHostname(hostname).SetOs(osName).Save(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return a.Unwrap(), nil
 }
 
 // downloadChunk 每块 256 KiB，远小于 gRPC 默认的 4 MiB 消息上限

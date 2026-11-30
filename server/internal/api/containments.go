@@ -148,7 +148,7 @@ func containmentRows(r *http.Request, db *ent.Client, s scope, rows []*ent.Conta
 		row := containmentRow{ID: c.ID, CreatedAt: c.CreatedAt, AssetID: c.AssetID, AssetHostname: names[c.AssetID],
 			Kind: c.Kind, Target: c.Target, PID: c.Pid, Signal: c.Signal, AlertID: c.AlertID, IncidentID: c.IncidentID,
 			Role: string(c.Role), State: string(c.State), Reason: c.Reason, CommandID: c.CommandID,
-			ExpiresAt: c.ExpiresAt, EndedAt: c.EndedAt, LiftedBy: c.LiftedBy, DecidedBy: c.DecidedBy, Liftable: containment.Liftable(c)}
+			ExpiresAt: c.ExpiresAt, EndedAt: c.EndedAt, LiftedBy: c.LiftedBy, DecidedBy: c.DecidedBy}
 		if c.SourceAssetID != nil && s.has(*c.SourceAssetID) {
 			row.SourceHostname = names[*c.SourceAssetID]
 		}
@@ -158,6 +158,7 @@ func containmentRows(r *http.Request, db *ent.Client, s scope, rows []*ent.Conta
 				row.CommandDetail = *cmd.Detail
 			}
 		}
+		row.Liftable = containment.Liftable(c, row.CommandStatus)
 		if cmd := byID[ptrID(c.LiftCommandID)]; cmd != nil {
 			row.LiftStatus = cmd.Status
 		}

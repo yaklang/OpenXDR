@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"openxdr/server/internal/enroll"
+	"openxdr/server/internal/ingest"
 	"openxdr/server/pb"
 )
 
@@ -252,5 +253,36 @@ func TestSensorAssetIPIndexCache(t *testing.T) {
 	byIP, byOS, err = s.assetIPIndex(context.Background())
 	if err != nil || byIP != nil || byOS != nil {
 		t.Fatalf("缓存过期且无 DB 应返回 nil：byIP=%v byOS=%v err=%v", byIP, byOS, err)
+	}
+}
+
+type captureBus struct{ got []ingest.Envelope }
+
+func (b *captureBus) Publish(_ context.Context, e ingest.Envelope) error {
+	b.got = append(b.got, e)
+	return nil
+}
+func (b *captureBus) Ready() bool  { return true }
+func (b *captureBus) Close() error { return nil }
+
+// 探针上报的会话带 NUL：入队前要剥掉，否则 jsonb 报 22P05，整批反复重投卡死分片；事件 ID 按清洗后的内容算
+func TestSensorFlowRawIsSanitized(t *testing.T) {
+	bus := &captureBus{}
+	s := &SensorServer{Events: bus}
+	f := &pb.FlowRecord{SrcIp: "10.0.0.5", DstIp: "8.8.8.8", SrcPort: 5353, DstPort: 53, Protocol: 17,
+		StartUnixNs: 1, EndUnixNs: 2, DnsQuery: "evil\x00.example.com", HttpHost: "h\x00ost"}
+	if err := s.enqueue(context.Background(), &pb.FlowBatch{SensorId: "sensor-1", Flows: []*pb.FlowRecord{f}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(bus.got) != 1 {
+		t.Fatalf("应入队一条：%d", len(bus.got))
+	}
+	e := bus.got[0]
+	if bytes.Contains(e.Raw, []byte(`\u0000`)) || !bytes.Contains(e.Raw, []byte(`"evil.example.com"`)) {
+		t.Fatalf("NUL 应被剥掉：%s", e.Raw)
+	}
+	want := ingest.StableID("sensor-1", "1", "2", connTuple(f), string(e.Raw))
+	if e.ID != want {
+		t.Fatalf("事件 ID 应按清洗后的内容算：%s != %s", e.ID, want)
 	}
 }

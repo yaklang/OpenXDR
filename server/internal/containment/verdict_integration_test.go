@@ -107,6 +107,28 @@ func TestSuspiciousVerdictWaitsForApproval(t *testing.T) {
 	}
 }
 
+// 批准租约类处置（封锁地址）：审批期限换成租约到期，同一 update 不能既清又设 expires_at（PG 报重复赋值）
+func TestApproveLeaseSetsExpiry(t *testing.T) {
+	f := setup(t)
+	web := f.host(t, "web", "10.1.1.183", nil, "")
+	f.incidentWith(t, "suspicious", 75, f.alertOn(t, web, "rule-x", 1007, "", curlShell))
+	e := f.verdictEngine()
+	if err := e.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	block := f.client.Containment.Query().Where(entcontainment.KindEQ("block_network")).OnlyX(f.ctx)
+	approved, err := e.Approve(f.ctx, block, "admin")
+	if err != nil {
+		t.Fatalf("批准租约类处置不应失败：%v", err)
+	}
+	if approved.ExpiresAt == nil || !approved.ExpiresAt.Equal(f.now.Add(e.TTL)) {
+		t.Fatalf("批准后应按租约到期：%v", approved.ExpiresAt)
+	}
+	if got := f.received("web"); len(got) != 1 || got[0].Kind != pb.CommandKind_BLOCK_NETWORK {
+		t.Fatalf("批准后应下发封锁：%v", got)
+	}
+}
+
 // 认不出更小的处置对象：实验等级自动隔离主机，生产只提出，核心不动；低于门槛、诱饵观察都不处置
 func TestVerdictHostIsolationByTier(t *testing.T) {
 	f := setup(t)

@@ -104,7 +104,8 @@ func (s *SensorServer) enqueue(ctx context.Context, batch *pb.FlowBatch) error {
 		if f.DnsQuery != "" {
 			classUID = classDNSActivity
 		}
-		raw := flowRaw(f)
+		// 和 agent 一样清洗 NUL 与凭据：带 NUL 的会话入 jsonb 报 22P05，整批反复重投卡死分片。StableID 也用清洗后的
+		raw := sanitizeRawJSON(flowRaw(f))
 		assetID, assetOS := flowAsset(f, assetByIP, osByIP)
 		partitionKey := f.SrcIp
 		if assetID != nil {

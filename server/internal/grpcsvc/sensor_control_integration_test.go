@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,7 +20,9 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"openxdr/server/ent"
 	"openxdr/server/ent/asset"
+	"openxdr/server/ent/hook"
 	"openxdr/server/internal/enroll"
 	"openxdr/server/internal/testdb"
 	"openxdr/server/pb"
@@ -209,5 +212,50 @@ func TestSensorFlowsIdentityAndInboundAttribution(t *testing.T) {
 				t.Errorf("两头都不是纳管资产不应归属：%v", e.AssetID)
 			}
 		}
+	}
+}
+
+// 同一台主机的 agent 与探针首次注册撞在一起：只建一条资产
+func TestConcurrentFirstRegisterCreatesOneAsset(t *testing.T) {
+	ctx, client := testdb.New(t)
+	// 建资产前停一下，让各路注册都先查到「没有」再去建
+	client.Asset.Use(func(next ent.Mutator) ent.Mutator {
+		return hook.AssetFunc(func(hctx context.Context, m *ent.AssetMutation) (ent.Value, error) {
+			if m.Op().Is(ent.OpCreate) {
+				time.Sleep(50 * time.Millisecond)
+			}
+			return next.Mutate(hctx, m)
+		})
+	})
+	agents := &Server{DB: client}
+	sensors := &SensorServer{DB: client}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make(chan error, 8)
+	for range 4 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := agents.Register(ctx, &pb.RegisterRequest{Hostname: "race01", Os: "linux"})
+			errs <- err
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := sensors.Register(ctx, &pb.SensorRegisterRequest{Hostname: "race01"})
+			errs <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := client.Asset.Query().Where(asset.HostnameEQ("race01")).CountX(ctx); n != 1 {
+		t.Fatalf("并发首次注册应只建一条资产，实际 %d 条", n)
 	}
 }

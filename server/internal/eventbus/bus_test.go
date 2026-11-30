@@ -2,12 +2,16 @@ package eventbus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nats-io/nats.go"
+
+	"openxdr/server/internal/ingest"
 )
 
 func TestNotStoredOnlyProvenRejections(t *testing.T) {
@@ -51,5 +55,37 @@ func TestQueueRejectsLossyLimits(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("未拒绝丢失配置: %v", err)
 		}
+	}
+}
+
+// badProcessor 指定的事件报给定错误，其余正常入库
+type badProcessor struct {
+	bad  map[string]error
+	done []string
+}
+
+func (p *badProcessor) Process(_ context.Context, e ingest.Envelope) error {
+	if err := p.bad[e.Source]; err != nil {
+		return err
+	}
+	p.done = append(p.done, e.Source)
+	return nil
+}
+
+// 坏数据（SQLSTATE 22 类）重投也没用：逐条重做，好的入库、坏的丢弃；库不可用之类照旧整条重投
+func TestDropPoison(t *testing.T) {
+	nul := fmt.Errorf("插入事件: %w", &pgconn.PgError{Code: "22P05", Message: "unsupported Unicode escape sequence"})
+	down := fmt.Errorf("插入事件: %w", &pgconn.PgError{Code: "57P01", Message: "terminating connection"})
+	if !poison(nul) || poison(down) || poison(context.DeadlineExceeded) || poison(nil) {
+		t.Fatal("只有数据错误算坏数据")
+	}
+	events := []ingest.Envelope{env("a"), env("bad"), env("c")}
+	p := &badProcessor{bad: map[string]error{"bad": nul}}
+	if err := dropPoison(context.Background(), p, events, &fakeMetrics{}); err != nil || strings.Join(p.done, ",") != "a,c" {
+		t.Fatalf("坏的丢弃、好的入库：%v %v", err, p.done)
+	}
+	p = &badProcessor{bad: map[string]error{"bad": nul, "c": down}}
+	if err := dropPoison(context.Background(), p, events, &fakeMetrics{}); !errors.Is(err, down) {
+		t.Fatalf("暂时性错误应返回、整条重投：%v", err)
 	}
 }

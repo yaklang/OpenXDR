@@ -18,6 +18,8 @@ func TestReadOnlyAccepts(t *testing.T) {
 		`while read -r user; do chage -l "$user"; done < /etc/passwd`,
 		`systemctl --failed --no-pager; systemctl is-active frr; systemctl status ssh --no-pager >/dev/null 2>&1 && echo up`,
 		`dpkg -l | grep -c ^ii; dpkg -S /usr/sbin/sshd`,
+		`echo a#b; ls /etc # 注释里的 ' 不算引号`,
+		"echo a#b\nls /tmp",
 		`qm list; pct list; pvecm status; zpool status -x`,
 		`find /etc -maxdepth 2 -newermt '-1 day' -type f 2>/dev/null | head`,
 		`LC_ALL=C sort -k2 -t: /etc/group | uniq -c`,
@@ -276,6 +278,9 @@ func TestReadOnlyRejects(t *testing.T) {
 		`awk 'BEGIN{print "}" | "sh"}'`,
 		"awk 'BEGIN{print \"a\" \\\n > \"/tmp/x\"}'",
 		"awk 'BEGIN{print \"a\", # }\n \"b\" > \"/tmp/x\"}'",
+		// 词首 # 是注释：注释里的引号不成对，中间那行 sh 照样执行
+		"echo #'\ntouch /tmp/x\n#'",
+		"echo $(true #)'\ntouch /tmp/x\n)'",
 		// 正则里的引号不能当字符串开头
 		`echo '"' | awk '/"/{system("touch /tmp/x")}/"/'`,
 		`awk '/"/ { print > "/tmp/x" } /"/' f`,

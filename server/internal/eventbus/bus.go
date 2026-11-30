@@ -8,8 +8,10 @@ import (
 	"hash/fnv"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nats-io/nats.go"
 
 	"openxdr/server/internal/ingest"
@@ -145,6 +147,9 @@ func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, ma
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			err := processMessage(ctx, processor, events)
+			if poison(err) {
+				err = dropPoison(ctx, processor, events, metrics)
+			}
 			cancel()
 			if err != nil {
 				slog.Error("队列事件处理失败", "event", events[0].ID, "batch_size", len(events), "err", err)
@@ -162,6 +167,30 @@ func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, ma
 	}
 	go b.monitor()
 	return b, nil
+}
+
+// poison 数据本身不合法（SQLSTATE 22 类，如 jsonb 拒收 NUL 的 22P05）：重投多少次都一样失败。
+// 分片消费者是 MaxAckPending(1)，这种消息无限 Nak 会卡死整个分片；库不可用这类暂时性错误不算，照旧重投
+func poison(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")
+}
+
+// dropPoison 消息里有坏数据：逐条重做，好的照常入库（按事件 ID 幂等），仍报数据错误的丢弃并记日志与指标；
+// 其他错误返回，整条消息照旧重投
+func dropPoison(ctx context.Context, processor Processor, events []ingest.Envelope, metrics Metrics) error {
+	for _, e := range events {
+		err := processor.Process(ctx, e)
+		if poison(err) {
+			metrics.Failed("poison")
+			slog.Error("队列事件数据不合法，丢弃", "event", e.ID, "source", e.Source, "err", err)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (b *JetStream) Publish(ctx context.Context, e ingest.Envelope) error {

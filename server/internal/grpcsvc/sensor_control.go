@@ -39,10 +39,7 @@ func (s *SensorServer) Register(ctx context.Context, req *pb.SensorRegisterReque
 	if osName == "" {
 		osName = "linux"
 	}
-	a, err := s.DB.Asset.Query().Where(asset.HostnameEQ(host)).First(ctx)
-	if ent.IsNotFound(err) {
-		a, err = s.DB.Asset.Create().SetHostname(host).SetOs(osName).Save(ctx)
-	}
+	a, err := assetByHostname(ctx, s.DB, host, osName)
 	if err != nil {
 		return nil, err
 	}

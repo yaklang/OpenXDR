@@ -581,6 +581,13 @@ func split(cmd string) ([]segment, bool) {
 			word.WriteString(cmd[i : end+1])
 			inWord = true
 			i = end
+		case c == '#' && !inWord:
+			// 词首的 # 起注释到行尾，注释里的引号不成对也不算；词中间的 #（a#b）是普通字符
+			nl := strings.IndexByte(cmd[i:], '\n')
+			if nl < 0 {
+				nl = len(cmd) - i
+			}
+			i += nl - 1
 		case c == ' ' || c == '\t':
 			flushWord()
 		case c == ';' || c == '\n':
@@ -666,6 +673,15 @@ func substitution(cmd string, i int) (int, bool) {
 			}
 		case '\\':
 			j++
+		case '#':
+			// 词首的 # 起注释到行尾，注释里的括号不算
+			if strings.IndexByte(" \t\n;|&(", cmd[j-1]) >= 0 {
+				nl := strings.IndexByte(cmd[j:], '\n')
+				if nl < 0 {
+					return 0, false
+				}
+				j += nl
+			}
 		case '(':
 			depth++
 		case ')':

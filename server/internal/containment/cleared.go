@@ -37,7 +37,7 @@ WHERE a.id = ` + s.C(entcontainment.FieldAlertID) + ` AND i.status = 'false_posi
 		return err
 	}
 	for _, c := range rows {
-		if !Liftable(c) {
+		if !Liftable(c, "") {
 			continue
 		}
 		if e.inClearedBackoff(c.ID, now) {

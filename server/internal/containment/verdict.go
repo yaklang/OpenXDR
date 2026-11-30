@@ -390,9 +390,12 @@ func (e *Engine) Approve(ctx context.Context, c *ent.Containment, actor string) 
 			return err
 		}
 		upd := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
-			SetState(entcontainment.StatePending).SetCommandID(cmdID).SetReason(a.why).SetDecidedBy(actor).ClearExpiresAt()
+			SetState(entcontainment.StatePending).SetCommandID(cmdID).SetReason(a.why).SetDecidedBy(actor)
+		// 租约就设到期、否则清掉审批期限；同一 update 里 Clear 再 Set 会让 PG 报重复赋值
 		if _, lease := leases[a.kind]; lease {
 			upd.SetExpiresAt(e.now().Add(e.TTL))
+		} else {
+			upd.ClearExpiresAt()
 		}
 		n, err := upd.Save(ctx)
 		if err != nil {

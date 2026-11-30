@@ -222,6 +222,51 @@ func TestAuditP0ManualLiftWaitsForReceipt(t *testing.T) {
 	}
 }
 
+// 初次指令结果未知而停在 pending：可能已生效，允许人工解除；租约到期也下发解除，不永远封着、占着隔离配额
+func TestUnknownInitialCanBeLiftedAndExpires(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		t.Run(map[bool]string{false: "expiry", true: "manual"}[manual], func(t *testing.T) {
+			f := auditP0Setup(t)
+			a := f.host("unknown-endpoint")
+			c := f.start(t, a, "block_network", "192.0.2.45")
+			f.receipt(t, a, *c.CommandID, pb.CommandResult_STATUS_UNSPECIFIED, "结果未知")
+			f.tick(t)
+			c = f.db.Containment.GetX(f.ctx, c.ID)
+			if c.State != entcontainment.StatePending || c.ExpiresAt == nil {
+				t.Fatalf("结果未知应停在 pending 且带租约：%s %v", c.State, c.ExpiresAt)
+			}
+			if Liftable(c, "sent") || !Liftable(c, "unknown") {
+				t.Fatal("只有结果未知的 pending 能解除，在途的不能")
+			}
+			for len(f.inbox[a.ID]) > 0 {
+				<-f.inbox[a.ID]
+			}
+			if manual {
+				if _, err := Lift(f.ctx, f.db, f.hub, c, "operator", "结果未知，撤回"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.now = c.ExpiresAt.Add(time.Minute)
+				f.tick(t)
+			}
+			c = f.db.Containment.GetX(f.ctx, c.ID)
+			if c.LiftCommandID == nil || len(f.inbox[a.ID]) != 1 {
+				t.Fatalf("应下发一次解除：lift=%v 投递 %d", c.LiftCommandID, len(f.inbox[a.ID]))
+			}
+			f.receipt(t, a, *c.LiftCommandID, pb.CommandResult_SUCCEEDED, "解除成功")
+			f.tick(t)
+			c = f.db.Containment.GetX(f.ctx, c.ID)
+			want := entcontainment.StateExpired
+			if manual {
+				want = entcontainment.StateLifted
+			}
+			if c.State != want || c.EndedAt == nil {
+				t.Fatalf("解除成功后应对账为 %s：%s %v", want, c.State, c.EndedAt)
+			}
+		})
+	}
+}
+
 func TestAuditP0PendingActionsReserveFuseBudget(t *testing.T) {
 	t.Run("hourly", func(t *testing.T) {
 		f := auditP0Setup(t)
