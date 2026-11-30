@@ -43,7 +43,7 @@ pub fn proc_exe_sha256(pid: u32, path: &str) -> Option<String> {
     sha256_of(path.to_string(), &open_path(pid, path)?)
 }
 
-#[cfg(all(target_os = "linux", feature = "ebpf"))]
+#[cfg(target_os = "linux")]
 pub async fn proc_exe_sha256_async(pid: u32, path: &str) -> Option<String> {
     sha256_of_async(path.to_string(), &open_path(pid, path)?).await
 }

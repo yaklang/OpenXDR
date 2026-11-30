@@ -821,13 +821,19 @@ struct FaState {
 /// 初始化 fanotify：目录目标递归打标（限深且受全局总预算约束），单文件目标直接打在文件上，
 /// `.ssh` 的父目录（用户家目录）打轻量目录创建标。
 /// 需要 CAP_SYS_ADMIN；内核 < 5.9 不支持 FAN_REPORT_NAME 会在 fanotify_init
-/// 直接 EINVAL。任何失败都由调用方回落 inotify。
+/// 直接 EINVAL。非特权容器里能初始化、能打标，但无权按句柄还原路径，收到的事件全得丢，
+/// 所以先试一次。任何失败都由调用方回落 inotify。
 fn fa_setup(targets: &[String]) -> io::Result<(FaState, usize)> {
     // SAFETY: 纯 FFI 调用，只传整数标志，不涉及指针；返回值在下面检查 < 0。
     let fd =
         unsafe { libc::fanotify_init(FA_INIT_FLAGS, (libc::O_RDONLY | libc::O_CLOEXEC) as u32) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
+    }
+    if let Err(e) = fa_check_resolve(targets) {
+        // SAFETY: fd 是上面 fanotify_init 刚返回的有效 fd，尚未放进 FaState，出错返回前关掉，之后不再使用。
+        unsafe { libc::close(fd) };
+        return Err(e);
     }
     let mut n = 0;
     let mut marked = HashSet::new();
@@ -1193,9 +1199,10 @@ fn mount_fd_for(mounts: &mut HashMap<(i32, i32), RawFd>, fsid: (i32, i32)) -> Op
 
 /// 把 FID 记录还原成完整路径：open_by_handle_at 打开句柄，读
 /// /proc/self/fd 符号链接得对象路径；涉名事件（建/删/移动）fid 指向父目录，
-/// 再拼上 name。句柄失效（对象已删）或权限不足（缺 CAP_DAC_READ_SEARCH）返回 None。
-fn fa_resolve(mounts: &mut HashMap<(i32, i32), RawFd>, fid: &Fid) -> Option<String> {
-    let mfd = mount_fd_for(mounts, fid.fsid)?;
+/// 再拼上 name。句柄失效（对象已删）、找不到挂载点或权限不足（缺 CAP_DAC_READ_SEARCH）返回错误。
+fn fa_resolve(mounts: &mut HashMap<(i32, i32), RawFd>, fid: &Fid) -> io::Result<String> {
+    let mfd = mount_fd_for(mounts, fid.fsid)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "找不到挂载点"))?;
     // SAFETY: mfd 是 mount_fd_for 缓存的有效挂载点 fd；fid.fh 来自 fa_parse，从 handle_bytes 字段起
     // 完整覆盖 struct file_handle 的 8 字节头与 handle_bytes 字节的句柄（解析时已校验
     // 20 + handle_bytes ≤ 记录长度），且借用自调用期间存活的读缓冲。内核只读这个结构、
@@ -1208,27 +1215,81 @@ fn fa_resolve(mounts: &mut HashMap<(i32, i32), RawFd>, fid: &Fid) -> Option<Stri
         )
     };
     if fd < 0 {
-        if matches!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESTALE | libc::EBADF)
-        ) && let Some(old_fd) = mounts.remove(&fid.fsid)
+        let err = io::Error::last_os_error();
+        if matches!(err.raw_os_error(), Some(libc::ESTALE | libc::EBADF))
+            && let Some(old_fd) = mounts.remove(&fid.fsid)
         {
             // SAFETY: 句柄或挂载点已失效，移除缓存并关闭独占的旧 fd，下次再按需重建。
             unsafe { libc::close(old_fd) };
         }
-        return None;
+        return Err(err);
     }
-    let base = std::fs::read_link(format!("/proc/self/fd/{fd}"))
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned());
+    let base =
+        std::fs::read_link(format!("/proc/self/fd/{fd}")).map(|p| p.to_string_lossy().into_owned());
     // SAFETY: fd 是上面 open_by_handle_at 成功返回、只由本函数持有的 fd，读完链接就关，之后不再使用。
     unsafe { libc::close(fd) };
     let base = base?;
-    Some(if fid.name.is_empty() {
+    Ok(if fid.name.is_empty() {
         base
     } else {
         format!("{}/{}", base.trim_end_matches('/'), fid.name)
     })
+}
+
+/// 拿一个真实目标走一遍还原路径，只有明确没权限（EPERM）才算不可用：
+/// 其他失败可能只是这一个文件系统不支持句柄，不能让整台主机丢掉进程上下文。
+fn fa_check_resolve(targets: &[String]) -> io::Result<()> {
+    let Some((fsid, fh)) = targets.iter().find_map(|t| path_handle(t)) else {
+        return Ok(());
+    };
+    let fid = Fid {
+        fsid,
+        fh: &fh,
+        name: "",
+    };
+    let mut mounts = HashMap::new();
+    let resolved = fa_resolve(&mut mounts, &fid);
+    for mfd in mounts.into_values() {
+        // SAFETY: mounts 是本函数独占的，里面的 fd 由 mount_fd_for 打开，各关一次，之后不再使用。
+        unsafe { libc::close(mfd) };
+    }
+    match resolved {
+        Err(e) if e.raw_os_error() == Some(libc::EPERM) => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// 路径的 fsid 与文件句柄，布局同 fanotify 的 FID 记录；文件系统不支持句柄返回 None。
+fn path_handle(path: &str) -> Option<((i32, i32), Vec<u8>)> {
+    const HEADER: usize = 8; // u32 handle_bytes + i32 handle_type
+    const MAX_HANDLE: usize = 128; // 内核的 MAX_HANDLE_SZ
+    let c = std::ffi::CString::new(path).ok()?;
+    let mut fh = vec![0u8; HEADER + MAX_HANDLE];
+    fh[..4].copy_from_slice(&(MAX_HANDLE as u32).to_ne_bytes());
+    let mut mount_id = 0;
+    // SAFETY: c 是 NUL 结尾的 CString；fh 开头写明了句柄容量 MAX_HANDLE，缓冲区正好是头部加这么多字节，
+    // 内核最多写这么多，按字节拷贝不要求对齐；mount_id 是栈上独占的 c_int。三者调用期间都存活。
+    let rc = unsafe {
+        libc::name_to_handle_at(
+            libc::AT_FDCWD,
+            c.as_ptr(),
+            fh.as_mut_ptr().cast(),
+            &mut mount_id,
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    // SAFETY: libc::statfs 只含整数字段，全零是合法值，随后由内核填写。
+    let mut sf: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: c 是 NUL 结尾的 CString，sf 是栈上独占的 statfs，statfs 只在调用期间写入它。
+    if unsafe { libc::statfs(c.as_ptr(), &mut sf) } != 0 {
+        return None;
+    }
+    // SAFETY: 同 mount_fd_for：f_fsid 就是两个 c_int，读 8 字节不越界，任意位模式都是合法的 i32。
+    let val: [i32; 2] = unsafe { std::ptr::read(&raw const sf.f_fsid as *const [i32; 2]) };
+    Some(((val[0], val[1]), fh))
 }
 
 fn fa_run(mut st: FaState, agent_id: &str, sink: &EventSink, stop: &Stop) {
@@ -1282,7 +1343,7 @@ fn fa_run(mut st: FaState, agent_id: &str, sink: &EventSink, stop: &Stop) {
             let Some(fid) = ev.fid else {
                 continue;
             };
-            let Some(path) = fa_resolve(&mut st.mounts, &fid) else {
+            let Ok(path) = fa_resolve(&mut st.mounts, &fid) else {
                 if !st.warned_resolve {
                     st.warned_resolve = true;
                     eprintln!("文件监控: fanotify 句柄解析失败，部分事件缺路径被跳过");
@@ -2119,6 +2180,43 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 无权按句柄还原路径时（非 root、非特权容器）当场拒绝 fanotify，不等自检静默再切换
+    #[test]
+    fn fanotify_is_rejected_without_handle_permission() {
+        let dir = temp_root("handle");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.to_str().unwrap().to_string();
+        let Some((fsid, fh)) = path_handle(&path) else {
+            return; // 这个文件系统不支持句柄
+        };
+        let mut mounts = HashMap::new();
+        let resolved = fa_resolve(
+            &mut mounts,
+            &Fid {
+                fsid,
+                fh: &fh,
+                name: "",
+            },
+        );
+        let denied = matches!(&resolved, Err(e) if e.raw_os_error() == Some(libc::EPERM));
+        match fa_setup(std::slice::from_ref(&path)) {
+            Ok((st, _)) => {
+                assert!(!denied, "没权限还原路径，不该用 fanotify");
+                fa_close(st);
+            }
+            Err(e) if denied => assert_eq!(e.raw_os_error(), Some(libc::EPERM)),
+            Err(_) => {} // 这台机器的 fanotify 本来就用不了
+        }
+        if let Ok(p) = resolved {
+            assert_eq!(p, path);
+        }
+        for fd in mounts.into_values() {
+            // SAFETY: mounts 独占这些挂载点 fd，测试结束时逐一关闭。
+            unsafe { libc::close(fd) };
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

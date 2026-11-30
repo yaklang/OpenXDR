@@ -1035,7 +1035,7 @@ async fn to_exit_event_async(
     let known_exe = {
         let mut reg = lock(registry);
         match reg.known(ev.pid) {
-            Some(k) => k.exe,
+            Some(k) => k.host_exe(),
             None => {
                 // 还没登记：可能是它的 exec 还排在别的读取任务里，立块墓碑等 exec 登记时认领（见 Graves）。
                 // 查注册表与立墓碑在同一把锁里，与 register_exec 互不错过

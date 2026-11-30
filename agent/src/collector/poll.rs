@@ -62,6 +62,9 @@ pub async fn run(agent_id: String, tx: EventSink) {
             let resolved_exe: Option<String> = None;
             let eff_exe = resolved_exe.as_deref().or(exe.as_deref());
             let exe_sha256 = match eff_exe {
+                #[cfg(target_os = "linux")]
+                Some(p) => super::hash::proc_exe_sha256_async(pid_u32, p).await,
+                #[cfg(not(target_os = "linux"))]
                 Some(p) => super::hash::exe_sha256_async(p).await,
                 None => None,
             };
@@ -98,7 +101,7 @@ pub async fn run(agent_id: String, tx: EventSink) {
         // 消失的 pid 即进程退出。进程已退场，名字与路径从启动时的登记补上
         for pid in gone {
             let pid_u32 = pid.as_u32();
-            let exe_sha256 = match registry.known(pid_u32).and_then(|k| k.exe) {
+            let exe_sha256 = match registry.known(pid_u32).and_then(|k| k.host_exe()) {
                 Some(p) => super::hash::exe_sha256_async(&p).await,
                 None => None,
             };
