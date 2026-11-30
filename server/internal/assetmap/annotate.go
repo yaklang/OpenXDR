@@ -326,6 +326,9 @@ func (e *Engine) annotate(ctx context.Context, w *World, a *ent.Asset) error {
 	if err != nil {
 		return err
 	}
+	if err := reply.Truncated(); err != nil {
+		return err
+	}
 	ips := make([]string, len(f.Public))
 	for i, d := range f.Public {
 		ips[i] = d.IP

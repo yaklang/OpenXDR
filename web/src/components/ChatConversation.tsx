@@ -168,7 +168,7 @@ export function ChatConversation({ rows, hosts }: { rows: ChatRow[]; hosts: Reco
               ))}
               {calls.length > 0 && <ExecChain calls={calls} results={results} hosts={hosts} onPreview={setPreview} />}
               {m.errorMessage && <Alert type="error" showIcon title={m.errorMessage} />}
-              {(m.stopReason === 'length' || m.stopReason === 'max_turns') && <Alert type="warning" showIcon title={t('chatTruncated')} />}
+              {m.stopReason === 'length' && <Alert type="warning" showIcon title={t('chatTruncated')} />}
               <Meta at={at} text={texts.map(p => p.text).join('\n\n')} />
             </Flex>
           </Flex>

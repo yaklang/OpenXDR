@@ -663,11 +663,11 @@ func TestKillFollowsInPlaceExec(t *testing.T) {
 
 // 到期复核：模型说解除才解除；说续期就续一个租约；认不出就续一小时尽快再问；满 7 天不再问，直接解除
 func TestExpiryReview(t *testing.T) {
-	var answer string
+	answer, finish := "", "stop"
 	calls := 0
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": answer}}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": answer}, "finish_reason": finish}}})
 	}))
 	t.Cleanup(llm.Close)
 
@@ -707,6 +707,17 @@ func TestExpiryReview(t *testing.T) {
 		t.Fatalf("认不出的输出续一小时：%+v", c)
 	}
 
+	// 回复被截断：就算里面有完整的解除结论也不采用，同样续一小时
+	answer, finish = `{"decision":"lift","reason":"来源已清理"} 不过`, "length"
+	f.now = f.now.Add(2 * time.Hour)
+	if err := e.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := block(); c.State != entcontainment.StateActive || !c.ExpiresAt.Equal(f.now.Add(time.Hour)) || len(f.received("web")) != 0 {
+		t.Fatalf("截断的解除结论不应采用：%+v", c)
+	}
+
+	finish = "stop"
 	answer = `{"decision":"lift","reason":"租约期间没有新告警，来源已清理"}`
 	f.now = f.now.Add(2 * time.Hour)
 	if err := e.Tick(f.ctx); err != nil {

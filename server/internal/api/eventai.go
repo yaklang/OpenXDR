@@ -167,6 +167,9 @@ func EventAI(db *ent.Client, conn *sql.DB, llm *triage.LLM) http.Handler {
 			if err != nil {
 				return nil, fmt.Errorf("模型调用失败：%w", err)
 			}
+			if err := reply.Truncated(); err != nil {
+				return nil, err
+			}
 			parsed, err := eventai.Parse(reply.Content, groups)
 			if err != nil {
 				return nil, err

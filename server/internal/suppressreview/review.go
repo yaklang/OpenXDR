@@ -32,10 +32,10 @@ import (
 	"openxdr/server/internal/triage"
 )
 
-// ErrUnavailable 模型调不通：草案留在待批准，兜底循环下一轮重试
+// ErrUnavailable 模型调不通或回复被截断：草案留在待批准，兜底循环下一轮重试
 var ErrUnavailable = errors.New("AI 审计员暂时不可用")
 
-// Judge 评审一份材料，返回是否批准与一句理由。调不通的错误要包上 ErrUnavailable，其余错误视为回复不合格、按拒绝
+// Judge 评审一份材料，返回是否批准与一句理由。调不通与回复被截断的错误要包上 ErrUnavailable，其余错误视为回复不合格、按拒绝
 type Judge func(ctx context.Context, model, material string) (approve bool, reason string, err error)
 
 type Reviewer struct {
@@ -76,6 +76,10 @@ func New(db *ent.Client, store *suppress.Store, rules sigma.Catalog, endpoint fu
 			if err != nil {
 				return false, "", fmt.Errorf("%w：%v", ErrUnavailable, err)
 			}
+			// 截断是模型或配置的问题，不是草案不合格：留待下一轮，不按拒绝进冷却
+			if err := reply.Truncated(); err != nil {
+				return false, "", fmt.Errorf("%w：%v", ErrUnavailable, err)
+			}
 			return commandreview.Verdict(reply.Content)
 		}}
 	return reviewer
@@ -95,7 +99,7 @@ const prompt = `你是 OpenXDR 的抑制审计员，替组管理员决定一条�
 const reviewTimeout = 2 * time.Minute
 
 // Review 评审一条草案，返回评审后的状态（active / rejected；没配模型或已被处理时为库里当前状态）与理由。
-// 读写库失败、ctx 取消与模型调不通（ErrUnavailable）返回错误，草案不动；回复不合格按拒绝记下
+// 读写库失败、ctx 取消与模型调不通、回复被截断（ErrUnavailable）返回错误，草案不动；回复不合格按拒绝记下
 func (r *Reviewer) Review(ctx context.Context, id uuid.UUID) (string, string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

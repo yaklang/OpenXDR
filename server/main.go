@@ -929,12 +929,18 @@ func newPiRuntime() piruntime.Runtime {
 // startChat Pi 会话服务，并恢复上次退出时未完成的会话。
 func startChat(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, hub *response.Hub, webhook *notify.Webhook, conf func() aiconf.Config, queryRoles *queryrole.Provisioner, suppressionReviewer *suppressreview.Reviewer) *agentchat.Service {
 	piRuntime := newPiRuntime()
+	// 与 runner 的取值范围一致；配错直接退出，不等到每轮会话才报错
+	maxTokens := getenvInt("PI_MAX_OUTPUT_TOKENS", 32768)
+	if raw := os.Getenv("PI_MAX_OUTPUT_TOKENS"); raw != "" && raw != strconv.Itoa(maxTokens) || maxTokens < 1 || maxTokens > 65536 {
+		slog.Error("PI_MAX_OUTPUT_TOKENS 须是 1–65536 的整数")
+		os.Exit(1)
+	}
 	chat := &agentchat.Service{Base: ctx, Rules: rules, Timeout: time.Duration(getenvInt("PI_TIMEOUT_SECONDS", 14400)) * time.Second, DB: client, SQL: db, Gate: &commandgate.Gate{DB: client, Hub: hub, ApprovalTimeout: time.Duration(getenvInt("PI_APPROVAL_TIMEOUT_SECONDS", 600)) * time.Second, Notify: feishuapproval.ApprovalNotifier(client, webhook.Send)},
 		Runtime: piRuntime, Sandboxed: piRuntime.Sandboxed(),
 		FallbackModels:    func() string { return conf().FallbackModels },
 		FallbackEndpoints: func() []modelroute.Endpoint { return conf().Routes(true) },
 		AI:                func() (string, string, string) { c := conf(); return c.BaseURL, c.APIKey, c.PiModel }, Query: queryRoles,
-		GroupDailyTokens: getenvInt("PI_GROUP_DAILY_TOKENS", 0), MaxTurns: getenvInt("PI_MAX_TURNS", 500),
+		GroupDailyTokens: getenvInt("PI_GROUP_DAILY_TOKENS", 0), MaxTurns: getenvInt("PI_MAX_TURNS", 500), MaxTokens: maxTokens,
 		// 长会话折叠较早的工具结果与思考过程再发给模型，库里与界面仍是原文
 		FoldAbove: getenvInt("PI_HISTORY_FOLD_KB", 64) * 1024}
 	// AI 发起的待批准命令由 AI 审计员当场评审（会话模型自动匹配回退端点），不再阻塞等人

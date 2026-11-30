@@ -91,11 +91,16 @@ func TestAISettings(t *testing.T) {
 	}
 
 	// 测试连接：用表单里还没保存的地址与模型
+	truncated := false
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Model string }
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if r.URL.Path != "/v1/chat/completions" || body.Model != "try-model" || r.Header.Get("Authorization") != "Bearer env-key-12345678" {
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if truncated {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"length"}]}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"OK"}}]}`))
@@ -106,6 +111,10 @@ func TestAISettings(t *testing.T) {
 	}
 	if resp, _ := do("POST", "/api/settings/ai/test", `{"target":"model","baseUrl":"`+llm.URL+`/v1","model":"wrong"}`); resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("调用失败应返回 502，得到 %d", resp.StatusCode)
+	}
+	truncated = true
+	if resp, v := do("POST", "/api/settings/ai/test", `{"target":"model","baseUrl":"`+llm.URL+`/v1","model":"try-model"}`); resp.StatusCode != 200 || !strings.Contains(v["reply"].(string), "截断") {
+		t.Fatalf("思考占满、没有正文时应说明: %d %v", resp.StatusCode, v)
 	}
 
 	// 用量：Pi 会话按会话类型，平台调用按用途

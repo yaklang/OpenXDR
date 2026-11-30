@@ -3,7 +3,7 @@
 使用锁定为 **0.84.4** 的 `@earendil-works/pi-agent-core` 与 `pi-ai`。
 这是 SDK runner，**不是 Pi CLI 的 RPC 模式，也不是 CLI extension**。
 推理循环、工具参数校验与消息格式由 Pi 原生 SDK 提供；JSONL 是本项目与 Go 的桥接协议。
-当前支持 OpenAI-compatible Chat Completions 文本模型，不启用 thinking。GLM 模型额外发送 `chat_template_kwargs.enable_thinking=false`，避免本地服务默认开启思考后耗尽输出额度。
+当前支持 OpenAI-compatible Chat Completions 文本模型，不启用 thinking。GLM、DeepSeek 各发自己的关闭思考参数，认不出的模型名在 `AI_TEMPLATE_NO_THINKING=true` 时同时发两家的模板参数，避免本地服务默认开启思考后耗尽输出额度。
 
 ## 安装与验证
 
@@ -50,7 +50,7 @@ result, err := runtime.Run(ctx, piruntime.Request{
 - 只有进程正常退出且收到唯一 `result`，`Run` 才返回成功。
   `StopReason` 是 `stop`、`length` 或 `max_turns` 等 Pi 停止原因；调用方必须区分
   正常完成、输出截断和轮数耗尽，不能把所有 nil error 都标记为完整任务成功。
-- 默认最多 32 轮、每次模型输出最多 8192 token；可设 `MaxTurns`（1–256）和
+- 默认最多 32 轮、每次模型输出最多 32768 token；可设 `MaxTurns`（1–256）和
   `MaxTokens`（1–65536）。这不是费用或总 token 预算。
 - API key 只走 stdin，不写进命令行；不得记录 Request。stderr 丢弃，错误通过协议返回；已配置 API key 会从事件、嵌套消息和最终错误中脱敏后再记录/推送。
   事件可能包含敏感调查内容，接入层应沿用会话访问控制与保留策略。

@@ -471,7 +471,7 @@ server 全部通过环境变量配置，均有默认值：
 | `CORRELATE_RECUR_HOURS` | `24`（0 关闭） | 同资产同规则同实体的复发并回未结案事件的最长跨度（从事件创建起算） |
 | `CORRELATE_RECUR_COARSE` | `1` | 进程类告警的复发再按粗键归并：同用户、同父进程映像、同映像，命令行不同也并；解释器与命令包装器仍只按完整命令行，首次出现（`xdr:new-process`）按主机+用户+父进程并。0 关闭 |
 | `AI_MODEL` | 空（不启用） | 事件研判与资产标注的模型名。**`AI_*`、`PI_MODEL`、`VT_API_KEY`、`IPINFO_PTR`、`VT_ALERT_MIN_ENGINES` 也能在控制台「系统设置 → AI 模型 / 外部情报」里改**，保存过的项以控制台为准、十几秒内全集群生效，环境变量只是首次部署的默认值；控制台保存的密钥用 `HOST_CREDENTIAL_KEY` 加密，没配这把钥匙时只能用环境变量提供密钥 |
-| `AI_TEMPLATE_NO_THINKING` | `false` | 自部署 vLLM 使用无法识别的模型名（如 `/model`）时设为 `true`，对请求关闭思考的调用同时发送 `thinking=false` 与 `enable_thinking=false` 模板参数。已识别模型沿用原协议；不影响未请求关闭思考的调用。仅支持环境变量，修改后需重建 server 容器；单机、安装版、HA 与 cluster Compose 均透传 |
+| `AI_TEMPLATE_NO_THINKING` | `false` | 自部署 vLLM 使用无法识别的模型名（如 `/model`）时设为 `true`，对请求关闭思考的调用（含本机 runner 的 Pi 会话，不含沙箱会话）同时发送 `thinking=false` 与 `enable_thinking=false` 模板参数。已识别模型沿用原协议；不影响未请求关闭思考的调用。仅支持环境变量，修改后需重建 server 容器；单机、安装版、HA 与 cluster Compose 均透传 |
 | `AI_BASE_URL` | `http://localhost:11434/v1` | OpenAI 兼容端点 |
 | `AI_TIMEOUT_SECONDS` | `300` | 单次模型请求超时。自部署模型推理慢（开着思考、多人共用）就调大，如 900；推理没在超时内跑完不算研判失败，稍后用同样的上下文重试 |
 | `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` | 已研判的事件又并入普通新证据时，距上次研判至少隔这么久才重研判，冷却期内的新告警到期一次带上；级别升高或头一回出现情报命中、凭据窃取等高危类告警时不等。默认 30：生产上被系统例行变更反复并入的事件每几分钟来一批告警，不限流时一天能被重研判几十次、把慢模型的研判名额占满；30 分钟把它压到每小时至多两次，又不至于让真实攻击的后续动作晚太久才被重新定性（升级类本来就立即重判）。只认环境变量，控制台不可改 |
@@ -520,6 +520,7 @@ server 全部通过环境变量配置，均有默认值：
 | `UEBA_LEARNING_DAYS` | `7` | 首次出现检测的按资产学习期 |
 | `BEACON_ENABLED` | `1` | 外联心跳检测（新出现的规律公网外联），0 关闭 |
 | `COLLECTOR_DROP_ALERT` | `1000` | 一分钟内丢弃这么多事件就推「采集异常」，0 不看丢事件；采集器降级或缓存写不进去照常推送 |
+| `PI_MAX_OUTPUT_TOKENS` | `32768` | Pi 每次模型调用的输出上限（含思考），1–65536，本机 runner 与沙箱共用；不合法时 server 拒绝启动。模型服务因上下文或输出上限较小报 400 时调小（旧版默认安装是 8192）。仅支持环境变量 |
 | `PI_HISTORY_FOLD_KB` | `64` | Pi 会话历史超过这么多 KB 时折叠较早的工具结果再发给模型，0 不折叠 |
 | `VULN_SYNC_HOURS` | `24` | 漏洞库（OSV）同步周期，0 关闭 |
 | `VULN_OSV_URL` | `https://osv-vulnerabilities.storage.googleapis.com` | OSV 下载地址，可指向内网镜像 |

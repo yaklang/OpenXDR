@@ -222,12 +222,19 @@ func (r *Reviewer) Review(ctx context.Context, session *ent.AgentSession, f *ent
 	if err != nil {
 		return false, "", err
 	}
+	// 截断后重答只会再截断一次
+	if err := reply.Truncated(); err != nil {
+		return false, "", err
+	}
 	approved, reason, err := validate(reply.Content, commands)
 	if err != nil {
 		// 回复格式或引文没过校验是复核员自己的失误，不是证据不足：把原因告诉它重答一次，免得执行方白白改措辞重试
 		messages = append(messages, triage.Message{Role: "assistant", Content: reply.Content}, triage.Message{Role: "user", Content: "你的回复没有通过校验：" + err.Error() +
 			"。引文必须从对应指令的 stdout 里逐字复制一段连续原文（取单独一行最稳），不要改写、拼接或加省略号；同一条指令可以给多段引文。结论不变的话只重新输出 JSON。"})
 		if reply, err = llm.Chat(ctx, messages, nil); err != nil {
+			return false, "", err
+		}
+		if err := reply.Truncated(); err != nil {
 			return false, "", err
 		}
 		approved, reason, err = validate(reply.Content, commands)

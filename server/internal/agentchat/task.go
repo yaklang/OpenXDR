@@ -116,8 +116,8 @@ func (s *Service) RunTask(ctx context.Context, job schedule.Job) (retErr error) 
 		partial = true
 		return nil
 	}
-	// 收尾就是为了交报告：报告交上了、只是收尾的轮数在最后一句话前用完，不算失败，否则会白白整轮重跑
-	if result.StopReason != "stop" && (result.StopReason != "max_turns" || n == 0) {
+	// 收尾就是为了交报告：报告交上了、只是最后一句话前轮数用完或被截断，不算失败，否则会白白整轮重跑
+	if cut := result.StopReason == "max_turns" || result.StopReason == stopLength; result.StopReason != "stop" && (!cut || n == 0) {
 		return fmt.Errorf("会话未完整结束：%s", result.StopReason)
 	}
 	if n == 0 {

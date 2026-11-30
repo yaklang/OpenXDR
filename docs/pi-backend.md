@@ -14,6 +14,7 @@
 | `PI_RUNNER_PATH` | `/app/pi-runtime/runner.mjs` | 容器内 runner；本地运行改为绝对路径 |
 | `PI_TIMEOUT_SECONDS` | `14400` | 一轮对话总超时（对话与预设任务共用），含模型与工具；只是兜底上限，防模型陷入死循环 |
 | `PI_MAX_TURNS` | `500` | 一轮最多的模型调用次数，兜底上限，最大 1000（runner 与沙箱桥的上限） |
+| `PI_MAX_OUTPUT_TOKENS` | `32768` | Pi 每次模型调用的输出上限（含思考），1–65536，本机 runner 与沙箱共用；不合法时 server 拒绝启动。模型服务因上下文或输出上限较小报 400 时调小（旧版默认安装是 8192）。仅支持环境变量 |
 | `PI_GROUP_DAILY_TOKENS` | `0` | 每组近 24 小时 Pi 会话（对话与预设任务）输入加输出 token 上限，0 不限。到顶时新一轮拒绝发起；正在跑的在下一次模型调用前停下，对话回到可继续状态，任务记失败 |
 | `PI_APPROVAL_TIMEOUT_SECONDS` | `600` | 人工发起的 exec 等组管理员审批的上限；AI 发起的由 AI 审计员当场评审，不等人 |
 | `PI_QUERY_DATABASE_URLS` | 空 | JSON 对象：组 UUID → 专属只读 DSN；未配置的组不开放 SQL |
@@ -25,7 +26,7 @@
 Pi 不注册内置文件和 shell 工具，平台只暴露 exec/command_status/verify_command/track/ignore/identify/ask_controller/egress/memories/remember/forget/suppress/propose_close/report，以及已配置组的 query。ask_controller 向自治总控提问归属、授权、策略、权限类问题：总控先在事实库、平台指令与意图里确定性查找，答得出返回依据编号，答不了合并进待答问题等管理员在控制台作答；待办要标 `manual_business_decision` 必须先提问，见 [自治总控设计 · P2 实现说明](autonomy-controller-design.md#p2-实现说明2026-11-15)。suppress 提交抑制草案，由 AI 审计员（`server/internal/suppressreview`）当场评审，批准才生效、拒绝附理由回给模型（审计员调不通时草案待评审、后台自动重试），见 [检测链路 · 抑制](detection.md#抑制serverinternalsuppress)。identify 把对某个监听服务的调查结论写回资产（来源 investigation，不覆盖人工标注），见 [资产图谱与攻击面](asset-map.md#服务说明与调查)；egress 同样写回对某个公网外联的调查结论（只收这台主机确实连过的公网地址）。
 没有新增对外工具执行端口，身份、组和来源均由 Go 绑定，模型不能修改；命令一律真执行，没有演练模式。
 每轮上下文包含本组最多 200 台资产的 UUID、主机名和 OS；超出会标注截断。
-每轮最多「组内主机数 × 20 + 遗留待办数 + 32」次模型调用（32–256），预算写进系统提示让模型留出提交报告的余量，每次输出最多 8192 token。exec 送入模型的 stdout/stderr 各最多 16 KiB，截断标记为 `truncated=true`，Command 记录仍保留原始回执。GLM 显式关闭模板 thinking。未实现费用预算或自动历史压缩。
+每轮最多「组内主机数 × 20 + 遗留待办数 + 32」次模型调用（32–256），预算写进系统提示让模型留出提交报告的余量，每次输出上限由 `PI_MAX_OUTPUT_TOKENS` 控制（默认 32768）。回复到上限被截断时，平台带着已有证据收尾一次；任务已交过报告的不再收尾，也不算失败。exec 送入模型的 stdout/stderr 各最多 16 KiB，截断标记为 `truncated=true`，Command 记录仍保留原始回执。本机 runner 对 GLM、DeepSeek 显式关闭思考，认不出的模型名（如 `/model`）需设 `AI_TEMPLATE_NO_THINKING=true`。未实现费用预算或自动历史压缩。
 
 ## 结案建议
 

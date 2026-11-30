@@ -79,6 +79,10 @@ func (e *Engine) review(ctx context.Context, c *ent.Containment) verdict {
 	if err != nil {
 		return verdict{retry: true, why: "模型调用失败：" + err.Error()}
 	}
+	// 截断的结论不能用来解除处置
+	if err := reply.Truncated(); err != nil {
+		return verdict{retry: true, why: err.Error()}
+	}
 	return parseReview(reply.Content)
 }
 

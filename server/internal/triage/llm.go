@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/google/uuid"
 	"net/http"
@@ -212,6 +213,15 @@ func (l *LLM) chatOnce(ctx context.Context, baseURL, model, apiKey string, msgs 
 	}
 	out.Choices[0].Message.FinishReason = out.Choices[0].FinishReason
 	return out.Choices[0].Message, nil
+}
+
+// Truncated 回复到输出上限、没写完时返回错误。短输出的调用方要先查它再解析：截断的回复不能当结论，
+// 也不该报成格式错误，让人找不到真正的原因
+func (m Message) Truncated() error {
+	if m.FinishReason != "length" {
+		return nil
+	}
+	return errors.New("模型回复超过输出上限被截断，常见原因是思考占满了输出，请检查模型的思考设置（路径型模型名见 AI_TEMPLATE_NO_THINKING）")
 }
 
 // LLMHTTPError 保留状态码供诊断，不携带响应正文与请求凭据。

@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Agent } from '@earendil-works/pi-agent-core';
 import { createModels, createProvider } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
-import { modelFallback } from './model-fallback.mjs';
+import { modelFallback, noThinking } from './model-fallback.mjs';
 
 const textOf = message => (message?.content || [])
   .filter(part => part.type === 'text').map(part => part.text).join('');
@@ -68,7 +68,7 @@ export async function run(request, send, callTool, signal) {
     throw new Error('api_base 必须是无内嵌凭据的 HTTP(S) 地址');
   }
   const maxTurns = request.max_turns ?? 32;
-  const maxTokens = request.max_tokens ?? 8192;
+  const maxTokens = request.max_tokens ?? 32768;
   if (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 1000 ||
       !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 65536) {
     throw new Error('max_turns 或 max_tokens 超出范围');
@@ -114,12 +114,10 @@ export async function run(request, send, callTool, signal) {
       })),
     },
     toolExecution: 'sequential',
-    // GLM 的本地兼容端点不会从 SDK thinkingLevel 推断模板开关。
+    // 兼容端点不会从 SDK thinkingLevel 推断思考开关，按模型显式关闭，免得思考占满输出额度。
     streamFn: (model, context, options) => models.streamSimple(model, context, {
       ...options, maxTokens, fetch: transport.fetch,
-      ...(/(^|\/)glm[-_.]/i.test(request.model) ? {
-        samplingParams: { ...options?.samplingParams, chat_template_kwargs: { enable_thinking: false } },
-      } : {}),
+      samplingParams: { ...options?.samplingParams, ...noThinking(request.model) },
     }),
     shouldStopAfterTurn: ({ message }) => {
       turns++;

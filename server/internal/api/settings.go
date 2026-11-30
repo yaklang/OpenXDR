@@ -195,6 +195,10 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 				return
 			}
 			reply = msg.Content
+			// 只给 16 token：思考没关掉就一个字的正文都没有，不说明就只剩一个空的「成功」
+			if msg.Truncated() != nil && strings.TrimSpace(reply) == "" {
+				reply = "模型已连通，但回复被截断且没有正文，可能是思考没关掉，请检查思考设置"
+			}
 		case "vt":
 			if c.VTKey == "" {
 				http.Error(w, "没有填写 VirusTotal key", http.StatusBadRequest)

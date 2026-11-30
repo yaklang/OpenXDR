@@ -33,7 +33,7 @@ func TestRunTask(t *testing.T) {
 		wantStatus string
 	}{
 		{"正常", "task", true, "stop", "succeeded"},
-		{"截断", "task", true, "length", "failed"},
+		{"交了报告后被截断，不重复收尾", "task", true, "length", "succeeded"},
 		{"没交报告", "task", false, "stop", "failed"},
 		{"对话会话", "chat", true, "stop", "running"},
 	}
@@ -82,22 +82,27 @@ func TestRunTaskWrapUp(t *testing.T) {
 	group := db.Group.Create().SetName("g").SaveX(ctx)
 	db.Asset.Create().SetHostname("h").SetGroupID(group.ID).SaveX(ctx)
 	for _, c := range []struct {
-		name, wrapStop, wantStatus string
-		report                     bool
-	}{{"收尾成功", "stop", "succeeded", true}, {"收尾交了报告但轮数用完", "max_turns", "succeeded", true},
-		{"收尾仍耗尽且没交报告", "max_turns", "failed", false}, {"收尾出错", "error", "failed", true}} {
+		name, firstStop, wrapStop, wantStatus string
+		report                                bool
+	}{{"收尾成功", "max_turns", "stop", "succeeded", true}, {"收尾交了报告但轮数用完", "max_turns", "max_turns", "succeeded", true},
+		{"收尾仍耗尽且没交报告", "max_turns", "max_turns", "failed", false}, {"收尾出错", "max_turns", "error", "failed", true},
+		{"截断后收尾成功", "length", "stop", "succeeded", true}, {"截断后收尾交了报告又被截断", "length", "length", "succeeded", true},
+		{"截断后收尾仍被截断且没交报告", "length", "length", "failed", false}} {
 		t.Run(c.name, func(t *testing.T) {
 			session := db.AgentSession.Create().SetKind("task").SetGroupID(group.ID).
 				SetInitiator(commandgate.SystemActor).SetModel("m").SaveX(ctx)
 			calls := 0
-			service := &Service{DB: db, Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
+			service := &Service{DB: db, MaxTokens: 12345, Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
 				calls++
 				msg := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"好"}]}}`
 				if err := o(ctx, piruntime.Event{Type: "event", Event: json.RawMessage(msg)}); err != nil {
 					return nil, err
 				}
+				if r.MaxTokens != 12345 {
+					t.Errorf("输出上限应带进每次请求：%d", r.MaxTokens)
+				}
 				if calls == 1 {
-					return &piruntime.Result{StopReason: "max_turns"}, nil
+					return &piruntime.Result{StopReason: c.firstStop}, nil
 				}
 				if len(r.Tools) != 1 || r.Tools[0].Name != "report" || r.MaxTurns != wrapUpTurns || len(r.Messages) != 1 || !strings.Contains(r.Prompt, "report") {
 					t.Errorf("收尾请求不符：工具 %v 轮数 %d 历史 %d 提示 %q", r.Tools, r.MaxTurns, len(r.Messages), r.Prompt)

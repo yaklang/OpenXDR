@@ -1,4 +1,14 @@
 import { randomUUID } from 'node:crypto';
+
+// 关闭思考的请求参数，与 server/internal/triage/llm.go 同一口径：认得出的模型用各自的参数，
+// 认不出的（如自部署 vLLM 的 /model）只有开了 AI_TEMPLATE_NO_THINKING 才同时发两家的模板参数
+export function noThinking(model) {
+  if (/(^|\/)glm[-_.]/i.test(model)) return { chat_template_kwargs: { enable_thinking: false } };
+  if (/(^|\/)deepseek-(v4-)?(flash|pro)$/i.test(model)) return { thinking: { type: 'disabled' } };
+  return process.env.AI_TEMPLATE_NO_THINKING === 'true'
+    ? { chat_template_kwargs: { thinking: false, enable_thinking: false } } : {};
+}
+
 // 只在成功 HTTP 响应建立前切换，地址、密钥与模型始终整组绑定。
 export function modelFallback(request, upstream = globalThis.fetch) {
   const completionURL = base => {
@@ -41,8 +51,7 @@ export function modelFallback(request, upstream = globalThis.fetch) {
         const body = { ...original, model };
         if (model !== original.model || candidate.group !== candidates[0].group) {
           delete body.chat_template_kwargs; delete body.thinking; delete body.reasoning_effort;
-          if (/(^|\/)glm[-_.]/i.test(model)) body.chat_template_kwargs = { enable_thinking: false };
-          if (/(^|\/)deepseek-(v4-)?(flash|pro)$/i.test(model)) body.thinking = { type: 'disabled' };
+          Object.assign(body, noThinking(model));
         }
         const headers = new Headers(init.headers);
         for (const name of ['authorization', 'api-key', 'x-api-key', 'cookie', 'proxy-authorization', 'openai-organization', 'openai-project', 'content-length']) headers.delete(name);

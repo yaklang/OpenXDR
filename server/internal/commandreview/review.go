@@ -69,6 +69,9 @@ func (r *Reviewer) Review(ctx context.Context, req commandgate.Request) (bool, s
 	if err != nil {
 		return false, "", err
 	}
+	if err := reply.Truncated(); err != nil {
+		return false, "", err
+	}
 	return Verdict(reply.Content)
 }
 

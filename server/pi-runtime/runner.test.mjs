@@ -172,7 +172,7 @@ test('GLM 本地端点显式关闭模板 thinking，保留工具调用', async t
   const apiBase = await mockModel(t, (body, res) => {
     calls++;
     assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false });
-    assert.equal(body.max_completion_tokens ?? body.max_tokens, 8192);
+    assert.equal(body.max_completion_tokens ?? body.max_tokens, 32768);
     completion(res, calls === 1 ? toolDelta : { role: 'assistant', content: '已查询' }, calls === 1 ? 'tool_calls' : 'stop');
   });
   const events = [];
@@ -218,4 +218,20 @@ test('opencode.ai 仅对该精确域名附加会话与客户端归属头，跨�
 
   await run({ type: 'run', api_base: 'https://opencode.ai.example.invalid/v1', model: 'glm-5.3-flash', prompt: '非目标域名' },
     () => {});
+});
+
+test('默认入口按模型关闭思考、采用指定的输出上限，并如实报告截断', async t => {
+  const saved = process.env.AI_TEMPLATE_NO_THINKING;
+  t.after(() => { if (saved === undefined) delete process.env.AI_TEMPLATE_NO_THINKING; else process.env.AI_TEMPLATE_NO_THINKING = saved; });
+  const template = { chat_template_kwargs: { thinking: false, enable_thinking: false } };
+  for (const [model, flag, want] of [['/model', 'true', template], ['/model', 'false', {}], ['deepseek-flash', 'false', { thinking: { type: 'disabled' } }]]) {
+    process.env.AI_TEMPLATE_NO_THINKING = flag;
+    let body;
+    const apiBase = await mockModel(t, (request, res) => { body = request; completion(res, { role: 'assistant', content: '没写完' }, 'length'); });
+    const events = [];
+    await run({ type: 'run', api_base: apiBase, model, prompt: '测试', max_tokens: 4096 }, event => events.push(event), async () => ({}));
+    assert.equal(body.max_completion_tokens ?? body.max_tokens, 4096);
+    assert.deepEqual({ ...(body.chat_template_kwargs && { chat_template_kwargs: body.chat_template_kwargs }), ...(body.thinking && { thinking: body.thinking }) }, want);
+    assert.equal(events.at(-1).stop_reason, 'length');
+  }
 });

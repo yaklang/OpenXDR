@@ -169,3 +169,24 @@ func TestFindingReviewerFallbackEndpointsAndTimeout(t *testing.T) {
 		t.Fatal("超时配置未生效")
 	}
 }
+
+// 截断的批准不采用，也不重问：再问一次只会再截断
+func TestFindingReviewerTruncatedReplyNotRetried(t *testing.T) {
+	now, asset, id := time.Now(), uuid.New(), uuid.New()
+	cmd, out := "df -P /", "/dev/root 100000 60000 40000 60% /\n"
+	code := int32(0)
+	c := &ent.Command{ID: id, AssetID: asset, Kind: "exec", Status: "succeeded", Cmd: &cmd, Stdout: &out, ExitCode: &code, CreatedAt: now, CompletedAt: &now}
+	f := &ent.Finding{ID: uuid.New(), AssetID: asset, Key: "disk-full", Title: "根分区96%", Detail: "空间不足", Work: json.RawMessage(`{"original_title":"根分区96%","original_problem":"根分区空间不足"}`)}
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		reply := fmt.Sprintf(`{"approve":true,"reason":"根分区使用率已降为60%%","proofs":[{"command_id":"%s","quote":"/dev/root 100000 60000 40000 60%% /"}]}`, id)
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": reply}, "finish_reason": "length"}}})
+	}))
+	defer server.Close()
+	r := &Reviewer{Endpoint: func() (string, string, string) { return server.URL, "", "m" }}
+	ok, _, err := r.Review(context.Background(), &ent.AgentSession{CreatedAt: now, Model: "m"}, f, []*ent.Command{c}, findings.Resolution{})
+	if ok || err == nil || !strings.Contains(err.Error(), "截断") || calls != 1 {
+		t.Fatalf("截断的批准不应采用或重问：%v %v 调用 %d 次", ok, err, calls)
+	}
+}
