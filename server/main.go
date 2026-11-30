@@ -308,7 +308,7 @@ const leaderLeases = 35
 
 // openStore 连接数据库，在 schema 锁里建表并完成各模块的库结构迁移。
 func openStore(ctx context.Context, dsn string) (*sql.DB, *ent.Client) {
-	db, err := sql.Open("pgx", dsn)
+	db, err := cluster.OpenDB(dsn)
 	if err != nil {
 		slog.Error("数据库连接失败", "err", err)
 		os.Exit(1)

@@ -8,7 +8,8 @@ mTLS 接受连接。任一 PVE 整机失联后，剩余 PostgreSQL 副本可晋�
 组件边界：
 
 - Patroni 管理两个 PostgreSQL 16 数据节点，同步复制降低自动切换的数据损失窗口；
-- 每个应用节点的 HAProxy 在 `127.0.0.1:15432` 只转发 Patroni primary；
+- 每个应用节点的 HAProxy 在 `127.0.0.1:15432` 只转发 Patroni primary，节点不再是主库时立即断开经它的旧连接
+  （`on-marked-down shutdown-sessions`，不要去掉）；server 自己也会拒绝连到只读实例；
 - 三节点 NATS JetStream 使用 mTLS route，应用仅访问本机 `127.0.0.1:4222`；
 - Keepalived 以 `/readyz` 为依据持有 `10.0.0.199`；
 - 两个 Prometheus 各自抓取两端 OpenXDR、Patroni 和本机 NATS exporter。
