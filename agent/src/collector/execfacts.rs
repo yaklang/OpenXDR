@@ -42,9 +42,10 @@ fn tty_name(nr: u32) -> Option<String> {
 /// 这时读 /proc/<pid>/exe 的真实目标：memfd 载荷是 `/memfd:名字 (deleted)`，runc 的自我克隆是
 /// `/memfd:runc_cloned:/proc/self/exe (deleted)`，systemd-executor 是磁盘上的真实路径。不是 fd 路径返回 None。
 /// 读到时进程可能已经又 exec 成了别的程序（runc init 转去执行容器入口），那时 exe 是下一个程序的：
-/// 进程名（comm）还是事件里的那个才算数，否则不改，免得把下一个程序安到这条事件上
+/// 进程名（comm）还是事件里的那个才算数，否则不改，免得把下一个程序安到这条事件上。
+/// `./payload` 这类相对路径同理：内核记的是 execve 收到的原样参数，相对的是进程自己的工作目录，换成绝对路径
 pub fn real_exe(pid: u32, exe: &str, comm: &str) -> Option<String> {
-    if !is_fd_path(exe) {
+    if exe.starts_with('/') && !is_fd_path(exe) {
         return None;
     }
     let target = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
@@ -201,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn only_fd_paths_are_resolved() {
+    fn only_fd_and_relative_paths_are_resolved() {
         assert!(is_fd_path("/dev/fd/3"));
         assert!(is_fd_path("/proc/self/fd/7"));
         assert!(is_fd_path("/proc/1234/fd/4"));
@@ -215,6 +216,11 @@ mod tests {
         assert_eq!(
             real_exe(pid, "/dev/fd/3", comm).as_deref(),
             Some(me.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            real_exe(pid, "./payload", comm).as_deref(),
+            Some(me.to_string_lossy().as_ref()),
+            "相对路径换成绝对路径"
         );
         assert_eq!(
             real_exe(pid, "/dev/fd/3", "6"),

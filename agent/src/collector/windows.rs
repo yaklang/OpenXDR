@@ -100,9 +100,16 @@ fn start(
                 }
             } else {
                 // Stop：进程已退出，句柄多半开不到，命令行和用户名留空；
-                // ExitCode 直接在 ETW Stop 事件载荷里，GUID 走注册表复用启动时的映射
+                // ExitCode 直接在 ETW Stop 事件载荷里，GUID 走注册表复用启动时的映射。
+                // Stop 的 ImageName 只是短名（notepad.exe），路径与哈希用启动时登记的完整路径；
+                // 没登记路径的只报短名、不算哈希——短名按 cwd 解析会读错文件
                 let exit_code: Option<u32> = parser.try_parse("ExitCode").ok();
-                let exe_sha256 = super::hash::exe_sha256(&image);
+                let known_exe = registry
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .known(pid)
+                    .and_then(|k| k.exe);
+                let exe_sha256 = known_exe.as_deref().and_then(super::hash::exe_sha256);
                 let events = {
                     let mut reg = registry.lock().unwrap_or_else(|e| e.into_inner());
                     emit_process(
@@ -111,8 +118,8 @@ fn start(
                         ACTIVITY_TERMINATE,
                         ProcessInfo {
                             pid,
-                            name: &name,
-                            exe: Some(&image),
+                            name: if known_exe.is_some() { "" } else { &name },
+                            exe: known_exe.as_deref(),
                             exit_code,
                             exe_sha256: Some(exe_sha256),
                             ..Default::default()
@@ -132,46 +139,72 @@ fn start(
 }
 
 /// ETW 的 ImageName 常是设备路径（\Device\HarddiskVolumeN\...），按它读文件
-/// 会失败——进程事件的 exe SHA-256 因此落空。用 QueryDosDeviceW 建一次
+/// 会失败——进程事件的 exe SHA-256 因此落空。用 QueryDosDeviceW 建
 /// "设备名→盘符"映射，把设备路径翻成 Win32 路径；翻不动就原样返回。
+/// agent 启动后才插的 U 盘、挂的 VHD/ISO 不在旧映射里：设备路径查不到时重建映射，
+/// 重建至多每 30 秒一次，盘符之外的设备（命名管道、网络重定向器）不会每个事件都触发重建
 fn to_win32_path(image: &str) -> String {
-    use std::sync::OnceLock;
-    use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
+    use std::time::{Duration, Instant};
 
-    // (设备名前缀, 盘符)，按前缀长度降序：避免 HarddiskVolume1 抢先匹配
-    // HarddiskVolume10（后者余串不以 \ 开头，双保险）
-    static MAP: OnceLock<Vec<(String, String)>> = OnceLock::new();
-    let map = MAP.get_or_init(|| {
-        let mut pairs = Vec::new();
-        for letter in b'A'..=b'Z' {
-            let drive = format!("{}:", letter as char);
-            let name_w: Vec<u16> = drive.encode_utf16().chain(std::iter::once(0)).collect();
-            let mut buf = [0u16; 256];
-            // SAFETY: name_w 是以 0 结尾的 UTF-16 盘符名，buf 是栈上 256 个 u16 的可写数组，
-            // 传入的容量正是 buf.len()（按字符计），系统最多写这么多；两者在调用期间都存活。
-            let n = unsafe { QueryDosDeviceW(name_w.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
-            if n == 0 {
-                continue;
-            }
-            // 返回值可能含多个 NUL 分隔的名称，取第一个
-            let target = String::from_utf16_lossy(&buf[..n as usize]);
-            let target = target.split('\0').next().unwrap_or_default().to_string();
-            if !target.is_empty() {
-                pairs.push((target, drive));
-            }
-        }
-        pairs.sort_by_key(|(dev, _)| std::cmp::Reverse(dev.len()));
-        pairs
-    });
+    const REBUILD_INTERVAL: Duration = Duration::from_secs(30);
+    // (映射, 上次重建时间)；None 表示还没建过
+    static MAP: Mutex<(DeviceMap, Option<Instant>)> = Mutex::new((Vec::new(), None));
 
-    for (dev, drive) in map {
-        if let Some(rest) = image.strip_prefix(dev.as_str())
-            && (rest.is_empty() || rest.starts_with('\\'))
-        {
-            return format!("{drive}{rest}");
+    let mut guard = MAP.lock().unwrap_or_else(|e| e.into_inner());
+    let (map, built) = &mut *guard;
+    if built.is_none() {
+        *map = dos_device_map();
+        *built = Some(Instant::now());
+    }
+    if let Some(path) = translate(map, image) {
+        return path;
+    }
+    if image.starts_with('\\') && built.is_some_and(|t| t.elapsed() >= REBUILD_INTERVAL) {
+        *map = dos_device_map();
+        *built = Some(Instant::now());
+        if let Some(path) = translate(map, image) {
+            return path;
         }
     }
     image.to_string()
+}
+
+/// (设备名前缀, 盘符)
+type DeviceMap = Vec<(String, String)>;
+
+/// 按映射把设备路径翻成盘符路径，没有匹配的前缀返回 None
+fn translate(map: &[(String, String)], image: &str) -> Option<String> {
+    map.iter().find_map(|(dev, drive)| {
+        let rest = image.strip_prefix(dev.as_str())?;
+        (rest.is_empty() || rest.starts_with('\\')).then(|| format!("{drive}{rest}"))
+    })
+}
+
+/// 逐个盘符查 QueryDosDeviceW，得到 (设备名前缀, 盘符)，按前缀长度降序：
+/// 避免 HarddiskVolume1 抢先匹配 HarddiskVolume10（后者余串不以 \ 开头，双保险）
+fn dos_device_map() -> DeviceMap {
+    use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
+
+    let mut pairs = Vec::new();
+    for letter in b'A'..=b'Z' {
+        let drive = format!("{}:", letter as char);
+        let name_w: Vec<u16> = drive.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut buf = [0u16; 256];
+        // SAFETY: name_w 是以 0 结尾的 UTF-16 盘符名，buf 是栈上 256 个 u16 的可写数组，
+        // 传入的容量正是 buf.len()（按字符计），系统最多写这么多；两者在调用期间都存活。
+        let n = unsafe { QueryDosDeviceW(name_w.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        if n == 0 {
+            continue;
+        }
+        // 返回值可能含多个 NUL 分隔的名称，取第一个
+        let target = String::from_utf16_lossy(&buf[..n as usize]);
+        let target = target.split('\0').next().unwrap_or_default().to_string();
+        if !target.is_empty() {
+            pairs.push((target, drive));
+        }
+    }
+    pairs.sort_by_key(|(dev, _)| std::cmp::Reverse(dev.len()));
+    pairs
 }
 
 /// 用进程表快照预登记现有进程，之后派生的子进程才能找到父。
@@ -483,6 +516,28 @@ mod tests {
         unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
         let cmd = cmd.expect("PEB 路径应能读出自己的命令行");
         assert!(!cmd.is_empty());
+    }
+
+    /// 设备路径按最长前缀翻成盘符路径；HarddiskVolume1 不能吃掉 HarddiskVolume10，查不到返回 None
+    #[test]
+    fn translate_device_paths() {
+        let map = vec![
+            (r"\Device\HarddiskVolume10".to_string(), "E:".to_string()),
+            (r"\Device\HarddiskVolume1".to_string(), "C:".to_string()),
+        ];
+        assert_eq!(
+            super::translate(&map, r"\Device\HarddiskVolume10\x.exe").as_deref(),
+            Some(r"E:\x.exe")
+        );
+        assert_eq!(
+            super::translate(&map, r"\Device\HarddiskVolume1\Windows\a.exe").as_deref(),
+            Some(r"C:\Windows\a.exe")
+        );
+        assert_eq!(
+            super::translate(&map, r"\Device\HarddiskVolume12\y.exe"),
+            None
+        );
+        assert_eq!(super::translate(&map, "notepad.exe"), None);
     }
 
     /// describe 端到端：命令行（任一路径）与用户名都要能补出来。

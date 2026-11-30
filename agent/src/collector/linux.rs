@@ -284,6 +284,7 @@ fn start_process(
 
     let mut exits: AsyncPerfEventArray<_> =
         bpf.take_map("EXITS").ok_or("EXITS map 缺失")?.try_into()?;
+    let graves: Shared<Graves> = Default::default();
 
     // 退出码独立降级：没有 syscalls tracepoint（内核没开 FTRACE_SYSCALLS）时退出事件照报，只是不带退出码
     if let Err(e) = attach_tracepoint(&mut bpf, "sys_enter_exit_group", "syscalls") {
@@ -297,13 +298,15 @@ fn start_process(
         let mut buf = events.open(cpu, Some(EXEC_BUFFER_PAGES))?;
         let tx = tx.clone();
         let agent_id = agent_id.to_string();
-        let registry = registry.clone();
+        let (registry, graves) = (registry.clone(), graves.clone());
         readers.spawn(async move {
             let mut bufs = (0..8)
                 .map(|_| bytes::BytesMut::with_capacity(2048))
                 .collect::<Vec<_>>();
             // 富化（哈希、等 journald）放进子任务并发跑，读取循环不等它：登记按到达顺序同步做完，
-            // 退出事件和子进程的启动事件不会因为前一条在算哈希而先到一步。读取任务被撤时子任务随 JoinSet 一起撤
+            // 不会因为前一条在算哈希而拖后。但 exec 与 exit 是两组按 CPU 分开的缓冲、各自的读取任务，
+            // 彼此没有先后保证：短命进程的退出可能先于它的 exec 登记被处理，由墓碑（Graves）兜住。
+            // 读取任务被撤时子任务随 JoinSet 一起撤
             let mut enrich = tokio::task::JoinSet::new();
             loop {
                 let Ok(batch) = buf.read_events(&mut bufs).await else {
@@ -313,7 +316,7 @@ fn start_process(
                     let Some(ev) = decode::<ExecEvent>(b) else {
                         continue;
                     };
-                    let pending = register_exec(&registry, &ev);
+                    let pending = register_exec(&registry, &graves, &ev);
                     while enrich.try_join_next().is_some() {}
                     if enrich.len() >= MAX_ENRICH {
                         enrich.join_next().await;
@@ -338,7 +341,7 @@ fn start_process(
         let mut buf = exits.open(cpu, None)?;
         let tx = tx.clone();
         let agent_id = agent_id.to_string();
-        let registry = registry.clone();
+        let (registry, graves) = (registry.clone(), graves.clone());
         readers.spawn(async move {
             let mut bufs = (0..8)
                 .map(|_| bytes::BytesMut::with_capacity(256))
@@ -351,7 +354,7 @@ fn start_process(
                     let Some(ev) = decode::<ExitEvent>(b) else {
                         continue;
                     };
-                    let events = to_exit_event_async(&agent_id, &registry, &ev).await;
+                    let events = to_exit_event_async(&agent_id, &registry, &graves, &ev).await;
                     for event in events {
                         if !tx.send(event) {
                             return;
@@ -860,6 +863,60 @@ fn untruncate(kernel: String, proc_line: Option<String>) -> String {
 /// 每个 CPU 的读取任务同时在富化的 exec 事件上限：exec 风暴时读取循环在这里等，不无限堆任务
 const MAX_ENRICH: usize = 64;
 
+/// 墓碑的有效期：exec 读取任务被富化背压卡住时可能落后几秒，留足余量
+const GRAVE_TTL: Duration = Duration::from_secs(30);
+/// 墓碑上限：fork 不 exec 的子进程退出也会立墓碑，满了先清过期的，还满就整表清空
+const MAX_GRAVES: usize = 1 << 16;
+
+/// 退出时注册表里还没有的 pid 立的墓碑：pid → (退出码, 立碑时刻)。
+/// exec 与 exit 走两组按 CPU 分开的 perf 缓冲，短命进程的退出可能先于它的 exec 登记被处理；
+/// 不兜住的话退出事件丢了，随后的 exec 登记又永远不删，pid 复用后网络、DNS 事件挂到旧 GUID 上。
+/// exec 登记时碰上墓碑、进程也确实已退场，就补发退出、不留登记。墓碑认领了也不删、到期作废：
+/// `sh -c 'exec foo'` 这类 exec 链同一个 pid 有几条 exec，每条登记都得收尾
+#[derive(Default)]
+struct Graves(HashMap<u32, (Option<u32>, Instant)>);
+
+impl Graves {
+    fn bury(&mut self, pid: u32, exit_code: Option<u32>) {
+        if self.0.len() >= MAX_GRAVES {
+            self.0.retain(|_, (_, at)| at.elapsed() < GRAVE_TTL);
+            if self.0.len() >= MAX_GRAVES {
+                self.0.clear();
+            }
+        }
+        self.0.insert(pid, (exit_code, Instant::now()));
+    }
+
+    /// pid 的墓碑记下的退出码；没有或已过期返回 None
+    fn claim(&self, pid: u32) -> Option<Option<u32>> {
+        let (exit_code, at) = self.0.get(&pid)?;
+        (at.elapsed() < GRAVE_TTL).then_some(*exit_code)
+    }
+}
+
+/// pid 上的进程已退场：/proc 里没有、是僵尸，或正在退出（stat 第 9 列 flags 带 PF_EXITING）。
+/// 墓碑只在这时认领：fork 不 exec 的子进程（bash 子 shell、PostgreSQL 后端）退出也立墓碑，
+/// pid 被活着的新进程复用时那块墓碑不是它的
+fn has_exited(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return true;
+    };
+    exited_from_stat(&stat)
+}
+
+fn exited_from_stat(stat: &str) -> bool {
+    /// 内核 include/linux/sched.h：进程进了 do_exit 就置上
+    const PF_EXITING: u32 = 0x4;
+    // 进程名在括号里，可能含空格：从最后一个右括号之后数列
+    let Some((_, rest)) = stat.rsplit_once(')') else {
+        return true;
+    };
+    let mut fields = rest.split_whitespace();
+    let state = fields.next();
+    let flags: u32 = fields.nth(5).and_then(|f| f.parse().ok()).unwrap_or(0);
+    matches!(state, Some("Z" | "X" | "x")) || flags & PF_EXITING != 0
+}
+
 /// 已先行登记、等待富化的 exec 事件
 struct PendingExec {
     pid: u32,
@@ -869,11 +926,17 @@ struct PendingExec {
     cmd_line: Option<String>,
     username: String,
     launch: Option<super::Launch>,
+    /// 退出已先一步处理过（见 Graves）：启动事件发完紧跟着补发退出，带这个退出码
+    exited: Option<Option<u32>>,
 }
 
 /// eBPF exec 事件的同步部分：解析事件，在注册表里先行登记（GUID、父进程、启动时间等），不做任何等待。
 /// 读取循环拿到事件立刻做，之后到的退出事件、子进程启动事件都查得到它
-fn register_exec(registry: &Shared<ProcessRegistry>, ev: &ExecEvent) -> PendingExec {
+fn register_exec(
+    registry: &Shared<ProcessRegistry>,
+    graves: &Shared<Graves>,
+    ev: &ExecEvent,
+) -> PendingExec {
     let name = cstr(&ev.comm).into_owned();
     let exe = cstr(&ev.filename).into_owned();
     let cmd_line = match ev.cmd_line() {
@@ -888,14 +951,19 @@ fn register_exec(registry: &Shared<ProcessRegistry>, ev: &ExecEvent) -> PendingE
     let username =
         super::execfacts::username("/etc/passwd", ev.uid).unwrap_or_else(|| ev.uid.to_string());
     let exe = resolve_launch_exe(ev.pid, Some(&exe), &name).unwrap_or(exe);
+    let mut reg = lock(registry);
     let launch = super::register_launch(
-        &mut lock(registry),
+        &mut reg,
         ev.pid,
         ppid,
         &name,
         Some(&exe),
         cmd_line.as_deref(),
     );
+    // 退出那边查注册表、立墓碑也持着这把锁，登记和认领墓碑在一起做，两边不会互相错过
+    let exited = lock(graves).claim(ev.pid);
+    drop(reg);
+    let exited = exited.filter(|_| has_exited(ev.pid));
     PendingExec {
         pid: ev.pid,
         ppid,
@@ -904,6 +972,7 @@ fn register_exec(registry: &Shared<ProcessRegistry>, ev: &ExecEvent) -> PendingE
         cmd_line,
         username,
         launch,
+        exited,
     }
 }
 
@@ -914,11 +983,13 @@ async fn finish_exec(
     registry: &Shared<ProcessRegistry>,
     p: PendingExec,
 ) -> Vec<AgentEvent> {
-    let exe_sha256 = hash::exe_sha256_async(&p.exe).await;
+    let exe_sha256 = hash::proc_exe_sha256_async(p.pid, &p.exe).await;
     let login = LoginProbe::from_of(sshsession::of_async(p.pid, p.ppid).await);
-    emit_process(
+    let guid = p.launch.as_ref().map(|l| l.guid);
+    let mut reg = lock(registry);
+    let mut events = emit_process(
         agent_id,
-        &mut lock(registry),
+        &mut reg,
         ACTIVITY_LAUNCH,
         ProcessInfo {
             pid: p.pid,
@@ -927,25 +998,61 @@ async fn finish_exec(
             cmd_line: p.cmd_line.as_deref(),
             ppid: p.ppid,
             username: p.username,
-            exe_sha256: Some(exe_sha256),
+            exe_sha256: Some(exe_sha256.clone()),
             login,
             launch: p.launch,
             ..Default::default()
         },
-    )
+    );
+    // 退出先到过：补发退出，登记随之删掉。登记已换了主人（pid 复用）就不动它
+    if let Some(exit_code) = p.exited
+        && guid.is_some()
+        && reg.guid_of(p.pid) == guid
+    {
+        events.extend(emit_process(
+            agent_id,
+            &mut reg,
+            ACTIVITY_TERMINATE,
+            ProcessInfo {
+                pid: p.pid,
+                exit_code,
+                exe_sha256: Some(exe_sha256),
+                ..Default::default()
+            },
+        ));
+    }
+    events
 }
 
 /// 异步处理 eBPF exit 事件：先短锁取回 exe 路径，在锁外异步算哈希，再短锁更新注册表
 async fn to_exit_event_async(
     agent_id: &str,
     registry: &Shared<ProcessRegistry>,
+    graves: &Shared<Graves>,
     ev: &ExitEvent,
 ) -> Vec<AgentEvent> {
-    let known_exe = registry
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .known(ev.pid)
-        .and_then(|k| k.exe);
+    let exit_code = (ev.has_code != 0).then_some(ev.code as u32);
+    let known_exe = {
+        let mut reg = lock(registry);
+        match reg.known(ev.pid) {
+            Some(k) => k.exe,
+            None => {
+                // 还没登记：可能是它的 exec 还排在别的读取任务里，立块墓碑等 exec 登记时认领（见 Graves）。
+                // 查注册表与立墓碑在同一把锁里，与 register_exec 互不错过
+                lock(graves).bury(ev.pid, exit_code);
+                return emit_process(
+                    agent_id,
+                    &mut reg,
+                    ACTIVITY_TERMINATE,
+                    ProcessInfo {
+                        pid: ev.pid,
+                        exit_code,
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+    };
     let exe_sha256 = match known_exe.as_deref() {
         Some(p) => hash::exe_sha256_async(p).await,
         None => None,
@@ -957,7 +1064,7 @@ async fn to_exit_event_async(
         ACTIVITY_TERMINATE,
         ProcessInfo {
             pid: ev.pid,
-            exit_code: (ev.has_code != 0).then_some(ev.code as u32),
+            exit_code,
             exe_sha256: Some(exe_sha256),
             ..Default::default()
         },
@@ -1446,19 +1553,20 @@ format:
             .unwrap();
         rt.block_on(async {
             let registry: Shared<ProcessRegistry> = Default::default();
+            let graves: Shared<Graves> = Default::default();
             let (parent, child) = (5_000_011, 5_000_012);
-            let pending = register_exec(&registry, &exec_event(parent));
+            let pending = register_exec(&registry, &graves, &exec_event(parent));
             let guid = lock(&registry).guid_of(parent).unwrap().to_string();
             let mut cev = exec_event(child);
             cev.ppid = parent;
-            let child_pending = register_exec(&registry, &cev);
+            let child_pending = register_exec(&registry, &graves, &cev);
 
             let exit = ExitEvent {
                 pid: parent,
                 code: 1,
                 has_code: 1,
             };
-            let exit = to_exit_event_async("agent-1", &registry, &exit).await;
+            let exit = to_exit_event_async("agent-1", &registry, &graves, &exit).await;
             let exit = exit.last().expect("富化未完成时的退出事件不能被丢");
             assert_eq!(exit.process_guid, guid);
             let v: Value = serde_json::from_str(&exit.raw_json).unwrap();
@@ -1469,6 +1577,65 @@ format:
             let child_launch = finish_exec("agent-1", &registry, child_pending).await;
             assert_eq!(child_launch.last().unwrap().parent_process_guid, guid);
         });
+    }
+
+    /// exec 与 exit 分属不同读取任务：退出先被处理时立墓碑，exec 登记认领后补发退出、不留登记
+    #[test]
+    fn exit_before_exec_is_replayed_and_not_retained() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let registry: Shared<ProcessRegistry> = Default::default();
+            let graves: Shared<Graves> = Default::default();
+            let pid = 5_000_021; // 不存在的 pid：/proc 里没有，算已退场
+            let exit = ExitEvent {
+                pid,
+                code: 7,
+                has_code: 1,
+            };
+            assert!(
+                to_exit_event_async("agent-1", &registry, &graves, &exit)
+                    .await
+                    .is_empty()
+            );
+
+            let pending = register_exec(&registry, &graves, &exec_event(pid));
+            let guid = lock(&registry).guid_of(pid).unwrap().to_string();
+            let events = finish_exec("agent-1", &registry, pending).await;
+            assert_eq!(events.len(), 2, "启动后紧跟补发的退出");
+            assert!(events.iter().all(|e| e.process_guid == guid));
+            let v: Value = serde_json::from_str(&events[1].raw_json).unwrap();
+            assert_eq!(v["activity_id"], ACTIVITY_TERMINATE);
+            assert_eq!(v["process"]["exit_code"], 7);
+            assert!(
+                lock(&registry).is_exited(pid),
+                "补发退出后登记随之排进删除队列"
+            );
+        });
+    }
+
+    /// 墓碑只给已退场的进程：pid 上活着的进程（复用了 fork 不 exec 的子进程留下的 pid）照常登记
+    #[test]
+    fn grave_is_ignored_while_the_pid_is_alive() {
+        let registry: Shared<ProcessRegistry> = Default::default();
+        let graves: Shared<Graves> = Default::default();
+        let pid = std::process::id();
+        lock(&graves).bury(pid, Some(0));
+        let pending = register_exec(&registry, &graves, &exec_event(pid));
+        assert!(pending.exited.is_none());
+    }
+
+    #[test]
+    fn exited_reads_state_and_pf_exiting() {
+        let stat = |state: &str, flags: u32| {
+            format!("42 (a b) c) {state} 1 42 42 0 -1 {flags} 0 0 0 0 0 0")
+        };
+        assert!(!exited_from_stat(&stat("S", 0x40_0000)));
+        assert!(exited_from_stat(&stat("Z", 0x40_0000)));
+        assert!(exited_from_stat(&stat("R", 0x40_0004)));
+        assert!(exited_from_stat("garbage"));
     }
 
     #[test]

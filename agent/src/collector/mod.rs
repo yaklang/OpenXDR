@@ -326,6 +326,12 @@ impl EventSink {
         }
     }
 
+    /// 采集侧自己发现的丢失（如 netlink 接收缓冲溢出，丢了多少不知道），记一次，与上报堵塞的丢弃同一个计数
+    #[cfg(target_os = "linux")]
+    pub fn lost(&self) {
+        self.dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// 上报侧已关闭（断线重连后旧的一轮采集）。没有事件可发的采集循环靠它及时退出
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub fn is_closed(&self) -> bool {

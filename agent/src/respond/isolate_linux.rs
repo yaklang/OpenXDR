@@ -76,24 +76,30 @@ pub fn isolate(cmd: &Command) -> Outcome {
         Ok(s) => s,
         Err(e) => return Outcome::failed(format!("拒绝执行：{e}")),
     };
-    match apply(&script) {
-        Ok(ApplyOutcome::Applied) => Outcome::ok(format!(
-            "已隔离本机，放行 {}",
-            cmd.allow_endpoints.join(", ")
-        )),
-        Ok(ApplyOutcome::AppliedAfterTimeout) => Outcome::ok(format!(
+    let applied = match apply(&script) {
+        Ok(ApplyOutcome::Applied) => format!("已隔离本机，放行 {}", cmd.allow_endpoints.join(", ")),
+        Ok(ApplyOutcome::AppliedAfterTimeout) => format!(
             "已隔离本机（提交确认超时，复核已生效），放行 {}",
             cmd.allow_endpoints.join(", ")
-        )),
-        Ok(ApplyOutcome::UncertainPreserved) => Outcome::ok(format!(
+        ),
+        Ok(ApplyOutcome::UncertainPreserved) => format!(
             "本机隔离提交超时且复核与清理均未确认清除，保守按已生效保留自动解封租约，放行 {}",
             cmd.allow_endpoints.join(", ")
-        )),
-        Err(e) => Outcome::failed(e),
-    }
+        ),
+        Err(e) => return Outcome::failed(e),
+    };
+    // 隔离表重启即丢，平台却还当主机在隔离中：落盘一份，开机后由 restore 原样载入
+    Outcome::ok(match save_state(&saved(), &script) {
+        Ok(()) => applied,
+        Err(e) => format!("{applied}；隔离规则未能落盘（{e}），主机重启后不会保留"),
+    })
 }
 
 pub fn unisolate(_cmd: &Command) -> Outcome {
+    // 先删落盘副本再删表：副本删不掉就不解除，免得表删了、重启后又被 restore 隔离回去
+    if let Err(e) = clear_state(&saved()) {
+        return Outcome::failed(format!("解除隔离失败：隔离规则副本删不掉（{e}）"));
+    }
     match unisolate_table(TABLE) {
         Ok(UnisolateOutcome::Removed) => Outcome::ok("已解除隔离"),
         Ok(UnisolateOutcome::AlreadyAbsent) => Outcome::ok("本机当前未处于隔离状态"),
@@ -222,6 +228,60 @@ fn unisolate_table_with(
             }
         }
     }
+}
+
+/// 隔离规则的落盘副本：存的就是下发时生成的 nft 脚本（先建再删再建，重复载入幂等）
+fn saved() -> std::path::PathBuf {
+    crate::enroll::default_env_file().with_file_name("isolation.nft")
+}
+
+fn save_state(path: &std::path::Path, script: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension("nft.tmp");
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        f.write_all(script.as_bytes()).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn clear_state(path: &std::path::Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// 开机后恢复主机隔离：有落盘副本、内核里没有隔离表就原样载入。
+/// 表已存在（agent 重启而主机没重启）不动它；解除隔离时副本已删，不会误隔离
+pub fn restore() -> Option<String> {
+    restore_with(&saved(), || table_state(TABLE), apply)
+}
+
+fn restore_with(
+    path: &std::path::Path,
+    check: impl FnOnce() -> TableState,
+    apply: impl FnOnce(&str) -> Result<ApplyOutcome, String>,
+) -> Option<String> {
+    if !path.exists() || check() == TableState::Present {
+        return None;
+    }
+    let script = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return Some(format!("读不到隔离规则副本 {}：{e}", path.display())),
+    };
+    Some(match apply(&script) {
+        Ok(_) => format!("已从 {} 恢复开机前的主机隔离", path.display()),
+        Err(e) => format!("恢复主机隔离失败：{e}"),
+    })
 }
 
 /// 本机当前是否处于隔离：隔离表还在
@@ -785,6 +845,65 @@ fn run_nft_with_timeout_raw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("openxdr-isolation-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn isolation_state_round_trips_and_clear_is_idempotent() {
+        let dir = state_dir();
+        let path = dir.join("isolation.nft");
+        save_state(&path, "add table inet openxdr_isolation\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "add table inet openxdr_isolation\n"
+        );
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(!path.with_extension("nft.tmp").exists());
+        clear_state(&path).unwrap();
+        assert!(!path.exists());
+        clear_state(&path).unwrap(); // 没有副本也算解除成功
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn restore_loads_saved_script_only_when_table_missing() {
+        let dir = state_dir();
+        let path = dir.join("isolation.nft");
+        let never = |_: &str| -> Result<ApplyOutcome, String> { panic!("不该载入") };
+
+        // 没有副本（从未隔离或已解除）：不查不载
+        assert!(restore_with(&path, || panic!("不该查表"), never).is_none());
+
+        save_state(&path, "script").unwrap();
+        // agent 重启而主机没重启：表还在，不动它
+        assert!(restore_with(&path, || TableState::Present, never).is_none());
+
+        // 主机重启后表没了：原样载入副本
+        let mut loaded = String::new();
+        let msg = restore_with(
+            &path,
+            || TableState::Absent,
+            |s| {
+                loaded = s.to_string();
+                Ok(ApplyOutcome::Applied)
+            },
+        );
+        assert!(msg.unwrap().contains("已从"));
+        assert_eq!(loaded, "script");
+
+        // 查不清表状态也按缺失处理：脚本先建再删再建，重复载入无害
+        let msg = restore_with(&path, || TableState::Unknown, |_| Err("nft 坏了".into()));
+        assert!(msg.unwrap().contains("恢复主机隔离失败"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn rules(allow: &[&str]) -> String {
         let v: Vec<String> = allow.iter().map(|s| s.to_string()).collect();

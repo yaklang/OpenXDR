@@ -110,6 +110,12 @@ fn pump(
         let n = match sock.recv(&mut buf) {
             Ok(n) => n,
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
+            // 接收缓冲溢出：内核丢了一批事件，套接字照常可用。记一笔丢失接着读，
+            // 不能当成通道坏了退出——那样要等活性检测重建，期间一条都收不到
+            Err(err) if err.raw_os_error() == Some(libc::ENOBUFS) => {
+                tx.lost();
+                continue;
+            }
             Err(_) => {
                 tx.capability("process", "netlink", "unavailable");
                 return;
@@ -135,7 +141,7 @@ fn pump(
             let (resolved_exe, exe_sha256, login, username) = if d.activity == ACTIVITY_LAUNCH {
                 let resolved = resolve_launch_exe(d.pid, d.exe.as_deref(), &d.name);
                 let eff_exe = resolved.as_deref().or(d.exe.as_deref());
-                let sha = eff_exe.and_then(hash::exe_sha256);
+                let sha = eff_exe.and_then(|e| hash::proc_exe_sha256(d.pid, e));
                 let login = LoginProbe::from_of(sshsession::of(d.pid, d.ppid));
                 let user = username_of(d.pid);
                 (resolved, Some(sha), login, user)
@@ -350,6 +356,7 @@ impl Socket {
             return Err(io::Error::last_os_error());
         }
         let sock = Self(fd);
+        sock.grow_rcvbuf();
 
         // SAFETY: sockaddr_nl 只含整数字段，全零是合法值，也是内核要求的初值（nl_pid 为 0 交给内核分配）。
         let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
@@ -369,6 +376,27 @@ impl Socket {
             return Err(io::Error::last_os_error());
         }
         Ok(sock)
+    }
+
+    /// 接收缓冲放大到 4 MiB，扛住 exec 风暴。有 CAP_NET_ADMIN 用 SO_RCVBUFFORCE 越过 rmem_max，
+    /// 不行再退 SO_RCVBUF（内核按 rmem_max 截）；都失败就用默认值，不影响采集
+    fn grow_rcvbuf(&self) {
+        const RCVBUF: libc::c_int = 4 * 1024 * 1024;
+        for opt in [libc::SO_RCVBUFFORCE, libc::SO_RCVBUF] {
+            // SAFETY: self.0 是有效套接字；optval 指向栈上的 c_int，长度如实传入，setsockopt 只读它
+            let rc = unsafe {
+                libc::setsockopt(
+                    self.0,
+                    libc::SOL_SOCKET,
+                    opt,
+                    &RCVBUF as *const _ as *const libc::c_void,
+                    size_of::<libc::c_int>() as libc::socklen_t,
+                )
+            };
+            if rc == 0 {
+                return;
+            }
+        }
     }
 
     /// 告诉内核开始推送进程事件。不发这条订阅消息，socket 上什么都收不到。

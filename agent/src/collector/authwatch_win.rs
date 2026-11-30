@@ -11,7 +11,7 @@
 //! Event Log API 拉取是唯一正路。只订阅未来事件——存量历史不是事件。
 //! 需要管理员或 Event Log Readers 权限，权限不够只降级警告，不影响其他采集。
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_NO_MORE_ITEMS, GetLastError, HANDLE, WAIT_FAILED, WAIT_TIMEOUT,
@@ -57,35 +57,53 @@ const POWERSHELL_QUERY: &str = "*[System[(EventID=4104)]]";
 pub fn spawn(agent_id: String, sink: EventSink) {
     let (sec_id, sec_sink) = (agent_id.clone(), sink.clone());
     std::thread::spawn(move || {
-        if let Err(e) = subscribe(
-            &sec_id,
+        keep_subscribed(
             &sec_sink,
-            "Security",
-            SECURITY_QUERY,
-            "登录/安全日志监控: Security 日志 4624/4625/4648/4719/4720/4726/4732/1102",
-            parse_security_event,
-        ) {
-            sec_sink.capability("auth", "event-log-security", "unavailable");
-            eprintln!("登录/安全日志监控不可用（EvtSubscribe 错误码 {e}），需要管理员权限");
-        }
+            || {
+                subscribe(
+                    &sec_id,
+                    &sec_sink,
+                    "Security",
+                    SECURITY_QUERY,
+                    "登录/安全日志监控: Security 日志 4624/4625/4648/4719/4720/4726/4732/1102",
+                    parse_security_event,
+                )
+            },
+            |e, new| {
+                sec_sink.capability("auth", "event-log-security", "unavailable");
+                if new {
+                    eprintln!(
+                        "登录/安全日志监控不可用（Event Log 错误码 {e}），需要管理员权限，稍后重订"
+                    );
+                }
+            },
+        );
     });
     // 4104 依赖组策略开启 Script Block Logging，默认可能未启用——
     // 订阅失败只打日志，不影响 Security 主路
     std::thread::spawn(move || {
-        if let Err(e) = subscribe(
-            &agent_id,
+        keep_subscribed(
             &sink,
-            POWERSHELL_CHANNEL,
-            POWERSHELL_QUERY,
-            "PowerShell 脚本块监控: 4104 Script Block Logging",
-            parse_script_block,
-        ) {
-            sink.capability("powershell", "event-log-4104", "unavailable");
-            eprintln!(
-                "PowerShell 脚本块监控不可用（EvtSubscribe 错误码 {e}），\
-                 可能未启用 Script Block Logging，不影响登录监控"
-            );
-        }
+            || {
+                subscribe(
+                    &agent_id,
+                    &sink,
+                    POWERSHELL_CHANNEL,
+                    POWERSHELL_QUERY,
+                    "PowerShell 脚本块监控: 4104 Script Block Logging",
+                    parse_script_block,
+                )
+            },
+            |e, new| {
+                sink.capability("powershell", "event-log-4104", "unavailable");
+                if new {
+                    eprintln!(
+                        "PowerShell 脚本块监控不可用（Event Log 错误码 {e}），\
+                         可能未启用 Script Block Logging，不影响登录监控，稍后重订"
+                    );
+                }
+            },
+        );
     });
 }
 
@@ -93,8 +111,51 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// 订阅出错后按退避重订，直到上报侧关闭（断线重连、配置切换后旧的一轮采集随之退出）。
+/// EventLog 服务重启会让进行中的订阅失效，不重订这条通道就永久失明。
+/// 退避 5 秒起、翻倍到 60 秒；订阅撑过 60 秒才断的，退避回到起点。
+/// on_error 每次失败都调，第二个参数表示错误码与上次不同（只在变化时打日志，免得刷屏）
+fn keep_subscribed(
+    sink: &EventSink,
+    mut run: impl FnMut() -> Result<(), u32>,
+    mut on_error: impl FnMut(u32, bool),
+) {
+    const MIN_BACKOFF: Duration = Duration::from_secs(5);
+    const MAX_BACKOFF: Duration = Duration::from_secs(60);
+    let mut backoff = MIN_BACKOFF;
+    let mut last = None;
+    loop {
+        let started = Instant::now();
+        let Err(e) = run() else {
+            return; // 上报侧关闭
+        };
+        if sink.is_closed() {
+            return;
+        }
+        if started.elapsed() >= MAX_BACKOFF {
+            backoff = MIN_BACKOFF;
+            last = None;
+        }
+        on_error(e, last != Some(e));
+        last = Some(e);
+        // 分段睡，上报侧关闭时一秒内退出
+        let deadline = Instant::now() + backoff;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            if left.is_zero() || sink.is_closed() {
+                break;
+            }
+            std::thread::sleep(left.min(Duration::from_secs(1)));
+        }
+        if sink.is_closed() {
+            return;
+        }
+        backoff = (backoff * 2).min(MAX_BACKOFF);
+    }
+}
+
 /// 订阅一个通道并循环取事件，每条 XML 交给 parse 归一化后发出。
-/// 仅在订阅建立失败时返回 Err（错误码）；正常情况循环到上报侧关闭为止。
+/// 订阅建立失败或中途取事件出错（如 EventLog 服务重启）时返回 Err（错误码）；
+/// 正常情况循环到上报侧关闭为止。
 fn subscribe(
     agent_id: &str,
     sink: &EventSink,
@@ -596,17 +657,25 @@ fn parse_script_block(xml: &str, agent_id: &str) -> Option<AgentEvent> {
 /// 新采集能力只读取未来事件，不启用或修改 Sysmon 本身的采集策略。
 pub fn spawn_sysmon(agent_id: String, sink: EventSink) {
     std::thread::spawn(move || {
-        if let Err(error) = subscribe(
-            &agent_id,
+        keep_subscribed(
             &sink,
-            "Microsoft-Windows-Sysmon/Operational",
-            "*[System[(EventID=8) or (EventID=10) or (EventID=25)]]",
-            "Sysmon 8/10/25 事件监控",
-            parse_sysmon,
-        ) {
-            sink.capability("sysmon", "event-log-sysmon-8-10-25", "unavailable");
-            eprintln!("Sysmon 订阅失败（{error}），请检查安装、配置与读取权限");
-        }
+            || {
+                subscribe(
+                    &agent_id,
+                    &sink,
+                    "Microsoft-Windows-Sysmon/Operational",
+                    "*[System[(EventID=8) or (EventID=10) or (EventID=25)]]",
+                    "Sysmon 8/10/25 事件监控",
+                    parse_sysmon,
+                )
+            },
+            |error, new| {
+                sink.capability("sysmon", "event-log-sysmon-8-10-25", "unavailable");
+                if new {
+                    eprintln!("Sysmon 订阅失败（{error}），请检查安装、配置与读取权限，稍后重订");
+                }
+            },
+        );
     });
 }
 fn parse_sysmon(xml: &str, agent_id: &str) -> Option<AgentEvent> {

@@ -76,6 +76,7 @@ async fn agent() {
         .unwrap_or_else(|err| exit(&format!("无法打开事件缓存：{err}")));
     status::provision();
     respond::netblock::restore();
+    respond::restore_isolation();
     tokio::spawn(status::serve(queue.health.clone()));
     let cached = delivery::access(&queue, |spool| spool.session())
         .await
@@ -479,17 +480,12 @@ async fn command_stream(
         let opened = match verified {
             Ok(v) => v,
             Err(detail) => {
-                // 不占执行回执：伪造的指令或时钟异常不配消耗真实指令的 ID
-                eprintln!("拒绝指令 {}: {detail}", sealed.id);
-                let _ = tx
-                    .send(pb::CommandResult {
-                        agent_id: agent_id.clone(),
-                        command_id: sealed.id,
-                        status: pb::command_result::Status::Failed as i32,
-                        detail,
-                        ..Default::default()
-                    })
-                    .await;
+                // 只记日志不回执：外层 id 未经签名认证，伪造信封带上真实指令的 id 抢先回 Failed，
+                // 就能让 server 把真指令记成终态。被拒的真指令没有回执，由 server 的 janitor 按超时未回执收尾
+                eprintln!(
+                    "拒绝未通过验签的指令（外层 id {:?}，未认证）: {detail}",
+                    sealed.id
+                );
                 continue;
             }
         };

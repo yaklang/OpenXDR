@@ -1127,6 +1127,7 @@ mod winreg {
         const ERROR_MORE_DATA: u32 = 234;
         const INIT_VALUE_BYTES: usize = 4096;
         const MAX_VALUE_BYTES: usize = 256 * 1024;
+        const MAX_VALUE_NAME_CHARS: usize = 16384;
 
         let Some(key) = Key::open(root, key) else {
             return Vec::new();
@@ -1136,15 +1137,16 @@ mod winreg {
         let mut out = Vec::new();
         let mut index = 0u32;
         let mut data = vec![0u8; INIT_VALUE_BYTES];
+        // 值名上限 16383 字符加结尾 NUL：缓冲一次给足，超长名字的值（攻击者可故意起 600 字符的名）不会因名字放不下被跳过
+        let mut name = vec![0u16; MAX_VALUE_NAME_CHARS];
         loop {
-            let mut name = [0u16; 512];
             let mut name_len = name.len() as u32;
             let mut kind = 0u32;
             if data.len() > INIT_VALUE_BYTES {
                 data.resize(INIT_VALUE_BYTES, 0);
             }
             let mut data_len = data.len() as u32;
-            // SAFETY: handle 是有效键句柄；name 是栈上数组，data 是堆上 Vec，name_len / data_len
+            // SAFETY: handle 是有效键句柄；name 与 data 是堆上 Vec，name_len / data_len
             // 如实给出各自容量，系统最多写这么多并回填所需长度；保留参数传空指针。
             let mut rc = unsafe {
                 RegEnumValueW(
@@ -1179,7 +1181,7 @@ mod winreg {
                     };
                 }
                 if rc == ERROR_MORE_DATA {
-                    // 单值超过上限（或键名过长 / 并发变大），跳过本项继续枚举后续项
+                    // 单值超过上限（或并发变大），跳过本项继续枚举后续项
                     index += 1;
                     continue;
                 }

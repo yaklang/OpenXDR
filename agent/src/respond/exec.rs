@@ -37,6 +37,10 @@ pub async fn run(cmd: &Command) -> Outcome {
         Ok(c) => c,
         Err(e) => return Outcome::failed(format!("启动失败: {e}")),
     };
+    // spawn 后立刻记下 pid（即进程组号）：wait() 回收 sh 之后 child.id() 就成了 None，
+    // 而 `cmd &` 留下的后台进程还占着输出管道，超时时只能靠它整组杀掉。
+    // 组里还有进程活着，进程组号就不会被复用
+    let pgid = child.id();
 
     let (out, err) = (child.stdout.take(), child.stderr.take());
     let collected = tokio::time::timeout(timeout, async {
@@ -45,7 +49,7 @@ pub async fn run(cmd: &Command) -> Outcome {
     .await;
 
     let Ok(((stdout, out_cut), (stderr, err_cut), waited)) = collected else {
-        kill_tree(&mut child).await;
+        kill_tree(&mut child, pgid).await;
         return Outcome::failed(format!("超过 {:?} 未结束，已终止", timeout));
     };
     let code = match waited {
@@ -104,12 +108,15 @@ fn shell(line: &str) -> Proc {
 }
 
 /// Windows 上只杀 PowerShell 本身，它拉起的子进程不随之结束（原型阶段可接受）。
-async fn kill_tree(child: &mut Child) {
+/// pgid 是 spawn 时记下的 pid：sh 已被回收时组里可能还有后台进程，照样要杀
+async fn kill_tree(child: &mut Child, pgid: Option<u32>) {
     #[cfg(unix)]
-    if let Some(pid) = child.id() {
+    if let Some(pid) = pgid {
         // SAFETY: kill 只读取参数；负 pid 表示整个进程组
         unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
     }
+    #[cfg(not(unix))]
+    let _ = pgid;
     let _ = child.kill().await;
 }
 
@@ -310,23 +317,10 @@ mod tests {
         assert!(r.output.truncated);
     }
 
+    /// 等 pid 文件里记的后台进程消失；被 init 收尸前可能短暂停在僵尸态
     #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn timeout_kills_background_children_too() {
-        let dir = std::env::temp_dir().join(format!("openxdr-exec-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let pid_file = dir.join("bg.pid");
-        let mut c = exec(&format!(
-            "sleep 30 & echo $! > {}; wait",
-            pid_file.display()
-        ));
-        c.timeout_ms = 300;
-        let r = run(&c).await;
-        assert_eq!(r.status, Status::Failed);
-        assert!(r.detail.contains("已终止"));
-
-        // 后台 sleep 与 sh 同组，应一并被 SIGKILL；被 init 收尸前可能短暂停在僵尸态
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
+    async fn assert_killed(dir: &std::path::Path, pid_file: &std::path::Path) {
+        let pid = std::fs::read_to_string(pid_file).unwrap();
         let stat = format!("/proc/{}/stat", pid.trim());
         let running = || {
             std::fs::read_to_string(&stat)
@@ -344,7 +338,44 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let alive = running();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(dir);
         assert!(!alive, "后台子进程没有随进程组被杀");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn timeout_kills_background_children_too() {
+        let dir = std::env::temp_dir().join(format!("openxdr-exec-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("bg.pid");
+        let mut c = exec(&format!(
+            "sleep 30 & echo $! > {}; wait",
+            pid_file.display()
+        ));
+        c.timeout_ms = 300;
+        let r = run(&c).await;
+        assert_eq!(r.status, Status::Failed);
+        assert!(r.detail.contains("已终止"));
+        // 后台 sleep 与 sh 同组，应一并被 SIGKILL
+        assert_killed(&dir, &pid_file).await;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn timeout_kills_background_children_after_shell_exits() {
+        // sh 立刻退出并被 wait() 回收，后台 sleep 仍占着 stdout：超时时 child.id() 已是 None，
+        // 必须按 spawn 时记下的进程组号去杀
+        let dir = std::env::temp_dir().join(format!("openxdr-exec-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("bg.pid");
+        let mut c = exec(&format!(
+            "sleep 30 & echo $! > {}; echo hi",
+            pid_file.display()
+        ));
+        c.timeout_ms = 300;
+        let r = run(&c).await;
+        assert_eq!(r.status, Status::Failed);
+        assert!(r.detail.contains("已终止"));
+        assert_killed(&dir, &pid_file).await;
     }
 }
