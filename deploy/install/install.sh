@@ -14,7 +14,8 @@
 set -eu
 
 VERSION=${OPENXDR_VERSION:-__OPENXDR_VERSION__}
-[ "$VERSION" = "__OPENXDR_VERSION__" ] && VERSION=latest
+# 没经发版替换（直接用仓库里的脚本）就装最新版；只匹配前缀，避免发版时连这里一起替换
+case $VERSION in __OPENXDR_*) VERSION=latest ;; esac
 DIR=${OPENXDR_DIR:-/opt/openxdr}
 REPO=https://github.com/yaklang/OpenXDR
 if [ "$VERSION" = latest ]; then BASE=${OPENXDR_BASE_URL:-$REPO/releases/latest/download}; else BASE=${OPENXDR_BASE_URL:-$REPO/releases/download/$VERSION}; fi

@@ -166,8 +166,11 @@ services:
       context: ./web
       args:
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    # nginx 只在启动时解析一次 server：server 重建后 web 跟着重启（须执行不带服务名的 docker compose up -d）
     depends_on:
-      - server
+      server:
+        condition: service_started
+        restart: true
     ports:
       - "5173:80"
 

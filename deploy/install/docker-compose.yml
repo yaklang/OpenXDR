@@ -93,6 +93,10 @@ services:
     volumes:
       - ./certs:/certs:ro
       - deception-control:/run/openxdr/deception
+    # web 的 nginx 只在启动时解析一次 server：地址固定，单独重建 server 后控制台才不会 502
+    networks:
+      default:
+        ipv4_address: 172.31.250.250
     ports:
       - "8081:8081"
 
@@ -123,8 +127,11 @@ services:
     image: ghcr.io/yaklang/openxdr-web:${OPENXDR_VERSION:-latest}
     restart: unless-stopped
     logging: *default-logging
+    # 旧安装升级时 server 从动态地址换到固定地址，web 跟着重启才会重新解析
     depends_on:
-      - server
+      server:
+        condition: service_started
+        restart: true
 
   caddy:
     image: caddy:2.11.7-alpine
