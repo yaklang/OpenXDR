@@ -1632,8 +1632,16 @@ export const createAgentSession = async (body: {
   subjects?: string[]
 }): Promise<AgentSession> => (await send('POST', '/api/agent-sessions', body)).json()
 
-export const fetchSessionMessages = (id: string, afterSeq = 0) =>
-  get<SessionMessage[]>(`/api/agent-sessions/${id}/messages${afterSeq ? `?afterSeq=${afterSeq}` : ''}`)
+// 旧版补证会话把 assistant 的 content 存成了字符串（库里仍有），在这里统一成分段数组，各处都按 PiMessage 用
+const normalizeMessage = (m: SessionMessage): SessionMessage => {
+  const content: unknown = m.content.content
+  return m.content.role === 'assistant' && typeof content === 'string'
+    ? { ...m, content: { ...m.content, content: [{ type: 'text', text: content }] } }
+    : m
+}
+
+export const fetchSessionMessages = async (id: string, afterSeq = 0) =>
+  (await get<SessionMessage[]>(`/api/agent-sessions/${id}/messages${afterSeq ? `?afterSeq=${afterSeq}` : ''}`)).map(normalizeMessage)
 
 // 发消息只是让后台开跑：会话切到 running 就返回，运行不随页面走；进度靠轮询会话与消息
 export const startSessionMessage = (id: string, prompt: string) =>

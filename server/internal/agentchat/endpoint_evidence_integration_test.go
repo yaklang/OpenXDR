@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"openxdr/server/ent/commandpolicy"
+	"openxdr/server/ent/sessionmessage"
 	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/commandreview"
 	"openxdr/server/internal/response"
@@ -164,6 +165,22 @@ func TestEndpointEvidenceEndToEndWithTriageAndFailClosedBoundaries(t *testing.T)
 		!strings.Contains(reviewerSawMaterial, triage.TemplateLinuxAuthJournal) ||
 		!strings.Contains(reviewerSawMaterial, "不代表原事件操作已获人工批准或合法") {
 		t.Fatalf("审计员材料缺少可信 SessionMessage 任务上下文: %s", reviewerSawMaterial)
+	}
+	// 补证说明按 Pi 消息格式（分段数组）存，会话页才打得开；审计员仍读得到它
+	if !strings.Contains(reviewerSawMaterial, "现按固定只读模板") {
+		t.Fatalf("审计员材料缺少补证说明: %s", reviewerSawMaterial)
+	}
+	assistants := db.SessionMessage.Query().Where(sessionmessage.RoleEQ("assistant")).AllX(ctx)
+	if len(assistants) == 0 {
+		t.Fatal("应写入补证说明")
+	}
+	for _, m := range assistants {
+		var msg struct {
+			Content []struct{ Type, Text string } `json:"content"`
+		}
+		if err := json.Unmarshal(m.Content, &msg); err != nil || len(msg.Content) != 1 || msg.Content[0].Type != "text" || msg.Content[0].Text == "" {
+			t.Fatalf("assistant 消息应是分段数组: %s %v", m.Content, err)
+		}
 	}
 
 	// 审计员批准路径：真实进入 Hub 通道并完成回执，输出 >4096B 被截断至 4096B 且 truncated=true

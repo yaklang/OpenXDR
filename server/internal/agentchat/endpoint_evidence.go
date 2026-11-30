@@ -307,6 +307,7 @@ func (s *Service) recordEndpointEvidenceSessionMessages(ctx context.Context, ses
 	if err := s.DB.SessionMessage.Create().SetSessionID(sessionID).SetSeq(1).SetRole("user").SetContent(userRaw).Exec(ctx); err != nil {
 		return err
 	}
-	assistantRaw, _ := json.Marshal(map[string]any{"role": "assistant", "content": intentText})
+	// Pi 的 assistant 消息 content 只能是分段数组，写成字符串会话页会崩
+	assistantRaw, _ := json.Marshal(map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": intentText}}})
 	return s.DB.SessionMessage.Create().SetSessionID(sessionID).SetSeq(2).SetRole("assistant").SetContent(assistantRaw).Exec(ctx)
 }
