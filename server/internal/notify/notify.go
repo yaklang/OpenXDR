@@ -44,7 +44,8 @@ type Notifier struct {
 	start time.Time
 	// 上次打"通知未送达"日志的时刻
 	warned time.Time
-	// 同一规则的推送节流：窗口内只推第一条，其余攒成一条汇总（进程内状态，重启后从头算）
+	// 同一规则的推送节流：窗口内只推第一条，其余攒成一条汇总。每轮从库里读（见 loadBursts）：
+	// 攒下的事件已落通知标记，只留在进程内的话一重启就没了
 	bursts map[string]*burst
 }
 
@@ -54,8 +55,8 @@ const burstWindow = 15 * time.Minute
 
 // burst 一条规则的节流状态：上次推送时刻与窗口内攒下的消息
 type burst struct {
-	last time.Time
-	held []Message
+	Last time.Time `json:"last"`
+	Held []Message `json:"held,omitempty"`
 }
 
 // burstKey 事件标题是「规则 @ 主机」，按规则合并
@@ -71,42 +72,52 @@ func urgent(m Message) bool {
 	return m.Verdict == "malicious" || slices.Contains(m.ActionCodes, "review_response")
 }
 
-// hold 窗口内同规则已推过的，攒起来不即时推；返回 true 表示已攒下
+// hold 窗口内同规则已推过的，攒起来不即时推；返回 true 表示已攒下。
+// 窗口到期但汇总还没推出去的也继续攒，不能另开窗口把它们丢掉
 func (n *Notifier) hold(m Message, now time.Time) bool {
-	if urgent(m) {
-		return false
-	}
-	if n.bursts == nil {
-		n.bursts = map[string]*burst{}
-	}
 	b := n.bursts[burstKey(m.Title)]
-	if b == nil || now.Sub(b.last) >= burstWindow {
-		n.bursts[burstKey(m.Title)] = &burst{last: now}
+	if urgent(m) || b == nil || (len(b.Held) == 0 && now.Sub(b.Last) >= burstWindow) {
 		return false
 	}
-	b.held = append(b.held, m)
+	// 上一轮攒下后没来得及落通知标记的会再来一次，换成最新内容
+	if i := slices.IndexFunc(b.Held, func(h Message) bool { return h.IncidentID == m.IncidentID }); i >= 0 {
+		b.Held[i] = m
+	} else {
+		b.Held = append(b.Held, m)
+	}
 	return true
 }
 
-// flush 窗口到期的规则把攒下的合成一条汇总推出去；推不出去的留到下一轮
-func (n *Notifier) flush(ctx context.Context, t Target, now time.Time) {
-	for key, b := range n.bursts {
-		if now.Sub(b.last) < burstWindow {
-			continue
-		}
-		if len(b.held) == 0 {
-			delete(n.bursts, key)
-			continue
-		}
-		body := digest(key, b.held, t.LinkBase)
-		if err := send(ctx, n.Client, t.URL, t.Format, payload(t.Format, Text{Title: key, Body: body}, body)); err != nil {
-			n.Settings.Record(ctx, err)
-			slog.Error("webhook 汇总推送失败，下周期重试", "rule", key, "err", err)
-			continue
-		}
-		n.Settings.Record(ctx, nil)
-		b.last, b.held = now, nil
+// opened 即时推送成功后开窗口；紧急事件不参与节流
+func (n *Notifier) opened(m Message, now time.Time) {
+	if !urgent(m) {
+		n.bursts[burstKey(m.Title)] = &burst{Last: now}
 	}
+}
+
+// flush 窗口到期的规则把攒下的合成一条汇总推出去；推不出去的留到下一轮
+func (n *Notifier) flush(ctx context.Context, t Target, now time.Time) error {
+	for key, b := range n.bursts {
+		if now.Sub(b.Last) < burstWindow {
+			continue
+		}
+		if len(b.Held) == 0 {
+			delete(n.bursts, key)
+		} else {
+			body := digest(key, b.Held, t.LinkBase)
+			if err := send(ctx, n.Client, t.URL, t.Format, payload(t.Format, Text{Title: key, Body: body}, body)); err != nil {
+				n.Settings.Record(ctx, err)
+				slog.Error("webhook 汇总推送失败，下周期重试", "rule", key, "err", err)
+				continue
+			}
+			n.Settings.Record(ctx, nil)
+			b.Last, b.Held = now, nil
+		}
+		if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // digest 汇总正文：每个事件一行（主机、AI 判定、级别），最多列 20 行
@@ -205,7 +216,10 @@ func (n *Notifier) sweep(ctx context.Context) error {
 	}
 	if target.URL == "" {
 		n.start = time.Time{}
-		return n.Settings.clearSince(ctx)
+		return n.Settings.clearEnabled(ctx)
+	}
+	if n.bursts, err = n.Settings.loadBursts(ctx); err != nil {
+		return err
 	}
 	if n.start.IsZero() {
 		if n.start, err = n.Settings.since(ctx); err != nil {
@@ -260,6 +274,10 @@ func (n *Notifier) sweep(ctx context.Context) error {
 			continue
 		}
 		if n.hold(msg, time.Now()) {
+			// 先存下再落标记：中途出错最多重来一次，不会丢
+			if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
+				return err
+			}
 			if err := n.markNotified(ctx, inc); err != nil {
 				return err
 			}
@@ -267,16 +285,18 @@ func (n *Notifier) sweep(ctx context.Context) error {
 		}
 		if err := n.post(ctx, target, msg); err != nil {
 			slog.Error("webhook 推送失败，下周期重试", "incident", inc.ID, "err", err)
-			delete(n.bursts, burstKey(msg.Title))
 			continue
 		}
 		if err := n.markNotified(ctx, inc); err != nil {
 			return err
 		}
+		n.opened(msg, time.Now())
+		if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
+			return err
+		}
 		slog.Info("incident 已推送", "id", inc.ID)
 	}
-	n.flush(ctx, target, time.Now())
-	return nil
+	return n.flush(ctx, target, time.Now())
 }
 
 // decide 是否推送。返回 (false, "wait") 表示暂缓，(false, 其他) 表示静默跳过。
