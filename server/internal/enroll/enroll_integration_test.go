@@ -3,6 +3,7 @@
 package enroll
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -10,14 +11,18 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"openxdr/server/ent"
+	"openxdr/server/ent/hook"
 	"openxdr/server/internal/testdb"
 )
 
@@ -194,5 +199,47 @@ func TestEnrollWithCABundle(t *testing.T) {
 	pool.AppendCertsFromPEM(newPEM)
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		t.Fatalf("应由接入 CA 签发：%v", err)
+	}
+}
+
+// 同一令牌批量装机：同名并发只建一条资产，不同主机互相冲突时重试后都能接入，次数一次不少
+func TestConcurrentEnroll(t *testing.T) {
+	ctx, client := testdb.New(t)
+	// 建资产前停一下，让各路都先查到「没有」再去建
+	client.Asset.Use(func(next ent.Mutator) ent.Mutator {
+		return hook.AssetFunc(func(hctx context.Context, m *ent.AssetMutation) (ent.Value, error) {
+			if m.Op().Is(ent.OpCreate) {
+				time.Sleep(50 * time.Millisecond)
+			}
+			return next.Mutate(hctx, m)
+		})
+	})
+	g := client.Group.Create().SetName("batch").SaveX(ctx)
+	s := &Service{DB: client, GRPCURL: "http://xdr:8081", OnlineWindow: time.Minute}
+	if reason := s.Disabled(); reason != "" {
+		t.Fatal(reason)
+	}
+	token, issued, err := s.Issue(ctx, g.ID, "admin", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := []string{"same", "same", "same", "same"}
+	for i := range 16 {
+		hosts = append(hosts, fmt.Sprintf("host-%d", i))
+	}
+	var wg sync.WaitGroup
+	for _, h := range hosts {
+		wg.Go(func() {
+			if _, _, err := s.Enroll(ctx, token, Request{Hostname: h, OS: "linux"}); err != nil {
+				t.Errorf("%s 接入失败：%v", h, err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := client.Asset.Query().CountX(ctx); n != 17 {
+		t.Errorf("应有 17 条资产，实际 %d", n)
+	}
+	if n := client.EnrollToken.GetX(ctx, issued.ID).Uses; n != len(hosts) {
+		t.Errorf("令牌使用次数应为 %d，实际 %d", len(hosts), n)
 	}
 }

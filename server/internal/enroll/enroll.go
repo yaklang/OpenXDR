@@ -156,13 +156,8 @@ func (s *Service) Enroll(ctx context.Context, token string, req Request) (*ent.A
 	if reason := s.Disabled(); reason != "" {
 		return nil, Grant{}, errors.New(reason)
 	}
-	tx, err := s.DB.Tx(ctx)
-	if err != nil {
-		return nil, Grant{}, err
-	}
-	defer tx.Rollback()
 	// 先验令牌：没有有效令牌的请求碰不到后面任何逻辑，也拿不到更具体的报错
-	t, err := tx.EnrollToken.Query().Where(enrolltoken.TokenHashEQ(hash(token))).Only(ctx)
+	t, err := s.DB.EnrollToken.Query().Where(enrolltoken.TokenHashEQ(hash(token))).Only(ctx)
 	if err != nil || t.Revoked || time.Now().After(t.ExpiresAt) {
 		return nil, Grant{}, ErrToken
 	}
@@ -182,28 +177,31 @@ func (s *Service) Enroll(ctx context.Context, token string, req Request) (*ent.A
 			return nil, Grant{}, err
 		}
 	}
-	a, err := tx.Asset.Query().Where(asset.HostnameEQ(req.Hostname)).First(ctx)
-	switch {
-	case ent.IsNotFound(err):
-		a, err = tx.Asset.Create().SetHostname(req.Hostname).SetOs(req.OS).SetGroupID(t.GroupID).Save(ctx)
-	case err != nil:
-	case a.GroupID != nil && *a.GroupID != t.GroupID:
-		return nil, Grant{}, ErrMoved
-	case kind == KindAgent && a.AgentID != nil && time.Since(a.LastSeen) < s.OnlineWindow && a.SilentSince == nil:
-		return nil, Grant{}, ErrOnline
-	case kind == KindSensor && a.SensorSeen != nil && time.Since(*a.SensorSeen) < s.OnlineWindow:
-		return nil, Grant{}, ErrSensor
-	default:
-		// 用令牌重新接入是管理员的明确动作：下线的主机就此恢复
-		a, err = a.Update().SetGroupID(t.GroupID).ClearRetiredAt().ClearRetiredBy().ClearRetiredReason().Save(ctx)
-	}
-	if err != nil {
+	var a *ent.Asset
+	if err := Serializable(ctx, s.DB, func(tx *ent.Tx) error {
+		var err error
+		a, err = tx.Asset.Query().Where(asset.HostnameEQ(req.Hostname)).First(ctx)
+		switch {
+		case ent.IsNotFound(err):
+			a, err = tx.Asset.Create().SetHostname(req.Hostname).SetOs(req.OS).SetGroupID(t.GroupID).Save(ctx)
+		case err != nil:
+		case a.GroupID != nil && *a.GroupID != t.GroupID:
+			return ErrMoved
+		case kind == KindAgent && a.AgentID != nil && time.Since(a.LastSeen) < s.OnlineWindow && a.SilentSince == nil:
+			return ErrOnline
+		case kind == KindSensor && a.SensorSeen != nil && time.Since(*a.SensorSeen) < s.OnlineWindow:
+			return ErrSensor
+		default:
+			// 用令牌重新接入是管理员的明确动作：下线的主机就此恢复
+			a, err = a.Update().SetGroupID(t.GroupID).ClearRetiredAt().ClearRetiredBy().ClearRetiredReason().Save(ctx)
+		}
+		return err
+	}); err != nil {
 		return nil, Grant{}, err
 	}
-	if err := tx.EnrollToken.UpdateOne(t).AddUses(1).Exec(ctx); err != nil {
-		return nil, Grant{}, err
-	}
-	if err := tx.Commit(); err != nil {
+	a = a.Unwrap()
+	// 不放进上面的事务：同一令牌批量装机时都要改这一行，会互相冲突
+	if err := s.DB.EnrollToken.UpdateOne(t).AddUses(1).Exec(ctx); err != nil {
 		return nil, Grant{}, err
 	}
 

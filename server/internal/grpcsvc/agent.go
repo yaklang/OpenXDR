@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -90,32 +89,18 @@ func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.Reg
 	return resp, nil
 }
 
-// assetByHostname 按主机名取资产，没有就建。查与建放在同一个可串行化事务里（做法同 hostimport）：
-// 同名首次注册并发时后提交的那个报序列化冲突，重来一次就能看到先建的那条，不会建出两条同名资产
+// assetByHostname 按主机名取资产，没有就建。查与建在同一个可串行化事务里，同名首次注册并发时只建一条
 func assetByHostname(ctx context.Context, db *ent.Client, hostname, osName string) (*ent.Asset, error) {
-	for attempt := 1; ; attempt++ {
-		a, err := assetByHostnameTx(ctx, db, hostname, osName)
-		var pgErr *pgconn.PgError
-		if err == nil || attempt >= 5 || !errors.As(err, &pgErr) || pgErr.Code != "40001" {
-			return a, err
+	var a *ent.Asset
+	err := enroll.Serializable(ctx, db, func(tx *ent.Tx) error {
+		var err error
+		a, err = tx.Asset.Query().Where(asset.HostnameEQ(hostname)).First(ctx)
+		if ent.IsNotFound(err) {
+			a, err = tx.Asset.Create().SetHostname(hostname).SetOs(osName).Save(ctx)
 		}
-	}
-}
-
-func assetByHostnameTx(ctx context.Context, db *ent.Client, hostname, osName string) (*ent.Asset, error) {
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	a, err := tx.Asset.Query().Where(asset.HostnameEQ(hostname)).First(ctx)
-	if ent.IsNotFound(err) {
-		a, err = tx.Asset.Create().SetHostname(hostname).SetOs(osName).Save(ctx)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return a.Unwrap(), nil
