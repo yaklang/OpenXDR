@@ -40,7 +40,7 @@ type Notifier struct {
 	// MaxTriageWait 等研判结论最多这么久，零值按 maxTriageWait
 	MaxTriageWait time.Duration
 
-	// 推送目标启用的时刻；未配置目标时为零值
+	// 推送目标启用的时刻（Settings.since 的缓存，每次接手任务重新读）；未配置目标时为零值
 	start time.Time
 	// 上次打"通知未送达"日志的时刻
 	warned time.Time
@@ -160,6 +160,8 @@ func (n *Notifier) Run(ctx context.Context) {
 	if n.Client == nil {
 		n.Client = &http.Client{Timeout: 10 * time.Second}
 	}
+	// 别的节点执行期间可能停用又启用过，不能沿用上次接手时的缓存
+	n.start = time.Time{}
 	ticker := time.NewTicker(n.Interval)
 	defer ticker.Stop()
 	for {
@@ -197,13 +199,18 @@ type verdict struct {
 }
 
 func (n *Notifier) sweep(ctx context.Context) error {
-	target := n.Settings.Load(ctx)
+	target, err := n.Settings.Current(ctx)
+	if err != nil {
+		return err
+	}
 	if target.URL == "" {
 		n.start = time.Time{}
-		return nil
+		return n.Settings.clearSince(ctx)
 	}
 	if n.start.IsZero() {
-		n.start = time.Now()
+		if n.start, err = n.Settings.since(ctx); err != nil {
+			return err
+		}
 	}
 	incidents, err := n.DB.Incident.Query().
 		Where(incident.NotifiedAtIsNil(), incident.Not(review.DecoyOnly())).
@@ -585,7 +592,7 @@ type Text struct {
 	Link  string `json:"link,omitempty"`
 }
 
-// Webhook 推送任意文本，与 incident 通知共用目标与格式。未配置目标时 Send 什么都不做。
+// Webhook 推送任意文本，与 incident 通知共用目标与格式。未配置目标时 Send 什么都不做；配置读不出来时报错，不当作发送成功。
 type Webhook struct {
 	Settings *Settings
 	Client   *http.Client
@@ -594,8 +601,11 @@ type Webhook struct {
 // Send 的 path 是控制台内的相对链接，如 /?session=…，有链接前缀时才拼出来。
 // 结果计入通知健康；SendTo（发送测试）不计，未保存的配置不代表当前渠道。
 func (h *Webhook) Send(ctx context.Context, title, body, path string) error {
-	target := h.Settings.Load(ctx)
-	err := h.SendTo(ctx, target, title, body, path)
+	target, err := h.Settings.Current(ctx)
+	if err != nil {
+		return err
+	}
+	err = h.SendTo(ctx, target, title, body, path)
 	if target.URL != "" {
 		h.Settings.Record(ctx, err)
 	}

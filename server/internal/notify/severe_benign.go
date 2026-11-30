@@ -22,7 +22,10 @@ const severeBenignEvery = 24 * time.Hour
 
 // severeBenignDigest 距上次汇总满一天、且有待确认的高危良性事件时推一条汇总
 func (n *Notifier) severeBenignDigest(ctx context.Context, now time.Time) error {
-	t := n.Settings.Load(ctx)
+	t, err := n.Settings.Current(ctx)
+	if err != nil {
+		return err
+	}
 	if t.URL == "" {
 		return nil
 	}

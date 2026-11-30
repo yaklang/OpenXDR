@@ -22,7 +22,10 @@ const questionsEvery = 24 * time.Hour
 // questionDigest 距上次推送满一天、且有待答问题时推一条：问题数、按主题一行摘要、控制台链接。
 // 链接不带任何能直接作答的令牌，作答只在控制台；当天没问题就不发
 func (n *Notifier) questionDigest(ctx context.Context, now time.Time) error {
-	t := n.Settings.Load(ctx)
+	t, err := n.Settings.Current(ctx)
+	if err != nil {
+		return err
+	}
 	if t.URL == "" {
 		return nil
 	}
