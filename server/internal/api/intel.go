@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -57,25 +58,64 @@ func writeBodyError(w http.ResponseWriter, err error, badMsg string) {
 	http.Error(w, badMsg, http.StatusBadRequest)
 }
 
+// existingIntel 已在库里的情报键：导入时同来源的刷新级别与到期，别的来源的不碰。
+type existingIntel struct {
+	id     uuid.UUID
+	source string
+}
+
 // existingIntelKeys 按导入集合分批查库中已存在的 (kind, value) 键，避免整表加载。
-func existingIntelKeys(ctx context.Context, db *ent.Client, byKind map[string][]string) (map[string]bool, error) {
-	seen := make(map[string]bool)
+func existingIntelKeys(ctx context.Context, db *ent.Client, byKind map[string][]string) (map[string]existingIntel, error) {
+	seen := make(map[string]existingIntel)
 	for kind, vals := range byKind {
 		for start := 0; start < len(vals); start += intelBatchChunk {
 			end := min(start+intelBatchChunk, len(vals))
 			rows, err := db.Intel.Query().
 				Where(entintel.KindEQ(entintel.Kind(kind)), entintel.ValueIn(vals[start:end]...)).
-				Select(entintel.FieldKind, entintel.FieldValue).
+				Select(entintel.FieldID, entintel.FieldKind, entintel.FieldValue, entintel.FieldSource).
 				All(ctx)
 			if err != nil {
 				return nil, err
 			}
 			for _, row := range rows {
-				seen[string(row.Kind)+":"+row.Value] = true
+				seen[string(row.Kind)+":"+row.Value] = existingIntel{row.ID, row.Source}
 			}
 		}
 	}
 	return seen, nil
+}
+
+func isFeedSource(source string) bool { return strings.HasPrefix(source, "feed:") }
+
+type intelSourceCount struct {
+	Source string `json:"source"`
+	Count  int    `json:"count"`
+}
+
+// revokeIntelNotIn 撤销某来源下不在 keep（kind:value）里的条目，返回撤销条数。
+func revokeIntelNotIn(ctx context.Context, tx *ent.Tx, source string, keep map[string]bool) (int, error) {
+	rows, err := tx.Intel.Query().
+		Where(entintel.SourceEQ(source)).
+		Select(entintel.FieldID, entintel.FieldKind, entintel.FieldValue).
+		All(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var stale []uuid.UUID
+	for _, row := range rows {
+		if !keep[string(row.Kind)+":"+row.Value] {
+			stale = append(stale, row.ID)
+		}
+	}
+	revoked := 0
+	for start := 0; start < len(stale); start += intelBatchChunk {
+		n, err := tx.Intel.Delete().Where(entintel.IDIn(stale[start:min(start+intelBatchChunk, len(stale))]...)).Exec(ctx)
+		if err != nil {
+			return revoked, err
+		}
+		revoked += n
+	}
+	return revoked, nil
 }
 
 type intelRow struct {
@@ -126,6 +166,8 @@ func mapIntel(api *http.ServeMux, db *ent.Client, store *intel.Store) {
 			Severity int16  `json:"severity"`
 			// 有效期天数，0 表示长期有效
 			ExpiresInDays int `json:"expiresInDays"`
+			// 替换该来源：本次清单里没有的旧条目一并撤销
+			Replace bool `json:"replace"`
 		}
 		if err := decodeIntelBody(w, r, maxIntelImportBytes, &body); err != nil {
 			writeBodyError(w, err, "text 必填")
@@ -137,6 +179,11 @@ func mapIntel(api *http.ServeMux, db *ent.Client, store *intel.Store) {
 		}
 		if body.Source == "" {
 			body.Source = "import"
+		}
+		// feed: 前缀归订阅同步所有，导入写进去会被当成订阅条目刷新、清理
+		if isFeedSource(body.Source) {
+			http.Error(w, "来源不能以 feed: 开头", http.StatusBadRequest)
+			return
 		}
 		if body.Severity == 0 {
 			body.Severity = 4
@@ -183,6 +230,11 @@ func mapIntel(api *http.ServeMux, db *ent.Client, store *intel.Store) {
 			http.Error(w, "没有可导入的条目", http.StatusBadRequest)
 			return
 		}
+		// 一条有效值都没有还替换，等于清空整个来源，多半是贴错了
+		if body.Replace && len(candidates) == 0 {
+			http.Error(w, "没有有效条目，拒绝替换该来源", http.StatusBadRequest)
+			return
+		}
 
 		existing, err := existingIntelKeys(r.Context(), db, byKind)
 		if err != nil {
@@ -190,42 +242,100 @@ func mapIntel(api *http.ServeMux, db *ent.Client, store *intel.Store) {
 			return
 		}
 
+		// 同来源重复导入就是更新：刷新级别与到期；别的来源（手工、其他导入、订阅）已有的值跳过不抢
 		var fresh []candidate
+		var refresh []uuid.UUID
 		for _, c := range candidates {
-			if existing[c.kind+":"+c.value] {
+			e, ok := existing[c.kind+":"+c.value]
+			switch {
+			case !ok:
+				fresh = append(fresh, c)
+			case e.source == body.Source:
+				refresh = append(refresh, e.id)
+			default:
 				skipped++
-				continue
 			}
-			fresh = append(fresh, c)
 		}
-		// 分块写入放在同一事务里：某块失败就整体回滚，不留下半截导入
-		if len(fresh) > 0 {
-			err := withTx(r, db, func(tx *ent.Tx) error {
-				for start := 0; start < len(fresh); start += intelBatchChunk {
-					creates := make([]*ent.IntelCreate, 0, intelBatchChunk)
-					for _, c := range fresh[start:min(start+intelBatchChunk, len(fresh))] {
-						creates = append(creates, tx.Intel.Create().
-							SetKind(entintel.Kind(c.kind)).
-							SetValue(c.value).
-							SetSource(body.Source).
-							SetSeverity(body.Severity).
-							SetNillableExpiresAt(expires))
-					}
-					if _, err := tx.Intel.CreateBulk(creates...).Save(r.Context()); err != nil {
-						return err
-					}
+		// 新建、刷新、替换放在同一事务里：某步失败就整体回滚，不留下半截导入
+		var revoked int
+		err = withTx(r, db, func(tx *ent.Tx) error {
+			for start := 0; start < len(fresh); start += intelBatchChunk {
+				creates := make([]*ent.IntelCreate, 0, intelBatchChunk)
+				for _, c := range fresh[start:min(start+intelBatchChunk, len(fresh))] {
+					creates = append(creates, tx.Intel.Create().
+						SetKind(entintel.Kind(c.kind)).
+						SetValue(c.value).
+						SetSource(body.Source).
+						SetSeverity(body.Severity).
+						SetNillableExpiresAt(expires))
 				}
-				return nil
-			})
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
+				if _, err := tx.Intel.CreateBulk(creates...).Save(r.Context()); err != nil {
+					return err
+				}
 			}
-			store.Reload(r.Context())
+			for start := 0; start < len(refresh); start += intelBatchChunk {
+				upd := tx.Intel.Update().
+					Where(entintel.IDIn(refresh[start:min(start+intelBatchChunk, len(refresh))]...)).
+					SetSeverity(body.Severity)
+				if expires == nil {
+					upd.ClearExpiresAt()
+				} else {
+					upd.SetExpiresAt(*expires)
+				}
+				if _, err := upd.Save(r.Context()); err != nil {
+					return err
+				}
+			}
+			if !body.Replace {
+				return nil
+			}
+			n, err := revokeIntelNotIn(r.Context(), tx, body.Source, inBatch)
+			revoked = n
+			return err
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
-		imported := len(fresh)
-		audit.Log(r.Context(), db, r, "intel_imported", body.Source, "")
-		writeJSON(w, map[string]int{"imported": imported, "skipped": skipped})
+		store.Reload(r.Context())
+		audit.Log(r.Context(), db, r, "intel_imported", body.Source,
+			fmt.Sprintf("imported=%d updated=%d revoked=%d", len(fresh), len(refresh), revoked))
+		writeJSON(w, map[string]int{"imported": len(fresh), "updated": len(refresh), "skipped": skipped, "revoked": revoked})
+	})
+
+	// 来源分组：列表只回最近 500 条，按来源的条数要以库为准，批量撤销前给人看清范围
+	api.HandleFunc("GET /api/intel/sources", func(w http.ResponseWriter, r *http.Request) {
+		var out []intelSourceCount
+		err := db.Intel.Query().
+			Where(entintel.Not(entintel.SourceHasPrefix("feed:"))).
+			GroupBy(entintel.FieldSource).
+			Aggregate(ent.Count()).
+			Scan(r.Context(), &out)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if out == nil {
+			out = []intelSourceCount{}
+		}
+		writeJSON(w, out)
+	})
+
+	// 按来源批量撤销：与单条撤销同为硬删，订阅条目归订阅管理，不在这里删
+	api.HandleFunc("DELETE /api/intel", func(w http.ResponseWriter, r *http.Request) {
+		source := r.URL.Query().Get("source")
+		if source == "" || isFeedSource(source) {
+			http.Error(w, "source 必填，且不能是订阅来源", http.StatusBadRequest)
+			return
+		}
+		n, err := db.Intel.Delete().Where(entintel.SourceEQ(source)).Exec(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		store.Reload(r.Context())
+		audit.Log(r.Context(), db, r, "intel_source_deleted", source, fmt.Sprintf("revoked=%d", n))
+		writeJSON(w, map[string]int{"revoked": n})
 	})
 
 	api.HandleFunc("POST /api/intel", func(w http.ResponseWriter, r *http.Request) {

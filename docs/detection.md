@@ -148,7 +148,9 @@ sensor 与 syslog 路径结构相同，仅去重指纹与资产归属不同
   `matched_count`/`last_matched_at`；周期 reload（`INTEL_RELOAD_SECONDS`
   默认 30s），API 增删后立即 reload（`store.go:127,154-180`）
 - **导入**：`detectKind` 自动识别——IP 字面量→ip；32/40/64 位十六进制
-  →hash；其余→domain；重复条目跳过（`api/intel.go:205-214`）
+  →hash；其余→domain。同来源重复导入即更新（刷新 severity 与 `expires_at`，不产生重复），
+  其他来源已有的值跳过；`replace` 时同一事务内撤销该来源下本次清单没有的旧条目。
+  `feed:` 前缀的来源保留给订阅，导入与按来源撤销（`DELETE /api/intel?source=`）都拒绝（`api/intel.go`）
 - **订阅**（`intel/feeds.go`）：内置 `Catalog` 四个公开源（Feodo / ThreatFox /
   URLhaus / ET compromised）；ThreatFox 与 URLhaus 使用认证导出，前者读取单 CSV 的 ZIP，
   压缩包与解压内容各限 50 MiB，拒绝多文件或损坏包。密钥来自外部情报配置或 `ABUSE_CH_AUTH_KEY`。开关存 `settings.intel_feeds`（从未保存过时全开），
@@ -772,7 +774,7 @@ POST /api/commands → Hub.Issue 落 command 行并发往 agent 指令通道
   不阻断（`audit/audit.go:39-53`）。action 全清单：`login / login_failed /
   login_throttled / logout / incident_status / command_issued /
   suppression_created / suppression_deleted / intel_created /
-  intel_imported / intel_deleted / intel_feeds_updated / intel_feeds_synced / agent_config_set / user_created /
+  intel_imported / intel_deleted / intel_source_deleted / intel_feeds_updated / intel_feeds_synced / agent_config_set / user_created /
   user_deleted / password_reset / auto_response / auto_response_skipped /
   auto_response_failed`
 

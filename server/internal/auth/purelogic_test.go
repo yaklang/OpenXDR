@@ -24,6 +24,8 @@ func TestMinRoleRouteTable(t *testing.T) {
 		{"POST", "/api/intel", "admin"},
 		{"POST", "/api/intel/import", "admin"},
 		{"DELETE", "/api/intel/123", "admin"},
+		{"DELETE", "/api/intel", "admin"},
+		{"GET", "/api/intel/sources", "viewer"},
 		{"POST", "/api/intel/threatbook/lookup", "analyst"},
 		{"PUT", "/api/containments/config", "admin"},
 		{"GET", "/api/containments/status", "viewer"},

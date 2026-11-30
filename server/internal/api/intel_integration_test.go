@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"openxdr/server/ent"
+	entintel "openxdr/server/ent/intel"
 	"openxdr/server/internal/intel"
 	"openxdr/server/internal/response"
 	"openxdr/server/internal/sigma"
@@ -150,5 +151,122 @@ func TestAPIIntelCreate(t *testing.T) {
 	}
 	if res["imported"] != 1 || res["skipped"] != 3 {
 		t.Errorf("期望 imported=1 skipped=3，实际 %+v", res)
+	}
+}
+
+func importIntelJSON(t *testing.T, ts *httptest.Server, req map[string]any) (int, map[string]int) {
+	t.Helper()
+	payload, _ := json.Marshal(req)
+	resp, err := postJSON(ts, "/api/intel/import", string(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var res map[string]int
+	if resp.StatusCode == 200 {
+		if err := json.Unmarshal(out, &res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return resp.StatusCode, res
+}
+
+// 同来源重复导入是更新：刷新级别与到期、不产生重复；别的来源已有的值跳过不抢；
+// replace 撤销本次清单里没有的旧条目，只动这个来源。
+func TestAPIIntelImportUpsertAndReplace(t *testing.T) {
+	ts, client := intelHandler(t)
+	ctx := t.Context()
+	client.Intel.Create().SetKind("ip").SetValue("9.9.9.9").SetSource("manual").SaveX(ctx)
+
+	code, res := importIntelJSON(t, ts, map[string]any{"text": "1.2.3.4\nevil.example.net\n9.9.9.9\n", "source": "MISP", "severity": 3, "expiresInDays": 7})
+	if code != 200 || res["imported"] != 2 || res["updated"] != 0 || res["skipped"] != 1 {
+		t.Fatalf("首次导入 code=%d res=%v", code, res)
+	}
+
+	code, res = importIntelJSON(t, ts, map[string]any{"text": "1.2.3.4\n9.9.9.9\nnew.example.net\n", "source": "MISP", "severity": 5})
+	if code != 200 || res["imported"] != 1 || res["updated"] != 1 || res["skipped"] != 1 || res["revoked"] != 0 {
+		t.Fatalf("重复导入 code=%d res=%v", code, res)
+	}
+	row := client.Intel.Query().Where(entintel.ValueEQ("1.2.3.4")).OnlyX(ctx)
+	if row.Severity != 5 || row.ExpiresAt != nil {
+		t.Errorf("同来源重复导入应刷新级别与到期，实际 severity=%d expires=%v", row.Severity, row.ExpiresAt)
+	}
+	if n := client.Intel.Query().Where(entintel.SourceEQ("MISP")).CountX(ctx); n != 3 {
+		t.Fatalf("不替换时旧条目保留，MISP 应 3 条，实际 %d", n)
+	}
+	if src := client.Intel.Query().Where(entintel.ValueEQ("9.9.9.9")).OnlyX(ctx).Source; src != "manual" {
+		t.Errorf("别的来源的条目不应被抢走，实际 source=%s", src)
+	}
+
+	code, res = importIntelJSON(t, ts, map[string]any{"text": "new.example.net\n", "source": "MISP", "replace": true})
+	if code != 200 || res["updated"] != 1 || res["revoked"] != 2 {
+		t.Fatalf("替换导入 code=%d res=%v", code, res)
+	}
+	if n := client.Intel.Query().Where(entintel.SourceEQ("MISP")).CountX(ctx); n != 1 {
+		t.Errorf("替换后 MISP 应只剩 1 条，实际 %d", n)
+	}
+	if n := client.Intel.Query().Where(entintel.SourceEQ("manual")).CountX(ctx); n != 1 {
+		t.Errorf("替换不应动别的来源，manual 实际 %d", n)
+	}
+
+	// 没有有效条目还替换会清空来源，拒绝；feed: 来源归订阅所有，拒绝
+	if code, _ := importIntelJSON(t, ts, map[string]any{"text": "10.0.0.1\n", "source": "MISP", "replace": true}); code != 400 {
+		t.Errorf("无有效条目的替换应 400，得到 %d", code)
+	}
+	if code, _ := importIntelJSON(t, ts, map[string]any{"text": "1.2.3.4\n", "source": "feed:feodo"}); code != 400 {
+		t.Errorf("feed: 来源导入应 400，得到 %d", code)
+	}
+}
+
+// 按来源批量撤销：只删该来源，订阅条目与别的来源不受影响；来源分组计数以库为准且不含订阅。
+func TestAPIIntelRevokeSource(t *testing.T) {
+	ts, client := intelHandler(t)
+	ctx := t.Context()
+	for i := range 3 {
+		client.Intel.Create().SetKind("domain").SetValue(fmt.Sprintf("m%d.example.net", i)).SetSource("MISP").SaveX(ctx)
+	}
+	client.Intel.Create().SetKind("domain").SetValue("keep.example.net").SetSource("manual").SaveX(ctx)
+	client.Intel.Create().SetKind("domain").SetValue("feed.example.net").SetSource("feed:feodo").SaveX(ctx)
+
+	_, body := get(t, ts, "/api/intel/sources")
+	var sources []intelSourceCount
+	if err := json.Unmarshal(body, &sources); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, s := range sources {
+		counts[s.Source] = s.Count
+	}
+	if len(counts) != 2 || counts["MISP"] != 3 || counts["manual"] != 1 {
+		t.Fatalf("来源分组应为 MISP=3 manual=1，实际 %v", counts)
+	}
+
+	for _, q := range []string{"", "?source=", "?source=feed:feodo"} {
+		resp, err := doReq(t, ts, "DELETE", "/api/intel"+q, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 400 {
+			t.Errorf("DELETE /api/intel%s 应 400，得到 %d", q, resp.StatusCode)
+		}
+	}
+
+	resp, err := doReq(t, ts, "DELETE", "/api/intel?source=MISP", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var res map[string]int
+	if resp.StatusCode != 200 || json.Unmarshal(out, &res) != nil || res["revoked"] != 3 {
+		t.Fatalf("批量撤销 status=%d body=%s", resp.StatusCode, out)
+	}
+	if n := client.Intel.Query().CountX(ctx); n != 2 {
+		t.Errorf("应只剩 manual 与订阅各 1 条，实际 %d", n)
+	}
+	if n := client.AuditLog.Query().CountX(ctx); n == 0 {
+		t.Error("批量撤销应记审计")
 	}
 }

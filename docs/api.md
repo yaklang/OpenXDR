@@ -66,8 +66,10 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 | POST | `/api/intel/threatbook/lookup` | 微步公网 IP 分析（analyst/admin），body `{ip}`；成功返回供应商、标签、原始依据、查询时间、缓存到期和缓存命中标记。400 参数错误，429 本地额度耗尽，503 未配置密钥，502 上游/查询失败；不会自动加入 IOC 库 |
 | GET | `/api/intel` | IOC 清单（含命中计数） |
 | POST | `/api/intel` | 单条：`{"kind":"ip\|domain\|hash","value","source","severity","note","expiresInDays"}`，kind 缺省自动识别 |
-| POST | `/api/intel/import` | 批量：`{"text":"一行一条","source","severity","expiresInDays"}`，类型自动识别，重复跳过，`#` 行忽略 |
+| POST | `/api/intel/import` | 批量：`{"text":"一行一条","source","severity","expiresInDays","replace"}`，类型自动识别，`#` 行忽略；同来源重复导入即更新级别与有效期（不产生重复），其他来源已有的值跳过；`replace:true` 撤销该来源下本次没出现的旧条目。返回 `{imported,updated,skipped,revoked}`；来源不能以 `feed:` 开头 |
+| GET | `/api/intel/sources` | 自定义与导入情报按来源分组：`[{source,count}]`（不含订阅） |
 | DELETE | `/api/intel/{id}` | 删除 |
+| DELETE | `/api/intel?source=<来源>` | 撤销该来源全部条目（admin，硬删，记审计 `intel_source_deleted`），返回 `{revoked}`；来源为空或以 `feed:` 开头返回 400 |
 | GET | `/api/intel/feeds` | 情报订阅：`{feeds:[{id,name,url,severity,enabled,count,hits,syncedAt,attemptedAt,error}], hits:[命中过的订阅情报], intervalHours}`。`syncedAt` 为最近成功、`attemptedAt` 为最近尝试；配置读取失败返回 500。`/api/intel` 列表不含订阅条目 |
 | PUT | `/api/intel/feeds` | `{"enabled":["feodo",...]}` 保存开关并立即同步（admin）；必须提供数组，全部关闭用 `{"enabled":[]}`，缺失或 null 返回 400，不修改配置 |
 | POST | `/api/intel/feeds/sync` | 立即同步（admin） |

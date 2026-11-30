@@ -1382,11 +1382,18 @@ export async function importIntel(body: {
   source?: string
   severity?: number
   expiresInDays?: number
-}): Promise<{ imported: number; skipped: number }> {
+  replace?: boolean
+}): Promise<{ imported: number; updated: number; skipped: number; revoked: number }> {
   const r = await post('/api/intel/import', body)
   if (!r.ok) await fail(r)
   return r.json()
 }
+
+// 自定义与导入情报按来源分组的条数（以库为准，不含订阅）
+export const fetchIntelSources = () => get<{ source: string; count: number }[]>('/api/intel/sources')
+
+export const revokeIntelSource = async (source: string): Promise<{ revoked: number }> =>
+  (await send('DELETE', `/api/intel?source=${encodeURIComponent(source)}`)).json()
 
 export async function deleteIntel(id: string): Promise<void> {
   const r = await fetch(`/api/intel/${id}`, { method: 'DELETE' })

@@ -1,9 +1,9 @@
 import { ThreatBookLookup } from '../components/ThreatBookLookup'
 import { ImportOutlined, SyncOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { App, Button, Card, Empty, Flex, Form, Input, InputNumber, List, Modal, Popconfirm, Select, Space, Spin, Switch, Table, Tag, Typography } from 'antd'
+import { App, Button, Card, Checkbox, Empty, Flex, Form, Input, InputNumber, List, Modal, Popconfirm, Select, Space, Spin, Switch, Table, Tag, Typography } from 'antd'
 import { useMemo, useRef, useState } from 'react'
-import { deleteIntel, fetchIntel, fetchIntelFeeds, importIntel, saveIntelFeeds, syncIntelFeeds, type IntelRow } from '../api'
+import { deleteIntel, fetchIntel, fetchIntelFeeds, fetchIntelSources, importIntel, revokeIntelSource, saveIntelFeeds, syncIntelFeeds, type IntelRow } from '../api'
 import { useSession } from '../app/session'
 import { LoadError } from '../components/LoadError'
 import { Page, STICKY_HEADER, TableCard } from '../components/Page'
@@ -115,9 +115,13 @@ export function IntelPage() {
   const [q, setQ] = useState('')
   const [kindFilter, setKindFilter] = useState('')
   const [sevFilter, setSevFilter] = useState(0)
+  const [sourceFilter, setSourceFilter] = useState('')
   const submitting = useRef(false)
   const [form] = Form.useForm()
   const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ['intel'], queryFn: fetchIntel })
+  // 列表只回最近 500 条，来源条数以库为准，批量撤销确认用它
+  const { data: sources } = useQuery({ queryKey: ['intel', 'sources'], queryFn: fetchIntelSources })
+  const sourceCount = sources?.find(s => s.source === sourceFilter)?.count ?? 0
 
   const kinds = useMemo(() => {
     const set = new Set<string>()
@@ -126,21 +130,22 @@ export function IntelPage() {
   }, [data])
 
   const activeQ = q.trim().toLowerCase()
-  const hasFilters = Boolean(activeQ || kindFilter || sevFilter)
+  const hasFilters = Boolean(activeQ || kindFilter || sevFilter || sourceFilter)
   const rows = useMemo(() => (data ?? []).filter(r =>
+    (!sourceFilter || r.source === sourceFilter) &&
     (!kindFilter || r.kind === kindFilter) &&
     (!sevFilter || r.severity === sevFilter) &&
     (!activeQ || r.value.toLowerCase().includes(activeQ) || (r.source ?? '').toLowerCase().includes(activeQ) || (r.note ?? '').toLowerCase().includes(activeQ))
-  ), [data, kindFilter, sevFilter, activeQ])
+  ), [data, sourceFilter, kindFilter, sevFilter, activeQ])
 
   const refresh = () => client.invalidateQueries({ queryKey: ['intel'] })
-  const doImport = async (v: { text: string; source?: string; expiresInDays?: number }) => {
+  const doImport = async (v: { text: string; source?: string; expiresInDays?: number; replace?: boolean }) => {
     if (submitting.current) return
     submitting.current = true
     setBusy(true)
     try {
-      const r = await importIntel({ text: v.text, source: v.source || undefined, expiresInDays: v.expiresInDays ?? 0 })
-      message.success(t('intelImported', { n: r.imported, skipped: r.skipped }))
+      const r = await importIntel({ text: v.text, source: v.source || undefined, expiresInDays: v.expiresInDays ?? 0, replace: v.replace })
+      message.success(t('intelImported', { n: r.imported, updated: r.updated, skipped: r.skipped, revoked: r.revoked }))
       setImporting(false)
       form.resetFields()
       refresh()
@@ -152,6 +157,9 @@ export function IntelPage() {
     }
   }
   const revoke = (id: string) => deleteIntel(id).then(refresh).catch(e => message.error(errText(e, t)))
+  const revokeSource = (source: string) => revokeIntelSource(source)
+    .then(r => { message.success(t('intelSourceRevoked', { n: r.revoked })); setSourceFilter(''); refresh() })
+    .catch(e => message.error(errText(e, t)))
 
   return (
     <Page
@@ -168,11 +176,18 @@ export function IntelPage() {
           <Space wrap>
             {hasFilters && data && <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>{t('filteredCount', { n: rows.length, total: data.length })}</Typography.Text>}
             <Input.Search allowClear style={{ width: 240 }} placeholder={t('searchIntel')} value={q} onChange={e => setQ(e.target.value)} />
+            <Select aria-label={t('thSource')} style={{ width: 170 }} value={sourceFilter} onChange={setSourceFilter}
+              options={[{ value: '', label: t('allSources') }, ...(sources ?? []).map(s => ({ value: s.source, label: `${s.source} (${s.count})` }))]} />
             <Select aria-label={t('thKind')} style={{ width: 130 }} value={kindFilter} onChange={setKindFilter}
               options={[{ value: '', label: t('allKinds') }, ...kinds.map(k => ({ value: k, label: kindLabel(k, t) }))]} />
             <Select aria-label={t('thSeverity')} style={{ width: 130 }} value={sevFilter} onChange={setSevFilter}
               options={[{ value: 0, label: t('allSeverities') }, ...[5, 4, 3, 2, 1].map(n => ({ value: n, label: t(`sev${n}` as 'sev1') }))]} />
-            {hasFilters && <Button type="link" onClick={() => { setQ(''); setKindFilter(''); setSevFilter(0) }}>{t('resetFilters')}</Button>}
+            {hasFilters && <Button type="link" onClick={() => { setQ(''); setKindFilter(''); setSevFilter(0); setSourceFilter('') }}>{t('resetFilters')}</Button>}
+            {canWrite && sourceFilter && sourceCount > 0 && (
+              <Popconfirm title={t('intelRevokeSourceConfirm', { source: sourceFilter, n: sourceCount })} okButtonProps={{ danger: true }} onConfirm={() => revokeSource(sourceFilter)}>
+                <Button danger>{t('intelRevokeSource', { n: sourceCount })}</Button>
+              </Popconfirm>
+            )}
           </Space>
         }
       >
@@ -211,11 +226,14 @@ export function IntelPage() {
           <Form.Item name="text" label={t('intelIocs')} extra={t('intelImportHint')} rules={[{ required: true, whitespace: true }]}>
             <Input.TextArea rows={8} className="mono" />
           </Form.Item>
-          <Form.Item name="source" label={t('intelSource')}>
+          <Form.Item name="source" label={t('intelSource')} extra={t('intelSourceHint')}>
             <Input />
           </Form.Item>
           <Form.Item name="expiresInDays" label={t('validityDays')} extra={t('validityZero')}>
             <InputNumber min={0} precision={0} style={{ width: 160 }} />
+          </Form.Item>
+          <Form.Item name="replace" valuePropName="checked" extra={t('intelReplaceHint')}>
+            <Checkbox>{t('intelReplace')}</Checkbox>
           </Form.Item>
         </Form>
       </Modal>
