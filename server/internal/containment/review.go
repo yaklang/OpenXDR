@@ -24,7 +24,7 @@ const reviewRetry = time.Hour
 const baselineFrom, baselineTo = 7 * 24 * time.Hour, 24 * time.Hour
 
 const reviewPrompt = `你是自主响应的复核员。平台在没有人参与的情况下自动做了一条封锁或隔离，现在租约到期，你决定解除还是续期。
-只依据给出的事实判断，now 是当前时间，告警只统计本租约期（periodStart 起）、已去掉租约前就在例行出现的规则：
+只依据给出的事实判断，now 是当前时间，告警只统计本租约期（periodStart 起）、已去掉租约前就在例行出现的规则，以及已判定无害的告警：
 - 解除（lift）：租约期间来源与被处置主机上都没有新的攻击迹象，或事实表明这是误报、来源已经清理（容器已不在活动）；
 - 续期（extend）：攻击还在继续、来源仍在活动，或事实不足以判断。拿不准一律续期。
 你只能二选一，不能建议更重的动作。只输出一个 JSON 对象，不要其他文字：
@@ -149,7 +149,7 @@ func (e *Engine) reviewFacts(ctx context.Context, c *ent.Containment) (reviewFac
 }
 
 // briefs 某台主机 since 以来 3 级及以上的告警摘要，最多 20 条；平台指令与已知自动化的不算，
-// 租约前就在这台主机上例行出现的规则也不算（触发这条处置的信号规则除外）
+// 租约前就在这台主机上例行出现的规则也不算（触发这条处置的信号规则除外），已判定无害的也不算（见 harmless）
 func (e *Engine) briefs(ctx context.Context, c *ent.Containment, asset uuid.UUID, since time.Time) ([]alertBrief, error) {
 	background, err := e.DB.Alert.Query().
 		Where(alert.AssetIDEQ(asset), alert.RuleIDNEQ(c.Signal),
@@ -161,17 +161,47 @@ func (e *Engine) briefs(ctx context.Context, c *ent.Containment, asset uuid.UUID
 	rows, err := e.DB.Alert.Query().
 		Where(alert.AssetIDEQ(asset), alert.SeverityGTE(3), alert.CommandIDIsNil(), alert.AutomationIDIsNil(),
 			alert.RuleIDNotIn(background...), alert.Or(alert.LastTsGTE(since), alert.TsGTE(since))).
-		Order(ent.Desc(alert.FieldSeverity)).Limit(20).All(ctx)
+		Order(ent.Desc(alert.FieldSeverity)).WithIncident().All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]alertBrief, len(rows))
-	for i, a := range rows {
+	out := []alertBrief{}
+	for _, a := range rows {
+		if len(out) == 20 {
+			break
+		}
+		if harmless(a, c.Signal) {
+			continue
+		}
 		last := a.Ts
 		if a.LastTs != nil {
 			last = *a.LastTs
 		}
-		out[i] = alertBrief{Rule: a.RuleID, Severity: a.Severity, Count: a.Count, Last: last}
+		out = append(out, alertBrief{Rule: a.RuleID, Severity: a.Severity, Count: a.Count, Last: last})
 	}
 	return out, nil
+}
+
+// harmless 这条告警已经判定无害，不能当作攻击仍在继续的迹象：所在事件按误报结案，或最近一次研判覆盖了它并判为良性。
+// 研判会被诱导，所以严重级告警不认 AI 的良性结论；触发这条处置的信号规则两种都不排除。
+// 按已关闭结案的不算无害：已遏制的真实攻击也是这样结案的
+func harmless(a *ent.Alert, signal string) bool {
+	inc := a.Edges.Incident
+	if inc == nil || a.RuleID == signal {
+		return false
+	}
+	if inc.Status == "false_positive" {
+		return true
+	}
+	last := a.Ts
+	if a.LastTs != nil {
+		last = *a.LastTs
+	}
+	if inc.Status != "triaged" || a.Severity >= 5 || inc.TriagedAt == nil || inc.TriagedAt.Before(last) {
+		return false
+	}
+	var v struct {
+		Verdict string `json:"verdict"`
+	}
+	return json.Unmarshal(inc.AiVerdict, &v) == nil && v.Verdict == "benign"
 }

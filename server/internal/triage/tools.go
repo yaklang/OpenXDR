@@ -50,13 +50,20 @@ var investigationTools = []Tool{
 		},"required":["asset_id"]}`),
 }
 
+// 查库的工具 15 秒足够；端点取证要评审、下发并等主机执行完，另给 30 秒
+const toolTimeout, evidenceToolTimeout = 15 * time.Second, 30 * time.Second
+
 // execTool 执行一次工具调用。错误以文本返回给模型而不是中断研判——
 // 模型能理解"查询失败"并继续，半途而废的研判什么都留不下。
 func (e *Engine) execTool(ctx context.Context, name, args string) string {
 	started := time.Now()
 	var failed bool
 	var out any
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	limit := toolTimeout
+	if name == "collect_endpoint_evidence" {
+		limit = evidenceToolTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	defer func() {
 		if run := timingFrom(ctx); run != nil {

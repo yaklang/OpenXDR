@@ -197,6 +197,21 @@ func TestSevereHostWithoutFactsAsksQuestion(t *testing.T) {
 	if !f.db.Question.Query().Where(question.SubjectKindEQ("asset"), question.SubjectEQ(f.asset.ID.String()), question.StatusEQ("open")).ExistX(f.ctx) {
 		t.Fatal("应向总控提问这台主机的业务")
 	}
+	// 转人工后每轮照样重审：同一个事件不重复提问，换一个事件才算又问一次
+	for range 3 {
+		if _, err := f.r.Review(f.ctx, f.inc.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := f.db.Question.Query().Where(question.SubjectEQ(f.asset.ID.String())).OnlyX(f.ctx)
+	if q.AskedCount != 1 || len(q.Evidence) != 1 {
+		t.Fatalf("同一个事件重复提问：%d 次，证据 %d 条", q.AskedCount, len(q.Evidence))
+	}
+	other := f.db.Incident.Create().SetGraph(json.RawMessage(`{}`)).SaveX(f.ctx)
+	f.r.askHost(f.ctx, other, f.asset.ID, "另一个事件")
+	if q = f.db.Question.GetX(f.ctx, q.ID); q.AskedCount != 2 || len(q.IncidentIds) != 2 {
+		t.Fatalf("另一个事件应并入同一个问题：%d 次，事件 %v", q.AskedCount, q.IncidentIds)
+	}
 }
 
 // 早先转人工的事件每轮照样重审：结不掉的原因变了就改写，原因不变不重复写；人工接管的不动

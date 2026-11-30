@@ -20,10 +20,12 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/approval"
+	entcommand "openxdr/server/ent/command"
 	"openxdr/server/ent/decoyobservation"
 	"openxdr/server/ent/event"
 	"openxdr/server/ent/session"
 	"openxdr/server/internal/authevents"
+	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/eventpart"
 	"openxdr/server/internal/temporal"
 )
@@ -103,6 +105,11 @@ func (j *Janitor) Run(ctx context.Context) {
 			} else if n > 0 {
 				slog.Info("收口过期审批", "expired", n)
 			}
+			if n, err := j.settleCommands(ctx, time.Now()); err != nil {
+				slog.Error("收口没有回执的指令失败", "err", err)
+			} else if n > 0 {
+				slog.Warn("长时间没有回执的指令已记为结果未知", "commands", n)
+			}
 			// 过期会话是纯垃圾：认证早已拒绝它们，行却一直躺在表里
 			if n, err := j.DB.Session.Delete().
 				Where(session.ExpiresAtLT(time.Now())).
@@ -119,6 +126,15 @@ func (j *Janitor) expireApprovals(ctx context.Context, now time.Time) (int, erro
 	return j.DB.Approval.Update().
 		Where(approval.StatusIn(approval.StatusPending, approval.StatusApproved), approval.ExpiresAtLTE(now)).
 		SetStatus(approval.StatusExpired).
+		Save(ctx)
+}
+
+// settleCommands 把过了 UnsettledWindow 仍没有回执的指令记为结果未知：下发途中节点重启或数据库切主会让它们
+// 一直停在 pending / sent。只改状态、不重发，也不写完成时间；agent 之后补交的回执照样能覆盖 unknown
+func (j *Janitor) settleCommands(ctx context.Context, now time.Time) (int, error) {
+	return j.DB.Command.Update().
+		Where(entcommand.StatusIn("pending", "sent"), entcommand.CreatedAtLT(now.Add(-commandgate.UnsettledWindow))).
+		SetStatus("unknown").SetDetail("超过 24 小时没有收到回执，执行结果未知；不会自动重发").
 		Save(ctx)
 }
 

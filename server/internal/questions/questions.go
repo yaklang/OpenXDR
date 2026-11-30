@@ -194,6 +194,19 @@ func Ask(ctx context.Context, db *ent.Client, req Request, now time.Time) (*Resu
 	}
 }
 
+// Raised 同主题的待答问题是否已经记下这个事件（引用记满也算）。按轮重审的调用方先查它：
+// 同一个事件每轮都会走到同一个缺口，照问只会把提问次数刷上去、把证据挤掉
+func Raised(ctx context.Context, db *ent.Client, kind, subjectKind, subject string, incident uuid.UUID) (bool, error) {
+	q, err := db.Question.Query().Where(question.StatusEQ("open"), question.KindEQ(kind), question.SubjectKindEQ(subjectKind), question.SubjectEQ(subject)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(q.IncidentIds, incident) || len(q.IncidentIds) >= maxRefs, nil
+}
+
 func upsert(ctx context.Context, db *ent.Client, req Request, ctxRecords []Record, now time.Time) (*ent.Question, bool, error) {
 	tx, err := db.Tx(ctx)
 	if err != nil {

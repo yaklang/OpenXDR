@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	endpointEvidenceTotalTimeout = 12 * time.Second
-	endpointEvidenceWaitBudget   = 6 * time.Second
-	endpointEvidenceCmdTimeoutMS = 5000
+	// 日志有几 GB 的主机上 journalctl 按时间窗查一次要 7 秒以上，5 秒几乎必然超时。
+	// 总预算 = 评审 5 秒 + 等回执 17 秒 + 余量，须小于研判侧给这个工具的时限（triage.evidenceToolTimeout）
+	endpointEvidenceTotalTimeout = 25 * time.Second
+	endpointEvidenceWaitBudget   = 17 * time.Second
+	endpointEvidenceCmdTimeoutMS = 15000
 )
 
 // CollectEndpointEvidence 执行 triage 受控端点只读模板补证：
@@ -108,7 +110,7 @@ func (s *Service) CollectEndpointEvidence(ctx context.Context, req triage.Endpoi
 		return nil, errors.New("未配置可用的 AI 模型，拒绝执行受控端点取证")
 	}
 
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
 	session, err := s.DB.AgentSession.Create().
 		SetKind("task").
 		SetGroupID(req.GroupID).
@@ -300,7 +302,7 @@ func (s *Service) recordEndpointEvidenceSessionMessages(ctx context.Context, ses
 		"任务目的与边界：平台 AI 研判正在核实该安全事件的缺失遥测，仅限在目标受管 Linux 主机上执行服务端预置的固定只读模板命令以获取认证日志片段、当前进程快照、包管理历史日志或事件关联单容器的 Web 服务日志。"+
 		"本任务由服务端系统受控生成，不代表原事件操作已获人工批准或合法，严禁修改系统状态或读取密钥文件。",
 		req.IncidentID, req.GroupID, host.Hostname, host.ID, req.Template, anchorDesc, windowDesc)
-	intentText := fmt.Sprintf("为补充安全事件 %s 在受管主机 %s (%s) 上的缺失调查上下文，现按固定只读模板 %s 执行只读取证命令（超时 5 秒，只读无副作用）：%s",
+	intentText := fmt.Sprintf("为补充安全事件 %s 在受管主机 %s (%s) 上的缺失调查上下文，现按固定只读模板 %s 执行只读取证命令（超时 15 秒，只读无副作用）：%s",
 		req.IncidentID, host.Hostname, host.ID, req.Template, req.Command)
 
 	userRaw, _ := json.Marshal(map[string]any{"role": "user", "content": taskText})

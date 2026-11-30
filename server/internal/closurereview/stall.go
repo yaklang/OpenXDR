@@ -69,8 +69,14 @@ func (r *Reviewer) handoff(ctx context.Context, id uuid.UUID, reason string, ask
 	return audit.Checked(ctx, r.DB.AuditLog.Create(), Actor, "server", "incident_closure_handoff", id.String(), reason)
 }
 
-// askHost 高危告警所在主机没有写明业务的事实：问管理员这台主机的业务，同主机的问题按主题合并
+// askHost 高危告警所在主机没有写明业务的事实：问管理员这台主机的业务，同主机的问题按主题合并，同一个事件只问一次
 func (r *Reviewer) askHost(ctx context.Context, inc *ent.Incident, hostID uuid.UUID, reason string) {
+	if raised, err := questions.Raised(ctx, r.DB, "authorization", "asset", hostID.String(), inc.ID); err != nil || raised {
+		if err != nil {
+			slog.Warn("结案审计主机事实提问失败", "incident", inc.ID, "err", err)
+		}
+		return
+	}
 	host, err := r.DB.Asset.Get(ctx, hostID)
 	if err != nil {
 		slog.Warn("结案审计主机事实提问失败", "incident", inc.ID, "err", err)

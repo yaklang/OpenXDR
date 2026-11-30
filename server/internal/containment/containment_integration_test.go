@@ -924,6 +924,11 @@ func TestReviewFactsCoverThisPeriodWithoutBackground(t *testing.T) {
 	alertAt("first-period", start.Add(time.Hour), start.Add(time.Hour))
 	f.now = start.Add(49 * time.Hour)
 	alertAt("this-period", f.now.Add(-time.Hour), f.now.Add(-time.Hour))
+	// 已研判良性的例行巡检不算攻击迹象
+	benign := f.client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("triaged").
+		SetAiVerdict(json.RawMessage(`{"verdict":"benign"}`)).SetTriagedAt(f.now).SaveX(f.ctx)
+	f.client.Alert.Create().SetRuleID("asset-inventory").SetSeverity(4).SetAssetID(v.ID).SetIncidentID(benign.ID).
+		SetTs(f.now.Add(-2 * time.Hour)).SetLastTs(f.now.Add(-2 * time.Hour)).SaveX(f.ctx)
 
 	facts, err := e.reviewFacts(f.ctx, block)
 	if err != nil {
