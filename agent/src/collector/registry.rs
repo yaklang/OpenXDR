@@ -115,6 +115,13 @@ pub struct Known {
     pub login: Option<Arc<serde_json::Value>>,
 }
 
+impl Known {
+    /// 进程退场后还能按路径算哈希的程序：容器里的路径在宿主机上是另一个文件，不算
+    pub fn host_exe(self) -> Option<String> {
+        self.exe.filter(|_| self.container.is_none())
+    }
+}
+
 impl ProcessRegistry {
     /// 登记新进程，返回它的 GUID 和父进程 GUID（父未知则 None）。
     pub fn register(&mut self, pid: u32, ppid: Option<u32>) -> (Uuid, Option<Uuid>) {

@@ -942,7 +942,10 @@ fn process_event(
         };
     let sha256 = match exe_sha256 {
         Some(precomputed) => precomputed,
-        None => exe.and_then(hash::exe_sha256),
+        // 容器里的路径在宿主机上是另一个文件，宁可不报
+        None => exe
+            .filter(|_| container.is_none())
+            .and_then(hash::exe_sha256),
     };
     let mut raw = serde_json::json!({
         "activity_id": activity,
