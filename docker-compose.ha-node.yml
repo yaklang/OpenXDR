@@ -113,6 +113,8 @@ services:
       PI_MODEL: ${PI_MODEL:-}
       # Pi 每次模型调用的输出上限；模型服务不接受这么大时调小
       PI_MAX_OUTPUT_TOKENS: ${PI_MAX_OUTPUT_TOKENS:-32768}
+      # 模型的上下文窗口（token），0 用默认值；按模型服务的实际上限设置
+      PI_CONTEXT_WINDOW: ${PI_CONTEXT_WINDOW:-0}
       # 每组近 24 小时 Pi 用量上限（输入加输出 token），0 不限
       PI_GROUP_DAILY_TOKENS: ${PI_GROUP_DAILY_TOKENS:-0}
       # 配置后 Pi 在独立沙箱主机的隔离容器里运行，见 docs/pi-backend.md#沙箱模式

@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Agent } from '@earendil-works/pi-agent-core';
 import { createModels, createProvider } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
+import { contextBudget } from './context-budget.mjs';
 import { modelFallback, noThinking } from './model-fallback.mjs';
 
 const textOf = message => (message?.content || [])
@@ -69,9 +70,13 @@ export async function run(request, send, callTool, signal) {
   }
   const maxTurns = request.max_turns ?? 32;
   const maxTokens = request.max_tokens ?? 32768;
+  const contextWindow = request.context_window || 128000;
   if (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 1000 ||
       !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 65536) {
     throw new Error('max_turns 或 max_tokens 超出范围');
+  }
+  if (!Number.isInteger(contextWindow) || contextWindow < 8192 || contextWindow > 4194304) {
+    throw new Error('context_window 超出范围');
   }
   const tools = request.tools ?? [];
   if (!Array.isArray(tools) || new Set(tools.map(tool => tool.name)).size !== tools.length ||
@@ -90,7 +95,7 @@ export async function run(request, send, callTool, signal) {
       id: request.model, name: request.model, api: 'openai-completions', provider: 'openxdr',
       baseUrl: endpoint.href, reasoning: false, input: ['text'],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: 128000, maxTokens,
+      contextWindow: 0, maxTokens, // 0 关掉 pi-ai 按窗口压低输出上限的算法，改用 contextBudget
       compat: { supportsDeveloperRole: false, supportsReasoningEffort: false },
       ...(sessionHeaders ? { headers: sessionHeaders } : {}),
     }],
@@ -99,7 +104,9 @@ export async function run(request, send, callTool, signal) {
   const routing = modelFallback(request);
   const transport = traced(routing.fetch);
   let limited = false;
+  const budget = contextBudget({ contextWindow, maxTokens, systemPrompt: request.system_prompt, tools });
   const agent = new Agent({
+    transformContext: async messages => budget.fit(messages),
     initialState: {
       model: models.getModel('openxdr', request.model),
       systemPrompt: request.system_prompt || '', thinkingLevel: 'off',
@@ -116,7 +123,7 @@ export async function run(request, send, callTool, signal) {
     toolExecution: 'sequential',
     // 兼容端点不会从 SDK thinkingLevel 推断思考开关，按模型显式关闭，免得思考占满输出额度。
     streamFn: (model, context, options) => models.streamSimple(model, context, {
-      ...options, maxTokens, fetch: transport.fetch,
+      ...options, maxTokens: budget.maxTokens(), fetch: transport.fetch,
       samplingParams: { ...options?.samplingParams, ...noThinking(request.model) },
     }),
     shouldStopAfterTurn: ({ message }) => {
@@ -125,7 +132,11 @@ export async function run(request, send, callTool, signal) {
       return limited;
     },
   });
-  agent.subscribe(event => { routing.annotate(event); send({ type: 'event', event }); });
+  agent.subscribe(event => {
+    if (event.type === 'message_end') budget.observe(event.message);
+    routing.annotate(event);
+    send({ type: 'event', event });
+  });
   const abort = () => agent.abort();
   signal?.throwIfAborted();
   signal?.addEventListener('abort', abort, { once: true });

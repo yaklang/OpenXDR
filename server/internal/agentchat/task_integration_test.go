@@ -92,14 +92,14 @@ func TestRunTaskWrapUp(t *testing.T) {
 			session := db.AgentSession.Create().SetKind("task").SetGroupID(group.ID).
 				SetInitiator(commandgate.SystemActor).SetModel("m").SaveX(ctx)
 			calls := 0
-			service := &Service{DB: db, MaxTokens: 12345, Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
+			service := &Service{DB: db, MaxTokens: 12345, ContextWindow: 65536, Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
 				calls++
 				msg := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"好"}]}}`
 				if err := o(ctx, piruntime.Event{Type: "event", Event: json.RawMessage(msg)}); err != nil {
 					return nil, err
 				}
-				if r.MaxTokens != 12345 {
-					t.Errorf("输出上限应带进每次请求：%d", r.MaxTokens)
+				if r.MaxTokens != 12345 || r.ContextWindow != 65536 {
+					t.Errorf("输出上限与上下文窗口应带进每次请求：%d %d", r.MaxTokens, r.ContextWindow)
 				}
 				if calls == 1 {
 					return &piruntime.Result{StopReason: c.firstStop}, nil
