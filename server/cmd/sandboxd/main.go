@@ -128,20 +128,37 @@ func runHandler(c config) http.Handler {
 		cmd.Stdout = flushWriter{w, rc}
 		var stderr strings.Builder
 		cmd.Stderr = &limited{&stderr, 4096}
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		w.WriteHeader(http.StatusOK)
-		_ = rc.Flush()
 		started := time.Now()
 		if err := cmd.Start(); err != nil {
 			slog.Error("启动沙箱失败", "err", err)
+			http.Error(w, "启动沙箱失败", http.StatusInternalServerError)
 			return
 		}
-		// 平台断开或超时：docker CLI 被杀不会带走容器，必须显式删除
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.WriteHeader(http.StatusOK)
+		_ = rc.Flush()
+		// 平台断开或超时：docker CLI 被杀不会带走容器，必须显式删除；
+		// 若取消发生在容器名尚未注册的极短窗口内，重试 rm -f 并兜底杀掉 CLI，避免孤儿容器与槽位泄漏
 		done := make(chan struct{})
 		go func() {
 			select {
 			case <-ctx.Done():
-				_ = exec.Command(c.docker, "rm", "-f", name).Run()
+				for attempt := 0; attempt < 5; attempt++ {
+					rmCtx, rmCancel := context.WithTimeout(context.Background(), 5*time.Second)
+					rmErr := exec.CommandContext(rmCtx, c.docker, "rm", "-f", name).Run()
+					rmCancel()
+					if rmErr == nil {
+						break
+					}
+					select {
+					case <-done:
+						return
+					case <-time.After(300 * time.Millisecond):
+					}
+				}
+				if cmd.Process != nil {
+					_ = cmd.Process.Kill()
+				}
 			case <-done:
 			}
 		}()

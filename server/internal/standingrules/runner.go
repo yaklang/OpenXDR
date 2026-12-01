@@ -633,10 +633,48 @@ func (r *Runner) reconcilePendingApprovals(ctx context.Context) error {
 				continue
 			}
 			a, err := r.DB.Asset.Get(ctx, run.AssetID)
-			if err != nil || a.RetiredAt != nil || a.GroupID == nil || *a.GroupID != run.GroupID || a.Os == nil || !strings.EqualFold(*a.Os, "linux") {
+			if err != nil {
+				if !ent.IsNotFound(err) {
+					continue // 瞬时数据库错误不作废有效批准，留待下轮重试
+				}
 				_, _ = r.DB.Approval.Update().Where(approval.IDEQ(app.ID), approval.StatusEQ(approval.StatusApproved)).SetStatus(approval.StatusCancelled).Save(ctx)
-				_ = r.finalizeProposalRun(ctx, run, standingrulerun.StatusFailed, uuid.Nil, "目标主机已停用或归组变化，取消下发", now)
+				_ = r.finalizeProposalRun(ctx, run, standingrulerun.StatusFailed, uuid.Nil, "目标主机不存在，取消下发", now)
 				continue
+			}
+			if a.RetiredAt != nil || a.ParkedAt != nil || a.GroupID == nil || *a.GroupID != run.GroupID || a.Os == nil || !strings.EqualFold(*a.Os, "linux") {
+				_, _ = r.DB.Approval.Update().Where(approval.IDEQ(app.ID), approval.StatusEQ(approval.StatusApproved)).SetStatus(approval.StatusCancelled).Save(ctx)
+				_ = r.finalizeProposalRun(ctx, run, standingrulerun.StatusFailed, uuid.Nil, "目标主机已停用、停机保留或归组变化，取消下发", now)
+				continue
+			}
+			rule, err := r.DB.StandingRule.Get(ctx, run.RuleID)
+			if err != nil {
+				if !ent.IsNotFound(err) {
+					continue
+				}
+				_, _ = r.DB.Approval.Update().Where(approval.IDEQ(app.ID), approval.StatusEQ(approval.StatusApproved)).SetStatus(approval.StatusCancelled).Save(ctx)
+				_ = r.finalizeProposalRun(ctx, run, standingrulerun.StatusFailed, uuid.Nil, "对应常设规矩已删除，取消下发", now)
+				continue
+			}
+			if !rule.Enabled {
+				_, _ = r.DB.Approval.Update().Where(approval.IDEQ(app.ID), approval.StatusEQ(approval.StatusApproved)).SetStatus(approval.StatusCancelled).Save(ctx)
+				_ = r.finalizeProposalRun(ctx, run, standingrulerun.StatusFailed, uuid.Nil, "对应常设规矩已停用，取消下发", now)
+				continue
+			}
+			if run.FindingID != nil {
+				f, err := r.DB.Finding.Get(ctx, *run.FindingID)
+				if err != nil {
+					if !ent.IsNotFound(err) {
+						continue
+					}
+					_, _ = r.DB.Approval.Update().Where(approval.IDEQ(app.ID), approval.StatusEQ(approval.StatusApproved)).SetStatus(approval.StatusCancelled).Save(ctx)
+					_ = r.finalizeProposalRun(ctx, run, standingrulerun.StatusFailed, uuid.Nil, "关联待办已删除，取消下发", now)
+					continue
+				}
+				if f.Status != "open" {
+					_, _ = r.DB.Approval.Update().Where(approval.IDEQ(app.ID), approval.StatusEQ(approval.StatusApproved)).SetStatus(approval.StatusCancelled).Save(ctx)
+					_ = r.finalizeProposalRun(ctx, run, standingrulerun.StatusFailed, uuid.Nil, "关联待办已结案，取消下发", now)
+					continue
+				}
 			}
 			if executed >= maxExecs {
 				continue

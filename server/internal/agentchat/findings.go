@@ -215,10 +215,14 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 		}
 		return marshal(map[string]any{"id": f.ID, "status": "resolved"})
 	default:
-		// 仍存在；之前被标成已修复的重新打开
+		// 仍存在；之前被标成已修复的重新打开，刷新 FirstSeen 开启新一轮
 		reopened := f.Status == "resolved"
-		err = f.Update().Where(finding.StatusEQ(f.Status), finding.LastSeenEQ(f.LastSeen), findings.Snapshot(f)).SetStatus("open").SetTitle(body.Title).SetDetail(body.Detail).SetSeverity(body.Severity).
-			SetLastSeen(now).SetSessionID(session.ID).ClearResolvedAt().ClearResolvedBy().ClearNote().Exec(ctx)
+		upd := f.Update().Where(finding.StatusEQ(f.Status), finding.LastSeenEQ(f.LastSeen), findings.Snapshot(f)).SetStatus("open").SetTitle(body.Title).SetDetail(body.Detail).SetSeverity(body.Severity).
+			SetLastSeen(now).SetSessionID(session.ID).ClearResolvedAt().ClearResolvedBy().ClearNote()
+		if reopened {
+			upd.SetFirstSeen(now)
+		}
+		err = upd.Exec(ctx)
 		if err != nil {
 			return "", err
 		}

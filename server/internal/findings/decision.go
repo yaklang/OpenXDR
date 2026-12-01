@@ -248,3 +248,14 @@ func RevokeDecision(ctx context.Context, db *ent.Client, id uuid.UUID, actor, re
 	}
 	return tx.Commit()
 }
+
+// revokeDecisionTx 在待办结案事务内撤销本轮旧执行决定，避免重开后自动复活。
+func revokeDecisionTx(ctx context.Context, tx *ent.Tx, id uuid.UUID) error {
+	d, err := LoadDecision(ctx, tx.Client(), id)
+	if err != nil || d == nil || d.Revoked {
+		return err
+	}
+	d.Revoked = true
+	b, _ := json.Marshal(d)
+	return tx.Setting.UpdateOneID(decisionKey(id)).SetValue(b).Exec(ctx)
+}
