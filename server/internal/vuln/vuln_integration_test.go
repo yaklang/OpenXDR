@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -65,14 +67,14 @@ func TestSyncAndMatch(t *testing.T) {
 		"c": sprintf("DEBIAN-CVE-3", "bash 早修了", "CVE-3", "bash", "Debian:13", "5.0-1"),
 		"d": sprintf("DEBIAN-CVE-4", "别的版本", "CVE-4", "openssh", "Debian:12", "1:9.2p1-2+deb12u9"),
 		"e": `{"id":"DEBIAN-CVE-5","withdrawn":"2024-01-01T00:00:00Z","affected":[{"package":{"name":"bash","ecosystem":"Debian:13"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"}]}]}]}`,
-		"f": `not json`,
+		"f": `{"id":"DEBIAN-CVE-6","published":12345}`,
 	})
 	s := &Syncer{DB: client, SQL: db, Dir: dir, Interval: 0}
 	if err := s.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if n := client.VulnRecord.Query().CountX(ctx); n != 3 {
-		t.Fatalf("只应入库 Debian:13 的三条（撤回与坏条目跳过），得到 %d", n)
+		t.Fatalf("只应入库 Debian:13 的三条（撤回与字段格式不符的条目跳过），得到 %d", n)
 	}
 	if st := LoadStatus(ctx, client)["Debian:13"]; st.Records != 3 || st.Error != "" {
 		t.Fatalf("同步状态不对: %+v", st)
@@ -105,6 +107,19 @@ func TestSyncAndMatch(t *testing.T) {
 	}
 	if st := LoadStatus(ctx, client)["Debian:13"]; st.Error == "" || st.Records != 1 || client.VulnRecord.Query().CountX(ctx) != 1 {
 		t.Fatalf("同步失败应记错误并保留旧数据: %+v", st)
+	}
+	// 有条目不是合法 JSON：压缩包按损坏处理，记错误、旧数据不动（先把失败时刻拨回一小时前，让它到期重试）
+	st := LoadStatus(ctx, client)
+	st["Debian:13"] = Status{At: time.Now().Add(-2 * time.Hour), Records: 1, Error: "缺包"}
+	if err := saveStatus(ctx, client, st); err != nil {
+		t.Fatal(err)
+	}
+	writeZip(t, filepath.Join(dir, "Debian.zip"), map[string]string{"f": `not json`})
+	if err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := LoadStatus(ctx, client)["Debian:13"]; !strings.Contains(st.Error, "损坏") || st.Records != 1 || client.VulnRecord.Query().CountX(ctx) != 1 {
+		t.Fatalf("压缩包损坏应记错误并保留旧数据: %+v", st)
 	}
 }
 

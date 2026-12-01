@@ -83,6 +83,8 @@ type Reviewer struct {
 	mu       sync.Mutex
 	sweepMu  sync.Mutex
 	cursor   uuid.UUID
+	// backoff 单个事件审计出错后的退避，只在 Sweep 里读写（sweepMu 保护）；单活租约，放内存即可
+	backoff map[uuid.UUID]sweepBackoff
 }
 
 func (r *Reviewer) rules() []*sigma.Rule {
@@ -812,17 +814,68 @@ func (r *Reviewer) Sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	now := time.Now()
 	if len(ids) == 0 {
 		r.cursor = uuid.Nil
+		r.pruneBackoff(now)
 		return nil
 	}
 	for _, id := range ids {
-		if _, err = r.Review(ctx, id); err != nil {
+		if err = r.sweepOne(ctx, id, now); err != nil {
 			return err
 		}
 		r.cursor = id
 	}
 	return nil
+}
+
+// sweepOne 审一个事件。取消或数据库不可用才返回错误（整轮退出、游标不动）；
+// 单个事件出错（推理超时、模型报错等）记日志并退避，不挡后面的事件
+func (r *Reviewer) sweepOne(ctx context.Context, id uuid.UUID, now time.Time) error {
+	if b, ok := r.backoff[id]; ok && now.Before(b.until) {
+		return nil
+	}
+	_, err := r.Review(ctx, id)
+	if err == nil {
+		delete(r.backoff, id)
+		return nil
+	}
+	if ctx.Err() != nil {
+		return err
+	}
+	if _, dbErr := r.DB.Incident.Query().Where(incident.IDEQ(id)).Exist(ctx); dbErr != nil {
+		return err
+	}
+	r.fail(id, now)
+	slog.Warn("结案审计单个事件失败，退避后重试", "incident", id, "until", r.backoff[id].until, "err", err)
+	return nil
+}
+
+// sweepBackoff 单个事件审计出错后的退避：首次 15 分钟，逐次翻倍，最长 6 小时
+type sweepBackoff struct {
+	until    time.Time
+	failures int
+}
+
+const maxSweepBackoff = 6 * time.Hour
+
+func (r *Reviewer) fail(id uuid.UUID, now time.Time) {
+	if r.backoff == nil {
+		r.backoff = map[uuid.UUID]sweepBackoff{}
+	}
+	b := r.backoff[id]
+	b.failures++
+	b.until = now.Add(min(15*time.Minute<<min(b.failures-1, 5), maxSweepBackoff))
+	r.backoff[id] = b
+}
+
+// pruneBackoff 一轮扫完时清掉早已过期的退避记录：事件结案或转走后不会再出现在扫描里
+func (r *Reviewer) pruneBackoff(now time.Time) {
+	for id, b := range r.backoff {
+		if now.Sub(b.until) > maxSweepBackoff {
+			delete(r.backoff, id)
+		}
+	}
 }
 func (r *Reviewer) Run(ctx context.Context) {
 	interval := r.Interval

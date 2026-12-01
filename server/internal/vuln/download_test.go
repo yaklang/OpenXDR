@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -152,5 +153,39 @@ func TestDownloadRetry200TruncatesFile(t *testing.T) {
 	body, err := io.ReadAll(rc)
 	if err != nil || string(body) != `{"id":"CVE-2026-0001"}` {
 		t.Fatalf("ZIP 条目内容异常: %q %v", string(body), err)
+	}
+}
+
+// 分段下载途中源文件更新：带 If-Range 的服务端回整包 200，清空从头重下；
+// 不认 If-Range 的服务端每段都换版本，靠 ETag 核对发现，整体失败而不是拼出混合文件
+func TestDownloadSourceChanged(t *testing.T) {
+	chunkSize, chunkTimeout = 1000, time.Second
+	t.Cleanup(func() { chunkSize, chunkTimeout = 8<<20, 90*time.Second })
+	v1, v2 := bytes.Repeat([]byte{1}, 3500), bytes.Repeat([]byte{2}, 2600)
+	var calls atomic.Int32
+	ignoreIfRange := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		data, tag := v2, `"v2"`
+		if n == 1 || (ignoreIfRange && n%2 == 1) {
+			data, tag = v1, `"v1"`
+		}
+		if ignoreIfRange {
+			r.Header.Del("If-Range")
+		}
+		w.Header().Set("ETag", tag)
+		http.ServeContent(w, r, "all.zip", time.Time{}, bytes.NewReader(data))
+	}))
+	t.Cleanup(srv.Close)
+	s := &Syncer{}
+	var out bytes.Buffer
+	if err := s.download(context.Background(), srv.URL, &out); err != nil || !bytes.Equal(out.Bytes(), v2) {
+		t.Fatalf("源更新后应从头重下成新版本: %v %d", err, out.Len())
+	}
+	ignoreIfRange = true
+	calls.Store(0)
+	out.Reset()
+	if err := s.download(context.Background(), srv.URL, &out); !errors.Is(err, errSourceChanged) {
+		t.Fatalf("每段版本都在变应整体失败: %v", err)
 	}
 }

@@ -167,8 +167,8 @@ type githubDetailResponse struct {
 	} `json:"files"`
 }
 
-// listGitHubCommits 分页拉取指定时间以来的提交列表（GitHub 按提交时间倒序返回）。
-func listGitHubCommits(ctx context.Context, client *http.Client, baseURL, repo, branch, token string, since time.Time, page, perPage int) ([]CommitSummary, error) {
+// listGitHubCommits 分页拉取 [since, until] 内的提交列表（GitHub 按提交时间倒序返回）；until 为零值表示到现在。
+func listGitHubCommits(ctx context.Context, client *http.Client, baseURL, repo, branch, token string, since, until time.Time, page, perPage int) ([]CommitSummary, error) {
 	owner, name, err := splitRepo(repo)
 	if err != nil {
 		return nil, err
@@ -178,6 +178,9 @@ func listGitHubCommits(ctx context.Context, client *http.Client, baseURL, repo, 
 	q.Set("page", fmt.Sprintf("%d", page))
 	if !since.IsZero() {
 		q.Set("since", since.UTC().Format(time.RFC3339))
+	}
+	if !until.IsZero() {
+		q.Set("until", until.UTC().Format(time.RFC3339))
 	}
 	if branch != "" {
 		q.Set("sha", branch)

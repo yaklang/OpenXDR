@@ -150,18 +150,17 @@ func (s *Syncer) syncSourceLocked(ctx context.Context, id uuid.UUID) (int, error
 		since = src.SinceCursor.Add(-cursorOverlap)
 	}
 
-	var summaries []CommitSummary
-	complete := false
-	for page := 1; page <= maxPagesPerSync; page++ {
-		batch, err := listGitHubCommits(ctx, s.HTTP, s.baseURL(), src.Repo, src.Branch, token, since, page, perPageCommits)
-		if err != nil {
-			return recordFailure(err)
-		}
-		summaries = append(summaries, batch...)
-		if len(batch) < perPageCommits {
-			complete = true
-			break
-		}
+	// GitHub 从新到旧返回：窗口内超过 maxPagesPerSync 页时读不到最旧的那段，游标永远推不动。
+	// 这时把窗口上沿折半（since 不变）直到一轮读得完，游标推进到窗口上沿，下一轮从那里接着往新拉。
+	until := time.Time{} // 零值：到现在
+	summaries, complete, err := s.listWindow(ctx, src, token, since, until)
+	for span := now.Sub(since); err == nil && !complete && span > 2*cursorOverlap; {
+		span /= 2
+		until = since.Add(span)
+		summaries, complete, err = s.listWindow(ctx, src, token, since, until)
+	}
+	if err != nil {
+		return recordFailure(err)
 	}
 
 	// 批量筛掉已入库的 SHA，避免重叠窗口内重复拉取单条详情。
@@ -218,8 +217,12 @@ func (s *Syncer) syncSourceLocked(ctx context.Context, id uuid.UUID) (int, error
 		SetLastAttemptedAt(now).
 		SetLastSyncedAt(now).
 		SetLastError("")
-	// 仅在本窗口全部分页都读完时推进游标，防止单轮超 maxPagesPerSync 时漏掉更早分页。
-	if complete {
+	// 仅在本窗口全部分页都读完时推进游标，防止单轮超 maxPagesPerSync 时漏掉更早分页；
+	// 窗口被折半过就推进到窗口上沿，窗口内没有提交也要往前走。
+	switch {
+	case complete && !until.IsZero():
+		upd.SetSinceCursor(until)
+	case complete:
 		if maxTS.IsZero() {
 			maxTS = now.Add(-cursorOverlap)
 		}
@@ -229,6 +232,22 @@ func (s *Syncer) syncSourceLocked(ctx context.Context, id uuid.UUID) (int, error
 		return added, err
 	}
 	return added, nil
+}
+
+// listWindow 拉 [since, until] 内的提交列表，最多 maxPagesPerSync 页；complete 表示读到了最后一页
+func (s *Syncer) listWindow(ctx context.Context, src *ent.ChangeSource, token string, since, until time.Time) ([]CommitSummary, bool, error) {
+	var summaries []CommitSummary
+	for page := 1; page <= maxPagesPerSync; page++ {
+		batch, err := listGitHubCommits(ctx, s.HTTP, s.baseURL(), src.Repo, src.Branch, token, since, until, page, perPageCommits)
+		if err != nil {
+			return nil, false, err
+		}
+		summaries = append(summaries, batch...)
+		if len(batch) < perPageCommits {
+			return summaries, true, nil
+		}
+	}
+	return summaries, false, nil
 }
 
 func (s *Syncer) saveCommit(ctx context.Context, src *ent.ChangeSource, d CommitDetail, snap *Snapshot) (bool, error) {

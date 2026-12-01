@@ -4,12 +4,14 @@ package assetmap
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -282,5 +284,34 @@ func TestEnricherAlertPeers(t *testing.T) {
 	}
 	if dials.Load() == before {
 		t.Fatal("退避期过后应重试")
+	}
+}
+
+// 候选地址超过 PostgreSQL 单条语句 65535 个参数时分批查已有信息，补信息不因此整轮停摆
+func TestEnricherManyCandidates(t *testing.T) {
+	ctx, client := testdb.New(t)
+	db, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// 70000 个不同的公网目的地址（44.x.y.z）
+	if _, err := db.ExecContext(ctx, `INSERT INTO asset_links (id, src_ip, dst_ip, dst_port, proto, process, count, first_seen, last_seen)
+		SELECT gen_random_uuid(), '10.0.0.1', '44.' || (i / 65536) || '.' || (i / 256 % 256) || '.' || (i % 256), 443, 'tcp', '', 1, now(), now()
+		FROM generate_series(1, 70000) AS i`); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	e := &Enricher{DB: client, VTKey: "k", VTPerMin: 1, VTPerDay: 500, TTL: 7 * 24 * time.Hour, VTBase: srv.URL, HTTP: srv.Client()}
+	if err := e.round(ctx, time.Now()); err != nil {
+		t.Fatalf("候选地址多也不该整轮失败: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("应走到逐个查询那一步: calls=%d", calls.Load())
 	}
 }

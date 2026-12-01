@@ -204,20 +204,29 @@ func (r *Reviewer) Run(ctx context.Context) {
 	}
 }
 
-// Sweep 评审 before 之前生成、仍待批准的草案，先来先审。模型调不通就结束本轮，不对着坏端点逐条重试
+// Sweep 评审 before 之前生成、仍待批准的草案，先来先审，按 (created_at, id) 游标分页扫完：
+// 留人工的草案（严重度来自内存规则，SQL 表达不了）再多也挡不住后面可 AI 评审的。模型调不通就结束本轮，不对着坏端点逐条重试
 func (r *Reviewer) Sweep(ctx context.Context, before time.Time) error {
-	ids, err := r.DB.Suppression.Query().
-		Where(suppression.StatusEQ("proposed"), suppression.AssetIDNotNil(), suppression.CreatedAtLT(before)).
-		Order(ent.Asc(suppression.FieldCreatedAt)).Limit(50).IDs(ctx)
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if _, _, err := r.Review(ctx, id); err != nil {
+	var last *ent.Suppression
+	for {
+		q := r.DB.Suppression.Query().Where(suppression.StatusEQ("proposed"), suppression.AssetIDNotNil(), suppression.CreatedAtLT(before))
+		if last != nil {
+			q = q.Where(suppression.Or(suppression.CreatedAtGT(last.CreatedAt), suppression.And(suppression.CreatedAtEQ(last.CreatedAt), suppression.IDGT(last.ID))))
+		}
+		page, err := q.Order(ent.Asc(suppression.FieldCreatedAt), ent.Asc(suppression.FieldID)).Limit(50).Select(suppression.FieldID, suppression.FieldCreatedAt).All(ctx)
+		if err != nil {
 			return err
 		}
+		for _, s := range page {
+			if _, _, err := r.Review(ctx, s.ID); err != nil {
+				return err
+			}
+		}
+		if len(page) < 50 {
+			return nil
+		}
+		last = page[len(page)-1]
 	}
-	return nil
 }
 
 // Submit 草案生成后在后台评审，不阻塞生成方（误报统计一轮可能出好几条）

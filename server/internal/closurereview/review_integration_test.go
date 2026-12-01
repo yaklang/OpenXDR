@@ -432,3 +432,39 @@ func TestPlatformBasisMustMatchEveryIdentityAndWindow(t *testing.T) {
 		})
 	}
 }
+
+// 单个事件推理出错不让整轮退出：游标照常推进，该事件退避期内不再调模型
+func TestSweepBacksOffFailedIncident(t *testing.T) {
+	f := setup(t)
+	f.r.Judge = func(context.Context, string, string) (Decision, error) {
+		f.calls++
+		return Decision{}, context.DeadlineExceeded
+	}
+	if err := f.r.Sweep(f.ctx); err != nil {
+		t.Fatalf("单个事件出错不应整轮失败: %v", err)
+	}
+	if f.calls != 1 || f.r.cursor != f.inc.ID {
+		t.Fatalf("calls=%d cursor=%s，游标要推过出错的事件", f.calls, f.r.cursor)
+	}
+	b, ok := f.r.backoff[f.inc.ID]
+	if !ok || b.failures != 1 || time.Until(b.until) < 10*time.Minute {
+		t.Fatalf("出错事件要退避: %+v", b)
+	}
+	for range 2 {
+		if err := f.r.Sweep(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.calls != 1 {
+		t.Fatalf("退避期内不应再调模型, calls=%d", f.calls)
+	}
+	f.r.backoff[f.inc.ID] = sweepBackoff{until: time.Now().Add(-time.Second), failures: 1}
+	f.r.cursor = uuid.Nil
+	f.r.Judge = func(context.Context, string, string) (Decision, error) { f.calls++; return approved(f.ev.ID), nil }
+	if err := f.r.Sweep(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.r.backoff[f.inc.ID]; ok || f.calls != 2 {
+		t.Fatalf("退避到期后重审成功要清掉退避, calls=%d", f.calls)
+	}
+}

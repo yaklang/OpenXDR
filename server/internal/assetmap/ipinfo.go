@@ -39,6 +39,8 @@ const (
 	// 反向解析临时失败（超时、DNS 服务出错）的地址隔多久再试；查无记录不算失败
 	ptrRetryAfter = 30 * time.Minute
 	maxDomains    = 5
+	// 按地址查已有信息时每批的地址数，远低于 PostgreSQL 单条语句 65535 个参数的上限
+	ipLookupBatch = 2000
 )
 
 var (
@@ -103,13 +105,16 @@ func (e *Enricher) round(ctx context.Context, now time.Time) error {
 	if err != nil || len(ips) == 0 {
 		return err
 	}
-	rows, err := e.DB.IPInfo.Query().Where(ipinfo.IPIn(ips...)).All(ctx)
-	if err != nil {
-		return err
-	}
+	// 分批查：候选地址没有上限，一条 IN 超过 65535 个参数会被 PostgreSQL 拒绝，补信息整轮停摆
 	known := map[string]*ent.IPInfo{}
-	for _, r := range rows {
-		known[r.IP] = r
+	for batch := range slices.Chunk(ips, ipLookupBatch) {
+		rows, err := e.DB.IPInfo.Query().Where(ipinfo.IPIn(batch...)).All(ctx)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			known[r.IP] = r
+		}
 	}
 	stale := func(at *time.Time) bool { return at == nil || now.Sub(*at) > e.TTL }
 	ptrLeft, vtLeft, geoLeft := 0, e.vtBudget(now), 0

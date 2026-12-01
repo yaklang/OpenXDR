@@ -4,6 +4,7 @@ package assetretire
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -260,5 +261,29 @@ func TestParkAssetSuppressesSilenceAndPiFollowup(t *testing.T) {
 	claimedAfter, err := findings.Claim(ctx, db, sess2, now.Add(3*time.Minute))
 	if err != nil || len(claimedAfter) != 1 || claimedAfter[0].ID != fOther.ID {
 		t.Fatalf("取消停机保留后遗留待办应恢复领取：claimed=%d err=%v", len(claimedAfter), err)
+	}
+}
+
+// 前一整批都是无关的待答问题时，排在后面的退役资产问题也要扫到（按 ID 游标续扫）
+func TestSweepQuestionsPagesPastUnrelated(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("ops").SaveX(ctx)
+	gone := db.Asset.Create().SetHostname("gym").SetGroupID(g.ID).SetRetiredAt(time.Now().Add(-time.Hour)).SetRetiredBy("admin").SaveX(ctx)
+	builders := make([]*ent.QuestionCreate, sweepBatch+5)
+	for i := range builders {
+		id := uuid.UUID{0, 0, byte(i >> 8), byte(i)}
+		builders[i] = db.Question.Create().SetID(id).SetKind("authorization").SetSubjectKind("key").SetSubject(fmt.Sprintf("SHA256:unrelated-%d", i)).
+			SetGroupIds([]uuid.UUID{g.ID}).SetStatus("open").SetCreatedBy("system")
+	}
+	db.Question.CreateBulk(builders...).ExecX(ctx)
+	target := db.Question.Create().SetID(uuid.Max).SetKind("owner").SetSubjectKind("asset").SetSubject(gone.ID.String()).
+		SetGroupIds([]uuid.UUID{g.ID}).SetStatus("open").SetCreatedBy("system").SaveX(ctx)
+
+	n, err := sweepQuestions(ctx, db, time.Now())
+	if err != nil || n != 1 {
+		t.Fatalf("应作废排在无关问题之后的退役资产问题：n=%d err=%v", n, err)
+	}
+	if db.Question.GetX(ctx, target.ID).Status != "voided" {
+		t.Fatal("退役资产问题应已作废")
 	}
 }

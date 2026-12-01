@@ -15,6 +15,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/approval"
 	"openxdr/server/ent/finding"
+	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/standingrule"
 	"openxdr/server/ent/standingrulerun"
 	"openxdr/server/internal/audit"
@@ -116,7 +117,7 @@ func (r *Runner) Tick(ctx context.Context) error {
 	openFindings, err := r.DB.Finding.Query().
 		Where(
 			finding.StatusEQ("open"),
-			finding.Or(finding.WorkLeaseUntilIsNil(), finding.WorkLeaseUntilLTE(now)),
+			leaseFree(now),
 		).
 		Order(ent.Asc(finding.FieldFirstSeen)).
 		Limit(200).
@@ -157,6 +158,11 @@ func (r *Runner) Tick(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// leaseFree 待办没被会话领走，或租约已到期
+func leaseFree(now time.Time) predicate.Finding {
+	return finding.Or(finding.WorkLeaseUntilIsNil(), finding.WorkLeaseUntilLTE(now))
 }
 
 func (r *Runner) alreadyHandled(ctx context.Context, rule *ent.StandingRule, f *ent.Finding, now time.Time) (bool, error) {
@@ -232,6 +238,14 @@ func (r *Runner) recordSkip(ctx context.Context, rule *ent.StandingRule, f *ent.
 // 管理员已对这条规矩写过决定的，总控直接答复，待办交回平台按决定跟进
 func (r *Runner) handleHuman(ctx context.Context, rule *ent.StandingRule, f *ent.Finding, a *ent.Asset) error {
 	now := r.now()
+	// Tick 开头的快照可能已旧：重读最新行，期间被会话领走（租约未到期）或已结的本轮跳过
+	f, err := r.DB.Finding.Query().Where(finding.IDEQ(f.ID), finding.StatusEQ("open"), leaseFree(now)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	ref := Ref(rule.ID)
 	tpl, _ := LookupTemplate(rule.ActionTemplate)
 	var work findings.Work
@@ -260,10 +274,13 @@ func (r *Runner) handleHuman(ctx context.Context, rule *ent.StandingRule, f *ent
 	}
 	work.BlockedReason = work.Blocker
 	work.BlockerDetail = summary
-	if err := r.DB.Finding.UpdateOneID(f.ID).
+	// 只在读到的那份 work 上改：期间别的会话写了修复预留、证据或领了租约，本轮作罢，下一轮在新快照上再来
+	n, err := r.DB.Finding.Update().
+		Where(finding.IDEQ(f.ID), finding.StatusEQ("open"), leaseFree(r.now()), findings.Snapshot(f)).
 		SetWorkOwner(owner).
 		SetWork(findings.EncodeWork(work)).
-		Exec(ctx); err != nil {
+		Save(ctx)
+	if err != nil || n == 0 {
 		return err
 	}
 	firstSeen := f.FirstSeen

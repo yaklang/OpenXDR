@@ -245,7 +245,7 @@ func TestGitHubClientDropsPatchAndSanitizesRender(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	list, err := listGitHubCommits(ctx, srv.Client(), srv.URL, "ZacharyZcR/RoyalSecurity-Network", "", plain, time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC), 1, 100)
+	list, err := listGitHubCommits(ctx, srv.Client(), srv.URL, "ZacharyZcR/RoyalSecurity-Network", "", plain, time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC), time.Time{}, 1, 100)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("listGitHubCommits 失败: %v %+v", err, list)
 	}

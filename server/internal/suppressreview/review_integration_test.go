@@ -15,6 +15,8 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/auditlog"
+	"openxdr/server/ent/suppression"
+	"openxdr/server/internal/fpstats"
 	"openxdr/server/internal/suppress"
 	"openxdr/server/internal/testdb"
 )
@@ -188,5 +190,26 @@ func TestUnavailable(t *testing.T) {
 		if got := f.db.Suppression.GetX(f.ctx, d.ID); got.Status != "active" {
 			t.Fatalf("恢复后应评审: %s", got.Status)
 		}
+	}
+}
+
+// 留人工的草案占满一页也挡不住后面可 AI 评审的：游标分页扫完（同一生成时刻按 ID 续扫）
+func TestSweepPagesPastHeldDrafts(t *testing.T) {
+	f := setup(t)
+	f.answer = func() (bool, string, error) { return true, "ok", nil }
+	held := time.Now().Add(-2 * time.Hour)
+	for range 120 {
+		d := f.draft(nil, held)
+		f.db.Suppression.UpdateOneID(d.ID).SetCreatedBy(fpstats.CreatedByAI).ExecX(f.ctx)
+	}
+	last := f.draft(nil, time.Now().Add(-time.Hour))
+	if err := f.r.Sweep(f.ctx, time.Now().Add(-settle)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.db.Suppression.GetX(f.ctx, last.ID); got.Status != "active" || len(f.models) != 1 {
+		t.Fatalf("排在留人工草案后面的应被评审: %s %v", got.Status, f.models)
+	}
+	if n := f.db.Suppression.Query().Where(suppression.StatusEQ("proposed")).CountX(f.ctx); n != 120 {
+		t.Fatalf("留人工的草案不该被动: %d", n)
 	}
 }

@@ -6,10 +6,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -213,5 +215,62 @@ func TestSyncerIncrementalAndAssetLinking(t *testing.T) {
 	vpnRecent, err := LookupAssetRecent(ctx, db, vpnProxy.ID, 10)
 	if err != nil || len(vpnRecent) != 1 || !slices.Contains(vpnRecent[0].Clues, "ip:10.1.1.3") {
 		t.Fatalf("RelinkRecent 未能为后纳管的 vpn-proxy 补上关联: %+v err=%v", vpnRecent, err)
+	}
+}
+
+// 窗口内提交超过单轮页数上限时，折半窗口分轮推进，最终读完全部提交且游标追到最新
+func TestSyncerAdvancesThroughBusyWindow(t *testing.T) {
+	ctx, db := testdb.New(t)
+	now := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	const total = 1200
+	commitAt := func(i int) time.Time { return now.Add(-time.Duration(i) * 10 * time.Minute) }
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const prefix = "/repos/o/r/commits"
+		if sha, ok := strings.CutPrefix(r.URL.Path, prefix+"/"); ok {
+			var i int
+			_, _ = fmt.Sscanf(sha, "%x", &i)
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": sha, "commit": map[string]any{
+				"message": "c", "committer": map[string]any{"name": "z", "date": commitAt(i).Format(time.RFC3339)}}})
+			return
+		}
+		q := r.URL.Query()
+		since, _ := time.Parse(time.RFC3339, q.Get("since"))
+		until := now
+		if v := q.Get("until"); v != "" {
+			until, _ = time.Parse(time.RFC3339, v)
+		}
+		page, _ := strconv.Atoi(q.Get("page"))
+		per, _ := strconv.Atoi(q.Get("per_page"))
+		var list []map[string]any
+		for i := 1; i <= total; i++ { // 新到旧
+			if at := commitAt(i); !at.Before(since) && !at.After(until) {
+				list = append(list, map[string]any{"sha": fmt.Sprintf("%040x", i), "commit": map[string]any{"committer": map[string]any{"date": at.Format(time.RFC3339)}}})
+			}
+		}
+		lo, hi := min((page-1)*per, len(list)), min(page*per, len(list))
+		_ = json.NewEncoder(w).Encode(list[lo:hi])
+	}))
+	defer gh.Close()
+	cipher := &TokenCipher{
+		Seal: func(plain, binding string) ([]byte, error) { return []byte(plain), nil },
+		Open: func(ciphertext []byte, binding string) (string, error) { return string(ciphertext), nil },
+	}
+	srcID, _ := uuid.NewV7()
+	sealed, hint, err := SealToken(cipher, srcID, "ghp_token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.ChangeSource.Create().SetID(srcID).SetProvider(ProviderGitHub).SetRepo("o/r").SetSecret(sealed).SetTokenHint(hint).SetEnabled(true).SaveX(ctx)
+	syncer := &Syncer{DB: db, Cipher: cipher, HTTP: gh.Client(), BaseURL: gh.URL, Now: func() time.Time { return now }}
+	for range 5 {
+		if _, err := syncer.SyncSource(ctx, srcID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := db.ChangeRecord.Query().CountX(ctx); n != total {
+		t.Fatalf("应分轮读完全部 %d 条提交，实际 %d", total, n)
+	}
+	if cur := db.ChangeSource.GetX(ctx, srcID).SinceCursor; cur == nil || !cur.Equal(commitAt(1)) {
+		t.Fatalf("游标应追到最新提交 %s，实际 %v", commitAt(1), cur)
 	}
 }

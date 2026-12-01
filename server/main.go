@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -147,7 +148,7 @@ func main() {
 	closureReviewer.Timeout = reviewTimeout
 	closureReviewer.Rules = rules.Rules
 	closureReviewer.Suppress = suppressions
-	startAnalytics(ctx, db, client, rules, suppressions, suppressionReviewer, closureReviewer.Review)
+	startAnalytics(ctx, db, client, rules, suppressions, suppressionReviewer)
 
 	// 研判与资产标注共用一个端点与模型，每次调用按当时的配置，用量按用途分开记
 	llmFor := func(feature string) *triage.LLM { return newLLM(client, conf, feature) }
@@ -221,7 +222,18 @@ func main() {
 	chat.FindingRepairAvailable = func(ctx context.Context, session *ent.AgentSession, f *ent.Finding) (bool, error) {
 		return repair.HasAssetGrant(ctx, session.GroupID, f.AssetID)
 	}
-	go cluster.RunLeader(ctx, db, "closure-review", closureReviewer.Run)
+	// 良性事件到期仅进入独立结案复核；没有当前证据提案或审计拒绝时继续保留。0 关闭到期扫描。
+	// 到期复核与结案审计共用 closureReviewer，放进同一租约：两条路不会在不同节点为同一事件各调一次模型
+	autoCloseDays := getenvInt("AUTO_CLOSE_BENIGN_DAYS", 7)
+	go cluster.RunLeader(ctx, db, "closure-review", func(ctx context.Context) {
+		var wg sync.WaitGroup
+		if autoCloseDays > 0 {
+			autoClose := &janitor.AutoClose{DB: client, Days: autoCloseDays, Interval: time.Hour, Review: closureReviewer.Review}
+			wg.Go(func() { autoClose.Run(ctx) })
+		}
+		closureReviewer.Run(ctx)
+		wg.Wait()
+	})
 	go cluster.RunLeader(ctx, db, "questions-renewal", func(ctx context.Context) { questions.Run(ctx, client) })
 	go cluster.RunLeader(ctx, db, "triage", triageEngine.Run)
 	scheduler := startScheduler(ctx, db, client, chat, conf, webhook)
@@ -304,7 +316,7 @@ func main() {
 
 // leaderLeases 本文件里 cluster.RunLeader 的调用数（含按配置才启动的）：拿到租约的节点每个任务长期占一条连接。
 // 增删单活任务时同步改，TestLeaderLeasesMatchMain 核对
-const leaderLeases = 35
+const leaderLeases = 34
 
 // openStore 连接数据库，在 schema 锁里建表并完成各模块的库结构迁移。
 func openStore(ctx context.Context, dsn string) (*sql.DB, *ent.Client) {
@@ -400,7 +412,7 @@ func startIntel(ctx context.Context, db *sql.DB, client *ent.Client, authKey fun
 }
 
 // startAnalytics 关联、UEBA、外联心跳、保留期清理与自动结案等单活后台任务。
-func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, suppressions *suppress.Store, reviewer *suppressreview.Reviewer, closureReview func(context.Context, uuid.UUID) (bool, error)) {
+func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, suppressions *suppress.Store, reviewer *suppressreview.Reviewer) {
 	correlator := &correlate.Engine{
 		DB:            client,
 		SQL:           db,
@@ -445,11 +457,6 @@ func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules s
 	// 事件日分区预建与保留期退役无关：RETENTION_DAYS=0 也要按天建分区
 	partitions := &eventpart.Maintainer{DB: db, Interval: time.Hour}
 	go cluster.RunLeader(ctx, db, "event-partitions", partitions.Run)
-	// 良性事件到期仅进入独立结案复核；没有当前证据提案或审计拒绝时继续保留。0 关闭到期扫描。
-	if days := getenvInt("AUTO_CLOSE_BENIGN_DAYS", 7); days > 0 {
-		autoClose := &janitor.AutoClose{DB: client, Days: days, Interval: time.Hour, Review: closureReview}
-		go cluster.RunLeader(ctx, db, "auto-close-benign", autoClose.Run)
-	}
 	// 同一规则在同一主机上被人反复判误报，生成抑制草案交 AI 审计员评审；AI 反复研判良性的模式另出草案，只能由人批准；0 关闭
 	if minCount := getenvInt("FP_SUPPRESS_MIN_COUNT", 5); minCount > 0 {
 		stats := &fpstats.Stats{

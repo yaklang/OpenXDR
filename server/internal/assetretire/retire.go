@@ -423,25 +423,32 @@ func closeRetiredFinding(ctx context.Context, db *ent.Client, id uuid.UUID, now 
 	return true, tx.Commit()
 }
 
-// sweepQuestions 把只涉及已退役资产的未答总控问题按「资产已退役，问题作废」关闭并留审计（不写事实）
+// sweepQuestions 把只涉及已退役资产的未答总控问题按「资产已退役，问题作废」关闭并留审计（不写事实）。
+// 是否只涉及退役资产要看主题与关联待办/事件，SQL 不好表达，按 ID 游标分页扫完，前面的无关问题再多也不挡后面的
 func sweepQuestions(ctx context.Context, db *ent.Client, now time.Time) (int, error) {
-	rows, err := db.Question.Query().
-		Where(question.StatusEQ("open"), question.SubjectKindNotIn("rule", "fact")).
-		Order(ent.Asc(question.FieldID)).Limit(sweepBatch).All(ctx)
-	if err != nil || len(rows) == 0 {
-		return 0, err
-	}
+	var cursor uuid.UUID
 	closed := 0
-	for _, q := range rows {
-		ok, err := closeRetiredQuestion(ctx, db, q.ID, now)
+	for {
+		ids, err := db.Question.Query().
+			Where(question.StatusEQ("open"), question.SubjectKindNotIn("rule", "fact"), question.IDGT(cursor)).
+			Order(ent.Asc(question.FieldID)).Limit(sweepBatch).IDs(ctx)
 		if err != nil {
 			return closed, err
 		}
-		if ok {
-			closed++
+		for _, id := range ids {
+			cursor = id
+			ok, err := closeRetiredQuestion(ctx, db, id, now)
+			if err != nil {
+				return closed, err
+			}
+			if ok {
+				closed++
+			}
+		}
+		if len(ids) < sweepBatch {
+			return closed, nil
 		}
 	}
-	return closed, nil
 }
 
 func closeRetiredQuestion(ctx context.Context, db *ent.Client, id uuid.UUID, now time.Time) (bool, error) {
