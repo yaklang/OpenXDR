@@ -79,15 +79,20 @@ func (s *SensorServer) ReportFlows(stream pb.SensorService_ReportFlowsServer) er
 		if host, bound := sensorHostname(ctx); bound && host != batch.SensorId {
 			return status.Error(codes.PermissionDenied, "sensor_id 与探针证书绑定的主机不符")
 		}
+		// 退役主机上的探针不再收流量。没登记过的不拦：v0.2.x 探针从不调 Register，拦了就断流且没法自动升级
 		if s.DB != nil {
-			active, err := s.DB.Asset.Query().
-				Where(asset.HostnameEQ(batch.SensorId), asset.SensorSeenNotNil(), asset.RetiredAtIsNil()).
+			retired, err := s.DB.Asset.Query().
+				Where(asset.HostnameEQ(batch.SensorId), asset.RetiredAtNotNil()).
 				Exist(ctx)
+			if err == nil && retired {
+				var active bool
+				active, err = s.DB.Asset.Query().Where(asset.HostnameEQ(batch.SensorId), asset.RetiredAtIsNil()).Exist(ctx)
+				if err == nil && !active {
+					return status.Error(codes.PermissionDenied, "探针所在主机已下线")
+				}
+			}
 			if err != nil {
 				return status.Error(codes.Internal, "资产核对失败")
-			}
-			if !active {
-				return status.Error(codes.PermissionDenied, "探针未注册或主机已下线")
 			}
 		}
 		if batch.DroppedPackets > 0 {

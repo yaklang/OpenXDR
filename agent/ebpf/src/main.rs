@@ -585,11 +585,11 @@ fn try_udp(ctx: &ProbeContext) -> Result<(), i64> {
             event.daddr = [0; 16];
             event.daddr[..4].copy_from_slice(&d);
         } else if family == AF_INET6 {
-            if namelen < 28 {
+            if namelen < 24 {
                 return Ok(());
             }
             event.family = AF_INET6;
-            // SAFETY: family 为 AF_INET6 且 namelen >= 28，sockaddr_in6 的地址在偏移 8。
+            // SAFETY: family 为 AF_INET6 且 namelen >= 24，sockaddr_in6 的地址在偏移 8。
             event.daddr = unsafe { read(name, 8)? };
         } else {
             return Ok(());

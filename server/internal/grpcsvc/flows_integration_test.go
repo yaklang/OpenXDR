@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/testdb"
@@ -95,5 +97,23 @@ func TestSensorReportFlowsStream(t *testing.T) {
 	// ack 计数：总流数 = 2 + 2 = 4
 	if stream.ack == nil || stream.ack.Received != 4 {
 		t.Errorf("ack.Received = %v, want 4", stream.ack)
+	}
+}
+
+// 退役主机上的探针不再收流量；没登记过的探针（v0.2.x 不调 Register）照常收
+func TestSensorReportFlowsRejectsRetiredHost(t *testing.T) {
+	ctx, client := testdb.New(t)
+	if _, err := client.Asset.Create().SetHostname("sensor-old").SetRetiredAt(time.Now()).Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := &SensorServer{DB: client, Events: newTestBus(t, ctx, client, loadEvilYaml(t), nil, nil, time.Hour)}
+	flow := &pb.FlowRecord{SrcIp: "10.0.0.5", DstIp: "1.2.3.4", SrcPort: 40000, DstPort: 443, StartUnixNs: time.Now().UnixNano(), Protocol: 6}
+
+	err := s.ReportFlows(newFakeFlowStream(ctx, []*pb.FlowBatch{{SensorId: "sensor-old", Flows: []*pb.FlowRecord{flow}}}))
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("退役主机的探针应被拒，得到 %v", err)
+	}
+	if err := s.ReportFlows(newFakeFlowStream(ctx, []*pb.FlowBatch{{SensorId: "sensor-legacy", Flows: []*pb.FlowRecord{flow}}})); err != nil {
+		t.Fatalf("未登记的旧探针应照常收流量：%v", err)
 	}
 }
