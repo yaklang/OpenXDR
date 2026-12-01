@@ -126,21 +126,39 @@ pub fn uid_of(pid: u32) -> Option<u32> {
     })
 }
 
+/// 容器内 /etc/passwd 读取上限（1 MiB），防止恶意软链 /dev/zero 或巨型文件 OOM
+const MAX_PASSWD_BYTES: u64 = 1024 * 1024;
+
 /// 按某份 passwd 把 uid 解析成用户名。容器进程传 /proc/<pid>/root/etc/passwd：
 /// 同一个 uid 在镜像里和宿主机上常常是两个用户。按文件身份（设备号 + inode）与 uid 缓存，
-/// 各个容器的 passwd 互不串，useradd 换掉文件后自然换新键
+/// 各个容器的 passwd 互不串，useradd 换掉文件后自然换新键。
+/// 用 O_NONBLOCK | O_NOFOLLOW 打开并校验常规文件与体积上限，防止容器内 FIFO 死锁 ProcessRegistry 锁或 /dev/zero OOM。
 pub fn username(passwd: &str, uid: u32) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
     type Names = HashMap<(u64, u64, u32), Option<String>>;
     static CACHE: OnceLock<Mutex<Names>> = OnceLock::new();
-    let meta = std::fs::metadata(passwd).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(passwd)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_PASSWD_BYTES {
+        return None;
+    }
     let key = (meta.dev(), meta.ino(), uid);
     let cache = CACHE.get_or_init(Default::default);
     if let Some(hit) = lock(cache).get(&key) {
         return hit.clone();
     }
-    let name = std::fs::read_to_string(passwd)
+    let mut text = String::new();
+    let name = file
+        .take(MAX_PASSWD_BYTES)
+        .read_to_string(&mut text)
         .ok()
-        .and_then(|text| passwd_name(&text, uid));
+        .and_then(|_| passwd_name(&text, uid));
     let mut cache = lock(cache);
     if cache.len() >= CACHE_MAX {
         cache.clear();

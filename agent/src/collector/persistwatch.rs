@@ -453,6 +453,10 @@ fn is_user_service_instance(svc: &Service, by_name: &HashMap<String, &Service>) 
         t.kind & SERVICE_USER_SERVICE != 0
             && expand_env(&t.image_path, env_var)
                 .eq_ignore_ascii_case(&expand_env(&svc.image_path, env_var))
+            && expand_env(&t.service_dll, env_var)
+                .eq_ignore_ascii_case(&expand_env(&svc.service_dll, env_var))
+            && expand_env(&t.failure_command, env_var)
+                .eq_ignore_ascii_case(&expand_env(&svc.failure_command, env_var))
     })
 }
 
