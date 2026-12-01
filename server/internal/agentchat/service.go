@@ -3,6 +3,7 @@ package agentchat
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"openxdr/server/ent/agentsession"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/asset"
+	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/report"
 	"openxdr/server/ent/sessionmessage"
 	"openxdr/server/ent/zone"
@@ -177,7 +179,12 @@ func (s *Service) Cancel(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// claim 校验发起人，把会话从 idle 切到 running，并给没起标题的会话用第一句提问当标题。
+// Resumable 能不能接着发：对话空闲或上一轮失败都可以，失败的由 repair 整理好历史再续；任务会话不行
+func Resumable(session *ent.AgentSession) bool {
+	return session.Kind == "chat" && (session.Status == "idle" || session.Status == "failed")
+}
+
+// claim 校验发起人，把能续的会话（见 Resumable）切到 running，并给没起标题的会话用第一句提问当标题。
 func (s *Service) claim(ctx context.Context, id uuid.UUID, u *ent.User, prompt string) (*ent.AgentSession, error) {
 	session, err := s.allowed(ctx, id, u)
 	if err != nil {
@@ -186,14 +193,17 @@ func (s *Service) claim(ctx context.Context, id uuid.UUID, u *ent.User, prompt s
 	if err := s.checkBudget(ctx, session.GroupID); err != nil {
 		return nil, err
 	}
-	n, err := s.DB.AgentSession.Update().Where(agentsession.IDEQ(id), agentsession.StatusEQ("idle")).SetStatus("running").
-		SetRunExpiresAt(time.Now().Add(s.timeout() + time.Minute)).ClearError().ClearFinishedAt().ClearCancelRequestedAt().Save(ctx)
+	// 到期时刻也是这一轮的标记，落终态时核对（数据库只存到微秒）
+	expires := time.Now().Add(s.timeout() + time.Minute).Truncate(time.Microsecond)
+	n, err := s.DB.AgentSession.Update().Where(agentsession.IDEQ(id), agentsession.KindEQ("chat"), agentsession.StatusIn("idle", "failed")).SetStatus("running").
+		SetRunExpiresAt(expires).ClearError().ClearFinishedAt().ClearCancelRequestedAt().Save(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if n != 1 {
-		return nil, errors.New("会话正在运行或已失败，请新建会话")
+		return nil, errors.New("会话正在运行，或不是可以继续的对话")
 	}
+	session.RunExpiresAt = &expires
 	if session.Title == nil || *session.Title == "" {
 		title := []rune(strings.TrimSpace(prompt))
 		if len(title) > 40 {
@@ -211,10 +221,14 @@ func (s *Service) claim(ctx context.Context, id uuid.UUID, u *ent.User, prompt s
 	return session, nil
 }
 
+// errRunSuperseded 这一轮已被判过期或被后来的一轮取代，不再写终态
+var errRunSuperseded = errors.New("本轮已结束或被新的一轮取代，未更新会话状态")
+
 // interruptedNote 服务重启打断本轮时留给用户的说明
 const interruptedNote = "服务重启打断了本轮，已完成的步骤都已保存，直接接着发送即可继续"
 
-// run 跑完一轮并落终态。有人点停止时会话回到 idle，可以接着问；其余失败记 failed。
+// run 跑完一轮并落终态。有人点停止时会话回到 idle；其余失败记 failed 并留下原因，同样可以接着问。
+// 只改自己这一轮的状态：拖到很晚才收尾的旧一轮，不能动后来续上的新一轮
 func (s *Service) run(ctx context.Context, session *ent.AgentSession, u *ent.User, prompt string, emit piruntime.Observer) (result *piruntime.Result, retErr error) {
 	id := session.ID
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
@@ -224,7 +238,14 @@ func (s *Service) run(ctx context.Context, session *ent.AgentSession, u *ent.Use
 	defer func() {
 		finish, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer done()
-		update := s.DB.AgentSession.UpdateOneID(id).Where(agentsession.StatusEQ("running")).ClearRunExpiresAt().ClearCancelRequestedAt().SetStatus("idle").SetFinishedAt(time.Now())
+		mine := []predicate.AgentSession{agentsession.IDEQ(id), agentsession.StatusEQ("running"), agentsession.RunExpiresAtEQ(*session.RunExpiresAt)}
+		if current, err := s.DB.AgentSession.Query().Where(mine...).Exist(finish); err != nil || !current {
+			if retErr == nil {
+				retErr = cmp.Or(err, errRunSuperseded)
+			}
+			return
+		}
+		update := s.DB.AgentSession.Update().Where(mine...).ClearRunExpiresAt().ClearCancelRequestedAt().SetStatus("idle").SetFinishedAt(time.Now())
 		switch {
 		case stopped.Load():
 			// 停在半截的工具调用补上结果，否则下一轮把历史交给模型时接口会拒绝
@@ -245,10 +266,15 @@ func (s *Service) run(ctx context.Context, session *ent.AgentSession, u *ent.Use
 			}
 			update.SetError(retErr.Error())
 		case retErr != nil:
+			if err := s.closeDangling(finish, id, &seq); err != nil {
+				slog.Error("补齐出错中断的工具调用失败", "session", id, "err", err)
+			}
 			update.SetStatus("failed").SetError(retErr.Error())
 		}
-		if err := update.Exec(finish); err != nil {
+		if n, err := update.Save(finish); err != nil {
 			retErr = fmt.Errorf("保存会话终态失败: %w", err)
+		} else if n != 1 && retErr == nil {
+			retErr = errRunSuperseded
 		}
 	}()
 	messages, last, err := s.history(ctx, id)
@@ -296,46 +322,31 @@ func (s *Service) watchCancel(ctx context.Context, id uuid.UUID, cancel context.
 	return stopped
 }
 
-// closeDangling 给最后一轮里没有结果的工具调用补一条"已停止"的结果。
+// closeDangling 给最后一轮里没有结果的工具调用补一条说明入库，界面上不会一直显示在执行。
+// 发给模型的历史另由 repair 整理，不依赖这里
 func (s *Service) closeDangling(ctx context.Context, id uuid.UUID, seq *int) error {
 	rows, err := s.DB.SessionMessage.Query().Where(sessionmessage.SessionIDEQ(id)).Order(ent.Desc(sessionmessage.FieldSeq)).Limit(50).All(ctx)
 	if err != nil {
 		return err
 	}
 	answered := map[string]bool{}
-	var pending []struct{ ID, Name string }
-	for _, m := range rows {
-		var msg struct {
-			Role       string `json:"role"`
-			ToolCallID string `json:"toolCallId"`
-			Content    []struct {
-				Type string `json:"type"`
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"content"`
-		}
-		if json.Unmarshal(m.Content, &msg) != nil {
+	var pending []call
+	for _, row := range rows {
+		var m historyMessage
+		if json.Unmarshal(row.Content, &m) != nil || m.incomplete() {
 			continue
 		}
-		if msg.Role == "toolResult" {
-			answered[msg.ToolCallID] = true
-			continue
-		}
-		if msg.Role != "assistant" {
+		if m.Role != "toolResult" {
+			pending = m.calls()
 			break
 		}
-		for _, c := range msg.Content {
-			if c.Type == "toolCall" && !answered[c.ID] {
-				pending = append(pending, struct{ ID, Name string }{c.ID, c.Name})
-			}
-		}
-		break
+		answered[m.ToolCallID] = true
 	}
-	for _, p := range pending {
-		content, err := json.Marshal(map[string]any{
-			"role": "toolResult", "toolCallId": p.ID, "toolName": p.Name, "isError": true, "timestamp": time.Now().UnixMilli(),
-			"content": []map[string]string{{"type": "text", "text": "本轮已停止，未取得这个工具调用的完整结果；不代表动作没有执行。先核对已有指令记录和副作用，禁止自动重试"}},
-		})
+	for _, c := range pending {
+		if answered[c.ID] {
+			continue
+		}
+		content, err := unknownResultFor(c, time.Now())
 		if err != nil {
 			return err
 		}
@@ -362,6 +373,9 @@ func (s *Service) history(ctx context.Context, id uuid.UUID) ([]json.RawMessage,
 	for i, m := range history {
 		messages[i] = m.Content
 		seq = m.Seq
+	}
+	if messages, err = repair(messages); err != nil {
+		return nil, 0, fmt.Errorf("会话历史损坏: %w", err)
 	}
 	messages = fold(messages, s.FoldAbove)
 	size := 0
