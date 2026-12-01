@@ -71,7 +71,7 @@ func New(db *ent.Client, store *suppress.Store, rules sigma.Catalog, endpoint fu
 				}
 				return nil
 			}
-			llm.NoThinking, llm.MaxTokens, llm.OnUsage = true, 512, onUsage
+			llm.NoThinking, llm.MaxTokens, llm.OnUsage = true, triage.ShortReplyTokens, onUsage
 			reply, err := llm.Chat(ctx, []triage.Message{{Role: "system", Content: prompt}, {Role: "user", Content: material}}, nil)
 			if err != nil {
 				return false, "", fmt.Errorf("%w：%v", ErrUnavailable, err)

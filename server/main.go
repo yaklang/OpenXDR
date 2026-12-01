@@ -538,7 +538,7 @@ func startAssetMap(ctx context.Context, db *sql.DB, client *ent.Client, llmFor f
 		Refresh:  time.Duration(getenvInt("ASSET_ANNOTATE_REFRESH_HOURS", 24)) * time.Hour,
 	}
 	// 标注是后台批量调用：关掉 GLM 隐式思考、限住输出，耗时才稳定（实测 pve1 默认模式波动到 120 秒超时）
-	assetEngine.LLM.NoThinking, assetEngine.LLM.MaxTokens = true, 2048
+	assetEngine.LLM.NoThinking, assetEngine.LLM.MaxTokens = true, triage.ShortReplyTokens
 	go cluster.RunLeader(ctx, db, "assetmap", assetEngine.Run)
 	// 公网目的地址的背景信息：离线归属库（IPDB_DIR，本地查）放了库就查；反向解析默认开；
 	// 配了 VirusTotal key 才查（会把外联的公网地址发给它）。开关与 key 每轮取。启动时先打开一次离线库，库缺失在日志里说明
@@ -936,8 +936,8 @@ func startChat(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.
 		os.Exit(1)
 	}
 	contextWindow := getenvInt("PI_CONTEXT_WINDOW", 0)
-	if raw := os.Getenv("PI_CONTEXT_WINDOW"); raw != "" && raw != strconv.Itoa(contextWindow) || contextWindow != 0 && (contextWindow < 8192 || contextWindow > 4194304) {
-		slog.Error("PI_CONTEXT_WINDOW 须是 0（默认）或 8192–4194304 的整数")
+	if raw := os.Getenv("PI_CONTEXT_WINDOW"); raw != "" && raw != strconv.Itoa(contextWindow) || contextWindow != 0 && (contextWindow < 16384 || contextWindow > 4194304) {
+		slog.Error("PI_CONTEXT_WINDOW 须是 0（默认）或 16384–4194304 的整数")
 		os.Exit(1)
 	}
 	chat := &agentchat.Service{Base: ctx, Rules: rules, Timeout: time.Duration(getenvInt("PI_TIMEOUT_SECONDS", 14400)) * time.Second, DB: client, SQL: db, Gate: &commandgate.Gate{DB: client, Hub: hub, ApprovalTimeout: time.Duration(getenvInt("PI_APPROVAL_TIMEOUT_SECONDS", 600)) * time.Second, Notify: feishuapproval.ApprovalNotifier(client, webhook.Send)},
@@ -1107,7 +1107,7 @@ func registerSettingsRoutes(routes *http.ServeMux, db *sql.DB, client *ent.Clien
 func registerAIRoutes(routes *http.ServeMux, client *ent.Client, conn *sql.DB, llmFor func(string) *triage.LLM, assetEngine *assetmap.Engine) {
 	// 日志检索里的「问 AI」：交互式调用，同样关掉隐式思考、限住输出，等得起
 	explainLLM := llmFor("explain")
-	explainLLM.NoThinking, explainLLM.MaxTokens = true, 1500
+	explainLLM.NoThinking, explainLLM.MaxTokens = true, triage.ShortReplyTokens
 	eventAI := api.EventAI(client, conn, explainLLM)
 	for _, path := range api.EventAIPaths {
 		routes.Handle(path, eventAI)

@@ -215,7 +215,7 @@ func (r *Reviewer) Review(ctx context.Context, session *ent.AgentSession, f *ent
 	llm.FallbackModels = r.FallbackModels
 	llm.FallbackEndpoints = r.FallbackEndpoints
 	llm.NoThinking = true
-	llm.MaxTokens = 1536
+	llm.MaxTokens = triage.ShortReplyTokens
 	llm.OnUsage = r.OnUsage
 	messages := []triage.Message{{Role: "system", Content: system}, {Role: "user", Content: string(material)}}
 	reply, err := llm.Chat(ctx, messages, nil)

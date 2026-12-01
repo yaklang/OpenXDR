@@ -100,7 +100,7 @@ func (r *Reviewer) buildLLM(sessionModel string) *triage.LLM {
 		}
 	}
 	llm := triage.NewLLM(base, sessionModel, key, r.timeout())
-	llm.NoThinking, llm.MaxTokens, llm.OnUsage = true, 512, r.OnUsage
+	llm.NoThinking, llm.MaxTokens, llm.OnUsage = true, triage.ShortReplyTokens, r.OnUsage
 	if !matchedBackup {
 		llm.FallbackModels = r.FallbackModels
 		llm.FallbackEndpoints = r.FallbackEndpoints
