@@ -41,7 +41,7 @@ export function ResolveModal({ open, title, hint, initialNote, optional, contrad
       <Typography.Paragraph type="secondary">{hint}</Typography.Paragraph>
       {contradicts && <Alert type="warning" showIcon title={t('resolveContradicts')} style={{ marginBottom: 16 }} />}
       {children}
-      <Form disabled={busy} form={form} layout="vertical" onFinish={finish} initialValues={{ note: initialNote }}>
+      <Form disabled={busy} form={form} clearOnDestroy layout="vertical" onFinish={finish} initialValues={{ note: initialNote }}>
         <Form.Item name="note" label={t('resolveNote')} extra={optional && <div style={{ paddingInlineEnd: 72 }}>{t('resolveNoteOptional')}</div>}
           rules={optional ? [] : [{ required: true, whitespace: true, message: t('resolveNoteRequired') }]}>
           <Input.TextArea rows={4} maxLength={2000} showCount autoFocus placeholder={optional ? t('resolveNoteOptionalPlaceholder') : undefined} />

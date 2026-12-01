@@ -304,7 +304,7 @@ export function TrustedSourcesPage() {
         width={620}
         destroyOnHidden
       >
-        <Form<AddDraft> form={addForm} layout="vertical" disabled={busy} initialValues={{ expiresInDays: 90, ...adding }}
+        <Form<AddDraft> form={addForm} clearOnDestroy layout="vertical" disabled={busy} initialValues={{ expiresInDays: 90, ...adding }}
           onFinish={v => run(() => createTrustedSource({ ...v, groupId }), () => setAdding(null))}>
           <Form.Item name="name" label={t('tsName')} rules={[{ required: true, whitespace: true, max: 100 }]}>
             <Input placeholder="Termix AI Ops" />
@@ -337,7 +337,7 @@ export function TrustedSourcesPage() {
         destroyOnHidden
       >
         {editing && (
-          <Form<EditDraft> form={editForm} layout="vertical" disabled={busy}
+          <Form<EditDraft> form={editForm} clearOnDestroy layout="vertical" disabled={busy}
             initialValues={{ name: editing.name, reason: editing.reason ?? '', pinned: editing.pinned }}
             onFinish={v => run(() => updateTrustedSource(editing.id, {
               name: v.name,
