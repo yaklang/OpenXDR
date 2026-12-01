@@ -234,7 +234,7 @@ func benignBatch(ctx context.Context, db *ent.Client, inc *ent.Incident, sets []
 	}
 	raw, _ = encode(m)
 	if len(raw) > materialBytes {
-		return nil, ErrIneligible
+		return nil, stall("审计材料 %d 字节，超过上限 %d", len(raw), materialBytes)
 	}
 	m.Lineage, err = loadLineage(ctx, db, m.Events, materialBytes-len(raw))
 	return m, err

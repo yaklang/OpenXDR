@@ -85,16 +85,18 @@ func ReopenCrossChangeAnswers(ctx context.Context, db *ent.Client, now time.Time
 		return 0, err
 	}
 	for _, q := range rows {
+		bare := changeKey(q.Subject) == ""
 		cross := q.Status == "answered" && q.Answer != nil && q.Answer.Choice == "auto_lookup" && q.FactID != nil
 		if cross {
 			f, err := db.Fact.Get(ctx, *q.FactID)
 			if err != nil && !ent.IsNotFound(err) {
 				return reopened, err
 			}
-			// 自己作答写回的事实内容里带自己的问题编号；带的是别人的、或手工录入没有编号的，都是跨问题复用
-			cross = f == nil || !strings.Contains(f.Content, "总控问题 "+Ref(q.ID))
+			// 存量裸 UUID 问题无独立变更标识，只能认自己写回的事实；
+			// 已带变更标识的问题只要命中同一变更标识的事实（FactSubject 精确匹配）即属合法复用，不应在重启时重开
+			sameSubject := !bare && f != nil && f.Subject == FactSubject(q.Kind, "change", q.Subject)
+			cross = !sameSubject && (f == nil || !strings.Contains(f.Content, "总控问题 "+Ref(q.ID)))
 		}
-		bare := changeKey(q.Subject) == ""
 		if !cross && !(bare && q.Status == "open") {
 			continue
 		}

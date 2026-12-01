@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/incident"
@@ -226,75 +228,98 @@ func (n *Notifier) sweep(ctx context.Context) error {
 			return err
 		}
 	}
-	incidents, err := n.DB.Incident.Query().
-		Where(incident.NotifiedAtIsNil(), incident.Not(review.DecoyOnly())).
-		Order(ent.Asc(incident.FieldCreatedAt)).
-		Limit(20).
-		All(ctx)
-	if err != nil {
-		return err
-	}
-
-	for _, inc := range incidents {
-		msg, err := n.message(ctx, inc, target.LinkBase)
+	const (
+		pageSize = 50
+		maxPages = 10
+	)
+	var cursorTime time.Time
+	var cursorID uuid.UUID
+	for page := 0; page < maxPages; page++ {
+		q := n.DB.Incident.Query().
+			Where(incident.NotifiedAtIsNil(), incident.Not(review.DecoyOnly()))
+		if !cursorTime.IsZero() {
+			q = q.Where(incident.Or(
+				incident.CreatedAtGT(cursorTime),
+				incident.And(incident.CreatedAtEQ(cursorTime), incident.IDGT(cursorID)),
+			))
+		}
+		incidents, err := q.
+			Order(ent.Asc(incident.FieldCreatedAt), ent.Asc(incident.FieldID)).
+			Limit(pageSize).
+			All(ctx)
 		if err != nil {
 			return err
 		}
-		send, why := n.decide(inc, msg.Severity)
-		// 通知和待复核列表使用同一持久工作责任口径。
-		if usable(inc) && !inc.CreatedAt.Before(n.start) && inc.Status != "closed" && inc.Status != "false_positive" {
-			needed, err := n.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.Needed()).Exist(ctx)
+		if len(incidents) == 0 {
+			break
+		}
+		last := incidents[len(incidents)-1]
+		cursorTime, cursorID = last.CreatedAt, last.ID
+
+		for _, inc := range incidents {
+			msg, err := n.message(ctx, inc, target.LinkBase)
 			if err != nil {
 				return err
 			}
-			send = needed
-			if !needed {
-				send = false
-				why = "AI 已接管持续跟进"
-			}
-			// AI 判良性却因高危告警没有事实兜底要人确认的，不逐条推，进每日汇总
-			if needed {
-				daily, err := n.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.SevereBenign()).Exist(ctx)
+			send, why := n.decide(inc, msg.Severity)
+			// 通知和待复核列表使用同一持久工作责任口径。
+			if usable(inc) && !inc.CreatedAt.Before(n.start) && inc.Status != "closed" && inc.Status != "false_positive" {
+				needed, err := n.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.Needed()).Exist(ctx)
 				if err != nil {
 					return err
 				}
-				if daily {
+				send = needed
+				if !needed {
 					send = false
-					why = "高危良性待确认，进每日汇总"
+					why = "AI 已接管持续跟进"
+				}
+				// AI 判良性却因高危告警没有事实兜底要人确认的，不逐条推，进每日汇总
+				if needed {
+					daily, err := n.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.SevereBenign()).Exist(ctx)
+					if err != nil {
+						return err
+					}
+					if daily {
+						send = false
+						why = "高危良性待确认，进每日汇总"
+					}
 				}
 			}
-		}
-		if why == "wait" {
-			continue // 等研判，先不落标记
-		}
-		if !send || msg.Severity < target.MinSeverity {
+			if why == "wait" {
+				continue // 等研判，先不落标记
+			}
+			if !send || msg.Severity < target.MinSeverity {
+				if err := n.markNotified(ctx, inc); err != nil {
+					return err
+				}
+				continue
+			}
+			if n.hold(msg, time.Now()) {
+				// 先存下再落标记：中途出错最多重来一次，不会丢
+				if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
+					return err
+				}
+				if err := n.markNotified(ctx, inc); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := n.post(ctx, target, msg); err != nil {
+				slog.Error("webhook 推送失败，下周期重试", "incident", inc.ID, "err", err)
+				continue
+			}
 			if err := n.markNotified(ctx, inc); err != nil {
 				return err
 			}
-			continue
-		}
-		if n.hold(msg, time.Now()) {
-			// 先存下再落标记：中途出错最多重来一次，不会丢
+			n.opened(msg, time.Now())
 			if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
 				return err
 			}
-			if err := n.markNotified(ctx, inc); err != nil {
-				return err
-			}
-			continue
+			slog.Info("incident 已推送", "id", inc.ID)
 		}
-		if err := n.post(ctx, target, msg); err != nil {
-			slog.Error("webhook 推送失败，下周期重试", "incident", inc.ID, "err", err)
-			continue
+		if len(incidents) < pageSize {
+			break
 		}
-		if err := n.markNotified(ctx, inc); err != nil {
-			return err
-		}
-		n.opened(msg, time.Now())
-		if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
-			return err
-		}
-		slog.Info("incident 已推送", "id", inc.ID)
 	}
 	return n.flush(ctx, target, time.Now())
 }
