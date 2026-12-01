@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"openxdr/server/ent"
 	"openxdr/server/ent/decoyobservation"
+	"openxdr/server/ent/incident"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/decoy"
@@ -105,4 +106,37 @@ func openDecoyIncident(ctx context.Context, tx *ent.Tx, deployment *ent.DecoyDep
 		return uuid.Nil, err
 	}
 	return incident.ID, tx.DecoyObservation.UpdateOneID(observation.ID).SetIncidentID(incident.ID).Exec(ctx)
+}
+
+// priorDecoyReview 找这条观察该挂到哪张复核单：同会话最近一张；没有会话的只看同类触发。
+// 触发类观察不挂到已结的单上（没有人会再看），返回 nil 另开一张，reopened 拼进触发键，
+// 与上一张的区分开；之后的触发挂到新单上，不会每条都开单
+func priorDecoyReview(ctx context.Context, tx *ent.Tx, deployment, revision uuid.UUID, kind, session string) (related *uuid.UUID, reopened string, err error) {
+	trigger := decoy.AutoReview(kind)
+	if session == "" && !trigger {
+		return nil, "", nil
+	}
+	q := tx.DecoyObservation.Query().Where(decoyobservation.DeploymentIDEQ(deployment), decoyobservation.RevisionIDEQ(revision),
+		decoyobservation.SessionIDEQ(session), decoyobservation.IncidentIDNotNil())
+	if session == "" {
+		q = q.Where(decoyobservation.KindEQ(kind))
+	}
+	prior, err := q.Order(ent.Desc(decoyobservation.FieldReceivedAt)).First(ctx)
+	if ent.IsNotFound(err) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if !trigger {
+		return prior.IncidentID, "", nil
+	}
+	open, err := tx.Incident.Query().Where(incident.IDEQ(*prior.IncidentID), incident.StatusNotIn("closed", "false_positive")).Exist(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if !open {
+		return nil, ":" + prior.ID.String(), nil
+	}
+	return prior.IncidentID, "", nil
 }

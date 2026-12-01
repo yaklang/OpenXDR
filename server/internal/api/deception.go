@@ -476,26 +476,13 @@ func DeceptionRuntime(db *ent.Client) http.Handler {
 				}
 				count++
 				trigger := ""
-				var related *uuid.UUID
-				if fact.Session != "" {
-					prior, e := tx.DecoyObservation.Query().Where(decoyobservation.DeploymentIDEQ(row.ID), decoyobservation.RevisionIDEQ(rev.ID), decoyobservation.SessionIDEQ(fact.Session), decoyobservation.IncidentIDNotNil()).First(ctx)
-					if e == nil {
-						related = prior.IncidentID
-					} else if !ent.IsNotFound(e) {
-						http.Error(w, "查询会话失败", 503)
-						return
-					}
+				related, reopened, e := priorDecoyReview(ctx, tx, row.ID, rev.ID, kind, fact.Session)
+				if e != nil {
+					http.Error(w, "查询已有复核单失败", 503)
+					return
 				}
 				if decoy.AutoReview(kind) && related == nil {
-					trigger = rev.ID.String() + ":" + kind + ":" + fact.Session
-					// 同一触发键已开过单（如无会话的重复触发）：挂到那张单上，不重复开单，也不撞唯一索引堵住整批。
-					prior, e := tx.DecoyObservation.Query().Where(decoyobservation.DeploymentIDEQ(row.ID), decoyobservation.TriggerKeyEQ(trigger)).Only(ctx)
-					if e == nil {
-						trigger, related = "", prior.IncidentID
-					} else if !ent.IsNotFound(e) {
-						http.Error(w, "查询触发记录失败", 503)
-						return
-					}
+					trigger = rev.ID.String() + ":" + kind + ":" + fact.Session + reopened
 				}
 				item, err := tx.DecoyObservation.Create().SetID(id).SetDeploymentID(row.ID).SetRevisionID(rev.ID).SetKind(kind).SetGeneration(generation).SetSessionID(fact.Session).SetTriggerKey(trigger).SetPayloadHash(hash).SetOccurredAt(fact.Time).SetDetails(map[string]any{"source_kind": fact.Kind, "stream_epoch": fact.Epoch, "sequence": fact.Sequence, "count": fact.Count}).SetNillableIncidentID(related).Save(ctx)
 				if err != nil {
