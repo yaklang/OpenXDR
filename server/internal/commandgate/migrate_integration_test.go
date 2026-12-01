@@ -75,7 +75,7 @@ func TestUpgradeDefaults(t *testing.T) {
 			t.Fatal(err)
 		}
 		// 在 Go 里排序再比：库里的排序随 collation 变（CI 的 en_US 与本地的 C 对标点排法不同）；按版本补上的新条目另测
-		got := db.CommandPolicy.Query().Where(commandpolicy.PatternNotIn(slices.Concat(containerDeny, fileDeny)...)).Select(commandpolicy.FieldPattern).StringsX(ctx)
+		got := db.CommandPolicy.Query().Where(commandpolicy.PatternNotIn(slices.Concat(defaultsAdded...)...)).Select(commandpolicy.FieldPattern).StringsX(ctx)
 		slices.Sort(got)
 		if !slices.Equal(got, want) {
 			t.Fatalf("升级结果不对：%q", got)
@@ -103,10 +103,10 @@ func TestUpgradeDefaultsAddsNewEntries(t *testing.T) {
 		if err := UpgradeDefaults(ctx, db); err != nil {
 			t.Fatal(err)
 		}
-		if n := aiDeny(kept); n != 3+len(containerDeny)+len(fileDeny) {
-			t.Fatalf("kept 应补上容器与删文件条目：%d 条", n)
+		if n := aiDeny(kept); n != 3+len(slices.Concat(defaultsAdded...)) {
+			t.Fatalf("kept 应补上各版新加的条目：%d 条", n)
 		}
-		if n := aiDeny(partial); n != len(containerDeny)+len(fileDeny) {
+		if n := aiDeny(partial); n != len(slices.Concat(defaultsAdded...)) {
 			t.Fatalf("partial 已有的条目不应重复：%d 条", n)
 		}
 		if n := aiDeny(cleared); n != 0 {
@@ -116,11 +116,31 @@ func TestUpgradeDefaultsAddsNewEntries(t *testing.T) {
 			t.Fatalf("人工名单不应变动：%d", n)
 		}
 	}
-	db.CommandPolicy.Delete().Where(commandpolicy.GroupIDEQ(kept.ID), commandpolicy.PatternIn(slices.Concat(containerDeny, fileDeny)...)).ExecX(ctx)
+	db.CommandPolicy.Delete().Where(commandpolicy.GroupIDEQ(kept.ID), commandpolicy.PatternIn(slices.Concat(defaultsAdded...)...)).ExecX(ctx)
 	if err := UpgradeDefaults(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if n := aiDeny(kept); n != 3 {
 		t.Fatalf("管理员删掉的新条目被补回：%d 条", n)
+	}
+}
+
+// 已补到第 2 版的老库：只补之后新加的内核参数条目，管理员删掉的旧条目不补回来
+func TestUpgradeDefaultsFromPreviousVersion(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("g").SaveX(ctx)
+	db.CommandPolicy.Create().SetGroupID(g.ID).SetOrigin(commandpolicy.OriginAi).SetMode(commandpolicy.ModeDeny).SetPattern(fileDeny[0]).SaveX(ctx)
+	db.Setting.Create().SetID(defaultsVersionKey).SetValue([]byte("2")).SaveX(ctx)
+	for range 2 {
+		if err := UpgradeDefaults(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+		got := db.CommandPolicy.Query().Where(commandpolicy.GroupIDEQ(g.ID)).Select(commandpolicy.FieldPattern).StringsX(ctx)
+		want := append([]string{fileDeny[0]}, kernelDeny...)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("应只补内核参数条目：%q", got)
+		}
 	}
 }

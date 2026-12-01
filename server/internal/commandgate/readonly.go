@@ -769,10 +769,10 @@ var readOnlyPrograms = map[string]func(args []string) bool{
 	"cat": nil, "tac": nil, "head": nil, "tail": nil, "grep": grepRead, "egrep": grepRead, "fgrep": grepRead, "zgrep": grepRead, "zcat": nil,
 	"wc": nil, "cut": nil, "tr": nil, "column": nil, "nl": nil, "comm": nil, "paste": nil, "rev": nil, "strings": nil,
 	"cmp": nil, "diff": diffRead, "md5sum": nil, "sha1sum": nil, "sha256sum": nil, "jq": nil, "basename": nil, "dirname": nil,
-	"readlink": nil, "realpath": nil, "ls": nil, "stat": nil, "file": nil, "du": nil, "df": nil, "free": nil,
+	"readlink": nil, "realpath": nil, "ls": nil, "stat": nil, "file": noArgPrefix("-C", "--compile"), "du": nil, "df": nil, "free": nil,
 	"uptime": nil, "uname": nil, "nproc": nil, "id": nil, "whoami": nil, "who": nil, "w": nil, "groups": nil,
-	"last": nil, "lastb": nil, "lastlog": nil, "getent": nil, "ps": nil, "pgrep": nil, "pidof": nil, "pstree": nil,
-	"ss": ssRead, "netstat": nil, "lsof": nil, "lsblk": nil, "findmnt": nil, "lscpu": nil, "lspci": nil, "lsusb": nil,
+	"last": nil, "lastb": nil, "lastlog": noArgPrefix("-C", "-S", "--clear", "--set"), "getent": nil, "ps": nil, "pgrep": nil, "pidof": nil, "pstree": nil,
+	"ss": ssRead, "netstat": nil, "lsof": lsofRead, "lsblk": nil, "findmnt": nil, "lscpu": nil, "lspci": nil, "lsusb": nil,
 	"lsmod": nil, "modinfo": nil, "vmstat": nil, "iostat": nil, "mpstat": nil, "getfacl": nil, "lsattr": nil,
 	"pveversion": nil, "printenv": nil, "locale": nil, "getconf": nil, "atq": nil, "ipcs": nil, "lsns": nil, "which": nil,
 	"hostid": nil, "arch": nil, "systemd-detect-virt": nil, "lslogins": nil,
@@ -780,11 +780,11 @@ var readOnlyPrograms = map[string]func(args []string) bool{
 	"find":             noArg("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"),
 	"sort":             noArgPrefix("-o", "--output", "--compress-program", "--files0-from"),
 	"uniq":             atMostOneFile, // uniq 输入 输出：第二个文件名会被写
-	"date":             noArgPrefix("-s", "-f", "--set", "--file"),
+	"date":             dateRead,
 	"dmesg":            noArgPrefix("-c", "-C", "-D", "-E", "-n", "--clear", "--read-clear", "--console-level", "--console-off", "--console-on"),
-	"journalctl":       noArgPrefix("--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync", "--relinquish-var", "--smart-relinquish-var", "--setup-keys", "--update-catalog"),
+	"journalctl":       noArgPrefix("--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync", "--relinquish-var", "--smart-relinquish-var", "--setup-keys", "--update-catalog", "--cursor-file"),
 	"sysctl":           sysctlRead,
-	"hostname":         flagsOnly,
+	"hostname":         hostnameRead,
 	"crontab":          crontabList,
 	"chage":            onlyFlag("-l"),
 	"top":              requireFlag("-b"),
@@ -1316,13 +1316,34 @@ func crontabList(args []string) bool {
 	return list
 }
 
+// sysctlRead 带 = 的是赋值；-p / --load 从文件或标准输入加载，--system 重新加载系统配置，长选项的缩写同样算
 func sysctlRead(args []string) bool {
-	for _, a := range args {
-		if strings.Contains(a, "=") || a == "-w" || a == "-p" || strings.HasPrefix(a, "--write") || strings.HasPrefix(a, "--load") || a == "--system" {
+	return !slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "=") }) &&
+		noArgPrefix("-w", "-p", "-f", "--write", "--load", "--system")(args)
+}
+
+var dateSet = regexp.MustCompile(`^\d{8}(?:\d{2}){0,2}(?:\.\d{2})?$`)
+
+// dateRead 除了 -s，单独一个 MMDDhhmm[[CC]YY][.ss] 参数也会改系统时间；跟在 -d / -r 后面的是要显示的时间
+func dateRead(args []string) bool {
+	for i, a := range args {
+		if dateSet.MatchString(a) && (i == 0 || !slices.Contains([]string{"-d", "--date", "-r", "--reference"}, args[i-1])) {
 			return false
 		}
 	}
-	return true
+	return noArgPrefix("-s", "-f", "--set", "--file")(args)
+}
+
+// hostnameRead 带主机名、-F 文件或 -b 都会改主机名
+func hostnameRead(args []string) bool {
+	return flagsOnly(args) && noArgPrefix("-F", "-b", "--file", "--boot")(args)
+}
+
+// lsofDeviceCache -D 会写设备缓存文件，可以并在不带值的短选项后面；-iUDP 这类带值选项里的 D 不算
+var lsofDeviceCache = regexp.MustCompile(`^-[abChHlMnNOPRtUvVwX]*D`)
+
+func lsofRead(args []string) bool {
+	return !slices.ContainsFunc(args, lsofDeviceCache.MatchString)
 }
 
 // awkUnsafe 剥离字符串字面量与注释后再匹配，避免 print "}" > "/tmp/x" 因字符串里的 } 提前中断正则

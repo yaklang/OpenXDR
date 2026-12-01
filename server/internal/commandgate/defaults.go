@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -84,7 +85,7 @@ var DefaultAIDeny = append([]string{
 	`(?i)\b(?:Stop-Process|taskkill)\b`,
 	`(?i)\bnetsh(?:\.exe)?\s+advfirewall\s+(?:firewall\s+)?(?:set|add|delete|reset|import)\b`,
 	`(?i)\b(?:New|Set|Remove|Disable|Enable)-NetFirewall\w+`,
-}, append(containerDeny, fileDeny...)...)
+}, slices.Concat(containerDeny, fileDeny, kernelDeny)...)
 
 // containerDeny 容器重建、拉起与删除：compose 编排、docker / podman 的容器与镜像生命周期、写 compose 文件。
 // 非锚定搜索，套在 pct exec、docker exec、lxc-attach、sh -c 里照样命中；ps、logs、inspect 这类查看不命中
@@ -102,9 +103,16 @@ var fileDeny = []string{
 	`\bapt(?:-get)?\s+(?:-\S+\s+)*(?:clean|autoclean)\b`,
 }
 
+// kernelDeny 改内核参数：sysctl 赋值与加载（含长选项缩写），以及直接写 /proc/sys。
+// core_pattern 之类的参数能让内核以 root 执行任意程序；只查看的 sysctl -a、sysctl -n 不命中
+var kernelDeny = []string{
+	cmdPos + `sysctl\b[^;&|\n]*(?:=|\s-[a-zA-Z]*[wpf]|\s--[wls])`,
+	`(?:>|\btee\s+(?:-\S+\s+)*)\s*["']?/proc/sys/`,
+}
+
 // defaultsAdded 已上线后才加进默认名单的条目，下标 + 1 是默认名单版本号，只许往后追加。
 // 老库里已有默认名单的组由 UpgradeDefaults 按版本补上，每个版本只补一次
-var defaultsAdded = [][]string{containerDeny, fileDeny}
+var defaultsAdded = [][]string{containerDeny, fileDeny, kernelDeny}
 
 // defaultsVersionKey settings 表里记已补到第几版默认名单
 const defaultsVersionKey = "commandgate.defaults_version"

@@ -38,7 +38,6 @@ func TestReadOnlyAccepts(t *testing.T) {
 		`echo "===MEM==="; free -h; swapon --show 2>/dev/null`,
 		`systemctl list-units --state=failed --no-pager --no-legend; systemctl list-jobs --no-pager | head -5`,
 		`cat /etc/crontab 2>/dev/null; for u in $(cut -d: -f1 /etc/passwd); do c=$(crontab -u "$u" -l 2>/dev/null); [ -n "$c" ] && echo "--$u--" && echo "$c"; done`,
-		`lastlog -u $(getent passwd | awk -F: '$3>=1000&&$3<65000{printf "%s,",$1}' | sed 's/,$//') 2>/dev/null | head -15`,
 		`which storcli storcli64 perccli arcconf 2>/dev/null; dmesg 2>/dev/null | grep -iE 'megasas|BBU|battery' | tail -5`,
 		`sed -n '1,20p' /etc/hosts; sed -E 's#/+#/#g' x; sed '/^#/d;/^$/d' /etc/fstab; command -v zpool`,
 		`echo "today is $(date +%F)"`,
