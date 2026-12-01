@@ -191,26 +191,53 @@ func TestFindingReviewerTruncatedReplyNotRetried(t *testing.T) {
 	}
 }
 
-// 回显与主机信息不能当证据：任一段是回显就拒绝，包装程序后面的回显同样拒绝；真正的检查带上 date 之类的上下文仍放行
-func TestIsOnlyBasicInfoCmd(t *testing.T) {
+// 只有主机信息、或回显内容说不准的命令不能当证据
+func TestProvableRejects(t *testing.T) {
 	for _, cmd := range []string{
-		"", "date", "/usr/bin/date", "LC_ALL=C date; hostname", "uname -a | true",
-		"echo 'Active: active (running)' | cat", "echo 伪造; ls", "ls; printf 'ActiveState=active\\n'",
+		"", "date", "/usr/bin/date", "LC_ALL=C date; hostname", "uname -a | true", "echo 只有回显",
+		"echo 'Active: active (running)' | cat", "ls; echo active | tr a b", "ls; printf 'ActiveState=active\\n'",
 		"timeout 5 echo ActiveState=active", "nice -n 10 echo ok", "sudo -u x echo ok", "env FOO=1 /bin/echo ok",
 		"command echo ok", `"echo" ok; ls`, `e'ch'o ok; ls`, "systemctl status $(echo x)", "ls `echo x`",
 		"cat <<EOF\nActiveState=active\nEOF", "cat <<<'ActiveState=active'; ls",
-		"systemctl is-active app && echo ok",
+		"a=active; echo $a; ls", `echo "x $a"; ls`, `echo act\\151ve; ls`, "echo -e 'x'; ls", "echo -n active; ls", "echo *; ls", "echo a > /dev/null; ls", "echo a & ls",
+		"ls; { true; echo a; } | tr a b", "ls; (true; echo a\n) | tr a b", "ls; if true; then\necho a\nfi | tr a b", "ls; for i in 1; do\necho a\ndone | tr a b",
+		"x=$(true\necho a\n); ls", "f() { true\necho a\n}; f | tr a b; ls", "exec 2>&1; echo a; ls", "eval ls; echo a",
 	} {
-		if !isOnlyBasicInfoCmd(cmd) {
-			t.Errorf("应拒绝：%q", cmd)
+		if real, ok := provable(cmd, "ActiveState=active"); ok {
+			t.Errorf("应拒绝：%q（得到 %q）", cmd, real)
 		}
 	}
-	for _, cmd := range []string{
-		"systemctl show app.service -p ActiveState", "LC_ALL=C systemctl status app", "date; systemctl is-active app",
-		"df -P / | tail -1", "timeout 5 systemctl is-active app", "cat /etc/os-release", "ss -tlnH | grep :80",
+}
+
+// 真正的检查可以带标题与退出码，但 echo 写出的文字取不到，和真实输出拼在一行也一样
+func TestProvableStripsEcho(t *testing.T) {
+	for _, c := range []struct {
+		cmd, stdout, quote string
+		want               bool
+	}{
+		{"systemctl show app.service -p ActiveState", "ActiveState=active\n", "ActiveState=active", true},
+		{"LC_ALL=C systemctl status app", "Active: active (running)", "Active: active (running)", true},
+		{"df -P / | tail -1", "/dev/sda1 60%", "/dev/sda1 60%", true},
+		{"timeout 5 systemctl is-active app; cat /etc/os-release; ss -tlnH | grep :80", "LISTEN *:80", "LISTEN *:80", true},
+		{"echo '== disk'; df -h /", "== disk\n/dev/sda1 60% /\n", "/dev/sda1 60% /", true},
+		{"echo '== disk'; df -h /", "== disk\n/dev/sda1 60% /\n", "== disk", false},
+		{"df -h / && echo --- && free -m", "/dev/sda1 60% /\n---\nMem: 100", "/dev/sda1 60% / --- Mem: 100", true},
+		{"echo == 磁盘 ==; df -h / | awk '{print $5}'", "== 磁盘 ==\nUse% 60%", "Use% 60%", true},
+		{"systemctl is-active app; echo rc=$?", "active\nrc=0", "active rc=0", false},
+		{`systemctl show app -p ActiveState; echo "exit: $?"`, "ActiveState=active\nexit: 0", "ActiveState=active", true},
+		{"systemctl is-active app; echo 'ok $?'", "inactive\nok $?", "ok $?", false},
+		{"ls /x || echo ActiveState=active", "ActiveState=active", "ActiveState=active", false},
+		{"cat /tmp/no-newline; echo service is active", "app service is active", "app service is active", false},
+		{"cat /tmp/no-newline; echo service is active", "app service is active", "p service is", false},
+		{"ls; echo is; echo service is active", "service is active\nis", "service is active", false},
 	} {
-		if isOnlyBasicInfoCmd(cmd) {
-			t.Errorf("应放行：%q", cmd)
+		real, ok := provable(c.cmd, c.stdout)
+		if !ok {
+			t.Errorf("命令应可用：%q", c.cmd)
+			continue
+		}
+		if got := strings.Contains(real, squash(c.quote)); got != c.want {
+			t.Errorf("%q 引用 %q 应为 %v，剩余输出 %q", c.cmd, c.quote, c.want, real)
 		}
 	}
 }
