@@ -54,6 +54,12 @@ func Lift(ctx context.Context, db *ent.Client, hub *response.Hub, c *ent.Contain
 	// 已预留同一 cmdID 却没有这条指令：上次在建单前失败或进程中断，也可能另一调用正在建单。
 	// 照常按同一个 ID 预留并下发：Hub.Issue 按 ID 幂等，不会重复建单或重送
 
+	// 若已有并发方（到期自动解除或另一管理员）预留了同一确定性 cmdID，不再覆写 LiftedBy 或重复下发，
+	// 避免 Hub.Issue 因 IssuedBy 不同返回冲突错误并污染 LiftedBy 终态归类。
+	if curr.LiftCommandID != nil && *curr.LiftCommandID == cmdID {
+		return curr, nil
+	}
+
 	reserve := db.Containment.Update().
 		Where(
 			entcontainment.IDEQ(curr.ID),

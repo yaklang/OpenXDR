@@ -113,7 +113,12 @@ func (s *Store) saveProviders(old []providerStored, in []ProviderPatch) ([]provi
 	}
 	out := make([]providerStored, 0, len(in))
 	for _, p := range in {
-		v := providerStored{ID: p.ID, Name: p.Name, BaseURL: strings.TrimRight(p.BaseURL, "/"), Model: p.Model, PiModel: p.PiModel, FallbackModels: p.FallbackModels, Enabled: p.Enabled, APIKey: previous[p.ID].APIKey}
+		newURL := strings.TrimRight(p.BaseURL, "/")
+		var inherited *secret
+		if newURL == strings.TrimRight(previous[p.ID].BaseURL, "/") {
+			inherited = previous[p.ID].APIKey
+		}
+		v := providerStored{ID: p.ID, Name: p.Name, BaseURL: newURL, Model: p.Model, PiModel: p.PiModel, FallbackModels: p.FallbackModels, Enabled: p.Enabled, APIKey: inherited}
 		if p.APIKey != nil {
 			v.APIKey = &secret{}
 			if *p.APIKey != "" {

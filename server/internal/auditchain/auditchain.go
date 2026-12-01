@@ -144,8 +144,8 @@ func (e entry) seal(key []byte, prev string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// Verify 按编号走一遍已封存的审计：编号连续、seal 对得上。返回第一处断开的编号与原因，完好返回 0。
-// 链的起点是现存最小编号那一条（它前面的 seal 无从核对，按空处理），删掉开头一段在这里看不出，靠监控里的编号历史
+// Verify 按编号走一遍已封存的审计：编号从 1 起连续、每条 seal（含第 1 条）都对得上。
+// 返回第一处断开的编号与原因，完好返回 0。
 func Verify(ctx context.Context, db *sql.DB, key []byte) (int64, string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT seq, seal, id, ts, username, action, COALESCE(target,''), COALESCE(detail,''), remote_addr
 FROM audit_logs WHERE seq IS NOT NULL ORDER BY seq`)
@@ -154,17 +154,17 @@ FROM audit_logs WHERE seq IS NOT NULL ORDER BY seq`)
 	}
 	defer rows.Close()
 	var prev string
-	var expect int64
+	var expect int64 = 1
 	for rows.Next() {
 		var e entry
 		var seal string
 		if err := rows.Scan(&e.seq, &seal, &e.id, &e.ts, &e.user, &e.action, &e.target, &e.detail, &e.remote); err != nil {
 			return 0, "", err
 		}
-		if expect != 0 && e.seq != expect {
+		if e.seq != expect {
 			return expect, fmt.Sprintf("编号 %d 到 %d 之间的记录不见了", expect, e.seq-1), nil
 		}
-		if expect != 0 && !hmac.Equal([]byte(e.seal(key, prev)), []byte(seal)) {
+		if !hmac.Equal([]byte(e.seal(key, prev)), []byte(seal)) {
 			return e.seq, fmt.Sprintf("第 %d 条记录的内容或前一条被改过", e.seq), nil
 		}
 		prev, expect = seal, e.seq+1

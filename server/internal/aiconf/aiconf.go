@@ -321,6 +321,14 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 	}
 	if p.BaseURL != nil {
 		v := strings.TrimRight(*p.BaseURL, "/")
+		// 修改 BaseURL 且未显式提供新 APIKey 时，清空旧密钥防止跨服务复用或外泄
+		prevURL := strings.TrimRight(s.Default.BaseURL, "/")
+		if raw.BaseURL != nil {
+			prevURL = strings.TrimRight(*raw.BaseURL, "/")
+		}
+		if v != prevURL && p.APIKey == nil {
+			raw.APIKey = &secret{}
+		}
 		raw.BaseURL = &v
 	}
 	if p.FallbackModels != nil {
@@ -407,6 +415,7 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 		return Config{}, err
 	}
 	c := s.Get(ctx)
+	origBaseURL := strings.TrimRight(c.BaseURL, "/")
 	if p.Providers != nil {
 		old := map[string]Provider{}
 		for _, v := range c.Providers {
@@ -414,17 +423,22 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 		}
 		c.Providers = [4]Provider{}
 		for i, v := range *p.Providers {
-			key := old[v.ID].APIKey
+			newURL := strings.TrimRight(v.BaseURL, "/")
+			var key string
 			if v.APIKey != nil {
 				key = *v.APIKey
+			} else if newURL == strings.TrimRight(old[v.ID].BaseURL, "/") {
+				key = old[v.ID].APIKey
 			}
-			c.Providers[i] = Provider{ID: v.ID, Name: v.Name, BaseURL: strings.TrimRight(v.BaseURL, "/"), APIKey: key, Model: v.Model, PiModel: v.PiModel, FallbackModels: v.FallbackModels, Enabled: v.Enabled}
+			c.Providers[i] = Provider{ID: v.ID, Name: v.Name, BaseURL: newURL, APIKey: key, Model: v.Model, PiModel: v.PiModel, FallbackModels: v.FallbackModels, Enabled: v.Enabled}
 		}
 	}
+	resetBaseURL := false
 	for _, r := range p.Reset {
 		switch r {
 		case "baseUrl":
 			c.BaseURL = s.Default.BaseURL
+			resetBaseURL = true
 		case "model":
 			c.Model = s.Default.Model
 		case "piModel":
@@ -447,5 +461,9 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 		}
 	}
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
+	// 预览改换 BaseURL 且未显式提供新 APIKey 时绝不把旧服务的密钥发往新地址
+	if p.BaseURL != nil && p.APIKey == nil && !resetBaseURL && c.BaseURL != origBaseURL {
+		c.APIKey = ""
+	}
 	return c, nil
 }

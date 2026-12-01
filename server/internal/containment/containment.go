@@ -326,7 +326,7 @@ func Reconcile(ctx context.Context, db *ent.Client, now time.Time) error {
 			case "failed":
 				restored := restoreInEffectState(c)
 				reason := appendReasonOnce(c.Reason, "解除失败，保持生效")
-				needExpiryBump := restored == entcontainment.StateActive && c.ExpiresAt != nil && !c.ExpiresAt.After(now)
+				needExpiryBump := (restored == entcontainment.StateActive || restored == entcontainment.StatePending) && c.ExpiresAt != nil && !c.ExpiresAt.After(now)
 				// 清除已失败的 LiftCommandID，确保本次退避到期后由 expire() 接手重发新指令，
 				// 不再被下一轮 Reconcile 重复命中并无限推后 ExpiresAt 形成活锁。
 				upd := db.Containment.Update().Where(

@@ -212,9 +212,18 @@ func TestPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{BaseURL: "https://new-endpoint/v1", APIKey: env.APIKey, Model: env.Model, PiModel: "new-pi", VTKey: ""}
+	// 改换 BaseURL 且未显式提供新 APIKey 时，绝不复用旧密钥或环境变量密钥发往新地址
+	want := Config{BaseURL: "https://new-endpoint/v1", APIKey: "", Model: env.Model, PiModel: "new-pi", VTKey: ""}
 	if got != want {
 		t.Fatalf("预览结果\n got  %+v\n want %+v", got, want)
+	}
+	// 同 BaseURL 预览保留已保存密钥
+	same, err := s.Preview(ctx, Patch{BaseURL: ptr("https://console/v1///"), PiModel: ptr("same-pi")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same.APIKey != "console-key" {
+		t.Fatalf("同 BaseURL 应保留原 APIKey，got %q", same.APIKey)
 	}
 	// 预览不落库也不污染缓存
 	if s.cached.Model != "console-model" {
