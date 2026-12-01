@@ -270,3 +270,79 @@ func TestShutdownInterrupt(t *testing.T) {
 		t.Fatalf("应补齐被打断的工具调用：%d 条", n)
 	}
 }
+
+// 出错的对话接着发就能继续：没拿到结果的调用带着「禁止重试」交给模型，库里的记录不删；任务会话不行
+func TestResumeAfterFailure(t *testing.T) {
+	ctx, db := testdb.New(t)
+	group := db.Group.Create().SetName("g").SaveX(ctx)
+	user := db.User.Create().SetUsername("a").SetPasswordHash("unused").SetRole("admin").SaveX(ctx)
+	session := db.AgentSession.Create().SetKind("chat").SetGroupID(group.ID).SetInitiator(user.Username).SetModel("test").SetStatus("idle").SetTitle("").SaveX(ctx)
+	calls := 0
+	service := &Service{DB: db}
+	service.Runtime = fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
+		calls++
+		if calls == 1 {
+			for _, message := range []string{`{"role":"user","content":"重启服务","timestamp":1}`,
+				`{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"exec","arguments":{}}],"stopReason":"toolUse"}`,
+				`{"role":"assistant","content":[{"type":"toolCall","id":"half","name":"exec","arguments":{}}],"stopReason":"error"}`} {
+				if err := o(ctx, piruntime.Event{Type: "event", Event: json.RawMessage(`{"type":"message_end","message":` + message + `}`)}); err != nil {
+					return nil, err
+				}
+			}
+			return nil, errors.New("402 余额不足")
+		}
+		if len(r.Messages) != 3 || strings.Contains(string(r.Messages[1]), "half") || !strings.Contains(string(r.Messages[2]), `"c1"`) || !strings.Contains(string(r.Messages[2]), "禁止自动重试") {
+			t.Errorf("续写的历史不对：%s", r.Messages)
+		}
+		return &piruntime.Result{StopReason: "stop"}, nil
+	}}
+	if _, err := service.Chat(ctx, session.ID, user, "重启服务", nil); err == nil {
+		t.Fatal("第一轮应失败")
+	}
+	if got := db.AgentSession.GetX(ctx, session.ID); got.Status != "failed" || got.Error == nil || !Resumable(got) {
+		t.Fatalf("应记失败、留下原因且可以继续：%+v", got)
+	}
+	before := db.SessionMessage.Query().CountX(ctx)
+	if before != 4 {
+		t.Fatalf("原记录不删，只给 c1 补一条结果，应有 4 条，实际 %d", before)
+	}
+	if _, err := service.Chat(ctx, session.ID, user, "继续", nil); err != nil || calls != 2 {
+		t.Fatalf("失败后应能继续：%v calls=%d", err, calls)
+	}
+	if got := db.AgentSession.GetX(ctx, session.ID); got.Status != "idle" || got.Error != nil {
+		t.Fatalf("续上后应恢复正常：%+v", got)
+	}
+	task := db.AgentSession.Create().SetKind("task").SetGroupID(group.ID).SetInitiator(user.Username).SetModel("test").SetStatus("failed").SetTitle("").SaveX(ctx)
+	if _, err := service.Chat(ctx, task.ID, user, "继续", nil); err == nil || calls != 2 || db.AgentSession.GetX(ctx, task.ID).Status != "failed" {
+		t.Fatalf("任务会话不能这样继续：%v", err)
+	}
+}
+
+// 已被判过期的旧一轮很晚才收尾：不能改掉后来续上的新一轮
+func TestLateRunKeepsNewerRun(t *testing.T) {
+	ctx, db := testdb.New(t)
+	group := db.Group.Create().SetName("g").SaveX(ctx)
+	user := db.User.Create().SetUsername("a").SetPasswordHash("unused").SetRole("admin").SaveX(ctx)
+	session := db.AgentSession.Create().SetKind("chat").SetGroupID(group.ID).SetInitiator(user.Username).SetModel("test").SetStatus("idle").SetTitle("").SaveX(ctx)
+	started, release := make(chan struct{}), make(chan struct{})
+	old := &Service{DB: db, Runtime: fakeRunner{func(context.Context, piruntime.Request, piruntime.Handler, piruntime.Observer) (*piruntime.Result, error) {
+		close(started)
+		<-release
+		return &piruntime.Result{StopReason: "stop"}, nil
+	}}}
+	done := make(chan error, 1)
+	go func() { _, err := old.Chat(ctx, session.ID, user, "旧的", nil); done <- err }()
+	<-started
+	db.AgentSession.UpdateOneID(session.ID).SetStatus("failed").SetError(expiredSessionReason).ClearRunExpiresAt().ExecX(ctx)
+	newer, err := (&Service{DB: db}).claim(ctx, session.ID, user, "新的")
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; !errors.Is(err, errRunSuperseded) {
+		t.Fatalf("旧一轮应知道自己已被取代：%v", err)
+	}
+	if got := db.AgentSession.GetX(ctx, session.ID); got.Status != "running" || got.RunExpiresAt == nil || !got.RunExpiresAt.Equal(*newer.RunExpiresAt) {
+		t.Fatalf("新一轮的状态被改了：%+v", got)
+	}
+}

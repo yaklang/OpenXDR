@@ -132,8 +132,8 @@ func mapAgentSessions(mux *http.ServeMux, db *ent.Client, service *agentchat.Ser
 			http.Error(w, "只能继续自己发起的会话", 403)
 			return
 		}
-		if session.Status != "idle" {
-			http.Error(w, "会话不处于 idle", 409)
+		if !agentchat.Resumable(session) {
+			http.Error(w, "会话正在运行，或不是可以继续的对话", 409)
 			return
 		}
 		var body struct {
