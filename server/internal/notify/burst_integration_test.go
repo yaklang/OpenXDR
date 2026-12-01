@@ -148,3 +148,52 @@ func TestHeldMessagesSurvive(t *testing.T) {
 		t.Fatalf("停用前攒下的不应补发：%v", got[3:])
 	}
 }
+
+// webhook 卡住：失败时间用完就结束本轮，不把几百条挨个等到超时；被立刻拒收的很快，不挡后面的
+func TestSweepStopsWhenFailuresUseUpBudget(t *testing.T) {
+	saved := failBudget
+	t.Cleanup(func() { failBudget = saved })
+	for name, c := range map[string]struct {
+		budget time.Duration
+		want   int
+	}{"时间用完就停": {time.Nanosecond, 1}, "很快失败的不挡后面": {time.Minute, 5}} {
+		t.Run(name, func(t *testing.T) {
+			failBudget = c.budget
+			ctx, db := testdb.New(t)
+			tried := 0
+			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				tried++
+				http.Error(w, "rejected", http.StatusBadRequest)
+			}))
+			t.Cleanup(hook.Close)
+			n := restarted(db, Target{URL: hook.URL, Format: "generic"}, hook.Client())
+			n.WaitTriage = nil
+			if err := n.sweep(ctx); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+			for i := range 5 {
+				inc := db.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetTitle("规则" + strings.Repeat("x", i+1) + " @ h").SetStatus("open").SaveX(ctx)
+				db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(5).SetIncidentID(inc.ID).ExecX(ctx)
+			}
+			if err := n.sweep(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if tried != c.want {
+				t.Fatalf("incident 推送应试 %d 条，实际 %d", c.want, tried)
+			}
+			// 汇总同样受限
+			tried = 0
+			n.bursts = map[string]*burst{}
+			for _, rule := range []string{"a", "b", "c", "d", "e"} {
+				n.bursts[rule] = &burst{Last: time.Now().Add(-burstWindow), Held: []Message{{IncidentID: rule, Title: rule + " @ h"}}}
+			}
+			if err := n.flush(ctx, Target{URL: hook.URL, Format: "generic"}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if tried != c.want || len(n.bursts) != 5 {
+				t.Fatalf("汇总应试 %d 条、没发出去的都留着，实际试 %d 条、剩 %d 条", c.want, tried, len(n.bursts))
+			}
+		})
+	}
+}

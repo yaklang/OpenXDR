@@ -51,6 +51,10 @@ type Notifier struct {
 	bursts map[string]*burst
 }
 
+// failBudget 一轮里花在失败推送上的总时间上限，用完就结束本轮。按时间而不是次数：webhook 卡住时每条要等到超时，
+// 一轮几百条会堵上一个多小时；个别消息被立刻拒收很快，不该挡住后面的
+var failBudget = 30 * time.Second
+
 // burstWindow 同一规则在这段时间内只即时推第一条。2026-11-12 一次批量换钥匙让「SSH authorized_keys 持久化」
 // 等规则在 30 多台主机上各推一条，群里被刷屏；每个事件照常进复核列表，只是推送合并
 const burstWindow = 15 * time.Minute
@@ -99,6 +103,7 @@ func (n *Notifier) opened(m Message, now time.Time) {
 
 // flush 窗口到期的规则把攒下的合成一条汇总推出去；推不出去的留到下一轮
 func (n *Notifier) flush(ctx context.Context, t Target, now time.Time) error {
+	var failed time.Duration
 	for key, b := range n.bursts {
 		if now.Sub(b.Last) < burstWindow {
 			continue
@@ -107,9 +112,13 @@ func (n *Notifier) flush(ctx context.Context, t Target, now time.Time) error {
 			delete(n.bursts, key)
 		} else {
 			body := digest(key, b.Held, t.LinkBase)
+			began := time.Now()
 			if err := send(ctx, n.Client, t.URL, t.Format, payload(t.Format, Text{Title: key, Body: body}, body)); err != nil {
 				n.Settings.Record(ctx, err)
 				slog.Error("webhook 汇总推送失败，下周期重试", "rule", key, "err", err)
+				if failed += time.Since(began); failed >= failBudget {
+					return nil
+				}
 				continue
 			}
 			n.Settings.Record(ctx, nil)
@@ -234,6 +243,7 @@ func (n *Notifier) sweep(ctx context.Context) error {
 	)
 	var cursorTime time.Time
 	var cursorID uuid.UUID
+	var failed time.Duration
 	for page := 0; page < maxPages; page++ {
 		q := n.DB.Incident.Query().
 			Where(incident.NotifiedAtIsNil(), incident.Not(review.DecoyOnly()))
@@ -304,8 +314,12 @@ func (n *Notifier) sweep(ctx context.Context) error {
 				}
 				continue
 			}
+			began := time.Now()
 			if err := n.post(ctx, target, msg); err != nil {
 				slog.Error("webhook 推送失败，下周期重试", "incident", inc.ID, "err", err)
+				if failed += time.Since(began); failed >= failBudget {
+					return nil
+				}
 				continue
 			}
 			if err := n.markNotified(ctx, inc); err != nil {
