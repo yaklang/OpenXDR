@@ -75,6 +75,12 @@ func minRole(method, path string) string {
 		return "viewer"
 	case strings.HasPrefix(path, "/api/findings/") && strings.HasSuffix(path, "/decision"):
 		return "viewer" // 执行决定由 handler 核对当前组 admin，不能被全局 viewer 角色提前拦下。
+	case (path == "/api/agent-reports/read" || (strings.HasPrefix(path, "/api/agent-reports/") && strings.HasSuffix(path, "/read"))) && method == http.MethodPost:
+		return "viewer" // 已读标记由 handler 按报告归组校验 viewer
+	case strings.HasPrefix(path, "/api/containments/") && (strings.HasSuffix(path, "/approve") || strings.HasSuffix(path, "/decline")) && method == http.MethodPost:
+		return "viewer" // 自主响应审批由 handler 按资产归组校验 admin
+	case strings.HasPrefix(path, "/api/ssh-keys/") && strings.HasSuffix(path, "/propose-removal") && method == http.MethodPost:
+		return "viewer" // SSH 密钥移除提议由 handler 按资产归组校验 admin
 	case method == http.MethodGet:
 		return "viewer"
 	default:

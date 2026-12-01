@@ -79,6 +79,17 @@ func (s *SensorServer) ReportFlows(stream pb.SensorService_ReportFlowsServer) er
 		if host, bound := sensorHostname(ctx); bound && host != batch.SensorId {
 			return status.Error(codes.PermissionDenied, "sensor_id 与探针证书绑定的主机不符")
 		}
+		if s.DB != nil {
+			active, err := s.DB.Asset.Query().
+				Where(asset.HostnameEQ(batch.SensorId), asset.SensorSeenNotNil(), asset.RetiredAtIsNil()).
+				Exist(ctx)
+			if err != nil {
+				return status.Error(codes.Internal, "资产核对失败")
+			}
+			if !active {
+				return status.Error(codes.PermissionDenied, "探针未注册或主机已下线")
+			}
+		}
 		if batch.DroppedPackets > 0 {
 			slog.Warn("探针丢包", "sensor", batch.SensorId, "dropped", batch.DroppedPackets)
 		}

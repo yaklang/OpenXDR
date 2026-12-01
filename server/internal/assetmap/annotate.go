@@ -442,7 +442,16 @@ type World struct {
 
 // LoadWorld 登记的 IP 与云上公网 IP 都算资产地址
 func LoadWorld(ctx context.Context, db *ent.Client) (*World, error) {
-	assets, err := db.Asset.Query().Order(ent.Asc(asset.FieldHostname)).All(ctx)
+	return LoadWorldScoped(ctx, db, nil)
+}
+
+// LoadWorldScoped 按给定资产 ID 范围加载世界索引；ids 为 nil 时加载全部资产。
+func LoadWorldScoped(ctx context.Context, db *ent.Client, ids []uuid.UUID) (*World, error) {
+	q := db.Asset.Query()
+	if ids != nil {
+		q = q.Where(asset.IDIn(ids...))
+	}
+	assets, err := q.Order(ent.Asc(asset.FieldHostname)).All(ctx)
 	if err != nil {
 		return nil, err
 	}
