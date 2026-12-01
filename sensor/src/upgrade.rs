@@ -145,20 +145,31 @@ async fn install(
     let new = with_suffix(exe, ".new");
     remove_stale(&new)?;
     write_executable(&new, data)?;
-    let check = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        tokio::process::Command::new(&new)
-            .arg("version")
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .unwrap_or_else(|_| {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            "新版自检超过 10 秒",
-        ))
-    });
+    // 别的线程恰在此时 fork 会短暂继承 .new 的写句柄，exec 报 ETXTBSY（Text file busy）：稍等重试
+    let mut busy = 0;
+    let check = loop {
+        let check = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tokio::process::Command::new(&new)
+                .arg("version")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "新版自检超过 10 秒",
+            ))
+        });
+        match &check {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && busy < 5 => {
+                busy += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            _ => break check,
+        }
+    };
     let check = match check {
         Ok(c) if c.status.success() => c,
         Ok(c) => {
@@ -177,6 +188,25 @@ async fn install(
     Ok(String::from_utf8_lossy(&check.stdout).trim().to_string())
 }
 
+/// 旧版硬链接留作 .prev，新版 rename 原子覆盖 exe：任何时刻断电，exe 要么是旧版要么是新版，不会缺失
+#[cfg(unix)]
+fn replace(exe: &Path, new: &Path) -> std::io::Result<()> {
+    let previous = with_suffix(exe, ".prev");
+    match std::fs::remove_file(&previous) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    std::fs::hard_link(exe, &previous)?;
+    std::fs::rename(new, exe)?;
+    let dir = exe.parent().filter(|d| !d.as_os_str().is_empty());
+    if let Err(e) = std::fs::File::open(dir.unwrap_or(Path::new("."))).and_then(|d| d.sync_all()) {
+        eprintln!("升级后同步程序目录失败：{e}");
+    }
+    Ok(())
+}
+
+/// Windows 上运行中的 exe 不能被覆盖，只能先改名腾位；新版就位失败时改回去
+#[cfg(not(unix))]
 fn replace(exe: &Path, new: &Path) -> std::io::Result<()> {
     let previous = with_suffix(exe, ".prev");
     std::fs::rename(exe, &previous)?;

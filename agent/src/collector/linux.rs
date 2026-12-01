@@ -983,7 +983,8 @@ async fn finish_exec(
     registry: &Shared<ProcessRegistry>,
     p: PendingExec,
 ) -> Vec<AgentEvent> {
-    let exe_sha256 = hash::proc_exe_sha256_async(p.pid, &p.exe).await;
+    let allow_fallback = p.launch.as_ref().is_none_or(|l| l.container.is_none());
+    let exe_sha256 = hash::proc_exe_sha256_async(p.pid, &p.exe, allow_fallback).await;
     let login = LoginProbe::from_of(sshsession::of_async(p.pid, p.ppid).await);
     let guid = p.launch.as_ref().map(|l| l.guid);
     let mut reg = lock(registry);
