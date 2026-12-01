@@ -322,7 +322,7 @@ function FactsTab({ facts, refId, adding, onAdded }: { facts: UseQueryResult<Fac
 
       <Modal open={editing !== null} title={t('factEdit')} onCancel={() => { if (!busy) setEditing(null) }} onOk={() => editForm.submit()} confirmLoading={busy} width={560} destroyOnHidden>
         {editing && (
-          <Form<FactEditDraft> form={editForm} layout="vertical" disabled={busy} initialValues={{ holder: editing.holder, shared: !!editing.shared, content: editing.content }}
+          <Form<FactEditDraft> form={editForm} clearOnDestroy layout="vertical" disabled={busy} initialValues={{ holder: editing.holder, shared: !!editing.shared, content: editing.content }}
             onFinish={v => run(() => updateFact(editing.id, {
               holder: (v.holder ?? '').trim(),
               ...(editing.kind === 'key' ? { shared: !!v.shared } : {}),
