@@ -921,6 +921,13 @@ mod tests {
         let v: Value = serde_json::from_str(&ev.raw_json).unwrap();
         assert_eq!(v["activity_id"], ACTIVITY_LOG_CLEARED);
         assert_eq!(v["log_cleared"], true, "日志清空必须有显式标记");
+
+        // 旧式 EventData 渲染仍走回退路径
+        let legacy = "<Event><System><EventID>1102</EventID></System><EventData>\
+                      <Data Name='SubjectUserName'>a&amp;b</Data>\
+                      </EventData></Event>";
+        let ev = parse_security_event(legacy, "agent-t").expect("应解析");
+        assert_eq!(ev.username, "a&b");
     }
 
     #[test]

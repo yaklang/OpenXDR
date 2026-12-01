@@ -190,3 +190,27 @@ func TestFindingReviewerTruncatedReplyNotRetried(t *testing.T) {
 		t.Fatalf("截断的批准不应采用或重问：%v %v 调用 %d 次", ok, err, calls)
 	}
 }
+
+// 回显与主机信息不能当证据：任一段是回显就拒绝，包装程序后面的回显同样拒绝；真正的检查带上 date 之类的上下文仍放行
+func TestIsOnlyBasicInfoCmd(t *testing.T) {
+	for _, cmd := range []string{
+		"", "date", "/usr/bin/date", "LC_ALL=C date; hostname", "uname -a | true",
+		"echo 'Active: active (running)' | cat", "echo 伪造; ls", "ls; printf 'ActiveState=active\\n'",
+		"timeout 5 echo ActiveState=active", "nice -n 10 echo ok", "sudo -u x echo ok", "env FOO=1 /bin/echo ok",
+		"command echo ok", `"echo" ok; ls`, `e'ch'o ok; ls`, "systemctl status $(echo x)", "ls `echo x`",
+		"cat <<EOF\nActiveState=active\nEOF", "cat <<<'ActiveState=active'; ls",
+		"systemctl is-active app && echo ok",
+	} {
+		if !isOnlyBasicInfoCmd(cmd) {
+			t.Errorf("应拒绝：%q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"systemctl show app.service -p ActiveState", "LC_ALL=C systemctl status app", "date; systemctl is-active app",
+		"df -P / | tail -1", "timeout 5 systemctl is-active app", "cat /etc/os-release", "ss -tlnH | grep :80",
+	} {
+		if isOnlyBasicInfoCmd(cmd) {
+			t.Errorf("应放行：%q", cmd)
+		}
+	}
+}

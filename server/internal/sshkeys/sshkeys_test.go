@@ -83,6 +83,65 @@ func TestRemovalCommandRemovesOnlyMatchingFingerprintAndRejectsSymlink(t *testin
 	}
 }
 
+// 授权文件所在目录别人可写时（如用户自己的 ~/.ssh），临时目录必须落到同文件系统、整链不可被他人改写的上级目录里
+func TestRemovalCommandTempDirAvoidsWritableDirs(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("本机未安装 ssh-keygen，跳过命令执行验证")
+	}
+	realMktemp, err := exec.LookPath("mktemp")
+	if err != nil {
+		t.Skip("本机没有 mktemp")
+	}
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o755); err != nil { // 不受 umask 影响：上级只有自己能写
+		t.Fatal(err)
+	}
+	open := filepath.Join(root, "home")
+	if err := os.Mkdir(open, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	akFile := filepath.Join(open, "authorized_keys")
+	key := "AAAAC3NzaC1lZDI1NTE5AAAAIBEREhMUFRYXGBkaGxwdHh8REhMUFRYXGBkaGxwdHh8R"
+	if err := os.WriteFile(akFile, []byte("ssh-ed25519 "+key+" x@y\n# keep\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	// 包一层 mktemp 记下实际建临时目录的位置
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	if err := os.WriteFile(filepath.Join(bin, "mktemp"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >>'"+log+"'\nexec '"+realMktemp+"' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmdStr, err := RemovalCommand(akFile, "SHA256:NcQW5HBTfu9BcEAE6Fv50H5od9G7TfPoVJ1Cnb/jqLQ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", cmdStr)
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("执行移除命令失败: %v, out=%s", err, out)
+	}
+	used, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "-d " + root + "/.openxdr-sshkeys."; !strings.HasPrefix(string(used), want) {
+		t.Fatalf("临时目录位置不对：%q，应以 %q 开头", used, want)
+	}
+	got, _ := os.ReadFile(akFile)
+	if strings.Contains(string(got), key) || !strings.Contains(string(got), "# keep") {
+		t.Fatalf("移除结果不对：%s", got)
+	}
+	if st, _ := os.Stat(akFile); st.Mode().Perm() != 0o640 {
+		t.Fatalf("文件权限改变：%o", st.Mode().Perm())
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, ".openxdr-sshkeys.*")); len(left) != 0 {
+		t.Fatalf("临时目录未清理：%v", left)
+	}
+}
+
 func TestRemovalCommandValidation(t *testing.T) {
 	validFP := "SHA256:SQfC+vTbLURn9cTkVxIS8fGQ3FKNAJWeB0o139+gV4M"
 	if _, err := RemovalCommand("relative/path", validFP); err == nil {

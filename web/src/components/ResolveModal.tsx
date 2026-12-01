@@ -1,6 +1,7 @@
 import { Alert, Form, Input, Modal, Typography } from 'antd'
-import { useRef, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
+import { ModalForm } from './ModalForm'
 
 // 结案与处理待办共用：必须写明原因，备注会作为案例交给 AI。onSubmit 失败时应抛出，弹窗与备注保留
 export function ResolveModal({ open, title, hint, initialNote, optional, contradicts, children, onCancel, onSubmit }: {
@@ -19,7 +20,7 @@ export function ResolveModal({ open, title, hint, initialNote, optional, contrad
   onSubmit: (note: string) => Promise<void>
 }) {
   const { t } = useI18n()
-  const [form] = Form.useForm<{ note: string }>()
+  const formId = useId()
   const [busy, setBusy] = useState(false)
   const submitting = useRef(false)
   const finish = async ({ note }: { note?: string }) => {
@@ -28,7 +29,6 @@ export function ResolveModal({ open, title, hint, initialNote, optional, contrad
     setBusy(true)
     try {
       await onSubmit((note ?? '').trim())
-      form.resetFields()
     } catch {
       // 调用方已提示失败原因；保留备注，改完可以直接再提交
     } finally {
@@ -37,16 +37,16 @@ export function ResolveModal({ open, title, hint, initialNote, optional, contrad
     }
   }
   return (
-    <Modal open={open} title={<div style={{ paddingInlineEnd: 24 }}>{title}</div>} onCancel={() => { if (!busy) onCancel() }} closable={!busy} maskClosable={!busy} keyboard={!busy} cancelButtonProps={{ disabled: busy }} onOk={() => form.submit()} confirmLoading={busy} destroyOnHidden>
+    <Modal open={open} title={<div style={{ paddingInlineEnd: 24 }}>{title}</div>} onCancel={() => { if (!busy) onCancel() }} closable={!busy} maskClosable={!busy} keyboard={!busy} cancelButtonProps={{ disabled: busy }} okButtonProps={{ htmlType: 'submit', form: formId }} confirmLoading={busy} destroyOnHidden>
       <Typography.Paragraph type="secondary">{hint}</Typography.Paragraph>
       {contradicts && <Alert type="warning" showIcon title={t('resolveContradicts')} style={{ marginBottom: 16 }} />}
       {children}
-      <Form disabled={busy} form={form} clearOnDestroy layout="vertical" onFinish={finish} initialValues={{ note: initialNote }}>
+      <ModalForm<{ note?: string }> id={formId} disabled={busy} layout="vertical" onFinish={finish} initialValues={{ note: initialNote }}>
         <Form.Item name="note" label={t('resolveNote')} extra={optional && <div style={{ paddingInlineEnd: 72 }}>{t('resolveNoteOptional')}</div>}
           rules={optional ? [] : [{ required: true, whitespace: true, message: t('resolveNoteRequired') }]}>
           <Input.TextArea rows={4} maxLength={2000} showCount autoFocus placeholder={optional ? t('resolveNoteOptionalPlaceholder') : undefined} />
         </Form.Item>
-      </Form>
+      </ModalForm>
     </Modal>
   )
 }

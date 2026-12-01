@@ -170,12 +170,12 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 	latestByAction := map[string]time.Time{}
 	for _, ev := range batch {
 		env, ok := envelope(ev, a.ID, os)
-		if !ok {
-			continue
+		if ok {
+			if err := p.Events.Publish(ctx, env); err != nil {
+				return 0, err
+			}
 		}
-		if err := p.Events.Publish(ctx, env); err != nil {
-			return 0, err
-		}
+		// 不发的（拿不到用户名）也推进游标：否则游标卡在它前面，积压一直截断、轮询时刻永不更新
 		if ev.Created.After(latestByAction[ev.Action]) {
 			latestByAction[ev.Action] = ev.Created
 		}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -294,7 +295,7 @@ func validate(reply string, commands []*ent.Command) (bool, string, error) {
 		if len(quote) < 5 || !strings.ContainsAny(quote, " =:%\n") || len(quote) > 512 || !strings.Contains(squash(*c.Stdout), squash(quote)) {
 			return false, "", errors.New("复核员的引文不是指令 " + p.CommandID.String() + " stdout 里的连续原文：" + clip(quote, 120))
 		}
-		// 单纯主机信息即使被模型引用也不能成为正面效果证据；解析所有命令段并跳过前置环境变量赋值与包装词，防绕过。
+		// 单纯主机信息与回显文字即使被模型引用也不能成为正面效果证据；解析所有命令段并识别包装程序，防绕过。
 		if isOnlyBasicInfoCmd(*c.Cmd) {
 			return false, "", errors.New("主机基本信息不能证明原问题恢复")
 		}
@@ -305,36 +306,57 @@ func validate(reply string, commands []*ent.Command) (bool, string, error) {
 	return true, v.Reason, nil
 }
 
-// isOnlyBasicInfoCmd 判断命令是否为空或全部执行段均为主机基本信息/纯回显命令。
+// 证据命令的分段判定。复核前命令已过 commandgate.ReadOnly，这里只防模型拿主机信息或自己回显的文字当证据，宁严勿松。
+var (
+	// 回显程序：输出就是命令里写的字，任何一段出现都不能当效果证据
+	echoPrograms = map[string]bool{"echo": true, "printf": true}
+	// 主机基本信息：可以和真正的检查放在一起，但不能单独成为证据
+	basicPrograms = map[string]bool{"date": true, "hostname": true, "uname": true, "echo": true, "printf": true, "true": true, "pwd": true, "whoami": true, "id": true}
+	// 包装程序：后面哪个词才是真正的程序取决于各自的选项，分不清就把其后每个词都当候选
+	wrapperPrograms = map[string]bool{"time": true, "command": true, "builtin": true, "exec": true, "env": true, "sudo": true, "doas": true, "su": true, "runuser": true,
+		"nice": true, "ionice": true, "timeout": true, "nohup": true, "stdbuf": true, "setsid": true, "taskset": true, "chroot": true, "flock": true, "xargs": true, "watch": true, "busybox": true}
+	shellKeywords = map[string]bool{"!": true, "{": true, "}": true, "if": true, "then": true, "else": true, "elif": true, "fi": true, "do": true, "done": true, "while": true, "until": true}
+	assignWord    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	unquote       = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
+)
+
+// isOnlyBasicInfoCmd 任一段是回显（echo、printf、cat 读 heredoc），或没有一段是主机基本信息以外的程序，都不能当证据。
+// 允许的是真正的检查前后带 date 之类的上下文，如 `date; systemctl is-active app`。
 func isOnlyBasicInfoCmd(cmd string) bool {
-	// 按常见 shell 分隔符拆段，只检查每段主程序名；没有有效非基本信息段即拒绝
-	seps := func(r rune) bool { return r == ';' || r == '|' || r == '&' || r == '\n' }
-	segments := strings.FieldsFunc(cmd, seps)
+	isSep := func(r rune) bool { return strings.ContainsRune(";|&\n()`", r) }
 	foundReal := false
-	for _, seg := range segments {
-		words := strings.Fields(seg)
-		prog := ""
-		for _, w := range words {
-			// 跳过前置环境变量赋值（如 LC_ALL=C）与简单包装关键字
-			if strings.Contains(w, "=") && !strings.HasPrefix(w, "-") {
-				continue
+	for _, seg := range strings.FieldsFunc(cmd, isSep) {
+		candidates := segmentPrograms(strings.Fields(unquote.Replace(seg)))
+		real := len(candidates) > 0
+		for _, prog := range candidates {
+			if echoPrograms[prog] || (prog == "cat" && strings.Contains(seg, "<<")) {
+				return true
 			}
-			base := filepath.Base(strings.Trim(w, `"'`))
-			if base == "time" || base == "command" || base == "env" || base == "sudo" || base == "nice" || base == "timeout" {
-				continue
+			if basicPrograms[prog] {
+				real = false
 			}
-			prog = base
-			break
 		}
-		if prog == "" {
-			continue
-		}
-		switch prog {
-		case "date", "hostname", "uname", "echo", "printf", "true", "pwd", "whoami", "id":
-			continue
-		default:
-			foundReal = true
-		}
+		foundReal = foundReal || real
 	}
 	return !foundReal
+}
+
+// segmentPrograms 一段里可能被执行的程序名：跳过前置环境变量赋值与 shell 关键字取第一个词；
+// 遇到包装程序时其后所有非选项词都算候选
+func segmentPrograms(words []string) []string {
+	var out []string
+	wrapped := false
+	for _, w := range words {
+		base := filepath.Base(w)
+		switch {
+		case wrapperPrograms[base]:
+			wrapped = true
+		case assignWord.MatchString(w) || shellKeywords[w] || (wrapped && strings.HasPrefix(w, "-")):
+		case wrapped:
+			out = append(out, base)
+		default:
+			return []string{base}
+		}
+	}
+	return out
 }
