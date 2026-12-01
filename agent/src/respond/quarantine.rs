@@ -183,12 +183,8 @@ fn move_in(store: &Path, path: &Path, id: &str) -> Result<Record, String> {
 }
 
 fn move_out(store: &Path, path: &Path) -> Result<Record, String> {
-    if !path.is_absolute() {
-        return Err("路径必须是绝对路径".into());
-    }
-    if has_parent_dir(path) {
-        return Err("路径不允许包含 .. 路径段".into());
-    }
+    refuse(path, store)?;
+    reject_symlink_ancestors(path)?;
     let want = path.display().to_string();
     let mut latest: Option<(String, Record)> = None;
     for entry in fs::read_dir(store)
@@ -217,6 +213,26 @@ fn move_out(store: &Path, path: &Path) -> Result<Record, String> {
     restore_blob(&blob, path, &record).map_err(|e| format!("移回原位置失败：{e}"))?;
     let _ = fs::remove_file(store.join(format!("{id}.json")));
     Ok(record)
+}
+
+/// 拒绝父目录链中包含符号链接的恢复目标，防止本地用户把可写父目录换成指向特权目录的软链。
+fn reject_symlink_ancestors(path: &Path) -> Result<(), String> {
+    let mut cur = path.parent();
+    while let Some(dir) = cur {
+        if dir.as_os_str().is_empty() || dir.parent().is_none() {
+            break;
+        }
+        if let Ok(meta) = fs::symlink_metadata(dir)
+            && meta.file_type().is_symlink()
+        {
+            return Err(format!(
+                "恢复路径父目录 {} 是符号链接，拒绝恢复",
+                dir.display()
+            ));
+        }
+        cur = dir.parent();
+    }
+    Ok(())
 }
 
 /// 隔离移入：同 FS 核验身份后直接 rename；跨 FS 用已 O_NOFOLLOW 打开的 fd 拷贝到新建目标，
