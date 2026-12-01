@@ -460,6 +460,9 @@ func (f Filter) chunkWhere() (string, []any) {
 	if !f.To.IsZero() {
 		add("first_ts < $%d", f.To)
 	}
+	if f.Before != nil {
+		add("first_ts <= $%d", f.Before.Ts)
+	}
 	if len(f.Classes) > 0 {
 		classes := make([]int32, len(f.Classes))
 		for i, c := range f.Classes {

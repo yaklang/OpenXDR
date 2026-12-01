@@ -67,7 +67,10 @@ func RunLeader(ctx context.Context, db *sql.DB, name string, run func(context.Co
 			case <-done:
 				alive = false
 			case <-ticker.C:
-				if err := conn.PingContext(workerCtx); err != nil {
+				pingCtx, pingCancel := context.WithTimeout(workerCtx, unlockTimeout)
+				err := conn.PingContext(pingCtx)
+				pingCancel()
+				if err != nil {
 					slog.Warn("集群任务租约连接失效", "task", name, "err", err)
 					alive = false
 				}
