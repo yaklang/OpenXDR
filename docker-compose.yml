@@ -63,6 +63,8 @@ services:
       PI_MODEL: ${PI_MODEL:-}
       # Pi 每次模型调用的输出上限；模型服务不接受这么大时调小
       PI_MAX_OUTPUT_TOKENS: ${PI_MAX_OUTPUT_TOKENS:-32768}
+      # AI 写给人看的时间按此时区换算（证据一律是 UTC）
+      DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Shanghai}
       # 自部署 vLLM 且模型名是路径（如 /model）时设 true，后台短输出才能关掉思考
       AI_TEMPLATE_NO_THINKING: ${AI_TEMPLATE_NO_THINKING:-false}
       # 每组近 24 小时 Pi 用量上限（输入加输出 token），0 不限

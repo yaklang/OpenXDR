@@ -41,6 +41,8 @@ x-server: &server
     PI_MODEL: ${PI_MODEL:-}
     # Pi 每次模型调用的输出上限；模型服务不接受这么大时调小
     PI_MAX_OUTPUT_TOKENS: ${PI_MAX_OUTPUT_TOKENS:-32768}
+    # AI 写给人看的时间按此时区换算（证据一律是 UTC）
+    DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Shanghai}
     # 配置后 Pi 在独立沙箱主机的隔离容器里运行，见 docs/pi-backend.md#沙箱模式
     SANDBOX_URL: ${SANDBOX_URL:-}
     SANDBOX_KEY: ${SANDBOX_KEY:-}

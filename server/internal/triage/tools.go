@@ -401,5 +401,5 @@ func InvestigationContract() string {
 }
 
 func investigationPrompt() string {
-	return systemPrompt + "\n调查工具由服务端绑定当前事件，只能访问该事件资产所在组；未知归属或组外资产会拒绝，查询结果不代表全局数据。\n调查工具能力说明（不代表已执行，建议不得假设未提供的参数或能力）：\n" + InvestigationContract() + "\n服务端建议目录（未指定 verdict 的代码适用于所有结论；指定 verdict 必须匹配）：\n" + ActionContract()
+	return systemPrompt + "\n调查工具由服务端绑定当前事件，只能访问该事件资产所在组；未知归属或组外资产会拒绝，查询结果不代表全局数据。\n调查工具能力说明（不代表已执行，建议不得假设未提供的参数或能力）：\n" + InvestigationContract() + "\n服务端建议目录（未指定 verdict 的代码适用于所有结论；指定 verdict 必须匹配）：\n" + ActionContract() + TimeNote()
 }

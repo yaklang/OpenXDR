@@ -521,6 +521,7 @@ server 全部通过环境变量配置，均有默认值：
 | `AUTHENTIK_PROTECTED` | 空 | 逗号分隔的用户名：永远不自动停用（超级管理员与服务账号本来就不停用） |
 | `MAINTENANCE_WINDOW` | 空（不启用） | 夜间维护窗口，如 `02:00-05:00`：窗口内逐台装安全更新（unattended-upgrades），需要重启就重启，agent 回来、启动 ID 变了、重启前在跑的容器也都回来了（不论重启策略，`--rm` 的一次性容器除外；策略为 `no` 的不会自己回来，按重启前留在主机 `/var/lib/openxdr/maintenance-running` 的名单 `docker start`），才轮下一台；跑 OpenXDR server 的平台节点放最后、一晚一台、另一台须在线；有一台 15 分钟没回来当晚停手并通知。只下发写死的固定命令。需要 `RESPONSE_ENABLED`。平台节点先装更新，确认需要重启、且是数据库主节点时，才经 Patroni 计划内切到健康的另一台，并等 agent 重连后再下发重启（需 `PATRONI_RESTAPI_PASSWORD`），没有健康从节点就当晚停手 |
 | `MAINTENANCE_TZ` | `Asia/Shanghai` | 维护窗口的时区 |
+| `DISPLAY_TZ` | `Asia/Shanghai` | AI 研判与助手写给人看的时间所用时区（证据与接口里的时间一律是 UTC） |
 | `MAINTENANCE_EXCLUDE` | 空 | 逗号分隔的主机名：永远不做夜间维护（如 PVE 宿主机） |
 | `MAINTENANCE_PATRONI_USER` | `patroni-admin` | 夜间维护切换数据库主节点用的 Patroni 接口账号（密码取 `PATRONI_RESTAPI_PASSWORD`） |
 | `CONTAINMENT_TTL_HOURS` | `24` | 处置租约长度，从最后一条证据算起；证据持续就续期。到期时配了模型先请 AI 复核（解除或续期，出错按续期、一小时后再问），没配模型直接解除；租约最长 7 天 |
