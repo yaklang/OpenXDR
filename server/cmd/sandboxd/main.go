@@ -75,13 +75,16 @@ func (c config) args(name string) []string {
 		c.image}
 }
 
-// flushWriter 容器每写一段就推给平台，JSONL 事件不能攒在缓冲里
+// flushWriter 容器每写一段就推给平台，JSONL 事件不能攒在缓冲里。
+// 响应头在 Start 成功后才写，首写前等 ready 关闭，避免拷贝协程与处理函数同时碰 ResponseWriter
 type flushWriter struct {
-	w  io.Writer
-	rc *http.ResponseController
+	w     io.Writer
+	rc    *http.ResponseController
+	ready <-chan struct{}
 }
 
 func (f flushWriter) Write(p []byte) (int, error) {
+	<-f.ready
 	n, err := f.w.Write(p)
 	if err == nil {
 		err = f.rc.Flush()
@@ -125,7 +128,8 @@ func runHandler(c config) http.Handler {
 			_, _ = io.Copy(stdin, r.Body)
 			_ = stdin.Close()
 		}()
-		cmd.Stdout = flushWriter{w, rc}
+		headerSent := make(chan struct{})
+		cmd.Stdout = flushWriter{w, rc, headerSent}
 		var stderr strings.Builder
 		cmd.Stderr = &limited{&stderr, 4096}
 		started := time.Now()
@@ -137,6 +141,7 @@ func runHandler(c config) http.Handler {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.WriteHeader(http.StatusOK)
 		_ = rc.Flush()
+		close(headerSent)
 		// 平台断开或超时：docker CLI 被杀不会带走容器，必须显式删除；
 		// 若取消发生在容器名尚未注册的极短窗口内，重试 rm -f 并兜底杀掉 CLI，避免孤儿容器与槽位泄漏
 		done := make(chan struct{})

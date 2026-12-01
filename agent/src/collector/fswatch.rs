@@ -806,22 +806,16 @@ fn ino_activity(mask: u32) -> u8 {
 
 // ---------------- fanotify 路径（优先，带进程上下文） ----------------
 
-/// fanotify 运行状态：事件 fd、监控根（算深度用）、已打标路径及其 (dev, ino)、fsid -> 挂载点 fd 缓存、截断根集合。
+/// fanotify 运行状态：事件 fd、监控根（算深度用）、fsid -> 挂载点 fd 缓存、截断根集合。
 struct FaState {
     fd: RawFd,
     roots: Vec<String>,
-    marked: HashMap<String, (u64, u64)>,
+    marked: HashSet<String>,
     parent_marked: HashSet<String>,
     truncated_roots: HashSet<String>,
     mounts: HashMap<(i32, i32), RawFd>,
     warned_overflow: bool,
     warned_resolve: bool,
-}
-
-fn fa_path_id(path: &str) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    Some((meta.dev(), meta.ino()))
 }
 
 /// 初始化 fanotify：目录目标递归打标（限深且受全局总预算约束），单文件目标直接打在文件上，
@@ -842,7 +836,7 @@ fn fa_setup(targets: &[String]) -> io::Result<(FaState, usize)> {
         return Err(e);
     }
     let mut n = 0;
-    let mut marked = HashMap::new();
+    let mut marked = HashSet::new();
     let mut parent_marked = HashSet::new();
     let mut truncated_roots = HashSet::new();
     for root in targets {
@@ -894,15 +888,15 @@ fn fa_mark_tree(
     root: &str,
     max_depth: usize,
     budget: usize,
-    marked: &mut HashMap<String, (u64, u64)>,
+    marked: &mut HashSet<String>,
     parent_marked: &HashSet<String>,
 ) -> (Vec<String>, bool) {
     let remaining = budget.saturating_sub(marked.len() + parent_marked.len());
     let (dirs, truncated) =
-        collect_subdirs_filtered(root, max_depth, remaining, |p| marked.contains_key(p));
+        collect_subdirs_filtered(root, max_depth, remaining, |p| marked.contains(p));
     let mut fresh = Vec::new();
     for dir in dirs {
-        if marked.contains_key(&dir) {
+        if marked.contains(&dir) {
             continue;
         }
         let Ok(c) = std::ffi::CString::new(dir.as_str()) else {
@@ -920,9 +914,7 @@ fn fa_mark_tree(
             )
         };
         if rc == 0 {
-            if let Some(id) = fa_path_id(&dir) {
-                marked.insert(dir.clone(), id);
-            }
+            marked.insert(dir.clone());
             fresh.push(dir);
         }
     }
@@ -937,10 +929,10 @@ fn fa_mark_file(
     fd: RawFd,
     path: &str,
     budget: usize,
-    marked: &mut HashMap<String, (u64, u64)>,
+    marked: &mut HashSet<String>,
     parent_marked: &HashSet<String>,
 ) -> usize {
-    if marked.contains_key(path) || marked.len() + parent_marked.len() >= budget {
+    if marked.contains(path) || marked.len() + parent_marked.len() >= budget {
         return 0;
     }
     let Ok(c) = std::ffi::CString::new(path) else {
@@ -957,9 +949,7 @@ fn fa_mark_file(
         )
     };
     if rc == 0 {
-        if let Some(id) = fa_path_id(path) {
-            marked.insert(path.to_string(), id);
-        }
+        marked.insert(path.to_string());
         1
     } else {
         0
@@ -971,10 +961,10 @@ fn fa_mark_parent(
     fd: RawFd,
     dir: &str,
     budget: usize,
-    marked: &HashMap<String, (u64, u64)>,
+    marked: &HashSet<String>,
     parent_marked: &mut HashSet<String>,
 ) -> usize {
-    if marked.contains_key(dir)
+    if marked.contains(dir)
         || parent_marked.contains(dir)
         || marked.len() + parent_marked.len() >= budget
     {
@@ -1004,13 +994,15 @@ fn fa_mark_parent(
 /// 补标消失又出现的目标、此前内核 mark 失败的子目录以及此前因总预算满而截断的根，
 /// 全盘始终受全局 `MAX_TOTAL_WATCHES` 剩余预算约束，返回新打上 mark 的目录。
 fn fa_reconcile(st: &mut FaState) -> Vec<String> {
-    st.marked
-        .retain(|path, id| fa_path_id(path).is_some_and(|cur| cur == *id));
+    st.marked.retain(|path| std::path::Path::new(path).exists());
     st.parent_marked
         .retain(|path| std::path::Path::new(path).exists());
     let mut fresh = Vec::new();
     for root in st.roots.clone() {
         if std::path::Path::new(&root).is_file() {
+            // 删后原地重建的文件可能复用同一 inode 号，路径还在不代表 mark 还在；
+            // 直接重打，同一 inode 上 FAN_MARK_ADD 只合并 mask，幂等
+            st.marked.remove(&root);
             fa_mark_file(
                 st.fd,
                 &root,
@@ -1368,12 +1360,10 @@ fn fa_run(mut st: FaState, agent_id: &str, sink: &EventSink, stop: &Stop) {
                 && d <= MAX_DEPTH
             {
                 super::sshkeys::notify_if_relevant(&path);
-                // 若原目录被快速删建/移走重建（inode 变更），清除旧路径缓存以便立刻补打新 inode 的 mark
-                if let Some(old_id) = st.marked.get(&path)
-                    && fa_path_id(&path).is_none_or(|cur| cur != *old_id)
-                {
-                    st.marked.remove(&path);
-                }
+                // 删后原地重建的目录可能复用同一 inode 号，无法据此判断是否替换过：
+                // 新建/移入一律作废该路径及其子树的打标记录，整棵重打（同一 inode 上重打幂等）
+                let prefix = format!("{path}/");
+                st.marked.retain(|p| *p != path && !p.starts_with(&prefix));
                 let (fresh, truncated) = fa_mark_tree(
                     st.fd,
                     &path,
@@ -2233,6 +2223,69 @@ mod tests {
             // SAFETY: mounts 独占这些挂载点 fd，测试结束时逐一关闭。
             unsafe { libc::close(fd) };
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// rm -rf 子目录再原地 mkdir：ext4 常复用同一 inode 号，新目录也必须重新打标，
+    /// 里面的写入照常上报。需要 root（非 root 拿不到 fanotify 句柄解析权限，直接跳过）
+    #[test]
+    fn fanotify_remarks_dir_recreated_in_place() {
+        let dir = temp_root("fa-recreate");
+        let sub = dir.join("sub");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(sub.join("deep")).unwrap();
+        let Ok((st, _)) = fa_setup(&[dir.to_string_lossy().into_owned()]) else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+        let (sink, mut rx) = test_sink();
+        let worker = Worker::spawn(move |stop| fa_run(st, "agent-t", &sink, stop));
+
+        std::fs::remove_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(sub.join("deep")).unwrap();
+        paths_within(&mut rx, 300);
+
+        let shallow = sub.join("evil");
+        let deep = sub.join("deep").join("evil");
+        std::fs::write(&shallow, b"x").unwrap();
+        std::fs::write(&deep, b"x").unwrap();
+        let seen = paths_within(&mut rx, 300);
+        for p in [&shallow, &deep] {
+            assert!(
+                seen.iter().any(|s| s == p.to_str().unwrap()),
+                "{p:?} 未上报：{seen:?}"
+            );
+        }
+
+        drop(worker);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 单文件目标删后原地重建（可能复用同一 inode 号）：周期补扫重打 mark，之后的修改照常上报。需要 root
+    #[test]
+    fn fanotify_remarks_file_recreated_in_place() {
+        let dir = temp_root("fa-recreate-file");
+        let rc = dir.join("bashrc");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&rc, b"a").unwrap();
+        let Ok((st, _)) = fa_setup(&[rc.to_string_lossy().into_owned()]) else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+        let (sink, mut rx) = test_sink();
+        let worker = Worker::spawn(move |stop| fa_run(st, "agent-t", &sink, stop));
+
+        std::fs::remove_file(&rc).unwrap();
+        std::fs::write(&rc, b"b").unwrap();
+        // 等补扫：poll 超时 1 秒后必然跑一轮
+        paths_within(&mut rx, 1500);
+
+        std::fs::write(&rc, b"c").unwrap();
+        let seen = paths_within(&mut rx, 300);
+        assert!(seen.iter().any(|s| s == rc.to_str().unwrap()), "{seen:?}");
+
+        drop(worker);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -72,10 +72,13 @@ func TestBeaconEngine(t *testing.T) {
 
 	// 之后：两台都冒出每 5 分钟一次的新心跳；另有平台指令、内网、抖动大的外联，以及老外联照常
 	later := now.Add(time.Minute)
+	// 平台指令须真有对应的 exec 记录（运行中），事件体上的标记才被认
+	platformCmd := client.Command.Create().SetAssetID(old.ID).SetKind("exec").SetCmd("curl https://45.9.148.11/").SetStatus("running").
+		SetCreatedAt(later.Add(-time.Minute)).SaveX(ctx)
 	every(later, 20, 5*time.Minute, func(at time.Time) {
 		conn(ctx, t, client, old.ID, at, "45.9.148.10", "", "python3", nil)
 		conn(ctx, t, client, fresh.ID, at, "45.9.148.10", "", "python3", nil)
-		conn(ctx, t, client, old.ID, at, "45.9.148.11", "", "curl", map[string]any{"platform_command": map[string]any{"uid": uuid.NewString()}})
+		conn(ctx, t, client, old.ID, at, "45.9.148.11", "", "curl", map[string]any{"platform_command": map[string]any{"uid": platformCmd.ID.String()}})
 		conn(ctx, t, client, old.ID, at, "10.1.1.200", "", "node", nil)
 		conn(ctx, t, client, old.ID, at, "34.120.177.193", "grafana.com", "grafana", nil)
 	})

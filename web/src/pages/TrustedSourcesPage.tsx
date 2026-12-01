@@ -2,7 +2,7 @@ import { TableActions } from '../components/TableActions'
 import { PlusOutlined, PushpinFilled } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import {
   createTrustedSource, deleteTrustedSource, fetchTrustedCandidates, fetchTrustedSources, updateTrustedSource,
@@ -11,6 +11,7 @@ import {
 import { useSession } from '../app/session'
 import { EmptyHint } from '../components/Ago'
 import { LoadError } from '../components/LoadError'
+import { ModalForm } from '../components/ModalForm'
 import { FilterCard, Page, STICKY_HEADER, useWideTable } from '../components/Page'
 import { errText, fmtTime } from '../components/format'
 import { useI18n, type MsgKey } from '../i18n'
@@ -58,8 +59,8 @@ export function TrustedSourcesPage() {
   const [adding, setAdding] = useState<Partial<AddDraft> | null>(null)
   const [editing, setEditing] = useState<TrustedSource | null>(null)
   const [busy, setBusy] = useState(false)
-  const [addForm] = Form.useForm<AddDraft>()
-  const [editForm] = Form.useForm<EditDraft>()
+  const addFormId = useId()
+  const editFormId = useId()
   const now = Date.now()
 
   const refresh = () => Promise.all([
@@ -299,12 +300,12 @@ export function TrustedSourcesPage() {
         open={adding !== null}
         title={t('tsAdd')}
         onCancel={() => { if (!busy) setAdding(null) }}
-        onOk={() => addForm.submit()}
+        okButtonProps={{ htmlType: 'submit', form: addFormId }}
         confirmLoading={busy}
         width={620}
         destroyOnHidden
       >
-        <Form<AddDraft> form={addForm} clearOnDestroy layout="vertical" disabled={busy} initialValues={{ expiresInDays: 90, ...adding }}
+        <ModalForm<AddDraft> id={addFormId} layout="vertical" disabled={busy} initialValues={{ expiresInDays: 90, ...adding }}
           onFinish={v => run(() => createTrustedSource({ ...v, groupId }), () => setAdding(null))}>
           <Form.Item name="name" label={t('tsName')} rules={[{ required: true, whitespace: true, max: 100 }]}>
             <Input placeholder="Termix AI Ops" />
@@ -324,20 +325,20 @@ export function TrustedSourcesPage() {
           <Form.Item name="expiresInDays" label={t('validityDays')} extra={t('tsValidityHint')} rules={[{ required: true }]}>
             <InputNumber min={1} max={365} />
           </Form.Item>
-        </Form>
+        </ModalForm>
       </Modal>
 
       <Modal
         open={editing !== null}
         title={t('tsEdit')}
         onCancel={() => { if (!busy) setEditing(null) }}
-        onOk={() => editForm.submit()}
+        okButtonProps={{ htmlType: 'submit', form: editFormId }}
         confirmLoading={busy}
         width={560}
         destroyOnHidden
       >
         {editing && (
-          <Form<EditDraft> form={editForm} clearOnDestroy layout="vertical" disabled={busy}
+          <ModalForm<EditDraft> id={editFormId} layout="vertical" disabled={busy}
             initialValues={{ name: editing.name, reason: editing.reason ?? '', pinned: editing.pinned }}
             onFinish={v => run(() => updateTrustedSource(editing.id, {
               name: v.name,
@@ -357,7 +358,7 @@ export function TrustedSourcesPage() {
             <Form.Item name="pinned" label={t('tsPinned')} extra={t('tsPinnedHint')} valuePropName="checked">
               <Switch />
             </Form.Item>
-          </Form>
+          </ModalForm>
         )}
       </Modal>
     </Page>

@@ -211,6 +211,21 @@ ORDER BY ts, id LIMIT $4`, e.cursorTs, e.cursorID, upTo, batchLimit)
 		return 0, nil
 	}
 
+	// 平台指令拉起的连接须经数据库核验有效期内才跳过，不盲信事件体标记。
+	// 核验在累积前单独做完：出错时 flow 状态还没动过，游标不推进、下轮重读不会重复记时刻
+	commanded := make([]bool, len(buf))
+	for i, s := range buf {
+		if s.cmdUID == "" || !Public(s.conn.IP) {
+			continue
+		}
+		assetID := s.asset
+		id, err := cmdorigin.Of(ctx, e.SQL, map[string]any{"platform_command": map[string]any{"uid": s.cmdUID}}, &assetID, s.ts)
+		if err != nil {
+			return len(buf), err
+		}
+		commanded[i] = id != nil
+	}
+
 	// 累积前给每个被触碰的 flow 拍快照：失败时把整段 times、conn/event 复原，
 	// 避免 prune 从头部截断后按旧长度切片残留下本批新追加的时刻导致零间隔。
 	type flowSnap struct {
@@ -221,20 +236,9 @@ ORDER BY ts, id LIMIT $4`, e.cursorTs, e.cursorID, upTo, batchLimit)
 	}
 	snaps := map[flowKey]flowSnap{}
 	touched := map[flowKey]bool{}
-	for _, s := range buf {
-		if !Public(s.conn.IP) {
+	for i, s := range buf {
+		if commanded[i] || !Public(s.conn.IP) {
 			continue
-		}
-		// 平台指令拉起的连接须经数据库核验有效期内才跳过，不盲信事件体标记
-		if s.cmdUID != "" {
-			assetID := s.asset
-			id, err := cmdorigin.Of(ctx, e.SQL, map[string]any{"platform_command": map[string]any{"uid": s.cmdUID}}, &assetID, s.ts)
-			if err != nil {
-				return len(buf), err
-			}
-			if id != nil {
-				continue
-			}
 		}
 		k := flowKey{s.asset, s.conn.Flow()}
 		if _, ok := snaps[k]; !ok {

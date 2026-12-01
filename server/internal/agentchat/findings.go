@@ -122,8 +122,10 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 	case f != nil && f.Status == "ignored":
 		return marshal(map[string]any{"id": f.ID, "status": "ignored", "note": f.Note})
 	case body.Status == "withdrawn":
-		// 只能撤回本轮新登记的；遗留待办要么复查修复，要么由人忽略
-		if f == nil || f.SessionID == nil || *f.SessionID != session.ID || f.FirstSeen.Before(session.CreatedAt.Add(-clockskew.Max)) {
+		// 只能撤回本轮新登记的；遗留待办要么复查修复，要么由人忽略。
+		// 重开会刷新 FirstSeen 与 SessionID，「本轮新建」另以 v7 主键（行创建时间）为准，重开满足不了
+		floor := findingV7Floor(session.CreatedAt.Add(-clockskew.Max))
+		if f == nil || f.SessionID == nil || *f.SessionID != session.ID || f.FirstSeen.Before(session.CreatedAt.Add(-clockskew.Max)) || bytes.Compare(f.ID[:], floor[:]) < 0 {
 			return "", errors.New("只能撤回本轮新登记的待办")
 		}
 		if err := s.DB.Finding.DeleteOne(f).Exec(ctx); err != nil {
@@ -134,7 +136,7 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 		return "", errors.New("没有这条待办；已修复的问题不用登记")
 	case f == nil:
 		fresh, err := s.DB.Finding.Query().
-			Where(finding.SessionIDEQ(session.ID), finding.FirstSeenGTE(session.CreatedAt.Add(-clockskew.Max))).Count(ctx)
+			Where(finding.SessionIDEQ(session.ID), finding.FirstSeenGTE(session.CreatedAt.Add(-clockskew.Max)), finding.IDGTE(findingV7Floor(session.CreatedAt.Add(-clockskew.Max)))).Count(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -231,6 +233,16 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 		}
 		return marshal(map[string]any{"id": f.ID, "status": "open", "reopened": reopened})
 	}
+}
+
+// findingV7Floor 某时刻之后新建的待办主键（UUIDv7）都不小于它；重开不改主键，据此区分本轮新建与重开
+func findingV7Floor(t time.Time) uuid.UUID {
+	var u uuid.UUID
+	ms := uint64(t.UnixMilli())
+	for i := range 6 {
+		u[i] = byte(ms >> (40 - 8*i))
+	}
+	return u
 }
 
 // findingBrief 给模型看的待办摘要。

@@ -309,11 +309,11 @@ func (j *Janitor) sweepBatched(ctx context.Context, cutoff time.Time) (int, erro
 	}
 }
 
-// retireExpired 是 Run 里退役步骤的包装：先取到期日子的同日生命周期排他锁，再跑
-// eventpart.Retire（R1/R2）。
+// retireExpired 是 Run 里退役步骤的包装：按 UTC 日升序逐日取该日的生命周期排他锁，
+// 在锁内只退役这一天（eventpart.Retire 以次日零点为上界，R1/R2）。
 //
-// Retire 自己不取生命周期锁（裸语义供测试与在线迁移直接使用）；janitor 把「上界不晚于
-// cutoff 的日分区」按 UTC 日升序取齐事务级排他锁，在锁内跑完整个 Retire 再释放：
+// Retire 自己不取生命周期锁（裸语义供测试与在线迁移直接使用）；janitor 对「上界不晚于
+// cutoff 的日分区」每天开一个短事务取锁、跑完当天的 Retire 即释放，不让锁事务跨多日空闲：
 //   - 与当日引用写入者（共享锁）互斥：退役复制 pinned 集合（PinnedIDs）期间不会再有新
 //     alert / evidence 指向将被丢弃的行，复制出的证据集合在删除前不再变化；
 //   - 与 restore（会话级排他锁）、swap（重写事务排他锁）互斥：不会穿进 restore 的块间隙

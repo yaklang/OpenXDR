@@ -58,7 +58,7 @@ func ValidFingerprint(fp string) bool {
 }
 
 // RemovalCommand 构造按 SHA256 指纹精确核对并移除目标 authorized_keys 中对应公钥行的 POSIX sh 命令。
-// 拒绝操作符号链接，通过同目录临时文件与 cp -p 保留原文件属主和权限，绝不按不可信注释匹配。
+// 拒绝操作符号链接，通过同文件系统、用户不可写目录下的临时文件与 cp -p 保留原文件属主和权限，绝不按不可信注释匹配。
 func RemovalCommand(filePath, fingerprint string) (string, error) {
 	if !ValidFingerprint(fingerprint) {
 		return "", errors.New("公钥指纹格式无效")
@@ -71,12 +71,20 @@ func RemovalCommand(filePath, fingerprint string) (string, error) {
 	quotedFP := quoteSh(fingerprint)
 	cmd := fmt.Sprintf(
 		`set -eu; umask 077; f=%s; fp=%s; command -v ssh-keygen >/dev/null; [ -f "$f" ] && [ ! -L "$f" ]; `+
-			`dir=$(mktemp -d "${TMPDIR:-/tmp}/openxdr-sshkeys.XXXXXX"); trap 'rm -rf "$dir"' EXIT; `+
+			// 临时目录建在与 $f 同一文件系统、且从它到 / 整条链只有 root（或执行者自己）能改的最深一级目录里：
+			// 同 fs 保证 mv 是原子 rename；整链不可被用户改写，防止临时文件被换成指向别处的链接
+			`u=$(id -u); dev=$(stat -c %%d "$f"); d=$(cd "$(dirname "$f")" && pwd -P); base=; `+
+			`while :; do case $(stat -c %%u:%%A "$d") in `+
+			`0:d????-??-?|0:d????????[tT]|"$u":d????-??-?|"$u":d????????[tT]) if [ -z "$base" ] && [ "$(stat -c %%d "$d")" = "$dev" ]; then base=$d; fi;; `+
+			`*) base=;; esac; [ "$d" = / ] && break; d=$(dirname "$d"); done; [ -n "$base" ]; `+
+			`dir=$(mktemp -d "${base%%/}/.openxdr-sshkeys.XXXXXX"); trap 'rm -rf "$dir"' EXIT; `+
 			`tmp="$dir/authorized_keys"; cp -p "$f" "$tmp"; : >"$tmp"; `+
 			`removed=0; while IFS= read -r line || [ -n "$line" ]; do `+
 			`k=$(printf '%%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk 'NR==1{print $2}') || k=''; `+
 			`if [ "$k" = "$fp" ]; then removed=$((removed+1)); else printf '%%s\n' "$line" >>"$tmp"; fi; `+
-			`done <"$f"; [ "$removed" -gt 0 ]; [ -f "$f" ] && [ ! -L "$f" ]; mv -f "$tmp" "$f"; rmdir "$dir"; trap - EXIT`,
+			`done <"$f"; [ "$removed" -gt 0 ]; [ -f "$f" ] && [ ! -L "$f" ]; `+
+			// SELinux 下临时文件带所在目录的标签，替换前照原文件改回，否则 sshd 读不了
+			`chcon --reference="$f" "$tmp" 2>/dev/null || true; mv -f "$tmp" "$f"; rmdir "$dir"; trap - EXIT`,
 		quotedFile, quotedFP,
 	)
 	return cmd, nil

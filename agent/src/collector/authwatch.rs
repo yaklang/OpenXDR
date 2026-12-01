@@ -163,18 +163,16 @@ fn spawn_sshd_journal(
             let Some(entry) = JournalEntry::parse(&line) else {
                 continue;
             };
-            // 仅采信内核凭据证明出自 root 身份 sshd / sshd-session 的日志，防止本机低权限用户 logger -t sshd 伪造告警或压制 wtmp
-            let Some(pid) = entry.sshd_pid() else {
+            let Some((mut rec, failure)) = trusted_sshd(&entry) else {
                 continue;
             };
-            let Some((mut rec, failure)) = parse_sshd(&entry.message) else {
-                continue;
-            };
-            if !failure && let Some(login) = sshsession::parse_accepted(&entry.message) {
-                sshsession::accepted(pid, login.clone());
-                rec.login = Some(login);
-            }
             if !failure {
+                if let Some(pid) = entry.sshd_pid()
+                    && let Some(login) = sshsession::parse_accepted(&entry.message)
+                {
+                    sshsession::accepted(pid, login.clone());
+                    rec.login = Some(login);
+                }
                 remember(&seen, &rec);
             }
             if !sink.send(auth_event(&agent_id, &rec, failure)) {
@@ -218,6 +216,20 @@ impl JournalEntry {
         let sshd = self.comm == "sshd" || self.comm == "sshd-session";
         (self.uid == Some(0) && sshd).then_some(self.pid?)
     }
+}
+
+/// 按内核凭据决定是否采信一条 sshd 认证日志，返回 (记录, 是否失败)。
+/// 一律要求 `_UID == 0`，本机低权限用户 logger -t sshd 伪造不了。
+/// 失败只看 _UID：爆破时预认证 sshd-session 退出得快，journald 积压时读不到 _COMM，
+/// 再要求 _COMM 会丢真实失败，而 journal 活着时 btmp 的 ssh:* 失败已整体让给 journal，补不回来。
+/// 成功还要 _COMM 是 sshd 本身：它会压掉对应 wtmp、给会话打归属，root 下 logger 伪造也不行；
+/// 读不到 _COMM 的真实成功交给 wtmp 报
+fn trusted_sshd(entry: &JournalEntry) -> Option<(LoginRecord, bool)> {
+    if entry.uid != Some(0) {
+        return None;
+    }
+    let (rec, failure) = parse_sshd(&entry.message)?;
+    (failure || entry.sshd_pid().is_some()).then_some((rec, failure))
 }
 
 /// 每行最多保留 16 KiB；超限后排到换行，不能把截断前缀当作完整认证日志。
@@ -494,6 +506,44 @@ mod tests {
         // 非 UTF-8 消息被 journald 编成字节数组
         assert!(JournalEntry::parse(r#"{"MESSAGE":[65,66],"_PID":"1"}"#).is_none());
         assert!(JournalEntry::parse("not json").is_none());
+    }
+
+    /// 失败只认 _UID=0（_COMM 可能因 sshd-session 已退出而缺失）；成功还要 _COMM 是 sshd
+    #[test]
+    fn trusted_sshd_requires_comm_only_for_success() {
+        let entry = |msg: &str, uid: &str, comm: &str| {
+            let line = serde_json::json!({
+                "MESSAGE": msg,
+                "_PID": "4242",
+                "_UID": uid,
+                "_COMM": comm,
+            })
+            .to_string();
+            JournalEntry::parse(&line).unwrap()
+        };
+        let failed = "Failed password for root from 6.6.6.6 port 1 ssh2";
+        let accepted = "Accepted password for root from 6.6.6.6 port 1 ssh2";
+
+        assert!(
+            trusted_sshd(&entry(failed, "1000", "sshd")).is_none(),
+            "非 root 伪造的失败不认"
+        );
+        let (rec, failure) =
+            trusted_sshd(&entry(failed, "0", "")).expect("读不到 _COMM 的真实失败照收");
+        assert!(failure);
+        assert_eq!(rec.host, "6.6.6.6");
+        assert!(trusted_sshd(&entry(failed, "0", "sshd-session")).is_some());
+
+        assert!(trusted_sshd(&entry(accepted, "0", "sshd")).is_some_and(|(_, f)| !f));
+        assert!(
+            trusted_sshd(&entry(accepted, "0", "logger")).is_none(),
+            "root 下 logger 伪造的成功不能压 wtmp"
+        );
+        assert!(
+            trusted_sshd(&entry(accepted, "0", "")).is_none(),
+            "读不到 _COMM 的成功留给 wtmp"
+        );
+        assert!(trusted_sshd(&entry(accepted, "1000", "sshd")).is_none());
     }
 
     #[test]

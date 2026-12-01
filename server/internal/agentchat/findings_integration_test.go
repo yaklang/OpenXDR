@@ -108,6 +108,19 @@ func TestTrackFindings(t *testing.T) {
 	if err := add("typo", "withdrawn"); err != nil || db.Finding.Query().Where(finding.KeyEQ("typo")).ExistX(ctx) {
 		t.Fatalf("本轮登记的应能撤回：%v", err)
 	}
+	// 遗留的已修复待办被本轮报「仍存在」重开：FirstSeen 与 SessionID 刷新，但仍不能撤回，也不占新登记额度
+	db.Finding.Create().SetID(findingV7Floor(freshNow.Add(-time.Hour))).SetGroupID(group.ID).SetAssetID(host.ID).SetKey("reopen").SetTitle("上轮已修复").
+		SetStatus("resolved").SetResolvedAt(freshNow.Add(-time.Hour)).SetResolvedBy(commandgate.SystemActor).SetSessionID(session.ID).
+		SetFirstSeen(freshNow.Add(-2 * time.Hour)).SaveX(ctx)
+	if err := add("reopen", "open"); err != nil {
+		t.Fatal(err)
+	}
+	if f := db.Finding.Query().Where(finding.KeyEQ("reopen")).OnlyX(ctx); f.Status != "open" || f.FirstSeen.Before(fresh.CreatedAt) {
+		t.Fatalf("重开应刷新 FirstSeen 开启新一轮：%+v", f)
+	}
+	if err := add("reopen", "withdrawn"); err == nil || !db.Finding.Query().Where(finding.KeyEQ("reopen")).ExistX(ctx) {
+		t.Fatalf("重开的遗留待办不能撤回：%v", err)
+	}
 	for i := range maxNewFindings {
 		if err := add(fmt.Sprintf("n%d", i), "open"); err != nil {
 			t.Fatalf("第 %d 条不该被拦：%v", i, err)

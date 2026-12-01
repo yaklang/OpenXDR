@@ -1,7 +1,7 @@
 import { PlusOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { App, Button, Card, Checkbox, Flex, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Table, Tabs, Tag, Tooltip, Typography, theme } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { createFact, endIntent, fetchAssets, fetchFacts, fetchIntents, fetchQuestions, fetchSSHKeys, fetchStandingRules, retireFact, updateFact, type Fact, type FactKind, type Intent, type Question, type SSHKeysResponse, type StandingRule } from '../api'
 import { useSession } from '../app/session'
@@ -10,6 +10,7 @@ import { Clamp } from '../components/Clamp'
 import { ControlKeysTab } from '../components/ControlKeysTab'
 import { ControlQuestionsTab } from '../components/ControlQuestionsTab'
 import { RefTag } from '../components/ControlRefs'
+import { ModalForm } from '../components/ModalForm'
 import { HostLink } from '../components/HostLink'
 import { IntentModal } from '../components/IntentModal'
 import { LoadError } from '../components/LoadError'
@@ -184,7 +185,7 @@ function FactsTab({ facts, refId, adding, onAdded }: { facts: UseQueryResult<Fac
   const [editing, setEditing] = useState<Fact | null>(null)
   const [busy, setBusy] = useState(false)
   const [addForm] = Form.useForm<FactDraft>()
-  const [editForm] = Form.useForm<FactEditDraft>()
+  const editFormId = useId()
   const addKind = Form.useWatch('kind', addForm)
   const assets = useQuery({ queryKey: ['assets'], queryFn: () => fetchAssets(), enabled: adding })
 
@@ -320,9 +321,9 @@ function FactsTab({ facts, refId, adding, onAdded }: { facts: UseQueryResult<Fac
         </Form>
       </Modal>
 
-      <Modal open={editing !== null} title={t('factEdit')} onCancel={() => { if (!busy) setEditing(null) }} onOk={() => editForm.submit()} confirmLoading={busy} width={560} destroyOnHidden>
+      <Modal open={editing !== null} title={t('factEdit')} onCancel={() => { if (!busy) setEditing(null) }} okButtonProps={{ htmlType: 'submit', form: editFormId }} confirmLoading={busy} width={560} destroyOnHidden>
         {editing && (
-          <Form<FactEditDraft> form={editForm} clearOnDestroy layout="vertical" disabled={busy} initialValues={{ holder: editing.holder, shared: !!editing.shared, content: editing.content }}
+          <ModalForm<FactEditDraft> id={editFormId} layout="vertical" disabled={busy} initialValues={{ holder: editing.holder, shared: !!editing.shared, content: editing.content }}
             onFinish={v => run(() => updateFact(editing.id, {
               holder: (v.holder ?? '').trim(),
               ...(editing.kind === 'key' ? { shared: !!v.shared } : {}),
@@ -344,7 +345,7 @@ function FactsTab({ facts, refId, adding, onAdded }: { facts: UseQueryResult<Fac
               extra={t('factValidityKeep', { at: editing.expiresAt ? fmtTime(editing.expiresAt) : t('longTerm') })}>
               <InputNumber min={0} max={3650} />
             </Form.Item>
-          </Form>
+          </ModalForm>
         )}
       </Modal>
     </>
