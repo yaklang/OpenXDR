@@ -163,14 +163,14 @@ fn spawn_sshd_journal(
             let Some(entry) = JournalEntry::parse(&line) else {
                 continue;
             };
+            // 仅采信内核凭据证明出自 root 身份 sshd / sshd-session 的日志，防止本机低权限用户 logger -t sshd 伪造告警或压制 wtmp
+            let Some(pid) = entry.sshd_pid() else {
+                continue;
+            };
             let Some((mut rec, failure)) = parse_sshd(&entry.message) else {
                 continue;
             };
-            // 只有内核凭据证明出自 root 身份 sshd 的认证成功日志，才拿来给会话进程打登录归属
-            if !failure
-                && let Some(pid) = entry.sshd_pid()
-                && let Some(login) = sshsession::parse_accepted(&entry.message)
-            {
+            if !failure && let Some(login) = sshsession::parse_accepted(&entry.message) {
                 sshsession::accepted(pid, login.clone());
                 rec.login = Some(login);
             }

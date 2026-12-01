@@ -319,6 +319,15 @@ struct LoginRecord {
     sub_status: String,
 }
 
+/// 取 <Tag>value</Tag> 文本内容并做 XML 实体反转义（用于 Event 1102 等 <UserData> 结构）。
+fn xml_elem<'a>(xml: &'a str, tag: &str) -> Option<std::borrow::Cow<'a, str>> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let rest = &xml[xml.find(&open)? + open.len()..];
+    let raw = &rest[..rest.find(&close)?];
+    Some(unescape_xml(raw))
+}
+
 /// 取 <Data Name='X'>value</Data> 的值并做 XML 实体反转义。wevtapi 渲染用单引号属性。
 fn xml_data<'a>(xml: &'a str, name: &str) -> Option<std::borrow::Cow<'a, str>> {
     let single = format!("Name='{name}'>");
@@ -555,7 +564,10 @@ fn group_add_event(xml: &str, agent_id: &str) -> Option<AgentEvent> {
 /// 1102（Security 日志被清空）：独立 activity 取值 + log_cleared 显式标记，
 /// 这条事件的含义是"有人在擦除审计痕迹"。
 fn log_cleared_event(xml: &str, agent_id: &str) -> AgentEvent {
-    let user = xml_data(xml, "SubjectUserName").unwrap_or_default();
+    // 真实 Windows Event 1102 使用 <UserData><LogFileCleared><SubjectUserName>...</SubjectUserName>
+    let user = xml_elem(xml, "SubjectUserName")
+        .or_else(|| xml_data(xml, "SubjectUserName"))
+        .unwrap_or_default();
     let raw = serde_json::json!({
         "activity_id": ACTIVITY_LOG_CLEARED,
         "status_id": 1,
@@ -900,9 +912,10 @@ mod tests {
 
     #[test]
     fn parses_log_cleared() {
-        let xml = "<Event><System><EventID>1102</EventID></System><EventData>\
-                   <Data Name='SubjectUserName'>attacker</Data>\
-                   </EventData></Event>";
+        let xml = "<Event><System><EventID>1102</EventID></System><UserData>\
+                   <LogFileCleared xmlns='http://manifests.microsoft.com/win/2004/08/windows/eventlog'>\
+                   <SubjectUserName>attacker</SubjectUserName>\
+                   </LogFileCleared></UserData></Event>";
         let ev = parse_security_event(xml, "agent-t").expect("应解析");
         assert_eq!(ev.username, "attacker");
         let v: Value = serde_json::from_str(&ev.raw_json).unwrap();
