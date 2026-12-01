@@ -87,8 +87,8 @@ func Shadow(ctx context.Context, db *sql.DB, opt Options) (uuid.UUID, error) {
 	}
 	detail.CandidateFirstTs = stamp(st.First)
 	detail.CandidateLastTs = stamp(st.Last)
-	detail.ArchivedFirstTs = stamp(w.firstTs)
-	detail.ArchivedLastTs = stamp(w.lastTs)
+	detail.ArchivedFirstTs = stamp(w.overallFirst)
+	detail.ArchivedLastTs = stamp(w.overallLast)
 	encoded, err := json.Marshal(detail)
 	if err != nil {
 		return uuid.Nil, failRun(ctx, db, runID, fmt.Errorf("序列化构建明细: %w", err))
@@ -222,17 +222,19 @@ type shadowWriter struct {
 	runID uuid.UUID
 	p     plan
 
-	seq       int // 已写入的块数，也是下一块的序号（从 1 开始）
-	plain     []byte
-	count     int
-	ids       []uuid.UUID // 当前块里的事件 id，封块时建 ID Bloom filter
-	day       time.Time
-	class     int32
-	source    string
-	firstTs   time.Time
-	lastTs    time.Time
-	archived  int64
-	oversized int64
+	seq          int // 已写入的块数，也是下一块的序号（从 1 开始）
+	plain        []byte
+	count        int
+	ids          []uuid.UUID // 当前块里的事件 id，封块时建 ID Bloom filter
+	day          time.Time
+	class        int32
+	source       string
+	firstTs      time.Time
+	lastTs       time.Time
+	overallFirst time.Time
+	overallLast  time.Time
+	archived     int64
+	oversized    int64
 
 	oversizedIDs []string
 }
@@ -264,6 +266,12 @@ func (w *shadowWriter) add(ctx context.Context, e Event) error {
 	w.ids = append(w.ids, e.ID)
 	w.count++
 	w.lastTs = e.Ts
+	if w.overallFirst.IsZero() || e.Ts.Before(w.overallFirst) {
+		w.overallFirst = e.Ts
+	}
+	if w.overallLast.IsZero() || e.Ts.After(w.overallLast) {
+		w.overallLast = e.Ts
+	}
 	return nil
 }
 

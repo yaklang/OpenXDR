@@ -12,6 +12,7 @@ import (
 	"context"
 	stdsql "database/sql"
 	"entgo.io/ent/dialect/sql"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sort"
@@ -237,12 +238,18 @@ func (j *Janitor) sweepDay(ctx context.Context, day, cutoff time.Time) (int, err
 	lo, hi := day, day.AddDate(0, 0, 1)
 	total := 0
 	for {
+		if err := verifyLockTxAlive(ctx, lockTx); err != nil {
+			return total, err
+		}
 		ids, err := j.DB.Event.Query().
 			Where(event.TsGTE(lo), event.TsLT(hi), event.TsLT(cutoff),
 				event.Not(event.HasAlerts()), withoutTemporalEvidence).
 			Limit(batchSize).
 			IDs(ctx)
 		if err != nil || len(ids) == 0 {
+			return total, err
+		}
+		if err := verifyLockTxAlive(ctx, lockTx); err != nil {
 			return total, err
 		}
 		n, err := j.DB.Event.Delete().Where(event.IDIn(ids...), event.TsLT(cutoff)).Exec(ctx)
@@ -252,7 +259,7 @@ func (j *Janitor) sweepDay(ctx context.Context, day, cutoff time.Time) (int, err
 		}
 		// 不足一批说明已清完，避免空转
 		if len(ids) < batchSize {
-			return total, nil
+			return total, lockTx.Commit()
 		}
 		// 让出时间片，别把连接池和 CPU 占满
 		select {
@@ -261,6 +268,14 @@ func (j *Janitor) sweepDay(ctx context.Context, day, cutoff time.Time) (int, err
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+func verifyLockTxAlive(ctx context.Context, tx *stdsql.Tx) error {
+	var one int
+	if err := tx.QueryRowContext(ctx, `SELECT 1`).Scan(&one); err != nil {
+		return fmt.Errorf("生命周期锁事务已失效: %w", err)
+	}
+	return nil
 }
 
 // sweepBatched 是无 *sql.DB 部署的原有清理路径（整批选删，无生命周期锁），
@@ -314,6 +329,21 @@ func (j *Janitor) retireExpired(ctx context.Context, cutoff time.Time) (int, int
 	if len(days) == 0 {
 		return eventpart.Retire(ctx, j.SQL, cutoff)
 	}
+	// 逐日短锁退役：既保持升序锁序，又避免多日分区退役期间锁事务长时间 idle in transaction 被服务端断连
+	var totalN int
+	var totalDropped int64
+	for _, day := range days {
+		n, dropped, err := j.retireOneDay(ctx, day)
+		totalN += n
+		totalDropped += dropped
+		if err != nil {
+			return totalN, totalDropped, err
+		}
+	}
+	return totalN, totalDropped, nil
+}
+
+func (j *Janitor) retireOneDay(ctx context.Context, day time.Time) (int, int64, error) {
 	tx, err := j.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, err
@@ -322,10 +352,13 @@ func (j *Janitor) retireExpired(ctx context.Context, cutoff time.Time) (int, int
 	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '`+eventpart.LockTimeout+`'`); err != nil {
 		return 0, 0, err
 	}
-	if err := eventpart.LifecycleLockExclusive(ctx, tx, days...); err != nil {
+	if err := eventpart.LifecycleLockExclusive(ctx, tx, day); err != nil {
 		return 0, 0, err
 	}
-	n, dropped, err := eventpart.Retire(ctx, j.SQL, cutoff)
+	if err := verifyLockTxAlive(ctx, tx); err != nil {
+		return 0, 0, err
+	}
+	n, dropped, err := eventpart.Retire(ctx, j.SQL, day.AddDate(0, 0, 1))
 	if err != nil {
 		return n, dropped, err
 	}
