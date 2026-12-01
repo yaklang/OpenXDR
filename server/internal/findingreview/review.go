@@ -294,13 +294,8 @@ func validate(reply string, commands []*ent.Command) (bool, string, error) {
 		if len(quote) < 5 || !strings.ContainsAny(quote, " =:%\n") || len(quote) > 512 || !strings.Contains(squash(*c.Stdout), squash(quote)) {
 			return false, "", errors.New("复核员的引文不是指令 " + p.CommandID.String() + " stdout 里的连续原文：" + clip(quote, 120))
 		}
-		// 单纯主机信息即使被模型引用也不能成为正面效果证据。
-		words := strings.Fields(*c.Cmd)
-		if len(words) == 0 {
-			return false, "", errors.New("证据命令为空")
-		}
-		switch filepath.Base(words[0]) {
-		case "date", "hostname", "uname", "echo", "printf", "true", "pwd", "whoami", "id":
+		// 单纯主机信息即使被模型引用也不能成为正面效果证据；解析所有命令段并跳过前置环境变量赋值与包装词，防绕过。
+		if isOnlyBasicInfoCmd(*c.Cmd) {
 			return false, "", errors.New("主机基本信息不能证明原问题恢复")
 		}
 	}
@@ -308,4 +303,38 @@ func validate(reply string, commands []*ent.Command) (bool, string, error) {
 		v.Reason += " [" + p.CommandID.String() + ": " + strings.TrimSpace(p.Quote) + "]"
 	}
 	return true, v.Reason, nil
+}
+
+// isOnlyBasicInfoCmd 判断命令是否为空或全部执行段均为主机基本信息/纯回显命令。
+func isOnlyBasicInfoCmd(cmd string) bool {
+	// 按常见 shell 分隔符拆段，只检查每段主程序名；没有有效非基本信息段即拒绝
+	seps := func(r rune) bool { return r == ';' || r == '|' || r == '&' || r == '\n' }
+	segments := strings.FieldsFunc(cmd, seps)
+	foundReal := false
+	for _, seg := range segments {
+		words := strings.Fields(seg)
+		prog := ""
+		for _, w := range words {
+			// 跳过前置环境变量赋值（如 LC_ALL=C）与简单包装关键字
+			if strings.Contains(w, "=") && !strings.HasPrefix(w, "-") {
+				continue
+			}
+			base := filepath.Base(strings.Trim(w, `"'`))
+			if base == "time" || base == "command" || base == "env" || base == "sudo" || base == "nice" || base == "timeout" {
+				continue
+			}
+			prog = base
+			break
+		}
+		if prog == "" {
+			continue
+		}
+		switch prog {
+		case "date", "hostname", "uname", "echo", "printf", "true", "pwd", "whoami", "id":
+			continue
+		default:
+			foundReal = true
+		}
+	}
+	return !foundReal
 }

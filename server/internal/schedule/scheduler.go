@@ -491,6 +491,9 @@ func (s *Scheduler) execute(ctx context.Context, t *ent.Task, g *ent.Group, run 
 	if errors.Is(err, errRunSuperseded) {
 		return
 	}
+	if err != nil && ctx.Err() != nil {
+		return
+	}
 
 	done, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
