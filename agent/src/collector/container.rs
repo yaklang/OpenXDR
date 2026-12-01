@@ -320,7 +320,7 @@ pub fn ppid(pid: u32) -> Option<u32> {
 pub fn started(pid: u32) -> Option<SystemTime> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // 进程名在括号里，可能含空格：从最后一个右括号之后开始数列
-    let rest = &stat[stat.rfind(')')? + 2..];
+    let (_, rest) = stat.rsplit_once(')')?;
     let ticks: u64 = rest.split_whitespace().nth(19)?.parse().ok()?;
     let boot = boot_time()?;
     // SAFETY: sysconf 只读系统配置

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
@@ -39,22 +39,33 @@ pub async fn exe_sha256_async(path: &str) -> Option<String> {
 /// 按它打开宿主机同路径会算成别的文件：/proc/<pid>/exe 还指着它就直接打开这个链接，拿到的就是进程跑的那个文件；
 /// 进程已退场或换了程序再按路径打开。相对路径按 agent 自己的工作目录解析必错，不算
 #[cfg(target_os = "linux")]
-pub fn proc_exe_sha256(pid: u32, path: &str) -> Option<String> {
-    sha256_of(path.to_string(), &open_path(pid, path)?)
+pub fn proc_exe_sha256(pid: u32, path: &str, allow_host_fallback: bool) -> Option<String> {
+    sha256_of(
+        path.to_string(),
+        &open_path(pid, path, allow_host_fallback)?,
+    )
 }
 
 #[cfg(target_os = "linux")]
-pub async fn proc_exe_sha256_async(pid: u32, path: &str) -> Option<String> {
-    sha256_of_async(path.to_string(), &open_path(pid, path)?).await
+pub async fn proc_exe_sha256_async(
+    pid: u32,
+    path: &str,
+    allow_host_fallback: bool,
+) -> Option<String> {
+    sha256_of_async(
+        path.to_string(),
+        &open_path(pid, path, allow_host_fallback)?,
+    )
+    .await
 }
 
 #[cfg(target_os = "linux")]
-fn open_path(pid: u32, path: &str) -> Option<String> {
+fn open_path(pid: u32, path: &str, allow_host_fallback: bool) -> Option<String> {
     let link = format!("/proc/{pid}/exe");
     if fs::read_link(&link).is_ok_and(|target| target.as_os_str() == path) {
         return Some(link);
     }
-    path.starts_with('/').then(|| path.to_string())
+    (allow_host_fallback && path.starts_with('/')).then(|| path.to_string())
 }
 
 /// 按 open 打开文件算哈希，缓存键里记 path
@@ -99,8 +110,16 @@ fn identity(_: &fs::Metadata) -> (u64, u64, i64, i64) {
 }
 
 fn compute_and_cache(key: CacheKey, open: &str) -> Option<String> {
+    let file = File::open(open).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_FILE_SIZE {
+        return None;
+    }
     let mut hasher = Sha256::new();
-    io::copy(&mut File::open(open).ok()?, &mut hasher).ok()?;
+    let mut reader = file.take(MAX_FILE_SIZE + 1);
+    if io::copy(&mut reader, &mut hasher).ok()? > MAX_FILE_SIZE {
+        return None;
+    }
     let digest = format!("{:x}", hasher.finalize());
 
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -163,14 +182,18 @@ mod tests {
         let pid = std::process::id();
         let me = fs::read_link("/proc/self/exe").unwrap();
         let me = me.to_str().unwrap();
-        assert_eq!(open_path(pid, me), Some(format!("/proc/{pid}/exe")));
+        assert_eq!(open_path(pid, me, true), Some(format!("/proc/{pid}/exe")));
+        assert_eq!(open_path(pid, me, false), Some(format!("/proc/{pid}/exe")));
         assert_eq!(
-            open_path(pid, "/usr/bin/env").as_deref(),
+            open_path(pid, "/usr/bin/env", true).as_deref(),
             Some("/usr/bin/env")
         );
-        assert_eq!(open_path(pid, "./payload"), None);
-        assert_eq!(proc_exe_sha256(pid, me), exe_sha256(me));
-        assert!(proc_exe_sha256(u32::MAX, "./payload").is_none());
+        // 容器进程不回落到宿主机同名路径
+        assert_eq!(open_path(pid, "/usr/bin/env", false), None);
+        assert_eq!(open_path(pid, "./payload", true), None);
+        assert_eq!(proc_exe_sha256(pid, me, true), exe_sha256(me));
+        assert!(proc_exe_sha256(u32::MAX, "./payload", true).is_none());
+        assert!(proc_exe_sha256(u32::MAX, "/usr/bin/env", false).is_none());
     }
 
     #[test]

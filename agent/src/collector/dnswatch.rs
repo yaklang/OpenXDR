@@ -562,7 +562,17 @@ fn parse(msg: &[u8]) -> Option<Message> {
     }
     let (qname, mut pos) = read_name(msg, 12)?;
     let qtype = u16::from_be_bytes([*msg.get(pos)?, *msg.get(pos + 1)?]);
-    pos += 4;
+    pos = pos.checked_add(4)?;
+    if pos > msg.len() {
+        return None;
+    }
+    for _ in 1..qdcount {
+        let (_, next) = read_name(msg, pos)?;
+        pos = next.checked_add(4)?;
+        if pos > msg.len() {
+            return None;
+        }
+    }
     let mut answers = Vec::new();
     for _ in 0..ancount {
         let (_, next) = read_name(msg, pos)?;

@@ -15,7 +15,7 @@ use aya_ebpf::{
         bpf_probe_read_user, bpf_probe_read_user_str_bytes,
     },
     macros::{kprobe, map, tracepoint},
-    maps::{Array, HashMap, LruHashMap, PerCpuArray, PerfEventArray},
+    maps::{Array, LruHashMap, PerCpuArray, PerfEventArray},
     programs::{ProbeContext, TracePointContext},
 };
 
@@ -367,7 +367,7 @@ static CONNS: PerfEventArray<ConnEvent> = PerfEventArray::new(0);
 /// SYN_SENT 时 tracepoint 的 sport 仍是 0。先按 socket 地址记住发起进程，
 /// 等 ESTABLISHED（成功）或 CLOSE（失败）拿到内核分配的真实源端口再上报。
 #[map]
-static CONNECTING: HashMap<u64, u32> = HashMap::with_max_entries(16384, 0);
+static CONNECTING: LruHashMap<u64, u32> = LruHashMap::with_max_entries(16384, 0);
 
 // /sys/kernel/tracing/events/sock/inet_sock_set_state/format
 const OLDSTATE_OFFSET: usize = 16;
@@ -427,6 +427,7 @@ fn try_conn(ctx: &TracePointContext) -> Result<(), i64> {
         let Some(pid) = (unsafe { CONNECTING.get(&skaddr).copied() }) else {
             return Ok(());
         };
+        let _ = CONNECTING.remove(&skaddr);
         (pid, CONN_TCP_OUT)
     };
 
@@ -458,7 +459,6 @@ fn try_conn(ctx: &TracePointContext) -> Result<(), i64> {
     }
 
     CONNS.output(ctx, &event, 0);
-    let _ = CONNECTING.remove(&skaddr);
     Ok(())
 }
 
@@ -548,24 +548,48 @@ fn try_udp(ctx: &ProbeContext) -> Result<(), i64> {
     } else {
         return Ok(());
     }
-    // msghdr 第一个成员就是 msg_name；sockaddr_in 端口在 2、地址在 4，sockaddr_in6 地址在 8
-    // SAFETY: msg 是 kprobe 第二个参数 struct msghdr *（内核侧副本），第一个成员是 msg_name 指针；
-    // 读失败返回 Err。
+    // msghdr 第一个成员是 msg_name（@0），第二个成员是 msg_namelen（@8，u32）；
+    // sockaddr_in 长 16 字节（端口 @2、地址 @4），sockaddr_in6 长 28 字节（地址 @8）
+    // SAFETY: msg 是 kprobe 第二个参数 struct msghdr *（内核侧副本）；读失败返回 Err。
     let name: *const u8 = unsafe { read(msg, 0)? };
     if !name.is_null() {
-        // SAFETY: name 已确认非空，指向内核里由 move_addr_to_kernel 拷进来的 sockaddr，首 2 字节是 family。
+        let namelen: u32 = unsafe { read(msg, 8)? };
+        if namelen < 4 {
+            return Ok(());
+        }
+        // SAFETY: name 已确认非空且长度至少 4 字节，首 2 字节是 family，偏移 2 是网络序端口。
         let family: u16 = unsafe { read(name, 0)? };
-        // SAFETY: 同上：sockaddr_in / sockaddr_in6 的端口都在偏移 2（网络序）。
         event.dport = u16::from_be(unsafe { read(name, 2)? });
         if family == AF_INET {
-            // SAFETY: 同上：family 为 AF_INET，sockaddr_in 的地址在偏移 4。
+            if namelen < 16 {
+                return Ok(());
+            }
+            // SAFETY: family 为 AF_INET 且 namelen >= 16，sockaddr_in 的地址在偏移 4。
             let d: [u8; 4] = unsafe { read(name, 4)? };
+            if event.family == AF_INET6 {
+                // 双栈 AF_INET6 套接字向 IPv4 目标发送：还原 IPv4 源地址，避免把 16 字节 v6 地址前 4 字节当成 v4
+                let mapped_v4 = event.saddr[..10] == [0; 10]
+                    && event.saddr[10] == 0xff
+                    && event.saddr[11] == 0xff;
+                let mut v4s = [0u8; 4];
+                if mapped_v4 {
+                    v4s.copy_from_slice(&event.saddr[12..16]);
+                } else {
+                    // SAFETY: skc_rcv_saddr 在 sock_common 固定偏移，读失败返回 Err。
+                    v4s = unsafe { read(sk, SK_RCV_SADDR)? };
+                }
+                event.saddr = [0; 16];
+                event.saddr[..4].copy_from_slice(&v4s);
+            }
             event.family = AF_INET;
             event.daddr = [0; 16];
             event.daddr[..4].copy_from_slice(&d);
         } else if family == AF_INET6 {
+            if namelen < 28 {
+                return Ok(());
+            }
             event.family = AF_INET6;
-            // SAFETY: 同上：family 为 AF_INET6，sockaddr_in6 的地址在偏移 8。
+            // SAFETY: family 为 AF_INET6 且 namelen >= 28，sockaddr_in6 的地址在偏移 8。
             event.daddr = unsafe { read(name, 8)? };
         } else {
             return Ok(());

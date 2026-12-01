@@ -141,7 +141,8 @@ fn pump(
             let (resolved_exe, exe_sha256, login, username) = if d.activity == ACTIVITY_LAUNCH {
                 let resolved = resolve_launch_exe(d.pid, d.exe.as_deref(), &d.name);
                 let eff_exe = resolved.as_deref().or(d.exe.as_deref());
-                let sha = eff_exe.and_then(|e| hash::proc_exe_sha256(d.pid, e));
+                let allow_fallback = super::container::of(d.pid).is_none();
+                let sha = eff_exe.and_then(|e| hash::proc_exe_sha256(d.pid, e, allow_fallback));
                 let login = LoginProbe::from_of(sshsession::of(d.pid, d.ppid));
                 let user = username_of(d.pid);
                 (resolved, Some(sha), login, user)
@@ -151,7 +152,7 @@ fn pump(
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .known(d.pid)
-                        .and_then(|k| k.exe)
+                        .and_then(|k| k.host_exe())
                 } else {
                     None
                 };

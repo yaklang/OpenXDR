@@ -63,7 +63,10 @@ pub async fn run(agent_id: String, tx: EventSink) {
             let eff_exe = resolved_exe.as_deref().or(exe.as_deref());
             let exe_sha256 = match eff_exe {
                 #[cfg(target_os = "linux")]
-                Some(p) => super::hash::proc_exe_sha256_async(pid_u32, p).await,
+                Some(p) => {
+                    let allow_fallback = super::container::of(pid_u32).is_none();
+                    super::hash::proc_exe_sha256_async(pid_u32, p, allow_fallback).await
+                }
                 #[cfg(not(target_os = "linux"))]
                 Some(p) => super::hash::exe_sha256_async(p).await,
                 None => None,
