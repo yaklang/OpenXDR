@@ -61,6 +61,8 @@ var denySamples = []struct {
 		[]string{"cat /etc/os-release | tee /tmp/x"}},
 	{[]string{"cat /etc/shadow", "head /etc/gshadow", "cp /etc/shadow- /tmp"},
 		[]string{"ls -l /etc/passwd", "cat /etc/group"}},
+	{[]string{"getent shadow", "getent gshadow", "getent -s files shadow root"},
+		[]string{"getent passwd", "getent group", "getent hosts example.com"}},
 	{[]string{"cat ~/.ssh/id_rsa", "cat /root/.ssh/id_ed25519", "base64 /home/a/.ssh/id_ecdsa | head", "cat ~/.ssh/id_rsa.bak", "cat id_dsa"},
 		[]string{"ls ~/.ssh/id_rsa.pub", "cat /root/.ssh/id_ed25519.pub", "cat /root/.ssh/authorized_keys", "ls -la ~/.ssh"}},
 	// Windows

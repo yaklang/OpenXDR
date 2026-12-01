@@ -431,11 +431,30 @@ func TestReadOnlyRejects(t *testing.T) {
 		`crontab -u $user -l`,
 		`crontab -u $USER -l`,
 		`for u in $(cut -d: -f1 /etc/passwd); do c=$(crontab -u $u -l 2>/dev/null); echo "$c"; done`,
+		// POSIX \<LF> 续行绕过
+		"find / -e\\\nxec /bin/sh -c 'id' \\;",
+		"sort -\\\no /etc/cron.d/job /tmp/in",
+		"cat /etc/sh\\\nadow",
+		"cat \"/etc/sh\\\nadow\"",
+		// uniq - 输出文件、getent shadow、sysctl 写参数变体
+		`echo x | uniq - /etc/cron.d/test`,
+		`uniq -- - /etc/cron.d/test`,
+		`getent shadow`,
+		`getent gshadow`,
+		`sysctl -f /tmp/custom.conf`,
+		`sysctl -p/tmp/custom.conf`,
+		`sysctl -ep`,
 		``,
 		`   `,
 	} {
 		if ReadOnly(cmd) {
 			t.Errorf("不应判为只读：%s", cmd)
 		}
+	}
+	if ReadOnlyForOS("windows", `curl -o /dev/null http://example.com/`) {
+		t.Error("Windows 主机不应按 Linux ReadOnly 放行")
+	}
+	if !ReadOnlyForOS("linux", `ls -la /tmp`) {
+		t.Error("Linux 主机只读命令应放行")
 	}
 }

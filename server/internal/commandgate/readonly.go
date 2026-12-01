@@ -15,6 +15,11 @@ func ReadOnly(cmd string) bool {
 	return readOnly(cmd, false)
 }
 
+// ReadOnlyForOS 仅对 Linux（sh -c 语义）按只读放行；Windows（PowerShell）等其他平台一律按非只读处理。
+func ReadOnlyForOS(osName, cmd string) bool {
+	return strings.EqualFold(osName, "linux") && ReadOnly(cmd)
+}
+
 // readOnly nested 表示 cmd 是命令替换里的命令：外层给变量赋的值看不到，没赋值的变量不能当空串
 func readOnly(cmd string, nested bool) bool {
 	segments, ok := split(cmd)
@@ -539,6 +544,14 @@ func split(cmd string) ([]segment, bool) {
 					dynamic = true
 					if j+1 < len(cmd) {
 						next := cmd[j+1]
+						if next == '\n' {
+							j++
+							continue
+						}
+						if next == '\r' && j+2 < len(cmd) && cmd[j+2] == '\n' {
+							j += 2
+							continue
+						}
 						if next == '$' || next == '"' || next == '\\' || next == '`' {
 							word.WriteByte(next)
 						} else {
@@ -561,7 +574,16 @@ func split(cmd string) ([]segment, bool) {
 		case c == '\\':
 			dynamic = true
 			if i+1 < len(cmd) {
-				word.WriteByte(cmd[i+1])
+				next := cmd[i+1]
+				if next == '\n' {
+					i++
+					continue
+				}
+				if next == '\r' && i+2 < len(cmd) && cmd[i+2] == '\n' {
+					i += 2
+					continue
+				}
+				word.WriteByte(next)
 				inWord = true
 				i++
 			}
@@ -771,7 +793,7 @@ var readOnlyPrograms = map[string]func(args []string) bool{
 	"cmp": nil, "diff": diffRead, "md5sum": nil, "sha1sum": nil, "sha256sum": nil, "jq": nil, "basename": nil, "dirname": nil,
 	"readlink": nil, "realpath": nil, "ls": nil, "stat": nil, "file": nil, "du": nil, "df": nil, "free": nil,
 	"uptime": nil, "uname": nil, "nproc": nil, "id": nil, "whoami": nil, "who": nil, "w": nil, "groups": nil,
-	"last": nil, "lastb": nil, "lastlog": nil, "getent": nil, "ps": nil, "pgrep": nil, "pidof": nil, "pstree": nil,
+	"last": nil, "lastb": nil, "lastlog": nil, "getent": getentRead, "ps": nil, "pgrep": nil, "pidof": nil, "pstree": nil,
 	"ss": ssRead, "netstat": nil, "lsof": nil, "lsblk": nil, "findmnt": nil, "lscpu": nil, "lspci": nil, "lsusb": nil,
 	"lsmod": nil, "modinfo": nil, "vmstat": nil, "iostat": nil, "mpstat": nil, "getfacl": nil, "lsattr": nil,
 	"pveversion": nil, "printenv": nil, "locale": nil, "getconf": nil, "atq": nil, "ipcs": nil, "lsns": nil, "which": nil,
@@ -1046,10 +1068,24 @@ func diffRead(args []string) bool {
 	return true
 }
 
+func getentRead(args []string) bool {
+	for _, a := range args {
+		if a == "shadow" || a == "gshadow" {
+			return false
+		}
+	}
+	return true
+}
+
 func atMostOneFile(args []string) bool {
 	files := 0
+	afterEnd := false
 	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
+		if !afterEnd && a == "--" {
+			afterEnd = true
+			continue
+		}
+		if afterEnd || a == "-" || !strings.HasPrefix(a, "-") {
 			files++
 		}
 	}
@@ -1318,7 +1354,16 @@ func crontabList(args []string) bool {
 
 func sysctlRead(args []string) bool {
 	for _, a := range args {
-		if strings.Contains(a, "=") || a == "-w" || a == "-p" || strings.HasPrefix(a, "--write") || strings.HasPrefix(a, "--load") || a == "--system" {
+		if strings.Contains(a, "=") {
+			return false
+		}
+		if strings.HasPrefix(a, "--") {
+			if strings.HasPrefix(a, "--write") || strings.HasPrefix(a, "--load") || strings.HasPrefix(a, "--system") {
+				return false
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 && strings.ContainsAny(a[1:], "wpf") {
 			return false
 		}
 	}

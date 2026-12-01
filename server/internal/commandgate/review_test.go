@@ -81,6 +81,12 @@ func TestHardDenied(t *testing.T) {
 		"busybox reboot",
 		"sudo -u root reboot",
 		"nohup env -u A rm -rf /etc",
+		// POSIX \<LF> 续行与 PowerShell 反引号转义绕过
+		"r\\\nm -rf /etc",
+		"re\\\nboot",
+		"sys\\\ntemctl stop openxdr-agent",
+		"Stop-`Service OpenXDRAgent",
+		"Restart-`Computer -Force",
 	}
 	for _, cmd := range denied {
 		if hardDenied(cmd) == "" {

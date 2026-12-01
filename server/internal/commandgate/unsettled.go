@@ -16,12 +16,16 @@ const UnsettledWindow = 24 * time.Hour
 // UnsettledWrite 主机上窗口内回执未落定（pending / sent / unknown）的写指令，没有返回 nil
 func UnsettledWrite(ctx context.Context, c *ent.CommandClient, asset uuid.UUID, now time.Time) (*ent.Command, error) {
 	rows, err := c.Query().Where(entcommand.AssetIDEQ(asset), entcommand.StatusIn("pending", "sent", "unknown"),
-		entcommand.CreatedAtGT(now.Add(-UnsettledWindow))).All(ctx)
+		entcommand.CreatedAtGT(now.Add(-UnsettledWindow))).WithAsset().All(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
-		if row.Kind != "exec" || row.Cmd == nil || !ReadOnly(*row.Cmd) {
+		osName := ""
+		if row.Edges.Asset != nil && row.Edges.Asset.Os != nil {
+			osName = *row.Edges.Asset.Os
+		}
+		if row.Kind != "exec" || row.Cmd == nil || !ReadOnlyForOS(osName, *row.Cmd) {
 			return row, nil
 		}
 	}

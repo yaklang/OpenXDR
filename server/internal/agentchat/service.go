@@ -841,17 +841,23 @@ func (s *Service) tool(ctx context.Context, session *ent.AgentSession, who comma
 		if body.Timeout > 300 {
 			return "", errors.New("timeout 超过 300 秒")
 		}
-		if session.Kind == "task" {
-			if host, err := s.DB.Asset.Get(ctx, body.Host); err == nil {
-				if host.RetiredAt != nil {
-					return "", errors.New("主机已退役，不执行巡检与跟进命令")
-				}
-				if host.ParkedAt != nil {
-					return "", errors.New("主机已由管理员设为停机保留，不再对其执行巡检与跟进命令")
-				}
+		var targetHost *ent.Asset
+		if h, err := s.DB.Asset.Get(ctx, body.Host); err == nil {
+			targetHost = h
+		}
+		if session.Kind == "task" && targetHost != nil {
+			if targetHost.RetiredAt != nil {
+				return "", errors.New("主机已退役，不执行巡检与跟进命令")
+			}
+			if targetHost.ParkedAt != nil {
+				return "", errors.New("主机已由管理员设为停机保留，不再对其执行巡检与跟进命令")
 			}
 		}
-		if decision != nil && !commandgate.ReadOnly(body.Cmd) {
+		hostOS := ""
+		if targetHost != nil && targetHost.Os != nil {
+			hostOS = *targetHost.Os
+		}
+		if decision != nil && !commandgate.ReadOnlyForOS(hostOS, body.Cmd) {
 			if err := findings.GuardDecisionWrite(ctx, s.DB, session, body.Host, decision.RequestID); err != nil {
 				return "", err
 			}
