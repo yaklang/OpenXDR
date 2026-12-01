@@ -65,6 +65,12 @@ function writeModels(request) {
   return { path, reasoning: glm };
 }
 
+// 预留与保留量不超过窗口的四分之一：固定值在小窗口下会比窗口还大，每轮都触发压缩
+export function compactionFor(contextWindow) {
+  const quarter = Math.floor(contextWindow / 4);
+  return { enabled: true, reserveTokens: Math.min(16384, quarter), keepRecentTokens: Math.min(20000, quarter) };
+}
+
 // 平台存的消息还原成 Pi 会话条目：按顺序串成一条链
 function entriesOf(messages) {
   let parentId = null;
@@ -140,7 +146,7 @@ export async function run(request, send, callTool, signal) {
     tools: ['read', 'bash', 'edit', 'write'], resourceLoader: loader,
     sessionManager: SessionManager.inMemory(WORK, {}, entriesOf(request.messages)),
     // 长对话交给 Pi 自带的压缩：接近上下文上限时把早先的工具结果总结掉
-    settingsManager: SettingsManager.inMemory({ compaction: { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 } }),
+    settingsManager: SettingsManager.inMemory({ compaction: compactionFor(model.contextWindow) }),
   });
 
   const xdr = serveXdr(allowed, callTool, signal);

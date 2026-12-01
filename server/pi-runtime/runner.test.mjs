@@ -319,3 +319,65 @@ test('上下文预算：按实际用量修正估算，长思考与最近一批�
   short.observe({ role: 'assistant', usage: { input: 5000 } });
   assert.equal(short.fit(history)[2], result);
 });
+
+// 每条工具结果前面都有它的调用，每个调用后面都有结果
+const assertPaired = messages => {
+  const calls = new Set();
+  for (const message of messages) {
+    if (message.role === 'tool') assert.ok(calls.delete(message.tool_call_id), '工具结果没有对应的调用');
+    for (const call of message.tool_calls || []) calls.add(call.id);
+  }
+  assert.equal(calls.size, 0, '工具调用没有结果');
+};
+
+test('长任务只靠折叠放不下时省略最早的整轮，跑得完、保留任务要求、调用与结果成对', async t => {
+  const limits = [];
+  let last;
+  const apiBase = await mockModel(t, (body, res) => {
+    limits.push(outputLimit(body));
+    last = body.messages;
+    assertPaired(body.messages);
+    assert.match(JSON.stringify(body.messages.find(message => message.role === 'user')), /巡检全部主机/);
+    const done = limits.length === 300;
+    const n = limits.length;
+    completion(res, done ? { role: 'assistant', content: '完成' } : { role: 'assistant', content: '继续检查下一台主机。'.repeat(20),
+      tool_calls: [{ index: 0, id: `c${n}`, type: 'function', function: { name: 'query', arguments: JSON.stringify({ sql: 'a'.repeat(300) }) } }] }, done ? 'stop' : 'tool_calls');
+  });
+  const events = [];
+  await run({ type: 'run', api_base: apiBase, model: 'test', prompt: '巡检全部主机', tools: [tool], max_turns: 400, context_window: 65536, max_tokens: 8192 },
+    event => events.push(event), async () => ({ success: true, output: '好'.repeat(2000) }));
+  assert.equal(events.at(-1).stop_reason, 'stop');
+  assert.equal(limits.length, 300);
+  assert.ok(Math.min(...limits) >= 8192);
+  assert.match(JSON.stringify(last[0]), /已省略/);
+});
+
+test('省略较早轮次时保留正在处理的要求：收尾和追问都不会丢', () => {
+  const user = text => ({ role: 'user', content: text, timestamp: 1 });
+  const turns = (n, tag) => Array.from({ length: n }, (_, i) => [
+    { role: 'assistant', content: [{ type: 'toolCall', id: `${tag}${i}`, name: 'q', arguments: { sql: 'x'.repeat(900) } }] },
+    { role: 'toolResult', toolCallId: `${tag}${i}`, content: [{ type: 'text', text: 'y'.repeat(900) }] },
+  ]).flat();
+  const budget = () => contextBudget({ contextWindow: 32768, maxTokens: 8192 });
+  // 收尾要求在最后：开头留最初的任务
+  let view = budget().fit([user('最初的任务'), ...turns(80, 'a'), user('现在收尾')]);
+  assert.match(JSON.stringify(view[0]), /最初的任务.*已省略/);
+  assert.equal(view[1].role, 'assistant');
+  assert.equal(view.at(-1).content, '现在收尾');
+  // 追问之后又跑了很多轮：省略到追问之后时，开头换成追问
+  view = budget().fit([user('最初的任务'), ...turns(5, 'a'), { role: 'assistant', content: [{ type: 'text', text: '答完' }] }, user('追问'), ...turns(80, 'b')]);
+  assert.match(JSON.stringify(view[0]), /追问.*已省略/);
+  assert.equal(view[1].role, 'assistant');
+});
+
+test('平时不折叠刚拿到的工具结果：历史很长时模型仍看得到最新内容', () => {
+  const budget = contextBudget({ contextWindow: 32768, maxTokens: 8192 });
+  const messages = [{ role: 'user', content: '任务', timestamp: 1 }];
+  for (let i = 0; i < 120; i++) {
+    messages.push({ role: 'assistant', content: [{ type: 'toolCall', id: `c${i}`, name: 'q', arguments: { sql: 'x'.repeat(600) } }] },
+      { role: 'toolResult', toolCallId: `c${i}`, content: [{ type: 'text', text: `第${i}次` + 'y'.repeat(6000) }] });
+    const view = budget.fit(messages);
+    assert.doesNotMatch(view.at(-1).content[0].text, /已折叠/, `第 ${i} 次的最新结果被折叠了`);
+    assert.ok(budget.maxTokens() >= 8192);
+  }
+});

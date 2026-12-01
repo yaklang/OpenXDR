@@ -32,7 +32,7 @@ registerHooks({
   },
 });
 
-const { shouldLimitTurn, resolveRunOutcome, serveXdr } = await import('./bridge.mjs');
+const { compactionFor, shouldLimitTurn, resolveRunOutcome, serveXdr } = await import('./bridge.mjs');
 
 test('工具调用流中断报错（stopReason=error 且含部分 toolCall）达到 maxTurns 不误判为 max_turns', () => {
   const msg = {
@@ -171,4 +171,9 @@ test('serveXdr 对 null、原始类型或数组 JSON 请求体返回 HTTP 400', 
     await new Promise(resolve => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('压缩的预留与保留量随窗口缩小，默认窗口下不变', () => {
+  assert.deepEqual(compactionFor(131072), { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 });
+  assert.deepEqual(compactionFor(16384), { enabled: true, reserveTokens: 4096, keepRecentTokens: 4096 });
 });
