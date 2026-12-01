@@ -33,9 +33,6 @@ type fieldValue struct {
 }
 
 func (c *evalCtx) value(i int) bool {
-	if i < 0 {
-		return false // condition 引用了不存在的 selection
-	}
 	if c.memo[i] == 0 {
 		if c.sels[i].matches(c) {
 			c.memo[i] = 1
@@ -79,9 +76,6 @@ type quantNode struct {
 }
 
 func (n quantNode) eval(c *evalCtx) bool {
-	if len(n.targets) == 0 {
-		return false
-	}
 	matched := 0
 	for _, i := range n.targets {
 		if c.value(i) {
@@ -171,19 +165,24 @@ func (p *parser) parseUnary() (node, error) {
 		p.pos++
 		return n, nil
 	default:
-		if n, ok := p.parseQuantifier(); ok {
-			return n, nil
+		if n, ok, err := p.parseQuantifier(); ok || err != nil {
+			return n, err
 		}
-		n := identNode(p.indexOf(p.tokens[p.pos]))
+		// 引用不存在的 selection 只能恒假，静默加载就是错误语义（not 之后还会变成恒真）
+		i := p.indexOf(p.tokens[p.pos])
+		if i < 0 {
+			return nil, fmt.Errorf("condition 引用了不存在的 selection: %q", p.tokens[p.pos])
+		}
 		p.pos++
-		return n, nil
+		return identNode(i), nil
 	}
 }
 
 // parseQuantifier 识别 `<all|any|数字> of <them|pattern>`，不是这个形式则原样退回。
-func (p *parser) parseQuantifier() (node, bool) {
+// pattern 一个 selection 都没匹配上时报错，理由同未知标识符。
+func (p *parser) parseQuantifier() (node, bool, error) {
 	if p.pos+2 >= len(p.tokens) || p.tokens[p.pos+1] != "of" {
-		return nil, false
+		return nil, false, nil
 	}
 	head, pattern := p.tokens[p.pos], p.tokens[p.pos+2]
 
@@ -196,13 +195,15 @@ func (p *parser) parseQuantifier() (node, bool) {
 	default:
 		count, err := strconv.Atoi(head)
 		if err != nil || count < 1 {
-			return nil, false
+			return nil, false, nil
 		}
 		n = quantNode{min: count}
 	}
-	n.targets = p.expand(pattern)
+	if n.targets = p.expand(pattern); len(n.targets) == 0 {
+		return nil, false, fmt.Errorf("condition 聚合没有匹配任何 selection: %q", pattern)
+	}
 	p.pos += 3
-	return n, true
+	return n, true, nil
 }
 
 // expand 把 `them` 或带通配符的 selection 名展开成下标集合。

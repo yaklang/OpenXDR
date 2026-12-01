@@ -53,14 +53,16 @@ sensor 与 syslog 路径结构相同，仅去重指纹与资产归属不同
 | 维度 | 支持 | 不支持（拒绝加载） |
 |---|---|---|
 | 修饰符 | `contains / startswith / endswith / re / all / cidr / windash`，正则标志 `i / m / s` | `base64`、`base64offset`、`fieldref` 等其余一切 |
-| 条件 | `not/and/or`、括号、优先级 not>and>or；`1/all/any of them/pattern*`（`condition.go:9,176-217`） | 统计型条件 `count/min/max/avg/sum/near`（`engine.go:537-539`） |
+| 条件 | `not/and/or`、括号、优先级 not>and>or；`1/all/any of them/pattern*`（`condition.go:9,176-217`） | 统计型条件 `count/min/max/avg/sum/near`（`engine.go:537-539`）；引用不存在的 selection、`of` 一个 selection 都没匹配上（恒假，套上 not 就恒真） |
 | product | `windows / linux / macos`（`engine.go:153-155`） | 其余 product；既无 category 又无 product 的规则（`engine.go:595-606`） |
 | category | 见下方映射表 | 未知 category（报"数据源未覆盖"，`engine.go:588-592`） |
 
 修饰符语义：`re` 强制 `(?i)`（`m`、`s` 标志照常生效）；无通配符走 strings 精确/包含/前后缀（小写
-比较）；有 `*?` 通配符 QuoteMeta 后转正则；值列表默认 OR，`|all` 转 AND；
+比较）；有 `*?` 通配符 QuoteMeta 后转正则（`(?is)`，`*` 跨换行；关键字 selection 在以换行分隔字段的平铺串里搜，
+不跨换行）；值列表默认 OR，`|all` 转 AND；
 值为 `null` 表示字段必须缺失；`cidr` 按网段匹配地址（含 v4 映射的 v6）；`windash` 把参数前缀的 `-`
-展开成 `-`、`/` 与几种长破折号写法。
+展开成 `-`、`/` 与几种长破折号写法，同一取值的各写法之间是 OR（与 `|all` 组合时每个取值命中任一写法即可）。
+事件里的 JSON 数字按十进制原样比较（`1234567` 不会变成 `1.234567e+06`）。
 
 字段对齐：除了字段名映射（`fieldMap`），取值约定也要对上——`Initiated: true/false` 翻译成事件里的
 `outbound/inbound`；`User` 取 `actor.user.name`，求值前由信封上的用户名补进去（入库的原始事件不改）；
@@ -135,7 +137,7 @@ sensor 与 syslog 路径结构相同，仅去重指纹与资产归属不同
   无独立 JA3 类型，但事件提取时 `ja3_hash` 键归入 hash 碰撞，JA3 实际
   走 hash 通道（`store.go:208`）
 - **事件侧提取**：不枚举字段路径，按键名递归收集——`ip`→IP（含 DNS 应答
-  `answers[].ip`）；`hostname`/`sni`→域名（小写、去尾点）；
+  `answers[].ip`，与入库同一口径规范化：v4 映射的 v6 解映射、IPv6 小写压缩，解析不了的原样）；`hostname`/`sni`→域名（小写、去尾点）；
   `sha256/sha1/md5/hashes/hash/ja3_hash/ja3s_hash`→哈希（`store.go:189-211`）
 - **匹配**：内存索引 `kind:value`；域名**逐级后缀碰撞**
   （`a.b.evil.com` 依次试 `a.b.evil.com / b.evil.com / evil.com`），
@@ -495,8 +497,11 @@ docker 的 HEALTHCHECK 是另一类已知自动化：dockerd 每隔几秒在容�
 - **只做"新进程首次出现"一种**（包注释 `engine.go:1-6`）；外连侧的规律外联由下面的外联心跳检测负责
 - 基线表 `process_baselines`：`(asset_id, exe_path)` 唯一
   （`ent/schema/processbaseline.go:18-27`）
-- 扫描：只扫 class 1007 且有资产的事件，游标按 ts 推进每批 1000 条；
-  空表从现在开始，**不回放历史**（`engine.go:24-88`）
+- 扫描：只扫 class 1007 且有资产的事件，每轮从上一轮扫完的上界往回看 10 分钟、按 `(ts, id)` 翻页每批 1000 条，
+  同 ts 跨批不跳过；ts 早于游标但在回看窗口内迟到入库的事件照常处理，回看重读的组合已在基线里，不重复告警。
+  基线与告警同一事务提交，整轮成功才推进游标，写库失败下一轮重读。events 没有入库序列，
+  **晚到超过 10 分钟的仍会漏看**（只少报首次出现）。重启从基线最晚 first_seen 恢复；
+  空表从现在开始，**不回放历史**（`engine.go`）
 - 学习期 `UEBA_LEARNING_DAYS` 默认 7 天，按资产从**该资产基线最早
   first_seen** 起算——新资产、新部署、重启都先安静学习，无需额外状态
   就避开告警风暴（`engine.go:126-158`）

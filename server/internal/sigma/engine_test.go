@@ -112,14 +112,14 @@ func TestFieldTestMatches(t *testing.T) {
 	}
 	// 字段路径按 fieldMap 映射：commandline -> process.cmd_line
 	pwsh, _ := buildMatcher("powershell", map[string]bool{"contains": true})
-	t1 := fieldTest{path: []string{"process", "cmd_line"}, patterns: []matcher{pwsh}}
+	t1 := fieldTest{path: []string{"process", "cmd_line"}, patterns: [][]matcher{{pwsh}}}
 	if !t1.matches(raw) {
 		t.Error("contains 单值应命中")
 	}
 
 	// 多值 OR
 	prog, _ := buildMatcher("bash", map[string]bool{"contains": true})
-	t2 := fieldTest{path: []string{"process", "cmd_line"}, patterns: []matcher{pwsh, prog}}
+	t2 := fieldTest{path: []string{"process", "cmd_line"}, patterns: [][]matcher{{pwsh}, {prog}}}
 	if !t2.matches(raw) {
 		t.Error("多值 OR 有一个命中即可")
 	}
@@ -129,11 +129,11 @@ func TestFieldTestMatches(t *testing.T) {
 
 	// matchAll：多值全部命中
 	enc, _ := buildMatcher("enc", map[string]bool{"contains": true})
-	t3 := fieldTest{path: []string{"process", "cmd_line"}, patterns: []matcher{pwsh, enc}, matchAll: true}
+	t3 := fieldTest{path: []string{"process", "cmd_line"}, patterns: [][]matcher{{pwsh}, {enc}}, matchAll: true}
 	if !t3.matches(raw) {
 		t.Error("matchAll 全部命中应为 true")
 	}
-	t4 := fieldTest{path: []string{"process", "cmd_line"}, patterns: []matcher{pwsh, prog}, matchAll: true}
+	t4 := fieldTest{path: []string{"process", "cmd_line"}, patterns: [][]matcher{{pwsh}, {prog}}, matchAll: true}
 	if t4.matches(raw) {
 		t.Error("matchAll 有未命中应为 false")
 	}
@@ -710,5 +710,75 @@ level: medium
 	}
 	if len(eng.Evaluate(1007, "linux", exitRaw)) != 0 || r.Matches(1007, "linux", exitRaw) {
 		t.Error("进程退出事件（activity_id=2）不应触发 process_creation 规则")
+	}
+}
+
+// windash 展开的变体之间是 OR：配合 all 时每个原始值命中任一写法即可，不能要求全部写法同时出现。
+func TestWindashWithAll(t *testing.T) {
+	sel := selectionFrom(`{"commandline|windash|contains|all": [" -s ", " -enc "]}`)
+	cases := map[string]bool{
+		"powershell -s -enc AAA ": true,
+		"powershell /s /enc AAA ": true,
+		"powershell –s /enc AAA ": true,
+		"powershell -s AAA ":      false,
+	}
+	for cmd, want := range cases {
+		if got := sel.branches[0][0].matches(map[string]any{"process": map[string]any{"cmd_line": cmd}}); got != want {
+			t.Errorf("windash|all %q: got %v, want %v", cmd, got, want)
+		}
+	}
+}
+
+// Compile 拒绝引用不存在的 selection 和零匹配的聚合，不加载成恒假（not 之后恒真）。
+func TestCompileRejectsUnresolvedCondition(t *testing.T) {
+	for _, cond := range []string{"selection and not filter", "selection and not 1 of filter_*"} {
+		_, err := Compile([]byte(`
+id: c1
+title: t
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    Image|endswith: /bash
+  condition: ` + cond + `
+`))
+		if err == nil {
+			t.Errorf("condition %q 应拒绝加载", cond)
+		}
+	}
+}
+
+// JSON 数字解出来是 float64，字段取值与关键字平铺都不能变成科学计数法。
+func TestNumericFieldFormatting(t *testing.T) {
+	raw := map[string]any{"process": map[string]any{"pid": float64(1234567), "cmd_line": "x"}}
+	if v, _ := resolve(raw, []string{"process", "pid"}); v != "1234567" {
+		t.Errorf("整数 float64 应按整数格式化，得到 %q", v)
+	}
+	if v, _ := resolve(map[string]any{"n": 1.5}, []string{"n"}); v != "1.5" {
+		t.Errorf("小数原样保留，得到 %q", v)
+	}
+	if flat := flatten(raw); !strings.Contains(flat, "1234567\n") {
+		t.Errorf("平铺串里的整数应按整数格式化：%q", flat)
+	}
+	sel := selectionFrom(`{"processid": 1234567}`)
+	if !sel.branches[0][0].matches(raw) {
+		t.Error("规则里的整数应与事件里的 float64 等值命中")
+	}
+}
+
+// 字段值的通配符要跨换行；关键字在平铺串里搜，不能跨字段拼出命中。
+func TestWildcardNewline(t *testing.T) {
+	sel := selectionFrom(`{"commandline|contains": "invoke-*download"}`)
+	if !sel.branches[0][0].matches(map[string]any{"process": map[string]any{"cmd_line": "Invoke-Expression\n(New-Object Net.WebClient).DownloadString"}}) {
+		t.Error("字段值里的 * 应跨换行")
+	}
+	kw, err := compileSelection([]any{"alpha*omega"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &evalCtx{raw: map[string]any{"a": "alpha", "b": "omega"}}
+	if kw.matches(c) {
+		t.Error("关键字通配符不应跨字段命中")
 	}
 }

@@ -9,6 +9,7 @@ package intel
 import (
 	"context"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -203,11 +204,21 @@ func (c *collector) walk(key string, v any) {
 		}
 		switch key {
 		case "ip":
-			c.ips = append(c.ips, val)
+			c.ips = append(c.ips, canonicalIP(val))
 		case "hostname", "sni":
 			c.domains = append(c.domains, strings.ToLower(strings.TrimSuffix(val, ".")))
 		case "sha256", "sha1", "md5", "hashes", "hash", "ja3_hash", "ja3s_hash":
 			c.hashes = append(c.hashes, strings.ToLower(val))
 		}
 	}
+}
+
+// canonicalIP 与入库同一口径（解映射、小写压缩形式）：::ffff:1.2.3.4、大写 IPv6 才撞得上；
+// 解析不了的原样保留，库里不会有这种值，自然撞不上。
+func canonicalIP(v string) string {
+	addr, err := netip.ParseAddr(v)
+	if err != nil {
+		return v
+	}
+	return addr.Unmap().String()
 }

@@ -119,3 +119,17 @@ func TestDetectionsMerge(t *testing.T) {
 		t.Fatalf("合并结果不对：%v", got)
 	}
 }
+
+func TestMatchIPCanonical(t *testing.T) {
+	// 入库侧解映射、小写；事件侧要同一口径
+	s := storeWith(map[string]entry{
+		"ip:6.6.6.6":        e(5, nil),
+		"ip:2001:db8::abcd": e(5, nil),
+	})
+	for _, ip := range []string{"::ffff:6.6.6.6", "2001:DB8:0:0::ABCD"} {
+		hits := s.Match(map[string]any{"dst_endpoint": map[string]any{"ip": ip}}, time.Now())
+		if len(hits) != 1 {
+			t.Errorf("%s 应规范化后命中：%v", ip, hits)
+		}
+	}
+}

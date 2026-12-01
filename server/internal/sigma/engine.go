@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -235,7 +236,8 @@ func flatten(v any) string {
 			sb.WriteString(t)
 			sb.WriteByte('\n')
 		default:
-			fmt.Fprintf(&sb, "%v\n", t)
+			sb.WriteString(scalar(t))
+			sb.WriteByte('\n')
 		}
 	}
 	walk(v)
@@ -282,10 +284,11 @@ func (m matcher) match(value, lower string) bool {
 }
 
 // fieldTest：值列表是 OR（带 |all 修饰符时为 AND），expectNull 表示字段必须缺失。
+// patterns 每项是一个原始取值展开出的变体（windash），变体之间恒为 OR。
 type fieldTest struct {
 	path       []string
 	cacheIndex int
-	patterns   []matcher
+	patterns   [][]matcher
 	expectNull bool
 	matchAll   bool
 }
@@ -302,8 +305,8 @@ func (t fieldTest) matchesValue(value, lower string, ok bool) bool {
 	if !ok {
 		return false
 	}
-	for _, p := range t.patterns {
-		if p.match(value, lower) {
+	for _, variants := range t.patterns {
+		if anyMatch(variants, value, lower) {
 			if !t.matchAll {
 				return true
 			}
@@ -312,6 +315,15 @@ func (t fieldTest) matchesValue(value, lower string, ok bool) bool {
 		}
 	}
 	return t.matchAll
+}
+
+func anyMatch(variants []matcher, value, lower string) bool {
+	for _, p := range variants {
+		if p.match(value, lower) {
+			return true
+		}
+	}
+	return false
 }
 
 func (t fieldTest) matchesContext(c *evalCtx) bool {
@@ -347,8 +359,17 @@ func resolve(raw map[string]any, path []string) (string, bool) {
 	case string:
 		return v, true
 	default:
-		return fmt.Sprint(v), true
+		return scalar(v), true
 	}
+}
+
+// scalar 非字符串标量转文本。JSON 数字解出来是 float64，fmt 会把 1234567 写成 1.234567e+06，
+// 与规则里的 1234567 等值比较就对不上
+func scalar(v any) string {
+	if f, ok := v.(float64); ok {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
 }
 
 // engineState 一次加载的全部规则与索引。热重载时整体原子替换，
@@ -574,6 +595,7 @@ func classify(err error) string {
 		"暂不支持统计型条件", "暂不支持关键字列表 selection",
 		"暂不支持的 selection 类型", "缺少 detection 段", "缺少 condition",
 		"缺少 id 和 title", "condition 有多余 token", "condition 意外结束", "缺少右括号",
+		"condition 引用了不存在的 selection", "condition 聚合没有匹配任何 selection",
 		"未知修饰符",
 	} {
 		if strings.Contains(msg, prefix) {
@@ -884,7 +906,7 @@ func compileSelection(value any) (selection, error) {
 				continue
 			}
 			// 标量元素即关键字，不限字段全文匹配
-			kw, err := buildMatcher(fmt.Sprint(item), map[string]bool{"contains": true})
+			kw, err := buildMatcher(fmt.Sprint(item), keywordMods)
 			if err != nil {
 				return selection{}, err
 			}
@@ -893,7 +915,7 @@ func compileSelection(value any) (selection, error) {
 		return sel, nil
 
 	case string:
-		kw, err := buildMatcher(v, map[string]bool{"contains": true})
+		kw, err := buildMatcher(v, keywordMods)
 		if err != nil {
 			return selection{}, err
 		}
@@ -944,7 +966,7 @@ func compileFieldTest(key string, value any) (fieldTest, error) {
 		values = []any{value}
 	}
 	for _, v := range values {
-		text := fmt.Sprint(v)
+		text := scalar(v)
 		if mapped, ok := translate[strings.ToLower(text)]; ok {
 			text = mapped
 		}
@@ -952,13 +974,15 @@ func compileFieldTest(key string, value any) (fieldTest, error) {
 		if mods["windash"] {
 			variants = windash(text)
 		}
+		matchers := make([]matcher, 0, len(variants))
 		for _, variant := range variants {
 			p, err := buildMatcher(variant, mods)
 			if err != nil {
 				return fieldTest{}, err
 			}
-			t.patterns = append(t.patterns, p)
+			matchers = append(matchers, p)
 		}
+		t.patterns = append(t.patterns, matchers)
 	}
 	return t, nil
 }
@@ -988,6 +1012,9 @@ var knownModifiers = map[string]bool{
 	// 正则标志：本引擎的正则本来就不区分大小写，i 无需处理；m、s 照常生效
 	"i": true, "m": true, "s": true,
 }
+
+// keywordMods 关键字 selection 的匹配方式。keyword 不在 knownModifiers 里，规则写不出来，只供引擎内部区分
+var keywordMods = map[string]bool{"contains": true, "keyword": true}
 
 // windashChars Windows 命令行参数的前缀可以写成 - 或 /，还有人用各种长破折号绕过检测
 var windashChars = []string{"-", "/", "–", "—", "―"}
@@ -1049,6 +1076,11 @@ func buildMatcher(value string, mods map[string]bool) (matcher, error) {
 	default:
 		escaped = "^" + escaped + "$"
 	}
-	re, err := regexp.Compile("(?i)" + escaped)
+	// s：字段值里的 * 要能跨过命令行、脚本块里的换行；关键字搜的平铺串以换行分隔字段，不能跨
+	flags := "(?is)"
+	if mods["keyword"] {
+		flags = "(?i)"
+	}
+	re, err := regexp.Compile(flags + escaped)
 	return matcher{kind: matchRegex, re: re}, err
 }

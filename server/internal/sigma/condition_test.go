@@ -47,9 +47,11 @@ func TestParseConditionIdent(t *testing.T) {
 	if eval(t, "selection_a", map[string]bool{"selection_a": false}) {
 		t.Fatal("ident 未命中的 selection 应为 false")
 	}
-	// 未出现在表里的 selection 视为未命中
-	if eval(t, "missing", map[string]bool{"selection_a": true}) {
-		t.Fatal("表中不存在的 selection 应为 false")
+	// 引用不存在的 selection 编译期报错：恒假的 ident 套上 not 就是恒真
+	for _, cond := range []string{"missing", "selection_a and not missing"} {
+		if _, err := parseCondition(cond, []string{"selection_a"}); err == nil {
+			t.Errorf("parseCondition(%q) 引用不存在的 selection 应报错", cond)
+		}
 	}
 }
 
@@ -69,8 +71,8 @@ func TestParseConditionBoolean(t *testing.T) {
 		{"a and b or c", map[string]bool{"a": true, "b": false, "c": false}, false},
 		{"a and b or c", map[string]bool{"a": true, "b": false, "c": true}, true},
 		// 括号优先
-		{"(a or b) and c", map[string]bool{"a": true, "c": true}, true},
-		{"(a or b) and c", map[string]bool{"a": true, "c": false}, false},
+		{"(a or b) and c", map[string]bool{"a": true, "b": false, "c": true}, true},
+		{"(a or b) and c", map[string]bool{"a": true, "b": false, "c": false}, false},
 		{"not (a and b)", map[string]bool{"a": true, "b": true}, false},
 	}
 	for _, c := range cases {
@@ -131,13 +133,22 @@ func TestQuantifierEval(t *testing.T) {
 	}
 }
 
-// total 为 0 时无论 all 与否都不能算命中，避免空集自洽成真。
+// 聚合一个 selection 都没匹配上时编译期报错，不加载成恒假（套上 not 就是恒真）。
 func TestQuantifierEmptySet(t *testing.T) {
-	if eval(t, "all of them", map[string]bool{}) {
-		t.Fatal("空 selection 集上 all of them 应为 false")
+	cases := []struct {
+		cond  string
+		names []string
+	}{
+		{"all of them", nil},
+		{"1 of them", nil},
+		{"1 of filter_*", []string{"selection"}},
+		{"selection and not all of filter_*", []string{"selection"}},
+		{"1 of missing", []string{"selection"}},
 	}
-	if eval(t, "1 of them", map[string]bool{}) {
-		t.Fatal("空 selection 集上 1 of them 应为 false")
+	for _, c := range cases {
+		if _, err := parseCondition(c.cond, c.names); err == nil {
+			t.Errorf("parseCondition(%q, %v) 零匹配应报错", c.cond, c.names)
+		}
 	}
 }
 

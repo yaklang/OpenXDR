@@ -53,7 +53,7 @@ func TestFirstSeenLifecycle(t *testing.T) {
 	now := time.Now()
 	procEvent(t, ctx, client, asset.ID, "/usr/bin/bash", now.Add(-8*24*time.Hour))
 	procEvent(t, ctx, client, asset.ID, "/usr/bin/sshd", now.Add(-8*24*time.Hour))
-	if _, err := e.batch(ctx); err != nil {
+	if err := e.round(ctx, time.Now().Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := client.ProcessBaseline.Query().Count(ctx); n != 2 {
@@ -66,7 +66,7 @@ func TestFirstSeenLifecycle(t *testing.T) {
 	// 阶段二：8 天后（学习期满）新程序出现 → low 告警；老程序再跑不告警
 	procEvent(t, ctx, client, asset.ID, "/tmp/miner", now)
 	procEvent(t, ctx, client, asset.ID, "/usr/bin/bash", now)
-	if _, err := e.batch(ctx); err != nil {
+	if err := e.round(ctx, time.Now().Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	alerts, err := client.Alert.Query().All(ctx)
@@ -82,7 +82,7 @@ func TestFirstSeenLifecycle(t *testing.T) {
 
 	// 阶段三：同一程序再次出现，基线已有，不再告警
 	procEvent(t, ctx, client, asset.ID, "/tmp/miner", now.Add(time.Minute))
-	if _, err := e.batch(ctx); err != nil {
+	if err := e.round(ctx, time.Now().Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := client.Alert.Query().Where(alert.RuleIDEQ(sigma.RuleNewProcess)).Count(ctx); n != 1 {
@@ -103,12 +103,12 @@ func TestLearningIsPerAsset(t *testing.T) {
 	now := time.Now()
 	// old 资产 8 天前已有基线
 	procEvent(t, ctx, client, old.ID, "/usr/bin/bash", now.Add(-8*24*time.Hour))
-	if _, err := e.batch(ctx); err != nil {
+	if err := e.round(ctx, time.Now().Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	// fresh 资产今天才接入，跑了一个程序
 	procEvent(t, ctx, client, fresh.ID, "/opt/app/server", now)
-	if _, err := e.batch(ctx); err != nil {
+	if err := e.round(ctx, time.Now().Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := client.Alert.Query().Count(ctx); n != 0 {
@@ -132,7 +132,7 @@ func TestUsrMergedPathsShareBaseline(t *testing.T) {
 	procEvent(t, ctx, client, asset.ID, "/bin/rm", now)
 	procEvent(t, ctx, client, asset.ID, "/bin/awk", now)
 	procEvent(t, ctx, client, asset.ID, "/usr/bin/awk", now)
-	if _, err := e.batch(ctx); err != nil {
+	if err := e.round(ctx, time.Now().Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	alerts, _ := client.Alert.Query().All(ctx)
@@ -162,7 +162,7 @@ func TestFirstSeenFromTrustedSource(t *testing.T) {
 
 	now := time.Now()
 	procEvent(t, ctx, client, asset.ID, "/usr/bin/bash", now.Add(-8*24*time.Hour))
-	if _, err := e.batch(ctx); err != nil {
+	if err := e.round(ctx, time.Now().Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	client.Event.Create().SetTs(now).SetClassUID(classProcess).SetSource("agent").SetAssetID(asset.ID).
@@ -173,7 +173,7 @@ func TestFirstSeenFromTrustedSource(t *testing.T) {
 	client.Event.Create().SetTs(now).SetClassUID(classProcess).SetSource("agent").SetAssetID(asset.ID).
 		SetRaw(json.RawMessage(`{"process":{"pid":3,"name":"nc","file":{"path":"/usr/bin/nc"}},
 "container":{"runtime":"docker","uid":"4f1c2a3b5d6e","healthcheck":true}}`)).SaveX(ctx)
-	if _, err := e.batch(ctx); err != nil {
+	if err := e.round(ctx, time.Now().Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	alerts := client.Alert.Query().AllX(ctx)
@@ -193,5 +193,106 @@ func TestFirstSeenFromTrustedSource(t *testing.T) {
 	}
 	if n := client.ProcessBaseline.Query().CountX(ctx); n != 4 {
 		t.Fatalf("可信会话的新程序也要学进基线，实际 %d 条", n)
+	}
+}
+
+// 迟到入库的事件（ts 早于上一轮游标）仍在回看窗口内被处理；回看重读已处理的事件不重复告警。
+func TestLateEventWithinLookback(t *testing.T) {
+	ctx, client := testdb.New(t)
+	asset := client.Asset.Create().SetHostname("h1").SaveX(ctx)
+	e := newEngine(client)
+
+	now := time.Now()
+	procEvent(t, ctx, client, asset.ID, "/usr/bin/bash", now.Add(-8*24*time.Hour))
+	if err := e.round(ctx, now.Add(-2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	procEvent(t, ctx, client, asset.ID, "/tmp/early", now.Add(-time.Minute))
+	if err := e.round(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	// agent 攒批晚到：ts 早于游标，按 ts 单调推进会永久跳过
+	procEvent(t, ctx, client, asset.ID, "/tmp/late", now.Add(-5*time.Minute))
+	if err := e.round(ctx, now.Add(30*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.round(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n := client.Alert.Query().CountX(ctx); n != 2 {
+		t.Fatalf("early 与迟到的 late 各一条、回看重读不重复，应 2 条，实际 %d", n)
+	}
+}
+
+// 同一 ts 的事件跨批（批满 batchLimit）也不能被跳过。
+func TestSameTsAcrossBatches(t *testing.T) {
+	ctx, client := testdb.New(t)
+	asset := client.Asset.Create().SetHostname("h1").SaveX(ctx)
+	e := newEngine(client)
+
+	now := time.Now().Truncate(time.Second)
+	procEvent(t, ctx, client, asset.ID, "/usr/bin/bash", now.Add(-8*24*time.Hour))
+	if err := e.round(ctx, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	raw := json.RawMessage(`{"process":{"pid":1,"name":"x","file":{"path":"/usr/bin/bash"}}}`)
+	bulk := make([]*ent.EventCreate, batchLimit)
+	for i := range bulk {
+		bulk[i] = client.Event.Create().SetTs(now).SetClassUID(classProcess).SetSource("agent").
+			SetAssetID(asset.ID).SetRaw(raw).SetID(uuid.MustParse(fmt.Sprintf("00000000-0000-7000-8000-%012d", i)))
+	}
+	client.Event.CreateBulk(bulk...).SaveX(ctx)
+	client.Event.Create().SetTs(now).SetClassUID(classProcess).SetSource("agent").SetAssetID(asset.ID).
+		SetRaw(json.RawMessage(`{"process":{"pid":2,"name":"y","file":{"path":"/tmp/same-ts"}}}`)).
+		SetID(uuid.MustParse("ffffffff-ffff-7fff-bfff-ffffffffffff")).SaveX(ctx)
+	if err := e.round(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n := client.Alert.Query().CountX(ctx); n != 1 {
+		t.Fatalf("排在第 %d 条之后的同 ts 事件应告警，实际 %d 条", batchLimit, n)
+	}
+}
+
+// 写库失败：基线与告警一起回滚、游标不推进；恢复后重读补出告警。
+func TestFailedBatchDoesNotAdvance(t *testing.T) {
+	ctx, client := testdb.New(t)
+	db, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	asset := client.Asset.Create().SetHostname("h1").SaveX(ctx)
+	e := newEngine(client)
+
+	now := time.Now()
+	procEvent(t, ctx, client, asset.ID, "/usr/bin/bash", now.Add(-8*24*time.Hour))
+	if err := e.round(ctx, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	procEvent(t, ctx, client, asset.ID, "/tmp/miner", now)
+	if _, err := db.ExecContext(ctx, `CREATE FUNCTION ueba_fail() RETURNS trigger AS $$
+BEGIN RAISE EXCEPTION 'injected'; END $$ LANGUAGE plpgsql;
+CREATE TRIGGER ueba_fail BEFORE INSERT ON alerts FOR EACH ROW EXECUTE FUNCTION ueba_fail()`); err != nil {
+		t.Fatal(err)
+	}
+	defer db.ExecContext(context.WithoutCancel(ctx), `DROP TRIGGER IF EXISTS ueba_fail ON alerts; DROP FUNCTION IF EXISTS ueba_fail()`)
+	cursor := e.cursor
+	if err := e.round(ctx, now.Add(time.Minute)); err == nil {
+		t.Fatal("告警写入失败应报错")
+	}
+	if !e.cursor.Equal(cursor) {
+		t.Fatalf("失败批次不应推进游标：%v → %v", cursor, e.cursor)
+	}
+	if n := client.ProcessBaseline.Query().CountX(ctx); n != 1 {
+		t.Fatalf("告警失败时基线应一起回滚，实际 %d 条", n)
+	}
+	if _, err := db.ExecContext(ctx, `DROP TRIGGER ueba_fail ON alerts`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.round(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n := client.Alert.Query().CountX(ctx); n != 1 {
+		t.Fatalf("恢复后应补出 1 条告警，实际 %d", n)
 	}
 }
