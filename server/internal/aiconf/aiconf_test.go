@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -212,22 +213,25 @@ func TestPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 改换 BaseURL 且未显式提供新 APIKey 时，绝不复用旧密钥或环境变量密钥发往新地址
-	want := Config{BaseURL: "https://new-endpoint/v1", APIKey: "", Model: env.Model, PiModel: "new-pi", VTKey: ""}
+	want := Config{BaseURL: "https://new-endpoint/v1", APIKey: env.APIKey, Model: env.Model, PiModel: "new-pi", VTKey: ""}
 	if got != want {
 		t.Fatalf("预览结果\n got  %+v\n want %+v", got, want)
-	}
-	// 同 BaseURL 预览保留已保存密钥
-	same, err := s.Preview(ctx, Patch{BaseURL: ptr("https://console/v1///"), PiModel: ptr("same-pi")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if same.APIKey != "console-key" {
-		t.Fatalf("同 BaseURL 应保留原 APIKey，got %q", same.APIKey)
 	}
 	// 预览不落库也不污染缓存
 	if s.cached.Model != "console-model" {
 		t.Fatalf("预览改动了缓存: %+v", s.cached)
+	}
+	// 控制台保存的密钥不跟着换地址；地址没变、或同时给了新密钥（空串表示不用密钥）照常
+	if _, err := s.Preview(ctx, Patch{BaseURL: ptr("https://new-endpoint/v1")}); !errors.Is(err, ErrKeyReuse) {
+		t.Fatalf("换地址没给密钥应拒绝: %v", err)
+	}
+	if c, err := s.Preview(ctx, Patch{BaseURL: ptr("https://console/v1/")}); err != nil || c.APIKey != "console-key" {
+		t.Fatalf("地址没变应沿用密钥: %+v %v", c, err)
+	}
+	for _, key := range []string{"", "new-key"} {
+		if c, err := s.Preview(ctx, Patch{BaseURL: ptr("https://new-endpoint/v1"), APIKey: &key}); err != nil || c.APIKey != key {
+			t.Fatalf("同时给了密钥应放行: %+v %v", c, err)
+		}
 	}
 	if _, err := s.Preview(ctx, Patch{BaseURL: ptr("file:///etc/passwd")}); err == nil {
 		t.Fatal("非法地址应拒绝预览")

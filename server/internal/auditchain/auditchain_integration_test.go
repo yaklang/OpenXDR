@@ -55,8 +55,8 @@ func TestSealVerifyAndTamper(t *testing.T) {
 		t.Fatalf("最大编号 %v", got)
 	}
 	other := Key(ed25519.NewKeyFromSeed([]byte(strings.Repeat("x", 32))))
-	if broken, _, _ := Verify(ctx, s.SQL, other); broken != 2 {
-		t.Fatalf("换了密钥从第 2 条起对不上：%d", broken)
+	if broken, _, _ := Verify(ctx, s.SQL, other); broken != 1 {
+		t.Fatalf("换了密钥从第 1 条起对不上：%d", broken)
 	}
 
 	if _, err := s.SQL.Exec(`UPDATE audit_logs SET detail='改过' WHERE seq=3`); err != nil {
@@ -90,5 +90,29 @@ func TestDeletedMiddleRecord(t *testing.T) {
 	}
 	if broken, why, _ := Verify(ctx, s.SQL, s.Key); broken != 2 || !strings.Contains(why, "不见了") {
 		t.Fatalf("删了第 2 条：%d %s", broken, why)
+	}
+}
+
+// 链首也核对：改第 1 条、删掉开头一段都能发现
+func TestTamperedHead(t *testing.T) {
+	s, write := setup(t)
+	ctx := t.Context()
+	for _, a := range []string{"a", "b", "c"} {
+		write(a)
+	}
+	if _, err := s.Seal(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SQL.Exec(`UPDATE audit_logs SET detail='改过' WHERE seq=1`); err != nil {
+		t.Fatal(err)
+	}
+	if broken, why, _ := Verify(ctx, s.SQL, s.Key); broken != 1 || !strings.Contains(why, "改过") {
+		t.Fatalf("改了第 1 条：%d %s", broken, why)
+	}
+	if _, err := s.SQL.Exec(`DELETE FROM audit_logs WHERE seq<=2`); err != nil {
+		t.Fatal(err)
+	}
+	if broken, why, _ := Verify(ctx, s.SQL, s.Key); broken != 1 || !strings.Contains(why, "不见了") {
+		t.Fatalf("删了开头两条：%d %s", broken, why)
 	}
 }

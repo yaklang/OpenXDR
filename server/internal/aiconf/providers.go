@@ -114,6 +114,7 @@ func (s *Store) saveProviders(old []providerStored, in []ProviderPatch) ([]provi
 	out := make([]providerStored, 0, len(in))
 	for _, p := range in {
 		newURL := strings.TrimRight(p.BaseURL, "/")
+		// 解不开的旧密钥在生效配置里是空的，checkKeyReuse 看不到，这里同样不带到新地址
 		var inherited *secret
 		if newURL == strings.TrimRight(previous[p.ID].BaseURL, "/") {
 			inherited = previous[p.ID].APIKey

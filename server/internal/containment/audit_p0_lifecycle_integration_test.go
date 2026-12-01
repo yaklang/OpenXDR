@@ -267,6 +267,30 @@ func TestUnknownInitialCanBeLiftedAndExpires(t *testing.T) {
 	}
 }
 
+// 结果未知停在 pending 的租约，解除失败后同样退避 5 分钟再重试，不每轮都重发
+func TestUnknownInitialLiftFailureBacksOff(t *testing.T) {
+	f := auditP0Setup(t)
+	a := f.host("unknown-endpoint")
+	c := f.start(t, a, "block_network", "192.0.2.46")
+	f.receipt(t, a, *c.CommandID, pb.CommandResult_STATUS_UNSPECIFIED, "结果未知")
+	f.tick(t)
+	f.now = f.db.Containment.GetX(f.ctx, c.ID).ExpiresAt.Add(time.Minute)
+	f.tick(t)
+	first := *f.db.Containment.GetX(f.ctx, c.ID).LiftCommandID
+	f.receipt(t, a, first, pb.CommandResult_FAILED, "防火墙规则移除失败")
+	for range 2 {
+		f.tick(t)
+		if got := f.db.Containment.GetX(f.ctx, c.ID); got.State != entcontainment.StatePending || got.LiftCommandID != nil {
+			t.Fatalf("退避期内不应重发：%s %v", got.State, got.LiftCommandID)
+		}
+	}
+	f.now = f.now.Add(liftRetry)
+	f.tick(t)
+	if got := f.db.Containment.GetX(f.ctx, c.ID); got.LiftCommandID == nil || *got.LiftCommandID == first {
+		t.Fatalf("退避期满应换新指令重试：%v", got.LiftCommandID)
+	}
+}
+
 func TestAuditP0PendingActionsReserveFuseBudget(t *testing.T) {
 	t.Run("hourly", func(t *testing.T) {
 		f := auditP0Setup(t)

@@ -4,6 +4,7 @@ package aiconf
 
 import (
 	"encoding/json"
+	"errors"
 	"openxdr/server/internal/testdb"
 	"strings"
 	"testing"
@@ -39,6 +40,18 @@ func TestProvidersEncryptedAndOrdered(t *testing.T) {
 	if err := s.Save(ctx, Patch{Providers: &list}); err != nil || s.Get(ctx).Providers[0].APIKey != key {
 		t.Fatal("留空不应丢失密钥")
 	}
+	// 换地址没给新密钥：保存与预览都拒绝，已存的地址和密钥不变
+	list[0].BaseURL = "https://elsewhere/v1"
+	if _, err := s.Preview(ctx, Patch{Providers: &list}); !errors.Is(err, ErrKeyReuse) {
+		t.Fatal("预览把旧密钥带到了新地址", err)
+	}
+	if err := s.Save(ctx, Patch{Providers: &list}); !errors.Is(err, ErrKeyReuse) {
+		t.Fatal("保存把旧密钥带到了新地址", err)
+	}
+	if got := s.Get(ctx).Providers[0]; got.BaseURL != "https://backup-a/v1" || got.APIKey != key {
+		t.Fatal("拒绝后配置不应变化")
+	}
+	list[0].BaseURL = "https://backup-a/v1"
 	previewKey := "unsaved-secret"
 	list[0].APIKey = &previewKey
 	preview, err := s.Preview(ctx, Patch{Providers: &list})

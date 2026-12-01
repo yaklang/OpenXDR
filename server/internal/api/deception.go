@@ -381,7 +381,8 @@ func DeceptionRuntime(db *ent.Client) http.Handler {
 				return
 			}
 			if operation == "lease" {
-				if row.StopRequested {
+				// 已请求停止或引擎版本已停用：只收最终状态，不再续租
+				if row.StopRequested || !rel.Enabled {
 					var state struct {
 						Instance  string `json:"instance"`
 						State     string `json:"state"`
@@ -392,6 +393,10 @@ func DeceptionRuntime(db *ent.Client) http.Handler {
 						return
 					}
 					if state.State != "stopped" && state.State != "failed" {
+						if !rel.Enabled {
+							http.Error(w, "引擎版本已停用", 403)
+							return
+						}
 						http.Error(w, "已请求停止", 409)
 						return
 					}

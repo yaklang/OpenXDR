@@ -18,7 +18,7 @@ import (
 func TestPolicyBlockerUsesServerScopeWithoutUnsafeCommand(t *testing.T) {
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("g").SaveX(ctx)
-	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SaveX(ctx)
+	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
 	session := db.AgentSession.Create().SetKind("chat").SetInitiator("system").SetGroupID(g.ID).SetModel("m").SetStatus("running").SaveX(ctx)
 	f := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("capacity").SetTitle("capacity").SetWorkAttempts(10).SaveX(ctx)
 	svc := &Service{DB: db}
@@ -52,7 +52,7 @@ func TestPolicyBlockerUsesServerScopeWithoutUnsafeCommand(t *testing.T) {
 func TestStalePlanCannotEraseReservationOrHumanDecision(t *testing.T) {
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("g").SaveX(ctx)
-	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SaveX(ctx)
+	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
 	session := db.AgentSession.Create().SetKind("chat").SetInitiator("system").SetGroupID(g.ID).SetModel("m").SetStatus("running").SaveX(ctx)
 	old := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("service").SetTitle("service").SetWork(findings.EncodeWork(findings.Work{Plan: "before"})).SaveX(ctx)
 	db.Finding.UpdateOneID(old.ID).SetWork(findings.EncodeWork(findings.Work{Plan: "reserved", RepairAttempts: 1})).ExecX(ctx)
@@ -68,7 +68,7 @@ func TestStalePlanCannotEraseReservationOrHumanDecision(t *testing.T) {
 func TestBusinessBlockerNeedsFreshActualDiagnostic(t *testing.T) {
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("g").SaveX(ctx)
-	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SaveX(ctx)
+	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
 	session := db.AgentSession.Create().SetKind("chat").SetInitiator("system").SetGroupID(g.ID).SetModel("m").SetStatus("running").SaveX(ctx)
 	f := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("legacy").SetTitle("legacy service").SaveX(ctx)
 	now := time.Now()
@@ -97,7 +97,7 @@ func TestBusinessBlockerNeedsFreshActualDiagnostic(t *testing.T) {
 func TestOpenPlanRetainsUnknownReceiptWithoutCallingItRecovery(t *testing.T) {
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("g").SaveX(ctx)
-	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SaveX(ctx)
+	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
 	session := db.AgentSession.Create().SetKind("chat").SetInitiator("system").SetGroupID(g.ID).SetModel("m").SetStatus("running").SaveX(ctx)
 	f := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("service").SetTitle("service").SaveX(ctx)
 	c := db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCmd("systemctl restart -- app.service").SetStatus("unknown").SaveX(ctx)

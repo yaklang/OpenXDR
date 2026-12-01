@@ -235,6 +235,15 @@ func (s *Service) findingEvidence(ctx context.Context, session *ent.AgentSession
 }
 
 func (s *Service) saveFindingPlan(ctx context.Context, session *ent.AgentSession, f *ent.Finding, plan, blocker string, ids []uuid.UUID, options ...findingPlanOptions) error {
+	opts := findingPlanOptions{}
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	return s.saveFindingPlanWith(ctx, session, f, plan, blocker, ids, opts, func(*ent.Tx) error { return nil })
+}
+
+// saveFindingPlanWith 校验全部通过后，在写计划的同一事务里先执行 before
+func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSession, f *ent.Finding, plan, blocker string, ids []uuid.UUID, opts findingPlanOptions, before func(*ent.Tx) error) error {
 	if len(ids) > 5 {
 		return errors.New("最多关联五条本轮证据指令")
 	}
@@ -284,10 +293,6 @@ func (s *Service) saveFindingPlan(ctx context.Context, session *ent.AgentSession
 	}
 	if oldBlocker == "external_dependency" && blocker != "" && blocker != oldBlocker && blocker != "none" {
 		return errors.New("上游依赖阻塞不能通过换分类解除")
-	}
-	opts := findingPlanOptions{}
-	if len(options) > 0 {
-		opts = options[0]
 	}
 	state, err := s.preparePlanConditions(ctx, session, f, &prior, opts)
 	if err != nil {
@@ -448,6 +453,9 @@ func (s *Service) saveFindingPlan(ctx context.Context, session *ent.AgentSession
 	}
 	if !current {
 		return errors.New("待办主机已转组")
+	}
+	if err := before(tx); err != nil {
+		return err
 	}
 	n, err := tx.Finding.Update().Where(finding.IDEQ(f.ID), finding.GroupIDEQ(session.GroupID), finding.StatusEQ("open"), finding.WorkOwnerEQ(f.WorkOwner), findings.Snapshot(f)).SetWorkOwner(owner).SetWorkNextCheckAt(next).SetWork(findings.EncodeWork(prior)).Save(ctx)
 	if err != nil {
