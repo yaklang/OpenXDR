@@ -347,8 +347,9 @@ type origin struct {
 //
 // Suricata 派生的信封与原事件同一时间戳，按外层事件算即可。之后各写入点再取同日锁是幂等的。
 func (p *Processor) lockReferenceDays(ctx context.Context, tx *sql.Tx, events []Envelope, snapshot *temporal.Snapshot) error {
-	var window time.Duration
-	if snapshot != nil {
+	// authSequence 对迟到登录失败固定向后回看 10 分钟，锁日窗口须至少覆盖它以保持全局升序锁序
+	window := 10 * time.Minute
+	if snapshot != nil && snapshot.MaxWindow() > window {
 		window = snapshot.MaxWindow()
 	}
 	ts := make([]time.Time, 0, 3*len(events))
@@ -380,14 +381,20 @@ func (p *Processor) upsertAlert(ctx context.Context, tx *sql.Tx, e Envelope, hit
 	}
 	var alertID uuid.UUID
 	var first time.Time
-	err := tx.QueryRowContext(ctx, `SELECT alert_id, first_ts FROM alert_dedup_state WHERE fingerprint=$1`, fingerprint).
-		Scan(&alertID, &first)
+	var incStatus string
+	err := tx.QueryRowContext(ctx, `SELECT d.alert_id, d.first_ts, COALESCE(i.status, '')
+FROM alert_dedup_state d
+LEFT JOIN alerts a ON a.id = d.alert_id
+LEFT JOIN incidents i ON i.id = a.incident_id
+WHERE d.fingerprint=$1`, fingerprint).
+		Scan(&alertID, &first, &incStatus)
 	// 内部横向喷洒按自己的回看窗口去重：一轮喷洒常常持续几十分钟，不按通用窗口切成多条
 	window := p.DedupWindow
 	if hit.RuleID == sigma.RuleLateralSpray {
 		window = SprayWindow
 	}
-	if err == nil && !e.Timestamp.Before(first) && e.Timestamp.Sub(first) < window {
+	// 原告警所在事件已结案（closed / false_positive）时打破去重，建新告警重新进关联与研判，不把新命中折叠进已结案事件
+	if err == nil && incStatus != "closed" && incStatus != "false_positive" && !e.Timestamp.Before(first) && e.Timestamp.Sub(first) < window {
 		if _, err := tx.ExecContext(ctx, `UPDATE alerts SET count=count+1, last_ts=GREATEST(COALESCE(last_ts,ts),$2) WHERE id=$1`, alertID, e.Timestamp); err != nil {
 			return false, err
 		}
