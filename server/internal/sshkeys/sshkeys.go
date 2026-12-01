@@ -70,12 +70,13 @@ func RemovalCommand(filePath, fingerprint string) (string, error) {
 	quotedFile := quoteSh(filePath)
 	quotedFP := quoteSh(fingerprint)
 	cmd := fmt.Sprintf(
-		`set -eu; f=%s; fp=%s; command -v ssh-keygen >/dev/null; [ -f "$f" ] && [ ! -L "$f" ]; `+
-			`tmp=$(mktemp "${f}.openxdr.XXXXXX"); trap 'rm -f "$tmp"' EXIT; cp -p "$f" "$tmp"; : >"$tmp"; `+
+		`set -eu; umask 077; f=%s; fp=%s; command -v ssh-keygen >/dev/null; [ -f "$f" ] && [ ! -L "$f" ]; `+
+			`dir=$(mktemp -d "${TMPDIR:-/tmp}/openxdr-sshkeys.XXXXXX"); trap 'rm -rf "$dir"' EXIT; `+
+			`tmp="$dir/authorized_keys"; cp -p "$f" "$tmp"; : >"$tmp"; `+
 			`removed=0; while IFS= read -r line || [ -n "$line" ]; do `+
 			`k=$(printf '%%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk 'NR==1{print $2}') || k=''; `+
 			`if [ "$k" = "$fp" ]; then removed=$((removed+1)); else printf '%%s\n' "$line" >>"$tmp"; fi; `+
-			`done <"$f"; [ "$removed" -gt 0 ]; mv -f "$tmp" "$f"; trap - EXIT`,
+			`done <"$f"; [ "$removed" -gt 0 ]; [ -f "$f" ] && [ ! -L "$f" ]; mv -f "$tmp" "$f"; rmdir "$dir"; trap - EXIT`,
 		quotedFile, quotedFP,
 	)
 	return cmd, nil

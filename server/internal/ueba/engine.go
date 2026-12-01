@@ -126,7 +126,12 @@ func (e *Engine) batch(ctx context.Context, from pos, upTo time.Time) (pos, int,
 	fresh := map[comboKey]*ent.Event{}
 	for _, ev := range events {
 		exe := exePath(ev.Raw)
-		if exe == "" || commanded(ev.Raw) {
+		if exe == "" {
+			continue
+		}
+		if ok, err := e.commanded(ctx, ev); err != nil {
+			return from, 0, err
+		} else if ok {
 			continue
 		}
 		k := comboKey{*ev.AssetID, exe}
@@ -250,14 +255,18 @@ func (e *Engine) batch(ctx context.Context, from pos, upTo time.Time) (pos, int,
 	return next, len(events), nil
 }
 
-// commanded 进程是否由平台下发的指令拉起（agent 打的标记）
-func commanded(raw json.RawMessage) bool {
-	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
-		return false
+// commanded 进程是否由经数据库核验的平台指令在有效期内拉起（不盲信事件体自报标记）
+func (e *Engine) commanded(ctx context.Context, ev *ent.Event) (bool, error) {
+	q, ok := e.SQL.(cmdorigin.Querier)
+	if !ok || ev.AssetID == nil {
+		return false, nil
 	}
-	_, ok := cmdorigin.Tag(doc)
-	return ok
+	var doc map[string]any
+	if json.Unmarshal(ev.Raw, &doc) != nil {
+		return false, nil
+	}
+	id, err := cmdorigin.Of(ctx, q, doc, ev.AssetID, ev.Ts)
+	return id != nil, err
 }
 
 // exePath 从进程事件里取可执行文件路径，取不到返回空。

@@ -469,18 +469,22 @@ func (s *Syncer) syncArchive(ctx context.Context, name string, ecos []string) (m
 	for _, e := range ecos {
 		want[e] = true
 	}
+	const maxOSVEntryBytes = 8 << 20
 	var all []row
 	for _, f := range z.File {
-		if !strings.HasSuffix(f.Name, ".json") || f.UncompressedSize64 > 8<<20 {
+		if !strings.HasSuffix(f.Name, ".json") || f.UncompressedSize64 > maxOSVEntryBytes {
 			continue
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return nil, err
 		}
-		// 整条读完 zip 才核对 CRC；解压、校验失败或不是合法 JSON 说明压缩包坏了（如分段拼错）：整批作废，失败不动旧数据
-		data, err := io.ReadAll(rc)
+		// 整条读完 zip 才核对 CRC；解压流套上限防止伪造 UncompressedSize64 的 zip bomb 耗尽内存
+		data, err := io.ReadAll(io.LimitReader(rc, maxOSVEntryBytes+1))
 		rc.Close()
+		if err == nil && len(data) > maxOSVEntryBytes {
+			err = errors.New("解压后体积超过上限")
+		}
 		if err == nil && !json.Valid(data) {
 			err = errors.New("不是合法 JSON")
 		}

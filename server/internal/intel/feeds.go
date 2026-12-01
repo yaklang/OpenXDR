@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -495,7 +496,10 @@ func readThreatFox(r io.Reader) ([]threatFoxRow, error) {
 func threatFoxEntry(value, typ string) (Entry, bool) {
 	switch {
 	case typ == "ip:port":
-		host, _, _ := strings.Cut(value, ":")
+		host, _, err := net.SplitHostPort(value)
+		if err != nil {
+			host, _, _ = strings.Cut(value, ":")
+		}
 		return normalize("ip", host)
 	case typ == "domain":
 		return normalize("domain", value)

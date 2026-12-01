@@ -30,6 +30,11 @@ func (o *Overlay) Evaluate(classUID int, os string, raw map[string]any) []*Rule 
 	return append(o.Base.Evaluate(classUID, os, raw), o.customs().Evaluate(classUID, os, raw)...)
 }
 
+// EvaluateCustom 仅求值控制台自定义规则层，供启用时序快照（已求值基础规则目录）时补齐自定义规则命中。
+func (o *Overlay) EvaluateCustom(classUID int, os string, raw map[string]any) []*Rule {
+	return o.customs().Evaluate(classUID, os, raw)
+}
+
 func (o *Overlay) Rules() []*Rule {
 	base, custom := o.Base.Rules(), o.customs().Rules()
 	return append(append(make([]*Rule, 0, len(base)+len(custom)), base...), custom...)

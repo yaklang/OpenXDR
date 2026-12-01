@@ -249,6 +249,9 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 	var baseHits []*sigma.Rule
 	if snapshot != nil {
 		baseHits = snapshot.EvaluateBase(e.ClassUID, e.AssetOS, raw)
+		if overlay, ok := p.Rules.(*sigma.Overlay); ok {
+			baseHits = append(baseHits, overlay.EvaluateCustom(e.ClassUID, e.AssetOS, raw)...)
+		}
 	} else {
 		baseHits = p.Rules.Evaluate(e.ClassUID, e.AssetOS, raw)
 	}
