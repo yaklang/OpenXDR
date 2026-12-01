@@ -75,7 +75,7 @@ export async function run(request, send, callTool, signal) {
       !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 65536) {
     throw new Error('max_turns 或 max_tokens 超出范围');
   }
-  if (!Number.isInteger(contextWindow) || contextWindow < 8192 || contextWindow > 4194304) {
+  if (!Number.isInteger(contextWindow) || contextWindow < 16384 || contextWindow > 4194304) {
     throw new Error('context_window 超出范围');
   }
   const tools = request.tools ?? [];
