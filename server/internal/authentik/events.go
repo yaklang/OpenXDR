@@ -181,7 +181,8 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 			return 0, err
 		}
 	}
-	if now := time.Now().UTC(); p.lastPolledSaved.IsZero() || now.Sub(p.lastPolledSaved) >= 2*time.Minute {
+	// 积压没追上时不更新轮询时刻：自动结案靠它判断采集完整，而更晚的成功登录可能还没发出
+	if now := time.Now().UTC(); cutoff.IsZero() && (p.lastPolledSaved.IsZero() || now.Sub(p.lastPolledSaved) >= 2*time.Minute) {
 		if err := p.savePolledAt(ctx, now); err == nil {
 			p.lastPolledSaved = now
 		}
