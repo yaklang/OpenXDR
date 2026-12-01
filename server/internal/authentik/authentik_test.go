@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -153,8 +154,35 @@ func TestFetchStopsAtCursor(t *testing.T) {
 	}))
 	defer srv.Close()
 	p := &Poller{API: &Client{BaseURL: srv.URL, Token: "t"}}
-	got, err := p.fetch(context.Background(), "login_failed", base.Add(-150*time.Minute))
-	if err != nil || len(got) != 151 || pages != 2 {
-		t.Fatalf("应取到游标为止的 151 条、翻 2 页：%d 条 %d 页 %v", len(got), pages, err)
+	got, truncated, err := p.fetch(context.Background(), "login_failed", base.Add(-150*time.Minute))
+	if err != nil || len(got) != 151 || pages != 2 || truncated {
+		t.Fatalf("应取到游标为止的 151 条、翻 2 页：%d 条 %d 页 %v %v", len(got), pages, truncated, err)
+	}
+}
+
+// 积压超过上限：翻到游标为止，只留紧接游标的最旧 maxPages 页，不能留最新的而把中间丢掉
+func TestFetchKeepsOldestWhenBacklogExceedsLimit(t *testing.T) {
+	base := time.Date(2026, 11, 9, 8, 0, 0, 0, time.UTC)
+	total := maxPages*100 + 250
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		var res []map[string]any
+		for i := (page - 1) * 100; i < page*100 && i < total; i++ {
+			res = append(res, map[string]any{"pk": itoa(i), "action": "login_failed", "created": base.Add(-time.Duration(i) * time.Second)})
+		}
+		next := page + 1
+		if page*100 >= total {
+			next = 0
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"pagination": map[string]int{"next": next}, "results": res})
+	}))
+	defer srv.Close()
+	p := &Poller{API: &Client{BaseURL: srv.URL, Token: "t"}}
+	got, truncated, err := p.fetch(context.Background(), "login_failed", base.Add(-time.Duration(total)*time.Second))
+	if err != nil || !truncated || len(got) != maxPages*100 {
+		t.Fatalf("应截断并保留 %d 条：%d 条 %v %v", maxPages*100, len(got), truncated, err)
+	}
+	if got[len(got)-1].PK != itoa(total-1) || got[0].PK != itoa(250) {
+		t.Fatalf("应保留紧接游标的最旧部分：%s..%s", got[0].PK, got[len(got)-1].PK)
 	}
 }

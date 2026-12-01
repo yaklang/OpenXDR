@@ -288,8 +288,17 @@ func covering(in *ent.Intent, l Login) bool {
 	if in.EndedAt != nil && in.EndedAt.Before(end) {
 		end = *in.EndedAt
 	}
-	return in.KeyFingerprint == l.KeyFP && in.SourceAddr == l.SrcIP && slices.Contains(in.AssetIds, l.AssetID) &&
+	return in.KeyFingerprint == l.KeyFP && canonicalIP(in.SourceAddr) == canonicalIP(l.SrcIP) && slices.Contains(in.AssetIds, l.AssetID) &&
 		!l.At.Before(in.StartsAt) && !l.At.After(end)
+}
+
+// canonicalIP 单个 IP 统一成规范写法（IPv4 映射还原、去 zone、IPv6 压缩小写），解析不了的原样返回
+func canonicalIP(s string) string {
+	a, err := netip.ParseAddr(strings.TrimSpace(s))
+	if err != nil {
+		return s
+	}
+	return a.Unmap().WithZone("").String()
 }
 
 // Cite 记一次引用
@@ -377,7 +386,7 @@ func Register(ctx context.Context, db *ent.Client, holder, remote string, req In
 			return nil, ErrForbiddenHost
 		}
 	}
-	req.KeyFingerprint, req.SourceAddr, req.Note = strings.TrimSpace(req.KeyFingerprint), strings.TrimSpace(req.SourceAddr), strings.TrimSpace(req.Note)
+	req.KeyFingerprint, req.SourceAddr, req.Note = strings.TrimSpace(req.KeyFingerprint), canonicalIP(strings.TrimSpace(req.SourceAddr)), strings.TrimSpace(req.Note)
 	late, err := CheckIntent(ctx, db, holder, req, now)
 	if errors.Is(err, ErrNotOwner) {
 		return nil, err

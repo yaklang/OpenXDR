@@ -46,6 +46,8 @@ const (
 	ProposalTTL = 72 * time.Hour
 
 	maxKeysPerAsset = 4096
+	// 单把新钥匙告警与提议的处理时限（不随上报 RPC 取消）
+	newKeyHandleTimeout = 30 * time.Second
 )
 
 var fingerprintRe = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
@@ -374,10 +376,14 @@ func (s *Service) IngestAssetSnapshot(ctx context.Context, assetRow *ent.Asset, 
 		return err
 	}
 
+	// 观测已提交为在位，同样的下一份快照会走快路径、不会再补；告警与移除提议不能随上报 RPC 取消半途而废，
+	// 脱离 RPC 取消逐条跑完，每条单独限时防止卡死，超时只记日志、不连累后面的
 	for _, obs := range newlyAppeared {
-		if err := s.handleNewKey(ctx, assetRow, obs, observedAt); err != nil {
-			return err
+		keyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), newKeyHandleTimeout)
+		if err := s.handleNewKey(keyCtx, assetRow, obs, observedAt); err != nil {
+			slog.Warn("处理新 SSH 钥匙超时", "asset_id", assetID, "obs_id", obs.ID, "fingerprint", obs.Fingerprint, "err", err)
 		}
+		cancel()
 	}
 	return nil
 }

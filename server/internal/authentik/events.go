@@ -97,7 +97,7 @@ type event struct {
 // 登录成功与失败；OCSF Authentication 的 status_id：1 成功、2 失败
 var actions = map[string]int{"login": 1, "login_failed": 2}
 
-// 每轮每种事件最多翻这么多页（每页 100 条），积压再多也分几轮补
+// 每轮每种事件最多发这么多页（每页 100 条）：从游标往后取最旧的，积压再多也分几轮补
 const maxPages = 20
 
 const (
@@ -136,7 +136,7 @@ func (p *Poller) Run(ctx context.Context) {
 	}
 }
 
-// Poll 拉一轮：按时间倒序翻页，翻到不晚于游标的就停；按时间正序发出，游标推进到最新一条。
+// Poll 拉一轮：按时间倒序翻页，翻到不晚于游标的就停；按时间正序发出，游标推进到发出的最新一条（积压超限时只发到连续的位置）。
 // 同一时刻的事件靠事件 pk 生成的稳定 ID 去重，游标取「不早于」不会漏
 func (p *Poller) Poll(ctx context.Context) (int, error) {
 	a, err := p.DB.Asset.Query().Where(asset.HostnameEQ(p.Host), asset.RetiredAtIsNil()).Only(ctx)
@@ -148,14 +148,21 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	var batch []event
+	var cutoff time.Time // 有截断时只发到各截断动作留下的最新一条中最早的那个时刻，游标停在这里
 	for action := range actions {
-		got, err := p.fetch(ctx, action, since)
+		got, truncated, err := p.fetch(ctx, action, since)
 		if err != nil {
 			return 0, err
+		}
+		if truncated && (cutoff.IsZero() || got[0].Created.Before(cutoff)) {
+			cutoff = got[0].Created
 		}
 		batch = append(batch, got...)
 	}
 	sort.Slice(batch, func(i, j int) bool { return batch[i].Created.Before(batch[j].Created) })
+	if !cutoff.IsZero() {
+		batch = batch[:sort.Search(len(batch), func(i int) bool { return batch[i].Created.After(cutoff) })]
+	}
 	os := ""
 	if a.Os != nil {
 		os = *a.Os
@@ -182,9 +189,10 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 	return len(batch), nil
 }
 
-func (p *Poller) fetch(ctx context.Context, action string, since time.Time) ([]event, error) {
-	var out []event
-	for page := 1; page <= maxPages; page++ {
+// fetch 倒序翻到早于游标为止，只留最旧的 maxPages 页（仍是倒序）：倒序只有翻到游标才连续，
+// 积压超过上限时 truncated 为真，调用方只处理到留下的最新一条，更新的下轮再取，中间不丢
+func (p *Poller) fetch(ctx context.Context, action string, since time.Time) (out []event, truncated bool, err error) {
+	for page := 1; ; page++ {
 		var resp struct {
 			Pagination struct {
 				Next int `json:"next"`
@@ -193,19 +201,21 @@ func (p *Poller) fetch(ctx context.Context, action string, since time.Time) ([]e
 		}
 		q := url.Values{"action": {action}, "ordering": {"-created"}, "page_size": {"100"}, "page": {fmt.Sprint(page)}}
 		if err := p.API.do(ctx, http.MethodGet, "events/events/?"+q.Encode(), nil, &resp); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, ev := range resp.Results {
 			if ev.Created.Before(since) {
-				return out, nil
+				return out, truncated, nil
 			}
 			out = append(out, ev)
+			if len(out) > maxPages*100 {
+				out, truncated = out[1:], true
+			}
 		}
 		if resp.Pagination.Next == 0 {
-			break
+			return out, truncated, nil
 		}
 	}
-	return out, nil
 }
 
 // envelope 一条 Authentik 登录事件转成认证事件（OCSF 3002）。拿不到用户名的不发：爆破判定按用户名关联

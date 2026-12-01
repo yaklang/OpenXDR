@@ -3,6 +3,7 @@ package facts
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -87,5 +88,22 @@ func TestCovers(t *testing.T) {
 		if got := Covers(tc.cidr, tc.target); got != tc.want {
 			t.Errorf("Covers(%q, %q) = %v, want %v", tc.cidr, tc.target, got, tc.want)
 		}
+	}
+}
+
+// 意图来源与登录来源按规范地址比较：IPv4 映射、IPv6 大小写与压缩写法不同也是同一个地址
+func TestCoveringCanonicalSource(t *testing.T) {
+	host := uuid.New()
+	start := time.Now()
+	in := &ent.Intent{KeyFingerprint: "fp", SourceAddr: "::ffff:10.1.1.3", AssetIds: []uuid.UUID{host}, StartsAt: start, ExpiresAt: start.Add(time.Hour)}
+	if !covering(in, Login{KeyFP: "fp", SrcIP: "10.1.1.3", AssetID: host, At: start.Add(time.Minute)}) {
+		t.Fatal("IPv4 映射地址应与 IPv4 相同")
+	}
+	in.SourceAddr = "FD00:0:0::1"
+	if !covering(in, Login{KeyFP: "fp", SrcIP: "fd00::1", AssetID: host, At: start.Add(time.Minute)}) {
+		t.Fatal("IPv6 不同写法应相同")
+	}
+	if covering(in, Login{KeyFP: "fp", SrcIP: "fd00::2", AssetID: host, At: start.Add(time.Minute)}) {
+		t.Fatal("不同地址不能覆盖")
 	}
 }

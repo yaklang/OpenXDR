@@ -436,3 +436,71 @@ func TestFindingNoticeConfigurationReadFailureDoesNotUseFallback(t *testing.T) {
 		t.Fatal("配置读取失败却回退发出或记成功")
 	}
 }
+
+// 启用期间改配置不能把正在重试的升级挤出起点
+func TestFindingNoticeConfigEditKeepsActivation(t *testing.T) {
+	f := newFindingNotice(t)
+	var sent atomic.Int64
+	var fail atomic.Bool
+	fail.Store(true)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		if fail.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+		}
+	}))
+	defer hook.Close()
+	n := f.notifier(hook.URL)
+	if err := n.Settings.Save(f.ctx, Target{URL: hook.URL, Format: "generic"}); err != nil {
+		t.Fatal(err)
+	}
+	f.db.Setting.UpdateOneID(settingKey).SetUpdatedAt(f.now.Add(-time.Hour)).ExecX(f.ctx)
+	if err := n.sweepFindings(f.ctx); err == nil || sent.Load() != 1 {
+		t.Fatal("第一次渠道失败应保留待通知状态", err, sent.Load())
+	}
+	// 启用期间改链接前缀，配置行 UpdatedAt 刷新到升级之后
+	if err := n.Settings.Save(f.ctx, Target{URL: hook.URL, Format: "generic", LinkBase: "https://xdr.invalid"}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.db.Setting.GetX(f.ctx, settingKey).UpdatedAt.After(*f.w.EscalatedAt) {
+		t.Fatal("测试未让配置更新时间晚于升级")
+	}
+	fail.Store(false)
+	if err := n.sweepFindings(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Load() != 2 || f.work(t).EscalationNotifiedAt == nil {
+		t.Fatal("改配置后正在重试的升级被判不合格", sent.Load())
+	}
+}
+
+// 停用再启用：起点重置，停用前的升级不补发
+func TestFindingNoticeReenableResetsActivation(t *testing.T) {
+	g := newFindingNotice(t)
+	var sent atomic.Int64
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sent.Add(1) }))
+	defer hook.Close()
+	m := g.notifier(hook.URL)
+	if err := m.Settings.Save(g.ctx, Target{URL: hook.URL, Format: "generic"}); err != nil {
+		t.Fatal(err)
+	}
+	g.db.Setting.UpdateOneID(settingKey).SetUpdatedAt(g.now.Add(-time.Hour)).ExecX(g.ctx)
+	if _, err := m.Settings.since(g.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Settings.Save(g.ctx, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.sweep(g.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Settings.Save(g.ctx, Target{URL: hook.URL, Format: "generic"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.sweepFindings(g.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Load() != 0 || g.work(t).EscalationNotifiedAt != nil {
+		t.Fatal("重新启用后补发了停用前的升级")
+	}
+}

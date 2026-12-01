@@ -66,6 +66,11 @@ func TestIntentOwnershipAndCoverage(t *testing.T) {
 	if err != nil || in.Late || len(notes) != 1 || !strings.Contains(notes[0], "dd") {
 		t.Fatalf("登记应成功并推送：%v %+v %v", err, in, notes)
 	}
+	if mapped, err := Register(ctx, db, kei, "", IntentRequest{KeyFingerprint: royal, SourceAddr: " ::ffff:10.1.1.3 ", Assets: []uuid.UUID{far.ID}, Category: "deploy", StartsAt: now, Duration: time.Hour}, all, nil, now); err != nil || mapped.SourceAddr != "10.1.1.3" {
+		t.Fatalf("来源应规范化后存储：%v %+v", err, mapped)
+	} else {
+		db.Intent.DeleteOneID(mapped.ID).ExecX(ctx) // 只验存储，不影响下面的覆盖判定
+	}
 	late := req
 	late.StartsAt = now.Add(-90 * time.Minute)
 	late.Duration = 3 * time.Hour

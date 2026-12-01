@@ -446,11 +446,6 @@ func DeceptionRuntime(db *ent.Client) http.Handler {
 					http.Error(w, "读取观察失败", 503)
 					return
 				}
-				if count >= 10000 {
-					http.Error(w, "本登记达到每日结构化观察配额", 429)
-					return
-				}
-				count++
 				kind := contract.FactKinds[fact.Kind]
 				if rel.Engine == "native" {
 					if !contract.ValidEvent(string(row.Kind), fact.Kind) {
@@ -462,6 +457,24 @@ func DeceptionRuntime(db *ent.Client) http.Handler {
 					http.Error(w, "Web 引擎不接受原生事实", 400)
 					return
 				}
+				// 与旧入口同口径：每代标记只记一次使用；同代重复上报（如运行端重启后再次核实）按已收下确认，不让整批失败。
+				generation := decoyTokenHash(row.Marker)
+				if kind == "marker_used" {
+					used, e := tx.DecoyObservation.Query().Where(decoyobservation.DeploymentIDEQ(row.ID), decoyobservation.KindEQ(kind), decoyobservation.GenerationEQ(generation)).Exist(ctx)
+					if e != nil {
+						http.Error(w, "查询标记使用失败", 503)
+						return
+					}
+					if used {
+						accepted = append(accepted, fact.ID)
+						continue
+					}
+				}
+				if count >= 10000 {
+					http.Error(w, "本登记达到每日结构化观察配额", 429)
+					return
+				}
+				count++
 				trigger := ""
 				var related *uuid.UUID
 				if fact.Session != "" {
@@ -475,8 +488,16 @@ func DeceptionRuntime(db *ent.Client) http.Handler {
 				}
 				if decoy.AutoReview(kind) && related == nil {
 					trigger = rev.ID.String() + ":" + kind + ":" + fact.Session
+					// 同一触发键已开过单（如无会话的重复触发）：挂到那张单上，不重复开单，也不撞唯一索引堵住整批。
+					prior, e := tx.DecoyObservation.Query().Where(decoyobservation.DeploymentIDEQ(row.ID), decoyobservation.TriggerKeyEQ(trigger)).Only(ctx)
+					if e == nil {
+						trigger, related = "", prior.IncidentID
+					} else if !ent.IsNotFound(e) {
+						http.Error(w, "查询触发记录失败", 503)
+						return
+					}
 				}
-				item, err := tx.DecoyObservation.Create().SetID(id).SetDeploymentID(row.ID).SetRevisionID(rev.ID).SetKind(kind).SetSessionID(fact.Session).SetTriggerKey(trigger).SetPayloadHash(hash).SetOccurredAt(fact.Time).SetDetails(map[string]any{"source_kind": fact.Kind, "stream_epoch": fact.Epoch, "sequence": fact.Sequence, "count": fact.Count}).SetNillableIncidentID(related).Save(ctx)
+				item, err := tx.DecoyObservation.Create().SetID(id).SetDeploymentID(row.ID).SetRevisionID(rev.ID).SetKind(kind).SetGeneration(generation).SetSessionID(fact.Session).SetTriggerKey(trigger).SetPayloadHash(hash).SetOccurredAt(fact.Time).SetDetails(map[string]any{"source_kind": fact.Kind, "stream_epoch": fact.Epoch, "sequence": fact.Sequence, "count": fact.Count}).SetNillableIncidentID(related).Save(ctx)
 				if err != nil {
 					http.Error(w, "保存观察失败", 503)
 					return
@@ -488,7 +509,10 @@ func DeceptionRuntime(db *ent.Client) http.Handler {
 						http.Error(w, "保存复核事件失败", 503)
 						return
 					}
-					_, err = tx.DecoyObservation.Update().Where(decoyobservation.DeploymentIDEQ(row.ID), decoyobservation.RevisionIDEQ(rev.ID), decoyobservation.SessionIDEQ(fact.Session), decoyobservation.IncidentIDIsNil()).SetIncidentID(incidentID).Save(ctx)
+					// 无会话时 openDecoyIncident 已只挂本条，不能按空会话把同修订其他观察都挂上来。
+					if fact.Session != "" {
+						_, err = tx.DecoyObservation.Update().Where(decoyobservation.DeploymentIDEQ(row.ID), decoyobservation.RevisionIDEQ(rev.ID), decoyobservation.SessionIDEQ(fact.Session), decoyobservation.IncidentIDIsNil()).SetIncidentID(incidentID).Save(ctx)
+					}
 					if err == nil {
 						err = audit.Checked(ctx, tx.AuditLog.Create(), "system", audit.RemoteAddr(r), "deception_trigger_review_opened", incidentID.String(), "模拟凭据验证触发；归因未确认")
 					}
