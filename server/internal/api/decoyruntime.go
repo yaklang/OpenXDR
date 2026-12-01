@@ -50,7 +50,7 @@ func mapDecoyRuntimeManagement(mux *http.ServeMux, db *ent.Client) {
 			http.Error(w, "登记不可用", 409)
 			return
 		}
-		if current.InstallState == decoydeployment.InstallStateInstalling {
+		if decoyInstallingActive(current, time.Now()) {
 			http.Error(w, "安装结果待确认，请先核查目标主机", 409)
 			return
 		}

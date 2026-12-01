@@ -220,7 +220,8 @@ func mapDeceptionManagement(mux *http.ServeMux, db *ent.Client) {
 			http.Error(w, "登记不可用", 409)
 			return
 		}
-		if row.Status != "registered" || row.InstallState == "installing" || decoyLeaseActive(row, time.Now()) || (row.RuntimeInstanceID != nil && row.RuntimeState != "stopped" && row.RuntimeState != "failed") {
+		now := time.Now()
+		if row.Status != "registered" || decoyInstallingActive(row, now) || decoyLeaseActive(row, now) {
 			http.Error(w, "请先停止并确认旧实例退出，再切换引擎修订", 409)
 			return
 		}
@@ -345,8 +346,9 @@ func DeceptionRuntime(db *ent.Client) http.Handler {
 				http.Error(w, "修订不可用", 409)
 				return
 			}
+			operation := r.URL.Path[stringsLastSlash(r.URL.Path)+1:]
 			rel, err := tx.DecoyEngineRelease.Get(ctx, rev.ReleaseID)
-			if err != nil || !rel.Enabled {
+			if err != nil || (!rel.Enabled && !(r.Method == http.MethodPost && operation == "lease")) {
 				http.Error(w, "引擎版本已停用", 403)
 				return
 			}
@@ -360,7 +362,6 @@ func DeceptionRuntime(db *ent.Client) http.Handler {
 				writeJSON(w, contract.RuntimeConfig{Manifest: manifest, Revision: rev.ID.String(), Release: releaseSpec(rel), Config: cfg, StopRequested: row.StopRequested})
 				return
 			}
-			operation := r.URL.Path[stringsLastSlash(r.URL.Path)+1:]
 			if operation == "handshake" {
 				var body contract.Handshake
 				if !decodeDeception(w, r, &body) {
@@ -527,4 +528,12 @@ func stringsLastSlash(s string) int {
 		}
 	}
 	return -1
+}
+
+// decoyInstallingActive 安装状态仍处于 3 分钟窗口内视为进行中；超时未回写视为已卡死，不再永久锁死换令牌或切修订。
+func decoyInstallingActive(row *ent.DecoyDeployment, now time.Time) bool {
+	if row.InstallState != "installing" {
+		return false
+	}
+	return row.InstallStartedAt == nil || now.Sub(*row.InstallStartedAt) <= 3*time.Minute
 }

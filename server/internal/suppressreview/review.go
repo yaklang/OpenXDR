@@ -400,6 +400,9 @@ func (r *Reviewer) samples(ctx context.Context, s *ent.Suppression) (string, err
 		if a.Edges.Event == nil || json.Unmarshal(a.Edges.Event.Raw, &raw) != nil {
 			continue
 		}
+		if a.Edges.Event.Username != nil {
+			sigma.WithActor(raw, *a.Edges.Event.Username)
+		}
 		line := sample(a, raw, fields)
 		if suppress.Matches(s.Conditions, raw) {
 			nMatched++

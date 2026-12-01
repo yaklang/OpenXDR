@@ -79,23 +79,36 @@ func (c *Closer) Sweep(ctx context.Context, now time.Time) (int, error) {
 		if s.AssetID != nil {
 			hits = alert.And(hits, alert.AssetIDEQ(*s.AssetID))
 		}
-		incs, err := c.DB.Incident.Query().
-			Where(incident.StatusIn("open", "triaged"), incident.TriagedAtNotNil(), incident.HasAlertsWith(hits)).
-			Order(ent.Asc(incident.FieldID)).Limit(perSuppression).All(ctx)
-		if err != nil {
-			return closed, err
-		}
-		for _, inc := range incs {
-			if seen[inc.ID] {
-				continue
+		var lastID uuid.UUID
+		for page := 0; page < 10; page++ {
+			q := c.DB.Incident.Query().
+				Where(incident.StatusIn("open", "triaged"), incident.TriagedAtNotNil(), incident.HasAlertsWith(hits))
+			if lastID != uuid.Nil {
+				q = q.Where(incident.IDGT(lastID))
 			}
-			seen[inc.ID] = true
-			ok, err := c.close(ctx, inc, now)
+			incs, err := q.Order(ent.Asc(incident.FieldID)).Limit(perSuppression).All(ctx)
 			if err != nil {
 				return closed, err
 			}
-			if ok {
-				closed++
+			if len(incs) == 0 {
+				break
+			}
+			lastID = incs[len(incs)-1].ID
+			for _, inc := range incs {
+				if seen[inc.ID] {
+					continue
+				}
+				seen[inc.ID] = true
+				ok, err := c.close(ctx, inc, now)
+				if err != nil {
+					return closed, err
+				}
+				if ok {
+					closed++
+				}
+			}
+			if len(incs) < perSuppression {
+				break
 			}
 		}
 	}
