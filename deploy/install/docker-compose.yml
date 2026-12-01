@@ -76,6 +76,8 @@ services:
       PI_MODEL: ${PI_MODEL:-}
       # Pi 每次模型调用的输出上限；模型服务不接受这么大时调小
       PI_MAX_OUTPUT_TOKENS: ${PI_MAX_OUTPUT_TOKENS:-32768}
+      # 模型的上下文窗口（token），0 用默认值；按模型服务的实际上限设置
+      PI_CONTEXT_WINDOW: ${PI_CONTEXT_WINDOW:-0}
       # AI 写给人看的时间按此时区换算（证据一律是 UTC）
       DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Shanghai}
       # 自部署 vLLM 且模型名是路径（如 /model）时设 true，后台短输出才能关掉思考

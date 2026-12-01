@@ -949,12 +949,17 @@ func startChat(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.
 		slog.Error("PI_MAX_OUTPUT_TOKENS 须是 1–65536 的整数")
 		os.Exit(1)
 	}
+	contextWindow := getenvInt("PI_CONTEXT_WINDOW", 0)
+	if raw := os.Getenv("PI_CONTEXT_WINDOW"); raw != "" && raw != strconv.Itoa(contextWindow) || contextWindow != 0 && (contextWindow < 8192 || contextWindow > 4194304) {
+		slog.Error("PI_CONTEXT_WINDOW 须是 0（默认）或 8192–4194304 的整数")
+		os.Exit(1)
+	}
 	chat := &agentchat.Service{Base: ctx, Rules: rules, Timeout: time.Duration(getenvInt("PI_TIMEOUT_SECONDS", 14400)) * time.Second, DB: client, SQL: db, Gate: &commandgate.Gate{DB: client, Hub: hub, ApprovalTimeout: time.Duration(getenvInt("PI_APPROVAL_TIMEOUT_SECONDS", 600)) * time.Second, Notify: feishuapproval.ApprovalNotifier(client, webhook.Send)},
 		Runtime: piRuntime, Sandboxed: piRuntime.Sandboxed(),
 		FallbackModels:    func() string { return conf().FallbackModels },
 		FallbackEndpoints: func() []modelroute.Endpoint { return conf().Routes(true) },
 		AI:                func() (string, string, string) { c := conf(); return c.BaseURL, c.APIKey, c.PiModel }, Query: queryRoles,
-		GroupDailyTokens: getenvInt("PI_GROUP_DAILY_TOKENS", 0), MaxTurns: getenvInt("PI_MAX_TURNS", 500), MaxTokens: maxTokens,
+		GroupDailyTokens: getenvInt("PI_GROUP_DAILY_TOKENS", 0), MaxTurns: getenvInt("PI_MAX_TURNS", 500), MaxTokens: maxTokens, ContextWindow: contextWindow,
 		// 长会话折叠较早的工具结果与思考过程再发给模型，库里与界面仍是原文
 		FoldAbove: getenvInt("PI_HISTORY_FOLD_KB", 64) * 1024}
 	// AI 发起的待批准命令由 AI 审计员当场评审（会话模型自动匹配回退端点），不再阻塞等人
