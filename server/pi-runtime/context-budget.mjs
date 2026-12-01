@@ -26,35 +26,74 @@ function shrink(message) {
     text: `[上下文空间不足，工具结果已折叠：原文 ${bytes} 字节；需要细节请缩小范围重新查询。开头如下]\n${head}` }] };
 }
 
+const OMITTED = '[更早的对话轮次因上下文空间不足已省略，没有覆盖到的内容不要当作已经验证；需要细节请重新查询]';
+
 export function contextBudget({ contextWindow, maxTokens, systemPrompt = '', tools = [] }) {
   const safety = Math.min(4096, Math.floor(contextWindow / 16));
   const reserve = Math.min(maxTokens, Math.floor(contextWindow / 4));
   const limit = contextWindow - reserve - safety;
+  const target = limit * FOLD_TARGET;
   const prefix = tokensOf(systemPrompt) + (tools.length ? tokensOf(tools) : 0);
-  const shrunk = new WeakMap(); // 原消息 → 缩小后的；Agent 一直持有原消息，缩过的后面每轮都用同一份
+  // Agent 一直持有原消息，缩过的、省略掉的都按原消息对象记，后面每轮都用同一份
+  const shrunk = new WeakMap(); // 原消息 → 缩小后的
+  const sizes = new WeakMap();
+  let start; // 从这条 assistant 起保留，更早的整轮省略
   let scale = 1; // 服务端实际用量比估算多多少倍
   let raw = 0; // 最近一次请求的估算量（未乘 scale）
 
+  const current = message => shrunk.get(message) ?? message;
+  const size = message => {
+    if (!sizes.has(message)) sizes.set(message, tokensOf(message.content));
+    return sizes.get(message);
+  };
+  // 省略时前面只留一条用户消息，再接 assistant：正在做的要求若在省略范围内就留它，否则留会话最初的要求。
+  // 从 assistant 开始切，工具调用与结果总是成对留下或一起省略
+  const keep = messages => {
+    const from = start ? messages.indexOf(start) : -1;
+    if (from < 0) return messages;
+    const isUser = message => message.role === 'user';
+    const lead = messages.findLastIndex(isUser) > from ? messages.find(isUser) : messages.slice(0, from).findLast(isUser);
+    const content = typeof lead?.content === 'string' ? [{ type: 'text', text: lead.content }] : lead?.content ?? [];
+    return [{ role: 'user', timestamp: 0, ...lead, content: [...content, { type: 'text', text: OMITTED }] }, ...messages.slice(from)];
+  };
+  const measure = kept => { raw = prefix + kept.reduce((sum, message) => sum + size(current(message)), 0); };
+  const over = goal => raw * scale > goal;
+  const fold = (messages, goal) => {
+    for (const message of messages) {
+      if (!over(goal)) return;
+      const small = shrunk.has(message) ? undefined : shrink(message);
+      if (!small) continue;
+      raw -= size(message) - size(small);
+      shrunk.set(message, small);
+    }
+  };
+
   return {
-    // 放得下就原样返回；放不下先缩较早的，再缩最近一批工具结果，还放不下就报错
+    // 放得下就原样返回；放不下依次：缩较早的消息（最近一批过大时也缩）、从最早的起整轮省略、缩最近一批工具结果，还放不下就报错
     fit(messages) {
-      const view = messages.map(message => shrunk.get(message) ?? message);
-      raw = prefix + view.reduce((sum, message) => sum + tokensOf(message.content), 0);
-      if (raw * scale > limit) {
-        const latest = messages.findLastIndex(message => message.role === 'assistant');
-        for (let i = 0; i < messages.length && raw * scale > (i < latest ? limit * FOLD_TARGET : limit); i++) {
-          const small = shrunk.has(messages[i]) ? undefined : shrink(messages[i]);
-          if (!small) continue;
-          raw -= tokensOf(view[i].content) - tokensOf(small.content);
-          shrunk.set(messages[i], small);
-          view[i] = small;
+      let kept = keep(messages);
+      measure(kept);
+      if (over(limit)) {
+        const latest = kept.findLastIndex(message => message.role === 'assistant');
+        const recent = kept.slice(latest + 1);
+        fold(kept.slice(0, Math.max(latest, 0)), target);
+        // 最近一批自己就占了大半，先缩它，不为它丢掉历史。平时不能先缩：长任务里模型会一直看不到刚查到的内容
+        if (recent.reduce((sum, message) => sum + size(current(message)), 0) * scale > limit / 2) fold(recent, limit);
+        if (over(limit)) {
+          for (const turn of kept.filter(message => message.role === 'assistant').slice(1)) {
+            start = turn;
+            kept = keep(messages);
+            measure(kept);
+            if (!over(target)) break;
+          }
         }
+        fold(recent, limit);
       }
-      if (raw * scale > limit) {
-        throw new Error(`会话内容约 ${Math.ceil(raw * scale)} token，折叠后仍超过可用的 ${limit}（上下文窗口 ${contextWindow}，` +
-          `为回复预留 ${reserve}）。请新建会话；模型的上下文更大时，请管理员调大 PI_CONTEXT_WINDOW`);
+      if (over(limit)) {
+        throw new Error(`会话内容约 ${Math.ceil(raw * scale)} token，压缩后仍超过可用的 ${limit}（上下文窗口 ${contextWindow}，` +
+          `为回复预留 ${reserve}）。请缩短问题或新建会话；模型的上下文更大时，请管理员调大 PI_CONTEXT_WINDOW`);
       }
-      return view;
+      return kept.map(current);
     },
     // 本次调用的输出上限，不低于预留的回复空间
     maxTokens: () => Math.min(maxTokens, Math.floor(contextWindow - raw * scale - safety)),
