@@ -170,7 +170,8 @@ Ent 实体字段采用 snake_case（例如 `group_id`、`created_at`）。
   up、down、restart、rm、stop 等，`docker` / `podman` 的 run、create、start、pull、rm、rmi、restart、stop、kill、prune
   及 `container` / `image` 等管理命令写法，重定向或 `tee` 写 compose 文件；套在 `pct exec`、`docker exec`、
   `lxc-attach`、`sh -c` 里同样命中，`docker ps/inspect/logs` 不受影响）；Windows 侧覆盖关机重启、递归删除、格式化磁盘、停止/禁用服务、
-  禁用网卡、本地账户与管理员组变更、Defender 设置、结束进程与防火墙改动。只读巡检命令不受影响。
+  禁用网卡、本地账户与管理员组变更、Defender 设置、结束进程与防火墙改动。
+  修改内核参数（`sysctl` 赋值或加载配置、写 `/proc/sys`）同样命中。只读巡检命令不受影响。
   删组时名单一并清掉。
 - **AI 发起的命令不等人**：命中名单时由 AI 审计员（`commandreview`）当场评审。审计员用会话自己的模型做一次独立调用，
   只看命令、目标主机、会话标题、用户最初的请求与执行前模型最后的说明，按「与目标直接相关且必要、改动最小且可回滚、

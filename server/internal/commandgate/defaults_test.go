@@ -100,6 +100,9 @@ var denySamples = []struct {
 	{[]string{"find /tmp -name '*.tmp' -mtime +7 -delete", "find -- /var/tmp -xdev -type f -delete"}, []string{"find /tmp -name '*.tmp' -mtime +7"}},
 	{[]string{"docker image prune -f", "docker builder prune -f", "docker container prune -f"}, []string{"docker image ls --filter dangling=true"}},
 	{[]string{"apt-get clean", "apt autoclean", "apt-get -y clean"}, []string{"apt list --upgradable", "apt-cache policy openssl"}},
+	// 内核参数
+	{[]string{"sysctl -w kernel.core_pattern=x", "sysctl -p", "echo a=1 | sysctl --l -", "sysctl --sys"}, []string{"sysctl -a", "sysctl -n vm.swappiness", "sysctl -a | grep a=1"}},
+	{[]string{"echo x > /proc/sys/kernel/core_pattern", "echo x | tee -a /proc/sys/vm/swappiness"}, []string{"cat /proc/sys/kernel/core_pattern", "cat /proc/sys/vm/swappiness > /dev/null"}},
 }
 
 // containerHits 容器条目的正例，嵌在 pct exec / docker exec / lxc-attach / sh -c 里同样要命中
