@@ -165,6 +165,10 @@ func (s *Service) findingEvidence(ctx context.Context, session *ent.AgentSession
 	if err != nil {
 		return err
 	}
+	hostOS := ""
+	if h, err := s.DB.Asset.Get(ctx, f.AssetID); err == nil && h.Os != nil {
+		hostOS = *h.Os
+	}
 	seen := map[uuid.UUID]bool{}
 	for _, id := range ids {
 		if seen[id] || id == uuid.Nil {
@@ -175,7 +179,7 @@ func (s *Service) findingEvidence(ctx context.Context, session *ent.AgentSession
 		if err != nil {
 			return errors.New("复查指令不存在、早于本轮或不属该主机")
 		}
-		if c.Kind != "exec" || c.Cmd == nil || !commandgate.ReadOnly(*c.Cmd) {
+		if c.Kind != "exec" || c.Cmd == nil || !commandgate.ReadOnlyForOS(hostOS, *c.Cmd) {
 			return errors.New("须引用独立只读复查，不能用修复动作成功代替效果验证")
 		}
 		if resolved {
@@ -187,7 +191,7 @@ func (s *Service) findingEvidence(ctx context.Context, session *ent.AgentSession
 				return err
 			}
 			for _, action := range later {
-				if action.Kind != "exec" || action.Cmd == nil || !commandgate.ReadOnly(*action.Cmd) {
+				if action.Kind != "exec" || action.Cmd == nil || !commandgate.ReadOnlyForOS(hostOS, *action.Cmd) {
 					return fmt.Errorf("复查指令 %s 之后发生了写操作 %s；结案只能引用晚于该写操作的独立探针，不要混入修复前证据", c.ID, action.ID)
 				}
 			}
@@ -471,6 +475,10 @@ func (s *Service) findingReferences(ctx context.Context, session *ent.AgentSessi
 	if err != nil {
 		return false, err
 	}
+	hostOS := ""
+	if h, err := s.DB.Asset.Get(ctx, f.AssetID); err == nil && h.Os != nil {
+		hostOS = *h.Os
+	}
 	complete := len(ids) > 0
 	seen := map[uuid.UUID]bool{}
 	for _, id := range ids {
@@ -485,7 +493,7 @@ func (s *Service) findingReferences(ctx context.Context, session *ent.AgentSessi
 		if c.CreatedAt.After(now.Add(clockskew.Max)) {
 			return false, errors.New("线索指令时间无效")
 		}
-		if c.Kind != "exec" || c.Cmd == nil || !commandgate.ReadOnly(*c.Cmd) || c.Status != "succeeded" || c.ExitCode == nil || *c.ExitCode != 0 || c.CompletedAt == nil || c.Truncated {
+		if c.Kind != "exec" || c.Cmd == nil || !commandgate.ReadOnlyForOS(hostOS, *c.Cmd) || c.Status != "succeeded" || c.ExitCode == nil || *c.ExitCode != 0 || c.CompletedAt == nil || c.Truncated {
 			complete = false
 		}
 	}

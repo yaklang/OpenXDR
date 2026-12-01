@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/asset"
 	"openxdr/server/ent/assetlink"
 )
 
@@ -44,7 +46,7 @@ func SetEgressNote(ctx context.Context, db *ent.Client, assetID uuid.UUID, ip st
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	a, err := tx.Asset.Get(ctx, assetID)
+	a, err := tx.Asset.Query().Where(asset.IDEQ(assetID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 	if err != nil {
 		return err
 	}

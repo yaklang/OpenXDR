@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/asset"
 )
 
 // ServiceNote 一个监听服务的说明：端口表认不出时靠它命名，调查结论与人工判断也记在这里
@@ -54,7 +56,7 @@ func SetServiceNote(ctx context.Context, db *ent.Client, assetID uuid.UUID, key 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	a, err := tx.Asset.Get(ctx, assetID)
+	a, err := tx.Asset.Query().Where(asset.IDEQ(assetID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 	if err != nil {
 		return err
 	}
