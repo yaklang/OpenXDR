@@ -436,6 +436,9 @@ func TestReadOnlyRejects(t *testing.T) {
 		"sort -\\\no /etc/cron.d/job /tmp/in",
 		"cat /etc/sh\\\nadow",
 		"cat \"/etc/sh\\\nadow\"",
+		// sh 只认 \<LF> 是续行：\<CR> 只转义 CR，后面的 LF 照样分隔命令
+		"echo a\\\r\ntouch /tmp/x",
+		"echo \"a\\\r\n\"; touch /tmp/x",
 		// uniq - 输出文件、getent shadow、sysctl 写参数变体
 		`echo x | uniq - /etc/cron.d/test`,
 		`uniq -- - /etc/cron.d/test`,

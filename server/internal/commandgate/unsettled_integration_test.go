@@ -11,6 +11,8 @@ import (
 func TestUnsettledWriteWindow(t *testing.T) {
 	f := setup(t)
 	host, now := f.req.Command.AssetID, time.Now()
+	// 只读判定按主机系统走（ReadOnlyForOS），Linux 主机才认 Linux 只读命令
+	f.db.Asset.UpdateOneID(host).SetOs("linux").ExecX(f.ctx)
 	add := func(cmd, status string, age time.Duration) {
 		f.db.Command.Create().SetAssetID(host).SetKind("exec").SetCmd(cmd).SetStatus(status).SetIssuedBy("system").
 			SetCreatedAt(now.Add(-age)).SaveX(f.ctx)

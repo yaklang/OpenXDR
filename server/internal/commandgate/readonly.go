@@ -548,10 +548,6 @@ func split(cmd string) ([]segment, bool) {
 							j++
 							continue
 						}
-						if next == '\r' && j+2 < len(cmd) && cmd[j+2] == '\n' {
-							j += 2
-							continue
-						}
 						if next == '$' || next == '"' || next == '\\' || next == '`' {
 							word.WriteByte(next)
 						} else {
@@ -577,10 +573,6 @@ func split(cmd string) ([]segment, bool) {
 				next := cmd[i+1]
 				if next == '\n' {
 					i++
-					continue
-				}
-				if next == '\r' && i+2 < len(cmd) && cmd[i+2] == '\n' {
-					i += 2
 					continue
 				}
 				word.WriteByte(next)
