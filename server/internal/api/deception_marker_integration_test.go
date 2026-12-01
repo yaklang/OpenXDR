@@ -140,3 +140,43 @@ func TestDeceptionSessionlessTriggerRepeatsJoinExistingReview(t *testing.T) {
 		t.Fatalf("观察数量错误: %d", n)
 	}
 }
+
+// 复核单结掉后又有触发：另开一张，之后的触发挂到新单上；非触发观察照旧归到会话最近的单。有无会话都一样
+func TestDeceptionTriggerAfterReviewClosedOpensAnother(t *testing.T) {
+	for name, session := range map[string]string{"无会话": "", "有会话": strings.Repeat("ab", 32)} {
+		for _, status := range []string{"closed", "false_positive"} {
+			t.Run(name+"/"+status, func(t *testing.T) {
+				release := contract.Release{Engine: "native", Version: contract.Version, Digest: "sha256:" + strings.Repeat("c", 64), Protocol: 1, StateSchema: "native-v1"}
+				ctx, db, must, base, _ := deceptionRuntimeFixture(t, "ssh", release)
+				epoch, seq := uuid.NewString(), int64(0)
+				send := func(kind string) *uuid.UUID {
+					t.Helper()
+					seq++
+					f := contract.Fact{ID: uuid.NewString(), Epoch: epoch, Sequence: seq, Time: time.Now().UTC().Truncate(time.Millisecond), Kind: kind, Session: session, Count: 1}
+					must("POST", base+"/observations", map[string]any{"items": []contract.Fact{f}}, 200, nil)
+					return db.DecoyObservation.GetX(ctx, uuid.MustParse(f.ID)).IncidentID
+				}
+				first := send("ssh_marker_followed")
+				if again := send("ssh_marker_followed"); first == nil || again == nil || *again != *first {
+					t.Fatalf("单还开着应挂到同一张：%v %v", first, again)
+				}
+				db.Incident.UpdateOneID(*first).SetStatus(status).SetResolvedAt(time.Now()).ExecX(ctx)
+				second, third := send("ssh_marker_followed"), send("ssh_marker_followed")
+				if second == nil || *second == *first || third == nil || *third != *second {
+					t.Fatalf("结单后应只另开一张：%v → %v %v", first, second, third)
+				}
+				if n := db.Incident.Query().CountX(ctx); n != 2 {
+					t.Fatalf("应有 2 张复核单，实际 %d", n)
+				}
+				db.Incident.UpdateOneID(*second).SetStatus(status).SetResolvedAt(time.Now()).ExecX(ctx)
+				other := send("ssh_authentication_attempt")
+				if (session == "") != (other == nil) || other != nil && *other != *second {
+					t.Fatalf("非触发观察不该另开单：%v", other)
+				}
+				if fourth := send("ssh_marker_followed"); fourth == nil || *fourth == *second {
+					t.Fatalf("第二张也结掉后应再开：%v", fourth)
+				}
+			})
+		}
+	}
+}
