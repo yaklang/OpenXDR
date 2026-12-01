@@ -195,8 +195,8 @@ func nameOr[K comparable](m map[K]string, key K) string {
 // mdCell 表格单元格：换行与竖线会破坏表格结构，超长内容截断。
 func mdCell(s string) string {
 	s = strings.NewReplacer("\n", " ", "\r", "", "|", "\\|").Replace(s)
-	if len(s) > 160 {
-		s = s[:157] + "…"
+	if r := []rune(s); len(r) > 160 {
+		s = string(r[:157]) + "…"
 	}
 	if s == "" {
 		return "-"

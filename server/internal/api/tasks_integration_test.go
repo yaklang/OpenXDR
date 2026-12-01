@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -208,4 +210,40 @@ func TestAPITaskGroups(t *testing.T) {
 		t.Errorf("有组开启时应能立即运行，得到 %d", resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+// 多个组并发开关同一个 * 任务：各组的开关都要落库，不能后写覆盖前写
+func TestAPITaskGroupsConcurrent(t *testing.T) {
+	ctx, client := testdb.New(t)
+	client.Task.Create().SetID("cert").SetName("证书").SetSchedule("0 2 * * *").SetPrompt("x").SaveX(ctx)
+	h := Handler(client, nil, loadRules(t), response.NewHub(client, false), suppress.New(client, time.Hour), intel.New(client, time.Hour), nil)
+	admin := httptest.NewServer(asAdmin(h))
+	t.Cleanup(admin.Close)
+
+	var ids []string
+	for i := range 16 {
+		ids = append(ids, client.Group.Create().SetName("g"+strconv.Itoa(i)).SaveX(ctx).ID.String())
+	}
+	var wg sync.WaitGroup
+	codes := make([]int, len(ids))
+	for i, id := range ids {
+		wg.Go(func() {
+			req, _ := http.NewRequest("PUT", admin.URL+"/api/tasks/cert/groups/"+id, strings.NewReader(`{"enabled":true}`))
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return
+			}
+			resp.Body.Close()
+			codes[i] = resp.StatusCode
+		})
+	}
+	wg.Wait()
+	for i, code := range codes {
+		if code != 200 {
+			t.Errorf("第 %d 个组开关应 200，得到 %d", i, code)
+		}
+	}
+	if got := client.Task.GetX(ctx, "cert").GroupEnabled; len(got) != len(ids) {
+		t.Errorf("并发开关丢了更新：%d/%d %v", len(got), len(ids), got)
+	}
 }

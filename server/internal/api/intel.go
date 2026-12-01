@@ -360,6 +360,11 @@ func mapIntel(api *http.ServeMux, db *ent.Client, store *intel.Store) {
 			http.Error(w, "severity 必须在 1 到 5 之间", http.StatusBadRequest)
 			return
 		}
+		// 与批量导入一致：feed: 前缀归订阅同步所有
+		if isFeedSource(body.Source) {
+			http.Error(w, "来源不能以 feed: 开头", http.StatusBadRequest)
+			return
+		}
 		kind, value := detectKind(strings.TrimSpace(body.Value))
 		if body.Kind != "" {
 			kind = body.Kind

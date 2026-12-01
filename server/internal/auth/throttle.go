@@ -22,6 +22,8 @@ const (
 type failEntry struct {
 	count int
 	until time.Time
+	// 已放行、还没出结果的尝试：检查与占位在同一把锁里，并发请求不能一起穿过退避检查
+	inflight int
 }
 
 type throttle struct {
@@ -39,17 +41,26 @@ func (t *throttle) Blocked(key string, now time.Time) bool {
 	return e != nil && now.Before(e.until)
 }
 
-// Fail 记一次失败。超过免费次数后，每多错一次退避时间翻倍。
+// Begin 原子地检查并占位：退避期内、或进行中的尝试全失败就会超出免费次数时拒绝；
+// 退避期过后同时只放一个。放行的尝试必须以 Fail 或 Clear 收尾。
+func (t *throttle) Begin(key string, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.entry(key, now)
+	if now.Before(e.until) || (e.inflight > 0 && e.count+e.inflight >= throttleAfter) {
+		return false
+	}
+	e.inflight++
+	return true
+}
+
+// Fail 记一次失败并释放占位。超过免费次数后，每多错一次退避时间翻倍。
 func (t *throttle) Fail(key string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.failures) >= throttleMaxKeys {
-		t.prune(now)
-	}
-	e := t.failures[key]
-	if e == nil {
-		e = &failEntry{}
-		t.failures[key] = e
+	e := t.entry(key, now)
+	if e.inflight > 0 {
+		e.inflight--
 	}
 	e.count++
 	if e.count >= throttleAfter {
@@ -65,10 +76,23 @@ func (t *throttle) Clear(key string) {
 	delete(t.failures, key)
 }
 
-// prune 清掉退避期已过的条目。调用方持锁。
+// entry 取或建条目。调用方持锁。
+func (t *throttle) entry(key string, now time.Time) *failEntry {
+	if len(t.failures) >= throttleMaxKeys {
+		t.prune(now)
+	}
+	e := t.failures[key]
+	if e == nil {
+		e = &failEntry{}
+		t.failures[key] = e
+	}
+	return e
+}
+
+// prune 清掉退避期已过、没有进行中尝试的条目。调用方持锁。
 func (t *throttle) prune(now time.Time) {
 	for k, e := range t.failures {
-		if now.After(e.until) {
+		if now.After(e.until) && e.inflight == 0 {
 			delete(t.failures, k)
 		}
 	}

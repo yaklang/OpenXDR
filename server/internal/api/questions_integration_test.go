@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -297,5 +298,60 @@ func TestVoidedQuestionsAndAssetParkAPI(t *testing.T) {
 	}
 	if code := post(asAdmin, "/api/assets/"+host.ID.String()+"/unpark", `{}`); code != http.StatusOK {
 		t.Fatalf("管理员取消停机保留应成功：%d", code)
+	}
+}
+
+// 问题与运维意图的列表先按作用域过滤再取前 500：别组数据占满前 500 条时，本组的仍要看得到；
+// 意图与 incident 同一口径，跨组登记的整条不可见
+func TestQuestionAndIntentListScopeBeforeLimit(t *testing.T) {
+	ctx, client := testdb.New(t)
+	g := client.Group.Create().SetName("ops").SaveX(ctx)
+	other := client.Group.Create().SetName("other").SaveX(ctx)
+	host := client.Asset.Create().SetHostname("dd").SetGroupID(g.ID).SaveX(ctx)
+	outside := client.Asset.Create().SetHostname("x").SetGroupID(other.ID).SaveX(ctx)
+	ana := client.User.Create().SetUsername("ana").SetPasswordHash("x").SetRole("analyst").SaveX(ctx)
+	client.GroupMember.Create().SetGroupID(g.ID).SetUserID(ana.ID).SetRole("viewer").SaveX(ctx)
+
+	base := time.Now().Add(-time.Hour)
+	intent := func(at time.Time, assets ...uuid.UUID) {
+		client.Intent.Create().SetCreatedAt(at).SetCreatedBy("integration:x").SetKeyFingerprint("SHA256:x").SetSourceAddr("10.0.0.1").
+			SetAssetIds(assets).SetCategory("troubleshoot").SetStartsAt(at).SetExpiresAt(at.Add(time.Hour)).ExecX(ctx)
+	}
+	ask := func(subject string, at time.Time, groups ...uuid.UUID) {
+		client.Question.Create().SetKind("owner").SetSubjectKind("ip").SetSubject(subject).SetGroupIds(groups).
+			SetCreatedBy("system").SetCreatedAt(at).ExecX(ctx)
+	}
+	// 本组的排在最后：意图按创建时间倒序，待答问题按创建时间正序
+	intent(base, host.ID)
+	intent(base, host.ID, outside.ID)
+	ask("198.51.100.1", base.Add(time.Hour), g.ID)
+	ask("198.51.100.2", base.Add(time.Hour), g.ID, other.ID)
+	for i := range 505 {
+		intent(base.Add(time.Duration(i+1)*time.Second), outside.ID)
+		ask(fmt.Sprintf("10.9.%d.%d", i/256, i%256), base.Add(time.Duration(i)*time.Second), other.ID)
+	}
+
+	ts := httptest.NewServer(as(ana, Control(client, nil)))
+	t.Cleanup(ts.Close)
+	list := func(path string, out any) {
+		t.Helper()
+		resp, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(out) != nil {
+			t.Fatalf("%s：%d", path, resp.StatusCode)
+		}
+	}
+	var intents []intentRow
+	list("/api/intents", &intents)
+	if len(intents) != 1 || len(intents[0].AssetIDs) != 1 || intents[0].AssetIDs[0] != host.ID || !slices.Equal(intents[0].Hostnames, []string{"dd"}) {
+		t.Fatalf("只应看到全在本组的那条意图：%+v", intents)
+	}
+	var qs []questionRow
+	list("/api/questions", &qs)
+	if len(qs) != 2 {
+		t.Fatalf("本组涉及的两条问题都应看得到：%d", len(qs))
 	}
 }

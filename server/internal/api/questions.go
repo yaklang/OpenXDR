@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -218,16 +219,25 @@ func registerQuestionRoutes(mux *http.ServeMux, db *ent.Client) {
 		if status != "open" {
 			order = ent.Desc(question.FieldAnsweredAt)
 		}
-		rows, err := db.Question.Query().Where(question.StatusEQ(status)).Order(order).Limit(500).All(r.Context())
+		q := db.Question.Query().Where(question.StatusEQ(status))
+		if !s.all {
+			// 与 visibleQuestion 同一口径（涉及的组有一个在作用域内），在 SQL 里过滤后再 Limit，免得别组的问题占满前 500 条
+			groups, err := json.Marshal(append([]uuid.UUID{}, s.groups...))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			q = q.Where(func(sel *sql.Selector) {
+				sel.Where(sql.P().Append(func(b *sql.Builder) {
+					b.WriteString("EXISTS (SELECT 1 FROM jsonb_array_elements_text(").Arg(string(groups)).WriteString("::jsonb) AS g(value) WHERE ").
+						Ident(sel.C(question.FieldGroupIds)).WriteString(" @> jsonb_build_array(g.value))")
+				}))
+			})
+		}
+		visible, err := q.Order(order).Limit(500).All(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
-		}
-		var visible []*ent.Question
-		for _, q := range rows {
-			if visibleQuestion(s, q) {
-				visible = append(visible, q)
-			}
 		}
 		// 与详情一致：主机名只给作用域内的资产，计数只算看得见的事件与待办；同批兄弟问题的标签用同一份名字
 		var assets []uuid.UUID

@@ -200,7 +200,7 @@ func login(db *ent.Client, w http.ResponseWriter, r *http.Request) {
 
 	ip := clientIP(r)
 	now := time.Now()
-	if loginThrottle.Blocked(ip, now) {
+	if !loginThrottle.Begin(ip, now) {
 		audit.Log(ctx, db, r, "login_throttled", "", "")
 		http.Error(w, "尝试过于频繁，稍后再试", http.StatusTooManyRequests)
 		return

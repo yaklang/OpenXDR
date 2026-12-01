@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -57,5 +59,39 @@ func TestThrottlePrune(t *testing.T) {
 	}
 	if _, ok := th.failures["active"]; !ok {
 		t.Error("活跃条目不该被清")
+	}
+}
+
+// 检查与占位原子：同一来源并发的尝试，最多放过免费额度那么多，全失败后进入退避；
+// 退避期过后同时只放一个
+func TestThrottleConcurrentBegin(t *testing.T) {
+	th := &throttle{failures: map[string]*failEntry{}}
+	now := time.Now()
+	var wg sync.WaitGroup
+	var passed atomic.Int32
+	for range 100 {
+		wg.Go(func() {
+			if th.Begin("1.2.3.4", now) {
+				passed.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := passed.Load(); n != throttleAfter {
+		t.Fatalf("并发尝试应只放过 %d 个，实际 %d", throttleAfter, n)
+	}
+	for range throttleAfter {
+		th.Fail("1.2.3.4", now)
+	}
+	if th.Begin("1.2.3.4", now) {
+		t.Fatal("全部失败后应进入退避")
+	}
+	later := now.Add(throttleBase + time.Second)
+	if !th.Begin("1.2.3.4", later) || th.Begin("1.2.3.4", later) {
+		t.Fatal("退避期过后同时只放一个")
+	}
+	th.Clear("1.2.3.4")
+	if !th.Begin("1.2.3.4", later) {
+		t.Fatal("成功清零后应放行")
 	}
 }

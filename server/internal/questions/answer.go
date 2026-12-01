@@ -204,18 +204,19 @@ func owner(ctx context.Context, tx *ent.Tx, q *ent.Question, in AnswerInput, rec
 	default:
 		return ErrInvalid{errors.New("归属问题只能认领（claim）或不认识（unknown）")}
 	}
-	// 主机的「不认识」写决定事实而不是资产角色：资产角色与已授权变更会被当作高危告警的业务兜底
+	// 「不认识」一律写决定事实：钥匙、通道事实下游按已登记对待，资产角色与已授权变更会被当作高危告警的业务兜底
 	subject, scope, err := subjectFor(q, in, record)
 	if err != nil {
 		return err
 	}
 	kind, content := "decision", scope+content
 	switch {
+	case in.Choice != "claim":
 	case q.SubjectKind == "key":
 		kind, subject = "key", q.Subject
 	case q.SubjectKind == "ip":
 		kind, subject = "channel", q.Subject
-	case q.SubjectKind == "asset" && in.Choice == "claim":
+	case q.SubjectKind == "asset":
 		kind = "asset_role"
 	}
 	out.Fact, err = createFact(ctx, tx, q, kind, subject, holder, content, actor, nil)

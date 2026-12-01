@@ -12,6 +12,7 @@ import (
 	"openxdr/server/ent"
 	entalert "openxdr/server/ent/alert"
 	entcommand "openxdr/server/ent/command"
+	entincident "openxdr/server/ent/incident"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/commandgate"
@@ -124,6 +125,23 @@ func mapCommands(api *http.ServeMux, db *ent.Client, rules sigma.Catalog, hub *r
 		// 处置要在目标主机所在组里有 analyst
 		if !assetInScope(w, r, db, body.AssetID, "analyst") {
 			return
+		}
+		// 挂到 incident 上的处置：incident 也要有 analyst，且它有告警落在这台资产上，
+		// 与事件详情取下发主机的口径一致，免得把指令挂到无关或别组的 incident 上
+		if body.IncidentID != nil {
+			if !incidentVisible(w, r, db, *body.IncidentID, "analyst") {
+				return
+			}
+			ok, err := db.Incident.Query().Where(entincident.IDEQ(*body.IncidentID),
+				entincident.HasAlertsWith(entalert.AssetIDEQ(body.AssetID))).Exist(r.Context())
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if !ok {
+				http.Error(w, "incident 不存在或与该资产无关", http.StatusBadRequest)
+				return
+			}
 		}
 		req := response.Request{
 			AssetID:     body.AssetID,

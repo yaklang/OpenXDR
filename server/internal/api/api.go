@@ -248,11 +248,14 @@ func listIncidents(db *ent.Client) http.HandlerFunc {
 			Count      int       `json:"count"`
 			Max        int16     `json:"max"`
 		}
-		_ = db.Alert.Query().
+		if err := db.Alert.Query().
 			Where(alert.IncidentIDIn(ids...)).
 			GroupBy(alert.FieldIncidentID).
 			Aggregate(ent.Count(), ent.Max(alert.FieldSeverity)).
-			Scan(r.Context(), &counts)
+			Scan(r.Context(), &counts); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		countBy := map[uuid.UUID]int{}
 		sevBy := map[uuid.UUID]int16{}
 		for _, c := range counts {

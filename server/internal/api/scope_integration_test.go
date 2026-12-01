@@ -219,3 +219,61 @@ func TestAPISuppressionScope(t *testing.T) {
 		}
 	}
 }
+
+// 处置挂 incident：incident 也须有 analyst，且有告警落在目标资产上；不能挂到别组或无关的 incident
+func TestCommandIncidentScope(t *testing.T) {
+	ctx, client := testdb.New(t)
+	gA := client.Group.Create().SetName("A").SaveX(ctx)
+	gB := client.Group.Create().SetName("B").SaveX(ctx)
+	a1 := client.Asset.Create().SetHostname("a1").SetGroupID(gA.ID).SaveX(ctx)
+	a2 := client.Asset.Create().SetHostname("a2").SetGroupID(gA.ID).SaveX(ctx)
+	b1 := client.Asset.Create().SetHostname("b1").SetGroupID(gB.ID).SaveX(ctx)
+	newInc := func(assets ...*ent.Asset) *ent.Incident {
+		inc := client.Incident.Create().SetTitle("i").SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
+		for _, a := range assets {
+			evt := client.Event.Create().SetTs(time.Now()).SetClassUID(1007).SetSource("agent").
+				SetAssetID(a.ID).SetRaw(json.RawMessage(`{}`)).SaveX(ctx)
+			client.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(3).
+				SetEventID(evt.ID).SetAssetID(a.ID).SetIncidentID(inc.ID).SaveX(ctx)
+		}
+		return inc
+	}
+	incA1, incA2, incB, incAB, empty := newInc(a1), newInc(a2), newInc(b1), newInc(a1, b1), newInc()
+
+	ana := client.User.Create().SetUsername("ana").SetPasswordHash("x").SetRole("analyst").SaveX(ctx)
+	client.GroupMember.Create().SetGroupID(gA.ID).SetUserID(ana.ID).SetRole("analyst").SaveX(ctx)
+	h := Handler(client, nil, loadRules(t), response.NewHub(client, false), suppress.New(client, time.Hour), intel.New(client, time.Hour), nil)
+	anaTS := httptest.NewServer(as(ana, h))
+	t.Cleanup(anaTS.Close)
+	adminTS := httptest.NewServer(asAdmin(h))
+	t.Cleanup(adminTS.Close)
+
+	issue := func(ts *httptest.Server, inc *ent.Incident) int {
+		t.Helper()
+		r, err := postJSON(ts, "/api/commands", `{"kind":"kill_process","assetId":"`+a1.ID.String()+`","incidentId":"`+inc.ID.String()+`"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	for _, c := range []struct {
+		name string
+		ts   *httptest.Server
+		inc  *ent.Incident
+		want int
+	}{
+		{"别组 incident", anaTS, incB, 403},
+		{"跨组 incident", anaTS, incAB, 403},
+		{"没有告警的 incident", anaTS, empty, 403},
+		{"同组但与资产无关", anaTS, incA2, 400},
+		{"admin 也不能挂无关 incident", adminTS, incA2, 400},
+		{"admin 挂没有告警的 incident", adminTS, empty, 400},
+		// 通过校验后响应未启用，按能力关闭 409
+		{"与资产相关", anaTS, incA1, 409},
+	} {
+		if got := issue(c.ts, c.inc); got != c.want {
+			t.Errorf("%s：期望 %d，得到 %d", c.name, c.want, got)
+		}
+	}
+}

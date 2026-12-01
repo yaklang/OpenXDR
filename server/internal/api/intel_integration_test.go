@@ -217,6 +217,14 @@ func TestAPIIntelImportUpsertAndReplace(t *testing.T) {
 	if code, _ := importIntelJSON(t, ts, map[string]any{"text": "1.2.3.4\n", "source": "feed:feodo"}); code != 400 {
 		t.Errorf("feed: 来源导入应 400，得到 %d", code)
 	}
+	r, err := postJSON(ts, "/api/intel", `{"value":"1.2.3.4","source":"feed:feodo"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if r.StatusCode != 400 {
+		t.Errorf("feed: 来源单条新增应 400，得到 %d", r.StatusCode)
+	}
 }
 
 // 按来源批量撤销：只删该来源，订阅条目与别的来源不受影响；来源分组计数以库为准且不含订阅。

@@ -2,9 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -18,6 +20,8 @@ import (
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/schedule"
 )
+
+var errTaskNotForGroup = errors.New("这个任务不针对该组")
 
 type taskRow struct {
 	ID             string  `json:"id"`
@@ -156,30 +160,40 @@ func mapTasks(api *http.ServeMux, db *ent.Client) {
 			http.Error(w, "请求体不是合法 JSON", http.StatusBadRequest)
 			return
 		}
-		t, err := db.Task.Query().Where(enttask.IDEQ(r.PathValue("id")), enttask.Removed(false)).Only(r.Context())
+		var t *ent.Task
+		var g *ent.Group
+		// 开关存在同一行的 map 里：先锁行再读改写，免得两个组的管理员并发改同一个 * 任务时后写覆盖前写
+		err = withTx(r, db, func(tx *ent.Tx) error {
+			cur, err := tx.Task.Query().Where(enttask.IDEQ(r.PathValue("id")), enttask.Removed(false)).
+				Where(func(s *sql.Selector) { s.ForUpdate() }).Only(r.Context())
+			if err != nil {
+				return err
+			}
+			g, err = tx.Group.Get(r.Context(), gid)
+			if err != nil || (cur.TargetGroup != "*" && g.Name != cur.TargetGroup) {
+				return errTaskNotForGroup
+			}
+			next := map[string]bool{}
+			for k, v := range cur.GroupEnabled {
+				next[k] = v
+			}
+			if body.Enabled == nil {
+				delete(next, gid.String())
+			} else {
+				next[gid.String()] = *body.Enabled
+			}
+			t, err = tx.Task.UpdateOneID(cur.ID).SetGroupEnabled(next).Save(r.Context())
+			return err
+		})
 		if ent.IsNotFound(err) {
 			http.NotFound(w, r)
 			return
 		}
+		if errors.Is(err, errTaskNotForGroup) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		g, err := db.Group.Get(r.Context(), gid)
-		if err != nil || (t.TargetGroup != "*" && g.Name != t.TargetGroup) {
-			http.Error(w, "这个任务不针对该组", http.StatusBadRequest)
-			return
-		}
-		next := map[string]bool{}
-		for k, v := range t.GroupEnabled {
-			next[k] = v
-		}
-		if body.Enabled == nil {
-			delete(next, gid.String())
-		} else {
-			next[gid.String()] = *body.Enabled
-		}
-		if t, err = db.Task.UpdateOneID(t.ID).SetGroupEnabled(next).Save(r.Context()); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -89,6 +90,11 @@ func TestMdCellEscaping(t *testing.T) {
 	long := mdCell(strings.Repeat("x", 300))
 	if len([]byte(long)) > 165 {
 		t.Errorf("超长内容未截断: %d 字节", len(long))
+	}
+	// 按字符截断，不能把多字节字符切坏
+	cjk := mdCell(strings.Repeat("中", 300))
+	if !utf8.ValidString(cjk) || utf8.RuneCountInString(cjk) != 160 {
+		t.Errorf("中文截断切坏或长度不对: %d 字", utf8.RuneCountInString(cjk))
 	}
 }
 

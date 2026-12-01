@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -350,18 +350,29 @@ func Control(db *ent.Client, notify func(ctx context.Context, title, body, path 
 		if r.URL.Query().Get("active") == "1" {
 			q = q.Where(intent.EndedAtIsNil(), intent.ExpiresAtGT(time.Now()))
 		}
-		rows, err := q.Order(ent.Desc(intent.FieldCreatedAt)).Limit(500).All(r.Context())
+		if !s.all {
+			// 与 incident 同一口径：登记的主机全部在作用域内才可见，否则主机、登录身份与说明会漏给别组。
+			// 在 SQL 里过滤后再 Limit，免得别组的意图占满前 500 条
+			scoped, err := json.Marshal(append([]uuid.UUID{}, s.assets...))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			q = q.Where(func(sel *sql.Selector) {
+				sel.Where(sql.P().Append(func(b *sql.Builder) {
+					c := sel.C(intent.FieldAssetIds)
+					b.WriteString("jsonb_array_length(").Ident(c).WriteString(") > 0 AND ").Ident(c).WriteString(" <@ ").Arg(string(scoped)).WriteString("::jsonb")
+				}))
+			})
+		}
+		visible, err := q.Order(ent.Desc(intent.FieldCreatedAt)).Limit(500).All(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		var ids []uuid.UUID
-		var visible []*ent.Intent
-		for _, in := range rows {
-			if s.all || slices.ContainsFunc(in.AssetIds, s.has) {
-				visible = append(visible, in)
-				ids = append(ids, in.AssetIds...)
-			}
+		for _, in := range visible {
+			ids = append(ids, in.AssetIds...)
 		}
 		names := hostnamesOf(r.Context(), db, ids)
 		var registrants []string

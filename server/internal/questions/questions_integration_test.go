@@ -573,3 +573,29 @@ func TestLookupOwnerCIDRHitsChannelFact(t *testing.T) {
 		t.Fatalf("owner + ip + CIDR 应命中覆盖该子网的 channel 事实：answered=%v facts=%+v", res.Answered, res.Facts)
 	}
 }
+
+// 「不认识」不能写成钥匙或通道事实：下游按已登记钥匙、已登记通道放行
+func TestOwnerUnknownWritesDecisionNotKeyOrChannel(t *testing.T) {
+	ctx, db := testdb.New(t)
+	now := time.Now()
+	g := db.Group.Create().SetName("g").SaveX(ctx)
+	for _, c := range []struct{ subjectKind, subject string }{{"key", royal}, {"ip", "203.0.113.7"}} {
+		res, err := Ask(ctx, db, Request{Kind: "owner", SubjectKind: c.subjectKind, Subject: c.subject, Groups: []uuid.UUID{g.ID}, Source: "ask_controller"}, now)
+		if err != nil || res.Question == nil {
+			t.Fatalf("%s 应排队：%v %+v", c.subjectKind, err, res)
+		}
+		out, err := answer(t, ctx, db, res.Question.ID, AnswerInput{Choice: "unknown", Holder: "冒充的人"})
+		if err != nil || out.Fact == nil || out.Fact.Kind != "decision" || out.Fact.Holder != "" ||
+			out.Fact.Subject != FactSubject("owner", c.subjectKind, c.subject) {
+			t.Fatalf("%s 不认识应写决定事实：%v %+v", c.subjectKind, err, out)
+		}
+		if db.Fact.Query().Where(fact.KindIn("key", "channel")).ExistX(ctx) {
+			t.Fatalf("%s 不认识不应写出钥匙或通道事实", c.subjectKind)
+		}
+		// 再问同一对象仍由这条决定答复，不重复提问
+		again, err := Ask(ctx, db, Request{Kind: "owner", SubjectKind: c.subjectKind, Subject: c.subject, Groups: []uuid.UUID{g.ID}, Source: "ask_controller"}, now)
+		if err != nil || !again.Answered || len(again.Facts) != 1 || again.Facts[0].ID != out.Fact.ID {
+			t.Fatalf("%s 不认识的决定应直接答复再次提问：%v %+v", c.subjectKind, err, again)
+		}
+	}
+}
