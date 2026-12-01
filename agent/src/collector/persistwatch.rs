@@ -438,6 +438,8 @@ impl ServiceEntry {
 /// `<模板名>_<会话后缀>`，登出时删掉。它们随登录登出增删，不是持久化动作，不进快照——
 /// 否则每次登出都报一批「服务被删除」。模板本身仍在快照里，改模板照报。
 /// 只认 ImagePath 与模板一致的实例：自己造个实例位、换了 ImagePath 的照样进快照。
+/// 实例通常没有自己的 ServiceDll / FailureCommand（实测为空，由系统沿用模板的），
+/// 写了而且与模板不同才是劫持，照样进快照。
 /// 模板的 ImagePath 常写成 `%SystemRoot%\...`，实例里是展开后的路径，比较前两边都展开、忽略大小写。
 fn is_user_service_instance(svc: &Service, by_name: &HashMap<String, &Service>) -> bool {
     /// windows-sys 未导出这两个服务类型位
@@ -449,14 +451,14 @@ fn is_user_service_instance(svc: &Service, by_name: &HashMap<String, &Service>) 
     let Some((template, _)) = svc.name.rsplit_once('_') else {
         return false;
     };
+    let same =
+        |a: &str, b: &str| expand_env(a, env_var).eq_ignore_ascii_case(&expand_env(b, env_var));
+    let inherits = |own: &str, template: &str| own.is_empty() || same(own, template);
     by_name.get(&template.to_lowercase()).is_some_and(|t| {
         t.kind & SERVICE_USER_SERVICE != 0
-            && expand_env(&t.image_path, env_var)
-                .eq_ignore_ascii_case(&expand_env(&svc.image_path, env_var))
-            && expand_env(&t.service_dll, env_var)
-                .eq_ignore_ascii_case(&expand_env(&svc.service_dll, env_var))
-            && expand_env(&t.failure_command, env_var)
-                .eq_ignore_ascii_case(&expand_env(&svc.failure_command, env_var))
+            && same(&svc.image_path, &t.image_path)
+            && inherits(&svc.service_dll, &t.service_dll)
+            && inherits(&svc.failure_command, &t.failure_command)
     })
 }
 
@@ -1515,6 +1517,23 @@ mod tests {
             &service("CDPUserSvc_33fa3", 0xE0, image),
             &by_name
         ));
+        // 实例带了与模板不同的 ServiceDll / FailureCommand 是劫持，照样进快照
+        let mut hijacked = service("CDPUserSvc_33fa3", 0xE0, image);
+        hijacked.service_dll = r"C:\evil.dll".into();
+        assert!(!is_user_service_instance(&hijacked, &by_name));
+        hijacked.service_dll.clear();
+        hijacked.failure_command = r"C:\evil.exe".into();
+        assert!(!is_user_service_instance(&hijacked, &by_name));
+        // 真实系统里模板有 ServiceDll、实例为空：照常跳过；实例写了相同的值也一样
+        let mut with_dll = service("CDPUserSvc", 0x60, image);
+        with_dll.service_dll = r"%SystemRoot%\System32\CDPUserSvc.dll".into();
+        let dll_by_name: HashMap<String, &Service> = [("cdpusersvc".to_string(), &with_dll)]
+            .into_iter()
+            .collect();
+        let mut inherited = service("CDPUserSvc_33fa3", 0xE0, image);
+        assert!(is_user_service_instance(&inherited, &dll_by_name));
+        inherited.service_dll = format!(r"{root}\System32\CDPUserSvc.dll");
+        assert!(is_user_service_instance(&inherited, &dll_by_name));
         // 模板本身、普通服务都留在快照里
         assert!(!is_user_service_instance(&template, &by_name));
         assert!(!is_user_service_instance(&plain, &by_name));

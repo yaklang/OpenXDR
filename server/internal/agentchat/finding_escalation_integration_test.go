@@ -15,7 +15,7 @@ import (
 func TestSustainedRiskEscalatesOnceAndRetainsAIWork(t *testing.T) {
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("g").SaveX(ctx)
-	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SaveX(ctx)
+	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
 	now := time.Now()
 	prior := now.Add(-11 * time.Minute)
 	session := db.AgentSession.Create().SetKind("chat").SetInitiator("system").SetGroupID(g.ID).SetModel("m").SetStatus("running").SetCreatedAt(prior).SaveX(ctx)
@@ -46,7 +46,7 @@ func TestSustainedRiskEscalatesOnceAndRetainsAIWork(t *testing.T) {
 func TestSingleRiskObservationDoesNotPretendPersistentEmergency(t *testing.T) {
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("g").SaveX(ctx)
-	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SaveX(ctx)
+	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
 	now := time.Now()
 	session := db.AgentSession.Create().SetKind("chat").SetInitiator("system").SetGroupID(g.ID).SetModel("m").SetStatus("running").SetCreatedAt(now.Add(-time.Minute)).SaveX(ctx)
 	f := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("capacity").SetTitle("根分区空间不足").SetWork(findings.EncodeWork(findings.Work{OriginalTitle: "根分区空间不足"})).SaveX(ctx)

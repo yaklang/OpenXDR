@@ -858,7 +858,6 @@ fn collect_snapshot_with_config(cfg: SshdKeyConfig) -> Snapshot {
         &cfg.authorized_keys_command,
         &cfg.authorized_keys_command_user,
     );
-    const MAX_KEYS_PER_FILE: usize = 512;
     let mut keys = Vec::new();
     let mut used_bytes = base_bytes;
     let mut truncated = false;
@@ -867,14 +866,7 @@ fn collect_snapshot_with_config(cfg: SshdKeyConfig) -> Snapshot {
         let Some(content) = read_regular_nofollow(&path, MAX_KEY_FILE_BYTES) else {
             continue;
         };
-        let mut file_keys = 0usize;
         for parsed in parse_authorized_keys(&content) {
-            if file_keys >= MAX_KEYS_PER_FILE {
-                eprintln!(
-                    "SSH 钥匙盘点: {path}（账号 {account}）条目超过单文件上限 {MAX_KEYS_PER_FILE}，跳过该文件剩余条目以免挤占其他账号预算"
-                );
-                break;
-            }
             if seen.insert((account.clone(), path.clone(), parsed.fingerprint.clone())) {
                 let entry = KeyEntry {
                     account: account.clone(),
@@ -899,7 +891,6 @@ fn collect_snapshot_with_config(cfg: SshdKeyConfig) -> Snapshot {
                 }
                 used_bytes += entry_bytes;
                 keys.push(entry);
-                file_keys += 1;
             }
         }
     }

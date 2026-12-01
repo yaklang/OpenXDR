@@ -29,7 +29,7 @@ func TestTrackFindings(t *testing.T) {
 	}
 	group := db.Group.Create().SetName("g").SaveX(ctx)
 	other := db.Group.Create().SetName("o").SaveX(ctx)
-	host := db.Asset.Create().SetHostname("pve2").SetGroupID(group.ID).SaveX(ctx)
+	host := db.Asset.Create().SetHostname("pve2").SetGroupID(group.ID).SetOs("linux").SaveX(ctx)
 	stranger := db.Asset.Create().SetHostname("x").SetGroupID(other.ID).SaveX(ctx)
 	session := db.AgentSession.Create().SetCreatedAt(now.Add(-30 * time.Second)).SetKind("task").SetGroupID(group.ID).SetInitiator(commandgate.SystemActor).
 		SetModel("m").SetStatus("running").SetTitle("巡检").SaveX(ctx)
@@ -59,6 +59,15 @@ func TestTrackFindings(t *testing.T) {
 	if f := db.Finding.Query().OnlyX(ctx); f.ResolvedBy == nil || *f.ResolvedBy != commandgate.SystemActor ||
 		f.Title != "备份服务已恢复" || f.Detail != "复查：termix-backup-pull active" {
 		t.Errorf("AI 关闭应记 system 并更新复查后的标题与详情：%+v", f)
+	}
+	// 计划没通过校验：不重开，也不清掉人写的备注
+	db.Finding.Update().SetNote("人工备注").ExecX(ctx)
+	if _, err := s.tool(ctx, session, commandgate.Request{System: true}, "track", []byte(
+		`{"host":"`+host.ID.String()+`","key":"backup-failed","title":"又失败","detail":"d","severity":"medium","status":"open","blocker":"external_dependency"}`)); err == nil {
+		t.Fatal("没有证据的阻塞原因应拒绝")
+	}
+	if f := db.Finding.Query().OnlyX(ctx); f.Status != "resolved" || f.Note == nil || *f.Note != "人工备注" || f.ResolvedBy == nil || f.Title != "备份服务已恢复" {
+		t.Fatalf("校验失败后待办不应变化：%+v", f)
 	}
 	if out, err := track(host.ID.String(), "open"); err != nil || !strings.Contains(out, `"reopened":true`) || get() != "open" {
 		t.Fatalf("复发应重开：%s %v", out, err)
@@ -170,7 +179,7 @@ func TestTrackFindings(t *testing.T) {
 func TestIgnoreFinding(t *testing.T) {
 	ctx, db := testdb.New(t)
 	group := db.Group.Create().SetName("g").SaveX(ctx)
-	host := db.Asset.Create().SetHostname("pve2").SetGroupID(group.ID).SaveX(ctx)
+	host := db.Asset.Create().SetHostname("pve2").SetGroupID(group.ID).SetOs("linux").SaveX(ctx)
 	f := db.Finding.Create().SetGroupID(group.ID).SetAssetID(host.ID).SetKey("raid-bbu-failed").SetTitle("RAID 电池故障").SaveX(ctx)
 	boss := db.User.Create().SetUsername("boss").SetPasswordHash("x").SetRole("viewer").SaveX(ctx)
 	member := db.GroupMember.Create().SetGroupID(group.ID).SetUserID(boss.ID).SetRole("admin").SaveX(ctx)
@@ -247,7 +256,7 @@ func TestFindingClockSkewBoundsAndStrictCausality(t *testing.T) {
 		t.Fatal(err)
 	}
 	group := db.Group.Create().SetName("g").SaveX(ctx)
-	host := db.Asset.Create().SetHostname("pve1").SetGroupID(group.ID).SaveX(ctx)
+	host := db.Asset.Create().SetHostname("pve1").SetGroupID(group.ID).SetOs("linux").SaveX(ctx)
 	session := db.AgentSession.Create().SetCreatedAt(now.Add(-20 * time.Second)).SetKind("task").SetGroupID(group.ID).
 		SetInitiator(commandgate.SystemActor).SetModel("m").SetStatus("running").SaveX(ctx)
 	f := db.Finding.Create().SetGroupID(group.ID).SetAssetID(host.ID).SetKey("svc").SetTitle("failed").

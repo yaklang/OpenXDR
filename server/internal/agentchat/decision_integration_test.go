@@ -21,7 +21,7 @@ import (
 func TestDelegatedContextAndHardDenialRemainSeparate(t *testing.T) {
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("g").SaveX(ctx)
-	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SaveX(ctx)
+	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
 	u := db.User.Create().SetUsername("admin").SetRole("admin").SetPasswordHash("x").SaveX(ctx)
 	f := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("retire").SetTitle("退役").SetWork(findings.EncodeWork(findings.Work{Version: 3, Stage: "blocked", Blocker: "legacy_decommission_confirm", RepairAttempts: 2})).SaveX(ctx)
 	d, _, err := findings.Delegate(ctx, db, f.ID, u, uuid.New(), "仅退役旧服务，保留所有数据", "m", "local", time.Now().Add(time.Hour))

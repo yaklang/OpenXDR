@@ -22,7 +22,7 @@ func TestManualDecisionGoesThroughController(t *testing.T) {
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("g").SaveX(ctx)
 	other := db.Group.Create().SetName("other").SaveX(ctx)
-	a := db.Asset.Create().SetHostname("uos").SetGroupID(g.ID).SaveX(ctx)
+	a := db.Asset.Create().SetHostname("uos").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
 	foreign := db.Asset.Create().SetHostname("far").SetGroupID(other.ID).SaveX(ctx)
 	session := db.AgentSession.Create().SetKind("chat").SetInitiator("system").SetGroupID(g.ID).SetModel("m").SetStatus("running").SaveX(ctx)
 	f := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("unknown-key").SetTitle("root 下有未登记公钥").SaveX(ctx)
@@ -88,7 +88,7 @@ func TestManualDecisionGoesThroughController(t *testing.T) {
 func TestAskChangeNeedsIdentity(t *testing.T) {
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("g").SaveX(ctx)
-	a := db.Asset.Create().SetHostname("pve1").SetGroupID(g.ID).SaveX(ctx)
+	a := db.Asset.Create().SetHostname("pve1").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
 	session := db.AgentSession.Create().SetKind("chat").SetInitiator("system").SetGroupID(g.ID).SetModel("m").SetStatus("running").SaveX(ctx)
 	f := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("cyberedge-retire").SetTitle("退役 cyberedge-agent").SaveX(ctx)
 	svc := &Service{DB: db}

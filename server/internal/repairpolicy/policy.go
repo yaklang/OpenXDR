@@ -569,7 +569,7 @@ func (s *Store) authorize(ctx context.Context, session *ent.AgentSession, f *ent
 	}
 	if finalize {
 		reservation := reservationID(*grant, current.ID, actual, unit, problem, version)
-		if prior.ProbeID != probe.ID || prior.ReservationID != reservation || prior.ReservedAt.Before(probe.CompletedAt.Add(-clockskew.Max)) {
+		if prior.ProbeID != probe.ID || prior.ReservationID != reservation || prior.ReservedAt.Before(*probe.CompletedAt) {
 			return errors.New("原维护预留的诊断或动作身份不匹配")
 		}
 		finalNow, err := clockskew.DBNow(ctx, tx.Client())
@@ -639,8 +639,8 @@ func repairWork(f *ent.Finding, finalize bool) (findings.Work, error) {
 		return work, errors.New("实际修复预算已耗尽或状态无效")
 	}
 	switch work.Blocker {
-	case "legacy_decommission_confirm", "manual_business_decision":
-		return work, errors.New("待办存在退役确认或业务决策阻塞，不自动重启")
+	case "legacy_decommission_confirm", "manual_business_decision", "external_dependency":
+		return work, errors.New("待办存在退役确认、业务决策或外部依赖阻塞，不自动重启")
 	}
 	return work, nil
 }

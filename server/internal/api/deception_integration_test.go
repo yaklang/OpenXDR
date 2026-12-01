@@ -104,8 +104,12 @@ func TestDeceptionRevisionAndReliableObservations(t *testing.T) {
 	must("POST", base+"/observations", map[string]any{"items": []contract.Fact{fact}}, 400, nil)
 	must("POST", base+"/observations", map[string]any{"items": []map[string]any{{"eventId": uuid.NewString(), "ip": "1.2.3.4"}}}, 400, nil)
 	must("POST", "/api/decoys/"+deployment.ID.String()+"/revisions", map[string]any{"releaseId": admitted.ID, "config": contract.DefaultConfig(), "expectedRevision": rev.ID}, 409, nil)
-	must("POST", "/api/decoys/"+deployment.ID.String()+"/stop", nil, 202, nil)
+	// 版本停用后不再续租，只收最终状态
+	db.DecoyEngineRelease.UpdateOneID(admitted.ID).SetEnabled(false).ExecX(ctx)
+	must("POST", base+"/lease", map[string]string{"instance": instance, "state": "running"}, 403, nil)
+	must("GET", base+"/config", nil, 403, nil)
 	must("POST", base+"/lease", map[string]string{"instance": instance, "state": "stopped"}, 204, nil)
+	db.DecoyEngineRelease.UpdateOneID(admitted.ID).SetEnabled(true).ExecX(ctx)
 	var next ent.DecoyRevision
 	must("POST", "/api/decoys/"+deployment.ID.String()+"/revisions", map[string]any{"releaseId": admitted.ID, "config": contract.DefaultConfig(), "expectedRevision": rev.ID}, 201, &next)
 	must("GET", base+"/config", nil, 401, nil)

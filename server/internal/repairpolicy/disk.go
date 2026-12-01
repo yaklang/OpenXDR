@@ -139,7 +139,7 @@ func (s *Store) recordDiskAction(ctx context.Context, session *ent.AgentSession,
 	if err != nil {
 		return err
 	}
-	if u.SessionID != session.ID || u.FinalizedAt == nil || u.ActionID != uuid.Nil || actual.Cmd == nil || *actual.Cmd != u.Command || actual.AssetID != c.AssetID || actual.Kind != "exec" || actual.CreatedAt.Before(u.FinalizedAt.Add(-clockskew.Max)) {
+	if u.SessionID != session.ID || u.FinalizedAt == nil || u.ActionID != uuid.Nil || actual.Cmd == nil || *actual.Cmd != u.Command || actual.AssetID != c.AssetID || actual.Kind != "exec" || actual.CreatedAt.Before(*u.FinalizedAt) {
 		return errors.New("回收指令与一次性预留不匹配，禁止重放")
 	}
 	u.ActionID = actual.ID

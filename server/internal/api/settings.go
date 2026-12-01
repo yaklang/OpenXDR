@@ -106,7 +106,7 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 		}
 		c, err := ai.Preview(r.Context(), p.Patch)
 		if err != nil {
-			http.Error(w, "模型配置无效", http.StatusBadRequest)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		if p.ProviderID != "" {
@@ -146,7 +146,7 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 		}
 		if err := ai.Save(r.Context(), p); err != nil {
 			code := http.StatusInternalServerError
-			if errors.Is(err, aiconf.ErrNoVault) || p.Check() != nil {
+			if errors.Is(err, aiconf.ErrNoVault) || errors.Is(err, aiconf.ErrKeyReuse) || p.Check() != nil {
 				code = http.StatusBadRequest
 			}
 			http.Error(w, err.Error(), code)

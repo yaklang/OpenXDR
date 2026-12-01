@@ -16,6 +16,9 @@ use crate::pb::Command;
 #[derive(Debug, Serialize, Deserialize)]
 struct Record {
     path: String,
+    /// 隔离时父目录的真实路径；旧版 agent 留下的记录没有
+    #[serde(default)]
+    parent: Option<String>,
     size: u64,
     sha256: String,
     mode: u32,
@@ -157,6 +160,7 @@ fn move_in(store: &Path, path: &Path, id: &str) -> Result<Record, String> {
     create_private(store)?;
     let record = Record {
         path: path.display().to_string(),
+        parent: Some(resolved_parent(path)?),
         size: meta.len(),
         sha256: sha256_reader(&mut src_file).map_err(|e| format!("读取文件失败：{e}"))?,
         mode: mode(&meta),
@@ -184,7 +188,6 @@ fn move_in(store: &Path, path: &Path, id: &str) -> Result<Record, String> {
 
 fn move_out(store: &Path, path: &Path) -> Result<Record, String> {
     refuse(path, store)?;
-    reject_symlink_ancestors(path)?;
     let want = path.display().to_string();
     let mut latest: Option<(String, Record)> = None;
     for entry in fs::read_dir(store)
@@ -209,30 +212,27 @@ fn move_out(store: &Path, path: &Path) -> Result<Record, String> {
     if fs::symlink_metadata(path).is_ok() {
         return Err(format!("{want} 已经有文件，拒绝覆盖；先处理现有文件再恢复"));
     }
+    if let Some(expected) = &record.parent {
+        let actual = resolved_parent(path)?;
+        if actual != *expected {
+            return Err(format!(
+                "父目录隔离时是 {expected}，现在指向 {actual}，拒绝恢复"
+            ));
+        }
+    }
     let blob = store.join(format!("{id}.bin"));
     restore_blob(&blob, path, &record).map_err(|e| format!("移回原位置失败：{e}"))?;
     let _ = fs::remove_file(store.join(format!("{id}.json")));
     Ok(record)
 }
 
-/// 拒绝父目录链中包含符号链接的恢复目标，防止本地用户把可写父目录换成指向特权目录的软链。
-fn reject_symlink_ancestors(path: &Path) -> Result<(), String> {
-    let mut cur = path.parent();
-    while let Some(dir) = cur {
-        if dir.as_os_str().is_empty() || dir.parent().is_none() {
-            break;
-        }
-        if let Ok(meta) = fs::symlink_metadata(dir)
-            && meta.file_type().is_symlink()
-        {
-            return Err(format!(
-                "恢复路径父目录 {} 是符号链接，拒绝恢复",
-                dir.display()
-            ));
-        }
-        cur = dir.parent();
-    }
-    Ok(())
+/// 父目录的真实路径。/bin 这类系统自带的符号链接是正常的，所以不按「有没有符号链接」判断，
+/// 而是隔离时记下、恢复时核对：中途把目录换成指向别处的符号链接就对不上
+fn resolved_parent(path: &Path) -> Result<String, String> {
+    let parent = path.parent().ok_or("路径无效")?;
+    fs::canonicalize(parent)
+        .map(|p| p.display().to_string())
+        .map_err(|e| format!("父目录 {}：{e}", parent.display()))
 }
 
 /// 隔离移入：同 FS 核验身份后直接 rename；跨 FS 用已 O_NOFOLLOW 打开的 fd 拷贝到新建目标，
@@ -593,6 +593,52 @@ mod tests {
             fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
             0o750
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 父目录本来就是符号链接（如 /bin）照常恢复；隔离后被换成指向别处的符号链接则拒绝
+    #[cfg(unix)]
+    #[test]
+    fn restore_follows_unchanged_symlink_parent_but_rejects_swapped_one() {
+        use std::os::unix::fs::symlink;
+        let root = temp();
+        let store = root.join("store");
+        let (real, other, alias) = (root.join("real"), root.join("other"), root.join("alias"));
+        fs::create_dir_all(&real).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        symlink(&real, &alias).unwrap();
+        let file = alias.join("tool.sh");
+        fs::write(&file, b"x").unwrap();
+
+        move_in(&store, &file, &uuid::Uuid::new_v4().to_string()).unwrap();
+        fs::remove_file(&alias).unwrap();
+        symlink(&other, &alias).unwrap();
+        assert!(move_out(&store, &file).unwrap_err().contains("拒绝恢复"));
+        assert!(!other.join("tool.sh").exists());
+
+        fs::remove_file(&alias).unwrap();
+        symlink(&real, &alias).unwrap();
+        move_out(&store, &file).unwrap();
+        assert_eq!(fs::read(real.join("tool.sh")).unwrap(), b"x");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 旧版 agent 留下的记录没有 parent 字段，升级后仍能恢复
+    #[test]
+    fn restores_records_written_before_parent_was_recorded() {
+        let root = temp();
+        let store = root.join("store");
+        let file = root.join("old.sh");
+        fs::write(&file, b"old").unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        move_in(&store, &file, &id).unwrap();
+        let meta = store.join(format!("{id}.json"));
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&fs::read(&meta).unwrap()).unwrap();
+        record.as_object_mut().unwrap().remove("parent").unwrap();
+        fs::write(&meta, record.to_string()).unwrap();
+        move_out(&store, &file).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"old");
         fs::remove_dir_all(root).unwrap();
     }
 
