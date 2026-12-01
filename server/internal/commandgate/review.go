@@ -53,17 +53,45 @@ var hardDeny = []struct {
 // protectedPath 删除类命令参数里的受保护路径：系统目录、/var/lib（数据库与 Docker 数据）、备份、SSH 钥匙目录、平台部署目录
 const protectedPath = `(?:\s|["'=])["']?(?:/(?:etc|usr|bin|sbin|lib(?:32|64)?|boot|var/lib|var/backups|root/\.ssh|home/[^/\s]+/\.ssh|opt/openxdr[^/\s]*)(?:[/\s"'*]|$)|[^\s;&|]*backups?(?:[/\s"'*.]|$))`
 
-// unquoteWordBypass 剥除简单引号拼接与反斜杠转义绕过（如 \rm、r”m、r""m、/et\c、'rm'），
+// unquoteWordBypass 剥除简单引号拼接、POSIX \<LF> 续行、反斜杠与 PowerShell 反引号转义绕过
+// （如 \rm、r”m、r""m、/et\c、'rm'、r\<LF>m、Stop-`Service），
 // 仅在引号内不含空白或 shell 分隔符时剥去引号，避免破坏原有引号边界语义。
 func unquoteWordBypass(cmd string) string {
 	var b strings.Builder
 	b.Grow(len(cmd))
 	for i := 0; i < len(cmd); i++ {
 		c := cmd[i]
-		if c == '\\' && i+1 < len(cmd) && !strings.ContainsRune(" \t\r\n", rune(cmd[i+1])) {
-			b.WriteByte(cmd[i+1])
-			i++
-			continue
+		if c == '\\' && i+1 < len(cmd) {
+			next := cmd[i+1]
+			if next == '\n' {
+				i++
+				continue
+			}
+			if next == '\r' && i+2 < len(cmd) && cmd[i+2] == '\n' {
+				i += 2
+				continue
+			}
+			if !strings.ContainsRune(" \t\r\n", rune(next)) {
+				b.WriteByte(next)
+				i++
+				continue
+			}
+		}
+		if c == '`' && i+1 < len(cmd) {
+			next := cmd[i+1]
+			if next == '\n' {
+				i++
+				continue
+			}
+			if next == '\r' && i+2 < len(cmd) && cmd[i+2] == '\n' {
+				i += 2
+				continue
+			}
+			if !strings.ContainsRune(" \t\r\n", rune(next)) {
+				b.WriteByte(next)
+				i++
+				continue
+			}
 		}
 		if c == '\'' || c == '"' {
 			end := strings.IndexByte(cmd[i+1:], c)

@@ -80,7 +80,11 @@ func (s *Service) findingExecTarget(ctx context.Context, session *ent.AgentSessi
 	if len(rows) == 0 {
 		return nil, false, errors.New("本轮已无有效领取的待办，禁止继续执行")
 	}
-	readOnly := commandgate.ReadOnly(cmd)
+	hostOS := ""
+	if h, err := s.DB.Asset.Get(ctx, host); err == nil && h.Os != nil {
+		hostOS = *h.Os
+	}
+	readOnly := commandgate.ReadOnlyForOS(hostOS, cmd)
 	selected := uuid.Nil
 	if len(requested) > 0 {
 		selected = requested[0]

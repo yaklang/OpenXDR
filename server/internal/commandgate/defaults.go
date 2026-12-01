@@ -70,6 +70,7 @@ var DefaultAIDeny = append([]string{
 	`\btee\s+(?:-\S+\s+)*["']?/(?:etc|boot|usr|bin|sbin|lib(?:32|64)?)(?:[/\s"']|$)`,
 	// 读密钥：shadow 与 SSH 私钥（.pub 公钥不算）
 	`/etc/g?shadow\b`,
+	`\bgetent\s+(?:[^;&|\n]*\s)?g?shadow\b`,
 	`\bid_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?(?:$|[^\w.]|\.(?:$|[^p]|p(?:$|[^u]|u(?:$|[^b]))))`,
 	// Windows（PowerShell）
 	`(?i)\b(?:Stop|Restart)-Computer\b`,
