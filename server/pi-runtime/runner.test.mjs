@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { run } from './runner.mjs';
+import { contextBudget } from './context-budget.mjs';
 
 const tool = { name: 'query', description: '查询测试数据', parameters: {
   type: 'object', properties: { sql: { type: 'string' } }, required: ['sql'], additionalProperties: false,
@@ -234,4 +235,87 @@ test('默认入口按模型关闭思考、采用指定的输出上限，并如�
     assert.deepEqual({ ...(body.chat_template_kwargs && { chat_template_kwargs: body.chat_template_kwargs }), ...(body.thinking && { thinking: body.thinking }) }, want);
     assert.equal(events.at(-1).stop_reason, 'length');
   }
+});
+
+const outputLimit = body => body.max_completion_tokens ?? body.max_tokens;
+const usageOf = (input, output) => ({ input, output, cacheRead: 0, cacheWrite: 0, totalTokens: input + output,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
+// n 次工具调用的历史，每个结果 size 字节；usage 记在每条 assistant 上
+const toolHistory = (n, size, usage) => Array.from({ length: n }, (_, i) => [
+  { role: 'assistant', api: 'openai-completions', provider: 'openxdr', model: 'test', stopReason: 'toolUse', timestamp: i * 2 + 2, usage,
+    content: [{ type: 'toolCall', id: `c${i}`, name: 'query', arguments: { sql: `select ${i}` } }] },
+  { role: 'toolResult', toolCallId: `c${i}`, toolName: 'query', isError: false, timestamp: i * 2 + 3,
+    content: [{ type: 'text', text: `结果${i} ` + 'x'.repeat(size) }] },
+]).flat();
+
+test('历史占满上下文时先折叠较早的工具结果，不把输出上限压到 1', async t => {
+  let body;
+  const apiBase = await mockModel(t, (request, res) => { body = request; completion(res, { role: 'assistant', content: '完成' }, 'stop'); });
+  const messages = [{ role: 'user', content: '开始', timestamp: 1 }, ...toolHistory(40, 16000, usageOf(0, 0))];
+  await run({ type: 'run', api_base: apiBase, model: 'test', prompt: '继续', messages, tools: [tool] }, () => {}, async () => ({}));
+  assert.ok(outputLimit(body) >= 32000, `输出上限 ${outputLimit(body)}`);
+  const results = body.messages.filter(message => message.role === 'tool').map(message => JSON.stringify(message.content));
+  assert.equal(results.length, 40); // 只改内容，调用与结果仍然配对
+  assert.match(results[0], /已折叠/);
+  assert.doesNotMatch(results.at(-1), /已折叠/);
+});
+
+test('收尾时历史已经折叠短了，不按折叠前记录的旧用量压低输出上限', async t => {
+  let body;
+  const apiBase = await mockModel(t, (request, res) => { body = request; completion(res, { role: 'assistant', content: '总结' }, 'stop'); });
+  const messages = [{ role: 'user', content: '开始', timestamp: 1 }, ...toolHistory(3, 400, usageOf(127000, 1))];
+  await run({ type: 'run', api_base: apiBase, model: 'test', prompt: '收尾', messages, tools: [tool] }, () => {}, async () => ({}));
+  assert.equal(outputLimit(body), 32768);
+});
+
+test('一轮里工具结果不断增长也始终给回复留够空间，已折叠的不再恢复', async t => {
+  const limits = [];
+  const foldedCounts = [];
+  const apiBase = await mockModel(t, (body, res) => {
+    limits.push(outputLimit(body));
+    foldedCounts.push(body.messages.filter(message => message.role === 'tool' && /已折叠/.test(JSON.stringify(message.content))).length);
+    const done = limits.length === 40;
+    completion(res, done ? { role: 'assistant', content: '完成' } : toolDelta, done ? 'stop' : 'tool_calls');
+  });
+  const events = [];
+  await run({ type: 'run', api_base: apiBase, model: 'test', prompt: '测试', tools: [tool], max_turns: 50, context_window: 65536, max_tokens: 8192 },
+    event => events.push(event), async () => ({ success: true, output: '好'.repeat(5000) }));
+  assert.equal(events.at(-1).stop_reason, 'stop');
+  assert.equal(limits.length, 40);
+  assert.ok(Math.min(...limits) >= 8192, `最低输出上限 ${Math.min(...limits)}`);
+  assert.ok(foldedCounts.at(-1) > 0);
+  assert.deepEqual(foldedCounts, [...foldedCounts].sort((a, b) => a - b));
+});
+
+test('折叠后仍放不下就说明原因，不发出注定被截断的请求', async t => {
+  let calls = 0;
+  const apiBase = await mockModel(t, (_, res) => { calls++; completion(res, { role: 'assistant', content: '4' }, 'length'); });
+  await assert.rejects(run({ type: 'run', api_base: apiBase, model: 'test', prompt: 'x'.repeat(200000), context_window: 32768 },
+    () => {}, async () => ({})), /上下文窗口 32768.*PI_CONTEXT_WINDOW/);
+  assert.equal(calls, 0);
+  await assert.rejects(run({ type: 'run', api_base: apiBase, model: 'test', prompt: '测试', context_window: 100 }, () => {}), /context_window/);
+});
+
+test('上下文预算：按实际用量修正估算，长思考与最近一批结果也能折叠', () => {
+  const text = (role, size, extra = {}) => ({ role, content: [{ type: 'text', text: 'x'.repeat(size) }], ...extra });
+  const budget = contextBudget({ contextWindow: 100000, maxTokens: 10000 });
+  const result = text('toolResult', 120000);
+  const history = [text('user', 10), text('assistant', 10), result, text('assistant', 10), text('user', 10)];
+  assert.equal(budget.fit(history)[2], result);
+  assert.equal(budget.maxTokens(), 10000);
+  // 服务端报的用量是估算的 2.5 倍：同样的历史放不下了，折叠后照样留够回复空间
+  budget.observe({ role: 'assistant', usage: { input: 100000, cacheRead: 0, cacheWrite: 0 } });
+  assert.match(budget.fit(history)[2].content[0].text, /已折叠/);
+  assert.equal(budget.maxTokens(), 10000);
+
+  const latest = contextBudget({ contextWindow: 100000, maxTokens: 10000 });
+  const thinking = { role: 'assistant', content: [{ type: 'thinking', thinking: 'x'.repeat(200000) }, { type: 'text', text: '结论' }] };
+  const view = latest.fit([text('user', 10), thinking, text('assistant', 10), text('toolResult', 400000)]);
+  assert.deepEqual(view[1].content, [{ type: 'text', text: '结论' }]);
+  assert.match(view[3].content[0].text, /已折叠/);
+  // 请求很短时模板开销占比大，不能拿来放大后面的估算
+  const short = contextBudget({ contextWindow: 100000, maxTokens: 10000 });
+  short.fit([text('user', 30)]);
+  short.observe({ role: 'assistant', usage: { input: 5000 } });
+  assert.equal(short.fit(history)[2], result);
 });

@@ -38,6 +38,7 @@ type Request struct {
 	Tools             []Tool                `json:"tools,omitempty"`
 	MaxTurns          int                   `json:"max_turns,omitempty"`
 	MaxTokens         int                   `json:"max_tokens,omitempty"`
+	ContextWindow     int                   `json:"context_window,omitempty"`
 	// Context 沙箱模式下的组内数据，沙箱里经 xdr context 读取；本地 runner 模式放在系统提示里，不用这个字段
 	Context json.RawMessage `json:"context,omitempty"`
 }
