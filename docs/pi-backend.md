@@ -116,7 +116,7 @@ Ent 实体字段采用 snake_case（例如 `group_id`、`created_at`）。
 | `GET /api/agent-sessions?groupId=...` | — | 组 viewer；最近 100 个会话 |
 | `GET /api/agent-sessions/{id}` | — | 组 viewer；单个会话状态与元数据 |
 | `GET /api/agent-sessions/{id}/messages?afterSeq=0` | — | 组 viewer；seq 升序，每页最多 1000 条，下一页传最后一条 seq |
-| `POST /api/agent-sessions/{id}/messages` | `{prompt}` | 发起人且仍为组 analyst，会话须为 idle；在后台开跑，返回 202 + `{id}` |
+| `POST /api/agent-sessions/{id}/messages` | `{prompt}` | 发起人且仍为组 analyst，对话会话须为 idle 或 failed（上一轮出错后接着发）；在后台开跑，返回 202 + `{id}` |
 | `POST /api/agent-sessions/{id}/cancel` | — | 发起人或组 admin；写入停止请求，返回 204 |
 | `GET /api/agent-reports?groupId=...` | — | 组 viewer；最近 100 个原始 Markdown 报告，每份带 `summary` 与当前用户的 `read` |
 | `GET /api/agent-reports/{id}` | — | 组 viewer；报告实体 |
@@ -133,6 +133,8 @@ Ent 实体字段采用 snake_case（例如 `group_id`、`created_at`）。
 前端轮询 `GET /api/agent-sessions/{id}` 看 `status`（running → idle/failed），
 用 `afterSeq` 增量拉取消息。停止请求写入 `cancel_requested_at`，运行所在节点每 2 秒检查一次，
 命中后取消本轮，未完成的工具调用补写结果消息，会话回到 idle 可继续追问。
+出错的会话记 `failed` 并保留原因，同样可以接着发。每次发给模型前都会整理历史：去掉没写完的回复和对不上调用的结果，
+没有结果的工具调用补上「可能已执行，先核对，禁止自动重试」；库里的记录不变。
 
 `StopReason=length/max_turns` 表示截断/轮数耗尽，不能展示为完整巡检成功。
 轮数耗尽（`max_turns`）或调查阶段到点时，服务端先补齐半截的工具调用，
