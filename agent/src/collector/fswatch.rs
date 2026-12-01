@@ -806,16 +806,22 @@ fn ino_activity(mask: u32) -> u8 {
 
 // ---------------- fanotify 路径（优先，带进程上下文） ----------------
 
-/// fanotify 运行状态：事件 fd、监控根（算深度用）、fsid -> 挂载点 fd 缓存、截断根集合。
+/// fanotify 运行状态：事件 fd、监控根（算深度用）、已打标路径及其 (dev, ino)、fsid -> 挂载点 fd 缓存、截断根集合。
 struct FaState {
     fd: RawFd,
     roots: Vec<String>,
-    marked: HashSet<String>,
+    marked: HashMap<String, (u64, u64)>,
     parent_marked: HashSet<String>,
     truncated_roots: HashSet<String>,
     mounts: HashMap<(i32, i32), RawFd>,
     warned_overflow: bool,
     warned_resolve: bool,
+}
+
+fn fa_path_id(path: &str) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    Some((meta.dev(), meta.ino()))
 }
 
 /// 初始化 fanotify：目录目标递归打标（限深且受全局总预算约束），单文件目标直接打在文件上，
@@ -836,7 +842,7 @@ fn fa_setup(targets: &[String]) -> io::Result<(FaState, usize)> {
         return Err(e);
     }
     let mut n = 0;
-    let mut marked = HashSet::new();
+    let mut marked = HashMap::new();
     let mut parent_marked = HashSet::new();
     let mut truncated_roots = HashSet::new();
     for root in targets {
@@ -888,15 +894,15 @@ fn fa_mark_tree(
     root: &str,
     max_depth: usize,
     budget: usize,
-    marked: &mut HashSet<String>,
+    marked: &mut HashMap<String, (u64, u64)>,
     parent_marked: &HashSet<String>,
 ) -> (Vec<String>, bool) {
     let remaining = budget.saturating_sub(marked.len() + parent_marked.len());
     let (dirs, truncated) =
-        collect_subdirs_filtered(root, max_depth, remaining, |p| marked.contains(p));
+        collect_subdirs_filtered(root, max_depth, remaining, |p| marked.contains_key(p));
     let mut fresh = Vec::new();
     for dir in dirs {
-        if marked.contains(&dir) {
+        if marked.contains_key(&dir) {
             continue;
         }
         let Ok(c) = std::ffi::CString::new(dir.as_str()) else {
@@ -914,7 +920,9 @@ fn fa_mark_tree(
             )
         };
         if rc == 0 {
-            marked.insert(dir.clone());
+            if let Some(id) = fa_path_id(&dir) {
+                marked.insert(dir.clone(), id);
+            }
             fresh.push(dir);
         }
     }
@@ -924,15 +932,15 @@ fn fa_mark_tree(
 /// 给单个文件打 mark（shell rc 等单文件目标），成功返回 1。
 /// 不加 FAN_MARK_ONLYDIR（那会把文件目标直接拒掉），也不带
 /// FAN_EVENT_ON_CHILD——文件没有子项，事件本来就落在本体上。
-/// 文件被删后内核自动摘 mark，删除事件本身能收到，周期补扫会为重建文件补标。
+/// 文件被删后内核自动摘 mark，删除事件本身能收到，周期补扫会为重建或原子替换的新 inode 补标。
 fn fa_mark_file(
     fd: RawFd,
     path: &str,
     budget: usize,
-    marked: &mut HashSet<String>,
+    marked: &mut HashMap<String, (u64, u64)>,
     parent_marked: &HashSet<String>,
 ) -> usize {
-    if marked.contains(path) || marked.len() + parent_marked.len() >= budget {
+    if marked.contains_key(path) || marked.len() + parent_marked.len() >= budget {
         return 0;
     }
     let Ok(c) = std::ffi::CString::new(path) else {
@@ -949,7 +957,9 @@ fn fa_mark_file(
         )
     };
     if rc == 0 {
-        marked.insert(path.to_string());
+        if let Some(id) = fa_path_id(path) {
+            marked.insert(path.to_string(), id);
+        }
         1
     } else {
         0
@@ -961,10 +971,10 @@ fn fa_mark_parent(
     fd: RawFd,
     dir: &str,
     budget: usize,
-    marked: &HashSet<String>,
+    marked: &HashMap<String, (u64, u64)>,
     parent_marked: &mut HashSet<String>,
 ) -> usize {
-    if marked.contains(dir)
+    if marked.contains_key(dir)
         || parent_marked.contains(dir)
         || marked.len() + parent_marked.len() >= budget
     {
@@ -994,7 +1004,8 @@ fn fa_mark_parent(
 /// 补标消失又出现的目标、此前内核 mark 失败的子目录以及此前因总预算满而截断的根，
 /// 全盘始终受全局 `MAX_TOTAL_WATCHES` 剩余预算约束，返回新打上 mark 的目录。
 fn fa_reconcile(st: &mut FaState) -> Vec<String> {
-    st.marked.retain(|path| std::path::Path::new(path).exists());
+    st.marked
+        .retain(|path, id| fa_path_id(path).is_some_and(|cur| cur == *id));
     st.parent_marked
         .retain(|path| std::path::Path::new(path).exists());
     let mut fresh = Vec::new();
@@ -1357,6 +1368,12 @@ fn fa_run(mut st: FaState, agent_id: &str, sink: &EventSink, stop: &Stop) {
                 && d <= MAX_DEPTH
             {
                 super::sshkeys::notify_if_relevant(&path);
+                // 若原目录被快速删建/移走重建（inode 变更），清除旧路径缓存以便立刻补打新 inode 的 mark
+                if let Some(old_id) = st.marked.get(&path)
+                    && fa_path_id(&path).is_none_or(|cur| cur != *old_id)
+                {
+                    st.marked.remove(&path);
+                }
                 let (fresh, truncated) = fa_mark_tree(
                     st.fd,
                     &path,
