@@ -268,3 +268,55 @@ func readFeedStatus(t *testing.T, ctx context.Context, f *Feeds) map[string]Feed
 	}
 	return status
 }
+
+// 从没保存过开关：可选源既不下载也不落库；管理员打开后才拉取。
+func TestFeedsOptionalOffByDefault(t *testing.T) {
+	ctx, client := testdb.New(t)
+	db, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	var optionalCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/optional.txt" {
+			optionalCalls.Add(1)
+			_, _ = w.Write([]byte("8.8.4.4\n"))
+			return
+		}
+		http.ServeFile(w, r, "testdata"+r.URL.Path)
+	}))
+	t.Cleanup(srv.Close)
+	saved := Catalog
+	t.Cleanup(func() { Catalog = saved })
+	Catalog = []Feed{
+		{ID: "feodo", URL: srv.URL + "/feodo.txt", Severity: 5, parse: parseList},
+		{ID: "netapi", URL: srv.URL + "/optional.txt", Severity: 3, Optional: true, parse: parseList},
+	}
+	f := &Feeds{DB: db, Client: client, Interval: time.Hour}
+	settings, err := f.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(settings.Enabled) != "[feodo]" {
+		t.Fatalf("未保存过时只应开启非可选源：%v", settings.Enabled)
+	}
+	if err := f.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if optionalCalls.Load() != 0 || client.Intel.Query().Where(intel.SourceEQ("feed:netapi")).ExistX(ctx) {
+		t.Fatal("未打开的可选源不应下载或落库")
+	}
+	if !client.Intel.Query().Where(intel.SourceEQ("feed:feodo")).ExistX(ctx) {
+		t.Fatal("非可选源应照常同步")
+	}
+	if err := f.SaveSettings(ctx, FeedSettings{Enabled: []string{"feodo", "netapi"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if optionalCalls.Load() != 1 || !client.Intel.Query().Where(intel.SourceEQ("feed:netapi"), intel.ValueEQ("8.8.4.4")).ExistX(ctx) {
+		t.Fatal("管理员打开后可选源应下载并落库")
+	}
+}

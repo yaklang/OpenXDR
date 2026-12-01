@@ -1361,6 +1361,8 @@ export interface IntelFeed {
   url: string
   severity: number
   enabled: boolean
+  optional: boolean
+  attribution?: string
   count: number
   hits: number
   syncedAt: string | null

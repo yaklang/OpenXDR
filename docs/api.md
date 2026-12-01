@@ -70,7 +70,7 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 | GET | `/api/intel/sources` | 自定义与导入情报按来源分组：`[{source,count}]`（不含订阅） |
 | DELETE | `/api/intel/{id}` | 删除 |
 | DELETE | `/api/intel?source=<来源>` | 撤销该来源全部条目（admin，硬删，记审计 `intel_source_deleted`），返回 `{revoked}`；来源为空或以 `feed:` 开头返回 400 |
-| GET | `/api/intel/feeds` | 情报订阅：`{feeds:[{id,name,url,severity,enabled,count,hits,syncedAt,attemptedAt,error}], hits:[命中过的订阅情报], intervalHours}`。`syncedAt` 为最近成功、`attemptedAt` 为最近尝试；配置读取失败返回 500。`/api/intel` 列表不含订阅条目 |
+| GET | `/api/intel/feeds` | 情报订阅：`{feeds:[{id,name,url,severity,enabled,optional,attribution,count,hits,syncedAt,attemptedAt,error}], hits:[命中过的订阅情报], intervalHours}`。`syncedAt` 为最近成功、`attemptedAt` 为最近尝试；配置读取失败返回 500。`/api/intel` 列表不含订阅条目 |
 | PUT | `/api/intel/feeds` | `{"enabled":["feodo",...]}` 保存开关并立即同步（admin）；必须提供数组，全部关闭用 `{"enabled":[]}`，缺失或 null 返回 400，不修改配置 |
 | POST | `/api/intel/feeds/sync` | 立即同步（admin） |
 

@@ -17,6 +17,8 @@ type feedRow struct {
 	URL         string     `json:"url"`
 	Severity    int16      `json:"severity"`
 	Enabled     bool       `json:"enabled"`
+	Optional    bool       `json:"optional"`
+	Attribution string     `json:"attribution,omitempty"`
 	Count       int        `json:"count"`
 	Hits        int        `json:"hits"`
 	SyncedAt    *time.Time `json:"syncedAt"`
@@ -63,7 +65,7 @@ func IntelFeeds(db *ent.Client, feeds *intel.Feeds) http.Handler {
 		rows := make([]feedRow, len(intel.Catalog))
 		for i, f := range intel.Catalog {
 			st := status[f.ID]
-			rows[i] = feedRow{f.ID, f.Name, f.URL, f.Severity, enabled[f.ID],
+			rows[i] = feedRow{f.ID, f.Name, f.URL, f.Severity, enabled[f.ID], f.Optional, f.Attribution,
 				bySource["feed:"+f.ID], hitsBy["feed:"+f.ID], st.SyncedAt, st.AttemptedAt, st.Error}
 		}
 		// 命中过的订阅情报：订阅是否起作用，看这里一眼就知道

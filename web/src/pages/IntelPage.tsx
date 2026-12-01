@@ -61,8 +61,12 @@ function FeedsCard() {
               onChange={on => update(f.id, on)} />]}
           >
             <List.Item.Meta
-              title={<Space wrap><span>{feedName(f, t)}</span><SeverityTag value={f.severity} /></Space>}
-              description={
+              title={<Space wrap><span>{feedName(f, t)}</span><SeverityTag value={f.severity} />
+                {f.optional && <Tag>{t('intelFeedOptional')}</Tag>}
+                {f.attribution && <Typography.Link href={f.attribution} target="_blank" rel="noopener noreferrer">{t('intelFeedAttribution')}</Typography.Link>}
+              </Space>}
+              description={<>
+                {FEED_HINT[f.id] && <div style={{ marginBottom: 4 }}>{t(FEED_HINT[f.id])}</div>}
                 <Space wrap size={12}>
                   <span>{t('intelFeedCount', { n: f.count })}</span>
                   <span>{t('intelFeedHits', { n: f.hits })}</span>
@@ -70,7 +74,7 @@ function FeedsCard() {
                   {f.error && f.attemptedAt && <span>{t('intelFeedAttempted', { time: fmtTime(f.attemptedAt) })}</span>}
                   {f.error && <Typography.Text type="danger">{t('intelFeedError', { err: f.error })}</Typography.Text>}
                 </Space>
-              }
+              </>}
             />
           </List.Item>
         )}
@@ -98,7 +102,9 @@ function FeedsCard() {
 
 // 威胁情报：命中数让每条 IOC 的价值可见，长期零命中的陈年情报该清理
 // 内置订阅源名称按 ID 走前端翻译，服务端名称只作未知源的兜底
-const FEED_KEY: Record<string, MsgKey> = { feodo: 'feedFeodo', threatfox: 'feedThreatFox', urlhaus: 'feedURLhaus', 'et-compromised': 'feedETCompromised' }
+const FEED_KEY: Record<string, MsgKey> = { feodo: 'feedFeodo', threatfox: 'feedThreatFox', urlhaus: 'feedURLhaus', 'et-compromised': 'feedETCompromised', netapi: 'feedNetAPI' }
+// 需要说明适用场景的源
+const FEED_HINT: Record<string, MsgKey> = { netapi: 'feedNetAPIHint' }
 const feedName = (f: { id: string; name: string }, t: (key: MsgKey) => string) => (FEED_KEY[f.id] ? t(FEED_KEY[f.id]) : f.name)
 
 // 情报类型：ip / domain / hash 是存储值，界面上显示成可读名称
