@@ -295,12 +295,18 @@ TCP 当前使用换行分帧；不支持 TLS Syslog 与 RFC6587 octet-counting�
 
 **情报订阅**：内置 abuse.ch Feodo Tracker（僵尸网络 C2 IP）、ThreatFox
 （近 14 天恶意软件 IP / 域名 / 哈希）、URLhaus（恶意软件分发域名）与 Emerging Threats
-（失陷主机 IP）四个公开源，默认全部开启，server 单活每 `INTEL_FEED_INTERVAL_HOURS`
+（失陷主机 IP）四个公开源默认开启，server 单活每 `INTEL_FEED_INTERVAL_HOURS`
 （默认 6）小时拉取一次。内网与保留地址不入库；ThreatFox 的 URL 只收主机是 IP 的，
 挂在 GitHub 之类公共平台上的恶意 URL 若按主机名入库会误伤正常访问；ThreatFox 认证导出是半年全量，
 只取其中最新一条往前 14 天内首次出现的条目。手工录入的同值情报
 优先；源里撤下的条目约两天后到期失效，关掉的源立即清空。在「威胁情报」页可逐个开关、
 立即同步，并直接看到哪些订阅情报命中过。server 需要能访问这些源（可经 `HTTPS_PROXY`）。
+
+另有可选源 NetAPI：近 48 小时攻击过蜜罐传感器的 IPv4，以 SSH、RDP、数据库等服务的口令猜解为主，
+每小时更新，免费、无需密钥。它**默认关闭**，需在「威胁情报」页手动打开；从没保存过订阅开关的新安装也不会自动拉取。
+它适合检测来自互联网的入站连接；开放 SSH 等公网端口的主机会持续命中互联网背景噪声，告警会明显增多。
+与其他源一样，内网与保留地址不入库。数据按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可提供，
+使用时需注明来源，控制台在该源旁链接其[说明页](https://netapi.com/compromised-ips/)。
 
 ThreatFox 与 URLhaus 需要 abuse.ch Auth-Key。在「系统设置 → 外部情报查询」保存密钥，
 或设置 `ABUSE_CH_AUTH_KEY`；控制台保存的值优先，清空后不再回退环境变量，点击恢复默认才重新使用环境变量。

@@ -46,6 +46,8 @@ func TestIntelFeedsAPI(t *testing.T) {
 		Feeds []struct {
 			ID          string
 			Enabled     bool
+			Optional    bool
+			Attribution string
 			Count       int
 			Error       string
 			SyncedAt    *time.Time
@@ -58,7 +60,12 @@ func TestIntelFeedsAPI(t *testing.T) {
 		t.Fatalf("读取订阅失败：%v", err)
 	}
 	if len(got.Feeds) != len(intel.Catalog) || !got.Feeds[0].Enabled || got.Feeds[0].Count != 1 || got.IntervalHours != 1 {
-		t.Fatalf("未保存过时内置源应全开并统计条目：%+v", got)
+		t.Fatalf("未保存过时非可选内置源应全开并统计条目：%+v", got)
+	}
+	for _, f := range got.Feeds {
+		if f.ID == "netapi" && (f.Enabled || !f.Optional || f.Attribution != "https://netapi.com/compromised-ips/") {
+			t.Fatalf("可选源 NetAPI 未保存过时应关闭并返回署名说明页：%+v", f)
+		}
 	}
 
 	if got.Feeds[0].SyncedAt == nil || !got.Feeds[0].SyncedAt.Equal(lastSuccess) || got.Feeds[0].AttemptedAt == nil || !got.Feeds[0].AttemptedAt.Equal(lastAttempt) {

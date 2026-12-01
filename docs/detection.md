@@ -153,9 +153,9 @@ sensor 与 syslog 路径结构相同，仅去重指纹与资产归属不同
   →hash；其余→domain。同来源重复导入即更新（刷新 severity 与 `expires_at`，不产生重复），
   其他来源已有的值跳过；`replace` 时同一事务内撤销该来源下本次清单没有的旧条目。
   `feed:` 前缀的来源保留给订阅，导入与按来源撤销（`DELETE /api/intel?source=`）都拒绝（`api/intel.go`）
-- **订阅**（`intel/feeds.go`）：内置 `Catalog` 四个公开源（Feodo / ThreatFox /
-  URLhaus / ET compromised）；ThreatFox 与 URLhaus 使用认证导出，前者读取单 CSV 的 ZIP，
-  压缩包与解压内容各限 50 MiB，拒绝多文件或损坏包。密钥来自外部情报配置或 `ABUSE_CH_AUTH_KEY`。开关存 `settings.intel_feeds`（从未保存过时全开），
+- **订阅**（`intel/feeds.go`）：内置 `Catalog` 五个公开源（Feodo / ThreatFox /
+  URLhaus / ET compromised / NetAPI）；ThreatFox 与 URLhaus 使用认证导出，前者读取单 CSV 的 ZIP，
+  压缩包与解压内容各限 50 MiB，拒绝多文件或损坏包。密钥来自外部情报配置或 `ABUSE_CH_AUTH_KEY`。开关存 `settings.intel_feeds`（从未保存过时开启除 `Optional` 可选源外的全部源），
   同步结果存 `settings.intel_feed_status`。仅配置记录不存在时采用默认值；读取失败、`null`、缺少 `enabled` 数组、字段类型损坏或存在未知源 ID 时终止同步，
   不请求外部源、不删除旧情报，列表接口明确返回错误。`RunLeader("intel-feeds")` 启动即同步、之后
   每 `INTEL_FEED_INTERVAL_HOURS`（默认 6）小时一次；控制台改开关或「立即同步」走同一
@@ -171,6 +171,11 @@ sensor 与 syslog 路径结构相同，仅去重指纹与资产归属不同
   ThreatFox 的 `url` 只取主机为 IP 的，避免公共平台主机名误伤。情报列表接口默认不含
   订阅条目，订阅状态与命中过的订阅情报走 `/api/intel/feeds`；`syncedAt` 仅记录最近成功，
   `attemptedAt` 记录最近尝试，失败不会刷新成功时间。旧版失败记录的成功时间无法还原时留空。
+- **可选源**：`Feed.Optional` 的源从未保存过开关时不开启，只在管理员于控制台打开后拉取。目前只有 NetAPI
+  （`https://netapi.com/api2/netapi-compromised-ips.txt`，近 48 小时攻击蜜罐传感器的 IPv4，每行一个地址，按
+  `parseList` 解析），以口令猜解为主，开放公网端口的主机会持续命中，所以默认关闭。内网与保留地址同样剔除。
+  数据为 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可，`Feed.Attribution` 指向其说明页
+  <https://netapi.com/compromised-ips/>，`/api/intel/feeds` 以 `attribution` 返回，控制台显示在源名称旁。
 
 ### 情报订阅离线验证
 

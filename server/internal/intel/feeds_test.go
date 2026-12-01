@@ -124,3 +124,29 @@ func TestParseThreatFoxRecentWindow(t *testing.T) {
 		t.Error("时间格式错误必须拒绝")
 	}
 }
+
+// 从没保存过开关时只开非可选源：可选源要管理员在控制台手动打开。
+func TestDefaultSettingsSkipOptional(t *testing.T) {
+	enabled := defaultSettings().Enabled
+	for _, feed := range Catalog {
+		on := false
+		for _, id := range enabled {
+			on = on || id == feed.ID
+		}
+		if on == feed.Optional {
+			t.Errorf("源 %s：Optional=%v 时默认开启应为 %v", feed.ID, feed.Optional, !feed.Optional)
+		}
+	}
+	var netapi *Feed
+	for i := range Catalog {
+		if Catalog[i].ID == "netapi" {
+			netapi = &Catalog[i]
+		}
+	}
+	if netapi == nil || !netapi.Optional || netapi.Attribution == "" {
+		t.Fatalf("NetAPI 源必须是可选源并带署名说明页：%+v", netapi)
+	}
+	if err := defaultSettings().validate(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -37,6 +37,10 @@ type Feed struct {
 	Name     string
 	URL      string
 	Severity int16
+	// Optional 可选源：从没保存过开关时不开启，管理员在控制台打开后才拉取。
+	Optional bool
+	// Attribution 许可要求署名的源，在控制台源旁边显示的说明页。
+	Attribution string
 	// 带密钥的下载地址仅在请求时拼接，接口仍返回公开说明页。
 	authURL  string
 	authFile string
@@ -58,6 +62,10 @@ var Catalog = []Feed{
 		URL: "https://urlhaus.abuse.ch/api/", Severity: 4, authURL: "https://urlhaus-api.abuse.ch/v2/files/exports/", authFile: "hostfile.txt", parse: parseHostsFile},
 	{ID: "et-compromised", Name: "Emerging Threats：已知失陷主机 IP",
 		URL: "https://rules.emergingthreats.net/blockrules/compromised-ips.txt", Severity: 3, parse: parseList},
+	// 以 SSH 等口令猜解为主：开放公网端口的主机会持续命中互联网背景噪声，所以默认关闭。
+	{ID: "netapi", Name: "NetAPI：近 48 小时攻击蜜罐传感器的 IP",
+		URL: "https://netapi.com/api2/netapi-compromised-ips.txt", Severity: 3, Optional: true,
+		Attribution: "https://netapi.com/compromised-ips/", parse: parseList},
 }
 
 const (
@@ -70,7 +78,7 @@ const (
 
 var errFeedEntryLimit = errors.New("情报源超过 10 万条上限")
 
-// FeedSettings 控制台保存的开关。从没保存过时内置源全部开启——没有情报等于没开碰撞。
+// FeedSettings 控制台保存的开关。从没保存过时开启除可选源外的全部内置源——没有情报等于没开碰撞。
 type FeedSettings struct {
 	Enabled []string `json:"enabled"`
 }
@@ -114,15 +122,23 @@ func (f *Feeds) Settings(ctx context.Context) (FeedSettings, error) {
 	var s FeedSettings
 	err := f.getSetting(ctx, feedSettingsKey, &s)
 	if ent.IsNotFound(err) {
-		for _, feed := range Catalog {
-			s.Enabled = append(s.Enabled, feed.ID)
-		}
-		return s, nil
+		return defaultSettings(), nil
 	}
 	if err != nil {
 		return s, err
 	}
 	return s, s.validate()
+}
+
+// defaultSettings 从没保存过开关时的配置：可选源不在其中。
+func defaultSettings() FeedSettings {
+	s := FeedSettings{Enabled: []string{}}
+	for _, feed := range Catalog {
+		if !feed.Optional {
+			s.Enabled = append(s.Enabled, feed.ID)
+		}
+	}
+	return s
 }
 
 // SaveSettings 保存开关，只认内置源 ID。
