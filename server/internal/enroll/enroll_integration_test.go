@@ -108,6 +108,11 @@ func TestEnrollIssuesBoundCertAndGuardsIdentity(t *testing.T) {
 	if _, _, err := s.Enroll(ctx, token, Request{Hostname: "db01", CSR: csr(t, "x")}); !errors.Is(err, ErrMoved) {
 		t.Errorf("不应改组：%v", err)
 	}
+	// 没归组的主机也不能凭令牌拿走，但要说清原因
+	client.Asset.Create().SetHostname("loose01").SaveX(ctx)
+	if _, _, err := s.Enroll(ctx, token, Request{Hostname: "loose01", CSR: csr(t, "x")}); !errors.Is(err, ErrNoGroup) {
+		t.Errorf("没归组的主机应提示先归组：%v", err)
+	}
 	for _, bad := range []string{"", "a b", "../x", "-x"} {
 		if _, _, err := s.Enroll(ctx, token, Request{Hostname: bad, CSR: csr(t, "x")}); !errors.Is(err, ErrHostname) {
 			t.Errorf("主机名 %q 应拒绝：%v", bad, err)
