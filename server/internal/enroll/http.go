@@ -58,7 +58,7 @@ func (s *Service) Public(dists Dists) http.Handler {
 		switch {
 		case errors.Is(err, ErrToken):
 			http.Error(w, err.Error(), http.StatusUnauthorized)
-		case errors.Is(err, ErrOnline), errors.Is(err, ErrSensor), errors.Is(err, ErrMoved):
+		case errors.Is(err, ErrOnline), errors.Is(err, ErrSensor), errors.Is(err, ErrMoved), errors.Is(err, ErrNoGroup):
 			http.Error(w, err.Error(), http.StatusConflict)
 		case errors.Is(err, ErrKind):
 			http.Error(w, err.Error(), http.StatusForbidden)

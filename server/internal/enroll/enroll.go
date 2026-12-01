@@ -53,6 +53,7 @@ var (
 	ErrOnline   = errors.New("该主机名已有在线 agent，不能重复接入；重装请先停掉旧 agent，等它失联后再装")
 	ErrSensor   = errors.New("该主机名已有在线流量探针，不能重复接入；重装请先停掉旧探针，等它失联后再装")
 	ErrMoved    = errors.New("该主机已在其他组，令牌不能改变主机所属组，请在控制台调整")
+	ErrNoGroup  = errors.New("该主机已登记但没有归组，请平台管理员先在控制台把它归入令牌所属的组，再重新接入")
 	ErrKind     = errors.New("令牌用途不符：agent 令牌只能接入 agent，流量探针令牌只能接入流量探针")
 )
 
@@ -185,7 +186,9 @@ func (s *Service) Enroll(ctx context.Context, token string, req Request) (*ent.A
 		case ent.IsNotFound(err):
 			a, err = tx.Asset.Create().SetHostname(req.Hostname).SetOs(req.OS).SetGroupID(t.GroupID).Save(ctx)
 		case err != nil:
-		case a.GroupID == nil || *a.GroupID != t.GroupID:
+		case a.GroupID == nil:
+			return ErrNoGroup
+		case *a.GroupID != t.GroupID:
 			return ErrMoved
 		case kind == KindAgent && a.AgentID != nil && time.Since(a.LastSeen) < s.OnlineWindow && a.SilentSince == nil:
 			return ErrOnline
