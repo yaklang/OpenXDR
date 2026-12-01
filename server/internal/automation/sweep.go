@@ -205,8 +205,18 @@ func (a *Auto) identify(ctx context.Context, assessments []*Assessment, now time
 		return err
 	}
 	ttl := time.Duration(a.Config.TTLDays) * 24 * time.Hour
+	type autoKey struct {
+		group uuid.UUID
+		fp    string
+		user  string
+	}
+	handled := map[autoKey]bool{}
 	for _, as := range assessments {
 		if as.KeyFP == "" {
+			continue
+		}
+		ak := autoKey{group: as.Group, fp: as.KeyFP, user: as.User}
+		if handled[ak] {
 			continue
 		}
 		var mine *ent.TrustedSource
@@ -223,6 +233,7 @@ func (a *Auto) identify(ctx context.Context, assessments []*Assessment, now time
 			if err := a.create(ctx, as, now); err != nil {
 				return err
 			}
+			handled[ak] = true
 		case mine.DeletedAt != nil || mine.RevokedAt != nil || mine.Pinned:
 			// 人否决过的、系统因结论停用的不自动加回；固定的不自动改
 			continue
@@ -233,11 +244,13 @@ func (a *Auto) identify(ctx context.Context, assessments []*Assessment, now time
 			if err := a.renew(ctx, mine, as, now, true); err != nil {
 				return err
 			}
-		case as.Renewable() && mine.ExpiresAt.Before(now.Add(ttl-24*time.Hour)):
-			// 一天续一次：续期也落审计，每轮都续会把审计刷屏
+			handled[ak] = true
+		case as.Renewable() && mine.SourceCidr != nil && *mine.SourceCidr == as.CIDR && mine.ExpiresAt.Before(now.Add(ttl-24*time.Hour)):
+			// 只对同一来源网段续期：防止同钥匙未经验证的新 IP 覆写 SourceCidr 劫持免研判豁免
 			if err := a.renew(ctx, mine, as, now, false); err != nil {
 				return err
 			}
+			handled[ak] = true
 		}
 	}
 	return nil

@@ -196,9 +196,18 @@ func FactsOf(ctx context.Context, db *ent.Client, w *World, a *ent.Asset) (Facts
 		f.UnknownServices = append(f.UnknownServices, strings.TrimSpace(key+" "+l.Process+" "+l.Path))
 	}
 
+	sameGroup := func(peer *ent.Asset) bool {
+		if peer == nil {
+			return false
+		}
+		if a.GroupID == nil || peer.GroupID == nil {
+			return a.GroupID == nil && peer.GroupID == nil
+		}
+		return *a.GroupID == *peer.GroupID
+	}
 	label := func(ip string) string {
 		if addr, err := netip.ParseAddr(ip); err == nil {
-			if peer := w.ByIP[addr]; peer != nil {
+			if peer := w.ByIP[addr]; sameGroup(peer) {
 				return peer.Hostname
 			}
 		}
@@ -245,7 +254,7 @@ func FactsOf(ctx context.Context, db *ent.Client, w *World, a *ent.Asset) (Facts
 	}
 	for _, l := range in {
 		peer := label(l.SrcIP)
-		if p := w.ByID[ptr(l.SrcAssetID)]; p != nil {
+		if p := w.ByID[ptr(l.SrcAssetID)]; sameGroup(p) {
 			peer = p.Hostname
 		}
 		f.Inbound = append(f.Inbound, fmt.Sprintf("%s → %d", peer, l.DstPort))

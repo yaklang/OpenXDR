@@ -143,13 +143,22 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 		if fresh >= maxNewFindings {
 			return "", errors.New("本轮已新登记 10 条，只登记最需要持续处理的，其余写进报告")
 		}
-		f, err = s.DB.Finding.Create().SetGroupID(session.GroupID).SetAssetID(body.Host).SetKey(body.Key).
+		tx, err := s.DB.Tx(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = tx.Rollback() }()
+		f, err = tx.Finding.Create().SetGroupID(session.GroupID).SetAssetID(body.Host).SetKey(body.Key).
 			SetTitle(body.Title).SetDetail(body.Detail).SetSeverity(body.Severity).SetSessionID(session.ID).
 			SetWorkOwner("ai").SetWorkNextCheckAt(now.Add(time.Hour)).SetWork(findings.EncodeWork(findings.Work{OriginalTitle: body.Title, OriginalProblem: body.Detail, Stage: "waiting", Plan: "先只读复查现状与影响，授权内最小修复后独立验证", WakeOn: "new_observation_or_next_check"})).Save(ctx)
 		if err != nil {
 			return "", err
 		}
-		if err := s.saveFindingPlan(ctx, session, f, body.NextStep, body.Blocker, body.EvidenceCommands, body.findingPlanOptions); err != nil {
+		txSvc := &Service{DB: tx.Client(), FindingRepairAvailable: s.FindingRepairAvailable}
+		if err := txSvc.saveFindingPlan(ctx, session, f, body.NextStep, body.Blocker, body.EvidenceCommands, body.findingPlanOptions); err != nil {
+			return "", err
+		}
+		if err := tx.Commit(); err != nil {
 			return "", err
 		}
 		return marshal(map[string]any{"id": f.ID, "status": "open", "new": true})
@@ -217,18 +226,26 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 		}
 		return marshal(map[string]any{"id": f.ID, "status": "resolved"})
 	default:
-		// 仍存在；之前被标成已修复的重新打开，刷新 FirstSeen 开启新一轮
+		// 仍存在；之前被标成已修复的重新打开，刷新 FirstSeen 开启新一轮；与计划校验同事务，失败则整体回滚不清空原备注
 		reopened := f.Status == "resolved"
-		upd := f.Update().Where(finding.StatusEQ(f.Status), finding.LastSeenEQ(f.LastSeen), findings.Snapshot(f)).SetStatus("open").SetTitle(body.Title).SetDetail(body.Detail).SetSeverity(body.Severity).
+		tx, err := s.DB.Tx(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = tx.Rollback() }()
+		upd := tx.Finding.UpdateOneID(f.ID).Where(finding.StatusEQ(f.Status), finding.LastSeenEQ(f.LastSeen), findings.Snapshot(f)).SetStatus("open").SetTitle(body.Title).SetDetail(body.Detail).SetSeverity(body.Severity).
 			SetLastSeen(now).SetSessionID(session.ID).ClearResolvedAt().ClearResolvedBy().ClearNote()
 		if reopened {
 			upd.SetFirstSeen(now)
 		}
-		err = upd.Exec(ctx)
-		if err != nil {
+		if err := upd.Exec(ctx); err != nil {
 			return "", err
 		}
-		if err := s.saveFindingPlan(ctx, session, f, body.NextStep, body.Blocker, body.EvidenceCommands, body.findingPlanOptions); err != nil {
+		txSvc := &Service{DB: tx.Client(), FindingRepairAvailable: s.FindingRepairAvailable}
+		if err := txSvc.saveFindingPlan(ctx, session, f, body.NextStep, body.Blocker, body.EvidenceCommands, body.findingPlanOptions); err != nil {
+			return "", err
+		}
+		if err := tx.Commit(); err != nil {
 			return "", err
 		}
 		return marshal(map[string]any{"id": f.ID, "status": "open", "reopened": reopened})
