@@ -174,10 +174,22 @@ func deleteZone(db *ent.Client) http.HandlerFunc {
 func assetProfile(db *ent.Client, aiEnabled func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		a, ok := getByPath(w, r, "id", "asset", db.Asset.Get)
-		if !ok || !assetInScope(w, r, db, a.ID, "viewer") {
+		if !ok {
 			return
 		}
-		world, err := assetmap.LoadWorld(r.Context(), db)
+		s, ok := requireScope(w, r, db, "viewer")
+		if !ok {
+			return
+		}
+		if !s.has(a.ID) {
+			http.Error(w, "无权查看该资产", http.StatusForbidden)
+			return
+		}
+		var scopeIDs []uuid.UUID
+		if !s.all {
+			scopeIDs = s.assets
+		}
+		world, err := assetmap.LoadWorldScoped(r.Context(), db, scopeIDs)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

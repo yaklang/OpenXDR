@@ -116,7 +116,7 @@ func EventAI(db *ent.Client, conn *sql.DB, llm *triage.LLM) http.Handler {
 		return aijob.Key{Kind: "explain", Subject: r.PathValue("id"), Variant: explainVariant(r.URL.Query().Get("lang")), Owner: auth.From(r.Context()).ID.String()}
 	}
 	mux.HandleFunc("GET /api/events/{id}/explain", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := requireScope(w, r, db, "viewer"); !ok {
+		if _, _, _, ok := load(w, r); !ok {
 			return
 		}
 		j, err := aijob.Latest(r.Context(), db, key(r))

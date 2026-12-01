@@ -185,7 +185,7 @@ func (s *Service) Enroll(ctx context.Context, token string, req Request) (*ent.A
 		case ent.IsNotFound(err):
 			a, err = tx.Asset.Create().SetHostname(req.Hostname).SetOs(req.OS).SetGroupID(t.GroupID).Save(ctx)
 		case err != nil:
-		case a.GroupID != nil && *a.GroupID != t.GroupID:
+		case a.GroupID == nil || *a.GroupID != t.GroupID:
 			return ErrMoved
 		case kind == KindAgent && a.AgentID != nil && time.Since(a.LastSeen) < s.OnlineWindow && a.SilentSince == nil:
 			return ErrOnline

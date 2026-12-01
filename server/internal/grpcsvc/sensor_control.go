@@ -132,7 +132,7 @@ func (s *SensorServer) ReportHealth(ctx context.Context, req *pb.SensorHealthReq
 	if err != nil {
 		return nil, status.Error(codes.Internal, "状态编码失败")
 	}
-	a, err := s.DB.Asset.Query().Where(asset.HostnameEQ(host), asset.SensorSeenNotNil()).First(ctx)
+	a, err := s.DB.Asset.Query().Where(asset.HostnameEQ(host), asset.SensorSeenNotNil(), asset.RetiredAtIsNil()).First(ctx)
 	if ent.IsNotFound(err) {
 		return nil, status.Error(codes.NotFound, "探针尚未注册")
 	}

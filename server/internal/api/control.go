@@ -132,7 +132,10 @@ func Control(db *ent.Client, notify func(ctx context.Context, title, body, path 
 		}
 		q := db.Fact.Query()
 		if !s.all {
-			q = q.Where(fact.Or(fact.GroupIDIsNil(), fact.GroupIDIn(s.groups...)))
+			q = q.Where(fact.Or(
+				fact.And(fact.GroupIDIsNil(), fact.AssetIDIsNil()),
+				fact.GroupIDIn(s.groups...),
+			))
 		}
 		if k := r.URL.Query().Get("kind"); k != "" {
 			q = q.Where(fact.KindEQ(k))
@@ -141,6 +144,10 @@ func Control(db *ent.Client, notify func(ctx context.Context, title, body, path 
 			q = q.Where(fact.RetiredAtIsNil())
 		}
 		if id, err := uuid.Parse(r.URL.Query().Get("assetId")); err == nil {
+			if !s.all && !s.has(id) {
+				writeJSON(w, []factRow{})
+				return
+			}
 			q = q.Where(fact.AssetIDEQ(id))
 		}
 		rows, err := q.Order(ent.Asc(fact.FieldKind), ent.Desc(fact.FieldUpdatedAt)).Limit(1000).All(r.Context())

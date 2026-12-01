@@ -15,6 +15,7 @@ import (
 	"openxdr/server/ent"
 	entasset "openxdr/server/ent/asset"
 	"openxdr/server/ent/commandpolicy"
+	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
 	entgroup "openxdr/server/ent/group"
 	"openxdr/server/ent/groupmember"
@@ -295,6 +296,10 @@ func groupAsset(db *ent.Client) http.HandlerFunc {
 				if _, err := tx.Finding.Delete().Where(finding.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
 					return err
 				}
+				// 绑定该资产的权威事实随资产迁组，避免旧组继续可见
+				if _, err := tx.Fact.Update().Where(fact.AssetIDEQ(a.ID)).SetGroupID(g.ID).Save(r.Context()); err != nil {
+					return err
+				}
 			}
 			return tx.Asset.UpdateOneID(a.ID).SetGroupID(g.ID).Exec(r.Context())
 		}); err != nil {
@@ -328,7 +333,10 @@ func ungroupAsset(db *ent.Client) http.HandlerFunc {
 			if _, err = tx.HostCredential.Delete().Where(hostcredential.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
 				return err
 			}
-			_, err = tx.Finding.Delete().Where(finding.AssetIDEQ(a.ID)).Exec(r.Context())
+			if _, err = tx.Finding.Delete().Where(finding.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
+				return err
+			}
+			_, err = tx.Fact.Update().Where(fact.AssetIDEQ(a.ID)).ClearGroupID().Save(r.Context())
 			return err
 		})
 		if err != nil {
