@@ -468,3 +468,33 @@ func TestSweepBacksOffFailedIncident(t *testing.T) {
 		t.Fatalf("退避到期后重审成功要清掉退避, calls=%d", f.calls)
 	}
 }
+
+// 模型服务整体不可用：结束本轮、不累加退避，游标照走；调用成功一次就恢复正常
+func TestSweepStopsRoundWhenModelDown(t *testing.T) {
+	f := setup(t)
+	later := f.db.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("triaged").SaveX(f.ctx)
+	f.r.Judge = func(context.Context, string, string) (Decision, error) {
+		f.calls++
+		return Decision{}, context.DeadlineExceeded
+	}
+	// 之前别的事件已连续失败到差一次
+	f.r.modelFailures = modelDownAfter - 1
+	f.r.backoff = map[uuid.UUID]sweepBackoff{f.inc.ID: {failures: 1}}
+	if err := f.r.Sweep(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.calls != 1 || f.r.cursor != f.inc.ID {
+		t.Fatalf("应在这个事件后结束本轮，不再往后审：calls=%d cursor=%s later=%s", f.calls, f.r.cursor, later.ID)
+	}
+	if b := f.r.backoff[f.inc.ID]; b.failures != 1 || time.Until(b.until) > 16*time.Minute {
+		t.Fatalf("服务故障不应加长退避：%+v", b)
+	}
+	if err := f.r.Sweep(f.ctx); err != nil || f.r.cursor != later.ID {
+		t.Fatalf("下一轮应接着往后：%v cursor=%s", err, f.r.cursor)
+	}
+	f.r.backoff, f.r.cursor = nil, uuid.Nil
+	f.r.Judge = func(context.Context, string, string) (Decision, error) { f.calls++; return approved(f.ev.ID), nil }
+	if err := f.r.Sweep(f.ctx); err != nil || f.calls != 2 || f.r.modelFailures != 0 || f.r.cursor != later.ID {
+		t.Fatalf("成功后应清零并审完整轮：%v calls=%d failures=%d", err, f.calls, f.r.modelFailures)
+	}
+}

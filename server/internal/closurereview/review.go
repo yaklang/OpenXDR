@@ -85,6 +85,8 @@ type Reviewer struct {
 	cursor   uuid.UUID
 	// backoff 单个事件审计出错后的退避，只在 Sweep 里读写（sweepMu 保护）；单活租约，放内存即可
 	backoff map[uuid.UUID]sweepBackoff
+	// modelFailures 连续失败的模型调用次数，跨事件累计、成功清零（mu 保护），见 modelDown
+	modelFailures int
 }
 
 func (r *Reviewer) rules() []*sigma.Rule {
@@ -797,8 +799,12 @@ func (r *Reviewer) judge(ctx context.Context, model string, m *material) (Decisi
 	d, err := r.Judge(judgeCtx, model, string(raw))
 	cancel()
 	if err != nil {
+		if ctx.Err() == nil {
+			r.modelFailures++
+		}
 		return Decision{}, err
 	}
+	r.modelFailures = 0
 	decisionJSON, _ := json.Marshal(d)
 	if _, err := ParseDecision(string(decisionJSON)); err != nil {
 		d = invalidDecision()
@@ -821,34 +827,51 @@ func (r *Reviewer) Sweep(ctx context.Context) error {
 		return nil
 	}
 	for _, id := range ids {
-		if err = r.sweepOne(ctx, id, now); err != nil {
+		down, err := r.sweepOne(ctx, id, now)
+		if err != nil {
 			return err
 		}
 		r.cursor = id
+		if down {
+			return nil
+		}
 	}
 	return nil
 }
 
 // sweepOne 审一个事件。取消或数据库不可用才返回错误（整轮退出、游标不动）；
-// 单个事件出错（推理超时、模型报错等）记日志并退避，不挡后面的事件
-func (r *Reviewer) sweepOne(ctx context.Context, id uuid.UUID, now time.Time) error {
+// 单个事件出错（推理超时、模型报错等）记日志并退避，不挡后面的事件。
+// down 表示模型服务多半整体不可用：结束本轮，但游标照走，真是几个坏事件连在一起也不会卡住后面的
+func (r *Reviewer) sweepOne(ctx context.Context, id uuid.UUID, now time.Time) (down bool, err error) {
 	if b, ok := r.backoff[id]; ok && now.Before(b.until) {
-		return nil
+		return false, nil
 	}
-	_, err := r.Review(ctx, id)
-	if err == nil {
+	before := r.modelFailureCount()
+	if _, err = r.Review(ctx, id); err == nil {
 		delete(r.backoff, id)
-		return nil
+		return false, nil
 	}
 	if ctx.Err() != nil {
-		return err
+		return false, err
 	}
 	if _, dbErr := r.DB.Incident.Query().Where(incident.IDEQ(id)).Exist(ctx); dbErr != nil {
-		return err
+		return false, err
 	}
-	r.fail(id, now)
-	slog.Warn("结案审计单个事件失败，退避后重试", "incident", id, "until", r.backoff[id].until, "err", err)
-	return nil
+	after := r.modelFailureCount()
+	down = after > before && after >= modelDownAfter
+	r.fail(id, now, down)
+	slog.Warn("结案审计单个事件失败，退避后重试", "incident", id, "until", r.backoff[id].until, "model_down", down, "err", err)
+	return down, nil
+}
+
+// modelDownAfter 连续这么多次模型调用失败就当作服务整体不可用。单看错误分不清：
+// 服务挂了和单个事件材料太重都可能表现为超时
+const modelDownAfter = 3
+
+func (r *Reviewer) modelFailureCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.modelFailures
 }
 
 // sweepBackoff 单个事件审计出错后的退避：首次 15 分钟，逐次翻倍，最长 6 小时
@@ -859,13 +882,16 @@ type sweepBackoff struct {
 
 const maxSweepBackoff = 6 * time.Hour
 
-func (r *Reviewer) fail(id uuid.UUID, now time.Time) {
+// fail 记一次退避。服务整体不可用不怪这个事件，不累加次数，免得服务恢复后它还要再等几小时
+func (r *Reviewer) fail(id uuid.UUID, now time.Time, down bool) {
 	if r.backoff == nil {
 		r.backoff = map[uuid.UUID]sweepBackoff{}
 	}
 	b := r.backoff[id]
-	b.failures++
-	b.until = now.Add(min(15*time.Minute<<min(b.failures-1, 5), maxSweepBackoff))
+	if !down {
+		b.failures++
+	}
+	b.until = now.Add(min(15*time.Minute<<min(max(b.failures-1, 0), 5), maxSweepBackoff))
 	r.backoff[id] = b
 }
 
