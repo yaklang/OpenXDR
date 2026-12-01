@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/internal/cmdorigin"
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/suppress"
 )
@@ -174,7 +176,7 @@ func (e *Engine) drain(ctx context.Context, now time.Time) error {
 func (e *Engine) batch(ctx context.Context, upTo time.Time) (int, error) {
 	rows, err := e.SQL.QueryContext(ctx, `SELECT id, asset_id, ts, raw->'dst_endpoint'->>'ip',
  coalesce(raw->'dst_endpoint'->>'port',''), coalesce(raw->'dst_endpoint'->>'hostname',''),
- coalesce(raw->'process'->>'name',''), coalesce(raw->'container'->>'name',''), raw ? 'platform_command'
+ coalesce(raw->'process'->>'name',''), coalesce(raw->'container'->>'name',''), coalesce(raw->'platform_command'->>'uid','')
 FROM events WHERE class_uid=4001 AND source='agent' AND asset_id IS NOT NULL
  AND ts >= $1 AND (ts, id) > ($1, $2) AND ts <= $3 AND raw->'connection_info'->>'direction'='outbound'
 ORDER BY ts, id LIMIT $4`, e.cursorTs, e.cursorID, upTo, batchLimit)
@@ -187,14 +189,14 @@ ORDER BY ts, id LIMIT $4`, e.cursorTs, e.cursorID, upTo, batchLimit)
 		id, asset uuid.UUID
 		ts        time.Time
 		conn      Conn
-		commanded bool
+		cmdUID    string
 	}
 	var buf []scanned
 	for rows.Next() {
 		var s scanned
 		var ip sql.NullString
 		if err := rows.Scan(&s.id, &s.asset, &s.ts, &ip, &s.conn.Port, &s.conn.Host,
-			&s.conn.Process, &s.conn.Container, &s.commanded); err != nil {
+			&s.conn.Process, &s.conn.Container, &s.cmdUID); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -209,25 +211,37 @@ ORDER BY ts, id LIMIT $4`, e.cursorTs, e.cursorID, upTo, batchLimit)
 		return 0, nil
 	}
 
-	// 累积前给每个被触碰的 flow 拍快照：失败时把 times 截回、conn/event 复原。
-	// 不回滚的话重读本批会让同一时刻被记两次，Periodic 的间隔统计被零间隔冲垮。
+	// 累积前给每个被触碰的 flow 拍快照：失败时把整段 times、conn/event 复原，
+	// 避免 prune 从头部截断后按旧长度切片残留下本批新追加的时刻导致零间隔。
 	type flowSnap struct {
 		existed bool
 		conn    Conn
 		event   uuid.UUID
-		times   int
+		times   []time.Time
 	}
 	snaps := map[flowKey]flowSnap{}
 	touched := map[flowKey]bool{}
 	for _, s := range buf {
-		// 平台指令拉起的连接不进基线也不报，与 UEBA 一致
-		if s.commanded || !Public(s.conn.IP) {
+		if !Public(s.conn.IP) {
 			continue
+		}
+		// 平台指令拉起的连接须经数据库核验有效期内才跳过，不盲信事件体标记
+		if s.cmdUID != "" {
+			assetID := s.asset
+			id, err := cmdorigin.Of(ctx, e.SQL, map[string]any{"platform_command": map[string]any{"uid": s.cmdUID}}, &assetID, s.ts)
+			if err != nil {
+				return len(buf), err
+			}
+			if id != nil {
+				continue
+			}
 		}
 		k := flowKey{s.asset, s.conn.Flow()}
 		if _, ok := snaps[k]; !ok {
 			if f := e.flows[k]; f != nil {
-				snaps[k] = flowSnap{existed: true, conn: f.conn, event: f.event, times: len(f.times)}
+				snaps[k] = flowSnap{existed: true, conn: f.conn, event: f.event, times: slices.Clone(f.times)}
+			} else {
+				snaps[k] = flowSnap{existed: false}
 			}
 		}
 		f := e.flows[k]
@@ -251,21 +265,18 @@ ORDER BY ts, id LIMIT $4`, e.cursorTs, e.cursorID, upTo, batchLimit)
 		}
 	}
 	if batchErr != nil {
-		// 回滚本批对 flow 状态的追加，游标不推进。prune 已淘汰的 flow 不加回：
-		// 「没有本批」的世界里它同样会被淘汰（阈值只取决于本批最后一行的时间）。
+		// 回滚本批对 flow 状态的追加，游标不推进。
 		for k, s := range snaps {
-			f := e.flows[k]
-			if f == nil {
-				continue
-			}
 			if !s.existed {
 				delete(e.flows, k)
 				continue
 			}
-			f.conn, f.event = s.conn, s.event
-			if len(f.times) > s.times {
-				f.times = f.times[:s.times]
+			f := e.flows[k]
+			if f == nil {
+				f = &flowState{}
+				e.flows[k] = f
 			}
+			f.conn, f.event, f.times = s.conn, s.event, s.times
 		}
 		return len(buf), batchErr
 	}

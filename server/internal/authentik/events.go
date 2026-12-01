@@ -143,13 +143,13 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("找不到运行 Authentik 的资产 %s：%w", p.Host, err)
 	}
-	since, err := p.cursor(ctx)
-	if err != nil {
-		return 0, err
-	}
 	var batch []event
 	var cutoff time.Time // 有截断时只发到各截断动作留下的最新一条中最早的那个时刻，游标停在这里
 	for action := range actions {
+		since, err := p.cursorFor(ctx, action)
+		if err != nil {
+			return 0, err
+		}
 		got, truncated, err := p.fetch(ctx, action, since)
 		if err != nil {
 			return 0, err
@@ -167,6 +167,7 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 	if a.Os != nil {
 		os = *a.Os
 	}
+	latestByAction := map[string]time.Time{}
 	for _, ev := range batch {
 		env, ok := envelope(ev, a.ID, os)
 		if !ok {
@@ -175,9 +176,13 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 		if err := p.Events.Publish(ctx, env); err != nil {
 			return 0, err
 		}
+		if ev.Created.After(latestByAction[ev.Action]) {
+			latestByAction[ev.Action] = ev.Created
+		}
 	}
-	if len(batch) > 0 {
-		if err := p.save(ctx, batch[len(batch)-1].Created); err != nil {
+	// 各动作独立推进游标：避免串行拉取期间先查动作的新事件被后查动作更晚的时间戳跳过
+	for action, ts := range latestByAction {
+		if err := p.saveFor(ctx, action, ts); err != nil {
 			return 0, err
 		}
 	}
@@ -255,26 +260,36 @@ func envelope(ev event, assetID uuid.UUID, assetOS string) (ingest.Envelope, boo
 	}, true
 }
 
-func (p *Poller) cursor(ctx context.Context) (time.Time, error) {
+func (p *Poller) cursorFor(ctx context.Context, action string) (time.Time, error) {
+	if t, ok, err := p.loadTimeSetting(ctx, cursorKey+"."+action); err != nil || ok {
+		return t, err
+	}
+	if t, ok, err := p.loadTimeSetting(ctx, cursorKey); err != nil || ok {
+		return t, err
+	}
+	return time.Now().Add(-firstLookback), nil
+}
+
+func (p *Poller) loadTimeSetting(ctx context.Context, key string) (time.Time, bool, error) {
 	var raw []byte
-	err := p.SQL.QueryRowContext(ctx, `SELECT value FROM settings WHERE id=$1`, cursorKey).Scan(&raw)
+	err := p.SQL.QueryRowContext(ctx, `SELECT value FROM settings WHERE id=$1`, key).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return time.Now().Add(-firstLookback), nil
+		return time.Time{}, false, nil
 	}
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
 	var t time.Time
 	if err := json.Unmarshal(raw, &t); err != nil {
-		return time.Now().Add(-firstLookback), nil
+		return time.Time{}, false, nil
 	}
-	return t, nil
+	return t, true, nil
 }
 
-func (p *Poller) save(ctx context.Context, t time.Time) error {
+func (p *Poller) saveFor(ctx context.Context, action string, t time.Time) error {
 	b, _ := json.Marshal(t)
 	_, err := p.SQL.ExecContext(ctx, `INSERT INTO settings (id, value, updated_at) VALUES ($1, $2::jsonb, now())
-ON CONFLICT (id) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, cursorKey, string(b))
+ON CONFLICT (id) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, cursorKey+"."+action, string(b))
 	return err
 }
 
