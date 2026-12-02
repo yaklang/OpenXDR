@@ -114,6 +114,20 @@ async fn agent() {
                     ));
                 }
                 if identity.is_none() {
+                    // session 缺失/损坏但 spool 残留旧身份批次时，先隔离旧缓存，避免陷入永久 5 秒重连死循环
+                    let current_id = session.agent_id.clone();
+                    let stale = delivery::access(&queue, move |spool| {
+                        Ok(spool
+                            .front()?
+                            .is_some_and(|b| b.events.iter().any(|e| e.agent_id != current_id)))
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if stale {
+                        let retired =
+                            delivery::access(&queue, |spool| spool.retire_identity()).await;
+                        eprintln!("检测到残留旧身份缓存，已移入隔离区：{retired:?}");
+                    }
                     let snapshot = session.clone();
                     delivery::access(&queue, move |spool| spool.save_session(&snapshot))
                         .await

@@ -97,26 +97,29 @@ fn tcp_dns_payload(payload: &[u8]) -> Option<&[u8]> {
 }
 
 /// 解析 DNS 报文（按 QR 位区分查询/应答），返回 true 表示解析到了合法 DNS 字段。
+/// 解析失败时不置 probed / probed_server，保证 TCP 53 上的 TLS/HTTP 隧道仍可继续回落探测。
 fn probe_dns_payload(flow: &mut Flow, payload: &[u8]) -> bool {
     let is_response = payload.get(2).is_some_and(|f| f & 0x80 != 0);
     if is_response {
-        if !flow.probed_server {
-            if let Some(resp) = parse_dns_response(payload) {
-                if flow.meta.dns_query.is_none() {
-                    flow.meta.dns_query = resp.query;
-                }
-                flow.meta.dns_rcode = Some(resp.rcode);
-                flow.meta.dns_answers = resp.answers;
-                flow.probed_server = true;
-                return true;
+        if !flow.probed_server
+            && let Some(resp) = parse_dns_response(payload)
+        {
+            if flow.meta.dns_query.is_none() {
+                flow.meta.dns_query = resp.query;
             }
+            flow.meta.dns_rcode = Some(resp.rcode);
+            flow.meta.dns_answers = resp.answers;
             flow.probed_server = true;
+            return true;
         }
         false
     } else if !flow.probed {
-        flow.meta.dns_query = parse_dns_question(payload);
-        flow.probed = true;
-        flow.meta.dns_query.is_some()
+        if let Some(q) = parse_dns_question(payload) {
+            flow.meta.dns_query = Some(q);
+            flow.probed = true;
+            return true;
+        }
+        false
     } else {
         false
     }
