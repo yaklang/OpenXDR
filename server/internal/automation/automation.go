@@ -138,12 +138,13 @@ var (
 	routineLowMedTechniques = []string{"T1222", "T1553", "T1565", "T1070.006"}
 )
 
-// syntheticWatch 不在规则库里、按自身性质列入高危例外的平台合成规则：爆破得手（凭据）、内部横向喷洒、平台自身监控与审计篡改
+// syntheticWatch 不在规则库里、按自身性质列入高危例外的平台合成规则：爆破得手（凭据）、内部横向喷洒、平台自身监控、agent 被停止（关防护）与审计篡改
 var syntheticWatch = map[string]bool{
 	sigma.RuleBruteforceSuccess:  true,
 	sigma.RuleLateralSpray:       true,
 	sigma.RuleControlPlaneChange: true,
 	sigma.RuleCoreAgentSilent:    true,
+	sigma.RuleAgentStopped:       true,
 	sigma.RuleAuditTamper:        true,
 	sigma.RuleNewSSHKey:          true,
 }

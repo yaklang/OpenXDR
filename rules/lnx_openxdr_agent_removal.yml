@@ -1,0 +1,25 @@
+title: OpenXDR Agent Uninstalled or Its Files Deleted
+id: 74a1ae5d-771a-422c-b390-cdf80f574e11
+status: experimental
+description: |
+  检测卸载 OpenXDR agent：包管理器 remove/purge/erase openxdr（apt、apt-get、aptitude、yum、dnf、zypper、
+  dpkg -r/-P、rpm -e），以及 rm 删除 agent 二进制、systemd unit（含 drop-in 目录）、接入凭据目录
+  /etc/openxdr 或本地缓存 /var/lib/openxdr。删掉这些文件，agent 下次重启就起不来。
+  平台指令触发的命中由 cmdorigin 挂到指令上；正常下线交给研判结合运维意图判断。
+author: OpenXDR
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  package_manager:
+    CommandLine|re: '(^|[\s/;&|(`''"])(apt|apt-get|aptitude|yum|dnf|zypper)\s([^;&|\n]*\s)?(remove|purge|autoremove|erase)\s[^;&|\n]*openxdr'
+  dpkg_rpm:
+    CommandLine|re: '(^|[\s/;&|(`''"])(dpkg\s([^;&|\n]*\s)?(-[a-zA-Z]*[rP][a-zA-Z]*|--remove|--purge)|rpm\s([^;&|\n]*\s)?(-[a-zA-Z]*e[a-zA-Z]*|--erase))\s[^;&|\n]*openxdr'
+  # 二进制与 unit 要整名：删升级留下的 openxdr-agent.prev 是清理，不是卸载
+  rm:
+    CommandLine|re: '(^|[\s/;&|(`''"])rm\s[^;&|\n]*((/usr/local/bin/openxdr-agent|/etc/systemd/system/openxdr-agent\.service)([\s''"]|$)|/etc/openxdr\b|/var/lib/openxdr\b)'
+  condition: package_manager or dpkg_rpm or rm
+level: high

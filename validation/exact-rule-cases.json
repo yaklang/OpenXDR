@@ -3264,5 +3264,291 @@
     },
     "hit": true,
     "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_stop/positive",
+    "rule": "1787180e-6c0f-4f1e-89b2-90223f824b32",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "systemctl",
+        "file": {
+          "path": "/usr/bin/systemctl"
+        },
+        "cmd_line": "systemctl --now disable openxdr-agent"
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_stop/negative-0",
+    "rule": "1787180e-6c0f-4f1e-89b2-90223f824b32",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "systemctl",
+        "file": {
+          "path": "/usr/bin/systemctl"
+        },
+        "cmd_line": "systemctl try-restart openxdr-agent"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_stop/negative-1",
+    "rule": "1787180e-6c0f-4f1e-89b2-90223f824b32",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "bash",
+        "file": {
+          "path": "/bin/bash"
+        },
+        "cmd_line": "bash -c 'systemctl stop nginx; systemctl status openxdr-agent'"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_stop/negative-2",
+    "rule": "1787180e-6c0f-4f1e-89b2-90223f824b32",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "pgrep",
+        "file": {
+          "path": "/usr/bin/pgrep"
+        },
+        "cmd_line": "pgrep -f openxdr-agent"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_removal/positive",
+    "rule": "74a1ae5d-771a-422c-b390-cdf80f574e11",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "yum",
+        "file": {
+          "path": "/usr/bin/yum"
+        },
+        "cmd_line": "yum erase -y openxdr-agent"
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_removal/negative-0",
+    "rule": "74a1ae5d-771a-422c-b390-cdf80f574e11",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "dpkg",
+        "file": {
+          "path": "/usr/bin/dpkg"
+        },
+        "cmd_line": "dpkg -l openxdr-agent"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_removal/negative-1",
+    "rule": "74a1ae5d-771a-422c-b390-cdf80f574e11",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "rm",
+        "file": {
+          "path": "/usr/bin/rm"
+        },
+        "cmd_line": "rm -f /usr/local/bin/openxdr-agent.prev.bak /tmp/openxdr.log"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_removal/negative-2",
+    "rule": "74a1ae5d-771a-422c-b390-cdf80f574e11",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "rm",
+        "file": {
+          "path": "/usr/bin/rm"
+        },
+        "cmd_line": "rm -f /tmp/tmp.Ab12Cd"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_unit_tamper/positive",
+    "rule": "f0d3255f-a1d2-498b-b3df-f51f3805c7d3",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 3,
+      "file": {
+        "path": "/etc/systemd/system/openxdr-agent.service"
+      },
+      "process": {
+        "pid": 77,
+        "name": "vim",
+        "file": {
+          "path": "/usr/bin/vim.basic"
+        }
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_unit_tamper/negative-0",
+    "rule": "f0d3255f-a1d2-498b-b3df-f51f3805c7d3",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 3,
+      "file": {
+        "path": "/etc/systemd/system/openxdr-agent.service"
+      },
+      "process": {
+        "pid": 10,
+        "name": "openxdr-agent",
+        "file": {
+          "path": "/usr/local/bin/openxdr-agent"
+        }
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_unit_tamper/negative-1",
+    "rule": "f0d3255f-a1d2-498b-b3df-f51f3805c7d3",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/systemd/system/openxdr-agent.service"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_openxdr_agent_unit_tamper/negative-2",
+    "rule": "f0d3255f-a1d2-498b-b3df-f51f3805c7d3",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 4,
+      "file": {
+        "path": "/etc/systemd/system/nginx.service"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "win_openxdr_agent_task_stop/positive",
+    "rule": "23bf8ab4-6a3f-4690-a83a-4973de68beec",
+    "class": 1007,
+    "os": "windows",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "schtasks.exe",
+        "file": {
+          "path": "C:\\Windows\\System32\\schtasks.exe"
+        },
+        "cmd_line": "schtasks -end -tn \"OpenXDR Agent\""
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "win_openxdr_agent_task_stop/negative-0",
+    "rule": "23bf8ab4-6a3f-4690-a83a-4973de68beec",
+    "class": 1007,
+    "os": "windows",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "powershell.exe",
+        "file": {
+          "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        },
+        "cmd_line": "powershell -c \"& ([scriptblock]::Create((irm https://xdr.example.com/api/enroll/install.ps1))) https://xdr.example.com tok\""
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "win_openxdr_agent_task_stop/negative-1",
+    "rule": "23bf8ab4-6a3f-4690-a83a-4973de68beec",
+    "class": 1007,
+    "os": "windows",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "schtasks.exe",
+        "file": {
+          "path": "C:\\Windows\\System32\\schtasks.exe"
+        },
+        "cmd_line": "schtasks /end /tn \"GoogleUpdateTaskMachineUA\""
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "win_openxdr_agent_task_stop/negative-2",
+    "rule": "23bf8ab4-6a3f-4690-a83a-4973de68beec",
+    "class": 1007,
+    "os": "windows",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "name": "taskkill.exe",
+        "file": {
+          "path": "C:\\Windows\\System32\\taskkill.exe"
+        },
+        "cmd_line": "taskkill /f /im openxdr-tray.exe"
+      }
+    },
+    "hit": false,
+    "signal": false
   }
 ]

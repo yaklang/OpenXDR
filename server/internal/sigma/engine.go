@@ -724,6 +724,10 @@ const RuleControlPlaneChange = "xdr:control-plane-change"
 // RuleCoreAgentSilent 跑着 OpenXDR server 的核心节点上 agent 不再上报：拿下节点后先停 agent 是常见动作。逻辑在 internal/selfwatch
 const RuleCoreAgentSilent = "xdr:core-agent-silent"
 
+// RuleAgentStopped agent 被单独停止后一直没回来：停止前最后一次上报带了停止告知（谁、什么信号、系统状态）且不是主机关机。
+// ATT&CK：defense-evasion，T1562.001（关防护）。逻辑在 internal/liveness
+const RuleAgentStopped = "xdr:agent-stopped"
+
 // RuleAuditTamper 审计链断开：已封存的审计被改或被删。逻辑在 internal/auditchain
 const RuleAuditTamper = "xdr:audit-tamper"
 
@@ -734,6 +738,7 @@ var syntheticTitles = map[string]string{
 	RuleAuditTamper:        "审计记录被改或被删",
 	RuleControlPlaneChange: "平台控制面配置被改",
 	RuleCoreAgentSilent:    "平台节点 agent 停止上报",
+	RuleAgentStopped:       "agent 被停止",
 	RuleBruteforceSuccess:  "多次失败后登录成功（爆破得手）",
 	RuleLateralSpray:       "纳管主机对多台纳管主机口令喷洒",
 	RuleNewProcess:         "新进程首次出现",

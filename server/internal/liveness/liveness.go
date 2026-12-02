@@ -71,21 +71,37 @@ func (w *Watcher) sweep(ctx context.Context, now time.Time) error {
 		return err
 	}
 
-	if len(silent) > 0 {
-		lines := make([]string, len(silent))
-		for i, a := range silent {
+	var stopped, gone []*ent.Asset
+	for _, a := range silent {
+		if s := stoppingOf(a); s != nil && !s.Shutdown {
+			stopped = append(stopped, a)
+		} else {
+			gone = append(gone, a)
+		}
+	}
+	if err := w.stopped(ctx, stopped, now); err != nil {
+		return err
+	}
+
+	if len(gone) > 0 {
+		lines := make([]string, len(gone))
+		for i, a := range gone {
 			lines[i] = fmt.Sprintf("%s：最后心跳 %s（%s 前）", a.Hostname,
 				a.LastSeen.Local().Format("01-02 15:04"), since(now, a.LastSeen))
+			// 停止前 agent 报了主机关机：是关机或重启没回来，不是 agent 被单独停掉，不出告警
+			if s := stoppingOf(a); s != nil {
+				lines[i] += "，主机关机或重启（" + s.describe() + "）"
+			}
 		}
 		// 先通知后落标记：推送失败下轮重试，不能让失联悄悄过去
-		if err := w.Notify(ctx, fmt.Sprintf("%d 台主机失联", len(silent)),
+		if err := w.Notify(ctx, fmt.Sprintf("%d 台主机失联", len(gone)),
 			strings.Join(lines, "\n")+"\n采集与检测已中断，请检查 agent 或网络", "/assets"); err != nil {
 			return err
 		}
-		if err := w.DB.Asset.Update().Where(asset.IDIn(ids(silent)...)).SetSilentSince(now).Exec(ctx); err != nil {
+		if err := w.DB.Asset.Update().Where(asset.IDIn(ids(gone)...)).SetSilentSince(now).Exec(ctx); err != nil {
 			return err
 		}
-		slog.Warn("主机失联", "count", len(silent))
+		slog.Warn("主机失联", "count", len(gone))
 	}
 
 	if len(back) > 0 {

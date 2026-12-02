@@ -314,6 +314,55 @@ go -C server test -tags integration -p 1 ./internal/intel ./internal/api -run 'T
 - 已知局限：只有入库处理器路径（旧的无事件总线 gRPC 路径没有）；来源是地址，NAT 后面的主机、地址漂移认不出；
   源主机上的平台指令拉起的 ssh 失败在受害方看不出来源，照常计数。
 
+## agent 被停止与失联（`server/internal/liveness`、`rules/*openxdr_agent*`）
+
+拿下主机后先停 agent 是常见动作。只看「多久没心跳」，被停和断网、崩溃分不开，优先级也一样低。
+目标是「动了就被看见、看见就高优先级」，不追求挡住 root / 管理员。
+
+**停止告知**：agent 收到 SIGTERM / SIGINT（Windows 控制台 CTRL_C / CTRL_BREAK）时最后报一次健康快照，带可选字段
+`stopping: {atUnixMs, signal, senderPid, senderComm, systemState, shutdown}`（发送方 pid 为 0 表示拿不到；
+`shutdown` 由 agent 按 `systemctl is-system-running` = `stopping` 判定，`degraded` 不算关机）。平时快照不带这个字段。
+`grpcsvc/health.go` 严格校验（信号只认这四种、停止时刻与采样时刻相差不超过 5 分钟、文字有界且不含控制字符），
+不合格整份拒绝；通过的随 `collector_health` 原样落库，资产列表接口的 `collectorHealth.stopping` 配合 `silentSince` 即可显示「被停止」。
+
+**失联时才判**（巡视器启动先等满 `AGENT_SILENT_MINUTES` 的约束不变）：失联的资产看最后一份快照——
+
+| 快照 | 处理 |
+|---|---|
+| 有 `stopping`，`shutdown=false` | 落一条 `xdr:agent-stopped`（4 级，告警时间取停止时刻，与同一时刻的停服命令告警进同一关联窗口），正文写谁（senderComm/pid）、什么信号、何时停、系统状态；进关联与研判，研判结合运维意图、维护窗口与平台指令判断。单独推「N 台主机 agent 被停止」。同一次停止只落一条（推送失败重试也不重复） |
+| 有 `stopping`，`shutdown=true` | 主机关机或重启没回来：照常推「N 台主机失联」，该行注明关机，不出告警 |
+| 没有，或告知之后指令通道又刷过一分钟以上心跳（停下的那个进程之后 agent 又起来过） | 原有失联逻辑 |
+
+`systemctl restart`、自动升级、维护重启都会在失联阈值内回来，等不到判定，不会告警。恢复后下一份快照不带 `stopping`，自然覆盖。
+`xdr:agent-stopped` 列入已知自动化的高危例外（关防护），从运维自动化来源来的也照常研判。平台节点上同时还有
+`xdr:core-agent-silent`（selfwatch，5 分钟），两者各自独立。
+
+**检测规则**（平台指令拉起的命中由 cmdorigin 挂到指令上、不进研判，无需额外豁免；运维意图交给研判）：
+
+- `lnx_openxdr_agent_stop`（high，T1562.001 / T1489）：`systemctl stop|disable|mask|kill … openxdr-agent`、
+  `service openxdr-agent stop`、`pkill|killall … openxdr`、`sh -c` 里 `kill $(pidof|pgrep … openxdr)`。不跨 `; & |` 拼接；
+  `restart`、`status` 不算。直接 `kill <pid>` 只有数字，认不出目标，不写
+- `lnx_openxdr_agent_removal`（high，T1562.001）：包管理器 remove/purge/erase openxdr、`dpkg -r/-P`、`rpm -e`，
+  `rm` 删二进制、unit、`/etc/openxdr`（接入凭据）、`/var/lib/openxdr`（本地缓存）
+- `lnx_openxdr_agent_unit_tamper`（medium，T1562.001，file_event）：`/etc/systemd/system/openxdr-agent.service` 被改、删、移走，
+  或 drop-in 目录有任何变动；写者是 openxdr-agent 自己的排除（agent 升级只换二进制，不碰 unit）。inotify 兜底没有进程上下文，
+  重跑一键安装也会改写 unit，所以只定 medium。二进制 `/usr/local/bin` 不在 agent 默认文件监控目录里，没有文件规则
+- `win_openxdr_agent_task_stop`（high，T1562.001 / T1489）：计划任务「OpenXDR Agent」被 `schtasks /end|/delete|/change … /disable`、
+  `Stop-|Disable-|Unregister-ScheduledTask`，以及 `taskkill`、`Stop-Process` 指向 openxdr-agent
+
+语料在 `validation/openxdr_agent_tamper.yml`（含重启、查状态、查任务等良性对照）与 `validation/exact-rule-cases.json`。
+
+**自维持**：一键安装生成的 unit 带 `StartLimitIntervalSec=0`，被反复杀也一直拉起（已装主机重跑安装脚本才生效）；
+Windows 计划任务本来就有失败重启（999 次 / 1 分钟）与每分钟检查一次的触发器。
+
+**局限**：
+
+- SIGKILL（`kill -9`、`systemctl kill -s KILL`）收不到任何信号，没有停止告知，只剩命令规则与普通失联兜底
+- Windows 计划任务 `/end` 与 `taskkill /f` 是 TerminateProcess，同样来不及告知，靠规则与失联兜底；下一阶段改为标准 Windows 服务，
+  能区分服务停止与关机前通知
+- 停止告知是 agent 自报的，拿下主机的 root 可以伪造或不发；它只用于把失联往「更可疑」的方向区分，不用于豁免
+- 规则看不到的手法（改二进制、`chmod -x`、改 `/etc/openxdr/agent.env`、通过 API 直接 TerminateProcess）只能靠失联兜底
+
 ## 平台指令触发的告警（`server/internal/cmdorigin`）
 
 平台自己下发的指令（人工或 AI 的 exec）在主机上跑巡检、取证命令，常常命中侦察、端口探测之类的规则——
@@ -753,7 +802,8 @@ POST /api/commands → Hub.Issue 落 command 行并发往 agent 指令通道
 - 主机失联（`server/internal/liveness`）：agent 指令通道在线时每分钟刷新 `last_seen`；
   超过 `AGENT_SILENT_MINUTES`（默认 10）没有心跳推一次「N 台主机失联」，恢复推一次
   「N 台主机恢复」，同一次失联只推一次（`assets.silent_since`）。巡视器启动后先等满
-  该时长再判定，避免 server 重启期间把整片主机报成失联
+  该时长再判定，避免 server 重启期间把整片主机报成失联。最后一份快照带停止告知的，单独停 agent 推「N 台主机 agent 被停止」
+  并出告警，主机关机在失联通知里注明（见「agent 被停止与失联」）
 
 ## 数据保留（`server/internal/janitor`）
 

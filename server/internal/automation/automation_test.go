@@ -81,6 +81,7 @@ func TestWatch(t *testing.T) {
 		sigma.RuleLateralSpray:       true,
 		sigma.RuleControlPlaneChange: true,
 		sigma.RuleCoreAgentSilent:    true,
+		sigma.RuleAgentStopped:       true,
 		sigma.RuleAuditTamper:        true,
 		sigma.RuleNewSSHKey:          true,
 	}
@@ -96,7 +97,7 @@ func TestWatch(t *testing.T) {
 		"intel:ip:1.2.3.4": true, "不在命中列表里": false,
 		sigma.RuleLateralSpray: true, sigma.RuleBruteforceSuccess: true,
 		sigma.RuleControlPlaneChange: true, sigma.RuleCoreAgentSilent: true, sigma.RuleAuditTamper: true, sigma.RuleNewSSHKey: true,
-		sigma.RuleNewProcess: false,
+		sigma.RuleAgentStopped: true, sigma.RuleNewProcess: false,
 	}
 	for id, want := range known {
 		if got := KnownCritical(id, rules); got != want {
