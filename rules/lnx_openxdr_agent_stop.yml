@@ -1,0 +1,31 @@
+title: OpenXDR Agent Stopped, Disabled or Killed
+id: 1787180e-6c0f-4f1e-89b2-90223f824b32
+status: experimental
+description: |
+  检测停止、禁用、屏蔽或杀掉 OpenXDR agent 的命令：systemctl stop/disable/mask/kill openxdr-agent、
+  service openxdr-agent stop、pkill/killall openxdr（pkill 按名字模式匹配，openxdr 就能杀到 agent），
+  以及 sh -c 里 kill $(pidof|pgrep … openxdr)。拿下主机后先让 XDR 失明是常见动作。
+  直接 kill <pid> 只看得到数字，无法可靠认出目标，靠 agent 停止告知与失联巡视兜底（xdr:agent-stopped）。
+  平台指令触发的命中由 cmdorigin 挂到指令上；运维停服、维护交给研判结合运维意图与维护窗口判断。
+  systemctl restart、status 不算。
+author: OpenXDR
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+  - attack.impact
+  - attack.t1489
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  # 不跨 ; & | 换行：别的命令里的 stop 不能和后面查 openxdr-agent 日志的命令拼成一条
+  systemctl:
+    CommandLine|re: '(^|[\s/;&|(`''"])systemctl\s([^;&|\n]*\s)?(stop|disable|mask|kill)\s([^;&|\n]*\s)?[''"]?openxdr-agent'
+  service:
+    CommandLine|re: '(^|[\s/;&|(`''"])service\s+openxdr-agent\s+stop\b'
+  pkill:
+    CommandLine|re: '(^|[\s/;&|(`''"])(pkill|killall)\s[^;&|\n]*openxdr'
+  kill_lookup:
+    CommandLine|re: '(^|[\s;&|(`''"])kill\s[^;&|\n]*\$\(\s*(pidof|pgrep)\s[^)]*openxdr'
+  condition: systemctl or service or pkill or kill_lookup
+level: high

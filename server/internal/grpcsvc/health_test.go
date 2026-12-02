@@ -2,6 +2,7 @@ package grpcsvc
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -62,5 +63,47 @@ func TestHealthValidation(t *testing.T) {
 	}
 	if _, err := parseHealth(string(raw)+" {}", now); err == nil {
 		t.Fatal("接受多个 JSON 对象")
+	}
+}
+
+// 停止告知：契约字段原样落进快照（camelCase），信号、类型、长度、时刻不对的整份拒绝
+func TestHealthStopping(t *testing.T) {
+	now := time.Now()
+	base := collectorHealth{BootID: uuid.NewString(), Sequence: 9, ReportedUnixMs: now.UnixMilli(), Capabilities: map[string]capability{}}
+	head, _ := json.Marshal(base)
+	with := func(stop string) string {
+		return strings.TrimSuffix(string(head), "}") + `,"stopping":` + stop + `}`
+	}
+	at := now.UnixMilli()
+	good := fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGTERM","senderPid":1,"senderComm":"systemd","systemState":"running","shutdown":false}`, at)
+	parsed, err := parseHealth(with(good), now)
+	if err != nil || parsed.Stopping == nil || *parsed.Stopping != (stopping{AtUnixMs: at, Signal: "SIGTERM", SenderPid: 1, SenderComm: "systemd", SystemState: "running"}) {
+		t.Fatalf("停止告知丢失: %+v %v", parsed.Stopping, err)
+	}
+	out, _ := json.Marshal(parsed)
+	if !strings.Contains(string(out), `"stopping":{"atUnixMs":`) || !strings.Contains(string(out), `"senderComm":"systemd"`) {
+		t.Fatalf("落库字段名应保持 camelCase: %s", out)
+	}
+	if parsed, err := parseHealth(string(head), now); err != nil || parsed.Stopping != nil {
+		t.Fatalf("平时不带 stopping: %+v %v", parsed.Stopping, err)
+	}
+	if out, _ := json.Marshal(collectorHealth{}); strings.Contains(string(out), "stopping") {
+		t.Fatalf("没有停止告知时不应写出 stopping: %s", out)
+	}
+	for _, bad := range []string{
+		fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGKILL","senderPid":0,"senderComm":"","systemState":"","shutdown":false}`, at),
+		fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGTERM","senderPid":-1,"senderComm":"","systemState":"","shutdown":false}`, at),
+		fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGTERM","senderPid":4294967296,"senderComm":"","systemState":"","shutdown":false}`, at),
+		fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGTERM","senderPid":0,"senderComm":"","systemState":"","shutdown":"yes"}`, at),
+		fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGTERM","senderPid":0,"senderComm":"%s","systemState":"","shutdown":false}`, at, strings.Repeat("a", 257)),
+		fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGTERM","senderPid":0,"senderComm":"bash\nfake","systemState":"","shutdown":false}`, at),
+		fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGTERM","senderPid":0,"senderComm":"","systemState":"%s","shutdown":false}`, at, strings.Repeat("s", 65)),
+		fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGTERM","senderPid":0,"senderComm":"","systemState":"","shutdown":false}`, now.Add(-10*time.Minute).UnixMilli()),
+		fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGTERM","senderPid":0,"senderComm":"","systemState":"","shutdown":false,"exitCode":0}`, at),
+		`"SIGTERM"`,
+	} {
+		if _, err := parseHealth(with(bad), now); err == nil {
+			t.Fatalf("接受无效停止告知: %s", bad)
+		}
 	}
 }

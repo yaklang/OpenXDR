@@ -1,0 +1,40 @@
+title: OpenXDR Agent Scheduled Task Ended, Disabled or Deleted, or Process Killed
+id: 23bf8ab4-6a3f-4690-a83a-4973de68beec
+status: experimental
+description: |
+  Windows 上 agent 以计划任务「OpenXDR Agent」常驻。检测结束、删除或禁用这个任务：
+  schtasks /end、/delete、/change … /disable，PowerShell Stop-/Disable-/Unregister-ScheduledTask，
+  以及 taskkill、Stop-Process 直接杀 openxdr-agent 进程。schtasks /end 是直接终止进程，agent 来不及告知停止，
+  只能靠本规则与失联巡视兜底。平台指令触发的命中由 cmdorigin 挂到指令上；
+  重跑一键安装脚本在脚本块内部停任务，进程命令行里没有这些字样，不会命中。
+author: OpenXDR
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+  - attack.impact
+  - attack.t1489
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  task:
+    CommandLine|contains: 'OpenXDR'
+  schtasks:
+    CommandLine|contains: 'schtasks'
+  schtasks_end:
+    CommandLine|re: '(?i)\s[/-](end|delete)\b'
+  schtasks_disable:
+    CommandLine|re: '(?i)\s[/-]change\b.*\s[/-]disable\b'
+  powershell_task:
+    CommandLine|contains:
+      - 'Stop-ScheduledTask'
+      - 'Disable-ScheduledTask'
+      - 'Unregister-ScheduledTask'
+  process_kill:
+    CommandLine|contains:
+      - 'taskkill'
+      - 'Stop-Process'
+  agent_process:
+    CommandLine|contains: 'openxdr-agent'
+  condition: (task and ((schtasks and (schtasks_end or schtasks_disable)) or powershell_task)) or (process_kill and agent_process)
+level: high

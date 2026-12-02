@@ -1,0 +1,30 @@
+title: OpenXDR Agent Systemd Unit Modified or Deleted
+id: f0d3255f-a1d2-498b-b3df-f51f3805c7d3
+status: experimental
+description: |
+  检测 openxdr-agent 的 systemd unit 与 drop-in（/etc/systemd/system/openxdr-agent.service*）被改写、删除或移走，
+  以及新建 drop-in——改 ExecStart、加 Restart=no 都能让 agent 下次起不来或起来就退。
+  agent 文件监控默认盯 /etc/systemd/system，unit 在覆盖范围内；二进制 /usr/local/bin/openxdr-agent 默认不在监控目录里，
+  删改二进制只能靠命令行规则（lnx_openxdr_agent_removal）与停止告知、失联兜底，这里不写。
+  agent 自身升级只换二进制、不碰 unit；fanotify 路径带进程上下文，写者是 openxdr-agent 自己的排除。
+  inotify 兜底路径没有进程上下文，重跑一键安装脚本也会改写 unit，所以定 medium，交给关联与研判看上下文。
+author: OpenXDR
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+logsource:
+  category: file_event
+  product: linux
+detection:
+  unit:
+    TargetFilename|startswith: '/etc/systemd/system/openxdr-agent.service'
+  changed:
+    activity_id:
+      - 3
+      - 4
+  dropin:
+    TargetFilename|startswith: '/etc/systemd/system/openxdr-agent.service.d/'
+  self:
+    Image|endswith: '/openxdr-agent'
+  condition: ((unit and changed) or dropin) and not self
+level: medium

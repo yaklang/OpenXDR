@@ -69,6 +69,8 @@ cat >"$UNIT" <<'UNIT'
 Description=OpenXDR endpoint agent
 After=network-online.target
 Wants=network-online.target
+# 永不放弃重启：默认 10 秒内起 5 次就停手，被反复 kill 或依赖抖动时 agent 会一直停着
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

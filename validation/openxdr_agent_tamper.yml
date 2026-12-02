@@ -1,0 +1,380 @@
+# OpenXDR agent 被停、被禁、被卸、unit 被改。规则：rules/lnx_openxdr_agent_*.yml、rules/win_openxdr_agent_task_stop.yml；
+# 停止后迟迟不回来另由失联巡视出 xdr:agent-stopped（docs/detection.md「agent 被停止与失联」）。
+technique: T1562.001
+name: Impair Defenses - Stop or Remove OpenXDR Agent
+cases:
+  - name: "systemctl stop openxdr-agent"
+    source: "atomic T1562.001（停 EDR 服务）"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "systemctl"
+        file:
+          path: "/usr/bin/systemctl"
+        cmd_line: "systemctl stop openxdr-agent"
+
+  - name: "sudo systemctl disable --now openxdr-agent.service"
+    source: "atomic T1562.001"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "sudo"
+        file:
+          path: "/usr/bin/sudo"
+        cmd_line: "sudo systemctl disable --now openxdr-agent.service"
+
+  - name: "systemctl mask openxdr-agent（防止被拉起）"
+    source: "atomic T1562.001"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "systemctl"
+        file:
+          path: "/usr/bin/systemctl"
+        cmd_line: "systemctl mask openxdr-agent"
+
+  - name: "systemctl kill -s SIGKILL openxdr-agent"
+    technique: T1489
+    source: "atomic T1489"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "systemctl"
+        file:
+          path: "/usr/bin/systemctl"
+        cmd_line: "systemctl kill -s SIGKILL openxdr-agent.service"
+
+  - name: "service openxdr-agent stop"
+    technique: T1489
+    source: "atomic T1489"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "service"
+        file:
+          path: "/usr/sbin/service"
+        cmd_line: "service openxdr-agent stop"
+
+  - name: "pkill -9 -f openxdr-agent"
+    source: "atomic T1562.001（pkill 安全软件）"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "pkill"
+        file:
+          path: "/usr/bin/pkill"
+        cmd_line: "pkill -9 -f openxdr-agent"
+
+  - name: "pkill openxdr（名字模式匹配到 agent）"
+    source: "atomic T1562.001"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "pkill"
+        file:
+          path: "/usr/bin/pkill"
+        cmd_line: "pkill openxdr"
+
+  - name: "killall openxdr-agent"
+    source: "atomic T1562.001"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "killall"
+        file:
+          path: "/usr/bin/killall"
+        cmd_line: "killall -9 openxdr-agent"
+
+  - name: "sh -c 里 kill $(pidof openxdr-agent)"
+    source: "入侵脚本常见写法"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "sh"
+        file:
+          path: "/bin/sh"
+        cmd_line: "sh -c 'kill -9 $(pidof openxdr-agent)'"
+
+  - name: "apt-get purge openxdr-agent"
+    source: "atomic T1562.001（卸载安全软件）"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "apt-get"
+        file:
+          path: "/usr/bin/apt-get"
+        cmd_line: "apt-get purge -y openxdr-agent"
+
+  - name: "dpkg -P openxdr-agent"
+    source: "atomic T1562.001"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "dpkg"
+        file:
+          path: "/usr/bin/dpkg"
+        cmd_line: "dpkg -P openxdr-agent"
+
+  - name: "rpm -e openxdr-agent"
+    source: "atomic T1562.001"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "rpm"
+        file:
+          path: "/usr/bin/rpm"
+        cmd_line: "rpm -ev openxdr-agent"
+
+  - name: "dnf remove openxdr-agent"
+    source: "atomic T1562.001"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "dnf"
+        file:
+          path: "/usr/bin/dnf"
+        cmd_line: "dnf remove -y openxdr-agent"
+
+  - name: "rm 删除 agent 二进制与 unit"
+    source: "atomic T1562.001（删安全软件文件）"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "rm"
+        file:
+          path: "/usr/bin/rm"
+        cmd_line: "rm -f /usr/local/bin/openxdr-agent /etc/systemd/system/openxdr-agent.service"
+
+  - name: "rm -rf /etc/openxdr（删接入凭据）"
+    source: "atomic T1562.001"
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: "rm"
+        file:
+          path: "/usr/bin/rm"
+        cmd_line: "rm -rf /etc/openxdr"
+
+  - name: "systemctl restart openxdr-agent（良性对照：重启很快回来）"
+    source: "运维日常"
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      process:
+        name: "systemctl"
+        file:
+          path: "/usr/bin/systemctl"
+        cmd_line: "systemctl restart openxdr-agent"
+
+  - name: "systemctl status openxdr-agent（良性对照）"
+    source: "运维日常"
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      process:
+        name: "systemctl"
+        file:
+          path: "/usr/bin/systemctl"
+        cmd_line: "systemctl status openxdr-agent --no-pager"
+
+  - name: "journalctl -u openxdr-agent（良性对照）"
+    source: "运维日常"
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      process:
+        name: "journalctl"
+        file:
+          path: "/usr/bin/journalctl"
+        cmd_line: "journalctl -u openxdr-agent -n 50 --no-pager"
+
+  - name: "停别的服务再查 agent 日志（良性对照：不跨命令拼接）"
+    source: "运维日常"
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      process:
+        name: "bash"
+        file:
+          path: "/bin/bash"
+        cmd_line: "bash -c 'systemctl stop nginx && journalctl -u openxdr-agent -n 20'"
+
+  - name: "pgrep openxdr-agent（良性对照：只查不杀）"
+    source: "监控脚本"
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      process:
+        name: "pgrep"
+        file:
+          path: "/usr/bin/pgrep"
+        cmd_line: "pgrep -a openxdr-agent"
+
+  - name: "ls agent 二进制（良性对照）"
+    source: "运维日常"
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      process:
+        name: "ls"
+        file:
+          path: "/usr/bin/ls"
+        cmd_line: "ls -l /usr/local/bin/openxdr-agent /etc/openxdr"
+
+  - name: "删除 agent 的 systemd unit（fanotify 带进程）"
+    source: "atomic T1562.001"
+    class: 1001
+    os: linux
+    event:
+      activity_id: 4
+      file:
+        path: "/etc/systemd/system/openxdr-agent.service"
+      process:
+        pid: 4242
+        name: "rm"
+        file:
+          path: "/usr/bin/rm"
+
+  - name: "新建 drop-in 覆盖 agent 的 ExecStart（inotify 无进程）"
+    source: "atomic T1562.001"
+    class: 1001
+    os: linux
+    event:
+      activity_id: 1
+      file:
+        path: "/etc/systemd/system/openxdr-agent.service.d/override.conf"
+
+  - name: "schtasks /end 结束 agent 任务"
+    technique: T1489
+    source: "atomic T1489"
+    class: 1007
+    os: windows
+    event:
+      process:
+        name: "schtasks.exe"
+        file:
+          path: "C:\\Windows\\System32\\schtasks.exe"
+        cmd_line: "schtasks /end /tn \"OpenXDR Agent\""
+
+  - name: "schtasks /change /disable 禁用 agent 任务"
+    source: "atomic T1562.001"
+    class: 1007
+    os: windows
+    event:
+      process:
+        name: "schtasks.exe"
+        file:
+          path: "C:\\Windows\\System32\\schtasks.exe"
+        cmd_line: "schtasks.exe /Change /TN \"OpenXDR Agent\" /Disable"
+
+  - name: "schtasks /delete 删除 agent 任务"
+    source: "atomic T1562.001"
+    class: 1007
+    os: windows
+    event:
+      process:
+        name: "schtasks.exe"
+        file:
+          path: "C:\\Windows\\System32\\schtasks.exe"
+        cmd_line: "schtasks /delete /tn \"OpenXDR Agent\" /f"
+
+  - name: "Disable-ScheduledTask OpenXDR"
+    source: "atomic T1562.001"
+    class: 1007
+    os: windows
+    event:
+      process:
+        name: "powershell.exe"
+        file:
+          path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        cmd_line: "powershell -NoProfile -Command \"Disable-ScheduledTask -TaskName 'OpenXDR Agent'\""
+
+  - name: "Unregister-ScheduledTask OpenXDR"
+    source: "atomic T1562.001"
+    class: 1007
+    os: windows
+    event:
+      process:
+        name: "powershell.exe"
+        file:
+          path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        cmd_line: "powershell -c \"Stop-ScheduledTask -TaskName 'OpenXDR Agent'; Unregister-ScheduledTask -TaskName 'OpenXDR Agent' -Confirm:$false\""
+
+  - name: "taskkill openxdr-agent"
+    source: "atomic T1562.001（taskkill 安全软件）"
+    class: 1007
+    os: windows
+    event:
+      process:
+        name: "taskkill.exe"
+        file:
+          path: "C:\\Windows\\System32\\taskkill.exe"
+        cmd_line: "taskkill /f /im openxdr-agent.exe"
+
+  - name: "Stop-Process openxdr-agent"
+    source: "atomic T1562.001"
+    class: 1007
+    os: windows
+    event:
+      process:
+        name: "powershell.exe"
+        file:
+          path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        cmd_line: "powershell -c \"Stop-Process -Name openxdr-agent -Force\""
+
+  - name: "schtasks /query agent 任务（良性对照）"
+    source: "运维日常"
+    class: 1007
+    os: windows
+    expect: undetected
+    event:
+      process:
+        name: "schtasks.exe"
+        file:
+          path: "C:\\Windows\\System32\\schtasks.exe"
+        cmd_line: "schtasks /query /tn \"OpenXDR Agent\" /v /fo list"
+
+  - name: "schtasks /run 拉起 agent 任务（良性对照）"
+    source: "运维日常"
+    class: 1007
+    os: windows
+    expect: undetected
+    event:
+      process:
+        name: "schtasks.exe"
+        file:
+          path: "C:\\Windows\\System32\\schtasks.exe"
+        cmd_line: "schtasks /run /tn \"OpenXDR Agent\""
+
+  - name: "Get-ScheduledTask OpenXDR（良性对照）"
+    source: "运维日常"
+    class: 1007
+    os: windows
+    expect: undetected
+    event:
+      process:
+        name: "powershell.exe"
+        file:
+          path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        cmd_line: "powershell -c \"Get-ScheduledTask -TaskName 'OpenXDR Agent' | Get-ScheduledTaskInfo\""
