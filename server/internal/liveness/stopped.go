@@ -30,6 +30,9 @@ type stopInfo struct {
 	SenderComm  string `json:"senderComm"`
 	SystemState string `json:"systemState"`
 	Shutdown    bool   `json:"shutdown"`
+	// received 服务端收到这份停止告知的时刻。agent 自报的 atUnixMs 来自主机时钟，被调表后会把告警挪出关联窗口，
+	// 告警时间与通知文案一律用服务端时刻
+	received time.Time
 }
 
 // stoppingOf 资产最后一份健康快照里的停止告知；没有或已过时返回 nil
@@ -41,10 +44,11 @@ func stoppingOf(a *ent.Asset) *stopInfo {
 	if json.Unmarshal(a.CollectorHealth, &h) != nil || h.Stopping == nil || a.LastSeen.Sub(h.ReceivedAt) > stopFresh {
 		return nil
 	}
+	h.Stopping.received = h.ReceivedAt
 	return h.Stopping
 }
 
-func (s *stopInfo) at() time.Time { return time.UnixMilli(s.AtUnixMs) }
+func (s *stopInfo) at() time.Time { return s.received }
 
 // describe 给人看的一句话：何时、什么信号、谁发的、系统状态
 func (s *stopInfo) describe() string {

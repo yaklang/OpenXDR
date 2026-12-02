@@ -68,7 +68,7 @@ pub async fn describe(received: Received) -> Stopping {
     let sender_comm = match received.sender_pid {
         0 => String::new(),
         pid => std::fs::read_to_string(format!("/proc/{pid}/comm"))
-            .map(|comm| comm.trim().to_string())
+            .map(|comm| clean(&comm, 256))
             .unwrap_or_default(),
     };
     let (system_state, shutdown) = if received.sender_pid == 1 {
@@ -77,7 +77,7 @@ pub async fn describe(received: Received) -> Stopping {
             systemctl(&["is-active", "shutdown.target"])
         );
         let shutdown = is_shutdown(&state, &target);
-        (state, shutdown)
+        (clean(&state, 64), shutdown)
     } else {
         (String::new(), false)
     };
@@ -93,6 +93,23 @@ pub async fn describe(received: Received) -> Stopping {
 
 /// 只有系统确实在关机才算关机：`is-system-running` 为 stopping，或 shutdown.target 已激活/激活中。
 /// degraded 等非 running 状态很常见，不能当关机
+/// 进程名可被 prctl(PR_SET_NAME) 改成带控制字符的，服务端会拒收整份上报、停止告知就此丢失：
+/// 控制字符换成 `?`，按字符边界截到 max 字节内
+fn clean(raw: &str, max: usize) -> String {
+    let mut out = String::new();
+    for c in raw
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+    {
+        if out.len() + c.len_utf8() > max {
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn is_shutdown(system_state: &str, shutdown_target: &str) -> bool {
     system_state.trim() == "stopping" || matches!(shutdown_target.trim(), "active" | "activating")
 }
@@ -147,6 +164,13 @@ mod tests {
         assert_eq!(stopping.system_state, "");
         assert!(!stopping.shutdown);
         assert!(stopping.at_unix_ms > 0);
+    }
+
+    #[test]
+    fn clean_replaces_control_chars_and_bounds_length() {
+        assert_eq!(clean("ba\tsh\x01\n", 256), "ba?sh?");
+        assert_eq!(clean(&"进".repeat(100), 256).len(), 255);
+        assert_eq!(clean(" systemd\n", 256), "systemd");
     }
 
     #[cfg(target_os = "linux")]
