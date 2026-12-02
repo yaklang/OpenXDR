@@ -435,7 +435,11 @@ func buildStandingRuleRows(ctx context.Context, db *ent.Client, rows []*ent.Stan
 		if r.GroupID != nil {
 			groupIDs = append(groupIDs, *r.GroupID)
 		}
-		assetIDs = append(assetIDs, r.AssetIds...)
+		for _, aid := range r.AssetIds {
+			if s.all || s.has(aid) {
+				assetIDs = append(assetIDs, aid)
+			}
+		}
 		creators = append(creators, r.CreatedBy)
 	}
 	hosts := hostnamesOf(ctx, db, assetIDs)

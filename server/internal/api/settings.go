@@ -82,6 +82,9 @@ func decodeTarget(w http.ResponseWriter, r *http.Request) (notify.Target, bool) 
 		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			http.Error(w, "地址必须是 http(s) 链接："+raw, http.StatusBadRequest)
 			return t, false
+		} else if host := strings.ToLower(u.Hostname()); host == "169.254.169.254" || host == "100.100.100.200" || host == "metadata.google.internal" {
+			http.Error(w, "禁止配置云元数据地址："+raw, http.StatusBadRequest)
+			return t, false
 		}
 	}
 	if t.MinSeverity < 0 || t.MinSeverity > 5 {

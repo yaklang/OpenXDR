@@ -299,7 +299,10 @@ INSERT INTO intels (id, created_at, kind, value, source, severity, note, expires
 SELECT i, now(), k, v, $5, $6, NULLIF(n, ''), $7, 0
 FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[]) AS t(i, k, v, n)
 ON CONFLICT (kind, value) DO UPDATE
-SET source = EXCLUDED.source, severity = EXCLUDED.severity, note = EXCLUDED.note, expires_at = EXCLUDED.expires_at
+SET source = CASE WHEN EXCLUDED.severity > intels.severity OR intels.source = EXCLUDED.source OR intels.expires_at < now() THEN EXCLUDED.source ELSE intels.source END,
+    severity = GREATEST(intels.severity, EXCLUDED.severity),
+    note = CASE WHEN EXCLUDED.severity > intels.severity OR intels.source = EXCLUDED.source OR intels.expires_at < now() THEN COALESCE(EXCLUDED.note, intels.note) ELSE COALESCE(intels.note, EXCLUDED.note) END,
+    expires_at = GREATEST(intels.expires_at, EXCLUDED.expires_at)
 WHERE intels.source LIKE 'feed:%'`,
 		ids, kinds, values, notes, "feed:"+feed.ID, feed.Severity, expires)
 	return err

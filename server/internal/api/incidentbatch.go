@@ -240,6 +240,7 @@ func resolveIncidents(db *ent.Client) http.HandlerFunc {
 		// 锁住这批事件：并发的单个结案或引擎回写都得排队，不会出现结论被覆盖
 		incs, err := tx.Incident.Query().
 			Where(incident.IDIn(ids...)).Where(s.incident()...).
+			Order(ent.Asc(incident.FieldID)).
 			Where(func(sel *sql.Selector) { sel.ForUpdate() }).
 			All(ctx)
 		if err != nil {
