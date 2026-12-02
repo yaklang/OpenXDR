@@ -123,7 +123,7 @@ func TestStoppedShutdownAndSilent(t *testing.T) {
 	}
 	stop := func(shutdown bool) string {
 		return fmt.Sprintf(`{"atUnixMs":%d,"signal":"SIGTERM","senderPid":1,"senderComm":"systemd","systemState":"running","shutdown":%t}`,
-			stale.UnixMilli(), shutdown)
+			stale.Add(-3*time.Hour).UnixMilli(), shutdown) // 主机时钟被调慢 3 小时：告警时间仍取服务端收到时刻
 	}
 	web := client.Asset.Create().SetHostname("web").SetAgentID(uuid.New()).SetLastSeen(stale).SetCollectorHealth(health(stop(false), stale)).SaveX(ctx)
 	client.Asset.Create().SetHostname("db").SetAgentID(uuid.New()).SetLastSeen(stale).SetCollectorHealth(health(stop(true), stale)).SaveX(ctx)
@@ -153,8 +153,8 @@ func TestStoppedShutdownAndSilent(t *testing.T) {
 	}
 
 	alerts := client.Alert.Query().Where(alert.RuleIDEQ(sigma.RuleAgentStopped)).AllX(ctx)
-	if len(alerts) != 1 || *alerts[0].AssetID != web.ID || alerts[0].Severity != 4 || !alerts[0].Ts.Equal(time.UnixMilli(stale.UnixMilli())) {
-		t.Fatalf("只给被单独停止的 web 落一条 4 级告警，时间取停止时刻：%+v", alerts)
+	if len(alerts) != 1 || *alerts[0].AssetID != web.ID || alerts[0].Severity != 4 || alerts[0].Ts.Sub(stale).Abs() > time.Millisecond {
+		t.Fatalf("只给被单独停止的 web 落一条 4 级告警，时间取服务端收到停止告知的时刻：%+v", alerts)
 	}
 	for _, want := range []string{"SIGTERM", "systemd（pid 1）", "系统状态 running", "运维意图"} {
 		if !strings.Contains(*alerts[0].Detail, want) {
