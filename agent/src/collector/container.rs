@@ -190,16 +190,72 @@ fn docker_name(short_id: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// docker 容器配置（默认数据目录下的 config.v2.json）。dockerd 换了数据目录、agent 自己跑在容器里就读不到
+/// docker 容器配置（数据目录下的 config.v2.json）。agent 自己跑在容器里就读不到
 fn docker_config(short_id: &str) -> Option<serde_json::Value> {
-    let dir = std::fs::read_dir("/var/lib/docker/containers").ok()?;
+    let containers = format!("{}/containers", docker_root());
+    let dir = std::fs::read_dir(&containers).ok()?;
     let full = dir
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .find(|n| n.starts_with(short_id))?;
-    let text = std::fs::read_to_string(format!("/var/lib/docker/containers/{full}/config.v2.json"))
-        .ok()?;
+    let text = std::fs::read_to_string(format!("{containers}/{full}/config.v2.json")).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+/// dockerd 的数据目录：大盘机器常把它挪到数据盘（daemon.json 的 data-root，或启动参数 --data-root / -g），
+/// 只看默认目录就拿不到容器名，平台节点也就认不出来。按 daemon.json → dockerd 命令行 → 默认目录取，进程内只取一次
+fn docker_root() -> &'static str {
+    static ROOT: OnceLock<String> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        std::fs::read_to_string("/etc/docker/daemon.json")
+            .ok()
+            .and_then(|t| daemon_json_root(&t))
+            .or_else(dockerd_flag_root)
+            .unwrap_or_else(|| "/var/lib/docker".to_string())
+    })
+}
+
+fn daemon_json_root(text: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    ["data-root", "graph"]
+        .iter()
+        .find_map(|k| v[*k].as_str())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| s.starts_with('/') && s.len() > 1)
+}
+
+fn dockerd_flag_root() -> Option<String> {
+    std::fs::read_dir("/proc").ok()?.flatten().find_map(|e| {
+        let pid = e.file_name();
+        let pid = pid
+            .to_str()
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))?;
+        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+        if comm.trim() != "dockerd" {
+            return None;
+        }
+        let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let args: Vec<String> = raw
+            .split(|b| *b == 0)
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect();
+        flag_root(&args)
+    })
+}
+
+fn flag_root(args: &[String]) -> Option<String> {
+    args.iter().enumerate().find_map(|(i, a)| {
+        let value = ["--data-root=", "--graph=", "-g="]
+            .iter()
+            .find_map(|p| a.strip_prefix(p).map(str::to_string))
+            .or_else(|| {
+                matches!(a.as_str(), "--data-root" | "--graph" | "-g")
+                    .then(|| args.get(i + 1).cloned())
+                    .flatten()
+            })?;
+        let value = value.trim_end_matches('/').to_string();
+        (value.starts_with('/') && value.len() > 1).then_some(value)
+    })
 }
 
 /// 健康检查结果的缓存时长：容器的健康检查创建后就不变，但同一个短 ID 读不到（刚创建、dockerd 还没写盘）
@@ -345,6 +401,44 @@ fn boot_time() -> Option<SystemTime> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn docker_data_root_from_daemon_json_and_flags() {
+        assert_eq!(
+            daemon_json_root(r#"{"data-root": "/data/docker/", "log-driver": "json-file"}"#)
+                .as_deref(),
+            Some("/data/docker")
+        );
+        assert_eq!(
+            daemon_json_root(r#"{"graph": "/mnt/docker"}"#).as_deref(),
+            Some("/mnt/docker")
+        );
+        assert_eq!(daemon_json_root(r#"{"registry-mirrors": []}"#), None);
+        assert_eq!(daemon_json_root("not json"), None);
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            flag_root(&args(&[
+                "/usr/bin/dockerd",
+                "-H",
+                "fd://",
+                "--data-root",
+                "/data/docker"
+            ]))
+            .as_deref(),
+            Some("/data/docker")
+        );
+        assert_eq!(
+            flag_root(&args(&["dockerd", "--data-root=/srv/d/"])).as_deref(),
+            Some("/srv/d")
+        );
+        assert_eq!(
+            flag_root(&args(&["dockerd", "-g", "/var/d"])).as_deref(),
+            Some("/var/d")
+        );
+        assert_eq!(flag_root(&args(&["dockerd", "-H", "fd://"])), None);
+        assert_eq!(flag_root(&args(&["dockerd", "--data-root"])), None);
+    }
+
     use super::*;
 
     const ID: &str = "4f1c2a3b5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7a8";

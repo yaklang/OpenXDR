@@ -16,6 +16,8 @@
   - agent：连接是父进程 sshd / sshd-session / dropbear 手里的同一个套接字时不报（反弹 shell 自己新建连接，照报）。
   - server：封锁目标落在已登记的管理通道（`channel` 事实）里时只告警、不封锁，其余处置照常。
   - 桥接网络的 compose 部署里宿主机只看得到 docker-proxy，平台节点没被认成核心；现在也按容器名 `openxdr-server` / `openxdr-server-*` 认。
+  - agent 读容器名时只看默认的 `/var/lib/docker`，dockerd 数据目录挪到数据盘的机器上容器清单没有名字，平台节点照样认不出；
+    现在按 `/etc/docker/daemon.json` 的 `data-root`（或 `graph`）、dockerd 启动参数 `--data-root` / `-g` 找数据目录。
 
 - **待办复核**：检查命令可以用 `echo` 输出固定标题或退出码。`echo` 写出的文字不能作为证据，和真实输出在同一行也不行；`printf`、带变量或经管道处理的 `echo` 仍不接受。
 - **通知**：推送失败累计耗时达到 30 秒就结束本轮，避免 Webhook 卡住时长时间堵住其他通知；被立刻拒收的消息通常不会挡住后面的通知。
