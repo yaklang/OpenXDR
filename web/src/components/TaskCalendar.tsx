@@ -13,7 +13,7 @@ type View = 'day' | 'week' | 'month'
 type Color = { fg: string; bg: string }
 
 const HOUR = 44
-const MIN_HEIGHT = 20
+const MIN_HEIGHT = 18
 const HOUR_MS = 3_600_000
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone
 const STATUSES: [TaskSlotStatus, MsgKey][] = [
@@ -127,8 +127,10 @@ function Frequent({ day, ctx }: { day: Date; ctx: Ctx }) {
     <Space orientation="vertical" size={2} style={{ width: '100%' }}>
       {rows.map(d => (
         <Tooltip key={d.taskId} title={ctx.nameOf(d.taskId)}>
-          <div style={{ fontSize: 12, padding: '0 6px', borderRadius: 6, background: d.failed ? token.colorErrorBg : token.colorFillTertiary, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {ctx.nameOf(d.taskId)} · {t('calFrequentRuns', { n: d.runs })}{d.failed > 0 && <span style={{ color: token.colorError }}> · {t('calFrequentFailed', { n: d.failed })}</span>}
+          <div style={{ fontSize: 12, padding: '0 6px', borderRadius: 6, background: d.failed ? token.colorErrorBg : token.colorFillTertiary, display: 'flex', gap: 4, whiteSpace: 'nowrap' }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{ctx.nameOf(d.taskId)}</span>
+            <span style={{ flexShrink: 0, color: token.colorTextSecondary }}>{t('calFrequentRuns', { n: d.runs })}</span>
+            {d.failed > 0 && <span style={{ flexShrink: 0, color: token.colorError }}>{t('calFrequentFailed', { n: d.failed })}</span>}
           </div>
         </Tooltip>
       ))}
