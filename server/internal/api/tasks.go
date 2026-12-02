@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -97,6 +98,34 @@ func toTaskRow(t *ent.Task, visible map[uuid.UUID]bool, groups []*ent.Group) tas
 	return row
 }
 
+// visibleTasks 调用者看得到的任务与组：任务只含针对全部组或针对其所在组的；visible 为 nil 表示能看全部组
+func visibleTasks(ctx context.Context, db *ent.Client, scope scope) ([]*ent.Task, []*ent.Group, map[uuid.UUID]bool, error) {
+	q := db.Task.Query().Where(enttask.Removed(false))
+	gq := db.Group.Query()
+	if !scope.all {
+		gq = gq.Where(group.IDIn(scope.groups...))
+	}
+	groups, err := gq.All(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var visible map[uuid.UUID]bool
+	if !scope.all {
+		names := make([]string, 0, len(groups)+1)
+		if len(groups) > 0 {
+			names = append(names, "*")
+		}
+		visible = map[uuid.UUID]bool{}
+		for _, g := range groups {
+			names = append(names, g.Name)
+			visible[g.ID] = true
+		}
+		q = q.Where(enttask.TargetGroupIn(names...))
+	}
+	tasks, err := q.Order(ent.Asc(enttask.FieldID)).All(ctx)
+	return tasks, groups, visible, err
+}
+
 // mapTasks 预设任务：定义来自仓库 YAML，界面只能启停与改周期。
 func mapTasks(api *http.ServeMux, db *ent.Client) {
 	api.HandleFunc("GET /api/tasks", func(w http.ResponseWriter, r *http.Request) {
@@ -104,37 +133,10 @@ func mapTasks(api *http.ServeMux, db *ent.Client) {
 		if !ok {
 			return
 		}
-		q := db.Task.Query().Where(enttask.Removed(false))
-		gq := db.Group.Query()
-		if !scope.all {
-			gq = gq.Where(group.IDIn(scope.groups...))
-		}
-		groups, err := gq.All(r.Context())
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		if !scope.all {
-			names := make([]string, 0, len(groups)+1)
-			if len(groups) > 0 {
-				names = append(names, "*")
-			}
-			for _, g := range groups {
-				names = append(names, g.Name)
-			}
-			q = q.Where(enttask.TargetGroupIn(names...))
-		}
-		tasks, err := q.Order(ent.Asc(enttask.FieldID)).All(r.Context())
+		tasks, groups, visible, err := visibleTasks(r.Context(), db, scope)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
-		}
-		var visible map[uuid.UUID]bool
-		if !scope.all {
-			visible = map[uuid.UUID]bool{}
-			for _, g := range scope.groups {
-				visible[g] = true
-			}
 		}
 		out := make([]taskRow, len(tasks))
 		for i, t := range tasks {

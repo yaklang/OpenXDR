@@ -77,6 +77,18 @@ type Config struct {
 	Patroni *Patroni
 }
 
+// Windows 与 [from, to) 有交集的各晚维护时段
+func (c Config) Windows(from, to time.Time) [][2]time.Time {
+	var out [][2]time.Time
+	f := from.In(c.Location)
+	for day := time.Date(f.Year(), f.Month(), f.Day()-1, 0, 0, 0, 0, c.Location); day.Before(to); day = day.AddDate(0, 0, 1) {
+		if start, end := day.Add(c.Start), day.Add(c.End); end.After(from) && start.Before(to) {
+			out = append(out, [2]time.Time{start, end})
+		}
+	}
+	return out
+}
+
 // ParseWindow "02:00-05:00"
 func ParseWindow(s string) (time.Duration, time.Duration, error) {
 	a, b, ok := strings.Cut(strings.TrimSpace(s), "-")

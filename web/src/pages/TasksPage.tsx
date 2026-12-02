@@ -13,6 +13,7 @@ import {
 import { useSession } from '../app/session'
 import { Ago } from '../components/Ago'
 import { LoadError } from '../components/LoadError'
+import { TaskCalendar } from '../components/TaskCalendar'
 import { Page } from '../components/Page'
 import { ScheduleEditor, describeCron } from '../components/Schedule'
 import { SessionStatusTag, errText, fmtTime } from '../components/format'
@@ -301,6 +302,8 @@ export function TasksPage() {
   const { group } = useSession()
   const [category, setCategory] = useState<TaskCategory | 'all'>('all')
   const [onlyEnabled, setOnlyEnabled] = useState(false)
+  const [mode, setMode] = useState<'list' | 'calendar'>(() => (localStorage.getItem('tasksView') === 'calendar' ? 'calendar' : 'list'))
+  const switchMode = (v: 'list' | 'calendar') => { localStorage.setItem('tasksView', v); setMode(v) }
   const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ['tasks'], queryFn: fetchTasks, refetchInterval: 60_000 })
   // 在本组启用的排前面；分类与「只看已启用」只是筛选，不改变任务本身
   const tasks = (data ?? [])
@@ -346,17 +349,21 @@ export function TasksPage() {
         : (
           <>
             <Flex gap={12} wrap align="center" justify="space-between" className="filter-bar" style={{ marginBottom: 20, borderRadius: 18, border: '1px solid var(--ant-color-border-secondary)' }}>
-              <Segmented value={category} onChange={v => setCategory(v as TaskCategory | 'all')} options={[
-                { value: 'all', label: t('taskCatAll') },
-                ...(['ops', 'security', 'report'] as const).map(c => ({ value: c, label: t(CATEGORY[c].key) })),
-              ]} />
-              <Space size={8}>
+              <Space size={12} wrap>
+                <Segmented value={mode} onChange={v => switchMode(v as 'list' | 'calendar')} options={[{ value: 'list', label: t('taskViewList') }, { value: 'calendar', label: t('taskViewCalendar') }]} />
+                <Segmented value={category} onChange={v => setCategory(v as TaskCategory | 'all')} options={[
+                  { value: 'all', label: t('taskCatAll') },
+                  ...(['ops', 'security', 'report'] as const).map(c => ({ value: c, label: t(CATEGORY[c].key) })),
+                ]} />
+              </Space>
+              {mode === 'list' && <Space size={8}>
                 <Switch size="small" checked={onlyEnabled} onChange={setOnlyEnabled} aria-label={t('taskOnlyEnabled')} />
                 <Typography.Text type="secondary">{t('taskOnlyEnabled')}</Typography.Text>
                 <Typography.Text type="secondary">· {t('taskEnabledCount', { n: data.filter(task => enabledIn(task, group?.id)).length, total: data.length })}</Typography.Text>
-              </Space>
+              </Space>}
             </Flex>
-            {!tasks.length ? <Card><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('noMatch')} /></Card> : (
+            {mode === 'calendar' ? <TaskCalendar category={category} onRun={runNow} />
+            : !tasks.length ? <Card><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('noMatch')} /></Card> : (
           <Row gutter={[20, 20]}>
             {tasks.map(task => (
               <Col key={task.id} xs={24} lg={12}>
