@@ -25,6 +25,7 @@ import (
 	"openxdr/server/ent/changesource"
 	"openxdr/server/ent/command"
 	"openxdr/server/ent/commandpolicy"
+	"openxdr/server/ent/contact"
 	"openxdr/server/ent/containment"
 	"openxdr/server/ent/customrule"
 	"openxdr/server/ent/decoydeployment"
@@ -113,6 +114,8 @@ type Client struct {
 	Command *CommandClient
 	// CommandPolicy is the client for interacting with the CommandPolicy builders.
 	CommandPolicy *CommandPolicyClient
+	// Contact is the client for interacting with the Contact builders.
+	Contact *ContactClient
 	// Containment is the client for interacting with the Containment builders.
 	Containment *ContainmentClient
 	// CustomRule is the client for interacting with the CustomRule builders.
@@ -232,6 +235,7 @@ func (c *Client) init() {
 	c.ChangeSource = NewChangeSourceClient(c.config)
 	c.Command = NewCommandClient(c.config)
 	c.CommandPolicy = NewCommandPolicyClient(c.config)
+	c.Contact = NewContactClient(c.config)
 	c.Containment = NewContainmentClient(c.config)
 	c.CustomRule = NewCustomRuleClient(c.config)
 	c.DecoyDeployment = NewDecoyDeploymentClient(c.config)
@@ -385,6 +389,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		ChangeSource:            NewChangeSourceClient(cfg),
 		Command:                 NewCommandClient(cfg),
 		CommandPolicy:           NewCommandPolicyClient(cfg),
+		Contact:                 NewContactClient(cfg),
 		Containment:             NewContainmentClient(cfg),
 		CustomRule:              NewCustomRuleClient(cfg),
 		DecoyDeployment:         NewDecoyDeploymentClient(cfg),
@@ -465,6 +470,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		ChangeSource:            NewChangeSourceClient(cfg),
 		Command:                 NewCommandClient(cfg),
 		CommandPolicy:           NewCommandPolicyClient(cfg),
+		Contact:                 NewContactClient(cfg),
 		Containment:             NewContainmentClient(cfg),
 		CustomRule:              NewCustomRuleClient(cfg),
 		DecoyDeployment:         NewDecoyDeploymentClient(cfg),
@@ -543,10 +549,10 @@ func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.AIJob, c.AIUsage, c.AgentSession, c.Alert, c.Approval, c.Asset, c.AssetLink,
 		c.AuditLog, c.BeaconBaseline, c.ChangeRecord, c.ChangeRecordAsset,
-		c.ChangeSource, c.Command, c.CommandPolicy, c.Containment, c.CustomRule,
-		c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision,
-		c.EnrollToken, c.Event, c.ExternalTicket, c.Fact, c.Finding, c.Group,
-		c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
+		c.ChangeSource, c.Command, c.CommandPolicy, c.Contact, c.Containment,
+		c.CustomRule, c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation,
+		c.DecoyRevision, c.EnrollToken, c.Event, c.ExternalTicket, c.Fact, c.Finding,
+		c.Group, c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
 		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
 		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
 		c.IntegrationToken, c.Intel, c.Intent, c.Memory, c.ProcessBaseline, c.Question,
@@ -565,10 +571,10 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.AIJob, c.AIUsage, c.AgentSession, c.Alert, c.Approval, c.Asset, c.AssetLink,
 		c.AuditLog, c.BeaconBaseline, c.ChangeRecord, c.ChangeRecordAsset,
-		c.ChangeSource, c.Command, c.CommandPolicy, c.Containment, c.CustomRule,
-		c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision,
-		c.EnrollToken, c.Event, c.ExternalTicket, c.Fact, c.Finding, c.Group,
-		c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
+		c.ChangeSource, c.Command, c.CommandPolicy, c.Contact, c.Containment,
+		c.CustomRule, c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation,
+		c.DecoyRevision, c.EnrollToken, c.Event, c.ExternalTicket, c.Fact, c.Finding,
+		c.Group, c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
 		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
 		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
 		c.IntegrationToken, c.Intel, c.Intent, c.Memory, c.ProcessBaseline, c.Question,
@@ -612,6 +618,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Command.mutate(ctx, m)
 	case *CommandPolicyMutation:
 		return c.CommandPolicy.mutate(ctx, m)
+	case *ContactMutation:
+		return c.Contact.mutate(ctx, m)
 	case *ContainmentMutation:
 		return c.Containment.mutate(ctx, m)
 	case *CustomRuleMutation:
@@ -1573,6 +1581,22 @@ func (c *AssetClient) QueryCommands(_m *Asset) *CommandQuery {
 			sqlgraph.From(asset.Table, asset.FieldID, id),
 			sqlgraph.To(command.Table, command.FieldID),
 			sqlgraph.Edge(sqlgraph.O2M, false, asset.CommandsTable, asset.CommandsColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryOwnerContact queries the owner_contact edge of a Asset.
+func (c *AssetClient) QueryOwnerContact(_m *Asset) *ContactQuery {
+	query := (&ContactClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(asset.Table, asset.FieldID, id),
+			sqlgraph.To(contact.Table, contact.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, asset.OwnerContactTable, asset.OwnerContactColumn),
 		)
 		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
 		return fromV, nil
@@ -2682,6 +2706,155 @@ func (c *CommandPolicyClient) mutate(ctx context.Context, m *CommandPolicyMutati
 		return (&CommandPolicyDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown CommandPolicy mutation op: %q", m.Op())
+	}
+}
+
+// ContactClient is a client for the Contact schema.
+type ContactClient struct {
+	config
+}
+
+// NewContactClient returns a client for the Contact from the given config.
+func NewContactClient(c config) *ContactClient {
+	return &ContactClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `contact.Hooks(f(g(h())))`.
+func (c *ContactClient) Use(hooks ...Hook) {
+	c.hooks.Contact = append(c.hooks.Contact, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `contact.Intercept(f(g(h())))`.
+func (c *ContactClient) Intercept(interceptors ...Interceptor) {
+	c.inters.Contact = append(c.inters.Contact, interceptors...)
+}
+
+// Create returns a builder for creating a Contact entity.
+func (c *ContactClient) Create() *ContactCreate {
+	mutation := newContactMutation(c.config, OpCreate)
+	return &ContactCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of Contact entities.
+func (c *ContactClient) CreateBulk(builders ...*ContactCreate) *ContactCreateBulk {
+	return &ContactCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ContactClient) MapCreateBulk(slice any, setFunc func(*ContactCreate, int)) *ContactCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ContactCreateBulk{err: fmt.Errorf("calling to ContactClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ContactCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ContactCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for Contact.
+func (c *ContactClient) Update() *ContactUpdate {
+	mutation := newContactMutation(c.config, OpUpdate)
+	return &ContactUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ContactClient) UpdateOne(_m *Contact) *ContactUpdateOne {
+	mutation := newContactMutation(c.config, OpUpdateOne, withContact(_m))
+	return &ContactUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ContactClient) UpdateOneID(id uuid.UUID) *ContactUpdateOne {
+	mutation := newContactMutation(c.config, OpUpdateOne, withContactID(id))
+	return &ContactUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for Contact.
+func (c *ContactClient) Delete() *ContactDelete {
+	mutation := newContactMutation(c.config, OpDelete)
+	return &ContactDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ContactClient) DeleteOne(_m *Contact) *ContactDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ContactClient) DeleteOneID(id uuid.UUID) *ContactDeleteOne {
+	builder := c.Delete().Where(contact.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ContactDeleteOne{builder}
+}
+
+// Query returns a query builder for Contact.
+func (c *ContactClient) Query() *ContactQuery {
+	return &ContactQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeContact},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a Contact entity by its id.
+func (c *ContactClient) Get(ctx context.Context, id uuid.UUID) (*Contact, error) {
+	return c.Query().Where(contact.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ContactClient) GetX(ctx context.Context, id uuid.UUID) *Contact {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryAssets queries the assets edge of a Contact.
+func (c *ContactClient) QueryAssets(_m *Contact) *AssetQuery {
+	query := (&AssetClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(contact.Table, contact.FieldID, id),
+			sqlgraph.To(asset.Table, asset.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, contact.AssetsTable, contact.AssetsColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *ContactClient) Hooks() []Hook {
+	return c.hooks.Contact
+}
+
+// Interceptors returns the client interceptors.
+func (c *ContactClient) Interceptors() []Interceptor {
+	return c.inters.Contact
+}
+
+func (c *ContactClient) mutate(ctx context.Context, m *ContactMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ContactCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ContactUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ContactUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ContactDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown Contact mutation op: %q", m.Op())
 	}
 }
 
@@ -8989,12 +9162,13 @@ type (
 	hooks struct {
 		AIJob, AIUsage, AgentSession, Alert, Approval, Asset, AssetLink, AuditLog,
 		BeaconBaseline, ChangeRecord, ChangeRecordAsset, ChangeSource, Command,
-		CommandPolicy, Containment, CustomRule, DecoyDeployment, DecoyEngineRelease,
-		DecoyObservation, DecoyRevision, EnrollToken, Event, ExternalTicket, Fact,
-		Finding, Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
-		IntegrationAttempt, IntegrationDelivery, IntegrationEvent, IntegrationGroup,
-		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
-		Intent, Memory, ProcessBaseline, Question, Report, ReportRead, SSHKeyBaseline,
+		CommandPolicy, Contact, Containment, CustomRule, DecoyDeployment,
+		DecoyEngineRelease, DecoyObservation, DecoyRevision, EnrollToken, Event,
+		ExternalTicket, Fact, Finding, Group, GroupMember, HostCredential, IPInfo,
+		Incident, Integration, IntegrationAttempt, IntegrationDelivery,
+		IntegrationEvent, IntegrationGroup, IntegrationIdempotency,
+		IntegrationSubscription, IntegrationToken, Intel, Intent, Memory,
+		ProcessBaseline, Question, Report, ReportRead, SSHKeyBaseline,
 		SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting, StandingRule,
 		StandingRuleRun, Suppression, Task, TaskRun, TriageRun, TrustedSource, User,
 		VulnRecord, Zone []ent.Hook
@@ -9002,12 +9176,13 @@ type (
 	inters struct {
 		AIJob, AIUsage, AgentSession, Alert, Approval, Asset, AssetLink, AuditLog,
 		BeaconBaseline, ChangeRecord, ChangeRecordAsset, ChangeSource, Command,
-		CommandPolicy, Containment, CustomRule, DecoyDeployment, DecoyEngineRelease,
-		DecoyObservation, DecoyRevision, EnrollToken, Event, ExternalTicket, Fact,
-		Finding, Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
-		IntegrationAttempt, IntegrationDelivery, IntegrationEvent, IntegrationGroup,
-		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
-		Intent, Memory, ProcessBaseline, Question, Report, ReportRead, SSHKeyBaseline,
+		CommandPolicy, Contact, Containment, CustomRule, DecoyDeployment,
+		DecoyEngineRelease, DecoyObservation, DecoyRevision, EnrollToken, Event,
+		ExternalTicket, Fact, Finding, Group, GroupMember, HostCredential, IPInfo,
+		Incident, Integration, IntegrationAttempt, IntegrationDelivery,
+		IntegrationEvent, IntegrationGroup, IntegrationIdempotency,
+		IntegrationSubscription, IntegrationToken, Intel, Intent, Memory,
+		ProcessBaseline, Question, Report, ReportRead, SSHKeyBaseline,
 		SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting, StandingRule,
 		StandingRuleRun, Suppression, Task, TaskRun, TriageRun, TrustedSource, User,
 		VulnRecord, Zone []ent.Interceptor

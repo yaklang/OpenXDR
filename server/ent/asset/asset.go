@@ -106,12 +106,20 @@ const (
 	FieldAnnotatedFacts = "annotated_facts"
 	// FieldAnnotateRequestedAt holds the string denoting the annotate_requested_at field in the database.
 	FieldAnnotateRequestedAt = "annotate_requested_at"
+	// FieldOwnerContactID holds the string denoting the owner_contact_id field in the database.
+	FieldOwnerContactID = "owner_contact_id"
+	// FieldLocation holds the string denoting the location field in the database.
+	FieldLocation = "location"
+	// FieldNotes holds the string denoting the notes field in the database.
+	FieldNotes = "notes"
 	// EdgeEvents holds the string denoting the events edge name in mutations.
 	EdgeEvents = "events"
 	// EdgeAlerts holds the string denoting the alerts edge name in mutations.
 	EdgeAlerts = "alerts"
 	// EdgeCommands holds the string denoting the commands edge name in mutations.
 	EdgeCommands = "commands"
+	// EdgeOwnerContact holds the string denoting the owner_contact edge name in mutations.
+	EdgeOwnerContact = "owner_contact"
 	// Table holds the table name of the asset in the database.
 	Table = "assets"
 	// EventsTable is the table that holds the events relation/edge.
@@ -135,6 +143,13 @@ const (
 	CommandsInverseTable = "commands"
 	// CommandsColumn is the table column denoting the commands relation/edge.
 	CommandsColumn = "asset_id"
+	// OwnerContactTable is the table that holds the owner_contact relation/edge.
+	OwnerContactTable = "assets"
+	// OwnerContactInverseTable is the table name for the Contact entity.
+	// It exists in this package in order to avoid circular dependency with the "contact" package.
+	OwnerContactInverseTable = "contacts"
+	// OwnerContactColumn is the table column denoting the owner_contact relation/edge.
+	OwnerContactColumn = "owner_contact_id"
 )
 
 // Columns holds all SQL columns for asset fields.
@@ -185,6 +200,9 @@ var Columns = []string{
 	FieldAnnotatedAt,
 	FieldAnnotatedFacts,
 	FieldAnnotateRequestedAt,
+	FieldOwnerContactID,
+	FieldLocation,
+	FieldNotes,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -202,6 +220,8 @@ var (
 	DefaultFirstSeen func() time.Time
 	// DefaultLastSeen holds the default value on creation for the "last_seen" field.
 	DefaultLastSeen func() time.Time
+	// LocationValidator is a validator for the "location" field. It is called by the builders before save.
+	LocationValidator func(string) error
 	// DefaultID holds the default value on creation for the "id" field.
 	DefaultID func() uuid.UUID
 )
@@ -403,6 +423,21 @@ func ByAnnotateRequestedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAnnotateRequestedAt, opts...).ToFunc()
 }
 
+// ByOwnerContactID orders the results by the owner_contact_id field.
+func ByOwnerContactID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldOwnerContactID, opts...).ToFunc()
+}
+
+// ByLocation orders the results by the location field.
+func ByLocation(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLocation, opts...).ToFunc()
+}
+
+// ByNotes orders the results by the notes field.
+func ByNotes(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldNotes, opts...).ToFunc()
+}
+
 // ByEventsCount orders the results by events count.
 func ByEventsCount(opts ...sql.OrderTermOption) OrderOption {
 	return func(s *sql.Selector) {
@@ -444,6 +479,13 @@ func ByCommands(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 		sqlgraph.OrderByNeighborTerms(s, newCommandsStep(), append([]sql.OrderTerm{term}, terms...)...)
 	}
 }
+
+// ByOwnerContactField orders the results by owner_contact field.
+func ByOwnerContactField(field string, opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newOwnerContactStep(), sql.OrderByField(field, opts...))
+	}
+}
 func newEventsStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
 		sqlgraph.From(Table, FieldID),
@@ -463,5 +505,12 @@ func newCommandsStep() *sqlgraph.Step {
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(CommandsInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.O2M, false, CommandsTable, CommandsColumn),
+	)
+}
+func newOwnerContactStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(OwnerContactInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2O, true, OwnerContactTable, OwnerContactColumn),
 	)
 }

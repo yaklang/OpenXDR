@@ -99,6 +99,12 @@ func (Asset) Fields() []ent.Field {
 		field.String("annotated_facts").Optional().Nillable(),
 		// 人工点了「重新标注」，下一轮优先处理
 		field.Time("annotate_requested_at").Optional().Nillable(),
+		// 资产负责人（同组联系人，迁组/退组时清空，删除联系人时 ON DELETE SET NULL）
+		field.UUID("owner_contact_id", uuid.UUID{}).Optional().Nillable(),
+		// 地理位置（人工填写；为空时展示层可回退云元数据里的地域）
+		field.String("location").MaxLen(128).Optional().Nillable(),
+		// 管理员备注
+		field.Text("notes").Optional().Nillable(),
 	}
 }
 
@@ -107,5 +113,9 @@ func (Asset) Edges() []ent.Edge {
 		edge.To("events", Event.Type),
 		edge.To("alerts", Alert.Type),
 		edge.To("commands", Command.Type),
+		edge.From("owner_contact", Contact.Type).
+			Ref("assets").
+			Field("owner_contact_id").
+			Unique(),
 	}
 }

@@ -288,6 +288,7 @@ func groupAsset(db *ent.Client) http.HandlerFunc {
 			return
 		}
 		if err := withTx(r, db, func(tx *ent.Tx) error {
+			upd := tx.Asset.UpdateOneID(a.ID).SetGroupID(g.ID)
 			if a.GroupID == nil || *a.GroupID != g.ID {
 				if _, err := tx.HostCredential.Delete().Where(hostcredential.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
 					return err
@@ -300,8 +301,10 @@ func groupAsset(db *ent.Client) http.HandlerFunc {
 				if _, err := tx.Fact.Update().Where(fact.AssetIDEQ(a.ID)).SetGroupID(g.ID).Save(r.Context()); err != nil {
 					return err
 				}
+				// 联系人按组归属，换组必须清空负责人，防止跨组泄露联系人信息
+				upd.ClearOwnerContactID()
 			}
-			return tx.Asset.UpdateOneID(a.ID).SetGroupID(g.ID).Exec(r.Context())
+			return upd.Exec(r.Context())
 		}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -326,7 +329,7 @@ func ungroupAsset(db *ent.Client) http.HandlerFunc {
 		n := 0
 		err := withTx(r, db, func(tx *ent.Tx) error {
 			var err error
-			n, err = tx.Asset.Update().Where(entasset.IDEQ(a.ID), entasset.GroupIDEQ(g.ID)).ClearGroupID().Save(r.Context())
+			n, err = tx.Asset.Update().Where(entasset.IDEQ(a.ID), entasset.GroupIDEQ(g.ID)).ClearGroupID().ClearOwnerContactID().Save(r.Context())
 			if err != nil || n == 0 {
 				return err
 			}

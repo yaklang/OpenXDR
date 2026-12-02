@@ -40,6 +40,8 @@ type Tx struct {
 	Command *CommandClient
 	// CommandPolicy is the client for interacting with the CommandPolicy builders.
 	CommandPolicy *CommandPolicyClient
+	// Contact is the client for interacting with the Contact builders.
+	Contact *ContactClient
 	// Containment is the client for interacting with the Containment builders.
 	Containment *ContainmentClient
 	// CustomRule is the client for interacting with the CustomRule builders.
@@ -279,6 +281,7 @@ func (tx *Tx) init() {
 	tx.ChangeSource = NewChangeSourceClient(tx.config)
 	tx.Command = NewCommandClient(tx.config)
 	tx.CommandPolicy = NewCommandPolicyClient(tx.config)
+	tx.Contact = NewContactClient(tx.config)
 	tx.Containment = NewContainmentClient(tx.config)
 	tx.CustomRule = NewCustomRuleClient(tx.config)
 	tx.DecoyDeployment = NewDecoyDeploymentClient(tx.config)

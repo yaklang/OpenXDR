@@ -81,6 +81,10 @@ func minRole(method, path string) string {
 		return "viewer" // 自主响应审批由 handler 按资产归组校验 admin
 	case strings.HasPrefix(path, "/api/ssh-keys/") && strings.HasSuffix(path, "/propose-removal") && method == http.MethodPost:
 		return "viewer" // SSH 密钥移除提议由 handler 按资产归组校验 admin
+	case strings.HasPrefix(path, "/api/contacts") && method != http.MethodGet:
+		return "viewer" // 联系人管理由 handler 按目标组校验 admin
+	case strings.HasPrefix(path, "/api/assets/") && strings.HasSuffix(path, "/metadata") && method == http.MethodPut:
+		return "viewer" // 资产元数据编辑由 handler 按资产归组校验 analyst
 	case method == http.MethodGet:
 		return "viewer"
 	default:

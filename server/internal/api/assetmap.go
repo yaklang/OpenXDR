@@ -201,6 +201,13 @@ func assetProfile(db *ent.Client, aiEnabled func() bool) http.HandlerFunc {
 		}
 		var listening []assetmap.Listener
 		_ = json.Unmarshal(a.Listening, &listening)
+		var ownerContact *contactView
+		if a.OwnerContactID != nil {
+			if c, err := db.Contact.Get(r.Context(), *a.OwnerContactID); err == nil {
+				v := toContactView(c, canViewContactPII(r, db, a.GroupID), 0)
+				ownerContact = &v
+			}
+		}
 		writeJSON(w, map[string]any{
 			"zone": facts.Zone, "exposure": facts.Exposure, "cloud": facts.Cloud,
 			"listening": listening, "inventoryAt": a.InventoryAt, "services": assetmap.NotesOf(a),
@@ -208,6 +215,7 @@ func assetProfile(db *ent.Client, aiEnabled func() bool) http.HandlerFunc {
 			"role": a.Role, "summary": a.Summary, "criticality": a.Criticality, "reason": a.AnnotationReason,
 			"relationNotes": a.RelationNotes, "lockedFields": a.LockedFields,
 			"annotatedAt": a.AnnotatedAt, "annotateRequestedAt": a.AnnotateRequestedAt, "aiEnabled": aiEnabled(),
+			"location": a.Location, "notes": a.Notes, "ownerContact": ownerContact,
 		})
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"openxdr/server/ent/changesource"
 	"openxdr/server/ent/command"
 	"openxdr/server/ent/commandpolicy"
+	"openxdr/server/ent/contact"
 	"openxdr/server/ent/containment"
 	"openxdr/server/ent/customrule"
 	"openxdr/server/ent/decoydeployment"
@@ -166,6 +167,10 @@ func init() {
 	assetDescLastSeen := assetFields[7].Descriptor()
 	// asset.DefaultLastSeen holds the default value on creation for the last_seen field.
 	asset.DefaultLastSeen = assetDescLastSeen.Default.(func() time.Time)
+	// assetDescLocation is the schema descriptor for location field.
+	assetDescLocation := assetFields[47].Descriptor()
+	// asset.LocationValidator is a validator for the "location" field. It is called by the builders before save.
+	asset.LocationValidator = assetDescLocation.Validators[0].(func(string) error)
 	// assetDescID is the schema descriptor for id field.
 	assetDescID := assetFields[0].Descriptor()
 	// asset.DefaultID holds the default value on creation for the id field.
@@ -328,6 +333,38 @@ func init() {
 	commandpolicyDescID := commandpolicyFields[0].Descriptor()
 	// commandpolicy.DefaultID holds the default value on creation for the id field.
 	commandpolicy.DefaultID = commandpolicyDescID.Default.(func() uuid.UUID)
+	contactFields := schema.Contact{}.Fields()
+	_ = contactFields
+	// contactDescName is the schema descriptor for name field.
+	contactDescName := contactFields[2].Descriptor()
+	// contact.NameValidator is a validator for the "name" field. It is called by the builders before save.
+	contact.NameValidator = contactDescName.Validators[0].(func(string) error)
+	// contactDescEmail is the schema descriptor for email field.
+	contactDescEmail := contactFields[3].Descriptor()
+	// contact.EmailValidator is a validator for the "email" field. It is called by the builders before save.
+	contact.EmailValidator = contactDescEmail.Validators[0].(func(string) error)
+	// contactDescPhone is the schema descriptor for phone field.
+	contactDescPhone := contactFields[4].Descriptor()
+	// contact.PhoneValidator is a validator for the "phone" field. It is called by the builders before save.
+	contact.PhoneValidator = contactDescPhone.Validators[0].(func(string) error)
+	// contactDescOrg is the schema descriptor for org field.
+	contactDescOrg := contactFields[5].Descriptor()
+	// contact.OrgValidator is a validator for the "org" field. It is called by the builders before save.
+	contact.OrgValidator = contactDescOrg.Validators[0].(func(string) error)
+	// contactDescCreatedAt is the schema descriptor for created_at field.
+	contactDescCreatedAt := contactFields[7].Descriptor()
+	// contact.DefaultCreatedAt holds the default value on creation for the created_at field.
+	contact.DefaultCreatedAt = contactDescCreatedAt.Default.(func() time.Time)
+	// contactDescUpdatedAt is the schema descriptor for updated_at field.
+	contactDescUpdatedAt := contactFields[8].Descriptor()
+	// contact.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	contact.DefaultUpdatedAt = contactDescUpdatedAt.Default.(func() time.Time)
+	// contact.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	contact.UpdateDefaultUpdatedAt = contactDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// contactDescID is the schema descriptor for id field.
+	contactDescID := contactFields[0].Descriptor()
+	// contact.DefaultID holds the default value on creation for the id field.
+	contact.DefaultID = contactDescID.Default.(func() uuid.UUID)
 	containmentFields := schema.Containment{}.Fields()
 	_ = containmentFields
 	// containmentDescCreatedAt is the schema descriptor for created_at field.

@@ -20,6 +20,7 @@ import (
 	"openxdr/server/ent/changesource"
 	"openxdr/server/ent/command"
 	"openxdr/server/ent/commandpolicy"
+	"openxdr/server/ent/contact"
 	"openxdr/server/ent/containment"
 	"openxdr/server/ent/customrule"
 	"openxdr/server/ent/decoydeployment"
@@ -147,6 +148,7 @@ func checkColumn(t, c string) error {
 			changesource.Table:            changesource.ValidColumn,
 			command.Table:                 command.ValidColumn,
 			commandpolicy.Table:           commandpolicy.ValidColumn,
+			contact.Table:                 contact.ValidColumn,
 			containment.Table:             containment.ValidColumn,
 			customrule.Table:              customrule.ValidColumn,
 			decoydeployment.Table:         decoydeployment.ValidColumn,
