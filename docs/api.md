@@ -165,6 +165,7 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 | PUT | `/api/tasks/{id}/groups/{groupId}` | 组 admin；该组单独开关，null 恢复跟随全局 |
 | POST | `/api/tasks/{id}/run` | admin；立即运行，所有组都未开启时 409 |
 | GET | `/api/tasks/{id}/runs` | viewer；最近 100 次运行，按组裁剪 |
+| GET | `/api/tasks/calendar?from=&to=&tz=` | viewer；任务日历，`from` / `to` 为 RFC3339、跨度不超过 43 天，`tz` 为 IANA 时区。返回范围内的运行与推算的计划（计划时长取最近成功运行的中位数），周期不超过一小时的任务按组按天汇总次数，启用夜间维护时附各晚维护时段；按组裁剪 |
 
 ## 资产与管理
 

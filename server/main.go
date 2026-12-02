@@ -844,6 +844,7 @@ func startMaintenance(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 	} else {
 		slog.Warn("未配置 PATRONI_RESTAPI_PASSWORD，夜间维护重启平台节点前不会交出数据库主节点")
 	}
+	api.Maintenance = &cfg
 	r := &maintenance.Runner{DB: client, SQL: db, Hub: hub, Notify: notify, Config: cfg}
 	go cluster.RunLeader(ctx, db, "maintenance", r.Run)
 }

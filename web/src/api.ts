@@ -1817,6 +1817,40 @@ export const updateTask = async (
 export const fetchTaskRuns = (id: string) => get<TaskRunRow[]>(`/api/tasks/${id}/runs`)
 // 立即运行只是记下请求，调度器下一次检查（默认 30 秒内）拉起
 export const runTask = (id: string) => send('POST', `/api/tasks/${id}/run`)
+// 任务日历：[from, to) 内已发生的运行与推算的计划；高频任务按天汇总，时间都由服务端算好
+export interface TaskCalendarTask {
+  id: string
+  name: string
+  nameEn: string
+  category: TaskCategory
+  // 周期不超过一小时：不逐次出格子，看 days
+  frequent: boolean
+  // 最近成功运行时长的中位数（秒）
+  duration: number
+}
+export type TaskSlotStatus = TaskRunRow['status'] | 'planned'
+export interface TaskCalendarSlot {
+  taskId: string
+  groupId: string
+  start: string
+  end: string
+  status: TaskSlotStatus
+  partial?: boolean
+  runId?: string
+  sessionId?: string
+  error?: string
+}
+export interface TaskCalendar {
+  tasks: TaskCalendarTask[]
+  slots: TaskCalendarSlot[]
+  // 高频任务某天（按请求的时区）的运行次数与失败次数
+  days: { taskId: string; groupId: string; day: string; runs: number; failed: number }[]
+  // 启用了夜间维护时的各晚维护时段
+  maintenance: { start: string; end: string }[]
+  truncated: boolean
+}
+export const fetchTaskCalendar = (from: Date, to: Date, tz: string) =>
+  get<TaskCalendar>(`/api/tasks/calendar?${new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), tz })}`)
 // 任务在某个组上的开关；null 恢复跟随全局默认
 export const setTaskGroup = (id: string, groupId: string, enabled: boolean | null) => send('PUT', `/api/tasks/${id}/groups/${groupId}`, { enabled })
 

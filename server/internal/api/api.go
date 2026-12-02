@@ -159,6 +159,7 @@ func Handler(db *ent.Client, conn *stdsql.DB, rules sigma.Catalog, hub *response
 	}
 	mapGroups(mux, db, queries)
 	mapTasks(mux, db)
+	mapTaskCalendar(mux, db)
 	mapSSHDecoys(mux, db)
 	mapFindings(mux, db)
 	mapFindingDecisions(mux, db, chat)
