@@ -10,6 +10,7 @@ import (
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/command"
+	"openxdr/server/ent/contact"
 	"openxdr/server/ent/event"
 	"openxdr/server/ent/predicate"
 
@@ -23,13 +24,14 @@ import (
 // AssetQuery is the builder for querying Asset entities.
 type AssetQuery struct {
 	config
-	ctx          *QueryContext
-	order        []asset.OrderOption
-	inters       []Interceptor
-	predicates   []predicate.Asset
-	withEvents   *EventQuery
-	withAlerts   *AlertQuery
-	withCommands *CommandQuery
+	ctx              *QueryContext
+	order            []asset.OrderOption
+	inters           []Interceptor
+	predicates       []predicate.Asset
+	withEvents       *EventQuery
+	withAlerts       *AlertQuery
+	withCommands     *CommandQuery
+	withOwnerContact *ContactQuery
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
 	path func(context.Context) (*sql.Selector, error)
@@ -125,6 +127,28 @@ func (_q *AssetQuery) QueryCommands() *CommandQuery {
 			sqlgraph.From(asset.Table, asset.FieldID, selector),
 			sqlgraph.To(command.Table, command.FieldID),
 			sqlgraph.Edge(sqlgraph.O2M, false, asset.CommandsTable, asset.CommandsColumn),
+		)
+		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
+}
+
+// QueryOwnerContact chains the current query on the "owner_contact" edge.
+func (_q *AssetQuery) QueryOwnerContact() *ContactQuery {
+	query := (&ContactClient{config: _q.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := _q.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := _q.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(asset.Table, asset.FieldID, selector),
+			sqlgraph.To(contact.Table, contact.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, asset.OwnerContactTable, asset.OwnerContactColumn),
 		)
 		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
 		return fromU, nil
@@ -319,14 +343,15 @@ func (_q *AssetQuery) Clone() *AssetQuery {
 		return nil
 	}
 	return &AssetQuery{
-		config:       _q.config,
-		ctx:          _q.ctx.Clone(),
-		order:        append([]asset.OrderOption{}, _q.order...),
-		inters:       append([]Interceptor{}, _q.inters...),
-		predicates:   append([]predicate.Asset{}, _q.predicates...),
-		withEvents:   _q.withEvents.Clone(),
-		withAlerts:   _q.withAlerts.Clone(),
-		withCommands: _q.withCommands.Clone(),
+		config:           _q.config,
+		ctx:              _q.ctx.Clone(),
+		order:            append([]asset.OrderOption{}, _q.order...),
+		inters:           append([]Interceptor{}, _q.inters...),
+		predicates:       append([]predicate.Asset{}, _q.predicates...),
+		withEvents:       _q.withEvents.Clone(),
+		withAlerts:       _q.withAlerts.Clone(),
+		withCommands:     _q.withCommands.Clone(),
+		withOwnerContact: _q.withOwnerContact.Clone(),
 		// clone intermediate query.
 		sql:  _q.sql.Clone(),
 		path: _q.path,
@@ -363,6 +388,17 @@ func (_q *AssetQuery) WithCommands(opts ...func(*CommandQuery)) *AssetQuery {
 		opt(query)
 	}
 	_q.withCommands = query
+	return _q
+}
+
+// WithOwnerContact tells the query-builder to eager-load the nodes that are connected to
+// the "owner_contact" edge. The optional arguments are used to configure the query builder of the edge.
+func (_q *AssetQuery) WithOwnerContact(opts ...func(*ContactQuery)) *AssetQuery {
+	query := (&ContactClient{config: _q.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	_q.withOwnerContact = query
 	return _q
 }
 
@@ -444,10 +480,11 @@ func (_q *AssetQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Asset,
 	var (
 		nodes       = []*Asset{}
 		_spec       = _q.querySpec()
-		loadedTypes = [3]bool{
+		loadedTypes = [4]bool{
 			_q.withEvents != nil,
 			_q.withAlerts != nil,
 			_q.withCommands != nil,
+			_q.withOwnerContact != nil,
 		}
 	)
 	_spec.ScanValues = func(columns []string) ([]any, error) {
@@ -486,6 +523,12 @@ func (_q *AssetQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Asset,
 		if err := _q.loadCommands(ctx, query, nodes,
 			func(n *Asset) { n.Edges.Commands = []*Command{} },
 			func(n *Asset, e *Command) { n.Edges.Commands = append(n.Edges.Commands, e) }); err != nil {
+			return nil, err
+		}
+	}
+	if query := _q.withOwnerContact; query != nil {
+		if err := _q.loadOwnerContact(ctx, query, nodes, nil,
+			func(n *Asset, e *Contact) { n.Edges.OwnerContact = e }); err != nil {
 			return nil, err
 		}
 	}
@@ -588,6 +631,38 @@ func (_q *AssetQuery) loadCommands(ctx context.Context, query *CommandQuery, nod
 	}
 	return nil
 }
+func (_q *AssetQuery) loadOwnerContact(ctx context.Context, query *ContactQuery, nodes []*Asset, init func(*Asset), assign func(*Asset, *Contact)) error {
+	ids := make([]uuid.UUID, 0, len(nodes))
+	nodeids := make(map[uuid.UUID][]*Asset)
+	for i := range nodes {
+		if nodes[i].OwnerContactID == nil {
+			continue
+		}
+		fk := *nodes[i].OwnerContactID
+		if _, ok := nodeids[fk]; !ok {
+			ids = append(ids, fk)
+		}
+		nodeids[fk] = append(nodeids[fk], nodes[i])
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	query.Where(contact.IDIn(ids...))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		nodes, ok := nodeids[n.ID]
+		if !ok {
+			return fmt.Errorf(`unexpected foreign-key "owner_contact_id" returned %v`, n.ID)
+		}
+		for i := range nodes {
+			assign(nodes[i], n)
+		}
+	}
+	return nil
+}
 
 func (_q *AssetQuery) sqlCount(ctx context.Context) (int, error) {
 	_spec := _q.querySpec()
@@ -613,6 +688,9 @@ func (_q *AssetQuery) querySpec() *sqlgraph.QuerySpec {
 			if fields[i] != asset.FieldID {
 				_spec.Node.Columns = append(_spec.Node.Columns, fields[i])
 			}
+		}
+		if _q.withOwnerContact != nil {
+			_spec.Node.AddColumnOnce(asset.FieldOwnerContactID)
 		}
 	}
 	if ps := _q.predicates; len(ps) > 0 {

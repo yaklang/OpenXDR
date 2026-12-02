@@ -252,12 +252,23 @@ var (
 		{Name: "annotated_at", Type: field.TypeTime, Nullable: true},
 		{Name: "annotated_facts", Type: field.TypeString, Nullable: true},
 		{Name: "annotate_requested_at", Type: field.TypeTime, Nullable: true},
+		{Name: "location", Type: field.TypeString, Nullable: true, Size: 128},
+		{Name: "notes", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "owner_contact_id", Type: field.TypeUUID, Nullable: true},
 	}
 	// AssetsTable holds the schema information for the "assets" table.
 	AssetsTable = &schema.Table{
 		Name:       "assets",
 		Columns:    AssetsColumns,
 		PrimaryKey: []*schema.Column{AssetsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "assets_contacts_assets",
+				Columns:    []*schema.Column{AssetsColumns[48]},
+				RefColumns: []*schema.Column{ContactsColumns[0]},
+				OnDelete:   schema.SetNull,
+			},
+		},
 	}
 	// AssetLinksColumns holds the columns for the "asset_links" table.
 	AssetLinksColumns = []*schema.Column{
@@ -511,6 +522,31 @@ var (
 				Name:    "commandpolicy_group_id_origin",
 				Unique:  false,
 				Columns: []*schema.Column{CommandPoliciesColumns[2], CommandPoliciesColumns[3]},
+			},
+		},
+	}
+	// ContactsColumns holds the columns for the "contacts" table.
+	ContactsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "group_id", Type: field.TypeUUID},
+		{Name: "name", Type: field.TypeString, Size: 64},
+		{Name: "email", Type: field.TypeString, Nullable: true, Size: 128},
+		{Name: "phone", Type: field.TypeString, Nullable: true, Size: 32},
+		{Name: "org", Type: field.TypeString, Nullable: true, Size: 128},
+		{Name: "note", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// ContactsTable holds the schema information for the "contacts" table.
+	ContactsTable = &schema.Table{
+		Name:       "contacts",
+		Columns:    ContactsColumns,
+		PrimaryKey: []*schema.Column{ContactsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "contact_group_id_name",
+				Unique:  false,
+				Columns: []*schema.Column{ContactsColumns[1], ContactsColumns[2]},
 			},
 		},
 	}
@@ -2006,6 +2042,7 @@ var (
 		ChangeSourcesTable,
 		CommandsTable,
 		CommandPoliciesTable,
+		ContactsTable,
 		ContainmentsTable,
 		CustomRulesTable,
 		DecoyDeploymentsTable,
@@ -2060,6 +2097,7 @@ func init() {
 	AlertsTable.ForeignKeys[0].RefTable = AssetsTable
 	AlertsTable.ForeignKeys[1].RefTable = EventsTable
 	AlertsTable.ForeignKeys[2].RefTable = IncidentsTable
+	AssetsTable.ForeignKeys[0].RefTable = ContactsTable
 	CommandsTable.ForeignKeys[0].RefTable = AssetsTable
 	EventsTable.ForeignKeys[0].RefTable = AssetsTable
 }

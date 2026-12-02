@@ -1141,6 +1141,10 @@ func registerAIRoutes(routes *http.ServeMux, client *ent.Client, conn *sql.DB, l
 	for _, path := range api.AssetMapPaths {
 		routes.Handle(path, assetMap)
 	}
+	contacts := api.Contacts(client)
+	for _, path := range api.ContactPaths {
+		routes.Handle(path, contacts)
+	}
 }
 
 // publicMux 外层路由：指标、健康检查与免登录的接入端点，其余交给需登录的 app。

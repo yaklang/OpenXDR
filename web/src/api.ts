@@ -508,6 +508,15 @@ export interface Asset {
   parkedAt?: string | null
   parkedBy?: string | null
   parkedReason?: string | null
+  // 资产台账与画像摘要字段（列表可选展示；不含负责人邮箱/手机）
+  role?: string | null
+  criticality?: number | null
+  location?: string | null
+  cloudRegion?: string | null
+  notes?: string | null
+  ownerContactId?: string | null
+  ownerContactName?: string | null
+  ownerContactOrg?: string | null
 }
 
 // 下线的主机默认不列出；retired 为 true 时连同它们一起
@@ -1943,8 +1952,44 @@ export interface AssetProfile {
   annotatedAt?: string | null
   annotateRequestedAt?: string | null
   aiEnabled: boolean
+  location?: string | null
+  notes?: string | null
+  ownerContact?: Contact | null
 }
 export type ProfileEdit = { role?: string; summary?: string; criticality?: number; unlock?: string[] }
+export interface Contact {
+  id: string
+  groupId: string
+  name: string
+  email?: string | null
+  phone?: string | null
+  org?: string | null
+  note?: string | null
+  assetCount: number
+  createdAt: string
+  updatedAt: string
+}
+export interface ContactInput {
+  groupId?: string
+  name: string
+  email?: string
+  phone?: string
+  org?: string
+  note?: string
+}
+export interface AssetMetadataEdit {
+  ownerContactId?: string
+  location?: string
+  notes?: string
+}
+export const fetchContacts = (groupId: string) => get<Contact[]>(`/api/contacts?groupId=${encodeURIComponent(groupId)}`)
+export const createContact = async (body: ContactInput & { groupId: string }): Promise<Contact> =>
+  (await send('POST', '/api/contacts', body)).json()
+export const updateContact = async (id: string, body: ContactInput): Promise<Contact> =>
+  (await send('PUT', `/api/contacts/${encodeURIComponent(id)}`, body)).json()
+export const deleteContact = (id: string) => send('DELETE', `/api/contacts/${encodeURIComponent(id)}`)
+export const saveAssetMetadata = (assetId: string, body: AssetMetadataEdit) =>
+  send('PUT', `/api/assets/${encodeURIComponent(assetId)}/metadata`, body)
 
 // groupId 为 all 是全部组视图（仅全局管理员），跨组的连接连成主机到主机
 export const fetchAssetMap = (groupId: string) => get<AssetMap>(`/api/asset-map?groupId=${groupId}`)

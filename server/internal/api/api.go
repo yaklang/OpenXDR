@@ -18,6 +18,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
 	entasset "openxdr/server/ent/asset"
+	"openxdr/server/ent/contact"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/schema"
 	"openxdr/server/internal/agentchat"
@@ -477,7 +478,12 @@ func listAssets(db *ent.Client) http.HandlerFunc {
 		if r.URL.Query().Get("retired") != "1" {
 			q.Where(entasset.RetiredAtIsNil())
 		}
-		assets, err := q.Order(ent.Asc(entasset.FieldHostname)).All(r.Context())
+		assets, err := q.
+			WithOwnerContact(func(cq *ent.ContactQuery) {
+				// 列表接口绝不查询也不返回邮箱与手机号等个人信息
+				cq.Select(contact.FieldID, contact.FieldName, contact.FieldOrg)
+			}).
+			Order(ent.Asc(entasset.FieldHostname)).All(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -486,6 +492,7 @@ func listAssets(db *ent.Client) http.HandlerFunc {
 			ID        uuid.UUID  `json:"id"`
 			Hostname  string     `json:"hostname"`
 			Os        *string    `json:"os"`
+			OsDisplay *string    `json:"osDisplay"`
 			IPAddrs   []string   `json:"ipAddrs"`
 			AgentID   *uuid.UUID `json:"agentId"`
 			FirstSeen time.Time  `json:"firstSeen"`
@@ -507,11 +514,43 @@ func listAssets(db *ent.Client) http.HandlerFunc {
 			ParkedAt     *time.Time `json:"parkedAt"`
 			ParkedBy     *string    `json:"parkedBy"`
 			ParkedReason *string    `json:"parkedReason"`
+			// 资产台账与画像摘要字段（列表可选展示）
+			Role             *string    `json:"role"`
+			Criticality      *int       `json:"criticality"`
+			Location         *string    `json:"location"`
+			CloudRegion      *string    `json:"cloudRegion"`
+			Notes            *string    `json:"notes"`
+			OwnerContactID   *uuid.UUID `json:"ownerContactId"`
+			OwnerContactName *string    `json:"ownerContactName"`
+			OwnerContactOrg  *string    `json:"ownerContactOrg"`
 		}
 		out := make([]assetRow, len(assets))
 		for i, a := range assets {
-			out[i] = assetRow{a.ID, a.Hostname, a.Os, a.IPAddrs, a.AgentID, a.FirstSeen, a.LastSeen, a.GroupID, a.SilentSince, a.AgentVersion, a.CollectorHealth,
-				a.SensorVersion, a.SensorSeen, a.SensorHealth, a.RetiredAt, a.RetiredBy, a.RetiredReason, a.ParkedAt, a.ParkedBy, a.ParkedReason}
+			var ownerName, ownerOrg *string
+			if c := a.Edges.OwnerContact; c != nil {
+				name := c.Name
+				ownerName = &name
+				ownerOrg = c.Org
+			}
+			var cloudRegion *string
+			if len(a.Cloud) > 0 {
+				var cm struct {
+					Region string `json:"region"`
+				}
+				if json.Unmarshal(a.Cloud, &cm) == nil && cm.Region != "" {
+					cloudRegion = &cm.Region
+				}
+			}
+			out[i] = assetRow{
+				ID: a.ID, Hostname: a.Hostname, Os: a.Os, OsDisplay: a.OsDisplay, IPAddrs: a.IPAddrs,
+				AgentID: a.AgentID, FirstSeen: a.FirstSeen, LastSeen: a.LastSeen, GroupID: a.GroupID,
+				SilentSince: a.SilentSince, AgentVersion: a.AgentVersion, CollectorHealth: a.CollectorHealth,
+				SensorVersion: a.SensorVersion, SensorSeen: a.SensorSeen, SensorHealth: a.SensorHealth,
+				RetiredAt: a.RetiredAt, RetiredBy: a.RetiredBy, RetiredReason: a.RetiredReason,
+				ParkedAt: a.ParkedAt, ParkedBy: a.ParkedBy, ParkedReason: a.ParkedReason,
+				Role: a.Role, Criticality: a.Criticality, Location: a.Location, CloudRegion: cloudRegion,
+				Notes: a.Notes, OwnerContactID: a.OwnerContactID, OwnerContactName: ownerName, OwnerContactOrg: ownerOrg,
+			}
 		}
 		writeJSON(w, out)
 	}
