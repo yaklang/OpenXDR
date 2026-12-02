@@ -288,7 +288,9 @@ func (f *Feeds) fetch(ctx context.Context, feed Feed) ([]Entry, error) {
 	return entries, nil
 }
 
-// store 一条 SQL 批量写入：已有的订阅条目刷新有效期，手工情报不碰。
+// store 一条 SQL 批量写入：已有的订阅条目刷新有效期，手工情报不碰。同一条目被多个源列出时整条归胜出的源：
+// 本源自己刷新、级别更高、或原条目已过期才覆盖，来源、级别、备注、有效期一起换——低级别源既不能把高级别源的条目降级，
+// 也不能借着刷新把它的高级别和有效期一直续下去（级别达到自主响应门槛就会自动封锁）
 func (f *Feeds) store(ctx context.Context, feed Feed, entries []Entry, expires time.Time) error {
 	ids, kinds, values, notes := make([]string, len(entries)), make([]string, len(entries)), make([]string, len(entries)), make([]string, len(entries))
 	for i, e := range entries {
@@ -299,11 +301,9 @@ INSERT INTO intels (id, created_at, kind, value, source, severity, note, expires
 SELECT i, now(), k, v, $5, $6, NULLIF(n, ''), $7, 0
 FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[]) AS t(i, k, v, n)
 ON CONFLICT (kind, value) DO UPDATE
-SET source = CASE WHEN EXCLUDED.severity > intels.severity OR intels.source = EXCLUDED.source OR intels.expires_at < now() THEN EXCLUDED.source ELSE intels.source END,
-    severity = GREATEST(intels.severity, EXCLUDED.severity),
-    note = CASE WHEN EXCLUDED.severity > intels.severity OR intels.source = EXCLUDED.source OR intels.expires_at < now() THEN COALESCE(EXCLUDED.note, intels.note) ELSE COALESCE(intels.note, EXCLUDED.note) END,
-    expires_at = GREATEST(intels.expires_at, EXCLUDED.expires_at)
-WHERE intels.source LIKE 'feed:%'`,
+SET source = EXCLUDED.source, severity = EXCLUDED.severity, note = EXCLUDED.note, expires_at = EXCLUDED.expires_at
+WHERE intels.source LIKE 'feed:%'
+  AND (intels.source = EXCLUDED.source OR EXCLUDED.severity > intels.severity OR intels.expires_at < now())`,
 		ids, kinds, values, notes, "feed:"+feed.ID, feed.Severity, expires)
 	return err
 }

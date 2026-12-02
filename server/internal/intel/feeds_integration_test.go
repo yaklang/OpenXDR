@@ -320,3 +320,41 @@ func TestFeedsOptionalOffByDefault(t *testing.T) {
 		t.Fatal("管理员打开后可选源应下载并落库")
 	}
 }
+
+// 同一个 IP 被多个源列出：低级别源不能降级高级别源的条目，也不能在高级别条目过期后带着高级别接管
+func TestFeedsOverlapKeepsWinningSourceWhole(t *testing.T) {
+	ctx, client := testdb.New(t)
+	db, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	f := &Feeds{DB: db, Client: client, Interval: time.Hour}
+	feodo, netapi := Feed{ID: "feodo", Severity: 5}, Feed{ID: "netapi", Severity: 3}
+	ip := []Entry{{Kind: "ip", Value: "203.0.113.7", Note: "c2"}}
+	later := time.Now().Add(48 * time.Hour)
+	if err := f.store(ctx, feodo, ip, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store(ctx, netapi, ip, later); err != nil {
+		t.Fatal(err)
+	}
+	row := client.Intel.Query().OnlyX(ctx)
+	if row.Source != "feed:feodo" || row.Severity != 5 || row.ExpiresAt == nil || row.ExpiresAt.After(time.Now().Add(2*time.Hour)) {
+		t.Fatalf("低级别源不能降级或续期高级别条目：%s %d %v", row.Source, row.Severity, row.ExpiresAt)
+	}
+	client.Intel.UpdateOne(row).SetExpiresAt(time.Now().Add(-time.Minute)).ExecX(ctx)
+	if err := f.store(ctx, netapi, ip, later); err != nil {
+		t.Fatal(err)
+	}
+	row = client.Intel.Query().OnlyX(ctx)
+	if row.Source != "feed:netapi" || row.Severity != 3 {
+		t.Fatalf("高级别过期后由低级别源接管，级别要跟着换：%s %d", row.Source, row.Severity)
+	}
+	if err := f.store(ctx, feodo, ip, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if row = client.Intel.Query().OnlyX(ctx); row.Source != "feed:feodo" || row.Severity != 5 {
+		t.Fatalf("高级别源重新列出时收回：%s %d", row.Source, row.Severity)
+	}
+}
