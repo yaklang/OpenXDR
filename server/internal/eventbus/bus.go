@@ -264,7 +264,12 @@ func (b *JetStream) Close() error {
 	for _, sub := range b.subs {
 		_ = sub.Drain()
 	}
-	b.nc.Drain()
+	_ = b.nc.Drain()
+	// Drain 为异步调用，阻塞等待在途分片回调与 Ack 排空完成（上限 10 秒），避免 DB 先于消费者关闭
+	deadline := time.Now().Add(10 * time.Second)
+	for !b.nc.IsClosed() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
 	return nil
 }
 

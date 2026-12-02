@@ -63,7 +63,12 @@ func StartDeceptionHost(ctx context.Context, db *ent.Client, socket string) erro
 		return err
 	}
 	server := &http.Server{Handler: HostedDeception(db), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
-	go func() { <-ctx.Done(); _ = server.Close(); _ = listener.Close() }()
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutdownCtx)
+	}()
 	go func() {
 		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			slog.Error("欺骗引擎控制通道退出", "err", err)

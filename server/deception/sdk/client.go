@@ -90,10 +90,10 @@ type StatusError int
 
 func (e StatusError) Error() string { return fmt.Sprintf("平台拒绝请求，状态码 %d", int(e)) }
 
-// Transient 只认网络不通与 5xx；配置无效、4xx 等明确结论都不算暂时故障。
+// Transient 认网络不通、5xx 与 429 限流；配置无效、401/403/404 等明确撤销结论不算暂时故障。
 func Transient(err error) bool {
 	var status StatusError
-	return errors.Is(err, ErrUnreachable) || errors.As(err, &status) && status >= 500
+	return errors.Is(err, ErrUnreachable) || errors.As(err, &status) && (status >= 500 || status == http.StatusTooManyRequests)
 }
 
 func (c *Client) Manifest(ctx context.Context) (Manifest, error) {
@@ -140,7 +140,8 @@ func (c *Client) Record(ctx context.Context, kind string) error {
 	if c.managed {
 		fact := contract.Fact{ID: uuid.NewString(), Epoch: c.instance, Sequence: c.sequence.Add(1), Time: time.Now(), Kind: kind, Count: 1}
 		if kind == "marker_used" || kind == "ssh_marker_followed" {
-			sum := sha256.Sum256([]byte(fact.ID))
+			// 用实例与事件类型生成稳定会话哈希，避免未认证远程反复触发 ssh_marker_followed 刷爆复核单
+			sum := sha256.Sum256([]byte(c.instance + ":" + kind))
 			fact.Session = hex.EncodeToString(sum[:])
 		}
 		body, _ = json.Marshal(map[string]any{"items": []contract.Fact{fact}})
