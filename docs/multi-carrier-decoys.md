@@ -126,7 +126,7 @@ Linux 可通过 `-token-file /受控目录/runtime-token` 提供令牌，文件�
 
 组管理员（全局角色至少 analyst）可对全新登记点击「远程安装」，填写独立核对的 SSH SHA256 主机指纹、目标架构，以及监听 IP（SSH/HTTP）或文件父目录（文件载体，要求同 [Linux 部署步骤](../deploy/decoy/README.md)，脚本在目标上再核对属主与权限）。指纹可以是目标任一类主机密钥：平台依次按 ed25519、ECDSA、RSA 握手，直到出示的密钥与指纹一致；不一致的握手不提交凭据。只支持已明确标记为 Linux、当前组保存了 SSH 凭据的资产，以及 SSH/HTTP 非特权端口或文件载体。不接受已签发令牌、已有运行实例或已有安装尝试的登记。模拟 Shell 不作常驻服务。
 
-- `DECOY_SSH_ENABLED=false` 默认关闭；开启还需 `HOST_CREDENTIAL_KEY`、HTTPS `ENROLL_PUBLIC_URL` 与 `DECOY_DIST_DIR`。
+- 诱饵与欺骗防御默认关闭，需先在「系统设置 → 功能开关」开启或设 `DECEPTION_ENABLED=true`（已取代旧变量 `DECOY_SSH_ENABLED`）；远程安装还需 `HOST_CREDENTIAL_KEY`、HTTPS `ENROLL_PUBLIC_URL` 与 `DECOY_DIST_DIR`。
 - 安装包固定名称 `decoyhost-linux-amd64` / `decoyhost-linux-arm64`；要求 `CGO_ENABLED=0` 的 Linux 64 位静态 ELF，最大 32 MiB。镜像构建包含两种架构的运行端，目录默认 `/opt/openxdr/decoy-dist`。裸机服务需自行构建并配置目录。
 - `GET /api/decoy-install/status` 返回配置开关状态；不代表目标可连接或安装包已经验收。
 - `POST /api/decoy-install/<id>` 接受 `{fingerprint, arch, listenHost}`，服务端按登记资产查找同组凭据，不接受任意凭据或目标地址。
