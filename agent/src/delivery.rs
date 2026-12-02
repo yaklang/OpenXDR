@@ -180,34 +180,54 @@ pub async fn upload(
     agent_id: &str,
 ) -> io::Result<()> {
     loop {
-        let batch = access(queue, |spool| spool.front()).await?;
-        let Some(batch) = batch else {
+        if !send_front(queue, client, agent_id).await? {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            continue;
-        };
-        if batch.events.iter().any(|event| event.agent_id != agent_id) {
-            return Err(io::Error::other(
-                "缓存身份与当前注册不一致，停止补传，保留原证据",
-            ));
         }
-        let sequence = batch.sequence;
-        // 落盘批次可能有 500 条；逐条持久入队时整批容易超时。分段传输，
-        // 所有分段确认后才删落盘批次，失败重放仍保留原事件身份。
-        for events in batch.events.chunks(64) {
-            let mut request = tonic::Request::new(tokio_stream::iter(events.to_vec()));
-            request.set_timeout(Duration::from_secs(30));
-            let ack = tokio::time::timeout(Duration::from_secs(35), client.report_events(request))
-                .await
-                .map_err(io::Error::other)?
-                .map_err(io::Error::other)?
-                .into_inner();
-            if ack.received != events.len() as u64 {
-                return Err(io::Error::other("分段确认数量不符，保留原批次"));
-            }
-        }
-        let received = batch.events.len() as u64;
-        access(queue, move |spool| spool.acknowledge(sequence, received)).await?;
     }
+}
+
+/// 把缓存送到空为止（停止时用，调用方限时）
+pub async fn flush(
+    queue: &Queue,
+    client: &mut AgentServiceClient<tonic::transport::Channel>,
+    agent_id: &str,
+) -> io::Result<()> {
+    while send_front(queue, client, agent_id).await? {}
+    Ok(())
+}
+
+/// 送出并确认队首批次；缓存为空返回 false
+async fn send_front(
+    queue: &Queue,
+    client: &mut AgentServiceClient<tonic::transport::Channel>,
+    agent_id: &str,
+) -> io::Result<bool> {
+    let Some(batch) = access(queue, |spool| spool.front()).await? else {
+        return Ok(false);
+    };
+    if batch.events.iter().any(|event| event.agent_id != agent_id) {
+        return Err(io::Error::other(
+            "缓存身份与当前注册不一致，停止补传，保留原证据",
+        ));
+    }
+    let sequence = batch.sequence;
+    // 落盘批次可能有 500 条；逐条持久入队时整批容易超时。分段传输，
+    // 所有分段确认后才删落盘批次，失败重放仍保留原事件身份。
+    for events in batch.events.chunks(64) {
+        let mut request = tonic::Request::new(tokio_stream::iter(events.to_vec()));
+        request.set_timeout(Duration::from_secs(30));
+        let ack = tokio::time::timeout(Duration::from_secs(35), client.report_events(request))
+            .await
+            .map_err(io::Error::other)?
+            .map_err(io::Error::other)?
+            .into_inner();
+        if ack.received != events.len() as u64 {
+            return Err(io::Error::other("分段确认数量不符，保留原批次"));
+        }
+    }
+    let received = batch.events.len() as u64;
+    access(queue, move |spool| spool.acknowledge(sequence, received)).await?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -397,18 +417,15 @@ mod tests {
             Spool::open(&dir, 8 << 20).unwrap(),
             crate::health::Health::new(),
         );
-        let q = queue.clone();
-        let upload = tokio::spawn(async move { upload(&q, &mut client, "identity").await });
-        tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                if queue.spool.lock().unwrap().batches() == 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
+        // 停止时的 flush：补传完缓存就返回，不像 upload 那样空转等新批次
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            flush(&queue, &mut client, "identity"),
+        )
         .await
+        .unwrap()
         .unwrap();
+        assert_eq!(queue.spool.lock().unwrap().batches(), 0);
         assert_eq!(
             *seen.lock().unwrap(),
             vec![
@@ -419,8 +436,6 @@ mod tests {
                 events[128..].to_vec(),
             ]
         );
-        upload.abort();
-        let _ = upload.await;
         server.abort();
         accept.abort();
         drop(queue);
