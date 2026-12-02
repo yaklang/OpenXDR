@@ -7,7 +7,7 @@ import { App, Avatar, Badge, Button, Drawer, Dropdown, Grid, Layout as AntLayout
 import type { MenuProps } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
-import { fetchAgentReports, fetchApprovals, fetchFindingsPage, fetchQuestions, fetchStats, fetchSuppressions } from '../api'
+import { fetchAgentReports, fetchApprovals, fetchDeceptionConfig, fetchFindingsPage, fetchQuestions, fetchStats, fetchSuppressions } from '../api'
 import { errText, ROLE_KEY } from '../components/format'
 import { useI18n } from '../i18n'
 import { Logo } from '../components/Logo'
@@ -195,8 +195,11 @@ function Shell() {
     document.title = `${review ? `(${review}) ` : ''}${pageKey ? `${t(pageKey)} · ` : ''}OpenXDR`
   }, [review, pageKey, t])
 
+  const deceptionCfg = useQuery({ queryKey: ['deception-config'], queryFn: fetchDeceptionConfig, staleTime: 60_000 })
+  const deceptionEnabled = deceptionCfg.data?.enabled === true
   const isGroupAdmin = isAdmin || groups.some(g => g.role === 'admin')
-  const visible = (x: { admin?: boolean; groupAdmin?: boolean }) => (!x.admin || isAdmin) && (!x.groupAdmin || isGroupAdmin)
+  const visible = (x: { path?: string; admin?: boolean; groupAdmin?: boolean }) =>
+    (!x.admin || isAdmin) && (!x.groupAdmin || isGroupAdmin) && (x.path !== '/decoys' || deceptionEnabled)
   const toItem = (n: NavItem) => ({
     key: n.path,
     icon: n.icon,

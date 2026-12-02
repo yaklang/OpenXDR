@@ -55,6 +55,9 @@ func minRole(method, path string) string {
 	// 自主响应开关影响全部主机
 	case path == "/api/containments/config":
 		return "admin"
+	// 诱饵功能全局开关：读取开放给已登录用户（前端据此隐藏导航），修改仅全局 admin
+	case path == "/api/deception/config" && method != http.MethodGet:
+		return "admin"
 	// 微步在线外部情报查询允许 analyst 发起
 	case path == "/api/intel/threatbook/lookup" && method == http.MethodPost:
 		return "analyst"
