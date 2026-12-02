@@ -81,6 +81,7 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
   const [models, setModels] = useState<string[]>([])
   const [discovering, setDiscovering] = useState(false)
   const [providerModels, setProviderModels] = useState<Record<string, string[]>>({})
+  const [clearedProviders, setClearedProviders] = useState<Record<string, boolean>>({})
   const [form] = Form.useForm()
   const { query, busy, save, reset, test } = useAISettings()
   if (query.isError) return <LoadError error={query.error} onRetry={() => query.refetch()} />
@@ -91,11 +92,12 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
     providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => ({
       id: p.id, name: p.name, baseUrl: p.baseUrl, model: p.model || '', piModel: p.piModel || '',
       fallbackModels: p.fallbackModels || '', enabled: p.enabled ?? false,
-      ...(p.apiKey !== undefined ? { apiKey: p.apiKey } : {}),
+      ...(p.apiKey ? { apiKey: p.apiKey } : clearedProviders[p.id] ? { apiKey: '' } : {}),
     })),
   })
   const commit = async () => {
     if (!(await save(patch()))) return false
+    setClearedProviders({})
     form.setFieldsValue({ apiKey: '', providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => ({ ...p, apiKey: undefined })) })
     return true
   }
@@ -157,8 +159,9 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
                 <Form.Item label={t('aiApiKey')} extra={t('aiProviderKeyHint')}>
                   <Space.Compact style={{ width: '100%' }}>
                     <Form.Item name={[name, 'apiKey']} noStyle><Input.Password autoComplete="new-password" disabled={!view.canSaveSecrets}
-                      placeholder={saved?.apiKeySet ? t('secretKeep', { hint: saved.apiKeyHint ? `····${saved.apiKeyHint}` : '' }) : t('secretEmpty')} /></Form.Item>
-                    {saved?.apiKeySet && <Button disabled={!view.canSaveSecrets} onClick={() => form.setFieldValue(['providers', name, 'apiKey'], '')}>{t('secretClear')}</Button>}
+                      onChange={e => { if (e.target.value && clearedProviders[id]) setClearedProviders(old => ({ ...old, [id]: false })) }}
+                      placeholder={saved?.apiKeySet && !clearedProviders[id] ? t('secretKeep', { hint: saved.apiKeyHint ? `····${saved.apiKeyHint}` : '' }) : t('secretEmpty')} /></Form.Item>
+                    {saved?.apiKeySet && <Button disabled={!view.canSaveSecrets} onClick={() => { setClearedProviders(old => ({ ...old, [id]: true })); form.setFieldValue(['providers', name, 'apiKey'], '') }}>{t('secretClear')}</Button>}
                   </Space.Compact>
                 </Form.Item>
                 <Button loading={discovering} style={{ marginBottom: 16 }} onClick={async () => {
