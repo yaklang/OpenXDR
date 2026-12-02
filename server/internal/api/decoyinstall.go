@@ -20,6 +20,7 @@ import (
 
 type DecoyInstallConfig struct {
 	Enabled            bool
+	Store              *decoy.Store
 	PublicURL, DistDir string
 	install            func(context.Context, *ent.HostCredential, hostimport.Secret, string, string, string, string, string, string) error
 }
@@ -27,17 +28,25 @@ type DecoyInstallConfig struct {
 func DecoyInstalls(s *hostimport.Service, cfg DecoyInstallConfig) http.Handler {
 	mux := http.NewServeMux()
 	_, urlErr := hostimport.EnrollmentURL(cfg.PublicURL)
-	ready := cfg.Enabled && s.Vault != nil && urlErr == nil && cfg.DistDir != ""
+	baseReady := s.Vault != nil && urlErr == nil && cfg.DistDir != ""
+	if cfg.Store == nil {
+		baseReady = baseReady && cfg.Enabled
+	}
 	if cfg.install == nil {
 		cfg.install = hostimport.Install
 	}
 	mux.HandleFunc("GET /api/decoy-install/status", func(w http.ResponseWriter, r *http.Request) {
 		if decoyAuthenticated(w, r) {
-			writeJSON(w, map[string]bool{"enabled": ready})
+			enabled := baseReady && (cfg.Store == nil || cfg.Store.Enabled(r.Context()))
+			writeJSON(w, map[string]bool{"enabled": enabled})
 		}
 	})
 	mux.HandleFunc("POST /api/decoy-install/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !decoyAuthenticated(w, r) {
+			return
+		}
+		if cfg.Store != nil && !cfg.Store.Enabled(r.Context()) {
+			http.Error(w, "诱饵功能未启用", http.StatusNotFound)
 			return
 		}
 		row, ok := getByPath(w, r, "id", "decoy", s.DB.DecoyDeployment.Get)
@@ -68,7 +77,7 @@ func DecoyInstalls(s *hostimport.Service, cfg DecoyInstallConfig) http.Handler {
 		if !lockDecoyAsset(w, r, tx, row.AssetID) {
 			return
 		}
-		if !ready {
+		if !baseReady {
 			http.Error(w, "诱饵远程安装未启用", 503)
 			return
 		}

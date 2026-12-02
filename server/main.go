@@ -49,6 +49,7 @@ import (
 	"openxdr/server/internal/containment"
 	"openxdr/server/internal/correlate"
 	"openxdr/server/internal/customrule"
+	"openxdr/server/internal/decoy"
 	"openxdr/server/internal/enroll"
 	"openxdr/server/internal/eventarchive"
 	"openxdr/server/internal/eventbus"
@@ -277,8 +278,13 @@ func main() {
 	routes.Handle("/api/custom-rules/", api.CustomRules(client, rules, customRules))
 	routes.Handle("/api/containments", api.Containments(client, hub, containmentEngine, containmentConfig))
 	routes.Handle("/api/containments/", api.Containments(client, hub, containmentEngine, containmentConfig))
+	deceptionStore := &decoy.Store{DB: client, EnvOn: os.Getenv("DECEPTION_ENABLED")}
+	if err := deceptionStore.Validate(); err != nil {
+		slog.Error("诱饵开关配置无效", "err", err)
+		os.Exit(1)
+	}
 	registerHostRoutes(ctx, routes, db, client, rules, credentialVault, enrollSvc, conf)
-	registerSettingsRoutes(routes, db, client, credentialVault, notifySettings, webhook, aiConf, intelFeeds, enrollSvc, dists)
+	registerSettingsRoutes(routes, db, client, credentialVault, notifySettings, webhook, aiConf, intelFeeds, enrollSvc, dists, deceptionStore)
 	// 冷归档读取默认关闭：EVENT_ARCHIVE_READ=1 才把连接交给 /api/events 与问 AI 入口，关着时行为与改动前一致
 	archiveRead := archiveConn(ctx, db)
 	registerAIRoutes(routes, client, archiveRead, llmFor, assetEngine)
@@ -305,8 +311,13 @@ func main() {
 	sshKeysHandler := api.SSHKeys(client, sshKeysSvc)
 	routes.Handle("/api/ssh-keys", sshKeysHandler)
 	routes.Handle("/api/ssh-keys/", sshKeysHandler)
-	routes.Handle("/", api.Handler(client, archiveRead, rules, hub, suppressions, intelStore, allowlist, chat))
-	mux := publicMux(auth.Middleware(client, routes), db, client, registry, enrollSvc, dists, events, webhook.Send)
+	coreHandler := api.Handler(client, archiveRead, rules, hub, suppressions, intelStore, allowlist, chat)
+	routes.Handle("/api/deception/config", api.DeceptionConfig(client, deceptionStore))
+	for _, p := range api.DeceptionManagementPaths {
+		routes.Handle(p, api.GateDeception(deceptionStore, http.StatusNotFound, coreHandler))
+	}
+	routes.Handle("/", coreHandler)
+	mux := publicMux(auth.Middleware(client, routes), db, client, registry, enrollSvc, dists, events, webhook.Send, deceptionStore)
 	// 经反向代理时还原客户端地址，登录退避与审计才按真人计
 	trustedProxies, err := realip.Parse(os.Getenv("TRUSTED_PROXIES"))
 	if err != nil {
@@ -314,7 +325,7 @@ func main() {
 		os.Exit(1)
 	}
 	httpServer := &http.Server{Addr: httpAddr, Handler: realip.Middleware(trustedProxies, mux), ReadHeaderTimeout: 10 * time.Second}
-	if err := api.StartDeceptionHost(ctx, client, os.Getenv("DYGK_CONTROL_SOCKET")); err != nil {
+	if err := api.StartDeceptionHost(ctx, client, os.Getenv("DYGK_CONTROL_SOCKET"), deceptionStore); err != nil {
 		slog.Error("欺骗引擎控制通道启动失败", "err", err)
 		os.Exit(1)
 	}
@@ -1105,8 +1116,8 @@ func registerHostRoutes(ctx context.Context, routes *http.ServeMux, db *sql.DB, 
 }
 
 // registerSettingsRoutes 诱饵部署、系统设置、情报订阅与接入令牌接口。
-func registerSettingsRoutes(routes *http.ServeMux, db *sql.DB, client *ent.Client, credentialVault *hostimport.Vault, notifySettings *notify.Settings, webhook *notify.Webhook, aiConf *aiconf.Store, intelFeeds *intel.Feeds, enrollSvc *enroll.Service, dists enroll.Dists) {
-	routes.Handle("/api/decoy-install/", api.DecoyInstalls(&hostimport.Service{DB: client, Vault: credentialVault}, api.DecoyInstallConfig{Enabled: getenv("DECOY_SSH_ENABLED", "false") == "true", PublicURL: os.Getenv("ENROLL_PUBLIC_URL"), DistDir: os.Getenv("DECOY_DIST_DIR")}))
+func registerSettingsRoutes(routes *http.ServeMux, db *sql.DB, client *ent.Client, credentialVault *hostimport.Vault, notifySettings *notify.Settings, webhook *notify.Webhook, aiConf *aiconf.Store, intelFeeds *intel.Feeds, enrollSvc *enroll.Service, dists enroll.Dists, deceptionStore *decoy.Store) {
+	routes.Handle("/api/decoy-install/", api.DecoyInstalls(&hostimport.Service{DB: client, Vault: credentialVault}, api.DecoyInstallConfig{Enabled: getenv("DECOY_SSH_ENABLED", "false") == "true", Store: deceptionStore, PublicURL: os.Getenv("ENROLL_PUBLIC_URL"), DistDir: os.Getenv("DECOY_DIST_DIR")}))
 	routes.Handle("/api/settings/", api.Settings(client, notifySettings, webhook, aiConf, db))
 	routes.Handle("/api/intel/feeds", api.IntelFeeds(client, intelFeeds))
 	routes.Handle("/api/intel/feeds/", api.IntelFeeds(client, intelFeeds))
@@ -1133,7 +1144,7 @@ func registerAIRoutes(routes *http.ServeMux, client *ent.Client, conn *sql.DB, l
 }
 
 // publicMux 外层路由：指标、健康检查与免登录的接入端点，其余交给需登录的 app。
-func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prometheus.Registry, enrollSvc *enroll.Service, dists enroll.Dists, events eventbus.Bus, notify func(ctx context.Context, title, body, path string) error) *http.ServeMux {
+func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prometheus.Registry, enrollSvc *enroll.Service, dists enroll.Dists, events eventbus.Bus, notify func(ctx context.Context, title, body, path string) error, deceptionStore *decoy.Store) *http.ServeMux {
 	mux := http.NewServeMux()
 	// 集成 API 的闸门是控制台里由全局管理员启用的集成与签发的 Token，不再另设全局开关；
 	// 游标密钥由 HOST_CREDENTIAL_KEY 派生，没配主密钥时集成 API 返回 503
@@ -1156,8 +1167,8 @@ func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prome
 	mux.Handle("/metrics", telemetry.Handler(registry))
 	// 接入端点免登录：安装脚本与二进制公开，注册靠令牌
 	mux.Handle("/api/enroll/", enrollSvc.Public(dists))
-	mux.Handle("/api/decoy-runtime/", api.DecoyRuntime(client))
-	mux.Handle("/api/deception-runtime/", api.DeceptionRuntime(client))
+	mux.Handle("/api/decoy-runtime/", api.GateDeception(deceptionStore, http.StatusForbidden, api.DecoyRuntime(client)))
+	mux.Handle("/api/deception-runtime/", api.GateDeception(deceptionStore, http.StatusForbidden, api.DeceptionRuntime(client)))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
 		if err := db.PingContext(r.Context()); err != nil || !events.Ready() {

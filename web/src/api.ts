@@ -2290,3 +2290,11 @@ export const syncChangeSource = async (id: string): Promise<{ added: number; sou
   (await send('POST', `/api/system-integrations/change-sources/${id}/sync`)).json()
 export const fetchAssetChangeRecords = (assetId: string, limit = 20) =>
   get<AssetChangeRecordRow[]>(`/api/assets/${assetId}/change-records?limit=${limit}`)
+
+export interface DeceptionFeatureConfig {
+  enabled: boolean
+  locked: boolean
+}
+export const fetchDeceptionConfig = () => get<DeceptionFeatureConfig>('/api/deception/config')
+export const saveDeceptionConfig = async (enabled: boolean): Promise<DeceptionFeatureConfig> =>
+  (await send('PUT', '/api/deception/config', { enabled })).json()

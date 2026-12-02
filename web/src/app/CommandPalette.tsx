@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Input, Modal, Typography, theme } from 'antd'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { fetchAgentSessions, fetchAssets, fetchIncidents } from '../api'
+import { fetchAgentSessions, fetchAssets, fetchDeceptionConfig, fetchIncidents } from '../api'
 import { SeverityTag } from '../components/format'
 import { useI18n, type MsgKey } from '../i18n'
 import { NAV, type NavItem } from './nav'
@@ -39,13 +39,15 @@ export function CommandPalette({ open, onClose, onHelp }: { open: boolean; onClo
   const assets = useQuery({ queryKey: ['assets'], queryFn: () => fetchAssets(), enabled: open })
   const incidents = useQuery({ queryKey: ['incidents', 'palette'], queryFn: () => fetchIncidents({ status: 'unresolved', limit: 200 }), enabled: open, staleTime: 30_000 })
   const sessions = useQuery({ queryKey: ['sessions', group?.id], queryFn: () => fetchAgentSessions(group!.id), enabled: open && !!group })
+  const deceptionCfg = useQuery({ queryKey: ['deception-config'], queryFn: fetchDeceptionConfig, staleTime: 60_000 })
+  const deceptionEnabled = deceptionCfg.data?.enabled === true
 
   const hits = useMemo(() => {
     const needle = q.trim().toLowerCase()
     const match = (...xs: (string | null | undefined)[]) => !needle || xs.some(x => x?.toLowerCase().includes(needle))
     const groupAdmin = isAdmin || groups.some(g => g.role === 'admin')
     const pages = NAV.flatMap(n => ('items' in n ? n.items.map(i => ({ ...i, admin: i.admin || n.admin })) : [n]))
-      .filter((n: NavItem) => (!n.admin || isAdmin) && (!n.groupAdmin || groupAdmin))
+      .filter((n: NavItem) => (!n.admin || isAdmin) && (!n.groupAdmin || groupAdmin) && (n.path !== '/decoys' || deceptionEnabled))
     const kindIcon = { incident: <AlertOutlined />, asset: <CloudServerOutlined />, session: <MessageOutlined /> }
     const out: Hit[] = [
       ...(needle ? [] : loadRecent().slice(0, 5).map(r => ({ key: r.to, section: 'paletteSectionRecent' as MsgKey, icon: kindIcon[r.kind], label: r.label, to: r.to }))),
@@ -70,7 +72,7 @@ export function CommandPalette({ open, onClose, onHelp }: { open: boolean; onClo
       ].filter(a => match(a.label, 'words' in a ? a.words : '')).map(a => ({ ...a, section: 'paletteSectionActions' as MsgKey })),
     ]
     return out
-  }, [q, assets.data, incidents.data, sessions.data, isAdmin, groups, group, setGroupId, dark, toggle, locale, setLocale, tour.start, onHelp, navigate, t])
+  }, [q, assets.data, incidents.data, sessions.data, isAdmin, deceptionEnabled, groups, group, setGroupId, dark, toggle, locale, setLocale, tour.start, onHelp, navigate, t])
 
   useEffect(() => setActive(0), [q])
   useEffect(() => {

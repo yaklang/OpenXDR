@@ -1,8 +1,8 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { App, Button, Card, Form, Input, Select, Skeleton, Space, Tabs, Typography } from 'antd'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { App, Button, Card, Form, Input, Select, Skeleton, Space, Switch, Tabs, Tooltip, Typography } from 'antd'
 import { useEffect, type RefObject } from 'react'
 import { useSearchParams } from 'react-router'
-import { fetchNotifySettings, saveNotifySettings, testNotifySettings, type NotifySettings } from '../api'
+import { fetchDeceptionConfig, fetchNotifySettings, saveDeceptionConfig, saveNotifySettings, testNotifySettings, type NotifySettings } from '../api'
 import { AIModelSettings, IntelLookupSettings } from '../components/AISettings'
 import { AIAccuracy } from '../components/AIAccuracy'
 import { AIUsageOverview } from '../components/AIUsage'
@@ -11,7 +11,7 @@ import { Page } from '../components/Page'
 import { useI18n } from '../i18n'
 import { errText } from '../components/format'
 
-const TABS = ['notify', 'ai', 'intel', 'usage', 'accuracy'] as const
+const TABS = ['notify', 'ai', 'intel', 'usage', 'accuracy', 'features'] as const
 
 // 系统设置：运营中会改的配置集中在这里，按标签分开；当前标签记在地址栏，链接可以直接打开某一页
 export function SettingsPage() {
@@ -27,8 +27,49 @@ export function SettingsPage() {
           { key: 'intel', label: t('settingsIntelLookup'), children: <IntelLookupSettings /> },
           { key: 'usage', label: t('settingsUsage'), children: <AIUsageOverview /> },
           { key: 'accuracy', label: t('settingsAccuracy'), children: <AIAccuracy /> },
+          { key: 'features', label: t('settingsFeatures'), children: <FeatureSettingsCard /> },
         ]} />
     </Page>
+  )
+}
+
+function FeatureSettingsCard() {
+  const { t } = useI18n()
+  const { message } = App.useApp()
+  const client = useQueryClient()
+  const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ['deception-config'], queryFn: fetchDeceptionConfig })
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => saveDeceptionConfig(enabled),
+    onSuccess: (next) => {
+      client.setQueryData(['deception-config'], next)
+      void client.invalidateQueries({ queryKey: ['deception-config'] })
+      message.success(t(next.enabled ? 'deceptionEnabledSaved' : 'deceptionDisabledSaved'))
+    },
+    onError: e => message.error(errText(e, t)),
+  })
+  const sw = (
+    <Switch
+      checked={!!data?.enabled}
+      loading={toggle.isPending}
+      disabled={!!data?.locked}
+      onChange={checked => toggle.mutate(checked)}
+    />
+  )
+  return (
+    <Card title={t('settingsFeatures')}>
+      <Typography.Paragraph type="secondary">{t('settingsFeaturesHint')}</Typography.Paragraph>
+      {isPending ? <Skeleton active /> : isError ? <LoadError error={error} onRetry={() => refetch()} /> : (
+        <Space align="start" size="large" style={{ justifyContent: 'space-between', width: '100%', maxWidth: 640 }}>
+          <div>
+            <Typography.Text strong>{t('deceptionFeatureName')}</Typography.Text>
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 0, marginTop: 4 }}>
+              {t('deceptionFeatureHint')}
+            </Typography.Paragraph>
+          </div>
+          {data?.locked ? <Tooltip title={t('deceptionLocked', { name: 'DECEPTION_ENABLED' })}>{sw}</Tooltip> : sw}
+        </Space>
+      )}
+    </Card>
   )
 }
 

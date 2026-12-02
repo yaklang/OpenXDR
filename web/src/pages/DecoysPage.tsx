@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, App, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { fetchDecoyInstallStatus, installDecoy, fetchHostCredentials, fetchAssets, fetchDecoyProfiles, fetchDecoys, registerDecoy, revokeDecoy, type DecoyDeployment, type DecoyKind, issueDecoyToken, fetchDecoyObservations, reviewDecoyObservation } from '../api'
+import { fetchDeceptionConfig, fetchDecoyInstallStatus, installDecoy, fetchHostCredentials, fetchAssets, fetchDecoyProfiles, fetchDecoys, registerDecoy, revokeDecoy, type DecoyDeployment, type DecoyKind, issueDecoyToken, fetchDecoyObservations, reviewDecoyObservation } from '../api'
 import { useSession } from '../app/session'
 import { Ago } from '../components/Ago'
 import { HostLink } from '../components/HostLink'
@@ -15,8 +15,22 @@ import { useI18n, type MsgKey } from '../i18n'
 const runtimeErrors: Record<string, MsgKey> = { delivery_failed: 'deceptionDeliveryFailed', platform_unavailable: 'deceptionPlatformUnavailable', startup_failed: 'deceptionStartupFailed', pending_on_stop: 'deceptionPendingOnStop' }
 
 export function DecoysPage() {
-  const { group } = useSession()
+  const { group, isAdmin } = useSession()
   const { t } = useI18n()
+  const cfg = useQuery({ queryKey: ['deception-config'], queryFn: fetchDeceptionConfig, staleTime: 60_000 })
+  if (cfg.isPending) return <Page title={t('navDecoys')}>{null}</Page>
+  if (!cfg.data?.enabled) {
+    return (
+      <Page title={t('navDecoys')}>
+        <Alert
+          type="info"
+          showIcon
+          title={t('deceptionDisabledTitle')}
+          description={isAdmin ? <Link to="/settings?tab=features">{t('deceptionDisabledAdminHint')}</Link> : t('deceptionDisabledHint')}
+        />
+      </Page>
+    )
+  }
   return group ? <GroupDecoys key={group.id} groupId={group.id} /> : <Page title={t('navDecoys')}><Alert title={t('noGroups')} type="info" /></Page>
 }
 
