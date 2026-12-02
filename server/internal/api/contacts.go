@@ -96,11 +96,14 @@ func listContacts(db *ent.Client) http.HandlerFunc {
 			OwnerContactID uuid.UUID `json:"owner_contact_id"`
 			Count          int       `json:"count"`
 		}
-		_ = db.Asset.Query().
+		if err := db.Asset.Query().
 			Where(entasset.GroupIDEQ(gid), entasset.OwnerContactIDNotNil(), entasset.RetiredAtIsNil()).
 			GroupBy(entasset.FieldOwnerContactID).
 			Aggregate(ent.Count()).
-			Scan(r.Context(), &counts)
+			Scan(r.Context(), &counts); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		byID := make(map[uuid.UUID]int, len(counts))
 		for _, c := range counts {
 			byID[c.OwnerContactID] = c.Count
@@ -235,7 +238,11 @@ func updateContact(db *ent.Client) http.HandlerFunc {
 			return
 		}
 		audit.Log(r.Context(), db, r, "contact_updated", row.ID.String(), row.Name)
-		n, _ := db.Asset.Query().Where(entasset.OwnerContactIDEQ(row.ID), entasset.RetiredAtIsNil()).Count(r.Context())
+		n, err := db.Asset.Query().Where(entasset.OwnerContactIDEQ(row.ID), entasset.RetiredAtIsNil()).Count(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		writeJSON(w, toContactView(row, true, n))
 	}
 }
@@ -279,8 +286,9 @@ func updateAssetMetadata(db *ent.Client) http.HandlerFunc {
 			http.Error(w, "请求无效", http.StatusBadRequest)
 			return
 		}
-		upd := a.Update()
+		upd := db.Asset.Update().Where(entasset.IDEQ(a.ID))
 		var changed []string
+		var checkGroup bool
 		if body.OwnerContactID != nil {
 			raw := strings.TrimSpace(*body.OwnerContactID)
 			if raw == "" {
@@ -305,7 +313,9 @@ func updateAssetMetadata(db *ent.Client) http.HandlerFunc {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
 					return
 				}
-				upd.SetOwnerContactID(c.ID)
+				// 并发迁组兜底：写入时再限定资产仍在该组，防止把旧组联系人写到迁走后的资产上
+				upd.Where(entasset.GroupIDEQ(*a.GroupID)).SetOwnerContactID(c.ID)
+				checkGroup = true
 				changed = append(changed, "ownerContact="+c.Name)
 			}
 		}
@@ -336,8 +346,13 @@ func updateAssetMetadata(db *ent.Client) http.HandlerFunc {
 			changed = append(changed, "notes")
 		}
 		if len(changed) > 0 {
-			if err := upd.Exec(r.Context()); err != nil {
+			n, err := upd.Save(r.Context())
+			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if checkGroup && n == 0 {
+				http.Error(w, "资产所属组已变更，请重试", http.StatusConflict)
 				return
 			}
 			audit.Log(r.Context(), db, r, "asset_metadata_updated", a.ID.String(), a.Hostname+" "+strings.Join(changed, ","))

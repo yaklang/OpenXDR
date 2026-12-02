@@ -110,4 +110,17 @@ func TestContactsAndAssetMetadata(t *testing.T) {
 	if client.Asset.GetX(ctx, host.ID).OwnerContactID != nil {
 		t.Fatalf("删除联系人后资产负责人应置空")
 	}
+
+	// 7. 删除资产组必须清空组内资产的负责人并删除该组联系人（不留孤儿 PII）
+	client.Asset.UpdateOneID(host.ID).SetGroupID(gB.ID).SetOwnerContactID(cB.ID).ExecX(ctx)
+	if code := send(t, srvAdmin, "DELETE", "/api/groups/"+gB.ID.String(), ``); code != http.StatusNoContent {
+		t.Fatalf("删组失败: %d", code)
+	}
+	gotAfterDel := client.Asset.GetX(ctx, host.ID)
+	if gotAfterDel.GroupID != nil || gotAfterDel.OwnerContactID != nil {
+		t.Fatalf("删组后资产的 groupId 与 ownerContactId 均应清空: group=%v owner=%v", gotAfterDel.GroupID, gotAfterDel.OwnerContactID)
+	}
+	if exists, err := client.Contact.Query().Exist(ctx); err != nil || exists {
+		t.Fatalf("删组后该组联系人不应残留: exists=%v err=%v", exists, err)
+	}
 }
