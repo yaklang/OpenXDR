@@ -21,7 +21,6 @@ export function ContactsDrawer({ open, defaultGroupId, onClose }: {
   const [groupId, setGroupId] = useState<string>(defaultGroupId || activeGroup?.id || groups[0]?.id || '')
   const [editing, setEditing] = useState<Contact | 'new' | null>(null)
   const [busy, setBusy] = useState(false)
-  const [form] = Form.useForm<ContactInput>()
 
   useEffect(() => {
     if (!open) return
@@ -43,21 +42,6 @@ export function ContactsDrawer({ open, defaultGroupId, onClose }: {
     await client.invalidateQueries({ queryKey: ['contacts', groupId] })
     client.invalidateQueries({ queryKey: ['assets'] })
     client.invalidateQueries({ queryKey: ['assetProfile'] })
-  }
-
-  const openEditor = (c: Contact | 'new') => {
-    setEditing(c)
-    if (c === 'new') {
-      form.setFieldsValue({ name: '', org: '', email: '', phone: '', note: '' })
-    } else {
-      form.setFieldsValue({
-        name: c.name,
-        org: c.org ?? '',
-        email: c.email ?? '',
-        phone: c.phone ?? '',
-        note: c.note ?? '',
-      })
-    }
   }
 
   const save = async (values: ContactInput) => {
@@ -110,7 +94,7 @@ export function ContactsDrawer({ open, defaultGroupId, onClose }: {
             />
           )}
           {canManage && groupId && (
-            <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => openEditor('new')}>
+            <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => setEditing('new')}>
               {t('contactAdd')}
             </Button>
           )}
@@ -144,7 +128,7 @@ export function ContactsDrawer({ open, defaultGroupId, onClose }: {
                 width: 96,
                 render: (_: unknown, c: Contact) => (
                   <Space size={4}>
-                    <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEditor(c)} />
+                    <Button size="small" type="text" icon={<EditOutlined />} onClick={() => setEditing(c)} />
                     <Popconfirm
                       title={t('contactDeleteConfirm', { name: c.name })}
                       description={c.assetCount > 0 ? t('contactDeleteUnlinkHint', { n: c.assetCount }) : undefined}
@@ -160,32 +144,65 @@ export function ContactsDrawer({ open, defaultGroupId, onClose }: {
         </Space>
       )}
 
-      <Modal
-        open={editing !== null}
-        title={editing === 'new' ? t('contactAdd') : t('contactEdit')}
-        onCancel={() => { if (!busy) setEditing(null) }}
-        onOk={() => form.submit()}
-        confirmLoading={busy}
-        destroyOnHidden
-      >
-        <Form form={form} layout="vertical" disabled={busy} onFinish={save}>
-          <Form.Item label={t('contactName')} name="name" rules={[{ required: true, whitespace: true, max: 64 }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item label={t('contactOrg')} name="org" rules={[{ max: 128 }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item label={t('contactEmail')} name="email" rules={[{ max: 128 }]}>
-            <Input type="email" />
-          </Form.Item>
-          <Form.Item label={t('contactPhone')} name="phone" rules={[{ max: 32 }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item label={t('contactNote')} name="note" rules={[{ max: 500 }]}>
-            <Input.TextArea rows={2} />
-          </Form.Item>
-        </Form>
-      </Modal>
+      {editing !== null && (
+        <ContactEditModal
+          key={editing === 'new' ? 'new' : editing.id}
+          contact={editing === 'new' ? null : editing}
+          busy={busy}
+          onClose={() => { if (!busy) setEditing(null) }}
+          onSave={save}
+        />
+      )}
     </Drawer>
+  )
+}
+
+function ContactEditModal({ contact, busy, onClose, onSave }: {
+  contact: Contact | null
+  busy: boolean
+  onClose: () => void
+  onSave: (values: ContactInput) => Promise<void>
+}) {
+  const { t } = useI18n()
+  const [form] = Form.useForm<ContactInput>()
+  return (
+    <Modal
+      open
+      title={contact ? t('contactEdit') : t('contactAdd')}
+      onCancel={onClose}
+      onOk={() => form.submit()}
+      confirmLoading={busy}
+      destroyOnHidden
+    >
+      <Form
+        form={form}
+        layout="vertical"
+        disabled={busy}
+        onFinish={onSave}
+        initialValues={{
+          name: contact?.name ?? '',
+          org: contact?.org ?? '',
+          email: contact?.email ?? '',
+          phone: contact?.phone ?? '',
+          note: contact?.note ?? '',
+        }}
+      >
+        <Form.Item label={t('contactName')} name="name" rules={[{ required: true, whitespace: true, max: 64 }]}>
+          <Input />
+        </Form.Item>
+        <Form.Item label={t('contactOrg')} name="org" rules={[{ max: 128 }]}>
+          <Input />
+        </Form.Item>
+        <Form.Item label={t('contactEmail')} name="email" rules={[{ max: 128 }]}>
+          <Input type="email" />
+        </Form.Item>
+        <Form.Item label={t('contactPhone')} name="phone" rules={[{ max: 32 }]}>
+          <Input />
+        </Form.Item>
+        <Form.Item label={t('contactNote')} name="note" rules={[{ max: 500 }]}>
+          <Input.TextArea rows={2} />
+        </Form.Item>
+      </Form>
+    </Modal>
   )
 }

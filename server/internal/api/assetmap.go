@@ -202,8 +202,8 @@ func assetProfile(db *ent.Client, aiEnabled func() bool) http.HandlerFunc {
 		var listening []assetmap.Listener
 		_ = json.Unmarshal(a.Listening, &listening)
 		var ownerContact *contactView
-		if a.OwnerContactID != nil {
-			if c, err := db.Contact.Get(r.Context(), *a.OwnerContactID); err == nil {
+		if a.OwnerContactID != nil && a.GroupID != nil {
+			if c, err := db.Contact.Get(r.Context(), *a.OwnerContactID); err == nil && c.GroupID == *a.GroupID {
 				v := toContactView(c, canViewContactPII(r, db, a.GroupID), 0)
 				ownerContact = &v
 			}
@@ -215,7 +215,7 @@ func assetProfile(db *ent.Client, aiEnabled func() bool) http.HandlerFunc {
 			"role": a.Role, "summary": a.Summary, "criticality": a.Criticality, "reason": a.AnnotationReason,
 			"relationNotes": a.RelationNotes, "lockedFields": a.LockedFields,
 			"annotatedAt": a.AnnotatedAt, "annotateRequestedAt": a.AnnotateRequestedAt, "aiEnabled": aiEnabled(),
-			"location": a.Location, "notes": a.Notes, "ownerContact": ownerContact,
+			"groupId": a.GroupID, "location": a.Location, "notes": a.Notes, "ownerContact": ownerContact,
 		})
 	}
 }

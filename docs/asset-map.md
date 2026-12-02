@@ -262,8 +262,11 @@ server 每轮检查文件的修改时间与大小，变了就重新打开，一�
 | GET | `/api/zones?groupId=` | 组 viewer | 区域定义 |
 | POST | `/api/zones` | 组 admin | `{groupId,name,kind,cidrs}`；同名 409 |
 | PUT / DELETE | `/api/zones/{id}` | 组 admin | 修改 / 删除 |
-| GET | `/api/assets/{id}/profile` | 组 viewer | 资产画像：区域、暴露、云、监听、依赖、标注 |
+| GET | `/api/assets/{id}/profile` | 组 viewer | 资产画像：区域、暴露、云、监听、依赖、标注，以及 `groupId`、`location`、`notes`、`ownerContact`（viewer 省略邮箱与手机） |
 | PUT | `/api/assets/{id}/profile` | 组 analyst | `{role?,summary?,criticality?,unlock?:[]}`，改即锁定 |
+| PUT | `/api/assets/{id}/metadata` | 组 analyst | `{ownerContactId?,location?,notes?}`，负责人须同组（空串清空），迁组/退组/删组时自动清空 |
+| GET / POST | `/api/contacts` | 组 viewer / 组 admin | 按组维护资产负责人联系人（`name`/`email`/`phone`/`org`/`note`）；viewer 不返回邮箱与手机 |
+| PUT / DELETE | `/api/contacts/{id}` | 组 admin | 修改 / 删除联系人（删除时资产外键 `ON DELETE SET NULL` 置空） |
 | PUT | `/api/assets/{id}/zone` | 组 admin | `{zoneId}`，null 回到自动划分；只能指派本组区域 |
 | POST | `/api/assets/{id}/annotate` | 组 analyst | 请求重新标注；未配置模型返回 503 |
 | PUT | `/api/assets/{id}/services` | 组 analyst | `{port,name,note?,risk?}` 人工标注服务；`name` 为空表示清除。只接受资产上真实存在的监听 |

@@ -15,6 +15,7 @@ import (
 	"openxdr/server/ent"
 	entasset "openxdr/server/ent/asset"
 	"openxdr/server/ent/commandpolicy"
+	"openxdr/server/ent/contact"
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
 	entgroup "openxdr/server/ent/group"
@@ -164,7 +165,10 @@ func deleteGroup(db *ent.Client, queries queryProvisioner) http.HandlerFunc {
 			if _, err := tx.HostCredential.Delete().Where(hostcredential.GroupIDEQ(g.ID)).Exec(r.Context()); err != nil {
 				return err
 			}
-			if err := tx.Asset.Update().Where(entasset.GroupIDEQ(g.ID)).ClearGroupID().Exec(r.Context()); err != nil {
+			if err := tx.Asset.Update().Where(entasset.GroupIDEQ(g.ID)).ClearGroupID().ClearOwnerContactID().Exec(r.Context()); err != nil {
+				return err
+			}
+			if _, err := tx.Contact.Delete().Where(contact.GroupIDEQ(g.ID)).Exec(r.Context()); err != nil {
 				return err
 			}
 			if _, err := tx.GroupMember.Delete().Where(groupmember.GroupIDEQ(g.ID)).Exec(r.Context()); err != nil {

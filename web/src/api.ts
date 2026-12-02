@@ -1952,6 +1952,7 @@ export interface AssetProfile {
   annotatedAt?: string | null
   annotateRequestedAt?: string | null
   aiEnabled: boolean
+  groupId?: string | null
   location?: string | null
   notes?: string | null
   ownerContact?: Contact | null

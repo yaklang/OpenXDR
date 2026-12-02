@@ -148,8 +148,9 @@ export function AssetProfileView({ assetId, hostname, groupId, canEdit, isGroupA
   const [busy, setBusy] = useState(false)
   const [showLocal, setShowLocal] = useState(false)
   const profile = useQuery({ queryKey: ['assetProfile', assetId], queryFn: () => fetchAssetProfile(assetId) })
-  const zones = useQuery({ queryKey: ['zones', groupId], queryFn: () => fetchZones(groupId!), enabled: !!groupId && isGroupAdmin })
-  const contacts = useQuery({ queryKey: ['contacts', groupId], queryFn: () => fetchContacts(groupId!), enabled: !!groupId && canEdit })
+  const assetGroupId = profile.data ? (profile.data.groupId ?? null) : (groupId ?? null)
+  const zones = useQuery({ queryKey: ['zones', assetGroupId], queryFn: () => fetchZones(assetGroupId!), enabled: !!assetGroupId && isGroupAdmin })
+  const contacts = useQuery({ queryKey: ['contacts', assetGroupId], queryFn: () => fetchContacts(assetGroupId!), enabled: !!assetGroupId && canEdit })
 
   if (profile.isPending) return <Skeleton active />
   if (profile.isError) return <LoadError error={profile.error} onRetry={() => profile.refetch()} />
@@ -214,7 +215,7 @@ export function AssetProfileView({ assetId, hostname, groupId, canEdit, isGroupA
         <Descriptions.Item label={t('assetOwner')}>
           <Space orientation="vertical" size={2} style={{ width: '100%' }}>
             <Space size={6} wrap>
-              {canEdit && groupId ? (
+              {canEdit && assetGroupId ? (
                 <Select
                   size="small"
                   allowClear
@@ -236,7 +237,7 @@ export function AssetProfileView({ assetId, hostname, groupId, canEdit, isGroupA
                   </Space>
                 ) : '-'
               )}
-              {isGroupAdmin && groupId && (
+              {isGroupAdmin && assetGroupId && (
                 <Tooltip title={t('contactsTitle')}>
                   <Button size="small" type="text" icon={<ContactsOutlined />} onClick={() => setManagingContacts(true)} />
                 </Tooltip>
@@ -314,13 +315,17 @@ export function AssetProfileView({ assetId, hostname, groupId, canEdit, isGroupA
 
       <EditModal open={editing} profile={p} busy={busy} onClose={() => setEditing(false)}
         onSave={async (edit, meta) => {
+          if (Object.keys(edit).length === 0 && Object.keys(meta).length === 0) {
+            setEditing(false)
+            return
+          }
           const ok = await run(async () => {
             if (Object.keys(edit).length > 0) await saveAssetProfile(assetId, edit)
             if (Object.keys(meta).length > 0) await saveAssetMetadata(assetId, meta)
           }, t('saved'))
           if (ok) setEditing(false)
         }} />
-      <ContactsDrawer open={managingContacts} defaultGroupId={groupId} onClose={() => setManagingContacts(false)} />
+      <ContactsDrawer open={managingContacts} defaultGroupId={assetGroupId} onClose={() => setManagingContacts(false)} />
     </Space>
   )
 }
@@ -356,7 +361,7 @@ function EditModal({ open, profile, busy, onClose, onSave }: {
         notes: profile.notes ?? '',
       })}>
       <Form form={form} layout="vertical" disabled={busy} onFinish={submit}>
-        <Form.Item label={<Space>{t('role')}{suffix('role')}</Space>} name="role" rules={[{ max: 32 }]}><Input /></Form.Item>
+        <Form.Item label={<Space>{t('role')}{suffix('role')}</Space>} name="role" rules={profile.role ? [{ required: true, whitespace: true, max: 32 }] : [{ max: 32 }]}><Input /></Form.Item>
         <Form.Item label={<Space>{t('criticality')}{suffix('criticality')}</Space>} name="criticality">
           <Rate count={5} tooltips={[1, 2, 3, 4, 5].map(n => t(CRIT_KEY[n]))} />
         </Form.Item>
