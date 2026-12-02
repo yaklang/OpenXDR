@@ -27,6 +27,7 @@ mod respond;
 mod spool;
 mod status;
 mod status_proto;
+mod stop;
 mod tls;
 mod upgrade;
 
@@ -83,14 +84,14 @@ async fn agent() {
         .unwrap_or_else(|err| exit(&format!("无法恢复注册身份：{err}")));
     let mut identity = cached.as_ref().map(|session| session.agent_id.clone());
     let mut collector_task = cached.map(|session| start_collection(&queue, session));
-    let stopping = stop_signal();
+    let stopping = stop::signal();
     tokio::pin!(stopping);
     loop {
         refresh_collection(&queue, &mut collector_task).await;
         let registration = tokio::select! {
             result = register(&server) => result,
-            _ = &mut stopping => {
-                finish(&queue, collector_task.take(), None, 0).await;
+            received = &mut stopping => {
+                finish(&queue, collector_task.take(), None, Some(received), 0).await;
             }
         };
         match registration {
@@ -139,26 +140,28 @@ async fn agent() {
                     let result = tokio::select! {
                         result = tokio::time::timeout(Duration::from_secs(120), upgrade::apply(
                             &mut client, &session.upgrade_platform, &session.upgrade_sha256, &session.upgrade_signature,
-                        )) => Some(result),
-                        _ = &mut stopping => None,
+                        )) => Ok(result),
+                        received = &mut stopping => Err(received),
                     };
                     match result {
-                        Some(Ok(Ok(()))) => {
+                        Ok(Ok(Ok(()))) => {
                             finish(
                                 &queue,
                                 collector_task.take(),
                                 Some((client, session.agent_id.clone())),
+                                None,
                                 upgrade::EXIT_UPGRADED,
                             )
                             .await
                         }
-                        Some(Ok(Err(err))) => eprintln!("自动升级失败，继续运行当前版本：{err}"),
-                        Some(Err(err)) => eprintln!("自动升级下载超时，继续运行当前版本：{err}"),
-                        None => {
+                        Ok(Ok(Err(err))) => eprintln!("自动升级失败，继续运行当前版本：{err}"),
+                        Ok(Err(err)) => eprintln!("自动升级下载超时，继续运行当前版本：{err}"),
+                        Err(received) => {
                             finish(
                                 &queue,
                                 collector_task.take(),
                                 Some((client, session.agent_id.clone())),
+                                Some(received),
                                 0,
                             )
                             .await
@@ -196,13 +199,13 @@ async fn agent() {
                     tokio::pin!(transfer);
                     loop {
                         tokio::select! {
-                            _ = &mut stopping => break true,
+                            received = &mut stopping => break Some(received),
                             result = &mut transfer => {
                                 if let Err(err) = result { eprintln!("事件补传中断，缓存保留：{err}"); }
-                                break false;
+                                break None;
                             }
                             // 会话要换（见 command_loop）：未确认的批次留在缓存里，重新注册后补传
-                            _ = &mut commands => break false,
+                            _ = &mut commands => break None,
                             _ = tokio::time::sleep(Duration::from_millis(250)) => refresh_collection(&queue, &mut collector_task).await,
                         }
                     }
@@ -211,11 +214,12 @@ async fn agent() {
                 reporting.abort();
                 #[cfg(target_os = "linux")]
                 key_reporting.abort();
-                if stop_requested {
+                if let Some(received) = stop_requested {
                     finish(
                         &queue,
                         collector_task.take(),
                         Some((client, session.agent_id.clone())),
+                        Some(received),
                         0,
                     )
                     .await;
@@ -225,50 +229,58 @@ async fn agent() {
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(5)) => {},
-            _ = &mut stopping => finish(&queue, collector_task.take(), None, 0).await,
+            received = &mut stopping => finish(&queue, collector_task.take(), None, Some(received), 0).await,
         }
     }
 }
 
-async fn stop_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut terminate = signal(SignalKind::terminate())
-            .unwrap_or_else(|err| exit(&format!("无法监听停止信号：{err}")));
-        let mut interrupt = signal(SignalKind::interrupt())
-            .unwrap_or_else(|err| exit(&format!("无法监听中断信号：{err}")));
-        tokio::select! { _ = terminate.recv() => {}, _ = interrupt.recv() => {} }
-    }
-    #[cfg(windows)]
-    {
-        let mut interrupt = tokio::signal::windows::ctrl_c()
-            .unwrap_or_else(|err| exit(&format!("无法监听中断信号：{err}")));
-        let mut terminate = tokio::signal::windows::ctrl_break()
-            .unwrap_or_else(|err| exit(&format!("无法监听停止信号：{err}")));
-        tokio::select! { _ = terminate.recv() => {}, _ = interrupt.recv() => {} }
-    }
-}
-
+/// 停止顺序（总计约 10 秒内，远低于 systemd 默认 TimeoutStopSec=90s）：
+/// ① 有连接且是收到停止信号时，先同步上报一次带停止原因的健康状态（≤1.5s）；
+/// ② 关采集入口、把已接收事件落盘（≤5s）；
+/// ③ 有连接时尽力把缓存送空（≤3s，送不完的已落盘，下次启动补传）；④ 退出。
+/// 触发停止的那条 `systemctl stop` 执行事件就在 ② 落的盘里，③ 是它送出去的唯一机会
 async fn finish(
     queue: &delivery::Queue,
     collection: Option<Collection>,
     connection: Option<(AgentServiceClient<tonic::transport::Channel>, String)>,
+    received: Option<stop::Received>,
     code: i32,
 ) -> ! {
-    let transfer = async {
-        if let Some((mut client, identity)) = connection
-            && let Err(err) = delivery::upload(queue, &mut client, &identity).await
+    let mut connection = connection;
+    if let Some(received) = received {
+        let stopping = stop::describe(received).await;
+        eprintln!(
+            "收到 {}，发信号方 pid={} comm={:?}，系统状态 {:?}，关机={}",
+            stopping.signal,
+            stopping.sender_pid,
+            stopping.sender_comm,
+            stopping.system_state,
+            stopping.shutdown
+        );
+        queue.health.stopping(stopping);
+        if let Some((client, identity)) = connection.as_mut()
+            && let Err(err) =
+                health::send(client, identity, &queue.health, Duration::from_millis(1500)).await
         {
-            eprintln!("停止期间补传中断，已落盘批次保留：{err}");
+            eprintln!("停止告知未送达：{}", err.code());
         }
-        std::future::pending::<()>().await;
-    };
-    let result = tokio::select! {
-        result = drain_collection(collection, Duration::from_secs(30)) => result,
-        _ = transfer => unreachable!(),
-    };
-    match result {
+    }
+    // 落盘本应毫秒级；上限留 5 秒是给满队列（16K 事件 ≈ 128 批，每批两次 fsync）在慢盘上兜底——
+    // 超时就丢内存里的事件，而多等几秒只在这种极端情况下才付
+    let drained = drain_collection(collection, Duration::from_secs(5)).await;
+    if let Some((mut client, identity)) = connection {
+        match tokio::time::timeout(
+            Duration::from_secs(3),
+            delivery::flush(queue, &mut client, &identity),
+        )
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => eprintln!("停止期间补传中断，已落盘批次保留：{err}"),
+            Err(_) => eprintln!("停止期间补传未完成，已落盘批次留待下次补传"),
+        }
+    }
+    match drained {
         Ok(()) => {
             eprintln!("采集入口已关闭，已接收事件落盘完成；未确认批次留待下次补传。退出码 {code}");
             std::process::exit(code);
@@ -945,7 +957,7 @@ mod shutdown_tests {
     #[ignore = "由 sigterm_reaches_shutdown_listener 启动的隔离子进程"]
     async fn signal_listener_child() {
         let ready = std::env::var_os("OPENXDR_TEST_SIGNAL_READY").expect("仅由父测试调用");
-        let stopping = stop_signal();
+        let stopping = stop::signal();
         tokio::pin!(stopping);
         assert!(
             tokio::time::timeout(Duration::from_millis(10), &mut stopping)
@@ -953,9 +965,15 @@ mod shutdown_tests {
                 .is_err()
         );
         std::fs::write(ready, "ready").unwrap();
-        tokio::time::timeout(Duration::from_secs(5), &mut stopping)
+        let received = tokio::time::timeout(Duration::from_secs(5), &mut stopping)
             .await
             .unwrap();
+        assert_eq!(received.signal, "SIGTERM");
+        assert_eq!(
+            received.sender_pid,
+            std::os::unix::process::parent_id(),
+            "发信号方是父测试进程"
+        );
     }
 
     #[cfg(unix)]

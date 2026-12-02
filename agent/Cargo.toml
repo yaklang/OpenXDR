@@ -42,6 +42,10 @@ tonic = { version = "0.14.6", features = ["tls-ring"] }
 tonic-prost = "0.14.6"
 uuid = { version = "1.24.0", features = ["v4"] }
 
+[target.'cfg(unix)'.dependencies]
+# 停止信号的发信号方 pid（siginfo.si_pid）；tokio 自己就用它挂信号，锁文件里已有，不新增依赖树
+signal-hook-registry = "1.4.8"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 aya = { version = "0.13", features = ["async_tokio"], optional = true }
 bytes = { version = "1", optional = true }

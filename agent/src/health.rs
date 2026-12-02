@@ -53,6 +53,20 @@ pub struct ReceiptHealth {
     pub incomplete: usize,
 }
 
+/// 停止前最后一次上报带上的停止原因（见 stop.rs）；平时不带
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stopping {
+    pub at_unix_ms: i64,
+    pub signal: &'static str,
+    /// 发信号方 pid，0 为未知
+    pub sender_pid: u32,
+    pub sender_comm: String,
+    /// 发信号方是 systemd 时的 `systemctl is-system-running` 输出，否则为空
+    pub system_state: String,
+    pub shutdown: bool,
+}
+
 pub struct Health {
     boot_id: String,
     sequence: AtomicU64,
@@ -65,6 +79,7 @@ pub struct Health {
     last_contact_ms: AtomicU64,
     capabilities: Mutex<Capabilities>,
     receipts: Mutex<ReceiptHealth>,
+    stopping: Mutex<Option<Stopping>>,
 }
 
 #[derive(Serialize)]
@@ -80,6 +95,8 @@ struct Snapshot {
     write_blocked: bool,
     capabilities: BTreeMap<String, Capability>,
     receipts: ReceiptHealth,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stopping: Option<Stopping>,
 }
 
 impl Health {
@@ -95,6 +112,7 @@ impl Health {
             last_contact_ms: AtomicU64::new(0),
             capabilities: Mutex::new(Capabilities::default()),
             receipts: Mutex::new(ReceiptHealth::default()),
+            stopping: Mutex::new(None),
         })
     }
     pub fn last_contact_ms(&self) -> u64 {
@@ -113,6 +131,11 @@ impl Health {
         } else {
             Collection::Ok
         }
+    }
+
+    /// 进程正在停止：之后的每次上报都带上停止原因
+    pub fn stopping(&self, stopping: Stopping) {
+        *self.stopping.lock().unwrap_or_else(|e| e.into_inner()) = Some(stopping);
     }
 
     pub fn queued_batches(&self) -> u64 {
@@ -202,6 +225,11 @@ impl Health {
             dropped_events: self.dropped.load(Ordering::Relaxed),
             write_blocked: self.write_blocked.load(Ordering::Relaxed),
             capabilities: self.capabilities(),
+            stopping: self
+                .stopping
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
         };
         serde_json::to_string(&snapshot).expect("状态快照不含非 JSON 类型")
     }
@@ -213,18 +241,7 @@ pub async fn report(
     health: Arc<Health>,
 ) {
     loop {
-        let mut request = tonic::Request::new(pb::HealthRequest {
-            agent_id: agent_id.clone(),
-            health_json: health.json(),
-        });
-        request.set_timeout(Duration::from_secs(5));
-        let result = client.report_health(request).await;
-        if result.is_ok() {
-            health
-                .last_contact_ms
-                .store(crate::status_proto::now_ms(), Ordering::Relaxed);
-        }
-        if let Err(err) = result {
+        if let Err(err) = send(&mut client, &agent_id, &health, Duration::from_secs(5)).await {
             if err.code() == tonic::Code::Unimplemented {
                 eprintln!("服务端尚不支持采集状态上报");
                 return;
@@ -233,6 +250,28 @@ pub async fn report(
         }
         tokio::time::sleep(Duration::from_secs(15)).await;
     }
+}
+
+/// 上报一次当前状态；每次都取新的 sequence 与时间，服务端按此判新旧
+pub async fn send(
+    client: &mut AgentServiceClient<tonic::transport::Channel>,
+    agent_id: &str,
+    health: &Health,
+    timeout: Duration,
+) -> Result<(), tonic::Status> {
+    let mut request = tonic::Request::new(pb::HealthRequest {
+        agent_id: agent_id.to_string(),
+        health_json: health.json(),
+    });
+    request.set_timeout(timeout);
+    // set_timeout 只是告诉服务端的 grpc-timeout，本端不强制；停止时要硬上限，外层再计时
+    tokio::time::timeout(timeout, client.report_health(request))
+        .await
+        .map_err(|_| tonic::Status::deadline_exceeded("采集状态上报超时"))??;
+    health
+        .last_contact_ms
+        .store(crate::status_proto::now_ms(), Ordering::Relaxed);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -253,6 +292,35 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
         assert_eq!(value["droppedEvents"], 2);
         assert_eq!(value["sequence"], 2);
+    }
+
+    #[test]
+    fn stopping_is_reported_only_after_stop_with_newer_sequence() {
+        let health = Health::new();
+        let before: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        assert!(before.get("stopping").is_none(), "平时不带停止字段");
+        health.stopping(Stopping {
+            at_unix_ms: 1_700_000_000_123,
+            signal: "SIGTERM",
+            sender_pid: 1,
+            sender_comm: "systemd".into(),
+            system_state: "running".into(),
+            shutdown: false,
+        });
+        let after: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        assert!(after["sequence"].as_u64() > before["sequence"].as_u64());
+        assert!(after["reportedUnixMs"].as_u64() >= before["reportedUnixMs"].as_u64());
+        assert_eq!(
+            after["stopping"],
+            serde_json::json!({
+                "atUnixMs": 1_700_000_000_123_i64,
+                "signal": "SIGTERM",
+                "senderPid": 1,
+                "senderComm": "systemd",
+                "systemState": "running",
+                "shutdown": false,
+            })
+        );
     }
 
     fn silent(rebuilds: u32, recoveries: u32) -> Liveness {
