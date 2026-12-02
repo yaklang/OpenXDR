@@ -23,6 +23,36 @@ pub fn connected_tcp(pid: u32, fd: u32) -> Option<Socket> {
     })
 }
 
+/// 远程命令手里那条连接是 sshd 交给它的：父进程是 sshd / sshd-session / dropbear，且父进程也握着同一个套接字。
+/// `ssh host 'cmd'` 在非交互路径下，子 shell 读到的可能还是从 sshd 继承来的客户端连接，对端就是运维出口，
+/// 把它当反弹 shell 会封掉整条运维通道。反弹 shell 是 shell 自己新建的连接，父进程手里没有它，照报不误
+pub fn inherited_from_sshd(pid: u32, inode: u64) -> bool {
+    let Some(ppid) = super::container::ppid(pid) else {
+        return false;
+    };
+    sshd_exe(ppid) && holds(ppid, inode)
+}
+
+fn sshd_exe(pid: u32) -> bool {
+    let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else {
+        return false;
+    };
+    let name = exe.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    // 升级 openssh 后老进程的映像显示成「sshd (deleted)」
+    matches!(
+        name.trim_end_matches(" (deleted)"),
+        "sshd" | "sshd-session" | "dropbear"
+    )
+}
+
+fn holds(pid: u32, inode: u64) -> bool {
+    let want = format!("socket:[{inode}]");
+    std::fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|dir| {
+        dir.flatten()
+            .any(|e| std::fs::read_link(e.path()).is_ok_and(|l| l.to_str() == Some(&want)))
+    })
+}
+
 fn socket_inode(link: &str) -> Option<u64> {
     link.strip_prefix("socket:[")?
         .strip_suffix(']')?
@@ -131,6 +161,27 @@ mod tests {
             connected_tcp(std::process::id(), fd).is_none(),
             "回环连接不报"
         );
+    }
+
+    #[test]
+    fn inherited_connection_needs_sshd_parent_holding_the_socket() {
+        use std::os::fd::AsRawFd;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let link = std::fs::read_link(format!("/proc/self/fd/{}", client.as_raw_fd())).unwrap();
+        let inode = socket_inode(link.to_str().unwrap()).unwrap();
+        assert!(holds(std::process::id(), inode), "自己握着的套接字认得出");
+        assert!(!holds(std::process::id(), inode + 1_000_000_000));
+        // 测试进程的父进程不是 sshd：不算继承自 sshd 的连接
+        let child = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        assert!(!inherited_from_sshd(child.id(), inode));
+        assert!(!sshd_exe(std::process::id()));
+        let mut child = child;
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

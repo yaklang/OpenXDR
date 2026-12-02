@@ -1047,3 +1047,41 @@ func TestFalsePositiveClosureLiftsContainment(t *testing.T) {
 		})
 	}
 }
+
+// 封锁目标是已登记的管理通道：照样结束进程、照样告警，只是不封这个地址，免得把所有人的运维连接一起断掉
+func TestManagedChannelIsNotBlocked(t *testing.T) {
+	f := setup(t)
+	web := f.host(t, "web", "10.1.1.183", nil, "")
+	f.client.Fact.Create().SetKind("channel").SetSubject("192.168.206.0/24").SetContent("VPN 运维通道出口").SetCreatedBy("admin").ExecX(f.ctx)
+	shell := `{"activity_id":99,"process":{"pid":31337,"name":"sh","file":{"path":"/bin/sh"}},` +
+		`"stdio_socket":{"fd":0,"protocol":"tcp"},"dst_endpoint":{"ip":"192.168.206.253","port":51022}}`
+	f.alertOn(t, web, RuleShellStdio, 1007, "", shell)
+	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := f.received("web")
+	if len(got) != 1 || got[0].Kind != pb.CommandKind_KILL_PROCESS {
+		t.Fatalf("只应结束进程、不封通道：%v", got)
+	}
+	c := f.client.Containment.Query().Where(entcontainment.KindEQ("block_network")).OnlyX(f.ctx)
+	if c.State != entcontainment.StateSkipped || !strings.Contains(c.Reason, "已登记的管理通道") {
+		t.Fatalf("封锁应记为跳过并写明原因：%s %s", c.State, c.Reason)
+	}
+}
+
+// 桥接网络的 compose 部署：宿主机只看得到 docker-proxy，按容器名认平台节点，一律核心
+func TestServerContainerIsCore(t *testing.T) {
+	f := setup(t)
+	h := f.host(t, "yuesheng", "10.9.0.5", nil, `[{"port":8081,"process":"docker-proxy"}]`)
+	if tier, _, err := EffectiveTier(f.ctx, f.client, h); err != nil || tier != TierProduction {
+		t.Fatal("前提：只有 docker-proxy 时认不出", tier, err)
+	}
+	h = f.client.Asset.UpdateOne(h).SetContainers([]byte(`[{"name":"openxdr-server-1","addrs":["172.18.0.3"],"runtime":"docker"}]`)).SaveX(f.ctx)
+	if tier, why, err := EffectiveTier(f.ctx, f.client, h); err != nil || tier != TierCore {
+		t.Fatal("跑着 openxdr-server 容器的主机应是核心", tier, why, err)
+	}
+	h = f.client.Asset.UpdateOne(h).SetContainers([]byte(`[{"name":"openxdr-serverless","runtime":"docker"}]`)).SaveX(f.ctx)
+	if tier, _, _ := EffectiveTier(f.ctx, f.client, h); tier == TierCore {
+		t.Fatal("名字只是前缀相近的容器不算")
+	}
+}

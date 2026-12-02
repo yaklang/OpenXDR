@@ -6,6 +6,8 @@ description: |
   即反弹 shell：bash -i >& /dev/tcp/…、python 的 os.dup2、nc -e 都绕不开这一步，与命令行怎么写、怎么混淆无关。
   依赖 agent 的 stdio_socket 事件：只报已连接的非回环 TCP，监听套接字、unix 套接字不报。
   sshd 每接一个连接都会把套接字接到 0/1 上再重新执行自己，不在名单里；生产上 sshd 以外 12 小时内零次。
+  `ssh host 'cmd'` 的子 shell 拿着的若是父进程 sshd / sshd-session / dropbear 手里同一条客户端连接，agent 不报：
+  那是 sshd 交给它的会话连接，不是 shell 自己建的；反弹 shell 自己新建连接，父进程手里没有它。
 author: OpenXDR
 tags:
   - attack.execution

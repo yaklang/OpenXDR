@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/zone"
@@ -29,7 +30,7 @@ func (e *Engine) tier(ctx context.Context, a *ent.Asset) (string, string, error)
 
 // EffectiveTier 按响应引擎的统一优先级解析资产等级，查询失败时交由调用方拒绝操作。
 func EffectiveTier(ctx context.Context, db *ent.Client, a *ent.Asset) (string, string, error) {
-	if runsServer(a.Listening) {
+	if RunsServer(a) {
 		return TierCore, "运行 OpenXDR server", nil
 	}
 	if a.ResponseTier != nil && slices.Contains(a.LockedFields, "response_tier") {
@@ -58,8 +59,24 @@ func EffectiveTier(ctx context.Context, db *ent.Client, a *ent.Asset) (string, s
 	return TierProduction, "默认", nil
 }
 
-// RunsServer 资产上跑着 OpenXDR server（平台节点）
-func RunsServer(a *ent.Asset) bool { return runsServer(a.Listening) }
+// RunsServer 资产上跑着 OpenXDR server（平台节点）：宿主机网络下监听进程就是 openxdr-server；
+// 桥接网络的 compose 部署里宿主机只看得到 docker-proxy，按容器名认（与总控认平台组件同一口径）
+func RunsServer(a *ent.Asset) bool { return runsServer(a.Listening) || serverContainer(a.Containers) }
+
+func serverContainer(containers json.RawMessage) bool {
+	var cs []struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(containers, &cs) != nil {
+		return false
+	}
+	for _, c := range cs {
+		if c.Name == "openxdr-server" || strings.HasPrefix(c.Name, "openxdr-server-") {
+			return true
+		}
+	}
+	return false
+}
 
 func runsServer(listening json.RawMessage) bool {
 	var ports []struct {

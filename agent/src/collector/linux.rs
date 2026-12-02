@@ -424,7 +424,9 @@ fn start_stdio(
                     let Some(sock) = stdiosock::connected_tcp(ev.pid, ev.fd) else {
                         continue;
                     };
-                    if !lock(&seen).first(ev.pid, sock.inode) {
+                    if !lock(&seen).first(ev.pid, sock.inode)
+                        || stdiosock::inherited_from_sshd(ev.pid, sock.inode)
+                    {
                         continue;
                     }
                     let events =

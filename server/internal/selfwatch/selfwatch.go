@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"openxdr/server/internal/containment"
 	"os"
 	"slices"
 	"sort"
@@ -158,7 +159,7 @@ func (w *Watch) silentCores(ctx context.Context) error {
 		return err
 	}
 	for _, a := range assets {
-		if !runsServer(a.Listening) {
+		if !containment.RunsServer(a) {
 			continue
 		}
 		recent, err := w.DB.Alert.Query().Where(alert.RuleIDEQ(sigma.RuleCoreAgentSilent), alert.AssetIDEQ(a.ID),
@@ -265,19 +266,4 @@ func walk(path string, a, b any, out *[]string) {
 	if string(ja) != string(jb) {
 		*out = append(*out, path)
 	}
-}
-
-func runsServer(listening json.RawMessage) bool {
-	var ports []struct {
-		Process string `json:"process"`
-	}
-	if json.Unmarshal(listening, &ports) != nil {
-		return false
-	}
-	for _, p := range ports {
-		if p.Process == "openxdr-server" {
-			return true
-		}
-	}
-	return false
 }

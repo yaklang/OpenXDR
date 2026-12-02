@@ -642,6 +642,15 @@ func (e *Engine) decide(ctx context.Context, al *ent.Alert, source *ent.Asset, a
 		return err
 	}
 
+	if a.kind == "block_network" && a.skip == "" {
+		ref, err := e.managedChannel(ctx, a.asset, a.target)
+		if err != nil {
+			return err
+		}
+		if ref != "" {
+			a.skip = "封锁目标 " + a.target + " 是已登记的管理通道（" + ref + "），不封锁，只告警"
+		}
+	}
 	containmentID := initialContainmentID(al.ID, key)
 	create := e.DB.Containment.Create().SetID(containmentID).SetCreatedAt(e.now()).
 		SetAssetID(a.asset.ID).SetNillableGroupID(a.asset.GroupID).
