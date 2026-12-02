@@ -16,6 +16,8 @@ const HOUR = 44
 const MIN_HEIGHT = 18
 const HOUR_MS = 3_600_000
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone
+// 时间轴上方的短标签，如 GMT+8；完整时区名放在悬停提示里
+const OFFSET = new Intl.DateTimeFormat('en', { timeZoneName: 'shortOffset' }).formatToParts(new Date()).find(x => x.type === 'timeZoneName')?.value ?? ''
 const STATUSES: [TaskSlotStatus, MsgKey][] = [
   ['planned', 'calStatusPlanned'], ['running', 'calStatusRunning'], ['succeeded', 'calStatusSucceeded'],
   ['failed', 'calStatusFailed'], ['interrupted', 'calStatusInterrupted'], ['skipped', 'calStatusSkipped'],
@@ -105,10 +107,12 @@ function Block({ p, ctx }: { p: Placed; ctx: Ctx }) {
       title={`${ctx.nameOf(p.slot.taskId)} ${hhmm(start)}–${hhmm(end)}${group ? ` · ${group}` : ''}`}
       style={{
         position: 'absolute', top: p.top, height: p.height, left: `calc(${(p.col / p.cols) * 100}% + 2px)`, width: `calc(${100 / p.cols}% - 4px)`,
-        background: c.bg, borderLeft: `3px solid ${c.fg}`, border: p.slot.status === 'planned' ? `1px dashed ${c.fg}` : undefined,
-        borderRadius: 6, padding: '1px 6px', overflow: 'hidden', fontSize: 12, lineHeight: '17px', cursor: 'pointer', zIndex: 2,
+        // 计划用虚线框；已发生的在左侧放一根独立色条，不受圆角影响
+        background: c.bg, border: p.slot.status === 'planned' ? `1px dashed ${c.fg}` : 'none', borderRadius: 6, padding: '0 6px 0 9px',
+        overflow: 'hidden', fontSize: 12, lineHeight: '17px', cursor: 'pointer', zIndex: 2,
       }}>
-      <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ctx.nameOf(p.slot.taskId)}</div>
+      {p.slot.status !== 'planned' && <span style={{ position: 'absolute', left: 3, top: 3, bottom: 3, width: 3, borderRadius: 2, background: c.fg }} />}
+      <div style={{ fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ctx.nameOf(p.slot.taskId)}</div>
       {p.height >= 36 && <div style={{ opacity: 0.75, whiteSpace: 'nowrap' }}>{hhmm(start)}–{hhmm(end)}{group && ` · ${group}`}</div>}
     </div>
   )
@@ -155,9 +159,9 @@ function TimeGrid({ days, ctx }: { days: Date[]; ctx: Ctx }) {
   const line = `1px solid ${token.colorBorderSecondary}`
   const hasFrequent = days.some(d => ctx.data.days.some(x => x.day === dayKey(d)))
   return (
-    <div style={{ border: line, borderRadius: 12, overflow: 'hidden' }}>
+    <div style={{ border: line, borderRadius: 12, overflow: 'hidden', background: token.colorBgContainer }}>
       <div style={{ display: 'grid', gridTemplateColumns: cols, borderBottom: line }}>
-        <div style={{ fontSize: 11, color: token.colorTextTertiary, padding: 6, alignSelf: 'end' }}>{TZ}</div>
+        <Tooltip title={t('calTimezone', { tz: TZ })}><div style={{ fontSize: 11, color: token.colorTextTertiary, padding: 6, alignSelf: 'end' }}>{OFFSET}</div></Tooltip>
         {days.map(d => {
           const isToday = dayKey(d) === today
           return (
@@ -213,7 +217,7 @@ function MonthGrid({ from, month, ctx, onDay }: { from: Date; month: number; ctx
   const today = dayKey(new Date(ctx.now))
   const days = Array.from({ length: 42 }, (_, i) => addDays(from, i))
   return (
-    <div style={{ border: line, borderRadius: 12, overflow: 'hidden', display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' }}>
+    <div style={{ border: line, borderRadius: 12, overflow: 'hidden', background: token.colorBgContainer, display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' }}>
       {days.slice(0, 7).map(d => <div key={d.getTime()} style={{ textAlign: 'center', fontSize: 12, padding: 6, color: token.colorTextTertiary, borderBottom: line }}>{weekday.format(d)}</div>)}
       {days.map((d, i) => {
         const lo = d.getTime(), hi = addDays(d, 1).getTime()
