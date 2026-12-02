@@ -37,7 +37,10 @@ export function modelFallback(request, upstream = globalThis.fetch) {
     get model() { return actual; },
     async fetch(input, init) {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url !== endpoint || !init?.body || candidates.length === 1) return upstream(input, { ...init, redirect: 'error' });
+      if (url !== endpoint || !init?.body) return upstream(input, { ...init, redirect: 'error' });
+      if (candidates.length === 1 && new URL(candidates[0].url).hostname.toLowerCase() !== 'opencode.ai') {
+        return upstream(input, { ...init, redirect: 'error' });
+      }
       const original = JSON.parse(init.body);
       if (original.messages?.some(m => Array.isArray(m.content) && m.content.some(p => p.type !== 'text'))) {
         actual = original.model;

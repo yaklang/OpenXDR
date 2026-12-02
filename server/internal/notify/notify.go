@@ -59,10 +59,15 @@ var failBudget = 30 * time.Second
 // 等规则在 30 多台主机上各推一条，群里被刷屏；每个事件照常进复核列表，只是推送合并
 const burstWindow = 15 * time.Minute
 
+// maxHeldMessages 单条规则在 burst.Held 中最多保留的样本数（digest 本身只展前 20 条），
+// 超出仅累计 Overflow，防止 Webhook 故障期间 JSONB 无限膨胀拖垮整个通知循环。
+const maxHeldMessages = 20
+
 // burst 一条规则的节流状态：上次推送时刻与窗口内攒下的消息
 type burst struct {
-	Last time.Time `json:"last"`
-	Held []Message `json:"held,omitempty"`
+	Last     time.Time `json:"last"`
+	Held     []Message `json:"held,omitempty"`
+	Overflow int       `json:"overflow,omitempty"`
 }
 
 // burstKey 事件标题是「规则 @ 主机」，按规则合并
@@ -88,8 +93,10 @@ func (n *Notifier) hold(m Message, now time.Time) bool {
 	// 上一轮攒下后没来得及落通知标记的会再来一次，换成最新内容
 	if i := slices.IndexFunc(b.Held, func(h Message) bool { return h.IncidentID == m.IncidentID }); i >= 0 {
 		b.Held[i] = m
-	} else {
+	} else if len(b.Held) < maxHeldMessages {
 		b.Held = append(b.Held, m)
+	} else {
+		b.Overflow++
 	}
 	return true
 }
@@ -108,10 +115,10 @@ func (n *Notifier) flush(ctx context.Context, t Target, now time.Time) error {
 		if now.Sub(b.Last) < burstWindow {
 			continue
 		}
-		if len(b.Held) == 0 {
+		if len(b.Held) == 0 && b.Overflow == 0 {
 			delete(n.bursts, key)
 		} else {
-			body := digest(key, b.Held, t.LinkBase)
+			body := digest(key, b.Held, b.Overflow, t.LinkBase)
 			began := time.Now()
 			if err := send(ctx, n.Client, t.URL, t.Format, payload(t.Format, Text{Title: key, Body: body}, body)); err != nil {
 				n.Settings.Record(ctx, err)
@@ -122,7 +129,7 @@ func (n *Notifier) flush(ctx context.Context, t Target, now time.Time) error {
 				continue
 			}
 			n.Settings.Record(ctx, nil)
-			b.Last, b.Held = now, nil
+			b.Last, b.Held, b.Overflow = now, nil, 0
 		}
 		if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
 			return err
@@ -132,7 +139,7 @@ func (n *Notifier) flush(ctx context.Context, t Target, now time.Time) error {
 }
 
 // digest 汇总正文：每个事件一行（主机、AI 判定、级别），最多列 20 行
-func digest(key string, held []Message, linkBase string) string {
+func digest(key string, held []Message, overflow int, linkBase string) string {
 	var b strings.Builder
 	counts := map[string]int{}
 	var top int16
@@ -140,7 +147,8 @@ func digest(key string, held []Message, linkBase string) string {
 		counts[m.Verdict]++
 		top = max(top, m.Severity)
 	}
-	fmt.Fprintf(&b, "📦【OpenXDR】%s：%d 分钟内又有 %d 个事件（已合并，不逐条推送）\n", key, int(burstWindow.Minutes()), len(held))
+	total := len(held) + overflow
+	fmt.Fprintf(&b, "📦【OpenXDR】%s：%d 分钟内又有 %d 个事件（已合并，不逐条推送）\n", key, int(burstWindow.Minutes()), total)
 	var parts []string
 	for _, v := range []string{"malicious", "suspicious", "benign", ""} {
 		if counts[v] > 0 {
@@ -155,7 +163,6 @@ func digest(key string, held []Message, linkBase string) string {
 	fmt.Fprintf(&b, "🤖 AI 判定：%s｜最高级别：%s\n", strings.Join(parts, "，"), sev)
 	for i, m := range held {
 		if i == 20 {
-			fmt.Fprintf(&b, "…另有 %d 个\n", len(held)-20)
 			break
 		}
 		host := m.Title
@@ -172,6 +179,9 @@ func digest(key string, held []Message, linkBase string) string {
 		}
 		b.WriteString("\n")
 	}
+	if more := total - min(len(held), 20); more > 0 {
+		fmt.Fprintf(&b, "…另有 %d 个\n", more)
+	}
 	if linkBase != "" {
 		fmt.Fprintf(&b, "🔗 待复核列表：%s/incidents?status=review\n", linkBase)
 	}
@@ -180,7 +190,10 @@ func digest(key string, held []Message, linkBase string) string {
 
 func (n *Notifier) Run(ctx context.Context) {
 	if n.Client == nil {
-		n.Client = &http.Client{Timeout: 10 * time.Second}
+		n.Client = &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
 	// 别的节点执行期间可能停用又启用过，不能沿用上次接手时的缓存
 	n.start = time.Time{}
@@ -678,7 +691,10 @@ func (h *Webhook) SendTo(ctx context.Context, target Target, title, body, path s
 	}
 	client := h.Client
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
 	t := Text{Title: title, Body: body}
 	if path != "" && target.LinkBase != "" {

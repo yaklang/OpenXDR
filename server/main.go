@@ -313,7 +313,7 @@ func main() {
 		slog.Error("TRUSTED_PROXIES 配置无效", "err", err)
 		os.Exit(1)
 	}
-	httpServer := &http.Server{Addr: httpAddr, Handler: realip.Middleware(trustedProxies, mux), ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	httpServer := &http.Server{Addr: httpAddr, Handler: realip.Middleware(trustedProxies, mux), ReadHeaderTimeout: 10 * time.Second}
 	if err := api.StartDeceptionHost(ctx, client, os.Getenv("DYGK_CONTROL_SOCKET")); err != nil {
 		slog.Error("欺骗引擎控制通道启动失败", "err", err)
 		os.Exit(1)
@@ -1223,7 +1223,15 @@ func configureLogging() {
 // 否则 agent 隔离后收不到解除指令，只能人工上机处理。
 func isolationAllowlist() []string {
 	if v := os.Getenv("ISOLATION_ALLOW"); v != "" {
-		return strings.Split(v, ",")
+		var out []string
+		for _, item := range strings.Split(v, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				out = append(out, item)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
 	}
 	slog.Warn("未配置 ISOLATION_ALLOW，主机隔离将被 agent 拒绝执行")
 	return nil

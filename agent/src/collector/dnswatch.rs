@@ -315,10 +315,14 @@ impl State {
         if message.response {
             remember(&message);
         }
-        if self.done.contains_key(&key) {
+        let now = Instant::now();
+        if self
+            .done
+            .get(&key)
+            .is_some_and(|at| now.saturating_duration_since(*at) < DUP_WINDOW)
+        {
             return;
         }
-        let now = Instant::now();
         if !self.pending.contains_key(&key) && self.pending.len() >= MAX_TRACKED {
             self.expire_now(now);
             if self.pending.len() >= MAX_TRACKED {

@@ -236,6 +236,7 @@ func (s *Service) run(ctx context.Context, session *ent.AgentSession, u *ent.Use
 	defer cancel()
 	stopped := s.watchCancel(ctx, id, cancel)
 	var seq int
+	historyLoaded := false
 	defer func() {
 		finish, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer done()
@@ -250,25 +251,33 @@ func (s *Service) run(ctx context.Context, session *ent.AgentSession, u *ent.Use
 		switch {
 		case stopped.Load():
 			// 停在半截的工具调用补上结果，否则下一轮把历史交给模型时接口会拒绝
-			if err := s.closeDangling(finish, id, &seq); err != nil {
-				slog.Error("补齐被停止的工具调用失败", "session", id, "err", err)
+			if historyLoaded {
+				if err := s.closeDangling(finish, id, &seq); err != nil {
+					slog.Error("补齐被停止的工具调用失败", "session", id, "err", err)
+				}
 			}
 			result, retErr = nil, nil
 		case s.Base != nil && s.Base.Err() != nil:
 			// 进程退出（发版滚动重启）打断的不是会话的错：同停止一样补齐、回到 idle，用户接着发送就能继续
-			if err := s.closeDangling(finish, id, &seq); err != nil {
-				slog.Error("补齐被中断的工具调用失败", "session", id, "err", err)
+			if historyLoaded {
+				if err := s.closeDangling(finish, id, &seq); err != nil {
+					slog.Error("补齐被中断的工具调用失败", "session", id, "err", err)
+				}
 			}
 			update.SetError(interruptedNote)
 		case errors.Is(retErr, errOverBudget):
 			// 用量到顶在两次模型调用之间停下：同停止一样补齐、回到 idle，额度回落后接着发送就能继续
-			if err := s.closeDangling(finish, id, &seq); err != nil {
-				slog.Error("补齐超额停下的工具调用失败", "session", id, "err", err)
+			if historyLoaded {
+				if err := s.closeDangling(finish, id, &seq); err != nil {
+					slog.Error("补齐超额停下的工具调用失败", "session", id, "err", err)
+				}
 			}
 			update.SetError(retErr.Error())
 		case retErr != nil:
-			if err := s.closeDangling(finish, id, &seq); err != nil {
-				slog.Error("补齐出错中断的工具调用失败", "session", id, "err", err)
+			if historyLoaded {
+				if err := s.closeDangling(finish, id, &seq); err != nil {
+					slog.Error("补齐出错中断的工具调用失败", "session", id, "err", err)
+				}
 			}
 			update.SetStatus("failed").SetError(retErr.Error())
 		}
@@ -283,6 +292,7 @@ func (s *Service) run(ctx context.Context, session *ent.AgentSession, u *ent.Use
 		return nil, err
 	}
 	seq = last
+	historyLoaded = true
 	request, err := s.request(ctx, session, prompt, messages)
 	if err != nil {
 		return nil, err
