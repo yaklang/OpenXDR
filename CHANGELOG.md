@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### 升级前请注意
+
+- **诱饵与欺骗防御默认关闭**：新增全局功能开关 `DECEPTION_ENABLED`（控制台「系统设置 → 功能开关」由全局管理员控制，设环境变量 `true`/`false` 即锁定；取代旧的 `DECOY_SSH_ENABLED`）。已在运行诱饵的部署升级后，诱饵管理、远程安装与运行端接入默认停止服务；如需继续使用，请在控制台开启或配置 `DECEPTION_ENABLED=true`。
+
 ### 新增
 
 - **情报订阅：可选源 NetAPI**：近 48 小时攻击过蜜罐传感器的 IP，每小时更新，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可。默认关闭，在「威胁情报」页手动打开后才拉取；适合检测来自互联网的入站连接，开放公网端口的主机告警会较多。控制台在源旁链接其[说明页](https://netapi.com/compromised-ips/)。订阅源新增「可选」标记：从没保存过开关时，可选源不会自动开启。

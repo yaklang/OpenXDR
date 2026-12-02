@@ -26,7 +26,7 @@ import (
 )
 
 // StartDeceptionHost 只在编排注入的 Unix socket 上提供内部调度，不开放网络管理端口。
-func StartDeceptionHost(ctx context.Context, db *ent.Client, socket string, stores ...*decoy.Store) error {
+func StartDeceptionHost(ctx context.Context, db *ent.Client, socket string, store *decoy.Store) error {
 	if socket == "" {
 		return nil
 	}
@@ -62,10 +62,6 @@ func StartDeceptionHost(ctx context.Context, db *ent.Client, socket string, stor
 	if err = os.Chmod(socket, 0600); err != nil {
 		listener.Close()
 		return err
-	}
-	var store *decoy.Store
-	if len(stores) > 0 {
-		store = stores[0]
 	}
 	server := &http.Server{Handler: GateDeception(store, http.StatusForbidden, HostedDeception(db)), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	go func() {

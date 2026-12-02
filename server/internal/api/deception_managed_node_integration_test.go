@@ -32,7 +32,7 @@ func TestDeceptionManagedNodeStartsFromPlatformConfiguration(t *testing.T) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	socket := filepath.Join(t.TempDir(), "control.sock")
-	if err := StartDeceptionHost(ctx, db, socket); err != nil {
+	if err := StartDeceptionHost(ctx, db, socket, nil); err != nil {
 		t.Fatal(err)
 	}
 	module, err := filepath.Abs(filepath.Join("..", "..", "..", "integrations", "dygk"))

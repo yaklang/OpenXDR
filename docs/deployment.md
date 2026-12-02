@@ -499,7 +499,7 @@ server 全部通过环境变量配置，均有默认值：
 | `HOST_CREDENTIAL_KEY` | 空 | 文档导入凭据的 AES-256-GCM 密钥，base64 编码 32 字节；HA 节点必须一致。也是系统集成的前提：集成 API 游标密钥由它派生，Webhook 签名密钥用它加密 |
 | `INTEGRATION_WEBHOOK_ALLOW` | 空（用控制台） | 可选锁定值：事件推送内网放行清单（逗号分隔的精确域名/CIDR）。配置后控制台「内网推送放行」只读，见[外部系统集成 API](#外部系统集成-api) |
 | `ENROLL_SSH_ENABLED` | `false` | 允许组管理员使用保存凭据进行 SSH 纳管 |
-| `DECOY_SSH_ENABLED` | `false` | 允许组管理员通过已保存凭据安装 Linux 专用诱饵；要求 systemd 250+、独立核对的 SSH 指纹、凭据加密密钥与 HTTPS `ENROLL_PUBLIC_URL` |
+| `DECEPTION_ENABLED` | 空（控制台决定，默认关） | 诱饵与欺骗防御全局开关（取代旧的 `DECOY_SSH_ENABLED`）。平时在「系统设置 → 功能开关」由全局 admin 开关并记审计；设为 `true` / `false` 即锁定，控制台只读。关闭时隐藏导航、拦截管理/远程安装（404）与运行端/托管引擎接入（403）。远程安装 Linux 专用诱饵仍要求 systemd 250+、独立核对的 SSH 指纹、凭据加密密钥与 HTTPS `ENROLL_PUBLIC_URL` |
 | `DECOY_DIST_DIR` | 镜像中 `/opt/openxdr/decoy-dist`，裸机为空 | 诱饵静态 ELF 安装包目录，固定文件名 `decoyhost-linux-amd64` / `decoyhost-linux-arm64`；不接受用户提供的下载地址 |
 | `ENROLL_PUBLIC_URL` | 空 | 被纳管主机可访问的可信 HTTPS 控制台地址 |
 | `ENROLL_GRPC_URL` | 空（不启用在线接入） | 写进 agent 配置的 gRPC 地址，主机上必须能访问 |
