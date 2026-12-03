@@ -1305,16 +1305,22 @@ export interface RuleRow {
   product: string
   signal?: boolean
   custom?: boolean
+  enabled: boolean
   ingested: boolean
   source: string
 }
 
 export const fetchRules = () => get<RuleRow[]>('/api/rules')
+export const toggleRuleEnabled = async (id: string, enabled: boolean): Promise<{ id: string; enabled: boolean }> =>
+  (await send('PUT', `/api/rules/${encodeURIComponent(id)}/enabled`, { enabled })).json()
 
 export interface CustomRule {
   id: string
   title: string
   severity: number
+  classUid: number
+  product: string
+  author?: string
   enabled: boolean
   content: string
   createdBy: string
@@ -1322,12 +1328,30 @@ export interface CustomRule {
   updatedAt: string
   error?: string
 }
+export interface CustomRuleImportResult {
+  imported: number
+  skipped: number
+  failed: number
+  enabled: boolean
+  errors?: { source: string; reason: string }[]
+}
 export const fetchCustomRules = () => get<CustomRule[]>('/api/custom-rules')
 export const checkCustomRule = async (content: string, hours = 24): Promise<BacktestResult> =>
   (await send('POST', `/api/custom-rules/check?hours=${hours}`, { content, enabled: true })).json()
 export const saveCustomRule = async (id: string | null, content: string, enabled: boolean): Promise<{ id: string }> =>
   (await send(id ? 'PUT' : 'POST', id ? `/api/custom-rules/${encodeURIComponent(id)}` : '/api/custom-rules', { content, enabled })).json()
 export const deleteCustomRule = (id: string) => send('DELETE', `/api/custom-rules/${encodeURIComponent(id)}`)
+export async function importCustomRules(files: File[], enabled: boolean): Promise<CustomRuleImportResult> {
+  const body = new FormData()
+  body.append('enabled', enabled ? 'true' : 'false')
+  for (const f of files) body.append('file', f)
+  const r = await fetch('/api/custom-rules/import', { method: 'POST', body })
+  check(r)
+  if (!r.ok) await fail(r)
+  return await r.json()
+}
+export const batchCustomRules = async (action: 'enable' | 'disable' | 'delete', ids: string[]): Promise<{ affected: number }> =>
+  (await send('POST', '/api/custom-rules/batch', { action, ids })).json()
 
 export interface BacktestSample {
   id: string

@@ -5,6 +5,7 @@ package customrule
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -13,8 +14,50 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/customrule"
+	"openxdr/server/ent/setting"
 	"openxdr/server/internal/sigma"
 )
+
+// DisabledRulesSettingKey settings 表里存放被禁用内置规则 ID 列表的键名。
+const DisabledRulesSettingKey = "disabled_rules"
+
+// LoadDisabled 读出被禁用的内置规则 ID 列表（未配置时返回空切片）。
+func LoadDisabled(ctx context.Context, db *ent.Client) ([]string, error) {
+	row, err := db.Setting.Get(ctx, DisabledRulesSettingKey)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	if err := json.Unmarshal(row.Value, &ids); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// SaveDisabled 持久化被禁用的内置规则 ID 列表（去重排序）。
+func SaveDisabled(ctx context.Context, db *ent.Client, ids []string) error {
+	seen := make(map[string]bool, len(ids))
+	clean := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			clean = append(clean, id)
+		}
+	}
+	sort.Strings(clean)
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	n, err := db.Setting.Update().Where(setting.IDEQ(DisabledRulesSettingKey)).SetValue(raw).Save(ctx)
+	if err == nil && n == 0 {
+		err = db.Setting.Create().SetID(DisabledRulesSettingKey).SetValue(raw).Exec(ctx)
+	}
+	return err
+}
 
 type Loader struct {
 	DB    *ent.Client
@@ -25,9 +68,13 @@ type Loader struct {
 	failed      map[string]string
 }
 
-// Reload 读出启用的规则，内容没变就不动；读库失败保留当前已加载的规则。
+// Reload 读出启用的自定义规则与被禁用的内置规则，内容没变就不动；读库失败保留当前已加载状态。
 func (l *Loader) Reload(ctx context.Context) error {
 	rows, err := l.DB.CustomRule.Query().Where(customrule.Enabled(true)).All(ctx)
+	if err != nil {
+		return err
+	}
+	disabled, err := LoadDisabled(ctx, l.DB)
 	if err != nil {
 		return err
 	}
@@ -38,9 +85,14 @@ func (l *Loader) Reload(ctx context.Context) error {
 		ids = append(ids, r.ID)
 	}
 	sort.Strings(ids)
+	sort.Strings(disabled)
 	h := sha256.New()
 	for _, id := range ids {
 		fmt.Fprintf(h, "%s\x00%s\x00", id, sources[id])
+	}
+	h.Write([]byte("\x01"))
+	for _, id := range disabled {
+		fmt.Fprintf(h, "%s\x00", id)
 	}
 	fp := fmt.Sprintf("%x", h.Sum(nil))
 
@@ -49,6 +101,7 @@ func (l *Loader) Reload(ctx context.Context) error {
 	if fp == l.fingerprint {
 		return nil
 	}
+	l.Rules.SetDisabled(disabled)
 	errs := l.Rules.SetCustom(sources)
 	failed := make(map[string]string, len(errs))
 	for id, err := range errs {
@@ -56,7 +109,7 @@ func (l *Loader) Reload(ctx context.Context) error {
 		slog.Warn("自定义规则加载失败", "id", id, "err", err)
 	}
 	l.fingerprint, l.failed = fp, failed
-	slog.Info("自定义规则已加载", "loaded", len(sources)-len(failed), "failed", len(failed))
+	slog.Info("自定义规则已加载", "loaded", len(sources)-len(failed), "failed", len(failed), "disabledBuiltin", len(disabled))
 	return nil
 }
 

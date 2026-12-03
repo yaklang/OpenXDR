@@ -1,13 +1,17 @@
 import { DeleteOutlined, EditOutlined, ExperimentOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, App, Button, Drawer, Input, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd'
-import { useRef, useState } from 'react'
-import { checkCustomRule, deleteCustomRule, fetchCustomRules, saveCustomRule, type BacktestResult, type CustomRule } from '../api'
+import { Alert, App, Button, Drawer, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd'
+import { useMemo, useRef, useState } from 'react'
+import {
+  batchCustomRules, checkCustomRule, deleteCustomRule, fetchCustomRules, importCustomRules, saveCustomRule,
+  type BacktestResult, type CustomRule, type CustomRuleImportResult,
+} from '../api'
 import { useSession } from '../app/session'
 import { useI18n } from '../i18n'
 import { EmptyHint } from './Ago'
-import { errText, fmtTime, SeverityTag, uuid4 } from './format'
+import { CLASS_KEY, errText, fmtTime, SeverityTag, uuid4 } from './format'
 import { LoadError } from './LoadError'
+import { FilterCard, STICKY_HEADER } from './Page'
 import { TableActions } from './TableActions'
 
 const template = (author: string) => `title:
@@ -27,25 +31,57 @@ tags:
   - attack.execution
 `
 
-// 一个文件里可以有多条规则，按 YAML 文档分隔符拆开
-const splitDocs = (text: string) => text.split(/^---\s*$/m).map(d => d.trim()).filter(Boolean).map(d => d + '\n')
-
 type Editing = { id: string | null; content: string; enabled: boolean }
 
 // 自定义规则：Sigma 格式，存库后各节点热加载，叠在内置规则之上
 export function CustomRules() {
   const { t } = useI18n()
-  const { message, modal } = App.useApp()
+  const { message } = App.useApp()
   const client = useQueryClient()
   const { isAdmin, me } = useSession()
   const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ['custom-rules'], queryFn: fetchCustomRules })
+
+  const [q, setQ] = useState('')
+  const [sev, setSev] = useState(0)
+  const [classFilter, setClassFilter] = useState(0)
+  const [platformFilter, setPlatformFilter] = useState('')
+  const [stateFilter, setStateFilter] = useState('')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [batchBusy, setBatchBusy] = useState(false)
+
   const [editing, setEditing] = useState<Editing | null>(null)
   const [check, setCheck] = useState<{ result?: BacktestResult; error?: string } | null>(null)
   const [busy, setBusy] = useState(false)
+
+  const [importOpen, setImportOpen] = useState(false)
+  const [importFiles, setImportFiles] = useState<File[]>([])
+  const [importEnableAfter, setImportEnableAfter] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [importResult, setImportResult] = useState<CustomRuleImportResult | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
   const refresh = () => Promise.all([client.invalidateQueries({ queryKey: ['custom-rules'] }), client.invalidateQueries({ queryKey: ['rules'] })])
   const open = (e: Editing) => { setEditing(e); setCheck(null) }
+
+  const platforms = useMemo(() => {
+    const set = new Set<string>()
+    for (const r of data ?? []) if (r.product) set.add(r.product)
+    return Array.from(set).sort()
+  }, [data])
+
+  const activeQ = q.trim().toLowerCase()
+  const hasFilters = Boolean(activeQ || sev || classFilter || platformFilter || stateFilter)
+  const rows = useMemo(() => (data ?? []).filter(r =>
+    (!activeQ || (r.title + ' ' + r.id + ' ' + (r.author ?? '')).toLowerCase().includes(activeQ)) &&
+    (!sev || r.severity === sev) &&
+    (!classFilter || r.classUid === classFilter) &&
+    (!platformFilter || r.product === platformFilter) &&
+    (!stateFilter || (
+      stateFilter === 'enabled' ? r.enabled :
+        stateFilter === 'disabled' ? !r.enabled :
+          Boolean(r.error)
+    )),
+  ), [data, activeQ, sev, classFilter, platformFilter, stateFilter])
 
   const runCheck = async () => {
     if (!editing) return
@@ -86,85 +122,215 @@ export function CustomRules() {
   const remove = async (id: string) => {
     try {
       await deleteCustomRule(id)
+      setSelectedIds(prev => prev.filter(x => x !== id))
       await refresh()
     } catch (e) {
       message.error(errText(e, t))
     }
   }
 
-  // 导入逐条走同一个新建接口，校验口径一致；失败的列出原因，成功的照常生效
-  const importFiles = async (files: FileList | null) => {
-    if (!files?.length) return
-    const failures: string[] = []
-    let ok = 0
-    for (const file of Array.from(files)) {
-      for (const [i, doc] of splitDocs(await file.text()).entries()) {
-        try {
-          await saveCustomRule(null, doc, true)
-          ok++
-        } catch (e) {
-          failures.push(`${file.name} #${i + 1}: ${errText(e, t)}`)
-        }
-      }
+  const runBatch = async (action: 'enable' | 'disable' | 'delete') => {
+    if (!selectedIds.length) return
+    setBatchBusy(true)
+    try {
+      const res = await batchCustomRules(action, selectedIds)
+      setSelectedIds([])
+      await refresh()
+      message.success(t('customRuleBatchDone', { n: res.affected }))
+    } catch (e) {
+      message.error(errText(e, t))
+    } finally {
+      setBatchBusy(false)
     }
+  }
+
+  const pickFiles = (list: FileList | null) => {
+    const picked = list ? Array.from(list) : []
+    setImportFiles(picked)
+    setImportResult(null)
+    // 含压缩包默认关闭，避免大规则包直接放开触发大量误报与 AI 研判；单/多个 YAML 默认开启
+    setImportEnableAfter(picked.length > 0 && !picked.some(f => f.name.toLowerCase().endsWith('.zip')))
     if (fileInput.current) fileInput.current.value = ''
-    await refresh()
-    if (failures.length === 0) message.success(t('customRuleImported', { n: ok }))
-    else modal.warning({
-      title: t('customRuleImportPartial', { ok, failed: failures.length }),
-      width: 640,
-      content: <div style={{ maxHeight: 360, overflow: 'auto' }}>{failures.map(f => <Typography.Paragraph key={f} style={{ fontSize: 12.5, marginBottom: 6 }}>{f}</Typography.Paragraph>)}</div>,
-    })
+  }
+
+  const submitImport = async () => {
+    if (!importFiles.length) return
+    setImporting(true)
+    try {
+      const res = await importCustomRules(importFiles, importEnableAfter)
+      setImportResult(res)
+      setImportFiles([])
+      await refresh()
+      if (res.failed === 0 && res.skipped === 0) message.success(t('customRuleImported', { n: res.imported }))
+    } catch (e) {
+      message.error(errText(e, t))
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const closeImport = () => {
+    if (importing) return
+    setImportOpen(false)
+    setImportFiles([])
+    setImportResult(null)
   }
 
   return (
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Alert type="info" showIcon title={t('customRuleIntro')} />
-      {isAdmin && (
-        <Space>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => open({ id: null, content: template(me.username), enabled: true })}>{t('customRuleNew')}</Button>
-          <Button icon={<UploadOutlined />} onClick={() => fileInput.current?.click()}>{t('customRuleImport')}</Button>
-          <input ref={fileInput} type="file" accept=".yml,.yaml" multiple hidden onChange={e => void importFiles(e.target.files)} />
+      <FilterCard
+        onReset={hasFilters ? () => { setQ(''); setSev(0); setClassFilter(0); setPlatformFilter(''); setStateFilter('') } : undefined}
+        extra={
+          <Space wrap>
+            {hasFilters && data && <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>{t('filteredCount', { n: rows.length, total: data.length })}</Typography.Text>}
+            {isAdmin && (
+              <>
+                <Button type="primary" icon={<PlusOutlined />} onClick={() => open({ id: null, content: template(me.username), enabled: true })}>{t('customRuleNew')}</Button>
+                <Button icon={<UploadOutlined />} onClick={() => { setImportOpen(true); setImportResult(null) }}>{t('customRuleImport')}</Button>
+              </>
+            )}
+          </Space>
+        }
+        filters={
+          <Space wrap>
+            <Input.Search allowClear style={{ width: 240, maxWidth: '100%' }} aria-label={t('ruleSearchHint')} value={q} placeholder={t('ruleSearchHint')} onChange={e => setQ(e.target.value)} />
+            <Select aria-label={t('thSeverity')} style={{ width: 130 }} value={sev} onChange={setSev} options={[{ value: 0, label: t('allSeverities') }, ...[5, 4, 3, 2, 1].map(n => ({ value: n, label: t(`sev${n}` as 'sev1') }))]} />
+            <Select aria-label={t('thClass')} style={{ width: 135 }} value={classFilter} onChange={setClassFilter}
+              options={[{ value: 0, label: t('allClasses') }, ...Object.entries(CLASS_KEY).map(([k, label]) => ({ value: Number(k), label: t(label) }))]} />
+            <Select aria-label={t('thPlatform')} style={{ width: 130 }} value={platformFilter} onChange={setPlatformFilter}
+              options={[{ value: '', label: t('allPlatforms') }, ...platforms.map(p => ({ value: p, label: p }))]} />
+            <Select aria-label={t('customRuleEnabled')} style={{ width: 125 }} value={stateFilter} onChange={setStateFilter}
+              options={[
+                { value: '', label: t('ruleAllStates') },
+                { value: 'enabled', label: t('ruleStateEnabled') },
+                { value: 'disabled', label: t('ruleStateDisabled') },
+                { value: 'broken', label: t('ruleStateBroken') },
+              ]} />
+          </Space>
+        }
+      >
+        {isAdmin && selectedIds.length > 0 && (
+          <div style={{ padding: '10px 16px', borderBottom: '1px solid rgba(128,128,128,0.16)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <Typography.Text strong>{t('customRuleSelectedCount', { n: selectedIds.length })}</Typography.Text>
+            <Space wrap>
+              <Button size="small" loading={batchBusy} onClick={() => void runBatch('enable')}>{t('customRuleBatchEnable')}</Button>
+              <Button size="small" loading={batchBusy} onClick={() => void runBatch('disable')}>{t('customRuleBatchDisable')}</Button>
+              <Popconfirm title={t('customRuleBatchDeleteConfirm', { n: selectedIds.length })} onConfirm={() => void runBatch('delete')}>
+                <Button size="small" danger loading={batchBusy}>{t('customRuleBatchDelete')}</Button>
+              </Popconfirm>
+            </Space>
+          </div>
+        )}
+        {isError ? <LoadError error={error} onRetry={() => refetch()} /> : <Table<CustomRule>
+          sticky={STICKY_HEADER}
+          size="small"
+          rowKey="id"
+          loading={isPending}
+          dataSource={rows}
+          rowSelection={isAdmin ? {
+            selectedRowKeys: selectedIds,
+            onChange: keys => setSelectedIds(keys.map(String)),
+            preserveSelectedRowKeys: true,
+          } : undefined}
+          pagination={{ defaultPageSize: 30, showSizeChanger: true, hideOnSinglePage: true }}
+          scroll={{ x: 1020 }}
+          locale={{ emptyText: <EmptyHint title={t('customRuleEmpty')} hint={t('customRuleEmptyHint')} /> }}
+          columns={[
+            {
+              title: t('thRule'), dataIndex: 'title',
+              sorter: (a, b) => (a.title || a.id).localeCompare(b.title || b.id, 'zh-CN'),
+              render: (v, r) => <>
+                <Typography.Text>{v || r.id}</Typography.Text>
+                {r.error && <Tooltip title={r.error}><Tag color="error" style={{ marginLeft: 8 }}>{t('customRuleBroken')}</Tag></Tooltip>}
+                <Typography.Text type="secondary" className="mono" style={{ display: 'block', fontSize: 12 }}>
+                  {r.id}{r.author ? ` · ${r.author}` : ''}
+                </Typography.Text>
+              </>,
+            },
+            { title: t('thSeverity'), dataIndex: 'severity', width: 95, sorter: (a, b) => a.severity - b.severity, render: v => (v ? <SeverityTag value={v} /> : '-') },
+            { title: t('thClass'), dataIndex: 'classUid', width: 115, sorter: (a, b) => a.classUid - b.classUid, render: v => (CLASS_KEY[v] ? t(CLASS_KEY[v]) : v || t('allClasses')) },
+            { title: t('thPlatform'), dataIndex: 'product', width: 110, sorter: (a, b) => (a.product ?? '').localeCompare(b.product ?? ''), render: v => v || '-' },
+            {
+              title: t('customRuleEnabled'), dataIndex: 'enabled', width: 85,
+              sorter: (a, b) => Number(a.enabled) - Number(b.enabled),
+              render: (v: boolean, r) => <Switch size="small" checked={v} disabled={!isAdmin} onChange={on => void toggle(r, on)} />,
+            },
+            { title: t('customRuleUpdated'), dataIndex: 'updatedAt', width: 220, sorter: (a, b) => a.updatedAt.localeCompare(b.updatedAt), render: (v, r) => `${fmtTime(v)} · ${r.updatedBy}` },
+            {
+              title: '', width: 140, align: 'right',
+              render: (_, r) => (
+                <TableActions>
+                  <Button size="small" type="link" icon={<EditOutlined />} onClick={() => open({ id: r.id, content: r.content, enabled: r.enabled })}>{t(isAdmin ? 'customRuleEditBtn' : 'customRuleView')}</Button>
+                  {isAdmin && (
+                    <Popconfirm title={t('customRuleDeleteConfirm')} onConfirm={() => remove(r.id)}>
+                      <Button size="small" type="link" danger icon={<DeleteOutlined />} aria-label={t('del')} />
+                    </Popconfirm>
+                  )}
+                </TableActions>
+              ),
+            },
+          ]}
+        />}
+      </FilterCard>
+
+      <Modal
+        open={importOpen}
+        title={t('customRuleImportTitle')}
+        width={640}
+        onCancel={closeImport}
+        footer={
+          <Space>
+            <Button onClick={closeImport} disabled={importing}>{t('cancel')}</Button>
+            <Button type="primary" loading={importing} disabled={!importFiles.length} onClick={() => void submitImport()}>{t('customRuleImportSubmit')}</Button>
+          </Space>
+        }
+      >
+        <Space orientation="vertical" size={14} style={{ width: '100%' }}>
+          <Typography.Text type="secondary">{t('customRuleImportHint')}</Typography.Text>
+          <div>
+            <Button icon={<UploadOutlined />} disabled={importing} onClick={() => fileInput.current?.click()}>{t('customRuleImportPick')}</Button>
+            <input ref={fileInput} type="file" accept=".zip,.yml,.yaml" multiple hidden onChange={e => pickFiles(e.target.files)} />
+            {importFiles.length > 0 && (
+              <Typography.Paragraph style={{ marginTop: 8, marginBottom: 0, fontSize: 13 }}>
+                {t('customRuleImportPicked', {
+                  n: importFiles.length,
+                  names: importFiles.slice(0, 3).map(f => f.name).join(', ') + (importFiles.length > 3 ? '…' : ''),
+                })}
+              </Typography.Paragraph>
+            )}
+          </div>
+          <Space align="start">
+            <Switch checked={importEnableAfter} disabled={importing} onChange={setImportEnableAfter} />
+            <div>
+              <Typography.Text strong style={{ display: 'block' }}>{t('customRuleImportEnableAfter')}</Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>{t('customRuleImportEnableHint')}</Typography.Text>
+            </div>
+          </Space>
+          {importResult && (
+            <Alert
+              type={importResult.failed > 0 ? 'warning' : 'success'}
+              showIcon
+              title={t('customRuleImportSummary', { imported: importResult.imported, skipped: importResult.skipped, failed: importResult.failed })}
+              description={importResult.errors && importResult.errors.length > 0 ? (
+                <div style={{ maxHeight: 260, overflow: 'auto', marginTop: 6 }}>
+                  {importResult.failed > importResult.errors.length && (
+                    <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 6 }}>
+                      {t('customRuleImportErrorsMore', { n: importResult.errors.length, total: importResult.failed })}
+                    </Typography.Paragraph>
+                  )}
+                  {importResult.errors.map((e, idx) => (
+                    <Typography.Paragraph key={`${e.source}-${idx}`} style={{ fontSize: 12, marginBottom: 4 }}>
+                      <Typography.Text className="mono">{e.source}</Typography.Text>: {e.reason}
+                    </Typography.Paragraph>
+                  ))}
+                </div>
+              ) : undefined}
+            />
+          )}
         </Space>
-      )}
-      {isError ? <LoadError error={error} onRetry={() => refetch()} /> : <Table<CustomRule>
-        size="small"
-        rowKey="id"
-        loading={isPending}
-        dataSource={data}
-        pagination={{ defaultPageSize: 30, hideOnSinglePage: true }}
-        scroll={{ x: 900 }}
-        locale={{ emptyText: <EmptyHint title={t('customRuleEmpty')} hint={t('customRuleEmptyHint')} /> }}
-        columns={[
-          {
-            title: t('thRule'), dataIndex: 'title',
-            render: (v, r) => <>
-              <Typography.Text>{v || r.id}</Typography.Text>
-              {r.error && <Tooltip title={r.error}><Tag color="error" style={{ marginLeft: 8 }}>{t('customRuleBroken')}</Tag></Tooltip>}
-              <Typography.Text type="secondary" className="mono" style={{ display: 'block', fontSize: 12 }}>{r.id}</Typography.Text>
-            </>,
-          },
-          { title: t('thSeverity'), dataIndex: 'severity', width: 95, render: v => (v ? <SeverityTag value={v} /> : '-') },
-          {
-            title: t('customRuleEnabled'), dataIndex: 'enabled', width: 90,
-            render: (v: boolean, r) => <Switch size="small" checked={v} disabled={!isAdmin} onChange={on => void toggle(r, on)} />,
-          },
-          { title: t('customRuleUpdated'), dataIndex: 'updatedAt', width: 230, render: (v, r) => `${fmtTime(v)} · ${r.updatedBy}` },
-          {
-            title: '', width: 170, align: 'right',
-            render: (_, r) => (
-              <TableActions>
-                <Button size="small" type="link" icon={<EditOutlined />} onClick={() => open({ id: r.id, content: r.content, enabled: r.enabled })}>{t(isAdmin ? 'customRuleEditBtn' : 'customRuleView')}</Button>
-                {isAdmin && (
-                  <Popconfirm title={t('customRuleDeleteConfirm')} onConfirm={() => remove(r.id)}>
-                    <Button size="small" type="link" danger icon={<DeleteOutlined />} aria-label={t('del')} />
-                  </Popconfirm>
-                )}
-              </TableActions>
-            ),
-          },
-        ]}
-      />}
+      </Modal>
+
       <Drawer
         open={Boolean(editing)}
         onClose={() => setEditing(null)}

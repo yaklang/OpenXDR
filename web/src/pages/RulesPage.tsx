@@ -1,14 +1,15 @@
 import { ExperimentOutlined, ReloadOutlined } from '@ant-design/icons'
-import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Drawer, Empty, Input, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, App, Button, Drawer, Empty, Input, Segmented, Select, Space, Spin, Switch, Table, Tabs, Tag, Tooltip, Typography } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { backtestRule, fetchRules, type RuleRow } from '../api'
+import { backtestRule, fetchRules, toggleRuleEnabled, type RuleRow } from '../api'
+import { useSession } from '../app/session'
 import { AttackMatrix } from '../components/AttackMatrix'
 import { CustomRules } from '../components/CustomRules'
 import { EventKind } from '../components/EventKind'
 import { eventSummary } from '../components/eventSummary'
-import { CLASS_KEY, fmtTime, SeverityTag } from '../components/format'
+import { CLASS_KEY, errText, fmtTime, SeverityTag } from '../components/format'
 import { HostLink } from '../components/HostLink'
 import { LoadError } from '../components/LoadError'
 import { FilterCard, Page, STICKY_HEADER } from '../components/Page'
@@ -26,6 +27,9 @@ function sourceLabel(r: RuleRow, t: (k: MsgKey) => string) {
 
 export function RulesPage() {
   const { t, locale } = useI18n()
+  const { message } = App.useApp()
+  const client = useQueryClient()
+  const { isAdmin } = useSession()
   const [params, setParams] = useSearchParams()
   // 搜索词放 URL：事件详情里点规则名会带着规则 ID 跳过来
   const q = params.get('q') ?? ''
@@ -41,6 +45,8 @@ export function RulesPage() {
   const [classFilter, setClassFilter] = useState<number>(0)
   const [platformFilter, setPlatformFilter] = useState<string>('')
   const [dataSourceFilter, setDataSourceFilter] = useState<string>('')
+  const [stateFilter, setStateFilter] = useState<string>('')
+  const [togglingId, setTogglingId] = useState<string | null>(null)
   const [btRule, setBtRule] = useState<RuleRow | null>(null)
   const [btHours, setBtHours] = useState<number>(24)
   const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ['rules'], queryFn: fetchRules })
@@ -50,6 +56,18 @@ export function RulesPage() {
     enabled: Boolean(btRule && !btRule.kind),
   })
 
+  const toggleRule = async (r: RuleRow, enabled: boolean) => {
+    setTogglingId(r.id)
+    try {
+      await toggleRuleEnabled(r.id, enabled)
+      await Promise.all([client.invalidateQueries({ queryKey: ['rules'] }), client.invalidateQueries({ queryKey: ['custom-rules'] })])
+    } catch (e) {
+      message.error(errText(e, t))
+    } finally {
+      setTogglingId(null)
+    }
+  }
+
   const platforms = useMemo(() => {
     const set = new Set<string>()
     for (const r of data ?? []) if (r.product) set.add(r.product)
@@ -57,19 +75,21 @@ export function RulesPage() {
   }, [data])
 
   const activeQ = (draft || q).trim().toLowerCase()
-  const hasFilters = Boolean(activeQ || sev || classFilter || platformFilter || dataSourceFilter)
+  const hasFilters = Boolean(activeQ || sev || classFilter || platformFilter || dataSourceFilter || stateFilter)
   const rows = (data ?? []).filter(r =>
     (!activeQ || (r.title + ' ' + (r.titleEn ?? '') + ' ' + r.id + ' ' + (r.author ?? '') + ' ' + (r.source ?? '')).toLowerCase().includes(activeQ)) &&
     (!sev || r.severity === sev) &&
     (!classFilter || r.classUid === classFilter) &&
     (!platformFilter || r.product === platformFilter) &&
-    (!dataSourceFilter || (dataSourceFilter === 'ready' ? r.ingested : !r.ingested)),
+    (!dataSourceFilter || (dataSourceFilter === 'ready' ? r.ingested : !r.ingested)) &&
+    (!stateFilter || (stateFilter === 'enabled' ? r.enabled : !r.enabled)),
   )
-  const noData = (data ?? []).filter(r => !r.ingested).length
+  const enabledCount = (data ?? []).filter(r => r.enabled).length
+  const noData = (data ?? []).filter(r => r.enabled && !r.ingested).length
 
   const list = (
     <FilterCard
-      onReset={hasFilters ? () => { setDraft(''); setQ(''); setSev(0); setClassFilter(0); setPlatformFilter(''); setDataSourceFilter('') } : undefined}
+      onReset={hasFilters ? () => { setDraft(''); setQ(''); setSev(0); setClassFilter(0); setPlatformFilter(''); setDataSourceFilter(''); setStateFilter('') } : undefined}
       extra={hasFilters && data ? <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>{t('filteredCount', { n: rows.length, total: data.length })}</Typography.Text> : undefined}
       filters={
         <Space wrap>
@@ -85,12 +105,18 @@ export function RulesPage() {
               { value: 'ready', label: t('dataSourceReady') },
               { value: 'nodata', label: t('noDataSource') },
             ]} />
+          <Select aria-label={t('customRuleEnabled')} style={{ width: 125 }} value={stateFilter} onChange={setStateFilter}
+            options={[
+              { value: '', label: t('ruleAllStates') },
+              { value: 'enabled', label: t('ruleStateEnabled') },
+              { value: 'disabled', label: t('ruleStateDisabled') },
+            ]} />
         </Space>
       }
     >
       {isError ? <LoadError error={error} onRetry={() => refetch()} /> : <Table<RuleRow>
         sticky={STICKY_HEADER}
-        scroll={{ x: 900 }}
+        scroll={{ x: 960 }}
         size="small"
         rowKey="id"
         loading={isPending}
@@ -101,6 +127,15 @@ export function RulesPage() {
             title: t('thRule'), dataIndex: 'title',
             sorter: (a, b) => (a.title || a.id).localeCompare(b.title || b.id, 'zh-CN'),
             render: (v, r) => <><Tooltip title={r.titleEn ? `${r.titleEn} · ${r.id}` : r.id}><Typography.Text copyable={{ text: r.id, tooltips: [r.id, t('copied')] }}>{(locale === 'en' && r.titleEn) || v || r.id}</Typography.Text></Tooltip>{r.custom && <Tag color="blue" style={{ marginLeft: 8 }}>{t('ruleCustomTag')}</Tag>}{r.signal && <Tooltip title={t('ruleSignalHint')}><Tag style={{ marginLeft: 8 }}>{t('ruleSignal')}</Tag></Tooltip>}{r.kind && <Space size={4} wrap style={{ display: 'flex', marginTop: 4 }}><Tag>{t(r.kind === 'event_count' ? 'temporalCount' : r.kind === 'temporal' ? 'temporalUnordered' : 'temporalSequence')}</Tag><Typography.Text type="secondary">{t('temporalRuleWindow', { seconds: r.windowSeconds ?? 0 })}{r.threshold ? ` · ${t('temporalRuleThreshold', { count: r.threshold })}` : ''}</Typography.Text></Space>}{r.author && <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}>{t('ruleBy', { author: r.author })}</Typography.Text>}</>,
+          },
+          {
+            title: t('customRuleEnabled'), dataIndex: 'enabled', width: 80,
+            sorter: (a, b) => Number(a.enabled) - Number(b.enabled),
+            render: (v: boolean, r) => {
+              const locked = Boolean(r.signal || r.kind)
+              const sw = <Switch size="small" checked={v} loading={togglingId === r.id} disabled={!isAdmin || locked} onChange={on => void toggleRule(r, on)} />
+              return locked ? <Tooltip title={t('ruleToggleUnsupported')}>{sw}</Tooltip> : sw
+            },
           },
           { title: t('thSeverity'), dataIndex: 'severity', width: 95, render: v => <SeverityTag value={v} />, sorter: (a, b) => a.severity - b.severity },
           { title: t('thClass'), dataIndex: 'classUid', width: 115, sorter: (a, b) => a.classUid - b.classUid, render: v => (CLASS_KEY[v] ? t(CLASS_KEY[v]) : v || t('allClasses')) },
@@ -122,7 +157,7 @@ export function RulesPage() {
   )
 
   return (
-    <Page title={t('navRules')} subtitle={t('rulesSummary', { n: data?.length ?? 0, nodata: noData })}>
+    <Page title={t('navRules')} subtitle={t('rulesSummary', { n: enabledCount, nodata: noData })}>
       <Tabs
         activeKey={['attack', 'custom'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'list'}
         onChange={k => setParams(k === 'list' ? {} : { tab: k }, { replace: true })}

@@ -277,6 +277,7 @@ func main() {
 	routes.Handle("GET /api/audit/chain", api.AuditChain(db, chainKey))
 	routes.Handle("/api/custom-rules", api.CustomRules(client, rules, customRules))
 	routes.Handle("/api/custom-rules/", api.CustomRules(client, rules, customRules))
+	routes.Handle("PUT /api/rules/{id}/enabled", api.RuleToggle(client, rules, customRules))
 	routes.Handle("/api/containments", api.Containments(client, hub, containmentEngine, containmentConfig))
 	routes.Handle("/api/containments/", api.Containments(client, hub, containmentEngine, containmentConfig))
 	deceptionStore := &decoy.Store{DB: client, EnvOn: os.Getenv("DECEPTION_ENABLED")}
