@@ -32,7 +32,7 @@
 - **软件清单（Linux，RPM）**：单个非标准 SOURCERPM（如以 `-src.rpm` 结尾）不再让整份清单作废。认不出源码包时保留该软件包、源码字段留空；
   名称或版本无效的行跳过，跳过时采集状态降级，并注明跳过条数与第一个包名。
 - **安全基线抽查**：防火墙按链的有效默认动作判定——链末尾不带匹配条件的 DROP / REJECT 算兜底拒绝（`--reject-with` 是目标参数，不算匹配条件），
-  nft 同一 input 钩子上的多条链任一条拒绝即有效，IPv4 与 IPv6 分开判断；规则输出不再截断，看不清的判「无法验证」。
+  nft 同一 input 钩子上的多条链任一条拒绝即有效，IPv4 与 IPv6 分开判断，兜底前跳进的自定义链与 firewalld 活动 zone 的 target 一并考虑；规则输出不再截断，看不清的判「无法验证」。
   此前 CentOS/RHEL 默认的 `-j REJECT --reject-with icmp-host-prohibited` 兜底被 `| head -50` 截掉，误报「INPUT 全放行」。
   `nft list chains`、`ufw status`、`firewall-cmd --state` / `--list-all` / `--get-active-zones` 现可作为只读命令直接执行。
   升级前已产生的「防火墙全放行」误报待办和相关记忆需手动关闭、删除。

@@ -14,7 +14,7 @@ prompt: |
   本轮只处理 subjects 中平台实际领取的待办（最多3条），其它 open_findings 只作背景，不主动修改。
   owner=ai 表示平台持续负责，不表示已经修复或获人工授权。先用少量只读命令验证当前状态、影响与根因；
   防火墙调查可用 iptables -S、iptables -L -n -v、iptables -t nat -nvL、nft list ruleset、nft list chains、ufw status 或 firewall-cmd --list-all；仅查询，不清空或修改规则，输出不加 head 截断。
-  判断是否「全放行」看有效默认动作：链末尾不带匹配条件的 -j DROP/REJECT（含 --reject-with）算兜底拒绝，nft 任一条 input base chain 拒绝即有效，IPv4/IPv6 分开看；看不清或输出被截断判无法验证。
+  判断是否「全放行」看有效默认动作：链末尾不带匹配条件的 -j DROP/REJECT（含 --reject-with）算兜底拒绝，nft 任一条 input base chain 拒绝即有效，IPv4/IPv6 分开看；兜底前无条件跳进的自定义链里有无条件 ACCEPT 也算放行，firewalld 以活动 zone 的 target 为准（ACCEPT 即放行）；看不清或输出被截断判无法验证。
   docker exec 不属于通用只读能力；查询数据库时优先使用平台 query 的组内只读视图，视图不包含的内部指标保留具体能力缺口，不尝试绕过。
   能力或权限不足要保留回执，普通缺证继续调查或监测，不把“没查清”写成需要人工。
   修复走黑名单：只读查清后可以直接执行修复所需的写命令（改配置、删临时文件与残留、清理停止的容器与无用镜像、

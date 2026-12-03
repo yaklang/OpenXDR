@@ -19,7 +19,10 @@ prompt: |
      - 链的有效默认动作：末尾有不带任何匹配条件（无 -s/-d/-i/-o/-p/-m 等）的 `-j DROP` / `-j REJECT` 时以它为准；`--reject-with` 是目标参数不是匹配条件，
        `-j REJECT --reject-with icmp-host-prohibited`（CentOS/RHEL 默认）仍算无条件兜底。兜底有效的前提是它之前没有无条件放行所有流量的 ACCEPT。
      - 只有 policy ACCEPT 且没有这种兜底才算「全放行」。nft 同一 input hook 可能有多条 base chain，包依次经过每条，任一条默认拒绝或兜底拒绝即有效，
-       不能因为另一条 policy accept 判全放行。IPv4 与 IPv6 分开判断。
+       不能因为另一条 policy accept 判全放行。IPv4 与 IPv6 分开判断。policy DROP 本身即默认拒绝。nft 里对应的兜底是不带匹配条件的
+       `drop` / `reject`（`counter` 不算匹配条件）。
+     - 兜底之前若有无条件跳转到自定义链（`-j <链>` / `jump`），那条链里的无条件 ACCEPT 同样算放行。firewalld 以 `--list-all`
+       中活动 zone 的 `target` 为准：`ACCEPT`（如 trusted zone）即该 zone 的接口或来源全放行，`default` / `%%REJECT%%` / `DROP` 为默认拒绝。
      - 看不清（如末尾跳进自定义链）或结果标记 truncated 时判「无法验证」，不得判全放行。
   3. 强制访问控制：`getenforce`、`aa-status --enabled`。
   4. 口令与锁定策略：/etc/login.defs 的 PASS_MAX_DAYS，pam_faillock / pam_tally2 配置；Windows：`net accounts`。

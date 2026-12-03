@@ -49,7 +49,7 @@ pub fn spawn(agent_id: String, sink: EventSink) {
                     match &skipped {
                         Some(reason) => {
                             sink.degraded("software", manager, reason);
-                            eprintln!("软件清单{reason}");
+                            eprintln!("软件清单降级：{reason}");
                         }
                         None => sink.capability("software", manager, "active"),
                     }

@@ -10,6 +10,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// 降级原因上限（字节），与 server checkSnapshot 一致
 #[cfg(target_os = "linux")]
 const MAX_REASON: usize = 256;
+/// 双向文本控制符（U+200E/F、U+202A–202E、U+2066–2069）能把通知里的文字顺序弄乱
+#[cfg(target_os = "linux")]
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -183,9 +188,20 @@ impl Health {
             },
         );
     }
-    /// 带原因的降级。原因只能配 degraded，按字符边界截到 server 上限，超了整份快照会被拒
+    /// 带原因的降级。原因只能配 degraded；会进控制台与通知，控制字符和双向文本控制符换成 `?`，
+    /// 再按字符边界截到 server 上限（超了整份快照会被拒），任何调用方都不会让服务端拒收健康上报
     #[cfg(target_os = "linux")]
     pub fn degraded(&self, generation: u64, name: &str, path: &str, reason: &str) {
+        let reason: String = reason
+            .chars()
+            .map(|c| {
+                if c.is_control() || is_bidi_control(c) {
+                    '?'
+                } else {
+                    c
+                }
+            })
+            .collect();
         let reason = &reason[..reason.floor_char_boundary(MAX_REASON)];
         self.set(
             generation,
@@ -360,6 +376,12 @@ mod tests {
         let reason = software["reason"].as_str().unwrap();
         assert!(reason.len() <= 256 && reason.chars().all(|c| c == '包'));
         assert_eq!(reason.len(), 255, "三字节字符退到边界");
+        health.degraded(generation, "software", "rpm", "a\tb\u{202E}c\u{1b}");
+        let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        assert_eq!(
+            value["capabilities"]["software"]["reason"], "a?b?c?",
+            "控制字符与双向控制符被替换"
+        );
         health.degraded(generation - 1, "software", "rpm", "旧一轮");
         health.capability(generation, "software", "rpm", "active");
         let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
