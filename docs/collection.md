@@ -160,7 +160,7 @@ server 原样落库）；sensor 与 syslog 的归一化在 **server 侧**完成�
   DFID/DFID_NAME 信息记录（父目录句柄+目录项名），与 FID 同布局，
   `fa_parse` 三种类型统一解析
 - **写入进程的注册表身份**（fanotify 路径）：进程采集用 eBPF 或 netlink 成功开起来后，把它的进程注册表
-  登记给文件监控（`registry::publish`）。文件事件先按 `/proc/<pid>/stat` 的创建时间核对 pid 上还是登记过的那个
+  登记给文件监控（`registry::publish`，每轮采集开头与回落轮询时 `registry::clear`，控制台改采集配置重起一轮后指向新表）。文件事件先按 `/proc/<pid>/stat` 的创建时间核对 pid 上还是登记过的那个
   进程实例（`process_identity::current`，与处置校验同一张表），再要求注册表里同一个 GUID，对上才补：
   `process.uid` 与事件信封 `process_guid`、`process.cmd_line`、`platform_command.uid`（平台指令拉起的进程及其后代），
   以及登记时的父进程（`process.parent_process.{uid,name,file.path,cmd_line}` 与信封 `parent_process_guid`，

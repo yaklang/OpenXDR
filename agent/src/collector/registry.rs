@@ -3,9 +3,9 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "linux")]
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use uuid::Uuid;
@@ -84,20 +84,31 @@ pub fn set_suppress_trivial_exit(on: bool) {
 
 /// 真正在处理进程事件的那张注册表（Linux）。文件监控只拿到写入者 pid，靠它补 GUID、平台指令与父进程。
 /// eBPF 或 netlink 采集成功开起来后登记，降级链上失败的那一级不登记；轮询采集的注册表不共享，
-/// 不登记——那时文件事件照旧只有 pid、进程名与可执行文件，不拿快照里的旧 GUID 冒充
+/// 不登记——那时文件事件照旧只有 pid、进程名与可执行文件，不拿快照里的旧 GUID 冒充。
+/// 控制台改采集配置会停掉整轮采集再起一轮：新一轮开头先清掉（clear），新表开起来再登记覆盖
 #[cfg(target_os = "linux")]
-static LIVE: OnceLock<Arc<Mutex<ProcessRegistry>>> = OnceLock::new();
+static LIVE: Mutex<Option<Arc<Mutex<ProcessRegistry>>>> = Mutex::new(None);
 
-/// 登记进程采集正在用的注册表；只认第一次（静默重建沿用同一张表）
+/// 登记进程采集正在用的注册表，覆盖上一轮的（静默重建沿用同一张表，重复登记无妨）
 #[cfg(target_os = "linux")]
 pub fn publish(registry: &Arc<Mutex<ProcessRegistry>>) {
-    let _ = LIVE.set(registry.clone());
+    *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(registry.clone());
+}
+
+/// 撤掉登记：新一轮采集开起来之前，或只剩轮询采集时，文件事件不再指着已停掉的旧表
+#[cfg(target_os = "linux")]
+pub fn clear() {
+    *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 #[cfg(target_os = "linux")]
-pub fn live() -> Option<&'static Arc<Mutex<ProcessRegistry>>> {
-    LIVE.get()
+pub fn live() -> Option<Arc<Mutex<ProcessRegistry>>> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
+
+/// 读写 LIVE 的测试互斥：同一测试进程里各组测试并行，免得一组的 clear 清掉另一组刚登记的表
+#[cfg(all(test, target_os = "linux"))]
+pub static LIVE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct Entry {
     guid: Uuid,
@@ -438,6 +449,21 @@ mod tests {
         assert!(reg.parent_of(2).is_none(), "父 pid 复用后不认");
         reg.register(3, Some(42));
         assert!(reg.parent_of(3).is_none(), "父进程未登记");
+    }
+
+    /// 新一轮采集登记的表替换上一轮的；撤掉后不再有表可查。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn publish_replaces_and_clear_removes_live_registry() {
+        let _guard = LIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = Arc::new(Mutex::new(ProcessRegistry::default()));
+        let new = Arc::new(Mutex::new(ProcessRegistry::default()));
+        publish(&old);
+        assert!(Arc::ptr_eq(&live().unwrap(), &old));
+        publish(&new);
+        assert!(Arc::ptr_eq(&live().unwrap(), &new), "第二次登记应替换旧表");
+        clear();
+        assert!(live().is_none(), "撤掉后不应再指着任何表");
     }
 
     /// 父进程未登记（早于 agent 启动）→ 父 GUID 为 None。

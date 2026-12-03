@@ -152,6 +152,7 @@ pub async fn run(agent_id: String, tx: EventSink, collect_network: bool) {
                 Ok(()) => eprintln!("采集方式: netlink proc connector（用户态，捕获全部 exec）"),
                 Err(e) => {
                     eprintln!("netlink 采集不可用（{e}），回落到轮询采集（会漏短命进程）");
+                    super::registry::clear();
                     poll::run(agent_id, tx).await;
                 }
             }
