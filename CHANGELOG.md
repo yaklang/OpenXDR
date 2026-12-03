@@ -27,6 +27,12 @@
 
 - **agent 被停止可见**：agent 收到停止信号时先上报停止原因（信号、发信号的进程、系统是否在关机），再把已接收的事件落盘并尽力送出，触发停止的那条命令也能到达平台。主机之后一直没回来时，单独停服务记为「agent 被停止」并出 4 级告警进研判，主机关机记为关机，其余仍按失联处理；重启服务、升级与维护重启很快回来，不会告警。新增 4 条规则：Linux 停止、卸载 agent 与改写其 systemd 单元，Windows 结束、禁用或删除 agent 计划任务。新装的 agent 单元不再因频繁重启而放弃拉起（`StartLimitIntervalSec=0`），已装主机重跑安装命令后生效。
 
+- **Linux 持久化与审计削弱检测**：新增 7 条规则——rc.local 开机脚本、systemd 定时器、systemd drop-in 覆盖配置、`/etc/audit` 配置变更（medium），
+  `auditctl -e 0` 与 auditd 日志 `audit_enabled=0` 关闭审计（high），useradd / adduser 新建本地账号（medium，T1136.001）。
+  文件类规则只按写入进程的完整路径排除包管理器、snapd 与 PID1，写入进程未知（inotify 降级、进程已退出）时照常告警；
+  账号创建只排除 dpkg 包维护脚本经 adduser 建的服务账号。取舍与不覆盖的范围见 `docs/detection-evidence.md`。
+- **`cmd/backtest -candidates`**：从预筛好的 ndjson 读候选事件离线回测，不再整段回放压副本 IO。
+
 ### 修复
 
 - **反弹 shell 快路径误封运维通道**：`ssh host 'cmd'` 这类非交互远程命令，子 shell 读到的可能还是 sshd 交给它的客户端连接，

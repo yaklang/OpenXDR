@@ -1,0 +1,21 @@
+title: Linux Auditing Disabled (auditd CONFIG_CHANGE)
+id: 5a941cc5-25aa-4fb9-9f20-e1774c6b2a62
+status: experimental
+description: |
+  检测 auditd 日志里内核审计被关闭的配置变更记录（CONFIG_CHANGE audit_enabled=0，成功）——不论是 auditctl -e 0
+  还是直接调 netlink，内核都会记这一条（T1685.004，旧编号 T1562.012）。依赖客户自己把 auditd 经 syslog 转发进来（audit.* 字段只在 auditd / audit / audispd / audisp-syslog 来源上解析）；
+  审计规则重载时逐条产生的 remove_rule 不在这里判，那是每次重载都有的例行记录。
+tags:
+  - attack.defense-impairment
+  - attack.t1685.004
+logsource:
+  category: application
+detection:
+  selection:
+    audit.type: CONFIG_CHANGE
+    audit.audit_enabled: '0'
+    audit.res: '1'
+  condition: selection
+falsepositives:
+  - 管理员排障时临时关闭审计
+level: high

@@ -1,0 +1,30 @@
+title: Systemd Drop-in Override Created or Modified
+id: edde14a3-36d0-4ae4-a9a9-a4f097808ec1
+status: experimental
+description: |
+  检测 /etc/systemd/system/<单元>.d/*.conf 覆盖片段的新建与改写——drop-in 能在不碰原单元文件的情况下
+  改写 ExecStart / ExecStartPre、环境变量与运行身份，让已有服务替攻击者执行（T1543.002）。
+  systemctl edit 与运维手工写入不排除：运维与攻击是同一个动作，由研判看写入进程与上下文。
+  fanotify 采集带写入进程时，按可执行文件完整路径排除 dpkg / rpm / snapd；inotify 降级的主机没有写入进程，照常告警。
+tags:
+  - attack.persistence
+  - attack.privilege-escalation
+  - attack.t1543.002
+logsource:
+  category: file_event
+  product: linux
+detection:
+  selection:
+    TargetFilename|re: '^/etc/systemd/system/[^/]+\.(service|socket|timer|path|mount)\.d/[^/]+\.conf$'
+    activity_id:
+      - 1
+      - 3
+  filter_package_manager:
+    Image:
+      - '/usr/bin/dpkg'
+      - '/usr/bin/rpm'
+      - '/usr/lib/snapd/snapd'
+  condition: selection and not filter_package_manager
+falsepositives:
+  - 运维用 systemctl edit 或部署脚本调整服务配置（代理、资源限制、环境变量）
+level: medium

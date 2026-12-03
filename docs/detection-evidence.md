@@ -38,20 +38,47 @@ Windows 失败后成功 / RDP 成功），清单与重叠说明见 [temporal-rul
 取舍：
 
 - **没有时序规则引用的信号不收**。信号只作时序规则的输入，没人引用就不产生任何效果。PR 原有的 /etc 文件类规则
-  （group / gshadow、rc.local 与 init.d、systemd timer / drop-in / 单元删除、auditd 配置）、useradd 账号创建、
-  NTLM 网络登录，以及 sudo 成功、WinRM 端口连接、auditd 普通身份 root 执行都因此没有收入：agent 的 fanotify 递归监控整个 `/etc`，
-  apt、systemctl、useradd 会持续改这些文件，单发告警全是运维噪声；NTLM 登录在域内访问共享、打印时同样出现，认不出 Pass-the-Hash。
-  需要时连同消费它们的时序规则一起加回。其中启动脚本、systemd 定时器 / drop-in、auditd 配置与账号创建在
-  `validation/detection_evidence.yml` 里记为已知缺口。
+  （group / gshadow、init.d、systemd 单元删除）、NTLM 网络登录，以及 sudo 成功、WinRM 端口连接、auditd 普通身份 root 执行都因此没有收入：
+  agent 的 fanotify 递归监控整个 `/etc`，apt、systemctl 会持续改这些文件，单发告警全是运维噪声；NTLM 登录在域内访问共享、打印时同样出现，
+  认不出 Pass-the-Hash。需要时连同消费它们的时序规则一起加回。rc.local、systemd 定时器 / drop-in、auditd 配置与账号创建
+  后来按写入进程排除包管理器后作为告警规则加回，见下节。
 - **与 SigmaHQ 重复的不再收**：用户 crontab 变更由 SigmaHQ `file_event_lnx_susp_cron_file_created` 覆盖（只认
   `/var/spool/cron/crontabs/` 与 `/var/spool/cron/root`，RHEL 上非 root 用户的 `/var/spool/cron/<用户>` 不覆盖）；
-  清空审计规则由 SigmaHQ `proc_creation_lnx_auditctl_clear_rules`（`auditctl -D`）覆盖。auditd `CONFIG_CHANGE remove_rule`
-  每次 auditd 重载都按规则条数各报一次，不再单独告警，在 `validation/detection_evidence.yml` 里记为已知缺口。
+  清空审计规则由 SigmaHQ `proc_creation_lnx_auditctl_clear_rules` 覆盖（规则写的是 `-D`，本引擎正则不分大小写，`-d` 删单条也会命中）。
+  auditd `CONFIG_CHANGE remove_rule` 每次 auditd 重载都按规则条数各报一次，不单独告警，在 `validation/detection_evidence.yml` 里记为良性对照。
 - **Sysmon LSASS 访问与远程线程降为 medium**，按固定完整路径排除 Defender（MsMpEng）、MDE（MsSense / SenseIR）、
   WmiPrvSE，LSASS 另排除任务管理器与系统 svchost，远程线程另排除 csrss / wininit / winlogon / services。
   按完整路径而非文件名排除，放在别处的同名程序照常命中；第三方 EDR、备份、监控与调试器不在排除里，上线前按回测结果按主机窄抑制。
 
 正常维护、安全软件、软件安装及经授权的自动化都可能触发这些 experimental 规则。部署前应在自己的历史事件上回测。
+
+## Linux 持久化与审计削弱
+
+| 规则文件 | 级别 | 说明 |
+|---|---|---|
+| `lnx_rc_local_change` | medium | `/etc/rc.local`、`/etc/rc.d/rc.local` 新建、改写、改属性（T1037.004） |
+| `lnx_systemd_timer_file` | medium | `/etc/systemd/system` 下 `.timer` 新建、改写，含启用软链（T1053.006） |
+| `lnx_systemd_dropin_override` | medium | `/etc/systemd/system/<单元>.d/*.conf` 新建、改写（T1543.002） |
+| `lnx_auditd_config_change` | medium | `/etc/audit/` 下配置与规则新建、改写、删除（T1685.004） |
+| `lnx_auditctl_disable` | high | `auditctl -e 0` 关闭内核审计（T1685.004） |
+| `app_auditd_disabled` | high | auditd 日志 `CONFIG_CHANGE audit_enabled=0` 成功（T1685.004，需自配 auditd 转发） |
+| `lnx_local_account_created` | medium | useradd / adduser（含 BusyBox）新建账号或加组（T1136.001） |
+
+降噪只按**进程完整路径**，不按进程名（comm 可改）、不按攻击者能随手加的参数：
+
+- 文件类规则排除写入进程是包管理器（`/usr/bin/dpkg`、`/usr/bin/rpm`，定时器与 drop-in 另排除 `/usr/lib/snapd/snapd`）；
+  定时器另排除 PID1（`/usr/lib/systemd/systemd`、`/lib/systemd/systemd`），`systemctl enable` 的启用软链是它代建的。
+  写入进程只有 fanotify 采集才有，而且只有 pid、进程名与可执行文件：写完就退出的进程（`install`、`sed -i` 之类）常常读不到，
+  inotify 降级的主机一律没有——这些情况按路径照常告警，不当成良性。
+- `systemctl edit` 与运维手工写 drop-in 不排除：运维与攻击是同一个动作，由研判看上下文。augenrules 重新生成 `audit.rules`
+  写入进程只是 sh，按完整路径排不掉，照常告警。
+- 账号创建排除两类：父进程是 dpkg 包维护脚本（`/var/lib/dpkg/info/*.preinst|postinst`）的 adduser，以及父进程是 `/usr/sbin/adduser`
+  的 useradd（同一动作只在 adduser 那条上判）。`-r` / `--system` 不放行：系统账号照样能配登录 shell。账号名在命令行最后一个位置参数。
+  fanotify 主机上 useradd 改写 `/etc/passwd` 还会命中「敏感文件被修改」，那条只说明账号库变了。
+- 内置良性链不能放行持久化与削弱防御，这几条的例行运维（已登记的部署、授权测试）按主机窄抑制，或交已知自动化与研判。
+
+不覆盖：`/usr/lib/systemd/system`、`/lib/systemd/system`、`/run/systemd` 与用户级 `~/.config/systemd/user`（agent 不监控这些目录）；
+单元文件删除（落盘规则只报增 / 改）；平台指令写这些文件时文件事件不带指令标记，cmdorigin 认不出，照常告警。
 
 ## 按来源 IP 关联
 

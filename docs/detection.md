@@ -114,6 +114,10 @@ sensor 与 syslog 路径结构相同，仅去重指纹与资产归属不同
 - `DATABASE_URL=<只读副本> go run ./cmd/backtest -days 3 <规则目录>`：用近 N 天的真实事件回放规则，
   按规则报告每天命中次数、涉及主机与样本。新规则上线前必须回测：一天响几百次的不是检测能力，是噪音。
   按小时分段读取（只读副本上的长查询会和 WAL 回放冲突被取消），平台指令拉起的事件不计
+- `go run ./cmd/backtest -candidates <ndjson> -days <候选覆盖天数> <规则目录>`：整段回放会压满副本 IO，新规则可先在副本上按
+  规则里有区分度的关键词逐天（`events_pYYYYMMDD`）用 `openxdr_event_search_text(raw) ilike any (...)` 预筛，每行导出
+  `json_build_object('class_uid',…,'ts',…,'asset_id',…,'parent_process_guid',…,'raw',…,'username',…,'os',…,'hostname',…)`，
+  再离线反复回测、不再碰库；离线时内置良性链只按事件自带的父进程判定血缘
 - `DATABASE_URL=<只读副本> TEMPORAL_RULES_PATH=<时序规则目录> go run ./cmd/backtest -from <RFC3339> -to <RFC3339> <基础规则目录>`：
   时序规则回测，按事件时间顺序回放基础匹配与时序求值（纯内存，只读事务），输出每条时序规则的命中次数、
   按资产 / 账号的分布与样例证据事件 ID，以及未参与求值的覆盖缺口计数，见 [时序检测](temporal-detection.md#回测)

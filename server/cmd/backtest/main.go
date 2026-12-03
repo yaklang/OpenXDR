@@ -9,6 +9,12 @@
 //
 // 用法: DATABASE_URL=... go run ./cmd/backtest [-days 3] [-samples 3] <规则目录>
 //
+// 全量回放会压满副本 IO。新规则回测可先在副本上按关键词逐天预筛候选、存成本地 ndjson，再用 -candidates 离线反复跑，
+// 不再碰库（每行一个 JSON：class_uid、ts、asset_id、parent_process_guid、raw、username、os、hostname，与 scan 读的列一致；
+// -days 填候选覆盖的天数，只用于折算每天命中；离线没有库，内置良性链只按事件自带的父进程判定血缘）：
+//
+//	go run ./cmd/backtest -candidates cands.ndjson -days 30 ../rules
+//
 // 时序规则：设 TEMPORAL_RULES_PATH 后，<规则目录> 是配套的基础规则目录（同线上 RULES_PATH），与时序规则整批严格加载，
 // 按事件时间顺序回放基础匹配与时序求值（纯内存、只读事务），输出每条时序规则的命中数、按资产/账号分布与样例证据事件 ID。
 // 时间范围用 -from/-to（RFC3339），缺省为最近 -days 天：
@@ -56,9 +62,14 @@ func main() {
 	samples := flag.Int("samples", 3, "每条规则列出几个不同的样本")
 	fromFlag := flag.String("from", "", "时序回测起点（RFC3339，仅 TEMPORAL_RULES_PATH 模式）")
 	toFlag := flag.String("to", "", "时序回测终点（RFC3339，默认现在，仅 TEMPORAL_RULES_PATH 模式）")
+	candidatesFlag := flag.String("candidates", "", "从 ndjson 读预筛好的候选事件代替查库（-days 填候选覆盖的天数）")
 	flag.Parse()
-	if flag.NArg() != 1 || os.Getenv("DATABASE_URL") == "" {
-		fmt.Fprintln(os.Stderr, "用法: DATABASE_URL=... backtest [-days 3] [-samples 3] <规则目录>")
+	if flag.NArg() != 1 || (os.Getenv("DATABASE_URL") == "" && *candidatesFlag == "") {
+		fmt.Fprintln(os.Stderr, "用法: DATABASE_URL=... backtest [-days 3] [-samples 3] <规则目录>\n      backtest -candidates <ndjson> [-days 3] [-samples 3] <规则目录>")
+		os.Exit(2)
+	}
+	if *candidatesFlag != "" && os.Getenv("TEMPORAL_RULES_PATH") != "" {
+		fmt.Fprintln(os.Stderr, "-candidates 不支持时序回测")
 		os.Exit(2)
 	}
 	if dir := os.Getenv("TEMPORAL_RULES_PATH"); dir != "" {
@@ -84,13 +95,22 @@ func main() {
 		fmt.Fprintf(os.Stderr, "加载内置良性链失败: %v\n", err)
 		os.Exit(1)
 	}
-	if err := run(engine, rules, chains, *days, *samples); err != nil {
+	if err := run(engine, rules, chains, *days, *samples, *candidatesFlag); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(engine *sigma.Engine, rules []*sigma.Rule, chains []suppress.BuiltinChain, days, samples int) error {
+func run(engine *sigma.Engine, rules []*sigma.Rule, chains []suppress.BuiltinChain, days, samples int, candidates string) error {
+	b := newBacktest(engine, rules, chains, samples)
+	if candidates != "" {
+		started := time.Now()
+		if err := b.scanFile(candidates); err != nil {
+			return err
+		}
+		report(b.stats, b.chainStats, b.events, b.commanded, b.suppressed, days, time.Since(started))
+		return nil
+	}
 	db, err := sql.Open("pgx", os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
@@ -111,22 +131,6 @@ func run(engine *sigma.Engine, rules []*sigma.Rule, chains []suppress.BuiltinCha
 		filter = " AND e.class_uid IN (" + strings.Join(ids, ",") + ")"
 	}
 
-	b := &backtest{
-		engine:     engine,
-		chains:     chains,
-		samples:    samples,
-		stats:      map[string]*stat{},
-		chainStats: map[string]*chainStat{},
-	}
-	for _, c := range chains {
-		b.chainStats[c.ID] = &chainStat{chain: c, hosts: map[string]int{}}
-		if suppress.NeedsLineageConditions(c.Conditions) {
-			b.needsLineage = true
-		}
-	}
-	for _, r := range rules {
-		b.stats[r.ID] = &stat{rule: r, hosts: map[string]int{}}
-	}
 	started := time.Now()
 	end := started.Truncate(time.Hour).Add(time.Hour)
 	for from := end.Add(-time.Duration(days) * 24 * time.Hour); from.Before(end); from = from.Add(time.Hour) {
@@ -143,6 +147,26 @@ func run(engine *sigma.Engine, rules []*sigma.Rule, chains []suppress.BuiltinCha
 	}
 	report(b.stats, b.chainStats, b.events, b.commanded, b.suppressed, days, time.Since(started))
 	return nil
+}
+
+func newBacktest(engine *sigma.Engine, rules []*sigma.Rule, chains []suppress.BuiltinChain, samples int) *backtest {
+	b := &backtest{
+		engine:     engine,
+		chains:     chains,
+		samples:    samples,
+		stats:      map[string]*stat{},
+		chainStats: map[string]*chainStat{},
+	}
+	for _, c := range chains {
+		b.chainStats[c.ID] = &chainStat{chain: c, hosts: map[string]int{}}
+		if suppress.NeedsLineageConditions(c.Conditions) {
+			b.needsLineage = true
+		}
+	}
+	for _, r := range rules {
+		b.stats[r.ID] = &stat{rule: r, hosts: map[string]int{}}
+	}
+	return b
 }
 
 type backtest struct {
@@ -178,64 +202,105 @@ WHERE e.ts >= $1 AND e.ts < $2`+filter, from, to)
 	if err != nil {
 		return err
 	}
-	var candidates []candidateEvent
-	events, commanded := 0, 0
+	var p pass
 	for rows.Next() {
-		var class int
-		var ts time.Time
+		var row eventRow
 		var assetID, parentGUID uuid.NullUUID
-		var raw []byte
-		var username, osName, host string
-		if err := rows.Scan(&class, &ts, &assetID, &parentGUID, &raw, &username, &osName, &host); err != nil {
+		if err := rows.Scan(&row.Class, &row.Ts, &assetID, &parentGUID, &row.Raw, &row.Username, &row.OS, &row.Host); err != nil {
 			rows.Close()
 			return err
 		}
-		events++
-		var doc map[string]any
-		if json.Unmarshal(raw, &doc) != nil {
-			continue
-		}
-		if _, ok := cmdorigin.Tag(doc); ok {
-			commanded++
-			continue
-		}
-		sigma.WithActor(doc, username)
-		alertHits := b.engine.Evaluate(class, osName, doc)
-		signalHits := b.engine.EvaluateSignals(class, osName, doc)
-		if len(alertHits) == 0 && len(signalHits) == 0 {
-			continue
-		}
-		var aPtr, pPtr *uuid.UUID
 		if assetID.Valid {
-			u := assetID.UUID
-			aPtr = &u
+			row.AssetID = &assetID.UUID
 		}
 		if parentGUID.Valid {
-			u := parentGUID.UUID
-			pPtr = &u
+			row.ParentGUID = &parentGUID.UUID
 		}
-		candidates = append(candidates, candidateEvent{
-			class: class, ts: ts, assetID: aPtr, parentGUID: pPtr,
-			osName: osName, host: host, doc: doc,
-			alertHits: alertHits, signalHits: signalHits,
-		})
+		b.evaluate(&p, row)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	b.tally(ctx, db, p)
+	return nil
+}
 
+// scanFile 离线读预筛好的候选（一行一条事件）。没有库可查祖先，血缘只用事件自带的父进程
+func (b *backtest) scanFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var p pass
+	dec := json.NewDecoder(f)
+	for line := 1; dec.More(); line++ {
+		var row eventRow
+		if err := dec.Decode(&row); err != nil {
+			return fmt.Errorf("%s 第 %d 条: %w", path, line, err)
+		}
+		b.evaluate(&p, row)
+	}
+	b.tally(context.Background(), nil, p)
+	return nil
+}
+
+// eventRow 回测读的一条事件，库里查出来的与 ndjson 里读到的同构
+type eventRow struct {
+	Class      int             `json:"class_uid"`
+	Ts         time.Time       `json:"ts"`
+	AssetID    *uuid.UUID      `json:"asset_id"`
+	ParentGUID *uuid.UUID      `json:"parent_process_guid"`
+	Raw        json.RawMessage `json:"raw"`
+	Username   string          `json:"username"`
+	OS         string          `json:"os"`
+	Host       string          `json:"hostname"`
+}
+
+// pass 一段事件的求值结果，整段成功才计入
+type pass struct {
+	events, commanded int
+	candidates        []candidateEvent
+}
+
+// evaluate 一条事件过一遍规则，命中的留作候选
+func (b *backtest) evaluate(p *pass, row eventRow) {
+	p.events++
+	var doc map[string]any
+	if json.Unmarshal(row.Raw, &doc) != nil {
+		return
+	}
+	if _, ok := cmdorigin.Tag(doc); ok {
+		p.commanded++
+		return
+	}
+	sigma.WithActor(doc, row.Username)
+	alertHits := b.engine.Evaluate(row.Class, row.OS, doc)
+	signalHits := b.engine.EvaluateSignals(row.Class, row.OS, doc)
+	if len(alertHits) == 0 && len(signalHits) == 0 {
+		return
+	}
+	p.candidates = append(p.candidates, candidateEvent{
+		class: row.Class, ts: row.Ts, assetID: row.AssetID, parentGUID: row.ParentGUID,
+		osName: row.OS, host: row.Host, doc: doc,
+		alertHits: alertHits, signalHits: signalHits,
+	})
+}
+
+// tally 把一段的候选按内置良性链与规则计数；q 为 nil 时不查库回溯祖先
+func (b *backtest) tally(ctx context.Context, q suppress.RowQuerier, p pass) {
 	type hit struct {
 		rule, chain string
 		host, text  string
 	}
 	var hits []hit
 	suppressedCount := 0
-	for _, c := range candidates {
+	for _, c := range p.candidates {
 		text := summary(c.doc)
 		var lineage []map[string]any
 		if len(c.alertHits) > 0 && c.class == 1007 && b.needsLineage {
-			lineage = suppress.ResolveLineage(ctx, db, c.assetID, c.parentGUID, c.ts, c.doc)
+			lineage = suppress.ResolveLineage(ctx, q, c.assetID, c.parentGUID, c.ts, c.doc)
 		}
 		for _, r := range c.alertHits {
 			if chainID := b.matchBuiltinChain(r.ID, c.doc, lineage); chainID != "" {
@@ -251,8 +316,8 @@ WHERE e.ts >= $1 AND e.ts < $2`+filter, from, to)
 		}
 	}
 
-	b.events += events
-	b.commanded += commanded
+	b.events += p.events
+	b.commanded += p.commanded
 	b.suppressed += suppressedCount
 	for _, h := range hits {
 		if h.chain != "" {
@@ -271,7 +336,6 @@ WHERE e.ts >= $1 AND e.ts < $2`+filter, from, to)
 			s.samples = append(s.samples, h.text)
 		}
 	}
-	return nil
 }
 
 func (b *backtest) matchBuiltinChain(ruleID string, doc map[string]any, lineage []map[string]any) string {

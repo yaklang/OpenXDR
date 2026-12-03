@@ -3550,5 +3550,466 @@
     },
     "hit": false,
     "signal": false
+  },
+  {
+    "name": "lnx_rc_local_change/positive",
+    "rule": "dc9b8aa0-9fa0-400d-b7d3-668d24df7600",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/rc.local"
+      },
+      "process": {
+        "file": {
+          "path": "/usr/bin/tee"
+        }
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_rc_local_change/negative-delete",
+    "rule": "dc9b8aa0-9fa0-400d-b7d3-668d24df7600",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 4,
+      "file": {
+        "path": "/etc/rc.local"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_rc_local_change/negative-other-file",
+    "rule": "dc9b8aa0-9fa0-400d-b7d3-668d24df7600",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/rc.local.bak"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_rc_local_change/negative-dpkg",
+    "rule": "dc9b8aa0-9fa0-400d-b7d3-668d24df7600",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/rc.local"
+      },
+      "process": {
+        "file": {
+          "path": "/usr/bin/dpkg"
+        }
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_rc_local_change/positive-dpkg-lookalike",
+    "rule": "dc9b8aa0-9fa0-400d-b7d3-668d24df7600",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/rc.local"
+      },
+      "process": {
+        "file": {
+          "path": "/tmp/dpkg"
+        }
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_systemd_timer_file/positive",
+    "rule": "0717c4dd-1a10-423b-824c-0a167dd5ea2d",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/systemd/system/art.timer"
+      },
+      "process": {
+        "file": {
+          "path": "/usr/bin/cp"
+        }
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_systemd_timer_file/negative-pid1",
+    "rule": "0717c4dd-1a10-423b-824c-0a167dd5ea2d",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/systemd/system/timers.target.wants/art.timer"
+      },
+      "process": {
+        "file": {
+          "path": "/usr/lib/systemd/systemd"
+        }
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_systemd_timer_file/negative-vendor-dir",
+    "rule": "0717c4dd-1a10-423b-824c-0a167dd5ea2d",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/usr/lib/systemd/system/art.timer"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_systemd_timer_file/negative-service",
+    "rule": "0717c4dd-1a10-423b-824c-0a167dd5ea2d",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/systemd/system/art.service"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_systemd_dropin_override/positive",
+    "rule": "edde14a3-36d0-4ae4-a9a9-a4f097808ec1",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 3,
+      "file": {
+        "path": "/etc/systemd/system/ssh.service.d/override.conf"
+      },
+      "process": {
+        "file": {
+          "path": "/usr/bin/bash"
+        }
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_systemd_dropin_override/negative-nested",
+    "rule": "edde14a3-36d0-4ae4-a9a9-a4f097808ec1",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/systemd/system/multi-user.target.wants/ssh.service"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_systemd_dropin_override/negative-delete",
+    "rule": "edde14a3-36d0-4ae4-a9a9-a4f097808ec1",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 4,
+      "file": {
+        "path": "/etc/systemd/system/ssh.service.d/override.conf"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_systemd_dropin_override/negative-snapd",
+    "rule": "edde14a3-36d0-4ae4-a9a9-a4f097808ec1",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/systemd/system/snap.lxd.daemon.service.d/override.conf"
+      },
+      "process": {
+        "file": {
+          "path": "/usr/lib/snapd/snapd"
+        }
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_auditd_config_change/positive-delete",
+    "rule": "83de3583-3033-4963-83a5-0adf8540eb0e",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 4,
+      "file": {
+        "path": "/etc/audit/rules.d/audit.rules"
+      },
+      "process": {
+        "file": {
+          "path": "/usr/bin/rm"
+        }
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_auditd_config_change/negative-dpkg",
+    "rule": "83de3583-3033-4963-83a5-0adf8540eb0e",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/audit/auditd.conf"
+      },
+      "process": {
+        "file": {
+          "path": "/usr/bin/dpkg"
+        }
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_auditd_config_change/negative-other-dir",
+    "rule": "83de3583-3033-4963-83a5-0adf8540eb0e",
+    "class": 1001,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "file": {
+        "path": "/etc/auditbeat/auditbeat.yml"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_auditctl_disable/positive",
+    "rule": "d366794d-fddd-4da4-b2c5-40e82048eb5e",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "file": {
+          "path": "/usr/sbin/auditctl"
+        },
+        "cmd_line": "auditctl -e0"
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_auditctl_disable/negative-enable",
+    "rule": "d366794d-fddd-4da4-b2c5-40e82048eb5e",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "file": {
+          "path": "/usr/sbin/auditctl"
+        },
+        "cmd_line": "auditctl -e 1"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_auditctl_disable/negative-key",
+    "rule": "d366794d-fddd-4da4-b2c5-40e82048eb5e",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "file": {
+          "path": "/usr/sbin/auditctl"
+        },
+        "cmd_line": "auditctl -w /etc/passwd -p wa -k e-0"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "app_auditd_disabled/positive",
+    "rule": "5a941cc5-25aa-4fb9-9f20-e1774c6b2a62",
+    "class": 100001,
+    "os": "linux",
+    "event": {
+      "audit": {
+        "type": "CONFIG_CHANGE",
+        "audit_enabled": "0",
+        "old": "1",
+        "res": "1"
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "app_auditd_disabled/negative-failed",
+    "rule": "5a941cc5-25aa-4fb9-9f20-e1774c6b2a62",
+    "class": 100001,
+    "os": "linux",
+    "event": {
+      "audit": {
+        "type": "CONFIG_CHANGE",
+        "audit_enabled": "0",
+        "old": "2",
+        "res": "0"
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_local_account_created/positive",
+    "rule": "8ab394c3-c9ee-4cac-a536-1ffeda4689e2",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "file": {
+          "path": "/usr/sbin/useradd"
+        },
+        "cmd_line": "useradd -m bob",
+        "parent_process": {
+          "file": {
+            "path": "/usr/bin/bash"
+          },
+          "cmd_line": "-bash"
+        }
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_local_account_created/positive-fake-maintainer-dir",
+    "rule": "8ab394c3-c9ee-4cac-a536-1ffeda4689e2",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "file": {
+          "path": "/usr/sbin/adduser"
+        },
+        "cmd_line": "/usr/bin/perl /usr/sbin/adduser bob",
+        "parent_process": {
+          "file": {
+            "path": "/tmp/var/lib/dpkg/info/x.postinst"
+          },
+          "cmd_line": "/bin/sh /tmp/var/lib/dpkg/info/x.postinst configure"
+        }
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_local_account_created/positive-useradd-not-under-adduser",
+    "rule": "8ab394c3-c9ee-4cac-a536-1ffeda4689e2",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "file": {
+          "path": "/usr/sbin/useradd"
+        },
+        "cmd_line": "useradd -r -s /bin/bash x",
+        "parent_process": {
+          "file": {
+            "path": "/tmp/adduser"
+          },
+          "cmd_line": "/tmp/adduser"
+        }
+      }
+    },
+    "hit": true,
+    "signal": false
+  },
+  {
+    "name": "lnx_local_account_created/negative-dpkg-maintainer",
+    "rule": "8ab394c3-c9ee-4cac-a536-1ffeda4689e2",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "file": {
+          "path": "/usr/sbin/adduser"
+        },
+        "cmd_line": "/usr/bin/perl -T /usr/sbin/adduser --system statd",
+        "parent_process": {
+          "file": {
+            "path": "/var/lib/dpkg/info/nfs-common.postinst"
+          },
+          "cmd_line": "/bin/sh /var/lib/dpkg/info/nfs-common.postinst configure"
+        }
+      }
+    },
+    "hit": false,
+    "signal": false
+  },
+  {
+    "name": "lnx_local_account_created/negative-busybox-other-applet",
+    "rule": "8ab394c3-c9ee-4cac-a536-1ffeda4689e2",
+    "class": 1007,
+    "os": "linux",
+    "event": {
+      "activity_id": 1,
+      "process": {
+        "file": {
+          "path": "/bin/busybox"
+        },
+        "cmd_line": "busybox ls adduser"
+      }
+    },
+    "hit": false,
+    "signal": false
   }
 ]
