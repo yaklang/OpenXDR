@@ -116,7 +116,7 @@ func ValidateTokens(value string) error {
 }
 
 // ScriptFlag 该词之后紧跟的是要执行的代码：sh/python 的 -c、perl/ruby/node 的 -e（含 -lc、-ne 这类合写）、--eval、su 的 --command、
-// cmd 的 /c /k、PowerShell 的 -Command / -EncodedCommand 及其缩写、eval。宁可多认：误认只是不让在这里放 *
+// cmd 的 /c /k /r、PowerShell 的 -Command / -EncodedCommand 及其缩写（含 /e）、eval。宁可多认：误认只是不让在这里放 *
 func ScriptFlag(word string) bool {
 	w := strings.ToLower(word)
 	if w == "eval" || w == "--eval" || w == "--command" {
@@ -125,7 +125,7 @@ func ScriptFlag(word string) bool {
 	name, dash := strings.CutPrefix(w, "-")
 	if !dash {
 		name, dash = strings.CutPrefix(w, "/")
-		if dash && (name == "c" || name == "k") {
+		if dash && (name == "c" || name == "k" || name == "r" || name == "e") {
 			return true
 		}
 	}
@@ -147,13 +147,18 @@ func ScriptFlag(word string) bool {
 // 父进程与祖先的命令行到了这个长度就当作看不全
 const parentCmdLineMax = 1024
 
+// cmdLineMax agent 进程事件里自身命令行的截断上限（字节，同样按字符边界截、不加标记）：
+// 到了这个长度就当作看不全，否则用空白把尾巴挤出截断线就能混进模板
+const cmdLineMax = 32 * 1024
+
 // safeWord * 能顶替的词：不含空白、引号与 shell 元字符（; | & $ ` < > ( ) { } * ? \ 等）
 var safeWord = regexp.MustCompile(`^[A-Za-z0-9._:/@=,+%-]*$`)
 
-// tokensMatch 事件值按空白切词后与模板逐词相等，模板里的 * 匹配任意一个安全词；
-// 截断（末尾「…」）的命令行看不全，一律不命中
+// tokensMatch 事件值按空白切词后与模板逐词相等，模板里的 * 匹配任意一个安全词，
+// 但不顶替脚本参数（-c 等）本身，也不顶替紧跟其后的代码；
+// 截断（末尾「…」）或带换行（一个参数里装了多条命令）的命令行一律不命中
 func tokensMatch(want []string, v string) bool {
-	if strings.HasSuffix(strings.TrimSpace(v), "…") {
+	if strings.HasSuffix(strings.TrimSpace(v), "…") || strings.ContainsAny(v, "\n\r") {
 		return false
 	}
 	got := strings.Fields(v)
@@ -162,7 +167,7 @@ func tokensMatch(want []string, v string) bool {
 	}
 	for i, w := range want {
 		if w == Wildcard {
-			if !safeWord.MatchString(got[i]) {
+			if i == 0 || !safeWord.MatchString(got[i]) || ScriptFlag(got[i]) || ScriptFlag(got[i-1]) {
 				return false
 			}
 		} else if w != got[i] {
@@ -354,7 +359,11 @@ func (c compiledCond) matchMap(m map[string]any) bool {
 		return slices.Contains(c.wants, v)
 	case "tokens":
 		// 按字符边界截，截后最多比上限短 3 字节
-		if c.parentCmdLine() && len(rawVal) >= parentCmdLineMax-3 {
+		limit := cmdLineMax
+		if c.parentCmdLine() {
+			limit = parentCmdLineMax
+		}
+		if len(rawVal) >= limit-3 {
 			return false
 		}
 		return tokensMatch(c.words, v)

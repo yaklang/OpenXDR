@@ -429,7 +429,8 @@ func tokenTemplates(values []valueTally, eligible func(valueTally) bool) [][]str
 			continue
 		}
 		words := strings.Fields(v.value)
-		if len(words) < 2 {
+		// 命令行里本来就有的 * 和模板的占位分不开，不参与合并
+		if len(words) < 2 || slices.Contains(words, suppress.Wildcard) {
 			continue
 		}
 		joined := false
