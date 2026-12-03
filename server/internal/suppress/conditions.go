@@ -37,7 +37,8 @@ var builtinOps = map[string]bool{
 	"regex":        true,
 }
 
-// Validate 校验人工或 AI 提议的字段条件：字段是事件体的 dot path，op 只认 equals / contains / endswith，值 1–500 字
+// Validate 校验人工或 AI 新建、提议的字段条件：字段是事件体的 dot path，op 只认 equals / contains / endswith / tokens，值 1–500 字。
+// 命令行字段上的 contains / endswith 可被拼接绕过（Bypassable），新建一律拒绝；已有的照常加载生效，加载路径不调这里
 func Validate(conds []Condition) error {
 	if len(conds) > MaxConditions {
 		return fmt.Errorf("字段条件最多 %d 个", MaxConditions)
@@ -46,8 +47,8 @@ func Validate(conds []Condition) error {
 		if strings.HasPrefix(c.Field, ancestorPrefix) || !fieldPath.MatchString(c.Field) {
 			return fmt.Errorf("字段 %q 不是事件体的 dot path（如 query.hostname、process.cmd_line）", c.Field)
 		}
-		if c.Op != "equals" && c.Op != "contains" && c.Op != "endswith" {
-			return errors.New("op 只能是 equals / contains / endswith")
+		if c.Op != "equals" && c.Op != "contains" && c.Op != "endswith" && c.Op != "tokens" {
+			return errors.New("op 只能是 equals / contains / endswith / tokens")
 		}
 		if len(c.Values) > 0 || c.Group != 0 {
 			return errors.New("仅内置良性链支持多值或祖先分组条件")
@@ -55,8 +56,138 @@ func Validate(conds []Condition) error {
 		if n := utf8.RuneCountInString(c.Value); n == 0 || n > 500 {
 			return errors.New("条件值须为 1–500 字")
 		}
+		if Bypassable(c) {
+			return fmt.Errorf("命令行字段 %s 不能用 %s：在命令里拼一句同样的片段就能绕过，请改用 equals（整条命令）或 tokens（按词匹配，* 代表任意一个词）", c.Field, c.Op)
+		}
+		if c.Op == "tokens" {
+			if err := ValidateTokens(c.Value); err != nil {
+				return err
+			}
+			// argv[0] 可用 exec -a 伪造，光比命令行不够：同一进程的可执行路径也要钉死
+			image := ImageFieldOf(c.Field)
+			if !slices.ContainsFunc(conds, func(o Condition) bool { return o.Field == image && o.Op == "equals" }) {
+				return fmt.Errorf("tokens 条件要和同一进程的 %s equals 条件一起用（命令行首词可以伪造）", image)
+			}
+		}
 	}
 	return nil
+}
+
+// ImageFieldOf 命令行字段对应的同一进程可执行路径字段：process.cmd_line → process.file.path
+func ImageFieldOf(cmdField string) string {
+	return strings.TrimSuffix(cmdField, "cmd_line") + "file.path"
+}
+
+// Bypassable 命令行字段上的子串条件：攻击者在命令里加一句注释或无用参数带上这段片段，就能让规则在这台主机上失声
+func Bypassable(c Condition) bool {
+	return (c.Field == "cmd_line" || strings.HasSuffix(c.Field, ".cmd_line")) && (c.Op == "contains" || c.Op == "endswith")
+}
+
+// AnyBypassable 条件里是否有可被拼接绕过的命令行子串条件
+func AnyBypassable(conds []Condition) bool {
+	return slices.ContainsFunc(conds, Bypassable)
+}
+
+// Wildcard tokens 模板里代表任意一个词的占位
+const Wildcard = "*"
+
+// ValidateTokens 校验 tokens 模板：至少一个词，首词（程序名）不能是 *，* 不能放在脚本参数（-c / -e / /c / -Command / eval 等）之后
+func ValidateTokens(value string) error {
+	words := strings.Fields(value)
+	if len(words) == 0 {
+		return errors.New("tokens 至少要有一个词")
+	}
+	if words[0] == Wildcard {
+		return errors.New("tokens 首词是程序名，不能用 *")
+	}
+	for i := 1; i < len(words); i++ {
+		if words[i] == Wildcard && ScriptFlag(words[i-1]) {
+			return fmt.Errorf("tokens 里 %s 后面是要执行的脚本，不能用 *", words[i-1])
+		}
+	}
+	return nil
+}
+
+// ScriptFlag 该词之后紧跟的是要执行的代码：sh/python 的 -c、perl/ruby/node 的 -e（含 -lc、-ne 这类合写）、--eval、su 的 --command、
+// cmd 的 /c /k、PowerShell 的 -Command / -EncodedCommand 及其缩写、eval。宁可多认：误认只是不让在这里放 *
+func ScriptFlag(word string) bool {
+	w := strings.ToLower(word)
+	if w == "eval" || w == "--eval" || w == "--command" {
+		return true
+	}
+	name, dash := strings.CutPrefix(w, "-")
+	if !dash {
+		name, dash = strings.CutPrefix(w, "/")
+		if dash && (name == "c" || name == "k") {
+			return true
+		}
+	}
+	if !dash || name == "" || strings.HasPrefix(name, "-") {
+		return false
+	}
+	// PowerShell 参数名可缩写到不歧义的前缀
+	if len(name) >= 2 && (strings.HasPrefix("command", name) || strings.HasPrefix("encodedcommand", name) || name == "ec") {
+		return true
+	}
+	if w[0] != '-' || len(name) > 4 || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz") != "" {
+		return false
+	}
+	last := name[len(name)-1]
+	return last == 'c' || last == 'e'
+}
+
+// parentCmdLineMax agent 进程登记里父进程命令行的截断上限（字节，按字符边界截、不加标记）：
+// 父进程与祖先的命令行到了这个长度就当作看不全
+const parentCmdLineMax = 1024
+
+// safeWord * 能顶替的词：不含空白、引号与 shell 元字符（; | & $ ` < > ( ) { } * ? \ 等）
+var safeWord = regexp.MustCompile(`^[A-Za-z0-9._:/@=,+%-]*$`)
+
+// tokensMatch 事件值按空白切词后与模板逐词相等，模板里的 * 匹配任意一个安全词；
+// 截断（末尾「…」）的命令行看不全，一律不命中
+func tokensMatch(want []string, v string) bool {
+	if strings.HasSuffix(strings.TrimSpace(v), "…") {
+		return false
+	}
+	got := strings.Fields(v)
+	if len(got) != len(want) || len(want) == 0 {
+		return false
+	}
+	for i, w := range want {
+		if w == Wildcard {
+			if !safeWord.MatchString(got[i]) {
+				return false
+			}
+		} else if w != got[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// TokensCover tokens 模板 tpl 是否不比 other 窄：other 是 equals 的整条命令或另一个 tokens 模板，
+// 凡 other 能压的命令行 tpl 都能压。与 tokensMatch 同样区分大小写：不区分会把实际压不住的草案误判成已覆盖
+func TokensCover(tpl, other string) bool {
+	want, got := strings.Fields(tpl), strings.Fields(other)
+	if len(want) == 0 || len(want) != len(got) || strings.HasSuffix(strings.TrimSpace(other), "…") {
+		return false
+	}
+	for i, w := range want {
+		switch {
+		case w == Wildcard:
+			if got[i] != Wildcard && !safeWord.MatchString(got[i]) {
+				return false
+			}
+		case w != got[i]:
+			return false
+		}
+	}
+	return true
+}
+
+// parentCmdLine 字段取的是父进程或祖先的命令行（来自 agent 进程登记，超长时无标记截断）
+func (c compiledCond) parentCmdLine() bool {
+	return c.ancestor || strings.HasSuffix(c.field, "parent_process.cmd_line")
 }
 
 // ValidateBuiltin 校验内置良性链条件：必须至少包含可执行文件路径与血缘条件，禁止仅靠命令名或单字段放行
@@ -135,6 +266,7 @@ type compiledCond struct {
 	op       string
 	want     string
 	wants    []string
+	words    []string
 	re       *regexp.Regexp
 }
 
@@ -169,6 +301,8 @@ func compileConditions(conds []Condition) compiledSet {
 			}
 		} else if c.Op == "regex" {
 			cc.re, _ = regexp.Compile(c.Value)
+		} else if c.Op == "tokens" {
+			cc.words = strings.Fields(cc.want)
 		}
 		switch {
 		case !anc:
@@ -211,6 +345,12 @@ func (c compiledCond) matchMap(m map[string]any) bool {
 		return !strings.Contains(v, c.want)
 	case "in":
 		return slices.Contains(c.wants, v)
+	case "tokens":
+		// 按字符边界截，截后最多比上限短 3 字节
+		if c.parentCmdLine() && len(rawVal) >= parentCmdLineMax-3 {
+			return false
+		}
+		return tokensMatch(c.words, v)
 	default:
 		return false
 	}

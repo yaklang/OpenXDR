@@ -63,6 +63,42 @@ func TestSuppressionReview(t *testing.T) {
 	if code := review(asLead, "reject"); code != http.StatusConflict {
 		t.Fatalf("已处理的提议不能再审，得到 %d", code)
 	}
+
+	// 早先提的命令行子串草案不能再批，只能拒；新建同样拒绝，按词匹配照常接受
+	p = client.Suppression.Create().SetRuleID("probe").SetAssetID(host.ID).SetStatus("proposed").SetReason("例行巡检").
+		SetCreatedBy("ai:x").SetConditions([]suppress.Condition{{Field: "process.cmd_line", Op: "contains", Value: "/etc/locale.conf"}}).SaveX(ctx)
+	if code := review(asLead, "approve"); code != http.StatusBadRequest {
+		t.Fatalf("命令行子串草案不能批准，得到 %d", code)
+	}
+	if code := review(asLead, "reject"); code != http.StatusNoContent {
+		t.Fatalf("命令行子串草案可以拒绝，得到 %d", code)
+	}
+	create := func(cond string) int {
+		resp, err := http.Post(asLead.URL+"/api/suppressions", "application/json", strings.NewReader(
+			`{"ruleId":"probe","assetId":"`+host.ID.String()+`","reason":"例行巡检","conditions":[`+cond+`]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := create(`{"field":"process.cmd_line","op":"contains","value":"/etc/locale.conf"}`); code != http.StatusBadRequest {
+		t.Fatalf("新建命令行 contains 应 400，得到 %d", code)
+	}
+	img := `,{"field":"process.file.path","op":"equals","value":"/usr/bin/nc"}`
+	if code := create(`{"field":"process.cmd_line","op":"tokens","value":"nc -z 127.0.0.1 *"}`); code != http.StatusBadRequest {
+		t.Fatalf("tokens 不带可执行路径应 400，得到 %d", code)
+	}
+	if code := create(`{"field":"process.cmd_line","op":"tokens","value":"bash -c *"},{"field":"process.file.path","op":"equals","value":"/usr/bin/bash"}`); code != http.StatusBadRequest {
+		t.Fatalf("脚本参数位的 * 应 400，得到 %d", code)
+	}
+	if code := create(`{"field":"process.cmd_line","op":"tokens","value":"nc -z 127.0.0.1 *"}` + img); code != http.StatusCreated {
+		t.Fatalf("按词匹配应 201，得到 %d", code)
+	}
+	nc := map[string]any{"process": map[string]any{"cmd_line": "nc -z 127.0.0.1 80", "file": map[string]any{"path": "/usr/bin/nc"}}}
+	if !store.Suppressed("probe", &host.ID, nc, time.Now()) {
+		t.Fatal("按词匹配新建后应立即生效")
+	}
 }
 
 // 内置良性链 API 权限与保护：viewer 可见；仅全局 admin 可启停（PATCH）；禁止硬删除（DELETE）与人工创建通配规则

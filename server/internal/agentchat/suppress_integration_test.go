@@ -77,6 +77,35 @@ func TestSuppressProposal(t *testing.T) {
 	}
 }
 
+// 命令行只能按整条或按词提：子串条件可被拼接绕过，直接拒绝；tokens 对得上真实命中才接受
+func TestSuppressCmdLineTokens(t *testing.T) {
+	ctx, db := testdb.New(t)
+	group := db.Group.Create().SetName("g").SaveX(ctx)
+	host := db.Asset.Create().SetHostname("uos").SetGroupID(group.ID).SaveX(ctx)
+	session := db.AgentSession.Create().SetKind("chat").SetGroupID(group.ID).SetInitiator("a").SetModel("m").SetStatus("running").SaveX(ctx)
+	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1007).SetSource("agent").SetAssetID(host.ID).
+		SetRaw(json.RawMessage(`{"process":{"cmd_line":"nc -z 127.0.0.1 80","file":{"path":"/usr/bin/nc"}}}`)).SaveX(ctx)
+	db.Alert.Create().SetTs(time.Now()).SetRuleID("probe").SetSeverity(2).SetAssetID(host.ID).SetEventID(ev.ID).SaveX(ctx)
+	s := &Service{DB: db}
+	propose := func(conds string) (string, error) {
+		return s.tool(ctx, session, commandgate.Request{}, "suppress", json.RawMessage(
+			`{"host":"`+host.ID.String()+`","rule_id":"probe","reason":"健康检查脚本每分钟探测本机 80 端口","conditions":`+conds+`}`))
+	}
+	if _, err := propose(`[{"field":"process.cmd_line","op":"contains","value":"127.0.0.1 80"}]`); err == nil || !strings.Contains(err.Error(), "tokens") {
+		t.Fatalf("命令行 contains 应拒绝并提示 tokens: %v", err)
+	}
+	img := `,{"field":"process.file.path","op":"equals","value":"/usr/bin/nc"}]`
+	if _, err := propose(`[{"field":"process.cmd_line","op":"tokens","value":"nc -z 127.0.0.1 *"}]`); err == nil || !strings.Contains(err.Error(), "process.file.path") {
+		t.Fatalf("tokens 不带可执行路径应拒绝: %v", err)
+	}
+	if _, err := propose(`[{"field":"process.cmd_line","op":"tokens","value":"nc -z 127.0.0.1 * 443"}` + img); err == nil {
+		t.Fatal("词数对不上真实命中应拒绝")
+	}
+	if out, err := propose(`[{"field":"process.cmd_line","op":"tokens","value":"nc -z 127.0.0.1 *"}` + img); err != nil || !strings.Contains(out, "proposed") {
+		t.Fatalf("按词匹配应接受: %s %v", out, err)
+	}
+}
+
 // 提议落库后当场交审计员评审，结论与理由直接回给模型
 func TestSuppressReviewedOnSpot(t *testing.T) {
 	ctx, db := testdb.New(t)

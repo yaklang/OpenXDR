@@ -359,6 +359,9 @@ func (s *Stats) drafts(k key, whole *tally, alerts []*ent.Alert, humanUsers map[
 				out = append(out, draft{key: k, conds: conds, t: v.t, ai: ai})
 			}
 		}
+		if field == cmdLineField {
+			out = append(out, s.tokenDrafts(k, hits, values, humanUsers, ai)...)
+		}
 		if len(out) > 0 {
 			return out[:min(len(out), maxDraftsPerKey)]
 		}
@@ -384,6 +387,94 @@ func (s *Stats) drafts(k key, whole *tally, alerts []*ent.Alert, humanUsers map[
 		return nil
 	}
 	return []draft{{key: k, t: whole}}
+}
+
+// tokenDrafts 各自不够门槛的命令行，词数与首词相同、只有少数位置不同的合并成一条 tokens 模板（不同的位置换成 *），
+// 按模板重新计门槛；argv[0] 可伪造，模板命中的都出自同一个进程映像才出，并带上映像条件
+func (s *Stats) tokenDrafts(k key, hits []hit, values []valueTally, humanUsers map[string]bool, ai bool) []draft {
+	var out []draft
+	for _, tpl := range tokenTemplates(values, func(v valueTally) bool {
+		return !s.qualifies(v.t, ai) && v.t.counts[tp] == 0 && !generic(cmdLineField, v.value)
+	}) {
+		value := strings.Join(tpl, " ")
+		if utf8.RuneCountInString(value) > 500 || suppress.ValidateTokens(value) != nil {
+			continue
+		}
+		cond := suppress.Condition{Field: cmdLineField, Op: "tokens", Value: value}
+		match := func(raw map[string]any) bool { return suppress.Matches([]suppress.Condition{cond}, raw) }
+		image, ok := sameImageWhere(hits, match)
+		if !ok {
+			continue
+		}
+		merged := entityTalliesBy(hits, cmdLineField, func(v string) (string, bool) {
+			return value, match(map[string]any{"process": map[string]any{"cmd_line": v}})
+		}, humanUsers)
+		if len(merged) == 1 && s.qualifies(merged[0].t, ai) {
+			out = append(out, draft{key: k, conds: []suppress.Condition{cond, {Field: imageField, Op: "equals", Value: image}}, t: merged[0].t, ai: ai})
+		}
+	}
+	return out
+}
+
+// tokenTemplates 把 eligible 的命令行按词贪心合并成模板：词数、首词相同，变化的位置不超过总词数一半，
+// 且不落在首词、不紧跟脚本参数（-c / -e / /c / -Command / eval 等）。只返回至少合并了两个值的模板
+func tokenTemplates(values []valueTally, eligible func(valueTally) bool) [][]string {
+	type cluster struct {
+		tpl     []string
+		members [][]string
+	}
+	var clusters []*cluster
+	for _, v := range values {
+		if !eligible(v) || strings.HasSuffix(strings.TrimSpace(v.value), "…") {
+			continue
+		}
+		words := strings.Fields(v.value)
+		if len(words) < 2 {
+			continue
+		}
+		joined := false
+		for _, c := range clusters {
+			if tpl, ok := mergeTokens(c.tpl, append(c.members, words)); ok {
+				c.tpl, c.members, joined = tpl, append(c.members, words), true
+				break
+			}
+		}
+		if !joined {
+			clusters = append(clusters, &cluster{tpl: words, members: [][]string{words}})
+		}
+	}
+	var out [][]string
+	for _, c := range clusters {
+		if len(c.members) > 1 {
+			out = append(out, c.tpl)
+		}
+	}
+	return out
+}
+
+// mergeTokens 把 members 的最后一个并进模板 tpl
+func mergeTokens(tpl []string, members [][]string) ([]string, bool) {
+	words := members[len(members)-1]
+	if len(words) != len(tpl) || !strings.EqualFold(words[0], tpl[0]) {
+		return nil, false
+	}
+	next := slices.Clone(tpl)
+	stars := 0
+	for i := range next {
+		if next[i] != suppress.Wildcard && !strings.EqualFold(next[i], words[i]) {
+			next[i] = suppress.Wildcard
+		}
+		if next[i] != suppress.Wildcard {
+			continue
+		}
+		stars++
+		for _, m := range members {
+			if suppress.ScriptFlag(m[i-1]) {
+				return nil, false
+			}
+		}
+	}
+	return next, stars*2 <= len(next)
 }
 
 type valueTally struct {
@@ -474,12 +565,17 @@ func randomSuffix(s string) bool {
 
 // sameImage 取值为 value 的命中是否都出自同一个进程映像
 func sameImage(hits []hit, field, value string) (string, bool) {
+	return sameImageWhere(hits, func(raw map[string]any) bool {
+		v, ok := suppress.Lookup(raw, field)
+		return ok && strings.EqualFold(v, value)
+	})
+}
+
+// sameImageWhere match 选中的命中是否都出自同一个进程映像
+func sameImageWhere(hits []hit, match func(map[string]any) bool) (string, bool) {
 	image := ""
 	for _, h := range hits {
-		if h.raw == nil {
-			continue
-		}
-		if v, ok := suppress.Lookup(h.raw, field); !ok || !strings.EqualFold(v, value) {
+		if h.raw == nil || !match(h.raw) {
 			continue
 		}
 		p, ok := suppress.Lookup(h.raw, imageField)
@@ -540,11 +636,17 @@ func covered(e *ent.Suppression, conds []suppress.Condition, now time.Time, cool
 	return false
 }
 
-// subset a 的每条条件都在 b 里（字段、op 相同，值不区分大小写）
+// subset a 的每条条件都不比 b 里的某条窄（字段、op 相同，值不区分大小写；tokens 模板能匹配的 equals 值或更窄的模板也算）
 func subset(a, b []suppress.Condition) bool {
 	for _, c := range a {
 		if !slices.ContainsFunc(b, func(o suppress.Condition) bool {
-			return o.Field == c.Field && o.Op == c.Op && strings.EqualFold(o.Value, c.Value)
+			if o.Field != c.Field {
+				return false
+			}
+			if o.Op == c.Op && strings.EqualFold(o.Value, c.Value) {
+				return true
+			}
+			return c.Op == "tokens" && (o.Op == "equals" || o.Op == "tokens") && suppress.TokensCover(c.Value, o.Value)
 		}) {
 			return false
 		}
