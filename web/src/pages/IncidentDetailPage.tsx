@@ -91,7 +91,7 @@ export function IncidentDetailPage() {
   const { message } = App.useApp()
   const { groups } = useSession()
   const [suppressing, setSuppressing] = useState(false)
-  const [resolving, setResolving] = useState<'closed' | 'false_positive' | null>(null)
+  const [resolving, setResolving] = useState<'closed' | 'authorized' | 'false_positive' | null>(null)
   // 采纳 AI 结案建议：带着它的说明打开结案弹窗，人确认后才结案
   const [adopting, setAdopting] = useState(false)
   const [alertView, setAlertView] = useState<'table' | 'timeline'>('timeline')
@@ -125,13 +125,13 @@ export function IncidentDetailPage() {
     client.invalidateQueries({ queryKey: ['incidents'] })
     if (status === 'false_positive') setSuppressing(true)
     // 逐条处理：结案后直接转到列表里的下一条；误报要先填抑制，留在本页
-    else if (status === 'closed' && queue.next) {
+    else if ((status === 'closed' || status === 'authorized') && queue.next) {
       message.success(t('closedNext'))
       step(queue.next)
     }
     return true
   }
-  const done = inc.status === 'closed' || inc.status === 'false_positive'
+  const done = inc.status === 'closed' || inc.status === 'authorized' || inc.status === 'false_positive'
   const exportReport = () => downloadReport(inc.id, inc.title).catch(e => message.error(errText(e, t)))
 
   return (
@@ -165,6 +165,7 @@ export function IncidentDetailPage() {
                 <Button type="primary" ghost onClick={() => changeStatus(verdictStatus(inc.aiVerdict)!, '')}>{t('adoptVerdict')}</Button>
               )}
               {canAct && !done && <Button onClick={() => setResolving('closed')}>{t('markTrue')}</Button>}
+              {canAct && !done && <Button onClick={() => setResolving('authorized')}>{t('markAuthorized')}</Button>}
               {canAct && !done && <Button danger onClick={() => setResolving('false_positive')}>{t('markFp')}</Button>}
               {canAct && done && <Button onClick={() => changeStatus('open')}>{t('reopen')}</Button>}
             </>
@@ -172,13 +173,13 @@ export function IncidentDetailPage() {
             <Dropdown trigger={['click']} menu={{
               items: [
                 { key: 'export', icon: <DownloadOutlined />, label: t('exportReport') },
-                ...(canAct && !done ? [{ key: 'closed', label: t('markTrue') }, { key: 'false_positive', label: t('markFp'), danger: true }] : []),
+                ...(canAct && !done ? [{ key: 'closed', label: t('markTrue') }, { key: 'authorized', label: t('markAuthorized') }, { key: 'false_positive', label: t('markFp'), danger: true }] : []),
                 ...(canAct && done ? [{ key: 'open', label: t('reopen') }] : []),
               ],
               onClick: ({ key }) => {
                 if (key === 'export') exportReport()
                 else if (key === 'open') void changeStatus('open')
-                else setResolving(key as 'closed' | 'false_positive')
+                else setResolving(key as 'closed' | 'authorized' | 'false_positive')
               },
             }}>
               <Button icon={<EllipsisOutlined />} aria-label={t('more')} />
@@ -193,7 +194,7 @@ export function IncidentDetailPage() {
           <Space orientation="vertical" size={20} style={{ width: '100%' }}>
             {inc.closureProposal && !done && (
               <Alert type="info" showIcon icon={<RobotOutlined />}
-                title={t(inc.closureProposal.status === 'closed' ? 'proposalClosed' : 'proposalFp')}
+                title={t(inc.closureProposal.status === 'closed' ? 'proposalClosed' : inc.closureProposal.status === 'authorized' ? 'proposalAuthorized' : 'proposalFp')}
                 description={<>
                   <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 8 }}>{inc.closureProposal.note}</Typography.Paragraph>
                   <Space size={12} wrap>
@@ -279,7 +280,7 @@ export function IncidentDetailPage() {
       </Row>
       <ResolveModal
         open={!!resolving}
-        title={t(resolving === 'closed' ? 'resolveClosedTitle' : 'resolveFpTitle')}
+        title={t(resolving === 'closed' ? 'resolveClosedTitle' : resolving === 'authorized' ? 'resolveAuthorizedTitle' : 'resolveFpTitle')}
         hint={t('resolveHint')}
         initialNote={adopting ? inc.closureProposal?.note : undefined}
         optional={agreesWithAI(inc.aiVerdict, resolving)}

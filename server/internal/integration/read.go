@@ -234,7 +234,7 @@ func (s *Service) incidents(w http.ResponseWriter, r *http.Request) {
 	}
 	v := r.URL.Query()
 	if status := v.Get("status"); status != "" {
-		if !slices.Contains([]string{"open", "triaged", "closed", "false_positive"}, status) {
+		if !slices.Contains([]string{"open", "triaged", "closed", "authorized", "false_positive"}, status) {
 			Error(w, 400, "invalid_argument", "status 无效")
 			return
 		}

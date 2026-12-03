@@ -468,6 +468,7 @@ function AssetDetail() {
                             { label: t('statusOpen'), value: 'open' },
                             { label: t('statusTriaged'), value: 'triaged' },
                             { label: t('statusClosed'), value: 'closed' },
+                            { label: t('statusAuthorized'), value: 'authorized' },
                             { label: t('statusFalsePositive'), value: 'false_positive' },
                           ]}
                         />

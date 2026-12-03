@@ -82,8 +82,10 @@ export interface IncidentSummary {
   workNextCheckAt?: string
 }
 
+export type ResolutionStatus = 'closed' | 'authorized' | 'false_positive'
+
 export interface ClosureProposal {
-  status: 'closed' | 'false_positive'
+  status: ResolutionStatus
   note: string
   sessionId: string
   reportId?: string
@@ -211,7 +213,7 @@ export const fetchIncidents = (params: { status?: string; assetId?: string; limi
 
 export const fetchIncident = (id: string) => get<IncidentDetail>(`/api/incidents/${id}`)
 
-// 结案（closed / false_positive）必须带结论备注，改回 open 不用
+// 结案（closed / authorized / false_positive）必须带结论备注，改回 open 不用
 export const dismissClosureProposal = (id: string) => send('DELETE', `/api/incidents/${id}/closure-proposal`)
 
 export async function setIncidentStatus(id: string, status: string, note?: string): Promise<void> {
@@ -241,8 +243,8 @@ export const fetchIncidentGroups = (status: string) => list<IncidentGroup>(`/api
 // 批量结案上限，与后端一致
 export const BATCH_RESOLVE_MAX = 200
 
-// 批量结案：一个事务内整批成功或整批不动；含 AI 判恶意的按误报关须 confirmMalicious
-export async function resolveIncidents(ids: string[], status: 'closed' | 'false_positive', note: string, confirmMalicious = false): Promise<number> {
+// 批量结案：一个事务内整批成功或整批不动；含 AI 判恶意的按误报或授权活动关须 confirmMalicious
+export async function resolveIncidents(ids: string[], status: ResolutionStatus, note: string, confirmMalicious = false): Promise<number> {
   const r = await post('/api/incidents/batch-status', { ids, status, note, confirmMalicious })
   if (!r.ok) await fail(r)
   return (await r.json()).resolved
@@ -1560,7 +1562,7 @@ export const testAISettings = async (p: AISettingsPatch & { target: 'model' | 'p
 export interface AIUsageRow { day: string; feature: 'chat' | 'task' | 'triage' | 'annotate' | 'explain'; model: string; input: number; output: number; cacheRead: number; calls: number }
 export interface AIUsageTop { id: string; title: string; kind: string; group: string; model: string; tokens: number; calls: number; lastAt: string }
 // 研判准确度：只有人写理由的结案算独立判断，采纳 AI 与自动结案只计数
-export interface AccuracyCounts { reviewed: number; aiBenign: number; missed: number; aiAlarm: number; falseAlarm: number; adopted: number; auto: number }
+export interface AccuracyCounts { reviewed: number; aiBenign: number; missed: number; aiAlarm: number; falseAlarm: number; authorized: number; adopted: number; auto: number }
 export interface AccuracyRow extends AccuracyCounts { key: string; title?: string }
 export interface AccuracyCase { id: string; title: string; verdict: string; model: string; status: string; resolvedBy: string; resolvedAt: string }
 export const fetchAIAccuracy = (days: number) =>

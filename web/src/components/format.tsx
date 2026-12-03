@@ -39,6 +39,7 @@ const INCIDENT_STATUS: Record<string, { key: MsgKey; color: string }> = {
   open: { key: 'statusOpen', color: 'orange' },
   triaged: { key: 'statusTriaged', color: 'blue' },
   closed: { key: 'statusClosed', color: 'default' },
+  authorized: { key: 'statusAuthorized', color: 'cyan' },
   false_positive: { key: 'statusFalsePositive', color: 'green' },
 }
 

@@ -64,7 +64,7 @@ var verdictName = map[string]string{
 }
 
 var statusName = map[string]string{
-	"open": "待研判", "triaged": "已研判", "retriage": "已研判（之后有新证据，待重研判）", "closed": "已关闭", "false_positive": "误报",
+	"open": "待研判", "triaged": "已研判", "retriage": "已研判（之后有新证据，待重研判）", "closed": "已关闭", "authorized": "授权活动", "false_positive": "误报",
 }
 
 // reportStatus 已研判但之后又有新证据的，报告里写明结论还没看过新证据

@@ -396,8 +396,8 @@ WHERE d.fingerprint=$1`, fingerprint).
 	if hit.RuleID == sigma.RuleLateralSpray {
 		window = SprayWindow
 	}
-	// 原告警所在事件已结案（closed / false_positive）时打破去重，建新告警重新进关联与研判，不把新命中折叠进已结案事件
-	if err == nil && incStatus != "closed" && incStatus != "false_positive" && !e.Timestamp.Before(first) && e.Timestamp.Sub(first) < window {
+	// 原告警所在事件已结案（closed / authorized / false_positive）时打破去重，建新告警重新进关联与研判，不把新命中折叠进已结案事件
+	if err == nil && incStatus != "closed" && incStatus != "authorized" && incStatus != "false_positive" && !e.Timestamp.Before(first) && e.Timestamp.Sub(first) < window {
 		if _, err := tx.ExecContext(ctx, `UPDATE alerts SET count=count+1, last_ts=GREATEST(COALESCE(last_ts,ts),$2) WHERE id=$1`, alertID, e.Timestamp); err != nil {
 			return false, err
 		}

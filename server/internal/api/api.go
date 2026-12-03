@@ -64,8 +64,8 @@ func resolutionOf(inc *ent.Incident, status, note string) (string, *string, bool
 	return "采纳 AI 研判：" + summary, src("ai_verdict"), true
 }
 
-// triaged 是引擎专属状态，分析师只能在这三个之间拨
-var analystStatuses = []string{"open", "closed", "false_positive"}
+// triaged 是引擎专属状态，分析师只能在这四个之间拨
+var analystStatuses = []string{"open", "closed", "authorized", "false_positive"}
 
 type incidentSummary struct {
 	ID         uuid.UUID       `json:"id"`
@@ -382,7 +382,7 @@ func setIncidentStatus(db *ent.Client) http.HandlerFunc {
 			Note   string `json:"note"`
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil || !slices.Contains(analystStatuses, body.Status) {
-			http.Error(w, "status 必须是 open / closed / false_positive", http.StatusBadRequest)
+			http.Error(w, "status 必须是 open / closed / authorized / false_positive", http.StatusBadRequest)
 			return
 		}
 		note := strings.TrimSpace(body.Note)

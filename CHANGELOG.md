@@ -11,6 +11,11 @@
 
 ### 新增
 
+- **事件结案新增终态 `authorized`（授权活动）**：把「告警准确、行为属实但经授权/已知业务」从「属实攻击（`closed`）」与「误报（`false_positive`）」中分出。
+  - 误报统计（`fpstats`）：`authorized` 不再作为真实攻击阻断抑制草案，仅独立人工标记的 `authorized` 计入可降噪样本（AI 自动结案与原样采纳建议不计入）。
+  - 独立结案审计（`closurereview`）：经核验每机钥匙与事前意图的授权运维会话（`ops_session`）改按 `authorized` 结案；`propose_close` 支持提 `authorized` 建议。
+  - 自主响应（`containment`）保持 fail-closed：`authorized` 不豁免或提前解除自主响应。
+  - 控制台事件列表、归并视图、详情页、对话页与 AI 研判准确度页均支持 `authorized`（准确度页单列，不计入漏判或误判率）；外部系统集成 API 查询与工单回写新增 `authorized` 枚举（回写受 `allowedResolutions` 白名单控制）。
 - **资产负责人联系人表与资产列表自定义列**（数据库新增 `contacts` 表，并在 `assets` 表新增 `owner_contact_id`、`location`、`notes` 列，启动时自动迁移）：
   - 联系人按资产组归属，由组管理员维护；删除联系人或资产迁组、退组、删组时自动清空资产的负责人关联。
   - 隐私边界：资产列表不返回邮箱与手机；只读角色（viewer）读联系人列表与资产详情时不返回邮箱与手机；Pi 只读查询视图（`queryrole`）不暴露 `contacts` 表。

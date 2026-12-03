@@ -60,7 +60,7 @@ export function IncidentFacts({ inc }: { inc: IncidentDetail }) {
   const ongoing = !!last && Date.now() - Date.parse(last) < ONGOING_MS
   const rules = new Set(inc.alerts.map(a => a.ruleId)).size
   const hits = inc.alerts.reduce((n, a) => n + (a.count || 1), 0)
-  const done = inc.status === 'closed' || inc.status === 'false_positive'
+  const done = inc.status === 'closed' || inc.status === 'authorized' || inc.status === 'false_positive'
   const owner = inc.work?.owner
   return (
     <div className="incident-facts">

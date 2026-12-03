@@ -20,13 +20,13 @@ import (
 )
 
 const proposeCloseDescription = "给本组的一个事件提结案建议；证据充分且符合低风险良性条件时交独立审计员复核，其他保留待处理；人工仍可采纳或忽略。" +
-	"查证完一个事件后用它代替只在回复里写建议。status 取 false_positive（误报或良性）或 closed（属实且已处置）；" +
+	"查证完一个事件后用它代替只在回复里写建议。status 取 false_positive（误报或良性）、authorized（告警准确、行为属实但经授权或已知业务）或 closed（属实攻击且已处置）；" +
 	"note 是给人直接采纳的结案说明：定性、关键证据、依据（10–2000 字）；report 可选，填支撑这个结论的报告 id。" +
 	"同一事件再提会覆盖上一条建议。"
 
 var proposeCloseParameters = json.RawMessage(`{"type":"object","properties":{` +
 	`"incident":{"type":"string"},` +
-	`"status":{"type":"string","enum":["false_positive","closed"]},` +
+	`"status":{"type":"string","enum":["false_positive","authorized","closed"]},` +
 	`"note":{"type":"string","minLength":10,"maxLength":2000},` +
 	`"report":{"type":"string"}},` +
 	`"required":["incident","status","note"],"additionalProperties":false}`)
@@ -42,8 +42,8 @@ func (s *Service) proposeClose(ctx context.Context, session *ent.AgentSession, a
 	if err := json.Unmarshal(args, &body); err != nil {
 		return "", err
 	}
-	if body.Status != "false_positive" && body.Status != "closed" {
-		return "", errors.New("status 只能是 false_positive 或 closed")
+	if body.Status != "false_positive" && body.Status != "authorized" && body.Status != "closed" {
+		return "", errors.New("status 只能是 false_positive、authorized 或 closed")
 	}
 	note := strings.TrimSpace(body.Note)
 	if n := utf8.RuneCountInString(note); n < 10 || n > 2000 {
@@ -89,7 +89,7 @@ func (s *Service) proposeClose(ctx context.Context, session *ent.AgentSession, a
 	if err := closurereview.BindProposal(ctx, s.DB, inc, session.GroupID, proposal); err != nil {
 		return "", err
 	}
-	n, err := s.DB.Incident.Update().Where(incident.IDEQ(inc.ID), incident.StatusNotIn("closed", "false_positive")).
+	n, err := s.DB.Incident.Update().Where(incident.IDEQ(inc.ID), incident.StatusNotIn("closed", "authorized", "false_positive")).
 		SetClosureProposal(proposal).Save(ctx)
 	if err != nil {
 		return "", err

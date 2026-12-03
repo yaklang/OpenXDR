@@ -211,8 +211,8 @@ func resolveIncidents(db *ent.Client) http.HandlerFunc {
 			Note             string      `json:"note"`
 			ConfirmMalicious bool        `json:"confirmMalicious"`
 		}
-		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Status != "closed" && body.Status != "false_positive" {
-			http.Error(w, "status 必须是 closed / false_positive，ids 为事件 ID 列表", http.StatusBadRequest)
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Status != "closed" && body.Status != "authorized" && body.Status != "false_positive" {
+			http.Error(w, "status 必须是 closed / authorized / false_positive，ids 为事件 ID 列表", http.StatusBadRequest)
 			return
 		}
 		slices.SortFunc(body.IDs, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
@@ -272,8 +272,8 @@ func resolveIncidents(db *ent.Client) http.HandlerFunc {
 			http.Error(w, fmt.Sprintf("有 %d 个事件已被结案，请刷新后重选", resolved), http.StatusConflict)
 			return
 		}
-		if body.Status == "false_positive" && malicious > 0 && !body.ConfirmMalicious {
-			http.Error(w, fmt.Sprintf("其中 %d 个事件 AI 判恶意，按误报结案须二次确认", malicious), http.StatusConflict)
+		if (body.Status == "false_positive" || body.Status == "authorized") && malicious > 0 && !body.ConfirmMalicious {
+			http.Error(w, fmt.Sprintf("其中 %d 个事件 AI 判恶意，按误报或授权活动结案须二次确认", malicious), http.StatusConflict)
 			return
 		}
 		user, remote, now := auth.From(ctx).Username, audit.RemoteAddr(r), time.Now()

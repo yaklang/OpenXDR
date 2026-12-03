@@ -1089,7 +1089,7 @@ func (e *Engine) appendCaseHistory(ctx context.Context, sb *strings.Builder, inc
 	cases, err := e.DB.Incident.Query().
 		Where(
 			incident.IDNEQ(inc.ID),
-			incident.StatusIn("closed", "false_positive"),
+			incident.StatusIn("closed", "authorized", "false_positive"),
 			// 整个历史案例都必须在当前范围内，不能仅靠一条同组告警带出别组备注。
 			incident.Not(incident.HasAlertsWith(alert.Not(alert.HasAssetWith(scope)))),
 			// 缺少结案来源不能当作人工确认；系统自动结案也不是人工案例。

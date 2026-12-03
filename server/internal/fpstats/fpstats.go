@@ -155,7 +155,8 @@ func classify(inc *ent.Incident, humanUsers map[string]bool) kind {
 			return aiBenign
 		}
 		return pending
-	case "false_positive":
+	case "false_positive", "authorized":
+		// 授权活动不作为真实攻击阻断草案；仅独立人工标的 authorized 计入可降噪样本（AI 自动结案与原样采纳建议仍排除）
 	default:
 		return ignored
 	}

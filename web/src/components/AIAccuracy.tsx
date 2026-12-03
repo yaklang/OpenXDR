@@ -36,6 +36,7 @@ export function AIAccuracy() {
     { title: t('accReviewed'), dataIndex: 'reviewed', width: 90, align: 'right' as const },
     { title: t('accMissRate'), key: 'miss', width: 120, align: 'right' as const, render: (_: unknown, r: AccuracyRow) => <Rate n={r.missed} d={r.aiBenign} bad /> },
     { title: t('accFalseRate'), key: 'false', width: 120, align: 'right' as const, render: (_: unknown, r: AccuracyRow) => <Rate n={r.falseAlarm} d={r.aiAlarm} /> },
+    { title: t('accAuthorized'), dataIndex: 'authorized', width: 96, align: 'right' as const },
     { title: t('accAdopted'), dataIndex: 'adopted', width: 100, align: 'right' as const },
     { title: t('accAuto'), dataIndex: 'auto', width: 90, align: 'right' as const },
   ]
@@ -66,9 +67,10 @@ export function AIAccuracy() {
               { label: t('accReviewed'), value: <div className="usage-value">{total.reviewed}</div> },
               { label: t('accMissRate'), hint: t('accMissHint'), value: <div className="usage-value"><Rate n={total.missed} d={total.aiBenign} bad big /></div> },
               { label: t('accFalseRate'), hint: t('accFalseHint'), value: <div className="usage-value"><Rate n={total.falseAlarm} d={total.aiAlarm} big /></div> },
+              { label: t('accAuthorized'), hint: t('accAuthorizedHint'), value: <div className="usage-value">{total.authorized}</div> },
               { label: `${t('accAdopted')} / ${t('accAuto')}`, value: <div className="usage-value">{total.adopted} / {total.auto}</div> },
             ].map(x => (
-              <Col key={x.label} xs={12} lg={6}>
+              <Col key={x.label} xs={12} lg={4} xl={4}>
                 <Card styles={{ body: { padding: '20px 24px' } }} style={{ height: '100%' }}>
                   <Typography.Text type="secondary">{x.label}</Typography.Text>
                   {x.value}
