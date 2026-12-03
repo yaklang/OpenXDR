@@ -132,9 +132,9 @@ export function RulesPage() {
             title: t('customRuleEnabled'), dataIndex: 'enabled', width: 80,
             sorter: (a, b) => Number(a.enabled) - Number(b.enabled),
             render: (v: boolean, r) => {
-              const locked = Boolean(r.signal || r.kind)
+              const locked = Boolean(r.signal || r.kind || r.locked)
               const sw = <Switch size="small" checked={v} loading={togglingId === r.id} disabled={!isAdmin || locked} onChange={on => void toggleRule(r, on)} />
-              return locked ? <Tooltip title={t('ruleToggleUnsupported')}>{sw}</Tooltip> : sw
+              return locked ? <Tooltip title={t(r.signal || r.kind ? 'ruleToggleUnsupported' : 'ruleToggleProtected')}>{sw}</Tooltip> : sw
             },
           },
           { title: t('thSeverity'), dataIndex: 'severity', width: 95, render: v => <SeverityTag value={v} />, sorter: (a, b) => a.severity - b.severity },

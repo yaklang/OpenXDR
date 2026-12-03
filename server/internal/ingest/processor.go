@@ -266,6 +266,10 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 			temporalSkipped = observation.Skipped
 		}
 	}
+	// 时序规则已经拿到了完整命中；被禁用的内置规则到这里才拿掉，不再单独出告警
+	if overlay, ok := p.Rules.(*sigma.Overlay); ok && snapshot != nil {
+		baseHits = overlay.DropDisabled(baseHits)
+	}
 	hits := intel.Detections(baseHits, p.Intel.Match(raw, e.Timestamp))
 	if external != nil {
 		hits = append(hits, *external)

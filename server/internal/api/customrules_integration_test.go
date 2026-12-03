@@ -4,13 +4,16 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"openxdr/server/internal/containment"
 	"openxdr/server/internal/customrule"
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/testdb"
@@ -105,4 +108,48 @@ func doJSON(t *testing.T, ts *httptest.Server, method, path, body string) (*http
 	var buf strings.Builder
 	_, _ = io.Copy(&buf, resp.Body)
 	return resp, []byte(buf.String())
+}
+
+// 内置规则开关：快路径依赖的规则关不掉；普通规则关掉后各节点过滤、重新打开后恢复；
+// 并发各改一条不互相覆盖
+func TestBuiltinRuleToggle(t *testing.T) {
+	ctx, client := testdb.New(t)
+	sources := map[string]string{}
+	for _, id := range []string{"base-1", containment.RuleShellStdio, "c-0", "c-1", "c-2", "c-3", "c-4", "c-5", "c-6", "c-7"} {
+		sources[id] = strings.NewReplacer("7c1d2e3f-0000-4000-8000-00000000c0de", id).Replace(testCustomRule)
+	}
+	base, err := sigma.CompileSources(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay := &sigma.Overlay{Base: base}
+	loader := &customrule.Loader{DB: client, Rules: overlay}
+	mux := http.NewServeMux()
+	mux.Handle("PUT /api/rules/{id}/enabled", RuleToggle(client, overlay, loader))
+	ts := httptest.NewServer(asAdmin(mux))
+	t.Cleanup(ts.Close)
+
+	if code := send(t, ts, "PUT", "/api/rules/"+containment.RuleShellStdio+"/enabled", `{"enabled":false}`); code != http.StatusBadRequest {
+		t.Fatalf("快路径依赖的规则应拒绝禁用: %d", code)
+	}
+	if code := send(t, ts, "PUT", "/api/rules/nope/enabled", `{"enabled":false}`); code != http.StatusNotFound {
+		t.Fatalf("不存在的规则: %d", code)
+	}
+	if code := send(t, ts, "PUT", "/api/rules/base-1/enabled", `{"enabled":false}`); code != http.StatusOK || !overlay.IsDisabled("base-1") {
+		t.Fatalf("普通规则应能禁用: %d", code)
+	}
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			send(t, ts, "PUT", fmt.Sprintf("/api/rules/c-%d/enabled", i), `{"enabled":false}`)
+		})
+	}
+	wg.Wait()
+	disabled, err := customrule.LoadDisabled(ctx, client)
+	if err != nil || len(disabled) != 9 {
+		t.Fatalf("并发禁用丢了更新: %v %v", disabled, err)
+	}
+	if code := send(t, ts, "PUT", "/api/rules/base-1/enabled", `{"enabled":true}`); code != http.StatusOK || overlay.IsDisabled("base-1") {
+		t.Fatalf("重新启用: %d", code)
+	}
 }

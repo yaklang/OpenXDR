@@ -43,6 +43,11 @@ var pgClient = regexp.MustCompile(`^postgres: \S+ \S+ ([0-9A-Fa-f.:]+)\(\d+\)`)
 // 运维脚本会正常触发（批量 SSH、扫描），仍然豁免
 var noTrustSignals = []string{RuleDatabaseShell, RuleContainerEscape, RuleReleaseAgent, RuleShellStdio}
 
+// SignalRules 快路径认的 Sigma 规则：关掉任何一条，对应的秒级处置就静默失效，控制台不允许禁用
+func SignalRules() []string {
+	return []string{RuleDatabaseShell, RuleContainerEscape, RuleReleaseAgent, RuleShellStdio}
+}
+
 // signalAlerts 快路径的信号：只认确定性的合成检测与高级别情报命中，不认 Sigma 规则与 AI 结论
 func signalAlerts() predicate.Alert {
 	return alert.Or(
