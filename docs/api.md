@@ -31,11 +31,14 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 | POST | `/api/events/{id}/explain?lang=&refresh=` | 问 AI（analyst）：发起后台解读并立即返回任务 `{id,status,result,error}`。模型读这条日志与上面的候选，`result` 含判定（benign / suspicious / malicious / unknown）、结论、依据、下一步，以及从候选里挑出的相关日志。已有在跑的或已有结果时直接返回它，`refresh=1` 才重新解读；未配置研判与标注模型时 503 |
 | GET | `/api/events/{id}/explain?lang=` | 读自己对这条日志的最近一次解读：`status` 为 none / running / done / failed；前端在 running 时轮询。解读按发起人存，保留 7 天 |
 | GET | `/api/stats` | 概览：24h 降噪漏斗、告警趋势、按级别的告警分布（`alertsBySeverity`）、Top 规则、资产在线率；`reviewIncidents` 为需人工复核的事件数（口径同 `status=review`） |
-| GET | `/api/rules` | 引擎当前加载的规则（热重载后即时反映），含数据源覆盖标记与 ATT&CK 标签 |
+| GET | `/api/rules` | 引擎当前加载的规则（热重载后即时反映），含数据源覆盖标记与 ATT&CK 标签；`enabled` 为是否启用（已禁用的自定义规则也列出），`locked` 为不能单独开关 |
+| PUT | `/api/rules/{id}/enabled` | 全局 admin；`{enabled}` 开关单条规则，内置与自定义通用，记审计 `rule_toggled`。内置规则的禁用清单存 `settings` 表的 `disabled_rules`，其他节点下一个 `RULES_RELOAD_SECONDS` 周期生效。信号规则、跨事件时序规则、自主响应快路径依赖的规则与 agent 防篡改规则返回 400 |
 | POST | `/api/rules/{id}/backtest?hours=` | viewer；在近期事件上回测单条基础规则（`hours` 默认 24，范围 1–168，最多扫 5000 条）；返回命中数、主机分布与样例。跨事件时序规则返回 400 |
 | GET | `/api/custom-rules` | 控制台自定义 Sigma 规则（含原文、启停、修改人；`error` 为本节点加载失败原因） |
 | POST | `/api/custom-rules` | 全局 admin；`{content, enabled}` 新建。原文须能编译、显式写 `id`、不是信号规则、不与规则目录重名，否则 400；同 id 已存在 409。本节点立即生效，其他节点下一个 `RULES_RELOAD_SECONDS` 周期生效 |
 | PUT / DELETE | `/api/custom-rules/{id}` | 全局 admin；修改（原文 id 须与路径一致）或删除，记审计 |
+| POST | `/api/custom-rules/import` | 全局 admin；multipart 上传（字段 `file`，可多个）`.zip` 规则包或 `.yml` / `.yaml`（支持 `---` 多文档），可带 `enabled`（缺省为不启用）。上传 32 MiB、解压 64 MiB、单条规则 64 KiB、单次 5000 条为上限；与内置或已有自定义规则同 id 的跳过，编译不过的计入失败。整批一个事务，返回 `{imported, skipped, failed, enabled, errors}`（失败明细至多 200 条） |
+| POST | `/api/custom-rules/batch` | 全局 admin；`{action, ids}` 批量 `enable` / `disable` / `delete`，`ids` 1–2000 个，审计记下点名的规则 ID |
 | POST | `/api/custom-rules/check?hours=` | 全局 admin；`{content}` 草稿检查，可加载则按 `/api/rules/{id}/backtest` 同口径回测，不保存、不生效 |
 | GET | `/api/attack` | ATT&CK 覆盖矩阵：按杀伤链顺序的战术列与技术格，含未打标签、无数据源的规则数 |
 | GET | `/api/temporal-gaps?assetId=&from=&to=&limit=` | 该资产的时序检测缺口（`candidate_limit` / `late`），详见 [时序检测](temporal-detection.md#缺口查询接口) |

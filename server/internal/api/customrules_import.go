@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"openxdr/server/ent"
 	entcustomrule "openxdr/server/ent/customrule"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
+	"openxdr/server/internal/containment"
 	"openxdr/server/internal/customrule"
 	"openxdr/server/internal/sigma"
 )
@@ -159,21 +161,36 @@ func importCustomRules(db *ent.Client, rules *sigma.Overlay, loader *customrule.
 		}
 
 		actor := auth.From(r.Context()).Username
+		// 整批一个事务：中途失败（比如两人同时导入同一个包撞了主键）不留下半批没有审计的规则
+		tx, err := db.Tx(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer tx.Rollback()
 		for i := 0; i < len(toInsert); i += importBulkChunk {
 			end := min(i+importBulkChunk, len(toInsert))
 			builders := make([]*ent.CustomRuleCreate, 0, end-i)
 			for _, item := range toInsert[i:end] {
-				builders = append(builders, db.CustomRule.Create().
+				builders = append(builders, tx.CustomRule.Create().
 					SetID(item.id).
 					SetContent(item.content).
 					SetEnabled(enabled).
 					SetCreatedBy(actor).
 					SetUpdatedBy(actor))
 			}
-			if err := db.CustomRule.CreateBulk(builders...).Exec(r.Context()); err != nil {
+			if err := tx.CustomRule.CreateBulk(builders...).Exec(r.Context()); err != nil {
+				if ent.IsConstraintError(err) {
+					http.Error(w, "有规则刚被别人导入，这一批没有写入，请重试", http.StatusConflict)
+					return
+				}
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+		}
+		if err := tx.Commit(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
 
 		if len(toInsert) > 0 {
@@ -307,11 +324,34 @@ func batchCustomRules(db *ent.Client, loader *customrule.Loader) http.HandlerFun
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		detail, _ := json.Marshal(map[string]any{"action": body.Action, "requested": len(body.IDs), "affected": affected})
+		// 删掉的行查不回来，审计里留下这次点名的规则 ID
+		detail, _ := json.Marshal(map[string]any{"action": body.Action, "requested": len(body.IDs), "affected": affected, "ids": body.IDs})
 		audit.Log(r.Context(), db, r, "custom_rule_batch", body.Action, string(detail))
 		reloadCustomRules(r, loader)
 		writeJSON(w, map[string]int{"affected": affected})
 	}
+}
+
+// agentTamperRules agent 防篡改规则（rules/lnx_openxdr_agent_*.yml、win_openxdr_agent_task_stop.yml）：
+// 停掉、卸载 agent 或改写它的启动项。关掉它们等于让摘除采集端这件事不出声
+var agentTamperRules = []string{
+	"1787180e-6c0f-4f1e-89b2-90223f824b32",
+	"f0d3255f-a1d2-498b-b3df-f51f3805c7d3",
+	"74a1ae5d-771a-422c-b390-cdf80f574e11",
+	"23bf8ab4-6a3f-4690-a83a-4973de68beec",
+}
+
+// ruleLocked 内置规则不能单独开关的原因；空表示可以
+func ruleLocked(rule *sigma.Rule) string {
+	switch {
+	case rule.Signal || rule.Kind != "":
+		return "信号规则与跨事件时序规则不支持单独开关"
+	case slices.Contains(containment.SignalRules(), rule.ID):
+		return "自主响应快路径依赖这条规则，不能禁用"
+	case slices.Contains(agentTamperRules, rule.ID):
+		return "agent 防篡改规则不能禁用"
+	}
+	return ""
 }
 
 // RuleToggle PUT /api/rules/{id}/enabled 统一开关单条规则（同时支持内置规则与自定义规则）。
@@ -359,26 +399,12 @@ func RuleToggle(db *ent.Client, rules *sigma.Overlay, loader *customrule.Loader)
 			http.Error(w, "规则不存在", http.StatusNotFound)
 			return
 		}
-		if target.Signal || target.Kind != "" {
-			http.Error(w, "信号规则与跨事件时序规则不支持单独开关", http.StatusBadRequest)
+		if why := ruleLocked(target); why != "" {
+			http.Error(w, why, http.StatusBadRequest)
 			return
 		}
 
-		disabled, err := customrule.LoadDisabled(r.Context(), db)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		next := make([]string, 0, len(disabled)+1)
-		for _, item := range disabled {
-			if item != id {
-				next = append(next, item)
-			}
-		}
-		if !body.Enabled {
-			next = append(next, id)
-		}
-		if err := customrule.SaveDisabled(r.Context(), db, next); err != nil {
+		if err := customrule.SetDisabled(r.Context(), db, id, !body.Enabled); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

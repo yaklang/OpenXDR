@@ -36,6 +36,8 @@ type ruleRow struct {
 	Custom bool `json:"custom,omitempty"`
 	// Enabled 是否启用：内置规则可通过 disabled_rules 禁用，自定义规则受 custom_rules.enabled 控制
 	Enabled bool `json:"enabled"`
+	// Locked 不能单独开关：信号 / 时序规则、自主响应快路径依赖的规则、agent 防篡改规则
+	Locked bool `json:"locked,omitempty"`
 	// 该类别是否有采集源在供数：false 表示规则加载了但撞不到事件
 	Ingested   bool     `json:"ingested"`
 	Source     string   `json:"source"`
@@ -100,7 +102,7 @@ func mapRules(api *http.ServeMux, db *ent.Client, rules sigma.Catalog) {
 				Kind: rule.Kind, WindowSeconds: rule.WindowSeconds, Threshold: rule.Threshold, References: rule.References,
 				ID: rule.ID, Title: rule.Title, TitleEn: rule.TitleEn, Author: rule.Author, Severity: rule.Severity,
 				ClassUID: rule.ClassUID, Product: rule.Product, Signal: rule.Signal, Custom: rule.Custom,
-				Enabled: enabled, Ingested: ingested, Source: source,
+				Enabled: enabled, Locked: !rule.Custom && ruleLocked(rule) != "", Ingested: ingested, Source: source,
 				Tactics: rule.Tactics, Techniques: rule.Techniques,
 			}
 		}

@@ -74,3 +74,21 @@ func TestOverlayCustomRules(t *testing.T) {
 		t.Fatalf("恢复后应重新命中 base-1: %+v", hits)
 	}
 }
+
+// 禁用的内置规则从命中里拿掉；自定义规则不受这张清单影响
+func TestOverlayDropDisabled(t *testing.T) {
+	base, err := CompileSources(map[string]string{"base-1": strings.ReplaceAll(customRule, "6a3b1f0e-1111-4c2d-9e8f-000000000001", "base-1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &Overlay{Base: base}
+	raw := map[string]any{"process": map[string]any{"cmd_line": "sh -c curl-pipe-marker"}}
+	hits := base.Evaluate(1007, "linux", raw)
+	if len(hits) != 1 || len(o.DropDisabled(hits)) != 1 {
+		t.Fatalf("没有禁用清单时原样返回: %d", len(hits))
+	}
+	o.SetDisabled([]string{"base-1"})
+	if len(o.DropDisabled(hits)) != 0 || len(o.Evaluate(1007, "linux", raw)) != 0 || len(hits) != 1 {
+		t.Fatal("禁用后应从命中里去掉，且不改调用方的切片")
+	}
+}

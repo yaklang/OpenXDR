@@ -61,17 +61,23 @@ func (o *Overlay) IsDisabled(id string) bool {
 }
 
 func (o *Overlay) Evaluate(classUID int, os string, raw map[string]any) []*Rule {
-	baseHits := o.Base.Evaluate(classUID, os, raw)
-	if disabled := o.disabledSet(); len(disabled) > 0 && len(baseHits) > 0 {
-		filtered := make([]*Rule, 0, len(baseHits))
-		for _, r := range baseHits {
-			if !disabled[r.ID] {
-				filtered = append(filtered, r)
-			}
-		}
-		baseHits = filtered
+	return append(o.DropDisabled(o.Base.Evaluate(classUID, os, raw)), o.customs().Evaluate(classUID, os, raw)...)
+}
+
+// DropDisabled 从命中里去掉被禁用的内置规则。时序快照自己求值规则目录（EvaluateBase），绕过了 Evaluate，
+// 调用方拿命中喂完时序规则后要再过这一道——禁用的是这条规则单独出告警，不是它给时序规则当的输入
+func (o *Overlay) DropDisabled(hits []*Rule) []*Rule {
+	disabled := o.disabledSet()
+	if len(disabled) == 0 {
+		return hits
 	}
-	return append(baseHits, o.customs().Evaluate(classUID, os, raw)...)
+	kept := make([]*Rule, 0, len(hits))
+	for _, r := range hits {
+		if !disabled[r.ID] {
+			kept = append(kept, r)
+		}
+	}
+	return kept
 }
 
 // EvaluateCustom 仅求值控制台自定义规则层，供启用时序快照（已求值基础规则目录）时补齐自定义规则命中。

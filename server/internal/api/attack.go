@@ -45,6 +45,10 @@ func mapAttack(api *http.ServeMux, rules sigma.Catalog) {
 			if rule.Signal {
 				continue
 			}
+			// 被禁用的内置规则不出告警，也不算
+			if d, ok := rules.(interface{ IsDisabled(string) bool }); ok && d.IsDisabled(rule.ID) {
+				continue
+			}
 			_, ingested := sigma.IngestedClass(rule.ClassUID)
 			if rule.ClassUID == 0 {
 				ingested = true

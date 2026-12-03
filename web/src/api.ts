@@ -1304,6 +1304,7 @@ export interface RuleRow {
   classUid: number
   product: string
   signal?: boolean
+  locked?: boolean
   custom?: boolean
   enabled: boolean
   ingested: boolean
