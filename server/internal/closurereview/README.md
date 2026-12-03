@@ -23,7 +23,7 @@ AI 静默跟进（`work.owner=ai`、`stage=monitoring`）的事件，结案审�
 3. 告警规则不属于已知自动化同口径的高危例外（`automation.Watch`：凭据窃取、清痕、削弱防御、破坏、`T1098.004` / `xdr:new-ssh-key` 新增 SSH 授权钥匙、情报命中 `intel:*`、平台控制面篡改等；仅放行不在 Sigma 表内的常规合成规则 `sigma.RuleNewProcess`）且非诱饵观测；
 4. 研判非 `malicious` 且仅建议观察类动作（含因 `/tmp` 脚本执行后删除而标 `suspicious` + `observe` 的运维事件），最后一条告警后安静满 1 小时，研判后无新证据或新命中，无人工接管或锁定。
 
-满足上述门禁时，独立结案审计使用 `opsPrompt`：临时目录脚本执行后删除导致脚本内容不可见、构建产物或安装脚本位于可写临时目录不再作为必拒理由，但审计员仍须独立判断原始命令行、父进程链与登记用途类别吻合，且无冒充系统命令名（如 `/tmp/sshd`）、无法解释的混淆载荷或可疑外联等攻击特征。批准时服务端强制校验 `reason` 引用了覆盖本事件每个会话的钥匙事实编号（`F-…`）与意图编号（`I-…`），并逐字比对全部原始事件的 `claims`。通过后按 `status="closed"`、`resolved_by="system"`、`resolution_source="ops_session"` 结案（不标 `false_positive`，不进入误报统计，也不走 `ReopenContained` 重开扫描），写明编号、会话与主机并落审计；任一条件不满足则回落普通良性或人工复核路径。
+满足上述门禁时，独立结案审计使用 `opsPrompt`：临时目录脚本执行后删除导致脚本内容不可见、构建产物或安装脚本位于可写临时目录不再作为必拒理由，但审计员仍须独立判断原始命令行、父进程链与登记用途类别吻合，且无冒充系统命令名（如 `/tmp/sshd`）、无法解释的混淆载荷或可疑外联等攻击特征。批准时服务端强制校验 `reason` 引用了覆盖本事件每个会话的钥匙事实编号（`F-…`）与意图编号（`I-…`），并逐字比对全部原始事件的 `claims`。通过后按 `status="authorized"`、`resolved_by="system"`、`resolution_source="ops_session"` 结案（不标 `false_positive` 或 `closed`，不进入误报统计，也不走 `ReopenContained` 重开扫描），写明编号、会话与主机并落审计；任一条件不满足则回落普通良性或人工复核路径。
 
 ## 普通良性事件（无需提案）
 

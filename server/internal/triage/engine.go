@@ -1137,7 +1137,7 @@ func (e *Engine) appendCaseHistory(ctx context.Context, sb *strings.Builder, inc
 		})
 	}
 	data, _ := json.Marshal(records)
-	fmt.Fprintf(sb, "本次返回 %d 条有结案人、时间与独立备注的记录；previous_ai_verdict 仅为当时模型判断，不能当作人工结论。未返回不代表不存在其他人工确认或工单。\n%s\n", len(records), data)
+	fmt.Fprintf(sb, "本次返回 %d 条有结案人、时间与独立备注的记录；previous_ai_verdict 仅为当时模型判断，不能当作人工结论；status=authorized 表示当时的授权活动，授权有期限，不能拿旧授权证明当前良性。未返回不代表不存在其他人工确认或工单。\n%s\n", len(records), data)
 }
 
 // excerpt 按字符截断，案例备注只取要点

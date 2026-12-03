@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"openxdr/server/ent"
 	"openxdr/server/internal/sigma"
 )
 
@@ -211,5 +212,14 @@ func TestReason(t *testing.T) {
 		if got := c.reason(&a); got != tc.want {
 			t.Errorf("#%d: %s，期望 %s", i, got, tc.want)
 		}
+	}
+}
+
+func TestClassifyAuthorizedNeutral(t *testing.T) {
+	by := "alice"
+	a := &ent.Alert{}
+	a.Edges.Incident = &ent.Incident{ID: uuid.New(), Status: "authorized", ResolvedBy: &by}
+	if got := classify(a, nil); got != neutral {
+		t.Fatalf("authorized 应判为 neutral（不推动自动登记已知自动化，也不当 bad），实得 %v", got)
 	}
 }

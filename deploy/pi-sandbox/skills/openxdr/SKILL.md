@@ -50,7 +50,7 @@ xdr remember - '10.0.0.100 是宿主机上的 LXC 容器（反代网关），不
 xdr forget <记忆 id>                         # 删掉被现场证据推翻的 AI 记忆
 xdr suppress pve1 8f1d3b56-7a29-4e03-b5c8-1d4f9e2a7b60 'VM100 vpn-proxy 每天 10:58 解析订阅域名，例行业务' 30 'query.hostname$=.doggygo.top'
 xdr suppress pve1 5d0f6b6e-3c43-4a8e-9a54-2f8e2c7d1b90 'Termix 面板每分钟 SSH 健康检查' 30 'process.cmd_line~=__TERMIX_EXIT' 'dst_endpoint.port=22'
-xdr propose-close <事件 id> false_positive '误报/良性：……（定性、关键证据、依据）' <报告 id>
+xdr propose-close <事件 id> false_positive|authorized|closed '误报/授权活动/属实处置：……（定性、关键证据、依据）' <报告 id>
 xdr report 'pve1 磁盘排查' '根分区 93%，journal 占 11G，可清理' report.md [级别]   # 标题、一句话结论、正文；级别 ok 只存档不推送 / attention（默认）/ urgent
 xdr report 'pve1/pve2 端口核查' '两台均无异常监听' - ok <<'EOF'                      # 正文也可以从 heredoc 读；带空格或括号的参数整个用引号括起来
 ## 结论
@@ -148,7 +148,7 @@ WHERE rule_id='<规则 id>' AND last_ts > now()-interval '7 days' AND command_id
 
 **处理交来的事件**：`xdr context` 里的 `subjects` 是交给你的事件。逐个：读告警与证据 → 需要时上机取证（进程、文件、登录记录、网络连接）→
 给出结论（恶意 / 可疑 / 良性）、关键证据与处置建议，再用 `xdr propose-close` 提结案建议（false_positive 误报或良性 /
-closed 属实且已处置；说明写成人能直接采纳的结案说明，可附报告 id）。事件由人在事件页一键采纳，你不能也不需要自己结案。
+authorized 授权活动或已知业务 / closed 属实攻击且已处置；说明写成人能直接采纳的结案说明，可附报告 id）。事件由人在事件页一键采纳，你不能也不需要自己结案。
 
 **巡检**：每台主机看磁盘与 inode、内存与负载、失败的服务、监听端口与外连、新增账户与 sudo、计划任务、近 24 小时登录失败、平台告警。
 巡检只用只读命令：定时任务里被高风险名单误伤的只读命令会自动批准，会改东西或读密钥内容的才要等人。

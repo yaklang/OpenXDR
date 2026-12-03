@@ -14,7 +14,7 @@
 
 - **事件结案新增终态 `authorized`（授权活动）**：把「告警准确、行为属实但经授权/已知业务」从「属实攻击（`closed`）」与「误报（`false_positive`）」中分出。
   - 误报统计（`fpstats`）：`authorized` 既不作为真实攻击阻断抑制草案，也不计入误报数推动长期抑制草案（授权活动有期限，降噪走带到期的事实、运维意图与已知自动化机制）。
-  - 独立结案审计（`closurereview`）：仅经服务端核验每机钥匙与未过期运维意图的 `ops_session` 自动按 `authorized` 结案（授权过期后照常告警、不折叠进旧事件）；`propose_close` 支持提 `authorized` 建议供人工审阅。
+  - 独立结案审计（`closurereview`）：仅经服务端核验每机钥匙与未过期运维意图的 `ops_session` 自动按 `authorized` 结案；与 `closed` 一致，对 `authorized` 打破去重——授权期内或过期后同一行为再次命中均会新建事件，不折叠进旧事件。`propose_close` 支持提 `authorized` 建议供人工审阅。
   - 自主响应（`containment`）保持 fail-closed：`authorized` 不豁免或提前解除自主响应。
   - 控制台事件列表、归并视图、详情页、对话页与 AI 研判准确度页均支持 `authorized`（准确度页单列，不计入漏判或误判率）；外部系统集成 API 查询与工单回写新增 `authorized` 枚举（回写受 `allowedResolutions` 白名单控制）。
 - **资产负责人联系人表与资产列表自定义列**（数据库新增 `contacts` 表，并在 `assets` 表新增 `owner_contact_id`、`location`、`notes` 列，启动时自动迁移）：
