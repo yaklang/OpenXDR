@@ -101,3 +101,11 @@ func TestCoveredTokens(t *testing.T) {
 		t.Error("拒了窄的 equals，更宽的模板不该再提")
 	}
 }
+
+// 命令行里本来就有的 * 不当占位：不参与合并，首词是 * 也不越界
+func TestTokenTemplatesLiteralStar(t *testing.T) {
+	values := []valueTally{{value: "* a"}, {value: "* b"}, {value: "find . -name *"}, {value: "find . -name x"}}
+	if got := tokenTemplates(values, func(valueTally) bool { return true }); len(got) != 0 {
+		t.Errorf("带字面 * 的命令行不应并成模板: %v", got)
+	}
+}

@@ -168,3 +168,40 @@ func TestExistingCmdLineContainsStillLoads(t *testing.T) {
 		t.Error("已有 contains 条件应照常抑制")
 	}
 }
+
+// 自身命令行到了 agent 的截断上限就当看不全：用空白把尾巴挤出截断线不能混进模板
+func TestTokensSelfTruncation(t *testing.T) {
+	conds := []Condition{{Field: "process.cmd_line", Op: "tokens", Value: "bash -c /opt/a.sh"}}
+	if !Matches(conds, cmdEvent("bash -c /opt/a.sh")) {
+		t.Fatal("原样应命中")
+	}
+	padded := "bash -c /opt/a.sh" + strings.Repeat(" ", cmdLineMax)
+	if Matches(conds, cmdEvent(padded[:cmdLineMax])) {
+		t.Error("到截断上限的命令行不应命中")
+	}
+	if Matches(conds, cmdEvent("bash -c /opt/a.sh\n/opt/b.sh")) || Matches([]Condition{{Field: "process.cmd_line", Op: "tokens", Value: "sh -c /opt/a.sh /opt/b.sh"}}, cmdEvent("sh -c /opt/a.sh\n/opt/b.sh")) {
+		t.Error("带换行的命令行不应命中")
+	}
+}
+
+// * 不顶替脚本参数，也不顶替紧跟其后的代码
+func TestTokensWildcardNeverCoversScript(t *testing.T) {
+	for tpl, cmd := range map[string]string{
+		"bash * *":           "bash -c /tmp/evil",
+		"cmd.exe * *":        "cmd.exe /r evil.exe",
+		"powershell.exe * *": "powershell.exe /e AAAA",
+		"* a":                "x a",
+	} {
+		if Matches([]Condition{{Field: "process.cmd_line", Op: "tokens", Value: tpl}}, cmdEvent(cmd)) {
+			t.Errorf("%q 不应命中 %q", tpl, cmd)
+		}
+	}
+	if !Matches([]Condition{{Field: "process.cmd_line", Op: "tokens", Value: "bash * *"}}, cmdEvent("bash /opt/a.sh prod")) {
+		t.Error("普通参数应命中")
+	}
+	for _, tpl := range []string{"cmd.exe /r *", "powershell.exe /e *"} {
+		if ValidateTokens(tpl) == nil {
+			t.Errorf("%q 应被拒绝", tpl)
+		}
+	}
+}
