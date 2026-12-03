@@ -60,6 +60,20 @@ func TestGraphRoundTrip(t *testing.T) {
 	}
 }
 
+// 无边或空图必须序列化成空数组 [] 而不是 null，避免前端渲染崩溃。
+func TestGraphEmptySlicesSerializeAsArray(t *testing.T) {
+	g := &Graph{}
+	g.ensureNode("alert:1", "alert", "审计记录被改或被删")
+	raw := string(g.raw())
+	if raw != `{"nodes":[{"id":"alert:1","type":"alert","label":"审计记录被改或被删"}],"edges":[],"overflow":0}` {
+		t.Fatalf("无边图序列化错误: %s", raw)
+	}
+	empty := string((&Graph{}).raw())
+	if empty != `{"nodes":[],"edges":[],"overflow":0}` {
+		t.Fatalf("空图序列化错误: %s", empty)
+	}
+}
+
 // 损坏的 JSON 不应 panic，退回空图。
 func TestParseGraphGarbage(t *testing.T) {
 	g := parseGraph(json.RawMessage(`{invalid`))

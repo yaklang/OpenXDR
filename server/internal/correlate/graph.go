@@ -31,6 +31,12 @@ func parseGraph(raw json.RawMessage) *Graph {
 }
 
 func (g *Graph) raw() json.RawMessage {
+	if g.Nodes == nil {
+		g.Nodes = []Node{}
+	}
+	if g.Edges == nil {
+		g.Edges = []Edge{}
+	}
 	data, _ := json.Marshal(g)
 	return data
 }
