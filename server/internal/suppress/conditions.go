@@ -60,6 +60,9 @@ func Validate(conds []Condition) error {
 			return fmt.Errorf("命令行字段 %s 不能用 %s：在命令里拼一句同样的片段就能绕过，请改用 equals（整条命令）或 tokens（按词匹配，* 代表任意一个词）", c.Field, c.Op)
 		}
 		if c.Op == "tokens" {
+			if !isCmdLine(c.Field) {
+				return fmt.Errorf("tokens 只用于命令行字段（如 process.cmd_line），%s 请用 equals", c.Field)
+			}
 			if err := ValidateTokens(c.Value); err != nil {
 				return err
 			}
@@ -80,7 +83,11 @@ func ImageFieldOf(cmdField string) string {
 
 // Bypassable 命令行字段上的子串条件：攻击者在命令里加一句注释或无用参数带上这段片段，就能让规则在这台主机上失声
 func Bypassable(c Condition) bool {
-	return (c.Field == "cmd_line" || strings.HasSuffix(c.Field, ".cmd_line")) && (c.Op == "contains" || c.Op == "endswith")
+	return isCmdLine(c.Field) && (c.Op == "contains" || c.Op == "endswith")
+}
+
+func isCmdLine(field string) bool {
+	return field == "cmd_line" || strings.HasSuffix(field, ".cmd_line")
 }
 
 // AnyBypassable 条件里是否有可被拼接绕过的命令行子串条件
@@ -166,9 +173,9 @@ func tokensMatch(want []string, v string) bool {
 }
 
 // TokensCover tokens 模板 tpl 是否不比 other 窄：other 是 equals 的整条命令或另一个 tokens 模板，
-// 凡 other 能压的命令行 tpl 都能压。与 tokensMatch 同样区分大小写：不区分会把实际压不住的草案误判成已覆盖
+// 凡 other 能压的命令行 tpl 都能压。条件编译时模板与事件值都转小写，匹配不区分大小写，这里同一口径
 func TokensCover(tpl, other string) bool {
-	want, got := strings.Fields(tpl), strings.Fields(other)
+	want, got := strings.Fields(strings.ToLower(tpl)), strings.Fields(strings.ToLower(other))
 	if len(want) == 0 || len(want) != len(got) || strings.HasSuffix(strings.TrimSpace(other), "…") {
 		return false
 	}

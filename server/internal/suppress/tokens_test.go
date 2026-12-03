@@ -93,7 +93,7 @@ func TestTokensCover(t *testing.T) {
 		want       bool
 	}{
 		{"nc -z 127.0.0.1 *", "nc -z 127.0.0.1 80", true},
-		{"nc -z 127.0.0.1 *", "NC -z 127.0.0.1 *", false}, // 与 tokensMatch 一样区分大小写
+		{"nc -z 127.0.0.1 *", "NC -z 127.0.0.1 *", true}, // 匹配不区分大小写，覆盖判定同一口径
 		{"nc -z * *", "nc -z 127.0.0.1 *", true},
 		{"nc -z 127.0.0.1 *", "nc -z * 80", false},
 		{"nc -z 127.0.0.1 *", "nc -z 127.0.0.1 80 81", false},
@@ -123,27 +123,28 @@ func TestValidateTokensAndBypass(t *testing.T) {
 		}
 	}
 	bad := map[string][]Condition{
-		"空模板":          {{Field: "process.cmd_line", Op: "tokens", Value: "   "}},
-		"首词 *":         {{Field: "process.cmd_line", Op: "tokens", Value: "* /etc/passwd"}},
-		"全是 *":         {{Field: "process.cmd_line", Op: "tokens", Value: "* *"}},
-		"bash -c *":    {{Field: "process.cmd_line", Op: "tokens", Value: "bash -c *"}},
-		"bash -lc *":   {{Field: "process.cmd_line", Op: "tokens", Value: "/bin/bash -lc *"}},
-		"python -c *":  {{Field: "process.cmd_line", Op: "tokens", Value: "python3 -c *"}},
-		"perl -ne *":   {{Field: "process.cmd_line", Op: "tokens", Value: "perl -ne * /etc/x"}},
-		"node --eval":  {{Field: "process.cmd_line", Op: "tokens", Value: "node --eval *"}},
-		"cmd /c *":     {{Field: "process.cmd_line", Op: "tokens", Value: "cmd.exe /C *"}},
-		"cmd /k *":     {{Field: "process.cmd_line", Op: "tokens", Value: "cmd.exe /k *"}},
-		"ps -Command":  {{Field: "process.cmd_line", Op: "tokens", Value: "powershell.exe -NoProfile -Command *"}},
-		"ps -enc":      {{Field: "process.cmd_line", Op: "tokens", Value: "powershell -ENC *"}},
-		"ps -Encoded":  {{Field: "process.cmd_line", Op: "tokens", Value: "pwsh -EncodedCommand *"}},
-		"ps -e":        {{Field: "process.cmd_line", Op: "tokens", Value: "powershell -e *"}},
-		"eval *":       {{Field: "process.cmd_line", Op: "tokens", Value: "sh -x eval *"}},
-		"cmd contains": {{Field: "process.cmd_line", Op: "contains", Value: "/etc/locale.conf"}},
-		"cmd endswith": {{Field: "process.cmd_line", Op: "endswith", Value: "127.0.0.1 80"}},
-		"父进程 contains": {{Field: "process.parent_process.cmd_line", Op: "contains", Value: "x"}},
-		"缺可执行路径":       {{Field: "process.cmd_line", Op: "tokens", Value: "nc -z 127.0.0.1 *"}},
-		"路径不是 equals":  {{Field: "process.cmd_line", Op: "tokens", Value: "nc -z 127.0.0.1 *"}, {Field: "process.file.path", Op: "endswith", Value: "/nc"}},
-		"路径层级不对":       {{Field: "process.parent_process.cmd_line", Op: "tokens", Value: "node * build"}, {Field: "process.file.path", Op: "equals", Value: "/usr/bin/node"}},
+		"空模板":            {{Field: "process.cmd_line", Op: "tokens", Value: "   "}},
+		"非命令行字段用 tokens": {{Field: "query.hostname", Op: "tokens", Value: "a.example.com"}},
+		"首词 *":           {{Field: "process.cmd_line", Op: "tokens", Value: "* /etc/passwd"}},
+		"全是 *":           {{Field: "process.cmd_line", Op: "tokens", Value: "* *"}},
+		"bash -c *":      {{Field: "process.cmd_line", Op: "tokens", Value: "bash -c *"}},
+		"bash -lc *":     {{Field: "process.cmd_line", Op: "tokens", Value: "/bin/bash -lc *"}},
+		"python -c *":    {{Field: "process.cmd_line", Op: "tokens", Value: "python3 -c *"}},
+		"perl -ne *":     {{Field: "process.cmd_line", Op: "tokens", Value: "perl -ne * /etc/x"}},
+		"node --eval":    {{Field: "process.cmd_line", Op: "tokens", Value: "node --eval *"}},
+		"cmd /c *":       {{Field: "process.cmd_line", Op: "tokens", Value: "cmd.exe /C *"}},
+		"cmd /k *":       {{Field: "process.cmd_line", Op: "tokens", Value: "cmd.exe /k *"}},
+		"ps -Command":    {{Field: "process.cmd_line", Op: "tokens", Value: "powershell.exe -NoProfile -Command *"}},
+		"ps -enc":        {{Field: "process.cmd_line", Op: "tokens", Value: "powershell -ENC *"}},
+		"ps -Encoded":    {{Field: "process.cmd_line", Op: "tokens", Value: "pwsh -EncodedCommand *"}},
+		"ps -e":          {{Field: "process.cmd_line", Op: "tokens", Value: "powershell -e *"}},
+		"eval *":         {{Field: "process.cmd_line", Op: "tokens", Value: "sh -x eval *"}},
+		"cmd contains":   {{Field: "process.cmd_line", Op: "contains", Value: "/etc/locale.conf"}},
+		"cmd endswith":   {{Field: "process.cmd_line", Op: "endswith", Value: "127.0.0.1 80"}},
+		"父进程 contains":   {{Field: "process.parent_process.cmd_line", Op: "contains", Value: "x"}},
+		"缺可执行路径":         {{Field: "process.cmd_line", Op: "tokens", Value: "nc -z 127.0.0.1 *"}},
+		"路径不是 equals":    {{Field: "process.cmd_line", Op: "tokens", Value: "nc -z 127.0.0.1 *"}, {Field: "process.file.path", Op: "endswith", Value: "/nc"}},
+		"路径层级不对":         {{Field: "process.parent_process.cmd_line", Op: "tokens", Value: "node * build"}, {Field: "process.file.path", Op: "equals", Value: "/usr/bin/node"}},
 	}
 	for name, c := range bad {
 		if Validate(c) == nil {
