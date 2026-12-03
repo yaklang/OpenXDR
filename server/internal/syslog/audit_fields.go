@@ -26,7 +26,7 @@ func withAuditFields(raw []byte, msg Message) []byte {
 	}
 	fields := map[string]any{"type": h[1], "timestamp": h[2], "serial": h[3], "record_scope": "single_record"}
 	allowed := map[string]bool{}
-	for _, key := range strings.Fields("arch syscall success pid ppid auid uid euid gid egid ses tty comm exe op key res") {
+	for _, key := range strings.Fields("arch syscall success pid ppid auid uid euid gid egid ses tty comm exe op key res audit_enabled old") {
 		allowed[key] = true
 	}
 	seen := map[string]bool{}
