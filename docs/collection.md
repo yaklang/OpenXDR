@@ -166,7 +166,9 @@ server 原样落库）；sensor 与 syslog 的归一化在 **server 侧**完成�
   以及登记时的父进程（`process.parent_process.{uid,name,file.path,cmd_line}` 与信封 `parent_process_guid`，
   父 pid 已被复用的不认）。server 据此让 cmdorigin 把指令写的文件挂到指令上，抑制条件的 `ancestor.*`
   沿父进程 GUID 回溯（`suppress.HasLineage`）。写完就退出、pid 已复用、启动事件还没处理到、
-  轮询降级（注册表不共享）时查不到，这些字段留空，不拿别的进程顶替
+  轮询降级（注册表不共享）时查不到，这些字段留空，不拿别的进程顶替。
+  已知限制：fanotify 只给 pid，进程创建时间跨 exec 不变——写完立刻原地 exec 成别的程序时，
+  事件带的是 exec 之后那个程序的身份（可执行文件与进程名原本就是事后读 `/proc`，同样如此）；父进程与祖先链不受影响
 - **inotify 路径**（fanotify 不可用时干净回落）：启动时递归 add_watch
   （限深 `MAX_DEPTH=4`，防大目录 watch 爆炸），运行中 `IN_CREATE|IN_ISDIR`
   动态补挂新子目录；无进程上下文（inotify 不提供）（`fswatch.rs:31,164`）
