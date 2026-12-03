@@ -142,7 +142,7 @@ func (c *Closer) close(ctx context.Context, inc *ent.Incident, now time.Time) (b
 			sigma.WithActor(raw, *ev.Username)
 		}
 		var lineage []map[string]any
-		if ev.ClassUID == 1007 && c.Store.NeedsLineage() {
+		if suppress.HasLineage(ev.ClassUID) && c.Store.NeedsLineage() {
 			lineage = suppress.ResolveLineageEnt(ctx, c.DB, a.AssetID, ev.ParentProcessGUID, ev.Ts, raw)
 		}
 		id := c.Store.CoveringWithLineage(a.RuleID, a.AssetID, raw, lineage, now)

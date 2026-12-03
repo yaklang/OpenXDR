@@ -299,7 +299,7 @@ func (b *backtest) tally(ctx context.Context, q suppress.RowQuerier, p pass) {
 	for _, c := range p.candidates {
 		text := summary(c.doc)
 		var lineage []map[string]any
-		if len(c.alertHits) > 0 && c.class == 1007 && b.needsLineage {
+		if len(c.alertHits) > 0 && suppress.HasLineage(c.class) && b.needsLineage {
 			lineage = suppress.ResolveLineage(ctx, q, c.assetID, c.parentGUID, c.ts, c.doc)
 		}
 		for _, r := range c.alertHits {

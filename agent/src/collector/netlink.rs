@@ -67,6 +67,8 @@ pub fn spawn(agent_id: String, tx: EventSink) -> io::Result<()> {
     // 注册表在订阅之外持有：静默重建只换套接字，已登记的进程 GUID 不丢，退出事件照样配得上启动
     let registry = Arc::new(Mutex::new(super::seeded_registry()));
     let worker = start(&agent_id, &tx, &registry)?;
+    // 订阅成功才登记：文件监控按 pid 回查写入者用的就是这张表
+    super::registry::publish(&registry);
     let probe = registry.clone();
     super::liveness::spawn(
         tx.clone(),

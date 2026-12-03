@@ -13,7 +13,9 @@
 //!
 //! - fanotify（优先）：FAN_REPORT_FID 模式（内核 >= 5.9）覆盖建/删/改/移动，
 //!   事件元数据自带肇事者 pid——回填 /proc 解析出 exe/comm/属主，
-//!   让文件事件能回答"谁改的"。fanotify_init 需要 CAP_SYS_ADMIN，
+//!   让文件事件能回答"谁改的"。写入者还活着、且进程采集（eBPF / netlink）登记过它时，
+//!   再从进程注册表补 GUID、命令行、平台指令与父进程，server 才能按指令豁免、按血缘判断；
+//!   查不到就留空，不猜。fanotify_init 需要 CAP_SYS_ADMIN，
 //!   句柄解析路径另需 CAP_DAC_READ_SEARCH（root 通常两者兼有）。
 //! - inotify（兜底）：无进程上下文（那是 fanotify/audit 的领域），事件只有
 //!   路径与动作——够用：这些路径上的任何写入本身就值得一条告警。
@@ -30,6 +32,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::pb::AgentEvent;
 
 use super::liveness::{Stop, Worker};
+use super::registry::Known;
 use super::{EventSink, username_of};
 
 /// OCSF File System Activity
@@ -1463,7 +1466,7 @@ fn file_event(agent_id: &str, path: &str, activity: u8) -> AgentEvent {
         "activity_id": activity,
         "file": { "path": path },
     });
-    base_event(agent_id, raw, String::new())
+    base_event(agent_id, raw, String::new(), None, None)
 }
 
 /// fanotify 路径的事件：按元数据里的肇事者 pid 回填进程上下文。
@@ -1489,10 +1492,66 @@ fn file_event_proc(agent_id: &str, path: &str, activity: u8, pid: u32) -> AgentE
     if let Some(Some(session)) = super::sshsession::of(pid, None) {
         raw["login_session"] = (*session).clone();
     }
-    base_event(agent_id, raw, username)
+    let (guid, parent_guid) = match registered(pid) {
+        Some((me, parent)) => with_registered(&mut raw, &me, parent.as_ref()),
+        None => (None, None),
+    };
+    base_event(agent_id, raw, username, guid, parent_guid)
 }
 
-fn base_event(agent_id: &str, raw: serde_json::Value, username: String) -> AgentEvent {
+/// 写入者在进程注册表里的身份与登记时的父进程。先按创建时间确认 pid 上还是登记过的那个进程实例，
+/// 再要求注册表里同一个 GUID：写完就退出、pid 已复用、还没处理到它的启动事件、轮询降级（注册表不共享）
+/// 时都查不到，字段留空，不拿别的进程顶替
+fn registered(pid: u32) -> Option<(Known, Option<Known>)> {
+    let guid = crate::process_identity::current(pid)?;
+    let registry = super::registry::live()?
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let me = registry.known(pid).filter(|k| k.guid == guid)?;
+    Some((me, registry.parent_of(pid)))
+}
+
+/// 补上注册表里的进程上下文：GUID、命令行、平台指令与父进程（名字、路径、命令行、GUID），
+/// 与进程事件同一写法。返回事件信封上的进程与父进程 GUID
+fn with_registered(
+    raw: &mut serde_json::Value,
+    me: &Known,
+    parent: Option<&Known>,
+) -> (Option<String>, Option<String>) {
+    let proc = &mut raw["process"];
+    proc["uid"] = me.guid.to_string().into();
+    if let Some(cmd_line) = &me.cmd_line {
+        proc["cmd_line"] = cmd_line.as_str().into();
+    }
+    if let Some(p) = parent {
+        let pp = &mut proc["parent_process"];
+        pp["uid"] = p.guid.to_string().into();
+        if !p.name.is_empty() {
+            pp["name"] = p.name.as_str().into();
+        }
+        if let Some(exe) = &p.exe {
+            pp["file"] = serde_json::json!({ "path": exe });
+        }
+        if let Some(cmd_line) = &p.cmd_line {
+            pp["cmd_line"] = cmd_line.as_str().into();
+        }
+    }
+    if let Some(id) = &me.command {
+        raw["platform_command"] = serde_json::json!({ "uid": id.as_ref() });
+    }
+    (
+        Some(me.guid.to_string()),
+        parent.map(|p| p.guid.to_string()),
+    )
+}
+
+fn base_event(
+    agent_id: &str,
+    raw: serde_json::Value,
+    username: String,
+    process_guid: Option<String>,
+    parent_process_guid: Option<String>,
+) -> AgentEvent {
     AgentEvent {
         agent_id: agent_id.to_string(),
         ts_unix_ns: SystemTime::now()
@@ -1500,8 +1559,8 @@ fn base_event(agent_id: &str, raw: serde_json::Value, username: String) -> Agent
             .unwrap_or_default()
             .as_nanos() as i64,
         class_uid: CLASS_FILE_ACTIVITY,
-        process_guid: String::new(),
-        parent_process_guid: String::new(),
+        process_guid: process_guid.unwrap_or_default(),
+        parent_process_guid: parent_process_guid.unwrap_or_default(),
         username,
         conn_tuple: String::new(),
         raw_json: raw.to_string(),
@@ -2083,6 +2142,56 @@ mod tests {
         assert_eq!(v["process"]["pid"], pid);
         assert!(!v["process"]["name"].as_str().unwrap().is_empty());
         assert!(!v["process"]["file"]["path"].as_str().unwrap().is_empty());
+    }
+
+    #[test]
+    fn file_event_proc_takes_registered_identity() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        // 父进程用一个不会是真实 pid 的号：只在注册表里出现
+        let ppid = u32::MAX - 7;
+        let (parent_guid, guid) = {
+            super::super::registry::publish(&std::sync::Arc::new(std::sync::Mutex::new(
+                super::super::ProcessRegistry::default(),
+            )));
+            let mut reg = super::super::registry::live().unwrap().lock().unwrap();
+            let (pg, _) = reg.register(ppid, None);
+            reg.describe(ppid, "sh", Some("/bin/sh"));
+            reg.set_cmd_line(ppid, Some("sh -c openxdr-cmd"));
+            let (g, _) = reg.register(pid, Some(ppid));
+            reg.describe(pid, "sleep", Some("/usr/bin/sleep"));
+            reg.set_cmd_line(pid, Some("sleep 30"));
+            reg.annotate(pid, None, None, Some("01a1-cmd".into()));
+            (pg, g)
+        };
+        let ev = file_event_proc("agent-t", "/etc/systemd/system/x.timer", 1, pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        // 进程已退出：创建时间读不到，不再拿注册表里的登记顶替
+        let gone = file_event_proc("agent-t", "/etc/systemd/system/x.timer", 1, pid);
+
+        assert_eq!(ev.process_guid, guid.to_string());
+        assert_eq!(ev.parent_process_guid, parent_guid.to_string());
+        let v: serde_json::Value = serde_json::from_str(&ev.raw_json).unwrap();
+        assert_eq!(v["process"]["uid"], guid.to_string());
+        assert_eq!(v["process"]["cmd_line"], "sleep 30");
+        assert_eq!(
+            v["process"]["parent_process"]["uid"],
+            parent_guid.to_string()
+        );
+        assert_eq!(v["process"]["parent_process"]["file"]["path"], "/bin/sh");
+        assert_eq!(
+            v["process"]["parent_process"]["cmd_line"],
+            "sh -c openxdr-cmd"
+        );
+        assert_eq!(v["platform_command"]["uid"], "01a1-cmd");
+
+        assert!(gone.process_guid.is_empty() && gone.parent_process_guid.is_empty());
+        let v: serde_json::Value = serde_json::from_str(&gone.raw_json).unwrap();
+        assert!(v["process"].get("uid").is_none() && v.get("platform_command").is_none());
     }
 
     #[test]
