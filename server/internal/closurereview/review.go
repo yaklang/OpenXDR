@@ -309,7 +309,7 @@ func (m *material) hosts() []benignHost {
 
 func eligible(inc *ent.Incident) bool {
 	p := inc.ClosureProposal
-	if inc.Status != "triaged" || inc.TriagedAt == nil || manuallyHeld(inc) || p == nil || (p.Status != "false_positive" && p.Status != "authorized") || p.ReportID == nil || p.GroupID == uuid.Nil || p.SessionID == uuid.Nil || p.At.Before(*inc.TriagedAt) || p.EvidenceKey != triage.IncidentEvidenceKey(inc) || p.VerdictHash == "" || p.VerdictHash != VerdictHash(inc.AiVerdict) {
+	if inc.Status != "triaged" || inc.TriagedAt == nil || manuallyHeld(inc) || p == nil || p.Status != "false_positive" || p.ReportID == nil || p.GroupID == uuid.Nil || p.SessionID == uuid.Nil || p.At.Before(*inc.TriagedAt) || p.EvidenceKey != triage.IncidentEvidenceKey(inc) || p.VerdictHash == "" || p.VerdictHash != VerdictHash(inc.AiVerdict) {
 		return false
 	}
 	for _, at := range []*time.Time{inc.EvidenceAt, inc.UrgentAt} {
@@ -728,9 +728,6 @@ func (r *Reviewer) Review(ctx context.Context, id uuid.UUID) (bool, error) {
 	if approved {
 		now := time.Now()
 		status := "false_positive"
-		if m.Proposal != nil && m.Proposal.Status == "authorized" {
-			status = "authorized"
-		}
 		source := "ai_review"
 		resolution := "独立结案审计：" + d.Reason + "；正面证据：" + d.PositiveEvidence
 		switch {

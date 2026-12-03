@@ -150,13 +150,15 @@ func classify(inc *ent.Incident, humanUsers map[string]bool) kind {
 	switch inc.Status {
 	case "closed":
 		return tp
+	case "authorized":
+		// 授权活动有期限而抑制是长期的：既不作为真实攻击阻断误报草案，也不计入误报数推动抑制草案
+		return ignored
 	case "open", "triaged":
 		if verdictOf(inc) == "benign" {
 			return aiBenign
 		}
 		return pending
-	case "false_positive", "authorized":
-		// 授权活动不作为真实攻击阻断草案；仅独立人工标的 authorized 计入可降噪样本（AI 自动结案与原样采纳建议仍排除）
+	case "false_positive":
 	default:
 		return ignored
 	}

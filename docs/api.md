@@ -366,7 +366,7 @@ JSON 保留原值，结构为 `{schemaVersion, exportedAt, filters, count, items
 ### 事件订阅与工单回写
 
 集成增加 `tickets:write` 和 `incidents:resolve` scope。启用回写还必须在集成管理中设置
-`resolutionEnabled=true`、`allowedResolutions`（closed/authorized/false_positive/open 的子集）。外部消费事件接口与 Webhook 推送新增终态枚举 `authorized`。
+`resolutionEnabled=true`、`allowedResolutions`（closed/authorized/false_positive/open 的子集）。外部消费事件接口与 Webhook 推送新增终态枚举 `authorized`（向后注意：老消费者若对 `status` 做严格枚举校验请先适配；未勾选 `authorized` 的旧集成仍不会收到或允许 `authorized` 回写）。
 恶意判定按误报关闭还需要 `allowMaliciousFalsePositive` 和调用方 `confirmMalicious=true`。
 
 - `PUT /api/integration/v1/incidents/{id}/tickets/{externalId}`：`{url,status,title}`，只修改本集成工单关联，不改变事件状态。

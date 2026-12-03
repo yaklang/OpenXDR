@@ -88,16 +88,16 @@ func TestClassifyIsolatesNonNilResolutionSourceAndRequiresHumanUser(t *testing.T
 	if got := classify(&ent.Incident{Status: "closed", ResolvedBy: strPtr("ai_reviewer"), ResolutionSource: strPtr("ai_review")}, humans); got != tp {
 		t.Fatalf("closed 事件无论来源都应按 tp 阻断误报统计，实得 %v", got)
 	}
-	if got := classify(&ent.Incident{Status: "authorized", ResolvedBy: strPtr("alice")}, humans); got != fp {
-		t.Fatalf("独立人工标的 authorized 应计为可降噪样本 fp，实得 %v", got)
+	if got := classify(&ent.Incident{Status: "authorized", ResolvedBy: strPtr("alice")}, humans); got != ignored {
+		t.Fatalf("authorized 有期限，既不当 tp 阻断也不当 fp 推长期抑制，实得 %v", got)
 	}
-	if got := classify(&ent.Incident{Status: "authorized", ResolvedBy: strPtr("system"), ResolutionSource: strPtr("ops_session")}, humans); got != autoClosed {
-		t.Fatalf("system 自动结案的 authorized 应计为 autoClosed（不推动也不阻断草案），实得 %v", got)
+	if got := classify(&ent.Incident{Status: "authorized", ResolvedBy: strPtr("system"), ResolutionSource: strPtr("ops_session")}, humans); got != ignored {
+		t.Fatalf("system 自动结案的 authorized 应为 ignored，实得 %v", got)
 	}
-	if got := classify(&ent.Incident{Status: "authorized", ResolvedBy: strPtr("alice"), ResolutionSource: strPtr("ai_proposal")}, humans); got != aiProposal {
-		t.Fatalf("原样采纳建议的 authorized 应计为 aiProposal，实得 %v", got)
+	if got := classify(&ent.Incident{Status: "authorized", ResolvedBy: strPtr("alice"), ResolutionSource: strPtr("ai_proposal")}, humans); got != ignored {
+		t.Fatalf("原样采纳建议的 authorized 应为 ignored，实得 %v", got)
 	}
 	if got := classify(&ent.Incident{Status: "authorized", ResolvedBy: strPtr("alice"), ResolutionSource: strPtr("external_integration")}, humans); got != ignored {
-		t.Fatalf("外部回写的 authorized 应隔离为 ignored，实得 %v", got)
+		t.Fatalf("外部回写的 authorized 应为 ignored，实得 %v", got)
 	}
 }
