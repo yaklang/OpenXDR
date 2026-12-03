@@ -15,6 +15,8 @@ func TestNormalizeTarget(t *testing.T) {
 		{"block_network", " 45.9.148.10 "}:         "45.9.148.10",
 		{"block_network", "45.9.148.0/24"}:         "45.9.148.0/24",
 		{"block_network", "C2.Example.COM."}:       "c2.example.com",
+		{"block_network", "::ffff:45.9.148.10"}:    "45.9.148.10",
+		{"block_network", "::ffff:45.9.148.0/120"}: "45.9.148.0/24",
 		{"unblock_network", "10.0.0.0/8"}:          "10.0.0.0/8",
 		{"quarantine_file", "/tmp/x.sh"}:           "/tmp/x.sh",
 		{"restore_file", `C:\Users\a\evil.exe`}:    `C:\Users\a\evil.exe`,
@@ -31,11 +33,18 @@ func TestNormalizeTarget(t *testing.T) {
 		}
 	}
 	bad := map[[2]string]string{
-		{"block_network", ""}:                    "未指定",
-		{"block_network", "10.0.0.0/8"}:          "过宽",
-		{"block_network", "10.1.1.0/24"}:         "server",
-		{"block_network", "2001:db8::9"}:         "server",
-		{"block_network", "127.0.0.1"}:           "不能封锁",
+		{"block_network", ""}:            "未指定",
+		{"block_network", "10.0.0.0/8"}:  "过宽",
+		{"block_network", "10.1.1.0/24"}: "server",
+		{"block_network", "2001:db8::9"}: "server",
+		{"block_network", "127.0.0.1"}:   "不能封锁",
+		// IPv4 映射写法不能绕过自保、回环与范围检查
+		{"block_network", "::ffff:10.1.1.199"}:   "server",
+		{"block_network", "::ffff:10.1.1.0/120"}: "server",
+		{"block_network", "::ffff:127.0.0.1"}:    "不能封锁",
+		{"block_network", "::ffff:10.0.0.0/104"}: "过宽",
+		{"block_network", "::/48"}:               "不能封锁",
+		{"block_network", "fe80::1%eth0"}:        "不能封锁",
 		{"block_network", "evil';drop"}:          "IP、网段或域名",
 		{"block_network", "localhost"}:           "IP、网段或域名",
 		{"quarantine_file", "relative/x"}:        "绝对路径",
