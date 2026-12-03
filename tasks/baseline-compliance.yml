@@ -13,7 +13,14 @@ approval_timeout: 10m
 prompt: |
   按 CIS 常见项抽查本组主机的安全基线（只读）：
   1. SSH：`sshd -T 2>/dev/null | grep -Ei 'permitrootlogin|passwordauthentication|permitemptypasswords|x11forwarding|maxauthtries|clientaliveinterval'`。
-  2. 防火墙：`nft list ruleset | head -50` 或 `iptables -S | head -50`、`ufw status`、`firewall-cmd --state`；Windows：`Get-NetFirewallProfile | Select Name,Enabled`。
+  2. 防火墙：`iptables -S INPUT`、`ip6tables -S INPUT`；`nft list chains` 找出 `hook input` 的 base chain，再逐条 `nft list chain <family> <table> <chain>`；
+     `ufw status`；`firewall-cmd --state`（运行中再看 `--get-active-zones`、`--list-all`）；Windows：`Get-NetFirewallProfile | Select Name,Enabled`。
+     规则输出不要加 head 等截断。判定口径：
+     - 链的有效默认动作：末尾有不带任何匹配条件（无 -s/-d/-i/-o/-p/-m 等）的 `-j DROP` / `-j REJECT` 时以它为准；`--reject-with` 是目标参数不是匹配条件，
+       `-j REJECT --reject-with icmp-host-prohibited`（CentOS/RHEL 默认）仍算无条件兜底。兜底有效的前提是它之前没有无条件放行所有流量的 ACCEPT。
+     - 只有 policy ACCEPT 且没有这种兜底才算「全放行」。nft 同一 input hook 可能有多条 base chain，包依次经过每条，任一条默认拒绝或兜底拒绝即有效，
+       不能因为另一条 policy accept 判全放行。IPv4 与 IPv6 分开判断。
+     - 看不清（如末尾跳进自定义链）或结果标记 truncated 时判「无法验证」，不得判全放行。
   3. 强制访问控制：`getenforce`、`aa-status --enabled`。
   4. 口令与锁定策略：/etc/login.defs 的 PASS_MAX_DAYS，pam_faillock / pam_tally2 配置；Windows：`net accounts`。
   5. 文件权限：/etc/shadow、/etc/passwd、/etc/sudoers 的权限；`find / -xdev -type d -perm -0002 ! -perm -1000 2>/dev/null | head`（无粘滞位的全局可写目录）。

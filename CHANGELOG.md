@@ -29,6 +29,13 @@
   - agent 读容器名时只看默认的 `/var/lib/docker`，dockerd 数据目录挪到数据盘的机器上容器清单没有名字，平台节点照样认不出；
     现在按 `/etc/docker/daemon.json` 的 `data-root`（或 `graph`）、dockerd 启动参数 `--data-root` / `-g` 找数据目录。
 
+- **软件清单（Linux，RPM）**：单个非标准 SOURCERPM（如以 `-src.rpm` 结尾）不再让整份清单作废。认不出源码包时保留该软件包、源码字段留空；
+  名称或版本无效的行跳过，跳过时采集状态降级，并注明跳过条数与第一个包名。
+- **安全基线抽查**：防火墙按链的有效默认动作判定——链末尾不带匹配条件的 DROP / REJECT 算兜底拒绝（`--reject-with` 是目标参数，不算匹配条件），
+  nft 同一 input 钩子上的多条链任一条拒绝即有效，IPv4 与 IPv6 分开判断；规则输出不再截断，看不清的判「无法验证」。
+  此前 CentOS/RHEL 默认的 `-j REJECT --reject-with icmp-host-prohibited` 兜底被 `| head -50` 截掉，误报「INPUT 全放行」。
+  `nft list chains`、`ufw status`、`firewall-cmd --state` / `--list-all` / `--get-active-zones` 现可作为只读命令直接执行。
+  升级前已产生的「防火墙全放行」误报待办和相关记忆需手动关闭、删除。
 - **待办复核**：检查命令可以用 `echo` 输出固定标题或退出码。`echo` 写出的文字不能作为证据，和真实输出在同一行也不行；`printf`、带变量或经管道处理的 `echo` 仍不接受。
 - **通知**：推送失败累计耗时达到 30 秒就结束本轮，避免 Webhook 卡住时长时间堵住其他通知；被立刻拒收的消息通常不会挡住后面的通知。
 - **主机接入**：已登记但没有分组的主机用令牌接入被拒时，会提示先由平台管理员归组，不再误报「已在其他组」。
