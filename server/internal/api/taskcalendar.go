@@ -29,6 +29,8 @@ const (
 	// 推算的计划格子总数上限，超出就截断并告知
 	calendarMaxPlanned = 3000
 	calendarMaxRuns    = 5000
+	// 高频任务按天计数时最多读这么多条运行（只取几列）
+	calendarMaxDayRuns = 50000
 	// 没有运行记录可参考时，计划格子按这么长画
 	calendarDefaultDuration = 5 * time.Minute
 )
@@ -164,18 +166,36 @@ func buildCalendar(r *http.Request, db *ent.Client, tasks []*ent.Task, groups []
 		}
 	}
 
-	// 跨过 from 的长运行也要画出来；运行不会超过一天，往前多看一天即可
-	rq := db.TaskRun.Query().Where(taskrun.TaskIDIn(ids...), taskrun.StartedAtGTE(from.Add(-24*time.Hour)), taskrun.StartedAtLT(to))
-	if visible != nil {
-		rq = rq.Where(taskrun.GroupIDIn(slices.Collect(maps.Keys(visible))...))
+	// 高频任务的运行只按天计数：单独查、只取计数用的列，不挤占逐条格子的额度。
+	// 跨过 from 的长运行也要画出来；运行不会超过一天，往前多看一天即可。超限时留最近的。
+	var slotIDs, dayIDs []string
+	for _, id := range ids {
+		if frequent[id] {
+			dayIDs = append(dayIDs, id)
+		} else {
+			slotIDs = append(slotIDs, id)
+		}
 	}
-	runs, err := rq.Order(ent.Asc(taskrun.FieldStartedAt)).Limit(calendarMaxRuns + 1).All(ctx)
+	runsOf := func(ids []string, limit int, fields ...string) ([]*ent.TaskRun, error) {
+		rq := db.TaskRun.Query().Where(taskrun.TaskIDIn(ids...), taskrun.StartedAtGTE(from.Add(-24*time.Hour)), taskrun.StartedAtLT(to))
+		if visible != nil {
+			rq = rq.Where(taskrun.GroupIDIn(slices.Collect(maps.Keys(visible))...))
+		}
+		found, err := rq.Order(ent.Desc(taskrun.FieldStartedAt)).Limit(limit + 1).Select(fields...).All(ctx)
+		if len(found) > limit {
+			found, out.Truncated = found[:limit], true
+		}
+		return found, err
+	}
+	runs, err := runsOf(slotIDs, calendarMaxRuns)
 	if err != nil {
 		return out, err
 	}
-	if len(runs) > calendarMaxRuns {
-		runs, out.Truncated = runs[:calendarMaxRuns], true
+	dayRuns, err := runsOf(dayIDs, calendarMaxDayRuns, taskrun.FieldTaskID, taskrun.FieldGroupID, taskrun.FieldStartedAt, taskrun.FieldFinishedAt, taskrun.FieldStatus)
+	if err != nil {
+		return out, err
 	}
+	runs = append(runs, dayRuns...)
 	var sessions []uuid.UUID
 	for _, x := range runs {
 		if x.SessionID != nil && !frequent[x.TaskID] {
