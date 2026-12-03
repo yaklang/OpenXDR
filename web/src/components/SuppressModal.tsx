@@ -51,7 +51,8 @@ function SuppressForm({ formId, alerts, assetId, setBusy, onClose }: { formId: s
   const imageFor = new Map(alerts.map(a => [a.ruleId, imageOf(a.event)] as const).reverse())
   const narrow = Form.useWatch('narrow', form)
   const cmdMode = Form.useWatch('cmdMode', form)
-  const hasCmdLine = rules.some(([id]) => conditionOf.get(id)?.field === CMD_LINE)
+  // 按词匹配要连同可执行路径一起提，告警里没有路径就不给这个选项（后端会拒）
+  const hasCmdLine = rules.some(([id]) => conditionOf.get(id)?.field === CMD_LINE && Boolean(imageFor.get(id)))
 
   const conditionsFor = (ruleId: string, v: { narrow: boolean; cmdMode: string; tpl?: Record<string, string> }): SuppressCondition[] | undefined => {
     const c = v.narrow ? conditionOf.get(ruleId) : null
