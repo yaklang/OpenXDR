@@ -153,6 +153,7 @@ paths:
           - open
           - triaged
           - closed
+          - authorized
           - false_positive
       - name: createdFrom
         in: query
@@ -569,6 +570,7 @@ components:
           type: string
           enum:
           - closed
+          - authorized
           - false_positive
           - open
         note:

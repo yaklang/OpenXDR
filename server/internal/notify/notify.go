@@ -286,7 +286,7 @@ func (n *Notifier) sweep(ctx context.Context) error {
 			}
 			send, why := n.decide(inc, msg.Severity)
 			// 通知和待复核列表使用同一持久工作责任口径。
-			if usable(inc) && !inc.CreatedAt.Before(n.start) && inc.Status != "closed" && inc.Status != "false_positive" {
+			if usable(inc) && !inc.CreatedAt.Before(n.start) && inc.Status != "closed" && inc.Status != "authorized" && inc.Status != "false_positive" {
 				needed, err := n.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.Needed()).Exist(ctx)
 				if err != nil {
 					return err

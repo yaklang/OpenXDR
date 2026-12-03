@@ -78,7 +78,7 @@ usage() {
   xdr suppress <主机名> <规则 id> <理由> <天数> <条件>...
                                          提议抑制反复误报的命中（AI 审计员评审通过后生效）。条件 1–3 个，AND：
                                          字段=值（等于）、字段~=值（包含）、字段$=值（结尾），字段为事件体 dot path
-  xdr propose-close <事件 id> <false_positive|closed> <结案说明> [报告 id]
+  xdr propose-close <事件 id> <false_positive|authorized|closed> <结案说明> [报告 id]
                                          给事件提结案建议，人在事件页一键采纳
   xdr report <标题> <一句话结论> <Markdown 文件|-> [级别]
                                          保存最终报告；- 表示从 stdin 读正文；正文按 ## 结论 / ## 需要人处理 / ## 未验证 等节写；

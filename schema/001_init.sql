@@ -45,7 +45,7 @@ CREATE INDEX ON alerts (incident_id);
 CREATE TABLE incidents (
     id          UUID PRIMARY KEY,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    status      TEXT NOT NULL DEFAULT 'open',   -- open | triaged | closed | false_positive
+    status      TEXT NOT NULL DEFAULT 'open',   -- open | triaged | closed | authorized | false_positive
     graph       JSONB NOT NULL,       -- 事件图：节点（进程/连接/文件/告警）+ 边
     ai_verdict  JSONB,                -- LLM 研判：{ confidence, summary, kill_chain, actions }
     title       TEXT

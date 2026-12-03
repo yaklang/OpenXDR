@@ -56,7 +56,7 @@ func (s *Service) proposeClose(ctx context.Context, session *ent.AgentSession, a
 	if err != nil {
 		return "", err
 	}
-	if inc.Status == "closed" || inc.Status == "false_positive" {
+	if inc.Status == "closed" || inc.Status == "authorized" || inc.Status == "false_positive" {
 		return marshal(map[string]any{"status": "already_closed", "note": "事件已经结案"})
 	}
 	inGroup := alert.HasAssetWith(asset.GroupIDEQ(session.GroupID))
