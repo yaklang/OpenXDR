@@ -51,8 +51,10 @@ export function IncidentGraph({
     file: token.cyan,
     alert: token.colorError,
   }
+  const nodes = graph?.nodes ?? []
+  const edges = graph?.edges ?? []
   const columns: Record<string, GraphNode[]> = { asset: [], process: [], connection: [], file: [], alert: [] }
-  for (const node of graph.nodes) (columns[node.type] ?? columns.process).push(node)
+  for (const node of nodes) (columns[node.type] ?? columns.process).push(node)
 
   const pos = new Map<string, { x: number; y: number }>()
   let middleRow = 0
@@ -75,11 +77,11 @@ export function IncidentGraph({
   const box = useRef<HTMLDivElement>(null)
   const [view, setView] = useState({ k: 1, x: 0, y: 0 })
   const drag = useRef<{ x: number; y: number; sx: number; sy: number; moved: boolean } | null>(null)
-  const selectedNode = graph.nodes.find(n => n.id === selectedId) ?? null
+  const selectedNode = nodes.find(n => n.id === selectedId) ?? null
   const connectedIds = new Set<string>()
   if (selectedNode) {
     connectedIds.add(selectedNode.id)
-    for (const e of graph.edges) {
+    for (const e of edges) {
       if (e.from === selectedNode.id) connectedIds.add(e.to)
       if (e.to === selectedNode.id) connectedIds.add(e.from)
     }
@@ -144,7 +146,7 @@ export function IncidentGraph({
       >
       <svg width="100%" height={height}>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-        {graph.edges.map((e, i) => {
+        {edges.map((e, i) => {
           const from = pos.get(e.from)
           const to = pos.get(e.to)
           if (!from || !to) return null
@@ -161,7 +163,7 @@ export function IncidentGraph({
             : `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`
           return <path key={i} d={d} fill="none" opacity={selectedNode && !activeEdge ? 0.3 : 1} stroke={activeEdge ? colors[selectedNode.type] ?? token.colorPrimary : spawned ? colors.process : token.colorBorder} strokeWidth={activeEdge ? 2.2 : 1.5} strokeDasharray={spawned ? '4 3' : undefined} />
         })}
-        {graph.nodes.map(node => {
+        {nodes.map(node => {
           const p = pos.get(node.id)
           if (!p) return null
           const label = clip(node.label, 31)
@@ -314,7 +316,7 @@ export function IncidentGraph({
         )
       })()}
       {overflows && <Typography.Text type="secondary" style={{ display: 'block', marginTop: 6, fontSize: 12 }}>{t('graphDragHint')}</Typography.Text>}
-      {graph.overflow > 0 && <Typography.Text type="warning">{t('graphOverflow', { n: graph.overflow })}</Typography.Text>}
+      {(graph?.overflow ?? 0) > 0 && <Typography.Text type="warning">{t('graphOverflow', { n: graph.overflow })}</Typography.Text>}
     </div>
   )
 }
