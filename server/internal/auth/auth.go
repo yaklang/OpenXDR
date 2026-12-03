@@ -10,6 +10,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -29,6 +31,8 @@ import (
 const (
 	CookieName = "openxdr_session"
 	sessionTTL = 7 * 24 * time.Hour
+	// 登录只接收短 JSON；限制整个请求体，包括未知字段与尾随空白。
+	maxLoginBody = 4 << 10
 	// "wrong-password" 的 bcrypt 哈希，用户不存在时陪跑用
 	dummyHash = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
 )
@@ -178,7 +182,7 @@ func Middleware(db *ent.Client, inner http.Handler) http.Handler {
 		ctx = audit.WithActor(ctx, u.Username)
 		inner.ServeHTTP(w, r.WithContext(ctx))
 	})
-	return mux
+	return protectOrigin(mux)
 }
 
 func authenticate(db *ent.Client, r *http.Request) *ent.User {
@@ -201,11 +205,22 @@ func authenticate(db *ent.Client, r *http.Request) *ent.User {
 }
 
 func login(db *ent.Client, w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "登录请求体不能超过 4 KiB", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "无法读取登录请求体", http.StatusBadRequest)
+		}
+		return
+	}
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if json.NewDecoder(r.Body).Decode(&body) != nil {
+	if json.Unmarshal(data, &body) != nil {
 		http.Error(w, "请求体不是合法 JSON", http.StatusBadRequest)
 		return
 	}
@@ -231,22 +246,19 @@ func login(db *ent.Client, w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "用户名或密码错误", http.StatusUnauthorized)
 		return
 	}
-	loginThrottle.Clear(ip)
-
 	token := rand.Text()
 	tokenHash := sha256.Sum256([]byte(token))
-	// 顺手清掉该用户的过期会话，不留垃圾
-	_, _ = db.Session.Delete().
-		Where(session.UserIDEQ(u.ID), session.ExpiresAtLT(time.Now())).
-		Exec(ctx)
-	if err := db.Session.Create().
-		SetTokenHash(hex.EncodeToString(tokenHash[:])).
-		SetUserID(u.ID).
-		SetExpiresAt(time.Now().Add(sessionTTL)).
-		Exec(ctx); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if err := issueSession(ctx, db, u, hex.EncodeToString(tokenHash[:])); err != nil {
+		if errors.Is(err, errCredentialsChanged) {
+			loginThrottle.Fail(ip, now)
+			audit.Log(ctx, db, r, "login_failed", "", "")
+			http.Error(w, "用户名或密码错误", http.StatusUnauthorized)
+			return
+		}
+		http.Error(w, "创建登录会话失败", http.StatusInternalServerError)
 		return
 	}
+	loginThrottle.Clear(ip)
 	http.SetCookie(w, &http.Cookie{
 		Name: CookieName, Value: token, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteLaxMode,

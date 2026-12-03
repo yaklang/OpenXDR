@@ -157,7 +157,14 @@ func mapUsers(api *http.ServeMux, db *ent.Client) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		u, err := db.User.UpdateOneID(id).SetPasswordHash(string(hash)).Save(r.Context())
+		tx, err := db.Tx(r.Context())
+		if err != nil {
+			http.Error(w, "密码重置事务创建失败", http.StatusInternalServerError)
+			return
+		}
+		defer tx.Rollback()
+		// 更新持有用户行锁直到提交，与登录签发会话互斥。
+		u, err := tx.User.UpdateOneID(id).SetPasswordHash(string(hash)).Save(r.Context())
 		if ent.IsNotFound(err) {
 			http.NotFound(w, r)
 			return
@@ -166,12 +173,19 @@ func mapUsers(api *http.ServeMux, db *ent.Client) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		// 改密吊销既有会话，持有旧凭证的人立即出局
-		if _, err := db.Session.Delete().Where(entsession.UserIDEQ(id)).Exec(r.Context()); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+		// 改密、吊销及审计必须一起提交，失败时完整回滚。
+		if _, err := tx.Session.Delete().Where(entsession.UserIDEQ(id)).Exec(r.Context()); err != nil {
+			http.Error(w, "吊销登录会话失败", http.StatusInternalServerError)
 			return
 		}
-		audit.Log(r.Context(), db, r, "user_password_reset", u.Username, "")
+		if err := audit.Checked(r.Context(), tx.AuditLog.Create(), audit.Actor(r.Context()), audit.RemoteAddr(r), "user_password_reset", u.Username, ""); err != nil {
+			http.Error(w, "密码重置审计失败", http.StatusInternalServerError)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			http.Error(w, "密码重置提交失败", http.StatusInternalServerError)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 

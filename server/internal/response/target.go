@@ -49,6 +49,17 @@ func NormalizeTarget(kind, target string, protected []netip.Addr) (string, error
 		if kind == "unblock_network" || !prefix.IsValid() {
 			return target, nil // 域名在 agent 上解析，解析出的地址由 agent 自保检查
 		}
+		// ::ffff:a.b.c.d 就是那个 IPv4 地址：还原后再过下面的检查，否则回环、server 自保都能被这种写法绕过
+		if unmapped := unmapPrefix(prefix); unmapped != prefix {
+			prefix, target = unmapped, unmapped.String()
+			if unmapped.IsSingleIP() {
+				target = unmapped.Addr().String()
+			}
+		}
+		// 带区域的链路本地地址（fe80::1%eth0）只在本机有意义，网段解析时区域已被丢掉，按原文认
+		if strings.Contains(target, "%") || prefix.Overlaps(netip.MustParsePrefix("::ffff:0:0/96")) {
+			return "", fmt.Errorf("%s 不能封锁", target)
+		}
 		if min := map[bool]int{true: minPrefixV4, false: minPrefixV6}[prefix.Addr().Is4()]; prefix.Bits() < min {
 			return "", fmt.Errorf("%s 范围过宽（IPv4 至少 /%d、IPv6 至少 /%d）", target, minPrefixV4, minPrefixV6)
 		}
@@ -56,7 +67,7 @@ func NormalizeTarget(kind, target string, protected []netip.Addr) (string, error
 			return "", fmt.Errorf("%s 不能封锁", target)
 		}
 		for _, p := range protected {
-			if prefix.Contains(p) {
+			if prefix.Contains(p.Unmap()) {
 				return "", fmt.Errorf("%s 包含 server 地址 %s，封锁后将收不到解除指令", target, p)
 			}
 		}
@@ -92,6 +103,14 @@ func NormalizeTarget(kind, target string, protected []netip.Addr) (string, error
 		return strings.ToLower(target), nil
 	}
 	return "", fmt.Errorf("%s 不需要目标", kind)
+}
+
+// unmapPrefix 把 IPv4 映射的 IPv6 地址或网段（::ffff:0:0/96 之内）还原成 IPv4
+func unmapPrefix(p netip.Prefix) netip.Prefix {
+	if p.Addr().Is4In6() && p.Bits() >= 96 {
+		return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()
+	}
+	return p
 }
 
 // network 解析封锁目标：IP、网段返回对应网段；域名返回零值网段
