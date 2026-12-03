@@ -817,6 +817,8 @@ var readOnlyPrograms = map[string]func(args []string) bool{
 	"iptables-nft":     firewallReadOnly,
 	"ip6tables-nft":    firewallReadOnly,
 	"nft":              nftReadOnly,
+	"ufw":              ufwReadOnly,
+	"firewall-cmd":     firewallCmdReadOnly,
 	"dpkg":             onlyFlagPrefix("-l", "-L", "-s", "-S", "--list", "--listfiles", "--status", "--search", "--print-architecture"),
 	"dpkg-query":       nil,
 	"rpm":              rpmQuery,

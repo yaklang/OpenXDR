@@ -1,5 +1,7 @@
 package commandgate
 
+import "strings"
+
 // firewallReadOnly 只接受规则列表和输出格式参数；不根据「没看到写参数」推断只读。
 func firewallReadOnly(args []string) bool {
 	listed := false
@@ -50,7 +52,7 @@ func nftReadOnly(args []string) bool {
 		args = args[1:]
 	}
 	if len(args) == 2 {
-		return args[0] == "list" && (args[1] == "ruleset" || args[1] == "tables")
+		return args[0] == "list" && (args[1] == "ruleset" || args[1] == "tables" || args[1] == "chains")
 	}
 	if len(args) < 3 || args[0] != "list" {
 		return false
@@ -78,4 +80,31 @@ func nftReadOnly(args []string) bool {
 		}
 	}
 	return true
+}
+
+// ufwReadOnly 只认 status 及其两种输出格式。
+func ufwReadOnly(args []string) bool {
+	switch len(args) {
+	case 1:
+		return args[0] == "status"
+	case 2:
+		return args[0] == "status" && (args[1] == "verbose" || args[1] == "numbered")
+	}
+	return false
+}
+
+// firewallCmdReadOnly 只认三种查询；--zone= 只能配 --list-all，其余参数（含 --permanent）一律拒绝。
+func firewallCmdReadOnly(args []string) bool {
+	switch len(args) {
+	case 1:
+		return args[0] == "--state" || args[0] == "--list-all" || args[0] == "--get-active-zones"
+	case 2:
+		a, b := args[0], args[1]
+		if b == "--list-all" {
+			a, b = b, a
+		}
+		zone, ok := strings.CutPrefix(b, "--zone=")
+		return a == "--list-all" && ok && firewallName(zone)
+	}
+	return false
 }
