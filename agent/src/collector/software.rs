@@ -28,6 +28,8 @@ const MAX_PACKAGE_CACHE: usize = 8192;
 const CMD_TIMEOUT: Duration = Duration::from_secs(30);
 /// 外部包查询命令 stdout/stderr 最大保留字节数
 const MAX_CMD_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
+/// 降级原因里坏行名称的上限（字节）
+const MAX_REASON_NAME: usize = 64;
 
 /// 一个已装的二进制包：名称、版本、源码包名、源码版本
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -43,8 +45,14 @@ pub fn spawn(agent_id: String, sink: EventSink) {
         let mut last: Option<(u64, Instant)> = None;
         while !sink.is_closed() {
             match snapshot() {
-                Ok((os, manager, packages)) => {
-                    sink.capability("software", manager, "active");
+                Ok((os, manager, packages, skipped)) => {
+                    match &skipped {
+                        Some(reason) => {
+                            sink.degraded("software", manager, reason);
+                            eprintln!("软件清单{reason}");
+                        }
+                        None => sink.capability("software", manager, "active"),
+                    }
                     let fp = fingerprint(&os, manager, &packages);
                     if last.is_none_or(|(prev, at)| prev != fp || at.elapsed() >= HEARTBEAT) {
                         if !sink.send(event(&agent_id, &os, manager, &packages)) {
@@ -210,7 +218,10 @@ fn run_with_limits(
     })
 }
 
-fn snapshot() -> Result<(Os, &'static str, Vec<Package>), String> {
+/// 成功时带上降级原因：有 RPM 行无法解析被跳过时是 Some，其余包照常上报
+type Snapshot = (Os, &'static str, Vec<Package>, Option<String>);
+
+fn snapshot() -> Result<Snapshot, String> {
     let release = std::fs::read_to_string("/etc/os-release")
         .map_err(|e| format!("读不到 /etc/os-release：{e}"))?;
     let out = run_with_timeout(
@@ -245,18 +256,30 @@ fn snapshot() -> Result<(Os, &'static str, Vec<Package>), String> {
         return Err(format!("{manager} 输出超过上限被截断，拒绝使用残缺清单"));
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    let packages = if manager == "rpm" {
-        parse_rpm(&text)?
+    let (packages, skipped) = if manager == "rpm" {
+        let list = parse_rpm(&text);
+        if !list.bad_source.is_empty() {
+            eprintln!(
+                "RPM 源码包名无法识别，{} 个包不带源码包信息：{:?}",
+                list.bad_source.len(),
+                &list.bad_source[..list.bad_source.len().min(5)]
+            );
+        }
+        let skipped = list
+            .first_skipped
+            .map(|first| skipped_reason(list.skipped, &first));
+        (list.packages, skipped)
     } else {
-        parse(&text)
+        (parse(&text), None)
     };
     if packages.is_empty() || packages.len() > MAX_PACKAGES {
         return Err(format!(
-            "{manager} 返回 {} 个包，不像正常清单",
-            packages.len()
+            "{manager} 返回 {} 个包，不像正常清单{}",
+            packages.len(),
+            skipped.map(|r| format!("（{r}）")).unwrap_or_default()
         ));
     }
-    Ok((os_release(&release), manager, packages))
+    Ok((os_release(&release), manager, packages, skipped))
 }
 
 pub fn os_release(text: &str) -> Os {
@@ -293,46 +316,81 @@ pub fn parse(text: &str) -> Vec<Package> {
     out
 }
 
-/// RPM 版本保留 epoch；源码包文件名没有 epoch，不从二进制包推测补齐。
-fn parse_rpm(text: &str) -> Result<Vec<Package>, String> {
-    let mut out = Vec::new();
+/// RPM 清单：名称或版本坏了的行跳过并计数，源码包认不出的包照常保留、只记名字供本地告警
+#[derive(Debug, Default)]
+struct RpmList {
+    packages: Vec<Package>,
+    skipped: usize,
+    /// 第一个被跳过行的第 1 列原文，可能为空或含控制字符
+    first_skipped: Option<String>,
+    bad_source: Vec<String>,
+}
+
+fn parse_rpm(text: &str) -> RpmList {
+    let mut list = RpmList::default();
     for line in text.lines().filter(|line| !line.is_empty()) {
         let fields: Vec<_> = line.split('\t').collect();
-        if fields.len() != 4 || fields[0].is_empty() {
-            return Err("RPM 清单字段不完整".into());
-        }
-        if fields[0] == "gpg-pubkey" && fields[3] == "(none)" {
+        if fields.len() == 4 && fields[0] == "gpg-pubkey" && fields[3] == "(none)" {
             continue;
         }
-        let (epoch, version) = fields[1].split_once(':').ok_or("RPM 版本缺少 epoch")?;
-        if epoch.is_empty() || !epoch.bytes().all(|c| c.is_ascii_digit()) || version.is_empty() {
-            return Err("RPM 版本格式无效".into());
-        }
-        let source = fields[2]
-            .strip_suffix(".src.rpm")
-            .or_else(|| fields[2].strip_suffix(".nosrc.rpm"));
-        let (source_name, source_version) = match source {
-            Some(source) => {
-                let (base, release) = source.rsplit_once('-').ok_or("RPM 源码包缺少 release")?;
-                let (name, version) = base.rsplit_once('-').ok_or("RPM 源码包缺少 version")?;
-                if name.is_empty() || version.is_empty() || release.is_empty() {
-                    return Err("RPM 源码包字段为空".into());
-                }
-                (name.to_string(), format!("{version}-{release}"))
-            }
-            None if fields[2] == "(none)" => (String::new(), String::new()),
-            None => return Err("RPM 源码包格式无效".into()),
+        let Some(package) = rpm_package(&fields) else {
+            list.skipped += 1;
+            list.first_skipped.get_or_insert_with(|| fields[0].into());
+            continue;
         };
-        out.push(Package {
-            name: fields[0].into(),
-            version: fields[1].into(),
-            source: source_name,
-            source_version,
-        });
+        if package.source.is_empty() && fields[2] != "(none)" {
+            list.bad_source.push(package.name.clone());
+        }
+        list.packages.push(package);
     }
-    out.sort();
-    out.dedup();
-    Ok(out)
+    list.packages.sort();
+    list.packages.dedup();
+    list
+}
+
+/// RPM 版本保留 epoch；源码包文件名没有 epoch，不从二进制包推测补齐。
+fn rpm_package(fields: &[&str]) -> Option<Package> {
+    let [name, version, source_rpm, _arch] = fields else {
+        return None;
+    };
+    let (epoch, rest) = version.split_once(':')?;
+    if name.is_empty()
+        || epoch.is_empty()
+        || !epoch.bytes().all(|c| c.is_ascii_digit())
+        || rest.is_empty()
+    {
+        return None;
+    }
+    let (source, source_version) = source_of(source_rpm).unwrap_or_default();
+    Some(Package {
+        name: (*name).into(),
+        version: (*version).into(),
+        source,
+        source_version,
+    })
+}
+
+/// 「openssl-1.1.1k-9.src.rpm」→（openssl，1.1.1k-9）；(none)、非标准后缀（如 -src.rpm）、缺字段都认不出
+fn source_of(file: &str) -> Option<(String, String)> {
+    let stem = file
+        .strip_suffix(".src.rpm")
+        .or_else(|| file.strip_suffix(".nosrc.rpm"))?;
+    let (base, release) = stem.rsplit_once('-')?;
+    let (name, version) = base.rsplit_once('-')?;
+    if name.is_empty() || version.is_empty() || release.is_empty() {
+        return None;
+    }
+    Some((name.into(), format!("{version}-{release}")))
+}
+
+/// 健康快照的降级原因。名称来自 rpm 输出原文：先按字符边界截短再把控制字符换成 ?（只会更短）；
+/// 原因签名参与通知去重，内容只随清单变化
+fn skipped_reason(skipped: usize, first: &str) -> String {
+    let name: String = first[..first.floor_char_boundary(MAX_REASON_NAME)]
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect();
+    format!("{skipped} 行无法解析已跳过，首个「{name}」")
 }
 
 /// 可执行文件属于哪个包（dpkg -S / rpm -qf），监听服务据此对上漏洞。每个路径只查一次，查不到记空
@@ -452,7 +510,12 @@ mod tests {
 
     #[test]
     fn rpm_preserves_epoch_and_source_identity() {
-        let packages = parse_rpm("openssl\t1:1.1.1k-9.uel20\topenssl-1.1.1k-9.uel20.src.rpm\tx86_64\nlib-example\t0:2.0-3\tlib-example-2.0-3.nosrc.rpm\tx86_64\ngpg-pubkey\t0:123-456\t(none)\t(none)\nlocal\t0:1-1\t(none)\tx86_64\n").unwrap();
+        let list = parse_rpm(
+            "openssl\t1:1.1.1k-9.uel20\topenssl-1.1.1k-9.uel20.src.rpm\tx86_64\nlib-example\t0:2.0-3\tlib-example-2.0-3.nosrc.rpm\tx86_64\ngpg-pubkey\t0:123-456\t(none)\t(none)\nlocal\t0:1-1\t(none)\tx86_64\n",
+        );
+        assert_eq!(list.skipped, 0);
+        assert!(list.bad_source.is_empty(), "(none) 不算异常");
+        let packages = list.packages;
         assert_eq!(packages.len(), 3);
         let ssl = packages.iter().find(|p| p.name == "openssl").unwrap();
         assert_eq!(ssl.version, "1:1.1.1k-9.uel20");
@@ -467,16 +530,83 @@ mod tests {
         assert_eq!(raw["packages"].as_array().unwrap().len(), 3);
     }
 
+    /// 源码包认不出（非标准后缀、缺 release/version、字段为空）：包照常保留，源码信息留空
     #[test]
-    fn rpm_rejects_incomplete_or_malformed_rows() {
-        for row in [
-            "pkg\t1:2-3",
-            "pkg\t2-3\tpkg-2-3.src.rpm\tx86_64",
-            "pkg\t0:2-3\tbad\tx86_64",
-            "pkg\t0:2-3\tpkg--3.src.rpm\tx86_64",
+    fn rpm_keeps_package_when_source_rpm_unrecognized() {
+        for source in [
+            "bad",
+            "",
+            "opendistro-alerting-1.13.1.0-1-src.rpm",
+            "pkg--3.src.rpm",
+            "pkg-3.src.rpm",
+            "-2-3.src.rpm",
+            "pkg-2-.src.rpm",
         ] {
-            assert!(parse_rpm(row).is_err(), "{row}");
+            let list = parse_rpm(&format!("pkg\t0:2-3\t{source}\tx86_64\n"));
+            assert_eq!(list.skipped, 0, "{source}");
+            assert_eq!(list.bad_source, ["pkg"], "{source}");
+            let [p] = list.packages.as_slice() else {
+                panic!("{source}");
+            };
+            assert_eq!((p.name.as_str(), p.version.as_str()), ("pkg", "0:2-3"));
+            assert!(
+                p.source.is_empty() && p.source_version.is_empty(),
+                "{source}"
+            );
         }
+    }
+
+    /// 名称或版本坏了的行跳过，其余包照常；计数与第一个被跳过行的名称正确
+    #[test]
+    fn rpm_skips_malformed_rows_and_keeps_the_rest() {
+        let text = "ok\t0:1-1\tok-1-1.src.rpm\tx86_64\n\
+                    first\t1:2-3\n\
+                    pkg\t2-3\tpkg-2-3.src.rpm\tx86_64\n\
+                    \t0:2-3\t(none)\tx86_64\n\
+                    pkg\tx:2-3\t(none)\tx86_64\n\
+                    pkg\t:2-3\t(none)\tx86_64\n\
+                    pkg\t0:\t(none)\tx86_64\n\
+                    pkg\t0:2-3\t(none)\tx86_64\textra\n\
+                    opendistro-sql\t0:1.13.0.0-1\topendistro-sql-1.13.0.0-1-src.rpm\tnoarch\n";
+        let list = parse_rpm(text);
+        assert_eq!(list.skipped, 7);
+        assert_eq!(list.first_skipped.as_deref(), Some("first"));
+        let names: Vec<_> = list.packages.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["ok", "opendistro-sql"]);
+        assert_eq!(list.packages[0].source, "ok");
+        assert_eq!(
+            skipped_reason(list.skipped, list.first_skipped.as_deref().unwrap()),
+            "7 行无法解析已跳过，首个「first」"
+        );
+
+        let list = parse_rpm("\t0:1-1\t(none)\tx86_64\nok\t0:1-1\t(none)\tx86_64\n");
+        assert_eq!(list.first_skipped.as_deref(), Some(""), "名称为空也记原文");
+    }
+
+    /// 坏行名称来自 rpm 原文：控制字符换成 ?，按字符边界截到 64 字节，整条原因不超过 server 上限
+    #[test]
+    fn rpm_skipped_reason_is_sanitized_and_bounded() {
+        let reason = skipped_reason(1, "bad\x1b[31m\r\u{85}name");
+        assert_eq!(reason, "1 行无法解析已跳过，首个「bad?[31m??name」");
+        assert!(!reason.chars().any(char::is_control));
+
+        let long = format!("a{}", "包".repeat(1000));
+        let reason = skipped_reason(usize::MAX, &long);
+        let name = reason
+            .strip_prefix(&format!("{} 行无法解析已跳过，首个「", usize::MAX))
+            .and_then(|r| r.strip_suffix('」'))
+            .unwrap();
+        assert_eq!(name.len(), 64, "1 + 3×21，退到字符边界");
+        assert!(reason.len() <= 256);
+    }
+
+    /// 全部行都坏才算整份失败：解析结果为空，snapshot 据此报不可用
+    #[test]
+    fn rpm_all_rows_malformed_yields_nothing() {
+        let list = parse_rpm("pkg\t1:2-3\nother\t2-3\t(none)\tx86_64\n");
+        assert!(list.packages.is_empty());
+        assert_eq!(list.skipped, 2);
+        assert_eq!(list.first_skipped.as_deref(), Some("pkg"));
     }
 
     #[test]

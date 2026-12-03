@@ -7,12 +7,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// 降级原因上限（字节），与 server checkSnapshot 一致
+#[cfg(target_os = "linux")]
+const MAX_REASON: usize = 256;
+
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capability {
     pub path: String,
     pub state: String,
-    /// 降级原因（目前只有活性检测会给）：通道开着却持续收不到事件
+    /// 降级原因：活性检测发现通道开着却持续收不到事件，或采集路径自报（如软件清单跳过了坏行）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// 本轮静默里已自动重建几次仍未恢复，只跟着 reason 出现
@@ -169,16 +173,35 @@ impl Health {
         caps.generation
     }
     pub fn capability(&self, generation: u64, name: &str, path: &str, state: &str) {
+        self.set(
+            generation,
+            name,
+            Capability {
+                path: path.into(),
+                state: state.into(),
+                ..Default::default()
+            },
+        );
+    }
+    /// 带原因的降级。原因只能配 degraded，按字符边界截到 server 上限，超了整份快照会被拒
+    #[cfg(target_os = "linux")]
+    pub fn degraded(&self, generation: u64, name: &str, path: &str, reason: &str) {
+        let reason = &reason[..reason.floor_char_boundary(MAX_REASON)];
+        self.set(
+            generation,
+            name,
+            Capability {
+                path: path.into(),
+                state: "degraded".into(),
+                reason: Some(reason.into()),
+                ..Default::default()
+            },
+        );
+    }
+    fn set(&self, generation: u64, name: &str, capability: Capability) {
         let mut caps = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
         if caps.generation == generation {
-            caps.values.insert(
-                name.into(),
-                Capability {
-                    path: path.into(),
-                    state: state.into(),
-                    ..Default::default()
-                },
-            );
+            caps.values.insert(name.into(), capability);
         }
     }
     /// 活性检测的结论，旧一轮采集的不作数
@@ -321,6 +344,26 @@ mod tests {
                 "shutdown": false,
             })
         );
+    }
+
+    /// 带原因的降级照常上报，原因超过 server 上限时按字符边界截断；换回普通状态即撤掉原因
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn degraded_carries_bounded_reason() {
+        let health = Health::new();
+        let generation = health.begin(&[("software", true)]);
+        health.degraded(generation, "software", "rpm", &"包".repeat(100));
+        let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        let software = &value["capabilities"]["software"];
+        assert_eq!(software["state"], "degraded");
+        assert_eq!(software["path"], "rpm");
+        let reason = software["reason"].as_str().unwrap();
+        assert!(reason.len() <= 256 && reason.chars().all(|c| c == '包'));
+        assert_eq!(reason.len(), 255, "三字节字符退到边界");
+        health.degraded(generation - 1, "software", "rpm", "旧一轮");
+        health.capability(generation, "software", "rpm", "active");
+        let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        assert!(value["capabilities"]["software"].get("reason").is_none());
     }
 
     fn silent(rebuilds: u32, recoveries: u32) -> Liveness {

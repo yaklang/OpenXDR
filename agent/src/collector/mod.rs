@@ -307,6 +307,11 @@ impl EventSink {
     pub fn capability(&self, name: &str, path: &str, state: &str) {
         self.health.capability(self.generation, name, path, state);
     }
+    /// 带原因的降级（见 Health::degraded）
+    #[cfg(target_os = "linux")]
+    pub fn degraded(&self, name: &str, path: &str, reason: &str) {
+        self.health.degraded(self.generation, name, path, reason);
+    }
     /// 活性检测的结论（见 liveness）
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub fn liveness(&self, name: &str, liveness: crate::health::Liveness) {
