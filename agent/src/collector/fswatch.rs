@@ -1501,12 +1501,16 @@ fn file_event_proc(agent_id: &str, path: &str, activity: u8, pid: u32) -> AgentE
 
 /// 写入者在进程注册表里的身份与登记时的父进程。先按创建时间确认 pid 上还是登记过的那个进程实例，
 /// 再要求注册表里同一个 GUID：写完就退出、pid 已复用、还没处理到它的启动事件、轮询降级（注册表不共享）
-/// 时都查不到，字段留空，不拿别的进程顶替
+/// 时都查不到，字段留空，不拿别的进程顶替。
+/// 创建时间跨 exec 不变：写完立刻原地 exec 的进程，对上的是 exec 之后那次登记——fanotify 只给 pid，分不出来
 fn registered(pid: u32) -> Option<(Known, Option<Known>)> {
     let guid = crate::process_identity::current(pid)?;
     let live = super::registry::live()?;
-    let registry = live.lock().unwrap_or_else(|e| e.into_inner());
+    let mut registry = live.lock().unwrap_or_else(|e| e.into_inner());
     let me = registry.known(pid).filter(|k| k.guid == guid)?;
+    // 写入者或它的祖先的启动事件若被周期折叠压着，放出来由进程采集的发送循环带走，
+    // 否则事件上的 GUID 指向一条从没上报过的启动事件，祖先链第一跳就断
+    registry.reveal(pid);
     Some((me, registry.parent_of(pid)))
 }
 
