@@ -218,6 +218,10 @@ func mapSuppressions(api *http.ServeMux, db *ent.Client, store *suppress.Store, 
 			return
 		}
 		approve := body.Decision == "approve"
+		if approve && suppress.AnyBypassable(s.Conditions) {
+			http.Error(w, "命令行子串条件（contains / endswith）可被拼接绕过，不能批准；请拒绝后改用 equals 或 tokens 重新提", http.StatusBadRequest)
+			return
+		}
 		action := "suppression_rejected"
 		if approve {
 			action = "suppression_approved"

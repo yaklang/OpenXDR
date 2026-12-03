@@ -136,6 +136,19 @@ func TestRejectAndError(t *testing.T) {
 	}
 }
 
+// 早先提的命令行子串草案不交模型，直接拒绝：可被拼接绕过
+func TestRejectBypassableCmdLine(t *testing.T) {
+	f := setup(t)
+	d := f.db.Suppression.Create().SetRuleID("probe").SetAssetID(f.host).SetStatus("proposed").SetCreatedBy("fp-stats").
+		SetReason("例行").SetConditions([]suppress.Condition{{Field: "process.cmd_line", Op: "contains", Value: "apt-get"}}).
+		SetExpiresAt(time.Now().AddDate(0, 0, 30)).SaveX(f.ctx)
+	f.answer = func() (bool, string, error) { return true, "", nil }
+	status, reason, err := f.r.Review(f.ctx, d.ID)
+	if err != nil || status != "rejected" || !strings.Contains(reason, "tokens") || len(f.models) != 0 {
+		t.Fatalf("应不调模型直接拒绝: %s %q %v %v", status, reason, err, f.models)
+	}
+}
+
 // 没配模型时草案留给人审；兜底循环只接生成够久的待批草案
 func TestSweep(t *testing.T) {
 	f := setup(t)

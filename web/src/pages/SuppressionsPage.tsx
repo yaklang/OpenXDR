@@ -21,6 +21,12 @@ const OP: Record<string, MsgKey> = {
   in: 'supOpIn',
   not_contains: 'supOpNotContains',
   regex: 'supOpRegex',
+  tokens: 'supOpTokens',
+}
+
+// 命令行上的子串条件：拼一句同样的片段就能绕过，新建已不允许，已有的标出来提示迁移
+function bypassable(c: SuppressCondition): boolean {
+  return (c.field === 'cmd_line' || c.field.endsWith('.cmd_line')) && (c.op === 'contains' || c.op === 'endswith')
 }
 
 function condValueText(c: SuppressCondition): string {
@@ -149,6 +155,7 @@ export function SuppressionsPage() {
                     const opLabel = OP[c.op] ? t(OP[c.op]) : c.op
                     return (
                       <Typography.Paragraph key={`${idx}:${c.field}:${c.op}:${val}`} className="mono" style={{ fontSize: 12, margin: 0 }} ellipsis={{ rows: 2, tooltip: val }}>
+                        {bypassable(c) && <Tooltip title={t('supBypassableTip')}><Tag color="error">{t('supBypassable')}</Tag></Tooltip>}
                         {prefix}{c.field} {opLabel} {val}
                       </Typography.Paragraph>
                     )

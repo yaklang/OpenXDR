@@ -23,7 +23,11 @@ const suppressDescription = "提议在组内某台主机上抑制一类反复误
 	"只用于查证过的良性、且会反复出现的命中（比如例行巡检脚本触发的侦察规则）；一次性的误报在结论里说明即可，不要提。" +
 	"host 为主机 UUID（只能针对单台主机，不能全局）；rule_id 必须是这台主机上近 30 天确实命中过的规则；" +
 	"conditions 必填（1–3 条，AND）：把抑制收窄到良性的那部分，field 为事件体 dot path（如 query.hostname、process.cmd_line、" +
-	"dst_endpoint.ip、file.path），op 为 equals / contains / endswith，至少要对得上这条规则在这台主机上真实触发过的一个事件——" +
+	"dst_endpoint.ip、file.path），op 为 equals / contains / endswith / tokens，至少要对得上这条规则在这台主机上真实触发过的一个事件——" +
+	"命令行字段（process.cmd_line、process.parent_process.cmd_line 等）只能用 equals（整条命令）或 tokens，不能用 contains / endswith（命令里拼一句同样片段就能绕过，会被拒）；" +
+	"tokens 的 value 是一条参考命令，按空白切词，词数相等、逐词相等才压，单独一个 * 代表任意一个词（不跨词、不做词内通配），" +
+	"* 不能放在程序名（首词）和脚本参数位（-c / -e / --eval / /c / -Command / -EncodedCommand / eval 之后），也尽量别放在目标地址、文件路径上；" +
+	"* 只顶不含空白、引号与 shell 元字符的词，截断（末尾 …）的命令行不压；tokens 必须和同一进程的可执行路径 equals 一起提（如 process.cmd_line tokens 配 process.file.path equals，父进程配 process.parent_process.file.path）；" +
 	"不能整条规则压掉（比如 DNS 服务器上的可疑后缀规则管着全网的查询，只能压具体域名）；" +
 	"reason 写清为什么是良性：哪个进程、什么命令、多久一次、属于什么正常业务；days 为有效期（1–90，默认 30），到期自动失效。" +
 	"审计员对范围很严：条件要精确、对得上真实命中，高危规则与凭据、清痕迹、关防护类规则几乎不批；被拒后不要换写法重复提同一范围，按理由收窄或在结论里说明。"
@@ -33,7 +37,7 @@ var suppressParameters = json.RawMessage(`{"type":"object","properties":{` +
 	`"rule_id":{"type":"string","minLength":1,"maxLength":200},` +
 	`"reason":{"type":"string","minLength":10,"maxLength":500},` +
 	`"conditions":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"object","properties":{` +
-	`"field":{"type":"string"},"op":{"type":"string","enum":["equals","contains","endswith"]},"value":{"type":"string","minLength":1,"maxLength":500}},` +
+	`"field":{"type":"string"},"op":{"type":"string","enum":["equals","contains","endswith","tokens"]},"value":{"type":"string","minLength":1,"maxLength":500}},` +
 	`"required":["field","op","value"],"additionalProperties":false}},` +
 	`"days":{"type":"integer","minimum":1,"maximum":90}},` +
 	`"required":["host","rule_id","reason","conditions"],"additionalProperties":false}`)

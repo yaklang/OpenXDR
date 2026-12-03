@@ -452,7 +452,7 @@ export interface SuppressEvidence {
 
 export interface SuppressCondition {
   field: string
-  op: 'equals' | 'contains' | 'startswith' | 'endswith' | 'in' | 'not_contains' | 'regex'
+  op: 'equals' | 'contains' | 'startswith' | 'endswith' | 'in' | 'not_contains' | 'regex' | 'tokens'
   value?: string
   values?: string[]
   group?: number

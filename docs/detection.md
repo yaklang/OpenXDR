@@ -216,8 +216,18 @@ go -C server test -tags integration -p 1 ./internal/intel ./internal/api -run 'T
 ## 抑制（`server/internal/suppress`）
 
 - 维度：(rule_id, asset_id?) 加可选的**字段条件**（最多 3 条、AND）；asset_id 为空=全局。
-  条件按事件体 dot path 取值比较（equals / contains / endswith，不区分大小写），只压掉字段对得上的命中，
+  条件按事件体 dot path 取值比较（equals / contains / endswith / tokens，不区分大小写），只压掉字段对得上的命中，
   比如 DNS 服务器上只压某个域名，而不是把管着全网查询的整条规则压掉（`suppress/conditions.go`）
+- **命令行按词匹配**（op `tokens`）：值是一条参考命令，与事件字段值都按空白切词（agent 上报的 `process.cmd_line` 是 argv 用单个空格拼的，
+  不是 shell 语法；Windows 是原始命令行），词数相等且逐词相等才命中；模板里单独一个 `*` 匹配任意一个**安全词**
+  （`[A-Za-z0-9._:/@=,+%-]`，不含空白、引号与 shell 元字符），不跨词、不做词内通配。截断的命令行看不全，一律不命中：
+  末尾带「…」的，以及父进程 / 祖先命令行长度到 agent 进程登记的截断上限（1024 字节，无标记）的。
+  新建与提议时校验：至少一个词；首词（程序名）不能是 `*`；`*` 不能紧跟脚本参数（`-c`、`-e` 及 `-lc` / `-ne` 这类合写、`--eval`、`--command`、
+  `/c`、`/k`、PowerShell 的 `-Command` / `-EncodedCommand` 及其缩写、`eval`）；argv[0] 可用 `exec -a` 伪造，
+  tokens 必须与同一进程层级的可执行路径 equals 同时出现（`process.cmd_line` 配 `process.file.path`，`process.parent_process.cmd_line` 配 `process.parent_process.file.path`）。
+- **命令行子串条件不再新建**：字段以 `cmd_line` 结尾时 `contains` / `endswith` 只看片段，在命令里拼一句 `# /etc/locale.conf` 就能让规则在这台主机上永久失声。
+  人工新建（`POST /api/suppressions`）与 AI 提议（`suppress` 工具）一律拒绝、提示改用 equals 或 tokens；组管理员审批时不能批准这类待批草案（只能拒绝），
+  AI 审计员不调模型直接拒绝。**已有的照常加载生效**（加载进索引不做校验），控制台抑制页标「可被绕过」，建议按近期命中迁移；内置良性链不受影响。
 - 命中检查有效期 + 资产限定；`expiresInDays` 0=长期（`store.go:86-106`）
 - **从不静默**：被压次数持续累计（内存攒批回写 `matched_count`），
   清单里可见、随时可撤销；新建/删除立即 reload 生效
@@ -249,6 +259,9 @@ go -C server test -tags integration -p 1 ./internal/intel ./internal/api -run 'T
   - 窄优先：按 `query.hostname`、`dst_endpoint.ip`、`file.path`、`reg_key.path`、`module.file.path`、`process.file.path`、
     `src_endpoint.ip` 的顺序（先看规则作用的对象，最后才是发起进程）对每个取值单独过门槛，第一个有取值过门槛的字段出草案
     （每个取值一条 `equals` 条件，同一（规则、主机）一轮最多 5 条）；这些命中都出自同一个进程映像时再加一条 `process.file.path` 条件。
+    `process.cmd_line` 上各自不够数的取值，词数相同、首词相同、只有部分位置不同（变化位置不超过总词数一半，且不在首词、不紧跟脚本参数）时，
+    合并成一条 `tokens` 模板（变化位置换成 `*`），按模板重新匹配全部命中计门槛；模板命中的都出自同一个进程映像才出，并带上 `process.file.path` 条件。
+    排在同字段的 equals 草案之后，共用每轮 5 条的上限；判重时模板能匹配的 equals 值（或更窄的模板）视为被模板覆盖。
     shell、脚本解释器与 cmd / powershell / mshta / rundll32 等通用映像不算实体（攻击同样经由它们执行，按它们压等于压整条规则）。
     事件体已过保留期的命中不知道是哪个值：属实与未结案的从严算进每个取值，误报的不算。
     没有取值单独够数时再试临时目录前缀：`/tmp/`、`/var/tmp/` 下第一级目录名去掉随机部分后按 `contains` 收窄——

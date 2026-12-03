@@ -16,6 +16,14 @@ function evidenceCondition(event: unknown): SuppressCondition | null {
   return hit ? { field: hit[0], op: 'equals', value: hit[1] as string } : null
 }
 
+const CMD_LINE = 'process.cmd_line'
+
+// 按词匹配要钉死同一进程的可执行路径：命令行首词可以伪造
+function imageOf(event: unknown): string | null {
+  const p = ((event ?? {}) as Record<string, any>).process?.file?.path
+  return typeof p === 'string' && p !== '' && p.length <= 500 ? p : null
+}
+
 // 标记误报后弹出：让分析师顺手把噪声源掐掉，而不是明天再看一遍同样的告警
 export function SuppressModal({ open, alerts, assetId, onClose }: { open: boolean; alerts: AlertRow[]; assetId: string | null; onClose: () => void }) {
   const { t } = useI18n()
@@ -40,14 +48,24 @@ function SuppressForm({ formId, alerts, assetId, setBusy, onClose }: { formId: s
   const rules = Array.from(new Map(alerts.map(a => [a.ruleId, a.ruleTitle ?? a.ruleId])).entries())
   // 每条规则取它第一条告警的证据作为默认条件：默认只压这一个值，而不是整条规则
   const conditionOf = new Map(alerts.map(a => [a.ruleId, evidenceCondition(a.event)] as const).reverse())
+  const imageFor = new Map(alerts.map(a => [a.ruleId, imageOf(a.event)] as const).reverse())
   const narrow = Form.useWatch('narrow', form)
+  const cmdMode = Form.useWatch('cmdMode', form)
+  const hasCmdLine = rules.some(([id]) => conditionOf.get(id)?.field === CMD_LINE)
 
-  const submit = async (v: { rules: string[]; scopeAsset: boolean; days: number; reason?: string; narrow: boolean }) => {
+  const conditionsFor = (ruleId: string, v: { narrow: boolean; cmdMode: string; tpl?: Record<string, string> }): SuppressCondition[] | undefined => {
+    const c = v.narrow ? conditionOf.get(ruleId) : null
+    if (!c) return undefined
+    if (c.field !== CMD_LINE || v.cmdMode !== 'tokens') return [c]
+    const image = imageFor.get(ruleId)
+    const tokens: SuppressCondition = { field: CMD_LINE, op: 'tokens', value: v.tpl?.[ruleId] ?? c.value }
+    return image ? [tokens, { field: 'process.file.path', op: 'equals', value: image }] : [tokens]
+  }
+
+  const submit = async (v: { rules: string[]; scopeAsset: boolean; days: number; reason?: string; narrow: boolean; cmdMode: string; tpl?: Record<string, string> }) => {
     setBusy(true)
-    const results = await Promise.allSettled(v.rules.map(ruleId => {
-      const c = v.narrow ? conditionOf.get(ruleId) : null
-      return createSuppression({ ruleId, assetId: v.scopeAsset ? assetId : null, reason: v.reason, expiresInDays: v.days, conditions: c ? [c] : undefined })
-    }))
+    const results = await Promise.allSettled(v.rules.map(ruleId =>
+      createSuppression({ ruleId, assetId: v.scopeAsset ? assetId : null, reason: v.reason, expiresInDays: v.days, conditions: conditionsFor(ruleId, v) })))
     setBusy(false)
     client.invalidateQueries({ queryKey: ['suppressions'] })
     const failed = v.rules.filter((_, i) => results[i].status === 'rejected')
@@ -59,7 +77,7 @@ function SuppressForm({ formId, alerts, assetId, setBusy, onClose }: { formId: s
   }
 
   return (
-    <Form id={formId} form={form} layout="vertical" onFinish={submit} initialValues={{ rules: rules.map(([id]) => id), scopeAsset: !!assetId, days: 30, narrow: true }}>
+    <Form id={formId} form={form} layout="vertical" onFinish={submit} initialValues={{ rules: rules.map(([id]) => id), scopeAsset: !!assetId, days: 30, narrow: true, cmdMode: 'equals' }}>
       <Form.Item name="rules" label={t('thRule')} rules={[{ required: true, message: t('pickRule') }]}>
         <Checkbox.Group options={rules.map(([id, title]) => ({ value: id, label: title }))} style={{ flexDirection: 'column' }} />
       </Form.Item>
@@ -73,6 +91,16 @@ function SuppressForm({ formId, alerts, assetId, setBusy, onClose }: { formId: s
       })}>
         <Checkbox>{t('supNarrow')}</Checkbox>
       </Form.Item>
+      {narrow !== false && hasCmdLine && (
+        <Form.Item name="cmdMode" label={t('supCmdMode')} extra={cmdMode === 'tokens' && t('supTokensHelp')}>
+          <Select options={[{ value: 'equals', label: t('supCmdEquals') }, { value: 'tokens', label: t('supOpTokens') }]} />
+        </Form.Item>
+      )}
+      {narrow !== false && cmdMode === 'tokens' && rules.filter(([id]) => conditionOf.get(id)?.field === CMD_LINE).map(([id, title]) => (
+        <Form.Item key={id} name={['tpl', id]} label={title} initialValue={conditionOf.get(id)?.value}>
+          <Input className="mono" />
+        </Form.Item>
+      ))}
       {narrow === false && <Alert type="warning" showIcon title={t('supWholeRuleWarning')} style={{ marginBottom: 16 }} />}
       <Form.Item name="days" label={t('validity')}>
         <Select options={[7, 30, 90].map(n => ({ value: n, label: t('days', { n }) })).concat({ value: 0, label: t('longTerm') })} />
