@@ -524,6 +524,8 @@ export interface Asset {
 // 下线的主机默认不列出；retired 为 true 时连同它们一起
 export const fetchAssets = (retired = false) => get<Asset[]>(`/api/assets${retired ? '?retired=1' : ''}`)
 export const retireAsset = (id: string, reason: string) => send('POST', `/api/assets/${id}/retire`, { reason })
+// 卸载 agent：下发即返回，agent 回执成功后平台自动下线这台主机
+export const uninstallAgent = (id: string, reason: string) => send('POST', `/api/assets/${id}/uninstall`, { reason })
 export const restoreAsset = (id: string) => send('POST', `/api/assets/${id}/restore`)
 export const parkAsset = (id: string, reason: string) => send('POST', `/api/assets/${id}/park`, { reason })
 export const unparkAsset = (id: string) => send('POST', `/api/assets/${id}/unpark`)

@@ -25,6 +25,14 @@ var sensorInstallSh []byte
 //go:embed sensor-install.ps1
 var sensorInstallPs1 []byte
 
+// 卸载脚本：主机连不上平台时手动执行；agent 收到卸载指令时执行的是编译进去的同一份
+//
+//go:embed uninstall.sh
+var uninstallSh []byte
+
+//go:embed uninstall.ps1
+var uninstallPs1 []byte
+
 // Public 免登录的接入端点：安装脚本、agent / sensor 二进制与注册。注册靠令牌鉴权。
 func (s *Service) Public(dists Dists) http.Handler {
 	mux := http.NewServeMux()
@@ -43,6 +51,14 @@ func (s *Service) Public(dists Dists) http.Handler {
 	mux.HandleFunc("GET /api/enroll/sensor-install.ps1", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write(sensorInstallPs1)
+	})
+	mux.HandleFunc("GET /api/enroll/uninstall.sh", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+		_, _ = w.Write(uninstallSh)
+	})
+	mux.HandleFunc("GET /api/enroll/uninstall.ps1", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write(uninstallPs1)
 	})
 	mux.Handle("GET /api/enroll/agent/{platform}", serveDist(dists.Agent, "agent"))
 	mux.Handle("GET /api/enroll/sensor/{platform}", serveDist(dists.Sensor, "sensor"))

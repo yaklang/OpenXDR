@@ -171,6 +171,7 @@ func Handler(db *ent.Client, conn *stdsql.DB, rules sigma.Catalog, hub *response
 	mux.HandleFunc("GET /api/assets", listAssets(db))
 	mux.HandleFunc("POST /api/assets/{id}/retire", retireAsset(db, true))
 	mux.HandleFunc("POST /api/assets/{id}/restore", retireAsset(db, false))
+	mux.HandleFunc("POST /api/assets/{id}/uninstall", uninstallAgent(db, hub))
 	mux.HandleFunc("POST /api/assets/{id}/park", parkAsset(db, true))
 	mux.HandleFunc("POST /api/assets/{id}/unpark", parkAsset(db, false))
 	mux.HandleFunc("POST /api/assets/export", exportAssets(db))

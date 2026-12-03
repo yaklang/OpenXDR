@@ -39,6 +39,8 @@ fn main() {
         ["version"] => println!("{}", env!("CARGO_PKG_VERSION")),
         ["status"] => std::process::exit(status::print(false)),
         ["status", "--brief"] => std::process::exit(status::print(true)),
+        // 本机卸载脚本先问一句：还有生效中的处置就列出来、返回非零
+        ["uninstall-check"] => std::process::exit(respond::uninstall::check()),
         ["enroll-request", dir] => match enroll::request(dir.as_ref()) {
             Ok(json) => println!("{json}"),
             Err(e) => exit(&format!("生成接入请求失败：{e}")),

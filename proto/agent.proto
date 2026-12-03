@@ -87,6 +87,9 @@ enum CommandKind {
   // 同一内容的所有拷贝一起拦；Windows 拒绝拦截有效签名文件，Linux 保护系统目录与关键程序。解除按原路径删掉规则。
   BLOCK_EXECUTION = 13;
   UNBLOCK_EXECUTION = 14;
+  // 卸载 agent：本机还有生效中的处置（主机隔离、网络封锁、执行拦截、隔离文件）就拒绝；
+  // 否则先回执，再由系统在几秒后执行卸载脚本（与本机卸载脚本同一份），停止并删除 agent 自己的文件
+  UNINSTALL_AGENT = 15;
 }
 
 message CommandResult {

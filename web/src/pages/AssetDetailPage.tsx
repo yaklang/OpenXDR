@@ -11,7 +11,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
-  createAgentSession, fetchAgentConfig, fetchAssets, fetchCommandsPage, fetchFindingsPage, fetchIncidents, parkAsset, restoreAsset, retireAsset, saveAgentConfig, searchEvents, unparkAsset,
+  createAgentSession, fetchAgentConfig, fetchAssets, fetchCommandsPage, fetchFindingsPage, fetchIncidents, parkAsset, restoreAsset, retireAsset, saveAgentConfig, uninstallAgent, searchEvents, unparkAsset,
   type AgentConfig, type CommandRow, type EventRow, type FindingRow, type IncidentSummary,
 } from '../api'
 import { useRemember } from '../app/recent'
@@ -275,6 +275,33 @@ function AssetDetail() {
       },
     })
   }
+  // 卸载 agent：同样要写原因；还有处置在生效时平台或 agent 会拒绝，原因原样提示
+  const uninstall = () => {
+    let reason = ''
+    modal.confirm({
+      title: t('uninstallAgentConfirm', { host: asset.hostname }),
+      content: <Space direction="vertical" style={{ width: '100%' }}>
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12.5, marginBottom: 0 }}>{t('uninstallAgentHint')}</Typography.Paragraph>
+        <Input.TextArea autoSize={{ minRows: 2 }} maxLength={500} placeholder={t('uninstallAgentReason')} onChange={e => { reason = e.target.value }} />
+      </Space>,
+      okButtonProps: { danger: true },
+      okText: t('uninstallAgent'),
+      onOk: async () => {
+        if (!reason.trim()) {
+          message.error(t('uninstallAgentReason'))
+          throw new Error('reason required')
+        }
+        try {
+          await uninstallAgent(asset.id, reason.trim())
+          await Promise.all([refreshAssets(), client.invalidateQueries({ queryKey: ['commands'] })])
+          message.success(t('uninstallAgentSent'))
+        } catch (e) {
+          message.error(errText(e, t))
+          throw e
+        }
+      },
+    })
+  }
   const restore = () => modal.confirm({
     title: t('restoreHostConfirm', { host: asset.hostname }),
     onOk: async () => {
@@ -359,6 +386,7 @@ function AssetDetail() {
           {groupAdmin && !asset.retiredAt && (asset.parkedAt
             ? <Button onClick={unpark}>{t('unparkHost')}</Button>
             : <Button onClick={park}>{t('parkHost')}</Button>)}
+          {groupAdmin && !asset.retiredAt && asset.agentId && <Button danger onClick={uninstall}>{t('uninstallAgent')}</Button>}
           {groupAdmin && (asset.retiredAt
             ? <Button onClick={restore}>{t('restoreHost')}</Button>
             : <Button danger onClick={retire}>{t('retireHost')}</Button>)}

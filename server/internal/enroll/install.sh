@@ -51,6 +51,14 @@ mv "$TMP" "$BIN"
 rm -f "$GRANT"
 trap - EXIT
 
+# 卸载脚本留一份在本机：平台连不上时也能卸载（sudo sh /usr/local/bin/openxdr-agent-uninstall）
+if curl -fsSL "$BASE/api/enroll/uninstall.sh" -o /usr/local/bin/openxdr-agent-uninstall; then
+  chmod 755 /usr/local/bin/openxdr-agent-uninstall
+else
+  rm -f /usr/local/bin/openxdr-agent-uninstall
+  echo "下载卸载脚本失败，跳过（之后可从控制台下载）"
+fi
+
 # 有桌面的主机顺带装托盘（只显示防护状态），agent 启动时布置桌面自启。
 # 分发目录里没有托盘程序就跳过，不影响接入
 if [ -d /etc/xdg/autostart ]; then

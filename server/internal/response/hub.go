@@ -47,6 +47,9 @@ type Hub struct {
 	// Signer 指令签名私钥。NewHub 启用时先放一把进程内临时密钥，只够单进程测试；
 	// main 一律换成 COMMAND_SIGNING_KEY_FILE 里的持久密钥，多节点必须是同一把
 	Signer ed25519.PrivateKey
+	// Uninstalled 卸载 agent 的指令回执成功后调用（main 接到资产下线）：agent 几秒后停掉自己，
+	// 先下线，它最后上报的停止与卸载动作才不会被当成篡改告警。回执落在哪个节点就由哪个节点调用
+	Uninstalled func(ctx context.Context, cmd *ent.Command)
 
 	mu          sync.RWMutex
 	conns       map[uuid.UUID]chan *pb.Command // agent_id -> 指令通道
@@ -365,6 +368,9 @@ var Kinds = map[string]pb.CommandKind{
 
 	"block_execution":   pb.CommandKind_BLOCK_EXECUTION,
 	"unblock_execution": pb.CommandKind_UNBLOCK_EXECUTION,
+
+	// 只经资产卸载接口下发（POST /api/assets/{id}/uninstall），通用指令接口拒绝
+	"uninstall_agent": pb.CommandKind_UNINSTALL_AGENT,
 }
 
 func kindToProto(kind string) pb.CommandKind {
@@ -531,6 +537,9 @@ func (h *Hub) Complete(ctx context.Context, agentID uuid.UUID, res *pb.CommandRe
 		return nil
 	}
 	slog.Info("指令回执已记录", "command", id, "status", status)
+	if cmd.Kind == "uninstall_agent" && status == "succeeded" && h.Uninstalled != nil {
+		h.Uninstalled(ctx, cmd)
+	}
 	return nil
 }
 

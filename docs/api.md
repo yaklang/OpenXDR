@@ -173,6 +173,7 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 |---|---|---|
 | GET | `/api/assets` | 资产清单（含 `groupId`，未分组为 null；`agentVersion` 为 agent 自报版本；以及 `osDisplay`、`role`、`criticality`、`location`、`cloudRegion`、`notes`、`ownerContactId`、`ownerContactName`、`ownerContactOrg`，不含负责人邮箱与手机）；默认不含已下线的主机，`?retired=1` 一起列出（带 `retiredAt`、`retiredBy`、`retiredReason`） |
 | POST | `/api/assets/{id}/retire` | 下线主机（组 admin，body `{"reason"}` 必填）：保留记录与历史证据，清掉 agent_id，agent 与探针注册被拒（旧证书也接不回来），不再下发指令，待审批处置作废、生效中的标记解除；全部告警都落在该台或已下线资产上、且无人工接管或锁定的未结案事件自动以 `closed`（`resolvedBy="system"`、`resolutionSource="asset_retired"`）结案并记 `incident_status` 审计（单活循环 `asset-retire-close` 定期兜底）。已经连着的会话在下次重连时被拒 |
+| POST | `/api/assets/{id}/uninstall` | 卸载 agent（组 admin，body `{"reason"}` 必填）。主机已下线或没有 agent 时返回 409，平台记录里还有生效中的处置（pending / active）时也返回 409。下发签名的 `uninstall_agent` 指令后立即返回 202 `{commandId,status}`。agent 会再检查一遍本机状态，还有隔离、封锁、执行拦截或隔离文件就回执失败。回执成功后主机自动下线，记在下发人名下，并落审计 `agent_uninstall_requested` / `asset_retired`。通用的 `POST /api/commands` 不接受 `uninstall_agent` |
 | POST | `/api/assets/{id}/restore` | 取消下线（组 admin）；agent 重新注册拿新的 agent_id，已因下线结案的事件不重开。用接入令牌重新接入同样会取消下线 |
 | GET | `/api/assets/{id}/config` | 该主机的采集配置 |
 | PUT | `/api/assets/{id}/config` | 设置采集配置：`{"fileWatchDirs":[...],"collectFiles":true,"collectAuth":true,"collectPersist":true,"collectNetwork":true,"collectInventory":true,"collapsePeriodic":true}`。随 agent 下次注册（重连或重启）生效；`collectNetwork` 在 Linux eBPF 与 Windows ETW 路径生效 |
@@ -293,6 +294,8 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 |---|---|---|
 | GET | `/api/enroll/install.sh` | Linux 安装脚本，参数 `<控制台地址> <令牌>` |
 | GET | `/api/enroll/install.ps1` | Windows 安装脚本，参数同上 |
+| GET | `/api/enroll/uninstall.sh` | Linux agent 卸载脚本，给连不上平台的主机用，`--force` 放弃残留处置。安装时会在主机上留一份 `/usr/local/bin/openxdr-agent-uninstall` |
+| GET | `/api/enroll/uninstall.ps1` | Windows agent 卸载脚本，`-Force` 同上。安装时会留一份 `%ProgramData%\OpenXDR\uninstall.ps1` |
 | GET | `/api/enroll/agent/{platform}` | agent 安装包，`linux-amd64` / `linux-arm64` / `windows-amd64` |
 | GET | `/api/enroll/sensor-install.sh` | 流量探针安装脚本，参数 `<控制台> <令牌> <网卡>`，见 [采集端](collection.md) |
 | GET | `/api/enroll/sensor/{platform}` | 流量探针安装包，平台写法同 agent 安装包 |

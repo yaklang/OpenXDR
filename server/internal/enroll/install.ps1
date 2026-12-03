@@ -67,6 +67,14 @@ try {
     Write-Host '分发目录没有托盘程序，跳过'
 }
 
+# 卸载脚本留一份在本机：平台连不上时也能卸载（& "$env:ProgramData\OpenXDR\uninstall.ps1"）。
+# 带 BOM 存成 UTF-8：Windows PowerShell 5 读没有 BOM 的文件按本地代码页解码，中文会把语法搅乱
+try {
+    Invoke-RestMethod -UseBasicParsing -Uri "$Base/api/enroll/uninstall.ps1" | Set-Content -Encoding UTF8 -Path (Join-Path $dir 'uninstall.ps1')
+} catch {
+    Write-Host '下载卸载脚本失败，跳过（之后可从控制台下载）'
+}
+
 $action = New-ScheduledTaskAction -Execute $bin
 # 「失败时重新启动」只管任务没拉起来，进程以非零码退出（升级后的 75）不会触发，实机验证过；
 # 升级后的重启全靠这个检查：通常 1 分钟内拉起；碰上旧进程还在排空（最多约 40 秒）的那一次被跳过，最坏约 2 分钟

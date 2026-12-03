@@ -165,6 +165,7 @@ func main() {
 
 	hub := response.NewHub(client, os.Getenv("RESPONSE_ENABLED") == "true")
 	hub.Signer = commandSigner(hub.Enabled)
+	hub.Uninstalled = func(ctx context.Context, cmd *ent.Command) { assetretire.Uninstalled(ctx, client, cmd, time.Now()) }
 	allowlist := isolationAllowlist()
 	triageEngine := startTriage(ctx, db, client, rules, llmFor)
 	notifySettings, webhook := startNotify(ctx, db, client, rules, triageEngine.LLM.Enabled)

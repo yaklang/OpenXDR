@@ -17,6 +17,7 @@ pub mod netblock;
 mod process;
 mod quarantine;
 pub mod signed;
+pub mod uninstall;
 
 #[cfg(target_os = "linux")]
 #[path = "isolate_linux.rs"]
@@ -129,6 +130,12 @@ pub async fn execute(agent_id: &str, cmd: &Command) -> CommandResult {
         CommandKind::UnisolateContainer => container::unisolate(cmd),
         CommandKind::BlockExecution => execblock::block(cmd),
         CommandKind::UnblockExecution => execblock::unblock(cmd),
+        CommandKind::UninstallAgent => {
+            let c = cmd.clone();
+            tokio::task::spawn_blocking(move || uninstall::uninstall(&c))
+                .await
+                .unwrap_or_else(|e| Outcome::failed(format!("卸载任务异常退出: {e}")))
+        }
         CommandKind::Unspecified => Outcome::failed("未指定动作"),
     };
 
