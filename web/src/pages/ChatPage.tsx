@@ -255,12 +255,18 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
   // 从资产详情"一键排查"或模板进来时带 ?prompt=，填进输入框后从地址栏拿掉；
   // 「交给 AI」还带 send=1，会话就绪后直接发出去，人到了对话页 AI 已经在干活
   const [autoSend, setAutoSend] = useState<string | null>(null)
+  const handledPrompt = useRef<string | null>(null)
+  const autoSent = useRef(false)
   // 欢迎页（没有会话）带 ?prompt= 时只填进输入框，发出时再建会话
   useEffect(() => {
     const p = params.get('prompt')
     if (!p || (sessionId && !session)) return
-    if (session && params.get('send') === '1') setAutoSend(p)
-    else {
+    const key = params.toString()
+    if (handledPrompt.current === key) return
+    handledPrompt.current = key
+    if (session && params.get('send') === '1') {
+      if (!autoSent.current && session.status === 'idle') setAutoSend(p)
+    } else {
       setPrompt(p)
       input.current?.focus()
     }
@@ -331,10 +337,16 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
 
   // 会话可发言了就把「交给 AI」带来的第一句发出去，只发一次
   useEffect(() => {
-    if (!autoSend || !canSend) return
+    if (!autoSend) return
+    if (autoSent.current || (session && session.status !== 'idle')) {
+      setAutoSend(null)
+      return
+    }
+    if (!canSend) return
+    autoSent.current = true
     setAutoSend(null)
     void submit(autoSend)
-  }, [autoSend, canSend]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [autoSend, canSend, session]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const history = messages.data ?? []
   // 首条 user 消息入库前先占位，避免发出去的话"消失"一下
