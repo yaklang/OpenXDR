@@ -97,6 +97,17 @@ sensor 安装包同样内置在 server 镜像里，升级 OpenXDR 后在线探�
 - **备份**：`.env`、`certs/` 与数据库（`docker compose exec -T postgres pg_dump -U openxdr openxdr > openxdr.sql`）。
   `HOST_CREDENTIAL_KEY` 丢了，库里加密的主机凭据与模型密钥就解不开。
 - **卸载**：`cd /opt/openxdr && docker compose down -v`（`-v` 会删掉全部数据），再删目录。
+- **卸载主机上的 agent**：
+  - **平台连得上**：组管理员在资产详情点「卸载 agent」并填写原因。平台下发签名的卸载指令，agent 回执后，几秒内停止并删除自己的程序、配置与状态。
+    回执成功后这台主机自动下线，不会产生 agent 被停止或卸载的告警。需要 `RESPONSE_ENABLED=true`。
+  - **平台连不上**：先在控制台把这台主机下线，否则平台会按 agent 被卸载告警。再在主机上执行安装时留下的卸载脚本：
+    Linux 用 `sudo sh /usr/local/bin/openxdr-agent-uninstall`，Windows 用管理员 PowerShell 执行 `& "$env:ProgramData\OpenXDR\uninstall.ps1"`。
+    较早安装的主机没有这份脚本，可以从控制台下载：`curl -fsSL https://<地址>/api/enroll/uninstall.sh | sudo sh`，
+    或 `& ([scriptblock]::Create((irm https://<地址>/api/enroll/uninstall.ps1)))`。
+  - **还有处置在生效时拒绝卸载**：主机隔离、网络封锁、执行拦截，或隔离区里还有文件，卸载就等于悄悄撤掉这些处置，所以两种方式都会拒绝，请先解除。
+    本机脚本加 `--force`（Windows 为 `-Force`）可以放弃网络封锁和隔离文件；Linux 上还会一并删掉隔离与封锁规则。
+    Windows 的主机隔离和执行拦截只有 agent 撤得掉，`-Force` 也不会跳过。
+  - **只删 agent 自己的东西**：同一主机上的探针（`sensor.env` 与它的证书）不受影响。要重新接入，再执行一次安装命令即可。
 
 ## 6. 常见问题
 

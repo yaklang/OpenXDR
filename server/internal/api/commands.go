@@ -109,6 +109,10 @@ func mapCommands(api *http.ServeMux, db *ent.Client, rules sigma.Catalog, hub *r
 			http.Error(w, "kind 必须是 kill_process / isolate_host / unisolate_host / exec / block_network / unblock_network / quarantine_file / restore_file / disable_account / enable_account / isolate_container / unisolate_container / block_execution / unblock_execution", http.StatusBadRequest)
 			return
 		}
+		if body.Kind == "uninstall_agent" {
+			http.Error(w, "卸载 agent 请用资产的卸载接口：要组管理员、填写原因，成功后自动下线", http.StatusBadRequest)
+			return
+		}
 		target := ""
 		if response.TargetKinds[body.Kind] {
 			t, err := response.NormalizeTarget(body.Kind, body.Target, response.ProtectedAddrs(selfEndpoints))

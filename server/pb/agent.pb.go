@@ -49,6 +49,9 @@ const (
 	// 同一内容的所有拷贝一起拦；Windows 拒绝拦截有效签名文件，Linux 保护系统目录与关键程序。解除按原路径删掉规则。
 	CommandKind_BLOCK_EXECUTION   CommandKind = 13
 	CommandKind_UNBLOCK_EXECUTION CommandKind = 14
+	// 卸载 agent：本机还有生效中的处置（主机隔离、网络封锁、执行拦截、隔离文件）就拒绝；
+	// 否则先回执，再由系统在几秒后执行卸载脚本（与本机卸载脚本同一份），停止并删除 agent 自己的文件
+	CommandKind_UNINSTALL_AGENT CommandKind = 15
 )
 
 // Enum value maps for CommandKind.
@@ -69,6 +72,7 @@ var (
 		12: "UNISOLATE_CONTAINER",
 		13: "BLOCK_EXECUTION",
 		14: "UNBLOCK_EXECUTION",
+		15: "UNINSTALL_AGENT",
 	}
 	CommandKind_value = map[string]int32{
 		"COMMAND_KIND_UNSPECIFIED": 0,
@@ -86,6 +90,7 @@ var (
 		"UNISOLATE_CONTAINER":      12,
 		"BLOCK_EXECUTION":          13,
 		"UNBLOCK_EXECUTION":        14,
+		"UNINSTALL_AGENT":          15,
 	}
 )
 
@@ -1315,7 +1320,7 @@ const file_agent_proto_rawDesc = "" +
 	"\x04keys\x18\x03 \x03(\v2\".openxdr.agent.v1.SSHAuthorizedKeyR\x04keys\x126\n" +
 	"\x17authorized_keys_command\x18\x04 \x01(\tR\x15authorizedKeysCommand\x12?\n" +
 	"\x1cauthorized_keys_command_user\x18\x05 \x01(\tR\x19authorizedKeysCommandUser\"\x17\n" +
-	"\x15ReportSSHKeysResponse*\xc1\x02\n" +
+	"\x15ReportSSHKeysResponse*\xd6\x02\n" +
 	"\vCommandKind\x12\x1c\n" +
 	"\x18COMMAND_KIND_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fKILL_PROCESS\x10\x01\x12\x10\n" +
@@ -1332,7 +1337,8 @@ const file_agent_proto_rawDesc = "" +
 	"\x11ISOLATE_CONTAINER\x10\v\x12\x17\n" +
 	"\x13UNISOLATE_CONTAINER\x10\f\x12\x13\n" +
 	"\x0fBLOCK_EXECUTION\x10\r\x12\x15\n" +
-	"\x11UNBLOCK_EXECUTION\x10\x0e2\xda\x04\n" +
+	"\x11UNBLOCK_EXECUTION\x10\x0e\x12\x13\n" +
+	"\x0fUNINSTALL_AGENT\x10\x0f2\xda\x04\n" +
 	"\fAgentService\x12Q\n" +
 	"\bRegister\x12!.openxdr.agent.v1.RegisterRequest\x1a\".openxdr.agent.v1.RegisterResponse\x12L\n" +
 	"\fReportHealth\x12\x1f.openxdr.agent.v1.HealthRequest\x1a\x1b.openxdr.agent.v1.HealthAck\x12`\n" +

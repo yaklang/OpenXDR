@@ -354,6 +354,10 @@ go -C server test -tags integration -p 1 ./internal/intel ./internal/api -run 'T
 `xdr:agent-stopped` 列入已知自动化的高危例外（关防护），从运维自动化来源来的也照常研判。平台节点上同时还有
 `xdr:core-agent-silent`（selfwatch，5 分钟），两者各自独立。
 
+**平台发起的卸载**（资产详情「卸载 agent」）：agent 回执成功后，平台先把主机下线，几秒后卸载脚本才停掉 agent。
+之后它最后上报的停止事件与卸载动作都会被拒收，所以不会触发 `xdr:agent-stopped` 或下面的规则。
+在主机上直接卸载（包括本机卸载脚本）时，平台分不清是管理员还是攻击者，照常告警；先在控制台下线再卸载就不会告警。
+
 **检测规则**（平台指令拉起的命中由 cmdorigin 挂到指令上、不进研判，无需额外豁免；运维意图交给研判）：
 
 - `lnx_openxdr_agent_stop`（high，T1562.001 / T1489）：`systemctl stop|disable|mask|kill … openxdr-agent`、
