@@ -7,13 +7,14 @@
 
 ### 升级前请注意
 
+- **事件结案新增终态 `authorized`**：外部集成 API 查询与 Webhook 推送的 `status` 新增枚举值 `authorized`（告警准确、行为属实但经授权/已知业务），如有外部工单系统对 `status` 做严格枚举校验请先适配。
 - **诱饵与欺骗防御默认关闭**：新增全局功能开关 `DECEPTION_ENABLED`（控制台「系统设置 → 功能开关」由全局管理员控制，设环境变量 `true`/`false` 即锁定；取代旧的 `DECOY_SSH_ENABLED`）。已在运行诱饵的部署升级后，诱饵管理、远程安装与运行端接入默认停止服务；如需继续使用，请在控制台开启或配置 `DECEPTION_ENABLED=true`。
 
 ### 新增
 
 - **事件结案新增终态 `authorized`（授权活动）**：把「告警准确、行为属实但经授权/已知业务」从「属实攻击（`closed`）」与「误报（`false_positive`）」中分出。
-  - 误报统计（`fpstats`）：`authorized` 不再作为真实攻击阻断抑制草案，仅独立人工标记的 `authorized` 计入可降噪样本（AI 自动结案与原样采纳建议不计入）。
-  - 独立结案审计（`closurereview`）：经核验每机钥匙与事前意图的授权运维会话（`ops_session`）改按 `authorized` 结案；`propose_close` 支持提 `authorized` 建议。
+  - 误报统计（`fpstats`）：`authorized` 既不作为真实攻击阻断抑制草案，也不计入误报数推动长期抑制草案（授权活动有期限，降噪走带到期的事实、运维意图与已知自动化机制）。
+  - 独立结案审计（`closurereview`）：仅经服务端核验每机钥匙与未过期运维意图的 `ops_session` 自动按 `authorized` 结案（授权过期后照常告警、不折叠进旧事件）；`propose_close` 支持提 `authorized` 建议供人工审阅。
   - 自主响应（`containment`）保持 fail-closed：`authorized` 不豁免或提前解除自主响应。
   - 控制台事件列表、归并视图、详情页、对话页与 AI 研判准确度页均支持 `authorized`（准确度页单列，不计入漏判或误判率）；外部系统集成 API 查询与工单回写新增 `authorized` 枚举（回写受 `allowedResolutions` 白名单控制）。
 - **资产负责人联系人表与资产列表自定义列**（数据库新增 `contacts` 表，并在 `assets` 表新增 `owner_contact_id`、`location`、`notes` 列，启动时自动迁移）：
