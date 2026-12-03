@@ -29,6 +29,16 @@ func TestAuditNormalization(t *testing.T) {
 			t.Fatalf("不应接受歧义/截断: %s", got)
 		}
 	}
+	// 关闭内核审计的记录要带出 audit_enabled，规则 app_auditd_disabled 靠它判
+	for _, line := range []string{
+		`type=CONFIG_CHANGE msg=audit(1.1:2): op=set audit_enabled=0 old=1 auid=1000 ses=3 subj=unconfined res=1`,
+		`type=CONFIG_CHANGE msg=audit(1.1:2): audit_enabled=0 old=1 auid=1000 ses=3 res=1`,
+	} {
+		got := string(withAuditFields([]byte(`{}`), Message{AppName: "auditd", Content: line}))
+		if !strings.Contains(got, `"audit_enabled":"0"`) || !strings.Contains(got, `"old":"1"`) || !strings.Contains(got, `"res":"1"`) {
+			t.Fatalf("关闭审计的记录缺字段: %s", got)
+		}
+	}
 	m.AppName = "nginx"
 	if string(withAuditFields([]byte(`{}`), m)) != "{}" {
 		t.Fatal("其他应用冒充 audit")
