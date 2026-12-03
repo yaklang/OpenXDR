@@ -11,8 +11,9 @@ import (
 // Overlay 规则目录之上叠一层控制台自定义规则。两层各自热加载、各自原子切换，
 // 自定义规则写坏或删掉只影响它自己，不会动规则目录的检测面。
 type Overlay struct {
-	Base   Catalog
-	custom atomic.Pointer[Engine]
+	Base     Catalog
+	custom   atomic.Pointer[Engine]
+	disabled atomic.Pointer[map[string]bool]
 }
 
 var _ Catalog = (*Overlay)(nil)
@@ -26,8 +27,51 @@ func (o *Overlay) customs() *Engine {
 	return noCustom
 }
 
+func (o *Overlay) disabledSet() map[string]bool {
+	if m := o.disabled.Load(); m != nil {
+		return *m
+	}
+	return nil
+}
+
+// SetDisabled 原子替换被禁用的内置规则 ID 集合。
+func (o *Overlay) SetDisabled(ids []string) {
+	m := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			m[id] = true
+		}
+	}
+	o.disabled.Store(&m)
+}
+
+// Disabled 返回当前被禁用的内置规则 ID 集合副本。
+func (o *Overlay) Disabled() map[string]bool {
+	src := o.disabledSet()
+	out := make(map[string]bool, len(src))
+	for id := range src {
+		out[id] = true
+	}
+	return out
+}
+
+// IsDisabled 判断规则是否被禁用。
+func (o *Overlay) IsDisabled(id string) bool {
+	return o.disabledSet()[id]
+}
+
 func (o *Overlay) Evaluate(classUID int, os string, raw map[string]any) []*Rule {
-	return append(o.Base.Evaluate(classUID, os, raw), o.customs().Evaluate(classUID, os, raw)...)
+	baseHits := o.Base.Evaluate(classUID, os, raw)
+	if disabled := o.disabledSet(); len(disabled) > 0 && len(baseHits) > 0 {
+		filtered := make([]*Rule, 0, len(baseHits))
+		for _, r := range baseHits {
+			if !disabled[r.ID] {
+				filtered = append(filtered, r)
+			}
+		}
+		baseHits = filtered
+	}
+	return append(baseHits, o.customs().Evaluate(classUID, os, raw)...)
 }
 
 // EvaluateCustom 仅求值控制台自定义规则层，供启用时序快照（已求值基础规则目录）时补齐自定义规则命中。

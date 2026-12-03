@@ -18,6 +18,9 @@ type customRuleRow struct {
 	ID        string    `json:"id"`
 	Title     string    `json:"title"`
 	Severity  int16     `json:"severity"`
+	ClassUID  int       `json:"classUid"`
+	Product   string    `json:"product"`
+	Author    string    `json:"author,omitempty"`
 	Enabled   bool      `json:"enabled"`
 	Content   string    `json:"content"`
 	CreatedBy string    `json:"createdBy"`
@@ -38,6 +41,8 @@ func CustomRules(db *ent.Client, rules *sigma.Overlay, loader *customrule.Loader
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/custom-rules", listCustomRules(db, rules, loader))
 	mux.HandleFunc("POST /api/custom-rules/check", checkCustomRule(db, rules))
+	mux.HandleFunc("POST /api/custom-rules/import", importCustomRules(db, rules, loader))
+	mux.HandleFunc("POST /api/custom-rules/batch", batchCustomRules(db, loader))
 	mux.HandleFunc("POST /api/custom-rules", saveCustomRule(db, rules, loader, ""))
 	mux.HandleFunc("PUT /api/custom-rules/{id}", func(w http.ResponseWriter, r *http.Request) {
 		saveCustomRule(db, rules, loader, r.PathValue("id"))(w, r)
@@ -68,6 +73,7 @@ func listCustomRules(db *ent.Client, rules *sigma.Overlay, loader *customrule.Lo
 			out[i] = customRuleRow{ID: c.ID, Enabled: c.Enabled, Content: c.Content, CreatedBy: c.CreatedBy, UpdatedBy: c.UpdatedBy, UpdatedAt: c.UpdatedAt, Error: failed[c.ID]}
 			if rule, err := rules.CheckCustom([]byte(c.Content)); err == nil {
 				out[i].Title, out[i].Severity = rule.Title, rule.Severity
+				out[i].ClassUID, out[i].Product, out[i].Author = rule.ClassUID, rule.Product, rule.Author
 			} else if out[i].Error == "" {
 				out[i].Error = err.Error()
 			}

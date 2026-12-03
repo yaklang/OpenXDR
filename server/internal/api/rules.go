@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	entcustomrule "openxdr/server/ent/customrule"
 	"openxdr/server/ent/event"
 	"openxdr/server/internal/cmdorigin"
 	"openxdr/server/internal/sigma"
@@ -33,6 +34,8 @@ type ruleRow struct {
 	Signal bool `json:"signal,omitempty"`
 	// Custom 控制台维护的自定义规则
 	Custom bool `json:"custom,omitempty"`
+	// Enabled 是否启用：内置规则可通过 disabled_rules 禁用，自定义规则受 custom_rules.enabled 控制
+	Enabled bool `json:"enabled"`
 	// 该类别是否有采集源在供数：false 表示规则加载了但撞不到事件
 	Ingested   bool     `json:"ingested"`
 	Source     string   `json:"source"`
@@ -70,13 +73,18 @@ type backtestResult struct {
 func mapRules(api *http.ServeMux, db *ent.Client, rules sigma.Catalog) {
 	api.HandleFunc("GET /api/rules", func(w http.ResponseWriter, r *http.Request) {
 		all := rules.Rules()
-		out := make([]ruleRow, len(all))
+		var disabled map[string]bool
+		if ov, ok := rules.(*sigma.Overlay); ok {
+			disabled = ov.Disabled()
+		}
 		available := map[string]bool{}
+		seen := make(map[string]bool, len(all))
 		for _, rule := range all {
 			_, ok := sigma.IngestedClass(rule.ClassUID)
 			available[rule.ID] = ok || rule.ClassUID == 0
+			seen[rule.ID] = true
 		}
-		for i, rule := range all {
+		buildRow := func(rule *sigma.Rule, enabled bool) ruleRow {
 			source, ingested := sigma.IngestedClass(rule.ClassUID)
 			// 不限 class 的规则对所有事件求值，永远有数据
 			if rule.ClassUID == 0 {
@@ -88,12 +96,31 @@ func mapRules(api *http.ServeMux, db *ent.Client, rules sigma.Catalog) {
 					ingested = ingested && available[id]
 				}
 			}
-			out[i] = ruleRow{
+			return ruleRow{
 				Kind: rule.Kind, WindowSeconds: rule.WindowSeconds, Threshold: rule.Threshold, References: rule.References,
 				ID: rule.ID, Title: rule.Title, TitleEn: rule.TitleEn, Author: rule.Author, Severity: rule.Severity,
 				ClassUID: rule.ClassUID, Product: rule.Product, Signal: rule.Signal, Custom: rule.Custom,
-				Ingested: ingested, Source: source,
+				Enabled: enabled, Ingested: ingested, Source: source,
 				Tactics: rule.Tactics, Techniques: rule.Techniques,
+			}
+		}
+		out := make([]ruleRow, 0, len(all))
+		for _, rule := range all {
+			out = append(out, buildRow(rule, !disabled[rule.ID]))
+		}
+		// 已禁用的自定义规则不在 Overlay 运行层里，但规则列表里要保留显示以便重新开启
+		if db != nil {
+			if ov, ok := rules.(*sigma.Overlay); ok {
+				if rows, err := db.CustomRule.Query().Where(entcustomrule.Enabled(false)).All(r.Context()); err == nil {
+					for _, c := range rows {
+						if seen[c.ID] {
+							continue
+						}
+						if parsed, err := ov.CheckCustom([]byte(c.Content)); err == nil {
+							out = append(out, buildRow(parsed, false))
+						}
+					}
+				}
 			}
 		}
 		sort.Slice(out, func(i, j int) bool {

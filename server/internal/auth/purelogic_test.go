@@ -31,7 +31,10 @@ func TestMinRoleRouteTable(t *testing.T) {
 		{"GET", "/api/containments/status", "viewer"},
 		{"POST", "/api/custom-rules", "admin"},
 		{"POST", "/api/custom-rules/check", "admin"},
+		{"POST", "/api/custom-rules/import", "admin"},
+		{"POST", "/api/custom-rules/batch", "admin"},
 		{"GET", "/api/custom-rules", "viewer"},
+		{"PUT", "/api/rules/r-1/enabled", "admin"},
 		// 接入令牌按组鉴权，由 handler 检查组 admin
 		{"POST", "/api/enroll-tokens", "viewer"},
 		{"GET", "/api/audit", "admin"},

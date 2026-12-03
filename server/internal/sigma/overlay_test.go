@@ -60,4 +60,17 @@ func TestOverlayCustomRules(t *testing.T) {
 	if failed := o.SetCustom(map[string]string{"other-id": customRule}); failed["other-id"] == nil {
 		t.Error("原文 id 与记录不符应拒绝")
 	}
+
+	// 禁用内置规则后 Evaluate 不再命中，恢复后重新命中
+	o.SetDisabled([]string{"base-1"})
+	if !o.IsDisabled("base-1") {
+		t.Fatal("base-1 应标记为禁用")
+	}
+	if hits := o.Evaluate(1007, "linux", raw); len(hits) != 0 {
+		t.Fatalf("禁用内置规则后不应命中: %d", len(hits))
+	}
+	o.SetDisabled(nil)
+	if hits := o.Evaluate(1007, "linux", raw); len(hits) != 1 || hits[0].ID != "base-1" {
+		t.Fatalf("恢复后应重新命中 base-1: %+v", hits)
+	}
 }
