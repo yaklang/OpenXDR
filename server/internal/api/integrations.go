@@ -121,12 +121,12 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 			return
 		}
 		for _, status := range body.AllowedResolutions {
-			if !slices.Contains([]string{"open", "closed", "false_positive"}, status) {
+			if !slices.Contains([]string{"open", "closed", "authorized", "false_positive"}, status) {
 				integrationapi.Error(w, 400, "invalid_argument", "回写状态无效")
 				return
 			}
 		}
-		if len(body.AllowedResolutions) > 3 || body.ResolutionEnabled && (!slices.Contains(body.Scopes, "incidents:resolve") || len(body.AllowedResolutions) == 0) {
+		if len(body.AllowedResolutions) > 4 || body.ResolutionEnabled && (!slices.Contains(body.Scopes, "incidents:resolve") || len(body.AllowedResolutions) == 0) {
 			integrationapi.Error(w, 400, "invalid_argument", "启用回写必须授权 scope 和允许的状态")
 			return
 		}

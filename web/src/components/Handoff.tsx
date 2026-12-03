@@ -60,7 +60,7 @@ export function SubjectsBar({ subjects, groupId }: { subjects: string[]; groupId
   const failed = [...incidents, findings].filter(q => q.isError)
   // 结案弹窗与事件页同口径：预填结论相同的 AI 结案建议，与研判一致时理由选填、相反时提示
   const incident = resolving?.kind === 'incident' ? incidents.find(q => q.data?.id === resolving.id)?.data : undefined
-  const next = incident ? (resolving?.next as 'closed' | 'false_positive') : null
+  const next = incident ? (resolving?.next as 'closed' | 'authorized' | 'false_positive') : null
 
   const submit = async (note: string) => {
     if (!resolving) return
@@ -79,7 +79,7 @@ export function SubjectsBar({ subjects, groupId }: { subjects: string[]; groupId
 
   const rows = [
     ...incidents.map(q => q.data).filter(i => !!i).map(i => {
-      const done = i.status === 'closed' || i.status === 'false_positive'
+      const done = i.status === 'closed' || i.status === 'authorized' || i.status === 'false_positive'
       const title = i.title ?? i.id
       return (
         <div key={i.id} className="subject-row">
@@ -90,6 +90,7 @@ export function SubjectsBar({ subjects, groupId }: { subjects: string[]; groupId
           {canAct && !done && (
             <Space size={0}>
               <Button type="link" size="small" onClick={() => setResolving({ kind: 'incident', id: i.id, next: 'closed', title })}>{t('markTrue')}</Button>
+              <Button type="link" size="small" onClick={() => setResolving({ kind: 'incident', id: i.id, next: 'authorized', title })}>{t('markAuthorizedShort')}</Button>
               <Button type="link" size="small" danger onClick={() => setResolving({ kind: 'incident', id: i.id, next: 'false_positive', title })}>{t('markFpShort')}</Button>
             </Space>
           )}
@@ -132,5 +133,5 @@ export function SubjectsBar({ subjects, groupId }: { subjects: string[]; groupId
 
 const FINDING_STATUS: Record<string, MsgKey> = { open: 'findingOpen', resolved: 'findingResolved', ignored: 'findingIgnored' }
 const RESOLVE_TITLE: Record<string, MsgKey> = {
-  closed: 'resolveClosedTitle', false_positive: 'resolveFpTitle', resolved: 'findingResolveTitle', ignored: 'findingIgnoreTitle',
+  closed: 'resolveClosedTitle', authorized: 'resolveAuthorizedTitle', false_positive: 'resolveFpTitle', resolved: 'findingResolveTitle', ignored: 'findingIgnoreTitle',
 }

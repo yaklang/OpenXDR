@@ -254,8 +254,8 @@ func TestOpsSessionCloseWithLineageAndTmpScript(t *testing.T) {
 	}
 
 	inc := f.db.Incident.GetX(f.ctx, f.inc.ID)
-	if inc.Status != "closed" {
-		t.Fatalf("运维会话必须按 closed 结案（禁止标 false_positive），实际 status=%s", inc.Status)
+	if inc.Status != "authorized" {
+		t.Fatalf("运维会话必须按 authorized 结案（禁止标 false_positive 或 closed），实际 status=%s", inc.Status)
 	}
 	if inc.ResolvedBy == nil || *inc.ResolvedBy != "system" {
 		t.Fatalf("resolved_by 应为 system: %v", inc.ResolvedBy)
@@ -314,7 +314,7 @@ func TestOpsSessionCloseWithLineageAndTmpScript(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.db.Incident.GetX(f.ctx, f.inc.ID).Status; got != "closed" {
+	if got := f.db.Incident.GetX(f.ctx, f.inc.ID).Status; got != "authorized" {
 		t.Fatalf("ops_session 结案事件不应被 ReopenContained 重开, got=%s", got)
 	}
 }

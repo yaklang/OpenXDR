@@ -12,7 +12,7 @@ import (
 )
 
 // Incident 事件：关联引擎聚合出的攻击故事，AI 研判的对象。
-// 状态机：open（还没有可用结论：新事件、分析师重开）→ triaged；closed / false_positive 是分析师终态。
+// 状态机：open（还没有可用结论：新事件、分析师重开）→ triaged；closed / authorized / false_positive 是分析师终态。
 // 研判后再并入的新证据不改 status，记在 evidence_at / urgent_at，与 triaged_at 比较即知是否待重研判
 // （口径见 internal/review/retriage.go）：旧结论在重研判前继续有效，通知与列表不必卡在「待研判」。
 type Incident struct {
@@ -30,7 +30,7 @@ func (Incident) Fields() []ent.Field {
 		field.String("title").Optional().Nillable(),
 		// webhook 投递标记：非空表示已推送（或按策略静默跳过），空则待投递
 		field.Time("notified_at").Optional().Nillable(),
-		// 结案：closed 表示属实已处置，false_positive 表示误报或良性；备注会作为案例喂回研判
+		// 结案：closed 表示属实已处置，authorized 表示授权活动（告警准确、行为属实但经授权/已知业务），false_positive 表示误报或良性；备注会作为案例喂回研判
 		field.Text("resolution").Optional().Nillable(),
 		field.String("resolved_by").Optional().Nillable(),
 		field.Time("resolved_at").Optional().Nillable(),

@@ -20,6 +20,8 @@ type accuracyCounts struct {
 	// AI 判可疑或恶意的里面，人最终认定误报的是误判
 	AIAlarm    int `json:"aiAlarm"`
 	FalseAlarm int `json:"falseAlarm"`
+	// 独立人工结案为授权活动的数量（单列，不计入 AI 漏判或误判）
+	Authorized int `json:"authorized"`
 	Adopted    int `json:"adopted"`
 	Auto       int `json:"auto"`
 }
@@ -48,14 +50,15 @@ const accuracyBase = `WITH done AS (
   CASE WHEN i.resolved_by = $2 THEN 'auto' WHEN i.resolution_source = 'external_integration' THEN 'external'
    WHEN i.resolution_source IS NOT NULL THEN 'adopted' ELSE 'reviewed' END AS kind
  FROM incidents i
- WHERE i.status IN ('closed','false_positive') AND coalesce(i.resolved_at, i.created_at) >= $1
+ WHERE i.status IN ('closed','authorized','false_positive') AND coalesce(i.resolved_at, i.created_at) >= $1
   AND i.ai_verdict->>'verdict' IN ('malicious','suspicious','benign'))`
 
 const accuracySums = `count(*) FILTER (WHERE kind='reviewed'),
- count(*) FILTER (WHERE kind='reviewed' AND verdict='benign'),
+ count(*) FILTER (WHERE kind='reviewed' AND status<>'authorized' AND verdict='benign'),
  count(*) FILTER (WHERE kind='reviewed' AND verdict='benign' AND status='closed'),
- count(*) FILTER (WHERE kind='reviewed' AND verdict<>'benign'),
+ count(*) FILTER (WHERE kind='reviewed' AND status<>'authorized' AND verdict<>'benign'),
  count(*) FILTER (WHERE kind='reviewed' AND verdict<>'benign' AND status='false_positive'),
+ count(*) FILTER (WHERE kind='reviewed' AND status='authorized'),
  count(*) FILTER (WHERE kind='adopted'),
  count(*) FILTER (WHERE kind='auto')`
 
@@ -80,7 +83,7 @@ func AIAccuracy(sqlDB *sql.DB, rules interface{ TitleOf(id string) string }) htt
 			for rows.Next() {
 				var a accuracyRow
 				c := &a.accuracyCounts
-				if err := rows.Scan(&a.Key, &c.Reviewed, &c.AIBenign, &c.Missed, &c.AIAlarm, &c.FalseAlarm, &c.Adopted, &c.Auto); err != nil {
+				if err := rows.Scan(&a.Key, &c.Reviewed, &c.AIBenign, &c.Missed, &c.AIAlarm, &c.FalseAlarm, &c.Authorized, &c.Adopted, &c.Auto); err != nil {
 					return nil, err
 				}
 				out = append(out, a)

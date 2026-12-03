@@ -70,7 +70,7 @@ export function IntegrationsPage() {
         <Form.Item name="groupIds" label={t('group')} extra={t('integrationEmptyGroups')}><Select mode="multiple" options={groups.map(g => ({ value: g.id, label: g.name }))} /></Form.Item>
         <Form.Item name="scopes" label={t('integrationScopes')} rules={[{ required: true, type: 'array', min: 1 }]}><Select mode="multiple" options={scopeOptions} /></Form.Item>
         <Form.Item name="resolutionEnabled" label={t('integrationEnableResolve')} valuePropName="checked"><Switch /></Form.Item>
-        <Form.Item name="allowedResolutions" label={t('integrationResolutionActions')}><Select mode="multiple" options={['closed', 'false_positive', 'open'].map(value => ({ value, label: value }))} /></Form.Item>
+        <Form.Item name="allowedResolutions" label={t('integrationResolutionActions')}><Select mode="multiple" options={['closed', 'authorized', 'false_positive', 'open'].map(value => ({ value, label: value }))} /></Form.Item>
         <Form.Item name="allowMaliciousFalsePositive" label={t('integrationMaliciousFalsePositive')} valuePropName="checked"><Switch /></Form.Item>
         <Form.Item name="enabled" label={t('integrationEnabled')} valuePropName="checked"><Switch /></Form.Item>
       </Form>

@@ -34,7 +34,7 @@ export function IncidentGroupTable({ groups, loading, emptyText, actable, onReso
   loading: boolean
   emptyText: ReactNode
   actable: (r: IncidentSummary) => boolean
-  onResolve: (status: 'closed' | 'false_positive', rows: IncidentSummary[]) => void
+  onResolve: (status: 'closed' | 'authorized' | 'false_positive', rows: IncidentSummary[]) => void
 }) {
   const { t } = useI18n()
   const wideTable = useWideTable()
@@ -108,6 +108,7 @@ export function IncidentGroupTable({ groups, loading, emptyText, actable, onReso
               <Tooltip title={tooMany ? t('batchTooMany', { n: BATCH_RESOLVE_MAX }) : undefined}>
                 <TableActions className="row-actions">
                   <Button type="link" size="small" disabled={tooMany} onClick={() => onResolve('closed', rows)}>{t('markTrue')}</Button>
+                  <Button type="link" size="small" disabled={tooMany} onClick={() => onResolve('authorized', rows)}>{t('markAuthorizedShort')}</Button>
                   <Button type="link" size="small" danger disabled={tooMany} onClick={() => onResolve('false_positive', rows)}>{t('markFpShort')}</Button>
                 </TableActions>
               </Tooltip>

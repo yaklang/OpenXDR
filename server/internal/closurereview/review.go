@@ -309,7 +309,7 @@ func (m *material) hosts() []benignHost {
 
 func eligible(inc *ent.Incident) bool {
 	p := inc.ClosureProposal
-	if inc.Status != "triaged" || inc.TriagedAt == nil || manuallyHeld(inc) || p == nil || p.Status != "false_positive" || p.ReportID == nil || p.GroupID == uuid.Nil || p.SessionID == uuid.Nil || p.At.Before(*inc.TriagedAt) || p.EvidenceKey != triage.IncidentEvidenceKey(inc) || p.VerdictHash == "" || p.VerdictHash != VerdictHash(inc.AiVerdict) {
+	if inc.Status != "triaged" || inc.TriagedAt == nil || manuallyHeld(inc) || p == nil || (p.Status != "false_positive" && p.Status != "authorized") || p.ReportID == nil || p.GroupID == uuid.Nil || p.SessionID == uuid.Nil || p.At.Before(*inc.TriagedAt) || p.EvidenceKey != triage.IncidentEvidenceKey(inc) || p.VerdictHash == "" || p.VerdictHash != VerdictHash(inc.AiVerdict) {
 		return false
 	}
 	for _, at := range []*time.Time{inc.EvidenceAt, inc.UrgentAt} {
@@ -346,7 +346,7 @@ func loadWithRules(ctx context.Context, db *ent.Client, rules []*sigma.Rule, sif
 			return m, err
 		}
 	}
-	// 带平台只读来源链的提案优先；其次走已核验每机钥匙与事前意图的运维会话（按 closed 结案，避免授权运维标误报）；
+	// 带平台只读来源链的提案优先；其次走已核验每机钥匙与事前意图的运维会话（按 authorized 结案，归入授权活动而非误报或攻击）；
 	// 任一条件不满足照旧回落普通良性复核。
 	if eligible(inc) {
 		m, err := loadProposal(ctx, db, inc)
@@ -728,6 +728,9 @@ func (r *Reviewer) Review(ctx context.Context, id uuid.UUID) (bool, error) {
 	if approved {
 		now := time.Now()
 		status := "false_positive"
+		if m.Proposal != nil && m.Proposal.Status == "authorized" {
+			status = "authorized"
+		}
 		source := "ai_review"
 		resolution := "独立结案审计：" + d.Reason + "；正面证据：" + d.PositiveEvidence
 		switch {
@@ -735,7 +738,7 @@ func (r *Reviewer) Review(ctx context.Context, id uuid.UUID) (bool, error) {
 			status = "closed"
 			resolution += "；已遏制处置：" + containmentSummary(m.Contained)
 		case m.OpsSession != nil:
-			status = "closed"
+			status = "authorized"
 			source = OpsSessionSource
 			resolution = "独立结案审计（运维会话）：" + d.Reason + "；运维依据：" + opsBasisSummary(m.OpsSession) + "；正面证据：" + d.PositiveEvidence
 		}

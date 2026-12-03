@@ -20,12 +20,12 @@ import { FilterCard, Page, STICKY_HEADER, WIDE_ONLY, useWideTable } from '../com
 import { useI18n } from '../i18n'
 
 const PAGE_SIZE = 50
-const done = (r: IncidentSummary) => r.status === 'closed' || r.status === 'false_positive'
+const done = (r: IncidentSummary) => r.status === 'closed' || r.status === 'authorized' || r.status === 'false_positive'
 const malicious = (r: IncidentSummary) => r.aiVerdict?.verdict === 'malicious'
 // 归并视图只看未结案的两种口径
 const GROUPABLE = ['review', 'unresolved']
 
-type Resolving = { status: 'closed' | 'false_positive'; rows: IncidentSummary[] }
+type Resolving = { status: 'closed' | 'authorized' | 'false_positive'; rows: IncidentSummary[] }
 
 // 安全事件：告警经去重与关联后的产物，"一万条进三个出"的那三个。默认看未结案的，后端分页；
 // 「按规则归并」把同规则同主机反复出现的事件归成一组，整组结案
@@ -136,8 +136,8 @@ export function IncidentsPage() {
     setConfirmMalicious(false)
     setResolving({ status: next, rows: list })
   }
-  // 批量按误报结案时，AI 判恶意的默认留下不关，勾选确认才一起关；单条是人点名的，照常处理
-  const maliciousRows = resolving?.status === 'false_positive' && resolving.rows.length > 1 ? resolving.rows.filter(malicious) : []
+  // 批量按误报或授权活动结案时，AI 判恶意的默认留下不关，勾选确认才一起关；单条是人点名的，照常处理
+  const maliciousRows = (resolving?.status === 'false_positive' || resolving?.status === 'authorized') && resolving.rows.length > 1 ? resolving.rows.filter(malicious) : []
   const targets = resolving?.rows.filter(r => confirmMalicious || !maliciousRows.includes(r)) ?? []
   const prefill = proposalNote(resolving?.rows ?? [], resolving?.status)
 
@@ -182,6 +182,7 @@ export function IncidentsPage() {
                   <Button size="small" type="primary" ghost loading={adopting} onClick={adoptVerdicts}>{t('adoptVerdicts', { n: adoptable.length })}</Button>
                 )}
                 <Button size="small" onClick={() => startResolve('closed', picked)}>{t('markTrue')}</Button>
+                <Button size="small" onClick={() => startResolve('authorized', picked)}>{t('markAuthorized')}</Button>
                 <Button size="small" danger onClick={() => startResolve('false_positive', picked)}>{t('markFp')}</Button>
               </>
             )}
@@ -275,13 +276,14 @@ export function IncidentsPage() {
               { responsive: WIDE_ONLY, title: t('thAlerts'), dataIndex: 'alertCount', width: 85, align: 'right', sorter: (a, b) => a.alertCount - b.alertCount },
               { responsive: WIDE_ONLY, title: t('thCreatedAt'), dataIndex: 'createdAt', width: 115, sorter: (a, b) => a.createdAt.localeCompare(b.createdAt), render: v => <Ago iso={v} /> },
               ...(anyActable ? [{
-                // 三个链接按钮（AI、确认属实、误报）带内边距约 220px，给少了最后一个会被裁掉
-                responsive: WIDE_ONLY, title: '', width: 230,
+                // 四个链接按钮（AI、确认属实、授权、误报）
+                responsive: WIDE_ONLY, title: '', width: 270,
                 // 单条处理不用先勾选：直接点，弹窗写结论
                 render: (_: unknown, r: IncidentSummary) => actable(r) && (
                   <TableActions className="row-actions">
                     {canChat(r.groupId) && <Button type="link" size="small" icon={<RobotOutlined />} onClick={() => handTo([r])}>AI</Button>}
                     <Button type="link" size="small" onClick={() => startResolve('closed', [r])}>{t('markTrue')}</Button>
+                    <Button type="link" size="small" onClick={() => startResolve('authorized', [r])}>{t('markAuthorizedShort')}</Button>
                     <Button type="link" size="small" danger onClick={() => startResolve('false_positive', [r])}>{t('markFpShort')}</Button>
                   </TableActions>
                 ),
@@ -292,7 +294,7 @@ export function IncidentsPage() {
       </FilterCard>
       <ResolveModal
         open={!!resolving}
-        title={`${t(resolving?.status === 'closed' ? 'resolveClosedTitle' : 'resolveFpTitle')} · ${t('batchSelected', { n: targets.length })}`}
+        title={`${t(resolving?.status === 'closed' ? 'resolveClosedTitle' : resolving?.status === 'authorized' ? 'resolveAuthorizedTitle' : 'resolveFpTitle')} · ${t('batchSelected', { n: targets.length })}`}
         hint={t('resolveHint')}
         initialNote={prefill}
         optional={targets.length > 0 && targets.every(r => agreesWithAI(r.aiVerdict, resolving?.status ?? null))}

@@ -238,7 +238,7 @@ func (s *Service) resolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.Note = strings.TrimSpace(body.Note)
-	if body.ExpectedRevision == nil || *body.ExpectedRevision < 0 || body.ExternalID == "" || utf8.RuneCountInString(body.ExternalID) > 200 || !slices.Contains([]string{"open", "closed", "false_positive"}, body.Status) || utf8.RuneCountInString(body.Note) > 2000 || body.Status != "open" && body.Note == "" || utf8.RuneCountInString(body.Operator) > 200 {
+	if body.ExpectedRevision == nil || *body.ExpectedRevision < 0 || body.ExternalID == "" || utf8.RuneCountInString(body.ExternalID) > 200 || !slices.Contains([]string{"open", "closed", "authorized", "false_positive"}, body.Status) || utf8.RuneCountInString(body.Note) > 2000 || body.Status != "open" && body.Note == "" || utf8.RuneCountInString(body.Operator) > 200 {
 		Error(w, 400, "invalid_argument", "版本、工单编号、状态或处置说明无效")
 		return
 	}
@@ -260,8 +260,8 @@ func (s *Service) resolve(w http.ResponseWriter, r *http.Request) {
 			Verdict string `json:"verdict"`
 		}
 		_ = json.Unmarshal(inc.AiVerdict, &verdict)
-		if body.Status == "false_positive" && verdict.Verdict == "malicious" && (!i.AllowMaliciousFalsePositive || !body.ConfirmMalicious) {
-			return nil, 403, "恶意事件按误报关闭需要独立授权与显式确认"
+		if (body.Status == "false_positive" || body.Status == "authorized") && verdict.Verdict == "malicious" && (!i.AllowMaliciousFalsePositive || !body.ConfirmMalicious) {
+			return nil, 403, "恶意事件按误报或授权活动关闭需要独立授权与显式确认"
 		}
 		actor := "integration:" + i.ID.String()
 		update := tx.Incident.UpdateOneID(inc.ID).SetStatus(body.Status).ClearClosureProposal()

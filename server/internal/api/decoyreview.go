@@ -131,7 +131,7 @@ func priorDecoyReview(ctx context.Context, tx *ent.Tx, deployment, revision uuid
 	if !trigger {
 		return prior.IncidentID, "", nil
 	}
-	open, err := tx.Incident.Query().Where(incident.IDEQ(*prior.IncidentID), incident.StatusNotIn("closed", "false_positive")).Exist(ctx)
+	open, err := tx.Incident.Query().Where(incident.IDEQ(*prior.IncidentID), incident.StatusNotIn("closed", "authorized", "false_positive")).Exist(ctx)
 	if err != nil {
 		return nil, "", err
 	}
