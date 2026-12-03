@@ -65,6 +65,8 @@ services:
       COMMAND_SIGNING_KEY_FILE: /certs/command-signing.key
       # 控制台「添加主机」给出的安装命令用这两个地址
       ENROLL_PUBLIC_URL: https://${OPENXDR_HOST}
+      # 控制台另有访问入口（明文 HTTP 且反代改写了 Host）时填它的来源，逗号分隔
+      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-}
       ENROLL_GRPC_URL: https://${OPENXDR_HOST}:8081
       WEBHOOK_LINK_BASE: https://${OPENXDR_HOST}
       # 请求经 Caddy → web → server 两跳，都在下面这个固定网段里
