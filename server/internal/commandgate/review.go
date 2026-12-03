@@ -36,7 +36,9 @@ var hardDeny = []struct {
 	{"停止或卸载 OpenXDR agent", regexp.MustCompile(`(?i)` + cmdPos + `systemctl\s+(?:-\S+\s+)*(?:stop|disable|mask|kill)\b[^;&|\n]*openxdr|` +
 		cmdPos + `service\s+(?:[^;&|\n]*\bopenxdr[^;&|\n]*\s+(?:stop|disable)|(?:stop|disable)\b[^;&|\n]*openxdr)|` +
 		cmdPos + `(?:pkill|killall|taskkill)\b[^;&|\n]*openxdr|` + cmdPos + `rm\b[^;&|\n]*(?:/usr/local/bin/openxdr|/var/lib/openxdr|/etc/systemd/system/openxdr)|` +
-		`(?:Stop|Remove)-Service\b[^;&|\n]*openxdr`)},
+		`(?:Stop|Remove)-Service\b[^;&|\n]*openxdr|` +
+		// 安装时留在主机上的卸载脚本与平台下载的那份：怎么调用都算（sh 路径、直接执行、& "路径"、curl | sh）
+		`openxdr-agent-uninstall|openxdr[\\/]+uninstall\.ps1|/api/enroll/uninstall\.(?:sh|ps1)`)},
 	{"关机或重启", regexp.MustCompile(`(?i)` + cmdPos + `(?:shutdown|reboot|poweroff|halt)\b|` + cmdPos + `(?:tel)?init\s+[06]\b|` +
 		cmdPos + `systemctl\s+(?:-\S+\s+)*(?:reboot|poweroff|halt|kexec)\b|(?:Restart|Stop)-Computer\b`)},
 	{"清空日志、命令历史或审计", regexp.MustCompile(`(?i)` + cmdPos + `journalctl\b[^;&|\n]*--vacuum|` +

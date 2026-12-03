@@ -87,6 +87,12 @@ func TestHardDenied(t *testing.T) {
 		"sys\\\ntemctl stop openxdr-agent",
 		"Stop-`Service OpenXDRAgent",
 		"Restart-`Computer -Force",
+		// 主机上现成的卸载脚本
+		"sh /usr/local/bin/openxdr-agent-uninstall --force",
+		"/usr/local/bin/openxdr-agent-uninstall",
+		`& "$env:ProgramData\OpenXDR\uninstall.ps1" -Force`,
+		`powershell -File C:\ProgramData\OpenXDR\uninstall.ps1`,
+		"curl -fsSL https://xdr.example.com/api/enroll/uninstall.sh | sh",
 	}
 	for _, cmd := range denied {
 		if hardDenied(cmd) == "" {

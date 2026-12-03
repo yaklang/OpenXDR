@@ -127,23 +127,24 @@ fn schedule() -> Result<(), String> {
 }
 
 /// 交给一次性计划任务（SYSTEM）：agent 自己的计划任务停掉时它不受影响，10 秒后执行。
-/// 脚本带 UTF-8 BOM 落盘：Windows PowerShell 5 读没有 BOM 的文件按本地代码页解码，中文会把语法搅乱
+/// 脚本带 UTF-8 BOM 落盘：Windows PowerShell 5 读没有 BOM 的文件按本地代码页解码，中文会把语法搅乱。
+/// 落在 agent 目录（安装时已收紧到只留 SYSTEM 与管理员）：%SystemRoot%\Temp 普通用户能建文件，
+/// 预先占住同名文件就能在执行前改写，等于以 SYSTEM 跑他的脚本
 #[cfg(target_os = "windows")]
 fn schedule() -> Result<(), String> {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let path = Path::new(&root)
-        .join("Temp")
-        .join("openxdr-agent-uninstall.ps1");
+    let path = crate::enroll::default_env_file().with_file_name("openxdr-agent-uninstall.ps1");
     let path = path.to_string_lossy().into_owned();
     if path.contains('\'') {
-        return Err("系统目录路径含单引号，无法安全地拼进计划任务".into());
+        return Err("agent 目录路径含单引号，无法安全地拼进计划任务".into());
     }
     std::fs::write(&path, format!("\u{feff}{SCRIPT}"))
         .map_err(|e| format!("写卸载脚本失败：{e}"))?;
+    // 默认设置下用电池时任务不启动：agent 已回执、平台已下线，主机上却什么都没发生
     super::powershell(&format!(
         "$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File \"{path}\"'; \
          $t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(10); \
-         Register-ScheduledTask -TaskName 'OpenXDR Agent Uninstall' -Action $a -Trigger $t -User 'SYSTEM' -RunLevel Highest -Force | Out-Null"
+         $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; \
+         Register-ScheduledTask -TaskName 'OpenXDR Agent Uninstall' -Action $a -Trigger $t -Settings $s -User 'SYSTEM' -RunLevel Highest -Force | Out-Null"
     ))
     .map(|_| ())
 }
