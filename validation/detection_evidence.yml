@@ -11,49 +11,244 @@ cases:
       file:
         path: /var/spool/cron/crontabs/root
 
-  - name: "rc.local 启动脚本变更（已知缺口，无告警规则）"
+  - name: "rc.local 启动脚本变更（inotify 降级，无写入进程）"
     technique: T1037.004
     source: 本地构造的归一化事件
     class: 1001
     os: linux
-    expect: undetected
+    level: medium
     event:
       activity_id: 3
       file:
         path: /etc/rc.local
 
-  - name: "systemd 定时器变更（已知缺口，无告警规则）"
+  - name: "shell 写入 rc.local 开机脚本"
+    technique: T1037.004
+    source: atomic T1037.004
+    class: 1001
+    os: linux
+    level: medium
+    event:
+      activity_id: 1
+      file:
+        path: /etc/rc.local
+      process:
+        name: bash
+        file:
+          path: /usr/bin/bash
+
+  - name: "RHEL rc.d/rc.local 加执行权限"
+    technique: T1037.004
+    source: atomic T1037.004
+    class: 1001
+    os: linux
+    level: medium
+    event:
+      activity_id: 3
+      file:
+        path: /etc/rc.d/rc.local
+      process:
+        name: chmod
+        file:
+          path: /usr/bin/chmod
+
+  - name: "rpm 装 initscripts 写 rc.local（良性对照）"
+    technique: T1037.004
+    source: 包管理器常规
+    class: 1001
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      file:
+        path: /etc/rc.d/rc.local
+      process:
+        name: rpm
+        file:
+          path: /usr/bin/rpm
+
+  - name: "systemd 定时器变更（inotify 降级，无写入进程）"
     technique: T1053.006
     source: 本地构造的归一化事件
     class: 1001
     os: linux
-    expect: undetected
+    level: medium
     event:
       activity_id: 3
       file:
         path: /etc/systemd/system/update.timer
 
-  - name: "systemd drop-in 覆盖配置变更（已知缺口，无告警规则）"
+  - name: "shell 落 systemd 定时器"
+    technique: T1053.006
+    source: atomic T1053.006
+    class: 1001
+    os: linux
+    level: medium
+    event:
+      activity_id: 1
+      file:
+        path: /etc/systemd/system/art-timer.timer
+      process:
+        name: bash
+        file:
+          path: /usr/bin/bash
+
+  - name: "systemctl enable 由 PID1 建定时器启用软链（良性对照）"
+    technique: T1053.006
+    source: systemd 常规
+    class: 1001
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      file:
+        path: /etc/systemd/system/timers.target.wants/apt-daily.timer
+      process:
+        name: systemd
+        file:
+          path: /usr/lib/systemd/systemd
+
+  - name: "snapd 装 snap 落定时器（良性对照）"
+    technique: T1053.006
+    source: snapd 常规
+    class: 1001
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      file:
+        path: /etc/systemd/system/snap.certbot.renew.timer
+      process:
+        name: snapd
+        file:
+          path: /usr/lib/snapd/snapd
+
+  - name: "dpkg 装包落定时器（良性对照）"
+    technique: T1053.006
+    source: 包管理器常规
+    class: 1001
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      file:
+        path: /etc/systemd/system/certbot.timer
+      process:
+        name: dpkg
+        file:
+          path: /usr/bin/dpkg
+
+  - name: "systemd drop-in 覆盖配置变更（inotify 降级，无写入进程）"
     technique: T1543.002
     source: 本地构造的归一化事件
     class: 1001
     os: linux
-    expect: undetected
+    level: medium
     event:
       activity_id: 3
       file:
         path: /etc/systemd/system/sshd.service.d/override.conf
 
-  - name: "auditd 配置变更（已知缺口，无告警规则）"
-    technique: T1562.012
-    source: 本地构造的归一化事件
+  - name: "systemctl edit 写 drop-in 改 ExecStart"
+    technique: T1543.002
+    source: systemctl edit 改名落盘
+    class: 1001
+    os: linux
+    level: medium
+    event:
+      activity_id: 1
+      file:
+        path: /etc/systemd/system/cron.service.d/override.conf
+      process:
+        name: systemctl
+        file:
+          path: /usr/bin/systemctl
+
+  - name: "drop-in 临时文件不是 .conf（编辑中途，不报）"
+    technique: T1543.002
+    source: systemctl edit 临时文件
     class: 1001
     os: linux
     expect: undetected
     event:
+      activity_id: 1
+      file:
+        path: /etc/systemd/system/cron.service.d/.#override.conf3f2a9c1b
+      process:
+        name: systemctl
+        file:
+          path: /usr/bin/systemctl
+
+  - name: "dpkg 装包落 drop-in（良性对照）"
+    technique: T1543.002
+    source: 包管理器常规
+    class: 1001
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      file:
+        path: /etc/systemd/system/getty@tty1.service.d/noclear.conf
+      process:
+        name: dpkg
+        file:
+          path: /usr/bin/dpkg
+
+  - name: "auditd 配置变更（inotify 降级，无写入进程）"
+    technique: T1685.004
+    source: 本地构造的归一化事件
+    class: 1001
+    os: linux
+    level: medium
+    event:
       activity_id: 3
       file:
         path: /etc/audit/rules.d/security.rules
+
+  - name: "删除审计规则文件"
+    technique: T1685.004
+    source: atomic T1562.012
+    class: 1001
+    os: linux
+    level: medium
+    event:
+      activity_id: 4
+      file:
+        path: /etc/audit/rules.d/audit.rules
+      process:
+        name: rm
+        file:
+          path: /usr/bin/rm
+
+  - name: "augenrules 重新生成 audit.rules 照常告警（写入进程只是 sh，不按完整路径排除）"
+    technique: T1685.004
+    source: auditd 常规
+    class: 1001
+    os: linux
+    level: medium
+    event:
+      activity_id: 1
+      file:
+        path: /etc/audit/audit.rules
+      process:
+        name: augenrules
+        file:
+          path: /usr/bin/dash
+
+  - name: "dpkg 升级 auditd 替换配置（良性对照）"
+    technique: T1685.004
+    source: 包管理器常规
+    class: 1001
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      file:
+        path: /etc/audit/auditd.conf
+      process:
+        name: dpkg
+        file:
+          path: /usr/bin/dpkg
 
   - name: "win_winrm_exec/T1021.006"
     technique: T1021.006
@@ -312,17 +507,126 @@ cases:
       message: 192.0.2.10 - - "GET /../../etc/passwd HTTP/1.1" 400 0
       activity_id: 1
 
-  - name: "useradd 创建本地账号（已知缺口，无告警规则）"
+  - name: "useradd 创建本地账号"
     technique: T1136.001
-    source: 本地构造的归一化事件
+    source: atomic T1136.001
     class: 1007
     os: linux
-    expect: undetected
+    level: medium
     event:
       process:
         file:
           path: /usr/sbin/useradd
         cmd_line: useradd -m lab-user
+
+  - name: "sh -c useradd 建带登录 shell 的账号（生产样本）"
+    technique: T1136.001
+    source: 生产 raid-server-test 2026-11-03
+    class: 1007
+    os: linux
+    level: medium
+    event:
+      activity_id: 1
+      process:
+        name: useradd
+        file:
+          path: /usr/sbin/useradd
+        cmd_line: useradd -m -s /bin/bash metis
+        parent_process:
+          name: sh
+          file:
+            path: /bin/sh
+          cmd_line: /bin/sh -c useradd -m -s /bin/bash metis
+
+  - name: "useradd -r 建系统账号但给登录 shell（不按 -r 放行）"
+    technique: T1136.001
+    source: atomic T1136.001
+    class: 1007
+    os: linux
+    level: medium
+    event:
+      activity_id: 1
+      process:
+        name: useradd
+        file:
+          path: /usr/sbin/useradd
+        cmd_line: useradd -r -s /bin/bash -o -u 0 svc-backup
+        parent_process:
+          name: bash
+          file:
+            path: /usr/bin/bash
+          cmd_line: -bash
+
+  - name: "adduser 手工建账号"
+    technique: T1136.001
+    source: atomic T1136.001
+    class: 1007
+    os: linux
+    level: medium
+    event:
+      activity_id: 1
+      process:
+        name: adduser
+        file:
+          path: /usr/sbin/adduser
+        cmd_line: /usr/bin/perl /usr/sbin/adduser --disabled-password --gecos "" art
+        parent_process:
+          name: bash
+          file:
+            path: /usr/bin/bash
+          cmd_line: -bash
+
+  - name: "BusyBox adduser 建账号"
+    technique: T1136.001
+    source: atomic T1136.001
+    class: 1007
+    os: linux
+    level: medium
+    event:
+      activity_id: 1
+      process:
+        name: adduser
+        file:
+          path: /bin/busybox
+        cmd_line: adduser -D art
+
+  - name: "dpkg 包维护脚本经 adduser 建服务账号（良性对照，生产样本）"
+    technique: T1136.001
+    source: 生产 raid-server-test 2026-11-03
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      process:
+        name: adduser
+        file:
+          path: /usr/sbin/adduser
+        cmd_line: /usr/bin/perl -T /usr/sbin/adduser --quiet --system --home /run/iodine iodine
+        parent_process:
+          name: iodine.postinst
+          file:
+            path: /var/lib/dpkg/info/iodine.postinst
+          cmd_line: /bin/sh /var/lib/dpkg/info/iodine.postinst configure
+
+  - name: "adduser 内部调 useradd（良性对照，生产样本；在 adduser 那条上判）"
+    technique: T1136.001
+    source: 生产 raid-server-test 2026-11-03
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      process:
+        name: useradd
+        file:
+          path: /sbin/useradd
+        cmd_line: /sbin/useradd -r -K SYS_UID_MIN=100 -K SYS_UID_MAX=999 -d /run/iodine -g nogroup -s /usr/sbin/nologin -u 100 iodine
+        parent_process:
+          name: adduser
+          file:
+            path: /usr/sbin/adduser
+          cmd_line: /usr/bin/perl -T /usr/sbin/adduser --quiet --system --home /run/iodine iodine
 
   - name: "win_powershell_screen_capture/0"
     technique: T1113
@@ -420,8 +724,8 @@ cases:
         image: C:\Windows\System32\svchost.exe
         tamper_type: Image is replaced
 
-  - name: "auditd CONFIG_CHANGE remove_rule（已知缺口）"
-    technique: T1562.012
+  - name: "auditd CONFIG_CHANGE remove_rule（重载审计规则的例行记录，不单独告警）"
+    technique: T1685.004
     source: 本地构造的归一化事件
     class: 100001
     os: linux
@@ -435,6 +739,66 @@ cases:
         op: remove_rule
         res: '1'
         auid: '1000'
+
+  - name: "auditd CONFIG_CHANGE audit_enabled=0 关闭审计"
+    technique: T1685.004
+    source: 本地构造的归一化事件
+    class: 100001
+    os: linux
+    level: high
+    event:
+      metadata:
+        product:
+          name: auditd
+      audit:
+        type: CONFIG_CHANGE
+        audit_enabled: '0'
+        old: '1'
+        auid: '1000'
+        res: '1'
+
+  - name: "auditd CONFIG_CHANGE audit_enabled=2 锁定审计（加固，良性对照）"
+    technique: T1685.004
+    source: 本地构造的归一化事件
+    class: 100001
+    os: linux
+    expect: undetected
+    event:
+      metadata:
+        product:
+          name: auditd
+      audit:
+        type: CONFIG_CHANGE
+        audit_enabled: '2'
+        old: '1'
+        auid: '4294967295'
+        res: '1'
+
+  - name: "auditctl -e 0 关闭内核审计"
+    technique: T1685.004
+    source: atomic T1562.012
+    class: 1007
+    os: linux
+    level: high
+    event:
+      process:
+        name: auditctl
+        file:
+          path: /usr/sbin/auditctl
+        cmd_line: auditctl -e 0
+
+  - name: "auditctl -e 2 锁定审计配置（加固，良性对照）"
+    technique: T1685.004
+    source: 加固常规
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      process:
+        name: auditctl
+        file:
+          path: /usr/sbin/auditctl
+        cmd_line: auditctl -e 2
 
   - name: "auditctl -D 清空审计规则（SigmaHQ Audit Rules Deleted Via Auditctl）"
     technique: T1685.004

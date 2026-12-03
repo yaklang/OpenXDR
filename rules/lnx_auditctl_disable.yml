@@ -1,0 +1,21 @@
+title: Linux Auditing Disabled Via Auditctl
+id: d366794d-fddd-4da4-b2c5-40e82048eb5e
+status: experimental
+description: |
+  检测 auditctl -e 0 把内核审计整体关闭——之后不再产生任何审计记录（T1685.004，旧编号 T1562.012）。
+  -e 1 是开启、-e 2 是锁定为不可改（加固），都不命中。清空 / 删除审计规则（-D / -d）由 SigmaHQ
+  Audit Rules Deleted Via Auditctl 覆盖。
+tags:
+  - attack.defense-impairment
+  - attack.t1685.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    Image|endswith: '/auditctl'
+    CommandLine|re: '(^|\s)-e\s*0(\s|$)'
+  condition: selection
+falsepositives:
+  - 管理员排障时临时关闭审计
+level: high

@@ -1,0 +1,29 @@
+title: Linux Audit Configuration Changed
+id: 83de3583-3033-4963-83a5-0adf8540eb0e
+status: experimental
+description: |
+  检测 /etc/audit 下 auditd 配置与审计规则（auditd.conf、audit.rules、rules.d/*.rules、plugins.d）的新建、改写与删除——
+  改掉或删掉审计规则、关闭日志落盘，下次 auditd 重载后审计就失明了（T1685.004，旧编号 T1562.012）。
+  fanotify 采集带写入进程时，按可执行文件完整路径排除 dpkg / rpm；augenrules 是 shell 脚本，
+  写入进程只是 sh，按完整路径排不掉，不排除。inotify 降级的主机没有写入进程，照常告警。
+tags:
+  - attack.defense-impairment
+  - attack.t1685.004
+logsource:
+  category: file_event
+  product: linux
+detection:
+  selection:
+    TargetFilename|startswith: '/etc/audit/'
+    activity_id:
+      - 1
+      - 3
+      - 4
+  filter_package_manager:
+    Image:
+      - '/usr/bin/dpkg'
+      - '/usr/bin/rpm'
+  condition: selection and not filter_package_manager
+falsepositives:
+  - 管理员调整审计规则后用 augenrules --load 重新生成 audit.rules
+level: medium

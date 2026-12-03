@@ -1,0 +1,34 @@
+title: Linux Local Account Created
+id: 8ab394c3-c9ee-4cac-a536-1ffeda4689e2
+status: experimental
+description: |
+  检测 useradd / adduser 新建本地账号（adduser 带两个位置参数时是把已有账号加进组，同样是常见的提权持久化动作）——
+  攻击者落地后建后门账号维持访问（T1136.001）。账号名在命令行里，研判按命令行最后一个位置参数取。
+  排除两类，都按进程完整路径判，不看攻击者能随手加的参数（-r / --system 建的系统账号照样能配登录 shell）：
+  父进程是 dpkg 包维护脚本（/var/lib/dpkg/info/*.preinst|postinst，装包时建服务账号）的 adduser；
+  父进程是 /usr/sbin/adduser 的 useradd（Debian adduser 内部再调 useradd，同一动作只在 adduser 那条上判）。
+  另有 fanotify 文件采集时 useradd 改写 /etc/passwd 会命中「敏感文件被修改」，那条只说明账号库变了，这条给出是谁建了什么账号。
+tags:
+  - attack.persistence
+  - attack.t1136.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection_useradd:
+    Image|endswith: '/useradd'
+  selection_adduser:
+    Image|endswith: '/adduser'
+  # BusyBox（Alpine 等）的 adduser 是 applet，可执行文件是 busybox 本体
+  selection_busybox:
+    Image|endswith: '/busybox'
+    CommandLine|re: '^(\S*/)?adduser\s'
+  filter_dpkg_maintainer:
+    ParentImage|re: '^/var/lib/dpkg/info/[^/]+\.(preinst|postinst)$'
+  filter_via_adduser:
+    Image|endswith: '/useradd'
+    ParentImage: '/usr/sbin/adduser'
+  condition: 1 of selection_* and not 1 of filter_*
+falsepositives:
+  - 管理员手工建账号；安装脚本与配置管理工具（Ansible 等）建服务账号
+level: medium
