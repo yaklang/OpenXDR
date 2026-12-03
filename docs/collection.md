@@ -159,6 +159,14 @@ server 原样落库）；sensor 与 syslog 的归一化在 **server 侧**完成�
   `fswatch.rs` `mount_fd_for`）；建/删/移动事件内核发的是
   DFID/DFID_NAME 信息记录（父目录句柄+目录项名），与 FID 同布局，
   `fa_parse` 三种类型统一解析
+- **写入进程的注册表身份**（fanotify 路径）：进程采集用 eBPF 或 netlink 成功开起来后，把它的进程注册表
+  登记给文件监控（`registry::publish`）。文件事件先按 `/proc/<pid>/stat` 的创建时间核对 pid 上还是登记过的那个
+  进程实例（`process_identity::current`，与处置校验同一张表），再要求注册表里同一个 GUID，对上才补：
+  `process.uid` 与事件信封 `process_guid`、`process.cmd_line`、`platform_command.uid`（平台指令拉起的进程及其后代），
+  以及登记时的父进程（`process.parent_process.{uid,name,file.path,cmd_line}` 与信封 `parent_process_guid`，
+  父 pid 已被复用的不认）。server 据此让 cmdorigin 把指令写的文件挂到指令上，抑制条件的 `ancestor.*`
+  沿父进程 GUID 回溯（`suppress.HasLineage`）。写完就退出、pid 已复用、启动事件还没处理到、
+  轮询降级（注册表不共享）时查不到，这些字段留空，不拿别的进程顶替
 - **inotify 路径**（fanotify 不可用时干净回落）：启动时递归 add_watch
   （限深 `MAX_DEPTH=4`，防大目录 watch 爆炸），运行中 `IN_CREATE|IN_ISDIR`
   动态补挂新子目录；无进程上下文（inotify 不提供）（`fswatch.rs:31,164`）

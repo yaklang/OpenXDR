@@ -4,6 +4,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use uuid::Uuid;
@@ -80,6 +82,23 @@ pub fn set_suppress_trivial_exit(on: bool) {
     SUPPRESS_TRIVIAL_EXIT.store(on, Ordering::Relaxed);
 }
 
+/// 真正在处理进程事件的那张注册表（Linux）。文件监控只拿到写入者 pid，靠它补 GUID、平台指令与父进程。
+/// eBPF 或 netlink 采集成功开起来后登记，降级链上失败的那一级不登记；轮询采集的注册表不共享，
+/// 不登记——那时文件事件照旧只有 pid、进程名与可执行文件，不拿快照里的旧 GUID 冒充
+#[cfg(target_os = "linux")]
+static LIVE: OnceLock<Arc<Mutex<ProcessRegistry>>> = OnceLock::new();
+
+/// 登记进程采集正在用的注册表；只认第一次（静默重建沿用同一张表）
+#[cfg(target_os = "linux")]
+pub fn publish(registry: &Arc<Mutex<ProcessRegistry>>) {
+    let _ = LIVE.set(registry.clone());
+}
+
+#[cfg(target_os = "linux")]
+pub fn live() -> Option<&'static Arc<Mutex<ProcessRegistry>>> {
+    LIVE.get()
+}
+
 struct Entry {
     guid: Uuid,
     seq: u64,
@@ -94,6 +113,8 @@ struct Entry {
     login: Option<Arc<serde_json::Value>>,
     /// 父进程 pid：补发被折叠的祖先时沿它往上走
     ppid: Option<u32>,
+    /// 登记那一刻父进程的 GUID：之后父 pid 被复用时，靠它认出那已经不是当初的父进程
+    parent_guid: Option<Uuid>,
     /// 被折叠、还没上报的启动事件
     held: Option<AgentEvent>,
     /// 网络 / DNS 事件先于进程启动事件到达时现场占的位（见 placeholder）
@@ -153,6 +174,7 @@ impl ProcessRegistry {
                 command: None,
                 login: None,
                 ppid,
+                parent_guid: parent,
                 held: None,
                 placeholder: None,
             },
@@ -368,6 +390,14 @@ impl ProcessRegistry {
         })
     }
 
+    /// pid 登记时的父进程身份。父进程已删登记，或父 pid 已被别的进程复用（GUID 对不上）返回 None
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn parent_of(&self, pid: u32) -> Option<Known> {
+        let e = self.guids.get(&pid)?;
+        let guid = e.parent_guid?;
+        self.known(e.ppid?).filter(|k| k.guid == guid)
+    }
+
     /// 查 pid 当前的 GUID，未登记返回 None。网络事件靠它挂进进程血缘，
     /// 退出事件靠它复用启动时的 GUID。
     pub fn guid_of(&self, pid: u32) -> Option<Uuid> {
@@ -391,6 +421,23 @@ mod tests {
         assert_eq!(parent3, Some(g2), "孙进程应连到直系父进程");
         assert_ne!(g1, g2);
         assert_ne!(g2, g3);
+    }
+
+    /// 父进程身份按登记时的 GUID 核对：父 pid 被复用后不再把新进程当成父进程。
+    #[test]
+    fn parent_of_checks_registered_guid() {
+        let mut reg = ProcessRegistry::default();
+        let (g1, _) = reg.register(1, None);
+        reg.describe(1, "bash", Some("/usr/bin/bash"));
+        reg.register(2, Some(1));
+        let parent = reg.parent_of(2).expect("父进程在登记里");
+        assert_eq!(parent.guid, g1);
+        assert_eq!(parent.name, "bash");
+
+        reg.register(1, None);
+        assert!(reg.parent_of(2).is_none(), "父 pid 复用后不认");
+        reg.register(3, Some(42));
+        assert!(reg.parent_of(3).is_none(), "父进程未登记");
     }
 
     /// 父进程未登记（早于 agent 启动）→ 父 GUID 为 None。

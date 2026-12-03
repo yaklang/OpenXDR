@@ -19,6 +19,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/schema"
 	"openxdr/server/internal/eventpart"
 	"openxdr/server/internal/intel"
 	"openxdr/server/internal/sigma"
@@ -217,6 +218,88 @@ level: high
 	}
 	if tagged != 1 || plain != 1 {
 		t.Fatalf("应有一条挂在指令上的告警、一条照常告警（4 次）: %+v", alerts)
+	}
+}
+
+// fanotify 文件事件带上写入进程的 GUID、父进程 GUID 与平台指令后：指令写的文件挂到指令上，
+// 抑制的祖先条件沿父进程 GUID 回溯到更早的进程事件；查不到写入者（inotify）的照常告警
+func TestFileEventProcessContext(t *testing.T) {
+	p, client, db := testProcessor(t)
+	defer client.Close()
+	defer db.Close()
+	ctx := context.Background()
+	_, _ = db.Exec(`TRUNCATE commands CASCADE`)
+	dir := t.TempDir()
+	rule := `title: Test
+id: 33333333-3333-4333-8333-333333333333
+status: test
+logsource:
+  category: file_event
+  product: linux
+detection:
+  selection:
+    TargetFilename|endswith: '.timer'
+  condition: selection
+level: medium
+`
+	if err := os.WriteFile(filepath.Join(dir, "rule.yml"), []byte(rule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.Rules = sigma.LoadDir(dir)
+	asset := client.Asset.Create().SetHostname("filectx").SaveX(ctx)
+	client.Suppression.Create().SetRuleID("33333333-3333-4333-8333-333333333333").SetAssetID(asset.ID).
+		SetConditions([]schema.SuppressCondition{{Field: "ancestor.cmd_line", Op: "contains", Value: "deploy-marker.sh"}}).SaveX(ctx)
+	p.Suppress.Reload(ctx)
+	now := time.Now()
+	running := client.Command.Create().SetKind("exec").SetAssetID(asset.ID).SetCreatedAt(now.Add(-time.Minute)).SaveX(ctx)
+
+	// 部署脚本 → bash → cp 写定时器：文件事件只内嵌直接父进程（bash），部署脚本要沿 GUID 回溯第二跳才看得到
+	deployGUID, bashGUID, cpGUID := uuid.New(), uuid.New(), uuid.New()
+	process := func(i int, guid, parent uuid.UUID, raw string) {
+		e := Envelope{Version: EnvelopeVersion, ID: StableID(t.Name(), "p", strconv.Itoa(i)), PartitionKey: asset.ID.String(), AssetID: &asset.ID,
+			Timestamp: now.Add(time.Duration(i) * time.Second), ClassUID: 1007, Source: "agent", AssetOS: "linux",
+			ProcessGUID: &guid, ParentProcessGUID: &parent, Raw: json.RawMessage(raw)}
+		if err := p.Process(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	process(0, deployGUID, uuid.New(), `{"process":{"name":"deploy-marker.sh","file":{"path":"/usr/bin/bash"},"cmd_line":"bash /opt/deploy-marker.sh"}}`)
+	process(1, bashGUID, deployGUID, `{"process":{"name":"bash","file":{"path":"/usr/bin/bash"},"cmd_line":"bash -c cp","parent_process":{"name":"deploy-marker.sh","cmd_line":"bash /opt/deploy-marker.sh"}}}`)
+
+	file := func(i int, path string, guid, parent *uuid.UUID, extra string) {
+		raw := `{"activity_id":1,"file":{"path":"` + path + `"}` + extra + `}`
+		e := Envelope{Version: EnvelopeVersion, ID: StableID(t.Name(), "f", strconv.Itoa(i)), PartitionKey: asset.ID.String(), AssetID: &asset.ID,
+			Timestamp: now.Add(time.Duration(10+i) * time.Second), ClassUID: 1001, Source: "agent", AssetOS: "linux",
+			ProcessGUID: guid, ParentProcessGUID: parent, FingerprintSuffix: "|" + path, Raw: json.RawMessage(raw)}
+		if err := p.Process(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file(0, "/etc/systemd/system/deployed.timer", &cpGUID, &bashGUID,
+		`,"process":{"pid":7,"uid":"`+cpGUID.String()+`","name":"cp","file":{"path":"/usr/bin/cp"},"parent_process":{"uid":"`+bashGUID.String()+`","name":"bash","cmd_line":"bash -c cp"}}`)
+	file(1, "/etc/systemd/system/commanded.timer", nil, nil,
+		`,"process":{"pid":8,"name":"tee"},"platform_command":{"uid":"`+running.ID.String()+`"}`)
+	file(2, "/etc/systemd/system/unknown-writer.timer", nil, nil, ``)
+
+	byPath := map[string]*ent.Alert{}
+	for _, a := range client.Alert.Query().AllX(ctx) {
+		ev := client.Event.GetX(ctx, *a.EventID)
+		var raw struct {
+			File struct {
+				Path string `json:"path"`
+			} `json:"file"`
+		}
+		_ = json.Unmarshal(ev.Raw, &raw)
+		byPath[raw.File.Path] = a
+	}
+	if a := byPath["/etc/systemd/system/deployed.timer"]; a != nil {
+		t.Fatalf("部署脚本写的定时器应被祖先条件抑制: %+v", a)
+	}
+	if a := byPath["/etc/systemd/system/commanded.timer"]; a == nil || a.CommandID == nil || *a.CommandID != running.ID {
+		t.Fatalf("平台指令写的文件应挂到指令上: %+v", a)
+	}
+	if a := byPath["/etc/systemd/system/unknown-writer.timer"]; a == nil || a.CommandID != nil {
+		t.Fatalf("没有写入进程的文件事件应照常告警: %+v", a)
 	}
 }
 

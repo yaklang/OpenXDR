@@ -66,7 +66,7 @@ func (s *sifter) noise(ctx context.Context, a *ent.Alert, ev *ent.Event, os stri
 		return "", nil
 	}
 	var lineage []map[string]any
-	if ev.ClassUID == 1007 && s.store.NeedsLineage() {
+	if suppress.HasLineage(ev.ClassUID) && s.store.NeedsLineage() {
 		lineage = suppress.ResolveLineageEnt(ctx, s.db, a.AssetID, ev.ParentProcessGUID, ev.Ts, raw)
 	}
 	if id := s.store.CoveringWithLineage(a.RuleID, a.AssetID, raw, lineage, time.Now()); id != nil {

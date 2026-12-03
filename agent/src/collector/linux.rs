@@ -158,6 +158,8 @@ pub async fn run(agent_id: String, tx: EventSink, collect_network: bool) {
             return;
         }
     };
+    // 挂载成功才登记给文件监控回查写入者；失败回落 netlink 时由 netlink 登记它自己的表
+    super::registry::publish(&registry);
     // 进程活性检测放在挂载成功之后：失败会回落 netlink，那条路径自己盯，
     // 自检进程得登记在真正处理事件的那张注册表里。静默重建只重载进程这一组程序
     let probe = registry.clone();

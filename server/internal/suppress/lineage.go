@@ -29,6 +29,12 @@ type RowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// HasLineage 这类事件有没有可回溯的进程血缘：进程事件，以及 agent 从进程注册表补了写入进程与父进程 GUID 的
+// 文件事件（fanotify 采集；inotify 与查不到写入者的事件没有父进程 GUID，只按内嵌的 parent_process 判断）
+func HasLineage(classUID int) bool {
+	return classUID == 1007 || classUID == 1001
+}
+
 // ResolveLineage 在 SQL 事务或连接上回溯进程祖先链（[父进程, 祖父进程, ...]）。
 // 查不到或出错时退回事件内嵌的单跳 parent_process：宁可因缺祖先不命中抑制，绝不拼假血缘。
 func ResolveLineage(ctx context.Context, q RowQuerier, assetID, parentGUID *uuid.UUID, ts time.Time, raw map[string]any) []map[string]any {

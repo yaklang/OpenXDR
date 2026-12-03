@@ -151,6 +151,18 @@ pub fn record(pid: u32, guid: Uuid) {
     );
 }
 
+/// pid 上现在这个进程实例登记过的 GUID：按创建时间核对，进程已退出、pid 已复用或从没登记过返回 None。
+/// 文件监控只拿到写入者 pid，靠它确认注册表里查到的就是写文件的那个进程实例
+#[cfg(target_os = "linux")]
+pub fn current(pid: u32) -> Option<Uuid> {
+    let birth = Target::read_birth(pid).ok()?;
+    let ids = identities().lock().unwrap_or_else(|e| e.into_inner());
+    ids.entries
+        .get(&pid)
+        .filter(|e| e.birth == birth)
+        .map(|e| e.guid)
+}
+
 pub fn verified(pid: u32, guid: &str) -> Result<Target, String> {
     let target = Target::open_terminate(pid)?;
     let expected = Uuid::parse_str(guid).map_err(|_| "缺少合法的进程 GUID".to_string())?;
@@ -353,6 +365,35 @@ mod tests {
         assert!(killed.is_ok());
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(status.signal(), Some(libc::SIGKILL));
+    }
+
+    #[test]
+    fn current_matches_only_the_recorded_instance() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let guid = Uuid::new_v4();
+        let unrecorded = current(pid);
+        record(pid, guid);
+        let recorded = current(pid);
+        identities().lock().unwrap().entries.insert(
+            pid,
+            Entry {
+                guid,
+                birth: 0,
+                seq: 0,
+            },
+        );
+        let stale = current(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        let gone = current(pid);
+        assert_eq!(unrecorded, None);
+        assert_eq!(recorded, Some(guid));
+        assert_eq!(stale, None, "创建时间对不上就不是同一个进程实例");
+        assert_eq!(gone, None);
     }
 
     #[test]
