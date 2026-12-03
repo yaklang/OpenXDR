@@ -1504,9 +1504,8 @@ fn file_event_proc(agent_id: &str, path: &str, activity: u8, pid: u32) -> AgentE
 /// 时都查不到，字段留空，不拿别的进程顶替
 fn registered(pid: u32) -> Option<(Known, Option<Known>)> {
     let guid = crate::process_identity::current(pid)?;
-    let registry = super::registry::live()?
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let live = super::registry::live()?;
+    let registry = live.lock().unwrap_or_else(|e| e.into_inner());
     let me = registry.known(pid).filter(|k| k.guid == guid)?;
     Some((me, registry.parent_of(pid)))
 }
@@ -2153,11 +2152,15 @@ mod tests {
         let pid = child.id();
         // 父进程用一个不会是真实 pid 的号：只在注册表里出现
         let ppid = u32::MAX - 7;
+        let _guard = super::super::registry::LIVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let live = std::sync::Arc::new(std::sync::Mutex::new(
+            super::super::ProcessRegistry::default(),
+        ));
+        super::super::registry::publish(&live);
         let (parent_guid, guid) = {
-            super::super::registry::publish(&std::sync::Arc::new(std::sync::Mutex::new(
-                super::super::ProcessRegistry::default(),
-            )));
-            let mut reg = super::super::registry::live().unwrap().lock().unwrap();
+            let mut reg = live.lock().unwrap();
             let (pg, _) = reg.register(ppid, None);
             reg.describe(ppid, "sh", Some("/bin/sh"));
             reg.set_cmd_line(ppid, Some("sh -c openxdr-cmd"));
@@ -2172,6 +2175,7 @@ mod tests {
         let _ = child.wait();
         // 进程已退出：创建时间读不到，不再拿注册表里的登记顶替
         let gone = file_event_proc("agent-t", "/etc/systemd/system/x.timer", 1, pid);
+        super::super::registry::clear();
 
         assert_eq!(ev.process_guid, guid.to_string());
         assert_eq!(ev.parent_process_guid, parent_guid.to_string());
