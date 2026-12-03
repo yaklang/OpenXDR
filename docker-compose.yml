@@ -120,6 +120,8 @@ services:
       # 文档中的登录凭据独立加密保存；HA 节点必须使用同一密钥
       HOST_CREDENTIAL_KEY: ${HOST_CREDENTIAL_KEY:-}
       ENROLL_PUBLIC_URL: ${ENROLL_PUBLIC_URL:-}
+      # 控制台另有访问入口（明文 HTTP 且反代改写了 Host）时填它的来源，逗号分隔
+      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-}
       ENROLL_SSH_ENABLED: ${ENROLL_SSH_ENABLED:-false}
       DYGK_CONTROL_SOCKET: /run/openxdr/deception/control.sock
     volumes:

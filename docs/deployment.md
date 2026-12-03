@@ -502,6 +502,7 @@ server 全部通过环境变量配置，均有默认值：
 | `DECEPTION_ENABLED` | 空（控制台决定，默认关） | 诱饵与欺骗防御全局开关（取代旧的 `DECOY_SSH_ENABLED`）。平时在「系统设置 → 功能开关」由全局 admin 开关并记审计；设为 `true` / `false` 即锁定，控制台只读。关闭时隐藏导航、拦截管理/远程安装（404）与运行端/托管引擎接入（403）。远程安装 Linux 专用诱饵仍要求 systemd 250+、独立核对的 SSH 指纹、凭据加密密钥与 HTTPS `ENROLL_PUBLIC_URL` |
 | `DECOY_DIST_DIR` | 镜像中 `/opt/openxdr/decoy-dist`，裸机为空 | 诱饵静态 ELF 安装包目录，固定文件名 `decoyhost-linux-amd64` / `decoyhost-linux-arm64`；不接受用户提供的下载地址 |
 | `ENROLL_PUBLIC_URL` | 空 | 被纳管主机可访问的可信 HTTPS 控制台地址 |
+| `TRUSTED_ORIGINS` | 空 | 控制台的额外可信来源（如 `http://10.0.0.5:5173`），逗号分隔。平台拒绝跨源的浏览器写请求（含登录）：浏览器带 `Sec-Fetch-Site` 时按它判，否则比 `Origin` 与 `Host`；`ENROLL_PUBLIC_URL` 自动可信。只有经明文 HTTP 访问、且前面的反代改写了 `Host` 的入口需要填 |
 | `ENROLL_GRPC_URL` | 空（不启用在线接入） | 写进 agent 配置的 gRPC 地址，主机上必须能访问 |
 | `TLS_CA_KEY_FILE` | 空 | CA 私钥，开了 mTLS 时在线接入用它签发主机证书 |
 | `AGENT_DIST_DIR` | 空 | agent 与 sensor 安装包目录，供安装脚本下载，也是在线 agent / sensor 自动升级的目标版本。agent 安装包旁的 `<文件名>.sig` 是发布签名，见 [安装包发布签名](host-enrollment.md#安装包发布签名) |
