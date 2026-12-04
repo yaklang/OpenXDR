@@ -414,6 +414,8 @@ export async function issueCommand(body: {
   assetId: string
   incidentId?: string
   pid?: number
+  // kill_process 必带：agent 按 GUID + 启动时间核对进程身份
+  processGuid?: string
   // 封锁（IP、网段或域名）、隔离文件（绝对路径）、锁定账号（账号名）的目标
   target?: string
 }): Promise<CommandRow> {

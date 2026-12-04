@@ -175,6 +175,9 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 			assetSet[*al.AssetID] = true
 		}
 		evt := al.Edges.Event
+		if evt != nil && evt.AssetID != nil {
+			assetSet[*evt.AssetID] = true
+		}
 		if evt == nil || evt.ProcessGUID == nil {
 			continue
 		}
@@ -223,6 +226,8 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 	//    已查过的进程不再查库，同一条 sshd → systemd 链只走一遍；uuid.Nil 表示链到头。
 	parentOf := map[uuid.UUID]uuid.UUID{}
 	directParents := map[uuid.UUID]timeSpan{}
+	// 进程不可能晚于事件窗口才创建：给上界让分区裁掉之后的日分区
+	creationBefore := maxTs.Add(descendantWindowAfter)
 	for _, seed := range seedOrder {
 		cur := seed
 		for depth := 0; depth < maxAncestorDepth; depth++ {
@@ -233,7 +238,7 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 					break
 				}
 				var err error
-				parentGUID, err = walkProcessParent(ctx, db, nodes, syntheticNodes, cur, assetIDs)
+				parentGUID, err = walkProcessParent(ctx, db, nodes, syntheticNodes, cur, assetIDs, creationBefore)
 				if err != nil {
 					return processTreeResponse{}, err
 				}
@@ -441,8 +446,8 @@ func incidentAlertSpan(ctx context.Context, db *ent.Client, incidentID uuid.UUID
 }
 
 // walkProcessParent 查进程的创建事件、并入树，返回父进程 GUID；链到头返回 uuid.Nil。
-func walkProcessParent(ctx context.Context, db *ent.Client, nodes map[uuid.UUID]*processTreeNode, synthetic map[string]*processTreeNode, guid uuid.UUID, assetIDs []uuid.UUID) (uuid.UUID, error) {
-	ev, err := queryProcessCreation(ctx, db, guid, assetIDs)
+func walkProcessParent(ctx context.Context, db *ent.Client, nodes map[uuid.UUID]*processTreeNode, synthetic map[string]*processTreeNode, guid uuid.UUID, assetIDs []uuid.UUID, before time.Time) (uuid.UUID, error) {
+	ev, err := queryProcessCreation(ctx, db, guid, assetIDs, before)
 	if err != nil || ev == nil {
 		return uuid.Nil, err
 	}
@@ -463,9 +468,9 @@ func isRecentNode(n *processTreeNode, minTs, maxTs time.Time) bool {
 	return !n.StartedAt.Before(minTs.Add(-descendantWindowBefore)) && !n.StartedAt.After(maxTs.Add(descendantWindowAfter))
 }
 
-func queryProcessCreation(ctx context.Context, db *ent.Client, guid uuid.UUID, assetIDs []uuid.UUID) (*ent.Event, error) {
+func queryProcessCreation(ctx context.Context, db *ent.Client, guid uuid.UUID, assetIDs []uuid.UUID, before time.Time) (*ent.Event, error) {
 	q := db.Event.Query().
-		Where(entevent.ProcessGUIDEQ(guid), entevent.ClassUIDEQ(1007)).
+		Where(entevent.ProcessGUIDEQ(guid), entevent.ClassUIDEQ(1007), entevent.TsLTE(before)).
 		Order(ent.Asc(entevent.FieldTs)).
 		WithAsset(func(aq *ent.AssetQuery) { aq.Select(entasset.FieldID, entasset.FieldHostname) }).
 		Limit(4)
@@ -569,15 +574,17 @@ func ensureProcNode(nodes map[uuid.UUID]*processTreeNode, guid uuid.UUID, ev *en
 	var p parsedProcRaw
 	_ = json.Unmarshal(ev.Raw, &p)
 	isCreation := ev.ClassUID == 1007 && p.ActivityID != 2
-	if isCreation || n.Raw == nil {
-		// 启动时间只认创建事件；告警、退出事件只补进程信息，不冒充启动时间
+	// 启动时间只认创建事件；没见到创建事件前，告警、退出事件都可以补进程信息，但不冒充启动时间
+	if isCreation || n.StartedAt == nil {
 		if isCreation {
 			ts := ev.Ts
 			if n.StartedAt == nil || ts.Before(*n.StartedAt) {
 				n.StartedAt = &ts
 			}
 		}
-		n.Raw = ev.Raw
+		if isCreation || n.Raw == nil {
+			n.Raw = ev.Raw
+		}
 		if p.Process.Name != "" {
 			n.Name = p.Process.Name
 		} else if p.Process.File.Path != "" && n.Name == "process" {

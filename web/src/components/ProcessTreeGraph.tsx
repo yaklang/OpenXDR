@@ -203,7 +203,8 @@ function ProcessDetailBody({
     if (!node.assetId || !node.pid) return
     setKilling(true)
     try {
-      await issueCommand({ kind: 'kill_process', assetId: node.assetId, incidentId, pid: node.pid })
+      // agent 按 GUID + 启动时间核对进程身份，不带 GUID 一律拒绝
+      await issueCommand({ kind: 'kill_process', assetId: node.assetId, incidentId, pid: node.pid, processGuid: node.id })
       message.success(t('commandSent'))
       client.invalidateQueries({ queryKey: ['commands'] })
     } catch (e) {
@@ -387,8 +388,9 @@ function ProcessTreeCanvas({
     })
   }
 
-  const hasSelected = Boolean(selectedNode)
-  useEffect(fit, [layout.width, layout.height, canvasH, hasSelected, fullscreen])
+  // 只有全屏内嵌面板会改画布宽度；卡片模式的抽屉不动画布，别把用户的缩放弹回去
+  const inlinePanel = Boolean(selectedNode && fullscreen)
+  useEffect(fit, [layout.width, layout.height, canvasH, inlinePanel, fullscreen])
 
   useEffect(() => {
     const el = box.current
@@ -409,7 +411,6 @@ function ProcessTreeCanvas({
     return { accent: token.colorInfo, bg: token.colorInfoBg }
   }
 
-  const inlinePanel = Boolean(selectedNode && fullscreen)
   const ns = fullscreen ? 'fs' : 'in'
 
   return (

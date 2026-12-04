@@ -280,6 +280,7 @@ export function IncidentDetailPage() {
                 treeQuery.isPending ? <Skeleton active paragraph={{ rows: 5 }} /> :
                   treeQuery.isError ? <LoadError error={treeQuery.error} onRetry={() => treeQuery.refetch()} /> :
                     <ProcessTreeGraph
+                      key={inc.id}
                       data={treeQuery.data}
                       incidentId={inc.id}
                       incidentTitle={inc.title ?? inc.id}

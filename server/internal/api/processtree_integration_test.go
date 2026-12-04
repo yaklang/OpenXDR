@@ -72,6 +72,9 @@ func TestIncidentProcessTree(t *testing.T) {
 		t.Errorf("wget 应已退出: %+v", n)
 	}
 	o := byID[orphan.String()]
+	if o.Name != "backup.sh" {
+		t.Errorf("进程名应从退出事件补齐: %q", o.Name)
+	}
 	if o.StartedAt != nil {
 		t.Errorf("没有创建事件不应有启动时间: %v", o.StartedAt)
 	}
