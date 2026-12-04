@@ -211,7 +211,55 @@ export const fetchIncidents = (params: { status?: string; assetId?: string; limi
   return list<IncidentSummary>(`/api/incidents?${qs}`)
 }
 
+export interface ProcessTreeAlert {
+  id: string
+  ruleId: string
+  title: string
+  severity: number
+  ts: string
+}
+
+export interface ProcessTreeNode {
+  id: string
+  parentId?: string
+  assetId?: string
+  hostname?: string
+  name: string
+  executable?: string
+  cmdLine?: string
+  args?: string[]
+  pid?: number
+  ppid?: number
+  username?: string
+  container?: string
+  startedAt?: string
+  endedAt?: string
+  terminated: boolean
+  synthetic?: boolean
+  alerted?: boolean
+  maxSeverity?: number
+  alerts?: ProcessTreeAlert[]
+  eventCount: number
+  fileCount?: number
+  networkCount?: number
+  dnsCount?: number
+  raw?: unknown
+}
+
+export interface ProcessTreeEdge {
+  from: string
+  to: string
+  deltaMs?: number
+}
+
+export interface ProcessTreeResponse {
+  nodes: ProcessTreeNode[]
+  edges: ProcessTreeEdge[]
+  truncated?: boolean
+}
+
 export const fetchIncident = (id: string) => get<IncidentDetail>(`/api/incidents/${id}`)
+export const fetchIncidentProcessTree = (id: string) => get<ProcessTreeResponse>(`/api/incidents/${id}/process-tree`)
 
 // 结案（closed / authorized / false_positive）必须带结论备注，改回 open 不用
 export const dismissClosureProposal = (id: string) => send('DELETE', `/api/incidents/${id}/closure-proposal`)
