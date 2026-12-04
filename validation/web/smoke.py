@@ -5,12 +5,12 @@ import json
 import re
 import threading
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import gettempdir
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -63,6 +63,12 @@ class Fixtures:
             return dict(accepted=True, onboarded=True), None
         if path == "/api/settings/notify":
             return dict(url="", format="generic", linkBase="", minSeverity=3), None
+        if path == "/api/notify/health":
+            return dict(status="unconfigured", pendingIncidents=0, consecutiveFailures=0), None
+        if path in ["/api/questions", "/api/contacts", "/api/facts", "/api/intents"]:
+            return [], None
+        if path == "/api/deception/config":
+            return dict(enabled=False, locked=False), None
         if path == "/api/assets":
             return self.assets, None
         if path in [f"/api/assets/{aid}/profile" for aid in ASSETS]:
@@ -92,7 +98,17 @@ class Fixtures:
             return [session], None
         if path == f"/api/agent-sessions/{SESSION}":
             return session, None
-        if path in ["/api/events", "/api/commands", "/api/tasks", "/api/approvals", "/api/suppressions", "/api/zones",
+        if path == "/api/events":
+            yesterday = (datetime.fromisoformat(self.now) - timedelta(days=1)).isoformat()
+            return {"from": params.get("from", [yesterday])[0], "to": params.get("to", [self.now])[0], "items": [], "truncated": False,
+                    "coverage": dict(hot_searched=True, cold_searched=False, scan_complete=True, reason="")}, None
+        if path == "/api/commands" and params.get("view") == ["summary"]:
+            return dict(items=[], total=0), None
+        if path == "/api/ssh-keys":
+            return dict(keys=[], hostConfigs=[]), None
+        if path == "/api/intel/sources":
+            return [dict(source="manual", count=1)], None
+        if path in ["/api/commands", "/api/tasks", "/api/approvals", "/api/suppressions", "/api/zones",
                     "/api/agent-reports", f"/api/agent-sessions/{SESSION}/messages"]:
             return [], 0
         if path == "/api/intel":
@@ -139,6 +155,7 @@ def reconnect(page):
 
 
 def asset_navigation(page, base, fixtures):
+    fixtures.overrides["incidents", 1] = {"status": "false_positive"}
     page.goto(f"{base}/assets/{ASSETS[0]}?tab=events")
     expect(page.locator('[role=tab][aria-selected=true]')).to_have_text("近 7 天事件")
     page.get_by_role("button", name="运维待办 501", exact=True).click()
@@ -152,6 +169,14 @@ def asset_navigation(page, base, fixtures):
     expect(page.get_by_role("tabpanel").get_by_text("待办-0", exact=True)).to_be_visible()
     page.goto(f"{base}/assets/{ASSETS[0]}?tab=invalid")
     expect(page.locator('[role=tab][aria-selected=true]')).to_contain_text("安全事件")
+    panel = page.get_by_role("tabpanel")
+    filters = panel.get_by_role("radiogroup")
+    expect(panel.get_by_text("事件-0", exact=True)).to_be_visible()
+    filters.get_by_text("误报", exact=True).click()
+    expect(panel.get_by_text("事件-1", exact=True)).to_be_visible()
+    expect(panel.get_by_text("事件-0", exact=True)).to_have_count(0)
+    filters.get_by_text("全部", exact=True).click()
+    expect(panel.get_by_text("事件-0", exact=True)).to_be_visible()
 
 
 def asset_pagination(page, base, fixtures):
@@ -189,12 +214,14 @@ def asset_errors(page, base, fixtures):
     expect(page.get_by_role("tabpanel").get_by_text("加载失败", exact=True)).to_be_visible()
     for label in labels:
         expect(page.get_by_role("button", name=f"{label} -", exact=True)).to_be_visible()
-    fixtures.failed.clear()
-    for label, tab_label in zip(labels, ["安全事件", "运维待办", "近 7 天事件"]):
+    for label, tab_label, path in zip(labels, ["安全事件", "运维待办", "近 7 天事件"],
+                                      ["/api/incidents", "/api/findings", "/api/events"]):
         page.get_by_role("button", name=f"{label} -", exact=True).click()
         panel = page.get_by_role("tabpanel", name=re.compile(tab_label))
-        expect(panel).to_be_visible()
-        panel.get_by_role("button", name="重试", exact=True).click()
+        retry = panel.get_by_role("button", name="重试", exact=True)
+        expect(retry).to_be_visible()
+        fixtures.failed.remove(path)
+        retry.click()
         expect(page.get_by_role("button", name=f"{label} 0", exact=True)).to_be_visible()
 
 
@@ -230,17 +257,17 @@ def overview_errors(page, base, fixtures):
             page.goto(f"{base}/overview")
         count = page.locator(f'.action-row[href="{target}"] .action-count')
         expect(count).to_have_text("-")
-        expect(page.get_by_text("全部处理完毕", exact=True)).to_have_count(0)
+        expect(page.get_by_text("已全部处理", exact=True)).to_have_count(0)
         fixtures.failed.clear()
         with page.expect_response(lambda response: urlparse(response.url).path == path and response.status == 200):
             reconnect(page)
         expect(count).to_have_text("0")
-        expect(page.get_by_text("全部处理完毕", exact=True)).to_be_visible()
+        expect(page.get_by_text("已全部处理", exact=True)).to_be_visible()
         fixtures.failed.add(path)
         with page.expect_response(lambda response: urlparse(response.url).path == path and response.status == 500):
             reconnect(page)
         expect(count).to_have_text("-")
-        expect(page.get_by_text("全部处理完毕", exact=True)).to_have_count(0)
+        expect(page.get_by_text("已全部处理", exact=True)).to_have_count(0)
 
 
 def subject_errors(page, base, fixtures):
@@ -255,10 +282,95 @@ def subject_errors(page, base, fixtures):
         expect(subjects.get_by_text("加载失败", exact=True)).to_have_count(0)
     fixtures.counts["findings"][ASSETS[0]] = 501
     subjects.get_by_role("link", name="待办-500", exact=True).click()
-    expect(page.get_by_text("仅显示引用的待办", exact=True)).to_be_visible()
+    expect(page.get_by_text("仅显示关联待办", exact=True)).to_be_visible()
     check(parse_qs(urlparse(page.url).query)["ids"] == [row_id(500)], f"未定位引用的待办: {page.url}")
     expect(page.get_by_text("待办-500", exact=True)).to_be_visible()
     expect(page.get_by_text("待办-0", exact=True)).to_have_count(0)
+
+
+def chat_handoff(page, base, fixtures):
+    path = f"/api/agent-sessions/{SESSION}"
+    session, _ = fixtures.payload(path, {})
+    session["subjects"] = []
+    posts = []
+    history = []
+
+    def messages(route):
+        if route.request.method == "GET":
+            route.fulfill(json=history)
+            return
+        if route.request.method != "POST":
+            route.fallback()
+            return
+        body = route.request.post_data_json
+        posts.append(body)
+        history.append(dict(id=row_id(len(posts)), seq=len(posts), created_at=fixtures.now,
+                            role="user", content=dict(role="user", content=body["prompt"])))
+        session["status"] = "running"
+        route.fulfill(status=202, json={})
+
+    page.route(base + path, lambda r: r.fulfill(json=session) if r.request.method == "GET" else r.fallback())
+    page.route(base + path + "/messages", messages)
+    prompt = "检查离线测试主机的采集状态"
+    link = f"{base}/chat/{SESSION}?" + urlencode(dict(prompt=prompt, send="1"))
+    with page.expect_response(lambda r: r.url == base + path + "/messages" and r.request.method == "POST"):
+        page.goto(link)
+    stop = page.get_by_role("button", name="停止", exact=True)
+    expect(stop).to_be_visible()
+    expect(page).to_have_url(f"{base}/chat/{SESSION}")
+    # 在后台还在运行时重新打开原始链接。轮询读到空闲后，旧提示也不能再发。
+    page.goto(link)
+    expect(stop).to_be_visible()
+    expect(page).to_have_url(f"{base}/chat/{SESSION}")
+    session["status"] = "idle"
+    composer = page.locator(".chat-session-composer textarea")
+    expect(composer).to_be_enabled()
+    followup = "显示本次检查结果"
+    composer.fill(followup)
+    with page.expect_response(lambda r: r.url == base + path + "/messages" and r.request.method == "POST"):
+        page.get_by_role("button", name="发送", exact=True).click()
+    check(posts == [{"prompt": prompt}, {"prompt": followup}], f"交接或手动发送的消息不符: {posts}")
+
+
+def rule_toggles(page, base, fixtures):
+    rules = [dict(id=row_id(i), title=title, enabled=True, locked=locked, ingested=ingested,
+                  severity=3, classUid=1007, source="进程（agent）", product="linux", tactics=[], techniques=[])
+             for i, (title, locked, ingested) in enumerate([("可切换规则", False, False), ("受保护规则", True, True)])]
+    writes = []
+    target = f"{base}/api/rules/{rules[0]['id']}/enabled"
+
+    def toggle(route):
+        if route.request.method != "PUT":
+            route.fallback()
+            return
+        body = route.request.post_data_json
+        writes.append(body)
+        if len(writes) == 1:
+            route.fulfill(status=503, body="离线测试：规则保存失败")
+        else:
+            rules[0]["enabled"] = body["enabled"]
+            route.fulfill(json=dict(id=rules[0]["id"], enabled=rules[0]["enabled"]))
+
+    page.route(f"{base}/api/rules", lambda r: r.fulfill(json=rules) if r.request.method == "GET" else r.fallback())
+    page.route(target, toggle)
+    page.goto(f"{base}/rules")
+    switch = page.get_by_role("row").filter(has_text="可切换规则").get_by_role("switch")
+    protected = page.get_by_role("row").filter(has_text="受保护规则").get_by_role("switch")
+    original = page.get_by_text("已启用 2 条规则（1 条待接入对应数据源）", exact=True)
+    expect(protected).to_be_disabled()
+    expect(switch).to_be_checked()
+    expect(original).to_be_visible()
+    switch.click()
+    expect(page.get_by_text("服务暂时出错，请稍后重试", exact=True)).to_be_visible()
+    expect(switch).to_be_checked()
+    expect(original).to_be_visible()
+    switch.click()
+    expect(switch).not_to_be_checked()
+    expect(page.get_by_text("已启用 1 条规则（0 条待接入对应数据源）", exact=True)).to_be_visible()
+    switch.click()
+    expect(switch).to_be_checked()
+    expect(original).to_be_visible()
+    check(writes == [{"enabled": False}, {"enabled": False}, {"enabled": True}], f"规则开关请求不符: {writes}")
 
 
 def finding_actions(page, base, fixtures):
@@ -280,8 +392,9 @@ def finding_actions(page, base, fixtures):
         for b in boxes[i + 1:]:
             overlap = min(a[2], b[2]) - max(a[0], b[0]) > 1 and min(a[3], b[3]) - max(a[1], b[1]) > 1
             check(not overlap, "待办操作控件相互重叠")
-    page.locator(".ant-table-content").evaluate("element => { element.scrollLeft = element.scrollWidth }")
-    row.get_by_role("button", name="已处理", exact=True).click()
+    resolve = row.get_by_role("button", name="标记已处理", exact=True)
+    resolve.scroll_into_view_if_needed()
+    resolve.click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_visible()
     dialog.get_by_role("button", name="取消", exact=True).click()
@@ -309,7 +422,7 @@ def route_recovery(page, base, fixtures):
     expect(page.get_by_text("页面暂时无法显示", exact=True)).to_have_count(0)
     page.evaluate("localStorage.setItem('locale', 'en')")
     page.goto(f"{base}/findings?status=all")
-    expect(page.get_by_text("This page could not be displayed", exact=True)).to_be_visible()
+    expect(page.get_by_text("Unable to display page", exact=True)).to_be_visible()
     fixtures.overrides.clear()
     page.get_by_role("button", name="Reload page", exact=True).click()
     expect(page.get_by_text("待办-0", exact=True)).to_be_visible()
@@ -318,7 +431,7 @@ def route_recovery(page, base, fixtures):
     for status in [404, 200]:
         page.route(chunk, lambda route: route.fulfill(status=status, content_type="text/html", body="<html>offline missing chunk</html>"))
         page.goto(f"{base}/overview")
-        expect(page.get_by_text("This page could not be displayed", exact=True)).to_be_visible()
+        expect(page.get_by_text("Unable to display page", exact=True)).to_be_visible()
         page.unroute(chunk)
         page.get_by_role("button", name="Reload page", exact=True).click()
         expect(page.locator('.action-row[href="/findings"]')).to_be_visible()
@@ -404,9 +517,9 @@ def intel_errors(page, base, fixtures):
     state["failed"] = False
     page.get_by_role("button", name="重试", exact=True).click()
     expect(sync).to_be_enabled()
-    expect(page.get_by_text("暂无成功同步记录", exact=True)).to_be_visible()
+    expect(page.get_by_text("暂未同步", exact=True)).to_be_visible()
     expect(page.get_by_text(re.compile("最近尝试"))).to_be_visible()
-    switch = page.get_by_role("switch", name="ThreatFox", exact=True)
+    switch = page.get_by_role("switch", name=re.compile("ThreatFox"))
     expect(switch).to_be_checked()
     switch.click()
     expect(switch).not_to_be_checked()
@@ -419,7 +532,10 @@ def intel_errors(page, base, fixtures):
 
 
 def main():
-    scenarios = {fn.__name__: fn for fn in [asset_navigation, asset_pagination, asset_errors, queue_pagination, overview_errors, subject_errors, finding_actions, route_recovery, intel_settings, intel_errors]}
+    scenarios = {fn.__name__: fn for fn in [
+        asset_navigation, asset_pagination, asset_errors, queue_pagination, overview_errors, subject_errors,
+        chat_handoff, rule_toggles, finding_actions, route_recovery, intel_settings, intel_errors,
+    ]}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=ROOT / "web/dist")
     parser.add_argument("--output", type=Path, default=Path(gettempdir()) / "openxdr-web-smoke")
