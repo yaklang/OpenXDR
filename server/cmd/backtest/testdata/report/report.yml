@@ -1,0 +1,7 @@
+title: 报表生成
+id: report
+logsource: {category: process_creation, product: linux}
+detection:
+  selection: {Image: /fixture/report}
+  condition: selection
+level: low

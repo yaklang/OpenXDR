@@ -1,0 +1,8 @@
+title: 报表观测
+id: report-signal
+openxdr_signal: true
+logsource: {category: process_creation, product: linux}
+detection:
+  selection: {Image: /fixture/report}
+  condition: selection
+level: informational
