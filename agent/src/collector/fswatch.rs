@@ -2172,9 +2172,19 @@ mod tests {
             reg.describe(pid, "sleep", Some("/usr/bin/sleep"));
             reg.set_cmd_line(pid, Some("sleep 30"));
             reg.annotate(pid, None, None, Some("01a1-cmd".into()));
+            for (process, guid) in [(ppid, pg), (pid, g)] {
+                reg.hold(
+                    process,
+                    AgentEvent {
+                        process_guid: guid.to_string(),
+                        ..Default::default()
+                    },
+                );
+            }
             (pg, g)
         };
         let ev = file_event_proc("agent-t", "/etc/systemd/system/x.timer", 1, pid);
+        let launches = live.lock().unwrap().take_outbox();
         let _ = child.kill();
         let _ = child.wait();
         // 进程已退出：创建时间读不到，不再拿注册表里的登记顶替
@@ -2183,6 +2193,12 @@ mod tests {
 
         assert_eq!(ev.process_guid, guid.to_string());
         assert_eq!(ev.parent_process_guid, parent_guid.to_string());
+        let released: Vec<_> = launches.iter().map(|e| e.process_guid.as_str()).collect();
+        assert_eq!(
+            released,
+            [ev.parent_process_guid.as_str(), ev.process_guid.as_str()],
+            "文件事件引用的启动事件应按父子顺序补发"
+        );
         let v: serde_json::Value = serde_json::from_str(&ev.raw_json).unwrap();
         assert_eq!(v["process"]["uid"], guid.to_string());
         assert_eq!(v["process"]["cmd_line"], "sleep 30");
