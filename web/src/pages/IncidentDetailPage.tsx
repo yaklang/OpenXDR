@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, App, Button, Card, Col, Descriptions, Dropdown, Result, Row, Segmented, Skeleton, Space, Table, Tag, Timeline, Tooltip, Typography } from 'antd'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { HttpError, dismissClosureProposal, downloadReport, fetchIncident, setIncidentStatus, type AlertRow } from '../api'
+import { HttpError, dismissClosureProposal, downloadReport, fetchIncident, fetchIncidentProcessTree, setIncidentStatus, type AlertRow } from '../api'
 import { useCanActIn, useSession } from '../app/session'
 import { useRemember } from '../app/recent'
 import { useKeys } from '../app/shortcuts'
@@ -13,6 +13,7 @@ import { AutomationTag, HealthcheckTag } from '../components/AutomationTag'
 import { useCanChat, useHandoff } from '../components/Handoff'
 import { IncidentFacts } from '../components/IncidentFacts'
 import { IncidentGraph } from '../components/IncidentGraph'
+import { ProcessTreeGraph } from '../components/ProcessTreeGraph'
 import { neighbors, type QueueItem } from '../components/incidentQueue'
 import { LoadError } from '../components/LoadError'
 import { Page, useWideTable } from '../components/Page'
@@ -95,7 +96,14 @@ export function IncidentDetailPage() {
   // 采纳 AI 结案建议：带着它的说明打开结案弹窗，人确认后才结案
   const [adopting, setAdopting] = useState(false)
   const [alertView, setAlertView] = useState<'table' | 'timeline'>('timeline')
+  const [graphView, setGraphView] = useState<'auto' | 'tree' | 'entity'>('auto')
   const { data: inc, isPending, error, refetch } = useQuery({ queryKey: ['incident', id], queryFn: () => fetchIncident(id!), refetchInterval: 5_000 })
+  const treeQuery = useQuery({
+    queryKey: ['incident-process-tree', id],
+    queryFn: () => fetchIncidentProcessTree(id!),
+    enabled: Boolean(inc),
+    staleTime: 30_000,
+  })
   const canAct = useCanActIn(inc?.groupId)
   const canChat = useCanChat()(inc?.groupId)
   const handoff = useHandoff()
@@ -132,6 +140,8 @@ export function IncidentDetailPage() {
     return true
   }
   const done = inc.status === 'closed' || inc.status === 'authorized' || inc.status === 'false_positive'
+  const treeNodes = treeQuery.data?.nodes?.length ?? 0
+  const activeGraphView: 'tree' | 'entity' = graphView === 'auto' ? (treeNodes > 0 ? 'tree' : 'entity') : graphView
   const exportReport = () => downloadReport(inc.id, inc.title).catch(e => message.error(errText(e, t)))
 
   return (
@@ -252,7 +262,35 @@ export function IncidentDetailPage() {
               </div>
               )}
             </Card>
-            <Card title={t('graphTitle')}><IncidentGraph graph={inc.graph} assetId={inc.assetId} incidentId={inc.id} canAct={canAct} /></Card>
+            <Card
+              title={t(activeGraphView === 'tree' ? 'graphViewTree' : 'graphTitle')}
+              extra={
+                <Segmented
+                  size="small"
+                  value={activeGraphView}
+                  onChange={v => setGraphView(v as 'tree' | 'entity')}
+                  options={[
+                    { value: 'tree', label: `${t('graphViewTree')}${treeNodes > 0 ? ` (${treeNodes})` : ''}` },
+                    { value: 'entity', label: t('graphViewEntity') },
+                  ]}
+                />
+              }
+            >
+              {activeGraphView === 'tree' ? (
+                treeQuery.isPending ? <Skeleton active paragraph={{ rows: 5 }} /> :
+                  treeQuery.isError ? <LoadError error={treeQuery.error} onRetry={() => treeQuery.refetch()} /> :
+                    <ProcessTreeGraph
+                      data={treeQuery.data}
+                      incidentId={inc.id}
+                      incidentTitle={inc.title ?? inc.id}
+                      canAct={canAct}
+                      onRefresh={() => void treeQuery.refetch()}
+                      refreshing={treeQuery.isFetching}
+                    />
+              ) : (
+                <IncidentGraph graph={inc.graph} assetId={inc.assetId} incidentId={inc.id} canAct={canAct} />
+              )}
+            </Card>
             <TriageHistory key={inc.id} id={inc.id} />
           </Space>
         </Col>
