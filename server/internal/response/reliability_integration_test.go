@@ -56,7 +56,7 @@ func TestReplayPreservesFields(t *testing.T) {
 	hub := NewHub(db, true)
 	ch := hub.Attach(aid)
 	for _, kind := range []string{"kill_process", "isolate_host"} {
-		stored, err := hub.Issue(ctx, Request{AssetID: a.ID, Kind: kind, PID: 1234, AllowEndpoints: []string{"127.0.0.1:8081"}, IssuedBy: "audit"})
+		stored, err := hub.Issue(ctx, Request{AssetID: a.ID, Kind: kind, PID: 1234, ProcessGUID: new(uuid.New()), AllowEndpoints: []string{"127.0.0.1:8081"}, IssuedBy: "audit"})
 		if err != nil {
 			t.Fatal(err)
 		}

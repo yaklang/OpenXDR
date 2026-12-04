@@ -43,7 +43,7 @@ func TestIssueGateways(t *testing.T) {
 		t.Fatal(err)
 	}
 	on := NewHub(client, true)
-	if _, err := on.Issue(ctx, Request{AssetID: noAgent.ID, Kind: "kill_process", IssuedBy: "admin"}); err == nil {
+	if _, err := on.Issue(ctx, Request{AssetID: noAgent.ID, Kind: "kill_process", PID: 1, ProcessGUID: new(uuid.New()), IssuedBy: "admin"}); err == nil {
 		t.Fatal("无 agent 的资产应拒绝下发")
 	}
 
@@ -119,7 +119,7 @@ func TestExecRoundTrip(t *testing.T) {
 		t.Fatalf("exec 结果未完整回写: %+v", got)
 	}
 
-	kill, err := hub.Issue(ctx, Request{AssetID: asset.ID, Kind: "kill_process", PID: 1, IssuedBy: "admin"})
+	kill, err := hub.Issue(ctx, Request{AssetID: asset.ID, Kind: "kill_process", PID: 1, ProcessGUID: new(uuid.New()), IssuedBy: "admin"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestAllActionsUnknownDelivery(t *testing.T) {
 			if kind == "exec" {
 				issue = h.IssueExec
 			}
-			cmd, err := issue(ctx, Request{AssetID: a.ID, Kind: kind, Cmd: &line, Target: `C:\tmp\evil.exe`})
+			cmd, err := issue(ctx, Request{AssetID: a.ID, Kind: kind, Cmd: &line, Target: `C:\tmp\evil.exe`, PID: 1, ProcessGUID: new(uuid.New())})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -267,7 +267,7 @@ func TestUndeliveredCommandsSettle(t *testing.T) {
 	}
 
 	ch = h.Attach(agentID)
-	sent, err := h.Issue(ctx, Request{AssetID: a.ID, Kind: "kill_process", PID: 1, IssuedBy: "admin"})
+	sent, err := h.Issue(ctx, Request{AssetID: a.ID, Kind: "kill_process", PID: 1, ProcessGUID: new(uuid.New()), IssuedBy: "admin"})
 	if err != nil {
 		t.Fatal(err)
 	}
