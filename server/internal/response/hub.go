@@ -187,6 +187,10 @@ func (h *Hub) issue(ctx context.Context, req Request) (*ent.Command, error) {
 	if !h.Enabled {
 		return nil, fmt.Errorf("响应能力未启用")
 	}
+	// agent 按 GUID + 启动时间核对进程身份，缺了一律拒绝；在这里拦下，别等指令落库下发后才失败
+	if req.Kind == "kill_process" && (req.PID == 0 || req.ProcessGUID == nil || *req.ProcessGUID == uuid.Nil) {
+		return nil, errors.New("kill_process 必须带 pid 与进程 GUID")
+	}
 	a, err := h.DB.Asset.Get(ctx, req.AssetID)
 	if err != nil {
 		return nil, fmt.Errorf("资产不存在: %w", err)

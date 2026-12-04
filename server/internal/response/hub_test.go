@@ -280,6 +280,16 @@ func TestIssueRejectsExec(t *testing.T) {
 	if _, err := h.IssueExec(context.Background(), Request{Kind: "kill_process"}); err == nil {
 		t.Fatal("IssueExec 只应接受 exec")
 	}
+	// 结束进程缺 GUID 或 PID 在碰库前就拒绝（这里 DB 为 nil，走到查库会 panic）
+	for _, req := range []Request{
+		{Kind: "kill_process", PID: 42},
+		{Kind: "kill_process", PID: 42, ProcessGUID: new(uuid.Nil)},
+		{Kind: "kill_process", ProcessGUID: new(uuid.New())},
+	} {
+		if _, err := h.Issue(context.Background(), req); err == nil {
+			t.Fatalf("应拒绝: %+v", req)
+		}
+	}
 }
 
 type blockingRouter struct {
