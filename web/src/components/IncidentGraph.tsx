@@ -196,6 +196,8 @@ export function IncidentGraph({
         const typeKey = LEGEND[selectedNode.type as keyof typeof LEGEND] ?? 'graphProcess'
         const pidMatch = selectedNode.type === 'process' ? /\((\d+)\)$/.exec(selectedNode.label) : null
         const pid = pidMatch ? Number(pidMatch[1]) : undefined
+        // agent 按 GUID + 启动时间核对进程身份；没有 GUID 的节点（event:…）结束不了，不给按钮
+        const processGuid = selectedNode.id.startsWith('process:') ? selectedNode.id.slice(8) : undefined
         const procName = selectedNode.type === 'process'
           ? selectedNode.label.replace(/\s*\(\d+\)$/, '').replace(/^.*\//, '').trim()
           : ''
@@ -211,7 +213,7 @@ export function IncidentGraph({
           ? selectedNode.id.slice(6)
           : assetId ?? undefined
 
-        const runCmd = async (kind: string, extra: { pid?: number; target?: string }) => {
+        const runCmd = async (kind: string, extra: { pid?: number; processGuid?: string; target?: string }) => {
           if (!assetId) return
           setActing(true)
           try {
@@ -269,8 +271,8 @@ export function IncidentGraph({
                   <Link to={`/events?${new URLSearchParams({ q: procName })}`}>
                     <Button size="small" icon={<SearchOutlined />}>{t('graphPivotGlobalEvents')}</Button>
                   </Link>
-                  {canAct && assetId && pid && (
-                    <Popconfirm title={t('killConfirm', { pid })} onConfirm={() => runCmd('kill_process', { pid })}>
+                  {canAct && assetId && pid && processGuid && (
+                    <Popconfirm title={t('killConfirm', { pid })} onConfirm={() => runCmd('kill_process', { pid, processGuid })}>
                       <Button size="small" danger loading={acting} icon={<StopOutlined />}>{t('killProcess')} (PID {pid})</Button>
                     </Popconfirm>
                   )}
