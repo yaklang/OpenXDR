@@ -21,7 +21,7 @@ const COL_GAP = 104
 const ROW_GAP = 22
 const PAD_X = 28
 const PAD_Y = 24
-const MIN_FIT = 0.55
+const MIN_FIT = 0.35
 
 function clip(s: string, max: number) {
   let w = 0
@@ -253,13 +253,12 @@ function ProcessDetailBody({
         pagination={false}
         rowKey="key"
         dataSource={fields}
-        scroll={{ y: 360 }}
         columns={[
           {
             title: t('graphProcField'),
             dataIndex: 'field',
-            width: 145,
-            render: (v: string) => <Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>{v}</Typography.Text>,
+            width: 168,
+            render: (v: string) => <Typography.Text type="secondary" className="mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{v}</Typography.Text>,
           },
           {
             title: t('graphProcValue'),
@@ -312,9 +311,10 @@ function ProcessTreeCanvas({
   const layout = useMemo(() => computeTreeLayout(nodes, edges), [nodes, edges])
 
   const defaultSelected = useMemo(() => {
+    if (!fullscreen) return null
     const alerted = nodes.find(n => n.alerted)
     return alerted?.id ?? null
-  }, [nodes])
+  }, [nodes, fullscreen])
   const [selectedId, setSelectedId] = useState<string | null>(defaultSelected)
   const selectedNode = useMemo(() => nodes.find(n => n.id === selectedId) ?? null, [nodes, selectedId])
   const lineage = useMemo(() => (selectedNode ? lineageOf(selectedNode.id, edges) : null), [selectedNode, edges])
@@ -370,7 +370,7 @@ function ProcessTreeCanvas({
     return token.colorInfo
   }
 
-  const inlinePanel = Boolean(selectedNode && (fullscreen || (typeof window !== 'undefined' && window.innerWidth >= 1100)))
+  const inlinePanel = Boolean(selectedNode && fullscreen)
 
   return (
     <div>
@@ -395,7 +395,7 @@ function ProcessTreeCanvas({
       <div style={{ display: 'flex', gap: 14, alignItems: 'stretch' }}>
         {inlinePanel && selectedNode && (
           <div style={{
-            width: fullscreen ? 420 : 340,
+            width: 440,
             flex: 'none',
             maxHeight: canvasH,
             overflow: 'auto',
