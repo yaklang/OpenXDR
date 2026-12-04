@@ -141,7 +141,7 @@ export function IncidentDetailPage() {
   }
   const done = inc.status === 'closed' || inc.status === 'authorized' || inc.status === 'false_positive'
   const treeNodes = treeQuery.data?.nodes?.length ?? 0
-  const activeGraphView: 'tree' | 'entity' = graphView === 'auto' ? (treeNodes > 0 ? 'tree' : 'entity') : graphView
+  const activeGraphView: 'tree' | 'entity' = graphView === 'auto' ? (treeQuery.isPending || treeNodes > 0 ? 'tree' : 'entity') : graphView
   const exportReport = () => downloadReport(inc.id, inc.title).catch(e => message.error(errText(e, t)))
 
   return (
