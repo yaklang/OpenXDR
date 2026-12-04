@@ -40,9 +40,9 @@ import (
 )
 
 // r12RefWriter 经生产写入者协议建一条 alerts 引用（R1 锁点 + 锁内重读/物化补链）。
-// park 非 nil 时在写入引用后、提交前停住（顺序二用：引用先持锁不提交，让 swap 排队）；
+// beforeCommit 非 nil 时在写入引用后、提交前调用，供测试同步两个事务。
 // 结果（提交错误）写回 done。整个事务失败时 done 收到错误，不留下任何提交。
-func r12RefWriter(ctx context.Context, db *sql.DB, ts time.Time, id uuid.UUID, rule string, park <-chan struct{}, done chan<- error) {
+func r12RefWriter(ctx context.Context, db *sql.DB, ts time.Time, id uuid.UUID, rule string, beforeCommit func(), done chan<- error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		done <- err
@@ -62,8 +62,8 @@ func r12RefWriter(ctx context.Context, db *sql.DB, ts time.Time, id uuid.UUID, r
 		done <- err
 		return
 	}
-	if park != nil {
-		<-park
+	if beforeCommit != nil {
+		beforeCommit()
 	}
 	done <- tx.Commit()
 }
@@ -223,7 +223,18 @@ func TestR12T03bSwapWaitsForWriterPinSurvives(t *testing.T) {
 	parkWriter := make(chan struct{})
 	defer r12ReleaseOnExit(parkWriter)
 	writerDone := make(chan error, 1)
-	go r12RefWriter(ctx, conn, day.Add(15*time.Minute), a, "r12-t03b-b", parkWriter, writerDone)
+	writerReady := make(chan struct{})
+	go r12RefWriter(ctx, conn, day.Add(15*time.Minute), a, "r12-t03b-b", func() {
+		close(writerReady)
+		<-parkWriter
+	}, writerDone)
+	select {
+	case <-writerReady:
+	case err := <-writerDone:
+		t.Fatalf("引用写入者未到达提交点：%v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待引用写入者持锁超时")
+	}
 	// 写入者持锁但未提交：swap 应在排他生命周期锁上排队（可证伪：旧实现会直接完成切换）
 	doneSwap := p3RunSwap(ctx, db, runID, day)
 	r12NotDoneWithin(t, 400*time.Millisecond, "Swap", doneSwap)

@@ -153,3 +153,62 @@ func TestBuiltinRuleToggle(t *testing.T) {
 		t.Fatalf("重新启用: %d", code)
 	}
 }
+
+func TestCustomRuleToggleRemainsListedAndReloadsOnPeer(t *testing.T) {
+	ctx, db := testdb.New(t)
+	const id = "toggle-custom"
+	base, err := sigma.CompileSources(map[string]string{containment.RuleShellStdio: markerRule(containment.RuleShellStdio)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := &customrule.Loader{DB: db, Rules: &sigma.Overlay{Base: base}}
+	peer := &customrule.Loader{DB: db, Rules: &sigma.Overlay{Base: base}}
+	db.CustomRule.Create().SetID(id).SetContent(markerRule(id)).SetEnabled(true).
+		SetCreatedBy("seed").SetUpdatedBy("seed").ExecX(ctx)
+	mux := http.NewServeMux()
+	mapRules(mux, db, local.Rules)
+	mux.Handle("PUT /api/rules/{id}/enabled", RuleToggle(db, local.Rules, local))
+	ts := httptest.NewServer(asAdmin(mux))
+	t.Cleanup(ts.Close)
+	raw := map[string]any{"process": map[string]any{"cmd_line": "custom-marker"}}
+	checkActive := func(node *customrule.Loader, enabled bool) {
+		t.Helper()
+		hits := node.Rules.EvaluateCustom(1007, "linux", raw)
+		if enabled && (len(hits) != 1 || hits[0].ID != id) || !enabled && len(hits) != 0 {
+			t.Fatalf("启用状态 %t 与自定义规则命中不符: %v", enabled, hits)
+		}
+	}
+	for _, node := range []*customrule.Loader{local, peer} {
+		if err := node.Reload(ctx); err != nil {
+			t.Fatal(err)
+		}
+		checkActive(node, true)
+	}
+	for _, enabled := range []bool{false, true} {
+		body := fmt.Sprintf(`{"enabled":%t}`, enabled)
+		resp, out := doJSON(t, ts, "PUT", "/api/rules/"+id+"/enabled", body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("切换自定义规则: %d %s", resp.StatusCode, out)
+		}
+		checkActive(local, enabled)
+		if err := peer.Reload(ctx); err != nil {
+			t.Fatal(err)
+		}
+		checkActive(peer, enabled)
+		resp, out = get(t, ts, "/api/rules")
+		var rows []ruleRow
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(out, &rows) != nil || len(rows) != 2 {
+			t.Fatalf("内置规则和自定义规则应各列一次: %d %s", resp.StatusCode, out)
+		}
+		byID := map[string]ruleRow{}
+		for _, row := range rows {
+			byID[row.ID] = row
+		}
+		if r := byID[id]; !r.Custom || r.Enabled != enabled || r.Locked || r.Title != "Custom Marker" {
+			t.Errorf("自定义规则的列表状态错误: %+v", r)
+		}
+		if r := byID[containment.RuleShellStdio]; !r.Locked || !r.Enabled || r.Custom {
+			t.Errorf("内置保护规则的列表状态错误: %+v", r)
+		}
+	}
+}

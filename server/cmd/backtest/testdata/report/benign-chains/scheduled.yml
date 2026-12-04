@@ -1,0 +1,8 @@
+id: scheduled-report
+title: 定时报表
+description: 调度器按计划生成报表
+sample: 调度器启动报表任务
+rules: [report]
+conditions:
+  - {field: process.file.path, op: equals, value: /fixture/report}
+  - {field: ancestor.file.path, op: equals, value: /fixture/scheduler}

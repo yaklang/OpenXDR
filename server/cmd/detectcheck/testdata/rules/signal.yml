@@ -1,0 +1,9 @@
+title: 标记信号
+id: 37f02bc6-0038-4831-9c73-821a441de0c4
+openxdr_signal: true
+tags: [attack.t1059]
+logsource: {category: process_creation, product: linux}
+detection:
+  selection: {Image: /fixture/signal}
+  condition: selection
+level: informational

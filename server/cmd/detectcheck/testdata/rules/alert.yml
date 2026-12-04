@@ -1,0 +1,8 @@
+title: 标记告警
+id: 52381e4c-ffd9-4353-b497-52331cf50636
+tags: [attack.t1059.004]
+logsource: {category: process_creation, product: linux}
+detection:
+  selection: {Image: /fixture/report}
+  condition: selection
+level: medium

@@ -51,3 +51,28 @@ func TestReadZipRuleDocs(t *testing.T) {
 		t.Fatalf("超限文件应记入失败: %v", fails)
 	}
 }
+
+// 多个压缩包共用解压字节数和文档数，恰好到上限仍应接收。
+func TestReadZipRuleDocsCumulativeLimits(t *testing.T) {
+	raw := buildTestZip(t, map[string]string{"last.yml": "x"})
+	for _, tt := range []struct {
+		name       string
+		priorBytes int64
+		priorDocs  int
+	}{
+		{"解压字节", maxImportUnzipBytes - 1, 0},
+		{"规则数量", 0, maxImportDocs - 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			total := tt.priorBytes
+			docs := make([]ruleDoc, tt.priorDocs)
+			fail := func(source, reason string) { t.Fatalf("%s 意外失败: %s", source, reason) }
+			if err := readZipRuleDocs(raw, &docs, &total, fail); err != nil || len(docs) != tt.priorDocs+1 || total != tt.priorBytes+1 {
+				t.Fatalf("达到上限时应接收: 字节 %d，规则 %d，错误 %v", total, len(docs), err)
+			}
+			if err := readZipRuleDocs(raw, &docs, &total, fail); err == nil {
+				t.Fatal("下一个压缩包超出累计上限，应拒绝")
+			}
+		})
+	}
+}

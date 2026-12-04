@@ -1,0 +1,25 @@
+name: 分级回归
+technique: T1059
+cases:
+  - name: 子技术告警
+    class: 1007
+    os: linux
+    event: {process: {file: {path: /fixture/report}}}
+    level: medium
+  - name: 父技术信号
+    technique: T1059.004
+    class: 1007
+    os: linux
+    event: {process: {file: {path: /fixture/signal}}}
+    expect: signal
+  - name: 其他系统放行
+    class: 1007
+    os: windows
+    event: {process: {file: {path: /fixture/report}}}
+    expect: undetected
+  - name: 无规则的首次出现进程
+    technique: UEBA-NEW-PROCESS
+    new_process: true
+    class: 1007
+    os: linux
+    event: {process: {file: {path: /fixture/new}}}
