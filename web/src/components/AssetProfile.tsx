@@ -185,7 +185,7 @@ export function AssetProfileView({ assetId, hostname, groupId, canEdit, isGroupA
     <Space orientation="vertical" size={20} style={{ width: '100%' }}>
       {/* 窄边栏里放不下一行：按钮整体换到下一行，别把时间拆成三行 */}
       <Flex justify="space-between" align="center" gap={8} wrap className="cmd-item">
-        <div style={{ whiteSpace: 'nowrap' }}>{annotation}</div>
+        <div>{annotation}</div>
         {canEdit && (
           <Space size={6} style={{ flex: 'none' }}>
             <Button size="small" icon={<EditOutlined />} onClick={() => setEditing(true)}>{t('editProfile')}</Button>

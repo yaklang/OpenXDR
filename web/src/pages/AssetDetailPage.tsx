@@ -488,6 +488,7 @@ function AssetDetail() {
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
                         <Segmented
                           size="small"
+                          style={{ maxWidth: '100%', overflowX: 'auto' }}
                           value={incStatus}
                           onChange={v => { setIncStatus(String(v)); setIncPage(1) }}
                           options={[
