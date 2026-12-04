@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 )
 
 const (
+	maxProcessTreeSeeds    = 500
 	maxProcessTreeNodes    = 80
 	maxAncestorDepth       = 10
 	maxDescendantDepth     = 4
@@ -133,7 +135,7 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 	alerts, err := db.Alert.Query().
 		Where(alert.IncidentIDEQ(incidentID)).
 		Order(ent.Asc(alert.FieldTs)).
-		Limit(500).
+		Limit(maxProcessTreeSeeds).
 		WithEvent().
 		WithAsset(func(q *ent.AssetQuery) { q.Select(entasset.FieldID, entasset.FieldHostname) }).
 		All(ctx)
@@ -196,44 +198,54 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 		return processTreeResponse{Nodes: []processTreeNode{}, Edges: []processTreeEdge{}}, nil
 	}
 
+	truncated := false
+	if len(alerts) == maxProcessTreeSeeds {
+		// 种子被截断：时间窗口仍按事件全部告警计算，并告知前端
+		truncated = true
+		lo, hi, err := incidentAlertSpan(ctx, db, incidentID)
+		if err != nil {
+			return processTreeResponse{}, err
+		}
+		if lo.Before(minTs) {
+			minTs = lo
+		}
+		if hi.After(maxTs) {
+			maxTs = hi
+		}
+	}
+
 	assetIDs := make([]uuid.UUID, 0, len(assetSet))
 	for aid := range assetSet {
 		assetIDs = append(assetIDs, aid)
 	}
-	truncated := false
 
-	// 1. 从种子向上追溯祖先链（最多 10 层）
-	directParents := map[uuid.UUID]time.Time{}
+	// 1. 从种子向上追溯祖先链（最多 10 层）。parentOf 跨种子共享：
+	//    已查过的进程不再查库，同一条 sshd → systemd 链只走一遍；uuid.Nil 表示链到头。
+	parentOf := map[uuid.UUID]uuid.UUID{}
+	directParents := map[uuid.UUID]timeSpan{}
 	for _, seed := range seedOrder {
 		cur := seed
-		visited := map[uuid.UUID]bool{}
 		for depth := 0; depth < maxAncestorDepth; depth++ {
-			if visited[cur] {
-				break
-			}
-			visited[cur] = true
-			ev, err := queryProcessCreation(ctx, db, cur, assetIDs)
-			if err != nil {
-				return processTreeResponse{}, err
-			}
-			if ev == nil {
-				break
-			}
-			node := ensureProcNode(nodes, cur, ev, ev.Edges.Asset)
-			if ev.ParentProcessGUID == nil || *ev.ParentProcessGUID == cur {
-				// 库里没有父 GUID 时，如 raw 里有父进程名/PID 则补一个轻量祖先节点
-				maybeAttachSyntheticParent(syntheticNodes, node, ev.Raw)
-				break
-			}
-			parentGUID := *ev.ParentProcessGUID
-			node.ParentID = parentGUID.String()
-			if depth == 0 {
-				if ts, ok := seedTs[seed]; ok {
-					directParents[parentGUID] = ts
+			parentGUID, seen := parentOf[cur]
+			if !seen {
+				if _, inTree := nodes[cur]; !inTree && len(nodes) >= maxProcessTreeNodes {
+					truncated = true
+					break
 				}
+				var err error
+				parentGUID, err = walkProcessParent(ctx, db, nodes, syntheticNodes, cur, assetIDs)
+				if err != nil {
+					return processTreeResponse{}, err
+				}
+				parentOf[cur] = parentGUID
 			}
-			if len(nodes) >= maxProcessTreeNodes {
-				truncated = true
+			if parentGUID == uuid.Nil {
+				break
+			}
+			if depth == 0 {
+				directParents[parentGUID] = directParents[parentGUID].add(seedTs[seed])
+			}
+			if seen {
 				break
 			}
 			cur = parentGUID
@@ -242,7 +254,7 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 
 	// 2. 展开直接父进程的同期兄弟进程（紧缩时间窗口，还原同一终端会话执行的一串命令）
 	if len(nodes) < maxProcessTreeNodes && len(directParents) > 0 {
-		for parentGUID, refTs := range directParents {
+		for parentGUID, span := range directParents {
 			if len(nodes) >= maxProcessTreeNodes {
 				truncated = true
 				break
@@ -251,8 +263,8 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 				Where(
 					entevent.ParentProcessGUIDEQ(parentGUID),
 					entevent.ClassUIDEQ(1007),
-					entevent.TsGTE(refTs.Add(-siblingWindowBefore)),
-					entevent.TsLTE(refTs.Add(siblingWindowAfter)),
+					entevent.TsGTE(span.lo.Add(-siblingWindowBefore)),
+					entevent.TsLTE(span.hi.Add(siblingWindowAfter)),
 				).
 				Order(ent.Asc(entevent.FieldTs)).
 				WithAsset(func(aq *ent.AssetQuery) { aq.Select(entasset.FieldID, entasset.FieldHostname) }).
@@ -337,7 +349,7 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 	for g := range nodes {
 		allGUIDs = append(allGUIDs, g)
 	}
-	if err := enrichProcessActivity(ctx, db, allGUIDs, assetIDs, nodes); err != nil {
+	if err := enrichProcessActivity(ctx, db, allGUIDs, assetIDs, minTs.Add(-descendantWindowBefore), maxTs.Add(descendantWindowAfter), nodes); err != nil {
 		return processTreeResponse{}, err
 	}
 
@@ -390,6 +402,60 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 	return processTreeResponse{Nodes: outNodes, Edges: outEdges, Truncated: truncated}, nil
 }
 
+type timeSpan struct{ lo, hi time.Time }
+
+func (s timeSpan) add(t time.Time) timeSpan {
+	if s.lo.IsZero() || t.Before(s.lo) {
+		s.lo = t
+	}
+	if t.After(s.hi) {
+		s.hi = t
+	}
+	return s
+}
+
+// incidentAlertSpan 返回事件全部告警的时间跨度（含 last_ts），种子被截断时用来定时间窗口。
+func incidentAlertSpan(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (time.Time, time.Time, error) {
+	var rows []struct {
+		MinTs   time.Time  `json:"min_ts"`
+		MaxTs   time.Time  `json:"max_ts"`
+		MaxLast *time.Time `json:"max_last"`
+	}
+	err := db.Alert.Query().
+		Where(alert.IncidentIDEQ(incidentID)).
+		GroupBy(alert.FieldIncidentID).
+		Aggregate(
+			ent.As(ent.Min(alert.FieldTs), "min_ts"),
+			ent.As(ent.Max(alert.FieldTs), "max_ts"),
+			ent.As(ent.Max(alert.FieldLastTs), "max_last"),
+		).
+		Scan(ctx, &rows)
+	if err != nil || len(rows) == 0 {
+		return time.Time{}, time.Time{}, err
+	}
+	hi := rows[0].MaxTs
+	if rows[0].MaxLast != nil && rows[0].MaxLast.After(hi) {
+		hi = *rows[0].MaxLast
+	}
+	return rows[0].MinTs, hi, nil
+}
+
+// walkProcessParent 查进程的创建事件、并入树，返回父进程 GUID；链到头返回 uuid.Nil。
+func walkProcessParent(ctx context.Context, db *ent.Client, nodes map[uuid.UUID]*processTreeNode, synthetic map[string]*processTreeNode, guid uuid.UUID, assetIDs []uuid.UUID) (uuid.UUID, error) {
+	ev, err := queryProcessCreation(ctx, db, guid, assetIDs)
+	if err != nil || ev == nil {
+		return uuid.Nil, err
+	}
+	node := ensureProcNode(nodes, guid, ev, ev.Edges.Asset)
+	if ev.ParentProcessGUID == nil || *ev.ParentProcessGUID == guid {
+		// 库里没有父 GUID 时，如 raw 里有父进程名/PID 则补一个轻量祖先节点
+		maybeAttachSyntheticParent(synthetic, node, ev.Raw)
+		return uuid.Nil, nil
+	}
+	node.ParentID = ev.ParentProcessGUID.String()
+	return *ev.ParentProcessGUID, nil
+}
+
 func isRecentNode(n *processTreeNode, minTs, maxTs time.Time) bool {
 	if n == nil || n.StartedAt == nil {
 		return false
@@ -421,7 +487,9 @@ func queryProcessCreation(ctx context.Context, db *ent.Client, guid uuid.UUID, a
 	return rows[0], nil
 }
 
-func enrichProcessActivity(ctx context.Context, db *ent.Client, guids, assetIDs []uuid.UUID, nodes map[uuid.UUID]*processTreeNode) error {
+// enrichProcessActivity 统计 [from, to] 窗口内每个进程的关联事件数，并查 from 之后的退出事件。
+// 树里必有 sshd、containerd-shim 这类长寿祖先，不限时间会扫遍全部分区。
+func enrichProcessActivity(ctx context.Context, db *ent.Client, guids, assetIDs []uuid.UUID, from, to time.Time, nodes map[uuid.UUID]*processTreeNode) error {
 	if len(guids) == 0 {
 		return nil
 	}
@@ -430,7 +498,7 @@ func enrichProcessActivity(ctx context.Context, db *ent.Client, guids, assetIDs 
 		ClassUID    int       `json:"class_uid"`
 		Count       int       `json:"count"`
 	}
-	cq := db.Event.Query().Where(entevent.ProcessGUIDIn(guids...))
+	cq := db.Event.Query().Where(entevent.ProcessGUIDIn(guids...), entevent.TsGTE(from), entevent.TsLTE(to))
 	if len(assetIDs) > 0 {
 		cq = cq.Where(entevent.AssetIDIn(assetIDs...))
 	}
@@ -455,7 +523,7 @@ func enrichProcessActivity(ctx context.Context, db *ent.Client, guids, assetIDs 
 
 	// 检查是否有退出事件（class_uid=1007, activity_id=2）
 	eq := db.Event.Query().
-		Where(entevent.ProcessGUIDIn(guids...), entevent.ClassUIDEQ(1007)).
+		Where(entevent.ProcessGUIDIn(guids...), entevent.ClassUIDEQ(1007), entevent.TsGTE(from)).
 		Order(ent.Desc(entevent.FieldTs)).
 		Limit(len(guids) * 3)
 	if len(assetIDs) > 0 {
@@ -502,17 +570,14 @@ func ensureProcNode(nodes map[uuid.UUID]*processTreeNode, guid uuid.UUID, ev *en
 	_ = json.Unmarshal(ev.Raw, &p)
 	isCreation := ev.ClassUID == 1007 && p.ActivityID != 2
 	if isCreation || n.Raw == nil {
+		// 启动时间只认创建事件；告警、退出事件只补进程信息，不冒充启动时间
 		if isCreation {
 			ts := ev.Ts
 			if n.StartedAt == nil || ts.Before(*n.StartedAt) {
 				n.StartedAt = &ts
 			}
-			n.Raw = ev.Raw
-		} else if n.StartedAt == nil {
-			ts := ev.Ts
-			n.StartedAt = &ts
-			n.Raw = ev.Raw
 		}
+		n.Raw = ev.Raw
 		if p.Process.Name != "" {
 			n.Name = p.Process.Name
 		} else if p.Process.File.Path != "" && n.Name == "process" {
@@ -568,7 +633,7 @@ func maybeAttachSyntheticParent(synthetic map[string]*processTreeNode, child *pr
 	}
 	id := "parent:" + child.AssetID + ":" + name
 	if p.Process.ParentProcess.PID > 0 {
-		id += ":" + strings.TrimSpace(json.Number(itoa(p.Process.ParentProcess.PID)).String())
+		id += ":" + strconv.Itoa(p.Process.ParentProcess.PID)
 	}
 	if _, ok := synthetic[id]; !ok {
 		synthetic[id] = &processTreeNode{
@@ -599,20 +664,6 @@ func baseNameOf(p string) string {
 		return p[idx+1:]
 	}
 	return p
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
 }
 
 // splitCmdArgs 把命令行拆成参数切片用于结构化展示，支持单/双引号。

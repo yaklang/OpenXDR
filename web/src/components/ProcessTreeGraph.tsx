@@ -276,7 +276,8 @@ function ProcessDetailBody({
         <Link to={`/events?${new URLSearchParams({ q: node.name })}`}>
           <Button size="small" icon={<SearchOutlined />}>{t('graphPivotGlobalEvents')}</Button>
         </Link>
-        {canAct && node.assetId && node.pid && !node.terminated && (
+        {/* 合成节点只是从 raw 补出的父进程 PID，可能早已退出被复用，不给结束按钮 */}
+        {canAct && node.assetId && node.pid && !node.terminated && !node.synthetic && (
           <Popconfirm title={t('killConfirm', { pid: node.pid })} onConfirm={() => void kill()}>
             <Button size="small" danger loading={killing} icon={<StopOutlined />}>{t('killProcess')}</Button>
           </Popconfirm>
@@ -358,6 +359,8 @@ function ProcessTreeCanvas({
   const box = useRef<HTMLDivElement>(null)
   const [view, setView] = useState({ k: 1, x: 0, y: 0 })
   const drag = useRef<{ x: number; y: number; sx: number; sy: number; moved: boolean } | null>(null)
+  // pointerup 先于 click 触发，拖动结果要单独留给节点的 click 判断
+  const dragMoved = useRef(false)
   const canvasH = fullscreen ? Math.max(window.innerHeight - 160, 540) : Math.min(Math.max(layout.height + 40, 340), 540)
 
   const zoom = (f: number, cx?: number, cy?: number) => {
@@ -460,7 +463,7 @@ function ProcessTreeCanvas({
             if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 4) d.moved = true
             if (d.moved) setView(v => ({ ...v, x: e.clientX - d.x, y: e.clientY - d.y }))
           }}
-          onPointerUp={() => { drag.current = null }}
+          onPointerUp={() => { dragMoved.current = drag.current?.moved ?? false; drag.current = null }}
         >
           {/* 悬浮画布控制条 */}
           <div
@@ -603,7 +606,7 @@ function ProcessTreeCanvas({
                     onMouseLeave={() => setHoveredId(cur => (cur === node.id ? null : cur))}
                     onClick={e => {
                       e.stopPropagation()
-                      if (drag.current?.moved) return
+                      if (dragMoved.current) { dragMoved.current = false; return }
                       setSelectedId(prev => (prev === node.id ? null : node.id))
                     }}
                   >
