@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"entgo.io/ent/dialect/sql"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -352,8 +353,18 @@ func (e *Engine) annotate(ctx context.Context, w *World, a *ent.Asset) error {
 			return err
 		}
 	}
-	locked := func(field string) bool { return slices.Contains(a.LockedFields, field) }
-	upd := e.DB.Asset.UpdateOneID(a.ID).
+	// 调模型要几十秒，批量预取的 a 早就旧了：人工在这期间锁定的字段要算数。重读并锁住这一行再决定写哪些
+	tx, err := e.DB.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	cur, err := tx.Asset.Query().Where(asset.IDEQ(a.ID), func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
+	if err != nil {
+		return err
+	}
+	locked := func(field string) bool { return slices.Contains(cur.LockedFields, field) }
+	upd := tx.Asset.UpdateOneID(a.ID).
 		SetRelationNotes(ann.Relations).
 		SetAnnotatedAt(time.Now()).
 		SetAnnotatedFacts(f.fingerprint()).
@@ -370,7 +381,10 @@ func (e *Engine) annotate(ctx context.Context, w *World, a *ent.Asset) error {
 	if !locked("response_tier") {
 		upd.SetResponseTier(asset.ResponseTier(ann.Tier)).SetResponseTierReason(ann.TierReason)
 	}
-	return upd.Exec(ctx)
+	if err := upd.Exec(ctx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // parseAnnotation 模型输出不可信：取第一个 JSON 对象，逐字段校验与截断，

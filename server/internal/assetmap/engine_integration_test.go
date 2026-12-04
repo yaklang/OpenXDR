@@ -150,8 +150,12 @@ func TestAnnotateRespectsLocksAndFacts(t *testing.T) {
 
 	reply := `{"role":"PostgreSQL 数据库","summary":"业务主库","criticality":5,"reason":"被应用依赖","responseTier":"core","tierReason":"业务主库","relations":[{"peer":"web-01","note":"读写业务库"},{"peer":"ghost","note":"编造"}]}`
 	calls := 0
+	var hook func()
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
+		if hook != nil {
+			hook()
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": reply}}}})
 	}))
 	t.Cleanup(llm.Close)
@@ -178,6 +182,17 @@ func TestAnnotateRespectsLocksAndFacts(t *testing.T) {
 	}
 	if got.RelationNotes["web-01"] != "读写业务库" || len(got.RelationNotes) != 1 {
 		t.Fatalf("只保留事实里出现过的对端: %v", got.RelationNotes)
+	}
+	// 模型回复期间人工锁定处置等级：以写回那一刻的锁为准，不用批量预取时的旧行
+	lockDuring := func() {
+		client.Asset.UpdateOneID(dbHost.ID).SetResponseTier("lab").SetLockedFields([]string{"role", "response_tier"}).ExecX(ctx)
+	}
+	hook = lockDuring
+	client.Asset.UpdateOneID(dbHost.ID).SetLockedFields([]string{"role"}).SetAnnotateRequestedAt(time.Now()).ExecX(ctx)
+	e.annotateDue(ctx)
+	hook = nil
+	if got := client.Asset.GetX(ctx, dbHost.ID); *got.ResponseTier != "lab" || got.AnnotatedAt == nil {
+		t.Fatalf("标注期间锁定的字段不能被覆盖: %v", *got.ResponseTier)
 	}
 	if w := client.Asset.GetX(ctx, web.ID); w.AnnotatedAt != nil {
 		t.Fatal("清单还没到的新资产先不标注")
