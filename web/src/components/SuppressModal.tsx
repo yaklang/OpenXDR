@@ -59,8 +59,10 @@ function SuppressForm({ formId, alerts, assetId, setBusy, onClose }: { formId: s
     if (!c) return undefined
     if (c.field !== CMD_LINE || v.cmdMode !== 'tokens') return [c]
     const image = imageFor.get(ruleId)
+    // 后端强制 tokens 必须带 process.file.path，缺少可执行路径的规则回退为精确匹配
+    if (!image) return [c]
     const tokens: SuppressCondition = { field: CMD_LINE, op: 'tokens', value: v.tpl?.[ruleId] ?? c.value }
-    return image ? [tokens, { field: 'process.file.path', op: 'equals', value: image }] : [tokens]
+    return [tokens, { field: 'process.file.path', op: 'equals', value: image }]
   }
 
   const submit = async (v: { rules: string[]; scopeAsset: boolean; days: number; reason?: string; narrow: boolean; cmdMode: string; tpl?: Record<string, string> }) => {
@@ -97,7 +99,7 @@ function SuppressForm({ formId, alerts, assetId, setBusy, onClose }: { formId: s
           <Select options={[{ value: 'equals', label: t('supCmdEquals') }, { value: 'tokens', label: t('supOpTokens') }]} />
         </Form.Item>
       )}
-      {narrow !== false && cmdMode === 'tokens' && rules.filter(([id]) => conditionOf.get(id)?.field === CMD_LINE).map(([id, title]) => (
+      {narrow !== false && cmdMode === 'tokens' && rules.filter(([id]) => conditionOf.get(id)?.field === CMD_LINE && Boolean(imageFor.get(id))).map(([id, title]) => (
         <Form.Item key={id} name={['tpl', id]} label={title} initialValue={conditionOf.get(id)?.value}>
           <Input className="mono" />
         </Form.Item>

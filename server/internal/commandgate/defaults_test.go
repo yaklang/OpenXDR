@@ -76,6 +76,8 @@ var denySamples = []struct {
 		[]string{"Get-Service | Where-Object {$_.Status -ne 'Running'}"}},
 	{[]string{"Set-Service x -StartupType Disabled", "set-service -Name x -StartupType 'disabled'"},
 		[]string{"Set-Service x -StartupType Automatic", "Get-Service x"}},
+	{[]string{"sc.exe stop openxdr-agent", "sc delete openxdr-agent", "sc config openxdr-agent start= disabled", "net stop openxdr-agent"},
+		[]string{"sc query openxdr-agent", "net start"}},
 	{[]string{"Disable-NetAdapter -Name Ethernet"},
 		[]string{"Get-NetAdapter"}},
 	{[]string{"Remove-LocalUser bob", "New-LocalUser x", "Disable-LocalUser x"},

@@ -28,3 +28,20 @@ func TestUndeliveredOnlyProvenFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliveryConfirmedFailed(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{fmt.Errorf("agent 未连接任何集群节点: %w", nats.ErrNoResponders), true},
+		{fmt.Errorf("跨节点指令被拒绝: %w", errConnGone), true},
+		{fmt.Errorf("跨节点指令被拒绝: %w: queue full", errRemoteRejected), true},
+		{fmt.Errorf("跨节点指令投递失败: %w", context.DeadlineExceeded), false},
+		{fmt.Errorf("跨节点指令投递失败: %w", nats.ErrTimeout), false},
+	} {
+		if got := deliveryConfirmedFailed(tc.err); got != tc.want {
+			t.Errorf("deliveryConfirmedFailed(%v) = %t，期望 %t", tc.err, got, tc.want)
+		}
+	}
+}

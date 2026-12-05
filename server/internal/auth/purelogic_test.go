@@ -41,6 +41,12 @@ func TestMinRoleRouteTable(t *testing.T) {
 		{"DELETE", "/api/audit/123", "admin"},
 		{"POST", "/api/assets/export", "viewer"},
 		{"POST", "/api/assets/export/other", "analyst"},
+		// 资产卸载/下线/恢复/停机保留由 handler 按资产归组校验 admin，全局 viewer（组管理员）必须放行进入 handler
+		{"POST", "/api/assets/0190d7b0-0000-7000-8000-000000000000/uninstall", "viewer"},
+		{"POST", "/api/assets/0190d7b0-0000-7000-8000-000000000000/retire", "viewer"},
+		{"POST", "/api/assets/0190d7b0-0000-7000-8000-000000000000/restore", "viewer"},
+		{"POST", "/api/assets/0190d7b0-0000-7000-8000-000000000000/park", "viewer"},
+		{"POST", "/api/assets/0190d7b0-0000-7000-8000-000000000000/unpark", "viewer"},
 		// 其余只读走 viewer，写操作至少 analyst
 		{"GET", "/api/intel", "viewer"},
 		{"GET", "/api/events", "viewer"},

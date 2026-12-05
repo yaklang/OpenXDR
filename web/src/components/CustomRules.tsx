@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, App, Button, Drawer, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd'
 import { useMemo, useRef, useState } from 'react'
 import {
-  batchCustomRules, checkCustomRule, deleteCustomRule, fetchCustomRules, importCustomRules, saveCustomRule,
+  batchCustomRules, checkCustomRule, deleteCustomRule, fetchCustomRules, importCustomRules, saveCustomRule, toggleRuleEnabled,
   type BacktestResult, type CustomRule, type CustomRuleImportResult,
 } from '../api'
 import { useSession } from '../app/session'
@@ -60,7 +60,11 @@ export function CustomRules() {
   const [importResult, setImportResult] = useState<CustomRuleImportResult | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
-  const refresh = () => Promise.all([client.invalidateQueries({ queryKey: ['custom-rules'] }), client.invalidateQueries({ queryKey: ['rules'] })])
+  const refresh = () => Promise.all([
+    client.invalidateQueries({ queryKey: ['custom-rules'] }),
+    client.invalidateQueries({ queryKey: ['rules'] }),
+    client.invalidateQueries({ queryKey: ['attack'] }),
+  ])
   const open = (e: Editing) => { setEditing(e); setCheck(null) }
 
   const platforms = useMemo(() => {
@@ -112,7 +116,7 @@ export function CustomRules() {
 
   const toggle = async (r: CustomRule, enabled: boolean) => {
     try {
-      await saveCustomRule(r.id, r.content, enabled)
+      await toggleRuleEnabled(r.id, enabled)
       await refresh()
     } catch (e) {
       message.error(errText(e, t))

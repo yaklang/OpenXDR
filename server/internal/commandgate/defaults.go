@@ -79,6 +79,7 @@ var DefaultAIDeny = append([]string{
 	`(?i)\b(?:Format-Volume|Clear-Disk|Remove-Partition)\b`,
 	`(?i)\bStop-Service\b`,
 	`(?i)\bSet-Service\b[^;|\n]*-StartupType\s+["']?Disabled\b`,
+	`(?i)\b(?:sc(?:\.exe)?\s+(?:stop|delete|config)|net(?:\.exe)?\s+stop)\b`,
 	`(?i)\bDisable-NetAdapter\b`,
 	`(?i)\b(?:New|Remove|Disable|Set|Rename)-LocalUser\b`,
 	`(?i)\b(?:Add|Remove)-LocalGroupMember\b`,

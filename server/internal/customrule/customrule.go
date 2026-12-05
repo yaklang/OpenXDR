@@ -94,6 +94,7 @@ type Loader struct {
 	DB    *ent.Client
 	Rules *sigma.Overlay
 
+	reloadMu    sync.Mutex
 	mu          sync.Mutex
 	fingerprint string
 	failed      map[string]string
@@ -101,6 +102,9 @@ type Loader struct {
 
 // Reload 读出启用的自定义规则与被禁用的内置规则，内容没变就不动；读库失败保留当前已加载状态。
 func (l *Loader) Reload(ctx context.Context) error {
+	l.reloadMu.Lock()
+	defer l.reloadMu.Unlock()
+
 	rows, err := l.DB.CustomRule.Query().Where(customrule.Enabled(true)).All(ctx)
 	if err != nil {
 		return err

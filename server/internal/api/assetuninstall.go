@@ -56,7 +56,6 @@ func uninstallAgent(db *ent.Client, hub *response.Hub) http.HandlerFunc {
 			return
 		}
 		audit.Log(r.Context(), db, r, "agent_uninstall_requested", a.ID.String(), a.Hostname+" "+reason+"（指令 "+cmd.ID.String()+"）")
-		w.WriteHeader(http.StatusAccepted)
-		writeJSON(w, map[string]any{"commandId": cmd.ID, "status": cmd.Status})
+		writeJSONStatus(w, http.StatusAccepted, map[string]any{"commandId": cmd.ID, "status": cmd.Status})
 	}
 }

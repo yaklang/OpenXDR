@@ -76,8 +76,7 @@ func mapUsers(api *http.ServeMux, db *ent.Client) {
 			return
 		}
 		audit.Log(r.Context(), db, r, "user_created", body.Username, body.Role)
-		w.WriteHeader(http.StatusCreated)
-		writeJSON(w, userRow{u.ID, u.CreatedAt, u.Username, u.Role})
+		writeJSONStatus(w, http.StatusCreated, userRow{u.ID, u.CreatedAt, u.Username, u.Role})
 	})
 
 	api.HandleFunc("DELETE /api/users/{id}", func(w http.ResponseWriter, r *http.Request) {

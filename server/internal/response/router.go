@@ -37,7 +37,13 @@ func NewNATSRouter(url, instance string) (*NATSRouter, error) {
 }
 
 // natsFlushTimeout 路由注册后等待 NATS 服务端确认订阅的超时上限，防止半开连接无限阻塞。
-const natsFlushTimeout = 5 * time.Second
+// natsRequestTimeout 单次跨节点投递请求的超时上限，防止远端节点崩溃/丢回包永久卡死调用方。
+const (
+	natsFlushTimeout   = 5 * time.Second
+	natsRequestTimeout = 10 * time.Second
+)
+
+var errRemoteRejected = errors.New("remote rejected")
 
 func (r *NATSRouter) Attach(agentID uuid.UUID, deliver func(*pb.Command) error) func() {
 	id := agentID.String()
@@ -107,7 +113,9 @@ func (r *NATSRouter) Deliver(ctx context.Context, agentID uuid.UUID, cmd *pb.Com
 }
 
 func (r *NATSRouter) request(ctx context.Context, subject string, body []byte) error {
-	reply, err := r.nc.RequestWithContext(ctx, subject, body)
+	reqCtx, cancel := context.WithTimeout(ctx, natsRequestTimeout)
+	defer cancel()
+	reply, err := r.nc.RequestWithContext(reqCtx, subject, body)
 	if errors.Is(err, nats.ErrNoResponders) {
 		return fmt.Errorf("agent 未连接任何集群节点: %w", err)
 	}
@@ -120,16 +128,22 @@ func (r *NATSRouter) request(ctx context.Context, subject string, body []byte) e
 	case errConnGone.Error():
 		return fmt.Errorf("跨节点指令被拒绝: %w", errConnGone)
 	}
-	return fmt.Errorf("跨节点指令被拒绝: %s", reply.Data)
+	return fmt.Errorf("跨节点指令被拒绝: %w: %s", errRemoteRejected, reply.Data)
 }
 
-// undelivered 能证明指令没有进任何 agent 通道的失败：
+// undelivered 能证明指令没有进任何 agent 通道且值得重试的瞬断：
 //   - no responders：NATS 服务端查不到订阅才直接回这个状态，消息没有交给任何订阅者
 //   - 持有订阅的节点回 errConnGone：同一队列组只投一个成员，这个成员没把指令放进通道
 //
 // 其它拒绝（队列已满、解码失败）同样没下发，但重试改变不了结果，维持原口径。
 func undelivered(err error) bool {
 	return errors.Is(err, nats.ErrNoResponders) || errors.Is(err, errConnGone)
+}
+
+// deliveryConfirmedFailed 能证明指令没有进任何 agent 通道的错误（含重试耗尽的离线与远端明确拒收）。
+// 与超时/断连丢回包不同，这类错误可以安全标记为 failed，避免调用方永久卡在 unknown。
+func deliveryConfirmedFailed(err error) bool {
+	return undelivered(err) || errors.Is(err, errRemoteRejected)
 }
 
 func (r *NATSRouter) Close() { r.nc.Close() }

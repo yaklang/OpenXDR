@@ -48,6 +48,8 @@ func TestOverlayCustomRules(t *testing.T) {
 
 	for name, content := range map[string]string{
 		"缺 id":    strings.Replace(customRule, "id: "+id+"\n", "", 1),
+		"纯空白 id":  strings.Replace(customRule, id, `"   "`, 1),
+		"含斜杠 id":  strings.Replace(customRule, id, "a/b", 1),
 		"与内置重名":   strings.Replace(customRule, id, "base-1", 1),
 		"信号规则":    strings.Replace(customRule, "level: high", "level: informational\nopenxdr_signal: true", 1),
 		"语法错误":    customRule + "  bad: [",

@@ -120,9 +120,6 @@ pub fn spawn(
     health: Arc<crate::health::Health>,
 ) -> mpsc::Receiver<AgentEvent> {
     let (tx, rx) = mpsc::channel(SINK_CAPACITY);
-    // 新一轮采集：上一轮的进程注册表随旧采集停掉，文件监控在新表登记之前不再按它补写入者身份
-    #[cfg(target_os = "linux")]
-    registry::clear();
     let generation = health.begin(&[
         ("process", true),
         ("files", cfg.collect_files),
@@ -143,6 +140,9 @@ pub fn spawn(
             cfg.collect_inventory && cfg!(target_os = "linux"),
         ),
     ]);
+    // 新一轮采集：推进代际并清掉上一轮的进程注册表，旧轮次异步延迟完成时不会覆盖新表
+    #[cfg(target_os = "linux")]
+    registry::begin_generation(generation);
     periodic::set_enabled(cfg.collapse_periodic);
     registry::set_suppress_trivial_exit(cfg.suppress_trivial_exit);
     let sink = EventSink {
@@ -266,7 +266,7 @@ pub fn spawn(
         Ok(()) => eprintln!("采集方式: netlink proc connector（用户态，捕获全部 exec）"),
         Err(e) => {
             eprintln!("netlink 采集不可用（{e}），回落到轮询采集（会漏短命进程）");
-            registry::clear();
+            registry::clear_for(generation);
             tokio::spawn(poll::run(agent_id, sink));
         }
     }
