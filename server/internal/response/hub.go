@@ -327,10 +327,7 @@ func (r Request) toProto(id uuid.UUID) *pb.Command {
 }
 
 func sameCommandIntent(prior *ent.Command, assetID uuid.UUID, req Request) bool {
-	if prior == nil || prior.Kind != req.Kind || prior.AssetID != assetID {
-		return false
-	}
-	if prior.IssuedBy != req.IssuedBy && prior.IssuedBy != "auto" && req.IssuedBy != "auto" {
+	if prior == nil || prior.Kind != req.Kind || prior.AssetID != assetID || prior.IssuedBy != req.IssuedBy {
 		return false
 	}
 	if prior.Pid != req.PID || prior.TimeoutMs != req.TimeoutMS {
