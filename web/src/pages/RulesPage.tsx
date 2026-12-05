@@ -60,7 +60,11 @@ export function RulesPage() {
     setTogglingId(r.id)
     try {
       await toggleRuleEnabled(r.id, enabled)
-      await Promise.all([client.invalidateQueries({ queryKey: ['rules'] }), client.invalidateQueries({ queryKey: ['custom-rules'] })])
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['rules'] }),
+        client.invalidateQueries({ queryKey: ['custom-rules'] }),
+        client.invalidateQueries({ queryKey: ['attack'] }),
+      ])
     } catch (e) {
       message.error(errText(e, t))
     } finally {

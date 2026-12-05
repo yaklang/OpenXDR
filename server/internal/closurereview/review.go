@@ -656,7 +656,7 @@ func (r *Reviewer) Review(ctx context.Context, id uuid.UUID) (bool, error) {
 	m, err := loadWithRules(ctx, r.DB, rules, sift, id)
 	var allNoise *errAllNoise
 	if errors.As(err, &allNoise) {
-		return r.closeNoise(ctx, id, allNoise.alerts)
+		return r.closeNoise(ctx, id, rules)
 	}
 	if errors.Is(err, ErrIneligible) {
 		return false, r.settle(ctx, id, err)

@@ -27,6 +27,7 @@ const (
 	maxImportUnzipBytes   = 64 << 20 // 64 MiB 解压总字节上限（防 zip bomb）
 	maxImportRuleBytes    = 64 << 10 // 单条规则文件上限
 	maxImportDocs         = 5000     // 单次最多处理规则数
+	maxImportZipEntries   = 20000    // 压缩包条目总数上限（防海量条目耗 CPU）
 	maxImportErrorDetails = 200      // 返回的失败明细上限
 	importBulkChunk       = 200
 )
@@ -230,6 +231,9 @@ func readZipRuleDocs(raw []byte, docs *[]ruleDoc, totalUnzipped *int64, recordFa
 	if err != nil {
 		return errors.New("无法解析 zip 压缩包")
 	}
+	if len(zr.File) > maxImportZipEntries {
+		return fmt.Errorf("压缩包条目数超过 %d 上限，请拆分后导入", maxImportZipEntries)
+	}
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -249,6 +253,10 @@ func readZipRuleDocs(raw []byte, docs *[]ruleDoc, totalUnzipped *int64, recordFa
 		}
 		data, err := io.ReadAll(io.LimitReader(rc, maxImportRuleBytes+1))
 		_ = rc.Close()
+		*totalUnzipped += int64(len(data))
+		if *totalUnzipped > maxImportUnzipBytes {
+			return errors.New("压缩包解压内容超过 64 MiB 上限")
+		}
 		if err != nil {
 			recordFail(clean, "读取失败")
 			continue
@@ -256,10 +264,6 @@ func readZipRuleDocs(raw []byte, docs *[]ruleDoc, totalUnzipped *int64, recordFa
 		if len(data) > maxImportRuleBytes {
 			recordFail(clean, "单文件超过 64 KiB 上限")
 			continue
-		}
-		*totalUnzipped += int64(len(data))
-		if *totalUnzipped > maxImportUnzipBytes {
-			return errors.New("压缩包解压内容超过 64 MiB 上限")
 		}
 		appendSplitDocs(clean, string(data), docs)
 		if len(*docs) > maxImportDocs {

@@ -3,6 +3,7 @@ package sigma
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 
 	"gopkg.in/yaml.v3"
@@ -114,8 +115,11 @@ func (o *Overlay) CheckCustom(content []byte) (*Rule, error) {
 	var doc struct {
 		ID string `yaml:"id"`
 	}
-	if yaml.Unmarshal(content, &doc) != nil || doc.ID == "" {
+	if yaml.Unmarshal(content, &doc) != nil || strings.TrimSpace(doc.ID) == "" {
 		return nil, errors.New("缺少 id：自定义规则必须显式写 id（建议 UUID）")
+	}
+	if strings.TrimSpace(doc.ID) != doc.ID || strings.ContainsAny(doc.ID, "/\\\r\n\t") {
+		return nil, errors.New("id 不能包含路径分隔符、控制字符或首尾空白")
 	}
 	if rule.Signal {
 		return nil, errors.New("自定义规则不支持 openxdr_signal 信号规则")

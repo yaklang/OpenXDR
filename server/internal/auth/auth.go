@@ -94,6 +94,10 @@ func minRole(method, path string) string {
 		return "viewer" // 联系人管理由 handler 按目标组校验 admin
 	case strings.HasPrefix(path, "/api/assets/") && strings.HasSuffix(path, "/metadata") && method == http.MethodPut:
 		return "viewer" // 资产元数据编辑由 handler 按资产归组校验 analyst
+	case strings.HasPrefix(path, "/api/assets/") &&
+		(strings.HasSuffix(path, "/uninstall") || strings.HasSuffix(path, "/retire") || strings.HasSuffix(path, "/restore") || strings.HasSuffix(path, "/park") || strings.HasSuffix(path, "/unpark")) &&
+		method == http.MethodPost:
+		return "viewer" // 资产卸载/下线/恢复/停机保留由 handler 按资产归组校验 admin
 	case method == http.MethodGet:
 		return "viewer"
 	default:
@@ -235,6 +239,12 @@ func login(db *ent.Client, w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "尝试过于频繁，稍后再试", http.StatusTooManyRequests)
 		return
 	}
+	settled := false
+	defer func() {
+		if !settled {
+			loginThrottle.Release(ip)
+		}
+	}()
 
 	u, err := db.User.Query().Where(user.UsernameEQ(body.Username)).Only(ctx)
 	// 用户不存在也走一次 bcrypt，别让响应时间泄露用户名是否存在
@@ -243,6 +253,7 @@ func login(db *ent.Client, w http.ResponseWriter, r *http.Request) {
 		hash = u.PasswordHash
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(body.Password)) != nil || err != nil {
+		settled = true
 		loginThrottle.Fail(ip, now)
 		audit.Log(ctx, db, r, "login_failed", "", "")
 		http.Error(w, "用户名或密码错误", http.StatusUnauthorized)
@@ -252,6 +263,7 @@ func login(db *ent.Client, w http.ResponseWriter, r *http.Request) {
 	tokenHash := sha256.Sum256([]byte(token))
 	if err := issueSession(ctx, db, u, hex.EncodeToString(tokenHash[:])); err != nil {
 		if errors.Is(err, errCredentialsChanged) {
+			settled = true
 			loginThrottle.Fail(ip, now)
 			audit.Log(ctx, db, r, "login_failed", "", "")
 			http.Error(w, "用户名或密码错误", http.StatusUnauthorized)
@@ -260,6 +272,7 @@ func login(db *ent.Client, w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "创建登录会话失败", http.StatusInternalServerError)
 		return
 	}
+	settled = true
 	loginThrottle.Clear(ip)
 	http.SetCookie(w, &http.Cookie{
 		Name: CookieName, Value: token, Path: "/",

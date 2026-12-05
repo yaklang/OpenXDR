@@ -205,3 +205,21 @@ func TestTokensWildcardNeverCoversScript(t *testing.T) {
 		}
 	}
 }
+
+func TestTokensCoverMatchesRuntime(t *testing.T) {
+	for _, tc := range []struct {
+		tpl, other string
+		want       bool
+	}{
+		{"sh * foo", "sh -c foo", false},
+		{"bash -c *", "bash -c /tmp/a.sh", false},
+		{"nc -z 127.0.0.1 *", "nc -z 127.0.0.1\n443", false},
+		{"* foo", "bar foo", false},
+		{"bash * *", "bash /opt/a.sh prod", true},
+		{"nc -z 127.0.0.1 *", "nc -z 127.0.0.1 *", true},
+	} {
+		if got := TokensCover(tc.tpl, tc.other); got != tc.want {
+			t.Errorf("TokensCover(%q, %q) = %v, want %v", tc.tpl, tc.other, got, tc.want)
+		}
+	}
+}

@@ -255,11 +255,17 @@ func (h *Hub) issue(ctx context.Context, req Request) (*ent.Command, error) {
 		return h.finish(ctx, cmd.ID, "failed", "agent 未连接指令通道")
 	}
 	if err := h.Router.Deliver(ctx, *a.AgentID, sealed); err != nil {
-		// 能证明没下发的瞬断 Router 内部已经重试过；走到这里的要么可能已下发（响应丢失不能证明
-		// 远端没有执行），要么重试超限，一律记 unknown，所有动作都不能据此自动重试。
+		// 能明确证明指令未进入任何 agent 通道的失败（离线/远端拒收）记 failed，与单机模式一致；
+		// 其余可能已下发但响应丢失的情况记 unknown，禁止自动重试。
 		status := "unknown"
+		if deliveryConfirmedFailed(err) {
+			status = "failed"
+		}
 		out, finishErr := h.finish(ctx, cmd.ID, status, err.Error())
 		if finishErr != nil {
+			if status == "failed" {
+				return cmd, finishErr
+			}
 			return cmd, fmt.Errorf("%w：命令 %s 可能已投递，状态回写失败，禁止自动重试: %v", ErrDeliveryUnknown, cmd.ID, finishErr)
 		}
 		return out, finishErr

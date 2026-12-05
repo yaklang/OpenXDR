@@ -93,6 +93,13 @@ func Lift(ctx context.Context, db *ent.Client, hub *response.Hub, c *ent.Contain
 	cmd, issueErr := hub.Issue(ctx, response.Request{
 		CommandID: cmdID, AssetID: curr.AssetID, Kind: kind, Target: curr.Target, IncidentID: curr.IncidentID, IssuedBy: actor,
 	})
+	// 自动到期（IssuedBy="auto"）与人工解除并发竞争同一预留 cmdID 时，Hub.Issue 会因 IssuedBy 不同返回主键冲突；
+	// 查出已建好的同一解除指令走统一结算路径，避免暴露原始 DB 约束错误。
+	if cmd == nil && ent.IsConstraintError(issueErr) {
+		if prior, lookupErr := db.Command.Get(ctx, cmdID); lookupErr == nil && prior.AssetID == curr.AssetID && prior.Kind == kind {
+			return settleExistingLift(ctx, db, curr, prior, actor, reason)
+		}
+	}
 	if issueErr != nil && !errors.Is(issueErr, response.ErrDeliveryUnknown) && cmd == nil {
 		wctx, cancel := detached(ctx)
 		defer cancel()

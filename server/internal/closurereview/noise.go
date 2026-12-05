@@ -2,7 +2,9 @@ package closurereview
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -83,14 +85,27 @@ func (e *errAllNoise) Error() string {
 }
 
 // closeNoise 全部告警按当前口径都是噪声、研判为良性：按抑制口径结案（来源 suppression，误报统计不当人工误报）。
-// 研判时间对得上才改，期间重研判或有人处理过的，下一轮按新状态再看
-func (r *Reviewer) closeNoise(ctx context.Context, id uuid.UUID, alerts []noiseAlert) (bool, error) {
-	inc, err := r.DB.Incident.Get(ctx, id)
+// 在可串行化事务内重跑 loadWithRules 复核人工接管/锁定状态与告警集合，防止并发新告警或人工接管被静默覆盖。
+func (r *Reviewer) closeNoise(ctx context.Context, id uuid.UUID, rules []*sigma.Rule) (bool, error) {
+	tx, err := r.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	_, err = loadWithRules(ctx, tx.Client(), rules, newSifter(tx.Client(), rules, r.Suppress), id)
+	var allNoise *errAllNoise
+	if !errors.As(err, &allNoise) {
+		if err == nil || errors.Is(err, ErrIneligible) {
+			return false, nil
+		}
+		return false, err
+	}
+	inc, err := tx.Incident.Get(ctx, id)
 	if err != nil || inc.Status != "triaged" || inc.TriagedAt == nil {
 		return false, err
 	}
 	reasons := map[string]int{}
-	for _, a := range alerts {
+	for _, a := range allNoise.alerts {
 		reasons[a.Reason]++
 	}
 	var parts []string
@@ -98,13 +113,8 @@ func (r *Reviewer) closeNoise(ctx context.Context, id uuid.UUID, alerts []noiseA
 		parts = append(parts, fmt.Sprintf("%d 条%s", n, why))
 	}
 	slices.Sort(parts)
-	resolution := fmt.Sprintf("按当前规则与内置良性链回看，本事件全部 %d 条告警均为噪声（%s），研判为良性，按抑制口径结案", len(alerts), strings.Join(parts, "；"))
+	resolution := fmt.Sprintf("按当前规则与内置良性链回看，本事件全部 %d 条告警均为噪声（%s），研判为良性，按抑制口径结案", len(allNoise.alerts), strings.Join(parts, "；"))
 	now := time.Now()
-	tx, err := r.DB.Tx(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
 	n, err := tx.Incident.Update().Where(incident.IDEQ(id), incident.StatusEQ("triaged"), incident.TriagedAtEQ(*inc.TriagedAt)).
 		SetStatus("false_positive").SetResolvedBy(review.ClosedBy).SetResolutionSource(suppressclose.Source).
 		SetResolvedAt(now).SetResolution(resolution).ClearClosureProposal().Save(ctx)
