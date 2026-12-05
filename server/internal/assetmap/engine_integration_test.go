@@ -221,7 +221,7 @@ func TestEngineUnspecifiedSource(t *testing.T) {
 
 	group := client.Group.Create().SetName("prod").SaveX(ctx)
 	host := client.Asset.Create().SetHostname("pve1").SetGroupID(group.ID).
-		SetIPAddrs([]string{"100.121.204.45", "10.1.1.2", "fd7a:115c:a1e0::a37:cc2e"}).SaveX(ctx)
+		SetIPAddrs([]string{"100.64.0.45", "10.66.1.2", "fd7a:115c:a1e0::2d"}).SaveX(ctx)
 	bare := client.Asset.Create().SetHostname("no-ip").SetGroupID(group.ID).SaveX(ctx)
 	now := time.Now()
 	// 没登记地址的资产说不清从哪个地址发出，不进图谱
@@ -234,10 +234,10 @@ func TestEngineUnspecifiedSource(t *testing.T) {
 		client.AssetLink.Create().SetSrcIP(src).SetSrcAssetID(host.ID).SetDstIP(dst).SetDstPort(41641).
 			SetProto("udp").SetProcess("tailscaled").SetCount(count).SetFirstSeen(now.Add(-time.Hour)).SetLastSeen(now).SaveX(ctx)
 	}
-	mkLink("0.0.0.0", "110.42.47.158", 5)
+	mkLink("0.0.0.0", "198.51.100.200", 5)
 	mkLink("::", "2001:db8::9", 1)
-	mkLink("10.1.1.2", "110.42.47.158", 2)
-	mkLink("10.1.1.2", "100.100.100.200", 1) // agent 启动探阿里云实例元数据
+	mkLink("10.66.1.2", "198.51.100.200", 2)
+	mkLink("10.66.1.2", "100.100.100.200", 1) // agent 启动探阿里云实例元数据
 
 	// 新事件：旧 agent 报 0.0.0.0，新 agent 省略源地址
 	for i, src := range []string{`"ip":"0.0.0.0",`, ``} {
@@ -264,8 +264,8 @@ func TestEngineUnspecifiedSource(t *testing.T) {
 		got[l.SrcIP+">"+l.DstIP] = l.Count
 	}
 	want := map[string]int64{
-		"10.1.1.2>110.42.47.158": 2,
-		"10.1.1.2>198.51.100.7":  2, // 两条新事件记到资产的私网地址上
+		"10.66.1.2>198.51.100.200": 2,
+		"10.66.1.2>198.51.100.7":   2, // 两条新事件记到资产的私网地址上
 	}
 	if len(got) != len(want) {
 		t.Fatalf("依赖边 %v，期望 %v", got, want)

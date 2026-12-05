@@ -86,7 +86,7 @@ func TestSubsidedAdaptiveQuietPeriod(t *testing.T) {
 // 本来就不是问题：只附人工来源的环境记忆，AI 写的不进材料
 func TestAuthorizedUsesHumanMemoriesOnly(t *testing.T) {
 	db, s, f, c, _ := resolutionFixture(t)
-	db.Memory.Create().SetGroupID(f.GroupID).SetContent("10.1.1.3 是 WireGuard 出口，运维钥匙经此登录").SetSource("human").SetAuthor("admin").ExecX(t.Context())
+	db.Memory.Create().SetGroupID(f.GroupID).SetContent("10.66.1.3 是 WireGuard 出口，运维钥匙经此登录").SetSource("human").SetAuthor("admin").ExecX(t.Context())
 	db.Memory.Create().SetGroupID(f.GroupID).SetContent("AI 猜测这是运维脚本").SetSource("ai").SetAuthor("s").ExecX(t.Context())
 	var seen []string
 	server, endpoint := stubReviewer(t, c, true, &seen)

@@ -36,7 +36,7 @@ const curlShell = `{"process":{"pid":4242,"name":"sh","file":{"path":"/usr/bin/s
 // 恶意且高置信度：结束涉事进程、封锁外部地址，不隔离主机
 func TestMaliciousVerdictContainsMinimally(t *testing.T) {
 	f := setup(t)
-	web := f.host(t, "web", "10.1.1.183", nil, "")
+	web := f.host(t, "web", "10.66.1.183", nil, "")
 	f.incidentWith(t, "malicious", 95, f.alertOn(t, web, "rule-x", 1007, "", curlShell))
 	if err := f.verdictEngine().Tick(f.ctx); err != nil {
 		t.Fatal(err)
@@ -51,8 +51,8 @@ func TestMaliciousVerdictContainsMinimally(t *testing.T) {
 // 容器里的告警只隔离容器；内网地址不封
 func TestMaliciousVerdictIsolatesContainer(t *testing.T) {
 	f := setup(t)
-	web := f.host(t, "web", "10.1.1.183", nil, "")
-	raw := `{"process":{"pid":77,"name":"bash"},"dst_endpoint":{"ip":"10.1.1.50"},"container":{"uid":"4f173e0d45b0","name":"app","runtime":"docker"}}`
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	raw := `{"process":{"pid":77,"name":"bash"},"dst_endpoint":{"ip":"10.66.1.50"},"container":{"uid":"4f173e0d45b0","name":"app","runtime":"docker"}}`
 	f.incidentWith(t, "malicious", 92, f.alertOn(t, web, "rule-x", 1007, "", raw))
 	if err := f.verdictEngine().Tick(f.ctx); err != nil {
 		t.Fatal(err)
@@ -65,7 +65,7 @@ func TestMaliciousVerdictIsolatesContainer(t *testing.T) {
 // 可疑：只提出处置，不执行；批准后才下发，驳回的作废，过期的作废
 func TestSuspiciousVerdictWaitsForApproval(t *testing.T) {
 	f := setup(t)
-	web := f.host(t, "web", "10.1.1.183", nil, "")
+	web := f.host(t, "web", "10.66.1.183", nil, "")
 	f.incidentWith(t, "suspicious", 75, f.alertOn(t, web, "rule-x", 1007, "", curlShell))
 	e := f.verdictEngine()
 	var pushed []string
@@ -110,7 +110,7 @@ func TestSuspiciousVerdictWaitsForApproval(t *testing.T) {
 // 批准租约类处置（封锁地址）：审批期限换成租约到期，同一 update 不能既清又设 expires_at（PG 报重复赋值）
 func TestApproveLeaseSetsExpiry(t *testing.T) {
 	f := setup(t)
-	web := f.host(t, "web", "10.1.1.183", nil, "")
+	web := f.host(t, "web", "10.66.1.183", nil, "")
 	f.incidentWith(t, "suspicious", 75, f.alertOn(t, web, "rule-x", 1007, "", curlShell))
 	e := f.verdictEngine()
 	if err := e.Tick(f.ctx); err != nil {
@@ -132,11 +132,11 @@ func TestApproveLeaseSetsExpiry(t *testing.T) {
 // 认不出更小的处置对象：实验等级自动隔离主机，生产只提出，核心不动；低于门槛、诱饵观察都不处置
 func TestVerdictHostIsolationByTier(t *testing.T) {
 	f := setup(t)
-	lab := f.host(t, "range", "10.1.1.170", tierPtr(entasset.ResponseTierLab), "")
-	prod := f.host(t, "web", "10.1.1.183", nil, "")
-	core := f.host(t, "db", "10.1.1.51", tierPtr(entasset.ResponseTierCore), "")
-	low := f.host(t, "dev", "10.1.1.52", nil, "")
-	login := `{"src_endpoint":{"ip":"10.1.1.9"},"user":{"name":"root"}}`
+	lab := f.host(t, "range", "10.66.1.170", tierPtr(entasset.ResponseTierLab), "")
+	prod := f.host(t, "web", "10.66.1.183", nil, "")
+	core := f.host(t, "db", "10.66.1.51", tierPtr(entasset.ResponseTierCore), "")
+	low := f.host(t, "dev", "10.66.1.52", nil, "")
+	login := `{"src_endpoint":{"ip":"10.66.1.9"},"user":{"name":"root"}}`
 	f.incidentWith(t, "malicious", 95, f.alertOn(t, lab, "rule-x", 3002, "root", login),
 		f.alertOn(t, prod, "rule-x", 3002, "root", login), f.alertOn(t, core, "rule-x", 3002, "root", login))
 	f.incidentWith(t, "suspicious", 50, f.alertOn(t, low, "rule-x", 1007, "", curlShell))
@@ -163,7 +163,7 @@ func TestVerdictHostIsolationByTier(t *testing.T) {
 // 涉事进程已经退出：不提结束进程，外部地址照样封
 func TestVerdictSkipsExitedProcess(t *testing.T) {
 	f := setup(t)
-	web := f.host(t, "web", "10.1.1.183", nil, "")
+	web := f.host(t, "web", "10.66.1.183", nil, "")
 	al := f.alertOn(t, web, "rule-x", 1007, "", curlShell)
 	ev := f.client.Event.GetX(f.ctx, *al.EventID)
 	f.client.Event.Create().SetTs(ev.Ts.Add(3 * time.Second)).SetClassUID(1007).SetSource("agent").SetAssetID(web.ID).

@@ -17,16 +17,16 @@ import (
 func TestIncidentSubjectIncludesCorroboratingChanges(t *testing.T) {
 	ctx, db := testdb.New(t)
 	grp := db.Group.Create().SetName("ops").SaveX(ctx)
-	host := db.Asset.Create().SetHostname("gateway").SetIPAddrs([]string{"10.1.1.100"}).SetGroupID(grp.ID).SaveX(ctx)
+	host := db.Asset.Create().SetHostname("gateway").SetIPAddrs([]string{"10.66.1.100"}).SetGroupID(grp.ID).SaveX(ctx)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	src := db.ChangeSource.Create().SetProvider("github").SetRepo("ZacharyZcR/RoyalSecurity-Network").SetEnabled(true).SaveX(ctx)
+	src := db.ChangeSource.Create().SetProvider("github").SetRepo("example-org/infra-config").SetEnabled(true).SaveX(ctx)
 	rec := db.ChangeRecord.Create().
 		SetSourceID(src.ID).
 		SetRepo(src.Repo).
 		SetSha("8c168720abcdef0123456789abcdef0123456789").
 		SetCommittedAt(now.Add(-20 * time.Minute)).
-		SetAuthor("ZacharyZcR").
+		SetAuthor("example-user").
 		SetTitle("下线 dl 站点，回收 node34-36 的隧道钥与 WireGuard peer").
 		SetFiles([]string{"configs/gateway/Caddyfile"}).
 		SetFileCount(1).

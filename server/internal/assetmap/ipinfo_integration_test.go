@@ -234,12 +234,12 @@ func TestEnricherFlagsIntel(t *testing.T) {
 func TestEnricherAlertPeers(t *testing.T) {
 	ctx, client := testdb.New(t)
 	group := client.Group.Create().SetName("prod").SaveX(ctx)
-	gw := client.Asset.Create().SetHostname("gateway").SetIPAddrs([]string{"10.1.1.100"}).SetGroupID(group.ID).SaveX(ctx)
+	gw := client.Asset.Create().SetHostname("gateway").SetIPAddrs([]string{"10.66.1.100"}).SetGroupID(group.ID).SaveX(ctx)
 	now := time.Now()
-	client.AssetLink.Create().SetSrcIP("10.1.1.100").SetSrcAssetID(gw.ID).SetDstIP("203.0.113.10").SetDstPort(443).SetProto("tcp").
+	client.AssetLink.Create().SetSrcIP("10.66.1.100").SetSrcAssetID(gw.ID).SetDstIP("203.0.113.10").SetDstPort(443).SetProto("tcp").
 		SetCount(500).SetFirstSeen(now).SetLastSeen(now).ExecX(ctx)
 	inbound := client.Event.Create().SetTs(now).SetClassUID(4001).SetSource("agent").SetAssetID(gw.ID).
-		SetRaw(json.RawMessage(`{"src_endpoint":{"ip":"176.120.22.61","port":58364},"dst_endpoint":{"ip":"10.1.1.100","port":443},"connection_info":{"direction":"inbound"}}`)).SaveX(ctx)
+		SetRaw(json.RawMessage(`{"src_endpoint":{"ip":"176.120.22.61","port":58364},"dst_endpoint":{"ip":"10.66.1.100","port":443},"connection_info":{"direction":"inbound"}}`)).SaveX(ctx)
 	client.Alert.Create().SetTs(now).SetRuleID("intel:ip:176.120.22.61").SetSeverity(3).SetAssetID(gw.ID).SetEventID(inbound.ID).ExecX(ctx)
 	login := client.Event.Create().SetTs(now).SetClassUID(3002).SetSource("agent").SetAssetID(gw.ID).
 		SetRaw(json.RawMessage(`{"src_endpoint":{"ip":"198.51.100.44"}}`)).SaveX(ctx)

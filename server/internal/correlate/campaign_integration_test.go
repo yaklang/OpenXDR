@@ -91,7 +91,7 @@ func bothBatchings(t *testing.T, run func(t *testing.T, f *campaignFixture)) {
 // 宿主机上持续的巡检噪声撑着一个老 incident；容器里的攻击告警自成 incident，不被吸收
 func TestContainerBucketsApart(t *testing.T) {
 	bothBatchings(t, func(t *testing.T, f *campaignFixture) {
-		host := f.asset("uos-server", uuid.New(), "10.1.1.170")
+		host := f.asset("lab-host", uuid.New(), "10.66.1.170")
 		base := time.Now().Add(-3 * time.Hour)
 		var noise []*ent.Alert
 		for i := 0; i < 12; i++ {
@@ -171,15 +171,15 @@ func TestHighRiskSkipsBenign(t *testing.T) {
 // 多台主机共用的地址认不出是谁，不认
 func TestVictimSideLateral(t *testing.T) {
 	bothBatchings(t, func(t *testing.T, f *campaignFixture) {
-		uos := f.asset("uos-server", uuid.New(), "10.1.1.170", "172.17.0.1")
-		node1 := f.asset("openxdr-node1", uuid.New(), "10.1.1.198", "172.17.0.1")
+		uos := f.asset("lab-host", uuid.New(), "10.66.1.170", "172.17.0.1")
+		node1 := f.asset("openxdr-node1", uuid.New(), "10.66.1.198", "172.17.0.1")
 		base := time.Now().Add(-time.Hour)
 		noise := f.proc(uos, base, "recon", 3, "", "whoami")
 		attack := f.proc(uos, base.Add(2*time.Minute), "python-b64", 4, "4f173e0d45b0", "python3 -c x")
 		noiseLater := f.proc(uos, base.Add(5*time.Minute), "recon", 3, "", "whoami")
 		// 共用地址：node1 自己没有别的告警时认不出来源，自成 incident
 		shared := f.loginFailure(node1, base.Add(3*time.Minute), "login-failure-docker", 3, "172.17.0.1")
-		spray := f.loginFailure(node1, base.Add(8*time.Minute), "login-failure", 3, "10.1.1.170")
+		spray := f.loginFailure(node1, base.Add(8*time.Minute), "login-failure", 3, "10.66.1.170")
 		after := f.proc(node1, base.Add(9*time.Minute), "recon", 3, "", "id")
 		f.flush()
 
@@ -210,7 +210,7 @@ func TestVictimSideLateral(t *testing.T) {
 			}
 		}
 		if lateral != 1 {
-			t.Errorf("应只有一条 uos-server → node1 的横向边，实际 %d：%s", lateral, strings.TrimSpace(string(f.client.Incident.GetX(f.ctx, target.ID).Graph)))
+			t.Errorf("应只有一条 lab-host → node1 的横向边，实际 %d：%s", lateral, strings.TrimSpace(string(f.client.Incident.GetX(f.ctx, target.ID).Graph)))
 		}
 	})
 }

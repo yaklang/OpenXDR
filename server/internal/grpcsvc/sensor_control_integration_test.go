@@ -105,7 +105,7 @@ func TestSensorRegisterHealthUpgrade(t *testing.T) {
 		t.Error("已是分发版本不应再升级")
 	}
 	// 只有探针的主机：新建资产并登记地址
-	if _, err := srv.Register(ctxWithCN("sensor:tap01"), &pb.SensorRegisterRequest{Hostname: "tap01", IpAddrs: []string{"10.1.1.5"}}); err != nil {
+	if _, err := srv.Register(ctxWithCN("sensor:tap01"), &pb.SensorRegisterRequest{Hostname: "tap01", IpAddrs: []string{"10.66.1.5"}}); err != nil {
 		t.Fatal(err)
 	}
 	tap := client.Asset.Query().Where(asset.HostnameEQ("tap01")).OnlyX(ctx)

@@ -32,7 +32,7 @@ func TestQuestionDailyDigest(t *testing.T) {
 		t.Fatal("没问题不发", err, got)
 	}
 	g := client.Group.Create().SetName("g").SaveX(ctx)
-	for _, d := range []string{"a.gzmpc.com", "b.gzmpc.com", "example.org"} {
+	for _, d := range []string{"a.example.com", "b.example.com", "example.org"} {
 		if _, err := questions.Ask(ctx, client, questions.Request{Kind: "authorization", SubjectKind: "domain", Subject: d, Groups: []uuid.UUID{g.ID},
 			Note: "command=/bin/sh -c 'curl evil'"}, now); err != nil {
 			t.Fatal(err)
@@ -41,7 +41,7 @@ func TestQuestionDailyDigest(t *testing.T) {
 	if err := n.questionDigest(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || !strings.Contains(got[0], "总控待答问题：3 个") || !strings.Contains(got[0], "gzmpc[.]com") ||
+	if len(got) != 1 || !strings.Contains(got[0], "总控待答问题：3 个") || !strings.Contains(got[0], "example[.]com") ||
 		!strings.Contains(got[0], "http://console/control?tab=questions") || strings.Contains(got[0], "curl") || strings.Contains(got[0], "token") {
 		t.Fatalf("应推一条只含主题与数量的汇总：%v", got)
 	}

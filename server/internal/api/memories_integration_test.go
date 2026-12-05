@@ -58,7 +58,7 @@ func TestAPIMemories(t *testing.T) {
 	if code := send(admin, "POST", "/api/memories", `{"groupId":"`+gA.ID.String()+`","assetId":"`+hB.ID.String()+`","content":"x"}`); code != http.StatusBadRequest {
 		t.Errorf("别组主机应 400，得到 %d", code)
 	}
-	if code := send(admin, "POST", "/api/memories", `{"groupId":"`+gA.ID.String()+`","content":"10.1.1.100 是网关容器"}`); code != http.StatusOK {
+	if code := send(admin, "POST", "/api/memories", `{"groupId":"`+gA.ID.String()+`","content":"10.66.1.100 是网关容器"}`); code != http.StatusOK {
 		t.Fatalf("新增应 200，得到 %d", code)
 	}
 	if code := send(admin, "PATCH", "/api/memories/"+ai.ID.String(), `{"content":"人改过"}`); code != http.StatusNoContent {

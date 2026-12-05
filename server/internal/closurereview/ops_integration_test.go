@@ -24,7 +24,7 @@ import (
 const (
 	opsKeyFP  = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
 	opsKeyFP2 = "SHA256:2jmj7l5rSw0yVb/vlWAYkK/YBwk2jmj7l5rSw0yVb/s"
-	opsSrcIP  = "10.1.1.3"
+	opsSrcIP  = "10.66.1.3"
 	opsHolder = "integration:kei-wsl"
 )
 
@@ -84,7 +84,7 @@ func setupOpsSession(t *testing.T) *opsFixture {
 		SetGroupID(g.ID).
 		SetHolder(opsHolder).
 		SetShared(false).
-		SetContent("Bifrost WSL 专用运维钥匙 kei_ed25519").
+		SetContent("workstation WSL 专用运维钥匙 kei_ed25519").
 		SetCreatedBy("admin").
 		SaveX(ctx)
 
@@ -396,7 +396,7 @@ func TestOpsSessionDisqualifiers(t *testing.T) {
 			f.db.Intent.UpdateOneID(f.intent.ID).SetAssetIds([]uuid.UUID{f.otherHost.ID}).ExecX(f.ctx)
 		},
 		"intent_wrong_source_ip": func(f *opsFixture) {
-			f.db.Intent.UpdateOneID(f.intent.ID).SetSourceAddr("10.1.1.36").ExecX(f.ctx)
+			f.db.Intent.UpdateOneID(f.intent.ID).SetSourceAddr("10.66.1.36").ExecX(f.ctx)
 		},
 		"intent_wrong_key_fp": func(f *opsFixture) {
 			f.db.Intent.UpdateOneID(f.intent.ID).SetKeyFingerprint(opsKeyFP2).ExecX(f.ctx)

@@ -28,7 +28,7 @@ func TestManualDecisionGoesThroughController(t *testing.T) {
 	f := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("unknown-key").SetTitle("root 下有未登记公钥").SaveX(ctx)
 	now := time.Now()
 	c := db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCmd("cat /root/.ssh/authorized_keys").SetStatus("succeeded").SetExitCode(0).
-		SetStdout("256 " + askFP + " kei@foghaven (ED25519)").SetCompletedAt(now).SaveX(ctx)
+		SetStdout("256 " + askFP + " ops@ops-pi (ED25519)").SetCompletedAt(now).SaveX(ctx)
 	db.Command.UpdateOneID(c.ID).SetCreatedAt(session.CreatedAt).ExecX(ctx)
 	svc := &Service{DB: db}
 
@@ -43,7 +43,7 @@ func TestManualDecisionGoesThroughController(t *testing.T) {
 	if _, err := svc.ask(ctx, session, args(map[string]any{"type": "owner", "subject": map[string]any{"kind": "rule", "value": uuid.NewString()}, "question": "?"})); err == nil {
 		t.Fatal("模型不能就规矩或事实提问")
 	}
-	out, err := svc.ask(ctx, session, args(map[string]any{"type": "owner", "subject": map[string]any{"kind": "key", "value": askFP}, "question": "注释 kei@foghaven 的钥匙是谁的", "finding_id": f.ID.String()}))
+	out, err := svc.ask(ctx, session, args(map[string]any{"type": "owner", "subject": map[string]any{"kind": "key", "value": askFP}, "question": "注释 ops@ops-pi 的钥匙是谁的", "finding_id": f.ID.String()}))
 	if err != nil || !strings.Contains(out, `"status":"queued"`) {
 		t.Fatalf("答不了应排队：%v %s", err, out)
 	}
@@ -62,7 +62,7 @@ func TestManualDecisionGoesThroughController(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := questions.Answer(ctx, txn, q.ID, questions.AnswerInput{Choice: "claim", Holder: "user:zachary", Content: "管理员工作机运维钥匙"}, "admin", "", time.Now()); err != nil {
+	if _, err := questions.Answer(ctx, txn, q.ID, questions.AnswerInput{Choice: "claim", Holder: "user:alice", Content: "管理员工作机运维钥匙"}, "admin", "", time.Now()); err != nil {
 		_ = txn.Rollback()
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestManualDecisionGoesThroughController(t *testing.T) {
 		t.Fatalf("作答后解除阻塞重新排队：%+v", w)
 	}
 	out, err = svc.ask(ctx, session, args(map[string]any{"type": "owner", "subject": map[string]any{"kind": "key", "value": askFP}, "question": "又见到这把钥匙", "finding_id": f.ID.String()}))
-	if err != nil || !strings.Contains(out, `"status":"answered"`) || !strings.Contains(out, "user:zachary") {
+	if err != nil || !strings.Contains(out, `"status":"answered"`) || !strings.Contains(out, "user:alice") {
 		t.Fatalf("同类问题由事实直接答：%v %s", err, out)
 	}
 	if err := svc.saveFindingPlan(ctx, db.AgentSession.GetX(ctx, session.ID), got, "再等人", "manual_business_decision", []uuid.UUID{c.ID}); err == nil {

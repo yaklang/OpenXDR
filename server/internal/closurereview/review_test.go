@@ -49,9 +49,9 @@ func TestParseDecisionStripsCodeFence(t *testing.T) {
 }
 
 func TestMissingFactsOnlyOnRejection(t *testing.T) {
-	gap := `{"kind":"authorization","subject_kind":"domain","subject":"gzmpc.com"}`
+	gap := `{"kind":"authorization","subject_kind":"domain","subject":"example.com"}`
 	reject := `{"approve":false,"reason":"扫描目标不在已登记的授权范围内","missing_facts":[` + gap + `]}`
-	if d, err := ParseDecision(reject); err != nil || len(d.MissingFacts) != 1 || d.MissingFacts[0].Subject != "gzmpc.com" {
+	if d, err := ParseDecision(reject); err != nil || len(d.MissingFacts) != 1 || d.MissingFacts[0].Subject != "example.com" {
 		t.Fatalf("拒绝可带缺口：%v %+v", err, d)
 	}
 	for _, raw := range []string{
@@ -66,8 +66,8 @@ func TestMissingFactsOnlyOnRejection(t *testing.T) {
 	if s, ok := missingSubject(MissingFact{Kind: "owner", SubjectKind: "asset", Subject: "raid"}, m, ""); !ok || s != m.Benign.Hosts[0].ID.String() {
 		t.Fatal("主机名换成资产 ID")
 	}
-	for _, mf := range []MissingFact{{Kind: "permission", SubjectKind: "domain", Subject: "gzmpc.com"}, {Kind: "owner", SubjectKind: "rule", Subject: "x"}, {Kind: "owner", SubjectKind: "domain", Subject: "evil.example"}} {
-		if _, ok := missingSubject(mf, m, `{"cmd":"nmap gzmpc.com"}`); ok {
+	for _, mf := range []MissingFact{{Kind: "permission", SubjectKind: "domain", Subject: "example.com"}, {Kind: "owner", SubjectKind: "rule", Subject: "x"}, {Kind: "owner", SubjectKind: "domain", Subject: "evil.example"}} {
+		if _, ok := missingSubject(mf, m, `{"cmd":"nmap example.com"}`); ok {
 			t.Fatalf("应丢弃 %+v", mf)
 		}
 	}
@@ -129,7 +129,7 @@ func TestEncodeKeepsShellMetachars(t *testing.T) {
 		t.Fatal("短值对不上应整份驳回", why)
 	}
 	d.Claims = d.Claims[:0]
-	m.Benign.Severe = []severeHost{{Hostname: "yuesheng-gpu", Facts: []string{"F-8867eeac"}}}
+	m.Benign.Severe = []severeHost{{Hostname: "remote-gpu", Facts: []string{"F-8867eeac"}}}
 	if why := rejection(d, m); !strings.Contains(why, "F-8867eeac") {
 		t.Fatal("驳回原因应列出可引用的事实编号", why)
 	}

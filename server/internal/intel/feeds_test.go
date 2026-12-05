@@ -62,7 +62,7 @@ func TestNormalize(t *testing.T) {
 		want        string
 	}{
 		{"ip", "8.8.8.8", true, "8.8.8.8"},
-		{"ip", "10.1.1.3", false, ""},
+		{"ip", "10.66.1.3", false, ""},
 		{"ip", "192.168.0.1", false, ""},
 		{"ip", "127.0.0.1", false, ""},
 		{"ip", "0.0.0.0", false, ""},

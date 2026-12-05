@@ -29,7 +29,7 @@ func TestRemovalCommandRemovesOnlyMatchingFingerprintAndRejectsSymlink(t *testin
 	akFile := filepath.Join(dir, "authorized_keys")
 	initial := strings.Join([]string{
 		"# keep comment",
-		`from="10.1.1.1,10.1.1.2",command="echo ssh-ed25519 fake" ssh-ed25519 ` + keyTarget + ` attacker@evil`,
+		`from="10.66.1.1,10.66.1.2",command="echo ssh-ed25519 fake" ssh-ed25519 ` + keyTarget + ` attacker@evil`,
 		`ssh-ed25519 ` + keyKeep + ` admin@workstation`,
 		"",
 	}, "\n")
@@ -191,7 +191,7 @@ func TestSnapshotUnchangedAndStatementTimeout(t *testing.T) {
 			FilePath:    "/root/.ssh/authorized_keys",
 			KeyType:     "ssh-ed25519",
 			Fingerprint: fp,
-			Comment:     "kei@foghaven",
+			Comment:     "ops@ops-pi",
 			Options:     nil,
 			Present:     true,
 		},
@@ -204,7 +204,7 @@ func TestSnapshotUnchangedAndStatementTimeout(t *testing.T) {
 				fingerprint: fp,
 			},
 			keyType: "ssh-ed25519",
-			comment: "kei@foghaven",
+			comment: "ops@ops-pi",
 			options: []string{},
 		},
 	}

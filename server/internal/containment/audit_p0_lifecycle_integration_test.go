@@ -43,7 +43,7 @@ func auditP0Setup(t *testing.T) *auditP0Fixture {
 	t.Cleanup(func() { _ = sq.Close() })
 	f := &auditP0Fixture{ctx: ctx, db: db, hub: response.NewHub(db, true), now: time.Now().UTC(), inbox: make(map[uuid.UUID]chan *pb.Command)}
 	f.group = db.Group.Create().SetName("audit-P0").SaveX(ctx).ID
-	f.engine = &Engine{DB: db, SQL: sq, Hub: f.hub, Scope: ScopeAll, TTL: 24 * time.Hour, MaxPerHour: 10, AllowEndpoints: []string{"10.1.1.199:8081"}, Now: func() time.Time { return f.now }}
+	f.engine = &Engine{DB: db, SQL: sq, Hub: f.hub, Scope: ScopeAll, TTL: 24 * time.Hour, MaxPerHour: 10, AllowEndpoints: []string{"10.66.1.199:8081"}, Now: func() time.Time { return f.now }}
 	return f
 }
 

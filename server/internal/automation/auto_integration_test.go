@@ -125,13 +125,13 @@ func (w *world) audits(action string) int {
 // 满足条件的自动生效、带依据、通知一次、落审计；不满足的各自说得清原因
 func TestAutoIdentify(t *testing.T) {
 	w := newWorld(t)
-	ok := session("root", "10.1.1.35", "publickey", fpN(1))
+	ok := session("root", "10.66.1.35", "publickey", fpN(1))
 	w.logins(4, 6, ok)
 	human := w.incident("false_positive", "benign", "lead", "")
 	w.alert(ok, 5, &human, nil, false)
 
 	// 只有 AI 结论：3 个低危良性事件够数
-	aiOK := session("ops", "10.1.1.36", "publickey", fpN(2))
+	aiOK := session("ops", "10.66.1.36", "publickey", fpN(2))
 	w.logins(3, 8, aiOK)
 	for i := 0; i < 3; i++ {
 		inc := w.incident("triaged", "benign", "", "")
@@ -148,43 +148,43 @@ func TestAutoIdentify(t *testing.T) {
 		inc := w.incident("false_positive", "benign", "lead", "")
 		w.alert(ls, 3, &inc, nil, false)
 	}
-	add(ReasonNoKey, session("deploy", "10.1.1.40", "password", ""), 4, benign)
+	add(ReasonNoKey, session("deploy", "10.66.1.40", "password", ""), 4, benign)
 	add(ReasonPublic, session("root", "8.8.8.8", "publickey", fpN(3)), 4, benign)
-	add(ReasonFlagged, session("root", "10.1.1.41", "publickey", fpN(4)), 4, func(ls string) {
+	add(ReasonFlagged, session("root", "10.66.1.41", "publickey", fpN(4)), 4, func(ls string) {
 		benign(ls)
 		bad := w.incident("closed", "benign", "lead", "")
 		w.alert(ls, 3, &bad, nil, false)
 	})
-	add(ReasonPending, session("root", "10.1.1.42", "publickey", fpN(5)), 4, func(ls string) {
+	add(ReasonPending, session("root", "10.66.1.42", "publickey", fpN(5)), 4, func(ls string) {
 		benign(ls)
 		open := w.incident("open", "", "", "")
 		w.alert(ls, 3, &open, nil, false)
 	})
-	add(ReasonPending, session("root", "10.1.1.43", "publickey", fpN(6)), 4, func(ls string) {
+	add(ReasonPending, session("root", "10.66.1.43", "publickey", fpN(6)), 4, func(ls string) {
 		// 高危事件的 AI 良性结论按「需人工复核」口径不作数
 		inc := w.incident("triaged", "benign", "", "")
 		w.alert(ls, 4, &inc, nil, false)
 	})
-	add(ReasonFewVerdicts, session("root", "10.1.1.44", "publickey", fpN(7)), 4, func(ls string) {
+	add(ReasonFewVerdicts, session("root", "10.66.1.44", "publickey", fpN(7)), 4, func(ls string) {
 		for i := 0; i < 2; i++ {
 			inc := w.incident("triaged", "benign", "", "")
 			w.alert(ls, 3, &inc, nil, false)
 		}
 	})
-	add(ReasonFewVerdicts, session("root", "10.1.1.45", "publickey", fpN(8)), 4, func(ls string) {
+	add(ReasonFewVerdicts, session("root", "10.66.1.45", "publickey", fpN(8)), 4, func(ls string) {
 		// 人直接采纳 AI 结论结案、系统自动结案的都按 AI 结论算
 		a := w.incident("false_positive", "benign", "lead", "ai_verdict")
 		b := w.incident("false_positive", "benign", "system", "")
 		w.alert(ls, 3, &a, nil, false)
 		w.alert(ls, 3, &b, nil, false)
 	})
-	add(ReasonQuiet, session("root", "10.1.1.46", "publickey", fpN(9)), 4, func(string) {})
-	add(ReasonIrregular, session("root", "10.1.1.47", "publickey", fpN(10)), 2, benign)
+	add(ReasonQuiet, session("root", "10.66.1.46", "publickey", fpN(9)), 4, func(string) {})
+	add(ReasonIrregular, session("root", "10.66.1.47", "publickey", fpN(10)), 2, benign)
 
 	w.sweep(w.base)
 
 	row := w.autoRow(fpN(1))
-	if row == nil || row.RevokedAt != nil || row.CreatedBy != "system" || row.SourceCidr == nil || *row.SourceCidr != "10.1.1.35/32" ||
+	if row == nil || row.RevokedAt != nil || row.CreatedBy != "system" || row.SourceCidr == nil || *row.SourceCidr != "10.66.1.35/32" ||
 		row.LoginUser == nil || *row.LoginUser != "root" || row.Notice != nil {
 		t.Fatalf("满足条件应自动生效且通知已发: %+v", row)
 	}
@@ -229,7 +229,7 @@ func TestAutoIdentify(t *testing.T) {
 	}
 
 	// 自动识别之后，这个身份的新告警挂到条目上
-	got, err := Of(w.ctx, w.auto.SQL, map[string]any{"login_session": map[string]any{"user": "root", "src_ip": "10.1.1.35", "key_fp": fpN(1)}}, &w.host, w.base)
+	got, err := Of(w.ctx, w.auto.SQL, map[string]any{"login_session": map[string]any{"user": "root", "src_ip": "10.66.1.35", "key_fp": fpN(1)}}, &w.host, w.base)
 	if err != nil || got == nil || *got != row.ID {
 		t.Fatalf("自动识别应参与核对: %v %v", got, err)
 	}
@@ -238,7 +238,7 @@ func TestAutoIdentify(t *testing.T) {
 // 停用通知推送失败时不清标记，下轮重试；停用本身不因推送失败而推迟
 func TestAutoNoticeRetry(t *testing.T) {
 	w := newWorld(t)
-	ls := session("root", "10.1.1.35", "publickey", fpN(1))
+	ls := session("root", "10.66.1.35", "publickey", fpN(1))
 	w.logins(4, 6, ls)
 	inc := w.incident("false_positive", "benign", "lead", "")
 	w.alert(ls, 3, &inc, nil, false)
@@ -265,9 +265,9 @@ func TestAutoNoticeRetry(t *testing.T) {
 // 人工条目只看登记之后的结论
 func TestAutoRevoke(t *testing.T) {
 	w := newWorld(t)
-	a := session("root", "10.1.1.35", "publickey", fpN(1))
-	b := session("ops", "10.1.1.36", "publickey", fpN(2))
-	m := session("termix", "10.1.1.37", "publickey", fpN(3))
+	a := session("root", "10.66.1.35", "publickey", fpN(1))
+	b := session("ops", "10.66.1.36", "publickey", fpN(2))
+	m := session("termix", "10.66.1.37", "publickey", fpN(3))
 	for _, ls := range []string{a, b, m} {
 		w.logins(4, 6, ls)
 		inc := w.incident("false_positive", "benign", "lead", "")
@@ -338,10 +338,10 @@ func TestAutoRevoke(t *testing.T) {
 // 持续满足就续期（一天一次）；长期不出现自然过期；固定的不续期；人停用、删除过的不被加回，过期的重新满足会再生效
 func TestAutoRenewExpireAndUserDecisions(t *testing.T) {
 	w := newWorld(t)
-	a := session("root", "10.1.1.35", "publickey", fpN(1))
-	p := session("ops", "10.1.1.36", "publickey", fpN(2))
-	d := session("svc", "10.1.1.37", "publickey", fpN(3))
-	x := session("bak", "10.1.1.38", "publickey", fpN(4))
+	a := session("root", "10.66.1.35", "publickey", fpN(1))
+	p := session("ops", "10.66.1.36", "publickey", fpN(2))
+	d := session("svc", "10.66.1.37", "publickey", fpN(3))
+	x := session("bak", "10.66.1.38", "publickey", fpN(4))
 	for _, ls := range []string{a, p, d, x} {
 		w.logins(4, 6, ls)
 		inc := w.incident("false_positive", "benign", "lead", "")
@@ -391,7 +391,7 @@ func TestAutoRenewExpireAndUserDecisions(t *testing.T) {
 	if got.ExpiresAt.After(later) {
 		t.Fatalf("长期不出现应过期: %s", got.ExpiresAt)
 	}
-	src, err := Of(w.ctx, w.auto.SQL, map[string]any{"login_session": map[string]any{"user": "root", "src_ip": "10.1.1.35", "key_fp": fpN(1)}}, &w.host, later)
+	src, err := Of(w.ctx, w.auto.SQL, map[string]any{"login_session": map[string]any{"user": "root", "src_ip": "10.66.1.35", "key_fp": fpN(1)}}, &w.host, later)
 	if err != nil || src != nil {
 		t.Fatalf("过期后不应再认: %v %v", src, err)
 	}
@@ -415,7 +415,7 @@ func TestAutoRenewExpireAndUserDecisions(t *testing.T) {
 // 总开关关掉：不识别、不续期，但已识别条目被判恶意时照样停用
 func TestAutoDisabled(t *testing.T) {
 	w := newWorld(t)
-	ls := session("root", "10.1.1.35", "publickey", fpN(1))
+	ls := session("root", "10.66.1.35", "publickey", fpN(1))
 	w.logins(4, 6, ls)
 	inc := w.incident("false_positive", "benign", "lead", "")
 	w.alert(ls, 3, &inc, nil, false)
@@ -439,8 +439,8 @@ func TestAutoDisabled(t *testing.T) {
 // 同一把钥匙从两个地址登录：按地址分开判断，各自是单个地址，不合成网段把人手动的会话一起放过
 func TestAutoSplitsByAddress(t *testing.T) {
 	w := newWorld(t)
-	script := session("root", "10.1.1.35", "publickey", fpN(7))
-	human := session("root", "10.1.1.3", "publickey", fpN(7))
+	script := session("root", "10.66.1.35", "publickey", fpN(7))
+	human := session("root", "10.66.1.3", "publickey", fpN(7))
 	w.logins(4, 6, script)
 	inc := w.incident("false_positive", "benign", "lead", "")
 	w.alert(script, 3, &inc, nil, false)
@@ -459,7 +459,7 @@ func TestAutoSplitsByAddress(t *testing.T) {
 		}
 	}
 	rows := w.db.TrustedSource.Query().AllX(w.ctx)
-	if len(rows) != 1 || rows[0].SourceCidr == nil || *rows[0].SourceCidr != "10.1.1.35/32" {
+	if len(rows) != 1 || rows[0].SourceCidr == nil || *rows[0].SourceCidr != "10.66.1.35/32" {
 		t.Fatalf("只有脚本那个地址该被认出来: %+v", rows)
 	}
 }

@@ -113,7 +113,7 @@ func TestBuiltinSyncLineageAndDisablePersistence(t *testing.T) {
 		t.Fatal("加载内置良性链后 NeedsLineage 应为 true")
 	}
 
-	host := client.Asset.Create().SetHostname("github-runner-linchen").SetOs("linux").SaveX(ctx)
+	host := client.Asset.Create().SetHostname("github-runner-dev3").SetOs("linux").SaveX(ctx)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	// 构造真实多跳血缘：Runner.Listener 早于保留期未落 1007 行，靠 Runner.Worker 事件内嵌的 parent_process 补齐；

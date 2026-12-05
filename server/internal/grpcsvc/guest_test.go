@@ -13,8 +13,8 @@ import (
 func TestHasHostedLXC(t *testing.T) {
 	raw := json.RawMessage(`[
 		{"runtime":"docker","uid":"abc","name":"gateway","addrs":["172.17.0.2"]},
-		{"runtime":"lxc","uid":"203","name":"gateway","addrs":["10.1.1.100"]},
-		{"runtime":"lxc","uid":"204","name":"dns","addrs":["10.1.1.20"]}
+		{"runtime":"lxc","uid":"203","name":"gateway","addrs":["10.66.1.100"]},
+		{"runtime":"lxc","uid":"204","name":"dns","addrs":["10.66.1.20"]}
 	]`)
 	if !hasHostedLXC(raw, "gateway") {
 		t.Fatal("已登记的 LXC 应返回 true")

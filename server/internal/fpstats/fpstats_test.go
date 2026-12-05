@@ -48,8 +48,8 @@ func TestTempDirPrefix(t *testing.T) {
 		t.Fatalf("got (%q, %v), want (/var/tmp/go-build, true)", got, ok)
 	}
 	for p, want := range map[string]string{
-		"/tmp/sibyl-rank-driver-fixture-ytj5vu6x/rank.py":    "/tmp/sibyl-rank-driver-fixture-",
-		"/tmp/soulbind-go-gateway-multi-rwp8t_4g/gateway-go": "/tmp/soulbind-go-gateway-multi-",
+		"/tmp/sibyl-rank-driver-fixture-ytj5vu6x/rank.py": "/tmp/sibyl-rank-driver-fixture-",
+		"/tmp/app-a-go-gateway-multi-rwp8t_4g/gateway-go": "/tmp/app-a-go-gateway-multi-",
 	} {
 		if got, ok := tempDirPrefix(p); !ok || got != want {
 			t.Errorf("%s: got (%q, %v), want %s", p, got, ok, want)

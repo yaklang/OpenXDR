@@ -27,7 +27,7 @@ func TestHexish(t *testing.T) {
 		"cafe":                                 true,
 		"-":                                    true,
 		"4444":                                 false,
-		"10.1.1.35":                            false,
+		"10.66.1.35":                           false,
 		"curl":                                 false,
 		"/usr/bin/ps":                          false,
 		"SHA256:EUsd":                          false,

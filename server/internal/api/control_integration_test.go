@@ -52,7 +52,7 @@ func TestControlAPI(t *testing.T) {
 	if code := post(asAdmin, "/api/facts", `{"kind":"key","subject":"md5","content":"x"}`); code != http.StatusBadRequest {
 		t.Fatalf("指纹格式不对应拒绝：%d", code)
 	}
-	if code := post(asAdmin, "/api/facts", `{"kind":"channel","subject":"10.1.1.161","shared":true,"content":"x"}`); code != http.StatusBadRequest {
+	if code := post(asAdmin, "/api/facts", `{"kind":"channel","subject":"10.66.1.161","shared":true,"content":"x"}`); code != http.StatusBadRequest {
 		t.Fatalf("非 key 事实设 shared=true 应拒绝：%d", code)
 	}
 	if code := post(asAdmin, "/api/facts", key); code != http.StatusCreated {
@@ -87,22 +87,22 @@ func TestControlAPI(t *testing.T) {
 	if gotFact := client.Fact.GetX(ctx, createdShared.ID); gotFact.Shared {
 		t.Fatal("PATCH shared=false 未生效")
 	}
-	if code := post(asAdmin, "/api/facts", `{"kind":"channel","subject":"10.1.1.161","holder":"user:ana","content":"ana 的办公机"}`); code != http.StatusCreated {
+	if code := post(asAdmin, "/api/facts", `{"kind":"channel","subject":"10.66.1.161","holder":"user:ana","content":"ana 的办公机"}`); code != http.StatusCreated {
 		t.Fatalf("管理员录入通道：%d", code)
 	}
 	intent := func(asset fmt.Stringer, src string) string {
 		return `{"keyFingerprint":"` + fp + `","sourceAddr":"` + src + `","assetIds":["` + asset.String() + `"],"category":"troubleshoot","durationMinutes":60,"note":"排查 manage-backend"}`
 	}
-	if code := post(asAna, "/api/intents", intent(outside.ID, "10.1.1.161")); code != http.StatusForbidden {
+	if code := post(asAna, "/api/intents", intent(outside.ID, "10.66.1.161")); code != http.StatusForbidden {
 		t.Fatalf("组外主机不能登记：%d", code)
 	}
-	if code := post(asAna, "/api/intents", intent(host.ID, "10.1.1.3")); code != http.StatusForbidden {
+	if code := post(asAna, "/api/intents", intent(host.ID, "10.66.1.3")); code != http.StatusForbidden {
 		t.Fatalf("不在名下的来源不能登记：%d", code)
 	}
-	if code := post(asAdmin, "/api/intents", intent(host.ID, "10.1.1.161")); code != http.StatusForbidden {
+	if code := post(asAdmin, "/api/intents", intent(host.ID, "10.66.1.161")); code != http.StatusForbidden {
 		t.Fatalf("管理员也不能替别人的通道登记：%d", code)
 	}
-	if code := post(asAna, "/api/intents", intent(host.ID, "10.1.1.161")); code != http.StatusCreated {
+	if code := post(asAna, "/api/intents", intent(host.ID, "10.66.1.161")); code != http.StatusCreated {
 		t.Fatalf("持有人登记：%d", code)
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], "user:ana") || !strings.Contains(notes[0], "dd") {

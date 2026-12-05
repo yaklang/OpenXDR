@@ -357,7 +357,7 @@ mod tests {
 
     fn login() -> Login {
         parse_accepted(&format!(
-            "Accepted publickey for root from 10.1.1.35 port 51234 ssh2: ED25519 {FP}"
+            "Accepted publickey for root from 10.66.1.35 port 51234 ssh2: ED25519 {FP}"
         ))
         .unwrap()
     }
@@ -366,7 +366,7 @@ mod tests {
     fn parses_publickey_fingerprint() {
         let l = login();
         assert_eq!(l.user, "root");
-        assert_eq!(l.src_ip, "10.1.1.35");
+        assert_eq!(l.src_ip, "10.66.1.35");
         assert_eq!(l.src_port, Some(51234));
         assert_eq!(l.method, "publickey");
         assert_eq!(l.key_type.as_deref(), Some("ED25519"));
@@ -528,7 +528,7 @@ mod tests {
         let v = login().to_json(Some(12));
         assert_eq!(v["uid"], "12");
         assert_eq!(v["key_fp"], FP);
-        assert_eq!(v["src_ip"], "10.1.1.35");
+        assert_eq!(v["src_ip"], "10.66.1.35");
         assert_eq!(v["src_port"], 51234);
         assert_eq!(v["auth_method"], "publickey");
         assert!(login().to_json(None).get("uid").is_none());

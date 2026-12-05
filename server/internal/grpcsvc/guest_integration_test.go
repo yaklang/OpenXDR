@@ -15,7 +15,7 @@ import (
 // 未在宿主机 containers 清单登记、跨组、Docker 容器、没有同名资产、同名资产已下线的都留在宿主机名下
 func TestLXCEventsBelongToTheGuestAsset(t *testing.T) {
 	ctx, client := testdb.New(t)
-	containers := json.RawMessage(`[{"runtime":"lxc","uid":"203","name":"gateway","addrs":["10.1.1.100"]},{"runtime":"lxc","uid":"205","name":"old-ct","addrs":["10.1.1.105"]},{"runtime":"docker","uid":"d1","name":"docker-only","addrs":["172.17.0.2"]}]`)
+	containers := json.RawMessage(`[{"runtime":"lxc","uid":"203","name":"gateway","addrs":["10.66.1.100"]},{"runtime":"lxc","uid":"205","name":"old-ct","addrs":["10.66.1.105"]},{"runtime":"docker","uid":"d1","name":"docker-only","addrs":["172.17.0.2"]}]`)
 	host := client.Asset.Create().SetHostname("pve1").SetContainers(containers).SaveX(ctx)
 	guest := client.Asset.Create().SetHostname("gateway").SetOs("linux").SaveX(ctx)
 	client.Asset.Create().SetHostname("docker-only").SetOs("linux").SaveX(ctx)

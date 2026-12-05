@@ -646,13 +646,13 @@ func TestInternalAndRegisteredChannelSourcesNeverAutoClose(t *testing.T) {
 		SaveX(ctx)
 
 	oldTs := now.Add(-8 * time.Hour)
-	// 1. 私网来源 10.1.1.55
+	// 1. 私网来源 10.66.1.55
 	evPriv := insertAuthEvent(t, ctx, db, host.ID, oldTs, 3002, "agent", "root", map[string]any{
 		"activity_id":  1,
 		"status_id":    2,
 		"user":         map[string]any{"name": "root"},
 		"service":      map[string]any{"name": "sshd"},
-		"src_endpoint": map[string]any{"ip": "10.1.1.55"},
+		"src_endpoint": map[string]any{"ip": "10.66.1.55"},
 	})
 	incPriv := db.Incident.Create().SetStatus("open").SetCreatedAt(oldTs).SetGraph(json.RawMessage(`{"nodes":[]}`)).SaveX(ctx)
 	db.Alert.Create().SetIncidentID(incPriv.ID).SetAssetID(host.ID).SetEventID(evPriv.ID).SetTs(oldTs).SetCount(8).SetSeverity(2).SetRuleID(attemptoutcome.RuleLinuxLoginFailure).SaveX(ctx)

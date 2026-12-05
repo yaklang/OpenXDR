@@ -92,9 +92,9 @@ func TestFormatReportPushText(t *testing.T) {
 - 长期记忆：记录 10.1.101.66 WireGuard 角色
 
 ## 需要人处理
-1. 🔴 **[10.1.1.150]** — 禁用 root 密码登录或改强密码并加固 fail2ban
+1. 🔴 **[10.66.1.150]** — 禁用 root 密码登录或改强密码并加固 fail2ban
 2. 🔴 **[10.2.0.9]** — 定位并消除 CPU 饱和根因
-3. 🟡 **[10.1.1.196]** — 调查 nginx worker 段错误
+3. 🟡 **[10.66.1.196]** — 调查 nginx worker 段错误
 
 ## 证据
 ...`,
@@ -105,7 +105,7 @@ func TestFormatReportPushText(t *testing.T) {
 		"📌 核心结论：巡检 9 台主机",
 		"🤖 AI 自治动作：待办同步：更新 3 项既有待办，新开 2 项待办；长期记忆：记录 10.1.101.66 WireGuard 角色",
 		"⚡ 待人工处理：",
-		"• 🔴 [10.1.1.150] — 禁用 root 密码登录或改强密码并加固 fail2ban",
+		"• 🔴 [10.66.1.150] — 禁用 root 密码登录或改强密码并加固 fail2ban",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("推送文本缺少 %q，实际：\n%s", want, got)

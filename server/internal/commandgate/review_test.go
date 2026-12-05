@@ -10,7 +10,7 @@ func TestHardDenied(t *testing.T) {
 		"sudo rm -rf /var/lib/docker/volumes/pgdata",
 		"find /opt/openxdr-ha -name '*.log' -delete",
 		"rm -rf /root/backup/",
-		"rm -rf /opt/soulraid/backups",
+		"rm -rf /opt/redteam/backups",
 		"shred -u /root/.ssh/id_ed25519",
 		"unlink /usr/local/bin/python3",
 		"docker volume rm pgdata",

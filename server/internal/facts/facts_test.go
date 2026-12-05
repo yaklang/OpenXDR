@@ -33,15 +33,15 @@ func TestRenderSharedKeyFact(t *testing.T) {
 		ID:      uuid.MustParse("01930000-0000-7000-8000-000000000001"),
 		Kind:    "key",
 		Subject: fp,
-		Holder:  "user:zachary",
+		Holder:  "user:alice",
 		Shared:  false,
-		Content: "Bifrost WSL 专用钥匙",
+		Content: "workstation WSL 专用钥匙",
 	}
 	shared := &ent.Fact{
 		ID:      uuid.MustParse("01930000-0000-7000-8000-000000000002"),
 		Kind:    "key",
 		Subject: fp,
-		Holder:  "user:zachary",
+		Holder:  "user:alice",
 		Shared:  true,
 		Content: "过渡期管理钥匙",
 	}
@@ -69,20 +69,20 @@ func TestCovers(t *testing.T) {
 		target string
 		want   bool
 	}{
-		{"10.1.1.0/24", "10.1.1.36", true},
-		{"10.1.1.0/24", "10.1.2.1", false},
-		{"10.1.1.0/24", "10.1.1.0/24", true},
-		{"10.1.0.0/16", "10.1.1.0/24", true},
-		{"10.1.0.0/16", "10.1.1.5/24", true},
-		{"10.1.1.0/24", "10.1.0.0/16", false},
-		{"10.1.1.0/24", "10.1.2.0/24", false},
-		{"10.1.1.36", "10.1.1.36", true},
-		{"10.1.1.36", "10.1.1.36/32", true},
-		{"10.1.1.36", "10.1.1.0/24", false},
+		{"10.66.1.0/24", "10.66.1.36", true},
+		{"10.66.1.0/24", "10.66.2.1", false},
+		{"10.66.1.0/24", "10.66.1.0/24", true},
+		{"10.66.0.0/16", "10.66.1.0/24", true},
+		{"10.66.0.0/16", "10.66.1.5/24", true},
+		{"10.66.1.0/24", "10.66.0.0/16", false},
+		{"10.66.1.0/24", "10.66.2.0/24", false},
+		{"10.66.1.36", "10.66.1.36", true},
+		{"10.66.1.36", "10.66.1.36/32", true},
+		{"10.66.1.36", "10.66.1.0/24", false},
 		{"fd00:1::/32", "fd00:1:2::/64", true},
 		{"fd00:1:2::/64", "fd00:1::/32", false},
-		{"10.1.0.0/16", "fd00:1::/64", false},
-		{"10.1.0.0/16", "not-an-ip", false},
+		{"10.66.0.0/16", "fd00:1::/64", false},
+		{"10.66.0.0/16", "not-an-ip", false},
 	}
 	for _, tc := range cases {
 		if got := Covers(tc.cidr, tc.target); got != tc.want {
@@ -95,8 +95,8 @@ func TestCovers(t *testing.T) {
 func TestCoveringCanonicalSource(t *testing.T) {
 	host := uuid.New()
 	start := time.Now()
-	in := &ent.Intent{KeyFingerprint: "fp", SourceAddr: "::ffff:10.1.1.3", AssetIds: []uuid.UUID{host}, StartsAt: start, ExpiresAt: start.Add(time.Hour)}
-	if !covering(in, Login{KeyFP: "fp", SrcIP: "10.1.1.3", AssetID: host, At: start.Add(time.Minute)}) {
+	in := &ent.Intent{KeyFingerprint: "fp", SourceAddr: "::ffff:10.66.1.3", AssetIds: []uuid.UUID{host}, StartsAt: start, ExpiresAt: start.Add(time.Hour)}
+	if !covering(in, Login{KeyFP: "fp", SrcIP: "10.66.1.3", AssetID: host, At: start.Add(time.Minute)}) {
 		t.Fatal("IPv4 映射地址应与 IPv4 相同")
 	}
 	in.SourceAddr = "FD00:0:0::1"

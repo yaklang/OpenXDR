@@ -29,7 +29,7 @@ func TestQuestionsAPI(t *testing.T) {
 	ana := client.User.Create().SetUsername("ana").SetPasswordHash("x").SetRole("analyst").SaveX(ctx)
 	client.GroupMember.Create().SetGroupID(g.ID).SetUserID(ana.ID).SetRole("admin").SaveX(ctx)
 	f := client.Finding.Create().SetGroupID(g.ID).SetAssetID(host.ID).SetKey("k").SetTitle("t").SaveX(ctx)
-	mine, err := questions.Ask(ctx, client, questions.Request{Kind: "authorization", SubjectKind: "domain", Subject: "scan.gzmpc.com", Groups: []uuid.UUID{g.ID}, Finding: &f.ID, Note: "钥匙注释 evil"}, time.Now())
+	mine, err := questions.Ask(ctx, client, questions.Request{Kind: "authorization", SubjectKind: "domain", Subject: "scan.example.com", Groups: []uuid.UUID{g.ID}, Finding: &f.ID, Note: "钥匙注释 evil"}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestQuestionsAPI(t *testing.T) {
 		return resp.StatusCode
 	}
 	var rows []questionRow
-	if get(asAna, "/api/questions", &rows); len(rows) != 1 || rows[0].ID != mine.Question.ID || rows[0].SubjectLabel != "scan[.]gzmpc[.]com" || rows[0].DomainGroup != "gzmpc.com" || len(rows[0].Scopes) != 1 || rows[0].Scopes[0] != "gzmpc.com" || rows[0].FindingCount != 1 {
+	if get(asAna, "/api/questions", &rows); len(rows) != 1 || rows[0].ID != mine.Question.ID || rows[0].SubjectLabel != "scan[.]example[.]com" || rows[0].DomainGroup != "example.com" || len(rows[0].Scopes) != 1 || rows[0].Scopes[0] != "example.com" || rows[0].FindingCount != 1 {
 		t.Fatalf("组管理员只看本组问题：%+v", rows)
 	}
 	if get(asAdmin, "/api/questions", &rows); len(rows) != 2 {
@@ -87,7 +87,7 @@ func TestQuestionsAPI(t *testing.T) {
 	if code := post(asAdmin, path, `{"choice":"grant","content":"红队授权","approveAll":true}`); code != http.StatusBadRequest {
 		t.Fatalf("不认识的字段拒绝：%d", code)
 	}
-	if code := post(asAdmin, path, `{"choice":"grant","content":"proj_090 红队授权","expiresInDays":14}`); code != http.StatusOK {
+	if code := post(asAdmin, path, `{"choice":"grant","content":"proj_001 红队授权","expiresInDays":14}`); code != http.StatusOK {
 		t.Fatalf("管理员作答：%d", code)
 	}
 	if code := post(asAdmin, path, `{"choice":"grant","content":"再答一次"}`); code != http.StatusConflict {
@@ -97,7 +97,7 @@ func TestQuestionsAPI(t *testing.T) {
 		t.Fatalf("已答历史带写回的事实与到期：%+v", rows)
 	}
 	// 共享托管类域：API 层拒绝父域范围，只能按完整主机名授权
-	cos, _ := questions.Ask(ctx, client, questions.Request{Kind: "authorization", SubjectKind: "domain", Subject: "sip-1302072249.cos.ap-guangzhou.myqcloud.com", Groups: []uuid.UUID{g.ID}}, time.Now())
+	cos, _ := questions.Ask(ctx, client, questions.Request{Kind: "authorization", SubjectKind: "domain", Subject: "examplebucket-1250000000.cos.ap-guangzhou.myqcloud.com", Groups: []uuid.UUID{g.ID}}, time.Now())
 	cosPath := "/api/questions/" + cos.Question.ID.String() + "/answer"
 	if get(asAdmin, "/api/questions", &rows); !slices.ContainsFunc(rows, func(r questionRow) bool { return r.ID == cos.Question.ID && len(r.Scopes) == 0 }) {
 		t.Fatalf("共享域不给父域选项：%+v", rows)

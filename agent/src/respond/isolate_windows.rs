@@ -578,7 +578,7 @@ mod tests {
             "192.0.2.1:8081".into(),
             "[2001:db8::1]:443".into(),
             "192.0.2.2".into(),
-            "10.1.1.7/24".into(),
+            "10.66.1.7/24".into(),
             "2001:db8::5/64".into(),
         ])
         .unwrap();
@@ -586,7 +586,7 @@ mod tests {
         assert_eq!(eps[0].net.prefix, 32);
         assert!(eps[1].net.addr.is_ipv6());
         assert_eq!(eps[2].port, None);
-        assert_eq!(eps[3].net.render(), "10.1.1.0/24");
+        assert_eq!(eps[3].net.render(), "10.66.1.0/24");
         assert_eq!(eps[4].net.render(), "2001:db8::/64");
         for s in [
             "0.0.0.0",

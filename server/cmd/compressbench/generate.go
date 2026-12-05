@@ -290,7 +290,7 @@ func newAgentGen(seed int64) *agentGen {
 		"1.1.1.1", "203.0.113.10", "198.51.100.7", "185.199.108.133",
 		"93.184.216.34", "172.217.160.78", "31.13.94.36", "52.84.150.39",
 	}
-	g.dnsServers = []string{"10.0.0.53", "10.1.1.1", "8.8.8.8", "223.5.5.5"}
+	g.dnsServers = []string{"10.0.0.53", "10.66.1.1", "8.8.8.8", "223.5.5.5"}
 	g.dnsNames = []string{
 		"github.com", "api.github.com", "registry.npmjs.org", "pypi.org",
 		"update.microsoft.com", "www.google.com", "example.com", "mirror.aliyun.com",
@@ -794,7 +794,7 @@ func (g *sensorGen) flow(i int) *pb.FlowRecord {
 	case kind < 12: // DNS 会话
 		protocol = 17
 		tcpFlags = 0
-		dstIP = pick(g.rng, []string{"10.0.0.53", "10.1.1.1", "8.8.8.8", "223.5.5.5"})
+		dstIP = pick(g.rng, []string{"10.0.0.53", "10.66.1.1", "8.8.8.8", "223.5.5.5"})
 		dstPort = 53
 		f.DnsQuery = pick(g.rng, g.dnsNames)
 		if g.rng.IntN(100) < 12 {

@@ -36,7 +36,7 @@ func TestChangeRecordsEndToEndAndTrustBoundaries(t *testing.T) {
 
 	gateway := db.Asset.Create().
 		SetHostname("gateway").
-		SetIPAddrs([]string{"10.1.1.100"}).
+		SetIPAddrs([]string{"10.66.1.100"}).
 		SetGroupID(groupA.ID).
 		SaveX(ctx)
 	foreignHost := db.Asset.Create().
@@ -57,37 +57,37 @@ func TestChangeRecordsEndToEndAndTrustBoundaries(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
-		case "/repos/ZacharyZcR/RoyalSecurity-Network/commits":
+		case "/repos/example-org/infra-config/commits":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{"sha": shaMatch, "commit": map[string]any{"committer": map[string]any{"date": commitTS.Format(time.RFC3339)}}},
 				{"sha": shaForeign, "commit": map[string]any{"committer": map[string]any{"date": commitTS.Format(time.RFC3339)}}},
 				{"sha": shaTooEarly, "commit": map[string]any{"committer": map[string]any{"date": tooEarlyTS.Format(time.RFC3339)}}},
 			})
-		case "/repos/ZacharyZcR/RoyalSecurity-Network/commits/" + shaMatch:
+		case "/repos/example-org/infra-config/commits/" + shaMatch:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"sha": shaMatch,
 				"commit": map[string]any{
 					"message":   "下线 dl 站点，回收 node34-36 的隧道钥与 WireGuard peer\n\n同步更新 gateway 配置",
-					"committer": map[string]any{"name": "ZacharyZcR", "date": commitTS.Format(time.RFC3339)},
+					"committer": map[string]any{"name": "example-user", "date": commitTS.Format(time.RFC3339)},
 				},
-				"author": map[string]any{"login": "ZacharyZcR"},
+				"author": map[string]any{"login": "example-user"},
 				"files":  []map[string]any{{"filename": "configs/gateway/Caddyfile"}},
 			})
-		case "/repos/ZacharyZcR/RoyalSecurity-Network/commits/" + shaForeign:
+		case "/repos/example-org/infra-config/commits/" + shaForeign:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"sha": shaForeign,
 				"commit": map[string]any{
 					"message":   "维护 foreign-box 防火墙",
-					"committer": map[string]any{"name": "ZacharyZcR", "date": commitTS.Format(time.RFC3339)},
+					"committer": map[string]any{"name": "example-user", "date": commitTS.Format(time.RFC3339)},
 				},
 				"files": []map[string]any{{"filename": "hosts/foreign-box.yml"}},
 			})
-		case "/repos/ZacharyZcR/RoyalSecurity-Network/commits/" + shaTooEarly:
+		case "/repos/example-org/infra-config/commits/" + shaTooEarly:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"sha": shaTooEarly,
 				"commit": map[string]any{
 					"message":   "十小时前的旧 gateway 提交",
-					"committer": map[string]any{"name": "ZacharyZcR", "date": tooEarlyTS.Format(time.RFC3339)},
+					"committer": map[string]any{"name": "example-user", "date": tooEarlyTS.Format(time.RFC3339)},
 				},
 				"files": []map[string]any{{"filename": "configs/gateway/Caddyfile"}},
 			})
@@ -114,7 +114,7 @@ func TestChangeRecordsEndToEndAndTrustBoundaries(t *testing.T) {
 		t.Fatalf("非管理员不应访问变更记录源管理接口: %d", w.Code)
 	}
 	if w := callHandler(noVaultHandler, admin, "POST", "/api/system-integrations/change-sources", map[string]any{
-		"repo": "ZacharyZcR/RoyalSecurity-Network", "token": "github_pat_secret_5678", "enabled": true,
+		"repo": "example-org/infra-config", "token": "github_pat_secret_5678", "enabled": true,
 	}); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("无 HOST_CREDENTIAL_KEY 时保存 token 应返回 503，实际 %d: %s", w.Code, w.Body.String())
 	}
@@ -134,7 +134,7 @@ func TestChangeRecordsEndToEndAndTrustBoundaries(t *testing.T) {
 
 	w := callHandler(h, admin, "POST", "/api/system-integrations/change-sources", map[string]any{
 		"name":    "公司网络配置仓库",
-		"repo":    "ZacharyZcR/RoyalSecurity-Network",
+		"repo":    "example-org/infra-config",
 		"token":   "github_pat_secret_5678",
 		"enabled": true,
 	})

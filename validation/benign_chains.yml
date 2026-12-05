@@ -94,7 +94,7 @@ cases:
           name: bash
           file:
             path: /usr/bin/bash
-          cmd_line: "/bin/bash /opt/kafka_2.13-3.7.0/bin/kafka-topics.sh --bootstrap-server 10.1.1.10:9092 --describe"
+          cmd_line: "/bin/bash /opt/kafka_2.13-3.7.0/bin/kafka-topics.sh --bootstrap-server 10.66.1.10:9092 --describe"
     expect: undetected
 
   - name: 仿冒链：bash -c 带注释伪装 kafka-run-class.sh 执行 uname -a 告警
@@ -217,7 +217,7 @@ cases:
       - name: proxmox-backup-client
         file:
           path: /usr/bin/proxmox-backup-client
-        cmd_line: "/usr/bin/proxmox-backup-client backup root.pxar:/mnt/vzsnap0 --repository pbs@pam@10.1.1.50:datastore1"
+        cmd_line: "/usr/bin/proxmox-backup-client backup root.pxar:/mnt/vzsnap0 --repository pbs@pam@10.66.1.50:datastore1"
       - name: pvescheduler
         file:
           path: /usr/bin/perl
@@ -663,7 +663,7 @@ cases:
       - name: executor
         file:
           path: /kaniko/executor
-        cmd_line: "/kaniko/executor --context /builds/root/DynamicDefend/. --dockerfile /builds/root/DynamicDefend/web/Dockerfile --destination registry.internal.yuzhian.com.cn/root/dynamicdefend/manage-nginx:37acad06"
+        cmd_line: "/kaniko/executor --context /builds/root/AppC/. --dockerfile /builds/root/AppC/web/Dockerfile --destination registry.internal.example.com/root/app-c/manage-nginx:37acad06"
     expect: undetected
 
   - name: 仿冒链：kaniko 推向外部仓库（非公司镜像仓库）时照常告警

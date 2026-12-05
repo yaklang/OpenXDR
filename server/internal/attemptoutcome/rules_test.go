@@ -174,7 +174,7 @@ func TestManuallyHeldAndHelpers(t *testing.T) {
 	if !isPublicAddr(netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("203.0.113.10 应判为外部公网地址")
 	}
-	for _, nonPub := range []string{"10.1.1.36", "192.168.1.1", "172.16.5.4", "100.100.103.88", "127.0.0.1", "fd7a:115c:a1e0::1"} {
+	for _, nonPub := range []string{"10.66.1.36", "192.168.1.1", "172.16.5.4", "100.64.0.88", "127.0.0.1", "fd7a:115c:a1e0::1"} {
 		if isPublicAddr(netip.MustParseAddr(nonPub)) {
 			t.Fatalf("%s 不应判为外部公网地址", nonPub)
 		}

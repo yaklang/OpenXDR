@@ -31,7 +31,7 @@ func TestAssetMapPermissionsAndLocks(t *testing.T) {
 	ctx, client := testdb.New(t)
 	group := client.Group.Create().SetName("prod").SaveX(ctx)
 	other := client.Group.Create().SetName("other").SaveX(ctx)
-	host := client.Asset.Create().SetHostname("db-01").SetIPAddrs([]string{"10.1.1.5"}).SetGroupID(group.ID).SaveX(ctx)
+	host := client.Asset.Create().SetHostname("db-01").SetIPAddrs([]string{"10.66.1.5"}).SetGroupID(group.ID).SaveX(ctx)
 	analyst := client.User.Create().SetUsername("ana").SetPasswordHash("x").SetRole("viewer").SaveX(ctx)
 	client.GroupMember.Create().SetGroupID(group.ID).SetUserID(analyst.ID).SetRole("analyst").SaveX(ctx)
 
@@ -41,14 +41,14 @@ func TestAssetMapPermissionsAndLocks(t *testing.T) {
 	t.Cleanup(ana.Close)
 
 	gid := group.ID.String()
-	if code := send(t, admin, "POST", "/api/zones", `{"groupId":"`+gid+`","name":"DMZ","kind":"dmz","cidrs":["10.1.1.9/24"]}`); code != http.StatusCreated {
+	if code := send(t, admin, "POST", "/api/zones", `{"groupId":"`+gid+`","name":"DMZ","kind":"dmz","cidrs":["10.66.1.9/24"]}`); code != http.StatusCreated {
 		t.Fatalf("建区域: %d", code)
 	}
 	z := client.Zone.Query().OnlyX(ctx)
-	if z.Cidrs[0] != "10.1.1.0/24" {
+	if z.Cidrs[0] != "10.66.1.0/24" {
 		t.Fatalf("网段应规范化: %v", z.Cidrs)
 	}
-	for _, bad := range []string{`"kind":"moon","cidrs":[]`, `"kind":"dmz","cidrs":["10.1.1.1/99"]`} {
+	for _, bad := range []string{`"kind":"moon","cidrs":[]`, `"kind":"dmz","cidrs":["10.66.1.1/99"]`} {
 		if code := send(t, admin, "POST", "/api/zones", `{"groupId":"`+gid+`","name":"x",`+bad+`}`); code != http.StatusBadRequest {
 			t.Errorf("非法区域应 400: %s → %d", bad, code)
 		}
@@ -105,11 +105,11 @@ func TestAssetMapPermissionsAndLocks(t *testing.T) {
 	if code := send(t, admin, "PUT", "/api/zones/"+z.ID.String(), `{"name":"DMZ","kind":"dmz","responseTier":"lab"}`); code != http.StatusOK {
 		t.Fatalf("改处置等级: %d", code)
 	}
-	if code := send(t, admin, "PUT", "/api/zones/"+z.ID.String(), `{"name":"DMZ","kind":"dmz","cidrs":["10.1.1.0/24"]}`); code != http.StatusOK ||
+	if code := send(t, admin, "PUT", "/api/zones/"+z.ID.String(), `{"name":"DMZ","kind":"dmz","cidrs":["10.66.1.0/24"]}`); code != http.StatusOK ||
 		*client.Zone.GetX(ctx, z.ID).ResponseTier != "lab" {
 		t.Fatal("不带 responseTier 的修改应保持原等级")
 	}
-	if code := send(t, admin, "PUT", "/api/zones/"+z.ID.String(), `{"name":"DMZ","kind":"dmz","cidrs":["10.1.1.0/24"],"responseTier":null}`); code != http.StatusOK ||
+	if code := send(t, admin, "PUT", "/api/zones/"+z.ID.String(), `{"name":"DMZ","kind":"dmz","cidrs":["10.66.1.0/24"],"responseTier":null}`); code != http.StatusOK ||
 		client.Zone.GetX(ctx, z.ID).ResponseTier != nil {
 		t.Fatal("responseTier 为 null 应清空")
 	}
@@ -144,7 +144,7 @@ func TestAssetMapPermissionsAndLocks(t *testing.T) {
 	}
 
 	// 人工给服务定名：只认真实存在的监听；viewer 不能改
-	client.Asset.UpdateOneID(host.ID).SetListening([]byte(`[{"proto":"udp","addr":"10.1.1.5","port":5405,"process":"corosync"}]`)).ExecX(ctx)
+	client.Asset.UpdateOneID(host.ID).SetListening([]byte(`[{"proto":"udp","addr":"10.66.1.5","port":5405,"process":"corosync"}]`)).ExecX(ctx)
 	if code := send(t, ana, "PUT", "/api/assets/"+host.ID.String()+"/services", `{"port":"udp/5405","name":"集群心跳","risk":"low"}`); code != http.StatusNoContent {
 		t.Fatalf("analyst 定名: %d", code)
 	}

@@ -4,7 +4,7 @@
 
 最新平台实现见 [多载体诱饵](multi-carrier-decoys.md)：已扩展统一登记、HTTP/HTML、Linux 文件打开监视、模拟 Shell 与认证事件回传。下文 SSH 实验证据保持原适用范围。
 
-当前开发分支为 `ssh-decoy`，工作区 `/home/Kei/OpenXDR-decoy`。这里提供独立 SSH 诱饵、固定策略目录和受控实验，不自动修改真实 SSH 或启动生产服务。
+当前开发分支为 `ssh-decoy`，工作区 `../OpenXDR-decoy`。这里提供独立 SSH 诱饵、固定策略目录和受控实验，不自动修改真实 SSH 或启动生产服务。
 
 ## 三层分别选择
 
@@ -44,7 +44,7 @@ go build -o /tmp/openxdr-sshdecoy ./cmd/sshdecoy
 
 ## 与文件诱饵 worktree 的关系
 
-另一个分支 `file-decoy` 位于 `/home/Kei/OpenXDR-kei-decoy`，当前有未完成的 Ent 实体、协议和 `internal/decoy` 草稿。此次未修改或复制那些工作。
+另一个分支 `file-decoy` 位于 `../OpenXDR-file-decoy`，当前有未完成的 Ent 实体、协议和 `internal/decoy` 草稿。此次未修改或复制那些工作。
 
 后续合并需要统一固定模板、策略 ID、组/资产授权和审计契约，而不是把两边的实验代码直接拼接。文件诱饵布放必须确认目标由平台管理、拒绝覆盖已有业务文件，内容只能指向已登记的自有诱饵端点。旧独立 sshdecoy 的 UUID 只是本地标签；新 decoyhost 使用平台签发的布放令牌。
 

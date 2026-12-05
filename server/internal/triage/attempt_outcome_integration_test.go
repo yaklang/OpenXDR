@@ -87,7 +87,7 @@ func TestBuildContextIncludesAttemptOutcomeVerification(t *testing.T) {
 	}
 
 	// 2. 内网来源认证失败：buildContext 必须注入内网来源归属说明
-	privRaw := json.RawMessage(`{"activity_id":1,"status_id":2,"user":{"name":"deploy"},"service":{"name":"sshd"},"src_endpoint":{"ip":"10.1.1.88"}}`)
+	privRaw := json.RawMessage(`{"activity_id":1,"status_id":2,"user":{"name":"deploy"},"service":{"name":"sshd"},"src_endpoint":{"ip":"10.66.1.88"}}`)
 	evPriv := db.Event.Create().
 		SetAssetID(host.ID).
 		SetTs(failTs).
@@ -114,7 +114,7 @@ func TestBuildContextIncludesAttemptOutcomeVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(ctxPriv, "包含内网、纳管主机或已登记通道") || !strings.Contains(ctxPriv, "10.1.1.88") || strings.Contains(ctxPriv, "203.0.113.144") {
+	if !strings.Contains(ctxPriv, "包含内网、纳管主机或已登记通道") || !strings.Contains(ctxPriv, "10.66.1.88") || strings.Contains(ctxPriv, "203.0.113.144") {
 		t.Fatalf("buildContext 内网认证失败核验说明不符或串入同机无关事件:\n%s", ctxPriv)
 	}
 }

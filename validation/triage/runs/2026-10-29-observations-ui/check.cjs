@@ -2,7 +2,7 @@ const {chromium}=require('/tmp/pwtest/node_modules/playwright');
 const fs=require('fs/promises');
 const path=require('path');
 (async()=>{
- const browser=await chromium.launch({headless:true,executablePath:'/home/Kei/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',args:['--no-sandbox']});
+ const browser=await chromium.launch({headless:true,executablePath:'/path/to/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',args:['--no-sandbox']});
  const results=[];
  try {
  for(const width of [390,1440]) for(const mode of ['many','legacy','pending','error']) {

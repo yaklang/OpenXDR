@@ -87,7 +87,7 @@ func (f *fixture) spray(t *testing.T, src *ent.Asset, ip string, victims ...*ent
 }
 
 func (f *fixture) engine(scope string) *Engine {
-	return &Engine{DB: f.client, SQL: f.db, Hub: f.hub, AllowEndpoints: []string{"10.1.1.199:8081"}, Scope: scope,
+	return &Engine{DB: f.client, SQL: f.db, Hub: f.hub, AllowEndpoints: []string{"10.66.1.199:8081"}, Scope: scope,
 		TTL: 24 * time.Hour, MaxPerHour: 10, Now: func() time.Time { return f.now }}
 }
 
@@ -118,10 +118,10 @@ func tierPtr(t entasset.ResponseTier) *entasset.ResponseTier { return &t }
 // 实验等级的来源：隔离来源主机，受害方封锁来源地址；重复跑不重复下发，新证据续期，到期自动解除
 func TestLabSourceIsolatedVictimsBlockSource(t *testing.T) {
 	f := setup(t)
-	src := f.host(t, "range", "10.1.1.170", tierPtr(entasset.ResponseTierLab), "")
-	v1 := f.host(t, "node1", "10.1.1.198", nil, "")
-	v2 := f.host(t, "web", "10.1.1.183", nil, "")
-	al := f.spray(t, src, "10.1.1.170", v1, v2)
+	src := f.host(t, "range", "10.66.1.170", tierPtr(entasset.ResponseTierLab), "")
+	v1 := f.host(t, "node1", "10.66.1.198", nil, "")
+	v2 := f.host(t, "web", "10.66.1.183", nil, "")
+	al := f.spray(t, src, "10.66.1.170", v1, v2)
 	e := f.engine(ScopeLab)
 
 	if err := e.Tick(f.ctx); err != nil {
@@ -131,7 +131,7 @@ func TestLabSourceIsolatedVictimsBlockSource(t *testing.T) {
 		t.Fatalf("来源应被隔离并放行 server：%v", got)
 	}
 	for _, name := range []string{"node1", "web"} {
-		if got := f.received(name); len(got) != 1 || got[0].Kind != pb.CommandKind_BLOCK_NETWORK || got[0].Target != "10.1.1.170" {
+		if got := f.received(name); len(got) != 1 || got[0].Kind != pb.CommandKind_BLOCK_NETWORK || got[0].Target != "10.66.1.170" {
 			t.Fatalf("%s 应封锁来源地址：%v", name, got)
 		}
 	}
@@ -172,10 +172,10 @@ func TestLabSourceIsolatedVictimsBlockSource(t *testing.T) {
 	if got := f.received("range"); len(got) != 1 || got[0].Kind != pb.CommandKind_UNISOLATE_HOST {
 		t.Fatalf("到期应解除隔离：%v", got)
 	}
-	if got := f.received("node1"); len(got) != 1 || got[0].Kind != pb.CommandKind_UNBLOCK_NETWORK || got[0].Target != "10.1.1.170" {
+	if got := f.received("node1"); len(got) != 1 || got[0].Kind != pb.CommandKind_UNBLOCK_NETWORK || got[0].Target != "10.66.1.170" {
 		t.Fatalf("到期应解除封锁：%v", got)
 	}
-	if got := f.received("web"); len(got) != 1 || got[0].Kind != pb.CommandKind_UNBLOCK_NETWORK || got[0].Target != "10.1.1.170" {
+	if got := f.received("web"); len(got) != 1 || got[0].Kind != pb.CommandKind_UNBLOCK_NETWORK || got[0].Target != "10.66.1.170" {
 		t.Fatalf("到期应解除封锁：%v", got)
 	}
 	if n := f.client.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateExpired), entcontainment.LiftCommandIDNotNil()).CountX(f.ctx); n != 3 {
@@ -186,9 +186,9 @@ func TestLabSourceIsolatedVictimsBlockSource(t *testing.T) {
 // 范围只含实验等级时，生产来源的攻击只记 skipped，什么都不下发
 func TestScopeLabSkipsProductionSource(t *testing.T) {
 	f := setup(t)
-	src := f.host(t, "app", "10.1.1.50", nil, "")
-	v := f.host(t, "db", "10.1.1.51", nil, "")
-	f.spray(t, src, "10.1.1.50", v)
+	src := f.host(t, "app", "10.66.1.50", nil, "")
+	v := f.host(t, "db", "10.66.1.51", nil, "")
+	f.spray(t, src, "10.66.1.50", v)
 	if err := f.engine(ScopeLab).Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -202,16 +202,16 @@ func TestScopeLabSkipsProductionSource(t *testing.T) {
 
 	// 范围放开：生产来源不隔离，受害方照样封锁
 	f2 := setup(t)
-	src = f2.host(t, "app", "10.1.1.50", nil, "")
-	v = f2.host(t, "db", "10.1.1.51", nil, "")
-	f2.spray(t, src, "10.1.1.50", v)
+	src = f2.host(t, "app", "10.66.1.50", nil, "")
+	v = f2.host(t, "db", "10.66.1.51", nil, "")
+	f2.spray(t, src, "10.66.1.50", v)
 	if err := f2.engine(ScopeAll).Tick(f2.ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := f2.received("app"); len(got) != 0 {
 		t.Fatalf("生产等级的来源不隔离：%v", got)
 	}
-	if got := f2.received("db"); len(got) != 1 || got[0].Target != "10.1.1.50" {
+	if got := f2.received("db"); len(got) != 1 || got[0].Target != "10.66.1.50" {
 		t.Fatalf("受害方应封锁来源：%v", got)
 	}
 }
@@ -219,9 +219,9 @@ func TestScopeLabSkipsProductionSource(t *testing.T) {
 // 控制台开关：关闭时不做新处置，打开后下一轮按配置的范围生效
 func TestConsoleSwitch(t *testing.T) {
 	f := setup(t)
-	src := f.host(t, "range", "10.1.1.170", nil, "")
-	app := f.host(t, "app", "10.1.1.50", nil, "")
-	f.spray(t, src, "10.1.1.170", app)
+	src := f.host(t, "range", "10.66.1.170", nil, "")
+	app := f.host(t, "app", "10.66.1.50", nil, "")
+	f.spray(t, src, "10.66.1.170", app)
 	e := f.engine(ScopeLab)
 	e.Config = &Store{DB: f.client}
 	if err := e.Tick(f.ctx); err != nil {
@@ -236,7 +236,7 @@ func TestConsoleSwitch(t *testing.T) {
 	if err := e.Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.received("app"); len(got) != 1 || got[0].Target != "10.1.1.170" {
+	if got := f.received("app"); len(got) != 1 || got[0].Target != "10.66.1.170" {
 		t.Fatalf("开启并放开到 all 后应封锁来源：%v", got)
 	}
 }
@@ -245,10 +245,10 @@ func TestConsoleSwitch(t *testing.T) {
 func TestCoreSourceNeverPartitionsControlPlane(t *testing.T) {
 	f := setup(t)
 	server := `[{"process":"openxdr-server","port":8081}]`
-	src := f.host(t, "node1", "10.1.1.198", tierPtr(entasset.ResponseTierLab), server)
-	peer := f.host(t, "node2", "10.1.1.197", nil, server)
-	app := f.host(t, "app", "10.1.1.50", nil, "")
-	f.spray(t, src, "10.1.1.198", peer, app)
+	src := f.host(t, "node1", "10.66.1.198", tierPtr(entasset.ResponseTierLab), server)
+	peer := f.host(t, "node2", "10.66.1.197", nil, server)
+	app := f.host(t, "app", "10.66.1.50", nil, "")
+	f.spray(t, src, "10.66.1.198", peer, app)
 	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestCoreSourceNeverPartitionsControlPlane(t *testing.T) {
 	if got := f.received("node2"); len(got) != 0 {
 		t.Fatalf("核心受害方不封核心来源：%v", got)
 	}
-	if got := f.received("app"); len(got) != 1 || got[0].Target != "10.1.1.198" {
+	if got := f.received("app"); len(got) != 1 || got[0].Target != "10.66.1.198" {
 		t.Fatalf("普通受害方照样封锁：%v", got)
 	}
 }
@@ -266,12 +266,12 @@ func TestCoreSourceNeverPartitionsControlPlane(t *testing.T) {
 // 熔断：一小时内执行数到上限后只记 held；封 server 自己的地址直接跳过
 func TestFuseAndProtectedTargets(t *testing.T) {
 	f := setup(t)
-	src := f.host(t, "range", "10.1.1.170", nil, "")
+	src := f.host(t, "range", "10.66.1.170", nil, "")
 	var victims []*ent.Asset
 	for i, name := range []string{"a", "b", "c"} {
-		victims = append(victims, f.host(t, name, "10.1.2."+string(rune('1'+i)), nil, ""))
+		victims = append(victims, f.host(t, name, "10.66.2."+string(rune('1'+i)), nil, ""))
 	}
-	f.spray(t, src, "10.1.1.170", victims...)
+	f.spray(t, src, "10.66.1.170", victims...)
 	e := f.engine(ScopeAll)
 	e.MaxPerHour = 2
 	if err := e.Tick(f.ctx); err != nil {
@@ -291,9 +291,9 @@ func TestFuseAndProtectedTargets(t *testing.T) {
 	}
 
 	g := setup(t)
-	src = g.host(t, "vip", "10.1.1.199", nil, "")
-	v := g.host(t, "app", "10.1.1.50", nil, "")
-	g.spray(t, src, "10.1.1.199", v)
+	src = g.host(t, "vip", "10.66.1.199", nil, "")
+	v := g.host(t, "app", "10.66.1.50", nil, "")
+	g.spray(t, src, "10.66.1.199", v)
 	if err := g.engine(ScopeAll).Tick(g.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -307,10 +307,10 @@ func TestFuseAndProtectedTargets(t *testing.T) {
 func TestGroupIsolationCap(t *testing.T) {
 	f := setup(t)
 	lab := tierPtr(entasset.ResponseTierLab)
-	a := f.host(t, "range-a", "10.1.1.170", lab, "")
-	b := f.host(t, "range-b", "10.1.1.171", lab, "")
-	f.spray(t, a, "10.1.1.170")
-	f.spray(t, b, "10.1.1.171")
+	a := f.host(t, "range-a", "10.66.1.170", lab, "")
+	b := f.host(t, "range-b", "10.66.1.171", lab, "")
+	f.spray(t, a, "10.66.1.170")
+	f.spray(t, b, "10.66.1.171")
 	if err := f.engine(ScopeLab).Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -350,9 +350,9 @@ func (f *fixture) states() map[string]entcontainment.State {
 // 爆破得手：封锁来源、锁定账号；来源是实验等级的纳管主机就隔离它。锁账号是一次性的，到期不解锁
 func TestBruteforceSuccessBlocksLocksAndIsolatesLabSource(t *testing.T) {
 	f := setup(t)
-	f.host(t, "range", "10.1.1.170", tierPtr(entasset.ResponseTierLab), "")
-	victim := f.host(t, "web", "10.1.1.183", nil, "")
-	f.alertOn(t, victim, sigma.RuleBruteforceSuccess, 3002, "deploy", `{"src_endpoint":{"ip":"10.1.1.170"},"user":{"name":"deploy"}}`)
+	f.host(t, "range", "10.66.1.170", tierPtr(entasset.ResponseTierLab), "")
+	victim := f.host(t, "web", "10.66.1.183", nil, "")
+	f.alertOn(t, victim, sigma.RuleBruteforceSuccess, 3002, "deploy", `{"src_endpoint":{"ip":"10.66.1.170"},"user":{"name":"deploy"}}`)
 	e := f.engine(ScopeLab)
 	if err := e.Tick(f.ctx); err != nil {
 		t.Fatal(err)
@@ -361,11 +361,11 @@ func TestBruteforceSuccessBlocksLocksAndIsolatesLabSource(t *testing.T) {
 		t.Fatalf("实验等级来源应隔离：%v", got)
 	}
 	got := f.received("web")
-	if len(got) != 2 || got[0].Kind != pb.CommandKind_BLOCK_NETWORK || got[0].Target != "10.1.1.170" ||
+	if len(got) != 2 || got[0].Kind != pb.CommandKind_BLOCK_NETWORK || got[0].Target != "10.66.1.170" ||
 		got[1].Kind != pb.CommandKind_DISABLE_ACCOUNT || got[1].Target != "deploy" {
 		t.Fatalf("受害方应封锁来源并锁定账号：%v", got)
 	}
-	if s := f.states(); s["disable_account deploy"] != entcontainment.StateExecuted || s["block_network 10.1.1.170"] != entcontainment.StateActive {
+	if s := f.states(); s["disable_account deploy"] != entcontainment.StateExecuted || s["block_network 10.66.1.170"] != entcontainment.StateActive {
 		t.Fatalf("锁账号一次性、封锁走租约：%v", s)
 	}
 	f.now = f.now.Add(25 * time.Hour)
@@ -382,8 +382,8 @@ func TestBruteforceSuccessBlocksLocksAndIsolatesLabSource(t *testing.T) {
 // 爆破得手：外部来源时只看受害方；内置账号由目标校验挡下，核心主机不锁账号；范围 lab 下生产主机不处置
 func TestBruteforceGuards(t *testing.T) {
 	f := setup(t)
-	web := f.host(t, "web", "10.1.1.183", nil, "")
-	core := f.host(t, "db", "10.1.1.184", tierPtr(entasset.ResponseTierCore), "")
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	core := f.host(t, "db", "10.66.1.184", tierPtr(entasset.ResponseTierCore), "")
 	f.alertOn(t, web, sigma.RuleBruteforceSuccess, 3002, "root", `{"src_endpoint":{"ip":"203.0.113.5"}}`)
 	f.alertOn(t, core, sigma.RuleBruteforceSuccess, 3002, "deploy", `{"src_endpoint":{"ip":"203.0.113.6"}}`)
 	if err := f.engine(ScopeLab).Tick(f.ctx); err != nil {
@@ -394,8 +394,8 @@ func TestBruteforceGuards(t *testing.T) {
 	}
 
 	g := setup(t)
-	web = g.host(t, "web", "10.1.1.183", nil, "")
-	core = g.host(t, "db", "10.1.1.184", tierPtr(entasset.ResponseTierCore), "")
+	web = g.host(t, "web", "10.66.1.183", nil, "")
+	core = g.host(t, "db", "10.66.1.184", tierPtr(entasset.ResponseTierCore), "")
 	g.alertOn(t, web, sigma.RuleBruteforceSuccess, 3002, "root", `{"src_endpoint":{"ip":"203.0.113.5"}}`)
 	g.alertOn(t, core, sigma.RuleBruteforceSuccess, 3002, "deploy", `{"src_endpoint":{"ip":"203.0.113.6"}}`)
 	if err := g.engine(ScopeAll).Tick(g.ctx); err != nil {
@@ -416,12 +416,12 @@ func TestBruteforceGuards(t *testing.T) {
 // 情报命中 IP：主动外连时封锁并结束进程；入站命中只封锁，不碰本机服务进程
 func TestIntelIPOutboundKillsInboundOnlyBlocks(t *testing.T) {
 	f := setup(t)
-	out := f.host(t, "app", "10.1.1.50", nil, "")
-	in := f.host(t, "nginx", "10.1.1.51", nil, "")
+	out := f.host(t, "app", "10.66.1.50", nil, "")
+	in := f.host(t, "nginx", "10.66.1.51", nil, "")
 	f.alertOn(t, out, "intel:ip:198.51.100.7", 4001, "",
 		`{"process":{"pid":4242,"name":"miner"},"connection_info":{"direction":"outbound"},"dst_endpoint":{"ip":"198.51.100.7","port":443}}`)
 	f.alertOn(t, in, "intel:ip:198.51.100.8", 4001, "",
-		`{"process":{"pid":80,"name":"nginx"},"connection_info":{"direction":"inbound"},"src_endpoint":{"ip":"198.51.100.8"},"dst_endpoint":{"ip":"10.1.1.51","port":443}}`)
+		`{"process":{"pid":80,"name":"nginx"},"connection_info":{"direction":"inbound"},"src_endpoint":{"ip":"198.51.100.8"},"dst_endpoint":{"ip":"10.66.1.51","port":443}}`)
 	// 低级别情报不处置
 	low := f.alertOn(t, in, "intel:ip:198.51.100.9", 4001, "", `{"connection_info":{"direction":"inbound"}}`)
 	f.client.Alert.UpdateOneID(low.ID).SetSeverity(3).ExecX(f.ctx)
@@ -440,9 +440,9 @@ func TestIntelIPOutboundKillsInboundOnlyBlocks(t *testing.T) {
 // 情报命中文件哈希：进程本身命中就结束进程并隔离文件；核心资产不隔离文件；哈希碰在父进程上的不处置
 func TestIntelHashKillsAndQuarantines(t *testing.T) {
 	f := setup(t)
-	app := f.host(t, "app", "10.1.1.50", nil, "")
-	core := f.host(t, "db", "10.1.1.51", tierPtr(entasset.ResponseTierCore), "")
-	other := f.host(t, "dev", "10.1.1.52", nil, "")
+	app := f.host(t, "app", "10.66.1.50", nil, "")
+	core := f.host(t, "db", "10.66.1.51", tierPtr(entasset.ResponseTierCore), "")
+	other := f.host(t, "dev", "10.66.1.52", nil, "")
 	const evil = "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12"
 	proc := `{"process":{"pid":777,"name":"x","file":{"path":"/tmp/x","sha256":"` + evil + `"}}}`
 	f.alertOn(t, app, "intel:hash:"+evil, 1007, "", proc)
@@ -465,7 +465,7 @@ func TestIntelHashKillsAndQuarantines(t *testing.T) {
 // 平台指令与已知自动化引起的告警不处置
 func TestOwnOperationsAreNotContained(t *testing.T) {
 	f := setup(t)
-	web := f.host(t, "web", "10.1.1.183", nil, "")
+	web := f.host(t, "web", "10.66.1.183", nil, "")
 	al := f.alertOn(t, web, sigma.RuleBruteforceSuccess, 3002, "deploy", `{"src_endpoint":{"ip":"203.0.113.5"}}`)
 	f.client.Alert.UpdateOneID(al.ID).SetAutomationID(uuid.New()).ExecX(f.ctx)
 	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
@@ -479,7 +479,7 @@ func TestOwnOperationsAreNotContained(t *testing.T) {
 // 已知自动化来源上出现反弹 shell：运维不会这样做，钥匙或来源已经失守，照样处置
 func TestTrustedSourceDoesNotExemptReverseShell(t *testing.T) {
 	f := setup(t)
-	web := f.host(t, "web", "10.1.1.183", nil, "")
+	web := f.host(t, "web", "10.66.1.183", nil, "")
 	shell := `{"activity_id":99,"process":{"pid":31337,"name":"bash","file":{"path":"/usr/bin/bash"}},` +
 		`"stdio_socket":{"fd":0,"protocol":"tcp"},"dst_endpoint":{"ip":"203.0.113.9","port":4444}}`
 	al := f.alertOn(t, web, RuleShellStdio, 1007, "", shell)
@@ -495,9 +495,9 @@ func TestTrustedSourceDoesNotExemptReverseShell(t *testing.T) {
 // 人工解除：下发恢复动作；解除之前的证据（包括同一批的另一条告警）不再触发同一处置，之后的新证据照样触发
 func TestManualLiftSticksUntilNewEvidence(t *testing.T) {
 	f := setup(t)
-	src := f.host(t, "range", "10.1.1.170", tierPtr(entasset.ResponseTierLab), "")
-	v := f.host(t, "web", "10.1.1.183", nil, "")
-	first := f.spray(t, src, "10.1.1.170", v)
+	src := f.host(t, "range", "10.66.1.170", tierPtr(entasset.ResponseTierLab), "")
+	v := f.host(t, "web", "10.66.1.183", nil, "")
+	first := f.spray(t, src, "10.66.1.170", v)
 	e := f.engine(ScopeLab)
 	if err := e.Tick(f.ctx); err != nil {
 		t.Fatal(err)
@@ -529,7 +529,7 @@ func TestManualLiftSticksUntilNewEvidence(t *testing.T) {
 	f.now = f.now.Add(10 * time.Minute)
 	f.client.Alert.UpdateOneID(second.ID).SetLastTs(f.now).ExecX(f.ctx)
 	if _, err := f.db.Exec(`INSERT INTO lateral_evidence(event_id,src_asset,victim_asset,ts,src_ip) VALUES($1,$2,$3,$4,$5)`,
-		uuid.New(), src.ID, v.ID, f.now, "10.1.1.170"); err != nil {
+		uuid.New(), src.ID, v.ID, f.now, "10.66.1.170"); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Tick(f.ctx); err != nil {
@@ -558,24 +558,24 @@ func (f *fixture) outbound(t *testing.T, src *ent.Asset, dst, uid, name, runtime
 // 认出发起喷洒的容器：只隔离容器，不动宿主机；生产等级的来源也隔离容器；核心不动；QEMU 与连向别处的不算
 func TestSprayIsolatesSourceContainer(t *testing.T) {
 	f := setup(t)
-	lab := f.host(t, "uos-server", "10.1.1.170", tierPtr(entasset.ResponseTierLab), "")
-	prod := f.host(t, "docker-host", "10.1.1.34", nil, "")
-	core := f.host(t, "pve", "10.1.1.2", tierPtr(entasset.ResponseTierCore), "")
-	v1 := f.host(t, "node1", "10.1.1.198", nil, "")
-	v2 := f.host(t, "web", "10.1.1.183", nil, "")
-	f.outbound(t, lab, "10.1.1.198", "4f173e0d45b0", "range_c11_comp1_t2", "docker")
-	f.outbound(t, lab, "10.1.1.183", "4f173e0d45b0", "range_c11_comp1_t2", "docker")
+	lab := f.host(t, "lab-host", "10.66.1.170", tierPtr(entasset.ResponseTierLab), "")
+	prod := f.host(t, "docker-host", "10.66.1.34", nil, "")
+	core := f.host(t, "pve", "10.66.1.2", tierPtr(entasset.ResponseTierCore), "")
+	v1 := f.host(t, "node1", "10.66.1.198", nil, "")
+	v2 := f.host(t, "web", "10.66.1.183", nil, "")
+	f.outbound(t, lab, "10.66.1.198", "4f173e0d45b0", "range_c11_comp1_t2", "docker")
+	f.outbound(t, lab, "10.66.1.183", "4f173e0d45b0", "range_c11_comp1_t2", "docker")
 	f.outbound(t, lab, "8.8.8.8", "aaaaaaaaaaaa", "dns-tool", "docker")
-	f.outbound(t, prod, "10.1.1.198", "bbbbbbbbbbbb", "ctf0-web", "docker")
-	f.outbound(t, prod, "10.1.1.183", "201", "", "qemu")
-	f.outbound(t, core, "10.1.1.198", "cccccccccccc", "x", "docker")
-	f.spray(t, lab, "10.1.1.170", v1, v2)
-	f.spray(t, prod, "10.1.1.34", v1, v2)
-	f.spray(t, core, "10.1.1.2", v1, v2)
+	f.outbound(t, prod, "10.66.1.198", "bbbbbbbbbbbb", "ctf0-web", "docker")
+	f.outbound(t, prod, "10.66.1.183", "201", "", "qemu")
+	f.outbound(t, core, "10.66.1.198", "cccccccccccc", "x", "docker")
+	f.spray(t, lab, "10.66.1.170", v1, v2)
+	f.spray(t, prod, "10.66.1.34", v1, v2)
+	f.spray(t, core, "10.66.1.2", v1, v2)
 	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.received("uos-server"); len(got) != 1 || got[0].Kind != pb.CommandKind_ISOLATE_CONTAINER || got[0].Target != "4f173e0d45b0" {
+	if got := f.received("lab-host"); len(got) != 1 || got[0].Kind != pb.CommandKind_ISOLATE_CONTAINER || got[0].Target != "4f173e0d45b0" {
 		t.Fatalf("实验等级认出容器只隔离容器：%v", got)
 	}
 	if got := f.received("docker-host"); len(got) != 1 || got[0].Kind != pb.CommandKind_ISOLATE_CONTAINER || got[0].Target != "bbbbbbbbbbbb" {
@@ -593,7 +593,7 @@ func TestSprayIsolatesSourceContainer(t *testing.T) {
 	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.received("uos-server"); len(got) != 1 || got[0].Kind != pb.CommandKind_UNISOLATE_CONTAINER || got[0].Target != "4f173e0d45b0" {
+	if got := f.received("lab-host"); len(got) != 1 || got[0].Kind != pb.CommandKind_UNISOLATE_CONTAINER || got[0].Target != "4f173e0d45b0" {
 		t.Fatalf("到期解除容器隔离：%v", got)
 	}
 }
@@ -603,25 +603,25 @@ func TestSprayIsolatesSourceContainer(t *testing.T) {
 func TestDatabaseShellKillsBlocksAndContainsClient(t *testing.T) {
 	f := setup(t)
 	server := `[{"process":"openxdr-server","port":8081}]`
-	node1 := f.host(t, "openxdr-node1", "10.1.1.198", nil, server)
-	f.host(t, "uos-server", "10.1.1.170", tierPtr(entasset.ResponseTierLab), "")
+	node1 := f.host(t, "openxdr-node1", "10.66.1.198", nil, server)
+	f.host(t, "lab-host", "10.66.1.170", tierPtr(entasset.ResponseTierLab), "")
 	raw := `{"process":{"pid":2268957,"name":"sh","file":{"path":"/bin/sh"},"cmd_line":"sh -c id",` +
-		`"parent_process":{"pid":2268947,"name":"postgres","cmd_line":"postgres: postgres openxdr 10.1.1.170(41866) COPY"}}}`
+		`"parent_process":{"pid":2268947,"name":"postgres","cmd_line":"postgres: postgres openxdr 10.66.1.170(41866) COPY"}}}`
 	f.alertOn(t, node1, RuleDatabaseShell, 1007, "70", raw)
 	if err := f.engine(ScopeLab).Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	got := f.received("openxdr-node1")
 	if len(got) != 2 || got[0].Kind != pb.CommandKind_KILL_PROCESS || got[0].Pid != 2268957 ||
-		got[1].Kind != pb.CommandKind_BLOCK_NETWORK || got[1].Target != "10.1.1.170" {
+		got[1].Kind != pb.CommandKind_BLOCK_NETWORK || got[1].Target != "10.66.1.170" {
 		t.Fatalf("数据库主机应结束 shell 并封锁客户端：%v", got)
 	}
-	if got := f.received("uos-server"); len(got) != 1 || got[0].Kind != pb.CommandKind_ISOLATE_HOST {
+	if got := f.received("lab-host"); len(got) != 1 || got[0].Kind != pb.CommandKind_ISOLATE_HOST {
 		t.Fatalf("实验等级的客户端主机应隔离：%v", got)
 	}
 
 	g := setup(t)
-	node1 = g.host(t, "openxdr-node1", "10.1.1.198", nil, server)
+	node1 = g.host(t, "openxdr-node1", "10.66.1.198", nil, server)
 	g.alertOn(t, node1, RuleDatabaseShell, 1007, "70", `{"process":{"pid":7,"name":"sh","parent_process":{"name":"postgres","cmd_line":"postgres: postgres openxdr [local] COPY"}}}`)
 	if err := g.engine(ScopeLab).Tick(g.ctx); err != nil {
 		t.Fatal(err)
@@ -641,7 +641,7 @@ func TestDatabaseShellKillsBlocksAndContainsClient(t *testing.T) {
 // 父进程不同的同 PID 进程（PID 复用）不算
 func TestKillFollowsInPlaceExec(t *testing.T) {
 	f := setup(t)
-	host := f.host(t, "openxdr-test-linux", "10.1.1.137", tierPtr(entasset.ResponseTierLab), "")
+	host := f.host(t, "openxdr-test-linux", "10.66.1.137", tierPtr(entasset.ResponseTierLab), "")
 	raw := func(name string, ppid int) string {
 		return `{"activity_id":1,"process":{"pid":13311,"name":"` + name + `","parent_process":{"pid":` + strconv.Itoa(ppid) +
 			`,"name":"postgres","cmd_line":"postgres: postgres postgres [local] COPY"}}}`
@@ -672,9 +672,9 @@ func TestExpiryReview(t *testing.T) {
 	t.Cleanup(llm.Close)
 
 	f := setup(t)
-	src := f.host(t, "range", "10.1.1.170", tierPtr(entasset.ResponseTierLab), "")
-	v := f.host(t, "web", "10.1.1.183", nil, "")
-	f.spray(t, src, "10.1.1.170", v)
+	src := f.host(t, "range", "10.66.1.170", tierPtr(entasset.ResponseTierLab), "")
+	v := f.host(t, "web", "10.66.1.183", nil, "")
+	f.spray(t, src, "10.66.1.170", v)
 	e := f.engine(ScopeLab)
 	e.LLM = triage.NewLLM(llm.URL, "fake", "", 5*time.Second)
 	if err := e.Tick(f.ctx); err != nil {
@@ -747,7 +747,7 @@ func TestExpiryReview(t *testing.T) {
 // 历史 executed+failed 不一致记录自动修复。
 func TestReceiptReconciliationAndSafetyBounds(t *testing.T) {
 	f := setup(t)
-	host := f.host(t, "endpoint", "10.1.1.50", tierPtr(entasset.ResponseTierLab), "")
+	host := f.host(t, "endpoint", "10.66.1.50", tierPtr(entasset.ResponseTierLab), "")
 	e := f.engine(ScopeAll)
 
 	// 1. 初始投递 sent：处于 pending，不标 active/executed；回执失败（目标已消失/身份不符）后转 failed 且不重发
@@ -908,14 +908,14 @@ func TestClassifyFailurePidfdDoesNotFalsePositiveOnEpermOrEnosys(t *testing.T) {
 // 复核事实只看本租约期：上一期的命中不再带着；租约前就在例行出现的规则（cron 之类）不算攻击迹象
 func TestReviewFactsCoverThisPeriodWithoutBackground(t *testing.T) {
 	f := setup(t)
-	src := f.host(t, "range", "10.1.1.170", tierPtr(entasset.ResponseTierLab), "")
-	v := f.host(t, "web", "10.1.1.183", nil, "")
+	src := f.host(t, "range", "10.66.1.170", tierPtr(entasset.ResponseTierLab), "")
+	v := f.host(t, "web", "10.66.1.183", nil, "")
 	alertAt := func(rule string, ts, last time.Time) {
 		f.client.Alert.Create().SetRuleID(rule).SetSeverity(3).SetAssetID(v.ID).SetTs(ts).SetLastTs(last).SaveX(f.ctx)
 	}
 	start := f.now
 	alertAt("hourly-cron", start.Add(-3*24*time.Hour), start.Add(48*time.Hour))
-	f.spray(t, src, "10.1.1.170", v)
+	f.spray(t, src, "10.66.1.170", v)
 	e := f.engine(ScopeLab)
 	if err := e.Tick(f.ctx); err != nil {
 		t.Fatal(err)
@@ -946,20 +946,20 @@ func TestReviewFactsCoverThisPeriodWithoutBackground(t *testing.T) {
 func TestContainerEscapeIsolatesOnlyThatContainer(t *testing.T) {
 	f := setup(t)
 	server := `[{"process":"openxdr-server","port":8081}]`
-	lab := f.host(t, "raid-server-test", "10.1.1.192", tierPtr(entasset.ResponseTierLab), "")
-	core := f.host(t, "openxdr-node1", "10.1.1.198", nil, server)
-	pve := f.host(t, "pve1", "10.1.1.2", tierPtr(entasset.ResponseTierLab), "")
+	lab := f.host(t, "redteam-runner-test", "10.66.1.192", tierPtr(entasset.ResponseTierLab), "")
+	core := f.host(t, "openxdr-node1", "10.66.1.198", nil, server)
+	pve := f.host(t, "pve1", "10.66.1.2", tierPtr(entasset.ResponseTierLab), "")
 	escape := func(name, runtime string) string {
 		return `{"process":{"pid":4242,"name":"nsenter","file":{"path":"/usr/bin/nsenter"},"cmd_line":"nsenter -t 1 -n true"},` +
 			`"container":{"runtime":"` + runtime + `","uid":"e09c4b52ae02","name":"` + name + `"}}`
 	}
-	f.alertOn(t, lab, RuleContainerEscape, 1007, "", escape("metis-dispatch", "docker"))
+	f.alertOn(t, lab, RuleContainerEscape, 1007, "", escape("tester-dispatch", "docker"))
 	f.alertOn(t, core, RuleReleaseAgent, 1007, "", escape("openxdr-ha-patroni-1", "docker"))
 	f.alertOn(t, pve, RuleContainerEscape, 1007, "", escape("vm-101", "qemu"))
 	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	got := f.received("raid-server-test")
+	got := f.received("redteam-runner-test")
 	if len(got) != 1 || got[0].Kind != pb.CommandKind_ISOLATE_CONTAINER || got[0].Target != "e09c4b52ae02" {
 		t.Fatalf("应只隔离发起逃逸的容器：%v", got)
 	}
@@ -979,10 +979,10 @@ func TestContainerEscapeIsolatesOnlyThatContainer(t *testing.T) {
 func TestReverseShellKillsProcessAndBlocksPeer(t *testing.T) {
 	f := setup(t)
 	server := `[{"process":"openxdr-server","port":8081}]`
-	web := f.host(t, "web", "10.1.1.183", nil, "")
-	core := f.host(t, "openxdr-node1", "10.1.1.198", nil, server)
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	core := f.host(t, "openxdr-node1", "10.66.1.198", nil, server)
 	shell := `{"activity_id":99,"process":{"pid":31337,"name":"bash","file":{"path":"/usr/bin/bash"},"cmd_line":"bash -i"},` +
-		`"stdio_socket":{"fd":0,"protocol":"tcp"},"src_endpoint":{"ip":"10.1.1.183","port":50000},"dst_endpoint":{"ip":"203.0.113.9","port":4444}}`
+		`"stdio_socket":{"fd":0,"protocol":"tcp"},"src_endpoint":{"ip":"10.66.1.183","port":50000},"dst_endpoint":{"ip":"203.0.113.9","port":4444}}`
 	f.alertOn(t, web, RuleShellStdio, 1007, "", shell)
 	f.alertOn(t, core, RuleShellStdio, 1007, "", shell)
 	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
@@ -1006,7 +1006,7 @@ func TestFalsePositiveClosureLiftsContainment(t *testing.T) {
 	for _, status := range []string{"false_positive", "closed"} {
 		t.Run(status, func(t *testing.T) {
 			f := setup(t)
-			gw := f.host(t, "gateway", "10.1.1.100", nil, "")
+			gw := f.host(t, "gateway", "10.66.1.100", nil, "")
 			shell := `{"activity_id":99,"process":{"pid":31337,"name":"bash","file":{"path":"/usr/bin/bash"}},` +
 				`"stdio_socket":{"fd":0,"protocol":"tcp"},"dst_endpoint":{"ip":"203.0.113.9","port":1922}}`
 			al := f.alertOn(t, gw, RuleShellStdio, 1007, "", shell)
@@ -1051,7 +1051,7 @@ func TestFalsePositiveClosureLiftsContainment(t *testing.T) {
 // 封锁目标是已登记的管理通道：照样结束进程、照样告警，只是不封这个地址，免得把所有人的运维连接一起断掉
 func TestManagedChannelIsNotBlocked(t *testing.T) {
 	f := setup(t)
-	web := f.host(t, "web", "10.1.1.183", nil, "")
+	web := f.host(t, "web", "10.66.1.183", nil, "")
 	f.client.Fact.Create().SetKind("channel").SetSubject("192.168.206.0/24").SetContent("VPN 运维通道出口").SetCreatedBy("admin").ExecX(f.ctx)
 	shell := `{"activity_id":99,"process":{"pid":31337,"name":"sh","file":{"path":"/bin/sh"}},` +
 		`"stdio_socket":{"fd":0,"protocol":"tcp"},"dst_endpoint":{"ip":"192.168.206.253","port":51022}}`
@@ -1072,7 +1072,7 @@ func TestManagedChannelIsNotBlocked(t *testing.T) {
 // 桥接网络的 compose 部署：宿主机只看得到 docker-proxy，按容器名认平台节点，一律核心
 func TestServerContainerIsCore(t *testing.T) {
 	f := setup(t)
-	h := f.host(t, "yuesheng", "10.9.0.5", nil, `[{"port":8081,"process":"docker-proxy"}]`)
+	h := f.host(t, "appdb", "10.9.0.5", nil, `[{"port":8081,"process":"docker-proxy"}]`)
 	if tier, _, err := EffectiveTier(f.ctx, f.client, h); err != nil || tier != TierProduction {
 		t.Fatal("前提：只有 docker-proxy 时认不出", tier, err)
 	}

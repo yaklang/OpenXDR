@@ -767,7 +767,7 @@ func TestEndpointEvidenceJournalUTCLegacyGuardAndOneTimeUpgrade(t *testing.T) {
 			CommandId: cmd.Id,
 			Status:    pb.CommandResult_SUCCEEDED,
 			ExitCode:  0,
-			Stdout:    "Nov 01 10:14:27 UTC gateway sshd[321]: Accepted publickey for root from 10.1.1.1",
+			Stdout:    "Nov 01 10:14:27 UTC gateway sshd[321]: Accepted publickey for root from 10.66.1.1",
 		})
 	}()
 	resAnchored1, err := svc.CollectEndpointEvidence(ctx, triage.EndpointEvidenceRequest{

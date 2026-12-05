@@ -60,19 +60,19 @@ func addrs(s ...string) []netip.Addr {
 
 func TestClassifyPriority(t *testing.T) {
 	dmz := &ent.Zone{ID: uuid.New(), Name: "DMZ", Kind: zone.KindDmz, Cidrs: []string{"10.1.0.0/16"}}
-	office := &ent.Zone{ID: uuid.New(), Name: "办公网", Kind: zone.KindInternal, Cidrs: []string{"10.1.1.0/24"}}
+	office := &ent.Zone{ID: uuid.New(), Name: "办公网", Kind: zone.KindInternal, Cidrs: []string{"10.66.1.0/24"}}
 	zones := []*ent.Zone{dmz, office}
 
-	if z := Classify(addrs("10.1.1.5"), nil, nil, zones); z.Name != "办公网" || z.Source != "cidr" {
+	if z := Classify(addrs("10.66.1.5"), nil, nil, zones); z.Name != "办公网" || z.Source != "cidr" {
 		t.Fatalf("网段取最长前缀: %+v", z)
 	}
-	if z := Classify(addrs("10.1.1.5"), nil, dmz, zones); z.Name != "DMZ" || z.Source != "manual" {
+	if z := Classify(addrs("10.66.1.5"), nil, dmz, zones); z.Name != "DMZ" || z.Source != "manual" {
 		t.Fatalf("手工指派优先: %+v", z)
 	}
 	if z := Classify(addrs("172.16.0.9"), &Cloud{Provider: "aws", InstanceID: "i-1"}, nil, zones); z.Kind != "cloud" || z.Name != "aws" {
 		t.Fatalf("云元数据其次: %+v", z)
 	}
-	if z := Classify(addrs("100.121.204.45", "10.9.9.9", "fd7a:115c:a1e0::1"), nil, nil, nil); z.Kind != "internal" {
+	if z := Classify(addrs("100.64.0.45", "10.9.9.9", "fd7a:115c:a1e0::1"), nil, nil, nil); z.Kind != "internal" {
 		t.Fatalf("CGNAT 与 ULA 不算公网: %+v", z)
 	}
 	if z := Classify(addrs("10.9.9.9", "8.8.8.8"), nil, nil, nil); z.Kind != "external" {
@@ -94,20 +94,20 @@ func TestExposure(t *testing.T) {
 }
 
 func TestDependencyFiltersNoise(t *testing.T) {
-	own := addrs("10.1.1.2")
+	own := addrs("10.66.1.2")
 	cases := []struct {
 		src, dst string
 		want     bool
 	}{
-		{"10.1.1.2", "10.1.1.32", true},     // 宿主机连内网主机
-		{"10.1.1.2", "8.8.8.8", true},       // 连公网
+		{"10.66.1.2", "10.66.1.32", true},   // 宿主机连内网主机
+		{"10.66.1.2", "8.8.8.8", true},      // 连公网
 		{"172.18.0.3", "172.18.0.4", false}, // 同一网桥上的容器互连
-		{"172.19.0.2", "10.1.1.4", true},    // 容器连出到内网其他主机
-		{"10.1.1.2", "127.0.0.1", false},
-		{"10.1.1.2", "224.0.0.251", false},
-		{"10.1.1.2", "169.254.169.254", false},
-		{"10.1.1.2", "100.100.100.200", false}, // 阿里云实例元数据
-		{"10.1.1.2", "100.100.100.201", true},  // 同在 CGNAT 段的其他地址照常算
+		{"172.19.0.2", "10.66.1.4", true},   // 容器连出到内网其他主机
+		{"10.66.1.2", "127.0.0.1", false},
+		{"10.66.1.2", "224.0.0.251", false},
+		{"10.66.1.2", "169.254.169.254", false},
+		{"10.66.1.2", "100.100.100.200", false}, // 阿里云实例元数据
+		{"10.66.1.2", "100.100.100.201", true},  // 同在 CGNAT 段的其他地址照常算
 	}
 	for _, c := range cases {
 		got := dependency(conn{src: netip.MustParseAddr(c.src), dst: netip.MustParseAddr(c.dst), port: 80, proto: "tcp"}, own)
@@ -122,8 +122,8 @@ func TestDependencyFiltersNoise(t *testing.T) {
 
 // 未指定的源地址换成资产自己的同族地址，私网优先；没有可用地址就不进图谱
 func TestSourceOf(t *testing.T) {
-	own := parseIPs([]string{"127.0.0.1", "100.121.204.45", "10.1.1.2", "fe80::1", "fd7a:115c:a1e0::a37:cc2e"})
-	v4, v6 := netip.MustParseAddr("110.42.47.158"), netip.MustParseAddr("2001:db8::9")
+	own := parseIPs([]string{"127.0.0.1", "100.64.0.45", "10.66.1.2", "fe80::1", "fd7a:115c:a1e0::2d"})
+	v4, v6 := netip.MustParseAddr("198.51.100.200"), netip.MustParseAddr("2001:db8::9")
 	cases := []struct {
 		src  netip.Addr
 		dst  netip.Addr
@@ -131,12 +131,12 @@ func TestSourceOf(t *testing.T) {
 		want string
 	}{
 		{netip.MustParseAddr("192.0.2.1"), v4, own, "192.0.2.1"}, // 正常源地址原样
-		{netip.IPv4Unspecified(), v4, own, "10.1.1.2"},
-		{netip.Addr{}, v4, own, "10.1.1.2"},
-		{netip.IPv6Unspecified(), v6, own, "fd7a:115c:a1e0::a37:cc2e"},
-		{netip.Addr{}, v4, parseIPs([]string{"100.121.204.45"}), "100.121.204.45"}, // 没有私网地址取第一个可用的
-		{netip.Addr{}, v6, parseIPs([]string{"10.1.1.2", "fe80::1"}), ""},          // 没有同族可用地址
-		{netip.Addr{}, v4, nil, ""},                                                // sensor 事件没有资产
+		{netip.IPv4Unspecified(), v4, own, "10.66.1.2"},
+		{netip.Addr{}, v4, own, "10.66.1.2"},
+		{netip.IPv6Unspecified(), v6, own, "fd7a:115c:a1e0::2d"},
+		{netip.Addr{}, v4, parseIPs([]string{"100.64.0.45"}), "100.64.0.45"}, // 没有私网地址取第一个可用的
+		{netip.Addr{}, v6, parseIPs([]string{"10.66.1.2", "fe80::1"}), ""},   // 没有同族可用地址
+		{netip.Addr{}, v4, nil, ""},                                          // sensor 事件没有资产
 	}
 	for _, c := range cases {
 		got, ok := sourceOf(c.src, c.dst, c.own)

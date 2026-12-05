@@ -105,7 +105,7 @@ class RelayHandler(http.server.BaseHTTPRequestHandler):
         body.pop('reasoning_effort', None)
         if provider['alias'] == 'glm53-h20':
             body['chat_template_kwargs'] = {'clear_thinking': True}
-        elif provider['alias'] in ['local-vllm','yuesheng-gpu']:
+        elif provider['alias'] in ['local-vllm','remote-gpu']:
             body['chat_template_kwargs'] = {'enable_thinking': False}
         req = urllib.request.Request(provider['baseUrl'].rstrip('/')+'/chat/completions', data=json.dumps(body).encode(), headers={'Content-Type':'application/json', 'Authorization':'Bearer '+provider.get('apiKey','unused')})
         record = {'messages':body['messages'], 'model':body['model'], 'started':time.time(), 'command_turns':COMMAND_TURNS,'max_tokens':MAX_TOKENS}

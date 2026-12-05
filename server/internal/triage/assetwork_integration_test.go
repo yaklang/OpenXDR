@@ -19,7 +19,7 @@ func TestBuildContextAssetWork(t *testing.T) {
 	ctx, client := testdb.New(t)
 	now := time.Now()
 	g := client.Group.Create().SetName("g").SaveX(ctx)
-	a := client.Asset.Create().SetHostname("blue-server").SetGroupID(g.ID).
+	a := client.Asset.Create().SetHostname("app-d-server").SetGroupID(g.ID).
 		SetListening(json.RawMessage(`[{"addr":"0.0.0.0","port":5555,"proto":"tcp","process":"node","path":"/usr/local/bin/node"},{"addr":"::","port":5555,"proto":"tcp","process":"node","path":"/usr/local/bin/node"}]`)).SetInventoryAt(now).SaveX(ctx)
 	other := client.Asset.Create().SetHostname("elsewhere").SetGroupID(g.ID).SaveX(ctx)
 	f := client.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("smb").SetTitle("SMB 445 源收口").SaveX(ctx)
@@ -35,9 +35,9 @@ func TestBuildContextAssetWork(t *testing.T) {
 
 	// 登记晚于告警入库：告警没打可信来源标记，但登录会话对得上，上下文照样注明
 	ssh := client.Event.Create().SetTs(now).SetClassUID(1007).SetSource("agent").SetAssetID(a.ID).
-		SetRaw(json.RawMessage(`{"process":{"name":"bash"},"login_session":{"user":"root","src_ip":"10.1.1.3","key_fp":"SHA256:ops"}}`)).SaveX(ctx)
+		SetRaw(json.RawMessage(`{"process":{"name":"bash"},"login_session":{"user":"root","src_ip":"10.66.1.3","key_fp":"SHA256:ops"}}`)).SaveX(ctx)
 	client.Alert.Create().SetTs(now).SetRuleID("r2").SetSeverity(4).SetAssetID(a.ID).SetEventID(ssh.ID).SetIncidentID(inc.ID).ExecX(ctx)
-	fp, cidr, user := "SHA256:ops", "10.1.1.3/32", "root"
+	fp, cidr, user := "SHA256:ops", "10.66.1.3/32", "root"
 	client.TrustedSource.Create().SetGroupID(g.ID).SetName("运维钥匙").SetCreatedBy("admin").SetExpiresAt(now.Add(24 * time.Hour)).
 		SetKeyFingerprint(fp).SetSourceCidr(cidr).SetLoginUser(user).ExecX(ctx)
 	client.TrustedSource.Create().SetGroupID(g.ID).SetName("已撤销的").SetCreatedBy("admin").SetExpiresAt(now.Add(24 * time.Hour)).

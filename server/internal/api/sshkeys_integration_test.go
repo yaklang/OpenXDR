@@ -59,8 +59,8 @@ func TestSSHKeysInventoryAndClaimAPI(t *testing.T) {
 				Path:        "/root/.ssh/authorized_keys",
 				KeyType:     "ssh-ed25519",
 				Fingerprint: fp1,
-				Comment:     "kei@foghaven",
-				Options:     []string{`from="10.1.1.0/24"`},
+				Comment:     "ops@ops-pi",
+				Options:     []string{`from="10.66.1.0/24"`},
 			},
 		},
 	}); err != nil {
@@ -76,7 +76,7 @@ func TestSSHKeysInventoryAndClaimAPI(t *testing.T) {
 	// 推进登录时间（90 天内登录应标为 active）
 	obs1 := client.SSHKeyObservation.Query().OnlyX(ctx)
 	loginAt := now.Add(-2 * 24 * time.Hour)
-	client.SSHKeyObservation.UpdateOneID(obs1.ID).SetLastLoginAt(loginAt).SetLastLoginIP("10.1.1.36").ExecX(ctx)
+	client.SSHKeyObservation.UpdateOneID(obs1.ID).SetLastLoginAt(loginAt).SetLastLoginIP("10.66.1.36").ExecX(ctx)
 
 	// 基线之后新出现第二把钥匙（agent 每次上报完整快照，sshd 配置不变）：应产生高危告警并生成待批移除提议，且不自动删除
 	if err := svc.IngestSnapshot(ctx, host.ID, &pb.ReportSSHKeysRequest{
@@ -89,7 +89,7 @@ func TestSSHKeysInventoryAndClaimAPI(t *testing.T) {
 				Path:        "/root/.ssh/authorized_keys",
 				KeyType:     "ssh-ed25519",
 				Fingerprint: fp1,
-				Comment:     "kei@foghaven",
+				Comment:     "ops@ops-pi",
 			},
 			{
 				Account:     "root",
@@ -117,7 +117,7 @@ func TestSSHKeysInventoryAndClaimAPI(t *testing.T) {
 	t.Cleanup(asAna.Close)
 
 	// 分析员不能认领钥匙
-	claimBody := `{"fingerprint":"` + fp1 + `","holder":"user:ana","shared":true,"machine":"Foghaven","purpose":"过渡期共用管理钥匙"}`
+	claimBody := `{"fingerprint":"` + fp1 + `","holder":"user:ana","shared":true,"machine":"ops-pi","purpose":"过渡期共用管理钥匙"}`
 	resp, err := http.Post(asAna.URL+"/api/ssh-keys/claim", "application/json", strings.NewReader(claimBody))
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestSSHKeysInventoryAndClaimAPI(t *testing.T) {
 				Path:        "/root/.ssh/authorized_keys",
 				KeyType:     "ssh-ed25519",
 				Fingerprint: fp1,
-				Comment:     "kei@foghaven",
+				Comment:     "ops@ops-pi",
 			},
 		},
 	}); err != nil {
@@ -198,15 +198,15 @@ func TestSSHKeysInventoryAndClaimAPI(t *testing.T) {
 
 	// 已登记（有在效、非共享钥匙事实）的钥匙新出现：照常告警，但不提议移除——删已登记的运维钥匙只会诱导误批
 	const fp3 = "SHA256:tEASU9i+VK5inO+zsLSji03jAgYb4xB4r/f+YyF3E50"
-	client.Fact.Create().SetKind("key").SetSubject(fp3).SetHolder("integration:foghaven").
-		SetContent("Foghaven 凯伊的每机运维钥").SetSource("human").SetCreatedBy("root").SaveX(ctx)
+	client.Fact.Create().SetKind("key").SetSubject(fp3).SetHolder("integration:ops-pi").
+		SetContent("ops-pi 凯伊的每机运维钥").SetSource("human").SetCreatedBy("root").SaveX(ctx)
 	if err := svc.IngestSnapshot(ctx, host.ID, &pb.ReportSSHKeysRequest{
 		ObservedAtMs:              now.Add(3 * time.Minute).UnixMilli(),
 		AuthorizedKeysCommand:     "/usr/local/bin/keys %u",
 		AuthorizedKeysCommandUser: "nobody",
 		Keys: []*pb.SSHAuthorizedKey{
-			{Account: "root", Path: "/root/.ssh/authorized_keys", KeyType: "ssh-ed25519", Fingerprint: fp1, Comment: "kei@foghaven"},
-			{Account: "root", Path: "/root/.ssh/authorized_keys", KeyType: "ssh-ed25519", Fingerprint: fp3, Comment: "kei@foghaven-20261115"},
+			{Account: "root", Path: "/root/.ssh/authorized_keys", KeyType: "ssh-ed25519", Fingerprint: fp1, Comment: "ops@ops-pi"},
+			{Account: "root", Path: "/root/.ssh/authorized_keys", KeyType: "ssh-ed25519", Fingerprint: fp3, Comment: "ops@ops-pi-20261115"},
 		},
 	}); err != nil {
 		t.Fatalf("已登记钥匙快照入库失败: %v", err)
@@ -243,7 +243,7 @@ func TestSSHKeysBackfillOnceAndUnchangedFastPath(t *testing.T) {
 		SetGroupID(g.ID).
 		SetAssetID(host.ID).
 		SetLoginUser("root").
-		SetSrcIP("10.1.1.10").
+		SetSrcIP("10.66.1.10").
 		SetAuthMethod("publickey").
 		SetKeyFp(fp1).
 		SaveX(ctx)
@@ -253,7 +253,7 @@ func TestSSHKeysBackfillOnceAndUnchangedFastPath(t *testing.T) {
 		SetGroupID(g.ID).
 		SetAssetID(host.ID).
 		SetLoginUser("root").
-		SetSrcIP("10.1.1.36").
+		SetSrcIP("10.66.1.36").
 		SetAuthMethod("publickey").
 		SetKeyFp(fp1).
 		SaveX(ctx)
@@ -309,7 +309,7 @@ func TestSSHKeysBackfillOnceAndUnchangedFastPath(t *testing.T) {
 		t.Fatalf("首次建基线应触发 1 次回填, got=%d", backfillCount)
 	}
 	obs1 := client.SSHKeyObservation.Query().Where(sshkeyobservation.AssetIDEQ(host.ID), sshkeyobservation.FingerprintEQ(fp1)).OnlyX(ctx)
-	if obs1.LastLoginAt == nil || !obs1.LastLoginAt.Equal(latestLogin) || obs1.LastLoginIP != "10.1.1.36" {
+	if obs1.LastLoginAt == nil || !obs1.LastLoginAt.Equal(latestLogin) || obs1.LastLoginIP != "10.66.1.36" {
 		t.Fatalf("ssh_logins 最新登录未正确回填: at=%v ip=%q", obs1.LastLoginAt, obs1.LastLoginIP)
 	}
 	obs2 := client.SSHKeyObservation.Query().Where(sshkeyobservation.AssetIDEQ(host.ID), sshkeyobservation.FingerprintEQ(fp2)).OnlyX(ctx)

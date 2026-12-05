@@ -18,21 +18,21 @@ func TestParsePublickeySession(t *testing.T) {
 		"login_session": map[string]any{
 			"uid":         "sess-1",
 			"user":        "root",
-			"src_ip":      "::ffff:10.1.1.3",
+			"src_ip":      "::ffff:10.66.1.3",
 			"auth_method": "publickey",
 			"key_fp":      fp,
 		},
 	})
 	u, ip, gotFP, uid, ok := parsePublickeySession(raw)
-	if !ok || u != "root" || ip != "10.1.1.3" || gotFP != fp || uid != "sess-1" {
+	if !ok || u != "root" || ip != "10.66.1.3" || gotFP != fp || uid != "sess-1" {
 		t.Fatalf("解析失败: ok=%v u=%q ip=%q fp=%q uid=%q", ok, u, ip, gotFP, uid)
 	}
 
 	bad := []map[string]any{
 		{},
-		{"login_session": map[string]any{"user": "root", "src_ip": "10.1.1.3", "auth_method": "password", "key_fp": fp}},
-		{"login_session": map[string]any{"user": "root", "src_ip": "10.1.1.3", "key_fp": "MD5:aa:bb"}},
-		{"login_session": map[string]any{"user": "", "src_ip": "10.1.1.3", "key_fp": fp}},
+		{"login_session": map[string]any{"user": "root", "src_ip": "10.66.1.3", "auth_method": "password", "key_fp": fp}},
+		{"login_session": map[string]any{"user": "root", "src_ip": "10.66.1.3", "key_fp": "MD5:aa:bb"}},
+		{"login_session": map[string]any{"user": "", "src_ip": "10.66.1.3", "key_fp": fp}},
 		{"login_session": map[string]any{"user": "root", "src_ip": "not-ip", "key_fp": fp}},
 	}
 	for _, m := range bad {

@@ -26,20 +26,20 @@ func TestIntentOwnershipAndCoverage(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	kei, mallory := "integration:kei", "user:mallory"
 	db.Fact.Create().SetKind("key").SetSubject(royal).SetHolder(kei).SetContent("凯伊运维钥匙").SetCreatedBy("admin").ExecX(ctx)
-	db.Fact.Create().SetKind("channel").SetSubject("10.1.1.3/32").SetHolder(kei).SetContent("WireGuard 出口").SetCreatedBy("admin").ExecX(ctx)
+	db.Fact.Create().SetKind("channel").SetSubject("10.66.1.3/32").SetHolder(kei).SetContent("WireGuard 出口").SetCreatedBy("admin").ExecX(ctx)
 	// 过期、停用、别的组的事实都不生效
 	db.Fact.Create().SetKind("asset_role").SetAssetID(host.ID).SetGroupID(g.ID).SetContent("WAF").SetCreatedBy("admin").ExecX(ctx)
 	db.Fact.Create().SetKind("decision").SetSubject("备份").SetGroupID(g.ID).SetContent("过期").SetCreatedBy("admin").SetExpiresAt(now.Add(-time.Hour)).ExecX(ctx)
 	db.Fact.Create().SetKind("decision").SetSubject("备份").SetGroupID(g.ID).SetContent("停用").SetCreatedBy("admin").SetRetiredAt(now).ExecX(ctx)
 	db.Fact.Create().SetKind("decision").SetSubject("别组").SetGroupID(other.ID).SetContent("别组").SetCreatedBy("admin").ExecX(ctx)
 	all := func(uuid.UUID) bool { return true }
-	req := IntentRequest{KeyFingerprint: royal, SourceAddr: "10.1.1.3", Assets: []uuid.UUID{host.ID}, Category: "deploy", StartsAt: now, Duration: time.Hour}
+	req := IntentRequest{KeyFingerprint: royal, SourceAddr: "10.66.1.3", Assets: []uuid.UUID{host.ID}, Category: "deploy", StartsAt: now, Duration: time.Hour}
 
 	if _, err := Register(ctx, db, mallory, "", req, all, nil, now); !errors.Is(err, ErrNotOwner) {
 		t.Fatalf("别人名下的通道不能登记：%v", err)
 	}
 	bad := req
-	bad.SourceAddr = "10.1.1.161"
+	bad.SourceAddr = "10.66.1.161"
 	if _, err := Register(ctx, db, kei, "", bad, all, nil, now); !errors.Is(err, ErrNotOwner) {
 		t.Fatalf("来源不在名下通道里不能登记：%v", err)
 	}
@@ -62,11 +62,11 @@ func TestIntentOwnershipAndCoverage(t *testing.T) {
 	}
 	var notes []string
 	notify := func(_ context.Context, title, body, _ string) error { notes = append(notes, title+body); return nil }
-	in, err := Register(ctx, db, kei, "10.1.1.3", req, all, notify, now)
+	in, err := Register(ctx, db, kei, "10.66.1.3", req, all, notify, now)
 	if err != nil || in.Late || len(notes) != 1 || !strings.Contains(notes[0], "dd") {
 		t.Fatalf("登记应成功并推送：%v %+v %v", err, in, notes)
 	}
-	if mapped, err := Register(ctx, db, kei, "", IntentRequest{KeyFingerprint: royal, SourceAddr: " ::ffff:10.1.1.3 ", Assets: []uuid.UUID{far.ID}, Category: "deploy", StartsAt: now, Duration: time.Hour}, all, nil, now); err != nil || mapped.SourceAddr != "10.1.1.3" {
+	if mapped, err := Register(ctx, db, kei, "", IntentRequest{KeyFingerprint: royal, SourceAddr: " ::ffff:10.66.1.3 ", Assets: []uuid.UUID{far.ID}, Category: "deploy", StartsAt: now, Duration: time.Hour}, all, nil, now); err != nil || mapped.SourceAddr != "10.66.1.3" {
 		t.Fatalf("来源应规范化后存储：%v %+v", err, mapped)
 	} else {
 		db.Intent.DeleteOneID(mapped.ID).ExecX(ctx) // 只验存储，不影响下面的覆盖判定
@@ -79,10 +79,10 @@ func TestIntentOwnershipAndCoverage(t *testing.T) {
 	}
 
 	logins := []Login{
-		{KeyFP: royal, SrcIP: "10.1.1.3", AssetID: host.ID, At: now.Add(10 * time.Minute)},   // 覆盖
-		{KeyFP: royal, SrcIP: "10.1.1.161", AssetID: host.ID, At: now.Add(10 * time.Minute)}, // 来源不对
-		{KeyFP: royal, SrcIP: "10.1.1.3", AssetID: far.ID, At: now.Add(10 * time.Minute)},    // 主机不对
-		{KeyFP: royal, SrcIP: "10.1.1.3", AssetID: host.ID, At: now.Add(2 * time.Hour)},      // 时间窗外
+		{KeyFP: royal, SrcIP: "10.66.1.3", AssetID: host.ID, At: now.Add(10 * time.Minute)},   // 覆盖
+		{KeyFP: royal, SrcIP: "10.66.1.161", AssetID: host.ID, At: now.Add(10 * time.Minute)}, // 来源不对
+		{KeyFP: royal, SrcIP: "10.66.1.3", AssetID: far.ID, At: now.Add(10 * time.Minute)},    // 主机不对
+		{KeyFP: royal, SrcIP: "10.66.1.3", AssetID: host.ID, At: now.Add(2 * time.Hour)},      // 时间窗外
 	}
 	b, err := Lookup(ctx, db, []uuid.UUID{g.ID}, []uuid.UUID{host.ID, far.ID}, logins, now)
 	if err != nil {
@@ -90,7 +90,7 @@ func TestIntentOwnershipAndCoverage(t *testing.T) {
 	}
 	matched := map[uuid.UUID]int{}
 	for _, m := range b.Intents {
-		if m.Login.SrcIP != "10.1.1.3" || m.Login.AssetID != host.ID {
+		if m.Login.SrcIP != "10.66.1.3" || m.Login.AssetID != host.ID {
 			t.Fatalf("不该覆盖：%+v", m.Login)
 		}
 		matched[m.Intent.ID]++

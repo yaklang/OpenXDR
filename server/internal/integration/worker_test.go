@@ -15,7 +15,7 @@ func TestOutboundPolicy(t *testing.T) {
 		want     bool
 	}{
 		{"hooks.example.test", "127.0.0.1", false}, {"hooks.example.test", "169.254.169.254", false},
-		{"hooks.example.test", "100.100.100.200", false}, {"other.test", "10.1.1.1", true},
+		{"hooks.example.test", "100.100.100.200", false}, {"other.test", "10.66.1.1", true},
 		{"other.test", "192.168.1.1", false}, {"hooks.example.test", "192.168.1.1", true},
 		{"hooks.example.test", "::ffff:127.0.0.1", false}, {"public.test", "8.8.8.8", true},
 	} {

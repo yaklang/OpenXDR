@@ -90,7 +90,7 @@ fn lxc_addresses() -> HashMap<std::net::IpAddr, String> {
     out
 }
 
-/// netN 行里的 ip=10.1.1.100/24、ip6=fd00::5/64；dhcp / manual / auto 不是地址
+/// netN 行里的 ip=10.66.1.100/24、ip6=fd00::5/64；dhcp / manual / auto 不是地址
 fn conf_addresses(text: &str) -> Vec<std::net::IpAddr> {
     text.lines()
         .take_while(|l| !l.starts_with('['))
@@ -497,12 +497,12 @@ mod tests {
 
     #[test]
     fn lxc_conf_addresses() {
-        let conf = "hostname: gw\nnet0: name=eth0,bridge=vmbr0,gw=10.1.1.1,hwaddr=BC:24:11:00:00:01,ip=10.1.1.100/24,type=veth\nnet1: name=eth1,bridge=vmbr1,ip=dhcp,ip6=fd00::5/64\n[snap]\nnet0: name=eth0,ip=10.9.9.9/24\n";
+        let conf = "hostname: gw\nnet0: name=eth0,bridge=vmbr0,gw=10.66.1.1,hwaddr=BC:24:11:00:00:01,ip=10.66.1.100/24,type=veth\nnet1: name=eth1,bridge=vmbr1,ip=dhcp,ip6=fd00::5/64\n[snap]\nnet0: name=eth0,ip=10.9.9.9/24\n";
         let got: Vec<String> = conf_addresses(conf)
             .iter()
             .map(|ip| ip.to_string())
             .collect();
-        assert_eq!(got, ["10.1.1.100", "fd00::5"]);
+        assert_eq!(got, ["10.66.1.100", "fd00::5"]);
     }
 
     #[test]
@@ -522,10 +522,10 @@ mod tests {
                 "CMD",
                 "pg_isready",
                 "-U",
-                "yuesheng"
+                "appdb"
             ])))
             .as_deref(),
-            Some("pg_isready -U yuesheng")
+            Some("pg_isready -U appdb")
         );
         // 镜像用 SHELL 指令换了 shell，dockerd 用它执行 CMD-SHELL
         let mut bash = hc(serde_json::json!(["CMD-SHELL", "curl -f localhost"]));

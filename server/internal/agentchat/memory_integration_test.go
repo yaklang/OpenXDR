@@ -48,12 +48,12 @@ func TestRememberAndForget(t *testing.T) {
 	if _, err := call("remember", `{"content":"`+strings.Repeat("长", 501)+`"}`); err == nil {
 		t.Fatal("超长应拒绝")
 	}
-	human := db.Memory.Create().SetGroupID(group.ID).SetContent("10.1.1.100 是网关容器").SetSource("human").SetAuthor("admin").SaveX(ctx)
+	human := db.Memory.Create().SetGroupID(group.ID).SetContent("10.66.1.100 是网关容器").SetSource("human").SetAuthor("admin").SaveX(ctx)
 	if _, err := call("forget", `{"id":"`+human.ID.String()+`"}`); err == nil {
 		t.Fatal("人工记忆不能被 AI 删除")
 	}
 	// AI 重记人工写过的内容：只提示已有，不动人工记忆
-	if out, _ := call("remember", `{"content":"10.1.1.100 是网关容器"}`); !strings.Contains(out, "exists") {
+	if out, _ := call("remember", `{"content":"10.66.1.100 是网关容器"}`); !strings.Contains(out, "exists") {
 		t.Fatalf("与人工记忆重复应提示已有: %s", out)
 	}
 	if m := db.Memory.GetX(ctx, human.ID); m.UpdatedAt.Sub(human.UpdatedAt).Abs() > time.Millisecond || m.Source != "human" {
@@ -64,7 +64,7 @@ func TestRememberAndForget(t *testing.T) {
 	if err != nil || len(items) != 2 || items[0]["source"] != "human" || items[1]["host"] != "pve1" {
 		t.Fatalf("记忆列表应人工在前、带主机名: %+v %v", items, err)
 	}
-	if out, err := call("memories", `{}`); err != nil || !strings.Contains(out, "每天 04:30 跑端口巡检脚本") || !strings.Contains(out, "10.1.1.100 是网关容器") {
+	if out, err := call("memories", `{}`); err != nil || !strings.Contains(out, "每天 04:30 跑端口巡检脚本") || !strings.Contains(out, "10.66.1.100 是网关容器") {
 		t.Fatalf("实时列表应包含刚写的记忆: %s %v", out, err)
 	}
 	data, err := s.contextData(ctx, session)

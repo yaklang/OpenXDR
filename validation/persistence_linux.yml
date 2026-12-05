@@ -134,7 +134,7 @@ cases:
 
   - name: 良性对照：docker 自动加载内核树里的 br_netfilter
     technique: T1547.006
-    source: 生产 raid-server / blue-server（docker 启动建网桥）
+    source: 生产 redteam-runner / app-d-server（docker 启动建网桥）
     class: 1005
     os: linux
     event:
@@ -147,7 +147,7 @@ cases:
 
   - name: 良性对照：ss -u 按需加载内核树里压缩形态的 udp_diag
     technique: T1547.006
-    source: 生产 uos-server（巡检 ss -ulnH）
+    source: 生产 lab-host（巡检 ss -ulnH）
     class: 1005
     os: linux
     event:
@@ -160,7 +160,7 @@ cases:
 
   - name: 良性对照：nftables/iptables 按需加载内核树里的 ip_set
     technique: T1547.006
-    source: 生产 SoulStream-server / openxdr-node1（modprobe 由内核 request_module 拉起）
+    source: 生产 app-b-server / openxdr-node1（modprobe 由内核 request_module 拉起）
     class: 1005
     os: linux
     event:

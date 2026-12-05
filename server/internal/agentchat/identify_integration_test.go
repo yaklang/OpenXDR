@@ -17,7 +17,7 @@ func TestIdentifyService(t *testing.T) {
 	ctx, db := testdb.New(t)
 	group := db.Group.Create().SetName("g").SaveX(ctx)
 	other := db.Group.Create().SetName("o").SaveX(ctx)
-	listen := json.RawMessage(`[{"proto":"udp","addr":"10.1.1.2","port":5405,"process":"corosync"}]`)
+	listen := json.RawMessage(`[{"proto":"udp","addr":"10.66.1.2","port":5405,"process":"corosync"}]`)
 	host := db.Asset.Create().SetHostname("pve1").SetGroupID(group.ID).SetListening(listen).SaveX(ctx)
 	stranger := db.Asset.Create().SetHostname("x").SetGroupID(other.ID).SetListening(listen).SaveX(ctx)
 	session := db.AgentSession.Create().SetKind("chat").SetGroupID(group.ID).SetInitiator("kei").

@@ -27,7 +27,7 @@ func TestRetirementReviewUsesVerifiedDecisionWithoutReplacingEvidence(t *testing
 		t.Fatal(err)
 	}
 	s := db.AgentSession.GetX(ctx, d.SessionID)
-	c := db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCmd("systemctl show worker.service").SetCreatedAt(s.CreatedAt.Add(time.Microsecond)).SetCompletedAt(time.Now()).SetStatus("succeeded").SetExitCode(0).SetStdout("Id=worker.service\nActiveState=inactive\nUnitFileState=disabled\nmetis.service ActiveState=active").SaveX(ctx)
+	c := db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCmd("systemctl show worker.service").SetCreatedAt(s.CreatedAt.Add(time.Microsecond)).SetCompletedAt(time.Now()).SetStatus("succeeded").SetExitCode(0).SetStdout("Id=worker.service\nActiveState=inactive\nUnitFileState=disabled\ntester.service ActiveState=active").SaveX(ctx)
 	revoke, calls := false, 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

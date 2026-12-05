@@ -71,4 +71,4 @@ cases:
     event:
       process:
         name: bash
-        cmd_line: "timeout 3 bash -c \"echo > /dev/tcp/10.1.1.11/22\""
+        cmd_line: "timeout 3 bash -c \"echo > /dev/tcp/10.66.1.11/22\""

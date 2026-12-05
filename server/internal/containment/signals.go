@@ -25,7 +25,7 @@ const intelMinSeverity = 4
 const RuleDatabaseShell = "8b0f2e64-5c1a-4d7e-9a35-2f6c1d8e4b70"
 
 // RuleContainerEscape rules/lnx_container_namespace_escape.yml：容器里的进程用 nsenter / unshare 或经 /proc/1/root
-// 跳进宿主机命名空间。2026-11-02~03 uos-server 靶场容器失陷时 7 次命中都是真阳性
+// 跳进宿主机命名空间。2026-11-02~03 lab-host 靶场容器失陷时 7 次命中都是真阳性
 const RuleContainerEscape = "f14885ca-a2d8-4fca-987f-03d994d85d1a"
 
 // RuleReleaseAgent rules/falco/release_agent_container_escape.yml：容器里改写或探查 cgroup release_agent

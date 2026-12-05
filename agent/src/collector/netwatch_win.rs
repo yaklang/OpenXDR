@@ -313,21 +313,21 @@ mod tests {
     fn direction_follows_initiator() {
         let raw = Raw {
             pid: 3056,
-            local: "10.1.1.173".parse().unwrap(),
+            local: "10.66.1.173".parse().unwrap(),
             lport: 18080,
-            remote: "10.1.1.2".parse().unwrap(),
+            remote: "10.66.1.2".parse().unwrap(),
             rport: 51000,
         };
         let known = || (uuid::Uuid::new_v4(), Some("svc.exe".into()), None, None);
         let inbound = netwatch::conn_event("a", &conn_info(Kind::TcpIn, &raw, known()));
-        assert_eq!(inbound.conn_tuple, "tcp:10.1.1.2:51000>10.1.1.173:18080");
+        assert_eq!(inbound.conn_tuple, "tcp:10.66.1.2:51000>10.66.1.173:18080");
         let v: serde_json::Value = serde_json::from_str(&inbound.raw_json).unwrap();
         assert_eq!(v["connection_info"]["direction"], "inbound");
         assert_eq!(v["process"]["pid"], 3056);
 
         dnsnames::remember("svc.example", raw.remote, Duration::from_secs(60));
         let udp = netwatch::conn_event("a", &conn_info(Kind::UdpOut, &raw, known()));
-        assert_eq!(udp.conn_tuple, "udp:10.1.1.173:18080>10.1.1.2:51000");
+        assert_eq!(udp.conn_tuple, "udp:10.66.1.173:18080>10.66.1.2:51000");
         let v: serde_json::Value = serde_json::from_str(&udp.raw_json).unwrap();
         assert_eq!(v["connection_info"]["direction"], "outbound");
         assert_eq!(v["dst_endpoint"]["hostname"], "svc.example");

@@ -19,7 +19,7 @@ import (
 func TestSealBindsAgentAndExpiry(t *testing.T) {
 	h := NewHub(nil, true)
 	agent := uuid.New()
-	plain := &pb.Command{Id: uuid.NewString(), Kind: pb.CommandKind_BLOCK_NETWORK, Target: "10.1.1.170"}
+	plain := &pb.Command{Id: uuid.NewString(), Kind: pb.CommandKind_BLOCK_NETWORK, Target: "10.66.1.170"}
 	sealed, err := h.seal(agent, plain)
 	if err != nil {
 		t.Fatal(err)

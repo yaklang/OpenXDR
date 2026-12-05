@@ -15,7 +15,7 @@
   "server/internal/triage/scope.go": "3f93ad6e5e259fd60d0c85d9d4cc3e37c50180c6b588de069f52950f1a197c09",
   "server/internal/triage/tool_scope_integration_test.go": "74af8744629ed5adeec5cfbaeb5b0fdf7f443784cadb1ec6a60090c2c0ad35d3",
   "server/internal/triage/collection_evidence.go": "cd4b85b42650d7ae6e2ac67ad95f8f172118fcec9984bd2045a767cc2e1a60d1",
-  "server/internal/triage/coverage_integration_test.go": "b1d24242d3253642b0e2d86d795f2e83adb12c0b4b27f99bbbc325854604bf12",
+  "server/internal/triage/coverage_integration_test.go": "c1fd0d9cba8e8319253585c59aff06e685193731b2b1544d2d2d626511c8aef8",
   "server/internal/triage/runs_integration_test.go": "7c6295a6c38e6d86c7176b13a701c7e4aeff3fb42ceb5611322bcef66f13b4cd",
   "server/internal/triage/actions_test.go": "798bb934a5e430257d3ca8393ff658371a0fc3d8e0716b57ba4695092122dfb5",
   "server/internal/triage/verdict_integration_test.go": "bea2756a07e8b7b0c0832628b40fc9d9281427d514da500a37444d2eb1a9e598",

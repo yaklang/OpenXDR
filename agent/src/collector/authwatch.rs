@@ -442,11 +442,11 @@ mod tests {
     #[test]
     fn parses_sshd_messages() {
         let (r, failed) = parse_sshd(
-            "Accepted publickey for root from 10.1.1.35 port 51234 ssh2: ED25519 SHA256:abc",
+            "Accepted publickey for root from 10.66.1.35 port 51234 ssh2: ED25519 SHA256:abc",
         )
         .expect("应解析成功登录");
         assert!(!failed);
-        assert_eq!((r.user.as_str(), r.host.as_str()), ("root", "10.1.1.35"));
+        assert_eq!((r.user.as_str(), r.host.as_str()), ("root", "10.66.1.35"));
 
         let (r, failed) = parse_sshd("Failed password for alice from 1.2.3.4 port 22 ssh2")
             .expect("应解析失败登录");
@@ -464,7 +464,7 @@ mod tests {
             "无效用户已由 Invalid user 计过"
         );
         assert!(parse_sshd("pam_unix(sshd:session): session opened for user root").is_none());
-        assert!(parse_sshd("Connection closed by 10.1.1.35 port 51234").is_none());
+        assert!(parse_sshd("Connection closed by 10.66.1.35 port 51234").is_none());
     }
 
     /// 绑定会话只认内核凭据：MESSAGE 与标识谁都能写（logger -t sshd），_UID/_COMM 不能
@@ -472,7 +472,7 @@ mod tests {
     fn journal_entry_trusts_kernel_credentials_only() {
         let line = |uid: &str, comm: &str| {
             serde_json::json!({
-                "MESSAGE": "Accepted publickey for root from 10.1.1.35 port 1 ssh2",
+                "MESSAGE": "Accepted publickey for root from 10.66.1.35 port 1 ssh2",
                 "SYSLOG_IDENTIFIER": "sshd",
                 "_PID": "4242",
                 "_UID": uid,

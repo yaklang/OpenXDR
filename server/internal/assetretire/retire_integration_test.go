@@ -24,7 +24,7 @@ func TestRetireAutoClosesIncidentsAndSweepCatchesStragglers(t *testing.T) {
 	g := db.Group.Create().SetName("ops").SaveX(ctx)
 	gym := db.Asset.Create().SetHostname("gym").SetGroupID(g.ID).SaveX(ctx)
 	testLinux := db.Asset.Create().SetHostname("openxdr-test-linux").SetGroupID(g.ID).SaveX(ctx)
-	activeHost := db.Asset.Create().SetHostname("zachary-dev").SetGroupID(g.ID).SaveX(ctx)
+	activeHost := db.Asset.Create().SetHostname("dev-1").SetGroupID(g.ID).SaveX(ctx)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	newInc := func(status string, hosts ...*uuid.UUID) *ent.Incident {
@@ -143,12 +143,12 @@ func TestRetireClosesFindingsAndQuestionsAndSweepCatchesStragglers(t *testing.T)
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("ops").SaveX(ctx)
 	gym := db.Asset.Create().SetHostname("gym").SetGroupID(g.ID).SaveX(ctx)
-	lizhen := db.Asset.Create().SetHostname("lizhen-dev").SetGroupID(g.ID).SaveX(ctx)
-	activeHost := db.Asset.Create().SetHostname("zachary-dev").SetGroupID(g.ID).SaveX(ctx)
+	dev2 := db.Asset.Create().SetHostname("dev-2").SetGroupID(g.ID).SaveX(ctx)
+	activeHost := db.Asset.Create().SetHostname("dev-1").SetGroupID(g.ID).SaveX(ctx)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	fGym := db.Finding.Create().SetGroupID(g.ID).SetAssetID(gym.ID).SetKey("collect:silent").SetTitle("gym 失联").SetStatus("open").SaveX(ctx)
-	fActive := db.Finding.Create().SetGroupID(g.ID).SetAssetID(activeHost.ID).SetKey("collect:silent").SetTitle("zachary-dev 失联").SetStatus("open").SaveX(ctx)
+	fActive := db.Finding.Create().SetGroupID(g.ID).SetAssetID(activeHost.ID).SetKey("collect:silent").SetTitle("dev-1 失联").SetStatus("open").SaveX(ctx)
 
 	qGymOwner := db.Question.Create().SetKind("owner").SetSubjectKind("asset").SetSubject(gym.ID.String()).
 		SetGroupIds([]uuid.UUID{g.ID}).SetFindingIds([]uuid.UUID{fGym.ID}).SetStatus("open").SetCreatedBy("system").SaveX(ctx)
@@ -188,9 +188,9 @@ func TestRetireClosesFindingsAndQuestionsAndSweepCatchesStragglers(t *testing.T)
 	}
 
 	// 模拟生产存量：资产早已退役，但历史待办与问题仍处于 open，兜底循环 Sweep 应一次收口
-	db.Asset.UpdateOneID(lizhen.ID).SetRetiredAt(now.Add(-24 * time.Hour)).SetRetiredBy("admin").SetRetiredReason("旧开发机回收").ExecX(ctx)
-	fStraggler := db.Finding.Create().SetGroupID(g.ID).SetAssetID(lizhen.ID).SetKey("disk-full").SetTitle("磁盘告警").SetStatus("open").SaveX(ctx)
-	qStraggler := db.Question.Create().SetKind("policy").SetSubjectKind("asset").SetSubject(lizhen.ID.String()).
+	db.Asset.UpdateOneID(dev2.ID).SetRetiredAt(now.Add(-24 * time.Hour)).SetRetiredBy("admin").SetRetiredReason("旧开发机回收").ExecX(ctx)
+	fStraggler := db.Finding.Create().SetGroupID(g.ID).SetAssetID(dev2.ID).SetKey("disk-full").SetTitle("磁盘告警").SetStatus("open").SaveX(ctx)
+	qStraggler := db.Question.Create().SetKind("policy").SetSubjectKind("asset").SetSubject(dev2.ID.String()).
 		SetGroupIds([]uuid.UUID{g.ID}).SetStatus("open").SetCreatedBy("system").SaveX(ctx)
 
 	swept, err := (&Closer{DB: db}).Sweep(ctx, now.Add(time.Minute))

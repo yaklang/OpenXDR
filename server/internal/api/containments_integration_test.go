@@ -31,7 +31,7 @@ func TestContainmentsListAndLift(t *testing.T) {
 	client.GroupMember.Create().SetGroupID(group.ID).SetUserID(ana.ID).SetRole("analyst").SaveX(ctx)
 
 	alertID := uuid.New()
-	block := client.Containment.Create().SetAssetID(web.ID).SetGroupID(group.ID).SetKind("block_network").SetTarget("10.1.1.170").
+	block := client.Containment.Create().SetAssetID(web.ID).SetGroupID(group.ID).SetKind("block_network").SetTarget("10.66.1.170").
 		SetKey("k1").SetSignal("xdr:internal-lateral-spray").SetAlertID(alertID).SetSourceAssetID(rng.ID).
 		SetRole("victim").SetState("active").SetReason("封锁来源").SaveX(ctx)
 	kill := client.Containment.Create().SetAssetID(web.ID).SetGroupID(group.ID).SetKind("kill_process").SetTarget(uuid.NewString()).
@@ -78,7 +78,7 @@ func TestContainmentsListAndLift(t *testing.T) {
 		t.Fatalf("analyst 解除: %d", code)
 	}
 	c := <-inbox
-	if c.Target != "10.1.1.170" {
+	if c.Target != "10.66.1.170" {
 		t.Fatalf("应下发 unblock: %v", c)
 	}
 	got := client.Containment.GetX(ctx, block.ID)

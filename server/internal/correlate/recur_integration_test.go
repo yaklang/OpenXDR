@@ -44,7 +44,7 @@ func (f *recurFixture) alert(asset uuid.UUID, ts time.Time, ruleID string, sev i
 // scan 情报 IP 对本机 443 的一次入站连接
 func (f *recurFixture) scan(asset uuid.UUID, ts time.Time, ip string) *ent.Alert {
 	raw := `{"connection_info":{"direction":"inbound"},"src_endpoint":{"ip":"` + ip +
-		`","port":63625},"dst_endpoint":{"ip":"10.1.1.100","port":443},"container":{"runtime":"lxc","uid":"100","name":"gateway"}}`
+		`","port":63625},"dst_endpoint":{"ip":"10.66.1.100","port":443},"container":{"runtime":"lxc","uid":"100","name":"gateway"}}`
 	return f.alert(asset, ts, "intel:ip:"+ip, 3, 4001, raw)
 }
 
@@ -264,7 +264,7 @@ func TestRecurrenceCoarseKeepsApart(t *testing.T) {
 	hostB := f.asset("pve2")
 	base := time.Now().Add(-20 * time.Hour)
 
-	shell := f.proc(hostA, base, "r-shell", "root", "/usr/bin/bash", "/usr/sbin/sshd", "bash -c 'for p in 22 80; do echo > /dev/tcp/10.1.1.10/$p; done'")
+	shell := f.proc(hostA, base, "r-shell", "root", "/usr/bin/bash", "/usr/sbin/sshd", "bash -c 'for p in 22 80; do echo > /dev/tcp/10.66.1.10/$p; done'")
 	pgrep := f.proc(hostB, base, "r-pgrep", "root", "/usr/bin/pgrep", "/usr/sbin/cron", "pgrep -a agent")
 	f.batch()
 

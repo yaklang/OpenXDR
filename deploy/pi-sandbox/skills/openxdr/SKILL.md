@@ -48,7 +48,7 @@ xdr memories                                # 本组长期记忆（实时，含�
 xdr remember pve1 '每天 04:30 cron 跑 /root/port-check.sh，用 /dev/tcp 探测内网端口，是例行巡检'
 xdr remember - '10.0.0.100 是宿主机上的 LXC 容器（反代网关），不是独立主机'
 xdr forget <记忆 id>                         # 删掉被现场证据推翻的 AI 记忆
-xdr suppress pve1 8f1d3b56-7a29-4e03-b5c8-1d4f9e2a7b60 'VM100 vpn-proxy 每天 10:58 解析订阅域名，例行业务' 30 'query.hostname$=.doggygo.top'
+xdr suppress pve1 8f1d3b56-7a29-4e03-b5c8-1d4f9e2a7b60 '代理网关每天 10:58 解析订阅域名，例行业务' 30 'query.hostname$=.sub.example.net'
 xdr suppress pve1 5d0f6b6e-3c43-4a8e-9a54-2f8e2c7d1b90 'Termix 面板每分钟 SSH 健康检查' 30 'process.cmd_line~=__TERMIX_EXIT' 'dst_endpoint.port=22'
 xdr propose-close <事件 id> false_positive|authorized|closed '误报/授权活动/属实处置：……（定性、关键证据、依据）' <报告 id>
 xdr report 'pve1 磁盘排查' '根分区 93%，journal 占 11G，可清理' report.md [级别]   # 标题、一句话结论、正文；级别 ok 只存档不推送 / attention（默认）/ urgent

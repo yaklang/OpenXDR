@@ -553,13 +553,13 @@ mod tests {
 
     /// 真机验证（管理员、Windows 11 / Server 2022 6B+）：抓所有网卡，自己连一次网关的 TCP 端口，
     /// 要收到帧且其中有这条连接的包。`cargo test --target x86_64-pc-windows-gnu --no-run` 编出测试程序后在目标机上
-    /// `<测试程序> --ignored pktmon_sees_live_traffic --nocapture`；OPENXDR_TEST_TARGET 指定连谁（默认 10.1.1.1:80）
+    /// `<测试程序> --ignored pktmon_sees_live_traffic --nocapture`；OPENXDR_TEST_TARGET 指定连谁（默认 10.66.1.1:80）
     #[cfg(windows)]
     #[test]
     #[ignore = "需要管理员与带 Packet Monitor 实时 API 的 Windows"]
     fn pktmon_sees_live_traffic() {
         let target: std::net::SocketAddr = std::env::var("OPENXDR_TEST_TARGET")
-            .unwrap_or_else(|_| "10.1.1.1:80".into())
+            .unwrap_or_else(|_| "10.66.1.1:80".into())
             .parse()
             .unwrap();
         let mut cap = PktMon::open("all").unwrap();

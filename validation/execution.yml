@@ -38,7 +38,7 @@ cases:
     event:
       process:
         name: bash
-        cmd_line: "/usr/bin/bash -lc for hp in 10.1.1.11 10.1.1.30; do for p in 22 80 443; do timeout 3 bash -c \"echo > /dev/tcp/$hp/$p\" 2>/dev/null && echo \"$hp:$p OPEN\" || echo \"$hp:$p CLOSED\"; done; done"
+        cmd_line: "/usr/bin/bash -lc for hp in 10.66.1.11 10.66.1.30; do for p in 22 80 443; do timeout 3 bash -c \"echo > /dev/tcp/$hp/$p\" 2>/dev/null && echo \"$hp:$p OPEN\" || echo \"$hp:$p CLOSED\"; done; done"
 
   - name: 高位 fd 196 反弹 shell
     source: 常见变体（PayloadsAllTheThings）
@@ -178,7 +178,7 @@ cases:
           name: postgres
           file:
             path: /usr/lib/postgresql/16/bin/postgres
-          cmd_line: "postgres: postgres openxdr 10.1.1.170(41866) COPY"
+          cmd_line: "postgres: postgres openxdr 10.66.1.170(41866) COPY"
 
   - name: MySQL UDF 拉起 bash
     source: 常见手法（lib_mysqludf_sys sys_exec）
@@ -196,7 +196,7 @@ cases:
             path: /usr/sbin/mysqld
 
   - name: PostgreSQL 启动时 locale -a 不是命令执行（良性对照）
-    source: 生产事件 raid-server-test 2026-11-03
+    source: 生产事件 redteam-runner-test 2026-11-03
     class: 1007
     os: linux
     expect: undetected

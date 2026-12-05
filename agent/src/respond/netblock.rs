@@ -796,16 +796,16 @@ mod tests {
     #[test]
     fn refuses_wide_loopback_and_server() {
         let net = |s: &str| parse_target(s).unwrap().1;
-        let server = [("10.1.1.199".parse().unwrap(), "server 地址")];
+        let server = [("10.66.1.199".parse().unwrap(), "server 地址")];
         assert!(check(&net("10.0.0.0/8"), &server).is_err(), "过宽");
         assert!(check(&net("127.0.0.1"), &server).is_err(), "回环");
         assert!(check(&net("0.0.0.0/16"), &server).is_err(), "未指定");
         assert!(
-            check(&net("10.1.0.0/16"), &server)
+            check(&net("10.66.0.0/16"), &server)
                 .unwrap_err()
                 .contains("server")
         );
-        assert!(check(&net("10.1.1.199"), &server).is_err());
+        assert!(check(&net("10.66.1.199"), &server).is_err());
         assert!(check(&net("45.9.148.0/24"), &server).is_ok());
         assert!(check(&net("2001:db8::/32"), &[]).is_err());
     }

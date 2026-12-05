@@ -82,7 +82,7 @@ var codeExts = map[string]bool{
 	".sum": true, ".mod": true, ".lock": true, ".c": true, ".h": true, ".py": true,
 }
 
-var internalDomainMarkers = []string{"internal", "node", "yuzhian", "local", "lan", "corp", "intra"}
+var internalDomainMarkers = []string{"internal", "node", "local", "lan", "corp", "intra"}
 
 // LoadSnapshot 从数据库加载纳管资产及有效 asset_role 事实，构建确定性匹配快照。
 func LoadSnapshot(ctx context.Context, db *ent.Client, now time.Time) (*Snapshot, error) {

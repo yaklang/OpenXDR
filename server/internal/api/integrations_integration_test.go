@@ -138,7 +138,7 @@ func TestOutboundAllowSettings(t *testing.T) {
 	if w := call("PUT", map[string]any{"entries": []string{"https://desk.example"}}, admin); w.Code != 400 {
 		t.Fatal("接受了非域名/CIDR", w.Code)
 	}
-	if w := call("PUT", map[string]any{"entries": []string{" Desk.Internal ", "10.1.0.0/16", "desk.internal"}}, admin); w.Code != 200 {
+	if w := call("PUT", map[string]any{"entries": []string{" Desk.Internal ", "10.66.0.0/16", "desk.internal"}}, admin); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	policy, err := allow.Policy(ctx)

@@ -30,7 +30,7 @@ func TestRepeatsDoNotRetriage(t *testing.T) {
 		{ID: "r-other", Tactics: []string{"execution"}},
 		{ID: "r-cred", Tactics: []string{"credential-access"}},
 	}
-	hostA, hostB := f.asset("dynamicdefend-v2"), f.asset("uos-server")
+	hostA, hostB := f.asset("app-c-v2"), f.asset("lab-host")
 	base := time.Now().Add(-time.Hour)
 	at := func(m int) time.Time { return base.Add(time.Duration(m) * time.Minute) }
 	health := func(host uuid.UUID, m int, cmd string) *ent.Alert {

@@ -123,7 +123,7 @@ func TestAPIIntelCreate(t *testing.T) {
 
 	// 私网/回环 IP 与越界 severity 拒绝
 	for _, body := range []string{
-		`{"kind":"ip","value":"10.1.1.5"}`,
+		`{"kind":"ip","value":"10.66.1.5"}`,
 		`{"kind":"ip","value":"127.0.0.1"}`,
 		`{"kind":"ip","value":"5.6.7.9","severity":6}`,
 	} {

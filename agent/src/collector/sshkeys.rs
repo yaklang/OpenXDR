@@ -1265,8 +1265,8 @@ mod tests {
 
         let content = format!(
             "# comment line\n\n\
-             ssh-ed25519 {b64} kei@foghaven\n\
-             from=\"10.1.1.1,10.1.1.2\",command=\"echo ssh-ed25519 \\\"fake\\\"\",cert-authority,no-pty ssh-ed25519 {b64} ops key\n\
+             ssh-ed25519 {b64} ops@ops-pi\n\
+             from=\"10.66.1.1,10.66.1.2\",command=\"echo ssh-ed25519 \\\"fake\\\"\",cert-authority,no-pty ssh-ed25519 {b64} ops key\n\
              malformed line without valid key\n\
              ssh-ed25519 AAAAB3NzaC1yc2E=\n"
         );
@@ -1275,7 +1275,7 @@ mod tests {
 
         assert_eq!(parsed[0].key_type, "ssh-ed25519");
         assert_eq!(parsed[0].fingerprint, fp);
-        assert_eq!(parsed[0].comment, "kei@foghaven");
+        assert_eq!(parsed[0].comment, "ops@ops-pi");
         assert!(parsed[0].options.is_empty());
 
         assert_eq!(parsed[1].key_type, "ssh-ed25519");
@@ -1284,7 +1284,7 @@ mod tests {
         assert_eq!(
             parsed[1].options,
             vec![
-                "from=\"10.1.1.1,10.1.1.2\"",
+                "from=\"10.66.1.1,10.66.1.2\"",
                 "command=\"echo ssh-ed25519 \\\"fake\\\"\"",
                 "cert-authority",
                 "no-pty",

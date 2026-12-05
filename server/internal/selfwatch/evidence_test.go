@@ -9,7 +9,7 @@ import (
 )
 
 func TestConfigEvidenceRedactsSecretsAndRetainsRisk(t *testing.T) {
-	before := json.RawMessage(`{"ttl":30,"postgresql":{"pg_hba":["host all secretuser 10.1.1.197/32 scram-sha-256"],"parameters":{"ssl":"on","archive_command":"SECRET-OLD-COMMAND"}},"SECRET-KEY":"SECRET-OLD-VALUE"}`)
+	before := json.RawMessage(`{"ttl":30,"postgresql":{"pg_hba":["host all secretuser 10.66.1.197/32 scram-sha-256"],"parameters":{"ssl":"on","archive_command":"SECRET-OLD-COMMAND"}},"SECRET-KEY":"SECRET-OLD-VALUE"}`)
 	after := json.RawMessage(`{"ttl":60,"postgresql":{"pg_hba":["host all secretuser 0.0.0.0/0 trust ldapbindpasswd=SECRET-HBA","host all secretuser ::/0 trust"],"parameters":{"ssl":"off","archive_command":"SECRET-NEW-COMMAND"}},"SECRET-KEY":"SECRET-NEW-VALUE"}`)
 	now := time.Date(2026, 11, 5, 10, 0, 0, 0, time.FixedZone("CST", 8*3600))
 	e := changeEvidence(before, after, now)
@@ -103,13 +103,13 @@ func TestHBASummaryCanonicalNetworksAndMasks(t *testing.T) {
 	}{
 		{"host all all 0.0.0.0 0.0.0.0 trust", "0.0.0.0/0", true, false},
 		{"host all all 0.0.0.0 255.255.255.255 trust", "0.0.0.0/32", false, false},
-		{"host all all 10.1.1.17 255.255.255.0 trust", "10.1.1.0/24", false, false},
-		{"host all all 10.1.1.17/0 trust", "0.0.0.0/0", true, false},
+		{"host all all 10.66.1.17 255.255.255.0 trust", "10.66.1.0/24", false, false},
+		{"host all all 10.66.1.17/0 trust", "0.0.0.0/0", true, false},
 		{"host all all 0:0:0:0:0:0:0:0/0 trust", "::/0", true, false},
 		{"host all all 2001:db8::1 :: trust", "::/0", true, false},
 		{"host all all 2001:db8::17 ffff:ffff:ffff:ffff:: trust", "2001:db8::/64", false, false},
 		{"host all all 127.0.0.1 trust", "127.0.0.1/32", false, false},
-		{"host all all 10.1.1.17 255.0.255.0 trust", "", false, true},
+		{"host all all 10.66.1.17 255.0.255.0 trust", "", false, true},
 		{"host all all 2001:db8::1 ffff:0:ffff:: trust", "", false, true},
 		{"host all all 0.0.0.0 :: trust", "", false, true},
 		{"host all all fe80::1%eth0 :: trust", "", false, true},

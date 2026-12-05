@@ -75,7 +75,7 @@ mod tests {
         let inner = Command {
             id: "inner".into(),
             kind: CommandKind::BlockNetwork as i32,
-            target: "10.1.1.170".into(),
+            target: "10.66.1.170".into(),
             ..Default::default()
         };
         let envelope = SignedCommand {

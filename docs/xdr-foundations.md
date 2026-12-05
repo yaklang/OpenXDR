@@ -1,6 +1,6 @@
 # XDR 基础能力补齐
 
-工作分支：`xdr-foundations`，独立 worktree：`/home/Kei/OpenXDR-xdr`。
+工作分支：`xdr-foundations`，独立 worktree：`../OpenXDR-xdr`。
 基线：`824fb7b`。主工作区的视觉文档导入改动不包含在本分支。
 
 ## 收尾状态（2026-10-19）

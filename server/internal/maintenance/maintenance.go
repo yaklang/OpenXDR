@@ -30,7 +30,7 @@ import (
 )
 
 // runningContainers 正在运行的容器名，--rm 的一次性容器除外（停了就没了，重启后不该回来）。
-// 不按重启策略筛：2026-11-10 SoulStream 的 PG、blue-server 的 source-sentinel 是手动拉起、策略为 no 的，
+// 不按重启策略筛：2026-11-10 app-b 的 PG、app-d-server 的 app-d 是手动拉起、策略为 no 的，
 // 维护重启后没回来，业务断了一天也没人发现
 const runningContainers = `docker ps -q | xargs -r docker inspect -f '{{if not .HostConfig.AutoRemove}}{{.Name}}{{end}}' | sed 's#^/##' | grep -v '^$' | sort`
 

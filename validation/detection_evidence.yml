@@ -521,7 +521,7 @@ cases:
 
   - name: "sh -c useradd 建带登录 shell 的账号（生产样本）"
     technique: T1136.001
-    source: 生产 raid-server-test 2026-11-03
+    source: 生产 redteam-runner-test 2026-11-03
     class: 1007
     os: linux
     level: medium
@@ -531,12 +531,12 @@ cases:
         name: useradd
         file:
           path: /usr/sbin/useradd
-        cmd_line: useradd -m -s /bin/bash metis
+        cmd_line: useradd -m -s /bin/bash tester
         parent_process:
           name: sh
           file:
             path: /bin/sh
-          cmd_line: /bin/sh -c useradd -m -s /bin/bash metis
+          cmd_line: /bin/sh -c useradd -m -s /bin/bash tester
 
   - name: "useradd -r 建系统账号但给登录 shell（不按 -r 放行）"
     technique: T1136.001
@@ -592,7 +592,7 @@ cases:
 
   - name: "dpkg 包维护脚本经 adduser 建服务账号（良性对照，生产样本）"
     technique: T1136.001
-    source: 生产 raid-server-test 2026-11-03
+    source: 生产 redteam-runner-test 2026-11-03
     class: 1007
     os: linux
     expect: undetected
@@ -611,7 +611,7 @@ cases:
 
   - name: "adduser 内部调 useradd（良性对照，生产样本；在 adduser 那条上判）"
     technique: T1136.001
-    source: 生产 raid-server-test 2026-11-03
+    source: 生产 redteam-runner-test 2026-11-03
     class: 1007
     os: linux
     expect: undetected

@@ -167,7 +167,7 @@ func TestFirstSeenFromTrustedSource(t *testing.T) {
 	}
 	client.Event.Create().SetTs(now).SetClassUID(classProcess).SetSource("agent").SetAssetID(asset.ID).
 		SetRaw(json.RawMessage(`{"process":{"pid":2,"name":"probe","file":{"path":"/tmp/probe"}},
-"login_session":{"uid":"9","user":"root","src_ip":"10.1.1.35","key_fp":"` + fp + `","auth_method":"publickey"}}`)).SaveX(ctx)
+"login_session":{"uid":"9","user":"root","src_ip":"10.66.1.35","key_fp":"` + fp + `","auth_method":"publickey"}}`)).SaveX(ctx)
 	procEvent(t, ctx, client, asset.ID, "/tmp/other", now)
 	// 容器健康检查里跑出的新程序同理：标注健康检查，不进关联
 	client.Event.Create().SetTs(now).SetClassUID(classProcess).SetSource("agent").SetAssetID(asset.ID).

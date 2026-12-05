@@ -56,7 +56,7 @@ func TestDelegatedContextAndHardDenialRemainSeparate(t *testing.T) {
 	if authority, err := findings.DecisionForSession(ctx, db, observer); err != nil || authority != nil {
 		t.Fatal("观察决定等于取得执行权限", authority, err)
 	}
-	probe := db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCreatedAt(s.CreatedAt.Add(time.Millisecond)).SetCmd("systemctl show metis-dispatcher.service").SetStatus("succeeded").SetExitCode(0).SetCompletedAt(s.CreatedAt.Add(2 * time.Millisecond)).SetStdout("ActiveState=active").SaveX(ctx)
+	probe := db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCreatedAt(s.CreatedAt.Add(time.Millisecond)).SetCmd("systemctl show tester-dispatcher.service").SetStatus("succeeded").SetExitCode(0).SetCompletedAt(s.CreatedAt.Add(2 * time.Millisecond)).SetStdout("ActiveState=active").SaveX(ctx)
 	db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCmd("systemctl disable --now old.service").SetCreatedAt(s.CreatedAt.Add(3 * time.Millisecond)).SetCompletedAt(s.CreatedAt.Add(4 * time.Millisecond)).SetStatus("succeeded").SetExitCode(0).SaveX(ctx)
 	if err = svc.saveFindingPlan(ctx, s, f, "按已记录决定执行，仍经审计", "none", []uuid.UUID{probe.ID}); err != nil {
 		t.Fatal("真实管理员决定没有承接旧人工阻塞", err)

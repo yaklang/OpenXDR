@@ -136,9 +136,9 @@ func TestOfMarksReview(t *testing.T) {
 	}
 	add("pve2 宿主机在线核实不了 RAID BBU 状态：无 storcli/perccli/MegaCli", "ai", time.Now(), true)
 	add("pve1 每天 04:30 跑 vzdump", "ai", time.Now(), false)
-	add("10.1.1.53 是内网 DNS 容器", "ai", stale, true)
+	add("10.66.1.53 是内网 DNS 容器", "ai", stale, true)
 	add("nas1 没有 smartctl 工具，磁盘健康只能看 Web 界面", "human", stale, false)
-	add("10.1.1.1 是网关", "human", stale, false)
+	add("10.66.1.1 是网关", "human", stale, false)
 
 	items, err := Of(ctx, db, []uuid.UUID{g.ID}, nil)
 	if err != nil || len(items) != len(want) {

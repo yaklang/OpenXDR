@@ -44,8 +44,8 @@ func TestWindowAndParse(t *testing.T) {
 }
 
 func TestStartedIn(t *testing.T) {
-	got := startedIn("BOOT_ID x\nSTARTED soulstream-pg\nSTARTED source-sentinel-mysql-1\nCONTAINERS a b\n")
-	if len(got) != 2 || got[0] != "soulstream-pg" || got[1] != "source-sentinel-mysql-1" {
+	got := startedIn("BOOT_ID x\nSTARTED app-b-pg\nSTARTED app-d-mysql-1\nCONTAINERS a b\n")
+	if len(got) != 2 || got[0] != "app-b-pg" || got[1] != "app-d-mysql-1" {
 		t.Fatal(got)
 	}
 	if startedIn("BOOT_ID x\nCONTAINERS a\n") != nil {

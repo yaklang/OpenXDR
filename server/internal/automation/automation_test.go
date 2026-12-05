@@ -13,10 +13,10 @@ const fp = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
 
 func TestSession(t *testing.T) {
 	raw := map[string]any{"login_session": map[string]any{
-		"uid": "12", "user": "root", "src_ip": "10.1.1.35", "key_fp": fp, "auth_method": "publickey",
+		"uid": "12", "user": "root", "src_ip": "10.66.1.35", "key_fp": fp, "auth_method": "publickey",
 	}}
 	l, ok := Session(raw)
-	if !ok || l.User != "root" || l.SrcIP != "10.1.1.35" || l.KeyFP != fp || l.Method != "publickey" {
+	if !ok || l.User != "root" || l.SrcIP != "10.66.1.35" || l.KeyFP != fp || l.Method != "publickey" {
 		t.Fatalf("解析错误: %+v %v", l, ok)
 	}
 	if _, ok := Session(map[string]any{}); ok {
@@ -113,9 +113,9 @@ func TestNormalize(t *testing.T) {
 		cidr string
 	}{
 		{Criteria{KeyFingerprint: fp}, ""},
-		{Criteria{KeyFingerprint: " " + fp + " ", SourceCIDR: "10.1.1.35", LoginUser: "root"}, "10.1.1.35/32"},
-		{Criteria{SourceCIDR: "10.1.1.77/24"}, "10.1.1.0/24"},
-		{Criteria{SourceCIDR: "::ffff:10.1.1.35"}, "10.1.1.35/32"},
+		{Criteria{KeyFingerprint: " " + fp + " ", SourceCIDR: "10.66.1.35", LoginUser: "root"}, "10.66.1.35/32"},
+		{Criteria{SourceCIDR: "10.66.1.77/24"}, "10.66.1.0/24"},
+		{Criteria{SourceCIDR: "::ffff:10.66.1.35"}, "10.66.1.35/32"},
 		{Criteria{SourceCIDR: "fd00::1/64"}, "fd00::/64"},
 		{Criteria{KeyFingerprint: fp, SourceCIDR: "10.0.0.0/8"}, "10.0.0.0/8"},
 	}
@@ -151,12 +151,12 @@ func TestCommonPrefix(t *testing.T) {
 		addrs []string
 		want  string
 	}{
-		{[]string{"10.1.1.35"}, "10.1.1.35/32"},
-		{[]string{"10.1.1.3", "10.1.1.35"}, "10.1.1.0/24"},
-		{[]string{"10.1.1.3", "10.1.2.3"}, ""},
+		{[]string{"10.66.1.35"}, "10.66.1.35/32"},
+		{[]string{"10.66.1.3", "10.66.1.35"}, "10.66.1.0/24"},
+		{[]string{"10.66.1.3", "10.66.2.3"}, ""},
 		{[]string{"fd00::1"}, "fd00::1/128"},
 		{[]string{"fd00::1", "fd00::2"}, "fd00::/64"},
-		{[]string{"::ffff:10.1.1.9"}, "10.1.1.9/32"},
+		{[]string{"::ffff:10.66.1.9"}, "10.66.1.9/32"},
 		{[]string{"not-an-ip"}, ""},
 	}
 	for _, c := range cases {
@@ -171,12 +171,12 @@ func TestAllInternal(t *testing.T) {
 		addrs []string
 		want  bool
 	}{
-		{[]string{"10.1.1.3", "192.168.1.2"}, true},
+		{[]string{"10.66.1.3", "192.168.1.2"}, true},
 		{[]string{"100.100.1.1"}, true},
 		{[]string{"fd00::1"}, true},
 		{[]string{"8.8.8.8"}, false},
 		{[]string{"2001:db8::1"}, false},
-		{[]string{"10.1.1.3", "8.8.8.8"}, false},
+		{[]string{"10.66.1.3", "8.8.8.8"}, false},
 		{nil, false},
 	}
 	for _, c := range cases {
@@ -189,7 +189,7 @@ func TestAllInternal(t *testing.T) {
 func TestReason(t *testing.T) {
 	c := DefaultConfig()
 	inc := uuid.New()
-	ok := Assessment{KeyFP: fp, Addresses: []string{"10.1.1.35"}, CIDR: "10.1.1.35/32", Days: 3, Logins: 20, Alerts: 1, HumanBenign: 1}
+	ok := Assessment{KeyFP: fp, Addresses: []string{"10.66.1.35"}, CIDR: "10.66.1.35/32", Days: 3, Logins: 20, Alerts: 1, HumanBenign: 1}
 	cases := []struct {
 		edit func(*Assessment)
 		want string

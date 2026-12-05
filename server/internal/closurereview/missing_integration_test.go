@@ -77,15 +77,15 @@ func TestSingleChangeApprovalIsNotHostCoverage(t *testing.T) {
 // 管理员作答后新事实进入材料，快照变化，审计员按新事实重审
 func TestMissingFactAsksControllerAndReReviews(t *testing.T) {
 	f := setupBenign(t)
-	cmd := "/usr/bin/nmap -sV scan.gzmpc.com"
+	cmd := "/usr/bin/nmap -sV scan.example.com"
 	raw, _ := json.Marshal(map[string]any{"activity_id": 1, "process": map[string]any{"cmd_line": cmd, "pid": 42}})
 	f.db.Event.UpdateOneID(f.ev.ID).SetRaw(raw).ExecX(f.ctx)
 	var material string
 	f.r.Judge = func(_ context.Context, _ string, m string) (Decision, error) {
 		f.calls++
 		material = m
-		return Decision{Reason: "扫描目标 scan.gzmpc.com 不在已登记的授权范围内", MissingFacts: []MissingFact{
-			{Kind: "authorization", SubjectKind: "domain", Subject: "scan.gzmpc.com"},
+		return Decision{Reason: "扫描目标 scan.example.com 不在已登记的授权范围内", MissingFacts: []MissingFact{
+			{Kind: "authorization", SubjectKind: "domain", Subject: "scan.example.com"},
 			{Kind: "authorization", SubjectKind: "domain", Subject: "not-in-material.example"},
 			{Kind: "owner", SubjectKind: "asset", Subject: f.asset.Hostname},
 		}}, nil
@@ -105,7 +105,7 @@ func TestMissingFactAsksControllerAndReReviews(t *testing.T) {
 		switch q.SubjectKind {
 		case "domain":
 			domainQ = q.ID
-			if q.Subject != "scan.gzmpc.com" || q.Kind != "authorization" {
+			if q.Subject != "scan.example.com" || q.Kind != "authorization" {
 				t.Fatalf("域名按完整主机名提问：%+v", q)
 			}
 		case "asset":
@@ -122,7 +122,7 @@ func TestMissingFactAsksControllerAndReReviews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := questions.Answer(f.ctx, txn, domainQ, questions.AnswerInput{Choice: "grant", Content: "SoulRaid 红队授权测试", Scope: "gzmpc.com"}, "admin", "", time.Now())
+	out, err := questions.Answer(f.ctx, txn, domainQ, questions.AnswerInput{Choice: "grant", Content: "红队授权测试", Scope: "example.com"}, "admin", "", time.Now())
 	if err != nil {
 		_ = txn.Rollback()
 		t.Fatal(err)
@@ -148,7 +148,7 @@ func TestMissingFactAbbreviatedKeyFingerprint(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{
 		"activity_id":   1,
 		"process":       map[string]any{"cmd_line": "/usr/bin/id", "pid": 99},
-		"login_session": map[string]any{"user": "root", "src_ip": "10.1.1.35", "key_fp": fpRoyal},
+		"login_session": map[string]any{"user": "root", "src_ip": "10.66.1.35", "key_fp": fpRoyal},
 		"other_keys":    []string{fpAmb1, fpAmb2},
 	})
 	f.db.Event.UpdateOneID(f.ev.ID).SetRaw(raw).ExecX(f.ctx)

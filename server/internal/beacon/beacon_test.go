@@ -48,7 +48,7 @@ func TestPeriodic(t *testing.T) {
 func TestPublic(t *testing.T) {
 	for ip, want := range map[string]bool{
 		"8.8.8.8": true, "2606:4700::1111": true, "::ffff:1.1.1.1": true,
-		"10.1.1.4": false, "192.168.1.1": false, "172.16.5.5": false, "127.0.0.1": false,
+		"10.66.1.4": false, "192.168.1.1": false, "172.16.5.5": false, "127.0.0.1": false,
 		"100.64.1.1": false, "169.254.1.1": false, "fd00::1": false, "224.0.0.1": false, "": false, "x": false,
 	} {
 		if got := Public(ip); got != want {

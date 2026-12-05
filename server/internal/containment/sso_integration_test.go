@@ -32,7 +32,7 @@ func (f *fakeSSO) Enable(_ context.Context, u string) (string, error) {
 // 超级管理员被拒记为失败；人工可恢复
 func TestBruteforceOnSSODisablesTheAccount(t *testing.T) {
 	f := setup(t)
-	gw := f.host(t, "gateway", "10.1.1.100", tierPtr(entasset.ResponseTierCore), "")
+	gw := f.host(t, "gateway", "10.66.1.100", tierPtr(entasset.ResponseTierCore), "")
 	sso := &fakeSSO{}
 	e := f.engine(ScopeAll)
 	e.SSO = sso

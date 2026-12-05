@@ -160,7 +160,7 @@ cases:
     event:
       connection_info: { direction: inbound, protocol_name: tcp }
       src_endpoint: { ip: "101.204.148.97", port: 55248 }
-      dst_endpoint: { ip: "10.1.1.2", port: 22 }
+      dst_endpoint: { ip: "10.66.1.2", port: 22 }
 
   - name: 内网与 Tailscale 地址连 SSH 不报（良性对照）
     technique: T1133
@@ -171,7 +171,7 @@ cases:
     event:
       connection_info: { direction: inbound, protocol_name: tcp }
       src_endpoint: { ip: "100.101.102.103", port: 50202 }
-      dst_endpoint: { ip: "10.1.1.2", port: 22 }
+      dst_endpoint: { ip: "10.66.1.2", port: 22 }
 
   - name: 本机连出去的 SSH 不是入站（良性对照）
     technique: T1133
@@ -181,5 +181,5 @@ cases:
     expect: undetected
     event:
       connection_info: { direction: outbound, protocol_name: tcp }
-      src_endpoint: { ip: "10.1.1.2", port: 50202 }
+      src_endpoint: { ip: "10.66.1.2", port: 50202 }
       dst_endpoint: { ip: "8.8.8.8", port: 22 }

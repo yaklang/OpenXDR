@@ -80,7 +80,7 @@ func TestTrustedSourceAlertsStayOutOfIncidents(t *testing.T) {
 	foreign := client.Asset.Create().SetHostname("web1").SetOs("linux").SetGroupID(other.ID).SaveX(ctx)
 	now := time.Now()
 	termix := client.TrustedSource.Create().SetGroupID(ops.ID).SetName("Termix").SetCreatedBy("lead").
-		SetKeyFingerprint(trustedFP).SetSourceCidr("10.1.1.35/32").SetExpiresAt(now.Add(30 * 24 * time.Hour)).SaveX(ctx)
+		SetKeyFingerprint(trustedFP).SetSourceCidr("10.66.1.35/32").SetExpiresAt(now.Add(30 * 24 * time.Hour)).SaveX(ctx)
 	client.TrustedSource.Create().SetGroupID(ops.ID).SetName("过期的").SetCreatedBy("lead").
 		SetKeyFingerprint(otherFP).SetExpiresAt(now.Add(-time.Hour)).SaveX(ctx)
 
@@ -110,9 +110,9 @@ func TestTrustedSourceAlertsStayOutOfIncidents(t *testing.T) {
 		return a
 	}
 
-	trusted := emit(host, "recon-marker", trustedFP, "10.1.1.35")
-	watched := emit(host, "dump-marker", trustedFP, "10.1.1.35")
-	crossGroup := emit(foreign, "recon-marker", trustedFP, "10.1.1.35")
+	trusted := emit(host, "recon-marker", trustedFP, "10.66.1.35")
+	watched := emit(host, "dump-marker", trustedFP, "10.66.1.35")
+	crossGroup := emit(foreign, "recon-marker", trustedFP, "10.66.1.35")
 	plain := emit(host, "recon-marker", "", "")
 	if trusted == nil || watched == nil || crossGroup == nil || plain == nil {
 		t.Fatal("每条都应新建告警：可信来源的告警单独去重，不能吞掉之后的真实命中")
@@ -127,7 +127,7 @@ func TestTrustedSourceAlertsStayOutOfIncidents(t *testing.T) {
 		t.Fatalf("跨组与无登录归属的不应认成可信来源: %+v %+v", crossGroup, plain)
 	}
 	// 来源地址不符、来源已过期：照常告警，并进同主机同规则的普通告警
-	if emit(host, "recon-marker", trustedFP, "10.1.1.99") != nil || emit(host, "recon-marker", otherFP, "10.1.1.35") != nil {
+	if emit(host, "recon-marker", trustedFP, "10.66.1.99") != nil || emit(host, "recon-marker", otherFP, "10.66.1.35") != nil {
 		t.Fatal("对不上的登录应并进普通告警")
 	}
 	if got := client.Alert.GetX(ctx, plain.ID); got.Count != 3 {
@@ -152,7 +152,7 @@ func TestTrustedSourceAlertsStayOutOfIncidents(t *testing.T) {
 
 	// 撤销后立即恢复照常告警，已挂上的告警保留来源
 	client.TrustedSource.UpdateOneID(termix.ID).SetRevokedAt(time.Now()).SetRevokedBy("lead").ExecX(ctx)
-	if a := emit(host, "dump-marker", trustedFP, "10.1.1.35"); a == nil || a.AutomationID != nil {
+	if a := emit(host, "dump-marker", trustedFP, "10.66.1.35"); a == nil || a.AutomationID != nil {
 		t.Fatalf("撤销后不应再认: %+v", a)
 	}
 	if n := client.Alert.Query().Where(alert.AutomationIDEQ(termix.ID)).CountX(ctx); n != 2 {

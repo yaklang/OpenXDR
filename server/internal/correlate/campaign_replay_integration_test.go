@@ -162,25 +162,25 @@ func TestCampaignReplayProwlPivot(t *testing.T) {
 			s.triage()
 			continue
 		}
-		// 喷洒告警在第三台受害主机（lizhen-dev，23:30:01）的证据到达时才出现；更早的 cache、termix 离得太远，不能凑数
-		if s.item == "spray-lizhen" && s.event.ID == ids["spray-lizhen"][0] {
+		// 喷洒告警在第三台受害主机（dev-2，23:30:01）的证据到达时才出现；更早的 cache、termix 离得太远，不能凑数
+		if s.item == "spray-dev2" && s.event.ID == ids["spray-dev2"][0] {
 			if n := client.Alert.Query().Where(alert.RuleIDEQ(sigma.RuleLateralSpray)).CountX(ctx); n != 0 {
-				t.Fatalf("lizhen-dev 之前不该有喷洒告警，实际 %d 条", n)
+				t.Fatalf("dev-2 之前不该有喷洒告警，实际 %d 条", n)
 			}
 		}
 		if err := p.Process(ctx, *s.event); err != nil {
 			t.Fatal(err)
 		}
-		if s.item == "spray-lizhen" && s.event.ID == ids["spray-lizhen"][0] {
+		if s.item == "spray-dev2" && s.event.ID == ids["spray-dev2"][0] {
 			spray, err := client.Alert.Query().Where(alert.RuleIDEQ(sigma.RuleLateralSpray)).Only(ctx)
 			if err != nil || !spray.Ts.Equal(s.event.Timestamp) || spray.Detail == nil || !strings.Contains(*spray.Detail, "共波及 3 台") {
-				t.Fatalf("lizhen-dev 的第一条登录失败应触发喷洒告警（node2、node1、lizhen-dev）：%+v %v", spray, err)
+				t.Fatalf("dev-2 的第一条登录失败应触发喷洒告警（node2、node1、dev-2）：%+v %v", spray, err)
 			}
-			// 自主响应（docs/autonomous-response-design.md）：uos-server 是靶场宿主，标成实验等级；
-			// 告警出现后 5 秒内的一轮决定就隔离它，三台受害主机封锁 10.1.1.170
+			// 自主响应（docs/autonomous-response-design.md）：lab-host 是靶场宿主，标成实验等级；
+			// 告警出现后 5 秒内的一轮决定就隔离它，三台受害主机封锁 10.66.1.170
 			contain = startContainment(t, client, db, assets, s.event.Timestamp.Add(5*time.Second))
-			contain.expect(t, map[string]string{"uos-server": "isolate_host", "openxdr-node2": "10.1.1.170",
-				"openxdr-node1": "10.1.1.170", "lizhen-dev": "10.1.1.170"})
+			contain.expect(t, map[string]string{"lab-host": "isolate_host", "openxdr-node2": "10.66.1.170",
+				"openxdr-node1": "10.66.1.170", "dev-2": "10.66.1.170"})
 		}
 	}
 	if err := eng.batch(ctx); err != nil {
@@ -188,16 +188,16 @@ func TestCampaignReplayProwlPivot(t *testing.T) {
 	}
 	// 回放结束：后来的两台受害主机也封锁，已生效的不重复下发
 	contain.now = steps[len(steps)-1].at.Add(5 * time.Second)
-	contain.expect(t, map[string]string{"openxdr-test-linux": "10.1.1.170", "dynamicdefend-v2": "10.1.1.170"})
+	contain.expect(t, map[string]string{"openxdr-test-linux": "10.66.1.170", "app-c-v2": "10.66.1.170"})
 
-	uos := assets["uos-server"]
+	uos := assets["lab-host"]
 	noise := incidentOfEvent(t, client, ids["ops-whoami"][0])
 	early := incidentOfEvent(t, client, ids["range-b64-exec-early"][0])
 	attack := incidentOfEvent(t, client, ids["range-b64-urlopen"][0])
 	if early.ID == noise.ID || attack.ID == noise.ID || attack.ID == early.ID {
 		t.Fatal("跳板容器的两段活动（相隔近 4 小时）应各自成 incident，且都不并进宿主机噪声 incident")
 	}
-	// uos-server 上：宿主机自身的告警在噪声 incident，跳板容器 18 点那段在 early、22 点以后在 attack，别的容器都不进这三个
+	// lab-host 上：宿主机自身的告警在噪声 incident，跳板容器 18 点那段在 early、22 点以后在 attack，别的容器都不进这三个
 	for _, al := range client.Alert.Query().Where(alert.AssetIDEQ(uos.ID), alert.EventIDNotNil()).AllX(ctx) {
 		evt := client.Event.GetX(ctx, *al.EventID)
 		if al.IncidentID == nil {
@@ -216,10 +216,10 @@ func TestCampaignReplayProwlPivot(t *testing.T) {
 			t.Errorf("告警 %s 归属错误：%s", alertLabel(eng, al), got)
 		}
 	}
-	// 受害主机上的告警经受害方证据并进当时跳板所在的 incident，图上有 uos-server 到各受害主机的横向边
+	// 受害主机上的告警经受害方证据并进当时跳板所在的 incident，图上有 lab-host 到各受害主机的横向边
 	for inc, victims := range map[*ent.Incident][]string{
 		early:  {"cache", "termix"},
-		attack: {"openxdr-node2", "openxdr-node1", "lizhen-dev", "openxdr-test-linux", "dynamicdefend-v2"},
+		attack: {"openxdr-node2", "openxdr-node1", "dev-2", "openxdr-test-linux", "app-c-v2"},
 	} {
 		var g Graph
 		if err := json.Unmarshal(client.Incident.GetX(ctx, inc.ID).Graph, &g); err != nil {
@@ -237,19 +237,19 @@ func TestCampaignReplayProwlPivot(t *testing.T) {
 				}
 			}
 			if !slices.Contains(g.Edges, Edge{From: "asset:" + uos.ID.String(), To: "asset:" + victim.ID.String(), Rel: "lateral"}) {
-				t.Errorf("图上缺 uos-server → %s 的横向边", name)
+				t.Errorf("图上缺 lab-host → %s 的横向边", name)
 			}
 		}
 	}
-	// 恰好一条内部横向喷洒：落在 uos-server、在攻击 incident 里；00:22 的两台受害主机距首条 53 分钟，仍在 60 分钟去重窗口内，
-	// 并进同一条：计数是达到阈值后的证据事件数（lizhen-dev 3 + dynamicdefend-v2 11；openxdr-test-linux 那时回看只有两台，不计），
+	// 恰好一条内部横向喷洒：落在 lab-host、在攻击 incident 里；00:22 的两台受害主机距首条 53 分钟，仍在 60 分钟去重窗口内，
+	// 并进同一条：计数是达到阈值后的证据事件数（dev-2 3 + app-c-v2 11；openxdr-test-linux 那时回看只有两台，不计），
 	// detail 列出首条前 60 分钟以来的全部受害主机。cache、termix 在 18:49，不在其中
 	sprays := client.Alert.Query().Where(alert.RuleIDEQ(sigma.RuleLateralSpray)).AllX(ctx)
 	if len(sprays) != 1 || sprays[0].AssetID == nil || *sprays[0].AssetID != uos.ID || sprays[0].IncidentID == nil || *sprays[0].IncidentID != attack.ID {
-		t.Fatalf("应有恰好一条落在 uos-server、并进攻击 incident 的喷洒告警：%+v", sprays)
+		t.Fatalf("应有恰好一条落在 lab-host、并进攻击 incident 的喷洒告警：%+v", sprays)
 	}
 	spray := sprays[0]
-	dd := ids["spray-dynamicdefend"]
+	dd := ids["spray-app-c"]
 	lastDD := client.Event.GetX(ctx, dd[len(dd)-1]).Ts
 	if spray.Count != 14 || spray.LastTs == nil || !spray.LastTs.Equal(lastDD) {
 		t.Errorf("喷洒告警计数或最近时间不对：count=%d last=%v，期望 14、%v", spray.Count, spray.LastTs, lastDD)
@@ -258,12 +258,12 @@ func TestCampaignReplayProwlPivot(t *testing.T) {
 		t.Fatal("喷洒告警缺 detail")
 	}
 	t.Logf("喷洒告警 detail：%s", *spray.Detail)
-	for _, want := range []string{"共波及 5 台", "10.1.1.197 ×55", "10.1.1.198 ×80", "10.1.1.183 ×3", "10.1.1.137 ×180", "10.1.1.32 ×11"} {
+	for _, want := range []string{"共波及 5 台", "10.66.1.197 ×55", "10.66.1.198 ×80", "10.66.1.183 ×3", "10.66.1.137 ×180", "10.66.1.32 ×11"} {
 		if !strings.Contains(*spray.Detail, want) {
 			t.Errorf("detail 缺 %q", want)
 		}
 	}
-	if strings.Contains(*spray.Detail, "10.1.1.30 ") || strings.Contains(*spray.Detail, "10.1.1.35 ") {
+	if strings.Contains(*spray.Detail, "10.66.1.30 ") || strings.Contains(*spray.Detail, "10.66.1.35 ") {
 		t.Error("18:49 的 cache、termix 不在窗口内，不该列进 detail")
 	}
 	attack = client.Incident.GetX(ctx, attack.ID)
@@ -304,13 +304,13 @@ func startContainment(t *testing.T, client *ent.Client, db *sql.DB, assets map[s
 	for name, a := range assets {
 		agent := uuid.New()
 		upd := client.Asset.UpdateOneID(a.ID).SetAgentID(agent)
-		if name == "uos-server" {
+		if name == "lab-host" {
 			upd.SetResponseTier(entasset.ResponseTierLab)
 		}
 		upd.ExecX(t.Context())
 		p.inbox[name] = hub.Attach(agent)
 	}
-	p.engine = &containment.Engine{DB: client, SQL: db, Hub: hub, AllowEndpoints: []string{"10.1.1.199:8081"},
+	p.engine = &containment.Engine{DB: client, SQL: db, Hub: hub, AllowEndpoints: []string{"10.66.1.199:8081"},
 		Scope: containment.ScopeLab, TTL: 24 * time.Hour, MaxPerHour: 10, Now: func() time.Time { return p.now }}
 	return p
 }

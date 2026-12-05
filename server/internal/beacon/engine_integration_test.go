@@ -79,7 +79,7 @@ func TestBeaconEngine(t *testing.T) {
 		conn(ctx, t, client, old.ID, at, "45.9.148.10", "", "python3", nil)
 		conn(ctx, t, client, fresh.ID, at, "45.9.148.10", "", "python3", nil)
 		conn(ctx, t, client, old.ID, at, "45.9.148.11", "", "curl", map[string]any{"platform_command": map[string]any{"uid": platformCmd.ID.String()}})
-		conn(ctx, t, client, old.ID, at, "10.1.1.200", "", "node", nil)
+		conn(ctx, t, client, old.ID, at, "10.66.1.200", "", "node", nil)
 		conn(ctx, t, client, old.ID, at, "34.120.177.193", "grafana.com", "grafana", nil)
 	})
 	jitter := []time.Duration{2, 9, 3, 11, 4, 8, 2, 12, 5, 9, 3, 10}

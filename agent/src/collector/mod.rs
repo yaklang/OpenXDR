@@ -1497,7 +1497,7 @@ mod tests {
     fn login_session_inherits_from_parent_when_gone() {
         // 让会话表非空，进程采集才会去读 /proc
         let login = sshsession::parse_accepted(
-            "Accepted publickey for root from 10.1.1.35 port 1 ssh2: ED25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
+            "Accepted publickey for root from 10.66.1.35 port 1 ssh2: ED25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
         )
         .unwrap();
         sshsession::accepted(std::process::id(), login.clone());
@@ -1520,7 +1520,7 @@ mod tests {
         .unwrap();
         let v: Value = serde_json::from_str(&evt.raw_json).unwrap();
         assert_eq!(v["login_session"]["uid"], "42");
-        assert_eq!(v["login_session"]["src_ip"], "10.1.1.35");
+        assert_eq!(v["login_session"]["src_ip"], "10.66.1.35");
         assert!(reg.login_of(gone).is_some(), "孙进程还要接着继承");
         // 父进程没有登录归属的不凭空生成
         reg.seed(2, "cron", None);

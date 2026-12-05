@@ -146,7 +146,7 @@ func TestCollectEndpointEvidenceEventAnchorAndLXCAuthJournal(t *testing.T) {
 	loginTs := time.Date(2026, 11, 2, 18, 49, 16, 0, time.UTC)
 	hcTs := time.Date(2026, 11, 3, 18, 21, 26, 0, time.UTC)
 	evLogin := db.Event.Create().SetAssetID(termix.ID).SetSource("agent").SetClassUID(3002).SetTs(loginTs).
-		SetRaw(json.RawMessage(`{"user":{"name":"root"},"src_endpoint":{"ip":"10.1.1.170"}}`)).SaveX(ctx)
+		SetRaw(json.RawMessage(`{"user":{"name":"root"},"src_endpoint":{"ip":"10.66.1.170"}}`)).SaveX(ctx)
 	evHC := db.Event.Create().SetAssetID(termix.ID).SetSource("agent").SetClassUID(1007).SetTs(hcTs).
 		SetRaw(json.RawMessage(`{"container":{"runtime":"docker","uid":"978b4e7c6f53"},"process":{"cmd_line":"nc -z 127.0.0.1 4822"}}`)).SaveX(ctx)
 	db.Alert.Create().SetIncidentID(incTermix.ID).SetAssetID(termix.ID).SetEventID(evLogin.ID).SetRuleID("ssh.failed").SetSeverity(3).SetTs(loginTs).SaveX(ctx)
@@ -165,7 +165,7 @@ func TestCollectEndpointEvidenceEventAnchorAndLXCAuthJournal(t *testing.T) {
 				Template:   req.Template,
 				Status:     "succeeded",
 				ExitCode:   &exitZero,
-				Stdout:     "Nov 02 18:49:16 UTC termix sshd[88]: Failed password for root from 10.1.1.170",
+				Stdout:     "Nov 02 18:49:16 UTC termix sshd[88]: Failed password for root from 10.66.1.170",
 				ObservedAt: hcTs.Add(time.Minute),
 				Coverage:   req.Coverage,
 			}, nil

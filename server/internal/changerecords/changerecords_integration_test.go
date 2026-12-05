@@ -44,24 +44,24 @@ func TestSyncerIncrementalAndAssetLinking(t *testing.T) {
 	now := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	pve1 := db.Asset.Create().
 		SetHostname("pve1").
-		SetIPAddrs([]string{"10.1.1.2"}).
-		SetContainers(json.RawMessage(`[{"runtime":"lxc","uid":"100","name":"gateway","addrs":["10.1.1.100"]}]`)).
+		SetIPAddrs([]string{"10.66.1.2"}).
+		SetContainers(json.RawMessage(`[{"runtime":"lxc","uid":"100","name":"gateway","addrs":["10.66.1.100"]}]`)).
 		SaveX(ctx)
 	pve2 := db.Asset.Create().
 		SetHostname("pve2").
-		SetIPAddrs([]string{"10.1.1.160"}).
+		SetIPAddrs([]string{"10.66.1.160"}).
 		SaveX(ctx)
 	gateway := db.Asset.Create().
 		SetHostname("gateway").
-		SetIPAddrs([]string{"10.1.1.100"}).
+		SetIPAddrs([]string{"10.66.1.100"}).
 		SaveX(ctx)
-	zacharyDev := db.Asset.Create().
-		SetHostname("zachary-dev").
-		SetIPAddrs([]string{"10.1.1.36"}).
+	dev1 := db.Asset.Create().
+		SetHostname("dev-1").
+		SetIPAddrs([]string{"10.66.1.36"}).
 		SaveX(ctx)
 	db.Fact.Create().
 		SetKind("asset_role").
-		SetAssetID(zacharyDev.ID).
+		SetAssetID(dev1.ID).
 		SetContent("常驻开发机（pve2 VM 103）").
 		SetCreatedBy("admin").
 		SaveX(ctx)
@@ -79,7 +79,7 @@ func TestSyncerIncrementalAndAssetLinking(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
-		case "/repos/ZacharyZcR/RoyalSecurity-Network/commits":
+		case "/repos/example-org/infra-config/commits":
 			lastSince = r.URL.Query().Get("since")
 			if round.Load() == 0 {
 				_ = json.NewEncoder(w).Encode([]map[string]any{
@@ -92,33 +92,33 @@ func TestSyncerIncrementalAndAssetLinking(t *testing.T) {
 				{"sha": shaVM, "commit": map[string]any{"committer": map[string]any{"date": "2026-11-14T09:50:00Z"}}},
 				{"sha": shaGateway, "commit": map[string]any{"committer": map[string]any{"date": "2026-11-14T09:20:00Z"}}},
 			})
-		case "/repos/ZacharyZcR/RoyalSecurity-Network/commits/" + shaOld:
+		case "/repos/example-org/infra-config/commits/" + shaOld:
 			detailFetches.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"sha": shaOld,
 				"commit": map[string]any{
-					"message":   "更新 vpn-proxy 10.1.1.3 订阅节点",
-					"committer": map[string]any{"name": "ZacharyZcR", "date": "2026-11-13T20:00:00Z"},
+					"message":   "更新 vpn-proxy 10.66.1.3 订阅节点",
+					"committer": map[string]any{"name": "example-user", "date": "2026-11-13T20:00:00Z"},
 				},
 				"files": []map[string]any{{"filename": "configs/mihomo/config.yaml", "patch": "@@ -1 +1 @@\n-DIFF_SECRET_OLD"}},
 			})
-		case "/repos/ZacharyZcR/RoyalSecurity-Network/commits/" + shaGateway:
+		case "/repos/example-org/infra-config/commits/" + shaGateway:
 			detailFetches.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"sha": shaGateway,
 				"commit": map[string]any{
 					"message":   "下线 dl 站点，回收 node34-36 的隧道钥与 WireGuard peer\n\n清理 gateway 入口",
-					"committer": map[string]any{"name": "ZacharyZcR", "date": "2026-11-14T09:20:00Z"},
+					"committer": map[string]any{"name": "example-user", "date": "2026-11-14T09:20:00Z"},
 				},
 				"files": []map[string]any{{"filename": "configs/gateway/Caddyfile", "patch": "@@ -1 +1 @@\n-DIFF_SECRET_GW"}},
 			})
-		case "/repos/ZacharyZcR/RoyalSecurity-Network/commits/" + shaVM:
+		case "/repos/example-org/infra-config/commits/" + shaVM:
 			detailFetches.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"sha": shaVM,
 				"commit": map[string]any{
 					"message":   "调整 pve2 VM 103 内核参数",
-					"committer": map[string]any{"name": "ZacharyZcR", "date": "2026-11-14T09:50:00Z"},
+					"committer": map[string]any{"name": "example-user", "date": "2026-11-14T09:50:00Z"},
 				},
 				"files": []map[string]any{{"filename": "docs/hosts.md"}},
 			})
@@ -147,7 +147,7 @@ func TestSyncerIncrementalAndAssetLinking(t *testing.T) {
 	src := db.ChangeSource.Create().
 		SetID(srcID).
 		SetProvider(ProviderGitHub).
-		SetRepo("ZacharyZcR/RoyalSecurity-Network").
+		SetRepo("example-org/infra-config").
 		SetSecret(sealed).
 		SetTokenHint(hint).
 		SetEnabled(true).
@@ -178,10 +178,10 @@ func TestSyncerIncrementalAndAssetLinking(t *testing.T) {
 		}
 	}
 
-	// 第二轮增量同步：加入新纳管资产 vpn-proxy (10.1.1.3)，验证游标推进、已存 SHA 不重复调详情接口、且 RelinkRecent 为新资产补齐旧提交关联。
+	// 第二轮增量同步：加入新纳管资产 vpn-proxy (10.66.1.3)，验证游标推进、已存 SHA 不重复调详情接口、且 RelinkRecent 为新资产补齐旧提交关联。
 	vpnProxy := db.Asset.Create().
 		SetHostname("vpn-proxy").
-		SetIPAddrs([]string{"10.1.1.3"}).
+		SetIPAddrs([]string{"10.66.1.3"}).
 		SaveX(ctx)
 	round.Store(1)
 	if err := syncer.SyncAll(context.Background()); err != nil {
@@ -204,16 +204,16 @@ func TestSyncerIncrementalAndAssetLinking(t *testing.T) {
 	if err != nil || len(pve1Recent) != 1 || !slices.Contains(pve1Recent[0].Clues, "lxc:gateway") {
 		t.Fatalf("pve1 LXC 关联缺失: %+v err=%v", pve1Recent, err)
 	}
-	vmRecent, err := LookupAssetRecent(ctx, db, zacharyDev.ID, 10)
+	vmRecent, err := LookupAssetRecent(ctx, db, dev1.ID, 10)
 	if err != nil || len(vmRecent) != 1 || !slices.Contains(vmRecent[0].Clues, "vmid:103") {
-		t.Fatalf("zachary-dev VMID 103 关联缺失: %+v err=%v", vmRecent, err)
+		t.Fatalf("dev-1 VMID 103 关联缺失: %+v err=%v", vmRecent, err)
 	}
 	pve2Recent, err := LookupAssetRecent(ctx, db, pve2.ID, 10)
 	if err != nil || len(pve2Recent) != 1 {
 		t.Fatalf("pve2 宿主机关联缺失: %+v err=%v", pve2Recent, err)
 	}
 	vpnRecent, err := LookupAssetRecent(ctx, db, vpnProxy.ID, 10)
-	if err != nil || len(vpnRecent) != 1 || !slices.Contains(vpnRecent[0].Clues, "ip:10.1.1.3") {
+	if err != nil || len(vpnRecent) != 1 || !slices.Contains(vpnRecent[0].Clues, "ip:10.66.1.3") {
 		t.Fatalf("RelinkRecent 未能为后纳管的 vpn-proxy 补上关联: %+v err=%v", vpnRecent, err)
 	}
 }

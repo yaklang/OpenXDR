@@ -1010,15 +1010,15 @@ mod tests {
         );
         assert_eq!(one("2001:db8::1"), ("2001:db8::1".into(), None));
         // 网段：主机位清零
-        assert_eq!(one("10.1.1.7/24"), ("10.1.1.0/24".into(), None));
+        assert_eq!(one("10.66.1.7/24"), ("10.66.1.0/24".into(), None));
         assert_eq!(one("2001:db8::5/64"), ("2001:db8::/64".into(), None));
     }
 
     #[test]
     fn ruleset_cidr_and_hostname() {
-        let s = rules(&["10.1.1.0/24"]);
-        assert!(s.contains("output ip daddr 10.1.1.0/24 accept"));
-        assert!(s.contains("input ip saddr 10.1.1.0/24 accept"));
+        let s = rules(&["10.66.1.0/24"]);
+        assert!(s.contains("output ip daddr 10.66.1.0/24 accept"));
+        assert!(s.contains("input ip saddr 10.66.1.0/24 accept"));
 
         // 主机名在本机解析，规则里只出现数字地址
         let s = rules(&["localhost:8081"]);

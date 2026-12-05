@@ -25,7 +25,7 @@ func TestReview(t *testing.T) {
 			t.Errorf("人工记忆不应被标：%s", c)
 		}
 	}
-	facts := []string{"pve1 每天 04:30 跑 vzdump 备份到 nas1", "10.1.1.53 是内网 DNS 容器", "backup 主机凌晨 CPU 高是 rsync，不能当异常"}
+	facts := []string{"pve1 每天 04:30 跑 vzdump 备份到 nas1", "10.66.1.53 是内网 DNS 容器", "backup 主机凌晨 CPU 高是 rsync，不能当异常"}
 	for _, c := range facts {
 		if note := Review("ai", c, fresh, now); note != "" {
 			t.Errorf("新近的事实记忆不应标：%s → %s", c, note)
@@ -42,7 +42,7 @@ func TestReview(t *testing.T) {
 func TestClean(t *testing.T) {
 	ok := map[string]string{
 		"  每天 04:30 跑巡检  ":            "每天 04:30 跑巡检",
-		"\n\t网关是 10.1.1.1\r\n":        "网关是 10.1.1.1",
+		"\n\t网关是 10.66.1.1\r\n":       "网关是 10.66.1.1",
 		"中间的  空白\n保留":                 "中间的  空白\n保留",
 		strings.Repeat("长", MaxRunes): strings.Repeat("长", MaxRunes),
 		// 首尾空白不计入长度

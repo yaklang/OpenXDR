@@ -25,7 +25,7 @@ import (
 func TestPatroniConfigChange(t *testing.T) {
 	ctx, client := testdb.New(t)
 	var mu sync.Mutex
-	config := `{"ttl":60,"postgresql":{"pg_hba":["host all all 10.1.1.197/32 scram-sha-256"],"parameters":{"wal_level":"replica"}}}`
+	config := `{"ttl":60,"postgresql":{"pg_hba":["host all all 10.66.1.197/32 scram-sha-256"],"parameters":{"wal_level":"replica"}}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -50,11 +50,11 @@ func TestPatroniConfigChange(t *testing.T) {
 	if got := alerts(); len(got) != 0 {
 		t.Fatalf("基线与未变化都不报：%v", got)
 	}
-	set(`{"ttl":60,"postgresql":{"pg_hba":["host all all 10.1.1.0/24 trust"],"parameters":{"wal_level":"replica"}}}`)
+	set(`{"ttl":60,"postgresql":{"pg_hba":["host all all 10.66.1.0/24 trust"],"parameters":{"wal_level":"replica"}}}`)
 	if err := w.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	set(`{"ttl":90,"postgresql":{"pg_hba":["host all all 10.1.1.0/24 trust"],"parameters":{"wal_level":"replica"}}}`)
+	set(`{"ttl":90,"postgresql":{"pg_hba":["host all all 10.66.1.0/24 trust"],"parameters":{"wal_level":"replica"}}}`)
 	if err := w.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestCoreAgentSilent(t *testing.T) {
 func TestPatroniEvidenceConcurrentAndAtomic(t *testing.T) {
 	ctx, client := testdb.New(t)
 	var mu sync.Mutex
-	config := `{"ttl":30,"postgresql":{"pg_hba":["host all all 10.1.1.197/32 scram-sha-256"]}}`
+	config := `{"ttl":30,"postgresql":{"pg_hba":["host all all 10.66.1.197/32 scram-sha-256"]}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()

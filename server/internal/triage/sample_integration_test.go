@@ -18,7 +18,7 @@ import (
 // 明细要选出后期的高危告警、每条规则至少一条、每台主机与容器至少一条；失败减半后仍按级别优先覆盖。
 func TestBuildContextSamplesSevereAndDiverse(t *testing.T) {
 	ctx, client := testdb.New(t)
-	host := client.Asset.Create().SetHostname("uos-server").SaveX(ctx)
+	host := client.Asset.Create().SetHostname("lab-host").SaveX(ctx)
 	other := client.Asset.Create().SetHostname("node1").SaveX(ctx)
 	inc := client.Incident.Create().SetStatus("open").SetTitle("长期事件").SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
 	start := time.Now().Add(-72 * time.Hour).Truncate(time.Second)

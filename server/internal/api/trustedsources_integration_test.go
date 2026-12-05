@@ -38,7 +38,7 @@ func TestTrustedSourcesAPI(t *testing.T) {
 	// 组内一次核对过出处的登录、一次没带登录归属的登录
 	const fp = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
 	client.Event.Create().SetTs(time.Now().Add(-time.Hour)).SetClassUID(3002).SetSource("agent").SetAssetID(host.ID).
-		SetRaw(json.RawMessage(`{"status_id":1,"login_session":{"user":"root","src_ip":"10.1.1.35","auth_method":"publickey","key_type":"ED25519","key_fp":"` + fp + `"}}`)).SaveX(ctx)
+		SetRaw(json.RawMessage(`{"status_id":1,"login_session":{"user":"root","src_ip":"10.66.1.35","auth_method":"publickey","key_type":"ED25519","key_fp":"` + fp + `"}}`)).SaveX(ctx)
 	client.Event.Create().SetTs(time.Now().Add(-time.Hour)).SetClassUID(3002).SetSource("agent").SetAssetID(host.ID).
 		SetRaw(json.RawMessage(`{"status_id":1}`)).SaveX(ctx)
 
@@ -59,7 +59,7 @@ func TestTrustedSourcesAPI(t *testing.T) {
 		t.Cleanup(func() { resp.Body.Close() })
 		return resp
 	}
-	body := `{"groupId":"` + g.ID.String() + `","name":"Termix","reason":"AI 运维插件","keyFingerprint":"` + fp + `","sourceCidr":"10.1.1.35","expiresInDays":90}`
+	body := `{"groupId":"` + g.ID.String() + `","name":"Termix","reason":"AI 运维插件","keyFingerprint":"` + fp + `","sourceCidr":"10.66.1.35","expiresInDays":90}`
 
 	if resp := post(asAnalyst, "/api/trusted-sources", body); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("组内 analyst 不能登记，得到 %d", resp.StatusCode)
@@ -86,7 +86,7 @@ func TestTrustedSourcesAPI(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
 		t.Fatal(err)
 	}
-	if created.SourceCIDR == nil || *created.SourceCIDR != "10.1.1.35/32" || created.CreatedBy != "lead" ||
+	if created.SourceCIDR == nil || *created.SourceCIDR != "10.66.1.35/32" || created.CreatedBy != "lead" ||
 		created.ExpiresAt.Before(time.Now().Add(89*24*time.Hour)) {
 		t.Fatalf("登记结果不对: %+v", created)
 	}
@@ -116,7 +116,7 @@ func TestTrustedSourcesAPI(t *testing.T) {
 
 	// 候选：来自后台收进 ssh_logins 的核对过出处的登录，标出已被刚登记的来源覆盖
 	client.SSHLogin.Create().SetID(uuid.New()).SetTs(time.Now().Add(-time.Hour)).SetGroupID(g.ID).SetAssetID(host.ID).
-		SetLoginUser("root").SetSrcIP("10.1.1.35").SetAuthMethod("publickey").SetKeyFp(fp).SetKeyType("ED25519").ExecX(ctx)
+		SetLoginUser("root").SetSrcIP("10.66.1.35").SetAuthMethod("publickey").SetKeyFp(fp).SetKeyType("ED25519").ExecX(ctx)
 	raw, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)

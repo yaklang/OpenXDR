@@ -68,7 +68,7 @@ func TestValidIntelIP(t *testing.T) {
 		"127.0.0.1",
 		"::1",
 		"::ffff:127.0.0.1",
-		"10.1.1.1",
+		"10.66.1.1",
 		"172.16.0.5",
 		"192.168.1.1",
 		"169.254.169.254",
@@ -98,7 +98,7 @@ func TestIntelHandlerRejectsInvalidInputsAndOversizedBody(t *testing.T) {
 		body   string
 		status int
 	}{
-		{"单条私网 IP 拒绝", "/api/intel", `{"kind":"ip","value":"10.1.1.36"}`, http.StatusBadRequest},
+		{"单条私网 IP 拒绝", "/api/intel", `{"kind":"ip","value":"10.66.1.36"}`, http.StatusBadRequest},
 		{"单条回环 IP 拒绝", "/api/intel", `{"kind":"ip","value":"127.0.0.1"}`, http.StatusBadRequest},
 		{"单条链路本地 IP 拒绝", "/api/intel", `{"kind":"ip","value":"169.254.169.254"}`, http.StatusBadRequest},
 		{"单条保留 IP 拒绝", "/api/intel", `{"kind":"ip","value":"240.0.0.1"}`, http.StatusBadRequest},
