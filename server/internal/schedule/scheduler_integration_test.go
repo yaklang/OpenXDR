@@ -185,6 +185,47 @@ func TestSchedulerRetriesOnce(t *testing.T) {
 	}
 }
 
+type idleRunner struct{ jobs []Job }
+
+func (r *idleRunner) RunTask(_ context.Context, job Job) error {
+	r.jobs = append(r.jobs, job)
+	return ErrNoWork
+}
+
+// 没活的一轮：运行记成功、不重试不通知，空会话删掉，列表里不留空白会话。
+func TestSchedulerDropsIdleSession(t *testing.T) {
+	ctx, client := testdb.New(t)
+	withSpread(t, 0)
+	g := client.Group.Create().SetName("A").SaveX(ctx)
+	client.Asset.Create().SetHostname("a1").SetGroupID(g.ID).SaveX(ctx)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "t.yml"), []byte("id: t\nname: 跟进\nschedule: '*/5 * * * *'\nprompt: 看看\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runner := &idleRunner{}
+	notified := 0
+	s := &Scheduler{DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: 10,
+		Notify: func(context.Context, string, string, string) error { notified++; return nil }}
+	if err := Sync(ctx, client, LoadDir(dir)); err != nil {
+		t.Fatal(err)
+	}
+	client.Task.UpdateOneID("t").SetCreatedAt(time.Now().Add(-10 * time.Minute)).ExecX(ctx)
+	if err := s.tick(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s.wg.Wait()
+	runs := client.TaskRun.Query().AllX(ctx)
+	if len(runner.jobs) != 1 || len(runs) != 1 || runs[0].Status != "succeeded" || runs[0].SessionID != nil || runs[0].FinishedAt == nil {
+		t.Fatalf("空轮应记一次成功运行并解绑会话：%d 次 %+v", len(runner.jobs), runs)
+	}
+	if client.AgentSession.Query().Where(agentsession.IDEQ(runner.jobs[0].Session.ID)).ExistX(ctx) {
+		t.Error("空会话应删除")
+	}
+	if notified != 0 {
+		t.Errorf("空轮不应通知：%d", notified)
+	}
+}
+
 // 立即运行：请求晚于上次运行就跑一轮，跑完不再重复。
 func TestSchedulerRunRequested(t *testing.T) {
 	ctx, client := testdb.New(t)

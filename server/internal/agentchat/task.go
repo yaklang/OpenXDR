@@ -41,7 +41,7 @@ func (s *Service) RunTask(ctx context.Context, job schedule.Job) (retErr error) 
 		if partial {
 			update.SetError(PartialNote)
 		}
-		if retErr != nil {
+		if retErr != nil && !errors.Is(retErr, schedule.ErrNoWork) {
 			update.SetStatus("failed").SetError(retErr.Error())
 		}
 		n, err := update.Save(finish)
@@ -68,7 +68,7 @@ func (s *Service) RunTask(ctx context.Context, job schedule.Job) (retErr error) 
 			}
 		}()
 		if !hasWork {
-			return nil
+			return schedule.ErrNoWork
 		}
 	}
 	if err := s.checkBudget(ctx, session.GroupID); err != nil {

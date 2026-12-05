@@ -5,6 +5,7 @@ package agentchat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -210,10 +211,10 @@ func TestFindingFollowupNoDueSkipsModel(t *testing.T) {
 	db.TaskRun.Create().SetTaskID(findings.FollowupTask).SetGroupID(g.ID).SetSessionID(session.ID).SetScheduledAt(time.Now()).SetStatus("running").SaveX(ctx)
 	// 未提供 Pi Runner 或模型端点：空队列不能调用模型，更不能编造报告/修复结果。
 	svc := &Service{DB: db}
-	if err := svc.RunTask(ctx, schedule.Job{Session: session, Prompt: "follow up"}); err != nil {
+	if err := svc.RunTask(ctx, schedule.Job{Session: session, Prompt: "follow up"}); !errors.Is(err, schedule.ErrNoWork) {
 		t.Fatal(err)
 	}
-	if got := db.AgentSession.GetX(ctx, session.ID); got.Status != "succeeded" {
+	if got := db.AgentSession.GetX(ctx, session.ID); got.Status != "succeeded" || got.Error != nil {
 		t.Fatalf("%+v", got)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	entasset "openxdr/server/ent/asset"
 	entgroup "openxdr/server/ent/group"
 	"openxdr/server/ent/report"
+	"openxdr/server/ent/sessionmessage"
 	enttask "openxdr/server/ent/task"
 	"openxdr/server/ent/taskrun"
 	"openxdr/server/internal/commandgate"
@@ -367,6 +368,10 @@ const interruptedWithin = 12 * time.Hour
 var errRunSuperseded = errors.New("任务运行已被其他执行者接管")
 var errUnsafeReplay = errors.New("任务存在副作用或缺少可信只读证明，未自动重跑")
 
+// ErrNoWork 执行者发现这一轮没有可做的事（例如自治跟进没领到到期待办）、模型没启动。
+// 调度器把运行记为成功并删掉这个空会话，不让每半小时一条的空会话淹没会话列表。
+var ErrNoWork = errors.New("本轮没有可处理的工作")
+
 func replaySafeSession(session *ent.AgentSession, now time.Time) bool {
 	return session.Kind == "task" && session.Initiator == Initiator && session.Status != "running" &&
 		session.RunReplaySafe && session.CancelRequestedAt == nil &&
@@ -532,6 +537,9 @@ func (s *Scheduler) attempt(ctx context.Context, t *ent.Task, g *ent.Group, run 
 		}
 		update.SetStatus(status).SetError(err.Error())
 	}
+	if errors.Is(err, ErrNoWork) {
+		return s.dropIdle(done, run, session)
+	}
 	n, uerr := update.Save(done)
 	if uerr != nil {
 		slog.Error("保存任务运行终态失败", "stage", "task_run_finalize", "run", run.ID, "session", session.ID, "execution_err", err, "err", uerr)
@@ -545,6 +553,37 @@ func (s *Scheduler) attempt(ctx context.Context, t *ent.Task, g *ent.Group, run 
 		return err
 	}
 	slog.Info("任务完成", "task", t.ID, "group", g.Name)
+	return nil
+}
+
+// dropIdle 没活的一轮：运行记成功并解绑会话，再删掉这个没有任何消息的空会话。
+func (s *Scheduler) dropIdle(ctx context.Context, run *ent.TaskRun, session *ent.AgentSession) error {
+	tx, err := s.DB.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	n, err := tx.TaskRun.Update().Where(taskrun.IDEQ(run.ID), taskrun.StatusEQ("running"), taskrun.SessionIDEQ(session.ID)).
+		SetFinishedAt(time.Now()).SetStatus("succeeded").ClearSessionID().Save(ctx)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errRunSuperseded
+	}
+	used, err := tx.SessionMessage.Query().Where(sessionmessage.SessionIDEQ(session.ID)).Exist(ctx)
+	if err != nil {
+		return err
+	}
+	if !used {
+		if _, err := tx.AgentSession.Delete().Where(agentsession.IDEQ(session.ID)).Exec(ctx); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	run.SessionID = nil
 	return nil
 }
 
