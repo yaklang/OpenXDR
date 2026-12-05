@@ -752,3 +752,10 @@ a.queue-row:hover { background: var(--ant-color-fill-quaternary); color: inherit
   .page .ant-card-head { padding-inline: 18px; }
   .ant-card .ant-card-body { padding: 16px 18px 18px; }
 }
+
+/* 资产详情右侧画像栏：宽屏下与左侧主卡等高，内容在栏内滚动，不把页面撑长 */
+@media (min-width: 1200px) {
+  .side-profile-col { position: relative; min-height: 520px; }
+  .side-profile-col > .ant-card { position: absolute; inset: 0 10px; display: flex; flex-direction: column; }
+  .side-profile-col > .ant-card > .ant-card-body { flex: 1; min-height: 0; overflow-y: auto; }
+}

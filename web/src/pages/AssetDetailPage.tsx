@@ -638,7 +638,7 @@ function AssetDetail() {
         </Col>
 
         {showSideProfile && tab !== 'profile' && (
-          <Col xs={24} xl={8}>
+          <Col xs={24} xl={8} className="side-profile-col">
             <Card title={t('profileTitle')}>
               <AssetProfileView assetId={asset.id} hostname={asset.hostname} groupId={asset.groupId} canEdit={canAct} isGroupAdmin={isAdmin || group?.role === 'admin'} compact noAgent={!asset.agentId} />
             </Card>
