@@ -22,3 +22,7 @@
 
 - 回归对拍：`go run ./cmd/detectcheck --strict`（对照语料见 `validation/benign_chains.yml`，同时覆盖良性放行与仿冒血缘告警）。
 - 生产数据回测：`DATABASE_URL=... go run ./cmd/backtest -days 7 -rules ../rules`（输出各内置良性链吸收的命中数及扣减后的规则噪声排行）。
+
+## 部署本地的链
+
+带内网域名、私有仓库地址等只属于某个部署的链，不进仓库，放在节点上的 `rules/benign-chains/local/`（加载时递归读取）。`deploy/ha/release.sh` 同步规则时不会删除 `local/` 下的文件。本地链的 `id` 不能与仓库里的链重复。

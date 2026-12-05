@@ -85,7 +85,8 @@ for node in "$first" "$second"; do
       mkdir -p \$d
       # 递归原地覆盖（规则有子目录，如 rules/sigmahq）；目录是 bind mount，不能整个换掉
       cp -rf \"\$tmp\"/\$d/. \$d/
-      find \$d -type f | while read -r f; do [ -e \"\$tmp/\$f\" ] || rm -f \"\$f\"; done
+      # 各 local/ 子目录是本部署自己的规则（如带内网域名的良性链），仓库里没有，不能当成已删除
+      find \$d -type f -not -path '*/local/*' | while read -r f; do [ -e \"\$tmp/\$f\" ] || rm -f \"\$f\"; done
     done
     # 时序规则按不可变版本目录发布：内容哈希做版本名，写完带 SHA256SUMS 再原子切换 current 链接（相对路径，
     # 容器里也解析得到）；server 整批加载链接指向的目录，不会读到半写入的版本。保留最近 5 个版本
