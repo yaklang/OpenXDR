@@ -961,6 +961,12 @@ func (e *Engine) expire(ctx context.Context) error {
 		cmd, issueErr := e.Hub.Issue(ctx, response.Request{
 			CommandID: cmdID, AssetID: c.AssetID, Kind: kind, Target: c.Target, IncidentID: c.IncidentID, IssuedBy: "auto",
 		})
+		// 管理员并发解除已用同一 cmdID 建单（IssuedBy 不同导致主键冲突）：不误判失败，也不覆盖管理员原因与到期时间
+		if cmd == nil && ent.IsConstraintError(issueErr) {
+			if prior, lookupErr := e.DB.Command.Get(ctx, cmdID); lookupErr == nil && prior.AssetID == c.AssetID && prior.Kind == kind {
+				continue
+			}
+		}
 		if (issueErr != nil && !errors.Is(issueErr, response.ErrDeliveryUnknown) && cmd == nil) ||
 			(cmd != nil && cmd.Status == "failed") {
 			slog.Warn("自主响应解除下发失败，稍后重试", "containment", c.ID, "err", issueErr)
