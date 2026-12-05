@@ -86,3 +86,42 @@ func TestIncidentProcessTree(t *testing.T) {
 		t.Error("没超上限不应标截断")
 	}
 }
+
+// 种子进程在热表里没有任何 1007 事件（agent 启动前就在、启动事件被折叠或已归档）：
+// 告警事件本身带着父 GUID，祖先链和同期兄弟要接着展开，不能停在种子上。
+func TestIncidentProcessTreeSeedWithoutProcessEvent(t *testing.T) {
+	ctx, client := testdb.New(t)
+	host := client.Asset.Create().SetHostname("web-02").SaveX(ctx)
+	inc := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+
+	bash, seed, sibling := uuid.New(), uuid.New(), uuid.New()
+	ev := func(ts time.Time, class int, guid uuid.UUID, parent *uuid.UUID, raw string) uuid.UUID {
+		c := client.Event.Create().SetTs(ts).SetClassUID(class).SetSource("agent").SetAssetID(host.ID).
+			SetProcessGUID(guid).SetRaw(json.RawMessage(raw))
+		if parent != nil {
+			c.SetParentProcessGUID(*parent)
+		}
+		return c.SaveX(ctx).ID
+	}
+	ev(base.Add(-time.Minute), 1007, bash, nil, `{"activity_id":1,"process":{"name":"bash","pid":10}}`)
+	ev(base.Add(30*time.Second), 1007, sibling, &bash, `{"activity_id":1,"process":{"name":"id","pid":12}}`)
+	alertEv := ev(base, 1001, seed, &bash, `{"process":{"name":"python3","pid":11}}`)
+	client.Alert.Create().SetTs(base).SetRuleID("r").SetSeverity(3).SetEventID(alertEv).
+		SetAssetID(host.ID).SetIncidentID(inc.ID).SaveX(ctx)
+
+	resp, err := buildIncidentProcessTree(ctx, client, &sigma.Engine{}, inc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]processTreeNode{}
+	for _, n := range resp.Nodes {
+		byID[n.ID] = n
+	}
+	if got := byID[seed.String()].ParentID; got != bash.String() {
+		t.Fatalf("种子的父进程应为 bash，实际 %q；节点 %+v", got, resp.Nodes)
+	}
+	if got := byID[sibling.String()].ParentID; got != bash.String() {
+		t.Errorf("同期兄弟进程应展开并挂在 bash 下，实际 %q", got)
+	}
+}

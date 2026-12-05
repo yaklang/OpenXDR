@@ -60,13 +60,16 @@ function computeTreeLayout(nodes: ProcessTreeNode[], edges: ProcessTreeEdge[]): 
     list.push(e.to)
     children.set(e.from, list)
   }
+  // 服务端时间是 RFC3339Nano（去掉末尾的 0），按字符串比较整秒会排到同秒的小数秒之后；没有启动时间的排最前
+  const startOf = (id: string) => {
+    const s = byId.get(id)!.startedAt
+    return s ? Date.parse(s) : -Infinity
+  }
   const sortIds = (ids: string[]) =>
     ids.sort((a, b) => {
-      const na = byId.get(a)!
-      const nb = byId.get(b)!
-      const ta = na.startedAt ?? ''
-      const tb = nb.startedAt ?? ''
-      if (ta !== tb) return ta.localeCompare(tb)
+      const ta = startOf(a)
+      const tb = startOf(b)
+      if (ta !== tb) return ta < tb ? -1 : 1
       return a.localeCompare(b)
     })
   for (const list of children.values()) sortIds(list)
