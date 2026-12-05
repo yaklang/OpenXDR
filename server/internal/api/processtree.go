@@ -24,6 +24,7 @@ const (
 	maxAncestorDepth       = 10
 	maxDescendantDepth     = 4
 	maxChildrenPerQuery    = 120
+	maxSiblingsPerParent   = 40
 	siblingWindowBefore    = 2 * time.Minute
 	siblingWindowAfter     = 5 * time.Minute
 	descendantWindowBefore = 5 * time.Minute
@@ -273,13 +274,16 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 				).
 				Order(ent.Asc(entevent.FieldTs)).
 				WithAsset(func(aq *ent.AssetQuery) { aq.Select(entasset.FieldID, entasset.FieldHostname) }).
-				Limit(40)
+				Limit(maxSiblingsPerParent)
 			if len(assetIDs) > 0 {
 				q = q.Where(entevent.AssetIDIn(assetIDs...))
 			}
 			sibs, err := q.All(ctx)
 			if err != nil {
 				return processTreeResponse{}, err
+			}
+			if len(sibs) == maxSiblingsPerParent {
+				truncated = true
 			}
 			for _, ev := range sibs {
 				if ev.ProcessGUID == nil || isProcExitRaw(ev.Raw) {
@@ -330,6 +334,9 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 		children, err := q.All(ctx)
 		if err != nil {
 			return processTreeResponse{}, err
+		}
+		if len(children) == maxChildrenPerQuery {
+			truncated = true
 		}
 		var next []uuid.UUID
 		for _, ev := range children {
@@ -448,8 +455,17 @@ func incidentAlertSpan(ctx context.Context, db *ent.Client, incidentID uuid.UUID
 // walkProcessParent 查进程的创建事件、并入树，返回父进程 GUID；链到头返回 uuid.Nil。
 func walkProcessParent(ctx context.Context, db *ent.Client, nodes map[uuid.UUID]*processTreeNode, synthetic map[string]*processTreeNode, guid uuid.UUID, assetIDs []uuid.UUID, before time.Time) (uuid.UUID, error) {
 	ev, err := queryProcessCreation(ctx, db, guid, assetIDs, before)
-	if err != nil || ev == nil {
+	if err != nil {
 		return uuid.Nil, err
+	}
+	if ev == nil {
+		// 没有进程事件（agent 启动前就在、启动事件已不在热表）：种子的告警事件可能带着父 GUID，接着往上走
+		if n := nodes[guid]; n != nil {
+			if parent, err := uuid.Parse(n.ParentID); err == nil {
+				return parent, nil
+			}
+		}
+		return uuid.Nil, nil
 	}
 	node := ensureProcNode(nodes, guid, ev, ev.Edges.Asset)
 	if ev.ParentProcessGUID == nil || *ev.ParentProcessGUID == guid {
