@@ -1398,11 +1398,17 @@ fn fa_run(mut st: FaState, agent_id: &str, sink: &EventSink, stop: &Stop) {
             }
             let activity = fa_activity(ev.mask);
             // pid <= 0 是内核侧事件，没有可回填的肇事者
-            let event = if ev.pid > 0 {
+            let (released, event) = if ev.pid > 0 {
                 file_event_proc(agent_id, &path, activity, ev.pid as u32)
             } else {
-                file_event(agent_id, &path, activity)
+                (Vec::new(), file_event(agent_id, &path, activity))
             };
+            for launch in released {
+                if !sink.send(launch) {
+                    fa_close(st);
+                    return;
+                }
+            }
             if !sink.send(event) {
                 fa_close(st);
                 return;
@@ -1471,7 +1477,12 @@ fn file_event(agent_id: &str, path: &str, activity: u8) -> AgentEvent {
 
 /// fanotify 路径的事件：按元数据里的肇事者 pid 回填进程上下文。
 /// 进程可能已退场（写后即退），/proc 读不到就给空字段，路径事件仍要上报。
-fn file_event_proc(agent_id: &str, path: &str, activity: u8, pid: u32) -> AgentEvent {
+fn file_event_proc(
+    agent_id: &str,
+    path: &str,
+    activity: u8,
+    pid: u32,
+) -> (Vec<AgentEvent>, AgentEvent) {
     super::sshkeys::notify_if_relevant(path);
     let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
         .map(|p| p.to_string_lossy().into_owned())
@@ -1492,26 +1503,33 @@ fn file_event_proc(agent_id: &str, path: &str, activity: u8, pid: u32) -> AgentE
     if let Some(Some(session)) = super::sshsession::of(pid, None) {
         raw["login_session"] = (*session).clone();
     }
-    let (guid, parent_guid) = match registered(pid) {
-        Some((me, parent)) => with_registered(&mut raw, &me, parent.as_ref()),
-        None => (None, None),
+    let (released, guid, parent_guid) = match registered(pid) {
+        Some((me, parent, released)) => {
+            let (guid, parent_guid) = with_registered(&mut raw, &me, parent.as_ref());
+            (released, guid, parent_guid)
+        }
+        None => (Vec::new(), None, None),
     };
-    base_event(agent_id, raw, username, guid, parent_guid)
+    (
+        released,
+        base_event(agent_id, raw, username, guid, parent_guid),
+    )
 }
 
 /// 写入者在进程注册表里的身份与登记时的父进程。先按创建时间确认 pid 上还是登记过的那个进程实例，
 /// 再要求注册表里同一个 GUID：写完就退出、pid 已复用、还没处理到它的启动事件、轮询降级（注册表不共享）
 /// 时都查不到，字段留空，不拿别的进程顶替。
 /// 创建时间跨 exec 不变：写完立刻原地 exec 的进程，对上的是 exec 之后那次登记——fanotify 只给 pid，分不出来
-fn registered(pid: u32) -> Option<(Known, Option<Known>)> {
+fn registered(pid: u32) -> Option<(Known, Option<Known>, Vec<AgentEvent>)> {
     let guid = crate::process_identity::current(pid)?;
     let live = super::registry::live()?;
     let mut registry = live.lock().unwrap_or_else(|e| e.into_inner());
     let me = registry.known(pid).filter(|k| k.guid == guid)?;
-    // 写入者或它的祖先的启动事件若被周期折叠压着，放出来由进程采集的发送循环带走，
-    // 否则事件上的 GUID 指向一条从没上报过的启动事件，祖先链第一跳就断
+    // 写入者或它的祖先的启动事件若被周期折叠压着，当场取出并在文件事件之前先发，
+    // 否则文件事件先到达时 GUID 指向的启动事件尚未入库，祖先链第一跳就会断开
     registry.reveal(pid);
-    Some((me, registry.parent_of(pid)))
+    let released = registry.take_outbox();
+    Some((me, registry.parent_of(pid), released))
 }
 
 /// 补上注册表里的进程上下文：GUID、命令行、平台指令与父进程（名字、路径、命令行、GUID），
@@ -2136,7 +2154,7 @@ mod tests {
     fn file_event_proc_fills_process_context() {
         // 用当前测试进程自己的 pid：/proc 一定可读，属主一定能解析
         let pid = std::process::id();
-        let ev = file_event_proc("agent-t", "/etc/ssh/sshd_config", 3, pid);
+        let (_, ev) = file_event_proc("agent-t", "/etc/ssh/sshd_config", 3, pid);
         assert_eq!(ev.class_uid, CLASS_FILE_ACTIVITY);
         assert!(!ev.username.is_empty(), "当前进程属主应可解析");
         let v: serde_json::Value = serde_json::from_str(&ev.raw_json).unwrap();
@@ -2183,12 +2201,15 @@ mod tests {
             }
             (pg, g)
         };
-        let ev = file_event_proc("agent-t", "/etc/systemd/system/x.timer", 1, pid);
-        let launches = live.lock().unwrap().take_outbox();
+        let (launches, ev) = file_event_proc("agent-t", "/etc/systemd/system/x.timer", 1, pid);
+        assert!(
+            live.lock().unwrap().take_outbox().is_empty(),
+            "被折叠的启动事件应当场带出，不再滞留在 outbox"
+        );
         let _ = child.kill();
         let _ = child.wait();
         // 进程已退出：创建时间读不到，不再拿注册表里的登记顶替
-        let gone = file_event_proc("agent-t", "/etc/systemd/system/x.timer", 1, pid);
+        let (_, gone) = file_event_proc("agent-t", "/etc/systemd/system/x.timer", 1, pid);
         super::super::registry::clear();
 
         assert_eq!(ev.process_guid, guid.to_string());

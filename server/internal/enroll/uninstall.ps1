@@ -1,4 +1,4 @@
-# 卸载 OpenXDR agent（Windows，管理员 PowerShell）。
+﻿# 卸载 OpenXDR agent（Windows，管理员 PowerShell）。
 # 平台连得上时，请在控制台的资产详情里点「卸载 agent」：平台先核对处置，卸载成功后自动下线这台主机，不会告警。
 # 连不上平台时在主机上执行（先在控制台把这台主机下线，否则平台会按「agent 被卸载」告警）：
 #   & "$env:ProgramData\OpenXDR\uninstall.ps1"
@@ -48,7 +48,7 @@ if (Test-Path (Join-Path $dir 'sensor.env')) {
     Get-ChildItem $dir -Filter 'identity-*' -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'agent.crt') } |
         Remove-Item -Recurse -Force
     'openxdr-agent.exe', 'openxdr-agent.exe.prev', 'openxdr-agent.new.exe', 'agent.env', 'agent.env.new', 'agent.key.pending',
-    'exec-block.xml', 'uninstall.ps1', 'state', 'logs\agent.log' | ForEach-Object { Join-Path $dir $_ } |
+    'exec-block.xml', 'uninstall.ps1', 'openxdr-agent-uninstall.ps1', 'state', 'logs\agent.log' | ForEach-Object { Join-Path $dir $_ } |
         Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
 } elseif (Test-Path $dir) {
     Remove-Item -Recurse -Force $dir
@@ -59,7 +59,7 @@ $self = 'OpenXDR Agent Uninstall'
 if (Get-ScheduledTask -TaskName $self -ErrorAction SilentlyContinue) {
     Unregister-ScheduledTask -TaskName $self -Confirm:$false
 }
-if ($PSCommandPath -and $PSCommandPath -like "$env:SystemRoot\Temp\openxdr-agent-uninstall*") {
+if ($PSCommandPath -and ($PSCommandPath -like "$dir\openxdr-agent-uninstall*" -or $PSCommandPath -like "$env:SystemRoot\Temp\openxdr-agent-uninstall*")) {
     Remove-Item -Force $PSCommandPath -ErrorAction SilentlyContinue
 }
 Write-Host '完成：OpenXDR agent 已卸载'

@@ -42,7 +42,7 @@ func (t *throttle) Blocked(key string, now time.Time) bool {
 }
 
 // Begin 原子地检查并占位：退避期内、或进行中的尝试全失败就会超出免费次数时拒绝；
-// 退避期过后同时只放一个。放行的尝试必须以 Fail 或 Clear 收尾。
+// 退避期过后同时只放一个。放行的尝试必须以 Fail、Clear 或 Release 收尾。
 func (t *throttle) Begin(key string, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -52,6 +52,22 @@ func (t *throttle) Begin(key string, now time.Time) bool {
 	}
 	e.inflight++
 	return true
+}
+
+// Release 释放占位但不记失败（用于密码已校验后因服务端错误提前返回的路径，避免 inflight 泄漏）。
+func (t *throttle) Release(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.failures[key]
+	if e == nil {
+		return
+	}
+	if e.inflight > 0 {
+		e.inflight--
+	}
+	if e.count == 0 && e.inflight == 0 {
+		delete(t.failures, key)
+	}
 }
 
 // Fail 记一次失败并释放占位。超过免费次数后，每多错一次退避时间翻倍。

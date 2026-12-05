@@ -321,16 +321,16 @@ export function TasksPage() {
   }
   const update = (id: string, body: { enabled?: boolean; customSchedule?: string }) => perform(id, async () => {
     await updateTask(id, body)
-    await client.invalidateQueries({ queryKey: ['tasks'] })
+    await Promise.all([client.invalidateQueries({ queryKey: ['tasks'] }), client.invalidateQueries({ queryKey: ['taskCalendar'] })])
   })
   const toggleGroup = (id: string, groupId: string, enabled: boolean | null) => perform(id, async () => {
     await setTaskGroup(id, groupId, enabled)
-    await client.invalidateQueries({ queryKey: ['tasks'] })
+    await Promise.all([client.invalidateQueries({ queryKey: ['tasks'] }), client.invalidateQueries({ queryKey: ['taskCalendar'] })])
   })
   const runNow = (id: string) => perform(id, async () => {
     await runTask(id)
     message.success(t('taskRunQueued'))
-    await client.invalidateQueries({ queryKey: ['taskRuns', id] })
+    await Promise.all([client.invalidateQueries({ queryKey: ['taskRuns', id] }), client.invalidateQueries({ queryKey: ['taskCalendar'] })])
   })
 
   // 与 YAML 一致就清掉自定义，免得 YAML 后续改了周期却被旧覆盖值挡住

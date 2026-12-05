@@ -180,14 +180,20 @@ func tokensMatch(want []string, v string) bool {
 // TokensCover tokens 模板 tpl 是否不比 other 窄：other 是 equals 的整条命令或另一个 tokens 模板，
 // 凡 other 能压的命令行 tpl 都能压。条件编译时模板与事件值都转小写，匹配不区分大小写，这里同一口径
 func TokensCover(tpl, other string) bool {
+	if strings.HasSuffix(strings.TrimSpace(other), "…") || strings.ContainsAny(other, "\n\r") {
+		return false
+	}
 	want, got := strings.Fields(strings.ToLower(tpl)), strings.Fields(strings.ToLower(other))
-	if len(want) == 0 || len(want) != len(got) || strings.HasSuffix(strings.TrimSpace(other), "…") {
+	if len(want) == 0 || len(want) != len(got) {
 		return false
 	}
 	for i, w := range want {
 		switch {
 		case w == Wildcard:
-			if got[i] != Wildcard && !safeWord.MatchString(got[i]) {
+			if i == 0 {
+				return false
+			}
+			if got[i] != Wildcard && (!safeWord.MatchString(got[i]) || ScriptFlag(got[i]) || ScriptFlag(got[i-1])) {
 				return false
 			}
 		case w != got[i]:

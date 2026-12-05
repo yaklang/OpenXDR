@@ -77,6 +77,7 @@ export function IncidentGraph({
   const box = useRef<HTMLDivElement>(null)
   const [view, setView] = useState({ k: 1, x: 0, y: 0 })
   const drag = useRef<{ x: number; y: number; sx: number; sy: number; moved: boolean } | null>(null)
+  const dragMoved = useRef(false)
   const selectedNode = nodes.find(n => n.id === selectedId) ?? null
   const connectedIds = new Set<string>()
   if (selectedNode) {
@@ -135,11 +136,11 @@ export function IncidentGraph({
       <div
         ref={box}
         style={{ height, overflow: 'hidden', cursor: drag.current ? 'grabbing' : 'grab', touchAction: 'none', borderRadius: 16, background: token.colorFillQuaternary, border: `1px solid ${token.colorBorderSecondary}` }}
-        onPointerDown={e => { drag.current = { x: e.clientX - view.x, y: e.clientY - view.y, sx: e.clientX, sy: e.clientY, moved: false }; e.currentTarget.setPointerCapture(e.pointerId) }}
+        onPointerDown={e => { dragMoved.current = false; drag.current = { x: e.clientX - view.x, y: e.clientY - view.y, sx: e.clientX, sy: e.clientY, moved: false }; e.currentTarget.setPointerCapture(e.pointerId) }}
         onPointerMove={e => {
           const d = drag.current
           if (!d) return
-          if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 4) d.moved = true
+          if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 4) { d.moved = true; dragMoved.current = true }
           if (d.moved) setView(v => ({ ...v, x: e.clientX - d.x, y: e.clientY - d.y }))
         }}
         onPointerUp={() => { drag.current = null }}
@@ -176,7 +177,7 @@ export function IncidentGraph({
               style={{ cursor: 'pointer', opacity: dimmed ? 0.45 : 1, transition: 'opacity 0.15s ease' }}
               onClick={e => {
                 e.stopPropagation()
-                if (drag.current?.moved) return
+                if (dragMoved.current) { dragMoved.current = false; return }
                 setSelectedId(prev => (prev === node.id ? null : node.id))
               }}
             >

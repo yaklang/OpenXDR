@@ -107,7 +107,10 @@ func (g *Gate) needsApproval(ctx context.Context, req Request) (bool, error) {
 		return false, err
 	}
 	cmd := *req.Command.Cmd
-	norm := unquoteWordBypass(cmd)
+	norms := []string{
+		collapseSlashNoise(unquoteWordBypass(cmd, true)),
+		unquoteWordBypass(cmd, false),
+	}
 	for _, policy := range policies {
 		if policy.Mode != commandpolicy.ModeDeny {
 			return false, errors.New("名单模式无效：只支持 deny")
@@ -119,7 +122,10 @@ func (g *Gate) needsApproval(ctx context.Context, req Request) (bool, error) {
 		if ok {
 			return true, nil
 		}
-		if norm != cmd {
+		for _, norm := range norms {
+			if norm == cmd {
+				continue
+			}
 			ok, err = Search(policy.Pattern, norm)
 			if err != nil {
 				return false, fmt.Errorf("名单无效: %w", err)

@@ -95,3 +95,18 @@ func TestThrottleConcurrentBegin(t *testing.T) {
 		t.Fatal("成功清零后应放行")
 	}
 }
+
+func TestThrottleRelease(t *testing.T) {
+	th := &throttle{failures: map[string]*failEntry{}}
+	now := time.Now()
+	// 反复 Begin + Release（如服务端建会话失败）不得泄漏 inflight 导致永久 429
+	for range throttleAfter * 3 {
+		if !th.Begin("1.2.3.4", now) {
+			t.Fatal("Release 后不应锁死该 IP")
+		}
+		th.Release("1.2.3.4")
+	}
+	if _, ok := th.failures["1.2.3.4"]; ok {
+		t.Fatal("count 与 inflight 归零后应清理条目")
+	}
+}

@@ -35,14 +35,15 @@ var hardDeny = []struct {
 		`\bdrop\s+(?:database|schema|table)\b|` + cmdPos + `dropdb\b`)},
 	{"停止或卸载 OpenXDR agent", regexp.MustCompile(`(?i)` + cmdPos + `systemctl\s+(?:-\S+\s+)*(?:stop|disable|mask|kill)\b[^;&|\n]*openxdr|` +
 		cmdPos + `service\s+(?:[^;&|\n]*\bopenxdr[^;&|\n]*\s+(?:stop|disable)|(?:stop|disable)\b[^;&|\n]*openxdr)|` +
-		cmdPos + `(?:pkill|killall|taskkill)\b[^;&|\n]*openxdr|` + cmdPos + `rm\b[^;&|\n]*(?:/usr/local/bin/openxdr|/var/lib/openxdr|/etc/systemd/system/openxdr)|` +
+		cmdPos + `(?:sc(?:\.exe)?\s+(?:stop|delete|config)\b|net(?:\.exe)?\s+stop\b)[^;&|\n]*openxdr|` +
+		cmdPos + `(?:pkill|killall|taskkill)\b[^;&|\n]*openxdr|` + cmdPos + `rm\b[^;&|\n]*(?:^|[\s"'=])(?:\./|/+)?(?:usr/local/bin/openxdr|var/lib/openxdr|etc/systemd/system/openxdr)|` +
 		`(?:Stop|Remove)-Service\b[^;&|\n]*openxdr|` +
-		// 安装时留在主机上的卸载脚本与平台下载的那份：怎么调用都算（sh 路径、直接执行、& "路径"、curl | sh）
-		`openxdr-agent-uninstall|openxdr[\\/]+uninstall\.ps1|/api/enroll/uninstall\.(?:sh|ps1)`)},
+		// 安装时留在主机上的卸载脚本与平台下载的那份：怎么调用都算（sh 路径、直接执行、& "路径"、切目录后执行、curl | sh）
+		`openxdr-agent-uninstall|openxdr[\s\S]*uninstall\.ps1|/api/enroll/uninstall\.(?:sh|ps1)`)},
 	{"关机或重启", regexp.MustCompile(`(?i)` + cmdPos + `(?:shutdown|reboot|poweroff|halt)\b|` + cmdPos + `(?:tel)?init\s+[06]\b|` +
 		cmdPos + `systemctl\s+(?:-\S+\s+)*(?:reboot|poweroff|halt|kexec)\b|(?:Restart|Stop)-Computer\b`)},
 	{"清空日志、命令历史或审计", regexp.MustCompile(`(?i)` + cmdPos + `journalctl\b[^;&|\n]*--vacuum|` +
-		cmdPos + `(?:rm|truncate|shred)\b[^;&|\n]*(?:/var/log|\.bash_history|\.zsh_history)|>\s*/var/log/|` +
+		cmdPos + `(?:rm|truncate|shred)\b[^;&|\n]*(?:(?:^|[\s"'=])(?:\./|/+)?var/log|\.bash_history|\.zsh_history)|>\s*["']?(?:\./|/+)?var/log/|` +
 		cmdPos + `history\s+-c\b|` + cmdPos + `auditctl\s+(?:-D\b|-e\s*0\b)|` + cmdPos + `wevtutil\s+cl\b|Clear-EventLog\b`)},
 	{"清空防火墙规则", regexp.MustCompile(`(?i)` + cmdPos + `(?:ip6?tables)(?:-legacy|-nft)?\s+(?:[^;&|\n]*\s)?(?:-F|--flush)\b|` +
 		cmdPos + `nft\s+(?:-\S+\s+)*flush\s+ruleset\b|` + cmdPos + `ufw\s+(?:-\S+\s+)*(?:disable|reset)\b`)},
@@ -55,15 +56,14 @@ var hardDeny = []struct {
 // protectedPath 删除类命令参数里的受保护路径：系统目录、/var/lib（数据库与 Docker 数据）、备份、SSH 钥匙目录、平台部署目录
 const protectedPath = `(?:\s|["'=])["']?(?:/(?:etc|usr|bin|sbin|lib(?:32|64)?|boot|var/lib|var/backups|root/\.ssh|home/[^/\s]+/\.ssh|opt/openxdr[^/\s]*)(?:[/\s"'*]|$)|[^\s;&|]*backups?(?:[/\s"'*.]|$))`
 
-// unquoteWordBypass 剥除简单引号拼接、POSIX \<LF> 续行、反斜杠与 PowerShell 反引号转义绕过
-// （如 \rm、r”m、r""m、/et\c、'rm'、r\<LF>m、Stop-`Service），
-// 仅在引号内不含空白或 shell 分隔符时剥去引号，避免破坏原有引号边界语义。
-func unquoteWordBypass(cmd string) string {
+// unquoteWordBypass 剥除简单引号拼接、续行与转义绕过（如 \rm、r""m、/et\c、'rm'、r\<LF>m、Stop-`Service）。
+// stripBackslash 为 false 时保留反斜杠，避免破坏 Windows 路径分隔符（仅剥除 PowerShell 反引号转义与引号拼接）。
+func unquoteWordBypass(cmd string, stripBackslash bool) string {
 	var b strings.Builder
 	b.Grow(len(cmd))
 	for i := 0; i < len(cmd); i++ {
 		c := cmd[i]
-		if c == '\\' && i+1 < len(cmd) {
+		if stripBackslash && c == '\\' && i+1 < len(cmd) {
 			next := cmd[i+1]
 			if next == '\n' {
 				i++
@@ -102,7 +102,7 @@ func unquoteWordBypass(cmd string) string {
 				if !strings.ContainsAny(inner, " \t\r\n;|&`()") {
 					// 双引号内若还有反斜杠转义（如 "r\m"），继续还原
 					if c == '"' {
-						inner = unquoteWordBypass(inner)
+						inner = unquoteWordBypass(inner, stripBackslash)
 					}
 					b.WriteString(inner)
 					i += end + 1
@@ -115,16 +115,36 @@ func unquoteWordBypass(cmd string) string {
 	return b.String()
 }
 
+var (
+	multiSlashRe = regexp.MustCompile(`/{2,}`)
+	dotSlashRe   = regexp.MustCompile(`/(?:\./)+`)
+)
+
+// collapseSlashNoise 折叠路径里的重复斜杠与 /./，防止 //var/log、/./etc 绕过绝对路径匹配。
+func collapseSlashNoise(s string) string {
+	s = multiSlashRe.ReplaceAllString(s, "/")
+	for {
+		next := dotSlashRe.ReplaceAllString(s, "/")
+		if next == s {
+			return s
+		}
+		s = next
+	}
+}
+
 // hardDenied 命中硬拒绝清单时返回原因
 func hardDenied(cmd string) string {
-	for _, d := range hardDeny {
-		if d.re.MatchString(cmd) {
-			return d.why
-		}
+	candidates := []string{
+		cmd,
+		collapseSlashNoise(unquoteWordBypass(cmd, true)),
+		unquoteWordBypass(cmd, false),
 	}
-	if norm := unquoteWordBypass(cmd); norm != cmd {
+	for i, c := range candidates {
+		if i > 0 && c == cmd {
+			continue
+		}
 		for _, d := range hardDeny {
-			if d.re.MatchString(norm) {
+			if d.re.MatchString(c) {
 				return d.why
 			}
 		}

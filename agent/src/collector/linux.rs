@@ -152,7 +152,7 @@ pub async fn run(agent_id: String, tx: EventSink, collect_network: bool) {
                 Ok(()) => eprintln!("采集方式: netlink proc connector（用户态，捕获全部 exec）"),
                 Err(e) => {
                     eprintln!("netlink 采集不可用（{e}），回落到轮询采集（会漏短命进程）");
-                    super::registry::clear();
+                    super::registry::clear_for(tx.generation);
                     poll::run(agent_id, tx).await;
                 }
             }
@@ -160,7 +160,7 @@ pub async fn run(agent_id: String, tx: EventSink, collect_network: bool) {
         }
     };
     // 挂载成功才登记给文件监控回查写入者；失败回落 netlink 时由 netlink 登记它自己的表
-    super::registry::publish(&registry);
+    super::registry::publish_for(tx.generation, &registry);
     // 进程活性检测放在挂载成功之后：失败会回落 netlink，那条路径自己盯，
     // 自检进程得登记在真正处理事件的那张注册表里。静默重建只重载进程这一组程序
     let probe = registry.clone();
@@ -203,7 +203,7 @@ pub async fn run(agent_id: String, tx: EventSink, collect_network: bool) {
             dnswatch::spawn(
                 agent_id.clone(),
                 tx.clone(),
-                Some(dns_resolver(registry, owners)),
+                Some(dns_resolver(registry, owners, tx)),
             );
         }
         Err(e) => {
@@ -768,18 +768,22 @@ const OWNER_TTL: Duration = Duration::from_secs(10);
 fn dns_resolver(
     registry: Shared<ProcessRegistry>,
     owners: Shared<HashMap<u16, (u32, Instant)>>,
+    tx: EventSink,
 ) -> dnswatch::Resolver {
     Arc::new(move |port| {
         let (pid, at) = *lock(&owners).get(&port)?;
         if at.elapsed() >= OWNER_TTL {
             return None;
         }
-        // 查询归到被折叠的进程上：压着的启动事件转入待发，下一次进程或网络事件发送时带出去
-        let known = {
+        // 查询归到被折叠的进程上：当场取出被释放的启动事件先发出，保证到达顺序早于随后的 DNS 事件
+        let (known, released) = {
             let mut reg = lock(&registry);
             reg.reveal(pid);
-            reg.known(pid)
+            (reg.known(pid), reg.take_outbox())
         };
+        for ev in released {
+            let _ = tx.send(ev);
+        }
         Some(match known {
             Some(k) => Origin {
                 pid,

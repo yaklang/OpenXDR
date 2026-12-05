@@ -68,7 +68,7 @@ pub fn spawn(agent_id: String, tx: EventSink) -> io::Result<()> {
     let registry = Arc::new(Mutex::new(super::seeded_registry()));
     let worker = start(&agent_id, &tx, &registry)?;
     // 订阅成功才登记：文件监控按 pid 回查写入者用的就是这张表
-    super::registry::publish(&registry);
+    super::registry::publish_for(tx.generation, &registry);
     let probe = registry.clone();
     super::liveness::spawn(
         tx.clone(),
