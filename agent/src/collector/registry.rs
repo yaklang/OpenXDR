@@ -85,25 +85,55 @@ pub fn set_suppress_trivial_exit(on: bool) {
 /// 真正在处理进程事件的那张注册表（Linux）。文件监控只拿到写入者 pid，靠它补 GUID、平台指令与父进程。
 /// eBPF 或 netlink 采集成功开起来后登记，降级链上失败的那一级不登记；轮询采集的注册表不共享，
 /// 不登记——那时文件事件照旧只有 pid、进程名与可执行文件，不拿快照里的旧 GUID 冒充。
-/// 控制台改采集配置会停掉整轮采集再起一轮：新一轮开头先清掉（clear），新表开起来再登记覆盖
+/// 控制台改采集配置会停掉整轮采集再起一轮：用代际号（generation）区分轮次，新一轮开头先推进代际并清掉旧表，
+/// 旧轮次异步延迟完成的 publish / clear 不会覆盖或清空新一轮已登记的表
 #[cfg(target_os = "linux")]
-static LIVE: Mutex<Option<Arc<Mutex<ProcessRegistry>>>> = Mutex::new(None);
+static LIVE: Mutex<(u64, Option<Arc<Mutex<ProcessRegistry>>>)> = Mutex::new((0, None));
 
-/// 登记进程采集正在用的注册表，覆盖上一轮的（静默重建沿用同一张表，重复登记无妨）
+/// 推进采集代际并撤掉上一轮的注册表登记
 #[cfg(target_os = "linux")]
-pub fn publish(registry: &Arc<Mutex<ProcessRegistry>>) {
-    *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(registry.clone());
+pub fn begin_generation(generation: u64) {
+    let mut g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if generation >= g.0 {
+        *g = (generation, None);
+    }
 }
 
-/// 撤掉登记：新一轮采集开起来之前，或只剩轮询采集时，文件事件不再指着已停掉的旧表
+/// 仅当仍属于当前采集代际时登记注册表，防止旧轮次异步初始化完成时覆盖新轮次
 #[cfg(target_os = "linux")]
+pub fn publish_for(generation: u64, registry: &Arc<Mutex<ProcessRegistry>>) {
+    let mut g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if g.0 == generation {
+        g.1 = Some(registry.clone());
+    }
+}
+
+/// 仅当仍属于当前采集代际时撤掉登记
+#[cfg(target_os = "linux")]
+pub fn clear_for(generation: u64) {
+    let mut g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if g.0 == generation {
+        g.1 = None;
+    }
+}
+
+/// 登记进程采集正在用的注册表（测试用）
+#[cfg(all(test, target_os = "linux"))]
+pub fn publish(registry: &Arc<Mutex<ProcessRegistry>>) {
+    let mut g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    g.1 = Some(registry.clone());
+}
+
+/// 撤掉登记（测试用）
+#[cfg(all(test, target_os = "linux"))]
 pub fn clear() {
-    *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let mut g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    g.1 = None;
 }
 
 #[cfg(target_os = "linux")]
 pub fn live() -> Option<Arc<Mutex<ProcessRegistry>>> {
-    LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    LIVE.lock().unwrap_or_else(|e| e.into_inner()).1.clone()
 }
 
 /// 读写 LIVE 的测试互斥：同一测试进程里各组测试并行，免得一组的 clear 清掉另一组刚登记的表
@@ -561,5 +591,24 @@ mod tests {
         assert!(parent.is_some());
         let (next, _) = reg.register(42, Some(1));
         assert_ne!(next, early, "启动之后再登记是 pid 复用");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stale_generation_cannot_overwrite_or_clear_live_registry() {
+        let _guard = LIVE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old_reg = Arc::new(Mutex::new(ProcessRegistry::default()));
+        let new_reg = Arc::new(Mutex::new(ProcessRegistry::default()));
+
+        begin_generation(100);
+        begin_generation(101);
+        publish_for(101, &new_reg);
+        // 旧轮次延迟到达的 publish / clear 不得覆盖或清空新轮次
+        publish_for(100, &old_reg);
+        clear_for(100);
+        let cur = live().expect("新轮次注册表不应被旧轮次清掉");
+        assert!(Arc::ptr_eq(&cur, &new_reg), "不应被旧轮次覆盖");
+        clear_for(101);
+        assert!(live().is_none());
     }
 }

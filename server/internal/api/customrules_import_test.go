@@ -76,3 +76,15 @@ func TestReadZipRuleDocsCumulativeLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestReadZipRuleDocsOversizedEntryCountsTowardUnzipLimit(t *testing.T) {
+	raw := buildTestZip(t, map[string]string{
+		"oversized.yml": strings.Repeat("x", maxImportRuleBytes+10),
+	})
+	var docs []ruleDoc
+	total := int64(maxImportUnzipBytes - maxImportRuleBytes)
+	err := readZipRuleDocs(raw, &docs, &total, func(string, string) {})
+	if err == nil {
+		t.Fatal("超过单文件上限的条目也必须计入总解压字节上限，不能绕过 64 MiB 限制")
+	}
+}
