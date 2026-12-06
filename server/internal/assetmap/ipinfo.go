@@ -105,16 +105,9 @@ func (e *Enricher) round(ctx context.Context, now time.Time) error {
 	if err != nil || len(ips) == 0 {
 		return err
 	}
-	// 分批查：候选地址没有上限，一条 IN 超过 65535 个参数会被 PostgreSQL 拒绝，补信息整轮停摆
-	known := map[string]*ent.IPInfo{}
-	for batch := range slices.Chunk(ips, ipLookupBatch) {
-		rows, err := e.DB.IPInfo.Query().Where(ipinfo.IPIn(batch...)).All(ctx)
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			known[r.IP] = r
-		}
+	known, err := loadInfo(ctx, e.DB, ips)
+	if err != nil {
+		return err
 	}
 	stale := func(at *time.Time) bool { return at == nil || now.Sub(*at) > e.TTL }
 	ptrLeft, vtLeft, geoLeft := 0, e.vtBudget(now), 0
@@ -551,15 +544,18 @@ func publicDests(hits []hit, info map[string]*ent.IPInfo, n int) []PublicDest {
 	return out[:min(len(out), n)]
 }
 
-// loadInfo 取一批地址的缓存信息
+// loadInfo 分批取地址的缓存信息：单机或整组的公网目的地址没有上限，
+// 一条 IN 超过 65535 个参数会被 PostgreSQL 拒绝，导致补信息、资产标注、画像与图谱失败
 func loadInfo(ctx context.Context, db *ent.Client, ips []string) (map[string]*ent.IPInfo, error) {
 	out := map[string]*ent.IPInfo{}
-	if len(ips) == 0 {
-		return out, nil
+	for batch := range slices.Chunk(ips, ipLookupBatch) {
+		rows, err := db.IPInfo.Query().Where(ipinfo.IPIn(batch...)).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out[r.IP] = r
+		}
 	}
-	rows, err := db.IPInfo.Query().Where(ipinfo.IPIn(ips...)).All(ctx)
-	for _, r := range rows {
-		out[r.IP] = r
-	}
-	return out, err
+	return out, nil
 }

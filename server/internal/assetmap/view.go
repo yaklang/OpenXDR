@@ -69,10 +69,14 @@ func load(ctx context.Context, db *ent.Client, keep func(*ent.Asset) bool, zones
 	}
 	g.Hosted = hostedAddrs(w, g.Links)
 	var public []string
+	seen := map[string]bool{}
 	for _, l := range g.Links {
 		for _, ip := range []string{l.SrcIP, l.DstIP} {
-			if addr, err := netip.ParseAddr(ip); err == nil && Public(addr) && !slices.Contains(public, ip) {
-				public = append(public, ip)
+			if !seen[ip] {
+				if addr, err := netip.ParseAddr(ip); err == nil && Public(addr) {
+					seen[ip] = true
+					public = append(public, ip)
+				}
 			}
 		}
 	}
