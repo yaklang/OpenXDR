@@ -287,18 +287,25 @@ func TestEnricherAlertPeers(t *testing.T) {
 	}
 }
 
-// 候选地址超过 PostgreSQL 单条语句 65535 个参数时分批查已有信息，补信息不因此整轮停摆
+// 公网目的地址超过 PostgreSQL 单条语句 65535 个参数时分批查已有信息，补信息、画像事实与图谱均不因此失败
 func TestEnricherManyCandidates(t *testing.T) {
 	ctx, client := testdb.New(t)
+	group := client.Group.Create().SetName("prod").SaveX(ctx)
+	web := client.Asset.Create().SetHostname("proxy-01").SetIPAddrs([]string{"10.0.0.1"}).SetGroupID(group.ID).SaveX(ctx)
+	now := time.Now()
+	if err := client.IPInfo.Create().SetIP("44.0.0.1").SetAsOwner("Example ISP").SetVtAt(now).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
 	db, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	// 70000 个不同的公网目的地址（44.x.y.z）
-	if _, err := db.ExecContext(ctx, `INSERT INTO asset_links (id, src_ip, dst_ip, dst_port, proto, process, count, first_seen, last_seen)
-		SELECT gen_random_uuid(), '10.0.0.1', '44.' || (i / 65536) || '.' || (i / 256 % 256) || '.' || (i % 256), 443, 'tcp', '', 1, now(), now()
-		FROM generate_series(1, 70000) AS i`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO asset_links (id, src_ip, src_asset_id, dst_ip, dst_port, proto, process, count, first_seen, last_seen)
+		SELECT gen_random_uuid(), '10.0.0.1', $1, '44.' || (i / 65536) || '.' || (i / 256 % 256) || '.' || (i % 256), 443, 'tcp', 'sing-box',
+			CASE WHEN i = 1 THEN 10 ELSE 1 END, now(), now()
+		FROM generate_series(1, 70000) AS i`, web.ID); err != nil {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
@@ -308,10 +315,24 @@ func TestEnricherManyCandidates(t *testing.T) {
 	}))
 	defer srv.Close()
 	e := &Enricher{DB: client, VTKey: "k", VTPerMin: 1, VTPerDay: 500, TTL: 7 * 24 * time.Hour, VTBase: srv.URL, HTTP: srv.Client()}
-	if err := e.round(ctx, time.Now()); err != nil {
+	if err := e.round(ctx, now); err != nil {
 		t.Fatalf("候选地址多也不该整轮失败: %v", err)
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("应走到逐个查询那一步: calls=%d", calls.Load())
+	}
+	g, err := LoadGroup(ctx, client, group.ID)
+	if err != nil {
+		t.Fatalf("LoadGroup 在超过 65535 个公网对端时不应失败: %v", err)
+	}
+	if g.Info["44.0.0.1"] == nil || g.Info["44.0.0.1"].AsOwner != "Example ISP" {
+		t.Fatalf("LoadGroup 应带上缓存的公网地址信息: %+v", g.Info["44.0.0.1"])
+	}
+	f, err := FactsOf(ctx, client, g.World, web)
+	if err != nil {
+		t.Fatalf("FactsOf 在超过 65535 个公网对端时不应失败: %v", err)
+	}
+	if f.PublicDestinations != 70000 || len(f.Public) == 0 || f.Public[0].IP != "44.0.0.1" || f.Public[0].Owner != "Example ISP" {
+		t.Fatalf("FactsOf 公网对端汇总不对: total=%d top=%+v", f.PublicDestinations, f.Public)
 	}
 }
