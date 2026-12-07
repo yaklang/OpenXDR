@@ -70,8 +70,8 @@ detection:
 	if report.Loaded != 0 {
 		t.Fatalf("未知修饰符规则不应加载，Loaded=%d", report.Loaded)
 	}
-	if len(report.Skipped["未知修饰符"]) != 1 {
-		t.Fatalf("应归类为未知修饰符跳过，Skipped=%v", report.Skipped)
+	if len(report.Skipped["暂不支持修饰符"]) != 1 {
+		t.Fatalf("应归类为暂不支持修饰符跳过，Skipped=%v", report.Skipped)
 	}
 }
 

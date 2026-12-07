@@ -621,7 +621,7 @@ func classify(err error) string {
 		"暂不支持的 selection 类型", "缺少 detection 段", "缺少 condition",
 		"缺少 id 和 title", "condition 有多余 token", "condition 意外结束", "缺少右括号",
 		"condition 引用了不存在的 selection", "condition 聚合没有匹配任何 selection",
-		"未知修饰符",
+		"暂不支持修饰符", "未知修饰符",
 	} {
 		if strings.Contains(msg, prefix) {
 			return prefix
@@ -977,8 +977,11 @@ func compileFieldTest(key string, value any) (fieldTest, error) {
 	mods := map[string]bool{}
 	for _, m := range parts[1:] {
 		m = strings.ToLower(m)
+		if specModifiers[m] && !knownModifiers[m] {
+			return fieldTest{}, unsupportedError{msg: fmt.Sprintf("暂不支持修饰符: %s", m)}
+		}
 		if !knownModifiers[m] {
-			return fieldTest{}, unsupportedError{msg: fmt.Sprintf("未知修饰符: %s", m)}
+			return fieldTest{}, fmt.Errorf("未知修饰符: %s", m)
 		}
 		mods[m] = true
 	}
@@ -1044,6 +1047,14 @@ var knownModifiers = map[string]bool{
 	"cidr": true, "windash": true,
 	// 正则标志：本引擎的正则本来就不区分大小写，i 无需处理；m、s 照常生效
 	"i": true, "m": true, "s": true,
+}
+
+// specModifiers Sigma 规范里有、本引擎尚未实现的修饰符：算不兼容；规范外的（多半是拼错）算规则无效
+var specModifiers = map[string]bool{
+	"base64": true, "base64offset": true, "utf16": true, "utf16le": true, "utf16be": true, "wide": true,
+	"exists": true, "expand": true, "fieldref": true, "cased": true, "neq": true,
+	"lt": true, "lte": true, "gt": true, "gte": true,
+	"minute": true, "hour": true, "day": true, "week": true, "month": true, "year": true,
 }
 
 // keywordMods 关键字 selection 的匹配方式。keyword 不在 knownModifiers 里，规则写不出来，只供引擎内部区分

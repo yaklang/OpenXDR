@@ -141,11 +141,12 @@ export function CustomRules() {
     try {
       const res = await batchCustomRules(action, selectedIds)
       setSelectedIds([])
-      await refresh()
       message.success(t('customRuleBatchDone', { n: res.affected }))
     } catch (e) {
       message.error(errText(e, t))
     } finally {
+      // 分批中途失败时前几批已生效，也要刷新
+      await refresh()
       setBatchBusy(false)
     }
   }
