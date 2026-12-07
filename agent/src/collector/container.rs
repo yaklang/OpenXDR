@@ -518,13 +518,7 @@ mod tests {
             Some("/bin/sh -c nc -z 127.0.0.1 4822 || exit 1")
         );
         assert_eq!(
-            cmd(hc(serde_json::json!([
-                "CMD",
-                "pg_isready",
-                "-U",
-                "appdb"
-            ])))
-            .as_deref(),
+            cmd(hc(serde_json::json!(["CMD", "pg_isready", "-U", "appdb"]))).as_deref(),
             Some("pg_isready -U appdb")
         );
         // 镜像用 SHELL 指令换了 shell，dockerd 用它执行 CMD-SHELL
