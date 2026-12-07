@@ -55,3 +55,55 @@ cases:
         file:
           path: "C:\\Windows\\System32\\vssadmin.exe"
         cmd_line: "vssadmin resize shadowstorage /for=c: /on=c: /maxsize=401MB"
+
+  - name: 登录脚本只读解析 locale.conf（良性对照）
+    technique: T1565.001
+    source: RHEL /etc/profile.d/lang.sh
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: sed
+        file:
+          path: /usr/bin/sed
+        cmd_line: 'sed -r -e s/^[[:blank:]]*([[:upper:]_]+)=([[:print:][:digit:]\._-]+|"[[:print:][:digit:]\._-]+")/export \1=\2/;t;d /etc/locale.conf'
+    expect: undetected
+
+  - name: sed -i 原地改 locale.conf 仍告警
+    technique: T1565.001
+    source: RHEL /etc/profile.d/lang.sh
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: sed
+        file:
+          path: /usr/bin/sed
+        cmd_line: 'sed -r -e s/x/y/ -i /etc/locale.conf'
+    expect: detected
+
+  - name: 借 locale.conf 结尾夹带改 sudoers 仍告警
+    technique: T1565.001
+    source: RHEL /etc/profile.d/lang.sh
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: sed
+        file:
+          path: /usr/bin/sed
+        cmd_line: 'sed -r -e s/x/y/ -i /etc/sudoers /etc/locale.conf'
+    expect: detected
+
+  - name: sed w 命令写 cron 仍告警
+    technique: T1565.001
+    source: RHEL /etc/profile.d/lang.sh
+    class: 1007
+    os: linux
+    event:
+      process:
+        name: sed
+        file:
+          path: /usr/bin/sed
+        cmd_line: '/usr/bin/sed -r -e 1w/etc/cron.d/evil /etc/locale.conf'
+    expect: detected

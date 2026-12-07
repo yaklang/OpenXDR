@@ -55,9 +55,10 @@ detection:
             - 'sed -ne s/^'
         CommandLine|endswith: '/etc/mdadm/mdadm.conf'
     filter_main_locale.conf:
-        # RHEL/CentOS/Rocky/Fedora /etc/profile.d/lang.sh reads /etc/locale.conf without -i
+        # RHEL/CentOS/Rocky/Fedora /etc/profile.d/lang.sh reads /etc/locale.conf; match that exact command only,
+        # so -i, a w command or extra files still alert
         Image|endswith: '/sed'
-        CommandLine|re: '^(\S*/)?sed\s+-r\s+-e\s+.*\s+/etc/locale\.conf$'
+        CommandLine|re: '^(\S*/)?sed -r -e s/\^\[\[:blank:\]\]\*\(\[\[:upper:\]_\]\+\)=\(\[\[:print:\]\[:digit:\]\\\._-\]\+\|"\[\[:print:\]\[:digit:\]\\\._-\]\+"\)/export \\1=\\2/;t;d /etc/locale\.conf$'
     condition: 1 of selection_img_* and selection_paths and not 1 of filter_main_*
 falsepositives:
     - Some false positives are to be expected on user or administrator machines. Apply additional filters as needed.
