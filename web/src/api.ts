@@ -1410,8 +1410,15 @@ export async function importCustomRules(files: File[], enabled: boolean): Promis
   if (!r.ok) await fail(r)
   return await r.json()
 }
-export const batchCustomRules = async (action: 'enable' | 'disable' | 'delete', ids: string[]): Promise<{ affected: number }> =>
-  (await send('POST', '/api/custom-rules/batch', { action, ids })).json()
+// 后端一次最多收 2000 个 id，全选大规则包时分批发
+export const batchCustomRules = async (action: 'enable' | 'disable' | 'delete', ids: string[]): Promise<{ affected: number }> => {
+  let affected = 0
+  for (let i = 0; i < ids.length; i += 2000) {
+    const res: { affected: number } = await (await send('POST', '/api/custom-rules/batch', { action, ids: ids.slice(i, i + 2000) })).json()
+    affected += res.affected
+  }
+  return { affected }
+}
 
 export interface BacktestSample {
   id: string

@@ -803,10 +803,15 @@ func TestUnsupportedReason(t *testing.T) {
 			wantOK:     true,
 		},
 		{
-			name:       "未知修饰符透过 selection 包装",
+			name:       "未实现的规范修饰符透过 selection 包装",
 			yaml:       "id: u3\ntitle: mod\nlogsource:\n  category: process_creation\n  product: linux\ndetection:\n  sel_a: {CommandLine|base64offset: abc}\n  condition: sel_a\n",
-			wantReason: "未知修饰符: base64offset",
+			wantReason: "暂不支持修饰符: base64offset",
 			wantOK:     true,
+		},
+		{
+			name:   "拼错的修饰符算规则无效",
+			yaml:   "id: u6\ntitle: typo\nlogsource:\n  category: process_creation\n  product: linux\ndetection:\n  sel: {CommandLine|contians: abc}\n  condition: sel\n",
+			wantOK: false,
 		},
 		{
 			name:       "统计型条件归并为统一原因",

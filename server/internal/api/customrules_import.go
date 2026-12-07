@@ -195,6 +195,8 @@ func importCustomRules(db *ent.Client, rules *sigma.Overlay, loader *customrule.
 			}
 			return unsupportedReasons[i].Reason < unsupportedReasons[j].Reason
 		})
+		// 原因里带规则原文（数据源名等），组数和失败明细一样封顶，总数仍看 unsupported
+		unsupportedReasons = unsupportedReasons[:min(len(unsupportedReasons), maxImportErrorDetails)]
 
 		actor := auth.From(r.Context()).Username
 		// 整批一个事务：中途失败（比如两人同时导入同一个包撞了主键）不留下半批没有审计的规则
