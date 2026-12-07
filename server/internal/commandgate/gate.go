@@ -108,6 +108,7 @@ func (g *Gate) needsApproval(ctx context.Context, req Request) (bool, error) {
 	}
 	cmd := *req.Command.Cmd
 	norms := []string{
+		unquoteWordBypass(cmd, true),
 		collapseSlashNoise(unquoteWordBypass(cmd, true)),
 		unquoteWordBypass(cmd, false),
 	}

@@ -61,7 +61,7 @@ func TestKernelDeny(t *testing.T) {
 		}
 	}
 	for _, p := range kernelDeny {
-		if !slices.Contains(DefaultAIDeny, p) || !slices.Contains(defaultsAdded[len(defaultsAdded)-1], p) {
+		if !slices.Contains(DefaultAIDeny, p) || !slices.Contains(slices.Concat(defaultsAdded...), p) {
 			t.Errorf("新组与已有组都应带上：%q", p)
 		}
 	}

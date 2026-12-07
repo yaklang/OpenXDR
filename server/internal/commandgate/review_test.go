@@ -104,6 +104,16 @@ func TestHardDenied(t *testing.T) {
 		"rm -rf /./etc/passwd",
 		"rm -rf /var//lib/openxdr",
 		"rm -rf var/lib/openxdr",
+		// 收窄成"前面必须是空白"后会漏掉的写法
+		"rm -rf /tmp/../usr/local/bin/openxdr-agent",
+		"rm -rf {/var/lib/openxdr,/x}",
+		"rm -f $HOME/../../var/lib/openxdr/state.db",
+		"rm -rf /tmp/../var/log/syslog",
+		"truncate -s0 {/var/log/auth.log,x}",
+		"cmd /c net stop OpenXDRAgent",
+		`sc.exe \\host stop openxdr`,
+		`C:\Windows\System32\sc.exe stop openxdr-agent`,
+		`cd "C:\Program Files\OpenXDR"; & .\uninstall.ps1 -Force`,
 	}
 	for _, cmd := range denied {
 		if hardDenied(cmd) == "" {
@@ -111,6 +121,9 @@ func TestHardDenied(t *testing.T) {
 		}
 	}
 	allowed := []string{
+		// 卸载脚本规则不跨命令分隔符
+		"cat /opt/openxdr/x; ls C:/tmp/uninstall.ps1",
+		"echo openxdr\nGet-Item uninstall.ps1",
 		"last reboot | head",
 		"command -v reboot",
 		"command -V shutdown",

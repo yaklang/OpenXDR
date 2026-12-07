@@ -105,8 +105,8 @@ func TestNATSRouterRetriesStaleConnection(t *testing.T) {
 	}
 }
 
-// 重试超限：仍按原口径记 unknown，迟到回执能回填真实结果。
-func TestNATSRouterExhaustedRetryStaysUnknown(t *testing.T) {
+// 重试超限：no responders 能证明指令没进任何通道，记 failed，与单机模式下 agent 离线一致。
+func TestNATSRouterExhaustedRetryFails(t *testing.T) {
 	url := localNATS(t)
 	ctx, db := testdb.New(t)
 	agentID := uuid.New()
@@ -124,14 +124,8 @@ func TestNATSRouterExhaustedRetryStaysUnknown(t *testing.T) {
 	if spent := time.Since(start); spent > 3*time.Second {
 		t.Fatalf("重试没有上限: %v", spent)
 	}
-	if cmd.Status != "unknown" || cmd.CompletedAt != nil || cmd.Detail == nil {
-		t.Fatalf("超限后应维持 unknown: %+v", cmd)
-	}
-	if err := h.Complete(ctx, agentID, &pb.CommandResult{CommandId: cmd.ID.String(), Status: pb.CommandResult_SUCCEEDED, Stdout: "root"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := db.Command.GetX(ctx, cmd.ID); got.Status != "succeeded" || got.Stdout == nil || *got.Stdout != "root" {
-		t.Fatalf("迟到回执应回填 unknown: %+v", got)
+	if cmd.Status != "failed" || cmd.CompletedAt == nil || cmd.Detail == nil {
+		t.Fatalf("超限后应记 failed: %+v", cmd)
 	}
 }
 

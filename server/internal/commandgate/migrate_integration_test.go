@@ -136,11 +136,11 @@ func TestUpgradeDefaultsFromPreviousVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := db.CommandPolicy.Query().Where(commandpolicy.GroupIDEQ(g.ID)).Select(commandpolicy.FieldPattern).StringsX(ctx)
-		want := append([]string{fileDeny[0]}, kernelDeny...)
+		want := slices.Concat([]string{fileDeny[0]}, kernelDeny, serviceDeny)
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
-			t.Fatalf("应只补内核参数条目：%q", got)
+			t.Fatalf("应只补第 2 版之后的内核参数与服务条目：%q", got)
 		}
 	}
 }
