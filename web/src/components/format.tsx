@@ -115,6 +115,7 @@ export const CLASS_KEY: Record<number, MsgKey> = {
   3002: 'classAuth',
   201002: 'classRegistry',
   4001: 'classNetwork',
+  4002: 'classHTTP',
   4003: 'classDNS',
   100001: 'classLog',
 }

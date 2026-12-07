@@ -63,10 +63,14 @@ export function CustomRules() {
   const refresh = () => Promise.all([client.invalidateQueries({ queryKey: ['custom-rules'] }), client.invalidateQueries({ queryKey: ['rules'] })])
   const open = (e: Editing) => { setEditing(e); setCheck(null) }
 
-  const platforms = useMemo(() => {
+  const { platforms, hasUnspecifiedPlatform } = useMemo(() => {
     const set = new Set<string>()
-    for (const r of data ?? []) if (r.product) set.add(r.product)
-    return Array.from(set).sort()
+    let unspecified = false
+    for (const r of data ?? []) {
+      if (r.product) set.add(r.product)
+      else unspecified = true
+    }
+    return { platforms: Array.from(set).sort(), hasUnspecifiedPlatform: unspecified }
   }, [data])
 
   const activeQ = q.trim().toLowerCase()
@@ -75,13 +79,15 @@ export function CustomRules() {
     (!activeQ || (r.title + ' ' + r.id + ' ' + (r.author ?? '')).toLowerCase().includes(activeQ)) &&
     (!sev || r.severity === sev) &&
     (!classFilter || r.classUid === classFilter) &&
-    (!platformFilter || r.product === platformFilter) &&
+    (!platformFilter || (platformFilter === '__none__' ? !r.product : r.product === platformFilter)) &&
     (!stateFilter || (
       stateFilter === 'enabled' ? r.enabled :
         stateFilter === 'disabled' ? !r.enabled :
           Boolean(r.error)
     )),
   ), [data, activeQ, sev, classFilter, platformFilter, stateFilter])
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const canSelectAllFiltered = rows.length > 0 && rows.some(r => !selectedSet.has(r.id))
 
   const runCheck = async () => {
     if (!editing) return
@@ -199,7 +205,11 @@ export function CustomRules() {
             <Select aria-label={t('thClass')} style={{ width: 135 }} value={classFilter} onChange={setClassFilter}
               options={[{ value: 0, label: t('allClasses') }, ...Object.entries(CLASS_KEY).map(([k, label]) => ({ value: Number(k), label: t(label) }))]} />
             <Select aria-label={t('thPlatform')} style={{ width: 130 }} value={platformFilter} onChange={setPlatformFilter}
-              options={[{ value: '', label: t('allPlatforms') }, ...platforms.map(p => ({ value: p, label: p }))]} />
+              options={[
+                { value: '', label: t('allPlatforms') },
+                ...(hasUnspecifiedPlatform ? [{ value: '__none__', label: t('platformUnspecified') }] : []),
+                ...platforms.map(p => ({ value: p, label: p })),
+              ]} />
             <Select aria-label={t('customRuleEnabled')} style={{ width: 125 }} value={stateFilter} onChange={setStateFilter}
               options={[
                 { value: '', label: t('ruleAllStates') },
@@ -212,7 +222,15 @@ export function CustomRules() {
       >
         {isAdmin && selectedIds.length > 0 && (
           <div style={{ padding: '10px 16px', borderBottom: '1px solid rgba(128,128,128,0.16)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <Typography.Text strong>{t('customRuleSelectedCount', { n: selectedIds.length })}</Typography.Text>
+            <Space size={4} wrap>
+              <Typography.Text strong>{t('customRuleSelectedCount', { n: selectedIds.length })}</Typography.Text>
+              {canSelectAllFiltered && (
+                <Button size="small" type="link" onClick={() => setSelectedIds(Array.from(new Set([...selectedIds, ...rows.map(r => r.id)])))}>
+                  {t('customRuleSelectAllFiltered', { n: rows.length })}
+                </Button>
+              )}
+              <Button size="small" type="link" onClick={() => setSelectedIds([])}>{t('customRuleClearSelection')}</Button>
+            </Space>
             <Space wrap>
               <Button size="small" loading={batchBusy} onClick={() => void runBatch('enable')}>{t('customRuleBatchEnable')}</Button>
               <Button size="small" loading={batchBusy} onClick={() => void runBatch('disable')}>{t('customRuleBatchDisable')}</Button>
