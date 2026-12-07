@@ -34,6 +34,14 @@ func Set(ctx context.Context, db *ent.Client, f *ent.Finding, status, note, user
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := SetTx(ctx, tx, f, status, note, username, remote, via); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetTx 同 Set，在调用方的事务里执行，供批量改状态整批提交或整批回滚
+func SetTx(ctx context.Context, tx *ent.Tx, f *ent.Finding, status, note, username, remote, via string) error {
 	u := tx.Finding.UpdateOneID(f.ID).SetStatus(status)
 	if status == "open" {
 		now := time.Now()
@@ -57,8 +65,5 @@ func Set(ctx context.Context, db *ent.Client, f *ent.Finding, status, note, user
 	if via != "" {
 		detail += "（" + via + "）"
 	}
-	if err := audit.Checked(ctx, tx.AuditLog.Create(), username, remote, "finding_status", f.Title, detail); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return audit.Checked(ctx, tx.AuditLog.Create(), username, remote, "finding_status", f.Title, detail)
 }

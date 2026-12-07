@@ -164,13 +164,14 @@ export function FindingsPage() {
       const res = await batchSetFindingStatus(targets.map(f => f.id), next, note)
       setActing(null)
       setSelected([])
-      client.invalidateQueries({ queryKey: ['findings'] })
       message.success(t('findingBatchDone', { n: res.affected }))
       return true
     } catch (e) {
       message.error(errText(e, t))
       return false
     } finally {
+      // 失败多半是列表过期（条目已删或已被改），也刷新一次
+      client.invalidateQueries({ queryKey: ['findings'] })
       setBatchBusy(false)
     }
   }
