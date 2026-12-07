@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"openxdr/server/ent"
 	"openxdr/server/ent/auditlog"
 	"openxdr/server/internal/intel"
@@ -177,5 +179,21 @@ func TestAPIFindings(t *testing.T) {
 	}
 	if code, b := postBatch(admin, fmt.Sprintf(`{"ids":%s,"status":"open"}`, bothIDs)); code != http.StatusOK || !strings.Contains(string(b), `"affected":2`) {
 		t.Fatalf("批量重开应影响 2 条：%d %s", code, b)
+	}
+	if code, b := postBatch(admin, fmt.Sprintf(`{"ids":%s,"status":"open"}`, bothIDs)); code != http.StatusOK || !strings.Contains(string(b), `"affected":0`) {
+		t.Fatalf("已处在目标状态的待办应跳过：%d %s", code, b)
+	}
+	if code, _ := postBatch(admin, fmt.Sprintf(`{"ids":["%s","%s"],"status":"ignored","note":"x"}`, fA.ID, uuid.New())); code != http.StatusNotFound || client.Finding.GetX(ctx, fA.ID).Status != "open" {
+		t.Fatalf("含不存在的待办应整批 404 且不改动，得到 %d", code)
+	}
+	bob := client.User.Create().SetUsername("bob").SetPasswordHash("x").SetRole("viewer").SaveX(ctx)
+	client.GroupMember.Create().SetGroupID(gA.ID).SetUserID(bob.ID).SetRole("analyst").SaveX(ctx)
+	analystA := httptest.NewServer(as(bob, h))
+	t.Cleanup(analystA.Close)
+	if code, _ := postBatch(analystA, fmt.Sprintf(`{"ids":%s,"status":"ignored","note":"x"}`, bothIDs)); code != http.StatusForbidden || client.Finding.GetX(ctx, fA.ID).Status != "open" {
+		t.Fatalf("A 组 analyst 带上 B 组待办应整批 403 且 A 组那条不改，得到 %d", code)
+	}
+	if code, b := postBatch(analystA, fmt.Sprintf(`{"ids":["%s"],"status":"ignored","note":"x"}`, fA.ID)); code != http.StatusOK || !strings.Contains(string(b), `"affected":1`) {
+		t.Fatalf("A 组 analyst 可批量改本组待办：%d %s", code, b)
 	}
 }
