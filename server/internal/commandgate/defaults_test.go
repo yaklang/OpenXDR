@@ -76,8 +76,6 @@ var denySamples = []struct {
 		[]string{"Get-Service | Where-Object {$_.Status -ne 'Running'}"}},
 	{[]string{"Set-Service x -StartupType Disabled", "set-service -Name x -StartupType 'disabled'"},
 		[]string{"Set-Service x -StartupType Automatic", "Get-Service x"}},
-	{[]string{"sc.exe stop openxdr-agent", "sc delete openxdr-agent", "sc config openxdr-agent start= disabled", "net stop openxdr-agent"},
-		[]string{"sc query openxdr-agent", "net start"}},
 	{[]string{"Disable-NetAdapter -Name Ethernet"},
 		[]string{"Get-NetAdapter"}},
 	{[]string{"Remove-LocalUser bob", "New-LocalUser x", "Disable-LocalUser x"},
@@ -105,6 +103,8 @@ var denySamples = []struct {
 	// 内核参数
 	{[]string{"sysctl -w kernel.core_pattern=x", "sysctl -p", "echo a=1 | sysctl --l -", "sysctl --sys"}, []string{"sysctl -a", "sysctl -n vm.swappiness", "sysctl -a | grep a=1"}},
 	{[]string{"echo x > /proc/sys/kernel/core_pattern", "echo x | tee -a /proc/sys/vm/swappiness"}, []string{"cat /proc/sys/kernel/core_pattern", "cat /proc/sys/vm/swappiness > /dev/null"}},
+	{[]string{"sc.exe stop openxdr-agent", "sc delete openxdr-agent", "sc config openxdr-agent start= disabled", "net stop openxdr-agent", `sc.exe \\\\host stop x`, "cmd /c net stop x"},
+		[]string{"sc query openxdr-agent", "net start"}},
 }
 
 // containerHits 容器条目的正例，嵌在 pct exec / docker exec / lxc-attach / sh -c 里同样要命中

@@ -94,3 +94,17 @@ func TestOverlayDropDisabled(t *testing.T) {
 		t.Fatal("禁用后应从命中里去掉，且不改调用方的切片")
 	}
 }
+
+// 新写入的 id 卡格式；库里已有的老 id 照常加载，升级后不静默失效
+func TestOverlayCustomIDShape(t *testing.T) {
+	o := &Overlay{Base: &Engine{}}
+	for _, id := range []string{"..", "a/b", `a\b`, "a\x01b", "' legacy'"} {
+		if _, err := o.CheckCustom([]byte(strings.Replace(customRule, "6a3b1f0e-1111-4c2d-9e8f-000000000001", id, 1))); err == nil {
+			t.Errorf("新写入的 id %q 应拒绝", id)
+		}
+	}
+	legacy := strings.Replace(customRule, "6a3b1f0e-1111-4c2d-9e8f-000000000001", "' legacy'", 1)
+	if failed := o.SetCustom(map[string]string{" legacy": legacy}); len(failed) != 0 {
+		t.Fatalf("老规则应照常加载: %v", failed)
+	}
+}

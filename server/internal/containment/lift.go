@@ -97,6 +97,10 @@ func Lift(ctx context.Context, db *ent.Client, hub *response.Hub, c *ent.Contain
 	// 查出已建好的同一解除指令走统一结算路径，避免暴露原始 DB 约束错误。
 	if cmd == nil && ent.IsConstraintError(issueErr) {
 		if prior, lookupErr := db.Command.Get(ctx, cmdID); lookupErr == nil && prior.AssetID == curr.AssetID && prior.Kind == kind {
+			// 对方那条已下发失败（如 agent 离线）：照实报错，不能让人工解除看起来成功了而处置仍在生效
+			if prior.Status == "failed" {
+				return nil, errors.New("恢复指令下发失败：agent 未收到，处置仍在生效，请稍后重试")
+			}
 			return settleExistingLift(ctx, db, curr, prior, actor, reason)
 		}
 	}

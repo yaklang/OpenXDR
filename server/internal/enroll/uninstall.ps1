@@ -1,4 +1,4 @@
-﻿# 卸载 OpenXDR agent（Windows，管理员 PowerShell）。
+# 卸载 OpenXDR agent（Windows，管理员 PowerShell）。
 # 平台连得上时，请在控制台的资产详情里点「卸载 agent」：平台先核对处置，卸载成功后自动下线这台主机，不会告警。
 # 连不上平台时在主机上执行（先在控制台把这台主机下线，否则平台会按「agent 被卸载」告警）：
 #   & "$env:ProgramData\OpenXDR\uninstall.ps1"

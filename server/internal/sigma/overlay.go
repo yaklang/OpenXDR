@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -107,7 +108,20 @@ func (o *Overlay) AuthorOf(id string) string {
 
 // CheckCustom 自定义规则的准入：能编译、显式写了 id、不是信号规则、不与规则目录重名。
 // 信号规则只给时序规则当输入，时序快照只认规则目录，放进来也不会生效。
+// 新写入的 id 还要过格式校验；加载库里已有的规则不卡格式（见 SetCustom），免得升级后老规则静默失效。
 func (o *Overlay) CheckCustom(content []byte) (*Rule, error) {
+	rule, err := o.checkCustom(content)
+	if err != nil {
+		return nil, err
+	}
+	if id := rule.ID; strings.TrimSpace(id) != id || id == "." || id == ".." ||
+		strings.ContainsAny(id, "/\\") || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+		return nil, errors.New("id 不能是 . 或 ..，也不能包含路径分隔符、控制字符或首尾空白")
+	}
+	return rule, nil
+}
+
+func (o *Overlay) checkCustom(content []byte) (*Rule, error) {
 	rule, err := Compile(content)
 	if err != nil {
 		return nil, err
@@ -117,9 +131,6 @@ func (o *Overlay) CheckCustom(content []byte) (*Rule, error) {
 	}
 	if yaml.Unmarshal(content, &doc) != nil || strings.TrimSpace(doc.ID) == "" {
 		return nil, errors.New("缺少 id：自定义规则必须显式写 id（建议 UUID）")
-	}
-	if strings.TrimSpace(doc.ID) != doc.ID || strings.ContainsAny(doc.ID, "/\\\r\n\t") {
-		return nil, errors.New("id 不能包含路径分隔符、控制字符或首尾空白")
 	}
 	if rule.Signal {
 		return nil, errors.New("自定义规则不支持 openxdr_signal 信号规则")
@@ -138,7 +149,7 @@ func (o *Overlay) SetCustom(sources map[string]string) map[string]error {
 	state := &engineState{byID: map[string]*Rule{}}
 	failed := map[string]error{}
 	for id, content := range sources {
-		rule, err := o.CheckCustom([]byte(content))
+		rule, err := o.checkCustom([]byte(content))
 		if err == nil && rule.ID != id {
 			err = fmt.Errorf("原文 id %s 与记录不符", rule.ID)
 		}

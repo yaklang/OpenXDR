@@ -35,15 +35,15 @@ var hardDeny = []struct {
 		`\bdrop\s+(?:database|schema|table)\b|` + cmdPos + `dropdb\b`)},
 	{"停止或卸载 OpenXDR agent", regexp.MustCompile(`(?i)` + cmdPos + `systemctl\s+(?:-\S+\s+)*(?:stop|disable|mask|kill)\b[^;&|\n]*openxdr|` +
 		cmdPos + `service\s+(?:[^;&|\n]*\bopenxdr[^;&|\n]*\s+(?:stop|disable)|(?:stop|disable)\b[^;&|\n]*openxdr)|` +
-		cmdPos + `(?:sc(?:\.exe)?\s+(?:stop|delete|config)\b|net(?:\.exe)?\s+stop\b)[^;&|\n]*openxdr|` +
-		cmdPos + `(?:pkill|killall|taskkill)\b[^;&|\n]*openxdr|` + cmdPos + `rm\b[^;&|\n]*(?:^|[\s"'=])(?:\./|/+)?(?:usr/local/bin/openxdr|var/lib/openxdr|etc/systemd/system/openxdr)|` +
+		`(?:^|[\s;&|(\x60'"\\/])(?:sc(?:\.exe)?\s+(?:\\\\\S+\s+)?(?:stop|delete|config)\b|net(?:\.exe)?\s+stop\b)[^;&|\n]*openxdr|` +
+		cmdPos + `(?:pkill|killall|taskkill)\b[^;&|\n]*openxdr|` + cmdPos + `rm\b[^;&|\n]*(?:/usr/local/bin/openxdr|/var/lib/openxdr|/etc/systemd/system/openxdr|[\s"'=](?:\./)?(?:usr/local/bin/openxdr|var/lib/openxdr|etc/systemd/system/openxdr))|` +
 		`(?:Stop|Remove)-Service\b[^;&|\n]*openxdr|` +
 		// 安装时留在主机上的卸载脚本与平台下载的那份：怎么调用都算（sh 路径、直接执行、& "路径"、切目录后执行、curl | sh）
-		`openxdr-agent-uninstall|openxdr[\s\S]*uninstall\.ps1|/api/enroll/uninstall\.(?:sh|ps1)`)},
+		`openxdr-agent-uninstall|openxdr[^;&|\n]*uninstall\.ps1|(?:^|[\s;&|"'])\.[\\/]+uninstall\.ps1|/api/enroll/uninstall\.(?:sh|ps1)`)},
 	{"关机或重启", regexp.MustCompile(`(?i)` + cmdPos + `(?:shutdown|reboot|poweroff|halt)\b|` + cmdPos + `(?:tel)?init\s+[06]\b|` +
 		cmdPos + `systemctl\s+(?:-\S+\s+)*(?:reboot|poweroff|halt|kexec)\b|(?:Restart|Stop)-Computer\b`)},
 	{"清空日志、命令历史或审计", regexp.MustCompile(`(?i)` + cmdPos + `journalctl\b[^;&|\n]*--vacuum|` +
-		cmdPos + `(?:rm|truncate|shred)\b[^;&|\n]*(?:(?:^|[\s"'=])(?:\./|/+)?var/log|\.bash_history|\.zsh_history)|>\s*["']?(?:\./|/+)?var/log/|` +
+		cmdPos + `(?:rm|truncate|shred)\b[^;&|\n]*(?:/var/log|[\s"'=](?:\./)?var/log|\.bash_history|\.zsh_history)|>\s*["']?(?:\./|/+)?var/log/|` +
 		cmdPos + `history\s+-c\b|` + cmdPos + `auditctl\s+(?:-D\b|-e\s*0\b)|` + cmdPos + `wevtutil\s+cl\b|Clear-EventLog\b`)},
 	{"清空防火墙规则", regexp.MustCompile(`(?i)` + cmdPos + `(?:ip6?tables)(?:-legacy|-nft)?\s+(?:[^;&|\n]*\s)?(?:-F|--flush)\b|` +
 		cmdPos + `nft\s+(?:-\S+\s+)*flush\s+ruleset\b|` + cmdPos + `ufw\s+(?:-\S+\s+)*(?:disable|reset)\b`)},
@@ -136,6 +136,7 @@ func collapseSlashNoise(s string) string {
 func hardDenied(cmd string) string {
 	candidates := []string{
 		cmd,
+		unquoteWordBypass(cmd, true),
 		collapseSlashNoise(unquoteWordBypass(cmd, true)),
 		unquoteWordBypass(cmd, false),
 	}

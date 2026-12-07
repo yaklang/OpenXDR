@@ -79,7 +79,6 @@ var DefaultAIDeny = append([]string{
 	`(?i)\b(?:Format-Volume|Clear-Disk|Remove-Partition)\b`,
 	`(?i)\bStop-Service\b`,
 	`(?i)\bSet-Service\b[^;|\n]*-StartupType\s+["']?Disabled\b`,
-	`(?i)\b(?:sc(?:\.exe)?\s+(?:stop|delete|config)|net(?:\.exe)?\s+stop)\b`,
 	`(?i)\bDisable-NetAdapter\b`,
 	`(?i)\b(?:New|Remove|Disable|Set|Rename)-LocalUser\b`,
 	`(?i)\b(?:Add|Remove)-LocalGroupMember\b`,
@@ -87,7 +86,7 @@ var DefaultAIDeny = append([]string{
 	`(?i)\b(?:Stop-Process|taskkill)\b`,
 	`(?i)\bnetsh(?:\.exe)?\s+advfirewall\s+(?:firewall\s+)?(?:set|add|delete|reset|import)\b`,
 	`(?i)\b(?:New|Set|Remove|Disable|Enable)-NetFirewall\w+`,
-}, slices.Concat(containerDeny, fileDeny, kernelDeny)...)
+}, slices.Concat(containerDeny, fileDeny, kernelDeny, serviceDeny)...)
 
 // containerDeny 容器重建、拉起与删除：compose 编排、docker / podman 的容器与镜像生命周期、写 compose 文件。
 // 非锚定搜索，套在 pct exec、docker exec、lxc-attach、sh -c 里照样命中；ps、logs、inspect 这类查看不命中
@@ -112,9 +111,14 @@ var kernelDeny = []string{
 	`(?:>|\btee\s+(?:-\S+\s+)*)\s*["']?/proc/sys/`,
 }
 
+// serviceDeny Windows 用 sc / net 停止、删除或改配置服务（可带 \\主机 远程目标、完整路径或 cmd /c 包装）
+var serviceDeny = []string{
+	`(?i)\b(?:sc(?:\.exe)?\s+(?:\\\\\S+\s+)?(?:stop|delete|config)|net(?:\.exe)?\s+stop)\b`,
+}
+
 // defaultsAdded 已上线后才加进默认名单的条目，下标 + 1 是默认名单版本号，只许往后追加。
 // 老库里已有默认名单的组由 UpgradeDefaults 按版本补上，每个版本只补一次
-var defaultsAdded = [][]string{containerDeny, fileDeny, kernelDeny}
+var defaultsAdded = [][]string{containerDeny, fileDeny, kernelDeny, serviceDeny}
 
 // defaultsVersionKey settings 表里记已补到第几版默认名单
 const defaultsVersionKey = "commandgate.defaults_version"
