@@ -54,6 +54,10 @@ detection:
             - 'sed -i /^*'
             - 'sed -ne s/^'
         CommandLine|endswith: '/etc/mdadm/mdadm.conf'
+    filter_main_locale.conf:
+        # RHEL/CentOS/Rocky/Fedora /etc/profile.d/lang.sh reads /etc/locale.conf without -i
+        Image|endswith: '/sed'
+        CommandLine|re: '^(\S*/)?sed\s+-r\s+-e\s+.*\s+/etc/locale\.conf$'
     condition: 1 of selection_img_* and selection_paths and not 1 of filter_main_*
 falsepositives:
     - Some false positives are to be expected on user or administrator machines. Apply additional filters as needed.
