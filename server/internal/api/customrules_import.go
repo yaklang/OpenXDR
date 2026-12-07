@@ -11,6 +11,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"openxdr/server/ent"
@@ -28,6 +29,7 @@ const (
 	maxImportRuleBytes    = 64 << 10 // 单条规则文件上限
 	maxImportDocs         = 5000     // 单次最多处理规则数
 	maxImportErrorDetails = 200      // 返回的失败明细上限
+	maxImportGroupSources = 20       // 每个不兼容原因组最多附带的示例路径数
 	importBulkChunk       = 200
 )
 
@@ -38,12 +40,20 @@ type importIssue struct {
 	Reason string `json:"reason"`
 }
 
+type importReasonGroup struct {
+	Reason  string   `json:"reason"`
+	Count   int      `json:"count"`
+	Sources []string `json:"sources,omitempty"`
+}
+
 type importResult struct {
-	Imported int           `json:"imported"`
-	Skipped  int           `json:"skipped"`
-	Failed   int           `json:"failed"`
-	Enabled  bool          `json:"enabled"`
-	Errors   []importIssue `json:"errors,omitempty"`
+	Imported           int                 `json:"imported"`
+	Skipped            int                 `json:"skipped"`
+	Unsupported        int                 `json:"unsupported,omitempty"`
+	Failed             int                 `json:"failed"`
+	Enabled            bool                `json:"enabled"`
+	UnsupportedReasons []importReasonGroup `json:"unsupportedReasons,omitempty"`
+	Errors             []importIssue       `json:"errors,omitempty"`
 }
 
 type ruleDoc struct {
@@ -141,12 +151,27 @@ func importCustomRules(db *ent.Client, rules *sigma.Overlay, loader *customrule.
 		var toInsert []pendingRule
 		seen := make(map[string]bool)
 		skipped := 0
+		unsupported := 0
+		unsupportedByReason := make(map[string]*importReasonGroup)
 
 		for _, doc := range docs {
 			rule, err := rules.CheckCustom([]byte(doc.content))
 			if err != nil {
 				if isDuplicateBuiltinErr(err, builtin, doc.content) {
 					skipped++
+					continue
+				}
+				if reason, ok := sigma.UnsupportedReason(err); ok {
+					unsupported++
+					g := unsupportedByReason[reason]
+					if g == nil {
+						g = &importReasonGroup{Reason: reason}
+						unsupportedByReason[reason] = g
+					}
+					g.Count++
+					if len(g.Sources) < maxImportGroupSources {
+						g.Sources = append(g.Sources, doc.source)
+					}
 					continue
 				}
 				recordFail(doc.source, err.Error())
@@ -159,6 +184,17 @@ func importCustomRules(db *ent.Client, rules *sigma.Overlay, loader *customrule.
 			seen[rule.ID] = true
 			toInsert = append(toInsert, pendingRule{id: rule.ID, content: doc.content})
 		}
+
+		unsupportedReasons := make([]importReasonGroup, 0, len(unsupportedByReason))
+		for _, g := range unsupportedByReason {
+			unsupportedReasons = append(unsupportedReasons, *g)
+		}
+		sort.Slice(unsupportedReasons, func(i, j int) bool {
+			if unsupportedReasons[i].Count != unsupportedReasons[j].Count {
+				return unsupportedReasons[i].Count > unsupportedReasons[j].Count
+			}
+			return unsupportedReasons[i].Reason < unsupportedReasons[j].Reason
+		})
 
 		actor := auth.From(r.Context()).Username
 		// 整批一个事务：中途失败（比如两人同时导入同一个包撞了主键）不留下半批没有审计的规则
@@ -195,7 +231,7 @@ func importCustomRules(db *ent.Client, rules *sigma.Overlay, loader *customrule.
 
 		if len(toInsert) > 0 {
 			detail, _ := json.Marshal(map[string]any{
-				"imported": len(toInsert), "skipped": skipped, "failed": failed, "enabled": enabled,
+				"imported": len(toInsert), "skipped": skipped, "unsupported": unsupported, "failed": failed, "enabled": enabled,
 			})
 			audit.Log(r.Context(), db, r, "custom_rule_imported", fmt.Sprintf("%d", len(toInsert)), string(detail))
 			if enabled {
@@ -204,11 +240,13 @@ func importCustomRules(db *ent.Client, rules *sigma.Overlay, loader *customrule.
 		}
 
 		writeJSON(w, importResult{
-			Imported: len(toInsert),
-			Skipped:  skipped,
-			Failed:   failed,
-			Enabled:  enabled,
-			Errors:   issues,
+			Imported:           len(toInsert),
+			Skipped:            skipped,
+			Unsupported:        unsupported,
+			Failed:             failed,
+			Enabled:            enabled,
+			UnsupportedReasons: unsupportedReasons,
+			Errors:             issues,
 		})
 	}
 }

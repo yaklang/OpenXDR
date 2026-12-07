@@ -62,9 +62,16 @@ func TestCustomRuleImportMixed(t *testing.T) {
 	}
 	overlay := &sigma.Overlay{Base: base}
 	handler := asAdmin(CustomRules(db, overlay, &customrule.Loader{DB: db, Rules: overlay}))
+	zeekRule := func(id string) string {
+		return strings.Replace(markerRule(id), "product: linux", "product: zeek", 1)
+	}
+	pipeRule := strings.Replace(markerRule("pipe-1"), "category: process_creation", "category: pipe_created", 1)
 	files := map[string][]byte{
 		"pack.zip": buildTestZip(t, map[string]string{
 			"linux/multi.yaml": strings.Join([]string{markerRule("fresh"), "title: [", markerRule("builtin")}, "\n---\n"),
+			"zeek/r1.yml":      zeekRule("zeek-1"),
+			"zeek/r2.yml":      zeekRule("zeek-2"),
+			"win/pipe.yml":     pipeRule,
 		}),
 		"duplicate.yml": []byte(markerRule("fresh")),
 	}
@@ -78,7 +85,10 @@ func TestCustomRuleImportMixed(t *testing.T) {
 		w := uploadRules(t, handler, files, step.enabled)
 		var result importResult
 		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil ||
-			result.Imported != step.imported || result.Skipped != step.skipped || result.Failed != 1 || result.Enabled != step.enabled ||
+			result.Imported != step.imported || result.Skipped != step.skipped || result.Unsupported != 3 || result.Failed != 1 || result.Enabled != step.enabled ||
+			len(result.UnsupportedReasons) != 2 ||
+			result.UnsupportedReasons[0].Reason != "数据源未覆盖: product=zeek" || result.UnsupportedReasons[0].Count != 2 || len(result.UnsupportedReasons[0].Sources) != 2 ||
+			result.UnsupportedReasons[1].Reason != "数据源未覆盖: pipe_created" || result.UnsupportedReasons[1].Count != 1 ||
 			len(result.Errors) != 1 || result.Errors[0].Source != "linux/multi.yaml #2" || result.Errors[0].Reason == "" {
 			t.Fatalf("混合导入 enabled=%t: %d %s", step.enabled, w.Code, w.Body)
 		}

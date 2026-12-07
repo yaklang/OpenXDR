@@ -1381,11 +1381,18 @@ export interface CustomRule {
   updatedAt: string
   error?: string
 }
+export interface CustomRuleImportReasonGroup {
+  reason: string
+  count: number
+  sources?: string[]
+}
 export interface CustomRuleImportResult {
   imported: number
   skipped: number
+  unsupported?: number
   failed: number
   enabled: boolean
+  unsupportedReasons?: CustomRuleImportReasonGroup[]
   errors?: { source: string; reason: string }[]
 }
 export const fetchCustomRules = () => get<CustomRule[]>('/api/custom-rules')
