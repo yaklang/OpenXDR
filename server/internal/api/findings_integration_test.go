@@ -5,6 +5,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,7 +107,7 @@ func TestAPIFindings(t *testing.T) {
 	hA := client.Asset.Create().SetHostname("pve1").SetGroupID(gA.ID).SaveX(ctx)
 	hB := client.Asset.Create().SetHostname("pve2").SetGroupID(gB.ID).SaveX(ctx)
 	fA := client.Finding.Create().SetGroupID(gA.ID).SetAssetID(hA.ID).SetKey("disk").SetTitle("磁盘将满").SaveX(ctx)
-	client.Finding.Create().SetGroupID(gB.ID).SetAssetID(hB.ID).SetKey("secret").SetTitle("B组秘密").SaveX(ctx)
+	fB := client.Finding.Create().SetGroupID(gB.ID).SetAssetID(hB.ID).SetKey("secret").SetTitle("B组秘密").SaveX(ctx)
 	alice := client.User.Create().SetUsername("alice").SetPasswordHash("x").SetRole("analyst").SaveX(ctx)
 	client.GroupMember.Create().SetGroupID(gA.ID).SetUserID(alice.ID).SetRole("viewer").SaveX(ctx)
 
@@ -150,5 +151,31 @@ func TestAPIFindings(t *testing.T) {
 	_, body = get(t, admin, "/api/findings?status=open")
 	if err := json.Unmarshal(body, &rows); err != nil || len(rows) != 2 {
 		t.Errorf("管理员应看到全部遗留待办：%s", body)
+	}
+
+	postBatch := func(ts *httptest.Server, payload string) (int, []byte) {
+		resp, err := http.Post(ts.URL+"/api/findings/batch-status", "application/json", strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, b
+	}
+	bothIDs := fmt.Sprintf(`["%s","%s"]`, fA.ID, fB.ID)
+	if code, _ := postBatch(viewer, fmt.Sprintf(`{"ids":%s,"status":"ignored","note":"x"}`, bothIDs)); code != http.StatusForbidden {
+		t.Errorf("组内 viewer 不能批量改待办，得到 %d", code)
+	}
+	if code, _ := postBatch(admin, fmt.Sprintf(`{"ids":%s,"status":"resolved"}`, bothIDs)); code != http.StatusBadRequest {
+		t.Errorf("批量标记已处理不写原因应 400，得到 %d", code)
+	}
+	if code, b := postBatch(admin, fmt.Sprintf(`{"ids":%s,"status":"resolved","note":"统一整改"}`, bothIDs)); code != http.StatusOK || !strings.Contains(string(b), `"affected":2`) {
+		t.Fatalf("批量标记已处理应影响 2 条：%d %s", code, b)
+	}
+	if client.Finding.GetX(ctx, fA.ID).Status != "resolved" || client.Finding.GetX(ctx, fB.ID).Status != "resolved" {
+		t.Fatalf("两条待办应都已标记为 resolved")
+	}
+	if code, b := postBatch(admin, fmt.Sprintf(`{"ids":%s,"status":"open"}`, bothIDs)); code != http.StatusOK || !strings.Contains(string(b), `"affected":2`) {
+		t.Fatalf("批量重开应影响 2 条：%d %s", code, b)
 	}
 }

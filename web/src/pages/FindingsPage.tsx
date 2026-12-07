@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Descriptions, Input, Segmented, Select, Space, Table, Tag, Tooltip, Typography } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { fetchFindingsPage, setFindingStatus, type FindingRow } from '../api'
+import { batchSetFindingStatus, fetchFindingsPage, setFindingStatus, type FindingRow } from '../api'
 import { useCanAct, useSession } from '../app/session'
 import { useCanChat, useHandoff } from '../components/Handoff'
 import { HostLink } from '../components/HostLink'
@@ -121,7 +121,8 @@ export function FindingsPage() {
   const [commandId, setCommandId] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [sevFilter, setSevFilter] = useState<string>('')
-  const [acting, setActing] = useState<{ row: FindingRow; next: 'resolved' | 'ignored' } | null>(null)
+  const [acting, setActing] = useState<{ rows: FindingRow[]; next: 'resolved' | 'ignored' } | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
   const [selectedKeys, setSelected] = useState<string[]>([])
   const canChat = useCanChat()
   const handoff = useHandoff()
@@ -156,10 +157,32 @@ export function FindingsPage() {
     return true
   }
 
+  const changeBatch = async (targets: FindingRow[], next: string, note?: string) => {
+    if (!targets.length) return false
+    setBatchBusy(true)
+    try {
+      const res = await batchSetFindingStatus(targets.map(f => f.id), next, note)
+      setActing(null)
+      setSelected([])
+      client.invalidateQueries({ queryKey: ['findings'] })
+      message.success(t('findingBatchDone', { n: res.affected }))
+      return true
+    } catch (e) {
+      message.error(errText(e, t))
+      return false
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
   useEffect(() => { setSelected([]); setActing(null); setCommandId(null) }, [status, workOwner, ids, page])
-  const picked = rows.filter(f => selectedKeys.includes(f.id) && f.status === 'open' && canChat(f.groupId))
-  const selected = picked.map(f => f.id)
-  const sameGroup = picked.length > 0 && picked.every(f => f.groupId === picked[0].groupId)
+  const selectable = (f: FindingRow) => canAct(f.groupId) || (f.status === 'open' && canChat(f.groupId))
+  const selectedRows = rows.filter(f => selectedKeys.includes(f.id) && selectable(f))
+  const selected = selectedRows.map(f => f.id)
+  const openActable = selectedRows.filter(f => f.status === 'open' && canAct(f.groupId))
+  const closedActable = selectedRows.filter(f => f.status !== 'open' && canAct(f.groupId))
+  const handoffPicked = selectedRows.filter(f => f.status === 'open' && canChat(f.groupId))
+  const sameGroup = handoffPicked.length > 0 && handoffPicked.every(f => f.groupId === handoffPicked[0].groupId)
   const handTo = (list: FindingRow[]) => handoff.start(list[0].groupId, list.map(f => `finding:${f.id}`),
     list.length === 1 ? t('handoffFindingTitle', { title: list[0].title }) : t('handoffFindingsTitle', { n: list.length }),
     t('handoffFindingPrompt'))
@@ -170,14 +193,6 @@ export function FindingsPage() {
         onReset={hasClientFilter || workOwner ? () => { setQ(''); setSevFilter(''); setParams(prev => { const next = new URLSearchParams(prev); next.delete('workOwner'); next.delete('page'); return next }) } : undefined}
         extra={(
           <Space wrap>
-            {selected.length > 0 && (
-              <Tooltip title={!sameGroup ? t('handoffSameGroup') : picked.length > 10 ? t('handoffMax') : undefined}>
-                <Button size="small" type="primary" icon={<RobotOutlined />} loading={handoff.busy}
-                  disabled={!sameGroup || picked.length > 10 || !canChat(picked[0]?.groupId)} onClick={() => handTo(picked)}>
-                  {t('handoffToAI')}（{selected.length}）
-                </Button>
-              </Tooltip>
-            )}
             <Refreshed at={dataUpdatedAt} fetching={isFetching} onRefresh={() => refetch()} />
           </Space>
         )}
@@ -213,12 +228,45 @@ export function FindingsPage() {
           </Space>
         }
       >
+        {selected.length > 0 && (
+          <div style={{ padding: '10px 16px', borderBottom: '1px solid rgba(128,128,128,0.16)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <Space size={4} wrap>
+              <Typography.Text strong>{t('findingBatchSelected', { n: selected.length })}</Typography.Text>
+              <Button size="small" type="link" onClick={() => setSelected([])}>{t('findingClearSelection')}</Button>
+            </Space>
+            <Space wrap>
+              {openActable.length > 0 && (
+                <>
+                  <Button size="small" loading={batchBusy} onClick={() => setActing({ rows: openActable, next: 'resolved' })}>
+                    {t('markResolved')}（{openActable.length}）
+                  </Button>
+                  <Button size="small" loading={batchBusy} onClick={() => setActing({ rows: openActable, next: 'ignored' })}>
+                    {t('markIgnored')}（{openActable.length}）
+                  </Button>
+                </>
+              )}
+              {closedActable.length > 0 && (
+                <Button size="small" loading={batchBusy} onClick={() => void changeBatch(closedActable, 'open')}>
+                  {t('reopen')}（{closedActable.length}）
+                </Button>
+              )}
+              {handoffPicked.length > 0 && (
+                <Tooltip title={!sameGroup ? t('handoffSameGroup') : handoffPicked.length > 10 ? t('handoffMax') : undefined}>
+                  <Button size="small" type="primary" icon={<RobotOutlined />} loading={handoff.busy}
+                    disabled={!sameGroup || handoffPicked.length > 10 || !canChat(handoffPicked[0]?.groupId)} onClick={() => handTo(handoffPicked)}>
+                    {t('handoffToAI')}（{handoffPicked.length}）
+                  </Button>
+                </Tooltip>
+              )}
+            </Space>
+          </div>
+        )}
         {isError ? <LoadError error={error} onRetry={() => refetch()} /> : <Table<FindingRow>
           sticky={STICKY_HEADER}
           scroll={{ x: 1590 }}
           tableLayout="fixed"
           rowKey="id"
-          rowSelection={{ selectedRowKeys: selected, onChange: keys => setSelected(keys as string[]), getCheckboxProps: f => ({ disabled: f.status !== 'open' || !canChat(f.groupId) }) }}
+          rowSelection={{ selectedRowKeys: selected, onChange: keys => setSelected(keys as string[]), getCheckboxProps: f => ({ disabled: !selectable(f) }) }}
           loading={isPending}
           dataSource={rows}
           pagination={{ current: page, pageSize: 20, total: hasClientFilter ? rows.length : data?.total, showSizeChanger: false, hideOnSinglePage: true, onChange: p => { setSelected([]); setParams(prev => { const next = new URLSearchParams(prev); next.set('page', String(p)); return next }) } }}
@@ -251,8 +299,8 @@ export function FindingsPage() {
                 <TableActions>
                   {f.sessionId && <Link to={`/chat/${f.sessionId}`}>{t('openSession')}</Link>}
                   {canChat(f.groupId) && f.status === 'open' && <Button size="small" icon={<RobotOutlined />} onClick={() => handTo([f])}>AI</Button>}
-                  {canAct(f.groupId) && f.status === 'open' && <Button size="small" onClick={() => setActing({ row: f, next: 'resolved' })}>{t('markResolved')}</Button>}
-                  {canAct(f.groupId) && f.status === 'open' && <Button size="small" onClick={() => setActing({ row: f, next: 'ignored' })}>{t('markIgnored')}</Button>}
+                  {canAct(f.groupId) && f.status === 'open' && <Button size="small" onClick={() => setActing({ rows: [f], next: 'resolved' })}>{t('markResolved')}</Button>}
+                  {canAct(f.groupId) && f.status === 'open' && <Button size="small" onClick={() => setActing({ rows: [f], next: 'ignored' })}>{t('markIgnored')}</Button>}
                   {canAct(f.groupId) && f.status !== 'open' && <Button size="small" onClick={() => change(f, 'open')}>{t('reopen')}</Button>}
                 </TableActions>
               ),
@@ -263,10 +311,17 @@ export function FindingsPage() {
       {commandId && <CommandDetailDrawer id={commandId} onClose={() => setCommandId(null)} />}
       <ResolveModal
         open={!!acting}
-        title={`${t(acting?.next === 'ignored' ? 'findingIgnoreTitle' : 'findingResolveTitle')} · ${acting?.row.title ?? ''}`}
+        title={acting && acting.rows.length > 1
+          ? t(acting.next === 'ignored' ? 'findingBatchIgnoreTitle' : 'findingBatchResolveTitle', { n: acting.rows.length })
+          : `${t(acting?.next === 'ignored' ? 'findingIgnoreTitle' : 'findingResolveTitle')} · ${acting?.rows[0]?.title ?? ''}`}
         hint={t(acting?.next === 'ignored' ? 'findingIgnoreHint' : 'findingResolveHint')}
         onCancel={() => setActing(null)}
-        onSubmit={async note => { if (!await change(acting!.row, acting!.next, note)) throw new Error() }}
+        onSubmit={async note => {
+          const ok = acting!.rows.length > 1
+            ? await changeBatch(acting!.rows, acting!.next, note)
+            : await change(acting!.rows[0], acting!.next, note)
+          if (!ok) throw new Error()
+        }}
       />
     </Page>
   )
