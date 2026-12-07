@@ -43,6 +43,26 @@ function ancestorsOf(seeds: string[], edges: ProcessTreeEdge[]): Set<string> {
   return set
 }
 
+/** 告警链路：告警进程的祖先（怎么来的）加全部后代（它干了什么） */
+function alertLineageOf(seeds: string[], edges: ProcessTreeEdge[]): Set<string> {
+  const set = ancestorsOf(seeds, edges)
+  const childrenOf = new Map<string, string[]>()
+  for (const e of edges) {
+    if (e.from !== e.to) childrenOf.set(e.from, [...(childrenOf.get(e.from) ?? []), e.to])
+  }
+  const walked = new Set(seeds)
+  const queue = [...seeds]
+  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+    for (const k of childrenOf.get(id) ?? []) {
+      if (walked.has(k)) continue
+      walked.add(k)
+      set.add(k)
+      queue.push(k)
+    }
+  }
+  return set
+}
+
 /** 选出默认高亮节点：优先最高危告警进程，否则取首个进程 */
 function pickDefaultNodeId(nodes: ProcessTreeNode[]): string | null {
   if (!nodes.length) return null
@@ -77,13 +97,16 @@ function buildRows(
     edgeDelta.set(e.to, e.deltaMs)
   }
 
+  // 服务端时间是 RFC3339Nano（去掉末尾的 0），按字符串比较整秒会排到同秒的小数秒之后；没有启动时间的排最前
+  const startOf = (id: string) => {
+    const s = byId.get(id)!.startedAt
+    return s ? Date.parse(s) : -Infinity
+  }
   const sortIds = (ids: string[]) =>
     ids.sort((a, b) => {
-      const na = byId.get(a)!
-      const nb = byId.get(b)!
-      const ta = na.startedAt ?? ''
-      const tb = nb.startedAt ?? ''
-      if (ta !== tb) return ta.localeCompare(tb)
+      const ta = startOf(a)
+      const tb = startOf(b)
+      if (ta !== tb) return ta < tb ? -1 : 1
       return a.localeCompare(b)
     })
 
@@ -183,13 +206,13 @@ function ProcessDetailBody({
     }
   }
 
-  const headerBg = node.alerted
-    ? (node.maxSeverity && node.maxSeverity >= 5 ? token.colorErrorBg : token.colorWarningBg)
-    : token.colorFillQuaternary
+  const critical = (node.maxSeverity ?? 0) >= 5
+  const headerBg = node.alerted ? (critical ? token.colorErrorBg : token.colorWarningBg) : token.colorFillQuaternary
+  const headerBorder = node.alerted ? (critical ? token.colorErrorBorder : token.colorWarningBorder) : token.colorBorderSecondary
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ padding: '12px 14px', borderRadius: 10, background: headerBg, border: `1px solid ${node.alerted ? token.colorErrorBorder : token.colorBorderSecondary}` }}>
+      <div style={{ padding: '12px 14px', borderRadius: 10, background: headerBg, border: `1px solid ${headerBorder}` }}>
         <Space size={6} wrap align="center">
           <CodeOutlined />
           <Typography.Text strong style={{ fontSize: 15, wordBreak: 'break-all' }}>
@@ -298,7 +321,8 @@ function ProcessDetailBody({
   )
 }
 
-const INDENT = 22
+/** 第 depth 层的左缩进：前 8 层每层 22px，更深的每层 10px，深链不把进程名挤没 */
+const indentOf = (depth: number) => Math.min(depth, 8) * 22 + Math.max(depth - 8, 0) * 10
 
 function ProcessChainPanel({
   data,
@@ -323,7 +347,7 @@ function ProcessChainPanel({
   const edges = useMemo(() => data.edges ?? [], [data.edges])
 
   const alertedIds = useMemo(() => nodes.filter(n => n.alerted).map(n => n.id), [nodes])
-  const alertLineage = useMemo(() => ancestorsOf(alertedIds, edges), [alertedIds, edges])
+  const alertLineage = useMemo(() => alertLineageOf(alertedIds, edges), [alertedIds, edges])
   const hasNonAlertBranch = alertedIds.length > 0 && alertLineage.size < nodes.length
   const totalAlerts = useMemo(() => nodes.reduce((sum, n) => sum + (n.alerts?.length ?? 0), 0), [nodes])
 
@@ -341,8 +365,12 @@ function ProcessChainPanel({
   )
 
   const selectedNode = useMemo(
-    () => nodes.find(n => n.id === selectedId) ?? rows[0]?.node ?? null,
-    [nodes, selectedId, rows],
+    () => {
+      const visible = rows.map(r => r.node)
+      const id = visible.some(n => n.id === selectedId) ? selectedId : pickDefaultNodeId(visible)
+      return visible.find(n => n.id === id) ?? null
+    },
+    [selectedId, rows],
   )
   const selectedAncestors = useMemo(
     () => (selectedNode ? ancestorsOf([selectedNode.id], edges) : new Set<string>()),
@@ -416,8 +444,14 @@ function ProcessChainPanel({
             const isSelected = selectedNode?.id === node.id
             const onAlertPath = node.alerted || alertLineage.has(node.id)
             const onSelectedPath = selectedAncestors.has(node.id)
+            const sev = node.maxSeverity ?? 0
+            const tone = sev >= 5
+              ? { accent: token.colorError, bg: token.colorErrorBg, bgHover: token.colorErrorBgHover, text: token.colorErrorText }
+              : sev >= 4
+                ? { accent: token.colorWarning, bg: token.colorWarningBg, bgHover: token.colorWarningBgHover, text: token.colorWarningText }
+                : { accent: token.colorInfo, bg: token.colorInfoBg, bgHover: token.colorInfoBgHover, text: token.colorInfoText }
             const lineColor = node.alerted
-              ? token.colorError
+              ? tone.accent
               : onSelectedPath
                 ? token.colorPrimary
                 : token.colorBorder
@@ -430,7 +464,7 @@ function ProcessChainPanel({
                   display: 'flex',
                   alignItems: 'center',
                   minHeight: 34,
-                  paddingLeft: depth * INDENT,
+                  paddingLeft: indentOf(depth),
                 }}
               >
                 {/* 祖先层延续竖线 */}
@@ -441,7 +475,7 @@ function ProcessChainPanel({
                       aria-hidden
                       style={{
                         position: 'absolute',
-                        left: lvl * INDENT + 9,
+                        left: indentOf(lvl) + 9,
                         top: 0,
                         bottom: 0,
                         width: 1,
@@ -458,7 +492,7 @@ function ProcessChainPanel({
                       aria-hidden
                       style={{
                         position: 'absolute',
-                        left: (depth - 1) * INDENT + 9,
+                        left: indentOf(depth - 1) + 9,
                         top: 0,
                         height: isLast ? '50%' : '100%',
                         width: 1,
@@ -469,9 +503,9 @@ function ProcessChainPanel({
                       aria-hidden
                       style={{
                         position: 'absolute',
-                        left: (depth - 1) * INDENT + 9,
+                        left: indentOf(depth - 1) + 9,
                         top: '50%',
-                        width: INDENT - 10,
+                        width: indentOf(depth) - indentOf(depth - 1) - 10,
                         height: 1,
                         background: lineColor,
                       }}
@@ -480,7 +514,7 @@ function ProcessChainPanel({
                       aria-hidden
                       style={{
                         position: 'absolute',
-                        left: depth * INDENT - 4,
+                        left: indentOf(depth) - 4,
                         top: 'calc(50% - 3px)',
                         width: 0,
                         height: 0,
@@ -496,7 +530,8 @@ function ProcessChainPanel({
                 {hasChildren ? (
                   <button
                     type="button"
-                    aria-label={isCollapsed ? 'expand' : 'collapse'}
+                    aria-label={t(isCollapsed ? 'graphTreeExpandNode' : 'graphTreeCollapseNode')}
+                    aria-expanded={!isCollapsed}
                     onClick={e => { e.stopPropagation(); toggleCollapse(node.id) }}
                     style={{
                       border: 'none',
@@ -532,6 +567,7 @@ function ProcessChainPanel({
                   <button
                     type="button"
                     onClick={() => setSelectedId(node.id)}
+                    aria-pressed={isSelected}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -545,26 +581,28 @@ function ProcessChainPanel({
                       fontSize: 13,
                       lineHeight: 1.35,
                       border: node.alerted
-                        ? `1.5px solid ${token.colorError}`
+                        ? `1.5px ${node.synthetic ? 'dashed' : 'solid'} ${tone.accent}`
                         : isSelected
-                          ? `1px solid ${token.colorPrimary}`
-                          : '1px solid transparent',
+                          ? `1px ${node.synthetic ? 'dashed' : 'solid'} ${token.colorPrimary}`
+                          : node.synthetic ? `1px dashed ${token.colorBorder}` : '1px solid transparent',
                       background: node.alerted
-                        ? (isSelected ? token.colorErrorBgHover : token.colorErrorBg)
+                        ? (isSelected ? tone.bgHover : tone.bg)
                         : isSelected
                           ? token.colorPrimaryBg
                           : 'transparent',
                       color: node.alerted
-                        ? token.colorErrorText
+                        ? tone.text
                         : onAlertPath
                           ? token.colorText
                           : token.colorTextSecondary,
                       fontWeight: node.alerted || isSelected ? 600 : 400,
+                      fontStyle: node.synthetic ? 'italic' : undefined,
+                      opacity: node.terminated && !node.alerted && !isSelected ? 0.6 : undefined,
                       transition: 'background 0.15s, border-color 0.15s',
                     }}
                   >
                     {node.alerted ? (
-                      <WarningFilled style={{ color: token.colorError, fontSize: 13, flexShrink: 0 }} />
+                      <WarningFilled style={{ color: tone.accent, fontSize: 13, flexShrink: 0 }} />
                     ) : (
                       <span
                         aria-hidden
@@ -579,8 +617,11 @@ function ProcessChainPanel({
                       />
                     )}
                     <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {node.name}
+                      {node.container ? `${node.container}/${node.name}` : node.name}
                     </span>
+                    {node.alerts && node.alerts.length > 1 ? (
+                      <span style={{ fontSize: 11, color: tone.accent, flexShrink: 0 }}>!{node.alerts.length}</span>
+                    ) : null}
                     {node.pid ? (
                       <span className="mono" style={{ fontSize: 11, color: token.colorTextTertiary, flexShrink: 0 }}>
                         {node.pid}
@@ -613,7 +654,7 @@ function ProcessChainPanel({
           }}
         >
           {selectedNode ? (
-            <ProcessDetailBody node={selectedNode} incidentId={incidentId} canAct={canAct} />
+            <ProcessDetailBody key={selectedNode.id} node={selectedNode} incidentId={incidentId} canAct={canAct} />
           ) : (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('graphTreeSelectHint')} />
           )}
