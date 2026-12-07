@@ -341,13 +341,15 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 	return nil
 }
 
-// title incident 标题：告警规则标题 @ 主机名。
+// title incident 标题：告警规则标题 @ 主机名；平台自身告警未关联具体主机时不拼 @ unknown。
 func (e *Engine) title(al *ent.Alert) string {
-	hostname := "unknown"
 	if al.Edges.Asset != nil {
-		hostname = al.Edges.Asset.Hostname
+		return fmt.Sprintf("%s @ %s", e.alertTitle(al), al.Edges.Asset.Hostname)
 	}
-	return fmt.Sprintf("%s @ %s", e.alertTitle(al), hostname)
+	if platformSelfRule(al.RuleID) {
+		return e.alertTitle(al)
+	}
+	return fmt.Sprintf("%s @ unknown", e.alertTitle(al))
 }
 
 // ruleCache 本批次的高危例外判定（情报命中与高危战术/技术，见 automation.Watch / KnownCritical），按规则缓存
