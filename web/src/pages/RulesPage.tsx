@@ -68,10 +68,14 @@ export function RulesPage() {
     }
   }
 
-  const platforms = useMemo(() => {
+  const { platforms, hasUnspecifiedPlatform } = useMemo(() => {
     const set = new Set<string>()
-    for (const r of data ?? []) if (r.product) set.add(r.product)
-    return Array.from(set).sort()
+    let unspecified = false
+    for (const r of data ?? []) {
+      if (r.product) set.add(r.product)
+      else unspecified = true
+    }
+    return { platforms: Array.from(set).sort(), hasUnspecifiedPlatform: unspecified }
   }, [data])
 
   const activeQ = (draft || q).trim().toLowerCase()
@@ -80,7 +84,7 @@ export function RulesPage() {
     (!activeQ || (r.title + ' ' + (r.titleEn ?? '') + ' ' + r.id + ' ' + (r.author ?? '') + ' ' + (r.source ?? '')).toLowerCase().includes(activeQ)) &&
     (!sev || r.severity === sev) &&
     (!classFilter || r.classUid === classFilter) &&
-    (!platformFilter || r.product === platformFilter) &&
+    (!platformFilter || (platformFilter === '__none__' ? !r.product : r.product === platformFilter)) &&
     (!dataSourceFilter || (dataSourceFilter === 'ready' ? r.ingested : !r.ingested)) &&
     (!stateFilter || (stateFilter === 'enabled' ? r.enabled : !r.enabled)),
   )
@@ -98,7 +102,11 @@ export function RulesPage() {
           <Select aria-label={t('thClass')} style={{ width: 140 }} value={classFilter} onChange={setClassFilter}
             options={[{ value: 0, label: t('allClasses') }, ...Object.entries(CLASS_KEY).map(([k, label]) => ({ value: Number(k), label: t(label) }))]} />
           <Select aria-label={t('thPlatform')} style={{ width: 135 }} value={platformFilter} onChange={setPlatformFilter}
-            options={[{ value: '', label: t('allPlatforms') }, ...platforms.map(p => ({ value: p, label: p }))]} />
+            options={[
+              { value: '', label: t('allPlatforms') },
+              ...(hasUnspecifiedPlatform ? [{ value: '__none__', label: t('platformUnspecified') }] : []),
+              ...platforms.map(p => ({ value: p, label: p })),
+            ]} />
           <Select aria-label={t('thDataSource')} style={{ width: 155 }} value={dataSourceFilter} onChange={setDataSourceFilter}
             options={[
               { value: '', label: t('allDataSources') },
