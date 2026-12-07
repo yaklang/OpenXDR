@@ -55,8 +55,8 @@ func TestSealVerifyAndTamper(t *testing.T) {
 		t.Fatalf("最大编号 %v", got)
 	}
 	other := Key(ed25519.NewKeyFromSeed([]byte(strings.Repeat("x", 32))))
-	if broken, _, _ := Verify(ctx, s.SQL, other); broken != 1 {
-		t.Fatalf("换了密钥从第 1 条起对不上：%d", broken)
+	if broken, why, _ := Verify(ctx, s.SQL, other); broken != 1 || !strings.Contains(why, "COMMAND_SIGNING_KEY_FILE") {
+		t.Fatalf("换了密钥从第 1 条起应提示私钥不匹配：%d %s", broken, why)
 	}
 
 	if _, err := s.SQL.Exec(`UPDATE audit_logs SET detail='改过' WHERE seq=3`); err != nil {

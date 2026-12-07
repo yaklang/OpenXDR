@@ -165,6 +165,17 @@ FROM audit_logs WHERE seq IS NOT NULL ORDER BY seq`)
 			return expect, fmt.Sprintf("编号 %d 到 %d 之间的记录不见了", expect, e.seq-1), nil
 		}
 		if !hmac.Equal([]byte(e.seal(key, prev)), []byte(seal)) {
+			// 第 1 条就对不上时，若第 2 条沿用库里第 1 条的 seal 仍算不对，多半是换了签名私钥而非单条篡改
+			if e.seq == 1 && rows.Next() {
+				var next entry
+				var nextSeal string
+				if err := rows.Scan(&next.seq, &nextSeal, &next.id, &next.ts, &next.user, &next.action, &next.target, &next.detail, &next.remote); err != nil {
+					return 0, "", err
+				}
+				if next.seq == 2 && !hmac.Equal([]byte(next.seal(key, seal)), []byte(nextSeal)) {
+					return 1, "第 1 条及后续记录均与当前密钥不匹配，疑似更换了 COMMAND_SIGNING_KEY_FILE（若确认非篡改，请恢复原私钥或重置审计链封存列）", nil
+				}
+			}
 			return e.seq, fmt.Sprintf("第 %d 条记录的内容或前一条被改过", e.seq), nil
 		}
 		prev, expect = seal, e.seq+1
@@ -174,7 +185,7 @@ FROM audit_logs WHERE seq IS NOT NULL ORDER BY seq`)
 
 // alarm 审计链断开：同一处断开一天只报一次
 func (s *Sealer) alarm(ctx context.Context, broken int64, why string) error {
-	detail := fmt.Sprintf("审计链在第 %d 条断开：%s。审计记录被人改过或删过，需要核查谁有数据库写权限", broken, why)
+	detail := fmt.Sprintf("审计链在第 %d 条断开：%s。若非合法换钥或维护操作，请核查数据库写权限与签名私钥变更记录", broken, why)
 	seen, err := s.DB.Alert.Query().Where(alert.RuleIDEQ(sigma.RuleAuditTamper), alert.DetailEQ(detail),
 		alert.TsGTE(time.Now().Add(-24*time.Hour))).Exist(ctx)
 	if err != nil || seen {

@@ -135,3 +135,18 @@ func TestSelfWatchCorrelationBucket(t *testing.T) {
 		t.Fatalf("审计链篡改不应进普通无资产桶：%q", correlationBucket(tamper))
 	}
 }
+
+func TestIncidentTitleWithoutAsset(t *testing.T) {
+	eng := &Engine{Rules: &sigma.Engine{}}
+	if got := eng.title(&ent.Alert{RuleID: sigma.RuleAuditTamper}); got != "审计记录被改或被删" {
+		t.Fatalf("平台自检告警无主机时不应拼 @ unknown，得到 %q", got)
+	}
+	withHost := &ent.Alert{RuleID: sigma.RuleAuditTamper}
+	withHost.Edges.Asset = &ent.Asset{Hostname: "xdr-node1"}
+	if got := eng.title(withHost); got != "审计记录被改或被删 @ xdr-node1" {
+		t.Fatalf("平台自检告警有主机时应带主机名，得到 %q", got)
+	}
+	if got := eng.title(&ent.Alert{RuleID: "custom-rule"}); got != "custom-rule @ unknown" {
+		t.Fatalf("普通告警无主机时应保留 @ unknown，得到 %q", got)
+	}
+}
