@@ -161,7 +161,7 @@ export function CustomRules() {
       setImportResult(res)
       setImportFiles([])
       await refresh()
-      if (res.failed === 0 && res.skipped === 0) message.success(t('customRuleImported', { n: res.imported }))
+      if (res.failed === 0 && res.skipped === 0 && !res.unsupported) message.success(t('customRuleImported', { n: res.imported }))
     } catch (e) {
       message.error(errText(e, t))
     } finally {
@@ -279,12 +279,14 @@ export function CustomRules() {
         title={t('customRuleImportTitle')}
         width={640}
         onCancel={closeImport}
-        footer={
+        footer={importResult && !importFiles.length ? (
+          <Button type="primary" onClick={closeImport}>{t('customRuleImportDone')}</Button>
+        ) : (
           <Space>
             <Button onClick={closeImport} disabled={importing}>{t('cancel')}</Button>
             <Button type="primary" loading={importing} disabled={!importFiles.length} onClick={() => void submitImport()}>{t('customRuleImportSubmit')}</Button>
           </Space>
-        }
+        )}
       >
         <Space orientation="vertical" size={14} style={{ width: '100%' }}>
           <Typography.Text type="secondary">{t('customRuleImportHint')}</Typography.Text>
@@ -311,19 +313,59 @@ export function CustomRules() {
             <Alert
               type={importResult.failed > 0 ? 'warning' : 'success'}
               showIcon
-              title={t('customRuleImportSummary', { imported: importResult.imported, skipped: importResult.skipped, failed: importResult.failed })}
-              description={importResult.errors && importResult.errors.length > 0 ? (
-                <div style={{ maxHeight: 260, overflow: 'auto', marginTop: 6 }}>
-                  {importResult.failed > importResult.errors.length && (
-                    <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 6 }}>
-                      {t('customRuleImportErrorsMore', { n: importResult.errors.length, total: importResult.failed })}
-                    </Typography.Paragraph>
+              title={
+                t('customRuleImportSummary', { imported: importResult.imported, skipped: importResult.skipped })
+                + (importResult.unsupported ? t('customRuleImportSummaryUnsupported', { n: importResult.unsupported }) : '')
+                + (importResult.failed ? t('customRuleImportSummaryFailed', { n: importResult.failed }) : '')
+              }
+              description={(importResult.unsupportedReasons?.length || importResult.errors?.length) ? (
+                <div style={{ maxHeight: 280, overflow: 'auto', marginTop: 6 }}>
+                  {importResult.unsupportedReasons && importResult.unsupportedReasons.length > 0 && (
+                    <div style={{ marginBottom: importResult.errors?.length ? 10 : 0 }}>
+                      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 6 }}>
+                        {t('customRuleImportUnsupportedTitle')}
+                      </Typography.Paragraph>
+                      {importResult.unsupportedReasons.map(g => (
+                        <details key={g.reason} style={{ marginBottom: 4, fontSize: 12.5 }}>
+                          <summary style={{ cursor: 'pointer' }}>
+                            <span>{g.reason}</span>
+                            <Tag style={{ marginInlineStart: 6 }}>{t('customRuleImportReasonCount', { n: g.count })}</Tag>
+                          </summary>
+                          {g.sources && g.sources.length > 0 && (
+                            <div style={{ paddingLeft: 16, marginTop: 4 }}>
+                              {g.sources.map(src => (
+                                <Typography.Paragraph key={src} className="mono" style={{ fontSize: 12, marginBottom: 2 }}>
+                                  {src}
+                                </Typography.Paragraph>
+                              ))}
+                              {g.count > g.sources.length && (
+                                <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 2 }}>
+                                  {t('customRuleImportGroupMore', { n: g.sources.length, total: g.count })}
+                                </Typography.Paragraph>
+                              )}
+                            </div>
+                          )}
+                        </details>
+                      ))}
+                    </div>
                   )}
-                  {importResult.errors.map((e, idx) => (
-                    <Typography.Paragraph key={`${e.source}-${idx}`} style={{ fontSize: 12, marginBottom: 4 }}>
-                      <Typography.Text className="mono">{e.source}</Typography.Text>: {e.reason}
-                    </Typography.Paragraph>
-                  ))}
+                  {importResult.errors && importResult.errors.length > 0 && (
+                    <div>
+                      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 6 }}>
+                        {t('customRuleImportErrorsTitle')}
+                      </Typography.Paragraph>
+                      {importResult.failed > importResult.errors.length && (
+                        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 6 }}>
+                          {t('customRuleImportErrorsMore', { n: importResult.errors.length, total: importResult.failed })}
+                        </Typography.Paragraph>
+                      )}
+                      {importResult.errors.map((e, idx) => (
+                        <Typography.Paragraph key={`${e.source}-${idx}`} style={{ fontSize: 12, marginBottom: 4 }}>
+                          <Typography.Text className="mono">{e.source}</Typography.Text>: {e.reason}
+                        </Typography.Paragraph>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : undefined}
             />

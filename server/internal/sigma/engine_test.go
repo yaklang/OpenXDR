@@ -782,3 +782,59 @@ func TestWildcardNewline(t *testing.T) {
 		t.Error("关键字通配符不应跨字段命中")
 	}
 }
+
+func TestUnsupportedReason(t *testing.T) {
+	cases := []struct {
+		name       string
+		yaml       string
+		wantReason string
+		wantOK     bool
+	}{
+		{
+			name:       "未知 product",
+			yaml:       "id: u1\ntitle: zeek\nlogsource:\n  product: zeek\ndetection:\n  selection: {a: b}\n  condition: selection\n",
+			wantReason: "数据源未覆盖: product=zeek",
+			wantOK:     true,
+		},
+		{
+			name:       "未覆盖 category",
+			yaml:       "id: u2\ntitle: pipe\nlogsource:\n  category: pipe_created\n  product: windows\ndetection:\n  selection: {PipeName: x}\n  condition: selection\n",
+			wantReason: "数据源未覆盖: pipe_created",
+			wantOK:     true,
+		},
+		{
+			name:       "未知修饰符透过 selection 包装",
+			yaml:       "id: u3\ntitle: mod\nlogsource:\n  category: process_creation\n  product: linux\ndetection:\n  sel_a: {CommandLine|base64offset: abc}\n  condition: sel_a\n",
+			wantReason: "未知修饰符: base64offset",
+			wantOK:     true,
+		},
+		{
+			name:       "统计型条件归并为统一原因",
+			yaml:       "id: u4\ntitle: agg\nlogsource:\n  category: process_creation\n  product: linux\ndetection:\n  selection: {CommandLine: x}\n  condition: selection | count() > 5\n",
+			wantReason: "暂不支持统计型条件",
+			wantOK:     true,
+		},
+		{
+			name:   "YAML 语法错不算不兼容",
+			yaml:   "title: [\n",
+			wantOK: false,
+		},
+		{
+			name:   "缺少 logsource 属于规则无效",
+			yaml:   "id: u5\ntitle: nols\ndetection:\n  selection: {CommandLine: x}\n  condition: selection\n",
+			wantOK: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Compile([]byte(tc.yaml))
+			if err == nil {
+				t.Fatal("预期编译失败，却成功了")
+			}
+			got, ok := UnsupportedReason(err)
+			if ok != tc.wantOK || got != tc.wantReason {
+				t.Errorf("UnsupportedReason(%v) = (%q, %v), want (%q, %v)", err, got, ok, tc.wantReason, tc.wantOK)
+			}
+		})
+	}
+}

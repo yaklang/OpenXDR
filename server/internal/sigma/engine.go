@@ -14,6 +14,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -136,6 +137,30 @@ func IngestedClass(classUID int) (string, bool) {
 
 var levelMap = map[string]int16{
 	"informational": 1, "low": 2, "medium": 3, "high": 4, "critical": 5,
+}
+
+// ErrUnsupported 标记规则本身合法但使用了当前引擎未覆盖的数据源、修饰符或统计型条件。
+// 批量导入据此将“不兼容跳过”与“规则语法/格式错误”区分开。
+var ErrUnsupported = errors.New("unsupported sigma feature")
+
+type unsupportedError struct {
+	msg   string
+	group string // 按原因聚合时使用；为空则沿用 msg
+}
+
+func (e unsupportedError) Error() string        { return e.msg }
+func (e unsupportedError) Is(target error) bool { return target == ErrUnsupported }
+
+// UnsupportedReason 报告错误是否属于引擎未覆盖的 Sigma 能力，并返回适合聚合展示的稳定原因。
+func UnsupportedReason(err error) (string, bool) {
+	var u unsupportedError
+	if errors.As(err, &u) {
+		if u.group != "" {
+			return u.group, true
+		}
+		return u.msg, true
+	}
+	return "", false
 }
 
 // Sigma 的 near/count 聚合语法要求跨事件统计，超出单事件匹配引擎的能力
@@ -804,7 +829,10 @@ func Compile(data []byte) (*Rule, error) {
 	}
 	// 聚合统计（count() by ... > n）需要跨事件计数，本引擎是单事件匹配，不支持
 	if aggregateCond.MatchString(condText) {
-		return nil, fmt.Errorf("暂不支持统计型条件: %q", condText)
+		return nil, unsupportedError{
+			msg:   fmt.Sprintf("暂不支持统计型条件: %q", condText),
+			group: "暂不支持统计型条件",
+		}
 	}
 
 	// 先建 selection 表，condition 才能把名字解析成下标。
@@ -871,14 +899,14 @@ func Compile(data []byte) (*Rule, error) {
 	if cat, ok := ls["category"].(string); ok {
 		uid, ok := categoryMap[strings.ToLower(cat)]
 		if !ok {
-			return nil, fmt.Errorf("数据源未覆盖: %s", cat)
+			return nil, unsupportedError{msg: fmt.Sprintf("数据源未覆盖: %s", cat)}
 		}
 		rule.ClassUID = uid
 	}
 	if product, ok := ls["product"].(string); ok {
 		product = strings.ToLower(product)
 		if !knownProducts[product] {
-			return nil, fmt.Errorf("数据源未覆盖: product=%s", product)
+			return nil, unsupportedError{msg: fmt.Sprintf("数据源未覆盖: product=%s", product)}
 		}
 		rule.Product = product
 	}
@@ -950,7 +978,7 @@ func compileFieldTest(key string, value any) (fieldTest, error) {
 	for _, m := range parts[1:] {
 		m = strings.ToLower(m)
 		if !knownModifiers[m] {
-			return fieldTest{}, fmt.Errorf("未知修饰符: %s", m)
+			return fieldTest{}, unsupportedError{msg: fmt.Sprintf("未知修饰符: %s", m)}
 		}
 		mods[m] = true
 	}
