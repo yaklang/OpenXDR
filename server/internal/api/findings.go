@@ -167,4 +167,69 @@ func mapFindings(mux *http.ServeMux, db *ent.Client) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+
+	// 批量变更运维待办状态：与单条共用 findings.Clean / findings.Set 口径，先核对全部涉及组权限再写入
+	mux.HandleFunc("POST /api/findings/batch-status", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			IDs    []string `json:"ids"`
+			Status string   `json:"status"`
+			Note   string   `json:"note"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&body) != nil {
+			http.Error(w, "请求格式错误", http.StatusBadRequest)
+			return
+		}
+		if len(body.IDs) == 0 || len(body.IDs) > 200 {
+			http.Error(w, "ids 数量须在 1 到 200 之间", http.StatusBadRequest)
+			return
+		}
+		note, err := findings.Clean(body.Status, body.Note)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		ids := make([]uuid.UUID, 0, len(body.IDs))
+		seen := make(map[uuid.UUID]bool, len(body.IDs))
+		for _, raw := range body.IDs {
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				http.Error(w, "无效的待办 id", http.StatusBadRequest)
+				return
+			}
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+		list, err := db.Finding.Query().Where(finding.IDIn(ids...)).All(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(list) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		checkedGroups := make(map[uuid.UUID]bool)
+		for _, f := range list {
+			if checkedGroups[f.GroupID] {
+				continue
+			}
+			if !requireGroup(w, r, db, f.GroupID, "analyst") {
+				return
+			}
+			checkedGroups[f.GroupID] = true
+		}
+		actor := auth.From(r.Context()).Username
+		remote := audit.RemoteAddr(r)
+		affected := 0
+		for _, f := range list {
+			if err := findings.Set(r.Context(), db, f, body.Status, note, actor, remote, ""); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			affected++
+		}
+		writeJSON(w, map[string]int{"affected": affected})
+	})
 }

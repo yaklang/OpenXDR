@@ -360,6 +360,8 @@ export const fetchFindingsPage = (params: { status?: string; workOwner?: 'ai' | 
 }
 export const setFindingStatus = (id: string, status: string, note?: string) =>
   send('POST', `/api/findings/${id}/status`, { status, note })
+export const batchSetFindingStatus = async (ids: string[], status: string, note?: string): Promise<{ affected: number }> =>
+  (await send('POST', '/api/findings/batch-status', { ids, status, note })).json()
 
 export type FindingDecision = {
   requestId: string; findingId: string; assetId: string; groupId: string; sessionId: string
