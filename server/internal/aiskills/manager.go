@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ type Manager struct {
 	NodeID    string
 
 	mu     sync.Mutex
+	closed bool
 	loader *solarisagent.SkillLoader
 	nc     *nats.Conn
 	sub    *nats.Subscription
@@ -89,7 +91,10 @@ func New(ctx context.Context, db *ent.Client, rt *airuntime.Runtime, natsURL str
 			slog.Warn("aiskills 连接 NATS 失败，仅本节点热重载", "err", nErr)
 		} else {
 			m.nc = nc
-			if sub, sErr := nc.Subscribe(reloadSubject, func(_ *nats.Msg) {
+			if sub, sErr := nc.Subscribe(reloadSubject, func(msg *nats.Msg) {
+				if strings.TrimSpace(string(msg.Data)) == m.NodeID {
+					return
+				}
 				go func() {
 					rctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 					defer cancel()
@@ -173,11 +178,14 @@ func (m *Manager) ReloadLocal(ctx context.Context) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.closed {
+		return nil
+	}
 
 	if err := m.materializeSkills(ctx); err != nil {
 		return err
 	}
-	if m.loader != nil {
+	if m.loader != nil && !m.loader.IsClosed() {
 		if _, err := m.loader.Reload(ctx); err != nil {
 			return fmt.Errorf("SkillLoader.Reload 失败: %w", err)
 		}
@@ -201,55 +209,87 @@ func (m *Manager) applyDefenseScope(ctx context.Context) error {
 	return nil
 }
 
-// materializeSkills 将数据库中 enabled=true 的 Skill 原子同步到本地目录，清理已禁用/已删除目录。
+// materializeSkills 将数据库中 enabled=true 的 Skill 原子同步到本地目录，先写新版本再移除已删除/禁用项，避免清空窗口。
 func (m *Manager) materializeSkills(ctx context.Context) error {
 	rows, err := m.DB.AISkill.Query().Where(aiskill.EnabledEQ(true)).All(ctx)
 	if err != nil {
 		return err
 	}
-	// 清空重建目录（单目录体量极小，确保彻底清理已删除/禁用的 Skill 残留）
-	entries, err := os.ReadDir(m.SkillsDir)
-	if err == nil {
-		for _, e := range entries {
-			_ = os.RemoveAll(filepath.Join(m.SkillsDir, e.Name()))
-		}
-	}
+	cleanRoot := filepath.Clean(m.SkillsDir)
+	desiredFiles := make(map[string]struct{}, len(rows))
+	desiredDirs := map[string]struct{}{cleanRoot: {}}
+
 	for _, row := range rows {
 		if !solarisagent.IsValidSkillID(row.SkillID) {
 			slog.Warn("跳过非法 Skill ID", "skill_id", row.SkillID)
 			continue
 		}
-		targetDir := filepath.Join(m.SkillsDir, filepath.FromSlash(row.SkillID))
-		if !strings.HasPrefix(filepath.Clean(targetDir), filepath.Clean(m.SkillsDir)+string(os.PathSeparator)) {
+		targetDir := filepath.Clean(filepath.Join(cleanRoot, filepath.FromSlash(row.SkillID)))
+		if !strings.HasPrefix(targetDir, cleanRoot+string(os.PathSeparator)) {
 			continue
 		}
 		if err := os.MkdirAll(targetDir, 0o755); err != nil {
 			return err
 		}
 		content := EnsureFrontmatter(row.SkillID, row.Name, row.Description, row.WhenToUse, row.Markdown)
-		if err := os.WriteFile(filepath.Join(targetDir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		targetFile := filepath.Join(targetDir, "SKILL.md")
+		tmpFile := filepath.Join(targetDir, ".SKILL.md.tmp")
+		if err := os.WriteFile(tmpFile, []byte(content), 0o644); err != nil {
 			return err
 		}
+		if err := os.Rename(tmpFile, targetFile); err != nil {
+			_ = os.Remove(tmpFile)
+			return err
+		}
+		desiredFiles[targetFile] = struct{}{}
+		for d := targetDir; d != cleanRoot && strings.HasPrefix(d, cleanRoot+string(os.PathSeparator)); d = filepath.Dir(d) {
+			desiredDirs[d] = struct{}{}
+		}
+	}
+
+	// 清理已禁用/已删除的 SKILL.md 与空目录
+	var staleDirs []string
+	_ = filepath.WalkDir(cleanRoot, func(p string, d os.DirEntry, wErr error) error {
+		if wErr != nil || p == cleanRoot {
+			return nil
+		}
+		cleanP := filepath.Clean(p)
+		if d.IsDir() {
+			if _, ok := desiredDirs[cleanP]; !ok {
+				staleDirs = append(staleDirs, cleanP)
+			}
+			return nil
+		}
+		if _, ok := desiredFiles[cleanP]; !ok {
+			_ = os.Remove(cleanP)
+		}
+		return nil
+	})
+	for i := len(staleDirs) - 1; i >= 0; i-- {
+		_ = os.RemoveAll(staleDirs[i])
 	}
 	return nil
 }
 
 // EnsureFrontmatter 确保写入磁盘的 SKILL.md 符合 Solaris SkillLoader Frontmatter 规范。
 func EnsureFrontmatter(skillID, name, description, whenToUse, body string) string {
-	trimmed := strings.TrimSpace(body)
+	normalized := strings.ReplaceAll(body, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	trimmed := strings.TrimSpace(normalized)
 	if strings.HasPrefix(trimmed, "---\n") {
 		return trimmed + "\n"
 	}
 	shortName := cmp.Or(strings.TrimSpace(name), filepath.Base(skillID))
 	// Solaris skill name 须为合法短名；若含中文，使用 skillID 最后一段作 frontmatter name 并将中文写入正文标题。
 	fmName := filepath.Base(skillID)
-	desc := strings.ReplaceAll(cmp.Or(strings.TrimSpace(description), shortName), "\n", " ")
+	desc := strings.ReplaceAll(strings.ReplaceAll(cmp.Or(strings.TrimSpace(description), shortName), "\r", " "), "\n", " ")
 	var b strings.Builder
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "name: %s\n", fmName)
-	fmt.Fprintf(&b, "description: %s\n", desc)
+	fmt.Fprintf(&b, "description: %s\n", strconv.Quote(desc))
 	if w := strings.TrimSpace(whenToUse); w != "" {
-		fmt.Fprintf(&b, "when_to_use: %s\n", strings.ReplaceAll(w, "\n", " "))
+		wClean := strings.ReplaceAll(strings.ReplaceAll(w, "\r", " "), "\n", " ")
+		fmt.Fprintf(&b, "when_to_use: %s\n", strconv.Quote(wClean))
 	}
 	b.WriteString("---\n\n")
 	b.WriteString(trimmed)
@@ -300,6 +340,9 @@ func (m *Manager) Close(ctx context.Context) {
 	if m.nc != nil {
 		m.nc.Close()
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed = true
 	if m.loader != nil && !m.loader.IsClosed() {
 		_ = m.loader.Close(ctx)
 	}

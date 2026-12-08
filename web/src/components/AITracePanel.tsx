@@ -23,7 +23,7 @@ import {
   Tag,
   Typography,
 } from 'antd'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   fetchAISessionArtifact,
   fetchIncidentTrace,
@@ -76,6 +76,7 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
     open: false,
     loading: false,
   })
+  const artifactSeq = useRef(0)
 
   const query = useQuery({
     queryKey: [kind === 'incident' ? 'incident-trace' : 'task-trace', id],
@@ -84,11 +85,14 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
   })
 
   const openArtifact = async (sessionId: string, ref: string) => {
+    const seq = ++artifactSeq.current
     setArtifactModal({ open: true, loading: true })
     try {
-      const res = await fetchAISessionArtifact(sessionId, ref)
+      const res = await fetchAISessionArtifact(sessionId, ref, 0, 65536)
+      if (seq !== artifactSeq.current) return
       setArtifactModal({ open: true, loading: false, data: res })
     } catch (err) {
+      if (seq !== artifactSeq.current) return
       setArtifactModal({ open: true, loading: false, error: err instanceof Error ? err.message : String(err) })
     }
   }
@@ -96,7 +100,15 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
   if (query.isPending) return <Skeleton active paragraph={{ rows: 8 }} />
   if (query.isError) return <LoadError error={query.error} onRetry={() => void query.refetch()} />
   const trace = query.data
-  if (!trace || (!trace.hasTrace && trace.sessions.length === 0)) {
+  const sessions = trace?.sessions ?? []
+  const stages = trace?.stages ?? []
+  const taskBoards = trace?.taskBoards ?? []
+  const toolCalls = trace?.toolCalls ?? []
+  const agents = trace?.timeline?.agents ?? []
+  const spans = trace?.timeline?.spans ?? []
+  const handoffs = trace?.timeline?.handoffs ?? []
+
+  if (!trace || (!trace.hasTrace && sessions.length === 0)) {
     return (
       <div className={styles.panel}>
         <div className={styles.panelBody}>
@@ -106,8 +118,8 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
     )
   }
 
-  const cachePct = Math.round((trace.timeline.cacheHitRate ?? 0) * 100)
-  const maxSpanDur = Math.max(1, ...trace.timeline.spans.map(s => s.durationMs ?? 0))
+  const cachePct = Math.round((trace.timeline?.cacheHitRate ?? 0) * 100)
+  const maxSpanDur = Math.max(1, ...spans.map(s => s.durationMs ?? 0))
 
   return (
     <div className={styles.stack}>
@@ -118,7 +130,7 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
             <FileSearchOutlined style={{ color: 'var(--ant-color-text-secondary)' }} />
             <span className={styles.panelTitle}>{t('traceSessionsTitle')}</span>
             {trace.live && <Badge status="processing" text={t('traceLiveBadge')} />}
-            {trace.stages.map(st => <span key={st} className={styles.monoPill}>{st}</span>)}
+            {stages.map(st => <span key={st} className={styles.monoPill}>{st}</span>)}
           </div>
           <Button size="small" icon={<ReloadOutlined />} loading={query.isFetching} onClick={() => void query.refetch()}>
             {t('refresh')}
@@ -128,9 +140,9 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
         <div className={styles.metricStrip}>
           <div className={styles.metricCell}>
             <span className={styles.metricLabel}>{t('traceTokensTotal')}</span>
-            <span className={styles.metricValue}>{fmtTokens(trace.timeline.totalTokens)}</span>
+            <span className={styles.metricValue}>{fmtTokens(trace.timeline?.totalTokens ?? 0)}</span>
             <span className={styles.metricSub}>
-              IN {fmtTokens(trace.timeline.inputTokens)} · OUT {fmtTokens(trace.timeline.outputTokens)}
+              IN {fmtTokens(trace.timeline?.inputTokens ?? 0)} · OUT {fmtTokens(trace.timeline?.outputTokens ?? 0)}
             </span>
           </div>
           <div className={styles.metricCell}>
@@ -142,12 +154,12 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
           </div>
           <div className={styles.metricCell}>
             <span className={styles.metricLabel}>参与 Agent</span>
-            <span className={styles.metricValue}>{trace.timeline.agents.length}</span>
-            <span className={styles.metricSub}>{trace.sessions.length} 个持久化会话</span>
+            <span className={styles.metricValue}>{agents.length}</span>
+            <span className={styles.metricSub}>{sessions.length} 个持久化会话</span>
           </div>
           <div className={styles.metricCell}>
             <span className={styles.metricLabel}>工具调用</span>
-            <span className={styles.metricValue}>{trace.toolCalls.length}</span>
+            <span className={styles.metricValue}>{toolCalls.length}</span>
             <span className={styles.metricSub}>
               {trace.contextWindow ? `${trace.contextWindow.model || '-'}` : '-'}
             </span>
@@ -155,7 +167,7 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
         </div>
 
         <div className={styles.provenanceBar}>
-          {trace.sessions.map(s => (
+          {sessions.map(s => (
             <span key={s.sessionId} className={styles.monoPill}>
               <span>{s.stageLabel}</span>
               <span>·</span>
@@ -194,15 +206,15 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
       )}
 
       {/* TaskBoard 检查清单 */}
-      {trace.taskBoards.length > 0 && (
+      {taskBoards.length > 0 && (
         <div className={styles.panel}>
           <div className={styles.panelHead}>
             <span className={styles.panelTitle}>{t('traceTaskBoardTitle')}</span>
           </div>
           <div className={styles.panelBody}>
             <Space orientation="vertical" size={14} style={{ width: '100%' }}>
-              {trace.taskBoards.map(tb => {
-                const items = tb.board.items ?? []
+              {taskBoards.map(tb => {
+                const items = tb.board?.items ?? []
                 const done = items.filter(i => i.status === 'done' || i.status === 'skipped').length
                 const pct = items.length > 0 ? Math.round((done / items.length) * 100) : 0
                 return (
@@ -230,15 +242,15 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
       )}
 
       {/* 多 Agent 协同时间轴与 Handoffs */}
-      {trace.timeline.agents.length > 0 && (
+      {agents.length > 0 && (
         <div className={styles.panel}>
           <div className={styles.panelHead}>
             <span className={styles.panelTitle}>{t('traceTimelineTitle')}</span>
-            <span className={styles.monoPill}>{trace.timeline.spans.length} spans</span>
+            <span className={styles.monoPill}>{spans.length} spans</span>
           </div>
           <div className={styles.panelBody}>
             <div className={styles.agentStrip}>
-              {trace.timeline.agents.map(a => (
+              {agents.map(a => (
                 <span key={a.id} className={styles.agentPill}>
                   {a.parentId && <SubnodeOutlined style={{ color: 'var(--ant-color-text-tertiary)' }} />}
                   <span>{a.name}</span>
@@ -247,12 +259,12 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
               ))}
             </div>
 
-            {trace.timeline.handoffs.length > 0 && (
+            {handoffs.length > 0 && (
               <div className={styles.handoffStrip}>
                 <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>{t('traceHandoffs')}:</Typography.Text>
-                {trace.timeline.handoffs.map((h, i) => {
-                  const from = trace.timeline.agents.find(a => a.id === h.fromAgentId)?.name ?? h.fromAgentId
-                  const to = trace.timeline.agents.find(a => a.id === h.toAgentId)?.name ?? h.toAgentId
+                {handoffs.map((h, i) => {
+                  const from = agents.find(a => a.id === h.fromAgentId)?.name ?? h.fromAgentId
+                  const to = agents.find(a => a.id === h.toAgentId)?.name ?? h.toAgentId
                   return (
                     <span key={i} className={styles.monoPill}>
                       {from} → {to} · {h.label}
@@ -263,8 +275,8 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
             )}
 
             <div className={styles.spanList}>
-              {trace.timeline.spans.map(sp => {
-                const agent = trace.timeline.agents.find(a => a.id === sp.agentId)
+              {spans.map(sp => {
+                const agent = agents.find(a => a.id === sp.agentId)
                 const widthPct = sp.durationMs && sp.durationMs > 0
                   ? Math.max(8, Math.round((sp.durationMs / maxSpanDur) * 100))
                   : 10
@@ -291,16 +303,16 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
       <div className={styles.panel}>
         <div className={styles.panelHead}>
           <span className={styles.panelTitle}>{t('traceToolCallsTitle')}</span>
-          <span className={styles.monoPill}>{trace.toolCalls.length} 次</span>
+          <span className={styles.monoPill}>{toolCalls.length} 次</span>
         </div>
         <div style={{ padding: '4px 12px 14px' }}>
-          {trace.toolCalls.length === 0 ? (
+          {toolCalls.length === 0 ? (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('traceNoTools')} />
           ) : (
             <Table<TraceToolCall>
               size="small"
               rowKey={r => `${r.sessionId}:${r.callRef}`}
-              dataSource={trace.toolCalls}
+              dataSource={toolCalls}
               pagination={{ pageSize: 15, hideOnSinglePage: true }}
               expandable={{
                 expandedRowRender: r => (
@@ -347,7 +359,10 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
         title={artifactModal.data ? `${t('traceArtifactTitle')} · ${artifactModal.data.artifactRef}` : t('traceArtifactTitle')}
         width={820}
         footer={null}
-        onCancel={() => setArtifactModal({ open: false, loading: false })}
+        onCancel={() => {
+          artifactSeq.current++
+          setArtifactModal({ open: false, loading: false })
+        }}
       >
         {artifactModal.loading ? (
           <Skeleton active paragraph={{ rows: 8 }} />

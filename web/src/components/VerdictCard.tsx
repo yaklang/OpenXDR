@@ -28,11 +28,18 @@ const ACTION_CODE_LABELS: Record<string, { zh: string; en: string; color: string
 }
 
 export function normalizeVerdictText(summary?: string): string {
-  return (summary ?? '')
-    .replace(/\\r\\n/g, '\n')
-    .replace(/\\n/g, '\n')
-    .replace(/\\"/g, '"')
-    .trim()
+  const raw = (summary ?? '').trim()
+  if (!raw) return ''
+  // 仅当文本本身不含真实换行且明显为二次转义段落时还原 \r\n 与 \n，
+  // 避免误伤 Windows 路径（如 C:\Windows\ntds\ntds.dit、\\node01\netlogon）中的 \n。
+  let text = raw
+  if (!text.includes('\n')) {
+    text = text
+      .replace(/\\r\\n/g, '\n')
+      .replace(/(^|[^A-Za-z0-9_:\\/])\\n(?=[\u4e00-\u9fff\-*\d【\s\\]|$)/g, '$1\n')
+      .replace(/\\n(?=\\n)/g, '\n')
+  }
+  return text.replace(/\\"/g, '"').trim()
 }
 
 function splitVerdictSummary(summary?: string): { headline: string; detail: string } {

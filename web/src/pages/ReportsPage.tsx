@@ -181,7 +181,7 @@ export function ReportsPage() {
                 <Tag color={LEVEL[preview.level]?.color}>{t(LEVEL[preview.level]?.key ?? 'reportLevelAttention')}</Tag>
                 <Typography.Text type="secondary">{fmtTime(preview.created_at)}</Typography.Text>
               </Space>
-              <SessionRecordLink sessionId={preview.session_id} />
+              <SessionRecordLink sessionId={preview.session_id} onOpen={() => setPreview(null)} />
             </div>
             {preview.summary && (
               <div className="gemini-report-summary">

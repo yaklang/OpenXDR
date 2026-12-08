@@ -9,7 +9,7 @@ import {
   PaperClipOutlined,
 } from '@ant-design/icons'
 import { App, Button, Drawer, Space, Typography } from 'antd'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { downloadAgentPdf, reportHtmlUrl, type AgentReport, type ContentPart, type PiMessage } from '../api'
 import { useI18n } from '../i18n'
 import { ArtifactDrawer } from './ArtifactDrawer'
@@ -22,8 +22,11 @@ export interface ChatRow { message: PiMessage; at?: string }
 type ToolCallPart = Extract<ContentPart, { type: 'toolCall' }>
 type ToolResult = Extract<PiMessage, { role: 'toolResult' }>
 
-export function textOf(c: string | ContentPart[]): string {
-  return typeof c === 'string' ? c : c.filter((p): p is Extract<ContentPart, { type: 'text' }> => p.type === 'text').map(p => p.text).join('\n')
+export function textOf(c: string | ContentPart[] | null | undefined): string {
+  if (!c) return ''
+  if (typeof c === 'string') return c
+  if (!Array.isArray(c)) return ''
+  return c.filter((p): p is Extract<ContentPart, { type: 'text' }> => p?.type === 'text').map(p => p.text).join('\n')
 }
 
 function reportIdOf(r?: ToolResult) {
@@ -52,7 +55,8 @@ function ReportDrawer({ call, result, onClose }: { call: ToolCallPart | null; re
   const { t } = useI18n()
   const { message } = App.useApp()
   const id = reportIdOf(result)
-  const title = String(call?.arguments.title ?? '')
+  const args = call?.arguments ?? {}
+  const title = String(args.title ?? '')
   return (
     <Drawer size={760} open={!!call} title={title} onClose={onClose}
       extra={id && (
@@ -61,18 +65,19 @@ function ReportDrawer({ call, result, onClose }: { call: ToolCallPart | null; re
           <Button icon={<FilePdfOutlined />} onClick={() => downloadAgentPdf({ id, title } as AgentReport).catch(e => message.error(errText(e, t)))}>PDF</Button>
         </Space>
       )}>
-      {call && <Markdown text={String(call.arguments.markdown ?? '')} />}
+      {call && <Markdown text={String(args.markdown ?? '')} />}
     </Drawer>
   )
 }
 
 function toolDisplayLabel(c: ToolCallPart, hosts: Record<string, string>, t: ReturnType<typeof useI18n>['t']): string {
-  const host = String(c.arguments.host ?? '')
+  const args = c.arguments ?? {}
+  const host = String(args.host ?? '')
   switch (c.name) {
     case 'exec':
       return t('toolExec', { host: hosts[host] ?? host })
     case 'report':
-      return t('toolReport', { title: String(c.arguments.title ?? '') })
+      return t('toolReport', { title: String(args.title ?? '') })
     case 'query':
       return t('toolQuery')
     case 'sandbox_exec':
@@ -90,18 +95,18 @@ function toolDisplayLabel(c: ToolCallPart, hosts: Record<string, string>, t: Ret
     case 'inspect_entity_sessions':
       return '检视关联 AI 会话与研判版本'
     case 'dispatch_entity_session':
-      if (c.arguments.mode === 'probe') return '只读追问原研判会话'
-      if (c.arguments.mode === 'followup') return '原地唤醒研判修订结论'
-      if (c.arguments.mode === 'fork_explore') return '零拷贝分叉延续排查'
+      if (args.mode === 'probe') return '只读追问原研判会话'
+      if (args.mode === 'followup') return '原地唤醒研判修订结论'
+      if (args.mode === 'fork_explore') return '零拷贝分叉延续排查'
       return '调度关联 AI 会话'
     case 'track':
       return t(
-        c.arguments.status === 'resolved'
+        args.status === 'resolved'
           ? 'toolTrackResolved'
-          : c.arguments.status === 'withdrawn'
+          : args.status === 'withdrawn'
             ? 'toolTrackWithdrawn'
             : 'toolTrackOpen',
-        { title: String(c.arguments.title ?? ''), host: hosts[host] ?? host },
+        { title: String(args.title ?? ''), host: hosts[host] ?? host },
       )
     default:
       return t('toolCall', { name: c.name })
@@ -120,12 +125,12 @@ function ExecChain({ calls, results, hosts, sessionId, onPreview, onOpenArtifact
   const done = calls.filter(c => results.has(c.id)).length
   const running = done < calls.length
   const failed = calls.some(c => results.get(c.id)?.isError)
-  // 完成后默认收起，让文字结论成为主角；运行中或出错时自动展开
-  const [expanded, setExpanded] = useState(running || failed)
+  // 完成后默认自动收起，让文字结论成为主角；运行中或出错时默认展开，仍允许用户手动覆盖
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null)
   const [openStepIds, setOpenStepIds] = useState<Record<string, boolean>>({})
   const [showAll, setShowAll] = useState(false)
 
-  const open = running || expanded
+  const open = userExpanded ?? (running || failed)
   const FOLD = 6
   const hidden = showAll ? 0 : Math.max(0, calls.length - FOLD)
 
@@ -140,7 +145,7 @@ function ExecChain({ calls, results, hosts, sessionId, onPreview, onOpenArtifact
         type="button"
         className={styles.toolGroupHead}
         aria-expanded={open}
-        onClick={() => setExpanded(e => !e)}
+        onClick={() => setUserExpanded(!open)}
       >
         <span className={styles.toolGroupLeft}>
           <span className={`${styles.toolIcon} ${running ? styles.toolIconRunning : failed ? styles.toolIconError : styles.toolIconDone}`}>
@@ -167,10 +172,11 @@ function ExecChain({ calls, results, hosts, sessionId, onPreview, onOpenArtifact
             const title = toolDisplayLabel(c, hosts, t)
             const stepOpen = !!openStepIds[c.id] || !!r?.isError
             const toggle = () => setOpenStepIds(prev => ({ ...prev, [c.id]: !prev[c.id] }))
+            const args = c.arguments ?? {}
             const previewArg = c.name === 'exec' || c.name === 'sandbox_exec'
-              ? String(c.arguments.cmd ?? '')
+              ? String(args.cmd ?? args.command ?? '')
               : c.name === 'query'
-                ? String(c.arguments.sql ?? '')
+                ? String(args.sql ?? '')
                 : ''
             return (
               <div key={c.id} className={styles.toolItem} role="listitem">
@@ -187,8 +193,8 @@ function ExecChain({ calls, results, hosts, sessionId, onPreview, onOpenArtifact
                   <div className={styles.toolDetail}>
                     {previewArg ? (
                       <pre className={styles.toolCode}>{previewArg}</pre>
-                    ) : Object.keys(c.arguments).length > 0 ? (
-                      <pre className={styles.toolCode}>{JSON.stringify(c.arguments, null, 2)}</pre>
+                    ) : Object.keys(args).length > 0 ? (
+                      <pre className={styles.toolCode}>{JSON.stringify(args, null, 2)}</pre>
                     ) : null}
 
                     {r && c.name !== 'report' && (
@@ -251,6 +257,10 @@ export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; 
   const { t } = useI18n()
   const [preview, setPreview] = useState<ToolCallPart | null>(null)
   const [artifactRef, setArtifactRef] = useState<string | null>(null)
+  useEffect(() => {
+    setPreview(null)
+    setArtifactRef(null)
+  }, [sessionId])
   const results = new Map<string, ToolResult>()
   for (const { message } of rows) if (message.role === 'toolResult') results.set(message.toolCallId, message)
 
@@ -277,8 +287,9 @@ export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; 
             </div>
           )
         }
-        const texts = m.content.filter((p): p is Extract<ContentPart, { type: 'text' }> => p.type === 'text' && !!p.text)
-        const calls = m.content.filter((p): p is ToolCallPart => p.type === 'toolCall')
+        const parts = Array.isArray(m.content) ? m.content : []
+        const texts = parts.filter((p): p is Extract<ContentPart, { type: 'text' }> => p?.type === 'text' && !!p.text)
+        const calls = parts.filter((p): p is ToolCallPart => p?.type === 'toolCall')
         const fullText = texts.map(p => p.text).join('\n\n')
         return (
           <div key={i} className={styles.assistantRow}>

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -403,7 +404,7 @@ func (r *Runtime) ProjectEntityTrace(ctx context.Context, entityKind, entityID s
 				started := cmp.Or(stringField(tm, "startedAt"), stringField(tm, "createdAt"))
 				finished := cmp.Or(stringField(tm, "completedAt"), stringField(tm, "finishedAt"), stringField(tm, "updatedAt"))
 				trace.Timeline.Spans = append(trace.Timeline.Spans, TraceSpan{
-					ID:         agentID + ":turn:" + cmp.Or(tid, string(rune('1'+idx))),
+					ID:         agentID + ":turn:" + cmp.Or(tid, strconv.Itoa(idx+1)),
 					AgentID:    agentID,
 					Stage:      stage,
 					Kind:       "turn",
@@ -726,7 +727,7 @@ func diffRFC3339MS(started, finished string) int64 {
 
 var (
 	sensitiveKeyFragments = []string{"password", "passwd", "secret", "token", "api_key", "apikey", "authorization", "cookie", "private_key", "credential"}
-	secretTextPattern     = regexp.MustCompile(`(?i)(bearer\s+[a-z0-9._\-+/=]{8,}|(?:api[_-]?key|token|password|passwd|secret)\s*[:=]\s*["']?[^\s"',;]{6,})`)
+	secretTextPattern     = regexp.MustCompile(`(?is)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----|authorization\s*:\s*(?:bearer|basic)\s+[a-z0-9._\-+/=]{6,}|(?:bearer|basic)\s+[a-z0-9._\-+/=]{12,}|(?:set-cookie|cookie)\s*:\s*[^\r\n]{6,}|[a-z][a-z0-9+.\-]*://[^\s:@/"']+:[^\s@/"']+@|(?:api[_-]?key|token|password|passwd|secret)\s*[:=]\s*["']?[^\s"',;]{6,})`)
 )
 
 func redactSensitiveMap(m map[string]any) map[string]any {
@@ -747,21 +748,36 @@ func redactSensitiveMap(m map[string]any) map[string]any {
 			out[k] = "[REDACTED]"
 			continue
 		}
-		switch val := v.(type) {
-		case string:
-			out[k] = redactSecretText(val)
-		case map[string]any:
-			out[k] = redactSensitiveMap(val)
-		default:
-			out[k] = v
-		}
+		out[k] = redactSensitiveValue(v)
 	}
 	return out
 }
 
-func redactSecretText(s string) string {
+func redactSensitiveValue(v any) any {
+	switch val := v.(type) {
+	case string:
+		return RedactSecretText(val)
+	case map[string]any:
+		return redactSensitiveMap(val)
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = redactSensitiveValue(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// RedactSecretText 脱敏文本中的常见凭据、私钥块、Cookie 与 URL 密码。
+func RedactSecretText(s string) string {
 	if s == "" {
 		return ""
 	}
 	return secretTextPattern.ReplaceAllString(s, "[REDACTED]")
+}
+
+func redactSecretText(s string) string {
+	return RedactSecretText(s)
 }

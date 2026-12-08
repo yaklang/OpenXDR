@@ -132,7 +132,7 @@ function AssetDetail() {
   const navigate = useNavigate()
   const client = useQueryClient()
   const { message, modal } = App.useApp()
-  const { groups, isAdmin } = useSession()
+  const { groups, isAdmin, setGroupId } = useSession()
   const copilot = useCopilot()
   const [showSideProfile, setShowSideProfile] = useState(true)
   // 从攻击面等处带 ?tab= 进来时直接打开对应标签
@@ -362,9 +362,10 @@ function AssetDetail() {
     },
   })
 
-  // 带入 Copilot 排查：附着本主机上下文并预填只读排查草稿，由人工审阅后再发送
+  // 带入 Copilot 排查：切换至本主机所属组，附着主机上下文并预填只读排查草稿，由人工审阅后再发送
   const investigate = () => {
     if (!asset.groupId) return
+    setGroupId(asset.groupId)
     copilot.openCopilot({
       sessionId: null,
       attached: { kind: 'asset', id: asset.id, label: `资产 · ${asset.hostname}` },

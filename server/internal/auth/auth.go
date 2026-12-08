@@ -79,9 +79,17 @@ func minRole(method, path string) string {
 	// 组的增删、成员与资产归属只有 admin 能改；列表按成员身份过滤，viewer 可读
 	case strings.HasPrefix(path, "/api/groups") && method != http.MethodGet:
 		return "admin"
-		// Pi 的写权限由具体 handler 按组检查，不能被全局 viewer 角色提前截断。
+		// Pi 与 Copilot 的写权限由具体 handler 按组检查，不能被全局 viewer 角色提前截断。
 	case strings.HasPrefix(path, "/api/agent-sessions"), strings.HasPrefix(path, "/api/command-policies"), strings.HasPrefix(path, "/api/approvals"), strings.HasPrefix(path, "/api/enroll-tokens"), strings.HasPrefix(path, "/api/host-import/"):
 		return "viewer"
+	case path == "/api/copilot/reset" && method == http.MethodPost:
+		return "viewer" // 按目标组校验 analyst
+	case strings.HasPrefix(path, "/api/incidents/") && strings.HasSuffix(path, "/fork-copilot") && method == http.MethodPost:
+		return "viewer" // 按目标组校验 analyst
+	case strings.HasPrefix(path, "/api/ai/policies/group:") && method == http.MethodPut:
+		return "viewer" // 组级 L1' 策略由 handler 按目标组校验 admin
+	case (strings.HasPrefix(path, "/api/ai/policies") || strings.HasPrefix(path, "/api/ai/skills")) && method != http.MethodGet:
+		return "admin" // 全局 L1' 策略与 L2/L3 Skill 仅全局 admin 可修改
 	case strings.HasPrefix(path, "/api/findings/") && strings.HasSuffix(path, "/decision"):
 		return "viewer" // 执行决定由 handler 核对当前组 admin，不能被全局 viewer 角色提前拦下。
 	case (path == "/api/agent-reports/read" || (strings.HasPrefix(path, "/api/agent-reports/") && strings.HasSuffix(path, "/read"))) && method == http.MethodPost:

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, App, Button, Card, Checkbox, Flex, Form, Input, InputNumber, Modal, Radio, Segmented, Select, Space, Table, Tag, Typography } from 'antd'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { answerQuestion, fetchQuestion, fetchQuestions, fetchStandingRules, type Question, type QuestionKind } from '../api'
 import { useCopilot } from '../app/copilot'
@@ -98,18 +98,15 @@ function voidedLabel(q: Question, t: (k: MsgKey) => string): string {
 function QuestionCard({ q, onAnswer }: { q: Question; onAnswer?: () => void }) {
   const { t } = useI18n()
   const { isAdmin } = useSession()
-  const copilot = useCopilot()
+  const { registerPageContext } = useCopilot()
   const sentence = useSentence()
   const [expanded, setExpanded] = useState(false)
-  const toggleExpand = () => {
-    setExpanded(prev => {
-      const next = !prev
-      if (next) {
-        copilot.registerPageContext({ kind: 'question', id: q.id, label: `${q.ref} · ${q.subjectLabel}` })
-      }
-      return next
-    })
-  }
+  useEffect(() => {
+    if (!expanded) return
+    registerPageContext({ kind: 'question', id: q.id, label: `${q.ref} · ${q.subjectLabel}` })
+    return () => registerPageContext(null)
+  }, [expanded, q.id, q.ref, q.subjectLabel, registerPageContext])
+  const toggleExpand = () => setExpanded(prev => !prev)
   return (
     <Card size="small" id={q.ref}>
       <Flex justify="space-between" align="flex-start" gap={12} wrap>

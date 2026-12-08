@@ -2,6 +2,7 @@ package agentchat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
@@ -399,16 +400,25 @@ func (s *Service) ReadTaskBoard(ctx context.Context, id uuid.UUID) (*solarisagen
 		tb := cached.(*solarisagent.TaskBoardRecord)
 		return tb, nil
 	}
-	// 服务重启后缓存冷缺失时，从本地 Solaris 持久卷恢复一次任务看板并缓存。
+	// 服务重启后缓存冷缺失时，无锁从本地 Solaris 持久卷恢复一次任务看板并缓存（绝不抢占会话排他锁）。
 	if s.AIRuntime != nil {
-		if sess, err := s.AIRuntime.Accessor().OpenSession(ctx, solarisChatSessionID(id), solarisagent.OpenSessionOptions{}); err == nil {
-			tb, tbErr := sess.TaskBoard(solarisagent.RootConversationID)
-			cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_ = sess.Close(cctx)
-			ccancel()
-			if tbErr == nil && tb != nil {
-				s.cacheTaskBoard(id, tb)
-				return tb, nil
+		if ins, err := s.AIRuntime.Accessor().InspectSession(ctx, solarisChatSessionID(id)); err == nil && ins != nil {
+			defer func() { _ = ins.Close() }()
+			if convs, cErr := ins.Conversations(); cErr == nil {
+				for _, c := range convs {
+					if cid, _ := c["conversationId"].(string); cid != solarisagent.RootConversationID {
+						continue
+					}
+					if rawTB, ok := c["taskBoard"]; ok && rawTB != nil {
+						if encoded, mErr := json.Marshal(rawTB); mErr == nil {
+							var tb solarisagent.TaskBoardRecord
+							if uErr := json.Unmarshal(encoded, &tb); uErr == nil {
+								s.cacheTaskBoard(id, &tb)
+								return &tb, nil
+							}
+						}
+					}
+				}
 			}
 		}
 	}

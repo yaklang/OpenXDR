@@ -32,7 +32,11 @@ func mapAIObservability(mux *http.ServeMux, db *ent.Client, chat *agentchat.Serv
 		}
 		rt := runtimeOf(chat)
 		if rt == nil {
-			writeJSON(w, airuntime.LiveAgentsSnapshot{Status: "idle", Runs: []airuntime.TelemetryRun{}})
+			writeJSON(w, airuntime.LiveAgentsSnapshot{
+				Status:         "idle",
+				SolarisVersion: airuntime.SolarisAgentVersion(),
+				Runs:           []airuntime.TelemetryRun{},
+			})
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -161,7 +165,19 @@ func mapAIObservability(mux *http.ServeMux, db *ent.Client, chat *agentchat.Serv
 		}
 		rt := runtimeOf(chat)
 		if rt == nil {
-			writeJSON(w, airuntime.EntityTrace{EntityKind: "task_run", EntityID: session.ID.String()})
+			writeJSON(w, airuntime.EntityTrace{
+				EntityKind: "task_run",
+				EntityID:   session.ID.String(),
+				Sessions:   []airuntime.TraceSessionSummary{},
+				Stages:     []string{},
+				TaskBoards: []airuntime.TraceTaskBoard{},
+				ToolCalls:  []airuntime.TraceToolCall{},
+				Timeline: airuntime.TraceTimeline{
+					Agents:   []airuntime.TraceAgent{},
+					Spans:    []airuntime.TraceSpan{},
+					Handoffs: []airuntime.TraceHandoff{},
+				},
+			})
 			return
 		}
 		rows, err := db.AISessionBinding.Query().
@@ -245,6 +261,9 @@ func mapAIObservability(mux *http.ServeMux, db *ent.Client, chat *agentchat.Serv
 				if sErr == nil {
 					if !requireGroup(w, r, db, sess.GroupID, "viewer") {
 						return
+					}
+					if sess.OwnerNodeID != nil {
+						targetNode = strings.TrimSpace(*sess.OwnerNodeID)
 					}
 					authorized = true
 				}

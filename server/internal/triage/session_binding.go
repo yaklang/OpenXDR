@@ -22,9 +22,15 @@ func (e *Engine) sessionTTL() time.Duration {
 }
 
 // incidentSingleGroupID 返回事件所有告警资产共属的唯一资产组；
-// 若跨组、含未分组资产或数据库未注入，返回 nil（Fail-Closed：仅全局 admin 在顶栏可见）。
+// 若跨组、含无资产告警（asset_id IS NULL）、含未分组资产或数据库未注入，返回 nil（Fail-Closed：仅全局 admin 在顶栏可见）。
 func (e *Engine) incidentSingleGroupID(ctx context.Context, incidentID uuid.UUID) *uuid.UUID {
 	if e == nil || e.DB == nil || incidentID == uuid.Nil {
+		return nil
+	}
+	hasNilAsset, err := e.DB.Alert.Query().
+		Where(alert.IncidentIDEQ(incidentID), alert.AssetIDIsNil()).
+		Exist(ctx)
+	if err != nil || hasNilAsset {
 		return nil
 	}
 	hosts, err := e.DB.Asset.Query().

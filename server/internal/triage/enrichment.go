@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 	"github.com/google/uuid"
 
@@ -178,7 +179,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 
 	parentCtx := context.Background()
 	if baseCtx != nil {
-		parentCtx = context.WithoutCancel(baseCtx)
+		parentCtx = baseCtx
 	}
 
 	go func() {
@@ -294,6 +295,14 @@ func (e *Engine) runAsyncEnrichment(
 	})
 	defer tracker.End()
 	worker.upsertSessionBinding(ctx, inc.ID, groupID, "enrichment", enrichSID, evKey, profileTriageEnrichment, displayModel, aisessionbinding.StatusActive)
+	bindingArchived := false
+	defer func() {
+		if !bindingArchived {
+			pctx, pcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer pcancel()
+			worker.upsertSessionBinding(pctx, inc.ID, groupID, "enrichment", enrichSID, evKey, profileTriageEnrichment, displayModel, aisessionbinding.StatusArchived)
+		}
+	}()
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
@@ -318,6 +327,22 @@ func (e *Engine) runAsyncEnrichment(
 		m := normalizeJSONMap(rawOutput)
 		if strings.TrimSpace(strVal(m["summary_addendum"])) == "" {
 			return solarisagent.ValidationVerdict{Accepted: false, Feedback: "summary_addendum 不能为空", Code: "enrichment-invalid"}, nil
+		}
+		if rawIDs, ok := m["evidence_ids"].([]any); ok {
+			var invalid []string
+			for _, item := range rawIDs {
+				id := strings.TrimSpace(strVal(item))
+				if id != "" && !ledger.HasEvidenceID(id) {
+					invalid = append(invalid, id)
+				}
+			}
+			if len(invalid) > 0 {
+				return solarisagent.ValidationVerdict{
+					Accepted: false,
+					Feedback: "evidence_ids 包含未在本会话核查的 ID：" + strings.Join(invalid, ", "),
+					Code:     "enrichment-unverified-evidence",
+				}, nil
+			}
 		}
 		return solarisagent.ValidationVerdict{Accepted: true, NormalizedOutput: m}, nil
 	})
@@ -355,6 +380,9 @@ func (e *Engine) runAsyncEnrichment(
 	var outMap map[string]any
 	for ev, wErr := range ws.Events(runCtx) {
 		if wErr != nil {
+			cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_, _ = forked.CancelConversation(cctx, "enrichment")
+			ccancel()
 			return wErr
 		}
 		tracker.IngestWatchEvent(ev)
@@ -378,6 +406,7 @@ func (e *Engine) runAsyncEnrichment(
 	}
 DONE:
 	worker.upsertSessionBinding(ctx, inc.ID, groupID, "enrichment", enrichSID, evKey, profileTriageEnrichment, displayModel, aisessionbinding.StatusArchived)
+	bindingArchived = true
 	if len(outMap) == 0 {
 		return nil
 	}
@@ -400,7 +429,7 @@ func (e *Engine) commitEnrichmentOutcome(
 	}
 	defer tx.Rollback()
 
-	inc, err := tx.Incident.Get(ctx, incID)
+	inc, err := tx.Incident.Query().Where(incident.IDEQ(incID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 	if err != nil {
 		return err
 	}
@@ -429,6 +458,9 @@ func (e *Engine) commitEnrichmentOutcome(
 		if (prevVerdict == "malicious" || prevVerdict == "suspicious") && newVerdict == "benign" {
 			downgradeSrc = "enrichment"
 			merged["downgrade_source"] = downgradeSrc
+			// 降级为良性时清除高危处置代码，避免 verdict=benign 与 isolate_host 等动作自相矛盾。
+			delete(merged, "action_codes")
+			delete(merged, "actions")
 		}
 	}
 

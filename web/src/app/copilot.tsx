@@ -52,10 +52,13 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
   const registerPageContext = useCallback((ctx: AttachedContext | null) => {
     setPageContext(prev => {
       if (prev?.kind === ctx?.kind && prev?.id === ctx?.id && prev?.label === ctx?.label) return prev
+      const identityChanged = prev?.kind !== ctx?.kind || prev?.id !== ctx?.id
+      if (identityChanged) {
+        setExplicitAttached(null)
+        setDetachedByUser(false)
+      }
       return ctx
     })
-    setExplicitAttached(null)
-    setDetachedByUser(false)
   }, [])
 
   // 任何外部入口只能唤起 Copilot 并预填可编辑草稿，严禁静默自动发送，最终由人工决定是否发出
@@ -63,7 +66,7 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
     setOpen(true)
     if (opts?.fullscreen !== undefined) setFullscreen(opts.fullscreen)
     if (opts?.sessionId !== undefined) setViewSessionId(opts.sessionId)
-    else if (opts?.prompt !== undefined) setViewSessionId(null)
+    else if (opts?.prompt !== undefined || opts?.attached !== undefined) setViewSessionId(null)
     if (opts?.attached !== undefined) {
       setExplicitAttached(opts.attached)
       setDetachedByUser(opts.attached === null)

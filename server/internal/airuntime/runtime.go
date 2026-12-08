@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +20,42 @@ import (
 const (
 	// DefaultProfileID 底座内置的通用基础 Profile，确保 AgentServer 始终有合法默认画像。
 	DefaultProfileID = "xdr-default"
+
+	solarisAgentModulePrefix = "github.com/LordCasser/solaris-agent"
 )
+
+// SolarisAgentVersion 动态从 Go 构建信息读取当前编译链接的 solaris-agent SDK 版本号（去除前导 v）。
+var SolarisAgentVersion = sync.OnceValue(func() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok || info == nil {
+		return ""
+	}
+	return solarisVersionFromBuildInfo(info)
+})
+
+func solarisVersionFromBuildInfo(info *debug.BuildInfo) string {
+	if info == nil {
+		return ""
+	}
+	for _, dep := range info.Deps {
+		if dep == nil {
+			continue
+		}
+		if dep.Path != solarisAgentModulePrefix && !strings.HasPrefix(dep.Path, solarisAgentModulePrefix+"/") {
+			continue
+		}
+		ver := dep.Version
+		if dep.Replace != nil && dep.Replace.Version != "" {
+			ver = dep.Replace.Version
+		}
+		ver = strings.TrimSpace(ver)
+		if ver == "" || ver == "(devel)" {
+			return ""
+		}
+		return strings.TrimPrefix(ver, "v")
+	}
+	return ""
+}
 
 // Options 初始化统一 AI 运行时的参数。
 type Options struct {

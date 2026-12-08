@@ -84,6 +84,7 @@ type LiveAgentsSnapshot struct {
 	Status           string         `json:"status"` // idle / active
 	ActiveCount      int            `json:"activeCount"`
 	TelemetryVersion int64          `json:"telemetryVersion"`
+	SolarisVersion   string         `json:"solarisVersion,omitempty"`
 	Runs             []TelemetryRun `json:"runs"`
 }
 
@@ -455,6 +456,7 @@ func (h *TelemetryHub) Snapshot(allowAll bool, allowedGroups []uuid.UUID) LiveAg
 		Status:           status,
 		ActiveCount:      len(runs),
 		TelemetryVersion: h.version.Load(),
+		SolarisVersion:   SolarisAgentVersion(),
 		Runs:             runs,
 	}
 }
@@ -484,11 +486,10 @@ func (h *TelemetryHub) Publish(ev TelemetryEvent) {
 
 // Subscribe 订阅按资产组过滤的全局 AI 事件流；返回初始快照、事件通道与退订回调。
 func (h *TelemetryHub) Subscribe(allowAll bool, allowedGroups []uuid.UUID) (LiveAgentsSnapshot, <-chan TelemetryEvent, func()) {
-	snap := h.Snapshot(allowAll, allowedGroups)
 	ch := make(chan TelemetryEvent, 64)
 	if h == nil {
 		close(ch)
-		return snap, ch, func() {}
+		return LiveAgentsSnapshot{Status: "idle", SolarisVersion: SolarisAgentVersion(), Runs: []TelemetryRun{}}, ch, func() {}
 	}
 	groupSet := make(map[uuid.UUID]struct{}, len(allowedGroups))
 	for _, g := range allowedGroups {
@@ -501,6 +502,7 @@ func (h *TelemetryHub) Subscribe(allowAll bool, allowedGroups []uuid.UUID) (Live
 	}
 	h.mu.Lock()
 	h.subs[sub] = struct{}{}
+	snap := h.snapshotLocked(allowAll, groupSet)
 	h.mu.Unlock()
 
 	unsub := func() {
@@ -512,6 +514,36 @@ func (h *TelemetryHub) Subscribe(allowAll bool, allowedGroups []uuid.UUID) (Live
 		h.mu.Unlock()
 	}
 	return snap, ch, unsub
+}
+
+func (h *TelemetryHub) snapshotLocked(allowAll bool, allowed map[uuid.UUID]struct{}) LiveAgentsSnapshot {
+	runs := make([]TelemetryRun, 0, len(h.runOrder))
+	for _, sid := range h.runOrder {
+		r, ok := h.runs[sid]
+		if !ok {
+			continue
+		}
+		if !allowAll {
+			if r.meta.GroupID == nil {
+				continue
+			}
+			if _, ok := allowed[*r.meta.GroupID]; !ok {
+				continue
+			}
+		}
+		runs = append(runs, r.toSnapshot())
+	}
+	status := "idle"
+	if len(runs) > 0 {
+		status = "active"
+	}
+	return LiveAgentsSnapshot{
+		Status:           status,
+		ActiveCount:      len(runs),
+		TelemetryVersion: h.version.Load(),
+		SolarisVersion:   SolarisAgentVersion(),
+		Runs:             runs,
+	}
 }
 
 func (h *TelemetryHub) scheduleAgentsFlush() {
@@ -534,10 +566,11 @@ func (h *TelemetryHub) scheduleAgentsFlush() {
 }
 
 func (h *TelemetryHub) broadcastAgentsNow() {
+	// 全程持读锁保护 sub.ch 发送，防止与 unsub() 的 close(sub.ch) 并发导致 send on closed channel panic。
 	h.mu.RLock()
-	subs := make([]*telemetrySub, 0, len(h.subs))
-	for s := range h.subs {
-		subs = append(subs, s)
+	defer h.mu.RUnlock()
+	if len(h.subs) == 0 {
+		return
 	}
 	runs := make([]TelemetryRun, 0, len(h.runOrder))
 	for _, sid := range h.runOrder {
@@ -545,15 +578,10 @@ func (h *TelemetryHub) broadcastAgentsNow() {
 			runs = append(runs, r.toSnapshot())
 		}
 	}
-	h.mu.RUnlock()
-
-	if len(subs) == 0 {
-		return
-	}
 	ver := h.version.Load()
 	now := time.Now().UTC()
 
-	for _, sub := range subs {
+	for sub := range h.subs {
 		filtered := make([]TelemetryRun, 0, len(runs))
 		for _, r := range runs {
 			if sub.canSee(r.GroupID, false) {
@@ -572,6 +600,7 @@ func (h *TelemetryHub) broadcastAgentsNow() {
 				"status":           status,
 				"activeCount":      len(filtered),
 				"telemetryVersion": ver,
+				"solarisVersion":   SolarisAgentVersion(),
 				"runs":             filtered,
 			},
 		}
@@ -761,8 +790,8 @@ func HumanizeToolSummary(name string, rawArgs, prepared any) string {
 		}
 		return "核询自治总控"
 	case "exec":
-		if cmd := stringField(args, "command"); cmd != "" {
-			return "主机命令：" + truncateRune(cmd, 36)
+		if cmd := cmp.Or(stringField(args, "cmd"), stringField(args, "command")); cmd != "" {
+			return "主机命令：" + truncateRune(RedactSecretText(cmd), 36)
 		}
 		return "执行主机命令"
 	case "query":

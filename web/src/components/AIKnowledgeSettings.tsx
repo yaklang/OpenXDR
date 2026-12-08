@@ -24,7 +24,7 @@ import {
   Tag,
   Typography,
 } from 'antd'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   createAISkill,
   deleteAISkill,
@@ -51,12 +51,19 @@ export function AIKnowledgeSettings() {
   const globalPolicy = policiesQuery.data?.find(p => p.scope_key === 'global')
   const [policyContent, setPolicyContent] = useState('')
   const [policyMode, setPolicyMode] = useState<'edit' | 'preview'>('edit')
+  const syncedPolicyKeyRef = useRef<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
-    if (globalPolicy) setPolicyContent(globalPolicy.content)
+    if (!globalPolicy) return
+    const key = `${globalPolicy.id}:${globalPolicy.version}`
+    if (syncedPolicyKeyRef.current !== key) {
+      syncedPolicyKeyRef.current = key
+      setPolicyContent(globalPolicy.content ?? '')
+    }
   }, [globalPolicy])
 
-  const policyDirty = !!globalPolicy && policyContent !== globalPolicy.content
+  const policyDirty = policyContent !== (globalPolicy?.content ?? '')
 
   const savePolicyMut = useMutation({
     mutationFn: () => saveAIPolicy('global', { title: globalPolicy?.title || '全局组织防御策略', content: policyContent }),
@@ -85,7 +92,10 @@ export function AIKnowledgeSettings() {
     const q = search.trim().toLowerCase()
     if (!q) return allSkills
     return allSkills.filter(
-      s => s.skill_id.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q),
+      s =>
+        (s.skill_id ?? '').toLowerCase().includes(q) ||
+        (s.name ?? '').toLowerCase().includes(q) ||
+        (s.description ?? '').toLowerCase().includes(q),
     )
   }, [allSkills, search])
 
@@ -100,29 +110,34 @@ export function AIKnowledgeSettings() {
     return allSkills[0] ?? null
   }, [allSkills, selectedId])
 
+  const syncedSkillKeyRef = useRef<string | null>(null)
   useEffect(() => {
     if (!activeSkill) return
-    setDraftName(activeSkill.name)
-    setDraftDesc(activeSkill.description)
-    setDraftWhen(activeSkill.when_to_use)
-    setDraftMarkdown(activeSkill.markdown)
+    const key = `${activeSkill.id}:${activeSkill.version}`
+    if (syncedSkillKeyRef.current !== key) {
+      syncedSkillKeyRef.current = key
+      setDraftName(activeSkill.name ?? '')
+      setDraftDesc(activeSkill.description ?? '')
+      setDraftWhen(activeSkill.when_to_use ?? '')
+      setDraftMarkdown(activeSkill.markdown ?? '')
+    }
   }, [activeSkill])
 
   const skillDirty = !!activeSkill && (
-    draftName !== activeSkill.name ||
-    draftDesc !== activeSkill.description ||
-    draftWhen !== activeSkill.when_to_use ||
-    draftMarkdown !== activeSkill.markdown
+    draftName !== (activeSkill.name ?? '') ||
+    draftDesc !== (activeSkill.description ?? '') ||
+    draftWhen !== (activeSkill.when_to_use ?? '') ||
+    draftMarkdown !== (activeSkill.markdown ?? '')
   )
 
   const saveSkillMut = useMutation({
     mutationFn: async () => {
       if (!activeSkill) return
       return updateAISkill(activeSkill.id, {
-        name: draftName.trim(),
-        description: draftDesc.trim(),
-        whenToUse: draftWhen.trim(),
-        markdown: draftMarkdown,
+        name: (draftName ?? '').trim(),
+        description: (draftDesc ?? '').trim(),
+        whenToUse: (draftWhen ?? '').trim(),
+        markdown: draftMarkdown ?? '',
       })
     },
     onSuccess: () => {
@@ -356,7 +371,7 @@ export function AIKnowledgeSettings() {
                         <Typography.Text type="secondary" style={{ fontSize: 12 }}>启用</Typography.Text>
                         <Switch
                           size="small"
-                          checked={activeSkill.enabled}
+                          checked={!!activeSkill.enabled}
                           loading={toggleSkillMut.isPending}
                           onChange={checked => toggleSkillMut.mutate({ id: activeSkill.id, enabled: checked })}
                         />
@@ -367,24 +382,20 @@ export function AIKnowledgeSettings() {
                         onChange={v => setSkillViewMode(v as 'edit' | 'preview')}
                         options={[{ value: 'edit', label: 'Markdown' }, { value: 'preview', label: '预览' }]}
                       />
-                      <label style={{ cursor: 'pointer' }}>
-                        <Button size="small" icon={<UploadOutlined />} onClick={e => {
-                          const input = (e.currentTarget.parentElement?.querySelector('input[type=file]') as HTMLInputElement | null)
-                          input?.click()
-                        }}>
-                          导入
-                        </Button>
-                        <input
-                          type="file"
-                          accept=".md,.markdown,.txt"
-                          style={{ display: 'none' }}
-                          onChange={e => {
-                            const f = e.target.files?.[0]
-                            if (f) importMarkdownInto('active', f)
-                            e.target.value = ''
-                          }}
-                        />
-                      </label>
+                      <Button size="small" icon={<UploadOutlined />} onClick={() => fileInputRef.current?.click()}>
+                        导入
+                      </Button>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".md,.markdown,.txt"
+                        style={{ display: 'none' }}
+                        onChange={e => {
+                          const f = e.target.files?.[0]
+                          if (f) importMarkdownInto('active', f)
+                          e.target.value = ''
+                        }}
+                      />
                       {activeSkill.builtin ? (
                         <Popconfirm title="确认恢复该内置 Skill 为平台默认模板？" onConfirm={() => resetSkillMut.mutate(activeSkill.id)}>
                           <Button size="small" icon={<ReloadOutlined />} loading={resetSkillMut.isPending}>重置</Button>

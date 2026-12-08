@@ -395,6 +395,13 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 	if err := scoped.lockInvestigationScope(ctx); err != nil {
 		return err
 	}
+	// 锁事件行以串行化并发 enrichment / followup 的 ai_verdict 与 VerdictRevision 写入。
+	if _, err := tx.Incident.Query().Where(incident.IDEQ(inc.ID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx); err != nil {
+		if ent.IsNotFound(err) {
+			return context.Canceled
+		}
+		return err
+	}
 	upd := tx.Incident.UpdateOneID(inc.ID).Where(incident.TriageStartedAtEQ(started), incident.StatusIn("open", "triaged")).SetAiVerdict(verdict).
 		SetTriagedAt(snapshot).AddTriageCount(1).SetTriageFailures(0).ClearTriageRetryAt()
 	// 重研判从良性翻成可疑或恶意：之前按良性静默过的要重新决定推送，升级信号不能被旧结论吞掉

@@ -1,6 +1,7 @@
 package airuntime
 
 import (
+	"runtime/debug"
 	"testing"
 	"time"
 
@@ -132,6 +133,10 @@ func TestRedactSensitive(t *testing.T) {
 		"keyword":       "curl",
 		"authorization": "Bearer supersecret123456",
 		"note":          "Authorization: Bearer abcdef1234567890 api_key=sk_live_987654321",
+		"items": []any{
+			"postgres://admin:superpass123@db.internal:5432/prod",
+			"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG\n-----END PRIVATE KEY-----",
+		},
 	}
 	out := redactSensitiveMap(in)
 	if out["authorization"] != "[REDACTED]" {
@@ -142,5 +147,71 @@ func TestRedactSensitive(t *testing.T) {
 	}
 	if out["keyword"] != "curl" {
 		t.Fatalf("普通字段被误改: %v", out["keyword"])
+	}
+	items, ok := out["items"].([]any)
+	if !ok || len(items) != 2 {
+		t.Fatalf("items 切片结构异常: %#v", out["items"])
+	}
+	for i, it := range items {
+		s, _ := it.(string)
+		if s == "" || s == in["items"].([]any)[i] {
+			t.Fatalf("items[%d] 未脱敏: %q", i, s)
+		}
+	}
+}
+
+func TestTelemetryHubConcurrentBroadcastAndUnsub(t *testing.T) {
+	hub := NewTelemetryHub()
+	tr := hub.BeginRun(TelemetryMeta{SessionID: "race-1", Kind: "triage", Stage: "triage", Title: "race"})
+	defer tr.End()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 80; i++ {
+			hub.broadcastAgentsNow()
+		}
+	}()
+	for i := 0; i < 80; i++ {
+		_, _, unsub := hub.Subscribe(true, nil)
+		unsub()
+	}
+	<-done
+}
+
+func TestSolarisAgentVersion(t *testing.T) {
+	if got := solarisVersionFromBuildInfo(&debug.BuildInfo{
+		Deps: []*debug.Module{
+			{Path: "github.com/LordCasser/solaris-agent/go", Version: "v1.1.1"},
+		},
+	}); got != "1.1.1" {
+		t.Fatalf("标准版本解析错误: want 1.1.1, got %q", got)
+	}
+	if got := solarisVersionFromBuildInfo(&debug.BuildInfo{
+		Deps: []*debug.Module{
+			{
+				Path:    "github.com/LordCasser/solaris-agent/go",
+				Version: "v1.1.0",
+				Replace: &debug.Module{Path: "github.com/LordCasser/solaris-agent/go", Version: "v1.2.3"},
+			},
+		},
+	}); got != "1.2.3" {
+		t.Fatalf("replace 版本解析错误: want 1.2.3, got %q", got)
+	}
+	if got := solarisVersionFromBuildInfo(&debug.BuildInfo{
+		Deps: []*debug.Module{
+			{Path: "github.com/LordCasser/solaris-agent/go", Version: "(devel)"},
+		},
+	}); got != "" {
+		t.Fatalf("devel 应返回空字符串，实际 %q", got)
+	}
+
+	// go test 二进制默认不填充 BuildInfo.Deps，仅在有依赖信息时断言非空；正式编译产物由 debug.ReadBuildInfo 动态提供。
+	ver := SolarisAgentVersion()
+	if info, ok := debug.ReadBuildInfo(); ok && len(info.Deps) > 0 && ver == "" {
+		t.Fatal("带 BuildInfo.Deps 的二进制应动态解析出 solaris-agent 版本号，实际为空")
+	}
+	hub := NewTelemetryHub()
+	if snapVer := hub.Snapshot(true, nil).SolarisVersion; snapVer != ver {
+		t.Fatalf("Snapshot 应透传 SolarisVersion=%q，实际 %q", ver, snapVer)
 	}
 }

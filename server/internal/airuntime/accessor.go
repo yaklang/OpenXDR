@@ -73,11 +73,11 @@ func (a *LocalSessionAccessor) ForkSession(ctx context.Context, sourceSessionID 
 	return srv.ForkSession(ctx, sourceSessionID, opts)
 }
 
-// DeleteSession 删除静默会话在磁盘上的持久化数据。
+// DeleteSession 删除静默会话在磁盘上的持久化数据；若运行时尚未冷启动则按需拉起，绝不静默跳过删除。
 func (a *LocalSessionAccessor) DeleteSession(ctx context.Context, sessionID string) error {
-	srv := a.rt.currentServer()
-	if srv == nil {
-		return nil
+	srv, _, err := a.rt.ensureServer(ctx, nil)
+	if err != nil {
+		return err
 	}
 	return srv.DeleteSession(ctx, sessionID)
 }

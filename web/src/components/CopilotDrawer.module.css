@@ -50,57 +50,90 @@
   display: flex;
   flex-direction: column;
   overflow: clip;
-  border: 1px solid color-mix(in srgb, var(--ant-color-text) 14%, var(--ant-color-border-secondary));
+  border: 1px solid color-mix(in srgb, var(--ant-color-primary) 26%, var(--ant-color-border));
   border-radius: 26px;
-  background: color-mix(in srgb, var(--ant-color-bg-elevated) 92%, transparent);
+  background: color-mix(in srgb, var(--ant-color-bg-elevated) 94%, transparent);
   -webkit-backdrop-filter: blur(24px) saturate(145%);
   backdrop-filter: blur(24px) saturate(145%);
   box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.16),
-    0 2px 8px rgba(0, 0, 0, 0.08),
-    0 1px 0 color-mix(in srgb, var(--ant-color-text) 7%, transparent) inset;
+    0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 10%, transparent),
+    0 0 22px -2px color-mix(in srgb, var(--ant-color-primary) 22%, transparent),
+    0 12px 32px rgba(15, 23, 42, 0.14),
+    0 2px 8px rgba(15, 23, 42, 0.06),
+    0 1px 0 rgba(255, 255, 255, 0.72) inset;
   transition:
     border-radius 0.28s cubic-bezier(0.32, 0.72, 0, 1),
-    border-color 0.18s ease,
+    border-color 0.2s ease,
     box-shadow 0.24s ease;
+}
+
+.surface[data-open="false"]:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 38%, var(--ant-color-border));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 16%, transparent),
+    0 0 28px -1px color-mix(in srgb, var(--ant-color-primary) 28%, transparent),
+    0 14px 36px rgba(15, 23, 42, 0.16),
+    0 2px 8px rgba(15, 23, 42, 0.07),
+    0 1px 0 rgba(255, 255, 255, 0.8) inset;
 }
 
 :global(html[data-theme="dark"]) .surface {
   background: color-mix(in srgb, #1c1d21 94%, transparent);
-  border-color: rgba(255, 255, 255, 0.13);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 32%, rgba(255, 255, 255, 0.14));
   box-shadow:
-    0 16px 40px rgba(0, 0, 0, 0.48),
+    0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 16%, transparent),
+    0 0 26px -2px color-mix(in srgb, var(--ant-color-primary) 28%, transparent),
+    0 16px 40px rgba(0, 0, 0, 0.5),
     0 2px 8px rgba(0, 0, 0, 0.28),
-    0 1px 0 rgba(255, 255, 255, 0.06) inset;
+    0 1px 0 rgba(255, 255, 255, 0.08) inset;
+}
+
+:global(html[data-theme="dark"]) .surface[data-open="false"]:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 44%, rgba(255, 255, 255, 0.18));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 22%, transparent),
+    0 0 32px -1px color-mix(in srgb, var(--ant-color-primary) 34%, transparent),
+    0 18px 44px rgba(0, 0, 0, 0.56),
+    0 2px 8px rgba(0, 0, 0, 0.3),
+    0 1px 0 rgba(255, 255, 255, 0.1) inset;
 }
 
 .surface[data-open="true"] {
   border-radius: 20px;
-  border-color: color-mix(in srgb, var(--ant-color-text) 18%, var(--ant-color-border-secondary));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 28%, var(--ant-color-border-secondary));
   box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.24),
-    0 4px 14px rgba(0, 0, 0, 0.1),
+    0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 10%, transparent),
+    0 0 30px -4px color-mix(in srgb, var(--ant-color-primary) 18%, transparent),
+    0 24px 64px rgba(15, 23, 42, 0.22),
+    0 4px 14px rgba(15, 23, 42, 0.09),
     0 1px 0 color-mix(in srgb, var(--ant-color-text) 8%, transparent) inset;
 }
 
 :global(html[data-theme="dark"]) .surface[data-open="true"] {
-  border-color: rgba(255, 255, 255, 0.18);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, rgba(255, 255, 255, 0.16));
   box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 16%, transparent),
+    0 0 34px -4px color-mix(in srgb, var(--ant-color-primary) 24%, transparent),
     0 28px 72px rgba(0, 0, 0, 0.62),
     0 4px 16px rgba(0, 0, 0, 0.34),
     0 1px 0 rgba(255, 255, 255, 0.08) inset;
 }
 
 .surface[data-open="false"]:focus-within {
-  border-color: color-mix(in srgb, var(--ant-color-primary) 42%, var(--ant-color-border));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 48%, var(--ant-color-border));
   box-shadow:
-    0 16px 38px rgba(0, 0, 0, 0.2),
-    0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 16%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 18%, transparent),
+    0 0 32px 0 color-mix(in srgb, var(--ant-color-primary) 30%, transparent),
+    0 16px 38px rgba(15, 23, 42, 0.18);
 }
 
 .root[data-fullscreen="true"] .surface {
   border-radius: 20px;
+  border-color: var(--ant-color-border-secondary);
   background: var(--ant-color-bg-container);
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.32),
+    0 4px 16px rgba(0, 0, 0, 0.12);
 }
 
 @media (max-width: 640px) {

@@ -17,7 +17,6 @@ import (
 	"openxdr/server/ent/question"
 	"openxdr/server/ent/verdictrevision"
 	"openxdr/server/internal/airuntime"
-	"openxdr/server/internal/auth"
 	"openxdr/server/internal/triage"
 )
 
@@ -47,8 +46,7 @@ var (
 			"mode": {"type": "string", "enum": ["probe", "followup", "fork_explore"]},
 			"message": {"type": "string", "minLength": 1, "maxLength": 8192},
 			"stage": {"type": "string", "description": "可选阶段名，如 triage / enrichment / task"},
-			"conversation_id": {"type": "string", "description": "可选对话 ID，如 main 或具体子专家 ID"},
-			"override_manual_lock": {"type": "boolean", "description": "仅当组管理员明确确认覆写人工锁定事件时置 true"}
+			"conversation_id": {"type": "string", "description": "可选对话 ID，如 main 或具体子专家 ID"}
 		},
 		"required": ["entity_kind", "entity_id", "mode", "message"],
 		"additionalProperties": false
@@ -66,18 +64,37 @@ type AttachedContext struct {
 // StartWithContext 带可选悬浮焦点上下文启动一轮对话；若焦点签名与上轮一致则零注入直发原 prompt。
 func (s *Service) StartWithContext(ctx context.Context, id uuid.UUID, u *ent.User, prompt string, attached *AttachedContext) error {
 	effectivePrompt := prompt
+	pendingSig := ""
 	if attached != nil && strings.TrimSpace(attached.Kind) != "" && strings.TrimSpace(attached.ID) != "" {
 		if sess, err := s.DB.AgentSession.Get(ctx, id); err == nil {
 			if prefix, sig, ok := s.buildLazyAttachedContext(ctx, sess, attached); ok {
 				prev, _ := s.lastContextSig.Load(id)
 				if prevStr, _ := prev.(string); prevStr != sig {
 					effectivePrompt = prefix + "\n\n【用户问题】\n" + prompt
-					s.lastContextSig.Store(id, sig)
+					pendingSig = sig
 				}
 			}
 		}
 	}
-	return s.Start(ctx, id, u, effectivePrompt)
+	if err := s.Start(ctx, id, u, effectivePrompt); err != nil {
+		return err
+	}
+	if pendingSig != "" {
+		s.storeContextSig(id, pendingSig)
+	}
+	return nil
+}
+
+func (s *Service) storeContextSig(id uuid.UUID, sig string) {
+	count := 0
+	s.lastContextSig.Range(func(_, _ any) bool {
+		count++
+		return count < 4096
+	})
+	if count >= 4096 {
+		s.lastContextSig.Clear()
+	}
+	s.lastContextSig.Store(id, sig)
 }
 
 func (s *Service) buildLazyAttachedContext(ctx context.Context, session *ent.AgentSession, att *AttachedContext) (string, string, bool) {
@@ -160,8 +177,8 @@ func (s *Service) buildLazyAttachedContext(ctx context.Context, session *ent.Age
 		if err != nil {
 			return "", "", false
 		}
-		// 仅允许当前组关联该待答问题时注入上下文
-		if len(q.GroupIds) > 0 && !containsUUID(q.GroupIds, session.GroupID) {
+		// 严格校验当前组归属：未归组（平台管理员专属）或不属于本组的待答问题一律拒绝注入上下文
+		if !containsUUID(q.GroupIds, session.GroupID) {
 			return "", "", false
 		}
 		sig := fmt.Sprintf("question:%s:%s:%d", eid, q.Status, q.AskedCount)
@@ -170,10 +187,17 @@ func (s *Service) buildLazyAttachedContext(ctx context.Context, session *ent.Age
 			q.ID, q.Kind, q.Subject, q.SubjectKind, q.Status, q.AskedCount)
 		if len(q.IncidentIds) > 0 {
 			ids := make([]string, 0, min(len(q.IncidentIds), 5))
-			for _, id := range q.IncidentIds[:min(len(q.IncidentIds), 5)] {
-				ids = append(ids, id.String())
+			for _, incID := range q.IncidentIds {
+				if len(ids) >= 5 {
+					break
+				}
+				if ok, iErr := s.incidentInGroup(ctx, incID, session.GroupID); iErr == nil && ok {
+					ids = append(ids, incID.String())
+				}
 			}
-			fmt.Fprintf(&b, "- linked_incidents: %s（可对其中事件调用 dispatch_entity_session(mode=\"probe\") 追问当时研判依据）\n", strings.Join(ids, ", "))
+			if len(ids) > 0 {
+				fmt.Fprintf(&b, "- linked_incidents: %s（可对其中事件调用 dispatch_entity_session(mode=\"probe\") 追问当时研判依据）\n", strings.Join(ids, ", "))
+			}
 		}
 		b.WriteString("- 权限红线：如需帮管理员起草回答、权威事实或常设规矩，只输出结构化草案供管理员在总控界面点击确认，不得越权直接写入。\n")
 		return b.String(), sig, true
@@ -273,13 +297,12 @@ func (s *Service) inspectEntitySessions(ctx context.Context, session *ent.AgentS
 
 func (s *Service) dispatchEntitySession(ctx context.Context, session *ent.AgentSession, args json.RawMessage) (string, error) {
 	var body struct {
-		EntityKind         string    `json:"entity_kind"`
-		EntityID           uuid.UUID `json:"entity_id"`
-		Mode               string    `json:"mode"`
-		Message            string    `json:"message"`
-		Stage              string    `json:"stage"`
-		ConversationID     string    `json:"conversation_id"`
-		OverrideManualLock bool      `json:"override_manual_lock"`
+		EntityKind     string    `json:"entity_kind"`
+		EntityID       uuid.UUID `json:"entity_id"`
+		Mode           string    `json:"mode"`
+		Message        string    `json:"message"`
+		Stage          string    `json:"stage"`
+		ConversationID string    `json:"conversation_id"`
 	}
 	if err := json.Unmarshal(args, &body); err != nil {
 		return "", err
@@ -350,20 +373,8 @@ func (s *Service) dispatchEntitySession(ctx context.Context, session *ent.AgentS
 		if body.EntityKind != "incident" {
 			return "", errors.New("followup 原地修订仅支持安全事件（incident）")
 		}
-		allowLocked := false
-		if body.OverrideManualLock {
-			if u, uErr := s.DB.User.Query().Where().All(ctx); uErr == nil {
-				for _, cand := range u {
-					if cand.Username == session.Initiator && auth.Allowed(auth.GroupRole(ctx, s.DB, cand, session.GroupID), "admin") {
-						allowLocked = true
-						break
-					}
-				}
-			}
-			if !allowLocked {
-				return "", errors.New("覆写人工锁定事件需要组管理员权限")
-			}
-		}
+		// 人工接管锁定是强安全边界，绝不允许由 LLM 工具参数绕过。
+		const allowLocked = false
 		targetNode := ""
 		targetSID := ""
 		if binding != nil && binding.Status != aisessionbinding.StatusPruned {

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -73,6 +74,7 @@ func mapAIKnowledge(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 			if !requireGroup(w, r, db, gid, "admin") {
 				return
 			}
+			scopeKey = "group:" + gid.String()
 			groupID = &gid
 		} else {
 			http.Error(w, "scopeKey 仅支持 global 或 group:<uuid>", http.StatusBadRequest)
@@ -125,7 +127,9 @@ func mapAIKnowledge(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 
 		audit.Log(r.Context(), db, r, "ai.policy.update", scopeKey, fmt.Sprintf("version=%d", saved.Version))
 		if mgr := skillManagerOf(chat); mgr != nil {
-			_ = mgr.ReloadAndBroadcast(r.Context())
+			if rErr := mgr.ReloadAndBroadcast(r.Context()); rErr != nil {
+				slog.Warn("更新 AI 策略后热重载失败", "scope", scopeKey, "err", rErr)
+			}
 		}
 		writeJSON(w, saved)
 	})
@@ -208,8 +212,11 @@ func mapAIKnowledge(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 		}
 		audit.Log(r.Context(), db, r, "ai.skill.create", saved.SkillID, saved.Name)
 		if mgr := skillManagerOf(chat); mgr != nil {
-			_ = mgr.ReloadAndBroadcast(r.Context())
+			if rErr := mgr.ReloadAndBroadcast(r.Context()); rErr != nil {
+				slog.Warn("变更 Skill 后热重载失败", "err", rErr)
+			}
 		}
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, saved)
 	})
@@ -284,7 +291,9 @@ func mapAIKnowledge(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 		}
 		audit.Log(r.Context(), db, r, "ai.skill.update", saved.SkillID, saved.Name)
 		if mgr := skillManagerOf(chat); mgr != nil {
-			_ = mgr.ReloadAndBroadcast(r.Context())
+			if rErr := mgr.ReloadAndBroadcast(r.Context()); rErr != nil {
+				slog.Warn("变更 Skill 后热重载失败", "err", rErr)
+			}
 		}
 		writeJSON(w, saved)
 	})
@@ -320,7 +329,9 @@ func mapAIKnowledge(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 		}
 		audit.Log(r.Context(), db, r, "ai.skill.delete", existing.SkillID, existing.Name)
 		if mgr := skillManagerOf(chat); mgr != nil {
-			_ = mgr.ReloadAndBroadcast(r.Context())
+			if rErr := mgr.ReloadAndBroadcast(r.Context()); rErr != nil {
+				slog.Warn("变更 Skill 后热重载失败", "err", rErr)
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -374,7 +385,9 @@ func mapAIKnowledge(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 		}
 		audit.Log(r.Context(), db, r, "ai.skill.reset", saved.SkillID, saved.Name)
 		if mgr := skillManagerOf(chat); mgr != nil {
-			_ = mgr.ReloadAndBroadcast(r.Context())
+			if rErr := mgr.ReloadAndBroadcast(r.Context()); rErr != nil {
+				slog.Warn("变更 Skill 后热重载失败", "err", rErr)
+			}
 		}
 		writeJSON(w, saved)
 	})

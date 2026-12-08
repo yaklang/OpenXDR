@@ -628,15 +628,15 @@ html[data-theme="light"] .welcome-composer:focus-within {
   display: inline-flex;
   align-items: center;
 }
-.ant-space-compact > .ant-btn-compact-first-item,
-.ant-space-compact > .ant-space-compact-first-item,
-.ant-space-compact > :first-child {
+.ant-space-compact > .ant-btn-compact-first-item:not(:last-child),
+.ant-space-compact > .ant-space-compact-first-item:not(:last-child),
+.ant-space-compact > :first-child:not(:last-child) {
   border-start-end-radius: 0 !important;
   border-end-end-radius: 0 !important;
 }
-.ant-space-compact > .ant-btn-compact-last-item,
-.ant-space-compact > .ant-space-compact-last-item,
-.ant-space-compact > :last-child {
+.ant-space-compact > .ant-btn-compact-last-item:not(:first-child),
+.ant-space-compact > .ant-space-compact-last-item:not(:first-child),
+.ant-space-compact > :last-child:not(:first-child) {
   border-start-start-radius: 0 !important;
   border-end-start-radius: 0 !important;
 }

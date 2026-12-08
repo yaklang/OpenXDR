@@ -716,6 +716,8 @@ func (e *Engine) runOneSolarisTriageAttempt(
 				_ = existing.Close(cctx)
 				ccancel()
 			}
+		} else if isTransientTriageOpenErr(openErr) {
+			return "", "", false, nil, fmt.Errorf("研判会话正忙或已中断，请稍后重试: %w", openErr)
 		}
 	}
 
@@ -744,18 +746,28 @@ func (e *Engine) runOneSolarisTriageAttempt(
 		sess = created
 	}
 
+	// 注册全局 AI 可观测性遥测，让顶栏 LiveAgentBar 与事件 Trace 实时呈现研判进展。
+	groupID := e.incidentSingleGroupID(runCtx, inc.ID)
+
 	keepOnExit := false
+	bindingRegistered := false
 	defer func() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer ccancel()
 		_ = sess.Close(cctx)
+		deleted := false
 		if !keepOnExit && !reused {
 			_ = accessor.DeleteSession(cctx, sid)
+			deleted = true
+		}
+		if bindingRegistered && !keepOnExit {
+			nextStatus := aisessionbinding.StatusArchived
+			if deleted {
+				nextStatus = aisessionbinding.StatusPruned
+			}
+			e.upsertSessionBinding(cctx, inc.ID, groupID, "triage", sid, IncidentEvidenceKey(inc), profileID, airuntime.DisplayModel(modelKey), nextStatus)
 		}
 	}()
-
-	// 注册全局 AI 可观测性遥测，让顶栏 LiveAgentBar 与事件 Trace 实时呈现研判进展。
-	groupID := e.incidentSingleGroupID(runCtx, inc.ID)
 	incTitle := inc.ID.String()
 	if inc.Title != nil && strings.TrimSpace(*inc.Title) != "" {
 		incTitle = strings.TrimSpace(*inc.Title)
@@ -775,6 +787,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 
 	// 运行期登记 active 绑定，确保前端在首轮执行期间就能无锁投影实时轨迹。
 	e.upsertSessionBinding(runCtx, inc.ID, groupID, "triage", sid, IncidentEvidenceKey(inc), profileID, airuntime.DisplayModel(modelKey), aisessionbinding.StatusActive)
+	bindingRegistered = true
 
 	// 订阅会话级事件流（ConversationID="" 覆盖主协调者与所有委派子专家）。
 	ws, err := sess.Watch(runCtx, solarisagent.WatchOptions{ConversationID: ""})
@@ -949,4 +962,27 @@ func decodeSpecialistFinding(convID string, raw any) (SpecialistFinding, bool) {
 	}
 	sf.RiskSignal = cmp.Or(sf.RiskSignal, "inconclusive")
 	return sf, true
+}
+
+func isTransientTriageOpenErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"session-already-open",
+		"already open",
+		"session-busy",
+		"busy",
+		"locked",
+		"canceled",
+		"cancelled",
+		"deadline exceeded",
+		"server-closed",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
 }

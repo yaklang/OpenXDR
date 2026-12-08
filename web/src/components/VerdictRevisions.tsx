@@ -60,7 +60,9 @@ export function VerdictRevisions({ incidentId }: { incidentId: string }) {
               const prev = rows[idx + 1]
               const src = SOURCE_LABEL[row.source] ?? { key: 'revSourceTriage', color: 'default' }
               const vm = VERDICT_LABEL[row.verdict] ?? { zh: row.verdict || '-', color: 'default' }
-              const confDelta = prev ? Math.round(row.confidence) - Math.round(prev.confidence) : 0
+              const conf = Math.round(row.confidence ?? 0)
+              const prevConf = prev ? Math.round(prev.confidence ?? 0) : null
+              const confDelta = prevConf !== null ? conf - prevConf : 0
               return (
                 <div key={row.id} className={styles.revItem} data-current={idx === 0 ? 'true' : undefined}>
                   <div className={styles.revHead}>
@@ -70,12 +72,12 @@ export function VerdictRevisions({ incidentId }: { incidentId: string }) {
                       <Tag color={src.color} style={{ margin: 0 }}>{t(src.key)}</Tag>
                       {row.verdict && (
                         <Tag color={vm.color} style={{ margin: 0 }}>
-                          {vm.zh} · {Math.round(row.confidence)}%
+                          {vm.zh} · {conf}%
                         </Tag>
                       )}
-                      {confDelta !== 0 && (
+                      {confDelta !== 0 && prevConf !== null && (
                         <span className={styles.monoPill}>
-                          {Math.round(prev!.confidence)} → {Math.round(row.confidence)}
+                          {prevConf} → {conf}
                         </span>
                       )}
                       {row.downgrade_source && (
@@ -119,7 +121,7 @@ export function VerdictRevisions({ incidentId }: { incidentId: string }) {
                       <div className={styles.revHead}>
                         <div className={styles.revHeadLeft}>
                           <span className={styles.revNo}>v{item.revision_no}</span>
-                          <Tag color={vm.color} style={{ margin: 0 }}>{vm.zh} · {Math.round(item.confidence)}%</Tag>
+                          <Tag color={vm.color} style={{ margin: 0 }}>{vm.zh} · {Math.round(item.confidence ?? 0)}%</Tag>
                         </div>
                         <span className={styles.revMeta}>{fmtTime(item.created_at)}</span>
                       </div>

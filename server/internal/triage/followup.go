@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 	"github.com/google/uuid"
 
@@ -129,6 +130,8 @@ func (e *Engine) ForkSeedSession(ctx context.Context, sourceSolarisSessionID, ta
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer ccancel()
 		_ = forked.Close(cctx)
+		// 临时分叉目录只用于提取交接摘要，无论本地或远端调用都在本节点立刻回收，避免残留泄露。
+		_ = accessor.DeleteSession(cctx, targetSolarisSessionID)
 	}()
 	_, _ = forked.Rebind(ctx, solarisagent.RebindOptions{})
 
@@ -272,6 +275,19 @@ func (e *Engine) FollowupIncident(
 		return nil, err
 	}
 	defer tx.Rollback()
+
+	// 锁行串行化单事件研判写事务，并在提交前再次校验状态与人工锁定，杜绝 TOCTOU 与 revision_no 并发冲突。
+	locked, err := tx.Incident.Query().Where(incident.IDEQ(inc.ID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if locked.Status != "open" && locked.Status != "triaged" {
+		return nil, fmt.Errorf("事件当前状态为 %s，仅支持对未结案事件修订研判结论", locked.Status)
+	}
+	if locked.Work != nil && locked.Work.ManualLock && !allowManualLocked {
+		return nil, ErrManualLocked
+	}
+	prevLabel = verdictLabel(locked.AiVerdict)
 
 	upd := tx.Incident.UpdateOneID(inc.ID).
 		Where(incident.StatusIn("open", "triaged")).

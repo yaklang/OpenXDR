@@ -67,10 +67,12 @@ function formatClock(startedAt: number, nowMs: number): string {
   return `${m}:${s}`
 }
 
-function StarGlyph({ size = 12 }: { size?: number }) {
+function CpuGlyph({ size = 12 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 2.5L14.3 9.7L21.5 12L14.3 14.3L12 21.5L9.7 14.3L2.5 12L9.7 9.7L12 2.5Z" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+      <rect x="9.5" y="9.5" width="5" height="5" rx="0.8" />
+      <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
     </svg>
   )
 }
@@ -90,13 +92,23 @@ export function LiveAgentBar() {
 
   useEffect(() => {
     let active = true
+    const mergeSnapshot = (next: LiveAgentsSnapshot) => {
+      setSnap(prev => {
+        if ((next.telemetryVersion ?? 0) < (prev.telemetryVersion ?? 0)) return prev
+        return {
+          ...next,
+          solarisVersion: next.solarisVersion || prev.solarisVersion,
+          runs: Array.isArray(next.runs) ? next.runs : [],
+        }
+      })
+    }
     void fetchLiveAgents()
-      .then(data => { if (active && data) setSnap(data) })
+      .then(data => { if (active && data) mergeSnapshot(data) })
       .catch(() => {})
 
     const stop = subscribeGlobalAIEvents({
       onAgentsUpdate: next => {
-        if (active && next) setSnap(next)
+        if (active && next) mergeSnapshot(next)
       },
       onIncidentUpdated: data => {
         const id = typeof data.incidentId === 'string' ? data.incidentId : undefined
@@ -158,6 +170,7 @@ export function LiveAgentBar() {
   const working = snap.activeCount > 0
   const primary: TelemetryRun | undefined = snap.runs[0]
   const primaryProg = useMemo(() => (primary ? buildSegments(primary) : null), [primary])
+  const solarisLabel = snap.solarisVersion ? `Solaris ${snap.solarisVersion}` : 'Solaris'
 
   const jumpToRun = (run: TelemetryRun) => {
     setOpen(false)
@@ -192,7 +205,7 @@ export function LiveAgentBar() {
             )}
           </svg>
           <span className={styles.orbGlyph}>
-            <StarGlyph size={11} />
+            <CpuGlyph size={12} />
           </span>
         </span>
 
@@ -206,7 +219,9 @@ export function LiveAgentBar() {
           </span>
         ) : (
           <span className={styles.pillIdleWrap}>
-            <span>{t('aiLiveIdle')}</span>
+            <span className={styles.pillSolaris}>{solarisLabel}</span>
+            <span className={styles.pillSep} aria-hidden="true">·</span>
+            <span className={styles.pillIdleSub}>{t('aiLiveIdle')}</span>
             <span className={styles.connDot} data-state={sseState === 'live' ? 'live' : 'reconnecting'} />
           </span>
         )}
@@ -229,9 +244,10 @@ export function LiveAgentBar() {
                 <span className={styles.popTitle}>{t('aiLivePopoverTitle')}</span>
                 <span className={styles.popStatusPill} data-active={working ? 'true' : 'false'}>
                   <span className={styles.connDot} data-state={sseState === 'live' ? 'live' : 'reconnecting'} />
-                  <span>{working ? t('aiLiveActive', { n: snap.activeCount }) : t('aiLiveConnected')}</span>
+                  <span>{working ? t('aiLiveActive', { n: snap.activeCount }) : t('aiLiveIdle')}</span>
                 </span>
               </div>
+              <span className={styles.popEngineTag}>{solarisLabel}</span>
             </div>
 
             <div className={styles.popBody}>
@@ -299,10 +315,10 @@ export function LiveAgentBar() {
                         </div>
                       )}
 
-                      {run.entityId && (
+                      {run.entityId && (run.entityKind === 'incident' || run.entityKind === 'task_run' || run.entityKind === 'session') && (
                         <div className={styles.runFoot}>
-                          <button type="button" className={styles.jumpBtn} onClick={() => jumpToRun(run)}>
-                            <span>{run.entityKind === 'incident' ? t('aiLiveJumpTrace') : '查看实时会话'}</span>
+                          <button type="button" data-copilot-trigger className={styles.jumpBtn} onClick={() => jumpToRun(run)}>
+                            <span>{run.entityKind === 'incident' ? t('aiLiveJumpTrace') : run.entityKind === 'task_run' ? '查看定时任务' : '查看实时会话'}</span>
                             <span aria-hidden="true">↗</span>
                           </button>
                         </div>
@@ -311,6 +327,13 @@ export function LiveAgentBar() {
                   )
                 })
               )}
+            </div>
+            <div className={styles.popFooter}>
+              <span>
+                {working && primary && primaryProg
+                  ? `${solarisLabel} · 焦点第 ${primaryProg.done}/${primaryProg.total} 步`
+                  : `${solarisLabel} · ${sseState === 'live' ? t('aiLiveConnected') : t('aiLiveReconnecting')}`}
+              </span>
             </div>
           </motion.div>
         )}

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -75,7 +76,11 @@ func mapAIRevisions(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		title := body.Title
+		title := strings.TrimSpace(body.Title)
+		if len(title) > 200 {
+			http.Error(w, "title 长度不得超过 200", http.StatusBadRequest)
+			return
+		}
 		if title == "" {
 			title = "延续研判排查"
 		}
@@ -128,6 +133,7 @@ func mapAIRevisions(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 			}
 		}
 
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, map[string]any{
 			"session":     session,
@@ -188,7 +194,11 @@ func mapAIRevisions(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		title := body.Title
+		title := strings.TrimSpace(body.Title)
+		if len(title) > 200 {
+			http.Error(w, "title 长度不得超过 200", http.StatusBadRequest)
+			return
+		}
 		if title == "" {
 			title = "Copilot"
 		}
@@ -207,6 +217,7 @@ func mapAIRevisions(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, session)
 	})

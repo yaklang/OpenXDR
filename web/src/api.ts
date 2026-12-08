@@ -1790,6 +1790,8 @@ export interface ArtifactSlice {
   kind: string
   text: string
   offset: number
+  byteLength?: number
+  nextOffset?: number
   totalBytes: number
   done: boolean
 }
@@ -2633,6 +2635,7 @@ export interface LiveAgentsSnapshot {
   status: 'idle' | 'active'
   activeCount: number
   telemetryVersion: number
+  solarisVersion?: string
   runs: TelemetryRun[]
 }
 
@@ -2889,12 +2892,16 @@ export function subscribeGlobalAIEvents(handlers: {
   let closed = false
   let es: EventSource | null = null
   let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let retryDelay = 3000
 
   const connect = () => {
     if (closed) return
     handlers.onStateChange?.('connecting')
     es = new EventSource('/api/ai/events')
-    es.onopen = () => handlers.onStateChange?.('live')
+    es.onopen = () => {
+      retryDelay = 3000
+      handlers.onStateChange?.('live')
+    }
     es.addEventListener('agents.update', (e: MessageEvent) => {
       try {
         handlers.onAgentsUpdate?.(JSON.parse(e.data) as LiveAgentsSnapshot)
@@ -2931,7 +2938,9 @@ export function subscribeGlobalAIEvents(handlers: {
       es = null
       if (!closed) {
         handlers.onStateChange?.('reconnecting')
-        retryTimer = setTimeout(connect, 3000)
+        const wait = retryDelay
+        retryDelay = Math.min(30000, retryDelay * 2)
+        retryTimer = setTimeout(connect, wait)
       }
     }
   }

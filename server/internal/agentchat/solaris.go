@@ -586,6 +586,9 @@ func (s *Service) runWithSolaris(
 			_ = accessor.DeleteSession(ctx, sid)
 		}
 	} else if !strings.Contains(openErr.Error(), "not-found") && !strings.Contains(openErr.Error(), "not found") {
+		if isTransientSessionOpenErr(openErr) {
+			return nil, fmt.Errorf("Solaris 对话会话正忙或已中断，请稍后重试: %w", openErr)
+		}
 		slog.Warn("打开已有 Solaris 对话会话失败，清理后重建", "session", sid, "err", openErr)
 		_ = accessor.DeleteSession(ctx, sid)
 	}
@@ -1202,4 +1205,27 @@ func extractPiText(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+func isTransientSessionOpenErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"session-already-open",
+		"already open",
+		"session-busy",
+		"busy",
+		"locked",
+		"canceled",
+		"cancelled",
+		"deadline exceeded",
+		"server-closed",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
 }

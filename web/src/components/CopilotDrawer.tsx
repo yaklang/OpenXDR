@@ -83,12 +83,19 @@ function summarizePastedTitle(raw: string): string {
   return firstLine.length > 22 ? `${firstLine.slice(0, 22)}…` : firstLine
 }
 
+function safeFenceFor(content: string): string {
+  const matches = content.match(/`+/g)
+  const maxLen = matches ? Math.max(...matches.map(m => m.length)) : 2
+  return '`'.repeat(Math.max(3, maxLen + 1))
+}
+
 function composeOutgoingMessage(typedText: string, pastes: PastedAttachment[]): string {
   const trimmed = typedText.trim()
   if (pastes.length === 0) return trimmed
-  const blocks = pastes.map(
-    (p, idx) => `[粘贴附件 ${idx + 1} · ${p.lineCount} 行 / ${p.charCount} 字符]\n\`\`\`\n${p.content}\n\`\`\``,
-  )
+  const blocks = pastes.map((p, idx) => {
+    const fence = safeFenceFor(p.content)
+    return `[粘贴附件 ${idx + 1} · ${p.lineCount} 行 / ${p.charCount} 字符]\n${fence}\n${p.content}\n${fence}`
+  })
   return trimmed ? `${trimmed}\n\n${blocks.join('\n\n')}` : blocks.join('\n\n')
 }
 
@@ -272,11 +279,12 @@ export function CopilotDrawer() {
   const canChat = group?.role === 'admin' || group?.role === 'analyst'
   const isGroupAdmin = group?.role === 'admin'
 
-  // 拉取当前资产组的单线程活跃 Copilot 会话（无独立会话列表）
+  // 拉取当前资产组的单线程活跃 Copilot 会话（无独立会话列表）；运行态下保底 5s 同步状态防 SSE 漏帧
   const activeQuery = useQuery({
     queryKey: ['copilot-active', group?.id],
     queryFn: () => fetchActiveCopilotSession(group!.id),
     enabled: !!group?.id && !copilot.viewSessionId,
+    refetchInterval: q => (q.state.data?.session?.status === 'running' ? 5000 : false),
   })
 
   // 若外部链接请求查看某个来源会话（定时任务 / 审批 / 结案建议 / 延续排查），加载该目标会话
@@ -284,6 +292,7 @@ export function CopilotDrawer() {
     queryKey: ['session', copilot.viewSessionId],
     queryFn: () => fetchAgentSession(copilot.viewSessionId!),
     enabled: !!copilot.viewSessionId,
+    refetchInterval: q => (q.state.data?.status === 'running' ? 5000 : false),
   })
 
   const session: AgentSession | null = copilot.viewSessionId
@@ -309,9 +318,12 @@ export function CopilotDrawer() {
   const [previewPasteId, setPreviewPasteId] = useState<string | null>(null)
 
   const pendingAfter = useRef(0)
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const logRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const prevRunningRef = useRef(false)
+  const prevSessionIdRef = useRef('')
+  const prevGroupIdRef = useRef(group?.id)
 
   const isRunning = session?.status === 'running'
   const isOwner = !!session && session.initiator === me.username
@@ -353,16 +365,20 @@ export function CopilotDrawer() {
     refetchInterval: 3000,
   })
 
-  // 后台完成时若抽屉处于收起态，Orb 呈现短暂翡翠完成闭环
+  // 后台完成时若抽屉处于收起态，Orb 呈现短暂翡翠完成闭环（单次触发，避免循环脉冲）
   useEffect(() => {
-    if (prevRunningRef.current && !isRunning && !copilot.open) {
+    const wasRunning = prevRunningRef.current
+    prevRunningRef.current = isRunning
+    if (wasRunning && !isRunning && !copilot.open) {
       setDonePulse(true)
       const timer = window.setTimeout(() => setDonePulse(false), 2400)
       return () => window.clearTimeout(timer)
     }
-    if (copilot.open && donePulse) setDonePulse(false)
-    prevRunningRef.current = isRunning
-  }, [isRunning, copilot.open, donePulse])
+  }, [isRunning, copilot.open])
+
+  useEffect(() => {
+    if (copilot.open) setDonePulse(false)
+  }, [copilot.open])
 
   // 订阅实时 SSE 流（即使收起也在运行期间保活，以便折叠态胶囊显示实时进展）
   useEffect(() => {
@@ -381,16 +397,40 @@ export function CopilotDrawer() {
     const parse = (e: MessageEvent): SessionLiveEvent | null => {
       try { return JSON.parse(e.data) as SessionLiveEvent } catch { return null }
     }
+    const finishAndSync = () => {
+      es.close()
+      setPending(null)
+      setStreamingText('')
+      setActiveTools({})
+      setPendingInteractions([])
+      setCompacting(false)
+      setActiveWorkers(0)
+      setWrappingUp(false)
+      void client.invalidateQueries({ queryKey: ['session', sessionId] })
+      void client.invalidateQueries({ queryKey: ['copilot-active', group?.id] })
+      void client.invalidateQueries({ queryKey: ['messages', sessionId] })
+      void client.invalidateQueries({ queryKey: ['session-tasks', sessionId] })
+    }
     es.addEventListener('snapshot', e => {
       const ev = parse(e as MessageEvent)
       if (!ev?.data) return
-      if (typeof ev.data.streaming_text === 'string') setStreamingText(ev.data.streaming_text)
-      if (typeof ev.data.model === 'string') setLiveModel(ev.data.model)
-      if (ev.data.task_board && typeof ev.data.task_board === 'object') setLiveTaskBoard(ev.data.task_board as TaskBoardRecord)
-      if (Array.isArray(ev.data.pending_interactions)) setPendingInteractions(ev.data.pending_interactions as SessionInteraction[])
-      if (typeof ev.data.compacting === 'boolean') setCompacting(ev.data.compacting)
-      if (typeof ev.data.active_workers === 'number') setActiveWorkers(ev.data.active_workers)
-      if (typeof ev.data.wrapping_up === 'boolean') setWrappingUp(ev.data.wrapping_up)
+      // 若会话在挂载 SSE 前或重连期间已结束，立刻关闭 SSE 并刷新终态，避免无限重连死循环
+      if (typeof ev.data.status === 'string' && ev.data.status !== 'running') {
+        finishAndSync()
+        return
+      }
+      setStreamingText(typeof ev.data.streaming_text === 'string' ? ev.data.streaming_text : '')
+      setLiveModel(typeof ev.data.model === 'string' ? ev.data.model : null)
+      setLiveTaskBoard(ev.data.task_board && typeof ev.data.task_board === 'object' ? (ev.data.task_board as TaskBoardRecord) : null)
+      setPendingInteractions(Array.isArray(ev.data.pending_interactions) ? (ev.data.pending_interactions as SessionInteraction[]) : [])
+      setCompacting(typeof ev.data.compacting === 'boolean' ? ev.data.compacting : false)
+      setActiveWorkers(typeof ev.data.active_workers === 'number' ? ev.data.active_workers : 0)
+      setWrappingUp(typeof ev.data.wrapping_up === 'boolean' ? ev.data.wrapping_up : false)
+      if (ev.data.active_tools && typeof ev.data.active_tools === 'object') {
+        setActiveTools(ev.data.active_tools as Record<string, { name: string; status: string; summary?: string }>)
+      } else {
+        setActiveTools({})
+      }
     })
     es.addEventListener('assistant_delta', e => {
       const d = parse(e as MessageEvent)?.data?.delta
@@ -454,37 +494,29 @@ export function CopilotDrawer() {
       void client.invalidateQueries({ queryKey: ['messages', sessionId] })
     })
     es.addEventListener('session_state', () => {
-      setPending(null)
-      setStreamingText('')
-      setActiveTools({})
-      setPendingInteractions([])
-      setCompacting(false)
-      setActiveWorkers(0)
-      setWrappingUp(false)
-      void client.invalidateQueries({ queryKey: ['session', sessionId] })
-      void client.invalidateQueries({ queryKey: ['copilot-active', group?.id] })
-      void client.invalidateQueries({ queryKey: ['messages', sessionId] })
-      void client.invalidateQueries({ queryKey: ['session-tasks', sessionId] })
+      finishAndSync()
     })
     return () => es.close()
   }, [sessionId, isRunning, client, group?.id, message, t])
 
-  // 全局 Esc 逐级退回：全屏 → 悬浮窗 → 收起底部胶囊
+  // 全局 Esc 逐级退回：全屏 → 悬浮窗 → 收起底部胶囊（若上层有 Modal/Drawer 打开则交由上层处理）
+  const { open: copilotOpen, fullscreen: copilotFullscreen, setFullscreen, closeCopilot, clearViewSession } = copilot
   useEffect(() => {
-    if (!copilot.open) return
+    if (!copilotOpen) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (copilot.fullscreen) {
+      if (document.querySelector('.ant-modal-wrap:not([style*="display: none"]), .ant-drawer-open')) return
+      if (copilotFullscreen) {
         e.preventDefault()
-        copilot.setFullscreen(false)
+        setFullscreen(false)
       } else {
         e.preventDefault()
-        copilot.closeCopilot()
+        closeCopilot()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [copilot])
+  }, [copilotOpen, copilotFullscreen, setFullscreen, closeCopilot])
 
   const adjustTextareaHeight = useCallback(() => {
     const el = textareaRef.current
@@ -497,13 +529,31 @@ export function CopilotDrawer() {
     adjustTextareaHeight()
   }, [copilot.draft, copilot.open, copilot.fullscreen, adjustTextareaHeight])
 
-  // 切换或重置会话时清空残留状态
+  // 切换或重置会话时清空全部残留实时态（首次建会话时保留刚写入的 optimistic pending）
   useEffect(() => {
-    setPending(null)
+    const prev = prevSessionIdRef.current
+    prevSessionIdRef.current = sessionId
+    if (prev !== '') setPending(null)
     setStreamingText('')
     setActiveTools({})
+    setPendingInteractions([])
+    setLiveTaskBoard(null)
+    setCompacting(false)
+    setActiveWorkers(0)
+    setWrappingUp(false)
+    setLiveModel(null)
     setError(null)
   }, [sessionId])
+
+  // 切换资产组时清空旧组粘贴附件与跨组只读会话
+  useEffect(() => {
+    if (prevGroupIdRef.current && prevGroupIdRef.current !== group?.id) {
+      setPastedAttachments([])
+      setPreviewPasteId(null)
+      clearViewSession()
+    }
+    prevGroupIdRef.current = group?.id
+  }, [group?.id, clearViewSession])
 
   const history: ChatRow[] = useMemo(
     () => (messagesQuery.data ?? []).map(m => ({ message: m.content, at: m.created_at })),
@@ -513,7 +563,11 @@ export function CopilotDrawer() {
   useEffect(() => {
     if (!copilot.open) return
     const el = logRef.current
-    if (el) el.scrollTop = el.scrollHeight
+    if (!el) return
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 96
+    if (nearBottom || !streamingText) {
+      el.scrollTop = el.scrollHeight
+    }
   }, [history.length, streamingText, copilot.open, copilot.fullscreen])
 
   const sendMessage = useCallback(async (rawText?: string) => {
@@ -531,12 +585,12 @@ export function CopilotDrawer() {
       }
       pendingAfter.current = history.length
       setPending(composed)
+      await startSessionMessage(targetId, composed, copilot.attached)
       if (!rawText) {
         copilot.setDraft('')
         setPastedAttachments([])
         setPreviewPasteId(null)
       }
-      await startSessionMessage(targetId, composed, copilot.attached)
       await client.invalidateQueries({ queryKey: ['session', targetId] })
       await client.invalidateQueries({ queryKey: ['copilot-active', group.id] })
       await client.invalidateQueries({ queryKey: ['messages', targetId] })
@@ -596,6 +650,7 @@ export function CopilotDrawer() {
   }
 
   const handlePaste = (e: ReactClipboardEvent<HTMLTextAreaElement>) => {
+    if (!canSend || copilot.viewSessionId) return
     const text = e.clipboardData.getData('text/plain')
     if (!text) return
     const lines = text.split(/\r?\n/).length
@@ -625,6 +680,21 @@ export function CopilotDrawer() {
     }, 40)
     return () => window.clearTimeout(timer)
   }, [copilot.open, copilot.viewSessionId, copilot.focusNonce])
+
+  // 悬浮展开态下点击外部区域自动收起（全屏态由背景遮罩处理，忽略 Antd 抽屉/弹窗/浮层及显式 Copilot 触发器）
+  useEffect(() => {
+    if (!copilotOpen || copilotFullscreen) return
+    const onPointerDown = (ev: PointerEvent) => {
+      if (!(ev.target instanceof Element)) return
+      if (rootRef.current?.contains(ev.target)) return
+      if (ev.target.closest('.ant-drawer, .ant-modal-root, .ant-popover, .ant-dropdown, .ant-select-dropdown, .ant-tooltip, .ant-message, .ant-notification, .ant-image-preview-root, [data-copilot-trigger]')) {
+        return
+      }
+      closeCopilot()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [copilotOpen, copilotFullscreen, closeCopilot])
 
   const showPending = !!pending && (isRunning || busy) && !history.slice(pendingAfter.current).some(r => {
     if (r.message.role !== 'user') return false
@@ -692,6 +762,7 @@ export function CopilotDrawer() {
 
       {/* 单表面形变悬浮窗（Sentinel 底部胶囊向上展开 + 二次全屏工作台） */}
       <div
+        ref={rootRef}
         className={styles.root}
         data-open={copilot.open ? 'true' : 'false'}
         data-fullscreen={copilot.open && copilot.fullscreen ? 'true' : 'false'}
@@ -902,7 +973,7 @@ export function CopilotDrawer() {
           </AnimatePresence>
 
           {/* 长文本自动折叠粘贴附件托盘 */}
-          {pastedAttachments.length > 0 && (
+          {canSend && !copilot.viewSessionId && pastedAttachments.length > 0 && (
             <div className={styles.pasteTray}>
               <div className={styles.pasteChipRow}>
                 {pastedAttachments.map(att => {
@@ -1041,8 +1112,8 @@ export function CopilotDrawer() {
                 ) : null}
               </AnimatePresence>
 
-              {/* 圆形单色高对比发送 / 停止钮 */}
-              {isRunning && !hasComposerInput ? (
+              {/* 圆形单色高对比发送 / 停止钮（仅会话发起人可停止，只读观察态严禁误停后台任务） */}
+              {isRunning && !hasComposerInput && canSend ? (
                 <button
                   type="button"
                   className={`${styles.sendBtn} ${styles.sendBtnStop}`}

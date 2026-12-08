@@ -119,7 +119,7 @@ const (
 	maxExecBodyBytes   = 2 << 20
 	maxExecCmdBytes    = 32 << 10
 	maxExecFilesCount  = 16
-	maxExecFilesBytes  = 96 << 10
+	maxExecFilesBytes  = 64 << 10
 	maxExecOutputBytes = 64 << 10
 	defaultExecTimeout = 30 * time.Second
 	maxExecTimeout     = 120 * time.Second
@@ -166,8 +166,8 @@ func packExecFiles(files map[string]string) (string, error) {
 // 执行单条离线命令后立即回收容器并返回有界 JSON 回执。
 func execHandler(c config, slots chan struct{}) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(token), []byte(c.key)) != 1 {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(c.key)) != 1 {
 			http.Error(w, "密钥无效", http.StatusUnauthorized)
 			return
 		}
@@ -255,13 +255,13 @@ func execHandler(c config, slots chan struct{}) http.Handler {
 		exitCode := 0
 		if waitErr != nil {
 			var ee *exec.ExitError
-			if errors.As(waitErr, &ee) {
-				exitCode = ee.ExitCode()
-			} else if ctx.Err() != nil {
+			if ctx.Err() != nil {
 				exitCode = 124
 				if stderr.Len() == 0 {
 					stderr.WriteString("沙箱命令执行超时或已取消")
 				}
+			} else if errors.As(waitErr, &ee) {
+				exitCode = ee.ExitCode()
 			} else {
 				exitCode = 1
 			}
@@ -305,8 +305,8 @@ func runHandler(c config, slots chan struct{}) http.Handler {
 		// 一进来就开全双工：否则拒绝时不读请求体，Go 会先等着把请求体读完再回错误，而平台在等回应才开始写，两边卡死
 		rc := http.NewResponseController(w)
 		_ = rc.EnableFullDuplex() // HTTP/1.1 需要显式开启；HTTP/2 本身就是全双工
-		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(token), []byte(c.key)) != 1 {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(c.key)) != 1 {
 			http.Error(w, "密钥无效", http.StatusUnauthorized)
 			return
 		}

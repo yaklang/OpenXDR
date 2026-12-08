@@ -256,7 +256,7 @@ function Detail({ slot, ctx, onClose, onRun }: { slot: TaskCalendarSlot | null; 
   return (
     <Modal open title={ctx.nameOf(slot.taskId)} onCancel={onClose} footer={
       <Space>
-        {slot.sessionId && <SessionRecordLink sessionId={slot.sessionId} />}
+        {slot.sessionId && <SessionRecordLink sessionId={slot.sessionId} onOpen={onClose} />}
         {isAdmin && <Button icon={<CaretRightOutlined />} onClick={() => { onRun(slot.taskId); onClose() }}>{t('workerRunNow')}</Button>}
       </Space>
     }>

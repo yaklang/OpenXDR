@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path/filepath"
-	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,6 +28,7 @@ func (j *Janitor) sweepAISessions(ctx context.Context, now time.Time) (int, erro
 	}
 	nodeID := j.AIRuntime.Accessor().NodeID()
 	pruned := 0
+	openQuestionIncidents, _ := j.loadOpenQuestionIncidents(ctx)
 
 	// 1. 按 TTL 清理已到期的本节点归档会话
 	expired, err := j.DB.AISessionBinding.Query().
@@ -43,7 +44,7 @@ func (j *Janitor) sweepAISessions(ctx context.Context, now time.Time) (int, erro
 		return 0, err
 	}
 	for _, b := range expired {
-		if j.shouldExemptBinding(ctx, b) {
+		if j.shouldExemptBinding(ctx, b, openQuestionIncidents) {
 			continue
 		}
 		if j.pruneOneBinding(ctx, b) {
@@ -80,11 +81,13 @@ func (j *Janitor) sweepAISessions(ctx context.Context, now time.Time) (int, erro
 		if used <= maxBytes {
 			break
 		}
-		if j.shouldExemptBinding(ctx, b) {
+		if j.shouldExemptBinding(ctx, b, openQuestionIncidents) {
 			continue
 		}
-		sessDir := filepath.Join(dataDir, "sessions", b.SolarisSessionID)
-		sz := dirSizeBytes(sessDir)
+		var sz int64
+		if isSafeSessionID(b.SolarisSessionID) {
+			sz = dirSizeBytes(filepath.Join(dataDir, "sessions", b.SolarisSessionID))
+		}
 		if j.pruneOneBinding(ctx, b) {
 			pruned++
 			used = max(0, used-sz)
@@ -93,7 +96,28 @@ func (j *Janitor) sweepAISessions(ctx context.Context, now time.Time) (int, erro
 	return pruned, nil
 }
 
-func (j *Janitor) shouldExemptBinding(ctx context.Context, b *ent.AISessionBinding) bool {
+func (j *Janitor) loadOpenQuestionIncidents(ctx context.Context) (map[uuid.UUID]struct{}, bool) {
+	openQs, err := j.DB.Question.Query().
+		Where(question.StatusEQ("open")).
+		Select(question.FieldIncidentIds).
+		All(ctx)
+	if err != nil {
+		return nil, false
+	}
+	set := make(map[uuid.UUID]struct{}, len(openQs))
+	for _, q := range openQs {
+		for _, id := range q.IncidentIds {
+			set[id] = struct{}{}
+		}
+	}
+	return set, true
+}
+
+func isSafeSessionID(sid string) bool {
+	return sid != "" && !strings.ContainsAny(sid, `/\`) && !strings.Contains(sid, "..")
+}
+
+func (j *Janitor) shouldExemptBinding(ctx context.Context, b *ent.AISessionBinding, openQuestionIncidents map[uuid.UUID]struct{}) bool {
 	if b.EntityKind != "incident" || b.EntityID == uuid.Nil {
 		return false
 	}
@@ -107,20 +131,11 @@ func (j *Janitor) shouldExemptBinding(ctx context.Context, b *ent.AISessionBindi
 	if inc.Status == "open" || inc.Status == "triaged" {
 		return true
 	}
-	// 有未答总控问题引用该事件时豁免（按 IncidentIDs 精确核对）
-	openQs, qErr := j.DB.Question.Query().
-		Where(question.StatusEQ("open")).
-		Select(question.FieldIncidentIds).
-		All(ctx)
-	if qErr != nil {
-		return true
+	if openQuestionIncidents == nil {
+		return true // 查询未决问题失败时保守豁免
 	}
-	for _, q := range openQs {
-		if slices.Contains(q.IncidentIds, b.EntityID) {
-			return true
-		}
-	}
-	return false
+	_, referenced := openQuestionIncidents[b.EntityID]
+	return referenced
 }
 
 // RunLocalAISessionSweeper 每节点独立运行：定时按 TTL 与磁盘软上限回收本机过期的 Solaris 归档会话。
@@ -150,7 +165,11 @@ func (j *Janitor) RunLocalAISessionSweeper(ctx context.Context) {
 
 func (j *Janitor) pruneOneBinding(ctx context.Context, b *ent.AISessionBinding) bool {
 	if err := j.AIRuntime.Accessor().DeleteSession(ctx, b.SolarisSessionID); err != nil {
-		slog.Debug("删除本地 Solaris 会话目录返回非空错误（可能已不存在）", "session", b.SolarisSessionID, "err", err)
+		lower := strings.ToLower(err.Error())
+		if !strings.Contains(lower, "not-found") && !strings.Contains(lower, "not found") && !strings.Contains(lower, "no such file") {
+			slog.Warn("删除本地 Solaris 会话目录失败，本轮保留绑定待下次重试", "session", b.SolarisSessionID, "err", err)
+			return false
+		}
 	}
 	if err := j.DB.AISessionBinding.UpdateOneID(b.ID).
 		SetStatus(aisessionbinding.StatusPruned).

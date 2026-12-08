@@ -1,6 +1,6 @@
 import { CopyOutlined, FileTextOutlined } from '@ant-design/icons'
 import { Alert, App, Button, Drawer, Flex, Space, Spin, Typography } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { fetchSessionArtifact, type ArtifactSlice } from '../api'
 import { useI18n } from '../i18n'
 import { errText } from './format'
@@ -21,32 +21,39 @@ export function ArtifactDrawer({
   const [error, setError] = useState<string | null>(null)
   const [content, setContent] = useState('')
   const [meta, setMeta] = useState<Pick<ArtifactSlice, 'offset' | 'totalBytes' | 'done' | 'sha256'> | null>(null)
+  const reqSeq = useRef(0)
 
   const loadSlice = async (offset: number, append: boolean) => {
     if (!sessionId || !artifactRef) return
+    const seq = ++reqSeq.current
     setLoading(true)
     setError(null)
     try {
       const slice = await fetchSessionArtifact(sessionId, artifactRef, offset, 65536)
+      if (seq !== reqSeq.current) return
+      const nextOffset = slice.nextOffset ?? (slice.offset + new TextEncoder().encode(slice.text).length)
       setContent(prev => (append ? prev + slice.text : slice.text))
       setMeta({
-        offset: slice.offset + slice.text.length,
+        offset: nextOffset,
         totalBytes: slice.totalBytes,
         done: slice.done,
         sha256: slice.sha256,
       })
     } catch (e) {
+      if (seq !== reqSeq.current) return
       setError(errText(e, t))
     } finally {
-      setLoading(false)
+      if (seq === reqSeq.current) setLoading(false)
     }
   }
 
   useEffect(() => {
+    reqSeq.current++
     if (!sessionId || !artifactRef) {
       setContent('')
       setMeta(null)
       setError(null)
+      setLoading(false)
       return
     }
     void loadSlice(0, false)

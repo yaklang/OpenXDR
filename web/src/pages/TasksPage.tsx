@@ -9,7 +9,7 @@ import {
   fetchAssets, fetchSessionMessages, fetchTaskRuns, fetchTasks, runTask, setTaskGroup, updateTask,
   type SessionMessage, type TaskCategory, type TaskRow, type TaskRunRow,
 } from '../api'
-import { useCopilot } from '../app/copilot'
+import { useCopilotContext } from '../app/copilot'
 import { SessionRecordLink } from '../components/SessionRecordLink'
 import { useSession } from '../app/session'
 import { Ago } from '../components/Ago'
@@ -208,7 +208,6 @@ function Worker({ task, busy, hosts, onToggle, onGroup, onRun, onEdit }: {
   const { t, locale } = useI18n()
   const { token } = theme.useToken()
   const { isAdmin, groups, group } = useSession()
-  const copilot = useCopilot()
   // 主开关管当前组：组管理员就能开关本组；平台 admin 另有一个全局默认开关
   const groupId = group?.id
   const canGroup = !!groupId && (isAdmin || group?.role === 'admin')
@@ -221,13 +220,8 @@ function Worker({ task, busy, hosts, onToggle, onGroup, onRun, onEdit }: {
   const runs = runsQuery.data ?? []
   const working = runs.filter(r => r.status === 'running')
   const last = runs.find(r => r.status !== 'running')
-  useEffect(() => {
-    if (!showRuns) return
-    const focusRun = working[0] ?? last
-    if (focusRun?.sessionId) {
-      copilot.registerPageContext({ kind: 'task_run', id: focusRun.sessionId, label: `任务 · ${name}` })
-    }
-  }, [showRuns, working, last, name, copilot])
+  const focusSessionId = showRuns ? ((working[0] ?? last)?.sessionId ?? null) : null
+  useCopilotContext(focusSessionId ? { kind: 'task_run', id: focusSessionId, label: `任务 · ${name}` } : null)
   const now = useNow(working.length > 0)
   const spec = task.customSchedule ?? task.schedule
   // 各组开跑时间按组错峰；选了组看本组的，没选看最早的

@@ -6,6 +6,7 @@ import { useCopilot } from '../app/copilot'
 import { useSession } from '../app/session'
 import { useI18n } from '../i18n'
 import { ResolveModal } from './ResolveModal'
+import { SessionRecordLink } from './SessionRecordLink'
 import { errText, fmtTime, uuid4 } from './format'
 
 export function FindingDecisionPanel({ finding }: { finding: FindingRow }) {
@@ -25,7 +26,7 @@ export function FindingDecisionPanel({ finding }: { finding: FindingRow }) {
       <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>{data.instruction}</Typography.Paragraph>
       <Typography.Text type="secondary">{data.author} · {fmtTime(data.expiresAt)} · {t(active ? 'findingDecisionActive' : 'findingDecisionInactive')}</Typography.Text>
       <Space>
-        <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={() => copilot.openSession(data.sessionId)}>{t('openSession')}</Button>
+        <SessionRecordLink sessionId={data.sessionId} />
         {admin && active && <Button size="small" danger onClick={async () => {
           try { await revokeFindingDecision(finding.id); client.invalidateQueries({ queryKey: ['finding-decision', finding.id] }) }
           catch (e) { message.error(errText(e, t)) }
