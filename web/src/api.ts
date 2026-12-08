@@ -10,9 +10,30 @@ export interface QueryEvidence {
   facts: { status?: string; returned?: number; truncated?: boolean; missing_ancestor?: boolean; raw_truncated_records?: number; dns_omitted_records?: number; baseline_status?: string; baseline_id?: string; baseline_path?: string; exe_path?: string; baseline_first_recorded_at?: string; collection_status?: string; collection_received_at?: string; collection_states?: Record<string, string> }
 }
 
+export interface ControllerQuestionRef {
+  ref: string
+  id: string
+  status?: string
+  kind: string
+  subject_kind: string
+  subject: string
+  merged?: boolean
+}
+
+export interface SpecialistFinding {
+  conversation_id?: string
+  scope: string
+  risk_signal?: 'malicious' | 'suspicious' | 'benign' | 'inconclusive' | string
+  summary: string
+  evidence_ids?: string[]
+  gaps?: string
+}
+
 export interface Verdict {
   evidence_observations?: { evidence_id: string; field: string; text: string }[]
   query_evidence?: QueryEvidence[]
+  controller_questions?: ControllerQuestionRef[]
+  specialist_findings?: SpecialistFinding[]
   verdict?: 'malicious' | 'suspicious' | 'benign'
   confidence?: number
   summary?: string
@@ -1628,22 +1649,24 @@ export const saveNotifySettings = (s: NotifySettings) => send('PUT', '/api/setti
 export const testNotifySettings = (s: NotifySettings) => send('POST', '/api/settings/notify/test', s)
 
 // AI 与外部情报配置：密钥只回是否已设与末四位；source 标明每项来自控制台还是环境变量
+export type AIProtocol = 'chat-completions' | 'openai-responses' | 'anthropic-messages'
+export type AIReasoningEffort = '' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export interface AIProvider {
-  id: string; name: string; baseUrl: string; model: string; piModel: string; fallbackModels: string; enabled: boolean
+  id: string; name: string; baseUrl: string; protocol?: AIProtocol; model: string; piModel: string; fallbackModels: string; enabled: boolean
   apiKeySet: boolean; apiKeyHint?: string
 }
 export type AIProviderPatch = Omit<AIProvider, 'apiKeySet' | 'apiKeyHint'> & { apiKey?: string }
 export interface AISettings {
- providers: AIProvider[]
-  baseUrl: string; model: string; piModel: string; fallbackModels: string; ptr: boolean; vtAlertMin: number
+  providers: AIProvider[]
+  baseUrl: string; protocol: AIProtocol; model: string; piModel: string; fallbackModels: string; reasoningEffort: AIReasoningEffort; ptr: boolean; vtAlertMin: number
   threatBookKeySet: boolean; threatBookKeyHint?: string; apiKeySet: boolean; apiKeyHint?: string; vtKeySet: boolean; vtKeyHint?: string; abuseCHKeySet: boolean; abuseCHKeyHint?: string
   source: Record<string, 'console' | 'env'>
   canSaveSecrets: boolean
 }
 // 只发改动的项；密钥传空串表示清空；reset 里的项回到环境变量
 export interface AISettingsPatch {
- providers?: AIProviderPatch[]
-  baseUrl?: string; model?: string; piModel?: string; fallbackModels?: string; ptr?: boolean; vtAlertMin?: number; apiKey?: string; vtKey?: string; abuseCHKey?: string; threatBookKey?: string; reset?: string[]
+  providers?: AIProviderPatch[]
+  baseUrl?: string; protocol?: AIProtocol; model?: string; piModel?: string; fallbackModels?: string; reasoningEffort?: AIReasoningEffort; ptr?: boolean; vtAlertMin?: number; apiKey?: string; vtKey?: string; abuseCHKey?: string; threatBookKey?: string; reset?: string[]
 }
 export const fetchAIModels = async (p: AISettingsPatch & { providerId?: string }): Promise<{ models: string[] }> => (await send('POST', '/api/settings/ai/models', p)).json()
 export const fetchAISettings = () => get<AISettings>('/api/settings/ai')
@@ -1651,8 +1674,11 @@ export const saveAISettings = async (p: AISettingsPatch): Promise<AISettings> =>
 export const testAISettings = async (p: AISettingsPatch & { target: 'model' | 'piModel' | 'vt' }): Promise<{ ms: number; reply: string }> =>
   (await send('POST', '/api/settings/ai/test', p)).json()
 
-// AI 用量：按天、用途、模型聚合；用途 chat AI 助手 / task 定时任务 / triage 事件研判 / annotate 资产标注
-export interface AIUsageRow { day: string; feature: 'chat' | 'task' | 'triage' | 'annotate' | 'explain'; model: string; input: number; output: number; cacheRead: number; calls: number }
+// AI 用量：按天、用途、模型聚合；支持 Solaris 五维精确统计（input / output / cacheRead / cacheWrite / reasoning）
+export interface AIUsageRow {
+  day: string; feature: string; model: string
+  input: number; output: number; cacheRead: number; cacheWrite?: number; reasoning?: number; calls: number
+}
 export interface AIUsageTop { id: string; title: string; kind: string; group: string; model: string; tokens: number; calls: number; lastAt: string }
 // 研判准确度：只有人写理由的结案算独立判断，采纳 AI 与自动结案只计数
 export interface AccuracyCounts { reviewed: number; aiBenign: number; missed: number; aiAlarm: number; falseAlarm: number; authorized: number; adopted: number; auto: number }
@@ -1711,6 +1737,63 @@ export interface AgentSession {
   error?: string
   // 「交给 AI」绑定的对象：incident:<id> / finding:<id>
   subjects?: string[]
+  // 交互式 Solaris 会话归属节点标识
+  owner_node_id?: string
+}
+
+export interface TaskBoardItem {
+  id: string
+  title: string
+  status: 'pending' | 'in_progress' | 'done' | 'blocked' | 'skipped' | string
+  note?: string
+}
+
+export interface TaskBoardRecord {
+  rev?: number
+  active_headline?: string
+  activeHeadline?: string
+  summary?: { total?: number; done?: number; in_progress?: number; pending?: number; blocked?: number; skipped?: number }
+  items: TaskBoardItem[]
+}
+
+export interface AskUserOption {
+  id: string
+  label: string
+  description?: string
+}
+
+export interface SessionInteraction {
+  interactionId: string
+  kind: 'ask_user' | 'tool_approval' | string
+  status: 'pending' | 'resolved' | 'expired' | 'cancelled' | string
+  payload?: {
+    question?: string
+    options?: AskUserOption[]
+    multiSelect?: boolean
+    allowFreeText?: boolean
+    context?: string
+  }
+  expiresAt?: string
+}
+
+export interface SessionLiveEvent {
+  type: string
+  session_id: string
+  conversation_id?: string
+  data?: Record<string, unknown>
+  at: string
+}
+
+export interface ArtifactSlice {
+  artifactRef: string
+  sha256: string
+  kind: string
+  text: string
+  offset: number
+  byteLength?: number
+  nextOffset?: number
+  totalBytes: number
+  done: boolean
 }
 
 // Pi 原生消息，原样存库、原样回放
@@ -1757,11 +1840,35 @@ export const fetchSessionMessages = async (id: string, afterSeq = 0) =>
   (await get<SessionMessage[]>(`/api/agent-sessions/${id}/messages${afterSeq ? `?afterSeq=${afterSeq}` : ''}`)).map(normalizeMessage)
 
 // 发消息只是让后台开跑：会话切到 running 就返回，运行不随页面走；进度靠轮询会话与消息
-export const startSessionMessage = (id: string, prompt: string) =>
-  send('POST', `/api/agent-sessions/${id}/messages`, { prompt })
+export interface AttachedContext {
+  kind: 'incident' | 'finding' | 'asset' | 'question' | 'task_run'
+  id: string
+  label?: string
+}
+
+export const startSessionMessage = (id: string, prompt: string, attachedContext?: AttachedContext | null) =>
+  send('POST', `/api/agent-sessions/${id}/messages`, attachedContext ? { prompt, attachedContext } : { prompt })
 
 // 停止：写一条停止请求，后台运行所在节点几秒内收手，会话回到空闲可以接着问
 export const cancelSession = (id: string) => send('POST', `/api/agent-sessions/${id}/cancel`)
+
+// 实时事件流地址（SSE）：推送 delta、工具执行态、TaskBoard、ask_user 交互与压紧提示
+export const sessionEventsUrl = (id: string) => `/api/agent-sessions/${id}/events`
+
+// 中途纠偏（Steer）：对话运行中直接发送补充指引，无需中止当前轮次
+export const steerSession = (id: string, prompt: string) =>
+  send('POST', `/api/agent-sessions/${id}/steer`, { prompt })
+
+// 回复 AI 运行中发起的 ask_user 人机交互问题
+export const resolveSessionInteraction = (id: string, interactionId: string, resolution: Record<string, unknown>) =>
+  send('POST', `/api/agent-sessions/${id}/interactions/${encodeURIComponent(interactionId)}`, resolution)
+
+// 读取会话最新 Solaris TaskBoard
+export const fetchSessionTaskBoard = (id: string) => get<TaskBoardRecord>(`/api/agent-sessions/${id}/tasks`)
+
+// 分片读取 Solaris 工具大输出产物（Artifact）
+export const fetchSessionArtifact = (id: string, ref: string, offset = 0, limit = 65536) =>
+  get<ArtifactSlice>(`/api/agent-sessions/${id}/artifacts/${encodeURIComponent(ref)}?offset=${offset}&limit=${limit}`)
 
 // 审批与命令名单（组 admin）。实体字段 snake_case
 export interface Approval {
@@ -2315,7 +2422,7 @@ export interface TriageRun {
   started_at: string
   ready_at?: string
   finished_at?: string
-  trigger: 'initial' | 'reopened' | 'urgent' | 'evidence' | `capability_upgrade_v${number}`
+  trigger: 'initial' | 'reopened' | 'urgent' | 'evidence' | 'autonomy_followup' | `capability_upgrade_v${number}`
   status: 'running' | 'succeeded' | 'failed' | 'interrupted'
   model: string
   error_code: string
@@ -2325,9 +2432,14 @@ export interface TriageRun {
   model_calls?: number
   tool_calls?: number
   tool_errors?: number
-  tool_details?: { tool: string; duration_ms: number; failed: boolean; returned?: number; truncated?: boolean }[]
+  tool_details?: { tool: string; duration_ms: number; failed: boolean; returned?: number; truncated?: boolean; parallel?: boolean; conversation_id?: string }[]
   input_tokens?: number
   output_tokens?: number
+  cache_read_tokens?: number
+  cache_write_tokens?: number
+  reasoning_tokens?: number
+  validation_bounces?: number
+  delegation_count?: number
 }
 export const fetchTriageRuns = (id: string, page: number) => get<{ items: TriageRun[]; more: boolean }>(`/api/incidents/${id}/triage-runs?page=${page}`)
 
@@ -2473,3 +2585,370 @@ export interface DeceptionFeatureConfig {
 export const fetchDeceptionConfig = () => get<DeceptionFeatureConfig>('/api/deception/config')
 export const saveDeceptionConfig = async (enabled: boolean): Promise<DeceptionFeatureConfig> =>
   (await send('PUT', '/api/deception/config', { enabled })).json()
+
+// ==================== Phase A: 全局 AI 可观测性与无锁 Trace ====================
+
+export interface TelemetryToolStep {
+  id: string
+  tool: string
+  label: string
+  status: 'running' | 'completed' | 'failed'
+  schedule?: Record<string, unknown>
+}
+
+export interface TelemetryChildRun {
+  conversationId: string
+  profile: string
+  displayName: string
+  phase: string
+  activeHeadline?: string
+  taskBoard?: Record<string, unknown>
+  toolProgress?: string
+}
+
+export interface TelemetryRun {
+  sessionId: string
+  kind: string
+  stage: string
+  stageLabel: string
+  entityKind?: string
+  entityId?: string
+  groupId?: string
+  title: string
+  model?: string
+  phase: string
+  activeHeadline?: string
+  taskBoard?: Record<string, unknown>
+  toolProgress?: string
+  compacting?: boolean
+  startedAt: number
+  updatedAt: number
+  inputTokens?: number
+  outputTokens?: number
+  cacheRead?: number
+  cacheHitRate?: number
+  steps?: TelemetryToolStep[]
+  activeChildren?: TelemetryChildRun[]
+}
+
+export interface LiveAgentsSnapshot {
+  status: 'idle' | 'active'
+  activeCount: number
+  telemetryVersion: number
+  solarisVersion?: string
+  runs: TelemetryRun[]
+}
+
+export interface TraceSessionSummary {
+  stage: string
+  stageLabel: string
+  sessionId: string
+  nodeId?: string
+  model?: string
+  status: string
+  live: boolean
+  unavailable?: boolean
+  reason?: string
+  updatedAt?: string
+  turnCount: number
+  metadata?: Record<string, unknown>
+}
+
+export interface TraceTaskBoard {
+  stage: string
+  stageLabel: string
+  sessionId: string
+  conversationId: string
+  agentName: string
+  board: {
+    items?: Array<{
+      id?: string
+      title?: string
+      activeLabel?: string
+      status?: string
+      note?: string
+    }>
+    summary?: {
+      total?: number
+      done?: number
+      inProgress?: number
+      pending?: number
+      blocked?: number
+    }
+  }
+}
+
+export interface TraceAgent {
+  id: string
+  stage: string
+  sessionId: string
+  conversationId: string
+  parentId?: string
+  profile: string
+  name: string
+  model?: string
+  lifecycle?: string
+}
+
+export interface TraceSpan {
+  id: string
+  agentId: string
+  stage: string
+  kind: 'turn' | 'tool' | 'gate'
+  label: string
+  status: string
+  startedAt?: string
+  finishedAt?: string
+  durationMs?: number
+}
+
+export interface TraceHandoff {
+  fromAgentId: string
+  toAgentId: string
+  label: string
+}
+
+export interface TraceToolCall {
+  callRef: string
+  stage: string
+  stageLabel: string
+  sessionId: string
+  conversationId: string
+  agentName: string
+  tool: string
+  summary: string
+  status: string
+  startedAt?: string
+  finishedAt?: string
+  durationMs?: number
+  arguments?: Record<string, unknown>
+  error?: string
+  artifactRef?: string
+  schedule?: Record<string, unknown>
+}
+
+export interface TraceContextWindow {
+  stage: string
+  sessionId: string
+  model: string
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  reasoningTokens: number
+  cacheHitRate: number
+  contextTokens?: number
+  estimatedInputTokens?: number
+  usageRatio?: number
+}
+
+export interface TraceGateAudit {
+  stage: string
+  status: 'passed' | 'bounced' | 'downgraded' | 'skipped'
+  bounces: number
+  reason?: string
+  findings?: string[]
+  at?: string
+}
+
+export interface EntityTrace {
+  entityKind: string
+  entityId: string
+  hasTrace: boolean
+  live: boolean
+  stages: string[]
+  sessions: TraceSessionSummary[]
+  taskBoards: TraceTaskBoard[]
+  timeline: {
+    title: string
+    agents: TraceAgent[]
+    spans: TraceSpan[]
+    handoffs: TraceHandoff[]
+    totalTokens: number
+    inputTokens: number
+    outputTokens: number
+    cacheReadTokens: number
+    cacheHitRate: number
+  }
+  toolCalls: TraceToolCall[]
+  contextWindow?: TraceContextWindow
+  gateAudit?: TraceGateAudit
+}
+
+export interface ArtifactReadResult {
+  sessionId: string
+  artifactRef: string
+  kind: string
+  content: string
+  offset: number
+  totalBytes: number
+  done: boolean
+}
+
+export const fetchLiveAgents = () => get<LiveAgentsSnapshot>('/api/ai/live-agents')
+export const fetchIncidentTrace = (id: string) => get<EntityTrace>(`/api/incidents/${id}/trace`)
+export const fetchTaskRunTrace = (sessionId: string) => get<EntityTrace>(`/api/tasks/runs/${sessionId}/trace`)
+export const fetchAISessionArtifact = (sessionId: string, ref: string, offset = 0, limit = 16384) =>
+  get<ArtifactReadResult>(
+    `/api/ai/sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(ref)}?offset=${offset}&limit=${limit}`,
+  )
+
+// ==================== Phase B: 研判演进与悬浮 Copilot ====================
+
+export interface VerdictRevisionRow {
+  id: string
+  incident_id: string
+  revision_no: number
+  source: 'triage' | 'retriage' | 'enrichment' | 'copilot_followup'
+  actor: string
+  solaris_session_id: string
+  evidence_key: string
+  verdict: string
+  confidence: number
+  summary: string
+  verdict_json: Record<string, unknown>
+  change_summary: string
+  downgrade_source?: string
+  created_at: string
+}
+
+export const fetchIncidentRevisions = (id: string) => get<VerdictRevisionRow[]>(`/api/incidents/${id}/revisions`)
+
+export const forkIncidentCopilot = async (
+  incidentId: string,
+  body: { groupId: string; title?: string; task?: string },
+): Promise<{ session: AgentSession; forked: boolean; seedContext: string }> =>
+  (await send('POST', `/api/incidents/${incidentId}/fork-copilot`, body)).json()
+
+export const fetchActiveCopilotSession = (groupId: string) =>
+  get<{ session: AgentSession | null }>(`/api/copilot/active?groupId=${encodeURIComponent(groupId)}`)
+
+export const resetCopilotSession = async (body: { groupId: string; title?: string; subjects?: string[] }): Promise<AgentSession> =>
+  (await send('POST', '/api/copilot/reset', body)).json()
+
+// ==================== Phase D: L1' 防御策略与 L2/L3 Skill 热管理 ====================
+
+export interface AIPolicyRow {
+  id: string
+  scope_key: string
+  group_id?: string | null
+  title: string
+  content: string
+  version: number
+  updated_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface AISkillRow {
+  id: string
+  skill_id: string
+  name: string
+  description: string
+  when_to_use: string
+  markdown: string
+  builtin: boolean
+  enabled: boolean
+  version: number
+  updated_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface AISkillsResponse {
+  items: AISkillRow[]
+  loadedCount: number
+  diagnostics: Array<{ severity?: string; message?: string; skillId?: string }>
+}
+
+export const fetchAIPolicies = () => get<AIPolicyRow[]>('/api/ai/policies')
+export const saveAIPolicy = async (scopeKey: string, body: { title?: string; content: string }): Promise<AIPolicyRow> =>
+  (await send('PUT', `/api/ai/policies/${encodeURIComponent(scopeKey)}`, body)).json()
+
+export const fetchAISkills = () => get<AISkillsResponse>('/api/ai/skills')
+export const createAISkill = async (body: {
+  skillId: string
+  name: string
+  description?: string
+  whenToUse?: string
+  markdown: string
+  enabled?: boolean
+}): Promise<AISkillRow> => (await send('POST', '/api/ai/skills', body)).json()
+export const updateAISkill = async (
+  id: string,
+  body: { name?: string; description?: string; whenToUse?: string; markdown?: string; enabled?: boolean },
+): Promise<AISkillRow> => (await send('PUT', `/api/ai/skills/${id}`, body)).json()
+export const deleteAISkill = (id: string) => send('DELETE', `/api/ai/skills/${id}`)
+export const resetAISkill = async (id: string): Promise<AISkillRow> =>
+  (await send('POST', `/api/ai/skills/${id}/reset`)).json()
+
+export function subscribeGlobalAIEvents(handlers: {
+  onAgentsUpdate?: (snap: LiveAgentsSnapshot) => void
+  onIncidentUpdated?: (data: Record<string, unknown>) => void
+  onVerdictRevised?: (data: Record<string, unknown>) => void
+  onQuestionOpened?: (data: Record<string, unknown>) => void
+  onStateChange?: (state: 'connecting' | 'live' | 'reconnecting') => void
+}): () => void {
+  let closed = false
+  let es: EventSource | null = null
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let retryDelay = 3000
+
+  const connect = () => {
+    if (closed) return
+    handlers.onStateChange?.('connecting')
+    es = new EventSource('/api/ai/events')
+    es.onopen = () => {
+      retryDelay = 3000
+      handlers.onStateChange?.('live')
+    }
+    es.addEventListener('agents.update', (e: MessageEvent) => {
+      try {
+        handlers.onAgentsUpdate?.(JSON.parse(e.data) as LiveAgentsSnapshot)
+      } catch {
+        // ignore malformed frame
+      }
+    })
+    es.addEventListener('incident.updated', (e: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(e.data) as { data?: Record<string, unknown> }
+        handlers.onIncidentUpdated?.(parsed.data ?? parsed)
+      } catch {
+        // ignore
+      }
+    })
+    es.addEventListener('verdict.revised', (e: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(e.data) as { data?: Record<string, unknown> }
+        handlers.onVerdictRevised?.(parsed.data ?? parsed)
+      } catch {
+        // ignore
+      }
+    })
+    es.addEventListener('question.opened', (e: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(e.data) as { data?: Record<string, unknown> }
+        handlers.onQuestionOpened?.(parsed.data ?? parsed)
+      } catch {
+        // ignore
+      }
+    })
+    es.onerror = () => {
+      es?.close()
+      es = null
+      if (!closed) {
+        handlers.onStateChange?.('reconnecting')
+        const wait = retryDelay
+        retryDelay = Math.min(30000, retryDelay * 2)
+        retryTimer = setTimeout(connect, wait)
+      }
+    }
+  }
+
+  connect()
+  return () => {
+    closed = true
+    if (retryTimer) clearTimeout(retryTimer)
+    es?.close()
+  }
+}

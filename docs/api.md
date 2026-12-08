@@ -22,7 +22,7 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 | GET | `/api/incidents/groups?status=review\|unresolved` | 按规则归并（只是视图，不改 incident）：未结案事件按「主告警的规则 + 主机」分组，主告警取事件里级别最高的告警（同级取最早）；情报命中的规则 ID 形如 `intel:ip:1.2.3.4`，同一目标自然归一组。每组含 `ruleId`、`ruleTitle`、`assetId`、`hostname`、`count`、`severity`、`firstAt` / `lastAt`（事件创建时间）、`verdicts`（`benign` / `suspicious` / `malicious` / `none` 各几个）与组内事件 `incidents`（同列表项）；按事件数、最近时间倒序。`status` 默认 `review`，只接受 `review` / `unresolved`；最多扫最近 2000 个事件，超出时 `X-Truncated: 1`，`X-Total-Count` 为匹配总数 |
 | POST | `/api/incidents/batch-status` | 批量结案 `{"ids":[…],"status":"closed\|authorized\|false_positive","note":"…","confirmMalicious":false}`：一次 1–200 个，口径与单个结案一致（理由规则、结案人与时间、作为人工案例回喂研判），一个事务内全部成功或全部不动，逐条写 `incident_status` 审计。任一事件不存在（404）、不在调用者有 analyst 权限的组内（403）、已被结案（409）或需写理由却没写（400）都整批拒绝；含 AI 判恶意的事件按 `false_positive` 或 `authorized` 结案必须 `confirmMalicious: true`，否则 409。说明原样等于这批里某个事件的 AI 结案建议时，整批记为 `resolution_source=ai_proposal`。返回 `{"resolved":n}` |
 | GET | `/api/findings?status=&assetId=&ids=&limit=&offset=` | 运维待办（巡检 AI 登记，按组裁剪，可按资产筛选），含主机名、首次与最近发现时间；`limit` 默认 500、范围 1–500，`offset` 默认 0；`X-Total-Count` 返回筛选后总数，仍有后续页时带 `X-Truncated: 1`；可用逗号分隔的 `ids` 精确查询最多 10 条会话引用；无效 `assetId`、空或无效 `ids` 返回 400 |
-| POST | `/api/findings/{id}/status` | `{"status":"open\|resolved\|ignored","note":"…"}`，需组内 analyst；resolved / ignored 必须写原因，忽略原因会交给巡检 AI，之后不再登记，写审计 `finding_status`；组管理员发起的 Pi 对话里 AI 可按用户明确要求代为忽略，口径相同（见 `docs/pi-backend.md`「运维待办」） |
+| POST | `/api/findings/{id}/status` | `{"status":"open\|resolved\|ignored","note":"…"}`，需组内 analyst；resolved / ignored 必须写原因，忽略原因会交给巡检 AI，之后不再登记，写审计 `finding_status`；组管理员发起的 AI 助手对话里 AI 可按用户明确要求代为忽略，口径相同（见 `docs/ai-runtime.md`「运维待办」） |
 | GET | `/api/incidents/{id}/report` | 事件报告（Markdown 附件下载）：判定、攻击链、涉及实体、告警时间线、处置记录、处置建议 |
 | DELETE | `/api/incidents/{id}/closure-proposal` | analyst（可见范围内）；撤下 AI 结案建议，204，写审计 `incident_proposal_dismissed` |
 | GET | `/api/ingestion/syslog` | 当前节点 Syslog 监听、收包与入队计数（仅全局 admin，不返回日志内容） |
@@ -138,15 +138,34 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 
 ## AI 助手、记忆与巡检
 
-会话、报告、审批与名单的完整说明见 [AI 助手与巡检](pi-backend.md#前端接口)，预设任务见 [预设任务](pi-backend.md#预设任务)，长期记忆见 [长期记忆](pi-backend.md#长期记忆)。下表只列路径与权限。
+会话、Copilot、策略技能、可观测性、报告、审批与名单的完整说明见 [AI 运行时与会话后端](ai-runtime.md#前端接口)，预设任务见 [预设任务](ai-runtime.md#预设任务)，长期记忆见 [长期记忆](ai-runtime.md#长期记忆)。下表只列路径与权限。
 
 | 方法 | 路径 | 权限与说明 |
 |---|---|---|
+| GET | `/api/copilot/active?groupId=` | 组 viewer；获取当前组 Orchestrator Copilot 活跃会话 |
+| POST | `/api/copilot/reset` | 组 analyst；重置当前组 Orchestrator Copilot 会话 |
+| GET | `/api/incidents/{id}/revisions` | 事件可见组 viewer；获取事件两阶段研判/增强/追问修订记录（`VerdictRevision`） |
+| POST | `/api/incidents/{id}/fork-copilot` | 事件所属组 analyst；基于事件调查分支创建/关联 Copilot 对话 |
+| GET | `/api/ai/live-agents` | viewer（按可见组裁剪）；当前活跃 AI 任务列表与 `solarisVersion` |
+| GET | `/api/ai/events` | viewer（按可见组裁剪）；全局 AI 运行态 SSE 事件流 |
+| GET | `/api/incidents/{id}/trace` | 事件可见组 viewer；脱敏后的事件研判/增强工具调用追踪轨迹 |
+| GET | `/api/tasks/runs/{sessionId}/trace` | 会话所属组 viewer；脱敏后的定时任务执行追踪轨迹 |
+| GET | `/api/ai/sessions/{sessionId}/artifacts/{ref}?offset=&limit=` | 会话所属组 viewer；分页读取脱敏后的 Solaris 工件内容（跨节点经 NATS 路由） |
+| GET | `/api/ai/policies` | viewer（按可见组裁剪）；读取全局与组级 L1' AI 策略 |
+| PUT | `/api/ai/policies/{scopeKey}` | `global` 限全局 admin，`group:<uuid>` 限该组 admin；更新策略并热生效 |
+| GET | `/api/ai/skills` | viewer；列出 L2/L3 AI 技能定义与启停状态 |
+| POST / PUT / DELETE | `/api/ai/skills`、`/api/ai/skills/{id}` | 全局 admin；创建、修改或删除技能并经 NATS 原子热同步 |
+| POST | `/api/ai/skills/{id}/reset` | 全局 admin；将内置技能重置为默认内容 |
 | POST | `/api/agent-sessions` | 组 analyst；创建会话，`subjects` 可绑定 `incident:<id>` 或 `finding:<id>` |
 | GET | `/api/agent-sessions?groupId=` | 组 viewer；最近 100 个会话 |
 | GET | `/api/agent-sessions/{id}` | 组 viewer；会话状态与元数据 |
 | GET | `/api/agent-sessions/{id}/messages?afterSeq=` | 组 viewer；按 seq 分页，每页最多 1000 条 |
-| POST | `/api/agent-sessions/{id}/messages` | 发起人且仍为组 analyst；会话须 idle，后台运行，返回 202 |
+| GET | `/api/agent-sessions/{id}/events` | 组 viewer；单会话 SSE 实时事件流（`snapshot`/`delta`/`tool`/`task_board`/`interaction` 等） |
+| POST | `/api/agent-sessions/{id}/messages` | 发起人且仍为组 analyst；会话须 idle/failed，支持 `pageContext`，后台运行，返回 202 |
+| POST | `/api/agent-sessions/{id}/steer` | 发起人且仍为组 analyst；向运行中会话注入中途引导，204 |
+| POST | `/api/agent-sessions/{id}/interactions/{interactionId}` | 发起人或组 admin；回答运行中会话的 `ask_user` 提问，200 |
+| GET | `/api/agent-sessions/{id}/tasks` | 组 viewer；读取会话当前或缓存的 Solaris TaskBoard 排查清单 |
+| GET | `/api/agent-sessions/{id}/artifacts/{ref}?offset=&limit=` | 组 viewer；按 UTF-8 字节分页读取脱敏后的超大工具产物原文 |
 | POST | `/api/agent-sessions/{id}/cancel` | 发起人或组 admin；写入停止请求，204 |
 | GET | `/api/agent-reports?groupId=` | 组 viewer；最近 100 份报告，带摘要与当前用户的已读状态 |
 | GET | `/api/agent-reports/{id}` | 组 viewer；报告实体 |
@@ -211,7 +230,7 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 | GET | `/api/setup` | 安装初始化状态 `{agreementVersion,accepted,acceptedBy,acceptedAt,onboarded}`（所有登录用户）。已有组或主机的实例 `onboarded` 恒为 true |
 | POST | `/api/setup/agreement` | 管理员同意用户协议 `{version}`，版本须与当前 `agreementVersion` 一致，否则 409；落审计 `agreement_accepted` |
 | POST | `/api/setup/onboarded` | 结束首次引导 `{skipped:[...]}`（admin），须先同意协议；落审计 `onboarding_finished` 并记下跳过的步骤 |
-| GET | `/api/settings/ai` | AI 与外部情报配置（admin）：端点、研判/标注模型、Pi 模型、反向解析、VT 转情报阈值；密钥只返回是否已设与末四位；`source` 标明每项来自控制台还是环境变量 |
+| GET | `/api/settings/ai` | AI 与外部情报配置（admin）：端点、研判/标注模型、助手模型（`piModel`）、协议与备用服务、反向解析、VT 转情报阈值；密钥只返回是否已设与末四位；`source` 标明每项来自控制台还是环境变量 |
 | PUT | `/api/settings/ai` | 修改（admin）：只改出现的字段；密钥传空串表示清空；`reset` 列出的项回到环境变量。未配置 `HOST_CREDENTIAL_KEY` 时拒绝保存密钥 |
 | POST | `/api/settings/ai/test` | 用请求体里未保存的值测试（admin）：`target` 为 model / piModel 时发一句最短对话，vt 时查一个公共地址；失败返回 502 |
 | GET | `/api/settings/ai/accuracy?days=` | 研判准确度（admin，默认 90 天）：总体、按研判模型、按规则的独立复核数、AI 判良性数与其中的漏判、AI 告警数与其中的误判、采纳 AI 与自动结案数，及最近 10 条漏判与误判。只有人写理由的结案算独立复核 |
@@ -238,7 +257,7 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 | PUT | `/api/groups/{id}/assets/{assetId}` | 资产归入该组，离开原组（admin） |
 | DELETE | `/api/groups/{id}/assets/{assetId}` | 资产移出该组；不在此组返回 409（admin） |
 
-建组自带 AI 高风险命令名单并自动开通组查询身份；删组一并回收（见 `docs/pi-backend.md`）。
+建组自带 AI 高风险命令名单并自动开通组查询身份；删组一并回收（见 `docs/ai-runtime.md`）。
 
 ## 身份
 

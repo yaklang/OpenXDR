@@ -15,6 +15,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/setting"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/hostimport"
 )
 
@@ -23,10 +24,47 @@ const (
 	cacheTTL   = 15 * time.Second
 )
 
+// Protocol 推理服务协议类型；空字符串按 OpenAI Chat Completions 处理。
+const (
+	ProtocolChatCompletions   = "chat-completions"
+	ProtocolOpenAIResponses   = "openai-responses"
+	ProtocolAnthropicMessages = "anthropic-messages"
+)
+
+// NormalizeProtocol 归一化协议名，空值回退为 chat-completions。
+func NormalizeProtocol(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ProtocolChatCompletions
+	}
+	return v
+}
+
+// ValidProtocol 判断协议类型是否合法（空串表示沿用默认 chat-completions）。
+func ValidProtocol(v string) bool {
+	switch strings.TrimSpace(v) {
+	case "", ProtocolChatCompletions, ProtocolOpenAIResponses, ProtocolAnthropicMessages:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidReasoningEffort 判断推理强度是否合法（空串表示不指定）。
+func ValidReasoningEffort(v string) bool {
+	switch strings.TrimSpace(v) {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	default:
+		return false
+	}
+}
+
 // Config 生效中的配置
 type Config struct {
 	Providers [4]Provider
 	BaseURL   string
+	Protocol  string
 	APIKey    string
 	// 事件研判与资产标注用的模型；空表示不启用
 	Model string
@@ -34,6 +72,8 @@ type Config struct {
 	PiModel string
 	// 逗号分隔的备用模型，空表示关闭自动切换。
 	FallbackModels string
+	// 默认推理强度（可选：none/minimal/low/medium/high/xhigh/max），空表示不传
+	ReasoningEffort string
 	// 公网目的地址反向解析
 	PTR           bool
 	ThreatBookKey string
@@ -43,15 +83,48 @@ type Config struct {
 	VTAlertMin int
 }
 
+// RuntimeConfig 将控制台/环境变量合并后的配置投影为 airuntime.Config，供 Solaris 运行时消费。
+func (c Config) RuntimeConfig() airuntime.Config {
+	out := airuntime.Config{
+		BaseURL:         c.BaseURL,
+		Protocol:        NormalizeProtocol(c.Protocol),
+		APIKey:          c.APIKey,
+		Model:           c.Model,
+		PiModel:         c.PiModel,
+		FallbackModels:  c.FallbackModels,
+		ReasoningEffort: c.ReasoningEffort,
+		Providers:       make([]airuntime.ProviderConfig, 0, len(c.Providers)),
+	}
+	for _, p := range c.Providers {
+		if p.ID == "" {
+			continue
+		}
+		out.Providers = append(out.Providers, airuntime.ProviderConfig{
+			ID:             p.ID,
+			Name:           p.Name,
+			BaseURL:        p.BaseURL,
+			Protocol:       NormalizeProtocol(p.Protocol),
+			APIKey:         p.APIKey,
+			Model:          p.Model,
+			PiModel:        p.PiModel,
+			FallbackModels: p.FallbackModels,
+			Enabled:        p.Enabled,
+		})
+	}
+	return out
+}
+
 // stored 库里存的：字段为空表示没在控制台改过，用环境变量
 type stored struct {
-	Providers      []providerStored `json:"providers,omitempty"`
-	FallbackModels *string          `json:"fallbackModels,omitempty"`
-	BaseURL        *string          `json:"baseUrl,omitempty"`
-	Model          *string          `json:"model,omitempty"`
-	PiModel        *string          `json:"piModel,omitempty"`
-	PTR            *bool            `json:"ptr,omitempty"`
-	VTAlertMin     *int             `json:"vtAlertMin,omitempty"`
+	Providers       []providerStored `json:"providers,omitempty"`
+	FallbackModels  *string          `json:"fallbackModels,omitempty"`
+	BaseURL         *string          `json:"baseUrl,omitempty"`
+	Protocol        *string          `json:"protocol,omitempty"`
+	Model           *string          `json:"model,omitempty"`
+	PiModel         *string          `json:"piModel,omitempty"`
+	ReasoningEffort *string          `json:"reasoningEffort,omitempty"`
+	PTR             *bool            `json:"ptr,omitempty"`
+	VTAlertMin      *int             `json:"vtAlertMin,omitempty"`
 	// 密文；Sealed 为空表示在控制台清空了
 	APIKey        *secret `json:"apiKey,omitempty"`
 	ThreatBookKey *secret `json:"threatBookKey,omitempty"`
@@ -70,6 +143,8 @@ type Store struct {
 	DB      *ent.Client
 	Vault   *hostimport.Vault
 	Default Config
+	// OnChange 控制台保存成功后通知运行时热更新（例如刷新 Solaris surface），可选
+	OnChange func(Config)
 
 	mu     sync.Mutex
 	cached Config
@@ -120,11 +195,17 @@ func (s *Store) merge(raw stored) Config {
 	if raw.BaseURL != nil {
 		c.BaseURL = *raw.BaseURL
 	}
+	if raw.Protocol != nil {
+		c.Protocol = *raw.Protocol
+	}
 	if raw.Model != nil {
 		c.Model = *raw.Model
 	}
 	if raw.PiModel != nil {
 		c.PiModel = *raw.PiModel
+	}
+	if raw.ReasoningEffort != nil {
+		c.ReasoningEffort = *raw.ReasoningEffort
 	}
 	if raw.PTR != nil {
 		c.PTR = *raw.PTR
@@ -173,8 +254,10 @@ type View struct {
 	Providers         []ProviderView    `json:"providers"`
 	FallbackModels    string            `json:"fallbackModels"`
 	BaseURL           string            `json:"baseUrl"`
+	Protocol          string            `json:"protocol"`
 	Model             string            `json:"model"`
 	PiModel           string            `json:"piModel"`
+	ReasoningEffort   string            `json:"reasoningEffort"`
 	PTR               bool              `json:"ptr"`
 	VTAlertMin        int               `json:"vtAlertMin"`
 	APIKeySet         bool              `json:"apiKeySet"`
@@ -202,9 +285,11 @@ func (s *Store) View(ctx context.Context) (View, error) {
 		src[name] = map[bool]string{true: "console", false: "env"}[set]
 	}
 	mark("baseUrl", raw.BaseURL != nil)
+	mark("protocol", raw.Protocol != nil)
 	mark("model", raw.Model != nil)
 	mark("piModel", raw.PiModel != nil)
 	mark("fallbackModels", raw.FallbackModels != nil)
+	mark("reasoningEffort", raw.ReasoningEffort != nil)
 	mark("ptr", raw.PTR != nil)
 	mark("vtAlertMin", raw.VTAlertMin != nil)
 	mark("apiKey", apiKey != nil)
@@ -213,7 +298,7 @@ func (s *Store) View(ctx context.Context) (View, error) {
 	mark("abuseCHKey", abuseCHKey != nil)
 	return View{
 		Providers:      providerViews(c),
-		FallbackModels: c.FallbackModels, BaseURL: c.BaseURL, Model: c.Model, PiModel: c.PiModel, PTR: c.PTR, VTAlertMin: c.VTAlertMin,
+		FallbackModels: c.FallbackModels, BaseURL: c.BaseURL, Protocol: NormalizeProtocol(c.Protocol), Model: c.Model, PiModel: c.PiModel, ReasoningEffort: c.ReasoningEffort, PTR: c.PTR, VTAlertMin: c.VTAlertMin,
 		APIKeySet: c.APIKey != "", APIKeyHint: hintOf(apiKey, c.APIKey), VTKeySet: c.VTKey != "", VTKeyHint: hintOf(vtKey, c.VTKey),
 		ThreatBookKeySet: c.ThreatBookKey != "", ThreatBookKeyHint: hintOf(threatBookKey, c.ThreatBookKey),
 		AbuseCHKeySet: c.AbuseCHKey != "", AbuseCHKeyHint: hintOf(abuseCHKey, c.AbuseCHKey),
@@ -237,18 +322,20 @@ func tail(s string) string {
 
 // Patch 一次修改：nil 不动；Reset 里列出的项回到环境变量。密钥传空串表示清空
 type Patch struct {
-	ThreatBookKey  *string          `json:"threatBookKey"`
-	Providers      *[]ProviderPatch `json:"providers"`
-	FallbackModels *string          `json:"fallbackModels"`
-	BaseURL        *string          `json:"baseUrl"`
-	Model          *string          `json:"model"`
-	PiModel        *string          `json:"piModel"`
-	PTR            *bool            `json:"ptr"`
-	VTAlertMin     *int             `json:"vtAlertMin"`
-	APIKey         *string          `json:"apiKey"`
-	VTKey          *string          `json:"vtKey"`
-	AbuseCHKey     *string          `json:"abuseCHKey"`
-	Reset          []string         `json:"reset"`
+	ThreatBookKey   *string          `json:"threatBookKey"`
+	Providers       *[]ProviderPatch `json:"providers"`
+	FallbackModels  *string          `json:"fallbackModels"`
+	BaseURL         *string          `json:"baseUrl"`
+	Protocol        *string          `json:"protocol"`
+	Model           *string          `json:"model"`
+	PiModel         *string          `json:"piModel"`
+	ReasoningEffort *string          `json:"reasoningEffort"`
+	PTR             *bool            `json:"ptr"`
+	VTAlertMin      *int             `json:"vtAlertMin"`
+	APIKey          *string          `json:"apiKey"`
+	VTKey           *string          `json:"vtKey"`
+	AbuseCHKey      *string          `json:"abuseCHKey"`
+	Reset           []string         `json:"reset"`
 }
 
 // ErrKeyReuse 控制台保存的密钥只属于保存时的服务地址；拒绝而不是清空，免得 AI 静默停摆
@@ -285,6 +372,12 @@ func (p Patch) Check() error {
 			return errors.New("推理服务地址必须是无内嵌凭据、查询参数或片段的 http(s) 链接")
 		}
 	}
+	if p.Protocol != nil && !ValidProtocol(*p.Protocol) {
+		return errors.New("推理服务协议仅支持 chat-completions、openai-responses 或 anthropic-messages")
+	}
+	if p.ReasoningEffort != nil && !ValidReasoningEffort(*p.ReasoningEffort) {
+		return errors.New("推理强度仅支持 none、minimal、low、medium、high、xhigh、max 或留空")
+	}
 	for _, m := range []*string{p.Model, p.PiModel} {
 		if m != nil && (len(*m) > 128 || strings.ContainsAny(*m, " \t\r\n")) {
 			return errors.New("模型名不超过 128 个字符且不含空白")
@@ -306,7 +399,7 @@ func (p Patch) Check() error {
 	return nil
 }
 
-var resettable = map[string]bool{"fallbackModels": true, "baseUrl": true, "model": true, "piModel": true, "ptr": true, "vtAlertMin": true, "apiKey": true, "vtKey": true, "abuseCHKey": true, "threatBookKey": true}
+var resettable = map[string]bool{"fallbackModels": true, "baseUrl": true, "protocol": true, "model": true, "piModel": true, "reasoningEffort": true, "ptr": true, "vtAlertMin": true, "apiKey": true, "vtKey": true, "abuseCHKey": true, "threatBookKey": true}
 
 func (s *Store) Save(ctx context.Context, p Patch) error {
 	if err := p.Check(); err != nil {
@@ -327,6 +420,10 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 		v := strings.TrimRight(*p.BaseURL, "/")
 		raw.BaseURL = &v
 	}
+	if p.Protocol != nil {
+		v := strings.TrimSpace(*p.Protocol)
+		raw.Protocol = &v
+	}
 	if p.FallbackModels != nil {
 		raw.FallbackModels = p.FallbackModels
 	}
@@ -335,6 +432,10 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 	}
 	if p.PiModel != nil {
 		raw.PiModel = p.PiModel
+	}
+	if p.ReasoningEffort != nil {
+		v := strings.TrimSpace(*p.ReasoningEffort)
+		raw.ReasoningEffort = &v
 	}
 	if p.PTR != nil {
 		raw.PTR = p.PTR
@@ -367,12 +468,16 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 		switch r {
 		case "baseUrl":
 			raw.BaseURL = nil
+		case "protocol":
+			raw.Protocol = nil
 		case "model":
 			raw.Model = nil
 		case "piModel":
 			raw.PiModel = nil
 		case "fallbackModels":
 			raw.FallbackModels = nil
+		case "reasoningEffort":
+			raw.ReasoningEffort = nil
 		case "ptr":
 			raw.PTR = nil
 		case "vtAlertMin":
@@ -387,7 +492,8 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 			raw.AbuseCHKey = nil
 		}
 	}
-	if err := s.checkKeyReuse(before, s.merge(raw), p); err != nil {
+	after := s.merge(raw)
+	if err := s.checkKeyReuse(before, after, p); err != nil {
 		return err
 	}
 	value, err := json.Marshal(raw)
@@ -405,6 +511,9 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 	s.mu.Lock()
 	s.at = time.Time{}
 	s.mu.Unlock()
+	if s.OnChange != nil {
+		s.OnChange(after)
+	}
 	return nil
 }
 
@@ -426,19 +535,23 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 			if v.APIKey != nil {
 				key = *v.APIKey
 			}
-			c.Providers[i] = Provider{ID: v.ID, Name: v.Name, BaseURL: strings.TrimRight(v.BaseURL, "/"), APIKey: key, Model: v.Model, PiModel: v.PiModel, FallbackModels: v.FallbackModels, Enabled: v.Enabled}
+			c.Providers[i] = Provider{ID: v.ID, Name: v.Name, BaseURL: strings.TrimRight(v.BaseURL, "/"), Protocol: strings.TrimSpace(v.Protocol), APIKey: key, Model: v.Model, PiModel: v.PiModel, FallbackModels: v.FallbackModels, Enabled: v.Enabled}
 		}
 	}
 	for _, r := range p.Reset {
 		switch r {
 		case "baseUrl":
 			c.BaseURL = s.Default.BaseURL
+		case "protocol":
+			c.Protocol = s.Default.Protocol
 		case "model":
 			c.Model = s.Default.Model
 		case "piModel":
 			c.PiModel = s.Default.PiModel
 		case "fallbackModels":
 			c.FallbackModels = s.Default.FallbackModels
+		case "reasoningEffort":
+			c.ReasoningEffort = s.Default.ReasoningEffort
 		case "apiKey":
 			c.APIKey = s.Default.APIKey
 		case "threatBookKey":
@@ -449,7 +562,7 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 			c.AbuseCHKey = s.Default.AbuseCHKey
 		}
 	}
-	for _, f := range []struct{ in, out *string }{{p.FallbackModels, &c.FallbackModels}, {p.BaseURL, &c.BaseURL}, {p.Model, &c.Model}, {p.PiModel, &c.PiModel}, {p.APIKey, &c.APIKey}, {p.VTKey, &c.VTKey}, {p.AbuseCHKey, &c.AbuseCHKey}, {p.ThreatBookKey, &c.ThreatBookKey}} {
+	for _, f := range []struct{ in, out *string }{{p.FallbackModels, &c.FallbackModels}, {p.BaseURL, &c.BaseURL}, {p.Protocol, &c.Protocol}, {p.Model, &c.Model}, {p.PiModel, &c.PiModel}, {p.ReasoningEffort, &c.ReasoningEffort}, {p.APIKey, &c.APIKey}, {p.VTKey, &c.VTKey}, {p.AbuseCHKey, &c.AbuseCHKey}, {p.ThreatBookKey, &c.ThreatBookKey}} {
 		if f.in != nil {
 			*f.out = *f.in
 		}

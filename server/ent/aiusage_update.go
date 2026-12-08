@@ -112,6 +112,69 @@ func (_u *AIUsageUpdate) AddOutput(v int) *AIUsageUpdate {
 	return _u
 }
 
+// SetCacheRead sets the "cache_read" field.
+func (_u *AIUsageUpdate) SetCacheRead(v int) *AIUsageUpdate {
+	_u.mutation.ResetCacheRead()
+	_u.mutation.SetCacheRead(v)
+	return _u
+}
+
+// SetNillableCacheRead sets the "cache_read" field if the given value is not nil.
+func (_u *AIUsageUpdate) SetNillableCacheRead(v *int) *AIUsageUpdate {
+	if v != nil {
+		_u.SetCacheRead(*v)
+	}
+	return _u
+}
+
+// AddCacheRead adds value to the "cache_read" field.
+func (_u *AIUsageUpdate) AddCacheRead(v int) *AIUsageUpdate {
+	_u.mutation.AddCacheRead(v)
+	return _u
+}
+
+// SetCacheWrite sets the "cache_write" field.
+func (_u *AIUsageUpdate) SetCacheWrite(v int) *AIUsageUpdate {
+	_u.mutation.ResetCacheWrite()
+	_u.mutation.SetCacheWrite(v)
+	return _u
+}
+
+// SetNillableCacheWrite sets the "cache_write" field if the given value is not nil.
+func (_u *AIUsageUpdate) SetNillableCacheWrite(v *int) *AIUsageUpdate {
+	if v != nil {
+		_u.SetCacheWrite(*v)
+	}
+	return _u
+}
+
+// AddCacheWrite adds value to the "cache_write" field.
+func (_u *AIUsageUpdate) AddCacheWrite(v int) *AIUsageUpdate {
+	_u.mutation.AddCacheWrite(v)
+	return _u
+}
+
+// SetReasoning sets the "reasoning" field.
+func (_u *AIUsageUpdate) SetReasoning(v int) *AIUsageUpdate {
+	_u.mutation.ResetReasoning()
+	_u.mutation.SetReasoning(v)
+	return _u
+}
+
+// SetNillableReasoning sets the "reasoning" field if the given value is not nil.
+func (_u *AIUsageUpdate) SetNillableReasoning(v *int) *AIUsageUpdate {
+	if v != nil {
+		_u.SetReasoning(*v)
+	}
+	return _u
+}
+
+// AddReasoning adds value to the "reasoning" field.
+func (_u *AIUsageUpdate) AddReasoning(v int) *AIUsageUpdate {
+	_u.mutation.AddReasoning(v)
+	return _u
+}
+
 // Mutation returns the AIUsageMutation object of the builder.
 func (_u *AIUsageUpdate) Mutation() *AIUsageMutation {
 	return _u.mutation
@@ -173,6 +236,24 @@ func (_u *AIUsageUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedOutput(); ok {
 		_spec.AddField(aiusage.FieldOutput, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.CacheRead(); ok {
+		_spec.SetField(aiusage.FieldCacheRead, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCacheRead(); ok {
+		_spec.AddField(aiusage.FieldCacheRead, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.CacheWrite(); ok {
+		_spec.SetField(aiusage.FieldCacheWrite, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCacheWrite(); ok {
+		_spec.AddField(aiusage.FieldCacheWrite, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Reasoning(); ok {
+		_spec.SetField(aiusage.FieldReasoning, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedReasoning(); ok {
+		_spec.AddField(aiusage.FieldReasoning, field.TypeInt, value)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -278,6 +359,69 @@ func (_u *AIUsageUpdateOne) AddOutput(v int) *AIUsageUpdateOne {
 	return _u
 }
 
+// SetCacheRead sets the "cache_read" field.
+func (_u *AIUsageUpdateOne) SetCacheRead(v int) *AIUsageUpdateOne {
+	_u.mutation.ResetCacheRead()
+	_u.mutation.SetCacheRead(v)
+	return _u
+}
+
+// SetNillableCacheRead sets the "cache_read" field if the given value is not nil.
+func (_u *AIUsageUpdateOne) SetNillableCacheRead(v *int) *AIUsageUpdateOne {
+	if v != nil {
+		_u.SetCacheRead(*v)
+	}
+	return _u
+}
+
+// AddCacheRead adds value to the "cache_read" field.
+func (_u *AIUsageUpdateOne) AddCacheRead(v int) *AIUsageUpdateOne {
+	_u.mutation.AddCacheRead(v)
+	return _u
+}
+
+// SetCacheWrite sets the "cache_write" field.
+func (_u *AIUsageUpdateOne) SetCacheWrite(v int) *AIUsageUpdateOne {
+	_u.mutation.ResetCacheWrite()
+	_u.mutation.SetCacheWrite(v)
+	return _u
+}
+
+// SetNillableCacheWrite sets the "cache_write" field if the given value is not nil.
+func (_u *AIUsageUpdateOne) SetNillableCacheWrite(v *int) *AIUsageUpdateOne {
+	if v != nil {
+		_u.SetCacheWrite(*v)
+	}
+	return _u
+}
+
+// AddCacheWrite adds value to the "cache_write" field.
+func (_u *AIUsageUpdateOne) AddCacheWrite(v int) *AIUsageUpdateOne {
+	_u.mutation.AddCacheWrite(v)
+	return _u
+}
+
+// SetReasoning sets the "reasoning" field.
+func (_u *AIUsageUpdateOne) SetReasoning(v int) *AIUsageUpdateOne {
+	_u.mutation.ResetReasoning()
+	_u.mutation.SetReasoning(v)
+	return _u
+}
+
+// SetNillableReasoning sets the "reasoning" field if the given value is not nil.
+func (_u *AIUsageUpdateOne) SetNillableReasoning(v *int) *AIUsageUpdateOne {
+	if v != nil {
+		_u.SetReasoning(*v)
+	}
+	return _u
+}
+
+// AddReasoning adds value to the "reasoning" field.
+func (_u *AIUsageUpdateOne) AddReasoning(v int) *AIUsageUpdateOne {
+	_u.mutation.AddReasoning(v)
+	return _u
+}
+
 // Mutation returns the AIUsageMutation object of the builder.
 func (_u *AIUsageUpdateOne) Mutation() *AIUsageMutation {
 	return _u.mutation
@@ -369,6 +513,24 @@ func (_u *AIUsageUpdateOne) sqlSave(ctx context.Context) (_node *AIUsage, err er
 	}
 	if value, ok := _u.mutation.AddedOutput(); ok {
 		_spec.AddField(aiusage.FieldOutput, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.CacheRead(); ok {
+		_spec.SetField(aiusage.FieldCacheRead, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCacheRead(); ok {
+		_spec.AddField(aiusage.FieldCacheRead, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.CacheWrite(); ok {
+		_spec.SetField(aiusage.FieldCacheWrite, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCacheWrite(); ok {
+		_spec.AddField(aiusage.FieldCacheWrite, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Reasoning(); ok {
+		_spec.SetField(aiusage.FieldReasoning, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedReasoning(); ok {
+		_spec.AddField(aiusage.FieldReasoning, field.TypeInt, value)
 	}
 	_node = &AIUsage{config: _u.config}
 	_spec.Assign = _node.assignValues

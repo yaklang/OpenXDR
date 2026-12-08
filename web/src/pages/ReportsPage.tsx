@@ -3,11 +3,12 @@ import { ExportOutlined, FilePdfOutlined, FileSearchOutlined, SearchOutlined } f
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Collapse, Drawer, Empty, Input, Segmented, Space, Table, Tag, Typography } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
 import { downloadAgentPdf, fetchAgentReports, markAllReportsRead, markReportRead, reportHtmlUrl, type AgentReport } from '../api'
+import { useCopilot } from '../app/copilot'
 import { useSession } from '../app/session'
 import { GeminiSparkle } from '../components/Logo'
 import { Markdown } from '../components/Markdown'
+import { SessionRecordLink } from '../components/SessionRecordLink'
 import { EmptyHint, Refreshed } from '../components/Ago'
 import { FilterCard, Page, STICKY_HEADER, WIDE_ONLY, useWideTable } from '../components/Page'
 import { fmtTime, errText } from '../components/format'
@@ -55,6 +56,7 @@ export function ReportsPage() {
   const { t } = useI18n()
   const { message } = App.useApp()
   const { group } = useSession()
+  const copilot = useCopilot()
   const canChat = group?.role === 'admin' || group?.role === 'analyst'
   const [search, setSearch] = useState('')
   const [level, setLevel] = useState<'all' | 'action' | 'unread'>('all')
@@ -130,7 +132,7 @@ export function ReportsPage() {
           dataSource={rows}
           pagination={{ defaultPageSize: 20, showSizeChanger: true, hideOnSinglePage: true }}
           locale={{ emptyText: search ? <EmptyHint title={t('noMatch')} /> : <EmptyHint title={t('noReports')} hint={t('noReportsHint')}
-            action={canChat && <Link to={`/chat?${new URLSearchParams({ prompt: t('reportPrompt') })}`}><Button type="primary">{t('reportAskAI')}</Button></Link>} /> }}
+            action={canChat && <Button type="primary" onClick={() => copilot.openCopilot({ sessionId: null, prompt: t('reportPrompt') })}>{t('reportAskAI')}</Button>} /> }}
           columns={[
             {
               title: t('reportTitle'), dataIndex: 'title',
@@ -145,7 +147,7 @@ export function ReportsPage() {
             },
             { title: t('reportLevel'), dataIndex: 'level', width: 95, sorter: (a, b) => (LEVEL[a.level]?.rank ?? 0) - (LEVEL[b.level]?.rank ?? 0), render: (v: AgentReport['level']) => <Tag color={LEVEL[v]?.color}>{t(LEVEL[v]?.key ?? 'reportLevelAttention')}</Tag> },
             { responsive: WIDE_ONLY, title: t('thCreatedAt'), dataIndex: 'created_at', width: 190, sorter: (a, b) => a.created_at.localeCompare(b.created_at), render: fmtTime },
-            { responsive: WIDE_ONLY, title: t('sourceSession'), dataIndex: 'session_id', width: 140, render: v => <Link to={`/chat/${v}`}>{t('openSession')}</Link> },
+            { responsive: WIDE_ONLY, title: t('sourceSession'), dataIndex: 'session_id', width: 140, render: v => <SessionRecordLink sessionId={v} /> },
             {
               responsive: WIDE_ONLY, title: t('actions'), width: 200,
               render: (_, r) => (
@@ -179,7 +181,7 @@ export function ReportsPage() {
                 <Tag color={LEVEL[preview.level]?.color}>{t(LEVEL[preview.level]?.key ?? 'reportLevelAttention')}</Tag>
                 <Typography.Text type="secondary">{fmtTime(preview.created_at)}</Typography.Text>
               </Space>
-              <Link to={`/chat/${preview.session_id}`}>{t('openSession')}</Link>
+              <SessionRecordLink sessionId={preview.session_id} onOpen={() => setPreview(null)} />
             </div>
             {preview.summary && (
               <div className="gemini-report-summary">

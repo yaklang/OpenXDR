@@ -103,13 +103,7 @@ incident 的 status/graph 随关联与研判演进。janitor 只删无告警引�
 容器/WSL2 里会因 pid 命名空间错位采出假数据，agent 检测到后主动退回轮询——
 宁可弱采集也不产假数据。
 
-**AI 只动手边界内的工具。** 自动研判（`triage`）只能调用参数空间受限且已转义的
-只读调查工具，最多 6 轮，模型不支持 tool calling 时自动退化单轮；AI 助手与定时
-任务（Pi 会话，`agentchat`）通过组专属只读数据库视图提供受限 `query`，`exec`
-绑定组权限、命令名单、AI 审计员评审与硬拒绝清单。控制台支持经 `customrule`
-入库并热叠加自定义 Sigma 规则；模型输出与工具结果视为不可信输入，AI 不能直接
-修改检测规则，只能提交抑制草案（由独立 AI 审计员或组管理员审批生效）。详见
-[detection.md](detection.md) 与 [pi-backend.md](pi-backend.md)。
+**AI 只动手边界内的工具。** 安全事件两阶段自动研判（`triage`）与 Orchestrator Copilot / 定时任务（`agentchat`）统一由进程内 Solaris Go SDK 运行时（`airuntime`）承载：`triage` 仅调用受限只读调查工具并受证据完整度门禁与 `ManualLock` 约束；AI 助手与定时任务通过组专属只读数据库视图提供受限 `query`，`exec` 绑定组权限、命令名单、AI 审计员评审与硬拒绝清单；离线数据处理按需经 `--network=none` 的 `sandboxd` 容器执行（零模型/平台凭据）。控制台支持经 `customrule` 入库并热叠加自定义 Sigma 规则；模型输出与工具结果视为不可信输入，AI 不能直接修改检测规则，只能提交抑制草案（由独立 AI 审计员或组管理员审批生效）。详见 [detection.md](detection.md) 与 [ai-runtime.md](ai-runtime.md)。
 
 **危险能力默认关闭且多道闸门。** 响应处置（结束进程/主机隔离）有
 `RESPONSE_ENABLED` 全局开关、`ISOLATION_ALLOW` 隔离自保两道闸门，指令一律真执行；
@@ -142,8 +136,9 @@ incident 的 status/graph 随关联与研判演进。janitor 只删无告警引�
 | `server/internal/suppress` | 误报抑制 |
 | `server/internal/correlate` | 告警→incident 归并与实体图 |
 | `server/internal/ueba` | 新进程首次出现检测（先学习后告警） |
-| `server/internal/triage` | LLM 研判（带只读调查工具） |
-| `server/internal/piruntime` / `agentchat` | Pi 会话托管（可选隔离沙箱 `cmd/sandboxd`）、工具路由与后台运行 |
+| `server/internal/airuntime` / `aiskills` | 进程内 Solaris Go SDK 运行时、多节点会话路由、实时 SSE 遥测、脱敏追踪与 L1'/L2/L3 策略技能热同步 |
+| `server/internal/triage` | 两阶段 AI 事件研判（快研判 + 异步深度增强）、证据门禁与 `VerdictRevision` 修订链 |
+| `server/internal/agentchat` / `sandboxexec` | Orchestrator Copilot 与定时任务会话管理、工具路由、可选离线断网沙箱（`cmd/sandboxd` `POST /exec`）与后台运行 |
 | `server/internal/commandgate` / `commandreview` | 人工与 AI 命令执行闸门、硬拒绝清单、AI 审计员评审与审批审计 |
 | `server/internal/closurereview` | 良性误报与已遏制威胁的独立复核结案与新证据重开 |
 | `server/internal/assetmap` / `automation` / `questions` | 资产图谱与攻击面、已知运维自动化识别、自治总控提问协议 |

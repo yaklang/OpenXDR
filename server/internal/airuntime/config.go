@@ -1,0 +1,457 @@
+// Package airuntime 是 OpenXDR 基于 Solaris Agent Go SDK 的统一进程内 AI 运行时底座。
+// 它把控制台与环境变量中的 aiconf 模型配置映射为 Solaris Provider 目录与内存凭据解析器，
+// 提供单机优先的 SessionAccessor 抽象、宿主层错误观测冷却与模型回退、五维 Token 用量采集，
+// 以及面向独立审计员与结构化任务的一次性严格契约执行入口。
+package airuntime
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	solarisagent "github.com/LordCasser/solaris-agent/go"
+)
+
+const (
+	// ProtocolChatCompletions OpenAI 兼容 Chat Completions 协议（默认）。
+	ProtocolChatCompletions = "chat-completions"
+	// ProtocolOpenAIResponses OpenAI 无状态 Responses 协议（store=false）。
+	ProtocolOpenAIResponses = "openai-responses"
+	// ProtocolAnthropicMessages Anthropic Messages 协议（含四断点缓存）。
+	ProtocolAnthropicMessages = "anthropic-messages"
+
+	// PrimaryProviderID 主推理服务在 Solaris 目录中的服务商标识。
+	PrimaryProviderID = "primary"
+	// BackupProviderPrefix 控制台备用推理服务在 Solaris 目录中的服务商标识前缀。
+	BackupProviderPrefix = "backup-"
+
+	// CredentialRefPrimary 主推理服务的凭据引用标识（明文密钥不落盘、不进目录）。
+	CredentialRefPrimary = "aiconf:primary"
+	// CredentialRefBackupPrefix 备用推理服务的凭据引用前缀。
+	CredentialRefBackupPrefix = "aiconf:provider:"
+
+	// keylessPlaceholder 仅当管理员显式配置无密钥本地推理服务（如 Ollama/vLLM）时返回，
+	// 满足 Solaris ResolveCredential 对非空凭据的 Fail-Closed 校验；未知或已停用引用仍拒绝。
+	keylessPlaceholder = "openxdr-no-key"
+
+	// DefaultContextTokens 模型目录默认上下文窗口（供 Solaris 预算估算与工具输出自适应裁切）。
+	DefaultContextTokens uint64 = 128_000
+	// DefaultMaxOutputTokens 模型目录默认单次最大输出上限，对齐 PI_MAX_OUTPUT_TOKENS 最大值（65536），
+	// 各画像按需通过 Profile.Models.MaxOutputTokens 独立收紧实际发送值。
+	DefaultMaxOutputTokens uint64 = 65_536
+)
+
+// ErrNotConfigured 当前既未配置主服务也没有可用的备用推理服务。
+var ErrNotConfigured = errors.New("未配置可用的 AI 模型服务")
+
+// NormalizeProtocol 归一化协议名称，空值回退为 chat-completions。
+func NormalizeProtocol(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ProtocolChatCompletions
+	}
+	return v
+}
+
+// ProviderConfig 单套备用推理服务的运行参数（纯值对象，不依赖业务存储包）。
+type ProviderConfig struct {
+	ID             string
+	Name           string
+	BaseURL        string
+	Protocol       string
+	APIKey         string
+	Model          string
+	PiModel        string
+	FallbackModels string
+	Enabled        bool
+}
+
+// Config 运行时所需的模型路由与凭据快照（由宿主从 aiconf.Config 投影传入）。
+type Config struct {
+	BaseURL         string
+	Protocol        string
+	APIKey          string
+	Model           string
+	PiModel         string
+	FallbackModels  string
+	ReasoningEffort string
+	Providers       []ProviderConfig
+}
+
+// ExtraModel 运行时按需补充进目录的额外模型（如 AI_VISION_MODEL 或历史会话绑定模型）。
+type ExtraModel struct {
+	ProviderID      string
+	ModelID         string
+	ContextTokens   uint64
+	MaxOutputTokens uint64
+}
+
+// Catalog 由当前 aiconf.Config 推导出的不可变 Solaris 服务商目录与内存凭据映射。
+type Catalog struct {
+	Providers       []map[string]any
+	AllModels       []string
+	DefaultModel    string
+	DefaultPiModel  string
+	ReasoningEffort string
+	// creds 仅存内存，由 ResolveCredential 实时读取，不参与 Fingerprint 与日志输出。
+	creds map[string]credEntry
+	// modelOwners 记录每个原始模型名对应的目录键（按优先级排列），便于将 session.Model 路由到所属服务商。
+	modelOwners map[string][]string
+	fingerprint string
+}
+
+type credEntry struct {
+	apiKey string
+}
+
+// Empty 报告当前是否没有任何可用模型。
+func (c Catalog) Empty() bool {
+	return len(c.Providers) == 0 || len(c.AllModels) == 0
+}
+
+// Fingerprint 返回不含密钥的目录结构摘要，用于判断何时调用 UpdateSurface 热更新。
+func (c Catalog) Fingerprint() string {
+	return c.fingerprint
+}
+
+// HasModel 报告完整 Solaris 目录键（<providerId>/<modelId>）是否存在于当前目录。
+func (c Catalog) HasModel(catalogKey string) bool {
+	return slices.Contains(c.AllModels, catalogKey)
+}
+
+// ResolveCredential 按 credentialRef 从内存目录解析密钥；未知引用返回错误（Fail-Closed）。
+func (c Catalog) ResolveCredential(ref string) (string, error) {
+	entry, ok := c.creds[ref]
+	if !ok {
+		return "", solarisagent.NewServiceError("invalid-credential", 503, "未知的 AI 服务商凭据引用", map[string]any{
+			"credentialRef": ref,
+		})
+	}
+	if entry.apiKey == "" {
+		return keylessPlaceholder, nil
+	}
+	return entry.apiKey, nil
+}
+
+// CatalogKey 组合 Solaris 目录模型键 <providerId>/<modelId>。
+func CatalogKey(providerID, modelID string) string {
+	return providerID + "/" + modelID
+}
+
+// DisplayModel 剥离 OpenXDR 内部服务商前缀，还原面向日志、DB 与界面的模型展示名。
+func DisplayModel(catalogKey string) string {
+	providerID, modelID, ok := solarisagent.SplitModel(catalogKey)
+	if !ok {
+		return catalogKey
+	}
+	if providerID == PrimaryProviderID || strings.HasPrefix(providerID, BackupProviderPrefix) {
+		return modelID
+	}
+	return catalogKey
+}
+
+// CandidateOptions 指定某一用途的候选模型解析选项。
+type CandidateOptions struct {
+	// Pi 为 true 时按 AI 助手 / 定时任务用途（PiModel）解析主备模型；否则按研判 / 审计用途（Model）。
+	Pi bool
+	// PreferredModel 优先尝试的模型（可为完整目录键或原始模型名，如 session.Model / AI_VISION_MODEL）。
+	PreferredModel string
+	// DisableFallbacks 为 true 时只返回首选模型，不追加备用模型。
+	DisableFallbacks bool
+}
+
+// BuildCatalog 将 Config 与可选额外模型构建为 Solaris Provider 目录。
+// 始终保证主服务与每套备用服务拥有独立 providerId 与独立 credentialRef，绝不跨服务复用密钥。
+func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catalog {
+	cat := Catalog{
+		ReasoningEffort: strings.TrimSpace(cfg.ReasoningEffort),
+		creds:           make(map[string]credEntry),
+		modelOwners:     make(map[string][]string),
+	}
+
+	type providerDraft struct {
+		id         string
+		protocol   string
+		baseURL    string
+		apiKey     string
+		credRef    string
+		modelSpecs map[string]ExtraModel
+		modelOrder []string
+	}
+
+	var drafts []*providerDraft
+	byID := make(map[string]*providerDraft)
+
+	addModel := func(d *providerDraft, raw string, ctxTokens, maxOut uint64) {
+		m := strings.TrimSpace(raw)
+		if m == "" {
+			return
+		}
+		if cur, exists := d.modelSpecs[m]; exists {
+			if ctxTokens > cur.ContextTokens {
+				cur.ContextTokens = ctxTokens
+			}
+			if maxOut > cur.MaxOutputTokens {
+				cur.MaxOutputTokens = maxOut
+			}
+			d.modelSpecs[m] = cur
+			return
+		}
+		d.modelSpecs[m] = ExtraModel{
+			ProviderID:      d.id,
+			ModelID:         m,
+			ContextTokens:   cmp.Or(ctxTokens, DefaultContextTokens),
+			MaxOutputTokens: cmp.Or(maxOut, DefaultMaxOutputTokens),
+		}
+		d.modelOrder = append(d.modelOrder, m)
+	}
+
+	// 1. 主推理服务
+	if baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"); baseURL != "" {
+		d := &providerDraft{
+			id:         PrimaryProviderID,
+			protocol:   NormalizeProtocol(cfg.Protocol),
+			baseURL:    baseURL,
+			apiKey:     cfg.APIKey,
+			credRef:    CredentialRefPrimary,
+			modelSpecs: make(map[string]ExtraModel),
+		}
+		addModel(d, cfg.Model, 0, 0)
+		addModel(d, cfg.PiModel, 0, 0)
+		for m := range strings.SplitSeq(cfg.FallbackModels, ",") {
+			addModel(d, m, 0, 0)
+		}
+		drafts = append(drafts, d)
+		byID[d.id] = d
+	}
+
+	// 2. 最多 4 套已启用的备用推理服务
+	for _, p := range cfg.Providers {
+		baseURL := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
+		if !p.Enabled || p.ID == "" || baseURL == "" {
+			continue
+		}
+		pid := BackupProviderPrefix + p.ID
+		d := &providerDraft{
+			id:         pid,
+			protocol:   NormalizeProtocol(p.Protocol),
+			baseURL:    baseURL,
+			apiKey:     p.APIKey,
+			credRef:    CredentialRefBackupPrefix + p.ID,
+			modelSpecs: make(map[string]ExtraModel),
+		}
+		addModel(d, p.Model, 0, 0)
+		addModel(d, p.PiModel, 0, 0)
+		for m := range strings.SplitSeq(p.FallbackModels, ",") {
+			addModel(d, m, 0, 0)
+		}
+		drafts = append(drafts, d)
+		byID[d.id] = d
+	}
+
+	// 3. 挂载调用方补充的模型（例如视觉模型或历史会话模型）
+	for _, ex := range extra {
+		modelID := strings.TrimSpace(ex.ModelID)
+		if modelID == "" {
+			continue
+		}
+		targetPID := strings.TrimSpace(ex.ProviderID)
+		if targetPID == "" {
+			if pid, rest, ok := solarisagent.SplitModel(modelID); ok {
+				if _, exists := byID[pid]; exists {
+					targetPID = pid
+					modelID = rest
+				}
+			}
+		}
+		if targetPID == "" {
+			// 若某套备用服务已声明该模型，不强行复制到主服务，避免跨服务混用密钥。
+			for _, d := range drafts {
+				if _, has := d.modelSpecs[modelID]; has {
+					targetPID = d.id
+					break
+				}
+			}
+		}
+		if targetPID == "" {
+			if _, ok := byID[PrimaryProviderID]; ok {
+				targetPID = PrimaryProviderID
+			} else if len(drafts) > 0 {
+				targetPID = drafts[0].id
+			}
+		}
+		if d, ok := byID[targetPID]; ok {
+			addModel(d, modelID, ex.ContextTokens, ex.MaxOutputTokens)
+		}
+	}
+
+	// 4. 组装 Solaris Provider 声明（跳过没有任何模型的服务商，保证 ValidateProvider 通过）
+	for _, d := range drafts {
+		if len(d.modelOrder) == 0 {
+			continue
+		}
+		models := make([]map[string]any, 0, len(d.modelOrder))
+		for _, mid := range d.modelOrder {
+			spec := d.modelSpecs[mid]
+			entry := map[string]any{
+				"id":               mid,
+				"contextTokens":    cmp.Or(spec.ContextTokens, DefaultContextTokens),
+				"maxOutputTokens":  cmp.Or(spec.MaxOutputTokens, DefaultMaxOutputTokens),
+				"inputModalities":  []string{"text", "image"},
+				"reasoningEfforts": slices.Clone(solarisagent.ReasoningEfforts),
+			}
+			models = append(models, entry)
+			key := CatalogKey(d.id, mid)
+			cat.AllModels = append(cat.AllModels, key)
+			cat.modelOwners[mid] = append(cat.modelOwners[mid], key)
+		}
+
+		scheme := "bearer"
+		if d.protocol == ProtocolAnthropicMessages {
+			scheme = "x-api-key"
+		}
+		prov := map[string]any{
+			"id":      d.id,
+			"type":    d.protocol,
+			"baseUrl": d.baseURL,
+			"auth": map[string]any{
+				"scheme":        scheme,
+				"credentialRef": d.credRef,
+			},
+			"models": models,
+		}
+		if outputLimitField != "" && d.protocol == ProtocolChatCompletions {
+			prov["outputLimitField"] = outputLimitField
+		}
+		cat.Providers = append(cat.Providers, prov)
+		cat.creds[d.credRef] = credEntry{apiKey: d.apiKey}
+	}
+
+	// 5. 推导默认模型（优先主服务对应用途模型，其次备用服务，最后兜底目录首个模型）
+	if cands := cat.ResolveCandidates(cfg, CandidateOptions{Pi: false}); len(cands) > 0 {
+		cat.DefaultModel = cands[0]
+	} else if len(cat.AllModels) > 0 {
+		cat.DefaultModel = cat.AllModels[0]
+	}
+	if cands := cat.ResolveCandidates(cfg, CandidateOptions{Pi: true}); len(cands) > 0 {
+		cat.DefaultPiModel = cands[0]
+	} else {
+		cat.DefaultPiModel = cat.DefaultModel
+	}
+
+	// 6. 计算不含密钥的目录指纹
+	raw, _ := json.Marshal(cat.Providers)
+	sum := sha256.Sum256(raw)
+	cat.fingerprint = hex.EncodeToString(sum[:])
+
+	return cat
+}
+
+// ResolveCandidates 根据 Config 与用途解析有序、去重的 Solaris 目录模型键列表。
+// 当 PreferredModel 命中某套备用服务商时优先使用该服务商，避免拿主服务的地址和密钥去调用备用模型。
+func (c Catalog) ResolveCandidates(cfg Config, opts CandidateOptions) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	push := func(key string) {
+		if key == "" {
+			return
+		}
+		if !c.HasModel(key) {
+			return
+		}
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, key)
+	}
+
+	preferred := strings.TrimSpace(opts.PreferredModel)
+	if preferred != "" {
+		switch {
+		case c.HasModel(preferred):
+			push(preferred)
+		case len(c.modelOwners[preferred]) > 0:
+			// 若该模型同时存在主服务和备用服务，判断它是否属于主服务主/备模型；否则优先匹配其专属备用服务商。
+			primaryKey := CatalogKey(PrimaryProviderID, preferred)
+			if c.HasModel(primaryKey) && primaryOwnsModel(cfg, preferred) {
+				push(primaryKey)
+			} else {
+				for _, k := range c.modelOwners[preferred] {
+					push(k)
+				}
+			}
+		}
+		if opts.DisableFallbacks && len(out) > 0 {
+			return out
+		}
+	}
+
+	// 主服务按用途顺序：主模型 -> FallbackModels
+	primaryModel := strings.TrimSpace(cfg.Model)
+	if opts.Pi {
+		primaryModel = strings.TrimSpace(cfg.PiModel)
+	}
+	if primaryModel != "" {
+		push(CatalogKey(PrimaryProviderID, primaryModel))
+		if !opts.DisableFallbacks {
+			for m := range strings.SplitSeq(cfg.FallbackModels, ",") {
+				if m = strings.TrimSpace(m); m != "" {
+					push(CatalogKey(PrimaryProviderID, m))
+				}
+			}
+		}
+	} else if !opts.DisableFallbacks && preferred != "" {
+		// 会话指定了首选模型但主服务当前用途未配主模型时，仍保留主服务 FallbackModels。
+		for m := range strings.SplitSeq(cfg.FallbackModels, ",") {
+			if m = strings.TrimSpace(m); m != "" {
+				push(CatalogKey(PrimaryProviderID, m))
+			}
+		}
+	}
+
+	if opts.DisableFallbacks && len(out) > 0 {
+		return out
+	}
+
+	// 备用服务商按管理员保存顺序排列
+	for _, p := range cfg.Providers {
+		if !p.Enabled || p.ID == "" {
+			continue
+		}
+		pid := BackupProviderPrefix + p.ID
+		m := strings.TrimSpace(p.Model)
+		if opts.Pi {
+			m = strings.TrimSpace(p.PiModel)
+		}
+		if m == "" {
+			continue
+		}
+		push(CatalogKey(pid, m))
+		if !opts.DisableFallbacks {
+			for fm := range strings.SplitSeq(p.FallbackModels, ",") {
+				if fm = strings.TrimSpace(fm); fm != "" {
+					push(CatalogKey(pid, fm))
+				}
+			}
+		}
+	}
+
+	return out
+}
+
+func primaryOwnsModel(cfg Config, model string) bool {
+	if strings.TrimSpace(cfg.Model) == model || strings.TrimSpace(cfg.PiModel) == model {
+		return true
+	}
+	for fm := range strings.SplitSeq(cfg.FallbackModels, ",") {
+		if strings.TrimSpace(fm) == model {
+			return true
+		}
+	}
+	return false
+}

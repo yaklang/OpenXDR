@@ -27,7 +27,7 @@ See [autonomous response and self-protection](docs/autonomous-response-design.md
 |---|---|
 | Onboarding & collection | [Collection](docs/collection.md) · [Document import and host enrollment](docs/host-enrollment.md) |
 | Detection & noise reduction | [Detection](docs/detection.md) · [Temporal detection](docs/temporal-detection.md) · [Cross-host correlation](docs/attack-campaign-design.md) |
-| AI triage & inspections | [AI assistant and inspections](docs/pi-backend.md) · [AI-native architecture](docs/ai-native.md) |
+| AI triage & inspections | [AI runtime and inspections](docs/ai-runtime.md) · [AI-native architecture](docs/ai-native.md) |
 | Autonomous response & self-protection | [Autonomous response and self-protection](docs/autonomous-response-design.md) |
 | Assets, attack surface & vulnerabilities | [Asset map and attack surface](docs/asset-map.md) · [Software vulnerabilities](docs/vulns.md) |
 

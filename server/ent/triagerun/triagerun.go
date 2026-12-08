@@ -49,6 +49,16 @@ const (
 	FieldInputTokens = "input_tokens"
 	// FieldOutputTokens holds the string denoting the output_tokens field in the database.
 	FieldOutputTokens = "output_tokens"
+	// FieldCacheReadTokens holds the string denoting the cache_read_tokens field in the database.
+	FieldCacheReadTokens = "cache_read_tokens"
+	// FieldCacheWriteTokens holds the string denoting the cache_write_tokens field in the database.
+	FieldCacheWriteTokens = "cache_write_tokens"
+	// FieldReasoningTokens holds the string denoting the reasoning_tokens field in the database.
+	FieldReasoningTokens = "reasoning_tokens"
+	// FieldValidationBounces holds the string denoting the validation_bounces field in the database.
+	FieldValidationBounces = "validation_bounces"
+	// FieldDelegationCount holds the string denoting the delegation_count field in the database.
+	FieldDelegationCount = "delegation_count"
 	// Table holds the table name of the triagerun in the database.
 	Table = "triage_runs"
 )
@@ -73,6 +83,11 @@ var Columns = []string{
 	FieldToolDetails,
 	FieldInputTokens,
 	FieldOutputTokens,
+	FieldCacheReadTokens,
+	FieldCacheWriteTokens,
+	FieldReasoningTokens,
+	FieldValidationBounces,
+	FieldDelegationCount,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -108,6 +123,16 @@ var (
 	DefaultInputTokens int
 	// DefaultOutputTokens holds the default value on creation for the "output_tokens" field.
 	DefaultOutputTokens int
+	// DefaultCacheReadTokens holds the default value on creation for the "cache_read_tokens" field.
+	DefaultCacheReadTokens int
+	// DefaultCacheWriteTokens holds the default value on creation for the "cache_write_tokens" field.
+	DefaultCacheWriteTokens int
+	// DefaultReasoningTokens holds the default value on creation for the "reasoning_tokens" field.
+	DefaultReasoningTokens int
+	// DefaultValidationBounces holds the default value on creation for the "validation_bounces" field.
+	DefaultValidationBounces int
+	// DefaultDelegationCount holds the default value on creation for the "delegation_count" field.
+	DefaultDelegationCount int
 	// DefaultID holds the default value on creation for the "id" field.
 	DefaultID func() uuid.UUID
 )
@@ -226,4 +251,29 @@ func ByInputTokens(opts ...sql.OrderTermOption) OrderOption {
 // ByOutputTokens orders the results by the output_tokens field.
 func ByOutputTokens(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldOutputTokens, opts...).ToFunc()
+}
+
+// ByCacheReadTokens orders the results by the cache_read_tokens field.
+func ByCacheReadTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCacheReadTokens, opts...).ToFunc()
+}
+
+// ByCacheWriteTokens orders the results by the cache_write_tokens field.
+func ByCacheWriteTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCacheWriteTokens, opts...).ToFunc()
+}
+
+// ByReasoningTokens orders the results by the reasoning_tokens field.
+func ByReasoningTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldReasoningTokens, opts...).ToFunc()
+}
+
+// ByValidationBounces orders the results by the validation_bounces field.
+func ByValidationBounces(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldValidationBounces, opts...).ToFunc()
+}
+
+// ByDelegationCount orders the results by the delegation_count field.
+func ByDelegationCount(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDelegationCount, opts...).ToFunc()
 }

@@ -26,8 +26,13 @@ export function PublicDestList({ items, host, limit = 8 }: {
   const canChat = useCanChat()
   const handoff = useHandoff()
   const shown = all ? items : items.slice(0, limit)
-  const investigate = (d: PublicDest) => host?.groupId && handoff.start(host.groupId, [], t('investigateEgressTitle', { host: host.name, ip: d.ip }),
-    t('investigateEgressPrompt', { host: host.name, id: host.id, ip: d.ip, ports: d.ports.join(', '), process: d.processes?.join(', ') || '-' }))
+  const investigate = (d: PublicDest) => host?.groupId && handoff.start(
+    host.groupId,
+    [`asset:${host.id}`],
+    t('investigateEgressTitle', { host: host.name, ip: d.ip }),
+    t('investigateEgressPrompt', { host: host.name, id: host.id, ip: d.ip, ports: d.ports.join(', '), process: d.processes?.join(', ') || '-' }),
+    { kind: 'asset', id: host.id, label: `资产 · ${host.name}` },
+  )
 
   return (
     <div className="dest-list">

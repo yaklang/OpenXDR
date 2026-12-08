@@ -24,6 +24,12 @@ const (
 	FieldInput = "input"
 	// FieldOutput holds the string denoting the output field in the database.
 	FieldOutput = "output"
+	// FieldCacheRead holds the string denoting the cache_read field in the database.
+	FieldCacheRead = "cache_read"
+	// FieldCacheWrite holds the string denoting the cache_write field in the database.
+	FieldCacheWrite = "cache_write"
+	// FieldReasoning holds the string denoting the reasoning field in the database.
+	FieldReasoning = "reasoning"
 	// Table holds the table name of the aiusage in the database.
 	Table = "ai_usages"
 )
@@ -36,6 +42,9 @@ var Columns = []string{
 	FieldModel,
 	FieldInput,
 	FieldOutput,
+	FieldCacheRead,
+	FieldCacheWrite,
+	FieldReasoning,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -51,6 +60,12 @@ func ValidColumn(column string) bool {
 var (
 	// DefaultTs holds the default value on creation for the "ts" field.
 	DefaultTs func() time.Time
+	// DefaultCacheRead holds the default value on creation for the "cache_read" field.
+	DefaultCacheRead int
+	// DefaultCacheWrite holds the default value on creation for the "cache_write" field.
+	DefaultCacheWrite int
+	// DefaultReasoning holds the default value on creation for the "reasoning" field.
+	DefaultReasoning int
 	// DefaultID holds the default value on creation for the "id" field.
 	DefaultID func() uuid.UUID
 )
@@ -86,4 +101,19 @@ func ByInput(opts ...sql.OrderTermOption) OrderOption {
 // ByOutput orders the results by the output field.
 func ByOutput(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldOutput, opts...).ToFunc()
+}
+
+// ByCacheRead orders the results by the cache_read field.
+func ByCacheRead(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCacheRead, opts...).ToFunc()
+}
+
+// ByCacheWrite orders the results by the cache_write field.
+func ByCacheWrite(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCacheWrite, opts...).ToFunc()
+}
+
+// ByReasoning orders the results by the reasoning field.
+func ByReasoning(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldReasoning, opts...).ToFunc()
 }

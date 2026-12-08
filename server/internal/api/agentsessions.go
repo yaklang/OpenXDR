@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"openxdr/server/ent"
@@ -19,6 +20,7 @@ import (
 	"openxdr/server/ent/report"
 	"openxdr/server/ent/sessionmessage"
 	"openxdr/server/internal/agentchat"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/auth"
 )
 
@@ -137,19 +139,223 @@ func mapAgentSessions(mux *http.ServeMux, db *ent.Client, service *agentchat.Ser
 			return
 		}
 		var body struct {
-			Prompt string `json:"prompt"`
+			Prompt          string                     `json:"prompt"`
+			AttachedContext *agentchat.AttachedContext `json:"attachedContext"`
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&body) != nil || strings.TrimSpace(body.Prompt) == "" {
 			http.Error(w, "prompt 必填且不超过 64 KiB", 400)
 			return
 		}
-		// 运行在后台：请求只负责把会话切到 running，前端切页、断开都不影响；进度靠轮询会话与消息
-		if err := service.Start(r.Context(), session.ID, u, body.Prompt); err != nil {
+		// 运行在后台：请求只负责把会话切到 running，前端切页、断开都不影响；进度靠实时 SSE 与消息同步
+		if err := service.StartWithContext(r.Context(), session.ID, u, body.Prompt, body.AttachedContext); err != nil {
 			http.Error(w, err.Error(), 409)
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
 		writeJSON(w, map[string]any{"id": session.ID})
+	})
+	// 实时 SSE 事件流：推送增量 delta、工具执行态、TaskBoard、ask_user 交互与上下文压紧通知。
+	mux.HandleFunc("GET /api/agent-sessions/{id}/events", func(w http.ResponseWriter, r *http.Request) {
+		session, ok := getByPath(w, r, "id", "session", db.AgentSession.Get)
+		if !ok {
+			return
+		}
+		if !requireGroup(w, r, db, session.GroupID, "viewer") {
+			return
+		}
+		if service == nil {
+			http.Error(w, "AI 助手未启用", 503)
+			return
+		}
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "不支持流式输出", 500)
+			return
+		}
+		snap, ch, unsub, active := service.SubscribeEvents(r.Context(), session)
+		defer unsub()
+
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+
+		writeSSEFrame := func(ev agentchat.LiveEvent) bool {
+			raw, err := json.Marshal(ev)
+			if err != nil {
+				return false
+			}
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, raw); err != nil {
+				return false
+			}
+			flusher.Flush()
+			return true
+		}
+
+		if !writeSSEFrame(snap) || !active {
+			return
+		}
+		heartbeat := time.NewTicker(25 * time.Second)
+		defer heartbeat.Stop()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-heartbeat.C:
+				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+					return
+				}
+				flusher.Flush()
+			case ev, open := <-ch:
+				if !open {
+					return
+				}
+				if !writeSSEFrame(ev) {
+					return
+				}
+			}
+		}
+	})
+	// 中途纠偏（Solaris Steer）：对话运行中直接向模型注入新指导，无需中断停机。
+	mux.HandleFunc("POST /api/agent-sessions/{id}/steer", func(w http.ResponseWriter, r *http.Request) {
+		session, ok := getByPath(w, r, "id", "session", db.AgentSession.Get)
+		if !ok {
+			return
+		}
+		if !requireGroup(w, r, db, session.GroupID, "analyst") {
+			return
+		}
+		u := auth.From(r.Context())
+		if session.Initiator != u.Username {
+			http.Error(w, "只能引导自己发起的会话", 403)
+			return
+		}
+		if service == nil {
+			http.Error(w, "AI 助手未启用", 503)
+			return
+		}
+		var body struct {
+			Prompt string `json:"prompt"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&body) != nil || strings.TrimSpace(body.Prompt) == "" {
+			http.Error(w, "prompt 必填且不超过 16 KiB", 400)
+			return
+		}
+		if err := service.Steer(r.Context(), session.ID, u, body.Prompt); err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		writeJSON(w, map[string]any{"id": session.ID, "steered": true})
+	})
+	// 人机交互回复：回答运行中 AI 通过 Solaris ask_user 提出的澄清或决策问题。
+	mux.HandleFunc("POST /api/agent-sessions/{id}/interactions/{interactionId}", func(w http.ResponseWriter, r *http.Request) {
+		session, ok := getByPath(w, r, "id", "session", db.AgentSession.Get)
+		if !ok {
+			return
+		}
+		if !requireGroup(w, r, db, session.GroupID, "analyst") {
+			return
+		}
+		u := auth.From(r.Context())
+		if session.Initiator != u.Username && !auth.Allowed(auth.GroupRole(r.Context(), db, u, session.GroupID), "admin") {
+			http.Error(w, "无权回复该会话的提问", 403)
+			return
+		}
+		if service == nil {
+			http.Error(w, "AI 助手未启用", 503)
+			return
+		}
+		interactionID := strings.TrimSpace(r.PathValue("interactionId"))
+		if interactionID == "" {
+			http.Error(w, "interactionId 无效", 400)
+			return
+		}
+		var resolution map[string]any
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&resolution) != nil || len(resolution) == 0 {
+			http.Error(w, "回复内容必须是有效的 JSON 对象", 400)
+			return
+		}
+		rec, err := service.ResolveInteraction(r.Context(), session.ID, u, interactionID, resolution)
+		if err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		writeJSON(w, rec)
+	})
+	// 读取当前会话的 Solaris 任务看板（TaskBoard）。
+	mux.HandleFunc("GET /api/agent-sessions/{id}/tasks", func(w http.ResponseWriter, r *http.Request) {
+		session, ok := getByPath(w, r, "id", "session", db.AgentSession.Get)
+		if !ok {
+			return
+		}
+		if !requireGroup(w, r, db, session.GroupID, "viewer") {
+			return
+		}
+		if service == nil {
+			writeJSON(w, map[string]any{"items": []any{}})
+			return
+		}
+		tb, err := service.ReadTaskBoard(r.Context(), session.ID)
+		if err != nil || tb == nil {
+			writeJSON(w, map[string]any{"items": []any{}})
+			return
+		}
+		writeJSON(w, tb)
+	})
+	// 分片读取 Solaris 工具大输出产物（Artifact）。
+	mux.HandleFunc("GET /api/agent-sessions/{id}/artifacts/{ref}", func(w http.ResponseWriter, r *http.Request) {
+		session, ok := getByPath(w, r, "id", "session", db.AgentSession.Get)
+		if !ok {
+			return
+		}
+		if !requireGroup(w, r, db, session.GroupID, "viewer") {
+			return
+		}
+		if service == nil {
+			http.Error(w, "AI 助手未启用", 503)
+			return
+		}
+		ref := strings.TrimSpace(r.PathValue("ref"))
+		if ref == "" {
+			http.Error(w, "artifactRef 无效", 400)
+			return
+		}
+		var offset uint64
+		if raw := r.URL.Query().Get("offset"); raw != "" {
+			v, err := strconv.ParseUint(raw, 10, 64)
+			if err != nil {
+				http.Error(w, "offset 必须为非负整数", 400)
+				return
+			}
+			offset = v
+		}
+		limit := 65536
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil || v < 1 || v > 262144 {
+				http.Error(w, "limit 须为 1–262144 的整数", 400)
+				return
+			}
+			limit = v
+		}
+		sl, err := service.ReadArtifact(r.Context(), session.ID, ref, offset, limit)
+		if err != nil {
+			http.Error(w, err.Error(), 404)
+			return
+		}
+		writeJSON(w, map[string]any{
+			"artifactRef": sl.ArtifactRef,
+			"sha256":      sl.SHA256,
+			"kind":        sl.Kind,
+			"text":        airuntime.RedactSecretText(string(sl.Bytes)),
+			"offset":      sl.Offset,
+			"byteLength":  uint64(len(sl.Bytes)),
+			"nextOffset":  sl.Offset + uint64(len(sl.Bytes)),
+			"totalBytes":  sl.TotalBytes,
+			"done":        sl.Done,
+		})
 	})
 	// 停止：发起人或组 admin；只写停止请求，运行所在节点轮询到后收手，会话回到 idle 可接着问
 	mux.HandleFunc("POST /api/agent-sessions/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {

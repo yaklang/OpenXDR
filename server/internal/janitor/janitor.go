@@ -25,6 +25,7 @@ import (
 	"openxdr/server/ent/decoyobservation"
 	"openxdr/server/ent/event"
 	"openxdr/server/ent/session"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/authevents"
 	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/eventpart"
@@ -45,6 +46,9 @@ type Janitor struct {
 	// 的保留期（TEMPORAL_GAP_RETENTION_DAYS，默认 30 天，0 关闭）。与 Retention 相互独立：
 	// swap 移出热表的事件的 gap 不随事件退役 / 删除走，只能按诊断时间清（R6）。
 	GapRetention time.Duration
+	// AIRuntime 用于按 TTL 与磁盘软上限清理归档的 Solaris 会话目录（SOLARIS_SESSION_TTL_DAYS / SOLARIS_SESSION_MAX_MB）。
+	AIRuntime       *airuntime.Runtime
+	SessionMaxBytes int64
 }
 
 func (j *Janitor) Run(ctx context.Context) {
@@ -118,6 +122,12 @@ func (j *Janitor) Run(ctx context.Context) {
 				slog.Error("清理过期会话失败", "err", err)
 			} else if n > 0 {
 				slog.Info("清理过期会话", "deleted", n)
+			}
+			// 按 TTL 与磁盘软上限回收过期归档的 Solaris AI 会话（豁免未结案与待答问题事件）
+			if n, err := j.sweepAISessions(ctx, time.Now().UTC()); err != nil {
+				slog.Error("清理过期 AI 归档会话失败", "err", err)
+			} else if n > 0 {
+				slog.Info("清理过期 AI 归档会话", "pruned", n)
 			}
 		}
 	}

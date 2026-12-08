@@ -50,6 +50,16 @@ var investigationTools = []Tool{
 		},"required":["asset_id"]}`),
 }
 
+// isKnownInvestigationTool 判断是否为受管研判调查工具（用于 runTiming 与离线校验白名单）。
+func isKnownInvestigationTool(name string) bool {
+	switch name {
+	case "query_events", "query_event_raw", "query_event_context", "collect_endpoint_evidence", "host_alerts", "process_lineage", "process_baseline", "ask_controller":
+		return true
+	default:
+		return false
+	}
+}
+
 // 查库的工具 15 秒足够；端点取证要评审、下发并等主机执行完，另给 30 秒
 const toolTimeout, evidenceToolTimeout = 15 * time.Second, 30 * time.Second
 
@@ -67,11 +77,9 @@ func (e *Engine) execTool(ctx context.Context, name, args string) string {
 	defer cancel()
 	defer func() {
 		if run := timingFrom(ctx); run != nil {
-			run.toolCalls++
 			elapsed := time.Since(started).Milliseconds()
-			run.toolMS += elapsed
 			tool := name
-			if tool != "query_events" && tool != "query_event_raw" && tool != "query_event_context" && tool != "collect_endpoint_evidence" && tool != "host_alerts" && tool != "process_lineage" && tool != "process_baseline" {
+			if !isKnownInvestigationTool(tool) {
 				tool = "unknown"
 			}
 			detail := map[string]any{"tool": tool, "duration_ms": elapsed, "failed": failed}
@@ -83,10 +91,7 @@ func (e *Engine) execTool(ctx context.Context, name, args string) string {
 					detail["truncated"] = v
 				}
 			}
-			run.tools = append(run.tools, detail)
-			if failed {
-				run.toolErrors++
-			}
+			run.recordTool(detail, elapsed, failed)
 		}
 	}()
 	var err error
@@ -106,6 +111,8 @@ func (e *Engine) execTool(ctx context.Context, name, args string) string {
 			return e.toolProcessLineage(ctx, args)
 		case "host_alerts":
 			return e.toolHostAlerts(ctx, args)
+		case "ask_controller":
+			return e.toolAskController(ctx, args)
 		default:
 			return nil, fmt.Errorf("未知工具 %s", name)
 		}

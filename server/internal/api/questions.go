@@ -444,6 +444,16 @@ func registerQuestionRoutes(mux *http.ServeMux, db *ent.Client) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		// 管理员作答落库后，立即推进关联未结案事件的自治跟进时钟，唤醒已保活的 Solaris 研判会话复用缓存重评。
+		if len(q.IncidentIds) > 0 {
+			_, _ = db.Incident.Update().
+				Where(
+					incident.IDIn(q.IncidentIds...),
+					incident.StatusIn("open", "triaged"),
+				).
+				SetWorkNextCheckAt(time.Now().UTC()).
+				Save(r.Context())
+		}
 		res := map[string]any{"requeuedFindings": out.Findings, "siblingsAnswered": siblings}
 		if out.Fact != nil {
 			res["factRef"] = facts.Ref("F", out.Fact.ID)

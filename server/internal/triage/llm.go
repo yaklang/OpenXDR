@@ -71,6 +71,14 @@ func (l *LLM) Enabled() bool {
 	return model != ""
 }
 
+// Timeout 返回配置的推理请求超时时长（默认 120 秒）。
+func (l *LLM) Timeout() time.Duration {
+	if l != nil && l.http != nil && l.http.Timeout > 0 {
+		return l.http.Timeout
+	}
+	return 120 * time.Second
+}
+
 // Message OpenAI chat 消息。工具调用往返都用它承载。
 type Message struct {
 	FinishReason string        `json:"-"`

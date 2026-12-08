@@ -46,9 +46,15 @@ func (s *Service) startTaskLease(ctx context.Context, session *ent.AgentSession)
 	if !deadline.After(now) {
 		return nil, uuid.Nil, nil, errTaskLeaseLost
 	}
-	n, err := s.DB.AgentSession.Update().Where(agentsession.IDEQ(session.ID), agentsession.GroupIDEQ(session.GroupID), agentsession.KindEQ("task"),
+	upd := s.DB.AgentSession.Update().Where(agentsession.IDEQ(session.ID), agentsession.GroupIDEQ(session.GroupID), agentsession.KindEQ("task"),
 		agentsession.InitiatorEQ(commandgate.SystemActor), agentsession.StatusEQ("running"), agentsession.RunOwnerIsNil(), agentsession.CancelRequestedAtIsNil()).
-		SetRunOwner(owner).SetRunDeadlineAt(deadline).SetRunExpiresAt(leaseEnd(now, deadline)).SetRunReplaySafe(true).Save(ctx)
+		SetRunOwner(owner).SetRunDeadlineAt(deadline).SetRunExpiresAt(leaseEnd(now, deadline)).SetRunReplaySafe(true)
+	if s.AIRuntime != nil {
+		if nodeID := s.AIRuntime.Accessor().NodeID(); nodeID != "" {
+			upd.SetOwnerNodeID(nodeID)
+		}
+	}
+	n, err := upd.Save(ctx)
 	if err != nil {
 		return nil, uuid.Nil, nil, err
 	}
@@ -204,7 +210,7 @@ func (s *Service) guardTool(ctx context.Context, prior *ent.AgentSession, name s
 
 func replaySafeTool(name string) bool {
 	switch name {
-	case "query", "command_status", "memories", "repair_capabilities":
+	case "query", "command_status", "memories", "repair_capabilities", "sandbox_exec":
 		return true
 	default:
 		return false

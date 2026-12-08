@@ -47,7 +47,7 @@ export function useGlobalKeys({ palette, help, sider }: { palette: () => void; h
     '/': palette,
     '?': help,
     '[': sider,
-    n: () => navigate('/chat'),
+    n: () => window.dispatchEvent(new CustomEvent('openxdr:open-copilot')),
     ...Object.fromEntries(Object.entries(go).map(([k, fn]) => [k, after(fn)])),
   })
 }

@@ -53,7 +53,17 @@ type TriageRun struct {
 	InputTokens int `json:"input_tokens,omitempty"`
 	// OutputTokens holds the value of the "output_tokens" field.
 	OutputTokens int `json:"output_tokens,omitempty"`
-	selectValues sql.SelectValues
+	// CacheReadTokens holds the value of the "cache_read_tokens" field.
+	CacheReadTokens int `json:"cache_read_tokens,omitempty"`
+	// CacheWriteTokens holds the value of the "cache_write_tokens" field.
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
+	// ReasoningTokens holds the value of the "reasoning_tokens" field.
+	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	// ValidationBounces holds the value of the "validation_bounces" field.
+	ValidationBounces int `json:"validation_bounces,omitempty"`
+	// DelegationCount holds the value of the "delegation_count" field.
+	DelegationCount int `json:"delegation_count,omitempty"`
+	selectValues    sql.SelectValues
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -63,7 +73,7 @@ func (*TriageRun) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case triagerun.FieldToolDetails:
 			values[i] = new([]byte)
-		case triagerun.FieldDurationMs, triagerun.FieldModelMs, triagerun.FieldToolMs, triagerun.FieldModelCalls, triagerun.FieldToolCalls, triagerun.FieldToolErrors, triagerun.FieldInputTokens, triagerun.FieldOutputTokens:
+		case triagerun.FieldDurationMs, triagerun.FieldModelMs, triagerun.FieldToolMs, triagerun.FieldModelCalls, triagerun.FieldToolCalls, triagerun.FieldToolErrors, triagerun.FieldInputTokens, triagerun.FieldOutputTokens, triagerun.FieldCacheReadTokens, triagerun.FieldCacheWriteTokens, triagerun.FieldReasoningTokens, triagerun.FieldValidationBounces, triagerun.FieldDelegationCount:
 			values[i] = new(sql.NullInt64)
 		case triagerun.FieldTrigger, triagerun.FieldStatus, triagerun.FieldModel, triagerun.FieldErrorCode:
 			values[i] = new(sql.NullString)
@@ -198,6 +208,36 @@ func (_m *TriageRun) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.OutputTokens = int(value.Int64)
 			}
+		case triagerun.FieldCacheReadTokens:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field cache_read_tokens", values[i])
+			} else if value.Valid {
+				_m.CacheReadTokens = int(value.Int64)
+			}
+		case triagerun.FieldCacheWriteTokens:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field cache_write_tokens", values[i])
+			} else if value.Valid {
+				_m.CacheWriteTokens = int(value.Int64)
+			}
+		case triagerun.FieldReasoningTokens:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field reasoning_tokens", values[i])
+			} else if value.Valid {
+				_m.ReasoningTokens = int(value.Int64)
+			}
+		case triagerun.FieldValidationBounces:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field validation_bounces", values[i])
+			} else if value.Valid {
+				_m.ValidationBounces = int(value.Int64)
+			}
+		case triagerun.FieldDelegationCount:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field delegation_count", values[i])
+			} else if value.Valid {
+				_m.DelegationCount = int(value.Int64)
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -288,6 +328,21 @@ func (_m *TriageRun) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("output_tokens=")
 	builder.WriteString(fmt.Sprintf("%v", _m.OutputTokens))
+	builder.WriteString(", ")
+	builder.WriteString("cache_read_tokens=")
+	builder.WriteString(fmt.Sprintf("%v", _m.CacheReadTokens))
+	builder.WriteString(", ")
+	builder.WriteString("cache_write_tokens=")
+	builder.WriteString(fmt.Sprintf("%v", _m.CacheWriteTokens))
+	builder.WriteString(", ")
+	builder.WriteString("reasoning_tokens=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ReasoningTokens))
+	builder.WriteString(", ")
+	builder.WriteString("validation_bounces=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ValidationBounces))
+	builder.WriteString(", ")
+	builder.WriteString("delegation_count=")
+	builder.WriteString(fmt.Sprintf("%v", _m.DelegationCount))
 	builder.WriteByte(')')
 	return builder.String()
 }

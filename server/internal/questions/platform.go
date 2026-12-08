@@ -201,8 +201,8 @@ func assetComponentRoles(a *ent.Asset) (roles []string, containerAddrs []string)
 				case name == "openxdr-witness" || strings.HasPrefix(name, "openxdr-witness-"):
 					addRole("OpenXDR NATS/etcd 见证节点")
 					matched = true
-				case name == "openxdr-pi-sandbox" || strings.HasPrefix(name, "openxdr-pi-sandbox-"):
-					addRole("OpenXDR Pi 沙箱容器")
+				case name == "openxdr-sandbox" || strings.HasPrefix(name, "openxdr-sandbox-") || strings.HasPrefix(name, "openxdr-sbx-exec-") || name == "openxdr-pi-sandbox" || strings.HasPrefix(name, "openxdr-pi-sandbox-"):
+					addRole("OpenXDR 离线沙箱容器")
 					matched = true
 				case name == "openxdr-server" || strings.HasPrefix(name, "openxdr-server-") || strings.HasPrefix(name, "openxdr-ha-"):
 					addRole("OpenXDR 平台服务容器")

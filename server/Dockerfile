@@ -29,23 +29,16 @@ RUN mkdir /dist
 FROM alpine:3.22.6 AS ipdb
 RUN mkdir /ipdb
 
-# Pi 运行时：server 为每个会话拉起的 Node 子进程。依赖是纯 JS（不跑安装脚本），在构建机上装；
-# node 二进制取目标架构镜像里的。npm ci 会先清掉拷进来的 node_modules
-FROM node:22.23.3-alpine3.23 AS node-bin
-
-FROM --platform=$BUILDPLATFORM node:22.23.3-alpine3.23 AS pi-runtime
-WORKDIR /pi-runtime
-COPY server/pi-runtime/package.json server/pi-runtime/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --ignore-scripts
-COPY server/pi-runtime/ ./
-
 FROM alpine:3.22.6
-# node 依赖 libstdc++；chromium + 中文字体渲染报告，Poppler 将 PDF 页面渲染为视觉模型输入
+# AI 工作流由进程内 Go Solaris Agent 运行时承载，不再打包 Node.js 或 pi-runtime；
+# chromium + 中文字体渲染报告，Poppler 将 PDF 页面渲染为视觉模型输入
 # 国内构建可传 ALPINE_MIRROR（如 https://mirrors.ustc.edu.cn），默认官方源
 ARG ALPINE_MIRROR=
 RUN if [ -n "$ALPINE_MIRROR" ]; then sed -i -E "s#https?://dl-cdn.alpinelinux.org#$ALPINE_MIRROR#" /etc/apk/repositories; fi && \
-    apk add --no-cache libstdc++ chromium font-noto-cjk poppler-utils && adduser -D -u 10001 openxdr && \
-    mkdir -p /run/openxdr/deception && chown openxdr:openxdr /run/openxdr/deception && chmod 700 /run/openxdr/deception
+    apk add --no-cache chromium font-noto-cjk poppler-utils && adduser -D -u 10001 openxdr && \
+    mkdir -p /run/openxdr/deception /var/lib/openxdr/solaris && \
+    chown openxdr:openxdr /run/openxdr/deception /var/lib/openxdr/solaris && \
+    chmod 700 /run/openxdr/deception /var/lib/openxdr/solaris
 COPY --from=build /openxdr-server /usr/local/bin/openxdr-server
 COPY --from=build /openxdr-gencerts /usr/local/bin/openxdr-gencerts
 COPY --from=build /openxdr-ipdb /usr/local/bin/openxdr-ipdb
@@ -57,9 +50,7 @@ COPY tasks/ /opt/openxdr/tasks/
 COPY temporal-rules/ /opt/openxdr/temporal-rules/
 COPY --from=agents /dist/ /opt/openxdr/dist/
 COPY --from=ipdb /ipdb/ /opt/openxdr/ipdb/
-ENV RULES_PATH=/opt/openxdr/rules TASKS_PATH=/opt/openxdr/tasks AGENT_DIST_DIR=/opt/openxdr/dist IPDB_DIR=/opt/openxdr/ipdb
-COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node
-COPY --from=pi-runtime /pi-runtime /app/pi-runtime
+ENV RULES_PATH=/opt/openxdr/rules TASKS_PATH=/opt/openxdr/tasks AGENT_DIST_DIR=/opt/openxdr/dist IPDB_DIR=/opt/openxdr/ipdb SOLARIS_DATA_DIR=/var/lib/openxdr/solaris
 USER openxdr
 EXPOSE 8080 8081
 ENTRYPOINT ["openxdr-server"]

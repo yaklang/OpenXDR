@@ -5,6 +5,7 @@ import { App, Button, Descriptions, Input, Segmented, Select, Space, Table, Tag,
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { batchSetFindingStatus, fetchFindingsPage, setFindingStatus, type FindingRow } from '../api'
+import { useCopilotContext } from '../app/copilot'
 import { useCanAct, useSession } from '../app/session'
 import { useCanChat, useHandoff } from '../components/Handoff'
 import { HostLink } from '../components/HostLink'
@@ -15,6 +16,7 @@ import { ResolveModal } from '../components/ResolveModal'
 import { CommandDetailDrawer } from '../components/CommandDetailDrawer'
 import { RefTag } from '../components/ControlRefs'
 import { FindingDecisionPanel } from '../components/FindingDecisionPanel'
+import { SessionRecordLink } from '../components/SessionRecordLink'
 import { errText, fmtTime } from '../components/format'
 import { useI18n, type MsgKey } from '../i18n'
 
@@ -96,7 +98,7 @@ function FindingWorkDetails({ finding: f, onCommand }: { finding: FindingRow; on
       {!!w.depends_on?.length && <Descriptions.Item label={t('findingWorkDependencies')}><Space wrap>{w.depends_on.map(id => <Link key={id} to={`/findings?ids=${id}`}>{id}</Link>)}</Space></Descriptions.Item>}
       {w.last_wake_reason && <Descriptions.Item label={t('findingWorkLastWake')}>{reasons[w.last_wake_reason] ?? w.last_wake_reason}</Descriptions.Item>}
       {w.wake_on && <Descriptions.Item label={t('incidentWorkWake')}>{wake[w.wake_on] ?? w.wake_on}</Descriptions.Item>}
-      {f.workSessionId && <Descriptions.Item label={t('findingWorkSession')}><Link to={`/chat/${f.workSessionId}`}>{t('openSession')}</Link></Descriptions.Item>}
+      {f.workSessionId && <Descriptions.Item label={t('findingWorkSession')}><SessionRecordLink sessionId={f.workSessionId} /></Descriptions.Item>}
       {!!w.evidence_commands?.length && <Descriptions.Item label={t('findingWorkEvidence')}><Space wrap>{w.evidence_commands.map((id, index) => <Button type="link" size="small" key={id} onClick={() => onCommand(id)}>{index + 1}. {t('commandViewDetail')}</Button>)}</Space></Descriptions.Item>}
     </Descriptions>
     <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>{t('findingWorkHint')}</Typography.Paragraph>
@@ -124,6 +126,7 @@ export function FindingsPage() {
   const [acting, setActing] = useState<{ rows: FindingRow[]; next: 'resolved' | 'ignored' } | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
   const [selectedKeys, setSelected] = useState<string[]>([])
+  const [expandedKeys, setExpandedKeys] = useState<string[]>([])
   const canChat = useCanChat()
   const handoff = useHandoff()
   const { data, isPending, isError, error, refetch, dataUpdatedAt, isFetching } = useQuery({
@@ -176,7 +179,16 @@ export function FindingsPage() {
     }
   }
 
-  useEffect(() => { setSelected([]); setActing(null); setCommandId(null) }, [status, workOwner, ids, page])
+  useEffect(() => { setSelected([]); setExpandedKeys([]); setActing(null); setCommandId(null) }, [status, workOwner, ids, page])
+  const activeFinding = useMemo(() => {
+    const focusId = expandedKeys[expandedKeys.length - 1] ?? (selectedKeys.length === 1 ? selectedKeys[0] : undefined)
+    return focusId ? rows.find(f => f.id === focusId) ?? null : null
+  }, [expandedKeys, selectedKeys, rows])
+  useCopilotContext(activeFinding ? {
+    kind: 'finding',
+    id: activeFinding.id,
+    label: `待办 · ${activeFinding.hostname ? `${activeFinding.hostname} · ` : ''}${activeFinding.title}`,
+  } : null)
   const selectable = (f: FindingRow) => canAct(f.groupId) || (f.status === 'open' && canChat(f.groupId))
   const selectedRows = rows.filter(f => selectedKeys.includes(f.id) && selectable(f))
   const selected = selectedRows.map(f => f.id)
@@ -184,9 +196,27 @@ export function FindingsPage() {
   const closedActable = selectedRows.filter(f => f.status !== 'open' && canAct(f.groupId))
   const handoffPicked = selectedRows.filter(f => f.status === 'open' && canChat(f.groupId))
   const sameGroup = handoffPicked.length > 0 && handoffPicked.every(f => f.groupId === handoffPicked[0].groupId)
-  const handTo = (list: FindingRow[]) => handoff.start(list[0].groupId, list.map(f => `finding:${f.id}`),
-    list.length === 1 ? t('handoffFindingTitle', { title: list[0].title }) : t('handoffFindingsTitle', { n: list.length }),
-    t('handoffFindingPrompt'))
+  const handTo = (list: FindingRow[]) => {
+    const first = list[0]
+    if (!first) return
+    if (list.length === 1) {
+      handoff.start(
+        first.groupId,
+        [`finding:${first.id}`],
+        t('handoffFindingTitle', { title: first.title }),
+        t('handoffFindingPrompt'),
+      )
+      return
+    }
+    const items = list.map(f => `- ${f.hostname ? `[${f.hostname}] ` : ''}${f.title}（ID: ${f.id}）`).join('\n')
+    handoff.start(
+      first.groupId,
+      list.map(f => `finding:${f.id}`),
+      t('handoffFindingsTitle', { n: list.length }),
+      t('handoffFindingsPrompt', { n: list.length, items }),
+      null,
+    )
+  }
 
   return (
     <Page title={t('navFindings')} subtitle={t('findingsSubtitle')}>
@@ -272,11 +302,15 @@ export function FindingsPage() {
           dataSource={rows}
           pagination={{ current: page, pageSize: 20, total: hasClientFilter ? rows.length : data?.total, showSizeChanger: false, hideOnSinglePage: true, onChange: p => { setSelected([]); setParams(prev => { const next = new URLSearchParams(prev); next.set('page', String(p)); return next }) } }}
           locale={{ emptyText: <EmptyHint title={t(hasClientFilter ? 'noMatch' : 'noFindings')} hint={hasClientFilter ? undefined : t('noFindingsHint')} action={hasClientFilter ? undefined : <Link to="/tasks">{t('goTasks')}</Link>} /> }}
-          expandable={{ expandedRowRender: f => <div className="ev-expand">
-            <pre className="json-block" style={{ whiteSpace: 'pre-wrap' }}>{f.detail || '-'}</pre>
-            <FindingWorkDetails finding={f} onCommand={setCommandId} />
-            <FindingDecisionPanel finding={f} />
-          </div> }}
+          expandable={{
+            expandedRowKeys: expandedKeys,
+            onExpandedRowsChange: keys => setExpandedKeys(keys as string[]),
+            expandedRowRender: f => <div className="ev-expand">
+              <pre className="json-block" style={{ whiteSpace: 'pre-wrap' }}>{f.detail || '-'}</pre>
+              <FindingWorkDetails finding={f} onCommand={setCommandId} />
+              <FindingDecisionPanel finding={f} />
+            </div>,
+          }}
           columns={[
             { title: t('thSeverity'), dataIndex: 'severity', width: 95, sorter: (a, b) => SEVERITY[a.severity].rank - SEVERITY[b.severity].rank, render: (v: FindingRow['severity']) => <Tag color={SEVERITY[v]?.color}>{t(SEVERITY[v]?.key ?? 'sev1')}</Tag> },
             { title: t('thTitle'), dataIndex: 'title', sorter: (a, b) => a.title.localeCompare(b.title), render: (v, f) => <Space orientation="vertical" size={0} style={{ width: '100%', overflowWrap: 'anywhere' }}><span>{v}</span><Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>{f.key}</Typography.Text></Space> },
@@ -295,11 +329,10 @@ export function FindingsPage() {
               ),
             },
             {
-              title: t('actions'), width: 300, fixed: wideTable ? 'right' : undefined,
+              title: t('actions'), width: 256, fixed: wideTable ? 'right' : undefined,
               render: (_, f) => (
                 <TableActions>
-                  {f.sessionId && <Link to={`/chat/${f.sessionId}`}>{t('openSession')}</Link>}
-                  {canChat(f.groupId) && f.status === 'open' && <Button size="small" icon={<RobotOutlined />} onClick={() => handTo([f])}>AI</Button>}
+                  {f.sessionId && <SessionRecordLink sessionId={f.sessionId} />}
                   {canAct(f.groupId) && f.status === 'open' && <Button size="small" onClick={() => setActing({ rows: [f], next: 'resolved' })}>{t('markResolved')}</Button>}
                   {canAct(f.groupId) && f.status === 'open' && <Button size="small" onClick={() => setActing({ rows: [f], next: 'ignored' })}>{t('markIgnored')}</Button>}
                   {canAct(f.groupId) && f.status !== 'open' && <Button size="small" onClick={() => change(f, 'open')}>{t('reopen')}</Button>}

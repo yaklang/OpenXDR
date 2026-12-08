@@ -27,7 +27,7 @@ export function GettingStarted() {
     { title: 'gsHost', desc: 'gsHostDesc', done: (assets.data ?? []).length > 0, go: () => navigate('/assets') },
     { title: 'gsAssign', desc: 'gsAssignDesc', done: (assets.data ?? []).some(a => a.groupId), go: () => navigate('/assets') },
     { title: 'gsNotify', desc: 'gsNotifyDesc', done: !!notify.data?.url, go: () => navigate('/settings') },
-    { title: 'gsChat', desc: 'gsChatDesc', done: (sessions.data ?? []).length > 0, go: () => navigate('/chat') },
+    { title: 'gsChat', desc: 'gsChatDesc', done: (sessions.data ?? []).length > 0, go: () => window.dispatchEvent(new CustomEvent('openxdr:open-copilot')) },
     { title: 'gsTour', desc: 'gsTourDesc', done: tour.done, go: tour.start },
   ]
   const done = steps.filter(s => s.done).length

@@ -49,7 +49,9 @@ type AgentSession struct {
 	Subjects []string `json:"subjects,omitempty"`
 	// CancelRequestedAt holds the value of the "cancel_requested_at" field.
 	CancelRequestedAt *time.Time `json:"cancel_requested_at,omitempty"`
-	selectValues      sql.SelectValues
+	// OwnerNodeID holds the value of the "owner_node_id" field.
+	OwnerNodeID  *string `json:"owner_node_id,omitempty"`
+	selectValues sql.SelectValues
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -63,7 +65,7 @@ func (*AgentSession) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case agentsession.FieldRunReplaySafe:
 			values[i] = new(sql.NullBool)
-		case agentsession.FieldKind, agentsession.FieldInitiator, agentsession.FieldModel, agentsession.FieldTitle, agentsession.FieldStatus, agentsession.FieldError:
+		case agentsession.FieldKind, agentsession.FieldInitiator, agentsession.FieldModel, agentsession.FieldTitle, agentsession.FieldStatus, agentsession.FieldError, agentsession.FieldOwnerNodeID:
 			values[i] = new(sql.NullString)
 		case agentsession.FieldCreatedAt, agentsession.FieldFinishedAt, agentsession.FieldRunExpiresAt, agentsession.FieldRunDeadlineAt, agentsession.FieldCancelRequestedAt:
 			values[i] = new(sql.NullTime)
@@ -189,6 +191,13 @@ func (_m *AgentSession) assignValues(columns []string, values []any) error {
 				_m.CancelRequestedAt = new(time.Time)
 				*_m.CancelRequestedAt = value.Time
 			}
+		case agentsession.FieldOwnerNodeID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field owner_node_id", values[i])
+			} else if value.Valid {
+				_m.OwnerNodeID = new(string)
+				*_m.OwnerNodeID = value.String
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -282,6 +291,11 @@ func (_m *AgentSession) String() string {
 	if v := _m.CancelRequestedAt; v != nil {
 		builder.WriteString("cancel_requested_at=")
 		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := _m.OwnerNodeID; v != nil {
+		builder.WriteString("owner_node_id=")
+		builder.WriteString(*v)
 	}
 	builder.WriteByte(')')
 	return builder.String()

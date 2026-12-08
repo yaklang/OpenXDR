@@ -11,12 +11,13 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
-  createAgentSession, fetchAgentConfig, fetchAssets, fetchCommandsPage, fetchFindingsPage, fetchIncidents, parkAsset, restoreAsset, retireAsset, saveAgentConfig, uninstallAgent, searchEvents, unparkAsset,
+  fetchAgentConfig, fetchAssets, fetchCommandsPage, fetchFindingsPage, fetchIncidents, parkAsset, restoreAsset, retireAsset, saveAgentConfig, uninstallAgent, searchEvents, unparkAsset,
   type AgentConfig, type CommandRow, type EventRow, type FindingRow, type IncidentSummary,
 } from '../api'
 import { useRemember } from '../app/recent'
 import { saveQueue } from '../components/incidentQueue'
 import { useRowLink } from '../components/rowLink'
+import { useCopilot, useCopilotContext } from '../app/copilot'
 import { useCanActIn, useSession } from '../app/session'
 import { CommandDetailDrawer } from '../components/CommandDetailDrawer'
 import { CommandVerificationDrawer } from '../components/CommandVerificationDrawer'
@@ -131,8 +132,8 @@ function AssetDetail() {
   const navigate = useNavigate()
   const client = useQueryClient()
   const { message, modal } = App.useApp()
-  const { groups, isAdmin } = useSession()
-  const [starting, setStarting] = useState(false)
+  const { groups, isAdmin, setGroupId } = useSession()
+  const copilot = useCopilot()
   const [showSideProfile, setShowSideProfile] = useState(true)
   // 从攻击面等处带 ?tab= 进来时直接打开对应标签
   const [params, setParams] = useSearchParams()
@@ -227,6 +228,8 @@ function AssetDetail() {
     }
     return items
   }, [events.data?.items, eventClass, eventQ, t])
+
+  useCopilotContext(asset ? { kind: 'asset', id: asset.id, label: asset.hostname } : null)
 
   if (assets.isPending) return <Skeleton active style={{ marginTop: 24 }} />
   if (assets.isError) return <LoadError error={assets.error} onRetry={() => assets.refetch()} />
@@ -359,19 +362,15 @@ function AssetDetail() {
     },
   })
 
-  // 一键排查：在主机所在组新建对话，把主机名预填进提问
-  const investigate = async () => {
+  // 带入 Copilot 排查：切换至本主机所属组，附着主机上下文并预填只读排查草稿，由人工审阅后再发送
+  const investigate = () => {
     if (!asset.groupId) return
-    setStarting(true)
-    try {
-      const s = await createAgentSession({ groupId: asset.groupId, title: t('investigateTitle', { host: asset.hostname }) })
-      client.invalidateQueries({ queryKey: ['sessions', asset.groupId] })
-      navigate(`/chat/${s.id}?prompt=${encodeURIComponent(t('investigatePrompt', { host: asset.hostname }))}`)
-    } catch (e) {
-      message.error(errText(e, t))
-    } finally {
-      setStarting(false)
-    }
+    setGroupId(asset.groupId)
+    copilot.openCopilot({
+      sessionId: null,
+      attached: { kind: 'asset', id: asset.id, label: `资产 · ${asset.hostname}` },
+      prompt: t('investigatePrompt', { host: asset.hostname }),
+    })
   }
 
   return (
@@ -382,7 +381,7 @@ function AssetDetail() {
       extra={
         <Space wrap>
           <Button icon={<SearchOutlined />} onClick={() => navigate(`/events?assetId=${asset.id}`)}>{t('openInEvents')}</Button>
-          {canChat && asset.groupId && !asset.retiredAt && <Button type="primary" icon={<RobotOutlined />} loading={starting} onClick={investigate}>{t('investigateHost')}</Button>}
+          {canChat && asset.groupId && !asset.retiredAt && <Button type="primary" icon={<RobotOutlined />} onClick={investigate}>{t('investigateHost')}</Button>}
           {groupAdmin && !asset.retiredAt && (asset.parkedAt
             ? <Button onClick={unpark}>{t('unparkHost')}</Button>
             : <Button onClick={park}>{t('parkHost')}</Button>)}

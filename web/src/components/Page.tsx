@@ -18,7 +18,7 @@ export function Page({ title, subtitle, extra, crumb, children }: {
   const { pathname } = useLocation()
   const { group, page } = crumbsOf(pathname)
   const items = [
-    { title: <Link to="/chat" aria-label={t('backHome')}><HomeOutlined /></Link> },
+    { title: <Link to="/overview" aria-label={t('backHome')}><HomeOutlined /></Link> },
     ...(group ? [{ title: t(group) }] : []),
     ...(page ? [{ title: crumb ? <Link to={page.path}>{t(page.key)}</Link> : t(page.key) }] : []),
     ...(crumb ? [{ title: crumb }] : []),

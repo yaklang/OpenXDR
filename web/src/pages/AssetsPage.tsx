@@ -156,8 +156,19 @@ export function AssetsPage() {
   const picked = (data ?? []).filter(a => selected.includes(a.id))
   const pickedGroup = picked[0]?.groupId
   const sameGroup = picked.length > 0 && picked.every(a => a.groupId && a.groupId === pickedGroup)
-  const handTo = () => handoff.start(pickedGroup!, [], t('handoffHostsTitle', { n: picked.length }),
-    t('handoffHostsPrompt', { hosts: picked.map(a => `${a.hostname} (${a.id})`).join(', ') }))
+  const handTo = () => {
+    if (!pickedGroup || picked.length === 0) return
+    const attached = picked.length === 1
+      ? { kind: 'asset' as const, id: picked[0].id, label: `资产 · ${picked[0].hostname}` }
+      : null
+    handoff.start(
+      pickedGroup,
+      picked.length === 1 ? [`asset:${picked[0].id}`] : [],
+      t('handoffHostsTitle', { n: picked.length }),
+      t('handoffHostsPrompt', { hosts: picked.map(a => `${a.hostname} (${a.id})`).join(', ') }),
+      attached,
+    )
+  }
   const moveMany = (target: string) => modal.confirm({
     title: t('regroupManyConfirm', { n: picked.length }),
     content: picked.some(a => a.groupId) ? t('regroupLeaveMany') : undefined,
@@ -212,7 +223,7 @@ export function AssetsPage() {
                 <Typography.Text type="secondary">{t('batchSelected', { n: selected.length })}</Typography.Text>
                 <Tooltip title={!sameGroup ? t('handoffSameGroup') : picked.length > 10 ? t('handoffMax') : undefined}>
                   <Button size="small" type="primary" icon={<RobotOutlined />} loading={handoff.busy}
-                    disabled={!sameGroup || picked.length > 10 || !canChat(pickedGroup)} onClick={handTo}>{t('handoffToAI')}</Button>
+                    disabled={!sameGroup || picked.length > 10 || !canChat(pickedGroup)} onClick={handTo}>{t('handoffHostsToAI')}</Button>
                 </Tooltip>
                 {canWrite && <Button size="small" icon={<ControlOutlined />} onClick={() => setOperating(true)}>{t('intentStartOps')}</Button>}
                 {isAdmin && <Select size="small" style={{ width: 160 }} placeholder={t('moveToGroup')} value={null} options={groupOptions} onChange={moveMany} />}

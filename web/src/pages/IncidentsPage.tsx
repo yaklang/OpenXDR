@@ -96,9 +96,27 @@ export function IncidentsPage() {
   const picked = rows.filter(r => selected.includes(r.id))
   const pickedGroup = picked[0]?.groupId
   const sameGroup = picked.length > 0 && picked.every(r => r.groupId === pickedGroup)
-  const handTo = (list: IncidentSummary[]) => handoff.start(list[0].groupId!, list.map(r => `incident:${r.id}`),
-    list.length === 1 ? t('handoffIncidentTitle', { title: list[0].title ?? list[0].id }) : t('handoffIncidentsTitle', { n: list.length }),
-    t('handoffIncidentPrompt'))
+  const handTo = (list: IncidentSummary[]) => {
+    const first = list[0]
+    if (!first?.groupId) return
+    if (list.length === 1) {
+      handoff.start(
+        first.groupId,
+        [`incident:${first.id}`],
+        t('handoffIncidentTitle', { title: first.title ?? first.id }),
+        t('handoffIncidentPrompt'),
+      )
+      return
+    }
+    const items = list.map(r => `- ${r.title ?? r.id}（ID: ${r.id}）`).join('\n')
+    handoff.start(
+      first.groupId,
+      list.map(r => `incident:${r.id}`),
+      t('handoffIncidentsTitle', { n: list.length }),
+      t('handoffIncidentsPrompt', { n: list.length, items }),
+      null,
+    )
+  }
   const anyActable = rows.some(actable)
 
   // 换筛选、视图或翻页就清掉勾选，批量操作只作用于看得见的行
@@ -237,8 +255,9 @@ export function IncidentsPage() {
           </>
         )) : query.isError ? <LoadError error={query.error} onRetry={() => query.refetch()} /> : (
           <Table<IncidentSummary>
+            className="incidents-table"
             sticky={STICKY_HEADER}
-            scroll={wideTable ? { x: 1100 } : undefined}
+            scroll={wideTable ? { x: anyActable ? 1080 : 880 } : undefined}
             rowKey="id"
             rowClassName={r => (flash.has(r.id) ? 'row-link row-flash' : 'row-link')}
             onRow={rowLink}
@@ -251,37 +270,48 @@ export function IncidentsPage() {
               showTotal: n => t('totalCount', { n }),
             }}
             rowSelection={anyActable ? {
+              columnWidth: 40,
               selectedRowKeys: selected,
               onChange: keys => setSelected(keys as string[]),
               getCheckboxProps: r => ({ disabled: !actable(r) }),
             } : undefined}
             columns={[
-              { title: t('thSeverity'), dataIndex: 'severity', width: 95, sorter: (a, b) => a.severity - b.severity, render: v => <SeverityTag value={v} /> },
-              { title: t('thTitle'), dataIndex: 'title', sorter: (a, b) => (a.title ?? a.id).localeCompare(b.title ?? b.id), render: (v, r) => <Link to={`/incidents/${r.id}`}>{v ?? r.id}</Link> },
+              { title: t('thSeverity'), dataIndex: 'severity', width: 72, sorter: (a, b) => a.severity - b.severity, render: v => <SeverityTag value={v} /> },
               {
-                responsive: WIDE_ONLY, title: t('group'), dataIndex: 'groupId', width: 140, ellipsis: true,
+                title: t('thTitle'), dataIndex: 'title',
+                sorter: (a, b) => (a.title ?? a.id).localeCompare(b.title ?? b.id),
+                render: (v, r) => {
+                  const text = v ?? r.id
+                  return (
+                    <Tooltip title={text} mouseEnterDelay={0.4}>
+                      <Link to={`/incidents/${r.id}`} className="incident-title-link">{text}</Link>
+                    </Tooltip>
+                  )
+                },
+              },
+              {
+                responsive: WIDE_ONLY, title: t('group'), dataIndex: 'groupId', width: 126, ellipsis: true,
                 sorter: (a, b) => (groups.find(g => g.id === a.groupId)?.name ?? '').localeCompare(groups.find(g => g.id === b.groupId)?.name ?? ''),
                 render: v => groups.find(g => g.id === v)?.name ?? '-',
               },
               {
-                title: t('thStatus'), dataIndex: 'status', width: 145,
+                title: t('thStatus'), dataIndex: 'status', width: 96,
                 sorter: (a, b) => a.status.localeCompare(b.status),
                 render: (v, r) => <Space size={4} wrap><IncidentStatusTag value={v} retriage={r.retriage} triageStartedAt={r.triageStartedAt} />{done(r) && <ResolutionSourceTag value={r.resolutionSource} systemOnly />}{r.closureProposal && <Tag color="purple" variant="filled">{t('proposalTag')}</Tag>}</Space>,
               },
               {
-                responsive: WIDE_ONLY, title: t('thVerdict'), width: 150,
+                responsive: WIDE_ONLY, title: t('thVerdict'), width: 108,
                 sorter: (a, b) => (a.aiVerdict?.verdict ?? '').localeCompare(b.aiVerdict?.verdict ?? ''),
                 render: (_, r) => <VerdictBadge row={r} />,
               },
-              { responsive: WIDE_ONLY, title: t('thAlerts'), dataIndex: 'alertCount', width: 85, align: 'right', sorter: (a, b) => a.alertCount - b.alertCount },
-              { responsive: WIDE_ONLY, title: t('thCreatedAt'), dataIndex: 'createdAt', width: 115, sorter: (a, b) => a.createdAt.localeCompare(b.createdAt), render: v => <Ago iso={v} /> },
+              { responsive: WIDE_ONLY, title: t('thAlerts'), dataIndex: 'alertCount', width: 78, align: 'right', sorter: (a, b) => a.alertCount - b.alertCount },
+              { responsive: WIDE_ONLY, title: t('thCreatedAt'), dataIndex: 'createdAt', width: 94, sorter: (a, b) => a.createdAt.localeCompare(b.createdAt), render: v => <span style={{ whiteSpace: 'nowrap' }}><Ago iso={v} /></span> },
               ...(anyActable ? [{
-                // 四个链接按钮（AI、确认属实、授权、误报）
-                responsive: WIDE_ONLY, title: '', width: 270,
+                // 三个明确的状态处置按钮（确认属实、授权、误报）；单条 AI 排查进入详情后在底部 Copilot 附着上下文直接提问
+                responsive: WIDE_ONLY, title: '', width: 178,
                 // 单条处理不用先勾选：直接点，弹窗写结论
                 render: (_: unknown, r: IncidentSummary) => actable(r) && (
                   <TableActions className="row-actions">
-                    {canChat(r.groupId) && <Button type="link" size="small" icon={<RobotOutlined />} onClick={() => handTo([r])}>AI</Button>}
                     <Button type="link" size="small" onClick={() => startResolve('closed', [r])}>{t('markTrue')}</Button>
                     <Button type="link" size="small" onClick={() => startResolve('authorized', [r])}>{t('markAuthorizedShort')}</Button>
                     <Button type="link" size="small" danger onClick={() => startResolve('false_positive', [r])}>{t('markFpShort')}</Button>

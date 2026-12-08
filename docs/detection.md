@@ -247,7 +247,7 @@ go -C server test -tags integration -p 1 ./internal/intel ./internal/api -run 'T
   这台主机近 30 天真实命中过的规则（平台指令触发的不算），**必须带字段条件**且要对得上其中至少一次命中的事件，
   理由必填，有效期 1–90 天；条件相同的生效或待批抑制不重复提，30 天内被拒过的同样条件不再接受。
 - **AI 审计员评审草案**（`server/internal/suppressreview`）：会话提议与误报统计的草案一生成就交审计员评审，单活租约 `suppression-review`
-  每 5 分钟兜底评审生成超过 5 分钟仍待批准的（积压与重启）。有会话且会话还在用会话的模型，否则用平台 Pi 模型、再退到研判模型；
+  每 5 分钟兜底评审生成超过 5 分钟仍待批准的（积压与重启）。有会话且会话还在用会话的模型，否则用平台助手模型（`PI_MODEL`）、再退到研判模型；
   都没配就留在待批准。材料：规则标题、级别与 ATT&CK、主机与组、条件、理由、误报统计依据、有效期，
   以及近 30 天这条规则在这台主机上的命中里条件压得住与压不住的计数和样本（关键字段，每值截断）。
   审计员对范围从严：无条件或条件等同无条件的只在低危且证据表明几乎总是良性时批准；凭据、清痕迹、关防护、破坏、持久化、横向移动、
@@ -432,7 +432,7 @@ Windows 计划任务本来就有失败重启（999 次 / 1 分钟）与每分钟
 - **治理与抑制同等**：按组生效（别组主机上的同一登录不认），有效期必填（1–365 天），可停用、删除（删除只是隐藏，保留记录，
   已挂上的告警仍说得清来源），命中次数与最近命中时间持续累计，增删改都落审计（`trusted_source_created` / `_updated` /
   `_enabled` / `_revoked` / `_deleted`，自动识别的见下）。手动添加与调整只有组管理员能做；这是降低检测的操作，
-  **Pi 没有对应工具**，AI 觉得该加时只能向用户说明依据
+  **AI 助手没有对应工具**，AI 觉得该加时只能向用户说明依据
 - 平台指令优先：指令拉起的进程也在某次登录会话里，两者都对得上时挂在指令上
 - **覆盖范围**：只认 agent 上报的进程事件（启动与退出）上的规则 / 情报命中与 UEBA 首次出现（新程序照常学进基线）；
   网络、DNS、文件事件不带登录归属；时序规则、爆破得手、外联心跳等合成告警不走这条路径。
@@ -546,7 +546,7 @@ docker 的 HEALTHCHECK 是另一类已知自动化：dockerd 每隔几秒在容�
    最近 5 条，对端 incident 的取法同受害方横向），避免把巧合的网络连接当成攻击路径
 
 **跨组可见性**：受害方横向会把别组主机的告警并进同一个 incident。incident 的组可见性仍按其中全部告警的资产判断：
-只有全局 admin 与覆盖全部资产的用户能看（REST `scope.incident`、Pi 组视图 `incidents`、外部联动订阅的 `covers` 同一口径），
+只有全局 admin 与覆盖全部资产的用户能看（REST `scope.incident`、AI 组只读视图 `incidents`、外部联动订阅的 `covers` 同一口径），
 各组照常看得到自己主机上的告警，看不到这个跨组 incident——关联不扩大可见范围。
 
 其他行为：
@@ -607,7 +607,7 @@ C2 心跳的样子是同一进程隔着差不多的时间反复连同一个公�
 - **首次启用**（基线为空）回放库里学习期内的历史，只学不报，有历史的资产上线即可检测；之后重启从一个窗口之前接着看，
   重复的由基线唯一索引挡住。单活运行（`cluster.RunLeader`），增量游标 `(ts, id)`，内存只留窗口内的连接时刻。
 - 告警 `xdr:beacon`，severity=3，`count` 为窗口内连接次数，`detail` 写一行依据（谁、约多久一次、连哪、几次、离散度），
-  研判上下文、事件页与 Pi 只读视图都看得到；可被抑制。`BEACON_ENABLED=0` 关闭。
+  研判上下文、事件页与 AI 组只读视图都看得到；可被抑制。`BEACON_ENABLED=0` 关闭。
 
 ## AI 研判（`server/internal/triage`）
 
@@ -678,7 +678,7 @@ C2 心跳的样子是同一进程隔着差不多的时间反复连同一个公�
 incident 状态：`open` 还没有可用结论（新事件、分析师重开），`triaged` 已有结论，`closed` / `false_positive` 是分析师终态。
 研判之后再并入的证据不改状态，靠三个时刻判断：`triaged_at`（最近一次研判取上下文的时刻）、`evidence_at`、`urgent_at`
 （关联引擎记，见上文「新证据」）。证据时刻晚于 `triaged_at` 即**待重研判**（控制台状态旁标「待重研判」，
-升级类标「升级待重研判」；Pi 只读视图 `incidents.retriage` 为 `pending` / `urgent`；报告写「已研判（之后有新证据，待重研判）」）。
+升级类标「升级待重研判」；AI 组只读视图 `incidents.retriage` 为 `pending` / `urgent`；报告写「已研判（之后有新证据，待重研判）」）。
 研判完成时 `triaged_at` 记成开始取上下文的时刻（再往前让 1 秒防节点间时钟差），研判期间并进来的证据晚于它，下一轮仍待重研判，
 不会被这次结论吞掉；研判期间被分析师结案的，放弃本轮结论持久化、状态事件和结果回调，不覆盖其终态结论，也不改回 triaged。
 
@@ -723,7 +723,7 @@ temperature 0.1，超时 `AI_TIMEOUT_SECONDS` 默认 300s（2026-11-09 前是 12
 - `Incident.work` 保存负责人、阶段、证据版本、调查次数、模板与回执引用、唤醒条件及原因，`work_next_check_at` 驱动有界跟进队列。每个证据版本最多三次低优先级跟进，不改写 `evidence_at` 或重放未知指令；节点退出后复用已有研判租约接管。控制台展示实际计划，没有计划不显示已接管。
 - 静默不等于误报。缺证事件永不进入 `StaleBenign`。良性事件到期仅触发独立结案审计，不能靠时间到期或两个模型意见一致直接结案。`closurereview` 每 5 分钟扫描已研判事件，按三条分支复核：
   - **良性（无需提案）**：研判为 benign、处置分级为空或 observe、建议动作只含 monitor / preserve_evidence / review_closure；全部告警低于高危，不含情报命中、诱饵观测与平台合成检测（首次出现的新进程 `xdr:new-process` 除外），1–20 条且各自有完整原始事件；不涉及核心资产；研判之后没有新证据或新命中，最后一条告警之后安静满 1 小时；无人工接管或锁定。服务端把研判结论、告警与原始事件交给独立审计，审计必须为每个原始事件引用真实字段的完整原值来正面说明良性，服务端逐条比对；"未发现恶意"、常见进程、靶场猜测都不算证据。审计拒绝、出错或引用对不上一律保留事件，同一材料被拒后不重复调用模型。
-  - **平台只读提案**：带服务端核验的只读平台指令来源链与当前报告绑定的 Pi 结案提案，见 `server/internal/closurereview/README.md`。
+  - **平台只读提案**：带服务端核验的只读平台指令来源链与当前报告绑定的 AI 结案提案，见 `server/internal/closurereview/README.md`。
   - **已遏制**：见 [已遏制事件自动结案](contained-incident-closure.md)。
 
   结案为 `resolved_by=system`、`resolution_source=ai_review`，保留独立审计和终态 CAS；任何自动或采纳模型结论都不计作独立人工误报统计。结束进程 effective 也不证明整起事件恢复，尚无完整恢复证明时不自动 closed。
@@ -906,6 +906,10 @@ POST /api/commands → Hub.Issue 落 command 行并发往 agent 指令通道
 | `NOTIFY_TRIAGE_WAIT_MINUTES` | max(30, 2×`AI_TIMEOUT_SECONDS`/60) | 通知等研判结论最多多久，到点没结论照推 |
 | `AI_INTERVAL_SECONDS` | `30` | 研判批次周期 |
 | `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` | 已研判 incident 又并入普通新证据时，距上次研判至少隔多久才重研判；升级类不等 |
+| `TRIAGE_COMPLETION_GATE` | `true` | 开启事件研判证据完整度门禁，缺证时在轮内退回补充调查 |
+| `TRIAGE_ASYNC_ENRICHMENT` | `true` | 开启两阶段研判的异步深度增强阶段 |
+| `SOLARIS_DATA_DIR` | `./data/solaris` | 进程内 Solaris AI 运行时持久会话目录（详见 [ai-runtime.md](ai-runtime.md#配置)） |
+| `SOLARIS_SESSION_TTL_DAYS` / `SOLARIS_SESSION_MAX_MB` | `14` / `2048` | 已结束 Solaris 会话目录保留天数与节点存储软上限（MiB） |
 | `RESPONSE_ENABLED` | `false` | 响应处置总开关 |
 | `ISOLATION_ALLOW` | 空（隔离将被 agent 拒绝） | 隔离放行地址，逗号分隔 |
 | `AUTO_RESPONSE_ENABLED` | `true` | 恶意且高置信度的研判结论自动处置；`false` 改为全部等批准（依赖 RESPONSE_ENABLED 与自主响应开关） |

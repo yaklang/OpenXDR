@@ -257,3 +257,30 @@ func TestThreatBookSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProtocolAndReasoningEffortValidation(t *testing.T) {
+	for _, proto := range []string{"", ProtocolChatCompletions, ProtocolOpenAIResponses, ProtocolAnthropicMessages} {
+		if err := (Patch{Protocol: ptr(proto)}).Check(); err != nil {
+			t.Fatalf("协议 %q 应合法: %v", proto, err)
+		}
+	}
+	if err := (Patch{Protocol: ptr("grpc-custom")}).Check(); err == nil {
+		t.Fatal("未知协议应被拒绝")
+	}
+	for _, eff := range []string{"", "none", "low", "medium", "high", "max"} {
+		if err := (Patch{ReasoningEffort: ptr(eff)}).Check(); err != nil {
+			t.Fatalf("推理强度 %q 应合法: %v", eff, err)
+		}
+	}
+	if err := (Patch{ReasoningEffort: ptr("turbo")}).Check(); err == nil {
+		t.Fatal("非法推理强度应被拒绝")
+	}
+	if err := (Patch{Reset: []string{"protocol", "reasoningEffort"}}).Check(); err != nil {
+		t.Fatalf("protocol 与 reasoningEffort 应可重置: %v", err)
+	}
+	s := &Store{Default: env}
+	got := s.merge(stored{Protocol: ptr(ProtocolAnthropicMessages), ReasoningEffort: ptr("medium")})
+	if got.Protocol != ProtocolAnthropicMessages || got.ReasoningEffort != "medium" {
+		t.Fatalf("merge 未保留协议或推理强度: %+v", got)
+	}
+}

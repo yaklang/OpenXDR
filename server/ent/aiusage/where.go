@@ -80,6 +80,21 @@ func Output(v int) predicate.AIUsage {
 	return predicate.AIUsage(sql.FieldEQ(FieldOutput, v))
 }
 
+// CacheRead applies equality check predicate on the "cache_read" field. It's identical to CacheReadEQ.
+func CacheRead(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldEQ(FieldCacheRead, v))
+}
+
+// CacheWrite applies equality check predicate on the "cache_write" field. It's identical to CacheWriteEQ.
+func CacheWrite(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldEQ(FieldCacheWrite, v))
+}
+
+// Reasoning applies equality check predicate on the "reasoning" field. It's identical to ReasoningEQ.
+func Reasoning(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldEQ(FieldReasoning, v))
+}
+
 // TsEQ applies the EQ predicate on the "ts" field.
 func TsEQ(v time.Time) predicate.AIUsage {
 	return predicate.AIUsage(sql.FieldEQ(FieldTs, v))
@@ -328,6 +343,126 @@ func OutputLT(v int) predicate.AIUsage {
 // OutputLTE applies the LTE predicate on the "output" field.
 func OutputLTE(v int) predicate.AIUsage {
 	return predicate.AIUsage(sql.FieldLTE(FieldOutput, v))
+}
+
+// CacheReadEQ applies the EQ predicate on the "cache_read" field.
+func CacheReadEQ(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldEQ(FieldCacheRead, v))
+}
+
+// CacheReadNEQ applies the NEQ predicate on the "cache_read" field.
+func CacheReadNEQ(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldNEQ(FieldCacheRead, v))
+}
+
+// CacheReadIn applies the In predicate on the "cache_read" field.
+func CacheReadIn(vs ...int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldIn(FieldCacheRead, vs...))
+}
+
+// CacheReadNotIn applies the NotIn predicate on the "cache_read" field.
+func CacheReadNotIn(vs ...int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldNotIn(FieldCacheRead, vs...))
+}
+
+// CacheReadGT applies the GT predicate on the "cache_read" field.
+func CacheReadGT(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldGT(FieldCacheRead, v))
+}
+
+// CacheReadGTE applies the GTE predicate on the "cache_read" field.
+func CacheReadGTE(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldGTE(FieldCacheRead, v))
+}
+
+// CacheReadLT applies the LT predicate on the "cache_read" field.
+func CacheReadLT(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldLT(FieldCacheRead, v))
+}
+
+// CacheReadLTE applies the LTE predicate on the "cache_read" field.
+func CacheReadLTE(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldLTE(FieldCacheRead, v))
+}
+
+// CacheWriteEQ applies the EQ predicate on the "cache_write" field.
+func CacheWriteEQ(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldEQ(FieldCacheWrite, v))
+}
+
+// CacheWriteNEQ applies the NEQ predicate on the "cache_write" field.
+func CacheWriteNEQ(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldNEQ(FieldCacheWrite, v))
+}
+
+// CacheWriteIn applies the In predicate on the "cache_write" field.
+func CacheWriteIn(vs ...int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldIn(FieldCacheWrite, vs...))
+}
+
+// CacheWriteNotIn applies the NotIn predicate on the "cache_write" field.
+func CacheWriteNotIn(vs ...int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldNotIn(FieldCacheWrite, vs...))
+}
+
+// CacheWriteGT applies the GT predicate on the "cache_write" field.
+func CacheWriteGT(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldGT(FieldCacheWrite, v))
+}
+
+// CacheWriteGTE applies the GTE predicate on the "cache_write" field.
+func CacheWriteGTE(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldGTE(FieldCacheWrite, v))
+}
+
+// CacheWriteLT applies the LT predicate on the "cache_write" field.
+func CacheWriteLT(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldLT(FieldCacheWrite, v))
+}
+
+// CacheWriteLTE applies the LTE predicate on the "cache_write" field.
+func CacheWriteLTE(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldLTE(FieldCacheWrite, v))
+}
+
+// ReasoningEQ applies the EQ predicate on the "reasoning" field.
+func ReasoningEQ(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldEQ(FieldReasoning, v))
+}
+
+// ReasoningNEQ applies the NEQ predicate on the "reasoning" field.
+func ReasoningNEQ(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldNEQ(FieldReasoning, v))
+}
+
+// ReasoningIn applies the In predicate on the "reasoning" field.
+func ReasoningIn(vs ...int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldIn(FieldReasoning, vs...))
+}
+
+// ReasoningNotIn applies the NotIn predicate on the "reasoning" field.
+func ReasoningNotIn(vs ...int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldNotIn(FieldReasoning, vs...))
+}
+
+// ReasoningGT applies the GT predicate on the "reasoning" field.
+func ReasoningGT(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldGT(FieldReasoning, v))
+}
+
+// ReasoningGTE applies the GTE predicate on the "reasoning" field.
+func ReasoningGTE(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldGTE(FieldReasoning, v))
+}
+
+// ReasoningLT applies the LT predicate on the "reasoning" field.
+func ReasoningLT(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldLT(FieldReasoning, v))
+}
+
+// ReasoningLTE applies the LTE predicate on the "reasoning" field.
+func ReasoningLTE(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldLTE(FieldReasoning, v))
 }
 
 // And groups predicates with the AND operator between them.

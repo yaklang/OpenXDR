@@ -28,11 +28,30 @@ const XDR: Record<string, [Activity['kind'], MsgKey]> = {
   ignore: ['record', 'actIgnore'],
   suppress: ['record', 'actSuppress'],
   'propose-close': ['record', 'actProposeClose'],
+  'ask-controller': ['record', 'actAskController'],
+  'task-board': ['record', 'actTaskBoard'],
+  'ask-user': ['think', 'actAskUser'],
+  'delegate-spawn': ['exec', 'actDelegateSpawn'],
+  'delegate-observe': ['read', 'actDelegateObserve'],
+  'command-status': ['read', 'actCommandStatus'],
+  'verify-command': ['record', 'actVerifyCommand'],
+  'repair-capabilities': ['read', 'actRepairCapabilities'],
   report: ['report', 'actReport'],
 }
 
-// 平台工具名（非沙箱模式）与 xdr 子命令同义
-const TOOL: Record<string, string> = { query: 'sql', propose_close: 'propose-close' }
+// 平台工具名（Solaris / 非沙箱模式）与 xdr 子命令同义
+const TOOL: Record<string, string> = {
+  query: 'sql',
+  propose_close: 'propose-close',
+  ask_controller: 'ask-controller',
+  task_board: 'task-board',
+  ask_user: 'ask-user',
+  conversation_spawn: 'delegate-spawn',
+  conversation_observe: 'delegate-observe',
+  command_status: 'command-status',
+  verify_command: 'verify-command',
+  repair_capabilities: 'repair-capabilities',
+}
 
 function describeXdr(command: string, t: T): Pick<Activity, 'kind' | 'text'> | null {
   const m = /\bxdr\s+([a-z-]+)\s*([\s\S]*)/.exec(command)
@@ -60,6 +79,8 @@ function describeCall(name: string, args: Record<string, unknown>, hosts: Record
       return { kind: 'sandbox', text: t('actNotes', { path: clip(str('path'), 60) }) }
     case 'exec':
       return { kind: 'exec', text: t('actExec', { host: hosts[str('host')] ?? str('host').slice(0, 8), cmd: clip(str('cmd'), 70) }) }
+    case 'sandbox_exec':
+      return { kind: 'sandbox', text: t('actSandboxExec', { cmd: clip(str('cmd'), 70) }) }
     default: {
       const known = XDR[TOOL[name] ?? name]
       return known ? { kind: known[0], text: t(known[1]) } : { kind: 'sandbox', text: name }

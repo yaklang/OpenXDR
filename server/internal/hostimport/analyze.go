@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	solarisagent "github.com/LordCasser/solaris-agent/go"
+
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/triage"
 )
 
@@ -51,19 +54,54 @@ func previewBinding(actor, group string) string {
 	return "host-import-preview:v1:" + actor + ":" + group
 }
 
+var extractionSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"incomplete": map[string]any{"type": "boolean"},
+		"hosts": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"hostname":   map[string]any{"type": "string"},
+					"address":    map[string]any{"type": "string"},
+					"os":         map[string]any{"type": "string"},
+					"port":       map[string]any{"type": "integer"},
+					"username":   map[string]any{"type": "string"},
+					"password":   map[string]any{"type": "string"},
+					"privateKey": map[string]any{"type": "string"},
+					"passphrase": map[string]any{"type": "string"},
+					"hostKey":    map[string]any{"type": "string"},
+					"lines":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+					"images":     map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+					"uncertain":  map[string]any{"type": "boolean"},
+				},
+			},
+		},
+	},
+	"required": []string{"incomplete", "hosts"},
+}
+
+type extractedOutput struct {
+	Hosts      []extractedHost `json:"hosts"`
+	Incomplete bool            `json:"incomplete"`
+}
+
+func parseDataURL(raw string) (mimeType, b64 string, ok bool) {
+	rest, found := strings.CutPrefix(raw, "data:")
+	if !found {
+		return "", "", false
+	}
+	mimeType, b64, found = strings.Cut(rest, ";base64,")
+	if !found || mimeType == "" || b64 == "" {
+		return "", "", false
+	}
+	return mimeType, b64, true
+}
+
 func (s *Service) AnalyzeDocument(ctx context.Context, doc Document, actor, group string) (*Analysis, error) {
 	if err := doc.Validate(); err != nil {
 		return nil, err
-	}
-	model := s.LLM
-	if model == nil || !model.Enabled() {
-		model = s.VisionLLM
-	}
-	if len(doc.Images) > 0 && s.VisionLLM != nil {
-		model = s.VisionLLM
-	}
-	if model == nil || !model.Enabled() {
-		return nil, errors.New("未配置文档解析模型，请设置 AI_MODEL 或 AI_VISION_MODEL")
 	}
 	document := doc.Text
 	lines := strings.Split(document, "\n")
@@ -71,30 +109,78 @@ func (s *Service) AnalyzeDocument(ctx context.Context, doc Document, actor, grou
 	for i, line := range lines {
 		fmt.Fprintf(&numbered, "%d: %s\n", i+1, line)
 	}
-	user := triage.Message{Role: "user", Content: numbered.String()}
-	if len(doc.Images) > 0 {
-		user.Parts = []triage.ContentPart{{Type: "text", Text: numbered.String()}}
-		for i, img := range doc.Images {
-			user.Parts = append(user.Parts, triage.ContentPart{Type: "text", Text: fmt.Sprintf("图像 %d：%s", i+1, img.Name)}, triage.ContentPart{Type: "image_url", ImageURL: &triage.ImageURL{URL: img.DataURL, Detail: "high"}})
+
+	var out extractedOutput
+	useRuntime := s.Runtime != nil && (s.Runtime.Configured(ctx, false) || s.Runtime.Configured(ctx, true) || strings.TrimSpace(s.VisionModel) != "")
+	if useRuntime {
+		req := airuntime.StructuredRequest{
+			ProfileID:       "xdr-worker-hostimport",
+			Feature:         "host_import",
+			SystemPrompt:    extractionPrompt,
+			OutputSchema:    extractionSchema,
+			MaxOutputTokens: 16384,
+			Timeout:         180 * time.Second,
 		}
-	}
-	msg, err := model.Chat(ctx, []triage.Message{{Role: "system", Content: extractionPrompt}, user}, nil)
-	if err != nil {
-		return nil, errors.New("AI 文档解析失败，请确认模型支持所提交的文本或图像，或缩小文档后重试")
-	}
-	if len(msg.ToolCalls) > 0 || msg.FinishReason != "stop" {
-		return nil, errors.New("AI 输出未完整结束，请缩小文档后重试")
-	}
-	content := strings.TrimSpace(msg.Content)
-	if strings.HasPrefix(content, "```json\n") && strings.HasSuffix(content, "```") {
-		content = strings.TrimSuffix(strings.TrimPrefix(content, "```json\n"), "```")
-	}
-	var out struct {
-		Hosts      []extractedHost `json:"hosts"`
-		Incomplete bool            `json:"incomplete"`
-	}
-	if len(content) > 2*MaxDocument || json.Unmarshal([]byte(content), &out) != nil || out.Incomplete || len(out.Hosts) == 0 || len(out.Hosts) > MaxHosts {
-		return nil, errors.New("AI 未返回有效的主机列表，请检查文档或重试")
+		if len(doc.Images) > 0 {
+			if vm := strings.TrimSpace(s.VisionModel); vm != "" {
+				req.PreferredModel = vm
+			}
+			parts := make([]solarisagent.ContentPart, 0, 1+2*len(doc.Images))
+			parts = append(parts, solarisagent.TextPart(numbered.String()))
+			for i, img := range doc.Images {
+				mimeType, b64, ok := parseDataURL(img.DataURL)
+				if !ok {
+					return nil, errors.New("文档包含无效的图片编码，请重新上传")
+				}
+				parts = append(parts,
+					solarisagent.TextPart(fmt.Sprintf("图像 %d：%s", i+1, img.Name)),
+					solarisagent.ImagePart(mimeType, b64),
+				)
+			}
+			req.UserParts = parts
+		} else {
+			req.UserText = numbered.String()
+		}
+		res, err := airuntime.RunStructured[extractedOutput](ctx, s.Runtime, req)
+		if err != nil {
+			return nil, errors.New("AI 文档解析失败，请确认模型支持所提交的文本或图像，或缩小文档后重试")
+		}
+		out = res.Value
+		if out.Incomplete || len(out.Hosts) == 0 || len(out.Hosts) > MaxHosts {
+			return nil, errors.New("AI 未返回有效的主机列表，请检查文档或重试")
+		}
+	} else {
+		model := s.LLM
+		if model == nil || !model.Enabled() {
+			model = s.VisionLLM
+		}
+		if len(doc.Images) > 0 && s.VisionLLM != nil {
+			model = s.VisionLLM
+		}
+		if model == nil || !model.Enabled() {
+			return nil, errors.New("未配置文档解析模型，请设置 AI_MODEL 或 AI_VISION_MODEL")
+		}
+		user := triage.Message{Role: "user", Content: numbered.String()}
+		if len(doc.Images) > 0 {
+			user.Parts = []triage.ContentPart{{Type: "text", Text: numbered.String()}}
+			for i, img := range doc.Images {
+				user.Parts = append(user.Parts, triage.ContentPart{Type: "text", Text: fmt.Sprintf("图像 %d：%s", i+1, img.Name)}, triage.ContentPart{Type: "image_url", ImageURL: &triage.ImageURL{URL: img.DataURL, Detail: "high"}})
+			}
+		}
+		msg, err := model.Chat(ctx, []triage.Message{{Role: "system", Content: extractionPrompt}, user}, nil)
+		if err != nil {
+			return nil, errors.New("AI 文档解析失败，请确认模型支持所提交的文本或图像，或缩小文档后重试")
+		}
+		if len(msg.ToolCalls) > 0 || msg.FinishReason != "stop" {
+			return nil, errors.New("AI 输出未完整结束，请缩小文档后重试")
+		}
+		content := strings.TrimSpace(msg.Content)
+		if strings.HasPrefix(content, "```json\n") && strings.HasSuffix(content, "```") {
+			content = strings.TrimSuffix(strings.TrimPrefix(content, "```json\n"), "```")
+		}
+		if len(content) > 2*MaxDocument || json.Unmarshal([]byte(content), &out) != nil || out.Incomplete || len(out.Hosts) == 0 || len(out.Hosts) > MaxHosts {
+			return nil, errors.New("AI 未返回有效的主机列表，请检查文档或重试")
+		}
 	}
 	result := &Analysis{Hosts: make([]ReviewHost, 0, len(out.Hosts))}
 	for _, row := range out.Hosts {

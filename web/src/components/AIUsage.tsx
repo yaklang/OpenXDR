@@ -2,27 +2,69 @@ import { TableCard } from './Page'
 import { useQuery } from '@tanstack/react-query'
 import { Card, Col, Empty, Flex, Row, Segmented, Skeleton, Table, Tag, Typography } from 'antd'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { SessionRecordLink } from './SessionRecordLink'
 import { fetchAIUsage, type AIUsageRow, type AIUsageTop } from '../api'
 import { useI18n, type MsgKey } from '../i18n'
 import { Ago } from './Ago'
 import { BarList, StackedColumnChart, compact, useCategorical } from './charts'
 import { LoadError } from './LoadError'
 
-// 用途固定顺序，颜色跟着用途走，不随筛选重排
-const FEATURES: { key: AIUsageRow['feature']; label: MsgKey }[] = [
+// 用途固定顺序，颜色跟着用途走，不随筛选重排；独立审计类用途归并至 review，避免图表过密或漏统
+type UsageBucket = 'chat' | 'task' | 'triage' | 'review' | 'annotate' | 'explain'
+
+const FEATURES: { key: UsageBucket; label: MsgKey }[] = [
   { key: 'chat', label: 'usageChat' },
   { key: 'task', label: 'usageTask' },
   { key: 'triage', label: 'usageTriage' },
+  { key: 'review', label: 'usageReview' },
   { key: 'annotate', label: 'usageAnnotate' },
   { key: 'explain', label: 'usageExplain' },
 ]
 
-const tokens = (r: { input: number; output: number }) => r.input + r.output
+function featureBucket(feature: string): UsageBucket {
+  switch (feature) {
+    case 'chat':
+    case 'task':
+    case 'triage':
+    case 'annotate':
+    case 'explain':
+      return feature
+    case 'review':
+    case 'finding_review':
+    case 'closure_review':
+    case 'containment':
+      return 'review'
+    case 'host_import':
+      return 'annotate'
+    default:
+      return 'review'
+  }
+}
 
-interface Sum { input: number; output: number; cacheRead: number; calls: number }
-const add = (a: Sum, r: Sum): Sum => ({ input: a.input + r.input, output: a.output + r.output, cacheRead: a.cacheRead + r.cacheRead, calls: a.calls + r.calls })
-const zero: Sum = { input: 0, output: 0, cacheRead: 0, calls: 0 }
+const tokens = (r: { input: number; output: number }) => r.input + r.output
+const hitRate = (r: { input: number; cacheRead: number }) => {
+  const denom = Math.max(r.input, r.cacheRead)
+  return denom > 0 && r.cacheRead > 0 ? Math.round((r.cacheRead / denom) * 100) : 0
+}
+
+interface Sum { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number; calls: number }
+const toSum = (r: AIUsageRow): Sum => ({
+  input: r.input,
+  output: r.output,
+  cacheRead: r.cacheRead ?? 0,
+  cacheWrite: r.cacheWrite ?? 0,
+  reasoning: r.reasoning ?? 0,
+  calls: r.calls,
+})
+const add = (a: Sum, r: Sum): Sum => ({
+  input: a.input + r.input,
+  output: a.output + r.output,
+  cacheRead: a.cacheRead + r.cacheRead,
+  cacheWrite: a.cacheWrite + r.cacheWrite,
+  reasoning: a.reasoning + r.reasoning,
+  calls: a.calls + r.calls,
+})
+const zero: Sum = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, calls: 0 }
 
 // 最近 n 天的日期列表（本地时区），没有用量的日子也占一根柱子
 function lastDays(n: number) {
@@ -45,22 +87,23 @@ export function AIUsageOverview() {
 
   if (query.isError) return <LoadError error={query.error} onRetry={() => query.refetch()} />
   const rows = query.data?.rows ?? []
-  const total = rows.reduce(add, zero)
-  const byFeature = FEATURES.map(f => ({ ...f, sum: rows.filter(r => r.feature === f.key).reduce(add, zero) }))
+  const total = rows.reduce((acc, r) => add(acc, toSum(r)), zero)
+  const byFeature = FEATURES.map(f => ({ ...f, sum: rows.filter(r => featureBucket(r.feature) === f.key).reduce((acc, r) => add(acc, toSum(r)), zero) }))
   const models = Object.values(rows.reduce<Record<string, Sum & { model: string }>>((m, r) => {
-    m[r.model] = { model: r.model, ...add(m[r.model] ?? zero, r) }
+    m[r.model] = { model: r.model, ...add(m[r.model] ?? zero, toSum(r)) }
     return m
   }, {})).sort((a, b) => tokens(b) - tokens(a))
   const dayKeys = lastDays(days)
-  const daily = dayKeys.map(day => ({ key: day, values: FEATURES.map(f => rows.filter(r => r.day === day && r.feature === f.key).reduce((s, r) => s + tokens(r), 0)) }))
-  const series = FEATURES.map((f, i) => ({ name: t(f.label), color: colors[i] }))
+  const daily = dayKeys.map(day => ({ key: day, values: FEATURES.map(f => rows.filter(r => r.day === day && featureBucket(r.feature) === f.key).reduce((s, r) => s + tokens(r), 0)) }))
+  const series = FEATURES.map((f, i) => ({ name: t(f.label), color: colors[i % colors.length] }))
   const step = Math.max(1, Math.ceil(days / 8))
 
+  const cachePct = hitRate(total)
   const tiles = [
-    { label: t('usageTotal'), value: compact(tokens(total)) },
-    { label: t('usageInput'), value: compact(total.input) },
-    { label: t('usageOutput'), value: compact(total.output) },
-    { label: t('usageCalls'), value: compact(total.calls) },
+    { label: t('usageTotal'), value: compact(tokens(total)), sub: `${t('usageCalls')} ${compact(total.calls)}` },
+    { label: t('usageInput'), value: compact(total.input), sub: total.cacheRead > 0 ? `${t('usageCacheRead')} ${compact(total.cacheRead)} (${cachePct}%)` : undefined },
+    { label: t('usageOutput'), value: compact(total.output), sub: total.reasoning > 0 ? `${t('usageReasoning')} ${compact(total.reasoning)}` : undefined },
+    { label: t('usageCacheHitRate'), value: total.cacheRead > 0 ? `${cachePct}%` : '—', sub: total.cacheWrite > 0 ? `${t('usageCacheWrite')} ${compact(total.cacheWrite)}` : undefined },
   ]
 
   return (
@@ -77,6 +120,7 @@ export function AIUsageOverview() {
                 <Card styles={{ body: { padding: '18px 22px' } }}>
                   <Typography.Text type="secondary">{x.label}</Typography.Text>
                   <div className="usage-value">{x.value}</div>
+                  {x.sub && <Typography.Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{x.sub}</Typography.Text>}
                 </Card>
               </Col>
             ))}
@@ -112,14 +156,16 @@ export function AIUsageOverview() {
             </Col>
             <Col xs={24} xl={12}>
               <TableCard title={t('usageByModel')} style={{ height: '100%' }}>
-                <Table size="small" scroll={{ x: 520 }} rowKey="model" pagination={false} dataSource={models}
+                <Table size="small" scroll={{ x: 680 }} rowKey="model" pagination={false} dataSource={models}
                   locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
                   columns={[
                     { title: t('thModel'), dataIndex: 'model', ellipsis: true, render: v => <span className="mono">{v || '-'}</span> },
-                    { title: t('usageCalls'), dataIndex: 'calls', width: 90, align: 'right', render: (v: number) => v.toLocaleString() },
-                    { title: t('usageInput'), dataIndex: 'input', width: 80, align: 'right', render: (v: number) => compact(v) },
-                    { title: t('usageOutput'), dataIndex: 'output', width: 80, align: 'right', render: (v: number) => compact(v) },
-                    { title: t('usageCacheRead'), dataIndex: 'cacheRead', width: 90, align: 'right', render: (v: number) => (v ? compact(v) : '-') },
+                    { title: t('usageCalls'), dataIndex: 'calls', width: 76, align: 'right', render: (v: number) => v.toLocaleString() },
+                    { title: t('usageInput'), dataIndex: 'input', width: 76, align: 'right', render: (v: number) => compact(v) },
+                    { title: t('usageOutput'), dataIndex: 'output', width: 76, align: 'right', render: (v: number) => compact(v) },
+                    { title: t('usageCacheRead'), dataIndex: 'cacheRead', width: 108, align: 'right', render: (v: number, row: Sum) => (v ? `${compact(v)} (${hitRate(row)}%)` : '-') },
+                    { title: t('usageCacheWrite'), dataIndex: 'cacheWrite', width: 82, align: 'right', render: (v: number) => (v ? compact(v) : '-') },
+                    { title: t('usageReasoning'), dataIndex: 'reasoning', width: 76, align: 'right', render: (v: number) => (v ? compact(v) : '-') },
                   ]} />
               </TableCard>
             </Col>
@@ -130,7 +176,7 @@ export function AIUsageOverview() {
                   columns={[
                     {
                       title: t('chatSession'), ellipsis: true,
-                      render: (_, s) => <><Link to={`/chat/${s.id}`}>{s.title || t(s.kind === 'task' ? 'taskSession' : 'chatSession')}</Link>{s.kind === 'task' && <Tag style={{ marginLeft: 6 }}>{t('taskSession')}</Tag>}</>,
+                      render: (_, s) => <><SessionRecordLink sessionId={s.id}>{s.title || t(s.kind === 'task' ? 'taskSession' : 'chatSession')}</SessionRecordLink>{s.kind === 'task' && <Tag style={{ marginLeft: 6 }}>{t('taskSession')}</Tag>}</>,
                     },
                     { title: t('group'), dataIndex: 'group', width: 110, ellipsis: true },
                     { title: t('usageTotal'), dataIndex: 'tokens', width: 90, align: 'right', render: (v: number) => compact(v) },

@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Input, Modal, Typography, theme } from 'antd'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { fetchAgentSessions, fetchAssets, fetchDeceptionConfig, fetchIncidents } from '../api'
+import { fetchAssets, fetchDeceptionConfig, fetchIncidents } from '../api'
 import { SeverityTag } from '../components/format'
 import { useI18n, type MsgKey } from '../i18n'
 import { NAV, type NavItem } from './nav'
@@ -38,7 +38,6 @@ export function CommandPalette({ open, onClose, onHelp }: { open: boolean; onClo
   const list = useRef<HTMLDivElement>(null)
   const assets = useQuery({ queryKey: ['assets'], queryFn: () => fetchAssets(), enabled: open })
   const incidents = useQuery({ queryKey: ['incidents', 'palette'], queryFn: () => fetchIncidents({ status: 'unresolved', limit: 200 }), enabled: open, staleTime: 30_000 })
-  const sessions = useQuery({ queryKey: ['sessions', group?.id], queryFn: () => fetchAgentSessions(group!.id), enabled: open && !!group })
   const deceptionCfg = useQuery({ queryKey: ['deception-config'], queryFn: fetchDeceptionConfig, staleTime: 60_000 })
   const deceptionEnabled = deceptionCfg.data?.enabled === true
 
@@ -59,10 +58,9 @@ export function CommandPalette({ open, onClose, onHelp }: { open: boolean; onClo
         .map(a => ({ key: a.id, section: 'paletteSectionHosts' as MsgKey, icon: <CloudServerOutlined />, label: a.hostname, extra: a.ipAddrs?.join(', '), to: `/assets/${a.id}` })),
       ...(incidents.data?.items ?? []).filter(i => needle && match(i.title, i.id)).slice(0, 6)
         .map(i => ({ key: i.id, section: 'paletteSectionIncidents' as MsgKey, icon: <AlertOutlined />, label: i.title ?? i.id, extra: <SeverityTag value={i.severity} />, to: `/incidents/${i.id}` })),
-      ...(sessions.data ?? []).filter(s => needle && match(s.title)).slice(0, 5)
-        .map(s => ({ key: s.id, section: 'paletteSectionSessions' as MsgKey, icon: <MessageOutlined />, label: s.title || t('chatSession'), to: `/chat/${s.id}` })),
       // 操作的标签随状态变（切暗色 / 切亮色），另配一组中英关键词让人按意图搜得到
       ...[
+        { key: 'copilot', words: 'copilot ai chat 助手 对话', icon: <MessageOutlined />, label: t('copilotTitle'), extra: <kbd>N</kbd>, run: () => window.dispatchEvent(new CustomEvent('openxdr:open-copilot')) },
         ...groups.filter(g => g.id !== group?.id).map(g => ({ key: `group:${g.id}`, icon: <SwapOutlined />, label: t('paletteSwitchGroup', { name: g.name }), run: () => setGroupId(g.id) })),
         { key: 'theme', words: 'theme dark light 主题 暗色 亮色', icon: dark ? <SunOutlined /> : <MoonOutlined />, label: dark ? t('lightMode') : t('darkMode'), run: toggle },
         { key: 'language', words: 'language 语言', icon: <TranslationOutlined />, label: locale === 'zh' ? 'English' : '中文', run: () => setLocale(locale === 'zh' ? 'en' : 'zh') },
@@ -72,7 +70,7 @@ export function CommandPalette({ open, onClose, onHelp }: { open: boolean; onClo
       ].filter(a => match(a.label, 'words' in a ? a.words : '')).map(a => ({ ...a, section: 'paletteSectionActions' as MsgKey })),
     ]
     return out
-  }, [q, assets.data, incidents.data, sessions.data, isAdmin, deceptionEnabled, groups, group, setGroupId, dark, toggle, locale, setLocale, tour.start, onHelp, navigate, t])
+  }, [q, assets.data, incidents.data, isAdmin, deceptionEnabled, groups, group, setGroupId, dark, toggle, locale, setLocale, tour.start, onHelp, navigate, t])
 
   useEffect(() => setActive(0), [q])
   useEffect(() => {

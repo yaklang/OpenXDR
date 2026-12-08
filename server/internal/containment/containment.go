@@ -31,6 +31,7 @@ import (
 	entcommand "openxdr/server/ent/command"
 	entcontainment "openxdr/server/ent/containment"
 	"openxdr/server/ent/predicate"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/cluster"
 	"openxdr/server/internal/response"
@@ -60,7 +61,9 @@ type Engine struct {
 	Interval   time.Duration
 	// 测试回放历史时刻用，默认 time.Now
 	Now func() time.Time
-	// 租约到期时复核用的模型；未配置时到期直接解除
+	// Runtime 统一 Solaris AI 运行时；非空且已配置模型时优先走隔离严格契约复核
+	Runtime *airuntime.Runtime
+	// 租约到期时复核用的模型；未配置时到期直接解除（Runtime 为空时的兼容路径）
 	LLM *triage.LLM
 	// 慢路径：研判结论驱动的处置门槛（见 verdict.go）；Notify 推送待审批处置，nil 不推
 	Verdicts VerdictPolicy
@@ -922,7 +925,7 @@ func (e *Engine) expire(ctx context.Context) error {
 			switch {
 			case now.Sub(c.CreatedAt) >= maxLease:
 				reason = appendReasonOnce(reason, "已到最长期限 7 天，不再复核，解除")
-			case e.LLM != nil && e.LLM.Enabled():
+			case e.reviewEnabled(ctx):
 				v := e.review(ctx, c)
 				if !v.lift {
 					// 正常续一个租约；没拿到有效结论只续一小时，尽快再问

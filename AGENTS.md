@@ -115,19 +115,20 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
 - `suppressreview`：AI 审计员评审抑制草案——草案生成时当场评审、单活循环兜底积压；有会话用会话模型，否则用平台模型，都没配留给组管理员；模型调不通留待下一轮重试，回复不合格按拒绝
 - `correlate`：按实体把告警关联成 incident 事件图
 - `ueba`：首次出现检测（先学习后告警）
-- `triage`：旧 AI 研判引擎（带只读调查工具逐个研判 incident）
-- `piruntime` / `agentchat`：Pi 子进程（配置 `SANDBOX_URL` 时经 `cmd/sandboxd` 的隔离容器）、会话消息、exec/query/report 与后台运行、停止
+- `airuntime` / `aiskills`：进程内 Solaris Go SDK 运行时（`github.com/LordCasser/solaris-agent/go`）、多节点会话路由（`SessionNodeRouter`）、实时 SSE 遥测（含 Go `BuildInfo` 动态 `solaris-agent` 版本）、敏感凭据脱敏追踪，以及全局/组 L1' 策略（`AIPolicy`）与 L2/L3 技能库（`AISkill`）NATS 原子热同步
+- `triage`：安全事件两阶段 AI 研判引擎（快研判 + 异步深度增强、证据完整度门禁、只读调查工具、事务 `FOR UPDATE` 行锁与 `VerdictRevision` 修订链）
+- `agentchat` / `sandboxexec`：Orchestrator Copilot 交互式对话、定时任务会话与后台运行/停止、工具路由，以及配置 `SANDBOX_URL` 后按需调用 `cmd/sandboxd` 的 `--network=none` 离线数据处理沙箱（`piruntime` 仅保留共享消息/事件类型契约，无 Node.js 子进程）
 - `commandgate`：人工与 AI exec 的组权限、命令名单、审批（人工发起的阻塞等组管理员，AI 发起的交 AI 审计员）、硬拒绝清单与审计
 - `repairpolicy` / `repaircmd`：管理员有限修复委托（失败服务重启、磁盘回收封闭模板），精确资产/目录、有效期、冷却、一次性预留与审计；磁盘回收须保留前后 `df -P` 独立效果证据
 - `commandreview`：AI 审计员——AI 发起、命中名单的命令用会话自己的模型当场评审，结果记审批与审计
-- `schedule` / `report`：`tasks/*.yml` 预设任务按组定时拉起 Pi 会话（系统身份），报告 HTML/PDF 渲染
+- `schedule` / `report`：`tasks/*.yml` 预设任务按组定时拉起 Solaris 任务会话（系统身份，大组支持并行只读子巡检员委派），报告 HTML/PDF 渲染
 - `response`：响应处置（结束进程 / 隔离与解封主机或容器 / 封禁与解封 IP / 隔离与恢复文件），含自动响应钩子；`response/sign.go` 实现响应指令端到端 Ed25519 签名（私钥来自 `COMMAND_SIGNING_KEY_FILE`，绑定指令 ID、目标 agent、签发时间与动作参数，agent 侧 TOFU 钉住公钥验签）
 - `containment`：自主响应引擎（见 `docs/autonomous-response-design.md`）——快路径对确定性高危告警（横向喷洒、数据库进程拉起 shell、反弹 shell、高置信情报外联、爆破等）秒级下发容器/主机隔离、结束进程、封禁 IP 或文件隔离；慢路径按 AI 研判 `response_tier`（`observe` / `contain` / `isolate`）分级处置；所有自动处置带 TTL 租约到期自动解除、支持人工提前解除与全局熔断保护
 - `natsretry`：NATS 选主瞬断的有界重试，只用于调用方能证明对端没收下的错误（事件发布、跨节点指令投递）
 - `notify`：Webhook 通知（generic / dingtalk / feishu / wecom）
 - `syslog`：syslog 接入（UDP+TCP，RFC3164/RFC5424）
 - `api` / `auth` / `audit`：REST API、认证与 RBAC、审计日志
-- `janitor`：原始事件保留期清理（分区表上整体退役日分区）、低危良性事件到期自动结案
+- `janitor`：原始事件保留期清理（分区表上整体退役日分区）、低危良性事件到期自动结案、Solaris 归档会话目录按 TTL/LRU 清理（`janitor/aisessions.go`）
 - `eventpart`：events 按天分区——建表、ent diff hook、分区预建（单活）、退役、替代外键的触发器与在线迁移逻辑
 - `assetmap`：资产图谱与攻击面——设备清单物化、依赖边聚合、区域与暴露判定、AI 标注（单活增量扫描事件）
 - `cmdorigin`：核对事件上的平台指令标记（agent 给指令拉起的进程树打标），通过的告警挂到指令上、不进关联与研判
@@ -136,7 +137,7 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
 - `review`：需人工复核的统一口径（通知、总览计数、列表筛选与自动结案共用）
 - `questions`：自治总控提问协议（P2）——子代理、常设规矩人工档与结案审计的归属 / 授权 / 策略 / 权限问题先确定性查找（事实、平台指令），答不了按主题合并成待答问题，管理员在控制台作答写回事实或规矩、关联待办重新排队，授权到期前 3 天提问续期，待答问题每天至多一条群消息
 - `testdb`：集成测试共享的 Postgres 连接与清表（仅 `integration` tag 编译）
-- `cmd/`：`detectcheck`（检测对拍）、`sigmacheck`（规则兼容检查）、`backtest`（用真实事件回测规则命中量）、`gencerts`（签发 mTLS 与指令签名密钥）、`sandboxd`（Pi 沙箱守护进程，见 `deploy/pi-sandbox`）、`eventpartition`（老库 events 在线迁移成分区表，见 `docs/event-partitioning.md`）、`eventarchive`（冷归档与恢复，见 `docs/event-archive.md`）、`integrationexec`（集成测试按包独立库并行执行器）、`ipdb`（离线 IP 归属库拉取校验）、`suricata-import`（Suricata EVE 导入）、`triagecheck`（研判回归核验）、`decoyhost` / `decoyunit` / `sshdecoy`（欺骗诱饵运行与测试工具）等
+- `cmd/`：`detectcheck`（检测对拍）、`sigmacheck`（规则兼容检查）、`backtest`（用真实事件回测规则命中量）、`gencerts`（签发 mTLS 与指令签名密钥）、`sandboxd`（离线断网数据处理沙箱守护进程，仅暴露 `POST /exec`，见 `deploy/sandbox`）、`eventpartition`（老库 events 在线迁移成分区表，见 `docs/event-partitioning.md`）、`eventarchive`（冷归档与恢复，见 `docs/event-archive.md`）、`integrationexec`（集成测试按包独立库并行执行器）、`ipdb`（离线 IP 归属库拉取校验）、`suricata-import`（Suricata EVE 导入）、`triagecheck`（研判回归核验）、`decoyhost` / `decoyunit` / `sshdecoy`（欺骗诱饵运行与测试工具）等
 
 数据库实体定义在 `server/ent/schema/`（ent 代码生成，生成物已提交在 `server/ent/` 下）。
 
@@ -153,14 +154,13 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
 - **安全优先于便利**：危险能力默认关闭且多道闸门（`RESPONSE_ENABLED`、`ISOLATION_ALLOW` 隔离自保、
   AI exec 的组权限 + 命令名单 + AI 审计员评审 + 硬拒绝清单）；指令一律真执行，不提供演练模式；
   抑制与情报都可撤销、有有效期、持续累计命中计数；所有登录与处置操作落审计日志。
-- **AI 边界**：旧 triage 仍使用受限调查工具与最多 6 轮研判；Pi 会话使用
-  `agentchat` / `commandgate`：exec 绑定组、名单与审批，query 仅使用组专属只读视图身份，
-  report、track（运维待办）、identify（服务调查结论）、ask_controller（提问总控，待办标需人工业务决定前必须先问）与 remember / forget（组内长期记忆，人工优先、AI 只能删自己写的）绑定会话归组；suppress 只提交抑制草案，AI 审计员（`suppressreview`）评审通过才生效，仍待批准的组管理员也可手动审批；propose_close 写入绑定当前证据版本的结案建议；人可采纳，证据充分的低风险良性建议也可由独立 closurereview 审计后结案（ai_review 来源，不计独立人工统计）。已遏制的可疑或恶意事件满足全部告警处置成功、无核心资产、六小时安静窗口且无人接管或锁定时，也可独立复核后按 closed 结案；新证据重开，处置租约独立运行。缺证或审计失败不得结案。Pi 不注册本机 shell/文件工具，模型不能改写身份或来源。
+- **AI 边界**：安全事件研判（`triage`）与交互式 Orchestrator Copilot / 定时任务会话（`agentchat`）均运行于进程内 Solaris 运行时（`airuntime`）：`triage` 仅调用受限只读调查工具并受证据完整度门禁与 `ManualLock` 约束；会话通过 `agentchat` / `commandgate` 执行工具——exec 绑定组、名单与审批，query 仅使用组专属只读视图身份，
+  report、track（运维待办）、identify（服务调查结论）、ask_controller（提问总控，待办标需人工业务决定前必须先问）与 remember / forget（组内长期记忆，人工优先、AI 只能删自己写的）绑定会话归组；suppress 只提交抑制草案，AI 审计员（`suppressreview`）评审通过才生效，仍待批准的组管理员也可手动审批；propose_close 写入绑定当前证据版本的结案建议；人可采纳，证据充分的低风险良性建议也可由独立 closurereview 审计后结案（ai_review 来源，不计独立人工统计）。已遏制的可疑或恶意事件满足全部告警处置成功、无核心资产、六小时安静窗口且无人接管或锁定时，也可独立复核后按 closed 结案；新证据重开，处置租约独立运行。缺证或审计失败不得结案。运行时不注册宿主机 shell/文件工具，模型不能改写身份、来源或覆盖 `ManualLock`。
   AI 发起、命中名单的命令不等人：由 AI 审计员（`commandreview`）当场评审，批准或拒绝都留审批记录与审计，评审出错按拒绝；
   停 agent、关机重启、清日志审计、清防火墙、格式化磁盘、删除系统目录 / 数据 / 备份 / 删库删卷在硬拒绝清单里，AI 发起的一律不执行、不送评审；
   其余写操作走黑名单（组名单命中交 AI 审计员），运维待办跟进不再限定修复模板。
   定时任务里经 `commandgate.ReadOnly` 判定为只读的 Linux 命令仍直接自动批准，省一次模型调用。
-  模型输出与工具结果视为不可信输入；配置和接口见 `docs/pi-backend.md`。
+  模型输出与工具结果视为不可信输入；配置和接口见 `docs/ai-runtime.md`。
 - **Rust 特性**：默认构建不依赖任何外部二进制（protoc 由 crate 分发）；
   `ebpf`/`xdp` 是可选特性，CI 单独构建。写采集端代码注意 `cfg(target_os)` 分支，
   Linux CI 上通过 Windows 交叉编译 clippy 来守 Windows 代码。

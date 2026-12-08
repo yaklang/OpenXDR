@@ -6,7 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"slices"
+	"strings"
+
+	solarisagent "github.com/LordCasser/solaris-agent/go"
+
+	"openxdr/server/internal/airuntime"
 )
 
 // EvidencePromptHash 标记离线评测实际使用的生产提示词，不包含模型配置或密钥。
@@ -19,6 +23,53 @@ func EvidencePromptHash() string {
 // 复用生产提示词与格式修复；调查工具和采集覆盖由单独的集成/实机测试验收。
 func EvaluateSnapshot(ctx context.Context, llm *LLM, evidence string, snapshots ...EvidenceSnapshot) (json.RawMessage, error) {
 	return evaluateSnapshot(ctx, llm, evidence, nil, snapshots...)
+}
+
+// EvaluateSnapshotWithRuntime 使用统一 Solaris AI 运行时执行离线证据快照评测（无工具调用、严格契约校验）。
+func EvaluateSnapshotWithRuntime(ctx context.Context, rt *airuntime.Runtime, evidence string, snapshots ...EvidenceSnapshot) (json.RawMessage, error) {
+	if err := ValidateEvidenceSnapshots(snapshots); err != nil {
+		return nil, err
+	}
+	ledger := newEvidenceLedger()
+	for _, snap := range snapshots {
+		var raw map[string]any
+		_ = json.Unmarshal(snap.Result, &raw)
+		ledger.Record(snap.Tool, raw)
+	}
+	var user strings.Builder
+	user.WriteString("以下为离线证据快照，已附可用的调查结果。无法再查询；按现有证据和缺失范围作最终判断，不假设已经执行任何建议。\n")
+	user.WriteString(evidence)
+	if len(snapshots) > 0 {
+		raw, _ := json.Marshal(snapshots)
+		user.WriteString("\n\n离线工具结果快照：" + string(raw))
+		user.WriteString("\n\n以下为离线回放的服务端证据台账，工具结果来自测试夹具，不代表本次实际执行。可引用其字段：" + ledger.Digest())
+	}
+	res, err := airuntime.RunStructured[map[string]any](ctx, rt, airuntime.StructuredRequest{
+		ProfileID:    "xdr-triage-eval",
+		Feature:      "triage_eval",
+		SystemPrompt: solarisBaseInstructions(),
+		UserText:     user.String(),
+		OutputSchema: triageVerdictSchema,
+		Validate: func(_ context.Context, output any) (solarisagent.ValidationVerdict, error) {
+			normalized, bErr := ledger.BindVerdict(output)
+			if bErr != nil {
+				return solarisagent.ValidationVerdict{
+					Accepted: false,
+					Feedback: "离线评测结论未通过校验：" + bErr.Error(),
+					Code:     "verdict-validation-failed",
+				}, nil
+			}
+			return solarisagent.ValidationVerdict{Accepted: true, NormalizedOutput: normalized}, nil
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	out, err := json.Marshal(res.Value)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(out), nil
 }
 
 // VerdictAttempt 仅供显式离线评测存档；结构通过不代表语义通过，不写入生产日志或事件。
@@ -79,7 +130,7 @@ func ValidateEvidenceSnapshots(snapshots []EvidenceSnapshot) error {
 		return fmt.Errorf("离线工具快照过多")
 	}
 	for _, snapshot := range snapshots {
-		if !slices.Contains([]string{"query_events", "query_event_raw", "query_event_context", "collect_endpoint_evidence", "process_lineage", "host_alerts", "process_baseline"}, snapshot.Tool) {
+		if !isKnownInvestigationTool(snapshot.Tool) {
 			return fmt.Errorf("未知离线工具")
 		}
 		var result map[string]any

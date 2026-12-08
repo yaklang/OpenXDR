@@ -44,6 +44,8 @@ const (
 	FieldSubjects = "subjects"
 	// FieldCancelRequestedAt holds the string denoting the cancel_requested_at field in the database.
 	FieldCancelRequestedAt = "cancel_requested_at"
+	// FieldOwnerNodeID holds the string denoting the owner_node_id field in the database.
+	FieldOwnerNodeID = "owner_node_id"
 	// Table holds the table name of the agentsession in the database.
 	Table = "agent_sessions"
 )
@@ -66,6 +68,7 @@ var Columns = []string{
 	FieldRunReplaySafe,
 	FieldSubjects,
 	FieldCancelRequestedAt,
+	FieldOwnerNodeID,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -165,4 +168,9 @@ func ByRunReplaySafe(opts ...sql.OrderTermOption) OrderOption {
 // ByCancelRequestedAt orders the results by the cancel_requested_at field.
 func ByCancelRequestedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCancelRequestedAt, opts...).ToFunc()
+}
+
+// ByOwnerNodeID orders the results by the owner_node_id field.
+func ByOwnerNodeID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldOwnerNodeID, opts...).ToFunc()
 }

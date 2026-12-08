@@ -14,6 +14,12 @@ type Tx struct {
 	config
 	// AIJob is the client for interacting with the AIJob builders.
 	AIJob *AIJobClient
+	// AIPolicy is the client for interacting with the AIPolicy builders.
+	AIPolicy *AIPolicyClient
+	// AISessionBinding is the client for interacting with the AISessionBinding builders.
+	AISessionBinding *AISessionBindingClient
+	// AISkill is the client for interacting with the AISkill builders.
+	AISkill *AISkillClient
 	// AIUsage is the client for interacting with the AIUsage builders.
 	AIUsage *AIUsageClient
 	// AgentSession is the client for interacting with the AgentSession builders.
@@ -132,6 +138,8 @@ type Tx struct {
 	TrustedSource *TrustedSourceClient
 	// User is the client for interacting with the User builders.
 	User *UserClient
+	// VerdictRevision is the client for interacting with the VerdictRevision builders.
+	VerdictRevision *VerdictRevisionClient
 	// VulnRecord is the client for interacting with the VulnRecord builders.
 	VulnRecord *VulnRecordClient
 	// Zone is the client for interacting with the Zone builders.
@@ -268,6 +276,9 @@ func (tx *Tx) Client() *Client {
 
 func (tx *Tx) init() {
 	tx.AIJob = NewAIJobClient(tx.config)
+	tx.AIPolicy = NewAIPolicyClient(tx.config)
+	tx.AISessionBinding = NewAISessionBindingClient(tx.config)
+	tx.AISkill = NewAISkillClient(tx.config)
 	tx.AIUsage = NewAIUsageClient(tx.config)
 	tx.AgentSession = NewAgentSessionClient(tx.config)
 	tx.Alert = NewAlertClient(tx.config)
@@ -327,6 +338,7 @@ func (tx *Tx) init() {
 	tx.TriageRun = NewTriageRunClient(tx.config)
 	tx.TrustedSource = NewTrustedSourceClient(tx.config)
 	tx.User = NewUserClient(tx.config)
+	tx.VerdictRevision = NewVerdictRevisionClient(tx.config)
 	tx.VulnRecord = NewVulnRecordClient(tx.config)
 	tx.Zone = NewZoneClient(tx.config)
 }

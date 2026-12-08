@@ -12,10 +12,12 @@ import (
 	"strings"
 	"time"
 
+	solarisagent "github.com/LordCasser/solaris-agent/go"
 	"github.com/google/uuid"
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/memory"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/clockskew"
 	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/findings"
@@ -25,12 +27,36 @@ import (
 )
 
 type Reviewer struct {
-	DB                *ent.Client
+	DB *ent.Client
+	// Runtime 统一 Solaris AI 运行时；非空时通过严格契约与 OutputValidateFn 原地校验证据引文。
+	Runtime           *airuntime.Runtime
 	Endpoint          func() (baseURL, apiKey, model string)
 	FallbackModels    func() string
 	FallbackEndpoints func() []modelroute.Endpoint
 	Timeout           time.Duration
 	OnUsage           func(model string, input, output int)
+}
+
+var verdictSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"approve": map[string]any{"type": "boolean"},
+		"reason":  map[string]any{"type": "string", "minLength": 1},
+		"proofs": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"command_id": map[string]any{"type": "string"},
+					"quote":      map[string]any{"type": "string"},
+				},
+				"required":             []string{"command_id", "quote"},
+				"additionalProperties": false,
+			},
+		},
+	},
+	"required":             []string{"approve", "reason"},
+	"additionalProperties": false,
 }
 
 type proof struct {
@@ -130,12 +156,15 @@ func (r *Reviewer) Review(ctx context.Context, session *ent.AgentSession, f *ent
 	if session == nil || f == nil || len(commands) == 0 || len(commands) > 5 {
 		return false, "", errors.New("缺少复核对象或有界证据")
 	}
-	if r.Endpoint == nil {
-		return false, "", errors.New("未配置独立运维复核端点")
-	}
-	base, key, model := r.Endpoint()
-	if strings.TrimSpace(model) == "" || strings.TrimSpace(base) == "" {
-		return false, "", errors.New("未配置真实复核模型")
+	var base, key, model string
+	if r.Runtime == nil {
+		if r.Endpoint == nil {
+			return false, "", errors.New("未配置独立运维复核端点")
+		}
+		base, key, model = r.Endpoint()
+		if strings.TrimSpace(model) == "" || strings.TrimSpace(base) == "" {
+			return false, "", errors.New("未配置真实复核模型")
+		}
 	}
 	type evidence struct {
 		ID      uuid.UUID `json:"command_id"`
@@ -177,6 +206,7 @@ func (r *Reviewer) Review(ctx context.Context, session *ent.AgentSession, f *ent
 	}
 	facts := map[string]any{"administrator_answers": answers, "finding_id": f.ID, "group_id": f.GroupID, "asset_id": f.AssetID, "key": f.Key, "title": original.OriginalTitle, "original_problem": original.OriginalProblem, "first_seen": f.FirstSeen, "evidence": rows, "operator_decision": decision, "resolution": res.Kind}
 	system := prompt
+	preset := "repaired"
 	switch res.Kind {
 	case "", "repaired":
 	case "authorized":
@@ -189,6 +219,7 @@ func (r *Reviewer) Review(ctx context.Context, session *ent.AgentSession, f *ent
 		}
 		facts["human_memories"] = mem
 		system += authorizedPrompt
+		preset = "authorized"
 	case "subsided":
 		if r.DB == nil || len(res.Rules) == 0 || len(res.Rules) > 10 {
 			return false, "", errors.New("现象消失须列出 1–10 条代表该现象的规则 ID")
@@ -202,6 +233,7 @@ func (r *Reviewer) Review(ctx context.Context, session *ent.AgentSession, f *ent
 		}
 		facts["recurrence"] = rec
 		system += subsidedPrompt
+		preset = "subsided"
 	default:
 		return false, "", errors.New("未知的结案口径")
 	}
@@ -210,33 +242,86 @@ func (r *Reviewer) Review(ctx context.Context, session *ent.AgentSession, f *ent
 	if timeout <= 0 {
 		timeout = time.Minute
 	}
-	llm := triage.NewLLM(base, model, key, timeout)
-	llm.FallbackModels = r.FallbackModels
-	llm.FallbackEndpoints = r.FallbackEndpoints
-	llm.NoThinking = true
-	llm.MaxTokens = triage.ShortReplyTokens
-	llm.OnUsage = r.OnUsage
-	messages := []triage.Message{{Role: "system", Content: system}, {Role: "user", Content: string(material)}}
-	reply, err := llm.Chat(ctx, messages, nil)
-	if err != nil {
-		return false, "", err
-	}
-	// 截断后重答只会再截断一次
-	if err := reply.Truncated(); err != nil {
-		return false, "", err
-	}
-	approved, reason, err := validate(reply.Content, commands)
-	if err != nil {
-		// 回复格式或引文没过校验是复核员自己的失误，不是证据不足：把原因告诉它重答一次，免得执行方白白改措辞重试
-		messages = append(messages, triage.Message{Role: "assistant", Content: reply.Content}, triage.Message{Role: "user", Content: "你的回复没有通过校验：" + err.Error() +
-			"。引文必须从对应指令的 stdout 里逐字复制一段连续原文（取单独一行最稳），不要改写、拼接或加省略号；同一条指令可以给多段引文。结论不变的话只重新输出 JSON。"})
-		if reply, err = llm.Chat(ctx, messages, nil); err != nil {
-			return false, "", err
+	var approved bool
+	var reason string
+	var err error
+	if r.Runtime != nil {
+		var onUsage airuntime.UsageSink
+		if r.OnUsage != nil {
+			onUsage = func(ev airuntime.UsageEvent) {
+				r.OnUsage(ev.Model, int(ev.Input), int(ev.Output))
+			}
 		}
-		if err := reply.Truncated(); err != nil {
-			return false, "", err
+		var validatedApproved bool
+		var validatedReason string
+		_, err = airuntime.RunStructured[verdict](ctx, r.Runtime, airuntime.StructuredRequest{
+			ProfileID: "xdr-audit-finding",
+			Feature:   "finding_review",
+			InstructionPresets: map[string]string{
+				"repaired":   prompt,
+				"authorized": prompt + authorizedPrompt,
+				"subsided":   prompt + subsidedPrompt,
+			},
+			InstructionPreset: preset,
+			SystemPrompt:      prompt,
+			UserText:          string(material),
+			OutputSchema:      verdictSchema,
+			PreferredModel:    session.Model,
+			UsePiModels:       true,
+			MaxOutputTokens:   triage.ShortReplyTokens,
+			MaxTurnModelCalls: 3,
+			Timeout:           timeout,
+			OnUsage:           onUsage,
+			Validate: func(_ context.Context, raw any) (solarisagent.ValidationVerdict, error) {
+				b, mErr := json.Marshal(raw)
+				if mErr != nil {
+					return solarisagent.ValidationVerdict{Accepted: false, Code: "invalid-json", Feedback: mErr.Error()}, nil
+				}
+				ok, rsn, vErr := validate(string(b), commands)
+				if vErr != nil {
+					return solarisagent.ValidationVerdict{
+						Accepted: false,
+						Code:     "invalid-proof",
+						Feedback: "你的回复没有通过校验：" + vErr.Error() +
+							"。引文必须从对应指令的 stdout 里逐字复制一段连续原文（取单独一行最稳），不要改写、拼接或加省略号；同一条指令可以给多段引文。请重新调用 submit_turn_output 提交修正后的结果。",
+					}, nil
+				}
+				validatedApproved, validatedReason = ok, rsn
+				return solarisagent.ValidationVerdict{Accepted: true}, nil
+			},
+		})
+		if err == nil {
+			approved, reason = validatedApproved, validatedReason
+		}
+	} else {
+		llm := triage.NewLLM(base, model, key, timeout)
+		llm.FallbackModels = r.FallbackModels
+		llm.FallbackEndpoints = r.FallbackEndpoints
+		llm.NoThinking = true
+		llm.MaxTokens = triage.ShortReplyTokens
+		llm.OnUsage = r.OnUsage
+		messages := []triage.Message{{Role: "system", Content: system}, {Role: "user", Content: string(material)}}
+		reply, chatErr := llm.Chat(ctx, messages, nil)
+		if chatErr != nil {
+			return false, "", chatErr
+		}
+		// 截断后重答只会再截断一次
+		if truncErr := reply.Truncated(); truncErr != nil {
+			return false, "", truncErr
 		}
 		approved, reason, err = validate(reply.Content, commands)
+		if err != nil {
+			// 回复格式或引文没过校验是复核员自己的失误，不是证据不足：把原因告诉它重答一次，免得执行方白白改措辞重试
+			messages = append(messages, triage.Message{Role: "assistant", Content: reply.Content}, triage.Message{Role: "user", Content: "你的回复没有通过校验：" + err.Error() +
+				"。引文必须从对应指令的 stdout 里逐字复制一段连续原文（取单独一行最稳），不要改写、拼接或加省略号；同一条指令可以给多段引文。结论不变的话只重新输出 JSON。"})
+			if reply, chatErr = llm.Chat(ctx, messages, nil); chatErr != nil {
+				return false, "", chatErr
+			}
+			if truncErr := reply.Truncated(); truncErr != nil {
+				return false, "", truncErr
+			}
+			approved, reason, err = validate(reply.Content, commands)
+		}
 	}
 	if err == nil && approved && decision != nil {
 		current, e := findings.DecisionForSession(ctx, r.DB, session)

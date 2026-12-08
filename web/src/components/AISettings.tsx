@@ -87,10 +87,25 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
   if (query.isError) return <LoadError error={query.error} onRetry={() => query.refetch()} />
   if (!query.data) return <Card><Skeleton active /></Card>
   const view = query.data
+  const protocolOptions = [
+    { value: 'chat-completions', label: 'OpenAI Chat Completions' },
+    { value: 'openai-responses', label: 'OpenAI Responses (Stateless)' },
+    { value: 'anthropic-messages', label: 'Anthropic Messages' },
+  ]
+  const effortOptions = [
+    { value: '', label: t('aiEffortAuto') },
+    { value: 'none', label: 'none' },
+    { value: 'minimal', label: 'minimal' },
+    { value: 'low', label: 'low' },
+    { value: 'medium', label: 'medium' },
+    { value: 'high', label: 'high' },
+    { value: 'xhigh', label: 'xhigh' },
+    { value: 'max', label: 'max' },
+  ]
   const patch = (): AISettingsPatch => ({
-    ...diff(form.getFieldsValue(), view, ['baseUrl', 'model', 'piModel', 'fallbackModels'], ['apiKey']),
+    ...diff(form.getFieldsValue(), view, ['baseUrl', 'protocol', 'model', 'piModel', 'fallbackModels', 'reasoningEffort'], ['apiKey']),
     providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => ({
-      id: p.id, name: p.name, baseUrl: p.baseUrl, model: p.model || '', piModel: p.piModel || '',
+      id: p.id, name: p.name, baseUrl: p.baseUrl, protocol: p.protocol || 'chat-completions', model: p.model || '', piModel: p.piModel || '',
       fallbackModels: p.fallbackModels || '', enabled: p.enabled ?? false,
       ...(p.apiKey ? { apiKey: p.apiKey } : clearedProviders[p.id] ? { apiKey: '' } : {}),
     })),
@@ -117,6 +132,9 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
           rules={[{ required: true, pattern: /^https?:\/\/\S+$/, message: t('aiBaseUrlHint') }]}>
           <Input style={{ maxWidth: 520 }} placeholder="https://…/v1" />
         </Form.Item>
+        <Form.Item name="protocol" label={<Space>{t('aiProtocol')}<Source field="protocol" view={view} onReset={reset} /></Space>} extra={t('aiProtocolHint')}>
+          <Select style={{ maxWidth: 320 }} options={protocolOptions} />
+        </Form.Item>
         <SecretField name="apiKey" label={t('aiApiKey')} set={view.apiKeySet} hint={view.apiKeyHint} view={view} onReset={reset}
           onClear={() => save({ apiKey: '' }, t('secretCleared'))} />
         <Button loading={discovering} style={{ marginBottom: 16 }} onClick={async () => {
@@ -140,6 +158,9 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
           getValueFromEvent={(values: string[]) => values.join(',')}>
           <Select mode="tags" maxCount={8} tokenSeparators={[',']} options={models.map(value => ({ value, label: value }))} />
         </Form.Item>
+        <Form.Item name="reasoningEffort" label={<Space>{t('aiReasoningEffort')}<Source field="reasoningEffort" view={view} onReset={reset} /></Space>} extra={t('aiReasoningEffortHint')}>
+          <Select style={{ maxWidth: 260 }} options={effortOptions} />
+        </Form.Item>
         <Typography.Title level={5}>{t('aiProviders')}</Typography.Title>
         <Typography.Paragraph type="secondary">{t('aiProvidersHint')}</Typography.Paragraph>
         <Form.List name="providers">
@@ -156,6 +177,7 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
                 <Form.Item name={[name, 'name']} label={t('aiProviderName')} rules={[{ required: true }]}><Input maxLength={40} /></Form.Item>
                 <Form.Item name={[name, 'enabled']} valuePropName="checked" label={t('aiProviderEnabled')}><Switch /></Form.Item>
                 <Form.Item name={[name, 'baseUrl']} label={t('aiBaseUrl')} rules={[{ required: true, pattern: /^https?:\/\/\S+$/ }]}><Input placeholder="https://…/v1" /></Form.Item>
+                <Form.Item name={[name, 'protocol']} label={t('aiProtocol')} initialValue="chat-completions"><Select options={protocolOptions} /></Form.Item>
                 <Form.Item label={t('aiApiKey')} extra={t('aiProviderKeyHint')}>
                   <Space.Compact style={{ width: '100%' }}>
                     <Form.Item name={[name, 'apiKey']} noStyle><Input.Password autoComplete="new-password" disabled={!view.canSaveSecrets}
@@ -180,7 +202,7 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
                 </Form.Item>
               </Card>
             })}
-            <Button disabled={fields.length >= 4} style={{ marginBottom: 16 }} onClick={() => add({ id: uuid4(), name: '', baseUrl: '', model: '', piModel: '', fallbackModels: '', enabled: false })}>{t('aiAddProvider')}</Button>
+            <Button disabled={fields.length >= 4} style={{ marginBottom: 16 }} onClick={() => add({ id: uuid4(), name: '', baseUrl: '', protocol: 'chat-completions', model: '', piModel: '', fallbackModels: '', enabled: false })}>{t('aiAddProvider')}</Button>
           </>}
         </Form.List>
         <Button type="primary" htmlType="submit" loading={busy}>{t('save')}</Button>

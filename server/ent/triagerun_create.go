@@ -235,6 +235,76 @@ func (_c *TriageRunCreate) SetNillableOutputTokens(v *int) *TriageRunCreate {
 	return _c
 }
 
+// SetCacheReadTokens sets the "cache_read_tokens" field.
+func (_c *TriageRunCreate) SetCacheReadTokens(v int) *TriageRunCreate {
+	_c.mutation.SetCacheReadTokens(v)
+	return _c
+}
+
+// SetNillableCacheReadTokens sets the "cache_read_tokens" field if the given value is not nil.
+func (_c *TriageRunCreate) SetNillableCacheReadTokens(v *int) *TriageRunCreate {
+	if v != nil {
+		_c.SetCacheReadTokens(*v)
+	}
+	return _c
+}
+
+// SetCacheWriteTokens sets the "cache_write_tokens" field.
+func (_c *TriageRunCreate) SetCacheWriteTokens(v int) *TriageRunCreate {
+	_c.mutation.SetCacheWriteTokens(v)
+	return _c
+}
+
+// SetNillableCacheWriteTokens sets the "cache_write_tokens" field if the given value is not nil.
+func (_c *TriageRunCreate) SetNillableCacheWriteTokens(v *int) *TriageRunCreate {
+	if v != nil {
+		_c.SetCacheWriteTokens(*v)
+	}
+	return _c
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (_c *TriageRunCreate) SetReasoningTokens(v int) *TriageRunCreate {
+	_c.mutation.SetReasoningTokens(v)
+	return _c
+}
+
+// SetNillableReasoningTokens sets the "reasoning_tokens" field if the given value is not nil.
+func (_c *TriageRunCreate) SetNillableReasoningTokens(v *int) *TriageRunCreate {
+	if v != nil {
+		_c.SetReasoningTokens(*v)
+	}
+	return _c
+}
+
+// SetValidationBounces sets the "validation_bounces" field.
+func (_c *TriageRunCreate) SetValidationBounces(v int) *TriageRunCreate {
+	_c.mutation.SetValidationBounces(v)
+	return _c
+}
+
+// SetNillableValidationBounces sets the "validation_bounces" field if the given value is not nil.
+func (_c *TriageRunCreate) SetNillableValidationBounces(v *int) *TriageRunCreate {
+	if v != nil {
+		_c.SetValidationBounces(*v)
+	}
+	return _c
+}
+
+// SetDelegationCount sets the "delegation_count" field.
+func (_c *TriageRunCreate) SetDelegationCount(v int) *TriageRunCreate {
+	_c.mutation.SetDelegationCount(v)
+	return _c
+}
+
+// SetNillableDelegationCount sets the "delegation_count" field if the given value is not nil.
+func (_c *TriageRunCreate) SetNillableDelegationCount(v *int) *TriageRunCreate {
+	if v != nil {
+		_c.SetDelegationCount(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *TriageRunCreate) SetID(v uuid.UUID) *TriageRunCreate {
 	_c.mutation.SetID(v)
@@ -332,6 +402,26 @@ func (_c *TriageRunCreate) defaults() {
 		v := triagerun.DefaultOutputTokens
 		_c.mutation.SetOutputTokens(v)
 	}
+	if _, ok := _c.mutation.CacheReadTokens(); !ok {
+		v := triagerun.DefaultCacheReadTokens
+		_c.mutation.SetCacheReadTokens(v)
+	}
+	if _, ok := _c.mutation.CacheWriteTokens(); !ok {
+		v := triagerun.DefaultCacheWriteTokens
+		_c.mutation.SetCacheWriteTokens(v)
+	}
+	if _, ok := _c.mutation.ReasoningTokens(); !ok {
+		v := triagerun.DefaultReasoningTokens
+		_c.mutation.SetReasoningTokens(v)
+	}
+	if _, ok := _c.mutation.ValidationBounces(); !ok {
+		v := triagerun.DefaultValidationBounces
+		_c.mutation.SetValidationBounces(v)
+	}
+	if _, ok := _c.mutation.DelegationCount(); !ok {
+		v := triagerun.DefaultDelegationCount
+		_c.mutation.SetDelegationCount(v)
+	}
 	if _, ok := _c.mutation.ID(); !ok {
 		v := triagerun.DefaultID()
 		_c.mutation.SetID(v)
@@ -386,6 +476,21 @@ func (_c *TriageRunCreate) check() error {
 	}
 	if _, ok := _c.mutation.OutputTokens(); !ok {
 		return &ValidationError{Name: "output_tokens", err: errors.New(`ent: missing required field "TriageRun.output_tokens"`)}
+	}
+	if _, ok := _c.mutation.CacheReadTokens(); !ok {
+		return &ValidationError{Name: "cache_read_tokens", err: errors.New(`ent: missing required field "TriageRun.cache_read_tokens"`)}
+	}
+	if _, ok := _c.mutation.CacheWriteTokens(); !ok {
+		return &ValidationError{Name: "cache_write_tokens", err: errors.New(`ent: missing required field "TriageRun.cache_write_tokens"`)}
+	}
+	if _, ok := _c.mutation.ReasoningTokens(); !ok {
+		return &ValidationError{Name: "reasoning_tokens", err: errors.New(`ent: missing required field "TriageRun.reasoning_tokens"`)}
+	}
+	if _, ok := _c.mutation.ValidationBounces(); !ok {
+		return &ValidationError{Name: "validation_bounces", err: errors.New(`ent: missing required field "TriageRun.validation_bounces"`)}
+	}
+	if _, ok := _c.mutation.DelegationCount(); !ok {
+		return &ValidationError{Name: "delegation_count", err: errors.New(`ent: missing required field "TriageRun.delegation_count"`)}
 	}
 	return nil
 }
@@ -489,6 +594,26 @@ func (_c *TriageRunCreate) createSpec() (*TriageRun, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.OutputTokens(); ok {
 		_spec.SetField(triagerun.FieldOutputTokens, field.TypeInt, value)
 		_node.OutputTokens = value
+	}
+	if value, ok := _c.mutation.CacheReadTokens(); ok {
+		_spec.SetField(triagerun.FieldCacheReadTokens, field.TypeInt, value)
+		_node.CacheReadTokens = value
+	}
+	if value, ok := _c.mutation.CacheWriteTokens(); ok {
+		_spec.SetField(triagerun.FieldCacheWriteTokens, field.TypeInt, value)
+		_node.CacheWriteTokens = value
+	}
+	if value, ok := _c.mutation.ReasoningTokens(); ok {
+		_spec.SetField(triagerun.FieldReasoningTokens, field.TypeInt, value)
+		_node.ReasoningTokens = value
+	}
+	if value, ok := _c.mutation.ValidationBounces(); ok {
+		_spec.SetField(triagerun.FieldValidationBounces, field.TypeInt, value)
+		_node.ValidationBounces = value
+	}
+	if value, ok := _c.mutation.DelegationCount(); ok {
+		_spec.SetField(triagerun.FieldDelegationCount, field.TypeInt, value)
+		_node.DelegationCount = value
 	}
 	return _node, _spec
 }

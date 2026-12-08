@@ -27,7 +27,13 @@ type AIUsage struct {
 	// Input holds the value of the "input" field.
 	Input int `json:"input,omitempty"`
 	// Output holds the value of the "output" field.
-	Output       int `json:"output,omitempty"`
+	Output int `json:"output,omitempty"`
+	// CacheRead holds the value of the "cache_read" field.
+	CacheRead int `json:"cache_read,omitempty"`
+	// CacheWrite holds the value of the "cache_write" field.
+	CacheWrite int `json:"cache_write,omitempty"`
+	// Reasoning holds the value of the "reasoning" field.
+	Reasoning    int `json:"reasoning,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -36,7 +42,7 @@ func (*AIUsage) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case aiusage.FieldInput, aiusage.FieldOutput:
+		case aiusage.FieldInput, aiusage.FieldOutput, aiusage.FieldCacheRead, aiusage.FieldCacheWrite, aiusage.FieldReasoning:
 			values[i] = new(sql.NullInt64)
 		case aiusage.FieldFeature, aiusage.FieldModel:
 			values[i] = new(sql.NullString)
@@ -95,6 +101,24 @@ func (_m *AIUsage) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.Output = int(value.Int64)
 			}
+		case aiusage.FieldCacheRead:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field cache_read", values[i])
+			} else if value.Valid {
+				_m.CacheRead = int(value.Int64)
+			}
+		case aiusage.FieldCacheWrite:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field cache_write", values[i])
+			} else if value.Valid {
+				_m.CacheWrite = int(value.Int64)
+			}
+		case aiusage.FieldReasoning:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field reasoning", values[i])
+			} else if value.Valid {
+				_m.Reasoning = int(value.Int64)
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -145,6 +169,15 @@ func (_m *AIUsage) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("output=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Output))
+	builder.WriteString(", ")
+	builder.WriteString("cache_read=")
+	builder.WriteString(fmt.Sprintf("%v", _m.CacheRead))
+	builder.WriteString(", ")
+	builder.WriteString("cache_write=")
+	builder.WriteString(fmt.Sprintf("%v", _m.CacheWrite))
+	builder.WriteString(", ")
+	builder.WriteString("reasoning=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Reasoning))
 	builder.WriteByte(')')
 	return builder.String()
 }

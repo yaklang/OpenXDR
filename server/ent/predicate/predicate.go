@@ -9,6 +9,15 @@ import (
 // AIJob is the predicate function for aijob builders.
 type AIJob func(*sql.Selector)
 
+// AIPolicy is the predicate function for aipolicy builders.
+type AIPolicy func(*sql.Selector)
+
+// AISessionBinding is the predicate function for aisessionbinding builders.
+type AISessionBinding func(*sql.Selector)
+
+// AISkill is the predicate function for aiskill builders.
+type AISkill func(*sql.Selector)
+
 // AIUsage is the predicate function for aiusage builders.
 type AIUsage func(*sql.Selector)
 
@@ -185,6 +194,9 @@ type TrustedSource func(*sql.Selector)
 
 // User is the predicate function for user builders.
 type User func(*sql.Selector)
+
+// VerdictRevision is the predicate function for verdictrevision builders.
+type VerdictRevision func(*sql.Selector)
 
 // VulnRecord is the predicate function for vulnrecord builders.
 type VulnRecord func(*sql.Selector)

@@ -59,6 +59,48 @@ func (_c *AIUsageCreate) SetOutput(v int) *AIUsageCreate {
 	return _c
 }
 
+// SetCacheRead sets the "cache_read" field.
+func (_c *AIUsageCreate) SetCacheRead(v int) *AIUsageCreate {
+	_c.mutation.SetCacheRead(v)
+	return _c
+}
+
+// SetNillableCacheRead sets the "cache_read" field if the given value is not nil.
+func (_c *AIUsageCreate) SetNillableCacheRead(v *int) *AIUsageCreate {
+	if v != nil {
+		_c.SetCacheRead(*v)
+	}
+	return _c
+}
+
+// SetCacheWrite sets the "cache_write" field.
+func (_c *AIUsageCreate) SetCacheWrite(v int) *AIUsageCreate {
+	_c.mutation.SetCacheWrite(v)
+	return _c
+}
+
+// SetNillableCacheWrite sets the "cache_write" field if the given value is not nil.
+func (_c *AIUsageCreate) SetNillableCacheWrite(v *int) *AIUsageCreate {
+	if v != nil {
+		_c.SetCacheWrite(*v)
+	}
+	return _c
+}
+
+// SetReasoning sets the "reasoning" field.
+func (_c *AIUsageCreate) SetReasoning(v int) *AIUsageCreate {
+	_c.mutation.SetReasoning(v)
+	return _c
+}
+
+// SetNillableReasoning sets the "reasoning" field if the given value is not nil.
+func (_c *AIUsageCreate) SetNillableReasoning(v *int) *AIUsageCreate {
+	if v != nil {
+		_c.SetReasoning(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *AIUsageCreate) SetID(v uuid.UUID) *AIUsageCreate {
 	_c.mutation.SetID(v)
@@ -112,6 +154,18 @@ func (_c *AIUsageCreate) defaults() {
 		v := aiusage.DefaultTs()
 		_c.mutation.SetTs(v)
 	}
+	if _, ok := _c.mutation.CacheRead(); !ok {
+		v := aiusage.DefaultCacheRead
+		_c.mutation.SetCacheRead(v)
+	}
+	if _, ok := _c.mutation.CacheWrite(); !ok {
+		v := aiusage.DefaultCacheWrite
+		_c.mutation.SetCacheWrite(v)
+	}
+	if _, ok := _c.mutation.Reasoning(); !ok {
+		v := aiusage.DefaultReasoning
+		_c.mutation.SetReasoning(v)
+	}
 	if _, ok := _c.mutation.ID(); !ok {
 		v := aiusage.DefaultID()
 		_c.mutation.SetID(v)
@@ -134,6 +188,15 @@ func (_c *AIUsageCreate) check() error {
 	}
 	if _, ok := _c.mutation.Output(); !ok {
 		return &ValidationError{Name: "output", err: errors.New(`ent: missing required field "AIUsage.output"`)}
+	}
+	if _, ok := _c.mutation.CacheRead(); !ok {
+		return &ValidationError{Name: "cache_read", err: errors.New(`ent: missing required field "AIUsage.cache_read"`)}
+	}
+	if _, ok := _c.mutation.CacheWrite(); !ok {
+		return &ValidationError{Name: "cache_write", err: errors.New(`ent: missing required field "AIUsage.cache_write"`)}
+	}
+	if _, ok := _c.mutation.Reasoning(); !ok {
+		return &ValidationError{Name: "reasoning", err: errors.New(`ent: missing required field "AIUsage.reasoning"`)}
 	}
 	return nil
 }
@@ -189,6 +252,18 @@ func (_c *AIUsageCreate) createSpec() (*AIUsage, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Output(); ok {
 		_spec.SetField(aiusage.FieldOutput, field.TypeInt, value)
 		_node.Output = value
+	}
+	if value, ok := _c.mutation.CacheRead(); ok {
+		_spec.SetField(aiusage.FieldCacheRead, field.TypeInt, value)
+		_node.CacheRead = value
+	}
+	if value, ok := _c.mutation.CacheWrite(); ok {
+		_spec.SetField(aiusage.FieldCacheWrite, field.TypeInt, value)
+		_node.CacheWrite = value
+	}
+	if value, ok := _c.mutation.Reasoning(); ok {
+		_spec.SetField(aiusage.FieldReasoning, field.TypeInt, value)
+		_node.Reasoning = value
 	}
 	return _node, _spec
 }

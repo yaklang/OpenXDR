@@ -13,6 +13,9 @@ import (
 
 	"openxdr/server/ent/agentsession"
 	"openxdr/server/ent/aijob"
+	"openxdr/server/ent/aipolicy"
+	"openxdr/server/ent/aisessionbinding"
+	"openxdr/server/ent/aiskill"
 	"openxdr/server/ent/aiusage"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/approval"
@@ -71,6 +74,7 @@ import (
 	"openxdr/server/ent/triagerun"
 	"openxdr/server/ent/trustedsource"
 	"openxdr/server/ent/user"
+	"openxdr/server/ent/verdictrevision"
 	"openxdr/server/ent/vulnrecord"
 	"openxdr/server/ent/zone"
 
@@ -88,6 +92,12 @@ type Client struct {
 	Schema *migrate.Schema
 	// AIJob is the client for interacting with the AIJob builders.
 	AIJob *AIJobClient
+	// AIPolicy is the client for interacting with the AIPolicy builders.
+	AIPolicy *AIPolicyClient
+	// AISessionBinding is the client for interacting with the AISessionBinding builders.
+	AISessionBinding *AISessionBindingClient
+	// AISkill is the client for interacting with the AISkill builders.
+	AISkill *AISkillClient
 	// AIUsage is the client for interacting with the AIUsage builders.
 	AIUsage *AIUsageClient
 	// AgentSession is the client for interacting with the AgentSession builders.
@@ -206,6 +216,8 @@ type Client struct {
 	TrustedSource *TrustedSourceClient
 	// User is the client for interacting with the User builders.
 	User *UserClient
+	// VerdictRevision is the client for interacting with the VerdictRevision builders.
+	VerdictRevision *VerdictRevisionClient
 	// VulnRecord is the client for interacting with the VulnRecord builders.
 	VulnRecord *VulnRecordClient
 	// Zone is the client for interacting with the Zone builders.
@@ -222,6 +234,9 @@ func NewClient(opts ...Option) *Client {
 func (c *Client) init() {
 	c.Schema = migrate.NewSchema(c.driver)
 	c.AIJob = NewAIJobClient(c.config)
+	c.AIPolicy = NewAIPolicyClient(c.config)
+	c.AISessionBinding = NewAISessionBindingClient(c.config)
+	c.AISkill = NewAISkillClient(c.config)
 	c.AIUsage = NewAIUsageClient(c.config)
 	c.AgentSession = NewAgentSessionClient(c.config)
 	c.Alert = NewAlertClient(c.config)
@@ -281,6 +296,7 @@ func (c *Client) init() {
 	c.TriageRun = NewTriageRunClient(c.config)
 	c.TrustedSource = NewTrustedSourceClient(c.config)
 	c.User = NewUserClient(c.config)
+	c.VerdictRevision = NewVerdictRevisionClient(c.config)
 	c.VulnRecord = NewVulnRecordClient(c.config)
 	c.Zone = NewZoneClient(c.config)
 }
@@ -376,6 +392,9 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		ctx:                     ctx,
 		config:                  cfg,
 		AIJob:                   NewAIJobClient(cfg),
+		AIPolicy:                NewAIPolicyClient(cfg),
+		AISessionBinding:        NewAISessionBindingClient(cfg),
+		AISkill:                 NewAISkillClient(cfg),
 		AIUsage:                 NewAIUsageClient(cfg),
 		AgentSession:            NewAgentSessionClient(cfg),
 		Alert:                   NewAlertClient(cfg),
@@ -435,6 +454,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		TriageRun:               NewTriageRunClient(cfg),
 		TrustedSource:           NewTrustedSourceClient(cfg),
 		User:                    NewUserClient(cfg),
+		VerdictRevision:         NewVerdictRevisionClient(cfg),
 		VulnRecord:              NewVulnRecordClient(cfg),
 		Zone:                    NewZoneClient(cfg),
 	}, nil
@@ -457,6 +477,9 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		ctx:                     ctx,
 		config:                  cfg,
 		AIJob:                   NewAIJobClient(cfg),
+		AIPolicy:                NewAIPolicyClient(cfg),
+		AISessionBinding:        NewAISessionBindingClient(cfg),
+		AISkill:                 NewAISkillClient(cfg),
 		AIUsage:                 NewAIUsageClient(cfg),
 		AgentSession:            NewAgentSessionClient(cfg),
 		Alert:                   NewAlertClient(cfg),
@@ -516,6 +539,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		TriageRun:               NewTriageRunClient(cfg),
 		TrustedSource:           NewTrustedSourceClient(cfg),
 		User:                    NewUserClient(cfg),
+		VerdictRevision:         NewVerdictRevisionClient(cfg),
 		VulnRecord:              NewVulnRecordClient(cfg),
 		Zone:                    NewZoneClient(cfg),
 	}, nil
@@ -547,18 +571,19 @@ func (c *Client) Close() error {
 // In order to add hooks to a specific client, call: `client.Node.Use(...)`.
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
-		c.AIJob, c.AIUsage, c.AgentSession, c.Alert, c.Approval, c.Asset, c.AssetLink,
-		c.AuditLog, c.BeaconBaseline, c.ChangeRecord, c.ChangeRecordAsset,
-		c.ChangeSource, c.Command, c.CommandPolicy, c.Contact, c.Containment,
-		c.CustomRule, c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation,
-		c.DecoyRevision, c.EnrollToken, c.Event, c.ExternalTicket, c.Fact, c.Finding,
-		c.Group, c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
-		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
-		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
-		c.IntegrationToken, c.Intel, c.Intent, c.Memory, c.ProcessBaseline, c.Question,
-		c.Report, c.ReportRead, c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin,
-		c.Session, c.SessionMessage, c.Setting, c.StandingRule, c.StandingRuleRun,
-		c.Suppression, c.Task, c.TaskRun, c.TriageRun, c.TrustedSource, c.User,
+		c.AIJob, c.AIPolicy, c.AISessionBinding, c.AISkill, c.AIUsage, c.AgentSession,
+		c.Alert, c.Approval, c.Asset, c.AssetLink, c.AuditLog, c.BeaconBaseline,
+		c.ChangeRecord, c.ChangeRecordAsset, c.ChangeSource, c.Command,
+		c.CommandPolicy, c.Contact, c.Containment, c.CustomRule, c.DecoyDeployment,
+		c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision, c.EnrollToken,
+		c.Event, c.ExternalTicket, c.Fact, c.Finding, c.Group, c.GroupMember,
+		c.HostCredential, c.IPInfo, c.Incident, c.Integration, c.IntegrationAttempt,
+		c.IntegrationDelivery, c.IntegrationEvent, c.IntegrationGroup,
+		c.IntegrationIdempotency, c.IntegrationSubscription, c.IntegrationToken,
+		c.Intel, c.Intent, c.Memory, c.ProcessBaseline, c.Question, c.Report,
+		c.ReportRead, c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session,
+		c.SessionMessage, c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression,
+		c.Task, c.TaskRun, c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision,
 		c.VulnRecord, c.Zone,
 	} {
 		n.Use(hooks...)
@@ -569,18 +594,19 @@ func (c *Client) Use(hooks ...Hook) {
 // In order to add interceptors to a specific client, call: `client.Node.Intercept(...)`.
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
-		c.AIJob, c.AIUsage, c.AgentSession, c.Alert, c.Approval, c.Asset, c.AssetLink,
-		c.AuditLog, c.BeaconBaseline, c.ChangeRecord, c.ChangeRecordAsset,
-		c.ChangeSource, c.Command, c.CommandPolicy, c.Contact, c.Containment,
-		c.CustomRule, c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation,
-		c.DecoyRevision, c.EnrollToken, c.Event, c.ExternalTicket, c.Fact, c.Finding,
-		c.Group, c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
-		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
-		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
-		c.IntegrationToken, c.Intel, c.Intent, c.Memory, c.ProcessBaseline, c.Question,
-		c.Report, c.ReportRead, c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin,
-		c.Session, c.SessionMessage, c.Setting, c.StandingRule, c.StandingRuleRun,
-		c.Suppression, c.Task, c.TaskRun, c.TriageRun, c.TrustedSource, c.User,
+		c.AIJob, c.AIPolicy, c.AISessionBinding, c.AISkill, c.AIUsage, c.AgentSession,
+		c.Alert, c.Approval, c.Asset, c.AssetLink, c.AuditLog, c.BeaconBaseline,
+		c.ChangeRecord, c.ChangeRecordAsset, c.ChangeSource, c.Command,
+		c.CommandPolicy, c.Contact, c.Containment, c.CustomRule, c.DecoyDeployment,
+		c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision, c.EnrollToken,
+		c.Event, c.ExternalTicket, c.Fact, c.Finding, c.Group, c.GroupMember,
+		c.HostCredential, c.IPInfo, c.Incident, c.Integration, c.IntegrationAttempt,
+		c.IntegrationDelivery, c.IntegrationEvent, c.IntegrationGroup,
+		c.IntegrationIdempotency, c.IntegrationSubscription, c.IntegrationToken,
+		c.Intel, c.Intent, c.Memory, c.ProcessBaseline, c.Question, c.Report,
+		c.ReportRead, c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session,
+		c.SessionMessage, c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression,
+		c.Task, c.TaskRun, c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision,
 		c.VulnRecord, c.Zone,
 	} {
 		n.Intercept(interceptors...)
@@ -592,6 +618,12 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 	switch m := m.(type) {
 	case *AIJobMutation:
 		return c.AIJob.mutate(ctx, m)
+	case *AIPolicyMutation:
+		return c.AIPolicy.mutate(ctx, m)
+	case *AISessionBindingMutation:
+		return c.AISessionBinding.mutate(ctx, m)
+	case *AISkillMutation:
+		return c.AISkill.mutate(ctx, m)
 	case *AIUsageMutation:
 		return c.AIUsage.mutate(ctx, m)
 	case *AgentSessionMutation:
@@ -710,6 +742,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.TrustedSource.mutate(ctx, m)
 	case *UserMutation:
 		return c.User.mutate(ctx, m)
+	case *VerdictRevisionMutation:
+		return c.VerdictRevision.mutate(ctx, m)
 	case *VulnRecordMutation:
 		return c.VulnRecord.mutate(ctx, m)
 	case *ZoneMutation:
@@ -849,6 +883,405 @@ func (c *AIJobClient) mutate(ctx context.Context, m *AIJobMutation) (Value, erro
 		return (&AIJobDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown AIJob mutation op: %q", m.Op())
+	}
+}
+
+// AIPolicyClient is a client for the AIPolicy schema.
+type AIPolicyClient struct {
+	config
+}
+
+// NewAIPolicyClient returns a client for the AIPolicy from the given config.
+func NewAIPolicyClient(c config) *AIPolicyClient {
+	return &AIPolicyClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `aipolicy.Hooks(f(g(h())))`.
+func (c *AIPolicyClient) Use(hooks ...Hook) {
+	c.hooks.AIPolicy = append(c.hooks.AIPolicy, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `aipolicy.Intercept(f(g(h())))`.
+func (c *AIPolicyClient) Intercept(interceptors ...Interceptor) {
+	c.inters.AIPolicy = append(c.inters.AIPolicy, interceptors...)
+}
+
+// Create returns a builder for creating a AIPolicy entity.
+func (c *AIPolicyClient) Create() *AIPolicyCreate {
+	mutation := newAIPolicyMutation(c.config, OpCreate)
+	return &AIPolicyCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of AIPolicy entities.
+func (c *AIPolicyClient) CreateBulk(builders ...*AIPolicyCreate) *AIPolicyCreateBulk {
+	return &AIPolicyCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *AIPolicyClient) MapCreateBulk(slice any, setFunc func(*AIPolicyCreate, int)) *AIPolicyCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &AIPolicyCreateBulk{err: fmt.Errorf("calling to AIPolicyClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*AIPolicyCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &AIPolicyCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for AIPolicy.
+func (c *AIPolicyClient) Update() *AIPolicyUpdate {
+	mutation := newAIPolicyMutation(c.config, OpUpdate)
+	return &AIPolicyUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *AIPolicyClient) UpdateOne(_m *AIPolicy) *AIPolicyUpdateOne {
+	mutation := newAIPolicyMutation(c.config, OpUpdateOne, withAIPolicy(_m))
+	return &AIPolicyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *AIPolicyClient) UpdateOneID(id uuid.UUID) *AIPolicyUpdateOne {
+	mutation := newAIPolicyMutation(c.config, OpUpdateOne, withAIPolicyID(id))
+	return &AIPolicyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for AIPolicy.
+func (c *AIPolicyClient) Delete() *AIPolicyDelete {
+	mutation := newAIPolicyMutation(c.config, OpDelete)
+	return &AIPolicyDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *AIPolicyClient) DeleteOne(_m *AIPolicy) *AIPolicyDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *AIPolicyClient) DeleteOneID(id uuid.UUID) *AIPolicyDeleteOne {
+	builder := c.Delete().Where(aipolicy.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &AIPolicyDeleteOne{builder}
+}
+
+// Query returns a query builder for AIPolicy.
+func (c *AIPolicyClient) Query() *AIPolicyQuery {
+	return &AIPolicyQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeAIPolicy},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a AIPolicy entity by its id.
+func (c *AIPolicyClient) Get(ctx context.Context, id uuid.UUID) (*AIPolicy, error) {
+	return c.Query().Where(aipolicy.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *AIPolicyClient) GetX(ctx context.Context, id uuid.UUID) *AIPolicy {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *AIPolicyClient) Hooks() []Hook {
+	return c.hooks.AIPolicy
+}
+
+// Interceptors returns the client interceptors.
+func (c *AIPolicyClient) Interceptors() []Interceptor {
+	return c.inters.AIPolicy
+}
+
+func (c *AIPolicyClient) mutate(ctx context.Context, m *AIPolicyMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&AIPolicyCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&AIPolicyUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&AIPolicyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&AIPolicyDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown AIPolicy mutation op: %q", m.Op())
+	}
+}
+
+// AISessionBindingClient is a client for the AISessionBinding schema.
+type AISessionBindingClient struct {
+	config
+}
+
+// NewAISessionBindingClient returns a client for the AISessionBinding from the given config.
+func NewAISessionBindingClient(c config) *AISessionBindingClient {
+	return &AISessionBindingClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `aisessionbinding.Hooks(f(g(h())))`.
+func (c *AISessionBindingClient) Use(hooks ...Hook) {
+	c.hooks.AISessionBinding = append(c.hooks.AISessionBinding, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `aisessionbinding.Intercept(f(g(h())))`.
+func (c *AISessionBindingClient) Intercept(interceptors ...Interceptor) {
+	c.inters.AISessionBinding = append(c.inters.AISessionBinding, interceptors...)
+}
+
+// Create returns a builder for creating a AISessionBinding entity.
+func (c *AISessionBindingClient) Create() *AISessionBindingCreate {
+	mutation := newAISessionBindingMutation(c.config, OpCreate)
+	return &AISessionBindingCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of AISessionBinding entities.
+func (c *AISessionBindingClient) CreateBulk(builders ...*AISessionBindingCreate) *AISessionBindingCreateBulk {
+	return &AISessionBindingCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *AISessionBindingClient) MapCreateBulk(slice any, setFunc func(*AISessionBindingCreate, int)) *AISessionBindingCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &AISessionBindingCreateBulk{err: fmt.Errorf("calling to AISessionBindingClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*AISessionBindingCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &AISessionBindingCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for AISessionBinding.
+func (c *AISessionBindingClient) Update() *AISessionBindingUpdate {
+	mutation := newAISessionBindingMutation(c.config, OpUpdate)
+	return &AISessionBindingUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *AISessionBindingClient) UpdateOne(_m *AISessionBinding) *AISessionBindingUpdateOne {
+	mutation := newAISessionBindingMutation(c.config, OpUpdateOne, withAISessionBinding(_m))
+	return &AISessionBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *AISessionBindingClient) UpdateOneID(id uuid.UUID) *AISessionBindingUpdateOne {
+	mutation := newAISessionBindingMutation(c.config, OpUpdateOne, withAISessionBindingID(id))
+	return &AISessionBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for AISessionBinding.
+func (c *AISessionBindingClient) Delete() *AISessionBindingDelete {
+	mutation := newAISessionBindingMutation(c.config, OpDelete)
+	return &AISessionBindingDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *AISessionBindingClient) DeleteOne(_m *AISessionBinding) *AISessionBindingDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *AISessionBindingClient) DeleteOneID(id uuid.UUID) *AISessionBindingDeleteOne {
+	builder := c.Delete().Where(aisessionbinding.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &AISessionBindingDeleteOne{builder}
+}
+
+// Query returns a query builder for AISessionBinding.
+func (c *AISessionBindingClient) Query() *AISessionBindingQuery {
+	return &AISessionBindingQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeAISessionBinding},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a AISessionBinding entity by its id.
+func (c *AISessionBindingClient) Get(ctx context.Context, id uuid.UUID) (*AISessionBinding, error) {
+	return c.Query().Where(aisessionbinding.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *AISessionBindingClient) GetX(ctx context.Context, id uuid.UUID) *AISessionBinding {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *AISessionBindingClient) Hooks() []Hook {
+	return c.hooks.AISessionBinding
+}
+
+// Interceptors returns the client interceptors.
+func (c *AISessionBindingClient) Interceptors() []Interceptor {
+	return c.inters.AISessionBinding
+}
+
+func (c *AISessionBindingClient) mutate(ctx context.Context, m *AISessionBindingMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&AISessionBindingCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&AISessionBindingUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&AISessionBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&AISessionBindingDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown AISessionBinding mutation op: %q", m.Op())
+	}
+}
+
+// AISkillClient is a client for the AISkill schema.
+type AISkillClient struct {
+	config
+}
+
+// NewAISkillClient returns a client for the AISkill from the given config.
+func NewAISkillClient(c config) *AISkillClient {
+	return &AISkillClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `aiskill.Hooks(f(g(h())))`.
+func (c *AISkillClient) Use(hooks ...Hook) {
+	c.hooks.AISkill = append(c.hooks.AISkill, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `aiskill.Intercept(f(g(h())))`.
+func (c *AISkillClient) Intercept(interceptors ...Interceptor) {
+	c.inters.AISkill = append(c.inters.AISkill, interceptors...)
+}
+
+// Create returns a builder for creating a AISkill entity.
+func (c *AISkillClient) Create() *AISkillCreate {
+	mutation := newAISkillMutation(c.config, OpCreate)
+	return &AISkillCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of AISkill entities.
+func (c *AISkillClient) CreateBulk(builders ...*AISkillCreate) *AISkillCreateBulk {
+	return &AISkillCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *AISkillClient) MapCreateBulk(slice any, setFunc func(*AISkillCreate, int)) *AISkillCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &AISkillCreateBulk{err: fmt.Errorf("calling to AISkillClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*AISkillCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &AISkillCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for AISkill.
+func (c *AISkillClient) Update() *AISkillUpdate {
+	mutation := newAISkillMutation(c.config, OpUpdate)
+	return &AISkillUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *AISkillClient) UpdateOne(_m *AISkill) *AISkillUpdateOne {
+	mutation := newAISkillMutation(c.config, OpUpdateOne, withAISkill(_m))
+	return &AISkillUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *AISkillClient) UpdateOneID(id uuid.UUID) *AISkillUpdateOne {
+	mutation := newAISkillMutation(c.config, OpUpdateOne, withAISkillID(id))
+	return &AISkillUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for AISkill.
+func (c *AISkillClient) Delete() *AISkillDelete {
+	mutation := newAISkillMutation(c.config, OpDelete)
+	return &AISkillDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *AISkillClient) DeleteOne(_m *AISkill) *AISkillDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *AISkillClient) DeleteOneID(id uuid.UUID) *AISkillDeleteOne {
+	builder := c.Delete().Where(aiskill.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &AISkillDeleteOne{builder}
+}
+
+// Query returns a query builder for AISkill.
+func (c *AISkillClient) Query() *AISkillQuery {
+	return &AISkillQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeAISkill},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a AISkill entity by its id.
+func (c *AISkillClient) Get(ctx context.Context, id uuid.UUID) (*AISkill, error) {
+	return c.Query().Where(aiskill.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *AISkillClient) GetX(ctx context.Context, id uuid.UUID) *AISkill {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *AISkillClient) Hooks() []Hook {
+	return c.hooks.AISkill
+}
+
+// Interceptors returns the client interceptors.
+func (c *AISkillClient) Interceptors() []Interceptor {
+	return c.inters.AISkill
+}
+
+func (c *AISkillClient) mutate(ctx context.Context, m *AISkillMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&AISkillCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&AISkillUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&AISkillUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&AISkillDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown AISkill mutation op: %q", m.Op())
 	}
 }
 
@@ -8891,6 +9324,139 @@ func (c *UserClient) mutate(ctx context.Context, m *UserMutation) (Value, error)
 	}
 }
 
+// VerdictRevisionClient is a client for the VerdictRevision schema.
+type VerdictRevisionClient struct {
+	config
+}
+
+// NewVerdictRevisionClient returns a client for the VerdictRevision from the given config.
+func NewVerdictRevisionClient(c config) *VerdictRevisionClient {
+	return &VerdictRevisionClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `verdictrevision.Hooks(f(g(h())))`.
+func (c *VerdictRevisionClient) Use(hooks ...Hook) {
+	c.hooks.VerdictRevision = append(c.hooks.VerdictRevision, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `verdictrevision.Intercept(f(g(h())))`.
+func (c *VerdictRevisionClient) Intercept(interceptors ...Interceptor) {
+	c.inters.VerdictRevision = append(c.inters.VerdictRevision, interceptors...)
+}
+
+// Create returns a builder for creating a VerdictRevision entity.
+func (c *VerdictRevisionClient) Create() *VerdictRevisionCreate {
+	mutation := newVerdictRevisionMutation(c.config, OpCreate)
+	return &VerdictRevisionCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of VerdictRevision entities.
+func (c *VerdictRevisionClient) CreateBulk(builders ...*VerdictRevisionCreate) *VerdictRevisionCreateBulk {
+	return &VerdictRevisionCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *VerdictRevisionClient) MapCreateBulk(slice any, setFunc func(*VerdictRevisionCreate, int)) *VerdictRevisionCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &VerdictRevisionCreateBulk{err: fmt.Errorf("calling to VerdictRevisionClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*VerdictRevisionCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &VerdictRevisionCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for VerdictRevision.
+func (c *VerdictRevisionClient) Update() *VerdictRevisionUpdate {
+	mutation := newVerdictRevisionMutation(c.config, OpUpdate)
+	return &VerdictRevisionUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *VerdictRevisionClient) UpdateOne(_m *VerdictRevision) *VerdictRevisionUpdateOne {
+	mutation := newVerdictRevisionMutation(c.config, OpUpdateOne, withVerdictRevision(_m))
+	return &VerdictRevisionUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *VerdictRevisionClient) UpdateOneID(id uuid.UUID) *VerdictRevisionUpdateOne {
+	mutation := newVerdictRevisionMutation(c.config, OpUpdateOne, withVerdictRevisionID(id))
+	return &VerdictRevisionUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for VerdictRevision.
+func (c *VerdictRevisionClient) Delete() *VerdictRevisionDelete {
+	mutation := newVerdictRevisionMutation(c.config, OpDelete)
+	return &VerdictRevisionDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *VerdictRevisionClient) DeleteOne(_m *VerdictRevision) *VerdictRevisionDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *VerdictRevisionClient) DeleteOneID(id uuid.UUID) *VerdictRevisionDeleteOne {
+	builder := c.Delete().Where(verdictrevision.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &VerdictRevisionDeleteOne{builder}
+}
+
+// Query returns a query builder for VerdictRevision.
+func (c *VerdictRevisionClient) Query() *VerdictRevisionQuery {
+	return &VerdictRevisionQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeVerdictRevision},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a VerdictRevision entity by its id.
+func (c *VerdictRevisionClient) Get(ctx context.Context, id uuid.UUID) (*VerdictRevision, error) {
+	return c.Query().Where(verdictrevision.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *VerdictRevisionClient) GetX(ctx context.Context, id uuid.UUID) *VerdictRevision {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *VerdictRevisionClient) Hooks() []Hook {
+	return c.hooks.VerdictRevision
+}
+
+// Interceptors returns the client interceptors.
+func (c *VerdictRevisionClient) Interceptors() []Interceptor {
+	return c.inters.VerdictRevision
+}
+
+func (c *VerdictRevisionClient) mutate(ctx context.Context, m *VerdictRevisionMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&VerdictRevisionCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&VerdictRevisionUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&VerdictRevisionUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&VerdictRevisionDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown VerdictRevision mutation op: %q", m.Op())
+	}
+}
+
 // VulnRecordClient is a client for the VulnRecord schema.
 type VulnRecordClient struct {
 	config
@@ -9160,31 +9726,31 @@ func (c *ZoneClient) mutate(ctx context.Context, m *ZoneMutation) (Value, error)
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		AIJob, AIUsage, AgentSession, Alert, Approval, Asset, AssetLink, AuditLog,
-		BeaconBaseline, ChangeRecord, ChangeRecordAsset, ChangeSource, Command,
-		CommandPolicy, Contact, Containment, CustomRule, DecoyDeployment,
-		DecoyEngineRelease, DecoyObservation, DecoyRevision, EnrollToken, Event,
-		ExternalTicket, Fact, Finding, Group, GroupMember, HostCredential, IPInfo,
-		Incident, Integration, IntegrationAttempt, IntegrationDelivery,
-		IntegrationEvent, IntegrationGroup, IntegrationIdempotency,
-		IntegrationSubscription, IntegrationToken, Intel, Intent, Memory,
-		ProcessBaseline, Question, Report, ReportRead, SSHKeyBaseline,
+		AIJob, AIPolicy, AISessionBinding, AISkill, AIUsage, AgentSession, Alert,
+		Approval, Asset, AssetLink, AuditLog, BeaconBaseline, ChangeRecord,
+		ChangeRecordAsset, ChangeSource, Command, CommandPolicy, Contact, Containment,
+		CustomRule, DecoyDeployment, DecoyEngineRelease, DecoyObservation,
+		DecoyRevision, EnrollToken, Event, ExternalTicket, Fact, Finding, Group,
+		GroupMember, HostCredential, IPInfo, Incident, Integration, IntegrationAttempt,
+		IntegrationDelivery, IntegrationEvent, IntegrationGroup,
+		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
+		Intent, Memory, ProcessBaseline, Question, Report, ReportRead, SSHKeyBaseline,
 		SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting, StandingRule,
 		StandingRuleRun, Suppression, Task, TaskRun, TriageRun, TrustedSource, User,
-		VulnRecord, Zone []ent.Hook
+		VerdictRevision, VulnRecord, Zone []ent.Hook
 	}
 	inters struct {
-		AIJob, AIUsage, AgentSession, Alert, Approval, Asset, AssetLink, AuditLog,
-		BeaconBaseline, ChangeRecord, ChangeRecordAsset, ChangeSource, Command,
-		CommandPolicy, Contact, Containment, CustomRule, DecoyDeployment,
-		DecoyEngineRelease, DecoyObservation, DecoyRevision, EnrollToken, Event,
-		ExternalTicket, Fact, Finding, Group, GroupMember, HostCredential, IPInfo,
-		Incident, Integration, IntegrationAttempt, IntegrationDelivery,
-		IntegrationEvent, IntegrationGroup, IntegrationIdempotency,
-		IntegrationSubscription, IntegrationToken, Intel, Intent, Memory,
-		ProcessBaseline, Question, Report, ReportRead, SSHKeyBaseline,
+		AIJob, AIPolicy, AISessionBinding, AISkill, AIUsage, AgentSession, Alert,
+		Approval, Asset, AssetLink, AuditLog, BeaconBaseline, ChangeRecord,
+		ChangeRecordAsset, ChangeSource, Command, CommandPolicy, Contact, Containment,
+		CustomRule, DecoyDeployment, DecoyEngineRelease, DecoyObservation,
+		DecoyRevision, EnrollToken, Event, ExternalTicket, Fact, Finding, Group,
+		GroupMember, HostCredential, IPInfo, Incident, Integration, IntegrationAttempt,
+		IntegrationDelivery, IntegrationEvent, IntegrationGroup,
+		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
+		Intent, Memory, ProcessBaseline, Question, Report, ReportRead, SSHKeyBaseline,
 		SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting, StandingRule,
 		StandingRuleRun, Suppression, Task, TaskRun, TriageRun, TrustedSource, User,
-		VulnRecord, Zone []ent.Interceptor
+		VerdictRevision, VulnRecord, Zone []ent.Interceptor
 	}
 )

@@ -48,6 +48,10 @@ func evidenceObservations(claims any) []evidenceObservation {
 			text = fmt.Sprintf("本次血缘查询的祖先缺失标记为 %s；缺失不等于没有父进程或行为正常。", value)
 		case "template", "command_id", "observed_at":
 			text = fmt.Sprintf("本次受控端点只读补证的 %s 记录为 %s；仅代表调查时刻在受管端点读取的固定模板快照，不是事发当时的历史状态，不能单独证明操作获授权。", field, value)
+		case "question_ref":
+			text = fmt.Sprintf("已向自治总控提交或关联待答问题 %s；在管理员作答前该归属或授权缺口仍未解决。", value)
+		case "answered":
+			text = fmt.Sprintf("自治总控确定性查找的作答状态为 %s；仅在权威事实或平台指令覆盖范围内成立。", value)
 		}
 		observations = append(observations, evidenceObservation{EvidenceID: id, Field: field, Text: text})
 	}

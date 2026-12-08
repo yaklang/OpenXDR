@@ -27,20 +27,20 @@
 | [response-verification.md](response-verification.md) | 响应效果复核：按来源记录动作效果、证据边界与权限约定 | 改处置回执、效果核验或相关 API 前 |
 | [autonomy-controller-design.md](autonomy-controller-design.md) | 自治总控设计：事实库、运维意图、常设规矩、提问协议与待答问题闭环 | 改总控事实/规矩/提问协议或子代理协作前 |
 | [feishu-approvals.md](feishu-approvals.md) | 飞书应用机器人配置、账号绑定与私聊命令审批 | 配置或改动飞书交互审批前 |
-| [model-fallback.md](model-fallback.md) | 多模型与备用 API 服务自动切换、冷却策略与沙箱同步约定 | 配置模型容灾或改 `model-fallback.mjs` 前 |
+| [model-fallback.md](model-fallback.md) | 多模型与备用 API 服务自动切换、冷却策略与运行时容灾约定 | 配置模型容灾或改 `modelroute` / `airuntime` 前 |
 | [xdr-foundations.md](xdr-foundations.md) | XDR 基础能力补齐阶段汇总：采集可靠性、跨事件检测、身份关联与响应闭环边界 | 核对基础能力实现与验收边界时 |
 | [detection-evidence.md](detection-evidence.md) | 补充规则、同源 IP 关联、Sysmon/NTLM 与 auditd 证据采集前提和验证边界 | 启用新增检测或核对事件输入 |
 | [api.md](api.md) | REST API 参考：端点、参数、权限约定、对接示例 | 对接外部系统；改 `server/internal/api` |
 | [open-integrations-design.md](open-integrations-design.md) | 资产导出与系统联动详细设计（待实施）：集成身份、API、事件订阅、工单回写及验收 | 实施导出、CMDB 对接或工单联动前 |
 | [roadmap.md](roadmap.md) | 路线图：2026-10-30 运行修复与各方向实现/部署/验收状态、当前 P0/P1/P2 与完成条件、历史记录 | 决定"接下来做什么"之前 |
 | [ingestion-capacity.md](ingestion-capacity.md) | 入库容量验证：有界 mTLS 合成流量、逐轮停止阈值与实际落库对账 | 扩大纳管或验证吞吐前 |
-| [pi-backend.md](pi-backend.md) | AI 助手后端：会话与后台运行、命令名单与审批、只读查询、运维待办、预设任务 | 配置 AI 助手与巡检；改 `agentchat`、`commandgate` |
+| [ai-runtime.md](ai-runtime.md) | AI 运行时与会话后端：进程内 Solaris SDK、Orchestrator Copilot、两阶段研判、策略技能、离线沙箱、命令审批与预设任务 | 配置 AI 助手与巡检；改 `airuntime`、`aiskills`、`agentchat`、`commandgate` |
 | [vulns.md](vulns.md) | 软件漏洞：dpkg / RPM 软件清单、OSV 漏洞库同步、版本比较与暴露服务标注、已知限制 | 看主机漏洞；改 `vuln` 或 agent 软件清单 |
 | [temporal-detection.md](temporal-detection.md) | 时序检测（开发中）：计数与序列规则格式、加载约束、求值与存储 | 写时序规则；改 `temporal` |
 | [identity-correlation.md](identity-correlation.md) | 身份关联（开发中）：Linux / Windows 登录归一化、本地账号、Keycloak / Entra ID / Authentik / AD-LDAP 目录同步 | 接入身份来源；改 `identity` |
 | [asset-map.md](asset-map.md) | 资产图谱与攻击面：设备清单、依赖边、区域与暴露级别、风险分、AI 标注 | 看资产关系与暴露面；改 `assetmap` 或 agent inventory |
 | [host-enrollment.md](host-enrollment.md) | 运维文档导入、凭据加密存储、按组授权与 SSH 纳管 | 导入含主机密码或私钥的文档；配置远程安装 |
-| [ai-native.md](ai-native.md) | AI 原生架构设计稿（M1 已实现，当前接口以 pi-backend.md 为准）：agent 执行器、平台托管 Pi、定时巡检、对话页、组与审批 | 参与 AI 原生改造之前 |
+| [ai-native.md](ai-native.md) | AI 原生架构早期设计稿（历史参考；现行 Solaris 进程内运行时与接口以 [ai-runtime.md](ai-runtime.md) 为准） | 了解早期 AI 原生演进背景 |
 | [ssh-decoy.md](ssh-decoy.md) | 独立 SSH 诱饵靶场原型：固定 Banner、标记核实、事件与验证边界 | 进行授权诱骗实验；不用于生产部署 |
 | [multi-carrier-decoys.md](multi-carrier-decoys.md) | 多载体登记、HTTP/HTML、文件打开监视、模拟 Shell 与认证事件回传 | 布放与验收通用诱饵 |
 | [../integrations/dygk/README.md](../integrations/dygk/README.md) | 独立欺骗引擎：统一启动、源码缓存与 Git 管理、镜像范围、上游更新和回退 | 部署或更新 DYGK 与原生诱饵运行包 |
@@ -69,4 +69,5 @@
 | 事件 schema | events.md | `proto/`、`agent/src/collector/mod.rs`、`server/internal/grpcsvc/` |
 | 检测管线 | detection.md | `server/internal/{sigma,intel,dedup,suppress,fpstats,correlate,ueba,triage}` |
 | 响应处置 | detection.md | `server/internal/response`、`agent/src/respond/` |
-| 配置项 | deployment.md 配置表 + detection.md | `server/main.go` |
+| AI 运行时与会话 | ai-runtime.md | `server/internal/{airuntime,aiskills,agentchat,triage,sandboxexec,commandgate,commandreview}` |
+| 配置项 | deployment.md 配置表 + ai-runtime.md + detection.md | `server/main.go` |

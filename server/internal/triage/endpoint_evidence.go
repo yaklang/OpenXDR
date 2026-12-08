@@ -219,8 +219,8 @@ func (e *Engine) toolEndpointEvidence(ctx context.Context, args string) (any, er
 		return nil, errors.New("受控取证模板未通过只读安全校验")
 	}
 
-	var model string
-	if e.LLM != nil {
+	model := strings.TrimSpace(e.activeModel)
+	if model == "" && e.LLM != nil {
 		_, model, _ = e.LLM.endpoint()
 	}
 	res, err := e.EndpointEvidence(ctx, EndpointEvidenceRequest{
