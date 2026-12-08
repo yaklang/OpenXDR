@@ -39,13 +39,13 @@ x-server: &server
     AI_TEMPLATE_NO_THINKING: ${AI_TEMPLATE_NO_THINKING:-false}
     AI_API_KEY: ${AI_API_KEY:-}
     PI_MODEL: ${PI_MODEL:-}
-    # Pi 每次模型调用的输出上限；模型服务不接受这么大时调小
+    # AI 助手每次模型调用的输出上限；模型服务不接受这么大时调小
     PI_MAX_OUTPUT_TOKENS: ${PI_MAX_OUTPUT_TOKENS:-32768}
     # 模型的上下文窗口（token），0 用默认值；按模型服务的实际上限设置
     PI_CONTEXT_WINDOW: ${PI_CONTEXT_WINDOW:-0}
     # AI 写给人看的时间按此时区换算（证据一律是 UTC）
     DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Shanghai}
-    # 配置后 Pi 在独立沙箱主机的隔离容器里运行，见 docs/pi-backend.md#沙箱模式
+    # 配置后按需在独立沙箱主机的 --network=none 离线容器里执行 sandbox_exec，见 docs/ai-runtime.md#沙箱模式
     SANDBOX_URL: ${SANDBOX_URL:-}
     SANDBOX_KEY: ${SANDBOX_KEY:-}
     SANDBOX_CA_FILE: ${SANDBOX_CA_FILE:-}

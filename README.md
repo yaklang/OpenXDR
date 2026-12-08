@@ -25,7 +25,7 @@
 |---|---|
 | 接入与采集 | [采集端](docs/collection.md) · [文档导入与主机纳管](docs/host-enrollment.md) |
 | 检测与降噪 | [检测链路](docs/detection.md) · [时序检测](docs/temporal-detection.md) · [跨主机关联](docs/attack-campaign-design.md) |
-| AI 研判与巡检 | [AI 助手与巡检](docs/pi-backend.md) · [AI 原生架构](docs/ai-native.md) |
+| AI 研判与巡检 | [AI 运行时与巡检](docs/ai-runtime.md) · [AI 原生架构](docs/ai-native.md) |
 | 自主响应与自身防护 | [自主响应与自身防护](docs/autonomous-response-design.md) |
 | 资产、攻击面与漏洞 | [资产图谱与攻击面](docs/asset-map.md) · [软件漏洞](docs/vulns.md) |
 

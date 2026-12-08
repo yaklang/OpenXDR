@@ -12,7 +12,7 @@ import (
 //
 // 规则是确定性的，不调模型做摘要（多花钱、还可能丢证据）：历史超过 foldAbove 时，最近约一半
 // 预算的消息原样保留，更早的工具结果超过 foldToolBytes 的只留开头和「已折叠」说明。
-// 思考过程不动：GLM 有意跨轮保留推理（deploy/pi-sandbox/bridge.mjs 的 preserve_thinking）。
+// 思考过程不动：部分推理模型有意跨轮保留思考内容。
 // 只改内容不删消息，工具调用与结果的配对不受影响；库里存的完整记录不动，界面照常显示原文。
 const (
 	foldToolBytes  = 1024

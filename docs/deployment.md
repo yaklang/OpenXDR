@@ -1,7 +1,7 @@
 # 部署与使用手册
 
 从单机试用到接入主机、开启检测与处置的完整操作说明。设计原理见 [architecture.md](architecture.md)，
-跨宿主机高可用部署见 [deploy/ha](../deploy/ha/README.md)，AI 助手与巡检任务见 [pi-backend.md](pi-backend.md)。
+跨宿主机高可用部署见 [deploy/ha](../deploy/ha/README.md)，AI 运行时、Copilot 与巡检任务见 [ai-runtime.md](ai-runtime.md)。
 
 ## 启动与初始配置
 
@@ -474,9 +474,9 @@ server 全部通过环境变量配置，均有默认值：
 | `IDENTITY_SOURCES_JSON` | 空（关闭） | 多目录只读账号同步（keycloak / entra / authentik / ad / ldap），严格 JSON 数组；凭据通过环境变量名引用，组须已存在，配置后重启生效。见 [身份来源配置](identity-correlation.md#启动配置与定时同步) |
 | `TEMPORAL_RULES_PATH` | 空（关闭） | 时序规则独立目录；配置后与基础规则整批严格加载，共用 RULES_RELOAD_SECONDS 重载周期。生产建议指向版本目录的符号链接（`current → v-<版本>`，版本目录需带 `SHA256SUMS`），切换链接即原子发布；同时启用过期候选单活清理。容器使用容器内路径，需额外挂载；见 [时序检测](temporal-detection.md#不可变版本目录发布) |
 | `RULES_RELOAD_SECONDS` | `30` | 规则目录变更检测周期，变更自动热重载；0 关闭 |
-| `TASKS_PATH` | `../tasks` | 预设任务 YAML 目录；配置了 Pi 模型（`PI_MODEL` 或控制台）才运行，见 [Pi 后端](pi-backend.md#预设任务) |
+| `TASKS_PATH` | `../tasks` | 预设任务 YAML 目录；配置了助手模型（`PI_MODEL` 或控制台）才运行，见 [AI 运行时](ai-runtime.md#预设任务) |
 | `SCHEDULE_INTERVAL_SECONDS` | `30` | 任务到期检查与 YAML 重载周期 |
-| `SCHEDULE_SPREAD_MINUTES` | `15`（0 关闭） | 同一任务按组展开时的错峰窗口：每组在计划时间后固定偏移 hash(任务, 组) 秒开跑，窗口不超过任务周期的 1/4。15 分钟足够把十来个组拉开，每日巡检最晚 10:15 前开跑，仍在同一个上午；见 [Pi 后端](pi-backend.md#错峰与并发上限) |
+| `SCHEDULE_SPREAD_MINUTES` | `15`（0 关闭） | 同一任务按组展开时的错峰窗口：每组在计划时间后固定偏移 hash(任务, 组) 秒开跑，窗口不超过任务周期的 1/4。15 分钟足够把十来个组拉开，每日巡检最晚 10:15 前开跑，仍在同一个上午；见 [AI 运行时](ai-runtime.md#错峰与并发上限) |
 | `SCHEDULE_MAX_RUNNING` | `1` | 全集群同一时刻运行中的定时任务会话上限，按库里 `kind=task` 的运行中会话计，人发起的对话不计入；超出的排队，排满一个周期仍没轮到就跳过并记 `skipped`。默认 1：两个巡检并行就曾把共用端点的每轮推理从 5–17 秒拖到平均 98 秒、双双超时；端点能并行推理再调大 |
 | `CHROMIUM_PATH` | `chromium` | 报告 PDF 渲染用的 headless Chromium，server 镜像已内置 |
 | `HTTP_ADDR` / `GRPC_ADDR` | `:8080` / `:8081` | 监听地址 |
@@ -492,7 +492,12 @@ server 全部通过环境变量配置，均有默认值：
 | `AI_OUTPUT_LIMIT_FIELD` | 空（`max_tokens`） | 可选设为 `max_completion_tokens` 以适配部分推理模型端点 |
 | `AI_USE_ENV_PROXY` | `false` | 默认不走 `HTTP_PROXY`（防止内网 LLM 端点被误代理）；需经环境代理访问外部模型时设为 `true` |
 | `SOLARIS_DATA_DIR` | `./data/solaris`（容器 `/var/lib/openxdr/solaris`） | Go 进程内 Solaris AI 运行时持久卷目录（保存交互式会话分支、TaskBoard 与工具大产物），`docker-compose.yml` 默认挂载命名卷 `solarisdata` |
-| `NODE_ID` | 空（按节点自动生成） | 当前 server 节点标识，用于交互式 AI 会话单节点归属（`owner_node_id`）跨节点 Fail-Closed 冲突保护 |
+| `SOLARIS_SESSION_TTL_DAYS` | `14` | 已结束 Solaris 会话目录保留天数（最少 1 天），到期由 `janitor/aisessions.go` 清理 |
+| `SOLARIS_SESSION_MAX_MB` | `2048` | 单节点 `SOLARIS_DATA_DIR` 存储软上限（MiB），超出按 LRU 回收已结束会话 |
+| `TRIAGE_COMPLETION_GATE` | `true` | 开启事件研判证据完整度门禁，缺证时在轮内退回补充调查 |
+| `TRIAGE_ASYNC_ENRICHMENT` | `true` | 开启安全事件两阶段研判中的异步深度增强阶段 |
+| `AI_INTERVAL_SECONDS` | `30` | 事件自动研判调度轮询周期（秒） |
+| `NODE_ID` | 空（按节点自动生成） | 当前 server 节点标识，记录交互式 AI 会话归属（`owner_node_id`）；多节点开启 NATS 时由 `SessionNodeRouter` 路由到归属节点，不可达或单机跨节点时 Fail-Closed 返回 409/502 |
 | `TASK_DELEGATION_MIN_ASSETS` | `10` | 大组定时任务自动启用并行只读子巡检员（最多 4 个并行分片）的活跃主机数门槛；设为 `0` 关闭 |
 | `AI_TEMPLATE_NO_THINKING` | `false` | 自部署 vLLM 使用无法识别的模型名（如 `/model`）时设为 `true`，对请求关闭思考的调用同时发送 `thinking=false` 与 `enable_thinking=false` 模板参数。仅支持环境变量，修改后需重建 server 容器 |
 | `AI_BASE_URL` | `http://localhost:11434/v1` | OpenAI 兼容端点 |
@@ -519,7 +524,7 @@ server 全部通过环境变量配置，均有默认值：
 | `TRUSTED_PROXIES` | 空 | 可信反向代理的地址或网段（逗号分隔）。只有来自这些地址的请求才采信 `X-Forwarded-For`，从右往左取第一个不可信地址作为客户端，登录退避与审计按它记来源；留空不还原 |
 | `ABUSE_CH_AUTH_KEY` | 空 | ThreatFox / URLhaus 认证导出密钥，可在「系统设置 → 外部情报查询」加密保存 |
 | `INTEL_FEED_INTERVAL_HOURS` | `6` | 情报订阅同步周期（小时），订阅条目有效期为它的 8 倍 |
-| `RESPONSE_ENABLED` | `false` | 是否允许下发响应指令；开启后人工处置、Pi 命令、定时任务与自动响应下发的指令都会真执行 |
+| `RESPONSE_ENABLED` | `false` | 是否允许下发响应指令；开启后人工处置、AI 助手命令、定时任务与自动响应下发的指令都会真执行 |
 | `ISOLATION_ALLOW` | 空 | 隔离主机时放行的地址，必须包含 server 的 gRPC 端点 |
 | `COMMAND_SIGNING_KEY_FILE` | 空 | 响应指令签名私钥（PKCS#8 PEM Ed25519，`gencerts` 生成）。开启 `RESPONSE_ENABLED` 时必须配置，否则启动失败；未开启时配了也会下发公钥，让 agent 提前固定 |
 | `AUTO_RESPONSE_ENABLED` | `true` | AI 研判恶意且高置信度时按证据自动执行最小处置；`false` 改为全部等组管理员批准（依赖 `RESPONSE_ENABLED` 与自主响应开关，见 detection.md） |
@@ -583,7 +588,7 @@ server 全部通过环境变量配置，均有默认值：
 | `FP_SUPPRESS_COOLDOWN_DAYS` | `30` | 组管理员拒绝后，同范围或更宽的草案多久内不再生成（天） |
 | `FP_SUPPRESS_INTERVAL_HOURS` | `6` | 统计周期（小时），多节点只在持有租约的节点上跑 |
 
-AI 助手相关的 `PI_*` 变量见 [pi-backend.md](pi-backend.md#配置)；按包整理的完整清单见 [detection.md](detection.md#server-环境变量全清单servermaingo)。
+AI 助手与 Solaris 运行时相关的完整变量见 [ai-runtime.md](ai-runtime.md#配置)；按包整理的完整清单见 [detection.md](detection.md#server-环境变量全清单servermaingo)。
 
 ## 外部系统集成 API
 

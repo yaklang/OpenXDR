@@ -1,8 +1,8 @@
 # AI 原生架构（设计稿）
 
-> 状态：**M1 第 1–6 步已实现，待真实模型/主机验收**。
-> 本文仍保留总体设计；当前接口与限制见 [Pi 后端接入](pi-backend.md)。
-> Pi 使用 0.84.4 SDK + 自定义 JSONL，不是 Pi CLI extension；旧 triage 暂时保留。
+> 状态：**早期设计稿（历史参考）**。
+> 现行运行时已从独立 Node.js Pi 子进程演进为 Go 进程内 Solaris SDK 运行时（`server/internal/airuntime`）与底部悬浮式 Orchestrator Copilot，
+> 旧 `server/pi-runtime` 与 `bridge.mjs` 已移除；当前配置、安全边界与接口请以 [AI 运行时与会话后端](ai-runtime.md) 为准。
 
 核心理念：**纳管即安全**——主机装上 agent、划进组，就自动获得持续的运维与安全巡检，
 人通过对话使用平台，而不是在告警列表里翻找。
@@ -59,7 +59,7 @@
   专家模式查看与审计；不依赖 Pi 自带的 jsonl 会话文件。
 - **多模型**：模型按任务配置（YAML 字段），对话使用组默认模型；Pi 本身支持多家
   provider，平台只负责把模型配置传给进程。
-- **当前实现**：`server/pi-runtime/runner.mjs` 使用锁定版本的原生 `Agent` SDK，
+- **历史实现记录**：早期的 `server/pi-runtime/runner.mjs` 方案已退役并移除；现行进程内 Solaris 运行时实现见 [ai-runtime.md](ai-runtime.md)。
   工具由 Go 通过 JSONL 提供；不存在开放的本地 HTTP 工具 API，也无需向子进程注入
   平台短期 token。身份由 `agentchat` 的 Go 回调闭包绑定，授权在平台执行。
   完整消息入 `SessionMessage`，对话在后台运行，前端轮询会话与消息。SDK 接口已对照安装包源码并用 mock 模型验证。

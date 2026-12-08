@@ -1,7 +1,7 @@
 [Unit]
-Description=OpenXDR Pi 沙箱守护进程
-After=docker.service openxdr-sandbox-firewall.service
-Requires=docker.service openxdr-sandbox-firewall.service
+Description=OpenXDR 离线数据处理沙箱守护进程
+After=docker.service
+Requires=docker.service
 
 [Service]
 EnvironmentFile=/etc/openxdr/sandboxd.env

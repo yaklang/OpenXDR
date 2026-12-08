@@ -494,8 +494,8 @@ viewer 只读；组内 analyst/admin 可操作。中英文文案同步。
 
 ### AI 只读视图
 
-组只读视图新增 `identities`、`identity_accounts`、`identity_links`、`identity_linux_logins`（列见
-`deploy/pi-sandbox/skills/openxdr/SKILL.md`），按组固化过滤、`security_barrier`，账号与登录要求资产当前仍在本组。
+组只读视图新增 `identities`、`identity_accounts`、`identity_links`、`identity_linux_logins`（定义见
+`server/internal/queryrole/queryrole.go` 与 `deploy/pi-query/group-views.sql`），按组固化过滤、`security_barrier`，账号与登录要求资产当前仍在本组。
 
 ### 验证与边界
 
@@ -504,5 +504,5 @@ viewer 只读；组内 analyst/admin 可操作。中英文文案同步。
   接口覆盖组内外可见性、viewer 不能写、跨组账号确认 409、确认/拒绝/撤销拒绝/撤销人工链接与审计、系统链接不可撤销、资产账号视图。
 - 组查询视图用只有 CREATEROLE 的非超级用户开通验证通过。
 - 未做浏览器交互与生产验收。
-- 仍未实现：目录组/成员关系、跨重启会话、Windows 登录的 Pi 专用视图（AI 用 events 查 4624/4625）、
+- 仍未实现：目录组/成员关系、跨重启会话、Windows 登录的 AI 专用视图（AI 用 events 查 4624/4625）、
   Entra/Keycloak/Authentik 账号与端点账号的强证据（它们不提供 SID，只能人工确认）。
