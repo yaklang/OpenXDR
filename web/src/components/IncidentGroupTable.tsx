@@ -19,10 +19,10 @@ const VERDICT: Record<string, { key: MsgKey; status: 'error' | 'warning' | 'succ
 export function VerdictBadge({ row }: { row: IncidentSummary }) {
   const { t } = useI18n()
   const v = VERDICT[row.aiVerdict?.verdict ?? '']
-  if (!v) return <Badge status="default" text={t('waitingVerdict')} />
+  if (!v) return <Badge status="default" text={t('waitingVerdict')} style={{ whiteSpace: 'nowrap' }} />
   return (
     <Tooltip title={row.aiVerdict?.summary}>
-      <Badge status={v.status} text={`${t(v.key)} · ${row.aiVerdict?.confidence ?? '-'}`} />
+      <Badge status={v.status} text={`${t(v.key)} · ${row.aiVerdict?.confidence ?? '-'}`} style={{ whiteSpace: 'nowrap' }} />
     </Tooltip>
   )
 }
@@ -41,8 +41,9 @@ export function IncidentGroupTable({ groups, loading, emptyText, actable, onReso
   const anyActable = groups.some(g => g.incidents.some(actable))
   return (
     <Table<IncidentGroup>
+      className="incidents-table"
       sticky={STICKY_HEADER}
-      scroll={wideTable ? { x: 1100 } : undefined}
+      scroll={wideTable ? { x: anyActable ? 1120 : 960 } : undefined}
       rowKey="key"
       loading={loading}
       dataSource={groups}
@@ -70,20 +71,20 @@ export function IncidentGroupTable({ groups, loading, emptyText, actable, onReso
         ),
       }}
       columns={[
-        { responsive: WIDE_ONLY, title: t('thSeverity'), dataIndex: 'severity', width: 95, sorter: (a, b) => a.severity - b.severity, render: v => <SeverityTag value={v} /> },
+        { responsive: WIDE_ONLY, title: t('thSeverity'), dataIndex: 'severity', width: 78, sorter: (a, b) => a.severity - b.severity, render: v => <SeverityTag value={v} /> },
         {
           title: t('thRule'), dataIndex: 'ruleId',
           sorter: (a, b) => (a.ruleTitle ?? a.ruleId).localeCompare(b.ruleTitle ?? b.ruleId),
           render: (v, g) => <>
-            <Tooltip title={g.ruleTitle ? `${g.ruleTitle} · ${v}` : v}><Typography.Text>{g.ruleTitle ?? (v || '-')}</Typography.Text></Tooltip>
+            <Tooltip title={g.ruleTitle ? `${g.ruleTitle} · ${v}` : v}><Typography.Text className="incident-title-link">{g.ruleTitle ?? (v || '-')}</Typography.Text></Tooltip>
             {/* 窄屏收起级别、主机与事件数三列，挪到规则名下面 */}
             {!wideTable && <div><SeverityTag value={g.severity} /> <HostLink id={g.assetId} fallback={g.hostname ?? '-'} /> · {g.count}</div>}
           </>,
         },
-        { responsive: WIDE_ONLY, title: t('thHostname'), dataIndex: 'assetId', width: 150, sorter: (a, b) => (a.hostname ?? '').localeCompare(b.hostname ?? ''), render: (v, g) => <HostLink id={v} fallback={g.hostname ?? '-'} /> },
-        { responsive: WIDE_ONLY, title: t('thIncidentCount'), dataIndex: 'count', width: 105, align: 'right', sorter: (a, b) => a.count - b.count },
+        { responsive: WIDE_ONLY, title: t('thHostname'), dataIndex: 'assetId', width: 132, ellipsis: true, sorter: (a, b) => (a.hostname ?? '').localeCompare(b.hostname ?? ''), render: (v, g) => <HostLink id={v} fallback={g.hostname ?? '-'} /> },
+        { responsive: WIDE_ONLY, title: t('thIncidentCount'), dataIndex: 'count', width: 86, align: 'right', sorter: (a, b) => a.count - b.count },
         {
-          responsive: WIDE_ONLY, title: t('thVerdictMix'), width: 230,
+          responsive: WIDE_ONLY, title: t('thVerdictMix'), width: 200,
           render: (_, g) => {
             const proposals = g.incidents.filter(r => r.closureProposal).length
             return (
@@ -96,10 +97,10 @@ export function IncidentGroupTable({ groups, loading, emptyText, actable, onReso
             )
           },
         },
-        { responsive: WIDE_ONLY, title: t('groupFirstAt'), dataIndex: 'firstAt', width: 115, sorter: (a, b) => a.firstAt.localeCompare(b.firstAt), render: v => <Ago iso={v} /> },
-        { responsive: WIDE_ONLY, title: t('groupLastAt'), dataIndex: 'lastAt', width: 115, sorter: (a, b) => a.lastAt.localeCompare(b.lastAt), render: v => <Ago iso={v} /> },
+        { responsive: WIDE_ONLY, title: t('groupFirstAt'), dataIndex: 'firstAt', width: 96, sorter: (a, b) => a.firstAt.localeCompare(b.firstAt), render: v => <span style={{ whiteSpace: 'nowrap' }}><Ago iso={v} /></span> },
+        { responsive: WIDE_ONLY, title: t('groupLastAt'), dataIndex: 'lastAt', width: 96, sorter: (a, b) => a.lastAt.localeCompare(b.lastAt), render: v => <span style={{ whiteSpace: 'nowrap' }}><Ago iso={v} /></span> },
         ...(anyActable ? [{
-          title: '', width: wideTable ? 170 : 96,
+          title: '', width: wideTable ? 174 : 96,
           render: (_: unknown, g: IncidentGroup) => {
             const rows = g.incidents.filter(actable)
             if (!rows.length) return null

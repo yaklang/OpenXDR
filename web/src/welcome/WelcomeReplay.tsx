@@ -11,5 +11,5 @@ export function WelcomeReplay() {
   const setup = useQuery({ queryKey: ['setup'], queryFn: fetchSetup })
   if (setup.isPending) return <Spin fullscreen />
   if (setup.isError) return <LoadError error={setup.error} onRetry={() => setup.refetch()} />
-  return <WelcomeFlow setup={setup.data} onExit={() => (window.history.length > 1 ? navigate(-1) : navigate('/chat'))} />
+  return <WelcomeFlow setup={setup.data} onExit={() => (window.history.length > 1 ? navigate(-1) : navigate('/overview'))} />
 }

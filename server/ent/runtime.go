@@ -5,6 +5,9 @@ package ent
 import (
 	"openxdr/server/ent/agentsession"
 	"openxdr/server/ent/aijob"
+	"openxdr/server/ent/aipolicy"
+	"openxdr/server/ent/aisessionbinding"
+	"openxdr/server/ent/aiskill"
 	"openxdr/server/ent/aiusage"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/approval"
@@ -64,6 +67,7 @@ import (
 	"openxdr/server/ent/triagerun"
 	"openxdr/server/ent/trustedsource"
 	"openxdr/server/ent/user"
+	"openxdr/server/ent/verdictrevision"
 	"openxdr/server/ent/vulnrecord"
 	"openxdr/server/ent/zone"
 	"time"
@@ -97,6 +101,110 @@ func init() {
 	aijobDescID := aijobFields[0].Descriptor()
 	// aijob.DefaultID holds the default value on creation for the id field.
 	aijob.DefaultID = aijobDescID.Default.(func() uuid.UUID)
+	aipolicyFields := schema.AIPolicy{}.Fields()
+	_ = aipolicyFields
+	// aipolicyDescTitle is the schema descriptor for title field.
+	aipolicyDescTitle := aipolicyFields[3].Descriptor()
+	// aipolicy.DefaultTitle holds the default value on creation for the title field.
+	aipolicy.DefaultTitle = aipolicyDescTitle.Default.(string)
+	// aipolicyDescContent is the schema descriptor for content field.
+	aipolicyDescContent := aipolicyFields[4].Descriptor()
+	// aipolicy.DefaultContent holds the default value on creation for the content field.
+	aipolicy.DefaultContent = aipolicyDescContent.Default.(string)
+	// aipolicyDescVersion is the schema descriptor for version field.
+	aipolicyDescVersion := aipolicyFields[5].Descriptor()
+	// aipolicy.DefaultVersion holds the default value on creation for the version field.
+	aipolicy.DefaultVersion = aipolicyDescVersion.Default.(int)
+	// aipolicyDescUpdatedBy is the schema descriptor for updated_by field.
+	aipolicyDescUpdatedBy := aipolicyFields[6].Descriptor()
+	// aipolicy.DefaultUpdatedBy holds the default value on creation for the updated_by field.
+	aipolicy.DefaultUpdatedBy = aipolicyDescUpdatedBy.Default.(string)
+	// aipolicyDescCreatedAt is the schema descriptor for created_at field.
+	aipolicyDescCreatedAt := aipolicyFields[7].Descriptor()
+	// aipolicy.DefaultCreatedAt holds the default value on creation for the created_at field.
+	aipolicy.DefaultCreatedAt = aipolicyDescCreatedAt.Default.(func() time.Time)
+	// aipolicyDescUpdatedAt is the schema descriptor for updated_at field.
+	aipolicyDescUpdatedAt := aipolicyFields[8].Descriptor()
+	// aipolicy.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	aipolicy.DefaultUpdatedAt = aipolicyDescUpdatedAt.Default.(func() time.Time)
+	// aipolicy.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	aipolicy.UpdateDefaultUpdatedAt = aipolicyDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// aipolicyDescID is the schema descriptor for id field.
+	aipolicyDescID := aipolicyFields[0].Descriptor()
+	// aipolicy.DefaultID holds the default value on creation for the id field.
+	aipolicy.DefaultID = aipolicyDescID.Default.(func() uuid.UUID)
+	aisessionbindingFields := schema.AISessionBinding{}.Fields()
+	_ = aisessionbindingFields
+	// aisessionbindingDescNodeID is the schema descriptor for node_id field.
+	aisessionbindingDescNodeID := aisessionbindingFields[6].Descriptor()
+	// aisessionbinding.DefaultNodeID holds the default value on creation for the node_id field.
+	aisessionbinding.DefaultNodeID = aisessionbindingDescNodeID.Default.(string)
+	// aisessionbindingDescEvidenceKey is the schema descriptor for evidence_key field.
+	aisessionbindingDescEvidenceKey := aisessionbindingFields[7].Descriptor()
+	// aisessionbinding.DefaultEvidenceKey holds the default value on creation for the evidence_key field.
+	aisessionbinding.DefaultEvidenceKey = aisessionbindingDescEvidenceKey.Default.(string)
+	// aisessionbindingDescProfileID is the schema descriptor for profile_id field.
+	aisessionbindingDescProfileID := aisessionbindingFields[8].Descriptor()
+	// aisessionbinding.DefaultProfileID holds the default value on creation for the profile_id field.
+	aisessionbinding.DefaultProfileID = aisessionbindingDescProfileID.Default.(string)
+	// aisessionbindingDescModel is the schema descriptor for model field.
+	aisessionbindingDescModel := aisessionbindingFields[9].Descriptor()
+	// aisessionbinding.DefaultModel holds the default value on creation for the model field.
+	aisessionbinding.DefaultModel = aisessionbindingDescModel.Default.(string)
+	// aisessionbindingDescCreatedAt is the schema descriptor for created_at field.
+	aisessionbindingDescCreatedAt := aisessionbindingFields[11].Descriptor()
+	// aisessionbinding.DefaultCreatedAt holds the default value on creation for the created_at field.
+	aisessionbinding.DefaultCreatedAt = aisessionbindingDescCreatedAt.Default.(func() time.Time)
+	// aisessionbindingDescUpdatedAt is the schema descriptor for updated_at field.
+	aisessionbindingDescUpdatedAt := aisessionbindingFields[12].Descriptor()
+	// aisessionbinding.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	aisessionbinding.DefaultUpdatedAt = aisessionbindingDescUpdatedAt.Default.(func() time.Time)
+	// aisessionbinding.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	aisessionbinding.UpdateDefaultUpdatedAt = aisessionbindingDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// aisessionbindingDescID is the schema descriptor for id field.
+	aisessionbindingDescID := aisessionbindingFields[0].Descriptor()
+	// aisessionbinding.DefaultID holds the default value on creation for the id field.
+	aisessionbinding.DefaultID = aisessionbindingDescID.Default.(func() uuid.UUID)
+	aiskillFields := schema.AISkill{}.Fields()
+	_ = aiskillFields
+	// aiskillDescDescription is the schema descriptor for description field.
+	aiskillDescDescription := aiskillFields[3].Descriptor()
+	// aiskill.DefaultDescription holds the default value on creation for the description field.
+	aiskill.DefaultDescription = aiskillDescDescription.Default.(string)
+	// aiskillDescWhenToUse is the schema descriptor for when_to_use field.
+	aiskillDescWhenToUse := aiskillFields[4].Descriptor()
+	// aiskill.DefaultWhenToUse holds the default value on creation for the when_to_use field.
+	aiskill.DefaultWhenToUse = aiskillDescWhenToUse.Default.(string)
+	// aiskillDescBuiltin is the schema descriptor for builtin field.
+	aiskillDescBuiltin := aiskillFields[6].Descriptor()
+	// aiskill.DefaultBuiltin holds the default value on creation for the builtin field.
+	aiskill.DefaultBuiltin = aiskillDescBuiltin.Default.(bool)
+	// aiskillDescEnabled is the schema descriptor for enabled field.
+	aiskillDescEnabled := aiskillFields[7].Descriptor()
+	// aiskill.DefaultEnabled holds the default value on creation for the enabled field.
+	aiskill.DefaultEnabled = aiskillDescEnabled.Default.(bool)
+	// aiskillDescVersion is the schema descriptor for version field.
+	aiskillDescVersion := aiskillFields[8].Descriptor()
+	// aiskill.DefaultVersion holds the default value on creation for the version field.
+	aiskill.DefaultVersion = aiskillDescVersion.Default.(int)
+	// aiskillDescUpdatedBy is the schema descriptor for updated_by field.
+	aiskillDescUpdatedBy := aiskillFields[9].Descriptor()
+	// aiskill.DefaultUpdatedBy holds the default value on creation for the updated_by field.
+	aiskill.DefaultUpdatedBy = aiskillDescUpdatedBy.Default.(string)
+	// aiskillDescCreatedAt is the schema descriptor for created_at field.
+	aiskillDescCreatedAt := aiskillFields[10].Descriptor()
+	// aiskill.DefaultCreatedAt holds the default value on creation for the created_at field.
+	aiskill.DefaultCreatedAt = aiskillDescCreatedAt.Default.(func() time.Time)
+	// aiskillDescUpdatedAt is the schema descriptor for updated_at field.
+	aiskillDescUpdatedAt := aiskillFields[11].Descriptor()
+	// aiskill.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	aiskill.DefaultUpdatedAt = aiskillDescUpdatedAt.Default.(func() time.Time)
+	// aiskill.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	aiskill.UpdateDefaultUpdatedAt = aiskillDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// aiskillDescID is the schema descriptor for id field.
+	aiskillDescID := aiskillFields[0].Descriptor()
+	// aiskill.DefaultID holds the default value on creation for the id field.
+	aiskill.DefaultID = aiskillDescID.Default.(func() uuid.UUID)
 	aiusageFields := schema.AIUsage{}.Fields()
 	_ = aiusageFields
 	// aiusageDescTs is the schema descriptor for ts field.
@@ -1397,6 +1505,44 @@ func init() {
 	userDescID := userFields[0].Descriptor()
 	// user.DefaultID holds the default value on creation for the id field.
 	user.DefaultID = userDescID.Default.(func() uuid.UUID)
+	verdictrevisionFields := schema.VerdictRevision{}.Fields()
+	_ = verdictrevisionFields
+	// verdictrevisionDescActor is the schema descriptor for actor field.
+	verdictrevisionDescActor := verdictrevisionFields[4].Descriptor()
+	// verdictrevision.DefaultActor holds the default value on creation for the actor field.
+	verdictrevision.DefaultActor = verdictrevisionDescActor.Default.(string)
+	// verdictrevisionDescSolarisSessionID is the schema descriptor for solaris_session_id field.
+	verdictrevisionDescSolarisSessionID := verdictrevisionFields[5].Descriptor()
+	// verdictrevision.DefaultSolarisSessionID holds the default value on creation for the solaris_session_id field.
+	verdictrevision.DefaultSolarisSessionID = verdictrevisionDescSolarisSessionID.Default.(string)
+	// verdictrevisionDescEvidenceKey is the schema descriptor for evidence_key field.
+	verdictrevisionDescEvidenceKey := verdictrevisionFields[6].Descriptor()
+	// verdictrevision.DefaultEvidenceKey holds the default value on creation for the evidence_key field.
+	verdictrevision.DefaultEvidenceKey = verdictrevisionDescEvidenceKey.Default.(string)
+	// verdictrevisionDescVerdict is the schema descriptor for verdict field.
+	verdictrevisionDescVerdict := verdictrevisionFields[7].Descriptor()
+	// verdictrevision.DefaultVerdict holds the default value on creation for the verdict field.
+	verdictrevision.DefaultVerdict = verdictrevisionDescVerdict.Default.(string)
+	// verdictrevisionDescConfidence is the schema descriptor for confidence field.
+	verdictrevisionDescConfidence := verdictrevisionFields[8].Descriptor()
+	// verdictrevision.DefaultConfidence holds the default value on creation for the confidence field.
+	verdictrevision.DefaultConfidence = verdictrevisionDescConfidence.Default.(float64)
+	// verdictrevisionDescSummary is the schema descriptor for summary field.
+	verdictrevisionDescSummary := verdictrevisionFields[9].Descriptor()
+	// verdictrevision.DefaultSummary holds the default value on creation for the summary field.
+	verdictrevision.DefaultSummary = verdictrevisionDescSummary.Default.(string)
+	// verdictrevisionDescChangeSummary is the schema descriptor for change_summary field.
+	verdictrevisionDescChangeSummary := verdictrevisionFields[11].Descriptor()
+	// verdictrevision.DefaultChangeSummary holds the default value on creation for the change_summary field.
+	verdictrevision.DefaultChangeSummary = verdictrevisionDescChangeSummary.Default.(string)
+	// verdictrevisionDescCreatedAt is the schema descriptor for created_at field.
+	verdictrevisionDescCreatedAt := verdictrevisionFields[13].Descriptor()
+	// verdictrevision.DefaultCreatedAt holds the default value on creation for the created_at field.
+	verdictrevision.DefaultCreatedAt = verdictrevisionDescCreatedAt.Default.(func() time.Time)
+	// verdictrevisionDescID is the schema descriptor for id field.
+	verdictrevisionDescID := verdictrevisionFields[0].Descriptor()
+	// verdictrevision.DefaultID holds the default value on creation for the id field.
+	verdictrevision.DefaultID = verdictrevisionDescID.Default.(func() uuid.UUID)
 	vulnrecordFields := schema.VulnRecord{}.Fields()
 	_ = vulnrecordFields
 	// vulnrecordDescScore is the schema descriptor for score field.

@@ -208,9 +208,18 @@ function ServiceDrawer({ service: e, groupId, onClose }: { service: ExposedServi
   const port = `${e.proto}/${e.port}`
   const level = t(({ internet: 'exposureInternet', dmz: 'exposureDmz', internal: 'exposureInternal' } as const)[e.level])
 
-  const investigate = () => handoff.start(groupId, [], t('investigateServiceTitle', { host: e.hostname, port }), t('investigateServicePrompt', {
-    host: e.hostname, id: e.assetId, port, addrs: e.addrs.join(', '), process: e.process || '-', level, peers: (e.peers ?? []).join(', ') || '-',
-  }))
+  const investigate = () => {
+    onClose()
+    handoff.start(
+      groupId,
+      [`asset:${e.assetId}`],
+      t('investigateServiceTitle', { host: e.hostname, port }),
+      t('investigateServicePrompt', {
+        host: e.hostname, id: e.assetId, port, addrs: e.addrs.join(', '), process: e.process || '-', level, peers: (e.peers ?? []).join(', ') || '-',
+      }),
+      { kind: 'asset', id: e.assetId, label: `资产 · ${e.hostname}` },
+    )
+  }
   const save = async (body: { name: string; note?: string; risk?: string }) => {
     setBusy(true)
     try {

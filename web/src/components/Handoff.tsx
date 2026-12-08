@@ -2,8 +2,9 @@ import { AlertOutlined, ToolOutlined } from '@ant-design/icons'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Collapse, Space, Tag, Typography } from 'antd'
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
-import { createAgentSession, fetchFindingsByID, fetchIncident, setFindingStatus, setIncidentStatus } from '../api'
+import { Link } from 'react-router'
+import { fetchFindingsByID, fetchIncident, setFindingStatus, setIncidentStatus, type AttachedContext } from '../api'
+import { useCopilot } from '../app/copilot'
 import { useCanAct, useSession } from '../app/session'
 import { useI18n, type MsgKey } from '../i18n'
 import { ResolveModal } from './ResolveModal'
@@ -20,28 +21,38 @@ export function useCanChat() {
   }
 }
 
-// 交给 AI：在对象所在组新建绑定会话，跳到对话页并自动发出第一句，AI 立刻开始处理
+// 统一唤起 Orchestrator Copilot 并填充可编辑草稿：
+// 绝不静默自动发送，也绝不直连后台细分任务会话；由人工审阅/调整草稿后决定是否发出。
 export function useHandoff() {
-  const { t } = useI18n()
-  const { message } = App.useApp()
-  const navigate = useNavigate()
-  const client = useQueryClient()
   const { setGroupId } = useSession()
-  const [busy, setBusy] = useState(false)
-  const start = async (groupId: string, subjects: string[], title: string, prompt: string) => {
-    setBusy(true)
-    try {
-      const s = await createAgentSession({ groupId, subjects, title })
-      setGroupId(groupId)
-      client.invalidateQueries({ queryKey: ['sessions', groupId] })
-      navigate(`/chat/${s.id}?${new URLSearchParams({ prompt, send: '1' })}`)
-    } catch (e) {
-      message.error(errText(e, t))
-    } finally {
-      setBusy(false)
+  const copilot = useCopilot()
+  const start = (
+    groupId: string,
+    subjects: string[],
+    title: string,
+    prompt: string,
+    explicitAttached?: AttachedContext | null,
+  ) => {
+    setGroupId(groupId)
+    let attached: AttachedContext | null | undefined = explicitAttached
+    if (attached === undefined) {
+      if (subjects.length === 1) {
+        const [kind, id] = subjects[0].split(':')
+        if ((kind === 'incident' || kind === 'finding' || kind === 'asset') && id) {
+          attached = { kind, id, label: title }
+        }
+      } else if (subjects.length > 1) {
+        // 多选对象时取消单个页面焦点，避免草稿清单与旧单对象胶囊冲突
+        attached = null
+      }
     }
+    copilot.openCopilot({
+      sessionId: null,
+      attached,
+      prompt,
+    })
   }
-  return { start, busy }
+  return { start, busy: false }
 }
 
 // 对话页顶部：本会话在处理的事件与待办，当前状态一眼可见，处理完就地结案或标记

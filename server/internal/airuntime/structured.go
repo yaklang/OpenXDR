@@ -28,6 +28,11 @@ type StructuredRequest struct {
 	ProfileID string
 	// Feature 业务用途标识，用于五维用量归因（如 command_review / closure_review / annotate）。
 	Feature string
+	// 可选的遥测上下文（供全局 LiveAgentBar 按组展示独立审计状态）。
+	GroupID    *uuid.UUID
+	EntityKind string
+	EntityID   string
+	Title      string
 	// SystemPrompt 画像静态系统提示词（自动注册画像时写入 Instructions 以最大化远端前缀缓存命中）。
 	SystemPrompt string
 	// InstructionPresets 画像预设提示词变体（可选，与 InstructionPreset 搭配复用前缀缓存）。
@@ -263,6 +268,18 @@ func runOneStructuredAttempt(
 		_ = srv.DeleteSession(cctx, sid)
 	}()
 
+	tracker := rt.Telemetry().BeginRun(TelemetryMeta{
+		SessionID:  sid,
+		Kind:       "audit",
+		Stage:      cmp.Or(req.Feature, "audit"),
+		EntityKind: req.EntityKind,
+		EntityID:   req.EntityID,
+		GroupID:    req.GroupID,
+		Title:      cmp.Or(req.Title, StageLabelFor(req.Feature)),
+		Model:      DisplayModel(modelKey),
+	})
+	defer tracker.End()
+
 	ws, err := sess.Watch(ctx, solarisagent.WatchOptions{ConversationID: solarisagent.RootConversationID})
 	if err != nil {
 		return nil, usage, nil, err
@@ -294,6 +311,7 @@ func runOneStructuredAttempt(
 			ccancel()
 			return nil, usage, nil, wErr
 		}
+		tracker.IngestWatchEvent(ev)
 		switch strField(ev, "type") {
 		case solarisagent.WatchEventTypeUsage:
 			if ue, ok := ParseWatchUsageEvent(ev, req.Feature, sid); ok {

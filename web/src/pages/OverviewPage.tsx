@@ -2,7 +2,7 @@ import {
   AlertOutlined, ArrowRightOutlined, CheckCircleOutlined, CloudServerOutlined, FileTextOutlined, RightOutlined, ToolOutlined,
 } from '@ant-design/icons'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Card, Col, Empty, Flex, Row, Segmented, Space, Table, Typography, theme } from 'antd'
+import { Button, Card, Col, Empty, Flex, Row, Segmented, Space, Table, Typography, theme } from 'antd'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { fetchAgentReports, fetchApprovals, fetchAssets, fetchFindingsPage, fetchIncidents, fetchStats, fetchTaskRuns, fetchTasks, type IncidentSummary } from '../api'
@@ -101,7 +101,7 @@ function AiOps() {
   const reports = useQuery({ queryKey: ['reports', group?.id], queryFn: () => fetchAgentReports(group!.id), enabled: !!group })
 
   return (
-    <Card title={<Space size={8}><GeminiSparkle size={16} />{t('aiOpsTitle')}</Space>} style={{ height: '100%' }} extra={<Link to="/chat">{t('navChat')} <ArrowRightOutlined /></Link>}>
+    <Card title={<Space size={8}><GeminiSparkle size={16} />{t('aiOpsTitle')}</Space>} style={{ height: '100%' }} extra={<Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={() => window.dispatchEvent(new CustomEvent('openxdr:open-copilot'))}>{t('copilotTitle')} <ArrowRightOutlined /></Button>}>
       <Typography.Text type="secondary" strong>{t('recentRuns')}</Typography.Text>
       <div className="mini-list">
         {(runs.data ?? []).length === 0 && <div className="mini-row"><Typography.Text type="secondary">{t('noTaskRuns')}</Typography.Text></div>}

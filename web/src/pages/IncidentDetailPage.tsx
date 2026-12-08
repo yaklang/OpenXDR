@@ -2,16 +2,19 @@ import { IncidentWorkCard } from '../components/IncidentWorkCard'
 import { TriageHistory } from '../components/TriageHistory'
 import { ArrowLeftOutlined, DownOutlined, DownloadOutlined, EllipsisOutlined, RobotOutlined, UpOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, App, Button, Card, Col, Descriptions, Dropdown, Result, Row, Segmented, Skeleton, Space, Table, Tag, Timeline, Tooltip, Typography } from 'antd'
+import { Alert, App, Button, Card, Col, Descriptions, Dropdown, Result, Row, Segmented, Skeleton, Space, Table, Tabs, Tag, Timeline, Tooltip, Typography } from 'antd'
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { HttpError, dismissClosureProposal, downloadReport, fetchIncident, fetchIncidentProcessTree, setIncidentStatus, type AlertRow } from '../api'
+import { useCopilotContext } from '../app/copilot'
+import { SessionRecordLink } from '../components/SessionRecordLink'
 import { useCanActIn, useSession } from '../app/session'
 import { useRemember } from '../app/recent'
 import { useKeys } from '../app/shortcuts'
 import { AutomationTag, HealthcheckTag } from '../components/AutomationTag'
-import { useCanChat, useHandoff } from '../components/Handoff'
 import { IncidentFacts } from '../components/IncidentFacts'
+import { AITracePanel } from '../components/AITracePanel'
+import { VerdictRevisions } from '../components/VerdictRevisions'
 import { IncidentGraph } from '../components/IncidentGraph'
 import { ProcessTreeGraph } from '../components/ProcessTreeGraph'
 import { neighbors, type QueueItem } from '../components/incidentQueue'
@@ -87,6 +90,9 @@ function QueueCard({ items, index }: { items: QueueItem[]; index: number }) {
 export function IncidentDetailPage() {
   const { t } = useI18n()
   const { id } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rawTab = searchParams.get('tab')
+  const activeTab = rawTab === 'trace' || rawTab === 'revisions' ? rawTab : 'overview'
   const navigate = useNavigate()
   const client = useQueryClient()
   const { message } = App.useApp()
@@ -105,13 +111,22 @@ export function IncidentDetailPage() {
     staleTime: 30_000,
   })
   const canAct = useCanActIn(inc?.groupId)
-  const canChat = useCanChat()(inc?.groupId)
-  const handoff = useHandoff()
   const queue = neighbors(id)
   const wide = useWideTable()
   const step = (to: string | undefined) => to && navigate(`/incidents/${to}`)
   useKeys({ j: () => step(queue.next), k: () => step(queue.prev) })
   useRemember(inc && { to: `/incidents/${inc.id}`, label: inc.title ?? inc.id, kind: 'incident' })
+  // 进入事件详情页时自动激活底部 Orchestrator Copilot 的环境附件胶囊（如「严重 · web-prod-01 +1」）
+  const copilotContext = (() => {
+    if (!inc) return null
+    const sevText = inc.severity >= 5 ? '严重' : inc.severity === 4 ? '高危' : inc.severity === 3 ? '中危' : inc.severity === 2 ? '低危' : '信息'
+    const hosts = [...new Set(inc.alerts.map(a => a.hostname).filter(Boolean) as string[])]
+    const target = hosts.length > 0
+      ? (hosts.length > 1 ? `${hosts[0]} +${hosts.length - 1}` : hosts[0])
+      : (inc.title ?? inc.id.slice(0, 12))
+    return { kind: 'incident' as const, id: inc.id, label: `${sevText} · ${target}` }
+  })()
+  useCopilotContext(copilotContext)
 
   if (isPending) return <Skeleton active paragraph={{ rows: 12 }} style={{ marginTop: 24 }} />
   if (error instanceof HttpError && error.status === 404) {
@@ -144,29 +159,6 @@ export function IncidentDetailPage() {
   const activeGraphView: 'tree' | 'entity' = graphView === 'auto' ? (treeQuery.isPending || treeNodes > 0 ? 'tree' : 'entity') : graphView
   const exportReport = () => downloadReport(inc.id, inc.title).catch(e => message.error(errText(e, t)))
 
-  const handoffPrompt = (() => {
-    const base = t('handoffIncidentPrompt')
-    const v = inc.aiVerdict
-    if (!v || v.error || !v.verdict) return base
-    const headline = (v.summary ?? '').trim().split('\n')[0]?.trim() ?? ''
-    const queries = v.query_evidence ?? []
-    const qRefs = (v.controller_questions ?? []).map(q => q.ref).filter(Boolean)
-    const specCount = v.specialist_findings?.length ?? 0
-    const lines = [
-      base,
-      '',
-      t('handoffVerdictDigest', {
-        verdict: v.verdict,
-        confidence: v.confidence ?? 0,
-        queries: queries.length,
-        headline,
-      }),
-    ]
-    if (specCount > 0) lines.push(t('handoffSpecialistDigest', { n: specCount }))
-    if (qRefs.length > 0) lines.push(t('handoffQuestionDigest', { refs: qRefs.join(', ') }))
-    return lines.join('\n')
-  })()
-
   return (
     <Page
       crumb={inc.title ?? inc.id}
@@ -176,19 +168,13 @@ export function IncidentDetailPage() {
       extra={
         <>
           {queue.index >= 0 && (
-            <Space size={4}>
-              <Typography.Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{queue.index + 1} / {queue.total}</Typography.Text>
+            <Space size={6}>
+              <Typography.Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums', fontSize: 13 }}>{queue.index + 1} / {queue.total}</Typography.Text>
               <Space.Compact>
                 <Tooltip title={t('queuePrev')}><Button aria-label={t('queuePrev')} icon={<UpOutlined />} disabled={!queue.prev} onClick={() => step(queue.prev)} /></Tooltip>
                 <Tooltip title={t('queueNext')}><Button aria-label={t('queueNext')} icon={<DownOutlined />} disabled={!queue.next} onClick={() => step(queue.next)} /></Tooltip>
               </Space.Compact>
             </Space>
-          )}
-          {canChat && inc.groupId && !done && (
-            <Button type="primary" icon={<RobotOutlined />} loading={handoff.busy}
-              onClick={() => handoff.start(inc.groupId!, [`incident:${inc.id}`], t('handoffIncidentTitle', { title: inc.title ?? inc.id }), handoffPrompt)}>
-              {t('handoffToAI')}
-            </Button>
           )}
           {/* 只读角色也能导报告：写汇报不是处置动作。窄屏把次要操作收进「更多」，标题区不至于折成好几行 */}
           {wide ? (
@@ -222,7 +208,20 @@ export function IncidentDetailPage() {
       }
     >
       <IncidentFacts inc={inc} />
-      <Row gutter={[20, 20]}>
+      <Tabs
+        activeKey={activeTab}
+        onChange={key => {
+          const next = new URLSearchParams(searchParams)
+          if (key === 'overview') next.delete('tab')
+          else next.set('tab', key)
+          setSearchParams(next, { replace: true })
+        }}
+        items={[
+          {
+            key: 'overview',
+            label: t('incTabOverview'),
+            children: (
+              <Row gutter={[20, 20]}>
         <Col xs={24} xl={16}>
           <Space orientation="vertical" size={20} style={{ width: '100%' }}>
             {inc.closureProposal && !done && (
@@ -231,7 +230,7 @@ export function IncidentDetailPage() {
                 description={<>
                   <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 8 }}>{inc.closureProposal.note}</Typography.Paragraph>
                   <Space size={12} wrap>
-                    <Link to={`/chat/${inc.closureProposal.sessionId}`}>{t('openSession')}</Link>
+                    <SessionRecordLink sessionId={inc.closureProposal.sessionId} />
                     {inc.closureProposal.reportId && <a href={`/api/agent-reports/${inc.closureProposal.reportId}/html`} target="_blank" rel="noreferrer">{t('proposalReport')}</a>}
                   </Space>
                 </>}
@@ -340,6 +339,20 @@ export function IncidentDetailPage() {
           </Space>
         </Col>
       </Row>
+            ),
+          },
+          {
+            key: 'revisions',
+            label: t('incTabRevisions'),
+            children: <VerdictRevisions incidentId={inc.id} />,
+          },
+          {
+            key: 'trace',
+            label: t('incTabTrace'),
+            children: <AITracePanel kind="incident" id={inc.id} />,
+          },
+        ]}
+      />
       <ResolveModal
         open={!!resolving}
         title={t(resolving === 'closed' ? 'resolveClosedTitle' : resolving === 'authorized' ? 'resolveAuthorizedTitle' : 'resolveFpTitle')}

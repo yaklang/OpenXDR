@@ -1,6 +1,6 @@
 import { Button, Result, Spin } from 'antd'
-import type { ComponentType, ReactNode } from 'react'
-import { Navigate, RouterProvider, createBrowserRouter, useNavigate, useSearchParams } from 'react-router'
+import { useEffect, type ComponentType, type ReactNode } from 'react'
+import { Navigate, RouterProvider, createBrowserRouter, useNavigate, useParams, useSearchParams } from 'react-router'
 import { Layout } from './app/Layout'
 import { SessionProvider, useMe, useSession } from './app/session'
 import { useI18n } from './i18n'
@@ -8,14 +8,31 @@ import { LoadError } from './components/LoadError'
 import { LoginPage } from './pages/LoginPage'
 import { SetupGate } from './welcome/SetupGate'
 
-// Webhook 里的老链接是 /?incident= 与 /?session=，进来后转到对应页面
+// Webhook 里的老链接是 /?incident= 与 /?session=，默认首页为态势总览；会话链接自动在悬浮 Copilot 打开
 function Home() {
   const [params] = useSearchParams()
   const incident = params.get('incident')
   const session = params.get('session')
   if (incident) return <Navigate to={`/incidents/${encodeURIComponent(incident)}`} replace />
   if (session) return <Navigate to={`/chat/${encodeURIComponent(session)}`} replace />
-  return <Navigate to="/chat" replace />
+  return <Navigate to="/overview" replace />
+}
+
+// 兼容历史 /chat 与 /chat/:sessionId 深链接：立即回退到态势总览并在悬浮 Copilot 中打开目标会话，不保留独立 AI 对话页
+function ChatLegacyRedirect() {
+  const { sessionId } = useParams()
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  useEffect(() => {
+    const prompt = params.get('prompt') ?? undefined
+    navigate('/overview', { replace: true })
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('openxdr:open-copilot', {
+        detail: { sessionId: sessionId || null, prompt },
+      }))
+    }, 30)
+  }, [sessionId, params, navigate])
+  return null
 }
 
 function NotFound() {
@@ -26,7 +43,7 @@ function NotFound() {
       status="404"
       title="404"
       subTitle={t('notFound')}
-      extra={<Button type="primary" onClick={() => navigate('/chat')}>{t('backHome')}</Button>}
+      extra={<Button type="primary" onClick={() => navigate('/overview')}>{t('backHome')}</Button>}
     />
   )
 }
@@ -37,7 +54,7 @@ function RouteError() {
     <Result status="error" title={t('pageErrorTitle')} subTitle={t('pageErrorHint')}
       extra={[
         <Button key="reload" type="primary" onClick={() => window.location.reload()}>{t('reloadPage')}</Button>,
-        <Button key="home" href="/chat">{t('backHome')}</Button>,
+        <Button key="home" href="/overview">{t('backHome')}</Button>,
       ]} />
   )
 }
@@ -75,8 +92,9 @@ const router = createBrowserRouter([
       { index: true, element: <Home /> },
       // 已登录再访问登录页（书签、后退）直接回首页
       { path: 'login', element: <Navigate to="/" replace /> },
-      { path: 'chat', ...page(() => import('./pages/ChatPage'), 'ChatPage') },
-      { path: 'chat/:sessionId', ...page(() => import('./pages/ChatPage'), 'ChatPage') },
+      // 取消独立 AI 对话页：保留兼容重定向，在悬浮 Copilot 中直接打开会话
+      { path: 'chat', element: <ChatLegacyRedirect /> },
+      { path: 'chat/:sessionId', element: <ChatLegacyRedirect /> },
       { path: 'overview', ...page(() => import('./pages/OverviewPage'), 'OverviewPage') },
       { path: 'incidents', ...page(() => import('./pages/IncidentsPage'), 'IncidentsPage') },
       { path: 'incidents/:id', ...page(() => import('./pages/IncidentDetailPage'), 'IncidentDetailPage') },

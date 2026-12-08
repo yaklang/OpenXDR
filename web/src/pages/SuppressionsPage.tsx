@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Input, Popconfirm, Popover, Select, Space, Table, Tag, Tooltip, Typography } from 'antd'
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { SessionRecordLink } from '../components/SessionRecordLink'
 import { deleteSuppression, fetchAssets, fetchSuppressions, reviewSuppression, setSuppressionEnabled, type SuppressCondition, type SuppressEvidence, type Suppression } from '../api'
 import { useSession } from '../app/session'
 import { EmptyHint } from '../components/Ago'
@@ -173,7 +174,7 @@ export function SuppressionsPage() {
                 ? <Tag color="blue">{t('supBuiltin')}</Tag>
                 : s.evidence
                   ? <Popover title={t(s.evidence.basis === 'ai_benign' ? 'supFromAIStats' : 'supFromStats')} content={<StatsEvidence e={s.evidence} />}><Tag color={s.evidence.basis === 'ai_benign' ? 'orange' : 'cyan'} style={{ cursor: 'help' }}>{t(s.evidence.basis === 'ai_benign' ? 'supFromAIStats' : 'supFromStats')}</Tag></Popover>
-                  : s.sessionId ? <Space size={4}><Tag color="purple" variant="filled">AI</Tag><Link to={`/chat/${s.sessionId}`}>{t('openSession')}</Link></Space> : v),
+                  : s.sessionId ? <Space size={4}><Tag color="purple" variant="filled">AI</Tag><SessionRecordLink sessionId={s.sessionId} /></Space> : v),
             },
             ...(canWrite
               ? [{

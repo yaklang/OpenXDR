@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Space, Typography } from 'antd'
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
 import { delegateFinding, fetchFindingDecision, revokeFindingDecision, type FindingRow } from '../api'
+import { useCopilot } from '../app/copilot'
 import { useSession } from '../app/session'
 import { useI18n } from '../i18n'
 import { ResolveModal } from './ResolveModal'
@@ -13,7 +13,7 @@ export function FindingDecisionPanel({ finding }: { finding: FindingRow }) {
   const { groups } = useSession()
   const { message } = App.useApp()
   const client = useQueryClient()
-  const navigate = useNavigate()
+  const copilot = useCopilot()
   const [request, setRequest] = useState<{ requestId: string; expiresAt: string } | null>(null)
   const { data, error } = useQuery({ queryKey: ['finding-decision', finding.id], queryFn: () => fetchFindingDecision(finding.id) })
   const admin = groups.some(g => g.id === finding.groupId && g.role === 'admin')
@@ -25,7 +25,7 @@ export function FindingDecisionPanel({ finding }: { finding: FindingRow }) {
       <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>{data.instruction}</Typography.Paragraph>
       <Typography.Text type="secondary">{data.author} · {fmtTime(data.expiresAt)} · {t(active ? 'findingDecisionActive' : 'findingDecisionInactive')}</Typography.Text>
       <Space>
-        <Link to={`/chat/${data.sessionId}`}>{t('openSession')}</Link>
+        <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={() => copilot.openSession(data.sessionId)}>{t('openSession')}</Button>
         {admin && active && <Button size="small" danger onClick={async () => {
           try { await revokeFindingDecision(finding.id); client.invalidateQueries({ queryKey: ['finding-decision', finding.id] }) }
           catch (e) { message.error(errText(e, t)) }
@@ -40,7 +40,7 @@ export function FindingDecisionPanel({ finding }: { finding: FindingRow }) {
         client.invalidateQueries({ queryKey: ['finding-decision', finding.id] })
         if (result.runError) message.warning(result.runError)
         setRequest(null)
-        navigate(`/chat/${result.decision.sessionId}`)
+        copilot.openSession(result.decision.sessionId)
       } catch (e) { message.error(errText(e, t)); throw e }
     }} />
   </Space>

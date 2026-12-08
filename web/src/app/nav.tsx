@@ -1,5 +1,5 @@
 import {
-  AimOutlined, AlertOutlined, AuditOutlined, BulbOutlined, CheckCircleOutlined, ClockCircleOutlined, CloudServerOutlined, ControlOutlined, DashboardOutlined, DeploymentUnitOutlined, FileSearchOutlined, FileTextOutlined, IdcardOutlined, RobotOutlined, SafetyCertificateOutlined, SafetyOutlined, SearchOutlined, SettingOutlined, StopOutlined, TeamOutlined, ThunderboltOutlined, ToolOutlined, UserOutlined,
+  AimOutlined, AlertOutlined, AuditOutlined, BulbOutlined, CheckCircleOutlined, ClockCircleOutlined, CloudServerOutlined, ControlOutlined, DashboardOutlined, DeploymentUnitOutlined, FileSearchOutlined, FileTextOutlined, IdcardOutlined, SafetyCertificateOutlined, SafetyOutlined, SearchOutlined, SettingOutlined, StopOutlined, TeamOutlined, ThunderboltOutlined, ToolOutlined, UserOutlined,
 } from '@ant-design/icons'
 import type { ReactNode } from 'react'
 import type { MsgKey } from '../i18n'
@@ -21,9 +21,8 @@ export interface NavGroup {
   admin?: boolean
 }
 
-// 菜单即信息架构：对话是主入口，原有能力按运营动线归组；面包屑也从这里推
+// 菜单即信息架构：态势总览为主入口，AI 交互以全站悬浮 Copilot（可展开全屏）呈现，原有能力按运营动线归组
 export const NAV: (NavItem | NavGroup)[] = [
-  { path: '/chat', key: 'navChat', icon: <RobotOutlined />, hotkey: 'c' },
   { path: '/overview', key: 'navOverview', icon: <DashboardOutlined />, hotkey: 'o' },
   {
     key: 'navGroupOps',

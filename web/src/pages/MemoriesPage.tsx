@@ -3,7 +3,7 @@ import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography } from 'antd'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { SessionRecordLink } from '../components/SessionRecordLink'
 import { createMemory, deleteMemory, fetchAssets, fetchMemories, updateMemory, type MemoryRow } from '../api'
 import { Ago, EmptyHint, Refreshed } from '../components/Ago'
 import { HostLink } from '../components/HostLink'
@@ -94,7 +94,7 @@ export function MemoriesPage() {
               title: t('memorySource'), dataIndex: 'source', width: 150,
               sorter: (a, b) => a.source.localeCompare(b.source),
               render: (v: MemoryRow['source'], r) => v === 'ai'
-                ? <Space size={4}><Tag color="purple" variant="filled">AI</Tag>{r.sessionId && <Link to={`/chat/${r.sessionId}`}>{t('openSession')}</Link>}</Space>
+                ? <Space size={4}><Tag color="purple" variant="filled">AI</Tag>{r.sessionId && <SessionRecordLink sessionId={r.sessionId} />}</Space>
                 : <Space size={4}><Tag color="cyan" variant="filled">{t('memoryHuman')}</Tag><Typography.Text type="secondary">{r.author}</Typography.Text></Space>,
             },
             { title: t('memoryUpdated'), dataIndex: 'updatedAt', width: 120, sorter: (a, b) => a.updatedAt.localeCompare(b.updatedAt), render: v => <Ago iso={v} /> },

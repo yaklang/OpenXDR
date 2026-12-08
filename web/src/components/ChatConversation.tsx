@@ -1,28 +1,31 @@
 import {
-  CheckCircleFilled, CloseCircleFilled, CodeOutlined, DownOutlined, ExportOutlined, FilePdfOutlined, FileTextOutlined, LoadingOutlined,
-  RightOutlined, ToolOutlined,
+  CheckCircleFilled,
+  CloseCircleFilled,
+  DownOutlined,
+  ExportOutlined,
+  FilePdfOutlined,
+  FileTextOutlined,
+  LoadingOutlined,
+  PaperClipOutlined,
 } from '@ant-design/icons'
-import { Alert, App, Button, Collapse, Drawer, Flex, Space, Timeline, Typography, theme } from 'antd'
+import { App, Button, Drawer, Space, Typography } from 'antd'
 import { useState } from 'react'
 import { downloadAgentPdf, reportHtmlUrl, type AgentReport, type ContentPart, type PiMessage } from '../api'
 import { useI18n } from '../i18n'
 import { ArtifactDrawer } from './ArtifactDrawer'
-import { GeminiSparkle } from './Logo'
 import { Markdown } from './Markdown'
-import { fmtTime, errText } from './format'
+import { errText, fmtTime } from './format'
+import styles from './ChatConversation.module.css'
 
-export interface ChatRow {
-  message: PiMessage
-  at?: string
+export interface ChatRow { message: PiMessage; at?: string }
+
+type ToolCallPart = Extract<ContentPart, { type: 'toolCall' }>
+type ToolResult = Extract<PiMessage, { role: 'toolResult' }>
+
+export function textOf(c: string | ContentPart[]): string {
+  return typeof c === 'string' ? c : c.filter((p): p is Extract<ContentPart, { type: 'text' }> => p.type === 'text').map(p => p.text).join('\n')
 }
 
-type ToolResult = Extract<PiMessage, { role: 'toolResult' }>
-type ToolCallPart = Extract<ContentPart, { type: 'toolCall' }>
-
-export const textOf = (content: string | ContentPart[]) =>
-  typeof content === 'string' ? content : content.map(p => (p.type === 'text' ? p.text : '')).join('')
-
-// report 工具返回 {"reportId", "title"}，拿到 id 才能给 HTML / PDF
 function reportIdOf(r?: ToolResult) {
   try {
     return (JSON.parse(textOf(r?.content ?? '')) as { reportId?: string }).reportId
@@ -31,20 +34,18 @@ function reportIdOf(r?: ToolResult) {
   }
 }
 
-const ARTIFACT_REF_RE = /\b(art_[A-Za-z0-9_-]{6,})\b/
-
-function artifactRefOf(r?: ToolResult): string | null {
-  const txt = textOf(r?.content ?? '')
-  if (!txt) return null
+function artifactRefOf(result?: ToolResult): string | null {
+  if (!result) return null
+  const raw = textOf(result.content).trim()
+  if (!raw) return null
   try {
-    const parsed = JSON.parse(txt) as { artifactRef?: unknown; artifact_ref?: unknown }
-    if (typeof parsed.artifactRef === 'string' && parsed.artifactRef) return parsed.artifactRef
-    if (typeof parsed.artifact_ref === 'string' && parsed.artifact_ref) return parsed.artifact_ref
-  } catch {
-    // 非 JSON 文本回落正则匹配 Solaris artifactRef
-  }
-  const m = txt.match(ARTIFACT_REF_RE)
-  return m ? m[1] : null
+    const obj = JSON.parse(raw) as Record<string, unknown>
+    for (const k of ['artifact_ref', 'artifactRef', 'output_artifact_ref']) {
+      if (typeof obj[k] === 'string' && obj[k]) return obj[k] as string
+    }
+  } catch { /* 非 JSON 输出忽略 */ }
+  const m = raw.match(/\b(art_[a-zA-Z0-9_-]{6,})\b/)
+  return m?.[1] ?? null
 }
 
 function ReportDrawer({ call, result, onClose }: { call: ToolCallPart | null; result?: ToolResult; onClose: () => void }) {
@@ -65,7 +66,48 @@ function ReportDrawer({ call, result, onClose }: { call: ToolCallPart | null; re
   )
 }
 
-// 执行链（Gemini 折叠思维链风格）：顶部胶囊条可一键收起/展开，运行中自动展开，步骤结果就地折叠
+function toolDisplayLabel(c: ToolCallPart, hosts: Record<string, string>, t: ReturnType<typeof useI18n>['t']): string {
+  const host = String(c.arguments.host ?? '')
+  switch (c.name) {
+    case 'exec':
+      return t('toolExec', { host: hosts[host] ?? host })
+    case 'report':
+      return t('toolReport', { title: String(c.arguments.title ?? '') })
+    case 'query':
+      return t('toolQuery')
+    case 'sandbox_exec':
+      return t('toolSandboxExec')
+    case 'ask_user':
+      return t('toolAskUser')
+    case 'task_board':
+      return t('toolTaskBoard')
+    case 'conversation_spawn':
+      return t('toolDelegateSpawn')
+    case 'conversation_observe':
+      return t('toolDelegateObserve')
+    case 'ask_controller':
+      return t('toolAskController')
+    case 'inspect_entity_sessions':
+      return '检视关联 AI 会话与研判版本'
+    case 'dispatch_entity_session':
+      if (c.arguments.mode === 'probe') return '只读追问原研判会话'
+      if (c.arguments.mode === 'followup') return '原地唤醒研判修订结论'
+      if (c.arguments.mode === 'fork_explore') return '零拷贝分叉延续排查'
+      return '调度关联 AI 会话'
+    case 'track':
+      return t(
+        c.arguments.status === 'resolved'
+          ? 'toolTrackResolved'
+          : c.arguments.status === 'withdrawn'
+            ? 'toolTrackWithdrawn'
+            : 'toolTrackOpen',
+        { title: String(c.arguments.title ?? ''), host: hosts[host] ?? host },
+      )
+    default:
+      return t('toolCall', { name: c.name })
+  }
+}
+
 function ExecChain({ calls, results, hosts, sessionId, onPreview, onOpenArtifact }: {
   calls: ToolCallPart[]
   results: Map<string, ToolResult>
@@ -75,101 +117,136 @@ function ExecChain({ calls, results, hosts, sessionId, onPreview, onOpenArtifact
   onOpenArtifact: (ref: string) => void
 }) {
   const { t } = useI18n()
-  const { token } = theme.useToken()
-  const [all, setAll] = useState(false)
   const done = calls.filter(c => results.has(c.id)).length
   const running = done < calls.length
-  const [expanded, setExpanded] = useState(true)
+  const failed = calls.some(c => results.get(c.id)?.isError)
+  // 完成后默认收起，让文字结论成为主角；运行中或出错时自动展开
+  const [expanded, setExpanded] = useState(running || failed)
+  const [openStepIds, setOpenStepIds] = useState<Record<string, boolean>>({})
+  const [showAll, setShowAll] = useState(false)
+
   const open = running || expanded
-  // 一轮几十步时只露最后几步，前面的折起来，点开再看
   const FOLD = 6
-  const hidden = all ? 0 : Math.max(0, calls.length - FOLD)
+  const hidden = showAll ? 0 : Math.max(0, calls.length - FOLD)
+
+  const lastActive = calls[calls.length - 1]
+  const headline = running && lastActive
+    ? toolDisplayLabel(lastActive, hosts, t)
+    : t('execChain', { done, n: calls.length })
+
   return (
-    <div className={open ? 'chat-chain gemini-chain-open' : 'chat-chain gemini-chain-collapsed'}>
+    <div className={styles.toolGroup}>
       <button
         type="button"
-        className="gemini-chain-toggle"
+        className={styles.toolGroupHead}
         aria-expanded={open}
         onClick={() => setExpanded(e => !e)}
       >
-        <Space size={8}>
-          {running ? <GeminiSparkle size={16} active /> : <ToolOutlined style={{ color: token.colorPrimary }} />}
-          <span className="gemini-chain-label">{t('execChain', { done, n: calls.length })}</span>
+        <span className={styles.toolGroupLeft}>
+          <span className={`${styles.toolIcon} ${running ? styles.toolIconRunning : failed ? styles.toolIconError : styles.toolIconDone}`}>
+            {running ? <LoadingOutlined /> : failed ? <CloseCircleFilled /> : <CheckCircleFilled />}
+          </span>
+          <span className={styles.toolGroupTitle}>{headline}</span>
+        </span>
+        <Space size={6} style={{ flexShrink: 0 }}>
+          <span className={styles.toolGroupMeta}>{done}/{calls.length}</span>
+          <DownOutlined className={styles.toolGroupChevron} data-open={open ? 'true' : undefined} />
         </Space>
-        <span className="gemini-chain-chevron">{open ? <DownOutlined /> : <RightOutlined />}</span>
       </button>
+
       {open && (
-        <div className="gemini-chain-body">
-          {hidden > 0 && <Button type="link" size="small" style={{ padding: 0, marginBottom: 8 }} onClick={() => setAll(true)}>{t('showEarlierSteps', { n: hidden })}</Button>}
-          <Timeline
-            items={calls.slice(hidden).map(c => {
-              const r = results.get(c.id)
-              const icon = !r ? <LoadingOutlined style={{ color: token.colorPrimary }} />
-                : r.isError ? <CloseCircleFilled style={{ color: token.colorError }} />
-                  : <CheckCircleFilled style={{ color: token.colorSuccess }} />
-              const host = String(c.arguments.host ?? '')
-              const title = c.name === 'exec' ? t('toolExec', { host: hosts[host] ?? host })
-                : c.name === 'report' ? t('toolReport', { title: String(c.arguments.title ?? '') })
-                  : c.name === 'query' ? t('toolQuery')
-                    : c.name === 'sandbox_exec' ? t('toolSandboxExec')
-                      : c.name === 'ask_user' ? t('toolAskUser')
-                        : c.name === 'task_board' ? t('toolTaskBoard')
-                          : c.name === 'conversation_spawn' ? t('toolDelegateSpawn')
-                            : c.name === 'conversation_observe' ? t('toolDelegateObserve')
-                              : c.name === 'ask_controller' ? t('toolAskController')
-                                : c.name === 'track' ? t(c.arguments.status === 'resolved' ? 'toolTrackResolved' : c.arguments.status === 'withdrawn' ? 'toolTrackWithdrawn' : 'toolTrackOpen',
-                                  { title: String(c.arguments.title ?? ''), host: hosts[host] ?? host })
-                                  : t('toolCall', { name: c.name })
-              const artRef = sessionId ? artifactRefOf(r) : null
-              return {
-                key: c.id,
-                icon,
-                content: (
-                  <div className="chat-step">
-                    <Space size={6} wrap>
-                      <span className="gemini-step-chip">
-                        {c.name === 'report' ? <FileTextOutlined /> : <CodeOutlined />}
-                        <span>{c.name}</span>
-                      </span>
-                      <Typography.Text strong>{title}</Typography.Text>
-                      {!r && <Typography.Text type="secondary">{t(c.name === 'exec' ? 'stepWaitingExec' : 'stepRunning')}</Typography.Text>}
-                    </Space>
-                    {c.name === 'exec' && <pre className="chat-code">{String(c.arguments.cmd ?? '')}</pre>}
-                    {c.name === 'sandbox_exec' && <pre className="chat-code">{String(c.arguments.cmd ?? '')}</pre>}
-                    {c.name === 'query' && <pre className="chat-code">{String(c.arguments.sql ?? '')}</pre>}
-                    {c.name === 'track' && !!c.arguments.detail && <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0', fontSize: 13 }}>{String(c.arguments.detail)}</Typography.Paragraph>}
-                    {c.name === 'conversation_spawn' && !!c.arguments.prompt && <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0', fontSize: 13 }}>{String(c.arguments.prompt)}</Typography.Paragraph>}
-                    {!['exec', 'sandbox_exec', 'report', 'query', 'track', 'conversation_spawn'].includes(c.name) && <pre className="chat-code">{JSON.stringify(c.arguments, null, 2)}</pre>}
-                    {c.name === 'report' && <Button size="small" shape="round" icon={<FileTextOutlined />} onClick={() => onPreview(c)} style={{ marginTop: 6 }}>{t('previewReport')}</Button>}
-                    {artRef && (
-                      <Button size="small" shape="round" icon={<FileTextOutlined />} onClick={() => onOpenArtifact(artRef)} style={{ marginTop: 6, marginRight: 8 }}>
-                        {t('viewArtifact')}
-                      </Button>
-                    )}
+        <div className={styles.toolList} role="list">
+          {hidden > 0 && (
+            <button type="button" className={styles.showMoreBtn} onClick={() => setShowAll(true)}>
+              {t('showEarlierSteps', { n: hidden })}
+            </button>
+          )}
+          {calls.slice(hidden).map(c => {
+            const r = results.get(c.id)
+            const artRef = sessionId ? artifactRefOf(r) : null
+            const title = toolDisplayLabel(c, hosts, t)
+            const stepOpen = !!openStepIds[c.id] || !!r?.isError
+            const toggle = () => setOpenStepIds(prev => ({ ...prev, [c.id]: !prev[c.id] }))
+            const previewArg = c.name === 'exec' || c.name === 'sandbox_exec'
+              ? String(c.arguments.cmd ?? '')
+              : c.name === 'query'
+                ? String(c.arguments.sql ?? '')
+                : ''
+            return (
+              <div key={c.id} className={styles.toolItem} role="listitem">
+                <button type="button" className={styles.toolItemHead} onClick={toggle} aria-expanded={stepOpen}>
+                  <span className={`${styles.toolIcon} ${!r ? styles.toolIconRunning : r.isError ? styles.toolIconError : styles.toolIconDone}`}>
+                    {!r ? <LoadingOutlined /> : r.isError ? <CloseCircleFilled /> : <CheckCircleFilled />}
+                  </span>
+                  <span className={styles.toolNameBadge}>{c.name}</span>
+                  <span className={styles.toolSummary}>{title}</span>
+                  {!r && <span className={styles.toolStatusText}>{t(c.name === 'exec' ? 'stepWaitingExec' : 'stepRunning')}</span>}
+                </button>
+
+                {stepOpen && (
+                  <div className={styles.toolDetail}>
+                    {previewArg ? (
+                      <pre className={styles.toolCode}>{previewArg}</pre>
+                    ) : Object.keys(c.arguments).length > 0 ? (
+                      <pre className={styles.toolCode}>{JSON.stringify(c.arguments, null, 2)}</pre>
+                    ) : null}
+
                     {r && c.name !== 'report' && (
-                      <Collapse ghost size="small" className="chat-step-out"
-                        items={[{ key: 'o', label: t(r.isError ? 'stepFailedOutput' : 'stepOutput'), children: <pre className="chat-code">{textOf(r.content) || t('emptyOutput')}</pre> }]} />
+                      <pre className={styles.toolCode}>{textOf(r.content) || t('emptyOutput')}</pre>
+                    )}
+
+                    {(c.name === 'report' || artRef) && (
+                      <div className={styles.toolActions}>
+                        {c.name === 'report' && (
+                          <Button size="small" icon={<FileTextOutlined />} onClick={() => onPreview(c)}>
+                            {t('previewReport')}
+                          </Button>
+                        )}
+                        {artRef && (
+                          <Button size="small" icon={<FileTextOutlined />} onClick={() => onOpenArtifact(artRef)}>
+                            {t('viewArtifact')}
+                          </Button>
+                        )}
+                      </div>
                     )}
                   </div>
-                ),
-              }
-            })}
-          />
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
     </div>
   )
 }
 
-function Meta({ at, text }: { at?: string; text?: string }) {
-  const { t } = useI18n()
-  return <Space size={10} wrap className="chat-meta">
-    {text && <Typography.Text type="secondary" copyable={{ text, tooltips: [t('copyMessage'), t('copied')] }} />}
-    {at && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{fmtTime(at)}</Typography.Text>}
-  </Space>
+// 解析 Copilot 懒注入的上下文前缀，前端气泡仅以轻量标签提示，避免原始上下文元数据刷屏
+function splitUserPrompt(raw: string): { contextLabel?: string; body: string } {
+  const ctxMarker = '\n\n【用户问题】\n'
+  if (raw.startsWith('[Attached XDR Context · ')) {
+    const endHeader = raw.indexOf(']')
+    const idx = raw.indexOf(ctxMarker)
+    if (endHeader > 0 && idx > endHeader) {
+      return {
+        contextLabel: raw.slice('[Attached XDR Context · '.length, endHeader).trim(),
+        body: raw.slice(idx + ctxMarker.length),
+      }
+    }
+  }
+  const forkMarker = '\n\n【延续排查任务】\n'
+  if (raw.startsWith('[已继承原研判会话交接摘要')) {
+    const idx = raw.indexOf(forkMarker)
+    if (idx > 0) {
+      return {
+        contextLabel: '已继承原研判交接摘要',
+        body: raw.slice(idx + forkMarker.length),
+      }
+    }
+  }
+  return { body: raw }
 }
 
-// 会话渲染（Gemini 风格）：user 右侧柔和胶囊气泡；assistant 左侧四芒星图标 + 无边框画布级 Markdown + 本轮执行链
+// Sentinel 风格高密度对话流：右侧克制用户胶囊 + 左侧无边框正文 Markdown + 紧致可折叠工具轨迹
 export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; hosts: Record<string, string>; sessionId?: string }) {
   const { t } = useI18n()
   const [preview, setPreview] = useState<ToolCallPart | null>(null)
@@ -178,38 +255,61 @@ export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; 
   for (const { message } of rows) if (message.role === 'toolResult') results.set(message.toolCallId, message)
 
   return (
-    <>
+    <div className={styles.stream}>
       {rows.map(({ message: m, at }, i) => {
         if (m.role === 'toolResult') return null
         if (m.role === 'user') {
+          const rawText = textOf(m.content)
+          const parsed = splitUserPrompt(rawText)
           return (
-            <Flex key={i} justify="flex-end" className="chat-row chat-row-user">
-              <Flex vertical align="flex-end" style={{ maxWidth: '78%' }}>
-                <div className="chat-bubble chat-bubble-user">{textOf(m.content)}</div>
-                <Meta at={at} text={textOf(m.content)} />
-              </Flex>
-            </Flex>
+            <div key={i} className={styles.userRow}>
+              {parsed.contextLabel && (
+                <span className={styles.attachTag}>
+                  <PaperClipOutlined style={{ fontSize: 10 }} />
+                  <span>已附着上下文 · {parsed.contextLabel}</span>
+                </span>
+              )}
+              <div className={styles.userBubble}>{parsed.body}</div>
+              <div className={`${styles.msgFoot} ${styles.msgFootRight}`}>
+                <Typography.Text type="secondary" copyable={{ text: parsed.body, tooltips: [t('copyMessage'), t('copied')] }} />
+                {at && <span>{fmtTime(at)}</span>}
+              </div>
+            </div>
           )
         }
         const texts = m.content.filter((p): p is Extract<ContentPart, { type: 'text' }> => p.type === 'text' && !!p.text)
         const calls = m.content.filter((p): p is ToolCallPart => p.type === 'toolCall')
+        const fullText = texts.map(p => p.text).join('\n\n')
         return (
-          <Flex key={i} gap={16} className="chat-row chat-row-assistant">
-            <div className="gemini-avatar"><GeminiSparkle size={22} /></div>
-            <Flex vertical gap={12} style={{ minWidth: 0, flex: 1 }}>
-              {texts.map((p, j) => (
-                <div key={j} className="chat-bubble chat-bubble-assistant"><Markdown text={p.text} /></div>
-              ))}
-              {calls.length > 0 && <ExecChain calls={calls} results={results} hosts={hosts} sessionId={sessionId} onPreview={setPreview} onOpenArtifact={setArtifactRef} />}
-              {m.errorMessage && <Alert type="error" showIcon title={m.errorMessage} />}
-              {m.stopReason === 'length' && <Alert type="warning" showIcon title={t('chatTruncated')} />}
-              <Meta at={at} text={texts.map(p => p.text).join('\n\n')} />
-            </Flex>
-          </Flex>
+          <div key={i} className={styles.assistantRow}>
+            {calls.length > 0 && (
+              <ExecChain
+                calls={calls}
+                results={results}
+                hosts={hosts}
+                sessionId={sessionId}
+                onPreview={setPreview}
+                onOpenArtifact={setArtifactRef}
+              />
+            )}
+            {texts.map((p, j) => (
+              <div key={j} className={styles.assistantBody}>
+                <Markdown text={p.text} />
+              </div>
+            ))}
+            {m.errorMessage && <div className={styles.noticeBanner}>{m.errorMessage}</div>}
+            {m.stopReason === 'length' && <div className={styles.warnBanner}>{t('chatTruncated')}</div>}
+            {(fullText || at) && (
+              <div className={styles.msgFoot}>
+                {fullText && <Typography.Text type="secondary" copyable={{ text: fullText, tooltips: [t('copyMessage'), t('copied')] }} />}
+                {at && <span>{fmtTime(at)}</span>}
+              </div>
+            )}
+          </div>
         )
       })}
       <ReportDrawer call={preview} result={preview ? results.get(preview.id) : undefined} onClose={() => setPreview(null)} />
       <ArtifactDrawer sessionId={sessionId} artifactRef={artifactRef} onClose={() => setArtifactRef(null)} />
-    </>
+    </div>
   )
 }

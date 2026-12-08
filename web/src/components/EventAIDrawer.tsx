@@ -4,7 +4,7 @@ import {
 } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Empty, Flex, Grid, Skeleton, Space, Switch, Tag, Typography, theme } from 'antd'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { fetchAssets, fetchExplain, fetchRelatedEvents, startExplain, type AIJob, type EventExplanation, type EventRow, type Relation } from '../api'
 import { useSession } from '../app/session'
@@ -64,9 +64,8 @@ function EventLine({ e, why, showHost, onAsk }: { e: EventRow; why?: string; sho
   )
 }
 
-// 问 AI：先给结论（是什么、要不要紧、为什么），再列 AI 挑出的相关日志，最后是全部候选。
-// 关联靠查库，打开就有；解读在服务端后台跑（analyst 以上才能发起），这里只轮询结果：
-// 关掉抽屉、换页、刷新都不打断，回来接着看；已有结果不重复调用模型
+// 关联日志与按需 AI 解读：打开抽屉先秒出数据库确定性关联日志及已有缓存解读；
+// 未解读时不自动调模型，由分析师手动点击「生成 AI 解读」触发，且换看其他关联日志同样不静默调用。
 export function EventAIDrawer({ event, onClose, onAsk }: { event: EventRow | null; onClose: () => void; onAsk: (e: EventRow) => void }) {
   const { t, locale } = useI18n()
   const { canWrite } = useSession()
@@ -89,19 +88,10 @@ export function EventAIDrawer({ event, onClose, onAsk }: { event: EventRow | nul
     },
     onSuccess: ({ job, eventId, locale: loc }) => client.setQueryData(['event-explain', eventId, loc], job),
   })
-  // 还没解读过就自动发起一次（每条日志每种语言一次）；服务端对同一条日志只会有一个在跑。
-  // 抽屉在不同日志间复用，换日志时清掉上一条的发起错误
+  // 抽屉在不同日志间复用，换日志时清掉上一条的发起错误；严禁打开抽屉时静默调用模型
   const status = explain.data?.status
-  const autoStarted = useRef('')
-  const { mutate, reset } = start
+  const { reset } = start
   useEffect(() => { reset() }, [event?.id, reset])
-  useEffect(() => {
-    const k = `${event?.id}:${locale}`
-    if (canWrite && status === 'none' && autoStarted.current !== k) {
-      autoStarted.current = k
-      mutate(false)
-    }
-  }, [canWrite, status, event?.id, locale, mutate])
   const x = status === 'done' ? explain.data?.result : undefined
   const assets = useQuery({ queryKey: ['assets'], queryFn: () => fetchAssets(), enabled: !!event })
   const canChat = useCanChat()
@@ -117,8 +107,17 @@ export function EventAIDrawer({ event, onClose, onAsk }: { event: EventRow | nul
   const groupId = assets.data?.find(a => a.id === event.assetId)?.groupId
   const host = assets.data?.find(a => a.id === event.assetId)?.hostname ?? '-'
   const summary = eventSummary(event.classUid, event.raw, t) || event.connTuple || '-'
-  const deep = () => groupId && handoff.start(groupId, [], t('eventDeepTitle', { host }),
-    t('eventDeepPrompt', { host, id: event.id, ts: fmtTime(event.ts), summary, verdict: x ? `${x.title}：${x.summary}` : '-' }))
+  const deep = () => {
+    if (!groupId) return
+    onClose()
+    handoff.start(
+      groupId,
+      event.assetId ? [`asset:${event.assetId}`] : [],
+      t('eventDeepTitle', { host }),
+      t('eventDeepPrompt', { host, id: event.id, ts: fmtTime(event.ts), summary, verdict: x ? `${x.title}：${x.summary}` : '-' }),
+      event.assetId ? { kind: 'asset', id: event.assetId, label: `资产 · ${host}` } : null,
+    )
+  }
   const line = (e: EventRow) => <EventLine key={e.id} e={e} why={why.get(e.id)} showHost={e.assetId !== event.assetId} onAsk={onAsk} />
 
   return (
@@ -175,11 +174,26 @@ export function EventAIDrawer({ event, onClose, onAsk }: { event: EventRow | nul
                     )}
                   </div>
                 ) : status === 'none' && !canWrite ? <Alert type="info" showIcon title={t('explainNeedsAnalyst')} />
-                  : (
+                  : status === 'running' || explain.isPending ? (
                     <div className="ai-reading">
                       <Typography.Text type="secondary">{t('aiReadingNow', { n: all.length })}</Typography.Text>
                       <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12, marginTop: 2 }}>{t('aiBackgroundHint')}</Typography.Text>
                       <Skeleton active paragraph={{ rows: 3 }} title={false} style={{ marginTop: 8 }} />
+                    </div>
+                  ) : (
+                    <div className="ai-reading">
+                      <Typography.Text type="secondary" style={{ display: 'block', fontSize: 13 }}>{t('explainIdleHint')}</Typography.Text>
+                      <Button
+                        size="small"
+                        type="primary"
+                        ghost
+                        icon={<RobotOutlined />}
+                        loading={start.isPending}
+                        style={{ marginTop: 10 }}
+                        onClick={() => start.mutate(false)}
+                      >
+                        {t('explainStart')}
+                      </Button>
                     </div>
                   )}
         </section>

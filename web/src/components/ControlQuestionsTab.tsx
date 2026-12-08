@@ -3,6 +3,7 @@ import { Alert, App, Button, Card, Checkbox, Flex, Form, Input, InputNumber, Mod
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { answerQuestion, fetchQuestion, fetchQuestions, fetchStandingRules, type Question, type QuestionKind } from '../api'
+import { useCopilot } from '../app/copilot'
 import { useSession } from '../app/session'
 import { useI18n, type MsgKey } from '../i18n'
 import { Ago, EmptyHint } from './Ago'
@@ -97,8 +98,18 @@ function voidedLabel(q: Question, t: (k: MsgKey) => string): string {
 function QuestionCard({ q, onAnswer }: { q: Question; onAnswer?: () => void }) {
   const { t } = useI18n()
   const { isAdmin } = useSession()
+  const copilot = useCopilot()
   const sentence = useSentence()
   const [expanded, setExpanded] = useState(false)
+  const toggleExpand = () => {
+    setExpanded(prev => {
+      const next = !prev
+      if (next) {
+        copilot.registerPageContext({ kind: 'question', id: q.id, label: `${q.ref} · ${q.subjectLabel}` })
+      }
+      return next
+    })
+  }
   return (
     <Card size="small" id={q.ref}>
       <Flex justify="space-between" align="flex-start" gap={12} wrap>
@@ -117,7 +128,7 @@ function QuestionCard({ q, onAnswer }: { q: Question; onAnswer?: () => void }) {
           </Typography.Text>
         </Flex>
         <Space>
-          <Button size="small" onClick={() => setExpanded(v => !v)}>{expanded ? t('questionCollapse') : t('questionEvidence')}</Button>
+          <Button size="small" onClick={toggleExpand}>{expanded ? t('questionCollapse') : t('questionEvidence')}</Button>
           {isAdmin && q.status === 'open' && onAnswer && <Button size="small" type="primary" onClick={onAnswer}>{t('questionAnswer')}</Button>}
         </Space>
       </Flex>

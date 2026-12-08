@@ -27,11 +27,13 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/aisessionbinding"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/triagerun"
+	"openxdr/server/ent/verdictrevision"
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/incidentwork"
 	"openxdr/server/internal/review"
@@ -98,7 +100,13 @@ type Engine struct {
 	Runtime *airuntime.Runtime
 	// AttemptTimeout 可选覆写单次候选模型研判超时（默认取 max(LLM.Timeout(), 180s)）。
 	AttemptTimeout time.Duration
-	Interval       time.Duration
+	// SessionTTL 归档 Solaris 研判会话的保留期（默认 14 天，供无锁 Trace 与 Copilot 追问/分叉）。
+	SessionTTL time.Duration
+	// EvidenceGateEnabled 开启研判出厂前原生 Solaris CompletionGate 零污染证据自检。
+	EvidenceGateEnabled bool
+	// EnrichmentEnabled 开启高危/恶意事件 Fast Verdict 落盘后的后台异步 ForkSession 深度增强。
+	EnrichmentEnabled bool
+	Interval          time.Duration
 	// Cooldown 已研判的 incident 又并入普通新证据时，距上次研判至少隔这么久才重研判；升级类证据不等
 	Cooldown time.Duration
 	// Rules 用于把上下文里的规则 UUID 翻译成标题，模型看得懂才判得准
@@ -344,6 +352,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		}
 	}()
 
+	runParentCtx := ctx
 	ctx, finish := e.keepRunning(ctx, inc.ID, started)
 	defer finish()
 	e.investigationMembers, err = e.investigationMembership(ctx)
@@ -418,20 +427,52 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 	if err := incidentstate.Record(ctx, tx, inc.ID, incidentstate.Triaged, incidentstate.Origin{Kind: "system"}, ""); err != nil {
 		return err
 	}
+	revSource := verdictrevision.SourceTriage
+	if inc.TriageCount > 0 {
+		revSource = verdictrevision.SourceRetriage
+	}
+	if _, err := RecordVerdictRevision(ctx, tx.Client(), RevisionInput{
+		IncidentID:       inc.ID,
+		Source:           revSource,
+		Actor:            actualModel,
+		SolarisSessionID: keepSessionID,
+		EvidenceKey:      IncidentEvidenceKey(inc),
+		VerdictJSON:      verdict,
+	}); err != nil {
+		return err
+	}
 	if err := runUpdate(tx.Client(), row, timing, time.Now()).SetModel(actualModel).SetStatus(triagerun.StatusSucceeded).Exec(ctx); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if useSolaris {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		e.Runtime.DeleteSessionsByPrefix(cleanupCtx, triageSessionPrefix(inc.ID), keepSessionID)
-		cleanupCancel()
+	if useSolaris && keepSessionID != "" {
+		persistCtx, persistCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		groupID := e.incidentSingleGroupID(persistCtx, inc.ID)
+		profileID := profileTriageInvestigator
+		if isCompositeIncident(inc, sampledAlerts) {
+			profileID = profileTriageComposite
+		}
+		e.upsertSessionBinding(persistCtx, inc.ID, groupID, "triage", keepSessionID, IncidentEvidenceKey(inc), profileID, actualModel, aisessionbinding.StatusArchived)
+		persistCancel()
+		e.Runtime.Telemetry().Publish(airuntime.TelemetryEvent{
+			Type:    "incident.updated",
+			GroupID: groupID,
+			Data: map[string]any{
+				"incidentId": inc.ID.String(),
+				"verdict":    verdictLabel(verdict),
+				"round":      inc.TriageCount + 1,
+				"sessionId":  keepSessionID,
+			},
+		})
 	}
 	slog.Info("incident 研判完成", "id", inc.ID, "round", inc.TriageCount+1)
 	if e.OnVerdict != nil {
 		e.OnVerdict(ctx, inc.ID, verdict)
+	}
+	if useSolaris && keepSessionID != "" {
+		e.MaybeLaunchEnrichment(runParentCtx, inc, sampledAlerts, verdict, keepSessionID, actualModel)
 	}
 	return nil
 }

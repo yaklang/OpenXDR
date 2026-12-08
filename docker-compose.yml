@@ -83,8 +83,12 @@ services:
       SANDBOX_URL: ${SANDBOX_URL:-}
       SANDBOX_KEY: ${SANDBOX_KEY:-}
       SANDBOX_CA_FILE: ${SANDBOX_CA_FILE:-}
-      # Solaris 进程内 AI 运行时持久化卷（会话、TaskBoard、工具大输出产物）
+      # Solaris 进程内 AI 运行时持久化卷（会话、TaskBoard、工具大输出产物、热同步 Skill）
       SOLARIS_DATA_DIR: /var/lib/openxdr/solaris
+      SOLARIS_SESSION_TTL_DAYS: ${SOLARIS_SESSION_TTL_DAYS:-14}
+      SOLARIS_SESSION_MAX_MB: ${SOLARIS_SESSION_MAX_MB:-2048}
+      TRIAGE_COMPLETION_GATE: ${TRIAGE_COMPLETION_GATE:-true}
+      TRIAGE_ASYNC_ENRICHMENT: ${TRIAGE_ASYNC_ENRICHMENT:-true}
       # 首次启动的 admin 密码；不设则随机生成并打印在 server 日志里
       THREATBOOK_API_KEY: ${THREATBOOK_API_KEY:-}
       THREATBOOK_PER_MINUTE: ${THREATBOOK_PER_MINUTE:-5}

@@ -2,7 +2,7 @@ import { CaretRightOutlined, LeftOutlined, RightOutlined } from '@ant-design/ico
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Card, Checkbox, Empty, Modal, Segmented, Space, Spin, Tag, Tooltip, Typography, theme } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { SessionRecordLink } from './SessionRecordLink'
 import { fetchTaskCalendar, type TaskCalendar as Calendar, type TaskCalendarSlot, type TaskCategory, type TaskSlotStatus } from '../api'
 import { useSession } from '../app/session'
 import { useI18n, type MsgKey } from '../i18n'
@@ -256,7 +256,7 @@ function Detail({ slot, ctx, onClose, onRun }: { slot: TaskCalendarSlot | null; 
   return (
     <Modal open title={ctx.nameOf(slot.taskId)} onCancel={onClose} footer={
       <Space>
-        {slot.sessionId && <Link to={`/chat/${slot.sessionId}`}>{t('openSession')}</Link>}
+        {slot.sessionId && <SessionRecordLink sessionId={slot.sessionId} />}
         {isAdmin && <Button icon={<CaretRightOutlined />} onClick={() => { onRun(slot.taskId); onClose() }}>{t('workerRunNow')}</Button>}
       </Space>
     }>

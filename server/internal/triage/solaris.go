@@ -15,6 +15,7 @@ import (
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/aisessionbinding"
 	"openxdr/server/internal/airuntime"
 )
 
@@ -141,10 +142,31 @@ type activeTriageSession struct {
 	runCtx      context.Context
 	ledger      *evidenceLedger
 	timing      *runTiming
+	tracker     *airuntime.RunTracker
 	inFlight    atomic.Int32
 	scopeErrMu  sync.Mutex
 	scopeErr    error
+	gateMu      sync.Mutex
+	gateAudit   *airuntime.TraceGateAudit
 	cancelRunFn context.CancelFunc
+}
+
+func (s *activeTriageSession) setGateAudit(ga *airuntime.TraceGateAudit) {
+	if s == nil {
+		return
+	}
+	s.gateMu.Lock()
+	s.gateAudit = ga
+	s.gateMu.Unlock()
+}
+
+func (s *activeTriageSession) getGateAudit() *airuntime.TraceGateAudit {
+	if s == nil {
+		return nil
+	}
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	return s.gateAudit
 }
 
 func (s *activeTriageSession) setScopeErr(err error) {
@@ -201,7 +223,7 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 	if rt == nil {
 		return errors.New("triage: airuntime.Runtime 为空")
 	}
-	if rt.HasProfile(profileTriageInvestigator) && rt.HasProfile(profileTriageComposite) && rt.HasProfile(profileTriageSpecialist) {
+	if rt.HasProfile(profileTriageInvestigator) && rt.HasProfile(profileTriageComposite) && rt.HasProfile(profileTriageSpecialist) && rt.HasProfile(profileTriageEnrichment) {
 		return nil
 	}
 
@@ -224,10 +246,19 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 		Completion: solarisagent.CompletionPolicy{
 			Mode:         solarisagent.CompletionModeStrict,
 			OutputSchema: triageVerdictSchema,
+			SettlePresets: map[string]solarisagent.SettlePolicyFn{
+				settlePresetEvidenceGate: triageEvidenceSettleGate,
+			},
+			MaxSettleBounces: new(1),
 		},
-		Retention:           solarisagent.RetentionPersistent,
+		Retention: solarisagent.RetentionPersistent,
+		TaskBoard: &solarisagent.TaskBoardConfig{
+			Visibility:           solarisagent.TaskBoardVisibilityTree,
+			RequireCleanOnSettle: new(false),
+		},
 		MaxOutputTokens:     new(triageMaxOutputTokens),
 		UseSessionValidator: true,
+		EnableKnowledge:     true,
 		Limits: solarisagent.ProfileLimits{
 			MaxTurnSteps:      new(uint64(10)),
 			MaxTurnModelCalls: new(uint64(9)),
@@ -242,7 +273,7 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 		AllowedProfiles:    []string{profileTriageSpecialist},
 		MaxDepth:           1,
 		MaxOpenChildren:    3,
-		DefaultRetention:   solarisagent.RetentionEphemeral,
+		DefaultRetention:   solarisagent.RetentionPersistent,
 		AllowCommunication: new(false),
 		AllowConfigure:     new(false),
 	}
@@ -263,7 +294,7 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 			Mode:         solarisagent.CompletionModeStrict,
 			OutputSchema: specialistFindingSchema,
 		},
-		Retention:           solarisagent.RetentionEphemeral,
+		Retention:           solarisagent.RetentionPersistent,
 		MaxOutputTokens:     new(specialistMaxOutputToken),
 		UseSessionValidator: true,
 		Limits: solarisagent.ProfileLimits{
@@ -273,7 +304,7 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 		},
 	}
 
-	for _, spec := range []airuntime.ProfileSpec{investigatorSpec, compositeSpec, specialistSpec} {
+	for _, spec := range []airuntime.ProfileSpec{investigatorSpec, compositeSpec, specialistSpec, buildEnrichmentProfileSpec()} {
 		if err := rt.RegisterProfile(spec); err != nil {
 			return err
 		}
@@ -525,11 +556,11 @@ func (e *Engine) investigateWithSolaris(
 
 		if runErr == nil {
 			e.Runtime.Cooldown().RecordSuccess(modelKey)
-			// 仅当事件处于可疑待跟进或存在未决总控待答问题时保留本 EvidenceKey 会话，便于后续 PostToInbox 续查；
-			// 终态良性/恶意且无待答问题时立即释放磁盘目录。
-			if resVerdictLabel == "suspicious" || hasQuestions {
-				keepSessionID = sid
-			}
+			// 全部成功研判会话默认归档保留（供无锁 Trace 投影与 Copilot probe/followup/fork_explore 复用），
+			// 由 janitor 按 SOLARIS_SESSION_TTL_DAYS 与磁盘水位统一回收。
+			_ = resVerdictLabel
+			_ = hasQuestions
+			keepSessionID = sid
 			return resAnswer, airuntime.DisplayModel(modelKey), keepSessionID, nil
 		}
 
@@ -662,6 +693,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 
 	if tryReuse {
 		if existing, openErr := accessor.OpenSession(runCtx, sid, solarisagent.OpenSessionOptions{}); openErr == nil {
+			_, _ = existing.Rebind(runCtx, solarisagent.RebindOptions{})
 			// 校验既有根对话画像与当前预期一致，不一致则丢弃重建。
 			rootConv, cErr := existing.Conversation(solarisagent.RootConversationID)
 			var snap map[string]any
@@ -722,6 +754,28 @@ func (e *Engine) runOneSolarisTriageAttempt(
 		}
 	}()
 
+	// 注册全局 AI 可观测性遥测，让顶栏 LiveAgentBar 与事件 Trace 实时呈现研判进展。
+	groupID := e.incidentSingleGroupID(runCtx, inc.ID)
+	incTitle := inc.ID.String()
+	if inc.Title != nil && strings.TrimSpace(*inc.Title) != "" {
+		incTitle = strings.TrimSpace(*inc.Title)
+	}
+	tracker := e.Runtime.Telemetry().BeginRun(airuntime.TelemetryMeta{
+		SessionID:  sid,
+		Kind:       "triage",
+		Stage:      "triage",
+		EntityKind: "incident",
+		EntityID:   inc.ID.String(),
+		GroupID:    groupID,
+		Title:      incTitle,
+		Model:      airuntime.DisplayModel(modelKey),
+	})
+	defer tracker.End()
+	active.tracker = tracker
+
+	// 运行期登记 active 绑定，确保前端在首轮执行期间就能无锁投影实时轨迹。
+	e.upsertSessionBinding(runCtx, inc.ID, groupID, "triage", sid, IncidentEvidenceKey(inc), profileID, airuntime.DisplayModel(modelKey), aisessionbinding.StatusActive)
+
 	// 订阅会话级事件流（ConversationID="" 覆盖主协调者与所有委派子专家）。
 	ws, err := sess.Watch(runCtx, solarisagent.WatchOptions{ConversationID: ""})
 	if err != nil {
@@ -731,7 +785,10 @@ func (e *Engine) runOneSolarisTriageAttempt(
 
 	turnStart := time.Now()
 	if reused {
-		followupMsg := "自治跟进复查触发（同一证据版本内上下文已刷新）。请结合既有调查记录与下方最新状态核查是否存在已回答的总控问题、新回执或可补齐证据，完成后调用 submit_turn_output 输出更新后的完整研判结论：\n\n" + incidentContext
+		followupMsg := incidentContext
+		if !strings.HasPrefix(incidentContext, "【分析师反馈与线下核验") {
+			followupMsg = "自治跟进复查触发（同一证据版本内上下文已刷新）。请结合既有调查记录与下方最新状态核查是否存在已回答的总控问题、新回执或可补齐证据，完成后调用 submit_turn_output 输出更新后的完整研判结论：\n\n" + incidentContext
+		}
 		if _, err := sess.PostToInbox(runCtx, solarisagent.PostToInboxOptions{
 			ConversationID: solarisagent.RootConversationID,
 			Source:         "triage_followup",
@@ -743,9 +800,16 @@ func (e *Engine) runOneSolarisTriageAttempt(
 			return "", "", false, nil, err
 		}
 	} else {
+		isHumanFollowup := strings.HasPrefix(incidentContext, "【分析师反馈与线下核验")
+		behaviors := []solarisagent.DirectiveBehavior{solarisagent.BehaviorMessage(incidentContext)}
+		if e.EvidenceGateEnabled && !isHumanFollowup {
+			behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Set(settlePresetEvidenceGate)))
+		} else {
+			behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Clear[string]()))
+		}
 		if _, err := sess.Directive(runCtx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
 			Control:   solarisagent.DirectiveFollowUp,
-			Behaviors: []solarisagent.DirectiveBehavior{solarisagent.BehaviorMessage(incidentContext)},
+			Behaviors: behaviors,
 		}); err != nil {
 			return "", "", false, nil, err
 		}
@@ -763,6 +827,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 		}
 		evType, _ := ev["type"].(string)
 		convID, _ := ev["conversationId"].(string)
+		tracker.IngestWatchEvent(ev)
 
 		switch evType {
 		case solarisagent.WatchEventTypeUsage:
@@ -794,6 +859,11 @@ func (e *Engine) runOneSolarisTriageAttempt(
 			encoded, mErr := json.Marshal(outMap)
 			if mErr != nil {
 				return "", "", false, nil, mErr
+			}
+			if ga := active.getGateAudit(); ga != nil {
+				mctx, mcancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_, _ = sess.UpdateMetadata(mctx, map[string]any{"gate_audit": ga})
+				mcancel()
 			}
 			lbl, _ := outMap["verdict"].(string)
 			keepOnExit = true

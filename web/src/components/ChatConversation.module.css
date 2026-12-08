@@ -1,0 +1,300 @@
+/* Sentinel-grade compact conversation stream & high-density tool trace */
+
+.stream {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* User message */
+.userRow {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  min-width: 0;
+}
+
+.attachTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 92%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-tertiary);
+  font-family: var(--ant-font-family-code);
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.userBubble {
+  max-width: 88%;
+  padding: 9px 13px;
+  border-radius: 14px 14px 4px 14px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+  font-size: 13.5px;
+  line-height: 1.54;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Assistant message */
+.assistantRow {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.assistantBody {
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.66;
+  color: var(--ant-color-text);
+  word-break: break-word;
+}
+
+.msgFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+  transition: opacity 0.14s ease;
+}
+
+.msgFootRight {
+  justify-content: flex-end;
+}
+
+.userRow:hover .msgFoot,
+.assistantRow:hover .msgFoot {
+  opacity: 1;
+}
+
+/* Compact Tool Call Group (Sentinel / Arc density) */
+.toolGroup {
+  border-radius: 12px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 72%, var(--ant-color-bg-container));
+  overflow: hidden;
+  min-width: 0;
+}
+
+.toolGroupHead {
+  width: 100%;
+  min-height: 33px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.toolGroupHead:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+}
+
+.toolGroupLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.toolGroupTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolGroupMeta {
+  flex-shrink: 0;
+  font-family: var(--ant-font-family-code);
+  font-size: 10.5px;
+  color: var(--ant-color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.toolGroupChevron {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--ant-color-text-tertiary);
+  transition: transform 0.16s ease;
+}
+
+.toolGroupChevron[data-open="true"] {
+  transform: rotate(180deg);
+}
+
+.toolList {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--ant-color-border-secondary);
+  padding: 4px;
+  gap: 2px;
+}
+
+.toolItem {
+  border-radius: 8px;
+  transition: background-color 0.12s ease;
+}
+
+.toolItemHead {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toolItemHead:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+}
+
+.toolIcon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+}
+
+.toolIconRunning {
+  color: var(--ant-color-primary);
+}
+
+.toolIconDone {
+  color: var(--ant-color-success);
+}
+
+.toolIconError {
+  color: var(--ant-color-error);
+}
+
+.toolNameBadge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--ant-color-fill-secondary);
+  color: var(--ant-color-text-secondary);
+  font-family: var(--ant-font-family-code);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.toolSummary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ant-color-text);
+  font-weight: 500;
+}
+
+.toolStatusText {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+}
+
+.toolDetail {
+  padding: 4px 10px 8px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.toolCode {
+  margin: 0;
+  padding: 7px 10px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text-secondary);
+  font-family: var(--ant-font-family-code);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.toolActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.showMoreBtn {
+  align-self: flex-start;
+  margin: 2px 6px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.showMoreBtn:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+}
+
+.noticeBanner {
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-error) 34%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-error-bg) 65%, transparent);
+  color: var(--ant-color-error);
+  font-size: 12px;
+  line-height: 1.48;
+}
+
+.warnBanner {
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-warning) 34%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-warning-bg) 65%, transparent);
+  color: var(--ant-color-warning-text);
+  font-size: 12px;
+  line-height: 1.48;
+}

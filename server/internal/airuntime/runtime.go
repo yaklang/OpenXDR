@@ -77,14 +77,17 @@ type ProfileSpec struct {
 	MaxOutputTokens *uint64
 	// UseSessionValidator 为 true 时将 Completion.OutputValidate 绑定到 Runtime 按 sessionID 派发的校验器。
 	UseSessionValidator bool
+	// EnableKnowledge 为 true 时自动装配 L1' 组织防御策略（StaticText）与按需发现 L2/L3 Skill（SkillDisclosureAuto）。
+	EnableKnowledge bool
 }
 
 // Runtime 管理 OpenXDR 进程内唯一的 Solaris AgentServer、动态配置热更新、冷却表与会话访问器。
 type Runtime struct {
-	opts     Options
-	proto    solarisagent.Protocol
-	accessor *LocalSessionAccessor
-	cooldown *CooldownTracker
+	opts      Options
+	proto     solarisagent.Protocol
+	accessor  *LocalSessionAccessor
+	cooldown  *CooldownTracker
+	telemetry *TelemetryHub
 
 	// credMu 保护最新内存目录，供 ResolveCredential 在任何锁外并发安全读取。
 	credMu  sync.RWMutex
@@ -110,6 +113,7 @@ type Runtime struct {
 	toolOrder      []string
 	extraModels    []ExtraModel
 	extraSet       map[string]struct{}
+	defenseScope   string
 }
 
 // New 创建 OpenXDR 统一 AI 运行时（不立即接触磁盘；首次请求或显式 SyncConfig 时启动 AgentServer）。
@@ -142,6 +146,7 @@ func New(opts Options) (*Runtime, error) {
 		opts:           opts,
 		proto:          proto,
 		cooldown:       NewCooldownTracker(opts.Clock),
+		telemetry:      NewTelemetryHub(),
 		validators:     make(map[string]solarisagent.OutputValidateFn),
 		spawnResolvers: make(map[string]solarisagent.ResolveSpawnFn),
 		profiles:       make(map[string]ProfileSpec),
@@ -175,6 +180,22 @@ func (r *Runtime) Accessor() *LocalSessionAccessor {
 // Cooldown 返回共享的模型故障冷却跟踪器。
 func (r *Runtime) Cooldown() *CooldownTracker {
 	return r.cooldown
+}
+
+// Telemetry 返回全局跨模块 AI 可观测性中枢。
+func (r *Runtime) Telemetry() *TelemetryHub {
+	if r == nil {
+		return nil
+	}
+	return r.telemetry
+}
+
+// DataDir 返回 Solaris 本地持久化目录路径。
+func (r *Runtime) DataDir() string {
+	if r == nil {
+		return ""
+	}
+	return r.opts.DataDir
 }
 
 // RegisterProfile 注册或更新一个画像蓝图（可重复调用；下次 SyncConfig 或 ensureServer 时自动热更新）。
@@ -289,6 +310,49 @@ func (r *Runtime) DeleteSessionsByPrefix(ctx context.Context, prefix, keepSessio
 func (r *Runtime) SyncConfig(ctx context.Context) (Catalog, error) {
 	_, cat, err := r.ensureServer(ctx, nil)
 	return cat, err
+}
+
+// SetSkillLoader 绑定 Solaris SkillLoader（通常在首次 AgentServer 启动前调用）。
+func (r *Runtime) SetSkillLoader(loader *solarisagent.SkillLoader) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.opts.SkillLoader = loader
+	r.profileVersion++
+	r.mu.Unlock()
+}
+
+// SetDefenseScope 更新 L1' 组织防御策略文本并推进 profileVersion，下次 SyncSurface/调用自动热生效。
+func (r *Runtime) SetDefenseScope(markdown string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.defenseScope != markdown {
+		r.defenseScope = markdown
+		r.profileVersion++
+	}
+	r.mu.Unlock()
+}
+
+// SyncSurface 若 Solaris AgentServer 已启动，立即原子应用最新的 Profile/Skill/DefenseScope 变更；
+// 若尚未配置模型或未启动，则安静返回 nil（首次启动时自动带入最新快照）。
+func (r *Runtime) SyncSurface(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	started := r.server != nil
+	r.mu.Unlock()
+	if !started {
+		return nil
+	}
+	_, _, err := r.ensureServer(ctx, nil)
+	if errors.Is(err, ErrNotConfigured) {
+		return nil
+	}
+	return err
 }
 
 // Configured 报告当前配置下指定用途是否存在至少一个可用的模型（纯内存判断，不触发磁盘建库）。
@@ -480,6 +544,20 @@ func (r *Runtime) buildProfilesLocked(cat Catalog) ([]*solarisagent.ProfileDefin
 			limits.ModelRetry = r.defaultModelRetry()
 		}
 
+		knowledge := spec.Knowledge
+		if spec.EnableKnowledge && knowledge == nil && (r.defenseScope != "" || r.opts.SkillLoader != nil) {
+			ko := &solarisagent.KnowledgeOptions{
+				Disclosure: solarisagent.SkillDisclosureAuto,
+			}
+			if r.defenseScope != "" {
+				ko.StaticText = new(r.defenseScope)
+			}
+			if r.opts.SkillLoader != nil {
+				ko.AllowedSkills = []string{"*"}
+			}
+			knowledge = ko
+		}
+
 		opts := solarisagent.ProfileOptions{
 			ID:                 spec.ID,
 			Instructions:       spec.Instructions,
@@ -498,7 +576,7 @@ func (r *Runtime) buildProfilesLocked(cat Catalog) ([]*solarisagent.ProfileDefin
 			ToolScheduling:   spec.ToolScheduling,
 			Background:       spec.Background,
 			HumanInteraction: spec.HumanInteraction,
-			Knowledge:        spec.Knowledge,
+			Knowledge:        knowledge,
 			Context:          spec.Context,
 			TaskBoard:        spec.TaskBoard,
 			Limits:           limits,

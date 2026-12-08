@@ -1,5 +1,15 @@
-/* 组件样式交给 antd；这里只放布局与少量自绘元素，颜色一律取 antd 的 CSS 变量，亮暗主题自动跟随（Google Gemini / Material 3 柔和表面风格） */
-body { margin: 0; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+/* 组件样式交给 antd；这里只放布局与少量自绘元素，颜色一律取 antd 的 CSS 变量，亮暗主题自动跟随 */
+body {
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  caret-color: var(--ant-color-primary);
+}
+::selection {
+  background: color-mix(in srgb, var(--ant-color-primary) 24%, transparent);
+  color: var(--ant-color-text);
+}
 
 .mono, code, pre { font-family: "Google Sans Mono", "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
 code { font-size: 12px; padding: 2px 6px; border-radius: 6px; background: var(--ant-color-fill-secondary); }
@@ -32,9 +42,15 @@ code { font-size: 12px; padding: 2px 6px; border-radius: 6px; background: var(--
 .page-subtitle { display: block; margin-top: 8px; font-size: 14px; }
 /* 详情页的标题是对象名，往往很长：小一号，给右侧操作留位置 */
 .page-detail .page-title { font-size: 22px !important; letter-spacing: -.015em; }
-/* 危险操作用浅红填充而不是红描边，和其他按钮同一种形态 */
+/* 危险操作用浅红填充而不是红描边，和其他按钮同一种形态；禁用态次要按钮同样保持无生硬描边 */
 .ant-btn.ant-btn-color-dangerous.ant-btn-variant-outlined { background: var(--ant-color-error-bg); border-color: transparent; box-shadow: none; }
 .ant-btn.ant-btn-color-dangerous.ant-btn-variant-outlined:not(:disabled):hover { background: var(--ant-color-error-bg-hover); border-color: transparent; }
+.ant-btn.ant-btn-variant-outlined:disabled,
+.ant-btn.ant-btn-default:disabled {
+  border-color: transparent !important;
+  background: color-mix(in srgb, var(--ant-color-fill-secondary) 55%, transparent);
+  color: var(--ant-color-text-quaternary);
+}
 /* 卡片与内容器：Gemini / Material 3 大圆角与充足内边距，标题与正文留出呼吸感 */
 .ant-card { box-shadow: 0 1px 3px rgba(0, 0, 0, .02), 0 6px 20px rgba(11, 87, 208, .025); border-radius: 22px; }
 html[data-theme="dark"] .ant-card { box-shadow: none; }
@@ -45,8 +61,8 @@ html[data-theme="dark"] .ant-card { box-shadow: none; }
 .ant-card-small > .ant-card-body { padding: 14px 18px 18px; }
 .ant-card-small > .ant-card-head + .ant-card-body { padding-top: 8px; }
 .filter-bar { padding: 18px 24px; background: var(--ant-color-fill-quaternary); border-radius: 22px 22px 0 0; border-bottom: 1px solid var(--ant-color-border-secondary); }
-/* 表头小一号、中等字重、灰色：让数据本身成为主角 */
-.ant-table-wrapper .ant-table-thead > tr > th { font-size: 12.5px; font-weight: 500; padding-block: 12px !important; }
+/* 表头小一号、中等字重、灰色、单行不折字：让数据本身成为主角 */
+.ant-table-wrapper .ant-table-thead > tr > th { font-size: 12.5px; font-weight: 500; padding-block: 12px !important; white-space: nowrap; }
 /* 表头底色是透明的：钉住的列横向滚动时要盖住底下滚过去的表头文字 */
 .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell-fix { background: var(--ant-color-bg-container); }
 .ant-statistic-content, .funnel-value, .action-count { font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
@@ -324,25 +340,46 @@ html[data-theme="dark"] .login-form { box-shadow: 0 12px 36px rgba(0, 0, 0, .28)
   align-self: flex-end;
 }
 
-/* 助手回复与报告预览的 Markdown（含 Gemini 风格带顶栏与一键复制的代码块） */
+/* 助手回复与报告预览的 Markdown（参考 Sentinel 精排表格与代码块） */
+.markdown { font-size: 13.5px; line-height: 1.66; color: var(--ant-color-text); }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
-.markdown h1, .markdown h2, .markdown h3 { font-size: 16px; font-weight: 600; margin: 16px 0 8px; }
-.markdown p, .markdown ul, .markdown ol { margin: 8px 0; }
-.markdown ul, .markdown ol { padding-left: 22px; }
-.markdown table { border-collapse: collapse; margin: 10px 0; font-size: 13px; border-radius: 10px; overflow: hidden; }
-.markdown th, .markdown td { border: 1px solid var(--ant-color-border-secondary); padding: 6px 12px; }
-.markdown th { background: var(--ant-color-fill-tertiary); font-weight: 600; }
-.markdown pre { margin: 0; padding: 12px 16px; border-radius: 0 0 14px 14px; overflow-x: auto; background: var(--ant-color-fill-tertiary); }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4 { font-weight: 600; letter-spacing: -.012em; color: var(--ant-color-text); margin: 14px 0 6px; }
+.markdown h1 { font-size: 16px; }
+.markdown h2 { font-size: 14.5px; padding-bottom: 5px; border-bottom: 1px solid var(--ant-color-border-secondary); }
+.markdown h3, .markdown h4 { font-size: 13.5px; }
+.markdown p { margin: 0 0 8px; }
+.markdown p:last-child { margin-bottom: 0; }
+.markdown ul, .markdown ol { margin: 0 0 8px; padding-left: 20px; }
+.markdown li { margin: 3px 0; }
+.markdown blockquote {
+  margin: 8px 0; padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+}
+.markdown-table {
+  max-width: 100%; overflow-x: auto; margin: 10px 0;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 10px;
+  background: var(--ant-color-bg-container);
+}
+.markdown table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; margin: 0; font-size: 12.5px; line-height: 1.5; }
+.markdown th, .markdown td { border-right: 1px solid var(--ant-color-border-secondary); border-bottom: 1px solid var(--ant-color-border-secondary); padding: 7px 11px; text-align: left; vertical-align: top; }
+.markdown th:last-child, .markdown td:last-child { border-right: 0; }
+.markdown tbody tr:last-child td { border-bottom: 0; }
+.markdown th { background: var(--ant-color-fill-tertiary); font-weight: 500; color: var(--ant-color-text-secondary); white-space: nowrap; }
+.markdown tbody tr:hover td { background: var(--ant-color-fill-quaternary); }
+.markdown pre { margin: 0; padding: 10px 14px; border-radius: 0 0 10px 10px; overflow-x: auto; background: var(--ant-color-fill-tertiary); font-size: 12px; line-height: 1.55; }
 .markdown pre code { padding: 0; background: none; }
 .gemini-code-block {
-  margin: 10px 0; border-radius: 14px; overflow: hidden;
+  margin: 8px 0; border-radius: 10px; overflow: hidden;
   border: 1px solid var(--ant-color-border-secondary);
   background: var(--ant-color-fill-tertiary);
 }
 .gemini-code-head {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 6px 14px; font-size: 12px;
+  padding: 5px 12px; font-size: 11.5px;
   background: var(--ant-color-fill-secondary);
   border-bottom: 1px solid var(--ant-color-border-secondary);
 }
@@ -424,8 +461,8 @@ kbd { font-family: inherit; font-size: 11px; padding: 1px 6px; border-radius: 6p
 /* 行内操作始终清晰可见，兼顾触屏与键盘使用。 */
 .row-actions { opacity: 1; }
 
-/* 研判结论：内嵌圆角结论条 + 处置建议编号清单 */
-.verdict-band { margin: 16px 16px 0; padding: 20px 24px; border-left: 4px solid; border-radius: 18px; }
+/* 研判结论：内嵌细框结论条 + 处置建议编号清单 */
+.verdict-band { margin: 16px 16px 0; padding: 16px 20px; border: 1px solid var(--ant-color-border-secondary); border-radius: 14px; }
 .action-list { margin: 0; padding: 0; list-style: none; counter-reset: act; overflow-wrap: anywhere; }
 .action-list li { counter-increment: act; position: relative; padding: 0 0 14px 36px; line-height: 1.75; }
 .action-list li::before {
@@ -461,8 +498,8 @@ kbd { font-family: inherit; font-size: 11px; padding: 1px 6px; border-radius: 6p
 .matrix-cell:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: 1px; }
 .matrix-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 4px; }
 
-/* 窄屏导航使用抽屉，给内容保留完整宽度；桌面端给足四周留白 */
-.app-content { padding: 28px 36px 48px; }
+/* 窄屏导航使用抽屉，给内容保留完整宽度；底部预留悬浮 Copilot 胶囊安全区 */
+.app-content { padding: 28px 36px 96px; }
 .brand { text-decoration: none; }
 .brand:focus-visible, .chat-session-item:focus-visible, .chat-welcome [role="button"]:focus-visible { outline: 2px solid var(--ant-color-primary); outline-offset: -2px; }
 .login-mobile-brand { display: none; align-items: center; gap: 12px; margin-bottom: 32px; }
@@ -472,10 +509,10 @@ kbd { font-family: inherit; font-size: 11px; padding: 1px 6px; border-radius: 6p
 .markdown { min-width: 0; overflow-wrap: anywhere; }
 .markdown-table { max-width: 100%; overflow-x: auto; }
 @media (max-width: 1280px) {
-  .app-content { padding: 22px 24px 36px; }
+  .app-content { padding: 22px 24px 88px; }
 }
 @media (max-width: 991px) {
-  .app-content { padding: 16px; }
+  .app-content { padding: 16px 16px 84px; }
   .app-content-chat { padding: 0 8px 8px !important; }
   .chat-page { height: calc(100dvh - 60px - 8px); }
 }
@@ -586,21 +623,48 @@ html[data-theme="light"] .welcome-composer:focus-within {
   outline: none !important;
   box-shadow: none !important;
 }
-/* 紧凑组合（Space.Compact / Input.Search）：外侧保持胶囊圆角，内侧接缝平齐 */
+/* 紧凑组合（Antd 6 Space.Compact / Input.Search）：外侧保持胶囊/圆角，内侧接缝平齐且无禁用态断框 */
+.ant-space-compact {
+  display: inline-flex;
+  align-items: center;
+}
+.ant-space-compact > .ant-btn-compact-first-item,
 .ant-space-compact > .ant-space-compact-first-item,
-.ant-space-compact > .ant-space-compact-first-item.ant-input-affix-wrapper,
-.ant-space-compact > .ant-space-compact-first-item > .ant-select-selector {
+.ant-space-compact > :first-child {
   border-start-end-radius: 0 !important;
   border-end-end-radius: 0 !important;
 }
+.ant-space-compact > .ant-btn-compact-last-item,
 .ant-space-compact > .ant-space-compact-last-item,
-.ant-space-compact > .ant-space-compact-last-item.ant-btn {
+.ant-space-compact > :last-child {
   border-start-start-radius: 0 !important;
   border-end-start-radius: 0 !important;
 }
-.ant-space-compact > :not(.ant-space-compact-first-item):not(.ant-space-compact-last-item),
-.ant-space-compact > :not(.ant-space-compact-first-item):not(.ant-space-compact-last-item) > .ant-select-selector {
+.ant-space-compact > .ant-btn-compact-first-item {
+  border-start-start-radius: 999px !important;
+  border-end-start-radius: 999px !important;
+}
+.ant-space-compact > .ant-btn-compact-last-item {
+  border-start-end-radius: 999px !important;
+  border-end-end-radius: 999px !important;
+}
+.ant-space-compact > :not(:first-child):not(:last-child),
+.ant-space-compact > :not(:first-child):not(:last-child) > .ant-select-selector {
   border-radius: 0 !important;
+}
+.ant-space-compact > .ant-btn + .ant-btn {
+  margin-inline-start: 0 !important;
+  position: relative;
+}
+.ant-space-compact > .ant-btn + .ant-btn::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 1px;
+  background: var(--ant-color-border-secondary);
+  pointer-events: none;
 }
 /* 折叠面板、边框描述表与抽屉：柔和圆角与呼吸感内边距 */
 .ant-collapse:not(.ant-collapse-borderless) {
@@ -734,6 +798,24 @@ a.queue-row:hover { background: var(--ant-color-fill-quaternary); color: inherit
 .table-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .table-actions > * { flex: 0 0 auto; white-space: nowrap; }
 .table-actions a { display: inline-flex; align-items: center; min-height: 24px; }
+.table-actions.row-actions { gap: 4px 6px; }
+.table-actions.row-actions .ant-btn-link { padding-inline: 2px; }
+.incidents-table .ant-table-thead > tr > th,
+.incidents-table .ant-table-tbody > tr > td {
+  padding-inline: 12px !important;
+}
+.incidents-table .ant-table-selection-column {
+  padding-inline: 8px !important;
+}
+.incident-title-link {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
 .page-head > div { min-width: 0; }
 .page-title, .page-subtitle { overflow-wrap: anywhere; }
 .page-subtitle { line-height: 1.65; }

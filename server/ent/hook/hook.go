@@ -20,6 +20,42 @@ func (f AIJobFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AIJobMutation", m)
 }
 
+// The AIPolicyFunc type is an adapter to allow the use of ordinary
+// function as AIPolicy mutator.
+type AIPolicyFunc func(context.Context, *ent.AIPolicyMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f AIPolicyFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.AIPolicyMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AIPolicyMutation", m)
+}
+
+// The AISessionBindingFunc type is an adapter to allow the use of ordinary
+// function as AISessionBinding mutator.
+type AISessionBindingFunc func(context.Context, *ent.AISessionBindingMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f AISessionBindingFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.AISessionBindingMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AISessionBindingMutation", m)
+}
+
+// The AISkillFunc type is an adapter to allow the use of ordinary
+// function as AISkill mutator.
+type AISkillFunc func(context.Context, *ent.AISkillMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f AISkillFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.AISkillMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AISkillMutation", m)
+}
+
 // The AIUsageFunc type is an adapter to allow the use of ordinary
 // function as AIUsage mutator.
 type AIUsageFunc func(context.Context, *ent.AIUsageMutation) (ent.Value, error)
@@ -726,6 +762,18 @@ func (f UserFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error)
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.UserMutation", m)
+}
+
+// The VerdictRevisionFunc type is an adapter to allow the use of ordinary
+// function as VerdictRevision mutator.
+type VerdictRevisionFunc func(context.Context, *ent.VerdictRevisionMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f VerdictRevisionFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.VerdictRevisionMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.VerdictRevisionMutation", m)
 }
 
 // The VulnRecordFunc type is an adapter to allow the use of ordinary

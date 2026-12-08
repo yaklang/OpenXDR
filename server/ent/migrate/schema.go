@@ -40,6 +40,114 @@ var (
 			},
 		},
 	}
+	// AiPoliciesColumns holds the columns for the "ai_policies" table.
+	AiPoliciesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "scope_key", Type: field.TypeString},
+		{Name: "group_id", Type: field.TypeUUID, Nullable: true},
+		{Name: "title", Type: field.TypeString, Default: "组织防御策略"},
+		{Name: "content", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "version", Type: field.TypeInt, Default: 1},
+		{Name: "updated_by", Type: field.TypeString, Default: "system"},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// AiPoliciesTable holds the schema information for the "ai_policies" table.
+	AiPoliciesTable = &schema.Table{
+		Name:       "ai_policies",
+		Columns:    AiPoliciesColumns,
+		PrimaryKey: []*schema.Column{AiPoliciesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "aipolicy_scope_key",
+				Unique:  true,
+				Columns: []*schema.Column{AiPoliciesColumns[1]},
+			},
+			{
+				Name:    "aipolicy_group_id",
+				Unique:  false,
+				Columns: []*schema.Column{AiPoliciesColumns[2]},
+			},
+		},
+	}
+	// AiSessionBindingsColumns holds the columns for the "ai_session_bindings" table.
+	AiSessionBindingsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "entity_kind", Type: field.TypeString},
+		{Name: "entity_id", Type: field.TypeUUID},
+		{Name: "group_id", Type: field.TypeUUID, Nullable: true},
+		{Name: "stage", Type: field.TypeString},
+		{Name: "solaris_session_id", Type: field.TypeString},
+		{Name: "node_id", Type: field.TypeString, Default: ""},
+		{Name: "evidence_key", Type: field.TypeString, Default: ""},
+		{Name: "profile_id", Type: field.TypeString, Default: ""},
+		{Name: "model", Type: field.TypeString, Default: ""},
+		{Name: "status", Type: field.TypeEnum, Enums: []string{"active", "archived", "pruned"}, Default: "archived"},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
+	}
+	// AiSessionBindingsTable holds the schema information for the "ai_session_bindings" table.
+	AiSessionBindingsTable = &schema.Table{
+		Name:       "ai_session_bindings",
+		Columns:    AiSessionBindingsColumns,
+		PrimaryKey: []*schema.Column{AiSessionBindingsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "aisessionbinding_solaris_session_id",
+				Unique:  true,
+				Columns: []*schema.Column{AiSessionBindingsColumns[5]},
+			},
+			{
+				Name:    "aisessionbinding_entity_kind_entity_id_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{AiSessionBindingsColumns[1], AiSessionBindingsColumns[2], AiSessionBindingsColumns[11]},
+			},
+			{
+				Name:    "aisessionbinding_status_expires_at",
+				Unique:  false,
+				Columns: []*schema.Column{AiSessionBindingsColumns[10], AiSessionBindingsColumns[13]},
+			},
+			{
+				Name:    "aisessionbinding_group_id_updated_at",
+				Unique:  false,
+				Columns: []*schema.Column{AiSessionBindingsColumns[3], AiSessionBindingsColumns[12]},
+			},
+		},
+	}
+	// AiSkillsColumns holds the columns for the "ai_skills" table.
+	AiSkillsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "skill_id", Type: field.TypeString},
+		{Name: "name", Type: field.TypeString},
+		{Name: "description", Type: field.TypeString, Default: ""},
+		{Name: "when_to_use", Type: field.TypeString, Default: ""},
+		{Name: "markdown", Type: field.TypeString, Size: 2147483647},
+		{Name: "builtin", Type: field.TypeBool, Default: false},
+		{Name: "enabled", Type: field.TypeBool, Default: true},
+		{Name: "version", Type: field.TypeInt, Default: 1},
+		{Name: "updated_by", Type: field.TypeString, Default: "system"},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// AiSkillsTable holds the schema information for the "ai_skills" table.
+	AiSkillsTable = &schema.Table{
+		Name:       "ai_skills",
+		Columns:    AiSkillsColumns,
+		PrimaryKey: []*schema.Column{AiSkillsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "aiskill_skill_id",
+				Unique:  true,
+				Columns: []*schema.Column{AiSkillsColumns[1]},
+			},
+			{
+				Name:    "aiskill_enabled_updated_at",
+				Unique:  false,
+				Columns: []*schema.Column{AiSkillsColumns[7], AiSkillsColumns[11]},
+			},
+		},
+	}
 	// AiUsagesColumns holds the columns for the "ai_usages" table.
 	AiUsagesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -1985,6 +2093,41 @@ var (
 		Columns:    UsersColumns,
 		PrimaryKey: []*schema.Column{UsersColumns[0]},
 	}
+	// VerdictRevisionsColumns holds the columns for the "verdict_revisions" table.
+	VerdictRevisionsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "incident_id", Type: field.TypeUUID},
+		{Name: "revision_no", Type: field.TypeInt},
+		{Name: "source", Type: field.TypeEnum, Enums: []string{"triage", "retriage", "enrichment", "copilot_followup"}},
+		{Name: "actor", Type: field.TypeString, Default: ""},
+		{Name: "solaris_session_id", Type: field.TypeString, Default: ""},
+		{Name: "evidence_key", Type: field.TypeString, Default: ""},
+		{Name: "verdict", Type: field.TypeString, Default: ""},
+		{Name: "confidence", Type: field.TypeFloat64, Default: 0},
+		{Name: "summary", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "verdict_json", Type: field.TypeJSON},
+		{Name: "change_summary", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "downgrade_source", Type: field.TypeString, Nullable: true},
+		{Name: "created_at", Type: field.TypeTime},
+	}
+	// VerdictRevisionsTable holds the schema information for the "verdict_revisions" table.
+	VerdictRevisionsTable = &schema.Table{
+		Name:       "verdict_revisions",
+		Columns:    VerdictRevisionsColumns,
+		PrimaryKey: []*schema.Column{VerdictRevisionsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "verdictrevision_incident_id_revision_no",
+				Unique:  true,
+				Columns: []*schema.Column{VerdictRevisionsColumns[1], VerdictRevisionsColumns[2]},
+			},
+			{
+				Name:    "verdictrevision_incident_id_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{VerdictRevisionsColumns[1], VerdictRevisionsColumns[13]},
+			},
+		},
+	}
 	// VulnRecordsColumns holds the columns for the "vuln_records" table.
 	VulnRecordsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -2038,6 +2181,9 @@ var (
 	// Tables holds all the tables in the schema.
 	Tables = []*schema.Table{
 		AiJobsTable,
+		AiPoliciesTable,
+		AiSessionBindingsTable,
+		AiSkillsTable,
 		AiUsagesTable,
 		AgentSessionsTable,
 		AlertsTable,
@@ -2097,6 +2243,7 @@ var (
 		TriageRunsTable,
 		TrustedSourcesTable,
 		UsersTable,
+		VerdictRevisionsTable,
 		VulnRecordsTable,
 		ZonesTable,
 	}

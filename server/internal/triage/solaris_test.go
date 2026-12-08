@@ -438,8 +438,23 @@ func TestSolarisTriageCompositeDelegationSharedLedger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("复合事件研判失败: %v", err)
 	}
-	if keepSID != "" {
-		t.Fatalf("终态 malicious 且无待答问题不应长期保留会话目录，实际 keepSID=%q", keepSID)
+	wantSID := triageSessionID(compositeInc.ID, IncidentEvidenceKey(compositeInc))
+	if keepSID != wantSID {
+		t.Fatalf("归档策略下终态 malicious 应保留会话供 Trace 与 Copilot 追问，实际 keepSID=%q want=%q", keepSID, wantSID)
+	}
+	trace, traceErr := rt.ProjectEntityTrace(t.Context(), "incident", compositeInc.ID.String(), []airuntime.SessionBindingRef{{
+		Stage:            "triage",
+		SolarisSessionID: keepSID,
+		Model:            "composite-model",
+		Status:           "archived",
+		CreatedAt:        time.Now(),
+		UpdatedAt:        time.Now(),
+	}})
+	if traceErr != nil || !trace.HasTrace {
+		t.Fatalf("无锁 ProjectEntityTrace 失败: err=%v trace=%+v", traceErr, trace)
+	}
+	if len(trace.Timeline.Agents) < 2 || len(trace.Timeline.Handoffs) < 1 {
+		t.Fatalf("复合事件 Trace 应包含主协调者与持久化子专家及委派边: agents=%d handoffs=%d", len(trace.Timeline.Agents), len(trace.Timeline.Handoffs))
 	}
 
 	var verdict struct {

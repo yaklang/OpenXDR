@@ -1,0 +1,114 @@
+/* Restrained, Sentinel-aligned system notification strip */
+
+.banner {
+  max-width: 1620px;
+  margin: 0 auto 14px;
+  padding: 8px 12px 8px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-warning) 28%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-warning-bg) 52%, var(--ant-color-bg-container));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  line-height: 1.45;
+}
+
+.banner[data-tone="error"] {
+  border-color: color-mix(in srgb, var(--ant-color-error) 30%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-error-bg) 52%, var(--ant-color-bg-container));
+}
+
+:global(html[data-theme="dark"]) .banner {
+  background: color-mix(in srgb, var(--ant-color-warning) 10%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-warning) 24%, rgba(255, 255, 255, 0.08));
+}
+
+:global(html[data-theme="dark"]) .banner[data-tone="error"] {
+  background: color-mix(in srgb, var(--ant-color-error) 11%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-error) 26%, rgba(255, 255, 255, 0.08));
+}
+
+.left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ant-color-warning);
+}
+
+.banner[data-tone="error"] .dot {
+  background: var(--ant-color-error);
+}
+
+.text {
+  font-size: 12.5px;
+  color: var(--ant-color-text-secondary);
+  min-width: 0;
+  word-break: break-word;
+}
+
+.lead {
+  font-weight: 600;
+  color: var(--ant-color-text);
+  margin-right: 6px;
+}
+
+.right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.actionLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.actionLink:hover {
+  background: var(--ant-color-fill-tertiary);
+  border-color: var(--ant-color-border);
+  color: var(--ant-color-text);
+}
+
+.dismissBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.dismissBtn:hover {
+  background: color-mix(in srgb, var(--ant-color-text) 8%, transparent);
+  color: var(--ant-color-text);
+}

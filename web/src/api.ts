@@ -1838,8 +1838,14 @@ export const fetchSessionMessages = async (id: string, afterSeq = 0) =>
   (await get<SessionMessage[]>(`/api/agent-sessions/${id}/messages${afterSeq ? `?afterSeq=${afterSeq}` : ''}`)).map(normalizeMessage)
 
 // 发消息只是让后台开跑：会话切到 running 就返回，运行不随页面走；进度靠轮询会话与消息
-export const startSessionMessage = (id: string, prompt: string) =>
-  send('POST', `/api/agent-sessions/${id}/messages`, { prompt })
+export interface AttachedContext {
+  kind: 'incident' | 'finding' | 'asset' | 'question' | 'task_run'
+  id: string
+  label?: string
+}
+
+export const startSessionMessage = (id: string, prompt: string, attachedContext?: AttachedContext | null) =>
+  send('POST', `/api/agent-sessions/${id}/messages`, attachedContext ? { prompt, attachedContext } : { prompt })
 
 // 停止：写一条停止请求，后台运行所在节点几秒内收手，会话回到空闲可以接着问
 export const cancelSession = (id: string) => send('POST', `/api/agent-sessions/${id}/cancel`)
@@ -2577,3 +2583,363 @@ export interface DeceptionFeatureConfig {
 export const fetchDeceptionConfig = () => get<DeceptionFeatureConfig>('/api/deception/config')
 export const saveDeceptionConfig = async (enabled: boolean): Promise<DeceptionFeatureConfig> =>
   (await send('PUT', '/api/deception/config', { enabled })).json()
+
+// ==================== Phase A: 全局 AI 可观测性与无锁 Trace ====================
+
+export interface TelemetryToolStep {
+  id: string
+  tool: string
+  label: string
+  status: 'running' | 'completed' | 'failed'
+  schedule?: Record<string, unknown>
+}
+
+export interface TelemetryChildRun {
+  conversationId: string
+  profile: string
+  displayName: string
+  phase: string
+  activeHeadline?: string
+  taskBoard?: Record<string, unknown>
+  toolProgress?: string
+}
+
+export interface TelemetryRun {
+  sessionId: string
+  kind: string
+  stage: string
+  stageLabel: string
+  entityKind?: string
+  entityId?: string
+  groupId?: string
+  title: string
+  model?: string
+  phase: string
+  activeHeadline?: string
+  taskBoard?: Record<string, unknown>
+  toolProgress?: string
+  compacting?: boolean
+  startedAt: number
+  updatedAt: number
+  inputTokens?: number
+  outputTokens?: number
+  cacheRead?: number
+  cacheHitRate?: number
+  steps?: TelemetryToolStep[]
+  activeChildren?: TelemetryChildRun[]
+}
+
+export interface LiveAgentsSnapshot {
+  status: 'idle' | 'active'
+  activeCount: number
+  telemetryVersion: number
+  runs: TelemetryRun[]
+}
+
+export interface TraceSessionSummary {
+  stage: string
+  stageLabel: string
+  sessionId: string
+  nodeId?: string
+  model?: string
+  status: string
+  live: boolean
+  unavailable?: boolean
+  reason?: string
+  updatedAt?: string
+  turnCount: number
+  metadata?: Record<string, unknown>
+}
+
+export interface TraceTaskBoard {
+  stage: string
+  stageLabel: string
+  sessionId: string
+  conversationId: string
+  agentName: string
+  board: {
+    items?: Array<{
+      id?: string
+      title?: string
+      activeLabel?: string
+      status?: string
+      note?: string
+    }>
+    summary?: {
+      total?: number
+      done?: number
+      inProgress?: number
+      pending?: number
+      blocked?: number
+    }
+  }
+}
+
+export interface TraceAgent {
+  id: string
+  stage: string
+  sessionId: string
+  conversationId: string
+  parentId?: string
+  profile: string
+  name: string
+  model?: string
+  lifecycle?: string
+}
+
+export interface TraceSpan {
+  id: string
+  agentId: string
+  stage: string
+  kind: 'turn' | 'tool' | 'gate'
+  label: string
+  status: string
+  startedAt?: string
+  finishedAt?: string
+  durationMs?: number
+}
+
+export interface TraceHandoff {
+  fromAgentId: string
+  toAgentId: string
+  label: string
+}
+
+export interface TraceToolCall {
+  callRef: string
+  stage: string
+  stageLabel: string
+  sessionId: string
+  conversationId: string
+  agentName: string
+  tool: string
+  summary: string
+  status: string
+  startedAt?: string
+  finishedAt?: string
+  durationMs?: number
+  arguments?: Record<string, unknown>
+  error?: string
+  artifactRef?: string
+  schedule?: Record<string, unknown>
+}
+
+export interface TraceContextWindow {
+  stage: string
+  sessionId: string
+  model: string
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  reasoningTokens: number
+  cacheHitRate: number
+  contextTokens?: number
+  estimatedInputTokens?: number
+  usageRatio?: number
+}
+
+export interface TraceGateAudit {
+  stage: string
+  status: 'passed' | 'bounced' | 'downgraded' | 'skipped'
+  bounces: number
+  reason?: string
+  findings?: string[]
+  at?: string
+}
+
+export interface EntityTrace {
+  entityKind: string
+  entityId: string
+  hasTrace: boolean
+  live: boolean
+  stages: string[]
+  sessions: TraceSessionSummary[]
+  taskBoards: TraceTaskBoard[]
+  timeline: {
+    title: string
+    agents: TraceAgent[]
+    spans: TraceSpan[]
+    handoffs: TraceHandoff[]
+    totalTokens: number
+    inputTokens: number
+    outputTokens: number
+    cacheReadTokens: number
+    cacheHitRate: number
+  }
+  toolCalls: TraceToolCall[]
+  contextWindow?: TraceContextWindow
+  gateAudit?: TraceGateAudit
+}
+
+export interface ArtifactReadResult {
+  sessionId: string
+  artifactRef: string
+  kind: string
+  content: string
+  offset: number
+  totalBytes: number
+  done: boolean
+}
+
+export const fetchLiveAgents = () => get<LiveAgentsSnapshot>('/api/ai/live-agents')
+export const fetchIncidentTrace = (id: string) => get<EntityTrace>(`/api/incidents/${id}/trace`)
+export const fetchTaskRunTrace = (sessionId: string) => get<EntityTrace>(`/api/tasks/runs/${sessionId}/trace`)
+export const fetchAISessionArtifact = (sessionId: string, ref: string, offset = 0, limit = 16384) =>
+  get<ArtifactReadResult>(
+    `/api/ai/sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(ref)}?offset=${offset}&limit=${limit}`,
+  )
+
+// ==================== Phase B: 研判演进与悬浮 Copilot ====================
+
+export interface VerdictRevisionRow {
+  id: string
+  incident_id: string
+  revision_no: number
+  source: 'triage' | 'retriage' | 'enrichment' | 'copilot_followup'
+  actor: string
+  solaris_session_id: string
+  evidence_key: string
+  verdict: string
+  confidence: number
+  summary: string
+  verdict_json: Record<string, unknown>
+  change_summary: string
+  downgrade_source?: string
+  created_at: string
+}
+
+export const fetchIncidentRevisions = (id: string) => get<VerdictRevisionRow[]>(`/api/incidents/${id}/revisions`)
+
+export const forkIncidentCopilot = async (
+  incidentId: string,
+  body: { groupId: string; title?: string; task?: string },
+): Promise<{ session: AgentSession; forked: boolean; seedContext: string }> =>
+  (await send('POST', `/api/incidents/${incidentId}/fork-copilot`, body)).json()
+
+export const fetchActiveCopilotSession = (groupId: string) =>
+  get<{ session: AgentSession | null }>(`/api/copilot/active?groupId=${encodeURIComponent(groupId)}`)
+
+export const resetCopilotSession = async (body: { groupId: string; title?: string; subjects?: string[] }): Promise<AgentSession> =>
+  (await send('POST', '/api/copilot/reset', body)).json()
+
+// ==================== Phase D: L1' 防御策略与 L2/L3 Skill 热管理 ====================
+
+export interface AIPolicyRow {
+  id: string
+  scope_key: string
+  group_id?: string | null
+  title: string
+  content: string
+  version: number
+  updated_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface AISkillRow {
+  id: string
+  skill_id: string
+  name: string
+  description: string
+  when_to_use: string
+  markdown: string
+  builtin: boolean
+  enabled: boolean
+  version: number
+  updated_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface AISkillsResponse {
+  items: AISkillRow[]
+  loadedCount: number
+  diagnostics: Array<{ severity?: string; message?: string; skillId?: string }>
+}
+
+export const fetchAIPolicies = () => get<AIPolicyRow[]>('/api/ai/policies')
+export const saveAIPolicy = async (scopeKey: string, body: { title?: string; content: string }): Promise<AIPolicyRow> =>
+  (await send('PUT', `/api/ai/policies/${encodeURIComponent(scopeKey)}`, body)).json()
+
+export const fetchAISkills = () => get<AISkillsResponse>('/api/ai/skills')
+export const createAISkill = async (body: {
+  skillId: string
+  name: string
+  description?: string
+  whenToUse?: string
+  markdown: string
+  enabled?: boolean
+}): Promise<AISkillRow> => (await send('POST', '/api/ai/skills', body)).json()
+export const updateAISkill = async (
+  id: string,
+  body: { name?: string; description?: string; whenToUse?: string; markdown?: string; enabled?: boolean },
+): Promise<AISkillRow> => (await send('PUT', `/api/ai/skills/${id}`, body)).json()
+export const deleteAISkill = (id: string) => send('DELETE', `/api/ai/skills/${id}`)
+export const resetAISkill = async (id: string): Promise<AISkillRow> =>
+  (await send('POST', `/api/ai/skills/${id}/reset`)).json()
+
+export function subscribeGlobalAIEvents(handlers: {
+  onAgentsUpdate?: (snap: LiveAgentsSnapshot) => void
+  onIncidentUpdated?: (data: Record<string, unknown>) => void
+  onVerdictRevised?: (data: Record<string, unknown>) => void
+  onQuestionOpened?: (data: Record<string, unknown>) => void
+  onStateChange?: (state: 'connecting' | 'live' | 'reconnecting') => void
+}): () => void {
+  let closed = false
+  let es: EventSource | null = null
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+
+  const connect = () => {
+    if (closed) return
+    handlers.onStateChange?.('connecting')
+    es = new EventSource('/api/ai/events')
+    es.onopen = () => handlers.onStateChange?.('live')
+    es.addEventListener('agents.update', (e: MessageEvent) => {
+      try {
+        handlers.onAgentsUpdate?.(JSON.parse(e.data) as LiveAgentsSnapshot)
+      } catch {
+        // ignore malformed frame
+      }
+    })
+    es.addEventListener('incident.updated', (e: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(e.data) as { data?: Record<string, unknown> }
+        handlers.onIncidentUpdated?.(parsed.data ?? parsed)
+      } catch {
+        // ignore
+      }
+    })
+    es.addEventListener('verdict.revised', (e: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(e.data) as { data?: Record<string, unknown> }
+        handlers.onVerdictRevised?.(parsed.data ?? parsed)
+      } catch {
+        // ignore
+      }
+    })
+    es.addEventListener('question.opened', (e: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(e.data) as { data?: Record<string, unknown> }
+        handlers.onQuestionOpened?.(parsed.data ?? parsed)
+      } catch {
+        // ignore
+      }
+    })
+    es.onerror = () => {
+      es?.close()
+      es = null
+      if (!closed) {
+        handlers.onStateChange?.('reconnecting')
+        retryTimer = setTimeout(connect, 3000)
+      }
+    }
+  }
+
+  connect()
+  return () => {
+    closed = true
+    if (retryTimer) clearTimeout(retryTimer)
+    es?.close()
+  }
+}

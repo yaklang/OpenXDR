@@ -5,29 +5,38 @@ import type { RecordEvidence, SpecialistFinding, Verdict } from '../api'
 import { useI18n, type MsgKey } from '../i18n'
 import { RefTag, RefText } from './ControlRefs'
 import { GeminiSparkle } from './Logo'
+import wsStyles from './AIWorkspaces.module.css'
 
 const ACTION_CODE_LABELS: Record<string, { zh: string; en: string; color: string }> = {
-  verify_source: { zh: '🔍 核实来源与授权', en: '🔍 Verify source & auth', color: 'gold' },
-  collect_original_records: { zh: '📥 补取原始记录', en: '📥 Collect raw records', color: 'default' },
-  trace_process: { zh: '🧬 追查进程血缘', en: '🧬 Trace process lineage', color: 'processing' },
-  inspect_history: { zh: '📜 核对告警历史', en: '📜 Inspect alert history', color: 'processing' },
-  inspect_baseline: { zh: '📊 核对 UEBA 基线', en: '📊 Check UEBA baseline', color: 'processing' },
-  monitor: { zh: '👁️ 持续监测', en: '👁️ Monitor activity', color: 'cyan' },
-  preserve_evidence: { zh: '🔒 保留现场证据', en: '🔒 Preserve evidence', color: 'purple' },
-  review_closure: { zh: '✅ 复核后良性结案', en: '✅ Review benign closure', color: 'success' },
-  review_response: { zh: '🛑 审核隔离/阻断响应', en: '🛑 Review containment', color: 'error' },
-  hunt_related: { zh: '🎯 按指标横向排查', en: '🎯 Hunt related IOCs', color: 'volcano' },
-  confirm_activity_source: { zh: '🔍 核实活动来源', en: '🔍 Confirm source', color: 'gold' },
-  supplement_process_context: { zh: '🧬 补充进程血缘', en: '🧬 Check process lineage', color: 'processing' },
-  supplement_network_context: { zh: '🌐 补充网络日志', en: '🌐 Check network logs', color: 'processing' },
-  collect_missing_telemetry: { zh: '📡 补齐缺失遥测', en: '📡 Collect telemetry', color: 'default' },
-  monitor_recurring_activity: { zh: '👁️ 持续观察复发', en: '👁️ Monitor recurrence', color: 'cyan' },
-  close_benign_after_review: { zh: '✅ 复核后良性结案', en: '✅ Close as benign', color: 'success' },
-  contain_confirmed_compromise: { zh: '🛑 隔离失陷主机', en: '🛑 Contain host', color: 'error' },
+  verify_source: { zh: '核实来源与授权', en: 'Verify source & auth', color: 'gold' },
+  collect_original_records: { zh: '补取原始记录', en: 'Collect raw records', color: 'default' },
+  trace_process: { zh: '追查进程血缘', en: 'Trace process lineage', color: 'processing' },
+  inspect_history: { zh: '核对告警历史', en: 'Inspect alert history', color: 'processing' },
+  inspect_baseline: { zh: '核对 UEBA 基线', en: 'Check UEBA baseline', color: 'processing' },
+  monitor: { zh: '持续监测', en: 'Monitor activity', color: 'cyan' },
+  preserve_evidence: { zh: '保留现场证据', en: 'Preserve evidence', color: 'purple' },
+  review_closure: { zh: '复核后良性结案', en: 'Review benign closure', color: 'success' },
+  review_response: { zh: '审核隔离/阻断响应', en: 'Review containment', color: 'error' },
+  hunt_related: { zh: '按指标横向排查', en: 'Hunt related IOCs', color: 'volcano' },
+  confirm_activity_source: { zh: '核实活动来源', en: 'Confirm source', color: 'gold' },
+  supplement_process_context: { zh: '补充进程血缘', en: 'Check process lineage', color: 'processing' },
+  supplement_network_context: { zh: '补充网络日志', en: 'Check network logs', color: 'processing' },
+  collect_missing_telemetry: { zh: '补齐缺失遥测', en: 'Collect telemetry', color: 'default' },
+  monitor_recurring_activity: { zh: '持续观察复发', en: 'Monitor recurrence', color: 'cyan' },
+  close_benign_after_review: { zh: '复核后良性结案', en: 'Close as benign', color: 'success' },
+  contain_confirmed_compromise: { zh: '隔离失陷主机', en: 'Contain host', color: 'error' },
+}
+
+export function normalizeVerdictText(summary?: string): string {
+  return (summary ?? '')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\\"/g, '"')
+    .trim()
 }
 
 function splitVerdictSummary(summary?: string): { headline: string; detail: string } {
-  const raw = (summary ?? '').trim()
+  const raw = normalizeVerdictText(summary)
   if (!raw) return { headline: '', detail: '' }
   const nl = raw.indexOf('\n')
   if (nl > 0) {
@@ -77,15 +86,25 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
     if (q.tool) toolCounts[q.tool] = (toolCounts[q.tool] ?? 0) + 1
   }
   const { headline, detail } = splitVerdictSummary(verdict.summary)
+  const enrichment = (verdict as Verdict & {
+    enrichment?: {
+      blast_radius?: string[]
+      persistence_findings?: string[]
+      counter_evidence?: string[]
+    }
+  }).enrichment
+  const hasEnrichment = Boolean(
+    enrichment && (enrichment.blast_radius?.length || enrichment.persistence_findings?.length || enrichment.counter_evidence?.length),
+  )
   const hasFoldContent = !!(detail || actions.length || verdict.evidence_observations?.length || queries.length || specialists.length)
 
   return (
     <Card styles={{ body: { padding: 0 } }}>
-      <Flex align="center" gap={16} className="verdict-band" style={{ background: meta?.bg ?? token.colorFillQuaternary, borderLeftColor: meta?.color ?? token.colorBorder }}>
-        <span style={{ fontSize: 30, color: meta?.color, lineHeight: 1 }}>{meta?.icon ?? <GeminiSparkle size={28} />}</span>
+      <Flex align="center" gap={16} className="verdict-band" style={{ background: meta?.bg ?? token.colorFillQuaternary }}>
+        <span style={{ fontSize: 28, color: meta?.color, lineHeight: 1 }}>{meta?.icon ?? <GeminiSparkle size={26} />}</span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}><Space size={4}><GeminiSparkle size={13} />{t('aiVerdict')}</Space></Typography.Text>
-          <div style={{ fontSize: 20, fontWeight: 600, color: meta?.color }}>{meta ? t(meta.key) : verdict.verdict}</div>
+          <div style={{ fontSize: 19, fontWeight: 600, color: meta?.color }}>{meta ? t(meta.key) : verdict.verdict}</div>
         </div>
         {verdict.confidence != null && (
           <div style={{ textAlign: 'right' }}>
@@ -97,15 +116,15 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
       <div style={{ padding: '18px 24px 16px' }}>
         {headline && (
           <div style={{ marginBottom: 12 }}>
-            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>{t('triageCoreConclusion')}</Typography.Text>
-            <Typography.Paragraph strong style={{ fontSize: 15, lineHeight: 1.65, marginBottom: 0 }}><RefText text={headline} /></Typography.Paragraph>
+            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>{t('triageCoreConclusion').replace(/^📌\s*/, '')}</Typography.Text>
+            <Typography.Paragraph strong style={{ fontSize: 14.5, lineHeight: 1.65, marginBottom: 0 }}><RefText text={headline} /></Typography.Paragraph>
           </div>
         )}
         {(queries.length > 0 || actionCodes.length > 0 || specialists.length > 0 || controllerQuestions.length > 0) && (
           <Flex wrap gap={8} align="center" style={{ marginBottom: 14 }}>
             {queries.length > 0 && (
               <Tag color="blue" style={{ margin: 0, padding: '2px 10px', fontSize: 12 }}>
-                {t('triageAutonomyBadge', { n: queries.length, r: totalRecords })}
+                {t('triageAutonomyBadge', { n: queries.length, r: totalRecords }).replace(/^🤖\s*/, '')}
                 {Object.keys(toolCounts).length > 0 && ` · ${Object.entries(toolCounts).map(([k, c]) => `${TOOL_LABELS[k] ? t(TOOL_LABELS[k]) : k}×${c}`).join(' / ')}`}
               </Tag>
             )}
@@ -130,6 +149,34 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
             })}
           </Flex>
         )}
+        {hasEnrichment && enrichment && (
+          <div className={wsStyles.enrichGrid} style={{ marginBottom: 14 }}>
+            {!!enrichment.blast_radius?.length && (
+              <div className={wsStyles.enrichTile}>
+                <span className={wsStyles.enrichTileHead}>跨主机扩散与影响面</span>
+                <ul className={wsStyles.enrichTileList}>
+                  {enrichment.blast_radius.map((line, idx) => <li key={idx}><RefText text={line} /></li>)}
+                </ul>
+              </div>
+            )}
+            {!!enrichment.persistence_findings?.length && (
+              <div className={wsStyles.enrichTile}>
+                <span className={wsStyles.enrichTileHead}>二阶段与持久化核查</span>
+                <ul className={wsStyles.enrichTileList}>
+                  {enrichment.persistence_findings.map((line, idx) => <li key={idx}><RefText text={line} /></li>)}
+                </ul>
+              </div>
+            )}
+            {!!enrichment.counter_evidence?.length && (
+              <div className={wsStyles.enrichTile}>
+                <span className={wsStyles.enrichTileHead}>对抗反证复核</span>
+                <ul className={wsStyles.enrichTileList}>
+                  {enrichment.counter_evidence.map((line, idx) => <li key={idx}><RefText text={line} /></li>)}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
         {!!chain.length && (
           <div style={{ marginBottom: 12 }}>
             <Typography.Title level={5} style={{ marginTop: 4, marginBottom: 10 }}>{t('triageModelChain')}</Typography.Title>
@@ -145,7 +192,7 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
         {hasFoldContent && (
           <Collapse size="small" items={[{
             key: 'details',
-            label: t('triageFoldLabel'),
+            label: t('triageFoldLabel').replace(/^🔍\s*/, ''),
             children: (
               <Space orientation="vertical" size={12} style={{ width: '100%' }}>
                 {detail && (

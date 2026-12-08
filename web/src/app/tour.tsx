@@ -14,7 +14,6 @@ const el = (selector: string) => document.querySelector<HTMLElement>(selector)
 const STEPS: [MsgKey, MsgKey, (() => HTMLElement | null) | null, TourStepProps['placement']?][] = [
   ['tourWelcomeTitle', 'tourWelcomeDesc', null],
   ['tourGroupTitle', 'tourGroupDesc', () => el('.app-group'), 'right'],
-  ['tourChatTitle', 'tourChatDesc', () => item('/chat'), 'right'],
   ['tourOverviewTitle', 'tourOverviewDesc', () => item('/overview'), 'right'],
   ['tourIncidentsTitle', 'tourIncidentsDesc', () => item('/incidents'), 'right'],
   ['tourEventsTitle', 'tourEventsDesc', () => item('/events'), 'right'],

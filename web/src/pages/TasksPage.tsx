@@ -5,11 +5,12 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Avatar, Button, Card, Col, Empty, Flex, Form, Modal, Row, Segmented, Space, Switch, Table, Tag, Tooltip, Typography, theme } from 'antd'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
 import {
   fetchAssets, fetchSessionMessages, fetchTaskRuns, fetchTasks, runTask, setTaskGroup, updateTask,
   type SessionMessage, type TaskCategory, type TaskRow, type TaskRunRow,
 } from '../api'
+import { useCopilot } from '../app/copilot'
+import { SessionRecordLink } from '../components/SessionRecordLink'
 import { useSession } from '../app/session'
 import { Ago } from '../components/Ago'
 import { LoadError } from '../components/LoadError'
@@ -116,7 +117,7 @@ function OnDuty({ run, groupName, hosts, now }: { run: TaskRunRow; groupName: st
       <Space wrap size={8} style={{ marginBottom: 8 }}>
         <Tag color="success" variant="filled" icon={<LoadingOutlined />}>{t('workerWorking')}</Tag>
         <Typography.Text type="secondary">{t('workerShift', { group: groupName, elapsed: duration(now - Date.parse(run.startedAt)), steps: acts.length })}</Typography.Text>
-        {run.sessionId && <Link to={`/chat/${run.sessionId}`}>{t('workerWatch')}</Link>}
+        {run.sessionId && <SessionRecordLink sessionId={run.sessionId}>{t('workerWatch')}</SessionRecordLink>}
       </Space>
       {recent.length === 0 ? <Typography.Text type="secondary">{t('workerStarting')}</Typography.Text> : recent.map((a, i) => (
         <div key={`${a.seq}-${a.text}`} style={{ display: 'flex', gap: 8, alignItems: 'baseline', opacity: i === 0 ? 1 : 0.55 - i * 0.08, fontSize: i === 0 ? 14 : 12 }}>
@@ -147,7 +148,7 @@ function LastShift({ run }: { run: TaskRunRow }) {
         {!skipped && <Typography.Text type="secondary"><Ago iso={run.finishedAt ?? run.startedAt} /> · {t('workerTook', { took })} · {t('workerSteps', { n: run.steps })}</Typography.Text>}
         {run.reportId && <a href={`/api/agent-reports/${run.reportId}/html`} target="_blank" rel="noreferrer"><FileTextOutlined /> {run.reportTitle}</a>}
         {!ok && !interrupted && !skipped && run.error && <Tooltip title={run.error}><Typography.Text type="danger" ellipsis style={{ maxWidth: 360 }}>{errorText(run.error, t)}</Typography.Text></Tooltip>}
-        {run.sessionId && <Link to={`/chat/${run.sessionId}`}>{t('openSession')}</Link>}
+        {run.sessionId && <SessionRecordLink sessionId={run.sessionId} />}
       </Space>
     </div>
   )
@@ -188,7 +189,7 @@ function Runs({ runs, loading }: { runs: TaskRunRow[]; loading: boolean }) {
         { title: t('thStatus'), dataIndex: 'status', width: 90, render: (v, r) => r.partial ? <Tag color="warning">{t('runPartial')}</Tag> : <SessionStatusTag value={v} /> },
         { title: t('workerStepsTh'), dataIndex: 'steps', width: 70, align: 'right' },
         { title: t('thDetail'), key: 'detail', ellipsis: true, render: (_, r) => (r.reportId ? <a href={`/api/agent-reports/${r.reportId}/html`} target="_blank" rel="noreferrer">{r.reportTitle}</a> : r.error ? errorText(r.error, t) : '-') },
-        { title: '', dataIndex: 'sessionId', width: 90, render: v => v && <Link to={`/chat/${v}`}>{t('openSession')}</Link> },
+        { title: '', dataIndex: 'sessionId', width: 112, render: v => v && <SessionRecordLink sessionId={v} /> },
       ]}
     />
   )
@@ -207,6 +208,7 @@ function Worker({ task, busy, hosts, onToggle, onGroup, onRun, onEdit }: {
   const { t, locale } = useI18n()
   const { token } = theme.useToken()
   const { isAdmin, groups, group } = useSession()
+  const copilot = useCopilot()
   // 主开关管当前组：组管理员就能开关本组；平台 admin 另有一个全局默认开关
   const groupId = group?.id
   const canGroup = !!groupId && (isAdmin || group?.role === 'admin')
@@ -219,6 +221,13 @@ function Worker({ task, busy, hosts, onToggle, onGroup, onRun, onEdit }: {
   const runs = runsQuery.data ?? []
   const working = runs.filter(r => r.status === 'running')
   const last = runs.find(r => r.status !== 'running')
+  useEffect(() => {
+    if (!showRuns) return
+    const focusRun = working[0] ?? last
+    if (focusRun?.sessionId) {
+      copilot.registerPageContext({ kind: 'task_run', id: focusRun.sessionId, label: `任务 · ${name}` })
+    }
+  }, [showRuns, working, last, name, copilot])
   const now = useNow(working.length > 0)
   const spec = task.customSchedule ?? task.schedule
   // 各组开跑时间按组错峰；选了组看本组的，没选看最早的

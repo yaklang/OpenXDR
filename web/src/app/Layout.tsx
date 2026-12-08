@@ -18,6 +18,9 @@ import { ShortcutHelp, useGlobalKeys } from './shortcuts'
 import { useTheme, type ThemeMode } from './theme'
 import { TourProvider, useTour } from './tour'
 import { NotifyBanner } from '../components/NotifyBanner'
+import { LiveAgentBar } from '../components/LiveAgentBar'
+import { CopilotDrawer } from '../components/CopilotDrawer'
+import { CopilotProvider } from './copilot'
 
 // 菜单上的待办计数：与态势总览共用同一份查询缓存，不额外打接口
 function useNavCounts(): Record<string, number | undefined> {
@@ -156,7 +159,7 @@ function UserMenu({ compact, onHelp }: { compact: boolean; onHelp: () => void })
 }
 
 export function Layout() {
-  return <TourProvider><Shell /></TourProvider>
+  return <TourProvider><CopilotProvider><Shell /></CopilotProvider></TourProvider>
 }
 
 function Shell() {
@@ -241,7 +244,7 @@ function Shell() {
   // 宽屏侧栏与窄屏抽屉共用同一份内容：品牌、组切换、菜单、账号（参照 Vercel / Linear 的工作区侧栏）
   const sider = (
     <nav className="sider" aria-label={t('navigation')}>
-      <Link className="brand" to="/chat" aria-label="OpenXDR">
+      <Link className="brand" to="/overview" aria-label="OpenXDR">
         <Logo />{!compact && <span className="brand-name">OpenXDR</span>}
       </Link>
       {!compact && <div className="sider-group app-group">{groupSelect}</div>}
@@ -250,8 +253,6 @@ function Shell() {
       <div className="sider-foot"><UserMenu compact={compact} onHelp={() => setHelp(true)} /></div>
     </nav>
   )
-
-  const isChat = selected === '/chat'
 
   return (
     <AntLayout className="app-shell" style={{ minHeight: '100vh' }}>
@@ -267,9 +268,10 @@ function Shell() {
       <AntLayout className="app-main-wrap" style={{ minWidth: 0 }}>
         <AntLayout.Header className="app-header">
           <Button type="text" shape="circle" aria-label={t('navigation')} aria-expanded={wide ? !collapsed : menuOpen} icon={collapsed || !wide ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={wide ? collapse : () => setMenuOpen(true)} />
-          {!wide && <Link to="/chat" aria-label="OpenXDR" style={{ display: 'flex' }}><Logo size={24} /></Link>}
+          {!wide && <Link to="/overview" aria-label="OpenXDR" style={{ display: 'flex' }}><Logo size={24} /></Link>}
           {compact && <div className="app-group">{groupSelect}</div>}
           <div style={{ flex: 1 }} />
+          <LiveAgentBar />
           {wide ? (
             <Button className="search-trigger app-search" icon={<SearchOutlined />} onClick={() => setPalette(true)}>
               <span>{t('paletteTrigger')}</span><kbd>{mac ? '⌘' : 'Ctrl'} K</kbd>
@@ -280,13 +282,13 @@ function Shell() {
           </Tooltip>
           <ApprovalBell />
         </AntLayout.Header>
-        <AntLayout.Content className={isChat ? 'app-content app-content-chat' : 'app-content'}>
-          {/* 通知断了是全局问题：admin 在任何页面都看得到，会话页布局占满高度不放 */}
-          {isAdmin && !isChat && <NotifyBanner />}
+        <AntLayout.Content className="app-content">
+          {isAdmin && <NotifyBanner />}
           <Outlet />
         </AntLayout.Content>
         <CommandPalette open={palette} onClose={() => setPalette(false)} onHelp={() => setHelp(true)} />
         <ShortcutHelp open={help} onClose={() => setHelp(false)} />
+        <CopilotDrawer />
       </AntLayout>
     </AntLayout>
   )

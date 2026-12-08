@@ -1,0 +1,476 @@
+/* Sentinel-inspired Dynamic Island Global AI Telemetry Pill & Popover */
+
+.anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  line-height: normal;
+}
+
+.pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  max-width: 340px;
+  padding: 0 13px 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.pill:hover {
+  background: var(--ant-color-fill-tertiary);
+  border-color: color-mix(in srgb, var(--ant-color-text) 18%, var(--ant-color-border-secondary));
+}
+
+.pill[data-open="true"] {
+  background: var(--ant-color-fill-tertiary);
+  border-color: color-mix(in srgb, var(--ant-color-text) 22%, var(--ant-color-border-secondary));
+}
+
+.pill[data-working="true"] {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 34%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-primary) 7%, var(--ant-color-bg-container));
+}
+
+.pill:focus-visible {
+  outline: 2px solid var(--ant-color-primary);
+  outline-offset: 2px;
+}
+
+/* 24px circular orbital indicator inside pill */
+.orb {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.orbRing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  stroke-width: 1.5;
+}
+
+.orbTrack {
+  stroke: color-mix(in srgb, var(--ant-color-text) 14%, var(--ant-color-border-secondary));
+}
+
+.orbSpinner {
+  transform-origin: 12px 12px;
+  transform-box: view-box;
+  animation: islandSpin 1.08s linear infinite;
+}
+
+.orbArc {
+  stroke: var(--ant-color-primary);
+  stroke-linecap: round;
+}
+
+.orbGlyph {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ant-color-text-tertiary);
+  transition: color 0.15s ease;
+}
+
+.orb[data-working="true"] .orbGlyph {
+  color: var(--ant-color-primary);
+}
+
+.pillText {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pillLead {
+  color: var(--ant-color-text);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.pillSep {
+  color: var(--ant-color-text-quaternary);
+  flex-shrink: 0;
+}
+
+.pillFocus {
+  color: var(--ant-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 148px;
+}
+
+.pillRatio {
+  flex: none;
+  color: var(--ant-color-primary);
+  font-weight: 600;
+  font-family: var(--ant-font-family-code);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pillTimer {
+  flex: none;
+  color: var(--ant-color-text-tertiary);
+  font-family: var(--ant-font-family-code);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pillIdleWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ant-color-text-secondary);
+  font-weight: 500;
+}
+
+.connDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ant-color-success);
+}
+
+.connDot[data-state="reconnecting"] {
+  background: var(--ant-color-warning);
+}
+
+/* Floating Dynamic Island Popover */
+.popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 940;
+  width: min(440px, calc(100vw - 24px));
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-text) 14%, var(--ant-color-border-secondary));
+  background: var(--ant-color-bg-elevated);
+  color: var(--ant-color-text);
+  line-height: 1.45;
+  text-align: left;
+  box-shadow:
+    0 20px 52px rgba(0, 0, 0, 0.16),
+    0 4px 12px rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+:global(html[data-theme="dark"]) .popover {
+  background: #1c1d21;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.56),
+    0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+.popHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 15px;
+  line-height: 1.35;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+
+.popTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.popTitle {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ant-color-text);
+  white-space: nowrap;
+}
+
+.popStatusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text-secondary);
+  white-space: nowrap;
+}
+
+.popStatusPill[data-active="true"] {
+  background: color-mix(in srgb, var(--ant-color-primary) 14%, transparent);
+  color: var(--ant-color-primary);
+}
+
+.popBody {
+  padding: 12px 14px 14px;
+  max-height: 440px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scrollbar-width: thin;
+}
+
+.popEmpty {
+  padding: 20px 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.popEmptyTitle {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ant-color-text-secondary);
+}
+
+.popEmptySub {
+  font-size: 12px;
+  color: var(--ant-color-text-tertiary);
+  line-height: 1.55;
+}
+
+/* Active run card inside Dynamic Island */
+.runCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 78%, var(--ant-color-bg-container));
+}
+
+.runTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.runTopLeft {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.stagePill {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--ant-color-primary) 13%, transparent);
+  color: var(--ant-color-primary);
+}
+
+.stagePill[data-tone="enrichment"] {
+  background: color-mix(in srgb, #8b5cf6 14%, transparent);
+  color: #8b5cf6;
+}
+
+.runTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runTimer {
+  flex: none;
+  font-family: var(--ant-font-family-code);
+  font-size: 11px;
+  color: var(--ant-color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Articulated segmented step micro-bar */
+.segTrack {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.segBar {
+  flex: 1 1 0;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ant-color-fill-secondary);
+  overflow: hidden;
+  position: relative;
+}
+
+.segBar[data-state="done"] {
+  background: var(--ant-color-success);
+}
+
+.segBar[data-state="active"] {
+  background: color-mix(in srgb, var(--ant-color-primary) 26%, var(--ant-color-fill-secondary));
+}
+
+.segBar[data-state="active"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--ant-color-primary);
+  animation: islandPulseBar 1.5s ease-in-out infinite;
+}
+
+.runMetaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.runActivity {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.modelChip {
+  flex: none;
+  font-family: var(--ant-font-family-code);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text-tertiary);
+}
+
+.subAgentRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.subAgentChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text-secondary);
+  font-size: 11px;
+}
+
+.stepList {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 2px;
+}
+
+.stepRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ant-color-text-secondary);
+  min-width: 0;
+}
+
+.stepLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runFoot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.jumpBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.jumpBtn:hover {
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text);
+  border-color: var(--ant-color-border);
+}
+
+@keyframes islandSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes islandPulseBar {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orbSpinner,
+  .segBar[data-state="active"]::after {
+    animation: none;
+  }
+}

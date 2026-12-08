@@ -2,7 +2,7 @@ import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, App, Button, Card, Col, Empty, Input, Popconfirm, Result, Row, Space, Spin, Table, Tabs, Tag, Typography } from 'antd'
 import { useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { SessionRecordLink } from '../components/SessionRecordLink'
 import { createPolicy, deletePolicy, fetchApprovals, fetchPolicies, type Approval, type CommandPolicy } from '../api'
 import { useSession } from '../app/session'
 import { HostLink } from '../components/HostLink'
@@ -98,7 +98,7 @@ export function ApprovalsPage() {
     { title: t('thHostname'), dataIndex: 'asset_id', width: 140, render: (v: string) => <HostLink id={v} /> },
     { title: t('apCmd'), dataIndex: 'cmd', render: (v: string) => <code className="cmd-cell">{v}</code> },
     { title: t('apRequester'), width: 140, render: (_: unknown, a: Approval) => <Space size={4}><Tag>{a.origin === 'ai' ? 'AI' : t('human')}</Tag>{a.requested_by}</Space> },
-    { title: t('apSession'), dataIndex: 'session_id', width: 100, render: (v?: string) => (v ? <Link to={`/chat/${v}`}>{t('openSession')}</Link> : '-') },
+    { title: t('apSession'), dataIndex: 'session_id', width: 118, render: (v?: string) => (v ? <SessionRecordLink sessionId={v} /> : '-') },
     ...(withActions
       ? [
           { title: t('apExpiresAt'), dataIndex: 'expires_at', width: 170, render: fmtTime },

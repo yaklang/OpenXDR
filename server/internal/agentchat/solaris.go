@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/aisessionbinding"
 	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/piruntime"
@@ -83,6 +84,8 @@ var (
 		"forget",
 		"suppress",
 		"propose_close",
+		"inspect_entity_sessions",
+		"dispatch_entity_session",
 		"report",
 		"query",
 		"sandbox_exec",
@@ -101,6 +104,7 @@ var (
 		"forget",
 		"suppress",
 		"propose_close",
+		"dispatch_entity_session",
 		"ask_controller",
 	}
 	// 大组定时任务委派的子巡检员工具集：严格只读/查询，严禁直接写报告、待办、记忆或抑制。
@@ -276,6 +280,7 @@ func ensureSolarisChatSurface(rt *airuntime.Runtime) error {
 		},
 		Context:         ctxOpts,
 		UsePiModels:     true,
+		EnableKnowledge: true,
 		MaxOutputTokens: new(defaultChatMaxOutTok),
 		Limits: solarisagent.ProfileLimits{
 			MaxTurnSteps:      new(uint64(520)),
@@ -296,7 +301,7 @@ func ensureSolarisChatSurface(rt *airuntime.Runtime) error {
 		AllowedProfiles:    []string{profileTaskWorker},
 		MaxDepth:           1,
 		MaxOpenChildren:    4,
-		DefaultRetention:   solarisagent.RetentionEphemeral,
+		DefaultRetention:   solarisagent.RetentionPersistent,
 		AllowCommunication: new(false),
 		AllowConfigure:     new(false),
 	}
@@ -313,7 +318,7 @@ func ensureSolarisChatSurface(rt *airuntime.Runtime) error {
 			Mode:         solarisagent.CompletionModeStrict,
 			OutputSchema: taskWorkerResultSchema,
 		},
-		Retention: solarisagent.RetentionEphemeral,
+		Retention: solarisagent.RetentionPersistent,
 		HumanInteraction: &solarisagent.HumanInteractionOptions{
 			AllowAskUser: false,
 		},
@@ -350,6 +355,8 @@ func buildSolarisChatTools() ([]*solarisagent.ToolDefinition, error) {
 		{Name: "forget", Description: forgetDescription, Parameters: forgetParameters},
 		{Name: "suppress", Description: suppressDescription, Parameters: suppressParameters},
 		{Name: "propose_close", Description: proposeCloseDescription, Parameters: proposeCloseParameters},
+		{Name: "inspect_entity_sessions", Description: inspectEntitySessionsDescription, Parameters: inspectEntitySessionsParameters},
+		{Name: "dispatch_entity_session", Description: dispatchEntitySessionDescription, Parameters: dispatchEntitySessionParameters},
 		{Name: "ignore", Description: ignoreDescription, Parameters: ignoreParameters},
 		reportTool,
 		{Name: "query", Description: queryDescription, Parameters: json.RawMessage(`{"type":"object","properties":{"sql":{"type":"string","minLength":1,"maxLength":16384}},"required":["sql"],"additionalProperties":false}`)},
@@ -545,14 +552,29 @@ func (s *Service) runWithSolaris(
 	reused := false
 
 	if existing, openErr := accessor.OpenSession(ctx, sid, solarisagent.OpenSessionOptions{}); openErr == nil {
-		if rootConv, cErr := existing.Conversation(solarisagent.RootConversationID); cErr == nil {
-			if snap, sErr := rootConv.Snapshot(); sErr == nil {
-				if pk, _ := snap["profileKey"].(string); pk == profileID {
-					sess = existing
-					reused = true
-					binding, _ := snap["activeBinding"].(map[string]any)
-					if boundModel, _ := binding["model"].(string); boundModel != currentModel {
-						_, _ = rootConv.Configure(ctx, solarisagent.ConfigureConversationPatch{Model: currentModel})
+		// Solaris 结构哈希仅在画像工具集/核心契约发生结构升级时变化（Skill 与策略热更新不触发漂移）。
+		// 对话会话若检测到结构升级，自动重建以立刻获得新注册的 Copilot 工具并从 PG 历史摘要衔接；
+		// 非对话会话（如定时任务续跑）则通过 Rebind 保留原历史继续执行。
+		compatible := true
+		if info, iErr := existing.ImplementationInfo(); iErr == nil && info != nil && !info.Compatible {
+			if session.Kind == "chat" {
+				compatible = false
+				slog.Info("检测到 Solaris 对话画像工具结构升级，重建会话以生效新工具并衔接 PG 历史摘要", "session", sid)
+			} else if rebindStatus, rErr := existing.Rebind(ctx, solarisagent.RebindOptions{}); rErr != nil || (rebindStatus != nil && !rebindStatus.Compatible) {
+				compatible = false
+				slog.Warn("旧 Solaris 会话 Rebind 失败，将重建并从 PG 历史摘要衔接", "session", sid, "err", rErr)
+			}
+		}
+		if compatible {
+			if rootConv, cErr := existing.Conversation(solarisagent.RootConversationID); cErr == nil {
+				if snap, sErr := rootConv.Snapshot(); sErr == nil {
+					if pk, _ := snap["profileKey"].(string); pk == profileID {
+						sess = existing
+						reused = true
+						binding, _ := snap["activeBinding"].(map[string]any)
+						if boundModel, _ := binding["model"].(string); boundModel != currentModel {
+							_, _ = rootConv.Configure(ctx, solarisagent.ConfigureConversationPatch{Model: currentModel})
+						}
 					}
 				}
 			}
@@ -563,6 +585,9 @@ func (s *Service) runWithSolaris(
 			ccancel()
 			_ = accessor.DeleteSession(ctx, sid)
 		}
+	} else if !strings.Contains(openErr.Error(), "not-found") && !strings.Contains(openErr.Error(), "not found") {
+		slog.Warn("打开已有 Solaris 对话会话失败，清理后重建", "session", sid, "err", openErr)
+		_ = accessor.DeleteSession(ctx, sid)
 	}
 
 	if !reused {
@@ -634,7 +659,36 @@ func (s *Service) runWithSolaris(
 	}
 	finalErrMsg := ""
 
+	// 向全局 TelemetryHub 注册本会话，让顶栏 LiveAgentBar 实时可见对话与定时任务进展。
+	teleKind := "chat"
+	teleStage := "copilot"
+	entityKind := "session"
+	if session.Kind == "task" {
+		teleKind = "task"
+		teleStage = "task"
+		entityKind = "task_run"
+	}
+	teleTitle := session.ID.String()
+	if session.Title != nil && strings.TrimSpace(*session.Title) != "" {
+		teleTitle = strings.TrimSpace(*session.Title)
+	}
+	gid := session.GroupID
+	teleTracker := s.AIRuntime.Telemetry().BeginRun(airuntime.TelemetryMeta{
+		SessionID:  sid,
+		Kind:       teleKind,
+		Stage:      teleStage,
+		EntityKind: entityKind,
+		EntityID:   session.ID.String(),
+		GroupID:    &gid,
+		Title:      teleTitle,
+		Model:      airuntime.DisplayModel(currentModel),
+	})
+	if session.Kind == "task" && s.DB != nil {
+		s.upsertTaskSessionBinding(ctx, session, sid, profileID, airuntime.DisplayModel(currentModel), aisessionbinding.StatusActive)
+	}
+
 	defer func() {
+		teleTracker.End()
 		if tb, tbErr := conv.TaskBoard(); tbErr == nil && tb != nil {
 			s.cacheTaskBoard(session.ID, tb)
 		}
@@ -644,9 +698,9 @@ func (s *Service) runWithSolaris(
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer ccancel()
 		_ = sess.Close(cctx)
-		// 定时任务一次性运行结束后不长期堆积磁盘会话目录（TaskBoard 已缓存、消息与报告已入 PG）。
-		if session.Kind == "task" {
-			_ = accessor.DeleteSession(cctx, sid)
+		// 定时任务归档保留 Solaris 会话并登记绑定，供无锁 Trace 与 Copilot 追问（由 janitor 按 TTL 清理）。
+		if session.Kind == "task" && s.DB != nil {
+			s.upsertTaskSessionBinding(cctx, session, sid, profileID, airuntime.DisplayModel(currentModel), aisessionbinding.StatusArchived)
 		}
 	}()
 
@@ -792,6 +846,7 @@ func (s *Service) runWithSolaris(
 		evType, _ := ev["type"].(string)
 		convID, _ := ev["conversationId"].(string)
 		isChild := convID != "" && convID != solarisagent.RootConversationID
+		teleTracker.IngestWatchEvent(ev)
 
 		switch evType {
 		case solarisagent.WatchEventTypeTurnStarted:

@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"openxdr/server/ent/agentsession"
 	"openxdr/server/ent/aijob"
+	"openxdr/server/ent/aipolicy"
+	"openxdr/server/ent/aisessionbinding"
+	"openxdr/server/ent/aiskill"
 	"openxdr/server/ent/aiusage"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/approval"
@@ -66,6 +69,7 @@ import (
 	"openxdr/server/ent/triagerun"
 	"openxdr/server/ent/trustedsource"
 	"openxdr/server/ent/user"
+	"openxdr/server/ent/verdictrevision"
 	"openxdr/server/ent/vulnrecord"
 	"openxdr/server/ent/zone"
 	"reflect"
@@ -135,6 +139,9 @@ func checkColumn(t, c string) error {
 	initCheck.Do(func() {
 		columnCheck = sql.NewColumnCheck(map[string]func(string) bool{
 			aijob.Table:                   aijob.ValidColumn,
+			aipolicy.Table:                aipolicy.ValidColumn,
+			aisessionbinding.Table:        aisessionbinding.ValidColumn,
+			aiskill.Table:                 aiskill.ValidColumn,
 			aiusage.Table:                 aiusage.ValidColumn,
 			agentsession.Table:            agentsession.ValidColumn,
 			alert.Table:                   alert.ValidColumn,
@@ -194,6 +201,7 @@ func checkColumn(t, c string) error {
 			triagerun.Table:               triagerun.ValidColumn,
 			trustedsource.Table:           trustedsource.ValidColumn,
 			user.Table:                    user.ValidColumn,
+			verdictrevision.Table:         verdictrevision.ValidColumn,
 			vulnrecord.Table:              vulnrecord.ValidColumn,
 			zone.Table:                    zone.ValidColumn,
 		})

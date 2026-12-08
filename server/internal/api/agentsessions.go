@@ -138,14 +138,15 @@ func mapAgentSessions(mux *http.ServeMux, db *ent.Client, service *agentchat.Ser
 			return
 		}
 		var body struct {
-			Prompt string `json:"prompt"`
+			Prompt          string                     `json:"prompt"`
+			AttachedContext *agentchat.AttachedContext `json:"attachedContext"`
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&body) != nil || strings.TrimSpace(body.Prompt) == "" {
 			http.Error(w, "prompt 必填且不超过 64 KiB", 400)
 			return
 		}
-		// 运行在后台：请求只负责把会话切到 running，前端切页、断开都不影响；进度靠轮询会话与消息
-		if err := service.Start(r.Context(), session.ID, u, body.Prompt); err != nil {
+		// 运行在后台：请求只负责把会话切到 running，前端切页、断开都不影响；进度靠实时 SSE 与消息同步
+		if err := service.StartWithContext(r.Context(), session.ID, u, body.Prompt, body.AttachedContext); err != nil {
 			http.Error(w, err.Error(), 409)
 			return
 		}

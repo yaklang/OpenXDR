@@ -2,7 +2,7 @@ import { TableCard } from './Page'
 import { useQuery } from '@tanstack/react-query'
 import { Card, Col, Empty, Flex, Row, Segmented, Skeleton, Table, Tag, Typography } from 'antd'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { SessionRecordLink } from './SessionRecordLink'
 import { fetchAIUsage, type AIUsageRow, type AIUsageTop } from '../api'
 import { useI18n, type MsgKey } from '../i18n'
 import { Ago } from './Ago'
@@ -176,7 +176,7 @@ export function AIUsageOverview() {
                   columns={[
                     {
                       title: t('chatSession'), ellipsis: true,
-                      render: (_, s) => <><Link to={`/chat/${s.id}`}>{s.title || t(s.kind === 'task' ? 'taskSession' : 'chatSession')}</Link>{s.kind === 'task' && <Tag style={{ marginLeft: 6 }}>{t('taskSession')}</Tag>}</>,
+                      render: (_, s) => <><SessionRecordLink sessionId={s.id}>{s.title || t(s.kind === 'task' ? 'taskSession' : 'chatSession')}</SessionRecordLink>{s.kind === 'task' && <Tag style={{ marginLeft: 6 }}>{t('taskSession')}</Tag>}</>,
                     },
                     { title: t('group'), dataIndex: 'group', width: 110, ellipsis: true },
                     { title: t('usageTotal'), dataIndex: 'tokens', width: 90, align: 'right', render: (v: number) => compact(v) },

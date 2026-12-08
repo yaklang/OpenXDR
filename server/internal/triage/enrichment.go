@@ -1,0 +1,510 @@
+package triage
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	solarisagent "github.com/LordCasser/solaris-agent/go"
+	"github.com/google/uuid"
+
+	"openxdr/server/ent"
+	"openxdr/server/ent/aisessionbinding"
+	"openxdr/server/ent/incident"
+	"openxdr/server/ent/verdictrevision"
+	"openxdr/server/internal/airuntime"
+)
+
+const (
+	profileTriageEnrichment   = "xdr-triage-enrichment"
+	maxConcurrentEnrichments  = 2
+	enrichmentMaxOutputTokens = uint64(6_000)
+	enrichmentTimeout         = 3 * time.Minute
+)
+
+var enrichmentOutputSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"verdict_changed": map[string]any{
+			"type":        "boolean",
+			"description": "是否因发现确凿新证据/硬反证需要调整原研判 verdict",
+		},
+		"revised_verdict": map[string]any{
+			"type":        "string",
+			"enum":        []string{"malicious", "suspicious", "benign"},
+			"description": "深度增强复核后的定性（未变化时保持原 verdict）",
+		},
+		"revised_confidence": map[string]any{
+			"type":        "number",
+			"minimum":     0,
+			"maximum":     100,
+			"description": "更新后的置信度",
+		},
+		"blast_radius": map[string]any{
+			"type":        "array",
+			"items":       map[string]any{"type": "string"},
+			"description": "跨主机扩散、同源 IOC 或关联受影响资产清单（无新扩散为空数组）",
+		},
+		"persistence_findings": map[string]any{
+			"type":        "array",
+			"items":       map[string]any{"type": "string"},
+			"description": "事发窗口后的持久化/账户/容器二阶段痕迹（无则为空数组）",
+		},
+		"counter_evidence": map[string]any{
+			"type":        "array",
+			"items":       map[string]any{"type": "string"},
+			"description": "反证核查结果：是否存在可推翻误报的硬反证（无则为空数组）",
+		},
+		"summary_addendum": map[string]any{
+			"type":        "string",
+			"minLength":   1,
+			"description": "给原研判摘要追加的 2–4 句深度增强结论，明确区分已核实事实与未覆盖缺口",
+		},
+		"evidence_ids": map[string]any{
+			"type":        "array",
+			"items":       map[string]any{"type": "string"},
+			"description": "本次深度增强新调用的只读工具返回的 evidence_id 列表",
+		},
+	},
+	"required":             []string{"verdict_changed", "revised_verdict", "revised_confidence", "blast_radius", "persistence_findings", "counter_evidence", "summary_addendum", "evidence_ids"},
+	"additionalProperties": false,
+}
+
+func solarisEnrichmentInstructions() string {
+	return `你是 OpenXDR 告警后异步深度增强狩猎员（xdr-triage-enrichment），在 Fast Verdict 已落盘并通知后，零拷贝继承初判上下文在后台执行更深一层的只读排查。
+核心任务（严格只读，不触发主机写操作）：
+1. 跨主机同源扩散狩猎：提取初判中的关键命令特征、外联 IP/域名、哈希或账户，检索同组其他资产近 7 天是否存在同源命中或横向移动；
+2. 二阶段与持久化检查：核查受影响主机在告警时间窗之后是否新增异常进程、持久化、容器变动或关联告警；
+3. 对抗式反证复核：主动检查是否存在能证伪误报的硬证据（权威事实/已知基线）。
+纪律：
+- 仅引用本次或原台账真实工具返回的 evidence_id，绝不编造；
+- 如无实质新发现，保持 verdict_changed=false，简洁记录核查范围与覆盖限制；
+- 仅在获得确凿硬证据或硬反证时设置 verdict_changed=true；
+- 完成后必须调用 submit_turn_output 输出结构化增强结论。` + TimeNote()
+}
+
+func buildEnrichmentProfileSpec() airuntime.ProfileSpec {
+	return airuntime.ProfileSpec{
+		ID:           profileTriageEnrichment,
+		Instructions: solarisEnrichmentInstructions(),
+		Tools:        triageReadOnlyTools,
+		ToolScheduling: &solarisagent.ToolSchedulingOptions{
+			MaxConcurrentTools: new(triageMaxConcurrentTools),
+		},
+		Completion: solarisagent.CompletionPolicy{
+			Mode:         solarisagent.CompletionModeStrict,
+			OutputSchema: enrichmentOutputSchema,
+		},
+		Retention: solarisagent.RetentionPersistent,
+		TaskBoard: &solarisagent.TaskBoardConfig{
+			Visibility:           solarisagent.TaskBoardVisibilityTree,
+			RequireCleanOnSettle: new(false),
+		},
+		Delegation: &solarisagent.DelegationOptions{
+			AllowedProfiles:    []string{profileTriageSpecialist},
+			MaxDepth:           1,
+			MaxOpenChildren:    2,
+			DefaultRetention:   solarisagent.RetentionPersistent,
+			AllowCommunication: new(false),
+			AllowConfigure:     new(false),
+		},
+		MaxOutputTokens:     new(enrichmentMaxOutputTokens),
+		UseSessionValidator: true,
+		EnableKnowledge:     true,
+		Limits: solarisagent.ProfileLimits{
+			MaxTurnSteps:      new(uint64(10)),
+			MaxTurnModelCalls: new(uint64(8)),
+			MaxTurnToolCalls:  new(uint64(20)),
+		},
+	}
+}
+
+// shouldTriggerEnrichment 判断一次刚完成的 Fast Verdict 是否值得后台异步 ForkSession 深度增强。
+func shouldTriggerEnrichment(inc *ent.Incident, sampledAlerts []*ent.Alert, verdict json.RawMessage) bool {
+	if inc == nil || (inc.Status != "open" && inc.Status != "triaged") {
+		return false
+	}
+	if inc.Work != nil && inc.Work.ManualLock {
+		return false
+	}
+	lbl := verdictLabel(verdict)
+	if lbl == "malicious" {
+		return true
+	}
+	if lbl != "suspicious" {
+		return false
+	}
+	if isCompositeIncident(inc, sampledAlerts) {
+		return true
+	}
+	for _, a := range sampledAlerts {
+		if a != nil && a.Severity >= 4 {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	enrichmentSem    = make(chan struct{}, maxConcurrentEnrichments)
+	activeEnrichRuns sync.Map // key: incidentID.String() -> struct{}
+)
+
+// MaybeLaunchEnrichment 在 Fast Verdict 落库后非阻塞触发后台零拷贝 ForkSession 深度增强。
+// 有界并发信号量（最多 2 路）+ 按事件去重，绝不拖慢 Tier 1 首报速度与自主响应。
+func (e *Engine) MaybeLaunchEnrichment(
+	baseCtx context.Context,
+	inc *ent.Incident,
+	sampledAlerts []*ent.Alert,
+	verdict json.RawMessage,
+	sourceSessionID string,
+	model string,
+) {
+	if e == nil || !e.EnrichmentEnabled || e.Runtime == nil || e.DB == nil || sourceSessionID == "" {
+		return
+	}
+	if !shouldTriggerEnrichment(inc, sampledAlerts, verdict) {
+		return
+	}
+	incKey := inc.ID.String()
+	if _, loaded := activeEnrichRuns.LoadOrStore(incKey, struct{}{}); loaded {
+		return
+	}
+
+	parentCtx := context.Background()
+	if baseCtx != nil {
+		parentCtx = context.WithoutCancel(baseCtx)
+	}
+
+	go func() {
+		defer activeEnrichRuns.Delete(incKey)
+		select {
+		case enrichmentSem <- struct{}{}:
+			defer func() { <-enrichmentSem }()
+		case <-parentCtx.Done():
+			return
+		}
+		ctx, cancel := context.WithTimeout(parentCtx, enrichmentTimeout)
+		defer cancel()
+		if err := e.runAsyncEnrichment(ctx, inc.ID, verdict, sourceSessionID, model); err != nil {
+			slog.Warn("告警后异步深度增强未能完成", "incident", inc.ID, "err", err)
+		}
+	}()
+}
+
+func (e *Engine) runAsyncEnrichment(
+	ctx context.Context,
+	incID uuid.UUID,
+	baseVerdict json.RawMessage,
+	sourceSessionID string,
+	baseModel string,
+) error {
+	if err := ensureSolarisSurface(e.Runtime); err != nil {
+		return err
+	}
+	inc, err := e.DB.Incident.Get(ctx, incID)
+	if err != nil {
+		return err
+	}
+	if (inc.Status != "open" && inc.Status != "triaged") || (inc.Work != nil && inc.Work.ManualLock) {
+		return nil
+	}
+	cands, cat, err := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: false})
+	if err != nil {
+		return err
+	}
+	modelKey := cands[0]
+	displayModel := airuntime.DisplayModel(modelKey)
+
+	evKey := IncidentEvidenceKey(inc)
+	enrichSID := fmt.Sprintf("enrich-%s-%s", inc.ID.String(), shortEvidenceHash(evKey))
+	accessor := e.Runtime.Accessor()
+	_ = accessor.DeleteSession(ctx, enrichSID)
+
+	forked, err := accessor.ForkSession(ctx, sourceSessionID, solarisagent.ForkSessionOptions{
+		NewSessionID: enrichSID,
+	})
+	if err != nil {
+		return fmt.Errorf("ForkSession 失败: %w", err)
+	}
+	defer func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer ccancel()
+		_ = forked.Close(cctx)
+	}()
+	_, _ = forked.Rebind(ctx, solarisagent.RebindOptions{})
+
+	// 零污染提取 Tier 1 摘要交接给同会话内的独立 peer 对话 "enrichment"
+	seed := ""
+	if res, pErr := forked.RunProbe(ctx, solarisagent.RootConversationID, solarisagent.ProbeOptions{
+		Prompt:          "用 12 行以内向后台深度狩猎员交接：1) 已确认的受影响主机、进程、命令、IOC 与定性；2) 本会话已查的 evidence_id；3) 最值得跨主机扩散狩猎或反证核查的 2–3 个线索。",
+		Model:           modelKey,
+		MaxOutputTokens: solarisagent.Set(uint64(1536)),
+	}); pErr == nil {
+		seed = strings.TrimSpace(res.Output.Text)
+	}
+
+	conv, err := forked.Conversations().Create(ctx, solarisagent.CreateConversationOptions{
+		ConversationID:  "enrichment",
+		ProfileID:       profileTriageEnrichment,
+		Retention:       string(solarisagent.RetentionPersistent),
+		Model:           modelKey,
+		HasModel:        true,
+		MaxOutputTokens: solarisagent.Set(enrichmentMaxOutputTokens),
+	})
+	if err != nil {
+		return fmt.Errorf("创建 enrichment 对话失败: %w", err)
+	}
+	_ = conv
+
+	worker := &Engine{
+		scopeMu:         &sync.Mutex{},
+		investigationID: inc.ID,
+		DB:              e.DB,
+		SQL:             e.SQL,
+		Runtime:         e.Runtime,
+		SessionTTL:      e.SessionTTL,
+		Rules:           e.Rules,
+	}
+	worker.investigationMembers, err = worker.investigationMembership(ctx)
+	if err != nil {
+		return err
+	}
+
+	groupID := worker.incidentSingleGroupID(ctx, inc.ID)
+	incTitle := inc.ID.String()
+	if inc.Title != nil && strings.TrimSpace(*inc.Title) != "" {
+		incTitle = strings.TrimSpace(*inc.Title)
+	}
+	tracker := e.Runtime.Telemetry().BeginRun(airuntime.TelemetryMeta{
+		SessionID:  enrichSID,
+		Kind:       "enrichment",
+		Stage:      "enrichment",
+		StageLabel: "深度增强",
+		EntityKind: "incident",
+		EntityID:   inc.ID.String(),
+		GroupID:    groupID,
+		Title:      incTitle,
+		Model:      cmp.Or(displayModel, baseModel),
+	})
+	defer tracker.End()
+	worker.upsertSessionBinding(ctx, inc.ID, groupID, "enrichment", enrichSID, evKey, profileTriageEnrichment, displayModel, aisessionbinding.StatusActive)
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	ledger := newEvidenceLedger()
+	ledger.RestoreFromVerdict(baseVerdict)
+	timing := &runTiming{}
+	active := &activeTriageSession{
+		engine:      worker,
+		runCtx:      runCtx,
+		ledger:      ledger,
+		timing:      timing,
+		tracker:     tracker,
+		cancelRunFn: cancelRun,
+	}
+	activeTriageSessions.Store(enrichSID, active)
+	defer activeTriageSessions.Delete(enrichSID)
+
+	e.Runtime.RegisterSessionValidator(enrichSID, func(_ context.Context, rawOutput any, valCtx solarisagent.TurnValidationContext) (solarisagent.ValidationVerdict, error) {
+		if valCtx.ProfileKey == profileTriageSpecialist {
+			return validateSpecialistOutput(ledger, rawOutput), nil
+		}
+		m := normalizeJSONMap(rawOutput)
+		if strings.TrimSpace(strVal(m["summary_addendum"])) == "" {
+			return solarisagent.ValidationVerdict{Accepted: false, Feedback: "summary_addendum 不能为空", Code: "enrichment-invalid"}, nil
+		}
+		return solarisagent.ValidationVerdict{Accepted: true, NormalizedOutput: m}, nil
+	})
+	defer e.Runtime.UnregisterSessionValidator(enrichSID)
+
+	e.Runtime.RegisterSessionSpawnResolver(enrichSID, func(_ context.Context, spawnCtx solarisagent.SpawnResolveContext) (*solarisagent.SpawnResolution, error) {
+		if spawnCtx.ProfileID != profileTriageSpecialist {
+			return nil, fmt.Errorf("深度增强仅允许委派 %s", profileTriageSpecialist)
+		}
+		return &solarisagent.SpawnResolution{Metadata: solarisagent.InheritMetadata(), Model: modelKey}, nil
+	})
+	defer e.Runtime.UnregisterSessionSpawnResolver(enrichSID)
+
+	ws, err := forked.Watch(runCtx, solarisagent.WatchOptions{ConversationID: ""})
+	if err != nil {
+		return err
+	}
+	defer ws.Close()
+
+	prompt := fmt.Sprintf("【Tier 1 初判交接摘要】\n%s\n\n【当前初判结论】\n%s\n\n请基于以上线索执行跨主机扩散狩猎、持久化核查与反证复核，完成后调用 submit_turn_output 提交结构化增强结论。",
+		cmp.Or(seed, "（无额外交接摘要）"),
+		string(baseVerdict),
+	)
+	behaviors := []solarisagent.DirectiveBehavior{solarisagent.BehaviorMessage(prompt)}
+	if eff := strings.TrimSpace(cat.ReasoningEffort); eff != "" {
+		behaviors = append(behaviors, solarisagent.BehaviorEffort(solarisagent.Set(eff)))
+	}
+	if _, err := forked.Directive(runCtx, "enrichment", solarisagent.DirectiveOptions{
+		Control:   solarisagent.DirectiveFollowUp,
+		Behaviors: behaviors,
+	}); err != nil {
+		return err
+	}
+
+	var outMap map[string]any
+	for ev, wErr := range ws.Events(runCtx) {
+		if wErr != nil {
+			return wErr
+		}
+		tracker.IngestWatchEvent(ev)
+		evType, _ := ev["type"].(string)
+		convID, _ := ev["conversationId"].(string)
+		switch evType {
+		case solarisagent.WatchEventTypeUsage:
+			if ue, ok := airuntime.ParseWatchUsageEvent(ev, "triage", enrichSID); ok {
+				e.Runtime.EmitUsage(ue, nil)
+			}
+		case solarisagent.WatchEventTypeTurnCompleted:
+			if convID == "enrichment" {
+				outMap = normalizeJSONMap(ev["output"])
+				goto DONE
+			}
+		case solarisagent.WatchEventTypeTurnFailed, solarisagent.WatchEventTypeTurnCancelled:
+			if convID == "enrichment" {
+				return fmt.Errorf("enrichment 轮次异常结束: %v", ev["code"])
+			}
+		}
+	}
+DONE:
+	worker.upsertSessionBinding(ctx, inc.ID, groupID, "enrichment", enrichSID, evKey, profileTriageEnrichment, displayModel, aisessionbinding.StatusArchived)
+	if len(outMap) == 0 {
+		return nil
+	}
+
+	return e.commitEnrichmentOutcome(ctx, inc.ID, groupID, enrichSID, evKey, displayModel, outMap)
+}
+
+func (e *Engine) commitEnrichmentOutcome(
+	ctx context.Context,
+	incID uuid.UUID,
+	groupID *uuid.UUID,
+	enrichSID string,
+	evKey string,
+	model string,
+	enrichOut map[string]any,
+) error {
+	tx, err := e.DB.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	inc, err := tx.Incident.Get(ctx, incID)
+	if err != nil {
+		return err
+	}
+	// 若人工在增强期间已结案或人工接管锁定，不覆写事件结论。
+	if (inc.Status != "open" && inc.Status != "triaged") || (inc.Work != nil && inc.Work.ManualLock) {
+		return nil
+	}
+
+	merged := normalizeJSONMap(inc.AiVerdict)
+	if merged == nil {
+		merged = map[string]any{}
+	}
+	prevVerdict := strVal(merged["verdict"])
+	changed, _ := enrichOut["verdict_changed"].(bool)
+	newVerdict := prevVerdict
+	downgradeSrc := ""
+
+	if rc, ok := enrichOut["revised_confidence"].(float64); ok && rc > 0 {
+		merged["confidence"] = rc
+	}
+	if changed {
+		if rv := strVal(enrichOut["revised_verdict"]); rv != "" {
+			newVerdict = rv
+			merged["verdict"] = rv
+		}
+		if (prevVerdict == "malicious" || prevVerdict == "suspicious") && newVerdict == "benign" {
+			downgradeSrc = "enrichment"
+			merged["downgrade_source"] = downgradeSrc
+		}
+	}
+
+	if add := strings.TrimSpace(strVal(enrichOut["summary_addendum"])); add != "" {
+		baseSum := strings.TrimSpace(strVal(merged["summary"]))
+		merged["summary"] = baseSum + "\n\n【深度增强核查】" + add
+	}
+	merged["enrichment"] = map[string]any{
+		"session_id":           enrichSID,
+		"model":                model,
+		"blast_radius":         enrichOut["blast_radius"],
+		"persistence_findings": enrichOut["persistence_findings"],
+		"counter_evidence":     enrichOut["counter_evidence"],
+		"updated_at":           time.Now().UTC().Format(time.RFC3339),
+	}
+
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return err
+	}
+
+	upd := tx.Incident.UpdateOneID(inc.ID).
+		Where(incident.StatusIn("open", "triaged")).
+		SetAiVerdict(encoded)
+	if prevVerdict == "benign" && newVerdict != "benign" {
+		upd.ClearNotifiedAt()
+	}
+	if err := upd.Exec(ctx); err != nil {
+		return err
+	}
+
+	note := "告警后异步深度增强核查"
+	if blast, ok := enrichOut["blast_radius"].([]any); ok && len(blast) > 0 {
+		note = fmt.Sprintf("深度增强发现 %d 条跨主机扩散/同源线索", len(blast))
+	}
+	rev, err := RecordVerdictRevision(ctx, tx.Client(), RevisionInput{
+		IncidentID:       inc.ID,
+		Source:           verdictrevision.SourceEnrichment,
+		Actor:            model,
+		SolarisSessionID: enrichSID,
+		EvidenceKey:      evKey,
+		VerdictJSON:      encoded,
+		Note:             note,
+		DowngradeSource:  downgradeSrc,
+	})
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+
+	e.Runtime.Telemetry().Publish(airuntime.TelemetryEvent{
+		Type:    "verdict.revised",
+		GroupID: groupID,
+		Data: map[string]any{
+			"incidentId":    inc.ID.String(),
+			"revisionNo":    rev.RevisionNo,
+			"source":        string(verdictrevision.SourceEnrichment),
+			"prevVerdict":   prevVerdict,
+			"newVerdict":    newVerdict,
+			"changeSummary": rev.ChangeSummary,
+		},
+	})
+	slog.Info("告警后异步深度增强完成", "incident", inc.ID, "rev", rev.RevisionNo, "changed", changed, "verdict", newVerdict)
+	return nil
+}
+
+func strVal(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func shortEvidenceHash(evKey string) string {
+	if len(evKey) <= 12 {
+		return cmp.Or(evKey, "v1")
+	}
+	return evKey[len(evKey)-12:]
+}

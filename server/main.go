@@ -32,6 +32,7 @@ import (
 	"openxdr/server/internal/aiconf"
 	"openxdr/server/internal/aijob"
 	"openxdr/server/internal/airuntime"
+	"openxdr/server/internal/aiskills"
 	"openxdr/server/internal/api"
 	"openxdr/server/internal/assetmap"
 	"openxdr/server/internal/assetretire"
@@ -127,6 +128,16 @@ func main() {
 		defer cancel()
 		_ = aiRT.Close(cctx)
 	}()
+	skillMgr, skillErr := aiskills.New(ctx, client, aiRT, os.Getenv("NATS_URL"))
+	if skillErr != nil {
+		slog.Warn("初始化 AI 策略与 Skill 管理器失败，将跳过按需 Skill 加载", "err", skillErr)
+	} else {
+		defer func() {
+			cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			skillMgr.Close(cctx)
+		}()
+	}
 	intelStore, intelFeeds := startIntel(ctx, db, client, func(ctx context.Context) string { return aiConf.Get(ctx).AbuseCHKey })
 
 	rulesPath := getenv("RULES_PATH", "../rules")
@@ -161,7 +172,7 @@ func main() {
 	closureReviewer.Timeout = reviewTimeout
 	closureReviewer.Rules = rules.Rules
 	closureReviewer.Suppress = suppressions
-	startAnalytics(ctx, db, client, rules, suppressions, suppressionReviewer)
+	startAnalytics(ctx, db, client, rules, suppressions, suppressionReviewer, aiRT)
 
 	// 研判与资产标注共用一个端点与模型，每次调用按当时的配置，用量按用途分开记
 	llmFor := func(feature string) *triage.LLM { return newLLM(client, conf, feature) }
@@ -212,6 +223,19 @@ func main() {
 	}
 	grpcServer, dists := startGRPC(db, client, hub, suppressions, events, sshKeysSvc)
 	triageEngine.EndpointEvidence = chat.CollectEndpointEvidence
+	chat.Triage = triageEngine
+	chat.SkillManager = skillMgr
+	if nodeRouter, rErr := airuntime.NewSessionNodeRouter(os.Getenv("NATS_URL"), aiRT.Accessor().NodeID()); rErr != nil {
+		slog.Warn("初始化跨节点 AI 会话 NATS 路由器失败，降级单机本地直调", "err", rErr)
+	} else {
+		if hErr := nodeRouter.RegisterHandler(func(hCtx context.Context, req airuntime.NodeSessionRequest) (any, error) {
+			return agentchat.HandleLocalNodeSession(hCtx, triageEngine, aiRT, req)
+		}); hErr != nil {
+			slog.Warn("注册跨节点 AI 会话处理器失败", "err", hErr)
+		}
+		chat.NodeRouter = nodeRouter
+		defer nodeRouter.Close()
+	}
 	chat.ReviewFinding = (&findingreview.Reviewer{
 		DB:      client,
 		Runtime: aiRT,
@@ -434,7 +458,7 @@ func startIntel(ctx context.Context, db *sql.DB, client *ent.Client, authKey fun
 }
 
 // startAnalytics 关联、UEBA、外联心跳、保留期清理与自动结案等单活后台任务。
-func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, suppressions *suppress.Store, reviewer *suppressreview.Reviewer) {
+func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, suppressions *suppress.Store, reviewer *suppressreview.Reviewer, aiRT *airuntime.Runtime) {
 	correlator := &correlate.Engine{
 		DB:            client,
 		SQL:           db,
@@ -469,13 +493,17 @@ func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules s
 	}
 
 	janitorEngine := &janitor.Janitor{
-		SQL:          db,
-		DB:           client,
-		Retention:    time.Duration(getenvInt("RETENTION_DAYS", 30)) * 24 * time.Hour,
-		Interval:     time.Duration(getenvInt("RETENTION_INTERVAL_MINUTES", 60)) * time.Minute,
-		GapRetention: time.Duration(getenvInt("TEMPORAL_GAP_RETENTION_DAYS", 30)) * 24 * time.Hour,
+		SQL:             db,
+		DB:              client,
+		Retention:       time.Duration(getenvInt("RETENTION_DAYS", 30)) * 24 * time.Hour,
+		Interval:        time.Duration(getenvInt("RETENTION_INTERVAL_MINUTES", 60)) * time.Minute,
+		GapRetention:    time.Duration(getenvInt("TEMPORAL_GAP_RETENTION_DAYS", 30)) * 24 * time.Hour,
+		AIRuntime:       aiRT,
+		SessionMaxBytes: int64(getenvInt("SOLARIS_SESSION_MAX_MB", 2048)) * 1024 * 1024,
 	}
 	go cluster.RunLeader(ctx, db, "janitor", janitorEngine.Run)
+	// 多节点下每个节点持有自己的 SOLARIS_DATA_DIR，独立执行本机归档会话 TTL/LRU 回收
+	go janitorEngine.RunLocalAISessionSweeper(ctx)
 	// 事件日分区预建与保留期退役无关：RETENTION_DAYS=0 也要按天建分区
 	partitions := &eventpart.Maintainer{DB: db, Interval: time.Hour}
 	go cluster.RunLeader(ctx, db, "event-partitions", partitions.Run)
@@ -627,13 +655,16 @@ func startAssetMap(ctx context.Context, db *sql.DB, client *ent.Client, llmFor f
 // startTriage 研判引擎：AI 带只读调查工具逐个研判 incident。结论驱动的处置在自主响应引擎里（containment/verdict.go）
 func startTriage(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, llmFor func(string) *triage.LLM, aiRT *airuntime.Runtime) *triage.Engine {
 	return &triage.Engine{
-		DB:       client,
-		SQL:      db,
-		Rules:    rules,
-		LLM:      llmFor("triage"),
-		Runtime:  aiRT,
-		Interval: time.Duration(getenvInt("AI_INTERVAL_SECONDS", 30)) * time.Second,
-		Cooldown: time.Duration(getenvInt("AI_RETRIAGE_COOLDOWN_MINUTES", 30)) * time.Minute,
+		DB:                  client,
+		SQL:                 db,
+		Rules:               rules,
+		LLM:                 llmFor("triage"),
+		Runtime:             aiRT,
+		SessionTTL:          time.Duration(max(getenvInt("SOLARIS_SESSION_TTL_DAYS", 14), 1)) * 24 * time.Hour,
+		EvidenceGateEnabled: getenv("TRIAGE_COMPLETION_GATE", "true") == "true",
+		EnrichmentEnabled:   getenv("TRIAGE_ASYNC_ENRICHMENT", "true") == "true",
+		Interval:            time.Duration(getenvInt("AI_INTERVAL_SECONDS", 30)) * time.Second,
+		Cooldown:            time.Duration(getenvInt("AI_RETRIAGE_COOLDOWN_MINUTES", 30)) * time.Minute,
 	}
 }
 

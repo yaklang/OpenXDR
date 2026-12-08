@@ -52,6 +52,12 @@ type Service struct {
 	Runtime Runner
 	// AIRuntime 统一 Solaris AI 运行时；非空且未显式注入旧 Runner 时，助手与定时任务全程走进程内 Solaris 引擎。
 	AIRuntime *airuntime.Runtime
+	// Triage 研判引擎引用，供 Copilot 三态调度（probe / followup / fork_explore）本地直连复用。
+	Triage *triage.Engine
+	// NodeRouter 多节点 NATS 会话路由器（单机模式直接本地直调）。
+	NodeRouter *airuntime.SessionNodeRouter
+	// SkillManager L1' 组织防御策略与 L2/L3 Skill 热管理服务（可选）。
+	SkillManager any
 	// SandboxExec 反转后的离线断网沙箱客户端（SANDBOX_URL），非空时作为延迟工具 sandbox_exec 暴露给模型。
 	SandboxExec *sandboxexec.Client
 	// Sandboxed 旧版远端沙箱标记（仅在使用旧 Runtime 兼容模式时有效）。
@@ -101,6 +107,8 @@ type Service struct {
 	liveSessions sync.Map
 	// taskBoardCache 最近完成会话的 TaskBoard 轻量缓存（键：AgentSession.ID）
 	taskBoardCache sync.Map
+	// lastContextSig 记录每条 Copilot 会话最近一次懒注入的焦点对象签名（保护 Prefix KV Cache）
+	lastContextSig sync.Map
 	// running 后台运行中的对话：停机时等它们把终态写完再退出
 	running sync.WaitGroup
 }
@@ -918,6 +926,8 @@ func (s *Service) tools(ctx context.Context, group uuid.UUID) []piruntime.Tool {
 		{Name: "forget", Description: forgetDescription, Parameters: forgetParameters},
 		{Name: "suppress", Description: suppressDescription, Parameters: suppressParameters},
 		{Name: "propose_close", Description: proposeCloseDescription, Parameters: proposeCloseParameters},
+		{Name: "inspect_entity_sessions", Description: inspectEntitySessionsDescription, Parameters: inspectEntitySessionsParameters},
+		{Name: "dispatch_entity_session", Description: dispatchEntitySessionDescription, Parameters: dispatchEntitySessionParameters},
 		// 各类会话都注册，定时任务里调用由平台拒绝并说明原因，不让沙箱桥只报一句"不允许"
 		{Name: "ignore", Description: ignoreDescription, Parameters: ignoreParameters},
 		reportTool,
@@ -937,7 +947,7 @@ func (s *Service) tool(ctx context.Context, session *ent.AgentSession, who comma
 	session = current
 	decision, decisionErr := findings.DecisionForSession(ctx, s.DB, session)
 	// 已撤销的委托仍可查原回执和报告，但不能继续制造副作用。
-	if decisionErr != nil && name != "command_status" && name != "report" && name != "query" && name != "memories" && name != "sandbox_exec" {
+	if decisionErr != nil && name != "command_status" && name != "report" && name != "query" && name != "memories" && name != "sandbox_exec" && name != "inspect_entity_sessions" {
 		return "", decisionErr
 	}
 	switch name {
@@ -1064,6 +1074,10 @@ func (s *Service) tool(ctx context.Context, session *ent.AgentSession, who comma
 		return s.suppress(ctx, session, args)
 	case "propose_close":
 		return s.proposeClose(ctx, session, args)
+	case "inspect_entity_sessions":
+		return s.inspectEntitySessions(ctx, session, args)
+	case "dispatch_entity_session":
+		return s.dispatchEntitySession(ctx, session, args)
 	case "query":
 		var body struct {
 			SQL string `json:"sql"`
