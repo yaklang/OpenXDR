@@ -485,8 +485,16 @@ server 全部通过环境变量配置，均有默认值：
 | `CORRELATE_MAX_GRAPH_NODES` | `500` | 单个事件图节点上限 |
 | `CORRELATE_RECUR_HOURS` | `24`（0 关闭） | 同资产同规则同实体的复发并回未结案事件的最长跨度（从事件创建起算） |
 | `CORRELATE_RECUR_COARSE` | `1` | 进程类告警的复发再按粗键归并：同用户、同父进程映像、同映像，命令行不同也并；解释器与命令包装器仍只按完整命令行，首次出现（`xdr:new-process`）按主机+用户+父进程并。0 关闭 |
-| `AI_MODEL` | 空（不启用） | 事件研判与资产标注的模型名。**`AI_*`、`PI_MODEL`、`VT_API_KEY`、`IPINFO_PTR`、`VT_ALERT_MIN_ENGINES` 也能在控制台「系统设置 → AI 模型 / 外部情报」里改**，保存过的项以控制台为准、十几秒内全集群生效，环境变量只是首次部署的默认值；控制台保存的密钥用 `HOST_CREDENTIAL_KEY` 加密，没配这把钥匙时只能用环境变量提供密钥 |
-| `AI_TEMPLATE_NO_THINKING` | `false` | 自部署 vLLM 使用无法识别的模型名（如 `/model`）时设为 `true`，对请求关闭思考的调用（含本机 runner 的 Pi 会话，不含沙箱会话）同时发送 `thinking=false` 与 `enable_thinking=false` 模板参数。已识别模型沿用原协议；不影响未请求关闭思考的调用。仅支持环境变量，修改后需重建 server 容器；单机、安装版、HA 与 cluster Compose 均透传 |
+| `AI_MODEL` | 空（不启用） | 事件研判与资产标注的模型名。**`AI_*`、`PI_MODEL`、`AI_PROTOCOL`、`AI_REASONING_EFFORT`、`VT_API_KEY`、`IPINFO_PTR`、`VT_ALERT_MIN_ENGINES` 也能在控制台「系统设置 → AI 模型 / 外部情报」里改**，保存过的项以控制台为准、十几秒内全集群生效，环境变量只是首次部署的默认值；控制台保存的密钥用 `HOST_CREDENTIAL_KEY` 加密，没配这把钥匙时只能用环境变量提供密钥 |
+| `AI_PROTOCOL` | 空（`chat-completions`） | 主模型线协议：`chat-completions` / `openai-responses` / `anthropic-messages`；各备用供应商也可独立配置 |
+| `AI_REASONING_EFFORT` | 空 | 思考模型推理力度（`low` / `medium` / `high` / `none`） |
+| `AI_VISION_MODEL` | 空（回退 `AI_MODEL`） | 文档导入截图/扫描件解析使用的视觉模型 |
+| `AI_OUTPUT_LIMIT_FIELD` | 空（`max_tokens`） | 可选设为 `max_completion_tokens` 以适配部分推理模型端点 |
+| `AI_USE_ENV_PROXY` | `false` | 默认不走 `HTTP_PROXY`（防止内网 LLM 端点被误代理）；需经环境代理访问外部模型时设为 `true` |
+| `SOLARIS_DATA_DIR` | `./data/solaris`（容器 `/var/lib/openxdr/solaris`） | Go 进程内 Solaris AI 运行时持久卷目录（保存交互式会话分支、TaskBoard 与工具大产物），`docker-compose.yml` 默认挂载命名卷 `solarisdata` |
+| `NODE_ID` | 空（按节点自动生成） | 当前 server 节点标识，用于交互式 AI 会话单节点归属（`owner_node_id`）跨节点 Fail-Closed 冲突保护 |
+| `TASK_DELEGATION_MIN_ASSETS` | `10` | 大组定时任务自动启用并行只读子巡检员（最多 4 个并行分片）的活跃主机数门槛；设为 `0` 关闭 |
+| `AI_TEMPLATE_NO_THINKING` | `false` | 自部署 vLLM 使用无法识别的模型名（如 `/model`）时设为 `true`，对请求关闭思考的调用同时发送 `thinking=false` 与 `enable_thinking=false` 模板参数。仅支持环境变量，修改后需重建 server 容器 |
 | `AI_BASE_URL` | `http://localhost:11434/v1` | OpenAI 兼容端点 |
 | `AI_TIMEOUT_SECONDS` | `300` | 单次模型请求超时。自部署模型推理慢（开着思考、多人共用）就调大，如 900；推理没在超时内跑完不算研判失败，稍后用同样的上下文重试 |
 | `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` | 已研判的事件又并入普通新证据时，距上次研判至少隔这么久才重研判，冷却期内的新告警到期一次带上；级别升高或头一回出现情报命中、凭据窃取等高危类告警时不等。默认 30：生产上被系统例行变更反复并入的事件每几分钟来一批告警，不限流时一天能被重研判几十次、把慢模型的研判名额占满；30 分钟把它压到每小时至多两次，又不至于让真实攻击的后续动作晚太久才被重新定性（升级类本来就立即重判）。只认环境变量，控制台不可改 |
@@ -537,9 +545,9 @@ server 全部通过环境变量配置，均有默认值：
 | `UEBA_LEARNING_DAYS` | `7` | 首次出现检测的按资产学习期 |
 | `BEACON_ENABLED` | `1` | 外联心跳检测（新出现的规律公网外联），0 关闭 |
 | `COLLECTOR_DROP_ALERT` | `1000` | 一分钟内丢弃这么多事件就推「采集异常」，0 不看丢事件；采集器降级或缓存写不进去照常推送 |
-| `PI_MAX_OUTPUT_TOKENS` | `32768` | Pi 每次模型调用的输出上限（含思考），1–65536，本机 runner 与沙箱共用；不合法时 server 拒绝启动。模型服务因上下文或输出上限较小报 400 时调小（旧版默认安装是 8192）。仅支持环境变量 |
-| `PI_CONTEXT_WINDOW` | `0` | 模型的上下文窗口（token）：0 用默认值（本机 runner 128000，沙箱 131072），或 16384–4194304；不合法时 server 启动失败。应与模型服务的实际上限一致：设大了，服务端可能拒绝请求；设小了，会更早折叠或压缩历史。本机 runner 为回复预留 `PI_MAX_OUTPUT_TOKENS`（最多窗口的四分之一），放不下时先折叠较早的工具结果，再从最早的开始整轮省略，仍放不下就报错 |
-| `PI_HISTORY_FOLD_KB` | `64` | Pi 会话历史超过这么多 KB 时折叠较早的工具结果再发给模型，0 不折叠 |
+| `PI_MAX_OUTPUT_TOKENS` | `32768` | AI 助手与预设任务每次模型调用的输出上限（含思考），1–65536；不合法时 server 拒绝启动。模型服务因上下文或输出上限较小报 400 时调小。仅支持环境变量 |
+| `PI_CONTEXT_WINDOW` | `0` | 模型的上下文窗口（token）：0 用默认值（128000），或 16384–4194304；不合法时 server 启动失败。应与模型服务的实际上限一致，超限时由 Solaris 自动压缩较早上下文 |
+| `PI_HISTORY_FOLD_KB` | `64` | 兼容参数：旧历史超过这么多 KB 时的折叠阈值（Solaris 原生会话优先按上下文窗口自动压缩） |
 | `VULN_SYNC_HOURS` | `24` | 漏洞库（OSV）同步周期，0 关闭 |
 | `VULN_OSV_URL` | `https://osv-vulnerabilities.storage.googleapis.com` | OSV 下载地址，可指向内网镜像 |
 | `VULN_DIR` | 空 | 离线漏洞库目录（放 `Debian.zip`、`Ubuntu.zip`），设置后不联网 |

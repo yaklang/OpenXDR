@@ -13,6 +13,7 @@ import (
 	"openxdr/server/ent"
 	entevent "openxdr/server/ent/event"
 	"openxdr/server/internal/aijob"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/eventai"
 	"openxdr/server/internal/eventarchive"
@@ -63,7 +64,11 @@ var EventAIPaths = []string{"GET /api/events/{id}/related", "GET /api/events/{id
 // conn 是冷归档读取连接，遵循与 /api/events 相同的闸门（EVENT_ARCHIVE_READ，由 main.go 接线）：
 // 热表查不到这条日志时按 id 经 eventarchive.Locate 找冷事件。只读——不自动物化回热表、
 // 不自动 pin，把冷事件变成受保护证据要走 restore + 人工/研判流程。
-func EventAI(db *ent.Client, conn *sql.DB, llm *triage.LLM) http.Handler {
+func EventAI(db *ent.Client, conn *sql.DB, llm *triage.LLM, rt ...*airuntime.Runtime) http.Handler {
+	var runtime *airuntime.Runtime
+	if len(rt) > 0 {
+		runtime = rt[0]
+	}
 	mux := http.NewServeMux()
 	load := func(w http.ResponseWriter, r *http.Request) (*ent.Event, []eventai.Group, bool, bool) {
 		s, ok := requireScope(w, r, db, "viewer")
@@ -127,7 +132,8 @@ func EventAI(db *ent.Client, conn *sql.DB, llm *triage.LLM) http.Handler {
 		writeJSON(w, aijob.ViewOf(j))
 	})
 	mux.HandleFunc("POST /api/events/{id}/explain", func(w http.ResponseWriter, r *http.Request) {
-		if !llm.Enabled() {
+		useRuntime := runtime != nil && runtime.Configured(r.Context(), false)
+		if !useRuntime && (llm == nil || !llm.Enabled()) {
 			http.Error(w, "未配置研判与标注模型，无法解读", http.StatusServiceUnavailable)
 			return
 		}
@@ -159,10 +165,18 @@ func EventAI(db *ent.Client, conn *sql.DB, llm *triage.LLM) http.Handler {
 		}
 		// 结果与模型输入共用同一份覆盖事实（单一来源）；lang 是原始查询值，
 		// variant 里并进的覆盖契约版本不参与 Messages 的语言判断
+		lang := r.URL.Query().Get("lang")
 		archive := archiveScopeOf(fromArchive)
-		system, user := eventai.Messages(e, host, groups, r.URL.Query().Get("lang"), eventai.HotOnlyCoverage)
 		// 已有一次在跑（别的标签页或节点刚发起）时 Start 返回那一次，照样轮询它
 		j, _, err := aijob.Start(r.Context(), db, k, func(ctx context.Context) (any, error) {
+			if useRuntime {
+				parsed, err := eventai.ExplainWithRuntime(ctx, runtime, e, host, groups, lang, eventai.HotOnlyCoverage)
+				if err != nil {
+					return nil, err
+				}
+				return explainResult{Explanation: parsed, Archive: archive}, nil
+			}
+			system, user := eventai.Messages(e, host, groups, lang, eventai.HotOnlyCoverage)
 			reply, err := llm.Chat(ctx, []triage.Message{{Role: "system", Content: system}, {Role: "user", Content: user}}, nil)
 			if err != nil {
 				return nil, fmt.Errorf("模型调用失败：%w", err)

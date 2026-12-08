@@ -191,6 +191,20 @@ func (_c *AgentSessionCreate) SetNillableCancelRequestedAt(v *time.Time) *AgentS
 	return _c
 }
 
+// SetOwnerNodeID sets the "owner_node_id" field.
+func (_c *AgentSessionCreate) SetOwnerNodeID(v string) *AgentSessionCreate {
+	_c.mutation.SetOwnerNodeID(v)
+	return _c
+}
+
+// SetNillableOwnerNodeID sets the "owner_node_id" field if the given value is not nil.
+func (_c *AgentSessionCreate) SetNillableOwnerNodeID(v *string) *AgentSessionCreate {
+	if v != nil {
+		_c.SetOwnerNodeID(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *AgentSessionCreate) SetID(v uuid.UUID) *AgentSessionCreate {
 	_c.mutation.SetID(v)
@@ -375,6 +389,10 @@ func (_c *AgentSessionCreate) createSpec() (*AgentSession, *sqlgraph.CreateSpec)
 	if value, ok := _c.mutation.CancelRequestedAt(); ok {
 		_spec.SetField(agentsession.FieldCancelRequestedAt, field.TypeTime, value)
 		_node.CancelRequestedAt = &value
+	}
+	if value, ok := _c.mutation.OwnerNodeID(); ok {
+		_spec.SetField(agentsession.FieldOwnerNodeID, field.TypeString, value)
+		_node.OwnerNodeID = &value
 	}
 	return _node, _spec
 }

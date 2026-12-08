@@ -14,14 +14,17 @@ import (
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/group"
 	"openxdr/server/ent/hostcredential"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/triage"
 )
 
 type Service struct {
-	LLM       *triage.LLM
-	VisionLLM *triage.LLM
-	DB        *ent.Client
-	Vault     *Vault
+	Runtime     *airuntime.Runtime
+	VisionModel string
+	LLM         *triage.LLM
+	VisionLLM   *triage.LLM
+	DB          *ent.Client
+	Vault       *Vault
 }
 
 func binding(c *ent.HostCredential) string {

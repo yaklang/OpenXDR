@@ -960,20 +960,26 @@ func (m *AIJobMutation) ResetEdge(name string) error {
 // AIUsageMutation represents an operation that mutates the AIUsage nodes in the graph.
 type AIUsageMutation struct {
 	config
-	op            Op
-	typ           string
-	id            *uuid.UUID
-	ts            *time.Time
-	feature       *string
-	model         *string
-	input         *int
-	addinput      *int
-	output        *int
-	addoutput     *int
-	clearedFields map[string]struct{}
-	done          bool
-	oldValue      func(context.Context) (*AIUsage, error)
-	predicates    []predicate.AIUsage
+	op             Op
+	typ            string
+	id             *uuid.UUID
+	ts             *time.Time
+	feature        *string
+	model          *string
+	input          *int
+	addinput       *int
+	output         *int
+	addoutput      *int
+	cache_read     *int
+	addcache_read  *int
+	cache_write    *int
+	addcache_write *int
+	reasoning      *int
+	addreasoning   *int
+	clearedFields  map[string]struct{}
+	done           bool
+	oldValue       func(context.Context) (*AIUsage, error)
+	predicates     []predicate.AIUsage
 }
 
 var _ ent.Mutation = (*AIUsageMutation)(nil)
@@ -1300,6 +1306,174 @@ func (m *AIUsageMutation) ResetOutput() {
 	m.addoutput = nil
 }
 
+// SetCacheRead sets the "cache_read" field.
+func (m *AIUsageMutation) SetCacheRead(i int) {
+	m.cache_read = &i
+	m.addcache_read = nil
+}
+
+// CacheRead returns the value of the "cache_read" field in the mutation.
+func (m *AIUsageMutation) CacheRead() (r int, exists bool) {
+	v := m.cache_read
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCacheRead returns the old "cache_read" field's value of the AIUsage entity.
+// If the AIUsage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AIUsageMutation) OldCacheRead(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCacheRead is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCacheRead requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCacheRead: %w", err)
+	}
+	return oldValue.CacheRead, nil
+}
+
+// AddCacheRead adds i to the "cache_read" field.
+func (m *AIUsageMutation) AddCacheRead(i int) {
+	if m.addcache_read != nil {
+		*m.addcache_read += i
+	} else {
+		m.addcache_read = &i
+	}
+}
+
+// AddedCacheRead returns the value that was added to the "cache_read" field in this mutation.
+func (m *AIUsageMutation) AddedCacheRead() (r int, exists bool) {
+	v := m.addcache_read
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCacheRead resets all changes to the "cache_read" field.
+func (m *AIUsageMutation) ResetCacheRead() {
+	m.cache_read = nil
+	m.addcache_read = nil
+}
+
+// SetCacheWrite sets the "cache_write" field.
+func (m *AIUsageMutation) SetCacheWrite(i int) {
+	m.cache_write = &i
+	m.addcache_write = nil
+}
+
+// CacheWrite returns the value of the "cache_write" field in the mutation.
+func (m *AIUsageMutation) CacheWrite() (r int, exists bool) {
+	v := m.cache_write
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCacheWrite returns the old "cache_write" field's value of the AIUsage entity.
+// If the AIUsage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AIUsageMutation) OldCacheWrite(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCacheWrite is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCacheWrite requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCacheWrite: %w", err)
+	}
+	return oldValue.CacheWrite, nil
+}
+
+// AddCacheWrite adds i to the "cache_write" field.
+func (m *AIUsageMutation) AddCacheWrite(i int) {
+	if m.addcache_write != nil {
+		*m.addcache_write += i
+	} else {
+		m.addcache_write = &i
+	}
+}
+
+// AddedCacheWrite returns the value that was added to the "cache_write" field in this mutation.
+func (m *AIUsageMutation) AddedCacheWrite() (r int, exists bool) {
+	v := m.addcache_write
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCacheWrite resets all changes to the "cache_write" field.
+func (m *AIUsageMutation) ResetCacheWrite() {
+	m.cache_write = nil
+	m.addcache_write = nil
+}
+
+// SetReasoning sets the "reasoning" field.
+func (m *AIUsageMutation) SetReasoning(i int) {
+	m.reasoning = &i
+	m.addreasoning = nil
+}
+
+// Reasoning returns the value of the "reasoning" field in the mutation.
+func (m *AIUsageMutation) Reasoning() (r int, exists bool) {
+	v := m.reasoning
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReasoning returns the old "reasoning" field's value of the AIUsage entity.
+// If the AIUsage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AIUsageMutation) OldReasoning(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReasoning is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReasoning requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReasoning: %w", err)
+	}
+	return oldValue.Reasoning, nil
+}
+
+// AddReasoning adds i to the "reasoning" field.
+func (m *AIUsageMutation) AddReasoning(i int) {
+	if m.addreasoning != nil {
+		*m.addreasoning += i
+	} else {
+		m.addreasoning = &i
+	}
+}
+
+// AddedReasoning returns the value that was added to the "reasoning" field in this mutation.
+func (m *AIUsageMutation) AddedReasoning() (r int, exists bool) {
+	v := m.addreasoning
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetReasoning resets all changes to the "reasoning" field.
+func (m *AIUsageMutation) ResetReasoning() {
+	m.reasoning = nil
+	m.addreasoning = nil
+}
+
 // Where appends a list predicates to the AIUsageMutation builder.
 func (m *AIUsageMutation) Where(ps ...predicate.AIUsage) {
 	m.predicates = append(m.predicates, ps...)
@@ -1334,7 +1508,7 @@ func (m *AIUsageMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AIUsageMutation) Fields() []string {
-	fields := make([]string, 0, 5)
+	fields := make([]string, 0, 8)
 	if m.ts != nil {
 		fields = append(fields, aiusage.FieldTs)
 	}
@@ -1349,6 +1523,15 @@ func (m *AIUsageMutation) Fields() []string {
 	}
 	if m.output != nil {
 		fields = append(fields, aiusage.FieldOutput)
+	}
+	if m.cache_read != nil {
+		fields = append(fields, aiusage.FieldCacheRead)
+	}
+	if m.cache_write != nil {
+		fields = append(fields, aiusage.FieldCacheWrite)
+	}
+	if m.reasoning != nil {
+		fields = append(fields, aiusage.FieldReasoning)
 	}
 	return fields
 }
@@ -1368,6 +1551,12 @@ func (m *AIUsageMutation) Field(name string) (ent.Value, bool) {
 		return m.Input()
 	case aiusage.FieldOutput:
 		return m.Output()
+	case aiusage.FieldCacheRead:
+		return m.CacheRead()
+	case aiusage.FieldCacheWrite:
+		return m.CacheWrite()
+	case aiusage.FieldReasoning:
+		return m.Reasoning()
 	}
 	return nil, false
 }
@@ -1387,6 +1576,12 @@ func (m *AIUsageMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldInput(ctx)
 	case aiusage.FieldOutput:
 		return m.OldOutput(ctx)
+	case aiusage.FieldCacheRead:
+		return m.OldCacheRead(ctx)
+	case aiusage.FieldCacheWrite:
+		return m.OldCacheWrite(ctx)
+	case aiusage.FieldReasoning:
+		return m.OldReasoning(ctx)
 	}
 	return nil, fmt.Errorf("unknown AIUsage field %s", name)
 }
@@ -1431,6 +1626,27 @@ func (m *AIUsageMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetOutput(v)
 		return nil
+	case aiusage.FieldCacheRead:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCacheRead(v)
+		return nil
+	case aiusage.FieldCacheWrite:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCacheWrite(v)
+		return nil
+	case aiusage.FieldReasoning:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReasoning(v)
+		return nil
 	}
 	return fmt.Errorf("unknown AIUsage field %s", name)
 }
@@ -1445,6 +1661,15 @@ func (m *AIUsageMutation) AddedFields() []string {
 	if m.addoutput != nil {
 		fields = append(fields, aiusage.FieldOutput)
 	}
+	if m.addcache_read != nil {
+		fields = append(fields, aiusage.FieldCacheRead)
+	}
+	if m.addcache_write != nil {
+		fields = append(fields, aiusage.FieldCacheWrite)
+	}
+	if m.addreasoning != nil {
+		fields = append(fields, aiusage.FieldReasoning)
+	}
 	return fields
 }
 
@@ -1457,6 +1682,12 @@ func (m *AIUsageMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedInput()
 	case aiusage.FieldOutput:
 		return m.AddedOutput()
+	case aiusage.FieldCacheRead:
+		return m.AddedCacheRead()
+	case aiusage.FieldCacheWrite:
+		return m.AddedCacheWrite()
+	case aiusage.FieldReasoning:
+		return m.AddedReasoning()
 	}
 	return nil, false
 }
@@ -1479,6 +1710,27 @@ func (m *AIUsageMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddOutput(v)
+		return nil
+	case aiusage.FieldCacheRead:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCacheRead(v)
+		return nil
+	case aiusage.FieldCacheWrite:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCacheWrite(v)
+		return nil
+	case aiusage.FieldReasoning:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddReasoning(v)
 		return nil
 	}
 	return fmt.Errorf("unknown AIUsage numeric field %s", name)
@@ -1521,6 +1773,15 @@ func (m *AIUsageMutation) ResetField(name string) error {
 		return nil
 	case aiusage.FieldOutput:
 		m.ResetOutput()
+		return nil
+	case aiusage.FieldCacheRead:
+		m.ResetCacheRead()
+		return nil
+	case aiusage.FieldCacheWrite:
+		m.ResetCacheWrite()
+		return nil
+	case aiusage.FieldReasoning:
+		m.ResetReasoning()
 		return nil
 	}
 	return fmt.Errorf("unknown AIUsage field %s", name)
@@ -1596,6 +1857,7 @@ type AgentSessionMutation struct {
 	subjects            *[]string
 	appendsubjects      []string
 	cancel_requested_at *time.Time
+	owner_node_id       *string
 	clearedFields       map[string]struct{}
 	done                bool
 	oldValue            func(context.Context) (*AgentSession, error)
@@ -2366,6 +2628,55 @@ func (m *AgentSessionMutation) ResetCancelRequestedAt() {
 	delete(m.clearedFields, agentsession.FieldCancelRequestedAt)
 }
 
+// SetOwnerNodeID sets the "owner_node_id" field.
+func (m *AgentSessionMutation) SetOwnerNodeID(s string) {
+	m.owner_node_id = &s
+}
+
+// OwnerNodeID returns the value of the "owner_node_id" field in the mutation.
+func (m *AgentSessionMutation) OwnerNodeID() (r string, exists bool) {
+	v := m.owner_node_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOwnerNodeID returns the old "owner_node_id" field's value of the AgentSession entity.
+// If the AgentSession object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AgentSessionMutation) OldOwnerNodeID(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOwnerNodeID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOwnerNodeID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOwnerNodeID: %w", err)
+	}
+	return oldValue.OwnerNodeID, nil
+}
+
+// ClearOwnerNodeID clears the value of the "owner_node_id" field.
+func (m *AgentSessionMutation) ClearOwnerNodeID() {
+	m.owner_node_id = nil
+	m.clearedFields[agentsession.FieldOwnerNodeID] = struct{}{}
+}
+
+// OwnerNodeIDCleared returns if the "owner_node_id" field was cleared in this mutation.
+func (m *AgentSessionMutation) OwnerNodeIDCleared() bool {
+	_, ok := m.clearedFields[agentsession.FieldOwnerNodeID]
+	return ok
+}
+
+// ResetOwnerNodeID resets all changes to the "owner_node_id" field.
+func (m *AgentSessionMutation) ResetOwnerNodeID() {
+	m.owner_node_id = nil
+	delete(m.clearedFields, agentsession.FieldOwnerNodeID)
+}
+
 // Where appends a list predicates to the AgentSessionMutation builder.
 func (m *AgentSessionMutation) Where(ps ...predicate.AgentSession) {
 	m.predicates = append(m.predicates, ps...)
@@ -2400,7 +2711,7 @@ func (m *AgentSessionMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AgentSessionMutation) Fields() []string {
-	fields := make([]string, 0, 15)
+	fields := make([]string, 0, 16)
 	if m.created_at != nil {
 		fields = append(fields, agentsession.FieldCreatedAt)
 	}
@@ -2446,6 +2757,9 @@ func (m *AgentSessionMutation) Fields() []string {
 	if m.cancel_requested_at != nil {
 		fields = append(fields, agentsession.FieldCancelRequestedAt)
 	}
+	if m.owner_node_id != nil {
+		fields = append(fields, agentsession.FieldOwnerNodeID)
+	}
 	return fields
 }
 
@@ -2484,6 +2798,8 @@ func (m *AgentSessionMutation) Field(name string) (ent.Value, bool) {
 		return m.Subjects()
 	case agentsession.FieldCancelRequestedAt:
 		return m.CancelRequestedAt()
+	case agentsession.FieldOwnerNodeID:
+		return m.OwnerNodeID()
 	}
 	return nil, false
 }
@@ -2523,6 +2839,8 @@ func (m *AgentSessionMutation) OldField(ctx context.Context, name string) (ent.V
 		return m.OldSubjects(ctx)
 	case agentsession.FieldCancelRequestedAt:
 		return m.OldCancelRequestedAt(ctx)
+	case agentsession.FieldOwnerNodeID:
+		return m.OldOwnerNodeID(ctx)
 	}
 	return nil, fmt.Errorf("unknown AgentSession field %s", name)
 }
@@ -2637,6 +2955,13 @@ func (m *AgentSessionMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetCancelRequestedAt(v)
 		return nil
+	case agentsession.FieldOwnerNodeID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOwnerNodeID(v)
+		return nil
 	}
 	return fmt.Errorf("unknown AgentSession field %s", name)
 }
@@ -2691,6 +3016,9 @@ func (m *AgentSessionMutation) ClearedFields() []string {
 	if m.FieldCleared(agentsession.FieldCancelRequestedAt) {
 		fields = append(fields, agentsession.FieldCancelRequestedAt)
 	}
+	if m.FieldCleared(agentsession.FieldOwnerNodeID) {
+		fields = append(fields, agentsession.FieldOwnerNodeID)
+	}
 	return fields
 }
 
@@ -2728,6 +3056,9 @@ func (m *AgentSessionMutation) ClearField(name string) error {
 		return nil
 	case agentsession.FieldCancelRequestedAt:
 		m.ClearCancelRequestedAt()
+		return nil
+	case agentsession.FieldOwnerNodeID:
+		m.ClearOwnerNodeID()
 		return nil
 	}
 	return fmt.Errorf("unknown AgentSession nullable field %s", name)
@@ -2781,6 +3112,9 @@ func (m *AgentSessionMutation) ResetField(name string) error {
 		return nil
 	case agentsession.FieldCancelRequestedAt:
 		m.ResetCancelRequestedAt()
+		return nil
+	case agentsession.FieldOwnerNodeID:
+		m.ResetOwnerNodeID()
 		return nil
 	}
 	return fmt.Errorf("unknown AgentSession field %s", name)
@@ -56813,39 +57147,49 @@ func (m *TaskRunMutation) ResetEdge(name string) error {
 // TriageRunMutation represents an operation that mutates the TriageRun nodes in the graph.
 type TriageRunMutation struct {
 	config
-	op                 Op
-	typ                string
-	id                 *uuid.UUID
-	incident_id        *uuid.UUID
-	started_at         *time.Time
-	ready_at           *time.Time
-	finished_at        *time.Time
-	trigger            *string
-	status             *triagerun.Status
-	model              *string
-	error_code         *string
-	duration_ms        *int64
-	addduration_ms     *int64
-	model_ms           *int64
-	addmodel_ms        *int64
-	tool_ms            *int64
-	addtool_ms         *int64
-	model_calls        *int
-	addmodel_calls     *int
-	tool_calls         *int
-	addtool_calls      *int
-	tool_errors        *int
-	addtool_errors     *int
-	tool_details       *[]map[string]interface{}
-	appendtool_details []map[string]interface{}
-	input_tokens       *int
-	addinput_tokens    *int
-	output_tokens      *int
-	addoutput_tokens   *int
-	clearedFields      map[string]struct{}
-	done               bool
-	oldValue           func(context.Context) (*TriageRun, error)
-	predicates         []predicate.TriageRun
+	op                    Op
+	typ                   string
+	id                    *uuid.UUID
+	incident_id           *uuid.UUID
+	started_at            *time.Time
+	ready_at              *time.Time
+	finished_at           *time.Time
+	trigger               *string
+	status                *triagerun.Status
+	model                 *string
+	error_code            *string
+	duration_ms           *int64
+	addduration_ms        *int64
+	model_ms              *int64
+	addmodel_ms           *int64
+	tool_ms               *int64
+	addtool_ms            *int64
+	model_calls           *int
+	addmodel_calls        *int
+	tool_calls            *int
+	addtool_calls         *int
+	tool_errors           *int
+	addtool_errors        *int
+	tool_details          *[]map[string]interface{}
+	appendtool_details    []map[string]interface{}
+	input_tokens          *int
+	addinput_tokens       *int
+	output_tokens         *int
+	addoutput_tokens      *int
+	cache_read_tokens     *int
+	addcache_read_tokens  *int
+	cache_write_tokens    *int
+	addcache_write_tokens *int
+	reasoning_tokens      *int
+	addreasoning_tokens   *int
+	validation_bounces    *int
+	addvalidation_bounces *int
+	delegation_count      *int
+	adddelegation_count   *int
+	clearedFields         map[string]struct{}
+	done                  bool
+	oldValue              func(context.Context) (*TriageRun, error)
+	predicates            []predicate.TriageRun
 }
 
 var _ ent.Mutation = (*TriageRunMutation)(nil)
@@ -57779,6 +58123,286 @@ func (m *TriageRunMutation) ResetOutputTokens() {
 	m.addoutput_tokens = nil
 }
 
+// SetCacheReadTokens sets the "cache_read_tokens" field.
+func (m *TriageRunMutation) SetCacheReadTokens(i int) {
+	m.cache_read_tokens = &i
+	m.addcache_read_tokens = nil
+}
+
+// CacheReadTokens returns the value of the "cache_read_tokens" field in the mutation.
+func (m *TriageRunMutation) CacheReadTokens() (r int, exists bool) {
+	v := m.cache_read_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCacheReadTokens returns the old "cache_read_tokens" field's value of the TriageRun entity.
+// If the TriageRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TriageRunMutation) OldCacheReadTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCacheReadTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCacheReadTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCacheReadTokens: %w", err)
+	}
+	return oldValue.CacheReadTokens, nil
+}
+
+// AddCacheReadTokens adds i to the "cache_read_tokens" field.
+func (m *TriageRunMutation) AddCacheReadTokens(i int) {
+	if m.addcache_read_tokens != nil {
+		*m.addcache_read_tokens += i
+	} else {
+		m.addcache_read_tokens = &i
+	}
+}
+
+// AddedCacheReadTokens returns the value that was added to the "cache_read_tokens" field in this mutation.
+func (m *TriageRunMutation) AddedCacheReadTokens() (r int, exists bool) {
+	v := m.addcache_read_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCacheReadTokens resets all changes to the "cache_read_tokens" field.
+func (m *TriageRunMutation) ResetCacheReadTokens() {
+	m.cache_read_tokens = nil
+	m.addcache_read_tokens = nil
+}
+
+// SetCacheWriteTokens sets the "cache_write_tokens" field.
+func (m *TriageRunMutation) SetCacheWriteTokens(i int) {
+	m.cache_write_tokens = &i
+	m.addcache_write_tokens = nil
+}
+
+// CacheWriteTokens returns the value of the "cache_write_tokens" field in the mutation.
+func (m *TriageRunMutation) CacheWriteTokens() (r int, exists bool) {
+	v := m.cache_write_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCacheWriteTokens returns the old "cache_write_tokens" field's value of the TriageRun entity.
+// If the TriageRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TriageRunMutation) OldCacheWriteTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCacheWriteTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCacheWriteTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCacheWriteTokens: %w", err)
+	}
+	return oldValue.CacheWriteTokens, nil
+}
+
+// AddCacheWriteTokens adds i to the "cache_write_tokens" field.
+func (m *TriageRunMutation) AddCacheWriteTokens(i int) {
+	if m.addcache_write_tokens != nil {
+		*m.addcache_write_tokens += i
+	} else {
+		m.addcache_write_tokens = &i
+	}
+}
+
+// AddedCacheWriteTokens returns the value that was added to the "cache_write_tokens" field in this mutation.
+func (m *TriageRunMutation) AddedCacheWriteTokens() (r int, exists bool) {
+	v := m.addcache_write_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCacheWriteTokens resets all changes to the "cache_write_tokens" field.
+func (m *TriageRunMutation) ResetCacheWriteTokens() {
+	m.cache_write_tokens = nil
+	m.addcache_write_tokens = nil
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (m *TriageRunMutation) SetReasoningTokens(i int) {
+	m.reasoning_tokens = &i
+	m.addreasoning_tokens = nil
+}
+
+// ReasoningTokens returns the value of the "reasoning_tokens" field in the mutation.
+func (m *TriageRunMutation) ReasoningTokens() (r int, exists bool) {
+	v := m.reasoning_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReasoningTokens returns the old "reasoning_tokens" field's value of the TriageRun entity.
+// If the TriageRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TriageRunMutation) OldReasoningTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReasoningTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReasoningTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReasoningTokens: %w", err)
+	}
+	return oldValue.ReasoningTokens, nil
+}
+
+// AddReasoningTokens adds i to the "reasoning_tokens" field.
+func (m *TriageRunMutation) AddReasoningTokens(i int) {
+	if m.addreasoning_tokens != nil {
+		*m.addreasoning_tokens += i
+	} else {
+		m.addreasoning_tokens = &i
+	}
+}
+
+// AddedReasoningTokens returns the value that was added to the "reasoning_tokens" field in this mutation.
+func (m *TriageRunMutation) AddedReasoningTokens() (r int, exists bool) {
+	v := m.addreasoning_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetReasoningTokens resets all changes to the "reasoning_tokens" field.
+func (m *TriageRunMutation) ResetReasoningTokens() {
+	m.reasoning_tokens = nil
+	m.addreasoning_tokens = nil
+}
+
+// SetValidationBounces sets the "validation_bounces" field.
+func (m *TriageRunMutation) SetValidationBounces(i int) {
+	m.validation_bounces = &i
+	m.addvalidation_bounces = nil
+}
+
+// ValidationBounces returns the value of the "validation_bounces" field in the mutation.
+func (m *TriageRunMutation) ValidationBounces() (r int, exists bool) {
+	v := m.validation_bounces
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldValidationBounces returns the old "validation_bounces" field's value of the TriageRun entity.
+// If the TriageRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TriageRunMutation) OldValidationBounces(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldValidationBounces is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldValidationBounces requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldValidationBounces: %w", err)
+	}
+	return oldValue.ValidationBounces, nil
+}
+
+// AddValidationBounces adds i to the "validation_bounces" field.
+func (m *TriageRunMutation) AddValidationBounces(i int) {
+	if m.addvalidation_bounces != nil {
+		*m.addvalidation_bounces += i
+	} else {
+		m.addvalidation_bounces = &i
+	}
+}
+
+// AddedValidationBounces returns the value that was added to the "validation_bounces" field in this mutation.
+func (m *TriageRunMutation) AddedValidationBounces() (r int, exists bool) {
+	v := m.addvalidation_bounces
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetValidationBounces resets all changes to the "validation_bounces" field.
+func (m *TriageRunMutation) ResetValidationBounces() {
+	m.validation_bounces = nil
+	m.addvalidation_bounces = nil
+}
+
+// SetDelegationCount sets the "delegation_count" field.
+func (m *TriageRunMutation) SetDelegationCount(i int) {
+	m.delegation_count = &i
+	m.adddelegation_count = nil
+}
+
+// DelegationCount returns the value of the "delegation_count" field in the mutation.
+func (m *TriageRunMutation) DelegationCount() (r int, exists bool) {
+	v := m.delegation_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDelegationCount returns the old "delegation_count" field's value of the TriageRun entity.
+// If the TriageRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TriageRunMutation) OldDelegationCount(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDelegationCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDelegationCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDelegationCount: %w", err)
+	}
+	return oldValue.DelegationCount, nil
+}
+
+// AddDelegationCount adds i to the "delegation_count" field.
+func (m *TriageRunMutation) AddDelegationCount(i int) {
+	if m.adddelegation_count != nil {
+		*m.adddelegation_count += i
+	} else {
+		m.adddelegation_count = &i
+	}
+}
+
+// AddedDelegationCount returns the value that was added to the "delegation_count" field in this mutation.
+func (m *TriageRunMutation) AddedDelegationCount() (r int, exists bool) {
+	v := m.adddelegation_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetDelegationCount resets all changes to the "delegation_count" field.
+func (m *TriageRunMutation) ResetDelegationCount() {
+	m.delegation_count = nil
+	m.adddelegation_count = nil
+}
+
 // Where appends a list predicates to the TriageRunMutation builder.
 func (m *TriageRunMutation) Where(ps ...predicate.TriageRun) {
 	m.predicates = append(m.predicates, ps...)
@@ -57813,7 +58437,7 @@ func (m *TriageRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *TriageRunMutation) Fields() []string {
-	fields := make([]string, 0, 17)
+	fields := make([]string, 0, 22)
 	if m.incident_id != nil {
 		fields = append(fields, triagerun.FieldIncidentID)
 	}
@@ -57865,6 +58489,21 @@ func (m *TriageRunMutation) Fields() []string {
 	if m.output_tokens != nil {
 		fields = append(fields, triagerun.FieldOutputTokens)
 	}
+	if m.cache_read_tokens != nil {
+		fields = append(fields, triagerun.FieldCacheReadTokens)
+	}
+	if m.cache_write_tokens != nil {
+		fields = append(fields, triagerun.FieldCacheWriteTokens)
+	}
+	if m.reasoning_tokens != nil {
+		fields = append(fields, triagerun.FieldReasoningTokens)
+	}
+	if m.validation_bounces != nil {
+		fields = append(fields, triagerun.FieldValidationBounces)
+	}
+	if m.delegation_count != nil {
+		fields = append(fields, triagerun.FieldDelegationCount)
+	}
 	return fields
 }
 
@@ -57907,6 +58546,16 @@ func (m *TriageRunMutation) Field(name string) (ent.Value, bool) {
 		return m.InputTokens()
 	case triagerun.FieldOutputTokens:
 		return m.OutputTokens()
+	case triagerun.FieldCacheReadTokens:
+		return m.CacheReadTokens()
+	case triagerun.FieldCacheWriteTokens:
+		return m.CacheWriteTokens()
+	case triagerun.FieldReasoningTokens:
+		return m.ReasoningTokens()
+	case triagerun.FieldValidationBounces:
+		return m.ValidationBounces()
+	case triagerun.FieldDelegationCount:
+		return m.DelegationCount()
 	}
 	return nil, false
 }
@@ -57950,6 +58599,16 @@ func (m *TriageRunMutation) OldField(ctx context.Context, name string) (ent.Valu
 		return m.OldInputTokens(ctx)
 	case triagerun.FieldOutputTokens:
 		return m.OldOutputTokens(ctx)
+	case triagerun.FieldCacheReadTokens:
+		return m.OldCacheReadTokens(ctx)
+	case triagerun.FieldCacheWriteTokens:
+		return m.OldCacheWriteTokens(ctx)
+	case triagerun.FieldReasoningTokens:
+		return m.OldReasoningTokens(ctx)
+	case triagerun.FieldValidationBounces:
+		return m.OldValidationBounces(ctx)
+	case triagerun.FieldDelegationCount:
+		return m.OldDelegationCount(ctx)
 	}
 	return nil, fmt.Errorf("unknown TriageRun field %s", name)
 }
@@ -58078,6 +58737,41 @@ func (m *TriageRunMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetOutputTokens(v)
 		return nil
+	case triagerun.FieldCacheReadTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCacheReadTokens(v)
+		return nil
+	case triagerun.FieldCacheWriteTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCacheWriteTokens(v)
+		return nil
+	case triagerun.FieldReasoningTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReasoningTokens(v)
+		return nil
+	case triagerun.FieldValidationBounces:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetValidationBounces(v)
+		return nil
+	case triagerun.FieldDelegationCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDelegationCount(v)
+		return nil
 	}
 	return fmt.Errorf("unknown TriageRun field %s", name)
 }
@@ -58110,6 +58804,21 @@ func (m *TriageRunMutation) AddedFields() []string {
 	if m.addoutput_tokens != nil {
 		fields = append(fields, triagerun.FieldOutputTokens)
 	}
+	if m.addcache_read_tokens != nil {
+		fields = append(fields, triagerun.FieldCacheReadTokens)
+	}
+	if m.addcache_write_tokens != nil {
+		fields = append(fields, triagerun.FieldCacheWriteTokens)
+	}
+	if m.addreasoning_tokens != nil {
+		fields = append(fields, triagerun.FieldReasoningTokens)
+	}
+	if m.addvalidation_bounces != nil {
+		fields = append(fields, triagerun.FieldValidationBounces)
+	}
+	if m.adddelegation_count != nil {
+		fields = append(fields, triagerun.FieldDelegationCount)
+	}
 	return fields
 }
 
@@ -58134,6 +58843,16 @@ func (m *TriageRunMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedInputTokens()
 	case triagerun.FieldOutputTokens:
 		return m.AddedOutputTokens()
+	case triagerun.FieldCacheReadTokens:
+		return m.AddedCacheReadTokens()
+	case triagerun.FieldCacheWriteTokens:
+		return m.AddedCacheWriteTokens()
+	case triagerun.FieldReasoningTokens:
+		return m.AddedReasoningTokens()
+	case triagerun.FieldValidationBounces:
+		return m.AddedValidationBounces()
+	case triagerun.FieldDelegationCount:
+		return m.AddedDelegationCount()
 	}
 	return nil, false
 }
@@ -58198,6 +58917,41 @@ func (m *TriageRunMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddOutputTokens(v)
+		return nil
+	case triagerun.FieldCacheReadTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCacheReadTokens(v)
+		return nil
+	case triagerun.FieldCacheWriteTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCacheWriteTokens(v)
+		return nil
+	case triagerun.FieldReasoningTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddReasoningTokens(v)
+		return nil
+	case triagerun.FieldValidationBounces:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddValidationBounces(v)
+		return nil
+	case triagerun.FieldDelegationCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddDelegationCount(v)
 		return nil
 	}
 	return fmt.Errorf("unknown TriageRun numeric field %s", name)
@@ -58297,6 +59051,21 @@ func (m *TriageRunMutation) ResetField(name string) error {
 		return nil
 	case triagerun.FieldOutputTokens:
 		m.ResetOutputTokens()
+		return nil
+	case triagerun.FieldCacheReadTokens:
+		m.ResetCacheReadTokens()
+		return nil
+	case triagerun.FieldCacheWriteTokens:
+		m.ResetCacheWriteTokens()
+		return nil
+	case triagerun.FieldReasoningTokens:
+		m.ResetReasoningTokens()
+		return nil
+	case triagerun.FieldValidationBounces:
+		m.ResetValidationBounces()
+		return nil
+	case triagerun.FieldDelegationCount:
+		m.ResetDelegationCount()
 		return nil
 	}
 	return fmt.Errorf("unknown TriageRun field %s", name)

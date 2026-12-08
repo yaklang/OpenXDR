@@ -125,6 +125,11 @@ func CancelRequestedAt(v time.Time) predicate.AgentSession {
 	return predicate.AgentSession(sql.FieldEQ(FieldCancelRequestedAt, v))
 }
 
+// OwnerNodeID applies equality check predicate on the "owner_node_id" field. It's identical to OwnerNodeIDEQ.
+func OwnerNodeID(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldEQ(FieldOwnerNodeID, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.AgentSession {
 	return predicate.AgentSession(sql.FieldEQ(FieldCreatedAt, v))
@@ -883,6 +888,81 @@ func CancelRequestedAtIsNil() predicate.AgentSession {
 // CancelRequestedAtNotNil applies the NotNil predicate on the "cancel_requested_at" field.
 func CancelRequestedAtNotNil() predicate.AgentSession {
 	return predicate.AgentSession(sql.FieldNotNull(FieldCancelRequestedAt))
+}
+
+// OwnerNodeIDEQ applies the EQ predicate on the "owner_node_id" field.
+func OwnerNodeIDEQ(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldEQ(FieldOwnerNodeID, v))
+}
+
+// OwnerNodeIDNEQ applies the NEQ predicate on the "owner_node_id" field.
+func OwnerNodeIDNEQ(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldNEQ(FieldOwnerNodeID, v))
+}
+
+// OwnerNodeIDIn applies the In predicate on the "owner_node_id" field.
+func OwnerNodeIDIn(vs ...string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldIn(FieldOwnerNodeID, vs...))
+}
+
+// OwnerNodeIDNotIn applies the NotIn predicate on the "owner_node_id" field.
+func OwnerNodeIDNotIn(vs ...string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldNotIn(FieldOwnerNodeID, vs...))
+}
+
+// OwnerNodeIDGT applies the GT predicate on the "owner_node_id" field.
+func OwnerNodeIDGT(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldGT(FieldOwnerNodeID, v))
+}
+
+// OwnerNodeIDGTE applies the GTE predicate on the "owner_node_id" field.
+func OwnerNodeIDGTE(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldGTE(FieldOwnerNodeID, v))
+}
+
+// OwnerNodeIDLT applies the LT predicate on the "owner_node_id" field.
+func OwnerNodeIDLT(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldLT(FieldOwnerNodeID, v))
+}
+
+// OwnerNodeIDLTE applies the LTE predicate on the "owner_node_id" field.
+func OwnerNodeIDLTE(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldLTE(FieldOwnerNodeID, v))
+}
+
+// OwnerNodeIDContains applies the Contains predicate on the "owner_node_id" field.
+func OwnerNodeIDContains(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldContains(FieldOwnerNodeID, v))
+}
+
+// OwnerNodeIDHasPrefix applies the HasPrefix predicate on the "owner_node_id" field.
+func OwnerNodeIDHasPrefix(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldHasPrefix(FieldOwnerNodeID, v))
+}
+
+// OwnerNodeIDHasSuffix applies the HasSuffix predicate on the "owner_node_id" field.
+func OwnerNodeIDHasSuffix(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldHasSuffix(FieldOwnerNodeID, v))
+}
+
+// OwnerNodeIDIsNil applies the IsNil predicate on the "owner_node_id" field.
+func OwnerNodeIDIsNil() predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldIsNull(FieldOwnerNodeID))
+}
+
+// OwnerNodeIDNotNil applies the NotNil predicate on the "owner_node_id" field.
+func OwnerNodeIDNotNil() predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldNotNull(FieldOwnerNodeID))
+}
+
+// OwnerNodeIDEqualFold applies the EqualFold predicate on the "owner_node_id" field.
+func OwnerNodeIDEqualFold(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldEqualFold(FieldOwnerNodeID, v))
+}
+
+// OwnerNodeIDContainsFold applies the ContainsFold predicate on the "owner_node_id" field.
+func OwnerNodeIDContainsFold(v string) predicate.AgentSession {
+	return predicate.AgentSession(sql.FieldContainsFold(FieldOwnerNodeID, v))
 }
 
 // And groups predicates with the AND operator between them.

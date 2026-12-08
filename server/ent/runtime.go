@@ -103,6 +103,18 @@ func init() {
 	aiusageDescTs := aiusageFields[1].Descriptor()
 	// aiusage.DefaultTs holds the default value on creation for the ts field.
 	aiusage.DefaultTs = aiusageDescTs.Default.(func() time.Time)
+	// aiusageDescCacheRead is the schema descriptor for cache_read field.
+	aiusageDescCacheRead := aiusageFields[6].Descriptor()
+	// aiusage.DefaultCacheRead holds the default value on creation for the cache_read field.
+	aiusage.DefaultCacheRead = aiusageDescCacheRead.Default.(int)
+	// aiusageDescCacheWrite is the schema descriptor for cache_write field.
+	aiusageDescCacheWrite := aiusageFields[7].Descriptor()
+	// aiusage.DefaultCacheWrite holds the default value on creation for the cache_write field.
+	aiusage.DefaultCacheWrite = aiusageDescCacheWrite.Default.(int)
+	// aiusageDescReasoning is the schema descriptor for reasoning field.
+	aiusageDescReasoning := aiusageFields[8].Descriptor()
+	// aiusage.DefaultReasoning holds the default value on creation for the reasoning field.
+	aiusage.DefaultReasoning = aiusageDescReasoning.Default.(int)
 	// aiusageDescID is the schema descriptor for id field.
 	aiusageDescID := aiusageFields[0].Descriptor()
 	// aiusage.DefaultID holds the default value on creation for the id field.
@@ -1325,6 +1337,26 @@ func init() {
 	triagerunDescOutputTokens := triagerunFields[17].Descriptor()
 	// triagerun.DefaultOutputTokens holds the default value on creation for the output_tokens field.
 	triagerun.DefaultOutputTokens = triagerunDescOutputTokens.Default.(int)
+	// triagerunDescCacheReadTokens is the schema descriptor for cache_read_tokens field.
+	triagerunDescCacheReadTokens := triagerunFields[18].Descriptor()
+	// triagerun.DefaultCacheReadTokens holds the default value on creation for the cache_read_tokens field.
+	triagerun.DefaultCacheReadTokens = triagerunDescCacheReadTokens.Default.(int)
+	// triagerunDescCacheWriteTokens is the schema descriptor for cache_write_tokens field.
+	triagerunDescCacheWriteTokens := triagerunFields[19].Descriptor()
+	// triagerun.DefaultCacheWriteTokens holds the default value on creation for the cache_write_tokens field.
+	triagerun.DefaultCacheWriteTokens = triagerunDescCacheWriteTokens.Default.(int)
+	// triagerunDescReasoningTokens is the schema descriptor for reasoning_tokens field.
+	triagerunDescReasoningTokens := triagerunFields[20].Descriptor()
+	// triagerun.DefaultReasoningTokens holds the default value on creation for the reasoning_tokens field.
+	triagerun.DefaultReasoningTokens = triagerunDescReasoningTokens.Default.(int)
+	// triagerunDescValidationBounces is the schema descriptor for validation_bounces field.
+	triagerunDescValidationBounces := triagerunFields[21].Descriptor()
+	// triagerun.DefaultValidationBounces holds the default value on creation for the validation_bounces field.
+	triagerun.DefaultValidationBounces = triagerunDescValidationBounces.Default.(int)
+	// triagerunDescDelegationCount is the schema descriptor for delegation_count field.
+	triagerunDescDelegationCount := triagerunFields[22].Descriptor()
+	// triagerun.DefaultDelegationCount holds the default value on creation for the delegation_count field.
+	triagerun.DefaultDelegationCount = triagerunDescDelegationCount.Default.(int)
 	// triagerunDescID is the schema descriptor for id field.
 	triagerunDescID := triagerunFields[0].Descriptor()
 	// triagerun.DefaultID holds the default value on creation for the id field.

@@ -340,6 +340,111 @@ func (_u *TriageRunUpdate) AddOutputTokens(v int) *TriageRunUpdate {
 	return _u
 }
 
+// SetCacheReadTokens sets the "cache_read_tokens" field.
+func (_u *TriageRunUpdate) SetCacheReadTokens(v int) *TriageRunUpdate {
+	_u.mutation.ResetCacheReadTokens()
+	_u.mutation.SetCacheReadTokens(v)
+	return _u
+}
+
+// SetNillableCacheReadTokens sets the "cache_read_tokens" field if the given value is not nil.
+func (_u *TriageRunUpdate) SetNillableCacheReadTokens(v *int) *TriageRunUpdate {
+	if v != nil {
+		_u.SetCacheReadTokens(*v)
+	}
+	return _u
+}
+
+// AddCacheReadTokens adds value to the "cache_read_tokens" field.
+func (_u *TriageRunUpdate) AddCacheReadTokens(v int) *TriageRunUpdate {
+	_u.mutation.AddCacheReadTokens(v)
+	return _u
+}
+
+// SetCacheWriteTokens sets the "cache_write_tokens" field.
+func (_u *TriageRunUpdate) SetCacheWriteTokens(v int) *TriageRunUpdate {
+	_u.mutation.ResetCacheWriteTokens()
+	_u.mutation.SetCacheWriteTokens(v)
+	return _u
+}
+
+// SetNillableCacheWriteTokens sets the "cache_write_tokens" field if the given value is not nil.
+func (_u *TriageRunUpdate) SetNillableCacheWriteTokens(v *int) *TriageRunUpdate {
+	if v != nil {
+		_u.SetCacheWriteTokens(*v)
+	}
+	return _u
+}
+
+// AddCacheWriteTokens adds value to the "cache_write_tokens" field.
+func (_u *TriageRunUpdate) AddCacheWriteTokens(v int) *TriageRunUpdate {
+	_u.mutation.AddCacheWriteTokens(v)
+	return _u
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (_u *TriageRunUpdate) SetReasoningTokens(v int) *TriageRunUpdate {
+	_u.mutation.ResetReasoningTokens()
+	_u.mutation.SetReasoningTokens(v)
+	return _u
+}
+
+// SetNillableReasoningTokens sets the "reasoning_tokens" field if the given value is not nil.
+func (_u *TriageRunUpdate) SetNillableReasoningTokens(v *int) *TriageRunUpdate {
+	if v != nil {
+		_u.SetReasoningTokens(*v)
+	}
+	return _u
+}
+
+// AddReasoningTokens adds value to the "reasoning_tokens" field.
+func (_u *TriageRunUpdate) AddReasoningTokens(v int) *TriageRunUpdate {
+	_u.mutation.AddReasoningTokens(v)
+	return _u
+}
+
+// SetValidationBounces sets the "validation_bounces" field.
+func (_u *TriageRunUpdate) SetValidationBounces(v int) *TriageRunUpdate {
+	_u.mutation.ResetValidationBounces()
+	_u.mutation.SetValidationBounces(v)
+	return _u
+}
+
+// SetNillableValidationBounces sets the "validation_bounces" field if the given value is not nil.
+func (_u *TriageRunUpdate) SetNillableValidationBounces(v *int) *TriageRunUpdate {
+	if v != nil {
+		_u.SetValidationBounces(*v)
+	}
+	return _u
+}
+
+// AddValidationBounces adds value to the "validation_bounces" field.
+func (_u *TriageRunUpdate) AddValidationBounces(v int) *TriageRunUpdate {
+	_u.mutation.AddValidationBounces(v)
+	return _u
+}
+
+// SetDelegationCount sets the "delegation_count" field.
+func (_u *TriageRunUpdate) SetDelegationCount(v int) *TriageRunUpdate {
+	_u.mutation.ResetDelegationCount()
+	_u.mutation.SetDelegationCount(v)
+	return _u
+}
+
+// SetNillableDelegationCount sets the "delegation_count" field if the given value is not nil.
+func (_u *TriageRunUpdate) SetNillableDelegationCount(v *int) *TriageRunUpdate {
+	if v != nil {
+		_u.SetDelegationCount(*v)
+	}
+	return _u
+}
+
+// AddDelegationCount adds value to the "delegation_count" field.
+func (_u *TriageRunUpdate) AddDelegationCount(v int) *TriageRunUpdate {
+	_u.mutation.AddDelegationCount(v)
+	return _u
+}
+
 // Mutation returns the TriageRunMutation object of the builder.
 func (_u *TriageRunUpdate) Mutation() *TriageRunMutation {
 	return _u.mutation
@@ -482,6 +587,36 @@ func (_u *TriageRunUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedOutputTokens(); ok {
 		_spec.AddField(triagerun.FieldOutputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.CacheReadTokens(); ok {
+		_spec.SetField(triagerun.FieldCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCacheReadTokens(); ok {
+		_spec.AddField(triagerun.FieldCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.CacheWriteTokens(); ok {
+		_spec.SetField(triagerun.FieldCacheWriteTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCacheWriteTokens(); ok {
+		_spec.AddField(triagerun.FieldCacheWriteTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ReasoningTokens(); ok {
+		_spec.SetField(triagerun.FieldReasoningTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedReasoningTokens(); ok {
+		_spec.AddField(triagerun.FieldReasoningTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ValidationBounces(); ok {
+		_spec.SetField(triagerun.FieldValidationBounces, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedValidationBounces(); ok {
+		_spec.AddField(triagerun.FieldValidationBounces, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.DelegationCount(); ok {
+		_spec.SetField(triagerun.FieldDelegationCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedDelegationCount(); ok {
+		_spec.AddField(triagerun.FieldDelegationCount, field.TypeInt, value)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -813,6 +948,111 @@ func (_u *TriageRunUpdateOne) AddOutputTokens(v int) *TriageRunUpdateOne {
 	return _u
 }
 
+// SetCacheReadTokens sets the "cache_read_tokens" field.
+func (_u *TriageRunUpdateOne) SetCacheReadTokens(v int) *TriageRunUpdateOne {
+	_u.mutation.ResetCacheReadTokens()
+	_u.mutation.SetCacheReadTokens(v)
+	return _u
+}
+
+// SetNillableCacheReadTokens sets the "cache_read_tokens" field if the given value is not nil.
+func (_u *TriageRunUpdateOne) SetNillableCacheReadTokens(v *int) *TriageRunUpdateOne {
+	if v != nil {
+		_u.SetCacheReadTokens(*v)
+	}
+	return _u
+}
+
+// AddCacheReadTokens adds value to the "cache_read_tokens" field.
+func (_u *TriageRunUpdateOne) AddCacheReadTokens(v int) *TriageRunUpdateOne {
+	_u.mutation.AddCacheReadTokens(v)
+	return _u
+}
+
+// SetCacheWriteTokens sets the "cache_write_tokens" field.
+func (_u *TriageRunUpdateOne) SetCacheWriteTokens(v int) *TriageRunUpdateOne {
+	_u.mutation.ResetCacheWriteTokens()
+	_u.mutation.SetCacheWriteTokens(v)
+	return _u
+}
+
+// SetNillableCacheWriteTokens sets the "cache_write_tokens" field if the given value is not nil.
+func (_u *TriageRunUpdateOne) SetNillableCacheWriteTokens(v *int) *TriageRunUpdateOne {
+	if v != nil {
+		_u.SetCacheWriteTokens(*v)
+	}
+	return _u
+}
+
+// AddCacheWriteTokens adds value to the "cache_write_tokens" field.
+func (_u *TriageRunUpdateOne) AddCacheWriteTokens(v int) *TriageRunUpdateOne {
+	_u.mutation.AddCacheWriteTokens(v)
+	return _u
+}
+
+// SetReasoningTokens sets the "reasoning_tokens" field.
+func (_u *TriageRunUpdateOne) SetReasoningTokens(v int) *TriageRunUpdateOne {
+	_u.mutation.ResetReasoningTokens()
+	_u.mutation.SetReasoningTokens(v)
+	return _u
+}
+
+// SetNillableReasoningTokens sets the "reasoning_tokens" field if the given value is not nil.
+func (_u *TriageRunUpdateOne) SetNillableReasoningTokens(v *int) *TriageRunUpdateOne {
+	if v != nil {
+		_u.SetReasoningTokens(*v)
+	}
+	return _u
+}
+
+// AddReasoningTokens adds value to the "reasoning_tokens" field.
+func (_u *TriageRunUpdateOne) AddReasoningTokens(v int) *TriageRunUpdateOne {
+	_u.mutation.AddReasoningTokens(v)
+	return _u
+}
+
+// SetValidationBounces sets the "validation_bounces" field.
+func (_u *TriageRunUpdateOne) SetValidationBounces(v int) *TriageRunUpdateOne {
+	_u.mutation.ResetValidationBounces()
+	_u.mutation.SetValidationBounces(v)
+	return _u
+}
+
+// SetNillableValidationBounces sets the "validation_bounces" field if the given value is not nil.
+func (_u *TriageRunUpdateOne) SetNillableValidationBounces(v *int) *TriageRunUpdateOne {
+	if v != nil {
+		_u.SetValidationBounces(*v)
+	}
+	return _u
+}
+
+// AddValidationBounces adds value to the "validation_bounces" field.
+func (_u *TriageRunUpdateOne) AddValidationBounces(v int) *TriageRunUpdateOne {
+	_u.mutation.AddValidationBounces(v)
+	return _u
+}
+
+// SetDelegationCount sets the "delegation_count" field.
+func (_u *TriageRunUpdateOne) SetDelegationCount(v int) *TriageRunUpdateOne {
+	_u.mutation.ResetDelegationCount()
+	_u.mutation.SetDelegationCount(v)
+	return _u
+}
+
+// SetNillableDelegationCount sets the "delegation_count" field if the given value is not nil.
+func (_u *TriageRunUpdateOne) SetNillableDelegationCount(v *int) *TriageRunUpdateOne {
+	if v != nil {
+		_u.SetDelegationCount(*v)
+	}
+	return _u
+}
+
+// AddDelegationCount adds value to the "delegation_count" field.
+func (_u *TriageRunUpdateOne) AddDelegationCount(v int) *TriageRunUpdateOne {
+	_u.mutation.AddDelegationCount(v)
+	return _u
+}
+
 // Mutation returns the TriageRunMutation object of the builder.
 func (_u *TriageRunUpdateOne) Mutation() *TriageRunMutation {
 	return _u.mutation
@@ -985,6 +1225,36 @@ func (_u *TriageRunUpdateOne) sqlSave(ctx context.Context) (_node *TriageRun, er
 	}
 	if value, ok := _u.mutation.AddedOutputTokens(); ok {
 		_spec.AddField(triagerun.FieldOutputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.CacheReadTokens(); ok {
+		_spec.SetField(triagerun.FieldCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCacheReadTokens(); ok {
+		_spec.AddField(triagerun.FieldCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.CacheWriteTokens(); ok {
+		_spec.SetField(triagerun.FieldCacheWriteTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCacheWriteTokens(); ok {
+		_spec.AddField(triagerun.FieldCacheWriteTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ReasoningTokens(); ok {
+		_spec.SetField(triagerun.FieldReasoningTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedReasoningTokens(); ok {
+		_spec.AddField(triagerun.FieldReasoningTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ValidationBounces(); ok {
+		_spec.SetField(triagerun.FieldValidationBounces, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedValidationBounces(); ok {
+		_spec.AddField(triagerun.FieldValidationBounces, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.DelegationCount(); ok {
+		_spec.SetField(triagerun.FieldDelegationCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedDelegationCount(); ok {
+		_spec.AddField(triagerun.FieldDelegationCount, field.TypeInt, value)
 	}
 	_node = &TriageRun{config: _u.config}
 	_spec.Assign = _node.assignValues

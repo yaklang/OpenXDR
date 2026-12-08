@@ -10,6 +10,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/triage"
 )
 
@@ -65,6 +66,28 @@ type verdict struct {
 	why         string
 }
 
+type leaseReviewOutput struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason"`
+}
+
+var leaseReviewSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"decision": map[string]any{"type": "string", "enum": []string{"lift", "extend"}},
+		"reason":   map[string]any{"type": "string", "minLength": 1},
+	},
+	"required":             []string{"decision", "reason"},
+	"additionalProperties": false,
+}
+
+func (e *Engine) reviewEnabled(ctx context.Context) bool {
+	if e.Runtime != nil && e.Runtime.Configured(ctx, false) {
+		return true
+	}
+	return e.LLM != nil && e.LLM.Enabled()
+}
+
 // review 问模型这条到期的租约解除还是续期
 func (e *Engine) review(ctx context.Context, c *ent.Containment) verdict {
 	facts, err := e.reviewFacts(ctx, c)
@@ -72,6 +95,22 @@ func (e *Engine) review(ctx context.Context, c *ent.Containment) verdict {
 		return verdict{retry: true, why: "整理复核事实失败：" + err.Error()}
 	}
 	body, _ := json.Marshal(facts)
+	if e.Runtime != nil && e.Runtime.Configured(ctx, false) {
+		res, err := airuntime.RunStructured[leaseReviewOutput](ctx, e.Runtime, airuntime.StructuredRequest{
+			ProfileID:       "xdr-audit-containment",
+			Feature:         "containment",
+			SystemPrompt:    reviewPrompt,
+			UserText:        string(body),
+			OutputSchema:    leaseReviewSchema,
+			MaxOutputTokens: triage.ShortReplyTokens,
+			Timeout:         time.Minute,
+		})
+		if err != nil {
+			return verdict{retry: true, why: "模型调用失败：" + err.Error()}
+		}
+		b, _ := json.Marshal(res.Value)
+		return parseReview(string(b))
+	}
 	reply, err := e.LLM.Chat(ctx, []triage.Message{
 		{Role: "system", Content: reviewPrompt},
 		{Role: "user", Content: string(body)},

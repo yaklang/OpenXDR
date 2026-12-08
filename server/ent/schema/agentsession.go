@@ -42,6 +42,8 @@ func (AgentSession) Fields() []ent.Field {
 		field.Strings("subjects").Optional(),
 		// 人在界面上点了停止：后台运行在哪个节点都靠轮询这个字段收手，前端断开不再影响运行
 		field.Time("cancel_requested_at").Optional().Nillable(),
+		// 交互式 Solaris 会话归属节点标识：单机优先架构下跨节点写请求触发 Fail-Closed 409 拒绝
+		field.String("owner_node_id").Optional().Nillable(),
 	}
 }
 

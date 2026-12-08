@@ -130,6 +130,31 @@ func OutputTokens(v int) predicate.TriageRun {
 	return predicate.TriageRun(sql.FieldEQ(FieldOutputTokens, v))
 }
 
+// CacheReadTokens applies equality check predicate on the "cache_read_tokens" field. It's identical to CacheReadTokensEQ.
+func CacheReadTokens(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldEQ(FieldCacheReadTokens, v))
+}
+
+// CacheWriteTokens applies equality check predicate on the "cache_write_tokens" field. It's identical to CacheWriteTokensEQ.
+func CacheWriteTokens(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldEQ(FieldCacheWriteTokens, v))
+}
+
+// ReasoningTokens applies equality check predicate on the "reasoning_tokens" field. It's identical to ReasoningTokensEQ.
+func ReasoningTokens(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldEQ(FieldReasoningTokens, v))
+}
+
+// ValidationBounces applies equality check predicate on the "validation_bounces" field. It's identical to ValidationBouncesEQ.
+func ValidationBounces(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldEQ(FieldValidationBounces, v))
+}
+
+// DelegationCount applies equality check predicate on the "delegation_count" field. It's identical to DelegationCountEQ.
+func DelegationCount(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldEQ(FieldDelegationCount, v))
+}
+
 // IncidentIDEQ applies the EQ predicate on the "incident_id" field.
 func IncidentIDEQ(v uuid.UUID) predicate.TriageRun {
 	return predicate.TriageRun(sql.FieldEQ(FieldIncidentID, v))
@@ -853,6 +878,206 @@ func OutputTokensLT(v int) predicate.TriageRun {
 // OutputTokensLTE applies the LTE predicate on the "output_tokens" field.
 func OutputTokensLTE(v int) predicate.TriageRun {
 	return predicate.TriageRun(sql.FieldLTE(FieldOutputTokens, v))
+}
+
+// CacheReadTokensEQ applies the EQ predicate on the "cache_read_tokens" field.
+func CacheReadTokensEQ(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldEQ(FieldCacheReadTokens, v))
+}
+
+// CacheReadTokensNEQ applies the NEQ predicate on the "cache_read_tokens" field.
+func CacheReadTokensNEQ(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldNEQ(FieldCacheReadTokens, v))
+}
+
+// CacheReadTokensIn applies the In predicate on the "cache_read_tokens" field.
+func CacheReadTokensIn(vs ...int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldIn(FieldCacheReadTokens, vs...))
+}
+
+// CacheReadTokensNotIn applies the NotIn predicate on the "cache_read_tokens" field.
+func CacheReadTokensNotIn(vs ...int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldNotIn(FieldCacheReadTokens, vs...))
+}
+
+// CacheReadTokensGT applies the GT predicate on the "cache_read_tokens" field.
+func CacheReadTokensGT(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldGT(FieldCacheReadTokens, v))
+}
+
+// CacheReadTokensGTE applies the GTE predicate on the "cache_read_tokens" field.
+func CacheReadTokensGTE(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldGTE(FieldCacheReadTokens, v))
+}
+
+// CacheReadTokensLT applies the LT predicate on the "cache_read_tokens" field.
+func CacheReadTokensLT(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldLT(FieldCacheReadTokens, v))
+}
+
+// CacheReadTokensLTE applies the LTE predicate on the "cache_read_tokens" field.
+func CacheReadTokensLTE(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldLTE(FieldCacheReadTokens, v))
+}
+
+// CacheWriteTokensEQ applies the EQ predicate on the "cache_write_tokens" field.
+func CacheWriteTokensEQ(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldEQ(FieldCacheWriteTokens, v))
+}
+
+// CacheWriteTokensNEQ applies the NEQ predicate on the "cache_write_tokens" field.
+func CacheWriteTokensNEQ(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldNEQ(FieldCacheWriteTokens, v))
+}
+
+// CacheWriteTokensIn applies the In predicate on the "cache_write_tokens" field.
+func CacheWriteTokensIn(vs ...int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldIn(FieldCacheWriteTokens, vs...))
+}
+
+// CacheWriteTokensNotIn applies the NotIn predicate on the "cache_write_tokens" field.
+func CacheWriteTokensNotIn(vs ...int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldNotIn(FieldCacheWriteTokens, vs...))
+}
+
+// CacheWriteTokensGT applies the GT predicate on the "cache_write_tokens" field.
+func CacheWriteTokensGT(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldGT(FieldCacheWriteTokens, v))
+}
+
+// CacheWriteTokensGTE applies the GTE predicate on the "cache_write_tokens" field.
+func CacheWriteTokensGTE(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldGTE(FieldCacheWriteTokens, v))
+}
+
+// CacheWriteTokensLT applies the LT predicate on the "cache_write_tokens" field.
+func CacheWriteTokensLT(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldLT(FieldCacheWriteTokens, v))
+}
+
+// CacheWriteTokensLTE applies the LTE predicate on the "cache_write_tokens" field.
+func CacheWriteTokensLTE(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldLTE(FieldCacheWriteTokens, v))
+}
+
+// ReasoningTokensEQ applies the EQ predicate on the "reasoning_tokens" field.
+func ReasoningTokensEQ(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldEQ(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensNEQ applies the NEQ predicate on the "reasoning_tokens" field.
+func ReasoningTokensNEQ(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldNEQ(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensIn applies the In predicate on the "reasoning_tokens" field.
+func ReasoningTokensIn(vs ...int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldIn(FieldReasoningTokens, vs...))
+}
+
+// ReasoningTokensNotIn applies the NotIn predicate on the "reasoning_tokens" field.
+func ReasoningTokensNotIn(vs ...int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldNotIn(FieldReasoningTokens, vs...))
+}
+
+// ReasoningTokensGT applies the GT predicate on the "reasoning_tokens" field.
+func ReasoningTokensGT(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldGT(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensGTE applies the GTE predicate on the "reasoning_tokens" field.
+func ReasoningTokensGTE(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldGTE(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensLT applies the LT predicate on the "reasoning_tokens" field.
+func ReasoningTokensLT(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldLT(FieldReasoningTokens, v))
+}
+
+// ReasoningTokensLTE applies the LTE predicate on the "reasoning_tokens" field.
+func ReasoningTokensLTE(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldLTE(FieldReasoningTokens, v))
+}
+
+// ValidationBouncesEQ applies the EQ predicate on the "validation_bounces" field.
+func ValidationBouncesEQ(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldEQ(FieldValidationBounces, v))
+}
+
+// ValidationBouncesNEQ applies the NEQ predicate on the "validation_bounces" field.
+func ValidationBouncesNEQ(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldNEQ(FieldValidationBounces, v))
+}
+
+// ValidationBouncesIn applies the In predicate on the "validation_bounces" field.
+func ValidationBouncesIn(vs ...int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldIn(FieldValidationBounces, vs...))
+}
+
+// ValidationBouncesNotIn applies the NotIn predicate on the "validation_bounces" field.
+func ValidationBouncesNotIn(vs ...int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldNotIn(FieldValidationBounces, vs...))
+}
+
+// ValidationBouncesGT applies the GT predicate on the "validation_bounces" field.
+func ValidationBouncesGT(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldGT(FieldValidationBounces, v))
+}
+
+// ValidationBouncesGTE applies the GTE predicate on the "validation_bounces" field.
+func ValidationBouncesGTE(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldGTE(FieldValidationBounces, v))
+}
+
+// ValidationBouncesLT applies the LT predicate on the "validation_bounces" field.
+func ValidationBouncesLT(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldLT(FieldValidationBounces, v))
+}
+
+// ValidationBouncesLTE applies the LTE predicate on the "validation_bounces" field.
+func ValidationBouncesLTE(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldLTE(FieldValidationBounces, v))
+}
+
+// DelegationCountEQ applies the EQ predicate on the "delegation_count" field.
+func DelegationCountEQ(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldEQ(FieldDelegationCount, v))
+}
+
+// DelegationCountNEQ applies the NEQ predicate on the "delegation_count" field.
+func DelegationCountNEQ(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldNEQ(FieldDelegationCount, v))
+}
+
+// DelegationCountIn applies the In predicate on the "delegation_count" field.
+func DelegationCountIn(vs ...int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldIn(FieldDelegationCount, vs...))
+}
+
+// DelegationCountNotIn applies the NotIn predicate on the "delegation_count" field.
+func DelegationCountNotIn(vs ...int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldNotIn(FieldDelegationCount, vs...))
+}
+
+// DelegationCountGT applies the GT predicate on the "delegation_count" field.
+func DelegationCountGT(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldGT(FieldDelegationCount, v))
+}
+
+// DelegationCountGTE applies the GTE predicate on the "delegation_count" field.
+func DelegationCountGTE(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldGTE(FieldDelegationCount, v))
+}
+
+// DelegationCountLT applies the LT predicate on the "delegation_count" field.
+func DelegationCountLT(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldLT(FieldDelegationCount, v))
+}
+
+// DelegationCountLTE applies the LTE predicate on the "delegation_count" field.
+func DelegationCountLTE(v int) predicate.TriageRun {
+	return predicate.TriageRun(sql.FieldLTE(FieldDelegationCount, v))
 }
 
 // And groups predicates with the AND operator between them.

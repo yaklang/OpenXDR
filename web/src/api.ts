@@ -10,9 +10,30 @@ export interface QueryEvidence {
   facts: { status?: string; returned?: number; truncated?: boolean; missing_ancestor?: boolean; raw_truncated_records?: number; dns_omitted_records?: number; baseline_status?: string; baseline_id?: string; baseline_path?: string; exe_path?: string; baseline_first_recorded_at?: string; collection_status?: string; collection_received_at?: string; collection_states?: Record<string, string> }
 }
 
+export interface ControllerQuestionRef {
+  ref: string
+  id: string
+  status?: string
+  kind: string
+  subject_kind: string
+  subject: string
+  merged?: boolean
+}
+
+export interface SpecialistFinding {
+  conversation_id?: string
+  scope: string
+  risk_signal?: 'malicious' | 'suspicious' | 'benign' | 'inconclusive' | string
+  summary: string
+  evidence_ids?: string[]
+  gaps?: string
+}
+
 export interface Verdict {
   evidence_observations?: { evidence_id: string; field: string; text: string }[]
   query_evidence?: QueryEvidence[]
+  controller_questions?: ControllerQuestionRef[]
+  specialist_findings?: SpecialistFinding[]
   verdict?: 'malicious' | 'suspicious' | 'benign'
   confidence?: number
   summary?: string
@@ -1628,22 +1649,24 @@ export const saveNotifySettings = (s: NotifySettings) => send('PUT', '/api/setti
 export const testNotifySettings = (s: NotifySettings) => send('POST', '/api/settings/notify/test', s)
 
 // AI 与外部情报配置：密钥只回是否已设与末四位；source 标明每项来自控制台还是环境变量
+export type AIProtocol = 'chat-completions' | 'openai-responses' | 'anthropic-messages'
+export type AIReasoningEffort = '' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export interface AIProvider {
-  id: string; name: string; baseUrl: string; model: string; piModel: string; fallbackModels: string; enabled: boolean
+  id: string; name: string; baseUrl: string; protocol?: AIProtocol; model: string; piModel: string; fallbackModels: string; enabled: boolean
   apiKeySet: boolean; apiKeyHint?: string
 }
 export type AIProviderPatch = Omit<AIProvider, 'apiKeySet' | 'apiKeyHint'> & { apiKey?: string }
 export interface AISettings {
- providers: AIProvider[]
-  baseUrl: string; model: string; piModel: string; fallbackModels: string; ptr: boolean; vtAlertMin: number
+  providers: AIProvider[]
+  baseUrl: string; protocol: AIProtocol; model: string; piModel: string; fallbackModels: string; reasoningEffort: AIReasoningEffort; ptr: boolean; vtAlertMin: number
   threatBookKeySet: boolean; threatBookKeyHint?: string; apiKeySet: boolean; apiKeyHint?: string; vtKeySet: boolean; vtKeyHint?: string; abuseCHKeySet: boolean; abuseCHKeyHint?: string
   source: Record<string, 'console' | 'env'>
   canSaveSecrets: boolean
 }
 // 只发改动的项；密钥传空串表示清空；reset 里的项回到环境变量
 export interface AISettingsPatch {
- providers?: AIProviderPatch[]
-  baseUrl?: string; model?: string; piModel?: string; fallbackModels?: string; ptr?: boolean; vtAlertMin?: number; apiKey?: string; vtKey?: string; abuseCHKey?: string; threatBookKey?: string; reset?: string[]
+  providers?: AIProviderPatch[]
+  baseUrl?: string; protocol?: AIProtocol; model?: string; piModel?: string; fallbackModels?: string; reasoningEffort?: AIReasoningEffort; ptr?: boolean; vtAlertMin?: number; apiKey?: string; vtKey?: string; abuseCHKey?: string; threatBookKey?: string; reset?: string[]
 }
 export const fetchAIModels = async (p: AISettingsPatch & { providerId?: string }): Promise<{ models: string[] }> => (await send('POST', '/api/settings/ai/models', p)).json()
 export const fetchAISettings = () => get<AISettings>('/api/settings/ai')
@@ -1651,8 +1674,11 @@ export const saveAISettings = async (p: AISettingsPatch): Promise<AISettings> =>
 export const testAISettings = async (p: AISettingsPatch & { target: 'model' | 'piModel' | 'vt' }): Promise<{ ms: number; reply: string }> =>
   (await send('POST', '/api/settings/ai/test', p)).json()
 
-// AI 用量：按天、用途、模型聚合；用途 chat AI 助手 / task 定时任务 / triage 事件研判 / annotate 资产标注
-export interface AIUsageRow { day: string; feature: 'chat' | 'task' | 'triage' | 'annotate' | 'explain'; model: string; input: number; output: number; cacheRead: number; calls: number }
+// AI 用量：按天、用途、模型聚合；支持 Solaris 五维精确统计（input / output / cacheRead / cacheWrite / reasoning）
+export interface AIUsageRow {
+  day: string; feature: string; model: string
+  input: number; output: number; cacheRead: number; cacheWrite?: number; reasoning?: number; calls: number
+}
 export interface AIUsageTop { id: string; title: string; kind: string; group: string; model: string; tokens: number; calls: number; lastAt: string }
 // 研判准确度：只有人写理由的结案算独立判断，采纳 AI 与自动结案只计数
 export interface AccuracyCounts { reviewed: number; aiBenign: number; missed: number; aiAlarm: number; falseAlarm: number; authorized: number; adopted: number; auto: number }
@@ -1711,6 +1737,61 @@ export interface AgentSession {
   error?: string
   // 「交给 AI」绑定的对象：incident:<id> / finding:<id>
   subjects?: string[]
+  // 交互式 Solaris 会话归属节点标识
+  owner_node_id?: string
+}
+
+export interface TaskBoardItem {
+  id: string
+  title: string
+  status: 'pending' | 'in_progress' | 'done' | 'blocked' | 'skipped' | string
+  note?: string
+}
+
+export interface TaskBoardRecord {
+  rev?: number
+  active_headline?: string
+  activeHeadline?: string
+  summary?: { total?: number; done?: number; in_progress?: number; pending?: number; blocked?: number; skipped?: number }
+  items: TaskBoardItem[]
+}
+
+export interface AskUserOption {
+  id: string
+  label: string
+  description?: string
+}
+
+export interface SessionInteraction {
+  interactionId: string
+  kind: 'ask_user' | 'tool_approval' | string
+  status: 'pending' | 'resolved' | 'expired' | 'cancelled' | string
+  payload?: {
+    question?: string
+    options?: AskUserOption[]
+    multiSelect?: boolean
+    allowFreeText?: boolean
+    context?: string
+  }
+  expiresAt?: string
+}
+
+export interface SessionLiveEvent {
+  type: string
+  session_id: string
+  conversation_id?: string
+  data?: Record<string, unknown>
+  at: string
+}
+
+export interface ArtifactSlice {
+  artifactRef: string
+  sha256: string
+  kind: string
+  text: string
+  offset: number
+  totalBytes: number
+  done: boolean
 }
 
 // Pi 原生消息，原样存库、原样回放
@@ -1762,6 +1843,24 @@ export const startSessionMessage = (id: string, prompt: string) =>
 
 // 停止：写一条停止请求，后台运行所在节点几秒内收手，会话回到空闲可以接着问
 export const cancelSession = (id: string) => send('POST', `/api/agent-sessions/${id}/cancel`)
+
+// 实时事件流地址（SSE）：推送 delta、工具执行态、TaskBoard、ask_user 交互与压紧提示
+export const sessionEventsUrl = (id: string) => `/api/agent-sessions/${id}/events`
+
+// 中途纠偏（Steer）：对话运行中直接发送补充指引，无需中止当前轮次
+export const steerSession = (id: string, prompt: string) =>
+  send('POST', `/api/agent-sessions/${id}/steer`, { prompt })
+
+// 回复 AI 运行中发起的 ask_user 人机交互问题
+export const resolveSessionInteraction = (id: string, interactionId: string, resolution: Record<string, unknown>) =>
+  send('POST', `/api/agent-sessions/${id}/interactions/${encodeURIComponent(interactionId)}`, resolution)
+
+// 读取会话最新 Solaris TaskBoard
+export const fetchSessionTaskBoard = (id: string) => get<TaskBoardRecord>(`/api/agent-sessions/${id}/tasks`)
+
+// 分片读取 Solaris 工具大输出产物（Artifact）
+export const fetchSessionArtifact = (id: string, ref: string, offset = 0, limit = 65536) =>
+  get<ArtifactSlice>(`/api/agent-sessions/${id}/artifacts/${encodeURIComponent(ref)}?offset=${offset}&limit=${limit}`)
 
 // 审批与命令名单（组 admin）。实体字段 snake_case
 export interface Approval {
@@ -2315,7 +2414,7 @@ export interface TriageRun {
   started_at: string
   ready_at?: string
   finished_at?: string
-  trigger: 'initial' | 'reopened' | 'urgent' | 'evidence' | `capability_upgrade_v${number}`
+  trigger: 'initial' | 'reopened' | 'urgent' | 'evidence' | 'autonomy_followup' | `capability_upgrade_v${number}`
   status: 'running' | 'succeeded' | 'failed' | 'interrupted'
   model: string
   error_code: string
@@ -2325,9 +2424,14 @@ export interface TriageRun {
   model_calls?: number
   tool_calls?: number
   tool_errors?: number
-  tool_details?: { tool: string; duration_ms: number; failed: boolean; returned?: number; truncated?: boolean }[]
+  tool_details?: { tool: string; duration_ms: number; failed: boolean; returned?: number; truncated?: boolean; parallel?: boolean; conversation_id?: string }[]
   input_tokens?: number
   output_tokens?: number
+  cache_read_tokens?: number
+  cache_write_tokens?: number
+  reasoning_tokens?: number
+  validation_bounces?: number
+  delegation_count?: number
 }
 export const fetchTriageRuns = (id: string, page: number) => get<{ items: TriageRun[]; more: boolean }>(`/api/incidents/${id}/triage-runs?page=${page}`)
 

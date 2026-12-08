@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	solarisagent "github.com/LordCasser/solaris-agent/go"
 	"github.com/google/uuid"
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
@@ -27,6 +28,7 @@ import (
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/schema"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/cmdorigin"
 	"openxdr/server/internal/commandgate"
@@ -144,6 +146,124 @@ func New(db *ent.Client, endpoint func() (string, string), model func() string, 
 		}
 		return d, nil
 	}}
+	return reviewer
+}
+
+var decisionSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"approve":           map[string]any{"type": "boolean"},
+		"reason":            map[string]any{"type": "string", "minLength": 10},
+		"positive_evidence": map[string]any{"type": "string"},
+		"event_ids": map[string]any{
+			"type":  "array",
+			"items": map[string]any{"type": "string"},
+		},
+		"claims": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"event_id": map[string]any{"type": "string"},
+					"field":    map[string]any{"type": "string"},
+					"value":    map[string]any{"type": "string"},
+				},
+				"required":             []string{"event_id", "field", "value"},
+				"additionalProperties": false,
+			},
+		},
+		"missing_facts": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"kind":         map[string]any{"type": "string"},
+					"subject_kind": map[string]any{"type": "string"},
+					"subject":      map[string]any{"type": "string"},
+				},
+				"required":             []string{"kind", "subject_kind", "subject"},
+				"additionalProperties": false,
+			},
+		},
+	},
+	"required":             []string{"approve", "reason"},
+	"additionalProperties": false,
+}
+
+func closurePreset(raw string) string {
+	var m struct {
+		Contained  *json.RawMessage `json:"contained"`
+		OpsSession *json.RawMessage `json:"ops_session"`
+		Benign     *json.RawMessage `json:"benign"`
+	}
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return "default"
+	}
+	switch {
+	case m.Contained != nil:
+		return "contained"
+	case m.OpsSession != nil:
+		return "ops_session"
+	case m.Benign != nil:
+		return "benign"
+	default:
+		return "default"
+	}
+}
+
+// NewWithRuntime 通过统一 Solaris AI 运行时创建独立结案审计员（按结案口径复用 InstructionPresets，
+// 并借助 OutputValidateFn 在同轮内完成字段边界、UUID 引用与 missing_facts 约束校验）。
+func NewWithRuntime(db *ent.Client, rt *airuntime.Runtime, model func() string) *Reviewer {
+	var reviewer *Reviewer
+	reviewer = &Reviewer{
+		DB:       db,
+		Model:    model,
+		Interval: 5 * time.Minute,
+		Judge: func(ctx context.Context, model, material string) (Decision, error) {
+			var validated Decision
+			res, err := airuntime.RunStructured[Decision](ctx, rt, airuntime.StructuredRequest{
+				ProfileID:    "xdr-audit-closure",
+				Feature:      "closure_review",
+				SystemPrompt: prompt + feedbackRule,
+				InstructionPresets: map[string]string{
+					"default":     prompt + feedbackRule,
+					"benign":      benignPrompt + feedbackRule,
+					"contained":   containedPrompt + feedbackRule,
+					"ops_session": opsPrompt + feedbackRule,
+				},
+				InstructionPreset: closurePreset(material),
+				UserText:          material,
+				OutputSchema:      decisionSchema,
+				PreferredModel:    model,
+				MaxOutputTokens:   8000,
+				MaxTurnModelCalls: 3,
+				Timeout:           reviewer.llmTimeout(),
+				Validate: func(_ context.Context, raw any) (solarisagent.ValidationVerdict, error) {
+					b, mErr := json.Marshal(raw)
+					if mErr != nil {
+						return solarisagent.ValidationVerdict{Accepted: false, Code: "invalid-json", Feedback: mErr.Error()}, nil
+					}
+					d, pErr := ParseDecision(string(b))
+					if pErr != nil {
+						return solarisagent.ValidationVerdict{
+							Accepted: false,
+							Code:     "invalid-decision",
+							Feedback: "结案审计结论未通过格式与字段边界校验：" + pErr.Error() + "。请修正后重新调用 submit_turn_output。",
+						}, nil
+					}
+					validated = d
+					return solarisagent.ValidationVerdict{Accepted: true}, nil
+				},
+			})
+			if err != nil {
+				return Decision{}, err
+			}
+			if validated.Reason != "" {
+				return validated, nil
+			}
+			return res.Value, nil
+		},
+	}
 	return reviewer
 }
 

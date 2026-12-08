@@ -13,13 +13,14 @@ import (
 
 // Provider 单套备用服务。数组让配置缓存可按值复制，避免共享可变切片。
 type Provider struct {
-	ID, Name, BaseURL, APIKey, Model, PiModel, FallbackModels string
-	Enabled                                                   bool
+	ID, Name, BaseURL, Protocol, APIKey, Model, PiModel, FallbackModels string
+	Enabled                                                             bool
 }
 type providerStored struct {
 	ID             string  `json:"id"`
 	Name           string  `json:"name"`
 	BaseURL        string  `json:"baseUrl"`
+	Protocol       string  `json:"protocol,omitempty"`
 	Model          string  `json:"model"`
 	PiModel        string  `json:"piModel"`
 	FallbackModels string  `json:"fallbackModels"`
@@ -30,6 +31,7 @@ type ProviderPatch struct {
 	ID             string  `json:"id"`
 	Name           string  `json:"name"`
 	BaseURL        string  `json:"baseUrl"`
+	Protocol       string  `json:"protocol,omitempty"`
 	Model          string  `json:"model"`
 	PiModel        string  `json:"piModel"`
 	FallbackModels string  `json:"fallbackModels"`
@@ -40,6 +42,7 @@ type ProviderView struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
 	BaseURL        string `json:"baseUrl"`
+	Protocol       string `json:"protocol"`
 	Model          string `json:"model"`
 	PiModel        string `json:"piModel"`
 	FallbackModels string `json:"fallbackModels"`
@@ -63,7 +66,7 @@ func checkProviders(in []ProviderPatch) error {
 		if strings.TrimSpace(p.Name) == "" || len(p.Name) > 120 {
 			return errors.New("备用服务名称不能为空且不超过 120 字节")
 		}
-		if err := (Patch{BaseURL: &p.BaseURL, Model: &p.Model, PiModel: &p.PiModel, APIKey: p.APIKey, FallbackModels: &p.FallbackModels}).Check(); err != nil {
+		if err := (Patch{BaseURL: &p.BaseURL, Protocol: &p.Protocol, Model: &p.Model, PiModel: &p.PiModel, APIKey: p.APIKey, FallbackModels: &p.FallbackModels}).Check(); err != nil {
 			return err
 		}
 		if p.FallbackModels != "" && len(strings.Split(p.FallbackModels, ",")) > 3 {
@@ -91,7 +94,7 @@ func (s *Store) providerConfig(raw []providerStored) [4]Provider {
 		if i >= len(out) {
 			break
 		}
-		v := Provider{ID: p.ID, Name: p.Name, BaseURL: p.BaseURL, Model: p.Model, PiModel: p.PiModel, FallbackModels: p.FallbackModels, Enabled: p.Enabled}
+		v := Provider{ID: p.ID, Name: p.Name, BaseURL: p.BaseURL, Protocol: p.Protocol, Model: p.Model, PiModel: p.PiModel, FallbackModels: p.FallbackModels, Enabled: p.Enabled}
 		if p.APIKey != nil && len(p.APIKey.Sealed) > 0 {
 			plain, err := s.Vault.Open(p.APIKey.Sealed, "setting:ai:provider:"+p.ID)
 			if err != nil {
@@ -119,7 +122,7 @@ func (s *Store) saveProviders(old []providerStored, in []ProviderPatch) ([]provi
 		if newURL == strings.TrimRight(previous[p.ID].BaseURL, "/") {
 			inherited = previous[p.ID].APIKey
 		}
-		v := providerStored{ID: p.ID, Name: p.Name, BaseURL: newURL, Model: p.Model, PiModel: p.PiModel, FallbackModels: p.FallbackModels, Enabled: p.Enabled, APIKey: inherited}
+		v := providerStored{ID: p.ID, Name: p.Name, BaseURL: newURL, Protocol: strings.TrimSpace(p.Protocol), Model: p.Model, PiModel: p.PiModel, FallbackModels: p.FallbackModels, Enabled: p.Enabled, APIKey: inherited}
 		if p.APIKey != nil {
 			v.APIKey = &secret{}
 			if *p.APIKey != "" {
@@ -144,7 +147,7 @@ func providerViews(c Config) []ProviderView {
 		if p.ID == "" {
 			continue
 		}
-		out = append(out, ProviderView{ID: p.ID, Name: p.Name, BaseURL: p.BaseURL, Model: p.Model, PiModel: p.PiModel, FallbackModels: p.FallbackModels, Enabled: p.Enabled, APIKeySet: p.APIKey != "", APIKeyHint: tail(p.APIKey)})
+		out = append(out, ProviderView{ID: p.ID, Name: p.Name, BaseURL: p.BaseURL, Protocol: NormalizeProtocol(p.Protocol), Model: p.Model, PiModel: p.PiModel, FallbackModels: p.FallbackModels, Enabled: p.Enabled, APIKeySet: p.APIKey != "", APIKeyHint: tail(p.APIKey)})
 	}
 	return out
 }

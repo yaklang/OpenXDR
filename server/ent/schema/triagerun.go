@@ -31,6 +31,11 @@ func (TriageRun) Fields() []ent.Field {
 		field.JSON("tool_details", []map[string]any{}).Optional(),
 		field.Int("input_tokens").Default(0),
 		field.Int("output_tokens").Default(0),
+		field.Int("cache_read_tokens").Default(0),
+		field.Int("cache_write_tokens").Default(0),
+		field.Int("reasoning_tokens").Default(0),
+		field.Int("validation_bounces").Default(0),
+		field.Int("delegation_count").Default(0),
 	}
 }
 func (TriageRun) Indexes() []ent.Index {

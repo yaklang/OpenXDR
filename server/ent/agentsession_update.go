@@ -286,6 +286,26 @@ func (_u *AgentSessionUpdate) ClearCancelRequestedAt() *AgentSessionUpdate {
 	return _u
 }
 
+// SetOwnerNodeID sets the "owner_node_id" field.
+func (_u *AgentSessionUpdate) SetOwnerNodeID(v string) *AgentSessionUpdate {
+	_u.mutation.SetOwnerNodeID(v)
+	return _u
+}
+
+// SetNillableOwnerNodeID sets the "owner_node_id" field if the given value is not nil.
+func (_u *AgentSessionUpdate) SetNillableOwnerNodeID(v *string) *AgentSessionUpdate {
+	if v != nil {
+		_u.SetOwnerNodeID(*v)
+	}
+	return _u
+}
+
+// ClearOwnerNodeID clears the value of the "owner_node_id" field.
+func (_u *AgentSessionUpdate) ClearOwnerNodeID() *AgentSessionUpdate {
+	_u.mutation.ClearOwnerNodeID()
+	return _u
+}
+
 // Mutation returns the AgentSessionMutation object of the builder.
 func (_u *AgentSessionUpdate) Mutation() *AgentSessionMutation {
 	return _u.mutation
@@ -400,6 +420,12 @@ func (_u *AgentSessionUpdate) sqlSave(ctx context.Context) (_node int, err error
 	}
 	if _u.mutation.CancelRequestedAtCleared() {
 		_spec.ClearField(agentsession.FieldCancelRequestedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.OwnerNodeID(); ok {
+		_spec.SetField(agentsession.FieldOwnerNodeID, field.TypeString, value)
+	}
+	if _u.mutation.OwnerNodeIDCleared() {
+		_spec.ClearField(agentsession.FieldOwnerNodeID, field.TypeString)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -677,6 +703,26 @@ func (_u *AgentSessionUpdateOne) ClearCancelRequestedAt() *AgentSessionUpdateOne
 	return _u
 }
 
+// SetOwnerNodeID sets the "owner_node_id" field.
+func (_u *AgentSessionUpdateOne) SetOwnerNodeID(v string) *AgentSessionUpdateOne {
+	_u.mutation.SetOwnerNodeID(v)
+	return _u
+}
+
+// SetNillableOwnerNodeID sets the "owner_node_id" field if the given value is not nil.
+func (_u *AgentSessionUpdateOne) SetNillableOwnerNodeID(v *string) *AgentSessionUpdateOne {
+	if v != nil {
+		_u.SetOwnerNodeID(*v)
+	}
+	return _u
+}
+
+// ClearOwnerNodeID clears the value of the "owner_node_id" field.
+func (_u *AgentSessionUpdateOne) ClearOwnerNodeID() *AgentSessionUpdateOne {
+	_u.mutation.ClearOwnerNodeID()
+	return _u
+}
+
 // Mutation returns the AgentSessionMutation object of the builder.
 func (_u *AgentSessionUpdateOne) Mutation() *AgentSessionMutation {
 	return _u.mutation
@@ -821,6 +867,12 @@ func (_u *AgentSessionUpdateOne) sqlSave(ctx context.Context) (_node *AgentSessi
 	}
 	if _u.mutation.CancelRequestedAtCleared() {
 		_spec.ClearField(agentsession.FieldCancelRequestedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.OwnerNodeID(); ok {
+		_spec.SetField(agentsession.FieldOwnerNodeID, field.TypeString, value)
+	}
+	if _u.mutation.OwnerNodeIDCleared() {
+		_spec.ClearField(agentsession.FieldOwnerNodeID, field.TypeString)
 	}
 	_node = &AgentSession{config: _u.config}
 	_spec.Assign = _node.assignValues

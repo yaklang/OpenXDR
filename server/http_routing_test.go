@@ -105,15 +105,15 @@ func TestConsoleRouteRegistration(t *testing.T) {
 	t.Setenv("VULN_SYNC_HOURS", "0")
 	mux := http.NewServeMux()
 	registerSQLRoutes(mux, nil)
-	registerHostRoutes(t.Context(), mux, nil, nil, nil, nil, &enroll.Service{}, func() aiconf.Config { return aiconf.Config{} })
+	registerHostRoutes(t.Context(), mux, nil, nil, nil, nil, &enroll.Service{}, func() aiconf.Config { return aiconf.Config{} }, nil)
 	registerSettingsRoutes(mux, nil, nil, nil, nil, nil, nil, nil, &enroll.Service{}, enroll.Dists{}, &decoy.Store{})
 	llm := &triage.LLM{}
-	registerAIRoutes(mux, nil, nil, func(feature string) *triage.LLM {
+	registerAIRoutes(t.Context(), mux, nil, nil, func(feature string) *triage.LLM {
 		if feature != "explain" {
 			t.Fatalf("错误的模型用途 %q", feature)
 		}
 		return llm
-	}, &assetmap.Engine{LLM: llm})
+	}, &assetmap.Engine{LLM: llm}, nil)
 	if !llm.NoThinking || llm.MaxTokens != triage.ShortReplyTokens {
 		t.Error("未应用日志解释的模型限制")
 	}

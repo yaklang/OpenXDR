@@ -48,6 +48,9 @@ var (
 		{Name: "model", Type: field.TypeString},
 		{Name: "input", Type: field.TypeInt},
 		{Name: "output", Type: field.TypeInt},
+		{Name: "cache_read", Type: field.TypeInt, Default: 0},
+		{Name: "cache_write", Type: field.TypeInt, Default: 0},
+		{Name: "reasoning", Type: field.TypeInt, Default: 0},
 	}
 	// AiUsagesTable holds the schema information for the "ai_usages" table.
 	AiUsagesTable = &schema.Table{
@@ -80,6 +83,7 @@ var (
 		{Name: "run_replay_safe", Type: field.TypeBool, Default: false},
 		{Name: "subjects", Type: field.TypeJSON, Nullable: true},
 		{Name: "cancel_requested_at", Type: field.TypeTime, Nullable: true},
+		{Name: "owner_node_id", Type: field.TypeString, Nullable: true},
 	}
 	// AgentSessionsTable holds the schema information for the "agent_sessions" table.
 	AgentSessionsTable = &schema.Table{
@@ -1896,6 +1900,11 @@ var (
 		{Name: "tool_details", Type: field.TypeJSON, Nullable: true},
 		{Name: "input_tokens", Type: field.TypeInt, Default: 0},
 		{Name: "output_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "cache_read_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "cache_write_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "reasoning_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "validation_bounces", Type: field.TypeInt, Default: 0},
+		{Name: "delegation_count", Type: field.TypeInt, Default: 0},
 	}
 	// TriageRunsTable holds the schema information for the "triage_runs" table.
 	TriageRunsTable = &schema.Table{

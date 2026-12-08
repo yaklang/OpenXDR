@@ -135,7 +135,7 @@ export function BarList({ items, max, dim, labelWidth = '38%' }: {
 // 亮色下第 3、4、5 位对底色不到 3:1，用到它们的图必须带图例和表格视图
 export function useCategorical() {
   const { dark } = useTheme()
-  return dark ? ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181'] : ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4']
+  return dark ? ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#9b72cb'] : ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#7c4dff']
 }
 
 // 堆叠柱图：同一根柱子里各段之间留 2px 底色缝，只有最上面一段圆角；每根柱子整列是悬停区，提示里逐项列出

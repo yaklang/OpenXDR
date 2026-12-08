@@ -15,6 +15,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/internal/aiconf"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/notify"
 	"openxdr/server/internal/triage"
@@ -116,7 +117,7 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 			found := false
 			for _, v := range c.Providers {
 				if v.ID == p.ProviderID {
-					c.BaseURL, c.APIKey = v.BaseURL, v.APIKey
+					c.BaseURL, c.Protocol, c.APIKey = v.BaseURL, v.Protocol, v.APIKey
 					found = true
 					break
 				}
@@ -189,6 +190,15 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 			if model == "" {
 				http.Error(w, "没有填写模型", http.StatusBadRequest)
 				return
+			}
+			if aiconf.NormalizeProtocol(c.Protocol) != aiconf.ProtocolChatCompletions {
+				r, err := airuntime.TestConnection(ctx, c.RuntimeConfig(), model)
+				if err != nil {
+					http.Error(w, "调用失败："+redact(err.Error(), c.APIKey), http.StatusBadGateway)
+					return
+				}
+				reply = r
+				break
 			}
 			llm := triage.NewLLM(c.BaseURL, model, c.APIKey, 30*time.Second)
 			llm.MaxTokens, llm.NoThinking = 16, true
@@ -264,7 +274,13 @@ func vtPing(ctx context.Context, key string) error {
 
 func changedFields(p aiconf.Patch) string {
 	var out []string
-	for name, set := range map[string]bool{"providers": p.Providers != nil, "fallbackModels": p.FallbackModels != nil, "baseUrl": p.BaseURL != nil, "model": p.Model != nil, "piModel": p.PiModel != nil, "ptr": p.PTR != nil, "vtAlertMin": p.VTAlertMin != nil} {
+	for name, set := range map[string]bool{
+		"providers": p.Providers != nil, "fallbackModels": p.FallbackModels != nil,
+		"baseUrl": p.BaseURL != nil, "protocol": p.Protocol != nil,
+		"model": p.Model != nil, "piModel": p.PiModel != nil,
+		"reasoningEffort": p.ReasoningEffort != nil,
+		"ptr":             p.PTR != nil, "vtAlertMin": p.VTAlertMin != nil,
+	} {
 		if set {
 			out = append(out, name)
 		}

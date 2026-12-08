@@ -2,11 +2,13 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +36,7 @@ cat >/dev/null
 func server(t *testing.T, maxRuns int) (*httptest.Server, string) {
 	dir := t.TempDir()
 	c := config{key: key, docker: fakeDocker(t, dir), image: "img", network: "net", memory: "1g", cpus: "1", pids: "64", tmpfs: "64m", maxRuns: maxRuns, maxRun: time.Minute}
-	return httptest.NewServer(runHandler(c)), dir
+	return httptest.NewServer(runHandler(c, nil)), dir
 }
 
 func open(t *testing.T, url, token string) (io.WriteCloser, *http.Response, error) {
@@ -130,5 +132,60 @@ func TestArgsHardening(t *testing.T) {
 		if tmpfs[i] != want[i] {
 			t.Errorf("tmpfs[%d] = %q，期望 %q", i, tmpfs[i], want[i])
 		}
+	}
+}
+
+func TestExecArgsAirGappedAndHandler(t *testing.T) {
+	c := config{key: key, image: "img", network: "openxdr-sandbox", memory: "1g", cpus: "1.5", pids: "256", tmpfs: "512m", maxRuns: 2, maxRun: time.Minute}
+	got := c.execArgs("openxdr-sbx-exec-1", "echo hi", "")
+	netIdx := slices.Index(got, "--network")
+	if netIdx < 0 || netIdx+1 >= len(got) || got[netIdx+1] != "none" {
+		t.Fatalf("execArgs 必须强制 --network none，实际: %v", got)
+	}
+	if !slices.Contains(got, "--read-only") || !slices.Contains(got, "no-new-privileges") {
+		t.Fatalf("execArgs 缺少只读与禁止提权加固参数: %v", got)
+	}
+
+	// 路径穿越必须被拒绝
+	if _, err := packExecFiles(map[string]string{"../escape": "bad"}); err == nil {
+		t.Fatal("packExecFiles 应拒绝上级目录穿越路径")
+	}
+
+	dir := t.TempDir()
+	fakeExecDocker := filepath.Join(dir, "docker")
+	script := `#!/bin/sh
+if [ "$1" = rm ]; then exit 0; fi
+printf '%s' "$*" > "` + dir + `/args"
+cat
+echo "from-sandbox"
+`
+	if err := os.WriteFile(fakeExecDocker, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.docker = fakeExecDocker
+	srv := httptest.NewServer(execHandler(c, make(chan struct{}, 2)))
+	defer srv.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(`{"cmd":"cat","stdin":"hello-","timeout_seconds":10}`))
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("期望 200，实际 %d", resp.StatusCode)
+	}
+	var res execResponse
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 0 || !strings.Contains(res.Stdout, "hello-from-sandbox") {
+		t.Fatalf("execResponse 不符: %+v", res)
+	}
+	rawArgs, _ := os.ReadFile(filepath.Join(dir, "args"))
+	if !strings.Contains(string(rawArgs), "--network none") {
+		t.Fatalf("实际 docker 参数未包含 --network none: %s", rawArgs)
 	}
 }

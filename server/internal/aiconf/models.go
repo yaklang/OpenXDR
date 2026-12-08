@@ -19,7 +19,12 @@ func Models(ctx context.Context, c Config) ([]string, error) {
 		return nil, errors.New("模型服务地址无效")
 	}
 	if c.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+		if NormalizeProtocol(c.Protocol) == ProtocolAnthropicMessages {
+			req.Header.Set("x-api-key", c.APIKey)
+			req.Header.Set("anthropic-version", "2023-06-01")
+		} else {
+			req.Header.Set("Authorization", "Bearer "+c.APIKey)
+		}
 	}
 	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)

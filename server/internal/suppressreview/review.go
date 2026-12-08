@@ -22,6 +22,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/suppression"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/commandreview"
@@ -83,6 +84,53 @@ func New(db *ent.Client, store *suppress.Store, rules sigma.Catalog, endpoint fu
 			return commandreview.Verdict(reply.Content)
 		}}
 	return reviewer
+}
+
+type reviewOutput struct {
+	Approve bool   `json:"approve"`
+	Reason  string `json:"reason"`
+}
+
+var reviewOutputSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"approve": map[string]any{"type": "boolean"},
+		"reason":  map[string]any{"type": "string", "minLength": 1},
+	},
+	"required":             []string{"approve", "reason"},
+	"additionalProperties": false,
+}
+
+// NewWithRuntime 通过统一 Solaris AI 运行时创建抑制草案审计员（独立会话、零工具、严格结构化契约）。
+func NewWithRuntime(db *ent.Client, store *suppress.Store, rules sigma.Catalog, rt *airuntime.Runtime, model func() string) *Reviewer {
+	return &Reviewer{
+		DB:       db,
+		Store:    store,
+		Rules:    rules,
+		Model:    model,
+		Interval: 5 * time.Minute,
+		Judge: func(ctx context.Context, model, material string) (bool, string, error) {
+			res, err := airuntime.RunStructured[reviewOutput](ctx, rt, airuntime.StructuredRequest{
+				ProfileID:       "xdr-audit-suppress",
+				Feature:         "review",
+				SystemPrompt:    prompt,
+				UserText:        material,
+				OutputSchema:    reviewOutputSchema,
+				PreferredModel:  model,
+				UsePiModels:     true,
+				MaxOutputTokens: triage.ShortReplyTokens,
+				Timeout:         reviewTimeout,
+			})
+			if err != nil {
+				return false, "", fmt.Errorf("%w：%v", ErrUnavailable, err)
+			}
+			reason := strings.TrimSpace(res.Value.Reason)
+			if reason == "" {
+				reason = "（未给理由）"
+			}
+			return res.Value.Approve, commandreview.Clip(reason, 500), nil
+		},
+	}
 }
 
 const prompt = `你是 OpenXDR 的抑制审计员，替组管理员决定一条抑制草案能不能生效。生效后，这台主机上满足条件的这条规则命中不再产生告警，压错了就会把真实攻击一起藏掉。

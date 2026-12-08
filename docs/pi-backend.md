@@ -1,33 +1,45 @@
-# Pi 会话与命令审批后端
+# AI 会话、Solaris 进程内运行时与命令审批后端
 
-实现位置：`server/internal/piruntime`、`agentchat`、`commandgate`、`api/agentsessions.go`、
-`api/commandpolicy.go`。总体设计见 [AI 原生架构](ai-native.md)，JSONL 细节见
-[runner 说明](../server/pi-runtime/README.md)。当前实现是 SDK runner，不是 Pi CLI extension。
+实现位置：`server/internal/airuntime`、`agentchat`、`sandboxexec`、`commandgate`、`api/agentsessions.go`、
+`api/commandpolicy.go`（`piruntime` 仅保留消息与事件兼容接口，Node.js Pi 子进程与 `server/Dockerfile` 中的 Node 运行时已移除）。
+总体设计见 [AI 原生架构](ai-native.md)。
+
+当前默认由 Go 服务端进程内的统一 Solaris 运行时（`github.com/LordCasser/solaris-agent/go`，封装在 `server/internal/airuntime`）
+统一承载交互式对话（`xdr-chat-assistant`）、定时任务（`xdr-task-runner`）、大组并行分片定时任务（`xdr-task-runner-large` → `xdr-task-worker`）、
+事件研判与各类独立只读 AI 审计员；会话持久化落在本地 `SOLARIS_DATA_DIR`，同时将每轮消息与五维 Token 用量（输入 / 输出 / 缓存读取 / 缓存写入 / 思考推理）增量投影到 PostgreSQL `session_messages` / `ai_usages`，并通过 SSE 实时推送前端。
 
 ## 配置
 
 | 环境变量 | 默认值 | 用途 |
 |---|---|---|
-| `PI_MODEL` | 空（关闭 Pi 对话） | Chat Completions 模型名，独立于旧 triage 的 `AI_MODEL` |
-| `AI_BASE_URL` | `http://localhost:11434/v1` | 与旧 triage 共用模型端点 |
-| `AI_API_KEY` | 空 | 模型凭据，仅通过子进程 stdin 传递 |
-| `PI_RUNNER_PATH` | `/app/pi-runtime/runner.mjs` | 容器内 runner；本地运行改为绝对路径 |
-| `PI_TIMEOUT_SECONDS` | `14400` | 一轮对话总超时（对话与预设任务共用），含模型与工具；只是兜底上限，防模型陷入死循环 |
-| `PI_MAX_TURNS` | `500` | 一轮最多的模型调用次数，兜底上限，最大 1000（runner 与沙箱桥的上限） |
-| `PI_MAX_OUTPUT_TOKENS` | `32768` | Pi 每次模型调用的输出上限（含思考），1–65536，本机 runner 与沙箱共用；不合法时 server 拒绝启动。模型服务因上下文或输出上限较小报 400 时调小（旧版默认安装是 8192）。仅支持环境变量 |
-| `PI_CONTEXT_WINDOW` | `0` | 模型的上下文窗口（token）：0 用默认值（本机 runner 128000，沙箱 131072），或 16384–4194304；不合法时 server 启动失败。应与模型服务的实际上限一致：设大了，服务端可能拒绝请求；设小了，会更早折叠或压缩历史。本机 runner 为回复预留 `PI_MAX_OUTPUT_TOKENS`（最多窗口的四分之一），放不下时先折叠较早的工具结果，再从最早的开始整轮省略，仍放不下就报错 |
-| `PI_GROUP_DAILY_TOKENS` | `0` | 每组近 24 小时 Pi 会话（对话与预设任务）输入加输出 token 上限，0 不限。到顶时新一轮拒绝发起；正在跑的在下一次模型调用前停下，对话回到可继续状态，任务记失败 |
+| `PI_MODEL` | 空（关闭 AI 助手对话与预设任务） | AI 助手与预设任务模型名，独立于研判模型 `AI_MODEL`（均可在控制台「系统设置 → AI 模型」热更新） |
+| `AI_BASE_URL` | `http://localhost:11434/v1` | 与事件研判共用主模型端点（支持多供应商与备用模型列表） |
+| `AI_PROTOCOL` | 空（`chat-completions`） | 模型线协议：`chat-completions` / `openai-responses` / `anthropic-messages`（支持按主端点与各备用供应商分别配置） |
+| `AI_API_KEY` | 空 | 模型凭据，全程留在 Go 服务端内存，不再传入任何沙箱容器或子进程 |
+| `AI_REASONING_EFFORT` | 空 | 思考模型推理力度（`low` / `medium` / `high` / `none`），可在控制台按需调整 |
+| `AI_VISION_MODEL` | 空（回退 `AI_MODEL`） | 文档导入截图/扫描件的多模态视觉模型 |
+| `AI_OUTPUT_LIMIT_FIELD` | 空（`max_tokens`） | 可选设为 `max_completion_tokens`，适配要求该字段的推理模型端点 |
+| `AI_USE_ENV_PROXY` | `false` | 默认禁用 `HTTP_PROXY`（避免内网模型端点被误代理）；需要走环境代理时设为 `true` |
+| `SOLARIS_DATA_DIR` | `./data/solaris`（容器内 `/var/lib/openxdr/solaris`） | Solaris 持久会话卷目录（存放分支状态、TaskBoard 与工具大产物 `artifacts/`），单机部署请挂载持久化卷 |
+| `NODE_ID` | 空（按节点自动生成） | 标识当前 server 节点，用于交互式会话 `owner_node_id` 跨节点 Fail-Closed 保护（非归属节点写操作返回 HTTP `409 Conflict`） |
+| `TASK_DELEGATION_MIN_ASSETS` | `10` | 大组定时任务自动启用并行只读子巡检员（`xdr-task-runner-large` → 最多 4 个 `xdr-task-worker`）的活跃纳管主机数门槛；设为 `0` 显式关闭 |
+| `PI_TIMEOUT_SECONDS` | `14400` | 一轮对话/任务总超时，含模型与工具；剩余时间临近时先通过 Solaris `Steer` 原地收窄工具集并优雅收尾 |
+| `PI_MAX_TURNS` | `500` | 一轮最多的模型调用次数，兜底上限，最大 1000 |
+| `PI_MAX_OUTPUT_TOKENS` | `32768` | 每次模型调用的输出上限（含思考），1–65536；不合法时 server 拒绝启动。仅支持环境变量 |
+| `PI_CONTEXT_WINDOW` | `0` | 模型的上下文窗口（token）：0 用默认值（128000），或 16384–4194304；不合法时 server 启动失败。上下文超阈值时由 Solaris 原生自动压缩较早历史并保留关键编号与证据 |
+| `PI_GROUP_DAILY_TOKENS` | `0` | 每组近 24 小时助手与定时任务会话输入加输出 token 上限，0 不限。到顶时新一轮拒绝发起；正在跑的在下一次模型调用前停下 |
 | `PI_APPROVAL_TIMEOUT_SECONDS` | `600` | 人工发起的 exec 等组管理员审批的上限；AI 发起的由 AI 审计员当场评审，不等人 |
 | `PI_QUERY_DATABASE_URLS` | 空 | JSON 对象：组 UUID → 专属只读 DSN；未配置的组不开放 SQL |
 | `RESPONSE_ENABLED` | `false` | 现有响应总开关，exec 同样受其控制 |
-| `SANDBOX_URL` | 空（本机 runner） | 配置后 Pi 改在 sandboxd 的隔离容器里运行，见下文「沙箱模式」 |
+| `SANDBOX_URL` | 空（不注册 `sandbox_exec`） | 配置后向助手按需暴露延迟工具 `sandbox_exec`，在完全断网（`--network=none`）的 `sandboxd` 一次性容器中执行离线数据处理，见下文「沙箱模式」 |
 | `SANDBOX_KEY` | 空 | 与 sandboxd 的共享密钥，至少 32 个字符 |
 | `SANDBOX_CA_FILE` | 空 | 校验 sandboxd 证书的 CA；空用系统根证书 |
 
-Pi 不注册内置文件和 shell 工具，平台只暴露 exec/command_status/verify_command/track/ignore/identify/ask_controller/egress/memories/remember/forget/suppress/propose_close/report，以及已配置组的 query。ask_controller 向自治总控提问归属、授权、策略、权限类问题：总控先在事实库、平台指令与意图里确定性查找，答得出返回依据编号，答不了合并进待答问题等管理员在控制台作答；待办要标 `manual_business_decision` 必须先提问，见 [自治总控设计 · P2 实现说明](autonomy-controller-design.md#p2-实现说明2026-11-15)。suppress 提交抑制草案，由 AI 审计员（`server/internal/suppressreview`）当场评审，批准才生效、拒绝附理由回给模型（审计员调不通时草案待评审、后台自动重试），见 [检测链路 · 抑制](detection.md#抑制serverinternalsuppress)。identify 把对某个监听服务的调查结论写回资产（来源 investigation，不覆盖人工标注），见 [资产图谱与攻击面](asset-map.md#服务说明与调查)；egress 同样写回对某个公网外联的调查结论（只收这台主机确实连过的公网地址）。
+Solaris 运行时不注册宿主机 shell/文件工具，平台只暴露 `exec`/`command_status`/`repair_capabilities`/`verify_command`/`track`/`ignore`/`identify`/`ask_controller`/`egress`/`memories`/`remember`/`forget`/`suppress`/`propose_close`/`report`，以及已配置组的 `query` 和配置 `SANDBOX_URL` 后按需延迟发现的 `sandbox_exec`。交互式对话额外启用 Solaris 原生 `task_board`（排查步骤看板）与 `ask_user`（运行中行内向用户澄清确认）；大组定时任务在活跃纳管主机数 ≥ `TASK_DELEGATION_MIN_ASSETS` 时启用 `conversation_spawn` / `conversation_observe` 委派只读子巡检员 `xdr-task-worker`（子代理禁止调用写平台工具，且 `exec` 经 `commandgate.ReadOnlyForOS` 强制拦截任何写命令）。
+ask_controller 向自治总控提问归属、授权、策略、权限类问题：总控先在事实库、平台指令与意图里确定性查找，答得出返回依据编号，答不了合并进待答问题等管理员在控制台作答；待办要标 `manual_business_decision` 必须先提问，见 [自治总控设计 · P2 实现说明](autonomy-controller-design.md#p2-实现说明2026-11-15)。suppress 提交抑制草案，由 AI 审计员（`server/internal/suppressreview`）当场评审，批准才生效、拒绝附理由回给模型（审计员调不通时草案待评审、后台自动重试），见 [检测链路 · 抑制](detection.md#抑制serverinternalsuppress)。identify 把对某个监听服务的调查结论写回资产（来源 investigation，不覆盖人工标注），见 [资产图谱与攻击面](asset-map.md#服务说明与调查)；egress 同样写回对某个公网外联的调查结论（只收这台主机确实连过的公网地址）。
 没有新增对外工具执行端口，身份、组和来源均由 Go 绑定，模型不能修改；命令一律真执行，没有演练模式。
 每轮上下文包含本组最多 200 台资产的 UUID、主机名和 OS；超出会标注截断。
-每轮最多「组内主机数 × 20 + 遗留待办数 + 32」次模型调用（32–256），预算写进系统提示让模型留出提交报告的余量，每次输出上限由 `PI_MAX_OUTPUT_TOKENS` 控制（默认 32768）。回复到上限被截断时，平台带着已有证据收尾一次；任务已交过报告的不再收尾，也不算失败。exec 送入模型的 stdout/stderr 各最多 16 KiB，截断标记为 `truncated=true`，Command 记录仍保留原始回执。本机 runner 对 GLM、DeepSeek 显式关闭思考，认不出的模型名（如 `/model`）需设 `AI_TEMPLATE_NO_THINKING=true`。未实现费用预算或自动历史压缩。
+每轮最多「组内主机数 × 20 + 遗留待办数 + 32」次模型调用（32–256），预算写进系统提示让模型留出提交报告的余量，每次输出上限由 `PI_MAX_OUTPUT_TOKENS` 控制（默认 32768）。遇到上游 `402` / `429` / `5xx` 瞬时故障时，宿主层冷却故障模型并通过 Solaris `Configure` 原地切换至下一个可用备用模型继续当前会话；上下文超限时触发 Solaris 自动压缩并在前端提示。exec 送入模型的 stdout/stderr 各最多 16 KiB，截断标记为 `truncated=true`，Command 记录仍保留原始回执；超大工具产物由 Solaris 落盘为 `artifactRef`，前端可通过抽屉分页按需查看。
 
 ## 结案建议
 
@@ -60,34 +72,13 @@ AI 不能结案：人工结案会作为案例回喂研判，AI 自己结案再�
   AI 原样再 `remember` 同一内容即复核过仍成立：刷新更新时间（返回 `refreshed`），不新增；人工记忆不标、不刷新、不受影响。
   复核时间由更新时间推算、不另加字段：老库里已有的 AI 记忆不用迁移就按同一口径标注
 
-## 沙箱模式
+## 沙箱模式（架构反转：`--network=none` 离线按需工具）
 
-配置 `SANDBOX_URL` 后，Pi 不再在 server 里跑 `runner.mjs`，而是由独立主机上的 `sandboxd`
-为每轮对话起一个一次性容器（`deploy/pi-sandbox`）。容器里 Pi 用自己的默认工具（bash / read / edit / write），
-按 `openxdr` Skill 工作手册行事；平台能力只通过容器内的 `xdr` 命令行使用
-（`xdr exec / sql / track / ignore / identify / egress / report / context` 等）。
+在进程内 Solaris 运行时下，`sandboxd` 职责已反转为**纯离线数据处理沙箱**：Agent 推理循环、工具编排与全部模型 API Key 均留在 Go `server` 进程内，不再进入沙箱容器；仅在配置了 `SANDBOX_URL` 且模型按需发现延迟工具 `sandbox_exec` 时，由 `server/internal/sandboxexec` 调用 `sandboxd` 的 `POST /exec` 启动一次性断网容器执行命令（如解码混淆脚本、分析编码载荷、`python3`/`jq` 加工文本）。
 
-- 协议不变：server 与容器之间仍是 runner 的 JSONL，经 sandboxd 一条全双工 HTTP 流转发。
-  `xdr` 经容器内 unix socket 把调用交给桥，桥发 `tool_request` 回平台——组、发起人、
-  高风险命令名单与审批、只读查询身份、审计全部照旧在 server 一侧完成。
-  模型一次发出的多个调用由 server 并发处理（各自一个 goroutine，回写结果串行），一条在等审批或跑长命令时
-  别的照常进行；本轮结束前先取消、再等在途的处理收手。
-- 容器不持有任何平台凭据，也不需要访问平台网络；模型端点与凭据随每轮请求传入。
-- 容器限制：只读根文件系统、工作目录 tmpfs、去掉全部能力、禁止提权、限内存 / CPU / 进程数，
-  专用网桥。出口只放行模型端点、入口只放行 server 节点由宿主防火墙负责（`deploy/pi-sandbox/firewall.sh`）。
-  出口其余连接一律拒绝（TCP 回 RST、其余回 ICMP）而不是丢弃，沙箱里访问外网立刻失败、不挂到超时；
-  镜像里的 `curl` / `wget` 换成直接报错退出的包装（`no-egress`），说明沙箱没有外网、查 IP 归属用 `xdr sql` 查 `ip_infos`。
-  `xdr` 自己用 `/usr/bin/curl` 走 unix socket，不受影响。这只是让失败说得清楚，隔离仍靠防火墙
-- 会话历史每轮随请求带入；GLM 开启模板思考并跨轮保留。历史超过 `PI_HISTORY_FOLD_KB`（默认 64）KB 时，
-  最近约一半预算的消息（最新一条无论多大）原样保留，更早的工具结果超过 1 KB 的只留开头 400 字与「已折叠，原文多少字节，
-  需要细节请重新查询」的说明；助手消息与思考过程不动，消息条数与工具调用配对不变（`agentchat/compact.go`）。
-  只影响发给模型的内容，库里与界面仍是原文；2 MiB 的上限按折叠后算。生产最大的 6 个会话折叠后小 43%～86%。
-  一轮运行内部 Pi 自己累积的上下文由 Pi 自带压缩处理。
-- 默认工具在沙箱里可以随意读写、写脚本处理数据，这是这条路比平台工具 schema 稳定的原因：
-  对平台的一切影响仍然只能经过 `xdr`。
-- `xdr` 子命令参数不够时只打印该子命令那一行用法并指出缺的参数；`forget` 给的 ID 不是合法 UUID 时，
-  能按前缀唯一对上本组 AI 记忆就提示完整 ID（只提示不代删），否则说明格式。镜像里的 `jq` 是薄包装：
-  参数带 `->` 且报语法错时在 stderr 补一句「用点路径，不是 SQL 的 `->`」，输出与退出码不变。
+- **零凭据与彻底断网**：`POST /exec` 以 `--network none`、`--read-only`、`--cap-drop ALL`、`--security-opt no-new-privileges` 运行容器，容器内无任何平台凭据、无模型 API Key、无出网能力（无需为 `POST /exec` 维护模型端点出口防火墙）；超时或退出后立即 `docker rm -f` 清理。
+- **有界输入输出**：可选 `files` 参数经受检 tar 流写入 `/home/agent`（拒绝绝对路径与 `..` 穿越，最多 16 个文件、总计 ≤ 96 KiB），stdout/stderr 各截断至 64 KiB 并显式标注 `truncated`，默认超时 30 秒（上限 120 秒）。
+- **与受管主机完全隔离**：`sandbox_exec` 仅用于离线分析，绝不影响受管业务主机；操作受管主机仍走 `exec` 与 `commandgate` 审批链路。旧 `POST /runs` 协议仍保留在 `sandboxd` 中以兼容历史部署，但主流程已切换到 `POST /exec`；后续更轻量级无 Docker 沙箱演进计划见 [路线图 · AI 运行时收口与沙箱演进](roadmap.md#ai-运行时收口与沙箱演进)。
 
 sandboxd 配置（环境变量）：
 
@@ -116,7 +107,12 @@ Ent 实体字段采用 snake_case（例如 `group_id`、`created_at`）。
 | `GET /api/agent-sessions?groupId=...` | — | 组 viewer；最近 100 个会话 |
 | `GET /api/agent-sessions/{id}` | — | 组 viewer；单个会话状态与元数据 |
 | `GET /api/agent-sessions/{id}/messages?afterSeq=0` | — | 组 viewer；seq 升序，每页最多 1000 条，下一页传最后一条 seq |
-| `POST /api/agent-sessions/{id}/messages` | `{prompt}` | 发起人且仍为组 analyst，对话会话须为 idle 或 failed（上一轮出错后接着发）；在后台开跑，返回 202 + `{id}` |
+| `GET /api/agent-sessions/{id}/events` | — | 组 viewer；SSE 实时事件流（初始 `snapshot`、`delta`、`tool`、`task_board`、`interaction`、`compaction`、`delegation`、`wrap_up`、`model_switched`、`message_synced`、`session_state`，25 秒心跳；前端断线自动降级 1.5s 轮询） |
+| `POST /api/agent-sessions/{id}/messages` | `{prompt}` | 发起人且仍为组 analyst，对话会话须为 idle 或 failed（上一轮出错后接着发）；跨节点非归属节点 Fail-Closed 返回 409；在后台开跑，返回 202 + `{id}` |
+| `POST /api/agent-sessions/{id}/steer` | `{text}` | 发起人且仍为组 analyst；向运行中的 Solaris 对话注入中途引导（不中断当前工具调用，在下一步边界接纳），跨节点返回 409，返回 204 |
+| `POST /api/agent-sessions/{id}/interactions/{interactionId}` | `{answer?,selectedOptionIds?}` | 发起人或组 admin；回答运行中会话的 `ask_user` 提问，跨节点返回 409，返回 200 |
+| `GET /api/agent-sessions/{id}/tasks` | — | 组 viewer；读取会话当前或最后缓存的 Solaris TaskBoard 排查清单 |
+| `GET /api/agent-sessions/{id}/artifacts/{ref}?offset=0&limit=65536` | — | 组 viewer；分页读取 Solaris 持久卷中超大工具输出的 `artifactRef` 原文 |
 | `POST /api/agent-sessions/{id}/cancel` | — | 发起人或组 admin；写入停止请求，返回 204 |
 | `GET /api/agent-reports?groupId=...` | — | 组 viewer；最近 100 个原始 Markdown 报告，每份带 `summary` 与当前用户的 `read` |
 | `GET /api/agent-reports/{id}` | — | 组 viewer；报告实体 |
@@ -130,23 +126,17 @@ Ent 实体字段采用 snake_case（例如 `group_id`、`created_at`）。
 | `POST /api/approvals/{id}/decision` | `{approve:true或false}` | 组 admin；原子决定，返回 204，重复/过期返回 409 |
 
 对话在服务端后台运行，与发起请求的连接无关：前端切页、关闭浏览器都不影响。
-前端轮询 `GET /api/agent-sessions/{id}` 看 `status`（running → idle/failed），
-用 `afterSeq` 增量拉取消息。停止请求写入 `cancel_requested_at`，运行所在节点每 2 秒检查一次，
+前端优先订阅 `GET /api/agent-sessions/{id}/events` SSE 实时流渲染逐字输出、在途工具、任务看板、行内提问、并行子代理与原地收尾状态；SSE 不可用时自动退回 1.5 秒轮询 `GET /api/agent-sessions/{id}` 与 `afterSeq` 增量消息。停止请求写入 `cancel_requested_at`，运行所在节点每 2 秒检查一次，
 命中后取消本轮，未完成的工具调用补写结果消息，会话回到 idle 可继续追问。
-出错的会话记 `failed` 并保留原因，同样可以接着发。每次发给模型前都会整理历史：去掉没写完的回复和对不上调用的结果，
-没有结果的工具调用补上「可能已执行，先核对，禁止自动重试」；库里的记录不变。
+出错的会话记 `failed` 并保留原因，同样可以接着发。
 
 `StopReason=length/max_turns` 表示截断/轮数耗尽，不能展示为完整巡检成功。
-轮数耗尽（`max_turns`）或调查阶段到点时，服务端先补齐半截的工具调用，
-再在同一会话上带全部历史续一次收尾（最多 4 次调用）。调查阶段的「到点」按本会话实测的模型单轮耗时算：
-剩余时间少于 `3 × 单轮 + 1 分钟` 就截停调查进入收尾，至少留 3 分钟（运行期限很短时取五分之一），至多留运行期限的一半。
+调查阶段的「到点」按本会话实测的模型单轮耗时算：
+剩余时间少于 `3 × 单轮 + 1 分钟` 就进入优雅收尾，至少留 3 分钟（运行期限很短时取五分之一），至多留运行期限的一半。
 单轮耗时是 assistant 消息相对上一条消息（提问或最后一个工具结果）的间隔，取最近 5 轮里最慢的一轮；
-工具执行（等审批、长命令）落在 assistant 与其后的工具结果之间，不计入。3 倍对应收尾要的三轮：写报告、
-格式不合格退回重写、交完报告后的最后一轮；1 分钟是起沙箱容器、取历史与入库的开销。前几天单轮 5–17 秒时仍是 3 分钟；
-2026-10-21 推理端变慢（平均 98 秒、最长 229 秒）时会提前约 12.5 分钟收尾，原来的 3 分钟连一轮都不够。
-截止时已在提交的 `report` 调用不随期限取消，在 15 秒宽限内写完。收尾：
-两种会话都只留 `report`：对话会话要求直接用文字总结、不再调用工具，任务会话要求提交报告；未覆盖的检查项标「未验证」。
-不能一个工具都不给：历史里有工具调用时 pi-ai 会发空的 `tools` 数组，vLLM 等端点直接 400。收尾消息照常入库。
+工具执行（等审批、长命令）落在 assistant 与其后的工具结果之间，不计入。
+在 Solaris 运行时下，时间预算临近时不再强杀进程重跑历史，而是直接在当前运行会话中通过 `Steer` 注入 `BehaviorTools(["report"])` + `BehaviorAllowAskUser(false)` 与收尾指令（原地保留前缀 KV 缓存），要求任务会话提交 `report`、对话会话直接给出文字总结，并在持久对话的后续新轮次自动恢复完整工具集；仅当仍命中 `max_turns` 或 `length` 截断时，再走原有兜底收尾轮次。
+截止时已在提交的 `report` 调用不随期限取消，在 15 秒宽限内写完。
 停止只终止推理与审批等待，已下发的命令不会因此撤销。
 同一会话只允许一个 running 请求；失败会话不自动重试，需检查命令记录后另建会话。
 进程异常退出导致遗留 running 状态时，不自动恢复或重放主机操作。
@@ -397,14 +387,10 @@ prompt: |
 
 ## 验证与后续
 
-- `server/pi-runtime`: `npm ci --ignore-scripts && npm test`。
-- `server`: `go build ./...`、`go vet ./...`、`go test ./...`。
-- 集成测试：`INTEGRATION_DATABASE_URL=测试库 go test -tags integration -p 1 ./...`。
-  必须使用可清空的独立测试库。
-- 第 5 步可按上述接口制作会话、审批和报告页面。
-- 第 6 步见上文「预设任务」。前端对话页（主入口）提供审批与命令名单（组 admin）、
-  报告列表（HTML 新标签页 / PDF 下载）与任务页（admin 启停、改周期，运行记录可跳转会话）。
-- 本次验证使用 mock 模型与模拟 agent 通道，尚未进行真实模型/受管主机验收。
+- `server`: `go build ./...`、`go vet ./...`、`go test -race ./...`（含 `airuntime`、`agentchat`、`triage`、`sandboxexec`、`cmd/sandboxd` 及各独立审计员单测）。
+- 集成测试：`INTEGRATION_DATABASE_URL=测试库 sh server/integration-test.sh`（必须使用可清空的独立测试库）。
+- `web`: `npm run lint`（oxlint）与 `npm run build`（`tsc -b && vite build`）。
+- 当前自动化验证覆盖 mock 模型与模拟 agent 通道；真实模型端点与生产受管主机回归须在独立测试/预发环境按需补验。
 
 ## 执行容量与异常恢复
 

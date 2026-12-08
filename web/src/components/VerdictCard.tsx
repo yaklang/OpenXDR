@@ -1,9 +1,9 @@
 import { CheckCircleFilled, ExclamationCircleFilled, WarningFilled } from '@ant-design/icons'
 import { Alert, Card, Collapse, Empty, Flex, Space, Table, Tag, Timeline, Typography, theme } from 'antd'
 import type { ReactNode } from 'react'
-import type { RecordEvidence, Verdict } from '../api'
+import type { RecordEvidence, SpecialistFinding, Verdict } from '../api'
 import { useI18n, type MsgKey } from '../i18n'
-import { RefText } from './ControlRefs'
+import { RefTag, RefText } from './ControlRefs'
 import { GeminiSparkle } from './Logo'
 
 const ACTION_CODE_LABELS: Record<string, { zh: string; en: string; color: string }> = {
@@ -51,6 +51,7 @@ const TOOL_LABELS: Record<string, MsgKey> = {
   process_baseline: 'toolProcessBaseline',
   host_alerts: 'toolHostAlerts',
   collect_endpoint_evidence: 'toolEndpointEvidence',
+  ask_controller: 'toolAskController',
 }
 
 export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
@@ -68,13 +69,15 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
   const actions = verdict.actions ?? []
   const actionCodes = verdict.action_codes ?? []
   const queries = verdict.query_evidence ?? []
+  const controllerQuestions = verdict.controller_questions ?? []
+  const specialists = verdict.specialist_findings ?? []
   const totalRecords = queries.reduce((acc, q) => acc + (q.facts.returned ?? (q.records?.length ?? 0)), 0)
   const toolCounts: Record<string, number> = {}
   for (const q of queries) {
     if (q.tool) toolCounts[q.tool] = (toolCounts[q.tool] ?? 0) + 1
   }
   const { headline, detail } = splitVerdictSummary(verdict.summary)
-  const hasFoldContent = !!(detail || actions.length || verdict.evidence_observations?.length || queries.length)
+  const hasFoldContent = !!(detail || actions.length || verdict.evidence_observations?.length || queries.length || specialists.length)
 
   return (
     <Card styles={{ body: { padding: 0 } }}>
@@ -98,13 +101,24 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
             <Typography.Paragraph strong style={{ fontSize: 15, lineHeight: 1.65, marginBottom: 0 }}><RefText text={headline} /></Typography.Paragraph>
           </div>
         )}
-        {(queries.length > 0 || actionCodes.length > 0) && (
+        {(queries.length > 0 || actionCodes.length > 0 || specialists.length > 0 || controllerQuestions.length > 0) && (
           <Flex wrap gap={8} align="center" style={{ marginBottom: 14 }}>
             {queries.length > 0 && (
               <Tag color="blue" style={{ margin: 0, padding: '2px 10px', fontSize: 12 }}>
                 {t('triageAutonomyBadge', { n: queries.length, r: totalRecords })}
                 {Object.keys(toolCounts).length > 0 && ` · ${Object.entries(toolCounts).map(([k, c]) => `${TOOL_LABELS[k] ? t(TOOL_LABELS[k]) : k}×${c}`).join(' / ')}`}
               </Tag>
+            )}
+            {specialists.length > 0 && (
+              <Tag color="purple" style={{ margin: 0, padding: '2px 10px', fontSize: 12 }}>
+                {t('triageSpecialistBadge', { n: specialists.length })}
+              </Tag>
+            )}
+            {controllerQuestions.length > 0 && (
+              <Space size={4} wrap>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('triagePendingQuestions')}</Typography.Text>
+                {controllerQuestions.map(q => <RefTag key={q.ref || q.id} value={q.ref} />)}
+              </Space>
             )}
             {actionCodes.map(code => {
               const info = ACTION_CODE_LABELS[code]
@@ -146,6 +160,7 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
                     <ol className="action-list" style={{ marginTop: 4, marginBottom: 0 }}>{actions.map((s, i) => <li key={i}><RefText text={s} /></li>)}</ol>
                   </div>
                 )}
+                {!!specialists.length && <SpecialistFindingsList items={specialists} />}
                 {!!verdict.evidence_observations?.length && <EvidenceObservations observations={verdict.evidence_observations} />}
                 {!!queries.length && (
                   <div>
@@ -184,6 +199,62 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
         )}
       </div>
     </Card>
+  )
+}
+
+function SpecialistFindingsList({ items }: { items: SpecialistFinding[] }) {
+  const { t } = useI18n()
+  const { token } = theme.useToken()
+  const riskColor = (signal?: string) =>
+    signal === 'malicious' ? 'error' : signal === 'suspicious' ? 'warning' : signal === 'benign' ? 'success' : 'default'
+  const riskLabel = (signal?: string) =>
+    signal === 'malicious'
+      ? t('verdictMalicious')
+      : signal === 'suspicious'
+        ? t('verdictSuspicious')
+        : signal === 'benign'
+          ? t('verdictBenign')
+          : t('triageSpecialistInconclusive')
+
+  return (
+    <section aria-label={t('triageSpecialistSection')}>
+      <Typography.Text strong>{t('triageSpecialistSection')}</Typography.Text>
+      <Typography.Paragraph type="secondary" style={{ marginBottom: 8, marginTop: 2 }}>
+        {t('triageSpecialistHint')}
+      </Typography.Paragraph>
+      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+        {items.map((item, idx) => (
+          <div
+            key={item.conversation_id ?? `${item.scope}-${idx}`}
+            style={{
+              background: token.colorFillQuaternary,
+              borderRadius: token.borderRadiusLG,
+              padding: '10px 14px',
+            }}
+          >
+            <Flex align="center" justify="space-between" gap={8} wrap style={{ marginBottom: 4 }}>
+              <Typography.Text strong>{item.scope}</Typography.Text>
+              <Tag color={riskColor(item.risk_signal)} style={{ margin: 0 }}>{riskLabel(item.risk_signal)}</Tag>
+            </Flex>
+            <Typography.Paragraph style={{ marginBottom: item.evidence_ids?.length || item.gaps ? 6 : 0, lineHeight: 1.65 }}>
+              <RefText text={item.summary} />
+            </Typography.Paragraph>
+            {!!item.evidence_ids?.length && (
+              <Flex wrap gap={4} style={{ marginBottom: item.gaps ? 4 : 0 }}>
+                {item.evidence_ids.map(eid => (
+                  <Tag key={eid} className="mono" style={{ margin: 0, fontSize: 11.5 }}>{eid}</Tag>
+                ))}
+              </Flex>
+            )}
+            {item.gaps && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t('incidentWorkGap')}：{item.gaps}
+              </Typography.Text>
+            )}
+          </div>
+        ))}
+      </Space>
+    </section>
   )
 }
 

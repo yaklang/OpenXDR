@@ -14,6 +14,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/event"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/graphqueue"
 	"openxdr/server/internal/triage"
 )
@@ -39,6 +40,7 @@ const (
 type Engine struct {
 	DB       *ent.Client
 	SQL      *sql.DB
+	Runtime  *airuntime.Runtime
 	LLM      *triage.LLM
 	Interval time.Duration
 	// 定时重新标注的周期，0 表示只在事实变化或人工要求时标注
@@ -79,7 +81,7 @@ func (e *Engine) Run(ctx context.Context) {
 				slog.Error("清理过期依赖边失败", "err", err)
 			}
 		}
-		if e.LLM != nil && e.LLM.Enabled() {
+		if e.AIEnabled(ctx) {
 			e.annotateDue(ctx)
 		}
 		select {

@@ -144,6 +144,29 @@ export function IncidentDetailPage() {
   const activeGraphView: 'tree' | 'entity' = graphView === 'auto' ? (treeQuery.isPending || treeNodes > 0 ? 'tree' : 'entity') : graphView
   const exportReport = () => downloadReport(inc.id, inc.title).catch(e => message.error(errText(e, t)))
 
+  const handoffPrompt = (() => {
+    const base = t('handoffIncidentPrompt')
+    const v = inc.aiVerdict
+    if (!v || v.error || !v.verdict) return base
+    const headline = (v.summary ?? '').trim().split('\n')[0]?.trim() ?? ''
+    const queries = v.query_evidence ?? []
+    const qRefs = (v.controller_questions ?? []).map(q => q.ref).filter(Boolean)
+    const specCount = v.specialist_findings?.length ?? 0
+    const lines = [
+      base,
+      '',
+      t('handoffVerdictDigest', {
+        verdict: v.verdict,
+        confidence: v.confidence ?? 0,
+        queries: queries.length,
+        headline,
+      }),
+    ]
+    if (specCount > 0) lines.push(t('handoffSpecialistDigest', { n: specCount }))
+    if (qRefs.length > 0) lines.push(t('handoffQuestionDigest', { refs: qRefs.join(', ') }))
+    return lines.join('\n')
+  })()
+
   return (
     <Page
       crumb={inc.title ?? inc.id}
@@ -163,7 +186,7 @@ export function IncidentDetailPage() {
           )}
           {canChat && inc.groupId && !done && (
             <Button type="primary" icon={<RobotOutlined />} loading={handoff.busy}
-              onClick={() => handoff.start(inc.groupId!, [`incident:${inc.id}`], t('handoffIncidentTitle', { title: inc.title ?? inc.id }), t('handoffIncidentPrompt'))}>
+              onClick={() => handoff.start(inc.groupId!, [`incident:${inc.id}`], t('handoffIncidentTitle', { title: inc.title ?? inc.id }), handoffPrompt)}>
               {t('handoffToAI')}
             </Button>
           )}

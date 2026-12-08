@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"entgo.io/ent/dialect/sql"
@@ -101,8 +102,35 @@ func (e *Engine) investigationMembership(ctx context.Context) ([]string, error) 
 
 var errInvestigationScopeChanged = errors.New("研判期间事件资产归属发生变化，需要重新研判")
 
+func (e *Engine) isInvestigationInvalid() bool {
+	if e.scopeMu != nil {
+		e.scopeMu.Lock()
+		defer e.scopeMu.Unlock()
+	}
+	return e.investigationInvalid
+}
+
+func (e *Engine) markInvestigationInvalid() {
+	if e.scopeMu != nil {
+		e.scopeMu.Lock()
+		defer e.scopeMu.Unlock()
+	}
+	e.investigationInvalid = true
+}
+
+func (e *Engine) snapshotInvestigationReferences() map[uuid.UUID]string {
+	if e.scopeMu != nil {
+		e.scopeMu.Lock()
+		defer e.scopeMu.Unlock()
+	}
+	if len(e.investigationReferences) == 0 {
+		return nil
+	}
+	return maps.Clone(e.investigationReferences)
+}
+
 func (e *Engine) checkInvestigationScope(ctx context.Context) error {
-	if e.investigationInvalid {
+	if e.isInvestigationInvalid() {
 		return errInvestigationScopeChanged
 	}
 	if e.investigationMembers == nil {
@@ -113,7 +141,7 @@ func (e *Engine) checkInvestigationScope(ctx context.Context) error {
 		return err
 	}
 	if !slices.Equal(members, e.investigationMembers) {
-		e.investigationInvalid = true
+		e.markInvestigationInvalid()
 		return errInvestigationScopeChanged
 	}
 	return e.checkInvestigationReferences(ctx)
@@ -129,8 +157,9 @@ func (e *Engine) lockInvestigationScope(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ids := make([]uuid.UUID, 0, len(alerts)+len(e.investigationReferences))
-	for id := range e.investigationReferences {
+	refs := e.snapshotInvestigationReferences()
+	ids := make([]uuid.UUID, 0, len(alerts)+len(refs))
+	for id := range refs {
 		ids = append(ids, id)
 	}
 	for _, a := range alerts {
@@ -163,12 +192,12 @@ func (e *Engine) rememberInvestigationAssets(ctx context.Context, hosts ...*ent.
 	observed := make(map[uuid.UUID]string, len(hosts))
 	for _, host := range hosts {
 		if host == nil {
-			e.investigationInvalid = true
+			e.markInvestigationInvalid()
 			return errInvestigationScopeChanged
 		}
 		key := assetGroupKey(host)
 		if old, ok := observed[host.ID]; ok && old != key {
-			e.investigationInvalid = true
+			e.markInvestigationInvalid()
 			return errInvestigationScopeChanged
 		}
 		observed[host.ID] = key
@@ -182,8 +211,12 @@ func (e *Engine) rememberInvestigationAssets(ctx context.Context, hosts ...*ent.
 		return err
 	}
 	if len(current) != len(observed) {
-		e.investigationInvalid = true
+		e.markInvestigationInvalid()
 		return errInvestigationScopeChanged
+	}
+	if e.scopeMu != nil {
+		e.scopeMu.Lock()
+		defer e.scopeMu.Unlock()
 	}
 	if e.investigationReferences == nil {
 		e.investigationReferences = make(map[uuid.UUID]string)
@@ -201,11 +234,12 @@ func (e *Engine) rememberInvestigationAssets(ctx context.Context, hosts ...*ent.
 }
 
 func (e *Engine) checkInvestigationReferences(ctx context.Context) error {
-	if len(e.investigationReferences) == 0 {
+	refs := e.snapshotInvestigationReferences()
+	if len(refs) == 0 {
 		return nil
 	}
-	ids := make([]uuid.UUID, 0, len(e.investigationReferences))
-	for id := range e.investigationReferences {
+	ids := make([]uuid.UUID, 0, len(refs))
+	for id := range refs {
 		ids = append(ids, id)
 	}
 	hosts, err := e.DB.Asset.Query().Where(asset.IDIn(ids...)).Select(asset.FieldID, asset.FieldGroupID).All(ctx)
@@ -213,12 +247,12 @@ func (e *Engine) checkInvestigationReferences(ctx context.Context) error {
 		return err
 	}
 	if len(hosts) != len(ids) {
-		e.investigationInvalid = true
+		e.markInvestigationInvalid()
 		return errInvestigationScopeChanged
 	}
 	for _, host := range hosts {
-		if assetGroupKey(host) != e.investigationReferences[host.ID] {
-			e.investigationInvalid = true
+		if assetGroupKey(host) != refs[host.ID] {
+			e.markInvestigationInvalid()
 			return errInvestigationScopeChanged
 		}
 	}

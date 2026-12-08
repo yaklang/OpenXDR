@@ -12,12 +12,14 @@ import (
 	"log/slog"
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/event"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/attemptoutcome"
 	"openxdr/server/internal/changerecords"
 	"openxdr/server/internal/facts"
 	"openxdr/server/internal/memories"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -83,14 +85,20 @@ summary 里写了"需确认来源"或建议了 verify_source 的，verdict 也�
 告警里的 severity：1 信息、2 低、3 中、4 高、5 严重。`
 
 type Engine struct {
+	scopeMu                 *sync.Mutex
 	investigationReferences map[uuid.UUID]string
 	investigationMembers    []string
 	investigationInvalid    bool
 	investigationID         uuid.UUID // 每次研判的内部绑定，模型不能提供或覆盖。
+	activeModel             string
 	DB                      *ent.Client
 	SQL                     *stdsql.DB
 	LLM                     *LLM
-	Interval                time.Duration
+	// Runtime 统一 Solaris AI 运行时；非空且已配置模型时优先走 Solaris 研判引擎（保留 LLM 供旧测试与回退）。
+	Runtime *airuntime.Runtime
+	// AttemptTimeout 可选覆写单次候选模型研判超时（默认取 max(LLM.Timeout(), 180s)）。
+	AttemptTimeout time.Duration
+	Interval       time.Duration
 	// Cooldown 已研判的 incident 又并入普通新证据时，距上次研判至少隔这么久才重研判；升级类证据不等
 	Cooldown time.Duration
 	// Rules 用于把上下文里的规则 UUID 翻译成标题，模型看得懂才判得准
@@ -99,6 +107,19 @@ type Engine struct {
 	EndpointEvidence EndpointEvidenceReader
 	// OnVerdict 结论落库后的钩子（自动响应挂在这里），nil 表示无人关心
 	OnVerdict func(ctx context.Context, incidentID uuid.UUID, verdict json.RawMessage)
+	// toolExecOverride 仅用于单元测试注入受控工具返回，生产始终为 nil。
+	toolExecOverride func(ctx context.Context, name, args string) (any, error)
+}
+
+// Enabled 报告研判引擎当前是否具备可用的 Solaris AI 运行时或兼容 LLM 端点。
+func (e *Engine) Enabled(ctx context.Context) bool {
+	if e == nil {
+		return false
+	}
+	if e.Runtime != nil && e.Runtime.Configured(ctx, false) {
+		return true
+	}
+	return e.LLM != nil && e.LLM.Enabled()
 }
 
 // Run 常驻运行：模型可以在控制台随时配上或撤掉，没配置的轮次直接跳过
@@ -117,7 +138,7 @@ func (e *Engine) Run(ctx context.Context) {
 				slog.Error("自治工作接管失败", "err", err)
 				continue
 			}
-			if !e.LLM.Enabled() {
+			if !e.Enabled(ctx) {
 				continue
 			}
 			if err := e.batch(ctx); err != nil {
@@ -277,27 +298,42 @@ func (e *Engine) backoff(ctx context.Context, inc *ent.Incident, now time.Time) 
 // triageOne 研判一个 incident 并落库。取上下文的时刻记为 triaged_at：研判期间并进来的证据晚于它，仍算待重研判
 func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error) {
 	started := time.Now().UTC().Truncate(time.Microsecond)
-	base, model, key := e.LLM.endpoint()
+	useSolaris := e.Runtime != nil && e.Runtime.Configured(ctx, false)
+
+	var base, model, key string
+	if e.LLM != nil {
+		base, model, key = e.LLM.endpoint()
+	}
+	if useSolaris && model == "" {
+		if cands, _, cErr := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: false}); cErr == nil && len(cands) > 0 {
+			model = airuntime.DisplayModel(cands[0])
+		}
+	}
+
 	row, err := e.beginRun(ctx, inc, started, model)
 	if err != nil || row == nil {
 		return err
 	}
 	timing := &runTiming{}
 	ctx = context.WithValue(ctx, timingKey{}, timing)
-	localEngine, localLLM := *e, *e.LLM
+	localEngine := *e
 	actualModel := model
-	localLLM.sessionID = row.ID.String()
-	localLLM.Endpoint = func() (string, string, string) { return base, model, key }
-	originalUsage := localLLM.OnUsage
-	localLLM.OnUsage = func(model string, input, output int) {
-		actualModel = model
-		timing.input += input
-		timing.output += output
-		if originalUsage != nil {
-			originalUsage(model, input, output)
+	if e.LLM != nil {
+		localLLM := *e.LLM
+		localLLM.sessionID = row.ID.String()
+		localLLM.Endpoint = func() (string, string, string) { return base, model, key }
+		originalUsage := localLLM.OnUsage
+		localLLM.OnUsage = func(m string, input, output int) {
+			actualModel = m
+			timing.addUsage(input, output, 0, 0, 0, 0)
+			if originalUsage != nil {
+				originalUsage(m, input, output)
+			}
 		}
+		localEngine.LLM = &localLLM
 	}
-	localEngine.LLM = &localLLM
+	localEngine.scopeMu = &sync.Mutex{}
+	localEngine.activeModel = model
 	localEngine.investigationID = inc.ID
 	localEngine.investigationReferences = nil
 	e = &localEngine
@@ -315,15 +351,28 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		return err
 	}
 	snapshot := started.Add(-clockSkew)
-	context_, err := e.buildContext(ctx, inc)
+	context_, sampledAlerts, err := e.buildContextWithAlerts(ctx, inc)
 	if err != nil {
 		return err
 	}
 	// 模型可以在控制台随时换，结论里记下这一次实际用的，准确度才能按模型对比
 	stage = "model_or_verdict"
-	answer, err := e.investigate(ctx, context_)
-	if err != nil {
-		return err
+	var answer string
+	var keepSessionID string
+	if useSolaris {
+		var solarisModel string
+		answer, solarisModel, keepSessionID, err = e.investigateWithSolaris(ctx, inc, sampledAlerts, context_, row.Trigger, row.ID.String(), timing)
+		if err != nil {
+			return err
+		}
+		if solarisModel != "" {
+			actualModel = solarisModel
+		}
+	} else {
+		answer, err = e.investigate(ctx, context_)
+		if err != nil {
+			return err
+		}
 	}
 	verdict := withEvidenceCapability(withModel(parseVerdict(inc.ID.String(), answer), actualModel))
 	stage = "persist"
@@ -374,6 +423,11 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if useSolaris {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		e.Runtime.DeleteSessionsByPrefix(cleanupCtx, triageSessionPrefix(inc.ID), keepSessionID)
+		cleanupCancel()
 	}
 	slog.Info("incident 研判完成", "id", inc.ID, "round", inc.TriageCount+1)
 	if e.OnVerdict != nil {
@@ -538,17 +592,22 @@ const (
 )
 
 func (e *Engine) buildContext(ctx context.Context, inc *ent.Incident) (string, error) {
+	text, _, err := e.buildContextWithAlerts(ctx, inc)
+	return text, err
+}
+
+func (e *Engine) buildContextWithAlerts(ctx context.Context, inc *ent.Incident) (string, []*ent.Alert, error) {
 	shift := min(inc.TriageFailures, 10)
 	limit := max(detailLimit>>shift, minDetailLimit)
 	graphMax := max(graphNodeLimit>>shift, minGraphNodes)
 	scope := alert.IncidentIDEQ(inc.ID)
 	total, err := e.DB.Alert.Query().Where(scope).Count(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	alerts, err := e.sampleAlerts(ctx, limit, scope, representatives(inc.ID, uuid.Nil), true)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	var sb strings.Builder
@@ -559,10 +618,10 @@ func (e *Engine) buildContext(ctx context.Context, inc *ent.Incident) (string, e
 	fmt.Fprintf(&sb, "# 事件: %s\n创建时间: %s\n", title, inc.CreatedAt.Format(time.RFC3339))
 	fmt.Fprintf(&sb, "## 实体关系图\n%s\n", compactGraph(inc.Graph, graphMax))
 	if err := e.appendRuleTally(ctx, &sb, "## 告警汇总（按规则统计同类重复，含明细未列出的）\n", scope); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := e.appendRetriage(ctx, &sb, inc, limit); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	fmt.Fprintf(&sb, "## 告警明细（%d 条，共 %d 条，按时间排序）\n", len(alerts), total)
 	if len(alerts) < total {
@@ -579,7 +638,7 @@ func (e *Engine) buildContext(ctx context.Context, inc *ent.Incident) (string, e
 	e.appendChangeRecords(ctx, &sb, inc, alerts)
 	e.appendAssetWork(ctx, &sb, alerts)
 	e.appendAttemptOutcome(ctx, &sb, inc, alerts)
-	return sb.String(), nil
+	return sb.String(), alerts, nil
 }
 
 func (e *Engine) appendAttemptOutcome(ctx context.Context, sb *strings.Builder, inc *ent.Incident, sampled []*ent.Alert) {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
+	"sync"
 	"time"
 
 	"openxdr/server/ent"
@@ -15,9 +17,124 @@ import (
 
 type timingKey struct{}
 type runTiming struct {
-	tools                                            []map[string]any
-	modelMS, toolMS                                  int64
-	modelCalls, toolCalls, toolErrors, input, output int
+	mu          sync.Mutex
+	tools       []map[string]any
+	modelMS     int64
+	toolMS      int64
+	modelCalls  int
+	toolCalls   int
+	toolErrors  int
+	input       int
+	output      int
+	cacheRead   int
+	cacheWrite  int
+	reasoning   int
+	bounces     int
+	delegations int
+}
+
+type runTimingSnapshot struct {
+	tools       []map[string]any
+	modelMS     int64
+	toolMS      int64
+	modelCalls  int
+	toolCalls   int
+	toolErrors  int
+	input       int
+	output      int
+	cacheRead   int
+	cacheWrite  int
+	reasoning   int
+	bounces     int
+	delegations int
+}
+
+func (r *runTiming) addModelCall(ms int64) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.modelCalls++
+	r.modelMS += ms
+	r.mu.Unlock()
+}
+
+func (r *runTiming) addUsage(input, output, cacheRead, cacheWrite, reasoning, calls int) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.input += input
+	r.output += output
+	r.cacheRead += cacheRead
+	r.cacheWrite += cacheWrite
+	r.reasoning += reasoning
+	r.modelCalls += calls
+	r.mu.Unlock()
+}
+
+func (r *runTiming) addModelDuration(ms int64) {
+	if r == nil || ms <= 0 {
+		return
+	}
+	r.mu.Lock()
+	r.modelMS += ms
+	r.mu.Unlock()
+}
+
+func (r *runTiming) recordTool(detail map[string]any, elapsedMS int64, failed bool) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.toolCalls++
+	r.toolMS += elapsedMS
+	r.tools = append(r.tools, detail)
+	if failed {
+		r.toolErrors++
+	}
+	r.mu.Unlock()
+}
+
+func (r *runTiming) addBounce() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.bounces++
+	r.mu.Unlock()
+}
+
+func (r *runTiming) addDelegation() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.delegations++
+	r.mu.Unlock()
+}
+
+func (r *runTiming) snapshot() runTimingSnapshot {
+	if r == nil {
+		return runTimingSnapshot{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return runTimingSnapshot{
+		tools:       slices.Clone(r.tools),
+		modelMS:     r.modelMS,
+		toolMS:      r.toolMS,
+		modelCalls:  r.modelCalls,
+		toolCalls:   r.toolCalls,
+		toolErrors:  r.toolErrors,
+		input:       r.input,
+		output:      r.output,
+		cacheRead:   r.cacheRead,
+		cacheWrite:  r.cacheWrite,
+		reasoning:   r.reasoning,
+		bounces:     r.bounces,
+		delegations: r.delegations,
+	}
 }
 
 func timingFrom(ctx context.Context) *runTiming {
@@ -32,8 +149,7 @@ func (e *Engine) chat(ctx context.Context, msgs []Message, tools []Tool) (Messag
 	start := time.Now()
 	defer func() {
 		if r := timingFrom(ctx); r != nil {
-			r.modelCalls++
-			r.modelMS += time.Since(start).Milliseconds()
+			r.addModelCall(time.Since(start).Milliseconds())
 		}
 	}()
 	return e.LLM.Chat(ctx, msgs, tools)
@@ -126,10 +242,13 @@ const (
 )
 
 func runUpdate(db *ent.Client, row *ent.TriageRun, timing *runTiming, finished time.Time) *ent.TriageRunUpdateOne {
+	snap := timing.snapshot()
 	return db.TriageRun.UpdateOneID(row.ID).Where(triagerun.StatusEQ(triagerun.StatusRunning)).
 		SetFinishedAt(finished).SetDurationMs(max(0, finished.Sub(row.StartedAt).Milliseconds())).
-		SetToolDetails(timing.tools).SetModelMs(timing.modelMS).SetToolMs(timing.toolMS).SetModelCalls(timing.modelCalls).
-		SetToolCalls(timing.toolCalls).SetToolErrors(timing.toolErrors).SetInputTokens(timing.input).SetOutputTokens(timing.output)
+		SetToolDetails(snap.tools).SetModelMs(snap.modelMS).SetToolMs(snap.toolMS).SetModelCalls(snap.modelCalls).
+		SetToolCalls(snap.toolCalls).SetToolErrors(snap.toolErrors).SetInputTokens(snap.input).SetOutputTokens(snap.output).
+		SetCacheReadTokens(snap.cacheRead).SetCacheWriteTokens(snap.cacheWrite).SetReasoningTokens(snap.reasoning).
+		SetValidationBounces(snap.bounces).SetDelegationCount(snap.delegations)
 }
 
 func (e *Engine) failRun(row *ent.TriageRun, timing *runTiming, stage string, cause error) {

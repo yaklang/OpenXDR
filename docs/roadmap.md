@@ -276,12 +276,29 @@ PostgreSQL 回归覆盖两种事件搜索、组外祖先/子进程、未分组�
 - **欺骗引擎与整站恢复演练（保持边界，待维护窗口与外部入口条件）**：
   - 生产已登记 5 条 `decoy_deployments` 记录，外部业务入口引流与整站跨机灾难恢复演练需独立隔离环境与维护窗口，不在生产业务实例上直接做破坏性注入。
 
+### AI 运行时收口与沙箱演进
+
+将原先分散在 Node.js Pi 子进程、`triage` 手写循环与零散直调的三套 AI 路径，统一收口到 Go 服务端进程内的 `solaris-agent/go` 运行时（`server/internal/airuntime`），移除 `server/Dockerfile` 的 Node.js 依赖，并同步升级五维 Token 统计、复合事件并行研判、大组定时任务分片巡检与实时 SSE 对话体验。
+
+- **已完成代码与离线验证（Phase 0–4，尚未部署生产与真实模型回归验收）**：
+  - **Phase 0–1**：建立统一 `airuntime` 底座（3 种线协议、冷却切换、`SessionAccessor` 抽象、五维 Token 用量）并迁移 8 个独立只读审计/分析模块（`commandreview` / `suppressreview` / `findingreview` / `closurereview` / `containment` / `assetmap` / `eventai` / `hostimport`）与设置/用量前端页面；
+  - **Phase 2**：`triage` 引擎全面迁移至 Solaris 原生工具编排（只读工具并发 + 服务端内联证据台账消除历史中途 `role="system"` 注入 + `OutputValidateFn` 轮内校验退回自修正 + `ask_controller` 总控直连 + 复合事件按需委派只读子专家 `xdr-triage-specialist` + `(incident_id, evidence_key)` 隔离复用）与事件详情页前端升级；
+  - **Phase 3**：`agentchat` 切换至进程内 Solaris（`xdr-chat-assistant` / `xdr-task-runner`）、移除 `server/Dockerfile` 中 Node.js 运行时、反转 `sandboxd` 为 `--network=none` 离线延迟工具 `sandbox_exec`（零 API Key 进容器），上线实时 SSE、`Steer` 中途引导、`TaskBoard`、`ask_user` 行内确认与 `ArtifactDrawer` 大产物查看；
+  - **Phase 4**：大组定时任务按活跃主机阈值（`TASK_DELEGATION_MIN_ASSETS`）自动启用并行只读子巡检员委派（`xdr-task-runner-large` → `xdr-task-worker`，服务端强拦子代理写工具与写命令），并以 Solaris 原生 `Steer` + `BehaviorTools(["report"])` 替代超时杀进程实现原地优雅收尾（保留 KV 缓存、后续轮次自动恢复工具集）。
+- **后续演进（更轻量级按需沙箱）**：
+  - 待进程内 AI 运行时稳定并完成真实模型与生产基线验收后，规划以无 Docker daemon 依赖、毫秒级冷启动的轻量化按需沙箱（如 `bubblewrap` / `nsjail` / microVM / Wasm 数据处理沙箱）替代 Docker `sandboxd`，进一步降低内存占用与部署门槛；
+  - 切换须以独立隔离验收为前提：验证断网边界、文件系统只读挂载、CPU/内存/时长配额及逃逸回归，并兼容目标部署环境的容器/内核权限约束。
+- **单机优先与 HA 边界**：
+  - 当前交互式长会话沿用单节点本地持久化目录（`SOLARIS_DATA_DIR`）加 PostgreSQL 读模型投影，在会话记录上标注 `owner_node_id` 并做跨节点 Fail-Closed 保护（非归属节点写操作返回 HTTP `409 Conflict`，绝不静默覆写）；
+  - 已通过 `airuntime.SessionAccessor` 接口隔离存储细节，交互式长会话跨节点迁移（`ClusterSessionAccessor`）与自治总控 P3 协调层留待生产验收后按需启动。
+
 ### P2：有需求和条件再启动
 
 - macOS Agent：先具备开发/CI/实机环境和明确用户需求。
 - 旧 Windows 与更多发行版覆盖：按真实部署需求排序，不承诺未验证兼容性。
 - 新时序规则、身份来源及边界设备接入：以真实数据和误报回测为前提，复用已有引擎。
 - 全站移动端一致性：沿用户常用流程补验，不把近期几个页面通过当作完成。
+- 更轻量级按需沙箱与 HA 长会话迁移：在 AI 运行时收口并完成生产基线验收后，按资源成本与集群部署需求启动。
 
 ## 暂不做
 

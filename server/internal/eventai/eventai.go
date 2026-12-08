@@ -17,6 +17,7 @@ import (
 	"openxdr/server/ent"
 	entevent "openxdr/server/ent/event"
 	"openxdr/server/ent/predicate"
+	"openxdr/server/internal/airuntime"
 )
 
 const (
@@ -211,6 +212,66 @@ func Messages(e *ent.Event, host map[string]any, groups []Group, lang string, co
 		user += "\n" + CandidatesHotOnlyNote
 	}
 	return system, user
+}
+
+var explanationSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"verdict": map[string]any{"type": "string", "enum": []string{"benign", "suspicious", "malicious", "unknown"}},
+		"title":   map[string]any{"type": "string", "minLength": 1},
+		"summary": map[string]any{"type": "string", "minLength": 1},
+		"points": map[string]any{
+			"type":  "array",
+			"items": map[string]any{"type": "string"},
+		},
+		"related": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id":  map[string]any{"type": "string"},
+					"why": map[string]any{"type": "string"},
+				},
+				"required": []string{"id", "why"},
+			},
+		},
+		"next": map[string]any{
+			"type":  "array",
+			"items": map[string]any{"type": "string"},
+		},
+	},
+	"required": []string{"verdict", "title", "summary"},
+}
+
+// ExplainWithRuntime 使用统一 Solaris AI 运行时对单条日志及确定关联候选生成严格结构化解读。
+func ExplainWithRuntime(ctx context.Context, rt *airuntime.Runtime, e *ent.Event, host map[string]any, groups []Group, lang string, cov Coverage) (Explanation, error) {
+	_, user := Messages(e, host, groups, lang, cov)
+	preset := "zh"
+	if lang == "en" {
+		preset = "en"
+	}
+	res, err := airuntime.RunStructured[map[string]any](ctx, rt, airuntime.StructuredRequest{
+		ProfileID:    "xdr-worker-eventai",
+		Feature:      "explain",
+		SystemPrompt: prompt,
+		InstructionPresets: map[string]string{
+			"zh": prompt,
+			"en": prompt + "\nWrite title, summary, points, why and next in English.",
+		},
+		InstructionPreset: preset,
+		UserText:          user,
+		OutputSchema:      explanationSchema,
+		MaxOutputTokens:   8000,
+		Timeout:           2 * time.Minute,
+	})
+	if err != nil {
+		return Explanation{}, fmt.Errorf("模型调用失败：%w", err)
+	}
+	raw, err := json.Marshal(res.Value)
+	if err != nil {
+		return Explanation{}, err
+	}
+	return Parse(string(raw), groups)
 }
 
 // Parse 模型输出不可信：取第一个 JSON 对象，逐字段校验与截断，相关日志只收候选里的

@@ -22,6 +22,7 @@ import (
 	"openxdr/server/ent/assetlink"
 	"openxdr/server/ent/processbaseline"
 	"openxdr/server/ent/zone"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/triage"
 )
 
@@ -323,27 +324,104 @@ type Annotation struct {
 	Services   map[string]ServiceNote
 }
 
+var annotateSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"role":         map[string]any{"type": "string", "minLength": 1},
+		"summary":      map[string]any{"type": "string"},
+		"criticality":  map[string]any{"type": "integer", "minimum": 1, "maximum": 5},
+		"reason":       map[string]any{"type": "string"},
+		"responseTier": map[string]any{"type": "string", "enum": []string{"lab", "production", "core"}},
+		"tierReason":   map[string]any{"type": "string"},
+		"relations": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"peer": map[string]any{"type": "string"},
+					"note": map[string]any{"type": "string"},
+				},
+				"required": []string{"peer", "note"},
+			},
+		},
+		"services": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"port": map[string]any{"type": "string"},
+					"name": map[string]any{"type": "string"},
+					"note": map[string]any{"type": "string"},
+				},
+				"required": []string{"port", "name"},
+			},
+		},
+		"egress": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"ip":      map[string]any{"type": "string"},
+					"purpose": map[string]any{"type": "string"},
+				},
+				"required": []string{"ip", "purpose"},
+			},
+		},
+	},
+	"required": []string{"role", "summary", "criticality", "reason", "responseTier", "tierReason"},
+}
+
+// AIEnabled 报告资产标注 AI 模型当前是否已配置可用。
+func (e *Engine) AIEnabled(ctx context.Context) bool {
+	if e.Runtime != nil && e.Runtime.Configured(ctx, false) {
+		return true
+	}
+	return e.LLM != nil && e.LLM.Enabled()
+}
+
 func (e *Engine) annotate(ctx context.Context, w *World, a *ent.Asset) error {
 	f, err := FactsOf(ctx, e.DB, w, a)
 	if err != nil {
 		return err
 	}
 	facts, _ := json.Marshal(f)
-	reply, err := e.LLM.Chat(ctx, []triage.Message{
-		{Role: "system", Content: annotatePrompt},
-		{Role: "user", Content: string(facts)},
-	}, nil)
-	if err != nil {
-		return err
-	}
-	if err := reply.Truncated(); err != nil {
-		return err
+	var content string
+	if e.Runtime != nil && e.Runtime.Configured(ctx, false) {
+		res, err := airuntime.RunStructured[map[string]any](ctx, e.Runtime, airuntime.StructuredRequest{
+			ProfileID:       "xdr-worker-annotate",
+			Feature:         "annotate",
+			SystemPrompt:    annotatePrompt,
+			UserText:        string(facts),
+			OutputSchema:    annotateSchema,
+			MaxOutputTokens: triage.ShortReplyTokens,
+			Timeout:         2 * time.Minute,
+		})
+		if err != nil {
+			return err
+		}
+		b, err := json.Marshal(res.Value)
+		if err != nil {
+			return err
+		}
+		content = string(b)
+	} else {
+		reply, err := e.LLM.Chat(ctx, []triage.Message{
+			{Role: "system", Content: annotatePrompt},
+			{Role: "user", Content: string(facts)},
+		}, nil)
+		if err != nil {
+			return err
+		}
+		if err := reply.Truncated(); err != nil {
+			return err
+		}
+		content = reply.Content
 	}
 	ips := make([]string, len(f.Public))
 	for i, d := range f.Public {
 		ips[i] = d.IP
 	}
-	ann, err := parseAnnotation(reply.Content, f.Peers, f.unknownKeys, ips)
+	ann, err := parseAnnotation(content, f.Peers, f.unknownKeys, ips)
 	if err != nil {
 		return err
 	}

@@ -17,11 +17,14 @@ func (AIUsage) Fields() []ent.Field {
 	return []ent.Field{
 		field.UUID("id", uuid.UUID{}).Default(newV7),
 		field.Time("ts").Default(time.Now),
-		// triage / annotate
+		// triage / annotate / explain / review / finding_review / closure_review / containment / host_import
 		field.String("feature"),
 		field.String("model"),
 		field.Int("input"),
 		field.Int("output"),
+		field.Int("cache_read").Default(0),
+		field.Int("cache_write").Default(0),
+		field.Int("reasoning").Default(0),
 	}
 }
 

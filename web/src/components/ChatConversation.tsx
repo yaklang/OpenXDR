@@ -6,6 +6,7 @@ import { Alert, App, Button, Collapse, Drawer, Flex, Space, Timeline, Typography
 import { useState } from 'react'
 import { downloadAgentPdf, reportHtmlUrl, type AgentReport, type ContentPart, type PiMessage } from '../api'
 import { useI18n } from '../i18n'
+import { ArtifactDrawer } from './ArtifactDrawer'
 import { GeminiSparkle } from './Logo'
 import { Markdown } from './Markdown'
 import { fmtTime, errText } from './format'
@@ -30,6 +31,22 @@ function reportIdOf(r?: ToolResult) {
   }
 }
 
+const ARTIFACT_REF_RE = /\b(art_[A-Za-z0-9_-]{6,})\b/
+
+function artifactRefOf(r?: ToolResult): string | null {
+  const txt = textOf(r?.content ?? '')
+  if (!txt) return null
+  try {
+    const parsed = JSON.parse(txt) as { artifactRef?: unknown; artifact_ref?: unknown }
+    if (typeof parsed.artifactRef === 'string' && parsed.artifactRef) return parsed.artifactRef
+    if (typeof parsed.artifact_ref === 'string' && parsed.artifact_ref) return parsed.artifact_ref
+  } catch {
+    // 非 JSON 文本回落正则匹配 Solaris artifactRef
+  }
+  const m = txt.match(ARTIFACT_REF_RE)
+  return m ? m[1] : null
+}
+
 function ReportDrawer({ call, result, onClose }: { call: ToolCallPart | null; result?: ToolResult; onClose: () => void }) {
   const { t } = useI18n()
   const { message } = App.useApp()
@@ -49,11 +66,13 @@ function ReportDrawer({ call, result, onClose }: { call: ToolCallPart | null; re
 }
 
 // 执行链（Gemini 折叠思维链风格）：顶部胶囊条可一键收起/展开，运行中自动展开，步骤结果就地折叠
-function ExecChain({ calls, results, hosts, onPreview }: {
+function ExecChain({ calls, results, hosts, sessionId, onPreview, onOpenArtifact }: {
   calls: ToolCallPart[]
   results: Map<string, ToolResult>
   hosts: Record<string, string>
+  sessionId?: string
   onPreview: (c: ToolCallPart) => void
+  onOpenArtifact: (ref: string) => void
 }) {
   const { t } = useI18n()
   const { token } = theme.useToken()
@@ -92,9 +111,16 @@ function ExecChain({ calls, results, hosts, onPreview }: {
               const title = c.name === 'exec' ? t('toolExec', { host: hosts[host] ?? host })
                 : c.name === 'report' ? t('toolReport', { title: String(c.arguments.title ?? '') })
                   : c.name === 'query' ? t('toolQuery')
-                    : c.name === 'track' ? t(c.arguments.status === 'resolved' ? 'toolTrackResolved' : c.arguments.status === 'withdrawn' ? 'toolTrackWithdrawn' : 'toolTrackOpen',
-                      { title: String(c.arguments.title ?? ''), host: hosts[host] ?? host })
-                      : t('toolCall', { name: c.name })
+                    : c.name === 'sandbox_exec' ? t('toolSandboxExec')
+                      : c.name === 'ask_user' ? t('toolAskUser')
+                        : c.name === 'task_board' ? t('toolTaskBoard')
+                          : c.name === 'conversation_spawn' ? t('toolDelegateSpawn')
+                            : c.name === 'conversation_observe' ? t('toolDelegateObserve')
+                              : c.name === 'ask_controller' ? t('toolAskController')
+                                : c.name === 'track' ? t(c.arguments.status === 'resolved' ? 'toolTrackResolved' : c.arguments.status === 'withdrawn' ? 'toolTrackWithdrawn' : 'toolTrackOpen',
+                                  { title: String(c.arguments.title ?? ''), host: hosts[host] ?? host })
+                                  : t('toolCall', { name: c.name })
+              const artRef = sessionId ? artifactRefOf(r) : null
               return {
                 key: c.id,
                 icon,
@@ -109,10 +135,17 @@ function ExecChain({ calls, results, hosts, onPreview }: {
                       {!r && <Typography.Text type="secondary">{t(c.name === 'exec' ? 'stepWaitingExec' : 'stepRunning')}</Typography.Text>}
                     </Space>
                     {c.name === 'exec' && <pre className="chat-code">{String(c.arguments.cmd ?? '')}</pre>}
+                    {c.name === 'sandbox_exec' && <pre className="chat-code">{String(c.arguments.cmd ?? '')}</pre>}
                     {c.name === 'query' && <pre className="chat-code">{String(c.arguments.sql ?? '')}</pre>}
                     {c.name === 'track' && !!c.arguments.detail && <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0', fontSize: 13 }}>{String(c.arguments.detail)}</Typography.Paragraph>}
-                    {!['exec', 'report', 'query', 'track'].includes(c.name) && <pre className="chat-code">{JSON.stringify(c.arguments, null, 2)}</pre>}
+                    {c.name === 'conversation_spawn' && !!c.arguments.prompt && <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0', fontSize: 13 }}>{String(c.arguments.prompt)}</Typography.Paragraph>}
+                    {!['exec', 'sandbox_exec', 'report', 'query', 'track', 'conversation_spawn'].includes(c.name) && <pre className="chat-code">{JSON.stringify(c.arguments, null, 2)}</pre>}
                     {c.name === 'report' && <Button size="small" shape="round" icon={<FileTextOutlined />} onClick={() => onPreview(c)} style={{ marginTop: 6 }}>{t('previewReport')}</Button>}
+                    {artRef && (
+                      <Button size="small" shape="round" icon={<FileTextOutlined />} onClick={() => onOpenArtifact(artRef)} style={{ marginTop: 6, marginRight: 8 }}>
+                        {t('viewArtifact')}
+                      </Button>
+                    )}
                     {r && c.name !== 'report' && (
                       <Collapse ghost size="small" className="chat-step-out"
                         items={[{ key: 'o', label: t(r.isError ? 'stepFailedOutput' : 'stepOutput'), children: <pre className="chat-code">{textOf(r.content) || t('emptyOutput')}</pre> }]} />
@@ -137,9 +170,10 @@ function Meta({ at, text }: { at?: string; text?: string }) {
 }
 
 // 会话渲染（Gemini 风格）：user 右侧柔和胶囊气泡；assistant 左侧四芒星图标 + 无边框画布级 Markdown + 本轮执行链
-export function ChatConversation({ rows, hosts }: { rows: ChatRow[]; hosts: Record<string, string> }) {
+export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; hosts: Record<string, string>; sessionId?: string }) {
   const { t } = useI18n()
   const [preview, setPreview] = useState<ToolCallPart | null>(null)
+  const [artifactRef, setArtifactRef] = useState<string | null>(null)
   const results = new Map<string, ToolResult>()
   for (const { message } of rows) if (message.role === 'toolResult') results.set(message.toolCallId, message)
 
@@ -166,7 +200,7 @@ export function ChatConversation({ rows, hosts }: { rows: ChatRow[]; hosts: Reco
               {texts.map((p, j) => (
                 <div key={j} className="chat-bubble chat-bubble-assistant"><Markdown text={p.text} /></div>
               ))}
-              {calls.length > 0 && <ExecChain calls={calls} results={results} hosts={hosts} onPreview={setPreview} />}
+              {calls.length > 0 && <ExecChain calls={calls} results={results} hosts={hosts} sessionId={sessionId} onPreview={setPreview} onOpenArtifact={setArtifactRef} />}
               {m.errorMessage && <Alert type="error" showIcon title={m.errorMessage} />}
               {m.stopReason === 'length' && <Alert type="warning" showIcon title={t('chatTruncated')} />}
               <Meta at={at} text={texts.map(p => p.text).join('\n\n')} />
@@ -175,6 +209,7 @@ export function ChatConversation({ rows, hosts }: { rows: ChatRow[]; hosts: Reco
         )
       })}
       <ReportDrawer call={preview} result={preview ? results.get(preview.id) : undefined} onClose={() => setPreview(null)} />
+      <ArtifactDrawer sessionId={sessionId} artifactRef={artifactRef} onClose={() => setArtifactRef(null)} />
     </>
   )
 }

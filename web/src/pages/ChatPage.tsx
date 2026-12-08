@@ -1,5 +1,5 @@
 import {
-  ArrowDownOutlined, ArrowUpOutlined, MenuFoldOutlined, MenuOutlined, MenuUnfoldOutlined, AlertOutlined, CloudServerOutlined, GlobalOutlined, LoginOutlined, PlusOutlined, PushpinOutlined, StopOutlined, TeamOutlined,
+  ArrowDownOutlined, ArrowUpOutlined, LoadingOutlined, MenuFoldOutlined, MenuOutlined, MenuUnfoldOutlined, AlertOutlined, CloudServerOutlined, GlobalOutlined, LoginOutlined, PlusOutlined, PushpinOutlined, SendOutlined, StopOutlined, TeamOutlined,
 } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -9,14 +9,18 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type Dispatch
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   createAgentSession, fetchAgentSession, fetchAgentSessions, fetchApprovals, fetchAssets, fetchSessionMessages,
-  startSessionMessage, cancelSession, type AgentSession, type Approval, type PiMessage,
+  fetchSessionTaskBoard, sessionEventsUrl, startSessionMessage, steerSession, cancelSession,
+  type AgentSession, type Approval, type PiMessage, type SessionInteraction, type SessionLiveEvent, type TaskBoardRecord,
 } from '../api'
 import { useRemember } from '../app/recent'
 import { useSession } from '../app/session'
 import { ChatConversation, textOf, type ChatRow } from '../components/ChatConversation'
 import { ApprovalActions } from '../components/ApprovalActions'
 import { SubjectsBar } from '../components/Handoff'
+import { InlineInteractionCard } from '../components/InlineInteractionCard'
 import { GeminiSparkle } from '../components/Logo'
+import { Markdown } from '../components/Markdown'
+import { SessionTaskBoard } from '../components/SessionTaskBoard'
 import { SessionStatusTag, fmtTime, errText } from '../components/format'
 import { useI18n, type MsgKey } from '../i18n'
 
@@ -142,8 +146,18 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
   const { message } = App.useApp()
   const { token } = theme.useToken()
   const [busy, setBusy] = useState(false)
+  const [steering, setSteering] = useState(false)
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [sseConnected, setSseConnected] = useState(false)
+  const [streamingText, setStreamingText] = useState('')
+  const [activeTools, setActiveTools] = useState<Record<string, { name: string; status: string; summary?: string }>>({})
+  const [liveTaskBoard, setLiveTaskBoard] = useState<TaskBoardRecord | null>(null)
+  const [pendingInteractions, setPendingInteractions] = useState<SessionInteraction[]>([])
+  const [compacting, setCompacting] = useState(false)
+  const [activeWorkers, setActiveWorkers] = useState(0)
+  const [wrappingUp, setWrappingUp] = useState(false)
+  const [liveModel, setLiveModel] = useState<string | null>(null)
   const { search, kind } = filter
   const wide = !!Grid.useBreakpoint().lg
   const [sessionsOpen, setSessionsOpen] = useState(false)
@@ -169,17 +183,23 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
     queryFn: () => fetchAgentSessions(group!.id),
     enabled: !!group,
   })
-  // 会话按 id 直接取：列表只有最近 100 个，通知与报告里的旧链接靠它才打得开；运行中轮询状态
+  // 会话按 id 直接取：列表只有最近 100 个，通知与报告里的旧链接靠它才打得开；SSE 正常连接时放缓兜底轮询
   const current = useQuery({
     queryKey: ['session', sessionId],
     queryFn: () => fetchAgentSession(sessionId!),
     enabled: !!sessionId,
-    // 运行在后台：跑着的时候勤看一眼，任何页面切回来都能看到最新进度
-    refetchInterval: q => (q.state.data?.status === 'running' ? 1_500 : false),
+    refetchInterval: q => (q.state.data?.status === 'running' ? (sseConnected ? 8_000 : 1_500) : false),
   })
   const session = current.data
   useRemember(session?.title ? { to: `/chat/${session.id}`, label: session.title, kind: 'session' } : undefined)
   const isRunning = busy || session?.status === 'running'
+
+  const taskBoardQuery = useQuery({
+    queryKey: ['session-tasks', sessionId],
+    queryFn: () => fetchSessionTaskBoard(sessionId!),
+    enabled: !!session,
+  })
+  const taskBoard = liveTaskBoard ?? taskBoardQuery.data ?? null
   const shown = (sessions.data ?? []).filter(s =>
     (!kind || s.kind === kind) && (!search || (s.title ?? '').toLowerCase().includes(search.toLowerCase())),
   )
@@ -204,13 +224,156 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
     { key: 'sessionsEarlier', items: shown.filter(s => !pinned.includes(s.id) && Date.parse(s.created_at) < dayStart - 86_400_000) },
   ]
 
-  // 别的标签页或定时任务正在跑时，本页没有流，靠轮询跟上
+  // SSE 断开或别的标签页运行时自动退回 1.5s 轮询，保证零丢帧
   const messages = useQuery({
     queryKey: ['messages', sessionId],
     queryFn: () => fetchSessionMessages(sessionId!).then(ms => ms.map((m): ChatRow => ({ message: m.content, at: m.created_at }))),
     enabled: !!session,
-    refetchInterval: session?.status === 'running' ? 1_500 : false,
+    refetchInterval: session?.status === 'running' && !sseConnected ? 1_500 : false,
   })
+
+  // 订阅 Solaris 实时 SSE 事件流（delta / tool / task_board / interaction / compaction / session_state）
+  const liveSessionId = session?.id
+  const liveSessionStatus = session?.status
+  const liveSessionGroupId = session?.group_id
+  useEffect(() => {
+    if (!liveSessionId || liveSessionStatus !== 'running') {
+      setSseConnected(false)
+      setStreamingText('')
+      setActiveTools({})
+      setPendingInteractions([])
+      setCompacting(false)
+      setActiveWorkers(0)
+      setWrappingUp(false)
+      return
+    }
+    const es = new EventSource(sessionEventsUrl(liveSessionId))
+    const parse = (e: MessageEvent): SessionLiveEvent | null => {
+      try { return JSON.parse(String(e.data)) as SessionLiveEvent } catch { return null }
+    }
+    es.onopen = () => setSseConnected(true)
+    es.onerror = () => setSseConnected(false)
+
+    es.addEventListener('snapshot', e => {
+      const ev = parse(e as MessageEvent)
+      const d = ev?.data
+      if (!d) return
+      setSseConnected(true)
+      if (typeof d.streaming_text === 'string') setStreamingText(d.streaming_text)
+      if (typeof d.model === 'string' && d.model) setLiveModel(d.model)
+      if (typeof d.compacting === 'boolean') setCompacting(d.compacting)
+      if (typeof d.active_workers === 'number') setActiveWorkers(d.active_workers)
+      if (typeof d.wrapping_up === 'boolean') setWrappingUp(d.wrapping_up)
+      if (d.task_board && typeof d.task_board === 'object') setLiveTaskBoard(d.task_board as TaskBoardRecord)
+      if (Array.isArray(d.pending_interactions)) {
+        setPendingInteractions((d.pending_interactions as SessionInteraction[]).filter(x => x.status === 'pending'))
+      }
+      if (Array.isArray(d.active_tools)) {
+        const next: Record<string, { name: string; status: string; summary?: string }> = {}
+        for (const item of d.active_tools as { call_ref?: string; name?: string; status?: string; summary?: string }[]) {
+          if (item.call_ref && item.name) {
+            next[item.call_ref] = { name: item.name, status: item.status ?? 'running', summary: item.summary }
+          }
+        }
+        setActiveTools(next)
+      }
+    })
+
+    es.addEventListener('delta', e => {
+      const ev = parse(e as MessageEvent)
+      const d = ev?.data
+      if (d && typeof d.text === 'string' && (!d.kind || d.kind === 'text')) {
+        setStreamingText(prev => prev + d.text)
+      }
+    })
+
+    es.addEventListener('tool', e => {
+      const ev = parse(e as MessageEvent)
+      const d = ev?.data
+      if (!d) return
+      const ref = typeof d.call_ref === 'string' ? d.call_ref : ''
+      const name = typeof d.name === 'string' ? d.name : ''
+      const status = typeof d.status === 'string' ? d.status : ''
+      const summary = typeof d.summary === 'string' ? d.summary : undefined
+      if (ref) {
+        setActiveTools(prev => {
+          const next = { ...prev }
+          if (status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'denied') {
+            delete next[ref]
+          } else if (name) {
+            next[ref] = { name, status, summary }
+          }
+          return next
+        })
+      }
+      if (status === 'succeeded' || status === 'failed') {
+        void client.invalidateQueries({ queryKey: ['messages', liveSessionId] })
+      }
+    })
+
+    es.addEventListener('task_board', e => {
+      const ev = parse(e as MessageEvent)
+      if (ev?.data) setLiveTaskBoard(ev.data as unknown as TaskBoardRecord)
+    })
+
+    es.addEventListener('interaction', e => {
+      const ev = parse(e as MessageEvent)
+      const inter = ev?.data?.interaction as SessionInteraction | undefined
+      if (!inter?.interactionId) return
+      setPendingInteractions(prev => {
+        const rest = prev.filter(x => x.interactionId !== inter.interactionId)
+        return inter.status === 'pending' && inter.kind === 'ask_user' ? [...rest, inter] : rest
+      })
+    })
+
+    es.addEventListener('compaction', e => {
+      const ev = parse(e as MessageEvent)
+      setCompacting(!!ev?.data?.active)
+    })
+
+    es.addEventListener('delegation', e => {
+      const ev = parse(e as MessageEvent)
+      if (typeof ev?.data?.active_workers === 'number') {
+        setActiveWorkers(ev.data.active_workers)
+      }
+    })
+
+    es.addEventListener('wrap_up', () => {
+      setWrappingUp(true)
+    })
+
+    es.addEventListener('model_switched', e => {
+      const ev = parse(e as MessageEvent)
+      const m = typeof ev?.data?.model === 'string' ? ev.data.model : ''
+      if (m) {
+        setLiveModel(m)
+        message.info(t('chatModelSwitched', { model: m }))
+      }
+    })
+
+    es.addEventListener('message_synced', () => {
+      setStreamingText('')
+      void client.invalidateQueries({ queryKey: ['messages', liveSessionId] })
+    })
+
+    es.addEventListener('session_state', () => {
+      setStreamingText('')
+      setActiveTools({})
+      setPendingInteractions([])
+      setCompacting(false)
+      setActiveWorkers(0)
+      setWrappingUp(false)
+      void client.invalidateQueries({ queryKey: ['session', liveSessionId] })
+      void client.invalidateQueries({ queryKey: ['sessions', liveSessionGroupId] })
+      void client.invalidateQueries({ queryKey: ['messages', liveSessionId] })
+      void client.invalidateQueries({ queryKey: ['session-tasks', liveSessionId] })
+    })
+
+    return () => {
+      es.close()
+      setSseConnected(false)
+    }
+  }, [liveSessionId, liveSessionStatus, liveSessionGroupId, client, message, t])
   const { data: hosts = {} } = useQuery({
     queryKey: ['assets'],
     queryFn: () => fetchAssets(),
@@ -280,10 +443,13 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
 
   useEffect(() => {
     if (follow.current) scrollLatest()
-  }, [messages.data, pending, inline.length])
+  }, [messages.data, pending, inline.length, streamingText, pendingInteractions.length])
 
   const canChat = group?.role === 'admin' || group?.role === 'analyst'
   const canSend = !!session && canChat && session.initiator === me.username && session.kind === 'chat' && (session.status === 'idle' || session.status === 'failed') && !busy
+  // 中途纠偏（Steer）：运行中的个人对话无需停机即可直接发送补充方向
+  const canSteer = !!session && canChat && session.initiator === me.username && session.kind === 'chat' && isRunning && !busy
+  const canAnswerInteraction = !!session && canChat && (session.initiator === me.username || isGroupAdmin)
   // 停止：发起人或组管理员；只是写停止请求，后台几秒内收手
   const canStop = !!session && isRunning && (session.initiator === me.username || group?.role === 'admin')
 
@@ -335,6 +501,21 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
     }
   }
 
+  const steer = async () => {
+    const text = prompt.trim()
+    if (!session || !text || !canSteer || steering) return
+    setSteering(true)
+    try {
+      await steerSession(session.id, text)
+      setPrompt(value => (value.trim() === text ? '' : value))
+      message.success(t('steerSent'))
+    } catch (e) {
+      message.error(errText(e, t))
+    } finally {
+      setSteering(false)
+    }
+  }
+
   // 会话可发言了就把「交给 AI」带来的第一句发出去，只发一次
   useEffect(() => {
     if (!autoSend) return
@@ -360,10 +541,11 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
     return <Empty style={{ marginTop: 120 }} description={t('noGroupsHint')} />
   }
 
+  const activeModel = liveModel || session?.model || 'Solaris Agent'
   const composerChips = (
     <>
       <span className="gemini-context-chip"><TeamOutlined /> {group.name}</span>
-      <span className="gemini-context-chip"><GeminiSparkle size={13} /> {session?.model || 'Pi Agent'}</span>
+      <span className="gemini-context-chip"><GeminiSparkle size={13} /> {activeModel}</span>
     </>
   )
 
@@ -461,7 +643,7 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
               )}
             </Space>
             {wide && session && (
-              <span className="gemini-model-pill">{session.initiator} · {session.model}</span>
+              <span className="gemini-model-pill">{session.initiator} · {liveModel || session.model}</span>
             )}
           </header>
         )}
@@ -496,6 +678,7 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
         ) : (
           <>
             {!!session.subjects?.length && <SubjectsBar subjects={session.subjects} groupId={session.group_id} />}
+            <SessionTaskBoard board={taskBoard} />
             <div className="chat-log" ref={log} onScroll={e => {
               const el = e.currentTarget
               follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
@@ -516,10 +699,55 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
                     <Templates onPick={p => { setPrompt(p); input.current?.focus() }} />
                   </Flex>
                 )}
-                <ChatConversation rows={rows} hosts={hosts} />
+                <ChatConversation rows={rows} hosts={hosts} sessionId={session.id} />
+                {isRunning && streamingText && (
+                  <Flex gap={16} className="chat-row chat-row-assistant">
+                    <div className="gemini-avatar"><GeminiSparkle size={22} active /></div>
+                    <div className="chat-bubble chat-bubble-assistant" style={{ minWidth: 0, flex: 1 }}>
+                      <Markdown text={streamingText} />
+                    </div>
+                  </Flex>
+                )}
+                {isRunning && Object.keys(activeTools).length > 0 && (
+                  <Flex wrap gap={8} className="chat-indent" style={{ marginBlock: 6 }}>
+                    {Object.entries(activeTools).map(([ref, item]) => (
+                      <Tag key={ref} color="processing" icon={<LoadingOutlined />} style={{ borderRadius: 12, padding: '2px 10px' }}>
+                        {item.name}{item.summary ? ` · ${item.summary}` : ''}
+                      </Tag>
+                    ))}
+                  </Flex>
+                )}
+                {(activeWorkers > 0 || wrappingUp || compacting) && (
+                  <Flex wrap gap={8} className="chat-indent" style={{ marginBlock: 6 }}>
+                    {activeWorkers > 0 && (
+                      <Tag color="processing" icon={<LoadingOutlined />} style={{ borderRadius: 12 }}>
+                        {t('chatActiveWorkers', { n: activeWorkers })}
+                      </Tag>
+                    )}
+                    {wrappingUp && (
+                      <Tag color="warning" icon={<LoadingOutlined />} style={{ borderRadius: 12 }}>
+                        {t('chatWrappingUp')}
+                      </Tag>
+                    )}
+                    {compacting && (
+                      <Tag color="default" icon={<LoadingOutlined />} style={{ borderRadius: 12 }}>
+                        {t('chatCompacting')}
+                      </Tag>
+                    )}
+                  </Flex>
+                )}
+                {pendingInteractions.map(inter => (
+                  <InlineInteractionCard
+                    key={inter.interactionId}
+                    sessionId={session.id}
+                    interaction={inter}
+                    canAnswer={canAnswerInteraction}
+                    onResolved={id => setPendingInteractions(prev => prev.filter(x => x.interactionId !== id))}
+                  />
+                ))}
                 <InlineApprovals rows={inline} hosts={hosts} onDecided={() => approvals.refetch()} />
                 {isRunning && !isGroupAdmin && <Alert className="chat-indent" type="info" showIcon title={t('chatNeedsApprover')} />}
-                {isRunning && (
+                {isRunning && !streamingText && (
                   <div className="chat-indent gemini-thinking">
                     <Space size={10} style={{ color: token.colorTextSecondary }}>
                       <GeminiSparkle size={20} active />
@@ -539,12 +767,40 @@ function ChatWorkspace({ prompt, setPrompt, filter, setFilter }: {
             {away && <Button className="chat-latest" shape="round" size="small" icon={<ArrowDownOutlined />} onClick={scrollLatest}>{t('backToLatest')}</Button>}
             <div className="chat-composer-bar">
               <div className="welcome-composer chat-session-composer">
-                <Composer value={prompt} onChange={setPrompt} onSubmit={() => submit()} disabled={!canSend} inputRef={input}
-                  placeholder={canSend ? t('chatPlaceholder') : isRunning ? t('runningInBackground') : t('chatReadonly')}
+                <Composer
+                  value={prompt}
+                  onChange={setPrompt}
+                  onSubmit={() => (canSteer ? void steer() : void submit())}
+                  disabled={!canSend && !canSteer}
+                  inputRef={input}
+                  placeholder={canSend ? t('chatPlaceholder') : canSteer ? t('chatSteerPlaceholder') : isRunning ? t('runningInBackground') : t('chatReadonly')}
                   meta={composerChips}
-                  action={canStop
-                    ? <Button danger shape="circle" size="large" className="gemini-send-btn" icon={<StopOutlined />} aria-label={t('stop')} onClick={stop} />
-                    : <Button type="primary" shape="circle" size="large" className="gemini-send-btn" icon={<ArrowUpOutlined />} aria-label={t('send')} disabled={!canSend || !prompt.trim()} onClick={() => submit()} />} />
+                  action={
+                    canStop ? (
+                      <Space size={8}>
+                        {canSteer && prompt.trim() && (
+                          <Tooltip title={t('steerSend')}>
+                            <Button
+                              type="primary"
+                              shape="circle"
+                              size="large"
+                              className="gemini-send-btn"
+                              icon={<SendOutlined />}
+                              aria-label={t('steerSend')}
+                              loading={steering}
+                              onClick={() => void steer()}
+                            />
+                          </Tooltip>
+                        )}
+                        <Tooltip title={t('stop')}>
+                          <Button danger shape="circle" size="large" className="gemini-send-btn" icon={<StopOutlined />} aria-label={t('stop')} onClick={stop} />
+                        </Tooltip>
+                      </Space>
+                    ) : (
+                      <Button type="primary" shape="circle" size="large" className="gemini-send-btn" icon={<ArrowUpOutlined />} aria-label={t('send')} disabled={!canSend || !prompt.trim()} onClick={() => void submit()} />
+                    )
+                  }
+                />
               </div>
             </div>
           </>

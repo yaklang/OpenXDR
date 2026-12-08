@@ -15,6 +15,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/finding"
 	"openxdr/server/ent/sessionmessage"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/findings"
 	"openxdr/server/internal/modelroute"
@@ -24,7 +25,9 @@ import (
 
 type Reviewer struct {
 	DB *ent.Client
-	// Endpoint 推理端点与密钥；模型用会话自己的
+	// Runtime 统一 Solaris AI 运行时；非空时优先经隔离严格契约会话执行审计，支持三协议与五维用量。
+	Runtime *airuntime.Runtime
+	// Endpoint 推理端点与密钥；模型用会话自己的（Runtime 为空时的兼容路径）
 	Endpoint func() (baseURL, apiKey string)
 	// FallbackModels 逗号分隔的主端点备用模型
 	FallbackModels func() string
@@ -34,6 +37,21 @@ type Reviewer struct {
 	Timeout time.Duration
 	// OnUsage 记用量，供用量概览
 	OnUsage func(model string, input, output int)
+}
+
+type reviewOutput struct {
+	Approve bool   `json:"approve"`
+	Reason  string `json:"reason"`
+}
+
+var reviewOutputSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"approve": map[string]any{"type": "boolean"},
+		"reason":  map[string]any{"type": "string", "minLength": 1},
+	},
+	"required":             []string{"approve", "reason"},
+	"additionalProperties": false,
 }
 
 const prompt = `你是 OpenXDR 的命令审计员，独立于执行任务的 AI，替组管理员决定一条命令能不能在主机上执行。
@@ -63,6 +81,34 @@ func (r *Reviewer) Review(ctx context.Context, req commandgate.Request) (bool, s
 	material, err := r.material(ctx, session, req)
 	if err != nil {
 		return false, "", err
+	}
+	if r.Runtime != nil {
+		var onUsage airuntime.UsageSink
+		if r.OnUsage != nil {
+			onUsage = func(ev airuntime.UsageEvent) {
+				r.OnUsage(ev.Model, int(ev.Input), int(ev.Output))
+			}
+		}
+		res, err := airuntime.RunStructured[reviewOutput](ctx, r.Runtime, airuntime.StructuredRequest{
+			ProfileID:       "xdr-audit-command",
+			Feature:         "review",
+			SystemPrompt:    prompt,
+			UserText:        material,
+			OutputSchema:    reviewOutputSchema,
+			PreferredModel:  session.Model,
+			UsePiModels:     true,
+			MaxOutputTokens: triage.ShortReplyTokens,
+			Timeout:         r.timeout(),
+			OnUsage:         onUsage,
+		})
+		if err != nil {
+			return false, "", err
+		}
+		reason := strings.TrimSpace(res.Value.Reason)
+		if reason == "" {
+			reason = "（未给理由）"
+		}
+		return res.Value.Approve, Clip(reason, 500), nil
 	}
 	llm := r.buildLLM(session.Model)
 	reply, err := llm.Chat(ctx, []triage.Message{{Role: "system", Content: prompt}, {Role: "user", Content: material}}, nil)

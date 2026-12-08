@@ -50,7 +50,7 @@ func recordEvidenceFrom(queryID string, result map[string]any) []recordEvidence 
 	return records
 }
 
-var evidenceFields = []string{"status", "returned", "limit", "truncated", "ancestors_truncated", "children_truncated", "missing_ancestor", "coverage", "mode", "raw_mode_scope", "raw_excerpt_limit_bytes", "from", "to", "anchor_event_id", "anchor_ts", "asset_id", "collection_status", "collection_received_at", "collection_states", "collection_paths", "collection_scope", "baseline_status", "baseline_id", "exe_path", "baseline_path", "baseline_first_recorded_at", "baseline_scope", "command_id", "template", "exit_code", "observed_at"}
+var evidenceFields = []string{"status", "returned", "limit", "truncated", "ancestors_truncated", "children_truncated", "missing_ancestor", "coverage", "mode", "raw_mode_scope", "raw_excerpt_limit_bytes", "from", "to", "anchor_event_id", "anchor_ts", "asset_id", "collection_status", "collection_received_at", "collection_states", "collection_paths", "collection_scope", "baseline_status", "baseline_id", "exe_path", "baseline_path", "baseline_first_recorded_at", "baseline_scope", "command_id", "template", "exit_code", "observed_at", "answered", "question_status", "question_ref", "merged", "asked_count", "fact_refs", "record_refs", "kind", "subject_kind", "subject"}
 
 func queryEvidenceFrom(messages []Message) []queryEvidence {
 	evidence := make([]queryEvidence, 0)

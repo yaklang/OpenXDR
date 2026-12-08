@@ -14,23 +14,41 @@ import (
 // Recorder 平台自己发起的模型调用记一行用量。写失败只记日志，不影响调用方
 func Recorder(db *ent.Client, feature string) func(model string, input, output int) {
 	return func(model string, input, output int) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := db.AIUsage.Create().SetFeature(feature).SetModel(model).SetInput(input).SetOutput(output).Exec(ctx); err != nil {
-			slog.Warn("记录 AI 用量失败", "feature", feature, "err", err)
-		}
+		Record5D(db, feature, model, input, output, 0, 0, 0)
 	}
 }
 
-// UsageRow 按天、用途、模型聚合的一格。用途：chat AI 助手 / task 定时任务 / triage 事件研判 / annotate 资产标注 / explain 日志解读
+// Record5D 记录五维模型用量（input / output / cacheRead / cacheWrite / reasoning）。
+func Record5D(db *ent.Client, feature, model string, input, output, cacheRead, cacheWrite, reasoning int) {
+	if db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := db.AIUsage.Create().
+		SetFeature(feature).
+		SetModel(model).
+		SetInput(input).
+		SetOutput(output).
+		SetCacheRead(cacheRead).
+		SetCacheWrite(cacheWrite).
+		SetReasoning(reasoning).
+		Exec(ctx); err != nil {
+		slog.Warn("记录 AI 用量失败", "feature", feature, "err", err)
+	}
+}
+
+// UsageRow 按天、用途、模型聚合的一格。用途：chat AI 助手 / task 定时任务 / triage 事件研判 / annotate 资产标注 / explain 日志解读 / review 独立审计等
 type UsageRow struct {
-	Day       string `json:"day"`
-	Feature   string `json:"feature"`
-	Model     string `json:"model"`
-	Input     int64  `json:"input"`
-	Output    int64  `json:"output"`
-	CacheRead int64  `json:"cacheRead"`
-	Calls     int64  `json:"calls"`
+	Day        string `json:"day"`
+	Feature    string `json:"feature"`
+	Model      string `json:"model"`
+	Input      int64  `json:"input"`
+	Output     int64  `json:"output"`
+	CacheRead  int64  `json:"cacheRead"`
+	CacheWrite int64  `json:"cacheWrite"`
+	Reasoning  int64  `json:"reasoning"`
+	Calls      int64  `json:"calls"`
 }
 
 // TopSession 用量最多的会话
@@ -50,18 +68,22 @@ type Overview struct {
 	Top  []TopSession `json:"top"`
 }
 
-// 会话消息里 Pi 记的用量：每条助手消息一次模型调用
+// 会话消息里记的用量：每条助手消息一次模型调用
 const piRows = `
 SELECT to_char(m.created_at AT TIME ZONE $2, 'YYYY-MM-DD'), s.kind, COALESCE(NULLIF(m.content->>'model', ''), s.model),
   SUM(COALESCE((m.content->'usage'->>'input')::bigint, 0)), SUM(COALESCE((m.content->'usage'->>'output')::bigint, 0)),
-  SUM(COALESCE((m.content->'usage'->>'cacheRead')::bigint, 0)), COUNT(*)
+  SUM(COALESCE((m.content->'usage'->>'cacheRead')::bigint, 0)),
+  SUM(COALESCE((m.content->'usage'->>'cacheWrite')::bigint, 0)),
+  SUM(COALESCE((m.content->'usage'->>'reasoning')::bigint, 0)),
+  COUNT(*)
 FROM session_messages m JOIN agent_sessions s ON s.id = m.session_id
 WHERE m.role = 'assistant' AND m.created_at > now() - make_interval(days => $1) AND m.content ? 'usage'
 GROUP BY 1, 2, 3`
 
 const platformRows = `
-SELECT to_char(ts AT TIME ZONE $2, 'YYYY-MM-DD'), feature, model, SUM(input), SUM(output), 0, COUNT(*)
-FROM ai_usages WHERE ts > now() - make_interval(days => $1)
+SELECT to_char(ts AT TIME ZONE $2, 'YYYY-MM-DD'), feature, model,
+  SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(reasoning), COUNT(*)
+FROM ai_usages WHERE ts > now() - make_interval(days => $1) AND feature NOT IN ('chat', 'task')
 GROUP BY 1, 2, 3`
 
 const topSessions = `
@@ -81,7 +103,7 @@ func Usage(ctx context.Context, db *sql.DB, days int, tz string) (Overview, erro
 		}
 		for rows.Next() {
 			var r UsageRow
-			if err := rows.Scan(&r.Day, &r.Feature, &r.Model, &r.Input, &r.Output, &r.CacheRead, &r.Calls); err != nil {
+			if err := rows.Scan(&r.Day, &r.Feature, &r.Model, &r.Input, &r.Output, &r.CacheRead, &r.CacheWrite, &r.Reasoning, &r.Calls); err != nil {
 				rows.Close()
 				return out, err
 			}
