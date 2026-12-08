@@ -56,6 +56,22 @@ type ForkSeedResult struct {
 	SeedContext     string `json:"seedContext"`
 }
 
+func (e *Engine) resolveSessionCandidates(ctx context.Context, solarisSessionID string) ([]string, error) {
+	preferPi := strings.HasPrefix(strings.TrimSpace(solarisSessionID), "chat-")
+	cands, _, err := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: preferPi})
+	if err == nil && len(cands) > 0 {
+		return cands, nil
+	}
+	fallback, _, fbErr := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: !preferPi})
+	if fbErr == nil && len(fallback) > 0 {
+		return fallback, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, fbErr
+}
+
 // ProbeSession 对本地持久化 Solaris 会话的指定对话（main 或子专家）执行零污染只读 Probe，
 // 100% 复用前缀 KV Cache，不写入对话历史、不修改任何平台状态。
 func (e *Engine) ProbeSession(ctx context.Context, solarisSessionID, conversationID, prompt string) (ProbeResult, error) {
@@ -68,7 +84,7 @@ func (e *Engine) ProbeSession(ctx context.Context, solarisSessionID, conversatio
 	if err := ensureSolarisSurface(e.Runtime); err != nil {
 		return ProbeResult{}, err
 	}
-	cands, _, err := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: false})
+	cands, err := e.resolveSessionCandidates(ctx, solarisSessionID)
 	if err != nil {
 		return ProbeResult{}, err
 	}
@@ -136,7 +152,7 @@ func (e *Engine) ForkSeedSession(ctx context.Context, sourceSolarisSessionID, ta
 	_, _ = forked.Rebind(ctx, solarisagent.RebindOptions{})
 
 	seed := ""
-	if cands, _, cErr := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: false}); cErr == nil && len(cands) > 0 {
+	if cands, cErr := e.resolveSessionCandidates(ctx, sourceSolarisSessionID); cErr == nil && len(cands) > 0 {
 		probePrompt := "请用不超过 15 行极其精炼的要点交接给后续安全调查员：\n" +
 			"1) 原研判已确认的关键主机、进程血缘、告警事件 ID、已查 evidence_id 与核心结论；\n" +
 			"2) 仍未核实的证据缺口或待跟进疑点（不要重复已确认内容）；\n" +
@@ -276,9 +292,14 @@ func (e *Engine) FollowupIncident(
 	}
 	defer tx.Rollback()
 
-	// 锁行串行化单事件研判写事务，并在提交前再次校验状态与人工锁定，杜绝 TOCTOU 与 revision_no 并发冲突。
+	// 锁行串行化单事件研判写事务，并在提交前再次校验状态、人工锁定与资产归组一致性，杜绝 TOCTOU 与跨组泄露。
 	locked, err := tx.Incident.Query().Where(incident.IDEQ(inc.ID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 	if err != nil {
+		return nil, err
+	}
+	scoped := *worker
+	scoped.DB = tx.Client()
+	if err := scoped.lockInvestigationScope(ctx); err != nil {
 		return nil, err
 	}
 	if locked.Status != "open" && locked.Status != "triaged" {

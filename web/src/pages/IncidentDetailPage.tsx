@@ -124,7 +124,7 @@ export function IncidentDetailPage() {
     const target = hosts.length > 0
       ? (hosts.length > 1 ? `${hosts[0]} +${hosts.length - 1}` : hosts[0])
       : (inc.title ?? inc.id.slice(0, 12))
-    return { kind: 'incident' as const, id: inc.id, label: `${sevText} · ${target}` }
+    return { kind: 'incident' as const, id: inc.id, label: `${sevText} · ${target}`, groupId: inc.groupId ?? undefined }
   })()
   useCopilotContext(copilotContext)
 

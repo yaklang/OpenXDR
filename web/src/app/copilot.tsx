@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -33,6 +34,7 @@ interface CopilotContextValue {
   setDraft: (v: string) => void
   clearViewSession: () => void
   registerPageContext: (ctx: AttachedContext | null) => void
+  clearPageContext: (kind: AttachedContext['kind'], id: string) => void
   detachContext: () => void
   reattachContext: () => void
 }
@@ -48,17 +50,35 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
   const [detachedByUser, setDetachedByUser] = useState(false)
   const [draft, setDraft] = useState('')
   const [focusNonce, setFocusNonce] = useState(0)
+  const pageContextRef = useRef<AttachedContext | null>(null)
 
   const registerPageContext = useCallback((ctx: AttachedContext | null) => {
-    setPageContext(prev => {
-      if (prev?.kind === ctx?.kind && prev?.id === ctx?.id && prev?.label === ctx?.label) return prev
-      const identityChanged = prev?.kind !== ctx?.kind || prev?.id !== ctx?.id
-      if (identityChanged) {
-        setExplicitAttached(null)
-        setDetachedByUser(false)
-      }
-      return ctx
-    })
+    const prev = pageContextRef.current
+    if (
+      prev?.kind === ctx?.kind &&
+      prev?.id === ctx?.id &&
+      prev?.label === ctx?.label &&
+      prev?.groupId === ctx?.groupId
+    ) {
+      return
+    }
+    const identityChanged = prev?.kind !== ctx?.kind || prev?.id !== ctx?.id
+    pageContextRef.current = ctx
+    setPageContext(ctx)
+    if (identityChanged) {
+      setExplicitAttached(null)
+      setDetachedByUser(false)
+    }
+  }, [])
+
+  const clearPageContext = useCallback((kind: AttachedContext['kind'], id: string) => {
+    const prev = pageContextRef.current
+    if (prev?.kind === kind && prev?.id === id) {
+      pageContextRef.current = null
+      setPageContext(null)
+      setExplicitAttached(null)
+      setDetachedByUser(false)
+    }
   }, [])
 
   // 任何外部入口只能唤起 Copilot 并预填可编辑草稿，严禁静默自动发送，最终由人工决定是否发出
@@ -125,12 +145,13 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
     setDraft,
     clearViewSession,
     registerPageContext,
+    clearPageContext,
     detachContext,
     reattachContext,
   }), [
     open, fullscreen, viewSessionId, attached, pageContext, detachedByUser, draft, focusNonce,
     openCopilot, openSession, closeCopilot, toggleFullscreen, clearViewSession,
-    registerPageContext, detachContext, reattachContext,
+    registerPageContext, clearPageContext, detachContext, reattachContext,
   ])
 
   return <CopilotCtx.Provider value={value}>{children}</CopilotCtx.Provider>
@@ -142,15 +163,16 @@ export function useCopilot() {
   return ctx
 }
 
-// 业务页面调用：在进入详情页/选中实体时自动登记当前焦点，离开时自动清空。
+// 业务页面调用：在进入详情页/选中实体时自动登记当前焦点，离开时仅清理自身注册项，避免多实例相互覆盖。
 export function useCopilotContext(ctx: AttachedContext | null) {
-  const { registerPageContext } = useCopilot()
+  const { registerPageContext, clearPageContext } = useCopilot()
   const kind = ctx?.kind
   const id = ctx?.id
   const label = ctx?.label
+  const groupId = ctx?.groupId
   useEffect(() => {
-    if (kind && id) registerPageContext({ kind, id, label })
-    else registerPageContext(null)
-    return () => registerPageContext(null)
-  }, [kind, id, label, registerPageContext])
+    if (!kind || !id) return
+    registerPageContext({ kind, id, label, groupId })
+    return () => clearPageContext(kind, id)
+  }, [kind, id, label, groupId, registerPageContext, clearPageContext])
 }

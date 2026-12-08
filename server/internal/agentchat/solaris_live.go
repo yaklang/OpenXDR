@@ -425,6 +425,58 @@ func (s *Service) ReadTaskBoard(ctx context.Context, id uuid.UUID) (*solarisagen
 	return nil, nil
 }
 
+// ReadRedactedArtifact 分片读取并脱敏 Solaris 持久化卷中的工具产物（支持运行中、已结束与跨节点会话）。
+func (s *Service) ReadRedactedArtifact(ctx context.Context, session *ent.AgentSession, artifactRef string, offset uint64, limit int) (*airuntime.ArtifactReadResult, error) {
+	if session == nil {
+		return nil, errors.New("会话不存在")
+	}
+	if limit <= 0 || limit > 256*1024 {
+		limit = 64 * 1024
+	}
+	sid := solarisChatSessionID(session.ID)
+	if session.OwnerNodeID != nil && *session.OwnerNodeID != "" && s.AIRuntime != nil && *session.OwnerNodeID != s.AIRuntime.Accessor().NodeID() && s.NodeRouter != nil {
+		var remote airuntime.ArtifactReadResult
+		if err := s.NodeRouter.Call(ctx, strings.TrimSpace(*session.OwnerNodeID), airuntime.NodeSessionRequest{
+			Op:               "artifact",
+			SolarisSessionID: sid,
+			ArtifactRef:      artifactRef,
+			Offset:           offset,
+			Limit:            limit,
+		}, &remote); err != nil {
+			return nil, err
+		}
+		return &remote, nil
+	}
+	if raw, ok := s.liveSessions.Load(session.ID); ok {
+		live := raw.(*liveChatSession)
+		live.mu.Lock()
+		sess := live.sess
+		live.mu.Unlock()
+		if sess != nil {
+			return airuntime.ReadRedactedArtifactSlice(func(off uint64, lim int) (*solarisagent.ArtifactSlice, error) {
+				return sess.ReadArtifact("", artifactRef, solarisagent.ReadArtifactOptions{
+					Offset: off,
+					Limit:  new(lim),
+				})
+			}, sid, offset, limit)
+		}
+	}
+	if s.AIRuntime == nil {
+		return nil, errors.New("当前未启用 Solaris 运行时")
+	}
+	ins, err := s.AIRuntime.Accessor().InspectSession(ctx, sid)
+	if err != nil {
+		return nil, err
+	}
+	defer ins.Close()
+	return airuntime.ReadRedactedArtifactSlice(func(off uint64, lim int) (*solarisagent.ArtifactSlice, error) {
+		return ins.ReadArtifact("", artifactRef, solarisagent.ReadArtifactOptions{
+			Offset: off,
+			Limit:  new(lim),
+		})
+	}, sid, offset, limit)
+}
+
 // ReadArtifact 分片读取 Solaris 持久化卷中的工具产物（大日志/命令输出），支持运行中与已结束会话。
 func (s *Service) ReadArtifact(ctx context.Context, id uuid.UUID, artifactRef string, offset uint64, limit int) (*solarisagent.ArtifactSlice, error) {
 	if limit <= 0 || limit > 256*1024 {

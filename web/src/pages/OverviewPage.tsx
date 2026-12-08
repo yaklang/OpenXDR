@@ -101,7 +101,7 @@ function AiOps() {
   const reports = useQuery({ queryKey: ['reports', group?.id], queryFn: () => fetchAgentReports(group!.id), enabled: !!group })
 
   return (
-    <Card title={<Space size={8}><GeminiSparkle size={16} />{t('aiOpsTitle')}</Space>} style={{ height: '100%' }} extra={<Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={() => window.dispatchEvent(new CustomEvent('openxdr:open-copilot'))}>{t('copilotTitle')} <ArrowRightOutlined /></Button>}>
+    <Card title={<Space size={8}><GeminiSparkle size={16} />{t('aiOpsTitle')}</Space>} style={{ height: '100%' }} extra={<Button type="link" size="small" data-copilot-trigger style={{ padding: 0, height: 'auto' }} onClick={() => window.dispatchEvent(new CustomEvent('openxdr:open-copilot', { detail: { sessionId: null } }))}>{t('copilotTitle')} <ArrowRightOutlined /></Button>}>
       <Typography.Text type="secondary" strong>{t('recentRuns')}</Typography.Text>
       <div className="mini-list">
         {(runs.data ?? []).length === 0 && <div className="mini-row"><Typography.Text type="secondary">{t('noTaskRuns')}</Typography.Text></div>}

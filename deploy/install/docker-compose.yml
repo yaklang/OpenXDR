@@ -99,6 +99,7 @@ services:
     volumes:
       - ./certs:/certs:ro
       - deception-control:/run/openxdr/deception
+      - solarisdata:/var/lib/openxdr/solaris
     # web 的 nginx 只在启动时解析一次 server：地址固定，单独重建 server 后控制台才不会 502
     networks:
       default:
@@ -165,3 +166,4 @@ volumes:
   caddydata:
   deception-control:
   deception-data:
+  solarisdata:

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 )
@@ -165,6 +166,7 @@ type EntityTrace struct {
 type ArtifactReadResult struct {
 	SessionID   string `json:"sessionId"`
 	ArtifactRef string `json:"artifactRef"`
+	SHA256      string `json:"sha256,omitempty"`
 	Kind        string `json:"kind"`
 	Content     string `json:"content"`
 	Offset      uint64 `json:"offset"`
@@ -583,6 +585,97 @@ func observedMetric(m solarisagent.UsageMetric) uint64 {
 	return *m.Observed
 }
 
+const maxArtifactRedactBytes = 4 * 1024 * 1024
+
+// ReadRedactedArtifactSlice 先在完整产物内容上执行凭据脱敏，再按 UTF-8 边界切片返回 [offset, offset+limit)，
+// 杜绝调用方通过平移 offset 跳过关键字前缀（如 password=、Authorization: Bearer ）或截断 PEM 边界绕过脱敏。
+func ReadRedactedArtifactSlice(
+	readChunk func(offset uint64, limit int) (*solarisagent.ArtifactSlice, error),
+	sessionID string,
+	offset uint64,
+	limit int,
+) (*ArtifactReadResult, error) {
+	if readChunk == nil {
+		return nil, errors.New("airuntime: artifact reader 为空")
+	}
+	limit = min(max(limit, 1), 262144)
+
+	var (
+		buf         []byte
+		artifactRef string
+		sha256Hex   string
+		kind        string
+		cursor      uint64
+		truncated   bool
+	)
+	const chunkSize = 256 * 1024
+	for {
+		sl, err := readChunk(cursor, chunkSize)
+		if err != nil {
+			return nil, err
+		}
+		if artifactRef == "" {
+			artifactRef = sl.ArtifactRef
+			sha256Hex = sl.SHA256
+			kind = string(sl.Kind)
+		}
+		if len(sl.Bytes) > 0 {
+			remain := maxArtifactRedactBytes - len(buf)
+			if len(sl.Bytes) > remain {
+				buf = append(buf, sl.Bytes[:remain]...)
+				truncated = true
+				break
+			}
+			buf = append(buf, sl.Bytes...)
+			cursor = sl.Offset + uint64(len(sl.Bytes))
+		}
+		if sl.Done || len(sl.Bytes) == 0 {
+			break
+		}
+	}
+
+	redacted := RedactSecretText(string(buf))
+	if truncated {
+		redacted += "\n...[产物超过脱敏读取上限已截断]"
+	}
+	total := uint64(len(redacted))
+	if offset >= total {
+		return &ArtifactReadResult{
+			SessionID:   sessionID,
+			ArtifactRef: artifactRef,
+			SHA256:      sha256Hex,
+			Kind:        kind,
+			Content:     "",
+			Offset:      total,
+			TotalBytes:  total,
+			Done:        true,
+		}, nil
+	}
+	start := int(offset)
+	for start > 0 && !utf8.RuneStart(redacted[start]) {
+		start--
+	}
+	end := min(start+limit, len(redacted))
+	for end < len(redacted) && !utf8.RuneStart(redacted[end]) {
+		end--
+	}
+	if end <= start && start < len(redacted) {
+		_, size := utf8.DecodeRuneInString(redacted[start:])
+		end = min(start+max(size, 1), len(redacted))
+	}
+	chunk := redacted[start:end]
+	return &ArtifactReadResult{
+		SessionID:   sessionID,
+		ArtifactRef: artifactRef,
+		SHA256:      sha256Hex,
+		Kind:        kind,
+		Content:     chunk,
+		Offset:      uint64(start),
+		TotalBytes:  total,
+		Done:        uint64(end) >= total,
+	}, nil
+}
+
 // ReadSessionArtifact 无锁读取并脱敏单个 Solaris 会话的工具产物切片。
 func (r *Runtime) ReadSessionArtifact(ctx context.Context, sessionID, artifactRef string, offset uint64, limit int) (*ArtifactReadResult, error) {
 	if r == nil {
@@ -599,22 +692,12 @@ func (r *Runtime) ReadSessionArtifact(ctx context.Context, sessionID, artifactRe
 	}
 	defer func() { _ = ins.Close() }()
 
-	slice, err := ins.ReadArtifact("", artifactRef, solarisagent.ReadArtifactOptions{
-		Offset: offset,
-		Limit:  new(limit),
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &ArtifactReadResult{
-		SessionID:   sessionID,
-		ArtifactRef: slice.ArtifactRef,
-		Kind:        string(slice.Kind),
-		Content:     redactSecretText(string(slice.Bytes)),
-		Offset:      slice.Offset,
-		TotalBytes:  slice.TotalBytes,
-		Done:        slice.Done,
-	}, nil
+	return ReadRedactedArtifactSlice(func(off uint64, lim int) (*solarisagent.ArtifactSlice, error) {
+		return ins.ReadArtifact("", artifactRef, solarisagent.ReadArtifactOptions{
+			Offset: off,
+			Limit:  new(lim),
+		})
+	}, sessionID, offset, limit)
 }
 
 func appendLiveOnlySession(trace *EntityTrace, b SessionBindingRef, stage, stageLabel string, live TelemetryRun) {
@@ -727,7 +810,7 @@ func diffRFC3339MS(started, finished string) int64 {
 
 var (
 	sensitiveKeyFragments = []string{"password", "passwd", "secret", "token", "api_key", "apikey", "authorization", "cookie", "private_key", "credential"}
-	secretTextPattern     = regexp.MustCompile(`(?is)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----|authorization\s*:\s*(?:bearer|basic)\s+[a-z0-9._\-+/=]{6,}|(?:bearer|basic)\s+[a-z0-9._\-+/=]{12,}|(?:set-cookie|cookie)\s*:\s*[^\r\n]{6,}|[a-z][a-z0-9+.\-]*://[^\s:@/"']+:[^\s@/"']+@|(?:api[_-]?key|token|password|passwd|secret)\s*[:=]\s*["']?[^\s"',;]{6,})`)
+	secretTextPattern     = regexp.MustCompile(`(?is)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*|authorization\s*:\s*(?:bearer|basic)\s+[a-z0-9._\-+/=]{6,}|(?:bearer|basic)\s+[a-z0-9._\-+/=]{12,}|(?:set-cookie|cookie)\s*:\s*[^\r\n]{6,}|[a-z][a-z0-9+.\-]*://[^\s:@/"']+:[^\s@/"']+@|(?:api[_-]?key|token|password|passwd|secret)\s*[:=]\s*["']?[^\s"',;]{6,})`)
 )
 
 func redactSensitiveMap(m map[string]any) map[string]any {
