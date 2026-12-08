@@ -98,14 +98,14 @@ function voidedLabel(q: Question, t: (k: MsgKey) => string): string {
 function QuestionCard({ q, onAnswer }: { q: Question; onAnswer?: () => void }) {
   const { t } = useI18n()
   const { isAdmin } = useSession()
-  const { registerPageContext } = useCopilot()
+  const { registerPageContext, clearPageContext } = useCopilot()
   const sentence = useSentence()
   const [expanded, setExpanded] = useState(false)
   useEffect(() => {
     if (!expanded) return
     registerPageContext({ kind: 'question', id: q.id, label: `${q.ref} · ${q.subjectLabel}` })
-    return () => registerPageContext(null)
-  }, [expanded, q.id, q.ref, q.subjectLabel, registerPageContext])
+    return () => clearPageContext('question', q.id)
+  }, [expanded, q.id, q.ref, q.subjectLabel, registerPageContext, clearPageContext])
   const toggleExpand = () => setExpanded(prev => !prev)
   return (
     <Card size="small" id={q.ref}>

@@ -161,7 +161,10 @@ export function AIKnowledgeSettings() {
 
   const toggleSkillMut = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => updateAISkill(id, { enabled }),
-    onSuccess: () => {
+    onSuccess: updated => {
+      if (updated && activeSkill && updated.id === activeSkill.id) {
+        syncedSkillKeyRef.current = `${updated.id}:${updated.version}`
+      }
       void client.invalidateQueries({ queryKey: ['ai-skills'] })
       message.success(t('skillSaved'))
     },
@@ -468,7 +471,7 @@ export function AIKnowledgeSettings() {
         width={760}
         confirmLoading={createSkillMut.isPending}
         onCancel={() => setCreateOpen(false)}
-        onOk={() => void createForm.validateFields().then(vals => createSkillMut.mutate(vals))}
+        onOk={() => void createForm.validateFields().then(vals => createSkillMut.mutate(vals)).catch(() => {})}
       >
         <Form form={createForm} layout="vertical">
           <Form.Item

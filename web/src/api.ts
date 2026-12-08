@@ -1844,10 +1844,17 @@ export interface AttachedContext {
   kind: 'incident' | 'finding' | 'asset' | 'question' | 'task_run'
   id: string
   label?: string
+  groupId?: string
 }
 
 export const startSessionMessage = (id: string, prompt: string, attachedContext?: AttachedContext | null) =>
-  send('POST', `/api/agent-sessions/${id}/messages`, attachedContext ? { prompt, attachedContext } : { prompt })
+  send(
+    'POST',
+    `/api/agent-sessions/${id}/messages`,
+    attachedContext
+      ? { prompt, attachedContext: { kind: attachedContext.kind, id: attachedContext.id, label: attachedContext.label } }
+      : { prompt },
+  )
 
 // 停止：写一条停止请求，后台运行所在节点几秒内收手，会话回到空闲可以接着问
 export const cancelSession = (id: string) => send('POST', `/api/agent-sessions/${id}/cancel`)

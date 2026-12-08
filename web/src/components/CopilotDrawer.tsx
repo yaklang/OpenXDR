@@ -270,14 +270,13 @@ function InlineApprovals({ rows, hosts, onDecided }: { rows: Approval[]; hosts: 
 
 export function CopilotDrawer() {
   const { t } = useI18n()
-  const { me, group } = useSession()
+  const { me, group, groups, setGroupId } = useSession()
   const { message } = App.useApp()
   const client = useQueryClient()
   const copilot = useCopilot()
   const reduced = useReducedMotion() ?? false
 
   const canChat = group?.role === 'admin' || group?.role === 'analyst'
-  const isGroupAdmin = group?.role === 'admin'
 
   // 拉取当前资产组的单线程活跃 Copilot 会话（无独立会话列表）；运行态下保底 5s 同步状态防 SSE 漏帧
   const activeQuery = useQuery({
@@ -327,8 +326,34 @@ export function CopilotDrawer() {
 
   const isRunning = session?.status === 'running'
   const isOwner = !!session && session.initiator === me.username
-  // 禁止直接向后台细分任务（triage / task / 只读来源会话）发消息，所有用户对话统一由 Orchestrator 接待调度
-  const canSend = canChat && !copilot.viewSessionId && (!session || (session.kind === 'chat' && isOwner))
+  const targetGroupId = session?.group_id ?? group?.id
+  const isSessionGroupAdmin = groups.find(g => g.id === targetGroupId)?.role === 'admin'
+  // 禁止直接向后台细分任务（triage / task / 只读来源会话）发消息，并在活跃会话加载完成前禁用发送防止误触发 reset 覆盖旧线程
+  const activeReady = !!copilot.viewSessionId || (!activeQuery.isPending && !activeQuery.isError)
+  const canSend = canChat && !copilot.viewSessionId && activeReady && (!session || (session.kind === 'chat' && isOwner))
+
+  // 若从顶栏 LiveAgentBar 点入的是本人可交互的活跃 chat 会话，自动切回主交互态而非锁死只读模式
+  const { clearViewSession: exitViewSession } = copilot
+  useEffect(() => {
+    if (!copilot.viewSessionId || !viewedQuery.data) return
+    const v = viewedQuery.data
+    if (v.kind === 'chat' && v.initiator === me.username) {
+      if (v.group_id && v.group_id !== group?.id && groups.some(g => g.id === v.group_id)) {
+        setGroupId(v.group_id)
+      }
+      client.setQueryData(['copilot-active', v.group_id], { session: v })
+      exitViewSession()
+    }
+  }, [copilot.viewSessionId, viewedQuery.data, me.username, group?.id, groups, setGroupId, client, exitViewSession])
+
+  // 若当前附着的页面实体归属另一可见资产组，展开 Copilot 时自动对齐资产组，防止后端因跨组静默丢弃上下文
+  useEffect(() => {
+    const ctxGroupId = copilot.attached?.groupId
+    if (!copilot.open || copilot.viewSessionId || !ctxGroupId || ctxGroupId === group?.id) return
+    if (groups.some(g => g.id === ctxGroupId)) {
+      setGroupId(ctxGroupId)
+    }
+  }, [copilot.open, copilot.viewSessionId, copilot.attached?.groupId, group?.id, groups, setGroupId])
 
   // 拉取当前会话消息历史
   const messagesQuery = useQuery({
@@ -357,11 +382,11 @@ export function CopilotDrawer() {
     [assetsQuery.data],
   )
 
-  // 待审批命令（仅组 admin 且会话运行中）
+  // 待审批命令（按目标会话所属组的 admin 权限判断，避免跨组只读视图误轮询 403 或漏显）
   const approvalsQuery = useQuery({
     queryKey: ['approvals', session?.group_id],
     queryFn: () => fetchApprovals(session!.group_id),
-    enabled: !!session?.group_id && isGroupAdmin && isRunning && copilot.open,
+    enabled: !!session?.group_id && isSessionGroupAdmin && isRunning && copilot.open,
     refetchInterval: 3000,
   })
 
@@ -416,6 +441,7 @@ export function CopilotDrawer() {
       if (!ev?.data) return
       // 若会话在挂载 SSE 前或重连期间已结束，立刻关闭 SSE 并刷新终态，避免无限重连死循环
       if (typeof ev.data.status === 'string' && ev.data.status !== 'running') {
+        if (typeof ev.data.error === 'string' && ev.data.error) setError(ev.data.error)
         finishAndSync()
         return
       }
@@ -426,53 +452,85 @@ export function CopilotDrawer() {
       setCompacting(typeof ev.data.compacting === 'boolean' ? ev.data.compacting : false)
       setActiveWorkers(typeof ev.data.active_workers === 'number' ? ev.data.active_workers : 0)
       setWrappingUp(typeof ev.data.wrapping_up === 'boolean' ? ev.data.wrapping_up : false)
-      if (ev.data.active_tools && typeof ev.data.active_tools === 'object') {
+      // 后端 snapshot.active_tools 下发数组 []map[string]any，需按 call_ref 归一为 map
+      if (Array.isArray(ev.data.active_tools)) {
+        const mapped: Record<string, { name: string; status: string; summary?: string }> = {}
+        for (const item of ev.data.active_tools) {
+          if (!item || typeof item !== 'object') continue
+          const rec = item as Record<string, unknown>
+          const ref = String(rec.call_ref ?? rec.call_id ?? rec.name ?? '')
+          if (!ref) continue
+          mapped[ref] = {
+            name: String(rec.name ?? ''),
+            status: String(rec.status ?? 'running'),
+            summary: typeof rec.summary === 'string' ? rec.summary : undefined,
+          }
+        }
+        setActiveTools(mapped)
+      } else if (ev.data.active_tools && typeof ev.data.active_tools === 'object') {
         setActiveTools(ev.data.active_tools as Record<string, { name: string; status: string; summary?: string }>)
       } else {
         setActiveTools({})
       }
     })
-    es.addEventListener('assistant_delta', e => {
-      const d = parse(e as MessageEvent)?.data?.delta
-      if (typeof d === 'string' && d) setStreamingText(prev => prev + d)
-    })
-    es.addEventListener('tool_start', e => {
+    // 后端 solaris_live.go 下发 event: delta，data: { kind, text }
+    es.addEventListener('delta', e => {
       const d = parse(e as MessageEvent)?.data
-      const ref = typeof d?.call_ref === 'string' ? d.call_ref : ''
-      if (!ref) return
-      setActiveTools(prev => ({ ...prev, [ref]: { name: String(d?.name ?? ''), status: 'running' } }))
+      const kind = typeof d?.kind === 'string' ? d.kind : ''
+      const text = typeof d?.text === 'string' ? d.text : ''
+      if (text && (!kind || kind === 'text')) setStreamingText(prev => prev + text)
     })
-    es.addEventListener('tool_progress', e => {
+    // 后端 solaris_live.go 下发统一 event: tool，data: { call_ref, call_id, name, status, summary }
+    es.addEventListener('tool', e => {
       const d = parse(e as MessageEvent)?.data
-      const ref = typeof d?.call_ref === 'string' ? d.call_ref : ''
+      const ref = typeof d?.call_ref === 'string' && d.call_ref
+        ? d.call_ref
+        : (typeof d?.call_id === 'string' ? d.call_id : '')
       if (!ref) return
+      const status = typeof d?.status === 'string' ? d.status : 'running'
+      if (status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'denied') {
+        setActiveTools(prev => {
+          if (!(ref in prev)) return prev
+          const next = { ...prev }
+          delete next[ref]
+          return next
+        })
+        return
+      }
       setActiveTools(prev => ({
         ...prev,
-        [ref]: { ...(prev[ref] ?? { name: String(d?.name ?? ''), status: 'running' }), summary: String(d?.summary ?? '') },
+        [ref]: {
+          name: String(d?.name ?? prev[ref]?.name ?? ''),
+          status,
+          summary: typeof d?.summary === 'string' ? d.summary : prev[ref]?.summary,
+        },
       }))
     })
-    es.addEventListener('tool_end', e => {
-      const d = parse(e as MessageEvent)?.data
-      const ref = typeof d?.call_ref === 'string' ? d.call_ref : ''
-      if (!ref) return
-      setActiveTools(prev => {
-        const next = { ...prev }
-        delete next[ref]
-        return next
-      })
-    })
+    // 后端 solaris_live.go 将任务看板字段直接放在 data 根对象上（兼容 data.board 包裹形式）
     es.addEventListener('task_board', e => {
-      const b = parse(e as MessageEvent)?.data?.board
+      const d = parse(e as MessageEvent)?.data
+      const b = d && typeof d.board === 'object' && d.board ? d.board : d
       if (b && typeof b === 'object') setLiveTaskBoard(b as TaskBoardRecord)
     })
-    es.addEventListener('interaction_request', e => {
-      const d = parse(e as MessageEvent)?.data as unknown as SessionInteraction | undefined
-      if (!d?.interactionId) return
-      setPendingInteractions(prev => (prev.some(x => x.interactionId === d.interactionId) ? prev : [...prev, d]))
-    })
-    es.addEventListener('interaction_resolved', e => {
-      const id = parse(e as MessageEvent)?.data?.interactionId
-      if (typeof id === 'string') setPendingInteractions(prev => prev.filter(x => x.interactionId !== id))
+    // 后端 solaris_live.go 下发统一 event: interaction，data: { interaction }
+    es.addEventListener('interaction', e => {
+      const d = parse(e as MessageEvent)?.data
+      const inter = (d?.interaction && typeof d.interaction === 'object' ? d.interaction : d) as unknown as (SessionInteraction & { status?: string }) | undefined
+      if (!inter?.interactionId) return
+      const st = typeof inter.status === 'string' ? inter.status : ''
+      if (!st || st === 'pending') {
+        setPendingInteractions(prev => {
+          const idx = prev.findIndex(x => x.interactionId === inter.interactionId)
+          if (idx >= 0) {
+            const next = [...prev]
+            next[idx] = inter
+            return next
+          }
+          return [...prev, inter]
+        })
+      } else {
+        setPendingInteractions(prev => prev.filter(x => x.interactionId !== inter.interactionId))
+      }
     })
     es.addEventListener('compaction', e => {
       setCompacting(!!parse(e as MessageEvent)?.data?.active)
@@ -493,7 +551,9 @@ export function CopilotDrawer() {
       setStreamingText('')
       void client.invalidateQueries({ queryKey: ['messages', sessionId] })
     })
-    es.addEventListener('session_state', () => {
+    es.addEventListener('session_state', e => {
+      const errMsg = parse(e as MessageEvent)?.data?.error
+      if (typeof errMsg === 'string' && errMsg) setError(errMsg)
       finishAndSync()
     })
     return () => es.close()
@@ -874,6 +934,10 @@ export function CopilotDrawer() {
                         </div>
                       ) : (copilot.viewSessionId && viewedQuery.isPending) ? (
                         <Flex justify="center" align="center" style={{ flex: 1, padding: 40 }}><Spin /></Flex>
+                      ) : ((copilot.viewSessionId && viewedQuery.isError) || (!copilot.viewSessionId && activeQuery.isError)) ? (
+                        <div className={styles.errorBanner} style={{ margin: '16px 0' }}>
+                          <span>{errText(copilot.viewSessionId ? viewedQuery.error : activeQuery.error, t)}</span>
+                        </div>
                       ) : rows.length === 0 && !isRunning ? (
                         <div className={styles.emptyState}>
                           <div className={styles.emptyHero}>
@@ -913,6 +977,21 @@ export function CopilotDrawer() {
                               ))}
                             </div>
                           )}
+                          {(error || (session?.status === 'failed' && session.error)) && (
+                            <div className={styles.errorBanner}>
+                              <span>{error || session?.error}</span>
+                              {error && (
+                                <button
+                                  type="button"
+                                  className={styles.attachChipRemove}
+                                  aria-label="关闭错误提示"
+                                  onClick={() => setError(null)}
+                                >
+                                  <CloseOutlined style={{ fontSize: 10 }} />
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <>
@@ -939,7 +1018,7 @@ export function CopilotDrawer() {
                               key={inter.interactionId}
                               sessionId={sessionId}
                               interaction={inter}
-                              canAnswer={canSend || isGroupAdmin}
+                              canAnswer={canSend || isSessionGroupAdmin}
                               onResolved={id => setPendingInteractions(prev => prev.filter(x => x.interactionId !== id))}
                             />
                           ))}
@@ -950,17 +1029,19 @@ export function CopilotDrawer() {
                               onDecided={() => void client.invalidateQueries({ queryKey: ['approvals', session?.group_id] })}
                             />
                           )}
-                          {error && (
+                          {(error || (session?.status === 'failed' && session.error)) && (
                             <div className={styles.errorBanner}>
-                              <span>{error}</span>
-                              <button
-                                type="button"
-                                className={styles.attachChipRemove}
-                                aria-label="关闭错误提示"
-                                onClick={() => setError(null)}
-                              >
-                                <CloseOutlined style={{ fontSize: 10 }} />
-                              </button>
+                              <span>{error || session?.error}</span>
+                              {error && (
+                                <button
+                                  type="button"
+                                  className={styles.attachChipRemove}
+                                  aria-label="关闭错误提示"
+                                  onClick={() => setError(null)}
+                                >
+                                  <CloseOutlined style={{ fontSize: 10 }} />
+                                </button>
+                              )}
                             </div>
                           )}
                         </>

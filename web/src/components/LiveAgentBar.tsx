@@ -92,9 +92,12 @@ export function LiveAgentBar() {
 
   useEffect(() => {
     let active = true
-    const mergeSnapshot = (next: LiveAgentsSnapshot) => {
+    let sseReceived = false
+    const applySnapshot = (next: LiveAgentsSnapshot, fromSSE: boolean) => {
+      if (fromSSE) sseReceived = true
       setSnap(prev => {
-        if ((next.telemetryVersion ?? 0) < (prev.telemetryVersion ?? 0)) return prev
+        // 仅阻止晚到的首屏 HTTP 快照覆盖已到达的实时 SSE 帧；SSE 重连/服务端重启后的新帧一律权威生效
+        if (!fromSSE && sseReceived) return prev
         return {
           ...next,
           solarisVersion: next.solarisVersion || prev.solarisVersion,
@@ -103,12 +106,12 @@ export function LiveAgentBar() {
       })
     }
     void fetchLiveAgents()
-      .then(data => { if (active && data) mergeSnapshot(data) })
+      .then(data => { if (active && data) applySnapshot(data, false) })
       .catch(() => {})
 
     const stop = subscribeGlobalAIEvents({
       onAgentsUpdate: next => {
-        if (active && next) mergeSnapshot(next)
+        if (active && next) applySnapshot(next, true)
       },
       onIncidentUpdated: data => {
         const id = typeof data.incidentId === 'string' ? data.incidentId : undefined

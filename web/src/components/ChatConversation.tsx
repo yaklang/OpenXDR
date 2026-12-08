@@ -170,8 +170,8 @@ function ExecChain({ calls, results, hosts, sessionId, onPreview, onOpenArtifact
             const r = results.get(c.id)
             const artRef = sessionId ? artifactRefOf(r) : null
             const title = toolDisplayLabel(c, hosts, t)
-            const stepOpen = !!openStepIds[c.id] || !!r?.isError
-            const toggle = () => setOpenStepIds(prev => ({ ...prev, [c.id]: !prev[c.id] }))
+            const stepOpen = openStepIds[c.id] ?? !!r?.isError
+            const toggle = () => setOpenStepIds(prev => ({ ...prev, [c.id]: !(prev[c.id] ?? !!r?.isError) }))
             const args = c.arguments ?? {}
             const previewArg = c.name === 'exec' || c.name === 'sandbox_exec'
               ? String(args.cmd ?? args.command ?? '')

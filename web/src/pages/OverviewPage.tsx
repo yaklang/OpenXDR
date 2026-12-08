@@ -64,19 +64,19 @@ function ActionCenter({ items }: { items: { icon: ReactNode; label: string; coun
   const { t } = useI18n()
   const { token } = theme.useToken()
   return (
-    <Card title={t('actionCenter')} style={{ height: '100%' }} styles={{ body: { padding: '12px 20px 20px' } }}>
+    <Card title={t('actionCenter')} style={{ height: '100%' }} styles={{ body: { padding: '10px 14px 14px' } }}>
       <div className="action-list-wrap">
         {items.map(i => (
           <Link key={i.to} to={i.to} className="action-row">
-            <span className="action-icon" style={{ color: i.count ? i.color : token.colorTextQuaternary, background: i.count ? `${i.color}1a` : token.colorFillTertiary }}>{i.icon}</span>
+            <span className="action-icon" style={{ color: i.count ? i.color : token.colorTextQuaternary, background: i.count ? `${i.color}16` : token.colorFillTertiary }}>{i.icon}</span>
             <Typography.Text style={{ flex: 1 }}>{i.label}</Typography.Text>
-            <span className="action-count" style={{ color: i.count ? token.colorText : token.colorTextQuaternary }}>{i.count ?? '-'}</span>
-            <RightOutlined style={{ color: token.colorTextQuaternary, fontSize: 12 }} />
+            <span className="action-count mono" style={{ color: i.count ? token.colorText : token.colorTextQuaternary }}>{i.count ?? '-'}</span>
+            <RightOutlined style={{ color: token.colorTextQuaternary, fontSize: 11 }} />
           </Link>
         ))}
       </div>
       {items.every(i => i.count === 0) && (
-        <Flex align="center" gap={6} style={{ padding: '12px 8px 2px', color: token.colorSuccess }}>
+        <Flex align="center" gap={6} style={{ padding: '10px 6px 2px', color: token.colorSuccess }}>
           <CheckCircleOutlined />{t('allClear')}
         </Flex>
       )}
@@ -101,8 +101,8 @@ function AiOps() {
   const reports = useQuery({ queryKey: ['reports', group?.id], queryFn: () => fetchAgentReports(group!.id), enabled: !!group })
 
   return (
-    <Card title={<Space size={8}><GeminiSparkle size={16} />{t('aiOpsTitle')}</Space>} style={{ height: '100%' }} extra={<Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={() => window.dispatchEvent(new CustomEvent('openxdr:open-copilot'))}>{t('copilotTitle')} <ArrowRightOutlined /></Button>}>
-      <Typography.Text type="secondary" strong>{t('recentRuns')}</Typography.Text>
+    <Card title={<Space size={6}><GeminiSparkle size={14} />{t('aiOpsTitle')}</Space>} style={{ height: '100%' }} extra={<Button type="link" size="small" data-copilot-trigger style={{ padding: 0, height: 'auto' }} onClick={() => window.dispatchEvent(new CustomEvent('openxdr:open-copilot', { detail: { sessionId: null } }))}>{t('copilotTitle')} <ArrowRightOutlined /></Button>}>
+      <Typography.Text type="secondary" strong style={{ fontSize: 12 }}>{t('recentRuns')}</Typography.Text>
       <div className="mini-list">
         {(runs.data ?? []).length === 0 && <div className="mini-row"><Typography.Text type="secondary">{t('noTaskRuns')}</Typography.Text></div>}
         {runs.data?.map(r => (
@@ -110,18 +110,18 @@ function AiOps() {
             <Typography.Text ellipsis style={{ maxWidth: '55%' }}>{locale === 'en' && r.nameEn ? r.nameEn : r.name}</Typography.Text>
             <Space size={6}>
               <SessionStatusTag value={r.status} />
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>{fmtTime(r.startedAt).slice(5, 16)}</Typography.Text>
+              <Typography.Text type="secondary" className="mono" style={{ fontSize: 11.5 }}>{fmtTime(r.startedAt).slice(5, 16)}</Typography.Text>
             </Space>
           </Flex>
         ))}
       </div>
-      <Typography.Text type="secondary" strong>{t('recentReports')}</Typography.Text>
+      <Typography.Text type="secondary" strong style={{ fontSize: 12 }}>{t('recentReports')}</Typography.Text>
       <div className="mini-list">
         {(reports.data ?? []).length === 0 && <div className="mini-row"><Typography.Text type="secondary">{t('noReports')}</Typography.Text></div>}
         {reports.data?.slice(0, 4).map(r => (
           <Flex key={r.id} justify="space-between" align="center" className="mini-row">
             <Link to="/reports" style={{ maxWidth: '65%' }}><Typography.Text ellipsis><FileTextOutlined /> {r.title}</Typography.Text></Link>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>{fmtTime(r.created_at).slice(5, 16)}</Typography.Text>
+            <Typography.Text type="secondary" className="mono" style={{ fontSize: 11.5 }}>{fmtTime(r.created_at).slice(5, 16)}</Typography.Text>
           </Flex>
         ))}
       </div>
@@ -162,7 +162,7 @@ export function OverviewPage() {
       <GettingStarted />
       {/* admin 的全局布局里已经有这条 */}
       {!isAdmin && <NotifyBanner />}
-      <Row gutter={[20, 20]}>
+      <Row gutter={[12, 12]}>
         <Col xs={24} xl={16}>
           <Funnel events={s?.events24h ?? 0} alerts={s?.alerts24h ?? 0} incidents={s?.reviewIncidents ?? 0}
             foot={[
@@ -170,7 +170,7 @@ export function OverviewPage() {
               t('footRules', { n: topRules.length }),
               t('footCritical', { n: (s?.alertsBySeverity?.[5] ?? 0) + (s?.alertsBySeverity?.[4] ?? 0) }),
               t('footHosts', { up: s?.assetsOnline ?? 0, total: s?.assetsTotal ?? 0 }),
-            ].map(x => <Typography.Text key={x} type="secondary">{x}</Typography.Text>)} />
+            ].map(x => <Typography.Text key={x} type="secondary" style={{ fontSize: 12 }}>{x}</Typography.Text>)} />
         </Col>
         <Col xs={24} xl={8}>
           <ActionCenter items={[

@@ -2,6 +2,7 @@ package airuntime
 
 import (
 	"runtime/debug"
+	"strings"
 	"testing"
 	"time"
 
@@ -213,5 +214,67 @@ func TestSolarisAgentVersion(t *testing.T) {
 	hub := NewTelemetryHub()
 	if snapVer := hub.Snapshot(true, nil).SolarisVersion; snapVer != ver {
 		t.Fatalf("Snapshot 应透传 SolarisVersion=%q，实际 %q", ver, snapVer)
+	}
+}
+
+func TestReadRedactedArtifactSlicePreventsOffsetBypass(t *testing.T) {
+	raw := strings.Join([]string{
+		"prefix line",
+		"password=SuperSecretPassword999",
+		"Authorization: Bearer Tok3n_AlphaBetaGamma123456",
+		"-----BEGIN RSA PRIVATE KEY-----",
+		"MIIEowIBAAKCAQEASECRETKEYBODYLINE1",
+		"MIIEowIBAAKCAQEASECRETKEYBODYLINE2",
+		"-----END RSA PRIVATE KEY-----",
+		"tail line 中文结束",
+	}, "\n")
+	rawBytes := []byte(raw)
+	reader := func(offset uint64, limit int) (*solarisagent.ArtifactSlice, error) {
+		if offset >= uint64(len(rawBytes)) {
+			return &solarisagent.ArtifactSlice{
+				ArtifactRef: "art-1",
+				SHA256:      "deadbeef",
+				Kind:        "text",
+				Offset:      uint64(len(rawBytes)),
+				TotalBytes:  uint64(len(rawBytes)),
+				Done:        true,
+			}, nil
+		}
+		end := min(int(offset)+limit, len(rawBytes))
+		return &solarisagent.ArtifactSlice{
+			ArtifactRef: "art-1",
+			SHA256:      "deadbeef",
+			Kind:        "text",
+			Bytes:       rawBytes[offset:end],
+			Offset:      offset,
+			TotalBytes:  uint64(len(rawBytes)),
+			Done:        end >= len(rawBytes),
+		}, nil
+	}
+
+	// 攻击者尝试把 offset 精确移到 "password=" 或 "Bearer " 之后、或截断在 PEM 内部，均不得泄露任何明文凭据。
+	offsets := []uint64{
+		0,
+		uint64(strings.Index(raw, "SuperSecretPassword999")),
+		uint64(strings.Index(raw, "Tok3n_AlphaBetaGamma123456")),
+		uint64(strings.Index(raw, "MIIEowIBAAKCAQEASECRETKEYBODYLINE1")),
+	}
+	for _, off := range offsets {
+		res, err := ReadRedactedArtifactSlice(reader, "sess-1", off, 32)
+		if err != nil {
+			t.Fatalf("offset=%d 读取失败: %v", off, err)
+		}
+		for _, leaked := range []string{"SuperSecretPassword999", "Tok3n_AlphaBetaGamma123456", "SECRETKEYBODYLINE"} {
+			if strings.Contains(res.Content, leaked) {
+				t.Fatalf("offset=%d 发生脱敏绕过，泄露敏感内容 %q: %q", off, leaked, res.Content)
+			}
+		}
+	}
+
+	// 截断未闭合的 PEM 私钥也必须脱敏
+	truncatedPEM := "before\n-----BEGIN PRIVATE KEY-----\nRAW_PRIVATE_BODY_SHOULD_NOT_LEAK"
+	got := RedactSecretText(truncatedPEM)
+	if strings.Contains(got, "RAW_PRIVATE_BODY_SHOULD_NOT_LEAK") {
+		t.Fatalf("未闭合 PEM 私钥未被脱敏: %q", got)
 	}
 }

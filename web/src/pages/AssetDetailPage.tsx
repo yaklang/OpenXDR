@@ -229,7 +229,7 @@ function AssetDetail() {
     return items
   }, [events.data?.items, eventClass, eventQ, t])
 
-  useCopilotContext(asset ? { kind: 'asset', id: asset.id, label: asset.hostname } : null)
+  useCopilotContext(asset ? { kind: 'asset', id: asset.id, label: asset.hostname, groupId: asset.groupId ?? undefined } : null)
 
   if (assets.isPending) return <Skeleton active style={{ marginTop: 24 }} />
   if (assets.isError) return <LoadError error={assets.error} onRetry={() => assets.refetch()} />

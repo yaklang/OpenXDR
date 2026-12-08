@@ -188,6 +188,7 @@ export function FindingsPage() {
     kind: 'finding',
     id: activeFinding.id,
     label: `待办 · ${activeFinding.hostname ? `${activeFinding.hostname} · ` : ''}${activeFinding.title}`,
+    groupId: activeFinding.groupId,
   } : null)
   const selectable = (f: FindingRow) => canAct(f.groupId) || (f.status === 'open' && canChat(f.groupId))
   const selectedRows = rows.filter(f => selectedKeys.includes(f.id) && selectable(f))

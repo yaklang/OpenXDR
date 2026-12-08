@@ -498,6 +498,11 @@ func (s *Service) callNodeSession(ctx context.Context, targetNode string, req ai
 
 // HandleLocalNodeSession 本节点处理来自本地或 NATS 跨节点路由的 Solaris 会话请求。
 func HandleLocalNodeSession(ctx context.Context, tr *triage.Engine, rt *airuntime.Runtime, req airuntime.NodeSessionRequest) (any, error) {
+	if rt != nil && strings.HasPrefix(strings.TrimSpace(req.SolarisSessionID), "chat-") && (req.Op == "probe" || req.Op == "fork_seed") {
+		if err := ensureSolarisChatSurface(rt); err != nil {
+			return nil, err
+		}
+	}
 	switch req.Op {
 	case "probe":
 		if tr == nil {

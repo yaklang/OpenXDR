@@ -6,16 +6,19 @@ import {
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import {
-  createZone, deleteZone, fetchAttackSurface, fetchVulnSummary, fetchZones, saveServiceNote, updateZone, type BlindSpot, type ExposedService, type ServiceNote, type ZoneKind, type ZoneRow,
+  createZone, deleteZone, fetchAttackSurface, fetchVulnSummary, fetchZones, saveServiceNote, updateZone, type AttackSurface, type BlindSpot, type ExposedService, type ServiceNote, type ZoneKind, type ZoneRow,
 } from '../api'
 import { useCanAct, useSession } from '../app/session'
 import { useCanChat, useHandoff } from '../components/Handoff'
-import { SurfaceGraph } from '../components/SurfaceGraph'
+import { SurfaceGraph, surfaceDeviceKinds } from '../components/SurfaceGraph'
 import { CritTag, ExposureTag, ZoneTag, useZoneColor } from '../components/AssetProfile'
 import { LoadError } from '../components/LoadError'
 import { ScoreTag } from '../components/AssetVulns'
 import { Page, TableCard } from '../components/Page'
 import { errText, fmtTime } from '../components/format'
+import { ArchitectureLegend } from '../components/iso/ArchitectureLegend'
+import { IsoDeviceBadge } from '../components/iso/IsoDevice'
+import { deviceKindForExposedService } from '../components/iso/deviceKinds'
 import { useI18n, type MsgKey } from '../i18n'
 
 // 与告警级别同一套颜色（SeverityTag：低危蓝、中危金、高危橙），同一个词在各页颜色一致
@@ -32,12 +35,12 @@ function Stat({ label, value, tone, active, onClick }: { label: string; value: R
   return (
     <Card size="small" hoverable={!!onClick} onClick={onClick}
       style={{
-        borderColor: active ? token.colorPrimaryBorder : undefined,
+        borderColor: active ? token.colorPrimary : undefined,
         background: active ? token.colorPrimaryBg : undefined,
       }}
-      styles={{ body: { padding: '18px 22px' } }}>
-      <Typography.Text type="secondary" style={{ fontSize: 13 }}>{label}</Typography.Text>
-      <div style={{ fontSize: 26, fontWeight: 600, marginTop: 4, color: tone ?? token.colorText, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+      styles={{ body: { padding: '12px 14px' } }}>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>{label}</Typography.Text>
+      <div className="mono" style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.25, marginTop: 4, color: tone ?? token.colorText, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
     </Card>
   )
 }
@@ -89,8 +92,8 @@ export function AttackSurfacePage() {
     <Page title={t('navAttackSurface')} subtitle={t('surfaceSubtitle')}
       extra={group && <Button icon={<ApartmentOutlined />} onClick={() => setZonesOpen(true)}>{t('manageZones')}</Button>}>
       {query.isError ? <LoadError error={query.error} onRetry={() => query.refetch()} /> : (
-        <Flex vertical gap={20}>
-          <Row gutter={[20, 20]}>
+        <Flex vertical gap={12}>
+          <Row gutter={[12, 12]}>
             <Col xs={12} md={8} xl={{ flex: '20%' }}><Stat label={t('surfInternet')} value={s?.summary.internet ?? '-'} tone={s?.summary.internet ? token.colorError : undefined} active={view === 'list' && levelFilter === 'internet'} onClick={() => quickFilterLevel('internet')} /></Col>
             <Col xs={12} md={8} xl={{ flex: '20%' }}><Stat label={t('surfDmz')} value={s?.summary.dmz ?? '-'} tone={s?.summary.dmz ? token.colorWarning : undefined} active={view === 'list' && levelFilter === 'dmz'} onClick={() => quickFilterLevel('dmz')} /></Col>
             <Col xs={12} md={8} xl={{ flex: '20%' }}><Stat label={t('surfInternal')} value={s?.summary.internal ?? '-'} active={view === 'list' && levelFilter === 'internal'} onClick={() => quickFilterLevel('internal')} /></Col>
@@ -126,7 +129,12 @@ export function AttackSurfacePage() {
                 </>
               )}
               <Typography.Text className="card-hint" type="secondary" style={{ fontSize: 12 }}>{view === 'graph' ? t('surfaceGraphHint') : t('portGuessHint')}</Typography.Text>
-              {view === 'graph' && <Space size={6}><Switch size="small" checked={hideLow} onChange={setHideLow} aria-label={t('hideLowRisk')} />{t('hideLowRisk')}</Space>}
+              {view === 'graph' && (
+                <>
+                  <Space size={6}><Switch size="small" checked={hideLow} onChange={setHideLow} aria-label={t('hideLowRisk')} />{t('hideLowRisk')}</Space>
+                  <SurfaceLegend s={s} hideLow={hideLow} />
+                </>
+              )}
               <Segmented size="small" value={view} onChange={v => setView(v as 'graph' | 'list')}
                 options={[{ value: 'graph', label: t('viewGraph') }, { value: 'list', label: t('viewList') }]} />
             </Space>}>
@@ -163,7 +171,7 @@ export function AttackSurfacePage() {
                 { title: t('actions'), width: 90, fixed: 'right', render: (_, e) => <Button type="link" size="small" onClick={() => setPicked(e)}>{t('serviceDetail')}</Button> },
               ]} />}
           </TableCard>
-          <div ref={blindRef} style={{ scrollMarginTop: 72 }}>
+          <div ref={blindRef} style={{ scrollMarginTop: 64 }}>
             <TableCard title={t('blindTitle')}>
               <Table<BlindSpot> rowKey="ip" loading={query.isPending} dataSource={s?.blind ?? []} pagination={{ defaultPageSize: 10, showSizeChanger: true, hideOnSinglePage: true }}
                 scroll={{ x: 900 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
@@ -188,6 +196,50 @@ export function AttackSurfacePage() {
 
 const SOURCE: Record<ServiceNote['source'], MsgKey> = { ai: 'noteSourceAi', investigation: 'noteSourceInvestigation', human: 'noteSourceHuman' }
 
+function SurfaceLegend({ s, hideLow }: { s?: AttackSurface; hideLow: boolean }) {
+  const { t } = useI18n()
+  const { token } = theme.useToken()
+  const zoneColor = useZoneColor()
+  const kinds = useMemo(() => (s ? surfaceDeviceKinds(s, hideLow) : []), [s, hideLow])
+  return (
+    <ArchitectureLegend
+      kinds={kinds}
+      links={[
+        {
+          key: 'public',
+          label: t('isoLinkPublicExposure'),
+          description: t('isoLinkPublicExposureDesc'),
+          color: token.colorError,
+          dash: '7 2.5',
+        },
+        {
+          key: 'high',
+          label: t('isoLinkHighRisk'),
+          description: t('isoLinkHighRiskDesc'),
+          color: token.colorWarning,
+          dash: '7 2.5',
+        },
+        {
+          key: 'normal',
+          label: t('isoLinkMedLowRisk'),
+          description: t('isoLinkMedLowRiskDesc'),
+          color: token.colorInfo,
+          dash: '4.5 3.5',
+        },
+      ]}
+      states={[
+        { key: 'external', label: t('zoneExternal'), color: zoneColor('external') },
+        { key: 'dmz', label: t('zoneDmz'), color: zoneColor('dmz') },
+        { key: 'cloud', label: t('zoneCloud'), color: zoneColor('cloud') },
+        { key: 'internal', label: t('zoneInternal'), color: zoneColor('internal') },
+        { key: 'managed', label: t('mapLegendManaged'), color: token.colorPrimary },
+        { key: 'discovered', label: t('mapLegendDiscovered'), color: token.colorTextTertiary, dashed: true, filled: false },
+      ]}
+      directionNote={t('isoDirectionSurface')}
+    />
+  )
+}
+
 function NoteTag({ note }: { note: ServiceNote }) {
   const { t } = useI18n()
   return <Tooltip title={note.note}><Tag color={note.source === 'ai' ? 'purple' : 'cyan'}>{t(SOURCE[note.source])}</Tag></Tooltip>
@@ -197,6 +249,7 @@ function NoteTag({ note }: { note: ServiceNote }) {
 function ServiceDrawer({ service: e, groupId, onClose }: { service: ExposedService | null; groupId: string; onClose: () => void }) {
   const { t } = useI18n()
   const { message } = App.useApp()
+  const { token } = theme.useToken()
   const client = useQueryClient()
   const canChat = useCanChat()(groupId)
   const canAct = useCanAct()(groupId)
@@ -207,6 +260,7 @@ function ServiceDrawer({ service: e, groupId, onClose }: { service: ExposedServi
   if (!e) return <Drawer open={false} />
   const port = `${e.proto}/${e.port}`
   const level = t(({ internet: 'exposureInternet', dmz: 'exposureDmz', internal: 'exposureInternal' } as const)[e.level])
+  const riskTone = e.service.risk === 'high' ? token.colorError : e.service.risk === 'medium' ? token.colorWarning : token.colorInfo
 
   const investigate = () => {
     onClose()
@@ -235,7 +289,7 @@ function ServiceDrawer({ service: e, groupId, onClose }: { service: ExposedServi
   }
 
   return (
-    <Drawer open size={460} title={<Space><span>{e.hostname}</span><span className="mono">{port}</span></Space>} onClose={onClose}
+    <Drawer open size={460} title={<Space align="center"><IsoDeviceBadge kind={deviceKindForExposedService(e)} accent={riskTone} size={30} /><span>{e.hostname}</span><span className="mono">{port}</span></Space>} onClose={onClose}
       extra={<Space>
         {canChat && <Button type="primary" icon={<SearchOutlined />} loading={handoff.busy} onClick={investigate}>{t('investigate')}</Button>}
         {canAct && <Button onClick={() => setEditing(true)}>{t('editService')}</Button>}

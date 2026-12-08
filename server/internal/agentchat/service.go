@@ -235,11 +235,18 @@ func (s *Service) claim(ctx context.Context, id uuid.UUID, u *ent.User, prompt s
 	expires := time.Now().Add(s.timeout() + time.Minute).Truncate(time.Microsecond)
 	upd := s.DB.AgentSession.Update().Where(agentsession.IDEQ(id), agentsession.KindEQ("chat"), agentsession.StatusIn("idle", "failed")).SetStatus("running").
 		SetRunExpiresAt(expires).ClearError().ClearFinishedAt().ClearCancelRequestedAt()
-	if s.AIRuntime != nil && (session.OwnerNodeID == nil || *session.OwnerNodeID == "") {
-		nodeID := s.AIRuntime.Accessor().NodeID()
-		if nodeID != "" {
-			upd.SetOwnerNodeID(nodeID)
-			session.OwnerNodeID = &nodeID
+	if s.AIRuntime != nil {
+		if nodeID := s.AIRuntime.Accessor().NodeID(); nodeID != "" {
+			// 在 SQL WHERE 中原子校验归属节点，防止并发节点在 allowed() 后抢先绑定被覆盖。
+			upd.Where(agentsession.Or(
+				agentsession.OwnerNodeIDIsNil(),
+				agentsession.OwnerNodeIDEQ(""),
+				agentsession.OwnerNodeIDEQ(nodeID),
+			))
+			if session.OwnerNodeID == nil || *session.OwnerNodeID == "" {
+				upd.SetOwnerNodeID(nodeID)
+				session.OwnerNodeID = &nodeID
+			}
 		}
 	}
 	n, err := upd.Save(ctx)

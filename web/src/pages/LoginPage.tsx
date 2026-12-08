@@ -55,26 +55,26 @@ export function LoginPage() {
         <div className="login-panel-Actions">
           <Space size={8}>
             <Tooltip title={dark ? t('lightMode') : t('darkMode')}>
-              <Button shape="round" icon={dark ? <SunOutlined /> : <MoonOutlined />} onClick={toggle} aria-label={dark ? t('lightMode') : t('darkMode')} />
+              <Button icon={dark ? <SunOutlined /> : <MoonOutlined />} onClick={toggle} aria-label={dark ? t('lightMode') : t('darkMode')} />
             </Tooltip>
-            <Button shape="round" icon={<TranslationOutlined />} onClick={() => setLocale(locale === 'zh' ? 'en' : 'zh')}>
+            <Button icon={<TranslationOutlined />} onClick={() => setLocale(locale === 'zh' ? 'en' : 'zh')}>
               {locale === 'zh' ? 'EN' : '中文'}
             </Button>
           </Space>
         </div>
         <div className="login-form">
           <div className="login-mobile-brand"><Logo size={36} /><span className="brand-name">OpenXDR</span></div>
-          <Typography.Title level={2} style={{ marginBottom: 8, fontWeight: 600, letterSpacing: '-.022em' }}>{t('signInTitle')}</Typography.Title>
+          <Typography.Title level={2} style={{ marginBottom: 8, fontWeight: 700, letterSpacing: '-.022em' }}>{t('signInTitle')}</Typography.Title>
           <Typography.Text type="secondary">{t('signInHint')}</Typography.Text>
-          <Form disabled={busy} layout="vertical" size="large" onFinish={submit} requiredMark={false} style={{ marginTop: 28 }}>
+          <Form disabled={busy} layout="vertical" size="large" onFinish={submit} requiredMark={false} style={{ marginTop: 24 }}>
             <Form.Item label={t('username')} name="username" rules={[{ required: true, message: t('usernameRequired') }]}>
               <Input prefix={<UserOutlined />} placeholder={t('username')} autoComplete="username" autoFocus />
             </Form.Item>
             <Form.Item label={t('password')} name="password" rules={[{ required: true, message: t('passwordRequired') }]}>
               <Input.Password prefix={<LockOutlined />} placeholder={t('password')} autoComplete="current-password" />
             </Form.Item>
-            {error && <Alert type="error" title={error} showIcon style={{ marginBottom: 18 }} />}
-            <Button type="primary" shape="round" htmlType="submit" block loading={busy} style={{ marginTop: 8, height: 44, fontWeight: 500 }}>
+            {error && <Alert type="error" title={error} showIcon style={{ marginBottom: 16 }} />}
+            <Button type="primary" htmlType="submit" block loading={busy} style={{ marginTop: 6, height: 38, fontWeight: 500 }}>
               {t('signIn')}
             </Button>
           </Form>

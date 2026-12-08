@@ -20,7 +20,6 @@ import (
 	"openxdr/server/ent/report"
 	"openxdr/server/ent/sessionmessage"
 	"openxdr/server/internal/agentchat"
-	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/auth"
 )
 
@@ -340,7 +339,7 @@ func mapAgentSessions(mux *http.ServeMux, db *ent.Client, service *agentchat.Ser
 			}
 			limit = v
 		}
-		sl, err := service.ReadArtifact(r.Context(), session.ID, ref, offset, limit)
+		sl, err := service.ReadRedactedArtifact(r.Context(), session, ref, offset, limit)
 		if err != nil {
 			http.Error(w, err.Error(), 404)
 			return
@@ -349,10 +348,10 @@ func mapAgentSessions(mux *http.ServeMux, db *ent.Client, service *agentchat.Ser
 			"artifactRef": sl.ArtifactRef,
 			"sha256":      sl.SHA256,
 			"kind":        sl.Kind,
-			"text":        airuntime.RedactSecretText(string(sl.Bytes)),
+			"text":        sl.Content,
 			"offset":      sl.Offset,
-			"byteLength":  uint64(len(sl.Bytes)),
-			"nextOffset":  sl.Offset + uint64(len(sl.Bytes)),
+			"byteLength":  uint64(len(sl.Content)),
+			"nextOffset":  sl.Offset + uint64(len(sl.Content)),
 			"totalBytes":  sl.TotalBytes,
 			"done":        sl.Done,
 		})

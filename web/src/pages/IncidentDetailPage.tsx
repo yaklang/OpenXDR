@@ -124,7 +124,7 @@ export function IncidentDetailPage() {
     const target = hosts.length > 0
       ? (hosts.length > 1 ? `${hosts[0]} +${hosts.length - 1}` : hosts[0])
       : (inc.title ?? inc.id.slice(0, 12))
-    return { kind: 'incident' as const, id: inc.id, label: `${sevText} · ${target}` }
+    return { kind: 'incident' as const, id: inc.id, label: `${sevText} · ${target}`, groupId: inc.groupId ?? undefined }
   })()
   useCopilotContext(copilotContext)
 
@@ -221,9 +221,9 @@ export function IncidentDetailPage() {
             key: 'overview',
             label: t('incTabOverview'),
             children: (
-              <Row gutter={[20, 20]}>
+              <Row gutter={[12, 12]}>
         <Col xs={24} xl={16}>
-          <Space orientation="vertical" size={20} style={{ width: '100%' }}>
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             {inc.closureProposal && !done && (
               <Alert type="info" showIcon icon={<RobotOutlined />}
                 title={t(inc.closureProposal.status === 'closed' ? 'proposalClosed' : inc.closureProposal.status === 'authorized' ? 'proposalAuthorized' : 'proposalFp')}
@@ -242,7 +242,7 @@ export function IncidentDetailPage() {
                 )} />
             )}
             <VerdictCard verdict={inc.aiVerdict} />
-            <Card title={t('alertsTitle', { n: inc.alerts.length })} styles={{ body: { padding: alertView === 'timeline' ? '20px 24px 4px' : 0 } }}
+            <Card title={t('alertsTitle', { n: inc.alerts.length })} styles={{ body: { padding: alertView === 'timeline' ? '14px 16px 2px' : 0 } }}
               extra={<Segmented size="small" value={alertView} onChange={v => setAlertView(v as 'table' | 'timeline')}
                 options={[{ value: 'timeline', label: t('viewTimeline') }, { value: 'table', label: t('viewTable') }]} />}>
               {alertView === 'timeline' ? <AlertTimeline alerts={inc.alerts} /> : (
@@ -318,7 +318,7 @@ export function IncidentDetailPage() {
           </Space>
         </Col>
         <Col xs={24} xl={8}>
-          <Space orientation="vertical" size={20} style={{ width: '100%' }}>
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             {queue.total > 1 && queue.index >= 0 && <QueueCard items={queue.items} index={queue.index} />}
             {!done && inc.work && <IncidentWorkCard work={inc.work} nextCheckAt={inc.workNextCheckAt} />}
             <ResponsePanel incidentId={inc.id} assetId={inc.assetId} canAct={canAct} />

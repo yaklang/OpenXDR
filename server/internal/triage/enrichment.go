@@ -19,6 +19,7 @@ import (
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/verdictrevision"
 	"openxdr/server/internal/airuntime"
+	"openxdr/server/internal/incidentwork"
 )
 
 const (
@@ -233,10 +234,14 @@ func (e *Engine) runAsyncEnrichment(
 	if err != nil {
 		return fmt.Errorf("ForkSession 失败: %w", err)
 	}
+	bindingRegistered := false
 	defer func() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer ccancel()
 		_ = forked.Close(cctx)
+		if !bindingRegistered {
+			_ = accessor.DeleteSession(cctx, enrichSID)
+		}
 	}()
 	_, _ = forked.Rebind(ctx, solarisagent.RebindOptions{})
 
@@ -295,6 +300,7 @@ func (e *Engine) runAsyncEnrichment(
 	})
 	defer tracker.End()
 	worker.upsertSessionBinding(ctx, inc.ID, groupID, "enrichment", enrichSID, evKey, profileTriageEnrichment, displayModel, aisessionbinding.StatusActive)
+	bindingRegistered = true
 	bindingArchived := false
 	defer func() {
 		if !bindingArchived {
@@ -320,7 +326,14 @@ func (e *Engine) runAsyncEnrichment(
 	activeTriageSessions.Store(enrichSID, active)
 	defer activeTriageSessions.Delete(enrichSID)
 
-	e.Runtime.RegisterSessionValidator(enrichSID, func(_ context.Context, rawOutput any, valCtx solarisagent.TurnValidationContext) (solarisagent.ValidationVerdict, error) {
+	e.Runtime.RegisterSessionValidator(enrichSID, func(vCtx context.Context, rawOutput any, valCtx solarisagent.TurnValidationContext) (solarisagent.ValidationVerdict, error) {
+		if scopeErr := active.getScopeErr(); scopeErr != nil {
+			return solarisagent.ValidationVerdict{Accepted: false, Feedback: scopeErr.Error(), Code: "scope-changed"}, nil
+		}
+		if err := worker.checkInvestigationScope(vCtx); err != nil {
+			active.setScopeErr(err)
+			return solarisagent.ValidationVerdict{Accepted: false, Feedback: err.Error(), Code: "scope-changed"}, nil
+		}
 		if valCtx.ProfileKey == profileTriageSpecialist {
 			return validateSpecialistOutput(ledger, rawOutput), nil
 		}
@@ -407,15 +420,19 @@ func (e *Engine) runAsyncEnrichment(
 DONE:
 	worker.upsertSessionBinding(ctx, inc.ID, groupID, "enrichment", enrichSID, evKey, profileTriageEnrichment, displayModel, aisessionbinding.StatusArchived)
 	bindingArchived = true
+	if scopeErr := active.getScopeErr(); scopeErr != nil {
+		return scopeErr
+	}
 	if len(outMap) == 0 {
 		return nil
 	}
 
-	return e.commitEnrichmentOutcome(ctx, inc.ID, groupID, enrichSID, evKey, displayModel, outMap)
+	return e.commitEnrichmentOutcome(ctx, worker, inc.ID, groupID, enrichSID, evKey, displayModel, outMap)
 }
 
 func (e *Engine) commitEnrichmentOutcome(
 	ctx context.Context,
+	worker *Engine,
 	incID uuid.UUID,
 	groupID *uuid.UUID,
 	enrichSID string,
@@ -432,6 +449,13 @@ func (e *Engine) commitEnrichmentOutcome(
 	inc, err := tx.Incident.Query().Where(incident.IDEQ(incID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 	if err != nil {
 		return err
+	}
+	if worker != nil {
+		scoped := *worker
+		scoped.DB = tx.Client()
+		if err := scoped.lockInvestigationScope(ctx); err != nil {
+			return err
+		}
 	}
 	// 若人工在增强期间已结案或人工接管锁定，不覆写事件结论。
 	if (inc.Status != "open" && inc.Status != "triaged") || (inc.Work != nil && inc.Work.ManualLock) {
@@ -464,6 +488,7 @@ func (e *Engine) commitEnrichmentOutcome(
 		}
 	}
 
+	now := time.Now().UTC()
 	if add := strings.TrimSpace(strVal(enrichOut["summary_addendum"])); add != "" {
 		baseSum := strings.TrimSpace(strVal(merged["summary"]))
 		merged["summary"] = baseSum + "\n\n【深度增强核查】" + add
@@ -474,7 +499,7 @@ func (e *Engine) commitEnrichmentOutcome(
 		"blast_radius":         enrichOut["blast_radius"],
 		"persistence_findings": enrichOut["persistence_findings"],
 		"counter_evidence":     enrichOut["counter_evidence"],
-		"updated_at":           time.Now().UTC().Format(time.RFC3339),
+		"updated_at":           now.Format(time.RFC3339),
 	}
 
 	encoded, err := json.Marshal(merged)
@@ -484,7 +509,8 @@ func (e *Engine) commitEnrichmentOutcome(
 
 	upd := tx.Incident.UpdateOneID(inc.ID).
 		Where(incident.StatusIn("open", "triaged")).
-		SetAiVerdict(encoded)
+		SetAiVerdict(encoded).
+		SetTriagedAt(now)
 	if prevVerdict == "benign" && newVerdict != "benign" {
 		upd.ClearNotifiedAt()
 	}
@@ -507,6 +533,13 @@ func (e *Engine) commitEnrichmentOutcome(
 		DowngradeSource:  downgradeSrc,
 	})
 	if err != nil {
+		return err
+	}
+	current, err := tx.Incident.Get(ctx, inc.ID)
+	if err != nil {
+		return err
+	}
+	if err := incidentwork.Refresh(ctx, tx.Client(), current, now); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

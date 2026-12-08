@@ -60,7 +60,7 @@ export function CommandPalette({ open, onClose, onHelp }: { open: boolean; onClo
         .map(i => ({ key: i.id, section: 'paletteSectionIncidents' as MsgKey, icon: <AlertOutlined />, label: i.title ?? i.id, extra: <SeverityTag value={i.severity} />, to: `/incidents/${i.id}` })),
       // 操作的标签随状态变（切暗色 / 切亮色），另配一组中英关键词让人按意图搜得到
       ...[
-        { key: 'copilot', words: 'copilot ai chat 助手 对话', icon: <MessageOutlined />, label: t('copilotTitle'), extra: <kbd>N</kbd>, run: () => window.dispatchEvent(new CustomEvent('openxdr:open-copilot')) },
+        { key: 'copilot', words: 'copilot ai chat 助手 对话', icon: <MessageOutlined />, label: t('copilotTitle'), extra: <kbd>N</kbd>, run: () => window.dispatchEvent(new CustomEvent('openxdr:open-copilot', { detail: { sessionId: null } })) },
         ...groups.filter(g => g.id !== group?.id).map(g => ({ key: `group:${g.id}`, icon: <SwapOutlined />, label: t('paletteSwitchGroup', { name: g.name }), run: () => setGroupId(g.id) })),
         { key: 'theme', words: 'theme dark light 主题 暗色 亮色', icon: dark ? <SunOutlined /> : <MoonOutlined />, label: dark ? t('lightMode') : t('darkMode'), run: toggle },
         { key: 'language', words: 'language 语言', icon: <TranslationOutlined />, label: locale === 'zh' ? 'English' : '中文', run: () => setLocale(locale === 'zh' ? 'en' : 'zh') },

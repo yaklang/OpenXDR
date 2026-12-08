@@ -760,7 +760,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 			_ = accessor.DeleteSession(cctx, sid)
 			deleted = true
 		}
-		if bindingRegistered && !keepOnExit {
+		if bindingRegistered {
 			nextStatus := aisessionbinding.StatusArchived
 			if deleted {
 				nextStatus = aisessionbinding.StatusPruned
