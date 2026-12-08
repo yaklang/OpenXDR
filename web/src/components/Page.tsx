@@ -6,7 +6,7 @@ import { Link, useLocation } from 'react-router'
 import { crumbsOf } from '../app/nav'
 import { useI18n } from '../i18n'
 
-// 页面骨架：面包屑 + 标题 + 说明 + 右侧操作（标题不再带图标，侧栏已经标明位置），下面是内容。面包屑从菜单配置推，详情页给最后一级
+// 页面骨架：对标 FireBreak .page-heading 紧凑命令栏（标题 + 竖线副标题 + 右侧操作按钮；详情页保留返回上级面包屑）
 export function Page({ title, subtitle, extra, crumb, children }: {
   title: ReactNode
   subtitle?: ReactNode
@@ -25,14 +25,14 @@ export function Page({ title, subtitle, extra, crumb, children }: {
   ]
   return (
     <div className={crumb ? 'page page-detail' : 'page'}>
-      <Breadcrumb items={items} className="page-crumb" />
-      <Flex justify="space-between" align="flex-start" gap={16} wrap className="page-head">
-        <div>
+      {crumb && <Breadcrumb items={items} className="page-crumb" />}
+      <div className="page-head">
+        <div className="page-head-main">
           <Typography.Title level={4} className="page-title">{title}</Typography.Title>
-          {subtitle && <Typography.Text type="secondary" className="page-subtitle">{subtitle}</Typography.Text>}
+          {subtitle && <span className="page-subtitle">{subtitle}</span>}
         </div>
-        {extra && <Flex gap={8} wrap>{extra}</Flex>}
-      </Flex>
+        {extra && <Flex gap={8} wrap align="center" className="page-head-extra">{extra}</Flex>}
+      </div>
       {children}
     </div>
   )
@@ -42,8 +42,8 @@ export function Page({ title, subtitle, extra, crumb, children }: {
 export const WIDE_ONLY: Breakpoint[] = ['md']
 export const useWideTable = () => !!Grid.useBreakpoint().md
 
-// 长列表的表头吸在顶栏下面（顶栏高 60），往下翻也知道每列是什么
-export const STICKY_HEADER = { offsetHeader: 60 }
+// 长列表的表头吸在顶栏下面（顶栏高 48），往下翻也知道每列是什么
+export const STICKY_HEADER = { offsetHeader: 48 }
 
 // 表格卡片统一保留边缘与底部留白；不裁剪容器，避免破坏吸顶表头和焦点轮廓。
 export function TableCard({ children, toolbar, className, ...props }: Omit<CardProps, 'styles'> & { toolbar?: ReactNode }) {

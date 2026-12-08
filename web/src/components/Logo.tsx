@@ -20,9 +20,9 @@ export function GeminiSparkle({ size = 24, active = false, className }: { size?:
     >
       <defs>
         <linearGradient id={gradId} x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#4285f4" />
-          <stop offset="50%" stopColor="#9b72cb" />
-          <stop offset="100%" stopColor="#d96570" />
+          <stop offset="0%" stopColor="#155eef" />
+          <stop offset="52%" stopColor="#0284c7" />
+          <stop offset="100%" stopColor="#0d9488" />
         </linearGradient>
       </defs>
       <path

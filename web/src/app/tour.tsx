@@ -5,8 +5,11 @@ import { useI18n, type MsgKey } from '../i18n'
 const TourContext = createContext<{ start: () => void; done: boolean }>({ start: () => {}, done: true })
 
 // 菜单项与它所在分组：菜单标签上挂 data-tour，收起时没有分组就指向菜单项本身
-const item = (path: string) => document.querySelector(`[data-tour="${path}"]`)?.closest<HTMLElement>('li') ?? null
-const group = (path: string) => item(path)?.closest<HTMLElement>('.ant-menu-item-group') ?? item(path)
+const item = (path: string) => {
+  const target = document.querySelector<HTMLElement>(`[data-tour="${path}"]`)
+  return target?.closest<HTMLElement>('li, a') ?? target
+}
+const group = (path: string) => item(path)?.closest<HTMLElement>('.nav-group, .ant-menu-item-group') ?? item(path)
 const el = (selector: string) => document.querySelector<HTMLElement>(selector)
 
 // 界面导览：首次登录自动走一遍，之后从账号菜单、命令面板或上手清单重看。

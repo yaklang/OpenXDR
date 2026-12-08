@@ -5,31 +5,126 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { fetchAssetMap, type AssetMap, type MapNode } from '../api'
 import { useSession } from '../app/session'
-import { AssetGraph, type Selection } from '../components/AssetGraph'
+import { useTheme } from '../app/theme'
 import { Ago } from '../components/Ago'
+import { AssetGraph, classifyMapEdge, type Selection } from '../components/AssetGraph'
 import { AssetProfileView, CritTag, ZoneTag, useZoneColor } from '../components/AssetProfile'
 import { LoadError } from '../components/LoadError'
 import { Page } from '../components/Page'
 import { PublicDestList } from '../components/PublicDests'
 import { fmtTime } from '../components/format'
+import { ArchitectureLegend, type LegendLinkItem, type LegendStateItem } from '../components/iso/ArchitectureLegend'
+import { IsoDeviceBadge } from '../components/iso/IsoDevice'
+import { deviceKindForMapNode } from '../components/iso/deviceKinds'
 import { useI18n } from '../i18n'
 
-// 图例：区域颜色 + 节点形态
-function Legend() {
+// 顶栏等轴菱形区域速览 + firebreak 风格「架构图图例」浮层入口
+function MapLegendBar({ graph }: { graph?: AssetMap }) {
   const { t } = useI18n()
   const { token } = theme.useToken()
+  const { dark } = useTheme()
   const color = useZoneColor()
-  const dot = (fill: string, dashed?: boolean) => (
-    <svg width={14} height={14} aria-hidden><circle cx={7} cy={7} r={5.5} fill={dashed ? 'none' : fill} stroke={fill} strokeWidth={1.5} strokeDasharray={dashed ? '2 2' : undefined} /></svg>
+
+  const isoSwatch = (fill: string, dashed?: boolean) => (
+    <svg width={18} height={12} viewBox="-10 -6.5 20 13" aria-hidden style={{ flexShrink: 0, overflow: 'visible' }}>
+      <polygon
+        points="0,-5.5 9,0 0,5.5 -9,0"
+        fill={fill}
+        fillOpacity={dashed ? 0.08 : 0.24}
+        stroke={fill}
+        strokeWidth={1.35}
+        strokeDasharray={dashed ? '2.5 2' : undefined}
+      />
+    </svg>
   )
+
+  const kinds = useMemo(
+    () => (graph?.nodes ?? []).map(deviceKindForMapNode),
+    [graph?.nodes],
+  )
+
+  const links = useMemo<LegendLinkItem[]>(() => {
+    if (!graph) return []
+    const byId = new Map(graph.nodes.map(n => [n.id, n]))
+    const present = new Set<string>()
+    let hasUnmanagedEdge = false
+    for (const e of graph.edges) {
+      const a = byId.get(e.from)
+      const b = byId.get(e.to)
+      if (!a || !b) continue
+      present.add(classifyMapEdge(a, b, e))
+      if (a.kind === 'discovered' || b.kind === 'discovered') hasUnmanagedEdge = true
+    }
+    const items: LegendLinkItem[] = []
+    if (present.has('ns')) {
+      items.push({
+        key: 'ns',
+        label: t('isoLinkNS'),
+        description: t('isoLinkNSDesc'),
+        color: token.colorError,
+        dash: '7 2.5',
+      })
+    }
+    if (present.has('annotated')) {
+      items.push({
+        key: 'annotated',
+        label: t('isoLinkAnnotated'),
+        description: t('isoLinkAnnotatedDesc'),
+        color: token.colorPrimary,
+        dash: '8 2.5',
+      })
+    }
+    if (present.has('ew')) {
+      items.push({
+        key: 'ew',
+        label: t('isoLinkEW'),
+        description: t('isoLinkEWDesc'),
+        color: dark ? '#78909c' : '#5f7287',
+        dash: '4.5 3.5',
+      })
+    }
+    if (hasUnmanagedEdge) {
+      items.push({
+        key: 'unmanaged',
+        label: t('mapLegendDiscovered'),
+        description: t('nodeUnmanagedHint'),
+        color: token.colorTextTertiary,
+        dash: '2 3.5',
+      })
+    }
+    return items
+  }, [graph, dark, t, token.colorError, token.colorPrimary, token.colorTextTertiary])
+
+  const states = useMemo<LegendStateItem[]>(
+    () => [
+      { key: 'external', label: t('zoneExternal'), color: color('external') },
+      { key: 'dmz', label: t('zoneDmz'), color: color('dmz') },
+      { key: 'cloud', label: t('zoneCloud'), color: color('cloud') },
+      { key: 'internal', label: t('zoneInternal'), color: color('internal') },
+      { key: 'managed', label: t('mapLegendManaged'), color: token.colorPrimary },
+      { key: 'discovered', label: t('mapLegendDiscovered'), color: token.colorTextTertiary, dashed: true, filled: false },
+      { key: 'other', label: t('isoStateOtherGroup'), color: token.colorTextSecondary, filled: false },
+      { key: 'core', label: t('isoStateCore'), color: token.colorWarning, glow: true },
+      { key: 'offline', label: t('isoStateOffline'), color: token.colorTextQuaternary, offline: true },
+    ],
+    [color, t, token.colorPrimary, token.colorTextQuaternary, token.colorTextSecondary, token.colorTextTertiary, token.colorWarning],
+  )
+
   return (
-    <Flex gap={16} wrap style={{ fontSize: 12, color: token.colorTextSecondary }}>
+    <Flex align="center" gap={14} wrap style={{ fontSize: 12, color: token.colorTextSecondary }}>
       {(['external', 'dmz', 'cloud', 'internal'] as const).map(k => (
-        <Space key={k} size={4}>{dot(color(k))}{t(({ external: 'zoneExternal', dmz: 'zoneDmz', cloud: 'zoneCloud', internal: 'zoneInternal' } as const)[k])}</Space>
+        <Space key={k} size={5}>
+          {isoSwatch(color(k))}
+          {t(({ external: 'zoneExternal', dmz: 'zoneDmz', cloud: 'zoneCloud', internal: 'zoneInternal' } as const)[k])}
+        </Space>
       ))}
-      <Space size={4}>{dot(token.colorTextTertiary, true)}{t('mapLegendDiscovered')}</Space>
-      <Space size={4}>{dot(token.colorTextTertiary)}{t('mapLegendManaged')}</Space>
-      <span>{t('mapLegendSize')}</span>
+      <Space size={5}>{isoSwatch(token.colorTextTertiary, true)}{t('mapLegendDiscovered')}</Space>
+      <ArchitectureLegend
+        kinds={kinds}
+        links={links}
+        states={states}
+        directionNote={t('isoDirectionAssetMap')}
+      />
     </Flex>
   )
 }
@@ -64,7 +159,7 @@ export function AssetMapPage() {
 
   return (
     <Page title={t('navAssetMap')} subtitle={t('assetMapSubtitle')}>
-      <Card styles={{ body: { padding: 0 } }}>
+      <Card styles={{ body: { padding: 0 } }} style={{ overflow: 'hidden' }}>
         <Flex justify="space-between" align="center" gap={12} wrap className="filter-bar">
           <Space wrap className="filter-controls">
             <Input.Search allowClear placeholder={t('mapSearch')} aria-label={t('mapSearch')} style={{ width: 240, maxWidth: '100%' }}
@@ -73,12 +168,12 @@ export function AssetMapPage() {
             <Space size={6}><Switch size="small" checked={showInternet} onChange={setShowInternet} aria-label={t('mapShowInternet')} />{t('mapShowInternet')}</Space>
             {isAdmin && <Space size={6}><Switch size="small" checked={allGroups} onChange={setAllGroups} aria-label={t('mapAllGroups')} />{t('mapAllGroups')}</Space>}
           </Space>
-          <Legend />
+          <MapLegendBar graph={graph} />
         </Flex>
         {query.isError ? <LoadError error={query.error} onRetry={() => query.refetch()} />
           : !graph ? <Skeleton active style={{ padding: 24 }} />
-            : graph.nodes.length === 0 ? <Empty style={{ padding: 64 }} description={t('mapEmpty')} />
-              : <AssetGraph graph={graph} search={search} selected={selected} onSelect={setSelected} height={Math.max(520, window.innerHeight - 260)} />}
+            : graph.nodes.length === 0 ? <Empty style={{ padding: 48 }} description={t('mapEmpty')} />
+              : <AssetGraph graph={graph} search={search} selected={selected} onSelect={setSelected} height={Math.max(520, window.innerHeight - 230)} />}
       </Card>
 
       <Drawer open={!!selected} size={480} mask={false} onClose={() => setSelected(null)}
@@ -109,8 +204,12 @@ export function AssetMapPage() {
 
 function NodeTitle({ node }: { node: MapNode }) {
   const { t } = useI18n()
+  const { token } = theme.useToken()
+  const zoneColor = useZoneColor()
+  const accent = node.kind === 'internet' ? token.colorError : zoneColor(node.zone.kind)
   return (
-    <Space wrap>
+    <Space wrap align="center">
+      <IsoDeviceBadge kind={deviceKindForMapNode(node)} accent={accent} dashed={node.kind === 'discovered'} size={30} />
       <span className={node.kind === 'asset' ? undefined : 'mono'}>{node.kind === 'internet' ? t('mapLegendInternet') : node.label}</span>
       {node.kind !== 'internet' && <ZoneTag zone={node.zone} />}
       {node.kind === 'asset' && <CritTag value={node.criticality} />}
