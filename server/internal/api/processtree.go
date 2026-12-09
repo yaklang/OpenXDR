@@ -274,7 +274,7 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 				).
 				Order(ent.Asc(entevent.FieldTs)).
 				WithAsset(func(aq *ent.AssetQuery) { aq.Select(entasset.FieldID, entasset.FieldHostname) }).
-				Limit(maxSiblingsPerParent)
+				Limit(maxSiblingsPerParent + 1) // 多取一条才能区分"恰好满"和"被截断"
 			if len(assetIDs) > 0 {
 				q = q.Where(entevent.AssetIDIn(assetIDs...))
 			}
@@ -282,8 +282,9 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 			if err != nil {
 				return processTreeResponse{}, err
 			}
-			if len(sibs) == maxSiblingsPerParent {
+			if len(sibs) > maxSiblingsPerParent {
 				truncated = true
+				sibs = sibs[:maxSiblingsPerParent]
 			}
 			for _, ev := range sibs {
 				if ev.ProcessGUID == nil || isProcExitRaw(ev.Raw) {
@@ -327,7 +328,7 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 			).
 			Order(ent.Asc(entevent.FieldTs)).
 			WithAsset(func(aq *ent.AssetQuery) { aq.Select(entasset.FieldID, entasset.FieldHostname) }).
-			Limit(maxChildrenPerQuery)
+			Limit(maxChildrenPerQuery + 1) // 多取一条才能区分"恰好满"和"被截断"
 		if len(assetIDs) > 0 {
 			q = q.Where(entevent.AssetIDIn(assetIDs...))
 		}
@@ -335,8 +336,9 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 		if err != nil {
 			return processTreeResponse{}, err
 		}
-		if len(children) == maxChildrenPerQuery {
+		if len(children) > maxChildrenPerQuery {
 			truncated = true
+			children = children[:maxChildrenPerQuery]
 		}
 		var next []uuid.UUID
 		for _, ev := range children {

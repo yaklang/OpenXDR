@@ -58,3 +58,42 @@ func TestSweepAISessionsPrunesExpiredChatBinding(t *testing.T) {
 		t.Fatalf("未到期的对话会话绑定应保留，实际 %s", st)
 	}
 }
+
+// 查出待回收名单之后会话又被打开（绑定被改写成 active），抢占落空，不删目录也不改状态。
+func TestPruneOneBindingSkipsReopenedSession(t *testing.T) {
+	ctx, db := testdb.New(t)
+	rt, err := airuntime.New(airuntime.Options{
+		DataDir: t.TempDir(),
+		NodeID:  "node-a",
+		Config: func(context.Context) airuntime.Config {
+			return airuntime.Config{BaseURL: "http://127.0.0.1:1", Model: "m", APIKey: "k", Protocol: airuntime.ProtocolChatCompletions}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = rt.Close(cctx)
+	})
+	group := db.Group.Create().SetName("chat-race").SaveX(ctx)
+	sess := db.AgentSession.Create().SetKind("chat").SetGroupID(group.ID).SetInitiator("analyst").SetModel("m").SaveX(ctx)
+	now := time.Now().UTC()
+	id := db.AISessionBinding.Create().
+		SetEntityKind("session").SetEntityID(sess.ID).SetGroupID(group.ID).SetStage("copilot").
+		SetSolarisSessionID("chat-" + sess.ID.String()).SetNodeID("node-a").SetProfileID("p").SetModel("m").
+		SetStatus(aisessionbinding.StatusArchived).SetUpdatedAt(now).SetExpiresAt(now.Add(-time.Hour)).
+		SaveX(ctx).ID
+
+	stale := db.AISessionBinding.GetX(ctx, id)
+	db.AISessionBinding.UpdateOneID(id).SetStatus(aisessionbinding.StatusActive).SetUpdatedAt(now.Add(time.Second)).ExecX(ctx)
+
+	j := &Janitor{DB: db, AIRuntime: rt}
+	if j.pruneOneBinding(ctx, stale) {
+		t.Fatal("会话已被重新打开，不应回收")
+	}
+	if st := db.AISessionBinding.GetX(ctx, id).Status; st != aisessionbinding.StatusActive {
+		t.Fatalf("绑定状态应保持 active，实际 %s", st)
+	}
+}

@@ -75,8 +75,6 @@ services:
       PI_CONTEXT_WINDOW: ${PI_CONTEXT_WINDOW:-0}
       # AI 写给人看的时间按此时区换算（证据一律是 UTC）
       DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Shanghai}
-      # 自部署 vLLM 且模型名是路径（如 /model）时设 true，后台短输出才能关掉思考
-      AI_TEMPLATE_NO_THINKING: ${AI_TEMPLATE_NO_THINKING:-false}
       # 每组近 24 小时 Pi 用量上限（输入加输出 token），0 不限
       PI_GROUP_DAILY_TOKENS: ${PI_GROUP_DAILY_TOKENS:-0}
       # 离线断网沙箱工具服务（POST /exec，--network=none、零凭据），供 AI 按需执行离线解析
