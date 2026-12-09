@@ -686,8 +686,8 @@ func (s *Service) runWithSolaris(
 		Title:      teleTitle,
 		Model:      airuntime.DisplayModel(currentModel),
 	})
-	if session.Kind == "task" && s.DB != nil {
-		s.upsertTaskSessionBinding(ctx, session, sid, profileID, airuntime.DisplayModel(currentModel), aisessionbinding.StatusActive)
+	if s.DB != nil {
+		s.upsertSessionBinding(ctx, session, sid, profileID, airuntime.DisplayModel(currentModel), aisessionbinding.StatusActive)
 	}
 
 	defer func() {
@@ -701,9 +701,9 @@ func (s *Service) runWithSolaris(
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer ccancel()
 		_ = sess.Close(cctx)
-		// 定时任务归档保留 Solaris 会话并登记绑定，供无锁 Trace 与 Copilot 追问（由 janitor 按 TTL 清理）。
-		if session.Kind == "task" && s.DB != nil {
-			s.upsertTaskSessionBinding(cctx, session, sid, profileID, airuntime.DisplayModel(currentModel), aisessionbinding.StatusArchived)
+		// 定时任务与对话会话都归档保留 Solaris 会话并登记绑定，供无锁 Trace 与 Copilot 追问（由 janitor 按 TTL 与磁盘水位清理）。
+		if s.DB != nil {
+			s.upsertSessionBinding(cctx, session, sid, profileID, airuntime.DisplayModel(currentModel), aisessionbinding.StatusArchived)
 		}
 	}()
 
