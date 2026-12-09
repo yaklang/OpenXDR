@@ -477,35 +477,6 @@ func (s *Service) ReadRedactedArtifact(ctx context.Context, session *ent.AgentSe
 	}, sid, offset, limit)
 }
 
-// ReadArtifact 分片读取 Solaris 持久化卷中的工具产物（大日志/命令输出），支持运行中与已结束会话。
-func (s *Service) ReadArtifact(ctx context.Context, id uuid.UUID, artifactRef string, offset uint64, limit int) (*solarisagent.ArtifactSlice, error) {
-	if limit <= 0 || limit > 256*1024 {
-		limit = 64 * 1024
-	}
-	opts := solarisagent.ReadArtifactOptions{
-		Offset: offset,
-		Limit:  new(limit),
-	}
-	if raw, ok := s.liveSessions.Load(id); ok {
-		live := raw.(*liveChatSession)
-		live.mu.Lock()
-		sess := live.sess
-		live.mu.Unlock()
-		if sess != nil {
-			return sess.ReadArtifact("", artifactRef, opts)
-		}
-	}
-	if s.AIRuntime == nil {
-		return nil, errors.New("当前未启用 Solaris 运行时")
-	}
-	ins, err := s.AIRuntime.Accessor().InspectSession(ctx, solarisChatSessionID(id))
-	if err != nil {
-		return nil, err
-	}
-	defer ins.Close()
-	return ins.ReadArtifact("", artifactRef, opts)
-}
-
 func (s *Service) checkNodeOwnership(session *ent.AgentSession) error {
 	if s.AIRuntime == nil || session == nil || session.OwnerNodeID == nil || *session.OwnerNodeID == "" {
 		return nil
