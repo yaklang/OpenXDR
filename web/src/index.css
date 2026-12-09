@@ -219,6 +219,50 @@ code {
   background: #3b82f6;
 }
 
+/* 收起态逐项列出全部页面：项多时图标轨内部滚动，分组之间一道细线 */
+.fb-console-sidebar.is-collapsed .fb-console-rail {
+  min-height: 0;
+}
+
+.fb-rail-items.is-pages {
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  margin-bottom: 8px;
+  justify-items: center;
+  gap: 0;
+}
+
+.fb-rail-group {
+  display: grid;
+  gap: 2px;
+  padding: 5px 0;
+}
+
+.fb-rail-group + .fb-rail-group {
+  border-top: 1px solid var(--fb-rail-border);
+}
+
+.fb-rail-items.is-pages .fb-rail-link {
+  height: 30px;
+  text-decoration: none;
+}
+
+.fb-rail-items.is-pages .fb-rail-link.active::before {
+  top: 8px;
+}
+
+.fb-rail-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ant-color-error);
+}
+
 .fb-rail-footer {
   margin-top: auto;
   display: flex;

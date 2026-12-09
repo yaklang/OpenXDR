@@ -319,32 +319,59 @@ function Shell() {
         </div>
 
         <div className="fb-console-rail">
-          <div className="fb-rail-items">
-            {navGroups.map(g => {
-              const active = currentGroup?.id === g.id
-              const firstPath = g.items[0]?.path ?? '/overview'
-              return (
-                <Tooltip key={g.id} title={t(g.titleKey)} placement="right">
-                  <button
-                    type="button"
-                    className={active ? 'fb-rail-link active' : 'fb-rail-link'}
-                    aria-label={t(g.titleKey)}
-                    onClick={() => {
-                      if (g.collapsible) {
-                        setExpanded(prev => (prev.includes(g.id) ? prev : [...prev, g.id]))
-                      }
-                      if (!g.items.some(i => i.path === selected)) {
-                        navigate(firstPath)
-                      }
-                      setMenuOpen(false)
-                    }}
-                  >
-                    {g.icon}
-                  </button>
-                </Tooltip>
-              )
-            })}
-          </div>
+          {isCollapsed ? (
+            // 收起时右侧菜单不在，图标轨逐项列出每个页面，按分组隔开；导览也靠这里的 data-tour 找目标
+            <div className="fb-rail-items is-pages">
+              {navGroups.map(g => (
+                <div key={g.id} className="nav-group fb-rail-group">
+                  {g.items.map(item => {
+                    const isSelected = selected === item.path
+                    return (
+                      <Tooltip key={item.path} title={t(item.key)} placement="right">
+                        <Link
+                          to={item.path}
+                          data-tour={item.path}
+                          className={isSelected ? 'fb-rail-link active' : 'fb-rail-link'}
+                          aria-label={t(item.key)}
+                          aria-current={isSelected ? 'page' : undefined}
+                        >
+                          {item.icon}
+                          {!!counts[item.path] && <span className="fb-rail-dot" />}
+                        </Link>
+                      </Tooltip>
+                    )
+                  })}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="fb-rail-items">
+              {navGroups.map(g => {
+                const active = currentGroup?.id === g.id
+                const firstPath = g.items[0]?.path ?? '/overview'
+                return (
+                  <Tooltip key={g.id} title={t(g.titleKey)} placement="right">
+                    <button
+                      type="button"
+                      className={active ? 'fb-rail-link active' : 'fb-rail-link'}
+                      aria-label={t(g.titleKey)}
+                      onClick={() => {
+                        if (g.collapsible) {
+                          setExpanded(prev => (prev.includes(g.id) ? prev : [...prev, g.id]))
+                        }
+                        if (!g.items.some(i => i.path === selected)) {
+                          navigate(firstPath)
+                        }
+                        setMenuOpen(false)
+                      }}
+                    >
+                      {g.icon}
+                    </button>
+                  </Tooltip>
+                )
+              })}
+            </div>
+          )}
           <div className="fb-rail-footer">
             <Tooltip title={t('shortcutsTitle')} placement="right">
               <button type="button" className="fb-rail-link" aria-label={t('shortcutsTitle')} onClick={() => setHelp(true)}>
