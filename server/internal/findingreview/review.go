@@ -270,7 +270,7 @@ func (r *Reviewer) Review(ctx context.Context, session *ent.AgentSession, f *ent
 			UsePiModels:       true,
 			MaxOutputTokens:   triage.ShortReplyTokens,
 			MaxTurnModelCalls: 3,
-			Timeout:           timeout,
+			Timeout:           r.Timeout,
 			OnUsage:           onUsage,
 			Validate: func(_ context.Context, raw any) (solarisagent.ValidationVerdict, error) {
 				b, mErr := json.Marshal(raw)

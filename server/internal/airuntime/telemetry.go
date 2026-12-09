@@ -795,9 +795,46 @@ func HumanizeToolSummary(name string, rawArgs, prepared any) string {
 		}
 		return "执行主机命令"
 	case "query":
+		if sqlText := stringField(args, "sql"); sqlText != "" {
+			compact := strings.Join(strings.Fields(sqlText), " ")
+			return "只读 SQL：" + truncateRune(RedactSecretText(compact), 44)
+		}
 		return "只读 SQL 查询"
 	case "sandbox_exec":
+		if cmd := cmp.Or(stringField(args, "cmd"), stringField(args, "command")); cmd != "" {
+			return "离线沙箱：" + truncateRune(RedactSecretText(cmd), 36)
+		}
 		return "离线沙箱分析"
+	case "command_status":
+		return "查询指令回执"
+	case "verify_command":
+		return "复核指令结果"
+	case "repair_capabilities":
+		return "检查可用修复能力"
+	case "track":
+		if title := stringField(args, "title"); title != "" {
+			return "更新运维待办：" + truncateRune(title, 28)
+		}
+		return "更新运维待办"
+	case "ignore":
+		return "忽略运维待办"
+	case "suppress":
+		return "提交抑制草案"
+	case "report":
+		if title := stringField(args, "title"); title != "" {
+			return "提交巡检报告：" + truncateRune(title, 28)
+		}
+		return "提交巡检报告"
+	case "memories":
+		return "读取组长期记忆"
+	case "remember":
+		return "写入组长期记忆"
+	case "forget":
+		return "删除过时记忆"
+	case "identify":
+		return "记录服务调查结论"
+	case "egress":
+		return "记录外联调查结论"
 	case "dispatch_entity_session":
 		mode := stringField(args, "mode")
 		switch mode {

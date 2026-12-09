@@ -31,7 +31,6 @@ const (
 
 	defaultTaskDelegationMinAssets = 10
 	chatMaxConcurrentTools         = uint64(4)
-	defaultChatMaxOutTok           = uint64(32_768)
 	taskWorkerMaxOutTok            = uint64(8_000)
 
 	sandboxExecDescription = "在完全断网（--network=none）、零凭据的一次性隔离容器中执行离线命令（如解码混淆脚本、分析编码载荷、解析文本或统计提取 IOC）。" +
@@ -281,7 +280,6 @@ func ensureSolarisChatSurface(rt *airuntime.Runtime) error {
 		Context:         ctxOpts,
 		UsePiModels:     true,
 		EnableKnowledge: true,
-		MaxOutputTokens: new(defaultChatMaxOutTok),
 		Limits: solarisagent.ProfileLimits{
 			MaxTurnSteps:      new(uint64(520)),
 			MaxTurnModelCalls: new(uint64(500)),
@@ -528,10 +526,7 @@ func (s *Service) runWithSolaris(
 		}
 	}
 
-	maxOut := defaultChatMaxOutTok
-	if request.MaxTokens > 0 {
-		maxOut = uint64(request.MaxTokens)
-	}
+	maxOut := cat.ClampMaxOutputTokens(currentModel, uint64(max(request.MaxTokens, 0)))
 
 	// 锁定大组委派边界：子巡检员只能使用 xdr-task-worker、强制继承父级不可变元数据与当前模型。
 	if largeTask {
@@ -572,8 +567,19 @@ func (s *Service) runWithSolaris(
 						sess = existing
 						reused = true
 						binding, _ := snap["activeBinding"].(map[string]any)
-						if boundModel, _ := binding["model"].(string); boundModel != currentModel {
-							_, _ = rootConv.Configure(ctx, solarisagent.ConfigureConversationPatch{Model: currentModel})
+						boundModel, _ := binding["model"].(string)
+						boundMaxOut := uint64(0)
+						if rawMax, ok := binding["maxOutputTokens"].(float64); ok && rawMax > 0 {
+							boundMaxOut = uint64(rawMax)
+						}
+						if boundModel != currentModel || boundMaxOut != maxOut {
+							patch := solarisagent.ConfigureConversationPatch{
+								MaxOutputTokens: solarisagent.Set(maxOut),
+							}
+							if boundModel != currentModel {
+								patch.Model = currentModel
+							}
+							_, _ = rootConv.Configure(ctx, patch)
 						}
 					}
 				}
@@ -707,19 +713,29 @@ func (s *Service) runWithSolaris(
 		}
 	}()
 
-	// 订阅会话级事件流（ConversationID="" 同时捕获根对话与大组并行子巡检员事件与用量）。
-	ws, err := sess.Watch(ctx, solarisagent.WatchOptions{ConversationID: ""})
-	if err != nil {
-		finalStatus, finalErrMsg = "failed", err.Error()
-		return nil, err
-	}
-	defer ws.Close()
-
-	// 记录本次轮次开始前 Solaris 已存在的消息数，只把本轮新增消息增量投影到 PG session_messages。
+	// 在建立 Watch 订阅前先统计既有消息数，避免订阅后的磁盘读取延迟拖慢事件流初始消费。
 	syncedCount := 0
 	if priorMsgs, mErr := conv.Messages(); mErr == nil {
 		syncedCount = len(priorMsgs)
 	}
+
+	// 订阅会话级事件流（ConversationID="" 同时捕获根对话与大组并行子巡检员事件与用量）。
+	// 定时任务不展示逐字打字流，显式排除 delta 让 Solaris 内核零锁跳过逐字帧；
+	// 交互式对话保留 delta，由服务端默认 WatchServerOptions 提供大缓冲与无损因果屏障 delta 合并。
+	watchOpts := airuntime.StreamingWatchOptions("")
+	if session.Kind == "task" {
+		watchOpts = airuntime.BackgroundWatchOptions("")
+	}
+	ws, err := sess.Watch(ctx, watchOpts)
+	if err != nil {
+		finalStatus, finalErrMsg = "failed", err.Error()
+		return nil, err
+	}
+	defer func() {
+		if ws != nil {
+			_ = ws.Close()
+		}
+	}()
 
 	// 时间预算临近时通过 Solaris 原生 Steer + BehaviorTools(["report"]) 原地收窄工具集并优雅收尾，
 	// 避免杀进程重启冷拉起丢失前缀 KV 缓存。
@@ -752,7 +768,8 @@ func (s *Service) runWithSolaris(
 		})
 	}
 
-	dispatchTurn := func(promptText string) error {
+	dispatchTurn := func(promptText string) (airuntime.TurnAnchor, error) {
+		anchor := airuntime.CaptureTurnAnchor(sess, solarisagent.RootConversationID)
 		behaviors := []solarisagent.DirectiveBehavior{}
 		if request.SystemPrompt != "" {
 			behaviors = append(behaviors, solarisagent.BehaviorInstructions(solarisagent.Set(request.SystemPrompt)))
@@ -770,14 +787,21 @@ func (s *Service) runWithSolaris(
 			)
 		}
 		behaviors = append(behaviors, solarisagent.BehaviorMessage(promptText))
-		_, dErr := sess.Directive(ctx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
+		dRes, dErr := sess.Directive(ctx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
 			Control:   solarisagent.DirectiveFollowUp,
 			Behaviors: behaviors,
 		})
-		return dErr
+		if dErr != nil {
+			return anchor, dErr
+		}
+		if dRes != nil {
+			anchor.ObserveTurnID(dRes.TurnID)
+		}
+		return anchor, nil
 	}
 
-	if err := dispatchTurn(effectivePrompt); err != nil {
+	anchor, err := dispatchTurn(effectivePrompt)
+	if err != nil {
 		finalStatus, finalErrMsg = "failed", err.Error()
 		return nil, err
 	}
@@ -833,216 +857,288 @@ func (s *Service) runWithSolaris(
 	var switchedCount int
 	maxSwitches := max(0, len(candidates)-1)
 
-	for ev, wErr := range ws.Events(ctx) {
-		if wErr != nil {
-			cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-			_ = syncNewMessages(cctx, "aborted")
-			ccancel()
-			finalStatus = "idle"
-			if ctx.Err() == nil {
-				finalStatus, finalErrMsg = "failed", wErr.Error()
-			}
-			return nil, wErr
+	handleRootCompleted := func(rawOutput any) (*piruntime.Result, error) {
+		s.AIRuntime.Cooldown().RecordSuccess(currentModel)
+		if err := syncNewMessages(ctx, "stop"); err != nil {
+			finalStatus, finalErrMsg = "failed", err.Error()
+			return nil, err
+		}
+		respText := ""
+		if sOut, ok := rawOutput.(string); ok {
+			respText = sOut
+		} else if rawOutput != nil {
+			b, _ := json.Marshal(rawOutput)
+			respText = string(b)
+		}
+		return &piruntime.Result{
+			Response:   respText,
+			StopReason: "stop",
+			Turns:      max(modelCalls, 1),
+		}, nil
+	}
+
+	handleRootFailed := func(code string, details map[string]any) (*piruntime.Result, bool, error) {
+		_ = syncNewMessages(ctx, "error")
+		if code == "turn-model-limit" || code == "turn-step-limit" || code == "turn-tool-limit" {
+			return &piruntime.Result{StopReason: "max_turns", Turns: modelCalls}, false, nil
+		}
+		if code == "max-output-tokens" {
+			return &piruntime.Result{StopReason: stopLength, Turns: modelCalls}, false, nil
 		}
 
-		evType, _ := ev["type"].(string)
-		convID, _ := ev["conversationId"].(string)
-		isChild := convID != "" && convID != solarisagent.RootConversationID
-		teleTracker.IngestWatchEvent(ev)
-
-		switch evType {
-		case solarisagent.WatchEventTypeTurnStarted:
-			if isChild {
-				live.updateWorker(convID, "running", 1)
-			}
-
-		case solarisagent.WatchEventTypeDelta:
-			if isChild {
-				continue
-			}
-			kind, _ := ev["kind"].(string)
-			text, _ := ev["text"].(string)
-			live.appendDelta(kind, text)
-
-		case solarisagent.WatchEventTypeTool:
-			callRef, _ := ev["callRef"].(string)
-			info := map[string]any{
-				"call_ref": callRef,
-				"call_id":  ev["callId"],
-				"name":     ev["name"],
-				"status":   ev["status"],
-			}
-			if isChild {
-				info["conversation_id"] = convID
-				live.broadcast(LiveEvent{Type: "tool", ConversationID: convID, Data: info})
-				continue
-			}
-			live.updateTool(callRef, info)
-			if err := syncNewMessages(ctx, ""); err != nil {
-				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-				ccancel()
-				finalStatus, finalErrMsg = "failed", err.Error()
-				return nil, err
-			}
-
-		case solarisagent.WatchEventTypeToolProgress:
-			callRef, _ := ev["callRef"].(string)
-			info := map[string]any{
-				"call_ref": callRef,
-				"name":     ev["name"],
-				"status":   "progress",
-				"summary":  ev["summary"],
-			}
-			if isChild {
-				info["conversation_id"] = convID
-				live.broadcast(LiveEvent{Type: "tool", ConversationID: convID, Data: info})
-				continue
-			}
-			live.updateTool(callRef, info)
-
-		case solarisagent.WatchEventTypeTaskBoard:
-			if isChild {
-				continue
-			}
-			board := map[string]any{
-				"rev":             ev["rev"],
-				"active_headline": ev["activeHeadline"],
-				"summary":         ev["summary"],
-				"items":           ev["items"],
-			}
-			live.updateTaskBoard(board)
-			if tb, tbErr := conv.TaskBoard(); tbErr == nil && tb != nil {
-				s.cacheTaskBoard(session.ID, tb)
-			}
-
-		case solarisagent.WatchEventTypeInteraction:
-			if inter, ok := ev["interaction"].(map[string]any); ok {
-				live.updateInteraction(inter)
-			}
-
-		case solarisagent.WatchEventTypeCompactionStarted:
-			if !isChild {
-				live.setCompacting(true)
-			}
-
-		case solarisagent.WatchEventTypeCompactionSettled:
-			if !isChild {
-				live.setCompacting(false)
-			}
-
-		case solarisagent.WatchEventTypeUsage:
-			if ue, ok := airuntime.ParseWatchUsageEvent(ev, feature, sid); ok {
-				pendingUsage.Add(airuntime.UsageTotals{
-					Input:      ue.Input,
-					Output:     ue.Output,
-					CacheRead:  ue.CacheRead,
-					CacheWrite: ue.CacheWrite,
-					Reasoning:  ue.Reasoning,
-					Calls:      1,
-				})
-				s.AIRuntime.EmitUsage(ue, nil)
-			}
-			if isChild {
-				continue
-			}
-			modelCalls++
-			if err := syncNewMessages(ctx, ""); err != nil {
-				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-				ccancel()
-				finalStatus, finalErrMsg = "failed", err.Error()
-				return nil, err
-			}
-			if maxModelCalls > 0 && modelCalls >= maxModelCalls {
-				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-				_ = syncNewMessages(cctx, "max_turns")
-				ccancel()
-				return &piruntime.Result{StopReason: "max_turns", Turns: modelCalls}, nil
-			}
-
-		case solarisagent.WatchEventTypeTurnCompleted:
-			if isChild {
-				live.updateWorker(convID, "completed", -1)
-				continue
-			}
-			s.AIRuntime.Cooldown().RecordSuccess(currentModel)
-			if err := syncNewMessages(ctx, "stop"); err != nil {
-				finalStatus, finalErrMsg = "failed", err.Error()
-				return nil, err
-			}
-			respText := ""
-			if sOut, ok := ev["output"].(string); ok {
-				respText = sOut
-			} else if ev["output"] != nil {
-				b, _ := json.Marshal(ev["output"])
-				respText = string(b)
-			}
-			return &piruntime.Result{
-				Response:   respText,
-				StopReason: "stop",
-				Turns:      max(modelCalls, 1),
-			}, nil
-
-		case solarisagent.WatchEventTypeTurnFailed:
-			if isChild {
-				live.updateWorker(convID, "failed", -1)
-				slog.Warn("大组并行子巡检员轮次失败", "session", session.ID, "conversation", convID, "code", ev["code"])
-				continue
-			}
-			_ = syncNewMessages(ctx, "error")
-			code, _ := ev["code"].(string)
-			details, _ := ev["details"].(map[string]any)
-			if code == "turn-model-limit" || code == "turn-step-limit" || code == "turn-tool-limit" {
-				return &piruntime.Result{StopReason: "max_turns", Turns: modelCalls}, nil
-			}
-			if code == "max-output-tokens" {
-				return &piruntime.Result{StopReason: stopLength, Turns: modelCalls}, nil
-			}
-
-			info := airuntime.ClassifyTurnFailure(code, details)
-			if info.FailoverEligible() && switchedCount < maxSwitches {
-				nextModel, switched, swErr := s.AIRuntime.SwitchModelOnFailure(ctx, conv, currentModel, info, airuntime.CandidateOptions{Pi: true})
-				if swErr == nil && switched {
-					switchedCount++
-					slog.Warn("对话模型故障，已原地切换至备用模型继续执行",
-						"session", session.ID,
-						"from", currentModel,
-						"to", nextModel,
-						"code", info.Code,
-						"status", info.Status,
-					)
-					currentModel = nextModel
-					live.setModel(airuntime.DisplayModel(nextModel))
-					resumePrompt := effectivePrompt
-					if modelCalls > 0 {
-						resumePrompt = "模型已自动切换至备用端点，请基于当前已有进度继续完成任务。"
-					}
-					if dErr := dispatchTurn(resumePrompt); dErr == nil {
-						continue
-					}
+		info := airuntime.ClassifyTurnFailure(code, details)
+		if info.FailoverEligible() && switchedCount < maxSwitches {
+			nextModel, switched, swErr := s.AIRuntime.SwitchModelOnFailure(ctx, conv, currentModel, info, airuntime.CandidateOptions{Pi: true})
+			if swErr == nil && switched {
+				switchedCount++
+				slog.Warn("对话模型故障，已原地切换至备用模型继续执行",
+					"session", session.ID,
+					"from", currentModel,
+					"to", nextModel,
+					"code", info.Code,
+					"status", info.Status,
+				)
+				currentModel = nextModel
+				live.setModel(airuntime.DisplayModel(nextModel))
+				teleTracker.SetModel(airuntime.DisplayModel(nextModel))
+				resumePrompt := effectivePrompt
+				if modelCalls > 0 {
+					resumePrompt = "模型已自动切换至备用端点，请基于当前已有进度继续完成任务。"
+				}
+				if nextAnchor, dErr := dispatchTurn(resumePrompt); dErr == nil {
+					anchor = nextAnchor
+					return nil, true, nil
 				}
 			}
-
-			finalStatus, finalErrMsg = "failed", info.Error()
-			return nil, errors.New(info.Error())
-
-		case solarisagent.WatchEventTypeTurnCancelled:
-			if isChild {
-				live.updateWorker(convID, "cancelled", -1)
-				continue
-			}
-			cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = syncNewMessages(cctx, "aborted")
-			ccancel()
-			finalStatus = "idle"
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, context.Canceled
 		}
+
+		finalStatus, finalErrMsg = "failed", info.Error()
+		return nil, false, errors.New(info.Error())
+	}
+
+	handleRootCancelled := func() (*piruntime.Result, error) {
+		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = syncNewMessages(cctx, "aborted")
+		ccancel()
+		finalStatus = "idle"
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, context.Canceled
+	}
+
+	reconnects := 0
+watchLoop:
+	for {
+		for ev, wErr := range ws.Events(ctx) {
+			if wErr != nil {
+				if airuntime.IsSlowObserverError(wErr) && ctx.Err() == nil && reconnects < airuntime.DefaultMaxSlowObserverReconnects {
+					reconnects++
+					slog.Warn("对话/任务 WatchStream 触发 slow-observer，重建订阅并对账轮次状态",
+						"session", session.ID,
+						"kind", session.Kind,
+						"reconnect", reconnects,
+					)
+					_ = ws.Close()
+					ws = nil
+					nextWS, reErr := sess.Watch(ctx, watchOpts)
+					if reErr != nil {
+						cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+						_ = syncNewMessages(cctx, "aborted")
+						ccancel()
+						finalStatus, finalErrMsg = "failed", reErr.Error()
+						return nil, reErr
+					}
+					ws = nextWS
+					if sErr := syncNewMessages(ctx, ""); sErr != nil {
+						cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+						ccancel()
+						finalStatus, finalErrMsg = "failed", sErr.Error()
+						return nil, sErr
+					}
+					if outcome, oErr := airuntime.InspectTurnOutcome(sess, anchor); oErr == nil && outcome.Settled() {
+						switch outcome.Status {
+						case airuntime.TurnStatusCompleted:
+							return handleRootCompleted(outcome.Output)
+						case airuntime.TurnStatusFailed:
+							res, resumed, fErr := handleRootFailed(outcome.Code, outcome.Details)
+							if resumed {
+								reconnects = 0
+								continue watchLoop
+							}
+							return res, fErr
+						case airuntime.TurnStatusCancelled:
+							return handleRootCancelled()
+						}
+					}
+					continue watchLoop
+				}
+				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+				_ = syncNewMessages(cctx, "aborted")
+				ccancel()
+				finalStatus = "idle"
+				if ctx.Err() == nil {
+					finalStatus, finalErrMsg = "failed", wErr.Error()
+				}
+				return nil, wErr
+			}
+
+			evType, _ := ev["type"].(string)
+			convID, _ := ev["conversationId"].(string)
+			isChild := convID != "" && convID != solarisagent.RootConversationID
+			if evType != "" && evType != solarisagent.WatchEventTypeSnapshot {
+				reconnects = 0
+			}
+			teleTracker.IngestWatchEvent(ev)
+
+			switch evType {
+			case solarisagent.WatchEventTypeTurnStarted:
+				if isChild {
+					live.updateWorker(convID, "running", 1)
+				} else if tid, _ := ev["turnId"].(string); tid != "" {
+					anchor.ObserveTurnID(tid)
+				}
+
+			case solarisagent.WatchEventTypeDelta:
+				if isChild {
+					continue
+				}
+				kind, _ := ev["kind"].(string)
+				text, _ := ev["text"].(string)
+				live.appendDelta(kind, text)
+
+			case solarisagent.WatchEventTypeTool:
+				callRef, _ := ev["callRef"].(string)
+				info := map[string]any{
+					"call_ref": callRef,
+					"call_id":  ev["callId"],
+					"name":     ev["name"],
+					"status":   ev["status"],
+				}
+				if isChild {
+					info["conversation_id"] = convID
+					live.broadcast(LiveEvent{Type: "tool", ConversationID: convID, Data: info})
+					continue
+				}
+				live.updateTool(callRef, info)
+				if err := syncNewMessages(ctx, ""); err != nil {
+					cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+					_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+					ccancel()
+					finalStatus, finalErrMsg = "failed", err.Error()
+					return nil, err
+				}
+
+			case solarisagent.WatchEventTypeToolProgress:
+				callRef, _ := ev["callRef"].(string)
+				info := map[string]any{
+					"call_ref": callRef,
+					"name":     ev["name"],
+					"status":   "progress",
+					"summary":  ev["summary"],
+				}
+				if isChild {
+					info["conversation_id"] = convID
+					live.broadcast(LiveEvent{Type: "tool", ConversationID: convID, Data: info})
+					continue
+				}
+				live.updateTool(callRef, info)
+
+			case solarisagent.WatchEventTypeTaskBoard:
+				if isChild {
+					continue
+				}
+				board := map[string]any{
+					"rev":             ev["rev"],
+					"active_headline": ev["activeHeadline"],
+					"summary":         ev["summary"],
+					"items":           ev["items"],
+				}
+				live.updateTaskBoard(board)
+				if tb, tbErr := conv.TaskBoard(); tbErr == nil && tb != nil {
+					s.cacheTaskBoard(session.ID, tb)
+				}
+
+			case solarisagent.WatchEventTypeInteraction:
+				if inter, ok := ev["interaction"].(map[string]any); ok {
+					live.updateInteraction(inter)
+				}
+
+			case solarisagent.WatchEventTypeCompactionStarted:
+				if !isChild {
+					live.setCompacting(true)
+				}
+
+			case solarisagent.WatchEventTypeCompactionSettled:
+				if !isChild {
+					live.setCompacting(false)
+				}
+
+			case solarisagent.WatchEventTypeUsage:
+				if ue, ok := airuntime.ParseWatchUsageEvent(ev, feature, sid); ok {
+					pendingUsage.Add(airuntime.UsageTotals{
+						Input:      ue.Input,
+						Output:     ue.Output,
+						CacheRead:  ue.CacheRead,
+						CacheWrite: ue.CacheWrite,
+						Reasoning:  ue.Reasoning,
+						Calls:      1,
+					})
+					s.AIRuntime.EmitUsage(ue, nil)
+				}
+				if isChild {
+					continue
+				}
+				modelCalls++
+				if err := syncNewMessages(ctx, ""); err != nil {
+					cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+					_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+					ccancel()
+					finalStatus, finalErrMsg = "failed", err.Error()
+					return nil, err
+				}
+				if maxModelCalls > 0 && modelCalls >= maxModelCalls {
+					cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+					_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+					_ = syncNewMessages(cctx, "max_turns")
+					ccancel()
+					return &piruntime.Result{StopReason: "max_turns", Turns: modelCalls}, nil
+				}
+
+			case solarisagent.WatchEventTypeTurnCompleted:
+				if isChild {
+					live.updateWorker(convID, "completed", -1)
+					continue
+				}
+				return handleRootCompleted(ev["output"])
+
+			case solarisagent.WatchEventTypeTurnFailed:
+				if isChild {
+					live.updateWorker(convID, "failed", -1)
+					slog.Warn("大组并行子巡检员轮次失败", "session", session.ID, "conversation", convID, "code", ev["code"])
+					continue
+				}
+				code, _ := ev["code"].(string)
+				details, _ := ev["details"].(map[string]any)
+				res, resumed, fErr := handleRootFailed(code, details)
+				if resumed {
+					reconnects = 0
+					continue
+				}
+				return res, fErr
+
+			case solarisagent.WatchEventTypeTurnCancelled:
+				if isChild {
+					live.updateWorker(convID, "cancelled", -1)
+					continue
+				}
+				return handleRootCancelled()
+			}
+		}
+		break watchLoop
 	}
 
 	finalStatus, finalErrMsg = "failed", "Solaris 对话事件流提前结束"

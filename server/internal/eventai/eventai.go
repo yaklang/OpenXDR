@@ -262,7 +262,6 @@ func ExplainWithRuntime(ctx context.Context, rt *airuntime.Runtime, e *ent.Event
 		UserText:          user,
 		OutputSchema:      explanationSchema,
 		MaxOutputTokens:   8000,
-		Timeout:           2 * time.Minute,
 	})
 	if err != nil {
 		return Explanation{}, fmt.Errorf("模型调用失败：%w", err)

@@ -78,8 +78,9 @@ type Reviewer struct {
 	FallbackModels func() string
 	// FallbackEndpoints 外部备用服务商端点（绑定地址、密钥与模型）
 	FallbackEndpoints func() []modelroute.Endpoint
-	// Timeout 单次推理请求超时；非正值默认 60 秒
+	// Timeout 单次推理请求超时；非正值默认使用运行时配置或 60 秒
 	Timeout  time.Duration
+	Runtime  *airuntime.Runtime
 	Judge    Judge
 	Interval time.Duration
 	mu       sync.Mutex
@@ -108,6 +109,9 @@ func (r *Reviewer) llmTimeout() time.Duration {
 func (r *Reviewer) judgeTimeout() time.Duration {
 	if r != nil && r.Timeout > 0 {
 		return r.Timeout * 2
+	}
+	if r != nil && r.Runtime != nil {
+		return r.Runtime.RequestTimeout(context.Background()) * 2
 	}
 	return 90 * time.Second
 }
@@ -218,6 +222,7 @@ func NewWithRuntime(db *ent.Client, rt *airuntime.Runtime, model func() string) 
 	reviewer = &Reviewer{
 		DB:       db,
 		Model:    model,
+		Runtime:  rt,
 		Interval: 5 * time.Minute,
 		Judge: func(ctx context.Context, model, material string) (Decision, error) {
 			var validated Decision
@@ -237,7 +242,7 @@ func NewWithRuntime(db *ent.Client, rt *airuntime.Runtime, model func() string) 
 				PreferredModel:    model,
 				MaxOutputTokens:   8000,
 				MaxTurnModelCalls: 3,
-				Timeout:           reviewer.llmTimeout(),
+				Timeout:           reviewer.Timeout,
 				Validate: func(_ context.Context, raw any) (solarisagent.ValidationVerdict, error) {
 					b, mErr := json.Marshal(raw)
 					if mErr != nil {

@@ -607,3 +607,105 @@ func TestBuildCatalogNotConfiguredAndKeyless(t *testing.T) {
 		t.Fatalf("keyless enabled provider should return placeholder credential, got (%q, %v)", cred, err)
 	}
 }
+
+func TestCatalogTuningClampingAndRetryHotReload(t *testing.T) {
+	cat1 := BuildCatalog(Config{
+		BaseURL:               "http://127.0.0.1:11434/v1",
+		Model:                 "small-ctx",
+		ContextWindow:         32_768,
+		MaxOutputTokens:       4_096,
+		RequestTimeoutSeconds: 45,
+		MaxRetries:            new(0),
+	}, nil, "")
+	models, _ := cat1.Providers[0]["models"].([]map[string]any)
+	if len(models) != 1 || models[0]["contextTokens"] != uint64(32_768) || models[0]["maxOutputTokens"] != uint64(4_096) {
+		t.Fatalf("catalog model limits mismatch: %#v", models)
+	}
+	if got := cat1.ClampMaxOutputTokens("primary/small-ctx", 16_384); got != 4_096 {
+		t.Fatalf("expected ClampMaxOutputTokens=4096, got %d", got)
+	}
+	if got := cat1.ClampMaxOutputTokens("primary/small-ctx", 512); got != 512 {
+		t.Fatalf("expected ClampMaxOutputTokens=512, got %d", got)
+	}
+	if got := cat1.ClampMaxOutputTokens("primary/small-ctx", 0); got != 4_096 {
+		t.Fatalf("expected ClampMaxOutputTokens(0)=4096, got %d", got)
+	}
+
+	// 修改超时或重试次数须改变目录指纹，驱动 UpdateSurface 热更新。
+	cat2 := BuildCatalog(Config{
+		BaseURL:               "http://127.0.0.1:11434/v1",
+		Model:                 "small-ctx",
+		ContextWindow:         32_768,
+		MaxOutputTokens:       4_096,
+		RequestTimeoutSeconds: 90,
+		MaxRetries:            new(0),
+	}, nil, "")
+	if cat1.Fingerprint() == cat2.Fingerprint() {
+		t.Fatal("changing RequestTimeoutSeconds must change catalog fingerprint")
+	}
+	cat3 := BuildCatalog(Config{
+		BaseURL:               "http://127.0.0.1:11434/v1",
+		Model:                 "small-ctx",
+		ContextWindow:         32_768,
+		MaxOutputTokens:       4_096,
+		RequestTimeoutSeconds: 90,
+		MaxRetries:            new(2),
+	}, nil, "")
+	if cat2.Fingerprint() == cat3.Fingerprint() {
+		t.Fatal("changing MaxRetries must change catalog fingerprint")
+	}
+
+	// 验证 MaxOutputTokens 夹紧不会触发 Solaris invalid-sampling，且 MaxRetries 控制步内重试次数。
+	var hits atomic.Int32
+	var gotMaxOut atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		for _, k := range []string{"max_completion_tokens", "max_tokens"} {
+			if v, ok := body[k].(float64); ok && v > 0 {
+				gotMaxOut.Store(int64(v))
+			}
+		}
+		if hits.Add(1) == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"message":"temporary overload"}}`))
+			return
+		}
+		writeChatSubmitToolSSE(w, "call_retry_ok", `{"approve":true,"reason":"重试成功"}`, 50, 12, 0, 0)
+	}))
+	defer srv.Close()
+
+	rt, err := New(Options{
+		DataDir: t.TempDir(),
+		Config: func(context.Context) Config {
+			return Config{
+				BaseURL:               srv.URL,
+				Model:                 "m-cap",
+				ContextWindow:         16_384,
+				MaxOutputTokens:       1_024,
+				RequestTimeoutSeconds: 30,
+				MaxRetries:            new(1),
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	defer func() { _ = rt.Close(context.Background()) }()
+
+	res, err := RunStructured[auditVerdict](t.Context(), rt, StructuredRequest{
+		ProfileID:       "xdr-test-clamp-retry",
+		Feature:         "review",
+		SystemPrompt:    "审计员",
+		UserText:        "测试夹紧与重试",
+		OutputSchema:    auditSchema,
+		MaxOutputTokens: 16_384, // 远高于目录配置的 1024，必须被夹紧
+	})
+	if err != nil {
+		t.Fatalf("RunStructured with clamped maxOutputTokens and retry failed: %v", err)
+	}
+	if !res.Value.Approve || hits.Load() != 2 || gotMaxOut.Load() != 1_024 {
+		t.Fatalf("unexpected result: res=%+v hits=%d gotMaxOut=%d", res, hits.Load(), gotMaxOut.Load())
+	}
+}

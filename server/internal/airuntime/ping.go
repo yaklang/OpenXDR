@@ -29,10 +29,13 @@ func TestConnection(ctx context.Context, cfg Config, model string) (string, erro
 
 	// 仅保留目标模型与主端点，避免测试时静默切换到备用服务掩盖主配置错误。
 	testCfg := Config{
-		BaseURL:  cfg.BaseURL,
-		Protocol: NormalizeProtocol(cfg.Protocol),
-		APIKey:   cfg.APIKey,
-		Model:    model,
+		BaseURL:               cfg.BaseURL,
+		Protocol:              NormalizeProtocol(cfg.Protocol),
+		APIKey:                cfg.APIKey,
+		Model:                 model,
+		ContextWindow:         cfg.ContextWindow,
+		MaxOutputTokens:       cfg.MaxOutputTokens,
+		RequestTimeoutSeconds: cfg.RequestTimeoutSeconds,
 	}
 	rt, err := New(Options{
 		DataDir: dir,
@@ -50,16 +53,17 @@ func TestConnection(ctx context.Context, cfg Config, model string) (string, erro
 		_ = rt.Close(cctx)
 	}()
 
-	srv, _, err := rt.ensureServer(ctx, nil)
+	srv, cat, err := rt.ensureServer(ctx, nil)
 	if err != nil {
 		return "", err
 	}
+	modelKey := CatalogKey(PrimaryProviderID, model)
 	sess, err := srv.CreateSession(ctx, solarisagent.CreateSessionOptions{
 		SessionID:       "ping",
 		ProfileID:       DefaultProfileID,
-		Model:           CatalogKey(PrimaryProviderID, model),
+		Model:           modelKey,
 		HasModel:        true,
-		MaxOutputTokens: solarisagent.Set(uint64(64)),
+		MaxOutputTokens: solarisagent.Set(cat.ClampMaxOutputTokens(modelKey, 64)),
 	})
 	if err != nil {
 		return "", err
@@ -70,7 +74,7 @@ func TestConnection(ctx context.Context, cfg Config, model string) (string, erro
 		_ = sess.Close(cctx)
 	}()
 
-	ws, err := sess.Watch(ctx, solarisagent.WatchOptions{ConversationID: solarisagent.RootConversationID})
+	ws, err := sess.Watch(ctx, BackgroundWatchOptions(solarisagent.RootConversationID))
 	if err != nil {
 		return "", err
 	}

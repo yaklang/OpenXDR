@@ -12,6 +12,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 )
@@ -40,9 +41,12 @@ const (
 
 	// DefaultContextTokens 模型目录默认上下文窗口（供 Solaris 预算估算与工具输出自适应裁切）。
 	DefaultContextTokens uint64 = 128_000
-	// DefaultMaxOutputTokens 模型目录默认单次最大输出上限，对齐 PI_MAX_OUTPUT_TOKENS 最大值（65536），
-	// 各画像按需通过 Profile.Models.MaxOutputTokens 独立收紧实际发送值。
-	DefaultMaxOutputTokens uint64 = 65_536
+	// DefaultMaxOutputTokens 模型目录默认单次最大输出上限，与控制台/环境变量默认最大输出对齐。
+	DefaultMaxOutputTokens uint64 = 32_768
+	// DefaultRequestTimeoutSeconds 默认单次模型请求超时（秒）。
+	DefaultRequestTimeoutSeconds = 300
+	// DefaultMaxRetries 默认瞬时故障步内重试次数（不含首次请求；对应 Solaris MaxAttempts = DefaultMaxRetries + 1）。
+	DefaultMaxRetries = 2
 )
 
 // ErrNotConfigured 当前既未配置主服务也没有可用的备用推理服务。
@@ -72,14 +76,19 @@ type ProviderConfig struct {
 
 // Config 运行时所需的模型路由与凭据快照（由宿主从 aiconf.Config 投影传入）。
 type Config struct {
-	BaseURL         string
-	Protocol        string
-	APIKey          string
-	Model           string
-	PiModel         string
-	FallbackModels  string
-	ReasoningEffort string
-	Providers       []ProviderConfig
+	BaseURL               string
+	Protocol              string
+	APIKey                string
+	Model                 string
+	PiModel               string
+	FallbackModels        string
+	ReasoningEffort       string
+	ContextWindow         uint64
+	MaxOutputTokens       uint64
+	RequestTimeoutSeconds int
+	// MaxRetries 瞬时故障步内重试次数；nil 使用默认策略，0 表示不重试。
+	MaxRetries *int
+	Providers  []ProviderConfig
 }
 
 // ExtraModel 运行时按需补充进目录的额外模型（如 AI_VISION_MODEL 或历史会话绑定模型）。
@@ -92,16 +101,22 @@ type ExtraModel struct {
 
 // Catalog 由当前 aiconf.Config 推导出的不可变 Solaris 服务商目录与内存凭据映射。
 type Catalog struct {
-	Providers       []map[string]any
-	AllModels       []string
-	DefaultModel    string
-	DefaultPiModel  string
-	ReasoningEffort string
+	Providers             []map[string]any
+	AllModels             []string
+	DefaultModel          string
+	DefaultPiModel        string
+	ReasoningEffort       string
+	ContextWindow         uint64
+	MaxOutputTokens       uint64
+	RequestTimeoutSeconds int
+	MaxRetries            *int
 	// creds 仅存内存，由 ResolveCredential 实时读取，不参与 Fingerprint 与日志输出。
 	creds map[string]credEntry
 	// modelOwners 记录每个原始模型名对应的目录键（按优先级排列），便于将 session.Model 路由到所属服务商。
 	modelOwners map[string][]string
-	fingerprint string
+	// modelMaxOutput 记录每个完整目录键的最大输出上限，用于在发起会话前夹紧请求值，避免触发 Solaris invalid-sampling。
+	modelMaxOutput map[string]uint64
+	fingerprint    string
 }
 
 type credEntry struct {
@@ -121,6 +136,45 @@ func (c Catalog) Fingerprint() string {
 // HasModel 报告完整 Solaris 目录键（<providerId>/<modelId>）是否存在于当前目录。
 func (c Catalog) HasModel(catalogKey string) bool {
 	return slices.Contains(c.AllModels, catalogKey)
+}
+
+// EffectiveContextWindow 返回生效的默认上下文窗口（token）。
+func (c Catalog) EffectiveContextWindow() uint64 {
+	return cmp.Or(c.ContextWindow, DefaultContextTokens)
+}
+
+// EffectiveMaxOutputTokens 返回生效的默认最大输出（token）。
+func (c Catalog) EffectiveMaxOutputTokens() uint64 {
+	return cmp.Or(c.MaxOutputTokens, DefaultMaxOutputTokens)
+}
+
+// EffectiveRequestTimeout 返回生效的默认单次请求超时时长。
+func (c Catalog) EffectiveRequestTimeout() time.Duration {
+	secs := c.RequestTimeoutSeconds
+	if secs <= 0 {
+		secs = DefaultRequestTimeoutSeconds
+	}
+	return time.Duration(secs) * time.Second
+}
+
+// EffectiveMaxRetries 返回生效的步内瞬时故障重试次数（0 表示不重试）。
+func (c Catalog) EffectiveMaxRetries() int {
+	if c.MaxRetries == nil {
+		return DefaultMaxRetries
+	}
+	return min(max(*c.MaxRetries, 0), int(solarisagent.MaxModelRetryMaxAttempts)-1)
+}
+
+// ClampMaxOutputTokens 按目标模型目录上限夹紧单次请求的最大输出 token；requested==0 时返回目录默认值。
+func (c Catalog) ClampMaxOutputTokens(modelKey string, requested uint64) uint64 {
+	limit := c.EffectiveMaxOutputTokens()
+	if m, ok := c.modelMaxOutput[modelKey]; ok && m > 0 {
+		limit = m
+	}
+	if requested == 0 {
+		return limit
+	}
+	return max(uint64(1), min(requested, limit))
 }
 
 // ResolveCredential 按 credentialRef 从内存目录解析密钥；未知引用返回错误（Fail-Closed）。
@@ -167,10 +221,25 @@ type CandidateOptions struct {
 // BuildCatalog 将 Config 与可选额外模型构建为 Solaris Provider 目录。
 // 始终保证主服务与每套备用服务拥有独立 providerId 与独立 credentialRef，绝不跨服务复用密钥。
 func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catalog {
+	defaultCtx := cmp.Or(cfg.ContextWindow, DefaultContextTokens)
+	defaultMaxOut := cmp.Or(cfg.MaxOutputTokens, DefaultMaxOutputTokens)
+	reqTimeoutSecs := cfg.RequestTimeoutSeconds
+	if reqTimeoutSecs <= 0 {
+		reqTimeoutSecs = DefaultRequestTimeoutSeconds
+	}
+	var maxRetries *int
+	if cfg.MaxRetries != nil {
+		maxRetries = new(min(max(*cfg.MaxRetries, 0), int(solarisagent.MaxModelRetryMaxAttempts)-1))
+	}
 	cat := Catalog{
-		ReasoningEffort: strings.TrimSpace(cfg.ReasoningEffort),
-		creds:           make(map[string]credEntry),
-		modelOwners:     make(map[string][]string),
+		ReasoningEffort:       strings.TrimSpace(cfg.ReasoningEffort),
+		ContextWindow:         defaultCtx,
+		MaxOutputTokens:       defaultMaxOut,
+		RequestTimeoutSeconds: reqTimeoutSecs,
+		MaxRetries:            maxRetries,
+		creds:                 make(map[string]credEntry),
+		modelOwners:           make(map[string][]string),
+		modelMaxOutput:        make(map[string]uint64),
 	}
 
 	type providerDraft struct {
@@ -204,8 +273,8 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 		d.modelSpecs[m] = ExtraModel{
 			ProviderID:      d.id,
 			ModelID:         m,
-			ContextTokens:   cmp.Or(ctxTokens, DefaultContextTokens),
-			MaxOutputTokens: cmp.Or(maxOut, DefaultMaxOutputTokens),
+			ContextTokens:   cmp.Or(ctxTokens, defaultCtx),
+			MaxOutputTokens: cmp.Or(maxOut, defaultMaxOut),
 		}
 		d.modelOrder = append(d.modelOrder, m)
 	}
@@ -297,10 +366,12 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 		models := make([]map[string]any, 0, len(d.modelOrder))
 		for _, mid := range d.modelOrder {
 			spec := d.modelSpecs[mid]
+			ctxTokens := cmp.Or(spec.ContextTokens, defaultCtx)
+			maxOutTokens := cmp.Or(spec.MaxOutputTokens, defaultMaxOut)
 			entry := map[string]any{
 				"id":               mid,
-				"contextTokens":    cmp.Or(spec.ContextTokens, DefaultContextTokens),
-				"maxOutputTokens":  cmp.Or(spec.MaxOutputTokens, DefaultMaxOutputTokens),
+				"contextTokens":    ctxTokens,
+				"maxOutputTokens":  maxOutTokens,
 				"inputModalities":  []string{"text", "image"},
 				"reasoningEfforts": slices.Clone(solarisagent.ReasoningEfforts),
 			}
@@ -308,6 +379,7 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 			key := CatalogKey(d.id, mid)
 			cat.AllModels = append(cat.AllModels, key)
 			cat.modelOwners[mid] = append(cat.modelOwners[mid], key)
+			cat.modelMaxOutput[key] = maxOutTokens
 		}
 
 		scheme := "bearer"
@@ -343,8 +415,21 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 		cat.DefaultPiModel = cat.DefaultModel
 	}
 
-	// 6. 计算不含密钥的目录指纹
-	raw, _ := json.Marshal(cat.Providers)
+	// 6. 计算不含密钥的目录与运行限制指纹（含超时与重试次数，确保控制台修改后立即触发 UpdateSurface）
+	fpPayload := struct {
+		Providers             []map[string]any `json:"providers"`
+		ContextWindow         uint64           `json:"contextWindow"`
+		MaxOutputTokens       uint64           `json:"maxOutputTokens"`
+		RequestTimeoutSeconds int              `json:"requestTimeoutSeconds"`
+		MaxRetries            int              `json:"maxRetries"`
+	}{
+		Providers:             cat.Providers,
+		ContextWindow:         cat.ContextWindow,
+		MaxOutputTokens:       cat.MaxOutputTokens,
+		RequestTimeoutSeconds: cat.RequestTimeoutSeconds,
+		MaxRetries:            cat.EffectiveMaxRetries(),
+	}
+	raw, _ := json.Marshal(fpPayload)
 	sum := sha256.Sum256(raw)
 	cat.fingerprint = hex.EncodeToString(sum[:])
 

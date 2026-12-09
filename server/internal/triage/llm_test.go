@@ -91,3 +91,34 @@ func TestTemplateNoThinking(t *testing.T) {
 		}
 	}
 }
+
+func TestLLMDynamicTimeoutRetriesAndMaxOutputClamp(t *testing.T) {
+	attempts := 0
+	var gotMaxTokens float64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotMaxTokens, _ = body["max_tokens"].(float64)
+		attempts++
+		if attempts == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+
+	l := NewLLM(srv.URL, "qwen3", "", 0)
+	l.MaxTokens = 16384
+	l.MaxOutputTokens = func() int { return 2048 }
+	l.RequestTimeout = func() time.Duration { return 5 * time.Second }
+	l.MaxRetries = func() int { return 1 }
+
+	msg, err := l.Chat(t.Context(), []Message{{Role: "user", Content: "hi"}}, nil)
+	if err != nil {
+		t.Fatalf("expected retry to succeed: %v", err)
+	}
+	if msg.Content != "ok" || attempts != 2 || gotMaxTokens != 2048 || l.Timeout() != 5*time.Second {
+		t.Fatalf("unexpected behavior: content=%q attempts=%d max_tokens=%v timeout=%v", msg.Content, attempts, gotMaxTokens, l.Timeout())
+	}
+}

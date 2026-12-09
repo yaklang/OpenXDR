@@ -482,9 +482,12 @@ func executeSolarisTriageTool(ctx context.Context, name string, args any, toolCt
 	return enriched, nil
 }
 
-func (e *Engine) triageAttemptTimeout() time.Duration {
+func (e *Engine) triageAttemptTimeout(cat airuntime.Catalog) time.Duration {
 	if e.AttemptTimeout > 0 {
 		return e.AttemptTimeout
+	}
+	if cat.RequestTimeoutSeconds > 0 {
+		return max(cat.EffectiveRequestTimeout(), 180*time.Second)
 	}
 	if e.LLM != nil {
 		return max(e.LLM.Timeout(), 180*time.Second)
@@ -524,7 +527,7 @@ func (e *Engine) investigateWithSolaris(
 		profileID = profileTriageComposite
 	}
 	effort := strings.TrimSpace(cat.ReasoningEffort)
-	timeout := e.triageAttemptTimeout()
+	timeout := e.triageAttemptTimeout(cat)
 	tryReuse := trigger == "autonomy_followup" && inc.TriageFailures == 0 && len(inc.AiVerdict) > 0
 
 	var lastErr error
@@ -539,6 +542,7 @@ func (e *Engine) investigateWithSolaris(
 			return "", "", "", err
 		}
 
+		maxOut := cat.ClampMaxOutputTokens(modelKey, triageMaxOutputTokens)
 		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 		resAnswer, resVerdictLabel, hasQuestions, failure, runErr := e.runOneSolarisTriageAttempt(
 			attemptCtx,
@@ -547,6 +551,7 @@ func (e *Engine) investigateWithSolaris(
 			profileID,
 			modelKey,
 			effort,
+			maxOut,
 			incidentContext,
 			runID,
 			tryReuse && idx == 0,
@@ -625,6 +630,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 	profileID string,
 	modelKey string,
 	effort string,
+	maxOut uint64,
 	incidentContext string,
 	runID string,
 	tryReuse bool,
@@ -705,11 +711,21 @@ func (e *Engine) runOneSolarisTriageAttempt(
 				sess = existing
 				reused = true
 				ledger.RestoreFromVerdict(inc.AiVerdict)
-				// 若模型已切换，先同步当前候选模型到根对话。
+				// 若模型或输出上限已变更，先同步到根对话。
 				binding, _ := snap["activeBinding"].(map[string]any)
 				boundModel, _ := binding["model"].(string)
-				if boundModel != modelKey {
-					_, _ = rootConv.Configure(runCtx, solarisagent.ConfigureConversationPatch{Model: modelKey})
+				boundMaxOut := uint64(0)
+				if rawMax, ok := binding["maxOutputTokens"].(float64); ok && rawMax > 0 {
+					boundMaxOut = uint64(rawMax)
+				}
+				if boundModel != modelKey || boundMaxOut != maxOut {
+					patch := solarisagent.ConfigureConversationPatch{
+						MaxOutputTokens: solarisagent.Set(maxOut),
+					}
+					if boundModel != modelKey {
+						patch.Model = modelKey
+					}
+					_, _ = rootConv.Configure(runCtx, patch)
 				}
 			} else {
 				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -729,7 +745,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 			ProfileID:       profileID,
 			Model:           modelKey,
 			HasModel:        true,
-			MaxOutputTokens: solarisagent.Set(triageMaxOutputTokens),
+			MaxOutputTokens: solarisagent.Set(maxOut),
 			Metadata: map[string]any{
 				"incident_id":  inc.ID.String(),
 				"evidence_key": IncidentEvidenceKey(inc),
@@ -789,12 +805,19 @@ func (e *Engine) runOneSolarisTriageAttempt(
 	e.upsertSessionBinding(runCtx, inc.ID, groupID, "triage", sid, IncidentEvidenceKey(inc), profileID, airuntime.DisplayModel(modelKey), aisessionbinding.StatusActive)
 	bindingRegistered = true
 
-	// 订阅会话级事件流（ConversationID="" 覆盖主协调者与所有委派子专家）。
-	ws, err := sess.Watch(runCtx, solarisagent.WatchOptions{ConversationID: ""})
+	// 订阅会话级事件流（ConversationID="" 覆盖主协调者与所有委派子专家；研判不消费逐字 delta）。
+	watchOpts := airuntime.BackgroundWatchOptions("")
+	anchor := airuntime.CaptureTurnAnchor(sess, solarisagent.RootConversationID)
+
+	ws, err := sess.Watch(runCtx, watchOpts)
 	if err != nil {
 		return "", "", false, nil, err
 	}
-	defer ws.Close()
+	defer func() {
+		if ws != nil {
+			_ = ws.Close()
+		}
+	}()
 
 	turnStart := time.Now()
 	if reused {
@@ -802,15 +825,19 @@ func (e *Engine) runOneSolarisTriageAttempt(
 		if !strings.HasPrefix(incidentContext, copilotFollowupPrefix) {
 			followupMsg = "自治跟进复查触发（同一证据版本内上下文已刷新）。请结合既有调查记录与下方最新状态核查是否存在已回答的总控问题、新回执或可补齐证据，完成后调用 submit_turn_output 输出更新后的完整研判结论：\n\n" + incidentContext
 		}
-		if _, err := sess.PostToInbox(runCtx, solarisagent.PostToInboxOptions{
+		pRes, pErr := sess.PostToInbox(runCtx, solarisagent.PostToInboxOptions{
 			ConversationID: solarisagent.RootConversationID,
 			Source:         "triage_followup",
 			Content:        followupMsg,
 			Wake:           solarisagent.PostToInboxWakeAlways,
 			RequestID:      runID,
 			HasRequestID:   runID != "",
-		}); err != nil {
-			return "", "", false, nil, err
+		})
+		if pErr != nil {
+			return "", "", false, nil, pErr
+		}
+		if pRes != nil {
+			anchor.ObserveTurnID(pRes.TurnID)
 		}
 	} else {
 		behaviors := []solarisagent.DirectiveBehavior{solarisagent.BehaviorMessage(incidentContext)}
@@ -819,91 +846,150 @@ func (e *Engine) runOneSolarisTriageAttempt(
 		} else {
 			behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Clear[string]()))
 		}
-		if _, err := sess.Directive(runCtx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
+		dRes, dErr := sess.Directive(runCtx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
 			Control:   solarisagent.DirectiveFollowUp,
 			Behaviors: behaviors,
-		}); err != nil {
-			return "", "", false, nil, err
+		})
+		if dErr != nil {
+			return "", "", false, nil, dErr
+		}
+		if dRes != nil {
+			anchor.ObserveTurnID(dRes.TurnID)
 		}
 	}
 
-	for ev, wErr := range ws.Events(runCtx) {
-		if wErr != nil {
-			cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-			ccancel()
-			if scopeErr := active.getScopeErr(); scopeErr != nil {
-				return "", "", false, nil, scopeErr
-			}
-			return "", "", false, nil, wErr
+	finishRootCompleted := func(rawOutput any) (string, string, bool, *airuntime.FailureInfo, error) {
+		timing.addModelDuration(max(0, time.Since(turnStart).Milliseconds()-timing.snapshot().toolMS))
+		outMap := normalizeJSONMap(rawOutput)
+		// 兜底确保所有已收集的子专家摘要与总控问题引用落入最终结论。
+		if qs := ledger.Questions(); len(qs) > 0 {
+			outMap["controller_questions"] = qs
 		}
-		evType, _ := ev["type"].(string)
-		convID, _ := ev["conversationId"].(string)
-		tracker.IngestWatchEvent(ev)
+		if sfs := ledger.Specialists(); len(sfs) > 0 {
+			outMap["specialist_findings"] = sfs
+		}
+		encoded, mErr := json.Marshal(outMap)
+		if mErr != nil {
+			return "", "", false, nil, mErr
+		}
+		if ga := active.getGateAudit(); ga != nil {
+			mctx, mcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_, _ = sess.UpdateMetadata(mctx, map[string]any{"gate_audit": ga})
+			mcancel()
+		}
+		lbl, _ := outMap["verdict"].(string)
+		keepOnExit = true
+		return string(encoded), lbl, len(ledger.Questions()) > 0, nil, nil
+	}
 
-		switch evType {
-		case solarisagent.WatchEventTypeUsage:
-			if ue, ok := airuntime.ParseWatchUsageEvent(ev, "triage", sid); ok {
-				timing.addUsage(int(ue.Input), int(ue.Output), int(ue.CacheRead), int(ue.CacheWrite), int(ue.Reasoning), 1)
-				e.Runtime.EmitUsage(ue, nil)
-			}
+	finishRootFailed := func(code string, details map[string]any) (string, string, bool, *airuntime.FailureInfo, error) {
+		if scopeErr := active.getScopeErr(); scopeErr != nil {
+			return "", "", false, nil, scopeErr
+		}
+		info := airuntime.ClassifyTurnFailure(code, details)
+		return "", "", false, &info, errors.New(info.Error())
+	}
 
-		case solarisagent.WatchEventTypeTurnCompleted:
-			if convID != "" && convID != solarisagent.RootConversationID {
-				// 委派子专家完成：记录摘要并计入 delegation_count。
-				if sf, ok := decodeSpecialistFinding(convID, ev["output"]); ok {
-					ledger.RecordSpecialist(sf)
-					timing.addDelegation()
+	finishRootCancelled := func() (string, string, bool, *airuntime.FailureInfo, error) {
+		if scopeErr := active.getScopeErr(); scopeErr != nil {
+			return "", "", false, nil, scopeErr
+		}
+		return "", "", false, nil, context.Canceled
+	}
+
+	reconnects := 0
+watchLoop:
+	for {
+		for ev, wErr := range ws.Events(runCtx) {
+			if wErr != nil {
+				if airuntime.IsSlowObserverError(wErr) && runCtx.Err() == nil && reconnects < airuntime.DefaultMaxSlowObserverReconnects {
+					reconnects++
+					slog.Warn("安全研判 WatchStream 触发 slow-observer，重建订阅并对账轮次状态",
+						"incident", inc.ID,
+						"session", sid,
+						"reconnect", reconnects,
+					)
+					_ = ws.Close()
+					ws = nil
+					nextWS, reErr := sess.Watch(runCtx, watchOpts)
+					if reErr != nil {
+						cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+						ccancel()
+						if scopeErr := active.getScopeErr(); scopeErr != nil {
+							return "", "", false, nil, scopeErr
+						}
+						return "", "", false, nil, reErr
+					}
+					ws = nextWS
+					if outcome, oErr := airuntime.InspectTurnOutcome(sess, anchor); oErr == nil && outcome.Settled() {
+						switch outcome.Status {
+						case airuntime.TurnStatusCompleted:
+							return finishRootCompleted(outcome.Output)
+						case airuntime.TurnStatusFailed:
+							return finishRootFailed(outcome.Code, outcome.Details)
+						case airuntime.TurnStatusCancelled:
+							return finishRootCancelled()
+						}
+					}
+					continue watchLoop
 				}
-				continue
+				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+				ccancel()
+				if scopeErr := active.getScopeErr(); scopeErr != nil {
+					return "", "", false, nil, scopeErr
+				}
+				return "", "", false, nil, wErr
 			}
+			evType, _ := ev["type"].(string)
+			convID, _ := ev["conversationId"].(string)
+			if evType != "" && evType != solarisagent.WatchEventTypeSnapshot {
+				reconnects = 0
+			}
+			tracker.IngestWatchEvent(ev)
 
-			// 主协调者完成：将服务端归一化后的结构化结论序列化。
-			timing.addModelDuration(max(0, time.Since(turnStart).Milliseconds()-timing.snapshot().toolMS))
-			outMap := normalizeJSONMap(ev["output"])
-			// 兜底确保所有已收集的子专家摘要与总控问题引用落入最终结论。
-			if qs := ledger.Questions(); len(qs) > 0 {
-				outMap["controller_questions"] = qs
-			}
-			if sfs := ledger.Specialists(); len(sfs) > 0 {
-				outMap["specialist_findings"] = sfs
-			}
-			encoded, mErr := json.Marshal(outMap)
-			if mErr != nil {
-				return "", "", false, nil, mErr
-			}
-			if ga := active.getGateAudit(); ga != nil {
-				mctx, mcancel := context.WithTimeout(context.Background(), 3*time.Second)
-				_, _ = sess.UpdateMetadata(mctx, map[string]any{"gate_audit": ga})
-				mcancel()
-			}
-			lbl, _ := outMap["verdict"].(string)
-			keepOnExit = true
-			return string(encoded), lbl, len(ledger.Questions()) > 0, nil, nil
+			switch evType {
+			case solarisagent.WatchEventTypeTurnStarted:
+				if convID == "" || convID == solarisagent.RootConversationID {
+					anchor.ObserveTurnID(strVal(ev["turnId"]))
+				}
 
-		case solarisagent.WatchEventTypeTurnFailed:
-			if convID != "" && convID != solarisagent.RootConversationID {
-				// 单个子专家失败不直接击穿主协调者，主协调者可通过 observe 感知失败并继续研判。
-				slog.Warn("复合研判子专家轮次失败", "incident", inc.ID, "conversation", convID, "code", ev["code"])
-				continue
-			}
-			if scopeErr := active.getScopeErr(); scopeErr != nil {
-				return "", "", false, nil, scopeErr
-			}
-			code, _ := ev["code"].(string)
-			details, _ := ev["details"].(map[string]any)
-			info := airuntime.ClassifyTurnFailure(code, details)
-			return "", "", false, &info, errors.New(info.Error())
+			case solarisagent.WatchEventTypeUsage:
+				if ue, ok := airuntime.ParseWatchUsageEvent(ev, "triage", sid); ok {
+					timing.addUsage(int(ue.Input), int(ue.Output), int(ue.CacheRead), int(ue.CacheWrite), int(ue.Reasoning), 1)
+					e.Runtime.EmitUsage(ue, nil)
+				}
 
-		case solarisagent.WatchEventTypeTurnCancelled:
-			if convID != "" && convID != solarisagent.RootConversationID {
-				continue
+			case solarisagent.WatchEventTypeTurnCompleted:
+				if convID != "" && convID != solarisagent.RootConversationID {
+					// 委派子专家完成：记录摘要并计入 delegation_count。
+					if sf, ok := decodeSpecialistFinding(convID, ev["output"]); ok {
+						ledger.RecordSpecialist(sf)
+						timing.addDelegation()
+					}
+					continue
+				}
+				return finishRootCompleted(ev["output"])
+
+			case solarisagent.WatchEventTypeTurnFailed:
+				if convID != "" && convID != solarisagent.RootConversationID {
+					// 单个子专家失败不直接击穿主协调者，主协调者可通过 observe 感知失败并继续研判。
+					slog.Warn("复合研判子专家轮次失败", "incident", inc.ID, "conversation", convID, "code", ev["code"])
+					continue
+				}
+				code, _ := ev["code"].(string)
+				details, _ := ev["details"].(map[string]any)
+				return finishRootFailed(code, details)
+
+			case solarisagent.WatchEventTypeTurnCancelled:
+				if convID != "" && convID != solarisagent.RootConversationID {
+					continue
+				}
+				return finishRootCancelled()
 			}
-			if scopeErr := active.getScopeErr(); scopeErr != nil {
-				return "", "", false, nil, scopeErr
-			}
-			return "", "", false, nil, context.Canceled
 		}
+		break watchLoop
 	}
 
 	if scopeErr := active.getScopeErr(); scopeErr != nil {

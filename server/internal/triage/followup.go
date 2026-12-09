@@ -56,20 +56,20 @@ type ForkSeedResult struct {
 	SeedContext     string `json:"seedContext"`
 }
 
-func (e *Engine) resolveSessionCandidates(ctx context.Context, solarisSessionID string) ([]string, error) {
+func (e *Engine) resolveSessionCandidates(ctx context.Context, solarisSessionID string) ([]string, airuntime.Catalog, error) {
 	preferPi := strings.HasPrefix(strings.TrimSpace(solarisSessionID), "chat-")
-	cands, _, err := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: preferPi})
+	cands, cat, err := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: preferPi})
 	if err == nil && len(cands) > 0 {
-		return cands, nil
+		return cands, cat, nil
 	}
-	fallback, _, fbErr := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: !preferPi})
+	fallback, fbCat, fbErr := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: !preferPi})
 	if fbErr == nil && len(fallback) > 0 {
-		return fallback, nil
+		return fallback, fbCat, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, airuntime.Catalog{}, err
 	}
-	return nil, fbErr
+	return nil, airuntime.Catalog{}, fbErr
 }
 
 // ProbeSession 对本地持久化 Solaris 会话的指定对话（main 或子专家）执行零污染只读 Probe，
@@ -84,7 +84,7 @@ func (e *Engine) ProbeSession(ctx context.Context, solarisSessionID, conversatio
 	if err := ensureSolarisSurface(e.Runtime); err != nil {
 		return ProbeResult{}, err
 	}
-	cands, err := e.resolveSessionCandidates(ctx, solarisSessionID)
+	cands, cat, err := e.resolveSessionCandidates(ctx, solarisSessionID)
 	if err != nil {
 		return ProbeResult{}, err
 	}
@@ -107,7 +107,7 @@ func (e *Engine) ProbeSession(ctx context.Context, solarisSessionID, conversatio
 	res, err := sess.RunProbe(ctx, cid, solarisagent.ProbeOptions{
 		Prompt:          prompt,
 		Model:           modelKey,
-		MaxOutputTokens: solarisagent.Set(uint64(4096)),
+		MaxOutputTokens: solarisagent.Set(cat.ClampMaxOutputTokens(modelKey, 4096)),
 	})
 	if err != nil {
 		return ProbeResult{}, fmt.Errorf("只读追问失败: %w", err)
@@ -152,7 +152,7 @@ func (e *Engine) ForkSeedSession(ctx context.Context, sourceSolarisSessionID, ta
 	_, _ = forked.Rebind(ctx, solarisagent.RebindOptions{})
 
 	seed := ""
-	if cands, cErr := e.resolveSessionCandidates(ctx, sourceSolarisSessionID); cErr == nil && len(cands) > 0 {
+	if cands, cat, cErr := e.resolveSessionCandidates(ctx, sourceSolarisSessionID); cErr == nil && len(cands) > 0 {
 		probePrompt := "请用不超过 15 行极其精炼的要点交接给后续安全调查员：\n" +
 			"1) 原研判已确认的关键主机、进程血缘、告警事件 ID、已查 evidence_id 与核心结论；\n" +
 			"2) 仍未核实的证据缺口或待跟进疑点（不要重复已确认内容）；\n" +
@@ -163,7 +163,7 @@ func (e *Engine) ForkSeedSession(ctx context.Context, sourceSolarisSessionID, ta
 		if res, pErr := forked.RunProbe(ctx, solarisagent.RootConversationID, solarisagent.ProbeOptions{
 			Prompt:          probePrompt,
 			Model:           cands[0],
-			MaxOutputTokens: solarisagent.Set(uint64(2048)),
+			MaxOutputTokens: solarisagent.Set(cat.ClampMaxOutputTokens(cands[0], 2048)),
 		}); pErr == nil {
 			seed = strings.TrimSpace(res.Output.Text)
 		}
@@ -270,7 +270,7 @@ func (e *Engine) FollowupIncident(
 	followupMaterial := copilotFollowupMaterial(actor, feedback, context_)
 
 	timing := &runTiming{}
-	attemptCtx, cancel := context.WithTimeout(ctx, worker.triageAttemptTimeout())
+	attemptCtx, cancel := context.WithTimeout(ctx, worker.triageAttemptTimeout(cat))
 	defer cancel()
 
 	// 尝试原地复用已归档会话；若已被清理则自动基于完整上下文新建修订会话。
@@ -281,6 +281,7 @@ func (e *Engine) FollowupIncident(
 		profileID,
 		cands[0],
 		strings.TrimSpace(cat.ReasoningEffort),
+		cat.ClampMaxOutputTokens(cands[0], triageMaxOutputTokens),
 		followupMaterial,
 		"copilot-followup-"+uuid.NewString()[:8],
 		true,

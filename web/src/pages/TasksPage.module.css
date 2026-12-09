@@ -1,0 +1,207 @@
+/* TasksPage running task live detail surface */
+
+.panel {
+  margin-top: 14px;
+  padding: 13px 15px;
+  border-radius: 15px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-success) 26%, var(--ant-color-border-secondary));
+  background: color-mix(in srgb, var(--ant-color-success) 7%, var(--ant-color-bg-container));
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.headLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.headRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.modelChip {
+  flex: none;
+  font-family: var(--ant-font-family-code);
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text-tertiary);
+}
+
+.segTrack {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.segBar {
+  flex: 1 1 0;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ant-color-fill-secondary);
+  overflow: hidden;
+  position: relative;
+}
+
+.segBar[data-state="done"] {
+  background: var(--ant-color-success);
+}
+
+.segBar[data-state="active"] {
+  background: color-mix(in srgb, var(--ant-color-primary) 26%, var(--ant-color-fill-secondary));
+}
+
+.segBar[data-state="active"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--ant-color-primary);
+  animation: taskPulseBar 1.5s ease-in-out infinite;
+}
+
+.metaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.headline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ant-color-text);
+}
+
+.headlineText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progressNote {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subAgentRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.subAgentChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ant-color-fill-tertiary);
+  color: var(--ant-color-text-secondary);
+  font-size: 11.5px;
+}
+
+.boardList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ant-color-bg-container) 70%, transparent);
+  border: 1px solid var(--ant-color-border-secondary);
+}
+
+.boardItem {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  min-width: 0;
+}
+
+.boardItem[data-state="active"] {
+  color: var(--ant-color-text);
+  font-weight: 500;
+}
+
+.boardItem[data-state="done"] {
+  opacity: 0.72;
+}
+
+.boardDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ant-color-text-quaternary);
+}
+
+.stepList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stepRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  min-width: 0;
+}
+
+.stepRow[data-active="true"] {
+  color: var(--ant-color-text);
+  font-weight: 500;
+}
+
+.stepLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes taskPulseBar {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segBar[data-state="active"]::after {
+    animation: none;
+  }
+}

@@ -119,7 +119,6 @@ func (s *Service) AnalyzeDocument(ctx context.Context, doc Document, actor, grou
 			SystemPrompt:    extractionPrompt,
 			OutputSchema:    extractionSchema,
 			MaxOutputTokens: 16384,
-			Timeout:         180 * time.Second,
 		}
 		if len(doc.Images) > 0 {
 			if vm := strings.TrimSpace(s.VisionModel); vm != "" {

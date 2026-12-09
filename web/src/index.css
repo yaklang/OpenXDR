@@ -592,7 +592,8 @@ code {
 .app-header {
   position: sticky;
   top: 0;
-  z-index: 20;
+  /* 高于 Ant Design 6 粘性表头 calc(var(--columns-count) * 2 + 3)，低于 CopilotDrawer (955/960) 与全局弹层 (1000+) */
+  z-index: 900;
   display: flex;
   align-items: center;
   gap: 10px;

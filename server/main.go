@@ -167,9 +167,7 @@ func main() {
 		})
 	}
 	suppressionReviewer := startSuppressionReview(ctx, db, client, suppressions, rules, conf, aiRT)
-	reviewTimeout := time.Duration(max(1, getenvInt("AI_TIMEOUT_SECONDS", 120))) * time.Second
 	closureReviewer := closurereview.NewWithRuntime(client, aiRT, func() string { return conf().Model })
-	closureReviewer.Timeout = reviewTimeout
 	closureReviewer.Rules = rules.Rules
 	closureReviewer.Suppress = suppressions
 	startAnalytics(ctx, db, client, rules, suppressions, suppressionReviewer, aiRT)
@@ -239,7 +237,6 @@ func main() {
 	chat.ReviewFinding = (&findingreview.Reviewer{
 		DB:      client,
 		Runtime: aiRT,
-		Timeout: reviewTimeout,
 	}).Review
 	repair := &repairpolicy.Store{DB: client}
 	chat.AuthorizeFindingRepair = repair.Authorize
@@ -547,10 +544,35 @@ func startSuppressionReview(ctx context.Context, db *sql.DB, client *ent.Client,
 	return reviewer
 }
 
-// startAIRuntime 初始化 OpenXDR 进程内 Solaris 统一 AI 运行时，并接通控制台热更新与五维用量落库。
+// startAIRuntime 初始化 OpenXDR 进程内 Solaris 统一 AI 运行时，并接通控制台热更新与异步五维用量落库。
 func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Store) *airuntime.Runtime {
 	dataDir := getenv("SOLARIS_DATA_DIR", "./data/solaris")
 	visionModel := strings.TrimSpace(os.Getenv("AI_VISION_MODEL"))
+	// 将 ai_usages 写库与 WatchStream 事件消费解耦，避免数据库短暂抖动拖慢监听循环并触发 slow-observer。
+	usageCh := make(chan airuntime.UsageEvent, 256)
+	go func() {
+		recordOne := func(ev airuntime.UsageEvent) {
+			feat := cmp.Or(ev.Feature, ev.Purpose)
+			aiconf.Record5D(client, feat, ev.Model,
+				int(ev.Input), int(ev.Output), int(ev.CacheRead), int(ev.CacheWrite), int(ev.Reasoning))
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				for {
+					select {
+					case ev := <-usageCh:
+						recordOne(ev)
+					default:
+						return
+					}
+				}
+			case ev := <-usageCh:
+				recordOne(ev)
+			}
+		}
+	}()
+
 	// 输出上限字段默认 max_tokens（与旧研判一致）：SDK 自身默认的 max_completion_tokens 会被 DeepSeek 等接口静默忽略
 	rt, err := airuntime.New(airuntime.Options{
 		DataDir:          dataDir,
@@ -571,8 +593,11 @@ func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Stor
 			if feat == "chat" || feat == "task" {
 				return
 			}
-			aiconf.Record5D(client, feat, ev.Model,
-				int(ev.Input), int(ev.Output), int(ev.CacheRead), int(ev.CacheWrite), int(ev.Reasoning))
+			select {
+			case usageCh <- ev:
+			default:
+				slog.Warn("AI 用量异步落库队列已满，丢弃本条统计以避免阻塞事件流", "feature", feat, "model", ev.Model)
+			}
 		},
 	})
 	if err != nil {
@@ -605,21 +630,63 @@ func loadCredentialVault() *hostimport.Vault {
 	return credentialVault
 }
 
+// parseAIEnvInt 从首选及兼容环境变量中读取整数配置，格式错误或越界直接退出启动。
+func parseAIEnvInt(names []string, def, minVal, maxVal int, zeroAsDefault bool) int {
+	for _, name := range names {
+		raw := strings.TrimSpace(os.Getenv(name))
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			slog.Error("环境变量须为整数", "env", name, "value", raw)
+			os.Exit(1)
+		}
+		if zeroAsDefault && n == 0 {
+			return def
+		}
+		if n < minVal || n > maxVal {
+			slog.Error("环境变量超出允许范围", "env", name, "value", n, "min", minVal, "max", maxVal)
+			os.Exit(1)
+		}
+		return n
+	}
+	return def
+}
+
 // newAIConf AI 与外部情报查询配置：控制台保存的为准，环境变量是首次部署的默认值；密钥用主机凭据同一把钥匙加密落库
 func newAIConf(client *ent.Client, credentialVault *hostimport.Vault) *aiconf.Store {
+	contextWindow := parseAIEnvInt([]string{"AI_CONTEXT_WINDOW", "PI_CONTEXT_WINDOW"},
+		aiconf.DefaultContextWindow, aiconf.MinContextWindow, aiconf.MaxContextWindow, true)
+	maxOutputTokens := parseAIEnvInt([]string{"AI_MAX_OUTPUT_TOKENS", "PI_MAX_OUTPUT_TOKENS"},
+		aiconf.DefaultMaxOutputTokens, aiconf.MinMaxOutputTokens, aiconf.MaxMaxOutputTokens, false)
+	if maxOutputTokens > contextWindow {
+		slog.Error("AI 默认最大输出不能大于上下文窗口", "maxOutputTokens", maxOutputTokens, "contextWindow", contextWindow)
+		os.Exit(1)
+	}
+	requestTimeoutSeconds := parseAIEnvInt([]string{"AI_TIMEOUT_SECONDS"},
+		aiconf.DefaultRequestTimeoutSeconds, aiconf.MinRequestTimeoutSeconds, aiconf.MaxRequestTimeoutSeconds, false)
+	maxRetries := parseAIEnvInt([]string{"AI_MAX_RETRIES"},
+		aiconf.DefaultMaxRetries, aiconf.MinMaxRetries, aiconf.MaxMaxRetries, false)
+
 	return &aiconf.Store{DB: client, Vault: credentialVault, Default: aiconf.Config{
 		BaseURL: getenv("AI_BASE_URL", "http://localhost:11434/v1"), Protocol: os.Getenv("AI_PROTOCOL"), APIKey: os.Getenv("AI_API_KEY"),
 		Model: os.Getenv("AI_MODEL"), PiModel: os.Getenv("PI_MODEL"), ReasoningEffort: os.Getenv("AI_REASONING_EFFORT"),
+		ContextWindow: contextWindow, MaxOutputTokens: maxOutputTokens,
+		RequestTimeoutSeconds: requestTimeoutSeconds, MaxRetries: maxRetries,
 		AbuseCHKey:    os.Getenv("ABUSE_CH_AUTH_KEY"),
 		ThreatBookKey: os.Getenv("THREATBOOK_API_KEY"),
 		PTR:           getenv("IPINFO_PTR", "true") == "true", VTKey: os.Getenv("VT_API_KEY"), VTAlertMin: getenvInt("VT_ALERT_MIN_ENGINES", 3),
 	}}
 }
 
-// newLLM 端点与模型按调用当时的控制台配置取，用量记在 feature 名下。
+// newLLM 端点、模型、超时、最大输出与重试次数按调用当时的控制台配置取，用量记在 feature 名下。
 func newLLM(client *ent.Client, conf func() aiconf.Config, feature string) *triage.LLM {
-	l := triage.NewLLM("", "", "", time.Duration(getenvInt("AI_TIMEOUT_SECONDS", 300))*time.Second)
+	l := triage.NewLLM("", "", "", 0)
 	l.Endpoint = func() (string, string, string) { c := conf(); return c.BaseURL, c.Model, c.APIKey }
+	l.RequestTimeout = func() time.Duration { return conf().EffectiveRequestTimeout() }
+	l.MaxRetries = func() int { return conf().EffectiveMaxRetries() }
+	l.MaxOutputTokens = func() int { return conf().EffectiveMaxOutputTokens() }
 	l.FallbackModels = func() string { return conf().FallbackModels }
 	l.FallbackEndpoints = func() []modelroute.Endpoint { return conf().Routes(false) }
 	l.OnUsage = aiconf.Recorder(client, feature)
@@ -1032,17 +1099,6 @@ func newSandboxExec() *sandboxexec.Client {
 
 // startChat 对话与定时任务会话服务（进程内 Solaris Go 运行时），并恢复上次退出时未完成的会话。
 func startChat(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, hub *response.Hub, webhook *notify.Webhook, conf func() aiconf.Config, queryRoles *queryrole.Provisioner, suppressionReviewer *suppressreview.Reviewer, aiRT *airuntime.Runtime) *agentchat.Service {
-	// 与上限配置校验保持一致；配错直接退出，不等到每轮会话才报错
-	maxTokens := getenvInt("PI_MAX_OUTPUT_TOKENS", 32768)
-	if raw := os.Getenv("PI_MAX_OUTPUT_TOKENS"); raw != "" && raw != strconv.Itoa(maxTokens) || maxTokens < 1 || maxTokens > 65536 {
-		slog.Error("PI_MAX_OUTPUT_TOKENS 须是 1–65536 的整数")
-		os.Exit(1)
-	}
-	contextWindow := getenvInt("PI_CONTEXT_WINDOW", 0)
-	if raw := os.Getenv("PI_CONTEXT_WINDOW"); raw != "" && raw != strconv.Itoa(contextWindow) || contextWindow != 0 && (contextWindow < 16384 || contextWindow > 4194304) {
-		slog.Error("PI_CONTEXT_WINDOW 须是 0（默认）或 16384–4194304 的整数")
-		os.Exit(1)
-	}
 	taskDelegationMin := getenvInt("TASK_DELEGATION_MIN_ASSETS", 10)
 	if os.Getenv("TASK_DELEGATION_MIN_ASSETS") == "0" {
 		taskDelegationMin = -1
@@ -1052,7 +1108,7 @@ func startChat(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.
 		FallbackModels:    func() string { return conf().FallbackModels },
 		FallbackEndpoints: func() []modelroute.Endpoint { return conf().Routes(true) },
 		AI:                func() (string, string, string) { c := conf(); return c.BaseURL, c.APIKey, c.PiModel }, Query: queryRoles,
-		GroupDailyTokens: getenvInt("PI_GROUP_DAILY_TOKENS", 0), MaxTurns: getenvInt("PI_MAX_TURNS", 500), MaxTokens: maxTokens, ContextWindow: contextWindow,
+		GroupDailyTokens: getenvInt("PI_GROUP_DAILY_TOKENS", 0), MaxTurns: getenvInt("PI_MAX_TURNS", 500),
 		TaskDelegationMinAssets: taskDelegationMin,
 		// 长会话在 Solaris 进程内自动压紧上下文，保留 FoldAbove 供旧会话历史回读兜底
 		FoldAbove: getenvInt("PI_HISTORY_FOLD_KB", 64) * 1024}
@@ -1060,7 +1116,6 @@ func startChat(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.
 	reviewer := &commandreview.Reviewer{
 		DB:      client,
 		Runtime: aiRT,
-		Timeout: time.Duration(max(1, getenvInt("AI_TIMEOUT_SECONDS", 120))) * time.Second,
 	}
 	chat.Gate.Reviewer = reviewer.Review
 	// 抑制草案同样当场评审，审计员把结论和理由交回给提议的会话
@@ -1108,10 +1163,13 @@ func loadEnroll(client *ent.Client, silentAfter time.Duration) *enroll.Service {
 }
 
 // newImportLLM 运维文档导入：AI 解析主机清单，截图与扫描件走视觉模型（AI_VISION_MODEL，不配就用研判模型）。
-// 端点与密钥按控制台当时的配置取；文档大，超时放宽到 180 秒、关掉隐式思考
+// 端点、密钥、超时、输出上限与重试次数按控制台当时的配置取，关掉隐式思考
 func newImportLLM(conf func() aiconf.Config, model string) *triage.LLM {
-	l := triage.NewLLM("", "", "", 180*time.Second)
+	l := triage.NewLLM("", "", "", 0)
 	l.NoThinking, l.MaxTokens = true, 16384
+	l.RequestTimeout = func() time.Duration { return conf().EffectiveRequestTimeout() }
+	l.MaxRetries = func() int { return conf().EffectiveMaxRetries() }
+	l.MaxOutputTokens = func() int { return conf().EffectiveMaxOutputTokens() }
 	l.Endpoint = func() (string, string, string) {
 		c := conf()
 		return c.BaseURL, cmp.Or(model, c.Model, c.PiModel), c.APIKey

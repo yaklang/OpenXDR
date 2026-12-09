@@ -22,6 +22,19 @@ import (
 const (
 	settingKey = "ai"
 	cacheTTL   = 15 * time.Second
+
+	DefaultContextWindow         = 128_000
+	MinContextWindow             = 4_096
+	MaxContextWindow             = 4_194_304
+	DefaultMaxOutputTokens       = 32_768
+	MinMaxOutputTokens           = 256
+	MaxMaxOutputTokens           = 262_144
+	DefaultRequestTimeoutSeconds = 300
+	MinRequestTimeoutSeconds     = 10
+	MaxRequestTimeoutSeconds     = 3_600
+	DefaultMaxRetries            = 2
+	MinMaxRetries                = 0
+	MaxMaxRetries                = 9
 )
 
 // Protocol 推理服务协议类型；空字符串按 OpenAI Chat Completions 处理。
@@ -74,6 +87,14 @@ type Config struct {
 	FallbackModels string
 	// 默认推理强度（可选：none/minimal/low/medium/high/xhigh/max），空表示不传
 	ReasoningEffort string
+	// 上下文窗口（token），<=0 表示使用默认值（128000）
+	ContextWindow int
+	// 默认单次最大输出（token），<=0 表示使用默认值（32768）
+	MaxOutputTokens int
+	// 默认单次模型请求超时（秒），<=0 表示使用默认值（300）
+	RequestTimeoutSeconds int
+	// 模型瞬时故障步内重试次数（0 表示不重试，上限 9）
+	MaxRetries int
 	// 公网目的地址反向解析
 	PTR           bool
 	ThreatBookKey string
@@ -83,17 +104,61 @@ type Config struct {
 	VTAlertMin int
 }
 
+// EffectiveContextWindow 返回归一化后的上下文窗口大小（token）。
+func (c Config) EffectiveContextWindow() int {
+	if c.ContextWindow >= MinContextWindow && c.ContextWindow <= MaxContextWindow {
+		return c.ContextWindow
+	}
+	return DefaultContextWindow
+}
+
+// EffectiveMaxOutputTokens 返回归一化后的默认最大输出上限（token）。
+func (c Config) EffectiveMaxOutputTokens() int {
+	if c.MaxOutputTokens >= MinMaxOutputTokens && c.MaxOutputTokens <= MaxMaxOutputTokens {
+		return c.MaxOutputTokens
+	}
+	return DefaultMaxOutputTokens
+}
+
+// EffectiveRequestTimeoutSeconds 返回归一化后的默认请求超时（秒）。
+func (c Config) EffectiveRequestTimeoutSeconds() int {
+	if c.RequestTimeoutSeconds >= MinRequestTimeoutSeconds && c.RequestTimeoutSeconds <= MaxRequestTimeoutSeconds {
+		return c.RequestTimeoutSeconds
+	}
+	return DefaultRequestTimeoutSeconds
+}
+
+// EffectiveRequestTimeout 返回归一化后的默认单次模型请求超时时长。
+func (c Config) EffectiveRequestTimeout() time.Duration {
+	return time.Duration(c.EffectiveRequestTimeoutSeconds()) * time.Second
+}
+
+// EffectiveMaxRetries 返回归一化后的瞬时故障重试次数（0–9；负数回退默认值）。
+func (c Config) EffectiveMaxRetries() int {
+	if c.MaxRetries < MinMaxRetries {
+		return DefaultMaxRetries
+	}
+	if c.MaxRetries > MaxMaxRetries {
+		return MaxMaxRetries
+	}
+	return c.MaxRetries
+}
+
 // RuntimeConfig 将控制台/环境变量合并后的配置投影为 airuntime.Config，供 Solaris 运行时消费。
 func (c Config) RuntimeConfig() airuntime.Config {
 	out := airuntime.Config{
-		BaseURL:         c.BaseURL,
-		Protocol:        NormalizeProtocol(c.Protocol),
-		APIKey:          c.APIKey,
-		Model:           c.Model,
-		PiModel:         c.PiModel,
-		FallbackModels:  c.FallbackModels,
-		ReasoningEffort: c.ReasoningEffort,
-		Providers:       make([]airuntime.ProviderConfig, 0, len(c.Providers)),
+		BaseURL:               c.BaseURL,
+		Protocol:              NormalizeProtocol(c.Protocol),
+		APIKey:                c.APIKey,
+		Model:                 c.Model,
+		PiModel:               c.PiModel,
+		FallbackModels:        c.FallbackModels,
+		ReasoningEffort:       c.ReasoningEffort,
+		ContextWindow:         uint64(c.EffectiveContextWindow()),
+		MaxOutputTokens:       uint64(c.EffectiveMaxOutputTokens()),
+		RequestTimeoutSeconds: c.EffectiveRequestTimeoutSeconds(),
+		MaxRetries:            new(c.EffectiveMaxRetries()),
+		Providers:             make([]airuntime.ProviderConfig, 0, len(c.Providers)),
 	}
 	for _, p := range c.Providers {
 		if p.ID == "" {
@@ -116,15 +181,19 @@ func (c Config) RuntimeConfig() airuntime.Config {
 
 // stored 库里存的：字段为空表示没在控制台改过，用环境变量
 type stored struct {
-	Providers       []providerStored `json:"providers,omitempty"`
-	FallbackModels  *string          `json:"fallbackModels,omitempty"`
-	BaseURL         *string          `json:"baseUrl,omitempty"`
-	Protocol        *string          `json:"protocol,omitempty"`
-	Model           *string          `json:"model,omitempty"`
-	PiModel         *string          `json:"piModel,omitempty"`
-	ReasoningEffort *string          `json:"reasoningEffort,omitempty"`
-	PTR             *bool            `json:"ptr,omitempty"`
-	VTAlertMin      *int             `json:"vtAlertMin,omitempty"`
+	Providers             []providerStored `json:"providers,omitempty"`
+	FallbackModels        *string          `json:"fallbackModels,omitempty"`
+	BaseURL               *string          `json:"baseUrl,omitempty"`
+	Protocol              *string          `json:"protocol,omitempty"`
+	Model                 *string          `json:"model,omitempty"`
+	PiModel               *string          `json:"piModel,omitempty"`
+	ReasoningEffort       *string          `json:"reasoningEffort,omitempty"`
+	ContextWindow         *int             `json:"contextWindow,omitempty"`
+	MaxOutputTokens       *int             `json:"maxOutputTokens,omitempty"`
+	RequestTimeoutSeconds *int             `json:"requestTimeoutSeconds,omitempty"`
+	MaxRetries            *int             `json:"maxRetries,omitempty"`
+	PTR                   *bool            `json:"ptr,omitempty"`
+	VTAlertMin            *int             `json:"vtAlertMin,omitempty"`
 	// 密文；Sealed 为空表示在控制台清空了
 	APIKey        *secret `json:"apiKey,omitempty"`
 	ThreatBookKey *secret `json:"threatBookKey,omitempty"`
@@ -207,6 +276,18 @@ func (s *Store) merge(raw stored) Config {
 	if raw.ReasoningEffort != nil {
 		c.ReasoningEffort = *raw.ReasoningEffort
 	}
+	if raw.ContextWindow != nil {
+		c.ContextWindow = *raw.ContextWindow
+	}
+	if raw.MaxOutputTokens != nil {
+		c.MaxOutputTokens = *raw.MaxOutputTokens
+	}
+	if raw.RequestTimeoutSeconds != nil {
+		c.RequestTimeoutSeconds = *raw.RequestTimeoutSeconds
+	}
+	if raw.MaxRetries != nil {
+		c.MaxRetries = *raw.MaxRetries
+	}
 	if raw.PTR != nil {
 		c.PTR = *raw.PTR
 	}
@@ -249,24 +330,28 @@ func (s *Store) usable(sec *secret, field string) *secret {
 
 // View 给界面看的：密钥只说有没有、末四位，每项标明来自控制台还是环境变量
 type View struct {
-	ThreatBookKeySet  bool              `json:"threatBookKeySet"`
-	ThreatBookKeyHint string            `json:"threatBookKeyHint,omitempty"`
-	Providers         []ProviderView    `json:"providers"`
-	FallbackModels    string            `json:"fallbackModels"`
-	BaseURL           string            `json:"baseUrl"`
-	Protocol          string            `json:"protocol"`
-	Model             string            `json:"model"`
-	PiModel           string            `json:"piModel"`
-	ReasoningEffort   string            `json:"reasoningEffort"`
-	PTR               bool              `json:"ptr"`
-	VTAlertMin        int               `json:"vtAlertMin"`
-	APIKeySet         bool              `json:"apiKeySet"`
-	APIKeyHint        string            `json:"apiKeyHint,omitempty"`
-	VTKeySet          bool              `json:"vtKeySet"`
-	VTKeyHint         string            `json:"vtKeyHint,omitempty"`
-	AbuseCHKeySet     bool              `json:"abuseCHKeySet"`
-	AbuseCHKeyHint    string            `json:"abuseCHKeyHint,omitempty"`
-	Source            map[string]string `json:"source"`
+	ThreatBookKeySet      bool              `json:"threatBookKeySet"`
+	ThreatBookKeyHint     string            `json:"threatBookKeyHint,omitempty"`
+	Providers             []ProviderView    `json:"providers"`
+	FallbackModels        string            `json:"fallbackModels"`
+	BaseURL               string            `json:"baseUrl"`
+	Protocol              string            `json:"protocol"`
+	Model                 string            `json:"model"`
+	PiModel               string            `json:"piModel"`
+	ReasoningEffort       string            `json:"reasoningEffort"`
+	ContextWindow         int               `json:"contextWindow"`
+	MaxOutputTokens       int               `json:"maxOutputTokens"`
+	RequestTimeoutSeconds int               `json:"requestTimeoutSeconds"`
+	MaxRetries            int               `json:"maxRetries"`
+	PTR                   bool              `json:"ptr"`
+	VTAlertMin            int               `json:"vtAlertMin"`
+	APIKeySet             bool              `json:"apiKeySet"`
+	APIKeyHint            string            `json:"apiKeyHint,omitempty"`
+	VTKeySet              bool              `json:"vtKeySet"`
+	VTKeyHint             string            `json:"vtKeyHint,omitempty"`
+	AbuseCHKeySet         bool              `json:"abuseCHKeySet"`
+	AbuseCHKeyHint        string            `json:"abuseCHKeyHint,omitempty"`
+	Source                map[string]string `json:"source"`
 	// 没配 HOST_CREDENTIAL_KEY 时不能在控制台保存密钥
 	CanSaveSecrets bool `json:"canSaveSecrets"`
 }
@@ -290,6 +375,10 @@ func (s *Store) View(ctx context.Context) (View, error) {
 	mark("piModel", raw.PiModel != nil)
 	mark("fallbackModels", raw.FallbackModels != nil)
 	mark("reasoningEffort", raw.ReasoningEffort != nil)
+	mark("contextWindow", raw.ContextWindow != nil)
+	mark("maxOutputTokens", raw.MaxOutputTokens != nil)
+	mark("requestTimeoutSeconds", raw.RequestTimeoutSeconds != nil)
+	mark("maxRetries", raw.MaxRetries != nil)
 	mark("ptr", raw.PTR != nil)
 	mark("vtAlertMin", raw.VTAlertMin != nil)
 	mark("apiKey", apiKey != nil)
@@ -298,7 +387,10 @@ func (s *Store) View(ctx context.Context) (View, error) {
 	mark("abuseCHKey", abuseCHKey != nil)
 	return View{
 		Providers:      providerViews(c),
-		FallbackModels: c.FallbackModels, BaseURL: c.BaseURL, Protocol: NormalizeProtocol(c.Protocol), Model: c.Model, PiModel: c.PiModel, ReasoningEffort: c.ReasoningEffort, PTR: c.PTR, VTAlertMin: c.VTAlertMin,
+		FallbackModels: c.FallbackModels, BaseURL: c.BaseURL, Protocol: NormalizeProtocol(c.Protocol), Model: c.Model, PiModel: c.PiModel, ReasoningEffort: c.ReasoningEffort,
+		ContextWindow: c.EffectiveContextWindow(), MaxOutputTokens: c.EffectiveMaxOutputTokens(),
+		RequestTimeoutSeconds: c.EffectiveRequestTimeoutSeconds(), MaxRetries: c.EffectiveMaxRetries(),
+		PTR: c.PTR, VTAlertMin: c.VTAlertMin,
 		APIKeySet: c.APIKey != "", APIKeyHint: hintOf(apiKey, c.APIKey), VTKeySet: c.VTKey != "", VTKeyHint: hintOf(vtKey, c.VTKey),
 		ThreatBookKeySet: c.ThreatBookKey != "", ThreatBookKeyHint: hintOf(threatBookKey, c.ThreatBookKey),
 		AbuseCHKeySet: c.AbuseCHKey != "", AbuseCHKeyHint: hintOf(abuseCHKey, c.AbuseCHKey),
@@ -322,21 +414,28 @@ func tail(s string) string {
 
 // Patch 一次修改：nil 不动；Reset 里列出的项回到环境变量。密钥传空串表示清空
 type Patch struct {
-	ThreatBookKey   *string          `json:"threatBookKey"`
-	Providers       *[]ProviderPatch `json:"providers"`
-	FallbackModels  *string          `json:"fallbackModels"`
-	BaseURL         *string          `json:"baseUrl"`
-	Protocol        *string          `json:"protocol"`
-	Model           *string          `json:"model"`
-	PiModel         *string          `json:"piModel"`
-	ReasoningEffort *string          `json:"reasoningEffort"`
-	PTR             *bool            `json:"ptr"`
-	VTAlertMin      *int             `json:"vtAlertMin"`
-	APIKey          *string          `json:"apiKey"`
-	VTKey           *string          `json:"vtKey"`
-	AbuseCHKey      *string          `json:"abuseCHKey"`
-	Reset           []string         `json:"reset"`
+	ThreatBookKey         *string          `json:"threatBookKey"`
+	Providers             *[]ProviderPatch `json:"providers"`
+	FallbackModels        *string          `json:"fallbackModels"`
+	BaseURL               *string          `json:"baseUrl"`
+	Protocol              *string          `json:"protocol"`
+	Model                 *string          `json:"model"`
+	PiModel               *string          `json:"piModel"`
+	ReasoningEffort       *string          `json:"reasoningEffort"`
+	ContextWindow         *int             `json:"contextWindow"`
+	MaxOutputTokens       *int             `json:"maxOutputTokens"`
+	RequestTimeoutSeconds *int             `json:"requestTimeoutSeconds"`
+	MaxRetries            *int             `json:"maxRetries"`
+	PTR                   *bool            `json:"ptr"`
+	VTAlertMin            *int             `json:"vtAlertMin"`
+	APIKey                *string          `json:"apiKey"`
+	VTKey                 *string          `json:"vtKey"`
+	AbuseCHKey            *string          `json:"abuseCHKey"`
+	Reset                 []string         `json:"reset"`
 }
+
+// ErrInvalidConfig 控制台提交的 AI 参数组合不合法（如默认最大输出大于上下文窗口）。
+var ErrInvalidConfig = errors.New("AI 配置参数无效")
 
 // ErrKeyReuse 控制台保存的密钥只属于保存时的服务地址；拒绝而不是清空，免得 AI 静默停摆
 var ErrKeyReuse = errors.New("更换服务地址时须同时填写新服务的密钥；新服务不需要密钥，请先清除已保存的密钥")
@@ -378,6 +477,18 @@ func (p Patch) Check() error {
 	if p.ReasoningEffort != nil && !ValidReasoningEffort(*p.ReasoningEffort) {
 		return errors.New("推理强度仅支持 none、minimal、low、medium、high、xhigh、max 或留空")
 	}
+	if p.ContextWindow != nil && (*p.ContextWindow < MinContextWindow || *p.ContextWindow > MaxContextWindow) {
+		return fmt.Errorf("%w：上下文窗口须取 %d–%d", ErrInvalidConfig, MinContextWindow, MaxContextWindow)
+	}
+	if p.MaxOutputTokens != nil && (*p.MaxOutputTokens < MinMaxOutputTokens || *p.MaxOutputTokens > MaxMaxOutputTokens) {
+		return fmt.Errorf("%w：默认最大输出须取 %d–%d", ErrInvalidConfig, MinMaxOutputTokens, MaxMaxOutputTokens)
+	}
+	if p.RequestTimeoutSeconds != nil && (*p.RequestTimeoutSeconds < MinRequestTimeoutSeconds || *p.RequestTimeoutSeconds > MaxRequestTimeoutSeconds) {
+		return fmt.Errorf("%w：默认请求超时须取 %d–%d 秒", ErrInvalidConfig, MinRequestTimeoutSeconds, MaxRequestTimeoutSeconds)
+	}
+	if p.MaxRetries != nil && (*p.MaxRetries < MinMaxRetries || *p.MaxRetries > MaxMaxRetries) {
+		return fmt.Errorf("%w：重试次数须取 %d–%d", ErrInvalidConfig, MinMaxRetries, MaxMaxRetries)
+	}
 	for _, m := range []*string{p.Model, p.PiModel} {
 		if m != nil && (len(*m) > 128 || strings.ContainsAny(*m, " \t\r\n")) {
 			return errors.New("模型名不超过 128 个字符且不含空白")
@@ -399,7 +510,11 @@ func (p Patch) Check() error {
 	return nil
 }
 
-var resettable = map[string]bool{"fallbackModels": true, "baseUrl": true, "protocol": true, "model": true, "piModel": true, "reasoningEffort": true, "ptr": true, "vtAlertMin": true, "apiKey": true, "vtKey": true, "abuseCHKey": true, "threatBookKey": true}
+var resettable = map[string]bool{
+	"fallbackModels": true, "baseUrl": true, "protocol": true, "model": true, "piModel": true,
+	"reasoningEffort": true, "contextWindow": true, "maxOutputTokens": true, "requestTimeoutSeconds": true, "maxRetries": true,
+	"ptr": true, "vtAlertMin": true, "apiKey": true, "vtKey": true, "abuseCHKey": true, "threatBookKey": true,
+}
 
 func (s *Store) Save(ctx context.Context, p Patch) error {
 	if err := p.Check(); err != nil {
@@ -436,6 +551,18 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 	if p.ReasoningEffort != nil {
 		v := strings.TrimSpace(*p.ReasoningEffort)
 		raw.ReasoningEffort = &v
+	}
+	if p.ContextWindow != nil {
+		raw.ContextWindow = p.ContextWindow
+	}
+	if p.MaxOutputTokens != nil {
+		raw.MaxOutputTokens = p.MaxOutputTokens
+	}
+	if p.RequestTimeoutSeconds != nil {
+		raw.RequestTimeoutSeconds = p.RequestTimeoutSeconds
+	}
+	if p.MaxRetries != nil {
+		raw.MaxRetries = p.MaxRetries
 	}
 	if p.PTR != nil {
 		raw.PTR = p.PTR
@@ -478,6 +605,14 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 			raw.FallbackModels = nil
 		case "reasoningEffort":
 			raw.ReasoningEffort = nil
+		case "contextWindow":
+			raw.ContextWindow = nil
+		case "maxOutputTokens":
+			raw.MaxOutputTokens = nil
+		case "requestTimeoutSeconds":
+			raw.RequestTimeoutSeconds = nil
+		case "maxRetries":
+			raw.MaxRetries = nil
 		case "ptr":
 			raw.PTR = nil
 		case "vtAlertMin":
@@ -493,6 +628,9 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 		}
 	}
 	after := s.merge(raw)
+	if err := checkConfigRelations(after); err != nil {
+		return err
+	}
 	if err := s.checkKeyReuse(before, after, p); err != nil {
 		return err
 	}
@@ -552,6 +690,14 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 			c.FallbackModels = s.Default.FallbackModels
 		case "reasoningEffort":
 			c.ReasoningEffort = s.Default.ReasoningEffort
+		case "contextWindow":
+			c.ContextWindow = s.Default.ContextWindow
+		case "maxOutputTokens":
+			c.MaxOutputTokens = s.Default.MaxOutputTokens
+		case "requestTimeoutSeconds":
+			c.RequestTimeoutSeconds = s.Default.RequestTimeoutSeconds
+		case "maxRetries":
+			c.MaxRetries = s.Default.MaxRetries
 		case "apiKey":
 			c.APIKey = s.Default.APIKey
 		case "threatBookKey":
@@ -567,11 +713,33 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 			*f.out = *f.in
 		}
 	}
+	for _, f := range []struct{ in, out *int }{
+		{p.ContextWindow, &c.ContextWindow},
+		{p.MaxOutputTokens, &c.MaxOutputTokens},
+		{p.RequestTimeoutSeconds, &c.RequestTimeoutSeconds},
+		{p.MaxRetries, &c.MaxRetries},
+	} {
+		if f.in != nil {
+			*f.out = *f.in
+		}
+	}
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
+	if err := checkConfigRelations(c); err != nil {
+		return Config{}, err
+	}
 	if err := s.checkKeyReuse(before, c, p); err != nil {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+func checkConfigRelations(c Config) error {
+	ctxWin := c.EffectiveContextWindow()
+	maxOut := c.EffectiveMaxOutputTokens()
+	if maxOut > ctxWin {
+		return fmt.Errorf("%w：默认最大输出（%d）不能大于上下文窗口（%d）", ErrInvalidConfig, maxOut, ctxWin)
+	}
+	return nil
 }
 
 // checkKeyReuse 换了服务地址却没给新密钥时，不许把控制台保存的密钥带到新地址。

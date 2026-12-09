@@ -48,6 +48,8 @@ type Reviewer struct {
 	Model func() string
 	// Judge 为空时调模型（New 填好）；测试替换
 	Judge Judge
+	// Timeout 动态获取单次评审超时（热跟随 AI 配置）；为空时沿用默认 reviewTimeout
+	Timeout func(context.Context) time.Duration
 	// Interval 兜底循环的周期
 	Interval time.Duration
 
@@ -119,7 +121,6 @@ func NewWithRuntime(db *ent.Client, store *suppress.Store, rules sigma.Catalog, 
 				PreferredModel:  model,
 				UsePiModels:     true,
 				MaxOutputTokens: triage.ShortReplyTokens,
-				Timeout:         reviewTimeout,
 			})
 			if err != nil {
 				return false, "", fmt.Errorf("%w：%v", ErrUnavailable, err)
@@ -129,6 +130,9 @@ func NewWithRuntime(db *ent.Client, store *suppress.Store, rules sigma.Catalog, 
 				reason = "（未给理由）"
 			}
 			return res.Value.Approve, commandreview.Clip(reason, 500), nil
+		},
+		Timeout: func(ctx context.Context) time.Duration {
+			return rt.RequestTimeout(ctx)
 		},
 	}
 }
@@ -178,7 +182,13 @@ func (r *Reviewer) Review(ctx context.Context, id uuid.UUID) (string, string, er
 	if err != nil {
 		return "", "", err
 	}
-	judgeCtx, cancel := context.WithTimeout(ctx, reviewTimeout)
+	timeout := reviewTimeout
+	if r.Timeout != nil {
+		if d := r.Timeout(ctx); d > 0 {
+			timeout = d
+		}
+	}
+	judgeCtx, cancel := context.WithTimeout(ctx, timeout)
 	approve, reason, err := r.Judge(judgeCtx, model, material)
 	cancel()
 	if err != nil {
