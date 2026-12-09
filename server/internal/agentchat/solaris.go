@@ -1163,9 +1163,11 @@ func parseToolArgsMap(raw any) map[string]any {
 }
 
 func legacyHistoryDigest(messages []json.RawMessage) string {
-	var b strings.Builder
+	// 从最新一条往前取，超出上限即停，保留离当前最近的上下文。
 	const maxChars = 6000
-	for _, raw := range messages {
+	var lines []string
+	size := 0
+	for _, raw := range slices.Backward(messages) {
 		var m struct {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
@@ -1178,12 +1180,14 @@ func legacyHistoryDigest(messages []json.RawMessage) string {
 			continue
 		}
 		line := fmt.Sprintf("[%s] %s\n", m.Role, text)
-		if b.Len()+len(line) > maxChars {
+		if size+len(line) > maxChars {
 			break
 		}
-		b.WriteString(line)
+		size += len(line)
+		lines = append(lines, line)
 	}
-	return strings.TrimSpace(b.String())
+	slices.Reverse(lines)
+	return strings.TrimSpace(strings.Join(lines, ""))
 }
 
 func extractPiText(raw json.RawMessage) string {
