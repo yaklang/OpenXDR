@@ -123,6 +123,20 @@ services:
       SANDBOX_URL: ${SANDBOX_URL:-}
       SANDBOX_KEY: ${SANDBOX_KEY:-}
       SANDBOX_CA_FILE: ${SANDBOX_CA_FILE:-}
+      # 进程内 AI 运行时（Solaris）：会话归属按节点标识，默认取主机名，改主机名会让已有会话全部失去属主，建议每台显式设置
+      NODE_ID: ${NODE_ID:-}
+      AI_PROTOCOL: ${AI_PROTOCOL:-}
+      AI_REASONING_EFFORT: ${AI_REASONING_EFFORT:-}
+      AI_VISION_MODEL: ${AI_VISION_MODEL:-}
+      # 输出上限的请求字段，默认 max_tokens（DeepSeek 只认它）；端点要求 max_completion_tokens 时再改
+      AI_OUTPUT_LIMIT_FIELD: ${AI_OUTPUT_LIMIT_FIELD:-}
+      AI_USE_ENV_PROXY: ${AI_USE_ENV_PROXY:-false}
+      # 活跃主机数达到阈值的组，定时任务并行拉起子巡检员；设 0 关闭
+      TASK_DELEGATION_MIN_ASSETS: ${TASK_DELEGATION_MIN_ASSETS:-10}
+      TRIAGE_COMPLETION_GATE: ${TRIAGE_COMPLETION_GATE:-true}
+      TRIAGE_ASYNC_ENRICHMENT: ${TRIAGE_ASYNC_ENRICHMENT:-true}
+      SOLARIS_SESSION_TTL_DAYS: ${SOLARIS_SESSION_TTL_DAYS:-14}
+      SOLARIS_SESSION_MAX_MB: ${SOLARIS_SESSION_MAX_MB:-2048}
       TASKS_PATH: /tasks
       # AI query 工具：手工开通的组 UUID → 只读 DSN；openxdr 账号有 CREATEROLE 时自动开通，可留空
       PI_QUERY_DATABASE_URLS: ${PI_QUERY_DATABASE_URLS:-}
@@ -148,6 +162,8 @@ services:
       - ./temporal-rules:/temporal-rules:ro
       - ./runtime/app-certs:/certs:ro
       - ./dist:/dist:ro
+      # Solaris 会话、TaskBoard 与工具大输出产物：本节点持有，不挂卷时每次发版重建容器都会丢
+      - solaris-data:/var/lib/openxdr/solaris
 
   keepalived:
     build: ./deploy/ha/keepalived
@@ -206,3 +222,4 @@ volumes:
   nats-data:
   prometheus-data:
   grafana-data:
+  solaris-data:

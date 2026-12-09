@@ -551,11 +551,12 @@ func startSuppressionReview(ctx context.Context, db *sql.DB, client *ent.Client,
 func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Store) *airuntime.Runtime {
 	dataDir := getenv("SOLARIS_DATA_DIR", "./data/solaris")
 	visionModel := strings.TrimSpace(os.Getenv("AI_VISION_MODEL"))
+	// 输出上限字段默认 max_tokens（与旧研判一致）：SDK 自身默认的 max_completion_tokens 会被 DeepSeek 等接口静默忽略
 	rt, err := airuntime.New(airuntime.Options{
 		DataDir:          dataDir,
 		NodeID:           os.Getenv("NODE_ID"),
 		Config:           func(c context.Context) airuntime.Config { return aiConf.Get(c).RuntimeConfig() },
-		OutputLimitField: strings.TrimSpace(os.Getenv("AI_OUTPUT_LIMIT_FIELD")),
+		OutputLimitField: strings.TrimSpace(getenv("AI_OUTPUT_LIMIT_FIELD", "max_tokens")),
 		UseEnvProxy:      os.Getenv("AI_USE_ENV_PROXY") == "true" || os.Getenv("AI_USE_ENV_PROXY") == "1",
 		ExtraModels: func(context.Context) []airuntime.ExtraModel {
 			if visionModel == "" {
