@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -386,6 +387,7 @@ func (e *Engine) runAsyncEnrichment(
 
 	watchOpts := airuntime.BackgroundWatchOptions("")
 	anchor := airuntime.CaptureTurnAnchor(forked, "enrichment")
+	usageLedger := airuntime.NewUsageLedger(forked, "triage", enrichSID, watchOpts.ConversationID)
 
 	ws, err := forked.Watch(runCtx, watchOpts)
 	if err != nil {
@@ -442,7 +444,22 @@ watchLoop:
 						return reErr
 					}
 					ws = nextWS
-					if outcome, oErr := airuntime.InspectTurnOutcome(forked, anchor); oErr == nil && outcome.Settled() {
+					if gap, gErr := usageLedger.Reconcile(forked); gErr != nil {
+						slog.Warn("深度增强断流窗口内的用量无法从持久化报告补齐，本次增强用量可能少记",
+							"incident", inc.ID, "session", enrichSID, "err", gErr)
+					} else {
+						for _, ue := range gap.Events {
+							e.Runtime.EmitUsage(ue, nil)
+						}
+					}
+					outcome, oErr := airuntime.InspectTurnOutcome(forked, anchor)
+					if errors.Is(oErr, airuntime.ErrTurnAnchorUnresolved) {
+						cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
+						_, _ = forked.CancelConversation(cctx, "enrichment")
+						ccancel()
+						return oErr
+					}
+					if oErr == nil && outcome.Settled() {
 						switch outcome.Status {
 						case airuntime.TurnStatusCompleted:
 							outMap = normalizeJSONMap(outcome.Output)
@@ -472,6 +489,9 @@ watchLoop:
 					anchor.ObserveTurnID(strVal(ev["turnId"]))
 				}
 			case solarisagent.WatchEventTypeUsage:
+				if !usageLedger.Admit(ev) {
+					continue
+				}
 				if ue, ok := airuntime.ParseWatchUsageEvent(ev, "triage", enrichSID); ok {
 					e.Runtime.EmitUsage(ue, nil)
 				}

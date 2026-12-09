@@ -2,6 +2,8 @@ package airuntime
 
 import (
 	"cmp"
+	"errors"
+	"log/slog"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 )
@@ -73,11 +75,17 @@ func (o TurnOutcome) Settled() bool {
 	return o.Found && (o.Status == TurnStatusCompleted || o.Status == TurnStatusFailed || o.Status == TurnStatusCancelled)
 }
 
+// ErrTurnAnchorUnresolved 表示派发前历史轮次采集失败且始终没拿到本轮 turnId，无法区分本轮与历史轮次。
+// 调用方必须按失败处理，不得把历史轮次的结论当成本轮结果。
+var ErrTurnAnchorUnresolved = errors.New("airuntime: 本轮 turnId 未知且历史轮次基线采集失败，无法对账轮次终态")
+
 // TurnAnchor 记录派发新轮次前的历史基线与目标 turnId，用于在 slow-observer 重建订阅时精准定位本轮终态。
 type TurnAnchor struct {
 	ConversationID string
 	TurnID         string
 	PriorTurnIDs   map[string]struct{}
+	// PriorUnknown 历史轮次采集失败（区别于“本来就没有历史轮次”），此时只能凭 TurnID 对账。
+	PriorUnknown bool
 }
 
 // CaptureTurnAnchor 在派发新轮次前采集目标对话已有的持久化轮次 ID 集合。
@@ -87,7 +95,16 @@ func CaptureTurnAnchor(sess *solarisagent.Session, conversationID string) TurnAn
 		return anchor
 	}
 	turns, err := sess.Turns(conversationID)
-	if err != nil || len(turns) == 0 {
+	if err != nil {
+		slog.Warn("采集历史轮次基线失败，断流对账将只认本轮 turnId", "conversation", conversationID, "err", err)
+		anchor.PriorUnknown = true
+		return anchor
+	}
+	return anchorFromTurns(anchor, turns)
+}
+
+func anchorFromTurns(anchor TurnAnchor, turns []map[string]any) TurnAnchor {
+	if len(turns) == 0 {
 		return anchor
 	}
 	anchor.PriorTurnIDs = make(map[string]struct{}, len(turns))
@@ -109,13 +126,24 @@ func (a *TurnAnchor) ObserveTurnID(turnID string) {
 
 // InspectTurnOutcome 读取 Solaris 持久化 Turn 列表，对账锚定轮次是否已在断流窗口内进入终态。
 // 调用方必须先重建新的 sess.Watch 订阅再调用本函数，以消除“检查为运行中→随后完成→尚未重连”的漏事件竞态。
+// 历史基线采集失败且 turnId 未知时返回 ErrTurnAnchorUnresolved，调用方须按失败处理。
 func InspectTurnOutcome(sess *solarisagent.Session, anchor TurnAnchor) (TurnOutcome, error) {
 	if sess == nil {
 		return TurnOutcome{}, nil
 	}
+	if anchor.TurnID == "" && anchor.PriorUnknown {
+		return TurnOutcome{}, ErrTurnAnchorUnresolved
+	}
 	turns, err := sess.Turns(anchor.ConversationID)
 	if err != nil {
 		return TurnOutcome{}, err
+	}
+	return outcomeFromTurns(anchor, turns)
+}
+
+func outcomeFromTurns(anchor TurnAnchor, turns []map[string]any) (TurnOutcome, error) {
+	if anchor.TurnID == "" && anchor.PriorUnknown {
+		return TurnOutcome{}, ErrTurnAnchorUnresolved
 	}
 	var matched map[string]any
 	if anchor.TurnID != "" {
@@ -170,4 +198,200 @@ func nestedStrField(m map[string]any, outer, inner string) string {
 		return ""
 	}
 	return strField(sub, inner)
+}
+
+// UsageReporter 提供 Solaris 持久化用量报告（*solarisagent.Session 满足该接口）。
+type UsageReporter interface {
+	UsageQuery(query solarisagent.UsageQuery) (*solarisagent.UsageReport, error)
+}
+
+// UsageLedger 记录一次等待期间经 WatchStream 计入的用量，slow-observer 重建订阅后以
+// Solaris 持久化用量报告补齐断流窗口内丢失的 usage 事件。
+//
+// 口径：基线 = 订阅前的用量报告；已计入 = 流上收到的 usage 事件 + 历次补齐的差额；
+// 对账时差额 = (当前报告 − 基线) − 已计入，并把水位推进到报告的 commitSeq，
+// 之后流上 commitSeq 不晚于水位的 usage 事件已包含在报告里，不再重复计入。
+type UsageLedger struct {
+	feature        string
+	sessionID      string
+	conversationID string
+	ready          bool
+	watermark      uint64
+	baseModel      map[string]UsageTotals
+	baseConv       map[string]UsageTotals
+	seenModel      map[string]UsageTotals
+	seenConv       map[string]UsageTotals
+}
+
+// UsageGap 一次对账补齐的用量差额。
+type UsageGap struct {
+	// Total 按模型汇总的差额总量（Calls 为补齐的模型调用次数）。
+	Total UsageTotals
+	// ByConversation 按对话拆分的差额，供只统计主对话调用次数的调用方使用。
+	ByConversation map[string]UsageTotals
+	// Events 按模型拆分的差额，可直接交给 EmitUsage 落库（Status 为 "reconciled"）。
+	Events []UsageEvent
+}
+
+// NewUsageLedger 采集用量基线，必须在 sess.Watch 订阅之前调用。
+// conversationID 必须与 WatchOptions.ConversationID 一致（空串表示整个会话）。
+// 基线采集失败时账本仍可用于过滤，但 Reconcile 会报错，调用方须记录可能少记。
+func NewUsageLedger(rep UsageReporter, feature, sessionID, conversationID string) *UsageLedger {
+	l := &UsageLedger{
+		feature:        feature,
+		sessionID:      sessionID,
+		conversationID: conversationID,
+		seenModel:      map[string]UsageTotals{},
+		seenConv:       map[string]UsageTotals{},
+	}
+	if rep == nil {
+		return l
+	}
+	report, err := rep.UsageQuery(solarisagent.UsageQuery{ConversationID: conversationID})
+	if err != nil || report == nil {
+		slog.Warn("采集用量基线失败，断流窗口内的用量将无法补齐", "session", sessionID, "feature", feature, "err", err)
+		return l
+	}
+	l.baseModel, l.baseConv = usageReportGroups(report)
+	l.watermark = report.Snapshot.CommitSeq
+	l.ready = true
+	return l
+}
+
+// Admit 登记一条 WatchStream usage 事件。返回 false 表示该事件已被之前的对账计入，调用方不得再累加。
+func (l *UsageLedger) Admit(ev solarisagent.WatchEvent) bool {
+	if seq, ok := uint64Field(ev, "commitSeq"); ok && seq <= l.watermark {
+		return false
+	}
+	usageMap, _ := ev["usage"].(map[string]any)
+	u := UsageTotals{
+		Input:      int64Field(usageMap, "input"),
+		Output:     int64Field(usageMap, "output"),
+		CacheRead:  int64Field(usageMap, "cacheRead"),
+		CacheWrite: int64Field(usageMap, "cacheWrite"),
+		Reasoning:  int64Field(usageMap, "reasoning"),
+		Calls:      1,
+	}
+	addTo(l.seenModel, strField(ev, "model"), u)
+	addTo(l.seenConv, strField(ev, "conversationId"), u)
+	return true
+}
+
+// Reconcile 读取当前持久化用量报告，返回断流窗口内未经事件流计入的差额并登记为已计入。
+// 必须在重建订阅之后调用，保证报告之后提交的用量都能从新流上收到。
+func (l *UsageLedger) Reconcile(rep UsageReporter) (UsageGap, error) {
+	if !l.ready {
+		return UsageGap{}, errors.New("airuntime: 缺少用量基线，无法对账断流窗口内的用量")
+	}
+	if rep == nil {
+		return UsageGap{}, errors.New("airuntime: 会话不可用，无法对账用量")
+	}
+	report, err := rep.UsageQuery(solarisagent.UsageQuery{ConversationID: l.conversationID})
+	if err != nil {
+		return UsageGap{}, err
+	}
+	if report == nil {
+		return UsageGap{}, errors.New("airuntime: 用量报告为空")
+	}
+	nowModel, nowConv := usageReportGroups(report)
+	gap := UsageGap{ByConversation: map[string]UsageTotals{}}
+	for model, now := range nowModel {
+		d := usageDelta(now, l.baseModel[model], l.seenModel[model])
+		if d == (UsageTotals{}) {
+			continue
+		}
+		addTo(l.seenModel, model, d)
+		gap.Total.Add(d)
+		gap.Events = append(gap.Events, UsageEvent{
+			Feature:        l.feature,
+			Model:          DisplayModel(model),
+			CatalogModel:   model,
+			SessionID:      l.sessionID,
+			ConversationID: l.conversationID,
+			Status:         "reconciled",
+			Input:          d.Input,
+			Output:         d.Output,
+			CacheRead:      d.CacheRead,
+			CacheWrite:     d.CacheWrite,
+			Reasoning:      d.Reasoning,
+		})
+	}
+	for conv, now := range nowConv {
+		d := usageDelta(now, l.baseConv[conv], l.seenConv[conv])
+		if d == (UsageTotals{}) {
+			continue
+		}
+		addTo(l.seenConv, conv, d)
+		gap.ByConversation[conv] = d
+	}
+	l.watermark = max(l.watermark, report.Snapshot.CommitSeq)
+	return gap, nil
+}
+
+func addTo(m map[string]UsageTotals, key string, u UsageTotals) {
+	cur := m[key]
+	cur.Add(u)
+	m[key] = cur
+}
+
+// usageDelta 逐维计算 now − base − seen，负数（理论上不应出现）按 0 处理，宁可少补也不重复计入。
+func usageDelta(now, base, seen UsageTotals) UsageTotals {
+	d := func(n, b, s int64) int64 { return max(0, n-b-s) }
+	return UsageTotals{
+		Input:      d(now.Input, base.Input, seen.Input),
+		Output:     d(now.Output, base.Output, seen.Output),
+		CacheRead:  d(now.CacheRead, base.CacheRead, seen.CacheRead),
+		CacheWrite: d(now.CacheWrite, base.CacheWrite, seen.CacheWrite),
+		Reasoning:  d(now.Reasoning, base.Reasoning, seen.Reasoning),
+		Calls:      d(now.Calls, base.Calls, seen.Calls),
+	}
+}
+
+// usageReportGroups 把用量报告拆成按模型、按对话的五维汇总。
+// 调用次数取各维度上报次数的最大值：usage 事件只在尝试终态且至少上报一维时产生，与之同口径；
+// 未上报用量的待定尝试不计入。没有对话归属的尝试不会产生 usage 事件，按对话汇总时也自然排除。
+func usageReportGroups(r *solarisagent.UsageReport) (byModel, byConv map[string]UsageTotals) {
+	byModel = make(map[string]UsageTotals, len(r.ByModel))
+	for _, g := range r.ByModel {
+		byModel[g.Model] = usageTotalsOf(g.Usage)
+	}
+	byConv = make(map[string]UsageTotals, len(r.ByConversation))
+	for _, g := range r.ByConversation {
+		byConv[g.ConversationID] = usageTotalsOf(g.Usage)
+	}
+	return byModel, byConv
+}
+
+func usageTotalsOf(t solarisagent.UsageTotals) UsageTotals {
+	tok := t.Tokens
+	val := func(m solarisagent.UsageMetric) int64 {
+		if m.Observed == nil {
+			return 0
+		}
+		return int64(*m.Observed)
+	}
+	return UsageTotals{
+		Input:      val(tok.Input),
+		Output:     val(tok.Output),
+		CacheRead:  val(tok.CacheRead),
+		CacheWrite: val(tok.CacheWrite),
+		Reasoning:  val(tok.Reasoning),
+		Calls: int64(max(tok.Input.ReportedAttempts, tok.Output.ReportedAttempts, tok.CacheRead.ReportedAttempts,
+			tok.CacheWrite.ReportedAttempts, tok.Reasoning.ReportedAttempts)),
+	}
+}
+
+func uint64Field(m map[string]any, key string) (uint64, bool) {
+	switch v := m[key].(type) {
+	case uint64:
+		return v, true
+	case int:
+		return uint64(max(v, 0)), v >= 0
+	case int64:
+		return uint64(max(v, 0)), v >= 0
+	case float64:
+		return uint64(max(v, 0)), v >= 0
+	default:
+		return 0, false
+	}
 }

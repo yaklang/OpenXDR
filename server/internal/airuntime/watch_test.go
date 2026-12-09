@@ -185,15 +185,26 @@ func TestRunStructuredRecoversFromSlowObserver(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
+	var sunk UsageTotals
 	res, err := RunStructured[auditVerdict](ctx, rt, StructuredRequest{
 		ProfileID:    "test-slow-observer-recover",
 		Feature:      "closure_review",
 		SystemPrompt: "请审核并返回结构化结果。",
 		UserText:     "请复核良性误报",
 		OutputSchema: auditSchema,
+		OnUsage: func(ev UsageEvent) {
+			sunk.Add(UsageTotals{Input: ev.Input, Output: ev.Output, Calls: 1})
+		},
 	})
 	if err != nil {
 		t.Fatalf("RunStructured 应从 slow-observer 中对账恢复，实际失败: %v", err)
+	}
+	// 无论 usage 事件是否落在断流窗口里，用量都必须恰好计一次：丢了由持久化报告补齐，补过的不再重复计入。
+	if res.Usage.Input != 100 || res.Usage.Output != 25 || res.Usage.Calls != 1 {
+		t.Fatalf("断流恢复后的用量应恰好计一次，实际 %+v", res.Usage)
+	}
+	if sunk.Input != 100 || sunk.Output != 25 {
+		t.Fatalf("OnUsage 收到的用量应恰好一次，实际 %+v", sunk)
 	}
 	if !res.Value.Approve || res.Value.Reason != "slow-observer 后对账恢复" {
 		t.Fatalf("对账恢复后的结论不符: %+v", res.Value)
@@ -246,5 +257,178 @@ func TestRunStructuredRecoversFromSlowObserver(t *testing.T) {
 	}
 	if IsSlowObserverError(failErr) {
 		t.Fatalf("不应把上游失败误报为 slow-observer: %v", failErr)
+	}
+}
+
+func TestTurnAnchorCaptureFailureRefusesFallback(t *testing.T) {
+	history := []map[string]any{
+		{"turnId": "t-old", "status": "completed", "output": map[string]any{"verdict": "上一轮"}},
+	}
+
+	// 本来没有历史：回退匹配最新一条新轮次。
+	fresh := anchorFromTurns(TurnAnchor{ConversationID: "c"}, nil)
+	if fresh.PriorUnknown || fresh.PriorTurnIDs != nil {
+		t.Fatalf("空历史不应标记采集失败: %+v", fresh)
+	}
+	out, err := outcomeFromTurns(fresh, history)
+	if err != nil || !out.Found || out.TurnID != "t-old" {
+		t.Fatalf("空历史基线应匹配新出现的轮次: %+v %v", out, err)
+	}
+
+	// 有历史：历史轮次不得被当成本轮。
+	withHistory := anchorFromTurns(TurnAnchor{ConversationID: "c"}, history)
+	if out, err := outcomeFromTurns(withHistory, history); err != nil || out.Found {
+		t.Fatalf("历史轮次不应被匹配为本轮: %+v %v", out, err)
+	}
+
+	// 采集失败且 turnId 未知：拒绝对账，不得把上一轮结论当成本轮。
+	unknown := TurnAnchor{ConversationID: "c", PriorUnknown: true}
+	if out, err := outcomeFromTurns(unknown, history); !errors.Is(err, ErrTurnAnchorUnresolved) || out.Found {
+		t.Fatalf("采集失败且 turnId 未知应返回 ErrTurnAnchorUnresolved: %+v %v", out, err)
+	}
+
+	// 采集失败但已拿到 turnId：照常按 turnId 精确对账。
+	unknown.ObserveTurnID("t-new")
+	out, err = outcomeFromTurns(unknown, append(history, map[string]any{"turnId": "t-new", "status": "failed", "code": "rate-limit"}))
+	if err != nil || !out.Found || out.TurnID != "t-new" || out.Status != TurnStatusFailed || out.Code != "rate-limit" {
+		t.Fatalf("已知 turnId 时应精确对账: %+v %v", out, err)
+	}
+}
+
+func TestCaptureTurnAnchorMarksFailureOnClosedSession(t *testing.T) {
+	rt, err := New(Options{
+		DataDir: t.TempDir(),
+		Config:  func(context.Context) Config { return Config{BaseURL: "http://127.0.0.1:1", Model: "m1"} },
+	})
+	if err != nil {
+		t.Fatalf("New 失败: %v", err)
+	}
+	defer func() { _ = rt.Close(context.Background()) }()
+	sess, err := rt.Accessor().CreateSession(t.Context(), solarisagent.CreateSessionOptions{
+		SessionID: "anchor-closed",
+		ProfileID: DefaultProfileID,
+	})
+	if err != nil {
+		t.Fatalf("CreateSession 失败: %v", err)
+	}
+	if a := CaptureTurnAnchor(sess, solarisagent.RootConversationID); a.PriorUnknown {
+		t.Fatalf("正常会话不应标记采集失败: %+v", a)
+	}
+	_ = sess.Close(context.Background())
+
+	anchor := CaptureTurnAnchor(sess, solarisagent.RootConversationID)
+	if !anchor.PriorUnknown {
+		t.Fatalf("会话已关闭时应标记历史采集失败: %+v", anchor)
+	}
+	if _, err := InspectTurnOutcome(sess, anchor); !errors.Is(err, ErrTurnAnchorUnresolved) {
+		t.Fatalf("采集失败且 turnId 未知时应拒绝对账，实际 %v", err)
+	}
+}
+
+type fakeUsageReporter struct {
+	report *solarisagent.UsageReport
+	err    error
+}
+
+func (f *fakeUsageReporter) UsageQuery(solarisagent.UsageQuery) (*solarisagent.UsageReport, error) {
+	return f.report, f.err
+}
+
+// usageReport 构造用量报告，分组值为 {input, output, 调用次数}。
+func usageReport(seq uint64, byModel map[string][3]uint64, byConv map[string][3]uint64) *solarisagent.UsageReport {
+	totals := func(v [3]uint64) solarisagent.UsageTotals {
+		in, out, attempts := v[0], v[1], v[2]
+		return solarisagent.UsageTotals{Tokens: solarisagent.UsageTokens{
+			Input:  solarisagent.UsageMetric{Observed: &in, ReportedAttempts: attempts},
+			Output: solarisagent.UsageMetric{Observed: &out, ReportedAttempts: attempts},
+		}}
+	}
+	r := &solarisagent.UsageReport{Snapshot: solarisagent.UsageSnapshotMeta{CommitSeq: seq}}
+	for m, v := range byModel {
+		r.ByModel = append(r.ByModel, solarisagent.UsageModelGroup{Model: m, Usage: totals(v)})
+	}
+	for c, v := range byConv {
+		r.ByConversation = append(r.ByConversation, solarisagent.UsageConversationGroup{ConversationID: c, Usage: totals(v)})
+	}
+	return r
+}
+
+func usageEv(seq uint64, model, conv string, in, out int) solarisagent.WatchEvent {
+	return solarisagent.WatchEvent{
+		"type":           solarisagent.WatchEventTypeUsage,
+		"commitSeq":      seq,
+		"model":          model,
+		"conversationId": conv,
+		"usage":          map[string]any{"input": in, "output": out},
+	}
+}
+
+func TestUsageLedgerReconcilesGapWithoutDoubleCounting(t *testing.T) {
+	// 基线：会话历史已有 1 次调用（100/10），不应被当成本次用量。
+	rep := &fakeUsageReporter{report: usageReport(10,
+		map[string][3]uint64{"p/m1": {100, 10, 1}},
+		map[string][3]uint64{"root": {100, 10, 1}})}
+	l := NewUsageLedger(rep, "triage", "sid-1", "")
+
+	// 流上收到一次主对话调用。
+	if !l.Admit(usageEv(11, "p/m1", "root", 100, 10)) {
+		t.Fatal("基线之后的 usage 事件应计入")
+	}
+
+	// 断流窗口内丢了两次：主对话一次 m1（100/10）、子对话一次 m2（200/20）。
+	rep.report = usageReport(14,
+		map[string][3]uint64{"p/m1": {300, 30, 3}, "p/m2": {200, 20, 1}},
+		map[string][3]uint64{"root": {300, 30, 3}, "child-1": {200, 20, 1}})
+	gap, err := l.Reconcile(rep)
+	if err != nil {
+		t.Fatalf("Reconcile 失败: %v", err)
+	}
+	if gap.Total.Input != 300 || gap.Total.Output != 30 || gap.Total.Calls != 2 {
+		t.Fatalf("差额总量应为丢失的两次调用，实际 %+v", gap.Total)
+	}
+	if gap.ByConversation["root"].Calls != 1 || gap.ByConversation["child-1"].Calls != 1 {
+		t.Fatalf("按对话拆分的调用次数不符: %+v", gap.ByConversation)
+	}
+	if len(gap.Events) != 2 {
+		t.Fatalf("应按模型拆成两条补齐事件，实际 %+v", gap.Events)
+	}
+	for _, ev := range gap.Events {
+		if ev.Feature != "triage" || ev.SessionID != "sid-1" || ev.Status != "reconciled" {
+			t.Fatalf("补齐事件元数据不符: %+v", ev)
+		}
+		want := map[string][2]int64{"p/m1": {100, 10}, "p/m2": {200, 20}}[ev.CatalogModel]
+		if ev.Input != want[0] || ev.Output != want[1] {
+			t.Fatalf("模型 %s 的差额不符: %+v", ev.CatalogModel, ev)
+		}
+	}
+
+	// 新流上重放的、已包含在报告里的事件（commitSeq ≤ 14）不得重复计入；之后的照常计入。
+	if l.Admit(usageEv(13, "p/m2", "child-1", 200, 20)) {
+		t.Fatal("已被对账覆盖的事件不应重复计入")
+	}
+	if !l.Admit(usageEv(15, "p/m1", "root", 50, 5)) {
+		t.Fatal("对账水位之后的事件应计入")
+	}
+
+	// 再次对账：报告与已计入一致时没有差额。
+	rep.report = usageReport(15,
+		map[string][3]uint64{"p/m1": {350, 35, 4}, "p/m2": {200, 20, 1}},
+		map[string][3]uint64{"root": {350, 35, 4}, "child-1": {200, 20, 1}})
+	gap, err = l.Reconcile(rep)
+	if err != nil {
+		t.Fatalf("第二次 Reconcile 失败: %v", err)
+	}
+	if gap.Total != (UsageTotals{}) || len(gap.Events) != 0 || len(gap.ByConversation) != 0 {
+		t.Fatalf("没有丢失时不应补齐任何用量，实际 %+v", gap)
+	}
+}
+
+func TestUsageLedgerWithoutBaselineRefusesReconcile(t *testing.T) {
+	l := NewUsageLedger(&fakeUsageReporter{err: errors.New("boom")}, "chat", "sid", "")
+	if !l.Admit(usageEv(1, "p/m1", "root", 10, 1)) {
+		t.Fatal("没有基线时流上事件仍应照常计入")
+	}
+	if _, err := l.Reconcile(&fakeUsageReporter{report: usageReport(5, nil, nil)}); err == nil {
+		t.Fatal("没有基线时 Reconcile 必须报错，不能凭空编造差额")
 	}
 }
