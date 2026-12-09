@@ -452,6 +452,26 @@ function routeIsoLinks(nodes: SimNode[], links: SimLink[]): string[] {
   return separateParallelLanes(chosenRoutes).map(pts => isoPolylinePath(pts, 4.5))
 }
 
+// 避障布线每条边都要和全部节点、已布线段逐一比对，开销约随 边数 ×（节点数 + 边数）增长；
+// 超过预算的大图退回简单弧线，避免主线程卡死（40 节点 / 60 边约在预算边界）
+const ROUTE_BUDGET = 6000
+
+// 简单有向弧线（改版前的画法）：不做避障，终点收在目标底座边外，箭头不被盖住
+function curveLink(a: SimNode, b: SimNode): string {
+  const dx = b.x! - a.x!
+  const dy = b.y! - a.y!
+  const d = Math.hypot(dx, dy) || 1
+  const bend = Math.min(80, d * 0.18)
+  const cx = (a.x! + b.x!) / 2 - (dy / d) * bend
+  const cy = (a.y! + b.y!) / 2 + (dx / d) * bend
+  const ex = b.x! - cx
+  const ey = b.y! - cy
+  const el = Math.hypot(ex, ey) || 1
+  const r = b.px * 0.6 + 4
+  const f = (n: number) => Math.round(n * 10) / 10
+  return `M${f(a.x!)},${f(a.y!)} Q${f(cx)},${f(cy)} ${f(b.x! - (ex / el) * r)},${f(b.y! - (ey / el) * r)}`
+}
+
 // 由 id 得到稳定的 [-0.5, 0.5) 抖动：同一份数据每次布局一致，刷新时节点不跳
 function jitter(id: string, salt: number) {
   let h = salt
@@ -509,8 +529,36 @@ function layout(graph: AssetMap) {
     const pad = Math.min(n.px + 34, l.w / 2)
     n.x = Math.min(l.x + l.w / 2 - pad, Math.max(l.x - l.w / 2 + pad, n.x ?? l.x))
   }
-  const linkPaths = routeIsoLinks(nodes, links)
+  const linkPaths =
+    links.length * (nodes.length + links.length) <= ROUTE_BUDGET
+      ? routeIsoLinks(nodes, links)
+      : links.map(l => curveLink(l.source, l.target))
   return { nodes, links, linkPaths, lanes, box: bounds(nodes, lanes) }
+}
+
+// 布局只取决于拓扑：节点 id、所在泳道与尺寸，边的端点；count / lastSeen 等刷新不触发重新布局
+function topologyKey(graph: AssetMap): string {
+  const nodes = graph.nodes.map(n => `${n.id}|${laneKind(n)}|${n.kind}|${n.criticality ?? ''}`)
+  const edges = graph.edges.map(e => `${e.from}>${e.to}`)
+  return `${nodes.join(',')}#${edges.join(',')}`
+}
+
+// 把复用的布局换上最新的节点与边数据，几何位置与连线路径保持不变
+function withLatestData(geo: ReturnType<typeof layout>, graph: AssetMap) {
+  const freshNodes = new Map(graph.nodes.map(n => [n.id, n]))
+  const freshEdges = new Map(graph.edges.map(e => [`${e.from}>${e.to}`, e]))
+  const nodes = geo.nodes.map(n => {
+    const node = freshNodes.get(n.node.id) ?? n.node
+    return { ...n, node, deviceKind: deviceKindForMapNode(node) }
+  })
+  const byId = new Map(nodes.map(n => [n.node.id, n]))
+  const links = geo.links.map(l => {
+    const source = byId.get(l.source.node.id)!
+    const target = byId.get(l.target.node.id)!
+    const edge = freshEdges.get(`${l.edge.from}>${l.edge.to}`) ?? l.edge
+    return { source, target, edge, kind: classifyMapEdge(source.node, target.node, edge) }
+  })
+  return { ...geo, nodes, links }
 }
 
 export function AssetGraph({
@@ -536,7 +584,9 @@ export function AssetGraph({
   const gridMaskId = `iso-mask-${uid}`
 
   const box = useRef<HTMLDivElement>(null)
-  const { nodes, links, linkPaths, lanes, box: area } = useMemo(() => layout(graph), [graph])
+  const topology = useMemo(() => topologyKey(graph), [graph])
+  const geo = useMemo(() => layout(graph), [topology]) // eslint-disable-line react-hooks/exhaustive-deps
+  const { nodes, links, linkPaths, lanes, box: area } = useMemo(() => withLatestData(geo, graph), [geo, graph])
   const sortedNodes = useMemo(
     () => [...nodes].sort((a, b) => (a.y! - b.y!) || (a.x! - b.x!)),
     [nodes],
