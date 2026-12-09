@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -101,6 +102,10 @@ func buildEnrichmentProfileSpec() airuntime.ProfileSpec {
 		Completion: solarisagent.CompletionPolicy{
 			Mode:         solarisagent.CompletionModeStrict,
 			OutputSchema: enrichmentOutputSchema,
+			SettlePresets: map[string]solarisagent.SettlePolicyFn{
+				settlePresetEvidenceGate: triageEvidenceSettleGate,
+			},
+			MaxSettleBounces: new(1),
 		},
 		Retention: solarisagent.RetentionPersistent,
 		TaskBoard: &solarisagent.TaskBoardConfig{
@@ -276,6 +281,8 @@ func (e *Engine) runAsyncEnrichment(
 		Runtime:         e.Runtime,
 		SessionTTL:      e.SessionTTL,
 		Rules:           e.Rules,
+
+		EvidenceGateEnabled: e.EvidenceGateEnabled,
 	}
 	worker.investigationMembers, err = worker.investigationMembership(ctx)
 	if err != nil {
@@ -341,7 +348,15 @@ func (e *Engine) runAsyncEnrichment(
 		if strings.TrimSpace(strVal(m["summary_addendum"])) == "" {
 			return solarisagent.ValidationVerdict{Accepted: false, Feedback: "summary_addendum 不能为空", Code: "enrichment-invalid"}, nil
 		}
-		if rawIDs, ok := m["evidence_ids"].([]any); ok {
+		rawIDs, _ := m["evidence_ids"].([]any)
+		if changed, _ := m["verdict_changed"].(bool); changed && len(rawIDs) == 0 {
+			return solarisagent.ValidationVerdict{
+				Accepted: false,
+				Feedback: "verdict_changed=true 时 evidence_ids 必须列出支撑改判的已核查证据",
+				Code:     "enrichment-unverified-evidence",
+			}, nil
+		}
+		if len(rawIDs) > 0 {
 			var invalid []string
 			for _, item := range rawIDs {
 				id := strings.TrimSpace(strVal(item))
@@ -382,6 +397,9 @@ func (e *Engine) runAsyncEnrichment(
 	behaviors := []solarisagent.DirectiveBehavior{solarisagent.BehaviorMessage(prompt)}
 	if eff := strings.TrimSpace(cat.ReasoningEffort); eff != "" {
 		behaviors = append(behaviors, solarisagent.BehaviorEffort(solarisagent.Set(eff)))
+	}
+	if e.EvidenceGateEnabled {
+		behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Set(settlePresetEvidenceGate)))
 	}
 	if _, err := forked.Directive(runCtx, "enrichment", solarisagent.DirectiveOptions{
 		Control:   solarisagent.DirectiveFollowUp,
@@ -426,6 +444,9 @@ DONE:
 	if len(outMap) == 0 {
 		return nil
 	}
+	if e.EvidenceGateEnabled {
+		outMap = enforceEnrichmentGate(outMap, active.getGateAudit())
+	}
 
 	return e.commitEnrichmentOutcome(ctx, worker, inc.ID, groupID, enrichSID, evKey, displayModel, outMap)
 }
@@ -466,27 +487,7 @@ func (e *Engine) commitEnrichmentOutcome(
 	if merged == nil {
 		merged = map[string]any{}
 	}
-	prevVerdict := strVal(merged["verdict"])
-	changed, _ := enrichOut["verdict_changed"].(bool)
-	newVerdict := prevVerdict
-	downgradeSrc := ""
-
-	if rc, ok := enrichOut["revised_confidence"].(float64); ok && rc > 0 {
-		merged["confidence"] = rc
-	}
-	if changed {
-		if rv := strVal(enrichOut["revised_verdict"]); rv != "" {
-			newVerdict = rv
-			merged["verdict"] = rv
-		}
-		if (prevVerdict == "malicious" || prevVerdict == "suspicious") && newVerdict == "benign" {
-			downgradeSrc = "enrichment"
-			merged["downgrade_source"] = downgradeSrc
-			// 降级为良性时清除高危处置代码，避免 verdict=benign 与 isolate_host 等动作自相矛盾。
-			delete(merged, "action_codes")
-			delete(merged, "actions")
-		}
-	}
+	prevVerdict, newVerdict, downgradeSrc := applyEnrichmentVerdict(merged, enrichOut)
 
 	now := time.Now().UTC()
 	if add := strings.TrimSpace(strVal(enrichOut["summary_addendum"])); add != "" {
@@ -558,8 +559,63 @@ func (e *Engine) commitEnrichmentOutcome(
 			"changeSummary": rev.ChangeSummary,
 		},
 	})
-	slog.Info("告警后异步深度增强完成", "incident", inc.ID, "rev", rev.RevisionNo, "changed", changed, "verdict", newVerdict)
+	slog.Info("告警后异步深度增强完成", "incident", inc.ID, "rev", rev.RevisionNo, "changed", newVerdict != prevVerdict, "verdict", newVerdict)
 	return nil
+}
+
+// enrichmentDefaultActions 增强改判后按新结论重新给出建议代码，不沿用旧结论的处置建议。
+var enrichmentDefaultActions = map[string][]any{
+	"benign":     {"review_closure"},
+	"suspicious": {"verify_source", "monitor"},
+	"malicious":  {"review_response", "preserve_evidence"},
+}
+
+// applyEnrichmentVerdict 把增强结论合入已落库结论：改判时按新结论重算建议代码与文案，
+// 清掉旧的 response_tier；返回改判前后的定性与降级来源。
+func applyEnrichmentVerdict(merged, enrichOut map[string]any) (prevVerdict, newVerdict, downgradeSrc string) {
+	prevVerdict = strVal(merged["verdict"])
+	newVerdict = prevVerdict
+	if rc, ok := enrichOut["revised_confidence"].(float64); ok && rc > 0 {
+		merged["confidence"] = rc
+	}
+	changed, _ := enrichOut["verdict_changed"].(bool)
+	rv := strVal(enrichOut["revised_verdict"])
+	if _, known := enrichmentDefaultActions[rv]; !changed || !known || rv == prevVerdict {
+		return prevVerdict, newVerdict, ""
+	}
+	newVerdict = rv
+	merged["verdict"] = rv
+	merged["action_codes"] = slices.Clone(enrichmentDefaultActions[rv])
+	delete(merged, "actions")
+	delete(merged, "response_tier")
+	_ = bindActions(merged)
+	if (prevVerdict == "malicious" || prevVerdict == "suspicious") && newVerdict == "benign" {
+		downgradeSrc = "enrichment"
+		merged["downgrade_source"] = downgradeSrc
+	}
+	return prevVerdict, newVerdict, downgradeSrc
+}
+
+// enforceEnrichmentGate 改判必须通过出厂证据门控：门控未跑、打回后未再过、被拒或自检失败，
+// 一律撤销改判并保留原结论；只追加核查说明，不动定性和置信度。
+func enforceEnrichmentGate(out map[string]any, ga *airuntime.TraceGateAudit) map[string]any {
+	if changed, _ := out["verdict_changed"].(bool); !changed || ga != nil && ga.Status == "passed" {
+		return out
+	}
+	reason := "门控未执行"
+	if ga != nil {
+		reason = cmp.Or(ga.Reason, ga.Status)
+	}
+	reverted := make(map[string]any, len(out))
+	for k, v := range out {
+		reverted[k] = v
+	}
+	reverted["verdict_changed"] = false
+	delete(reverted, "revised_confidence")
+	reverted["summary_addendum"] = strings.TrimSpace(strVal(out["summary_addendum"])) +
+		fmt.Sprintf("\n[增强改判 %s 未通过出厂证据门控，保留原结论：%s]", strVal(out["revised_verdict"]), reason)
+	slog.Warn("深度增强改判未通过证据门控，已撤销改判", "revised", out["revised_verdict"], "reason", reason)
+	return reverted
 }
 
 func strVal(v any) string {
