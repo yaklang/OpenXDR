@@ -799,7 +799,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 	turnStart := time.Now()
 	if reused {
 		followupMsg := incidentContext
-		if !strings.HasPrefix(incidentContext, "【分析师反馈与线下核验") {
+		if !strings.HasPrefix(incidentContext, copilotFollowupPrefix) {
 			followupMsg = "自治跟进复查触发（同一证据版本内上下文已刷新）。请结合既有调查记录与下方最新状态核查是否存在已回答的总控问题、新回执或可补齐证据，完成后调用 submit_turn_output 输出更新后的完整研判结论：\n\n" + incidentContext
 		}
 		if _, err := sess.PostToInbox(runCtx, solarisagent.PostToInboxOptions{
@@ -813,9 +813,8 @@ func (e *Engine) runOneSolarisTriageAttempt(
 			return "", "", false, nil, err
 		}
 	} else {
-		isHumanFollowup := strings.HasPrefix(incidentContext, "【分析师反馈与线下核验")
 		behaviors := []solarisagent.DirectiveBehavior{solarisagent.BehaviorMessage(incidentContext)}
-		if e.EvidenceGateEnabled && !isHumanFollowup {
+		if e.EvidenceGateEnabled {
 			behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Set(settlePresetEvidenceGate)))
 		} else {
 			behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Clear[string]()))
