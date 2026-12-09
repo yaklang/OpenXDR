@@ -726,6 +726,11 @@ func (s *Service) runWithSolaris(
 	if session.Kind == "task" {
 		watchOpts = airuntime.BackgroundWatchOptions("")
 	}
+	feature := "chat"
+	if session.Kind == "task" {
+		feature = "task"
+	}
+	usageLedger := airuntime.NewUsageLedger(sess, feature, sid, watchOpts.ConversationID)
 	ws, err := sess.Watch(ctx, watchOpts)
 	if err != nil {
 		finalStatus, finalErrMsg = "failed", err.Error()
@@ -804,11 +809,6 @@ func (s *Service) runWithSolaris(
 	if err != nil {
 		finalStatus, finalErrMsg = "failed", err.Error()
 		return nil, err
-	}
-
-	feature := "chat"
-	if session.Kind == "task" {
-		feature = "task"
 	}
 
 	var pendingUsage airuntime.UsageTotals
@@ -951,6 +951,17 @@ watchLoop:
 						return nil, reErr
 					}
 					ws = nextWS
+					// 先补齐断流窗口内丢失的用量，再同步消息，让差额落到随后入库的助手消息上（组日 token 预算据此统计）。
+					if gap, gErr := usageLedger.Reconcile(sess); gErr != nil {
+						slog.Warn("对话/任务断流窗口内的用量无法从持久化报告补齐，本轮用量与模型调用次数可能少记",
+							"session", session.ID, "kind", session.Kind, "err", gErr)
+					} else {
+						pendingUsage.Add(gap.Total)
+						for _, ue := range gap.Events {
+							s.AIRuntime.EmitUsage(ue, nil)
+						}
+						modelCalls += int(gap.ByConversation[solarisagent.RootConversationID].Calls)
+					}
 					if sErr := syncNewMessages(ctx, ""); sErr != nil {
 						cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
@@ -958,7 +969,16 @@ watchLoop:
 						finalStatus, finalErrMsg = "failed", sErr.Error()
 						return nil, sErr
 					}
-					if outcome, oErr := airuntime.InspectTurnOutcome(sess, anchor); oErr == nil && outcome.Settled() {
+					outcome, oErr := airuntime.InspectTurnOutcome(sess, anchor)
+					if errors.Is(oErr, airuntime.ErrTurnAnchorUnresolved) {
+						cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+						_ = syncNewMessages(cctx, "aborted")
+						ccancel()
+						finalStatus, finalErrMsg = "failed", oErr.Error()
+						return nil, oErr
+					}
+					if oErr == nil && outcome.Settled() {
 						switch outcome.Status {
 						case airuntime.TurnStatusCompleted:
 							return handleRootCompleted(outcome.Output)
@@ -972,6 +992,13 @@ watchLoop:
 						case airuntime.TurnStatusCancelled:
 							return handleRootCancelled()
 						}
+					}
+					if maxModelCalls > 0 && modelCalls >= maxModelCalls {
+						cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+						_ = syncNewMessages(cctx, "max_turns")
+						ccancel()
+						return &piruntime.Result{StopReason: "max_turns", Turns: modelCalls}, nil
 					}
 					continue watchLoop
 				}
@@ -1078,6 +1105,9 @@ watchLoop:
 				}
 
 			case solarisagent.WatchEventTypeUsage:
+				if !usageLedger.Admit(ev) {
+					continue
+				}
 				if ue, ok := airuntime.ParseWatchUsageEvent(ev, feature, sid); ok {
 					pendingUsage.Add(airuntime.UsageTotals{
 						Input:      ue.Input,

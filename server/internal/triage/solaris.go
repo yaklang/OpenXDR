@@ -13,6 +13,7 @@ import (
 	"time"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go"
+	"github.com/google/uuid"
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/aisessionbinding"
@@ -808,6 +809,8 @@ func (e *Engine) runOneSolarisTriageAttempt(
 	// 订阅会话级事件流（ConversationID="" 覆盖主协调者与所有委派子专家；研判不消费逐字 delta）。
 	watchOpts := airuntime.BackgroundWatchOptions("")
 	anchor := airuntime.CaptureTurnAnchor(sess, solarisagent.RootConversationID)
+	usageLedger := airuntime.NewUsageLedger(sess, "triage", sid, watchOpts.ConversationID)
+	specialists := captureSpecialistTurns(sess)
 
 	ws, err := sess.Watch(runCtx, watchOpts)
 	if err != nil {
@@ -922,7 +925,32 @@ watchLoop:
 						return "", "", false, nil, reErr
 					}
 					ws = nextWS
-					if outcome, oErr := airuntime.InspectTurnOutcome(sess, anchor); oErr == nil && outcome.Settled() {
+					if gap, gErr := usageLedger.Reconcile(sess); gErr != nil {
+						slog.Warn("安全研判断流窗口内的用量无法从持久化报告补齐，本次研判用量可能少记",
+							"incident", inc.ID, "session", sid, "err", gErr)
+					} else {
+						timing.addUsage(int(gap.Total.Input), int(gap.Total.Output), int(gap.Total.CacheRead),
+							int(gap.Total.CacheWrite), int(gap.Total.Reasoning), int(gap.Total.Calls))
+						for _, ue := range gap.Events {
+							e.Runtime.EmitUsage(ue, nil)
+						}
+					}
+					// 子专家结论只从子对话 turn_completed 事件采集，断流窗口里的需从持久化轮次补录。
+					for _, sf := range specialists.backfill(sess, inc.ID) {
+						ledger.RecordSpecialist(sf)
+						timing.addDelegation()
+					}
+					outcome, oErr := airuntime.InspectTurnOutcome(sess, anchor)
+					if errors.Is(oErr, airuntime.ErrTurnAnchorUnresolved) {
+						cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+						ccancel()
+						if scopeErr := active.getScopeErr(); scopeErr != nil {
+							return "", "", false, nil, scopeErr
+						}
+						return "", "", false, nil, oErr
+					}
+					if oErr == nil && outcome.Settled() {
 						switch outcome.Status {
 						case airuntime.TurnStatusCompleted:
 							return finishRootCompleted(outcome.Output)
@@ -956,6 +984,9 @@ watchLoop:
 				}
 
 			case solarisagent.WatchEventTypeUsage:
+				if !usageLedger.Admit(ev) {
+					continue
+				}
 				if ue, ok := airuntime.ParseWatchUsageEvent(ev, "triage", sid); ok {
 					timing.addUsage(int(ue.Input), int(ue.Output), int(ue.CacheRead), int(ue.CacheWrite), int(ue.Reasoning), 1)
 					e.Runtime.EmitUsage(ue, nil)
@@ -964,6 +995,9 @@ watchLoop:
 			case solarisagent.WatchEventTypeTurnCompleted:
 				if convID != "" && convID != solarisagent.RootConversationID {
 					// 委派子专家完成：记录摘要并计入 delegation_count。
+					if !specialists.claim(convID, strVal(ev["turnId"])) {
+						continue
+					}
 					if sf, ok := decodeSpecialistFinding(convID, ev["output"]); ok {
 						ledger.RecordSpecialist(sf)
 						timing.addDelegation()
@@ -1030,6 +1064,108 @@ func validateSpecialistOutput(ledger *evidenceLedger, rawOutput any) solarisagen
 		}
 	}
 	return solarisagent.ValidationVerdict{Accepted: true, NormalizedOutput: m}
+}
+
+// specialistTurns 记录派发前各子对话已有的轮次与本次研判已采集的子专家轮次，
+// 断流重连后只补录本次研判期间新完成、且尚未经事件采集的子专家结论。
+type specialistTurns struct {
+	ready bool
+	seen  map[string]struct{}
+}
+
+func specialistTurnKey(convID, turnID string) string { return convID + "\x00" + turnID }
+
+// captureSpecialistTurns 必须在派发主轮次与订阅事件流之前调用。采集失败时不做补录（宁缺勿把历史结论当成本次）。
+func captureSpecialistTurns(sess *solarisagent.Session) *specialistTurns {
+	turns, err := listChildTurns(sess)
+	if err != nil {
+		slog.Warn("采集子专家历史轮次失败，断流窗口内完成的子专家结论将无法补录", "err", err)
+		return &specialistTurns{seen: map[string]struct{}{}}
+	}
+	return newSpecialistTurns(turns)
+}
+
+func newSpecialistTurns(prior []childTurn) *specialistTurns {
+	st := &specialistTurns{ready: true, seen: make(map[string]struct{}, len(prior))}
+	for _, t := range prior {
+		st.seen[specialistTurnKey(t.convID, t.turnID)] = struct{}{}
+	}
+	return st
+}
+
+// claim 登记一条子专家轮次，返回 false 表示已采集过（或属于本次研判之前），不得重复记录。
+// 缺 turnId 的事件无法去重，照常放行。
+func (st *specialistTurns) claim(convID, turnID string) bool {
+	if turnID == "" {
+		return true
+	}
+	key := specialistTurnKey(convID, turnID)
+	if _, ok := st.seen[key]; ok {
+		return false
+	}
+	st.seen[key] = struct{}{}
+	return true
+}
+
+// backfill 遍历子对话持久化轮次，返回本次研判期间已完成但未经事件采集的子专家结论。
+func (st *specialistTurns) backfill(sess *solarisagent.Session, incID uuid.UUID) []SpecialistFinding {
+	if !st.ready {
+		slog.Warn("缺少子专家历史轮次基线，跳过断流窗口内的子专家结论补录", "incident", incID)
+		return nil
+	}
+	turns, err := listChildTurns(sess)
+	if err != nil {
+		slog.Warn("读取子专家持久化轮次失败，断流窗口内完成的子专家结论可能缺失", "incident", incID, "err", err)
+		return nil
+	}
+	return st.collect(turns)
+}
+
+func (st *specialistTurns) collect(turns []childTurn) []SpecialistFinding {
+	var out []SpecialistFinding
+	for _, t := range turns {
+		if strVal(t.turn["status"]) != string(airuntime.TurnStatusCompleted) || !st.claim(t.convID, t.turnID) {
+			continue
+		}
+		if sf, ok := decodeSpecialistFinding(t.convID, t.turn["output"]); ok {
+			out = append(out, sf)
+		}
+	}
+	return out
+}
+
+type childTurn struct {
+	convID string
+	turnID string
+	turn   map[string]any
+}
+
+// listChildTurns 列出除主对话外所有对话的持久化轮次。
+func listChildTurns(sess *solarisagent.Session) ([]childTurn, error) {
+	if sess == nil {
+		return nil, errors.New("triage: 会话不可用")
+	}
+	convs, err := sess.Conversations().List()
+	if err != nil {
+		return nil, err
+	}
+	var out []childTurn
+	for _, c := range convs {
+		convID := strVal(c["conversationId"])
+		if convID == "" || convID == solarisagent.RootConversationID {
+			continue
+		}
+		turns, tErr := sess.Turns(convID)
+		if tErr != nil {
+			return nil, tErr
+		}
+		for _, t := range turns {
+			if turnID := strVal(t["turnId"]); turnID != "" {
+				out = append(out, childTurn{convID: convID, turnID: turnID, turn: t})
+			}
+		}
+	}
+	return out, nil
 }
 
 func decodeSpecialistFinding(convID string, raw any) (SpecialistFinding, bool) {

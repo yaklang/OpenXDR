@@ -122,11 +122,13 @@ func main() {
 	credentialVault := loadCredentialVault()
 	aiConf := newAIConf(client, credentialVault)
 	conf := func() aiconf.Config { return aiConf.Get(ctx) }
-	aiRT := startAIRuntime(ctx, client, aiConf)
+	aiRT, aiUsage := startAIRuntime(ctx, client, aiConf)
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = aiRT.Close(cctx)
+		// 运行时与 Pi 会话都已收尾后再关闭用量队列，等落库协程读完，免得与 client.Close 并发。
+		aiUsage.closeAndWait(10 * time.Second)
 	}()
 	skillMgr, skillErr := aiskills.New(ctx, client, aiRT, os.Getenv("NATS_URL"))
 	if skillErr != nil {
@@ -544,34 +546,79 @@ func startSuppressionReview(ctx context.Context, db *sql.DB, client *ent.Client,
 	return reviewer
 }
 
-// startAIRuntime 初始化 OpenXDR 进程内 Solaris 统一 AI 运行时，并接通控制台热更新与异步五维用量落库。
-func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Store) *airuntime.Runtime {
-	dataDir := getenv("SOLARIS_DATA_DIR", "./data/solaris")
-	visionModel := strings.TrimSpace(os.Getenv("AI_VISION_MODEL"))
-	// 将 ai_usages 写库与 WatchStream 事件消费解耦，避免数据库短暂抖动拖慢监听循环并触发 slow-observer。
-	usageCh := make(chan airuntime.UsageEvent, 256)
+// usageQueue 把 ai_usages 写库与 WatchStream 事件消费解耦，避免数据库短暂抖动拖慢监听循环并触发 slow-observer。
+// 关闭后生产者的写入直接丢弃并告警，不会向已关闭的 channel 发送。
+type usageQueue struct {
+	mu      sync.Mutex
+	closed  bool
+	ch      chan airuntime.UsageEvent
+	done    chan struct{}
+	abandon chan struct{}
+}
+
+func newUsageQueue(record func(airuntime.UsageEvent)) *usageQueue {
+	q := &usageQueue{
+		ch:      make(chan airuntime.UsageEvent, 256),
+		done:    make(chan struct{}),
+		abandon: make(chan struct{}),
+	}
 	go func() {
-		recordOne := func(ev airuntime.UsageEvent) {
-			feat := cmp.Or(ev.Feature, ev.Purpose)
-			aiconf.Record5D(client, feat, ev.Model,
-				int(ev.Input), int(ev.Output), int(ev.CacheRead), int(ev.CacheWrite), int(ev.Reasoning))
-		}
-		for {
+		defer close(q.done)
+		dropped := 0
+		for ev := range q.ch {
 			select {
-			case <-ctx.Done():
-				for {
-					select {
-					case ev := <-usageCh:
-						recordOne(ev)
-					default:
-						return
-					}
-				}
-			case ev := <-usageCh:
-				recordOne(ev)
+			case <-q.abandon:
+				dropped++
+				continue
+			default:
 			}
+			record(ev)
+		}
+		if dropped > 0 {
+			slog.Warn("退出时 AI 用量落库超时，剩余统计已丢弃", "dropped", dropped)
 		}
 	}()
+	return q
+}
+
+func (q *usageQueue) push(ev airuntime.UsageEvent, feature string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		slog.Warn("AI 用量落库队列已关闭，丢弃本条统计", "feature", feature, "model", ev.Model)
+		return
+	}
+	select {
+	case q.ch <- ev:
+	default:
+		slog.Warn("AI 用量异步落库队列已满，丢弃本条统计以避免阻塞事件流", "feature", feature, "model", ev.Model)
+	}
+}
+
+// closeAndWait 停止接收并等待落库协程排空，最多等 timeout；超时后剩余条目丢弃。
+func (q *usageQueue) closeAndWait(timeout time.Duration) {
+	q.mu.Lock()
+	if !q.closed {
+		q.closed = true
+		close(q.ch)
+	}
+	q.mu.Unlock()
+	select {
+	case <-q.done:
+	case <-time.After(timeout):
+		close(q.abandon)
+		slog.Warn("等待 AI 用量落库超时，放弃剩余统计", "timeout", timeout)
+	}
+}
+
+// startAIRuntime 初始化 OpenXDR 进程内 Solaris 统一 AI 运行时，并接通控制台热更新与异步五维用量落库。
+func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Store) (*airuntime.Runtime, *usageQueue) {
+	dataDir := getenv("SOLARIS_DATA_DIR", "./data/solaris")
+	visionModel := strings.TrimSpace(os.Getenv("AI_VISION_MODEL"))
+	usageQ := newUsageQueue(func(ev airuntime.UsageEvent) {
+		aiconf.Record5D(client, cmp.Or(ev.Feature, ev.Purpose), ev.Model,
+			int(ev.Input), int(ev.Output), int(ev.CacheRead), int(ev.CacheWrite), int(ev.Reasoning))
+	})
 
 	// 输出上限字段默认 max_tokens（与旧研判一致）：SDK 自身默认的 max_completion_tokens 会被 DeepSeek 等接口静默忽略
 	rt, err := airuntime.New(airuntime.Options{
@@ -593,11 +640,7 @@ func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Stor
 			if feat == "chat" || feat == "task" {
 				return
 			}
-			select {
-			case usageCh <- ev:
-			default:
-				slog.Warn("AI 用量异步落库队列已满，丢弃本条统计以避免阻塞事件流", "feature", feat, "model", ev.Model)
-			}
+			usageQ.push(ev, feat)
 		},
 	})
 	if err != nil {
@@ -613,7 +656,7 @@ func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Stor
 			}
 		}()
 	}
-	return rt
+	return rt, usageQ
 }
 
 // loadCredentialVault 主机凭据加密钥匙，未配置 HOST_CREDENTIAL_KEY 时为 nil。

@@ -282,6 +282,7 @@ func runOneStructuredAttempt(
 
 	watchOpts := BackgroundWatchOptions(solarisagent.RootConversationID)
 	anchor := CaptureTurnAnchor(sess, solarisagent.RootConversationID)
+	usageLedger := NewUsageLedger(sess, req.Feature, sid, watchOpts.ConversationID)
 
 	ws, err := sess.Watch(ctx, watchOpts)
 	if err != nil {
@@ -336,7 +337,23 @@ watchLoop:
 						return nil, usage, nil, reErr
 					}
 					ws = nextWS
-					if outcome, oErr := InspectTurnOutcome(sess, anchor); oErr == nil && outcome.Settled() {
+					if gap, gErr := usageLedger.Reconcile(sess); gErr != nil {
+						slog.Warn("结构化推理断流窗口内的用量无法从持久化报告补齐，本次用量可能少记",
+							"session", sid, "feature", req.Feature, "err", gErr)
+					} else {
+						usage.Add(gap.Total)
+						for _, ue := range gap.Events {
+							rt.emitUsage(ue, req.OnUsage)
+						}
+					}
+					outcome, oErr := InspectTurnOutcome(sess, anchor)
+					if errors.Is(oErr, ErrTurnAnchorUnresolved) {
+						cctx, ccancel := cleanupTimeout()
+						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+						ccancel()
+						return nil, usage, nil, oErr
+					}
+					if oErr == nil && outcome.Settled() {
 						switch outcome.Status {
 						case TurnStatusCompleted:
 							return outcome.Output, usage, nil, nil
@@ -364,6 +381,9 @@ watchLoop:
 			case solarisagent.WatchEventTypeTurnStarted:
 				anchor.ObserveTurnID(strField(ev, "turnId"))
 			case solarisagent.WatchEventTypeUsage:
+				if !usageLedger.Admit(ev) {
+					continue
+				}
 				if ue, ok := ParseWatchUsageEvent(ev, req.Feature, sid); ok {
 					usage.Add(UsageTotals{
 						Input:      ue.Input,
