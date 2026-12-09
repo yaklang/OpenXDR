@@ -394,7 +394,6 @@ func (e *Engine) annotate(ctx context.Context, w *World, a *ent.Asset) error {
 			UserText:        string(facts),
 			OutputSchema:    annotateSchema,
 			MaxOutputTokens: triage.ShortReplyTokens,
-			Timeout:         2 * time.Minute,
 		})
 		if err != nil {
 			return err

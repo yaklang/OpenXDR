@@ -1658,7 +1658,9 @@ export interface AIProvider {
 export type AIProviderPatch = Omit<AIProvider, 'apiKeySet' | 'apiKeyHint'> & { apiKey?: string }
 export interface AISettings {
   providers: AIProvider[]
-  baseUrl: string; protocol: AIProtocol; model: string; piModel: string; fallbackModels: string; reasoningEffort: AIReasoningEffort; ptr: boolean; vtAlertMin: number
+  baseUrl: string; protocol: AIProtocol; model: string; piModel: string; fallbackModels: string; reasoningEffort: AIReasoningEffort
+  contextWindow: number; maxOutputTokens: number; requestTimeoutSeconds: number; maxRetries: number
+  ptr: boolean; vtAlertMin: number
   threatBookKeySet: boolean; threatBookKeyHint?: string; apiKeySet: boolean; apiKeyHint?: string; vtKeySet: boolean; vtKeyHint?: string; abuseCHKeySet: boolean; abuseCHKeyHint?: string
   source: Record<string, 'console' | 'env'>
   canSaveSecrets: boolean
@@ -1666,7 +1668,9 @@ export interface AISettings {
 // 只发改动的项；密钥传空串表示清空；reset 里的项回到环境变量
 export interface AISettingsPatch {
   providers?: AIProviderPatch[]
-  baseUrl?: string; protocol?: AIProtocol; model?: string; piModel?: string; fallbackModels?: string; reasoningEffort?: AIReasoningEffort; ptr?: boolean; vtAlertMin?: number; apiKey?: string; vtKey?: string; abuseCHKey?: string; threatBookKey?: string; reset?: string[]
+  baseUrl?: string; protocol?: AIProtocol; model?: string; piModel?: string; fallbackModels?: string; reasoningEffort?: AIReasoningEffort
+  contextWindow?: number; maxOutputTokens?: number; requestTimeoutSeconds?: number; maxRetries?: number
+  ptr?: boolean; vtAlertMin?: number; apiKey?: string; vtKey?: string; abuseCHKey?: string; threatBookKey?: string; reset?: string[]
 }
 export const fetchAIModels = async (p: AISettingsPatch & { providerId?: string }): Promise<{ models: string[] }> => (await send('POST', '/api/settings/ai/models', p)).json()
 export const fetchAISettings = () => get<AISettings>('/api/settings/ai')

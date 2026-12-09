@@ -98,7 +98,7 @@ func (r *Reviewer) Review(ctx context.Context, req commandgate.Request) (bool, s
 			PreferredModel:  session.Model,
 			UsePiModels:     true,
 			MaxOutputTokens: triage.ShortReplyTokens,
-			Timeout:         r.timeout(),
+			Timeout:         r.Timeout,
 			OnUsage:         onUsage,
 		})
 		if err != nil {

@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	defaultStructuredTimeout  = 60 * time.Second
 	defaultMaxTurnModelCalls  = uint64(3)
 	defaultMaxTurnSteps       = uint64(4)
 	defaultMaxStructuredToken = uint64(8_000)
@@ -61,7 +60,7 @@ type StructuredRequest struct {
 	MaxOutputTokens uint64
 	// MaxTurnModelCalls 单轮最大模型调用次数（含契约校验不通过时的原地修正）；0 时默认 3。
 	MaxTurnModelCalls uint64
-	// Timeout 单次候选模型的执行超时；<=0 时默认 60 秒。
+	// Timeout 单次候选模型的执行超时；<=0 时使用当前 AI 配置的默认请求超时。
 	Timeout time.Duration
 	// OnUsage 可选的本次调用额外用量回调。
 	OnUsage UsageSink
@@ -144,9 +143,9 @@ func RunStructured[T any](ctx context.Context, rt *Runtime, req StructuredReques
 
 	timeout := req.Timeout
 	if timeout <= 0 {
-		timeout = defaultStructuredTimeout
+		timeout = cat.EffectiveRequestTimeout()
 	}
-	maxOut := cmp.Or(req.MaxOutputTokens, defaultMaxStructuredToken)
+	requestedMaxOut := cmp.Or(req.MaxOutputTokens, defaultMaxStructuredToken)
 	effort := strings.TrimSpace(cmp.Or(req.Effort, cat.ReasoningEffort))
 
 	var totalUsage UsageTotals
@@ -156,6 +155,7 @@ func RunStructured[T any](ctx context.Context, rt *Runtime, req StructuredReques
 		if err := ctx.Err(); err != nil {
 			return zero, err
 		}
+		maxOut := cat.ClampMaxOutputTokens(modelKey, requestedMaxOut)
 		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 		rawOut, attemptUsage, failure, runErr := runOneStructuredAttempt(attemptCtx, rt, srv, req, modelKey, effort, maxOut)
 		cancel()
@@ -280,11 +280,18 @@ func runOneStructuredAttempt(
 	})
 	defer tracker.End()
 
-	ws, err := sess.Watch(ctx, solarisagent.WatchOptions{ConversationID: solarisagent.RootConversationID})
+	watchOpts := BackgroundWatchOptions(solarisagent.RootConversationID)
+	anchor := CaptureTurnAnchor(sess, solarisagent.RootConversationID)
+
+	ws, err := sess.Watch(ctx, watchOpts)
 	if err != nil {
 		return nil, usage, nil, err
 	}
-	defer ws.Close()
+	defer func() {
+		if ws != nil {
+			_ = ws.Close()
+		}
+	}()
 
 	var behaviors []solarisagent.DirectiveBehavior
 	if req.InstructionsOverride != "" {
@@ -296,45 +303,90 @@ func runOneStructuredAttempt(
 		behaviors = append(behaviors, solarisagent.BehaviorMessage(req.UserText))
 	}
 
-	if _, err := sess.Directive(ctx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
+	dRes, err := sess.Directive(ctx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
 		Control:   solarisagent.DirectiveFollowUp,
 		Behaviors: behaviors,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, usage, nil, err
 	}
+	if dRes != nil {
+		anchor.ObserveTurnID(dRes.TurnID)
+	}
 
-	for ev, wErr := range ws.Events(ctx) {
-		if wErr != nil {
-			// ctx 超时/取消时主动取消会话内未完成的模型流，保证资源迅速排空。
-			cctx, ccancel := cleanupTimeout()
-			_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-			ccancel()
-			return nil, usage, nil, wErr
-		}
-		tracker.IngestWatchEvent(ev)
-		switch strField(ev, "type") {
-		case solarisagent.WatchEventTypeUsage:
-			if ue, ok := ParseWatchUsageEvent(ev, req.Feature, sid); ok {
-				usage.Add(UsageTotals{
-					Input:      ue.Input,
-					Output:     ue.Output,
-					CacheRead:  ue.CacheRead,
-					CacheWrite: ue.CacheWrite,
-					Reasoning:  ue.Reasoning,
-					Calls:      1,
-				})
-				rt.emitUsage(ue, req.OnUsage)
+	reconnects := 0
+watchLoop:
+	for {
+		for ev, wErr := range ws.Events(ctx) {
+			if wErr != nil {
+				if IsSlowObserverError(wErr) && ctx.Err() == nil && reconnects < DefaultMaxSlowObserverReconnects {
+					reconnects++
+					slog.Warn("结构化推理 WatchStream 触发 slow-observer，重建订阅并对账轮次状态",
+						"session", sid,
+						"feature", req.Feature,
+						"reconnect", reconnects,
+					)
+					_ = ws.Close()
+					ws = nil
+					nextWS, reErr := sess.Watch(ctx, watchOpts)
+					if reErr != nil {
+						cctx, ccancel := cleanupTimeout()
+						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+						ccancel()
+						return nil, usage, nil, reErr
+					}
+					ws = nextWS
+					if outcome, oErr := InspectTurnOutcome(sess, anchor); oErr == nil && outcome.Settled() {
+						switch outcome.Status {
+						case TurnStatusCompleted:
+							return outcome.Output, usage, nil, nil
+						case TurnStatusFailed:
+							info := ClassifyTurnFailure(outcome.Code, outcome.Details)
+							return nil, usage, &info, errors.New(info.Error())
+						case TurnStatusCancelled:
+							return nil, usage, nil, context.Canceled
+						}
+					}
+					continue watchLoop
+				}
+				// ctx 超时/取消或不可恢复错误时主动取消会话内未完成的模型流，保证资源迅速排空。
+				cctx, ccancel := cleanupTimeout()
+				_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
+				ccancel()
+				return nil, usage, nil, wErr
 			}
-		case solarisagent.WatchEventTypeTurnCompleted:
-			return ev["output"], usage, nil, nil
-		case solarisagent.WatchEventTypeTurnFailed:
-			code := strField(ev, "code")
-			details, _ := ev["details"].(map[string]any)
-			info := ClassifyTurnFailure(code, details)
-			return nil, usage, &info, errors.New(info.Error())
-		case solarisagent.WatchEventTypeTurnCancelled:
-			return nil, usage, nil, context.Canceled
+			tracker.IngestWatchEvent(ev)
+			evType := strField(ev, "type")
+			if evType != "" && evType != solarisagent.WatchEventTypeSnapshot {
+				reconnects = 0
+			}
+			switch evType {
+			case solarisagent.WatchEventTypeTurnStarted:
+				anchor.ObserveTurnID(strField(ev, "turnId"))
+			case solarisagent.WatchEventTypeUsage:
+				if ue, ok := ParseWatchUsageEvent(ev, req.Feature, sid); ok {
+					usage.Add(UsageTotals{
+						Input:      ue.Input,
+						Output:     ue.Output,
+						CacheRead:  ue.CacheRead,
+						CacheWrite: ue.CacheWrite,
+						Reasoning:  ue.Reasoning,
+						Calls:      1,
+					})
+					rt.emitUsage(ue, req.OnUsage)
+				}
+			case solarisagent.WatchEventTypeTurnCompleted:
+				return ev["output"], usage, nil, nil
+			case solarisagent.WatchEventTypeTurnFailed:
+				code := strField(ev, "code")
+				details, _ := ev["details"].(map[string]any)
+				info := ClassifyTurnFailure(code, details)
+				return nil, usage, &info, errors.New(info.Error())
+			case solarisagent.WatchEventTypeTurnCancelled:
+				return nil, usage, nil, context.Canceled
+			}
 		}
+		break watchLoop
 	}
 
 	return nil, usage, nil, errors.New("airuntime: 事件流提前关闭，未收到轮次终态")

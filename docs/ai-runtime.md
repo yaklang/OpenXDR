@@ -13,7 +13,11 @@
 | `AI_BASE_URL` | `http://localhost:11434/v1` | 与事件研判共用主模型端点（支持多供应商与备用模型列表） |
 | `AI_PROTOCOL` | 空（`chat-completions`） | 模型线协议：`chat-completions` / `openai-responses` / `anthropic-messages`（支持按主端点与各备用供应商分别配置） |
 | `AI_API_KEY` | 空 | 模型凭据，全程留在 Go 服务端内存，不再传入任何沙箱容器或子进程 |
-| `AI_REASONING_EFFORT` | 空 | 思考模型推理力度（`low` / `medium` / `high` / `none`），可在控制台按需调整 |
+| `AI_REASONING_EFFORT` | 空 | 思考模型推理力度（`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`），可在控制台热更新 |
+| `AI_CONTEXT_WINDOW`（兼容 `PI_CONTEXT_WINDOW`） | `128000` | 模型默认上下文窗口（token，4096–4194304；兼容变量传 `0` 取默认 128000），决定预算估算、工具输出自适应裁切与 Solaris 自动压缩阈值；可在控制台「系统设置 → AI 模型」热更新 |
+| `AI_MAX_OUTPUT_TOKENS`（兼容 `PI_MAX_OUTPUT_TOKENS`） | `32768` | 单次模型调用默认最大输出（token，含思考，256–262144，不能大于上下文窗口），同时作为各专项任务输出上限的夹紧上界；可在控制台热更新 |
+| `AI_TIMEOUT_SECONDS` | `300` | 默认单次模型请求超时（秒，10–3600），同步作用于 Solaris 流式空闲看门狗（`StreamIdleTimeoutMS`）、结构化审计与模型调用；可在控制台热更新 |
+| `AI_MAX_RETRIES` | `2` | 同模型遇瞬时错误（限流、5xx、流式空闲超时）时的步内重试次数（0–9，0 表示不重试直接切备用模型）；可在控制台热更新 |
 | `AI_VISION_MODEL` | 空（回退 `AI_MODEL`） | 文档导入截图/扫描件的多模态视觉模型 |
 | `AI_OUTPUT_LIMIT_FIELD` | 空（`max_tokens`） | 可选设为 `max_completion_tokens`，适配要求该字段的推理模型端点 |
 | `AI_USE_ENV_PROXY` | `false` | 默认禁用 `HTTP_PROXY`（避免内网模型端点被误代理）；需要走环境代理时设为 `true` |
@@ -27,8 +31,6 @@
 | `TASK_DELEGATION_MIN_ASSETS` | `10` | 大组定时任务自动启用并行只读子巡检员（`xdr-task-runner-large` → 最多 4 个 `xdr-task-worker`）的活跃纳管主机数门槛；设为 `0` 显式关闭 |
 | `PI_TIMEOUT_SECONDS` | `14400` | 一轮对话/任务总超时（兼容历史变量名），含模型与工具；剩余时间临近时先通过 Solaris `Steer` 原地收窄工具集并优雅收尾 |
 | `PI_MAX_TURNS` | `500` | 一轮最多的模型调用次数（兼容历史变量名），兜底上限，最大 1000 |
-| `PI_MAX_OUTPUT_TOKENS` | `32768` | 每次模型调用的输出上限（含思考，兼容历史变量名），1–65536；不合法时 server 拒绝启动。仅支持环境变量 |
-| `PI_CONTEXT_WINDOW` | `0` | 模型的上下文窗口（token，兼容历史变量名）：0 用默认值（128000），或 16384–4194304；不合法时 server 启动失败。上下文超阈值时由 Solaris 原生自动压缩较早历史并保留关键编号与证据 |
 | `PI_GROUP_DAILY_TOKENS` | `0` | 每组近 24 小时助手与定时任务会话输入加输出 token 上限（兼容历史变量名），0 不限。到顶时新一轮拒绝发起；正在跑的在下一次模型调用前停下 |
 | `PI_APPROVAL_TIMEOUT_SECONDS` | `600` | 人工发起的 exec 等组管理员审批的上限；AI 发起的由 AI 审计员当场评审，不等人 |
 | `PI_QUERY_DATABASE_URLS` | 空 | JSON 对象：组 UUID → 专属只读 DSN（手工覆盖用）；未配置的组按自动开通或禁用 SQL 处理 |
@@ -49,7 +51,8 @@ ask_controller 向自治总控提问归属、授权、策略、权限类问题�
 - **草稿优先与只读留痕**：收紧 AI 触发入口——移除安全事件/运维待办列表行内 `AI` 按钮，日志抽屉 AI 解读改为手动触发，Copilot 快捷提问与批量转交均先填入输入框并携带对象 ID，由人工确认后再发送；历史/任务运行会话通过 `SessionRecordLink` 在原位只读抽屉查看执行记录与工具产物。
 - **两阶段研判与修订链（`VerdictRevision`）**：事件研判支持快速初判 + 异步深度增强（`TRIAGE_ASYNC_ENRICHMENT`）与证据完整度门禁（`TRIAGE_COMPLETION_GATE`），每次研判、增强或人工追问落库都在事务内对 `Incident` 加 `FOR UPDATE` 行锁写入不可变修订记录，并严守 `ManualLock` 红线（Copilot 调度工具禁止覆盖人工接管/锁定）。
 - **L1' 策略与 L2/L3 技能库（`server/internal/aiskills`）**：支持在控制台维护全局/组级 AI 策略（`AIPolicy`）与按需技能（`AISkill`），经 NATS 向集群各节点原子热同步到本地技能目录；全局策略与技能写操作限全局 `admin`，组级策略由对应组 `admin` 维护。
-- **实时可观测性与脱敏**：顶栏 `LiveAgentBar` 订阅 `GET /api/ai/events` SSE 展示活跃代理运行态及从 Go `BuildInfo` 动态解析的 `solaris-agent` 版本；`trace`、工具 `artifacts` 与实时遥测命令摘要均经过统一的敏感凭据脱敏（Bearer/Basic、Cookie/Set-Cookie、PEM 私钥、URL 凭据与常见 API Key）。
+- **实时可观测性与脱敏**：顶栏 `LiveAgentBar` 订阅 `GET /api/ai/events` SSE 展示活跃代理运行态及从 Go `BuildInfo` 动态解析的 `solaris-agent` 版本（定时任务在顶栏仅汇总运行数量，实时分段进度条、看板、并行子巡检员与步骤详情下沉至定时任务页各自任务卡片中）；`trace`、工具 `artifacts` 与实时遥测命令摘要均经过统一的敏感凭据脱敏（Bearer/Basic、Cookie/Set-Cookie、PEM 私钥、URL 凭据与常见 API Key）。
+- **事件流隔离与断流恢复（`airuntime/watch.go`）**：进程内 `AgentServer` 默认启用大容量 WatchStream（2048 条 / 8 MiB）与无损因果屏障 `delta` 合并；结构化审计、探测、事件研判、异步增强与定时任务均通过 `ExcludeTypes: ["delta"]` 在 Solaris 内核源头跳过逐字流帧，仅交互式 Copilot 对话保留逐字流；五维用量写入 `ai_usages` 走有界异步队列解耦事件消费循环；即使极端情况下仍触发 `503 slow-observer`，监听循环也会不中断底层轮次、自动重建订阅并与持久化 Turn 记录对账终态。
 
 ## 结案建议
 

@@ -6,8 +6,8 @@ github.com/Azure/go-ntlmssp v0.1.1 h1:l+FM/EEMb0U9QZE7mKNEDw5Mu3mFiaa2GKOoTSsNDP
 github.com/Azure/go-ntlmssp v0.1.1/go.mod h1:NYqdhxd/8aAct/s4qSYZEerdPuH1liG2/X9DiVTbhpk=
 github.com/DATA-DOG/go-sqlmock v1.5.0 h1:Shsta01QNfFxHCfpW6YH2STWB0MudeXXEWMr20OEh60=
 github.com/DATA-DOG/go-sqlmock v1.5.0/go.mod h1:f/Ixk793poVmq4qj/V1dPUg2JEAKC73Q5eFN3EC/SaM=
-github.com/LordCasser/solaris-agent/go v1.1.1 h1:pqWieQzJ+l/2GIzLYYAKggzp4U61uAcLP7Rmk1svgNw=
-github.com/LordCasser/solaris-agent/go v1.1.1/go.mod h1:7aEBB1l1wDxE+WtLDDmH5GkLEcpEC3lyk/Q5vIs6/Sg=
+github.com/LordCasser/solaris-agent/go v1.2.0 h1:KonLHKBqhGYQ8tGs70Qo9+b18drO2rqPI6UnB0j2t4k=
+github.com/LordCasser/solaris-agent/go v1.2.0/go.mod h1:7aEBB1l1wDxE+WtLDDmH5GkLEcpEC3lyk/Q5vIs6/Sg=
 github.com/agext/levenshtein v1.2.3 h1:YB2fHEn0UJagG8T1rrWknE3ZQzWM06O8AMAatNn7lmo=
 github.com/agext/levenshtein v1.2.3/go.mod h1:JEDfjyjHDjOF/1e4FlBE/PkbqA9OfWu2ki2W0IB5558=
 github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e h1:4dAU9FXIyQktpoUAgOJK3OTFc/xug0PCXYCqU0FgDKI=

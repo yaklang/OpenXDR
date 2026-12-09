@@ -284,3 +284,69 @@ func TestProtocolAndReasoningEffortValidation(t *testing.T) {
 		t.Fatalf("merge 未保留协议或推理强度: %+v", got)
 	}
 }
+
+func TestRuntimeTuningValidationMergeAndPreview(t *testing.T) {
+	ok := []Patch{
+		{ContextWindow: new(MinContextWindow), MaxOutputTokens: new(MinMaxOutputTokens), RequestTimeoutSeconds: new(MinRequestTimeoutSeconds), MaxRetries: new(MinMaxRetries)},
+		{ContextWindow: new(MaxContextWindow), MaxOutputTokens: new(MaxMaxOutputTokens), RequestTimeoutSeconds: new(MaxRequestTimeoutSeconds), MaxRetries: new(MaxMaxRetries)},
+		{Reset: []string{"contextWindow", "maxOutputTokens", "requestTimeoutSeconds", "maxRetries"}},
+	}
+	for i, p := range ok {
+		if err := p.Check(); err != nil {
+			t.Fatalf("ok[%d] 应合法: %v", i, err)
+		}
+	}
+	bad := map[string]Patch{
+		"上下文窗口过小": {ContextWindow: new(MinContextWindow - 1)},
+		"上下文窗口过大": {ContextWindow: new(MaxContextWindow + 1)},
+		"最大输出过小":  {MaxOutputTokens: new(MinMaxOutputTokens - 1)},
+		"最大输出过大":  {MaxOutputTokens: new(MaxMaxOutputTokens + 1)},
+		"请求超时过小":  {RequestTimeoutSeconds: new(MinRequestTimeoutSeconds - 1)},
+		"请求超时过大":  {RequestTimeoutSeconds: new(MaxRequestTimeoutSeconds + 1)},
+		"重试次数为负":  {MaxRetries: new(-1)},
+		"重试次数过大":  {MaxRetries: new(MaxMaxRetries + 1)},
+	}
+	for name, p := range bad {
+		if err := p.Check(); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("%s 应返回 ErrInvalidConfig，实际 %v", name, err)
+		}
+	}
+
+	base := env
+	base.ContextWindow = 200_000
+	base.MaxOutputTokens = 16_384
+	base.RequestTimeoutSeconds = 180
+	base.MaxRetries = 3
+	s := &Store{Default: base}
+	// 控制台覆盖零重试次数也必须生效
+	merged := s.merge(stored{
+		ContextWindow:         new(65_536),
+		MaxOutputTokens:       new(8_192),
+		RequestTimeoutSeconds: new(90),
+		MaxRetries:            new(0),
+	})
+	if merged.ContextWindow != 65_536 || merged.MaxOutputTokens != 8_192 || merged.RequestTimeoutSeconds != 90 || merged.MaxRetries != 0 {
+		t.Fatalf("merge 结果不正确: %+v", merged)
+	}
+	rtCfg := merged.RuntimeConfig()
+	if rtCfg.ContextWindow != 65_536 || rtCfg.MaxOutputTokens != 8_192 || rtCfg.RequestTimeoutSeconds != 90 || rtCfg.MaxRetries == nil || *rtCfg.MaxRetries != 0 {
+		t.Fatalf("RuntimeConfig 投影不正确: %+v", rtCfg)
+	}
+
+	// Preview 须拦截默认最大输出大于上下文窗口的组合
+	s.cached, s.at = merged, time.Now()
+	if _, err := s.Preview(t.Context(), Patch{ContextWindow: new(4_096)}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("最大输出大于上下文窗口应拒绝，实际 %v", err)
+	}
+	previewed, err := s.Preview(t.Context(), Patch{
+		ContextWindow:   new(16_384),
+		MaxOutputTokens: new(4_096),
+		Reset:           []string{"requestTimeoutSeconds", "maxRetries"},
+	})
+	if err != nil {
+		t.Fatalf("合法组合预览失败: %v", err)
+	}
+	if previewed.ContextWindow != 16_384 || previewed.MaxOutputTokens != 4_096 || previewed.RequestTimeoutSeconds != 180 || previewed.MaxRetries != 3 {
+		t.Fatalf("预览结果不正确: %+v", previewed)
+	}
+}

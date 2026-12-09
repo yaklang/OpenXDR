@@ -150,7 +150,7 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 		}
 		if err := ai.Save(r.Context(), p); err != nil {
 			code := http.StatusInternalServerError
-			if errors.Is(err, aiconf.ErrNoVault) || errors.Is(err, aiconf.ErrKeyReuse) || p.Check() != nil {
+			if errors.Is(err, aiconf.ErrNoVault) || errors.Is(err, aiconf.ErrKeyReuse) || errors.Is(err, aiconf.ErrInvalidConfig) || p.Check() != nil {
 				code = http.StatusBadRequest
 			}
 			http.Error(w, err.Error(), code)
@@ -180,7 +180,11 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		timeout := 30 * time.Second
+		if body.Target == "model" || body.Target == "piModel" {
+			timeout = c.EffectiveRequestTimeout()
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		start := time.Now()
 		var reply string
@@ -200,7 +204,7 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 				reply = r
 				break
 			}
-			llm := triage.NewLLM(c.BaseURL, model, c.APIKey, 30*time.Second)
+			llm := triage.NewLLM(c.BaseURL, model, c.APIKey, timeout)
 			llm.MaxTokens, llm.NoThinking = 16, true
 			msg, err := llm.Chat(ctx, []triage.Message{{Role: "user", Content: "只回复 OK"}}, nil)
 			if err != nil {
@@ -278,8 +282,12 @@ func changedFields(p aiconf.Patch) string {
 		"providers": p.Providers != nil, "fallbackModels": p.FallbackModels != nil,
 		"baseUrl": p.BaseURL != nil, "protocol": p.Protocol != nil,
 		"model": p.Model != nil, "piModel": p.PiModel != nil,
-		"reasoningEffort": p.ReasoningEffort != nil,
-		"ptr":             p.PTR != nil, "vtAlertMin": p.VTAlertMin != nil,
+		"reasoningEffort":       p.ReasoningEffort != nil,
+		"contextWindow":         p.ContextWindow != nil,
+		"maxOutputTokens":       p.MaxOutputTokens != nil,
+		"requestTimeoutSeconds": p.RequestTimeoutSeconds != nil,
+		"maxRetries":            p.MaxRetries != nil,
+		"ptr":                   p.PTR != nil, "vtAlertMin": p.VTAlertMin != nil,
 	} {
 		if set {
 			out = append(out, name)

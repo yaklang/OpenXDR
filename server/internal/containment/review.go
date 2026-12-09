@@ -103,7 +103,6 @@ func (e *Engine) review(ctx context.Context, c *ent.Containment) verdict {
 			UserText:        string(body),
 			OutputSchema:    leaseReviewSchema,
 			MaxOutputTokens: triage.ShortReplyTokens,
-			Timeout:         time.Minute,
 		})
 		if err != nil {
 			return verdict{retry: true, why: "模型调用失败：" + err.Error()}

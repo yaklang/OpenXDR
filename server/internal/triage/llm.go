@@ -38,6 +38,12 @@ type LLM struct {
 	NoThinking bool
 	// MaxTokens 输出上限，0 表示不设
 	MaxTokens int
+	// MaxOutputTokens 动态默认最大输出上限（控制台可改）；设置后 MaxTokens 不超过此上限，MaxTokens==0 时采用此值
+	MaxOutputTokens func() int
+	// RequestTimeout 动态单次请求超时（控制台可改）；非空且 >0 时优先于 http.Client.Timeout
+	RequestTimeout func() time.Duration
+	// MaxRetries 动态瞬时故障重试次数（控制台可改，0 表示不重试，上限 9）
+	MaxRetries func() int
 	// Endpoint 每次调用时取地址、模型与密钥（控制台可改）；为空用上面的固定值
 	Endpoint func() (baseURL, model, apiKey string)
 	// OnUsage 调用成功后报告用量，供用量概览；为空不记
@@ -73,10 +79,58 @@ func (l *LLM) Enabled() bool {
 
 // Timeout 返回配置的推理请求超时时长（默认 120 秒）。
 func (l *LLM) Timeout() time.Duration {
+	if l != nil && l.RequestTimeout != nil {
+		if d := l.RequestTimeout(); d > 0 {
+			return d
+		}
+	}
 	if l != nil && l.http != nil && l.http.Timeout > 0 {
 		return l.http.Timeout
 	}
 	return 120 * time.Second
+}
+
+func (l *LLM) effectiveMaxTokens() int {
+	if l == nil {
+		return 0
+	}
+	limit := 0
+	if l.MaxOutputTokens != nil {
+		limit = l.MaxOutputTokens()
+	}
+	if l.MaxTokens > 0 {
+		if limit > 0 {
+			return min(l.MaxTokens, limit)
+		}
+		return l.MaxTokens
+	}
+	if limit > 0 {
+		return limit
+	}
+	return 0
+}
+
+func (l *LLM) effectiveRetries() int {
+	if l == nil || l.MaxRetries == nil {
+		return 0
+	}
+	return min(max(l.MaxRetries(), 0), 9)
+}
+
+func retryableChatErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, ok := errors.AsType[*LLMTransportError](err); ok {
+		return true
+	}
+	if status, ok := errors.AsType[*LLMHTTPError](err); ok {
+		switch status.StatusCode {
+		case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		}
+	}
+	return false
 }
 
 // Message OpenAI chat 消息。工具调用往返都用它承载。
@@ -148,6 +202,32 @@ func (l *LLM) Chat(ctx context.Context, msgs []Message, tools []Tool) (Message, 
 }
 
 func (l *LLM) chatOnce(ctx context.Context, baseURL, model, apiKey string, msgs []Message, tools []Tool) (Message, error) {
+	retries := l.effectiveRetries()
+	var lastErr error
+	for attempt := range retries + 1 {
+		if attempt > 0 {
+			delay := min(500*time.Millisecond<<min(attempt-1, 4), 5*time.Second)
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return Message{}, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		msg, err := l.chatAttempt(ctx, baseURL, model, apiKey, msgs, tools)
+		if err == nil {
+			return msg, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil || !retryableChatErr(err) {
+			return Message{}, err
+		}
+	}
+	return Message{}, lastErr
+}
+
+func (l *LLM) chatAttempt(ctx context.Context, baseURL, model, apiKey string, msgs []Message, tools []Tool) (Message, error) {
 	payload := map[string]any{
 		"model":       model,
 		"messages":    msgs,
@@ -165,11 +245,21 @@ func (l *LLM) chatOnce(ctx context.Context, baseURL, model, apiKey string, msgs 
 	if l.NoThinking && templateNoThinking && !glmModel.MatchString(model) && !deepseekThinkingModel.MatchString(model) {
 		payload["chat_template_kwargs"] = map[string]bool{"thinking": false, "enable_thinking": false}
 	}
-	if l.MaxTokens > 0 {
-		payload["max_tokens"] = l.MaxTokens
+	if maxTok := l.effectiveMaxTokens(); maxTok > 0 {
+		payload["max_tokens"] = maxTok
+	}
+	reqCtx := ctx
+	var dynTimeout time.Duration
+	if l.RequestTimeout != nil {
+		if d := l.RequestTimeout(); d > 0 {
+			dynTimeout = d
+			var cancel context.CancelFunc
+			reqCtx, cancel = context.WithTimeout(ctx, d)
+			defer cancel()
+		}
 	}
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost,
 		baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return Message{}, err
@@ -193,6 +283,9 @@ func (l *LLM) chatOnce(ctx context.Context, baseURL, model, apiKey string, msgs 
 		if ctx.Err() != nil {
 			return Message{}, ctx.Err()
 		}
+		if dynTimeout > 0 && errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
+			return Message{}, &LLMTransportError{Timeout: dynTimeout}
+		}
 		return Message{}, l.transportError(err)
 	}
 	defer resp.Body.Close()
@@ -211,6 +304,9 @@ func (l *LLM) chatOnce(ctx context.Context, baseURL, model, apiKey string, msgs 
 		} `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		if ctx.Err() == nil && dynTimeout > 0 && errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
+			return Message{}, &LLMTransportError{Timeout: dynTimeout}
+		}
 		// 客户端超时同样会在读响应正文时触发
 		if ctx.Err() == nil && isTimeout(err) {
 			return Message{}, l.transportError(err)

@@ -1,15 +1,16 @@
 import {
   CaretRightOutlined, CheckCircleFilled, CloseCircleFilled, ExclamationCircleFilled, CodeOutlined, DatabaseOutlined, EditOutlined, EditFilled,
-  FileTextOutlined, LoadingOutlined, ReadOutlined, RobotOutlined, ToolOutlined,
+  FileTextOutlined, LoadingOutlined, ReadOutlined, RobotOutlined, SubnodeOutlined, ToolOutlined,
 } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Avatar, Button, Card, Col, Empty, Flex, Form, Modal, Row, Segmented, Space, Switch, Table, Tag, Tooltip, Typography, theme } from 'antd'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   fetchAssets, fetchSessionMessages, fetchTaskRuns, fetchTasks, runTask, setTaskGroup, updateTask,
-  type SessionMessage, type TaskCategory, type TaskRow, type TaskRunRow,
+  type SessionMessage, type TaskCategory, type TaskRow, type TaskRunRow, type TelemetryRun,
 } from '../api'
 import { useCopilotContext } from '../app/copilot'
+import { buildTelemetrySegments, shortModel, useLiveAgentsSnapshot } from '../app/liveAgents'
 import { SessionRecordLink } from '../components/SessionRecordLink'
 import { useSession } from '../app/session'
 import { Ago } from '../components/Ago'
@@ -20,6 +21,7 @@ import { ScheduleEditor, describeCron } from '../components/Schedule'
 import { SessionStatusTag, errText, fmtTime } from '../components/format'
 import { activitiesOf, type Activity } from '../components/workerActivity'
 import { useI18n, type MsgKey } from '../i18n'
+import styles from './TasksPage.module.css'
 
 const ICON: Record<Activity['kind'], ReactNode> = {
   exec: <CodeOutlined />, query: <DatabaseOutlined />, record: <EditFilled />, report: <FileTextOutlined />,
@@ -106,26 +108,131 @@ function useActivities(sessionId: string | null, hosts: Record<string, string>) 
   return activitiesOf(feed.sessionId === sessionId ? feed.items : [], hosts, t)
 }
 
-// 在岗：干到第几步、正在做什么，最近几步滚动显示
-function OnDuty({ run, groupName, hosts, now }: { run: TaskRunRow; groupName: string; hosts: Record<string, string>; now: number }) {
+// 在岗：直接承接实时 Solaris 遥测（分段进度条、任务看板、当前动作、并行子专家与近期工具步骤），无实时帧时降级回放消息流
+function OnDuty({ run, liveRun, groupName, hosts, now }: {
+  run: TaskRunRow
+  liveRun?: TelemetryRun
+  groupName: string
+  hosts: Record<string, string>
+  now: number
+}) {
   const { t } = useI18n()
   const { token } = theme.useToken()
   const acts = useActivities(run.sessionId, hosts)
-  const recent = acts.slice(-5).reverse()
+  const recentActs = acts.slice(-5).reverse()
+  const prog = useMemo(() => (liveRun ? buildTelemetrySegments(liveRun) : null), [liveRun])
+  const liveSteps = useMemo(() => (liveRun?.steps ?? []).slice(-5), [liveRun?.steps])
+  const model = shortModel(liveRun?.model)
+  const startedMs = liveRun?.startedAt || Date.parse(run.startedAt)
+  const stepCount = Math.max(acts.length, liveRun?.steps?.length ?? 0)
+  const shiftSummary = prog?.hasBoard
+    ? `${groupName ? `${groupName} · ` : ''}${duration(now - startedMs)} · ${t('workerProgressRatio', { done: prog.done, total: prog.total })}`
+    : t('workerShift', { group: groupName, elapsed: duration(now - startedMs), steps: stepCount })
+
   return (
-    <div style={{ marginTop: 14, padding: '14px 18px', borderRadius: 16, background: token.colorSuccessBg }}>
-      <Space wrap size={8} style={{ marginBottom: 8 }}>
-        <Tag color="success" variant="filled" icon={<LoadingOutlined />}>{t('workerWorking')}</Tag>
-        <Typography.Text type="secondary">{t('workerShift', { group: groupName, elapsed: duration(now - Date.parse(run.startedAt)), steps: acts.length })}</Typography.Text>
-        {run.sessionId && <SessionRecordLink sessionId={run.sessionId}>{t('workerWatch')}</SessionRecordLink>}
-      </Space>
-      {recent.length === 0 ? <Typography.Text type="secondary">{t('workerStarting')}</Typography.Text> : recent.map((a, i) => (
-        <div key={`${a.seq}-${a.text}`} style={{ display: 'flex', gap: 8, alignItems: 'baseline', opacity: i === 0 ? 1 : 0.55 - i * 0.08, fontSize: i === 0 ? 14 : 12 }}>
-          <span style={{ color: token.colorSuccess }}>{ICON[a.kind]}</span>
-          <span className={a.kind === 'exec' || a.kind === 'sandbox' ? 'mono' : undefined} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.text}</span>
-          {i === 0 && <span className="worker-typing" aria-hidden><i /><i /><i /></span>}
+    <div className={styles.panel}>
+      <div className={styles.head}>
+        <div className={styles.headLeft}>
+          <Tag color="success" variant="filled" icon={<LoadingOutlined />} style={{ marginInlineEnd: 0 }}>{t('workerWorking')}</Tag>
+          <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>{shiftSummary}</Typography.Text>
+          {liveRun?.compacting && <Tag color="processing" variant="filled" style={{ marginInlineEnd: 0 }}>{t('aiLiveCompacting')}</Tag>}
         </div>
-      ))}
+        <div className={styles.headRight}>
+          {model && <span className={styles.modelChip}>{model}</span>}
+          {run.sessionId && <SessionRecordLink sessionId={run.sessionId}>{t('workerWatch')}</SessionRecordLink>}
+        </div>
+      </div>
+
+      {prog && (
+        <div className={styles.segTrack} aria-label={`${prog.done} / ${prog.total}`}>
+          {prog.segments.map((st, idx) => (
+            <span key={idx} className={styles.segBar} data-state={st} />
+          ))}
+        </div>
+      )}
+
+      {liveRun && (liveRun.activeHeadline || liveRun.phase) && (
+        <div className={styles.metaRow}>
+          <span className={styles.headline}>
+            <span className={styles.headlineText} title={liveRun.activeHeadline || liveRun.phase}>
+              {liveRun.activeHeadline || liveRun.phase}
+            </span>
+            <span className="worker-typing" aria-hidden><i /><i /><i /></span>
+          </span>
+        </div>
+      )}
+
+      {liveRun?.toolProgress && (
+        <div className={styles.progressNote} title={liveRun.toolProgress}>{liveRun.toolProgress}</div>
+      )}
+
+      {!!liveRun?.activeChildren?.length && (
+        <div className={styles.subAgentRow}>
+          <span className={styles.subAgentChip}>
+            <SubnodeOutlined style={{ fontSize: 11 }} />
+            <span>{t('aiLiveSubagents', { n: liveRun.activeChildren.length })}</span>
+          </span>
+          {liveRun.activeChildren.map(ch => (
+            <span key={ch.conversationId} className={styles.subAgentChip}>
+              {ch.displayName}：{ch.activeHeadline || ch.phase}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {prog?.hasBoard && prog.items.length > 0 && (
+        <div className={styles.boardList}>
+          {prog.items.slice(0, 6).map((item, idx) => {
+            const st = item.status === 'done' || item.status === 'skipped'
+              ? 'done'
+              : item.status === 'in_progress' || item.status === 'blocked'
+                ? 'active'
+                : 'pending'
+            const label = (st === 'active' && item.activeLabel) || item.title || `#${idx + 1}`
+            return (
+              <div key={item.id ?? idx} className={styles.boardItem} data-state={st}>
+                {st === 'done' ? (
+                  <CheckCircleFilled style={{ color: token.colorSuccess, fontSize: 11, flex: 'none' }} />
+                ) : st === 'active' ? (
+                  <LoadingOutlined style={{ color: token.colorPrimary, fontSize: 11, flex: 'none' }} />
+                ) : (
+                  <span className={styles.boardDot} aria-hidden />
+                )}
+                <span className={styles.stepLabel} title={label}>{label}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {liveSteps.length > 0 ? (
+        <div className={styles.stepList}>
+          {liveSteps.map(st => (
+            <div key={st.id} className={styles.stepRow} data-active={st.status === 'running' ? 'true' : 'false'}>
+              {st.status === 'running' ? (
+                <LoadingOutlined style={{ color: token.colorPrimary, fontSize: 11, flex: 'none' }} />
+              ) : st.status === 'failed' ? (
+                <CloseCircleFilled style={{ color: token.colorError, fontSize: 11, flex: 'none' }} />
+              ) : (
+                <CheckCircleFilled style={{ color: token.colorSuccess, fontSize: 11, flex: 'none' }} />
+              )}
+              <span className={styles.stepLabel} title={st.label}>{st.label}</span>
+            </div>
+          ))}
+        </div>
+      ) : recentActs.length === 0 ? (
+        !liveRun && <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>{t('workerStarting')}</Typography.Text>
+      ) : (
+        <div className={styles.stepList}>
+          {recentActs.map((a, i) => (
+            <div key={`${a.seq}-${a.text}`} className={styles.stepRow} data-active={i === 0 ? 'true' : 'false'} style={{ opacity: i === 0 ? 1 : Math.max(0.45, 0.78 - i * 0.08) }}>
+              <span style={{ color: token.colorSuccess, flex: 'none' }}>{ICON[a.kind]}</span>
+              <span className={`${styles.stepLabel} ${a.kind === 'exec' || a.kind === 'sandbox' ? 'mono' : ''}`} title={a.text}>{a.text}</span>
+              {i === 0 && !liveRun && <span className="worker-typing" aria-hidden><i /><i /><i /></span>}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -196,10 +303,11 @@ function Runs({ runs, loading }: { runs: TaskRunRow[]; loading: boolean }) {
 }
 
 // 一位 AI 员工：头像在岗时会呼吸，下面是此刻在做什么，或者上一班的结果与下一次上班的时间
-function Worker({ task, busy, hosts, onToggle, onGroup, onRun, onEdit }: {
+function Worker({ task, busy, hosts, liveRuns, onToggle, onGroup, onRun, onEdit }: {
   task: TaskRow
   busy: boolean
   hosts: Record<string, string>
+  liveRuns: Record<string, TelemetryRun>
   onToggle: (enabled: boolean) => void
   onGroup: (enabled: boolean | null) => void
   onRun: () => void
@@ -279,7 +387,16 @@ function Worker({ task, busy, hosts, onToggle, onGroup, onRun, onEdit }: {
         </Space>
       </div>
 
-      {working.map(r => <OnDuty key={r.id} run={r} hosts={hosts} now={now} groupName={groups.find(g => g.id === r.groupId)?.name ?? ''} />)}
+      {working.map(r => (
+        <OnDuty
+          key={r.id}
+          run={r}
+          liveRun={r.sessionId ? (liveRuns[r.sessionId] ?? liveRuns[`chat-${r.sessionId}`]) : undefined}
+          hosts={hosts}
+          now={now}
+          groupName={groups.find(g => g.id === r.groupId)?.name ?? ''}
+        />
+      ))}
       {!working.length && (last ? <LastShift run={last} /> : <div className="cmd-item" style={{ marginTop: 14 }}><Typography.Text type="secondary">{t('workerNoShift')}</Typography.Text></div>)}
 
       {runs.length > 0 && (
@@ -313,6 +430,15 @@ export function TasksPage() {
     .filter(task => (category === 'all' || task.category === category) && (!onlyEnabled || enabledIn(task, group?.id)))
     .sort((a, b) => Number(enabledIn(b, group?.id)) - Number(enabledIn(a, group?.id)))
   const { data: hosts = {} } = useQuery({ queryKey: ['assets'], queryFn: () => fetchAssets(), select: as => Object.fromEntries(as.map(a => [a.id, a.hostname])) })
+  const liveSnap = useLiveAgentsSnapshot()
+  const liveRuns = useMemo(() => {
+    const map: Record<string, TelemetryRun> = {}
+    for (const run of liveSnap.runs) {
+      if (run.entityId) map[run.entityId] = run
+      if (run.sessionId) map[run.sessionId] = run
+    }
+    return map
+  }, [liveSnap.runs])
 
   const perform = async (id: string, action: () => Promise<void>) => {
     if (pending.current.has(id)) return false
@@ -370,7 +496,7 @@ export function TasksPage() {
           <Row gutter={[20, 20]}>
             {tasks.map(task => (
               <Col key={task.id} xs={24} lg={12}>
-                <Worker task={task} hosts={hosts} busy={busy.includes(task.id)}
+                <Worker task={task} hosts={hosts} liveRuns={liveRuns} busy={busy.includes(task.id)}
                   onToggle={enabled => update(task.id, { enabled })} onRun={() => runNow(task.id)}
                   onGroup={enabled => group && toggleGroup(task.id, group.id, enabled)}
                   onEdit={() => { form.setFieldsValue({ schedule: task.customSchedule ?? task.schedule }); setEditing(task) }} />

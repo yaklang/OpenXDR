@@ -79,6 +79,8 @@ type Options struct {
 	Clock func() time.Time
 	// ModelRetry 覆盖默认的同模型瞬时错误步内重试策略。
 	ModelRetry *solarisagent.ModelRetryOptions
+	// Watch 可选覆盖 Solaris AgentServer 默认 WatchStream 缓冲与 delta 合并策略；为空时采用 DefaultWatchServerOptions()。
+	Watch *solarisagent.WatchServerOptions
 	// RegisteredTools 预先注册进 AgentServer 的全局工具集合。
 	RegisteredTools []*solarisagent.ToolDefinition
 	// SkillLoader 可选绑定 Solaris SkillLoader。
@@ -391,6 +393,18 @@ func (r *Runtime) SyncSurface(ctx context.Context) error {
 	return err
 }
 
+// RequestTimeout 返回当前生效的默认单次模型请求超时时长（热跟随控制台/环境变量配置）。
+func (r *Runtime) RequestTimeout(ctx context.Context) time.Duration {
+	if r == nil || r.opts.Config == nil {
+		return time.Duration(DefaultRequestTimeoutSeconds) * time.Second
+	}
+	cfg := r.opts.Config(ctx)
+	if cfg.RequestTimeoutSeconds > 0 {
+		return time.Duration(cfg.RequestTimeoutSeconds) * time.Second
+	}
+	return time.Duration(DefaultRequestTimeoutSeconds) * time.Second
+}
+
 // Configured 报告当前配置下指定用途是否存在至少一个可用的模型（纯内存判断，不触发磁盘建库）。
 func (r *Runtime) Configured(ctx context.Context, pi bool) bool {
 	if r == nil || r.opts.Config == nil {
@@ -470,6 +484,10 @@ func (r *Runtime) ensureServer(ctx context.Context, extra []ExtraModel) (*solari
 			return nil, cat, err
 		}
 		regTools := r.collectToolsLocked()
+		watchOpts := r.opts.Watch
+		if watchOpts == nil {
+			watchOpts = DefaultWatchServerOptions()
+		}
 		srv, err := solarisagent.CreateAgentServer(ctx, solarisagent.AgentServerOptions{
 			DataDir: r.opts.DataDir,
 			Storage: &solarisagent.StorageOptions{
@@ -486,6 +504,7 @@ func (r *Runtime) ensureServer(ctx context.Context, extra []ExtraModel) (*solari
 			Protocol:          r.proto,
 			OnInteraction:     r.opts.OnInteraction,
 			BindingFallback:   new(solarisagent.DefaultBindingFallbackPolicy()),
+			Watch:             watchOpts,
 		})
 		if err != nil {
 			return nil, cat, fmt.Errorf("airuntime: 启动 Solaris AgentServer 失败: %w", err)
@@ -577,7 +596,15 @@ func (r *Runtime) buildProfilesLocked(cat Catalog) ([]*solarisagent.ProfileDefin
 
 		limits := spec.Limits
 		if limits.ModelRetry == nil {
-			limits.ModelRetry = r.defaultModelRetry()
+			limits.ModelRetry = r.defaultModelRetry(cat)
+		}
+		if limits.StreamIdleTimeoutMS == nil {
+			limits.StreamIdleTimeoutMS = new(uint64(cat.EffectiveRequestTimeout().Milliseconds()))
+		}
+
+		profileMaxOut := cat.EffectiveMaxOutputTokens()
+		if spec.MaxOutputTokens != nil {
+			profileMaxOut = max(uint64(1), min(*spec.MaxOutputTokens, profileMaxOut))
 		}
 
 		knowledge := spec.Knowledge
@@ -601,7 +628,7 @@ func (r *Runtime) buildProfilesLocked(cat Catalog) ([]*solarisagent.ProfileDefin
 			Models: solarisagent.ProfileModelsOptions{
 				Default:         defModel,
 				Allowed:         slices.Clone(cat.AllModels),
-				MaxOutputTokens: spec.MaxOutputTokens,
+				MaxOutputTokens: new(profileMaxOut),
 			},
 			Tools:            slices.Clone(spec.Tools),
 			DeferredTools:    slices.Clone(spec.DeferredTools),
@@ -626,13 +653,15 @@ func (r *Runtime) buildProfilesLocked(cat Catalog) ([]*solarisagent.ProfileDefin
 	return defs, nil
 }
 
-func (r *Runtime) defaultModelRetry() *solarisagent.ModelRetryOptions {
+func (r *Runtime) defaultModelRetry(cat Catalog) *solarisagent.ModelRetryOptions {
 	if r.opts.ModelRetry != nil {
 		return r.opts.ModelRetry
 	}
-	// 默认步内重试 2 次（初始 500ms、上限 5s、不在流中途重发），短抖动原地自愈，持久故障快切宿主备模。
+	// 默认步内重试次数由控制台/环境变量 MaxRetries 控制（MaxAttempts = retries + 1，上限 10），
+	// 初始 500ms、上限 5s、不在流中途重发，短抖动原地自愈，持久故障快切宿主备模。
+	attempts := uint32(cat.EffectiveMaxRetries() + 1)
 	return &solarisagent.ModelRetryOptions{
-		MaxAttempts:      new(uint32(2)),
+		MaxAttempts:      new(attempts),
 		InitialDelayMS:   new(uint64(500)),
 		MaxDelayMS:       new(uint64(5_000)),
 		RetryOnMidStream: new(false),

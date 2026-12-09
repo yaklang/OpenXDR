@@ -81,6 +81,10 @@ function describeCall(name: string, args: Record<string, unknown>, hosts: Record
       return { kind: 'exec', text: t('actExec', { host: hosts[str('host')] ?? str('host').slice(0, 8), cmd: clip(str('cmd'), 70) }) }
     case 'sandbox_exec':
       return { kind: 'sandbox', text: t('actSandboxExec', { cmd: clip(str('cmd'), 70) }) }
+    case 'query': {
+      const sql = str('sql').replace(/\s+/g, ' ').trim()
+      return { kind: 'query', text: sql ? `${t('actSql')}：${clip(sql, 60)}` : t('actSql') }
+    }
     default: {
       const known = XDR[TOOL[name] ?? name]
       return known ? { kind: known[0], text: t(known[1]) } : { kind: 'sandbox', text: name }

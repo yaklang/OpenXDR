@@ -957,3 +957,219 @@ func TestSolarisGracefulSteerWrapUp(t *testing.T) {
 		t.Fatalf("持久会话后续轮次未恢复完整工具集: res=%+v restored=%v", res2, sawRestoredToolsOnNextTurn.Load())
 	}
 }
+
+func TestSolarisTaskExcludesDeltas(t *testing.T) {
+	// 定时任务不消费逐字 delta：即使模型连续推送 200 个文本分片且 Watch 队列压低至 16 条（关闭合并），
+	// 仍应零溢出完成且 SSE 订阅者不会收到 delta 帧。
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		send := func(v any) {
+			b, _ := json.Marshal(v)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+		}
+		for i := range 200 {
+			send(map[string]any{
+				"id":     "chatcmpl-task-burst",
+				"object": "chat.completion.chunk",
+				"choices": []map[string]any{{
+					"index": 0,
+					"delta": map[string]any{
+						"role":    "assistant",
+						"content": fmt.Sprintf("chunk-%03d ", i),
+					},
+				}},
+			})
+		}
+		send(map[string]any{
+			"id":     "chatcmpl-task-burst",
+			"object": "chat.completion.chunk",
+			"choices": []map[string]any{{
+				"index":         0,
+				"delta":         map[string]any{},
+				"finish_reason": "stop",
+			}},
+			"usage": map[string]any{
+				"prompt_tokens":     64,
+				"completion_tokens": 200,
+			},
+		})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	rt, err := airuntime.New(airuntime.Options{
+		DataDir: t.TempDir(),
+		NodeID:  "node-task-nodelta",
+		Config: func(context.Context) airuntime.Config {
+			return airuntime.Config{
+				BaseURL: srv.URL,
+				APIKey:  "sk-task",
+				PiModel: "task-fast",
+			}
+		},
+		Watch: &solarisagent.WatchServerOptions{
+			MaxQueueItems:  new(16),
+			CoalesceDeltas: new(false),
+		},
+	})
+	if err != nil {
+		t.Fatalf("airuntime.New: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = rt.Close(ctx)
+	})
+
+	svc := &Service{AIRuntime: rt}
+	sessRow := &ent.AgentSession{
+		ID:      uuid.New(),
+		GroupID: uuid.New(),
+		Kind:    "task",
+		Title:   new("降噪复盘"),
+	}
+
+	var seq int
+	res, err := svc.runWithSolaris(t.Context(), sessRow, piruntime.Request{
+		Model:        "task-fast",
+		SystemPrompt: "你是定时巡检任务。",
+		Prompt:       "输出本次复盘摘要。",
+		Tools:        []piruntime.Tool{{Name: "report"}},
+	}, func(_ context.Context, _ string, _ json.RawMessage) (string, error) {
+		return `{"status":"ok"}`, nil
+	}, func(_ context.Context, _ piruntime.Event) error { return nil }, &seq)
+	if err != nil {
+		t.Fatalf("定时任务排除 delta 后应成功完成，实际失败: %v", err)
+	}
+	if res.StopReason != "stop" || !strings.Contains(res.Response, "chunk-199") {
+		t.Fatalf("定时任务结果不符: %+v", res)
+	}
+}
+
+func TestSolarisChatRecoversFromSlowObserver(t *testing.T) {
+	// 极小 Watch 队列（MaxQueueItems=1, CoalesceDeltas=false）+ 120 个逐字分片 + 工具调用，
+	// 强制触发真实 503 slow-observer；验证 runWithSolaris 不取消轮次、增量同步全部消息并返回完整回答。
+	var step atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		n := step.Add(1)
+		if n == 1 {
+			writeChatSSE(w, "", []testSSECall{{ID: "call_so_1", Name: "query", Args: `{"sql":"select 1"}`}}, "tool_calls", 50, 10, 0, 0)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		send := func(v any) {
+			b, _ := json.Marshal(v)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+		}
+		for i := range 60 {
+			send(map[string]any{
+				"id":     "chatcmpl-chat-so",
+				"object": "chat.completion.chunk",
+				"choices": []map[string]any{{
+					"index": 0,
+					"delta": map[string]any{
+						"role":    "assistant",
+						"content": fmt.Sprintf("片段%d ", i),
+					},
+				}},
+			})
+		}
+		send(map[string]any{
+			"id":     "chatcmpl-chat-so",
+			"object": "chat.completion.chunk",
+			"choices": []map[string]any{{
+				"index":         0,
+				"delta":         map[string]any{},
+				"finish_reason": "stop",
+			}},
+			"usage": map[string]any{
+				"prompt_tokens":     80,
+				"completion_tokens": 60,
+			},
+		})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	rt, err := airuntime.New(airuntime.Options{
+		DataDir: t.TempDir(),
+		NodeID:  "node-chat-so",
+		Config: func(context.Context) airuntime.Config {
+			return airuntime.Config{
+				BaseURL: srv.URL,
+				APIKey:  "sk-chat",
+				PiModel: "chat-so",
+			}
+		},
+		Watch: &solarisagent.WatchServerOptions{
+			MaxQueueItems:  new(1),
+			CoalesceDeltas: new(false),
+		},
+	})
+	if err != nil {
+		t.Fatalf("airuntime.New: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = rt.Close(ctx)
+	})
+
+	svc := &Service{AIRuntime: rt}
+	sessRow := &ent.AgentSession{
+		ID:      uuid.New(),
+		GroupID: uuid.New(),
+		Kind:    "chat",
+		Title:   new("slow-observer 恢复验证"),
+	}
+
+	var recorded atomic.Int32
+	var seq int
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	res, err := svc.runWithSolaris(ctx, sessRow, piruntime.Request{
+		Model:        "chat-so",
+		SystemPrompt: "你是 OpenXDR 助手。",
+		Prompt:       "帮我查询并汇报结果。",
+		Tools:        []piruntime.Tool{{Name: "query"}},
+	}, func(_ context.Context, _ string, _ json.RawMessage) (string, error) {
+		return `{"rows":[{"ok":1}]}`, nil
+	}, func(_ context.Context, _ piruntime.Event) error {
+		// 模拟落库略有延迟，增大 slow-observer 触发概率。
+		time.Sleep(10 * time.Millisecond)
+		recorded.Add(1)
+		seq++
+		return nil
+	}, &seq)
+	if err != nil {
+		t.Fatalf("对话遇到 slow-observer 应重建订阅并恢复完成，实际失败: %v", err)
+	}
+	if res.StopReason != "stop" || !strings.Contains(res.Response, "片段59") {
+		t.Fatalf("对话恢复后的结果不符: %+v", res)
+	}
+	if recorded.Load() == 0 {
+		t.Fatal("恢复后应已将增量消息投影到 session_messages")
+	}
+	if got := step.Load(); got != 2 {
+		t.Fatalf("slow-observer 恢复不应取消或重跑模型步骤，实际模型请求数=%d", got)
+	}
+}

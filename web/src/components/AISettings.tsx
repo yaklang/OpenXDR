@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, App, Button, Card, Form, Input, InputNumber, Select, Skeleton, Space, Switch, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Col, Form, Input, InputNumber, Row, Select, Skeleton, Space, Switch, Tag, Typography } from 'antd'
 import { useState, type RefObject } from 'react'
 import { fetchAIModels, fetchAISettings, saveAISettings, testAISettings, type AISettings, type AISettingsPatch, type AIProviderPatch } from '../api'
 import { useI18n } from '../i18n'
@@ -103,7 +103,10 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
     { value: 'max', label: 'max' },
   ]
   const patch = (): AISettingsPatch => ({
-    ...diff(form.getFieldsValue(), view, ['baseUrl', 'protocol', 'model', 'piModel', 'fallbackModels', 'reasoningEffort'], ['apiKey']),
+    ...diff(form.getFieldsValue(), view, [
+      'baseUrl', 'protocol', 'model', 'piModel', 'fallbackModels', 'reasoningEffort',
+      'contextWindow', 'maxOutputTokens', 'requestTimeoutSeconds', 'maxRetries',
+    ], ['apiKey']),
     providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => ({
       id: p.id, name: p.name, baseUrl: p.baseUrl, protocol: p.protocol || 'chat-completions', model: p.model || '', piModel: p.piModel || '',
       fallbackModels: p.fallbackModels || '', enabled: p.enabled ?? false,
@@ -161,6 +164,60 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
         <Form.Item name="reasoningEffort" label={<Space>{t('aiReasoningEffort')}<Source field="reasoningEffort" view={view} onReset={reset} /></Space>} extra={t('aiReasoningEffortHint')}>
           <Select style={{ maxWidth: 260 }} options={effortOptions} />
         </Form.Item>
+        <Row gutter={16}>
+          <Col xs={24} sm={12}>
+            <Form.Item
+              name="contextWindow"
+              label={<Space>{t('aiContextWindow')}<Source field="contextWindow" view={view} onReset={reset} /></Space>}
+              extra={t('aiContextWindowHint')}
+              rules={[{ required: true, type: 'integer', min: 4096, max: 4194304, message: t('aiContextWindowRange') }]}
+            >
+              <InputNumber min={4096} max={4194304} step={8192} precision={0} style={{ width: '100%' }} suffix="tokens" />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={12}>
+            <Form.Item
+              name="maxOutputTokens"
+              dependencies={['contextWindow']}
+              label={<Space>{t('aiMaxOutputTokens')}<Source field="maxOutputTokens" view={view} onReset={reset} /></Space>}
+              extra={t('aiMaxOutputTokensHint')}
+              rules={[
+                { required: true, type: 'integer', min: 256, max: 262144, message: t('aiMaxOutputTokensRange') },
+                ({ getFieldValue }) => ({
+                  validator(_, value) {
+                    const ctxWin = getFieldValue('contextWindow')
+                    if (typeof value === 'number' && typeof ctxWin === 'number' && value > ctxWin) {
+                      return Promise.reject(new Error(t('aiMaxOutputExceedsContext')))
+                    }
+                    return Promise.resolve()
+                  },
+                }),
+              ]}
+            >
+              <InputNumber min={256} max={262144} step={1024} precision={0} style={{ width: '100%' }} suffix="tokens" />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={12}>
+            <Form.Item
+              name="requestTimeoutSeconds"
+              label={<Space>{t('aiRequestTimeout')}<Source field="requestTimeoutSeconds" view={view} onReset={reset} /></Space>}
+              extra={t('aiRequestTimeoutHint')}
+              rules={[{ required: true, type: 'integer', min: 10, max: 3600, message: t('aiRequestTimeoutRange') }]}
+            >
+              <InputNumber min={10} max={3600} step={30} precision={0} style={{ width: '100%' }} suffix={t('aiUnitSeconds')} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={12}>
+            <Form.Item
+              name="maxRetries"
+              label={<Space>{t('aiMaxRetries')}<Source field="maxRetries" view={view} onReset={reset} /></Space>}
+              extra={t('aiMaxRetriesHint')}
+              rules={[{ required: true, type: 'integer', min: 0, max: 9, message: t('aiMaxRetriesRange') }]}
+            >
+              <InputNumber min={0} max={9} step={1} precision={0} style={{ width: '100%' }} suffix={t('aiUnitTimes')} />
+            </Form.Item>
+          </Col>
+        </Row>
         <Typography.Title level={5}>{t('aiProviders')}</Typography.Title>
         <Typography.Paragraph type="secondary">{t('aiProvidersHint')}</Typography.Paragraph>
         <Form.List name="providers">

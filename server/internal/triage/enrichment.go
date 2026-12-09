@@ -196,7 +196,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 		case <-parentCtx.Done():
 			return
 		}
-		ctx, cancel := context.WithTimeout(parentCtx, enrichmentTimeout)
+		ctx, cancel := context.WithTimeout(parentCtx, max(enrichmentTimeout, e.Runtime.RequestTimeout(parentCtx)))
 		defer cancel()
 		if err := e.runAsyncEnrichment(ctx, inc.ID, verdict, sourceSessionID, model); err != nil {
 			slog.Warn("告警后异步深度增强未能完成", "incident", inc.ID, "err", err)
@@ -255,7 +255,7 @@ func (e *Engine) runAsyncEnrichment(
 	if res, pErr := forked.RunProbe(ctx, solarisagent.RootConversationID, solarisagent.ProbeOptions{
 		Prompt:          "用 12 行以内向后台深度狩猎员交接：1) 已确认的受影响主机、进程、命令、IOC 与定性；2) 本会话已查的 evidence_id；3) 最值得跨主机扩散狩猎或反证核查的 2–3 个线索。",
 		Model:           modelKey,
-		MaxOutputTokens: solarisagent.Set(uint64(1536)),
+		MaxOutputTokens: solarisagent.Set(cat.ClampMaxOutputTokens(modelKey, 1536)),
 	}); pErr == nil {
 		seed = strings.TrimSpace(res.Output.Text)
 	}
@@ -266,7 +266,7 @@ func (e *Engine) runAsyncEnrichment(
 		Retention:       string(solarisagent.RetentionPersistent),
 		Model:           modelKey,
 		HasModel:        true,
-		MaxOutputTokens: solarisagent.Set(enrichmentMaxOutputTokens),
+		MaxOutputTokens: solarisagent.Set(cat.ClampMaxOutputTokens(modelKey, enrichmentMaxOutputTokens)),
 	})
 	if err != nil {
 		return fmt.Errorf("创建 enrichment 对话失败: %w", err)
@@ -384,11 +384,18 @@ func (e *Engine) runAsyncEnrichment(
 	})
 	defer e.Runtime.UnregisterSessionSpawnResolver(enrichSID)
 
-	ws, err := forked.Watch(runCtx, solarisagent.WatchOptions{ConversationID: ""})
+	watchOpts := airuntime.BackgroundWatchOptions("")
+	anchor := airuntime.CaptureTurnAnchor(forked, "enrichment")
+
+	ws, err := forked.Watch(runCtx, watchOpts)
 	if err != nil {
 		return err
 	}
-	defer ws.Close()
+	defer func() {
+		if ws != nil {
+			_ = ws.Close()
+		}
+	}()
 
 	prompt := fmt.Sprintf("【Tier 1 初判交接摘要】\n%s\n\n【当前初判结论】\n%s\n\n请基于以上线索执行跨主机扩散狩猎、持久化核查与反证复核，完成后调用 submit_turn_output 提交结构化增强结论。",
 		cmp.Or(seed, "（无额外交接摘要）"),
@@ -401,41 +408,86 @@ func (e *Engine) runAsyncEnrichment(
 	if e.EvidenceGateEnabled {
 		behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Set(settlePresetEvidenceGate)))
 	}
-	if _, err := forked.Directive(runCtx, "enrichment", solarisagent.DirectiveOptions{
+	dRes, err := forked.Directive(runCtx, "enrichment", solarisagent.DirectiveOptions{
 		Control:   solarisagent.DirectiveFollowUp,
 		Behaviors: behaviors,
-	}); err != nil {
+	})
+	if err != nil {
 		return err
+	}
+	if dRes != nil {
+		anchor.ObserveTurnID(dRes.TurnID)
 	}
 
 	var outMap map[string]any
-	for ev, wErr := range ws.Events(runCtx) {
-		if wErr != nil {
-			cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_, _ = forked.CancelConversation(cctx, "enrichment")
-			ccancel()
-			return wErr
+	reconnects := 0
+watchLoop:
+	for {
+		for ev, wErr := range ws.Events(runCtx) {
+			if wErr != nil {
+				if airuntime.IsSlowObserverError(wErr) && runCtx.Err() == nil && reconnects < airuntime.DefaultMaxSlowObserverReconnects {
+					reconnects++
+					slog.Warn("深度增强 WatchStream 触发 slow-observer，重建订阅并对账轮次状态",
+						"incident", inc.ID,
+						"session", enrichSID,
+						"reconnect", reconnects,
+					)
+					_ = ws.Close()
+					ws = nil
+					nextWS, reErr := forked.Watch(runCtx, watchOpts)
+					if reErr != nil {
+						cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
+						_, _ = forked.CancelConversation(cctx, "enrichment")
+						ccancel()
+						return reErr
+					}
+					ws = nextWS
+					if outcome, oErr := airuntime.InspectTurnOutcome(forked, anchor); oErr == nil && outcome.Settled() {
+						switch outcome.Status {
+						case airuntime.TurnStatusCompleted:
+							outMap = normalizeJSONMap(outcome.Output)
+							break watchLoop
+						case airuntime.TurnStatusFailed:
+							return fmt.Errorf("enrichment 轮次异常结束: %s", outcome.Code)
+						case airuntime.TurnStatusCancelled:
+							return fmt.Errorf("enrichment 轮次异常结束: cancelled")
+						}
+					}
+					continue watchLoop
+				}
+				cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_, _ = forked.CancelConversation(cctx, "enrichment")
+				ccancel()
+				return wErr
+			}
+			tracker.IngestWatchEvent(ev)
+			evType, _ := ev["type"].(string)
+			convID, _ := ev["conversationId"].(string)
+			if evType != "" && evType != solarisagent.WatchEventTypeSnapshot {
+				reconnects = 0
+			}
+			switch evType {
+			case solarisagent.WatchEventTypeTurnStarted:
+				if convID == "enrichment" {
+					anchor.ObserveTurnID(strVal(ev["turnId"]))
+				}
+			case solarisagent.WatchEventTypeUsage:
+				if ue, ok := airuntime.ParseWatchUsageEvent(ev, "triage", enrichSID); ok {
+					e.Runtime.EmitUsage(ue, nil)
+				}
+			case solarisagent.WatchEventTypeTurnCompleted:
+				if convID == "enrichment" {
+					outMap = normalizeJSONMap(ev["output"])
+					break watchLoop
+				}
+			case solarisagent.WatchEventTypeTurnFailed, solarisagent.WatchEventTypeTurnCancelled:
+				if convID == "enrichment" {
+					return fmt.Errorf("enrichment 轮次异常结束: %v", ev["code"])
+				}
+			}
 		}
-		tracker.IngestWatchEvent(ev)
-		evType, _ := ev["type"].(string)
-		convID, _ := ev["conversationId"].(string)
-		switch evType {
-		case solarisagent.WatchEventTypeUsage:
-			if ue, ok := airuntime.ParseWatchUsageEvent(ev, "triage", enrichSID); ok {
-				e.Runtime.EmitUsage(ue, nil)
-			}
-		case solarisagent.WatchEventTypeTurnCompleted:
-			if convID == "enrichment" {
-				outMap = normalizeJSONMap(ev["output"])
-				goto DONE
-			}
-		case solarisagent.WatchEventTypeTurnFailed, solarisagent.WatchEventTypeTurnCancelled:
-			if convID == "enrichment" {
-				return fmt.Errorf("enrichment 轮次异常结束: %v", ev["code"])
-			}
-		}
+		break watchLoop
 	}
-DONE:
 	worker.upsertSessionBinding(ctx, inc.ID, groupID, "enrichment", enrichSID, evKey, profileTriageEnrichment, displayModel, aisessionbinding.StatusArchived)
 	bindingArchived = true
 	if scopeErr := active.getScopeErr(); scopeErr != nil {

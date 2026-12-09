@@ -16,4 +16,15 @@ func TestAbuseCHKeyAuditRedaction(t *testing.T) {
 	if got := changedFields(aiconf.Patch{AbuseCHKey: &key}); got != "abuseCHKey（清空）" {
 		t.Fatalf("清空审计不正确: %q", got)
 	}
+	gotTuning := changedFields(aiconf.Patch{
+		ContextWindow:         new(200_000),
+		MaxOutputTokens:       new(16_384),
+		RequestTimeoutSeconds: new(180),
+		MaxRetries:            new(3),
+	})
+	for _, field := range []string{"contextWindow", "maxOutputTokens", "requestTimeoutSeconds", "maxRetries"} {
+		if !strings.Contains(gotTuning, field) {
+			t.Fatalf("审计记录缺少字段 %s: %q", field, gotTuning)
+		}
+	}
 }

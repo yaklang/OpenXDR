@@ -14,58 +14,16 @@ import {
   type LiveAgentsSnapshot,
   type TelemetryRun,
 } from '../api'
+import {
+  buildTelemetrySegments,
+  formatClock,
+  isScheduledTaskRun,
+  publishLiveAgentsSnapshot,
+  shortModel,
+  useLiveAgentsSnapshot,
+} from '../app/liveAgents'
 import { useI18n } from '../i18n'
 import styles from './LiveAgentBar.module.css'
-
-const EMPTY_SNAPSHOT: LiveAgentsSnapshot = {
-  status: 'idle',
-  activeCount: 0,
-  telemetryVersion: 0,
-  runs: [],
-}
-
-type SegState = 'done' | 'active' | 'pending'
-
-function shortModel(model?: string): string {
-  const raw = (model || '').trim()
-  if (!raw) return ''
-  const parts = raw.split('/').filter(Boolean)
-  return parts[parts.length - 1] || raw
-}
-
-function buildSegments(run: TelemetryRun): { segments: SegState[]; done: number; total: number } {
-  const items = Array.isArray(run.taskBoard?.items)
-    ? (run.taskBoard!.items as Array<{ status?: string }>)
-    : []
-  if (items.length > 0) {
-    const segs: SegState[] = items.map(it =>
-      it.status === 'done' || it.status === 'skipped'
-        ? 'done'
-        : it.status === 'in_progress' || it.status === 'blocked'
-          ? 'active'
-          : 'pending',
-    )
-    const done = segs.filter(s => s === 'done').length
-    if (!segs.includes('active') && done < segs.length) segs[done] = 'active'
-    return { segments: segs, done, total: segs.length }
-  }
-  const steps = run.steps ?? []
-  const hasSteps = steps.length > 0
-  const allDone = hasSteps && steps.every(s => s.status !== 'running')
-  const segs: SegState[] = allDone
-    ? ['done', 'done', 'active']
-    : hasSteps
-      ? ['done', 'active', 'pending']
-      : ['active', 'pending', 'pending']
-  return { segments: segs, done: segs.filter(s => s === 'done').length, total: segs.length }
-}
-
-function formatClock(startedAt: number, nowMs: number): string {
-  const sec = Math.max(0, Math.floor((nowMs - startedAt) / 1000))
-  const m = Math.floor(sec / 60)
-  const s = String(sec % 60).padStart(2, '0')
-  return `${m}:${s}`
-}
 
 function CpuGlyph({ size = 12 }: { size?: number }) {
   return (
@@ -85,7 +43,7 @@ export function LiveAgentBar() {
   const panelId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
 
-  const [snap, setSnap] = useState<LiveAgentsSnapshot>(EMPTY_SNAPSHOT)
+  const snap = useLiveAgentsSnapshot()
   const [sseState, setSseState] = useState<'connecting' | 'live' | 'reconnecting'>('connecting')
   const [open, setOpen] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
@@ -95,15 +53,9 @@ export function LiveAgentBar() {
     let sseReceived = false
     const applySnapshot = (next: LiveAgentsSnapshot, fromSSE: boolean) => {
       if (fromSSE) sseReceived = true
-      setSnap(prev => {
-        // 仅阻止晚到的首屏 HTTP 快照覆盖已到达的实时 SSE 帧；SSE 重连/服务端重启后的新帧一律权威生效
-        if (!fromSSE && sseReceived) return prev
-        return {
-          ...next,
-          solarisVersion: next.solarisVersion || prev.solarisVersion,
-          runs: Array.isArray(next.runs) ? next.runs : [],
-        }
-      })
+      // 仅阻止晚到的首屏 HTTP 快照覆盖已到达的实时 SSE 帧；SSE 重连/服务端重启后的新帧一律权威生效
+      if (!fromSSE && sseReceived) return
+      publishLiveAgentsSnapshot(next)
     }
     void fetchLiveAgents()
       .then(data => { if (active && data) applySnapshot(data, false) })
@@ -171,8 +123,11 @@ export function LiveAgentBar() {
   }, [open])
 
   const working = snap.activeCount > 0
-  const primary: TelemetryRun | undefined = snap.runs[0]
-  const primaryProg = useMemo(() => (primary ? buildSegments(primary) : null), [primary])
+  // 定时任务不在顶栏胶囊展开详情（详情展示在「定时任务」页各自卡片中），这里仅汇总运行个数
+  const taskRuns = useMemo(() => snap.runs.filter(isScheduledTaskRun), [snap.runs])
+  const otherRuns = useMemo(() => snap.runs.filter(r => !isScheduledTaskRun(r)), [snap.runs])
+  const primary: TelemetryRun | undefined = otherRuns[0]
+  const primaryProg = useMemo(() => (primary ? buildTelemetrySegments(primary) : null), [primary])
   const solarisLabel = snap.solarisVersion ? `Solaris ${snap.solarisVersion}` : 'Solaris'
 
   const jumpToRun = (run: TelemetryRun) => {
@@ -220,6 +175,10 @@ export function LiveAgentBar() {
             {primaryProg && <span className={styles.pillRatio}>{primaryProg.done}/{primaryProg.total}</span>}
             <span className={styles.pillTimer}>{formatClock(primary.startedAt, nowMs)}</span>
           </span>
+        ) : working && taskRuns.length > 0 ? (
+          <span className={styles.pillText}>
+            <span className={styles.pillLead}>{t('aiLiveTasksRunning', { n: taskRuns.length })}</span>
+          </span>
         ) : (
           <span className={styles.pillIdleWrap}>
             <span className={styles.pillSolaris}>{solarisLabel}</span>
@@ -260,82 +219,106 @@ export function LiveAgentBar() {
                   <span className={styles.popEmptySub}>事件自动研判、异步深度增强、定时巡检与 Copilot 执行时将在此实时呈现</span>
                 </div>
               ) : (
-                snap.runs.map(run => {
-                  const prog = buildSegments(run)
-                  const lastSteps = (run.steps ?? []).slice(-3)
-                  const model = shortModel(run.model)
-                  return (
-                    <div key={run.sessionId} className={styles.runCard}>
-                      <div className={styles.runTop}>
-                        <div className={styles.runTopLeft}>
-                          <span className={styles.stagePill} data-tone={run.stage === 'enrichment' ? 'enrichment' : 'default'}>
-                            {run.stageLabel}
-                          </span>
-                          <span className={styles.runTitle} title={run.title}>{run.title}</span>
-                        </div>
-                        <span className={styles.runTimer}>{formatClock(run.startedAt, nowMs)}</span>
+                <>
+                  {taskRuns.length > 0 && (
+                    <div className={styles.taskSummaryCard}>
+                      <div className={styles.taskSummaryLeft}>
+                        <span className={styles.stagePill}>{t('aiLiveTaskTag')}</span>
+                        <span className={styles.taskSummaryText}>{t('aiLiveTasksRunning', { n: taskRuns.length })}</span>
                       </div>
-
-                      <div className={styles.segTrack} aria-label={`${prog.done} / ${prog.total}`}>
-                        {prog.segments.map((st, idx) => (
-                          <span key={idx} className={styles.segBar} data-state={st} />
-                        ))}
-                      </div>
-
-                      <div className={styles.runMetaRow}>
-                        <span className={styles.runActivity}>{run.activeHeadline || run.phase}</span>
-                        {model && <span className={styles.modelChip}>{model}</span>}
-                      </div>
-
-                      {!!run.activeChildren?.length && (
-                        <div className={styles.subAgentRow}>
-                          <span className={styles.subAgentChip}>
-                            <SubnodeOutlined style={{ fontSize: 11 }} />
-                            <span>{t('aiLiveSubagents', { n: run.activeChildren.length })}</span>
-                          </span>
-                          {run.activeChildren.map(ch => (
-                            <span key={ch.conversationId} className={styles.subAgentChip}>
-                              {ch.displayName}：{ch.activeHeadline || ch.phase}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {lastSteps.length > 0 && (
-                        <div className={styles.stepList}>
-                          {lastSteps.map(st => (
-                            <div key={st.id} className={styles.stepRow}>
-                              {st.status === 'running' ? (
-                                <LoadingOutlined style={{ color: 'var(--ant-color-primary)', fontSize: 11 }} />
-                              ) : st.status === 'failed' ? (
-                                <CloseCircleFilled style={{ color: 'var(--ant-color-error)', fontSize: 11 }} />
-                              ) : (
-                                <CheckCircleFilled style={{ color: 'var(--ant-color-success)', fontSize: 11 }} />
-                              )}
-                              <span className={styles.stepLabel}>{st.label}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {run.entityId && (run.entityKind === 'incident' || run.entityKind === 'task_run' || run.entityKind === 'session') && (
-                        <div className={styles.runFoot}>
-                          <button type="button" data-copilot-trigger className={styles.jumpBtn} onClick={() => jumpToRun(run)}>
-                            <span>{run.entityKind === 'incident' ? t('aiLiveJumpTrace') : run.entityKind === 'task_run' ? '查看定时任务' : '查看实时会话'}</span>
-                            <span aria-hidden="true">↗</span>
-                          </button>
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        className={styles.jumpBtn}
+                        onClick={() => {
+                          setOpen(false)
+                          navigate('/tasks')
+                        }}
+                      >
+                        <span>{t('aiLiveViewTasks')}</span>
+                        <span aria-hidden="true">↗</span>
+                      </button>
                     </div>
-                  )
-                })
+                  )}
+
+                  {otherRuns.map(run => {
+                    const prog = buildTelemetrySegments(run)
+                    const lastSteps = (run.steps ?? []).slice(-3)
+                    const model = shortModel(run.model)
+                    return (
+                      <div key={run.sessionId} className={styles.runCard}>
+                        <div className={styles.runTop}>
+                          <div className={styles.runTopLeft}>
+                            <span className={styles.stagePill} data-tone={run.stage === 'enrichment' ? 'enrichment' : 'default'}>
+                              {run.stageLabel}
+                            </span>
+                            <span className={styles.runTitle} title={run.title}>{run.title}</span>
+                          </div>
+                          <span className={styles.runTimer}>{formatClock(run.startedAt, nowMs)}</span>
+                        </div>
+
+                        <div className={styles.segTrack} aria-label={`${prog.done} / ${prog.total}`}>
+                          {prog.segments.map((st, idx) => (
+                            <span key={idx} className={styles.segBar} data-state={st} />
+                          ))}
+                        </div>
+
+                        <div className={styles.runMetaRow}>
+                          <span className={styles.runActivity}>{run.activeHeadline || run.phase}</span>
+                          {model && <span className={styles.modelChip}>{model}</span>}
+                        </div>
+
+                        {!!run.activeChildren?.length && (
+                          <div className={styles.subAgentRow}>
+                            <span className={styles.subAgentChip}>
+                              <SubnodeOutlined style={{ fontSize: 11 }} />
+                              <span>{t('aiLiveSubagents', { n: run.activeChildren.length })}</span>
+                            </span>
+                            {run.activeChildren.map(ch => (
+                              <span key={ch.conversationId} className={styles.subAgentChip}>
+                                {ch.displayName}：{ch.activeHeadline || ch.phase}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {lastSteps.length > 0 && (
+                          <div className={styles.stepList}>
+                            {lastSteps.map(st => (
+                              <div key={st.id} className={styles.stepRow}>
+                                {st.status === 'running' ? (
+                                  <LoadingOutlined style={{ color: 'var(--ant-color-primary)', fontSize: 11 }} />
+                                ) : st.status === 'failed' ? (
+                                  <CloseCircleFilled style={{ color: 'var(--ant-color-error)', fontSize: 11 }} />
+                                ) : (
+                                  <CheckCircleFilled style={{ color: 'var(--ant-color-success)', fontSize: 11 }} />
+                                )}
+                                <span className={styles.stepLabel}>{st.label}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {run.entityId && (run.entityKind === 'incident' || run.entityKind === 'session') && (
+                          <div className={styles.runFoot}>
+                            <button type="button" data-copilot-trigger className={styles.jumpBtn} onClick={() => jumpToRun(run)}>
+                              <span>{run.entityKind === 'incident' ? t('aiLiveJumpTrace') : t('aiLiveViewSession')}</span>
+                              <span aria-hidden="true">↗</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </>
               )}
             </div>
             <div className={styles.popFooter}>
               <span>
                 {working && primary && primaryProg
                   ? `${solarisLabel} · 焦点第 ${primaryProg.done}/${primaryProg.total} 步`
-                  : `${solarisLabel} · ${sseState === 'live' ? t('aiLiveConnected') : t('aiLiveReconnecting')}`}
+                  : working && taskRuns.length > 0
+                    ? `${solarisLabel} · ${t('aiLiveTasksRunning', { n: taskRuns.length })}`
+                    : `${solarisLabel} · ${sseState === 'live' ? t('aiLiveConnected') : t('aiLiveReconnecting')}`}
               </span>
             </div>
           </motion.div>
