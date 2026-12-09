@@ -288,6 +288,7 @@ func changedFields(p aiconf.Patch) string {
 		"maxOutputTokens":       p.MaxOutputTokens != nil,
 		"requestTimeoutSeconds": p.RequestTimeoutSeconds != nil,
 		"maxRetries":            p.MaxRetries != nil,
+		"taskMaxRunning":        p.TaskMaxRunning != nil,
 		"ptr":                   p.PTR != nil, "vtAlertMin": p.VTAlertMin != nil,
 	} {
 		if set {

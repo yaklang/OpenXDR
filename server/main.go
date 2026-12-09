@@ -751,12 +751,14 @@ func newAIConf(client *ent.Client, credentialVault *hostimport.Vault) *aiconf.St
 		aiconf.DefaultRequestTimeoutSeconds, aiconf.MinRequestTimeoutSeconds, aiconf.MaxRequestTimeoutSeconds, false)
 	maxRetries := parseAIEnvInt([]string{"AI_MAX_RETRIES"},
 		aiconf.DefaultMaxRetries, aiconf.MinMaxRetries, aiconf.MaxMaxRetries, false)
+	taskMaxRunning := parseAIEnvInt([]string{"SCHEDULE_MAX_RUNNING"},
+		aiconf.DefaultTaskMaxRunning, 0, aiconf.MaxTaskMaxRunning, false)
 
 	return &aiconf.Store{DB: client, Vault: credentialVault, Default: aiconf.Config{
 		BaseURL: getenv("AI_BASE_URL", "http://localhost:11434/v1"), Protocol: os.Getenv("AI_PROTOCOL"), APIKey: os.Getenv("AI_API_KEY"),
 		Model: os.Getenv("AI_MODEL"), PiModel: os.Getenv("PI_MODEL"), ReasoningEffort: os.Getenv("AI_REASONING_EFFORT"),
 		ContextWindow: contextWindow, MaxOutputTokens: maxOutputTokens,
-		RequestTimeoutSeconds: requestTimeoutSeconds, MaxRetries: maxRetries,
+		RequestTimeoutSeconds: requestTimeoutSeconds, MaxRetries: maxRetries, TaskMaxRunning: taskMaxRunning,
 		AbuseCHKey:    os.Getenv("ABUSE_CH_AUTH_KEY"),
 		ThreatBookKey: os.Getenv("THREATBOOK_API_KEY"),
 		PTR:           getenv("IPINFO_PTR", "true") == "true", VTKey: os.Getenv("VT_API_KEY"), VTAlertMin: getenvInt("VT_ALERT_MIN_ENGINES", 3),
@@ -1222,7 +1224,7 @@ func startScheduler(ctx context.Context, db *sql.DB, client *ent.Client, chat *a
 		DefaultModel: func() string { return conf().PiModel },
 		Notify:       webhook.Send,
 		Timeout:      time.Duration(getenvInt("PI_TIMEOUT_SECONDS", 14400)) * time.Second,
-		MaxRunning:   getenvInt("SCHEDULE_MAX_RUNNING", schedule.DefaultMaxRunning),
+		MaxRunning:   func() int { return conf().EffectiveTaskMaxRunning() },
 	}
 	// 常驻：任务定义照常同步到库里，Pi 模型配上才运行
 	done := make(chan struct{})

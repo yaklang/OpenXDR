@@ -68,7 +68,7 @@ func TestSchedulerTick(t *testing.T) {
 	var mu sync.Mutex
 	notes := map[string]string{}
 	s := &Scheduler{
-		DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: 10,
+		DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 10 },
 		Notify: func(_ context.Context, title, text, path string) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -162,7 +162,7 @@ func TestSchedulerRetriesOnce(t *testing.T) {
 	}
 	runner := &fakeRunner{db: client, flaky: g.ID.String()}
 	var titles []string
-	s := &Scheduler{DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: 10,
+	s := &Scheduler{DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 10 },
 		Notify: func(_ context.Context, title, _, _ string) error { titles = append(titles, title); return nil }}
 	if err := Sync(ctx, client, LoadDir(dir)); err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ func TestSchedulerDropsIdleSession(t *testing.T) {
 	}
 	runner := &idleRunner{}
 	notified := 0
-	s := &Scheduler{DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: 10,
+	s := &Scheduler{DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 10 },
 		Notify: func(context.Context, string, string, string) error { notified++; return nil }}
 	if err := Sync(ctx, client, LoadDir(dir)); err != nil {
 		t.Fatal(err)
@@ -237,7 +237,7 @@ func TestSchedulerRunRequested(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &fakeRunner{db: client}
-	s := &Scheduler{DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: 10}
+	s := &Scheduler{DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 10 }}
 	if err := Sync(ctx, client, LoadDir(dir)); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestSchedulerWaitsForPiModel(t *testing.T) {
 	task := db.Task.Create().SetID("wait").SetCreatedAt(time.Now().Add(-time.Minute)).SetName("巡检").SetSchedule("* * * * *").SetPrompt("检查").SaveX(ctx)
 	runner := &blockedRunner{make(chan struct{}, 1), make(chan struct{})}
 	model := ""
-	s := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return model }, Timeout: time.Minute, MaxRunning: 10}
+	s := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return model }, Timeout: time.Minute, MaxRunning: func() int { return 10 }}
 	s.fire(ctx, []*ent.Task{task}, time.Now())
 	if n := db.TaskRun.Query().CountX(ctx); n != 0 {
 		t.Fatalf("没配 Pi 模型不应运行，得到 %d 次", n)
@@ -330,7 +330,7 @@ func TestSchedulerRerunsInterrupted(t *testing.T) {
 	notify := func(_ context.Context, title, _, _ string) error { notes = append(notes, title); return nil }
 
 	blocked := &recoverableBlockedRunner{blockedRunner: &blockedRunner{started: make(chan struct{}, 1), release: make(chan struct{})}, db: client}
-	old := &Scheduler{DB: client, Runner: blocked, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: 10, Notify: notify}
+	old := &Scheduler{DB: client, Runner: blocked, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 10 }, Notify: notify}
 	stop, cancel := context.WithCancel(ctx)
 	if err := old.tick(stop, time.Now()); err != nil {
 		t.Fatal(err)
@@ -345,7 +345,7 @@ func TestSchedulerRerunsInterrupted(t *testing.T) {
 	first := *run.SessionID
 
 	runner := &fakeRunner{db: client}
-	next := &Scheduler{DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: 10, Notify: notify}
+	next := &Scheduler{DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 10 }, Notify: notify}
 	for range 2 {
 		if err := next.tick(ctx, time.Now()); err != nil {
 			t.Fatal(err)
@@ -398,7 +398,7 @@ func TestGroupEnabledAndQuietReports(t *testing.T) {
 	var mu sync.Mutex
 	var titles []string
 	s := &Scheduler{
-		DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: 10,
+		DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 10 },
 		Notify: func(_ context.Context, title, _, _ string) error {
 			mu.Lock()
 			defer mu.Unlock()

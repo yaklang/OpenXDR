@@ -1659,7 +1659,7 @@ export type AIProviderPatch = Omit<AIProvider, 'apiKeySet' | 'apiKeyHint'> & { a
 export interface AISettings {
   providers: AIProvider[]
   baseUrl: string; protocol: AIProtocol; model: string; piModel: string; fallbackModels: string; reasoningEffort: AIReasoningEffort
-  contextWindow: number; maxOutputTokens: number; requestTimeoutSeconds: number; maxRetries: number
+  contextWindow: number; maxOutputTokens: number; requestTimeoutSeconds: number; maxRetries: number; taskMaxRunning: number
   ptr: boolean; vtAlertMin: number
   threatBookKeySet: boolean; threatBookKeyHint?: string; apiKeySet: boolean; apiKeyHint?: string; vtKeySet: boolean; vtKeyHint?: string; abuseCHKeySet: boolean; abuseCHKeyHint?: string
   source: Record<string, 'console' | 'env'>
@@ -1669,7 +1669,7 @@ export interface AISettings {
 export interface AISettingsPatch {
   providers?: AIProviderPatch[]
   baseUrl?: string; protocol?: AIProtocol; model?: string; piModel?: string; fallbackModels?: string; reasoningEffort?: AIReasoningEffort
-  contextWindow?: number; maxOutputTokens?: number; requestTimeoutSeconds?: number; maxRetries?: number
+  contextWindow?: number; maxOutputTokens?: number; requestTimeoutSeconds?: number; maxRetries?: number; taskMaxRunning?: number
   ptr?: boolean; vtAlertMin?: number; apiKey?: string; vtKey?: string; abuseCHKey?: string; threatBookKey?: string; reset?: string[]
 }
 export const fetchAIModels = async (p: AISettingsPatch & { providerId?: string }): Promise<{ models: string[] }> => (await send('POST', '/api/settings/ai/models', p)).json()

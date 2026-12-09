@@ -105,7 +105,7 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
   const patch = (): AISettingsPatch => ({
     ...diff(form.getFieldsValue(), view, [
       'baseUrl', 'protocol', 'model', 'piModel', 'fallbackModels', 'reasoningEffort',
-      'contextWindow', 'maxOutputTokens', 'requestTimeoutSeconds', 'maxRetries',
+      'contextWindow', 'maxOutputTokens', 'requestTimeoutSeconds', 'maxRetries', 'taskMaxRunning',
     ], ['apiKey']),
     providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => ({
       id: p.id, name: p.name, baseUrl: p.baseUrl, protocol: p.protocol || 'chat-completions', model: p.model || '', piModel: p.piModel || '',
@@ -215,6 +215,16 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
               rules={[{ required: true, type: 'integer', min: 0, max: 9, message: t('aiMaxRetriesRange') }]}
             >
               <InputNumber min={0} max={9} step={1} precision={0} style={{ width: '100%' }} suffix={t('aiUnitTimes')} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={12}>
+            <Form.Item
+              name="taskMaxRunning"
+              label={<Space>{t('aiTaskMaxRunning')}<Source field="taskMaxRunning" view={view} onReset={reset} /></Space>}
+              extra={t('aiTaskMaxRunningHint')}
+              rules={[{ required: true, type: 'integer', min: 0, max: 64, message: t('aiTaskMaxRunningRange') }]}
+            >
+              <InputNumber min={0} max={64} step={1} precision={0} style={{ width: '100%' }} />
             </Form.Item>
           </Col>
         </Row>

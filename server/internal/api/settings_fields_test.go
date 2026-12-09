@@ -21,8 +21,9 @@ func TestAbuseCHKeyAuditRedaction(t *testing.T) {
 		MaxOutputTokens:       new(16_384),
 		RequestTimeoutSeconds: new(180),
 		MaxRetries:            new(3),
+		TaskMaxRunning:        new(2),
 	})
-	for _, field := range []string{"contextWindow", "maxOutputTokens", "requestTimeoutSeconds", "maxRetries"} {
+	for _, field := range []string{"contextWindow", "maxOutputTokens", "requestTimeoutSeconds", "maxRetries", "taskMaxRunning"} {
 		if !strings.Contains(gotTuning, field) {
 			t.Fatalf("审计记录缺少字段 %s: %q", field, gotTuning)
 		}
