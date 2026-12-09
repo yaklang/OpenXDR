@@ -400,3 +400,25 @@ func TestMaxOutputClampedToHalfWindow(t *testing.T) {
 		t.Fatalf("重置 maxOutputTokens 应还原默认值 20000 而非旧夹紧值 16384，实际 %d", prevReset.MaxOutputTokens)
 	}
 }
+
+// 定时任务并发上限：0 不限，控制台的 0 能覆盖环境变量里的上限，越界拒绝。
+func TestTaskMaxRunning(t *testing.T) {
+	if got := (Config{}).EffectiveTaskMaxRunning(); got != 0 {
+		t.Fatalf("默认应不限，实际 %d", got)
+	}
+	if got := (Config{TaskMaxRunning: MaxTaskMaxRunning + 5}).EffectiveTaskMaxRunning(); got != MaxTaskMaxRunning {
+		t.Fatalf("超出上限应取上限，实际 %d", got)
+	}
+	for _, v := range []int{-1, MaxTaskMaxRunning + 1} {
+		if err := (Patch{TaskMaxRunning: new(v)}).Check(); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("%d 应拒绝，实际 %v", v, err)
+		}
+	}
+	s := &Store{Default: Config{TaskMaxRunning: 1}}
+	if got := s.merge(stored{TaskMaxRunning: new(0)}).EffectiveTaskMaxRunning(); got != 0 {
+		t.Fatalf("控制台设 0 应覆盖环境变量，实际 %d", got)
+	}
+	if got := s.merge(stored{}).EffectiveTaskMaxRunning(); got != 1 {
+		t.Fatalf("没设时应沿用环境变量，实际 %d", got)
+	}
+}

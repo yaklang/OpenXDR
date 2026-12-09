@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -65,8 +66,8 @@ type Scheduler struct {
 	Notify       Notifier
 	// 单次运行上限，含模型、工具与审批等待
 	Timeout time.Duration
-	// 全集群同一时刻运行中的定时任务会话上限，<= 0 用 DefaultMaxRunning
-	MaxRunning int
+	// 全集群同一时刻运行中的定时任务会话上限（控制台可改，每轮取）；nil 或 <= 0 不限，到期即拉起、不排队
+	MaxRunning func() int
 
 	start time.Time
 	wg    sync.WaitGroup
@@ -313,14 +314,18 @@ func (s *Scheduler) launch(ctx context.Context, queue []candidate, now time.Time
 	s.queued = waiting
 }
 
-// free 还能拉起几个任务会话。以库里运行中的任务会话为准，覆盖其他节点（如上一任 leader）尚未收尾的；
+// free 还能拉起几个任务会话，不限并发时不查库。以库里运行中的任务会话为准，覆盖其他节点（如上一任 leader）尚未收尾的；
 // 本节点在跑的另算一份取较大者——失败重试换会话的间隙里库里会少算一个。人发起的对话会话不计入。
 func (s *Scheduler) free(ctx context.Context) (int, error) {
+	limit := s.maxRunning()
+	if limit == 0 {
+		return math.MaxInt, nil
+	}
 	n, err := s.DB.AgentSession.Query().Where(agentsession.KindEQ("task"), agentsession.StatusEQ("running")).Count(ctx)
 	if err != nil {
 		return 0, err
 	}
-	return s.maxRunning() - max(n, int(s.active.Load())), nil
+	return limit - max(n, int(s.active.Load())), nil
 }
 
 // spawn 建运行记录与会话并在后台跑；建不起来返回 false
@@ -685,15 +690,13 @@ func excerpt(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-// DefaultMaxRunning 默认同一时刻只跑一个定时任务会话：所有会话共用一个模型端点，
-// 两个组的巡检同时开跑就曾把每轮推理从 5–17 秒拖到平均 98 秒、双双超时；端点扛得住再调大
-const DefaultMaxRunning = 1
-
+// maxRunning 当前并发上限；0 表示不限。小并发的自部署端点要设上限：两个组的巡检同时开跑
+// 就曾把共用端点的每轮推理从 5–17 秒拖到平均 98 秒、双双超时。
 func (s *Scheduler) maxRunning() int {
-	if s.MaxRunning > 0 {
-		return s.MaxRunning
+	if s.MaxRunning == nil {
+		return 0
 	}
-	return DefaultMaxRunning
+	return max(s.MaxRunning(), 0)
 }
 
 func (s *Scheduler) runTimeout() time.Duration {

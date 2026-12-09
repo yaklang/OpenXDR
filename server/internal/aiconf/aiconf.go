@@ -36,6 +36,9 @@ const (
 	DefaultMaxRetries            = 2
 	MinMaxRetries                = 0
 	MaxMaxRetries                = 9
+	// 定时任务并发上限：0 不限（到期即拉起、不排队）
+	DefaultTaskMaxRunning = 0
+	MaxTaskMaxRunning     = 64
 )
 
 // Protocol 推理服务协议类型；空字符串按 OpenAI Chat Completions 处理。
@@ -96,6 +99,8 @@ type Config struct {
 	RequestTimeoutSeconds int
 	// 模型瞬时故障步内重试次数（0 表示不重试，上限 9）
 	MaxRetries int
+	// 全集群同时运行的定时任务会话上限，0 不限；小并发的自部署端点设上限，超出的排队
+	TaskMaxRunning int
 	// 公网目的地址反向解析
 	PTR           bool
 	ThreatBookKey string
@@ -166,6 +171,11 @@ func (c Config) EffectiveMaxRetries() int {
 	return c.MaxRetries
 }
 
+// EffectiveTaskMaxRunning 返回定时任务并发上限（0 不限；负数按不限，超过上限取上限）。
+func (c Config) EffectiveTaskMaxRunning() int {
+	return min(max(c.TaskMaxRunning, 0), MaxTaskMaxRunning)
+}
+
 // RuntimeConfig 将控制台/环境变量合并后的配置投影为 airuntime.Config，供 Solaris 运行时消费。
 func (c Config) RuntimeConfig() airuntime.Config {
 	out := airuntime.Config{
@@ -214,6 +224,7 @@ type stored struct {
 	MaxOutputTokens       *int             `json:"maxOutputTokens,omitempty"`
 	RequestTimeoutSeconds *int             `json:"requestTimeoutSeconds,omitempty"`
 	MaxRetries            *int             `json:"maxRetries,omitempty"`
+	TaskMaxRunning        *int             `json:"taskMaxRunning,omitempty"`
 	PTR                   *bool            `json:"ptr,omitempty"`
 	VTAlertMin            *int             `json:"vtAlertMin,omitempty"`
 	// 密文；Sealed 为空表示在控制台清空了
@@ -310,6 +321,9 @@ func (s *Store) merge(raw stored) Config {
 	if raw.MaxRetries != nil {
 		c.MaxRetries = *raw.MaxRetries
 	}
+	if raw.TaskMaxRunning != nil {
+		c.TaskMaxRunning = *raw.TaskMaxRunning
+	}
 	if raw.PTR != nil {
 		c.PTR = *raw.PTR
 	}
@@ -365,6 +379,7 @@ type View struct {
 	MaxOutputTokens       int               `json:"maxOutputTokens"`
 	RequestTimeoutSeconds int               `json:"requestTimeoutSeconds"`
 	MaxRetries            int               `json:"maxRetries"`
+	TaskMaxRunning        int               `json:"taskMaxRunning"`
 	PTR                   bool              `json:"ptr"`
 	VTAlertMin            int               `json:"vtAlertMin"`
 	APIKeySet             bool              `json:"apiKeySet"`
@@ -401,6 +416,7 @@ func (s *Store) View(ctx context.Context) (View, error) {
 	mark("maxOutputTokens", raw.MaxOutputTokens != nil)
 	mark("requestTimeoutSeconds", raw.RequestTimeoutSeconds != nil)
 	mark("maxRetries", raw.MaxRetries != nil)
+	mark("taskMaxRunning", raw.TaskMaxRunning != nil)
 	mark("ptr", raw.PTR != nil)
 	mark("vtAlertMin", raw.VTAlertMin != nil)
 	mark("apiKey", apiKey != nil)
@@ -412,7 +428,8 @@ func (s *Store) View(ctx context.Context) (View, error) {
 		FallbackModels: c.FallbackModels, BaseURL: c.BaseURL, Protocol: NormalizeProtocol(c.Protocol), Model: c.Model, PiModel: c.PiModel, ReasoningEffort: c.ReasoningEffort,
 		ContextWindow: c.EffectiveContextWindow(), MaxOutputTokens: c.EffectiveMaxOutputTokens(),
 		RequestTimeoutSeconds: c.EffectiveRequestTimeoutSeconds(), MaxRetries: c.EffectiveMaxRetries(),
-		PTR: c.PTR, VTAlertMin: c.VTAlertMin,
+		TaskMaxRunning: c.EffectiveTaskMaxRunning(),
+		PTR:            c.PTR, VTAlertMin: c.VTAlertMin,
 		APIKeySet: c.APIKey != "", APIKeyHint: hintOf(apiKey, c.APIKey), VTKeySet: c.VTKey != "", VTKeyHint: hintOf(vtKey, c.VTKey),
 		ThreatBookKeySet: c.ThreatBookKey != "", ThreatBookKeyHint: hintOf(threatBookKey, c.ThreatBookKey),
 		AbuseCHKeySet: c.AbuseCHKey != "", AbuseCHKeyHint: hintOf(abuseCHKey, c.AbuseCHKey),
@@ -448,6 +465,7 @@ type Patch struct {
 	MaxOutputTokens       *int             `json:"maxOutputTokens"`
 	RequestTimeoutSeconds *int             `json:"requestTimeoutSeconds"`
 	MaxRetries            *int             `json:"maxRetries"`
+	TaskMaxRunning        *int             `json:"taskMaxRunning"`
 	PTR                   *bool            `json:"ptr"`
 	VTAlertMin            *int             `json:"vtAlertMin"`
 	APIKey                *string          `json:"apiKey"`
@@ -511,6 +529,9 @@ func (p Patch) Check() error {
 	if p.MaxRetries != nil && (*p.MaxRetries < MinMaxRetries || *p.MaxRetries > MaxMaxRetries) {
 		return fmt.Errorf("%w：重试次数须取 %d–%d", ErrInvalidConfig, MinMaxRetries, MaxMaxRetries)
 	}
+	if p.TaskMaxRunning != nil && (*p.TaskMaxRunning < 0 || *p.TaskMaxRunning > MaxTaskMaxRunning) {
+		return fmt.Errorf("%w：定时任务并发上限须取 0–%d（0 不限）", ErrInvalidConfig, MaxTaskMaxRunning)
+	}
 	for _, m := range []*string{p.Model, p.PiModel} {
 		if m != nil && (len(*m) > 128 || strings.ContainsAny(*m, " \t\r\n")) {
 			return errors.New("模型名不超过 128 个字符且不含空白")
@@ -534,7 +555,7 @@ func (p Patch) Check() error {
 
 var resettable = map[string]bool{
 	"fallbackModels": true, "baseUrl": true, "protocol": true, "model": true, "piModel": true,
-	"reasoningEffort": true, "contextWindow": true, "maxOutputTokens": true, "requestTimeoutSeconds": true, "maxRetries": true,
+	"reasoningEffort": true, "contextWindow": true, "maxOutputTokens": true, "requestTimeoutSeconds": true, "maxRetries": true, "taskMaxRunning": true,
 	"ptr": true, "vtAlertMin": true, "apiKey": true, "vtKey": true, "abuseCHKey": true, "threatBookKey": true,
 }
 
@@ -586,6 +607,9 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 	if p.MaxRetries != nil {
 		raw.MaxRetries = p.MaxRetries
 	}
+	if p.TaskMaxRunning != nil {
+		raw.TaskMaxRunning = p.TaskMaxRunning
+	}
 	if p.PTR != nil {
 		raw.PTR = p.PTR
 	}
@@ -635,6 +659,8 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 			raw.RequestTimeoutSeconds = nil
 		case "maxRetries":
 			raw.MaxRetries = nil
+		case "taskMaxRunning":
+			raw.TaskMaxRunning = nil
 		case "ptr":
 			raw.PTR = nil
 		case "vtAlertMin":
@@ -738,6 +764,8 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 			c.RequestTimeoutSeconds = s.Default.RequestTimeoutSeconds
 		case "maxRetries":
 			c.MaxRetries = s.Default.MaxRetries
+		case "taskMaxRunning":
+			c.TaskMaxRunning = s.Default.TaskMaxRunning
 		case "apiKey":
 			c.APIKey = s.Default.APIKey
 		case "threatBookKey":
@@ -758,6 +786,7 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 		{p.MaxOutputTokens, &c.MaxOutputTokens},
 		{p.RequestTimeoutSeconds, &c.RequestTimeoutSeconds},
 		{p.MaxRetries, &c.MaxRetries},
+		{p.TaskMaxRunning, &c.TaskMaxRunning},
 	} {
 		if f.in != nil {
 			*f.out = *f.in

@@ -85,6 +85,8 @@ services:
       AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-}
       AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-}
       AI_MAX_RETRIES: ${AI_MAX_RETRIES:-}
+      # 定时任务并发上限，留空或 0 不限；小并发的自部署模型设上限，超出的排队。控制台可改
+      SCHEDULE_MAX_RUNNING: ${SCHEDULE_MAX_RUNNING:-}
       # AI 写给人看的时间按此时区换算（证据一律是 UTC）
       DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Shanghai}
       # 每组近 24 小时 Pi 用量上限（输入加输出 token），0 不限
