@@ -477,6 +477,40 @@ type solarisRunOptions struct {
 	budget   time.Duration
 }
 
+// wrapUpSteerBehaviors 时间预算临近时随 Steer 一起下发的收尾指令：工具收窄到只剩 report，
+// instructions 同时换成只谈 report 的口径，消息按会话类型给出收尾要求。
+//
+// Steer 的 behaviors 走的是和 Directive 同一条路：它在「每个 model step 之前的 BoundaryCommit」
+// 应用到 activeBinding（solaris-agent/internal/runtime/execution/boundary.go:318，
+// turn_driver.go:674 的轮次循环里每步都跑）。所以这里设的 instructions 对紧接着的下一轮模型
+// 调用立即生效；随后 dispatchTurn 每轮会重新 Set 完整提示，收尾口径由它自己的 reportOnly
+// 判定继续维持（activeRun.narrowToReportOnly 已把 allowedTools 收成只剩 report）。
+func wrapUpSteerBehaviors(kind, systemPrompt string) []solarisagent.DirectiveBehavior {
+	msg := wrapUpPrompts[stopTimeout] + wrapUpPrompt + "直接用文字给出最终总结，不要再调用工具。"
+	if kind == "task" {
+		msg = wrapUpPrompts[stopTimeout] + wrapUpPrompt + "必须调用 report 提交最终报告。"
+	}
+	behaviors := []solarisagent.DirectiveBehavior{
+		solarisagent.BehaviorTools(solarisagent.Set([]string{"report"})),
+		solarisagent.BehaviorAllowAskUser(false),
+		// 提示里的「改用 query」「去主机取证」此刻都已失效，一并与工具表对齐。
+		// dispatchTurn 在收尾轮次也是这么设的，两条路径用同一份口径。
+		solarisagent.BehaviorInstructions(solarisagent.Set(withReportOnlyHint(kind, systemPrompt))),
+	}
+	return append(behaviors, solarisagent.BehaviorMessage(msg))
+}
+
+// dispatchTurnSystemPrompt 决定某一轮下发给模型的系统提示：收尾轮次换成收尾口径，其余原样。
+// 抽成纯函数是为了让测试能独立钉住「dispatchTurn 确实替换了提示」——只比对 Steer 与 helper
+// 证明不了这一侧，早先那条等价比对在移除本处替换后仍然通过。
+func dispatchTurnSystemPrompt(kind, systemPrompt string, reportOnly bool) string {
+	if !reportOnly {
+		return systemPrompt
+	}
+	// 收尾阶段只剩 report，原提示里的「改用 query」「去主机取证」都指向此刻不可用的工具
+	return withReportOnlyHint(kind, systemPrompt)
+}
+
 // runWithSolaris 使用进程内 Solaris AgentServer 执行一轮对话或定时任务，
 // 同时将消息增量投影回 PostgreSQL session_messages、把实时事件扇出至前端 SSE、
 // 在大组定时任务上按需启用并行只读子巡检员委派，并支持时间临近时通过 Steer 原地优雅收尾与宿主层模型故障切换。
@@ -752,18 +786,10 @@ func (s *Service) runWithSolaris(
 			steerOnce.Do(func() {
 				activeRun.narrowToReportOnly()
 				live.setWrappingUp(stopTimeout)
-				msg := wrapUpPrompts[stopTimeout] + wrapUpPrompt + "直接用文字给出最终总结，不要再调用工具。"
-				if session.Kind == "task" {
-					msg = wrapUpPrompts[stopTimeout] + wrapUpPrompt + "必须调用 report 提交最终报告。"
-				}
 				steerCtx, cancelSteer := context.WithTimeout(watchCtx, 5*time.Second)
 				defer cancelSteer()
 				if _, sErr := conv.Steer(steerCtx, solarisagent.SteerOptions{
-					Behaviors: []solarisagent.DirectiveBehavior{
-						solarisagent.BehaviorTools(solarisagent.Set([]string{"report"})),
-						solarisagent.BehaviorAllowAskUser(false),
-						solarisagent.BehaviorMessage(msg),
-					},
+					Behaviors: wrapUpSteerBehaviors(session.Kind, request.SystemPrompt),
 				}); sErr != nil {
 					slog.Warn("优雅收尾 Steer 注入失败，等待硬期限兜底", "session", session.ID, "err", sErr)
 				} else {
@@ -776,10 +802,12 @@ func (s *Service) runWithSolaris(
 	dispatchTurn := func(promptText string) (airuntime.TurnAnchor, error) {
 		anchor := airuntime.CaptureTurnAnchor(sess, solarisagent.RootConversationID)
 		behaviors := []solarisagent.DirectiveBehavior{}
-		if request.SystemPrompt != "" {
-			behaviors = append(behaviors, solarisagent.BehaviorInstructions(solarisagent.Set(request.SystemPrompt)))
+		reportOnly := activeRun.reportOnly() || (len(request.Tools) == 1 && request.Tools[0].Name == "report")
+		systemPrompt := dispatchTurnSystemPrompt(session.Kind, request.SystemPrompt, reportOnly)
+		if systemPrompt != "" {
+			behaviors = append(behaviors, solarisagent.BehaviorInstructions(solarisagent.Set(systemPrompt)))
 		}
-		if activeRun.reportOnly() || (len(request.Tools) == 1 && request.Tools[0].Name == "report") {
+		if reportOnly {
 			behaviors = append(behaviors,
 				solarisagent.BehaviorTools(solarisagent.Set([]string{"report"})),
 				solarisagent.BehaviorAllowAskUser(false),

@@ -239,11 +239,13 @@ func (s *Service) saveFindingPlan(ctx context.Context, session *ent.AgentSession
 	if len(options) > 0 {
 		opts = options[0]
 	}
-	return s.saveFindingPlanWith(ctx, session, f, plan, blocker, ids, opts, func(*ent.Tx) error { return nil })
+	return s.saveFindingPlanWith(ctx, session, f, plan, blocker, ids, opts, planPersisted, func(*ent.Tx) error { return nil })
 }
 
-// saveFindingPlanWith 校验全部通过后，在写计划的同一事务里先执行 before
-func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSession, f *ent.Finding, plan, blocker string, ids []uuid.UUID, opts findingPlanOptions, before func(*ent.Tx) error) error {
+// saveFindingPlanWith 校验全部通过后，在写计划的同一事务里先执行 before。
+// target 说明 f 是否已落库：新登记草稿走 planDraft（能力查询以草稿为准），
+// 其余（重开、复查、执行业内记录）都走 planPersisted（按 ID 回库重读）。
+func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSession, f *ent.Finding, plan, blocker string, ids []uuid.UUID, opts findingPlanOptions, target planTarget, before func(*ent.Tx) error) error {
 	if len(ids) > 5 {
 		return errors.New("最多关联五条本轮证据指令")
 	}
@@ -294,7 +296,7 @@ func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSes
 	if oldBlocker == "external_dependency" && blocker != "" && blocker != oldBlocker && blocker != "none" {
 		return errors.New("上游依赖阻塞不能通过换分类解除")
 	}
-	state, err := s.preparePlanConditions(ctx, session, f, &prior, opts)
+	state, err := s.preparePlanConditions(ctx, session, f, &prior, opts, target)
 	if err != nil {
 		return err
 	}
@@ -319,8 +321,15 @@ func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSes
 	if blocker == "maintenance_window_required" && state != nil && prior.RepairCommand == "" {
 		return errors.New("请先指定精确修复命令再记录维护窗口，不能用窗口掩盖不支持的动作")
 	}
-	if state != nil && prior.RepairCommand != "" && (findings.MachineBlocker(blocker) || blocker == "maintenance_window_required") {
-		if state.Status != blocker {
+	// 一致性校验必须面对「本次实际要保存的阻塞」：没显式提交时就继承旧原因，
+	// 否则校验看到空值直接放行，落库留下与能力快照矛盾的分类。
+	// 显式提交 none 已在上面的解除分支里改成空串，这里不会再把旧原因带回来。
+	finalBlocker := blocker
+	if finalBlocker == "" {
+		finalBlocker = prior.Blocker
+	}
+	if state != nil && prior.RepairCommand != "" && (findings.MachineBlocker(finalBlocker) || finalBlocker == "maintenance_window_required") {
+		if state.Status != finalBlocker {
 			return fmt.Errorf("阻塞原因应为 %s：%s", state.Status, state.Reason)
 		}
 	}
@@ -359,6 +368,24 @@ func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSes
 			}
 			if err := s.findingEvidence(ctx, session, f, ids, false, blocker); err != nil {
 				return err
+			}
+			// 声明依赖阻塞就必须真的有未恢复的上游：结构化 depends_on 还在阻塞时照旧放行，
+			// 上游其实都已恢复就拒绝。不回写分类，避免绕过既有校验。
+			//
+			// 提示只指向真正可达的出路。把 external_dependency 换成别的分类会被下面早就生效的
+			// 「上游依赖阻塞不能通过换分类解除」挡回去，所以不能这么引导；上游确已恢复时可行的是
+			// 下一轮跟进里提交 blocker=none——解除分支那时 dependencyRecovered 为真，可以放行。
+			if blocker == "external_dependency" && prior.RepairCommand != "" {
+				if len(prior.DependsOn) == 0 {
+					return errors.New("声明上游依赖阻塞须用 depends_on 指明哪些待办尚未恢复")
+				}
+				_, all, err := findings.DependencyState(ctx, s.DB, session.GroupID, f.ID, prior.DependsOn)
+				if err != nil {
+					return err
+				}
+				if all {
+					return errors.New("登记的上游依赖均已恢复，不能记为依赖阻塞；依赖确认恢复后由平台在后续跟进中重新评估，本轮保持原分类即可")
+				}
 			}
 		default:
 			return errors.New("不支持的结构化阻塞原因")
@@ -441,9 +468,16 @@ func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSes
 		if err := findings.ValidateDependencies(ctx, tx.Client(), session.GroupID, f.ID, *opts.DependsOn); err != nil {
 			return err
 		}
-		fp, _, err := findings.DependencyState(ctx, tx.Client(), session.GroupID, f.ID, *opts.DependsOn)
+		fp, all, err := findings.DependencyState(ctx, tx.Client(), session.GroupID, f.ID, *opts.DependsOn)
 		if err != nil {
 			return err
+		}
+		// 分类是拿事务外的依赖状态算出来的，这里读到的才是落库时的真实状态。
+		// 只有「声明依赖阻塞」这一种分类依赖 all：它必须仍是 false。
+		// 依赖在事务边界上被确认恢复，声明就失去依据，整体回滚让调用方重读重试；
+		// 静默改写分类会绕过上面那套一致性校验。
+		if prior.Blocker == "external_dependency" && all {
+			return errors.New("依赖状态已变化（上游已全部恢复），分类依据不再成立，请重新读取后重试")
 		}
 		prior.DependencyFingerprint = fp
 	}

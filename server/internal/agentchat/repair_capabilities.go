@@ -51,7 +51,32 @@ type findingPlanOptions struct {
 	WakeAt        *time.Time   `json:"wake_at"`
 }
 
-func (s *Service) preparePlanConditions(ctx context.Context, session *ent.AgentSession, f *ent.Finding, w *findings.Work, opts findingPlanOptions) (*findings.RepairCapabilities, error) {
+// planTarget 说明这份待办在保存计划时是否已经落库：两种语义走不同的能力查询入口，
+// 不靠 f.ID 是否为空之类隐式特征推断。调用点直接写出 planDraft / planPersisted。
+type planTarget bool
+
+const (
+	// planPersisted 已落库的待办：能力查询按 ID 回库重读真实行，模型给的字段改变不了结论。
+	planPersisted planTarget = false
+	// planDraft 本次校验通过后才插入的新登记草稿：能力查询核对组与资产归属后以草稿为准。
+	planDraft planTarget = true
+)
+
+// draftForCapabilities 供草稿能力查询使用的一份副本：字段与草稿相同，只把 Work 换成
+// 「本次已校验的计划」（含刚写入的 DependsOn / DependencyFingerprint / RepairMount 等）。
+//
+// 新登记时草稿自带的 Work 只有 initWork，不含本次提交的 depends_on；若直接把它交给能力查询，
+// 依赖核对整段会被跳过，结论落到 policy_required，与随后落库的真实依赖状态自相矛盾。
+//
+// 只动副本、不动 f：saveFindingPlanWith 在插入后用 findings.Snapshot(f) 做 CAS 更新，
+// 就地改写 f.Work 会让快照与库内行不符，并发预留检测与人工备注保护都挂在这条 CAS 上。
+func draftForCapabilities(f *ent.Finding, w *findings.Work) *ent.Finding {
+	copied := *f
+	copied.Work = findings.EncodeWork(*w)
+	return &copied
+}
+
+func (s *Service) preparePlanConditions(ctx context.Context, session *ent.AgentSession, f *ent.Finding, w *findings.Work, opts findingPlanOptions, target planTarget) (*findings.RepairCapabilities, error) {
 	if len(opts.RepairCommand) > 512 {
 		return nil, errors.New("精确修复命令最多512字节")
 	}
@@ -82,12 +107,53 @@ func (s *Service) preparePlanConditions(ctx context.Context, session *ent.AgentS
 		w.DependsOn = *opts.DependsOn
 		w.DependencyFingerprint = fp
 	}
-	if s.FindingRepairCapabilities == nil {
-		return nil, nil
+	var state findings.RepairCapabilities
+	switch target {
+	case planDraft:
+		if s.FindingDraftRepairCapabilities == nil {
+			// 已落库入口装上了、草稿入口没有：装配不完整。此刻拿不到草稿的前置条件，
+			// 就不能假装新待办没有约束，更不能拿别的入口凑。
+			if s.FindingRepairCapabilities == nil {
+				return nil, nil
+			}
+			return nil, errors.New("未配置新登记草稿的可信能力查询，拒绝登记")
+		}
+		got, err := s.FindingDraftRepairCapabilities(ctx, session, draftForCapabilities(f, w), w.RepairCommand, w.RepairMount)
+		if err != nil {
+			return nil, err
+		}
+		state = got
+	default:
+		if s.FindingRepairCapabilities == nil {
+			return nil, nil
+		}
+		got, err := s.FindingRepairCapabilities(ctx, session, f, w.RepairCommand, w.RepairMount)
+		if err != nil {
+			return nil, err
+		}
+		state = got
 	}
-	state, err := s.FindingRepairCapabilities(ctx, session, f, w.RepairCommand, w.RepairMount)
-	if err != nil {
-		return nil, err
+	if opts.DependsOn != nil && w.RepairCommand != "" && len(*opts.DependsOn) > 0 &&
+		state.Status != "manual_business_decision" && state.Status != "legacy_decommission_confirm" {
+		// 依赖结论必须以本次提交的 depends_on 为准。已落库入口按契约回库重读，读到的是本事务
+		// 写入之前的旧 Work：本次新提交的依赖还没进库，依赖核对被整段跳过，结论会落到
+		// policy_required，与落库后该行真实的依赖状态自相矛盾（草稿入口同理，多一道冗余核对）。
+		// 这里用刚校验过的依赖状态收紧结论。依赖未全部恢复时 repairpolicy 的既有判定先于授权、
+		// 维护窗口与动作分类，所以覆盖成 external_dependency 只会收敛、不会放宽任何放行条件。
+		//
+		// 人工业务决定与退役确认一律不覆盖：repairpolicy 把这两类判定排在依赖判定之前，
+		// 它们比依赖更根本。覆盖会把 BlockerDetail（人工阻塞的解释文字）清掉，等于放宽。
+		_, all, err := findings.DependencyState(ctx, s.DB, session.GroupID, f.ID, *opts.DependsOn)
+		if err != nil {
+			return nil, err
+		}
+		if !all {
+			state.Status, state.Reason = "external_dependency", "登记的上游依赖尚未确认恢复或已重新打开"
+			state.Probe, state.ProbeID = "", nil
+			// 新分类不来自原来那个维护窗口：留着旧 RetryAt 会把 WorkNextCheckAt 提前到窗口开始时刻，
+			// 让依赖阻塞按错误的节奏重查。清空后按 external_dependency 的正常退避计算。
+			state.RetryAt = nil
+		}
 	}
 	w.PolicyFingerprint = state.PolicyFingerprint
 	if state.RetryAt != nil {

@@ -310,6 +310,107 @@ func ddl(group uuid.UUID, password string, fresh bool) []string {
 	return stmts
 }
 
+// ViewColumns 返回组视图名到列名的映射（含列顺序），只用于核对对模型可见的列清单
+// （agentchat 的 queryDescription）与视图定义是否漂移；视图定义本身仍是唯一口径，
+// 这里不承担其它用途，也不作为对外协议。
+func ViewColumns() map[string][]string {
+	return parseViewColumns(ddl(uuid.Nil, "", false))
+}
+
+// parseViewColumns 从 ddl() 的 CREATE [OR REPLACE] VIEW 语句里取出视图名与列名：
+// 按 SELECT 到顶层 FROM 之间的列清单切分，别名取 AS 之后的名字，裸列取末段（a.ts → ts）。
+// 只做视图定义换算，不连库。
+func parseViewColumns(stmts []string) map[string][]string {
+	views := make(map[string][]string)
+	for _, stmt := range stmts {
+		norm := strings.Join(strings.Fields(stmt), " ")
+		var head string
+		switch {
+		case strings.HasPrefix(norm, "CREATE OR REPLACE VIEW "):
+			head = strings.TrimPrefix(norm, "CREATE OR REPLACE VIEW ")
+		case strings.HasPrefix(norm, "CREATE VIEW "):
+			head = strings.TrimPrefix(norm, "CREATE VIEW ")
+		default:
+			continue
+		}
+		ref, rest, ok := strings.Cut(head, " ")
+		if !ok {
+			continue
+		}
+		if i := strings.LastIndex(ref, "."); i >= 0 {
+			ref = ref[i+1:]
+		}
+		_, list, ok := strings.Cut(rest, "SELECT ")
+		if !ok {
+			continue
+		}
+		views[ref] = columnNames(selectList(list))
+	}
+	return views
+}
+
+// selectList 返回 SELECT 之后到顶层 FROM 之前的列清单；子查询、函数参数里的 FROM 不算。
+func selectList(list string) string {
+	depth, quoted := 0, false
+	for i := 0; i < len(list); i++ {
+		switch list[i] {
+		case '\'':
+			quoted = !quoted
+		case '(':
+			if !quoted {
+				depth++
+			}
+		case ')':
+			if !quoted {
+				depth--
+			}
+		}
+		if !quoted && depth == 0 && i > 0 && list[i-1] == ' ' && strings.HasPrefix(list[i:], "FROM ") {
+			return list[:i]
+		}
+	}
+	return list
+}
+
+// columnNames 按顶层逗号切分列清单并取每列的列名，表达式只认最后的别名，不追进子表达式。
+func columnNames(list string) []string {
+	cols := []string{}
+	depth, quoted, start := 0, false, 0
+	flush := func(item string) {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			return
+		}
+		if i := strings.LastIndex(item, " AS "); i >= 0 {
+			item = strings.TrimSpace(item[i+len(" AS "):])
+		} else if i := strings.LastIndex(item, "."); i >= 0 {
+			item = item[i+1:]
+		}
+		cols = append(cols, strings.TrimSpace(item))
+	}
+	for i := 0; i < len(list); i++ {
+		switch list[i] {
+		case '\'':
+			quoted = !quoted
+		case '(':
+			if !quoted {
+				depth++
+			}
+		case ')':
+			if !quoted {
+				depth--
+			}
+		case ',':
+			if !quoted && depth == 0 {
+				flush(list[start:i])
+				start = i + 1
+			}
+		}
+	}
+	flush(list[start:])
+	return cols
+}
+
 // DropDryRun 删除演练模式遗留的 dry_run 列（列留着会默默记成 true），可重复执行。
 // 旧版组视图引用 commands.dry_run，必须在 Reconcile 重建视图之后调用。
 // 列已不存在就不碰表，免得每次启动都抢一次排他锁。

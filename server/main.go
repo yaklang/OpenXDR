@@ -248,6 +248,10 @@ func main() {
 	chat.FindingRepairCapabilities = func(ctx context.Context, session *ent.AgentSession, f *ent.Finding, cmd, mount string) (findings.RepairCapabilities, error) {
 		return repair.Capabilities(ctx, session.GroupID, session.ID, f, cmd, mount)
 	}
+	// 新登记草稿尚未插入，走草稿入口：能力查询核对组与资产归属后用草稿替换按 ID 回库重读。
+	chat.FindingDraftRepairCapabilities = func(ctx context.Context, session *ent.AgentSession, f *ent.Finding, cmd, mount string) (findings.RepairCapabilities, error) {
+		return repair.DraftCapabilities(ctx, session.GroupID, session.ID, f, cmd, mount)
+	}
 	chat.RefreshFindingWork = func(ctx context.Context, group uuid.UUID, now time.Time) error {
 		return findings.RefreshWake(ctx, client, group, now, func(ctx context.Context, f *ent.Finding) (findings.RepairCapabilities, error) {
 			return repair.Capabilities(ctx, group, uuid.Nil, f, "", "")
