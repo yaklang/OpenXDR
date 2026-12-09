@@ -10,7 +10,7 @@ import {
   type SessionMessage, type TaskCategory, type TaskRow, type TaskRunRow, type TelemetryRun,
 } from '../api'
 import { useCopilotContext } from '../app/copilot'
-import { buildTelemetrySegments, shortModel, useLiveAgentsSnapshot } from '../app/liveAgents'
+import { buildTelemetrySegments, shortModel, useLiveAgentsSnapshot, useLiveConnection } from '../app/liveAgents'
 import { SessionRecordLink } from '../components/SessionRecordLink'
 import { useSession } from '../app/session'
 import { Ago } from '../components/Ago'
@@ -70,8 +70,8 @@ function useNow(active: boolean) {
   return now
 }
 
-// 正在跑的会话：按 seq 增量拉消息，按 sessionId 隔离并在并发轮询时按 seq 去重合并
-function useActivities(sessionId: string | null, hosts: Record<string, string>) {
+// 正在跑的会话：按 seq 增量拉消息，按 sessionId 隔离并在并发轮询时按 seq 去重合并；有实时帧时暂停轮询
+function useActivities(sessionId: string | null, hosts: Record<string, string>, paused: boolean) {
   const { t } = useI18n()
   const [feed, setFeed] = useState<{ sessionId: string | null; items: SessionMessage[] }>({ sessionId, items: [] })
   const activeSession = useRef(sessionId)
@@ -83,7 +83,7 @@ function useActivities(sessionId: string | null, hosts: Record<string, string>) 
   }, [sessionId])
   useQuery({
     queryKey: ['workerFeed', sessionId],
-    enabled: !!sessionId,
+    enabled: !!sessionId && !paused,
     refetchInterval: 3_000,
     queryFn: async () => {
       const targetId = sessionId!
@@ -118,7 +118,7 @@ function OnDuty({ run, liveRun, groupName, hosts, now }: {
 }) {
   const { t } = useI18n()
   const { token } = theme.useToken()
-  const acts = useActivities(run.sessionId, hosts)
+  const acts = useActivities(run.sessionId, hosts, !!liveRun)
   const recentActs = acts.slice(-5).reverse()
   const prog = useMemo(() => (liveRun ? buildTelemetrySegments(liveRun) : null), [liveRun])
   const liveSteps = useMemo(() => (liveRun?.steps ?? []).slice(-5), [liveRun?.steps])
@@ -144,7 +144,14 @@ function OnDuty({ run, liveRun, groupName, hosts, now }: {
       </div>
 
       {prog && (
-        <div className={styles.segTrack} aria-label={`${prog.done} / ${prog.total}`}>
+        <div
+          className={styles.segTrack}
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={prog.total}
+          aria-valuenow={prog.done}
+          aria-label={t('workerProgressRatio', { done: prog.done, total: prog.total })}
+        >
           {prog.segments.map((st, idx) => (
             <span key={idx} className={styles.segBar} data-state={st} />
           ))}
@@ -174,7 +181,7 @@ function OnDuty({ run, liveRun, groupName, hosts, now }: {
           </span>
           {liveRun.activeChildren.map(ch => (
             <span key={ch.conversationId} className={styles.subAgentChip}>
-              {ch.displayName}：{ch.activeHeadline || ch.phase}
+              {t('aiLiveChildActivity', { name: ch.displayName, activity: ch.activeHeadline || ch.phase })}
             </span>
           ))}
         </div>
@@ -431,14 +438,17 @@ export function TasksPage() {
     .sort((a, b) => Number(enabledIn(b, group?.id)) - Number(enabledIn(a, group?.id)))
   const { data: hosts = {} } = useQuery({ queryKey: ['assets'], queryFn: () => fetchAssets(), select: as => Object.fromEntries(as.map(a => [a.id, a.hostname])) })
   const liveSnap = useLiveAgentsSnapshot()
+  const liveConn = useLiveConnection()
+  // 实时连接不在线时快照可能已过期，不再当实时帧用，任务卡片退回消息流回放（恢复轮询）
   const liveRuns = useMemo(() => {
     const map: Record<string, TelemetryRun> = {}
+    if (liveConn !== 'live') return map
     for (const run of liveSnap.runs) {
       if (run.entityId) map[run.entityId] = run
       if (run.sessionId) map[run.sessionId] = run
     }
     return map
-  }, [liveSnap.runs])
+  }, [liveSnap.runs, liveConn])
 
   const perform = async (id: string, action: () => Promise<void>) => {
     if (pending.current.has(id)) return false

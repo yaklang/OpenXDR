@@ -1,3 +1,5 @@
+// 全局实时 AI 运行态的共享 store：数据（快照与连接状态）只由 LiveAgentBar 写入，
+// 连接生命周期（HTTP 首屏、SSE 订阅与重连）也由它负责；store 本身只存值、通知订阅者。
 import { useSyncExternalStore } from 'react'
 import type { LiveAgentsSnapshot, TelemetryRun } from '../api'
 
@@ -17,8 +19,15 @@ export const EMPTY_LIVE_AGENTS: LiveAgentsSnapshot = {
   runs: [],
 }
 
+export type LiveConnectionState = 'connecting' | 'live' | 'reconnecting'
+
 let currentSnapshot: LiveAgentsSnapshot = EMPTY_LIVE_AGENTS
+let currentConnection: LiveConnectionState = 'connecting'
 const listeners = new Set<() => void>()
+
+function notify(): void {
+  for (const listener of listeners) listener()
+}
 
 export function publishLiveAgentsSnapshot(next: LiveAgentsSnapshot): void {
   currentSnapshot = {
@@ -26,7 +35,20 @@ export function publishLiveAgentsSnapshot(next: LiveAgentsSnapshot): void {
     solarisVersion: next.solarisVersion || currentSnapshot.solarisVersion,
     runs: Array.isArray(next.runs) ? next.runs : [],
   }
-  for (const listener of listeners) listener()
+  notify()
+}
+
+export function publishLiveConnection(next: LiveConnectionState): void {
+  if (next === currentConnection) return
+  currentConnection = next
+  notify()
+}
+
+// 登出或订阅方卸载时清空，避免换账号后短暂看到上一个账号的运行态
+export function resetLiveAgents(): void {
+  currentSnapshot = EMPTY_LIVE_AGENTS
+  currentConnection = 'connecting'
+  notify()
 }
 
 function subscribe(listener: () => void): () => void {
@@ -40,8 +62,16 @@ function getSnapshot(): LiveAgentsSnapshot {
   return currentSnapshot
 }
 
+function getConnection(): LiveConnectionState {
+  return currentConnection
+}
+
 export function useLiveAgentsSnapshot(): LiveAgentsSnapshot {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+export function useLiveConnection(): LiveConnectionState {
+  return useSyncExternalStore(subscribe, getConnection, getConnection)
 }
 
 export function isScheduledTaskRun(run: TelemetryRun): boolean {
