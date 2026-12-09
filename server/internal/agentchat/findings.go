@@ -156,7 +156,7 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 				SetWorkOwner("ai").SetWorkNextCheckAt(now.Add(time.Hour)).SetWork(initWork).Save(ctx)
 			return cerr
 		}
-		if err := s.saveFindingPlanWith(ctx, session, draft, body.NextStep, body.Blocker, body.EvidenceCommands, body.findingPlanOptions, create); err != nil {
+		if err := s.saveFindingPlanWith(ctx, session, draft, body.NextStep, body.Blocker, body.EvidenceCommands, body.findingPlanOptions, planDraft, create); err != nil {
 			return "", err
 		}
 		return marshal(map[string]any{"id": id, "status": "open", "new": true})
@@ -235,7 +235,7 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 			}
 			return upd.Exec(ctx)
 		}
-		if err := s.saveFindingPlanWith(ctx, session, f, body.NextStep, body.Blocker, body.EvidenceCommands, body.findingPlanOptions, reopen); err != nil {
+		if err := s.saveFindingPlanWith(ctx, session, f, body.NextStep, body.Blocker, body.EvidenceCommands, body.findingPlanOptions, planPersisted, reopen); err != nil {
 			return "", err
 		}
 		return marshal(map[string]any{"id": f.ID, "status": "open", "reopened": reopened})

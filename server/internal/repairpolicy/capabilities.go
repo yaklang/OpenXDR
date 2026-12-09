@@ -16,9 +16,16 @@ import (
 	"openxdr/server/internal/repaircmd"
 )
 
+// capabilitySnapshot 前置条件快照的初始形态：模型总能拿到可选模板，核对中途失败也不返回空值。
+func capabilitySnapshot(cmd string) findings.RepairCapabilities {
+	return findings.RepairCapabilities{SupportedTemplates: []string{"systemctl restart -- <非关键服务.service>", "docker image prune -f", "docker image prune -a --filter until=168h -f", "docker builder prune -f", "docker builder prune --filter until=168h -f", "apt-get clean", "journalctl --vacuum-size=500M", "find -- <授权目录> -xdev -type f -mtime +<7..3650> -delete"}, Grants: []findings.RepairGrant{}, Command: cmd, Status: "action_required", Reason: "请选择精确修复命令，再检查授权、窗口、冷却与本轮探针"}
+}
+
 // Capabilities 只读查询精确动作的前置条件；执行仍由 Authorize/Revalidate 独立重新核验。
+// 已落库的待办一律按 ID 回库重读：调用方传入的 *ent.Finding 只用来指认是哪一行，
+// 伪造或过期的字段改变不了结论。尚未落库的新登记草稿走 DraftCapabilities。
 func (s *Store) Capabilities(ctx context.Context, group, session uuid.UUID, f *ent.Finding, cmd, mount string) (findings.RepairCapabilities, error) {
-	out := findings.RepairCapabilities{SupportedTemplates: []string{"systemctl restart -- <非关键服务.service>", "docker image prune -f", "docker image prune -a --filter until=168h -f", "docker builder prune -f", "docker builder prune --filter until=168h -f", "apt-get clean", "journalctl --vacuum-size=500M", "find -- <授权目录> -xdev -type f -mtime +<7..3650> -delete"}, Grants: []findings.RepairGrant{}, Command: cmd, Status: "action_required", Reason: "请选择精确修复命令，再检查授权、窗口、冷却与本轮探针"}
+	out := capabilitySnapshot(cmd)
 	if f == nil {
 		return out, errors.New("缺少待办")
 	}
@@ -26,6 +33,33 @@ func (s *Store) Capabilities(ctx context.Context, group, session uuid.UUID, f *e
 	if err != nil {
 		return out, err
 	}
+	return s.capabilities(ctx, group, session, actual, cmd, mount)
+}
+
+// DraftCapabilities 查询「即将插入、尚未落库」的新登记草稿的前置条件。
+//
+// 新待办刻意安排在计划校验全部通过之后才入库（校验不过不能留下或重开一行），此刻按 ID
+// 回库重读只会 NotFound，所以这里用调用方给出的草稿替代那次重读。替代之前先核对草稿的组
+// 归属与资产归属：组与会话不一致、资产已不属于该组一律拒绝。之后对维护模板、授权、冷却、
+// 维护窗口、探针、预算与依赖的核对与已落库入口共用同一份实现，不另写一份。
+//
+// 与已落库入口一样，它只返回前置条件快照：不签发授权、不创建预留、不消费探针与预算，
+// 执行期仍由 Authorize/Revalidate 从库里重读真实行独立核验。
+func (s *Store) DraftCapabilities(ctx context.Context, group, session uuid.UUID, draft *ent.Finding, cmd, mount string) (findings.RepairCapabilities, error) {
+	out := capabilitySnapshot(cmd)
+	if draft == nil || draft.ID == uuid.Nil {
+		return out, errors.New("缺少待办草稿")
+	}
+	if draft.GroupID != group {
+		return out, errors.New("待办不属于当前组")
+	}
+	return s.capabilities(ctx, group, session, draft, cmd, mount)
+}
+
+// capabilities 两条入口共用的前置条件核对，只接受「已核对过归属的待办」：
+// 已落库入口传回库重读的那一行，草稿入口传核对过组与资产归属的草稿。
+func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actual *ent.Finding, cmd, mount string) (findings.RepairCapabilities, error) {
+	out := capabilitySnapshot(cmd)
 	if actual.GroupID != group {
 		return out, errors.New("待办不属于当前组")
 	}
