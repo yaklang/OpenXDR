@@ -11,7 +11,16 @@ import (
 
 const defaultTaskSessionTTL = 14 * 24 * time.Hour
 
-func (s *Service) upsertTaskSessionBinding(
+// sessionBindingTarget 定时任务按 task_run 登记，对话会话按 session 登记；
+// 两者都进 ai_session_bindings，janitor 才能按 TTL 与磁盘水位回收对应目录。
+func sessionBindingTarget(kind string) (entityKind, stage string) {
+	if kind == "task" {
+		return "task_run", "task"
+	}
+	return "session", "copilot"
+}
+
+func (s *Service) upsertSessionBinding(
 	ctx context.Context,
 	session *ent.AgentSession,
 	solarisSessionID string,
@@ -39,16 +48,17 @@ func (s *Service) upsertTaskSessionBinding(
 			SetUpdatedAt(now).
 			SetExpiresAt(exp).
 			Exec(ctx); uErr != nil {
-			slog.Warn("更新定时任务 AI 会话绑定失败", "session", solarisSessionID, "err", uErr)
+			slog.Warn("更新 AI 会话绑定失败", "session", solarisSessionID, "err", uErr)
 		}
 		return
 	}
 
+	entityKind, stage := sessionBindingTarget(session.Kind)
 	if _, cErr := s.DB.AISessionBinding.Create().
-		SetEntityKind("task_run").
+		SetEntityKind(entityKind).
 		SetEntityID(session.ID).
 		SetGroupID(session.GroupID).
-		SetStage("task").
+		SetStage(stage).
 		SetSolarisSessionID(solarisSessionID).
 		SetNodeID(nodeID).
 		SetProfileID(profileID).
@@ -57,6 +67,6 @@ func (s *Service) upsertTaskSessionBinding(
 		SetUpdatedAt(now).
 		SetExpiresAt(exp).
 		Save(ctx); cErr != nil {
-		slog.Warn("写入定时任务 AI 会话绑定失败", "session", solarisSessionID, "err", cErr)
+		slog.Warn("写入 AI 会话绑定失败", "session", solarisSessionID, "err", cErr)
 	}
 }
