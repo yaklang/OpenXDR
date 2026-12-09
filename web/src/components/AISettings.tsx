@@ -170,9 +170,9 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
               name="contextWindow"
               label={<Space>{t('aiContextWindow')}<Source field="contextWindow" view={view} onReset={reset} /></Space>}
               extra={t('aiContextWindowHint')}
-              rules={[{ required: true, type: 'integer', min: 4096, max: 4194304, message: t('aiContextWindowRange') }]}
+              rules={[{ required: true, type: 'integer', min: 16384, max: 4194304, message: t('aiContextWindowRange') }]}
             >
-              <InputNumber min={4096} max={4194304} step={8192} precision={0} style={{ width: '100%' }} suffix="tokens" />
+              <InputNumber min={16384} max={4194304} step={8192} precision={0} style={{ width: '100%' }} suffix="tokens" />
             </Form.Item>
           </Col>
           <Col xs={24} sm={12}>
@@ -182,11 +182,11 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
               label={<Space>{t('aiMaxOutputTokens')}<Source field="maxOutputTokens" view={view} onReset={reset} /></Space>}
               extra={t('aiMaxOutputTokensHint')}
               rules={[
-                { required: true, type: 'integer', min: 256, max: 262144, message: t('aiMaxOutputTokensRange') },
+                { required: true, type: 'integer', min: 8192, max: 262144, message: t('aiMaxOutputTokensRange') },
                 ({ getFieldValue }) => ({
                   validator(_, value) {
                     const ctxWin = getFieldValue('contextWindow')
-                    if (typeof value === 'number' && typeof ctxWin === 'number' && value > ctxWin) {
+                    if (typeof value === 'number' && typeof ctxWin === 'number' && value > Math.floor(ctxWin / 2)) {
                       return Promise.reject(new Error(t('aiMaxOutputExceedsContext')))
                     }
                     return Promise.resolve()
@@ -194,7 +194,7 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
                 }),
               ]}
             >
-              <InputNumber min={256} max={262144} step={1024} precision={0} style={{ width: '100%' }} suffix="tokens" />
+              <InputNumber min={8192} max={262144} step={1024} precision={0} style={{ width: '100%' }} suffix="tokens" />
             </Form.Item>
           </Col>
           <Col xs={24} sm={12}>

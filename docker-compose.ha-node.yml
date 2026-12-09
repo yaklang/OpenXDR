@@ -114,6 +114,11 @@ services:
       PI_MAX_OUTPUT_TOKENS: ${PI_MAX_OUTPUT_TOKENS:-32768}
       # 模型的上下文窗口（token），0 用默认值；按模型服务的实际上限设置
       PI_CONTEXT_WINDOW: ${PI_CONTEXT_WINDOW:-0}
+      # 上下文窗口、默认最大输出、单次请求超时（秒）、瞬时故障重试次数；留空用 PI_* 或内置默认，控制台可改
+      AI_CONTEXT_WINDOW: ${AI_CONTEXT_WINDOW:-}
+      AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-}
+      AI_MAX_RETRIES: ${AI_MAX_RETRIES:-}
       # AI 写给人看的时间按此时区换算（证据一律是 UTC）
       DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Shanghai}
       # 每组近 24 小时 AI 助手与定时任务用量上限（输入加输出 token），0 不限

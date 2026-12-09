@@ -14,8 +14,8 @@
 | `AI_PROTOCOL` | 空（`chat-completions`） | 模型线协议：`chat-completions` / `openai-responses` / `anthropic-messages`（支持按主端点与各备用供应商分别配置） |
 | `AI_API_KEY` | 空 | 模型凭据，全程留在 Go 服务端内存，不再传入任何沙箱容器或子进程 |
 | `AI_REASONING_EFFORT` | 空 | 思考模型推理力度（`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`），可在控制台热更新 |
-| `AI_CONTEXT_WINDOW`（兼容 `PI_CONTEXT_WINDOW`） | `128000` | 模型默认上下文窗口（token，4096–4194304；兼容变量传 `0` 取默认 128000），决定预算估算、工具输出自适应裁切与 Solaris 自动压缩阈值；可在控制台「系统设置 → AI 模型」热更新 |
-| `AI_MAX_OUTPUT_TOKENS`（兼容 `PI_MAX_OUTPUT_TOKENS`） | `32768` | 单次模型调用默认最大输出（token，含思考，256–262144，不能大于上下文窗口），同时作为各专项任务输出上限的夹紧上界；可在控制台热更新 |
+| `AI_CONTEXT_WINDOW`（兼容 `PI_CONTEXT_WINDOW`） | `128000` | 模型默认上下文窗口（token，16384–4194304；兼容变量传 `0` 取默认 128000），决定预算估算、工具输出自适应裁切与 Solaris 自动压缩阈值；可在控制台「系统设置 → AI 模型」热更新 |
+| `AI_MAX_OUTPUT_TOKENS`（兼容 `PI_MAX_OUTPUT_TOKENS`） | `32768` | 单次模型调用默认最大输出（token，含思考，8192–262144，超过上下文窗口的一半时按一半生效），同时作为各专项任务输出上限的夹紧上界；可在控制台热更新 |
 | `AI_TIMEOUT_SECONDS` | `300` | 默认单次模型请求超时（秒，10–3600），同步作用于 Solaris 流式空闲看门狗（`StreamIdleTimeoutMS`）、结构化审计与模型调用；可在控制台热更新 |
 | `AI_MAX_RETRIES` | `2` | 同模型遇瞬时错误（限流、5xx、流式空闲超时）时的步内重试次数（0–9，0 表示不重试直接切备用模型）；可在控制台热更新 |
 | `AI_VISION_MODEL` | 空（回退 `AI_MODEL`） | 文档导入截图/扫描件的多模态视觉模型 |
@@ -43,7 +43,7 @@ Solaris 运行时不注册宿主机 shell/文件工具，平台只暴露 `exec`/
 ask_controller 向自治总控提问归属、授权、策略、权限类问题：总控先在事实库、平台指令与意图里确定性查找，答得出返回依据编号，答不了合并进待答问题等管理员在控制台作答；待办要标 `manual_business_decision` 必须先提问，见 [自治总控设计 · P2 实现说明](autonomy-controller-design.md#p2-实现说明2026-11-15)。suppress 提交抑制草案，由 AI 审计员（`server/internal/suppressreview`）当场评审，批准才生效、拒绝附理由回给模型（审计员调不通时草案待评审、后台自动重试），见 [检测链路 · 抑制](detection.md#抑制serverinternalsuppress)。identify 把对某个监听服务的调查结论写回资产（来源 investigation，不覆盖人工标注），见 [资产图谱与攻击面](asset-map.md#服务说明与调查)；egress 同样写回对某个公网外联的调查结论（只收这台主机确实连过的公网地址）。
 没有新增对外工具执行端口，身份、组和来源均由 Go 绑定，模型不能修改；命令一律真执行，没有演练模式。
 每轮上下文包含本组最多 200 台资产的 UUID、主机名和 OS；超出会标注截断。
-每轮最多「组内主机数 × 20 + 遗留待办数 + 32」次模型调用（32–256），预算写进系统提示让模型留出提交报告的余量，每次输出上限由 `PI_MAX_OUTPUT_TOKENS` 控制（默认 32768）。遇到上游 `402` / `429` / `5xx` 瞬时故障时，宿主层冷却故障模型并通过 Solaris `Configure` 原地切换至下一个可用备用模型继续当前会话；上下文超限时触发 Solaris 自动压缩并在前端提示。exec 送入模型的 stdout/stderr 各最多 16 KiB，截断标记为 `truncated=true`，Command 记录仍保留原始回执；超大工具产物由 Solaris 落盘为 `artifactRef`，前端可通过抽屉分页按需查看。
+每轮最多「组内主机数 × 20 + 遗留待办数 + 32」次模型调用（32–256），预算写进系统提示让模型留出提交报告的余量，每次输出上限由默认最大输出（`AI_MAX_OUTPUT_TOKENS`，兼容 `PI_MAX_OUTPUT_TOKENS`，默认 32768）控制。遇到上游 `402` / `429` / `5xx` 瞬时故障时，宿主层冷却故障模型并通过 Solaris `Configure` 原地切换至下一个可用备用模型继续当前会话；上下文超限时触发 Solaris 自动压缩并在前端提示。exec 送入模型的 stdout/stderr 各最多 16 KiB，截断标记为 `truncated=true`，Command 记录仍保留原始回执；超大工具产物由 Solaris 落盘为 `artifactRef`，前端可通过抽屉分页按需查看。
 
 ## Orchestrator Copilot、两阶段研判与策略技能
 

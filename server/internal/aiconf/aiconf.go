@@ -24,10 +24,10 @@ const (
 	cacheTTL   = 15 * time.Second
 
 	DefaultContextWindow         = 128_000
-	MinContextWindow             = 4_096
+	MinContextWindow             = 16_384
 	MaxContextWindow             = 4_194_304
 	DefaultMaxOutputTokens       = 32_768
-	MinMaxOutputTokens           = 256
+	MinMaxOutputTokens           = 8_192
 	MaxMaxOutputTokens           = 262_144
 	DefaultRequestTimeoutSeconds = 300
 	MinRequestTimeoutSeconds     = 10
@@ -112,12 +112,26 @@ func (c Config) EffectiveContextWindow() int {
 	return DefaultContextWindow
 }
 
-// EffectiveMaxOutputTokens 返回归一化后的默认最大输出上限（token）。
-func (c Config) EffectiveMaxOutputTokens() int {
+// configuredMaxOutputTokens 返回归一化后、尚未按上下文窗口夹紧的最大输出（token）。
+func (c Config) configuredMaxOutputTokens() int {
 	if c.MaxOutputTokens >= MinMaxOutputTokens && c.MaxOutputTokens <= MaxMaxOutputTokens {
 		return c.MaxOutputTokens
 	}
 	return DefaultMaxOutputTokens
+}
+
+// MaxOutputCap 上下文窗口能容纳的最大输出：窗口的一半。Solaris 留给输入的预算是
+// 窗口 − 最大输出 − 余量，输出占满窗口时输入预算只剩 1 token，会话会卡死在压缩上。
+func MaxOutputCap(contextWindow int) int { return contextWindow / 2 }
+
+// EffectiveMaxOutputTokens 返回生效的默认最大输出上限（token），不超过上下文窗口的一半。
+func (c Config) EffectiveMaxOutputTokens() int {
+	return min(c.configuredMaxOutputTokens(), MaxOutputCap(c.EffectiveContextWindow()))
+}
+
+// MaxOutputClamped 报告配置的最大输出是否因上下文窗口过小被夹紧。
+func (c Config) MaxOutputClamped() bool {
+	return c.configuredMaxOutputTokens() > MaxOutputCap(c.EffectiveContextWindow())
 }
 
 // EffectiveRequestTimeoutSeconds 返回归一化后的默认请求超时（秒）。
@@ -628,7 +642,7 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 		}
 	}
 	after := s.merge(raw)
-	if err := checkConfigRelations(after); err != nil {
+	if err := checkConfigRelations(after, p); err != nil {
 		return err
 	}
 	if err := s.checkKeyReuse(before, after, p); err != nil {
@@ -724,7 +738,7 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 		}
 	}
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
-	if err := checkConfigRelations(c); err != nil {
+	if err := checkConfigRelations(c, p); err != nil {
 		return Config{}, err
 	}
 	if err := s.checkKeyReuse(before, c, p); err != nil {
@@ -733,11 +747,15 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 	return c, nil
 }
 
-func checkConfigRelations(c Config) error {
+// checkConfigRelations 本次修改了上下文窗口或最大输出时，要求最大输出不超过窗口的一半；
+// 没碰这两项的保存不受影响（合并出的组合越界时运行时按窗口一半夹紧），免得无关字段也存不进去。
+func checkConfigRelations(c Config, p Patch) error {
+	if p.ContextWindow == nil && p.MaxOutputTokens == nil {
+		return nil
+	}
 	ctxWin := c.EffectiveContextWindow()
-	maxOut := c.EffectiveMaxOutputTokens()
-	if maxOut > ctxWin {
-		return fmt.Errorf("%w：默认最大输出（%d）不能大于上下文窗口（%d）", ErrInvalidConfig, maxOut, ctxWin)
+	if maxOut := c.configuredMaxOutputTokens(); maxOut > MaxOutputCap(ctxWin) {
+		return fmt.Errorf("%w：默认最大输出（%d）不能超过上下文窗口（%d）的一半，否则留给输入的空间不够", ErrInvalidConfig, maxOut, ctxWin)
 	}
 	return nil
 }

@@ -38,7 +38,7 @@ type LLM struct {
 	NoThinking bool
 	// MaxTokens 输出上限，0 表示不设
 	MaxTokens int
-	// MaxOutputTokens 动态默认最大输出上限（控制台可改）；设置后 MaxTokens 不超过此上限，MaxTokens==0 时采用此值
+	// MaxOutputTokens 动态默认最大输出上限（控制台可改）；MaxTokens 不超过此上限，MaxTokens==0 时仍不设上限
 	MaxOutputTokens func() int
 	// RequestTimeout 动态单次请求超时（控制台可改）；非空且 >0 时优先于 http.Client.Timeout
 	RequestTimeout func() time.Duration
@@ -98,16 +98,14 @@ func (l *LLM) effectiveMaxTokens() int {
 	if l.MaxOutputTokens != nil {
 		limit = l.MaxOutputTokens()
 	}
-	if l.MaxTokens > 0 {
-		if limit > 0 {
-			return min(l.MaxTokens, limit)
-		}
-		return l.MaxTokens
+	if l.MaxTokens <= 0 {
+		// 调用方没设上限就不发 max_tokens：自部署推理服务在"输入 + max_tokens"超过模型上限时直接 400
+		return 0
 	}
 	if limit > 0 {
-		return limit
+		return min(l.MaxTokens, limit)
 	}
-	return 0
+	return l.MaxTokens
 }
 
 func (l *LLM) effectiveRetries() int {

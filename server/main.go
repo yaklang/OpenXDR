@@ -660,9 +660,9 @@ func newAIConf(client *ent.Client, credentialVault *hostimport.Vault) *aiconf.St
 		aiconf.DefaultContextWindow, aiconf.MinContextWindow, aiconf.MaxContextWindow, true)
 	maxOutputTokens := parseAIEnvInt([]string{"AI_MAX_OUTPUT_TOKENS", "PI_MAX_OUTPUT_TOKENS"},
 		aiconf.DefaultMaxOutputTokens, aiconf.MinMaxOutputTokens, aiconf.MaxMaxOutputTokens, false)
-	if maxOutputTokens > contextWindow {
-		slog.Error("AI 默认最大输出不能大于上下文窗口", "maxOutputTokens", maxOutputTokens, "contextWindow", contextWindow)
-		os.Exit(1)
+	if limit := aiconf.MaxOutputCap(contextWindow); maxOutputTokens > limit {
+		// 旧部署常见：小窗口模型把 PI_CONTEXT_WINDOW 调小，编排里 PI_MAX_OUTPUT_TOKENS 仍是 32768
+		slog.Warn("AI 默认最大输出超过上下文窗口的一半，按一半夹紧", "maxOutputTokens", maxOutputTokens, "contextWindow", contextWindow, "effective", limit)
 	}
 	requestTimeoutSeconds := parseAIEnvInt([]string{"AI_TIMEOUT_SECONDS"},
 		aiconf.DefaultRequestTimeoutSeconds, aiconf.MinRequestTimeoutSeconds, aiconf.MaxRequestTimeoutSeconds, false)
