@@ -488,8 +488,8 @@ server 全部通过环境变量配置，均有默认值：
 | `AI_MODEL` | 空（不启用） | 事件研判与资产标注的模型名。**`AI_*`（含 `AI_CONTEXT_WINDOW`/`AI_MAX_OUTPUT_TOKENS`/`AI_TIMEOUT_SECONDS`/`AI_MAX_RETRIES`）、`PI_MODEL`、`AI_PROTOCOL`、`AI_REASONING_EFFORT`、`VT_API_KEY`、`IPINFO_PTR`、`VT_ALERT_MIN_ENGINES` 也能在控制台「系统设置 → AI 模型 / 外部情报」里改**，保存过的项以控制台为准、十几秒内全集群生效，环境变量只是首次部署的默认值；控制台保存的密钥用 `HOST_CREDENTIAL_KEY` 加密，没配这把钥匙时只能用环境变量提供密钥 |
 | `AI_PROTOCOL` | 空（`chat-completions`） | 主模型线协议：`chat-completions` / `openai-responses` / `anthropic-messages`；各备用供应商也可独立配置 |
 | `AI_REASONING_EFFORT` | 空 | 思考模型推理力度（`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`） |
-| `AI_CONTEXT_WINDOW` | `128000` | 模型默认上下文窗口（token，4096–4194304；兼容旧变量 `PI_CONTEXT_WINDOW`，传 `0` 取默认 128000），可在控制台热更新。应与模型服务实际上限一致，驱动预算估算与 Solaris 自动压缩 |
-| `AI_MAX_OUTPUT_TOKENS` | `32768` | 单次模型调用默认最大输出（token，含思考，256–262144，不能大于上下文窗口；兼容旧变量 `PI_MAX_OUTPUT_TOKENS`），可在控制台热更新。模型服务因上限较小报 400 时调小 |
+| `AI_CONTEXT_WINDOW` | `128000` | 模型默认上下文窗口（token，16384–4194304；兼容旧变量 `PI_CONTEXT_WINDOW`，传 `0` 取默认 128000），可在控制台热更新。应与模型服务实际上限一致，驱动预算估算与 Solaris 自动压缩 |
+| `AI_MAX_OUTPUT_TOKENS` | `32768` | 单次模型调用默认最大输出（token，含思考，8192–262144，超过上下文窗口的一半时按一半生效；兼容旧变量 `PI_MAX_OUTPUT_TOKENS`），可在控制台热更新。模型服务因上限较小报 400 时调小 |
 | `AI_MAX_RETRIES` | `2` | 同模型遇瞬时错误（限流、5xx、流式超时）时的步内重试次数（0–9，0 表示不重试直接切换备用模型），可在控制台热更新 |
 | `AI_VISION_MODEL` | 空（回退 `AI_MODEL`） | 文档导入截图/扫描件解析使用的视觉模型 |
 | `AI_OUTPUT_LIMIT_FIELD` | 空（`max_tokens`） | 可选设为 `max_completion_tokens` 以适配部分推理模型端点 |

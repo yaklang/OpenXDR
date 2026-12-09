@@ -333,20 +333,37 @@ func TestRuntimeTuningValidationMergeAndPreview(t *testing.T) {
 		t.Fatalf("RuntimeConfig 投影不正确: %+v", rtCfg)
 	}
 
-	// Preview 须拦截默认最大输出大于上下文窗口的组合
+	// Preview 须拦截默认最大输出超过上下文窗口一半的组合
 	s.cached, s.at = merged, time.Now()
-	if _, err := s.Preview(t.Context(), Patch{ContextWindow: new(4_096)}); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("最大输出大于上下文窗口应拒绝，实际 %v", err)
+	if _, err := s.Preview(t.Context(), Patch{ContextWindow: new(16_384), MaxOutputTokens: new(9_000)}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("最大输出超过窗口一半应拒绝，实际 %v", err)
 	}
 	previewed, err := s.Preview(t.Context(), Patch{
 		ContextWindow:   new(16_384),
-		MaxOutputTokens: new(4_096),
+		MaxOutputTokens: new(8_192),
 		Reset:           []string{"requestTimeoutSeconds", "maxRetries"},
 	})
 	if err != nil {
 		t.Fatalf("合法组合预览失败: %v", err)
 	}
-	if previewed.ContextWindow != 16_384 || previewed.MaxOutputTokens != 4_096 || previewed.RequestTimeoutSeconds != 180 || previewed.MaxRetries != 3 {
+	if previewed.ContextWindow != 16_384 || previewed.MaxOutputTokens != 8_192 || previewed.RequestTimeoutSeconds != 180 || previewed.MaxRetries != 3 {
 		t.Fatalf("预览结果不正确: %+v", previewed)
+	}
+}
+
+// 合并出的组合越界（例如环境变量改大了输出）时不挡无关字段的保存，运行时按窗口一半夹紧。
+func TestMaxOutputClampedToHalfWindow(t *testing.T) {
+	c := Config{ContextWindow: 32_768, MaxOutputTokens: 32_768}
+	if got := c.EffectiveMaxOutputTokens(); got != 16_384 || !c.MaxOutputClamped() {
+		t.Fatalf("应按窗口一半夹紧，实际 %d clamped=%v", got, c.MaxOutputClamped())
+	}
+	if err := checkConfigRelations(c, Patch{RequestTimeoutSeconds: new(60)}); err != nil {
+		t.Fatalf("没改窗口与输出的保存不应被拦: %v", err)
+	}
+	if err := checkConfigRelations(c, Patch{MaxOutputTokens: new(32_768)}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("显式设成超过窗口一半应拒绝，实际 %v", err)
+	}
+	if got := (Config{}).EffectiveMaxOutputTokens(); got != DefaultMaxOutputTokens {
+		t.Fatalf("默认值不应被夹紧，实际 %d", got)
 	}
 }

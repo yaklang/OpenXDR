@@ -182,7 +182,8 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 		}
 		timeout := 30 * time.Second
 		if body.Target == "model" || body.Target == "piModel" {
-			timeout = c.EffectiveRequestTimeout()
+			// 测试连接只等一次请求，封顶 2 分钟，不随调大的请求超时挂上一小时
+			timeout = min(c.EffectiveRequestTimeout(), 2*time.Minute)
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
