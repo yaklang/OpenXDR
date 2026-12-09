@@ -108,7 +108,6 @@ services:
       TLS_KEY_FILE: /certs/server.key
       AI_BASE_URL: ${AI_BASE_URL:-http://10.0.0.180:80/v1}
       AI_MODEL: ${AI_MODEL:-}
-      AI_TEMPLATE_NO_THINKING: ${AI_TEMPLATE_NO_THINKING:-false}
       AI_API_KEY: ${AI_API_KEY:-}
       PI_MODEL: ${PI_MODEL:-}
       # AI 助手每次模型调用的输出上限；模型服务不接受这么大时调小

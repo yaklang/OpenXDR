@@ -1114,6 +1114,13 @@ code {
   margin-bottom: 24px;
 }
 
+.login-mobile-brand .brand-name {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -.015em;
+  color: var(--ant-color-text);
+}
+
 /* ==========================================================================
    AI 安全研判工作台（ChatPage）
    ========================================================================== */

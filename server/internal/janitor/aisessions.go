@@ -163,20 +163,42 @@ func (j *Janitor) RunLocalAISessionSweeper(ctx context.Context) {
 	}
 }
 
+// pruneOneBinding 先按查出时的 updated_at 把绑定抢占成 pruned，再删目录：查出名单之后会话又被打开或续用（绑定被改写）的，
+// 抢占落空就跳过，不会把正在用的会话目录删掉。删除失败退回 archived，留待下一轮。
 func (j *Janitor) pruneOneBinding(ctx context.Context, b *ent.AISessionBinding) bool {
+	now := time.Now().UTC().Truncate(time.Microsecond) // 与库里的精度一致，退回时才能按它比对
+	n, err := j.DB.AISessionBinding.Update().
+		Where(
+			aisessionbinding.IDEQ(b.ID),
+			aisessionbinding.StatusEQ(aisessionbinding.StatusArchived),
+			aisessionbinding.UpdatedAtEQ(b.UpdatedAt),
+		).
+		SetStatus(aisessionbinding.StatusPruned).
+		SetUpdatedAt(now).
+		Save(ctx)
+	if err != nil {
+		slog.Warn("标记 AI 会话绑定为 pruned 失败", "id", b.ID, "err", err)
+		return false
+	}
+	if n == 0 {
+		return false
+	}
 	if err := j.AIRuntime.Accessor().DeleteSession(ctx, b.SolarisSessionID); err != nil {
 		lower := strings.ToLower(err.Error())
 		if !strings.Contains(lower, "not-found") && !strings.Contains(lower, "not found") && !strings.Contains(lower, "no such file") {
 			slog.Warn("删除本地 Solaris 会话目录失败，本轮保留绑定待下次重试", "session", b.SolarisSessionID, "err", err)
+			if rErr := j.DB.AISessionBinding.Update().
+				Where(
+					aisessionbinding.IDEQ(b.ID),
+					aisessionbinding.StatusEQ(aisessionbinding.StatusPruned),
+					aisessionbinding.UpdatedAtEQ(now),
+				).
+				SetStatus(aisessionbinding.StatusArchived).
+				Exec(ctx); rErr != nil {
+				slog.Warn("退回 AI 会话绑定为 archived 失败", "id", b.ID, "err", rErr)
+			}
 			return false
 		}
-	}
-	if err := j.DB.AISessionBinding.UpdateOneID(b.ID).
-		SetStatus(aisessionbinding.StatusPruned).
-		SetUpdatedAt(time.Now().UTC()).
-		Exec(ctx); err != nil {
-		slog.Warn("标记 AI 会话绑定为 pruned 失败", "id", b.ID, "err", err)
-		return false
 	}
 	return true
 }

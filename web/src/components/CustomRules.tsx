@@ -66,6 +66,8 @@ export function CustomRules() {
     client.invalidateQueries({ queryKey: ['attack'] }),
   ])
   const open = (e: Editing) => { setEditing(e); setCheck(null) }
+  // 改筛选条件时清空选择：已看不见的规则不该留在批量操作里
+  const filterBy = <T,>(set: (v: T) => void) => (v: T) => { set(v); setSelectedIds([]) }
 
   const { platforms, hasUnspecifiedPlatform } = useMemo(() => {
     const set = new Set<string>()
@@ -191,7 +193,7 @@ export function CustomRules() {
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Alert type="info" showIcon title={t('customRuleIntro')} />
       <FilterCard
-        onReset={hasFilters ? () => { setQ(''); setSev(0); setClassFilter(0); setPlatformFilter(''); setStateFilter('') } : undefined}
+        onReset={hasFilters ? () => { setQ(''); setSev(0); setClassFilter(0); setPlatformFilter(''); setStateFilter(''); setSelectedIds([]) } : undefined}
         extra={
           <Space wrap>
             {hasFilters && data && <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>{t('filteredCount', { n: rows.length, total: data.length })}</Typography.Text>}
@@ -205,17 +207,17 @@ export function CustomRules() {
         }
         filters={
           <Space wrap>
-            <Input.Search allowClear style={{ width: 240, maxWidth: '100%' }} aria-label={t('ruleSearchHint')} value={q} placeholder={t('ruleSearchHint')} onChange={e => setQ(e.target.value)} />
-            <Select aria-label={t('thSeverity')} style={{ width: 130 }} value={sev} onChange={setSev} options={[{ value: 0, label: t('allSeverities') }, ...[5, 4, 3, 2, 1].map(n => ({ value: n, label: t(`sev${n}` as 'sev1') }))]} />
-            <Select aria-label={t('thClass')} style={{ width: 135 }} value={classFilter} onChange={setClassFilter}
+            <Input.Search allowClear style={{ width: 240, maxWidth: '100%' }} aria-label={t('ruleSearchHint')} value={q} placeholder={t('ruleSearchHint')} onChange={e => filterBy(setQ)(e.target.value)} />
+            <Select aria-label={t('thSeverity')} style={{ width: 130 }} value={sev} onChange={filterBy(setSev)} options={[{ value: 0, label: t('allSeverities') }, ...[5, 4, 3, 2, 1].map(n => ({ value: n, label: t(`sev${n}` as 'sev1') }))]} />
+            <Select aria-label={t('thClass')} style={{ width: 135 }} value={classFilter} onChange={filterBy(setClassFilter)}
               options={[{ value: 0, label: t('allClasses') }, ...Object.entries(CLASS_KEY).map(([k, label]) => ({ value: Number(k), label: t(label) }))]} />
-            <Select aria-label={t('thPlatform')} style={{ width: 130 }} value={platformFilter} onChange={setPlatformFilter}
+            <Select aria-label={t('thPlatform')} style={{ width: 130 }} value={platformFilter} onChange={filterBy(setPlatformFilter)}
               options={[
                 { value: '', label: t('allPlatforms') },
                 ...(hasUnspecifiedPlatform ? [{ value: '__none__', label: t('platformUnspecified') }] : []),
                 ...platforms.map(p => ({ value: p, label: p })),
               ]} />
-            <Select aria-label={t('customRuleEnabled')} style={{ width: 125 }} value={stateFilter} onChange={setStateFilter}
+            <Select aria-label={t('customRuleEnabled')} style={{ width: 125 }} value={stateFilter} onChange={filterBy(setStateFilter)}
               options={[
                 { value: '', label: t('ruleAllStates') },
                 { value: 'enabled', label: t('ruleStateEnabled') },

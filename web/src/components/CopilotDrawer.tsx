@@ -350,10 +350,12 @@ export function CopilotDrawer() {
   useEffect(() => {
     const ctxGroupId = copilot.attached?.groupId
     if (!copilot.open || copilot.viewSessionId || !ctxGroupId || ctxGroupId === group?.id) return
-    if (groups.some(g => g.id === ctxGroupId)) {
+    const target = groups.find(g => g.id === ctxGroupId)
+    if (target) {
       setGroupId(ctxGroupId)
+      message.info(t('copilotGroupAligned', { group: target.name }))
     }
-  }, [copilot.open, copilot.viewSessionId, copilot.attached?.groupId, group?.id, groups, setGroupId])
+  }, [copilot.open, copilot.viewSessionId, copilot.attached?.groupId, group?.id, groups, setGroupId, message, t])
 
   // 拉取当前会话消息历史
   const messagesQuery = useQuery({
@@ -483,6 +485,8 @@ export function CopilotDrawer() {
     // 后端 solaris_live.go 下发统一 event: tool，data: { call_ref, call_id, name, status, summary }
     es.addEventListener('tool', e => {
       const d = parse(e as MessageEvent)?.data
+      // 子巡检员的工具事件带 conversation_id，不进主会话的进行中列表（子对话取消时不一定发结束事件）
+      if (typeof d?.conversation_id === 'string' && d.conversation_id) return
       const ref = typeof d?.call_ref === 'string' && d.call_ref
         ? d.call_ref
         : (typeof d?.call_id === 'string' ? d.call_id : '')
@@ -984,7 +988,7 @@ export function CopilotDrawer() {
                                 <button
                                   type="button"
                                   className={styles.attachChipRemove}
-                                  aria-label="关闭错误提示"
+                                  aria-label={t('copilotDismissError')}
                                   onClick={() => setError(null)}
                                 >
                                   <CloseOutlined style={{ fontSize: 10 }} />
@@ -1036,7 +1040,7 @@ export function CopilotDrawer() {
                                 <button
                                   type="button"
                                   className={styles.attachChipRemove}
-                                  aria-label="关闭错误提示"
+                                  aria-label={t('copilotDismissError')}
                                   onClick={() => setError(null)}
                                 >
                                   <CloseOutlined style={{ fontSize: 10 }} />

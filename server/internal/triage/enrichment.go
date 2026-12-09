@@ -510,8 +510,8 @@ func (e *Engine) commitEnrichmentOutcome(
 
 	upd := tx.Incident.UpdateOneID(inc.ID).
 		Where(incident.StatusIn("open", "triaged")).
-		SetAiVerdict(encoded).
-		SetTriagedAt(now)
+		SetAiVerdict(encoded)
+	// triaged_at 保留主研判取上下文的时刻：增强期间新到的证据仍晚于它，照常触发重研判，冷却也不被重置
 	if prevVerdict == "benign" && newVerdict != "benign" {
 		upd.ClearNotifiedAt()
 	}
