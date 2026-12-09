@@ -3,6 +3,7 @@ import { LoadError } from '../components/LoadError'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { fetchGroups, fetchMe, logout, Unauthorized, type GroupRow, type Me } from '../api'
+import { resetLiveAgents } from './liveAgents'
 
 // 登录用户与当前组。组是授权与纳管的单位：对话、审批、报告都在当前组里看
 interface Session {
@@ -38,6 +39,7 @@ export function SessionProvider({ me, children }: { me: Me; children: ReactNode 
     await logout()
     client.removeQueries({ predicate: query => query.queryKey[0] !== 'me' })
     client.setQueryData(['me'], null)
+    resetLiveAgents()
   }
 
   if (groupsQuery.isPending) return <Spin fullscreen />

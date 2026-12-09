@@ -172,7 +172,7 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
               extra={t('aiContextWindowHint')}
               rules={[{ required: true, type: 'integer', min: 16384, max: 4194304, message: t('aiContextWindowRange') }]}
             >
-              <InputNumber min={16384} max={4194304} step={8192} precision={0} style={{ width: '100%' }} suffix="tokens" />
+              <InputNumber min={16384} max={4194304} step={8192} precision={0} style={{ width: '100%' }} suffix={t('aiUnitTokens')} />
             </Form.Item>
           </Col>
           <Col xs={24} sm={12}>
@@ -194,7 +194,7 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
                 }),
               ]}
             >
-              <InputNumber min={8192} max={262144} step={1024} precision={0} style={{ width: '100%' }} suffix="tokens" />
+              <InputNumber min={8192} max={262144} step={1024} precision={0} style={{ width: '100%' }} suffix={t('aiUnitTokens')} />
             </Form.Item>
           </Col>
           <Col xs={24} sm={12}>

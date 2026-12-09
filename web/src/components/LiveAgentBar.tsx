@@ -19,8 +19,11 @@ import {
   formatClock,
   isScheduledTaskRun,
   publishLiveAgentsSnapshot,
+  publishLiveConnection,
+  resetLiveAgents,
   shortModel,
   useLiveAgentsSnapshot,
+  useLiveConnection,
 } from '../app/liveAgents'
 import { useI18n } from '../i18n'
 import styles from './LiveAgentBar.module.css'
@@ -44,7 +47,7 @@ export function LiveAgentBar() {
   const rootRef = useRef<HTMLDivElement>(null)
 
   const snap = useLiveAgentsSnapshot()
-  const [sseState, setSseState] = useState<'connecting' | 'live' | 'reconnecting'>('connecting')
+  const sseState = useLiveConnection()
   const [open, setOpen] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
 
@@ -87,12 +90,13 @@ export function LiveAgentBar() {
       onQuestionOpened: () => {
         void queryClient.invalidateQueries({ queryKey: ['questions'] })
       },
-      onStateChange: st => { if (active) setSseState(st) },
+      onStateChange: st => { if (active) publishLiveConnection(st) },
     })
 
     return () => {
       active = false
       stop()
+      resetLiveAgents()
     }
   }, [queryClient])
 
@@ -134,8 +138,6 @@ export function LiveAgentBar() {
     setOpen(false)
     if (run.entityKind === 'incident' && run.entityId) {
       navigate(`/incidents/${run.entityId}?tab=trace`)
-    } else if (run.entityKind === 'task_run' && run.entityId) {
-      navigate('/tasks')
     } else if (run.entityKind === 'session' && run.entityId) {
       window.dispatchEvent(new CustomEvent('openxdr:open-copilot', { detail: { sessionId: run.entityId } }))
     }
@@ -256,7 +258,14 @@ export function LiveAgentBar() {
                           <span className={styles.runTimer}>{formatClock(run.startedAt, nowMs)}</span>
                         </div>
 
-                        <div className={styles.segTrack} aria-label={`${prog.done} / ${prog.total}`}>
+                        <div
+                          className={styles.segTrack}
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={prog.total}
+                          aria-valuenow={prog.done}
+                          aria-label={t('workerProgressRatio', { done: prog.done, total: prog.total })}
+                        >
                           {prog.segments.map((st, idx) => (
                             <span key={idx} className={styles.segBar} data-state={st} />
                           ))}
@@ -275,7 +284,7 @@ export function LiveAgentBar() {
                             </span>
                             {run.activeChildren.map(ch => (
                               <span key={ch.conversationId} className={styles.subAgentChip}>
-                                {ch.displayName}：{ch.activeHeadline || ch.phase}
+                                {t('aiLiveChildActivity', { name: ch.displayName, activity: ch.activeHeadline || ch.phase })}
                               </span>
                             ))}
                           </div>
