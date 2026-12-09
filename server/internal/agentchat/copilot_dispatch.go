@@ -24,7 +24,7 @@ const (
 	inspectEntitySessionsDescription = "查看安全事件（incident）或定时任务执行（task_run）已归档/运行中的 Solaris AI 会话列表、子专家对话 ID 以及历史研判版本（verdict_revisions），用于决定后续追问或修订目标。"
 	dispatchEntitySessionDescription = "三态调度实体关联的持久化 Solaris 会话（仅限当前组内对象）：" +
 		"1) mode='probe'（默认优先）：只读零污染追问原研判员或指定子专家（100% 复用 KV Cache，不改动原会话与结论）；常规提问、核查依据、解释原因一律使用 probe；" +
-		"2) mode='followup'（严格受限）：原地唤醒原研判会话，结合分析师明确提供的线下核验事实重新评估并落盘新版本 verdict_revision（仅支持未结案 incident，受人工锁定保护；严禁在用户仅常规提问、未明确要求纠偏或重评时擅自调用）；" +
+		"2) mode='followup'（严格受限）：原地唤醒原研判会话重新核查并落盘新版本 verdict_revision（仅支持未结案 incident，受人工锁定保护；message 按未经人工核验的线索处理，改判只认平台证据并经证据门控；严禁在用户仅常规提问、未明确要求纠偏或重评时擅自调用）；" +
 		"3) mode='fork_explore'：从原研判会话零拷贝分叉并提取 15 行已核实证据/缺口交接摘要，便于继续深度排查而不重复查库。"
 )
 
