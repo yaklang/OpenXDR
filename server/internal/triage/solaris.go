@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/aisessionbinding"
 	"openxdr/server/internal/airuntime"
+	"openxdr/server/internal/questions"
 )
 
 const (
@@ -139,17 +141,26 @@ var specialistFindingSchema = map[string]any{
 // activeTriageSession 绑定一次运行中的 Solaris 研判会话与服务端权威状态。
 // 主协调者与委派子专家共享同一个 SessionID，因此共享同一份线程安全证据台账、范围守卫与耗时统计。
 type activeTriageSession struct {
-	engine      *Engine
-	runCtx      context.Context
-	ledger      *evidenceLedger
-	timing      *runTiming
-	tracker     *airuntime.RunTracker
-	inFlight    atomic.Int32
-	scopeErrMu  sync.Mutex
-	scopeErr    error
-	gateMu      sync.Mutex
-	gateAudit   *airuntime.TraceGateAudit
-	cancelRunFn context.CancelFunc
+	engine          *Engine
+	runCtx          context.Context
+	ledger          *evidenceLedger
+	timing          *runTiming
+	tracker         *airuntime.RunTracker
+	gateMaxOut      uint64
+	hasHighSeverity bool
+	inFlight        atomic.Int32
+	scopeErrMu      sync.Mutex
+	scopeErr        error
+	gateMu          sync.Mutex
+	gateAudit       *airuntime.TraceGateAudit
+	cancelRunFn     context.CancelFunc
+}
+
+func (s *activeTriageSession) resolveGateMaxOutputTokens() uint64 {
+	if s != nil && s.gateMaxOut > 0 {
+		return s.gateMaxOut
+	}
+	return airuntime.DefaultProbeMaxOutputTokens
 }
 
 func (s *activeTriageSession) setGateAudit(ga *airuntime.TraceGateAudit) {
@@ -219,6 +230,11 @@ func solarisSpecialistInstructions() string {
 - 调查完成后必须调用 submit_turn_output 提交结构化调查结果，并在 evidence_ids 中准确列出你调用工具返回的 evidence_id（如 query-1、query-2），供主协调者综合研判与引用。` + TimeNote()
 }
 
+// EnsureSolarisSurface 向统一 AI 运行时注册研判调查工具与全套画像（幂等）。
+func EnsureSolarisSurface(rt *airuntime.Runtime) error {
+	return ensureSolarisSurface(rt)
+}
+
 // ensureSolarisSurface 按需向统一 AI 运行时注册研判调查工具与三套画像（幂等）。
 func ensureSolarisSurface(rt *airuntime.Runtime) error {
 	if rt == nil {
@@ -228,11 +244,21 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 		return nil
 	}
 
+	if err := rt.EnsureSharedTool(solarisagent.ToolOptions{
+		Name:        questions.AskControllerToolName,
+		Description: questions.AskControllerToolDescription,
+		Parameters:  questions.AskControllerToolParameters(),
+		Idempotent:  new(false),
+		Replay:      "unsafe",
+	}); err != nil {
+		return err
+	}
+
 	toolDefs, err := buildSolarisTriageTools()
 	if err != nil {
 		return err
 	}
-	if err := rt.RegisterTools(toolDefs...); err != nil {
+	if err := rt.RegisterOwnedTools("triage", toolDefs...); err != nil {
 		return err
 	}
 
@@ -314,7 +340,7 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 }
 
 func buildSolarisTriageTools() ([]*solarisagent.ToolDefinition, error) {
-	defs := make([]*solarisagent.ToolDefinition, 0, len(investigationTools)+1)
+	defs := make([]*solarisagent.ToolDefinition, 0, len(investigationTools))
 	for _, t := range investigationTools {
 		var params map[string]any
 		if err := json.Unmarshal(t.Function.Parameters, &params); err != nil {
@@ -336,21 +362,6 @@ func buildSolarisTriageTools() ([]*solarisagent.ToolDefinition, error) {
 		}
 		defs = append(defs, td)
 	}
-
-	askTD, err := solarisagent.DefineTool(solarisagent.ToolOptions{
-		Name:        "ask_controller",
-		Description: askControllerDescription,
-		Parameters:  askControllerParameters,
-		Idempotent:  new(true),
-		Replay:      "safe",
-		Execute: func(ctx context.Context, args any, toolCtx solarisagent.ToolContext) (any, error) {
-			return executeSolarisTriageTool(ctx, "ask_controller", args, toolCtx)
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("triage: 定义 Solaris 工具 ask_controller 失败: %w", err)
-	}
-	defs = append(defs, askTD)
 	return defs, nil
 }
 
@@ -548,6 +559,7 @@ func (e *Engine) investigateWithSolaris(
 		resAnswer, resVerdictLabel, hasQuestions, failure, runErr := e.runOneSolarisTriageAttempt(
 			attemptCtx,
 			inc,
+			sampledAlerts,
 			sid,
 			profileID,
 			modelKey,
@@ -624,9 +636,134 @@ func (e *Engine) investigateWithSolaris(
 	return "", "", "", lastErr
 }
 
+func (e *Engine) groupPolicyFor(groupID *uuid.UUID) string {
+	if e == nil || e.GroupPolicy == nil || groupID == nil || *groupID == uuid.Nil {
+		return ""
+	}
+	return strings.TrimSpace(e.GroupPolicy(*groupID))
+}
+
+func solarisInstructionsForProfile(profileID, groupPolicy string) string {
+	base := solarisBaseInstructions()
+	if profileID == profileTriageComposite {
+		base = solarisCompositeInstructions()
+	}
+	if strings.TrimSpace(groupPolicy) == "" {
+		return base
+	}
+	return base + "\n\n【当前资产组专属防御策略（L1'，仅限本组，不得削弱平台证据与安全红线）】\n" + strings.TrimSpace(groupPolicy)
+}
+
+// selectPinnedSkillsForIncident 基于权威 sampledAlerts（资产 OS、容器归属、事件原始字段）与真实
+// buildContextWithAlerts 上下文标记，确定性钉选最相关的 L2 Skill（最多 2 项）。
+func selectPinnedSkillsForIncident(sampledAlerts []*ent.Alert, incidentContext string) []string {
+	var out []string
+	push := func(id string) {
+		if len(out) >= 2 || slices.Contains(out, id) {
+			return
+		}
+		out = append(out, id)
+	}
+
+	var hasContainer, hasWebRCE, hasWindows, hasLinux bool
+	scanText := func(lower string) {
+		if lower == "" {
+			return
+		}
+		if strings.Contains(lower, "nsenter") ||
+			strings.Contains(lower, "docker.sock") ||
+			strings.Contains(lower, "release_agent") ||
+			strings.Contains(lower, "container=") ||
+			strings.Contains(lower, `"runtime":"docker"`) ||
+			strings.Contains(lower, `\"runtime\":\"docker\"`) ||
+			strings.Contains(lower, `"runtime":"lxc"`) ||
+			strings.Contains(lower, `\"runtime\":\"lxc\"`) ||
+			strings.Contains(lower, "container_escape") ||
+			strings.Contains(lower, "容器逃逸") {
+			hasContainer = true
+		}
+		if strings.Contains(lower, "php-fpm") ||
+			strings.Contains(lower, "mysqld") ||
+			strings.Contains(lower, "postgres") ||
+			strings.Contains(lower, "redis-server") ||
+			strings.Contains(lower, "webshell") ||
+			strings.Contains(lower, "nginx") ||
+			strings.Contains(lower, "tomcat") ||
+			strings.Contains(lower, "web-rce") ||
+			strings.Contains(lower, "数据库进程拉起") {
+			hasWebRCE = true
+		}
+		if strings.Contains(lower, "powershell") ||
+			strings.Contains(lower, "lsass") ||
+			strings.Contains(lower, `"event_id":4104`) ||
+			strings.Contains(lower, `\"event_id\":4104`) ||
+			strings.Contains(lower, `"event_id":4624`) ||
+			strings.Contains(lower, `\"event_id\":4624`) ||
+			strings.Contains(lower, `"event_id":4625`) ||
+			strings.Contains(lower, `\"event_id\":4625`) ||
+			strings.Contains(lower, `"event_id":4648`) ||
+			strings.Contains(lower, `\"event_id\":4648`) ||
+			strings.Contains(lower, "defender") ||
+			strings.Contains(lower, "wmi") ||
+			strings.Contains(lower, "windows") {
+			hasWindows = true
+		}
+		if strings.Contains(lower, "/dev/tcp") ||
+			strings.Contains(lower, "/bin/bash") ||
+			strings.Contains(lower, "/bin/sh") ||
+			strings.Contains(lower, "/etc/cron") ||
+			strings.Contains(lower, "/proc/modules") ||
+			strings.Contains(lower, "sshd") ||
+			strings.Contains(lower, "authorized_keys") {
+			hasLinux = true
+		}
+	}
+
+	for _, a := range sampledAlerts {
+		if a == nil {
+			continue
+		}
+		if a.Edges.Asset != nil && a.Edges.Asset.Os != nil {
+			switch strings.ToLower(strings.TrimSpace(*a.Edges.Asset.Os)) {
+			case "windows":
+				hasWindows = true
+			case "linux":
+				hasLinux = true
+			}
+		}
+		if a.Edges.Event != nil {
+			if containerTag(a.Edges.Event) != "" {
+				hasContainer = true
+			}
+			if len(a.Edges.Event.Raw) > 0 {
+				scanText(strings.ToLower(string(a.Edges.Event.Raw)))
+			}
+		}
+		if a.RuleID != "" {
+			scanText(strings.ToLower(a.RuleID))
+		}
+	}
+	scanText(strings.ToLower(incidentContext))
+
+	if hasContainer {
+		push("domains/container-escape")
+	}
+	if hasWebRCE {
+		push("domains/web-rce")
+	}
+	if hasWindows {
+		push("domains/windows-ad")
+	}
+	if hasLinux {
+		push("domains/linux-intrusion")
+	}
+	return out
+}
+
 func (e *Engine) runOneSolarisTriageAttempt(
 	ctx context.Context,
 	inc *ent.Incident,
+	sampledAlerts []*ent.Alert,
 	sid string,
 	profileID string,
 	modelKey string,
@@ -640,16 +777,31 @@ func (e *Engine) runOneSolarisTriageAttempt(
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 
+	// 从尝试一开始即持有所选模型租约，覆盖 CreateSession → RunTurn 全周期，防止热重载空窗剪除服务商。
+	attemptLease := e.Runtime.AcquireActiveModel(sid, modelKey)
+	defer e.Runtime.ReleaseActiveModel(attemptLease)
+
+	gateMaxOut := airuntime.DefaultProbeMaxOutputTokens
+	if maxOut > 0 && maxOut < gateMaxOut {
+		gateMaxOut = maxOut
+	}
+	hasHighSeverity := e.incidentHasHighSeverity(runCtx, inc.ID, sampledAlerts)
 	ledger := newEvidenceLedger()
 	active := &activeTriageSession{
-		engine:      e,
-		runCtx:      runCtx,
-		ledger:      ledger,
-		timing:      timing,
-		cancelRunFn: cancelRun,
+		engine:          e,
+		runCtx:          runCtx,
+		ledger:          ledger,
+		timing:          timing,
+		gateMaxOut:      gateMaxOut,
+		hasHighSeverity: hasHighSeverity,
+		cancelRunFn:     cancelRun,
 	}
 	activeTriageSessions.Store(sid, active)
 	defer activeTriageSessions.Delete(sid)
+	e.Runtime.RegisterSessionTool(sid, questions.AskControllerToolName, func(tCtx context.Context, args any, toolCtx solarisagent.ToolContext) (any, error) {
+		return executeSolarisTriageTool(tCtx, questions.AskControllerToolName, args, toolCtx)
+	})
+	defer e.Runtime.UnregisterSessionTools(sid)
 
 	// 绑定本次会话的结构化输出校验器：区分主协调者与子专家契约。
 	e.Runtime.RegisterSessionValidator(sid, func(vCtx context.Context, rawOutput any, valCtx solarisagent.TurnValidationContext) (solarisagent.ValidationVerdict, error) {
@@ -698,35 +850,55 @@ func (e *Engine) runOneSolarisTriageAttempt(
 	var sess *solarisagent.Session
 	reused := false
 
+	// 严格按单组归属解析组级 L1' 防御策略：跨组事件（groupID == nil）绝不混入任何单一资产组策略。
+	groupID := e.incidentSingleGroupID(runCtx, inc.ID)
+	groupPolicy := e.groupPolicyFor(groupID)
+	groupIDStr := ""
+	if groupID != nil && *groupID != uuid.Nil {
+		groupIDStr = groupID.String()
+	}
+
+	var reusedNeedsDirective bool
 	if tryReuse {
 		if existing, openErr := accessor.OpenSession(runCtx, sid, solarisagent.OpenSessionOptions{}); openErr == nil {
 			_, _ = existing.Rebind(runCtx, solarisagent.RebindOptions{})
-			// 校验既有根对话画像与当前预期一致，不一致则丢弃重建。
+			// 校验既有根对话画像与资产组归属与当前预期一致，资产转组/跨组或画像漂移时严禁复用，防止跨组 L1' 策略泄露。
 			rootConv, cErr := existing.Conversation(solarisagent.RootConversationID)
 			var snap map[string]any
 			if cErr == nil {
 				snap, cErr = rootConv.Snapshot()
 			}
 			snapProfile, _ := snap["profileKey"].(string)
-			if cErr == nil && snapProfile == profileID {
+			groupMatch := false
+			if view, vErr := existing.View(); vErr == nil && view != nil {
+				if prevGID, exists := view.Metadata["group_id"]; exists {
+					prevStr, _ := prevGID.(string)
+					groupMatch = prevStr == groupIDStr
+				} else {
+					// 历史旧会话无 group_id 元数据时，仅在当前事件无组级策略或跨组不涉及组策略漂移时才允许复用
+					groupMatch = groupPolicy == ""
+				}
+			}
+			if cErr == nil && snapProfile == profileID && groupMatch {
 				sess = existing
 				reused = true
 				ledger.RestoreFromVerdict(inc.AiVerdict)
-				// 若模型或输出上限已变更，先同步到根对话。
-				binding, _ := snap["activeBinding"].(map[string]any)
-				boundModel, _ := binding["model"].(string)
-				boundMaxOut := uint64(0)
-				if rawMax, ok := binding["maxOutputTokens"].(float64); ok && rawMax > 0 {
-					boundMaxOut = uint64(rawMax)
+				// 若模型、输出上限或推理力度已变更，先同步到根对话。
+				airuntime.SyncConversationBinding(runCtx, rootConv, snap, modelKey, maxOut, effort)
+				// 检查既有绑定中的指令（如组 L1' 策略热更新）或门控开关是否已变化；若有漂移则改用 Directive 原子刷新。
+				ab, _ := snap["activeBinding"].(map[string]any)
+				boundInst, _ := ab["instructions"].(string)
+				wantInst := solarisInstructionsForProfile(profileID, groupPolicy)
+				if (groupPolicy != "" && boundInst != wantInst) || (groupPolicy == "" && boundInst != "" && boundInst != wantInst) {
+					reusedNeedsDirective = true
 				}
-				if boundModel != modelKey || boundMaxOut != maxOut {
-					patch := solarisagent.ConfigureConversationPatch{
-						MaxOutputTokens: solarisagent.Set(maxOut),
-					}
-					if boundModel != modelKey {
-						patch.Model = modelKey
-					}
-					_, _ = rootConv.Configure(runCtx, patch)
+				boundSettle, _ := ab["settlePreset"].(string)
+				wantSettle := ""
+				if e.EvidenceGateEnabled {
+					wantSettle = settlePresetEvidenceGate
+				}
+				if boundSettle != wantSettle {
+					reusedNeedsDirective = true
 				}
 			} else {
 				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -749,12 +921,24 @@ func (e *Engine) runOneSolarisTriageAttempt(
 			MaxOutputTokens: solarisagent.Set(maxOut),
 			Metadata: map[string]any{
 				"incident_id":  inc.ID.String(),
+				"group_id":     groupIDStr,
 				"evidence_key": IncidentEvidenceKey(inc),
 				"node_id":      accessor.NodeID(),
 			},
 		}
 		if effort != "" {
 			createOpts.Effort = solarisagent.Set(effort)
+		}
+		if pinned := e.Runtime.FilterLoadedSkills(selectPinnedSkillsForIncident(sampledAlerts, incidentContext)); len(pinned) > 0 {
+			createOpts.Skills = pinned
+			createOpts.HasSkills = true
+		}
+		if profileID == profileTriageComposite {
+			createOpts.InitialTasks = []map[string]any{
+				{"id": "t1", "title": "梳理事件图谱、高危告警与受影响资产/容器边界", "status": "pending"},
+				{"id": "t2", "title": "按主机/容器分片取证进程血缘、命令原文与上下文", "status": "pending"},
+				{"id": "t3", "title": "核对权威事实/自动化基线并提交结构化研判结论", "status": "pending"},
+			}
 		}
 		created, cErr := accessor.CreateSession(runCtx, createOpts)
 		if cErr != nil {
@@ -764,7 +948,6 @@ func (e *Engine) runOneSolarisTriageAttempt(
 	}
 
 	// 注册全局 AI 可观测性遥测，让顶栏 LiveAgentBar 与事件 Trace 实时呈现研判进展。
-	groupID := e.incidentSingleGroupID(runCtx, inc.ID)
 
 	keepOnExit := false
 	bindingRegistered := false
@@ -807,63 +990,110 @@ func (e *Engine) runOneSolarisTriageAttempt(
 	bindingRegistered = true
 
 	// 订阅会话级事件流（ConversationID="" 覆盖主协调者与所有委派子专家；研判不消费逐字 delta）。
-	watchOpts := airuntime.BackgroundWatchOptions("")
-	anchor := airuntime.CaptureTurnAnchor(sess, solarisagent.RootConversationID)
-	usageLedger := airuntime.NewUsageLedger(sess, "triage", sid, watchOpts.ConversationID)
 	specialists := captureSpecialistTurns(sess)
-
-	ws, err := sess.Watch(runCtx, watchOpts)
-	if err != nil {
-		return "", "", false, nil, err
-	}
-	defer func() {
-		if ws != nil {
-			_ = ws.Close()
-		}
-	}()
-
 	turnStart := time.Now()
-	if reused {
-		followupMsg := incidentContext
-		if !strings.HasPrefix(incidentContext, copilotFollowupPrefix) {
-			followupMsg = "自治跟进复查触发（同一证据版本内上下文已刷新）。请结合既有调查记录与下方最新状态核查是否存在已回答的总控问题、新回执或可补齐证据，完成后调用 submit_turn_output 输出更新后的完整研判结论：\n\n" + incidentContext
+
+	turnRes, turnErr := airuntime.RunTurn(runCtx, e.Runtime, sess, airuntime.RunTurnOptions{
+		ConversationID: solarisagent.RootConversationID,
+		Feature:        "triage",
+		WatchOptions:   airuntime.BackgroundWatchOptions(""),
+		Tracker:        tracker,
+		OnUsageDelta: func(delta airuntime.UsageTotals, _ map[string]airuntime.UsageTotals) {
+			timing.addUsage(int(delta.Input), int(delta.Output), int(delta.CacheRead),
+				int(delta.CacheWrite), int(delta.Reasoning), int(delta.Calls))
+		},
+		OnReconnect: func(context.Context) error {
+			for _, sf := range specialists.backfill(sess, inc.ID) {
+				ledger.RecordSpecialist(sf)
+				timing.addDelegation()
+			}
+			return nil
+		},
+		OnEvent: func(_ context.Context, ev solarisagent.WatchEvent) error {
+			evType, _ := ev["type"].(string)
+			convID, _ := ev["conversationId"].(string)
+			if convID == "" || convID == solarisagent.RootConversationID {
+				return nil
+			}
+			switch evType {
+			case solarisagent.WatchEventTypeTurnCompleted:
+				if !specialists.claim(convID, strVal(ev["turnId"])) {
+					return nil
+				}
+				if sf, ok := decodeSpecialistFinding(convID, ev["output"]); ok {
+					ledger.RecordSpecialist(sf)
+					timing.addDelegation()
+				}
+			case solarisagent.WatchEventTypeTurnFailed:
+				// 单个子专家失败不直接击穿主协调者，主协调者可通过 observe 感知失败并继续研判。
+				slog.Warn("复合研判子专家轮次失败", "incident", inc.ID, "conversation", convID, "code", ev["code"])
+			}
+			return nil
+		},
+		Dispatch: func(dCtx context.Context) (string, error) {
+			if reused && !reusedNeedsDirective {
+				followupMsg := incidentContext
+				if !strings.HasPrefix(incidentContext, copilotFollowupPrefix) {
+					followupMsg = "自治跟进复查触发（同一证据版本内上下文已刷新）。请结合既有调查记录与下方最新状态核查是否存在已回答的总控问题、新回执或可补齐证据，完成后调用 submit_turn_output 输出更新后的完整研判结论：\n\n" + incidentContext
+				}
+				pRes, pErr := sess.PostToInbox(dCtx, solarisagent.PostToInboxOptions{
+					ConversationID: solarisagent.RootConversationID,
+					Source:         "triage_followup",
+					Content:        followupMsg,
+					Wake:           solarisagent.PostToInboxWakeAlways,
+					RequestID:      runID,
+					HasRequestID:   runID != "",
+				})
+				if pErr != nil {
+					return "", pErr
+				}
+				if pRes != nil {
+					return pRes.TurnID, nil
+				}
+				return "", nil
+			}
+			msgText := incidentContext
+			if reused && !strings.HasPrefix(incidentContext, copilotFollowupPrefix) {
+				msgText = "自治跟进复查触发（同一证据版本内上下文已刷新）。请结合既有调查记录与下方最新状态核查是否存在已回答的总控问题、新回执或可补齐证据，完成后调用 submit_turn_output 输出更新后的完整研判结论：\n\n" + incidentContext
+			}
+			behaviors := []solarisagent.DirectiveBehavior{solarisagent.BehaviorMessage(msgText)}
+			if groupPolicy != "" || reusedNeedsDirective {
+				behaviors = append(behaviors, solarisagent.BehaviorInstructions(solarisagent.Set(solarisInstructionsForProfile(profileID, groupPolicy))))
+			}
+			if e.EvidenceGateEnabled {
+				behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Set(settlePresetEvidenceGate)))
+			} else {
+				behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Clear[string]()))
+			}
+			dRes, dErr := sess.Directive(dCtx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
+				Control:   solarisagent.DirectiveFollowUp,
+				Behaviors: behaviors,
+			})
+			if dErr != nil {
+				return "", dErr
+			}
+			if dRes != nil {
+				return dRes.TurnID, nil
+			}
+			return "", nil
+		},
+	})
+	// 终态后再做一次子专家持久化补录，确保断流或尾部竞态下零遗漏。
+	for _, sf := range specialists.backfill(sess, inc.ID) {
+		ledger.RecordSpecialist(sf)
+		timing.addDelegation()
+	}
+	if turnErr != nil {
+		if scopeErr := active.getScopeErr(); scopeErr != nil {
+			return "", "", false, nil, scopeErr
 		}
-		pRes, pErr := sess.PostToInbox(runCtx, solarisagent.PostToInboxOptions{
-			ConversationID: solarisagent.RootConversationID,
-			Source:         "triage_followup",
-			Content:        followupMsg,
-			Wake:           solarisagent.PostToInboxWakeAlways,
-			RequestID:      runID,
-			HasRequestID:   runID != "",
-		})
-		if pErr != nil {
-			return "", "", false, nil, pErr
-		}
-		if pRes != nil {
-			anchor.ObserveTurnID(pRes.TurnID)
-		}
-	} else {
-		behaviors := []solarisagent.DirectiveBehavior{solarisagent.BehaviorMessage(incidentContext)}
-		if e.EvidenceGateEnabled {
-			behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Set(settlePresetEvidenceGate)))
-		} else {
-			behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Clear[string]()))
-		}
-		dRes, dErr := sess.Directive(runCtx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
-			Control:   solarisagent.DirectiveFollowUp,
-			Behaviors: behaviors,
-		})
-		if dErr != nil {
-			return "", "", false, nil, dErr
-		}
-		if dRes != nil {
-			anchor.ObserveTurnID(dRes.TurnID)
-		}
+		return "", "", false, nil, turnErr
 	}
 
-	finishRootCompleted := func(rawOutput any) (string, string, bool, *airuntime.FailureInfo, error) {
+	switch turnRes.Outcome.Status {
+	case airuntime.TurnStatusCompleted:
 		timing.addModelDuration(max(0, time.Since(turnStart).Milliseconds()-timing.snapshot().toolMS))
-		outMap := normalizeJSONMap(rawOutput)
+		outMap := normalizeJSONMap(turnRes.Outcome.Output)
 		// 兜底确保所有已收集的子专家摘要与总控问题引用落入最终结论。
 		if qs := ledger.Questions(); len(qs) > 0 {
 			outMap["controller_questions"] = qs
@@ -871,165 +1101,48 @@ func (e *Engine) runOneSolarisTriageAttempt(
 		if sfs := ledger.Specialists(); len(sfs) > 0 {
 			outMap["specialist_findings"] = sfs
 		}
+		// 对高影响结论执行独立干净上下文对抗复核（Fail-Closed，零共享执行历史防间接提示词注入）。
+		var advAudit *airuntime.TraceGateAudit
+		outMap, advAudit = e.runAdversarialCheck(runCtx, inc.ID, groupID, outMap, incidentContext, hasHighSeverity)
 		encoded, mErr := json.Marshal(outMap)
 		if mErr != nil {
 			return "", "", false, nil, mErr
 		}
+		metaPatch := map[string]any{}
 		if ga := active.getGateAudit(); ga != nil {
+			metaPatch["gate_audit"] = ga
+		}
+		if advAudit != nil {
+			metaPatch["adversarial_audit"] = advAudit
+			if advAudit.Status == "downgraded" {
+				metaPatch["gate_audit"] = advAudit
+			}
+		}
+		if len(metaPatch) > 0 {
 			mctx, mcancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_, _ = sess.UpdateMetadata(mctx, map[string]any{"gate_audit": ga})
+			_, _ = sess.UpdateMetadata(mctx, metaPatch)
 			mcancel()
 		}
 		lbl, _ := outMap["verdict"].(string)
 		keepOnExit = true
 		return string(encoded), lbl, len(ledger.Questions()) > 0, nil, nil
-	}
 
-	finishRootFailed := func(code string, details map[string]any) (string, string, bool, *airuntime.FailureInfo, error) {
+	case airuntime.TurnStatusFailed:
 		if scopeErr := active.getScopeErr(); scopeErr != nil {
 			return "", "", false, nil, scopeErr
 		}
-		info := airuntime.ClassifyTurnFailure(code, details)
+		info := airuntime.ClassifyTurnFailure(turnRes.Outcome.Code, turnRes.Outcome.Details)
 		return "", "", false, &info, errors.New(info.Error())
-	}
 
-	finishRootCancelled := func() (string, string, bool, *airuntime.FailureInfo, error) {
+	case airuntime.TurnStatusCancelled:
 		if scopeErr := active.getScopeErr(); scopeErr != nil {
 			return "", "", false, nil, scopeErr
 		}
 		return "", "", false, nil, context.Canceled
+
+	default:
+		return "", "", false, nil, fmt.Errorf("triage: 未预期的轮次终态 %q", turnRes.Outcome.Status)
 	}
-
-	reconnects := 0
-watchLoop:
-	for {
-		for ev, wErr := range ws.Events(runCtx) {
-			if wErr != nil {
-				if airuntime.IsSlowObserverError(wErr) && runCtx.Err() == nil && reconnects < airuntime.DefaultMaxSlowObserverReconnects {
-					reconnects++
-					slog.Warn("安全研判 WatchStream 触发 slow-observer，重建订阅并对账轮次状态",
-						"incident", inc.ID,
-						"session", sid,
-						"reconnect", reconnects,
-					)
-					_ = ws.Close()
-					ws = nil
-					nextWS, reErr := sess.Watch(runCtx, watchOpts)
-					if reErr != nil {
-						cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-						ccancel()
-						if scopeErr := active.getScopeErr(); scopeErr != nil {
-							return "", "", false, nil, scopeErr
-						}
-						return "", "", false, nil, reErr
-					}
-					ws = nextWS
-					if gap, gErr := usageLedger.Reconcile(sess); gErr != nil {
-						slog.Warn("安全研判断流窗口内的用量无法从持久化报告补齐，本次研判用量可能少记",
-							"incident", inc.ID, "session", sid, "err", gErr)
-					} else {
-						timing.addUsage(int(gap.Total.Input), int(gap.Total.Output), int(gap.Total.CacheRead),
-							int(gap.Total.CacheWrite), int(gap.Total.Reasoning), int(gap.Total.Calls))
-						for _, ue := range gap.Events {
-							e.Runtime.EmitUsage(ue, nil)
-						}
-					}
-					// 子专家结论只从子对话 turn_completed 事件采集，断流窗口里的需从持久化轮次补录。
-					for _, sf := range specialists.backfill(sess, inc.ID) {
-						ledger.RecordSpecialist(sf)
-						timing.addDelegation()
-					}
-					outcome, oErr := airuntime.InspectTurnOutcome(sess, anchor)
-					if errors.Is(oErr, airuntime.ErrTurnAnchorUnresolved) {
-						cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-						ccancel()
-						if scopeErr := active.getScopeErr(); scopeErr != nil {
-							return "", "", false, nil, scopeErr
-						}
-						return "", "", false, nil, oErr
-					}
-					if oErr == nil && outcome.Settled() {
-						switch outcome.Status {
-						case airuntime.TurnStatusCompleted:
-							return finishRootCompleted(outcome.Output)
-						case airuntime.TurnStatusFailed:
-							return finishRootFailed(outcome.Code, outcome.Details)
-						case airuntime.TurnStatusCancelled:
-							return finishRootCancelled()
-						}
-					}
-					continue watchLoop
-				}
-				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-				ccancel()
-				if scopeErr := active.getScopeErr(); scopeErr != nil {
-					return "", "", false, nil, scopeErr
-				}
-				return "", "", false, nil, wErr
-			}
-			evType, _ := ev["type"].(string)
-			convID, _ := ev["conversationId"].(string)
-			if evType != "" && evType != solarisagent.WatchEventTypeSnapshot {
-				reconnects = 0
-			}
-			tracker.IngestWatchEvent(ev)
-
-			switch evType {
-			case solarisagent.WatchEventTypeTurnStarted:
-				if convID == "" || convID == solarisagent.RootConversationID {
-					anchor.ObserveTurnID(strVal(ev["turnId"]))
-				}
-
-			case solarisagent.WatchEventTypeUsage:
-				if !usageLedger.Admit(ev) {
-					continue
-				}
-				if ue, ok := airuntime.ParseWatchUsageEvent(ev, "triage", sid); ok {
-					timing.addUsage(int(ue.Input), int(ue.Output), int(ue.CacheRead), int(ue.CacheWrite), int(ue.Reasoning), 1)
-					e.Runtime.EmitUsage(ue, nil)
-				}
-
-			case solarisagent.WatchEventTypeTurnCompleted:
-				if convID != "" && convID != solarisagent.RootConversationID {
-					// 委派子专家完成：记录摘要并计入 delegation_count。
-					if !specialists.claim(convID, strVal(ev["turnId"])) {
-						continue
-					}
-					if sf, ok := decodeSpecialistFinding(convID, ev["output"]); ok {
-						ledger.RecordSpecialist(sf)
-						timing.addDelegation()
-					}
-					continue
-				}
-				return finishRootCompleted(ev["output"])
-
-			case solarisagent.WatchEventTypeTurnFailed:
-				if convID != "" && convID != solarisagent.RootConversationID {
-					// 单个子专家失败不直接击穿主协调者，主协调者可通过 observe 感知失败并继续研判。
-					slog.Warn("复合研判子专家轮次失败", "incident", inc.ID, "conversation", convID, "code", ev["code"])
-					continue
-				}
-				code, _ := ev["code"].(string)
-				details, _ := ev["details"].(map[string]any)
-				return finishRootFailed(code, details)
-
-			case solarisagent.WatchEventTypeTurnCancelled:
-				if convID != "" && convID != solarisagent.RootConversationID {
-					continue
-				}
-				return finishRootCancelled()
-			}
-		}
-		break watchLoop
-	}
-
-	if scopeErr := active.getScopeErr(); scopeErr != nil {
-		return "", "", false, nil, scopeErr
-	}
-	return "", "", false, nil, errors.New("triage: Solaris 事件流提前结束，未收到主研判终态")
 }
 
 func validateSpecialistOutput(ledger *evidenceLedger, rawOutput any) solarisagent.ValidationVerdict {

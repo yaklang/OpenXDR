@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	solarisagent "github.com/LordCasser/solaris-agent/go"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -217,4 +219,193 @@ func TestShouldTriggerEnrichment(t *testing.T) {
 	if shouldTriggerEnrichment(lockedInc, []*ent.Alert{{Severity: 5, AssetID: &a1}}, json.RawMessage(`{"verdict":"malicious"}`)) {
 		t.Fatal("人工锁定事件不应后台异步覆写")
 	}
+}
+
+func TestCompletionGateFailClosedAndToolDisabledRetry(t *testing.T) {
+	t.Run("probe_error_fails_closed_to_suspicious", func(t *testing.T) {
+		const sid = "gate-err-fail-closed"
+		active := &activeTriageSession{timing: &runTiming{}, gateMaxOut: 8192}
+		activeTriageSessions.Store(sid, active)
+		defer activeTriageSessions.Delete(sid)
+
+		var modes []solarisagent.SidebandToolsMode
+		var maxOuts []uint64
+		dec, err := triageEvidenceSettleGate(t.Context(), solarisagent.TurnSettleContext{
+			SessionID:      sid,
+			ConversationID: solarisagent.RootConversationID,
+			Candidate: solarisagent.SettleCandidate{
+				Output: map[string]any{
+					"verdict":       "malicious",
+					"confidence":    92.0,
+					"summary":       "恶意反弹 shell",
+					"kill_chain":    []any{"step1"},
+					"action_codes":  []any{"review_response"},
+					"actions":       []string{"审核隔离目标主机"},
+					"response_tier": "isolate",
+				},
+			},
+			Probe: func(_ context.Context, opts solarisagent.SettleProbeOptions) (*solarisagent.SettleProbeResult, error) {
+				modes = append(modes, opts.ToolsMode)
+				if opts.MaxOutputTokens != nil {
+					maxOuts = append(maxOuts, *opts.MaxOutputTokens)
+				}
+				return nil, context.DeadlineExceeded
+			},
+		})
+		if err != nil {
+			t.Fatalf("门控降级不应返回错误: %v", err)
+		}
+		if dec.Action != solarisagent.SettleActionSettle || dec.Source != "evidence_gate_fail_closed" {
+			t.Fatalf("探针失败应 Fail-Closed 降级，实际: %+v", dec)
+		}
+		out, _ := dec.NormalizedOutput.(map[string]any)
+		if out["verdict"] != "suspicious" {
+			t.Fatalf("应降级为 suspicious，实际: %+v", out)
+		}
+		if _, hasTier := out["response_tier"]; hasTier {
+			t.Fatalf("门控降级必须剥离 response_tier: %+v", out)
+		}
+		rawActions, _ := json.Marshal(out["actions"])
+		if strings.Contains(string(rawActions), "审核隔离目标主机") || len(rawActions) <= 2 {
+			t.Fatalf("门控降级必须重算 actions 替换旧恶意建议文案: %s", string(rawActions))
+		}
+		if len(modes) != 2 || modes[0] != solarisagent.SidebandToolsInherit || modes[1] != solarisagent.SidebandToolsDisabled {
+			t.Fatalf("应先 inherit 再 disabled 重试一次，实际 modes=%v", modes)
+		}
+		if len(maxOuts) != 2 || maxOuts[0] != 8192 || maxOuts[1] != 8192 {
+			t.Fatalf("门控输出上限应为 8192（不再硬编码 1024），实际: %v", maxOuts)
+		}
+		if ga := active.getGateAudit(); ga == nil || ga.Status != "downgraded" {
+			t.Fatalf("GateAudit 应记录 downgraded，实际: %+v", ga)
+		}
+	})
+
+	t.Run("unstructured_then_disabled_retry_recovers", func(t *testing.T) {
+		const sid = "gate-retry-recover"
+		active := &activeTriageSession{timing: &runTiming{}, gateMaxOut: 8192}
+		activeTriageSessions.Store(sid, active)
+		defer activeTriageSessions.Delete(sid)
+
+		calls := 0
+		dec, err := triageEvidenceSettleGate(t.Context(), solarisagent.TurnSettleContext{
+			SessionID:      sid,
+			ConversationID: solarisagent.RootConversationID,
+			Candidate: solarisagent.SettleCandidate{
+				Output: map[string]any{
+					"verdict":      "malicious",
+					"confidence":   90.0,
+					"summary":      "已核实恶意行为",
+					"kill_chain":   []any{"step1"},
+					"action_codes": []any{"review_response"},
+				},
+			},
+			Probe: func(_ context.Context, opts solarisagent.SettleProbeOptions) (*solarisagent.SettleProbeResult, error) {
+				calls++
+				if calls == 1 {
+					if opts.ToolsMode != solarisagent.SidebandToolsInherit {
+						t.Fatalf("首次探针应使用 inherit，实际 %q", opts.ToolsMode)
+					}
+					return &solarisagent.SettleProbeResult{RawText: "<tool_call>lookup</tool_call>"}, nil
+				}
+				if opts.ToolsMode != solarisagent.SidebandToolsDisabled {
+					t.Fatalf("二次探针应使用 disabled，实际 %q", opts.ToolsMode)
+				}
+				return &solarisagent.SettleProbeResult{
+					Output: map[string]any{"pass": true, "severity": "none", "findings": []any{}, "reason": "证据齐全"},
+				}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("重试恢复不应失败: %v", err)
+		}
+		if calls != 2 || dec.Action != solarisagent.SettleActionSettle || dec.NormalizedOutput != nil {
+			t.Fatalf("重试通过后应原样放行，实际 calls=%d dec=%+v", calls, dec)
+		}
+		if ga := active.getGateAudit(); ga == nil || ga.Status != "passed" {
+			t.Fatalf("GateAudit 应记录 passed，实际: %+v", ga)
+		}
+	})
+
+	t.Run("unstructured_both_attempts_fails_closed", func(t *testing.T) {
+		const sid = "gate-unstructured-fail-closed"
+		active := &activeTriageSession{timing: &runTiming{}}
+		activeTriageSessions.Store(sid, active)
+		defer activeTriageSessions.Delete(sid)
+
+		dec, err := triageEvidenceSettleGate(t.Context(), solarisagent.TurnSettleContext{
+			SessionID:      sid,
+			ConversationID: solarisagent.RootConversationID,
+			Candidate: solarisagent.SettleCandidate{
+				Output: map[string]any{
+					"verdict":      "benign",
+					"confidence":   95.0,
+					"summary":      "高置信良性",
+					"kill_chain":   []any{},
+					"action_codes": []any{"review_closure"},
+				},
+			},
+			Probe: func(_ context.Context, _ solarisagent.SettleProbeOptions) (*solarisagent.SettleProbeResult, error) {
+				return &solarisagent.SettleProbeResult{RawText: "不是 JSON"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("降级不应报错: %v", err)
+		}
+		out, _ := dec.NormalizedOutput.(map[string]any)
+		if dec.Source != "evidence_gate_fail_closed" || out["verdict"] != "suspicious" {
+			t.Fatalf("两次非结构化返回应 Fail-Closed 降级为 suspicious，实际: %+v", dec)
+		}
+	})
+
+	t.Run("contradictory_and_missing_pass_outputs_fail_closed_and_low_conf_high_sev_benign_is_gated", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			out  map[string]any
+		}{
+			{
+				name: "missing_pass_field",
+				out:  map[string]any{"severity": "none", "findings": []any{}, "reason": "缺 pass 字段"},
+			},
+			{
+				name: "contradictory_pass_true_with_blocking",
+				out:  map[string]any{"pass": true, "severity": "blocking", "findings": []any{"无证据"}, "reason": "矛盾输出"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				sid := "gate-strict-" + tc.name
+				active := &activeTriageSession{timing: &runTiming{}, hasHighSeverity: true}
+				activeTriageSessions.Store(sid, active)
+				defer activeTriageSessions.Delete(sid)
+
+				dec, err := triageEvidenceSettleGate(t.Context(), solarisagent.TurnSettleContext{
+					SessionID:      sid,
+					ConversationID: solarisagent.RootConversationID,
+					Candidate: solarisagent.SettleCandidate{
+						Output: map[string]any{
+							"verdict":      "benign",
+							"confidence":   60.0, // 低置信高危 benign 也必须进入门控
+							"summary":      "疑似正常",
+							"kill_chain":   []any{},
+							"action_codes": []any{"review_closure"},
+							"actions":      []string{"按良性结案"},
+						},
+					},
+					Probe: func(_ context.Context, _ solarisagent.SettleProbeOptions) (*solarisagent.SettleProbeResult, error) {
+						return &solarisagent.SettleProbeResult{Output: tc.out}, nil
+					},
+				})
+				if err != nil {
+					t.Fatalf("门控降级不应返回错误: %v", err)
+				}
+				out, _ := dec.NormalizedOutput.(map[string]any)
+				if dec.Source != "evidence_gate_fail_closed" || out["verdict"] != "suspicious" {
+					t.Fatalf("非法/矛盾门控返回必须 Fail-Closed 降级为 suspicious，实际 dec=%+v", dec)
+				}
+				rawActions, _ := json.Marshal(out["actions"])
+				if strings.Contains(string(rawActions), "按良性结案") {
+					t.Fatalf("门控降级后不得残留旧良性结案文案: %s", string(rawActions))
+				}
+			})
+		}
+	})
 }

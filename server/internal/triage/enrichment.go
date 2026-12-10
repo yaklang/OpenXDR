@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -231,6 +230,33 @@ func (e *Engine) runAsyncEnrichment(
 
 	evKey := IncidentEvidenceKey(inc)
 	enrichSID := fmt.Sprintf("enrich-%s-%s", inc.ID.String(), shortEvidenceHash(evKey))
+	enrichLease := e.Runtime.AcquireActiveModel(enrichSID, modelKey)
+	defer e.Runtime.ReleaseActiveModel(enrichLease)
+
+	worker := &Engine{
+		scopeMu:                 &sync.Mutex{},
+		investigationID:         inc.ID,
+		DB:                      e.DB,
+		SQL:                     e.SQL,
+		Runtime:                 e.Runtime,
+		SessionTTL:              e.SessionTTL,
+		Rules:                   e.Rules,
+		EvidenceGateEnabled:     e.EvidenceGateEnabled,
+		AdversarialCheckEnabled: e.AdversarialCheckEnabled,
+		GroupPolicy:             e.GroupPolicy,
+	}
+	worker.investigationMembers, err = worker.investigationMembership(ctx)
+	if err != nil {
+		return err
+	}
+	groupID := worker.incidentSingleGroupID(ctx, inc.ID)
+	groupPolicy := worker.groupPolicyFor(groupID)
+	groupIDStr := ""
+	if groupID != nil && *groupID != uuid.Nil {
+		groupIDStr = groupID.String()
+	}
+	hasHighSeverity := worker.incidentHasHighSeverity(ctx, inc.ID, nil)
+
 	accessor := e.Runtime.Accessor()
 	_ = accessor.DeleteSession(ctx, enrichSID)
 
@@ -251,14 +277,25 @@ func (e *Engine) runAsyncEnrichment(
 	}()
 	_, _ = forked.Rebind(ctx, solarisagent.RebindOptions{})
 
-	// 零污染提取 Tier 1 摘要交接给同会话内的独立 peer 对话 "enrichment"
+	// 校验源会话资产组归属与当前一致后，才对 root 对话零污染提取 Tier 1 摘要，避免跨组/转组后泄露原单组 L1' 策略。
+	rootGroupMatches := true
+	if view, vErr := forked.View(); vErr == nil && view != nil {
+		if prevGID, exists := view.Metadata["group_id"]; exists {
+			prevStr, _ := prevGID.(string)
+			rootGroupMatches = prevStr == groupIDStr
+		}
+	}
 	seed := ""
-	if res, pErr := forked.RunProbe(ctx, solarisagent.RootConversationID, solarisagent.ProbeOptions{
-		Prompt:          "用 12 行以内向后台深度狩猎员交接：1) 已确认的受影响主机、进程、命令、IOC 与定性；2) 本会话已查的 evidence_id；3) 最值得跨主机扩散狩猎或反证核查的 2–3 个线索。",
-		Model:           modelKey,
-		MaxOutputTokens: solarisagent.Set(cat.ClampMaxOutputTokens(modelKey, 1536)),
-	}); pErr == nil {
-		seed = strings.TrimSpace(res.Output.Text)
+	if rootGroupMatches {
+		if res, pErr := airuntime.RunSafeProbe(ctx, e.Runtime, forked, solarisagent.RootConversationID, airuntime.SafeProbeOptions{
+			Prompt:           "用 12 行以内向后台深度狩猎员交接：1) 已确认的受影响主机、进程、命令、IOC 与定性；2) 本会话已查的 evidence_id；3) 最值得跨主机扩散狩猎或反证核查的 2–3 个线索。",
+			FallbackModelKey: modelKey,
+			Catalog:          cat,
+			DesiredMaxTokens: 4096,
+			Feature:          "enrichment_seed",
+		}); pErr == nil {
+			seed = res.Text
+		}
 	}
 
 	conv, err := forked.Conversations().Create(ctx, solarisagent.CreateConversationOptions{
@@ -268,29 +305,17 @@ func (e *Engine) runAsyncEnrichment(
 		Model:           modelKey,
 		HasModel:        true,
 		MaxOutputTokens: solarisagent.Set(cat.ClampMaxOutputTokens(modelKey, enrichmentMaxOutputTokens)),
+		InitialTasks: []map[string]any{
+			{"id": "e1", "title": "跨主机同源扩散狩猎（IOC/命令特征/横向移动）", "status": "pending"},
+			{"id": "e2", "title": "事发窗口后二阶段持久化与异常活动排查", "status": "pending"},
+			{"id": "e3", "title": "对抗式反证核查并输出结构化深度增强结论", "status": "pending"},
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("创建 enrichment 对话失败: %w", err)
 	}
 	_ = conv
 
-	worker := &Engine{
-		scopeMu:         &sync.Mutex{},
-		investigationID: inc.ID,
-		DB:              e.DB,
-		SQL:             e.SQL,
-		Runtime:         e.Runtime,
-		SessionTTL:      e.SessionTTL,
-		Rules:           e.Rules,
-
-		EvidenceGateEnabled: e.EvidenceGateEnabled,
-	}
-	worker.investigationMembers, err = worker.investigationMembership(ctx)
-	if err != nil {
-		return err
-	}
-
-	groupID := worker.incidentSingleGroupID(ctx, inc.ID)
 	incTitle := inc.ID.String()
 	if inc.Title != nil && strings.TrimSpace(*inc.Title) != "" {
 		incTitle = strings.TrimSpace(*inc.Title)
@@ -329,6 +354,7 @@ func (e *Engine) runAsyncEnrichment(
 		ledger:      ledger,
 		timing:      timing,
 		tracker:     tracker,
+		gateMaxOut:  cat.ClampMaxOutputTokens(modelKey, airuntime.DefaultProbeMaxOutputTokens),
 		cancelRunFn: cancelRun,
 	}
 	activeTriageSessions.Store(enrichSID, active)
@@ -385,128 +411,55 @@ func (e *Engine) runAsyncEnrichment(
 	})
 	defer e.Runtime.UnregisterSessionSpawnResolver(enrichSID)
 
-	watchOpts := airuntime.BackgroundWatchOptions("")
-	anchor := airuntime.CaptureTurnAnchor(forked, "enrichment")
-	usageLedger := airuntime.NewUsageLedger(forked, "triage", enrichSID, watchOpts.ConversationID)
-
-	ws, err := forked.Watch(runCtx, watchOpts)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if ws != nil {
-			_ = ws.Close()
-		}
-	}()
-
 	prompt := fmt.Sprintf("【Tier 1 初判交接摘要】\n%s\n\n【当前初判结论】\n%s\n\n请基于以上线索执行跨主机扩散狩猎、持久化核查与反证复核，完成后调用 submit_turn_output 提交结构化增强结论。",
 		cmp.Or(seed, "（无额外交接摘要）"),
 		string(baseVerdict),
 	)
 	behaviors := []solarisagent.DirectiveBehavior{solarisagent.BehaviorMessage(prompt)}
+	if groupPolicy != "" {
+		behaviors = append(behaviors, solarisagent.BehaviorInstructions(solarisagent.Set(
+			solarisEnrichmentInstructions()+"\n\n【当前资产组专属防御策略（L1'，仅限本组，不得削弱平台证据与安全红线）】\n"+groupPolicy,
+		)))
+	}
 	if eff := strings.TrimSpace(cat.ReasoningEffort); eff != "" {
 		behaviors = append(behaviors, solarisagent.BehaviorEffort(solarisagent.Set(eff)))
 	}
 	if e.EvidenceGateEnabled {
 		behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Set(settlePresetEvidenceGate)))
 	}
-	dRes, err := forked.Directive(runCtx, "enrichment", solarisagent.DirectiveOptions{
-		Control:   solarisagent.DirectiveFollowUp,
-		Behaviors: behaviors,
+
+	turnRes, err := airuntime.RunTurn(runCtx, e.Runtime, forked, airuntime.RunTurnOptions{
+		ConversationID: "enrichment",
+		Feature:        "triage",
+		WatchOptions:   airuntime.BackgroundWatchOptions(""),
+		Tracker:        tracker,
+		Dispatch: func(dCtx context.Context) (string, error) {
+			dRes, dErr := forked.Directive(dCtx, "enrichment", solarisagent.DirectiveOptions{
+				Control:   solarisagent.DirectiveFollowUp,
+				Behaviors: behaviors,
+			})
+			if dErr != nil {
+				return "", dErr
+			}
+			if dRes != nil {
+				return dRes.TurnID, nil
+			}
+			return "", nil
+		},
 	})
 	if err != nil {
 		return err
 	}
-	if dRes != nil {
-		anchor.ObserveTurnID(dRes.TurnID)
-	}
-
 	var outMap map[string]any
-	reconnects := 0
-watchLoop:
-	for {
-		for ev, wErr := range ws.Events(runCtx) {
-			if wErr != nil {
-				if airuntime.IsSlowObserverError(wErr) && runCtx.Err() == nil && reconnects < airuntime.DefaultMaxSlowObserverReconnects {
-					reconnects++
-					slog.Warn("深度增强 WatchStream 触发 slow-observer，重建订阅并对账轮次状态",
-						"incident", inc.ID,
-						"session", enrichSID,
-						"reconnect", reconnects,
-					)
-					_ = ws.Close()
-					ws = nil
-					nextWS, reErr := forked.Watch(runCtx, watchOpts)
-					if reErr != nil {
-						cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
-						_, _ = forked.CancelConversation(cctx, "enrichment")
-						ccancel()
-						return reErr
-					}
-					ws = nextWS
-					if gap, gErr := usageLedger.Reconcile(forked); gErr != nil {
-						slog.Warn("深度增强断流窗口内的用量无法从持久化报告补齐，本次增强用量可能少记",
-							"incident", inc.ID, "session", enrichSID, "err", gErr)
-					} else {
-						for _, ue := range gap.Events {
-							e.Runtime.EmitUsage(ue, nil)
-						}
-					}
-					outcome, oErr := airuntime.InspectTurnOutcome(forked, anchor)
-					if errors.Is(oErr, airuntime.ErrTurnAnchorUnresolved) {
-						cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
-						_, _ = forked.CancelConversation(cctx, "enrichment")
-						ccancel()
-						return oErr
-					}
-					if oErr == nil && outcome.Settled() {
-						switch outcome.Status {
-						case airuntime.TurnStatusCompleted:
-							outMap = normalizeJSONMap(outcome.Output)
-							break watchLoop
-						case airuntime.TurnStatusFailed:
-							return fmt.Errorf("enrichment 轮次异常结束: %s", outcome.Code)
-						case airuntime.TurnStatusCancelled:
-							return fmt.Errorf("enrichment 轮次异常结束: cancelled")
-						}
-					}
-					continue watchLoop
-				}
-				cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
-				_, _ = forked.CancelConversation(cctx, "enrichment")
-				ccancel()
-				return wErr
-			}
-			tracker.IngestWatchEvent(ev)
-			evType, _ := ev["type"].(string)
-			convID, _ := ev["conversationId"].(string)
-			if evType != "" && evType != solarisagent.WatchEventTypeSnapshot {
-				reconnects = 0
-			}
-			switch evType {
-			case solarisagent.WatchEventTypeTurnStarted:
-				if convID == "enrichment" {
-					anchor.ObserveTurnID(strVal(ev["turnId"]))
-				}
-			case solarisagent.WatchEventTypeUsage:
-				if !usageLedger.Admit(ev) {
-					continue
-				}
-				if ue, ok := airuntime.ParseWatchUsageEvent(ev, "triage", enrichSID); ok {
-					e.Runtime.EmitUsage(ue, nil)
-				}
-			case solarisagent.WatchEventTypeTurnCompleted:
-				if convID == "enrichment" {
-					outMap = normalizeJSONMap(ev["output"])
-					break watchLoop
-				}
-			case solarisagent.WatchEventTypeTurnFailed, solarisagent.WatchEventTypeTurnCancelled:
-				if convID == "enrichment" {
-					return fmt.Errorf("enrichment 轮次异常结束: %v", ev["code"])
-				}
-			}
-		}
-		break watchLoop
+	switch turnRes.Outcome.Status {
+	case airuntime.TurnStatusCompleted:
+		outMap = normalizeJSONMap(turnRes.Outcome.Output)
+	case airuntime.TurnStatusFailed:
+		return fmt.Errorf("enrichment 轮次异常结束: %s", turnRes.Outcome.Code)
+	case airuntime.TurnStatusCancelled:
+		return fmt.Errorf("enrichment 轮次异常结束: cancelled")
+	default:
+		return fmt.Errorf("enrichment 轮次异常结束: %s", turnRes.Outcome.Status)
 	}
 	worker.upsertSessionBinding(ctx, inc.ID, groupID, "enrichment", enrichSID, evKey, profileTriageEnrichment, displayModel, aisessionbinding.StatusArchived)
 	bindingArchived = true
@@ -518,6 +471,25 @@ watchLoop:
 	}
 	if e.EvidenceGateEnabled {
 		outMap = enforceEnrichmentGate(outMap, active.getGateAudit())
+	}
+	// 若深度增强请求高影响改判（改判为 malicious 或高危事件改判为 benign），同样过独立干净上下文对抗复核（Fail-Closed）。
+	if changed, _ := outMap["verdict_changed"].(bool); changed && worker.AdversarialCheckEnabled {
+		revisedLbl := strings.TrimSpace(strVal(outMap["revised_verdict"]))
+		if revisedLbl == "malicious" || (revisedLbl == "benign" && hasHighSeverity) {
+			candForAdv := map[string]any{
+				"verdict":          revisedLbl,
+				"confidence":       outMap["revised_confidence"],
+				"summary":          strVal(outMap["summary_addendum"]),
+				"evidence_ids":     outMap["evidence_ids"],
+				"counter_evidence": outMap["counter_evidence"],
+			}
+			_, advAudit := worker.runAdversarialCheck(ctx, inc.ID, groupID, candForAdv, prompt, hasHighSeverity)
+			if advAudit != nil && advAudit.Status == "downgraded" {
+				outMap["verdict_changed"] = false
+				addendum := strings.TrimSpace(strVal(outMap["summary_addendum"]))
+				outMap["summary_addendum"] = strings.TrimSpace(addendum + "\n[独立对抗复核已拦截深度增强改判，保留原研判结论：" + cmp.Or(advAudit.Reason, "干净上下文复核未确认") + "]")
+			}
+		}
 	}
 
 	return e.commitEnrichmentOutcome(ctx, worker, inc.ID, groupID, enrichSID, evKey, displayModel, outMap)
