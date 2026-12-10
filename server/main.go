@@ -184,6 +184,9 @@ func main() {
 	hub.Uninstalled = func(ctx context.Context, cmd *ent.Command) { assetretire.Uninstalled(ctx, client, cmd, time.Now()) }
 	allowlist := isolationAllowlist()
 	triageEngine := startTriage(ctx, db, client, rules, llmFor, aiRT)
+	if skillMgr != nil {
+		triageEngine.GroupPolicy = skillMgr.GroupPolicy
+	}
 	notifySettings, webhook := startNotify(ctx, db, client, rules, func() bool { return triageEngine.Enabled(ctx) })
 	startMaintenance(ctx, db, client, hub, webhook.Send)
 	containmentEngine, containmentConfig := startContainment(ctx, db, client, hub, allowlist, llmFor("containment"), aiRT, webhook.Send)
@@ -251,6 +254,10 @@ func main() {
 	// 新登记草稿尚未插入，走草稿入口：能力查询核对组与资产归属后用草稿替换按 ID 回库重读。
 	chat.FindingDraftRepairCapabilities = func(ctx context.Context, session *ent.AgentSession, f *ent.Finding, cmd, mount string) (findings.RepairCapabilities, error) {
 		return repair.DraftCapabilities(ctx, session.GroupID, session.ID, f, cmd, mount)
+	}
+	// 待办计划写入事务内按锁定行与候选 Work 同事务求值，避免事务内外依赖与能力状态漂移。
+	chat.FindingPlanCapabilitiesTx = func(ctx context.Context, db *ent.Client, session *ent.AgentSession, f *ent.Finding, cmd, mount string, _ bool) (findings.RepairCapabilities, error) {
+		return repair.PlanCapabilities(ctx, db, session.GroupID, session.ID, f, cmd, mount)
 	}
 	chat.RefreshFindingWork = func(ctx context.Context, group uuid.UUID, now time.Time) error {
 		return findings.RefreshWake(ctx, client, group, now, func(ctx context.Context, f *ent.Finding) (findings.RepairCapabilities, error) {
@@ -551,23 +558,28 @@ func startSuppressionReview(ctx context.Context, db *sql.DB, client *ent.Client,
 }
 
 // usageQueue 把 ai_usages 写库与 WatchStream 事件消费解耦，避免数据库短暂抖动拖慢监听循环并触发 slow-observer。
-// 关闭后生产者的写入直接丢弃并告警，不会向已关闭的 channel 发送。
+// 关闭后生产者的写入直接丢弃并告警，不会向已关闭的 channel 发送；超时停机先取消在途写入并等协程退出，避免与 client.Close 并发。
 type usageQueue struct {
-	mu      sync.Mutex
-	closed  bool
-	ch      chan airuntime.UsageEvent
-	done    chan struct{}
-	abandon chan struct{}
+	mu           sync.Mutex
+	closed       bool
+	abandoned    bool
+	ch           chan airuntime.UsageEvent
+	done         chan struct{}
+	abandon      chan struct{}
+	cancelWorker context.CancelFunc
 }
 
-func newUsageQueue(record func(airuntime.UsageEvent)) *usageQueue {
+func newUsageQueue(record func(context.Context, airuntime.UsageEvent)) *usageQueue {
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	q := &usageQueue{
-		ch:      make(chan airuntime.UsageEvent, 256),
-		done:    make(chan struct{}),
-		abandon: make(chan struct{}),
+		ch:           make(chan airuntime.UsageEvent, 256),
+		done:         make(chan struct{}),
+		abandon:      make(chan struct{}),
+		cancelWorker: cancelWorker,
 	}
 	go func() {
 		defer close(q.done)
+		defer cancelWorker()
 		dropped := 0
 		for ev := range q.ch {
 			select {
@@ -576,7 +588,7 @@ func newUsageQueue(record func(airuntime.UsageEvent)) *usageQueue {
 				continue
 			default:
 			}
-			record(ev)
+			record(workerCtx, ev)
 		}
 		if dropped > 0 {
 			slog.Warn("退出时 AI 用量落库超时，剩余统计已丢弃", "dropped", dropped)
@@ -599,7 +611,7 @@ func (q *usageQueue) push(ev airuntime.UsageEvent, feature string) {
 	}
 }
 
-// closeAndWait 停止接收并等待落库协程排空，最多等 timeout；超时后剩余条目丢弃。
+// closeAndWait 停止接收并等待落库协程排空，最多等 timeout；超时后取消在途写入并等待协程收敛再返回（幂等）。
 func (q *usageQueue) closeAndWait(timeout time.Duration) {
 	q.mu.Lock()
 	if !q.closed {
@@ -607,11 +619,21 @@ func (q *usageQueue) closeAndWait(timeout time.Duration) {
 		close(q.ch)
 	}
 	q.mu.Unlock()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case <-q.done:
-	case <-time.After(timeout):
-		close(q.abandon)
-		slog.Warn("等待 AI 用量落库超时，放弃剩余统计", "timeout", timeout)
+		return
+	case <-timer.C:
+		q.mu.Lock()
+		if !q.abandoned {
+			q.abandoned = true
+			close(q.abandon)
+			q.cancelWorker()
+		}
+		q.mu.Unlock()
+		slog.Warn("等待 AI 用量落库超时，取消在途写入并放弃剩余统计", "timeout", timeout)
+		<-q.done
 	}
 }
 
@@ -619,8 +641,8 @@ func (q *usageQueue) closeAndWait(timeout time.Duration) {
 func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Store) (*airuntime.Runtime, *usageQueue) {
 	dataDir := getenv("SOLARIS_DATA_DIR", "./data/solaris")
 	visionModel := strings.TrimSpace(os.Getenv("AI_VISION_MODEL"))
-	usageQ := newUsageQueue(func(ev airuntime.UsageEvent) {
-		aiconf.Record5D(client, cmp.Or(ev.Feature, ev.Purpose), ev.Model,
+	usageQ := newUsageQueue(func(rctx context.Context, ev airuntime.UsageEvent) {
+		aiconf.Record5DContext(rctx, client, cmp.Or(ev.Feature, ev.Purpose), ev.Model,
 			int(ev.Input), int(ev.Output), int(ev.CacheRead), int(ev.CacheWrite), int(ev.Reasoning))
 	})
 
@@ -649,6 +671,15 @@ func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Stor
 	})
 	if err != nil {
 		slog.Error("初始化 Solaris AI 运行时失败", "err", err)
+		os.Exit(1)
+	}
+	// 启动期集中装配研判与助手/任务的 Solaris Profile 与工具表，尽早暴露重名冲突并避免运行期多次触发 UpdateSurface。
+	if err := triage.EnsureSolarisSurface(rt); err != nil {
+		slog.Error("注册研判 Solaris 表面失败", "err", err)
+		os.Exit(1)
+	}
+	if err := agentchat.EnsureSolarisSurface(rt); err != nil {
+		slog.Error("注册助手与任务 Solaris 表面失败", "err", err)
 		os.Exit(1)
 	}
 	aiConf.OnChange = func(aiconf.Config) {
@@ -706,7 +737,12 @@ func newAIConf(client *ent.Client, credentialVault *hostimport.Vault) *aiconf.St
 	contextWindow := parseAIEnvInt([]string{"AI_CONTEXT_WINDOW", "PI_CONTEXT_WINDOW"},
 		aiconf.DefaultContextWindow, aiconf.MinContextWindow, aiconf.MaxContextWindow, true)
 	maxOutputTokens := parseAIEnvInt([]string{"AI_MAX_OUTPUT_TOKENS", "PI_MAX_OUTPUT_TOKENS"},
-		aiconf.DefaultMaxOutputTokens, aiconf.MinMaxOutputTokens, aiconf.MaxMaxOutputTokens, false)
+		aiconf.DefaultMaxOutputTokens, 1, aiconf.MaxMaxOutputTokens, false)
+	if maxOutputTokens < aiconf.MinMaxOutputTokens {
+		// 旧部署可能配置了 PI_MAX_OUTPUT_TOKENS=4096；启动时向上夹紧而非直接退出，保障平滑升级
+		slog.Warn("AI 默认最大输出低于下限，按最小值夹紧", "configured", maxOutputTokens, "effective", aiconf.MinMaxOutputTokens)
+		maxOutputTokens = aiconf.MinMaxOutputTokens
+	}
 	if limit := aiconf.MaxOutputCap(contextWindow); maxOutputTokens > limit {
 		// 旧部署常见：小窗口模型把 PI_CONTEXT_WINDOW 调小，编排里 PI_MAX_OUTPUT_TOKENS 仍是 32768
 		slog.Warn("AI 默认最大输出超过上下文窗口的一半，按一半夹紧", "maxOutputTokens", maxOutputTokens, "contextWindow", contextWindow, "effective", limit)
@@ -770,16 +806,17 @@ func startAssetMap(ctx context.Context, db *sql.DB, client *ent.Client, llmFor f
 // startTriage 研判引擎：AI 带只读调查工具逐个研判 incident。结论驱动的处置在自主响应引擎里（containment/verdict.go）
 func startTriage(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, llmFor func(string) *triage.LLM, aiRT *airuntime.Runtime) *triage.Engine {
 	return &triage.Engine{
-		DB:                  client,
-		SQL:                 db,
-		Rules:               rules,
-		LLM:                 llmFor("triage"),
-		Runtime:             aiRT,
-		SessionTTL:          time.Duration(max(getenvInt("SOLARIS_SESSION_TTL_DAYS", 14), 1)) * 24 * time.Hour,
-		EvidenceGateEnabled: getenv("TRIAGE_COMPLETION_GATE", "true") == "true",
-		EnrichmentEnabled:   getenv("TRIAGE_ASYNC_ENRICHMENT", "true") == "true",
-		Interval:            time.Duration(getenvInt("AI_INTERVAL_SECONDS", 30)) * time.Second,
-		Cooldown:            time.Duration(getenvInt("AI_RETRIAGE_COOLDOWN_MINUTES", 30)) * time.Minute,
+		DB:                      client,
+		SQL:                     db,
+		Rules:                   rules,
+		LLM:                     llmFor("triage"),
+		Runtime:                 aiRT,
+		SessionTTL:              time.Duration(max(getenvInt("SOLARIS_SESSION_TTL_DAYS", 14), 1)) * 24 * time.Hour,
+		EvidenceGateEnabled:     getenv("TRIAGE_COMPLETION_GATE", "true") == "true",
+		EnrichmentEnabled:       getenv("TRIAGE_ASYNC_ENRICHMENT", "true") == "true",
+		AdversarialCheckEnabled: getenv("TRIAGE_ADVERSARIAL_CHECK", "true") == "true",
+		Interval:                time.Duration(getenvInt("AI_INTERVAL_SECONDS", 30)) * time.Second,
+		Cooldown:                time.Duration(getenvInt("AI_RETRIAGE_COOLDOWN_MINUTES", 30)) * time.Minute,
 	}
 }
 
