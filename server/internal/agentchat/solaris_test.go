@@ -445,8 +445,9 @@ func TestSolarisChatMidTurnSteer(t *testing.T) {
 		t.Fatal("运行中会话未登记到 liveSessions")
 	}
 	live := raw.(*liveChatSession)
-	if _, err := live.conv.SteerMessage(t.Context(), "改查 host-b，不要再查 host-a"); err != nil {
-		t.Fatalf("SteerMessage 失败: %v", err)
+	// 走与 Service.Steer 相同的受 steerMu/turnActive 保护的路径
+	if err := live.steer(t.Context(), "改查 host-b，不要再查 host-a"); err != nil {
+		t.Fatalf("中途纠偏失败: %v", err)
 	}
 	close(release)
 
