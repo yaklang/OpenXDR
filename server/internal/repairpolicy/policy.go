@@ -106,7 +106,11 @@ func strict(raw []byte, out any) error {
 }
 
 func (s *Store) Load(ctx context.Context) (Policy, error) {
-	row, err := s.DB.Setting.Get(ctx, SettingKey)
+	return loadWithClient(ctx, s.DB)
+}
+
+func loadWithClient(ctx context.Context, db *ent.Client) (Policy, error) {
+	row, err := db.Setting.Get(ctx, SettingKey)
 	if ent.IsNotFound(err) {
 		return Policy{Grants: []Grant{}}, nil
 	}

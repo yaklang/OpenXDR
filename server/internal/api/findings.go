@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -222,15 +223,29 @@ func mapFindings(mux *http.ServeMux, db *ent.Client) {
 		}
 		actor := auth.From(r.Context()).Username
 		remote := audit.RemoteAddr(r)
-		// 整批一个事务：中途失败全部回滚，不留下改了一半的状态；已处在目标状态的跳过，不重写结案人或抢走跟进租约
+		// 整批一个事务：按 ID 升序加行锁防止与计划写入/租约释放互锁；中途失败全部回滚，
+		// 不留下改了一半的状态；已处在目标状态的跳过，不重写结案人或抢走跟进租约
 		tx, err := db.Tx(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		defer func() { _ = tx.Rollback() }()
+		locked, err := tx.Finding.Query().
+			Where(finding.IDIn(ids...)).
+			Order(ent.Asc(finding.FieldID)).
+			Where(func(s *sql.Selector) { s.ForUpdate() }).
+			All(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(locked) != len(ids) {
+			http.Error(w, "部分待办不存在或已删除，请刷新后重试", http.StatusNotFound)
+			return
+		}
 		affected := 0
-		for _, f := range list {
+		for _, f := range locked {
 			if f.Status == body.Status {
 				continue
 			}
