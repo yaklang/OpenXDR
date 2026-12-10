@@ -13,8 +13,9 @@ import (
 	"openxdr/server/internal/findings"
 )
 
-// humanBlockers 只有人能解的机器阻塞：动作不在封闭修复模板里、缺维护授权、修复预算用完。冷却与探针失效会自己恢复，不问
-var humanBlockers = []string{"action_unsupported", "policy_required", "budget_exhausted"}
+// humanBlockers 只有人能解的阻塞：动作不在封闭修复模板里、缺维护授权、修复预算用完，以及等业务决定、退役确认
+// （后两类现在先提问才能标，但老数据可能没挂问题）。冷却与探针失效会自己恢复，不问
+var humanBlockers = []string{"action_unsupported", "policy_required", "budget_exhausted", "manual_business_decision", "legacy_decommission_confirm"}
 
 // BlockedSweep 卡在 humanBlockers、又没挂问题的待办不能静默等着：每条待办提一个变更类问题（主题是主机加待办编号，
 // 作答只回答这一条），问题编号写进 work.question，作答后 requeue 把待办交回平台重新评估。

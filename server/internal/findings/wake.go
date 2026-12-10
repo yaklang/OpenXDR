@@ -39,15 +39,26 @@ const (
 	DepPending
 	// DepResolved 存在结构化 depends_on，且全部上游待办已确认为 resolved。
 	DepResolved
+	// DepMissing 没有仍在本组、尚未恢复的上游，但有上游已删除或资产已移出本组，恢复与否无法再核实。
+	// 与 DepPending 一样按未恢复处理，区别只在于失效的边可以由调用方显式去掉。
+	DepMissing
 )
 
-// DependencyEval 一次依赖求值的不可变结果（状态 + 规范化指纹）。
+// DependencyEval 一次依赖求值的不可变结果（状态 + 规范化指纹 + 已失效的上游）。
 type DependencyEval struct {
 	Status      DependencyStatus
 	Fingerprint string
+	Missing     []uuid.UUID
+}
+
+// Unrecovered 结构化依赖尚不能当作已恢复：仍有未恢复的上游，或有上游已无法核实。
+func (e DependencyEval) Unrecovered() bool {
+	return e.Status == DepPending || e.Status == DepMissing
 }
 
 // EvaluateDependencies 仅接受同组实际资产上的待办；resolved 必须由既有独立复核或人工流程产生。
+// 上游已删除、不在本组或资产已移出本组的记入 Missing（不报错、不区分原因，不泄漏别组的存在性），
+// 绝不把失去证据当成恢复。
 func EvaluateDependencies(ctx context.Context, db *ent.Client, group, self uuid.UUID, ids []uuid.UUID) (DependencyEval, error) {
 	if len(ids) > 5 {
 		return DependencyEval{}, errors.New("最多五条依赖待办")
@@ -57,35 +68,50 @@ func EvaluateDependencies(ctx context.Context, db *ent.Client, group, self uuid.
 	}
 	values := make([]string, 0, len(ids))
 	seen := make(map[uuid.UUID]bool, len(ids))
-	all := true
+	var missing []uuid.UUID
+	pending := false
 	for _, id := range ids {
 		if id == uuid.Nil || id == self || seen[id] {
 			return DependencyEval{}, errors.New("依赖待办不能重复或引用自己")
 		}
 		seen[id] = true
 		row, err := db.Finding.Query().Where(finding.IDEQ(id), finding.GroupIDEQ(group)).Only(ctx)
+		if ent.IsNotFound(err) {
+			missing = append(missing, id)
+			values = append(values, id.String()+":missing")
+			continue
+		}
 		if err != nil {
 			return DependencyEval{}, err
 		}
 		owned, err := db.Asset.Query().Where(asset.IDEQ(row.AssetID), asset.GroupIDEQ(group)).Exist(ctx)
-		if err != nil || !owned {
-			return DependencyEval{}, errors.New("依赖待办资产已不属于本组")
+		if err != nil {
+			return DependencyEval{}, err
+		}
+		if !owned {
+			missing = append(missing, id)
+			values = append(values, id.String()+":missing")
+			continue
 		}
 		if row.Status != "resolved" {
-			all = false
+			pending = true
 		}
 		values = append(values, id.String()+":"+row.Status)
 	}
 	sort.Strings(values)
 	raw, _ := json.Marshal(values)
 	sum := sha256.Sum256(raw)
-	status := DepPending
-	if all {
-		status = DepResolved
+	status := DepResolved
+	switch {
+	case pending:
+		status = DepPending
+	case len(missing) > 0:
+		status = DepMissing
 	}
 	return DependencyEval{
 		Status:      status,
 		Fingerprint: hex.EncodeToString(sum[:]),
+		Missing:     missing,
 	}, nil
 }
 
@@ -98,7 +124,10 @@ func DependencyState(ctx context.Context, db *ent.Client, group, self uuid.UUID,
 	return eval.Fingerprint, eval.Status == DepResolved, nil
 }
 
-// LockFindingsInOrder 按固定 UUID 升序加行级 FOR UPDATE 锁，防止计划写入、批量改状态与租约释放互锁。
+// LockFindingsInOrder 按 UUID 升序对给定待办加 FOR UPDATE 行锁（持锁至事务结束）。
+// 一次锁多条待办的路径——计划写入的目标与直接上游、批量改状态、租约释放、总控作答 requeue、
+// 资产转组时清理依赖边——都按 id 升序加锁，彼此不会交叉死锁；计划写入改 depends_on 时先拿组锁再进这里。
+// 只改单行的 CAS 更新（不涉及依赖的计划写入、领取时 SKIP LOCKED）只持一把行锁，不参与排序。
 func LockFindingsInOrder(ctx context.Context, tx *ent.Tx, group uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]*ent.Finding, error) {
 	unique := make([]uuid.UUID, 0, len(ids))
 	seen := make(map[uuid.UUID]bool, len(ids))
@@ -132,9 +161,12 @@ func LockFindingsInOrder(ctx context.Context, tx *ent.Tx, group uuid.UUID, ids [
 
 // ValidateDependencies 检查有界依赖图，拒绝环、越组与无法完整核实的长链。
 func ValidateDependencies(ctx context.Context, db *ent.Client, group, self uuid.UUID, ids []uuid.UUID) error {
-	_, _, err := DependencyState(ctx, db, group, self, ids)
+	eval, err := EvaluateDependencies(ctx, db, group, self, ids)
 	if err != nil {
 		return err
+	}
+	if len(eval.Missing) > 0 {
+		return errors.New("依赖待办不存在或已不属于本组")
 	}
 	path := map[uuid.UUID]bool{self: true}
 	count := 0
@@ -152,6 +184,10 @@ func ValidateDependencies(ctx context.Context, db *ent.Client, group, self uuid.
 				return errors.New("依赖图过大，无法安全登记")
 			}
 			row, err := db.Finding.Query().Where(finding.IDEQ(id), finding.GroupIDEQ(group)).Only(ctx)
+			if ent.IsNotFound(err) {
+				// 上游的上游已删除：不存在的节点接不回自己，成不了环，跳过即可。
+				continue
+			}
 			if err != nil {
 				return err
 			}
@@ -228,14 +264,20 @@ func RefreshWake(ctx context.Context, db *ent.Client, group uuid.UUID, now time.
 			w.WakeAt = nil
 		}
 		if len(w.DependsOn) > 0 {
-			fp, all, err := DependencyState(ctx, db, group, f.ID, w.DependsOn)
+			dep, err := EvaluateDependencies(ctx, db, group, f.ID, w.DependsOn)
 			if err != nil {
 				continue
-			} // 依赖转组或不存在时保持阻塞，不把失去证据当成恢复。
-			if all && fp != w.DependencyFingerprint {
-				reason = "dependency_recovered"
 			}
-			w.DependencyFingerprint = fp
+			// 上游已删除或转组时保持阻塞，不把失去证据当成恢复；只唤醒一次，让跟进去掉失效的依赖边。
+			if dep.Fingerprint != w.DependencyFingerprint {
+				switch {
+				case dep.Status == DepResolved:
+					reason = "dependency_recovered"
+				case len(dep.Missing) > 0:
+					reason = "dependency_unverifiable"
+				}
+			}
+			w.DependencyFingerprint = dep.Fingerprint
 		}
 		w.Version = 3
 		if reason != "" {
@@ -266,4 +308,66 @@ func RefreshWake(ctx context.Context, db *ent.Client, group uuid.UUID, now time.
 		}
 	}
 	return nil
+}
+
+// DeleteForAsset 资产换组或移出组时删掉它的全部待办，并在同一事务里摘掉别的待办指向它们的依赖边。
+// 被删的上游恢复与否再也无法核实：等这条上游的 external_dependency 待办整组摘掉结构化依赖、保留阻塞，
+// 只能由人解除，不会因剩下的上游恢复而被模型解开；其余待办只摘失效的边。受影响的待办立即唤醒重新评估。
+// 加锁顺序与其他多行路径一致：被删待办和受影响待办合在一起按 id 升序加锁。
+func DeleteForAsset(ctx context.Context, tx *ent.Tx, assetID uuid.UUID, now time.Time) error {
+	doomed, err := tx.Finding.Query().Where(finding.AssetIDEQ(assetID)).Select(finding.FieldID, finding.FieldGroupID).All(ctx)
+	if err != nil || len(doomed) == 0 {
+		return err
+	}
+	gone := make(map[uuid.UUID]bool, len(doomed))
+	groups := make([]uuid.UUID, 0, 1)
+	for _, f := range doomed {
+		gone[f.ID] = true
+		if !slices.Contains(groups, f.GroupID) {
+			groups = append(groups, f.GroupID)
+		}
+	}
+	dependents, err := tx.Finding.Query().Where(finding.GroupIDIn(groups...), finding.AssetIDNEQ(assetID)).
+		Where(func(s *sql.Selector) { s.Where(sql.NotNull(s.C(finding.FieldWork) + "->'depends_on'")) }).
+		IDs(ctx)
+	if err != nil {
+		return err
+	}
+	ids := dependents
+	for id := range gone {
+		ids = append(ids, id)
+	}
+	locked, err := tx.Finding.Query().Where(finding.IDIn(ids...)).Order(ent.Asc(finding.FieldID)).
+		Where(func(s *sql.Selector) { s.ForUpdate() }).All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range locked {
+		if f.AssetID == assetID || len(f.Work) == 0 {
+			continue
+		}
+		var w Work
+		if err := json.Unmarshal(f.Work, &w); err != nil {
+			return err
+		}
+		kept := slices.DeleteFunc(slices.Clone(w.DependsOn), func(id uuid.UUID) bool { return gone[id] })
+		if len(kept) == len(w.DependsOn) {
+			continue
+		}
+		if w.Blocker == "external_dependency" {
+			kept = nil
+			w.BlockerDetail = "登记的上游待办已随资产移出本组删除，恢复与否无法再核实，需人工确认"
+		}
+		w.DependsOn, w.DependencyFingerprint = kept, ""
+		w.LastWakeReason = "dependency_removed"
+		if err := tx.Finding.UpdateOneID(f.ID).SetWork(EncodeWork(w)).SetWorkNextCheckAt(now).Exec(ctx); err != nil {
+			return err
+		}
+		if err := audit.Checked(ctx, tx.AuditLog.Create(), "system", "server", "finding_dependency_removed", f.ID.String(),
+			"上游待办随资产 "+assetID.String()+" 移出本组被删除，已摘掉失效的依赖边，阻塞="+w.Blocker); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Finding.Delete().Where(finding.AssetIDEQ(assetID)).Exec(ctx)
+	return err
 }

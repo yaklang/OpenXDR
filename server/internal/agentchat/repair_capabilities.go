@@ -113,7 +113,8 @@ func (s *Service) evaluatePlanConditionsInTx(
 		prior.RepairMount = opts.RepairMount
 	}
 
-	// 先对旧依赖求值：若旧依赖因转组或被删而无法核实，保守视作 DepPending（绝不把失证当恢复）。
+	// 先对旧依赖求值：上游已删除或转组的记为 DepMissing（按未恢复处理，不报错，续标与补证据照常写入；
+	// 显式提交 depends_on 可去掉失效的边）。旧依赖本身损坏时保守视作 DepPending（绝不把失证当恢复）。
 	oldDep, oldDepErr := findings.EvaluateDependencies(ctx, txDB, session.GroupID, f.ID, prior.DependsOn)
 	if oldDepErr != nil {
 		oldDep = findings.DependencyEval{Status: findings.DepPending}

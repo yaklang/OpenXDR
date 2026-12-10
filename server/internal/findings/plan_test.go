@@ -307,3 +307,18 @@ func TestResolvePlanBlocker(t *testing.T) {
 		}
 	})
 }
+
+// 没有精确命令时能力查询不针对具体动作：省略 blocker 沿用维护窗口时保留旧 RetryAt，不借用别的授权窗口
+func TestResolvePlanBlockerWindowWithoutCommandKeepsOldRetry(t *testing.T) {
+	old := time.Now().Add(2 * time.Hour)
+	other := time.Now().Add(10 * time.Minute)
+	out, err := ResolvePlanBlocker(PlanBlockerInput{
+		OldWork:      Work{Blocker: "maintenance_window_required", RetryAt: &old},
+		WorkOwner:    "ai",
+		Intent:       BlockerOmitted,
+		Capabilities: &RepairCapabilities{Status: "action_required", RetryAt: &other},
+	})
+	if err != nil || out.RetryAt == nil || !out.RetryAt.Equal(old) {
+		t.Fatalf("应沿用旧 RetryAt: %+v %v", out, err)
+	}
+}

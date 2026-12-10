@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -116,6 +117,10 @@ func (s *Service) findingExecTarget(ctx context.Context, session *ent.AgentSessi
 	if readOnly {
 		return nil, false, nil
 	}
+	// 闸门按资产而不是按模型自选的 finding_id：同主机任一领取的待办在等人或等上游，整台主机本轮只读。
+	if err := s.hostWriteGate(ctx, session, rows, host, cmd, time.Now()); err != nil {
+		return nil, false, err
+	}
 	_, reclaim := repaircmd.Parse(cmd)
 	templated := findingRestart.MatchString(cmd) || reclaim
 	// 无法确认归属到某次待办的旧写操作也不能冒险重放；先只读查清或由人确认。
@@ -125,20 +130,11 @@ func (s *Service) findingExecTarget(ctx context.Context, session *ent.AgentSessi
 		return nil, false, errors.New("主机存在未确认的写操作，禁止自动新增修复指令；先查回执与只读效果")
 	}
 	if !templated {
-		// 非模板写动作同样必须遵守硬阻塞与未恢复上游依赖闸门，禁止通过改写非模板命令绕过阻塞。
+		// 非模板写动作同样必须遵守维护窗口与未恢复上游依赖闸门（人工类阻塞已由 hostWriteGate 按资产拦下）。
 		var targetWork findings.Work
 		if len(target.Work) > 0 && json.Unmarshal(target.Work, &targetWork) == nil {
-			switch targetWork.Blocker {
-			case "manual_business_decision", "legacy_decommission_confirm", "maintenance_window_required", "permission", "unsupported":
+			if targetWork.Blocker == "maintenance_window_required" {
 				return nil, false, fmt.Errorf("待办当前处于阻塞状态（%s），本轮仅允许只读核查，禁止执行写操作", targetWork.Blocker)
-			case "external_dependency":
-				depEval, depErr := findings.EvaluateDependencies(ctx, s.DB, session.GroupID, target.ID, targetWork.DependsOn)
-				if depErr != nil {
-					return nil, false, depErr
-				}
-				if depEval.Status != findings.DepResolved {
-					return nil, false, errors.New("已登记的上游依赖尚未确认恢复，本轮仅允许只读核查，禁止执行写操作")
-				}
 			}
 			if len(targetWork.DependsOn) > 0 {
 				depEval, depErr := findings.EvaluateDependencies(ctx, s.DB, session.GroupID, target.ID, targetWork.DependsOn)
@@ -533,6 +529,85 @@ func (s *Service) findingReferencesWithDB(ctx context.Context, db *ent.Client, s
 		}
 	}
 	return complete, nil
+}
+
+// hostWriteGate 本会话领取的、同一资产上的待办只要有一条处于人工类硬阻塞或未恢复的上游依赖，
+// 该资产上的写操作一律拒绝（只读命令在调用前已放行）；同一服务单元在冷却期内也不能换个写法重启。
+func (s *Service) hostWriteGate(ctx context.Context, session *ent.AgentSession, rows []*ent.Finding, host uuid.UUID, cmd string, now time.Time) error {
+	restarting := restartUnits(cmd)
+	for _, f := range rows {
+		if f.AssetID != host {
+			continue
+		}
+		var w findings.Work
+		if len(f.Work) > 0 && json.Unmarshal(f.Work, &w) != nil {
+			return fmt.Errorf("同主机待办 %s 计划损坏，本轮仅允许只读核查", f.ID)
+		}
+		switch w.Blocker {
+		case "manual_business_decision", "legacy_decommission_confirm", "permission", "unsupported":
+			return fmt.Errorf("同主机待办 %s 正等人工处理（%s），该主机本轮仅允许只读核查，不论写操作归到哪条待办；需要推进请用 ask_controller 带 finding_id 提问总控，或等管理员处理", f.ID, w.Blocker)
+		case "external_dependency":
+			dep, err := findings.EvaluateDependencies(ctx, s.DB, session.GroupID, f.ID, w.DependsOn)
+			if err != nil {
+				return err
+			}
+			if dep.Status != findings.DepResolved {
+				return fmt.Errorf("同主机待办 %s 登记的上游依赖尚未确认恢复，该主机本轮仅允许只读核查；等上游恢复后再动手", f.ID)
+			}
+		case "cooldown":
+			if w.RetryAt != nil && !w.RetryAt.After(now) {
+				continue
+			}
+			for _, unit := range restartUnits(w.RepairCommand) {
+				if slices.Contains(restarting, unit) {
+					until := "冷却结束"
+					if w.RetryAt != nil {
+						until = w.RetryAt.Format(time.RFC3339)
+					}
+					return fmt.Errorf("服务 %s 仍在冷却期（待办 %s，至 %s），冷却期内不能以任何写法重启；等冷却结束后再按模板复查与修复", unit, f.ID, until)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+var shellSeparators = regexp.MustCompile(`&&|\|\||[;|\n]`)
+
+// restartVerbs 会让服务重启的 systemctl / service 子命令
+var restartVerbs = []string{"restart", "try-restart", "reload-or-restart", "reload-or-try-restart", "condrestart", "force-reload"}
+
+// restartUnits 从命令里找出被重启的服务单元（去掉 .service 后缀），按 ; && || | 换行切分逐段识别，忽略前导 sudo。
+func restartUnits(cmd string) []string {
+	var units []string
+	for _, seg := range shellSeparators.Split(cmd, -1) {
+		words := strings.Fields(seg)
+		for len(words) > 0 && (words[0] == "sudo" || strings.HasPrefix(words[0], "-")) {
+			words = words[1:]
+		}
+		if len(words) < 2 {
+			continue
+		}
+		args := []string{}
+		for _, word := range words[1:] {
+			if !strings.HasPrefix(word, "-") {
+				args = append(args, word)
+			}
+		}
+		switch filepath.Base(words[0]) {
+		case "systemctl":
+			if len(args) > 1 && slices.Contains(restartVerbs, args[0]) {
+				for _, unit := range args[1:] {
+					units = append(units, strings.TrimSuffix(unit, ".service"))
+				}
+			}
+		case "service":
+			if len(args) > 1 && slices.Contains(restartVerbs, args[1]) {
+				units = append(units, strings.TrimSuffix(args[0], ".service"))
+			}
+		}
+	}
+	return units
 }
 
 func findingWorkJSON(f *ent.Finding) any { var w any; _ = json.Unmarshal(f.Work, &w); return w }
