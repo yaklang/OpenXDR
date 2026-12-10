@@ -3,6 +3,7 @@ package airuntime
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,8 +11,10 @@ import (
 	"os"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go"
@@ -22,7 +25,13 @@ const (
 	DefaultProfileID = "xdr-default"
 
 	solarisAgentModulePrefix = "github.com/LordCasser/solaris-agent"
+
+	// maxRetainedExtraModels 限制运行时临时补录的历史会话模型上限，防止长驻进程 extraModels 无限膨胀。
+	maxRetainedExtraModels = 32
 )
+
+// DefaultAllowedSkills 全局默认允许模型按需发现的 Skill 路径白名单（排除非授权作用域，严禁通配 "*"）。
+var DefaultAllowedSkills = []string{"domains/*", "custom/*"}
 
 // SolarisAgentVersion 动态从 Go 构建信息读取当前编译链接的 solaris-agent SDK 版本号（去除前导 v）。
 var SolarisAgentVersion = sync.OnceValue(func() string {
@@ -131,16 +140,25 @@ type Runtime struct {
 	credMu  sync.RWMutex
 	catalog Catalog
 
-	// valMu 保护按 sessionID 隔离的一次性 OutputValidateFn 与 ResolveSpawnFn 派发表。
+	// valMu 保护按 sessionID 隔离的一次性 OutputValidateFn、ResolveSpawnFn 与共享工具派发表。
 	valMu          sync.RWMutex
 	validators     map[string]solarisagent.OutputValidateFn
 	spawnResolvers map[string]solarisagent.ResolveSpawnFn
+	sessionTools   map[string]map[string]solarisagent.ToolExecuteFn
+
+	// activeMu 保护在途会话模型租约与两阶段 Provider/Model Union-then-Prune 标记（严禁持 activeMu 时再锁 mu）。
+	activeMu      sync.Mutex
+	activeLeases  map[string]string
+	retiredModels map[string]struct{}
+	leaseSeq      atomic.Uint64
+	prunePending  bool
 
 	// mu 串行化 AgentServer 懒初始化、Profile/Tool 注册与 UpdateSurface 热更新。
 	mu             sync.Mutex
 	server         *solarisagent.AgentServer
 	closed         bool
 	surfaceFP      string
+	appliedCatalog Catalog
 	profileVersion uint64
 	appliedProfVer uint64
 	toolVersion    uint64
@@ -148,6 +166,7 @@ type Runtime struct {
 	profiles       map[string]ProfileSpec
 	profileOrder   []string
 	tools          map[string]*solarisagent.ToolDefinition
+	toolOwners     map[string]string
 	toolOrder      []string
 	extraModels    []ExtraModel
 	extraSet       map[string]struct{}
@@ -187,8 +206,11 @@ func New(opts Options) (*Runtime, error) {
 		telemetry:      NewTelemetryHub(),
 		validators:     make(map[string]solarisagent.OutputValidateFn),
 		spawnResolvers: make(map[string]solarisagent.ResolveSpawnFn),
+		sessionTools:   make(map[string]map[string]solarisagent.ToolExecuteFn),
+		activeLeases:   make(map[string]string),
 		profiles:       make(map[string]ProfileSpec),
 		tools:          make(map[string]*solarisagent.ToolDefinition),
+		toolOwners:     make(map[string]string),
 		extraSet:       make(map[string]struct{}),
 	}
 	for _, td := range opts.RegisteredTools {
@@ -197,6 +219,7 @@ func New(opts Options) (*Runtime, error) {
 				rt.toolOrder = append(rt.toolOrder, td.Name)
 			}
 			rt.tools[td.Name] = td
+			rt.toolOwners[td.Name] = "options"
 		}
 	}
 	rt.accessor = &LocalSessionAccessor{rt: rt, nodeID: nodeID}
@@ -259,25 +282,173 @@ func (r *Runtime) HasProfile(id string) bool {
 	return ok
 }
 
+const sharedToolOwner = "__shared__"
+
 // RegisterTools 注册或更新全局业务工具定义（可重复调用；下次 SyncConfig 或会话创建时原子热更新到 AgentServer）。
+// 为防止不同业务包静默互相覆盖同名工具，若该工具已由其他命名 owner 或共享路由器注册则直接返回错误。
 func (r *Runtime) RegisterTools(tools ...*solarisagent.ToolDefinition) error {
+	return r.RegisterOwnedTools("", tools...)
+}
+
+// RegisterOwnedTools 以显式 owner 归属注册业务工具；同一 owner 重复注册幂等更新，跨 owner 同名直接报错。
+func (r *Runtime) RegisterOwnedTools(owner string, tools ...*solarisagent.ToolDefinition) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	changed := false
 	for _, td := range tools {
 		if td == nil || td.Name == "" {
 			return errors.New("airuntime: 工具定义及名称不能为空")
 		}
+		if prevOwner, exists := r.toolOwners[td.Name]; exists && prevOwner != owner {
+			return fmt.Errorf("airuntime: 工具 %q 已被 %q 注册，拒绝被 %q 覆盖", td.Name, cmp.Or(prevOwner, "default"), cmp.Or(owner, "default"))
+		}
+	}
+	changed := false
+	for _, td := range tools {
 		if _, exists := r.tools[td.Name]; !exists {
-			r.toolOrder = append(r.toolOrder, td.Name)
+			rtOrder := append(r.toolOrder, td.Name)
+			r.toolOrder = rtOrder
 		}
 		r.tools[td.Name] = td
+		r.toolOwners[td.Name] = owner
 		changed = true
 	}
 	if changed {
 		r.toolVersion++
 	}
 	return nil
+}
+
+// EnsureSharedTool 注册按 sessionID 动态路由的跨模块共享工具（如 ask_controller）。
+// 多个业务模块使用同一工具名时必须通过本方法注册统一 schema，并在会话运行期间通过 RegisterSessionTool 绑定执行器。
+func (r *Runtime) EnsureSharedTool(opts solarisagent.ToolOptions) error {
+	if opts.Name == "" {
+		return errors.New("airuntime: 共享工具名称不能为空")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if prevOwner, exists := r.toolOwners[opts.Name]; exists {
+		if prevOwner == sharedToolOwner {
+			return nil
+		}
+		return fmt.Errorf("airuntime: 工具 %q 已被 %q 注册为独占工具，不能再注册为共享工具", opts.Name, cmp.Or(prevOwner, "default"))
+	}
+	toolName := opts.Name
+	opts.Execute = func(ctx context.Context, args any, toolCtx solarisagent.ToolContext) (any, error) {
+		return r.dispatchSessionTool(ctx, toolName, args, toolCtx)
+	}
+	td, err := solarisagent.DefineTool(opts)
+	if err != nil {
+		return fmt.Errorf("airuntime: 定义共享工具 %s 失败: %w", toolName, err)
+	}
+	r.toolOrder = append(r.toolOrder, toolName)
+	r.tools[toolName] = td
+	r.toolOwners[toolName] = sharedToolOwner
+	r.toolVersion++
+	return nil
+}
+
+// RegisterSessionTool 为指定 sessionID 绑定共享工具执行器，退出时务必调用 UnregisterSessionTools。
+func (r *Runtime) RegisterSessionTool(sessionID, toolName string, fn solarisagent.ToolExecuteFn) {
+	if r == nil || sessionID == "" || toolName == "" || fn == nil {
+		return
+	}
+	r.valMu.Lock()
+	perSess := r.sessionTools[sessionID]
+	if perSess == nil {
+		perSess = make(map[string]solarisagent.ToolExecuteFn, 2)
+		r.sessionTools[sessionID] = perSess
+	}
+	perSess[toolName] = fn
+	r.valMu.Unlock()
+}
+
+// UnregisterSessionTools 清理指定 sessionID 绑定的全部共享工具执行器。
+func (r *Runtime) UnregisterSessionTools(sessionID string) {
+	if r == nil || sessionID == "" {
+		return
+	}
+	r.valMu.Lock()
+	delete(r.sessionTools, sessionID)
+	r.valMu.Unlock()
+}
+
+func (r *Runtime) dispatchSessionTool(ctx context.Context, name string, args any, toolCtx solarisagent.ToolContext) (any, error) {
+	r.valMu.RLock()
+	var fn solarisagent.ToolExecuteFn
+	if perSess := r.sessionTools[toolCtx.SessionID]; perSess != nil {
+		fn = perSess[name]
+	}
+	r.valMu.RUnlock()
+	if fn == nil {
+		return nil, fmt.Errorf("当前会话 %s 未绑定工具 %s 的执行上下文", toolCtx.SessionID, name)
+	}
+	return fn(ctx, args, toolCtx)
+}
+
+// BindingUint64 兼容解析 Solaris activeBinding 中的无符号整型字段（覆盖内存 uint64 与 JSON 解码 float64/json.Number）。
+func BindingUint64(binding map[string]any, key string) uint64 {
+	if binding == nil {
+		return 0
+	}
+	switch v := binding[key].(type) {
+	case uint64:
+		return v
+	case uint32:
+		return uint64(v)
+	case uint:
+		return uint64(v)
+	case int64:
+		if v > 0 {
+			return uint64(v)
+		}
+	case int:
+		if v > 0 {
+			return uint64(v)
+		}
+	case float64:
+		if v > 0 {
+			return uint64(v)
+		}
+	case json.Number:
+		if n, err := v.Int64(); err == nil && n > 0 {
+			return uint64(n)
+		}
+	}
+	return 0
+}
+
+// SyncConversationBinding 复用持久会话时同步模型、最大输出与推理力度，避免配置变更在复用会话上失效。
+func SyncConversationBinding(ctx context.Context, conv *solarisagent.ConversationHandle, snap map[string]any, modelKey string, maxOut uint64, effort string) {
+	if conv == nil || snap == nil {
+		return
+	}
+	binding, _ := snap["activeBinding"].(map[string]any)
+	boundModel, _ := binding["model"].(string)
+	boundMaxOut := BindingUint64(binding, "maxOutputTokens")
+	boundEffort := strings.TrimSpace(strField(binding, "effort"))
+	wantEffort := strings.TrimSpace(effort)
+
+	var patch solarisagent.ConfigureConversationPatch
+	changed := false
+	if modelKey != "" && boundModel != modelKey {
+		patch.Model = modelKey
+		changed = true
+	}
+	if maxOut > 0 && boundMaxOut != maxOut {
+		patch.MaxOutputTokens = solarisagent.Set(maxOut)
+		changed = true
+	}
+	if boundEffort != wantEffort {
+		if wantEffort == "" {
+			patch.Effort = solarisagent.Clear[string]()
+		} else {
+			patch.Effort = solarisagent.Set(wantEffort)
+		}
+		changed = true
+	}
+	if changed {
+		_, _ = conv.Configure(ctx, patch)
+	}
 }
 
 // RegisterSessionValidator 为指定 sessionID 绑定临时结构化输出校验器，退出时务必调用 UnregisterSessionValidator。
@@ -359,6 +530,174 @@ func (r *Runtime) SetSkillLoader(loader *solarisagent.SkillLoader) {
 	r.opts.SkillLoader = loader
 	r.profileVersion++
 	r.mu.Unlock()
+}
+
+// FilterLoadedSkills 从候选 Skill ID 列表中过滤出当前已由 SkillLoader 加载且在默认白名单内的合法项，
+// 用于在 CreateSessionOptions.Skills 做确定性 L2 钉选，同时确保未启用 SkillLoader 或管理员停用某 Skill 时安全退回。
+func (r *Runtime) FilterLoadedSkills(candidates []string) []string {
+	if r == nil || len(candidates) == 0 {
+		return nil
+	}
+	r.mu.Lock()
+	loader := r.opts.SkillLoader
+	r.mu.Unlock()
+	if loader == nil || loader.IsClosed() {
+		return nil
+	}
+	summaries, err := loader.Skills("")
+	if err != nil || len(summaries) == 0 {
+		return nil
+	}
+	loaded := make(map[string]struct{}, len(summaries))
+	for _, s := range summaries {
+		loaded[s.ID] = struct{}{}
+	}
+	out := make([]string, 0, len(candidates))
+	seen := make(map[string]struct{}, len(candidates))
+	for _, id := range candidates {
+		id = strings.TrimSpace(id)
+		if id == "" || !skillIDAllowedByDefault(id) {
+			continue
+		}
+		if _, ok := loaded[id]; !ok {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func skillIDAllowedByDefault(id string) bool {
+	return strings.HasPrefix(id, "domains/") || strings.HasPrefix(id, "custom/")
+}
+
+// AcquireActiveModel 为在途会话/探针登记当前占用的完整目录模型键（<provider>/<model>），
+// 防止配置热重载期间立即移除仍在途的服务商/模型或凭据；调用方须在结束时配对调用 ReleaseActiveModel。
+func (r *Runtime) AcquireActiveModel(sessionID, catalogKey string) string {
+	if r == nil || strings.TrimSpace(catalogKey) == "" {
+		return ""
+	}
+	leaseID := sessionID + "#" + strconv.FormatUint(r.leaseSeq.Add(1), 10)
+	r.activeMu.Lock()
+	r.activeLeases[leaseID] = strings.TrimSpace(catalogKey)
+	r.activeMu.Unlock()
+	return leaseID
+}
+
+// UpdateActiveModel 在途会话发生原地切模时更新其租约指向的新目录模型键。
+func (r *Runtime) UpdateActiveModel(leaseID, catalogKey string) {
+	if r == nil || leaseID == "" || strings.TrimSpace(catalogKey) == "" {
+		return
+	}
+	r.activeMu.Lock()
+	if _, ok := r.activeLeases[leaseID]; ok {
+		r.activeLeases[leaseID] = strings.TrimSpace(catalogKey)
+	}
+	r.activeMu.Unlock()
+}
+
+// ReleaseActiveModel 释放在途模型租约；仅当本次释放的是待清理的退役模型且该模型在途引用归零时，
+// 触发一次第二阶段 Prune，避免无关短审计/探针退出造成同步惊群。
+func (r *Runtime) ReleaseActiveModel(leaseID string) {
+	if r == nil || leaseID == "" {
+		return
+	}
+	r.activeMu.Lock()
+	releasedKey, existed := r.activeLeases[leaseID]
+	delete(r.activeLeases, leaseID)
+	shouldPrune := false
+	if existed && r.prunePending {
+		_, isRetired := r.retiredModels[releasedKey]
+		if isRetired || len(r.retiredModels) == 0 {
+			stillHeld := false
+			for _, mk := range r.activeLeases {
+				if mk == releasedKey {
+					stillHeld = true
+					break
+				}
+			}
+			if !stillHeld {
+				shouldPrune = true
+			}
+		}
+	}
+	r.activeMu.Unlock()
+	if !shouldPrune {
+		return
+	}
+	pctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := r.SyncSurface(pctx); err != nil {
+		slog.Warn("活跃会话结束后清理退役 AI 服务商失败", "err", err)
+	}
+}
+
+func (r *Runtime) activeModelsSnapshot() map[string]struct{} {
+	r.activeMu.Lock()
+	defer r.activeMu.Unlock()
+	if len(r.activeLeases) == 0 {
+		return nil
+	}
+	out := make(map[string]struct{}, len(r.activeLeases))
+	for _, mk := range r.activeLeases {
+		if mk != "" {
+			out[mk] = struct{}{}
+		}
+	}
+	return out
+}
+
+// filterStillActiveRetained 在 activeMu 临界区内重新核对候选退役模型是否仍有活跃租约，
+// 消除 snapshot 与 setRetiredState 之间的 Check-Then-Act 丢 Prune 窗口。
+func (r *Runtime) filterStillActiveRetained(candidates []string) []string {
+	if len(candidates) == 0 {
+		return nil
+	}
+	r.activeMu.Lock()
+	defer r.activeMu.Unlock()
+	if len(r.activeLeases) == 0 {
+		return nil
+	}
+	activeSet := make(map[string]struct{}, len(r.activeLeases))
+	for _, mk := range r.activeLeases {
+		activeSet[mk] = struct{}{}
+	}
+	var still []string
+	for _, k := range candidates {
+		if _, ok := activeSet[k]; ok {
+			still = append(still, k)
+		}
+	}
+	return still
+}
+
+func (r *Runtime) commitRetiredState(retainedKeys []string) bool {
+	r.activeMu.Lock()
+	defer r.activeMu.Unlock()
+	if len(retainedKeys) == 0 {
+		r.retiredModels = nil
+		r.prunePending = false
+		return false
+	}
+	next := make(map[string]struct{}, len(retainedKeys))
+	anyActive := false
+	for _, k := range retainedKeys {
+		next[k] = struct{}{}
+	}
+	for _, mk := range r.activeLeases {
+		if _, ok := next[mk]; ok {
+			anyActive = true
+			break
+		}
+	}
+	r.retiredModels = next
+	r.prunePending = true
+	// 若 UpdateSurface 执行期间最后租约刚好释放，返回 true 提示调用方立即清理，不丢 Prune。
+	return !anyActive
 }
 
 // SetDefenseScope 更新 L1' 组织防御策略文本并推进 profileVersion，下次 SyncSurface/调用自动热生效。
@@ -454,31 +793,53 @@ func (r *Runtime) ensureServer(ctx context.Context, extra []ExtraModel) (*solari
 	}
 
 	for _, ex := range extra {
-		k := ex.ProviderID + "|" + ex.ModelID
 		if ex.ModelID == "" {
 			continue
 		}
+		k := ex.ProviderID + "|" + ex.ModelID
 		if _, exists := r.extraSet[k]; !exists {
 			r.extraSet[k] = struct{}{}
 			r.extraModels = append(r.extraModels, ex)
 		}
 	}
+	activeModels := r.activeModelsSnapshot()
+	r.pruneExtraModelsLocked(activeModels)
 
 	allExtra := make([]ExtraModel, 0, len(dynamicExtra)+len(r.extraModels))
 	allExtra = append(allExtra, dynamicExtra...)
 	allExtra = append(allExtra, r.extraModels...)
 
-	cat := BuildCatalog(cfg, allExtra, r.opts.OutputLimitField)
-	// 先刷新内存凭据映射，确保即使目录结构未变、仅轮换了密钥也会立刻生效。
-	r.credMu.Lock()
-	r.catalog = cat
-	r.credMu.Unlock()
+	freshCat := BuildCatalog(cfg, allExtra, r.opts.OutputLimitField)
+	cat, retainedKeys := freshCat.mergeRetiredActiveModels(r.appliedCatalog, activeModels)
+	if len(retainedKeys) > 0 {
+		// 在 activeMu 下复核仍在途的退役模型；若窗口内已全部释放，直接跳过 Union、采用纯净 freshCat。
+		stillActive := r.filterStillActiveRetained(retainedKeys)
+		if len(stillActive) == 0 {
+			cat = freshCat
+			retainedKeys = nil
+		} else if len(stillActive) < len(retainedKeys) {
+			stillSet := make(map[string]struct{}, len(stillActive))
+			for _, k := range stillActive {
+				stillSet[k] = struct{}{}
+			}
+			cat, retainedKeys = freshCat.mergeRetiredActiveModels(r.appliedCatalog, stillSet)
+		}
+	}
 
 	if cat.Empty() {
+		r.credMu.Lock()
+		r.catalog = Catalog{}
+		r.credMu.Unlock()
+		r.appliedCatalog = Catalog{}
+		r.surfaceFP = ""
+		r.commitRetiredState(nil)
 		return nil, cat, ErrNotConfigured
 	}
 
 	if r.server == nil {
+		r.credMu.Lock()
+		r.catalog = cat
+		r.credMu.Unlock()
 		defs, err := r.buildProfilesLocked(cat)
 		if err != nil {
 			return nil, cat, err
@@ -511,8 +872,10 @@ func (r *Runtime) ensureServer(ctx context.Context, extra []ExtraModel) (*solari
 		}
 		r.server = srv
 		r.surfaceFP = cat.Fingerprint()
+		r.appliedCatalog = cat
 		r.appliedProfVer = r.profileVersion
 		r.appliedToolVer = r.toolVersion
+		r.commitRetiredState(retainedKeys)
 		return srv, cat, nil
 	}
 
@@ -531,17 +894,92 @@ func (r *Runtime) ensureServer(ctx context.Context, extra []ExtraModel) (*solari
 			patch.RegisteredTools = r.collectToolsLocked()
 			patch.HasRegisteredTools = true
 		}
+		// UpdateSurface 期间先临时允许新旧凭据并存；若更新失败立即回滚 r.catalog，避免与 AgentServer 失步。
+		prevCat := r.appliedCatalog
+		r.credMu.Lock()
+		r.catalog = cat
+		r.credMu.Unlock()
+
 		res, err := r.server.UpdateSurface(ctx, patch)
 		if err != nil {
-			return nil, cat, fmt.Errorf("airuntime: 热更新 AI 模型与画像配置失败: %w", err)
+			r.credMu.Lock()
+			r.catalog = prevCat
+			r.credMu.Unlock()
+			return nil, prevCat, fmt.Errorf("airuntime: 热更新 AI 模型与画像配置失败: %w", err)
 		}
 		r.surfaceFP = cat.Fingerprint()
+		r.appliedCatalog = cat
 		r.appliedProfVer = r.profileVersion
 		r.appliedToolVer = r.toolVersion
-		slog.Info("Solaris AI 运行时表面已热更新", "generation", res.Generation, "models", len(cat.AllModels), "profiles", len(defs))
+		needImmediatePrune := r.commitRetiredState(retainedKeys)
+		slog.Info("Solaris AI 运行时表面已热更新", "generation", res.Generation, "models", len(cat.AllModels), "profiles", len(defs), "retained_retired", len(retainedKeys))
+
+		// 若在 UpdateSurface 执行窗口内最后一个占用退役模型的租约刚好释放，立即补做一次纯净 Prune，彻底关闭丢 Prune 窗口。
+		if needImmediatePrune && !freshCat.Empty() && freshCat.Fingerprint() != r.surfaceFP {
+			if pruneDefs, pErr := r.buildProfilesLocked(freshCat); pErr == nil {
+				if pRes, uErr := r.server.UpdateSurface(ctx, solarisagent.UpdateSurfacePatch{
+					Providers:    freshCat.Providers,
+					HasProviders: true,
+					Profiles:     pruneDefs,
+					HasProfiles:  true,
+				}); uErr == nil {
+					r.credMu.Lock()
+					r.catalog = freshCat
+					r.credMu.Unlock()
+					r.surfaceFP = freshCat.Fingerprint()
+					r.appliedCatalog = freshCat
+					r.commitRetiredState(nil)
+					cat = freshCat
+					slog.Info("Solaris AI 运行时表面已补完成退役服务商 Prune", "generation", pRes.Generation, "models", len(freshCat.AllModels))
+				}
+			}
+		}
+	} else {
+		// 目录结构未变但密钥可能已轮换：同步刷新 r.catalog 与 r.appliedCatalog.creds，杜绝后续 Union 复活旧密钥。
+		r.credMu.Lock()
+		r.catalog = cat
+		r.credMu.Unlock()
+		r.appliedCatalog.creds = maps.Clone(cat.creds)
+		r.commitRetiredState(retainedKeys)
 	}
 
 	return r.server, cat, nil
+}
+
+// pruneExtraModelsLocked 将临时补录的历史模型上限控制在 maxRetainedExtraModels 内，优先淘汰最旧的非活跃项。
+func (r *Runtime) pruneExtraModelsLocked(activeModels map[string]struct{}) {
+	if len(r.extraModels) <= maxRetainedExtraModels {
+		return
+	}
+	isActive := func(ex ExtraModel) bool {
+		if len(activeModels) == 0 {
+			return false
+		}
+		if ex.ProviderID != "" {
+			_, ok := activeModels[CatalogKey(ex.ProviderID, ex.ModelID)]
+			return ok
+		}
+		if _, ok := activeModels[ex.ModelID]; ok {
+			return true
+		}
+		for mk := range activeModels {
+			if _, mid, ok := solarisagent.SplitModel(mk); ok && mid == ex.ModelID {
+				return true
+			}
+		}
+		return false
+	}
+	excess := len(r.extraModels) - maxRetainedExtraModels
+	kept := make([]ExtraModel, 0, len(r.extraModels))
+	for _, ex := range r.extraModels {
+		if excess > 0 && !isActive(ex) {
+			delete(r.extraSet, ex.ProviderID+"|"+ex.ModelID)
+			excess--
+			continue
+		}
+		kept = append(kept, ex)
+	}
+	r.extraModels = kept
 }
 
 func (r *Runtime) collectToolsLocked() []*solarisagent.ToolDefinition {
@@ -616,7 +1054,7 @@ func (r *Runtime) buildProfilesLocked(cat Catalog) ([]*solarisagent.ProfileDefin
 				ko.StaticText = new(r.defenseScope)
 			}
 			if r.opts.SkillLoader != nil {
-				ko.AllowedSkills = []string{"*"}
+				ko.AllowedSkills = slices.Clone(DefaultAllowedSkills)
 			}
 			knowledge = ko
 		}

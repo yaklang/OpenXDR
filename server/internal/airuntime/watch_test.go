@@ -432,3 +432,68 @@ func TestUsageLedgerWithoutBaselineRefusesReconcile(t *testing.T) {
 		t.Fatal("没有基线时 Reconcile 必须报错，不能凭空编造差额")
 	}
 }
+
+func TestUsageLedgerReconcileSplitsMultiCallAndSkipsZeroToken(t *testing.T) {
+	rep := &fakeUsageReporter{report: usageReport(1, nil, nil)}
+	l := NewUsageLedger(rep, "triage", "sid-multi", "")
+
+	// 模型 A 丢了 3 次调用（总计 301 input / 32 output），模型 B 有 2 次全零 token 尝试
+	rep.report = usageReport(10,
+		map[string][3]uint64{
+			"p/m-multi": {301, 32, 3},
+			"p/m-zero":  {0, 0, 2},
+		},
+		map[string][3]uint64{"main": {301, 32, 5}},
+	)
+	gap, err := l.Reconcile(rep)
+	if err != nil {
+		t.Fatalf("Reconcile 失败: %v", err)
+	}
+	if len(gap.Events) != 3 {
+		t.Fatalf("应拆成 3 条调用事件且不发全零事件，实际 %d 条: %+v", len(gap.Events), gap.Events)
+	}
+	var sumIn, sumOut int64
+	for _, ev := range gap.Events {
+		if ev.CatalogModel != "p/m-multi" {
+			t.Fatalf("不应为全零模型发射事件: %+v", ev)
+		}
+		sumIn += ev.Input
+		sumOut += ev.Output
+	}
+	if sumIn != 301 || sumOut != 32 {
+		t.Fatalf("拆分后总量必须精确守恒: in=%d out=%d", sumIn, sumOut)
+	}
+}
+
+func TestTelemetryHandlesBindingAndAttemptRetry(t *testing.T) {
+	hub := NewTelemetryHub()
+	tr := hub.BeginRun(TelemetryMeta{
+		SessionID: "s-bind-retry",
+		Kind:      "chat",
+		Model:     "old-model",
+	})
+	defer tr.End()
+
+	tr.IngestWatchEvent(map[string]any{
+		"type":           solarisagent.WatchEventTypeConversationBinding,
+		"conversationId": solarisagent.RootConversationID,
+		"model":          "primary/new-model",
+	})
+	tr.IngestWatchEvent(map[string]any{
+		"type":           solarisagent.WatchEventTypeAttemptRetry,
+		"conversationId": solarisagent.RootConversationID,
+		"nextAttempt":    uint64(2),
+		"maxAttempts":    uint64(3),
+	})
+
+	snap := hub.Snapshot(true, nil)
+	if len(snap.Runs) != 1 {
+		t.Fatalf("期望 1 个活跃运行，实际 %d", len(snap.Runs))
+	}
+	if snap.Runs[0].Model != "new-model" {
+		t.Fatalf("conversation_binding 未更新遥测模型: %q", snap.Runs[0].Model)
+	}
+	if snap.Runs[0].Phase != "模型瞬时重试" || snap.Runs[0].ActiveHeadline != "第 2/3 次模型重试" {
+		t.Fatalf("attempt_retry 未更新阶段与摘要: phase=%q headline=%q", snap.Runs[0].Phase, snap.Runs[0].ActiveHeadline)
+	}
+}

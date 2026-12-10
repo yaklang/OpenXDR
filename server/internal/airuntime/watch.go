@@ -302,19 +302,33 @@ func (l *UsageLedger) Reconcile(rep UsageReporter) (UsageGap, error) {
 		}
 		addTo(l.seenModel, model, d)
 		gap.Total.Add(d)
-		gap.Events = append(gap.Events, UsageEvent{
-			Feature:        l.feature,
-			Model:          DisplayModel(model),
-			CatalogModel:   model,
-			SessionID:      l.sessionID,
-			ConversationID: l.conversationID,
-			Status:         "reconciled",
-			Input:          d.Input,
-			Output:         d.Output,
-			CacheRead:      d.CacheRead,
-			CacheWrite:     d.CacheWrite,
-			Reasoning:      d.Reasoning,
-		})
+		// 仅 Calls > 0 但五维 token 全为 0 时不发空用量事件，与 ParseWatchUsageEvent 同口径。
+		if d.Input == 0 && d.Output == 0 && d.CacheRead == 0 && d.CacheWrite == 0 && d.Reasoning == 0 {
+			continue
+		}
+		n := max(1, int(d.Calls))
+		for i := range n {
+			split := func(v int64) int64 {
+				part := v / int64(n)
+				if i == 0 {
+					part += v % int64(n)
+				}
+				return part
+			}
+			gap.Events = append(gap.Events, UsageEvent{
+				Feature:        l.feature,
+				Model:          DisplayModel(model),
+				CatalogModel:   model,
+				SessionID:      l.sessionID,
+				ConversationID: l.conversationID,
+				Status:         "reconciled",
+				Input:          split(d.Input),
+				Output:         split(d.Output),
+				CacheRead:      split(d.CacheRead),
+				CacheWrite:     split(d.CacheWrite),
+				Reasoning:      split(d.Reasoning),
+			})
+		}
 	}
 	for conv, now := range nowConv {
 		d := usageDelta(now, l.baseConv[conv], l.seenConv[conv])

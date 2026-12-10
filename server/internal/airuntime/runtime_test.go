@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -707,5 +708,285 @@ func TestCatalogTuningClampingAndRetryHotReload(t *testing.T) {
 	}
 	if !res.Value.Approve || hits.Load() != 2 || gotMaxOut.Load() != 1_024 {
 		t.Fatalf("unexpected result: res=%+v hits=%d gotMaxOut=%d", res, hits.Load(), gotMaxOut.Load())
+	}
+}
+
+func TestOwnedToolsRejectCrossOwnerCollisionAndSharedToolRoutesBySession(t *testing.T) {
+	rt, err := New(Options{
+		DataDir: t.TempDir(),
+		Config: func(context.Context) Config {
+			return Config{BaseURL: "http://127.0.0.1:11434/v1", Model: "m1"}
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = rt.Close(context.Background()) }()
+
+	tdA, err := solarisagent.DefineTool(solarisagent.ToolOptions{
+		Name:        "exclusive_tool",
+		Description: "a",
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+		Execute:     func(context.Context, any, solarisagent.ToolContext) (any, error) { return "a", nil },
+	})
+	if err != nil {
+		t.Fatalf("DefineTool: %v", err)
+	}
+	if err := rt.RegisterOwnedTools("ownerA", tdA); err != nil {
+		t.Fatalf("RegisterOwnedTools ownerA: %v", err)
+	}
+	// 同 owner 幂等更新允许，跨 owner 覆盖必须报错
+	if err := rt.RegisterOwnedTools("ownerA", tdA); err != nil {
+		t.Fatalf("same owner re-register should succeed: %v", err)
+	}
+	if err := rt.RegisterOwnedTools("ownerB", tdA); err == nil {
+		t.Fatal("cross-owner collision must be rejected")
+	}
+
+	// 共享工具按 sessionID 严格隔离派发
+	if err := rt.EnsureSharedTool(solarisagent.ToolOptions{
+		Name:        "shared_ask",
+		Description: "shared",
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+	}); err != nil {
+		t.Fatalf("EnsureSharedTool: %v", err)
+	}
+	if err := rt.RegisterOwnedTools("ownerC", &solarisagent.ToolDefinition{Name: "shared_ask"}); err == nil {
+		t.Fatal("exclusive owner must not overwrite shared tool")
+	}
+	rt.RegisterSessionTool("sess-1", "shared_ask", func(context.Context, any, solarisagent.ToolContext) (any, error) {
+		return "from-1", nil
+	})
+	rt.RegisterSessionTool("sess-2", "shared_ask", func(context.Context, any, solarisagent.ToolContext) (any, error) {
+		return "from-2", nil
+	})
+	defer rt.UnregisterSessionTools("sess-1")
+	defer rt.UnregisterSessionTools("sess-2")
+
+	got1, err := rt.dispatchSessionTool(t.Context(), "shared_ask", nil, solarisagent.ToolContext{SessionID: "sess-1"})
+	if err != nil || got1 != "from-1" {
+		t.Fatalf("sess-1 dispatch = %v, %v", got1, err)
+	}
+	got2, err := rt.dispatchSessionTool(t.Context(), "shared_ask", nil, solarisagent.ToolContext{SessionID: "sess-2"})
+	if err != nil || got2 != "from-2" {
+		t.Fatalf("sess-2 dispatch = %v, %v", got2, err)
+	}
+	if _, err := rt.dispatchSessionTool(t.Context(), "shared_ask", nil, solarisagent.ToolContext{SessionID: "sess-unknown"}); err == nil {
+		t.Fatal("unbound session must fail closed")
+	}
+	if got := BindingUint64(map[string]any{"maxOutputTokens": uint64(16384)}, "maxOutputTokens"); got != 16384 {
+		t.Fatalf("BindingUint64 uint64 = %d", got)
+	}
+	if got := BindingUint64(map[string]any{"maxOutputTokens": float64(8192)}, "maxOutputTokens"); got != 8192 {
+		t.Fatalf("BindingUint64 float64 = %d", got)
+	}
+}
+
+func TestTwoPhaseProviderUnionThenPrune(t *testing.T) {
+	var mu sync.Mutex
+	curCfg := Config{
+		BaseURL:  "http://127.0.0.1:11434/v1",
+		APIKey:   "sk-primary-1",
+		Model:    "m-primary",
+		Protocol: ProtocolChatCompletions,
+		Providers: []ProviderConfig{{
+			ID:       "b1",
+			Name:     "备用1",
+			BaseURL:  "http://127.0.0.1:11435/v1",
+			APIKey:   "sk-backup-secret",
+			Model:    "m-backup",
+			Protocol: ProtocolChatCompletions,
+			Enabled:  true,
+		}},
+	}
+	rt, err := New(Options{
+		DataDir: t.TempDir(),
+		Config: func(context.Context) Config {
+			mu.Lock()
+			defer mu.Unlock()
+			return curCfg
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = rt.Close(context.Background()) }()
+
+	// 初始化 AgentServer（含 primary 与 backup-b1）
+	_, cat0, err := rt.ResolveOrderedCandidates(t.Context(), CandidateOptions{})
+	if err != nil {
+		t.Fatalf("ResolveOrderedCandidates init: %v", err)
+	}
+	backupKey := CatalogKey(BackupProviderPrefix+"b1", "m-backup")
+	if !cat0.HasModel(backupKey) {
+		t.Fatalf("初始目录应包含 %s", backupKey)
+	}
+
+	// 模拟在途会话占用了 backup-b1/m-backup；先轮换密钥（目录指纹不变），验证后续退役 Union 绝不复活旧密钥
+	lease := rt.AcquireActiveModel("triage-live", backupKey)
+	mu.Lock()
+	curCfg.Providers[0].APIKey = "sk-backup-rotated"
+	mu.Unlock()
+	if err := rt.SyncSurface(t.Context()); err != nil {
+		t.Fatalf("SyncSurface key rotation 失败: %v", err)
+	}
+
+	// 管理员移除备用服务商 b1 并更换主模型，触发热更新（阶段 1：Union）
+	mu.Lock()
+	curCfg.Model = "m-primary-v2"
+	curCfg.Providers = nil
+	mu.Unlock()
+
+	if err := rt.SyncSurface(t.Context()); err != nil {
+		t.Fatalf("SyncSurface Union 失败: %v", err)
+	}
+	// Union 阶段：在途租约仍保留 backup-b1 及其最新轮换密钥（绝不复活旧密钥），新会话候选自动转向 m-primary-v2
+	cred, err := rt.resolveCredential(t.Context(), CredentialRefBackupPrefix+"b1")
+	if err != nil || cred != "sk-backup-rotated" {
+		t.Fatalf("Union 阶段退役服务商凭据必须为轮换后的新密钥，got=%q err=%v", cred, err)
+	}
+	cands, unionCat, err := rt.ResolveOrderedCandidates(t.Context(), CandidateOptions{})
+	if err != nil {
+		t.Fatalf("ResolveOrderedCandidates union: %v", err)
+	}
+	if len(cands) == 0 || cands[0] != CatalogKey(PrimaryProviderID, "m-primary-v2") {
+		t.Fatalf("新会话应立即切向新主模型，实际 %v", cands)
+	}
+	if !unionCat.HasModel(backupKey) {
+		t.Fatalf("Union 阶段目录仍应保留在途模型 %s", backupKey)
+	}
+
+	// 阶段 2：在途会话释放租约后自动触发 Prune，彻底移除退役服务商与凭据
+	rt.ReleaseActiveModel(lease)
+
+	if _, err := rt.resolveCredential(t.Context(), CredentialRefBackupPrefix+"b1"); err == nil {
+		t.Fatal("Prune 阶段完成后退役服务商凭据必须 Fail-Closed 拒绝")
+	}
+	rt.credMu.RLock()
+	prunedCat := rt.catalog
+	rt.credMu.RUnlock()
+	if prunedCat.HasModel(backupKey) {
+		t.Fatalf("Prune 阶段完成后目录不得残留退役模型 %s", backupKey)
+	}
+}
+
+func TestExtraModelsBoundedEviction(t *testing.T) {
+	rt, err := New(Options{
+		DataDir: t.TempDir(),
+		Config: func(context.Context) Config {
+			return Config{
+				BaseURL:  "http://127.0.0.1:11434/v1",
+				APIKey:   "sk-1",
+				Model:    "m-base",
+				Protocol: ProtocolChatCompletions,
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = rt.Close(context.Background()) }()
+
+	for i := range maxRetainedExtraModels + 15 {
+		_, _, err := rt.ResolveOrderedCandidates(t.Context(), CandidateOptions{}, ExtraModel{
+			ModelID: fmt.Sprintf("legacy-%02d", i),
+		})
+		if err != nil {
+			t.Fatalf("ResolveOrderedCandidates #%d: %v", i, err)
+		}
+	}
+	rt.mu.Lock()
+	gotLen := len(rt.extraModels)
+	rt.mu.Unlock()
+	if gotLen > maxRetainedExtraModels {
+		t.Fatalf("extraModels 超出上限：got=%d max=%d", gotLen, maxRetainedExtraModels)
+	}
+}
+
+func TestKnowledgeAllowedSkillsRestrictedAndFilterLoaded(t *testing.T) {
+	skillsDir := t.TempDir()
+	for _, rel := range []struct {
+		id   string
+		body string
+	}{
+		{"domains/linux-intrusion", "---\nname: linux-intrusion\ndescription: linux\n---\n# Linux\n"},
+		{"custom/corp-rule", "---\nname: corp-rule\ndescription: corp\n---\n# Corp\n"},
+		{"private/hidden-secret", "---\nname: hidden-secret\ndescription: secret\n---\n# Secret\n"},
+	} {
+		dir := filepath.Join(skillsDir, filepath.FromSlash(rel.id))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(rel.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loader, err := solarisagent.CreateSkillLoader(solarisagent.SkillLoaderOptions{
+		Roots: []string{skillsDir},
+		DiscoverOptions: solarisagent.DiscoverSkillsOptions{
+			IDStrategy:  solarisagent.SkillIDStrategyRelativePath,
+			Validation:  solarisagent.SkillValidationLenient,
+			OnDuplicate: solarisagent.SkillDuplicateLastWins,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSkillLoader: %v", err)
+	}
+	defer func() { _ = loader.Close(t.Context()) }()
+
+	rt, err := New(Options{
+		DataDir: t.TempDir(),
+		Config: func(context.Context) Config {
+			return Config{BaseURL: "http://127.0.0.1:11434/v1", APIKey: "sk-1", Model: "m1"}
+		},
+		SkillLoader: loader,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = rt.Close(context.Background()) }()
+
+	if err := rt.RegisterProfile(ProfileSpec{
+		ID:              "know-test",
+		Instructions:    "test",
+		EnableKnowledge: true,
+	}); err != nil {
+		t.Fatalf("RegisterProfile: %v", err)
+	}
+
+	rt.mu.Lock()
+	cat := BuildCatalog(Config{BaseURL: "http://127.0.0.1:11434/v1", APIKey: "sk-1", Model: "m1"}, nil, "")
+	defs, err := rt.buildProfilesLocked(cat)
+	rt.mu.Unlock()
+	if err != nil {
+		t.Fatalf("buildProfilesLocked: %v", err)
+	}
+	var knowDef *solarisagent.ProfileDefinition
+	for _, d := range defs {
+		if d.ID == "know-test" {
+			knowDef = d
+			break
+		}
+	}
+	if knowDef == nil || knowDef.Knowledge == nil {
+		t.Fatal("未找到 know-test 画像的 Knowledge 配置")
+	}
+	if slices.Contains(knowDef.Knowledge.AllowedSkills, "*") {
+		t.Fatalf("AllowedSkills 严禁通配 *：%v", knowDef.Knowledge.AllowedSkills)
+	}
+	if !slices.Equal(knowDef.Knowledge.AllowedSkills, DefaultAllowedSkills) {
+		t.Fatalf("AllowedSkills = %v, want %v", knowDef.Knowledge.AllowedSkills, DefaultAllowedSkills)
+	}
+
+	filtered := rt.FilterLoadedSkills([]string{
+		"domains/linux-intrusion",
+		"domains/not-loaded",
+		"private/hidden-secret",
+		"custom/corp-rule",
+		"domains/linux-intrusion",
+	})
+	want := []string{"domains/linux-intrusion", "custom/corp-rule"}
+	if !slices.Equal(filtered, want) {
+		t.Fatalf("FilterLoadedSkills = %v, want %v", filtered, want)
 	}
 }
