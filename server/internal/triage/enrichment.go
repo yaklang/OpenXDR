@@ -472,27 +472,66 @@ func (e *Engine) runAsyncEnrichment(
 	if e.EvidenceGateEnabled {
 		outMap = enforceEnrichmentGate(outMap, active.getGateAudit())
 	}
-	// 若深度增强请求高影响改判（改判为 malicious 或高危事件改判为 benign），同样过独立干净上下文对抗复核（Fail-Closed）。
-	if changed, _ := outMap["verdict_changed"].(bool); changed && worker.AdversarialCheckEnabled {
-		revisedLbl := strings.TrimSpace(strVal(outMap["revised_verdict"]))
-		if revisedLbl == "malicious" || (revisedLbl == "benign" && hasHighSeverity) {
-			candForAdv := map[string]any{
-				"verdict":          revisedLbl,
-				"confidence":       outMap["revised_confidence"],
-				"summary":          strVal(outMap["summary_addendum"]),
-				"evidence_ids":     outMap["evidence_ids"],
-				"counter_evidence": outMap["counter_evidence"],
-			}
-			_, advAudit := worker.runAdversarialCheck(ctx, inc.ID, groupID, candForAdv, prompt, hasHighSeverity)
-			if advAudit != nil && advAudit.Status == "downgraded" {
-				outMap["verdict_changed"] = false
-				addendum := strings.TrimSpace(strVal(outMap["summary_addendum"]))
-				outMap["summary_addendum"] = strings.TrimSpace(addendum + "\n[独立对抗复核已拦截深度增强改判，保留原研判结论：" + cmp.Or(advAudit.Reason, "干净上下文复核未确认") + "]")
-			}
-		}
-	}
+	outMap = worker.reviewEnrichmentRevision(ctx, inc, groupID, outMap, ledger.Snapshot(), hasHighSeverity)
 
 	return e.commitEnrichmentOutcome(ctx, worker, inc.ID, groupID, enrichSID, evKey, displayModel, outMap)
+}
+
+// reviewEnrichmentRevision 深度增强请求高影响改判（改判为 malicious 或高危事件改判为 benign）时，
+// 过独立干净上下文对抗复核。复核员看的是服务端权威上下文与改判引用的台账条目，不看交接摘要等模型产物。
+// 复核不确认或调用失败都撤销改判、保留原结论（连同置信度），只追加说明；复核结果记进增强元数据。
+func (e *Engine) reviewEnrichmentRevision(
+	ctx context.Context,
+	inc *ent.Incident,
+	groupID *uuid.UUID,
+	outMap map[string]any,
+	ledger []queryEvidence,
+	hasHighSeverity bool,
+) map[string]any {
+	if changed, _ := outMap["verdict_changed"].(bool); !changed {
+		return outMap
+	}
+	cand := map[string]any{
+		"verdict":          strings.TrimSpace(strVal(outMap["revised_verdict"])),
+		"confidence":       outMap["revised_confidence"],
+		"summary":          strVal(outMap["summary_addendum"]),
+		"evidence_ids":     outMap["evidence_ids"],
+		"counter_evidence": outMap["counter_evidence"],
+	}
+	if !e.adversarialDue(cand, hasHighSeverity) {
+		return outMap
+	}
+	var audit *airuntime.TraceGateAudit
+	material, err := e.adversarialMaterial(ctx, inc, cand, ledger)
+	if err == nil {
+		_, audit, err = e.runAdversarialCheck(ctx, inc.ID, groupID, cand, material, hasHighSeverity)
+	}
+	if err != nil {
+		audit = &airuntime.TraceGateAudit{
+			Stage:  "triage_adversarial",
+			Status: "error",
+			Reason: err.Error(),
+			At:     time.Now().UTC().Format(time.RFC3339),
+		}
+	}
+	out := make(map[string]any, len(outMap)+1)
+	for k, v := range outMap {
+		out[k] = v
+	}
+	out["adversarial_audit"] = audit
+	note := ""
+	switch audit.Status {
+	case "passed":
+		return out
+	case "downgraded":
+		note = "独立对抗复核已拦截深度增强改判，保留原研判结论：" + cmp.Or(audit.Reason, "干净上下文复核未确认")
+	default:
+		note = "独立对抗复核调用失败，本次不改判，保留原研判结论"
+	}
+	out["verdict_changed"] = false
+	delete(out, "revised_confidence")
+	out["summary_addendum"] = strings.TrimSpace(strings.TrimSpace(strVal(outMap["summary_addendum"])) + "\n[" + note + "]")
+	return out
 }
 
 func (e *Engine) commitEnrichmentOutcome(
@@ -538,7 +577,7 @@ func (e *Engine) commitEnrichmentOutcome(
 		baseSum := strings.TrimSpace(strVal(merged["summary"]))
 		merged["summary"] = baseSum + "\n\n【深度增强核查】" + add
 	}
-	merged["enrichment"] = map[string]any{
+	meta := map[string]any{
 		"session_id":           enrichSID,
 		"model":                model,
 		"blast_radius":         enrichOut["blast_radius"],
@@ -546,6 +585,10 @@ func (e *Engine) commitEnrichmentOutcome(
 		"counter_evidence":     enrichOut["counter_evidence"],
 		"updated_at":           now.Format(time.RFC3339),
 	}
+	if audit := enrichOut["adversarial_audit"]; audit != nil {
+		meta["adversarial_audit"] = audit
+	}
+	merged["enrichment"] = meta
 
 	encoded, err := json.Marshal(merged)
 	if err != nil {

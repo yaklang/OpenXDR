@@ -5,6 +5,9 @@ package triage
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,5 +49,87 @@ func TestCommitEnrichmentKeepsTriagedAt(t *testing.T) {
 	_ = json.Unmarshal(got.AiVerdict, &v)
 	if _, ok := v["enrichment"]; !ok {
 		t.Fatal("增强结果应合入结论")
+	}
+}
+
+// 增强改判被对抗复核拦下或复核调用失败：撤销改判、不改置信度，复核结果记进增强元数据。
+func TestEnrichmentRevisionBlockedByAdversarialKeepsConfidence(t *testing.T) {
+	ctx, db := testdb.New(t)
+	var fail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "upstream down", http.StatusBadGateway)
+			return
+		}
+		writeTriageToolCallsSSE(w, []sseToolCall{{
+			ID:   "adv_reject",
+			Name: "submit_turn_output",
+			Args: `{"confirmed":false,"risk_flags":["no_authoritative_fact"],"reason":"缺少权威事实支撑良性改判"}`,
+		}}, 100, 20, 0, 0)
+	}))
+	defer srv.Close()
+	zero := 0
+	rt, err := airuntime.New(airuntime.Options{
+		DataDir: t.TempDir(),
+		NodeID:  "node-a",
+		Config: func(context.Context) airuntime.Config {
+			return airuntime.Config{BaseURL: srv.URL, Model: "m", APIKey: "k", Protocol: airuntime.ProtocolChatCompletions, MaxRetries: &zero}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = rt.Close(cctx)
+	})
+
+	host := db.Asset.Create().SetHostname("web-01").SetOs("linux").SaveX(ctx)
+	inc := db.Incident.Create().SetStatus("triaged").SetTitle("t").SetGraph(json.RawMessage(`{}`)).
+		SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","confidence":60,"summary":"s"}`)).SaveX(ctx)
+	db.Alert.Create().SetTs(time.Now()).SetRuleID("r-shell").SetSeverity(5).SetAssetID(host.ID).SetIncidentID(inc.ID).SaveX(ctx)
+
+	e := &Engine{DB: db, Runtime: rt, AdversarialCheckEnabled: true}
+	ledger := []queryEvidence{{ID: "query-1", Tool: "query_events", Facts: map[string]any{"rows": 1.0}}}
+	revision := map[string]any{
+		"verdict_changed":    true,
+		"revised_verdict":    "benign",
+		"revised_confidence": 95.0,
+		"evidence_ids":       []any{"query-1"},
+		"summary_addendum":   "命令来自运维脚本",
+	}
+
+	for _, tc := range []struct {
+		name   string
+		fail   bool
+		status string
+	}{{"rejected", false, "downgraded"}, {"call_error", true, "error"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fail.Store(tc.fail)
+			got := e.reviewEnrichmentRevision(ctx, inc, nil, revision, ledger, true)
+			if got["verdict_changed"] != false {
+				t.Fatalf("改判应被撤销: %+v", got)
+			}
+			if _, ok := got["revised_confidence"]; ok {
+				t.Fatalf("撤销改判时应删除 revised_confidence: %+v", got)
+			}
+			if audit, _ := got["adversarial_audit"].(*airuntime.TraceGateAudit); audit == nil || audit.Status != tc.status {
+				t.Fatalf("复核结果应为 %s: %+v", tc.status, got["adversarial_audit"])
+			}
+			if err := e.commitEnrichmentOutcome(ctx, nil, inc.ID, nil, "enrich-x", "ev", "m", got); err != nil {
+				t.Fatal(err)
+			}
+			var v map[string]any
+			_ = json.Unmarshal(db.Incident.GetX(ctx, inc.ID).AiVerdict, &v)
+			if v["verdict"] != "suspicious" || v["confidence"] != 60.0 {
+				t.Fatalf("原结论与置信度应保留: verdict=%v confidence=%v", v["verdict"], v["confidence"])
+			}
+			meta, _ := v["enrichment"].(map[string]any)
+			audit, _ := meta["adversarial_audit"].(map[string]any)
+			if audit["status"] != tc.status {
+				t.Fatalf("增强元数据应记录复核结果 %s: %+v", tc.status, meta)
+			}
+		})
 	}
 }

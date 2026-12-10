@@ -24,7 +24,7 @@
 | `AI_INTERVAL_SECONDS` | `30` | 事件自动研判调度轮询周期（秒） |
 | `TRIAGE_COMPLETION_GATE` | `true` | 开启事件研判证据完整度门禁（Fail-Closed，缺证时轮内退回补充调查，仍不通过或探针异常自动降级为 `suspicious`） |
 | `TRIAGE_ASYNC_ENRICHMENT` | `true` | 开启安全事件两阶段研判中的异步深度增强阶段 |
-| `TRIAGE_ADVERSARIAL_CHECK` | `true` | 开启高影响研判结论（`malicious` 或高危告警的高置信 `benign`）的独立干净上下文对抗复核（Fail-Closed，防间接提示词注入） |
+| `TRIAGE_ADVERSARIAL_CHECK` | `true` | 开启高影响研判结论（`malicious`，或含高危告警（severity ≥ 4）事件的任意 `benign`，不论置信度）的独立干净上下文对抗复核（防间接提示词注入）：复核员零工具、零执行历史，只看服务端材料——结论引用的证据台账条目在前，事件上下文按权威事实、变更记录、运维待办与已登记自动化在前、告警明细最后排序，超长从告警明细截起；明确不确认才降级为 `suspicious`，复核调用失败时主研判走失败退避重试、深度增强放弃本次改判并保留原结论（连同置信度），复核结果记入会话元数据与 `enrichment.adversarial_audit` |
 | `SOLARIS_DATA_DIR` | `./data/solaris`（容器内 `/var/lib/openxdr/solaris`） | Solaris 持久会话卷目录（存放分支状态、TaskBoard 与工具大产物 `artifacts/`），单机部署请挂载持久化卷 |
 | `SOLARIS_SESSION_TTL_DAYS` | `14` | 已归档 Solaris 会话目录保留天数（最少 1 天），到期由 `janitor/aisessions.go` 清理 |
 | `SOLARIS_SESSION_MAX_MB` | `2048` | 单节点 `SOLARIS_DATA_DIR` 会话存储软上限（MiB），超出按 LRU 回收已结束会话 |
@@ -50,7 +50,7 @@ ask_controller 向自治总控提问归属、授权、策略、权限类问题�
 
 - **Orchestrator Copilot（唯一对话接待入口）**：前端不再维护独立 `/chat` 对话页或直接向各细分后台任务会话发言，而是统一通过底部悬浮式 Copilot 与当前组的 Orchestrator 会话（`GET /api/copilot/active`）协作。进入安全事件、运维待办、任务运行、资产详情或总控提问页时，发送框自动附着当前页面上下文标签（可手动解绑），发送消息时由后端按权限注入摘要上下文；支持点击外部区域自动收起与全屏展开。
 - **草稿优先与只读留痕**：收紧 AI 触发入口——移除安全事件/运维待办列表行内 `AI` 按钮，日志抽屉 AI 解读改为手动触发，Copilot 快捷提问与批量转交均先填入输入框并携带对象 ID，由人工确认后再发送；历史/任务运行会话通过 `SessionRecordLink` 在原位只读抽屉查看执行记录与工具产物。
-- **两阶段研判、优先级队列与修订链（`VerdictRevision`）**：待研判新事件队列按「最高告警级别 + 核心资产重要度」降序优先调度（同分按创建先后），高危/核心资产入侵事件自动插队优先于低危扫描积压；支持快速初判 + 异步深度增强（`TRIAGE_ASYNC_ENRICHMENT`）、Fail-Closed 证据完整度门禁（`TRIAGE_COMPLETION_GATE`，复用 `RunSafeProbe` 缓存亲和与工具禁用兜底重试）以及高影响结论独立干净上下文对抗复核（`TRIAGE_ADVERSARIAL_CHECK`）；复合事件与异步增强在创建会话时自动预填 `InitialTasks` 排查看板；每次研判、增强或人工追问落库都在事务内对 `Incident` 加 `FOR UPDATE` 行锁写入不可变修订记录，并严守 `ManualLock` 红线（Copilot 调度工具禁止覆盖人工接管/锁定）。
+- **两阶段研判、优先级队列与修订链（`VerdictRevision`）**：待研判新事件队列按「最高告警级别 + 核心资产重要度」降序优先调度，并按等待时长老化（每 10 分钟加 1 分、封顶到最高档，同分按创建先后），高危/核心资产入侵事件自动插队优先于低危扫描积压，低危积压也不会被饿死；支持快速初判 + 异步深度增强（`TRIAGE_ASYNC_ENRICHMENT`）、Fail-Closed 证据完整度门禁（`TRIAGE_COMPLETION_GATE`，复用 `RunSafeProbe` 缓存亲和与工具禁用兜底重试）以及高影响结论独立干净上下文对抗复核（`TRIAGE_ADVERSARIAL_CHECK`）；复合事件与异步增强在创建会话时自动预填 `InitialTasks` 排查看板；每次研判、增强或人工追问落库都在事务内对 `Incident` 加 `FOR UPDATE` 行锁写入不可变修订记录，并严守 `ManualLock` 红线（Copilot 调度工具禁止覆盖人工接管/锁定）。
 - **L1' 策略隔离、L2 技能钉选与两阶段 Provider 热更新（`server/internal/aiskills`、`airuntime`）**：支持在控制台维护全局/组级 AI 策略（`AIPolicy`）与按需技能（`AISkill`），经 NATS 向集群各节点原子热同步到本地技能目录；`AllowedSkills` 严格限定为 `domains/*` 与 `custom/*`；`group:<uuid>` 组级策略在 `agentchat` 与单组 `triage` 会话中严格按资产组隔离生效（跨组事件不混入任何单组策略）；研判与运维跟进任务按资产系统/容器/待办特征确定性钉选对应 L2 Skill；模型服务商热更新采用两阶段「Union → Prune」机制，在途会话继续保留旧服务商及凭据直至结束后自动回收清理。
 - **实时可观测性与脱敏**：顶栏 `LiveAgentBar` 订阅 `GET /api/ai/events` SSE 展示活跃代理运行态及从 Go `BuildInfo` 动态解析的 `solaris-agent` 版本（定时任务在顶栏仅汇总运行数量，实时分段进度条、看板、并行子巡检员与步骤详情下沉至定时任务页各自任务卡片中）；`trace`、工具 `artifacts` 与实时遥测命令摘要均经过统一的敏感凭据脱敏（Bearer/Basic、Cookie/Set-Cookie、PEM 私钥、URL 凭据与常见 API Key）。
 - **统一轮次执行、L0–L4 缓存分层与断流恢复（`airuntime/turn_runner.go`、`watch.go`）**：所有 Solaris 轮次统一由 `airuntime.RunTurn` 驱动——权威终态严格取自 `WhenConversationIdle` + `InspectTurnOutcome`，WatchStream 在独立协程消费并自动处理 `503 slow-observer` 重建订阅、`attempt_retry` 流式草稿重置、`conversation_binding` 模型同步与 `UsageLedger.Reconcile` 尾部残余用量持久化；进程内 `AgentServer` 默认启用大容量 WatchStream（2048 条 / 8 MiB）与无损因果屏障 `delta` 合并，后台任务与研判通过 `ExcludeTypes: ["delta"]` 在内核源头跳过逐字帧；`agentchat` 严格分离静态 L0 系统提示与 L4 差量环境快照（按内容签名去重），并经 `Session.SetOverrides` 按实时运行能力（`RESPONSE_ENABLED`、`SANDBOX_URL`、组只读查询身份）动态隐藏不可用工具。

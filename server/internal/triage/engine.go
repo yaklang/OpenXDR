@@ -164,6 +164,9 @@ func (e *Engine) Run(ctx context.Context) {
 const (
 	batchSize     = 5
 	retriageSlots = 1
+	// agingStep 待研判新事件每等这么久优先级加 1 分；maxQueuePriority 是最高档（严重告警 50 + 核心资产 5），老化封顶于此
+	agingStep        = 10 * time.Minute
+	maxQueuePriority = 55
 )
 
 // 研判失败的退避：从一分钟起每次翻倍，封顶一小时；只退避失败的那一个
@@ -209,7 +212,7 @@ func (e *Engine) batch(ctx context.Context) error {
 }
 
 // queue 本轮要研判的 incident，见 docs/detection.md「研判节奏」：
-//   - 新事件（open：还没有可用结论）按最高告警级别与受影响核心资产重要度优先，同级按创建先后，占多数名额；
+//   - 新事件（open：还没有可用结论）按最高告警级别与受影响核心资产重要度优先、按等待时长老化提权，同分按创建先后，占多数名额；
 //   - 重研判里升级类（Urgent）不等冷却，普通新证据（Retriage）要距上次研判满 Cooldown；
 //     两类都按上次研判时刻排（刚研判过的排后面），升级类在前，至少留 retriageSlots 个名额，新事件不满时补满；
 //   - 失败退避中的都不取。
@@ -218,14 +221,16 @@ func (e *Engine) queue(ctx context.Context, now time.Time) ([]*ent.Incident, err
 		return nil, err
 	}
 	ready := incident.Or(incident.TriageRetryAtIsNil(), incident.TriageRetryAtLTE(now))
-	// 优先级排序：最高告警 severity（1..5）* 10 + 资产重要度 criticality（0..5）降序，
-	// 避免低危扫描积压饿死高危/核心资产入侵事件；同分严格按 created_at 先进先出。
+	// 优先级排序：最高告警 severity（1..5）* 10 + 资产重要度 criticality（0..5），再按等待时长老化：
+	// 每等 agingStep 加 1 分，总分封顶 maxQueuePriority（最高档），等得够久的低危积压能追平新到的高危，
+	// 同分按 created_at 先进先出——高危插队，低危也不会被持续涌入的高危饿死。
 	orderByPriority := func(s *sql.Selector) {
-		s.OrderExpr(sql.Expr(
-			"(SELECT COALESCE(MAX(a.severity * 10 + COALESCE(ast.criticality, 0)), 0) " +
-				"FROM alerts a LEFT JOIN assets ast ON ast.id = a.asset_id " +
-				"WHERE a.incident_id = " + s.C(incident.FieldID) + ") DESC",
-		))
+		s.OrderExpr(sql.Expr(fmt.Sprintf(
+			"LEAST((SELECT COALESCE(MAX(a.severity * 10 + COALESCE(ast.criticality, 0)), 0) "+
+				"FROM alerts a LEFT JOIN assets ast ON ast.id = a.asset_id "+
+				"WHERE a.incident_id = %s) + FLOOR(EXTRACT(EPOCH FROM (now() - %s)) / %d), %d) DESC",
+			s.C(incident.FieldID), s.C(incident.FieldCreatedAt), int(agingStep/time.Second), maxQueuePriority,
+		)))
 	}
 	fresh, err := e.DB.Incident.Query().
 		Where(incident.StatusEQ("open"), ready).
@@ -658,32 +663,62 @@ func (e *Engine) buildContext(ctx context.Context, inc *ent.Incident) (string, e
 }
 
 func (e *Engine) buildContextWithAlerts(ctx context.Context, inc *ent.Incident) (string, []*ent.Alert, error) {
+	parts, alerts, err := e.buildContextParts(ctx, inc, true)
+	if err != nil {
+		return "", nil, err
+	}
+	return parts.triage(), alerts, nil
+}
+
+// contextParts 研判上下文按段拆开：主研判按阅读顺序拼，独立对抗复核按权威度拼
+type contextParts struct {
+	head, graph, tally, retriage, details, ipInfo, cases, memories, facts, changes, assetWork, attempt string
+}
+
+// triage 主研判的阅读顺序：图谱与汇总在前，明细居中，背景与权威段在后
+func (p contextParts) triage() string {
+	return p.head + p.graph + p.tally + p.retriage + p.details + p.ipInfo + p.cases + p.memories + p.facts + p.changes + p.assetWork + p.attempt
+}
+
+// review 交给对抗复核员的顺序：权威事实、变更记录、待办与已登记自动化最先，告警明细最后。
+// 复核材料有长度上限、从尾部截断，所以最该保住的放前面，最先被截的是告警明细
+func (p contextParts) review() string {
+	return p.head + p.facts + p.changes + p.assetWork + p.attempt + p.cases + p.memories + p.retriage + p.tally + p.graph + p.ipInfo + p.details
+}
+
+// buildContextParts 取研判上下文各段；cite 为假时不累计事实引用次数（复核重取上下文不算一次新引用）
+func (e *Engine) buildContextParts(ctx context.Context, inc *ent.Incident, cite bool) (contextParts, []*ent.Alert, error) {
+	var p contextParts
 	shift := min(inc.TriageFailures, 10)
 	limit := max(detailLimit>>shift, minDetailLimit)
 	graphMax := max(graphNodeLimit>>shift, minGraphNodes)
 	scope := alert.IncidentIDEQ(inc.ID)
 	total, err := e.DB.Alert.Query().Where(scope).Count(ctx)
 	if err != nil {
-		return "", nil, err
+		return p, nil, err
 	}
 	alerts, err := e.sampleAlerts(ctx, limit, scope, representatives(inc.ID, uuid.Nil), true)
 	if err != nil {
-		return "", nil, err
+		return p, nil, err
 	}
 
-	var sb strings.Builder
 	title := ""
 	if inc.Title != nil {
 		title = *inc.Title
 	}
-	fmt.Fprintf(&sb, "# 事件: %s\n创建时间: %s\n", title, inc.CreatedAt.Format(time.RFC3339))
-	fmt.Fprintf(&sb, "## 实体关系图\n%s\n", compactGraph(inc.Graph, graphMax))
+	p.head = fmt.Sprintf("# 事件: %s\n创建时间: %s\n", title, inc.CreatedAt.Format(time.RFC3339))
+	p.graph = fmt.Sprintf("## 实体关系图\n%s\n", compactGraph(inc.Graph, graphMax))
+	var sb strings.Builder
 	if err := e.appendRuleTally(ctx, &sb, "## 告警汇总（按规则统计同类重复，含明细未列出的）\n", scope); err != nil {
-		return "", nil, err
+		return p, nil, err
 	}
+	p.tally = sb.String()
+	sb.Reset()
 	if err := e.appendRetriage(ctx, &sb, inc, limit); err != nil {
-		return "", nil, err
+		return p, nil, err
 	}
+	p.retriage = sb.String()
+	sb.Reset()
 	fmt.Fprintf(&sb, "## 告警明细（%d 条，共 %d 条，按时间排序）\n", len(alerts), total)
 	if len(alerts) < total {
 		sb.WriteString("明细是抽样不是全部：先取每条规则、每台主机、每个容器里级别最高中最新的一条（名额不够时级别高的优先），" +
@@ -692,14 +727,20 @@ func (e *Engine) buildContextWithAlerts(ctx context.Context, inc *ent.Incident) 
 	for _, a := range alerts {
 		e.writeAlert(ctx, &sb, a)
 	}
-	e.appendIPInfo(ctx, &sb, alerts)
-	e.appendCaseHistory(ctx, &sb, inc, alerts)
-	e.appendMemories(ctx, &sb, alerts)
-	e.appendFacts(ctx, &sb, alerts)
-	e.appendChangeRecords(ctx, &sb, inc, alerts)
-	e.appendAssetWork(ctx, &sb, alerts)
-	e.appendAttemptOutcome(ctx, &sb, inc, alerts)
-	return sb.String(), alerts, nil
+	p.details = sb.String()
+	part := func(fn func(*strings.Builder)) string {
+		var b strings.Builder
+		fn(&b)
+		return b.String()
+	}
+	p.ipInfo = part(func(b *strings.Builder) { e.appendIPInfo(ctx, b, alerts) })
+	p.cases = part(func(b *strings.Builder) { e.appendCaseHistory(ctx, b, inc, alerts) })
+	p.memories = part(func(b *strings.Builder) { e.appendMemories(ctx, b, alerts) })
+	p.facts = part(func(b *strings.Builder) { e.appendFacts(ctx, b, alerts, cite) })
+	p.changes = part(func(b *strings.Builder) { e.appendChangeRecords(ctx, b, inc, alerts) })
+	p.assetWork = part(func(b *strings.Builder) { e.appendAssetWork(ctx, b, alerts) })
+	p.attempt = part(func(b *strings.Builder) { e.appendAttemptOutcome(ctx, b, inc, alerts) })
+	return p, alerts, nil
 }
 
 func (e *Engine) appendAttemptOutcome(ctx context.Context, sb *strings.Builder, inc *ent.Incident, sampled []*ent.Alert) {
@@ -1085,7 +1126,7 @@ func (e *Engine) appendMemories(ctx context.Context, sb *strings.Builder, alerts
 
 // appendFacts 自治总控的权威事实与覆盖本次登录的运维意图：这把钥匙是谁的、这次会话登记过要做什么。
 // 登录身份取告警原始事件顶层的 login_session（agent 按 sshd 认证日志与审计会话号挂上，非 root 伪造不了）
-func (e *Engine) appendFacts(ctx context.Context, sb *strings.Builder, alerts []*ent.Alert) {
+func (e *Engine) appendFacts(ctx context.Context, sb *strings.Builder, alerts []*ent.Alert, cite bool) {
 	var ids []uuid.UUID
 	var logins []facts.Login
 	for _, a := range alerts {
@@ -1145,6 +1186,9 @@ func (e *Engine) appendFacts(ctx context.Context, sb *strings.Builder, alerts []
 		}
 	}
 	sb.WriteString(facts.Render(b, hostnames))
+	if !cite {
+		return
+	}
 	if err := facts.Cite(ctx, e.DB, b, now); err != nil {
 		slog.Warn("记录事实引用失败", "err", err)
 	}
