@@ -106,13 +106,17 @@ type Engine struct {
 	EvidenceGateEnabled bool
 	// EnrichmentEnabled 开启高危/恶意事件 Fast Verdict 落盘后的后台异步 ForkSession 深度增强。
 	EnrichmentEnabled bool
-	Interval          time.Duration
+	// AdversarialCheckEnabled 开启高影响结论（malicious 或高危告警高置信 benign）的独立干净上下文对抗复核（Fail-Closed）。
+	AdversarialCheckEnabled bool
+	Interval                time.Duration
 	// Cooldown 已研判的 incident 又并入普通新证据时，距上次研判至少隔这么久才重研判；升级类证据不等
 	Cooldown time.Duration
 	// Rules 用于把上下文里的规则 UUID 翻译成标题，模型看得懂才判得准
 	Rules interface{ TitleOf(id string) string }
 	// EndpointEvidence 受控端点只读模板补证回调（由 agentchat/commandgate 注入），nil 表示未启用
 	EndpointEvidence EndpointEvidenceReader
+	// GroupPolicy 可选的组级 L1' 防御策略读取函数；仅当事件严格属于单一资产组时生效，跨组事件绝不注入。
+	GroupPolicy func(groupID uuid.UUID) string
 	// OnVerdict 结论落库后的钩子（自动响应挂在这里），nil 表示无人关心
 	OnVerdict func(ctx context.Context, incidentID uuid.UUID, verdict json.RawMessage)
 	// toolExecOverride 仅用于单元测试注入受控工具返回，生产始终为 nil。
@@ -205,7 +209,7 @@ func (e *Engine) batch(ctx context.Context) error {
 }
 
 // queue 本轮要研判的 incident，见 docs/detection.md「研判节奏」：
-//   - 新事件（open：还没有可用结论）按创建先后，占多数名额；
+//   - 新事件（open：还没有可用结论）按最高告警级别与受影响核心资产重要度优先，同级按创建先后，占多数名额；
 //   - 重研判里升级类（Urgent）不等冷却，普通新证据（Retriage）要距上次研判满 Cooldown；
 //     两类都按上次研判时刻排（刚研判过的排后面），升级类在前，至少留 retriageSlots 个名额，新事件不满时补满；
 //   - 失败退避中的都不取。
@@ -214,9 +218,18 @@ func (e *Engine) queue(ctx context.Context, now time.Time) ([]*ent.Incident, err
 		return nil, err
 	}
 	ready := incident.Or(incident.TriageRetryAtIsNil(), incident.TriageRetryAtLTE(now))
+	// 优先级排序：最高告警 severity（1..5）* 10 + 资产重要度 criticality（0..5）降序，
+	// 避免低危扫描积压饿死高危/核心资产入侵事件；同分严格按 created_at 先进先出。
+	orderByPriority := func(s *sql.Selector) {
+		s.OrderExpr(sql.Expr(
+			"(SELECT COALESCE(MAX(a.severity * 10 + COALESCE(ast.criticality, 0)), 0) " +
+				"FROM alerts a LEFT JOIN assets ast ON ast.id = a.asset_id " +
+				"WHERE a.incident_id = " + s.C(incident.FieldID) + ") DESC",
+		))
+	}
 	fresh, err := e.DB.Incident.Query().
 		Where(incident.StatusEQ("open"), ready).
-		Order(ent.Asc(incident.FieldCreatedAt)).
+		Order(orderByPriority, ent.Asc(incident.FieldCreatedAt)).
 		Limit(batchSize).
 		All(ctx)
 	if err != nil {

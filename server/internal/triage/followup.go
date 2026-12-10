@@ -104,10 +104,12 @@ func (e *Engine) ProbeSession(ctx context.Context, solarisSessionID, conversatio
 	// 若运行时工具/提示词版本升级导致实现哈希漂移，自动 Rebind 以保持历史会话可读可追问。
 	_, _ = sess.Rebind(ctx, solarisagent.RebindOptions{})
 
-	res, err := sess.RunProbe(ctx, cid, solarisagent.ProbeOptions{
-		Prompt:          prompt,
-		Model:           modelKey,
-		MaxOutputTokens: solarisagent.Set(cat.ClampMaxOutputTokens(modelKey, 4096)),
+	res, err := airuntime.RunSafeProbe(ctx, e.Runtime, sess, cid, airuntime.SafeProbeOptions{
+		Prompt:           prompt,
+		FallbackModelKey: modelKey,
+		Catalog:          cat,
+		DesiredMaxTokens: airuntime.DefaultProbeMaxOutputTokens,
+		Feature:          "probe",
 	})
 	if err != nil {
 		return ProbeResult{}, fmt.Errorf("只读追问失败: %w", err)
@@ -115,8 +117,8 @@ func (e *Engine) ProbeSession(ctx context.Context, solarisSessionID, conversatio
 	return ProbeResult{
 		SessionID:      solarisSessionID,
 		ConversationID: cid,
-		Model:          airuntime.DisplayModel(modelKey),
-		Answer:         strings.TrimSpace(res.Output.Text),
+		Model:          res.DisplayModel,
+		Answer:         res.Text,
 	}, nil
 }
 
@@ -160,12 +162,14 @@ func (e *Engine) ForkSeedSession(ctx context.Context, sourceSolarisSessionID, ta
 		if strings.TrimSpace(task) != "" {
 			probePrompt += "\n后续排查聚焦任务：" + strings.TrimSpace(task)
 		}
-		if res, pErr := forked.RunProbe(ctx, solarisagent.RootConversationID, solarisagent.ProbeOptions{
-			Prompt:          probePrompt,
-			Model:           cands[0],
-			MaxOutputTokens: solarisagent.Set(cat.ClampMaxOutputTokens(cands[0], 2048)),
+		if res, pErr := airuntime.RunSafeProbe(ctx, e.Runtime, forked, solarisagent.RootConversationID, airuntime.SafeProbeOptions{
+			Prompt:           probePrompt,
+			FallbackModelKey: cands[0],
+			Catalog:          cat,
+			DesiredMaxTokens: 4096,
+			Feature:          "fork_seed",
 		}); pErr == nil {
-			seed = strings.TrimSpace(res.Output.Text)
+			seed = res.Text
 		}
 	}
 
@@ -240,8 +244,10 @@ func (e *Engine) FollowupIncident(
 		Rules:            e.Rules,
 		EndpointEvidence: e.EndpointEvidence,
 		OnVerdict:        e.OnVerdict,
-		// Copilot 复核由模型发起，不能绕过出厂证据门控。
-		EvidenceGateEnabled: e.EvidenceGateEnabled,
+		// Copilot 复核由模型发起，不能绕过出厂证据门控、独立对抗复核与单组 L1' 防御策略。
+		EvidenceGateEnabled:     e.EvidenceGateEnabled,
+		AdversarialCheckEnabled: e.AdversarialCheckEnabled,
+		GroupPolicy:             e.GroupPolicy,
 	}
 	worker.investigationMembers, err = worker.investigationMembership(ctx)
 	if err != nil {
@@ -277,6 +283,7 @@ func (e *Engine) FollowupIncident(
 	answer, _, _, _, runErr := worker.runOneSolarisTriageAttempt(
 		attemptCtx,
 		inc,
+		sampledAlerts,
 		sid,
 		profileID,
 		cands[0],

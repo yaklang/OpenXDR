@@ -23,59 +23,7 @@ import (
 const (
 	// maxTriageNewQuestions 单次研判最多新开 3 个待答问题（合并进已有问题不计入），防止刷屏待答队列。
 	maxTriageNewQuestions = 3
-
-	askControllerDescription = "向自治总控提问归属、授权、策略或权限类问题（这把公钥是谁的、这个域名或 IP 是否在授权范围、某主机上具体变更是否获批）。" +
-		"总控先在权威事实库、平台指令与运维意图里做确定性查找：答得出直接返回 answered 与权威引用（F-/C-），按依据继续研判；" +
-		"答不了则按（类型、主题）去重合并入总控待答问题队列并返回 queued 与编号（Q-），管理员作答一次后平台将自动按新事实重审。" +
-		"仅在事件存在未决的归属或授权关键缺口且上下文未给出权威事实时调用；Groups/Assets/Incident 均由服务端按当前事件强制绑定。"
 )
-
-var askControllerParameters = map[string]any{
-	"type": "object",
-	"properties": map[string]any{
-		"type": map[string]any{
-			"type":        "string",
-			"enum":        []string{"owner", "authorization", "policy", "permission"},
-			"description": "问题类型：owner 归属 / authorization 授权 / policy 策略 / permission 权限",
-		},
-		"subject": map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"kind": map[string]any{
-					"type":        "string",
-					"enum":        []string{"key", "ip", "asset", "domain", "change"},
-					"description": "对象类型：key 公钥指纹 / ip 地址或网段 / asset 主机 UUID / domain 域名 / change 主机具体变更",
-				},
-				"value": map[string]any{
-					"type":        "string",
-					"minLength":   1,
-					"maxLength":   300,
-					"description": "对象值（asset/change 须为本事件组内主机 UUID）",
-				},
-			},
-			"required":             []string{"kind", "value"},
-			"additionalProperties": false,
-		},
-		"question": map[string]any{
-			"type":        "string",
-			"minLength":   1,
-			"maxLength":   500,
-			"description": "用一句话说明要确认什么、证据在哪（供管理员核对）",
-		},
-		"change_key": map[string]any{
-			"type":        "string",
-			"pattern":     "^[a-z0-9][a-z0-9._-]{0,63}$",
-			"description": "subject.kind=change 时必填：该项具体变更的稳定标识（如 deploy-nginx-conf）",
-		},
-		"at": map[string]any{
-			"type":        "string",
-			"format":      "date-time",
-			"description": "可选：变更发生时刻（RFC3339），便于总控按时间核对平台指令",
-		},
-	},
-	"required":             []string{"type", "subject", "question"},
-	"additionalProperties": false,
-}
 
 func (e *Engine) toolAskController(ctx context.Context, args string) (any, error) {
 	if err := e.checkInvestigationScope(ctx); err != nil {
