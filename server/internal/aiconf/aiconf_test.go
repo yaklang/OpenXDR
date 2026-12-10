@@ -366,4 +366,37 @@ func TestMaxOutputClampedToHalfWindow(t *testing.T) {
 	if got := (Config{}).EffectiveMaxOutputTokens(); got != DefaultMaxOutputTokens {
 		t.Fatalf("默认值不应被夹紧，实际 %d", got)
 	}
+	// 历史旧库留下的 4096 应向上夹紧到 MinMaxOutputTokens，而非跳变到 32768
+	legacy := Config{ContextWindow: 128_000, MaxOutputTokens: 4_096}
+	if got := legacy.EffectiveMaxOutputTokens(); got != MinMaxOutputTokens {
+		t.Fatalf("旧部署 4096 应向上夹紧为 %d，实际 %d", MinMaxOutputTokens, got)
+	}
+	// 已夹紧配置仅改上下文窗口且界面可见值符合新上限时，不应被旧未夹紧配置死锁拒绝
+	s := &Store{Default: Config{ContextWindow: 32_768, MaxOutputTokens: 32_768}}
+	s.cached, s.at = s.Default, time.Now()
+	prev, err := s.Preview(t.Context(), Patch{ContextWindow: new(40_960)})
+	if err != nil {
+		t.Fatalf("已夹紧配置调大上下文窗口应成功，实际 %v", err)
+	}
+	if prev.EffectiveMaxOutputTokens() != 16_384 {
+		t.Fatalf("应保持界面可见夹紧值 16384，实际 %d", prev.EffectiveMaxOutputTokens())
+	}
+	// 但若新窗口缩小到连界面可见值（16384）都超过一半（8192），仍必须拒绝
+	if _, err := s.Preview(t.Context(), Patch{ContextWindow: new(16_384)}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("新窗口一半小于界面可见最大输出时应拒绝，实际 %v", err)
+	}
+	// 同时请求重置 maxOutputTokens 时不得偷偷覆盖成旧夹紧值，而应按环境变量默认值校验
+	if _, err := s.Preview(t.Context(), Patch{ContextWindow: new(40_960), Reset: []string{"maxOutputTokens"}}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("重置 maxOutputTokens 回到超界环境变量默认值(32768 > 20480)时应拒绝而非自动夹紧覆盖，实际 %v", err)
+	}
+	// 若默认 maxOutputTokens 在新窗口上限内，重置必须还原默认值而非保留旧夹紧值
+	sReset := &Store{Default: Config{ContextWindow: 32_768, MaxOutputTokens: 20_000}}
+	sReset.cached, sReset.at = Config{ContextWindow: 32_768, MaxOutputTokens: 32_768}, time.Now()
+	prevReset, err := sReset.Preview(t.Context(), Patch{ContextWindow: new(40_960), Reset: []string{"maxOutputTokens"}})
+	if err != nil {
+		t.Fatalf("重置 maxOutputTokens 到合法默认值 20000 应成功，实际 %v", err)
+	}
+	if prevReset.MaxOutputTokens != 20_000 {
+		t.Fatalf("重置 maxOutputTokens 应还原默认值 20000 而非旧夹紧值 16384，实际 %d", prevReset.MaxOutputTokens)
+	}
 }
