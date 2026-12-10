@@ -22,8 +22,9 @@
 | `AI_OUTPUT_LIMIT_FIELD` | 空（`max_tokens`） | 可选设为 `max_completion_tokens`，适配要求该字段的推理模型端点 |
 | `AI_USE_ENV_PROXY` | `false` | 默认禁用 `HTTP_PROXY`（避免内网模型端点被误代理）；需要走环境代理时设为 `true` |
 | `AI_INTERVAL_SECONDS` | `30` | 事件自动研判调度轮询周期（秒） |
-| `TRIAGE_COMPLETION_GATE` | `true` | 开启事件研判证据完整度门禁，缺证时在轮内退回补充调查 |
+| `TRIAGE_COMPLETION_GATE` | `true` | 开启事件研判证据完整度门禁（Fail-Closed，缺证时轮内退回补充调查，仍不通过或探针异常自动降级为 `suspicious`） |
 | `TRIAGE_ASYNC_ENRICHMENT` | `true` | 开启安全事件两阶段研判中的异步深度增强阶段 |
+| `TRIAGE_ADVERSARIAL_CHECK` | `true` | 开启高影响研判结论（`malicious` 或高危告警的高置信 `benign`）的独立干净上下文对抗复核（Fail-Closed，防间接提示词注入） |
 | `SOLARIS_DATA_DIR` | `./data/solaris`（容器内 `/var/lib/openxdr/solaris`） | Solaris 持久会话卷目录（存放分支状态、TaskBoard 与工具大产物 `artifacts/`），单机部署请挂载持久化卷 |
 | `SOLARIS_SESSION_TTL_DAYS` | `14` | 已归档 Solaris 会话目录保留天数（最少 1 天），到期由 `janitor/aisessions.go` 清理 |
 | `SOLARIS_SESSION_MAX_MB` | `2048` | 单节点 `SOLARIS_DATA_DIR` 会话存储软上限（MiB），超出按 LRU 回收已结束会话 |
@@ -49,10 +50,10 @@ ask_controller 向自治总控提问归属、授权、策略、权限类问题�
 
 - **Orchestrator Copilot（唯一对话接待入口）**：前端不再维护独立 `/chat` 对话页或直接向各细分后台任务会话发言，而是统一通过底部悬浮式 Copilot 与当前组的 Orchestrator 会话（`GET /api/copilot/active`）协作。进入安全事件、运维待办、任务运行、资产详情或总控提问页时，发送框自动附着当前页面上下文标签（可手动解绑），发送消息时由后端按权限注入摘要上下文；支持点击外部区域自动收起与全屏展开。
 - **草稿优先与只读留痕**：收紧 AI 触发入口——移除安全事件/运维待办列表行内 `AI` 按钮，日志抽屉 AI 解读改为手动触发，Copilot 快捷提问与批量转交均先填入输入框并携带对象 ID，由人工确认后再发送；历史/任务运行会话通过 `SessionRecordLink` 在原位只读抽屉查看执行记录与工具产物。
-- **两阶段研判与修订链（`VerdictRevision`）**：事件研判支持快速初判 + 异步深度增强（`TRIAGE_ASYNC_ENRICHMENT`）与证据完整度门禁（`TRIAGE_COMPLETION_GATE`），每次研判、增强或人工追问落库都在事务内对 `Incident` 加 `FOR UPDATE` 行锁写入不可变修订记录，并严守 `ManualLock` 红线（Copilot 调度工具禁止覆盖人工接管/锁定）。
-- **L1' 策略与 L2/L3 技能库（`server/internal/aiskills`）**：支持在控制台维护全局/组级 AI 策略（`AIPolicy`）与按需技能（`AISkill`），经 NATS 向集群各节点原子热同步到本地技能目录；全局策略与技能写操作限全局 `admin`，组级策略由对应组 `admin` 维护。
+- **两阶段研判、优先级队列与修订链（`VerdictRevision`）**：待研判新事件队列按「最高告警级别 + 核心资产重要度」降序优先调度（同分按创建先后），高危/核心资产入侵事件自动插队优先于低危扫描积压；支持快速初判 + 异步深度增强（`TRIAGE_ASYNC_ENRICHMENT`）、Fail-Closed 证据完整度门禁（`TRIAGE_COMPLETION_GATE`，复用 `RunSafeProbe` 缓存亲和与工具禁用兜底重试）以及高影响结论独立干净上下文对抗复核（`TRIAGE_ADVERSARIAL_CHECK`）；复合事件与异步增强在创建会话时自动预填 `InitialTasks` 排查看板；每次研判、增强或人工追问落库都在事务内对 `Incident` 加 `FOR UPDATE` 行锁写入不可变修订记录，并严守 `ManualLock` 红线（Copilot 调度工具禁止覆盖人工接管/锁定）。
+- **L1' 策略隔离、L2 技能钉选与两阶段 Provider 热更新（`server/internal/aiskills`、`airuntime`）**：支持在控制台维护全局/组级 AI 策略（`AIPolicy`）与按需技能（`AISkill`），经 NATS 向集群各节点原子热同步到本地技能目录；`AllowedSkills` 严格限定为 `domains/*` 与 `custom/*`；`group:<uuid>` 组级策略在 `agentchat` 与单组 `triage` 会话中严格按资产组隔离生效（跨组事件不混入任何单组策略）；研判与运维跟进任务按资产系统/容器/待办特征确定性钉选对应 L2 Skill；模型服务商热更新采用两阶段「Union → Prune」机制，在途会话继续保留旧服务商及凭据直至结束后自动回收清理。
 - **实时可观测性与脱敏**：顶栏 `LiveAgentBar` 订阅 `GET /api/ai/events` SSE 展示活跃代理运行态及从 Go `BuildInfo` 动态解析的 `solaris-agent` 版本（定时任务在顶栏仅汇总运行数量，实时分段进度条、看板、并行子巡检员与步骤详情下沉至定时任务页各自任务卡片中）；`trace`、工具 `artifacts` 与实时遥测命令摘要均经过统一的敏感凭据脱敏（Bearer/Basic、Cookie/Set-Cookie、PEM 私钥、URL 凭据与常见 API Key）。
-- **事件流隔离与断流恢复（`airuntime/watch.go`）**：进程内 `AgentServer` 默认启用大容量 WatchStream（2048 条 / 8 MiB）与无损因果屏障 `delta` 合并；结构化审计、探测、事件研判、异步增强与定时任务均通过 `ExcludeTypes: ["delta"]` 在 Solaris 内核源头跳过逐字流帧，仅交互式 Copilot 对话保留逐字流；五维用量写入 `ai_usages` 走有界异步队列解耦事件消费循环；即使极端情况下仍触发 `503 slow-observer`，监听循环也会不中断底层轮次、自动重建订阅并与持久化 Turn 记录对账终态。
+- **统一轮次执行、L0–L4 缓存分层与断流恢复（`airuntime/turn_runner.go`、`watch.go`）**：所有 Solaris 轮次统一由 `airuntime.RunTurn` 驱动——权威终态严格取自 `WhenConversationIdle` + `InspectTurnOutcome`，WatchStream 在独立协程消费并自动处理 `503 slow-observer` 重建订阅、`attempt_retry` 流式草稿重置、`conversation_binding` 模型同步与 `UsageLedger.Reconcile` 尾部残余用量持久化；进程内 `AgentServer` 默认启用大容量 WatchStream（2048 条 / 8 MiB）与无损因果屏障 `delta` 合并，后台任务与研判通过 `ExcludeTypes: ["delta"]` 在内核源头跳过逐字帧；`agentchat` 严格分离静态 L0 系统提示与 L4 差量环境快照（按内容签名去重），并经 `Session.SetOverrides` 按实时运行能力（`RESPONSE_ENABLED`、`SANDBOX_URL`、组只读查询身份）动态隐藏不可用工具。
 
 ## 结案建议
 
@@ -160,7 +161,7 @@ Ent 实体字段采用 snake_case（例如 `group_id`、`created_at`）。
 剩余时间少于 `3 × 单轮 + 1 分钟` 就进入优雅收尾，至少留 3 分钟（运行期限很短时取五分之一），至多留运行期限的一半。
 单轮耗时是 assistant 消息相对上一条消息（提问或最后一个工具结果）的间隔，取最近 5 轮里最慢的一轮；
 工具执行（等审批、长命令）落在 assistant 与其后的工具结果之间，不计入。
-在 Solaris 运行时下，时间预算临近时不再强杀进程重跑历史，而是直接在当前运行会话中通过 `Steer` 注入 `BehaviorTools(["report"])` + `BehaviorAllowAskUser(false)` 与收尾指令（原地保留前缀 KV 缓存），要求任务会话提交 `report`、对话会话直接给出文字总结，并在持久对话的后续新轮次自动恢复完整工具集；仅当仍命中 `max_turns` 或 `length` 截断时，再走原有兜底收尾轮次。
+在 Solaris 运行时下，时间预算临近时不再强杀进程重跑历史，而是直接在当前运行会话中通过 `Steer` 原地收窄工具集并注入收尾指令（原地保留前缀 KV 缓存）：定时任务收窄为 `BehaviorTools(["report"])` 要求提交 `report`；交互对话收窄为 `BehaviorTools([])` 清空全部业务工具（宿主层同步硬拦截新建工具调用，避免意外写入 `reports`）要求直接给出文字总结，并在持久对话的后续新轮次自动恢复完整工具集；仅当仍命中 `max_turns` 或 `length` 截断时，再走原有兜底收尾轮次。
 截止时已在提交的 `report` 调用不随期限取消，在 15 秒宽限内写完。
 停止只终止推理与审批等待，已下发的命令不会因此撤销。
 同一会话只允许一个 running 请求；失败会话不自动重试，需检查命令记录后另建会话。

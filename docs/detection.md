@@ -906,8 +906,9 @@ POST /api/commands → Hub.Issue 落 command 行并发往 agent 指令通道
 | `NOTIFY_TRIAGE_WAIT_MINUTES` | max(30, 2×`AI_TIMEOUT_SECONDS`/60) | 通知等研判结论最多多久，到点没结论照推 |
 | `AI_INTERVAL_SECONDS` | `30` | 研判批次周期 |
 | `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` | 已研判 incident 又并入普通新证据时，距上次研判至少隔多久才重研判；升级类不等 |
-| `TRIAGE_COMPLETION_GATE` | `true` | 开启事件研判证据完整度门禁，缺证时在轮内退回补充调查 |
+| `TRIAGE_COMPLETION_GATE` | `true` | 开启事件研判证据完整度门禁（Fail-Closed），缺证时在轮内退回补充调查 |
 | `TRIAGE_ASYNC_ENRICHMENT` | `true` | 开启两阶段研判的异步深度增强阶段 |
+| `TRIAGE_ADVERSARIAL_CHECK` | `true` | 开启高影响研判结论的独立干净上下文对抗复核（Fail-Closed） |
 | `SOLARIS_DATA_DIR` | `./data/solaris` | 进程内 Solaris AI 运行时持久会话目录（详见 [ai-runtime.md](ai-runtime.md#配置)） |
 | `SOLARIS_SESSION_TTL_DAYS` / `SOLARIS_SESSION_MAX_MB` | `14` / `2048` | 已结束 Solaris 会话目录保留天数与节点存储软上限（MiB） |
 | `RESPONSE_ENABLED` | `false` | 响应处置总开关 |
