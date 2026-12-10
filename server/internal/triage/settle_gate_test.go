@@ -3,6 +3,7 @@ package triage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -408,4 +409,36 @@ func TestCompletionGateFailClosedAndToolDisabledRetry(t *testing.T) {
 			})
 		}
 	})
+}
+
+// minor 只是措辞瑕疵，按通过：不打回、不降级；只有 blocking 才打回。
+func TestCompletionGateMinorPasses(t *testing.T) {
+	for _, pass := range []bool{true, false} {
+		sid := fmt.Sprintf("gate-minor-%v", pass)
+		active := &activeTriageSession{timing: &runTiming{}, hasHighSeverity: true}
+		activeTriageSessions.Store(sid, active)
+		dec, err := triageEvidenceSettleGate(t.Context(), solarisagent.TurnSettleContext{
+			SessionID:      sid,
+			ConversationID: solarisagent.RootConversationID,
+			Candidate: solarisagent.SettleCandidate{Output: map[string]any{
+				"verdict": "malicious", "confidence": 90.0, "summary": "反弹 shell", "kill_chain": []any{},
+				"action_codes": []any{"review_response"},
+			}},
+			Probe: func(_ context.Context, _ solarisagent.SettleProbeOptions) (*solarisagent.SettleProbeResult, error) {
+				return &solarisagent.SettleProbeResult{Output: map[string]any{
+					"pass": pass, "severity": "minor", "findings": []any{"措辞可更精确"}, "reason": "仅措辞瑕疵",
+				}}, nil
+			},
+		})
+		activeTriageSessions.Delete(sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dec.Action != solarisagent.SettleActionSettle || dec.NormalizedOutput != nil {
+			t.Fatalf("pass=%v minor 应直接放行，实际 %+v", pass, dec)
+		}
+		if ga := active.getGateAudit(); ga == nil || ga.Status != "passed" {
+			t.Fatalf("pass=%v minor 审计应为 passed: %+v", pass, ga)
+		}
+	}
 }
