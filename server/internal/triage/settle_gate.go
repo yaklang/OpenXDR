@@ -35,6 +35,7 @@ var gateAuditSchema = map[string]any{
 		},
 		"reason": map[string]any{
 			"type":        "string",
+			"minLength":   1,
 			"description": "一句话总结门控审查结论",
 		},
 	},
@@ -141,7 +142,8 @@ func triageEvidenceSettleGate(ctx context.Context, settleCtx solarisagent.TurnSe
 
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 
-	if auditRes.Pass && auditRes.Severity != "blocking" {
+	// 只有 blocking 才打回：minor 是措辞瑕疵，按通过（解析阶段已拒绝 pass=true 与 blocking 自相矛盾的输出）
+	if auditRes.Severity != "blocking" {
 		active.setGateAudit(&airuntime.TraceGateAudit{
 			Stage:    "triage",
 			Status:   "passed",
@@ -236,7 +238,8 @@ func enrichmentEvidenceSettleGate(ctx context.Context, settleCtx solarisagent.Tu
 		return reject(probeErr.Error(), nil)
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	if auditRes.Pass && auditRes.Severity != "blocking" {
+	// 只有 blocking 才打回：minor 是措辞瑕疵，按通过（解析阶段已拒绝 pass=true 与 blocking 自相矛盾的输出）
+	if auditRes.Severity != "blocking" {
 		active.setGateAudit(&airuntime.TraceGateAudit{
 			Stage:    "enrichment",
 			Status:   "passed",
