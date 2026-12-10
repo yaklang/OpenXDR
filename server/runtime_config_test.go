@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
 	"maps"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"openxdr/server/internal/agentchat"
 	"openxdr/server/internal/aiconf"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/authentik"
+	"openxdr/server/internal/triage"
 )
 
 func TestAuthentikResponseConfiguration(t *testing.T) {
@@ -97,6 +102,65 @@ func TestImportModelConfiguration(t *testing.T) {
 			url, model, key := llm.Endpoint()
 			if url != cfg.BaseURL || model != tc.want || key != cfg.APIKey || !llm.NoThinking || llm.MaxTokens != 16384 {
 				t.Fatalf("导入模型配置异常，地址 %q，模型 %q", url, model)
+			}
+		})
+	}
+}
+
+func TestUsageQueueCloseAndWaitCancelsInFlightAndIsIdempotent(t *testing.T) {
+	started := make(chan struct{})
+	var finished atomic.Bool
+	q := newUsageQueue(func(ctx context.Context, _ airuntime.UsageEvent) {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(20 * time.Millisecond)
+		finished.Store(true)
+	})
+	q.push(airuntime.UsageEvent{Feature: "triage", Model: "m1", Input: 10}, "triage")
+	<-started
+	q.closeAndWait(20 * time.Millisecond)
+	if !finished.Load() {
+		t.Fatal("closeAndWait 返回时在途落库协程尚未退出，可能与 client.Close 并发")
+	}
+	// 重复调用必须幂等、不能二次关闭 channel panic
+	q.closeAndWait(10 * time.Millisecond)
+}
+
+func TestTriageAndAgentChatShareRuntimeWithoutAskControllerCollision(t *testing.T) {
+	orders := []struct {
+		name  string
+		first func(*airuntime.Runtime) error
+		then  func(*airuntime.Runtime) error
+	}{
+		{"triage_then_agentchat", triage.EnsureSolarisSurface, agentchat.EnsureSolarisSurface},
+		{"agentchat_then_triage", agentchat.EnsureSolarisSurface, triage.EnsureSolarisSurface},
+	}
+	for _, tc := range orders {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, err := airuntime.New(airuntime.Options{
+				DataDir: t.TempDir(),
+				Config: func(context.Context) airuntime.Config {
+					return airuntime.Config{
+						BaseURL: "http://127.0.0.1:11434/v1",
+						Model:   "triage-model",
+						PiModel: "pi-model",
+					}
+				},
+			})
+			if err != nil {
+				t.Fatalf("airuntime.New: %v", err)
+			}
+			defer func() { _ = rt.Close(context.Background()) }()
+
+			// 无论先后注册顺序，triage 与 agentchat 都能和平共存在同一 Runtime 上，ask_controller 走共享会话路由器
+			if err := tc.first(rt); err != nil {
+				t.Fatalf("first surface: %v", err)
+			}
+			if err := tc.then(rt); err != nil {
+				t.Fatalf("second surface: %v", err)
+			}
+			if _, err := rt.SyncConfig(t.Context()); err != nil {
+				t.Fatalf("SyncConfig after both surfaces: %v", err)
 			}
 		})
 	}
