@@ -441,6 +441,40 @@ func computeCatalogFingerprint(cat Catalog) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// withRotatedCreds 返回结构不变、密钥取自 fresh 的目录副本：热更新失败回滚结构时，
+// 对 id、baseUrl、type 与 credentialRef 都没变的服务商沿用新密钥，不把已轮换的密钥退回旧值。
+func (c Catalog) withRotatedCreds(fresh Catalog) Catalog {
+	freshByID := make(map[string]map[string]any, len(fresh.Providers))
+	for _, p := range fresh.Providers {
+		if id, _ := p["id"].(string); id != "" {
+			freshByID[id] = p
+		}
+	}
+	out := c
+	out.creds = maps.Clone(c.creds)
+	for _, p := range c.Providers {
+		id, _ := p["id"].(string)
+		fp, ok := freshByID[id]
+		if !ok || p["baseUrl"] != fp["baseUrl"] || p["type"] != fp["type"] {
+			continue
+		}
+		ref := providerCredRef(p)
+		if ref == "" || ref != providerCredRef(fp) {
+			continue
+		}
+		if ce, ok := fresh.creds[ref]; ok {
+			out.creds[ref] = ce
+		}
+	}
+	return out
+}
+
+func providerCredRef(p map[string]any) string {
+	auth, _ := p["auth"].(map[string]any)
+	ref, _ := auth["credentialRef"].(string)
+	return ref
+}
+
 func cloneProviderMap(p map[string]any) map[string]any {
 	out := make(map[string]any, len(p))
 	for k, v := range p {

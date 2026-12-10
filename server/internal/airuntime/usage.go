@@ -2,6 +2,9 @@ package airuntime
 
 import (
 	"cmp"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 )
@@ -49,11 +52,13 @@ type UsageEvent struct {
 	ConversationID string
 	TurnID         string
 	Status         string
-	Input          int64
-	Output         int64
-	CacheRead      int64
-	CacheWrite     int64
-	Reasoning      int64
+	// Calls 本条记录涵盖的模型调用次数：流上单次调用为 1，对账补记按模型聚合为缺口内的调用数。
+	Calls      int64
+	Input      int64
+	Output     int64
+	CacheRead  int64
+	CacheWrite int64
+	Reasoning  int64
 }
 
 // UsageSink 用量观察回调（落库或上报指标）。
@@ -78,6 +83,7 @@ func ParseWatchUsageEvent(ev solarisagent.WatchEvent, feature, sessionID string)
 		ConversationID: strField(ev, "conversationId"),
 		TurnID:         strField(ev, "turnId"),
 		Status:         strField(ev, "status"),
+		Calls:          1,
 		Input:          int64Field(usageMap, "input"),
 		Output:         int64Field(usageMap, "output"),
 		CacheRead:      int64Field(usageMap, "cacheRead"),
@@ -88,4 +94,50 @@ func ParseWatchUsageEvent(ev solarisagent.WatchEvent, feature, sessionID string)
 		return UsageEvent{}, false
 	}
 	return ue, true
+}
+
+// probeClaimTTL 探针用量归属的保留时长，远长于单次探针请求，过期即清理。
+const probeClaimTTL = 30 * time.Minute
+
+// probeUsageClaims 按 (会话, requestRef) 记录探针用量由谁记账。
+// 外部 RunSafeProbe 与同一会话上正在跑的 RunTurn 都能看到同一次探针的用量（前者拿返回值，后者从事件流），
+// 谁先认领谁记，另一方跳过，保证只记一次；轮次内部的结束自检探针没人抢，照旧由 RunTurn 记。
+type probeUsageClaims struct {
+	mu     sync.Mutex
+	seq    atomic.Uint64
+	claims map[string]probeClaim
+}
+
+type probeClaim struct {
+	owner uint64
+	at    time.Time
+}
+
+// newOwner 分配一个认领方标识（每次 RunTurn / RunSafeProbe 调用一个）。
+func (c *probeUsageClaims) newOwner() uint64 {
+	return c.seq.Add(1)
+}
+
+// claim 认领一次探针请求的用量；未被认领或已归 owner 时返回 true。requestRef 为空无法去重，按可记处理。
+func (c *probeUsageClaims) claim(sessionID, requestRef string, owner uint64) bool {
+	if requestRef == "" {
+		return true
+	}
+	key := sessionID + "\x00" + requestRef
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cur, ok := c.claims[key]; ok {
+		return cur.owner == owner
+	}
+	if c.claims == nil {
+		c.claims = map[string]probeClaim{}
+	}
+	for k, v := range c.claims {
+		if now.Sub(v.at) > probeClaimTTL {
+			delete(c.claims, k)
+		}
+	}
+	c.claims[key] = probeClaim{owner: owner, at: now}
+	return true
 }

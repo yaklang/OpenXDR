@@ -101,6 +101,20 @@ func (_c *AIUsageCreate) SetNillableReasoning(v *int) *AIUsageCreate {
 	return _c
 }
 
+// SetCalls sets the "calls" field.
+func (_c *AIUsageCreate) SetCalls(v int) *AIUsageCreate {
+	_c.mutation.SetCalls(v)
+	return _c
+}
+
+// SetNillableCalls sets the "calls" field if the given value is not nil.
+func (_c *AIUsageCreate) SetNillableCalls(v *int) *AIUsageCreate {
+	if v != nil {
+		_c.SetCalls(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *AIUsageCreate) SetID(v uuid.UUID) *AIUsageCreate {
 	_c.mutation.SetID(v)
@@ -166,6 +180,10 @@ func (_c *AIUsageCreate) defaults() {
 		v := aiusage.DefaultReasoning
 		_c.mutation.SetReasoning(v)
 	}
+	if _, ok := _c.mutation.Calls(); !ok {
+		v := aiusage.DefaultCalls
+		_c.mutation.SetCalls(v)
+	}
 	if _, ok := _c.mutation.ID(); !ok {
 		v := aiusage.DefaultID()
 		_c.mutation.SetID(v)
@@ -197,6 +215,9 @@ func (_c *AIUsageCreate) check() error {
 	}
 	if _, ok := _c.mutation.Reasoning(); !ok {
 		return &ValidationError{Name: "reasoning", err: errors.New(`ent: missing required field "AIUsage.reasoning"`)}
+	}
+	if _, ok := _c.mutation.Calls(); !ok {
+		return &ValidationError{Name: "calls", err: errors.New(`ent: missing required field "AIUsage.calls"`)}
 	}
 	return nil
 }
@@ -264,6 +285,10 @@ func (_c *AIUsageCreate) createSpec() (*AIUsage, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Reasoning(); ok {
 		_spec.SetField(aiusage.FieldReasoning, field.TypeInt, value)
 		_node.Reasoning = value
+	}
+	if value, ok := _c.mutation.Calls(); ok {
+		_spec.SetField(aiusage.FieldCalls, field.TypeInt, value)
+		_node.Calls = value
 	}
 	return _node, _spec
 }

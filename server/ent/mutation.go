@@ -3681,6 +3681,8 @@ type AIUsageMutation struct {
 	addcache_write *int
 	reasoning      *int
 	addreasoning   *int
+	calls          *int
+	addcalls       *int
 	clearedFields  map[string]struct{}
 	done           bool
 	oldValue       func(context.Context) (*AIUsage, error)
@@ -4179,6 +4181,62 @@ func (m *AIUsageMutation) ResetReasoning() {
 	m.addreasoning = nil
 }
 
+// SetCalls sets the "calls" field.
+func (m *AIUsageMutation) SetCalls(i int) {
+	m.calls = &i
+	m.addcalls = nil
+}
+
+// Calls returns the value of the "calls" field in the mutation.
+func (m *AIUsageMutation) Calls() (r int, exists bool) {
+	v := m.calls
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCalls returns the old "calls" field's value of the AIUsage entity.
+// If the AIUsage object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AIUsageMutation) OldCalls(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCalls is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCalls requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCalls: %w", err)
+	}
+	return oldValue.Calls, nil
+}
+
+// AddCalls adds i to the "calls" field.
+func (m *AIUsageMutation) AddCalls(i int) {
+	if m.addcalls != nil {
+		*m.addcalls += i
+	} else {
+		m.addcalls = &i
+	}
+}
+
+// AddedCalls returns the value that was added to the "calls" field in this mutation.
+func (m *AIUsageMutation) AddedCalls() (r int, exists bool) {
+	v := m.addcalls
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCalls resets all changes to the "calls" field.
+func (m *AIUsageMutation) ResetCalls() {
+	m.calls = nil
+	m.addcalls = nil
+}
+
 // Where appends a list predicates to the AIUsageMutation builder.
 func (m *AIUsageMutation) Where(ps ...predicate.AIUsage) {
 	m.predicates = append(m.predicates, ps...)
@@ -4213,7 +4271,7 @@ func (m *AIUsageMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AIUsageMutation) Fields() []string {
-	fields := make([]string, 0, 8)
+	fields := make([]string, 0, 9)
 	if m.ts != nil {
 		fields = append(fields, aiusage.FieldTs)
 	}
@@ -4237,6 +4295,9 @@ func (m *AIUsageMutation) Fields() []string {
 	}
 	if m.reasoning != nil {
 		fields = append(fields, aiusage.FieldReasoning)
+	}
+	if m.calls != nil {
+		fields = append(fields, aiusage.FieldCalls)
 	}
 	return fields
 }
@@ -4262,6 +4323,8 @@ func (m *AIUsageMutation) Field(name string) (ent.Value, bool) {
 		return m.CacheWrite()
 	case aiusage.FieldReasoning:
 		return m.Reasoning()
+	case aiusage.FieldCalls:
+		return m.Calls()
 	}
 	return nil, false
 }
@@ -4287,6 +4350,8 @@ func (m *AIUsageMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldCacheWrite(ctx)
 	case aiusage.FieldReasoning:
 		return m.OldReasoning(ctx)
+	case aiusage.FieldCalls:
+		return m.OldCalls(ctx)
 	}
 	return nil, fmt.Errorf("unknown AIUsage field %s", name)
 }
@@ -4352,6 +4417,13 @@ func (m *AIUsageMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetReasoning(v)
 		return nil
+	case aiusage.FieldCalls:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCalls(v)
+		return nil
 	}
 	return fmt.Errorf("unknown AIUsage field %s", name)
 }
@@ -4375,6 +4447,9 @@ func (m *AIUsageMutation) AddedFields() []string {
 	if m.addreasoning != nil {
 		fields = append(fields, aiusage.FieldReasoning)
 	}
+	if m.addcalls != nil {
+		fields = append(fields, aiusage.FieldCalls)
+	}
 	return fields
 }
 
@@ -4393,6 +4468,8 @@ func (m *AIUsageMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedCacheWrite()
 	case aiusage.FieldReasoning:
 		return m.AddedReasoning()
+	case aiusage.FieldCalls:
+		return m.AddedCalls()
 	}
 	return nil, false
 }
@@ -4436,6 +4513,13 @@ func (m *AIUsageMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddReasoning(v)
+		return nil
+	case aiusage.FieldCalls:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCalls(v)
 		return nil
 	}
 	return fmt.Errorf("unknown AIUsage numeric field %s", name)
@@ -4487,6 +4571,9 @@ func (m *AIUsageMutation) ResetField(name string) error {
 		return nil
 	case aiusage.FieldReasoning:
 		m.ResetReasoning()
+		return nil
+	case aiusage.FieldCalls:
+		m.ResetCalls()
 		return nil
 	}
 	return fmt.Errorf("unknown AIUsage field %s", name)

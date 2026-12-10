@@ -30,6 +30,8 @@ const (
 	FieldCacheWrite = "cache_write"
 	// FieldReasoning holds the string denoting the reasoning field in the database.
 	FieldReasoning = "reasoning"
+	// FieldCalls holds the string denoting the calls field in the database.
+	FieldCalls = "calls"
 	// Table holds the table name of the aiusage in the database.
 	Table = "ai_usages"
 )
@@ -45,6 +47,7 @@ var Columns = []string{
 	FieldCacheRead,
 	FieldCacheWrite,
 	FieldReasoning,
+	FieldCalls,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -66,6 +69,8 @@ var (
 	DefaultCacheWrite int
 	// DefaultReasoning holds the default value on creation for the "reasoning" field.
 	DefaultReasoning int
+	// DefaultCalls holds the default value on creation for the "calls" field.
+	DefaultCalls int
 	// DefaultID holds the default value on creation for the "id" field.
 	DefaultID func() uuid.UUID
 )
@@ -116,4 +121,9 @@ func ByCacheWrite(opts ...sql.OrderTermOption) OrderOption {
 // ByReasoning orders the results by the reasoning field.
 func ByReasoning(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldReasoning, opts...).ToFunc()
+}
+
+// ByCalls orders the results by the calls field.
+func ByCalls(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCalls, opts...).ToFunc()
 }

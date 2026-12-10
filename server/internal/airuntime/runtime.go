@@ -33,6 +33,13 @@ const (
 // DefaultAllowedSkills 全局默认允许模型按需发现的 Skill 路径白名单（排除非授权作用域，严禁通配 "*"）。
 var DefaultAllowedSkills = []string{"domains/*", "custom/*"}
 
+// SkillDiscoverable 报告 Skill ID 是否落在 DefaultAllowedSkills 内；不在白名单里的 Skill 建了也永远不会被模型发现。
+func SkillDiscoverable(skillID string) bool {
+	return slices.ContainsFunc(DefaultAllowedSkills, func(p string) bool {
+		return solarisagent.MatchSkillPattern(p, skillID)
+	})
+}
+
 // SolarisAgentVersion 动态从 Go 构建信息读取当前编译链接的 solaris-agent SDK 版本号（去除前导 v）。
 var SolarisAgentVersion = sync.OnceValue(func() string {
 	info, ok := debug.ReadBuildInfo()
@@ -135,6 +142,8 @@ type Runtime struct {
 	accessor  *LocalSessionAccessor
 	cooldown  *CooldownTracker
 	telemetry *TelemetryHub
+	// probeClaims 只读探针用量的记账归属，防止 RunSafeProbe 与同会话 RunTurn 的事件流各记一次。
+	probeClaims probeUsageClaims
 
 	// credMu 保护最新内存目录，供 ResolveCredential 在任何锁外并发安全读取。
 	credMu  sync.RWMutex
@@ -894,7 +903,8 @@ func (r *Runtime) ensureServer(ctx context.Context, extra []ExtraModel) (*solari
 			patch.RegisteredTools = r.collectToolsLocked()
 			patch.HasRegisteredTools = true
 		}
-		// UpdateSurface 期间先临时允许新旧凭据并存；若更新失败立即回滚 r.catalog，避免与 AgentServer 失步。
+		// UpdateSurface 期间先临时允许新旧凭据并存；若更新失败立即回滚 r.catalog 结构，避免与 AgentServer 失步。
+		// 回滚只退结构：同一服务商（id、baseUrl、type、credentialRef 都没变）的密钥沿用新值，不把已轮换的密钥退回去。
 		prevCat := r.appliedCatalog
 		r.credMu.Lock()
 		r.catalog = cat
@@ -902,9 +912,11 @@ func (r *Runtime) ensureServer(ctx context.Context, extra []ExtraModel) (*solari
 
 		res, err := r.server.UpdateSurface(ctx, patch)
 		if err != nil {
+			prevCat = prevCat.withRotatedCreds(freshCat)
 			r.credMu.Lock()
 			r.catalog = prevCat
 			r.credMu.Unlock()
+			r.appliedCatalog = prevCat
 			return nil, prevCat, fmt.Errorf("airuntime: 热更新 AI 模型与画像配置失败: %w", err)
 		}
 		r.surfaceFP = cat.Fingerprint()

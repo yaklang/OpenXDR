@@ -95,6 +95,11 @@ func Reasoning(v int) predicate.AIUsage {
 	return predicate.AIUsage(sql.FieldEQ(FieldReasoning, v))
 }
 
+// Calls applies equality check predicate on the "calls" field. It's identical to CallsEQ.
+func Calls(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldEQ(FieldCalls, v))
+}
+
 // TsEQ applies the EQ predicate on the "ts" field.
 func TsEQ(v time.Time) predicate.AIUsage {
 	return predicate.AIUsage(sql.FieldEQ(FieldTs, v))
@@ -463,6 +468,46 @@ func ReasoningLT(v int) predicate.AIUsage {
 // ReasoningLTE applies the LTE predicate on the "reasoning" field.
 func ReasoningLTE(v int) predicate.AIUsage {
 	return predicate.AIUsage(sql.FieldLTE(FieldReasoning, v))
+}
+
+// CallsEQ applies the EQ predicate on the "calls" field.
+func CallsEQ(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldEQ(FieldCalls, v))
+}
+
+// CallsNEQ applies the NEQ predicate on the "calls" field.
+func CallsNEQ(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldNEQ(FieldCalls, v))
+}
+
+// CallsIn applies the In predicate on the "calls" field.
+func CallsIn(vs ...int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldIn(FieldCalls, vs...))
+}
+
+// CallsNotIn applies the NotIn predicate on the "calls" field.
+func CallsNotIn(vs ...int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldNotIn(FieldCalls, vs...))
+}
+
+// CallsGT applies the GT predicate on the "calls" field.
+func CallsGT(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldGT(FieldCalls, v))
+}
+
+// CallsGTE applies the GTE predicate on the "calls" field.
+func CallsGTE(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldGTE(FieldCalls, v))
+}
+
+// CallsLT applies the LT predicate on the "calls" field.
+func CallsLT(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldLT(FieldCalls, v))
+}
+
+// CallsLTE applies the LTE predicate on the "calls" field.
+func CallsLTE(v int) predicate.AIUsage {
+	return predicate.AIUsage(sql.FieldLTE(FieldCalls, v))
 }
 
 // And groups predicates with the AND operator between them.

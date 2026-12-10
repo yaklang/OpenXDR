@@ -223,6 +223,10 @@ func init() {
 	aiusageDescReasoning := aiusageFields[8].Descriptor()
 	// aiusage.DefaultReasoning holds the default value on creation for the reasoning field.
 	aiusage.DefaultReasoning = aiusageDescReasoning.Default.(int)
+	// aiusageDescCalls is the schema descriptor for calls field.
+	aiusageDescCalls := aiusageFields[9].Descriptor()
+	// aiusage.DefaultCalls holds the default value on creation for the calls field.
+	aiusage.DefaultCalls = aiusageDescCalls.Default.(int)
 	// aiusageDescID is the schema descriptor for id field.
 	aiusageDescID := aiusageFields[0].Descriptor()
 	// aiusage.DefaultID holds the default value on creation for the id field.

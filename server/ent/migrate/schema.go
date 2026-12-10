@@ -159,6 +159,7 @@ var (
 		{Name: "cache_read", Type: field.TypeInt, Default: 0},
 		{Name: "cache_write", Type: field.TypeInt, Default: 0},
 		{Name: "reasoning", Type: field.TypeInt, Default: 0},
+		{Name: "calls", Type: field.TypeInt, Default: 1},
 	}
 	// AiUsagesTable holds the schema information for the "ai_usages" table.
 	AiUsagesTable = &schema.Table{

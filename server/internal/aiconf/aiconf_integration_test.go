@@ -203,6 +203,9 @@ func TestUsage(t *testing.T) {
 
 	// 记录器写一行，等同平台调用
 	Recorder(db, "annotate")("m2", 4, 4)
+	// 断流对账补记：一行聚合 7 次调用，调用数按 calls 求和；calls 传 0 也至少记一次
+	Record5D(db, "explain", "m3", 70, 7, 0, 0, 0, 7)
+	Record5D(db, "explain", "m3", 1, 1, 0, 0, 0, 0)
 
 	ov, err := Usage(ctx, sqlDB, 30, "Asia/Shanghai")
 	if err != nil {
@@ -218,6 +221,7 @@ func TestUsage(t *testing.T) {
 		"task/pi-task":     {Day: day, Feature: "task", Model: "pi-task", Input: 1, Output: 1, Calls: 1},
 		"triage/m1":        {Day: day, Feature: "triage", Model: "m1", Input: 15, Output: 3, Calls: 2},
 		"annotate/m2":      {Day: day, Feature: "annotate", Model: "m2", Input: 4, Output: 4, Calls: 1},
+		"explain/m3":       {Day: day, Feature: "explain", Model: "m3", Input: 71, Output: 8, Calls: 8},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("聚合行数 %d, want %d: %+v", len(got), len(want), ov.Rows)
@@ -323,5 +327,42 @@ func TestThreatBookSaveViewReset(t *testing.T) {
 	}
 	if s.Get(ctx).ThreatBookKey != "environment-secret" {
 		t.Fatal("重置后应使用环境变量")
+	}
+}
+
+// 只改上下文窗口时：沿用环境变量默认最大输出的不落库（运行时按半窗夹紧），库里存过的才对齐成可见值
+func TestSaveContextWindowKeepsInheritedMaxOutput(t *testing.T) {
+	ctx, db := testdb.New(t)
+	def := Config{ContextWindow: 32_768, MaxOutputTokens: 32_768}
+	s := &Store{DB: db, Default: def}
+	if err := s.Save(ctx, Patch{ContextWindow: ptr(40_960)}); err != nil {
+		t.Fatalf("界面可见值 16384 在新窗口一半内，应允许保存: %v", err)
+	}
+	raw, err := s.load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.MaxOutputTokens != nil {
+		t.Fatalf("没存过最大输出时不应把默认值写进库，实际 %d", *raw.MaxOutputTokens)
+	}
+	if got := s.Get(ctx).EffectiveMaxOutputTokens(); got != 20_480 {
+		t.Fatalf("运行时应按新窗口一半夹紧环境变量默认值，实际 %d", got)
+	}
+	if err := s.Save(ctx, Patch{ContextWindow: ptr(16_384)}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("新窗口一半小于界面可见值时仍应拒绝，实际 %v", err)
+	}
+
+	// 库里显式存过超界值：沿用原行为对齐成界面可见值落库
+	db.Setting.UpdateOneID(settingKey).SetValue(json.RawMessage(`{"contextWindow":32768,"maxOutputTokens":32768}`)).ExecX(ctx)
+	stored := &Store{DB: db, Default: def}
+	if err := stored.Save(ctx, Patch{ContextWindow: ptr(40_960)}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = stored.load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.MaxOutputTokens == nil || *raw.MaxOutputTokens != 16_384 {
+		t.Fatalf("库里存过的最大输出应对齐为可见值 16384，实际 %v", raw.MaxOutputTokens)
 	}
 }
