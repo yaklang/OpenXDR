@@ -133,7 +133,7 @@ func TestAgentChatGroupPolicyIsolationAndDeterministicSkillPinning(t *testing.T)
 	var seq int
 	_, err = svc.runWithSolaris(t.Context(), sessA, piruntime.Request{
 		Model:        "chat-skill",
-		SystemPrompt: "基础提示。\n" + svc.groupPolicyFor(groupA),
+		SystemPrompt: "基础提示。",
 		Prompt:       "检查待办",
 		Tools:        []piruntime.Tool{{Name: "report"}},
 	}, func(context.Context, string, json.RawMessage) (string, error) {
@@ -169,7 +169,7 @@ func TestAgentChatGroupPolicyIsolationAndDeterministicSkillPinning(t *testing.T)
 		t.Fatalf("Solaris 会话未确定性钉选 domains/ops-remediation，实际 loadedSkills=%v", loaded)
 	}
 
-	// 验证 Group B 会话绝不包含 Group A 策略文本
+	// 组 L1' 策略经 Service.request 的真实注入与隔离见 TestGroupPolicyInjectedThroughRequest（需数据库）
 	sessB := &ent.AgentSession{
 		ID:        uuid.New(),
 		Kind:      "chat",
@@ -180,7 +180,7 @@ func TestAgentChatGroupPolicyIsolationAndDeterministicSkillPinning(t *testing.T)
 	}
 	_, err = svc.runWithSolaris(t.Context(), sessB, piruntime.Request{
 		Model:        "chat-skill",
-		SystemPrompt: "基础提示。" + svc.groupPolicyFor(groupB),
+		SystemPrompt: "基础提示。",
 		Prompt:       "你好",
 		Tools:        []piruntime.Tool{{Name: "memories"}},
 	}, func(context.Context, string, json.RawMessage) (string, error) {
@@ -195,13 +195,7 @@ func TestAgentChatGroupPolicyIsolationAndDeterministicSkillPinning(t *testing.T)
 	if len(sysPrompts) != 2 {
 		t.Fatalf("期望 2 次模型请求，实际 %d", len(sysPrompts))
 	}
-	if !strings.Contains(sysPrompts[0], "GROUP_A_ONLY_SENTINEL_RULE") {
-		t.Errorf("Group A 请求未包含其专属 L1' 策略")
-	}
 	if !strings.Contains(sysPrompts[0], "运维待办与主机健康排查手册") {
 		t.Errorf("Group A ops-followup 会话未注入钉选的 domains/ops-remediation 正文")
-	}
-	if strings.Contains(sysPrompts[1], "GROUP_A_ONLY_SENTINEL_RULE") {
-		t.Errorf("Group B 请求泄露了 Group A 策略！")
 	}
 }

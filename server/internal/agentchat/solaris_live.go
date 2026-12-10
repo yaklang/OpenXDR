@@ -47,6 +47,40 @@ type liveChatSession struct {
 	wrappingUp          bool
 	subs                map[chan LiveEvent]struct{}
 	closed              bool
+
+	// steerMu 串起轮次派发、收尾 Steer 与用户手动纠偏：turnActive 只在根对话有在途轮次时为真，
+	// 空闲时注入 Steer 会退化成 FollowUp 拉起幽灵轮次，所以三条路径都先在这把锁下看它。
+	steerMu    sync.Mutex
+	turnActive bool
+}
+
+// errSteerTurnEnded 本轮已经结束（或尚未派发），中途纠偏没有可注入的轮次。
+var errSteerTurnEnded = errors.New("本轮已结束，请直接发送新消息")
+
+// setTurnActive 在 steerMu 下更新轮次状态。
+func (l *liveChatSession) setTurnActive(active bool) {
+	l.steerMu.Lock()
+	l.turnActive = active
+	l.steerMu.Unlock()
+}
+
+// steer 仅在根对话轮次仍在进行时注入用户纠偏，否则返回 errSteerTurnEnded。
+func (l *liveChatSession) steer(ctx context.Context, text string) error {
+	l.steerMu.Lock()
+	defer l.steerMu.Unlock()
+	if !l.turnActive {
+		return errSteerTurnEnded
+	}
+	l.mu.Lock()
+	conv := l.conv
+	l.mu.Unlock()
+	if conv == nil {
+		return errors.New("会话尚未就绪，请稍后重试")
+	}
+	steerCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err := conv.SteerMessage(steerCtx, text)
+	return err
 }
 
 func newLiveChatSession(session *ent.AgentSession, solarisID, model string, sess *solarisagent.Session, conv *solarisagent.ConversationHandle) *liveChatSession {
@@ -338,13 +372,7 @@ func (s *Service) Steer(ctx context.Context, id uuid.UUID, u *ent.User, text str
 		return errors.New("会话当前未在运行，请直接发送消息")
 	}
 	live := raw.(*liveChatSession)
-	live.mu.Lock()
-	conv := live.conv
-	live.mu.Unlock()
-	if conv == nil {
-		return errors.New("会话尚未就绪，请稍后重试")
-	}
-	if _, err := conv.SteerMessage(ctx, text); err != nil {
+	if err := live.steer(ctx, text); err != nil {
 		return err
 	}
 	live.broadcast(LiveEvent{
