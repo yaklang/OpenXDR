@@ -20,10 +20,18 @@ func Recorder(db *ent.Client, feature string) func(model string, input, output i
 
 // Record5D 记录五维模型用量（input / output / cacheRead / cacheWrite / reasoning）。
 func Record5D(db *ent.Client, feature, model string, input, output, cacheRead, cacheWrite, reasoning int) {
+	Record5DContext(context.Background(), db, feature, model, input, output, cacheRead, cacheWrite, reasoning)
+}
+
+// Record5DContext 带可取消父上下文记录五维模型用量，供优雅停机在关闭 DB 连接前中止在途写入。
+func Record5DContext(parent context.Context, db *ent.Client, feature, model string, input, output, cacheRead, cacheWrite, reasoning int) {
 	if db == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	if err := db.AIUsage.Create().
 		SetFeature(feature).

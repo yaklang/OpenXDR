@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -113,11 +114,18 @@ func (c Config) EffectiveContextWindow() int {
 }
 
 // configuredMaxOutputTokens 返回归一化后、尚未按上下文窗口夹紧的最大输出（token）。
+// 历史版本留下的过小正值（如旧默认 4096）向上夹紧到 MinMaxOutputTokens，避免升级后静默跳变到 32768。
 func (c Config) configuredMaxOutputTokens() int {
-	if c.MaxOutputTokens >= MinMaxOutputTokens && c.MaxOutputTokens <= MaxMaxOutputTokens {
-		return c.MaxOutputTokens
+	if c.MaxOutputTokens <= 0 {
+		return DefaultMaxOutputTokens
 	}
-	return DefaultMaxOutputTokens
+	if c.MaxOutputTokens < MinMaxOutputTokens {
+		return MinMaxOutputTokens
+	}
+	if c.MaxOutputTokens > MaxMaxOutputTokens {
+		return MaxMaxOutputTokens
+	}
+	return c.MaxOutputTokens
 }
 
 // MaxOutputCap 上下文窗口能容纳的最大输出：窗口的一半。Solaris 留给输入的预算是
@@ -642,6 +650,16 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 		}
 	}
 	after := s.merge(raw)
+	// 若此前有效输出已因小窗口被夹紧（界面显示的是夹紧后的 EffectiveMaxOutputTokens），
+	// 且本次仅改了上下文窗口而未改最大输出，当界面可见值满足新窗口上限时自动对齐落库，
+	// 避免前端 diff 跳过未改动字段导致「所见合法却被后端旧未夹紧值拒绝」的表单死锁。
+	if p.ContextWindow != nil && p.MaxOutputTokens == nil && !slices.Contains(p.Reset, "maxOutputTokens") && before.MaxOutputClamped() &&
+		after.configuredMaxOutputTokens() > MaxOutputCap(after.EffectiveContextWindow()) {
+		if eff := before.EffectiveMaxOutputTokens(); eff >= MinMaxOutputTokens && eff <= MaxOutputCap(after.EffectiveContextWindow()) {
+			raw.MaxOutputTokens = new(eff)
+			after = s.merge(raw)
+		}
+	}
 	if err := checkConfigRelations(after, p); err != nil {
 		return err
 	}
@@ -738,6 +756,12 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 		}
 	}
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
+	if p.ContextWindow != nil && p.MaxOutputTokens == nil && !slices.Contains(p.Reset, "maxOutputTokens") && before.MaxOutputClamped() &&
+		c.configuredMaxOutputTokens() > MaxOutputCap(c.EffectiveContextWindow()) {
+		if eff := before.EffectiveMaxOutputTokens(); eff >= MinMaxOutputTokens && eff <= MaxOutputCap(c.EffectiveContextWindow()) {
+			c.MaxOutputTokens = eff
+		}
+	}
 	if err := checkConfigRelations(c, p); err != nil {
 		return Config{}, err
 	}
