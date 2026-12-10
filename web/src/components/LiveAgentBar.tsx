@@ -176,10 +176,12 @@ export function LiveAgentBar() {
             <span className={styles.pillFocus}>{primary.activeHeadline || primary.stageLabel || primary.title}</span>
             {primaryProg && <span className={styles.pillRatio}>{primaryProg.done}/{primaryProg.total}</span>}
             <span className={styles.pillTimer}>{formatClock(primary.startedAt, nowMs)}</span>
+            {sseState !== 'live' && <span className={styles.connDot} data-state="reconnecting" />}
           </span>
         ) : working && taskRuns.length > 0 ? (
           <span className={styles.pillText}>
             <span className={styles.pillLead}>{t('aiLiveTasksRunning', { n: taskRuns.length })}</span>
+            {sseState !== 'live' && <span className={styles.connDot} data-state="reconnecting" />}
           </span>
         ) : (
           <span className={styles.pillIdleWrap}>
