@@ -3,6 +3,7 @@ package airuntime
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -351,6 +352,27 @@ func (t *RunTracker) IngestWatchEvent(ev map[string]any) {
 		case solarisagent.WatchEventTypeCompactionSettled:
 			r.compacting = false
 			changed = true
+
+		case solarisagent.WatchEventTypeConversationBinding:
+			if !isChild {
+				if model := DisplayModel(stringField(ev, "model")); model != "" && r.meta.Model != model {
+					r.meta.Model = model
+					changed = true
+				}
+			}
+
+		case solarisagent.WatchEventTypeAttemptRetry:
+			if !isChild {
+				nextAtt := BindingUint64(ev, "nextAttempt")
+				maxAtt := BindingUint64(ev, "maxAttempts")
+				r.phase = "模型瞬时重试"
+				if nextAtt > 0 && maxAtt > 0 {
+					r.activeHeadline = fmt.Sprintf("第 %d/%d 次模型重试", nextAtt, maxAtt)
+				} else {
+					r.activeHeadline = "等待退避后重试模型调用"
+				}
+				changed = true
+			}
 
 		case solarisagent.WatchEventTypeUsage:
 			if ue, ok := ParseWatchUsageEvent(ev, r.meta.Kind, r.meta.SessionID); ok {
@@ -709,6 +731,8 @@ func stageLabelFor(kind, stage string) string {
 	switch strings.ToLower(cmp.Or(stage, kind)) {
 	case "triage":
 		return "事件研判"
+	case "triage_adversarial":
+		return "对抗复核"
 	case "enrichment":
 		return "深度增强"
 	case "closure_review":

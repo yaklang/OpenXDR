@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -416,6 +417,12 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 	}
 
 	// 6. 计算不含密钥的目录与运行限制指纹（含超时与重试次数，确保控制台修改后立即触发 UpdateSurface）
+	cat.fingerprint = computeCatalogFingerprint(cat)
+
+	return cat
+}
+
+func computeCatalogFingerprint(cat Catalog) string {
 	fpPayload := struct {
 		Providers             []map[string]any `json:"providers"`
 		ContextWindow         uint64           `json:"contextWindow"`
@@ -431,9 +438,145 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 	}
 	raw, _ := json.Marshal(fpPayload)
 	sum := sha256.Sum256(raw)
-	cat.fingerprint = hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:])
+}
 
-	return cat
+func cloneProviderMap(p map[string]any) map[string]any {
+	out := make(map[string]any, len(p))
+	for k, v := range p {
+		switch tv := v.(type) {
+		case map[string]any:
+			out[k] = maps.Clone(tv)
+		case []map[string]any:
+			cp := make([]map[string]any, len(tv))
+			for i, item := range tv {
+				cp[i] = maps.Clone(item)
+			}
+			out[k] = cp
+		default:
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// mergeRetiredActiveModels 实现两阶段 Provider/Model 热更新的第一阶段（Union）：
+// 若新目录移除了某些服务商或模型，但仍有活跃会话正在使用它们，则将旧目录中仍在途的服务商/模型与凭据
+// 临时并入输出目录（不改变 DefaultModel / DefaultPiModel，新会话仍切向新配置），避免在途会话因
+// provider-not-found 或 invalid-credential 崩溃；待活跃会话释放后由第二阶段（Prune）彻底清理。
+// 若同 providerId 已被改指新端点或新协议，严禁将旧模型拼入新端点混用新凭据。
+func (c Catalog) mergeRetiredActiveModels(prev Catalog, activeModels map[string]struct{}) (Catalog, []string) {
+	if len(activeModels) == 0 || prev.Empty() {
+		return c, nil
+	}
+	missingByProvider := make(map[string]map[string]struct{})
+	for mk := range activeModels {
+		if c.HasModel(mk) {
+			continue
+		}
+		pid, mid, ok := solarisagent.SplitModel(mk)
+		if !ok || pid == "" || mid == "" {
+			continue
+		}
+		if missingByProvider[pid] == nil {
+			missingByProvider[pid] = make(map[string]struct{})
+		}
+		missingByProvider[pid][mid] = struct{}{}
+	}
+	if len(missingByProvider) == 0 {
+		return c, nil
+	}
+
+	prevByID := make(map[string]map[string]any, len(prev.Providers))
+	for _, p := range prev.Providers {
+		if id, _ := p["id"].(string); id != "" {
+			prevByID[id] = p
+		}
+	}
+
+	merged := c
+	merged.Providers = make([]map[string]any, len(c.Providers))
+	curIdxByID := make(map[string]int, len(c.Providers))
+	for i, p := range c.Providers {
+		merged.Providers[i] = cloneProviderMap(p)
+		if id, _ := p["id"].(string); id != "" {
+			curIdxByID[id] = i
+		}
+	}
+	merged.AllModels = slices.Clone(c.AllModels)
+	merged.creds = maps.Clone(c.creds)
+	if merged.creds == nil {
+		merged.creds = make(map[string]credEntry)
+	}
+	merged.modelOwners = make(map[string][]string, len(c.modelOwners))
+	for k, v := range c.modelOwners {
+		merged.modelOwners[k] = slices.Clone(v)
+	}
+	merged.modelMaxOutput = maps.Clone(c.modelMaxOutput)
+	if merged.modelMaxOutput == nil {
+		merged.modelMaxOutput = make(map[string]uint64)
+	}
+
+	var retainedKeys []string
+	for _, pid := range slices.Sorted(maps.Keys(missingByProvider)) {
+		prevProv, ok := prevByID[pid]
+		if !ok {
+			continue
+		}
+		prevModels, _ := prevProv["models"].([]map[string]any)
+		var retainedEntries []map[string]any
+		for _, entry := range prevModels {
+			mid, _ := entry["id"].(string)
+			if _, want := missingByProvider[pid][mid]; want {
+				retainedEntries = append(retainedEntries, maps.Clone(entry))
+			}
+		}
+		if len(retainedEntries) == 0 {
+			continue
+		}
+
+		if idx, exists := curIdxByID[pid]; exists {
+			// 同 providerId 若端点或协议已变更，绝不把旧模型拼入新服务商造成跨端点/密钥混用。
+			curBase, _ := merged.Providers[idx]["baseUrl"].(string)
+			prevBase, _ := prevProv["baseUrl"].(string)
+			curType, _ := merged.Providers[idx]["type"].(string)
+			prevType, _ := prevProv["type"].(string)
+			if curBase != prevBase || curType != prevType {
+				continue
+			}
+			existingModels, _ := merged.Providers[idx]["models"].([]map[string]any)
+			merged.Providers[idx]["models"] = append(existingModels, retainedEntries...)
+		} else {
+			cloned := cloneProviderMap(prevProv)
+			cloned["models"] = retainedEntries
+			merged.Providers = append(merged.Providers, cloned)
+			if authMap, _ := cloned["auth"].(map[string]any); authMap != nil {
+				if credRef, _ := authMap["credentialRef"].(string); credRef != "" {
+					if ce, hasCred := prev.creds[credRef]; hasCred {
+						merged.creds[credRef] = ce
+					}
+				}
+			}
+		}
+
+		for _, entry := range retainedEntries {
+			mid, _ := entry["id"].(string)
+			key := CatalogKey(pid, mid)
+			if !slices.Contains(merged.AllModels, key) {
+				merged.AllModels = append(merged.AllModels, key)
+			}
+			if maxOut, hasMax := prev.modelMaxOutput[key]; hasMax {
+				merged.modelMaxOutput[key] = maxOut
+			}
+			retainedKeys = append(retainedKeys, key)
+		}
+	}
+
+	if len(retainedKeys) == 0 {
+		return c, nil
+	}
+	merged.fingerprint = computeCatalogFingerprint(merged)
+	return merged, retainedKeys
 }
 
 // ResolveCandidates 根据 Config 与用途解析有序、去重的 Solaris 目录模型键列表。

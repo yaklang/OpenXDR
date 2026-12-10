@@ -237,6 +237,10 @@ func runOneStructuredAttempt(
 	maxOut uint64,
 ) (output any, usage UsageTotals, failure *FailureInfo, err error) {
 	sid := "xdr-one-" + uuid.NewString()
+	// 在 CreateSession 之前即持有所选模型租约，覆盖建会话到 RunTurn 结束全周期，防热重载空窗被剪除。
+	attemptLease := rt.AcquireActiveModel(sid, modelKey)
+	defer rt.ReleaseActiveModel(attemptLease)
+
 	if req.Validate != nil {
 		validateFn := req.Validate
 		rt.registerSessionValidator(sid, func(vCtx context.Context, out any, _ solarisagent.TurnValidationContext) (solarisagent.ValidationVerdict, error) {
@@ -280,20 +284,6 @@ func runOneStructuredAttempt(
 	})
 	defer tracker.End()
 
-	watchOpts := BackgroundWatchOptions(solarisagent.RootConversationID)
-	anchor := CaptureTurnAnchor(sess, solarisagent.RootConversationID)
-	usageLedger := NewUsageLedger(sess, req.Feature, sid, watchOpts.ConversationID)
-
-	ws, err := sess.Watch(ctx, watchOpts)
-	if err != nil {
-		return nil, usage, nil, err
-	}
-	defer func() {
-		if ws != nil {
-			_ = ws.Close()
-		}
-	}()
-
 	var behaviors []solarisagent.DirectiveBehavior
 	if req.InstructionsOverride != "" {
 		behaviors = append(behaviors, solarisagent.BehaviorInstructions(solarisagent.Set(req.InstructionsOverride)))
@@ -304,112 +294,41 @@ func runOneStructuredAttempt(
 		behaviors = append(behaviors, solarisagent.BehaviorMessage(req.UserText))
 	}
 
-	dRes, err := sess.Directive(ctx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
-		Control:   solarisagent.DirectiveFollowUp,
-		Behaviors: behaviors,
+	turnRes, err := RunTurn(ctx, rt, sess, RunTurnOptions{
+		ConversationID: solarisagent.RootConversationID,
+		Feature:        req.Feature,
+		WatchOptions:   BackgroundWatchOptions(solarisagent.RootConversationID),
+		Tracker:        tracker,
+		OnUsage:        req.OnUsage,
+		Dispatch: func(dCtx context.Context) (string, error) {
+			dRes, dErr := sess.Directive(dCtx, solarisagent.RootConversationID, solarisagent.DirectiveOptions{
+				Control:   solarisagent.DirectiveFollowUp,
+				Behaviors: behaviors,
+			})
+			if dErr != nil {
+				return "", dErr
+			}
+			if dRes != nil {
+				return dRes.TurnID, nil
+			}
+			return "", nil
+		},
 	})
+	usage = turnRes.Usage
 	if err != nil {
 		return nil, usage, nil, err
 	}
-	if dRes != nil {
-		anchor.ObserveTurnID(dRes.TurnID)
+	switch turnRes.Outcome.Status {
+	case TurnStatusCompleted:
+		return turnRes.Outcome.Output, usage, nil, nil
+	case TurnStatusFailed:
+		info := ClassifyTurnFailure(turnRes.Outcome.Code, turnRes.Outcome.Details)
+		return nil, usage, &info, errors.New(info.Error())
+	case TurnStatusCancelled:
+		return nil, usage, nil, context.Canceled
+	default:
+		return nil, usage, nil, fmt.Errorf("airuntime: 未预期的轮次终态 %q", turnRes.Outcome.Status)
 	}
-
-	reconnects := 0
-watchLoop:
-	for {
-		for ev, wErr := range ws.Events(ctx) {
-			if wErr != nil {
-				if IsSlowObserverError(wErr) && ctx.Err() == nil && reconnects < DefaultMaxSlowObserverReconnects {
-					reconnects++
-					slog.Warn("结构化推理 WatchStream 触发 slow-observer，重建订阅并对账轮次状态",
-						"session", sid,
-						"feature", req.Feature,
-						"reconnect", reconnects,
-					)
-					_ = ws.Close()
-					ws = nil
-					nextWS, reErr := sess.Watch(ctx, watchOpts)
-					if reErr != nil {
-						cctx, ccancel := cleanupTimeout()
-						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-						ccancel()
-						return nil, usage, nil, reErr
-					}
-					ws = nextWS
-					if gap, gErr := usageLedger.Reconcile(sess); gErr != nil {
-						slog.Warn("结构化推理断流窗口内的用量无法从持久化报告补齐，本次用量可能少记",
-							"session", sid, "feature", req.Feature, "err", gErr)
-					} else {
-						usage.Add(gap.Total)
-						for _, ue := range gap.Events {
-							rt.emitUsage(ue, req.OnUsage)
-						}
-					}
-					outcome, oErr := InspectTurnOutcome(sess, anchor)
-					if errors.Is(oErr, ErrTurnAnchorUnresolved) {
-						cctx, ccancel := cleanupTimeout()
-						_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-						ccancel()
-						return nil, usage, nil, oErr
-					}
-					if oErr == nil && outcome.Settled() {
-						switch outcome.Status {
-						case TurnStatusCompleted:
-							return outcome.Output, usage, nil, nil
-						case TurnStatusFailed:
-							info := ClassifyTurnFailure(outcome.Code, outcome.Details)
-							return nil, usage, &info, errors.New(info.Error())
-						case TurnStatusCancelled:
-							return nil, usage, nil, context.Canceled
-						}
-					}
-					continue watchLoop
-				}
-				// ctx 超时/取消或不可恢复错误时主动取消会话内未完成的模型流，保证资源迅速排空。
-				cctx, ccancel := cleanupTimeout()
-				_, _ = sess.CancelConversation(cctx, solarisagent.RootConversationID)
-				ccancel()
-				return nil, usage, nil, wErr
-			}
-			tracker.IngestWatchEvent(ev)
-			evType := strField(ev, "type")
-			if evType != "" && evType != solarisagent.WatchEventTypeSnapshot {
-				reconnects = 0
-			}
-			switch evType {
-			case solarisagent.WatchEventTypeTurnStarted:
-				anchor.ObserveTurnID(strField(ev, "turnId"))
-			case solarisagent.WatchEventTypeUsage:
-				if !usageLedger.Admit(ev) {
-					continue
-				}
-				if ue, ok := ParseWatchUsageEvent(ev, req.Feature, sid); ok {
-					usage.Add(UsageTotals{
-						Input:      ue.Input,
-						Output:     ue.Output,
-						CacheRead:  ue.CacheRead,
-						CacheWrite: ue.CacheWrite,
-						Reasoning:  ue.Reasoning,
-						Calls:      1,
-					})
-					rt.emitUsage(ue, req.OnUsage)
-				}
-			case solarisagent.WatchEventTypeTurnCompleted:
-				return ev["output"], usage, nil, nil
-			case solarisagent.WatchEventTypeTurnFailed:
-				code := strField(ev, "code")
-				details, _ := ev["details"].(map[string]any)
-				info := ClassifyTurnFailure(code, details)
-				return nil, usage, &info, errors.New(info.Error())
-			case solarisagent.WatchEventTypeTurnCancelled:
-				return nil, usage, nil, context.Canceled
-			}
-		}
-		break watchLoop
-	}
-
-	return nil, usage, nil, errors.New("airuntime: 事件流提前关闭，未收到轮次终态")
 }
 
 func decodeStructuredOutput[T any](raw any) (T, error) {

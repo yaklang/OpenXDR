@@ -14,6 +14,7 @@ import (
 	"time"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go"
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 
 	"openxdr/server/ent"
@@ -38,6 +39,9 @@ type Manager struct {
 	loader *solarisagent.SkillLoader
 	nc     *nats.Conn
 	sub    *nats.Subscription
+
+	policyMu      sync.RWMutex
+	groupPolicies map[uuid.UUID]string
 }
 
 // New 创建策略与 Skill 热管理服务，并初始化 Solaris SkillLoader 挂载到统一 Runtime。
@@ -50,10 +54,11 @@ func New(ctx context.Context, db *ent.Client, rt *airuntime.Runtime, natsURL str
 		return nil, fmt.Errorf("aiskills: 创建 skills 目录失败: %w", err)
 	}
 	m := &Manager{
-		DB:        db,
-		Runtime:   rt,
-		SkillsDir: skillsDir,
-		NodeID:    rt.Accessor().NodeID(),
+		DB:            db,
+		Runtime:       rt,
+		SkillsDir:     skillsDir,
+		NodeID:        rt.Accessor().NodeID(),
+		groupPolicies: make(map[uuid.UUID]string),
 	}
 
 	if err := m.EnsureDefaults(ctx); err != nil {
@@ -196,16 +201,47 @@ func (m *Manager) ReloadLocal(ctx context.Context) error {
 	return m.Runtime.SyncSurface(ctx)
 }
 
-func (m *Manager) applyDefenseScope(ctx context.Context) error {
-	row, err := m.DB.AIPolicy.Query().Where(aipolicy.ScopeKeyEQ("global")).Only(ctx)
-	if ent.IsNotFound(err) {
-		m.Runtime.SetDefenseScope(DefaultDefenseScopeMarkdown)
-		return nil
+// GroupPolicy 返回指定资产组的 L1' 组级防御策略正文（未配置或为空时返回空串）。
+// 严格按 groupID 精确隔离，绝不跨组回退或混入其他资产组策略。
+func (m *Manager) GroupPolicy(groupID uuid.UUID) string {
+	if m == nil || groupID == uuid.Nil {
+		return ""
 	}
+	m.policyMu.RLock()
+	defer m.policyMu.RUnlock()
+	return m.groupPolicies[groupID]
+}
+
+func (m *Manager) applyDefenseScope(ctx context.Context) error {
+	rows, err := m.DB.AIPolicy.Query().All(ctx)
 	if err != nil {
 		return err
 	}
-	m.Runtime.SetDefenseScope(strings.TrimSpace(row.Content))
+	globalMD := DefaultDefenseScopeMarkdown
+	foundGlobal := false
+	nextGroups := make(map[uuid.UUID]string)
+	for _, row := range rows {
+		content := strings.TrimSpace(row.Content)
+		if row.ScopeKey == "global" {
+			foundGlobal = true
+			globalMD = content
+			continue
+		}
+		if rawGID, ok := strings.CutPrefix(row.ScopeKey, "group:"); ok && content != "" {
+			if gid, pErr := uuid.Parse(strings.TrimSpace(rawGID)); pErr == nil && gid != uuid.Nil {
+				nextGroups[gid] = content
+			}
+		} else if row.GroupID != nil && *row.GroupID != uuid.Nil && content != "" {
+			nextGroups[*row.GroupID] = content
+		}
+	}
+	if !foundGlobal {
+		globalMD = DefaultDefenseScopeMarkdown
+	}
+	m.policyMu.Lock()
+	m.groupPolicies = nextGroups
+	m.policyMu.Unlock()
+	m.Runtime.SetDefenseScope(globalMD)
 	return nil
 }
 
