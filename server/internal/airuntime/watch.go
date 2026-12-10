@@ -200,6 +200,9 @@ func nestedStrField(m map[string]any, outer, inner string) string {
 	return strField(sub, inner)
 }
 
+// usagePurposeProbe Solaris 只读探针的用量用途。
+const usagePurposeProbe = "probe"
+
 // UsageReporter 提供 Solaris 持久化用量报告（*solarisagent.Session 满足该接口）。
 type UsageReporter interface {
 	UsageQuery(query solarisagent.UsageQuery) (*solarisagent.UsageReport, error)
@@ -306,29 +309,21 @@ func (l *UsageLedger) Reconcile(rep UsageReporter) (UsageGap, error) {
 		if d.Input == 0 && d.Output == 0 && d.CacheRead == 0 && d.CacheWrite == 0 && d.Reasoning == 0 {
 			continue
 		}
-		n := max(1, int(d.Calls))
-		for i := range n {
-			split := func(v int64) int64 {
-				part := v / int64(n)
-				if i == 0 {
-					part += v % int64(n)
-				}
-				return part
-			}
-			gap.Events = append(gap.Events, UsageEvent{
-				Feature:        l.feature,
-				Model:          DisplayModel(model),
-				CatalogModel:   model,
-				SessionID:      l.sessionID,
-				ConversationID: l.conversationID,
-				Status:         "reconciled",
-				Input:          split(d.Input),
-				Output:         split(d.Output),
-				CacheRead:      split(d.CacheRead),
-				CacheWrite:     split(d.CacheWrite),
-				Reasoning:      split(d.Reasoning),
-			})
-		}
+		// 每个模型只发一条聚合事件：大缺口按调用拆分会塞爆全局用量队列，调用次数记在 Calls 上。
+		gap.Events = append(gap.Events, UsageEvent{
+			Feature:        l.feature,
+			Model:          DisplayModel(model),
+			CatalogModel:   model,
+			SessionID:      l.sessionID,
+			ConversationID: l.conversationID,
+			Status:         "reconciled",
+			Calls:          max(1, d.Calls),
+			Input:          d.Input,
+			Output:         d.Output,
+			CacheRead:      d.CacheRead,
+			CacheWrite:     d.CacheWrite,
+			Reasoning:      d.Reasoning,
+		})
 	}
 	for conv, now := range nowConv {
 		d := usageDelta(now, l.baseConv[conv], l.seenConv[conv])

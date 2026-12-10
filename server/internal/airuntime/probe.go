@@ -145,6 +145,10 @@ func RunSafeProbe(
 	effort := strings.TrimSpace(opts.Effort)
 
 	var totalUsage UsageTotals
+	var claimOwner uint64
+	if rt != nil {
+		claimOwner = rt.probeClaims.newOwner()
+	}
 	recordUsage := func(res *solarisagent.SidebandResult) {
 		if res == nil {
 			return
@@ -177,13 +181,15 @@ func RunSafeProbe(
 			Reasoning:  reasonTok,
 			Calls:      1,
 		})
-		if rt != nil && strings.TrimSpace(opts.Feature) != "" {
+		// 同会话正在跑的 RunTurn 已从事件流认领这次探针的用量时不再重复落库（返回给调用方的 Usage 照常累计）。
+		if rt != nil && strings.TrimSpace(opts.Feature) != "" && rt.probeClaims.claim(sess.SessionID(), res.RequestRef, claimOwner) {
 			rt.emitUsage(UsageEvent{
 				Feature:        opts.Feature,
 				Model:          DisplayModel(modelKey),
 				CatalogModel:   modelKey,
 				SessionID:      sess.SessionID(),
 				ConversationID: targetCID,
+				Calls:          1,
 				Input:          inTok,
 				Output:         outTok,
 				CacheRead:      cacheR,
@@ -248,14 +254,19 @@ func RunSafeProbe(
 		text = strings.TrimSpace(res.Output.Text)
 		parsed = res.Output.ParsedOutput
 	}
-	if opts.OutputSchema != nil && parsed == nil {
+	// 降级重试后仍为空、泄露工具调用标签或缺结构化结果时返回错误，不把无效回复当成功交给调用方。
+	if ShouldRetryProbeWithoutTools(text, parsed, opts.OutputSchema != nil) {
+		msg := "airuntime: 只读探针未返回有效文本（空回复或泄露工具调用标签）"
+		if opts.OutputSchema != nil {
+			msg = "airuntime: 只读探针未返回符合 OutputSchema 的结构化结果"
+		}
 		return SafeProbeResult{
 			ModelKey:     modelKey,
 			DisplayModel: DisplayModel(modelKey),
 			Text:         text,
 			Usage:        totalUsage,
 			RetriedClean: retried,
-		}, errors.New("airuntime: 只读探针未返回符合 OutputSchema 的结构化结果")
+		}, errors.New(msg)
 	}
 	return SafeProbeResult{
 		ModelKey:     modelKey,

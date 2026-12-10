@@ -14,17 +14,18 @@ import (
 // Recorder 平台自己发起的模型调用记一行用量。写失败只记日志，不影响调用方
 func Recorder(db *ent.Client, feature string) func(model string, input, output int) {
 	return func(model string, input, output int) {
-		Record5D(db, feature, model, input, output, 0, 0, 0)
+		Record5D(db, feature, model, input, output, 0, 0, 0, 1)
 	}
 }
 
-// Record5D 记录五维模型用量（input / output / cacheRead / cacheWrite / reasoning）。
-func Record5D(db *ent.Client, feature, model string, input, output, cacheRead, cacheWrite, reasoning int) {
-	Record5DContext(context.Background(), db, feature, model, input, output, cacheRead, cacheWrite, reasoning)
+// Record5D 记录五维模型用量（input / output / cacheRead / cacheWrite / reasoning）及涵盖的调用次数。
+func Record5D(db *ent.Client, feature, model string, input, output, cacheRead, cacheWrite, reasoning, calls int) {
+	Record5DContext(context.Background(), db, feature, model, input, output, cacheRead, cacheWrite, reasoning, calls)
 }
 
 // Record5DContext 带可取消父上下文记录五维模型用量，供优雅停机在关闭 DB 连接前中止在途写入。
-func Record5DContext(parent context.Context, db *ent.Client, feature, model string, input, output, cacheRead, cacheWrite, reasoning int) {
+// calls 是本行涵盖的模型调用次数（对账补记按模型聚合成一行），一行用量至少代表一次调用，小于 1 按 1 记。
+func Record5DContext(parent context.Context, db *ent.Client, feature, model string, input, output, cacheRead, cacheWrite, reasoning, calls int) {
 	if db == nil {
 		return
 	}
@@ -41,6 +42,7 @@ func Record5DContext(parent context.Context, db *ent.Client, feature, model stri
 		SetCacheRead(cacheRead).
 		SetCacheWrite(cacheWrite).
 		SetReasoning(reasoning).
+		SetCalls(max(1, calls)).
 		Exec(ctx); err != nil {
 		slog.Warn("记录 AI 用量失败", "feature", feature, "err", err)
 	}
@@ -90,7 +92,7 @@ GROUP BY 1, 2, 3`
 
 const platformRows = `
 SELECT to_char(ts AT TIME ZONE $2, 'YYYY-MM-DD'), feature, model,
-  SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(reasoning), COUNT(*)
+  SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(reasoning), SUM(calls)
 FROM ai_usages WHERE ts > now() - make_interval(days => $1) AND feature NOT IN ('chat', 'task')
 GROUP BY 1, 2, 3`
 

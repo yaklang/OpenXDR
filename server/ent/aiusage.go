@@ -33,7 +33,9 @@ type AIUsage struct {
 	// CacheWrite holds the value of the "cache_write" field.
 	CacheWrite int `json:"cache_write,omitempty"`
 	// Reasoning holds the value of the "reasoning" field.
-	Reasoning    int `json:"reasoning,omitempty"`
+	Reasoning int `json:"reasoning,omitempty"`
+	// Calls holds the value of the "calls" field.
+	Calls        int `json:"calls,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -42,7 +44,7 @@ func (*AIUsage) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case aiusage.FieldInput, aiusage.FieldOutput, aiusage.FieldCacheRead, aiusage.FieldCacheWrite, aiusage.FieldReasoning:
+		case aiusage.FieldInput, aiusage.FieldOutput, aiusage.FieldCacheRead, aiusage.FieldCacheWrite, aiusage.FieldReasoning, aiusage.FieldCalls:
 			values[i] = new(sql.NullInt64)
 		case aiusage.FieldFeature, aiusage.FieldModel:
 			values[i] = new(sql.NullString)
@@ -119,6 +121,12 @@ func (_m *AIUsage) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.Reasoning = int(value.Int64)
 			}
+		case aiusage.FieldCalls:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field calls", values[i])
+			} else if value.Valid {
+				_m.Calls = int(value.Int64)
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -178,6 +186,9 @@ func (_m *AIUsage) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("reasoning=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Reasoning))
+	builder.WriteString(", ")
+	builder.WriteString("calls=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Calls))
 	builder.WriteByte(')')
 	return builder.String()
 }

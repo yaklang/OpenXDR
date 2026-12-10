@@ -61,6 +61,10 @@ func RunTurn(ctx context.Context, rt *Runtime, sess *solarisagent.Session, opts 
 		}
 	}
 
+	var claimOwner uint64
+	if rt != nil {
+		claimOwner = rt.probeClaims.newOwner()
+	}
 	anchor := CaptureTurnAnchor(sess, cid)
 	usageLedger := NewUsageLedger(sess, opts.Feature, sess.SessionID(), watchOpts.ConversationID)
 
@@ -203,7 +207,9 @@ func RunTurn(ctx context.Context, rt *Runtime, sess *solarisagent.Session, opts 
 						anchorMu.Unlock()
 					}
 				case solarisagent.WatchEventTypeUsage:
-					if usageLedger.Admit(ev) {
+					// 先过账本（标记已见，免得对账再补），再看探针用量是否已被同会话的外部 RunSafeProbe 认领记账。
+					if usageLedger.Admit(ev) && (rt == nil || strField(ev, "purpose") != usagePurposeProbe ||
+						rt.probeClaims.claim(sess.SessionID(), strField(ev, "requestRef"), claimOwner)) {
 						if opts.Tracker != nil {
 							opts.Tracker.IngestWatchEvent(ev)
 						}
@@ -309,6 +315,10 @@ func RunTurn(ctx context.Context, rt *Runtime, sess *solarisagent.Session, opts 
 		return res, oErr
 	}
 	if !outcome.Settled() {
+		// 空闲却没到终态说明轮次状态异常：失败返回前补一次取消，不把可能仍挂着的轮次留在会话里。
+		cctx, ccancel := cleanupTimeout()
+		_, _ = sess.CancelConversation(cctx, cid)
+		ccancel()
 		return res, fmt.Errorf("airuntime: 对话 %s 已空闲但锚定轮次未进入终态（found=%v status=%s）", cid, outcome.Found, outcome.Status)
 	}
 	res.Outcome = outcome

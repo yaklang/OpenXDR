@@ -990,3 +990,56 @@ func TestKnowledgeAllowedSkillsRestrictedAndFilterLoaded(t *testing.T) {
 		t.Fatalf("FilterLoadedSkills = %v, want %v", filtered, want)
 	}
 }
+
+// 热更新失败回滚只退目录结构：同一服务商的轮换密钥保留新值，端点或协议变了的服务商不沿用新密钥。
+func TestCatalogRollbackKeepsRotatedCreds(t *testing.T) {
+	prev := BuildCatalog(Config{
+		BaseURL: "http://primary.example/v1",
+		APIKey:  "old-primary",
+		Model:   "m1",
+		Providers: []ProviderConfig{
+			{ID: "b1", BaseURL: "http://b1.example/v1", APIKey: "old-b1", Model: "m2", Enabled: true},
+			{ID: "b2", BaseURL: "http://b2.example/v1", APIKey: "old-b2", Model: "m3", Enabled: true},
+		},
+	}, nil, "")
+	fresh := BuildCatalog(Config{
+		BaseURL: "http://primary.example/v1",
+		APIKey:  "new-primary",
+		Model:   "m1-new",
+		Providers: []ProviderConfig{
+			{ID: "b1", BaseURL: "http://b1-moved.example/v1", APIKey: "new-b1", Model: "m2", Enabled: true},
+		},
+	}, nil, "")
+	rolled := prev.withRotatedCreds(fresh)
+	if rolled.Fingerprint() != prev.Fingerprint() || !slices.Equal(rolled.AllModels, prev.AllModels) {
+		t.Fatal("回滚后的目录结构必须与旧目录一致")
+	}
+	want := map[string]string{
+		CredentialRefPrimary:             "new-primary",
+		CredentialRefBackupPrefix + "b1": "old-b1",
+		CredentialRefBackupPrefix + "b2": "old-b2",
+	}
+	for ref, key := range want {
+		if got, err := rolled.ResolveCredential(ref); err != nil || got != key {
+			t.Fatalf("%s 回滚后密钥应为 %q，实际 (%q, %v)", ref, key, got, err)
+		}
+	}
+	if got, _ := prev.ResolveCredential(CredentialRefPrimary); got != "old-primary" {
+		t.Fatalf("不得改写原目录的密钥表，实际 %q", got)
+	}
+}
+
+func TestSkillDiscoverable(t *testing.T) {
+	for id, want := range map[string]bool{
+		"custom/my-playbook": true,
+		"domains/linux/sshd": true,
+		"playbooks/sshd":     false,
+		"customer/playbook":  false,
+		"domainsx/playbook":  false,
+		"my-playbook":        false,
+	} {
+		if got := SkillDiscoverable(id); got != want {
+			t.Errorf("SkillDiscoverable(%q) = %v, want %v", id, got, want)
+		}
+	}
+}

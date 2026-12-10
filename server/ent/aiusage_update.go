@@ -175,6 +175,27 @@ func (_u *AIUsageUpdate) AddReasoning(v int) *AIUsageUpdate {
 	return _u
 }
 
+// SetCalls sets the "calls" field.
+func (_u *AIUsageUpdate) SetCalls(v int) *AIUsageUpdate {
+	_u.mutation.ResetCalls()
+	_u.mutation.SetCalls(v)
+	return _u
+}
+
+// SetNillableCalls sets the "calls" field if the given value is not nil.
+func (_u *AIUsageUpdate) SetNillableCalls(v *int) *AIUsageUpdate {
+	if v != nil {
+		_u.SetCalls(*v)
+	}
+	return _u
+}
+
+// AddCalls adds value to the "calls" field.
+func (_u *AIUsageUpdate) AddCalls(v int) *AIUsageUpdate {
+	_u.mutation.AddCalls(v)
+	return _u
+}
+
 // Mutation returns the AIUsageMutation object of the builder.
 func (_u *AIUsageUpdate) Mutation() *AIUsageMutation {
 	return _u.mutation
@@ -254,6 +275,12 @@ func (_u *AIUsageUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedReasoning(); ok {
 		_spec.AddField(aiusage.FieldReasoning, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Calls(); ok {
+		_spec.SetField(aiusage.FieldCalls, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCalls(); ok {
+		_spec.AddField(aiusage.FieldCalls, field.TypeInt, value)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -422,6 +449,27 @@ func (_u *AIUsageUpdateOne) AddReasoning(v int) *AIUsageUpdateOne {
 	return _u
 }
 
+// SetCalls sets the "calls" field.
+func (_u *AIUsageUpdateOne) SetCalls(v int) *AIUsageUpdateOne {
+	_u.mutation.ResetCalls()
+	_u.mutation.SetCalls(v)
+	return _u
+}
+
+// SetNillableCalls sets the "calls" field if the given value is not nil.
+func (_u *AIUsageUpdateOne) SetNillableCalls(v *int) *AIUsageUpdateOne {
+	if v != nil {
+		_u.SetCalls(*v)
+	}
+	return _u
+}
+
+// AddCalls adds value to the "calls" field.
+func (_u *AIUsageUpdateOne) AddCalls(v int) *AIUsageUpdateOne {
+	_u.mutation.AddCalls(v)
+	return _u
+}
+
 // Mutation returns the AIUsageMutation object of the builder.
 func (_u *AIUsageUpdateOne) Mutation() *AIUsageMutation {
 	return _u.mutation
@@ -531,6 +579,12 @@ func (_u *AIUsageUpdateOne) sqlSave(ctx context.Context) (_node *AIUsage, err er
 	}
 	if value, ok := _u.mutation.AddedReasoning(); ok {
 		_spec.AddField(aiusage.FieldReasoning, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Calls(); ok {
+		_spec.SetField(aiusage.FieldCalls, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCalls(); ok {
+		_spec.AddField(aiusage.FieldCalls, field.TypeInt, value)
 	}
 	_node = &AIUsage{config: _u.config}
 	_spec.Assign = _node.assignValues

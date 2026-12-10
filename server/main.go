@@ -643,7 +643,7 @@ func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Stor
 	visionModel := strings.TrimSpace(os.Getenv("AI_VISION_MODEL"))
 	usageQ := newUsageQueue(func(rctx context.Context, ev airuntime.UsageEvent) {
 		aiconf.Record5DContext(rctx, client, cmp.Or(ev.Feature, ev.Purpose), ev.Model,
-			int(ev.Input), int(ev.Output), int(ev.CacheRead), int(ev.CacheWrite), int(ev.Reasoning))
+			int(ev.Input), int(ev.Output), int(ev.CacheRead), int(ev.CacheWrite), int(ev.Reasoning), int(ev.Calls))
 	})
 
 	// 输出上限字段默认 max_tokens（与旧研判一致）：SDK 自身默认的 max_completion_tokens 会被 DeepSeek 等接口静默忽略

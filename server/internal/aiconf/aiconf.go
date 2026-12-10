@@ -650,17 +650,25 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 		}
 	}
 	after := s.merge(raw)
+	checked := after
 	// 若此前有效输出已因小窗口被夹紧（界面显示的是夹紧后的 EffectiveMaxOutputTokens），
-	// 且本次仅改了上下文窗口而未改最大输出，当界面可见值满足新窗口上限时自动对齐落库，
+	// 且本次仅改了上下文窗口而未改最大输出，当界面可见值满足新窗口上限时按可见值校验，
 	// 避免前端 diff 跳过未改动字段导致「所见合法却被后端旧未夹紧值拒绝」的表单死锁。
+	// 库里存过最大输出才把可见值对齐落库；没存过（沿用环境变量默认值）时不写库，运行时本就按半窗夹紧，
+	// 免得把环境变量默认值固化成库内覆盖值、之后改环境变量不再生效。
 	if p.ContextWindow != nil && p.MaxOutputTokens == nil && !slices.Contains(p.Reset, "maxOutputTokens") && before.MaxOutputClamped() &&
 		after.configuredMaxOutputTokens() > MaxOutputCap(after.EffectiveContextWindow()) {
 		if eff := before.EffectiveMaxOutputTokens(); eff >= MinMaxOutputTokens && eff <= MaxOutputCap(after.EffectiveContextWindow()) {
-			raw.MaxOutputTokens = new(eff)
-			after = s.merge(raw)
+			if raw.MaxOutputTokens != nil {
+				raw.MaxOutputTokens = new(eff)
+				after = s.merge(raw)
+				checked = after
+			} else {
+				checked.MaxOutputTokens = eff
+			}
 		}
 	}
-	if err := checkConfigRelations(after, p); err != nil {
+	if err := checkConfigRelations(checked, p); err != nil {
 		return err
 	}
 	if err := s.checkKeyReuse(before, after, p); err != nil {

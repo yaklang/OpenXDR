@@ -397,7 +397,7 @@ func TestUsageLedgerReconcilesGapWithoutDoubleCounting(t *testing.T) {
 			t.Fatalf("补齐事件元数据不符: %+v", ev)
 		}
 		want := map[string][2]int64{"p/m1": {100, 10}, "p/m2": {200, 20}}[ev.CatalogModel]
-		if ev.Input != want[0] || ev.Output != want[1] {
+		if ev.Input != want[0] || ev.Output != want[1] || ev.Calls != 1 {
 			t.Fatalf("模型 %s 的差额不符: %+v", ev.CatalogModel, ev)
 		}
 	}
@@ -433,35 +433,31 @@ func TestUsageLedgerWithoutBaselineRefusesReconcile(t *testing.T) {
 	}
 }
 
-func TestUsageLedgerReconcileSplitsMultiCallAndSkipsZeroToken(t *testing.T) {
+func TestUsageLedgerReconcileAggregatesPerModelAndSkipsZeroToken(t *testing.T) {
 	rep := &fakeUsageReporter{report: usageReport(1, nil, nil)}
 	l := NewUsageLedger(rep, "triage", "sid-multi", "")
 
-	// 模型 A 丢了 3 次调用（总计 301 input / 32 output），模型 B 有 2 次全零 token 尝试
+	// 模型 A 丢了 300 次调用（token 数比调用数还少），模型 B 有 2 次全零 token 尝试
 	rep.report = usageReport(10,
 		map[string][3]uint64{
-			"p/m-multi": {301, 32, 3},
+			"p/m-multi": {201, 32, 300},
 			"p/m-zero":  {0, 0, 2},
 		},
-		map[string][3]uint64{"main": {301, 32, 5}},
+		map[string][3]uint64{"main": {201, 32, 302}},
 	)
 	gap, err := l.Reconcile(rep)
 	if err != nil {
 		t.Fatalf("Reconcile 失败: %v", err)
 	}
-	if len(gap.Events) != 3 {
-		t.Fatalf("应拆成 3 条调用事件且不发全零事件，实际 %d 条: %+v", len(gap.Events), gap.Events)
+	if len(gap.Events) != 1 {
+		t.Fatalf("每个模型只应发一条聚合事件且不发全零事件，实际 %d 条: %+v", len(gap.Events), gap.Events)
 	}
-	var sumIn, sumOut int64
-	for _, ev := range gap.Events {
-		if ev.CatalogModel != "p/m-multi" {
-			t.Fatalf("不应为全零模型发射事件: %+v", ev)
-		}
-		sumIn += ev.Input
-		sumOut += ev.Output
+	ev := gap.Events[0]
+	if ev.CatalogModel != "p/m-multi" || ev.Input != 201 || ev.Output != 32 || ev.Calls != 300 {
+		t.Fatalf("聚合事件应原样带上差额与调用次数: %+v", ev)
 	}
-	if sumIn != 301 || sumOut != 32 {
-		t.Fatalf("拆分后总量必须精确守恒: in=%d out=%d", sumIn, sumOut)
+	if gap.Total.Calls != 302 {
+		t.Fatalf("总差额仍应计入全零尝试的调用次数: %+v", gap.Total)
 	}
 }
 
@@ -495,5 +491,28 @@ func TestTelemetryHandlesBindingAndAttemptRetry(t *testing.T) {
 	}
 	if snap.Runs[0].Phase != "模型瞬时重试" || snap.Runs[0].ActiveHeadline != "第 2/3 次模型重试" {
 		t.Fatalf("attempt_retry 未更新阶段与摘要: phase=%q headline=%q", snap.Runs[0].Phase, snap.Runs[0].ActiveHeadline)
+	}
+}
+
+// 同一次探针的用量只能由一方记账：先认领者记，另一方跳过；同一认领方可重复认领（多次尝试同 requestRef）。
+func TestProbeUsageClaimsSingleOwner(t *testing.T) {
+	var c probeUsageClaims
+	probe, turn := c.newOwner(), c.newOwner()
+	if !c.claim("s1", "req-1", turn) || !c.claim("s1", "req-1", turn) {
+		t.Fatal("首个认领方应能认领并重复认领")
+	}
+	if c.claim("s1", "req-1", probe) {
+		t.Fatal("已被轮次认领的探针用量，外部探针不得再记")
+	}
+	if !c.claim("s2", "req-1", probe) {
+		t.Fatal("不同会话的同名 requestRef 互不影响")
+	}
+	if !c.claim("s1", "", probe) || !c.claim("s1", "", turn) {
+		t.Fatal("没有 requestRef 无法去重，应按可记处理")
+	}
+	c.claims["s1\x00old"] = probeClaim{owner: probe, at: time.Now().Add(-2 * probeClaimTTL)}
+	c.claim("s1", "req-2", probe)
+	if _, ok := c.claims["s1\x00old"]; ok {
+		t.Fatal("过期的认领应被清理")
 	}
 }

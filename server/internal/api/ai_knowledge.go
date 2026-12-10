@@ -14,6 +14,7 @@ import (
 	"openxdr/server/ent/aipolicy"
 	"openxdr/server/ent/aiskill"
 	"openxdr/server/internal/agentchat"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/aiskills"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
@@ -185,6 +186,10 @@ func mapAIKnowledge(mux *http.ServeMux, db *ent.Client, chat *agentchat.Service)
 		body.SkillID = strings.TrimSpace(body.SkillID)
 		if err := aiskills.ValidateSkillMarkdown(body.SkillID, body.Name, body.Description, body.WhenToUse, body.Markdown); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if !airuntime.SkillDiscoverable(body.SkillID) {
+			http.Error(w, fmt.Sprintf("Skill ID %q 必须以 domains/ 或 custom/ 开头：模型只能按需发现这两个作用域下的 Skill，其他前缀建了也用不上", body.SkillID), http.StatusBadRequest)
 			return
 		}
 		enabled := true

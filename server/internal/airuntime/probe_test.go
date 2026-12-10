@@ -12,11 +12,24 @@ import (
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 )
 
-func TestRunSafeProbeReusesBoundModelAndRetriesWithoutTools(t *testing.T) {
-	var mu sync.Mutex
-	var capturedModels []string
-	var capturedHasTools []bool
-	var capturedMaxTokens []int
+type probeFixture struct {
+	mu                sync.Mutex
+	capturedModels    []string
+	capturedHasTools  []bool
+	capturedMaxTokens []int
+	usageEvents       []UsageEvent
+
+	rt          *Runtime
+	sess        *solarisagent.Session
+	cat         Catalog
+	boundKey    string
+	fallbackKey string
+}
+
+// newProbeFixture 建好已跑过一轮的会话：首次 probe 泄露伪工具调用标签，降级重试返回 retryText。
+func newProbeFixture(t *testing.T, retryText string) *probeFixture {
+	f := &probeFixture{}
+	mu := &f.mu
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -29,10 +42,10 @@ func TestRunSafeProbeReusesBoundModelAndRetriesWithoutTools(t *testing.T) {
 		}
 
 		mu.Lock()
-		call := len(capturedModels) + 1
-		capturedModels = append(capturedModels, model)
-		capturedHasTools = append(capturedHasTools, len(tools) > 0)
-		capturedMaxTokens = append(capturedMaxTokens, maxTok)
+		call := len(f.capturedModels) + 1
+		f.capturedModels = append(f.capturedModels, model)
+		f.capturedHasTools = append(f.capturedHasTools, len(tools) > 0)
+		f.capturedMaxTokens = append(f.capturedMaxTokens, maxTok)
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -58,12 +71,11 @@ func TestRunSafeProbeReusesBoundModelAndRetriesWithoutTools(t *testing.T) {
 			writeChunk(`<｜DSML｜function_calls><｜DSML｜invoke name="query_events"><｜DSML｜parameter name="sql">SELECT id, ts, cmdline FROM events WHERE host = 'web-01' ORDER BY ts DESC LIMIT 50</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>`)
 		default:
 			// 二次 probe（disabled 工具）：返回干净回答
-			writeChunk("这是禁用工具后的干净只读追问结果")
+			writeChunk(retryText)
 		}
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
-	var usageEvents []UsageEvent
 	rt, err := New(Options{
 		DataDir: t.TempDir(),
 		Config: func(ctx context.Context) Config {
@@ -79,7 +91,7 @@ func TestRunSafeProbeReusesBoundModelAndRetriesWithoutTools(t *testing.T) {
 		},
 		OnUsage: func(ev UsageEvent) {
 			mu.Lock()
-			usageEvents = append(usageEvents, ev)
+			f.usageEvents = append(f.usageEvents, ev)
 			mu.Unlock()
 		},
 	})
@@ -122,7 +134,7 @@ func TestRunSafeProbeReusesBoundModelAndRetriesWithoutTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = sess.Close(t.Context()) }()
+	t.Cleanup(func() { _ = sess.Close(context.Background()) })
 
 	// 先跑一轮让对话建立历史与 activeBinding
 	if _, err := sess.Directive(t.Context(), solarisagent.RootConversationID, solarisagent.DirectiveOptions{
@@ -134,14 +146,24 @@ func TestRunSafeProbeReusesBoundModelAndRetriesWithoutTools(t *testing.T) {
 	if err := sess.WhenConversationIdle(t.Context(), solarisagent.RootConversationID); err != nil {
 		t.Fatal(err)
 	}
+	f.rt, f.sess, f.cat, f.boundKey, f.fallbackKey = rt, sess, cat, boundKey, fallbackKey
+	return f
+}
 
-	res, err := RunSafeProbe(t.Context(), rt, sess, solarisagent.RootConversationID, SafeProbeOptions{
+func (f *probeFixture) probe(t *testing.T) (SafeProbeResult, error) {
+	return RunSafeProbe(t.Context(), f.rt, f.sess, solarisagent.RootConversationID, SafeProbeOptions{
 		Prompt:           "总结上下文",
-		FallbackModelKey: fallbackKey,
-		Catalog:          cat,
+		FallbackModelKey: f.fallbackKey,
+		Catalog:          f.cat,
 		DesiredMaxTokens: 8192,
 		Feature:          "probe",
 	})
+}
+
+func TestRunSafeProbeReusesBoundModelAndRetriesWithoutTools(t *testing.T) {
+	f := newProbeFixture(t, "这是禁用工具后的干净只读追问结果")
+	boundKey := f.boundKey
+	res, err := f.probe(t)
 	if err != nil {
 		t.Fatalf("RunSafeProbe 失败: %v", err)
 	}
@@ -158,8 +180,9 @@ func TestRunSafeProbeReusesBoundModelAndRetriesWithoutTools(t *testing.T) {
 		t.Fatalf("探针用量应覆盖首次与重试两次调用: %+v", res.Usage)
 	}
 
-	mu.Lock()
-	defer mu.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	capturedModels, capturedHasTools, capturedMaxTokens, usageEvents := f.capturedModels, f.capturedHasTools, f.capturedMaxTokens, f.usageEvents
 	if len(capturedModels) != 3 {
 		t.Fatalf("期望 3 次模型调用（初始+inherit+disabled），实际 %d", len(capturedModels))
 	}
@@ -174,5 +197,24 @@ func TestRunSafeProbeReusesBoundModelAndRetriesWithoutTools(t *testing.T) {
 	}
 	if len(usageEvents) != 2 {
 		t.Fatalf("期望写入 2 条 probe 用量事件，实际 %d", len(usageEvents))
+	}
+}
+
+// 不带 OutputSchema 时，降级重试后仍为空或仍泄露伪工具调用标签必须报错，不能当成功返回。
+func TestRunSafeProbeRejectsInvalidTextAfterRetry(t *testing.T) {
+	for name, retryText := range map[string]string{
+		"empty":  "   ",
+		"leaked": `<tool_call>{"name":"query_events"}</tool_call>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newProbeFixture(t, retryText)
+			res, err := f.probe(t)
+			if err == nil {
+				t.Fatalf("降级重试后仍无有效文本应报错，实际成功: %q", res.Text)
+			}
+			if !res.RetriedClean || res.Usage.Calls != 2 {
+				t.Fatalf("应已降级重试且计入两次调用: %+v", res)
+			}
+		})
 	}
 }
