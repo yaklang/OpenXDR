@@ -1,18 +1,22 @@
 package findings
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
+	"sort"
+	"time"
+
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 	"openxdr/server/ent"
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/finding"
 	"openxdr/server/internal/audit"
-	"sort"
-	"time"
 )
 
 // EarlierWake 只缩短复查时间，不解除租约、冷却或授予执行权。
@@ -25,29 +29,47 @@ func EarlierWake(w *Work, now, next time.Time) time.Time {
 	return next
 }
 
-// DependencyState 仅接受同组实际资产上的待办；resolved 必须由既有独立复核或人工流程产生。
-func DependencyState(ctx context.Context, db *ent.Client, group, self uuid.UUID, ids []uuid.UUID) (string, bool, error) {
+// DependencyStatus 显式区分三种上游依赖形态，避免把「无结构化依赖」与「存在未恢复上游」混为一谈。
+type DependencyStatus int
+
+const (
+	// DepUnstructured 未登记结构化 depends_on（无依赖或纯人工文字描述的外部依赖）。
+	DepUnstructured DependencyStatus = iota
+	// DepPending 存在结构化 depends_on，且至少一条上游待办尚未 resolved。
+	DepPending
+	// DepResolved 存在结构化 depends_on，且全部上游待办已确认为 resolved。
+	DepResolved
+)
+
+// DependencyEval 一次依赖求值的不可变结果（状态 + 规范化指纹）。
+type DependencyEval struct {
+	Status      DependencyStatus
+	Fingerprint string
+}
+
+// EvaluateDependencies 仅接受同组实际资产上的待办；resolved 必须由既有独立复核或人工流程产生。
+func EvaluateDependencies(ctx context.Context, db *ent.Client, group, self uuid.UUID, ids []uuid.UUID) (DependencyEval, error) {
 	if len(ids) > 5 {
-		return "", false, errors.New("最多五条依赖待办")
+		return DependencyEval{}, errors.New("最多五条依赖待办")
 	}
 	if len(ids) == 0 {
-		return "", false, nil
+		return DependencyEval{Status: DepUnstructured}, nil
 	}
-	values := []string{}
-	seen := map[uuid.UUID]bool{}
+	values := make([]string, 0, len(ids))
+	seen := make(map[uuid.UUID]bool, len(ids))
 	all := true
 	for _, id := range ids {
 		if id == uuid.Nil || id == self || seen[id] {
-			return "", false, errors.New("依赖待办不能重复或引用自己")
+			return DependencyEval{}, errors.New("依赖待办不能重复或引用自己")
 		}
 		seen[id] = true
 		row, err := db.Finding.Query().Where(finding.IDEQ(id), finding.GroupIDEQ(group)).Only(ctx)
 		if err != nil {
-			return "", false, err
+			return DependencyEval{}, err
 		}
 		owned, err := db.Asset.Query().Where(asset.IDEQ(row.AssetID), asset.GroupIDEQ(group)).Exist(ctx)
 		if err != nil || !owned {
-			return "", false, errors.New("依赖待办资产已不属于本组")
+			return DependencyEval{}, errors.New("依赖待办资产已不属于本组")
 		}
 		if row.Status != "resolved" {
 			all = false
@@ -57,7 +79,55 @@ func DependencyState(ctx context.Context, db *ent.Client, group, self uuid.UUID,
 	sort.Strings(values)
 	raw, _ := json.Marshal(values)
 	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), all, nil
+	status := DepPending
+	if all {
+		status = DepResolved
+	}
+	return DependencyEval{
+		Status:      status,
+		Fingerprint: hex.EncodeToString(sum[:]),
+	}, nil
+}
+
+// DependencyState 保留既有三返回值签名，内部委托给 EvaluateDependencies。
+func DependencyState(ctx context.Context, db *ent.Client, group, self uuid.UUID, ids []uuid.UUID) (string, bool, error) {
+	eval, err := EvaluateDependencies(ctx, db, group, self, ids)
+	if err != nil {
+		return "", false, err
+	}
+	return eval.Fingerprint, eval.Status == DepResolved, nil
+}
+
+// LockFindingsInOrder 按固定 UUID 升序加行级 FOR UPDATE 锁，防止计划写入、批量改状态与租约释放互锁。
+func LockFindingsInOrder(ctx context.Context, tx *ent.Tx, group uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]*ent.Finding, error) {
+	unique := make([]uuid.UUID, 0, len(ids))
+	seen := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return map[uuid.UUID]*ent.Finding{}, nil
+	}
+	slices.SortFunc(unique, func(a, b uuid.UUID) int {
+		return bytes.Compare(a[:], b[:])
+	})
+	rows, err := tx.Finding.Query().
+		Where(finding.IDIn(unique...), finding.GroupIDEQ(group)).
+		Order(ent.Asc(finding.FieldID)).
+		Where(func(s *sql.Selector) { s.ForUpdate() }).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	locked := make(map[uuid.UUID]*ent.Finding, len(rows))
+	for _, row := range rows {
+		locked[row.ID] = row
+	}
+	return locked, nil
 }
 
 // ValidateDependencies 检查有界依赖图，拒绝环、越组与无法完整核实的长链。

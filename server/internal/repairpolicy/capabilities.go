@@ -33,7 +33,7 @@ func (s *Store) Capabilities(ctx context.Context, group, session uuid.UUID, f *e
 	if err != nil {
 		return out, err
 	}
-	return s.capabilities(ctx, group, session, actual, cmd, mount)
+	return s.capabilitiesWithClient(ctx, s.DB, group, session, actual, cmd, mount)
 }
 
 // DraftCapabilities 查询「即将插入、尚未落库」的新登记草稿的前置条件。
@@ -53,17 +53,33 @@ func (s *Store) DraftCapabilities(ctx context.Context, group, session uuid.UUID,
 	if draft.GroupID != group {
 		return out, errors.New("待办不属于当前组")
 	}
-	return s.capabilities(ctx, group, session, draft, cmd, mount)
+	return s.capabilitiesWithClient(ctx, s.DB, group, session, draft, cmd, mount)
 }
 
-// capabilities 两条入口共用的前置条件核对，只接受「已核对过归属的待办」：
-// 已落库入口传回库重读的那一行，草稿入口传核对过组与资产归属的草稿。
-func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actual *ent.Finding, cmd, mount string) (findings.RepairCapabilities, error) {
+// PlanCapabilities 供待办计划写入事务内使用：在调用方已锁住目标行（或核对完草稿归属）及直接上游后，
+// 直接基于事务客户端 db 与候选快照求值，避免事务内外快照漂移。
+// 对外只读查询仍走 Capabilities（按 ID 回库重读），执行期授权仍走 Authorize/Revalidate。
+func (s *Store) PlanCapabilities(ctx context.Context, db *ent.Client, group, session uuid.UUID, candidate *ent.Finding, cmd, mount string) (findings.RepairCapabilities, error) {
+	out := capabilitySnapshot(cmd)
+	if db == nil {
+		db = s.DB
+	}
+	if candidate == nil || candidate.ID == uuid.Nil {
+		return out, errors.New("缺少待办候选快照")
+	}
+	if candidate.GroupID != group {
+		return out, errors.New("待办不属于当前组")
+	}
+	return s.capabilitiesWithClient(ctx, db, group, session, candidate, cmd, mount)
+}
+
+// capabilitiesWithClient 三条入口共用的前置条件核对，只接受「已核对过归属的待办」。
+func (s *Store) capabilitiesWithClient(ctx context.Context, db *ent.Client, group, session uuid.UUID, actual *ent.Finding, cmd, mount string) (findings.RepairCapabilities, error) {
 	out := capabilitySnapshot(cmd)
 	if actual.GroupID != group {
 		return out, errors.New("待办不属于当前组")
 	}
-	owned, err := s.DB.Asset.Query().Where(asset.IDEQ(actual.AssetID), asset.GroupIDEQ(group)).Only(ctx)
+	owned, err := db.Asset.Query().Where(asset.IDEQ(actual.AssetID), asset.GroupIDEQ(group)).Only(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -73,11 +89,14 @@ func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actu
 			return out, err
 		}
 	}
-	p, err := s.Load(ctx)
+	p, err := loadWithClient(ctx, db)
 	if err != nil {
 		return out, err
 	}
-	now := time.Now()
+	now, err := clockskew.DBNow(ctx, db)
+	if err != nil {
+		return out, err
+	}
 	versions := []string{}
 	for _, g := range p.Grants {
 		if !grantScopeValid(g, group, actual.AssetID, now) {
@@ -94,7 +113,7 @@ func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actu
 			if g.Action == RestartFailedService {
 				entry.RequiredProbes = append(entry.RequiredProbes, ProbeCommand(unit))
 			}
-			row, err := s.DB.Setting.Get(ctx, useKey(actual.AssetID, unit))
+			row, err := db.Setting.Get(ctx, useKey(actual.AssetID, unit))
 			if err != nil && !ent.IsNotFound(err) {
 				return out, err
 			}
@@ -109,7 +128,9 @@ func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actu
 				}
 			}
 		}
-		if w.Blocker == "maintenance_window_required" && g.NotBefore != nil && g.NotBefore.After(now) && (out.RetryAt == nil || g.NotBefore.Before(*out.RetryAt)) {
+		// 仅在目录级查询（cmd==""，供 RefreshWake 计算窗口唤醒时间）时汇总最早未来维护窗口；
+		// 评估具体命令（cmd!=""）时绝不借用无关授权的 NotBefore 污染 external_dependency 等分类的 RetryAt。
+		if cmd == "" && w.Blocker == "maintenance_window_required" && g.NotBefore != nil && g.NotBefore.After(now) && (out.RetryAt == nil || g.NotBefore.Before(*out.RetryAt)) {
 			out.RetryAt = g.NotBefore
 		}
 		out.Grants = append(out.Grants, entry)
@@ -118,6 +139,9 @@ func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actu
 	out.PolicyFingerprint = digest(versions)
 	reject := func(code, reason string) (findings.RepairCapabilities, error) {
 		out.Status, out.Reason = code, reason
+		if code != "maintenance_window_required" && code != "cooldown" {
+			out.RetryAt = nil
+		}
 		return out, nil
 	}
 	if cmd != "" {
@@ -125,21 +149,21 @@ func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actu
 		case "manual_business_decision", "legacy_decommission_confirm":
 			return reject(w.Blocker, "业务决定和退役确认尚未解除，不能通过变换命令或分类自动修复")
 		case "external_dependency":
-			_, all, err := findings.DependencyState(ctx, s.DB, group, actual.ID, w.DependsOn)
+			dep, err := findings.EvaluateDependencies(ctx, db, group, actual.ID, w.DependsOn)
 			if err != nil {
 				return out, err
 			}
-			if !all {
+			if dep.Status != findings.DepResolved {
 				return reject("external_dependency", "已登记的上游依赖尚未确认恢复，仅允许只读跟进")
 			}
 		}
 	}
 	if cmd != "" && len(w.DependsOn) > 0 {
-		_, all, err := findings.DependencyState(ctx, s.DB, group, actual.ID, w.DependsOn)
+		dep, err := findings.EvaluateDependencies(ctx, db, group, actual.ID, w.DependsOn)
 		if err != nil {
 			return out, err
 		}
-		if !all {
+		if dep.Status != findings.DepResolved {
 			return reject("external_dependency", "登记的上游依赖尚未确认恢复或已重新打开")
 		}
 	}
@@ -169,7 +193,7 @@ func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actu
 	if owned.Os == nil || *owned.Os != "linux" {
 		return reject("action_unsupported", "修复模板仅支持指定组内的 Linux 资产")
 	}
-	if w.RepairAttempts < 0 || w.RepairSpent(time.Now()) >= findings.RepairBudget {
+	if w.RepairAttempts < 0 || w.RepairSpent(now) >= findings.RepairBudget {
 		return reject("budget_exhausted", "修复预算已耗尽或异常，只读调查仍可继续")
 	}
 	if actual.WorkOwner == "human" {
@@ -206,7 +230,7 @@ func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actu
 		}
 		return reject("policy_required", "当前没有覆盖此组、资产和精确动作/服务/目录的有效维护授权")
 	}
-	old, err := s.DB.Setting.Get(ctx, useKey(actual.AssetID, unit))
+	old, err := db.Setting.Get(ctx, useKey(actual.AssetID, unit))
 	if err != nil && !ent.IsNotFound(err) {
 		return out, err
 	}
@@ -223,7 +247,7 @@ func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actu
 	if mount == "" {
 		mount = w.RepairMount
 	}
-	refRow, err := s.DB.Setting.Get(ctx, probeKey(actual.AssetID, unit))
+	refRow, err := db.Setting.Get(ctx, probeKey(actual.AssetID, unit))
 	if err != nil && !ent.IsNotFound(err) {
 		return out, err
 	}
@@ -248,11 +272,11 @@ func (s *Store) capabilities(ctx context.Context, group, session uuid.UUID, actu
 	if ref.SessionID != session || ref.AssetID != actual.AssetID || (action == RestartFailedService && ref.Unit != unit) || (action == ReclaimDisk && ref.Unit != mount) {
 		return reject("probe_invalid", "固定探针属于其它会话、资产、服务或挂载点，请重新取本轮探针")
 	}
-	probe, err := s.DB.Command.Get(ctx, ref.CommandID)
+	probe, err := db.Command.Get(ctx, ref.CommandID)
 	if err != nil {
 		return out, err
 	}
-	active, err := s.DB.AgentSession.Get(ctx, session)
+	active, err := db.AgentSession.Get(ctx, session)
 	if err != nil {
 		return out, err
 	}
