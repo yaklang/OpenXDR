@@ -902,7 +902,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 				}
 			} else {
 				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_ = existing.Close(cctx)
+				_ = accessor.ReleaseSession(cctx, existing)
 				ccancel()
 			}
 		} else if isTransientTriageOpenErr(openErr) {
@@ -954,7 +954,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 	defer func() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer ccancel()
-		_ = sess.Close(cctx)
+		_ = accessor.ReleaseSession(cctx, sess)
 		deleted := false
 		if !keepOnExit && !reused {
 			_ = accessor.DeleteSession(cctx, sid)

@@ -98,7 +98,7 @@ func (e *Engine) ProbeSession(ctx context.Context, solarisSessionID, conversatio
 	defer func() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer ccancel()
-		_ = sess.Close(cctx)
+		_ = e.Runtime.Accessor().ReleaseSession(cctx, sess)
 	}()
 
 	// 若运行时工具/提示词版本升级导致实现哈希漂移，自动 Rebind 以保持历史会话可读可追问。
@@ -147,7 +147,7 @@ func (e *Engine) ForkSeedSession(ctx context.Context, sourceSolarisSessionID, ta
 	defer func() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer ccancel()
-		_ = forked.Close(cctx)
+		_ = accessor.ReleaseSession(cctx, forked)
 		// 临时分叉目录只用于提取交接摘要，无论本地或远端调用都在本节点立刻回收，避免残留泄露。
 		_ = accessor.DeleteSession(cctx, targetSolarisSessionID)
 	}()
