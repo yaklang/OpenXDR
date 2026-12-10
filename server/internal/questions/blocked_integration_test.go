@@ -77,3 +77,31 @@ func TestBlockedSweepAsksOncePerFinding(t *testing.T) {
 		t.Fatal("答过的不再重复提问", n, err)
 	}
 }
+
+// 老数据：标了业务决定或退役确认却没挂问题的待办，清扫时同样补提问，免得长期卡着无人处理
+func TestBlockedSweepAsksLegacyHumanDecisions(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("g").SaveX(ctx)
+	host := db.Asset.Create().SetHostname("legacy").SetGroupID(g.ID).SaveX(ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	mk := func(key, blocker, question string) *ent.Finding {
+		return db.Finding.Create().SetGroupID(g.ID).SetAssetID(host.ID).SetKey(key).SetTitle(key).SetWorkOwner("ai").
+			SetWork(findings.EncodeWork(findings.Work{Stage: "blocked", Blocker: blocker, BlockerDetail: "等人定", Question: question})).SaveX(ctx)
+	}
+	decision := mk("decision", "manual_business_decision", "")
+	retire := mk("retire", "legacy_decommission_confirm", "")
+	mk("asked", "manual_business_decision", "Q-existing")
+	if n, err := BlockedSweep(ctx, db, now); err != nil || n != 2 {
+		t.Fatal("两条没挂问题的人工阻塞都应提问", n, err)
+	}
+	for f, blocker := range map[*ent.Finding]string{decision: "manual_business_decision", retire: "legacy_decommission_confirm"} {
+		var w findings.Work
+		_ = json.Unmarshal(db.Finding.GetX(ctx, f.ID).Work, &w)
+		if w.Question == "" || w.Blocker != blocker || w.Stage != "blocked" {
+			t.Fatalf("问题编号应写进待办且阻塞不变: %+v", w)
+		}
+	}
+	if n, err := BlockedSweep(ctx, db, now); err != nil || n != 0 || db.Question.Query().CountX(ctx) != 2 {
+		t.Fatal("已挂问题的不重复问", n, err)
+	}
+}

@@ -124,11 +124,12 @@ func ResolvePlanBlocker(in PlanBlockerInput) (PlanBlockerOutcome, error) {
 	}
 
 	// 1. 禁止通过清空或替换 depends_on 绕过仍处于未恢复状态的既有上游依赖阻塞。
+	//    已失效（上游删除或转组）的边可以去掉：去掉后依赖仍按无法核实处理，external_dependency 转为非结构化保留。
 	if len(in.OldWork.DependsOn) > 0 && in.DependsOnPassed {
-		if in.OldDep.Status == DepPending && oldBlocker != "" && in.Dep.Status != DepPending {
+		if in.OldDep.Status == DepPending && oldBlocker != "" && !in.Dep.Unrecovered() {
 			return PlanBlockerOutcome{}, errors.New("既有上游依赖尚未确认恢复，不能通过清空或替换 depends_on 解除阻塞")
 		}
-		if oldBlocker == "external_dependency" && len(in.EffectiveDeps) == 0 &&
+		if oldBlocker == "external_dependency" && len(in.EffectiveDeps) == 0 && in.OldDep.Status != DepMissing &&
 			(intent == BlockerOmitted || (intent == BlockerExplicit && in.Requested == "external_dependency")) {
 			return PlanBlockerOutcome{}, errors.New("不能在清空 depends_on 后保留或声明 external_dependency；若上游依赖已恢复，请按当前服务端核对结果显式更新 blocker 或提交 blocker=none")
 		}
@@ -160,7 +161,7 @@ func ResolvePlanBlocker(in PlanBlockerInput) (PlanBlockerOutcome, error) {
 
 	// 4. 显式解除阻塞（blocker="none"）。
 	if intent == BlockerClear {
-		if in.Dep.Status == DepPending {
+		if in.Dep.Unrecovered() {
 			return PlanBlockerOutcome{}, errors.New("登记的上游依赖尚未确认恢复，不能解除阻塞")
 		}
 		if in.WorkOwner == "human" {
@@ -176,7 +177,7 @@ func ResolvePlanBlocker(in PlanBlockerInput) (PlanBlockerOutcome, error) {
 				Question: in.OldWork.Question,
 			}, nil
 		}
-		dependencyRecovered := oldBlocker == "external_dependency" && in.OldDep.Status == DepResolved && in.Dep.Status != DepPending
+		dependencyRecovered := oldBlocker == "external_dependency" && in.OldDep.Status == DepResolved && !in.Dep.Unrecovered()
 		if !MachineBlocker(oldBlocker) && oldBlocker != "maintenance_window_required" && !dependencyRecovered {
 			return PlanBlockerOutcome{}, errors.New("不能由模型解除业务决策、退役、人工或上游依赖阻塞")
 		}
@@ -248,12 +249,13 @@ func ResolvePlanBlocker(in PlanBlockerInput) (PlanBlockerOutcome, error) {
 				if in.Capabilities.Status != oldBlocker {
 					return PlanBlockerOutcome{}, formatCapabilityMismatch(in.Capabilities)
 				}
-			} else if in.Dep.Status == DepPending {
+			} else if in.Dep.Unrecovered() {
 				return PlanBlockerOutcome{}, fmt.Errorf("存在未恢复的上游依赖，不能沿用 %s；请附本轮只读证据提交 blocker=external_dependency", oldBlocker)
 			}
 			var retryAt *time.Time
 			if oldBlocker == "maintenance_window_required" || oldBlocker == "cooldown" {
-				if in.Capabilities != nil {
+				// 没有精确命令时能力查询不针对具体动作，其 RetryAt 不能代表本待办的窗口，沿用旧值。
+				if in.Capabilities != nil && in.RepairCommand != "" {
 					retryAt = in.Capabilities.RetryAt
 				} else {
 					retryAt = in.OldWork.RetryAt
@@ -376,7 +378,7 @@ func ResolvePlanBlocker(in PlanBlockerInput) (PlanBlockerOutcome, error) {
 				Question:      in.OldWork.Question,
 			}, nil
 		}
-		if in.Dep.Status == DepPending {
+		if in.Dep.Unrecovered() {
 			return PlanBlockerOutcome{}, errors.New("存在未恢复的上游依赖，阻塞原因应为 external_dependency")
 		}
 		if err := checkEvidence(req); err != nil {
@@ -403,7 +405,7 @@ func ResolvePlanBlocker(in PlanBlockerInput) (PlanBlockerOutcome, error) {
 				Question:      in.OldWork.Question,
 			}, nil
 		}
-		if in.Dep.Status == DepPending {
+		if in.Dep.Unrecovered() {
 			return PlanBlockerOutcome{}, errors.New("存在未恢复的上游依赖，阻塞原因应为 external_dependency")
 		}
 		if in.RepairAvailable == nil {

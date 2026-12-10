@@ -128,10 +128,13 @@ func (s *Store) capabilitiesWithClient(ctx context.Context, db *ent.Client, grou
 				}
 			}
 		}
-		// 仅在目录级查询（cmd==""，供 RefreshWake 计算窗口唤醒时间）时汇总最早未来维护窗口；
+		// 仅在目录级查询（cmd==""，供 RefreshWake 计算窗口唤醒时间）时汇总最早未来维护窗口，且只看覆盖
+		// 待办登记的精确修复命令的授权；没登记命令就不汇总，免得借用无关动作的窗口提前唤醒。
 		// 评估具体命令（cmd!=""）时绝不借用无关授权的 NotBefore 污染 external_dependency 等分类的 RetryAt。
 		if cmd == "" && w.Blocker == "maintenance_window_required" && g.NotBefore != nil && g.NotBefore.After(now) && (out.RetryAt == nil || g.NotBefore.Before(*out.RetryAt)) {
-			out.RetryAt = g.NotBefore
+			if action, unit, ok := repairAction(actual, w.RepairCommand); ok && actionScope(g, action, unit, w.RepairCommand) {
+				out.RetryAt = g.NotBefore
+			}
 		}
 		out.Grants = append(out.Grants, entry)
 	}
@@ -170,12 +173,8 @@ func (s *Store) capabilitiesWithClient(ctx context.Context, db *ent.Client, grou
 	if cmd == "" {
 		return out, nil
 	}
-	action, unit := RestartFailedService, ""
-	if match := restart.FindStringSubmatch(cmd); len(match) == 2 && validUnit(match[1]) {
-		unit = match[1]
-	} else if _, ok := repaircmd.Parse(cmd); ok && diskFinding(actual) {
-		action, unit = ReclaimDisk, ReclaimDisk
-	} else {
+	action, unit, ok := repairAction(actual, cmd)
+	if !ok {
 		return reject("action_unsupported", "该命令或待办类型不属于平台支持的封闭修复模板，新增授权不能使任意命令可执行")
 	}
 	if action == ReclaimDisk {
@@ -307,4 +306,15 @@ func (s *Store) capabilitiesWithClient(ctx context.Context, db *ent.Client, grou
 	out.Status = "ready"
 	out.Reason = "前置条件快照可用；实际执行仍须有效领取、组权限、审批、全局开关、签名及下发前复核"
 	return out, nil
+}
+
+// repairAction 把精确命令归到封闭修复模板：服务重启或磁盘回收（仅磁盘类待办）；其余不属于模板。
+func repairAction(f *ent.Finding, cmd string) (action, unit string, ok bool) {
+	if match := restart.FindStringSubmatch(cmd); len(match) == 2 && validUnit(match[1]) {
+		return RestartFailedService, match[1], true
+	}
+	if _, ok := repaircmd.Parse(cmd); ok && diskFinding(f) {
+		return ReclaimDisk, ReclaimDisk, true
+	}
+	return "", "", false
 }

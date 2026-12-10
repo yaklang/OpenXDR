@@ -26,6 +26,7 @@ import (
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/commandgate"
+	"openxdr/server/internal/findings"
 	"openxdr/server/internal/queryrole"
 )
 
@@ -297,8 +298,8 @@ func groupAsset(db *ent.Client) http.HandlerFunc {
 				if _, err := tx.HostCredential.Delete().Where(hostcredential.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
 					return err
 				}
-				// 待办归原组的运维，换组后不再跟着走
-				if _, err := tx.Finding.Delete().Where(finding.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
+				// 待办归原组的运维，换组后不再跟着走；别的待办指向它们的依赖边一并摘掉
+				if err := findings.DeleteForAsset(r.Context(), tx, a.ID, time.Now()); err != nil {
 					return err
 				}
 				// 绑定该资产的权威事实随资产迁组，避免旧组继续可见
@@ -340,7 +341,7 @@ func ungroupAsset(db *ent.Client) http.HandlerFunc {
 			if _, err = tx.HostCredential.Delete().Where(hostcredential.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
 				return err
 			}
-			if _, err = tx.Finding.Delete().Where(finding.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
+			if err = findings.DeleteForAsset(r.Context(), tx, a.ID, time.Now()); err != nil {
 				return err
 			}
 			_, err = tx.Fact.Update().Where(fact.AssetIDEQ(a.ID)).ClearGroupID().Save(r.Context())

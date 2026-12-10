@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -331,7 +332,9 @@ func requeue(ctx context.Context, tx *ent.Tx, q *ent.Question, now time.Time) (i
 	if len(q.FindingIds) == 0 {
 		return 0, nil
 	}
-	rows, err := tx.Finding.Query().Where(finding.IDIn(q.FindingIds...), finding.StatusEQ("open")).All(ctx)
+	// 先按 id 升序整批加行锁再逐条改，与计划写入、批量改状态的加锁顺序一致，避免交叉死锁
+	rows, err := tx.Finding.Query().Where(finding.IDIn(q.FindingIds...), finding.StatusEQ("open")).
+		Order(ent.Asc(finding.FieldID)).Where(func(s *sql.Selector) { s.ForUpdate() }).All(ctx)
 	if err != nil {
 		return 0, err
 	}
