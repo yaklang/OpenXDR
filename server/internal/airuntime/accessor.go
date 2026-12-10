@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 )
@@ -21,14 +22,22 @@ type SessionAccessor interface {
 	OpenSession(ctx context.Context, sessionID string, opts solarisagent.OpenSessionOptions) (*solarisagent.Session, error)
 	ForkSession(ctx context.Context, sourceSessionID string, opts solarisagent.ForkSessionOptions) (*solarisagent.Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
+	ReleaseSession(ctx context.Context, sess *solarisagent.Session) error
 	InspectSession(ctx context.Context, sessionID string) (*solarisagent.SessionInspector, error)
 	ListSessionSummaries(ctx context.Context) ([]solarisagent.SessionSummary, error)
 }
 
 // LocalSessionAccessor 单机优先的本地会话访问器，基于 Solaris LockScopeVolume。
+//
+// Solaris 对已打开的会话再次 OpenSession 返回同一底层句柄，Close 不计引用；
+// 因此经本访问器拿到的会话必须用 ReleaseSession 归还，最后一个持有者归还时才真正关闭，
+// 避免只读追问关掉正在运行的研判或对话。
 type LocalSessionAccessor struct {
 	rt     *Runtime
 	nodeID string
+
+	refMu sync.Mutex
+	refs  map[string]int
 }
 
 var _ SessionAccessor = (*LocalSessionAccessor)(nil)
@@ -52,7 +61,7 @@ func (a *LocalSessionAccessor) CreateSession(ctx context.Context, opts solarisag
 	if err != nil {
 		return nil, err
 	}
-	return srv.CreateSession(ctx, opts)
+	return a.hold(srv.CreateSession(ctx, opts))
 }
 
 // OpenSession 打开本地已有持久化会话。
@@ -61,7 +70,7 @@ func (a *LocalSessionAccessor) OpenSession(ctx context.Context, sessionID string
 	if err != nil {
 		return nil, err
 	}
-	return srv.OpenSession(ctx, sessionID, opts)
+	return a.hold(srv.OpenSession(ctx, sessionID, opts))
 }
 
 // ForkSession 从静默会话或历史安全点分叉独立副本。
@@ -70,7 +79,40 @@ func (a *LocalSessionAccessor) ForkSession(ctx context.Context, sourceSessionID 
 	if err != nil {
 		return nil, err
 	}
-	return srv.ForkSession(ctx, sourceSessionID, opts)
+	return a.hold(srv.ForkSession(ctx, sourceSessionID, opts))
+}
+
+// hold 为成功拿到的会话句柄记一次引用。
+func (a *LocalSessionAccessor) hold(sess *solarisagent.Session, err error) (*solarisagent.Session, error) {
+	if err != nil {
+		return nil, err
+	}
+	a.refMu.Lock()
+	if a.refs == nil {
+		a.refs = map[string]int{}
+	}
+	a.refs[sess.SessionID()]++
+	a.refMu.Unlock()
+	return sess, nil
+}
+
+// ReleaseSession 归还一次引用；最后一个持有者归还时关闭底层会话。
+func (a *LocalSessionAccessor) ReleaseSession(ctx context.Context, sess *solarisagent.Session) error {
+	if sess == nil {
+		return nil
+	}
+	sid := sess.SessionID()
+	a.refMu.Lock()
+	a.refs[sid]--
+	last := a.refs[sid] <= 0
+	if last {
+		delete(a.refs, sid)
+	}
+	a.refMu.Unlock()
+	if !last {
+		return nil
+	}
+	return sess.Close(ctx)
 }
 
 // DeleteSession 删除静默会话在磁盘上的持久化数据；若运行时尚未冷启动则按需拉起，绝不静默跳过删除。

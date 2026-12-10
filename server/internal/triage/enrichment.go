@@ -270,7 +270,7 @@ func (e *Engine) runAsyncEnrichment(
 	defer func() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer ccancel()
-		_ = forked.Close(cctx)
+		_ = accessor.ReleaseSession(cctx, forked)
 		if !bindingRegistered {
 			_ = accessor.DeleteSession(cctx, enrichSID)
 		}

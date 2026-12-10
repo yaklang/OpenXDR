@@ -805,7 +805,7 @@ func (s *Service) runWithSolaris(
 		}
 		if !reused {
 			cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = existing.Close(cctx)
+			_ = accessor.ReleaseSession(cctx, existing)
 			ccancel()
 			_ = accessor.DeleteSession(ctx, sid)
 		}
@@ -856,7 +856,7 @@ func (s *Service) runWithSolaris(
 	conv, err := sess.Conversation(solarisagent.RootConversationID)
 	if err != nil {
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = sess.Close(cctx)
+		_ = accessor.ReleaseSession(cctx, sess)
 		ccancel()
 		return nil, err
 	}
@@ -988,7 +988,7 @@ func (s *Service) runWithSolaris(
 		live.finish(finalStatus, finalErrMsg)
 		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer ccancel()
-		_ = sess.Close(cctx)
+		_ = accessor.ReleaseSession(cctx, sess)
 		// 定时任务与对话会话都归档保留 Solaris 会话并登记绑定，供无锁 Trace 与 Copilot 追问（由 janitor 按 TTL 与磁盘水位清理）。
 		if s.DB != nil {
 			s.upsertSessionBinding(cctx, session, sid, profileID, airuntime.DisplayModel(getCurrentModel()), aisessionbinding.StatusArchived)
