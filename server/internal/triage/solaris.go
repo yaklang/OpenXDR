@@ -1102,8 +1102,20 @@ func (e *Engine) runOneSolarisTriageAttempt(
 			outMap["specialist_findings"] = sfs
 		}
 		// 对高影响结论执行独立干净上下文对抗复核（Fail-Closed，零共享执行历史防间接提示词注入）。
+		// 复核员只看服务端材料（引用到的台账条目 + 按权威度排序的事件上下文），不看本会话的执行历史。
+		// 复核调用失败返回错误：本次结论不落库，走研判重试与退避，不当成复核结论永久降级。
 		var advAudit *airuntime.TraceGateAudit
-		outMap, advAudit = e.runAdversarialCheck(runCtx, inc.ID, groupID, outMap, incidentContext, hasHighSeverity)
+		if e.adversarialDue(outMap, hasHighSeverity) {
+			material, matErr := e.adversarialMaterial(runCtx, inc, outMap, ledger.Snapshot())
+			if matErr != nil {
+				return "", "", false, nil, matErr
+			}
+			var advErr error
+			outMap, advAudit, advErr = e.runAdversarialCheck(runCtx, inc.ID, groupID, outMap, material, hasHighSeverity)
+			if advErr != nil {
+				return "", "", false, nil, advErr
+			}
+		}
 		encoded, mErr := json.Marshal(outMap)
 		if mErr != nil {
 			return "", "", false, nil, mErr
