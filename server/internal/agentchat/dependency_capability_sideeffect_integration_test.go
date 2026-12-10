@@ -112,10 +112,9 @@ func TestHumanBlockerOutranksDependencyTightening(t *testing.T) {
 	}
 }
 
-// 上游已恢复却仍声明依赖阻塞时，错误提示不能把模型指向走不通的动作：
-// 同一函数的 else-if 禁止把 external_dependency 换成别的分类（「不能通过换分类解除」），
-// 所以「改成正确的阻塞分类」是不可达引导。真正可行的出路是 blocker=none——
-// 上游确已恢复时 dependencyRecovered 为真，解除分支会放行并把 Blocker 清空。
+// 上游已恢复却仍声明依赖阻塞时，错误提示必须如实给出服务端当前结论与实际可达的过渡动作：
+// 上游结构化依赖已全部 resolved 而精确动作缺授权时，提交 blocker=policy_required 必须真实可达，
+// 且落库结果与 repairpolicy.Capabilities() 保持一致，避免陷入死胡同。
 func TestTrackRecoveredDependencyBlockerHintIsActionable(t *testing.T) {
 	ctx, db := testdb.New(t)
 	g := db.Group.Create().SetName("g").SaveX(ctx)
@@ -135,7 +134,7 @@ func TestTrackRecoveredDependencyBlockerHintIsActionable(t *testing.T) {
 		SetCreatedAt(time.Now().Add(-30 * time.Second)).SetCompletedAt(time.Now().Add(-29 * time.Second)).SaveX(ctx)
 
 	svc := productionTrackService(db)
-	// 省略 depends_on，只声明依赖阻塞：落到「上游其实已恢复」那条拒绝。
+	// 省略 depends_on，仍声明依赖阻塞：必须被拒绝，并指向服务端当前真实结论 policy_required。
 	args := []byte(`{"host":"` + a.ID.String() + `","key":"disk-root-full","title":"根盘使用率 96%",` +
 		`"detail":"df -P / 显示 96%","severity":"high","status":"open",` +
 		`"blocker":"external_dependency","repair_command":"apt-get clean",` +
@@ -145,19 +144,8 @@ func TestTrackRecoveredDependencyBlockerHintIsActionable(t *testing.T) {
 		t.Fatal("上游已恢复仍接受 external_dependency")
 	}
 	msg := err.Error()
-	// 不许再把模型指向换分类——那条路被「不能通过换分类解除」挡死。
-	if strings.Contains(msg, "改成正确的阻塞分类") || strings.Contains(msg, "按服务端结论改") {
-		t.Fatalf("提示仍在引导换分类（不可达）：%v", err)
-	}
-	// 不许点名具体分类：none / policy_required 等在这个上下文里都可能被别的校验拒绝。
-	for _, forbidden := range []string{"policy_required", "maintenance_window_required", "none"} {
-		if strings.Contains(msg, forbidden) {
-			t.Fatalf("提示点名了分类 %q，可能再次引导到被拒的路径：%v", forbidden, err)
-		}
-	}
-	// 必须给出真实可达的说明：依赖恢复后由平台在后续跟进中重新评估。
-	if !strings.Contains(msg, "后续跟进") {
-		t.Fatalf("提示没有指出可达出路（由平台后续跟进重评估）：%v", err)
+	if !strings.Contains(msg, "policy_required") {
+		t.Fatalf("提示未给出当前真实结论 policy_required：%v", err)
 	}
 	// 落库行不得被这次拒绝改动。
 	row := db.Finding.GetX(ctx, existing.ID)
@@ -167,6 +155,25 @@ func TestTrackRecoveredDependencyBlockerHintIsActionable(t *testing.T) {
 	}
 	if w.Blocker != "external_dependency" || len(w.DependsOn) != 1 || w.DependsOn[0] != upstream.ID {
 		t.Fatalf("拒绝改动了落库行：Blocker=%q DependsOn=%v", w.Blocker, w.DependsOn)
+	}
+	// 按错误指引提交 blocker=policy_required 必须真正可达并落库一致。
+	retryArgs := []byte(`{"host":"` + a.ID.String() + `","key":"disk-root-full","title":"根盘使用率 96%",` +
+		`"detail":"df -P / 显示 96%","severity":"high","status":"open",` +
+		`"blocker":"policy_required","repair_command":"apt-get clean"}`)
+	if _, err := svc.tool(ctx, session, commandgate.Request{System: true}, "track", retryArgs); err != nil {
+		t.Fatalf("按指引转为 policy_required 失败：%v", err)
+	}
+	row = db.Finding.GetX(ctx, existing.ID)
+	w = findings.Work{}
+	if err := json.Unmarshal(row.Work, &w); err != nil {
+		t.Fatal(err)
+	}
+	state, err := (&repairpolicy.Store{DB: db}).Capabilities(ctx, session.GroupID, session.ID, row, "apt-get clean", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Blocker != "policy_required" || state.Status != "policy_required" || w.BlockerDetail == "" {
+		t.Fatalf("转换后落库与回查不一致：Work=%+v Capabilities=%+v", w, state)
 	}
 }
 

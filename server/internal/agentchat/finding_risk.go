@@ -19,6 +19,10 @@ import (
 
 // findingRisk 仅读取固定探针的完整回执；目标由平台绑定，模型标题和级别不构成风险证据。
 func (s *Service) findingRisk(ctx context.Context, session *ent.AgentSession, f *ent.Finding, ids []uuid.UUID) (string, time.Time, error) {
+	return s.findingRiskWithDB(ctx, s.DB, session, f, ids)
+}
+
+func (s *Service) findingRiskWithDB(ctx context.Context, db *ent.Client, session *ent.AgentSession, f *ent.Finding, ids []uuid.UUID) (string, time.Time, error) {
 	if f.GroupID != session.GroupID {
 		return "", time.Time{}, errors.New("风险待办不属于当前组")
 	}
@@ -47,7 +51,7 @@ func (s *Service) findingRisk(ctx context.Context, session *ent.AgentSession, f 
 	default:
 		return "", time.Time{}, nil
 	}
-	current, err := s.DB.Asset.Query().Where(asset.IDEQ(f.AssetID), asset.GroupIDEQ(session.GroupID)).Exist(ctx)
+	current, err := db.Asset.Query().Where(asset.IDEQ(f.AssetID), asset.GroupIDEQ(session.GroupID)).Exist(ctx)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -57,7 +61,7 @@ func (s *Service) findingRisk(ctx context.Context, session *ent.AgentSession, f 
 	if len(ids) > 5 {
 		return "", time.Time{}, errors.New("风险探针最多引用五条本轮指令")
 	}
-	now, err := clockskew.DBNow(ctx, s.DB)
+	now, err := clockskew.DBNow(ctx, db)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -69,7 +73,7 @@ func (s *Service) findingRisk(ctx context.Context, session *ent.AgentSession, f 
 			return "", time.Time{}, errors.New("风险探针指令编号无效或重复")
 		}
 		seen[id] = true
-		c, err := s.DB.Command.Query().Where(command.IDEQ(id), command.AssetIDEQ(f.AssetID)).Only(ctx)
+		c, err := db.Command.Query().Where(command.IDEQ(id), command.AssetIDEQ(f.AssetID)).Only(ctx)
 		if err != nil {
 			return "", time.Time{}, errors.New("风险探针不存在或不属该主机")
 		}
@@ -100,7 +104,7 @@ func (s *Service) findingRisk(ctx context.Context, session *ent.AgentSession, f 
 	}
 	// 不允许只挑旧危急样本，忽略平台已知的更新探针或仍未确认的探测。
 	if !observed.IsZero() {
-		newer, err := s.DB.Command.Query().Where(
+		newer, err := db.Command.Query().Where(
 			command.AssetIDEQ(f.AssetID), command.KindEQ("exec"), command.CmdEQ(probe), command.IDNotIn(ids...),
 			command.Or(command.CompletedAtGT(observed), command.And(command.StatusIn("pending", "sent", "unknown"), command.CreatedAtGT(observed))),
 		).Exist(ctx)
@@ -112,7 +116,7 @@ func (s *Service) findingRisk(ctx context.Context, session *ent.AgentSession, f 
 		}
 	}
 	// 查询期间转组的旧回执不能用于新的风险判断。
-	current, err = s.DB.Asset.Query().Where(asset.IDEQ(f.AssetID), asset.GroupIDEQ(session.GroupID)).Exist(ctx)
+	current, err = db.Asset.Query().Where(asset.IDEQ(f.AssetID), asset.GroupIDEQ(session.GroupID)).Exist(ctx)
 	if err != nil {
 		return "", time.Time{}, err
 	}

@@ -29,13 +29,17 @@ func bindFindingRiskTarget(f *ent.Finding, w *findings.Work) {
 }
 
 func (s *Service) updateFindingRisk(ctx context.Context, session *ent.AgentSession, f *ent.Finding, w *findings.Work, ids []uuid.UUID) (bool, error) {
+	return s.updateFindingRiskWithDB(ctx, s.DB, session, f, w, ids)
+}
+
+func (s *Service) updateFindingRiskWithDB(ctx context.Context, db *ent.Client, session *ent.AgentSession, f *ent.Finding, w *findings.Work, ids []uuid.UUID) (bool, error) {
 	if len(ids) == 0 {
 		return false, nil
 	}
 	bindFindingRiskTarget(f, w)
 	snapshot := *f
 	snapshot.Work = findings.EncodeWork(*w)
-	kind, observed, err := s.findingRisk(ctx, session, &snapshot, ids)
+	kind, observed, err := s.findingRiskWithDB(ctx, db, session, &snapshot, ids)
 	if err != nil {
 		return false, err
 	}

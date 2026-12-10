@@ -127,6 +127,18 @@ func (l *liveChatSession) resetStreamingText() {
 	l.mu.Unlock()
 }
 
+// resetStreamingDraft 在 Solaris attempt_retry 且 hadDelta=true 时清空已推送的残缺流式草稿并通知前端重置。
+func (l *liveChatSession) resetStreamingDraft(reason string) {
+	l.mu.Lock()
+	l.streamingText.Reset()
+	l.mu.Unlock()
+	l.broadcast(LiveEvent{
+		Type:           "delta_reset",
+		ConversationID: solarisagent.RootConversationID,
+		Data:           map[string]any{"reason": reason},
+	})
+}
+
 func (l *liveChatSession) setModel(model string) {
 	l.mu.Lock()
 	l.model = model
