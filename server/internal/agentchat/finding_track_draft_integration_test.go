@@ -27,6 +27,9 @@ func productionTrackService(db *ent.Client) *Service {
 	svc.FindingDraftRepairCapabilities = func(ctx context.Context, session *ent.AgentSession, f *ent.Finding, cmd, mount string) (findings.RepairCapabilities, error) {
 		return store.DraftCapabilities(ctx, session.GroupID, session.ID, f, cmd, mount)
 	}
+	svc.FindingPlanCapabilitiesTx = func(ctx context.Context, txDB *ent.Client, session *ent.AgentSession, f *ent.Finding, cmd, mount string, _ bool) (findings.RepairCapabilities, error) {
+		return store.PlanCapabilities(ctx, txDB, session.GroupID, session.ID, f, cmd, mount)
+	}
 	return svc
 }
 

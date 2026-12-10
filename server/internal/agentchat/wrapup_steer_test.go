@@ -22,25 +22,35 @@ func findBehavior(behaviors []solarisagent.DirectiveBehavior, kind string) (sola
 	return hit, found
 }
 
-// 收尾 Steer 必须同时收窄工具与替换 instructions：原先只收窄工具，系统提示里的
-// 「改用 query」「去主机取证」还留着，模型会照原文去调此刻已不可用的工具。
+// 收尾 Steer 必须同时收窄工具与替换 instructions：
+// task 收窄到只剩 report，chat 清空全部业务工具（不含 report）；同时系统提示里的
+// 「改用 query」「去主机取证」与 chat 的 report 引导句全部摘除，与工具表严格一致。
 func TestWrapUpSteerBehaviorsAlignsInstructionsWithTools(t *testing.T) {
-	const base = "基础提示" + execUnavailableWithQueryHint + "其余提示"
+	const base = "基础提示。" + chatReportPromptHint + taskReportPromptHint + execUnavailableWithQueryHint + "其余提示"
 	for _, kind := range []string{"chat", "task"} {
 		t.Run(kind, func(t *testing.T) {
 			behaviors := wrapUpSteerBehaviors(kind, base)
 
-			// 工具收窄到只剩 report
+			// task 收窄到只剩 report；chat 清空全部业务工具（非 nil 空切片）
 			tools, idx := findBehavior(behaviors, "tools")
 			if idx < 0 {
 				t.Fatal("收尾指令缺少 tools 行为")
 			}
 			list, ok := tools.Tools.Value()
-			if !ok || len(list) != 1 || list[0] != "report" {
-				t.Fatalf("工具没收窄到只剩 report：%v", list)
+			if !ok {
+				t.Fatal("tools 行为没有携带列表")
+			}
+			if kind == "task" {
+				if len(list) != 1 || list[0] != "report" {
+					t.Fatalf("task 收尾工具没收窄到只剩 report：%v", list)
+				}
+			} else {
+				if list == nil || len(list) != 0 {
+					t.Fatalf("chat 收尾工具应清空为非 nil 空切片，实际：%#v", list)
+				}
 			}
 
-			// instructions 必须是收尾口径：原能力提示被摘掉，改为只谈 report
+			// instructions 必须是收尾口径：原能力提示被摘掉，chat 同时摘掉常规 report 引导句
 			inst, iIdx := findBehavior(behaviors, "instructions")
 			if iIdx < 0 {
 				t.Fatal("收尾指令没有同步替换 instructions，系统提示仍指向不可用的工具")
@@ -62,8 +72,9 @@ func TestWrapUpSteerBehaviorsAlignsInstructionsWithTools(t *testing.T) {
 					t.Errorf("task 收尾必须要求调用 report：%q", prompt)
 				}
 			} else {
-				if strings.Contains(prompt, "整理成报告") || strings.Contains(prompt, "提交最终报告") {
-					t.Errorf("chat 收尾不该要求提交报告：%q", prompt)
+				if strings.Contains(prompt, "整理成报告") || strings.Contains(prompt, "提交最终报告") ||
+					strings.Contains(prompt, taskReportPromptHint) || strings.Contains(prompt, chatReportPromptHint) {
+					t.Errorf("chat 收尾不该残留 report 要求或引导：%q", prompt)
 				}
 				if !strings.Contains(prompt, "直接用文字给出最终总结") {
 					t.Errorf("chat 收尾应当要求直接给文字总结：%q", prompt)

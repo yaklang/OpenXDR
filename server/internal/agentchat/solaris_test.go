@@ -774,12 +774,12 @@ func TestSolarisLargeTaskDelegationAndReadOnlyWorkerGuard(t *testing.T) {
 	}
 }
 
-// TestSolarisGracefulSteerWrapUp 验证时间预算临近时通过 Solaris 原生 Steer + BehaviorTools(["report"])
-// 原地优雅收尾，以及持久聊天会话在后续新轮次中自动恢复完整工具集。
+// TestSolarisGracefulSteerWrapUp 验证时间预算临近时通过 Solaris 原生 Steer + BehaviorTools
+// 原地优雅收尾（chat 清空全部业务工具含 report），以及持久聊天会话在后续新轮次中自动恢复完整工具集。
 func TestSolarisGracefulSteerWrapUp(t *testing.T) {
 	var step atomic.Int32
 	var sawWrapUpSteerMsg atomic.Bool
-	var sawReportOnlyTools atomic.Bool
+	var sawNoDomainTools atomic.Bool
 	var sawRestoredToolsOnNextTurn atomic.Bool
 	var step2Tools atomic.Value
 
@@ -814,20 +814,18 @@ func TestSolarisGracefulSteerWrapUp(t *testing.T) {
 			if strings.Contains(string(rawMsgs), "本轮运行时间已用完") {
 				sawWrapUpSteerMsg.Store(true)
 			}
-			if slices.Contains(toolNames, "report") &&
+			if !slices.Contains(toolNames, "report") &&
 				!slices.Contains(toolNames, "query") &&
 				!slices.Contains(toolNames, "exec") &&
-				!slices.Contains(toolNames, "ask_user") {
-				sawReportOnlyTools.Store(true)
+				!slices.Contains(toolNames, "ask_user") &&
+				!slices.Contains(toolNames, "search_tools") {
+				sawNoDomainTools.Store(true)
 			}
 			writeChatSSE(w, "时间将尽，已基于已有证据直接给出最终总结。", nil, "stop", 220, 30, 110, 0)
 		default:
-			// 第二轮新对话应恢复完整工具集（包含 query，而非永久卡在仅 report）
-			for _, n := range toolNames {
-				if n == "query" {
-					sawRestoredToolsOnNextTurn.Store(true)
-					break
-				}
+			// 第二轮新对话应恢复完整工具集（包含 query 与 report，而非永久卡在收尾状态）
+			if slices.Contains(toolNames, "query") && slices.Contains(toolNames, "report") {
+				sawRestoredToolsOnNextTurn.Store(true)
 			}
 			writeChatSSE(w, "后续轮次工具集已恢复正常。", nil, "stop", 260, 20, 180, 0)
 		}
@@ -934,8 +932,8 @@ func TestSolarisGracefulSteerWrapUp(t *testing.T) {
 	if !sawWrapUpSteerMsg.Load() {
 		t.Fatal("第二拍模型请求未收到 Steer 注入的收尾提示")
 	}
-	if !sawReportOnlyTools.Load() {
-		t.Fatalf("第二拍模型请求工具集未原地收窄为仅 report（排除业务工具与 ask_user），实际 tools=%v", step2Tools.Load())
+	if !sawNoDomainTools.Load() {
+		t.Fatalf("chat 收尾第二拍模型请求未清空业务工具（含 report 与 ask_user），实际 tools=%v", step2Tools.Load())
 	}
 
 	// 验证持久聊天会话在下一轮用户追问时自动恢复完整工具集（含 query）

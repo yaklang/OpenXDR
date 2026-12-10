@@ -76,92 +76,125 @@ func draftForCapabilities(f *ent.Finding, w *findings.Work) *ent.Finding {
 	return &copied
 }
 
-func (s *Service) preparePlanConditions(ctx context.Context, session *ent.AgentSession, f *ent.Finding, w *findings.Work, opts findingPlanOptions, target planTarget) (*findings.RepairCapabilities, error) {
+type evaluatedPlanConditions struct {
+	OldDep findings.DependencyEval
+	Dep    findings.DependencyEval
+	State  *findings.RepairCapabilities
+}
+
+// evaluatePlanConditionsInTx 在计划写事务内（已持有组锁与目标/直接上游行锁）统一求值依赖与能力快照。
+// prior 按本次提交的命令/挂载/唤醒/依赖就地更新，f 本身保持原状以保护后续 Snapshot CAS。
+func (s *Service) evaluatePlanConditionsInTx(
+	ctx context.Context,
+	txDB *ent.Client,
+	session *ent.AgentSession,
+	f *ent.Finding,
+	prior *findings.Work,
+	opts findingPlanOptions,
+	target planTarget,
+	now time.Time,
+) (evaluatedPlanConditions, error) {
 	if len(opts.RepairCommand) > 512 {
-		return nil, errors.New("精确修复命令最多512字节")
+		return evaluatedPlanConditions{}, errors.New("精确修复命令最多512字节")
 	}
 	if opts.RepairMount != "" && !repaircmd.Mount(opts.RepairMount) {
-		return nil, errors.New("repair_mount 必须是规范挂载点")
-	}
-	if opts.RepairCommand != "" {
-		w.RepairCommand = opts.RepairCommand
-	}
-	if opts.RepairMount != "" {
-		w.RepairMount = opts.RepairMount
+		return evaluatedPlanConditions{}, errors.New("repair_mount 必须是规范挂载点")
 	}
 	if opts.WakeAt != nil {
-		now := time.Now()
 		if opts.WakeAt.Before(now.Add(5*time.Minute)) || opts.WakeAt.After(now.Add(30*24*time.Hour)) {
-			return nil, errors.New("wake_at 须在5分钟至30天内，只安排只读重评估，不表示维护授权")
+			return evaluatedPlanConditions{}, errors.New("wake_at 须在5分钟至30天内，只安排只读重评估，不表示维护授权")
 		}
-		w.WakeAt = opts.WakeAt
+		prior.WakeAt = opts.WakeAt
 	}
+	if opts.RepairCommand != "" {
+		prior.RepairCommand = opts.RepairCommand
+	}
+	if opts.RepairMount != "" {
+		prior.RepairMount = opts.RepairMount
+	}
+
+	// 先对旧依赖求值：若旧依赖因转组或被删而无法核实，保守视作 DepPending（绝不把失证当恢复）。
+	oldDep, oldDepErr := findings.EvaluateDependencies(ctx, txDB, session.GroupID, f.ID, prior.DependsOn)
+	if oldDepErr != nil {
+		oldDep = findings.DependencyEval{Status: findings.DepPending}
+	}
+
+	dep := oldDep
 	if opts.DependsOn != nil {
-		if err := findings.ValidateDependencies(ctx, s.DB, session.GroupID, f.ID, *opts.DependsOn); err != nil {
-			return nil, err
+		if err := findings.ValidateDependencies(ctx, txDB, session.GroupID, f.ID, *opts.DependsOn); err != nil {
+			return evaluatedPlanConditions{}, err
 		}
-		fp, _, err := findings.DependencyState(ctx, s.DB, session.GroupID, f.ID, *opts.DependsOn)
+		gotDep, err := findings.EvaluateDependencies(ctx, txDB, session.GroupID, f.ID, *opts.DependsOn)
 		if err != nil {
-			return nil, err
+			return evaluatedPlanConditions{}, err
 		}
-		w.DependsOn = *opts.DependsOn
-		w.DependencyFingerprint = fp
+		dep = gotDep
+		prior.DependsOn = *opts.DependsOn
+		prior.DependencyFingerprint = dep.Fingerprint
+	} else if len(prior.DependsOn) > 0 {
+		if oldDepErr != nil {
+			return evaluatedPlanConditions{}, oldDepErr
+		}
+		prior.DependencyFingerprint = dep.Fingerprint
 	}
-	var state findings.RepairCapabilities
-	switch target {
-	case planDraft:
-		if s.FindingDraftRepairCapabilities == nil {
-			// 已落库入口装上了、草稿入口没有：装配不完整。此刻拿不到草稿的前置条件，
-			// 就不能假装新待办没有约束，更不能拿别的入口凑。
-			if s.FindingRepairCapabilities == nil {
-				return nil, nil
-			}
-			return nil, errors.New("未配置新登记草稿的可信能力查询，拒绝登记")
+
+	// 构造供能力查询使用的候选副本：
+	// 若旧阻塞是结构化 external_dependency 且旧依赖已全部恢复，清空候选副本上的旧 Blocker，
+	// 使能力查询按本轮新 DependsOn 与精确命令给出真实结论（避免清空 depends_on 后误判成非结构化依赖）。
+	candidateWork := *prior
+	if candidateWork.Blocker == "external_dependency" && oldDep.Status == findings.DepResolved {
+		candidateWork.Blocker = ""
+	}
+	candidate := draftForCapabilities(f, &candidateWork)
+
+	var state *findings.RepairCapabilities
+	switch {
+	case s.FindingPlanCapabilitiesTx != nil:
+		if target == planDraft && s.FindingRepairCapabilities != nil && s.FindingDraftRepairCapabilities == nil {
+			return evaluatedPlanConditions{}, errors.New("未配置新登记草稿的可信能力查询，拒绝登记")
 		}
-		got, err := s.FindingDraftRepairCapabilities(ctx, session, draftForCapabilities(f, w), w.RepairCommand, w.RepairMount)
+		got, err := s.FindingPlanCapabilitiesTx(ctx, txDB, session, candidate, prior.RepairCommand, prior.RepairMount, target == planDraft)
 		if err != nil {
-			return nil, err
+			return evaluatedPlanConditions{}, err
 		}
-		state = got
+		state = &got
+	case target == planDraft:
+		if s.FindingDraftRepairCapabilities == nil {
+			if s.FindingRepairCapabilities == nil {
+				break
+			}
+			return evaluatedPlanConditions{}, errors.New("未配置新登记草稿的可信能力查询，拒绝登记")
+		}
+		got, err := s.FindingDraftRepairCapabilities(ctx, session, candidate, prior.RepairCommand, prior.RepairMount)
+		if err != nil {
+			return evaluatedPlanConditions{}, err
+		}
+		state = &got
 	default:
 		if s.FindingRepairCapabilities == nil {
-			return nil, nil
+			break
 		}
-		got, err := s.FindingRepairCapabilities(ctx, session, f, w.RepairCommand, w.RepairMount)
+		got, err := s.FindingRepairCapabilities(ctx, session, f, prior.RepairCommand, prior.RepairMount)
 		if err != nil {
-			return nil, err
+			return evaluatedPlanConditions{}, err
 		}
-		state = got
-	}
-	if opts.DependsOn != nil && w.RepairCommand != "" && len(*opts.DependsOn) > 0 &&
-		state.Status != "manual_business_decision" && state.Status != "legacy_decommission_confirm" {
-		// 依赖结论必须以本次提交的 depends_on 为准。已落库入口按契约回库重读，读到的是本事务
-		// 写入之前的旧 Work：本次新提交的依赖还没进库，依赖核对被整段跳过，结论会落到
-		// policy_required，与落库后该行真实的依赖状态自相矛盾（草稿入口同理，多一道冗余核对）。
-		// 这里用刚校验过的依赖状态收紧结论。依赖未全部恢复时 repairpolicy 的既有判定先于授权、
-		// 维护窗口与动作分类，所以覆盖成 external_dependency 只会收敛、不会放宽任何放行条件。
-		//
-		// 人工业务决定与退役确认一律不覆盖：repairpolicy 把这两类判定排在依赖判定之前，
-		// 它们比依赖更根本。覆盖会把 BlockerDetail（人工阻塞的解释文字）清掉，等于放宽。
-		_, all, err := findings.DependencyState(ctx, s.DB, session.GroupID, f.ID, *opts.DependsOn)
-		if err != nil {
-			return nil, err
+		// 仅兼容未注入 FindingPlanCapabilitiesTx 的测试桩：外部桩按旧行读取看不到本次新提交的 depends_on。
+		if opts.DependsOn != nil && prior.RepairCommand != "" && dep.Status == findings.DepPending &&
+			got.Status != "manual_business_decision" && got.Status != "legacy_decommission_confirm" {
+			got.Status, got.Reason = "external_dependency", "登记的上游依赖尚未确认恢复或已重新打开"
+			got.Probe, got.ProbeID, got.RetryAt = "", nil, nil
 		}
-		if !all {
-			state.Status, state.Reason = "external_dependency", "登记的上游依赖尚未确认恢复或已重新打开"
-			state.Probe, state.ProbeID = "", nil
-			// 新分类不来自原来那个维护窗口：留着旧 RetryAt 会把 WorkNextCheckAt 提前到窗口开始时刻，
-			// 让依赖阻塞按错误的节奏重查。清空后按 external_dependency 的正常退避计算。
-			state.RetryAt = nil
-		}
+		state = &got
 	}
-	w.PolicyFingerprint = state.PolicyFingerprint
-	if state.RetryAt != nil {
-		w.RetryAt = state.RetryAt
-	} else if state.Status != "action_required" {
-		w.RetryAt = nil
+
+	if state != nil {
+		prior.PolicyFingerprint = state.PolicyFingerprint
 	}
-	return &state, nil
+	return evaluatedPlanConditions{
+		OldDep: oldDep,
+		Dep:    dep,
+		State:  state,
+	}, nil
 }
 func (s *Service) recordRepairBlocker(ctx context.Context, session *ent.AgentSession, f *ent.Finding, cmd string, cause error) error {
 	var denied *findings.RepairError
