@@ -122,6 +122,7 @@ sensor 安装包同样内置在 server 镜像里，升级 OpenXDR 后在线探�
 | Windows agent 不在线或采集异常 | 看 `C:\ProgramData\OpenXDR\logs\agent.log`（UTC 时间与 pid，10 MB 滚动留 5 份，需管理员）；Linux 用 `journalctl -u openxdr-agent` |
 | Windows agent 自动升级后好几分钟才回来 | 旧版安装脚本每 5 分钟才检查一次进程。重新执行安装命令，或管理员 PowerShell 执行 `$t = Get-ScheduledTask 'OpenXDR Agent'; ($t.Triggers \| ? { $_.Repetition.Interval }).Repetition.Interval = 'PT1M'; Set-ScheduledTask -InputObject $t` 只改检查间隔 |
 | 拉镜像慢或失败 | 给 Docker 配镜像加速或代理；镜像在 `ghcr.io/yaklang/` 下 |
+| `JetStream 初始化失败`（`insufficient storage resources available`） | 旧版 `nats.conf` 未设 `max_file_store`，NATS 重启时按所在分区空闲空间的 75% 计算上限，低于 `QUEUE_MAX_BYTES_GB`（默认 20 GiB）即拒绝恢复事件流。升级新版 `nats.conf`（已固定 `max_file_store: 20GB`）并重启 `nats`，同时检查磁盘剩余空间与 `.env` 中的 `RETENTION_DAYS` |
 
 ## 给 AI agent 的说明
 
@@ -137,7 +138,7 @@ sensor 安装包同样内置在 server 镜像里，升级 OpenXDR 后在线探�
 
 ### 队列持久确认
 
-安装脚本同时下载该 Release 的 `nats.conf`，编排将其只读挂载给 NATS。配置包含 4 MiB 消息上限与 `sync_interval: 1s`（每秒落盘，断电最多丢 1 秒已确认事件，理由与实测见 cluster.md）；手动安装也需下载同版本配置，不能退回只带 `--jetstream` 的默认启动方式。
+安装脚本同时下载该 Release 的 `nats.conf`，编排将其只读挂载给 NATS。配置包含 4 MiB 消息上限、`max_file_store: 20GB`（与默认 `QUEUE_MAX_BYTES_GB=20` 对齐，避免未设上限时 NATS 按所在分区空闲空间的 75% 动态重算而在同盘 PostgreSQL 增长或小盘部署时拒绝恢复事件流）与 `sync_interval: 1s`（每秒落盘，断电最多丢 1 秒已确认事件，理由与实测见 cluster.md）；手动安装也需下载同版本配置，不能退回只带 `--jetstream` 的默认启动方式。若宿主机磁盘较小，可在首次启动前在 `.env` 中调小 `QUEUE_MAX_BYTES_GB` 与 `RETENTION_DAYS`。
 
 ### 独立欺骗引擎
 
