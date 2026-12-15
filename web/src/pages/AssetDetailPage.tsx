@@ -26,6 +26,7 @@ import { IdentityObservations } from '../components/IdentityObservations'
 import { TemporalGaps } from '../components/TemporalGaps'
 import { CollectorHealth, SensorHealth } from '../components/CollectorHealth'
 import { AssetProfileView } from '../components/AssetProfile'
+import { HostResourcesCard } from '../components/HostResources'
 import { LoadError } from '../components/LoadError'
 import { Page, WIDE_ONLY, useWideTable } from '../components/Page'
 import { eventSummary } from '../components/eventSummary'
@@ -62,10 +63,14 @@ const SWITCHES: { name: keyof AgentConfig; key: MsgKey }[] = [
   { name: 'collectPersist', key: 'cfgPersist' },
   { name: 'collectNetwork', key: 'cfgNetwork' },
   { name: 'collectInventory', key: 'cfgInventory' },
+  { name: 'collectResources', key: 'cfgResources' },
   { name: 'collapsePeriodic', key: 'cfgCollapse' },
 ]
 
-// 采集配置：Sysmon 默认关闭，其余开关缺省开启；空目录使用 agent 内置清单
+// 默认关闭的开关：只有显式 true 才开，保存时总是写明
+const OFF_BY_DEFAULT = new Set<keyof AgentConfig>(['collectSysmon', 'collectResources'])
+
+// 采集配置：Sysmon 与主机资源指标默认关闭，其余开关缺省开启；空目录使用 agent 内置清单
 function ConfigTab({ assetId, canEdit }: { assetId: string; canEdit: boolean }) {
   const { t } = useI18n()
   const { message } = App.useApp()
@@ -76,7 +81,7 @@ function ConfigTab({ assetId, canEdit }: { assetId: string; canEdit: boolean }) 
   useEffect(() => {
     if (!data) return
     form.setFieldsValue({
-      ...Object.fromEntries(SWITCHES.map(s => [s.name, s.name === 'collectSysmon' ? data[s.name] === true : data[s.name] !== false])),
+      ...Object.fromEntries(SWITCHES.map(s => [s.name, OFF_BY_DEFAULT.has(s.name) ? data[s.name] === true : data[s.name] !== false])),
       fileWatchDirs: data.fileWatchDirs ?? [],
     })
   }, [data, form])
@@ -85,9 +90,11 @@ function ConfigTab({ assetId, canEdit }: { assetId: string; canEdit: boolean }) 
     setSaving(true)
     try {
       const cfg: AgentConfig = { fileWatchDirs: (v.fileWatchDirs as string[]).length ? (v.fileWatchDirs as string[]) : undefined }
-      // 只写关掉的开关，开着的留空 = 用 agent 默认，配置里不堆冗余字段
-      for (const s of SWITCHES) if (v[s.name] === false) (cfg as Record<string, unknown>)[s.name] = false
-      cfg.collectSysmon = v.collectSysmon === true
+      // 默认开的开关只写关掉的（留空 = 用 agent 默认），默认关的总是写明
+      for (const s of SWITCHES) {
+        if (OFF_BY_DEFAULT.has(s.name)) (cfg as Record<string, unknown>)[s.name] = v[s.name] === true
+        else if (v[s.name] === false) (cfg as Record<string, unknown>)[s.name] = false
+      }
       await saveAgentConfig(assetId, cfg)
       message.success(t('cfgSaved'))
     } catch (e) {
@@ -102,7 +109,8 @@ function ConfigTab({ assetId, canEdit }: { assetId: string; canEdit: boolean }) 
     <Form form={form} layout="horizontal" labelCol={{ span: 6 }} wrapperCol={{ span: 14 }} onFinish={save} disabled={!canEdit} style={{ maxWidth: 760 }}>
       <Alert type="info" showIcon title={t('cfgHint')} description={t('cfgSysmonHint')} style={{ marginBottom: 20 }} />
       {SWITCHES.map(s => (
-        <Form.Item key={s.name} name={s.name} label={t(s.key)} valuePropName="checked">
+        <Form.Item key={s.name} name={s.name} label={t(s.key)} valuePropName="checked"
+          extra={s.name === 'collectResources' ? t('cfgResourcesHint') : undefined}>
           <Switch />
         </Form.Item>
       ))}
@@ -463,6 +471,7 @@ function AssetDetail() {
         {/* 仅当采集或探针处于降级/异常时在顶层显著提示；常规健康状态收敛在「采集与配置」标签页中 */}
         {collectorDegraded && (asset.agentId || !asset.sensorSeen) && <Col span={24}><CollectorHealth asset={asset} /></Col>}
         {collectorDegraded && asset.sensorSeen && <Col span={24}><SensorHealth asset={asset} /></Col>}
+        {asset.resources && <HostResourcesCard res={asset.resources} />}
         <AssetControlCard assetId={asset.id} />
 
         {/* 主工作区：支持切换右侧画像边栏或全宽表格模式 */}
