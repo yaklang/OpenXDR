@@ -78,16 +78,18 @@ impl Sampler {
         let cpu_percent = (self.primed && cpu.is_finite()).then(|| cpu.clamp(0.0, 100.0));
         self.primed = true;
         let (load1, load5, load15) = load();
+        // 容器里 sysinfo 按 cgroup 取值，可用量可能大于总量；server 会拒收这种样本，所以夹到总量以内
+        let (mem_total, swap_total) = (self.sys.total_memory(), self.sys.total_swap());
         Resources {
             sampled_unix_ms: crate::status_proto::now_ms(),
             cpu_percent,
             load1,
             load5,
             load15,
-            mem_total_bytes: self.sys.total_memory(),
-            mem_available_bytes: self.sys.available_memory(),
-            swap_total_bytes: self.sys.total_swap(),
-            swap_used_bytes: self.sys.used_swap(),
+            mem_total_bytes: mem_total,
+            mem_available_bytes: self.sys.available_memory().min(mem_total),
+            swap_total_bytes: swap_total,
+            swap_used_bytes: self.sys.used_swap().min(swap_total),
             uptime_secs: System::uptime(),
             disks: select_disks(mounts()),
         }

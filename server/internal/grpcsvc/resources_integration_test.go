@@ -18,7 +18,7 @@ import (
 func TestHealthResources(t *testing.T) {
 	ctx, db := testdb.New(t)
 	agentID := uuid.New()
-	owner := db.Asset.Create().SetHostname("res-owner").SetAgentID(agentID).SaveX(ctx)
+	owner := db.Asset.Create().SetHostname("res-owner").SetAgentID(agentID).SetConfig(json.RawMessage(`{"collectResources":true}`)).SaveX(ctx)
 	srv := &Server{DB: db}
 	boot := uuid.NewString()
 	var seq uint64
@@ -76,11 +76,18 @@ func TestHealthResources(t *testing.T) {
 	if diskAvail(saved()) != 50 {
 		t.Fatal("新样本未更新")
 	}
-	// 关掉开关后不带 resources：旧样本保留，由 stale 体现过期
+	// agent 暂时不带 resources（样本过期、重连中）：旧样本保留，由 stale 体现过期
 	report("")
 	if diskAvail(saved()) != 50 {
 		t.Fatal("没带样本时不应清掉旧样本")
 	}
+	// 采集配置关了：agent 重连前还按旧配置上报，也不再写入
+	db.Asset.UpdateOneID(owner.ID).SetConfig(json.RawMessage(`{"collectResources":false}`)).ExecX(ctx)
+	report(res(now+2500, 20))
+	if diskAvail(saved()) != 50 {
+		t.Fatal("采集配置关闭后仍在写入样本")
+	}
+	db.Asset.UpdateOneID(owner.ID).SetConfig(json.RawMessage(`{"collectResources":true}`)).ExecX(ctx)
 	db.Asset.UpdateOneID(owner.ID).SetParkedAt(time.Now()).ExecX(ctx)
 	report(res(now+3000, 30))
 	if diskAvail(saved()) != 50 {

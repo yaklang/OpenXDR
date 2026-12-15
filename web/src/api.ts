@@ -599,6 +599,8 @@ export interface Asset {
 // 主机资源样本：整数用字节/秒；load* 仅 Linux 有，cpuPercent 首个样本可能没有
 export interface HostResources {
   sampledUnixMs: number
+  // server 计算：样本超过 5 分钟没更新
+  stale: boolean
   cpuPercent?: number
   load1?: number; load5?: number; load15?: number
   memTotalBytes: number; memAvailableBytes: number

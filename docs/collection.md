@@ -464,7 +464,7 @@ Linux 另带本机容器的地址（`device.containers`，`hosted.rs`）：按 c
   字符串含控制字符、未知字段、采样时刻与健康快照的 `reportedUnixMs` 相差超过 10 分钟——任一条不过就整份丢弃样本并记 WARN，
   健康状态照常保存，不会因为资源数据坏了拒掉整条健康上报。
 - **存储**：资产表 `resources` 只存最新一份，不写 events，没有历史曲线；更旧的样本不覆盖新的。主机下线或停机保留后不再更新。
-  关掉开关后旧样本留着，`stale` 变为 true。
+  在控制台关掉开关会清掉已存的样本；agent 重连生效前仍按旧配置上报的样本，server 也不再写入。agent 暂时不带样本（如重连中）时旧样本保留，`stale` 变为 true。
 - **读取**：浏览器 `GET /api/assets` 的每行与集成接口 `/api/integration/v1/assets`、`/assets/{id}` 都带 `resources`（没有时为 null），
   另加 server 计算的 `stale`：样本超过 5 分钟为 true。结构见 [integration-v1.yaml](openapi/integration-v1.yaml) 的 `HostResources`。
 

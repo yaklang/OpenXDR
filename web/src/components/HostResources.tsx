@@ -4,8 +4,6 @@ import type { HostResources } from '../api'
 import { useI18n } from '../i18n'
 import { fmtTime } from './format'
 
-// 与集成接口的 stale 同口径：样本超过 5 分钟没更新
-const STALE_MS = 5 * 60 * 1000
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
 
 function fmtBytes(n: number) {
@@ -29,7 +27,7 @@ function Metric({ label, children }: { label: string; children: ReactNode }) {
 export function HostResourcesCard({ res }: { res: HostResources }) {
   const { t } = useI18n()
   const { token } = theme.useToken()
-  const stale = Date.now() - res.sampledUnixMs > STALE_MS
+  const stale = res.stale
   const grey = stale ? token.colorTextQuaternary : undefined
   const bar = (percent: number, info: string) => (
     <Tooltip title={info}>

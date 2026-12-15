@@ -79,7 +79,12 @@ func mapAgentConfig(api *http.ServeMux, db *ent.Client) {
 			return
 		}
 
-		err = db.Asset.UpdateOneID(id).SetConfig(normalized).Exec(r.Context())
+		update := db.Asset.UpdateOneID(id).SetConfig(normalized)
+		// 关掉资源采集就清掉旧样本，免得控制台和集成接口一直挂着一份过期数据
+		if cfg.CollectResources == nil || !*cfg.CollectResources {
+			update.ClearResources()
+		}
+		err = update.Exec(r.Context())
 		if ent.IsNotFound(err) {
 			http.NotFound(w, r)
 			return

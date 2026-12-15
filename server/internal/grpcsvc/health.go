@@ -229,16 +229,25 @@ func (s *Server) ReportHealth(ctx context.Context, req *pb.HealthRequest) (*pb.H
 	return &pb.HealthAck{}, nil
 }
 
-// saveResources 只存最新一份资源样本：停机保留的不再更新，同一份样本重复上报不重写。
+// saveResources 只存最新一份资源样本：停机保留的不再更新，同一份样本重复上报不重写；
+// 采集配置没开的不收——agent 重连前还按旧配置上报，关开关后不能再被写回来。
 // 保存失败只记日志，不影响已经落库的健康状态。
 func (s *Server) saveResources(ctx context.Context, id uuid.UUID, res *hostres.Sample) {
 	raw, err := json.Marshal(res)
 	if err == nil {
-		err = s.DB.Asset.Update().Where(asset.AgentIDEQ(id), asset.RetiredAtIsNil(), asset.ParkedAtIsNil(), newerResources(res.SampledUnixMs)).
+		err = s.DB.Asset.Update().Where(asset.AgentIDEQ(id), asset.RetiredAtIsNil(), asset.ParkedAtIsNil(), resourcesEnabled(), newerResources(res.SampledUnixMs)).
 			SetResources(raw).Exec(ctx)
 	}
 	if err != nil {
 		slog.Warn("主机资源指标保存失败", "agent", id, "err", err)
+	}
+}
+
+func resourcesEnabled() func(*sql.Selector) {
+	return func(sel *sql.Selector) {
+		sel.Where(sql.P(func(b *sql.Builder) {
+			b.WriteString("(" + asset.FieldConfig + "->>'collectResources')::boolean IS TRUE")
+		}))
 	}
 }
 
