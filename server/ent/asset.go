@@ -70,6 +70,8 @@ type Asset struct {
 	HealthDropped *int64 `json:"health_dropped,omitempty"`
 	// HealthDroppedAt holds the value of the "health_dropped_at" field.
 	HealthDroppedAt *time.Time `json:"health_dropped_at,omitempty"`
+	// Resources holds the value of the "resources" field.
+	Resources json.RawMessage `json:"resources,omitempty"`
 	// Listening holds the value of the "listening" field.
 	Listening json.RawMessage `json:"listening,omitempty"`
 	// Cloud holds the value of the "cloud" field.
@@ -182,7 +184,7 @@ func (*Asset) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case asset.FieldAgentID, asset.FieldGroupID, asset.FieldZoneID, asset.FieldOwnerContactID:
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
-		case asset.FieldIPAddrs, asset.FieldCollectorHealth, asset.FieldSensorHealth, asset.FieldConfig, asset.FieldListening, asset.FieldCloud, asset.FieldContainers, asset.FieldSoftware, asset.FieldServiceNotes, asset.FieldEgressNotes, asset.FieldRelationNotes, asset.FieldLockedFields:
+		case asset.FieldIPAddrs, asset.FieldCollectorHealth, asset.FieldSensorHealth, asset.FieldConfig, asset.FieldResources, asset.FieldListening, asset.FieldCloud, asset.FieldContainers, asset.FieldSoftware, asset.FieldServiceNotes, asset.FieldEgressNotes, asset.FieldRelationNotes, asset.FieldLockedFields:
 			values[i] = new([]byte)
 		case asset.FieldHealthDropped, asset.FieldCriticality:
 			values[i] = new(sql.NullInt64)
@@ -388,6 +390,14 @@ func (_m *Asset) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.HealthDroppedAt = new(time.Time)
 				*_m.HealthDroppedAt = value.Time
+			}
+		case asset.FieldResources:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field resources", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.Resources); err != nil {
+					return fmt.Errorf("unmarshal field resources: %w", err)
+				}
 			}
 		case asset.FieldListening:
 			if value, ok := values[i].(*[]byte); !ok {
@@ -724,6 +734,9 @@ func (_m *Asset) String() string {
 		builder.WriteString("health_dropped_at=")
 		builder.WriteString(v.Format(time.ANSIC))
 	}
+	builder.WriteString(", ")
+	builder.WriteString("resources=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Resources))
 	builder.WriteString(", ")
 	builder.WriteString("listening=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Listening))

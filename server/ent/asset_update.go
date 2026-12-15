@@ -516,6 +516,24 @@ func (_u *AssetUpdate) ClearHealthDroppedAt() *AssetUpdate {
 	return _u
 }
 
+// SetResources sets the "resources" field.
+func (_u *AssetUpdate) SetResources(v json.RawMessage) *AssetUpdate {
+	_u.mutation.SetResources(v)
+	return _u
+}
+
+// AppendResources appends value to the "resources" field.
+func (_u *AssetUpdate) AppendResources(v json.RawMessage) *AssetUpdate {
+	_u.mutation.AppendResources(v)
+	return _u
+}
+
+// ClearResources clears the value of the "resources" field.
+func (_u *AssetUpdate) ClearResources() *AssetUpdate {
+	_u.mutation.ClearResources()
+	return _u
+}
+
 // SetListening sets the "listening" field.
 func (_u *AssetUpdate) SetListening(v json.RawMessage) *AssetUpdate {
 	_u.mutation.SetListening(v)
@@ -1302,6 +1320,17 @@ func (_u *AssetUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.HealthDroppedAtCleared() {
 		_spec.ClearField(asset.FieldHealthDroppedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.Resources(); ok {
+		_spec.SetField(asset.FieldResources, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedResources(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, asset.FieldResources, value)
+		})
+	}
+	if _u.mutation.ResourcesCleared() {
+		_spec.ClearField(asset.FieldResources, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.Listening(); ok {
 		_spec.SetField(asset.FieldListening, field.TypeJSON, value)
@@ -2138,6 +2167,24 @@ func (_u *AssetUpdateOne) ClearHealthDroppedAt() *AssetUpdateOne {
 	return _u
 }
 
+// SetResources sets the "resources" field.
+func (_u *AssetUpdateOne) SetResources(v json.RawMessage) *AssetUpdateOne {
+	_u.mutation.SetResources(v)
+	return _u
+}
+
+// AppendResources appends value to the "resources" field.
+func (_u *AssetUpdateOne) AppendResources(v json.RawMessage) *AssetUpdateOne {
+	_u.mutation.AppendResources(v)
+	return _u
+}
+
+// ClearResources clears the value of the "resources" field.
+func (_u *AssetUpdateOne) ClearResources() *AssetUpdateOne {
+	_u.mutation.ClearResources()
+	return _u
+}
+
 // SetListening sets the "listening" field.
 func (_u *AssetUpdateOne) SetListening(v json.RawMessage) *AssetUpdateOne {
 	_u.mutation.SetListening(v)
@@ -2954,6 +3001,17 @@ func (_u *AssetUpdateOne) sqlSave(ctx context.Context) (_node *Asset, err error)
 	}
 	if _u.mutation.HealthDroppedAtCleared() {
 		_spec.ClearField(asset.FieldHealthDroppedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.Resources(); ok {
+		_spec.SetField(asset.FieldResources, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedResources(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, asset.FieldResources, value)
+		})
+	}
+	if _u.mutation.ResourcesCleared() {
+		_spec.ClearField(asset.FieldResources, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.Listening(); ok {
 		_spec.SetField(asset.FieldListening, field.TypeJSON, value)

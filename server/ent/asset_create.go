@@ -336,6 +336,12 @@ func (_c *AssetCreate) SetNillableHealthDroppedAt(v *time.Time) *AssetCreate {
 	return _c
 }
 
+// SetResources sets the "resources" field.
+func (_c *AssetCreate) SetResources(v json.RawMessage) *AssetCreate {
+	_c.mutation.SetResources(v)
+	return _c
+}
+
 // SetListening sets the "listening" field.
 func (_c *AssetCreate) SetListening(v json.RawMessage) *AssetCreate {
 	_c.mutation.SetListening(v)
@@ -862,6 +868,10 @@ func (_c *AssetCreate) createSpec() (*Asset, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.HealthDroppedAt(); ok {
 		_spec.SetField(asset.FieldHealthDroppedAt, field.TypeTime, value)
 		_node.HealthDroppedAt = &value
+	}
+	if value, ok := _c.mutation.Resources(); ok {
+		_spec.SetField(asset.FieldResources, field.TypeJSON, value)
+		_node.Resources = value
 	}
 	if value, ok := _c.mutation.Listening(); ok {
 		_spec.SetField(asset.FieldListening, field.TypeJSON, value)
