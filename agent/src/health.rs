@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// 降级原因上限（字节），与 server checkSnapshot 一致
 #[cfg(target_os = "linux")]
@@ -15,6 +15,9 @@ const MAX_REASON: usize = 256;
 fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
+
+/// 资源样本超过这么久没更新就不再随上报带出（采样卡住时不把旧数当新数报）
+const RESOURCES_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +57,8 @@ struct Capabilities {
     /// 活性检测的结论。静默叠加在采集路径自报的状态上：路径自报 active / degraded 时
     /// 一律按 degraded 上报并带原因与重建次数，恢复后撤掉，回到自报状态
     liveness: BTreeMap<String, Liveness>,
+    /// 本轮采集最近一次主机资源样本与采样时刻；选配关闭时始终为空
+    resources: Option<(Instant, crate::collector::Resources)>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -106,6 +111,9 @@ struct Snapshot {
     receipts: ReceiptHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
     stopping: Option<Stopping>,
+    /// 选配关闭或样本过期时不出现：老 server 拒收未知字段
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resources: Option<crate::collector::Resources>,
 }
 
 impl Health {
@@ -175,6 +183,7 @@ impl Health {
             })
             .collect();
         caps.liveness.clear();
+        caps.resources = None;
         caps.generation
     }
     pub fn capability(&self, generation: u64, name: &str, path: &str, state: &str) {
@@ -227,6 +236,22 @@ impl Health {
             caps.liveness.insert(name.into(), liveness);
         }
     }
+    /// 主机资源样本，旧一轮采集的不作数
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    pub fn resources(&self, generation: u64, resources: crate::collector::Resources) {
+        self.set_resources(generation, Instant::now(), resources);
+    }
+    fn set_resources(&self, generation: u64, at: Instant, resources: crate::collector::Resources) {
+        let mut caps = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
+        if caps.generation == generation {
+            caps.resources = Some((at, resources));
+        }
+    }
+    fn fresh_resources(&self) -> Option<crate::collector::Resources> {
+        let caps = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
+        let (at, resources) = caps.resources.as_ref()?;
+        (at.elapsed() <= RESOURCES_MAX_AGE).then(|| resources.clone())
+    }
     fn capabilities(&self) -> BTreeMap<String, Capability> {
         let caps = self.capabilities.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = caps.values.clone();
@@ -269,6 +294,7 @@ impl Health {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
+            resources: self.fresh_resources(),
         };
         serde_json::to_string(&snapshot).expect("状态快照不含非 JSON 类型")
     }
@@ -386,6 +412,51 @@ mod tests {
         health.capability(generation, "software", "rpm", "active");
         let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
         assert!(value["capabilities"]["software"].get("reason").is_none());
+    }
+
+    fn sample() -> crate::collector::Resources {
+        crate::collector::Resources {
+            sampled_unix_ms: 1,
+            cpu_percent: None,
+            load1: None,
+            load5: None,
+            load15: None,
+            mem_total_bytes: 8,
+            mem_available_bytes: 4,
+            swap_total_bytes: 0,
+            swap_used_bytes: 0,
+            uptime_secs: 60,
+            disks: Vec::new(),
+        }
+    }
+
+    /// 平时不带 resources；有样本才带，样本过期、旧一轮的样本、新一轮开始后都不带
+    #[test]
+    fn resources_only_when_fresh_and_current() {
+        let health = Health::new();
+        let generation = health.begin(&[("process", true)]);
+        let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        assert!(value.get("resources").is_none(), "选配关闭时不出现");
+
+        health.set_resources(generation - 1, Instant::now(), sample());
+        let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        assert!(value.get("resources").is_none(), "旧一轮的样本不作数");
+
+        health.set_resources(generation, Instant::now(), sample());
+        let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        assert_eq!(value["resources"]["memTotalBytes"], 8);
+
+        let old = Instant::now()
+            .checked_sub(RESOURCES_MAX_AGE + Duration::from_secs(1))
+            .unwrap();
+        health.set_resources(generation, old, sample());
+        let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        assert!(value.get("resources").is_none(), "超过 5 分钟没更新就不带");
+
+        health.set_resources(generation, Instant::now(), sample());
+        health.begin(&[("process", true)]);
+        let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        assert!(value.get("resources").is_none(), "重连后新一轮从头采");
     }
 
     fn silent(rebuilds: u32, recoveries: u32) -> Liveness {

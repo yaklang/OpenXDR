@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::mpsc;
 
 use crate::pb::AgentEvent;
+pub use resources::Resources;
 
 mod config;
 mod hash;
@@ -17,6 +18,7 @@ mod liveness;
 mod periodic;
 mod poll;
 mod registry;
+mod resources;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod sshkeys;
 #[cfg(any(target_os = "windows", test))]
@@ -180,6 +182,12 @@ pub fn spawn(
     }
 
     // 进程采集的各分支会拿走 agent_id/sink 所有权，文件监控的副本先留出来
+    // 主机资源指标：选配，60s 采样一次，随健康上报带出
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    if cfg.collect_resources {
+        resources::spawn(sink.clone());
+    }
+
     #[cfg(target_os = "linux")]
     let (agent_id_fs, sink_fs) = (agent_id.clone(), sink.clone());
     #[cfg(target_os = "linux")]
@@ -310,6 +318,11 @@ impl EventSink {
     }
     pub fn capability(&self, name: &str, path: &str, state: &str) {
         self.health.capability(self.generation, name, path, state);
+    }
+    /// 最近一次主机资源样本（见 resources）
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    pub fn resources(&self, resources: Resources) {
+        self.health.resources(self.generation, resources);
     }
     /// 带原因的降级（见 Health::degraded）
     #[cfg(target_os = "linux")]

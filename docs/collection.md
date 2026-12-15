@@ -423,6 +423,7 @@ Linux 另带本机容器的地址（`device.containers`，`hosted.rs`）：按 c
 | `collectNetwork` | true | 控制 DNS 采集；网络连接仅 eBPF 构建有 | 控制 netwatch_win |
 | `collectInventory` | true | 控制 inventory | 控制 inventory_win |
 | `collapsePeriodic` | true | 周期行为折叠（见下） | 同左 |
+| `collectResources` | **false** | 主机资源指标（见「主机资源指标（选配）」），需新版 server | 同左 |
 | `suppressTrivialExit` | true | 平凡退出抑制（见「进程采集三级降级」） | 同左（ETW Stop 不带退出码，实际不抑制） |
 | `fileWatchDirs` | []（内置清单） | 覆盖 fswatch 默认目录 | 覆盖 fswatch_win 默认目录 |
 | （进程采集） | — | 无开关，按降级链选择 | 无开关，无条件启动 |
@@ -445,6 +446,30 @@ Linux 另带本机容器的地址（`device.containers`，`hosted.rs`）：按 c
   DNS 查询，压着的启动事件（连同被折叠的祖先）先补发，事件保留原本的启动时间，server 按 GUID 串血缘
 
 关掉 `collapsePeriodic` 即恢复逐条上报。
+
+## 主机资源指标（选配）
+
+给医院等现场把服务器磁盘剩余、内存、CPU 送到北塔（BTSO）这类运维大屏：agent 已经在主机上，顺带采一份资源快照，
+接入方经[开放集成接口](api.md#外部系统只读-api)按 JSON 拉取。**默认关闭**，在资产详情「采集配置」里打开
+「主机资源指标」（`collectResources: true`），随 agent 下次注册生效。不做 SNMP、IPMI，也不做阈值告警——阈值由大屏自己判断。
+
+- **采样**：开启后 agent 启动即采一次，之后每 60 秒一次；`cpuPercent` 是整机 0–100，取相邻两次采样的差值，所以首个样本没有。
+- **上报**：不另开通道，也不改 proto——样本放在 ReportHealth 的 `health_json` 顶层 `resources` 字段里，每次健康上报带最近一份；
+  样本超过 5 分钟没更新就不带。关闭开关时 `resources` 字段不出现。
+- **字段**（camelCase，整数单位为字节或秒）：`sampledUnixMs`、`cpuPercent`、`load1` / `load5` / `load15`（只有 Linux 有，Windows 省略而不是填 0）、
+  `memTotalBytes` / `memAvailableBytes`、`swapTotalBytes` / `swapUsedBytes`、`uptimeSecs`、`disks`。
+- **磁盘**：只报本地真实文件系统，排除 tmpfs、devtmpfs、overlay、squashfs、proc、sysfs、cgroup、nsfs、fuse 与 nfs / cifs / smb 等网络盘；
+  同一设备多个挂载点只报一个；最多 64 项。Windows 报盘符（如 `C:\`）。容器里跑的 agent 看不到宿主机全貌时照实报它看得到的，不造数据。
+- **server 校验**：负数、可用大于总量、`cpuPercent` 不在 0–100、磁盘超过 64 项、挂载点超过 512 字节或文件系统名超过 32 字节、
+  字符串含控制字符、未知字段、采样时刻与健康快照的 `reportedUnixMs` 相差超过 10 分钟——任一条不过就整份丢弃样本并记 WARN，
+  健康状态照常保存，不会因为资源数据坏了拒掉整条健康上报。
+- **存储**：资产表 `resources` 只存最新一份，不写 events，没有历史曲线；更旧的样本不覆盖新的。主机下线或停机保留后不再更新。
+  在控制台关掉开关会清掉已存的样本；agent 重连生效前仍按旧配置上报的样本，server 也不再写入。agent 暂时不带样本（如重连中）时旧样本保留，`stale` 变为 true。
+- **读取**：浏览器 `GET /api/assets` 的每行与集成接口 `/api/integration/v1/assets`、`/assets/{id}` 都带 `resources`（没有时为 null），
+  另加 server 计算的 `stale`：样本超过 5 分钟为 true。结构见 [integration-v1.yaml](openapi/integration-v1.yaml) 的 `HostResources`。
+
+**升级顺序**：老 server 解析健康快照时拒收不认识的字段，带 `resources` 的整条健康上报都会被拒，采集状态随之停在旧快照。
+开启前先把 server 升到支持该功能的版本（多节点部署要全部节点都升级），再打开开关。
 
 ## sensor（全流量探针，Linux 与 Windows）
 

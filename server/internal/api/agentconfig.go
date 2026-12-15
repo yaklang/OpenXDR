@@ -26,6 +26,8 @@ type agentConfig struct {
 	CollectInventory *bool `json:"collectInventory,omitempty"`
 	// 周期行为折叠：同一父进程反复执行同一条命令改为按 10 分钟汇总，缺省开
 	CollapsePeriodic *bool `json:"collapsePeriodic,omitempty"`
+	// 主机资源指标（磁盘、内存、CPU、负载），缺省关闭；开启需要配套的新版 server
+	CollectResources *bool `json:"collectResources,omitempty"`
 }
 
 func mapAgentConfig(api *http.ServeMux, db *ent.Client) {
@@ -77,7 +79,12 @@ func mapAgentConfig(api *http.ServeMux, db *ent.Client) {
 			return
 		}
 
-		err = db.Asset.UpdateOneID(id).SetConfig(normalized).Exec(r.Context())
+		update := db.Asset.UpdateOneID(id).SetConfig(normalized)
+		// 关掉资源采集就清掉旧样本，免得控制台和集成接口一直挂着一份过期数据
+		if cfg.CollectResources == nil || !*cfg.CollectResources {
+			update.ClearResources()
+		}
+		err = update.Exec(r.Context())
 		if ent.IsNotFound(err) {
 			http.NotFound(w, r)
 			return

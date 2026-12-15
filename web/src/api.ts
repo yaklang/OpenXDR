@@ -592,6 +592,21 @@ export interface Asset {
   ownerContactId?: string | null
   ownerContactName?: string | null
   ownerContactOrg?: string | null
+  // 主机资源指标（选配采集）：只存最新一份样本，没开采集或样本被丢弃时缺省
+  resources?: HostResources | null
+}
+
+// 主机资源样本：整数用字节/秒；load* 仅 Linux 有，cpuPercent 首个样本可能没有
+export interface HostResources {
+  sampledUnixMs: number
+  // server 计算：样本超过 5 分钟没更新
+  stale: boolean
+  cpuPercent?: number
+  load1?: number; load5?: number; load15?: number
+  memTotalBytes: number; memAvailableBytes: number
+  swapTotalBytes: number; swapUsedBytes: number
+  uptimeSecs: number
+  disks: { mount: string; fs: string; totalBytes: number; availableBytes: number }[]
 }
 
 // 下线的主机默认不列出；retired 为 true 时连同它们一起
@@ -2074,6 +2089,8 @@ export interface AgentConfig {
   collectPersist?: boolean
   collectNetwork?: boolean
   collectInventory?: boolean
+  // 主机资源指标默认关闭，只有显式 true 才采
+  collectResources?: boolean
   collapsePeriodic?: boolean
 }
 

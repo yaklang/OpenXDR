@@ -66,6 +66,8 @@ const (
 	FieldHealthDropped = "health_dropped"
 	// FieldHealthDroppedAt holds the string denoting the health_dropped_at field in the database.
 	FieldHealthDroppedAt = "health_dropped_at"
+	// FieldResources holds the string denoting the resources field in the database.
+	FieldResources = "resources"
 	// FieldListening holds the string denoting the listening field in the database.
 	FieldListening = "listening"
 	// FieldCloud holds the string denoting the cloud field in the database.
@@ -180,6 +182,7 @@ var Columns = []string{
 	FieldHealthProblem,
 	FieldHealthDropped,
 	FieldHealthDroppedAt,
+	FieldResources,
 	FieldListening,
 	FieldCloud,
 	FieldInventoryAt,

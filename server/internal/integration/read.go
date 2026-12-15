@@ -20,6 +20,7 @@ import (
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/predicate"
+	"openxdr/server/internal/hostres"
 )
 
 type cursor struct {
@@ -117,10 +118,12 @@ type assetRow struct {
 	FirstSeen     time.Time  `json:"firstSeen"`
 	LastSeen      time.Time  `json:"lastSeen"`
 	SensorSeen    *time.Time `json:"sensorSeen"`
+	// 主机资源指标（选配），没开或没上报过时为 null
+	Resources *hostres.View `json:"resources"`
 }
 
-func assetDTO(a *ent.Asset) assetRow {
-	return assetRow{a.ID, a.Hostname, a.Os, a.OsDisplay, a.IPAddrs, a.GroupID, a.AgentID, a.AgentVersion, a.SensorVersion, a.FirstSeen, a.LastSeen, a.SensorSeen}
+func assetDTO(a *ent.Asset, now time.Time) assetRow {
+	return assetRow{a.ID, a.Hostname, a.Os, a.OsDisplay, a.IPAddrs, a.GroupID, a.AgentID, a.AgentVersion, a.SensorVersion, a.FirstSeen, a.LastSeen, a.SensorSeen, hostres.ViewOf(a.Resources, now)}
 }
 func (s *Service) assets(w http.ResponseWriter, r *http.Request) {
 	p := r.Context().Value(principalKey{}).(principal)
@@ -135,7 +138,7 @@ func (s *Service) assets(w http.ResponseWriter, r *http.Request) {
 		if readError(w, err) {
 			return
 		}
-		JSON(w, 200, assetDTO(a))
+		JSON(w, 200, assetDTO(a, time.Now()))
 		return
 	}
 	limit, after, b, ok := s.page(w, r, "q", "groupId")
@@ -174,8 +177,9 @@ func (s *Service) assets(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]assetRow, 0, len(rows))
 	last := uuid.Nil
+	now := time.Now()
 	for _, a := range rows {
-		out = append(out, assetDTO(a))
+		out = append(out, assetDTO(a, now))
 		last = a.ID
 	}
 	s.respondPage(w, out, more, last, b)

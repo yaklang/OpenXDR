@@ -418,6 +418,73 @@ components:
           type: string
           format: date-time
           nullable: true
+        resources:
+          description: 主机资源指标（选配，采集配置 collectResources 默认关闭）。没开或从未上报过时为 null；只保留最新一份样本，不提供历史。
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/HostResources'
+    HostResources:
+      type: object
+      description: agent 每 60 秒采样一次的主机资源快照。整数单位为字节或秒。阈值判断由接入方自己做。
+      example: {sampledUnixMs: 1797283650000, cpuPercent: 12.5, load1: 0.42, load5: 0.3, load15: 0.25, memTotalBytes: 8221360128, memAvailableBytes: 5020590080, swapTotalBytes: 2147479552, swapUsedBytes: 0, uptimeSecs: 864000, disks: [{mount: /, fs: ext4, totalBytes: 105089261568, availableBytes: 61473513472}], stale: false}
+      required:
+      - sampledUnixMs
+      - memTotalBytes
+      - memAvailableBytes
+      - swapTotalBytes
+      - swapUsedBytes
+      - uptimeSecs
+      - disks
+      - stale
+      properties:
+        sampledUnixMs:
+          type: integer
+          format: int64
+          description: agent 采样时刻（Unix 毫秒，agent 时钟）
+        cpuPercent:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: 整机 CPU 使用率，取相邻两次采样的差值；agent 启动后的首个样本没有该字段
+        load1: &id030
+          type: number
+          minimum: 0
+          description: 系统负载，仅 Linux 有，Windows 省略该字段
+        load5: *id030
+        load15: *id030
+        memTotalBytes: &id031
+          type: integer
+          format: int64
+          minimum: 0
+        memAvailableBytes: *id031
+        swapTotalBytes: *id031
+        swapUsedBytes: *id031
+        uptimeSecs: *id031
+        disks:
+          type: array
+          maxItems: 64
+          description: 本地真实文件系统（不含 tmpfs、overlay、网络盘等），同一设备多挂载点去重；Windows 为盘符
+          items:
+            type: object
+            required:
+            - mount
+            - fs
+            - totalBytes
+            - availableBytes
+            properties:
+              mount:
+                type: string
+                maxLength: 512
+                description: 挂载点（Linux 如 /data，Windows 如 C:\）
+              fs:
+                type: string
+                maxLength: 32
+                description: 文件系统类型，如 ext4、xfs、NTFS
+              totalBytes: *id031
+              availableBytes: *id031
+        stale:
+          type: boolean
+          description: 由 server 计算，样本时刻距现在超过 5 分钟为 true（agent 离线、采集关闭或主机停机保留）
     Incident:
       type: object
       required:

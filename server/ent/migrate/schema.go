@@ -345,6 +345,7 @@ var (
 		{Name: "health_problem", Type: field.TypeString, Nullable: true},
 		{Name: "health_dropped", Type: field.TypeInt64, Nullable: true},
 		{Name: "health_dropped_at", Type: field.TypeTime, Nullable: true},
+		{Name: "resources", Type: field.TypeJSON, Nullable: true},
 		{Name: "listening", Type: field.TypeJSON, Nullable: true},
 		{Name: "cloud", Type: field.TypeJSON, Nullable: true},
 		{Name: "inventory_at", Type: field.TypeTime, Nullable: true},
@@ -377,7 +378,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "assets_contacts_assets",
-				Columns:    []*schema.Column{AssetsColumns[48]},
+				Columns:    []*schema.Column{AssetsColumns[49]},
 				RefColumns: []*schema.Column{ContactsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
