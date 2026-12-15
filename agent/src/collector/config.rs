@@ -24,6 +24,8 @@ pub struct Config {
     pub collapse_periodic: bool,
     /// 平凡进程退出抑制：成功退出且存活不到两秒的进程不再单独上报退出（见 registry::trivial_exit）
     pub suppress_trivial_exit: bool,
+    /// 主机资源指标（CPU、内存、磁盘等）随健康上报；选配，缺省关闭——老 server 会拒收未知字段
+    pub collect_resources: bool,
 }
 
 impl Default for Config {
@@ -38,6 +40,7 @@ impl Default for Config {
             collect_inventory: true,
             collapse_periodic: true,
             suppress_trivial_exit: true,
+            collect_resources: false,
         }
     }
 }
@@ -109,6 +112,16 @@ mod tests {
     fn broken_json_falls_back_to_default() {
         let c = Config::parse("{not json");
         assert!(c.collect_files, "坏配置不能让 agent 变瞎");
+    }
+}
+
+#[cfg(test)]
+mod resources_tests {
+    use super::*;
+    #[test]
+    fn resources_requires_explicit_opt_in() {
+        assert!(!Config::parse("").collect_resources);
+        assert!(Config::parse(r#"{"collectResources":true}"#).collect_resources);
     }
 }
 
