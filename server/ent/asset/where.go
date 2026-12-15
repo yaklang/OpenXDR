@@ -1566,6 +1566,16 @@ func HealthDroppedAtNotNil() predicate.Asset {
 	return predicate.Asset(sql.FieldNotNull(FieldHealthDroppedAt))
 }
 
+// ResourcesIsNil applies the IsNil predicate on the "resources" field.
+func ResourcesIsNil() predicate.Asset {
+	return predicate.Asset(sql.FieldIsNull(FieldResources))
+}
+
+// ResourcesNotNil applies the NotNil predicate on the "resources" field.
+func ResourcesNotNil() predicate.Asset {
+	return predicate.Asset(sql.FieldNotNull(FieldResources))
+}
+
 // ListeningIsNil applies the IsNil predicate on the "listening" field.
 func ListeningIsNil() predicate.Asset {
 	return predicate.Asset(sql.FieldIsNull(FieldListening))

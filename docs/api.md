@@ -193,12 +193,12 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/assets` | 资产清单（含 `groupId`，未分组为 null；`agentVersion` 为 agent 自报版本；以及 `osDisplay`、`role`、`criticality`、`location`、`cloudRegion`、`notes`、`ownerContactId`、`ownerContactName`、`ownerContactOrg`，不含负责人邮箱与手机）；默认不含已下线的主机，`?retired=1` 一起列出（带 `retiredAt`、`retiredBy`、`retiredReason`） |
+| GET | `/api/assets` | 资产清单（含 `groupId`，未分组为 null；`agentVersion` 为 agent 自报版本；以及 `osDisplay`、`role`、`criticality`、`location`、`cloudRegion`、`notes`、`ownerContactId`、`ownerContactName`、`ownerContactOrg`，不含负责人邮箱与手机；`resources` 为选配的主机资源指标，结构同集成接口的 `HostResources`，含 server 计算的 `stale`，没开或没上报过时为 null，见 [采集端详解](collection.md#主机资源指标选配)）；默认不含已下线的主机，`?retired=1` 一起列出（带 `retiredAt`、`retiredBy`、`retiredReason`） |
 | POST | `/api/assets/{id}/retire` | 下线主机（组 admin，body `{"reason"}` 必填）：保留记录与历史证据，清掉 agent_id，agent 与探针注册被拒（旧证书也接不回来），不再下发指令，待审批处置作废、生效中的标记解除；全部告警都落在该台或已下线资产上、且无人工接管或锁定的未结案事件自动以 `closed`（`resolvedBy="system"`、`resolutionSource="asset_retired"`）结案并记 `incident_status` 审计（单活循环 `asset-retire-close` 定期兜底）。已经连着的会话在下次重连时被拒 |
 | POST | `/api/assets/{id}/uninstall` | 卸载 agent（组 admin，body `{"reason"}` 必填）。主机已下线或没有 agent 时返回 409，平台记录里还有生效中的处置（pending / active）时也返回 409。下发签名的 `uninstall_agent` 指令后立即返回 202 `{commandId,status}`。agent 会再检查一遍本机状态，还有隔离、封锁、执行拦截或隔离文件就回执失败。回执成功后主机自动下线，记在下发人名下，并落审计 `agent_uninstall_requested` / `asset_retired`。通用的 `POST /api/commands` 不接受 `uninstall_agent` |
 | POST | `/api/assets/{id}/restore` | 取消下线（组 admin）；agent 重新注册拿新的 agent_id，已因下线结案的事件不重开。用接入令牌重新接入同样会取消下线 |
 | GET | `/api/assets/{id}/config` | 该主机的采集配置 |
-| PUT | `/api/assets/{id}/config` | 设置采集配置：`{"fileWatchDirs":[...],"collectFiles":true,"collectAuth":true,"collectPersist":true,"collectNetwork":true,"collectInventory":true,"collapsePeriodic":true}`。随 agent 下次注册（重连或重启）生效；`collectNetwork` 在 Linux eBPF 与 Windows ETW 路径生效 |
+| PUT | `/api/assets/{id}/config` | 设置采集配置：`{"fileWatchDirs":[...],"collectFiles":true,"collectAuth":true,"collectPersist":true,"collectNetwork":true,"collectInventory":true,"collapsePeriodic":true,"collectResources":false}`。随 agent 下次注册（重连或重启）生效；`collectResources`（主机资源指标）缺省关闭；`collectNetwork` 在 Linux eBPF 与 Windows ETW 路径生效 |
 | GET | `/api/assets/{id}/profile` | 资产画像：区域、暴露级别、云环境、监听端口、依赖、AI 标注，以及 `groupId`、`location`、`notes`、`ownerContact`（组 viewer 省略邮箱与手机）。改标注、指派区域与资产图谱、攻击面、区域定义等接口见 [资产图谱与攻击面](asset-map.md#接口) |
 | PUT | `/api/assets/{id}/metadata` | 组 analyst；更新资产负责人（`ownerContactId`，须同组，空串清空）、地理位置（`location`）与备注（`notes`），记审计；资产迁组、退组或删组时自动清空负责人 |
 | GET / POST | `/api/contacts` | 组 viewer / 组 admin；按 `?groupId=` 列出组内联系人（含关联资产数；viewer 省略 `email`/`phone`），新建 `{groupId,name,email?,phone?,org?,note?}` 记审计 |
@@ -382,6 +382,11 @@ JSON 保留原值，结构为 `{schemaVersion, exportedAt, filters, count, items
 权限变化后从第一页重新查询。跨页不保证一致快照，不能仅因一次全量读取缺失就自动删除 CMDB 资产。
 跨组 incident 只有全部告警资产都在授权组内才可见；无告警或无归属告警不开放。
 每个集成在每个节点平均 60 请求/分钟、突发 20，429 带 `Retry-After`；不等于集群全局硬额度。
+
+资产（列表与单个）带 `resources`：主机资源指标（磁盘、内存、交换区、CPU、负载、开机时长），供北塔等运维大屏按 JSON 拉取。
+这是选配采集，主机的采集配置开启 `collectResources` 才有，否则为 null。只保留最新一份样本（agent 每 60 秒采样），
+不提供历史；`stale` 由 server 计算，样本超过 5 分钟为 true。`load1/5/15` 只有 Linux 有，`cpuPercent` 在 agent 启动后的首个样本里省略，
+都是省略字段而不是填 0。不做阈值告警，阈值由接入方判断。字段见 OpenAPI 的 `HostResources`。
 
 浏览器管理入口（全局 admin，cookie）：`GET/POST /api/system-integrations`、
 `PUT /api/system-integrations/{id}`、`GET/POST /api/system-integrations/{id}/tokens`、

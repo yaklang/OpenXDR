@@ -292,7 +292,7 @@ func init() {
 	// asset.DefaultLastSeen holds the default value on creation for the last_seen field.
 	asset.DefaultLastSeen = assetDescLastSeen.Default.(func() time.Time)
 	// assetDescLocation is the schema descriptor for location field.
-	assetDescLocation := assetFields[47].Descriptor()
+	assetDescLocation := assetFields[48].Descriptor()
 	// asset.LocationValidator is a validator for the "location" field. It is called by the builders before save.
 	asset.LocationValidator = assetDescLocation.Validators[0].(func(string) error)
 	// assetDescID is the schema descriptor for id field.

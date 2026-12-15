@@ -8403,6 +8403,8 @@ type AssetMutation struct {
 	health_dropped         *int64
 	addhealth_dropped      *int64
 	health_dropped_at      *time.Time
+	resources              *json.RawMessage
+	appendresources        json.RawMessage
 	listening              *json.RawMessage
 	appendlistening        json.RawMessage
 	cloud                  *json.RawMessage
@@ -9823,6 +9825,71 @@ func (m *AssetMutation) HealthDroppedAtCleared() bool {
 func (m *AssetMutation) ResetHealthDroppedAt() {
 	m.health_dropped_at = nil
 	delete(m.clearedFields, asset.FieldHealthDroppedAt)
+}
+
+// SetResources sets the "resources" field.
+func (m *AssetMutation) SetResources(jm json.RawMessage) {
+	m.resources = &jm
+	m.appendresources = nil
+}
+
+// Resources returns the value of the "resources" field in the mutation.
+func (m *AssetMutation) Resources() (r json.RawMessage, exists bool) {
+	v := m.resources
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldResources returns the old "resources" field's value of the Asset entity.
+// If the Asset object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AssetMutation) OldResources(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldResources is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldResources requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldResources: %w", err)
+	}
+	return oldValue.Resources, nil
+}
+
+// AppendResources adds jm to the "resources" field.
+func (m *AssetMutation) AppendResources(jm json.RawMessage) {
+	m.appendresources = append(m.appendresources, jm...)
+}
+
+// AppendedResources returns the list of values that were appended to the "resources" field in this mutation.
+func (m *AssetMutation) AppendedResources() (json.RawMessage, bool) {
+	if len(m.appendresources) == 0 {
+		return nil, false
+	}
+	return m.appendresources, true
+}
+
+// ClearResources clears the value of the "resources" field.
+func (m *AssetMutation) ClearResources() {
+	m.resources = nil
+	m.appendresources = nil
+	m.clearedFields[asset.FieldResources] = struct{}{}
+}
+
+// ResourcesCleared returns if the "resources" field was cleared in this mutation.
+func (m *AssetMutation) ResourcesCleared() bool {
+	_, ok := m.clearedFields[asset.FieldResources]
+	return ok
+}
+
+// ResetResources resets all changes to the "resources" field.
+func (m *AssetMutation) ResetResources() {
+	m.resources = nil
+	m.appendresources = nil
+	delete(m.clearedFields, asset.FieldResources)
 }
 
 // SetListening sets the "listening" field.
@@ -11308,7 +11375,7 @@ func (m *AssetMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AssetMutation) Fields() []string {
-	fields := make([]string, 0, 48)
+	fields := make([]string, 0, 49)
 	if m.hostname != nil {
 		fields = append(fields, asset.FieldHostname)
 	}
@@ -11383,6 +11450,9 @@ func (m *AssetMutation) Fields() []string {
 	}
 	if m.health_dropped_at != nil {
 		fields = append(fields, asset.FieldHealthDroppedAt)
+	}
+	if m.resources != nil {
+		fields = append(fields, asset.FieldResources)
 	}
 	if m.listening != nil {
 		fields = append(fields, asset.FieldListening)
@@ -11511,6 +11581,8 @@ func (m *AssetMutation) Field(name string) (ent.Value, bool) {
 		return m.HealthDropped()
 	case asset.FieldHealthDroppedAt:
 		return m.HealthDroppedAt()
+	case asset.FieldResources:
+		return m.Resources()
 	case asset.FieldListening:
 		return m.Listening()
 	case asset.FieldCloud:
@@ -11616,6 +11688,8 @@ func (m *AssetMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldHealthDropped(ctx)
 	case asset.FieldHealthDroppedAt:
 		return m.OldHealthDroppedAt(ctx)
+	case asset.FieldResources:
+		return m.OldResources(ctx)
 	case asset.FieldListening:
 		return m.OldListening(ctx)
 	case asset.FieldCloud:
@@ -11845,6 +11919,13 @@ func (m *AssetMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetHealthDroppedAt(v)
+		return nil
+	case asset.FieldResources:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetResources(v)
 		return nil
 	case asset.FieldListening:
 		v, ok := value.(json.RawMessage)
@@ -12130,6 +12211,9 @@ func (m *AssetMutation) ClearedFields() []string {
 	if m.FieldCleared(asset.FieldHealthDroppedAt) {
 		fields = append(fields, asset.FieldHealthDroppedAt)
 	}
+	if m.FieldCleared(asset.FieldResources) {
+		fields = append(fields, asset.FieldResources)
+	}
 	if m.FieldCleared(asset.FieldListening) {
 		fields = append(fields, asset.FieldListening)
 	}
@@ -12278,6 +12362,9 @@ func (m *AssetMutation) ClearField(name string) error {
 		return nil
 	case asset.FieldHealthDroppedAt:
 		m.ClearHealthDroppedAt()
+		return nil
+	case asset.FieldResources:
+		m.ClearResources()
 		return nil
 	case asset.FieldListening:
 		m.ClearListening()
@@ -12430,6 +12517,9 @@ func (m *AssetMutation) ResetField(name string) error {
 		return nil
 	case asset.FieldHealthDroppedAt:
 		m.ResetHealthDroppedAt()
+		return nil
+	case asset.FieldResources:
+		m.ResetResources()
 		return nil
 	case asset.FieldListening:
 		m.ResetListening()

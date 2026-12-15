@@ -25,6 +25,7 @@ import (
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/commandgate"
+	"openxdr/server/internal/hostres"
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/intel"
 	"openxdr/server/internal/response"
@@ -529,8 +530,11 @@ func listAssets(db *ent.Client) http.HandlerFunc {
 			OwnerContactID   *uuid.UUID `json:"ownerContactId"`
 			OwnerContactName *string    `json:"ownerContactName"`
 			OwnerContactOrg  *string    `json:"ownerContactOrg"`
+			// 主机资源指标（选配），没开或没上报过时为空
+			Resources *hostres.View `json:"resources"`
 		}
 		out := make([]assetRow, len(assets))
+		now := time.Now()
 		for i, a := range assets {
 			var ownerName, ownerOrg *string
 			if c := a.Edges.OwnerContact; c != nil {
@@ -556,6 +560,7 @@ func listAssets(db *ent.Client) http.HandlerFunc {
 				ParkedAt: a.ParkedAt, ParkedBy: a.ParkedBy, ParkedReason: a.ParkedReason,
 				Role: a.Role, Criticality: a.Criticality, Location: a.Location, CloudRegion: cloudRegion,
 				Notes: a.Notes, OwnerContactID: a.OwnerContactID, OwnerContactName: ownerName, OwnerContactOrg: ownerOrg,
+				Resources: hostres.ViewOf(a.Resources, now),
 			}
 		}
 		writeJSON(w, out)

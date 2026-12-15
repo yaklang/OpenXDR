@@ -63,6 +63,9 @@ func (Asset) Fields() []ent.Field {
 		// 上一轮看到的丢弃累计数与最后一次超过阈值的时刻：丢事件是一阵一阵的，超阈值后持续一小时才算恢复
 		field.Int64("health_dropped").Optional().Nillable(),
 		field.Time("health_dropped_at").Optional().Nillable(),
+		// 主机资源指标（选配，collectResources 开启才有）：agent 随健康上报带来的最近一份样本，
+		// server 校验过、只存最新一份，不写 events。坏样本整份丢弃，不影响健康状态
+		field.JSON("resources", json.RawMessage{}).Optional(),
 
 		// 设备清单：agent 上报的监听端口与云环境（OCSF 5001），由 assetmap 物化。原样是 agent 的 JSON，读时校验
 		field.JSON("listening", json.RawMessage{}).Optional(),

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 	"openxdr/server/ent"
 	"openxdr/server/ent/asset"
+	"openxdr/server/internal/hostres"
 	"openxdr/server/pb"
 )
 
@@ -45,6 +47,8 @@ type collectorHealth struct {
 	Capabilities    map[string]capability `json:"capabilities"`
 	// Stopping 只出现在 agent 收到停止信号后的最后一次上报：失联巡视据此区分「被停止」「主机关机」与普通失联
 	Stopping *stopping `json:"stopping,omitempty"`
+	// Resources 选配的主机资源样本：单独校验、存进 assets.resources，不进 collector_health
+	Resources json.RawMessage `json:"resources,omitempty"`
 }
 
 // stopping agent 停止前的告知：谁、用什么信号、何时停的，以及当时的系统状态。
@@ -188,6 +192,12 @@ func (s *Server) ReportHealth(ctx context.Context, req *pb.HealthRequest) (*pb.H
 	if err != nil {
 		return nil, err
 	}
+	// 资源样本坏了只丢样本，健康状态照常保存
+	res, err := hostres.Parse(h.Resources, h.ReportedUnixMs)
+	if err != nil {
+		slog.Warn("丢弃无效的主机资源指标", "agent", id, "err", err)
+	}
+	h.Resources = nil
 	snapshot := struct {
 		collectorHealth
 		ReceivedAt time.Time `json:"receivedAt"`
@@ -200,6 +210,9 @@ func (s *Server) ReportHealth(ctx context.Context, req *pb.HealthRequest) (*pb.H
 		SetCollectorHealth(raw).SetLastSeen(now).Save(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "采集状态保存失败")
+	}
+	if n > 0 && res != nil {
+		s.saveResources(ctx, id, res)
 	}
 	if n == 0 {
 		a, err := s.DB.Asset.Query().Where(asset.AgentIDEQ(id)).First(ctx)
@@ -214,4 +227,25 @@ func (s *Server) ReportHealth(ctx context.Context, req *pb.HealthRequest) (*pb.H
 		}
 	}
 	return &pb.HealthAck{}, nil
+}
+
+// saveResources 只存最新一份资源样本：停机保留的不再更新，同一份样本重复上报不重写。
+// 保存失败只记日志，不影响已经落库的健康状态。
+func (s *Server) saveResources(ctx context.Context, id uuid.UUID, res *hostres.Sample) {
+	raw, err := json.Marshal(res)
+	if err == nil {
+		err = s.DB.Asset.Update().Where(asset.AgentIDEQ(id), asset.RetiredAtIsNil(), asset.ParkedAtIsNil(), newerResources(res.SampledUnixMs)).
+			SetResources(raw).Exec(ctx)
+	}
+	if err != nil {
+		slog.Warn("主机资源指标保存失败", "agent", id, "err", err)
+	}
+}
+
+func newerResources(sampledMs int64) func(*sql.Selector) {
+	return func(sel *sql.Selector) {
+		sel.Where(sql.P(func(b *sql.Builder) {
+			b.WriteString("(" + asset.FieldResources + " IS NULL OR " + asset.FieldResources + " = 'null'::jsonb OR (" + asset.FieldResources + "->>'sampledUnixMs')::bigint < ").Arg(sampledMs).WriteString(")")
+		}))
+	}
 }
