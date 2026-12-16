@@ -62,12 +62,16 @@ func (f FailureInfo) Error() string {
 
 // ClassifyTurnFailure 基于 Solaris v1.1.0+ 的 turn_failed 结构化错误码与 details.status 决定是否回退及冷却时长。
 func ClassifyTurnFailure(code string, details map[string]any) FailureInfo {
+	// Solaris PublicDiagnostics 的结构：status / retryAfterMs 在顶层，transport 错误的来源与状态码在 transport 下，
+	// 上游原文在 upstream.message（SDK 不脱敏，这里先脱敏再进错误摘要）。
+	transport, _ := details["transport"].(map[string]any)
+	upstream, _ := details["upstream"].(map[string]any)
 	info := FailureInfo{
 		Code:            code,
-		Status:          intField(details, "status"),
-		Source:          strField(details, "source"),
+		Status:          cmp.Or(intField(details, "status"), intField(transport, "status")),
+		Source:          strField(transport, "source"),
 		RetryAfterMS:    int64Field(details, "retryAfterMs"),
-		UpstreamMessage: strField(details, "upstreamMessage"),
+		UpstreamMessage: RedactSecretText(strField(upstream, "message")),
 		Kind:            FailureNonFailover,
 	}
 
@@ -101,7 +105,7 @@ func ClassifyTurnFailure(code string, details map[string]any) FailureInfo {
 	case "invalid-request":
 		// 400 invalid-request 仅在明确来自上游 HTTP 状态异常（如某家不兼容参数/余额 400）且非本地契约错时才允许回退；
 		// 其余按非回退处理，防止坏输入被无意义地反复重发。
-		if info.Status == 400 && info.Source != "" {
+		if info.Status == 400 && upstream != nil {
 			info.Kind = FailureUpstream
 			info.Cooldown = upstreamCooldown
 		}
