@@ -5,8 +5,13 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
 ### 升级前请注意
 
+- **AI 运行时换成进程内 Solaris**：AI 研判、AI 助手（Orchestrator Copilot）与定时任务改由 server 进程内的 Solaris Go 运行时承载，server 镜像不再打包 Node.js 与 pi-runtime。会话、任务看板和工具大输出存在 `SOLARIS_DATA_DIR`（默认 `/var/lib/openxdr/solaris`），随附编排已挂持久卷（单机与一行安装 `solarisdata`，HA `solaris-data`）；手动维护编排文件的部署要给 server 补上这个卷，否则每次重建容器会话都会丢。配置与接口见 [AI 运行时](docs/ai-runtime.md)。
+- **多节点部署按节点固定 AI 会话**：AI 会话归属创建它的节点。HA 模板的 HAProxy 新增 `OPENXDR_NODE` 会话粘滞 cookie，手动维护 `haproxy.cfg` 的部署请同步；建议每台显式设置 `NODE_ID`（未设置时首次启动生成并写进会话卷的 `node-id` 文件）。
+- **沙箱模式改为离线数据处理沙箱**：`SANDBOX_URL` 现在指向 `cmd/sandboxd`（`POST /exec`，`--network=none`、零凭据），AI 只在需要离线解析数据时调用它，不再把整个 AI 进程放进沙箱。旧的 `deploy/pi-sandbox` 主机不兼容，配置了 `SANDBOX_URL` 的部署升级前按 [deploy/sandbox](deploy/sandbox/README.md) 重新部署沙箱主机，或先清空 `SANDBOX_URL`。
 - **定时任务默认不再排队**：并发上限 `SCHEDULE_MAX_RUNNING` 默认从 1 改为 0（不限），到期的任务一起开跑。模型端点并发能力小（自建推理服务）的部署，升级前在 `.env` 设 `SCHEDULE_MAX_RUNNING=1`，或升级后在控制台「系统设置 → AI 模型 → 定时任务并发上限」设置；控制台改动下一次检查就生效。
 - **AI 运行参数改为统一配置**：新增上下文窗口 `AI_CONTEXT_WINDOW`、默认最大输出 `AI_MAX_OUTPUT_TOKENS`、单次请求超时 `AI_TIMEOUT_SECONDS`、瞬时故障重试次数 `AI_MAX_RETRIES`，都可在控制台「系统设置 → AI 模型」热更新；`PI_CONTEXT_WINDOW`、`PI_MAX_OUTPUT_TOKENS` 作为兼容别名继续生效。手动维护编排文件的部署请把这四个变量加进 server 的环境变量（默认留空）。
 - **以前不生效的 `PI_CONTEXT_WINDOW` 现在生效了**：最大输出超过上下文窗口一半时按一半生效（启动日志有告警），按 0.5.x 说明把它调小的部署升级后会话输出上限会随之变小。
@@ -15,10 +20,22 @@
 
 ### 新增
 
+- **Orchestrator Copilot**：AI 助手成为控制台主入口，可带着事件、待办、资产等上下文对话，后台运行、关掉页面不中断；顶栏实时显示运行中的 AI 会话、子专家与工具步骤（SSE，断线自动降级轮询）。
+- **两阶段 AI 研判**：先出快速结论，符合条件的再异步深度增强；证据完整度门禁、对抗复核与按严重度、资产重要度和等待时间排序的研判队列，结论修订留存修订链。
+- **组级 AI 策略与 Skill 库**：组管理员可配置本组的 AI 防御策略与技能，各节点经 NATS 热同步；活跃主机多的组，定时任务并行拉起只读子巡检员（`TASK_DELEGATION_MIN_ASSETS`，默认 10）。
+- **进程谱系**：事件详情新增纵向进程链与进程详情面板，告警进程的后代、容器与严重度都在链上标出，可直接按进程 GUID 结束进程。
+- **运维待办批量处理**：待办列表可批量改状态，单事务提交，已是目标状态的跳过。
+- **规则管理**：不支持的规则按原因分组展示，批量导入与启停体验改进，可筛选未标平台的规则并全选筛选结果。
+- **部署本地良性链**：同步规则时保留 `rules/benign-chains/local/` 下的部署专属规则，可放进带真实域名的版本。
 - **主机资源指标（选配，默认关闭）**：采集配置新增 `collectResources`，开启后 agent 每 60 秒采一次磁盘、内存、交换区、CPU、负载与开机时长，随健康上报带给 server；server 只存每台主机最新一份（不写事件表），资产详情显示资源卡片，开放集成接口 `/api/integration/v1/assets` 的资产带 `resources` 与过期标记 `stale`，供北塔等运维大屏拉取。坏样本只丢样本、不影响健康状态。**须先升级 server 再开启**：老 server 会拒收带 `resources` 的健康上报。详见[采集端详解](docs/collection.md#主机资源指标选配)。
 
 ### 修复
 
+- **进程与响应**：进程树查询加上界、种子缺少进程事件时继续向上追溯；从事件图结束进程时带上进程 GUID，缺 pid 与 GUID 的结束进程指令直接拒绝。
+- **自主响应**：自动解除与人工解除同时发生时指令 ID 冲突的问题；跨节点投递明确失败时记为失败而不是未知。
+- **检测**：Sigma 规则修饰符拼错按无效处理，不再静默匹配；只读查看 `/etc/locale.conf` 的 `sed` 不再误报敏感文件修改。
+- **审计链**：签名私钥更换与单条篡改分开提示；平台自检告警标题不再带 `@ unknown`。
+- **资产图谱**：公网对端超过 65535 个时分批查询 IP 归属，不再整批失败。
 - **AI 发起的命令停不掉 Windows agent**：Windows agent 以计划任务「OpenXDR Agent」运行，硬拒绝清单此前只认服务与 `taskkill` 的写法，`schtasks /end`、`Stop-ScheduledTask`、`Unregister-ScheduledTask`、`Stop-Process -Name openxdr-agent` 等会交给 AI 审计员评审甚至直接执行。现在这些写法（含管道）一律硬拒绝。
 - 深度增强按事件和研判轮次分开存档与去重，避免新一轮被旧任务挡住，或覆盖历史修订关联的会话。
 - 主研判和 Copilot 追问并发时，先提交的结论会保留，使用旧上下文的追问会提示重试。
@@ -1005,6 +1022,8 @@
 - 跨宿主机高可用部署（Patroni + 三节点 JetStream + Keepalived VIP）与滚动发布脚本。
 - Web 控制台：中英双语，AI 助手为主入口，命令面板。
 
+[0.7.0]: https://github.com/yaklang/OpenXDR/releases/tag/v0.7.0
+[0.6.0]: https://github.com/yaklang/OpenXDR/releases/tag/v0.6.0
 [0.5.4]: https://github.com/yaklang/OpenXDR/releases/tag/v0.5.4
 [0.5.3]: https://github.com/yaklang/OpenXDR/releases/tag/v0.5.3
 [0.5.2]: https://github.com/yaklang/OpenXDR/releases/tag/v0.5.2
