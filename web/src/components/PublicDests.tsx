@@ -31,7 +31,7 @@ export function PublicDestList({ items, host, limit = 8 }: {
     [`asset:${host.id}`],
     t('investigateEgressTitle', { host: host.name, ip: d.ip }),
     t('investigateEgressPrompt', { host: host.name, id: host.id, ip: d.ip, ports: d.ports.join(', '), process: d.processes?.join(', ') || '-' }),
-    { kind: 'asset', id: host.id, label: `资产 · ${host.name}` },
+    { kind: 'asset', id: host.id, label: host.name },
   )
 
   return (

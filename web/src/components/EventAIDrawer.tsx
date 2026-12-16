@@ -115,7 +115,7 @@ export function EventAIDrawer({ event, onClose, onAsk }: { event: EventRow | nul
       event.assetId ? [`asset:${event.assetId}`] : [],
       t('eventDeepTitle', { host }),
       t('eventDeepPrompt', { host, id: event.id, ts: fmtTime(event.ts), summary, verdict: x ? `${x.title}：${x.summary}` : '-' }),
-      event.assetId ? { kind: 'asset', id: event.assetId, label: `资产 · ${host}` } : null,
+      event.assetId ? { kind: 'asset', id: event.assetId, label: host } : null,
     )
   }
   const line = (e: EventRow) => <EventLine key={e.id} e={e} why={why.get(e.id)} showHost={e.assetId !== event.assetId} onAsk={onAsk} />
