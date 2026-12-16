@@ -534,7 +534,6 @@ func (s *Service) findingReferencesWithDB(ctx context.Context, db *ent.Client, s
 // hostWriteGate 本会话领取的、同一资产上的待办只要有一条处于人工类硬阻塞或未恢复的上游依赖，
 // 该资产上的写操作一律拒绝（只读命令在调用前已放行）；同一服务单元在冷却期内也不能换个写法重启。
 func (s *Service) hostWriteGate(ctx context.Context, session *ent.AgentSession, rows []*ent.Finding, host uuid.UUID, cmd string, now time.Time) error {
-	restarting := restartUnits(cmd)
 	for _, f := range rows {
 		if f.AssetID != host {
 			continue
@@ -559,7 +558,7 @@ func (s *Service) hostWriteGate(ctx context.Context, session *ent.AgentSession, 
 				continue
 			}
 			for _, unit := range restartUnits(w.RepairCommand) {
-				if slices.Contains(restarting, unit) {
+				if mentionsUnit(cmd, unit) {
 					until := "冷却结束"
 					if w.RetryAt != nil {
 						until = w.RetryAt.Format(time.RFC3339)
@@ -570,6 +569,19 @@ func (s *Service) hostWriteGate(ctx context.Context, session *ent.AgentSession, 
 		}
 	}
 	return nil
+}
+
+// mentionsUnit 写命令里是否出现该服务单元名。重启的写法太多（sudo -u、env、sh -c、-H、先 stop 再 start），
+// 逐种识别总有漏网的；冷却期内同主机写命令只要提到这个服务就拒绝，只读命令在此之前已放行。
+func mentionsUnit(cmd, unit string) bool {
+	for _, tok := range strings.FieldsFunc(cmd, func(r rune) bool {
+		return !(r == '-' || r == '_' || r == '.' || r == '@' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+	}) {
+		if strings.TrimSuffix(tok, ".service") == unit {
+			return true
+		}
+	}
+	return false
 }
 
 var shellSeparators = regexp.MustCompile(`&&|\|\||[;|\n]`)

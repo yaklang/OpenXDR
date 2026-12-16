@@ -123,7 +123,8 @@ func TestFindingHostWriteGateCoversSiblings(t *testing.T) {
 	}
 
 	setSibling(findings.Work{Blocker: "cooldown", RetryAt: &future, RepairCommand: "systemctl restart -- nginx.service"})
-	for _, cmd := range []string{"systemctl restart nginx", "sudo service nginx restart", "systemctl --no-block try-restart nginx.service", "true && systemctl reload-or-restart nginx"} {
+	for _, cmd := range []string{"systemctl restart nginx", "sudo service nginx restart", "systemctl --no-block try-restart nginx.service", "true && systemctl reload-or-restart nginx",
+		"sudo -u root systemctl restart nginx", "systemctl -H x restart nginx", "env systemctl restart nginx", "sh -c 'systemctl restart nginx'", "systemctl stop nginx; systemctl start nginx"} {
 		if err := exec(cmd); err == nil || !strings.Contains(err.Error(), "冷却") {
 			t.Fatalf("冷却期内换写法重启同一服务应拒绝: %s: %v", cmd, err)
 		}
