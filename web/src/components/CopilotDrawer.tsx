@@ -320,7 +320,7 @@ export function CopilotDrawer() {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const logRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const prevRunningRef = useRef(false)
+  const runningSessionRef = useRef('')
   const prevSessionIdRef = useRef('')
   const prevGroupIdRef = useRef(group?.id)
 
@@ -392,20 +392,22 @@ export function CopilotDrawer() {
     refetchInterval: 3000,
   })
 
-  // 后台完成时若抽屉处于收起态，Orb 呈现短暂翡翠完成闭环（单次触发，避免循环脉冲）
+  // SSE 终态可能丢失，轮询发现同一会话结束时也要补齐最后一条消息和看板。
   useEffect(() => {
-    const wasRunning = prevRunningRef.current
-    prevRunningRef.current = isRunning
-    if (wasRunning && !isRunning && !copilot.open) {
-      setDonePulse(true)
-      const timer = window.setTimeout(() => setDonePulse(false), 2400)
-      return () => window.clearTimeout(timer)
+    const previous = runningSessionRef.current
+    runningSessionRef.current = isRunning ? sessionId : ''
+    if (!previous || previous !== sessionId || isRunning) {
+      setDonePulse(false)
+      return
     }
-  }, [isRunning, copilot.open])
-
-  useEffect(() => {
-    if (copilot.open) setDonePulse(false)
-  }, [copilot.open])
+    setPending(null)
+    void client.invalidateQueries({ queryKey: ['messages', sessionId] })
+    void client.invalidateQueries({ queryKey: ['session-tasks', sessionId] })
+    if (copilot.open) return
+    setDonePulse(true)
+    const timer = window.setTimeout(() => setDonePulse(false), 2400)
+    return () => window.clearTimeout(timer)
+  }, [sessionId, isRunning, copilot.open, client])
 
   // 订阅实时 SSE 流（即使收起也在运行期间保活，以便折叠态胶囊显示实时进展）
   useEffect(() => {
@@ -435,8 +437,6 @@ export function CopilotDrawer() {
       setWrappingUp(false)
       void client.invalidateQueries({ queryKey: ['session', sessionId] })
       void client.invalidateQueries({ queryKey: ['copilot-active', group?.id] })
-      void client.invalidateQueries({ queryKey: ['messages', sessionId] })
-      void client.invalidateQueries({ queryKey: ['session-tasks', sessionId] })
     }
     es.addEventListener('snapshot', e => {
       const ev = parse(e as MessageEvent)

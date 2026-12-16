@@ -22,6 +22,7 @@
 - **AI 发起的命令停不掉 Windows agent**：Windows agent 以计划任务「OpenXDR Agent」运行，硬拒绝清单此前只认服务与 `taskkill` 的写法，`schtasks /end`、`Stop-ScheduledTask`、`Unregister-ScheduledTask`、`Stop-Process -Name openxdr-agent` 等会交给 AI 审计员评审甚至直接执行。现在这些写法（含管道）一律硬拒绝。
 - **审计链不再被一条绕过封存的记录卡死**：有人直接写库插入带编号、没有 seal 的审计时，封存每轮都读不出上一条的 seal，之后的审计全部停在未封存状态。现在封存发现这类记录会先报 `xdr:audit-tamper`（5 级）留痕，再清掉它的编号按时间顺序重新封存，内容不动；手动核对审计链遇到这类记录报断开而不是出错。
 - Copilot 在模型中途重试时清除未完成的回答，避免新旧内容拼接。
+- Copilot 断线期间会话结束时，轮询会补齐最终回答和任务看板，无需重新打开对话。
 
 ### 移除
 
