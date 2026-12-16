@@ -217,6 +217,8 @@ func (e *Engine) FollowupIncident(
 	if strings.TrimSpace(feedback) == "" {
 		return nil, errors.New("补充反馈内容不能为空")
 	}
+	// 与主研判一致，推理期间并入的证据仍需重研判。
+	snapshot := time.Now().UTC().Add(-clockSkew)
 	inc, err := e.DB.Incident.Get(ctx, incID)
 	if err != nil {
 		return nil, err
@@ -333,7 +335,7 @@ func (e *Engine) FollowupIncident(
 	upd := tx.Incident.UpdateOneID(inc.ID).
 		Where(incident.StatusIn("open", "triaged")).
 		SetAiVerdict(verdict).
-		SetTriagedAt(now).
+		SetTriagedAt(snapshot).
 		AddTriageCount(1)
 	if prevLabel == "benign" && newLabel != "benign" {
 		upd.ClearNotifiedAt()
