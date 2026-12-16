@@ -501,7 +501,7 @@ server 全部通过环境变量配置，均有默认值：
 | `TRIAGE_ASYNC_ENRICHMENT` | `true` | 开启安全事件两阶段研判中的异步深度增强阶段 |
 | `TRIAGE_ADVERSARIAL_CHECK` | `true` | 开启高影响研判结论（`malicious`，或含高危告警（severity ≥ 4）事件的任意 `benign`，不论置信度）的独立干净上下文对抗复核：复核员只看服务端材料（结论引用的台账条目、权威事实与变更记录优先的事件上下文），明确不确认才降级为 `suspicious`；复核调用失败时主研判按失败退避重试，深度增强放弃本次改判 |
 | `AI_INTERVAL_SECONDS` | `30` | 事件自动研判调度轮询周期（秒） |
-| `NODE_ID` | 空（按节点自动生成） | 当前 server 节点标识，记录交互式 AI 会话归属（`owner_node_id`）；多节点开启 NATS 时由 `SessionNodeRouter` 路由到归属节点，不可达或单机跨节点时 Fail-Closed 返回 409/502 |
+| `NODE_ID` | 空（首次启动取主机名，存进 `SOLARIS_DATA_DIR/node-id` 后固定） | 当前 server 节点标识，记录交互式 AI 会话归属（`owner_node_id`）；多节点开启 NATS 时由 `SessionNodeRouter` 路由到归属节点，不可达或单机跨节点时 Fail-Closed 返回 409/502 |
 | `TASK_DELEGATION_MIN_ASSETS` | `10` | 大组定时任务自动启用并行只读子巡检员（最多 4 个并行分片）的活跃主机数门槛；设为 `0` 关闭 |
 | `AI_BASE_URL` | `http://localhost:11434/v1` | OpenAI 兼容端点 |
 | `AI_TIMEOUT_SECONDS` | `300` | 默认单次模型请求超时（秒，10–3600），可在控制台热更新。自部署模型推理慢（开着思考、多人共用）就调大，如 900；同时作用于 Solaris 流式空闲看门狗与结构化调用 |

@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go"
+	"github.com/google/uuid"
 )
 
 const (
@@ -192,7 +195,10 @@ func New(opts Options) (*Runtime, error) {
 	}
 	nodeID := opts.NodeID
 	if nodeID == "" {
-		nodeID, _ = os.Hostname()
+		var err error
+		if nodeID, err = persistentNodeID(opts.DataDir); err != nil {
+			return nil, err
+		}
 	}
 
 	proto := opts.Protocol
@@ -240,6 +246,37 @@ func New(opts Options) (*Runtime, error) {
 		Retention:    solarisagent.RetentionPersistent,
 	})
 	return rt, nil
+}
+
+// nodeIDFile 未配置 NODE_ID 时，节点标识首次生成后存放在会话数据卷里的文件名。
+const nodeIDFile = "node-id"
+
+// persistentNodeID 未配置 NODE_ID 时的节点标识：首次取主机名写进数据卷，之后一律读文件。
+// 容器主机名就是容器 ID，升级重建后会变；会话数据卷还在，归属却对不上，旧会话再也续不上、清不掉。
+func persistentNodeID(dataDir string) (string, error) {
+	file := filepath.Join(dataDir, nodeIDFile)
+	if raw, err := os.ReadFile(file); err == nil {
+		if id := strings.TrimSpace(string(raw)); id != "" {
+			return id, nil
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("airuntime: 读取节点标识失败: %w", err)
+	}
+	id, _ := os.Hostname()
+	if id == "" {
+		id = uuid.NewString()
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return "", fmt.Errorf("airuntime: 创建数据目录失败: %w", err)
+	}
+	tmp := file + ".tmp"
+	if err := os.WriteFile(tmp, []byte(id+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("airuntime: 写入节点标识失败: %w", err)
+	}
+	if err := os.Rename(tmp, file); err != nil {
+		return "", fmt.Errorf("airuntime: 写入节点标识失败: %w", err)
+	}
+	return id, nil
 }
 
 // Accessor 返回单机优先的本地会话访问器。
