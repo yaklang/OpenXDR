@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"entgo.io/ent/dialect/sql"
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 	"github.com/google/uuid"
 
@@ -314,13 +313,8 @@ func (e *Engine) FollowupIncident(
 	defer tx.Rollback()
 
 	// 锁行串行化单事件研判写事务，并在提交前再次校验状态、人工锁定与资产归组一致性，杜绝 TOCTOU 与跨组泄露。
-	locked, err := tx.Incident.Query().Where(incident.IDEQ(inc.ID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
+	locked, err := worker.lockInvestigationScope(ctx, tx)
 	if err != nil {
-		return nil, err
-	}
-	scoped := *worker
-	scoped.DB = tx.Client()
-	if err := scoped.lockInvestigationScope(ctx); err != nil {
 		return nil, err
 	}
 	if locked.Status != "open" && locked.Status != "triaged" {

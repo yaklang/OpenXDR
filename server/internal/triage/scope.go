@@ -149,28 +149,31 @@ func (e *Engine) checkInvestigationScope(ctx context.Context) error {
 
 // 仅在最终落库事务内调用：锁住关联关系和资产，范围检查结果保持到提交。
 // 事件独占锁阻止新的告警外键关联；既有告警共享锁阻止移出或改挂资产。
-func (e *Engine) lockInvestigationScope(ctx context.Context) error {
-	if _, err := e.DB.Incident.Query().Where(incident.IDEQ(e.investigationID), func(s *sql.Selector) { s.ForUpdate() }).Only(ctx); err != nil {
-		return err
-	}
-	alerts, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(e.investigationID), func(s *sql.Selector) { s.ForShare() }).Order(ent.Asc(alert.FieldID)).All(ctx)
+func (e Engine) lockInvestigationScope(ctx context.Context, tx *ent.Tx) (*ent.Incident, error) {
+	e.DB = tx.Client()
+	inc, err := e.DB.Incident.Query().Where(incident.IDEQ(e.investigationID), func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	refs := e.snapshotInvestigationReferences()
-	ids := make([]uuid.UUID, 0, len(alerts)+len(refs))
-	for id := range refs {
-		ids = append(ids, id)
+	alerts, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(e.investigationID), func(s *sql.Selector) { s.ForShare() }).
+		Order(ent.Asc(alert.FieldID)).Select(alert.FieldAssetID).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[uuid.UUID]struct{})
+	for id := range e.snapshotInvestigationReferences() {
+		ids[id] = struct{}{}
 	}
 	for _, a := range alerts {
 		if a.AssetID != nil {
-			ids = append(ids, *a.AssetID)
+			ids[*a.AssetID] = struct{}{}
 		}
 	}
-	if _, err := e.DB.Asset.Query().Where(asset.IDIn(ids...), func(s *sql.Selector) { s.ForShare() }).Order(ent.Asc(asset.FieldID)).Select(asset.FieldID).All(ctx); err != nil {
-		return err
+	if _, err := e.DB.Asset.Query().Where(asset.IDIn(slices.Collect(maps.Keys(ids))...), func(s *sql.Selector) { s.ForShare() }).
+		Order(ent.Asc(asset.FieldID)).Select(asset.FieldID).All(ctx); err != nil {
+		return nil, err
 	}
-	return e.checkInvestigationScope(ctx)
+	return inc, e.checkInvestigationScope(ctx)
 }
 
 func assetGroupKey(host *ent.Asset) string {

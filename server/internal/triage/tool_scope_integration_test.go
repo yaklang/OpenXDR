@@ -327,9 +327,7 @@ func TestInvestigationReferenceLocksAndDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	scoped := *e
-	scoped.DB = tx.Client()
-	if err := scoped.lockInvestigationScope(ctx); err != nil {
+	if _, err := e.lockInvestigationScope(ctx, tx); err != nil {
 		t.Fatal(err)
 	}
 	moveCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)

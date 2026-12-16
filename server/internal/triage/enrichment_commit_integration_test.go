@@ -37,8 +37,8 @@ func TestCommitEnrichmentKeepsTriagedAt(t *testing.T) {
 	inc := db.Incident.Create().SetStatus("triaged").SetTitle("t").SetGraph(json.RawMessage(`{}`)).
 		SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","summary":"s"}`)).SetTriagedAt(triagedAt).SaveX(ctx)
 
-	e := &Engine{DB: db, Runtime: rt}
-	if err := e.commitEnrichmentOutcome(ctx, nil, inc, nil, "enrich-x", "ev", "m", map[string]any{"summary_addendum": "补充"}); err != nil {
+	e := &Engine{investigationID: inc.ID, DB: db, Runtime: rt}
+	if err := e.commitEnrichmentOutcome(ctx, inc.TriageCount, nil, "enrich-x", "ev", "m", map[string]any{"summary_addendum": "补充"}); err != nil {
 		t.Fatal(err)
 	}
 	got := db.Incident.GetX(ctx, inc.ID)
@@ -90,7 +90,7 @@ func TestEnrichmentRevisionBlockedByAdversarialKeepsConfidence(t *testing.T) {
 		SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","confidence":60,"summary":"s"}`)).SaveX(ctx)
 	db.Alert.Create().SetTs(time.Now()).SetRuleID("r-shell").SetSeverity(5).SetAssetID(host.ID).SetIncidentID(inc.ID).SaveX(ctx)
 
-	e := &Engine{DB: db, Runtime: rt, AdversarialCheckEnabled: true}
+	e := &Engine{investigationID: inc.ID, DB: db, Runtime: rt, AdversarialCheckEnabled: true}
 	ledger := []queryEvidence{{ID: "query-1", Tool: "query_events", Facts: map[string]any{"rows": 1.0}}}
 	revision := map[string]any{
 		"verdict_changed":    true,
@@ -117,7 +117,7 @@ func TestEnrichmentRevisionBlockedByAdversarialKeepsConfidence(t *testing.T) {
 			if audit, _ := got["adversarial_audit"].(*airuntime.TraceGateAudit); audit == nil || audit.Status != tc.status {
 				t.Fatalf("复核结果应为 %s: %+v", tc.status, got["adversarial_audit"])
 			}
-			if err := e.commitEnrichmentOutcome(ctx, nil, inc, nil, "enrich-x", "ev", "m", got); err != nil {
+			if err := e.commitEnrichmentOutcome(ctx, inc.TriageCount, nil, "enrich-x", "ev", "m", got); err != nil {
 				t.Fatal(err)
 			}
 			var v map[string]any
@@ -142,9 +142,9 @@ func TestCommitEnrichmentSkipsSupersededVerdict(t *testing.T) {
 	db.Incident.UpdateOneID(inc.ID).AddTriageCount(1).
 		SetAiVerdict([]byte(`{"verdict":"malicious","confidence":97}`)).ExecX(ctx)
 
-	e := &Engine{DB: db}
+	e := &Engine{investigationID: inc.ID, DB: db}
 	out := map[string]any{"summary_addendum": "旧增强", "revised_confidence": 65.0}
-	if err := e.commitEnrichmentOutcome(ctx, nil, inc, nil, "enrich-old", IncidentEvidenceKey(inc), "m", out); err != nil {
+	if err := e.commitEnrichmentOutcome(ctx, inc.TriageCount, nil, "enrich-old", IncidentEvidenceKey(inc), "m", out); err != nil {
 		t.Fatal(err)
 	}
 	got := normalizeJSONMap(db.Incident.GetX(ctx, inc.ID).AiVerdict)

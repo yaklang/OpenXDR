@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"entgo.io/ent/dialect/sql"
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 	"github.com/google/uuid"
 
@@ -476,7 +475,7 @@ func (e *Engine) runAsyncEnrichment(
 	}
 	outMap = worker.reviewEnrichmentRevision(ctx, inc, groupID, outMap, ledger.Snapshot(), hasHighSeverity)
 
-	return e.commitEnrichmentOutcome(ctx, worker, base, groupID, enrichSID, evKey, displayModel, outMap)
+	return worker.commitEnrichmentOutcome(ctx, base.TriageCount, groupID, enrichSID, evKey, displayModel, outMap)
 }
 
 // reviewEnrichmentRevision 深度增强请求高影响改判（改判为 malicious 或高危事件改判为 benign）时，
@@ -538,8 +537,7 @@ func (e *Engine) reviewEnrichmentRevision(
 
 func (e *Engine) commitEnrichmentOutcome(
 	ctx context.Context,
-	worker *Engine,
-	base *ent.Incident,
+	baseRound int,
 	groupID *uuid.UUID,
 	enrichSID string,
 	evKey string,
@@ -552,19 +550,12 @@ func (e *Engine) commitEnrichmentOutcome(
 	}
 	defer tx.Rollback()
 
-	inc, err := tx.Incident.Query().Where(incident.IDEQ(base.ID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
+	inc, err := e.lockInvestigationScope(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if worker != nil {
-		scoped := *worker
-		scoped.DB = tx.Client()
-		if err := scoped.lockInvestigationScope(ctx); err != nil {
-			return err
-		}
-	}
 	// 重研判和追问都会递增轮次，即使证据版本相同，旧增强也不能合入新版结论。
-	if inc.TriageCount != base.TriageCount || !canEnrich(inc) {
+	if inc.TriageCount != baseRound || !canEnrich(inc) {
 		return nil
 	}
 

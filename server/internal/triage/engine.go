@@ -410,9 +410,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		return err
 	}
 	defer tx.Rollback()
-	scoped := *e
-	scoped.DB = tx.Client()
-	if err := scoped.lockInvestigationScope(ctx); err != nil {
+	if _, err := e.lockInvestigationScope(ctx, tx); err != nil {
 		return err
 	}
 	// lockInvestigationScope 已锁住事件。若推理期间另一轮已提交，按中断收尾，不再写入旧结论。
