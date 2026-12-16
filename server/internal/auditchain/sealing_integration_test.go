@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"openxdr/server/ent/alert"
+	"openxdr/server/internal/sigma"
 )
 
 func requireSealed(t *testing.T, s *Sealer, want int) {
@@ -116,6 +119,28 @@ func TestAuditSealingLifecycle(t *testing.T) {
 		cancel()
 		if got := SealedSeq(ctx, s.SQL); got != -1 {
 			t.Fatalf("查询失败时暴露的序号 %v", got)
+		}
+	})
+	t.Run("numbered_row_without_seal_is_requeued_and_alarmed", func(t *testing.T) {
+		s, write := setup(t)
+		write("one")
+		requireSealed(t, s, 1)
+		if _, err := s.SQL.Exec(`INSERT INTO audit_logs(id,ts,username,action,remote_addr,seq) VALUES($1,now(),'ops','raw_sql','x',2)`, uuid.New()); err != nil {
+			t.Fatal(err)
+		}
+		write("three")
+		if seq, why, err := Verify(t.Context(), s.SQL, s.Key); err != nil || seq != 2 {
+			t.Fatalf("没有 seal 的编号应报断开而不是出错：%d %s %v", seq, why, err)
+		}
+		requireSealed(t, s, 2)
+		requireSealed(t, s, 0)
+		requireIntact(t, s, 3)
+		var raw int
+		if err := s.SQL.QueryRow(`SELECT seq FROM audit_logs WHERE action='raw_sql'`).Scan(&raw); err != nil || raw != 2 {
+			t.Fatal(raw, err)
+		}
+		if n := s.DB.Alert.Query().Where(alert.RuleIDEQ(sigma.RuleAuditTamper), alert.Severity(5)).CountX(t.Context()); n != 1 {
+			t.Fatalf("绕过封存的编号应告警一次，实际 %d", n)
 		}
 	})
 }

@@ -91,6 +91,9 @@ func (s *Sealer) Seal(ctx context.Context) (int, error) {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('openxdr-audit-chain',0))`); err != nil {
 		return 0, err
 	}
+	if err := s.requeueUnsealed(ctx, tx); err != nil {
+		return 0, err
+	}
 	var seq int64
 	var prev string
 	err = tx.QueryRowContext(ctx, `SELECT seq, seal FROM audit_logs WHERE seq IS NOT NULL ORDER BY seq DESC LIMIT 1`).Scan(&seq, &prev)
@@ -126,6 +129,22 @@ FROM audit_logs WHERE seq IS NULL ORDER BY ts, id LIMIT $1`, batch)
 	return len(pending), tx.Commit()
 }
 
+// requeueUnsealed 有编号却没有 seal 的记录不是封存写出来的（绕过封存直接写库）：不处理的话下一条接不上，
+// 封存就永远卡在这里。先告警留痕，再清掉编号按未封存记录重新排队，内容不动。
+// 告警在提交前发出，告警失败整轮回滚、下一轮重来，不会悄悄修好。
+func (s *Sealer) requeueUnsealed(ctx context.Context, tx *sql.Tx) error {
+	var n int
+	var first sql.NullInt64
+	var firstID sql.NullString
+	err := tx.QueryRowContext(ctx, `WITH c AS (UPDATE audit_logs SET seq=NULL WHERE seq IS NOT NULL AND seal IS NULL RETURNING seq, id)
+SELECT count(*), min(seq), (SELECT id::text FROM c ORDER BY seq LIMIT 1) FROM c`).Scan(&n, &first, &firstID)
+	if err != nil || n == 0 {
+		return err
+	}
+	return s.alarm(ctx, first.Int64, fmt.Sprintf("%d 条记录有编号却没有 seal（最小编号 %d，记录 %s），疑似绕过封存直接写库；已清掉编号重新排队封存，内容未动",
+		n, first.Int64, firstID.String))
+}
+
 type entry struct {
 	seq                                  int64
 	id                                   string
@@ -147,7 +166,7 @@ func (e entry) seal(key []byte, prev string) string {
 // Verify 按编号走一遍已封存的审计：编号从 1 起连续、每条 seal（含第 1 条）都对得上。
 // 返回第一处断开的编号与原因，完好返回 0。
 func Verify(ctx context.Context, db *sql.DB, key []byte) (int64, string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT seq, seal, id, ts, username, action, COALESCE(target,''), COALESCE(detail,''), remote_addr
+	rows, err := db.QueryContext(ctx, `SELECT seq, COALESCE(seal,''), id, ts, username, action, COALESCE(target,''), COALESCE(detail,''), remote_addr
 FROM audit_logs WHERE seq IS NOT NULL ORDER BY seq`)
 	if err != nil {
 		return 0, "", err
