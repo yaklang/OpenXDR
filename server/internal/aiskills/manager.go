@@ -92,6 +92,8 @@ func New(ctx context.Context, db *ent.Client, rt *airuntime.Runtime, natsURL str
 			nats.Name("openxdr-ai-skills-"+m.NodeID),
 			nats.MaxReconnects(-1),
 			nats.ReconnectWait(time.Second),
+			// core pub/sub 不持久：断线期间别的节点发的重载广播收不到，重连后主动对一次库
+			nats.ReconnectHandler(func(*nats.Conn) { go m.reloadAsync("NATS 重连后") }),
 		); nErr != nil {
 			slog.Warn("aiskills 连接 NATS 失败，仅本节点热重载", "err", nErr)
 		} else {
@@ -100,13 +102,7 @@ func New(ctx context.Context, db *ent.Client, rt *airuntime.Runtime, natsURL str
 				if strings.TrimSpace(string(msg.Data)) == m.NodeID {
 					return
 				}
-				go func() {
-					rctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-					defer cancel()
-					if err := m.ReloadLocal(rctx); err != nil {
-						slog.Warn("收到 NATS 广播后热重载 AI 策略与 Skill 失败", "err", err)
-					}
-				}()
+				go m.reloadAsync("收到 NATS 广播后")
 			}); sErr != nil {
 				slog.Warn("aiskills 订阅 NATS 重载广播失败", "err", sErr)
 			} else {
@@ -164,16 +160,23 @@ func (m *Manager) EnsureDefaults(ctx context.Context) error {
 	return nil
 }
 
-// ReloadAndBroadcast 立即在本节点物化并热重载 Solaris SkillLoader + UpdateSurface，同时经 NATS 通知集群其余节点。
-func (m *Manager) ReloadAndBroadcast(ctx context.Context) error {
-	if err := m.ReloadLocal(ctx); err != nil {
-		return err
+func (m *Manager) reloadAsync(reason string) {
+	rctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := m.ReloadLocal(rctx); err != nil {
+		slog.Warn(reason+"热重载 AI 策略与 Skill 失败", "err", err)
 	}
+}
+
+// ReloadAndBroadcast 立即在本节点物化并热重载 Solaris SkillLoader + UpdateSurface，同时经 NATS 通知集群其余节点。
+// 库已提交才会走到这里，库是事实源：本节点重载失败也照常广播，不让其余节点停在旧版本。
+func (m *Manager) ReloadAndBroadcast(ctx context.Context) error {
+	err := m.ReloadLocal(ctx)
 	if m.nc != nil {
 		_ = m.nc.Publish(reloadSubject, []byte(m.NodeID))
 		_ = m.nc.FlushTimeout(3 * time.Second)
 	}
-	return nil
+	return err
 }
 
 // ReloadLocal 仅在当前节点执行：物化启用的 Skill、刷新 SkillLoader、更新 L1' 防御策略并调用 UpdateSurface 热生效。
