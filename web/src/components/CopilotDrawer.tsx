@@ -37,7 +37,6 @@ import {
   type AgentSession,
   type Approval,
   type AttachedContext,
-  type PiMessage,
   type SessionInteraction,
   type SessionLiveEvent,
   type TaskBoardRecord,
@@ -767,10 +766,10 @@ export function CopilotDrawer() {
     const txt = textOf(r.message.content)
     return txt === pending || txt.endsWith('\n' + pending)
   })
-  const rows: ChatRow[] = [
-    ...history,
-    ...(showPending ? [{ message: { role: 'user', content: pending } as PiMessage }] : []),
-  ]
+  // 逐字输出和输入框编辑不改变历史，保持引用稳定，避免重绘整段对话。
+  const rows = useMemo<ChatRow[]>(() => showPending && pending
+    ? [...history, { message: { role: 'user', content: pending } }]
+    : history, [history, showPending, pending])
 
   const activeBoard = liveTaskBoard ?? taskBoardQuery.data ?? null
   const pendingApprovals = (approvalsQuery.data ?? []).filter(a => a.status === 'pending' && a.session_id === sessionId)

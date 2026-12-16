@@ -9,7 +9,7 @@ import {
   PaperClipOutlined,
 } from '@ant-design/icons'
 import { App, Button, Drawer, Space, Typography } from 'antd'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { downloadAgentPdf, reportHtmlUrl, type AgentReport, type ContentPart, type PiMessage } from '../api'
 import { useI18n } from '../i18n'
 import { ArtifactDrawer } from './ArtifactDrawer'
@@ -253,7 +253,7 @@ function splitUserPrompt(raw: string): { contextLabel?: string; body: string } {
 }
 
 // Sentinel 风格高密度对话流：右侧克制用户胶囊 + 左侧无边框正文 Markdown + 紧致可折叠工具轨迹
-export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; hosts: Record<string, string>; sessionId?: string }) {
+export const ChatConversation = memo(function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; hosts: Record<string, string>; sessionId?: string }) {
   const { t } = useI18n()
   const [preview, setPreview] = useState<ToolCallPart | null>(null)
   const [artifactRef, setArtifactRef] = useState<string | null>(null)
@@ -323,4 +323,4 @@ export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; 
       <ArtifactDrawer sessionId={sessionId} artifactRef={artifactRef} onClose={() => setArtifactRef(null)} />
     </div>
   )
-}
+})
