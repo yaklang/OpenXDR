@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/aisessionbinding"
+	"openxdr/server/ent/incident"
+	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/question"
 )
 
@@ -31,25 +34,15 @@ func (j *Janitor) sweepAISessions(ctx context.Context, now time.Time) (int, erro
 	openQuestionIncidents, _ := j.loadOpenQuestionIncidents(ctx)
 
 	// 1. 按 TTL 清理已到期的本节点归档会话
-	expired, err := j.DB.AISessionBinding.Query().
-		Where(
-			aisessionbinding.StatusEQ(aisessionbinding.StatusArchived),
-			aisessionbinding.ExpiresAtLT(now),
-			aisessionbinding.Or(aisessionbinding.NodeIDEQ(nodeID), aisessionbinding.NodeIDEQ("")),
-		).
-		Order(ent.Asc(aisessionbinding.FieldUpdatedAt)).
-		Limit(aiSessionPruneBatch).
-		All(ctx)
+	err := j.eachArchived(ctx, now, nodeID, openQuestionIncidents, []predicate.AISessionBinding{aisessionbinding.ExpiresAtLT(now)},
+		func(b *ent.AISessionBinding) bool {
+			if j.pruneOneBinding(ctx, b) {
+				pruned++
+			}
+			return true
+		})
 	if err != nil {
-		return 0, err
-	}
-	for _, b := range expired {
-		if j.shouldExemptBinding(ctx, b, openQuestionIncidents) {
-			continue
-		}
-		if j.pruneOneBinding(ctx, b) {
-			pruned++
-		}
+		return pruned, err
 	}
 
 	// 2. 磁盘软上限 LRU 回收（按最旧已归档会话依次清理，同样豁免未结案/待答问题事件）
@@ -65,25 +58,7 @@ func (j *Janitor) sweepAISessions(ctx context.Context, now time.Time) (int, erro
 	if used <= maxBytes {
 		return pruned, nil
 	}
-
-	candidates, err := j.DB.AISessionBinding.Query().
-		Where(
-			aisessionbinding.StatusEQ(aisessionbinding.StatusArchived),
-			aisessionbinding.Or(aisessionbinding.NodeIDEQ(nodeID), aisessionbinding.NodeIDEQ("")),
-		).
-		Order(ent.Asc(aisessionbinding.FieldUpdatedAt)).
-		Limit(aiSessionPruneBatch).
-		All(ctx)
-	if err != nil {
-		return pruned, err
-	}
-	for _, b := range candidates {
-		if used <= maxBytes {
-			break
-		}
-		if j.shouldExemptBinding(ctx, b, openQuestionIncidents) {
-			continue
-		}
+	err = j.eachArchived(ctx, now, nodeID, openQuestionIncidents, nil, func(b *ent.AISessionBinding) bool {
 		var sz int64
 		if isSafeSessionID(b.SolarisSessionID) {
 			sz = dirSizeBytes(filepath.Join(dataDir, "sessions", b.SolarisSessionID))
@@ -92,8 +67,51 @@ func (j *Janitor) sweepAISessions(ctx context.Context, now time.Time) (int, erro
 			pruned++
 			used = max(0, used-sz)
 		}
+		return used > maxBytes
+	})
+	return pruned, err
+}
+
+// eachArchived 按 updated_at、id 从旧到新分页遍历本节点未豁免的归档绑定，fn 返回 false 即停。
+// 要翻页而不是只看最旧一批：最旧的一批若全被豁免（事件未结案、有待答问题），只看一批就永远轮不到后面的。
+// 只看本轮开始（now）之前更新的：删除失败退回 archived 会刷新 updated_at，不设上界会被游标再次翻到、反复重试
+func (j *Janitor) eachArchived(ctx context.Context, now time.Time, nodeID string, openQuestionIncidents map[uuid.UUID]struct{},
+	where []predicate.AISessionBinding, fn func(*ent.AISessionBinding) bool) error {
+	var last *ent.AISessionBinding
+	for {
+		q := j.DB.AISessionBinding.Query().
+			Where(
+				aisessionbinding.StatusEQ(aisessionbinding.StatusArchived),
+				aisessionbinding.Or(aisessionbinding.NodeIDEQ(nodeID), aisessionbinding.NodeIDEQ("")),
+				aisessionbinding.UpdatedAtLTE(now),
+			).
+			Where(where...)
+		if last != nil {
+			q = q.Where(aisessionbinding.Or(
+				aisessionbinding.UpdatedAtGT(last.UpdatedAt),
+				aisessionbinding.And(aisessionbinding.UpdatedAtEQ(last.UpdatedAt), aisessionbinding.IDGT(last.ID)),
+			))
+		}
+		page, err := q.Order(ent.Asc(aisessionbinding.FieldUpdatedAt), ent.Asc(aisessionbinding.FieldID)).
+			Limit(aiSessionPruneBatch).
+			All(ctx)
+		if err != nil {
+			return err
+		}
+		exempt := j.exemptIncidents(ctx, page, openQuestionIncidents)
+		for _, b := range page {
+			if b.EntityKind == "incident" && exempt(b.EntityID) {
+				continue
+			}
+			if !fn(b) {
+				return nil
+			}
+		}
+		if len(page) < aiSessionPruneBatch {
+			return nil
+		}
+		last = page[len(page)-1]
 	}
-	return pruned, nil
 }
 
 func (j *Janitor) loadOpenQuestionIncidents(ctx context.Context) (map[uuid.UUID]struct{}, bool) {
@@ -117,25 +135,28 @@ func isSafeSessionID(sid string) bool {
 	return sid != "" && !strings.ContainsAny(sid, `/\`) && !strings.Contains(sid, "..")
 }
 
-func (j *Janitor) shouldExemptBinding(ctx context.Context, b *ent.AISessionBinding, openQuestionIncidents map[uuid.UUID]struct{}) bool {
-	if b.EntityKind != "incident" || b.EntityID == uuid.Nil {
-		return false
+// exemptIncidents 一页绑定里哪些事件的会话不能回收：未结案或被待答问题引用。整页一次查库；
+// 查询失败（含未决问题没查出来）一律保守豁免，避免误删
+func (j *Janitor) exemptIncidents(ctx context.Context, page []*ent.AISessionBinding, openQuestionIncidents map[uuid.UUID]struct{}) func(uuid.UUID) bool {
+	var ids []uuid.UUID
+	for _, b := range page {
+		if b.EntityKind == "incident" && b.EntityID != uuid.Nil {
+			ids = append(ids, b.EntityID)
+		}
 	}
-	inc, err := j.DB.Incident.Get(ctx, b.EntityID)
-	if ent.IsNotFound(err) {
-		return false
+	if len(ids) == 0 {
+		return func(uuid.UUID) bool { return false }
 	}
-	if err != nil {
-		return true // 查询失败保守豁免，避免误删
+	open, err := j.DB.Incident.Query().
+		Where(incident.IDIn(ids...), incident.StatusIn("open", "triaged")).
+		IDs(ctx)
+	if err != nil || openQuestionIncidents == nil {
+		return func(id uuid.UUID) bool { return id != uuid.Nil }
 	}
-	if inc.Status == "open" || inc.Status == "triaged" {
-		return true
+	return func(id uuid.UUID) bool {
+		_, asked := openQuestionIncidents[id]
+		return asked || slices.Contains(open, id)
 	}
-	if openQuestionIncidents == nil {
-		return true // 查询未决问题失败时保守豁免
-	}
-	_, referenced := openQuestionIncidents[b.EntityID]
-	return referenced
 }
 
 // RunLocalAISessionSweeper 每节点独立运行：定时按 TTL 与磁盘软上限回收本机过期的 Solaris 归档会话。
