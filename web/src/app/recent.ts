@@ -5,6 +5,10 @@ export interface Recent { to: string; label: string; kind: 'incident' | 'asset' 
 
 const KEY = 'recentVisits'
 
+export function clearRecent() {
+  localStorage.removeItem(KEY)
+}
+
 export function loadRecent(): Recent[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]')
