@@ -131,12 +131,14 @@ func buildEnrichmentProfileSpec() airuntime.ProfileSpec {
 	}
 }
 
+func canEnrich(inc *ent.Incident) bool {
+	return inc != nil && (inc.Status == "open" || inc.Status == "triaged") &&
+		(inc.Work == nil || !inc.Work.ManualLock)
+}
+
 // shouldTriggerEnrichment 判断一次刚完成的 Fast Verdict 是否值得后台异步 ForkSession 深度增强。
 func shouldTriggerEnrichment(inc *ent.Incident, sampledAlerts []*ent.Alert, verdict json.RawMessage) bool {
-	if inc == nil || (inc.Status != "open" && inc.Status != "triaged") {
-		return false
-	}
-	if inc.Work != nil && inc.Work.ManualLock {
+	if !canEnrich(inc) {
 		return false
 	}
 	lbl := verdictLabel(verdict)
@@ -198,7 +200,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 		}
 		ctx, cancel := context.WithTimeout(parentCtx, max(enrichmentTimeout, e.Runtime.RequestTimeout(parentCtx)))
 		defer cancel()
-		if err := e.runAsyncEnrichment(ctx, inc.ID, verdict, sourceSessionID, model); err != nil {
+		if err := e.runAsyncEnrichment(ctx, inc, verdict, sourceSessionID, model); err != nil {
 			slog.Warn("告警后异步深度增强未能完成", "incident", inc.ID, "err", err)
 		}
 	}()
@@ -206,7 +208,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 
 func (e *Engine) runAsyncEnrichment(
 	ctx context.Context,
-	incID uuid.UUID,
+	base *ent.Incident,
 	baseVerdict json.RawMessage,
 	sourceSessionID string,
 	baseModel string,
@@ -214,11 +216,11 @@ func (e *Engine) runAsyncEnrichment(
 	if err := ensureSolarisSurface(e.Runtime); err != nil {
 		return err
 	}
-	inc, err := e.DB.Incident.Get(ctx, incID)
+	inc, err := e.DB.Incident.Get(ctx, base.ID)
 	if err != nil {
 		return err
 	}
-	if (inc.Status != "open" && inc.Status != "triaged") || (inc.Work != nil && inc.Work.ManualLock) {
+	if inc.TriageCount != base.TriageCount || !canEnrich(inc) {
 		return nil
 	}
 	cands, cat, err := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: false})
@@ -474,7 +476,7 @@ func (e *Engine) runAsyncEnrichment(
 	}
 	outMap = worker.reviewEnrichmentRevision(ctx, inc, groupID, outMap, ledger.Snapshot(), hasHighSeverity)
 
-	return e.commitEnrichmentOutcome(ctx, worker, inc.ID, groupID, enrichSID, evKey, displayModel, outMap)
+	return e.commitEnrichmentOutcome(ctx, worker, base, groupID, enrichSID, evKey, displayModel, outMap)
 }
 
 // reviewEnrichmentRevision 深度增强请求高影响改判（改判为 malicious 或高危事件改判为 benign）时，
@@ -537,7 +539,7 @@ func (e *Engine) reviewEnrichmentRevision(
 func (e *Engine) commitEnrichmentOutcome(
 	ctx context.Context,
 	worker *Engine,
-	incID uuid.UUID,
+	base *ent.Incident,
 	groupID *uuid.UUID,
 	enrichSID string,
 	evKey string,
@@ -550,7 +552,7 @@ func (e *Engine) commitEnrichmentOutcome(
 	}
 	defer tx.Rollback()
 
-	inc, err := tx.Incident.Query().Where(incident.IDEQ(incID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
+	inc, err := tx.Incident.Query().Where(incident.IDEQ(base.ID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 	if err != nil {
 		return err
 	}
@@ -561,8 +563,8 @@ func (e *Engine) commitEnrichmentOutcome(
 			return err
 		}
 	}
-	// 若人工在增强期间已结案或人工接管锁定，不覆写事件结论。
-	if (inc.Status != "open" && inc.Status != "triaged") || (inc.Work != nil && inc.Work.ManualLock) {
+	// 重研判和追问都会递增轮次，即使证据版本相同，旧增强也不能合入新版结论。
+	if inc.TriageCount != base.TriageCount || !canEnrich(inc) {
 		return nil
 	}
 

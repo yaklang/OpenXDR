@@ -497,7 +497,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		e.OnVerdict(ctx, inc.ID, verdict)
 	}
 	if useSolaris && keepSessionID != "" {
-		e.MaybeLaunchEnrichment(runParentCtx, inc, sampledAlerts, verdict, keepSessionID, actualModel)
+		e.MaybeLaunchEnrichment(runParentCtx, current, sampledAlerts, verdict, keepSessionID, actualModel)
 	}
 	return nil
 }
