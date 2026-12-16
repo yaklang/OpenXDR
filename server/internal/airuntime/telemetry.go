@@ -384,21 +384,25 @@ func (t *RunTracker) IngestWatchEvent(ev map[string]any) {
 
 		case solarisagent.WatchEventTypeConversationState:
 			if isChild {
-				lifecycle := stringField(ev, "lifecycle")
-				if lifecycle == "closed" || lifecycle == "completed" || lifecycle == "settled" || lifecycle == "cancelled" || lifecycle == "failed" {
-					delete(r.children, convID)
-				} else {
-					ch := ensureChild(r, convID, stringField(ev, "profileKey"))
-					if lifecycle != "" {
-						ch.Phase = humanizePhase(lifecycle)
+				// SDK 在 turn_* 之后才发 conversation_state：子对话轮次结束后紧跟 idle，不能把它重建成幽灵子任务
+				switch lifecycle := stringField(ev, "lifecycle"); lifecycle {
+				case "active":
+					ensureChild(r, convID, stringField(ev, "profileKey"))
+				case "paused":
+					ensureChild(r, convID, stringField(ev, "profileKey")).Phase = humanizePhase(lifecycle)
+				case "":
+					if _, ok := r.children[convID]; ok {
+						ensureChild(r, convID, stringField(ev, "profileKey"))
 					}
+				default:
+					deleteChild(r, convID)
 				}
 				changed = true
 			}
 
 		case solarisagent.WatchEventTypeTurnCompleted, solarisagent.WatchEventTypeTurnFailed, solarisagent.WatchEventTypeTurnCancelled:
 			if isChild {
-				delete(r.children, convID)
+				deleteChild(r, convID)
 				changed = true
 			}
 		}
@@ -698,6 +702,11 @@ func ensureChild(r *activeRunState, convID, profile string) *TelemetryChildRun {
 	r.children[convID] = ch
 	r.childOrder = append(r.childOrder, convID)
 	return ch
+}
+
+func deleteChild(r *activeRunState, convID string) {
+	delete(r.children, convID)
+	r.childOrder = slices.DeleteFunc(r.childOrder, func(id string) bool { return id == convID })
 }
 
 // ProfileDisplayName 将内部 Solaris 画像 ID 转为中文可读显示名。

@@ -278,3 +278,23 @@ func TestReadRedactedArtifactSlicePreventsOffsetBypass(t *testing.T) {
 		t.Fatalf("未闭合 PEM 私钥未被脱敏: %q", got)
 	}
 }
+
+// SDK 在子对话 turn_completed 之后才发 lifecycle=idle 的 conversation_state，
+// 不能把已结束的子专家重建成幽灵子任务，多轮后也不能重复显示。
+func TestTelemetryChildEndsAfterTurnAndIdleState(t *testing.T) {
+	hub := NewTelemetryHub()
+	tr := hub.BeginRun(TelemetryMeta{SessionID: "triage-child", Kind: "triage"})
+	defer tr.End()
+	for range 2 {
+		tr.IngestWatchEvent(map[string]any{"type": solarisagent.WatchEventTypeTurnStarted, "conversationId": "w1", "profileKey": "xdr-triage-specialist"})
+		tr.IngestWatchEvent(map[string]any{"type": solarisagent.WatchEventTypeConversationState, "conversationId": "w1", "lifecycle": "active"})
+		if got := hub.Snapshot(true, nil).Runs[0].ActiveChildren; len(got) != 1 {
+			t.Fatalf("运行中的子专家应恰好一条: %+v", got)
+		}
+		tr.IngestWatchEvent(map[string]any{"type": solarisagent.WatchEventTypeTurnCompleted, "conversationId": "w1"})
+		tr.IngestWatchEvent(map[string]any{"type": solarisagent.WatchEventTypeConversationState, "conversationId": "w1", "lifecycle": "idle"})
+		if got := hub.Snapshot(true, nil).Runs[0].ActiveChildren; len(got) != 0 {
+			t.Fatalf("子专家结束后不应残留: %+v", got)
+		}
+	}
+}
