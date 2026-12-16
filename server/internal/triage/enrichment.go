@@ -160,11 +160,11 @@ func shouldTriggerEnrichment(inc *ent.Incident, sampledAlerts []*ent.Alert, verd
 
 var (
 	enrichmentSem    = make(chan struct{}, maxConcurrentEnrichments)
-	activeEnrichRuns sync.Map // key: incidentID.String() -> struct{}
+	activeEnrichRuns sync.Map // key: enrichmentSessionID -> struct{}
 )
 
 // MaybeLaunchEnrichment 在 Fast Verdict 落库后非阻塞触发后台零拷贝 ForkSession 深度增强。
-// 有界并发信号量（最多 2 路）+ 按事件去重，绝不拖慢 Tier 1 首报速度与自主响应。
+// 有界并发信号量（最多 2 路）+ 按事件和研判轮次去重，绝不拖慢 Tier 1 首报速度与自主响应。
 func (e *Engine) MaybeLaunchEnrichment(
 	baseCtx context.Context,
 	inc *ent.Incident,
@@ -179,8 +179,8 @@ func (e *Engine) MaybeLaunchEnrichment(
 	if !shouldTriggerEnrichment(inc, sampledAlerts, verdict) {
 		return
 	}
-	incKey := inc.ID.String()
-	if _, loaded := activeEnrichRuns.LoadOrStore(incKey, struct{}{}); loaded {
+	enrichSID := enrichmentSessionID(inc)
+	if _, loaded := activeEnrichRuns.LoadOrStore(enrichSID, struct{}{}); loaded {
 		return
 	}
 
@@ -190,7 +190,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 	}
 
 	go func() {
-		defer activeEnrichRuns.Delete(incKey)
+		defer activeEnrichRuns.Delete(enrichSID)
 		select {
 		case enrichmentSem <- struct{}{}:
 			defer func() { <-enrichmentSem }()
@@ -230,7 +230,7 @@ func (e *Engine) runAsyncEnrichment(
 	displayModel := airuntime.DisplayModel(modelKey)
 
 	evKey := IncidentEvidenceKey(inc)
-	enrichSID := fmt.Sprintf("enrich-%s-%s", inc.ID.String(), shortEvidenceHash(evKey))
+	enrichSID := enrichmentSessionID(inc)
 	enrichLease := e.Runtime.AcquireActiveModel(enrichSID, modelKey)
 	defer e.Runtime.ReleaseActiveModel(enrichLease)
 
@@ -703,9 +703,7 @@ func strVal(v any) string {
 	return s
 }
 
-func shortEvidenceHash(evKey string) string {
-	if len(evKey) <= 12 {
-		return cmp.Or(evKey, "v1")
-	}
-	return evKey[len(evKey)-12:]
+// 同一份证据也可能再次研判，每轮单独归档，旧修订仍指向原会话。
+func enrichmentSessionID(inc *ent.Incident) string {
+	return fmt.Sprintf("enrich-%s-r%d", inc.ID, inc.TriageCount)
 }

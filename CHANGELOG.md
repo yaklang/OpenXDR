@@ -20,6 +20,7 @@
 ### 修复
 
 - **AI 发起的命令停不掉 Windows agent**：Windows agent 以计划任务「OpenXDR Agent」运行，硬拒绝清单此前只认服务与 `taskkill` 的写法，`schtasks /end`、`Stop-ScheduledTask`、`Unregister-ScheduledTask`、`Stop-Process -Name openxdr-agent` 等会交给 AI 审计员评审甚至直接执行。现在这些写法（含管道）一律硬拒绝。
+- 深度增强按事件和研判轮次分开存档与去重，避免新一轮被旧任务挡住，或覆盖历史修订关联的会话。
 - 主研判和 Copilot 追问并发时，先提交的结论会保留，使用旧上下文的追问会提示重试。
 - 异步深度增强只更新发起它的研判轮次，避免迟到的结果改写重研判或 Copilot 追问后的结论。
 - Copilot 追问按读取事件时的时间记录研判进度，推理期间并入的普通和紧急证据仍会触发重研判。
