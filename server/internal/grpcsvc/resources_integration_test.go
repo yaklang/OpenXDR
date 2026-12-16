@@ -76,6 +76,16 @@ func TestHealthResources(t *testing.T) {
 	if diskAvail(saved()) != 50 {
 		t.Fatal("新样本未更新")
 	}
+	// agent 时钟偏快存下了未来的样本，校正回来后的正常样本照样能覆盖，不会被拒到时钟追上为止
+	report(res(time.Now().Add(8*time.Minute).UnixMilli(), 70))
+	if diskAvail(saved()) != 70 {
+		t.Fatal("时钟偏快的样本未入库")
+	}
+	now = time.Now().UnixMilli()
+	report(res(now, 50))
+	if diskAvail(saved()) != 50 {
+		t.Fatal("时钟校正后的样本被未来样本挡住")
+	}
 	// agent 暂时不带 resources（样本过期、重连中）：旧样本保留，由 stale 体现过期
 	report("")
 	if diskAvail(saved()) != 50 {

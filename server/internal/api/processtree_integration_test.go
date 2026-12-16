@@ -125,3 +125,45 @@ func TestIncidentProcessTreeSeedWithoutProcessEvent(t *testing.T) {
 		t.Errorf("同期兄弟进程应展开并挂在 bash 下，实际 %q", got)
 	}
 }
+
+// 种子创建事件批量预取：每个 GUID 取最早几条里第一条非退出事件；总行数撞上限时没轮到的 GUID 不进结果，留给单独查
+func TestQueryProcessCreations(t *testing.T) {
+	ctx, client := testdb.New(t)
+	host := client.Asset.Create().SetHostname("web-02").SaveX(ctx)
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+	ev := func(ts time.Time, guid uuid.UUID, raw string) uuid.UUID {
+		return client.Event.Create().SetTs(ts).SetClassUID(1007).SetSource("agent").SetAssetID(host.ID).
+			SetProcessGUID(guid).SetRaw(json.RawMessage(raw)).SaveX(ctx).ID
+	}
+	noisy, late, missing := uuid.New(), uuid.New(), uuid.New()
+	for i := range 30 {
+		ev(base.Add(time.Duration(i)*time.Second), noisy, `{"activity_id":2}`)
+	}
+	start := ev(base.Add(time.Minute), late, `{"activity_id":1}`)
+	ev(base.Add(-time.Minute), late, `{"activity_id":2}`)
+
+	got, err := queryProcessCreations(ctx, client, []uuid.UUID{noisy, late, missing}, []uuid.UUID{host.ID}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got[late]; ok {
+		t.Fatalf("截断后只看到退出事件的 GUID 应留给单独查: %+v", got[late])
+	}
+	if _, ok := got[missing]; ok {
+		t.Fatal("截断时没轮到的 GUID 不能记成没有事件")
+	}
+	if e := got[noisy]; e == nil || !isProcExitRaw(e.Raw) {
+		t.Fatalf("最早几条都是退出时取最早那条: %+v", e)
+	}
+
+	got, err = queryProcessCreations(ctx, client, []uuid.UUID{late, missing}, []uuid.UUID{host.ID}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := got[late]; e == nil || e.ID != start {
+		t.Fatalf("应取启动事件而不是更早的退出事件: %+v", e)
+	}
+	if e, ok := got[missing]; !ok || e != nil {
+		t.Fatal("没有事件的 GUID 应记 nil")
+	}
+}

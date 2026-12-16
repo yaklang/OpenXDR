@@ -212,7 +212,7 @@ func (s *Server) ReportHealth(ctx context.Context, req *pb.HealthRequest) (*pb.H
 		return nil, status.Error(codes.Internal, "采集状态保存失败")
 	}
 	if n > 0 && res != nil {
-		s.saveResources(ctx, id, res)
+		s.saveResources(ctx, id, res, now)
 	}
 	if n == 0 {
 		a, err := s.DB.Asset.Query().Where(asset.AgentIDEQ(id)).First(ctx)
@@ -232,10 +232,10 @@ func (s *Server) ReportHealth(ctx context.Context, req *pb.HealthRequest) (*pb.H
 // saveResources 只存最新一份资源样本：停机保留的不再更新，同一份样本重复上报不重写；
 // 采集配置没开的不收——agent 重连前还按旧配置上报，关开关后不能再被写回来。
 // 保存失败只记日志，不影响已经落库的健康状态。
-func (s *Server) saveResources(ctx context.Context, id uuid.UUID, res *hostres.Sample) {
+func (s *Server) saveResources(ctx context.Context, id uuid.UUID, res *hostres.Sample, now time.Time) {
 	raw, err := json.Marshal(res)
 	if err == nil {
-		err = s.DB.Asset.Update().Where(asset.AgentIDEQ(id), asset.RetiredAtIsNil(), asset.ParkedAtIsNil(), resourcesEnabled(), newerResources(res.SampledUnixMs)).
+		err = s.DB.Asset.Update().Where(asset.AgentIDEQ(id), asset.RetiredAtIsNil(), asset.ParkedAtIsNil(), resourcesEnabled(), newerResources(res.SampledUnixMs, now.UnixMilli())).
 			SetResources(raw).Exec(ctx)
 	}
 	if err != nil {
@@ -251,10 +251,14 @@ func resourcesEnabled() func(*sql.Selector) {
 	}
 }
 
-func newerResources(sampledMs int64) func(*sql.Selector) {
+// newerResources 只收比库里更新的样本；库里那份采样时刻晚于 server 当前时间（agent 时钟偏快后又校正回来）时
+// 任何新样本都能覆盖，否则校正后的正常样本要被拒到时钟追上为止，期间旧样本一直显示为不过期。
+func newerResources(sampledMs, nowMs int64) func(*sql.Selector) {
 	return func(sel *sql.Selector) {
 		sel.Where(sql.P(func(b *sql.Builder) {
-			b.WriteString("(" + asset.FieldResources + " IS NULL OR " + asset.FieldResources + " = 'null'::jsonb OR (" + asset.FieldResources + "->>'sampledUnixMs')::bigint < ").Arg(sampledMs).WriteString(")")
+			stored := "(" + asset.FieldResources + "->>'sampledUnixMs')::bigint"
+			b.WriteString("(" + asset.FieldResources + " IS NULL OR " + asset.FieldResources + " = 'null'::jsonb OR " + stored + " < ").Arg(sampledMs).
+				WriteString(" OR " + stored + " > ").Arg(nowMs).WriteString(")")
 		}))
 	}
 }
