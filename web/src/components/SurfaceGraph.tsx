@@ -45,7 +45,9 @@ export function layoutSurface(surface: AttackSurface, hideLow: boolean) {
   const rowsOf = new Map<string, ExposedService[]>()
   for (const e of surface.exposures) {
     if (hideLow && knownLowSurface(e) && !e.fromPublic) continue
-    rowsOf.set(e.assetId, [...(rowsOf.get(e.assetId) ?? []), e])
+    const rows = rowsOf.get(e.assetId)
+    if (rows) rows.push(e)
+    else rowsOf.set(e.assetId, [e])
   }
   const peerOf = new Map(surface.peers.map(p => [p.id, p]))
   const visibleRows = new Set([...rowsOf.values()].flat().map(e => `${e.assetId}>${e.proto}/${e.port}`))
@@ -84,7 +86,7 @@ export function layoutSurface(surface: AttackSurface, hideLow: boolean) {
 
   // 只保留有内容的栏，栏内先放资产卡片（按风险）再放访问方标签
   const used = [...new Set(cards.map(c => c.box.col))].sort((a, b) => a - b)
-  const top = (c: Card) => Math.max(0, ...c.rows.map(r => r.score))
+  const top = (c: Card) => Math.max(0, c.rows[0]?.score ?? 0)
   let height = 0
   used.forEach((col, i) => {
     let y = TOP
@@ -114,30 +116,21 @@ export function surfaceDeviceKinds(surface: AttackSurface, hideLow: boolean): De
   return kinds
 }
 
-export function SurfaceGraph({ surface, hideLow, onPick }: { surface: AttackSurface; hideLow: boolean; onPick: (e: ExposedService) => void }) {
-  const { t, locale } = useI18n()
-  const { token } = theme.useToken()
-  const { dark } = useTheme()
-  const zoneColor = useZoneColor()
-  const [hover, setHover] = useState<string | null>(null)
-  const { cards, paths, columns, width, height } = useMemo(() => layoutSurface(surface, hideLow), [surface, hideLow])
+function routeSurface(cards: Card[], paths: AttackSurface['paths']) {
   const cardOf = new Map(cards.map(c => [c.id, c]))
-  const riskColor = (r: string) => (r === 'high' ? token.colorError : r === 'medium' ? token.colorWarning : token.colorInfo)
-
-  const gridD = useMemo(
-    () => (cards.length ? isoGridLines(0, width + 80, 0, height + 24, 56) : ''),
-    [cards.length, width, height],
-  )
-
+  const rowOf = new Map<string, number>()
+  for (const c of cards) {
+    c.rows.forEach((r, i) => rowOf.set(`${c.id}>${r.proto}/${r.port}`, i))
+  }
   // 错列直折线（无曲线、不重叠）：同源多边错开出线 Y，同列间隔内为每条边分配独立交错母线 X
   const TAN30 = 1 / Math.sqrt(3)
   const f1 = (n: number) => Math.round(n * 10) / 10
   const resolved = paths.flatMap(p => {
     const src = cardOf.get(p.from)
     const dst = cardOf.get(p.assetId)
-    const row = dst?.rows.findIndex(r => `${r.proto}/${r.port}` === p.service) ?? -1
-    if (!src || !dst || row < 0) return []
-    return [{ p, src, dst, row, e: dst.rows[row] }]
+    const row = rowOf.get(`${p.assetId}>${p.service}`)
+    if (!src || !dst || row === undefined) return []
+    return [{ p, src, dst, row, e: dst.rows[row], oShift: 0, gSlot: 0, gCount: 0 }]
   })
 
   // 统计同一源节点同向出边序号，沿卡片顶栏边缘错开起点 Y
@@ -157,23 +150,18 @@ export function SurfaceGraph({ surface, hideLow, onPick }: { surface: AttackSurf
   }
   for (const list of outGroups.values()) {
     list.sort((a, b) => (a.dst.box.y + a.row * ROW_H) - (b.dst.box.y + b.row * ROW_H))
+    list.forEach((item, i) => { item.oShift = (i - (list.length - 1) / 2) * 8 })
   }
   for (const list of gutterGroups.values()) {
     list.sort((a, b) => (a.src.box.y + a.dst.box.y + a.row * ROW_H) - (b.src.box.y + b.dst.box.y + b.row * ROW_H))
+    list.forEach((item, i) => {
+      item.gSlot = i
+      item.gCount = list.length
+    })
   }
 
-  const lines = resolved.map(item => {
-    const { p, src, dst, row, e } = item
-    const dir = src.box.col < dst.box.col ? 'R' : src.box.col > dst.box.col ? 'L' : 'S'
-    const oList = outGroups.get(`${src.id}:${dir}`)!
-    const oSlot = oList.indexOf(item)
-    const oShift = (oSlot - (oList.length - 1) / 2) * 8
-
-    const gKey = dir === 'S' ? `S:${src.box.col}` : `${Math.min(src.box.col, dst.box.col)}-${Math.max(src.box.col, dst.box.col)}`
-    const gList = gutterGroups.get(gKey)!
-    const gSlot = gList.indexOf(item)
-    const gNorm = gList.length > 1 ? gSlot / (gList.length - 1) - 0.5 : 0
-
+  return resolved.map(({ p, src, dst, row, e, oShift, gSlot, gCount }) => {
+    const gNorm = gCount > 1 ? gSlot / (gCount - 1) - 0.5 : 0
     const ty = dst.box.y + HEAD_H + row * ROW_H + ROW_H / 2
     const syBase = src.box.y + (src.rows.length ? HEAD_H / 2 : PILL_H / 2)
     const sy = syBase + oShift
@@ -189,7 +177,7 @@ export function SurfaceGraph({ surface, hideLow, onPick }: { surface: AttackSurf
         const usable = Math.max(24, span - 32)
         const busX = sx + span / 2 + gNorm * Math.min(usable * 0.72, 44)
         const diagDx = Math.abs(dy) / TAN30
-        if (diagDx <= span - 30 && gList.length <= 2) {
+        if (diagDx <= span - 30 && gCount <= 2) {
           const x1 = Math.max(sx + 12, Math.min(tx - 12 - diagDx, busX - diagDx / 2))
           const x2 = x1 + diagDx
           d = `M${f1(sx)},${f1(sy)} L${f1(x1)},${f1(sy)} L${f1(x2)},${f1(ty)} L${f1(tx)},${f1(ty)}`
@@ -221,6 +209,26 @@ export function SurfaceGraph({ surface, hideLow, onPick }: { surface: AttackSurf
       const busX = Math.min(sx, tx) - 18 - gSlot * 10
       d = `M${f1(sx)},${f1(sy)} L${f1(busX)},${f1(sy)} L${f1(busX)},${f1(ty)} L${f1(tx)},${f1(ty)}`
     }
+    return { p, src, e, d }
+  })
+}
+
+export function SurfaceGraph({ surface, hideLow, onPick }: { surface: AttackSurface; hideLow: boolean; onPick: (e: ExposedService) => void }) {
+  const { t, locale } = useI18n()
+  const { token } = theme.useToken()
+  const { dark } = useTheme()
+  const zoneColor = useZoneColor()
+  const [hover, setHover] = useState<string | null>(null)
+  const { cards, paths, columns, width, height } = useMemo(() => layoutSurface(surface, hideLow), [surface, hideLow])
+  const routes = useMemo(() => routeSurface(cards, paths), [cards, paths])
+  const riskColor = (r: string) => (r === 'high' ? token.colorError : r === 'medium' ? token.colorWarning : token.colorInfo)
+
+  const gridD = useMemo(
+    () => (cards.length ? isoGridLines(0, width + 80, 0, height + 24, 56) : ''),
+    [cards.length, width, height],
+  )
+
+  const lines = routes.map(({ p, src, e, d }) => {
     const key = `${p.from}>${p.assetId}>${p.service}`
     const isHover = hover === key || hover === `${p.assetId}>${p.service}` || hover === p.from
     const on = !hover || isHover
