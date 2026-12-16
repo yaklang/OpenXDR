@@ -66,37 +66,36 @@ func EvaluateDependencies(ctx context.Context, db *ent.Client, group, self uuid.
 	if len(ids) == 0 {
 		return DependencyEval{Status: DepUnstructured}, nil
 	}
-	values := make([]string, 0, len(ids))
 	seen := make(map[uuid.UUID]bool, len(ids))
-	var missing []uuid.UUID
-	pending := false
 	for _, id := range ids {
 		if id == uuid.Nil || id == self || seen[id] {
 			return DependencyEval{}, errors.New("依赖待办不能重复或引用自己")
 		}
 		seen[id] = true
-		row, err := db.Finding.Query().Where(finding.IDEQ(id), finding.GroupIDEQ(group)).Only(ctx)
-		if ent.IsNotFound(err) {
+	}
+	// 在同一个数据库快照里核对全部上游的状态和资产归属。
+	rows, err := db.Finding.Query().Where(finding.IDIn(ids...), finding.GroupIDEQ(group)).
+		Where(func(s *sql.Selector) {
+			a := sql.Table(asset.Table)
+			s.Join(a).On(s.C(finding.FieldAssetID), a.C(asset.FieldID)).
+				Where(sql.EQ(a.C(asset.FieldGroupID), group))
+		}).Select(finding.FieldID, finding.FieldStatus).All(ctx)
+	if err != nil {
+		return DependencyEval{}, err
+	}
+	values := make([]string, 0, len(ids))
+	pending := false
+	for _, row := range rows {
+		delete(seen, row.ID)
+		pending = pending || row.Status != "resolved"
+		values = append(values, row.ID.String()+":"+row.Status)
+	}
+	var missing []uuid.UUID
+	for _, id := range ids {
+		if seen[id] {
 			missing = append(missing, id)
 			values = append(values, id.String()+":missing")
-			continue
 		}
-		if err != nil {
-			return DependencyEval{}, err
-		}
-		owned, err := db.Asset.Query().Where(asset.IDEQ(row.AssetID), asset.GroupIDEQ(group)).Exist(ctx)
-		if err != nil {
-			return DependencyEval{}, err
-		}
-		if !owned {
-			missing = append(missing, id)
-			values = append(values, id.String()+":missing")
-			continue
-		}
-		if row.Status != "resolved" {
-			pending = true
-		}
-		values = append(values, id.String()+":"+row.Status)
 	}
 	sort.Strings(values)
 	raw, _ := json.Marshal(values)

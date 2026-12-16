@@ -3,12 +3,15 @@
 package findings
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"openxdr/server/ent"
 	"openxdr/server/internal/testdb"
 )
 
@@ -92,5 +95,36 @@ func TestRefreshWakeFlagsMissingUpstreamOnce(t *testing.T) {
 	}
 	if next := db.Finding.GetX(ctx, f.ID).WorkNextCheckAt; next.Before(later.Add(-time.Second)) {
 		t.Fatal("指纹不变不重复唤醒", next)
+	}
+}
+
+func TestEvaluateDependenciesUsesOneSnapshot(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("g").SaveX(ctx)
+	host := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SaveX(ctx)
+	moved := db.Asset.Create().SetHostname("b").SaveX(ctx)
+	mk := func(key string, asset uuid.UUID, status string) uuid.UUID {
+		return db.Finding.Create().SetGroupID(g.ID).SetAssetID(asset).SetKey(key).SetTitle(key).SetStatus(status).SaveX(ctx).ID
+	}
+	gone := mk("moved", moved.ID, "resolved")
+	ids := []uuid.UUID{gone, mk("a", host.ID, "resolved"), mk("b", host.ID, "open"), mk("c", host.ID, "resolved"), mk("d", host.ID, "resolved")}
+	queries := 0
+	db.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			queries++
+			return next.Query(ctx, q)
+		})
+	}))
+	first, err := EvaluateDependencies(ctx, db, g.ID, uuid.Nil, ids)
+	if err != nil || first.Status != DepPending || !slices.Equal(first.Missing, []uuid.UUID{gone}) {
+		t.Fatalf("未恢复与已移出组的上游应分别保留: %+v %v", first, err)
+	}
+	if queries != 1 {
+		t.Fatalf("一次依赖求值执行了 %d 次查询", queries)
+	}
+	slices.Reverse(ids)
+	second, err := EvaluateDependencies(ctx, db, g.ID, uuid.Nil, ids)
+	if err != nil || first.Fingerprint == "" || first.Fingerprint != second.Fingerprint {
+		t.Fatalf("上游顺序不应改变指纹: %+v %v", second, err)
 	}
 }

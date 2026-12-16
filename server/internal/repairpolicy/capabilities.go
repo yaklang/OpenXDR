@@ -147,31 +147,24 @@ func (s *Store) capabilitiesWithClient(ctx context.Context, db *ent.Client, grou
 		}
 		return out, nil
 	}
-	if cmd != "" {
-		switch w.Blocker {
-		case "manual_business_decision", "legacy_decommission_confirm":
-			return reject(w.Blocker, "业务决定和退役确认尚未解除，不能通过变换命令或分类自动修复")
-		case "external_dependency":
-			dep, err := findings.EvaluateDependencies(ctx, db, group, actual.ID, w.DependsOn)
-			if err != nil {
-				return out, err
-			}
-			if dep.Status != findings.DepResolved {
-				return reject("external_dependency", "已登记的上游依赖尚未确认恢复，仅允许只读跟进")
-			}
-		}
+	if cmd == "" {
+		return out, nil
 	}
-	if cmd != "" && len(w.DependsOn) > 0 {
+	switch w.Blocker {
+	case "manual_business_decision", "legacy_decommission_confirm":
+		return reject(w.Blocker, "业务决定和退役确认尚未解除，不能通过变换命令或分类自动修复")
+	}
+	if w.Blocker == "external_dependency" || len(w.DependsOn) > 0 {
 		dep, err := findings.EvaluateDependencies(ctx, db, group, actual.ID, w.DependsOn)
 		if err != nil {
 			return out, err
 		}
 		if dep.Status != findings.DepResolved {
+			if w.Blocker == "external_dependency" {
+				return reject("external_dependency", "已登记的上游依赖尚未确认恢复，仅允许只读跟进")
+			}
 			return reject("external_dependency", "登记的上游依赖尚未确认恢复或已重新打开")
 		}
-	}
-	if cmd == "" {
-		return out, nil
 	}
 	action, unit, ok := repairAction(actual, cmd)
 	if !ok {
