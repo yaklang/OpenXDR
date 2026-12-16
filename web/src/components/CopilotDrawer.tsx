@@ -482,6 +482,8 @@ export function CopilotDrawer() {
       const text = typeof d?.text === 'string' ? d.text : ''
       if (text && (!kind || kind === 'text')) setStreamingText(prev => prev + text)
     })
+    // 模型中途重试时，上一轮已经推送的草稿作废。
+    es.addEventListener('delta_reset', () => setStreamingText(''))
     // 后端 solaris_live.go 下发统一 event: tool，data: { call_ref, call_id, name, status, summary }
     es.addEventListener('tool', e => {
       const d = parse(e as MessageEvent)?.data
