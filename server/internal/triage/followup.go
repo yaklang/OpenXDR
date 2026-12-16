@@ -260,7 +260,6 @@ func (e *Engine) FollowupIncident(
 		return nil, err
 	}
 
-	prevLabel := verdictLabel(inc.AiVerdict)
 	sid := strings.TrimSpace(solarisSessionID)
 	if sid == "" {
 		sid = triageSessionID(inc.ID, IncidentEvidenceKey(inc))
@@ -330,7 +329,10 @@ func (e *Engine) FollowupIncident(
 	if locked.Work != nil && locked.Work.ManualLock && !allowManualLocked {
 		return nil, ErrManualLocked
 	}
-	prevLabel = verdictLabel(locked.AiVerdict)
+	if locked.TriageCount != inc.TriageCount {
+		return nil, errors.New("追问期间已有新研判结论，请基于最新结论重试")
+	}
+	prevLabel := verdictLabel(locked.AiVerdict)
 
 	upd := tx.Incident.UpdateOneID(inc.ID).
 		Where(incident.StatusIn("open", "triaged")).
