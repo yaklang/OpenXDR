@@ -21,7 +21,9 @@ docker build -t openxdr-sandbox:latest deploy/sandbox
 useradd -r -s /usr/sbin/nologin -G docker sandboxd
 install -m 0755 sandboxd /usr/local/bin/sandboxd
 mkdir -p /etc/openxdr
-cat > /etc/openxdr/sandboxd.env <<'X'
+install -m 0644 sandboxd.crt /etc/openxdr/
+install -o root -g sandboxd -m 0640 sandboxd.key /etc/openxdr/
+(umask 077 && cat > /etc/openxdr/sandboxd.env) <<'X'
 SANDBOXD_KEY=<至少 32 个字符>
 SANDBOXD_TLS_CERT=/etc/openxdr/sandboxd.crt
 SANDBOXD_TLS_KEY=/etc/openxdr/sandboxd.key
