@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"entgo.io/ent/dialect/sql"
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 	"github.com/google/uuid"
 
@@ -131,12 +130,14 @@ func buildEnrichmentProfileSpec() airuntime.ProfileSpec {
 	}
 }
 
+func canEnrich(inc *ent.Incident) bool {
+	return inc != nil && (inc.Status == "open" || inc.Status == "triaged") &&
+		(inc.Work == nil || !inc.Work.ManualLock)
+}
+
 // shouldTriggerEnrichment 判断一次刚完成的 Fast Verdict 是否值得后台异步 ForkSession 深度增强。
 func shouldTriggerEnrichment(inc *ent.Incident, sampledAlerts []*ent.Alert, verdict json.RawMessage) bool {
-	if inc == nil || (inc.Status != "open" && inc.Status != "triaged") {
-		return false
-	}
-	if inc.Work != nil && inc.Work.ManualLock {
+	if !canEnrich(inc) {
 		return false
 	}
 	lbl := verdictLabel(verdict)
@@ -159,11 +160,11 @@ func shouldTriggerEnrichment(inc *ent.Incident, sampledAlerts []*ent.Alert, verd
 
 var (
 	enrichmentSem    = make(chan struct{}, maxConcurrentEnrichments)
-	activeEnrichRuns sync.Map // key: incidentID.String() -> struct{}
+	activeEnrichRuns sync.Map // key: enrichmentSessionID -> struct{}
 )
 
 // MaybeLaunchEnrichment 在 Fast Verdict 落库后非阻塞触发后台零拷贝 ForkSession 深度增强。
-// 有界并发信号量（最多 2 路）+ 按事件去重，绝不拖慢 Tier 1 首报速度与自主响应。
+// 有界并发信号量（最多 2 路）+ 按事件和研判轮次去重，绝不拖慢 Tier 1 首报速度与自主响应。
 func (e *Engine) MaybeLaunchEnrichment(
 	baseCtx context.Context,
 	inc *ent.Incident,
@@ -178,8 +179,8 @@ func (e *Engine) MaybeLaunchEnrichment(
 	if !shouldTriggerEnrichment(inc, sampledAlerts, verdict) {
 		return
 	}
-	incKey := inc.ID.String()
-	if _, loaded := activeEnrichRuns.LoadOrStore(incKey, struct{}{}); loaded {
+	enrichSID := enrichmentSessionID(inc)
+	if _, loaded := activeEnrichRuns.LoadOrStore(enrichSID, struct{}{}); loaded {
 		return
 	}
 
@@ -189,7 +190,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 	}
 
 	go func() {
-		defer activeEnrichRuns.Delete(incKey)
+		defer activeEnrichRuns.Delete(enrichSID)
 		select {
 		case enrichmentSem <- struct{}{}:
 			defer func() { <-enrichmentSem }()
@@ -198,7 +199,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 		}
 		ctx, cancel := context.WithTimeout(parentCtx, max(enrichmentTimeout, e.Runtime.RequestTimeout(parentCtx)))
 		defer cancel()
-		if err := e.runAsyncEnrichment(ctx, inc.ID, verdict, sourceSessionID, model); err != nil {
+		if err := e.runAsyncEnrichment(ctx, inc, verdict, sourceSessionID, model); err != nil {
 			slog.Warn("告警后异步深度增强未能完成", "incident", inc.ID, "err", err)
 		}
 	}()
@@ -206,7 +207,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 
 func (e *Engine) runAsyncEnrichment(
 	ctx context.Context,
-	incID uuid.UUID,
+	base *ent.Incident,
 	baseVerdict json.RawMessage,
 	sourceSessionID string,
 	baseModel string,
@@ -214,11 +215,11 @@ func (e *Engine) runAsyncEnrichment(
 	if err := ensureSolarisSurface(e.Runtime); err != nil {
 		return err
 	}
-	inc, err := e.DB.Incident.Get(ctx, incID)
+	inc, err := e.DB.Incident.Get(ctx, base.ID)
 	if err != nil {
 		return err
 	}
-	if (inc.Status != "open" && inc.Status != "triaged") || (inc.Work != nil && inc.Work.ManualLock) {
+	if inc.TriageCount != base.TriageCount || !canEnrich(inc) {
 		return nil
 	}
 	cands, cat, err := e.Runtime.ResolveOrderedCandidates(ctx, airuntime.CandidateOptions{Pi: false})
@@ -229,7 +230,7 @@ func (e *Engine) runAsyncEnrichment(
 	displayModel := airuntime.DisplayModel(modelKey)
 
 	evKey := IncidentEvidenceKey(inc)
-	enrichSID := fmt.Sprintf("enrich-%s-%s", inc.ID.String(), shortEvidenceHash(evKey))
+	enrichSID := enrichmentSessionID(inc)
 	enrichLease := e.Runtime.AcquireActiveModel(enrichSID, modelKey)
 	defer e.Runtime.ReleaseActiveModel(enrichLease)
 
@@ -474,7 +475,7 @@ func (e *Engine) runAsyncEnrichment(
 	}
 	outMap = worker.reviewEnrichmentRevision(ctx, inc, groupID, outMap, ledger.Snapshot(), hasHighSeverity)
 
-	return e.commitEnrichmentOutcome(ctx, worker, inc.ID, groupID, enrichSID, evKey, displayModel, outMap)
+	return worker.commitEnrichmentOutcome(ctx, base.TriageCount, groupID, enrichSID, evKey, displayModel, outMap)
 }
 
 // reviewEnrichmentRevision 深度增强请求高影响改判（改判为 malicious 或高危事件改判为 benign）时，
@@ -536,8 +537,7 @@ func (e *Engine) reviewEnrichmentRevision(
 
 func (e *Engine) commitEnrichmentOutcome(
 	ctx context.Context,
-	worker *Engine,
-	incID uuid.UUID,
+	baseRound int,
 	groupID *uuid.UUID,
 	enrichSID string,
 	evKey string,
@@ -550,19 +550,12 @@ func (e *Engine) commitEnrichmentOutcome(
 	}
 	defer tx.Rollback()
 
-	inc, err := tx.Incident.Query().Where(incident.IDEQ(incID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
+	inc, err := e.lockInvestigationScope(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if worker != nil {
-		scoped := *worker
-		scoped.DB = tx.Client()
-		if err := scoped.lockInvestigationScope(ctx); err != nil {
-			return err
-		}
-	}
-	// 若人工在增强期间已结案或人工接管锁定，不覆写事件结论。
-	if (inc.Status != "open" && inc.Status != "triaged") || (inc.Work != nil && inc.Work.ManualLock) {
+	// 重研判和追问都会递增轮次，即使证据版本相同，旧增强也不能合入新版结论。
+	if inc.TriageCount != baseRound || !canEnrich(inc) {
 		return nil
 	}
 
@@ -710,9 +703,7 @@ func strVal(v any) string {
 	return s
 }
 
-func shortEvidenceHash(evKey string) string {
-	if len(evKey) <= 12 {
-		return cmp.Or(evKey, "v1")
-	}
-	return evKey[len(evKey)-12:]
+// 同一份证据也可能再次研判，每轮单独归档，旧修订仍指向原会话。
+func enrichmentSessionID(inc *ent.Incident) string {
+	return fmt.Sprintf("enrich-%s-r%d", inc.ID, inc.TriageCount)
 }

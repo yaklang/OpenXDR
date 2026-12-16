@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"entgo.io/ent/dialect/sql"
 	solarisagent "github.com/LordCasser/solaris-agent/go"
 	"github.com/google/uuid"
 
@@ -217,6 +216,8 @@ func (e *Engine) FollowupIncident(
 	if strings.TrimSpace(feedback) == "" {
 		return nil, errors.New("补充反馈内容不能为空")
 	}
+	// 与主研判一致，推理期间并入的证据仍需重研判。
+	snapshot := time.Now().UTC().Add(-clockSkew)
 	inc, err := e.DB.Incident.Get(ctx, incID)
 	if err != nil {
 		return nil, err
@@ -258,7 +259,6 @@ func (e *Engine) FollowupIncident(
 		return nil, err
 	}
 
-	prevLabel := verdictLabel(inc.AiVerdict)
 	sid := strings.TrimSpace(solarisSessionID)
 	if sid == "" {
 		sid = triageSessionID(inc.ID, IncidentEvidenceKey(inc))
@@ -313,13 +313,8 @@ func (e *Engine) FollowupIncident(
 	defer tx.Rollback()
 
 	// 锁行串行化单事件研判写事务，并在提交前再次校验状态、人工锁定与资产归组一致性，杜绝 TOCTOU 与跨组泄露。
-	locked, err := tx.Incident.Query().Where(incident.IDEQ(inc.ID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
+	locked, err := worker.lockInvestigationScope(ctx, tx)
 	if err != nil {
-		return nil, err
-	}
-	scoped := *worker
-	scoped.DB = tx.Client()
-	if err := scoped.lockInvestigationScope(ctx); err != nil {
 		return nil, err
 	}
 	if locked.Status != "open" && locked.Status != "triaged" {
@@ -328,12 +323,15 @@ func (e *Engine) FollowupIncident(
 	if locked.Work != nil && locked.Work.ManualLock && !allowManualLocked {
 		return nil, ErrManualLocked
 	}
-	prevLabel = verdictLabel(locked.AiVerdict)
+	if locked.TriageCount != inc.TriageCount {
+		return nil, errors.New("追问期间已有新研判结论，请基于最新结论重试")
+	}
+	prevLabel := verdictLabel(locked.AiVerdict)
 
 	upd := tx.Incident.UpdateOneID(inc.ID).
 		Where(incident.StatusIn("open", "triaged")).
 		SetAiVerdict(verdict).
-		SetTriagedAt(now).
+		SetTriagedAt(snapshot).
 		AddTriageCount(1)
 	if prevLabel == "benign" && newLabel != "benign" {
 		upd.ClearNotifiedAt()

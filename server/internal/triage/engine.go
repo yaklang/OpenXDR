@@ -298,10 +298,11 @@ func lastLooked(s *sql.Selector) {
 // retryLater 推理慢：下次研判推迟 backoffBase，失败次数不变，上下文也不缩小——结论质量优先，
 // 推理慢就等，自部署模型调大 AI_TIMEOUT_SECONDS
 func (e *Engine) retryLater(ctx context.Context, inc *ent.Incident, now time.Time) error {
-	if err := e.DB.Incident.UpdateOneID(inc.ID).SetTriageRetryAt(now.Add(backoffBase)).Exec(ctx); err != nil {
-		return err
+	current, err := e.DB.Incident.UpdateOneID(inc.ID).Where(incident.TriageCountEQ(inc.TriageCount)).
+		SetTriageRetryAt(now.Add(backoffBase)).Save(ctx)
+	if ent.IsNotFound(err) {
+		return nil
 	}
-	current, err := e.DB.Incident.Get(ctx, inc.ID)
 	if err != nil {
 		return err
 	}
@@ -311,10 +312,11 @@ func (e *Engine) retryLater(ctx context.Context, inc *ent.Incident, now time.Tim
 // backoff 记一次失败：下次研判推迟，上下文按失败次数缩小（见 buildContext）
 func (e *Engine) backoff(ctx context.Context, inc *ent.Incident, now time.Time) error {
 	wait := min(backoffBase<<min(inc.TriageFailures, 10), backoffMax)
-	if err := e.DB.Incident.UpdateOneID(inc.ID).AddTriageFailures(1).SetTriageRetryAt(now.Add(wait)).Exec(ctx); err != nil {
-		return err
+	current, err := e.DB.Incident.UpdateOneID(inc.ID).Where(incident.TriageCountEQ(inc.TriageCount)).
+		AddTriageFailures(1).SetTriageRetryAt(now.Add(wait)).Save(ctx)
+	if ent.IsNotFound(err) {
+		return nil
 	}
-	current, err := e.DB.Incident.Get(ctx, inc.ID)
 	if err != nil {
 		return err
 	}
@@ -408,19 +410,13 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		return err
 	}
 	defer tx.Rollback()
-	scoped := *e
-	scoped.DB = tx.Client()
-	if err := scoped.lockInvestigationScope(ctx); err != nil {
+	if _, err := e.lockInvestigationScope(ctx, tx); err != nil {
 		return err
 	}
-	// 锁事件行以串行化并发 enrichment / followup 的 ai_verdict 与 VerdictRevision 写入。
-	if _, err := tx.Incident.Query().Where(incident.IDEQ(inc.ID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx); err != nil {
-		if ent.IsNotFound(err) {
-			return context.Canceled
-		}
-		return err
-	}
-	upd := tx.Incident.UpdateOneID(inc.ID).Where(incident.TriageStartedAtEQ(started), incident.StatusIn("open", "triaged")).SetAiVerdict(verdict).
+	// lockInvestigationScope 已锁住事件。若推理期间另一轮已提交，按中断收尾，不再写入旧结论。
+	upd := tx.Incident.UpdateOneID(inc.ID).
+		Where(incident.TriageStartedAtEQ(started), incident.TriageCountEQ(inc.TriageCount), incident.StatusIn("open", "triaged")).
+		SetAiVerdict(verdict).
 		SetTriagedAt(snapshot).AddTriageCount(1).SetTriageFailures(0).ClearTriageRetryAt()
 	// 重研判从良性翻成可疑或恶意：之前按良性静默过的要重新决定推送，升级信号不能被旧结论吞掉
 	if verdictLabel(inc.AiVerdict) == "benign" && verdictLabel(verdict) != "benign" {
@@ -497,7 +493,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		e.OnVerdict(ctx, inc.ID, verdict)
 	}
 	if useSolaris && keepSessionID != "" {
-		e.MaybeLaunchEnrichment(runParentCtx, inc, sampledAlerts, verdict, keepSessionID, actualModel)
+		e.MaybeLaunchEnrichment(runParentCtx, current, sampledAlerts, verdict, keepSessionID, actualModel)
 	}
 	return nil
 }

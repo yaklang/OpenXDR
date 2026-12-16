@@ -193,7 +193,7 @@ func (e *Engine) beginRun(ctx context.Context, inc *ent.Incident, started time.T
 		return nil, err
 	}
 	defer tx.Rollback()
-	claim := tx.Incident.Update().Where(incident.IDEQ(inc.ID), incident.StatusIn("open", "triaged"),
+	claim := tx.Incident.Update().Where(incident.IDEQ(inc.ID), incident.TriageCountEQ(inc.TriageCount), incident.StatusIn("open", "triaged"),
 		incident.Or(incident.TriageStartedAtIsNil(), incident.TriageHeartbeatAtIsNil(), incident.TriageHeartbeatAtLTE(started.Add(-RunningTTL)))).
 		SetTriageStartedAt(started).SetTriageHeartbeatAt(started)
 	if workFollowup(inc, started) {

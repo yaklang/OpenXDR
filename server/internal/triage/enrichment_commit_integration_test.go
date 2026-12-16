@@ -37,8 +37,8 @@ func TestCommitEnrichmentKeepsTriagedAt(t *testing.T) {
 	inc := db.Incident.Create().SetStatus("triaged").SetTitle("t").SetGraph(json.RawMessage(`{}`)).
 		SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","summary":"s"}`)).SetTriagedAt(triagedAt).SaveX(ctx)
 
-	e := &Engine{DB: db, Runtime: rt}
-	if err := e.commitEnrichmentOutcome(ctx, nil, inc.ID, nil, "enrich-x", "ev", "m", map[string]any{"summary_addendum": "补充"}); err != nil {
+	e := &Engine{investigationID: inc.ID, DB: db, Runtime: rt}
+	if err := e.commitEnrichmentOutcome(ctx, inc.TriageCount, nil, "enrich-x", "ev", "m", map[string]any{"summary_addendum": "补充"}); err != nil {
 		t.Fatal(err)
 	}
 	got := db.Incident.GetX(ctx, inc.ID)
@@ -90,7 +90,7 @@ func TestEnrichmentRevisionBlockedByAdversarialKeepsConfidence(t *testing.T) {
 		SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","confidence":60,"summary":"s"}`)).SaveX(ctx)
 	db.Alert.Create().SetTs(time.Now()).SetRuleID("r-shell").SetSeverity(5).SetAssetID(host.ID).SetIncidentID(inc.ID).SaveX(ctx)
 
-	e := &Engine{DB: db, Runtime: rt, AdversarialCheckEnabled: true}
+	e := &Engine{investigationID: inc.ID, DB: db, Runtime: rt, AdversarialCheckEnabled: true}
 	ledger := []queryEvidence{{ID: "query-1", Tool: "query_events", Facts: map[string]any{"rows": 1.0}}}
 	revision := map[string]any{
 		"verdict_changed":    true,
@@ -117,7 +117,7 @@ func TestEnrichmentRevisionBlockedByAdversarialKeepsConfidence(t *testing.T) {
 			if audit, _ := got["adversarial_audit"].(*airuntime.TraceGateAudit); audit == nil || audit.Status != tc.status {
 				t.Fatalf("复核结果应为 %s: %+v", tc.status, got["adversarial_audit"])
 			}
-			if err := e.commitEnrichmentOutcome(ctx, nil, inc.ID, nil, "enrich-x", "ev", "m", got); err != nil {
+			if err := e.commitEnrichmentOutcome(ctx, inc.TriageCount, nil, "enrich-x", "ev", "m", got); err != nil {
 				t.Fatal(err)
 			}
 			var v map[string]any
@@ -131,5 +131,24 @@ func TestEnrichmentRevisionBlockedByAdversarialKeepsConfidence(t *testing.T) {
 				t.Fatalf("增强元数据应记录复核结果 %s: %+v", tc.status, meta)
 			}
 		})
+	}
+}
+
+// 同一份证据也能多次追问，旧增强只能合入它启动时的研判轮次。
+func TestCommitEnrichmentSkipsSupersededVerdict(t *testing.T) {
+	ctx, db := testdb.New(t)
+	inc := db.Incident.Create().SetStatus("triaged").SetGraph([]byte("{}")).SetTriageCount(1).
+		SetAiVerdict([]byte(`{"verdict":"suspicious"}`)).SaveX(ctx)
+	db.Incident.UpdateOneID(inc.ID).AddTriageCount(1).
+		SetAiVerdict([]byte(`{"verdict":"malicious","confidence":97}`)).ExecX(ctx)
+
+	e := &Engine{investigationID: inc.ID, DB: db}
+	out := map[string]any{"summary_addendum": "旧增强", "revised_confidence": 65.0}
+	if err := e.commitEnrichmentOutcome(ctx, inc.TriageCount, nil, "enrich-old", IncidentEvidenceKey(inc), "m", out); err != nil {
+		t.Fatal(err)
+	}
+	got := normalizeJSONMap(db.Incident.GetX(ctx, inc.ID).AiVerdict)
+	if got["confidence"] != 97.0 || got["enrichment"] != nil || db.VerdictRevision.Query().CountX(ctx) != 0 {
+		t.Fatalf("过期增强污染了新结论或修订历史: %v", got)
 	}
 }

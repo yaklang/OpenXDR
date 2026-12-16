@@ -6,9 +6,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go"
+	"github.com/google/uuid"
 
+	"openxdr/server/ent"
 	"openxdr/server/internal/airuntime"
 )
 
@@ -148,5 +151,23 @@ func TestEnrichmentEvidenceSettleGate(t *testing.T) {
 				t.Fatalf("门控状态=%q，期望 %q", got, c.status)
 			}
 		})
+	}
+}
+
+func TestEnrichmentSessionPerRound(t *testing.T) {
+	inc := &ent.Incident{ID: uuid.New(), CreatedAt: time.Unix(1800000000, 0), TriageCount: 1}
+	first := enrichmentSessionID(inc)
+	if first != enrichmentSessionID(inc) {
+		t.Fatal("同一轮的增强应去重")
+	}
+	inc.TriageCount++
+	if first == enrichmentSessionID(inc) {
+		t.Error("相同证据的下一轮不能替换已归档的增强会话")
+	}
+	// 两个纳秒时间戳相隔 1000 秒时，末 12 位完全相同。
+	later := inc.CreatedAt.Add(1000 * time.Second)
+	inc.EvidenceAt = &later
+	if first == enrichmentSessionID(inc) {
+		t.Error("不同轮次的增强会话不能因时间戳尾号相同而重名")
 	}
 }
