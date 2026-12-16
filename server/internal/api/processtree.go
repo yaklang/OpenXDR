@@ -229,6 +229,11 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 	directParents := map[uuid.UUID]timeSpan{}
 	// 进程不可能晚于事件窗口才创建：给上界让分区裁掉之后的日分区
 	creationBefore := maxTs.Add(descendantWindowAfter)
+	// 种子的创建事件一次查完：每个种子各查一遍要探全部日分区，喷洒类事件的种子能上百个
+	created, err := queryProcessCreations(ctx, db, seedOrder, assetIDs, creationBefore)
+	if err != nil {
+		return processTreeResponse{}, err
+	}
 	for _, seed := range seedOrder {
 		cur := seed
 		for depth := 0; depth < maxAncestorDepth; depth++ {
@@ -239,7 +244,7 @@ func buildIncidentProcessTree(ctx context.Context, db *ent.Client, rules sigma.C
 					break
 				}
 				var err error
-				parentGUID, err = walkProcessParent(ctx, db, nodes, syntheticNodes, cur, assetIDs, creationBefore)
+				parentGUID, err = walkProcessParent(ctx, db, nodes, syntheticNodes, created, cur, assetIDs, creationBefore)
 				if err != nil {
 					return processTreeResponse{}, err
 				}
@@ -455,10 +460,14 @@ func incidentAlertSpan(ctx context.Context, db *ent.Client, incidentID uuid.UUID
 }
 
 // walkProcessParent 查进程的创建事件、并入树，返回父进程 GUID；链到头返回 uuid.Nil。
-func walkProcessParent(ctx context.Context, db *ent.Client, nodes map[uuid.UUID]*processTreeNode, synthetic map[string]*processTreeNode, guid uuid.UUID, assetIDs []uuid.UUID, before time.Time) (uuid.UUID, error) {
-	ev, err := queryProcessCreation(ctx, db, guid, assetIDs, before)
-	if err != nil {
-		return uuid.Nil, err
+func walkProcessParent(ctx context.Context, db *ent.Client, nodes map[uuid.UUID]*processTreeNode, synthetic map[string]*processTreeNode, created map[uuid.UUID]*ent.Event, guid uuid.UUID, assetIDs []uuid.UUID, before time.Time) (uuid.UUID, error) {
+	ev, ok := created[guid]
+	if !ok {
+		found, err := queryProcessCreations(ctx, db, []uuid.UUID{guid}, assetIDs, before)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		ev = found[guid]
 	}
 	if ev == nil {
 		// 没有进程事件（agent 启动前就在、启动事件已不在热表）：种子的告警事件可能带着父 GUID，接着往上走
@@ -486,12 +495,18 @@ func isRecentNode(n *processTreeNode, minTs, maxTs time.Time) bool {
 	return !n.StartedAt.Before(minTs.Add(-descendantWindowBefore)) && !n.StartedAt.After(maxTs.Add(descendantWindowAfter))
 }
 
-func queryProcessCreation(ctx context.Context, db *ent.Client, guid uuid.UUID, assetIDs []uuid.UUID, before time.Time) (*ent.Event, error) {
+// creationRowsPerGUID 每个进程最多看几条 1007 事件：启动、退出之外通常没有别的
+const creationRowsPerGUID = 4
+
+// queryProcessCreations 批量查进程的创建事件：每个 GUID 取最早几条里第一条不是退出的，全是退出就取最早那条。
+// 查过、确实没有事件的 GUID 记 nil；总行数撞上限时没轮到的 GUID 不进结果，留给调用方单独再查。
+func queryProcessCreations(ctx context.Context, db *ent.Client, guids, assetIDs []uuid.UUID, before time.Time) (map[uuid.UUID]*ent.Event, error) {
+	limit := len(guids) * creationRowsPerGUID * 2
 	q := db.Event.Query().
-		Where(entevent.ProcessGUIDEQ(guid), entevent.ClassUIDEQ(1007), entevent.TsLTE(before)).
+		Where(entevent.ProcessGUIDIn(guids...), entevent.ClassUIDEQ(1007), entevent.TsLTE(before)).
 		Order(ent.Asc(entevent.FieldTs)).
 		WithAsset(func(aq *ent.AssetQuery) { aq.Select(entasset.FieldID, entasset.FieldHostname) }).
-		Limit(4)
+		Limit(limit)
 	if len(assetIDs) > 0 {
 		q = q.Where(entevent.AssetIDIn(assetIDs...))
 	}
@@ -499,15 +514,32 @@ func queryProcessCreation(ctx context.Context, db *ent.Client, guid uuid.UUID, a
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	for _, ev := range rows {
-		if !isProcExitRaw(ev.Raw) {
-			return ev, nil
+	out := make(map[uuid.UUID]*ent.Event, len(guids))
+	if len(rows) < limit {
+		for _, g := range guids {
+			out[g] = nil
 		}
 	}
-	return rows[0], nil
+	seen := map[uuid.UUID]int{}
+	for _, ev := range rows {
+		g := *ev.ProcessGUID
+		if seen[g] >= creationRowsPerGUID {
+			continue
+		}
+		seen[g]++
+		if prev := out[g]; prev == nil || (isProcExitRaw(prev.Raw) && !isProcExitRaw(ev.Raw)) {
+			out[g] = ev
+		}
+	}
+	if len(rows) == limit {
+		// 被截断的 GUID 可能只看到了退出事件，交回调用方单独查
+		for g, ev := range out {
+			if ev != nil && isProcExitRaw(ev.Raw) && seen[g] < creationRowsPerGUID {
+				delete(out, g)
+			}
+		}
+	}
+	return out, nil
 }
 
 // enrichProcessActivity 统计 [from, to] 窗口内每个进程的关联事件数，并查 from 之后的退出事件。
