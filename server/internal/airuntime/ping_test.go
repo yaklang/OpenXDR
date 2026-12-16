@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -97,4 +98,26 @@ func TestTestConnectionAnthropicAndResponses(t *testing.T) {
 			t.Fatal("expected unauthorized error")
 		}
 	})
+}
+
+// details 按 Solaris PublicDiagnostics 的结构读：上游原文在 upstream.message（先脱敏），
+// transport 错误的来源与状态码在 transport 下；上游明确返回 400 的 invalid-request 可以回退。
+func TestClassifyTurnFailureReadsPublicDiagnostics(t *testing.T) {
+	info := ClassifyTurnFailure("invalid-request", map[string]any{
+		"status":   uint64(400),
+		"upstream": map[string]any{"code": "bad_param", "message": "unsupported field, api_key=sk-abcdefghijklmnopqrstuvwxyz123456"},
+	})
+	if !info.FailoverEligible() {
+		t.Fatalf("上游 400 invalid-request 应允许回退: %+v", info)
+	}
+	if !strings.Contains(info.Error(), "unsupported field") || strings.Contains(info.Error(), "sk-abcdefghijklmnopqrstuvwxyz123456") {
+		t.Fatalf("应带上游原因且脱敏: %s", info.Error())
+	}
+	if local := ClassifyTurnFailure("invalid-request", nil); local.FailoverEligible() {
+		t.Fatalf("本地契约错误不应回退: %+v", local)
+	}
+	tr := ClassifyTurnFailure("transport", map[string]any{"transport": map[string]any{"source": "http-status", "status": uint64(502), "elapsedMs": uint64(10)}})
+	if tr.Source != "http-status" || tr.Status != 502 {
+		t.Fatalf("transport 诊断未读到: %+v", tr)
+	}
 }

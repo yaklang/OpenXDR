@@ -55,3 +55,19 @@ func TestGroupBudget(t *testing.T) {
 		t.Fatalf("别的组用量应为 700，实际 %d", used)
 	}
 }
+
+// 调度追问、重新研判、分叉探索都在旁路调模型，组额度到顶时不能再发起
+func TestDispatchEntitySessionRespectsGroupBudget(t *testing.T) {
+	ctx, db := testdb.New(t)
+	group := db.Group.Create().SetName("g").SaveX(ctx)
+	chat := db.AgentSession.Create().SetKind("chat").SetGroupID(group.ID).SetInitiator("a").SetModel("m").SaveX(ctx)
+	run := db.AgentSession.Create().SetKind("task").SetGroupID(group.ID).SetInitiator("system").SetModel("m").SaveX(ctx)
+	db.SessionMessage.Create().SetSessionID(chat.ID).SetSeq(1).SetRole("assistant").
+		SetContent(json.RawMessage(`{"role":"assistant","usage":{"input":600,"output":100}}`)).ExecX(ctx)
+
+	s := &Service{DB: db, GroupDailyTokens: 700}
+	args, _ := json.Marshal(map[string]any{"entity_kind": "task_run", "entity_id": run.ID, "mode": "probe", "message": "q"})
+	if _, err := s.dispatchEntitySession(ctx, chat, args); !errors.Is(err, errOverBudget) {
+		t.Fatalf("组额度到顶时调度应拦下，实际 %v", err)
+	}
+}

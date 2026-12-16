@@ -28,7 +28,7 @@
 | `SOLARIS_DATA_DIR` | `./data/solaris`（容器内 `/var/lib/openxdr/solaris`） | Solaris 持久会话卷目录（存放分支状态、TaskBoard 与工具大产物 `artifacts/`），单机部署请挂载持久化卷 |
 | `SOLARIS_SESSION_TTL_DAYS` | `14` | 已归档 Solaris 会话目录保留天数（最少 1 天），到期由 `janitor/aisessions.go` 清理 |
 | `SOLARIS_SESSION_MAX_MB` | `2048` | 单节点 `SOLARIS_DATA_DIR` 会话存储软上限（MiB），超出按 LRU 回收已结束会话 |
-| `NODE_ID` | 空（按节点自动生成） | 标识当前 server 节点，记录交互式会话 `owner_node_id`；多节点开启 NATS 时由 `SessionNodeRouter` 路由到归属节点，单机无 NATS 或归属节点不可达时 Fail-Closed 返回 HTTP `409 Conflict` / `502` |
+| `NODE_ID` | 空（首次启动取主机名，存进 `SOLARIS_DATA_DIR/node-id` 后固定） | 标识当前 server 节点，记录交互式会话 `owner_node_id`；多节点开启 NATS 时由 `SessionNodeRouter` 路由到归属节点，单机无 NATS 或归属节点不可达时 Fail-Closed 返回 HTTP `409 Conflict` / `502` |
 | `TASK_DELEGATION_MIN_ASSETS` | `10` | 大组定时任务自动启用并行只读子巡检员（`xdr-task-runner-large` → 最多 4 个 `xdr-task-worker`）的活跃纳管主机数门槛；设为 `0` 显式关闭 |
 | `PI_TIMEOUT_SECONDS` | `14400` | 一轮对话/任务总超时（兼容历史变量名），含模型与工具；剩余时间临近时先通过 Solaris `Steer` 原地收窄工具集并优雅收尾 |
 | `PI_MAX_TURNS` | `500` | 一轮最多的模型调用次数（兼容历史变量名），兜底上限，最大 1000 |

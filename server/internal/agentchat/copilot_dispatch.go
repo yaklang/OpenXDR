@@ -76,7 +76,7 @@ func (s *Service) StartWithContext(ctx context.Context, id uuid.UUID, u *ent.Use
 			}
 		}
 	}
-	if err := s.Start(ctx, id, u, effectivePrompt); err != nil {
+	if err := s.start(ctx, id, u, effectivePrompt, prompt); err != nil {
 		return err
 	}
 	if pendingSig != "" {
@@ -308,6 +308,10 @@ func (s *Service) dispatchEntitySession(ctx context.Context, session *ent.AgentS
 		return "", err
 	}
 	if err := s.verifyEntityInSessionGroup(ctx, session, body.EntityKind, body.EntityID); err != nil {
+		return "", err
+	}
+	// 追问、重新研判与分叉探索都在旁路调模型，用量不进本会话的消息，轮内额度检查看不到；调用前先看组额度
+	if err := s.checkBudget(ctx, session.GroupID); err != nil {
 		return "", err
 	}
 

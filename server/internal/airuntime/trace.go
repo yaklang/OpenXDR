@@ -809,7 +809,7 @@ func diffRFC3339MS(started, finished string) int64 {
 }
 
 var (
-	sensitiveKeyFragments = []string{"password", "passwd", "secret", "token", "api_key", "apikey", "authorization", "cookie", "private_key", "credential"}
+	sensitiveKeyFragments = []string{"password", "passwd", "secret", "token", "api_key", "apikey", "authorization", "cookie", "private_key", "privatekey", "passphrase", "api-key", "access_key", "accesskey", "credential"}
 	// secretTextPatterns 按顺序替换；带分组的规则保留键名/命令前缀，只替换值。
 	secretTextPatterns = []struct {
 		re   *regexp.Regexp
@@ -818,14 +818,17 @@ var (
 		// PEM / PGP 私钥块，含截断未闭合的情况
 		{regexp.MustCompile(`(?is)-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*`), "[REDACTED]"},
 		// Authorization 头（Bearer / Basic / Token / Digest 等任意方案），JSON 写法只替换引号内的值
-		{regexp.MustCompile(`(?i)(authorization["']?[ \t]*[:=][ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]+)`), "${1}[REDACTED]"},
+		{regexp.MustCompile(`(?i)(authorization["']?[ \t]*[:=][ \t]*)(?:"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|[^\r\n]+)`), "${1}[REDACTED]"},
 		{regexp.MustCompile(`(?i)(?:bearer|basic)\s+[a-z0-9._\-+/=]{12,}`), "[REDACTED]"},
 		{regexp.MustCompile(`(?i)(?:set-cookie|cookie)\s*:\s*[^\r\n]{6,}`), "[REDACTED]"},
 		{regexp.MustCompile(`(?i)[a-z][a-z0-9+.\-]*://[^\s:@/"']+:[^\s@/"']+@`), "[REDACTED]"},
 		// 键值写法：password= / "password": "x" / AWS_SECRET_ACCESS_KEY= / DB_PASS= / 密码：，引号内允许空格
-		{regexp.MustCompile(`(?i)([a-z0-9_.\-]*(?:password|passwd|passphrase|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)["']?[ \t]*[:=：][ \t]*|(?:密码|口令|密钥|令牌)[ \t]*[:=：][ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，；]+)`), "${1}[REDACTED]"},
+		{regexp.MustCompile(`(?i)([a-z0-9_.\-]*(?:password|passwd|passphrase|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)["']?[ \t]*[:=：][ \t]*|(?:密码|口令|密钥|令牌)[ \t]*[:=：][ \t]*)(?:"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|[^\s"',;，；]+)`), "${1}[REDACTED]"},
 		// mysql 系命令行 -p 紧跟密码（-P 是端口，大小写敏感）
 		{regexp.MustCompile(`(\bmysql(?:dump|admin|import|check|show)?\b[^\r\n]*?\s-p)(?:'[^'\r\n]*'|"[^"\r\n]*"|[^\s]+)`), "${1}[REDACTED]"},
+		// sshpass -p、redis-cli -a 紧跟口令；curl/wget 等 -u / --user 的 user:pass 只替换口令
+		{regexp.MustCompile(`(\b(?:sshpass\b[^\r\n]*?\s-p|redis-cli\b[^\r\n]*?\s(?:-a|--pass))[ \t]*)(?:'[^'\r\n]*'|"[^"\r\n]*"|[^\s]+)`), "${1}[REDACTED]"},
+		{regexp.MustCompile(`(\s(?:-u|--user)[ \t=]*['"]?[^\s:'"]+:)(?:[^\s'"]+)`), "${1}[REDACTED]"},
 		// GitHub token
 		{regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})`), "[REDACTED]"},
 		// crypt(3) 口令哈希（shadow 的 $1$ / $5$ / $6$ / $y$ / bcrypt 等）

@@ -41,6 +41,9 @@ type NodeSessionResponse struct {
 // NodeSessionHandler 节点本地处理跨节点会话路由请求的回调函数。
 type NodeSessionHandler func(ctx context.Context, req NodeSessionRequest) (any, error)
 
+// remoteHandleTimeout 属主节点处理一次跨节点会话请求的上限（含推理）。
+const remoteHandleTimeout = 3 * time.Minute
+
 // SessionNodeRouter 多节点 Solaris 会话 NATS request/reply 路由器。
 // 单机模式（nc == nil）或目标节点即本节点时零网络开销直接本地执行。
 type SessionNodeRouter struct {
@@ -104,7 +107,7 @@ func (r *SessionNodeRouter) RegisterHandler(h NodeSessionHandler) error {
 		}
 		// 异步处理避免阻塞 NATS 订阅分派协程，给推理操作留足超时窗口。
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), remoteHandleTimeout)
 			defer cancel()
 			val, err := fn(ctx, req)
 			var resp NodeSessionResponse
@@ -165,6 +168,12 @@ func (r *SessionNodeRouter) Call(ctx context.Context, targetNode string, req Nod
 		return err
 	}
 	subject := "openxdr.ai.node." + targetNode
+	// 属主节点收下请求后宕机就永远等不到回复；调用方没给期限时按远端处理上限兜底
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, remoteHandleTimeout+15*time.Second)
+		defer cancel()
+	}
 	var reply *nats.Msg
 	err = r.retry.Do(ctx, func() error {
 		var reqErr error
