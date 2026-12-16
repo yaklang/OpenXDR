@@ -28,7 +28,7 @@ import {
   fetchAgentSession,
   fetchApprovals,
   fetchAssets,
-  fetchSessionMessages,
+  fetchSessionHistory,
   fetchSessionTaskBoard,
   resetCopilotSession,
   sessionEventsUrl,
@@ -37,6 +37,7 @@ import {
   type AgentSession,
   type Approval,
   type AttachedContext,
+  type SessionHistory,
   type SessionInteraction,
   type SessionLiveEvent,
   type TaskBoardRecord,
@@ -49,6 +50,7 @@ import { ChatConversation, textOf, type ChatRow } from './ChatConversation'
 import { SubjectsBar } from './Handoff'
 import { InlineInteractionCard } from './InlineInteractionCard'
 import { Markdown } from './LazyMarkdown'
+import { LoadError } from './LoadError'
 import { SessionTaskBoard } from './SessionTaskBoard'
 import { errText } from './format'
 import styles from './CopilotDrawer.module.css'
@@ -317,7 +319,7 @@ export function CopilotDrawer() {
   // 拉取当前会话消息历史
   const messagesQuery = useQuery({
     queryKey: ['messages', sessionId],
-    queryFn: () => fetchSessionMessages(sessionId),
+    queryFn: ({ queryKey, signal }) => fetchSessionHistory(sessionId, client.getQueryData<SessionHistory>(queryKey), signal),
     enabled: !!sessionId && copilot.open,
     refetchInterval: isRunning ? 4000 : false,
   })
@@ -578,8 +580,9 @@ export function CopilotDrawer() {
     prevGroupIdRef.current = group?.id
   }, [group?.id, clearViewSession])
 
+  const messageCount = messagesQuery.data?.total ?? 0
   const history: ChatRow[] = useMemo(
-    () => (messagesQuery.data ?? []).map(m => ({ message: m.content, at: m.created_at })),
+    () => (messagesQuery.data?.items ?? []).map(m => ({ message: m.content, at: m.created_at, seq: m.seq })),
     [messagesQuery.data],
   )
 
@@ -591,7 +594,7 @@ export function CopilotDrawer() {
     if (nearBottom || !streamingText) {
       el.scrollTop = el.scrollHeight
     }
-  }, [history.length, streamingText, copilot.open, copilot.fullscreen])
+  }, [messageCount, streamingText, copilot.open, copilot.fullscreen])
 
   const sendMessage = useCallback(async (rawText?: string) => {
     const composed = rawText ? rawText.trim() : composeOutgoingMessage(copilot.draft, pastedAttachments)
@@ -606,7 +609,7 @@ export function CopilotDrawer() {
         targetId = created.id
         client.setQueryData(['copilot-active', group.id], { session: created })
       }
-      pendingAfter.current = history.length
+      pendingAfter.current = messageCount
       setPending(composed)
       await startSessionMessage(targetId, composed, copilot.attached)
       if (!rawText) {
@@ -623,7 +626,7 @@ export function CopilotDrawer() {
     } finally {
       setBusy(false)
     }
-  }, [busy, canSend, client, copilot, group, history.length, pastedAttachments, sessionId, t])
+  }, [busy, canSend, client, copilot, group, messageCount, pastedAttachments, sessionId, t])
 
   const sendSteer = useCallback(async () => {
     const composed = composeOutgoingMessage(copilot.draft, pastedAttachments)
@@ -719,7 +722,8 @@ export function CopilotDrawer() {
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [copilotOpen, copilotFullscreen, closeCopilot])
 
-  const showPending = !!pending && (isRunning || busy) && !history.slice(pendingAfter.current).some(r => {
+  const omitted = messageCount - history.length
+  const showPending = !!pending && (isRunning || busy) && !history.slice(Math.max(0, pendingAfter.current - omitted)).some(r => {
     if (r.message.role !== 'user') return false
     const txt = textOf(r.message.content)
     return txt === pending || txt.endsWith('\n' + pending)
@@ -901,7 +905,7 @@ export function CopilotDrawer() {
                         <div className={styles.errorBanner} style={{ margin: '16px 0' }}>
                           <span>{errText(copilot.viewSessionId ? viewedQuery.error : activeQuery.error, t)}</span>
                         </div>
-                      ) : rows.length === 0 && !isRunning ? (
+                      ) : rows.length === 0 && !isRunning && !messagesQuery.isError ? (
                         <div className={styles.emptyState}>
                           <div className={styles.emptyHero}>
                             <div className={styles.emptyTitle}>
@@ -959,7 +963,9 @@ export function CopilotDrawer() {
                         </div>
                       ) : (
                         <>
+                          {omitted > 0 && <Alert type="info" title={t('chatRecentOnly', { n: history.length })} />}
                           <ChatConversation rows={rows} hosts={hosts} sessionId={sessionId} />
+                          {messagesQuery.isError && <LoadError error={messagesQuery.error} onRetry={() => void messagesQuery.refetch()} />}
                           {isRunning && streamingText && (
                             <div className={styles.streamingWrap}>
                               <Markdown text={streamingText} />

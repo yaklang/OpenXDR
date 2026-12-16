@@ -17,7 +17,7 @@ import { Markdown } from './LazyMarkdown'
 import { errText, fmtTime } from './format'
 import styles from './ChatConversation.module.css'
 
-export interface ChatRow { message: PiMessage; at?: string }
+export interface ChatRow { message: PiMessage; at?: string; seq?: number }
 
 type ToolCallPart = Extract<ContentPart, { type: 'toolCall' }>
 type ToolResult = Extract<PiMessage, { role: 'toolResult' }>
@@ -266,13 +266,13 @@ export const ChatConversation = memo(function ChatConversation({ rows, hosts, se
 
   return (
     <div className={styles.stream}>
-      {rows.map(({ message: m, at }, i) => {
+      {rows.map(({ message: m, at, seq }) => {
         if (m.role === 'toolResult') return null
         if (m.role === 'user') {
           const rawText = textOf(m.content)
           const parsed = splitUserPrompt(rawText, t)
           return (
-            <div key={i} className={styles.userRow}>
+            <div key={seq ?? 'pending'} className={styles.userRow}>
               {parsed.contextLabel && (
                 <span className={styles.attachTag}>
                   <PaperClipOutlined style={{ fontSize: 10 }} />
@@ -292,7 +292,7 @@ export const ChatConversation = memo(function ChatConversation({ rows, hosts, se
         const calls = parts.filter((p): p is ToolCallPart => p?.type === 'toolCall')
         const fullText = texts.map(p => p.text).join('\n\n')
         return (
-          <div key={i} className={styles.assistantRow}>
+          <div key={seq} className={styles.assistantRow}>
             {calls.length > 0 && (
               <ExecChain
                 calls={calls}
