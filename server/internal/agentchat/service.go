@@ -197,7 +197,12 @@ func (s *Service) Chat(ctx context.Context, id uuid.UUID, u *ent.User, prompt st
 // Start 在后台跑一轮对话：用请求的 ctx 同步把会话从 idle 切到 running（忙则报错）后立即返回。
 // 运行挂在 Base（进程生命周期）上，前端切页、刷新、断开都不影响，只在完成、超时或有人点停止时结束。
 func (s *Service) Start(ctx context.Context, id uuid.UUID, u *ent.User, prompt string) error {
-	session, err := s.claim(ctx, id, u, prompt)
+	return s.start(ctx, id, u, prompt, prompt)
+}
+
+// start 同 Start；title 是新会话取标题用的原话，带了悬浮上下文时不能拿注入后的 prompt 当标题。
+func (s *Service) start(ctx context.Context, id uuid.UUID, u *ent.User, prompt, title string) error {
+	session, err := s.claim(ctx, id, u, title)
 	if err != nil {
 		return err
 	}
@@ -233,7 +238,7 @@ func Resumable(session *ent.AgentSession) bool {
 }
 
 // claim 校验发起人，把能续的会话（见 Resumable）切到 running，并给没起标题的会话用第一句提问当标题。
-func (s *Service) claim(ctx context.Context, id uuid.UUID, u *ent.User, prompt string) (*ent.AgentSession, error) {
+func (s *Service) claim(ctx context.Context, id uuid.UUID, u *ent.User, title string) (*ent.AgentSession, error) {
 	session, err := s.allowed(ctx, id, u)
 	if err != nil {
 		return nil, err
@@ -271,11 +276,11 @@ func (s *Service) claim(ctx context.Context, id uuid.UUID, u *ent.User, prompt s
 	}
 	session.RunExpiresAt = &expires
 	if session.Title == nil || *session.Title == "" {
-		title := []rune(strings.TrimSpace(prompt))
-		if len(title) > 40 {
-			title = append(title[:40], '…')
+		short := []rune(strings.TrimSpace(title))
+		if len(short) > 40 {
+			short = append(short[:40], '…')
 		}
-		if err := s.DB.AgentSession.UpdateOneID(id).SetTitle(string(title)).Exec(ctx); err != nil {
+		if err := s.DB.AgentSession.UpdateOneID(id).SetTitle(string(short)).Exec(ctx); err != nil {
 			// 已经切到 running，这里失败也要收尾，不能让会话卡住
 			finish, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer done()

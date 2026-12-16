@@ -76,7 +76,7 @@ func (s *Service) StartWithContext(ctx context.Context, id uuid.UUID, u *ent.Use
 			}
 		}
 	}
-	if err := s.Start(ctx, id, u, effectivePrompt); err != nil {
+	if err := s.start(ctx, id, u, effectivePrompt, prompt); err != nil {
 		return err
 	}
 	if pendingSig != "" {

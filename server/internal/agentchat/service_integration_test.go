@@ -346,3 +346,21 @@ func TestLateRunKeepsNewerRun(t *testing.T) {
 		t.Fatalf("新一轮的状态被改了：%+v", got)
 	}
 }
+
+// 带悬浮上下文的首条消息：标题取用户原话，不取注入了上下文前缀的 prompt
+func TestStartTitlesFromUserPrompt(t *testing.T) {
+	ctx, db := testdb.New(t)
+	group := db.Group.Create().SetName("g").SaveX(ctx)
+	user := db.User.Create().SetUsername("a").SetPasswordHash("unused").SetRole("admin").SaveX(ctx)
+	session := db.AgentSession.Create().SetKind("chat").SetGroupID(group.ID).SetInitiator(user.Username).SetModel("test").SetStatus("idle").SetTitle("").SaveX(ctx)
+	s := &Service{DB: db, Base: ctx, Runtime: fakeRunner{func(context.Context, piruntime.Request, piruntime.Handler, piruntime.Observer) (*piruntime.Result, error) {
+		return &piruntime.Result{StopReason: "stop"}, nil
+	}}}
+	if err := s.start(ctx, session.ID, user, "[Attached XDR Context · 安全事件]\n- incident_id: x\n\n【用户问题】\n这台机器怎么了", "这台机器怎么了"); err != nil {
+		t.Fatal(err)
+	}
+	s.running.Wait()
+	if got := db.AgentSession.GetX(ctx, session.ID); got.Title == nil || *got.Title != "这台机器怎么了" {
+		t.Fatalf("标题应取用户原话：%v", got.Title)
+	}
+}
