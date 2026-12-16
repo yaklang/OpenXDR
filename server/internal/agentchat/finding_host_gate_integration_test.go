@@ -137,4 +137,16 @@ func TestFindingHostWriteGateCoversSiblings(t *testing.T) {
 	if err := exec("systemctl restart nginx"); err != nil {
 		t.Fatalf("冷却已过不再拦截: %v", err)
 	}
+
+	setSibling(findings.Work{Blocker: "maintenance_window_required", RetryAt: &future, RepairCommand: "systemctl restart -- postgresql.service"})
+	if err := exec("systemctl restart postgresql"); err == nil || !strings.Contains(err.Error(), "维护窗口") {
+		t.Fatalf("借其他待办在窗口前动同主机待办登记的服务应拒绝: %v", err)
+	}
+	if err := exec("systemctl restart redis"); err != nil {
+		t.Fatalf("维护窗口只管登记的服务: %v", err)
+	}
+	setSibling(findings.Work{Blocker: "maintenance_window_required", RetryAt: &past, RepairCommand: "systemctl restart -- postgresql.service"})
+	if err := exec("systemctl restart postgresql"); err != nil {
+		t.Fatalf("窗口已开始不再拦截: %v", err)
+	}
 }
