@@ -16,10 +16,10 @@ const SOURCE_LABEL: Record<VerdictRevisionRow['source'], { key: MsgKey; color: s
   copilot_followup: { key: 'revSourceFollowup', color: 'gold' },
 }
 
-const VERDICT_LABEL: Record<string, { zh: string; color: string }> = {
-  malicious: { zh: '恶意', color: 'error' },
-  suspicious: { zh: '可疑', color: 'warning' },
-  benign: { zh: '良性', color: 'success' },
+const VERDICT_LABEL: Record<string, { key: MsgKey; color: string }> = {
+  malicious: { key: 'verdictMalicious', color: 'error' },
+  suspicious: { key: 'verdictSuspicious', color: 'warning' },
+  benign: { key: 'verdictBenign', color: 'success' },
 }
 
 export function VerdictRevisions({ incidentId }: { incidentId: string }) {
@@ -51,7 +51,7 @@ export function VerdictRevisions({ incidentId }: { incidentId: string }) {
           <div className={styles.panelHeadLeft}>
             <HistoryOutlined style={{ color: 'var(--ant-color-text-secondary)' }} />
             <span className={styles.panelTitle}>{t('incTabRevisions')}</span>
-            <span className={styles.monoPill}>{rows.length} 个版本</span>
+            <span className={styles.monoPill}>{t('revTotal', { n: rows.length })}</span>
           </div>
         </div>
         <div className={styles.panelBody}>
@@ -59,7 +59,7 @@ export function VerdictRevisions({ incidentId }: { incidentId: string }) {
             {rows.map((row, idx) => {
               const prev = rows[idx + 1]
               const src = SOURCE_LABEL[row.source] ?? { key: 'revSourceTriage', color: 'default' }
-              const vm = VERDICT_LABEL[row.verdict] ?? { zh: row.verdict || '-', color: 'default' }
+              const vm = VERDICT_LABEL[row.verdict]
               const conf = Math.round(row.confidence ?? 0)
               const prevConf = prev ? Math.round(prev.confidence ?? 0) : null
               const confDelta = prevConf !== null ? conf - prevConf : 0
@@ -71,8 +71,8 @@ export function VerdictRevisions({ incidentId }: { incidentId: string }) {
                       {idx === 0 && <Tag color="blue" style={{ margin: 0 }}>{t('revCurrentBadge')}</Tag>}
                       <Tag color={src.color} style={{ margin: 0 }}>{t(src.key)}</Tag>
                       {row.verdict && (
-                        <Tag color={vm.color} style={{ margin: 0 }}>
-                          {vm.zh} · {conf}%
+                        <Tag color={vm?.color ?? 'default'} style={{ margin: 0 }}>
+                          {vm ? t(vm.key) : row.verdict} · {conf}%
                         </Tag>
                       )}
                       {confDelta !== 0 && prevConf !== null && (
@@ -81,7 +81,7 @@ export function VerdictRevisions({ incidentId }: { incidentId: string }) {
                         </span>
                       )}
                       {row.downgrade_source && (
-                        <Tag color="warning" style={{ margin: 0 }}>降级 ({row.downgrade_source})</Tag>
+                        <Tag color="warning" style={{ margin: 0 }}>{t('revDowngrade')} ({row.downgrade_source})</Tag>
                       )}
                     </div>
                     <Space size={10} wrap>
@@ -114,14 +114,14 @@ export function VerdictRevisions({ incidentId }: { incidentId: string }) {
           <Space orientation="vertical" size={14} style={{ width: '100%' }}>
             <Row gutter={[14, 14]}>
               {[diffPair.prev, diffPair.cur].map((item, i) => {
-                const vm = VERDICT_LABEL[item.verdict] ?? { zh: item.verdict, color: 'default' }
+                const vm = VERDICT_LABEL[item.verdict]
                 return (
                   <Col xs={24} md={12} key={item.id}>
                     <div className={styles.revItem} data-current={i === 1 ? 'true' : undefined}>
                       <div className={styles.revHead}>
                         <div className={styles.revHeadLeft}>
                           <span className={styles.revNo}>v{item.revision_no}</span>
-                          <Tag color={vm.color} style={{ margin: 0 }}>{vm.zh} · {Math.round(item.confidence ?? 0)}%</Tag>
+                          <Tag color={vm?.color ?? 'default'} style={{ margin: 0 }}>{vm ? t(vm.key) : item.verdict} · {Math.round(item.confidence ?? 0)}%</Tag>
                         </div>
                         <span className={styles.revMeta}>{fmtTime(item.created_at)}</span>
                       </div>
@@ -135,7 +135,7 @@ export function VerdictRevisions({ incidentId }: { incidentId: string }) {
               size="small"
               items={[{
                 key: 'raw-json',
-                label: '查看完整结构化 JSON 对比',
+                label: t('revFullJson'),
                 children: (
                   <Row gutter={[12, 12]}>
                     <Col xs={24} md={12}>

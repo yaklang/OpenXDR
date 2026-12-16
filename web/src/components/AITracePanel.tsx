@@ -153,12 +153,12 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
             </div>
           </div>
           <div className={styles.metricCell}>
-            <span className={styles.metricLabel}>参与 Agent</span>
+            <span className={styles.metricLabel}>{t('traceAgents')}</span>
             <span className={styles.metricValue}>{agents.length}</span>
-            <span className={styles.metricSub}>{sessions.length} 个持久化会话</span>
+            <span className={styles.metricSub}>{t('traceSaved', { n: sessions.length })}</span>
           </div>
           <div className={styles.metricCell}>
-            <span className={styles.metricLabel}>工具调用</span>
+            <span className={styles.metricLabel}>{t('traceToolCount')}</span>
             <span className={styles.metricValue}>{toolCalls.length}</span>
             <span className={styles.metricSub}>
               {trace.contextWindow ? `${trace.contextWindow.model || '-'}` : '-'}
@@ -173,7 +173,7 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
               <span>·</span>
               <span>{s.model || '-'}</span>
               <span>·</span>
-              <span>{s.turnCount} turns</span>
+              <span>{t('traceTurns', { n: s.turnCount })}</span>
               {s.nodeId && <span>· @{s.nodeId}</span>}
               {s.unavailable && s.reason && <span>({s.reason})</span>}
             </span>
@@ -192,7 +192,7 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
               <SafetyCertificateOutlined />
               <span>{t('traceGateTitle')}</span>
               {statusTag(trace.gateAudit.status)}
-              {trace.gateAudit.bounces > 0 && <span className={styles.monoPill}>回弹 {trace.gateAudit.bounces} 次</span>}
+              {trace.gateAudit.bounces > 0 && <span className={styles.monoPill}>{t('traceBounce', { n: trace.gateAudit.bounces })}</span>}
             </span>
             {trace.gateAudit.at && <span className={styles.revMeta}>{fmtTime(trace.gateAudit.at)}</span>}
           </div>
@@ -303,7 +303,7 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
       <div className={styles.panel}>
         <div className={styles.panelHead}>
           <span className={styles.panelTitle}>{t('traceToolCallsTitle')}</span>
-          <span className={styles.monoPill}>{toolCalls.length} 次</span>
+          <span className={styles.monoPill}>{t('traceCalls', { n: toolCalls.length })}</span>
         </div>
         <div style={{ padding: '4px 12px 14px' }}>
           {toolCalls.length === 0 ? (
@@ -323,7 +323,7 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
                         size="small"
                         items={[{
                           key: 'args',
-                          label: <Space size={6}><CodeOutlined /><span>入参（已脱敏）</span></Space>,
+                          label: <Space size={6}><CodeOutlined /><span>{t('traceInputs')}</span></Space>,
                           children: <pre className="json-block" style={{ margin: 0 }}>{JSON.stringify(r.arguments, null, 2)}</pre>,
                         }]}
                       />
@@ -333,11 +333,11 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
               }}
               columns={[
                 { title: 'Agent', dataIndex: 'agentName', width: 170, ellipsis: true },
-                { title: '工具', dataIndex: 'tool', width: 160, render: v => <Typography.Text code>{v}</Typography.Text> },
-                { title: '摘要', dataIndex: 'summary', ellipsis: true },
-                { title: '状态', dataIndex: 'status', width: 110, render: v => statusTag(v) },
-                { title: '耗时', dataIndex: 'durationMs', width: 80, align: 'right', render: v => fmtDuration(v) },
-                { title: '时间', dataIndex: 'startedAt', width: 140, render: v => (v ? fmtTime(v) : '-') },
+                { title: t('traceTool'), dataIndex: 'tool', width: 160, render: v => <Typography.Text code>{v}</Typography.Text> },
+                { title: t('thSummary'), dataIndex: 'summary', ellipsis: true },
+                { title: t('thStatus'), dataIndex: 'status', width: 110, render: v => statusTag(v) },
+                { title: t('traceElapsed'), dataIndex: 'durationMs', width: 80, align: 'right', render: v => fmtDuration(v) },
+                { title: t('thTime'), dataIndex: 'startedAt', width: 140, render: v => (v ? fmtTime(v) : '-') },
                 {
                   title: '',
                   width: 96,
@@ -371,8 +371,8 @@ export function AITracePanel({ kind, id }: { kind: 'incident' | 'task_run'; id: 
         ) : artifactModal.data ? (
           <Space orientation="vertical" size={10} style={{ width: '100%' }}>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {artifactModal.data.kind} · {artifactModal.data.totalBytes} bytes
-              {!artifactModal.data.done && '（仅展示前 64KB 切片）'}
+              {artifactModal.data.kind} · {t('traceBytes', { n: artifactModal.data.totalBytes })}
+              {!artifactModal.data.done && t('traceFirstSlice')}
             </Typography.Text>
             <pre className="json-block" style={{ maxHeight: 520, margin: 0 }}>{artifactModal.data.content}</pre>
           </Space>

@@ -160,7 +160,7 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
           <div className={wsStyles.enrichGrid} style={{ marginBottom: 14 }}>
             {!!enrichment.blast_radius?.length && (
               <div className={wsStyles.enrichTile}>
-                <span className={wsStyles.enrichTileHead}>跨主机扩散与影响面</span>
+                <span className={wsStyles.enrichTileHead}>{t('enrichSpread')}</span>
                 <ul className={wsStyles.enrichTileList}>
                   {enrichment.blast_radius.map((line, idx) => <li key={idx}><RefText text={line} /></li>)}
                 </ul>
@@ -168,7 +168,7 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
             )}
             {!!enrichment.persistence_findings?.length && (
               <div className={wsStyles.enrichTile}>
-                <span className={wsStyles.enrichTileHead}>二阶段与持久化核查</span>
+                <span className={wsStyles.enrichTileHead}>{t('enrichPersistence')}</span>
                 <ul className={wsStyles.enrichTileList}>
                   {enrichment.persistence_findings.map((line, idx) => <li key={idx}><RefText text={line} /></li>)}
                 </ul>
@@ -176,7 +176,7 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
             )}
             {!!enrichment.counter_evidence?.length && (
               <div className={wsStyles.enrichTile}>
-                <span className={wsStyles.enrichTileHead}>对抗反证复核</span>
+                <span className={wsStyles.enrichTileHead}>{t('enrichCounter')}</span>
                 <ul className={wsStyles.enrichTileList}>
                   {enrichment.counter_evidence.map((line, idx) => <li key={idx}><RefText text={line} /></li>)}
                 </ul>

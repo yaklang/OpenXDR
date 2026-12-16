@@ -28,7 +28,7 @@ import {
   fetchAgentSession,
   fetchApprovals,
   fetchAssets,
-  fetchSessionMessages,
+  fetchSessionHistory,
   fetchSessionTaskBoard,
   resetCopilotSession,
   sessionEventsUrl,
@@ -37,29 +37,30 @@ import {
   type AgentSession,
   type Approval,
   type AttachedContext,
-  type PiMessage,
+  type SessionHistory,
   type SessionInteraction,
   type SessionLiveEvent,
   type TaskBoardRecord,
 } from '../api'
 import { useCopilot } from '../app/copilot'
 import { useSession } from '../app/session'
-import { useI18n } from '../i18n'
+import { useI18n, type MsgKey, type T } from '../i18n'
 import { ApprovalActions } from './ApprovalActions'
 import { ChatConversation, textOf, type ChatRow } from './ChatConversation'
 import { SubjectsBar } from './Handoff'
 import { InlineInteractionCard } from './InlineInteractionCard'
-import { Markdown } from './Markdown'
+import { Markdown } from './LazyMarkdown'
+import { LoadError } from './LoadError'
 import { SessionTaskBoard } from './SessionTaskBoard'
 import { errText } from './format'
 import styles from './CopilotDrawer.module.css'
 
-const KIND_LABELS: Record<string, string> = {
-  incident: '安全事件',
-  finding: '运维待办',
-  asset: '资产主机',
-  question: '总控问题',
-  task_run: '定时任务',
+const KIND_LABELS: Record<AttachedContext['kind'], MsgKey> = {
+  incident: 'navIncidents',
+  finding: 'navFindings',
+  asset: 'copilotHost',
+  question: 'copilotQuestion',
+  task_run: 'navTasks',
 }
 
 const PASTE_CHAR_THRESHOLD = 400
@@ -73,13 +74,8 @@ interface PastedAttachment {
   charCount: number
 }
 
-function formatCharCount(n: number): string {
-  return n >= 1000 ? `${(n / 1000).toFixed(1)}K 字` : `${n} 字`
-}
-
 function summarizePastedTitle(raw: string): string {
   const firstLine = raw.split(/\r?\n/).map(l => l.trim()).find(Boolean) || ''
-  if (!firstLine) return '粘贴文本'
   return firstLine.length > 22 ? `${firstLine.slice(0, 22)}…` : firstLine
 }
 
@@ -106,66 +102,29 @@ function shortModelName(model?: string | null): string {
   return parts[parts.length - 1] || raw
 }
 
-function formatChipLabel(ctx: AttachedContext): string {
+function formatChipLabel(ctx: AttachedContext, t: T): string {
   const raw = (ctx.label || '').trim()
   if (raw.includes(' · ')) return raw
-  const kind = KIND_LABELS[ctx.kind] ?? ctx.kind
+  const kind = t(KIND_LABELS[ctx.kind])
   const target = raw || ctx.id.slice(0, 8)
   return `${kind} · ${target}`
 }
 
-function placeholderForContext(ctx: AttachedContext | null): string {
-  if (!ctx) return '向 AI 助手提问，或检索全组安全态势…'
-  switch (ctx.kind) {
-    case 'incident':
-      return '围绕当前事件向 AI 助手提问…'
-    case 'asset':
-      return '围绕当前资产向 AI 助手提问…'
-    case 'finding':
-      return '围绕当前待办向 AI 助手提问…'
-    case 'question':
-      return '围绕当前总控问题向 AI 助手提问…'
-    case 'task_run':
-      return '围绕当前定时任务向 AI 助手提问…'
-    default:
-      return '围绕当前对象向 AI 助手提问…'
-  }
+const PLACEHOLDERS: Record<AttachedContext['kind'], MsgKey> = {
+  incident: 'copilotAskIncident',
+  asset: 'copilotAskAsset',
+  finding: 'copilotAskFinding',
+  question: 'copilotAskQuestion',
+  task_run: 'copilotAskTask',
 }
 
-function quickPromptsFor(attached: AttachedContext | null): string[] {
-  if (!attached) {
-    return [
-      '总结本组当前最需要优先处理的未结案高危事件与待办',
-      '排查最近 24 小时出现异常外联或反弹 Shell 特征的主机',
-      '对照组织防御策略，列出近期高频误报规则并评估是否值得抑制',
-    ]
-  }
-  switch (attached.kind) {
-    case 'incident':
-      return [
-        '请只读追问本事件的原研判会话，说明定性结论背后的关键证据链、排查过哪些进程/日志，以及是否还存在证据缺口。',
-        '结合深度增强与已查证据，梳理受影响资产范围及最小副作用处置建议。',
-        '帮我核查原研判会话是否存在可补充的线下核验项，需要我确认哪些业务归属信息？',
-      ]
-    case 'asset':
-      return [
-        '汇总该主机近 7 天的告警趋势、暴露端口与高风险进程活动。',
-        '核查该主机是否存在未闭环的运维待办或历史恶意事件关联。',
-      ]
-    case 'finding':
-      return [
-        '分析该运维待办的根因、影响范围，并给出安全的只读验证命令。',
-        '评估该待办是否需要提交总控决策或可进入修复流程。',
-      ]
-    case 'question':
-      return [
-        '结合关联安全事件与历史事实，帮我分析这个总控问题的最合理答复口径。',
-      ]
-    default:
-      return [
-        '总结当前对象的关键风险点与推荐下一步排查方向。',
-      ]
-  }
+const QUICK_PROMPTS: Record<AttachedContext['kind'] | 'group', MsgKey[]> = {
+  group: ['copilotPriority', 'copilotOutbound', 'copilotNoise'],
+  incident: ['copilotAskEvidencePrompt', 'copilotScope', 'copilotVerify'],
+  asset: ['copilotHostActivity', 'copilotHostHistory'],
+  finding: ['copilotCause', 'copilotDecision'],
+  question: ['copilotAnswer'],
+  task_run: ['copilotNext'],
 }
 
 function FourPointStar({ size = 14 }: { size?: number }) {
@@ -320,7 +279,7 @@ export function CopilotDrawer() {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const logRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const prevRunningRef = useRef(false)
+  const runningSessionRef = useRef('')
   const prevSessionIdRef = useRef('')
   const prevGroupIdRef = useRef(group?.id)
 
@@ -360,7 +319,7 @@ export function CopilotDrawer() {
   // 拉取当前会话消息历史
   const messagesQuery = useQuery({
     queryKey: ['messages', sessionId],
-    queryFn: () => fetchSessionMessages(sessionId),
+    queryFn: ({ queryKey, signal }) => fetchSessionHistory(sessionId, client.getQueryData<SessionHistory>(queryKey), signal),
     enabled: !!sessionId && copilot.open,
     refetchInterval: isRunning ? 4000 : false,
   })
@@ -392,20 +351,22 @@ export function CopilotDrawer() {
     refetchInterval: 3000,
   })
 
-  // 后台完成时若抽屉处于收起态，Orb 呈现短暂翡翠完成闭环（单次触发，避免循环脉冲）
+  // SSE 终态可能丢失，轮询发现同一会话结束时也要补齐最后一条消息和看板。
   useEffect(() => {
-    const wasRunning = prevRunningRef.current
-    prevRunningRef.current = isRunning
-    if (wasRunning && !isRunning && !copilot.open) {
-      setDonePulse(true)
-      const timer = window.setTimeout(() => setDonePulse(false), 2400)
-      return () => window.clearTimeout(timer)
+    const previous = runningSessionRef.current
+    runningSessionRef.current = isRunning ? sessionId : ''
+    if (!previous || previous !== sessionId || isRunning) {
+      setDonePulse(false)
+      return
     }
-  }, [isRunning, copilot.open])
-
-  useEffect(() => {
-    if (copilot.open) setDonePulse(false)
-  }, [copilot.open])
+    setPending(null)
+    void client.invalidateQueries({ queryKey: ['messages', sessionId] })
+    void client.invalidateQueries({ queryKey: ['session-tasks', sessionId] })
+    if (copilot.open) return
+    setDonePulse(true)
+    const timer = window.setTimeout(() => setDonePulse(false), 2400)
+    return () => window.clearTimeout(timer)
+  }, [sessionId, isRunning, copilot.open, client])
 
   // 订阅实时 SSE 流（即使收起也在运行期间保活，以便折叠态胶囊显示实时进展）
   useEffect(() => {
@@ -435,8 +396,6 @@ export function CopilotDrawer() {
       setWrappingUp(false)
       void client.invalidateQueries({ queryKey: ['session', sessionId] })
       void client.invalidateQueries({ queryKey: ['copilot-active', group?.id] })
-      void client.invalidateQueries({ queryKey: ['messages', sessionId] })
-      void client.invalidateQueries({ queryKey: ['session-tasks', sessionId] })
     }
     es.addEventListener('snapshot', e => {
       const ev = parse(e as MessageEvent)
@@ -482,6 +441,8 @@ export function CopilotDrawer() {
       const text = typeof d?.text === 'string' ? d.text : ''
       if (text && (!kind || kind === 'text')) setStreamingText(prev => prev + text)
     })
+    // 模型中途重试时，上一轮已经推送的草稿作废。
+    es.addEventListener('delta_reset', () => setStreamingText(''))
     // 后端 solaris_live.go 下发统一 event: tool，data: { call_ref, call_id, name, status, summary }
     es.addEventListener('tool', e => {
       const d = parse(e as MessageEvent)?.data
@@ -619,8 +580,9 @@ export function CopilotDrawer() {
     prevGroupIdRef.current = group?.id
   }, [group?.id, clearViewSession])
 
+  const messageCount = messagesQuery.data?.total ?? 0
   const history: ChatRow[] = useMemo(
-    () => (messagesQuery.data ?? []).map(m => ({ message: m.content, at: m.created_at })),
+    () => (messagesQuery.data?.items ?? []).map(m => ({ message: m.content, at: m.created_at, seq: m.seq })),
     [messagesQuery.data],
   )
 
@@ -632,7 +594,7 @@ export function CopilotDrawer() {
     if (nearBottom || !streamingText) {
       el.scrollTop = el.scrollHeight
     }
-  }, [history.length, streamingText, copilot.open, copilot.fullscreen])
+  }, [messageCount, streamingText, copilot.open, copilot.fullscreen])
 
   const sendMessage = useCallback(async (rawText?: string) => {
     const composed = rawText ? rawText.trim() : composeOutgoingMessage(copilot.draft, pastedAttachments)
@@ -647,7 +609,7 @@ export function CopilotDrawer() {
         targetId = created.id
         client.setQueryData(['copilot-active', group.id], { session: created })
       }
-      pendingAfter.current = history.length
+      pendingAfter.current = messageCount
       setPending(composed)
       await startSessionMessage(targetId, composed, copilot.attached)
       if (!rawText) {
@@ -664,7 +626,7 @@ export function CopilotDrawer() {
     } finally {
       setBusy(false)
     }
-  }, [busy, canSend, client, copilot, group, history.length, pastedAttachments, sessionId, t])
+  }, [busy, canSend, client, copilot, group, messageCount, pastedAttachments, sessionId, t])
 
   const sendSteer = useCallback(async () => {
     const composed = composeOutgoingMessage(copilot.draft, pastedAttachments)
@@ -722,7 +684,7 @@ export function CopilotDrawer() {
       e.preventDefault()
       const att: PastedAttachment = {
         id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        title: summarizePastedTitle(text),
+        title: summarizePastedTitle(text) || t('copilotPasteTitle'),
         content: text,
         lineCount: lines,
         charCount: text.length,
@@ -760,15 +722,16 @@ export function CopilotDrawer() {
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [copilotOpen, copilotFullscreen, closeCopilot])
 
-  const showPending = !!pending && (isRunning || busy) && !history.slice(pendingAfter.current).some(r => {
+  const omitted = messageCount - history.length
+  const showPending = !!pending && (isRunning || busy) && !history.slice(Math.max(0, pendingAfter.current - omitted)).some(r => {
     if (r.message.role !== 'user') return false
     const txt = textOf(r.message.content)
     return txt === pending || txt.endsWith('\n' + pending)
   })
-  const rows: ChatRow[] = [
-    ...history,
-    ...(showPending ? [{ message: { role: 'user', content: pending } as PiMessage }] : []),
-  ]
+  // 逐字输出和输入框编辑不改变历史，保持引用稳定，避免重绘整段对话。
+  const rows = useMemo<ChatRow[]>(() => showPending && pending
+    ? [...history, { message: { role: 'user', content: pending } }]
+    : history, [history, showPending, pending])
 
   const activeBoard = liveTaskBoard ?? taskBoardQuery.data ?? null
   const pendingApprovals = (approvalsQuery.data ?? []).filter(a => a.status === 'pending' && a.session_id === sessionId)
@@ -781,26 +744,26 @@ export function CopilotDrawer() {
     if (compacting) return t('chatCompacting')
     if (runningToolList.length > 0) {
       const latest = runningToolList[runningToolList.length - 1][1]
-      return latest.summary || `正在调用 ${latest.name}…`
+      return latest.summary || t('toolCall', { name: latest.name })
     }
-    if (streamingText) return '正在生成回答…'
+    if (streamingText) return t('copilotGenerating')
     if (activeWorkers > 0) return t('chatActiveWorkers', { n: activeWorkers })
     return t('thinking')
   }, [wrappingUp, compacting, runningToolList, streamingText, activeWorkers, t])
 
   const orbState: OrbState = isRunning || busy ? 'working' : donePulse ? 'done' : 'idle'
   const showCollapsedLive = !copilot.open && isRunning
-  const quickPrompts = useMemo(() => quickPromptsFor(copilot.attached), [copilot.attached])
+  const quickPrompts = QUICK_PROMPTS[copilot.attached?.kind ?? 'group']
 
   const composerPlaceholder = copilot.viewSessionId
-    ? '当前为只读执行记录，不能直接发消息；点击「返回主对话」向 Orchestrator 提问'
+    ? t('copilotRecordHint')
     : !canSend
-      ? '当前角色仅可查看，无对话权限'
+      ? t('chatReadonly')
       : pastedAttachments.length > 0
-        ? (isRunning ? '补充引导说明或回车发送附件…' : '补充说明或直接回车发送粘贴附件…')
+        ? (isRunning ? t('copilotPasteSteer') : t('copilotPasteSend'))
         : isRunning
-          ? '输入中途引导（Steer）纠偏方向…'
-          : placeholderForContext(copilot.attached)
+          ? t('chatSteerPlaceholder')
+          : t(copilot.attached ? PLACEHOLDERS[copilot.attached.kind] : 'copilotAskGroup')
 
   const handleSubmit = () => {
     if (!canSend) return
@@ -868,8 +831,8 @@ export function CopilotDrawer() {
                           {liveStatusText}
                         </span>
                       ) : (
-                        <span className={styles.headerBadge} title={`模型：${session?.model || activeModel}`}>
-                          {copilot.viewSessionId ? '只读执行记录' : 'Orchestrator'}
+                        <span className={styles.headerBadge} title={`${t('thModel')} · ${session?.model || activeModel}`}>
+                          {copilot.viewSessionId ? t('copilotRecord') : 'Orchestrator'}
                         </span>
                       )}
                     </div>
@@ -911,8 +874,8 @@ export function CopilotDrawer() {
                       <button
                         type="button"
                         className={styles.iconBtn}
-                        title="收起悬浮窗 (Esc)"
-                        aria-label="收起悬浮窗"
+                        title={`${t('copilotCollapse')} (Esc)`}
+                        aria-label={t('copilotCollapse')}
                         onClick={() => {
                           if (copilot.fullscreen) copilot.setFullscreen(false)
                           copilot.closeCopilot()
@@ -942,30 +905,31 @@ export function CopilotDrawer() {
                         <div className={styles.errorBanner} style={{ margin: '16px 0' }}>
                           <span>{errText(copilot.viewSessionId ? viewedQuery.error : activeQuery.error, t)}</span>
                         </div>
-                      ) : rows.length === 0 && !isRunning ? (
+                      ) : rows.length === 0 && !isRunning && !messagesQuery.isError ? (
                         <div className={styles.emptyState}>
                           <div className={styles.emptyHero}>
                             <div className={styles.emptyTitle}>
                               {copilot.attached
-                                ? '已准备就绪，发送提问时自动带入当前页面上下文'
-                                : '围绕当前资产组安全态势随时提问'}
+                                ? t('copilotReady')
+                                : t('copilotGroupIntro')}
                             </div>
                             <div className={styles.emptySub}>
                               {copilot.attached
-                                ? '由 Orchestrator 统一理解你的意图并按需调度后台研判/深度增强会话：可只读追问依据、补充线下核验修订结论，或发起延续排查。'
-                                : '进入任意安全事件、资产、运维待办或总控问题详情时将自动激活环境上下文，也可直接检索全组告警与主机。'}
+                                ? t('copilotReadyHint')
+                                : t('copilotGroupHint')}
                             </div>
                           </div>
                           {canSend && (
                             <div className={styles.quickPrompts}>
-                              {quickPrompts.map(q => (
+                              {quickPrompts.map(promptKey => (
                                 <button
-                                  key={q}
+                                  key={promptKey}
                                   type="button"
                                   className={styles.quickPromptBtn}
                                   disabled={busy}
-                                  title="点击填入输入框，可编辑后再发送"
+                                  title={t('copilotFill')}
                                   onClick={() => {
+                                    const q = t(promptKey)
                                     copilot.setDraft(q)
                                     requestAnimationFrame(() => {
                                       const el = textareaRef.current
@@ -975,7 +939,7 @@ export function CopilotDrawer() {
                                     })
                                   }}
                                 >
-                                  <span>{q}</span>
+                                  <span>{t(promptKey)}</span>
                                   <EditOutlined className={styles.quickPromptArrow} style={{ fontSize: 11.5 }} />
                                 </button>
                               ))}
@@ -999,7 +963,9 @@ export function CopilotDrawer() {
                         </div>
                       ) : (
                         <>
+                          {omitted > 0 && <Alert type="info" title={t('chatRecentOnly', { n: history.length })} />}
                           <ChatConversation rows={rows} hosts={hosts} sessionId={sessionId} />
+                          {messagesQuery.isError && <LoadError error={messagesQuery.error} onRetry={() => void messagesQuery.refetch()} />}
                           {isRunning && streamingText && (
                             <div className={styles.streamingWrap}>
                               <Markdown text={streamingText} />
@@ -1068,17 +1034,17 @@ export function CopilotDrawer() {
                       <button
                         type="button"
                         className={styles.pasteChipMain}
-                        title="点击预览或收起粘贴原文"
+                        title={t('copilotPreview')}
                         onClick={() => setPreviewPasteId(prev => (prev === att.id ? null : att.id))}
                       >
                         <FileTextOutlined style={{ fontSize: 11 }} />
                         <span className={styles.pasteChipTitle}>{att.title}</span>
-                        <span className={styles.pasteChipMeta}>{att.lineCount}行 · {formatCharCount(att.charCount)}</span>
+                        <span className={styles.pasteChipMeta}>{t('copilotPasteCount', { lines: att.lineCount, chars: att.charCount >= 1000 ? `${(att.charCount / 1000).toFixed(1)}K` : att.charCount })}</span>
                       </button>
                       <button
                         type="button"
                         className={styles.attachChipRemove}
-                        aria-label={`移除粘贴附件 ${att.title}`}
+                        aria-label={t('copilotRemovePaste', { name: att.title })}
                         onClick={() => {
                           setPastedAttachments(prev => prev.filter(x => x.id !== att.id))
                           setPreviewPasteId(prev => (prev === att.id ? null : prev))
@@ -1109,8 +1075,8 @@ export function CopilotDrawer() {
               <CopilotOrb
                 state={orbState}
                 reduced={reduced}
-                title={copilot.open ? '收起 AI Copilot' : isRunning ? '运行中 — 点击展开查看进度' : '展开 AI Copilot'}
-                ariaLabel={copilot.open ? '收起 AI Copilot' : 'AI Copilot'}
+                title={copilot.open ? t('copilotCollapse') : isRunning ? t('copilotRunning') : t('copilotOpenTooltip')}
+                ariaLabel={copilot.open ? t('copilotCollapse') : 'AI Copilot'}
                 ariaExpanded={copilot.open}
                 onClick={() => {
                   if (copilot.open) {
@@ -1127,7 +1093,7 @@ export function CopilotDrawer() {
                   <button
                     type="button"
                     className={styles.collapsedLiveBtn}
-                    title="点击展开查看实时排查进度"
+                    title={t('copilotExpandLive')}
                     onClick={() => copilot.openCopilot()}
                   >
                     <span className={styles.shimmerText}>{liveStatusText}</span>
@@ -1167,10 +1133,10 @@ export function CopilotDrawer() {
                     animate={{ opacity: 1, scale: 1 }}
                     exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.94 }}
                     transition={{ duration: 0.14 }}
-                    title={`当前焦点：${formatChipLabel(copilot.attached)}（首次提问懒注入一次，不重复消耗缓存）`}
+                    title={t('copilotFocus', { label: formatChipLabel(copilot.attached, t) })}
                   >
                     <PaperClipOutlined style={{ fontSize: 10.5 }} />
-                    <span className={styles.attachChipLabel}>{formatChipLabel(copilot.attached)}</span>
+                    <span className={styles.attachChipLabel}>{formatChipLabel(copilot.attached, t)}</span>
                     <button
                       type="button"
                       className={styles.attachChipRemove}
@@ -1192,7 +1158,7 @@ export function CopilotDrawer() {
                     onClick={copilot.reattachContext}
                   >
                     <PaperClipOutlined style={{ fontSize: 10 }} />
-                    <span>关联</span>
+                    <span>{t('copilotReattach')}</span>
                   </motion.button>
                 ) : null}
               </AnimatePresence>

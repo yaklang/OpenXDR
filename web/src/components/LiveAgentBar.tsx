@@ -220,7 +220,7 @@ export function LiveAgentBar() {
               {snap.runs.length === 0 ? (
                 <div className={styles.popEmpty}>
                   <span className={styles.popEmptyTitle}>{t('aiLiveEmpty')}</span>
-                  <span className={styles.popEmptySub}>事件自动研判、异步深度增强、定时巡检与 Copilot 执行时将在此实时呈现</span>
+                  <span className={styles.popEmptySub}>{t('aiLiveEmptyHint')}</span>
                 </div>
               ) : (
                 <>
@@ -326,7 +326,7 @@ export function LiveAgentBar() {
             <div className={styles.popFooter}>
               <span>
                 {working && primary && primaryProg
-                  ? `${solarisLabel} · 焦点第 ${primaryProg.done}/${primaryProg.total} 步`
+                  ? `${solarisLabel} · ${t('workerProgressRatio', { done: primaryProg.done, total: primaryProg.total })}`
                   : working && taskRuns.length > 0
                     ? `${solarisLabel} · ${t('aiLiveTasksRunning', { n: taskRuns.length })}`
                     : `${solarisLabel} · ${sseState === 'live' ? t('aiLiveConnected') : t('aiLiveReconnecting')}`}

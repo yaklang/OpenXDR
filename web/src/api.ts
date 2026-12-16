@@ -1858,6 +1858,26 @@ const normalizeMessage = (m: SessionMessage): SessionMessage => {
 export const fetchSessionMessages = async (id: string, afterSeq = 0) =>
   (await get<SessionMessage[]>(`/api/agent-sessions/${id}/messages${afterSeq ? `?afterSeq=${afterSeq}` : ''}`)).map(normalizeMessage)
 
+// 服务端按 seq 升序每页最多返回 1000 条。追到末页后只保留最近一页，后续刷新从末条续取。
+export interface SessionHistory {
+  items: SessionMessage[]
+  total: number
+}
+
+export async function fetchSessionHistory(id: string, previous: SessionHistory | undefined, signal: AbortSignal): Promise<SessionHistory> {
+  const limit = 1000
+  let history = previous ?? { items: [], total: 0 }
+  for (;;) {
+    const after = history.items.at(-1)?.seq ?? 0
+    const page = await fetchSessionMessages(id, after)
+    signal.throwIfAborted()
+    if (!page.length) return history
+    if (!(page[page.length - 1].seq > after)) throw new Error('会话消息序号未递增')
+    history = { items: history.items.concat(page).slice(-limit), total: history.total + page.length }
+    if (page.length < limit) return history
+  }
+}
+
 // 发消息只是让后台开跑：会话切到 running 就返回，运行不随页面走；进度靠轮询会话与消息
 export interface AttachedContext {
   kind: 'incident' | 'finding' | 'asset' | 'question' | 'task_run'

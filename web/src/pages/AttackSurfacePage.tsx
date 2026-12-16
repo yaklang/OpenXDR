@@ -271,7 +271,7 @@ function ServiceDrawer({ service: e, groupId, onClose }: { service: ExposedServi
       t('investigateServicePrompt', {
         host: e.hostname, id: e.assetId, port, addrs: e.addrs.join(', '), process: e.process || '-', level, peers: (e.peers ?? []).join(', ') || '-',
       }),
-      { kind: 'asset', id: e.assetId, label: `资产 · ${e.hostname}` },
+      { kind: 'asset', id: e.assetId, label: e.hostname },
     )
   }
   const save = async (body: { name: string; note?: string; risk?: string }) => {

@@ -159,7 +159,7 @@ export function AssetsPage() {
   const handTo = () => {
     if (!pickedGroup || picked.length === 0) return
     const attached = picked.length === 1
-      ? { kind: 'asset' as const, id: picked[0].id, label: `资产 · ${picked[0].hostname}` }
+      ? { kind: 'asset' as const, id: picked[0].id, label: picked[0].hostname }
       : null
     handoff.start(
       pickedGroup,

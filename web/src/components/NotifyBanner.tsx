@@ -60,8 +60,8 @@ export function NotifyBanner() {
         <button
           type="button"
           className={styles.dismissBtn}
-          title="本次会话暂不提示"
-          aria-label="本次会话暂不提示"
+          title={t('notifyDismissSession')}
+          aria-label={t('notifyDismissSession')}
           onClick={dismiss}
         >
           <CloseOutlined style={{ fontSize: 11 }} />

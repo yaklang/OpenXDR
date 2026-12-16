@@ -217,7 +217,7 @@ export function AIKnowledgeSettings() {
               size="small"
               value={policyMode}
               onChange={v => setPolicyMode(v as 'edit' | 'preview')}
-              options={[{ value: 'edit', label: 'Markdown' }, { value: 'preview', label: '预览' }]}
+              options={[{ value: 'edit', label: 'Markdown' }, { value: 'preview', label: t('skillPreview') }]}
             />
             <Button
               type="primary"
@@ -252,7 +252,7 @@ export function AIKnowledgeSettings() {
 
         <div className={styles.kbEditorFoot}>
           <span>{t('policyL0Notice')}</span>
-          {globalPolicy && <span>最近更新：{globalPolicy.updated_by} · {fmtTime(globalPolicy.updated_at)}</span>}
+          {globalPolicy && <span>{t('skillUpdatedBy')} {globalPolicy.updated_by} · {fmtTime(globalPolicy.updated_at)}</span>}
         </div>
       </div>
 
@@ -277,7 +277,7 @@ export function AIKnowledgeSettings() {
                 name: '',
                 description: '',
                 whenToUse: '',
-                markdown: '# 排查手册\n\n## 步骤\n1. ',
+                markdown: t('skillExampleBody'),
               })
               setCreateOpen(true)
             }}
@@ -290,7 +290,7 @@ export function AIKnowledgeSettings() {
           <Alert
             type="warning"
             showIcon
-            title={`SkillLoader 诊断（${skillsQuery.data.diagnostics.length}）`}
+            title={t('skillDiagnostics', { n: skillsQuery.data.diagnostics.length })}
             description={skillsQuery.data.diagnostics.map((d, i) => <div key={i}>{d.skillId}: {d.message}</div>)}
           />
         )}
@@ -308,7 +308,7 @@ export function AIKnowledgeSettings() {
                   size="small"
                   allowClear
                   prefix={<SearchOutlined style={{ color: 'var(--ant-color-text-tertiary)' }} />}
-                  placeholder="筛选 Skill ID 或名称…"
+                  placeholder={t('skillFilter')}
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                 />
@@ -316,7 +316,7 @@ export function AIKnowledgeSettings() {
               <div className={styles.kbListScroll}>
                 {builtinSkills.length > 0 && (
                   <>
-                    <div className={styles.kbGroupLabel}>L2 内置领域技能（{builtinSkills.length}）</div>
+                    <div className={styles.kbGroupLabel}>{t('skillBuiltins', { n: builtinSkills.length })}</div>
                     {builtinSkills.map(s => (
                       <button
                         key={s.id}
@@ -336,7 +336,7 @@ export function AIKnowledgeSettings() {
                 )}
                 {customSkills.length > 0 && (
                   <>
-                    <div className={styles.kbGroupLabel}>L3 自定义技能（{customSkills.length}）</div>
+                    <div className={styles.kbGroupLabel}>{t('skillCustoms', { n: customSkills.length })}</div>
                     {customSkills.map(s => (
                       <button
                         key={s.id}
@@ -371,7 +371,7 @@ export function AIKnowledgeSettings() {
                     </div>
                     <Space size={8} wrap>
                       <Space size={6}>
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>启用</Typography.Text>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('skillEnabled')}</Typography.Text>
                         <Switch
                           size="small"
                           checked={!!activeSkill.enabled}
@@ -383,10 +383,10 @@ export function AIKnowledgeSettings() {
                         size="small"
                         value={skillViewMode}
                         onChange={v => setSkillViewMode(v as 'edit' | 'preview')}
-                        options={[{ value: 'edit', label: 'Markdown' }, { value: 'preview', label: '预览' }]}
+                        options={[{ value: 'edit', label: 'Markdown' }, { value: 'preview', label: t('skillPreview') }]}
                       />
                       <Button size="small" icon={<UploadOutlined />} onClick={() => fileInputRef.current?.click()}>
-                        导入
+                        {t('skillImportFile')}
                       </Button>
                       <input
                         ref={fileInputRef}
@@ -400,12 +400,12 @@ export function AIKnowledgeSettings() {
                         }}
                       />
                       {activeSkill.builtin ? (
-                        <Popconfirm title="确认恢复该内置 Skill 为平台默认模板？" onConfirm={() => resetSkillMut.mutate(activeSkill.id)}>
-                          <Button size="small" icon={<ReloadOutlined />} loading={resetSkillMut.isPending}>重置</Button>
+                        <Popconfirm title={t('skillRestoreAsk')} onConfirm={() => resetSkillMut.mutate(activeSkill.id)}>
+                          <Button size="small" icon={<ReloadOutlined />} loading={resetSkillMut.isPending}>{t('skillRestore')}</Button>
                         </Popconfirm>
                       ) : (
-                        <Popconfirm title={`确认删除自定义 Skill「${activeSkill.skill_id}」？`} onConfirm={() => deleteSkillMut.mutate(activeSkill.id)}>
-                          <Button size="small" danger icon={<DeleteOutlined />} loading={deleteSkillMut.isPending}>删除</Button>
+                        <Popconfirm title={t('skillDeleteAsk', { id: activeSkill.skill_id })} onConfirm={() => deleteSkillMut.mutate(activeSkill.id)}>
+                          <Button size="small" danger icon={<DeleteOutlined />} loading={deleteSkillMut.isPending}>{t('del')}</Button>
                         </Popconfirm>
                       )}
                       <Button
@@ -423,15 +423,15 @@ export function AIKnowledgeSettings() {
 
                   <div className={styles.kbMetaBar}>
                     <div className={styles.kbMetaField}>
-                      <span className={styles.kbMetaLabel}>显示名称</span>
+                      <span className={styles.kbMetaLabel}>{t('skillDisplay')}</span>
                       <Input size="small" value={draftName} onChange={e => setDraftName(e.target.value)} />
                     </div>
                     <div className={styles.kbMetaField}>
-                      <span className={styles.kbMetaLabel}>适用场景与说明</span>
+                      <span className={styles.kbMetaLabel}>{t('skillPurpose')}</span>
                       <Input size="small" value={draftDesc} onChange={e => setDraftDesc(e.target.value)} />
                     </div>
                     <div className={styles.kbMetaField}>
-                      <span className={styles.kbMetaLabel}>触发时机（when_to_use）</span>
+                      <span className={styles.kbMetaLabel}>{t('skillWhen')}</span>
                       <Input size="small" value={draftWhen} onChange={e => setDraftWhen(e.target.value)} />
                     </div>
                   </div>
@@ -451,12 +451,12 @@ export function AIKnowledgeSettings() {
 
                   <div className={styles.kbEditorFoot}>
                     <span>{t('skillsHint')}</span>
-                    <span>最近更新：{activeSkill.updated_by} · {fmtTime(activeSkill.updated_at)}</span>
+                    <span>{t('skillUpdatedBy')} {activeSkill.updated_by} · {fmtTime(activeSkill.updated_at)}</span>
                   </div>
                 </>
               ) : (
                 <div className={styles.panelBody} style={{ margin: 'auto' }}>
-                  <Typography.Text type="secondary">请从左侧选择一项 Skill 进行编辑或新建自定义 Skill</Typography.Text>
+                  <Typography.Text type="secondary">{t('skillSelect')}</Typography.Text>
                 </div>
               )}
             </section>
@@ -477,24 +477,24 @@ export function AIKnowledgeSettings() {
           <Form.Item
             name="skillId"
             label="Skill ID"
-            rules={[{ required: true, message: '请输入合法路径格式，如 custom/my-playbook' }]}
+            rules={[{ required: true, message: t('skillPathHint') }]}
           >
             <Input placeholder="custom/internal-bastion" />
           </Form.Item>
-          <Form.Item name="name" label="名称" rules={[{ required: true }]}>
-            <Input placeholder="内部堡垒机排查手册" />
+          <Form.Item name="name" label={t('skillName')} rules={[{ required: true }]}>
+            <Input placeholder={t('skillExample')} />
           </Form.Item>
-          <Form.Item name="description" label="简短描述">
-            <Input placeholder="简述该技能解决什么问题" />
+          <Form.Item name="description" label={t('skillDescription')}>
+            <Input placeholder={t('skillDescriptionHint')} />
           </Form.Item>
-          <Form.Item name="whenToUse" label="触发时机（when_to_use）">
-            <Input placeholder="当事件涉及堡垒机跳转或特定发布流水线时按需加载" />
+          <Form.Item name="whenToUse" label={t('skillWhen')}>
+            <Input placeholder={t('skillWhenHint')} />
           </Form.Item>
           <Form.Item
             name="markdown"
             label={
               <Space size={8}>
-                <span>SKILL.md 正文</span>
+                <span>{t('skillBody')}</span>
                 <label style={{ cursor: 'pointer', fontWeight: 400 }}>
                   <Tag icon={<UploadOutlined />} color="processing">{t('skillImportFile')}</Tag>
                   <input
@@ -510,7 +510,7 @@ export function AIKnowledgeSettings() {
                 </label>
               </Space>
             }
-            rules={[{ required: true, message: '请填写 SKILL.md 内容' }]}
+            rules={[{ required: true, message: t('skillBodyRequired') }]}
           >
             <Input.TextArea autoSize={{ minRows: 10, maxRows: 20 }} className="mono" />
           </Form.Item>

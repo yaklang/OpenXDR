@@ -1,9 +1,10 @@
 import { Spin } from 'antd'
 import { LoadError } from '../components/LoadError'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { fetchGroups, fetchMe, logout, Unauthorized, type GroupRow, type Me } from '../api'
 import { resetLiveAgents } from './liveAgents'
+import { clearRecent } from './recent'
 
 // 登录用户与当前组。组是授权与纳管的单位：对话、审批、报告都在当前组里看
 interface Session {
@@ -17,6 +18,14 @@ interface Session {
 }
 
 const SessionContext = createContext<Session | null>(null)
+
+// 主动登出和会话过期共用清理逻辑，保留语言、主题等界面偏好。
+export function clearSession(client: QueryClient) {
+  client.removeQueries({ predicate: query => query.queryKey[0] !== 'me' })
+  client.setQueryData(['me'], null)
+  resetLiveAgents()
+  clearRecent()
+}
 
 export function SessionProvider({ me, children }: { me: Me; children: ReactNode }) {
   const client = useQueryClient()
@@ -37,9 +46,7 @@ export function SessionProvider({ me, children }: { me: Me; children: ReactNode 
 
   const signOut = async () => {
     await logout()
-    client.removeQueries({ predicate: query => query.queryKey[0] !== 'me' })
-    client.setQueryData(['me'], null)
-    resetLiveAgents()
+    clearSession(client)
   }
 
   if (groupsQuery.isPending) return <Spin fullscreen />

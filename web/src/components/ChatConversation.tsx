@@ -9,15 +9,15 @@ import {
   PaperClipOutlined,
 } from '@ant-design/icons'
 import { App, Button, Drawer, Space, Typography } from 'antd'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { downloadAgentPdf, reportHtmlUrl, type AgentReport, type ContentPart, type PiMessage } from '../api'
 import { useI18n } from '../i18n'
 import { ArtifactDrawer } from './ArtifactDrawer'
-import { Markdown } from './Markdown'
+import { Markdown } from './LazyMarkdown'
 import { errText, fmtTime } from './format'
 import styles from './ChatConversation.module.css'
 
-export interface ChatRow { message: PiMessage; at?: string }
+export interface ChatRow { message: PiMessage; at?: string; seq?: number }
 
 type ToolCallPart = Extract<ContentPart, { type: 'toolCall' }>
 type ToolResult = Extract<PiMessage, { role: 'toolResult' }>
@@ -93,12 +93,12 @@ function toolDisplayLabel(c: ToolCallPart, hosts: Record<string, string>, t: Ret
     case 'ask_controller':
       return t('toolAskController')
     case 'inspect_entity_sessions':
-      return '检视关联 AI 会话与研判版本'
+      return t('toolInspectSessions')
     case 'dispatch_entity_session':
-      if (args.mode === 'probe') return '只读追问原研判会话'
-      if (args.mode === 'followup') return '原地唤醒研判修订结论'
-      if (args.mode === 'fork_explore') return '零拷贝分叉延续排查'
-      return '调度关联 AI 会话'
+      if (args.mode === 'probe') return t('toolProbeSession')
+      if (args.mode === 'followup') return t('toolFollowUpSession')
+      if (args.mode === 'fork_explore') return t('toolForkSession')
+      return t('toolDispatchSession')
     case 'track':
       return t(
         args.status === 'resolved'
@@ -227,7 +227,7 @@ function ExecChain({ calls, results, hosts, sessionId, onPreview, onOpenArtifact
 }
 
 // 解析 Copilot 懒注入的上下文前缀，前端气泡仅以轻量标签提示，避免原始上下文元数据刷屏
-function splitUserPrompt(raw: string): { contextLabel?: string; body: string } {
+function splitUserPrompt(raw: string, t: ReturnType<typeof useI18n>['t']): { contextLabel?: string; body: string } {
   const ctxMarker = '\n\n【用户问题】\n'
   if (raw.startsWith('[Attached XDR Context · ')) {
     const endHeader = raw.indexOf(']')
@@ -244,7 +244,7 @@ function splitUserPrompt(raw: string): { contextLabel?: string; body: string } {
     const idx = raw.indexOf(forkMarker)
     if (idx > 0) {
       return {
-        contextLabel: '已继承原研判交接摘要',
+        contextLabel: t('copilotInherited'),
         body: raw.slice(idx + forkMarker.length),
       }
     }
@@ -253,7 +253,7 @@ function splitUserPrompt(raw: string): { contextLabel?: string; body: string } {
 }
 
 // Sentinel 风格高密度对话流：右侧克制用户胶囊 + 左侧无边框正文 Markdown + 紧致可折叠工具轨迹
-export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; hosts: Record<string, string>; sessionId?: string }) {
+export const ChatConversation = memo(function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; hosts: Record<string, string>; sessionId?: string }) {
   const { t } = useI18n()
   const [preview, setPreview] = useState<ToolCallPart | null>(null)
   const [artifactRef, setArtifactRef] = useState<string | null>(null)
@@ -266,17 +266,17 @@ export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; 
 
   return (
     <div className={styles.stream}>
-      {rows.map(({ message: m, at }, i) => {
+      {rows.map(({ message: m, at, seq }) => {
         if (m.role === 'toolResult') return null
         if (m.role === 'user') {
           const rawText = textOf(m.content)
-          const parsed = splitUserPrompt(rawText)
+          const parsed = splitUserPrompt(rawText, t)
           return (
-            <div key={i} className={styles.userRow}>
+            <div key={seq ?? 'pending'} className={styles.userRow}>
               {parsed.contextLabel && (
                 <span className={styles.attachTag}>
                   <PaperClipOutlined style={{ fontSize: 10 }} />
-                  <span>已附着上下文 · {parsed.contextLabel}</span>
+                  <span>{t('copilotAttachedLabel')} · {parsed.contextLabel}</span>
                 </span>
               )}
               <div className={styles.userBubble}>{parsed.body}</div>
@@ -292,7 +292,7 @@ export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; 
         const calls = parts.filter((p): p is ToolCallPart => p?.type === 'toolCall')
         const fullText = texts.map(p => p.text).join('\n\n')
         return (
-          <div key={i} className={styles.assistantRow}>
+          <div key={seq} className={styles.assistantRow}>
             {calls.length > 0 && (
               <ExecChain
                 calls={calls}
@@ -323,4 +323,4 @@ export function ChatConversation({ rows, hosts, sessionId }: { rows: ChatRow[]; 
       <ArtifactDrawer sessionId={sessionId} artifactRef={artifactRef} onClose={() => setArtifactRef(null)} />
     </div>
   )
-}
+})

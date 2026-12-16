@@ -187,7 +187,7 @@ export function FindingsPage() {
   useCopilotContext(activeFinding ? {
     kind: 'finding',
     id: activeFinding.id,
-    label: `待办 · ${activeFinding.hostname ? `${activeFinding.hostname} · ` : ''}${activeFinding.title}`,
+    label: t('handoffFindingTitle', { title: activeFinding.hostname ? `${activeFinding.hostname} · ${activeFinding.title}` : activeFinding.title }),
     groupId: activeFinding.groupId,
   } : null)
   const selectable = (f: FindingRow) => canAct(f.groupId) || (f.status === 'open' && canChat(f.groupId))
