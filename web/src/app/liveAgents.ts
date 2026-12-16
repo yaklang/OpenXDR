@@ -23,6 +23,7 @@ export type LiveConnectionState = 'connecting' | 'live' | 'reconnecting'
 
 let currentSnapshot: LiveAgentsSnapshot = EMPTY_LIVE_AGENTS
 let currentConnection: LiveConnectionState = 'connecting'
+const runsById = new Map<string, TelemetryRun>()
 const listeners = new Set<() => void>()
 
 function notify(): void {
@@ -34,6 +35,11 @@ export function publishLiveAgentsSnapshot(next: LiveAgentsSnapshot): void {
     ...next,
     solarisVersion: next.solarisVersion || currentSnapshot.solarisVersion,
     runs: Array.isArray(next.runs) ? next.runs : [],
+  }
+  runsById.clear()
+  for (const run of currentSnapshot.runs) {
+    if (run.entityId) runsById.set(run.entityId, run)
+    if (run.sessionId) runsById.set(run.sessionId, run)
   }
   notify()
 }
@@ -47,6 +53,7 @@ export function publishLiveConnection(next: LiveConnectionState): void {
 // 登出或订阅方卸载时清空，避免换账号后短暂看到上一个账号的运行态
 export function resetLiveAgents(): void {
   currentSnapshot = EMPTY_LIVE_AGENTS
+  runsById.clear()
   currentConnection = 'connecting'
   notify()
 }
@@ -72,6 +79,14 @@ export function useLiveAgentsSnapshot(): LiveAgentsSnapshot {
 
 export function useLiveConnection(): LiveConnectionState {
   return useSyncExternalStore(subscribe, getConnection, getConnection)
+}
+
+// 只有运行中的任务卡片订阅自己的会话。断线时忽略旧快照，让卡片恢复轮询。
+export function useLiveTaskRun(sessionId: string | null) {
+  const getRun = () => currentConnection === 'live' && sessionId
+    ? runsById.get(sessionId) ?? runsById.get(`chat-${sessionId}`)
+    : undefined
+  return useSyncExternalStore(subscribe, getRun, getRun)
 }
 
 export function isScheduledTaskRun(run: TelemetryRun): boolean {

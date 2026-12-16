@@ -7,10 +7,10 @@ import { App, Avatar, Button, Card, Col, Empty, Flex, Form, Modal, Row, Segmente
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   fetchAssets, fetchSessionMessages, fetchTaskRuns, fetchTasks, runTask, setTaskGroup, updateTask,
-  type SessionMessage, type TaskCategory, type TaskRow, type TaskRunRow, type TelemetryRun,
+  type SessionMessage, type TaskCategory, type TaskRow, type TaskRunRow,
 } from '../api'
 import { useCopilotContext } from '../app/copilot'
-import { buildTelemetrySegments, shortModel, useLiveAgentsSnapshot, useLiveConnection } from '../app/liveAgents'
+import { buildTelemetrySegments, shortModel, useLiveTaskRun } from '../app/liveAgents'
 import { SessionRecordLink } from '../components/SessionRecordLink'
 import { useSession } from '../app/session'
 import { Ago } from '../components/Ago'
@@ -109,15 +109,15 @@ function useActivities(sessionId: string | null, hosts: Record<string, string>, 
 }
 
 // 在岗：直接承接实时 Solaris 遥测（分段进度条、任务看板、当前动作、并行子专家与近期工具步骤），无实时帧时降级回放消息流
-function OnDuty({ run, liveRun, groupName, hosts, now }: {
+function OnDuty({ run, groupName, hosts, now }: {
   run: TaskRunRow
-  liveRun?: TelemetryRun
   groupName: string
   hosts: Record<string, string>
   now: number
 }) {
   const { t } = useI18n()
   const { token } = theme.useToken()
+  const liveRun = useLiveTaskRun(run.sessionId)
   const acts = useActivities(run.sessionId, hosts, !!liveRun)
   const recentActs = acts.slice(-5).reverse()
   const prog = useMemo(() => (liveRun ? buildTelemetrySegments(liveRun) : null), [liveRun])
@@ -310,11 +310,10 @@ function Runs({ runs, loading }: { runs: TaskRunRow[]; loading: boolean }) {
 }
 
 // 一位 AI 员工：头像在岗时会呼吸，下面是此刻在做什么，或者上一班的结果与下一次上班的时间
-function Worker({ task, busy, hosts, liveRuns, onToggle, onGroup, onRun, onEdit }: {
+function Worker({ task, busy, hosts, onToggle, onGroup, onRun, onEdit }: {
   task: TaskRow
   busy: boolean
   hosts: Record<string, string>
-  liveRuns: Record<string, TelemetryRun>
   onToggle: (enabled: boolean) => void
   onGroup: (enabled: boolean | null) => void
   onRun: () => void
@@ -398,7 +397,6 @@ function Worker({ task, busy, hosts, liveRuns, onToggle, onGroup, onRun, onEdit 
         <OnDuty
           key={r.id}
           run={r}
-          liveRun={r.sessionId ? (liveRuns[r.sessionId] ?? liveRuns[`chat-${r.sessionId}`]) : undefined}
           hosts={hosts}
           now={now}
           groupName={groups.find(g => g.id === r.groupId)?.name ?? ''}
@@ -437,19 +435,6 @@ export function TasksPage() {
     .filter(task => (category === 'all' || task.category === category) && (!onlyEnabled || enabledIn(task, group?.id)))
     .sort((a, b) => Number(enabledIn(b, group?.id)) - Number(enabledIn(a, group?.id)))
   const { data: hosts = {} } = useQuery({ queryKey: ['assets'], queryFn: () => fetchAssets(), select: as => Object.fromEntries(as.map(a => [a.id, a.hostname])) })
-  const liveSnap = useLiveAgentsSnapshot()
-  const liveConn = useLiveConnection()
-  // 实时连接不在线时快照可能已过期，不再当实时帧用，任务卡片退回消息流回放（恢复轮询）
-  const liveRuns = useMemo(() => {
-    const map: Record<string, TelemetryRun> = {}
-    if (liveConn !== 'live') return map
-    for (const run of liveSnap.runs) {
-      if (run.entityId) map[run.entityId] = run
-      if (run.sessionId) map[run.sessionId] = run
-    }
-    return map
-  }, [liveSnap.runs, liveConn])
-
   const perform = async (id: string, action: () => Promise<void>) => {
     if (pending.current.has(id)) return false
     pending.current.add(id)
@@ -506,7 +491,7 @@ export function TasksPage() {
           <Row gutter={[20, 20]}>
             {tasks.map(task => (
               <Col key={task.id} xs={24} lg={12}>
-                <Worker task={task} hosts={hosts} liveRuns={liveRuns} busy={busy.includes(task.id)}
+                <Worker task={task} hosts={hosts} busy={busy.includes(task.id)}
                   onToggle={enabled => update(task.id, { enabled })} onRun={() => runNow(task.id)}
                   onGroup={enabled => group && toggleGroup(task.id, group.id, enabled)}
                   onEdit={() => { form.setFieldsValue({ schedule: task.customSchedule ?? task.schedule }); setEditing(task) }} />
