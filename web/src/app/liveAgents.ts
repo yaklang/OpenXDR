@@ -104,7 +104,7 @@ export function buildTelemetrySegments(run: TelemetryRun): {
           : 'pending',
     )
     const done = segs.filter(s => s === 'done').length
-    if (!segs.includes('active') && done < segs.length) segs[done] = 'active'
+    if (!segs.includes('active') && done < segs.length) segs[segs.indexOf('pending')] = 'active'
     return { segments: segs, done, total: segs.length, hasBoard: true, items }
   }
   const steps = run.steps ?? []
