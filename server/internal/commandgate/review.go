@@ -38,6 +38,9 @@ var hardDeny = []struct {
 		`(?:^|[\s;&|(\x60'"\\/])(?:sc(?:\.exe)?\s+(?:\\\\\S+\s+)?(?:stop|delete|config)\b|net(?:\.exe)?\s+stop\b)[^;&|\n]*openxdr|` +
 		cmdPos + `(?:pkill|killall|taskkill)\b[^;&|\n]*openxdr|` + cmdPos + `rm\b[^;&|\n]*(?:/usr/local/bin/openxdr|/var/lib/openxdr|/etc/systemd/system/openxdr|[\s"'=](?:\./)?(?:usr/local/bin/openxdr|var/lib/openxdr|etc/systemd/system/openxdr))|` +
 		`(?:Stop|Remove)-Service\b[^;&|\n]*openxdr|` +
+		// Windows agent 是计划任务「OpenXDR Agent」：结束、删除、改动或禁用任务，按名字结束进程，含管道写法
+		`schtasks(?:\.exe)?\s+(?:[^;&|\n]*\s)?/(?:end|delete|change)\b[^;&|\n]*openxdr|schtasks(?:\.exe)?\s[^;&|\n]*openxdr[^;&|\n]*\s/(?:end|delete|change)\b|` +
+		`(?:(?:Stop|Unregister|Disable)-ScheduledTask|Stop-Process)\b[^;&|\n]*openxdr|openxdr[^;&\n]*\|\s*(?:(?:Stop|Unregister|Disable)-ScheduledTask|Stop-Process)\b|` +
 		// 安装时留在主机上的卸载脚本与平台下载的那份：怎么调用都算（sh 路径、直接执行、& "路径"、切目录后执行、curl | sh）
 		`openxdr-agent-uninstall|openxdr[^;&|\n]*uninstall\.ps1|(?:^|[\s;&|"'])\.[\\/]+uninstall\.ps1|/api/enroll/uninstall\.(?:sh|ps1)`)},
 	{"关机或重启", regexp.MustCompile(`(?i)` + cmdPos + `(?:shutdown|reboot|poweroff|halt)\b|` + cmdPos + `(?:tel)?init\s+[06]\b|` +

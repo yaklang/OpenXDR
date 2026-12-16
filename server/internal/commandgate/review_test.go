@@ -114,6 +114,15 @@ func TestHardDenied(t *testing.T) {
 		`sc.exe \\host stop openxdr`,
 		`C:\Windows\System32\sc.exe stop openxdr-agent`,
 		`cd "C:\Program Files\OpenXDR"; & .\uninstall.ps1 -Force`,
+		// Windows agent 以计划任务运行
+		`schtasks /end /tn "OpenXDR Agent"`,
+		`schtasks.exe /tn "OpenXDR Agent" /delete /f`,
+		`schtasks /change /tn "OpenXDR Agent" /disable`,
+		`Stop-ScheduledTask -TaskName 'OpenXDR Agent'`,
+		`Unregister-ScheduledTask -TaskName 'OpenXDR Agent' -Confirm:$false`,
+		`Get-ScheduledTask -TaskName 'OpenXDR Agent' | Disable-ScheduledTask`,
+		`Stop-Process -Name openxdr-agent -Force`,
+		`powershell -c "Get-Process openxdr-agent | Stop-Process -Force"`,
 	}
 	for _, cmd := range denied {
 		if hardDenied(cmd) == "" {
@@ -141,6 +150,10 @@ func TestHardDenied(t *testing.T) {
 		"cp /etc/sudoers.d/90-cloud /root/backup/ && visudo -cf /etc/sudoers.d/90-cloud",
 		"df -h /",
 		"Get-Service OpenXDRAgent",
+		`schtasks /query /tn "OpenXDR Agent" /v`,
+		`Get-ScheduledTask -TaskName 'OpenXDR Agent' | Get-ScheduledTaskInfo`,
+		`Get-Process openxdr-agent | Select-Object Id,StartTime`,
+		`Get-Process openxdr-agent; Stop-Process -Id 4242`,
 		// 删普通文件与回收缓存不再硬拒绝，交 AI 审计员评审（默认名单 fileDeny）
 		"rm -rf /tmp/openxdr-test-xyz",
 		"rm /tmp/kei-bt/backtest",
