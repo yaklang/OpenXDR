@@ -119,7 +119,7 @@ export function IncidentDetailPage() {
   // 进入事件详情页时自动激活底部 Orchestrator Copilot 的环境附件胶囊（如「严重 · web-prod-01 +1」）
   const copilotContext = (() => {
     if (!inc) return null
-    const sevText = inc.severity >= 5 ? '严重' : inc.severity === 4 ? '高危' : inc.severity === 3 ? '中危' : inc.severity === 2 ? '低危' : '信息'
+    const sevText = t(inc.severity >= 5 ? 'sev5' : inc.severity === 4 ? 'sev4' : inc.severity === 3 ? 'sev3' : inc.severity === 2 ? 'sev2' : 'sev1')
     const hosts = [...new Set(inc.alerts.map(a => a.hostname).filter(Boolean) as string[])]
     const target = hosts.length > 0
       ? (hosts.length > 1 ? `${hosts[0]} +${hosts.length - 1}` : hosts[0])

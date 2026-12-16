@@ -335,7 +335,7 @@ function Worker({ task, busy, hosts, onToggle, onGroup, onRun, onEdit }: {
   const working = runs.filter(r => r.status === 'running')
   const last = runs.find(r => r.status !== 'running')
   const focusSessionId = showRuns ? ((working[0] ?? last)?.sessionId ?? null) : null
-  useCopilotContext(focusSessionId ? { kind: 'task_run', id: focusSessionId, label: `任务 · ${name}` } : null)
+  useCopilotContext(focusSessionId ? { kind: 'task_run', id: focusSessionId, label: `${t('navTasks')} · ${name}` } : null)
   const now = useNow(working.length > 0)
   const spec = task.customSchedule ?? task.schedule
   // 各组开跑时间按组错峰；选了组看本组的，没选看最早的

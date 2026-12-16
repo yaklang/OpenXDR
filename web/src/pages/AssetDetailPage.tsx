@@ -376,7 +376,7 @@ function AssetDetail() {
     setGroupId(asset.groupId)
     copilot.openCopilot({
       sessionId: null,
-      attached: { kind: 'asset', id: asset.id, label: `资产 · ${asset.hostname}` },
+      attached: { kind: 'asset', id: asset.id, label: asset.hostname },
       prompt: t('investigatePrompt', { host: asset.hostname }),
     })
   }
