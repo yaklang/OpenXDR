@@ -13,7 +13,7 @@ import { useEffect, useState } from 'react'
 import { downloadAgentPdf, reportHtmlUrl, type AgentReport, type ContentPart, type PiMessage } from '../api'
 import { useI18n } from '../i18n'
 import { ArtifactDrawer } from './ArtifactDrawer'
-import { Markdown } from './Markdown'
+import { Markdown } from './LazyMarkdown'
 import { errText, fmtTime } from './format'
 import styles from './ChatConversation.module.css'
 
