@@ -34,6 +34,10 @@ func TestRedactSecretTextVariants(t *testing.T) {
 		{"bearer", "Authorization: Bearer abcdef1234567890", "abcdef1234567890", ""},
 		{"url_credentials", "postgres://admin:superpass123@db.internal:5432/prod", "superpass123", "db.internal"},
 		{"api_key", "api_key=sk_live_987654321", "sk_live_987654321", "api_key="},
+		{"sshpass", "sshpass -p hunter2 ssh root@10.0.0.1", "hunter2", "ssh root@10.0.0.1"},
+		{"curl_user", "curl -u admin:hunter2 https://h/api", "hunter2", "admin:"},
+		{"redis_cli_a", "redis-cli -h 10.0.0.2 -a hunter2 info", "hunter2", "info"},
+		{"json_escaped_quote", `{"password":"ab\"cdef","user":"u"}`, "cdef", `"user":"u"`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -62,5 +66,17 @@ func TestRedactSecretTextLeavesBenignText(t *testing.T) {
 		if got := RedactSecretText(in); got != in {
 			t.Fatalf("普通文本被误改：%q -> %q", in, got)
 		}
+	}
+}
+
+func TestRedactSensitiveMapKeyNames(t *testing.T) {
+	got := redactSensitiveMap(map[string]any{"passphrase": "p1", "privateKey": "p2", "x-api-key": "p3", "accessKey": "p4", "host": "h"})
+	for _, k := range []string{"passphrase", "privateKey", "x-api-key", "accessKey"} {
+		if got[k] != "[REDACTED]" {
+			t.Fatalf("%s 未脱敏: %v", k, got[k])
+		}
+	}
+	if got["host"] != "h" {
+		t.Fatalf("误伤普通键: %v", got["host"])
 	}
 }
