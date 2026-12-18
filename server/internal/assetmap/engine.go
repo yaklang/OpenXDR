@@ -57,7 +57,7 @@ type Engine struct {
 func (e *Engine) Run(ctx context.Context) {
 	e.cursor, e.cursorID = e.loadCursor(ctx)
 	if mode, err := graphqueue.Mode(ctx, e.SQL); err == nil && mode == graphqueue.Legacy {
-		slog.Warn("资产图谱仍处于 legacy 游标模式，慢时钟主机清单可能被跳过；全部节点升级后请按 docs/asset-map.md 切换为持久待办")
+		slog.Warn("资产图谱仍处于 legacy 游标模式，慢时钟主机清单可能被跳过；全部节点升级后请按 documentation/06-assets/asset-map.md 切换为持久待办")
 	}
 	if err := e.dropNonDependencies(ctx); err != nil {
 		slog.Error("清理未指定源地址的依赖边失败", "err", err)

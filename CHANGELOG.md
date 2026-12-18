@@ -5,11 +5,15 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **匿名使用遥测（可选，默认关闭）**：管理员可在控制台「系统设置 → 匿名遥测」按层勾选（安装画像、检测与研判、响应与自治、采集健康、AI 用量、结构化样本、脱敏文本样本）后开启，整装级生效、随时可「撤销并忘记」（重新生成安装 ID 并轮换假名盐，旧令牌全部失效）。结构化字段 HMAC 假名化、文本经 22 条清洗规则与发送前自检（不过检整条丢弃），模型名原样、样本每类每日封顶 20 条；支持保存前预览确切载荷 JSON 与字节数、「立即上传」及最近上传记录。上传由单活任务 `telemetry-upload` 按 `TELEMETRY_INTERVAL_SECONDS`（默认 600）循环执行；接收端默认 `TELEMETRY_ENDPOINT`，仓库内 `server/cmd/telemetryd` 可自建；`TELEMETRY_DISABLED=true` 硬关闭；开启需 `HOST_CREDENTIAL_KEY` 加密假名盐（未配置时控制台禁用并提示）。server 镜像构建参数 `OPENXDR_VERSION` 以 `-ldflags -X main.version` 注入版本号。详见[匿名使用遥测](documentation/07-platform/telemetry.md)。
+
 ## [0.7.0] - 2026-12-16
 
 ### 升级前请注意
 
-- **AI 运行时换成进程内 Solaris**：AI 研判、AI 助手（Orchestrator Copilot）与定时任务改由 server 进程内的 Solaris Go 运行时承载，server 镜像不再打包 Node.js 与 pi-runtime。会话、任务看板和工具大输出存在 `SOLARIS_DATA_DIR`（默认 `/var/lib/openxdr/solaris`），随附编排已挂持久卷（单机与一行安装 `solarisdata`，HA `solaris-data`）；手动维护编排文件的部署要给 server 补上这个卷，否则每次重建容器会话都会丢。配置与接口见 [AI 运行时](docs/ai-runtime.md)。
+- **AI 运行时换成进程内 Solaris**：AI 研判、AI 助手（Orchestrator Copilot）与定时任务改由 server 进程内的 Solaris Go 运行时承载，server 镜像不再打包 Node.js 与 pi-runtime。会话、任务看板和工具大输出存在 `SOLARIS_DATA_DIR`（默认 `/var/lib/openxdr/solaris`），随附编排已挂持久卷（单机与一行安装 `solarisdata`，HA `solaris-data`）；手动维护编排文件的部署要给 server 补上这个卷，否则每次重建容器会话都会丢。配置与接口见 [AI 运行时](documentation/04-ai/runtime.md)。
 - **多节点部署按节点固定 AI 会话**：AI 会话归属创建它的节点。HA 模板的 HAProxy 新增 `OPENXDR_NODE` 会话粘滞 cookie，手动维护 `haproxy.cfg` 的部署请同步；建议每台显式设置 `NODE_ID`（未设置时首次启动生成并写进会话卷的 `node-id` 文件）。
 - **沙箱模式改为离线数据处理沙箱**：`SANDBOX_URL` 现在指向 `cmd/sandboxd`（`POST /exec`，`--network=none`、零凭据），AI 只在需要离线解析数据时调用它，不再把整个 AI 进程放进沙箱。旧的 `deploy/pi-sandbox` 主机不兼容，配置了 `SANDBOX_URL` 的部署升级前按 [deploy/sandbox](deploy/sandbox/README.md) 重新部署沙箱主机，或先清空 `SANDBOX_URL`。
 - **定时任务默认不再排队**：并发上限 `SCHEDULE_MAX_RUNNING` 默认从 1 改为 0（不限），到期的任务一起开跑。模型端点并发能力小（自建推理服务）的部署，升级前在 `.env` 设 `SCHEDULE_MAX_RUNNING=1`，或升级后在控制台「系统设置 → AI 模型 → 定时任务并发上限」设置；控制台改动下一次检查就生效。
@@ -27,7 +31,7 @@
 - **运维待办批量处理**：待办列表可批量改状态，单事务提交，已是目标状态的跳过。
 - **规则管理**：不支持的规则按原因分组展示，批量导入与启停体验改进，可筛选未标平台的规则并全选筛选结果。
 - **部署本地良性链**：同步规则时保留 `rules/benign-chains/local/` 下的部署专属规则，可放进带真实域名的版本。
-- **主机资源指标（选配，默认关闭）**：采集配置新增 `collectResources`，开启后 agent 每 60 秒采一次磁盘、内存、交换区、CPU、负载与开机时长，随健康上报带给 server；server 只存每台主机最新一份（不写事件表），资产详情显示资源卡片，开放集成接口 `/api/integration/v1/assets` 的资产带 `resources` 与过期标记 `stale`，供北塔等运维大屏拉取。坏样本只丢样本、不影响健康状态。**须先升级 server 再开启**：老 server 会拒收带 `resources` 的健康上报。详见[采集端详解](docs/collection.md#主机资源指标选配)。
+- **主机资源指标（选配，默认关闭）**：采集配置新增 `collectResources`，开启后 agent 每 60 秒采一次磁盘、内存、交换区、CPU、负载与开机时长，随健康上报带给 server；server 只存每台主机最新一份（不写事件表），资产详情显示资源卡片，开放集成接口 `/api/integration/v1/assets` 的资产带 `resources` 与过期标记 `stale`，供北塔等运维大屏拉取。坏样本只丢样本、不影响健康状态。**须先升级 server 再开启**：老 server 会拒收带 `resources` 的健康上报。详见[采集端详解](documentation/02-collection/agent.md#6-主机资源指标选配)。
 
 ### 修复
 
@@ -104,7 +108,7 @@
 - **Linux 持久化与审计削弱检测**：新增 7 条规则——rc.local 开机脚本、systemd 定时器、systemd drop-in 覆盖配置、`/etc/audit` 配置变更（medium），
   `auditctl -e 0` 与 auditd 日志 `audit_enabled=0` 关闭审计（high），useradd / adduser 新建本地账号（medium，T1136.001）。
   文件类规则只按写入进程的完整路径排除包管理器、snapd 与 PID1，写入进程未知（inotify 降级、进程已退出）时照常告警；
-  账号创建只排除 dpkg 包维护脚本经 adduser 建的服务账号。取舍与不覆盖的范围见 `docs/detection-evidence.md`。
+  账号创建只排除 dpkg 包维护脚本经 adduser 建的服务账号。取舍与不覆盖的范围见 `documentation/03-detection/evidence.md`。
 - **`cmd/backtest -candidates`**：从预筛好的 ndjson 读候选事件离线回测，不再整段回放压副本 IO。
 
 ### 修复
@@ -291,7 +295,7 @@
 - 编排文件不再默认注入 `CONTAINMENT_ENABLED=false` / `CONTAINMENT_SCOPE=lab`，自主响应的开关与范围交给控制台；
   `.env` 里显式写了这两个变量的部署，它们成为锁定值，控制台只读，行为不变。
 - 新功能按需开启，不配置时行为不变：`MAINTENANCE_WINDOW`（夜间维护窗口）、`CONTAINMENT_EDGE_HOSTS`（公网封禁同步到边界网关）、
-  `AUTHENTIK_URL` / `AUTHENTIK_RESPONSE_TOKEN` / `AUTHENTIK_ASSET`（SSO 登录接入），见 [部署文档](docs/deployment.md)。
+  `AUTHENTIK_URL` / `AUTHENTIK_RESPONSE_TOKEN` / `AUTHENTIK_ASSET`（SSO 登录接入），见 [部署文档](documentation/deployment.md)。
 - 新采集（内核 exec 参数、tty、真实可执行文件、容器可写层、stdio 接网络、SSH 授权钥匙）与执行阻断需要新版 agent：
   升级 server 镜像后在线 agent 会自动升级。Windows 探针需要 Windows 11 或 Windows Server 2022（2022 年 6 月更新）及以上。
 - 开发：集成测试改用 `server/integration-test.sh`（每个包一个独立测试库、并行跑），测试库用户须是超级用户；
@@ -401,8 +405,8 @@
 
 从这一版起，OpenXDR 是一个**自治**的平台：从察觉到处置自己走完，确定性的攻击信号秒级遏制，不等研判、不等人；人在事后审阅、一键撤回。
 同时把 OpenXDR 自己当成最高等级的资产来保护——能自主动手的安全平台，本身就是攻击者最想拿下的目标。
-本版的设计与验收都来自 2026-11 一次真实的内网跳板攻击复盘，见 [跨主机攻击的关联与升级](docs/attack-campaign-design.md)
-与 [自主响应与自身防护](docs/autonomous-response-design.md)。
+本版的设计与验收都来自 2026-11 一次真实的内网跳板攻击复盘，见 [跨主机攻击的关联与升级](documentation/03-detection/correlation.md)
+与 [自主响应与自身防护](documentation/05-response/autonomous-response.md)。
 
 ### 本版要点 / Highlights
 
@@ -432,7 +436,7 @@
 - 已有库的关键词检索索引不在启动时现建，见「存储」；手工开通 Pi 查询身份的重跑 `deploy/pi-query/group-views.sql`。
 - 沙箱模式下 sandboxd 的 `SANDBOX_MAX_MINUTES` 要不小于新的 Pi 运行期限，见「AI 全自动执行」。
 
-### 自主响应（见 [自主响应与自身防护](docs/autonomous-response-design.md)）
+### 自主响应（见 [自主响应与自身防护](documentation/05-response/autonomous-response.md)）
 
 - 处置引擎（`internal/containment`，单活，每 5 秒一轮）：确定性信号命中后直接遏制，不等研判与人工。
   平台指令、已知自动化引起的告警不处置。
@@ -466,7 +470,7 @@
   agent 首次注册固定公钥，只执行验签通过的指令；数据库、跨节点 NATS 或单条投递链路被人摸到，都伪造不出 agent 肯执行的指令。
 - agent 安装包发布签名：`server/cmd/signrelease` 用离线私钥给安装包签名（`<安装包>.sig`），server 随升级指示下发、自己不持有私钥；
   构建时设 `OPENXDR_RELEASE_PUBKEY` 的 agent 下载前先验签，拿下 server 节点也推不了恶意 agent。开源默认构建不嵌公钥，行为不变。
-  见 [主机接入](docs/host-enrollment.md#安装包发布签名)。
+  见 [主机接入](documentation/02-collection/enrollment.md#安装包发布签名)。
 - 审计防篡改（`internal/auditchain`）：审计日志事后封存成 HMAC 链，密钥由指令签名私钥派生、不在库里；每 10 分钟全量校验，
   断链出 `xdr:audit-tamper`（5 级）。最新编号导出为 `openxdr_audit_sealed_seq`，HA 告警规则 `OpenXDRAuditChainShrunk` 在它倒退时报警；
   平台 admin 可用 `GET /api/audit/chain` 手动核对。
@@ -509,7 +513,7 @@
   会话提议的结论直接回给模型。生产上 13 条草案等了 1–5 天没人批，目标噪声每天约 3500 条告警并反复送研判。
   仍待批准的组管理员照常可手动审批，生效的照常可撤销。**升级后积压的待批草案会在 leader 拿到租约后逐条评审。**
 
-### 跨主机攻击的关联与升级（P0，见 `docs/attack-campaign-design.md`）
+### 跨主机攻击的关联与升级（P0，见 `documentation/03-detection/correlation.md`）
 
 - 时间窗归并按「资产 + 容器」分桶：同一台宿主机上一个容器的噪声撑不住另一个容器的 incident，宿主机自身的告警仍按资产。
   生产上 lab-host 的跳板容器约 280 条告警（多条 4 级）全被并进 11-01 建的、靠巡检噪声续着的老 incident。
@@ -550,8 +554,8 @@
 
 - 新增事件冷归档（#8，感谢 @LordCasser）：`cmd/eventarchive` 把过期事件编码成 zstd 冷块存进 `event_archive_chunks`（实测压缩约 15 倍），
   分影子归档 → 逐事件对拍 → 单日切换移出热表 → 按需整日还原；`/api/events` 与调查入口可冷热合流读取，关键词不搜冷块并在 `coverage` 里说明。
-  开关 `EVENT_ARCHIVE_READ`、`EVENT_ARCHIVE_DEDUP` 默认关闭；单日切换要求 events 已按天分区，生产启用按 [冷归档](docs/event-archive.md) 第 12 节试点。
-- `/api/events` 响应从数组改为对象 `{items, truncated, coverage}`，`coverage.reason` 说明本次没查全的原因（见 [API](docs/api.md)）。
+  开关 `EVENT_ARCHIVE_READ`、`EVENT_ARCHIVE_DEDUP` 默认关闭；单日切换要求 events 已按天分区，生产启用按 [冷归档](documentation/07-platform/archive.md) 第 12 节试点。
+- `/api/events` 响应从数组改为对象 `{items, truncated, coverage}`，`coverage.reason` 说明本次没查全的原因（见 [API](documentation/07-platform/api.md)）。
 - 事件引用与过期清理之间加同日生命周期锁：入库每批事务开头按 UTC 日升序一次取共享锁，janitor 过期清理逐日取排他锁，
   关闭「清理与告警引用交错留下悬空引用」的窗口；时序求值缺口按 `TEMPORAL_GAP_RETENTION_DAYS`（默认 30）独立清理。
 
@@ -584,7 +588,7 @@
   生产抽样每行三元组从 253 个降到 79 个；旧的 `events_raw_trgm`（整个 `raw::text`）在生产上有 29 GB。控制台检索与研判工具
   `query_events` 共用同一口径：不再匹配字段名与 JSON 结构，UUID、哈希类关键词回退原文匹配不漏结果，纯数字关键词不再命中 UUID 与哈希内部的片段。
   新库启动即建；**已有库启动时不现建**，按旧索引照常检索，在线建好新索引并重启后切换，步骤见
-  [事件表分区](docs/event-partitioning.md#关键词检索索引)。
+  [事件表分区](documentation/07-platform/partitioning.md#9-关键词检索索引)。
 
 ### 通知看门狗
 
@@ -592,7 +596,7 @@
   「通知未送达：N 个需人工处理的事件没有推送（原因）」（admin 全局、其他用户在总览），推送 leader 每 10 分钟一条 WARN 日志。
   生产上推送目标被清空后几天没人发现，期间高危事件一条没推。
 - 新接口 `GET /api/notify/health`；新指标 `openxdr_notify_configured`、`openxdr_notify_pending_incidents`、
-  `openxdr_notify_consecutive_failures`、`openxdr_notify_last_success_timestamp_seconds`，建议的 Grafana 告警见 `docs/deployment.md`。
+  `openxdr_notify_consecutive_failures`、`openxdr_notify_last_success_timestamp_seconds`，建议的 Grafana 告警见 `documentation/deployment.md`。
 - 发送结果（最近成功、最近失败与原因、连续失败数）存 `settings` 表 `notify.health`，集群各节点一致；换推送地址时清零连续失败。
 
 ### 修复
@@ -624,7 +628,7 @@
 - 数据库结构有变化（`incidents`、`trusted_sources`、`alerts`、`suppressions` 加列，新增 `ssh_logins` 与系统集成的几张表），
   启动时自动建；研判状态语义有变，见「研判」。
 - events 新增两个部分索引 `event_process_guid_ts`、`event_conn_tuple_ts`，**已有库不会在启动时补建**：
-  大库升级前先按 [事件表分区](docs/event-partitioning.md) 在主库 `CREATE INDEX CONCURRENTLY` 建好并核对 `indisvalid`，
+  大库升级前先按 [事件表分区](documentation/07-platform/partitioning.md) 在主库 `CREATE INDEX CONCURRENTLY` 建好并核对 `indisvalid`，
   再滚动发布。不建也能运行，只是日志关联按进程、按连接回溯时可能扫大量历史事件。
 - 手工开通 Pi 查询身份的，重跑 `deploy/pi-query/group-views.sql`。
 - 已装的 Windows 主机重新执行一次安装命令，计划任务检查间隔才改成每分钟（见「修复」）。
@@ -657,7 +661,7 @@
 
 - 资产导出：资产页按筛选或勾选导出 CSV / JSON，落审计。
 - 外部系统只读 API：全局管理员在「系统集成」建集成、配负责人、授权组与 scopes，签发 Bearer Token（只存摘要，可到期、吊销）；
-  资产、事件只读接口带签名分页游标，契约见 [OpenAPI](docs/openapi/integration-v1.yaml)。
+  资产、事件只读接口带签名分页游标，契约见 [OpenAPI](documentation/openapi/integration-v1.yaml)。
   游标密钥由 `HOST_CREDENTIAL_KEY` 按用途派生，不需要额外环境变量；没有主密钥时集成 API 返回 503。
 - 事件订阅推送：事件状态变更经发件箱签名推送到 Webhook，带重试、租约与发送前权限复核；暂停订阅不阻塞其他订阅，停用集成取消积压。
   默认只放行公网 HTTPS，内网目标在控制台「内网推送放行」填精确域名或 CIDR（`INTEGRATION_WEBHOOK_ALLOW` 设置时作为锁定值）；
@@ -665,7 +669,7 @@
 - 外部工单：关联外部工单，受控结案回写（幂等键、`expectedRevision`）；外部结案不计入误报统计与 AI 准确度。
 - Suricata EVE 告警接入：`POST /api/integration/v1/suricata/events`，Token 须带 `suricata:write` 且恰好一个授权组；
   只收 `alert`，重传幂等，按地址对去重，按组内资产 IP 归属，东西向两端各出告警并横向关联，未知归属仅全局管理员可见。
-  另附一次性导入工具 `cmd/suricata-import`。详见 [Suricata 接入](docs/suricata.md)。
+  另附一次性导入工具 `cmd/suricata-import`。详见 [Suricata 接入](documentation/02-collection/suricata.md)。
 - 数据库：新增 `integrations`、`integration_tokens`、`integration_groups`、`integration_subscriptions`、`integration_events`、
   `integration_deliveries`、`integration_attempts`、`integration_idempotencies`、`external_tickets` 表，`incidents` 新增
   `integration_revision` 列（启动时自动建）。
@@ -794,7 +798,7 @@
 - Windows agent 自动升级后最长要等 5 分钟才被拉起，期间整机不采集：计划任务的「失败时重新启动」只管任务没拉起来，
   进程以非零码退出（升级后的 75）不触发，实机验证过；重启全靠每 5 分钟一次的检查，检查碰上旧进程还在排空时还会被跳过一轮。
   安装脚本把检查改为每分钟一次（重复触发在已运行时忽略）。**已装的主机重新执行安装命令才生效**，
-  或以管理员执行 docs/install.md 常见问题里的一行命令只改检查间隔；agent 不自己改计划任务。
+  或以管理员执行 documentation/install.md 常见问题里的一行命令只改检查间隔；agent 不自己改计划任务。
 - Windows 同名 ETW 会话的停止口径：实机验证过，旧会话被按名停掉、同名新会话起来后再 drop 旧句柄，停掉的是新会话。
   配置切换时上一轮采集的收尾与新一轮启动并发，可能把新的进程 / 网络 / DNS 会话停掉。现在每个会话名记代次，
   已被同名新会话顶替的旧句柄不再按句柄停。
@@ -807,7 +811,7 @@
   旧库里的未指定源地址依赖边归属不可信（多台资产连同一目的会落在同一行），资产图谱引擎启动时删除，活跃连接随新事件重新长出。
 - JetStream 换 leader 时 agent 上报连接被整条断开（`raft: not leader`）、跨节点 exec 被判成 unknown：
   事件发布与指令投递对能证明没被接收的错误（no responders、raft 非 leader、旧连接拒收）在 server 内部有界重试约 5 秒；
-  可能已下发的失败仍记 unknown、不重发。依据见 [集群](docs/cluster.md#选主瞬断)。
+  可能已下发的失败仍记 unknown、不重发。依据见 [集群](documentation/07-platform/cluster.md#选主瞬断)。
 - 控制台走查修正：只有流量探针的主机在资产详情里最近心跳显示「—」、来源显示「日志」，改为按探针心跳显示、来源标 sensor；
   按规则归并视图在窄屏被撑出页面（规则名被挤成一列一个字），窄屏把级别、主机与事件数收到规则名下面；英文下「事件数」表头与时间折行；
   规则名被截断时悬停只看得到规则 ID，改为显示完整规则名；结案弹窗的长事件标题压在关闭按钮下、「理由选填」说明与字数统计重叠；
@@ -841,7 +845,7 @@
 ### 存储
 
 - events 按 UTC 日分区：新库直接建分区表，保留期改为整分区退役（被引用的证据并入月归档分区）；指向 events 的外键改由触发器维护。
-  老库照旧运行，用 `cmd/eventpartition` 在线迁移（镜像触发器同步、分批回填可续跑、逐日核对、短锁切换、可回滚），步骤见 [事件表分区](docs/event-partitioning.md)。
+  老库照旧运行，用 `cmd/eventpartition` 在线迁移（镜像触发器同步、分批回填可续跑、逐日核对、短锁切换、可回滚），步骤见 [事件表分区](documentation/07-platform/partitioning.md)。
 - events 新增部分索引 `event_process_guid_ts`、`event_conn_tuple_ts`，日志关联按进程、父进程与连接取最早事件时走索引，
   不再按时间扫整个历史库。新库与新分区自动带上，已有库需手工在线建，见「升级须知」。
 
@@ -941,7 +945,7 @@
 - 一行安装：`install.sh` 生成口令与密钥、签发 mTLS 证书、配好 HTTPS（公网域名自动申请 Let's Encrypt，内网地址用自建 CA），装好即可在控制台添加主机；重复执行即升级。
 - 发版自动化：推 `v*` 标签即构建 GHCR 镜像（amd64 / arm64）与 GitHub Release。server 镜像内置默认规则、预设任务与 agent 安装包，升级镜像在线 agent 跟着升级。
 - Linux agent 安装包静态链接（musl）并带 eBPF，CentOS 7 这类老发行版也能直接运行。
-- [安装文档](docs/install.md) 同时写给 AI agent，README 给出一句可直接交给 Claude Code / Codex 等代为安装的提示词。
+- [安装文档](documentation/install.md) 同时写给 AI agent，README 给出一句可直接交给 Claude Code / Codex 等代为安装的提示词。
 - 发版前依赖安全清零：server 升到 Go 1.26 并升级 x/net、x/crypto、x/text、grpc（govulncheck 无可达漏洞）；agent / sensor 升级 rustls 0.23.46、h2 0.4.20（cargo audit 无告警）；前端与主页 npm audit 无告警。
 
 ### 定时任务

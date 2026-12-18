@@ -51,7 +51,7 @@ x-server: &server
     SCHEDULE_MAX_RUNNING: ${SCHEDULE_MAX_RUNNING:-}
     # AI 写给人看的时间按此时区换算（证据一律是 UTC）
     DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Shanghai}
-    # 配置后按需在独立沙箱主机的 --network=none 离线容器里执行 sandbox_exec，见 docs/ai-runtime.md#沙箱模式
+    # 配置后按需在独立沙箱主机的 --network=none 离线容器里执行 sandbox_exec，见 documentation/04-ai/copilot.md#沙箱模式
     SANDBOX_URL: ${SANDBOX_URL:-}
     SANDBOX_KEY: ${SANDBOX_KEY:-}
     SANDBOX_CA_FILE: ${SANDBOX_CA_FILE:-}

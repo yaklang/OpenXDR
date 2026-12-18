@@ -91,12 +91,12 @@ services:
       CONTAINMENT_SCOPE: ${CONTAINMENT_SCOPE:-}
       # 边界网关的主机名（逗号分隔）：公网地址的封锁在这些主机上一并执行，不配不启用
       CONTAINMENT_EDGE_HOSTS: ${CONTAINMENT_EDGE_HOSTS:-}
-      # SSO（Authentik）：登录事件接入与爆破得手时停用账号，四项见 docs/deployment.md
+      # SSO（Authentik）：登录事件接入与爆破得手时停用账号，四项见 documentation/deployment.md
       AUTHENTIK_URL: ${AUTHENTIK_URL:-}
       AUTHENTIK_RESPONSE_TOKEN: ${AUTHENTIK_RESPONSE_TOKEN:-}
       AUTHENTIK_ASSET: ${AUTHENTIK_ASSET:-}
       AUTHENTIK_PROTECTED: ${AUTHENTIK_PROTECTED:-}
-      # 夜间维护：窗口内逐台装安全更新、按需重启，见 docs/deployment.md
+      # 夜间维护：窗口内逐台装安全更新、按需重启，见 documentation/deployment.md
       MAINTENANCE_WINDOW: ${MAINTENANCE_WINDOW:-}
       MAINTENANCE_TZ: ${MAINTENANCE_TZ:-}
       MAINTENANCE_EXCLUDE: ${MAINTENANCE_EXCLUDE:-}
@@ -125,7 +125,7 @@ services:
       DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Shanghai}
       # 每组近 24 小时 AI 助手与定时任务用量上限（输入加输出 token），0 不限
       PI_GROUP_DAILY_TOKENS: ${PI_GROUP_DAILY_TOKENS:-0}
-      # 配置后按需在独立沙箱主机的 --network=none 离线容器里执行 sandbox_exec，见 docs/ai-runtime.md#沙箱模式
+      # 配置后按需在独立沙箱主机的 --network=none 离线容器里执行 sandbox_exec，见 documentation/04-ai/copilot.md#沙箱模式
       SANDBOX_URL: ${SANDBOX_URL:-}
       SANDBOX_KEY: ${SANDBOX_KEY:-}
       SANDBOX_CA_FILE: ${SANDBOX_CA_FILE:-}

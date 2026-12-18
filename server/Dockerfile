@@ -4,6 +4,8 @@
 # 编译阶段都跑在构建机本架构上，Go 交叉编译到目标架构：多架构发版时 arm64 不在 QEMU 里编译（模拟下要几个小时）
 FROM --platform=$BUILDPLATFORM golang:1.26.9-alpine3.24 AS build
 ARG TARGETOS TARGETARCH
+# 发版时传 tag（如 v0.7.0），经 -ldflags 注入 main.version，供匿名遥测上报版本
+ARG OPENXDR_VERSION=
 # 网络受限时可指向镜像源，例如 --build-arg GOPROXY=https://goproxy.cn,direct
 ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=${GOPROXY}
@@ -12,7 +14,7 @@ COPY server/go.mod server/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY server/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /openxdr-server . && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags "-X main.version=${OPENXDR_VERSION}" -o /openxdr-server . && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /openxdr-gencerts ./cmd/gencerts && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /openxdr-ipdb ./cmd/ipdb
 

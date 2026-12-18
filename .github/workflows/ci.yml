@@ -448,3 +448,15 @@ jobs:
           tags: openxdr-sandbox:ci
           cache-from: type=gha,scope=ci-sandbox
           cache-to: type=gha,mode=max,scope=ci-sandbox
+
+  docs:
+    name: 文档校验
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+      - name: 校验行号引用与链接
+        run: python3 documentation/tools/check_docs.py

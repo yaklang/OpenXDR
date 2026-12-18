@@ -52,7 +52,7 @@ func Ensure(ctx context.Context, db *sql.DB) {
 	}
 	byValue.Store(valid)
 	if old, _ := exists(ctx, db, oldIndex); valid && old {
-		slog.Info("events_search_trgm 已可用，可以删除旧检索索引 events_raw_trgm", "doc", "docs/event-partitioning.md")
+		slog.Info("events_search_trgm 已可用，可以删除旧检索索引 events_raw_trgm", "doc", "documentation/07-platform/partitioning.md")
 	}
 }
 

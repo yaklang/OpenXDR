@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -93,6 +95,8 @@ import (
 	"openxdr/server/internal/suricata"
 	"openxdr/server/internal/syslog"
 	"openxdr/server/internal/telemetry"
+	"openxdr/server/internal/telemetry/payload"
+	"openxdr/server/internal/telemetry/upload"
 	"openxdr/server/internal/temporal"
 	"openxdr/server/internal/threatbook"
 	"openxdr/server/internal/triage"
@@ -100,6 +104,30 @@ import (
 	"openxdr/server/internal/vuln"
 	"openxdr/server/pb"
 )
+
+// version 构建版本，发版镜像经 -ldflags "-X main.version=<tag>" 注入；否则回退 OPENXDR_VERSION，再否则 dev。
+var version = "dev"
+
+// buildInfo 返回匿名遥测上报用的版本、构建类型与短提交（vcs.revision 前 7 位，无则空）。
+func buildInfo() (ver, build, commit string) {
+	ver = version
+	if v := os.Getenv("OPENXDR_VERSION"); v != "" && ver == "dev" {
+		ver = v
+	}
+	build = "dev"
+	if ver != "dev" && ver != "" {
+		build = "release"
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" && len(s.Value) >= 7 {
+				commit = s.Value[:7]
+				break
+			}
+		}
+	}
+	return ver, build, commit
+}
 
 func main() {
 	configureLogging()
@@ -204,7 +232,7 @@ func main() {
 		telemetry.NewCollectorHealth(db), telemetry.NewIntegrationQueue(db), integration.RateLimitedRequests,
 		notify.NewHealthCollector(notifySettings))
 	chainKey := startAuditChain(ctx, db, client, hub, registry)
-	events, router := startEventBus(ctx, db, rules, temporalRules, suppressions, intelStore, dedupWindow, hub, registry)
+	events, router, ingestMetrics := startEventBus(ctx, db, rules, temporalRules, suppressions, intelStore, dedupWindow, hub, registry)
 	if router != nil {
 		defer router.Close()
 	}
@@ -321,8 +349,43 @@ func main() {
 		slog.Error("诱饵开关配置无效", "err", err)
 		os.Exit(1)
 	}
+	ver, build, commit := buildInfo()
+	slog.Info("服务端版本信息", "version", ver, "build", build, "commit", commit)
+	telemetryStore := upload.NewStore(client, credentialVault, getenv("TELEMETRY_ENDPOINT", upload.DefaultEndpoint), os.Getenv("TELEMETRY_DISABLED") == "true")
+	telemetrySvc := upload.NewService(telemetryStore, db, upload.Sources{
+		Version: ver, Build: build, Commit: commit, GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH,
+		Deployment: payload.Deployment{
+			Mode:        map[bool]string{true: "cluster", false: "standalone"}[os.Getenv("NATS_URL") != ""],
+			QueueShards: getenvInt("QUEUE_SHARDS", 32),
+		},
+		AIConfig:           conf,
+		Rules:              rules,
+		NotifyTarget:       func(ctx context.Context) notify.Target { return notifySettings.Load(ctx) },
+		ResponseEnabled:    hub.Enabled,
+		ContainmentEnabled: containmentEngine != nil,
+		ContainmentScope:   os.Getenv("CONTAINMENT_SCOPE"),
+		ContainmentStatus: func(ctx context.Context) (containment.Status, error) {
+			return containment.StatusOf(ctx, client, containmentEngine)
+		},
+		DecoyEnabled:   func(ctx context.Context) bool { return deceptionStore.Enabled(ctx) },
+		RetentionDays:  getenvInt("RETENTION_DAYS", 30),
+		ArchiveEnabled: os.Getenv("EVENT_ARCHIVE_READ") == "1" || os.Getenv("EVENT_ARCHIVE_DEDUP") == "1",
+		Selfwatch:      true,
+		Ingest: func() upload.IngestCounters {
+			if ingestMetrics == nil {
+				return upload.IngestCounters{}
+			}
+			p, d, dec, poi, proc, drop := ingestMetrics.IngestCounters()
+			return upload.IngestCounters{Processed: p, Duplicates: d, FailedDecode: dec, FailedPoison: poi, FailedProcess: proc, DroppedEvents: drop}
+		},
+	})
+	go cluster.RunLeader(ctx, db, "telemetry-upload", telemetrySvc.Run)
 	registerHostRoutes(ctx, routes, db, client, rules, credentialVault, enrollSvc, conf, aiRT)
 	registerSettingsRoutes(routes, db, client, credentialVault, notifySettings, webhook, aiConf, intelFeeds, enrollSvc, dists, deceptionStore)
+	// 匿名遥测设置接口比 /api/settings/ 更具体，ServeMux 优先匹配；门槛同样是 admin
+	telemetryAPI := api.Telemetry(client, telemetryStore, telemetrySvc)
+	routes.Handle("/api/settings/telemetry", telemetryAPI)
+	routes.Handle("/api/settings/telemetry/", telemetryAPI)
 	// 冷归档读取默认关闭：EVENT_ARCHIVE_READ=1 才把连接交给 /api/events 与问 AI 入口，关着时行为与改动前一致
 	archiveRead := archiveConn(ctx, db)
 	registerAIRoutes(ctx, routes, client, archiveRead, llmFor, assetEngine, aiRT)
@@ -372,7 +435,7 @@ func main() {
 
 // leaderLeases 本文件里 cluster.RunLeader 的调用数（含按配置才启动的）：拿到租约的节点每个任务长期占一条连接。
 // 增删单活任务时同步改，TestLeaderLeasesMatchMain 核对
-const leaderLeases = 34
+const leaderLeases = 35
 
 // openStore 连接数据库，在 schema 锁里建表并完成各模块的库结构迁移。
 func openStore(ctx context.Context, dsn string) (*sql.DB, *ent.Client) {
@@ -423,6 +486,9 @@ func migrateSchema(ctx context.Context, db *sql.DB, client *ent.Client) error {
 		return err
 	}
 	if err := ingest.EnsureSchema(ctx, db); err != nil {
+		return err
+	}
+	if err := upload.EnsureSchema(ctx, db); err != nil {
 		return err
 	}
 	return authevents.EnsureRecordedSince(ctx, db, time.Now().UTC())
@@ -962,8 +1028,8 @@ func startAutomation(ctx context.Context, db *sql.DB, client *ent.Client, webhoo
 }
 
 // startEventBus 事件处理管道：配了 NATS_URL 走 JetStream 持久队列并挂上跨节点指令路由，
-// 否则单机直连，返回的 router 为 nil。
-func startEventBus(ctx context.Context, db *sql.DB, rules sigma.Catalog, temporalRules *temporal.Store, suppressions *suppress.Store, intelStore *intel.Store, dedupWindow time.Duration, hub *response.Hub, registry *prometheus.Registry) (eventbus.Bus, *response.NATSRouter) {
+// 否则单机直连，返回的 router 为 nil；metrics 供匿名遥测读取进程内摄入计数。
+func startEventBus(ctx context.Context, db *sql.DB, rules sigma.Catalog, temporalRules *temporal.Store, suppressions *suppress.Store, intelStore *intel.Store, dedupWindow time.Duration, hub *response.Hub, registry *prometheus.Registry) (eventbus.Bus, *response.NATSRouter, *telemetry.Metrics) {
 	metrics := telemetry.New(registry)
 	// ingest 用可选接口记整批耗时，漏实现只会静默失效，在接线处钉死
 	var _ interface{ Batch(int, time.Duration) } = metrics
@@ -974,7 +1040,7 @@ func startEventBus(ctx context.Context, db *sql.DB, rules sigma.Catalog, tempora
 	// 冷归档重传判重默认关闭：EVENT_ARCHIVE_DEDUP=1 才接上，不设时 Processor.Archive 为 nil，
 	// 接入路径一行代码都不多跑。与 EVENT_ARCHIVE_READ 相互独立（一个管读接口、一个管接入），
 	// 但只要用 eventarchive swap 切走过分区，这里就必须为 1，否则重放的老事件会重新入库、
-	// 重复告警——见 docs/event-archive.md。
+	// 重复告警——见 documentation/07-platform/archive.md。
 	if getenv("EVENT_ARCHIVE_DEDUP", "") == "1" {
 		archive := ingest.NewCachedArchive(archiveDedup{db: db})
 		processor.Archive = archive
@@ -998,7 +1064,7 @@ func startEventBus(ctx context.Context, db *sql.DB, rules sigma.Catalog, tempora
 	natsURL := os.Getenv("NATS_URL")
 	if natsURL == "" {
 		slog.Warn("NATS_URL 未配置，事件使用单机直连模式")
-		return events, nil
+		return events, nil, metrics
 	}
 	queued, err := eventbus.NewJetStream(natsURL,
 		instance, getenvInt("QUEUE_SHARDS", 32), getenvInt("QUEUE_REPLICAS", 1),
@@ -1015,7 +1081,7 @@ func startEventBus(ctx context.Context, db *sql.DB, rules sigma.Catalog, tempora
 	}
 	hub.Router = router
 	slog.Info("事件队列已启用", "url", natsURL, "shards", getenvInt("QUEUE_SHARDS", 32), "batch_size", queued.BatchSize())
-	return queued, router
+	return queued, router, metrics
 }
 
 // authentikAPI Authentik 处置用的客户端：实例地址与最小权限令牌都配了才有（查看事件、查看与修改用户）

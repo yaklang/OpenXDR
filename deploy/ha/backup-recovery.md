@@ -33,7 +33,7 @@ python3 deploy/ha/verify-backup.py --backup /安全磁盘/openxdr/20261022
 
 1. 确认可恢复备份，再扩容两台数据库节点并验证磁盘、文件系统和复制状态。
 2. 根据实际写入速率与保留需求计算容量；普通表 DELETE 只提供可重用空间，通常不减少文件大小。
-3. 有足够临时空间、维护窗口和回退路径后，评估 `docs/event-partitioning.md` 的在线迁移。
+3. 有足够临时空间、维护窗口和回退路径后，评估 `documentation/07-platform/partitioning.md` 的在线迁移。
 4. 不在高水位磁盘上直接运行 `VACUUM FULL`、大表复制或重复建设索引。
 
 ## 2026-10-22 实测

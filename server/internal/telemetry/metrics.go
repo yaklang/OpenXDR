@@ -4,6 +4,7 @@ package telemetry
 import (
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -23,6 +24,14 @@ type Metrics struct {
 	queueSampleTime *prometheus.GaugeVec
 	queueUnhealthy  prometheus.Gauge
 	archiveFailOpen *prometheus.CounterVec
+
+	// 进程内累计的摄入计数，供匿名遥测 collection.ingest 分桶上报；重启清零，仅作量级参考。
+	ingestProcessed  atomic.Int64
+	ingestDuplicates atomic.Int64
+	ingestDecode     atomic.Int64
+	ingestPoison     atomic.Int64
+	ingestProcess    atomic.Int64
+	ingestDropped    atomic.Int64
 }
 
 func New(reg prometheus.Registerer) *Metrics {
@@ -52,11 +61,41 @@ func (m *Metrics) ArchiveFailOpen(stage string) { m.archiveFailOpen.WithLabelVal
 
 func (m *Metrics) Published(source string) { m.published.WithLabelValues(source).Inc() }
 func (m *Metrics) PublishFailed()          { m.failed.WithLabelValues("publish").Inc() }
-func (m *Metrics) Failed(stage string)     { m.failed.WithLabelValues(stage).Inc() }
+func (m *Metrics) Failed(stage string) {
+	m.failed.WithLabelValues(stage).Inc()
+	switch stage {
+	case "decode":
+		m.ingestDecode.Add(1)
+	case "poison":
+		m.ingestPoison.Add(1)
+	case "process":
+		m.ingestProcess.Add(1)
+	}
+}
 func (m *Metrics) Processed(source string, duplicate bool, alerts int, elapsed time.Duration) {
 	m.processed.WithLabelValues(source, strconv.FormatBool(duplicate)).Inc()
+	m.ingestProcessed.Add(1)
+	if duplicate {
+		m.ingestDuplicates.Add(1)
+	}
 	m.alerts.WithLabelValues(source).Add(float64(alerts))
 	m.duration.WithLabelValues(source).Observe(elapsed.Seconds())
+}
+
+// DroppedEvents 记录因队列/背压等原因被丢弃的事件数，供匿名遥测 collection.ingest 上报。
+func (m *Metrics) DroppedEvents(n int64) {
+	if n > 0 {
+		m.ingestDropped.Add(n)
+	}
+}
+
+// IngestCounters 返回进程内累计的摄入计数（processed, duplicates, decode, poison, process, dropped）。
+func (m *Metrics) IngestCounters() (processed, duplicates, decode, poison, process, dropped int64) {
+	if m == nil {
+		return 0, 0, 0, 0, 0, 0
+	}
+	return m.ingestProcessed.Load(), m.ingestDuplicates.Load(), m.ingestDecode.Load(),
+		m.ingestPoison.Load(), m.ingestProcess.Load(), m.ingestDropped.Load()
 }
 func (m *Metrics) Batch(events int, elapsed time.Duration) {
 	m.batchSize.Observe(float64(events))

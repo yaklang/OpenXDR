@@ -12,12 +12,12 @@ curl -fsSL https://github.com/yaklang/OpenXDR/releases/download/__OPENXDR_VERSIO
 **让你的 AI agent 来装**（Claude Code、Codex、Cursor 等，在目标服务器上运行）：
 
 ```text
-请在这台服务器上安装 OpenXDR __OPENXDR_VERSION__，严格按照 https://github.com/yaklang/OpenXDR/blob/master/docs/install.md 操作：
+请在这台服务器上安装 OpenXDR __OPENXDR_VERSION__，严格按照 https://github.com/yaklang/OpenXDR/blob/master/documentation/install.md 操作：
 先检查环境并问我控制台用哪个域名或 IP，再执行安装，最后把控制台地址、admin 口令，以及被纳管主机信任 CA 的命令告诉我。
 ```
 
 One-line install on a Linux server with Docker: `curl -fsSL https://github.com/yaklang/OpenXDR/releases/download/__OPENXDR_VERSION__/install.sh | sudo sh -s -- <domain-or-ip>`.
-Or ask your AI agent: *"Install OpenXDR __OPENXDR_VERSION__ on this server following https://github.com/yaklang/OpenXDR/blob/master/docs/install.md — check the environment, ask me which domain or IP to use, run the installer, then tell me the console URL, the admin password and how managed hosts should trust the CA."*
+Or ask your AI agent: *"Install OpenXDR __OPENXDR_VERSION__ on this server following https://github.com/yaklang/OpenXDR/blob/master/documentation/install.md — check the environment, ask me which domain or IP to use, run the installer, then tell me the console URL, the admin password and how managed hosts should trust the CA."*
 
 | 附件 | 说明 |
 |---|---|

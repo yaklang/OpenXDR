@@ -1,0 +1,194 @@
+# 通知与待复核汇总
+
+`server/internal/notify` 负责把研判后的 incident 推到群 Webhook（generic / 钉钉 / 飞书 / 企业微信），并把"需人工看"的事件、每日待答问题与运维紧急风险按统一口径通知出去。它不负责生成研判，也不决定结案；待复核口径来自 `server/internal/review`，通知器只消费该口径。源码入口：`server/internal/notify/notify.go:191`（`Run`）、`server/internal/notify/notify.go:236`（`sweep`）、`server/internal/notify/health.go:68`（`Health`）、`server/internal/notify/settings.go:45`（`Current`）。
+
+> 基线：v0.7.0（2026-12-16），以当前代码为准。相关文档：[检测与降噪主链路](pipeline.md)、[AI 事件研判](triage.md)、[复核口径与自动结案](closure.md)、[命令执行闸门与审批](../04-ai/command-gate.md)、[自治总控](../04-ai/autonomy-controller.md)。
+
+## 1. 总览与组件
+
+`notify` 是集群单活后台任务（`server/main.go:983` 注册 `cluster.RunLeader(ctx, db, "notify", notifier.Run)`），每个周期执行五件事（`server/internal/notify/notify.go:191`）：逐条 incident 扫描推送（`sweep`）、高危良性/转人工每日汇总（`severeBenignDigest`）、总控待答问题每日汇总（`questionDigest`）、运维紧急风险通知（`sweepFindings`）、渠道异常日志告警（`watch`）。另暴露 `Webhook.Send` 供任务报告、审批通知、失联、自动化、维护与集成回写等复用同一推送目标（`server/internal/notify/notify.go:675`）。
+
+| 组件 | 职责 | 关键位置 |
+|---|---|---|
+| `Notifier` | 周期扫描、判定、节流、推送、落 `notified_at` | `server/internal/notify/notify.go:33` |
+| `Settings` | 推送目标（`settings.notify`）、启用时刻、节流状态、健康状态读写 | `server/internal/notify/settings.go:35` |
+| `Webhook` | 通用文本推送（`Send`）与"发送测试"（`SendTo`） | `server/internal/notify/notify.go:668` |
+| `Health` / collector | 渠道健康 API 与 Prometheus 指标 | `server/internal/notify/health.go:46`、`server/internal/notify/health.go:170` |
+| 每日汇总 | 高危良性/转人工、总控待答问题 | `server/internal/notify/severe_benign.go:24`、`server/internal/notify/questions.go:24` |
+| 运维风险 | 持续磁盘/内存压力升级通知 | `server/internal/notify/finding.go:23` |
+| `review` 口径 | 待复核、静默自治、高危良性、转人工、重研判 | `server/internal/review/review.go:19`、`server/internal/review/retriage.go:28` |
+
+## 2. 推送流程（`sweep`）
+
+### 2.1 周期与批次
+
+`WEBHOOK_INTERVAL_SECONDS`（默认 30 秒，`server/main.go:976`）驱动 `Run` 的 ticker；每个 tick 依次执行 `sweep`、`severeBenignDigest`、`questionDigest`、`sweepFindings`、`watch`（`server/internal/notify/notify.go:207-219`）。
+
+`sweep` 流程（`server/internal/notify/notify.go:236`）：
+
+1. 读取目标 `Settings.Current`；`URL` 为空则 `clearEnabled` 清掉启用时刻与节流状态后空转（`server/internal/notify/notify.go:241-243`）。
+2. 从 `settings` 表加载 `notify.bursts` 节流状态（`server/internal/notify/notify.go:245`），并在 `n.start` 为空时读取或初始化 `notify.since`（`server/internal/notify/notify.go:249`）。
+3. 按 `created_at, id` 升序分页查 `notified_at IS NULL` 且非纯诱饵观察的事件（`server/internal/notify/notify.go:262`），每页 50、最多 10 页（`server/internal/notify/notify.go:254-255`）。
+4. 对每条事件组 `Message`（含最高告警级别、规则作者、AI 结论），调 `decide` 得初步结论；若结论可用且事件启用后创建、未结案，再用 `review.Needed` 校正（`server/internal/notify/notify.go:287-290`）：不需要人工处理 → 静默，原因记"AI 已接管持续跟进"；命中 `review.SevereBenign` → 不逐条推、进每日汇总（`server/internal/notify/notify.go:301-308`）。
+5. `why == "wait"` 时跳过且不落标记（`server/internal/notify/notify.go:311`）；`!send` 或最高级别 `< MinSeverity` 时落 `notified_at`（`server/internal/notify/notify.go:314-318`）；命中节流则先存 `bursts` 再落标记（`server/internal/notify/notify.go:320-327`）；推送成功才落标记（`server/internal/notify/notify.go:331-340`）。
+6. 一轮失败推送累计耗时达到 `failBudget`（30 秒，`server/internal/notify/notify.go:56`）即结束本轮，避免卡死拖住后续事件；最后 `flush` 到期节流窗口（`server/internal/notify/notify.go:351`）。
+
+### 2.2 推送判定 `decide`
+
+`server/internal/notify/notify.go:355` 的判定顺序：
+
+| 条件 | 结果 | 依据 |
+|---|---|---|
+| `created_at` 早于 `notify.since` | 不推（历史不补发） | `server/internal/notify/notify.go:356-358` |
+| 状态为 `closed` / `authorized` / `false_positive` | 不推（已人工处理） | `server/internal/notify/notify.go:360-363` |
+| 结论不可用（无 `ai_verdict`、`status=open`、或 `review.IsUrgent`） | 等研判（`wait`），除非 AI 未启用、`triage_failures >= 3` 或等待超时 | `server/internal/notify/notify.go:367-373`、`server/internal/notify/notify.go:394-419` |
+| 需人工升级：`response_tier` 为 `contain`/`isolate`，或 `action_codes` 含 `review_response`/`collect_original_records` | 推（即使判良性） | `server/internal/notify/notify.go:386-392` |
+| `verdict=benign` | 静默（高危无事实兜底者走每日汇总） | `server/internal/notify/notify.go:377-379` |
+| `verdict=suspicious` 且最高级别 `< 4` | 静默（无需即时介入） | `server/internal/notify/notify.go:380-382` |
+| 其余（`malicious`、高危可疑、无结论超时/失败） | 推 | `server/internal/notify/notify.go:383` |
+
+等研判上限由 `NOTIFY_TRIAGE_WAIT_MINUTES` 决定，默认 `max(30, 2 * AI_TIMEOUT_SECONDS/60)` 分钟（`server/main.go:980-981`），等待起点：升级类证据从 `urgent_at` 算，其余从 `created_at` 算（`server/internal/notify/notify.go:408-414`）。结论可用条件为 `len(ai_verdict) > 0 && status != "open" && !review.IsUrgent`（`server/internal/notify/notify.go:416`）。等待超时或失败 3 次时正文注明"未等结论先推送"（`server/internal/notify/notify.go:472-476`）。
+
+### 2.3 同规则节流（burst）
+
+同规则 15 分钟内只即时推第一条（`burstWindow`，`server/internal/notify/notify.go:60`），其余攒为汇总，窗口到期由 `flush` 合并推一条（`server/internal/notify/notify.go:112`）。规则键取标题 ` @ ` 之前的部分（`server/internal/notify/notify.go:74`）。`malicious` 或含 `review_response` 的紧急事件从不节流（`server/internal/notify/notify.go:82-86`）。单规则最多保留 20 条样本（`maxHeldMessages`，`server/internal/notify/notify.go:64`），超出只累计 `Overflow`；汇总正文最多列 20 行并给"待复核列表"链接（`server/internal/notify/notify.go:142`）。状态落 `settings` 的 `notify.bursts`，重启/换节点不丢（`server/internal/notify/settings.go:124-151`）。
+
+### 2.4 启用边界与重新推送
+
+- `notify.since` 持久化：首次由控制台配置的保存时间（`settings.updated_at`）或当前时间确定；通知停用时删除，重新启用重新起算（`server/internal/notify/settings.go:85-122`）。
+- 事件在结论翻转（`benign` → 非 `benign`）时由研判侧清 `notified_at`，下个周期重新判定推送：主研判 `server/internal/triage/engine.go:423`、增强 `server/internal/triage/enrichment.go:596`、跟进 `server/internal/triage/followup.go:337`。
+
+## 3. 待复核口径与 review 的关系
+
+通知器与列表、总览计数、自动结案共用 `server/internal/review` 的一套谓词，避免"总览说要看、通知却没推"：
+
+| 谓词 | 语义 | 通知中的用法 |
+|---|---|---|
+| `review.Needed` | 未结案且超出静默自治范围（未研判、升级待重研判、恶意、高危可疑、需人工响应/补证、含人工诱饵观察） | 列表 `status=review`（`server/internal/api/api.go:207`）、总览 `reviewIncidents`（`server/internal/api/stats.go:87`）、通知最终是否推送（`server/internal/notify/notify.go:290`） |
+| `review.SevereBenign` | 未结案、AI 判良性但含无主机事实兜底的高危/严重告警 | 不逐条推，进每日汇总（`server/internal/review/review.go:75`） |
+| `review.HandedOff` | 结案审计结不掉、已转人工（`work.owner=human` 且原因带 `AI 无法自动结案：`） | 进每日汇总（`server/internal/review/review.go:68`） |
+| `review.DecoyOnly` | 仅有诱饵观察告警 | 仅站内复核，不推送（`server/internal/review/review.go:85`、`server/internal/notify/notify.go:262`） |
+| `review.IsUrgent` | 已研判后又并入升级类证据（`urgent_at > triaged_at`） | 旧结论不作数，通知等新结论（`server/internal/review/retriage.go:43`） |
+| `review.StaleBenign` | 到期良性候选 | 交 `janitor` 自动结案复核，通知器不直接消费 |
+
+待复核页默认筛选 `status=review`（`web/src/pages/IncidentsPage.tsx:40`），列表请求走后端 `review.Needed`；静默自治条件（`quiet`）与结案门禁详见 [复核口径与自动结案](closure.md)。
+
+## 4. 每日汇总与群消息
+
+### 4.1 高危良性待确认与转人工汇总
+
+`severeBenignDigest`（`server/internal/notify/severe_benign.go:24`）每 24 小时至多一条（`severeBenignEvery`，`server/internal/notify/severe_benign.go:21`），上次推送时刻存 `settings` 的 `notify-severe-benign`（`server/internal/notify/severe_benign.go:18`）。查询 `review.SevereBenign` 与 `review.HandedOff && !SevereBenign`（`server/internal/notify/severe_benign.go:41-46`），合并正文：标题按是否含高危良性取"高危良性待确认"或"AI 无法自动结案的事件"；每类最多 20 行，附 `/incidents?status=review` 链接（`server/internal/notify/severe_benign.go:70-124`）。无事件则不推、不刷新时刻。
+
+### 4.2 总控待答问题
+
+`questionDigest`（`server/internal/notify/questions.go:24`）每天至多一条（`questionsEvery`，`server/internal/notify/questions.go:20`），时刻存 `notify-questions`（`server/internal/notify/questions.go:17`）。通过 `questions.Digest`（`server/internal/questions/digest.go:31`）取总数与按主题一行摘要（最多 20 条），正文只含类型、格式受限对象与影响面（域名去链接化，不含命令、证据原文与作答令牌），链接 `control?tab=questions`（`server/internal/notify/questions.go:60`）。当天无待答问题不发。待答问题协议见 [自治总控](../04-ai/autonomy-controller.md)。
+
+### 4.3 运维紧急风险
+
+`sweepFindings`（`server/internal/notify/finding.go:23`）只推服务端已核验的持续资源压力（`risk_kind` 为 `disk_pressure` / `memory_pressure`），要求 `version=2`、`escalated_at` 已设、`escalation_notified_at` 为空、观测与升级在 10 分钟内（`server/internal/notify/finding.go:39-41`）。发送前重验资产归组、快照 CAS、证据命令成功回执（`df -P /` 或 `free -b`，`server/internal/notify/finding.go:146`）；发送成功写 `escalation_notified_at`（`server/internal/notify/finding.go:88`）。`MinSeverity > 5` 时不发（`server/internal/notify/finding.go:34`）。升级时刻由 `server/internal/agentchat/finding_escalation.go:65` 在持续 10 分钟后写入。
+
+## 5. 内容格式与示例
+
+### 5.1 推送目标与载荷
+
+`Target` 字段：`url`、`format`（`generic`/`dingtalk`/`feishu`/`wecom`）、`linkBase`、`minSeverity`（0–5，0 全推，`server/internal/notify/settings.go:24`）。`payload` 包装（`server/internal/notify/notify.go:640`）：
+
+- `generic`：直接发 `Message`（incident）或 `Text`（文本）。
+- `dingtalk`/`wecom`：`{"msgtype":"text","text":{"content":"…"}}`。
+- `feishu`：`{"msg_type":"text","content":{"text":"…"}}`。
+
+`Message` 字段（`server/internal/notify/notify.go:425`）：`incidentId`、`createdAt`、`title`、`verdict`、`confidence`、`summary`、`actionCodes`、`queryTools`、`alertCount`、`maxSeverity`、`link`、`ruleAuthors`。
+
+### 5.2 IM 文本模板示例
+
+`text`（`server/internal/notify/notify.go:594`）拼出精简正文：
+
+```
+🚨【OpenXDR】Linux Webshell 特征 @ web
+🤖 AI 判定: 🔴 恶意（置信度 88%）｜🔥 最高级别: 高危（告警 3 条）
+📌 AI 摘要（模型判断）: 检测到可疑 PHP 写入与 Web 进程派生 shell…
+🔍 AI 自治取证: 已自主完成 2 轮排查（进程血缘、原始事件）
+⚡ 建议动作: 🛑 审核隔离/阻断响应 / 📥 补取原始记录
+🏷️ 规则作者: SigmaHQ
+🔗 处置直达: https://xdr.example.com/?incident=<uuid>
+```
+
+摘要经 `conciseHeadline` 压到 110 字（`server/internal/notify/notify.go:520`）；无 verdict 时首行用"🔔"、摘要标"状态说明"；级别文案为 信息/低危/中危/高危/严重（`server/internal/notify/notify.go:483-485`）。
+
+通用文本 `Text{Title, Body, Link}`（`server/internal/notify/notify.go:661`）正文前加图标（标题含"紧急/失败/离线"用 🚨，否则 📋），末尾拼 `linkBase + path`。
+
+### 5.3 发送与回执校验
+
+`send`（`server/internal/notify/notify.go:714`）以 10 秒超时、不跟随重定向的 HTTP 客户端 POST JSON（`server/internal/notify/notify.go:191-196`）。HTTP 非 2xx 即失败（`server/internal/notify/notify.go:726`）；`dingtalk`/`wecom` 校验 `errcode=0`，`feishu` 校验 `code=0`（兼容 `StatusCode`，两者都有时均须 0，`server/internal/notify/notify.go:729-762`）；回执上限 64 KiB（`server/internal/notify/notify.go:733`）；`generic` 只约定 HTTP 2xx。错误经 `redact` 去掉带 token 的请求地址（`server/internal/notify/health.go:123`）。
+
+## 6. 配置、接口与状态
+
+### 6.1 环境变量（首次默认值）
+
+| 变量 | 默认 | 说明 | 位置 |
+|---|---|---|---|
+| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:967` |
+| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:968` |
+| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:969` |
+| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:970` |
+| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:976` |
+| `NOTIFY_TRIAGE_WAIT_MINUTES` | `max(30, 2*AI_TIMEOUT_SECONDS/60)` | 等研判结论上限 | `server/main.go:980` |
+
+### 6.2 控制台设置与加密
+
+`settings` 表按 key 存 JSON（`server/ent/schema/setting.go`）；通知键为 `notify`（`server/internal/notify/settings.go:15`）。读取优先级：库中保存值优先，从未保存才用环境变量默认（`server/internal/notify/settings.go:60-71`）。`Current` 在库读取失败或 JSON 损坏时沿用上次成功值，从不退回 `Default`（避免悄悄停掉通知），从没读到过则报错（`server/internal/notify/settings.go:45-58`）。`Save` 在 URL 或格式变化时清零连续失败计数（`server/internal/notify/settings.go:153-168`）。通知 URL/LinkBase 明文存库（其中可能带 token）；审计只记 `enabled/format/minSeverity`（`server/internal/api/settings.go:40-43`）。注意：AI 供应商密钥用 `HOST_CREDENTIAL_KEY` 加密，通知目标本身不走该加密（未在 `settings.go` 中封装）。
+
+控制台 API（`/api/settings*` 为 `admin` 门槛，`server/internal/auth/auth.go:51`；`/api/notify/health` 为 `viewer`，积压按可见范围计）：
+
+| 端点 | 作用 | 位置 |
+|---|---|---|
+| `GET /api/settings/notify` | 读当前目标 | `server/internal/api/settings.go:30` |
+| `PUT /api/settings/notify` | 校验并保存（http(s)、禁云元数据地址、minSeverity 0–5、format 白名单） | `server/internal/api/settings.go:33`、`server/internal/api/settings.go:66` |
+| `POST /api/settings/notify/test` | 用未保存配置发测试消息（不计健康） | `server/internal/api/settings.go:48` |
+| `GET /api/notify/health` | 渠道健康与积压数（viewer，积压按可见范围） | `server/internal/api/notifyhealth.go:13` |
+
+### 6.3 通知健康、看门狗与指标
+
+- 发送结果存 `settings.notify.health`（`server/internal/notify/health.go:26`）：`lastSuccessAt`、`lastFailureAt`、`lastError`（去地址并截断 200 字）、`consecutiveFailures`（`server/internal/notify/health.go:38-44`、`server/internal/notify/health.go:98-138`）。
+- `Health` 状态：`ok` / `unconfigured`（未配 URL）/ `failing`（连续失败 ≥ `FailingAfter=3`，`server/internal/notify/health.go:32`、`server/internal/notify/health.go:68-80`）；`pendingIncidents` 按 `Pending` 谓词计（未落 `notified_at`、非纯诱饵、`Needed`、非 `SevereBenign`、超过 `PendingAfter=15` 分钟、达到 `MinSeverity`，`server/internal/notify/health.go:29`、`server/internal/notify/health.go:59-66`）。
+- `watch` 在渠道异常且有积压时打 WARN，最多每 `WarnEvery=10` 分钟一次（`server/internal/notify/health.go:35`、`server/internal/notify/health.go:141`）。
+- Prometheus 指标：`openxdr_notify_configured`、`openxdr_notify_pending_incidents`、`openxdr_notify_consecutive_failures`、`openxdr_notify_last_success_timestamp_seconds`，抓取时现查库（`server/internal/notify/health.go:170-206`），在 `server/main.go:233` 注册。
+- 前端 `NotifyBanner` 每 60 秒轮询健康接口，`status != ok` 且有积压时全局横幅提示，区分未配置与投递异常（`web/src/components/NotifyBanner.tsx:14-45`）。
+
+### 6.4 事件字段
+
+`incident` 表相关字段（`server/ent/schema/incident.go:29-57`）：`ai_verdict`、`notified_at`、`triaged_at`、`evidence_at`、`urgent_at`、`triage_failures`（默认 0）、`work`、`work_next_check_at`。`notified_at` 是"已处理（推送或静默）"标记，不等于送达。
+
+## 7. 失败策略与限制
+
+- **推送失败不落标记**，下周期重试；单轮失败耗时到 30 秒即结束本轮（`server/internal/notify/notify.go:56`、`server/internal/notify/notify.go:331-336`）。
+- **配置读失败不静默停推**：`Current` 沿用上次目标，首次读不到返回错误；`Settings.Load` 仅用于展示（`server/internal/notify/settings.go:45-82`）。
+- **重启/换节点安全**：启用时刻、节流样本、每日汇总时刻、健康状态均落库；`notify.since` 首次写入有并发冲突重读（`server/internal/notify/settings.go:85-116`）。
+- **多节点近似计数**：任务报告、审批回退等也写 `notify.health`，并发可能丢一次计数，连续失败为近似值（`server/internal/notify/health.go:3-9`）。
+- **不补发历史**：启用前创建的事件落标记不推；停用再启用重新起算。
+- **不推送的例外**：纯诱饵观察仅站内复核；`SevereBenign`/`HandedOff` 仅每日汇总；`DecoyOnly` 同主机并入真实告警后按正常口径推（`server/internal/review/review.go:84`）。
+- **webhook 地址泄露防护**：日志/健康/指标错误均去地址；审计不记 URL。
+- **规模边界**：单轮最多 10×50 条 incident；每日汇总每类最多列 20 行；汇总在单次发送成功后才刷新时刻。
+- **已知限制**：`Send` 的"发送测试"不计健康；`generic` 仅信 HTTP 2xx，不校验接收方业务回执；健康计数非严格一致。
+
+## 8. 源码地图
+
+| 路径 | 职责 |
+|---|---|
+| `server/internal/notify/notify.go` | `Notifier`、sweep/decide、节流汇总、消息模板与载荷、`Webhook`、`send` 回执校验 |
+| `server/internal/notify/settings.go` | `Target`/`Settings`，`settings` 表 `notify`/`notify.since`/`notify.bursts` 读写 |
+| `server/internal/notify/health.go` | 健康状态、积压谓词、日志看门狗、Prometheus collector、错误脱敏 |
+| `server/internal/notify/finding.go` | 运维紧急风险（磁盘/内存持续压力）通知与回执核验 |
+| `server/internal/notify/questions.go` | 总控待答问题每日汇总 |
+| `server/internal/notify/severe_benign.go` | 高危良性待确认与转人工事件每日汇总 |
+| `server/internal/review/review.go` | 待复核、静默自治、高危良性、转人工、诱饵口径 |
+| `server/internal/review/retriage.go` | 待重研判/升级证据判定 |
+| `server/internal/api/settings.go` | `/api/settings/notify*` 配置与测试 |
+| `server/internal/api/notifyhealth.go` | `/api/notify/health` |
+| `server/internal/questions/digest.go` | 待答问题摘要数据源 |
+| `server/internal/agentchat/finding_escalation.go` | 运维风险升级时刻写入 |
+| `server/internal/liveness/liveness.go` | 主机失联/恢复经 `Webhook.Send` 通知 |
+| `server/internal/feishuapproval/notify.go` | 审批通知优先飞书私聊，30 秒未送达回退 Webhook |
+| `server/internal/automation/sweep.go` | 运维自动化停用通知 |
+| `web/src/components/NotifyBanner.tsx` | 控制台通知健康横幅 |
+| `web/src/pages/SettingsPage.tsx` | 通知设置与发送测试表单 |

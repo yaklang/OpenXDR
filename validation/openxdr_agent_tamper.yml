@@ -1,5 +1,5 @@
 # OpenXDR agent 被停、被禁、被卸、unit 被改。规则：rules/lnx_openxdr_agent_*.yml、rules/win_openxdr_agent_task_stop.yml；
-# 停止后迟迟不回来另由失联巡视出 xdr:agent-stopped（docs/detection.md「agent 被停止与失联」）。
+# 停止后迟迟不回来另由失联巡视出 xdr:agent-stopped（documentation/03-detection/behavior.md「6. agent 被停止与失联」）。
 technique: T1562.001
 name: Impair Defenses - Stop or Remove OpenXDR Agent
 cases:

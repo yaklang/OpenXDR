@@ -24,4 +24,4 @@
 - 接入令牌、主机凭据或证书私钥泄露
 
 部署侧的安全前提（生产必须启用 mTLS、控制台必须 HTTPS 等）见
-[部署与使用手册](docs/deployment.md)。
+[部署与使用手册](documentation/deployment.md)。

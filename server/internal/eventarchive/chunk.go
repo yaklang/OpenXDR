@@ -7,7 +7,7 @@
 // 那时唯一的 events 写入是 Materialize 往 events **插入**缺失的事件（ON CONFLICT DO NOTHING）。
 // 阶段 C 的 Swap 会移走已归档的行，但它不自己写分区 DDL：保留口径交给
 // eventpart.RewriteDay，在单个事务里重建日分区，失败整体回滚。
-// 格式、口径与阶段见 docs/event-archive.md。
+// 格式、口径与阶段见 documentation/07-platform/archive.md。
 package eventarchive
 
 import (
@@ -27,7 +27,7 @@ import (
 const (
 	// Magic 是冷块头部前 8 字节，用于把冷块与任意字节流区分开。
 	Magic = "OXDRARC1"
-	// FormatV1 是当前唯一格式版本：头部字段与载荷布局见 docs/event-archive.md。
+	// FormatV1 是当前唯一格式版本：头部字段与载荷布局见 documentation/07-platform/archive.md。
 	FormatV1 uint8 = 1
 
 	// CodecPlain 载荷就是逐行 JSON 原文；CodecZstd 是单个 zstd frame。

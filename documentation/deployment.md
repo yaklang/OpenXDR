@@ -1,0 +1,411 @@
+# 部署与使用手册
+
+从单机试用到接入主机、开启检测与处置的完整操作手册：部署形态、首次配置、主机与日志接入、情报与抑制、响应处置、mTLS、全部配置变量、外部集成 API 与独立服务启动。设计原理见 [系统架构总览](01-overview/architecture.md) 与 [服务端运行时](01-overview/runtime.md)，一行安装的逐步核对见 [安装](install.md)，跨宿主机高可用见 [高可用部署](../deploy/ha/README.md)。
+
+> 基线：v0.7.0（2026-12-16），以当前代码为准。相关文档：[安装](install.md)、[主机在线接入](02-collection/enrollment.md)、[检测与降噪主链路](03-detection/pipeline.md)、[AI 运行时](04-ai/runtime.md)、[自主响应与响应处置](05-response/autonomous-response.md)、[队列、集群与可观测性](07-platform/cluster.md)、[外部系统集成](07-platform/integrations.md)、[REST API 参考](07-platform/api.md)、[文档索引](README.md)。
+
+## 1. 部署形态与初始配置
+
+### 1.1 三种部署形态
+
+| 形态 | 入口 | 对外端口 | 适用场景 |
+|---|---|---|---|
+| 源码/开发编排 | [docker-compose.yml](../docker-compose.yml) | 5173（web）、8080（REST）、8081（gRPC） | 本地试用、改代码 |
+| 一行安装（生产单机） | `deploy/install/install.sh` 生成 `.env` 与 Caddyfile | 80 / 443（Caddy 控制台 HTTPS）、8081（mTLS gRPC） | 生产单机，见 [安装](install.md) |
+| 跨宿主机 HA | [docker-compose.ha-node.yml](../docker-compose.ha-node.yml) + [deploy/ha](../deploy/ha/README.md) | VIP 443 / 8081（Keepalived 漂移） | 双节点 + witness，见 [高可用部署](../deploy/ha/README.md) |
+
+根编排 `docker-compose.yml` 的服务与端口（`./docker-compose.yml:7-201`）：
+
+| 服务 | 镜像 / 构建 | 端口与网络 | 关键卷 | 依据 |
+|---|---|---|---|---|
+| `nats` | `nats:2.11-alpine`，配置 `deploy/nats.conf` | 仅 `127.0.0.1:8222` 监控端口对外 | `natsdata`、只读 `deploy/nats.conf` | `./docker-compose.yml:8-17` |
+| `postgres` | `postgres:16-alpine` | 容器网络内 5432，不映射宿主 | `pgdata` | `./docker-compose.yml:19-31` |
+| `server` | `server/Dockerfile`（仓库根为构建上下文） | 映射 8080、8081；`stop_grace_period: 30s` | `rules`、`tasks`、`certs`、`dist` 只读；`deception-control`；`solarisdata` | `./docker-compose.yml:33-157` |
+| `deception` | `integrations/dygk/Dockerfile`，`profiles: [dygk]` | `${DYGK_BIND_IP:-127.0.0.1}:${DYGK_PORT_RANGE:-18080-18179}` | `deception-control`、`deception-data` | `./docker-compose.yml:159-187` |
+| `web` | `./web` | 5173→80；`depends_on` server `restart: true` | — | `./docker-compose.yml:189-201` |
+
+`deploy/nats.conf` 设置 `max_payload: 4MB` 与 JetStream `sync_interval: 1s`（每秒落盘，断电最多丢 1 秒已确认事件，`deploy/nats.conf:1-8`）；HA 与生产队列细节见 [队列、集群与可观测性](07-platform/cluster.md)。
+
+### 1.2 首次启动与 `.env`
+
+```bash
+# 启动 JetStream + Postgres + server + web
+docker compose up -d
+# 界面: http://localhost:5173   API: http://localhost:8080   gRPC 接入: 8081
+```
+
+数据库表由 server 启动时自动创建（`client.Schema.Create` + 各模块 `EnsureSchema`），无需手动迁移；`events` 按天分区由 `eventpart` 维护，见 [events 按天分区](07-platform/partitioning.md)。
+
+- **`HOST_CREDENTIAL_KEY`**：AES-256-GCM 主密钥（base64 32 字节），用于加密控制台保存的模型/情报密钥、主机导入凭据，并派生集成 API 游标密钥（`server/main.go:765`、`server/main.go:1446`）。根编排默认空（`./docker-compose.yml:140`），为空时控制台存不了密钥、集成 API 返回 503；HA 各节点必须一致。生成：`echo "HOST_CREDENTIAL_KEY=$(openssl rand -base64 32)" >> .env`，丢失后已加密数据无法解密。改完执行**不带服务名**的 `docker compose up -d`（web 的 nginx 只在启动时解析一次 server，`./docker-compose.yml:195`）。一行安装脚本自动生成（`deploy/install/install.sh:102`）。
+- **`ADMIN_PASSWORD`**：首次启动 `auth.Bootstrap` 创建 `admin`；未配置则随机生成并打印在日志（`server/internal/auth/auth.go:149-178`），`docker compose logs server | grep admin` 查看。角色三档：admin / analyst / viewer（`server/internal/auth/auth.go:186-194`）。
+- **告警通知**：admin 在控制台「系统设置 → 通知」配置，或首次部署用 `WEBHOOK_URL` / `WEBHOOK_FORMAT` / `WEBHOOK_LINK_BASE` / `WEBHOOK_MIN_SEVERITY`（`server/main.go:967-970`）。支持 generic / dingtalk / feishu / wecom（`server/internal/notify/notify.go:643-647`）。同一规则（按事件标题里「规则 @ 主机」的规则部分）15 分钟内只即时推第一条，其余合成汇总（`server/internal/notify/notify.go:60`）；判恶意或要求审核遏制的从不合并；合并状态在进程内，重启不补发。benign 判定不推，高危及以上照推并标注「需人工复核」。
+- **通知看门狗**：`GET /api/notify/health`（viewer 可读，积压按用户可见范围计，`server/internal/api/notifyhealth.go:11-25`）返回 `status`（ok / unconfigured / failing）、`pendingIncidents`、`consecutiveFailures`、`lastSuccessAt`、`lastFailureAt`、`lastError`；创建超过 15 分钟仍未推送的需人工处理事件计入积压（`server/internal/notify/health.go:29`）。发送结果存 `settings` 表 `notify.health`；发送测试不计；换地址或格式清零连续失败。指标 `openxdr_notify_configured`、`openxdr_notify_pending_incidents`、`openxdr_notify_consecutive_failures`、`openxdr_notify_last_success_timestamp_seconds`（`server/internal/notify/health.go:170-189`）。格式与阈值见 [通知与待复核汇总](03-detection/notify.md)。
+- **AI 研判**：不配 `AI_MODEL` 只做规则告警与关联；`AI_MODEL=qwen3` 接本机 Ollama（默认 `http://localhost:11434/v1`，`server/main.go:824`；根编排默认 `http://host.docker.internal:11434/v1`，`./docker-compose.yml:59`）。任意 OpenAI 兼容端点用 `AI_BASE_URL` / `AI_API_KEY` / `AI_PROTOCOL` / `AI_TIMEOUT_SECONDS`。`AI_*`、`PI_MODEL`、`VT_API_KEY`、`ABUSE_CH_AUTH_KEY`、`THREATBOOK_API_KEY` 等控制台保存后以控制台为准（`server/main.go:803-830`）。内网推理服务注意 `NO_PROXY`：`AI_USE_ENV_PROXY` 默认 `false`，默认不走 `HTTP_PROXY`（`server/main.go:721`）。
+
+### 1.3 一行安装与 HA 简述
+
+一行安装（`deploy/install/install.sh`）完成：检查 Docker/端口（80、443、8081）→ 下载该版本编排与 `nats.conf` → 生成 `POSTGRES_PASSWORD`、`ADMIN_PASSWORD`、`HOST_CREDENTIAL_KEY` 写入 `.env`（权限 600，已有值保留，`deploy/install/install.sh:94-105`）→ 拉镜像 → `openxdr-gencerts` 签发 CA、server 证书与 `command-signing.key` → 生成 Caddyfile → 启动并等 `/readyz`。变量 `OPENXDR_DIR`（默认 `/opt/openxdr`）、`OPENXDR_VERSION`、`OPENXDR_TLS`（`acme` / `internal`）、`OPENXDR_EMAIL`、`OPENXDR_BASE_URL`（`deploy/install/install.sh:10-21`、`deploy/install/install.sh:44-59`）。安装编排只对外开 80/443/8081（`deploy/install/docker-compose.yml:2`），`TRUSTED_PROXIES` 固定为 `172.31.250.0/24`（`deploy/install/docker-compose.yml:73`）。
+
+HA 拓扑（双 PVE + witness）见 [高可用部署](../deploy/ha/README.md)、[备份与恢复](../deploy/ha/backup-recovery.md) 与 [队列、集群与可观测性](07-platform/cluster.md)：Patroni 管两节点 PostgreSQL 16、HAProxy 只转发 primary、三节点 NATS JetStream（`QUEUE_REPLICAS=3`）、Keepalived 以 `/readyz` 持有 VIP。`docker-compose.cluster.yml` 为单机多进程集群编排（`QUEUE_REPLICAS: 3`，`./docker-compose.cluster.yml:20-22`）。
+
+## 2. 接入主机
+
+### 2.1 在线接入与令牌
+
+控制台「资产 → 添加主机」选组生成令牌与安装命令（`POST /api/enroll-tokens`，`server/internal/api/enrolltokens.go:74`）：
+
+```bash
+# Linux（root）
+curl -fsSL https://<控制台>/api/enroll/install.sh | sudo sh -s -- https://<控制台> <接入令牌>
+# Windows（管理员 PowerShell）
+& ([scriptblock]::Create((irm https://<控制台>/api/enroll/install.ps1))) https://<控制台> <接入令牌>
+```
+
+- **HTTPS 强制**：脚本拒绝非 HTTPS 地址（`server/internal/enroll/install.sh:9-12`），脚本、二进制与令牌都经该地址传输。
+- **令牌**：只存哈希，按组签发，默认 7 天、最长 30 天（`MaxTTL = 30 * 24h`，`server/internal/enroll/enroll.go:45`），可撤销；分 agent / sensor 两种用途（`server/internal/enroll/enroll.go:58-67`），用途不符报 `ErrKind`。已有在线 agent 或探针的同名主机不能重复接入，令牌不能改组（`server/internal/enroll/enroll.go:53-56`）。
+- **证书**：私钥本机生成，server 只签 CSR；agent 证书 CN `host:<主机名>`、sensor 为 `sensor:<主机名>`，两种证书互不通用（`server/internal/enroll/enroll.go:5-7`、`server/internal/enroll/enroll.go:66-67`）。证书有效期 10 年（`server/internal/enroll/enroll.go:48`）。
+- **server 启用条件**：`ENROLL_GRPC_URL`（写进 agent 配置的 gRPC 地址）；开 mTLS 时还要 `TLS_CA_KEY_FILE` 签发；`TLS_CA_FILE` 可为多 CA 信任包，签发用与私钥配对的那张（`server/internal/enroll/enroll.go:87-102`、`server/internal/enroll/enroll.go:104-112`）。
+- **安装包**：`AGENT_DIST_DIR` 放 `openxdr-agent-linux-{amd64,arm64}`、`openxdr-agent-windows-amd64.exe`、`openxdr-sensor-linux-{amd64,arm64}`（官方镜像内置，`server/Dockerfile:53-55`）；`GET /api/enroll/agent/{platform}`、`/sensor/{platform}`、`/tray/{platform}`（`server/internal/enroll/http.go:63-65`）。安装包旁的 `<文件名>.sig` 为发布签名，见 [主机在线接入](02-collection/enrollment.md#安装包发布签名)。
+- **自动升级**：在线 agent/sensor 与分发目录哈希不同即经已认证 gRPC 下载、校验、自检后替换并重启，旧版保留 `openxdr-agent.prev` / `openxdr-sensor.prev`；`AGENT_AUTO_UPGRADE=false` 同时关闭两者（`server/main.go:1186-1187`）。
+- **探针**：平台管理员签发 sensor 令牌（组 admin 不可签），`curl -fsSL <控制台>/api/enroll/sensor-install.sh | sudo sh -s -- <控制台> <令牌> <抓包网卡>`；不带网卡只列网卡。细节见 [安装 · 放一台流量探针（可选）](install.md#放一台流量探针可选) 与 [流量探针](02-collection/sensor.md)。
+
+### 2.2 手工构建与采集方式
+
+```bash
+# 端点 agent（Linux 需 root 才能用 eBPF，否则自动回落轮询采集）
+cd agent && cargo build --release
+sudo OPENXDR_SERVER=http://<server>:8081 ./target/release/openxdr-agent
+
+# 流量探针（需 root；生产用在线接入）
+cd sensor && cargo build --release
+sudo env SENSOR_IFACE=eth0 OPENXDR_SERVER=http://<server>:8081 ./target/release/openxdr-sensor
+```
+
+- agent 默认服务器 `http://127.0.0.1:8081`（`agent/src/main.rs:76`），sensor 同（`sensor/src/main.rs:107`）；`/etc/openxdr/agent.env` 由 agent 自行读取，进程环境变量优先（`agent/src/enroll.rs:112-135`）。
+- 采集层次：eBPF tracepoint（`--features ebpf`）→ netlink proc connector → Windows ETW → 进程表轮询；文件 fanotify/inotify、Windows ReadDirectoryChangesW、注册表/服务/计划任务快照 diff、wtmp/btmp、Windows Security 日志并行。容器或 WSL2 中 netlink 不可用，agent 主动退回轮询（`agent/src/collector`，详见 [端点采集 agent](02-collection/agent.md)）。
+- sensor 后端 `SENSOR_BACKEND`：`afpacket`（默认，AF_PACKET v3 + FANOUT）或 `afxdp`（需 `--features xdp`、驱动支持，仅入向）；Windows 仅 `pktmon`（`sensor/src/main.rs:44-48`、`sensor/src/main.rs:124-126`）。`SENSOR_WORKERS` 默认取 CPU 数并夹在 1–8（`sensor/src/main.rs:61-65`、`sensor/src/main.rs:112-115`）；`SENSOR_GRPC_COMPRESSION=gzip` 开启上行压缩（`sensor/src/report.rs:17-22`）。
+- 可选特性需 nightly：`rustup toolchain install nightly --component rust-src && cargo +nightly install bpf-linker`，然后 `--features ebpf`（agent）/ `--features xdp`（sensor）；Linux 执行拦截另需 `--features execblock`。
+
+### 2.3 受管主机状态与按主机配置
+
+- 本机只读状态端点：Linux `/run/openxdr-agent.sock`、Windows `\\.\pipe\openxdr-agent`（`agent/src/status_proto.rs:12-14`），只写一行 JSON 后关闭，只含版本、最近联系时间、采集状态、隔离状态（`agent/src/status_proto.rs:24-33`）；`openxdr-agent status` 退出码 0 正常 / 1 需留意 / 2 要紧（`agent/src/status.rs:252-260`）。
+- agent 启动时写 `/etc/profile.d/openxdr-agent.sh` 并布置托盘自启（`agent/src/status.rs:292-336`）；`openxdr-tray` 不随 agent 自动升级。
+- 按主机采集配置：`PUT /api/assets/{id}/config`（body 如 `{"fileWatchDirs": ["/srv/app"], "collectAuth": false}`），随 agent 下次注册生效；坏配置退回内置默认（见 [端点采集 agent](02-collection/agent.md)）。
+- 卸载 agent：平台连得上时用 `POST /api/assets/{id}/uninstall`（需 `RESPONSE_ENABLED=true`）；平台连不上用本机 `/usr/local/bin/openxdr-agent-uninstall` 或 `GET /api/enroll/uninstall.sh`（`server/internal/enroll/http.go:55-61`），步骤见 [安装](install.md)。
+
+## 日志接入
+
+server 内置 syslog 接收（同端口 UDP + TCP，RFC3164 与 RFC5424 均支持），配置 `SYSLOG_ADDR` 启用（`server/main.go:1152-1159`、`server/internal/syslog/server.go:72-81`）。根编排叠加 `docker-compose.syslog.yml`：
+
+```bash
+# 仓库部署：容器内监听 5514，宿主机默认映射 514（TCP + UDP）；冲突时在 .env 设 SYSLOG_PORT
+docker compose -f docker-compose.yml -f docker-compose.syslog.yml up -d
+# 一行安装：安装目录下载同版本 docker-compose.syslog.yml 后同样用两个 -f
+# 被监控主机转发
+echo '*.* @<server>:514' >> /etc/rsyslog.conf && systemctl restart rsyslog
+```
+
+- **端口与容器**：容器以非 root uid 10001 运行，监听 `:5514`（`./docker-compose.syslog.yml:5-9`、`server/Dockerfile:40`）；旧版默认映射宿主机 1514，升级后改指 514 或设 `SYSLOG_PORT=1514`。`@@` 为 TCP，`@` 为 UDP。安装编排的 `docker-compose.syslog.yml` 同时透传 `SYSLOG_TRUSTED_RELAYS`（`deploy/install/docker-compose.syslog.yml:6-11`）。
+- **归属规则**（`resolveAsset`，`server/internal/syslog/server.go:313-336`）：源 IP 是已登记资产且非受信转发器 → 归它，报文 hostname 不作数；源 IP 是受信转发器或未命中资产 → 按 hostname 匹配；都对不上归入未归属 incident（`server/internal/syslog/server.go:254-260`）。转发器本身也是资产（装了 agent）时必须写进 `SYSLOG_TRUSTED_RELAYS`（逗号分隔 IP/CIDR，`server/internal/syslog/server.go:339-360`）；格式错误 server 拒绝启动（`server/main.go:1152-1154`）。受信转发器发来的报文可自称任何 hostname。
+- **事件与规则**：事件 `class_uid=100001`（私有段，`ClassApplicationActivity`，`server/internal/syslog/server.go:25-27`），`source="syslog"`；规则用 `logsource.category: application`，示例见 `rules/lnx_ssh_auth_failure.yml`。同主机重复日志只留一行告警并计数（见 [事件模型参考](01-overview/events.md)）。
+- **状态接口**：`GET /api/ingestion/syslog` 仅 admin 可读（`server/internal/api/ingestion.go:9-19`），返回 `address`、`udpListening`、`tcpListening`、`udpError`、`tcpError`、`received`、`dropped`、`published`、`failed`、`unassigned`、`lastReceived`（`server/internal/syslog/status.go:9-21`）。计数自节点启动累计、集群不合并；`published` 仅表示成功入队。
+- **边界与限制**：单条报文上限 64 KiB，超出截断（`server/internal/syslog/server.go:30`）；接收队列 4096，满时丢弃不阻塞收包（`server/internal/syslog/server.go:77`、`server/internal/syslog/status.go:50-61`）；TCP 最多 256 连接、空闲 2 分钟断开（`server/internal/syslog/server.go:34-37`）；TCP 使用换行分帧，**不支持 TLS Syslog 与 RFC6587 octet-counting**；资产索引缓存 30 秒，查库失败保留旧缓存（`server/internal/syslog/server.go:38`、`server/internal/syslog/server.go:263-310`）。
+
+### ntopng / nProbe 流量
+
+控制台「系统集成」启用 `flows:write` 并唯一绑定组，签发 Token 后通过 HTTPS 导入标签式 JSON，无需新增监听端口（`POST /api/integration/v1/...`，见 [外部系统集成](07-platform/integrations.md) 与 [流量接入说明](../integrations/flows/README.md)）。支持 IPv4/IPv6、协议、端口、首包时间与双向计数；归属与检索边界见 `integrations/flows/README.md`。Suricata EVE 接入见 [Suricata EVE 告警接入](02-collection/suricata.md)。
+
+## 3. 威胁情报
+
+### 3.1 微步在线按需 IP 分析
+
+「系统设置 → 外部情报查询」填写 Key（或 `THREATBOOK_API_KEY`，`server/main.go:829`），「威胁情报」输入公网 IPv4/IPv6；接口 `POST /api/intel/threatbook/lookup` 需 analyst 或 admin（`server/internal/api/threatbook.go:15-53`）。调用 `https://api.threatbook.cn/v3/ip/query`（POST 表单、禁止重定向，`server/internal/threatbook/client.go:59`）；内网、回环、链路本地与保留地址不发送（`server/internal/threatbook/client.go:21-33`）。成功结果缓存 24 小时（`server/internal/threatbook/client.go:106`）；额度跨节点共享，UTC 分钟/日重置，先预留、失败也计费（`server/internal/threatbook/service.go:27-40`）；429/业务错误不缓存、不记安全；缓存保留 2 天（`server/internal/threatbook/service.go:103`）。额度 `THREATBOOK_PER_MINUTE=5`、`THREATBOOK_PER_DAY=100`（`server/main.go:337`），0 或负拒绝查询。查询与失败落审计；不因供应商标签直接新增检测或触发处置。
+
+### 3.2 内置 IOC 与订阅源
+
+- **IOC 库**：恶意 IP / 域名 / 文件哈希；三路事件入库时自动碰撞，命中即告警并走去重、抑制、关联。域名按后缀匹配；哈希匹配 agent 上报的 exe SHA-256。详见 [检测与降噪主链路](03-detection/pipeline.md)。
+- **订阅源**（`server/internal/intel/feeds.go:58-70`）：默认开启 Feodo Tracker、ThreatFox（近 14 天，`threatFoxWindow = 14*24h`，`server/internal/intel/feeds.go:444-446`）、URLhaus、Emerging Threats；可选 NetAPI（默认关闭，近 48 小时蜜罐攻击 IP，CC BY 4.0，需注明来源）。单活每 `INTEL_FEED_INTERVAL_HOURS`（默认 6）小时拉取（`server/main.go:531`），条目有效期为其 8 倍；内网与保留地址不入库；手工同值优先；关掉的源立即清空（`server/internal/intel/feeds.go:190-225`）。控制台「威胁情报」可开关、立即同步、查看命中。
+- **abuse.ch Auth-Key**：ThreatFox / URLhaus 需要；控制台加密保存或 `ABUSE_CH_AUTH_KEY`（`server/main.go:828`），控制台值优先、清空不回退环境变量、恢复默认才用环境变量；接口只显示是否配置及末四位。
+- **手工批量导入**：`POST /api/intel/import`（`server/internal/api/intel.go:162-230`），body `text`（一行一条，类型自动识别）、`source`（默认 `import`，不得以 `feed:` 开头）、`severity`（默认 4，1–5）、`expiresInDays`（0 长期）、`replace`（替换该来源）。单次上限 10 MiB。
+
+```bash
+curl -X POST http://localhost:8080/api/intel/import \
+  -H 'Content-Type: application/json' -b cookie.txt \
+  -d '{"text": "6.6.6.6\nevil.example.com", "source": "feed-x", "expiresInDays": 30}'
+```
+
+## 4. 误报抑制
+
+分析师把事件标记为误报后可抑制指定规则在指定主机（或全部主机）的告警；事件照常入库、证据不丢，只是不再告警。每条抑制规则持续累计压掉次数，可随时撤销；默认带有效期（`ExpiresAt`）。内置良性链随发版同步（`suppress.SyncBuiltins`，`server/main.go:178-187`），来源标记 `builtin`，仅允许放行 severity ≤ 3 的规则（`MaxBuiltinSeverity = 3`，`server/internal/suppress/builtin.go:21-28`）。误报统计 `fpstats` 生成草案交 AI 审计员 `suppressreview` 评审（默认门槛 `FP_SUPPRESS_MIN_COUNT=5`、`FP_SUPPRESS_MIN_RATIO=90`、`FP_SUPPRESS_WINDOW_DAYS=30`、`FP_SUPPRESS_DAYS=30`、`FP_SUPPRESS_COOLDOWN_DAYS=30`、`FP_SUPPRESS_INTERVAL_HOURS=6`，`server/main.go:587-593`）；抑制生效后 `SUPPRESSION_RETRO_CLOSE_MINUTES=10` 回头结案（`server/main.go:599`）。机制与条件语法见 [误报抑制与良性链](03-detection/suppress.md)。
+
+## 5. 响应处置
+
+检测到攻击后可下发处置指令：**结束进程**、**隔离/解除隔离主机**、**封禁/解封 IP**、**隔离/恢复文件**、**禁止/解除禁止执行**、**隔离/解除隔离容器**、**停用/启用账号**、**exec**、**卸载 agent**（`server/internal/response/hub_test.go:73`、`server/internal/response/target.go:24-31`）。指令走 agent 主动连出的双向 gRPC 通道，被监控主机不需开监听端口。
+
+### 5.1 闸门
+
+| 闸门 | 行为 | 依据 |
+|---|---|---|
+| 全局开关 | `RESPONSE_ENABLED` 默认 false，不开一律拒绝下发 | `server/main.go:210`、`server/internal/response/hub.go:62-71` |
+| 指令签名 | `COMMAND_SIGNING_KEY_FILE` 的 Ed25519 私钥把指令绑定目标 agent、动作参数与一小时有效期（`signedValidity = time.Hour`）签进信封；agent 只执行验签通过的指令；`RESPONSE_ENABLED=true` 未配私钥启动失败 | `server/internal/response/sign.go:20-66`、`server/main.go:1602-1617` |
+| 公钥 TOFU | agent 首次注册固定 server 公钥，之后换公钥被拒；未固定公钥的 agent 拒绝一切指令；换私钥需逐台删本地固定后重启，须与 CA 一起备份 | 见 [自主响应与响应处置](05-response/autonomous-response.md) |
+| 隔离自保 | 未配置 `ISOLATION_ALLOW` 时 server 告警且 agent 拒绝隔离；隔离放行必须含 server 的 gRPC 端点；`NormalizeTarget` 同时拒绝封锁 server 地址 | `server/main.go:1529-1544`、`server/internal/response/target.go:35` |
+| 目标校验 | 网段下限 IPv4 /16、IPv6 /48；容器 ID 为 12–64 位 hex 或 VMID；账号名受限；系统内置账号 `root/administrator/system/...` 受保护 | `server/internal/response/target.go:13-32` |
+| 执行拦截（Windows） | WDAC 按 Authenticode 与页哈希拒绝执行，拒绝拦截有有效数字签名的文件；Linux 需 `--features execblock` + BPF LSM/BTF/IMA | 见 [自主响应与响应处置](05-response/autonomous-response.md) |
+| 人工/AI 审批 | AI 发起且命中名单的命令由 AI 审计员当场评审，其余人工审批；硬拒绝清单不执行 | 见 [命令执行闸门与审批](04-ai/command-gate.md) |
+
+```bash
+RESPONSE_ENABLED=true COMMAND_SIGNING_KEY_FILE=/certs/command-signing.key \
+  ISOLATION_ALLOW=<server>:8081 docker compose up -d
+```
+
+`ISOLATION_ALLOW` 为逗号分隔地址；不配则不做主机隔离，其余处置照常（`deploy/install/docker-compose.yml:95`）。多节点必须用同一把 `command-signing.key`；私钥由 `gencerts` 生成，已有则沿用（`server/cmd/gencerts/main.go:195-213`）。每条指令连同下发者、执行结果落库，事件详情可查；指令通道断开每 5 秒重连（`agent/src/main.rs:425-426`），动作不自动重放；跨节点确认丢失记 `unknown`；可证明未下发的瞬断由 `natsretry` 有界重试约 5 秒，见 [队列、集群与可观测性](07-platform/cluster.md#选主瞬断)。结束进程须带 `processGuid` 与 `pid`，agent 校验 GUID 与创建时间（Linux pidfd / Windows 句柄），身份不明拒绝。隔离在 Linux 用独立 nftables 表、Windows 用独立 WFP 子层；Windows 放行地址须为数字 IP 或 IP:端口，最多 128 项。效果复核见 [响应效果复核](05-response/verification.md)。
+
+### 5.2 自主响应（containment）
+
+`CONTAINMENT_ENABLED`（控制台或环境变量锁定，默认关）开启自主响应；依赖 `RESPONSE_ENABLED=true`，否则只运行指令核验不启动引擎（`server/main.go:925-926`、`server/main.go:930-939`）。`CONTAINMENT_SCOPE` 默认 `lab`（只处置涉及实验等级主机的攻击）或 `all`；环境变量非空即锁定控制台（`server/internal/containment/config.go:39-69`）。
+
+- **快路径信号**（`server/internal/containment/signals.go:25-47`）：横向喷洒、爆破得手、高级别情报命中等确定性告警；另有数据库进程拉起 shell（`RuleDatabaseShell`）、容器逃逸（`RuleContainerEscape`）、释放 agent（`RuleReleaseAgent`）、shell stdio（`RuleShellStdio`）。
+- **慢路径（研判结论）**（`server/internal/containment/verdict.go:37-58`）：只从证据取目标；恶意且置信度 ≥ `AUTO_RESPONSE_MIN_CONFIDENCE`（默认 90）自动执行（`AUTO_RESPONSE_ENABLED=false` 改为等批准）；可疑或恶意 ≥ `RESPONSE_PROPOSE_MIN_CONFIDENCE`（默认 70）提出处置等组管理员批准，`RESPONSE_PROPOSAL_TTL_HOURS`（默认 4）过期作废；`AUTO_RESPONSE_EXEMPT` 主机只提议不自动；`verdictMinSeverity=3`，单结论最多 10 个动作；自动执行只在实验等级，生产要批准，核心永不隔离。注意根编排把 `AUTO_RESPONSE_ENABLED` 默认设为 `false`（`./docker-compose.yml:120`），而代码默认 `!= "false"` 即 true（`server/main.go:948`）；一行安装编排未透传该变量，开启 `RESPONSE_ENABLED` 后按代码默认自动执行。
+- **租约与熔断**：`CONTAINMENT_TTL_HOURS=24` 从最后一条证据起算，最长 7 天（`server/internal/containment/review.go:18`）；可逆动作 `isolate_host`/`block_network`/`isolate_container` 到期自动解除（`server/internal/containment/containment.go:104`）；配模型先 AI 复核（解除或续期，出错按续期），未配直接解除；`CONTAINMENT_MAX_PER_HOUR=10` 熔断，另有组内同时隔离 ≤ 纳管主机 20% 的上限（`server/internal/containment/containment.go:98`、`server/internal/containment/containment.go:849-867`）；解除失败 5 分钟后重试（`server/internal/containment/containment.go:100`）。
+- **边界网关**：`CONTAINMENT_EDGE_HOSTS`（逗号分隔主机名）在封公网地址时一并封锁网关（`server/main.go:958`）。
+- **SSO 停用**：配 `AUTHENTIK_URL` + `AUTHENTIK_RESPONSE_TOKEN` 才启用；`AUTHENTIK_ASSET` 指定承载 Authentik 的资产以接入登录事件（需 NATS 事件总线，`server/main.go:1113-1127`）；`AUTHENTIK_PROTECTED` 名单及超管、服务账号永不自动停用（`server/main.go:1089-1107`）。
+- **处置等级**：`core > 人工指定（锁定）> 区域指定 > AI 定级 > 默认 production`，跑着 OpenXDR server 的资产一律 core（`server/internal/containment/tier.go:13-61`）。设计、API 与边界见 [自主响应与响应处置](05-response/autonomous-response.md)。
+
+### 5.3 夜间维护（MAINTENANCE）
+
+`MAINTENANCE_WINDOW`（如 `02:00-05:00`）启用，需 `RESPONSE_ENABLED=true`（`server/main.go:1120-1124`）。窗口内逐台装安全更新（`unattended-upgrade`），需重启则重启，等 agent 回来、启动 ID 变化、重启前在跑的容器都回来才轮下一台；`MAINTENANCE_TZ` 默认 `Asia/Shanghai`（`server/main.go:1133`）；`MAINTENANCE_EXCLUDE` 排除主机（`server/main.go:1138`）；同一主机最短间隔 20 小时、单台等待 15 分钟超时停手并通知（`server/internal/maintenance/maintenance.go:59-64`）；只下发固定命令（`server/internal/maintenance/maintenance.go:35-56`）。平台节点放最后、一晚一台；配 `PATRONI_RESTAPI_PASSWORD` 时重启前经 Patroni 计划内切换主库，账号 `MAINTENANCE_PATRONI_USER` 默认 `patroni-admin`（`server/main.go:1140-1141`）。
+
+## 6. ATT&CK 覆盖
+
+规则 Sigma `tags` 解析为 ATT&CK 战术/技术，控制台「检测规则 → ATT&CK 覆盖」按杀伤链顺序出矩阵；空列即检测缺口，并标出「有规则但无数据源」的格子。覆盖率靠 `validation/` 语料与 `cmd/detectcheck` 对拍：`cd server && go run ./cmd/detectcheck --strict`，CI 每次必跑。规则体系见 [Sigma 规则引擎与规则体系](03-detection/sigma.md)，验证语料与边界见 [检测证据与验证边界](03-detection/evidence.md)。
+
+## 7. 导入社区规则
+
+```bash
+git clone --depth 1 https://github.com/SigmaHQ/sigma.git
+RULES_PATH=sigma/rules docker compose up -d
+cd server && go run ./cmd/sigmacheck --strict ../sigma/rules
+```
+
+引擎兼容 Sigma，`rules/sigmahq/` 是随仓库引入的 SigmaHQ 规则（DRL 1.1）。未实现的修饰符直接拒绝加载而不是降级匹配；Windows 规则不在 Linux 资产上求值；规则目录每 `RULES_RELOAD_SECONDS`（默认 30 秒）检查热重载（`server/main.go:173-174`）。控制台自定义规则叠加在目录之上（`server/internal/sigma/Overlay`）。详见 [Sigma 规则引擎与规则体系](03-detection/sigma.md) 与 [规则、验证、工具与发版](07-platform/tooling.md)。
+
+## 8. 启用 mTLS
+
+```bash
+cd server && go run ./cmd/gencerts ../certs <server 的域名或 IP>
+# 绑定证书：再追加主机名
+go run ./cmd/gencerts ../certs <server 地址> web01 db01
+
+# server
+TLS_CA_FILE=certs/ca.crt TLS_CERT_FILE=certs/server.crt TLS_KEY_FILE=certs/server.key ...
+# agent / sensor（地址用 https）
+OPENXDR_SERVER=https://<server>:8081 OPENXDR_CA=certs/ca.crt OPENXDR_CERT=certs/client.crt OPENXDR_KEY=certs/client.key ...
+```
+
+- 三个变量必须同时配置，只配一部分启动报错，不降级明文（`server/internal/grpcsvc/tls.go:16-26`；agent 侧 `agent/src/tls.rs:16-32`）。服务端要求客户端证书且最低 TLS 1.3（`server/internal/grpcsvc/tls.go:41-47`）。
+- `gencerts` 输出 `ca.crt/key`、`server.crt/key`、通用 `client.crt/key`、`agent-<主机名>.crt/key` 与 `command-signing.key`；已有 `ca.crt`/`ca.key` 沿用旧 CA（`server/cmd/gencerts/main.go:53-62`），证书有效期 10 年（`server/cmd/gencerts/main.go:28`）。server 证书 SAN 含 `localhost`、`127.0.0.1`、`::1` 与指定地址（`server/cmd/gencerts/main.go:64-79`）。
+- 通用 client 证书可冒充任意主机；主机绑定证书 CN 前缀 `host:`（`server/cmd/gencerts/main.go:97-110`），server 强制只能以该主机身份注册、上报与接收指令；sensor 用 `sensor:` 证书，互不进对方通道。在线接入签发的证书与这套身份校验同一套规则（`server/internal/enroll/enroll.go:5-7`）。`TLS_CA_FILE` 可以是多 CA 信任包，下发给 agent 的是整个信任包（`server/internal/enroll/enroll.go:15-16`）。
+
+## 配置
+
+server 全部通过环境变量配置，均有默认值；控制台可改项保存后覆盖环境变量。按组列出（由源码 `server/main.go` 与各包 `os.Getenv` 核对）：
+
+### server 基础、存储与日志
+
+| 变量 | 默认值 | 说明 | 依据 |
+|---|---|---|---|
+| `DATABASE_URL` | `postgres://openxdr:openxdr@localhost:5432/openxdr?sslmode=disable` | 数据库连接串 | `server/main.go:144` |
+| `DB_MAX_OPEN_CONNS` | `35 + QUEUE_SHARDS + 32`（默认 99） | 单节点连接上限；35 为单活租约数 | `server/main.go:438`、`server/main.go:450` |
+| `DB_MAX_IDLE_CONNS` | `40`（不超过 open） | 空闲连接数 | `server/main.go:451-454` |
+| `DB_CONN_MAX_LIFETIME` | `30m` | 连接最长存活（Go duration，无效回默认） | `server/main.go:457` |
+| `HTTP_ADDR` / `GRPC_ADDR` | `:8080` / `:8081` | REST / gRPC 监听地址 | `server/main.go:248`、`server/main.go:1169` |
+| `LOG_LEVEL` / `LOG_FORMAT` | `info` / text（`json` 结构化） | 日志级别与格式 | `server/main.go:1509-1526` |
+| `DISPLAY_TZ` | `Asia/Shanghai` | AI 写给人看的时间时区（证据一律 UTC） | `server/main.go:135-140` |
+| `NATS_URL` | 空（单机直连） | 配置后启用 JetStream，多地址逗号分隔 | `server/main.go:1064-1084` |
+| `QUEUE_SHARDS` / `QUEUE_BATCH_SIZE` | `32` / `1`（1–64） | 分片数与同资产批消息上限 | `server/main.go:1070-1072` |
+| `QUEUE_REPLICAS` / `QUEUE_MAX_BYTES_GB` / `QUEUE_MAX_AGE_HOURS` | `1` / `20` / `0`（必须 0） | stream 副本、容量、消息过期 | `server/main.go:1070-1072` |
+| `RETENTION_DAYS` / `RETENTION_INTERVAL_MINUTES` | `30`（0 清理关闭）/ `60` | 原始事件保留与清理周期 | `server/main.go:574-575` |
+| `TEMPORAL_GAP_RETENTION_DAYS` | `30`（0 关闭） | 时序缺口诊断记录保留 | `server/main.go:576` |
+| `EVENT_ARCHIVE_READ` / `EVENT_ARCHIVE_DEDUP` | 空（关闭），设 `1` 开启 | 冷归档读取 / 接入重传判重；swap 后必须为 `1` | `server/main.go:1336`、`server/main.go:1044` |
+| `EVENT_ARCHIVE_MIN_AGE_DAYS` | `14` | `eventarchive swap` 运营下限（`cmd/eventarchive` 读取） | 见 [冷归档](07-platform/archive.md) |
+| `NODE_ID` | 空（首次取主机名存 `SOLARIS_DATA_DIR/node-id`） | 节点标识，会话归属与跨节点路由 | `server/main.go:718` |
+| `SOLARIS_DATA_DIR` | `./data/solaris`（镜像 `/var/lib/openxdr/solaris`） | Solaris 持久卷（会话、TaskBoard、产物） | `server/main.go:708`、`server/Dockerfile:55` |
+| `SOLARIS_SESSION_TTL_DAYS` / `SOLARIS_SESSION_MAX_MB` | `14`（最少 1）/ `2048` | 已结束会话保留天数与节点存储软上限 | `server/main.go:882`、`server/main.go:578` |
+
+### 规则、检测、抑制、自动化与结案
+
+| 变量 | 默认值 | 说明 | 依据 |
+|---|---|---|---|
+| `RULES_PATH` / `RULES_RELOAD_SECONDS` | `../rules` / `30`（0 关闭） | 规则目录与热重载周期 | `server/main.go:173-174` |
+| `TEMPORAL_RULES_PATH` | 空（关闭） | 时序规则目录，可与基础规则整批加载 | `server/main.go:175` |
+| `TASKS_PATH` / `SCHEDULE_INTERVAL_SECONDS` | `../tasks` / `30` | 预设任务目录与到期检查周期 | `server/main.go:1288-1289` |
+| `ALERT_DEDUP_WINDOW_MINUTES` | `5` | 告警去重窗口 | `server/main.go:229` |
+| `CORRELATE_WINDOW_MINUTES` / `CORRELATE_INTERVAL_SECONDS` | `30` / `10` | 关联时间窗与扫描周期 | `server/main.go:542-543` |
+| `CORRELATE_MAX_GRAPH_NODES` | `500` | 单事件图节点上限 | `server/main.go:544` |
+| `CORRELATE_RECUR_HOURS` / `CORRELATE_RECUR_COARSE` | `24`（0 关闭）/ `1` | 复发并回跨度与粗键归并 | `server/main.go:545-546` |
+| `SUPPRESSION_RELOAD_SECONDS` / `INTEL_RELOAD_SECONDS` | `30` / `30` | 抑制/情报重载与计数回写周期 | `server/main.go:149`、`server/main.go:527` |
+| `UEBA_LEARNING_DAYS` / `UEBA_INTERVAL_SECONDS` | `7` / `30` | 首次出现学习期与扫描周期 | `server/main.go:555-556` |
+| `BEACON_ENABLED` / `BEACON_LEARNING_DAYS` / `BEACON_WINDOW_HOURS` / `BEACON_INTERVAL_SECONDS` | `1` / `7` / `12` / `300` | 外联心跳开关、学习期、回看窗、周期 | `server/main.go:561-566` |
+| `FP_SUPPRESS_MIN_COUNT` | `5`（0 关闭两路） | 同规则同主机人工误报最少次数 | `server/main.go:587` |
+| `FP_SUPPRESS_MIN_RATIO` / `FP_SUPPRESS_WINDOW_DAYS` | `90` / `30` | 误报率下限（%）与统计窗口 | `server/main.go:589-590` |
+| `FP_SUPPRESS_DAYS` / `FP_SUPPRESS_COOLDOWN_DAYS` / `FP_SUPPRESS_INTERVAL_HOURS` | `30`（1–90）/ `30` / `6` | 草案有效期、拒绝冷却、统计周期 | `server/main.go:591-593` |
+| `SUPPRESSION_RETRO_CLOSE_MINUTES` | `10`（0 关闭） | 抑制生效后回头结案周期 | `server/main.go:599` |
+| `AUTOMATION_AUTO_ENABLED` / `AUTOMATION_AUTO_WINDOW_DAYS` | `true` / `7` | 已知自动化自动识别开关与窗口 | `server/main.go:1009-1010` |
+| `AUTOMATION_AUTO_MIN_DAYS` / `AUTOMATION_AUTO_MIN_LOGINS` / `AUTOMATION_AUTO_AI_BENIGN` | `3` / `20` / `3` | 登录天数、次数与 AI 良性次数门槛 | `server/main.go:1011-1013` |
+| `AUTOMATION_AUTO_TTL_DAYS` / `AUTOMATION_AUTO_INTERVAL_SECONDS` | `30`（1–365）/ `300` | 自动识别有效期与周期；不合理值回默认 | `server/main.go:1014-1025` |
+| `AUTO_CLOSE_BENIGN_DAYS` | `7`（0 关闭扫描） | 良性事件到期复核 | `server/main.go:300` |
+| `ATTEMPT_QUIET_HOURS` / `ATTEMPT_CHECK_SECONDS` | `6`（0 关闭）/ `120`（最少 10） | 认证失败未得手静默期与核验周期 | `server/main.go:606-611` |
+| `CHANGE_SYNC_INTERVAL_SECONDS` | `300`（最少 30） | 外部变更源同步周期 | `server/main.go:401` |
+| `COLLECTOR_DROP_ALERT` | `1000`（0 不看丢事件） | 一分钟丢弃事件告警阈值 | `server/main.go:993` |
+| `AGENT_SILENT_MINUTES` | `10` | 心跳超时判失联并通知 | `server/main.go:225` |
+| `SELFWATCH_PATRONI_URL` | 空（HA 默认 `http://127.0.0.1:8008/config`） | 每分钟比对 Patroni 动态配置 | `server/main.go:221-224` |
+
+### AI、Solaris 与 Copilot
+
+| 变量 | 默认值 | 说明 | 依据 |
+|---|---|---|---|
+| `AI_BASE_URL` / `AI_MODEL` / `AI_API_KEY` | `http://localhost:11434/v1` / 空（不启用）/ 空 | 主端点、研判模型、密钥；控制台可覆盖 | `server/main.go:824-825` |
+| `AI_PROTOCOL` / `AI_REASONING_EFFORT` | 空（`chat-completions`）/ 空 | 线协议（`chat-completions` / `openai-responses` / `anthropic-messages`）与推理力度 | `server/main.go:824-825` |
+| `PI_MODEL` | 空（不启用助手与任务） | Copilot 与定时任务模型 | `server/main.go:825` |
+| `AI_CONTEXT_WINDOW`（兼容 `PI_CONTEXT_WINDOW`） | `128000`（16384–4194304；0 取默认） | 上下文窗口；越界启动退出 | `server/main.go:803-804`、`server/internal/aiconf/aiconf.go:27-29` |
+| `AI_MAX_OUTPUT_TOKENS`（兼容 `PI_MAX_OUTPUT_TOKENS`） | `32768`（8192–262144，超上下文一半按一半） | 单次最大输出；过低夹紧 | `server/main.go:805-813`、`server/internal/aiconf/aiconf.go:30-32` |
+| `AI_TIMEOUT_SECONDS` / `AI_MAX_RETRIES` | `300`（10–3600）/ `2`（0–9） | 单次请求超时与步内重试 | `server/main.go:816-819`、`server/internal/aiconf/aiconf.go:33-38` |
+| `AI_OUTPUT_LIMIT_FIELD` / `AI_USE_ENV_PROXY` | `max_tokens` / `false` | 输出上限字段名；是否走 `HTTP_PROXY` | `server/main.go:720-721` |
+| `AI_VISION_MODEL` | 空（回退 `AI_MODEL`） | 文档导入截图/扫描件视觉模型 | `server/main.go:709` |
+| `AI_TEMPLATE_NO_THINKING` | 空（false） | 仅旧 LLM 路径（Solaris 运行时未配置时的回退、测试连接、资产标注回退、无运行时的审计员等）：设为 `true` 时对认不出的模型同时发 DeepSeek 与 GLM/Qwen 关思考模板参数；v0.7.0 起编排与一行安装不再透传，Solaris 路径关思考改用 `AI_REASONING_EFFORT=none`（控制台「默认推理强度」） | `server/internal/triage/llm.go:27-29`、`server/internal/triage/llm.go:243-245` |
+| `AI_INTERVAL_SECONDS` / `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` / `30`（仅环境变量） | 研判轮询周期与重研判冷却 | `server/main.go:886-887` |
+| `TRIAGE_COMPLETION_GATE` / `TRIAGE_ASYNC_ENRICHMENT` / `TRIAGE_ADVERSARIAL_CHECK` | `true` / `true` / `true` | 证据门禁、异步增强、高影响结论对抗复核 | `server/main.go:883-885` |
+| `SCHEDULE_SPREAD_MINUTES` / `SCHEDULE_MAX_RUNNING` | `15`（0 关闭）/ `0`（0–64 不限） | 错峰窗口与全集群定时任务并发上限 | `server/main.go:1285`、`server/main.go:820` |
+| `TASK_DELEGATION_MIN_ASSETS` | `10`（`0` 关闭） | 大组并行只读子巡检员门槛 | `server/main.go:1254-1256` |
+| `PI_TIMEOUT_SECONDS` / `PI_APPROVAL_TIMEOUT_SECONDS` | `14400` / `600` | 会话超时与审批等待超时 | `server/main.go:1258` |
+| `PI_MAX_TURNS` / `PI_GROUP_DAILY_TOKENS` / `PI_HISTORY_FOLD_KB` | `500` / `0`（不限）/ `64` | 最大轮次、组日 token 上限、旧历史折叠阈值 | `server/main.go:1263-1266` |
+| `PI_QUERY_DATABASE_URLS` | 空 | 组 UUID → 只读 DSN 的 JSON 对象；否则自动开通组视图 | `server/main.go:1217-1223` |
+| `SANDBOX_URL` / `SANDBOX_KEY` / `SANDBOX_CA_FILE` | 空（不启用） | 按需连接离线沙箱暴露 `sandbox_exec`；HTTP 明文告警 | `server/main.go:1236-1249` |
+| `CHROMIUM_PATH` | `chromium` | 报告 PDF 渲染浏览器 | `server/main.go:1283` |
+
+### 情报、资产、身份与漏洞
+
+| 变量 | 默认值 | 说明 | 依据 |
+|---|---|---|---|
+| `INTEL_FEED_INTERVAL_HOURS` | `6` | 订阅同步周期（条目有效期为其 8 倍） | `server/main.go:531` |
+| `ABUSE_CH_AUTH_KEY` / `THREATBOOK_API_KEY` | 空 | abuse.ch / 微步 Key；控制台加密覆盖 | `server/main.go:828-829` |
+| `THREATBOOK_PER_MINUTE` / `THREATBOOK_PER_DAY` | `5` / `100` | 微步本地额度（UTC 重置，0 或负拒绝） | `server/main.go:337` |
+| `VT_API_KEY` / `VT_ALERT_MIN_ENGINES` | 空 / `3`（0 关闭） | VirusTotal 查询与判恶意入库门槛 | `server/main.go:830` |
+| `VT_PER_MINUTE` / `VT_PER_DAY` / `IPINFO_TTL_DAYS` | `4` / `500` / `7` | VT 限额与公网地址信息缓存期 | `server/main.go:866-867` |
+| `IPINFO_PTR` / `IPDB_DIR` | `true` / 空（镜像 `/opt/openxdr/ipdb`） | 反向解析开关；离线归属库目录 | `server/main.go:830`、`server/main.go:862`、`server/Dockerfile:48` 与 `server/Dockerfile:55` |
+| `ASSET_ANNOTATE_REFRESH_HOURS` | `24`（0 仅按需） | 资产 AI 标注刷新周期 | `server/main.go:855` |
+| `IDENTITY_SOURCES_JSON` | 空（关闭） | 多目录只读账号同步，严格 JSON，凭据用环境变量名引用 | `server/main.go:499-503` |
+| `IDENTITY_RUN_RETENTION_DAYS` | `30`（0–3650） | 目录终态运行记录保留；越界退出 | `server/main.go:513-516` |
+| `VULN_SYNC_HOURS` / `VULN_OSV_URL` / `VULN_DIR` | `24`（0 关闭）/ `https://osv-vulnerabilities.storage.googleapis.com` / 空 | 漏洞库同步、镜像地址、离线目录 | `server/main.go:1401-1403`、`server/internal/vuln/sync.go:26` |
+
+### 响应、自主响应、维护与 SSO
+
+| 变量 | 默认值 | 说明 | 依据 |
+|---|---|---|---|
+| `RESPONSE_ENABLED` | `false` | 响应总开关 | `server/main.go:210` |
+| `COMMAND_SIGNING_KEY_FILE` | 空 | Ed25519 指令签名私钥；开启响应必填 | `server/main.go:1602-1617` |
+| `ISOLATION_ALLOW` | 空 | 隔离放行地址；空则不做主机隔离 | `server/main.go:1529-1544` |
+| `AUTO_RESPONSE_ENABLED` | 代码 true；根编排 false | 研判结论自动处置开关 | `server/main.go:948`、`./docker-compose.yml:120` |
+| `AUTO_RESPONSE_MIN_CONFIDENCE` / `RESPONSE_PROPOSE_MIN_CONFIDENCE` | `90` / `70` | 自动执行与提议门槛 | `server/main.go:949-950` |
+| `RESPONSE_PROPOSAL_TTL_HOURS` / `AUTO_RESPONSE_EXEMPT` | `4` / 空 | 待批准有效期；豁免自动的主机 | `server/main.go:951-952` |
+| `CONTAINMENT_ENABLED` / `CONTAINMENT_SCOPE` | 空（控制台默认关 / `lab`） | 自主响应开关与范围；非空锁定控制台 | `server/main.go:925`、`server/internal/containment/config.go:39-69` |
+| `CONTAINMENT_TTL_HOURS` / `CONTAINMENT_MAX_PER_HOUR` | `24` / `10` | 租约长度与小时熔断 | `server/main.go:941-942` |
+| `CONTAINMENT_EDGE_HOSTS` | 空 | 边界网关主机名，逗号或空格分隔 | `server/main.go:958` |
+| `AUTHENTIK_URL` / `AUTHENTIK_RESPONSE_TOKEN` / `AUTHENTIK_ASSET` / `AUTHENTIK_PROTECTED` | 空 | Authentik 处置与登录事件接入 | `server/main.go:1089-1107` |
+| `MAINTENANCE_WINDOW` / `MAINTENANCE_TZ` / `MAINTENANCE_EXCLUDE` | 空 / `Asia/Shanghai` / 空 | 夜间维护窗口、时区、排除主机 | `server/main.go:1120-1138` |
+| `MAINTENANCE_PATRONI_USER` / `PATRONI_RESTAPI_PASSWORD` | `patroni-admin` / 空 | Patroni 切换账号与密码 | `server/main.go:1140-1141` |
+
+### 接入、控制台安全、通知与集成
+
+| 变量 | 默认值 | 说明 | 依据 |
+|---|---|---|---|
+| `ADMIN_PASSWORD` | 空（随机并打日志） | 首次启动 admin 密码 | `server/internal/auth/auth.go:149-176` |
+| `HOST_CREDENTIAL_KEY` | 空 | AES-256-GCM 主密钥；集成与凭据前提 | `server/main.go:765`、`server/main.go:1446` |
+| `ENROLL_GRPC_URL` / `TLS_CA_KEY_FILE` | 空 | 在线接入的 gRPC 地址与签发 CA 私钥 | `server/internal/enroll/enroll.go:87-102` |
+| `ENROLL_PUBLIC_URL` | 空 | 主机可访问的 HTTPS 控制台地址 | `server/main.go:1391` |
+| `ENROLL_SSH_ENABLED` | `false` | 允许组管理员 SSH 纳管 | `server/main.go:1391` |
+| `AGENT_DIST_DIR` / `AGENT_AUTO_UPGRADE` | 空 / `true` | 安装包目录与在线自动升级 | `server/main.go:1186-1187` |
+| `TRUSTED_PROXIES` | 空 | 可信反代地址/网段；格式错启动退出 | `server/main.go:423-426` |
+| `TRUSTED_ORIGINS` | 空 | 额外可信浏览器来源（`ENROLL_PUBLIC_URL` 自动可信） | `server/internal/auth/csrf.go:16` |
+| `DECEPTION_ENABLED` / `DECOY_DIST_DIR` | 空（控制台默认关）/ 镜像 `/opt/openxdr/decoy-dist` | 诱饵全局开关（非空锁定）与安装包目录 | `server/main.go:347`、`server/main.go:1410` |
+| `WEBHOOK_URL` / `WEBHOOK_FORMAT` / `WEBHOOK_LINK_BASE` / `WEBHOOK_MIN_SEVERITY` | 空 / `generic` / 空 / `0` | 通知默认值；控制台保存后覆盖 | `server/main.go:967-970` |
+| `WEBHOOK_INTERVAL_SECONDS` / `NOTIFY_TRIAGE_WAIT_MINUTES` | `30` / `max(30, 2*AI_TIMEOUT_SECONDS/60)` | 通知投递周期与等研判上限 | `server/main.go:976-981` |
+| `TELEMETRY_ENDPOINT` / `TELEMETRY_INTERVAL_SECONDS` / `TELEMETRY_DISABLED` | `https://telemetry.openxdr.dev/v1/batches` / `600` / `false` | 匿名遥测默认接收地址（控制台可覆盖）、leader 上传循环间隔、`true` 时硬关闭；开启需 `HOST_CREDENTIAL_KEY` 加密假名盐（默认关，见 [匿名使用遥测](07-platform/telemetry.md)） | 见 [匿名使用遥测](07-platform/telemetry.md) |
+| `OPENXDR_VERSION` | 空 | 版本兜底（镜像构建用 `-ldflags -X main.version` 注入，遥测 `server.version` 来源） | 见 [匿名使用遥测](07-platform/telemetry.md) |
+| `SYSLOG_ADDR` / `SYSLOG_TRUSTED_RELAYS` | 空 | syslog 监听地址与受信转发器 | `server/main.go:1152-1159` |
+| `INTEGRATION_WEBHOOK_ALLOW` | 空（用控制台） | 内网推送放行清单锁定值 | `server/main.go:392` |
+| `DYGK_CONTROL_SOCKET` | 编排注入 `/run/openxdr/deception/control.sock` | 独立欺骗引擎控制通道 socket | `server/main.go:429` |
+
+### agent / sensor 与独立服务
+
+| 变量 | 默认值 | 说明 | 依据 |
+|---|---|---|---|
+| `OPENXDR_SERVER` | `http://127.0.0.1:8081` | agent/sensor 连接 server | `agent/src/main.rs:76`、`sensor/src/main.rs:107` |
+| `OPENXDR_CA` / `OPENXDR_CERT` / `OPENXDR_KEY` | 空 | mTLS 三件套，须同时配置 | `agent/src/tls.rs:16-32`、`sensor/src/tls.rs:16-18` |
+| `OPENXDR_STATE_DIR` / `OPENXDR_SPOOL_MAX_BYTES` | `/var/lib/openxdr/agent`（Windows `%ProgramData%\OpenXDR\state`）/ 256 MiB | agent 状态目录与 spool 上限 | `agent/src/delivery.rs:32-62` |
+| `OPENXDR_COMMAND_ID` | 由平台指令注入 | agent 给指令拉起的进程树打标 | `agent/src/collector/mod.rs:113` |
+| `SENSOR_IFACE` / `SENSOR_WORKERS` / `SENSOR_BACKEND` | `eth0`（Windows `all`）/ CPU 数夹 1–8 / `afpacket`（Windows `pktmon`） | 探针网卡、并行度、后端 | `sensor/src/main.rs:40-65`、`sensor/src/main.rs:106-126` |
+| `SENSOR_GRPC_COMPRESSION` | 空（关闭），仅认 `gzip` | 探针上行压缩 | `sensor/src/report.rs:17-22` |
+| `SANDBOXD_ADDR` / `SANDBOXD_KEY` / `SANDBOXD_TLS_CERT` / `SANDBOXD_TLS_KEY` | `:8090` / 必填 ≥32 字符 / 空 / 空 | 沙箱守护进程监听、共享密钥、TLS（证书与私钥同配） | `server/cmd/sandboxd/main.go:41-59` |
+| `SANDBOX_IMAGE` / `SANDBOX_MEMORY` / `SANDBOX_CPUS` / `SANDBOX_PIDS` / `SANDBOX_WORK_SIZE` | `openxdr-sandbox:latest` / `1g` / `1.5` / `256` / `512m` | 沙箱容器资源限制 | `server/cmd/sandboxd/main.go:48-54` |
+| `SANDBOX_MAX_RUNS` / `SANDBOX_MAX_MINUTES` | `4`（≥1）/ `60`（≥1） | 并发执行上限与单次时长 | `server/cmd/sandboxd/main.go:62-70` |
+| `COMPOSE_PROFILES` / `DYGK_VERSION` / `DYGK_BIND_IP` / `DYGK_PORT_RANGE` | 未启用 / 安装 `latest`、源码 `local` / `127.0.0.1` / `18080-18179` | 独立引擎启用、镜像、宿主绑定与端口 | `./docker-compose.yml:160-181`、`deploy/install/docker-compose.yml:116-130` |
+| `DYGK_SOURCE` / `DYGK_LOCAL_SOURCE` / `DYGK_UPSTREAM_TOKEN` | `local` / `local-source` / 空 | 源码构建来源、目录与远端读取令牌（BuildKit secret） | `./docker-compose.yml:166-167`、`./docker-compose.yml:210-212` |
+| `POSTGRES_PASSWORD` / `OPENXDR_VERSION` | 根编排 `openxdr`；安装编排必填 | 数据库口令；安装编排镜像标签 | `./docker-compose.yml:24`、`deploy/install/docker-compose.yml:28` 与 `deploy/install/docker-compose.yml:40` |
+| `SYSLOG_PORT` | `514` | 仅 compose 宿主机映射端口 | `./docker-compose.syslog.yml:8-9` |
+
+> 完整变量约 183 个（`server/main.go` 与各包 `os.Getenv`）；`server/main.go` 读取项另见 [检测与降噪主链路](03-detection/pipeline.md#server-环境变量全清单servermaingo)，AI 助手变量见 [AI 运行时](04-ai/runtime.md)，沙箱变量与部署见 [Orchestrator Copilot、会话与工具](04-ai/copilot.md#沙箱模式) 与 [离线沙箱说明](../deploy/sandbox/README.md)。
+
+**校验与失败策略**：`parseAIEnvInt` 对 AI 整数项做范围校验，格式错或越界直接退出（`server/main.go:777-796`）；`AI_MAX_OUTPUT_TOKENS` 低于下限向上夹紧、超上下文一半按一半（`server/main.go:805-813`）；`DISPLAY_TZ` / `MAINTENANCE_TZ` 无效退出（`server/main.go:136-139`、`server/main.go:1133-1136`）；`CONTAINMENT_ENABLED/SCOPE`、`DECEPTION_ENABLED`、`TRUSTED_PROXIES`、`SYSLOG_TRUSTED_RELAYS`、`IDENTITY_SOURCES_JSON`、`PI_QUERY_DATABASE_URLS`、`INTEGRATION_WEBHOOK_ALLOW` 非法均拒绝启动；`getenvInt` 非整数静默回默认，`envDuration` 非正数告警回默认（`server/main.go:1555-1589`）。`DB_MAX_IDLE_CONNS` 不超过 `DB_MAX_OPEN_CONNS`（`server/main.go:452-454`）。
+
+## 外部系统集成 API
+
+无需额外环境变量，只要求已配置 `HOST_CREDENTIAL_KEY`（安装脚本默认生成）。游标签名密钥由它按用途派生（`server/main.go:1446-1457`），集群各节点一致；更换主密钥只让 1 小时内旧游标失效，Token 仍按库中摘要与到期/吊销验证。没有主密钥时集成 API 返回 503，控制台不签发 Token、不建订阅（`server/main.go:1444-1459`）。
+
+- **闸门在控制台**：只有全局管理员能在「系统集成」创建并启用集成、配置负责人/授权组/scopes、签发 Token；没有启用的集成与有效 Token 即无外部访问。Token 不得放进 URL。
+- **出站推送**：默认只允许公网 HTTPS；内网工单在「系统集成 → 内网推送放行」填精确域名或 CIDR，或由 `INTEGRATION_WEBHOOK_ALLOW` 锁定（`server/main.go:392`）。环回、链路本地、元数据地址始终拒绝；目标 URL 不得带 userinfo、查询参数或片段；不跟随重定向、不继承 HTTP 代理；DNS 校验与实际拨号同址；TLS 证书必须有效。投递 worker 多节点由数据库租约协调（`server/main.go:1583-1594`、`server/internal/integration/worker.go:171-179`）。
+- **队列语义**：暂停订阅消息原地保留，停用集成取消未发消息；暂停积压超 24 小时转 dead，可清理前重放；终态记录保留 30 天；幂等结果保留 7 天。指标 `openxdr_integration_deliveries`、`openxdr_integration_oldest_pending_seconds`、`openxdr_integration_attempts_retained` 与 429 计数；队列指标为数据库全局快照，跨节点取 max（`server/internal/telemetry`，见 [队列、集群与可观测性](07-platform/cluster.md#健康与指标)）。
+- **接口与契约**：完整端点、权限、资产导出、事件订阅、工单回写、flowinput 与限制见 [外部系统集成](07-platform/integrations.md)；只读 API 见 [REST API 参考](07-platform/api.md#外部系统只读-api)；机器契约 [OpenAPI](openapi/integration-v1.yaml)。
+
+## 独立欺骗引擎统一启动
+
+在安装目录 `.env` 追加 `COMPOSE_PROFILES=dygk`（已有 profile 逗号保留），继续 `docker compose up -d`。平台自动识别版本、下发配置并签发运行身份；控制台选择平台托管后无需独立启动参数（`deploy/install/docker-compose.yml:116-130`）。`DYGK_VERSION` 锁定镜像标签（生产宜锁定）；`DYGK_BIND_IP` / `DYGK_PORT_RANGE` 控制宿主绑定与站点端口，默认只绑回环；控制与状态卷由主编排注入，不要挂给其他服务（`./docker-compose.yml:177-179`）。源码构建用 `DYGK_SOURCE=local`（默认，`local-source/` 被 Git 忽略）或 `remote`（按锁文件拉取，私有源需 `DYGK_UPSTREAM_TOKEN` 经 BuildKit secret，`integrations/dygk/README.md:51-105`）。HA 环境见 [HA 环境中的独立 DYGK 引擎](../deploy/ha/dygk.md)；运行包、发布授权与回退见 [统一启动的欺骗引擎](../integrations/dygk/README.md)，设计见 [独立欺骗引擎](08-deception/engine.md)。
+
+## 9. 失败策略、边界与已知限制
+
+- **启动即校验**：规则快照加载失败、TLS 半配置、凭据加密密钥格式错、目录同步配置错、集成/诱饵/自主响应配置错均直接退出，不猜测降级（`server/main.go:173-178`、`server/main.go:499-506`、`server/main.go:764-773`）。
+- **明文默认仅限调试**：根编排未配 TLS 时 gRPC 明文并打 WARN（`server/main.go:1176-1178`）；生产必须 mTLS。Web 控制台依赖 HTTPS（在线接入脚本强制）。
+- **Syslog 边界**：无 TLS、无 octet-counting；计数按节点、不合并；`published` 非落库；转发器若是资产必须列入 `SYSLOG_TRUSTED_RELAYS`，列入后可自称任意 hostname。
+- **响应边界**：未配 `ISOLATION_ALLOW` 不隔离主机；未配签名私钥不能开响应；换签名私钥需逐台清固定公钥；跨节点确认丢失为 `unknown`；`exec`/隔离等不自动重放。`execblock` Linux 依赖 BPF LSM/BTF/IMA，agent 不自动改内核启动参数，停机至恢复期间无保护；Windows 无代码签名，Win11 智能应用控制可能拦截（见 [端点采集 agent](02-collection/agent.md)）。
+- **AI 与运行时**：`AI_BASE_URL` 内网端点默认不走 `HTTP_PROXY`（`AI_USE_ENV_PROXY=false`）；`AI_MODEL` 空则只做规则与关联；`AI_TIMEOUT_SECONDS` 同时作用于 Solaris 流式空闲看门狗；控制台密钥依赖 `HOST_CREDENTIAL_KEY`。
+- **多节点**：`HOST_CREDENTIAL_KEY`、`COMMAND_SIGNING_KEY_FILE`、`TLS_*` 各节点须一致；`DB_MAX_OPEN_CONNS` 之和不超过 PostgreSQL `max_connections`（`server/main.go:446-449`）；每节点 `SOLARIS_DATA_DIR` 独立，会话由 `SessionNodeRouter` 路由，不可达时 fail-closed 返回 409/502（见 [AI 运行时](04-ai/runtime.md)）。
+- **归档不变式**：一旦 `eventarchive swap` 切走分区，`EVENT_ARCHIVE_READ=1` 与 `EVENT_ARCHIVE_DEDUP=1` 必须同时开启，否则查询不完整或迟到事件重复告警（`server/main.go:1336-1350`、`server/main.go:1044-1061`，详见 [冷归档](07-platform/archive.md)）。
+- **未验证/外部依赖**：微步与 VirusTotal 需供应商授权及出口 IP 绑定；ThreatFox/URLhaus 需 Auth-Key 且测试连接不代表有下载权限；DYGK 公开镜像发布受上游分发授权约束（`integrations/dygk/README.md:164`）。
+
+## 源码地图
+
+| 路径 | 职责 |
+|---|---|
+| `server/main.go` | 启动装配、全部 `start*`、环境变量读取、HTTP/gRPC/syslog 监听、`publicMux`、优雅退出 |
+| `server/internal/grpcsvc/tls.go` | gRPC mTLS 选项与半配置校验 |
+| `server/cmd/gencerts/main.go` | CA、server/client/主机绑定证书与 `command-signing.key` 生成 |
+| `server/internal/enroll/` | 在线接入服务、令牌、CSR 签发、安装脚本与分发（`http.go`、`dist.go`、`install*.sh`、`sensor-install.*`） |
+| `server/internal/syslog/` | syslog UDP/TCP 接收、解析、资产归属、受信转发器、状态计数 |
+| `server/internal/notify/` | Webhook 目标、格式、突发合并、通知健康与指标 |
+| `server/internal/threatbook/` | 微步 IP 分析客户端、缓存与额度 |
+| `server/internal/intel/feeds.go` | 订阅源定义、认证下载、有效期与清理 |
+| `server/internal/suppress/` | 抑制规则存储、匹配、内置良性链同步 |
+| `server/internal/response/` | 响应 Hub、指令签名、目标校验、指令下发与核验 |
+| `server/internal/containment/` | 自主响应快慢路径、处置等级、租约、熔断、SSO 停用、边界网关 |
+| `server/internal/maintenance/` | 夜间维护窗口、重启后收敛、Patroni 计划切换 |
+| `server/internal/aiconf/aiconf.go` | AI 配置默认值与范围常量、控制台覆盖 |
+| `server/internal/auth/auth.go` | admin 初始化、登录、角色与权限 |
+| `server/cmd/sandboxd/main.go` | 离线沙箱守护进程配置与 `POST /exec` |
+| `agent/src/main.rs`、`agent/src/tls.rs`、`agent/src/delivery.rs`、`agent/src/status_proto.rs` | agent 入口、mTLS、状态目录/spool、本机只读状态 |
+| `sensor/src/main.rs`、`sensor/src/report.rs` | 探针入口、后端/worker 配置、上行压缩与批量上报 |
+| `docker-compose.yml`、`deploy/install/docker-compose.yml`、`docker-compose.syslog.yml`、`deploy/install/docker-compose.syslog.yml` | 单机、安装与 syslog 编排 |
+| `deploy/install/install.sh`、`deploy/install/RELEASE_NOTES.md` | 一行安装脚本与版本说明 |
+| `deploy/nats.conf` | NATS 消息上限与 JetStream 落盘间隔 |
+| `deploy/ha/` | HA 编排、证书、Patroni/NATS/Keepalived、备份与验收 |
+| `deploy/sandbox/`、`integrations/flows/`、`integrations/dygk/` | 离线沙箱、流量导入、独立欺骗引擎运行包 |

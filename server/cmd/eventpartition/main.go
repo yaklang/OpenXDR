@@ -5,7 +5,7 @@
 //	切换前任何时候可 abort 放弃。
 //
 // check 与 verify 只读；其余步骤会改库，必须加 -confirm，否则拒绝执行（没有演练模式）。
-// copy / index 可以随时中断（Ctrl-C），重跑同一步从断点续上。设计与生产步骤见 docs/event-partitioning.md。
+// copy / index 可以随时中断（Ctrl-C），重跑同一步从断点续上。设计与生产步骤见 documentation/07-platform/partitioning.md。
 //
 // 用法: DATABASE_URL=... eventpartition [-pgdata /var/lib/postgresql/data] [-confirm] <步骤>
 //

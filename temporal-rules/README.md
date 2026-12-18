@@ -3,15 +3,15 @@
 此目录独立于单事件 `rules/`，默认不启用。配置 `TEMPORAL_RULES_PATH` 指向本目录才能加载，
 容器需要只读挂载；同时保持 `RULES_PATH` 指向配套基础规则。基础规则和时序规则必须成套发布。
 
-规则字段见 [时序检测实现约定](../docs/temporal-detection.md#规则格式)，`group_by` 可选 `asset`（默认）、`account` 或 `asset_source_ip`（同主机同来源 IP 计数，告警仍按主机合并），未知取值拒绝加载。
+规则字段见 [时序检测实现约定](../documentation/03-detection/temporal.md#2-规则格式)，`group_by` 可选 `asset`（默认）、`account` 或 `asset_source_ip`（同主机同来源 IP 计数，告警仍按主机合并），未知取值拒绝加载。
 生产按不可变版本目录发布时，每个版本目录需带 `SHA256SUMS`，见同文档「不可变版本目录发布」。
 
 告警类基础规则仍会各自产生单事件告警；时序告警是在它们之上补的一条「链路」告警，不自动触发任何额外处置。
 `rules/signals/` 下的**信号规则**（`openxdr_signal: true`，级别 informational）例外：只作时序规则的输入，命中不单独告警，
-用于「只在链路里才有意义、单独看全是噪声」的步骤，见 [时序检测 · 信号规则](../docs/temporal-detection.md#信号规则)。
+用于「只在链路里才有意义、单独看全是噪声」的步骤，见 [时序检测 · 信号规则](../documentation/03-detection/temporal.md#7-信号规则)。
 所有规则只证明**同组同实体内的时间先后**，不证明同一进程或同一会话的因果关系，需结合原始证据复核。
 单元回放与数据库持久回放见 `validation/temporal/README.md`；尚未做生产误报率评估。
-上线前用 `cmd/backtest` 的时序模式在生产只读副本上逐条回测命中量，见 [时序检测 · 回测](../docs/temporal-detection.md#回测)，
+上线前用 `cmd/backtest` 的时序模式在生产只读副本上逐条回测命中量，见 [时序检测 · 回测](../documentation/03-detection/temporal.md#8-回测)，
 命中量不可接受的规则从发布目录里拿掉即可，规则之间互不依赖。
 
 ## 取值原则
@@ -68,7 +68,7 @@
   已知误报：每分钟多次调用 `whoami` 判断身份的 cron 脚本（Linux 规则按子串匹配 `whoami`，`sh -c "whoami; …"` 父子进程各算一次）；
   RMM / 资产盘点代理成批跑 `ipconfig`、`systeminfo`、`netstat`（Windows）；平台 Pi 运维会话已按平台指令归属另行处理，
   但第三方 AI 运维插件（如 DNS 容器里的 termix-ops）不带平台标记，会被计入。
-- `wazuh-gap-*` 六条来自 [补充检测规则](../docs/detection-evidence.md)。两条「主机+来源 IP」计数只数同一来源的失败，
+- `wazuh-gap-*` 六条来自 [补充检测规则](../documentation/03-detection/evidence.md)。两条「主机+来源 IP」计数只数同一来源的失败，
   多个来源各凑几次不会累加成一次爆破；但告警按主机合并，同一主机被多个来源各自打满阈值只出一条告警、计数累加。
   `sshd-fail-burst` 数的是 syslog 接入的 sshd 日志，`linux-auth-burst` 数的是 agent 的登录事件（btmp / journald），
   两者不是同一批事件；主机同时装 agent 又转发 sshd syslog 时，同一次爆破两条都会命中。

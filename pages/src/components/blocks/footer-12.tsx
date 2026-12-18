@@ -45,7 +45,7 @@ export default function Footer12() {
               title: "项目",
               links: [
                 { label: "代码仓库", href: "https://github.com/yaklang/OpenXDR" },
-                { label: "路线图", href: "https://github.com/yaklang/OpenXDR/blob/master/docs/roadmap.md" },
+                { label: "路线图", href: "https://github.com/yaklang/OpenXDR/blob/master/documentation/09-history/roadmap.md" },
                 { label: "Issues", href: "https://github.com/yaklang/OpenXDR/issues" },
               ],
             },
@@ -53,9 +53,9 @@ export default function Footer12() {
               title: "参考",
               links: [
                 { label: "README", href: "https://github.com/yaklang/OpenXDR#readme" },
-                { label: "部署文档", href: "https://github.com/yaklang/OpenXDR/blob/master/docs/deployment.md" },
-                { label: "API", href: "https://github.com/yaklang/OpenXDR/blob/master/docs/api.md" },
-                { label: "架构", href: "https://github.com/yaklang/OpenXDR/blob/master/docs/architecture.md" },
+                { label: "部署文档", href: "https://github.com/yaklang/OpenXDR/blob/master/documentation/deployment.md" },
+                { label: "API", href: "https://github.com/yaklang/OpenXDR/blob/master/documentation/07-platform/api.md" },
+                { label: "架构", href: "https://github.com/yaklang/OpenXDR/blob/master/documentation/01-overview/architecture.md" },
               ],
             },
             {
@@ -90,7 +90,7 @@ export default function Footer12() {
               title: "Project",
               links: [
                 { label: "Repository", href: "https://github.com/yaklang/OpenXDR" },
-                { label: "Roadmap", href: "https://github.com/yaklang/OpenXDR/blob/master/docs/roadmap.md" },
+                { label: "Roadmap", href: "https://github.com/yaklang/OpenXDR/blob/master/documentation/09-history/roadmap.md" },
                 { label: "Issues", href: "https://github.com/yaklang/OpenXDR/issues" },
               ],
             },
@@ -98,9 +98,9 @@ export default function Footer12() {
               title: "Reference",
               links: [
                 { label: "README", href: "https://github.com/yaklang/OpenXDR#readme" },
-                { label: "Deployment", href: "https://github.com/yaklang/OpenXDR/blob/master/docs/deployment.md" },
-                { label: "API", href: "https://github.com/yaklang/OpenXDR/blob/master/docs/api.md" },
-                { label: "Architecture", href: "https://github.com/yaklang/OpenXDR/blob/master/docs/architecture.md" },
+                { label: "Deployment", href: "https://github.com/yaklang/OpenXDR/blob/master/documentation/deployment.md" },
+                { label: "API", href: "https://github.com/yaklang/OpenXDR/blob/master/documentation/07-platform/api.md" },
+                { label: "Architecture", href: "https://github.com/yaklang/OpenXDR/blob/master/documentation/01-overview/architecture.md" },
               ],
             },
             {

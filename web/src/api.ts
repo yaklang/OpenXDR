@@ -2491,7 +2491,7 @@ export interface TriageRun {
 }
 export const fetchTriageRuns = (id: string, page: number) => get<{ items: TriageRun[]; more: boolean }>(`/api/incidents/${id}/triage-runs?page=${page}`)
 
-// 自主响应：处置决定（执行了的封锁、隔离是租约），见 docs/autonomous-response-design.md
+// 自主响应：处置决定（执行了的封锁、隔离是租约），见 documentation/05-response/autonomous-response.md
 export type ContainmentState = 'pending' | 'active' | 'expired' | 'executed' | 'lifted' | 'held' | 'skipped' | 'failed' | 'proposed' | 'declined'
 export interface Containment {
   id: string
@@ -3000,3 +3000,31 @@ export function subscribeGlobalAIEvents(handlers: {
     es?.close()
   }
 }
+
+// 匿名使用遥测：默认关闭、整装级配置、仅 admin 可改；salt 与 installId 不在界面上展示，只展示是否可用与最近上传记录
+export interface TelemetryTierDef { key: string; name: string; desc: string; sampleCap?: number }
+export interface TelemetryUploadRecord {
+  batchId: string; windowFrom: string; windowTo: string; tiers: string[]
+  bytes: number; status: string; httpStatus: number; error?: string; sentAt: string
+}
+export interface TelemetryView {
+  enabled: boolean; tiers: string[]; endpoint: string; effectiveEndpoint: string
+  installId: string; saltVersion: number; consentVersion: number
+  grantedAt?: string; grantedBy?: string
+  vaultAvailable: boolean; lockedByEnv: boolean
+  tierDefs: TelemetryTierDef[]; defaultEndpoint: string
+  lastUpload?: TelemetryUploadRecord; uploads?: TelemetryUploadRecord[]
+}
+export interface TelemetryPreview {
+  payload: unknown; bytes: number
+  stats: { bytes: number; samplesDropped: { selfScan: number; truncated: number; capped: number } }
+}
+export const fetchTelemetrySettings = () => get<TelemetryView>('/api/settings/telemetry')
+export const saveTelemetrySettings = async (p: { enabled: boolean; tiers: string[]; endpoint: string }): Promise<TelemetryView> =>
+  (await send('PUT', '/api/settings/telemetry', p)).json()
+export const previewTelemetrySettings = async (p: { tiers: string[] }): Promise<TelemetryPreview> =>
+  (await send('POST', '/api/settings/telemetry/preview', p)).json()
+export const uploadTelemetryNow = async (): Promise<TelemetryUploadRecord> =>
+  (await send('POST', '/api/settings/telemetry/upload-now', {})).json()
+export const forgetTelemetry = async (): Promise<TelemetryView> =>
+  (await send('POST', '/api/settings/telemetry/forget', {})).json()

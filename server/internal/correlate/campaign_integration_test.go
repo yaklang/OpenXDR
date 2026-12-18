@@ -17,7 +17,7 @@ import (
 	"openxdr/server/internal/testdb"
 )
 
-// 跨容器、跨主机攻击的关联（见 docs/attack-campaign-design.md）：每个场景按「每条告警一批」与「全部一批」各跑一遍，
+// 跨容器、跨主机攻击的关联（见 documentation/03-detection/correlation.md）：每个场景按「每条告警一批」与「全部一批」各跑一遍，
 // 批次边界不能改变结论。
 type campaignFixture struct {
 	t       *testing.T

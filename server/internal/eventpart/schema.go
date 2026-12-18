@@ -1,5 +1,5 @@
 // Package eventpart 维护按 ts 日分区的 events 表：建表、ent 自动迁移共存、
-// 分区预建、保留期退役（删分区）与替代外键的删除级联。设计见 docs/event-partitioning.md。
+// 分区预建、保留期退役（删分区）与替代外键的删除级联。设计见 documentation/07-platform/partitioning.md。
 package eventpart
 
 import (

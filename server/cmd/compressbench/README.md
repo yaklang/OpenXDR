@@ -60,7 +60,7 @@ sensor 没有 `raw_json`，因此只测 protobuf 表示。
 
 **合成数据只是指示性的，不能代表生产负载；权威数字必须用 `--input` 喂真实数据。**
 
-agent 画像按 `docs/events.md` 的字段形态生成，类别比例约为：
+agent 画像按 `documentation/01-overview/events.md` 的字段形态生成，类别比例约为：
 
 | class_uid | 类别 | 比例 |
 |---|---|---|

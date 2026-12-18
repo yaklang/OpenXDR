@@ -267,6 +267,7 @@ jobs:
             agents=out
             ipdb=ipdb-out
           platforms: linux/${{ matrix.arch }}
+          build-args: OPENXDR_VERSION=${{ github.ref_name }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           outputs: type=image,name=${{ steps.repo.outputs.name }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=release-server-${{ matrix.arch }}

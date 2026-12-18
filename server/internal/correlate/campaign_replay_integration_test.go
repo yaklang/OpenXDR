@@ -176,7 +176,7 @@ func TestCampaignReplayProwlPivot(t *testing.T) {
 			if err != nil || !spray.Ts.Equal(s.event.Timestamp) || spray.Detail == nil || !strings.Contains(*spray.Detail, "共波及 3 台") {
 				t.Fatalf("dev-2 的第一条登录失败应触发喷洒告警（node2、node1、dev-2）：%+v %v", spray, err)
 			}
-			// 自主响应（docs/autonomous-response-design.md）：lab-host 是靶场宿主，标成实验等级；
+			// 自主响应（documentation/05-response/autonomous-response.md）：lab-host 是靶场宿主，标成实验等级；
 			// 告警出现后 5 秒内的一轮决定就隔离它，三台受害主机封锁 10.66.1.170
 			contain = startContainment(t, client, db, assets, s.event.Timestamp.Add(5*time.Second))
 			contain.expect(t, map[string]string{"lab-host": "isolate_host", "openxdr-node2": "10.66.1.170",

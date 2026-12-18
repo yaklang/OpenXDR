@@ -19,8 +19,8 @@
 //
 // shadow / materialize / swap / restore / backfill-locator 会写库，不加 -confirm 直接拒绝
 // （没有演练模式）。verify 只改 run 的状态列；ensure-schema 只建冷归档表；
-// locate / plan / status 只读。设计与阶段见 docs/event-archive.md；分区侧的工程口径见
-// docs/event-partitioning.md。
+// locate / plan / status 只读。设计与阶段见 documentation/07-platform/archive.md；分区侧的工程口径见
+// documentation/07-platform/partitioning.md。
 package main
 
 import (

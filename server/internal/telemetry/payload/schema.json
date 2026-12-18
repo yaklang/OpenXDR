@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openxdr.dev/schema/telemetry-v1.json",
+  "title": "OpenXDR opt-in telemetry payload v1",
+  "type": "object",
+  "required": ["schemaVersion", "batchId", "installId", "sentAt", "window", "server", "consent", "pseudonym", "tiers", "stats"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "batchId": { "type": "string", "format": "uuid" },
+    "installId": { "type": "string", "format": "uuid" },
+    "sentAt": { "type": "string", "format": "date-time" },
+    "window": {
+      "type": "object",
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "type": "string", "format": "date" },
+        "to": { "type": "string", "format": "date" }
+      }
+    },
+    "server": {
+      "type": "object",
+      "required": ["version", "build", "goVersion", "os", "arch", "deployment"],
+      "properties": {
+        "version": { "type": "string" },
+        "build": { "enum": ["release", "dev"] },
+        "commit": { "type": "string" },
+        "goVersion": { "type": "string" },
+        "os": { "type": "string" },
+        "arch": { "type": "string" },
+        "deployment": {
+          "type": "object",
+          "required": ["mode", "queueShards"],
+          "properties": {
+            "mode": { "enum": ["standalone", "cluster"] },
+            "queueShards": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "consent": {
+      "type": "object",
+      "required": ["version", "tiers", "grantedAt", "grantedByRole"],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "tiers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["profile", "detection", "response", "collection", "ai_usage", "structured_samples", "text_samples"] }
+        },
+        "grantedAt": { "type": "string", "format": "date-time" },
+        "grantedByRole": { "const": "admin" }
+      }
+    },
+    "pseudonym": {
+      "type": "object",
+      "required": ["saltVersion"],
+      "properties": { "saltVersion": { "type": "integer", "minimum": 1 } }
+    },
+    "tiers": {
+      "type": "object",
+      "properties": {
+        "profile": { "$ref": "#/$defs/profile" },
+        "detection": { "$ref": "#/$defs/detection" },
+        "response": { "$ref": "#/$defs/response" },
+        "collection": { "$ref": "#/$defs/collection" },
+        "ai_usage": { "type": "array", "items": { "$ref": "#/$defs/aiUsage" } },
+        "structured_samples": { "$ref": "#/$defs/structuredSamples" },
+        "text_samples": { "$ref": "#/$defs/textSamples" }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": ["bytes", "samplesDropped"],
+      "properties": {
+        "bytes": { "type": "integer", "minimum": 0 },
+        "samplesDropped": {
+          "type": "object",
+          "required": ["selfScan", "truncated", "capped"],
+          "properties": {
+            "selfScan": { "type": "integer", "minimum": 0 },
+            "truncated": { "type": "integer", "minimum": 0 },
+            "capped": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "profile": {
+      "type": "object",
+      "required": ["features", "inventory", "rules", "scale", "ai"],
+      "properties": {
+        "features": { "type": "object" },
+        "inventory": { "type": "object" },
+        "rules": { "type": "object" },
+        "scale": { "type": "object" },
+        "ai": { "type": "object" }
+      }
+    },
+    "detection": {
+      "type": "object",
+      "required": ["funnel", "rules", "triageRuns", "triageTools", "verdicts", "accuracy", "suppressions", "automation", "closureReview", "findings"],
+      "properties": {
+        "funnel": { "type": "array", "items": { "type": "object" } },
+        "rules": { "type": "array", "items": { "type": "object" } },
+        "triageRuns": { "type": "array", "items": { "type": "object" } },
+        "triageTools": { "type": "array", "items": { "type": "object" } },
+        "verdicts": { "type": "array", "items": { "type": "object" } },
+        "accuracy": { "type": "array", "items": { "type": "object" } },
+        "suppressions": { "type": "array", "items": { "type": "object" } },
+        "automation": { "type": "array", "items": { "type": "object" } },
+        "closureReview": { "type": "array", "items": { "type": "object" } },
+        "findings": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "response": {
+      "type": "object",
+      "required": ["commands", "approvals", "aiReviews", "hardDeny", "execGate", "containments", "standingRules", "repairActions", "questions", "tasks", "sessions", "integrations", "deception"],
+      "properties": {
+        "commands": { "type": "array", "items": { "type": "object" } },
+        "approvals": { "type": "array", "items": { "type": "object" } },
+        "aiReviews": { "type": "array", "items": { "type": "object" } },
+        "hardDeny": { "type": "array", "items": { "type": "object" } },
+        "execGate": { "type": "array", "items": { "type": "object" } },
+        "containments": { "type": "array", "items": { "type": "object" } },
+        "containmentStatus": { "type": "object" },
+        "standingRules": { "type": "array", "items": { "type": "object" } },
+        "repairActions": { "type": "array", "items": { "type": "object" } },
+        "questions": { "type": "array", "items": { "type": "object" } },
+        "tasks": { "type": "array", "items": { "type": "object" } },
+        "sessions": { "type": "array", "items": { "type": "object" } },
+        "integrations": { "type": "array", "items": { "type": "object" } },
+        "deception": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "collection": {
+      "type": "object",
+      "required": ["capabilities", "sensors", "liveness", "ingest"],
+      "properties": {
+        "capabilities": { "type": "array", "items": { "type": "object" } },
+        "sensors": { "type": "array", "items": { "type": "object" } },
+        "liveness": { "type": "object" },
+        "ingest": { "type": "object" }
+      }
+    },
+    "aiUsage": {
+      "type": "object",
+      "required": ["day", "feature", "model", "calls", "input", "output", "cacheRead", "cacheWrite", "reasoning"],
+      "properties": {
+        "day": { "type": "string", "format": "date" },
+        "feature": { "type": "string" },
+        "model": { "type": "string" },
+        "calls": { "type": "string" },
+        "input": { "type": "string" },
+        "output": { "type": "string" },
+        "cacheRead": { "type": "string" },
+        "cacheWrite": { "type": "string" },
+        "reasoning": { "type": "string" }
+      }
+    },
+    "structuredSamples": {
+      "type": "object",
+      "required": ["alertFeatures", "verdictSamples", "commandSamples"],
+      "properties": {
+        "alertFeatures": { "type": "array", "maxItems": 2000, "items": { "type": "object" } },
+        "verdictSamples": { "type": "array", "maxItems": 2000, "items": { "type": "object" } },
+        "commandSamples": { "type": "array", "maxItems": 2000, "items": { "type": "object" } }
+      }
+    },
+    "textSamples": {
+      "type": "object",
+      "required": ["alertText", "verdictText", "commandText", "eventRaw", "findingText", "suppressionText", "questionText"],
+      "properties": {
+        "alertText": { "type": "array", "maxItems": 400, "items": { "type": "object" } },
+        "verdictText": { "type": "array", "maxItems": 400, "items": { "type": "object" } },
+        "commandText": { "type": "array", "maxItems": 400, "items": { "type": "object" } },
+        "eventRaw": { "type": "array", "maxItems": 400, "items": { "type": "object" } },
+        "findingText": { "type": "array", "maxItems": 400, "items": { "type": "object" } },
+        "suppressionText": { "type": "array", "maxItems": 400, "items": { "type": "object" } },
+        "questionText": { "type": "array", "maxItems": 400, "items": { "type": "object" } }
+      }
+    }
+  }
+}

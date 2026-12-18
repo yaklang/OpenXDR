@@ -355,7 +355,7 @@ func TestP6T22OverlappingRunsShareDay(t *testing.T) {
 		}
 	}
 	// 两个 run 各自的账：同一天各 3 条、各 1 块——重叠副本在空间口径上叠加为成本，
-	// 节省量不得按 run 相加（docs/event-archive.md 的报告口径）。
+	// 节省量不得按 run 相加（documentation/07-platform/archive.md 的报告口径）。
 	for _, run := range []uuid.UUID{run1, run2} {
 		if got := p0ColdDayCount(t, ctx, db, run, day); got != 3 {
 			t.Fatalf("run %s 在该日的冷块应有 3 条，实际 %d", run, got)
