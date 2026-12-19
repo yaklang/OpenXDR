@@ -103,7 +103,7 @@ server gRPC :8081（SensorService：Register / ReportHealth / ReportFlows / Down
 
 ### 6.2 自动升级
 
-- 注册时带上二进制 SHA-256、版本、OS/ARCH（`sensor/src/report.rs:195-215`）；server 从 `AGENT_DIST_DIR` 的 `SensorDist` 比对当前哈希，不同则下发 `upgrade_sha256/platform/signature`（`server/internal/grpcsvc/sensor_control.go:61-69`、`server/internal/enroll/dist.go:41-49`）。`AGENT_AUTO_UPGRADE=false` 同时关掉 agent 与 sensor 升级（`server/main.go:1187`）。
+- 注册时带上二进制 SHA-256、版本、OS/ARCH（`sensor/src/report.rs:195-215`）；server 从 `AGENT_DIST_DIR` 的 `SensorDist` 比对当前哈希，不同则下发 `upgrade_sha256/platform/signature`（`server/internal/grpcsvc/sensor_control.go:61-69`、`server/internal/enroll/dist.go:41-49`）。`AGENT_AUTO_UPGRADE=false` 同时关掉 agent 与 sensor 升级（`server/main.go:1191`）。
 - 探针流程（`sensor/src/upgrade.rs:55-77`）：若编译时嵌入发布公钥（`OPENXDR_RELEASE_PUBKEY`），先验 Ed25519 签名（域前缀 `openxdr-sensor-release-v1\0` + 平台 + `\0` + 哈希，`sensor/src/upgrade.rs:23-26`、`sensor/src/upgrade.rs:100-125`；未嵌公钥只校验哈希）→ `DownloadSensor` 分块下载（上限 `MAX_DOWNLOAD_BYTES = 256 MiB`，`sensor/src/upgrade.rs:29`、`sensor/src/upgrade.rs:80-97`）→ 校验 SHA-256 → 新版跑 `version` 自检（10s 超时，遇 ETXTBSY 重试 5 次）→ 旧版留 `.prev`、新版原子覆盖（`sensor/src/upgrade.rs:141-206`）→ 收尾推送在途会话（最多 30s，`sensor/src/report.rs:173-193`）→ 以 `EXIT_UPGRADED = 75` 退出，systemd 拉起新版（`sensor/src/main.rs:174-179`、`sensor/src/upgrade.rs:18`）。任何一步失败继续跑旧版。
 
 ### 6.3 抓包状态
@@ -155,7 +155,7 @@ server gRPC :8081（SensorService：Register / ReportHealth / ReportFlows / Down
 | `SENSOR_GRPC_COMPRESSION` | 空（关闭） | 设为 `gzip` 时上行消息压缩；需先升级 server | `sensor/src/report.rs:17-37`、`documentation/deployment.md:347` |
 | `OPENXDR_CA` / `OPENXDR_CERT` / `OPENXDR_KEY` | 空 | mTLS 三件套，必须同时配置，否则启动报错 | `sensor/src/tls.rs:16-32` |
 | `OPENXDR_RELEASE_PUBKEY` | 未嵌入 | **编译期** `option_env!` 嵌入的 Ed25519 发布公钥（十六进制），嵌入后只装签过名的安装包 | `sensor/src/upgrade.rs:20-23` |
-| `AGENT_DIST_DIR` / `AGENT_AUTO_UPGRADE`（server 侧） | 空 / `true` | 探针安装包分发目录（`openxdr-sensor-<os>-<arch>`）与自动升级开关，与 agent 共用 | `server/main.go:1185-1187`、`server/internal/enroll/dist.go:41-49` |
+| `AGENT_DIST_DIR` / `AGENT_AUTO_UPGRADE`（server 侧） | 空 / `true` | 探针安装包分发目录（`openxdr-sensor-<os>-<arch>`）与自动升级开关，与 agent 共用 | `server/main.go:1189-1191`、`server/internal/enroll/dist.go:41-49` |
 
 ## 10. 源码地图
 

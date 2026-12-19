@@ -210,7 +210,6 @@ type ProfileAI struct {
 type ExternalKeysSet struct {
 	ThreatBook bool `json:"threatbook"`
 	VT         bool `json:"vt"`
-	AbuseCH    bool `json:"abusech"`
 }
 
 // ---------- detection ----------

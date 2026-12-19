@@ -14,13 +14,13 @@
 |---|---|---|
 | `DB` / `SQL` | ent 客户端与原始 `*sql.DB`（后者传给认证未得手重开逻辑） | 代码注入 |
 | `Rules` | `sigma.Catalog`，用于规则标题、`automation.KnownCritical` / `automation.Watch` 判定 | 代码注入 |
-| `Window` | 同桶时间窗、横向回看窗 | `CORRELATE_WINDOW_MINUTES`，默认 `30` 分钟（`server/main.go:542`） |
-| `Interval` | 批次周期 | `CORRELATE_INTERVAL_SECONDS`，默认 `10` 秒（`server/main.go:543`） |
-| `MaxGraphNodes` | 单个事件图节点上限 | `CORRELATE_MAX_GRAPH_NODES`，默认 `500`（`server/main.go:544`） |
-| `RecurSpan` | 复发并回的最长跨度（从 incident 创建起算），`0` 关闭 | `CORRELATE_RECUR_HOURS`，默认 `24` 小时（`server/main.go:545`） |
-| `RecurCoarse` | 进程类告警是否允许粗键复发 | `CORRELATE_RECUR_COARSE`，默认 `1`（开启）（`server/main.go:546`） |
+| `Window` | 同桶时间窗、横向回看窗 | `CORRELATE_WINDOW_MINUTES`，默认 `30` 分钟（`server/main.go:547`） |
+| `Interval` | 批次周期 | `CORRELATE_INTERVAL_SECONDS`，默认 `10` 秒（`server/main.go:548`） |
+| `MaxGraphNodes` | 单个事件图节点上限 | `CORRELATE_MAX_GRAPH_NODES`，默认 `500`（`server/main.go:549`） |
+| `RecurSpan` | 复发并回的最长跨度（从 incident 创建起算），`0` 关闭 | `CORRELATE_RECUR_HOURS`，默认 `24` 小时（`server/main.go:550`） |
+| `RecurCoarse` | 进程类告警是否允许粗键复发 | `CORRELATE_RECUR_COARSE`，默认 `1`（开启）（`server/main.go:551`） |
 
-装配代码在 `server/main.go:538-548`：`go cluster.RunLeader(ctx, db, "correlate", correlator.Run)`，即集群中同一时刻只有一个节点执行关联批次；多节点并发由 PostgreSQL 事务与单活租约保证。
+装配代码在 `server/main.go:543-553`：`go cluster.RunLeader(ctx, db, "correlate", correlator.Run)`，即集群中同一时刻只有一个节点执行关联批次；多节点并发由 PostgreSQL 事务与单活租约保证。
 
 ### 1.2 周期、批处理与事务
 
@@ -228,7 +228,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件）
 - 普通规则按"（规则, 资产）"认新证据：`novel()` 检查 `pairs[pairKey]`（批内）与 `pairIn`（库内）——同一 incident 里这台资产上这条规则已有告警，再来多少条、换什么命令行/域名都不算新证据；资产不明时照常算（`server/internal/correlate/engine.go:244-272`、`server/internal/correlate/engine.go:375-379`）。
 - 高危例外规则（`crit = automation.Watch`）按实体认：`seen[seenKey]` 与 `seenIn` 只认精确键；换了实体（新命令行、新域名）要重新定性（`server/internal/correlate/engine.go:252-268`、`server/internal/correlate/recur.go:190-209`）。
 - `evidence_at`：当 `inc.Status != "triaged"` 或 `novel()` 为真时置为 `now`，同时清空 `closure_proposal`（`server/internal/correlate/engine.go:269-271`、`server/internal/correlate/engine.go:311-313`）。新证据不改 `status`；研判引擎按 `evidence_at > triaged_at` 识别待重研判（`server/internal/review/retriage.go:19-30`）。
-- `urgent_at`：当级别升高（`escalated`），或该 incident 头一回出现一条高危例外规则（`crit(al.RuleID)` 且批内 `ruleIn`/库内 `ruleIn` 均无）时置为 `now`（`server/internal/correlate/engine.go:254-257`、`server/internal/correlate/engine.go:314-316`、`server/internal/correlate/engine.go:369-373`）。`urgent_at > triaged_at` 的 incident 立即重研判、不等冷却；普通新证据要等 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 `30` 分钟）（`server/internal/review/retriage.go:32-45`、`server/main.go:887`、`server/internal/triage/engine.go:214-262`）。
+- `urgent_at`：当级别升高（`escalated`），或该 incident 头一回出现一条高危例外规则（`crit(al.RuleID)` 且批内 `ruleIn`/库内 `ruleIn` 均无）时置为 `now`（`server/internal/correlate/engine.go:254-257`、`server/internal/correlate/engine.go:314-316`、`server/internal/correlate/engine.go:369-373`）。`urgent_at > triaged_at` 的 incident 立即重研判、不等冷却；普通新证据要等 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 `30` 分钟）（`server/internal/review/retriage.go:32-45`、`server/main.go:891`、`server/internal/triage/engine.go:214-262`）。
 - 联动事件：新建 incident 记 `incident.created`；收到新证据记 `incident.evidence_updated`；两者均以 `Origin{Kind:"system"}` 在同一事务写 `incidentstate.Record`，递增 `integration_revision` 并写 `integration_events`（`server/internal/correlate/engine.go:331-338`、`server/internal/incidentstate/events.go:16-21`、`server/internal/incidentstate/events.go:39-69`）。
 
 ## 5. 跨主机攻击设计要点（Prowl 复盘）

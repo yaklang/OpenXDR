@@ -1,6 +1,6 @@
 # 行为基线检测
 
-行为基线检测是一组"先学习正常、再发现新变化"的合成检测与来源归属机制：UEBA 首次出现（新进程）、外联心跳（新的规律公网外联）、已知自动化（运维 SSH 自动化与容器健康检查）、平台指令归属（cmdorigin），以及围绕采集端存活与失联的 liveness。它们大多以单活后台任务（`cluster.RunLeader`）扫描事件表，命中后直接写 `alerts` 表并复用同一套关联、研判、抑制与通知通路；已知自动化与平台指令则给告警打归属标记，让来源已知的告警不进关联与研判。入口在 `server/main.go:537`（`startAnalytics`）、`server/main.go:988`（`startLiveness`）、`server/main.go:1000`（`startAutomation`）与 `server/internal/ingest/processor.go:279`。
+行为基线检测是一组"先学习正常、再发现新变化"的合成检测与来源归属机制：UEBA 首次出现（新进程）、外联心跳（新的规律公网外联）、已知自动化（运维 SSH 自动化与容器健康检查）、平台指令归属（cmdorigin），以及围绕采集端存活与失联的 liveness。它们大多以单活后台任务（`cluster.RunLeader`）扫描事件表，命中后直接写 `alerts` 表并复用同一套关联、研判、抑制与通知通路；已知自动化与平台指令则给告警打归属标记，让来源已知的告警不进关联与研判。入口在 `server/main.go:542`（`startAnalytics`）、`server/main.go:992`（`startLiveness`）、`server/main.go:1004`（`startAutomation`）与 `server/internal/ingest/processor.go:279`。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。相关文档：[检测与降噪主链路](pipeline.md)、[误报抑制与良性链](suppress.md)、[关联引擎](correlation.md)、[AI 事件研判](triage.md)、[事件模型](../01-overview/events.md)、[端点采集 agent](../02-collection/agent.md)、[冷归档](../07-platform/archive.md)。
 
@@ -31,7 +31,7 @@
 
 ### 2.2 扫描、游标与事务
 
-- 单活任务名 `ueba`，间隔 `UEBA_INTERVAL_SECONDS`（默认 30 秒），学习期 `UEBA_LEARNING_DAYS`（默认 7 天）（`server/main.go:551`–`492`）。
+- 单活任务名 `ueba`，间隔 `UEBA_INTERVAL_SECONDS`（默认 30 秒），学习期 `UEBA_LEARNING_DAYS`（默认 7 天）（`server/main.go:556`–`492`）。
 - 只扫 `class_uid=1007` 且有资产的事件（`server/internal/ueba/engine.go:106`–`117`），按 `(ts, id)` 升序翻页，每批 1000 条（`server/internal/ueba/engine.go:30`）；同 ts 跨批不跳过。
 - 每轮从上一轮上界往回看 `lateWindow` 10 分钟（`server/internal/ueba/engine.go:35`、`server/internal/ueba/engine.go:84`），迟到入库的事件仍会被看到；回看重读的组合已在基线里，不重复告警。events 没有入库序列，**晚到超过 10 分钟的仍会漏看**（方向是少报首次出现）。
 - 启动游标从基线表最晚 `first_seen` 恢复；空表视为首次启用，从当前时刻开始，不回放历史（`server/internal/ueba/engine.go:55`–`65`）。
@@ -77,7 +77,7 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 - 表 `beacon_baselines`：`id`、`asset_id`、`flow`、`first_seen`，唯一索引 `(asset_id, flow)`（`server/ent/schema/beaconbaseline.go:19`–`29`）。
 - 学习期 `BEACON_LEARNING_DAYS`（默认 7 天）按**资产接入时间** `assets.first_seen` 计算（`server/internal/beacon/engine.go:148`–`157`、`server/internal/beacon/engine.go:333`–`341`），不按基线最早一条——平时没有规律外联的干净主机进不了基线，它冒出的第一条心跳恰恰最可疑。
 - 首次启用（基线为空）：从 `now − LearningPeriod` 回放库中历史，`quietUntil=now`，只学不报（`server/internal/beacon/engine.go:132`–`146`、`server/internal/beacon/engine.go:329`–`332`）；有历史数据的资产上线即过学习期。之后重启从 `now − Window` 接着看，重复由基线唯一索引挡住。
-- 单活任务名 `beacon`（`server/main.go:561`–`502`）；`BEACON_ENABLED` 默认 1，为 0 时不启动引擎。窗口 `BEACON_WINDOW_HOURS` 默认 12，间隔 `BEACON_INTERVAL_SECONDS` 默认 300。
+- 单活任务名 `beacon`（`server/main.go:566`–`502`）；`BEACON_ENABLED` 默认 1，为 0 时不启动引擎。窗口 `BEACON_WINDOW_HOURS` 默认 12，间隔 `BEACON_INTERVAL_SECONDS` 默认 300。
 
 ### 3.3 扫描、失败回滚与归档闸门
 
@@ -119,7 +119,7 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 
 ### 4.3 自动识别
 
-后台单活任务 `automation`（`server/main.go:1000`–`961`，默认每 300 秒一轮），`Auto.Sweep` 顺序执行：收登录 → 评估 → 按结论停用 → 识别与续期（受总开关控制）→ 通知（`server/internal/automation/sweep.go:73`–`95`）。
+后台单活任务 `automation`（`server/main.go:1004`–`961`，默认每 300 秒一轮），`Auto.Sweep` 顺序执行：收登录 → 评估 → 按结论停用 → 识别与续期（受总开关控制）→ 通知（`server/internal/automation/sweep.go:73`–`95`）。
 
 **登录台账 `ssh_logins`**（`server/ent/schema/sshlogin.go:19`–`40`）：每轮增量扫新到的、带 `login_session` 的 3002 事件，游标存 `settings[automation.login_cursor]`，每轮往回多看 10 分钟、按事件 ID 去重、每段 6 小时（`server/internal/automation/sweep.go:98`–`102`、`server/internal/automation/sweep.go:106`–`143`），只留 `WindowDays+1` 天内。晚于游标 10 分钟以上才到的登录（离线攒批）不进台账，只少算，方向保守。
 
@@ -146,7 +146,7 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 - 自动停用：生效条目（含固定条目与人工登记条目，只看 `confirmed_at` 或人工登记 `created_at` 之后的结论）的告警若被判 bad，或同一钥匙+用户从别处登录被判 bad，即停用（`revoked_by=system`、`revoke_cause=verdict`、记 `revoke_incident_id`），并把该来源在窗口内尚未进事件的告警改为 `automation_watch=true` 重新送关联与研判，审计 `trusted_source_auto_revoked`（`server/internal/automation/sweep.go:148`–`195`）。人重新启用系统停用的条目会写 `confirmed_at` 并自动固定（`server/internal/api/trustedsources.go:419`–`427`）。
 - 通知：`notify` 按 `notice` 字段取待发条目（`server/internal/automation/sweep.go:321`–`379`）。**以代码为准**：目前只有 `revoke` 会写 `notice=revoked`（`server/internal/automation/sweep.go:177`），`notify` 也只对 `revoked` 调推送（`server/internal/automation/sweep.go:363`–`369`）；`create`/`renew` 未写 `notice=identified`，`NoticeIdentified` 常量与 `message` 的识别文案在遍历列表里但当前新识别只落审计、不推送。停用推送失败不清标记，下轮重试；未配推送目标时只落审计。
 - 总开关 `AUTOMATION_AUTO_ENABLED=false`：`identify` 不执行，但收登录、按结论停用与通知照常（`server/internal/automation/sweep.go:89`–`94`）。
-- 配置参数见 `server/main.go:1000`–`959` 与第 7.2 节；`AUTOMATION_AUTO_TTL_DAYS > 365` 退回默认 30，`MinDays > WindowDays` 截到 `WindowDays`。
+- 配置参数见 `server/main.go:1004`–`959` 与第 7.2 节；`AUTOMATION_AUTO_TTL_DAYS > 365` 退回默认 30，`MinDays > WindowDays` 截到 `WindowDays`。
 
 ### 4.4 手动登记、调整与 API
 
@@ -161,7 +161,7 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 | DELETE | `/api/trusted-sources/{id}` | 组 admin | 隐藏并停用（保留记录，自动识别记得被否决过） | `trusted_source_deleted` |
 | GET | `/api/trusted-sources/candidates?groupId=` | 组 admin | 用同一套 `Assess` 解释近期 SSH 登录为什么（没）被识别；额外原因 `covered` / `declined` / `disabled`，最多 100 条 | — |
 
-路由定义在 `server/internal/api/trustedsources.go:135`–`371`（candidates 的原始连接路由挂在 `server/main.go:334`），候选逻辑在 `server/internal/api/trustedsources.go:446`–`510`。控制台页面 `/trusted-sources` 见 `web/src/App.tsx:120`、`web/src/app/nav.tsx:61`；告警与事件列表的 `automation` / `healthcheck` 标注见 `server/internal/api/api.go:115`–`117`、`server/internal/api/trustedsources.go:86`。
+路由定义在 `server/internal/api/trustedsources.go:135`–`371`（candidates 的原始连接路由挂在 `server/main.go:335`），候选逻辑在 `server/internal/api/trustedsources.go:446`–`510`。控制台页面 `/trusted-sources` 见 `web/src/App.tsx:120`、`web/src/app/nav.tsx:61`；告警与事件列表的 `automation` / `healthcheck` 标注见 `server/internal/api/api.go:115`–`117`、`server/internal/api/trustedsources.go:86`。
 
 ### 4.5 容器健康检查
 
@@ -208,7 +208,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 
 ### 6.1 失联巡视
 
-`Watcher.Run`（`server/internal/liveness/liveness.go:33`–`57`）启动先等满 `SilentAfter`（`AGENT_SILENT_MINUTES`，默认 10 分钟，`server/main.go:225`），避免 server 重启期间把整片主机误报失联；之后每 `Interval`（1 分钟，`server/main.go:988`–`929`）依次执行 `sweep`、`sweepHealth`、`sweepSensorHealth`。
+`Watcher.Run`（`server/internal/liveness/liveness.go:33`–`57`）启动先等满 `SilentAfter`（`AGENT_SILENT_MINUTES`，默认 10 分钟，`server/main.go:226`），避免 server 重启期间把整片主机误报失联；之后每 `Interval`（1 分钟，`server/main.go:992`–`929`）依次执行 `sweep`、`sweepHealth`、`sweepSensorHealth`。
 
 - `sweep`（`server/internal/liveness/liveness.go:59`–`122`）：失联 = 有 `agent_id`、未下线/未停机保留、`silent_since` 为空、`last_seen < now − SilentAfter`；恢复 = `silent_since` 非空且 `last_seen ≥ deadline`。
 - 失联主机按最后一份 `collector_health` 的 `stopping` 区分：`stopping` 非空、`shutdown=false` 且 `last_seen − receivedAt ≤ 1 分钟`（`stopFresh`，`server/internal/liveness/stopped.go:24`、`server/internal/liveness/stopped.go:39`–`49`）判"agent 被单独停止"；`shutdown=true` 归入普通失联并在通知中注明关机；没有 `stopping` 或告知之后指令通道又刷过 1 分钟以上心跳的，按普通失联（`server/internal/liveness/stopped.go:39`–`45`）。
@@ -226,14 +226,14 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 ### 6.3 规则联动与平台节点自检
 
 - 规则：`lnx_openxdr_agent_stop`（high，T1562.001/T1489，`rules/lnx_openxdr_agent_stop.yml:31`）、`lnx_openxdr_agent_removal`（high，`rules/lnx_openxdr_agent_removal.yml:25`）、`lnx_openxdr_agent_unit_tamper`（medium，file_event，`rules/lnx_openxdr_agent_unit_tamper.yml:30`）、`win_openxdr_agent_task_stop`（high，`rules/win_openxdr_agent_task_stop.yml:40`）。语料见 `validation/openxdr_agent_tamper.yml`；平台指令拉起的命中由 cmdorigin 挂到指令上，运维停服交研判结合运维意图与维护窗口判断。`systemctl restart`、自动升级、维护重启会在失联阈值内回来，等不到判定。
-- 平台节点自检 `selfwatch`（单活，每 1 分钟，`server/main.go:222`–`196`）：跑着 `openxdr-server` 的资产（`containment.RunsServer`）agent 超过 5 分钟未上报判 `xdr:core-agent-silent`（`server/internal/selfwatch/selfwatch.go:38`、`server/internal/selfwatch/selfwatch.go:153`–`181`），severity=4，同一台一小时内只报一次；配了 `SELFWATCH_PATRONI_URL` 时另比对 Patroni 动态配置，变更出 `xdr:control-plane-change`（危险项 5 级、其余 3 级，`server/internal/selfwatch/selfwatch.go:71`–`142`）。两者与失联巡视各自独立。
+- 平台节点自检 `selfwatch`（单活，每 1 分钟，`server/main.go:223`–`196`）：跑着 `openxdr-server` 的资产（`containment.RunsServer`）agent 超过 5 分钟未上报判 `xdr:core-agent-silent`（`server/internal/selfwatch/selfwatch.go:38`、`server/internal/selfwatch/selfwatch.go:153`–`181`），severity=4，同一台一小时内只报一次；配了 `SELFWATCH_PATRONI_URL` 时另比对 Patroni 动态配置，变更出 `xdr:control-plane-change`（危险项 5 级、其余 3 级，`server/internal/selfwatch/selfwatch.go:71`–`142`）。两者与失联巡视各自独立。
 - 局限：SIGKILL（`kill -9`、`systemctl kill -s KILL`）、Windows 计划任务 `/end` 与 `taskkill /f` 是强杀，收不到信号，没有停止告知，靠命令规则与普通失联兜底；停止告知是 agent 自报，root 可伪造或不发，只用于把失联往"更可疑"方向区分、不用于豁免；规则看不到的手法（改二进制、`chmod -x`、改 `/etc/openxdr/agent.env`）只能靠失联兜底。
 
 ### 6.4 采集健康、探针健康与 agent 活性检测
 
 `liveness.Watcher` 除失联外还巡视采集降级与探针状态（`server/internal/liveness/health.go`）：
 
-- **采集健康**（`sweepHealth`，`server/internal/liveness/health.go:108`–`165`）：只看有 agent、未下线/未停机保留、未失联、有 `collector_health` 的资产；快照 `receivedAt` 超过 5 分钟（`healthStale`，`server/internal/liveness/health.go:21`）不评估。问题项（`healthProblems`，`server/internal/liveness/health.go:51`–`98`）：`capabilities` 中状态为 `degraded`/`unavailable` 的组件（带路径、原因、已自动重建次数）、`writeBlocked`、近一小时丢事件（单轮增量 `delta ≥ COLLECTOR_DROP_ALERT`，默认 1000，`server/main.go:993`；置 `health_dropped_at`，粘滞 1 小时，`dropSticky`，`server/internal/liveness/health.go:24`、`server/internal/liveness/health.go:130`–`140`）、时钟偏差 ≥ 1 分钟（`clockSkewThreshold`，`server/internal/liveness/health.go:27`）。
+- **采集健康**（`sweepHealth`，`server/internal/liveness/health.go:108`–`165`）：只看有 agent、未下线/未停机保留、未失联、有 `collector_health` 的资产；快照 `receivedAt` 超过 5 分钟（`healthStale`，`server/internal/liveness/health.go:21`）不评估。问题项（`healthProblems`，`server/internal/liveness/health.go:51`–`98`）：`capabilities` 中状态为 `degraded`/`unavailable` 的组件（带路径、原因、已自动重建次数）、`writeBlocked`、近一小时丢事件（单轮增量 `delta ≥ COLLECTOR_DROP_ALERT`，默认 1000，`server/main.go:997`；置 `health_dropped_at`，粘滞 1 小时，`dropSticky`，`server/internal/liveness/health.go:24`、`server/internal/liveness/health.go:130`–`140`）、时钟偏差 ≥ 1 分钟（`clockSkewThreshold`，`server/internal/liveness/health.go:27`）。
 - 问题集合签名 `signature` 只含问题键（不含重建次数、偏差秒数），存入 `assets.health_problem`；签名变化才推送「N 台主机采集异常」或「N 台主机采集恢复正常」，推送成功后才落标记，失败下轮重试（`notifyChanges`，`server/internal/liveness/health.go:174`–`207`）。
 - **探针健康**（`sensorProblems` / `sweepSensorHealth`，`server/internal/liveness/health.go:222`–`279`）：探针没有指令通道心跳，`sensor_health.receivedAt` 超过 5 分钟即判失联；抓包 `unavailable`，或 `degraded` 且存活线程少于总数 / 近一小时丢包超过 0.1%。结果存 `assets.sensor_problem`，与采集异常共用通知标题。
 - **agent 活性检测**（`agent/src/collector/liveness.rs`）：给"正常主机必然持续有事件"的通道记最近原始事件时刻，静默到阈值先自检（进程拉起并登记自检 pid、网络回环自连、文件改自检目录文件），自检也看不到就降级并带原因，事件恢复即撤掉（`agent/src/collector/liveness.rs:1`–`30`）。阈值（`agent/src/collector/liveness.rs:55`–`80`）：进程静默 2 分钟自检 / 5 分钟降级；网络 2 分钟 / 10 分钟；文件 10 分钟 / 30 分钟；巡检间隔 30 秒（`agent/src/collector/liveness.rs:84`）。降级后按退避（1、5、15、60 分钟）自动重建采集实例，重建后自检通过即恢复并累计 `recoveries`（`agent/src/collector/liveness.rs:102`–`110`、`agent/src/collector/liveness.rs:152`–`209`）。
@@ -257,23 +257,23 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 
 | 变量 | 默认 | 含义与源码 |
 |---|---|---|
-| `UEBA_LEARNING_DAYS` | 7 | 首次出现按资产学习期（`server/main.go:555`） |
-| `UEBA_INTERVAL_SECONDS` | 30 | UEBA 扫描间隔（`server/main.go:556`） |
-| `BEACON_ENABLED` | 1 | 1 启用外联心跳引擎，0 关闭（`server/main.go:561`） |
-| `BEACON_LEARNING_DAYS` | 7 | 心跳学习期，按资产 `first_seen`（`server/main.go:564`） |
-| `BEACON_WINDOW_HOURS` | 12 | 心跳统计窗口（`server/main.go:565`） |
-| `BEACON_INTERVAL_SECONDS` | 300 | 心跳扫描间隔（`server/main.go:566`） |
-| `AGENT_SILENT_MINUTES` | 10 | agent 失联阈值（`server/main.go:225`） |
-| `COLLECTOR_DROP_ALERT` | 1000 | 单轮丢弃事件达到该数判采集异常；0 不看丢事件（`server/main.go:993`） |
-| `SELFWATCH_PATRONI_URL` | 空 | 配置后 selfwatch 比对 Patroni 动态配置（`server/main.go:223`） |
-| `AUTOMATION_AUTO_ENABLED` | true | 自动识别总开关，`false` 仍停用与通知（`server/main.go:1009`） |
-| `AUTOMATION_AUTO_WINDOW_DAYS` | 7 | 登录规律与告警结论统计窗口（`server/main.go:1010`） |
-| `AUTOMATION_AUTO_MIN_DAYS` / `_MIN_LOGINS` | 3 / 20 | 窗口内至少登录天数 / 次数（`server/main.go:1011`–`946`） |
-| `AUTOMATION_AUTO_AI_BENIGN` | 3 | 无人工误报时至少 AI 良性事件数（`server/main.go:1013`） |
-| `AUTOMATION_AUTO_TTL_DAYS` | 30 | 自动识别有效期，超 365 退回默认（`server/main.go:1014`–`953`） |
-| `AUTOMATION_AUTO_INTERVAL_SECONDS` | 300 | 识别、续期、停用周期（`server/main.go:1025`） |
+| `UEBA_LEARNING_DAYS` | 7 | 首次出现按资产学习期（`server/main.go:560`） |
+| `UEBA_INTERVAL_SECONDS` | 30 | UEBA 扫描间隔（`server/main.go:561`） |
+| `BEACON_ENABLED` | 1 | 1 启用外联心跳引擎，0 关闭（`server/main.go:566`） |
+| `BEACON_LEARNING_DAYS` | 7 | 心跳学习期，按资产 `first_seen`（`server/main.go:569`） |
+| `BEACON_WINDOW_HOURS` | 12 | 心跳统计窗口（`server/main.go:570`） |
+| `BEACON_INTERVAL_SECONDS` | 300 | 心跳扫描间隔（`server/main.go:571`） |
+| `AGENT_SILENT_MINUTES` | 10 | agent 失联阈值（`server/main.go:226`） |
+| `COLLECTOR_DROP_ALERT` | 1000 | 单轮丢弃事件达到该数判采集异常；0 不看丢事件（`server/main.go:997`） |
+| `SELFWATCH_PATRONI_URL` | 空 | 配置后 selfwatch 比对 Patroni 动态配置（`server/main.go:224`） |
+| `AUTOMATION_AUTO_ENABLED` | true | 自动识别总开关，`false` 仍停用与通知（`server/main.go:1013`） |
+| `AUTOMATION_AUTO_WINDOW_DAYS` | 7 | 登录规律与告警结论统计窗口（`server/main.go:1014`） |
+| `AUTOMATION_AUTO_MIN_DAYS` / `_MIN_LOGINS` | 3 / 20 | 窗口内至少登录天数 / 次数（`server/main.go:1015`–`946`） |
+| `AUTOMATION_AUTO_AI_BENIGN` | 3 | 无人工误报时至少 AI 良性事件数（`server/main.go:1017`） |
+| `AUTOMATION_AUTO_TTL_DAYS` | 30 | 自动识别有效期，超 365 退回默认（`server/main.go:1018`–`953`） |
+| `AUTOMATION_AUTO_INTERVAL_SECONDS` | 300 | 识别、续期、停用周期（`server/main.go:1029`） |
 
-`startAutomation` 对非正数参数退回默认（`server/main.go:1001`–`951`）。归档闸门读取 `BEACON_LEARNING_DAYS` / `BEACON_WINDOW_HOURS` 按"数值+单位"解析（默认 7d/12h，`server/internal/eventarchive/guard.go:152`–`164`、`server/internal/eventarchive/guard.go:205`）；`BEACON_ENABLED` 目前只在 `server/main.go:561` 判断是否启动引擎，闸门不看它。旧版全量配置表见 [部署手册](../deployment.md)。
+`startAutomation` 对非正数参数退回默认（`server/main.go:1005`–`951`）。归档闸门读取 `BEACON_LEARNING_DAYS` / `BEACON_WINDOW_HOURS` 按"数值+单位"解析（默认 7d/12h，`server/internal/eventarchive/guard.go:152`–`164`、`server/internal/eventarchive/guard.go:205`）；`BEACON_ENABLED` 目前只在 `server/main.go:566` 判断是否启动引擎，闸门不看它。旧版全量配置表见 [部署手册](../deployment.md)。
 
 ### 7.3 查询视图与前端标注
 

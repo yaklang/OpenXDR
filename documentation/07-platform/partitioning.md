@@ -129,7 +129,7 @@ server 每次启动在 schema 单活锁内跑 `migrateSchema`（`server/main.go:
 ## 5. 预建分区与默认分区
 
 - 单活后台任务 `event-partitions`：`&eventpart.Maintainer{DB: db, Interval: time.Hour}` 经
-  `cluster.RunLeader` 启动（`server/main.go:584`、`server/main.go:585`）。`Maintainer.Run` 启动即跑一轮，
+  `cluster.RunLeader` 启动（`server/main.go:589`、`server/main.go:590`）。`Maintainer.Run` 启动即跑一轮，
   之后每小时一次（`server/internal/eventpart/maintain.go:17`、`server/internal/eventpart/maintain.go:30`）；
   `events` 还不是分区表时什么都不做，迁移切换后下一轮自动接手，无需重启。
 - `EnsureDays(ctx, db, parent, from, days)`（`server/internal/eventpart/partitions.go:99`）确保
@@ -146,7 +146,7 @@ server 每次启动在 schema 单活锁内跑 `migrateSchema`（`server/main.go:
 
 ## 6. 保留期：退役分区
 
-janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:575`）执行
+janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:580`）执行
 `retireExpired(ctx, retireCutoff(now, Retention))`（`server/internal/janitor/janitor.go:67`）。
 
 - 截止点 = `now - max(RETENTION_DAYS, 27h)`：`retireGuard = 24h + temporal.LateGrace + 1h`，
@@ -154,7 +154,7 @@ janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:575`
   `server/internal/temporal/postgres.go:323`）。时序证据只引用最大窗口 24h + 迟到余量 2h 内的事件，
   再留 1 小时处理耗时；`RETENTION_DAYS` 配得再短也不会退役仍可能被新证据引用的日子。
 - `RETENTION_DAYS=0` 时 janitor 的退役与逐行清理都不跑（`server/internal/janitor/janitor.go:56`、`:66`），
-  但 `event-partitions` 仍按天预建分区（`server/main.go:583` 注释）。
+  但 `event-partitions` 仍按天预建分区（`server/main.go:588` 注释）。
 - `eventpart.Retire(ctx, db, cutoff)`（`server/internal/eventpart/partitions.go:157`）按日升序退役
   **上界不晚于 cutoff** 的日分区；`janitor.retireExpired` 先按同一判定列出日子（`retireWindowDays`，`server/internal/janitor/janitor.go:376`），
   逐日取同日生命周期排他锁（`retireOneDay`，`:351`）后只退役该日（以次日零点为上界）。

@@ -9,7 +9,7 @@ OpenXDR 可选地向项目方（或用户自建）的接收端上传**脱敏后�
 | 原则 | 落地方式 |
 |---|---|
 | 默认关闭 | 未保存过 `settings` 键 `telemetry` 时 `enabled=false`，不采集、不上传、不发任何网络请求 |
-| 用户同意 | 控制台「系统设置 → 匿名遥测」按层勾选，保存即记同意时间与操作者，并随载荷记录文案版本 `consentVersion`（当前 `1`）；当前代码在版本变化时只补默认值、不自动停用，改同意文案时需在发布说明里提示管理员重新确认（`server/internal/telemetry/upload/store.go:137-162`） |
+| 用户同意 | 控制台「系统设置 → 匿名遥测」按层勾选，保存即记同意时间与操作者，并随载荷记录文案版本 `consentVersion`（当前 `1`）；当前代码在版本变化时只补默认值、不自动停用，改同意文案时需在发布说明里提示管理员重新确认（`server/internal/telemetry/upload/store.go:132-157`） |
 | 整装级 + admin | 配置存在 `settings` 表（`server/ent/schema/setting.go`），全安装共用；写接口走 `/api/settings/` 前缀的 admin 门槛（`server/internal/auth/auth.go:47-50`） |
 | 可撤销 | 「撤销并忘记」清空层勾选、重新生成 `installId`、轮换 `installSalt`（`saltVersion+1`），并尽力通知接收端删除该安装的数据；旧令牌全部失效，跨安装不可关联 |
 | 可预览 | 保存前或撤销前可请求 `POST /api/settings/telemetry/preview`，看到**确切载荷 JSON** 与字节数 |
@@ -116,7 +116,7 @@ server/internal/telemetry/upload
 | `server.build` | `release` \| `dev` | version 非空且非 `dev` 即 `release` |
 | `server.commit` | string | `debug.ReadBuildInfo()` 的 `vcs.revision` 短提交；无则 `""` |
 | `server.goVersion` / `os` / `arch` | string | `runtime.Version()` / `GOOS` / `GOARCH` |
-| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:358`） |
+| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:359`） |
 | `server.deployment.queueShards` | int | `QUEUE_SHARDS`（默认 32） |
 | `consent.version` | int | `consentVersion` |
 | `consent.tiers` | string[] | 本次载荷包含的层（按七层固定顺序） |
@@ -152,7 +152,7 @@ server/internal/telemetry/upload
 | `ai.reasoningEffort` | string | 枚举 `""`/`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max` |
 | `ai.contextWindow` / `maxOutputTokens` / `requestTimeoutSeconds` / `maxRetries` / `taskMaxRunning` | int | `aiconf.Config` 生效值 |
 | `ai.ptrEnabled` / `vtAlertMin` | bool / int | |
-| `ai.externalIntelKeysSet` | `{threatbook,vt,abusech}` → bool | 只传是否配置密钥 |
+| `ai.externalIntelKeysSet` | `{threatbook,vt}` → bool | 只传是否配置密钥 |
 | `ai.solarisVersion` | string | `airuntime.SolarisAgentVersion()`（`server/internal/airuntime/runtime.go:46-52`） |
 
 ### 4.4 `detection`（按日；本批仅昨日一行/组）

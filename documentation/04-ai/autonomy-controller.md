@@ -113,7 +113,7 @@
 
 `MatchFinding`（`server/internal/standingrules/catalog.go:396`）只匹配 `enabled=true`、`status=open`、组与资产范围相符的待办；先用可选 `condition.keywords` 匹配，再按模板关键词匹配待办 `key + title + detail`（如磁盘容量、swap/OOM、崩溃循环、管理端口等）。
 
-Runner 单活（`server/main.go:326`，`server/internal/standingrules/runner.go:85`，默认间隔 1 分钟，`server/internal/standingrules/runner.go:30`）每轮 `Tick`（`server/internal/standingrules/runner.go:105`）：
+Runner 单活（`server/main.go:327`，`server/internal/standingrules/runner.go:85`，默认间隔 1 分钟，`server/internal/standingrules/runner.go:30`）每轮 `Tick`（`server/internal/standingrules/runner.go:105`）：
 
 1. `reconcilePendingApprovals`（`server/internal/standingrules/runner.go:595`）推进上一轮已批准的提议（审批过期、拒绝、目标变化、待办已结案等都会收敛 run 状态）。
 2. 读启用的规矩；取 `open` 且未被人/会话领走（租约空闲）的待办最多 200 条，按 `first_seen` 升序。
@@ -171,7 +171,7 @@ Runner 单活（`server/main.go:326`，`server/internal/standingrules/runner.go:
 | 平台记录 | 意图只作 `Context` 参考，不构成授权结论；平台指令/退役/停机保留作为 `Records` |
 
 - 答得出：返回依据编号，记事实引用 `facts.Cite`，落审计 `controller_answered`（`server/internal/questions/questions.go:157`）。自由文本到结构化主题的映射由提问方在工具调用里完成，合并靠规范化主题键，总控本身不用模型。
-- 单活循环 `questions.Run`（`server/internal/questions/digest.go:361`，5 分钟 ticker，`server/main.go:310`）依次：`ReopenCrossChangeAnswers`（变更跨问题作答存量回滚，`server/internal/questions/change.go:82`）、`VoidSweep`（关联待办与事件全结且悬置 > 24h 作废为 `voided`、`choice=voided_resolved`，`server/internal/questions/digest.go:146`）、`BackfillSweep`（确定性收敛：能答的自动答 `choice=auto_lookup`，`answered_by=system`；否则把 `Context` 证据固定挂上，`server/internal/questions/digest.go:235`）、`BlockedSweep`、`RenewalSweep`。
+- 单活循环 `questions.Run`（`server/internal/questions/digest.go:361`，5 分钟 ticker，`server/main.go:311`）依次：`ReopenCrossChangeAnswers`（变更跨问题作答存量回滚，`server/internal/questions/change.go:82`）、`VoidSweep`（关联待办与事件全结且悬置 > 24h 作废为 `voided`、`choice=voided_resolved`，`server/internal/questions/digest.go:146`）、`BackfillSweep`（确定性收敛：能答的自动答 `choice=auto_lookup`，`answered_by=system`；否则把 `Context` 证据固定挂上，`server/internal/questions/digest.go:235`）、`BlockedSweep`、`RenewalSweep`。
 - 资产退役时同步把只涉已退役主机的待答问题置 `voided`（`choice=voided_retired`，`server/internal/assetretire/retire.go:483`），把未结待办按“资产已退役”关闭；停机保留应答问题（`server/internal/assetretire/park.go:240`）。
 
 ### 4.4 管理员作答与重新评估
@@ -186,7 +186,7 @@ Runner 单活（`server/main.go:326`，`server/internal/standingrules/runner.go:
 
 ## 5. SSH 钥匙盘点与认领
 
-- 采集：agent 以 root 上报 `AuthorizedKeysFile` / `AuthorizedKeysCommand` 覆盖的授权钥匙，只报指纹（`SHA256:<43 位 base64>`，`server/internal/sshkeys/sshkeys.go:53`）、注释、账号与选项，不报公钥原文；快照通过 gRPC `ReportSSHKeys` 上报（`proto/agent.proto:15`、`proto/agent.proto:177`），由 `sshkeys.Service.IngestSnapshot` 物化（`server/internal/sshkeys/sshkeys.go:176`，在 `server/main.go:252` 注入 gRPC）。详见 [主机接入与 SSH 纳管](../02-collection/enrollment.md)。
+- 采集：agent 以 root 上报 `AuthorizedKeysFile` / `AuthorizedKeysCommand` 覆盖的授权钥匙，只报指纹（`SHA256:<43 位 base64>`，`server/internal/sshkeys/sshkeys.go:53`）、注释、账号与选项，不报公钥原文；快照通过 gRPC `ReportSSHKeys` 上报（`proto/agent.proto:15`、`proto/agent.proto:177`），由 `sshkeys.Service.IngestSnapshot` 物化（`server/internal/sshkeys/sshkeys.go:176`，在 `server/main.go:253` 注入 gRPC）。详见 [主机接入与 SSH 纳管](../02-collection/enrollment.md)。
 - 观测不是事实：`List`（`server/internal/sshkeys/sshkeys.go:823`）把钥匙观测与 `ssh_logins` 交叉比对，得到 `usageStatus`（`active` 在用 / `idle` 90 天无登录，`IdleWindow`，`server/internal/sshkeys/sshkeys.go:43`）与 `claimStatus`（`claimed` / `unclaimed`，`server/internal/sshkeys/sshkeys.go:793`）；在用的排前面（`compareKeyRows`，`server/internal/sshkeys/sshkeys.go:975`）。
 - 认领：仅管理员通过 `POST /api/ssh-keys/claim` 确认持有人、所在机器、用途（可标 `shared`、设有效期 0–3650 天），写回一条 `source=human` 的 `key` 事实并审计 `fact_created`（`server/internal/api/sshkeys.go:59`）；重复认领返回 409。公钥注释只作提示。
 - 新钥匙：`handleNewKey`（`server/internal/sshkeys/sshkeys.go:578`）查写入它的登录会话、照常告警（`xdr:new-ssh-key`），并可生成待批移除提议（`EnsureRemovalProposal`，`server/internal/sshkeys/sshkeys.go:738`；`POST /api/ssh-keys/{id}/propose-removal`，`server/internal/api/sshkeys.go:178`），**从不自动删除**。
@@ -260,7 +260,7 @@ P2 代码在 `server/internal/questions`（问题、确定性查找、合并、�
 
 **重新评估**：待办——问题自己的 `finding_ids` 里 `open` 待办解除阻塞、交回平台（`work_owner=ai`）、下次复查设为现在（`requeue`，`server/internal/questions/answer.go:331`）。事件——结案审计快照指纹本来就包含材料里的权威事实一节；作答写回的事实除按资产、登录身份、组被正常查到外，还会按“已答问题关联了这个事件”直接并进该事件的权威事实一节（`questions.FactsForIncident`，`server/internal/questions/questions.go:538`），快照必然变化，“同快照不再重审”自动失效，审计员按新事实重审。
 
-**到期提醒**：单活任务 `questions-renewal`（`server/main.go:310`）每小时扫一次作答写回的授权与权限事实（主题以 `authorization:` / `permission:` 开头），到期前 3 天（`RenewBefore`，`server/internal/questions/questions.go:52`）提一个 `authorization` / `fact` 问题进同一队列；同一到期周期只问一次，续期后到期时间后移才进入下一周期；管理员手工录入的事实不在此列（`RenewalSweep`，`server/internal/questions/digest.go:113`）。
+**到期提醒**：单活任务 `questions-renewal`（`server/main.go:311`）每小时扫一次作答写回的授权与权限事实（主题以 `authorization:` / `permission:` 开头），到期前 3 天（`RenewBefore`，`server/internal/questions/questions.go:52`）提一个 `authorization` / `fact` 问题进同一队列；同一到期周期只问一次，续期后到期时间后移才进入下一周期；管理员手工录入的事实不在此列（`RenewalSweep`，`server/internal/questions/digest.go:113`）。
 
 **已知取舍**：
 - `decision` 主题事实不带资产时会进入该组所有事件的审计材料，一次作答会让组内被拒过的事件全部重审一轮（与改事实的现有效果一致）。

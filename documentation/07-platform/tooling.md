@@ -175,7 +175,7 @@
 | 文件 | 服务 | 用途与要点 | 源码 |
 |---|---|---|---|
 | `docker-compose.yml` | nats、postgres、server、deception（profile `dygk`）、web | 本地开发/单机自建：server 以仓库根为上下文构建，挂载 `./rules`、`./tasks`、`./certs`、`./dist`；暴露 8080/8081；web 5173→80；NATS 监控只绑 `127.0.0.1:8222`；server `stop_grace_period: 30s` | `./docker-compose.yml:7`、`:8`、`:19`、`:33`、`:159`、`:189` |
-| `docker-compose.cluster.yml` | postgres、nats1–3、server1–3、haproxy、web、nats-exporter、prometheus、grafana | 三节点 NATS 集群（`QUEUE_REPLICAS: 3`）、HAProxy 前置 8080/8081、Prometheus + Grafana 可观测 | `./docker-compose.cluster.yml:74`、`:88`、`:101`、`:114`、`:137`、`:143`、`:153` |
+| `docker-compose.cluster.yml` | postgres、nats1–3、server1–3、haproxy、web、nats-exporter、prometheus、grafana | 三节点 NATS 集群（`QUEUE_REPLICAS: 3`）、HAProxy 前置 8080/8081、Prometheus + Grafana 可观测 | `./docker-compose.cluster.yml:75`、`:88`、`:101`、`:114`、`:137`、`:143`、`:153` |
 | `docker-compose.ha-node.yml` | patroni、nats、haproxy、server、keepalived、web、nats-exporter、prometheus、grafana | 每应用节点：Patroni 管 PostgreSQL 16、Keepalived 持 VIP、HAProxy 仅转 primary；`network_mode: host`；详见 [高可用](../../deploy/ha/README.md) | `./docker-compose.ha-node.yml:2`、`:29`、`:39`、`:46`、`:174`、`:185` |
 | `docker-compose.syslog.yml` | 覆盖 server | 追加 `SYSLOG_ADDR: ":5514"` 并映射宿主 `${SYSLOG_PORT:-514}` tcp/udp | `./docker-compose.syslog.yml:3` |
 | `deploy/install/docker-compose.yml` | nats、postgres、server、deception（profile `dygk`）、web、caddy | 一行安装所用：server 用 GHCR 镜像，固定网段 `172.31.250.0/24`，Caddy 对外 80/443；server 只暴露 8081；deception 只读根、drop ALL caps、`mem_limit 512m`、`pids_limit 64` | `deploy/install/docker-compose.yml:13`、`:22`、`:37`、`:115`、`:138`、`:148`、`:162` |
@@ -203,7 +203,7 @@
 | `deploy/install/` | `install.sh`、单机 compose（含 syslog）、`RELEASE_NOTES.md` | `deploy/install/install.sh:5`、`deploy/install/RELEASE_NOTES.md:1` |
 | `deploy/ha/` | Patroni/HAProxy/Keepalived/NATS 配置、witness 编排、证书与运行时准备脚本、`release.sh` 滚动发布、`backup.py`/`verify-backup.py`、`guard.sh`、Prometheus 告警、日志留存 `logs/`、`systemd/` 单元、`dygk.md` | `deploy/ha/README.md:1`、`:17`、`:97`、`:128`；`deploy/ha/release.sh:2` |
 | `deploy/ha/logs/` | 业务日志跨发布留存：`archive.py`、`export.py`、journald 配置、systemd timer 与测试 | `deploy/ha/logs/README.md:1`、`:13` |
-| `deploy/cluster/` | 集群 compose 用的 `haproxy.cfg`、`prometheus.yml`、`openxdr-alerts.yml`、`grafana/provisioning` | `./docker-compose.cluster.yml:114`、`:143` |
+| `deploy/cluster/` | 集群 compose 用的 `haproxy.cfg`、`prometheus.yml`、`openxdr-alerts.yml`、`grafana/provisioning` | `./docker-compose.cluster.yml:115`、`:143` |
 | `deploy/operations/` | `registry-access.nft` + `registry-access.service`，限制镜像仓库入口仅接受已核实消费者 | `deploy/operations/registry-access.nft:1` |
 | `deploy/sandbox/` | 沙箱镜像 `Dockerfile`、`jq` 包装、`sandboxd.service`、`README.md` | `deploy/sandbox/README.md:11` |
 | `deploy/decoy/` | Linux 诱饵服务部署说明（systemd 250+，`decoyunit` 生成配置后显式安装） | `deploy/decoy/README.md:5`、`:24` |

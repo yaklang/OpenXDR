@@ -1,16 +1,16 @@
 import { ThreatBookLookup } from '../components/ThreatBookLookup'
-import { ImportOutlined, SyncOutlined } from '@ant-design/icons'
+import { DeleteOutlined, ImportOutlined, PlusOutlined, SyncOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Card, Checkbox, Empty, Flex, Form, Input, InputNumber, List, Modal, Popconfirm, Select, Space, Spin, Switch, Table, Tag, Typography } from 'antd'
 import { useMemo, useRef, useState } from 'react'
-import { deleteIntel, fetchIntel, fetchIntelFeeds, fetchIntelSources, importIntel, revokeIntelSource, saveIntelFeeds, syncIntelFeeds, type IntelRow } from '../api'
+import { addCustomIntelFeed, deleteCustomIntelFeed, deleteIntel, fetchIntel, fetchIntelFeeds, fetchIntelSources, importIntel, revokeIntelSource, saveIntelFeeds, syncIntelFeeds, type CustomFeedInput, type IntelFeeds, type IntelRow } from '../api'
 import { useSession } from '../app/session'
 import { LoadError } from '../components/LoadError'
 import { Page, STICKY_HEADER, TableCard } from '../components/Page'
 import { SeverityTag, fmtTime, errText } from '../components/format'
 import { useI18n, type MsgKey } from '../i18n'
 
-// 情报订阅：开关即时生效（开的马上拉、关的马上清），命中过的订阅情报直接列出来
+// 情报订阅：开关即时生效（开的马上拉、关的马上清），自定义源增删后立即同步，命中过的订阅情报直接列出来
 function FeedsCard() {
   const { t } = useI18n()
   const { message } = App.useApp()
@@ -19,17 +19,17 @@ function FeedsCard() {
   const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ['intel-feeds'], queryFn: fetchIntelFeeds })
   const pending = useRef(false)
   const [busy, setBusy] = useState<string>()
+  const [adding, setAdding] = useState(false)
+  const [form] = Form.useForm<CustomFeedInput>()
   // 接口保存整份订阅配置，串行提交，避免后一次用旧快照覆盖前一次。
-  const update = async (id?: string, on?: boolean) => {
-    if (pending.current || !data) return
+  const run = async (key: string, call: () => Promise<IntelFeeds>) => {
+    if (pending.current || !data) return false
     pending.current = true
-    setBusy(id ?? 'sync')
+    setBusy(key)
     try {
-      const result = id === undefined
-        ? await syncIntelFeeds()
-        : await saveIntelFeeds(data.feeds.filter(f => f.id === id ? on : f.enabled).map(f => f.id))
-      client.setQueryData(['intel-feeds'], result)
+      client.setQueryData(['intel-feeds'], await call())
       await client.invalidateQueries({ queryKey: ['intel'] })
+      return true
     } catch (e) {
       message.error(errText(e, t))
       // 配置可能已保存、同步才失败；重新读取实际开关与情报，避免旧快照覆盖下一次操作。
@@ -37,16 +37,24 @@ function FeedsCard() {
         client.invalidateQueries({ queryKey: ['intel-feeds'] }),
         client.invalidateQueries({ queryKey: ['intel'] }),
       ])
+      return false
     } finally {
       pending.current = false
       setBusy(undefined)
     }
   }
+  const toggle = (id: string, on: boolean) => run(id, () => saveIntelFeeds(data!.feeds.filter(f => f.id === id ? on : f.enabled).map(f => f.id)))
+  const add = async (v: CustomFeedInput) => {
+    if (await run('add', () => addCustomIntelFeed(v))) setAdding(false)
+  }
 
   return (
     <Card
       title={t('intelFeeds')}
-      extra={isAdmin && <Button icon={<SyncOutlined />} loading={busy === 'sync'} disabled={!!busy || isPending || isError} onClick={() => update()}>{t('intelFeedSync')}</Button>}
+      extra={isAdmin && <Space>
+        <Button icon={<PlusOutlined />} disabled={!!busy || isPending || isError} onClick={() => { form.resetFields(); setAdding(true) }}>{t('intelFeedAdd')}</Button>
+        <Button icon={<SyncOutlined />} loading={busy === 'sync'} disabled={!!busy || isPending || isError} onClick={() => run('sync', syncIntelFeeds)}>{t('intelFeedSync')}</Button>
+      </Space>}
     >
       {isError ? <LoadError error={error} onRetry={() => refetch()} /> : isPending ? <Spin /> : <>
       <Typography.Paragraph type="secondary">{t('intelFeedsHint', { n: data?.intervalHours ?? 6 })}</Typography.Paragraph>
@@ -57,16 +65,27 @@ function FeedsCard() {
         dataSource={data?.feeds ?? []}
         renderItem={f => (
           <List.Item
-            actions={[<Switch key="on" checked={f.enabled} aria-label={feedName(f, t)} disabled={!isAdmin || !!busy} loading={busy === f.id}
-              onChange={on => update(f.id, on)} />]}
+            actions={[
+              <Switch key="on" checked={f.enabled} aria-label={feedName(f, t)} disabled={!isAdmin || !!busy} loading={busy === f.id}
+                onChange={on => toggle(f.id, on)} />,
+              ...(f.custom && isAdmin ? [
+                <Popconfirm key="del" title={t('intelFeedDeleteConfirm')} onConfirm={() => run('del:' + f.id, () => deleteCustomIntelFeed(f.id))}>
+                  <Button type="text" danger size="small" icon={<DeleteOutlined />} aria-label={t('del')} disabled={!!busy} loading={busy === 'del:' + f.id} />
+                </Popconfirm>,
+              ] : []),
+            ]}
           >
             <List.Item.Meta
               title={<Space wrap><span>{feedName(f, t)}</span><SeverityTag value={f.severity} />
                 {f.optional && <Tag>{t('intelFeedOptional')}</Tag>}
+                {f.custom && <Tag color="blue">{t('intelFeedCustom')}</Tag>}
+                {f.custom && <Tag>{t(FORMAT_KEY[f.custom.format])}</Tag>}
                 {f.attribution && <Typography.Link href={f.attribution} target="_blank" rel="noopener noreferrer">{t('intelFeedAttribution')}</Typography.Link>}
               </Space>}
               description={<>
                 {FEED_HINT[f.id] && <div style={{ marginBottom: 4 }}>{t(FEED_HINT[f.id])}</div>}
+                {f.custom && <div style={{ marginBottom: 4 }}><Typography.Text className="mono">{f.url}</Typography.Text>
+                  {f.custom.headerName && <> · {t('intelFeedHeaderSet', { name: f.custom.headerName })}</>}</div>}
                 <Space wrap size={12}>
                   <span>{t('intelFeedCount', { n: f.count })}</span>
                   <span>{t('intelFeedHits', { n: f.hits })}</span>
@@ -96,13 +115,43 @@ function FeedsCard() {
         ]}
       />
       </>}
+      <Modal open={adding} title={t('intelFeedAdd')} onCancel={() => { if (busy !== 'add') setAdding(false) }} closable={busy !== 'add'} maskClosable={busy !== 'add'}
+        cancelButtonProps={{ disabled: busy === 'add' }} onOk={() => form.submit()} confirmLoading={busy === 'add'} width={640} destroyOnHidden>
+        <Typography.Paragraph type="secondary">{t('intelFeedAddHint')}</Typography.Paragraph>
+        <Form disabled={busy === 'add'} form={form} layout="vertical" onFinish={add} initialValues={{ format: 'list', severity: 3 }}>
+          <Form.Item name="name" label={t('intelFeedName')} rules={[{ required: true, whitespace: true, max: 64 }]}>
+            <Input maxLength={64} />
+          </Form.Item>
+          <Form.Item name="url" label={t('intelFeedURL')} extra={t('intelFeedURLHint')} rules={[{ required: true, whitespace: true }, { pattern: /^https:\/\//, message: t('intelFeedURLHttps') }]}>
+            <Input.Password visibilityToggle autoComplete="off" placeholder="https://" />
+          </Form.Item>
+          <Space wrap align="start">
+            <Form.Item name="format" label={t('intelFeedFormat')}>
+              <Select style={{ width: 280 }} options={(['list', 'hosts', 'threatfox'] as const).map(v => ({ value: v, label: t(FORMAT_KEY[v]) }))} />
+            </Form.Item>
+            <Form.Item name="severity" label={t('thSeverity')}>
+              <InputNumber min={1} max={5} precision={0} style={{ width: 120 }} />
+            </Form.Item>
+          </Space>
+          <Space wrap align="start">
+            <Form.Item name="headerName" label={t('intelFeedHeaderName')} extra={t('intelFeedHeaderHint')}>
+              <Input style={{ width: 220 }} placeholder="Auth-Key" autoComplete="off" />
+            </Form.Item>
+            <Form.Item name="headerValue" label={t('intelFeedHeaderValue')}>
+              <Input.Password style={{ width: 280 }} autoComplete="new-password" />
+            </Form.Item>
+          </Space>
+        </Form>
+      </Modal>
     </Card>
   )
 }
 
+const FORMAT_KEY: Record<'list' | 'hosts' | 'threatfox', MsgKey> = { list: 'intelFeedFormatList', hosts: 'intelFeedFormatHosts', threatfox: 'intelFeedFormatThreatFox' }
+
 // 威胁情报：命中数让每条 IOC 的价值可见，长期零命中的陈年情报该清理
 // 内置订阅源名称按 ID 走前端翻译，服务端名称只作未知源的兜底
-const FEED_KEY: Record<string, MsgKey> = { feodo: 'feedFeodo', threatfox: 'feedThreatFox', urlhaus: 'feedURLhaus', 'et-compromised': 'feedETCompromised', netapi: 'feedNetAPI' }
+const FEED_KEY: Record<string, MsgKey> = { feodo: 'feedFeodo', 'et-compromised': 'feedETCompromised', netapi: 'feedNetAPI' }
 // 需要说明适用场景的源
 const FEED_HINT: Record<string, MsgKey> = { netapi: 'feedNetAPIHint' }
 const feedName = (f: { id: string; name: string }, t: (key: MsgKey) => string) => (FEED_KEY[f.id] ? t(FEED_KEY[f.id]) : f.name)

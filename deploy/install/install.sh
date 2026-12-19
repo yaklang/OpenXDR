@@ -88,6 +88,10 @@ cd "$DIR"
 say "下载编排文件（$VERSION）"
 curl -fsSL "$BASE/docker-compose.yml" -o docker-compose.yml.new || die "下载失败：$BASE/docker-compose.yml"
 curl -fsSL "$BASE/nats.conf" -o nats.conf.new || die "下载失败：$BASE/nats.conf"
+NATS_CHANGED=""
+if [ -f nats.conf ] && ! cmp -s nats.conf.new nats.conf 2>/dev/null; then
+  NATS_CHANGED=1
+fi
 mv nats.conf.new nats.conf
 mv docker-compose.yml.new docker-compose.yml
 
@@ -188,6 +192,11 @@ mv Caddyfile.new Caddyfile
 
 say "启动"
 docker compose --progress quiet up -d --remove-orphans
+# 挂载的 nats.conf 变更不会触发容器重建；先重启 nats 加载新配置，再重启 server 避免等待退避
+if [ -n "$NATS_CHANGED" ]; then
+  docker compose --progress quiet restart nats
+  CHANGED=1
+fi
 # 证书与 Caddyfile 是挂载进去的，内容变了容器不会自己重载
 [ -z "$CHANGED" ] || docker compose --progress quiet restart server caddy
 i=0

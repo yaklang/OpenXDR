@@ -8,8 +8,8 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 
 ### 1.1 路由装配与监听
 
-- `server/main.go` 构造 `routes := http.NewServeMux()`（`server/main.go:314`），依次挂载独立包路由、SQL 直查路由、AI 路由、集成管理、总控、欺骗、SSH 密钥等，最后挂 `api.Handler(...)` 兜底（`server/main.go:415`）。
-- 外层 `publicMux`（`server/main.go:1440`）先拦截免登录/独立认证端点：`/api/integration/v1/`（`server/main.go:1460`）、`/metrics`、`/api/enroll/`、`/api/decoy-runtime/`、`/api/deception-runtime/`、`/healthz`、`/readyz`，其余交给 `auth.Middleware(client, routes)`（`server/main.go:421`）。
+- `server/main.go` 构造 `routes := http.NewServeMux()`（`server/main.go:315`），依次挂载独立包路由、SQL 直查路由、AI 路由、集成管理、总控、欺骗、SSH 密钥等，最后挂 `api.Handler(...)` 兜底（`server/main.go:415`）。
+- 外层 `publicMux`（`server/main.go:1444`）先拦截免登录/独立认证端点：`/api/integration/v1/`（`server/main.go:1464`）、`/metrics`、`/api/enroll/`、`/api/decoy-runtime/`、`/api/deception-runtime/`、`/healthz`、`/readyz`，其余交给 `auth.Middleware(client, routes)`（`server/main.go:421`）。
 - 外层还有 `realip.Middleware(trustedProxies, mux)` 还原客户端地址（`server/main.go:428`），用于登录限速与审计。
 - 方法与路径使用 Go 1.22+ `http.ServeMux` 的 `"METHOD /path/{param}"` 语法；同一路径不同方法可分别注册。未注册的方法在多数前缀 handler 内返回 `405`（如 `server/internal/api/command_verification.go:21`），`ServeMux` 也会对方法不匹配返回 405 并带 `Allow`。
 - 控制台路径前缀有两类：`api.Handler` 内部注册的精确路由，以及 `main.go` 以 `/api/xxx` 与 `/api/xxx/` 前缀挂载的独立 handler（custom-rules、containments、system-integrations、ssh-keys、settings/telemetry、facts/intents/standing-rules/questions 等）。
@@ -105,7 +105,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | 方法不支持 | 405 + `Allow`（显式见命令复核；其余由 `ServeMux` 返回） | `server/internal/api/command_verification.go:20-24` |
 | 缓存 | 多处敏感/实时接口设置 `Cache-Control: no-store`（报告渲染、AI trace、host-import、诱饵运行时等） | `server/internal/api/reportrender.go:39`、`server/internal/api/ai_observability.go:28` |
 | 前端客户端 | `web/src/api.ts` 封装 `get/list/post/send`；`list` 读取 `X-Total-Count`/`X-Truncated` 返回 `{items,total,truncated}`；`fetch` 默认同源 cookie | `web/src/api.ts:160-210` |
-| 对齐说明 | 本表覆盖源码中抽取的约 370 条注册语句（含前缀/重复注册；`api` 包 276、`main.go` 63，其余在 auth/feishuapproval/integration/enroll 等包）并与 `web/src/api.ts` 引用路径对照；前端还引用飞书审批与集成订阅等由独立包注册的路由，一并列出 | `web/src/api.ts`、`server/main.go:333-421` |
+| 对齐说明 | 本表覆盖源码中抽取的约 370 条注册语句（含前缀/重复注册；`api` 包 276、`main.go` 63，其余在 auth/feishuapproval/integration/enroll 等包）并与 `web/src/api.ts` 引用路径对照；前端还引用飞书审批与集成订阅等由独立包注册的路由，一并列出 | `web/src/api.ts`、`server/main.go:334-421` |
 
 ## 概览与统计
 
@@ -116,12 +116,12 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `POST /api/login` | 免登录 | `{username,password}` → `{username,role}` + cookie；4 KiB 上限、按 IP 退避（`server/internal/auth/auth.go:221`） |
 | `POST /api/logout` | 免登录 | 删会话并清 cookie，204（`server/internal/auth/auth.go:295`） |
 | `GET /api/notify/health` | viewer | 通知渠道健康与可见范围内积压（`server/internal/api/notifyhealth.go:13`） |
-| `GET /api/ingestion/syslog` | viewer（handler 要求 admin） | syslog 监听地址与收包计数，不含日志内容（`server/main.go:339`、`server/internal/api/ingestion.go`） |
-| `GET /api/audit/chain` | admin | 审计链核对：`enabled`，启用时返回 `sealedSeq`、`unsealed`、`ok`、`brokenAt`、`reason`（`server/main.go:341`、`server/internal/api/auditchain.go:14`） |
+| `GET /api/ingestion/syslog` | viewer（handler 要求 admin） | syslog 监听地址与收包计数，不含日志内容（`server/main.go:340`、`server/internal/api/ingestion.go`） |
+| `GET /api/audit/chain` | admin | 审计链核对：`enabled`，启用时返回 `sealedSeq`、`unsealed`、`ok`、`brokenAt`、`reason`（`server/main.go:342`、`server/internal/api/auditchain.go:14`） |
 | `GET /api/setup` | viewer | 协议与引导状态：`agreementVersion`（`2026-10-19`）、`accepted`、`acceptedBy/At`、`onboarded`（`server/internal/api/setup.go:54`） |
 | `POST /api/setup/agreement` | admin | `{version}` 必须等于当前协议版本，否则 409；写 `settings` 表 `setup` 键并审计（`server/internal/api/setup.go:78`） |
 | `POST /api/setup/onboarded` | admin | `{skipped[]}`；须已同意协议，否则 409；204（`server/internal/api/setup.go:101`） |
-| `GET/PUT /api/settings/repair-policy` | admin | 修复委托策略，由 `server/internal/repairpolicy` 的 `Store.Handler` 提供（`server/main.go:315`、`server/internal/repairpolicy/policy.go:214`） |
+| `GET/PUT /api/settings/repair-policy` | admin | 修复委托策略，由 `server/internal/repairpolicy` 的 `Store.Handler` 提供（`server/main.go:316`、`server/internal/repairpolicy/policy.go:214`） |
 
 ## 事件与告警
 
@@ -277,7 +277,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | 方法 路径 | 最低角色 | 说明 |
 |---|---|---|
 | `GET /api/rules` | viewer | 规则列表（含已禁用自定义规则）：`kind/windowSeconds/threshold/references`、`id/title/titleEn/author/severity/classUid/product/signal/custom/enabled/locked/ingested/source/tactics/techniques`；按严重度、标题排序（`server/internal/api/rules.go:76-137`） |
-| `PUT /api/rules/{id}/enabled` | admin | `{enabled}` 统一开关：自定义规则改 `custom_rules.enabled`；内置规则写禁用表（`customrule.SetDisabled`）；`ruleLocked`（信号/跨事件时序、自主响应快路径依赖、agent 防篡改）不可单独开关；审计 `rule_toggled` 并重载（`server/main.go:344`、`server/internal/api/customrules_import.go:389-460`） |
+| `PUT /api/rules/{id}/enabled` | admin | `{enabled}` 统一开关：自定义规则改 `custom_rules.enabled`；内置规则写禁用表（`customrule.SetDisabled`）；`ruleLocked`（信号/跨事件时序、自主响应快路径依赖、agent 防篡改）不可单独开关；审计 `rule_toggled` 并重载（`server/main.go:345`、`server/internal/api/customrules_import.go:389-460`） |
 | `POST /api/rules/{id}/backtest` | analyst（作用域） | `hours` 默认 24（1–168）；跨事件规则 400；最多扫 5000 条；返回 `scannedEvents/truncated/matchedCount/hosts/samples`（`server/internal/api/rules.go:138-250`） |
 | `GET /api/custom-rules` | viewer | 自定义规则列表，附解析标题、严重度与加载错误（`server/internal/api/customrules.go:42`） |
 | `POST /api/custom-rules/check` | admin | `{content,...}` 校验 Sigma 草稿并在本组可见事件上回测（`server/internal/api/customrules.go:43`、`:86-120`） |
@@ -306,10 +306,12 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `DELETE /api/intel` | admin | `?source=` 必填且非订阅源；硬删并重载，返回 `{revoked}`（`server/internal/api/intel.go:325-340`） |
 | `DELETE /api/intel/{id}` | admin | 单条硬删并重载（`server/internal/api/intel.go:415`） |
 | `GET /api/intel/sources` | viewer | 按来源计数（`server/internal/api/intel.go:307`） |
-| `GET /api/intel/feeds` | viewer | 订阅列表、命中与 `intervalHours`（`server/internal/api/intelfeeds.go:86`） |
-| `PUT /api/intel/feeds` | admin | `{enabled[]}` 必须提供；保存后立即 `Sync`（`server/internal/api/intelfeeds.go:87-109`） |
-| `POST /api/intel/feeds/sync` | admin | 立即同步并审计（`server/internal/api/intelfeeds.go:110`） |
-| `POST /api/intel/threatbook/lookup` | analyst | `{ip}`；限速 `THREATBOOK_PER_MINUTE` 默认 5、`THREATBOOK_PER_DAY` 默认 100（`server/main.go:335-338`、`server/internal/api/threatbook.go:22`） |
+| `GET /api/intel/feeds` | viewer | 订阅列表、命中与 `intervalHours`（`server/internal/api/intelfeeds.go:90`） |
+| `PUT /api/intel/feeds` | admin | `{enabled[]}` 必须提供；保存后立即 `Sync`（`server/internal/api/intelfeeds.go:91-113`） |
+| `POST /api/intel/feeds/custom` | admin | 新建自定义订阅 `{name,url,format(list\|hosts\|threatfox),severity(1–5),headerName?,headerValue?}`；地址须 HTTPS，地址与认证头加密保存，未配置 `HOST_CREDENTIAL_KEY` 返回 400；新建即开启并同步，返回同 GET，审计 `intel_feed_custom_created` 只记主机名（`server/internal/api/intelfeeds.go:122-139`） |
+| `DELETE /api/intel/feeds/custom/{id}` | admin | 删除自定义订阅并同步清掉其条目，返回同 GET；不存在 404，审计 `intel_feed_custom_deleted`（`server/internal/api/intelfeeds.go:140-151`） |
+| `POST /api/intel/feeds/sync` | admin | 立即同步并审计（`server/internal/api/intelfeeds.go:152`） |
+| `POST /api/intel/threatbook/lookup` | analyst | `{ip}`；限速 `THREATBOOK_PER_MINUTE` 默认 5、`THREATBOOK_PER_DAY` 默认 100（`server/main.go:336-339`、`server/internal/api/threatbook.go:22`） |
 
 ## 抑制
 
@@ -330,7 +332,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `PATCH /api/trusted-sources/{id}` | analyst（handler 组 admin） | `{name?,reason?,expiresInDays?,pinned?,enabled?}`；8 KiB（`server/internal/api/trustedsources.go:288-334`） |
 | `POST /api/trusted-sources/{id}/revoke` | analyst（handler 组 admin） | 停用即时生效、记录保留；重复 409；204（`server/internal/api/trustedsources.go:229-267`） |
 | `DELETE /api/trusted-sources/{id}` | analyst（handler 组 admin） | 逻辑删除（`server/internal/api/trustedsources.go:335`） |
-| `GET /api/trusted-sources/candidates` | viewer（handler 组 admin） | `groupId` 必填；近期 SSH 登录为何（未）被识别为已知自动化（`server/internal/api/trustedsources.go:268`、`server/main.go:334`） |
+| `GET /api/trusted-sources/candidates` | viewer（handler 组 admin） | `groupId` 必填；近期 SSH 登录为何（未）被识别为已知自动化（`server/internal/api/trustedsources.go:268`、`server/main.go:335`） |
 
 ## 响应与命令
 
@@ -469,7 +471,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `DELETE /api/users/{id}` | admin | 不能删自己；负责启用中集成 409；同事务清会话、组成员并审计；204（`server/internal/api/users.go:82-140`） |
 | `POST /api/users/{id}/password` | admin | `{password(≥8)}`；吊销该用户全部会话；204（`server/internal/api/users.go:141-190`） |
 | `GET /api/audit` | admin | 最近 500 条；`q` 关键词；满 500 标 `X-Truncated: 1`（`server/internal/api/users.go:191-229`） |
-| `GET /api/audit/chain` | admin | 见“概览与统计”（`server/main.go:341`） |
+| `GET /api/audit/chain` | admin | 见“概览与统计”（`server/main.go:342`） |
 | `GET /api/notify/health` | viewer | 见“概览与统计” |
 | `GET /api/enroll-tokens/status` | viewer | 见“资产与组” |
 
@@ -492,7 +494,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `GET /api/decoys/{id}/revisions` | viewer（资产作用域） | 最近 100 条修订 `{items,more}`（`server/internal/api/deception.go:169`） |
 | `POST /api/decoys/{id}/revisions` | 组 admin | `{releaseId,config,expectedRevision?}`；201（`server/internal/api/deception.go:188`） |
 | `POST /api/decoys/{id}/stop` | 组 admin | 请求停止（`server/internal/api/deception.go:289`） |
-| `GET /api/decoys/{id}/token` 之外运行时接口 | — | `GET /api/decoy-runtime/{id}/config`、`POST /api/decoy-runtime/{id}/events`、`POST /api/decoy-runtime/{id}/lease`：免 cookie，`Authorization: Bearer <诱饵令牌>`，由 `publicMux` 挂载（`server/main.go:1464`、`server/internal/api/decoyruntime.go:204-206`） |
+| `GET /api/decoys/{id}/token` 之外运行时接口 | — | `GET /api/decoy-runtime/{id}/config`、`POST /api/decoy-runtime/{id}/events`、`POST /api/decoy-runtime/{id}/lease`：免 cookie，`Authorization: Bearer <诱饵令牌>`，由 `publicMux` 挂载（`server/main.go:1468`、`server/internal/api/decoyruntime.go:204-206`） |
 | `GET /api/decoy-install/status` | viewer | 远程安装能力 `{enabled}`（`server/internal/api/decoyinstall.go:38`） |
 | `POST /api/decoy-install/{id}` | 组 admin | `{fingerprint,arch,listenHost(默认 127.0.0.1),fileRoot}`；4 KiB 严格 JSON；401/404 依开关（`server/internal/api/decoyinstall.go:44-80`） |
 | `GET /api/deception/hosted-status` | viewer | 托管管理器最近心跳与 30 秒在线判定（`server/internal/api/deception.go:46`） |
@@ -500,7 +502,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `GET /api/deception/releases` | viewer | 最近 200 个引擎版本（`server/internal/api/deception.go:84`） |
 | `POST /api/deception/releases` | admin | `contract.Release`；256 KiB 严格 JSON；201（`server/internal/api/deception.go:98-137`） |
 | `POST /api/deception/releases/{id}/disable` | admin | 停用版本并拒绝后续运行认证；204（`server/internal/api/deception.go:138-168`） |
-| `/api/deception-runtime/` | 欺骗引擎 | 由 Unix socket 权限保护的引擎控制通道，`publicMux` 免 cookie 挂载；含 `/engine/finished` 等（`server/main.go:1465`、`server/internal/api/deception_host.go:84`） |
+| `/api/deception-runtime/` | 欺骗引擎 | 由 Unix socket 权限保护的引擎控制通道，`publicMux` 免 cookie 挂载；含 `/engine/finished` 等（`server/main.go:1469`、`server/internal/api/deception_host.go:84`） |
 
 ## 集成管理（控制台侧）
 
@@ -524,12 +526,12 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 
 ## 外部系统只读 API
 
-外部系统使用独立 Bearer 身份访问 `/api/integration/v1`（由 `publicMux` 免 cookie 挂载，`server/main.go:1460`），不共享浏览器会话；端点清单与 schema 以 [OpenAPI 契约](../openapi/integration-v1.yaml) 为准，设计细节见 [外部系统集成](integrations.md)。实现位于 `server/internal/integration`。
+外部系统使用独立 Bearer 身份访问 `/api/integration/v1`（由 `publicMux` 免 cookie 挂载，`server/main.go:1464`），不共享浏览器会话；端点清单与 schema 以 [OpenAPI 契约](../openapi/integration-v1.yaml) 为准，设计细节见 [外部系统集成](integrations.md)。实现位于 `server/internal/integration`。
 
 **认证与通用行为**：
 
 - 凭据：`Authorization: Bearer oxi_<base64url>`；Token 哈希存库，须未吊销、未过期，所属集成启用且负责人用户存在（`server/internal/integration/service.go:150-188`）。
-- 游标密钥由 `HOST_CREDENTIAL_KEY` 派生；未配置时整个集成 API 返回 `503 unavailable`（`server/main.go:1445-1454`、`server/internal/integration/service.go:154`）。
+- 游标密钥由 `HOST_CREDENTIAL_KEY` 派生；未配置时整个集成 API 返回 `503 unavailable`（`server/main.go:1449-1458`、`server/internal/integration/service.go:154`）。
 - 单请求超时 15 秒（`server/internal/integration/service.go:161`）；响应带 `X-Request-ID` 与 `Cache-Control: no-store`。
 - 错误体：`{"error":{"code","message","requestId"}}`；code 包括 `unauthorized`、`forbidden`、`not_found`、`invalid_argument`、`invalid_cursor`、`rate_limited`、`payload_too_large`、`unavailable`（`server/internal/integration/service.go:134-136`、`:148`）。
 - Scope 集合：`assets:read`、`incidents:read`、`tickets:write`、`incidents:resolve`、`suricata:write`、`flows:write`、`intents:write`；**集成与 Token 两者都须包含所需 scope**（`server/internal/integration/service.go:30-31`、`:211`）。

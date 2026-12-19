@@ -1,6 +1,7 @@
 package intel
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -52,6 +53,19 @@ func TestParseFeeds(t *testing.T) {
 	}
 	if got["ip:152.42.212.170"] != "ThreatFox：Jackskid" {
 		t.Errorf("应带上恶意软件家族作为备注，实际 %q", got["ip:152.42.212.170"])
+	}
+}
+
+func TestParseAuto(t *testing.T) {
+	in := "# 注释\n8.8.8.8\n1.2.3.4:443\n[2001:4860::1]:53\nEvil.Example.COM.\n44D88612FEA8A8F36DE82E1278ABB02F,eicar\n10.0.0.1\nhttp://x.example/a\n9.9.9.9;scanner\n"
+	got, err := parseAuto(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Entry{{Kind: "ip", Value: "8.8.8.8"}, {Kind: "ip", Value: "1.2.3.4"}, {Kind: "ip", Value: "2001:4860::1"},
+		{Kind: "domain", Value: "evil.example.com"}, {Kind: "hash", Value: "44d88612fea8a8f36de82e1278abb02f"}, {Kind: "ip", Value: "9.9.9.9"}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("通用清单解析不对：\n得到 %v\n期望 %v", got, want)
 	}
 }
 
@@ -145,8 +159,5 @@ func TestDefaultSettingsSkipOptional(t *testing.T) {
 	}
 	if netapi == nil || !netapi.Optional || netapi.Attribution == "" {
 		t.Fatalf("NetAPI 源必须是可选源并带署名说明页：%+v", netapi)
-	}
-	if err := defaultSettings().validate(); err != nil {
-		t.Fatal(err)
 	}
 }

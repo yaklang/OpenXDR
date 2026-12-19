@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,7 +27,8 @@ func TestFeedsRejectCorruptSettings(t *testing.T) {
 		{feedSettingsKey, `{}`},
 		{feedSettingsKey, `{"enabled":null}`},
 		{feedSettingsKey, `{"enabled":42}`},
-		{feedSettingsKey, `{"enabled":["unknown-feed"]}`},
+		{customFeedsKey, `{}`},
+		{customFeedsKey, `[{"id":"custom-1","format":"list"}]`},
 		{feedStatusKey, `null`},
 		{feedStatusKey, `{"feodo":42}`},
 	} {
@@ -294,7 +296,7 @@ func TestFeedsOptionalOffByDefault(t *testing.T) {
 		{ID: "netapi", URL: srv.URL + "/optional.txt", Severity: 3, Optional: true, parse: parseList},
 	}
 	f := &Feeds{DB: db, Client: client, Interval: time.Hour}
-	settings, err := f.Settings(ctx)
+	_, settings, err := f.Config(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,5 +358,73 @@ func TestFeedsOverlapKeepsWinningSourceWhole(t *testing.T) {
 	}
 	if row = client.Intel.Query().OnlyX(ctx); row.Source != "feed:feodo" || row.Severity != 5 {
 		t.Fatalf("高级别源重新列出时收回：%s %d", row.Source, row.Severity)
+	}
+}
+
+// 停止内置的源（ThreatFox、URLhaus 改为自由接入）在老库开关里残留：视为关闭，条目与状态清掉。
+// 自定义源新建即开启、地址不明文落库，删除后条目清掉。
+func TestCustomFeedLifecycle(t *testing.T) {
+	ctx, client := testdb.New(t)
+	db, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/feodo.txt" {
+			http.ServeFile(w, r, "testdata/feodo.txt")
+			return
+		}
+		_, _ = w.Write([]byte("evil.example.com\n9.9.9.9\n"))
+	}))
+	t.Cleanup(srv.Close)
+	saved := Catalog
+	t.Cleanup(func() { Catalog = saved })
+	Catalog = []Feed{{ID: "feodo", URL: srv.URL + "/feodo.txt", Severity: 5, parse: parseList}}
+	client.Setting.Create().SetID(feedSettingsKey).SetValue(json.RawMessage(`{"enabled":["feodo","threatfox","urlhaus"]}`)).SaveX(ctx)
+	client.Setting.Create().SetID(feedStatusKey).SetValue(json.RawMessage(`{"threatfox":{"count":0,"error":"请配置 Auth-Key"}}`)).SaveX(ctx)
+	client.Intel.Create().SetKind("ip").SetValue("3.3.3.3").SetSource("feed:threatfox").SaveX(ctx)
+
+	f := &Feeds{DB: db, Client: client, HTTP: srv.Client(), Interval: time.Hour, Vault: testVault(t),
+		Outbound: func(context.Context) (*http.Transport, error) {
+			return srv.Client().Transport.(*http.Transport).Clone(), nil
+		}}
+	id, err := f.AddCustom(ctx, CustomFeedInput{Name: "自家清单", URL: srv.URL + "/k/secret-path-key/list.txt", Format: "list", Severity: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, settings, err := f.Config(ctx)
+	if err != nil || fmt.Sprint(settings.Enabled) != fmt.Sprintf("[feodo %s]", id) {
+		t.Fatalf("开关应去掉停止内置的源并开启新源：%v %v", settings.Enabled, err)
+	}
+	if client.Intel.Query().Where(intel.SourceEQ("feed:threatfox")).ExistX(ctx) {
+		t.Error("停止内置的源的条目应清掉")
+	}
+	if _, ok := readFeedStatus(t, ctx, f)["threatfox"]; ok {
+		t.Error("停止内置的源的状态应清掉")
+	}
+	if n := client.Intel.Query().Where(intel.SourceEQ("feed:" + id)).CountX(ctx); n != 2 {
+		t.Errorf("自定义源应落库 2 条，实际 %d", n)
+	}
+	if raw := client.Setting.GetX(ctx, customFeedsKey).Value; strings.Contains(string(raw), "secret-path-key") {
+		t.Fatal("自定义源地址不能明文落库")
+	}
+	if err := f.RemoveCustom(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RemoveCustom(ctx, id); !errors.Is(err, ErrCustomFeedNotFound) {
+		t.Fatalf("重复删除应报不存在：%v", err)
+	}
+	if err := f.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if client.Intel.Query().Where(intel.SourceEQ("feed:" + id)).ExistX(ctx) {
+		t.Error("删除的自定义源条目应清掉")
+	}
+	if err := f.SaveSettings(ctx, FeedSettings{Enabled: []string{"feodo", id}}); err == nil {
+		t.Error("已删除的源不能再打开")
 	}
 }

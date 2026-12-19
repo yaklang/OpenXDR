@@ -105,7 +105,6 @@ type Config struct {
 	PTR           bool
 	ThreatBookKey string
 	VTKey         string
-	AbuseCHKey    string
 	// VirusTotal 判恶意的引擎数达到这个值，就把地址加入威胁情报；0 不加
 	VTAlertMin int
 }
@@ -231,7 +230,6 @@ type stored struct {
 	APIKey        *secret `json:"apiKey,omitempty"`
 	ThreatBookKey *secret `json:"threatBookKey,omitempty"`
 	VTKey         *secret `json:"vtKey,omitempty"`
-	AbuseCHKey    *secret `json:"abuseCHKey,omitempty"`
 }
 
 type secret struct {
@@ -333,7 +331,6 @@ func (s *Store) merge(raw stored) Config {
 	c.APIKey = s.open(raw.APIKey, "apiKey", c.APIKey)
 	c.ThreatBookKey = s.open(raw.ThreatBookKey, "threatBookKey", c.ThreatBookKey)
 	c.VTKey = s.open(raw.VTKey, "vtKey", c.VTKey)
-	c.AbuseCHKey = s.open(raw.AbuseCHKey, "abuseCHKey", c.AbuseCHKey)
 	return c
 }
 
@@ -386,8 +383,6 @@ type View struct {
 	APIKeyHint            string            `json:"apiKeyHint,omitempty"`
 	VTKeySet              bool              `json:"vtKeySet"`
 	VTKeyHint             string            `json:"vtKeyHint,omitempty"`
-	AbuseCHKeySet         bool              `json:"abuseCHKeySet"`
-	AbuseCHKeyHint        string            `json:"abuseCHKeyHint,omitempty"`
 	Source                map[string]string `json:"source"`
 	// 没配 HOST_CREDENTIAL_KEY 时不能在控制台保存密钥
 	CanSaveSecrets bool `json:"canSaveSecrets"`
@@ -401,7 +396,6 @@ func (s *Store) View(ctx context.Context) (View, error) {
 	c := s.merge(raw)
 	apiKey, vtKey := s.usable(raw.APIKey, "apiKey"), s.usable(raw.VTKey, "vtKey")
 	threatBookKey := s.usable(raw.ThreatBookKey, "threatBookKey")
-	abuseCHKey := s.usable(raw.AbuseCHKey, "abuseCHKey")
 	src := map[string]string{}
 	mark := func(name string, set bool) {
 		src[name] = map[bool]string{true: "console", false: "env"}[set]
@@ -422,7 +416,6 @@ func (s *Store) View(ctx context.Context) (View, error) {
 	mark("apiKey", apiKey != nil)
 	mark("vtKey", vtKey != nil)
 	mark("threatBookKey", threatBookKey != nil)
-	mark("abuseCHKey", abuseCHKey != nil)
 	return View{
 		Providers:      providerViews(c),
 		FallbackModels: c.FallbackModels, BaseURL: c.BaseURL, Protocol: NormalizeProtocol(c.Protocol), Model: c.Model, PiModel: c.PiModel, ReasoningEffort: c.ReasoningEffort,
@@ -432,7 +425,6 @@ func (s *Store) View(ctx context.Context) (View, error) {
 		PTR:            c.PTR, VTAlertMin: c.VTAlertMin,
 		APIKeySet: c.APIKey != "", APIKeyHint: hintOf(apiKey, c.APIKey), VTKeySet: c.VTKey != "", VTKeyHint: hintOf(vtKey, c.VTKey),
 		ThreatBookKeySet: c.ThreatBookKey != "", ThreatBookKeyHint: hintOf(threatBookKey, c.ThreatBookKey),
-		AbuseCHKeySet: c.AbuseCHKey != "", AbuseCHKeyHint: hintOf(abuseCHKey, c.AbuseCHKey),
 		Source: src, CanSaveSecrets: s.Vault != nil,
 	}, nil
 }
@@ -470,7 +462,6 @@ type Patch struct {
 	VTAlertMin            *int             `json:"vtAlertMin"`
 	APIKey                *string          `json:"apiKey"`
 	VTKey                 *string          `json:"vtKey"`
-	AbuseCHKey            *string          `json:"abuseCHKey"`
 	Reset                 []string         `json:"reset"`
 }
 
@@ -537,7 +528,7 @@ func (p Patch) Check() error {
 			return errors.New("模型名不超过 128 个字符且不含空白")
 		}
 	}
-	for _, k := range []*string{p.APIKey, p.VTKey, p.AbuseCHKey, p.ThreatBookKey} {
+	for _, k := range []*string{p.APIKey, p.VTKey, p.ThreatBookKey} {
 		if k != nil && (len(*k) > 512 || strings.ContainsAny(*k, " \t\r\n")) {
 			return errors.New("密钥不超过 512 个字符且不含空白")
 		}
@@ -556,7 +547,7 @@ func (p Patch) Check() error {
 var resettable = map[string]bool{
 	"fallbackModels": true, "baseUrl": true, "protocol": true, "model": true, "piModel": true,
 	"reasoningEffort": true, "contextWindow": true, "maxOutputTokens": true, "requestTimeoutSeconds": true, "maxRetries": true, "taskMaxRunning": true,
-	"ptr": true, "vtAlertMin": true, "apiKey": true, "vtKey": true, "abuseCHKey": true, "threatBookKey": true,
+	"ptr": true, "vtAlertMin": true, "apiKey": true, "vtKey": true, "threatBookKey": true,
 }
 
 func (s *Store) Save(ctx context.Context, p Patch) error {
@@ -620,7 +611,7 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 		in    *string
 		field string
 		out   **secret
-	}{{p.APIKey, "apiKey", &raw.APIKey}, {p.VTKey, "vtKey", &raw.VTKey}, {p.AbuseCHKey, "abuseCHKey", &raw.AbuseCHKey}, {p.ThreatBookKey, "threatBookKey", &raw.ThreatBookKey}} {
+	}{{p.APIKey, "apiKey", &raw.APIKey}, {p.VTKey, "vtKey", &raw.VTKey}, {p.ThreatBookKey, "threatBookKey", &raw.ThreatBookKey}} {
 		if k.in == nil {
 			continue
 		}
@@ -671,8 +662,6 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 			raw.ThreatBookKey = nil
 		case "vtKey":
 			raw.VTKey = nil
-		case "abuseCHKey":
-			raw.AbuseCHKey = nil
 		}
 	}
 	after := s.merge(raw)
@@ -772,11 +761,9 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 			c.ThreatBookKey = s.Default.ThreatBookKey
 		case "vtKey":
 			c.VTKey = s.Default.VTKey
-		case "abuseCHKey":
-			c.AbuseCHKey = s.Default.AbuseCHKey
 		}
 	}
-	for _, f := range []struct{ in, out *string }{{p.FallbackModels, &c.FallbackModels}, {p.BaseURL, &c.BaseURL}, {p.Protocol, &c.Protocol}, {p.Model, &c.Model}, {p.PiModel, &c.PiModel}, {p.ReasoningEffort, &c.ReasoningEffort}, {p.APIKey, &c.APIKey}, {p.VTKey, &c.VTKey}, {p.AbuseCHKey, &c.AbuseCHKey}, {p.ThreatBookKey, &c.ThreatBookKey}} {
+	for _, f := range []struct{ in, out *string }{{p.FallbackModels, &c.FallbackModels}, {p.BaseURL, &c.BaseURL}, {p.Protocol, &c.Protocol}, {p.Model, &c.Model}, {p.PiModel, &c.PiModel}, {p.ReasoningEffort, &c.ReasoningEffort}, {p.APIKey, &c.APIKey}, {p.VTKey, &c.VTKey}, {p.ThreatBookKey, &c.ThreatBookKey}} {
 		if f.in != nil {
 			*f.out = *f.in
 		}

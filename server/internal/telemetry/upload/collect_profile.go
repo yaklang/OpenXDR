@@ -305,7 +305,6 @@ func profileAIConfig(cfg aiconf.Config) payload.ProfileAI {
 		ExternalIntelKeysSet: payload.ExternalKeysSet{
 			ThreatBook: strings.TrimSpace(cfg.ThreatBookKey) != "",
 			VT:         strings.TrimSpace(cfg.VTKey) != "",
-			AbuseCH:    strings.TrimSpace(cfg.AbuseCHKey) != "",
 		},
 		SolarisVersion: airuntime.SolarisAgentVersion(),
 	}

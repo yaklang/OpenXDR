@@ -13,7 +13,7 @@
 | 被纳管主机 | agent：Linux x86_64 / arm64（静态链接）、Windows x86_64；流量探针：Linux x86_64 / arm64、Windows x86_64（Windows 11 / Server 2022 及以上，基于系统 Packet Monitor，`server/internal/enroll/sensor-install.ps1:3-4`） |
 | 资源 | 建议 2 核 4 GB 以上（`deploy/install/RELEASE_NOTES.md:3`）；磁盘按主机数与保留期加，事件默认保留 30 天（`RETENTION_DAYS`，`deploy/install/docker-compose.yml:100`）；脚本不校验资源 |
 | Docker | `docker` 可用、守护进程在运行、带 Compose v2 的 `docker compose` 子命令（逐项检查，`deploy/install/install.sh:27-30`）。没有 Docker 可 `curl -fsSL https://get.docker.com \| sh` |
-| 端口 | 80、443（Caddy 对外提供控制台 HTTPS）与 8081（server gRPC mTLS 接入）本机空闲且防火墙放行；脚本检查占用（`deploy/install/install.sh:74-83`）。server 的 8080 只在容器网络内（`server/main.go:248`） |
+| 端口 | 80、443（Caddy 对外提供控制台 HTTPS）与 8081（server gRPC mTLS 接入）本机空闲且防火墙放行；脚本检查占用（`deploy/install/install.sh:74-83`）。server 的 8080 只在容器网络内（`server/main.go:249`） |
 | 地址 | 一个被纳管主机能访问到的域名或 IP，控制台、证书与接入都用它。省略参数时脚本用 `ip -4 route get 1.1.1.1` 取本机源地址（`deploy/install/install.sh:32-37`），仍建议显式传入 |
 
 地址决定控制台证书怎么来（`deploy/install/install.sh:40-52`）：
@@ -42,14 +42,14 @@ curl -fsSL https://github.com/yaklang/OpenXDR/releases/latest/download/install.s
 | 步骤 | 做什么 | 依据 |
 |---|---|---|
 | 1 检查 | 需要 root；检查 Docker、Compose v2、守护进程；校验地址；检查 80 / 443 / 8081 是否被占用（OpenXDR 自己的容器不算） | `deploy/install/install.sh:27-38`、`deploy/install/install.sh:62-83` |
-| 2 下载 | 下载该版本的 `docker-compose.yml` 与 `nats.conf` 到 `$OPENXDR_DIR` | `deploy/install/install.sh:86-92` |
-| 3 密钥 | 生成并写入 `.env`（权限 600）：`POSTGRES_PASSWORD`（24 字节随机）、`ADMIN_PASSWORD`（12 字节随机）、`HOST_CREDENTIAL_KEY`（32 字节随机 base64）；写 `OPENXDR_HOST`、`OPENXDR_VERSION`。已有值原样保留 | `deploy/install/install.sh:94-105` |
-| 4 镜像 | 拉取 `ghcr.io/yaklang/openxdr-server:<版本>` | `deploy/install/install.sh:107-109` |
-| 5 证书 | 首次安装、地址变了或缺 `certs/command-signing.key` 时，用镜像内 `openxdr-gencerts` 签发 CA、server 证书与指令签名私钥；沿用已有 CA；`certs/` 属主设为 uid 10001，私钥 600 | `deploy/install/install.sh:111-118` |
-| 6 最小暴露 | Caddy 只挂 `caddy-certs/`：internal 模式放 `ca.crt`、`server.crt`、`server.key`；acme 模式只放 `ca.crt`（给主机下载），不含 `ca.key` 与 `command-signing.key` | `deploy/install/install.sh:120-143` |
-| 7 入口 | 生成 `Caddyfile`：acme 模式反向代理 `web:80`；internal 模式 `auto_https off` + `default_sni`，HTTPS 终止后反代 `web:80`，HTTP 只提供 `/openxdr-ca.crt` 与跳转 HTTPS；HSTS 由 Caddy 发 | `deploy/install/install.sh:145-187`、`web/nginx.conf:19-25` |
-| 8 启动 | `docker compose up -d --remove-orphans`；证书或 Caddyfile 变化时重启 `server` 与 `caddy`；轮询 `server` 的 `/readyz`，最长 3 分钟（90 次 × 2 秒） | `deploy/install/install.sh:189-198` |
-| 9 输出 | 打印控制台地址、admin 口令、安装目录、CA 指纹与信任命令、下一步 | `deploy/install/install.sh:200-232` |
+| 2 下载 | 下载该版本的 `docker-compose.yml` 与 `nats.conf` 到 `$OPENXDR_DIR` | `deploy/install/install.sh:86-96` |
+| 3 密钥 | 生成并写入 `.env`（权限 600）：`POSTGRES_PASSWORD`（24 字节随机）、`ADMIN_PASSWORD`（12 字节随机）、`HOST_CREDENTIAL_KEY`（32 字节随机 base64）；写 `OPENXDR_HOST`、`OPENXDR_VERSION`。已有值原样保留 | `deploy/install/install.sh:98-109` |
+| 4 镜像 | 拉取 `ghcr.io/yaklang/openxdr-server:<版本>` | `deploy/install/install.sh:111-113` |
+| 5 证书 | 首次安装、地址变了或缺 `certs/command-signing.key` 时，用镜像内 `openxdr-gencerts` 签发 CA、server 证书与指令签名私钥；沿用已有 CA；`certs/` 属主设为 uid 10001，私钥 600 | `deploy/install/install.sh:115-122` |
+| 6 最小暴露 | Caddy 只挂 `caddy-certs/`：internal 模式放 `ca.crt`、`server.crt`、`server.key`；acme 模式只放 `ca.crt`（给主机下载），不含 `ca.key` 与 `command-signing.key` | `deploy/install/install.sh:124-147` |
+| 7 入口 | 生成 `Caddyfile`：acme 模式反向代理 `web:80`；internal 模式 `auto_https off` + `default_sni`，HTTPS 终止后反代 `web:80`，HTTP 只提供 `/openxdr-ca.crt` 与跳转 HTTPS；HSTS 由 Caddy 发 | `deploy/install/install.sh:149-191`、`web/nginx.conf:19-25` |
+| 8 启动 | `docker compose up -d --remove-orphans`；证书或 Caddyfile 变化时重启 `server` 与 `caddy`；轮询 `server` 的 `/readyz`，最长 3 分钟（90 次 × 2 秒） | `deploy/install/install.sh:193-207` |
+| 9 输出 | 打印控制台地址、admin 口令、安装目录、CA 指纹与信任命令、下一步 | `deploy/install/install.sh:209-241` |
 
 编排文件（`deploy/install/docker-compose.yml`）的服务、端口与卷：
 
@@ -73,7 +73,7 @@ curl -fsS https://<地址>/ -o /dev/null -w '%{http_code}\n'   # internal 模式
 curl -fsS https://<地址>/readyz        # 返回 ready；/healthz 返回 ok
 ```
 
-- `/healthz` 恒返回 `ok`；`/readyz` 检查数据库连通与事件队列就绪，未就绪返回 503（`server/main.go:1466-1473`）。
+- `/healthz` 恒返回 `ok`；`/readyz` 检查数据库连通与事件队列就绪，未就绪返回 503（`server/main.go:1470-1477`）。
 - 用 `admin` 与安装打印的口令登录。首次登录看到欢迎页与用户协议；管理员同意后进入四步引导：推理模型、资产组、接入主机、告警通知，每步都能跳过，跳过的步骤记审计（`web/src/welcome/WelcomeFlow.tsx:20`、`web/src/welcome/WelcomeFlow.tsx:254-257`、`web/src/welcome/copy.ts:30`、`server/internal/api/setup.go:124-125`）。
 - 协议版本由 `server/internal/api/setup.go:15` 固定（当前 `2026-10-19`）；同意协议与结束引导只有全局 admin 能做（`server/internal/auth/auth.go:54`），读取对已登录用户开放（`server/internal/api/setup.go:54-76`）。协议同意前，其他账号看到等待页（`web/src/welcome/WelcomeFlow.tsx:331`、`web/src/welcome/copy.ts:53-54`）。
 - 已有资产组或资产的实例（升级上来的）只补同意协议，不再走四步引导（`server/internal/api/setup.go:60-64`、`server/internal/api/setup.go:74`）。
@@ -84,19 +84,19 @@ curl -fsS https://<地址>/readyz        # 返回 ready；/healthz 返回 ok
 
 ### AI 模型
 
-1. 控制台「系统设置 → AI 模型」填任意 OpenAI 兼容端点、模型名与密钥（`web/src/i18n.tsx:2290`）。不填也能用检测与降噪，只是没有 AI 研判与 AI 助手。
-2. 控制台保存过的项优先于环境变量，各节点读库并缓存约 15 秒，十几秒内生效、无需重启（`server/internal/aiconf/aiconf.go:2-3`、`server/internal/aiconf/aiconf.go:25`）。密钥用 `HOST_CREDENTIAL_KEY` 加密落库，缺这把钥匙时控制台不能保存密钥，只能用环境变量（`server/internal/aiconf/aiconf.go:483`）；一行安装脚本会自动生成。
+1. 控制台「系统设置 → AI 模型」填任意 OpenAI 兼容端点、模型名与密钥（`web/src/i18n.tsx:2304`）。不填也能用检测与降噪，只是没有 AI 研判与 AI 助手。
+2. 控制台保存过的项优先于环境变量，各节点读库并缓存约 15 秒，十几秒内生效、无需重启（`server/internal/aiconf/aiconf.go:2-3`、`server/internal/aiconf/aiconf.go:25`）。密钥用 `HOST_CREDENTIAL_KEY` 加密落库，缺这把钥匙时控制台不能保存密钥，只能用环境变量（`server/internal/aiconf/aiconf.go:474`）；一行安装脚本会自动生成。
 3. 一行安装的编排把 `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY`、`PI_MODEL`、`PI_MAX_OUTPUT_TOKENS`、`PI_CONTEXT_WINDOW`、`AI_CONTEXT_WINDOW`、`AI_MAX_OUTPUT_TOKENS`、`AI_TIMEOUT_SECONDS`、`AI_MAX_RETRIES`、`SCHEDULE_MAX_RUNNING`、`DISPLAY_TZ`、`PI_GROUP_DAILY_TOKENS` 作为环境变量默认值透传给 server（`deploy/install/docker-compose.yml:75-93`）；`AI_MODEL` 用于研判与资产标注，`PI_MODEL` 用于 AI 助手与定时任务。
-4. 自部署推理服务出现测试连接空内容、思考耗尽预算或回复截断时，在控制台「系统设置 → AI 模型 → 默认推理强度」设为 `none`（字段对应 `AI_REASONING_EFFORT`，`web/src/i18n.tsx:2353`、`server/main.go:825`）。一行安装编排未透传 `AI_REASONING_EFFORT`，在控制台设置即可；从源码 `docker compose` 可用该变量（`./docker-compose.yml:63`）。推理服务模板不认这个参数时关不掉思考，需在服务侧关闭。
-5. 代理：server 默认不走环境代理（`AI_USE_ENV_PROXY=false`，`server/main.go:721`）。若自维护编排向容器注入 `HTTP_PROXY` 访问内网模型端点，设置 `NO_PROXY` 覆盖该端点，或设 `AI_USE_ENV_PROXY=true`；一行安装编排不向 server 注入代理变量（`deploy/install/docker-compose.yml:48-103`）。
+4. 自部署推理服务出现测试连接空内容、思考耗尽预算或回复截断时，在控制台「系统设置 → AI 模型 → 默认推理强度」设为 `none`（字段对应 `AI_REASONING_EFFORT`，`web/src/i18n.tsx:2367`、`server/main.go:830`）。一行安装编排未透传 `AI_REASONING_EFFORT`，在控制台设置即可；从源码 `docker compose` 可用该变量（`./docker-compose.yml:64`）。推理服务模板不认这个参数时关不掉思考，需在服务侧关闭。
+5. 代理：server 默认不走环境代理（`AI_USE_ENV_PROXY=false`，`server/main.go:726`）。若自维护编排向容器注入 `HTTP_PROXY` 访问内网模型端点，设置 `NO_PROXY` 覆盖该端点，或设 `AI_USE_ENV_PROXY=true`；一行安装编排不向 server 注入代理变量（`deploy/install/docker-compose.yml:48-103`）。
 
 ### 信任 CA（仅自建 CA 模式）
 
-在每台要纳管的主机上执行安装结束时打印的命令（`deploy/install/install.sh:211-226`）。命令先从 `http://<地址>/openxdr-ca.crt` 下载 CA，核对 SHA256 指纹，一致才装进系统信任库，不一致报错停下；`certs/ca.crt` 与指纹打印在安装输出末尾。Debian / Ubuntu、RHEL / CentOS / Rocky、Windows（管理员 PowerShell）三种写法均已给出。公网域名（acme）模式无需此步。
+在每台要纳管的主机上执行安装结束时打印的命令（`deploy/install/install.sh:220-235`）。命令先从 `http://<地址>/openxdr-ca.crt` 下载 CA，核对 SHA256 指纹，一致才装进系统信任库，不一致报错停下；`certs/ca.crt` 与指纹打印在安装输出末尾。Debian / Ubuntu、RHEL / CentOS / Rocky、Windows（管理员 PowerShell）三种写法均已给出。公网域名（acme）模式无需此步。
 
 ### 添加主机
 
-「资产 → 添加主机」选组，复制命令到主机执行（`web/src/i18n.tsx:1669`；Linux root / Windows 管理员）：
+「资产 → 添加主机」选组，复制命令到主机执行（`web/src/i18n.tsx:1667`；Linux root / Windows 管理员）：
 
 ```bash
 # Linux
@@ -128,7 +128,7 @@ Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限�
 
 在公网入口（反代网关）上或交换机镜像口旁放一台 sensor，就能看到只握手不发请求的扫描、TLS 指纹（JA3 / JA3S）、证书与明文 HTTP 头。sensor 只出会话元数据，不存报文（`deploy/install/RELEASE_NOTES.md:30-31`）。
 
-1. **签发命令**：平台管理员在「资产 → 添加主机」切到「流量探针」，选组（探针所在主机归入这个组），填抓包网卡后生成命令（`web/src/i18n.tsx:1688-1689`）。探针令牌只有平台管理员能签：探针看到的会话按地址归到任何组的资产上（`server/internal/api/enrolltokens.go:37-39`、`server/internal/api/enrolltokens.go:93-95`）。
+1. **签发命令**：平台管理员在「资产 → 添加主机」切到「流量探针」，选组（探针所在主机归入这个组），填抓包网卡后生成命令（`web/src/i18n.tsx:1686-1687`）。探针令牌只有平台管理员能签：探针看到的会话按地址归到任何组的资产上（`server/internal/api/enrolltokens.go:37-39`、`server/internal/api/enrolltokens.go:93-95`）。
 2. **选网卡**：Linux 命令末尾是抓包网卡名。不知道填哪块就先不带网卡执行一次，脚本列出本机网卡（名称、状态、地址）后退出（`server/internal/enroll/sensor-install.sh:32-36`）；网卡名会校验字符、长度与 `/sys/class/net/<名>` 是否存在（`server/internal/enroll/sensor-install.sh:38-45`）。
 
    ```bash
@@ -143,13 +143,13 @@ Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限�
    ```
 
    反代网关上抓它的公网口；镜像口场景抓接镜像流量的那块网卡。
-3. **核对**：`systemctl status openxdr-sensor` 为 running；控制台资产列表里这台主机的来源有 `sensor` 标签，资产详情「流量探针」卡片显示抓包状态「已启用」、包/秒与会话/分钟在动（`web/src/i18n.tsx:1697-1698`、`web/src/i18n.tsx:298-303`）。抓包降级、不可用或探针失联走「主机采集异常」通知（`server/internal/liveness/health.go:246`）。
+3. **核对**：`systemctl status openxdr-sensor` 为 running；控制台资产列表里这台主机的来源有 `sensor` 标签，资产详情「流量探针」卡片显示抓包状态「已启用」、包/秒与会话/分钟在动（`web/src/i18n.tsx:1695-1696`、`web/src/i18n.tsx:298-303`）。抓包降级、不可用或探针失联走「主机采集异常」通知（`server/internal/liveness/health.go:246`）。
 
 与 agent 同一套机制：私钥在本机生成，证书 CN 为 `sensor:<主机名>`，只能进探针通道；安装包同样内置在 server 镜像里，升级 OpenXDR 后在线探针按哈希自动升级（失败继续跑旧版，旧版留作 `openxdr-sensor.prev`，`server/internal/enroll/sensor-install.sh:5`）。同一台主机可同时装 agent 与 sensor，两者共用 `/etc/openxdr`，配置分别是 `agent.env` 与 `sensor.env`（`server/internal/enroll/sensor-install.sh:16`、`server/internal/enroll/uninstall.sh:47-56`）。
 
 ## 5. 升级、备份与卸载
 
-- **升级**：再执行一遍安装命令（已有的口令、密钥与 CA 保留不动，`deploy/install/install.sh:7`），或改 `.env` 的 `OPENXDR_VERSION` 后 `docker compose pull && docker compose up -d`（`deploy/install/install.sh:231`、`deploy/install/docker-compose.yml:3`）。0.x 版本升级前看 [CHANGELOG](../CHANGELOG.md)；v0.7.0 起 AI 会话、任务看板与大产物存在 `solarisdata` 卷（`CHANGELOG.md:16`、`deploy/install/docker-compose.yml:107`），一行安装已带，手动维护编排的部署须补该卷，否则重建容器丢会话。
+- **升级**：再执行一遍安装命令（已有的口令、密钥与 CA 保留不动，`deploy/install/install.sh:7`），或改 `.env` 的 `OPENXDR_VERSION` 后 `docker compose pull && docker compose up -d`（`deploy/install/install.sh:240`、`deploy/install/docker-compose.yml:3`）。0.x 版本升级前看 [CHANGELOG](../CHANGELOG.md)；v0.7.0 起 AI 会话、任务看板与大产物存在 `solarisdata` 卷（`CHANGELOG.md:16`、`deploy/install/docker-compose.yml:107`），一行安装已带，手动维护编排的部署须补该卷，否则重建容器丢会话。
 - **备份**：`.env`、`certs/` 与数据库：`docker compose exec -T postgres pg_dump -U openxdr openxdr > openxdr.sql`。`.env` 里的 `HOST_CREDENTIAL_KEY` 丢了，库里加密的主机凭据与模型密钥就解不开（`deploy/install/docker-compose.yml:57-58`）；`certs/command-signing.key` 换了，agent 首次注册固定公钥后全网指令都会被拒；`certs/ca.key` 用于在线签发主机证书（`deploy/install/docker-compose.yml:63-65`）。命名卷 `pgdata`、`natsdata`、`solarisdata`、`caddydata` 等见 `deploy/install/docker-compose.yml:169-174`。
 - **HA 备份**：节点外逻辑备份与恢复验收见 [高可用部署的备份与恢复](../deploy/ha/backup-recovery.md) 与 `deploy/ha/backup.py`；脚本导出角色、运行时配置与数据库（`deploy/ha/backup.py:55-65`），不含 NATS 队列、其他节点独有配置，也不含 `solarisdata` 卷（以脚本文件清单为准，`deploy/ha/backup.py:56-61`）。
 - **卸载服务端**：`cd /opt/openxdr && docker compose down -v`（`-v` 会删掉全部数据卷），再删目录。
@@ -172,7 +172,7 @@ Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限�
 | 探针抓包状态「不可用」或一直没状态 | `journalctl -u openxdr-sensor` 看原因；常见是网卡名写错或网卡没起来，改 `/etc/systemd/system/openxdr-sensor.service` 的 `SENSOR_IFACE`（`server/internal/enroll/sensor-install.sh:92`）或重新执行安装命令；Windows 看 `openxdr-sensor` 计划任务与 `C:\ProgramData\OpenXDR\sensor.env`（`server/internal/enroll/sensor-install.ps1:68`） |
 | Windows agent 不在线或采集异常 | 看 `C:\ProgramData\OpenXDR\logs\agent.log`（UTC 与 pid，10 MiB 滚动留 5 份，需管理员，`agent/src/log.rs:5-7`）；Linux 用 `journalctl -u openxdr-agent` |
 | Windows agent 自动升级后好几分钟才回来 | 旧版安装脚本每 5 分钟才检查一次进程（`CHANGELOG.md:798-799`）；重新执行安装命令（新脚本为每分钟检查，`server/internal/enroll/install.ps1:81`），或管理员 PowerShell 执行 `$t = Get-ScheduledTask 'OpenXDR Agent'; ($t.Triggers \| ? { $_.Repetition.Interval }).Repetition.Interval = 'PT1M'; Set-ScheduledTask -InputObject $t` |
-| 报告 PDF 下载返回 503「未找到 Chromium」 | server 镜像已内置 chromium、中文字体与 poppler（`server/Dockerfile:36-40`）；自建镜像或裸机运行时安装 Chromium 或用 `CHROMIUM_PATH` 指定路径（默认 `chromium`，`server/main.go:1283`、`server/internal/api/reportrender.go:52-53`）。HTML 预览不受影响 |
+| 报告 PDF 下载返回 503「未找到 Chromium」 | server 镜像已内置 chromium、中文字体与 poppler（`server/Dockerfile:36-40`）；自建镜像或裸机运行时安装 Chromium 或用 `CHROMIUM_PATH` 指定路径（默认 `chromium`，`server/main.go:1287`、`server/internal/api/reportrender.go:52-53`）。HTML 预览不受影响 |
 | 内网推理端点被代理转发或测试连接失败 | 见「AI 模型」第 5 条：设置 `NO_PROXY` 或 `AI_USE_ENV_PROXY=true`；模型端点连通性用控制台「测试连接」核对 |
 | 拉镜像慢或失败 | 给 Docker 配镜像加速或代理；镜像在 `ghcr.io/yaklang/` 下（`deploy/install/RELEASE_NOTES.md:34`） |
 
@@ -180,7 +180,7 @@ Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限�
 
 ### 队列持久确认
 
-安装脚本同时下载该 Release 的 `nats.conf`，编排将其只读挂载给 NATS（`deploy/install/install.sh:90-91`、`deploy/install/docker-compose.yml:20`）。配置包含 4 MiB 消息上限与 `sync_interval: 1s`（每秒落盘，断电最多丢 1 秒已确认事件，`deploy/nats.conf:1-8`）；手动安装也需下载同版本配置，不能退回只带 `--jetstream` 的默认启动方式。分片、副本与故障恢复见 [队列、集群与可观测性](07-platform/cluster.md)。
+安装脚本同时下载该 Release 的 `nats.conf`，编排将其只读挂载给 NATS（`deploy/install/install.sh:90-95`、`deploy/install/docker-compose.yml:20`）。配置包含 4 MiB 消息上限、`max_file_store: 20GB`（与默认 `QUEUE_MAX_BYTES_GB=20` 对齐，避免未设上限时 NATS 按所在分区空闲空间的 75% 重算而在同盘 PostgreSQL 增长或小盘部署时拒绝恢复事件流）与 `sync_interval: 1s`（每秒落盘，断电最多丢 1 秒已确认事件，`deploy/nats.conf:1-12`）；升级时 `nats.conf` 有变化，脚本会重启 nats 与 server 使其生效（`deploy/install/install.sh:91-94`）。手动安装也需下载同版本配置，不能退回只带 `--jetstream` 的默认启动方式。宿主机磁盘较小时，可在首次启动前在 `.env` 调小 `QUEUE_MAX_BYTES_GB` 与 `RETENTION_DAYS`；启动报 `JetStream 初始化失败`（`insufficient storage resources available`）多是旧版 `nats.conf` 未设 `max_file_store`，换新版配置并重启 `nats` 即可。分片、副本与故障恢复见 [队列、集群与可观测性](07-platform/cluster.md)。
 
 ### 独立欺骗引擎
 
@@ -188,9 +188,9 @@ DYGK 使用同一份 `.env` 和主启动命令：在 `.env` 设置 `COMPOSE_PROF
 
 自行构建引擎镜像时，源码来源在 `.env` 选择：默认 `DYGK_SOURCE=local`，显式设 `remote` 才拉远端，缺失源码不会自动回退（`./docker-compose.yml:166`、`integrations/dygk/README.md:57`）；预构建镜像运行时无需这些构建选项。
 
-### 情报订阅认证
+### 情报订阅
 
-ThreatFox 与 URLhaus 需要 abuse.ch Auth-Key：可在「系统设置 → 外部情报查询」保存（需 `HOST_CREDENTIAL_KEY`，`web/src/i18n.tsx:2321`），或在 `.env` 设 `ABUSE_CH_AUTH_KEY` 后重建 server 容器（`deploy/install/docker-compose.yml:55`）。微步 Key 为 `THREATBOOK_API_KEY`，默认限速 `THREATBOOK_PER_MINUTE=5`、`THREATBOOK_PER_DAY=100`（`deploy/install/docker-compose.yml:52-54`、`server/main.go:337`）。不要把密钥或含密钥的下载链接提交到仓库；配置后在「威胁情报」触发同步，以最近成功时间与同步结果验收。
+内置的 Feodo Tracker 与 Emerging Threats 免密钥、默认开启。需要密钥的源（如 abuse.ch ThreatFox、URLhaus）在「威胁情报 → 添加订阅」填入带密钥的下载地址自行接入（需 `HOST_CREDENTIAL_KEY`，`web/src/pages/IntelPage.tsx:118`），地址写法见 [部署、使用与配置](deployment.md)。微步 Key 为 `THREATBOOK_API_KEY`，默认限速 `THREATBOOK_PER_MINUTE=5`、`THREATBOOK_PER_DAY=100`（`deploy/install/docker-compose.yml:53-55`、`server/main.go:338`）。不要把密钥或含密钥的下载链接提交到仓库；添加后在「威胁情报」看该源的最近成功时间与条目数验收。
 
 ### 可选 Syslog 接入
 
@@ -200,7 +200,7 @@ ThreatFox 与 URLhaus 需要 abuse.ch Auth-Key：可在「系统设置 → 外�
 docker compose -f docker-compose.yml -f docker-compose.syslog.yml up -d
 ```
 
-该编排启用 `SYSLOG_ADDR=:5514`（容器以非 root uid 10001 运行，监听不了 1024 以下端口，`server/Dockerfile:40`、`server/Dockerfile:56`），宿主机把 TCP / UDP 514 映射到容器 5514；514 被本机 rsyslog 占用时在 `.env` 设 `SYSLOG_PORT` 改宿主机端口（`deploy/install/docker-compose.syslog.yml:2-11`）。受信转发器用 `.env` 的 `SYSLOG_TRUSTED_RELAYS` 配置（逗号分隔 IP/CIDR，格式不对 server 拒绝启动，`server/main.go:1152-1154`）。升级和日常重建时保持两个 `-f` 参数。旧版默认映射宿主机 1514，升级后把转发设备改指 514，或写 `SYSLOG_PORT=1514` 保持原端口。协议、rsyslog 示例与限制见 [日志接入](deployment.md#日志接入)。
+该编排启用 `SYSLOG_ADDR=:5514`（容器以非 root uid 10001 运行，监听不了 1024 以下端口，`server/Dockerfile:40`、`server/Dockerfile:56`），宿主机把 TCP / UDP 514 映射到容器 5514；514 被本机 rsyslog 占用时在 `.env` 设 `SYSLOG_PORT` 改宿主机端口（`deploy/install/docker-compose.syslog.yml:2-11`）。受信转发器用 `.env` 的 `SYSLOG_TRUSTED_RELAYS` 配置（逗号分隔 IP/CIDR，格式不对 server 拒绝启动，`server/main.go:1156-1158`）。升级和日常重建时保持两个 `-f` 参数。旧版默认映射宿主机 1514，升级后把转发设备改指 514，或写 `SYSLOG_PORT=1514` 保持原端口。协议、rsyslog 示例与限制见 [日志接入](deployment.md#日志接入)。
 
 ## 8. 给 AI agent 的说明
 
@@ -229,10 +229,10 @@ check the environment first and ask me which domain or IP the console should use
 
 ## 9. 失败策略、边界与限制
 
-- 脚本全程 `set -eu`，前置检查失败即停（`deploy/install/install.sh:14`）；地址、`OPENXDR_TLS`、`OPENXDR_EMAIL` 在本地校验，非法即退出（`deploy/install/install.sh:38-59`）。重复执行是升级：已有口令、密钥与 CA 保留，只在首次安装、地址变化或缺指令签名私钥时重签服务端证书（`deploy/install/install.sh:111-118`）。
+- 脚本全程 `set -eu`，前置检查失败即停（`deploy/install/install.sh:14`）；地址、`OPENXDR_TLS`、`OPENXDR_EMAIL` 在本地校验，非法即退出（`deploy/install/install.sh:38-59`）。重复执行是升级：已有口令、密钥与 CA 保留，只在首次安装、地址变化或缺指令签名私钥时重签服务端证书（`deploy/install/install.sh:115-122`）。
 - 端口检查依赖 `ss` 或 `netstat`，都没有时跳过并提示（`deploy/install/install.sh:61-80`）；自建 CA 浏览器首次访问必报不受信任，主机未信任 CA 前无法接入。
 - Let's Encrypt 依赖公网可达 80 / 443；判定只用 IPv4 解析（`getent ahostsv4`），只有 AAAA 记录或内网域名会落到自建 CA。
-- 安装编排只给 server 暴露 8081；PostgreSQL、NATS 不对外。`nats.conf` 必须与版本一起下载并挂载，否则断电可能丢更多已确认事件（`deploy/nats.conf:1-8`）。
+- 安装编排只给 server 暴露 8081；PostgreSQL、NATS 不对外。`nats.conf` 必须与版本一起下载并挂载，否则断电可能丢更多已确认事件（`deploy/nats.conf:1-12`）。
 - 一行安装不含 Syslog、DYGK、外部备份、HA；这些是可选组件或另行部署（见第 7 节与 [高可用部署](../deploy/ha/README.md)）。
 - 采集端证书有效期 10 年（`server/internal/enroll/enroll.go:48`）；agent / sensor 自动升级任一环节失败都保留旧版继续运行（`.prev`），下次重连再试（`agent/src/upgrade.rs:1-5`、`sensor/src/upgrade.rs:1-5`）。
 - 卸载 agent 时若平台仍记着生效处置会被拒；本机脚本的 `--force` 只覆盖部分处置，Windows 的主机隔离与执行拦截仍需先在控制台解除（`server/internal/enroll/uninstall.ps1:7`）。
@@ -245,7 +245,7 @@ check the environment first and ask me which domain or IP the console should use
 | `deploy/install/install.sh` | 一行安装与升级：环境/端口检查、密钥、证书、Caddyfile、启动与就绪等待 |
 | `deploy/install/docker-compose.yml` | 单机编排：nats、postgres、server、web、caddy、可选 deception；固定网段与命名卷 |
 | `deploy/install/docker-compose.syslog.yml` | 可选 Syslog 接入覆盖编排（`SYSLOG_ADDR=:5514`、宿主机端口映射） |
-| `deploy/nats.conf` | JetStream 配置：4 MiB 消息上限、`sync_interval: 1s` |
+| `deploy/nats.conf` | JetStream 配置：4 MiB 消息上限、`max_file_store: 20GB`、`sync_interval: 1s` |
 | `deploy/install/RELEASE_NOTES.md` | Release 说明模板：安装命令、AI 提示词、附件与镜像清单 |
 | `.github/workflows/release.yml` | 发版：注入版本号、打包安装脚本/编排/安装包、生成 `SHA256SUMS` 与 Release |
 | `server/internal/enroll/` | 在线接入：令牌、CSR 签发、`install.sh/ps1`、`sensor-install.sh/ps1`、`uninstall.sh/ps1`、分发目录 |
