@@ -1781,16 +1781,16 @@ func legacyHistoryDigest(messages []json.RawMessage) string {
 	size := 0
 	for _, raw := range slices.Backward(messages) {
 		var m struct {
-			Role       string          `json:"role"`
-			Content    json.RawMessage `json:"content"`
-			StopReason string          `json:"stopReason"`
-			Partial    bool            `json:"partial"`
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+			Partial bool            `json:"partial"`
 		}
 		if json.Unmarshal(raw, &m) != nil || (m.Role != "user" && m.Role != "assistant") {
 			continue
 		}
-		// 严守 Solaris v1.5.0 展示专用隔离语义：已取消轮次的部分草稿绝不拼回后续重建会话的模型上下文。
-		if m.Partial || m.StopReason == "aborted" {
+		// 已取消轮次的展示级残稿不拼回重建会话的模型上下文。只认 partial：
+		// syncNewMessages 在取消或出错时也会给已完整落盘的消息标 stopReason=aborted，那些是真实历史。
+		if m.Partial {
 			continue
 		}
 		text := extractPiText(m.Content)

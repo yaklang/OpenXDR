@@ -29,3 +29,19 @@ func TestLegacyHistoryDigestKeepsRecent(t *testing.T) {
 		t.Fatalf("不应包含非对话消息")
 	}
 }
+
+// 取消或出错时同步的完整消息标 stopReason=aborted，仍是真实历史；只有 partial 残稿要排除。
+func TestLegacyHistoryDigestKeepsAbortedButDropsPartial(t *testing.T) {
+	msgs := []json.RawMessage{
+		json.RawMessage(`{"role":"user","content":"查一下主机"}`),
+		json.RawMessage(`{"role":"assistant","content":[{"type":"text","text":"已完成的结论"}],"stopReason":"aborted"}`),
+		json.RawMessage(`{"role":"assistant","content":[{"type":"text","text":"半截残稿"}],"stopReason":"aborted","partial":true}`),
+	}
+	got := legacyHistoryDigest(msgs)
+	if !strings.Contains(got, "已完成的结论") {
+		t.Fatalf("取消时同步的完整消息不应丢弃: %q", got)
+	}
+	if strings.Contains(got, "半截残稿") {
+		t.Fatalf("partial 残稿不应进入摘要: %q", got)
+	}
+}
