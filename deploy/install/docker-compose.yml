@@ -49,6 +49,7 @@ services:
       DATABASE_URL: postgres://openxdr:${POSTGRES_PASSWORD}@postgres:5432/openxdr?sslmode=disable
       NATS_URL: nats://nats:4222
       QUEUE_REPLICAS: 1
+      QUEUE_MAX_BYTES_GB: ${QUEUE_MAX_BYTES_GB:-20}
       THREATBOOK_API_KEY: ${THREATBOOK_API_KEY:-}
       THREATBOOK_PER_MINUTE: ${THREATBOOK_PER_MINUTE:-5}
       THREATBOOK_PER_DAY: ${THREATBOOK_PER_DAY:-100}

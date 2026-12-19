@@ -126,6 +126,6 @@ Prometheus 预置节点离线、队列积压、副本不同步、处理失败和
 
 生产平均每秒 16 条、单秒突发约 1700 条；`always` 让突发排空从约 0.5 秒拉长到数秒，还会与同盘 PostgreSQL 争抢 fsync，
 `1s` 几乎没有代价。使用外部 NATS 时必须自行设置。
-同时设置 `max_payload: 4MB`，覆盖新版 Agent 有界事件大小；外部 NATS 若仍采用默认 1 MiB 上限，大事件可能反复拒收。
+同时设置 `max_payload: 4MB` 与 `max_file_store: 20GB`：前者覆盖新版 Agent 有界事件大小（外部 NATS 若仍采用默认 1 MiB 上限，大事件可能反复拒收）；后者与默认 `QUEUE_MAX_BYTES_GB=20` 对齐，避免 NATS 未显式设置 `max_file_store` 时在每次重启按所在分区空闲空间的 75% 重新计算上限——同盘 PostgreSQL 增长把空闲空间压到约 26.7 GiB 以下后，重启会因 `insufficient storage resources available (10047)` 拒绝恢复事件流。调大 `QUEUE_MAX_BYTES_GB` 超过 20 或使用外部 NATS 时，须同步提高 `max_file_store` 并保留足够磁盘余量。
 此配置会增加磁盘同步开销，应以实际硬件测量吞吐，不能沿用默认异步同步策略下的容量数字。
 [NATS 官方持久性说明](https://github.com/nats-io/nats.docs/blob/master/nats-concepts/jetstream/README.md)。

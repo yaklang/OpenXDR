@@ -21,6 +21,9 @@ import (
 const (
 	streamName = "OPENXDR_EVENTS"
 	subjectAll = "openxdr.events.*"
+
+	// DefaultMaxBytesGB 事件队列默认磁盘容量上限（GiB），与各部署模板的 max_file_store: 20GB 对齐。
+	DefaultMaxBytesGB = 20
 )
 
 type Metrics interface {
@@ -119,6 +122,7 @@ func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, ma
 	}
 	if info, infoErr := js.StreamInfo(streamName); infoErr != nil {
 		if _, err = js.AddStream(config); err != nil {
+			err = wrapStreamStorageErr(js, maxBytes, err)
 			nc.Close()
 			return nil, err
 		}
@@ -129,6 +133,7 @@ func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, ma
 		nc.Close()
 		return nil, fmt.Errorf("拒绝在线缩小队列容量；请在停写维护窗口核对积压后调整")
 	} else if _, err = js.UpdateStream(config); err != nil {
+		err = wrapStreamStorageErr(js, maxBytes, err)
 		nc.Close()
 		return nil, err
 	}
@@ -223,6 +228,67 @@ func (b *JetStream) publishMessage(ctx context.Context, body []byte, partitionKe
 
 // jsClusterNotLeader nats-server 的 JSClusterNotLeaderErr（err_code 10009），nats.go 没有导出常量
 const jsClusterNotLeader nats.ErrorCode = 10009
+
+// jsStorageResourcesExceeded nats-server 的 JSStorageResourcesExceededErr（err_code 10047），nats.go 没有导出常量
+const jsStorageResourcesExceeded nats.ErrorCode = 10047
+
+func isStorageResourceErr(err error) bool {
+	var api *nats.APIError
+	if !errors.As(err, &api) {
+		return false
+	}
+	return api.ErrorCode == jsStorageResourcesExceeded || api.ErrorCode == nats.JSErrCodeInsufficientResourcesErr
+}
+
+func wrapStreamStorageErr(js nats.JetStreamContext, maxBytes int64, err error) error {
+	if !isStorageResourceErr(err) {
+		return err
+	}
+	var maxStore int64
+	var reserved uint64
+	if js != nil {
+		if acc, accErr := js.AccountInfo(nats.MaxWait(2 * time.Second)); accErr == nil && acc != nil {
+			maxStore = acc.Limits.MaxStore
+			reserved = acc.ReservedStore
+		}
+	}
+	return formatStreamStorageErr(maxBytes, maxStore, reserved, err)
+}
+
+func formatStreamStorageErr(maxBytes, accountMaxStore int64, reserved uint64, err error) error {
+	req := formatByteSize(uint64(max(maxBytes, 0)))
+	if accountMaxStore > 0 {
+		return fmt.Errorf(
+			"JetStream 文件存储配额不足（流 %s 请求容量 %s，当前存储上限 %s，已预留 %s）：请检查 NATS 配置 jetstream.max_file_store（未配置时按所在分区空闲空间的 75%% 计算）、磁盘剩余空间或 QUEUE_MAX_BYTES_GB: %w",
+			streamName, req, formatByteSize(uint64(accountMaxStore)), formatByteSize(reserved), err,
+		)
+	}
+	return fmt.Errorf(
+		"JetStream 文件存储配额不足（流 %s 请求容量 %s，超过 NATS 存储上限）：请检查 NATS 配置 jetstream.max_file_store（未配置时按所在分区空闲空间的 75%% 计算）、磁盘剩余空间或 QUEUE_MAX_BYTES_GB: %w",
+		streamName, req, err,
+	)
+}
+
+func formatByteSize(n uint64) string {
+	const (
+		mib = 1 << 20
+		gib = 1 << 30
+	)
+	switch {
+	case n >= gib:
+		if n%gib == 0 {
+			return fmt.Sprintf("%d GiB", n/gib)
+		}
+		return fmt.Sprintf("%.2f GiB", float64(n)/float64(gib))
+	case n >= mib:
+		if n%mib == 0 {
+			return fmt.Sprintf("%d MiB", n/mib)
+		}
+		return fmt.Sprintf("%.2f MiB", float64(n)/float64(mib))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
 
 // notStored 能证明流没有收下这条消息的发布错误，重发安全：
 //   - ErrNoStreamResponse / ErrNoResponders：流 leader 只在当选后订阅主题，选主空档里没人订阅，

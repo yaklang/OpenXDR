@@ -470,7 +470,7 @@ server 全部通过环境变量配置，均有默认值：
 | `QUEUE_SHARDS` | `32` | 事件一致性分片数；同一资产保持有序 |
 | `QUEUE_BATCH_SIZE` | `1` | 同资产批消息最大事件数（1..64）；全部服务端升级到支持批消息的版本后可设为 64。仍保持每分片一条在途消息，整批原子提交；单个批消息不超过 256 KiB，超大单事件保持原格式。 |
 | `QUEUE_REPLICAS` | `1` | JetStream stream 副本数；三节点生产集群设为 3 |
-| `QUEUE_MAX_BYTES_GB` | `20` | 事件 stream 最大磁盘占用 |
+| `QUEUE_MAX_BYTES_GB` | `20` | 事件 stream 最大磁盘占用（GiB），不得大于 NATS 的 `jetstream.max_file_store`（部署模板默认 `20GB`）。调大超过 20 时须同步调大 `nats.conf` 的 `max_file_store`；小磁盘环境可在首次建流前调小，已有 stream 拒绝在线缩容 |
 | `QUEUE_MAX_AGE_HOURS` | `0` | 必须为 0；未处理消息不自动过期，容量满则拒收新消息 |
 | `LOG_FORMAT` | 空（text） | 设为 `json` 输出结构化日志 |
 | `LOG_LEVEL` | `info` | debug / info / warn / error |

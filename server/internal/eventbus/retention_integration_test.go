@@ -21,6 +21,10 @@ import (
 
 // 每次使用独立实例，不修改 NATS_URL 指向的共享队列。
 func isolatedNATS(t *testing.T) string {
+	return isolatedNATSWithConfig(t, "sync_interval: always")
+}
+
+func isolatedNATSWithConfig(t *testing.T, jetstreamBody string) string {
 	t.Helper()
 	binary, err := exec.LookPath("nats-server")
 	if err != nil {
@@ -33,7 +37,7 @@ func isolatedNATS(t *testing.T) string {
 		t.Fatal(err)
 	}
 	config := filepath.Join(dir, "nats.conf")
-	if err := os.WriteFile(config, []byte("max_payload: 4MB\njetstream { sync_interval: always }"), 0600); err != nil {
+	if err := os.WriteFile(config, []byte("max_payload: 4MB\njetstream {\n"+jetstreamBody+"\n}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(binary, "-c", config, "-a", "127.0.0.1", "-p", "-1", "-sd", filepath.Join(dir, "data"))
@@ -205,4 +209,28 @@ func TestQueueAcceptsAgentSizedEvent(t *testing.T) {
 	if err != nil || info.State.Msgs != 1 {
 		t.Fatal("大事件未保留", err)
 	}
+}
+
+func TestQueueStorageLimitDiagnosticAndExactMatch(t *testing.T) {
+	smallURL := isolatedNATSWithConfig(t, "max_file_store: 1MB\nsync_interval: always")
+	if _, err := NewJetStream(smallURL, "quota-exceeded", 1, 1, 2<<20, 0, &heldProcessor{}, testMetrics{}, 1); err == nil {
+		t.Fatal("流容量超出 max_file_store 时应拒绝初始化")
+	} else {
+		var api *nats.APIError
+		if !errors.As(err, &api) || api.ErrorCode != jsStorageResourcesExceeded {
+			t.Fatalf("应保留原始 10047 APIError：%v", err)
+		}
+		for _, want := range []string{streamName, "2 MiB", "max_file_store", "QUEUE_MAX_BYTES_GB"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("配额不足报错缺少 %q：%v", want, err)
+			}
+		}
+	}
+
+	exactURL := isolatedNATSWithConfig(t, "max_file_store: 2MB\nsync_interval: always")
+	bus, err := NewJetStream(exactURL, "quota-exact", 1, 1, 2<<20, 0, &heldProcessor{}, testMetrics{}, 1)
+	if err != nil {
+		t.Fatalf("max_file_store 与流容量相等时应可初始化：%v", err)
+	}
+	defer bus.Close()
 }

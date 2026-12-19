@@ -20,6 +20,7 @@ x-server: &server
     NATS_URL: nats://nats1:4222,nats://nats2:4222,nats://nats3:4222
     QUEUE_SHARDS: ${QUEUE_SHARDS:-32}
     QUEUE_REPLICAS: 3
+    QUEUE_MAX_BYTES_GB: ${QUEUE_MAX_BYTES_GB:-20}
     LOG_FORMAT: json
     RULES_PATH: /rules
     TEMPORAL_RULES_PATH: ${TEMPORAL_RULES_PATH:-}
