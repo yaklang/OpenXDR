@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 // UsageTotals 五维 Token 聚合统计（对齐 Solaris usage-statistics@1.0.0）。

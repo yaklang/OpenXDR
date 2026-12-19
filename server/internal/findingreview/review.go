@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 	"github.com/google/uuid"
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"

@@ -1839,7 +1839,7 @@ export type ContentPart =
 
 export type PiMessage =
   | { role: 'user'; content: string | ContentPart[] }
-  | { role: 'assistant'; content: ContentPart[]; stopReason?: string; errorMessage?: string }
+  | { role: 'assistant'; content: ContentPart[]; stopReason?: string; errorMessage?: string; partial?: boolean; partialTruncated?: boolean }
   | { role: 'toolResult'; toolCallId: string; toolName: string; content: ContentPart[]; isError: boolean }
 
 export interface SessionMessage {

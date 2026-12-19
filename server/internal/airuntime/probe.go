@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 // DefaultProbeMaxOutputTokens 只读探针默认输出预算，避免推理模型在思考阶段被截断。

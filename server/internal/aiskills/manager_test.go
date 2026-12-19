@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 func TestBuiltinSkillsValidateAndLoadWithSolaris(t *testing.T) {

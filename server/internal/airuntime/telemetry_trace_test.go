@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 	"github.com/google/uuid"
 )
 
@@ -182,25 +182,32 @@ func TestTelemetryHubConcurrentBroadcastAndUnsub(t *testing.T) {
 func TestSolarisAgentVersion(t *testing.T) {
 	if got := solarisVersionFromBuildInfo(&debug.BuildInfo{
 		Deps: []*debug.Module{
+			{Path: "github.com/LordCasser/solaris-agent/go/v2", Version: "v2.0.1"},
+		},
+	}); got != "2.0.1" {
+		t.Fatalf("v2 标准版本解析错误: want 2.0.1, got %q", got)
+	}
+	if got := solarisVersionFromBuildInfo(&debug.BuildInfo{
+		Deps: []*debug.Module{
 			{Path: "github.com/LordCasser/solaris-agent/go", Version: "v1.1.1"},
 		},
 	}); got != "1.1.1" {
-		t.Fatalf("标准版本解析错误: want 1.1.1, got %q", got)
+		t.Fatalf("v1 标准版本解析错误: want 1.1.1, got %q", got)
 	}
 	if got := solarisVersionFromBuildInfo(&debug.BuildInfo{
 		Deps: []*debug.Module{
 			{
-				Path:    "github.com/LordCasser/solaris-agent/go",
-				Version: "v1.1.0",
-				Replace: &debug.Module{Path: "github.com/LordCasser/solaris-agent/go", Version: "v1.2.3"},
+				Path:    "github.com/LordCasser/solaris-agent/go/v2",
+				Version: "v2.0.0",
+				Replace: &debug.Module{Path: "github.com/LordCasser/solaris-agent/go/v2", Version: "v2.0.1"},
 			},
 		},
-	}); got != "1.2.3" {
-		t.Fatalf("replace 版本解析错误: want 1.2.3, got %q", got)
+	}); got != "2.0.1" {
+		t.Fatalf("replace 版本解析错误: want 2.0.1, got %q", got)
 	}
 	if got := solarisVersionFromBuildInfo(&debug.BuildInfo{
 		Deps: []*debug.Module{
-			{Path: "github.com/LordCasser/solaris-agent/go", Version: "(devel)"},
+			{Path: "github.com/LordCasser/solaris-agent/go/v2", Version: "(devel)"},
 		},
 	}); got != "" {
 		t.Fatalf("devel 应返回空字符串，实际 %q", got)
@@ -295,6 +302,75 @@ func TestTelemetryChildEndsAfterTurnAndIdleState(t *testing.T) {
 		tr.IngestWatchEvent(map[string]any{"type": solarisagent.WatchEventTypeConversationState, "conversationId": "w1", "lifecycle": "idle"})
 		if got := hub.Snapshot(true, nil).Runs[0].ActiveChildren; len(got) != 0 {
 			t.Fatalf("子专家结束后不应残留: %+v", got)
+		}
+	}
+}
+
+func TestHumanizeToolSummarySolarisBuiltins(t *testing.T) {
+	cases := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{
+			name: "recall_context",
+			args: map[string]any{"query": "横向移动 curl"},
+			want: "检索压缩历史：横向移动 curl",
+		},
+		{
+			name: "recall_context",
+			args: map[string]any{"cursor": "rc1.abc"},
+			want: "翻页检索压缩历史",
+		},
+		{
+			name: "recall_context",
+			args: map[string]any{"startUnitId": "u_1", "endUnitId": "u_4"},
+			want: "展开压缩单元：u_1..u_4",
+		},
+		{
+			name: "recall_context",
+			args: map[string]any{"startUnitId": "u_2"},
+			want: "展开压缩单元：u_2",
+		},
+		{
+			name: "recall_context",
+			args: map[string]any{"messageIndex": 7, "offset": 0},
+			want: "读取历史消息切片",
+		},
+		{
+			name: "search_tools",
+			args: map[string]any{"names": []any{"sandbox_exec", "propose_close"}},
+			want: "启用延迟工具：sandbox_exec, propose_close",
+		},
+		{
+			name: "search_tools",
+			args: map[string]any{"query": "suppress"},
+			want: "检索可用工具：suppress",
+		},
+		{
+			name: "search_skills",
+			args: map[string]any{"query": "k8s"},
+			want: "检索领域技能：k8s",
+		},
+		{
+			name: "load_skill",
+			args: map[string]any{"id": "domains/ops-remediation"},
+			want: "加载领域技能：domains/ops-remediation",
+		},
+		{
+			name: "read_artifact",
+			args: map[string]any{"artifactRef": "art_123"},
+			want: "分页读取工具产物",
+		},
+		{
+			name: "ask_user",
+			args: map[string]any{"question": "是否继续？"},
+			want: "请求用户确认",
+		},
+	}
+	for _, tc := range cases {
+		if got := HumanizeToolSummary(tc.name, tc.args, nil); got != tc.want {
+			t.Errorf("HumanizeToolSummary(%q, %v) = %q, want %q", tc.name, tc.args, got, tc.want)
 		}
 	}
 }

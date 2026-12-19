@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 // RunTurnOptions 统一驱动一次 Solaris 轮次执行的参数：
@@ -257,15 +257,23 @@ func RunTurn(ctx context.Context, rt *Runtime, sess *solarisagent.Session, opts 
 
 	idleErr := sess.WhenConversationIdle(runCtx, cid)
 	if idleErr != nil {
-		// 上层取消/超时或观察回调报错：主动取消目标对话及观察协程上下文，排空后再做最终用量对账。
+		// 上层取消/超时或观察回调报错：主动取消目标对话并等待 Solaris 完成取消结算事务
+		// （落盘未配对工具取消回执、部分流式用量与 v1.5.0 TurnRecord.partialOutput），随后排空并做最终对账。
 		cctx, ccancel := cleanupTimeout()
 		_, _ = sess.CancelConversation(cctx, cid)
+		_ = sess.WhenConversationIdle(cctx, cid)
 		ccancel()
 		cancelRun()
 		cancelWatch()
 		<-obsDone
 		if gap, gErr := usageLedger.Reconcile(sess); gErr == nil {
 			applyGap(gap)
+		}
+		anchorMu.Lock()
+		finalAnchor := anchor
+		anchorMu.Unlock()
+		if outcome, oErr := InspectTurnOutcome(sess, finalAnchor); oErr == nil {
+			res.Outcome = outcome
 		}
 		if e := getObsErr(); e != nil {
 			return res, e

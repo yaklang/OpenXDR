@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 func TestWatchHelpersAndSlowObserverClassifier(t *testing.T) {
@@ -514,5 +514,44 @@ func TestProbeUsageClaimsSingleOwner(t *testing.T) {
 	c.claim("s1", "req-2", probe)
 	if _, ok := c.claims["s1\x00old"]; ok {
 		t.Fatal("过期的认领应被清理")
+	}
+}
+
+func TestOutcomeFromTurnsParsesCancelledPartialOutput(t *testing.T) {
+	afterIdx := 3
+	out, err := outcomeFromTurns(TurnAnchor{TurnID: "turn-cancel-1"}, []map[string]any{
+		{
+			"turnId": "turn-cancel-1",
+			"status": "cancelled",
+			"partialOutput": map[string]any{
+				"text": "正在分析告警根因，初步发现",
+				"blocks": []map[string]any{
+					{"type": "reasoning", "text": "先核对进程树"},
+					{"type": "text", "text": "正在分析告警根因，初步发现"},
+				},
+				"requestRef":        "req_cancel_1",
+				"attempt":           1,
+				"afterMessageIndex": afterIdx,
+				"truncated":         true,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("outcomeFromTurns failed: %v", err)
+	}
+	if !out.Settled() || out.Status != TurnStatusCancelled {
+		t.Fatalf("期望 cancelled 终态，实际 %+v", out)
+	}
+	if out.PartialOutput == nil {
+		t.Fatal("期望解析出 PartialOutput，实际 nil")
+	}
+	if out.PartialOutput.Text != "正在分析告警根因，初步发现" ||
+		!out.PartialOutput.Truncated ||
+		out.PartialOutput.Attempt != 1 ||
+		out.PartialOutput.RequestRef != "req_cancel_1" ||
+		out.PartialOutput.AfterMessageIndex == nil ||
+		*out.PartialOutput.AfterMessageIndex != afterIdx ||
+		len(out.PartialOutput.Blocks) != 2 {
+		t.Fatalf("PartialOutput 字段不符: %+v", out.PartialOutput)
 	}
 }

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 const (
@@ -117,7 +117,10 @@ type Catalog struct {
 	modelOwners map[string][]string
 	// modelMaxOutput 记录每个完整目录键的最大输出上限，用于在发起会话前夹紧请求值，避免触发 Solaris invalid-sampling。
 	modelMaxOutput map[string]uint64
-	fingerprint    string
+	// failoverModels / piFailoverModels 分别记录非 Pi（研判/审计）与 Pi（助手/定时任务）用途的有序故障切换候选列表。
+	failoverModels   []string
+	piFailoverModels []string
+	fingerprint      string
 }
 
 type credEntry struct {
@@ -404,14 +407,16 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 		cat.creds[d.credRef] = credEntry{apiKey: d.apiKey}
 	}
 
-	// 5. 推导默认模型（优先主服务对应用途模型，其次备用服务，最后兜底目录首个模型）
-	if cands := cat.ResolveCandidates(cfg, CandidateOptions{Pi: false}); len(cands) > 0 {
-		cat.DefaultModel = cands[0]
+	// 5. 推导默认模型与按用途隔离的故障切换候选列表（优先主服务对应用途模型，其次备用服务，最后兜底目录首个模型）
+	cat.failoverModels = cat.ResolveCandidates(cfg, CandidateOptions{Pi: false})
+	if len(cat.failoverModels) > 0 {
+		cat.DefaultModel = cat.failoverModels[0]
 	} else if len(cat.AllModels) > 0 {
 		cat.DefaultModel = cat.AllModels[0]
 	}
-	if cands := cat.ResolveCandidates(cfg, CandidateOptions{Pi: true}); len(cands) > 0 {
-		cat.DefaultPiModel = cands[0]
+	cat.piFailoverModels = cat.ResolveCandidates(cfg, CandidateOptions{Pi: true})
+	if len(cat.piFailoverModels) > 0 {
+		cat.DefaultPiModel = cat.piFailoverModels[0]
 	} else {
 		cat.DefaultPiModel = cat.DefaultModel
 	}

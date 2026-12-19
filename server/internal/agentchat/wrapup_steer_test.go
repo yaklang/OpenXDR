@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 // findBehavior 取第一条指定 type 的行为。指令集里同类行为只会有一条，多条即视为装配错误。

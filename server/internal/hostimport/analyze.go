@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 
 	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/triage"
