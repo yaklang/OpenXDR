@@ -4,14 +4,19 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"openxdr/server/internal/hostimport"
 	"openxdr/server/internal/intel"
 	"openxdr/server/internal/response"
 	"openxdr/server/internal/suppress"
@@ -112,7 +117,7 @@ func TestIntelFeedsAPIRequiresExplicitEnabled(t *testing.T) {
 			if recorder.Code != http.StatusBadRequest {
 				t.Errorf("缺失或无效 enabled 应返回 400: %d", recorder.Code)
 			}
-			settings, err := feeds.Settings(ctx)
+			_, settings, err := feeds.Config(ctx)
 			if err != nil || len(settings.Enabled) != 1 || settings.Enabled[0] != "feodo" {
 				t.Errorf("错误请求不能覆盖订阅配置: %+v err=%v", settings, err)
 			}
@@ -128,7 +133,7 @@ func TestIntelFeedsAPIRejectsCorruptSettings(t *testing.T) {
 		{"intel_feeds", `null`},
 		{"intel_feeds", `{}`},
 		{"intel_feeds", `{"enabled":null}`},
-		{"intel_feeds", `{"enabled":["unknown-feed"]}`},
+		{"intel_custom_feeds", `[{"id":"custom-x","format":"bogus"}]`},
 		{"intel_feed_status", `null`},
 	} {
 		t.Run(tc.key+tc.value, func(t *testing.T) {
@@ -145,3 +150,75 @@ func TestIntelFeedsAPIRejectsCorruptSettings(t *testing.T) {
 }
 
 func (failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, http.ErrHandlerTimeout }
+
+// 自定义源接口：新建即开启并同步，响应与审计只出现主机名，删除后条目清掉；坏输入 400，不存在 404。
+func TestIntelFeedsCustomAPI(t *testing.T) {
+	ctx, client := testdb.New(t)
+	db, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	client.Setting.Create().SetID("intel_feeds").SetValue(json.RawMessage(`{"enabled":[]}`)).SaveX(ctx)
+	src := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("9.9.9.9\n"))
+	}))
+	t.Cleanup(src.Close)
+	vault, err := hostimport.NewVault(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	feeds := &intel.Feeds{DB: db, Client: client, Interval: time.Hour, Vault: vault,
+		Outbound: func(context.Context) (*http.Transport, error) {
+			return src.Client().Transport.(*http.Transport).Clone(), nil
+		}}
+	h := asAdmin(IntelFeeds(client, feeds))
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, path, bytes.NewBufferString(body)))
+		return rec
+	}
+	if rec := do("POST", "/api/intel/feeds/custom", `{"name":"x","url":"http://plain.example/list","format":"list","severity":3}`); rec.Code != 400 {
+		t.Fatalf("明文地址应 400：%d", rec.Code)
+	}
+	body := `{"name":"自家清单","url":"` + src.URL + `/k/top-secret/list","format":"list","severity":3,"headerName":"X-Key","headerValue":"hdr-secret"}`
+	rec := do("POST", "/api/intel/feeds/custom", body)
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "top-secret") || strings.Contains(rec.Body.String(), "hdr-secret") {
+		t.Fatalf("新建失败或回显了密钥：%d %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		Feeds []struct {
+			ID      string
+			Enabled bool
+			Count   int
+			Custom  *intel.CustomFeedView
+		}
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	var id string
+	for _, f := range out.Feeds {
+		if f.Custom != nil {
+			id = f.ID
+			if !f.Enabled || f.Count != 1 || f.Custom.Format != "list" || f.Custom.HeaderName != "X-Key" {
+				t.Fatalf("新源应开启并已同步：%+v", f)
+			}
+		}
+	}
+	if id == "" {
+		t.Fatal("列表里没有自定义源")
+	}
+	for _, a := range client.AuditLog.Query().AllX(ctx) {
+		if strings.Contains(fmt.Sprint(a), "top-secret") {
+			t.Fatal("审计不能记录完整地址")
+		}
+	}
+	if rec := do("DELETE", "/api/intel/feeds/custom/"+id, ""); rec.Code != 200 {
+		t.Fatalf("删除失败：%d", rec.Code)
+	}
+	if client.Intel.Query().CountX(ctx) != 0 {
+		t.Error("删除后条目应清掉")
+	}
+	if rec := do("DELETE", "/api/intel/feeds/custom/"+id, ""); rec.Code != 404 {
+		t.Errorf("重复删除应 404：%d", rec.Code)
+	}
+}

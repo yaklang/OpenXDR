@@ -73,9 +73,11 @@ Base: `http://<server>:8080`。除 `POST /api/login` 外全部需要会话 cooki
 | GET | `/api/intel/sources` | 自定义与导入情报按来源分组：`[{source,count}]`（不含订阅） |
 | DELETE | `/api/intel/{id}` | 删除 |
 | DELETE | `/api/intel?source=<来源>` | 撤销该来源全部条目（admin，硬删，记审计 `intel_source_deleted`），返回 `{revoked}`；来源为空或以 `feed:` 开头返回 400 |
-| GET | `/api/intel/feeds` | 情报订阅：`{feeds:[{id,name,url,severity,enabled,optional,attribution,count,hits,syncedAt,attemptedAt,error}], hits:[命中过的订阅情报], intervalHours}`。`syncedAt` 为最近成功、`attemptedAt` 为最近尝试；配置读取失败返回 500。`/api/intel` 列表不含订阅条目 |
+| GET | `/api/intel/feeds` | 情报订阅：`{feeds:[{id,name,url,severity,enabled,optional,attribution,custom,count,hits,syncedAt,attemptedAt,error}], hits:[命中过的订阅情报], intervalHours}`。`syncedAt` 为最近成功、`attemptedAt` 为最近尝试；配置读取失败返回 500。`/api/intel` 列表不含订阅条目 |
 | PUT | `/api/intel/feeds` | `{"enabled":["feodo",...]}` 保存开关并立即同步（admin）；必须提供数组，全部关闭用 `{"enabled":[]}`，缺失或 null 返回 400，不修改配置 |
 | POST | `/api/intel/feeds/sync` | 立即同步（admin） |
+| POST | `/api/intel/feeds/custom` | 新建自定义订阅（admin）：`{"name","url","format":"list\|hosts\|threatfox","severity"(1–5),"headerName"?,"headerValue"?}`，地址须 HTTPS；地址与认证头加密保存，未配置 `HOST_CREDENTIAL_KEY` 返回 400；新建即开启并立即同步，返回同 GET，审计 `intel_feed_custom_created` 只记主机名。列表里自定义源 `custom` 为 `{format,headerName?}`（内置源为 null），`url` 只有主机名 |
+| DELETE | `/api/intel/feeds/custom/{id}` | 删除自定义订阅（admin）并立即同步清掉其条目，返回同 GET；不存在 404，审计 `intel_feed_custom_deleted` |
 
 ## 误报抑制
 

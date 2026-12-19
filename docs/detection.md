@@ -161,21 +161,24 @@ sensor 与 syslog 路径结构相同，仅去重指纹与资产归属不同
   →hash；其余→domain。同来源重复导入即更新（刷新 severity 与 `expires_at`，不产生重复），
   其他来源已有的值跳过；`replace` 时同一事务内撤销该来源下本次清单没有的旧条目。
   `feed:` 前缀的来源保留给订阅，导入与按来源撤销（`DELETE /api/intel?source=`）都拒绝（`api/intel.go`）
-- **订阅**（`intel/feeds.go`）：内置 `Catalog` 五个公开源（Feodo / ThreatFox /
-  URLhaus / ET compromised / NetAPI）；ThreatFox 与 URLhaus 使用认证导出，前者读取单 CSV 的 ZIP，
-  压缩包与解压内容各限 50 MiB，拒绝多文件或损坏包。密钥来自外部情报配置或 `ABUSE_CH_AUTH_KEY`。开关存 `settings.intel_feeds`（从未保存过时开启除 `Optional` 可选源外的全部源），
-  同步结果存 `settings.intel_feed_status`。仅配置记录不存在时采用默认值；读取失败、`null`、缺少 `enabled` 数组、字段类型损坏或存在未知源 ID 时终止同步，
-  不请求外部源、不删除旧情报，列表接口明确返回错误。`RunLeader("intel-feeds")` 启动即同步、之后
+- **订阅**（`intel/feeds.go`）：内置 `Catalog` 三个免密钥公开源（Feodo / ET compromised / NetAPI），
+  加上管理员的自定义源（`intel/feeds_custom.go`，存 `settings.intel_custom_feeds`，最多 20 个）。自定义源格式
+  `list`（`parseAuto` 按形态识别 IP / 域名 / 哈希）、`hosts`、`threatfox`（单 CSV 的 ZIP，压缩包与解压内容各限 50 MiB，
+  拒绝多文件或损坏包）；地址与认证头以 `HOST_CREDENTIAL_KEY` 加密（绑定 `intel-feed:<id>:url|header`），
+  出站走 `integration.OutboundPolicy.Transport`（系统集成放行清单），不跟随重定向，错误信息不带地址。
+  开关存 `settings.intel_feeds`（从未保存过时开启除 `Optional` 可选源外的全部内置源），
+  同步结果存 `settings.intel_feed_status`。仅配置记录不存在时采用默认值；读取失败、`null`、缺少 `enabled` 数组、字段类型损坏
+  或自定义源配置损坏时终止同步，不请求外部源、不删除旧情报，列表接口明确返回错误。开关里已不存在的源 ID（停止内置的
+  ThreatFox / URLhaus、删掉的自定义源）视为关闭；保存开关时出现未知 ID 拒绝。配置改动以 `WithLock("intel-feeds-config")` 串行。`RunLeader("intel-feeds")` 启动即同步、之后
   每 `INTEL_FEED_INTERVAL_HOURS`（默认 6）小时一次；控制台改开关或「立即同步」走同一
   `Sync`，以 `WithLock("intel-feeds-sync")` 串行。条目以 `source=feed:<id>` 一条
   `INSERT … ON CONFLICT (kind,value) DO UPDATE … WHERE source LIKE 'feed:%'` 批量写入，
   手工情报不被覆盖；有效期为周期的 8 倍，源里撤下的条目到期失效、拉取暂时失败不断情报；
-  关掉的源立即删除，过期订阅条目每次同步清理。外部数据不可信：内网/保留地址剔除，域名与
+  关掉或已不存在的源的 `feed:` 条目每次同步立即删除，过期订阅条目每次同步清理。外部数据不可信：内网/保留地址剔除，域名与
   哈希逐条校验，解析时按类型和值去重并保留首次备注，唯一 IOC 达到 10 万条后只接受重复项，新增唯一项立即拒绝；
   纯文本源在超限时停止读取，CSV 仍先做最多 50 MiB 的文本预处理。单源下载与解压大小各限 50 MiB；断流、解析失败或超限均拒绝本次更新，不续期旧条目；
   源返回零条视为异常而非全部撤销。
-  离线测试覆盖认证请求构造、ZIP/CSV 解析与失败保留，不代表已接通外部源。实际导出路径、账户权限及数据量是否落在上限内，
-  仍需有效 Auth-Key 验收；URLhaus 的完整 hostfile 下载说明仅登录后可见（[官方文档](https://urlhaus.abuse.ch/api/)）。
+  离线测试覆盖自定义源请求构造、ZIP/CSV 解析与失败保留，不代表已接通外部源。
   ThreatFox 的 `url` 只取主机为 IP 的，避免公共平台主机名误伤。情报列表接口默认不含
   订阅条目，订阅状态与命中过的订阅情报走 `/api/intel/feeds`；`syncedAt` 仅记录最近成功，
   `attemptedAt` 记录最近尝试，失败不会刷新成功时间。旧版失败记录的成功时间无法还原时留空。

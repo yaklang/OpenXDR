@@ -140,7 +140,8 @@ func main() {
 			skillMgr.Close(cctx)
 		}()
 	}
-	intelStore, intelFeeds := startIntel(ctx, db, client, func(ctx context.Context) string { return aiConf.Get(ctx).AbuseCHKey })
+	outboundAllow := &integration.OutboundAllow{DB: client, Locked: os.Getenv("INTEGRATION_WEBHOOK_ALLOW")}
+	intelStore, intelFeeds := startIntel(ctx, db, client, credentialVault, outboundAllow)
 
 	rulesPath := getenv("RULES_PATH", "../rules")
 	rulesReload := time.Duration(getenvInt("RULES_RELOAD_SECONDS", 30)) * time.Second
@@ -326,7 +327,6 @@ func main() {
 	// 冷归档读取默认关闭：EVENT_ARCHIVE_READ=1 才把连接交给 /api/events 与问 AI 入口，关着时行为与改动前一致
 	archiveRead := archiveConn(ctx, db)
 	registerAIRoutes(ctx, routes, client, archiveRead, llmFor, assetEngine, aiRT)
-	outboundAllow := &integration.OutboundAllow{DB: client, Locked: os.Getenv("INTEGRATION_WEBHOOK_ALLOW")}
 	integrations := api.Integrations(client, credentialVault, outboundAllow)
 	routes.Handle("/api/system-integrations", integrations)
 	routes.Handle("/api/system-integrations/", integrations)
@@ -457,11 +457,16 @@ func startDirectorySync(ctx context.Context, db *sql.DB) {
 }
 
 // startIntel 情报库定时重载与情报订阅。
-func startIntel(ctx context.Context, db *sql.DB, client *ent.Client, authKey func(context.Context) string) (*intel.Store, *intel.Feeds) {
+func startIntel(ctx context.Context, db *sql.DB, client *ent.Client, vault *hostimport.Vault, allow *integration.OutboundAllow) (*intel.Store, *intel.Feeds) {
 	intelStore := intel.New(client, time.Duration(getenvInt("INTEL_RELOAD_SECONDS", 30))*time.Second)
 	go intelStore.Run(ctx)
-	// 情报订阅：内置公开源，控制台开关，单活定时拉取；落库后由 intelStore 下个重载周期生效
-	intelFeeds := &intel.Feeds{DB: db, Client: client, HTTP: &http.Client{}, AuthKey: authKey,
+	// 情报订阅：内置公开源与自定义源，控制台开关，单活定时拉取；落库后由 intelStore 下个重载周期生效。
+	// 自定义源的出站与 Webhook 推送共用放行清单
+	outbound := func(ctx context.Context) (*http.Transport, error) {
+		policy, err := allow.Policy(ctx)
+		return policy.Transport(), err
+	}
+	intelFeeds := &intel.Feeds{DB: db, Client: client, HTTP: &http.Client{}, Vault: vault, Outbound: outbound,
 		Interval: time.Duration(getenvInt("INTEL_FEED_INTERVAL_HOURS", 6)) * time.Hour}
 	go cluster.RunLeader(ctx, db, "intel-feeds", intelFeeds.Run)
 	return intelStore, intelFeeds
@@ -759,7 +764,6 @@ func newAIConf(client *ent.Client, credentialVault *hostimport.Vault) *aiconf.St
 		Model: os.Getenv("AI_MODEL"), PiModel: os.Getenv("PI_MODEL"), ReasoningEffort: os.Getenv("AI_REASONING_EFFORT"),
 		ContextWindow: contextWindow, MaxOutputTokens: maxOutputTokens,
 		RequestTimeoutSeconds: requestTimeoutSeconds, MaxRetries: maxRetries, TaskMaxRunning: taskMaxRunning,
-		AbuseCHKey:    os.Getenv("ABUSE_CH_AUTH_KEY"),
 		ThreatBookKey: os.Getenv("THREATBOOK_API_KEY"),
 		PTR:           getenv("IPINFO_PTR", "true") == "true", VTKey: os.Getenv("VT_API_KEY"), VTAlertMin: getenvInt("VT_ALERT_MIN_ENGINES", 3),
 	}}

@@ -84,7 +84,9 @@ func (p OutboundPolicy) permits(host string, ip netip.Addr) bool {
 	}
 	return false
 }
-func (p OutboundPolicy) transport() *http.Transport {
+
+// Transport 拨号前逐个校验解析出的地址：公网放行，内网须在放行清单里，元数据与本机地址一律拒绝。
+func (p OutboundPolicy) Transport() *http.Transport {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	return &http.Transport{TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)

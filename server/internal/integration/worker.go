@@ -286,7 +286,7 @@ func (w *Worker) deliver(ctx context.Context, d *ent.IntegrationDelivery) error 
 	if err != nil {
 		return err
 	}
-	transport := policy.transport()
+	transport := policy.Transport()
 	if w.transport != nil {
 		transport = w.transport()
 	}
