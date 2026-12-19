@@ -4,14 +4,17 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"hash/crc32"
-	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+
+	"openxdr/server/internal/hostimport"
 )
 
 func feedZIP(t testing.TB, names ...string) []byte {
@@ -62,59 +65,106 @@ func TestThreatFoxZIP(t *testing.T) {
 	}
 }
 
-func TestAuthenticatedFeedRequest(t *testing.T) {
-	key := "test-auth-key-12345678"
-	for _, feed := range Catalog {
-		if feed.authURL == "" {
-			continue
+func testVault(t testing.TB) *hostimport.Vault {
+	t.Helper()
+	v, err := hostimport.NewVault(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func sealedFeed(t testing.TB, v *hostimport.Vault, address, headerName, headerValue string) *customFeed {
+	t.Helper()
+	c := &customFeed{ID: "custom-test", Name: "测试", Format: "list", Severity: 3, Host: "example", HeaderName: headerName}
+	var err error
+	if c.URL, err = v.Seal(hostimport.Secret{Password: address}, "intel-feed:custom-test:url"); err != nil {
+		t.Fatal(err)
+	}
+	if headerName != "" {
+		if c.Header, err = v.Seal(hostimport.Secret{Password: headerValue}, "intel-feed:custom-test:header"); err != nil {
+			t.Fatal(err)
 		}
-		t.Run(feed.ID, func(t *testing.T) {
-			called := false
-			f := &Feeds{AuthKey: func(context.Context) string { return key }, HTTP: &http.Client{Transport: feedTransport(func(r *http.Request) (*http.Response, error) {
-				called = true
-				if r.URL.String() != feed.authURL+key+"/"+feed.authFile {
-					t.Errorf("下载地址不符合源契约")
-				}
-				var data []byte
-				if feed.ID == "threatfox" {
-					data = feedZIP(t, "full.csv")
-				} else {
-					data = []byte("127.0.0.1 malware.example.com\n")
-				}
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data)), Header: make(http.Header)}, nil
-			})}}
-			if _, err := f.fetch(context.Background(), feed); err != nil || !called {
-				t.Fatalf("认证下载失败: %v", err)
-			}
-			called = false
-			f.AuthKey = nil
-			if _, err := f.fetch(context.Background(), feed); err == nil || called {
-				t.Fatal("未配置密钥时不应请求已停用的匿名接口")
-			}
-			f.AuthKey = func(context.Context) string { return key }
-			f.HTTP.Transport = feedTransport(func(*http.Request) (*http.Response, error) { return nil, errors.New("failed " + feed.authURL + key) })
-			if _, err := f.fetch(context.Background(), feed); err == nil || strings.Contains(err.Error(), key) {
-				t.Fatalf("错误必须隐藏认证地址: %v", err)
-			}
-		})
+	}
+	return c
+}
+
+// 自定义源：解密出的地址与认证头原样发出，走出站放行清单给的 Transport，错误不回显地址
+func TestCustomFeedRequest(t *testing.T) {
+	var gotPath, gotHeader string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotHeader = r.URL.RequestURI(), r.Header.Get("Auth-Key")
+		_, _ = w.Write([]byte("8.8.8.8:443\nevil.example.com\n"))
+	}))
+	defer srv.Close()
+	v := testVault(t)
+	address := srv.URL + "/v2/files/exports/secret-key-1234/list.txt?token=q"
+	feed := sealedFeed(t, v, address, "Auth-Key", "header-secret").feed()
+	f := &Feeds{Vault: v, Outbound: func(context.Context) (*http.Transport, error) {
+		return srv.Client().Transport.(*http.Transport).Clone(), nil
+	}}
+	entries, err := f.fetch(context.Background(), feed)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("自定义源下载失败: %v %v", entries, err)
+	}
+	if gotPath != "/v2/files/exports/secret-key-1234/list.txt?token=q" || gotHeader != "header-secret" {
+		t.Fatalf("地址或认证头不对: %q %q", gotPath, gotHeader)
+	}
+	if feed.URL != "https://example" {
+		t.Fatalf("展示地址只能是主机名: %q", feed.URL)
+	}
+	f.Outbound = func(context.Context) (*http.Transport, error) {
+		return &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("dial " + address)
+		}}, nil
+	}
+	if _, err := f.fetch(context.Background(), feed); err == nil || strings.Contains(err.Error(), "secret-key") {
+		t.Fatalf("错误必须隐藏地址: %v", err)
+	}
+	f.Vault = nil
+	if _, err := f.fetch(context.Background(), feed); err == nil {
+		t.Fatal("没有加密钥匙时不能下载")
 	}
 }
 
-func TestAuthenticatedFeedDoesNotFollowRedirect(t *testing.T) {
+func TestCustomFeedDoesNotFollowRedirect(t *testing.T) {
 	var secondCalls int
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { secondCalls++ }))
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { secondCalls++ }))
 	defer target.Close()
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusFound)
 	}))
 	defer source.Close()
-	f := &Feeds{AuthKey: func(context.Context) string { return "secret-key" }, HTTP: source.Client()}
-	_, err := f.fetch(context.Background(), Feed{authURL: source.URL + "/", authFile: "list", parse: parseList})
-	if err == nil || secondCalls != 0 {
+	v := testVault(t)
+	f := &Feeds{Vault: v, Outbound: func(context.Context) (*http.Transport, error) {
+		return source.Client().Transport.(*http.Transport).Clone(), nil
+	}}
+	if _, err := f.fetch(context.Background(), sealedFeed(t, v, source.URL+"/key/list", "X-Key", "k").feed()); err == nil || secondCalls != 0 {
 		t.Fatal("带密钥的重定向必须拒绝")
 	}
-	if f.HTTP.CheckRedirect != nil {
-		t.Fatal("不能修改调用方共享的 HTTP 客户端")
+}
+
+func TestCustomFeedInputValidate(t *testing.T) {
+	ok := CustomFeedInput{Name: "ThreatFox", URL: "https://threatfox-api.abuse.ch/v2/files/exports/KEY/full.csv.zip", Format: "threatfox", Severity: 4}
+	if host, err := ok.validate(); err != nil || host != "threatfox-api.abuse.ch" {
+		t.Fatalf("合法输入被拒: %q %v", host, err)
+	}
+	for name, mut := range map[string]func(*CustomFeedInput){
+		"空名称":        func(in *CustomFeedInput) { in.Name = " " },
+		"未知格式":       func(in *CustomFeedInput) { in.Format = "csv" },
+		"级别越界":       func(in *CustomFeedInput) { in.Severity = 6 },
+		"明文 HTTP":    func(in *CustomFeedInput) { in.URL = "http://example.com/list" },
+		"地址带口令":      func(in *CustomFeedInput) { in.URL = "https://u:p@example.com/list" },
+		"只填认证头值":     func(in *CustomFeedInput) { in.HeaderValue = "x" },
+		"认证头名非法":     func(in *CustomFeedInput) { in.HeaderName, in.HeaderValue = "Bad Header", "x" },
+		"认证头覆盖 Host": func(in *CustomFeedInput) { in.HeaderName, in.HeaderValue = "host", "x" },
+		"认证头值换行":     func(in *CustomFeedInput) { in.HeaderName, in.HeaderValue = "Auth-Key", "a\r\nb" },
+	} {
+		in := ok
+		mut(&in)
+		if _, err := in.validate(); err == nil {
+			t.Errorf("%s 应被拒绝", name)
+		}
 	}
 }
 

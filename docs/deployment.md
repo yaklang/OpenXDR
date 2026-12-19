@@ -293,12 +293,9 @@ TCP 当前使用换行分帧；不支持 TLS Syslog 与 RFC6587 octet-counting�
 域名情报按后缀匹配，`evil.com` 能撞上 `c2.evil.com` 的 DNS 查询、TLS SNI 与 HTTP Host。
 哈希情报撞的是 agent 随进程事件上报的 exe SHA-256（同一二进制只算一次，缓存按 mtime 失效）。
 
-**情报订阅**：内置 abuse.ch Feodo Tracker（僵尸网络 C2 IP）、ThreatFox
-（近 14 天恶意软件 IP / 域名 / 哈希）、URLhaus（恶意软件分发域名）与 Emerging Threats
-（失陷主机 IP）四个公开源默认开启，server 单活每 `INTEL_FEED_INTERVAL_HOURS`
-（默认 6）小时拉取一次。内网与保留地址不入库；ThreatFox 的 URL 只收主机是 IP 的，
-挂在 GitHub 之类公共平台上的恶意 URL 若按主机名入库会误伤正常访问；ThreatFox 认证导出是半年全量，
-只取其中最新一条往前 14 天内首次出现的条目。手工录入的同值情报
+**情报订阅**：内置 abuse.ch Feodo Tracker（僵尸网络 C2 IP）与 Emerging Threats
+（失陷主机 IP）两个免密钥公开源默认开启，server 单活每 `INTEL_FEED_INTERVAL_HOURS`
+（默认 6）小时拉取一次。内网与保留地址不入库；手工录入的同值情报
 优先；源里撤下的条目约两天后到期失效，关掉的源立即清空。在「威胁情报」页可逐个开关、
 立即同步，并直接看到哪些订阅情报命中过。server 需要能访问这些源（可经 `HTTPS_PROXY`）。
 
@@ -308,12 +305,20 @@ TCP 当前使用换行分帧；不支持 TLS Syslog 与 RFC6587 octet-counting�
 与其他源一样，内网与保留地址不入库。数据按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可提供，
 使用时需注明来源，控制台在该源旁链接其[说明页](https://netapi.com/compromised-ips/)。
 
-ThreatFox 与 URLhaus 需要 abuse.ch Auth-Key。在「系统设置 → 外部情报查询」保存密钥，
-或设置 `ABUSE_CH_AUTH_KEY`；控制台保存的值优先，清空后不再回退环境变量，点击恢复默认才重新使用环境变量。
-密钥通过 `HOST_CREDENTIAL_KEY` 加密入库，接口只显示是否配置及末四位；认证下载地址不回显、不写入日志，且不跟随重定向。
-未配置时明确提示配置密钥，不再请求已停用的匿名地址。Feodo 与 Emerging Threats 不需要这项密钥。
-配置后在威胁情报页执行「立即同步」确认实际可用性；测试通过不代表账号具有源的下载权限。
-官方说明：[ThreatFox 导出](https://threatfox.abuse.ch/export/) 与 [URLhaus API](https://urlhaus.abuse.ch/api/)。
+**自定义订阅**：需要账号或密钥的源不内置，管理员在「威胁情报」页「添加订阅」自行接入：填名称、HTTPS 下载地址、格式、
+级别，可选一个认证头。格式有三种：`list` 一行一条（取首个字段，IP、域名、哈希按形态识别，IP 可带端口）、`hosts`
+（hosts 文件取域名）、`threatfox`（abuse.ch ThreatFox 的 CSV 压缩包导出，只取最近 14 天首次出现的条目，URL 只收主机是 IP 的）。
+地址与认证头可能含密钥，用 `HOST_CREDENTIAL_KEY` 加密保存（未配置时不能添加），接口与审计只出现主机名；下载不跟随重定向，
+出站与 Webhook 推送共用「系统集成」的放行清单（内网地址须显式放行，元数据与本机地址一律拒绝）。最多 20 个，
+新建即开启并立即同步，删除后条目立即清掉；更换 `HOST_CREDENTIAL_KEY` 后旧的自定义源无法解密，需删除重建。
+例如接 abuse.ch（需在 [abuse.ch](https://auth.abuse.ch/) 申请 Auth-Key）：
+
+| 源 | 地址 | 格式 |
+|---|---|---|
+| ThreatFox | `https://threatfox-api.abuse.ch/v2/files/exports/<Auth-Key>/full.csv.zip` | `threatfox` |
+| URLhaus | `https://urlhaus-api.abuse.ch/v2/files/exports/<Auth-Key>/hostfile.txt` | `hosts` |
+
+旧版本内置的 ThreatFox、URLhaus 订阅与 `ABUSE_CH_AUTH_KEY` 已移除：升级后它们视为关闭、残留条目清掉，控制台保存过的 Auth-Key 不再使用。
 
 
 界面上（威胁情报入口）还可直接粘贴清单批量导入：一行一条，类型自动识别，
@@ -525,7 +530,6 @@ server 全部通过环境变量配置，均有默认值：
 | `AGENT_AUTO_UPGRADE` | `true` | 在线 agent / sensor 与安装包哈希不同时自动升级，`false` 同时关闭两者 |
 | `SENSOR_GRPC_COMPRESSION` | 空（关闭） | 探针侧变量：设为 `gzip` 时 sensor 上行 gRPC 消息（注册、状态、会话批量上报）压缩，默认关闭，清空后重启即回滚；先升级 server 再开（server 始终能解压），只改线上字节，事件内容与身份不变 |
 | `TRUSTED_PROXIES` | 空 | 可信反向代理的地址或网段（逗号分隔）。只有来自这些地址的请求才采信 `X-Forwarded-For`，从右往左取第一个不可信地址作为客户端，登录退避与审计按它记来源；留空不还原 |
-| `ABUSE_CH_AUTH_KEY` | 空 | ThreatFox / URLhaus 认证导出密钥，可在「系统设置 → 外部情报查询」加密保存 |
 | `INTEL_FEED_INTERVAL_HOURS` | `6` | 情报订阅同步周期（小时），订阅条目有效期为它的 8 倍 |
 | `RESPONSE_ENABLED` | `false` | 是否允许下发响应指令；开启后人工处置、AI 助手命令、定时任务与自动响应下发的指令都会真执行 |
 | `ISOLATION_ALLOW` | 空 | 隔离主机时放行的地址，必须包含 server 的 gRPC 端点 |

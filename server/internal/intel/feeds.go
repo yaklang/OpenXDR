@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -18,21 +19,24 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/setting"
 	"openxdr/server/internal/cluster"
+	"openxdr/server/internal/hostimport"
 )
 
-// 情报订阅：内置几个免费、稳定、格式简单的公开源，在控制台开关，集群单活定时拉取。
+// 情报订阅：内置几个免费、无需密钥的公开源，加上管理员自定义的订阅地址，在控制台开关，集群单活定时拉取。
+// 需要账号或密钥的源（如 abuse.ch ThreatFox、URLhaus）不内置，由管理员按自定义订阅自行接入。
 //
 // 订阅条目以 source=feed:<id> 落库，每次同步刷新有效期：源里撤下的条目到期自然失效，
 // 拉取暂时失败也不会马上丢情报；关掉的源立即清掉。手工录入的同值情报优先，订阅不覆盖。
 // 外部数据不可信：内网与保留地址剔除，域名、哈希逐条校验，下载大小与条目数都有上限。
 
-// Feed 一个内置情报源。
+// Feed 一个情报源：内置源，或由管理员自定义（custom 非空）。
 type Feed struct {
 	ID       string
 	Name     string
@@ -42,10 +46,22 @@ type Feed struct {
 	Optional bool
 	// Attribution 许可要求署名的源，在控制台源旁边显示的说明页。
 	Attribution string
-	// 带密钥的下载地址仅在请求时拼接，接口仍返回公开说明页。
-	authURL  string
-	authFile string
-	parse    func(io.Reader) ([]Entry, error)
+	parse       func(io.Reader) ([]Entry, error)
+	custom      *customFeed
+}
+
+// Custom 自定义源的展示信息；内置源返回 nil。
+func (f Feed) Custom() *CustomFeedView {
+	if f.custom == nil {
+		return nil
+	}
+	return &CustomFeedView{Format: f.custom.Format, HeaderName: f.custom.HeaderName}
+}
+
+// CustomFeedView 自定义源可公开的配置：地址与认证头的值加密保存，从不回显。
+type CustomFeedView struct {
+	Format     string `json:"format"`
+	HeaderName string `json:"headerName,omitempty"`
 }
 
 // Entry 源里解析出的一条 IOC。
@@ -57,10 +73,6 @@ type Entry struct {
 var Catalog = []Feed{
 	{ID: "feodo", Name: "abuse.ch Feodo Tracker：僵尸网络 C2 服务器 IP",
 		URL: "https://feodotracker.abuse.ch/downloads/ipblocklist.txt", Severity: 5, parse: parseList},
-	{ID: "threatfox", Name: "abuse.ch ThreatFox：近 14 天恶意软件 IOC（IP、域名、哈希）",
-		URL: "https://threatfox.abuse.ch/export/", Severity: 4, authURL: "https://threatfox-api.abuse.ch/v2/files/exports/", authFile: "full.csv.zip", parse: parseThreatFoxZIP},
-	{ID: "urlhaus", Name: "abuse.ch URLhaus：恶意软件分发域名",
-		URL: "https://urlhaus.abuse.ch/api/", Severity: 4, authURL: "https://urlhaus-api.abuse.ch/v2/files/exports/", authFile: "hostfile.txt", parse: parseHostsFile},
 	{ID: "et-compromised", Name: "Emerging Threats：已知失陷主机 IP",
 		URL: "https://rules.emergingthreats.net/blockrules/compromised-ips.txt", Severity: 3, parse: parseList},
 	// 以 SSH 等口令猜解为主：开放公网端口的主机会持续命中互联网背景噪声，所以默认关闭。
@@ -72,6 +84,8 @@ var Catalog = []Feed{
 const (
 	feedSettingsKey = "intel_feeds"
 	feedStatusKey   = "intel_feed_status"
+	customFeedsKey  = "intel_custom_feeds"
+	feedConfigLock  = "intel-feeds-config"
 	// 单个源的下载与条目上限：超限拒绝本次更新，保留原有情报。
 	maxFeedBytes   = 50 << 20
 	maxFeedEntries = 100_000
@@ -93,10 +107,12 @@ type FeedStatus struct {
 }
 
 type Feeds struct {
-	DB      *sql.DB
-	Client  *ent.Client
-	HTTP    *http.Client
-	AuthKey func(context.Context) string
+	DB     *sql.DB
+	Client *ent.Client
+	// HTTP 拉内置源；自定义源走 Outbound（出站放行清单校验），地址与认证头用 Vault 解密
+	HTTP     *http.Client
+	Vault    *hostimport.Vault
+	Outbound func(context.Context) (*http.Transport, error)
 	// 同步周期；条目有效期取它的 8 倍，连续几次拉不到也不会断情报
 	Interval time.Duration
 }
@@ -119,16 +135,32 @@ func (f *Feeds) Run(ctx context.Context) {
 	}
 }
 
-func (f *Feeds) Settings(ctx context.Context) (FeedSettings, error) {
-	var s FeedSettings
-	err := f.getSetting(ctx, feedSettingsKey, &s)
-	if ent.IsNotFound(err) {
-		return defaultSettings(), nil
-	}
+// Config 全部情报源（内置在前）与开关。开关里已不存在的源——停止内置的源、删掉的自定义源——视为关闭。
+func (f *Feeds) Config(ctx context.Context) ([]Feed, FeedSettings, error) {
+	custom, err := f.customFeeds(ctx)
 	if err != nil {
-		return s, err
+		return nil, FeedSettings{}, err
 	}
-	return s, s.validate()
+	feeds := slices.Clone(Catalog)
+	for _, c := range custom {
+		feeds = append(feeds, c.feed())
+	}
+	var s FeedSettings
+	err = f.getSetting(ctx, feedSettingsKey, &s)
+	switch {
+	case ent.IsNotFound(err):
+		s = defaultSettings()
+	case err != nil:
+		return nil, s, err
+	case s.Enabled == nil:
+		return nil, s, errors.New("情报订阅配置缺少 enabled 数组")
+	}
+	s.Enabled = slices.DeleteFunc(s.Enabled, func(id string) bool { return !hasFeed(feeds, id) })
+	return feeds, s, nil
+}
+
+func hasFeed(feeds []Feed, id string) bool {
+	return slices.ContainsFunc(feeds, func(feed Feed) bool { return feed.ID == id })
 }
 
 // defaultSettings 从没保存过开关时的配置：可选源不在其中。
@@ -142,24 +174,23 @@ func defaultSettings() FeedSettings {
 	return s
 }
 
-// SaveSettings 保存开关，只认内置源 ID。
+// SaveSettings 保存开关，只认现有源的 ID。
 func (f *Feeds) SaveSettings(ctx context.Context, s FeedSettings) error {
-	if err := s.validate(); err != nil {
-		return err
-	}
-	return f.putSetting(ctx, feedSettingsKey, s)
-}
-
-func (s FeedSettings) validate() error {
 	if s.Enabled == nil {
 		return errors.New("情报订阅配置缺少 enabled 数组")
 	}
-	for _, id := range s.Enabled {
-		if !slices.ContainsFunc(Catalog, func(feed Feed) bool { return feed.ID == id }) {
-			return fmt.Errorf("未知情报源：%s", id)
+	return cluster.WithLock(ctx, f.DB, feedConfigLock, func() error {
+		feeds, _, err := f.Config(ctx)
+		if err != nil {
+			return err
 		}
-	}
-	return nil
+		for _, id := range s.Enabled {
+			if !hasFeed(feeds, id) {
+				return fmt.Errorf("未知情报源：%s", id)
+			}
+		}
+		return f.putSetting(ctx, feedSettingsKey, s)
+	})
 }
 
 func (f *Feeds) Status(ctx context.Context) (map[string]FeedStatus, error) {
@@ -183,7 +214,7 @@ func (f *Feeds) Status(ctx context.Context) (map[string]FeedStatus, error) {
 // Sync 拉取开启的源并落库，清掉关闭的源与过期条目。集群内串行，控制台「立即同步」与定时任务不会撞车。
 func (f *Feeds) Sync(ctx context.Context) error {
 	return cluster.WithLock(ctx, f.DB, "intel-feeds-sync", func() error {
-		settings, err := f.Settings(ctx)
+		feeds, settings, err := f.Config(ctx)
 		if err != nil {
 			return err
 		}
@@ -192,12 +223,17 @@ func (f *Feeds) Sync(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, feed := range Catalog {
+		// 关掉、停止内置或已删除的源，条目立即清掉
+		sources := make([]string, len(enabled))
+		for i, id := range enabled {
+			sources[i] = "feed:" + id
+		}
+		if _, err := f.DB.ExecContext(ctx, `DELETE FROM intels WHERE source LIKE 'feed:%' AND NOT (source = ANY($1))`, sources); err != nil {
+			return err
+		}
+		maps.DeleteFunc(status, func(id string, _ FeedStatus) bool { return !slices.Contains(enabled, id) })
+		for _, feed := range feeds {
 			if !slices.Contains(enabled, feed.ID) {
-				if _, err := f.DB.ExecContext(ctx, `DELETE FROM intels WHERE source = $1`, "feed:"+feed.ID); err != nil {
-					return err
-				}
-				delete(status, feed.ID)
 				continue
 			}
 			now := time.Now()
@@ -227,34 +263,28 @@ func (f *Feeds) Sync(ctx context.Context) error {
 func (f *Feeds) fetch(ctx context.Context, feed Feed) ([]Entry, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	address := feed.URL
-	if feed.authURL != "" {
-		key := ""
-		if f.AuthKey != nil {
-			key = f.AuthKey(ctx)
+	address, header, client := feed.URL, "", f.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	if feed.custom != nil {
+		var err error
+		if address, header, client, err = f.customRequest(ctx, feed.custom); err != nil {
+			return nil, err
 		}
-		if key == "" {
-			return nil, errors.New("请在系统设置 → 外部情报查询中配置 abuse.ch Auth-Key")
-		}
-		address = feed.authURL + url.PathEscape(key) + "/" + feed.authFile
+		defer client.CloseIdleConnections()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, errors.New("情报源请求地址无效")
 	}
 	req.Header.Set("User-Agent", "OpenXDR-intel-feeds")
-	client := f.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
-	if feed.authURL != "" {
-		copy := *client
-		copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		client = &copy
+	if header != "" {
+		req.Header.Set(feed.custom.HeaderName, header)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		// url.Error 包含请求地址，认证导出的密钥在路径中，不能直接写日志或回显。
+		// url.Error 包含请求地址，自定义源的地址里可能带密钥，不能直接写日志或回显。
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -407,6 +437,36 @@ func lines(r io.Reader, each func(string) error) error {
 		}
 	}
 	return sc.Err()
+}
+
+// parseAuto 自定义源的通用清单：一行一条，取首个字段（空白、逗号、分号分隔），IP、域名、哈希按形态识别；
+// IP 可带端口（ip:port、[v6]:port）。认不出的行跳过。
+func parseAuto(r io.Reader) ([]Entry, error) {
+	var out feedEntries
+	err := lines(r, func(line string) error {
+		v := strings.FieldsFunc(line, func(c rune) bool { return unicode.IsSpace(c) || c == ',' || c == ';' })
+		if len(v) == 0 {
+			return nil
+		}
+		value := v[0]
+		if ap, err := netip.ParseAddrPort(value); err == nil {
+			value = ap.Addr().String()
+		}
+		kind := "domain"
+		if _, err := netip.ParseAddr(value); err == nil {
+			kind = "ip"
+		} else if hashRe.MatchString(strings.ToLower(value)) {
+			kind = "hash"
+		}
+		if e, ok := normalize(kind, value); ok {
+			return out.add(e)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out.entries, nil
 }
 
 // parseList 每行一个 IP。

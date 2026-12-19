@@ -1494,7 +1494,7 @@ export interface IntelRow {
 
 export const fetchIntel = () => get<IntelRow[]>('/api/intel')
 
-// 情报订阅：内置公开源的开关与同步状态，以及命中过的订阅情报
+// 情报订阅：内置公开源与自定义源的开关与同步状态，以及命中过的订阅情报
 export interface IntelFeed {
   id: string
   name: string
@@ -1503,6 +1503,8 @@ export interface IntelFeed {
   enabled: boolean
   optional: boolean
   attribution?: string
+  // 自定义源的格式与认证头名称，内置源为 null；url 只有主机名
+  custom: { format: CustomFeedFormat; headerName?: string } | null
   count: number
   hits: number
   syncedAt: string | null
@@ -1518,6 +1520,19 @@ export const fetchIntelFeeds = () => get<IntelFeeds>('/api/intel/feeds')
 export const saveIntelFeeds = async (enabled: string[]): Promise<IntelFeeds> =>
   (await send('PUT', '/api/intel/feeds', { enabled })).json()
 export const syncIntelFeeds = async (): Promise<IntelFeeds> => (await send('POST', '/api/intel/feeds/sync')).json()
+export type CustomFeedFormat = 'list' | 'hosts' | 'threatfox'
+export interface CustomFeedInput {
+  name: string
+  url: string
+  format: CustomFeedFormat
+  severity: number
+  headerName?: string
+  headerValue?: string
+}
+export const addCustomIntelFeed = async (body: CustomFeedInput): Promise<IntelFeeds> =>
+  (await send('POST', '/api/intel/feeds/custom', body)).json()
+export const deleteCustomIntelFeed = async (id: string): Promise<IntelFeeds> =>
+  (await send('DELETE', `/api/intel/feeds/custom/${encodeURIComponent(id)}`)).json()
 
 export async function importIntel(body: {
   text: string
@@ -1676,7 +1691,7 @@ export interface AISettings {
   baseUrl: string; protocol: AIProtocol; model: string; piModel: string; fallbackModels: string; reasoningEffort: AIReasoningEffort
   contextWindow: number; maxOutputTokens: number; requestTimeoutSeconds: number; maxRetries: number; taskMaxRunning: number
   ptr: boolean; vtAlertMin: number
-  threatBookKeySet: boolean; threatBookKeyHint?: string; apiKeySet: boolean; apiKeyHint?: string; vtKeySet: boolean; vtKeyHint?: string; abuseCHKeySet: boolean; abuseCHKeyHint?: string
+  threatBookKeySet: boolean; threatBookKeyHint?: string; apiKeySet: boolean; apiKeyHint?: string; vtKeySet: boolean; vtKeyHint?: string
   source: Record<string, 'console' | 'env'>
   canSaveSecrets: boolean
 }
@@ -1685,7 +1700,7 @@ export interface AISettingsPatch {
   providers?: AIProviderPatch[]
   baseUrl?: string; protocol?: AIProtocol; model?: string; piModel?: string; fallbackModels?: string; reasoningEffort?: AIReasoningEffort
   contextWindow?: number; maxOutputTokens?: number; requestTimeoutSeconds?: number; maxRetries?: number; taskMaxRunning?: number
-  ptr?: boolean; vtAlertMin?: number; apiKey?: string; vtKey?: string; abuseCHKey?: string; threatBookKey?: string; reset?: string[]
+  ptr?: boolean; vtAlertMin?: number; apiKey?: string; vtKey?: string; threatBookKey?: string; reset?: string[]
 }
 export const fetchAIModels = async (p: AISettingsPatch & { providerId?: string }): Promise<{ models: string[] }> => (await send('POST', '/api/settings/ai/models', p)).json()
 export const fetchAISettings = () => get<AISettings>('/api/settings/ai')
