@@ -85,8 +85,8 @@ func weightFor(total int64, actual int) float64 {
 	return math.Round(float64(total)/float64(actual)*100) / 100
 }
 
-// loadKnownUsers 把库中的真实账号名注入假名器（users.username 与 events.username 的并集），
-// 使自由文本（告警 detail、日志 message 等）里的裸用户名也能替换为 user 令牌。
+// loadKnownUsers 把库中的真实账号名（users.username 与 events.username 的并集）与资产主机名注入假名器，
+// 使自由文本（告警 detail、日志 message、incident 标题等）里的裸用户名、短主机名也能替换为令牌。
 // 查询失败只记日志不阻断采集：剩余规则仍会保护 user@host、DOMAIN\user、路径等形态。
 func (c *collector) loadKnownUsers(ctx context.Context) {
 	if c.knownUsersLoaded || c.db == nil || c.ps == nil {
@@ -109,6 +109,17 @@ LIMIT 2000`, nil, func(rows *sql.Rows) error {
 		return
 	}
 	c.ps.SetKnownUsers(names)
+	var hosts []string
+	if err := c.rows(ctx, `SELECT DISTINCT hostname FROM assets WHERE hostname <> '' LIMIT 5000`, nil, func(rows *sql.Rows) error {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return err
+		}
+		hosts = append(hosts, n)
+		return nil
+	}); err == nil {
+		c.ps.SetKnownHosts(hosts)
+	}
 }
 
 // ---------- structured_samples ----------
@@ -831,12 +842,8 @@ func (c *collector) commandHead(cmd string) payload.CommandHead {
 		if !strings.HasPrefix(f, "-") || len(f) < 2 {
 			continue
 		}
-		// 只保留选项名（到 = 为止）；跳过纯数值或过长的参数
-		name := f
-		if i := strings.IndexByte(name, '='); i > 0 {
-			name = name[:i]
-		}
-		if len(name) > 32 || seen[name] {
+		name := flagName(f)
+		if name == "" || seen[name] {
 			continue
 		}
 		seen[name] = true
@@ -846,6 +853,23 @@ func (c *collector) commandHead(cmd string) payload.CommandHead {
 		}
 	}
 	return payload.CommandHead{Exe: exe, Argc: len(fields) - 1, Flags: flags}
+}
+
+// flagName 只取选项名，绝不带值：长选项取到 = 为止且须是字母数字和连字符；
+// 短选项只留首字母，`-pSecret`、`-h10.0.0.1` 这类粘连写法的值一律丢掉。不像选项的返回空。
+func flagName(f string) string {
+	if long, ok := strings.CutPrefix(f, "--"); ok {
+		long, _, _ = strings.Cut(long, "=")
+		if long == "" || len(long) > 30 || strings.TrimLeft(long, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != "" {
+			return ""
+		}
+		return "--" + long
+	}
+	c := f[1]
+	if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+		return ""
+	}
+	return f[:2]
 }
 
 // ---------- text_samples ----------

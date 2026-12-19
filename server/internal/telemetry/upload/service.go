@@ -75,8 +75,11 @@ func NewService(store *Store, sqlDB *sql.DB, src Sources) *Service {
 		db:       sqlDB,
 		src:      src,
 		interval: time.Duration(interval) * time.Second,
-		client:   &http.Client{Timeout: 30 * time.Second},
-		now:      func() time.Time { return time.Now().UTC() },
+		// 不跟随重定向：307/308 会把整包与安装 ID 重发到别的主机
+		client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
+		now: func() time.Time { return time.Now().UTC() },
 	}
 }
 

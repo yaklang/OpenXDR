@@ -9,7 +9,7 @@ OpenXDR 可选地向项目方（或用户自建）的接收端上传**脱敏后�
 | 原则 | 落地方式 |
 |---|---|
 | 默认关闭 | 未保存过 `settings` 键 `telemetry` 时 `enabled=false`，不采集、不上传、不发任何网络请求 |
-| 用户同意 | 控制台「系统设置 → 匿名遥测」按层勾选，保存即记同意时间与操作者，并随载荷记录文案版本 `consentVersion`（当前 `1`）；当前代码在版本变化时只补默认值、不自动停用，改同意文案时需在发布说明里提示管理员重新确认（`server/internal/telemetry/upload/store.go:132-157`） |
+| 用户同意 | 控制台「系统设置 → 匿名遥测」按层勾选，保存即记同意时间与操作者，并随载荷记录文案版本 `consentVersion`（当前 `1`）；当前代码在版本变化时只补默认值、不自动停用，改同意文案时需在发布说明里提示管理员重新确认（`server/internal/telemetry/upload/store.go:132-166`） |
 | 整装级 + admin | 配置存在 `settings` 表（`server/ent/schema/setting.go`），全安装共用；写接口走 `/api/settings/` 前缀的 admin 门槛（`server/internal/auth/auth.go:47-50`） |
 | 可撤销 | 「撤销并忘记」清空层勾选、重新生成 `installId`、轮换 `installSalt`（`saltVersion+1`），并尽力通知接收端删除该安装的数据；旧令牌全部失效，跨安装不可关联 |
 | 可预览 | 保存前或撤销前可请求 `POST /api/settings/telemetry/preview`，看到**确切载荷 JSON** 与字节数 |
@@ -270,7 +270,7 @@ server/internal/telemetry/upload
 
 **`verdictSamples[]`**：`day, verdict, confidence`（`B_conf`）, `model, responseTier`（`observe,contain,isolate,""`）, `actionCodes`（固定目录 `verify_source,collect_original_records,trace_process,inspect_history,inspect_baseline,monitor,preserve_evidence,review_closure,review_response,hunt_related`，`server/internal/triage/actions.go:15-26`）, `ruleIds`（同 §4.4）, `triageStatus`, `durationBucket`（`B_ms`）, `weight`。
 
-**`commandSamples[]`**：`day, kind, issuedByKind, status, exitCodeBucket`（`0|nonzero|none`）, `cmdHead`（`{exe:<proc>, argc:int, flags:string[]}`：可执行名假名/白名单 + 参数个数 + 选项名列表（`-r`、`--force`，值不传，最多 8 个））, `stdoutBytes` / `stderrBytes`（`B_count`）, `truncated`。
+**`commandSamples[]`**：`day, kind, issuedByKind, status, exitCodeBucket`（`0|nonzero|none`）, `cmdHead`（`{exe:<proc>, argc:int, flags:string[]}`：可执行名假名/白名单 + 参数个数 + 选项名列表（`-r`、`--force`，值不传，最多 8 个；短选项只留首字母，`-pSecret` 记为 `-p`，长选项取到 `=` 为止且只含字母数字和连字符））, `stdoutBytes` / `stderrBytes`（`B_count`）, `truncated`。
 
 ### 4.9 `text_samples`（默认关；每类每日封顶 20 条）
 
@@ -333,7 +333,7 @@ server/internal/telemetry/upload
 
 对原文（上限 16 KiB，超出先按 UTF-8 截断）按 §6.2 顺序执行；先凭据类（1–11）再实体类（12–22），最后 UTF-8 安全截断到各字段上限。每步替换结果不得被后续规则再次误改（令牌形如 `<kind#16hex>`，不含会被规则命中的字符）。
 
-### 6.2 `ScrubText` 规则（22 条 + 已知用户名补充规则 22b）
+### 6.2 `ScrubText` 规则（22 条 + 已知主机名、已知用户名补充规则 22a / 22b）
 
 | # | 类别 | 匹配 / 规则 | 替换 | 复用 |
 |---|---|---|---|---|
@@ -359,6 +359,7 @@ server/internal/telemetry/upload
 | 20 | 绝对路径 | `/...` 或 `X:\...`（含 `/home/<u>`、`/Users/<u>`、`C:\Users\<u>`） | `<path#hex>` | 新增 |
 | 21 | MAC | `([0-9a-f]{2}:){5}[0-9a-f]{2}` | `<mac#hex>` | 新增 |
 | 22 | 哈希/指纹/长 hex | 64 位 hex → `<hash#hex>`；`SHA256:...` → `<keyfp#hex>`；32+ hex → `<hash#hex>` | `<hash#hex>` / `<keyfp#hex>` | 新增 |
+| 22a | 已知主机名（裸出现） | 采集前从资产表注入的主机名（`assets.hostname`，≤5000 个），规则同 22b；短主机名（`web01`、`WIN-DC01`）没有 TLD，规则 16 认不出，靠这条兜住（如 incident 标题 `规则 @ 主机名`）；先于 22b 执行 | `<host#hex>` | 新增 |
 | 22b | 已知用户名（裸出现） | 采集前从库注入的账号名（`users.username` ∪ `events.username`，≤2000 个，小写、按长度降序）在自由文本中的整词出现（`\b` 边界、大小写不敏感） | `<user#hex>` | 新增 |
 
 实体类替换的 `hex` 用同一个 `installSalt` 的 HMAC 令牌，与结构化字段同实体同令牌（`host` 在文本里也映射到 `host#…`）。清洗时 `%` 等 URL 编码先不还原（避免二次绕过）。已知用户名表由采集器在样本层开始时查询一次并注入 `Pseudonymizer.SetKnownUsers`（查询失败不阻断，其余上下文规则仍生效）；仅替换整词，未注入时原样保留。
@@ -388,7 +389,7 @@ server/internal/telemetry/upload
   - `store.go`：`settings` 键 `"telemetry"` 读写、盐生成/封装/解开、`Forget` 轮换。
   - `service.go`：`build`（按层调用 `collect_*.go`，构建 `Payload` 并填 `stats`）、`Preview`、`Upload`、`UploadNow`、`Run`、`ForgetRemote`；`EnsureSchema` 建 `telemetry_uploads`。
   - 采集查询全部走 `SQL` 只读 `SELECT`（Postgres），表名见 §4 各表；规则/开关信息由 `main.go` 注入的函数/结构提供（不复制业务逻辑）。
-  - 失败策略：**载荷必须完整可解析**——某层查询失败时整批失败（不写 `telemetry_uploads` 成功，`build` 返回「采集 <层> 层失败」，`server/internal/telemetry/upload/service.go:169`），下轮重试，避免把「查询失败」误报成「零告警」。单个样本自检失败只丢该条。
+  - 失败策略：**载荷必须完整可解析**——某层查询失败时整批失败（不写 `telemetry_uploads` 成功，`build` 返回「采集 <层> 层失败」，`server/internal/telemetry/upload/service.go:172`），下轮重试，避免把「查询失败」误报成「零告警」。单个样本自检失败只丢该条。
   - 采样确定性：`md5(id::text)` 排序；同日重跑同层得到相同样本（`batchId` 每次新生成）。
 - `telemetry_uploads` 表（`EnsureSchema`，`CREATE TABLE IF NOT EXISTS`）：
 

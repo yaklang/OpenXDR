@@ -20,6 +20,8 @@ type Pseudonymizer struct {
 	// 已知用户名（小写、按长度降序去重）：自由文本里的裸用户名据此替换为 user 令牌。
 	knownUsers   []string
 	knownUsersRE *regexp.Regexp
+	// 已知主机名（来自资产表）：短主机名（如 web01、WIN-DC01）没有 TLD，FQDN 规则认不出，据此替换为 host 令牌。
+	knownHostsRE *regexp.Regexp
 }
 
 // NewPseudonymizer 用 32 字节安装盐构造；盐为空时退化为固定开发盐（仅测试）。
@@ -34,32 +36,40 @@ func NewPseudonymizer(salt []byte) *Pseudonymizer {
 // 仅保留形如普通账号名的项（字母数字开头，允许 ._-），去重、转小写、按长度降序，
 // 使自由文本中的裸用户名也能替换成 <user#hex>；长度 <2 的忽略，避免误伤单字母。
 func (p *Pseudonymizer) SetKnownUsers(names []string) {
+	p.knownUsers, p.knownUsersRE = knownNames(names)
+}
+
+// SetKnownHosts 注入已知主机名列表（通常来自 assets.hostname），规则同 SetKnownUsers。
+func (p *Pseudonymizer) SetKnownHosts(names []string) {
+	_, p.knownHostsRE = knownNames(names)
+}
+
+// knownNames 规范化名单（小写、去重、按长度降序，长名优先匹配）并编译整词匹配正则；名单为空返回 nil。
+func knownNames(names []string) ([]string, *regexp.Regexp) {
 	seen := map[string]bool{}
-	users := make([]string, 0, len(names))
+	out := make([]string, 0, len(names))
 	for _, n := range names {
 		c := strings.ToLower(strings.TrimSpace(n))
 		if len(c) < 2 || len(c) > 128 || seen[c] || !knownUserNameRE.MatchString(c) {
 			continue
 		}
 		seen[c] = true
-		users = append(users, c)
+		out = append(out, c)
 	}
-	sort.Slice(users, func(i, j int) bool {
-		if len(users[i]) != len(users[j]) {
-			return len(users[i]) > len(users[j])
+	sort.Slice(out, func(i, j int) bool {
+		if len(out[i]) != len(out[j]) {
+			return len(out[i]) > len(out[j])
 		}
-		return users[i] < users[j]
+		return out[i] < out[j]
 	})
-	p.knownUsers = users
-	if len(users) == 0 {
-		p.knownUsersRE = nil
-		return
+	if len(out) == 0 {
+		return out, nil
 	}
-	quoted := make([]string, len(users))
-	for i, u := range users {
+	quoted := make([]string, len(out))
+	for i, u := range out {
 		quoted[i] = regexp.QuoteMeta(u)
 	}
-	p.knownUsersRE = regexp.MustCompile(`(?i)\b(?:` + strings.Join(quoted, "|") + `)\b`)
+	return out, regexp.MustCompile(`(?i)\b(?:` + strings.Join(quoted, "|") + `)\b`)
 }
 
 // KnownUsers 返回已注入的已知用户名（小写）。

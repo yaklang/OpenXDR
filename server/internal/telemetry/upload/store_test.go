@@ -384,3 +384,26 @@ func sqlNullIntValid(v bool) sql.NullInt64 { return sql.NullInt64{Valid: v} }
 
 // testEndpoint 测试用接收地址：本机 1 号端口必然拒绝连接，上传快速失败。
 const testEndpoint = "http://127.0.0.1:1/v1/batches"
+
+// 选项只留名字：粘连的值（口令、地址、路径）一律丢掉，不像选项的跳过。
+func TestFlagName(t *testing.T) {
+	cases := map[string]string{
+		"-pHunter2":                    "-p",
+		"-h10.1.1.5":                   "-h",
+		"-i/home/alice/.ssh/id_rsa":    "-i",
+		"-EncodedCommand":              "-E",
+		"--password=Hunter2":           "--password",
+		"--user":                       "--user",
+		"--token=abc/def":              "--token",
+		"--a/b":                        "",
+		"--":                           "",
+		"-1":                           "",
+		"-/etc/passwd":                 "",
+		"--" + strings.Repeat("x", 31): "",
+	}
+	for in, want := range cases {
+		if got := flagName(in); got != want {
+			t.Errorf("flagName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

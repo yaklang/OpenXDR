@@ -93,6 +93,7 @@ func ScrubText(s string, p *Pseudonymizer) (string, bool) {
 	// 22b. 已知用户名（库中真实账号名的裸出现）：放在路径/域账号等规则之后，
 	// 只处理剩余的自由文本（如 "user alice logged in"）；令牌形如 <kind#hex> 不含普通单词，
 	// 不会被命中（十六进制片段短于用户名或不在用户名表中）。
+	s = replaceKnownHosts(s, p)
 	s = replaceKnownUsers(s, p)
 	// 22. 哈希 / 长 hex
 	s = replaceHashes(s, p)
@@ -182,6 +183,17 @@ func ShannonEntropy(s string) float64 {
 func log2(x float64) float64 { return math.Log2(x) }
 
 var isHexStr = regexp.MustCompile(`^[0-9a-fA-F]+$`)
+
+// replaceKnownHosts 把自由文本里出现的已知主机名（来自资产表）替换为 <host#hex>；
+// 先于已知用户名执行，免得 zachary-dev 里的 zachary 先被当成用户名拆开。
+func replaceKnownHosts(s string, p *Pseudonymizer) string {
+	if p == nil || p.knownHostsRE == nil {
+		return s
+	}
+	return p.knownHostsRE.ReplaceAllStringFunc(s, func(m string) string {
+		return p.Host(m)
+	})
+}
 
 // replaceKnownUsers 把自由文本里出现的已知用户名（来自库中真实账号）替换为 <user#hex>。
 // 只替换完整单词（\b 边界），大小写不敏感；已令牌化的 <kind#hex> 不含普通单词片段，

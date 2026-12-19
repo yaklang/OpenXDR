@@ -287,3 +287,17 @@ func mustTime(s string) time.Time {
 	}
 	return tt
 }
+
+// 短主机名没有 TLD，FQDN 规则认不出；注入资产主机名后整词替换为 host 令牌，且先于用户名替换。
+func TestKnownHosts(t *testing.T) {
+	p := NewPseudonymizer([]byte("0123456789abcdef0123456789abcdef"))
+	p.SetKnownHosts([]string{"zachary-dev", "WIN-DC01"})
+	p.SetKnownUsers([]string{"zachary"})
+	got, changed := ScrubText("可疑登录 @ zachary-dev，随后 zachary 横向到 win-dc01", p)
+	if !changed || strings.Contains(strings.ToLower(got), "zachary") || strings.Contains(strings.ToLower(got), "dc01") {
+		t.Fatalf("短主机名或用户名未替换: %q", got)
+	}
+	if !strings.Contains(got, p.Host("zachary-dev")) || !strings.Contains(got, p.Host("win-dc01")) || !strings.Contains(got, p.User("zachary")) {
+		t.Fatalf("应生成 host 与 user 令牌: %q", got)
+	}
+}

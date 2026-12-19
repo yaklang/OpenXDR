@@ -130,6 +130,15 @@ func (s *Store) effectiveEndpoint(st Settings) string {
 
 // Load 读取设置；从未保存过返回默认关闭的空设置。
 func (s *Store) Load(ctx context.Context) (Settings, error) {
+	st, err := s.load(ctx)
+	// TELEMETRY_DISABLED=true 时库里开着也按关闭处理：后台上传与立即上传都停，解除锁定后恢复
+	if s.disabledByEnv {
+		st.Enabled = false
+	}
+	return st, err
+}
+
+func (s *Store) load(ctx context.Context) (Settings, error) {
 	if s.db == nil && s.testSettings != nil {
 		cp := *s.testSettings
 		if cp.Tiers == nil {

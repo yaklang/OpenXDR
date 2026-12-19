@@ -95,6 +95,11 @@ func TestStoreSaveLoadSaltForget(t *testing.T) {
 	}
 	installID := v.InstallID
 
+	// TELEMETRY_DISABLED=true：库里开着也按关闭读出，后台与立即上传都不会发
+	if st, err := NewStore(client, vault, testEndpoint, true).Load(ctx); err != nil || st.Enabled {
+		t.Fatalf("环境变量锁定时应按关闭处理: %+v %v", st, err)
+	}
+
 	// Salt 能解开且 32 字节
 	salt, err := store.Salt(ctx)
 	if err != nil || len(salt) != 32 {
