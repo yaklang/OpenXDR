@@ -2,10 +2,11 @@ package airuntime
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"log/slog"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 const (
@@ -62,12 +63,13 @@ const (
 
 // TurnOutcome 描述通过持久化 Turn 记录对账得到的轮次状态与终态负载。
 type TurnOutcome struct {
-	Found   bool
-	TurnID  string
-	Status  TurnStatus
-	Output  any
-	Code    string
-	Details map[string]any
+	Found         bool
+	TurnID        string
+	Status        TurnStatus
+	Output        any
+	PartialOutput *solarisagent.TurnPartialOutput
+	Code          string
+	Details       map[string]any
 }
 
 // Settled 报告该轮次是否已落盘终态（completed / failed / cancelled）。
@@ -185,8 +187,40 @@ func outcomeFromTurns(anchor TurnAnchor, turns []map[string]any) (TurnOutcome, e
 				out.Details = d
 			}
 		}
+	case TurnStatusCancelled:
+		out.PartialOutput = parseTurnPartialOutput(matched["partialOutput"])
 	}
 	return out, nil
+}
+
+func parseTurnPartialOutput(raw any) *solarisagent.TurnPartialOutput {
+	if raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case *solarisagent.TurnPartialOutput:
+		if v == nil {
+			return nil
+		}
+		cp := *v
+		return &cp
+	case solarisagent.TurnPartialOutput:
+		cp := v
+		return &cp
+	default:
+		b, err := json.Marshal(raw)
+		if err != nil || len(b) == 0 || string(b) == "null" {
+			return nil
+		}
+		var po solarisagent.TurnPartialOutput
+		if json.Unmarshal(b, &po) != nil {
+			return nil
+		}
+		if po.Text == "" && len(po.Blocks) == 0 && po.RequestRef == "" {
+			return nil
+		}
+		return &po
+	}
 }
 
 func nestedStrField(m map[string]any, outer, inner string) string {

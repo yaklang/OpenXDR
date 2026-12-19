@@ -90,6 +90,16 @@ function toolDisplayLabel(c: ToolCallPart, hosts: Record<string, string>, t: Ret
       return t('toolDelegateSpawn')
     case 'conversation_observe':
       return t('toolDelegateObserve')
+    case 'recall_context':
+      return t('toolRecallContext')
+    case 'search_tools':
+      return t('toolSearchTools')
+    case 'search_skills':
+      return t('toolSearchSkills')
+    case 'load_skill':
+      return t('toolLoadSkill')
+    case 'read_artifact':
+      return t('toolReadArtifact')
     case 'ask_controller':
       return t('toolAskController')
     case 'inspect_entity_sessions':
@@ -290,6 +300,7 @@ export const ChatConversation = memo(function ChatConversation({ rows, hosts, se
         const parts = Array.isArray(m.content) ? m.content : []
         const texts = parts.filter((p): p is Extract<ContentPart, { type: 'text' }> => p?.type === 'text' && !!p.text)
         const calls = parts.filter((p): p is ToolCallPart => p?.type === 'toolCall')
+        if (calls.length === 0 && texts.length === 0 && !m.errorMessage && m.stopReason !== 'length') return null
         const fullText = texts.map(p => p.text).join('\n\n')
         return (
           <div key={seq} className={styles.assistantRow}>
@@ -310,6 +321,7 @@ export const ChatConversation = memo(function ChatConversation({ rows, hosts, se
             ))}
             {m.errorMessage && <div className={styles.noticeBanner}>{m.errorMessage}</div>}
             {m.stopReason === 'length' && <div className={styles.warnBanner}>{t('chatTruncated')}</div>}
+            {m.partial && texts.length > 0 && <div className={styles.noticeBanner}>{t('chatAbortedPartial')}</div>}
             {(fullText || at) && (
               <div className={styles.msgFoot}>
                 {fullText && <Typography.Text type="secondary" copyable={{ text: fullText, tooltips: [t('copyMessage'), t('copied')] }} />}

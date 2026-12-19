@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 // SessionBindingRef 传递给无锁 Trace 投影器的实体会话绑定引用。
@@ -282,6 +282,10 @@ func (r *Runtime) ProjectEntityTrace(ctx context.Context, entityKind, entityID s
 				appendLiveOnlySession(trace, b, stage, stageLabel, liveRun)
 				continue
 			}
+			reason := "本地会话目录不可读或已清理"
+			if IsUnsupportedSessionSchemaError(err) {
+				reason = "旧版会话日志格式（Schema v7），升级至 Solaris v2 后仅保留数据库结论与修订记录"
+			}
 			trace.Sessions = append(trace.Sessions, TraceSessionSummary{
 				Stage:       stage,
 				StageLabel:  stageLabel,
@@ -290,7 +294,7 @@ func (r *Runtime) ProjectEntityTrace(ctx context.Context, entityKind, entityID s
 				Model:       b.Model,
 				Status:      b.Status,
 				Unavailable: true,
-				Reason:      "本地会话目录不可读或已清理",
+				Reason:      reason,
 				UpdatedAt:   b.UpdatedAt.UTC().Format(time.RFC3339),
 			})
 			continue

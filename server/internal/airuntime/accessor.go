@@ -4,13 +4,35 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 // ErrWrongNode 交互式会话归属于另一节点（多节点非粘滞路由触发 Fail-Closed 保护，绝不静默覆写）。
 var ErrWrongNode = errors.New("会话归属于其他节点，当前节点拒绝写入")
+
+// IsUnsupportedSessionSchemaError 判断错误是否为 Solaris 会话存储版本不兼容（如升级 v2 后的旧 Schema v7 目录）。
+// 同时兼容本地 *solarisagent.ServiceError 与跨节点 NATS 路由序列化后的错误文本。
+func IsUnsupportedSessionSchemaError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return solarisagent.IsErrorCode(err, "session-schema-unsupported") ||
+		strings.Contains(err.Error(), "session-schema-unsupported")
+}
+
+// IsSessionUnavailableError 判断历史会话因旧版 Schema 不兼容或目录缺失而无法打开/分叉，
+// 便于只读追问与分叉探索安全降级为数据库最新快照。
+func IsSessionUnavailableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return IsUnsupportedSessionSchemaError(err) ||
+		solarisagent.IsErrorCode(err, "session-not-found") ||
+		strings.Contains(err.Error(), "session-not-found")
+}
 
 // SessionAccessor 隔离会话存储访问实现。
 // 当前版本由 LocalSessionAccessor 直接读写本机 SOLARIS_DATA_DIR；
@@ -116,12 +138,13 @@ func (a *LocalSessionAccessor) ReleaseSession(ctx context.Context, sess *solaris
 }
 
 // DeleteSession 删除静默会话在磁盘上的持久化数据；若运行时尚未冷启动则按需拉起，绝不静默跳过删除。
+// 对升级前遗留的旧版 Schema（如 v7）或损坏会话目录安全清理，避免重建同名会话卡死在 session-already-exists。
 func (a *LocalSessionAccessor) DeleteSession(ctx context.Context, sessionID string) error {
 	srv, _, err := a.rt.ensureServer(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return srv.DeleteSession(ctx, sessionID)
+	return a.rt.deleteSessionOrPurgeUnopenable(ctx, srv, sessionID)
 }
 
 // InspectSession 无锁只读检查本地会话状态与消息/用量投影。

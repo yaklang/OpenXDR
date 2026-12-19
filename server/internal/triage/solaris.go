@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -230,6 +230,20 @@ func solarisSpecialistInstructions() string {
 - 调查完成后必须调用 submit_turn_output 提交结构化调查结果，并在 evidence_ids 中准确列出你调用工具返回的 evidence_id（如 query-1、query-2），供主协调者综合研判与引用。` + TimeNote()
 }
 
+// triageContextOptions 配置研判与深度增强画像的上下文压缩与 Solaris v2 纯本地三模态召回预算，
+// 确保多轮追问与长调查压缩后保留关键 evidence_id、进程血缘、主机/容器标识与总控答复，并启用 <unit_spine> 目录索引。
+func triageContextOptions() *solarisagent.ContextOptions {
+	return &solarisagent.ContextOptions{
+		Compaction: &solarisagent.CompactionOptions{
+			Prompt: "请精炼压缩早期只读安全取证历史，严格保留全部已取得的 evidence_id、主机/容器标识、process_guid、关键告警原文事实、总控答复编号及未核实证据缺口。",
+		},
+		Recall: &solarisagent.RecallConfig{
+			MaxPageBytes:  new(solarisagent.DefaultRecallMaxPageBytes),
+			SpineMaxBytes: new(solarisagent.DefaultRecallSpineMaxBytes),
+		},
+	}
+}
+
 // EnsureSolarisSurface 向统一 AI 运行时注册研判调查工具与全套画像（幂等）。
 func EnsureSolarisSurface(rt *airuntime.Runtime) error {
 	return ensureSolarisSurface(rt)
@@ -262,6 +276,8 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 		return err
 	}
 
+	triageCtxOpts := triageContextOptions()
+
 	investigatorSpec := airuntime.ProfileSpec{
 		ID:           profileTriageInvestigator,
 		Instructions: solarisBaseInstructions(),
@@ -283,6 +299,7 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 			Visibility:           solarisagent.TaskBoardVisibilityTree,
 			RequireCleanOnSettle: new(false),
 		},
+		Context:             triageCtxOpts,
 		MaxOutputTokens:     new(triageMaxOutputTokens),
 		UseSessionValidator: true,
 		EnableKnowledge:     true,

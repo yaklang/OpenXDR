@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 	"github.com/google/uuid"
 )
 
@@ -890,8 +890,75 @@ func HumanizeToolSummary(name string, rawArgs, prepared any) string {
 		return "提交结案建议"
 	case "submit_turn_output":
 		return "提交结构化结论"
+	case "recall_context":
+		if q := stringField(args, "query"); q != "" {
+			return "检索压缩历史：" + truncateRune(q, 28)
+		}
+		if stringField(args, "cursor") != "" {
+			return "翻页检索压缩历史"
+		}
+		if startUnit := stringField(args, "startUnitId"); startUnit != "" {
+			if endUnit := stringField(args, "endUnitId"); endUnit != "" && endUnit != startUnit {
+				return "展开压缩单元：" + startUnit + ".." + endUnit
+			}
+			return "展开压缩单元：" + startUnit
+		}
+		if stringField(args, "callId") != "" || (args != nil && args["messageIndex"] != nil) {
+			return "读取历史消息切片"
+		}
+		return "召回压缩历史"
+	case "search_tools":
+		if names := stringSliceField(args, "names"); len(names) > 0 {
+			return "启用延迟工具：" + truncateRune(strings.Join(names, ", "), 32)
+		}
+		if q := stringField(args, "query"); q != "" {
+			return "检索可用工具：" + truncateRune(q, 28)
+		}
+		return "检索可用工具"
+	case "search_skills":
+		if q := stringField(args, "query"); q != "" {
+			return "检索领域技能：" + truncateRune(q, 28)
+		}
+		return "检索领域技能"
+	case "load_skill":
+		if id := stringField(args, "id"); id != "" {
+			return "加载领域技能：" + truncateRune(id, 32)
+		}
+		return "加载领域技能"
+	case "read_artifact":
+		return "分页读取工具产物"
+	case "ask_user":
+		return "请求用户确认"
 	default:
 		return name
+	}
+}
+
+func stringSliceField(m map[string]any, key string) []string {
+	if m == nil {
+		return nil
+	}
+	switch v := m[key].(type) {
+	case []string:
+		var out []string
+		for _, s := range v {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		var out []string
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				if s = strings.TrimSpace(s); s != "" {
+					out = append(out, s)
+				}
+			}
+		}
+		return out
+	default:
+		return nil
 	}
 }
 

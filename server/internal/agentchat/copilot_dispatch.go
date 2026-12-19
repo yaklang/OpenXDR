@@ -357,8 +357,12 @@ func (s *Service) dispatchEntitySession(ctx context.Context, session *ent.AgentS
 		}
 		var res triage.ProbeResult
 		if err := s.callNodeSession(ctx, binding.NodeID, req, &res); err != nil {
-			if errors.Is(err, airuntime.ErrNodeOffline) {
-				return s.degradedSnapshotReply(ctx, body.EntityKind, body.EntityID, err.Error())
+			if errors.Is(err, airuntime.ErrNodeOffline) || airuntime.IsSessionUnavailableError(err) {
+				reason := err.Error()
+				if airuntime.IsUnsupportedSessionSchemaError(err) {
+					reason = "原会话为升级前旧版格式（Schema v7），已降级返回数据库最新快照"
+				}
+				return s.degradedSnapshotReply(ctx, body.EntityKind, body.EntityID, reason)
 			}
 			return "", err
 		}
@@ -431,8 +435,12 @@ func (s *Service) dispatchEntitySession(ctx context.Context, session *ent.AgentS
 		}
 		var res triage.ForkSeedResult
 		if err := s.callNodeSession(ctx, binding.NodeID, req, &res); err != nil {
-			if errors.Is(err, airuntime.ErrNodeOffline) {
-				return s.degradedSnapshotReply(ctx, body.EntityKind, body.EntityID, err.Error())
+			if errors.Is(err, airuntime.ErrNodeOffline) || airuntime.IsSessionUnavailableError(err) {
+				reason := err.Error()
+				if airuntime.IsUnsupportedSessionSchemaError(err) {
+					reason = "原会话为升级前旧版格式（Schema v7），无法分叉；已返回数据库最新快照供继续调查"
+				}
+				return s.degradedSnapshotReply(ctx, body.EntityKind, body.EntityID, reason)
 			}
 			return "", err
 		}

@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 type auditVerdict struct {

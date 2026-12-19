@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 type probeFixture struct {

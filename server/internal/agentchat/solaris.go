@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -346,6 +346,10 @@ func ensureSolarisChatSurface(rt *airuntime.Runtime) error {
 	ctxOpts := &solarisagent.ContextOptions{
 		Compaction: &solarisagent.CompactionOptions{
 			Prompt: "请精炼压缩早期安全排查与工具输出历史，严格保留所有已确认的主机 UUID、事件/待办/指令/事实编号（F-/I-/R-/Q-/C-）、关键取证结果、被拒操作理由及未完成事项。",
+		},
+		Recall: &solarisagent.RecallConfig{
+			MaxPageBytes:  new(solarisagent.DefaultRecallMaxPageBytes),
+			SpineMaxBytes: new(solarisagent.DefaultRecallSpineMaxBytes),
 		},
 	}
 
@@ -1139,6 +1143,66 @@ func (s *Service) runWithSolaris(
 		return nil
 	}
 
+	// persistCancelledPartialOutput 将 Solaris v1.5.0 在流式取消时落盘的展示级 TurnRecord.partialOutput
+	// 投影到 PostgreSQL session_messages，让用户停止生成后仍可回看中止前已输出的内容；
+	// Solaris 自身会话日志不把 partialOutput 写入 conv:<cid>:msg:*，因此后续轮次模型上下文严格零污染。
+	persistCancelledPartialOutput := func(syncCtx context.Context, po *solarisagent.TurnPartialOutput) {
+		if po == nil || strings.TrimSpace(po.Text) == "" {
+			return
+		}
+		syncMu.Lock()
+		usageForMsg := pendingUsage
+		hasUsage := hasTokenUsage(usageForMsg)
+		if hasUsage {
+			pendingUsage = airuntime.UsageTotals{}
+		}
+		displayModel := airuntime.DisplayModel(currentModel)
+		syncMu.Unlock()
+
+		msg := map[string]any{
+			"role": "assistant",
+			"content": []map[string]any{{
+				"type": "text",
+				"text": po.Text,
+			}},
+			"timestamp":  time.Now().UnixMilli(),
+			"stopReason": "aborted",
+			"partial":    true,
+		}
+		if po.Truncated {
+			msg["partialTruncated"] = true
+		}
+		if displayModel != "" {
+			msg["model"] = displayModel
+		}
+		if hasUsage {
+			msg["usage"] = map[string]any{
+				"input":      usageForMsg.Input,
+				"output":     usageForMsg.Output,
+				"cacheRead":  usageForMsg.CacheRead,
+				"cacheWrite": usageForMsg.CacheWrite,
+				"reasoning":  usageForMsg.Reasoning,
+			}
+		}
+		evPayload, _ := json.Marshal(map[string]any{"type": "message_end", "message": msg})
+		if rErr := record(syncCtx, piruntime.Event{Type: "event", Event: evPayload}); rErr != nil && !errors.Is(rErr, errOverBudget) {
+			if hasUsage {
+				syncMu.Lock()
+				pendingUsage.Add(usageForMsg)
+				syncMu.Unlock()
+			}
+			return
+		}
+		syncMu.Lock()
+		lastAssistantSeq = *seq
+		syncMu.Unlock()
+		live.resetStreamingText()
+		live.broadcast(LiveEvent{
+			Type: "message_synced",
+			Data: map[string]any{"seq": *seq},
+		})
+	}
+
 	// flushResidualUsage 把本轮尾部或无后续主助手消息（如子巡检员、压缩或失败/取消的在途尝试）
 	// 产生的残余五维用量落盘，杜绝组日配额与用量统计漏记。
 	flushResidualUsage := func(syncCtx context.Context, stopReason string) {
@@ -1466,6 +1530,9 @@ func (s *Service) runWithSolaris(
 		if turnErr != nil {
 			cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = syncNewMessages(cctx, "aborted")
+			if turnRes.Outcome.Status == airuntime.TurnStatusCancelled {
+				persistCancelledPartialOutput(cctx, turnRes.Outcome.PartialOutput)
+			}
 			flushResidualUsage(cctx, "aborted")
 			ccancel()
 			finalStatus = "idle"
@@ -1543,6 +1610,7 @@ func (s *Service) runWithSolaris(
 		case airuntime.TurnStatusCancelled:
 			cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = syncNewMessages(cctx, "aborted")
+			persistCancelledPartialOutput(cctx, turnRes.Outcome.PartialOutput)
 			flushResidualUsage(cctx, "aborted")
 			ccancel()
 			finalStatus = "idle"
@@ -1715,8 +1783,14 @@ func legacyHistoryDigest(messages []json.RawMessage) string {
 		var m struct {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
+			Partial bool            `json:"partial"`
 		}
 		if json.Unmarshal(raw, &m) != nil || (m.Role != "user" && m.Role != "assistant") {
+			continue
+		}
+		// 已取消轮次的展示级残稿不拼回重建会话的模型上下文。只认 partial：
+		// syncNewMessages 在取消或出错时也会给已完整落盘的消息标 stopReason=aborted，那些是真实历史。
+		if m.Partial {
 			continue
 		}
 		text := extractPiText(m.Content)

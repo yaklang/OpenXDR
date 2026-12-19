@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 )
 
 // TestConnection 使用 Solaris 原生三协议校验目标推理端点与模型连通性（供控制台「测试连接」按钮使用）。

@@ -3,6 +3,7 @@ package agentchat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -1170,5 +1171,149 @@ func TestSolarisChatRecoversFromSlowObserver(t *testing.T) {
 	}
 	if got := step.Load(); got != 2 {
 		t.Fatalf("slow-observer 恢复不应取消或重跑模型步骤，实际模型请求数=%d", got)
+	}
+}
+
+func TestSolarisCancelledStreamingPreservesPartialOutputWithoutPollutingContext(t *testing.T) {
+	const partialDraft = "半截排查结论：主机 A 存在异常外联"
+	var (
+		reqCount          atomic.Int32
+		secondTurnPayload atomic.Value
+		chunkSent         = make(chan struct{})
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		var reqBody map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&reqBody)
+		if reqCount.Add(1) == 1 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.WriteHeader(http.StatusOK)
+			chunk, _ := json.Marshal(map[string]any{
+				"id":     "chatcmpl-cancel-1",
+				"object": "chat.completion.chunk",
+				"choices": []map[string]any{{
+					"index": 0,
+					"delta": map[string]any{
+						"role":    "assistant",
+						"content": partialDraft,
+					},
+				}},
+			})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			close(chunkSent)
+			// 保持流打开等待客户端取消本轮。
+			<-r.Context().Done()
+			return
+		}
+		raw, _ := json.Marshal(reqBody)
+		secondTurnPayload.Store(string(raw))
+		writeChatSSE(w, "第二轮正常回复。", nil, "stop", 90, 20, 0, 0)
+	}))
+	defer srv.Close()
+
+	rt := newTestChatRuntime(t, "node-a", airuntime.Config{
+		BaseURL:  srv.URL,
+		PiModel:  "chat-cancel",
+		APIKey:   "sk-cancel",
+		Protocol: airuntime.ProtocolChatCompletions,
+	}, nil)
+	svc := &Service{AIRuntime: rt}
+	sessRow := &ent.AgentSession{
+		ID:        uuid.New(),
+		Kind:      "chat",
+		GroupID:   uuid.New(),
+		Initiator: "alice",
+		Model:     "chat-cancel",
+		Status:    "running",
+	}
+
+	var (
+		recMu    sync.Mutex
+		recorded []map[string]any
+		seq      int
+	)
+	recordFn := func(_ context.Context, ev piruntime.Event) error {
+		var envelope struct {
+			Type    string         `json:"type"`
+			Message map[string]any `json:"message"`
+		}
+		if json.Unmarshal(ev.Event, &envelope) == nil && envelope.Type == "message_end" && envelope.Message != nil {
+			recMu.Lock()
+			seq++
+			recorded = append(recorded, envelope.Message)
+			recMu.Unlock()
+		}
+		return nil
+	}
+
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	go func() {
+		<-chunkSent
+		// 留出极短时间让 Solaris 流读取器消费完首段 delta 并写入 PartialOutputBuffer。
+		time.Sleep(40 * time.Millisecond)
+		cancelRun()
+	}()
+
+	_, err := svc.runWithSolaris(runCtx, sessRow, piruntime.Request{
+		Model:        "chat-cancel",
+		SystemPrompt: "你是 OpenXDR 助手。",
+		Prompt:       "帮我排查主机 A",
+		Tools:        []piruntime.Tool{{Name: "query"}},
+	}, func(_ context.Context, _ string, _ json.RawMessage) (string, error) {
+		return `{}`, nil
+	}, recordFn, &seq)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消轮次应返回 context.Canceled，实际 %v", err)
+	}
+
+	recMu.Lock()
+	var foundPartial bool
+	var rawMsgs []json.RawMessage
+	for _, m := range recorded {
+		b, _ := json.Marshal(m)
+		rawMsgs = append(rawMsgs, b)
+		if m["role"] == "assistant" && m["stopReason"] == "aborted" && m["partial"] == true {
+			if parts, ok := m["content"].([]any); ok && len(parts) == 1 {
+				if p0, ok := parts[0].(map[string]any); ok && p0["text"] == partialDraft {
+					foundPartial = true
+				}
+			}
+		}
+	}
+	recMu.Unlock()
+	if !foundPartial {
+		t.Fatalf("取消流式轮次应把 partialOutput 投影到展示消息（stopReason=aborted, partial=true），实际记录=%+v", recorded)
+	}
+
+	// 验证 legacyHistoryDigest 严守隔离语义，绝不把 partial/aborted 展示残稿拼入重建上下文。
+	if digest := legacyHistoryDigest(rawMsgs); strings.Contains(digest, partialDraft) {
+		t.Fatalf("legacyHistoryDigest 不得包含已取消轮次的展示级 partialOutput，实际=%q", digest)
+	}
+
+	// 验证同一会话发起第二轮正常提问时，发给上游 LLM 的历史消息中完全不含被取消的 partialDraft。
+	res2, err := svc.runWithSolaris(t.Context(), sessRow, piruntime.Request{
+		Model:        "chat-cancel",
+		SystemPrompt: "你是 OpenXDR 助手。",
+		Prompt:       "继续下一轮提问",
+		Tools:        []piruntime.Tool{{Name: "query"}},
+	}, func(_ context.Context, _ string, _ json.RawMessage) (string, error) {
+		return `{}`, nil
+	}, recordFn, &seq)
+	if err != nil {
+		t.Fatalf("取消后继续第二轮失败: %v", err)
+	}
+	if res2.StopReason != "stop" || !strings.Contains(res2.Response, "第二轮正常回复") {
+		t.Fatalf("第二轮回复异常: %+v", res2)
+	}
+	payload2, _ := secondTurnPayload.Load().(string)
+	if strings.Contains(payload2, partialDraft) {
+		t.Fatalf("第二轮发往上游 LLM 的请求不应包含上轮取消的 partialOutput，payload=%s", payload2)
 	}
 }
