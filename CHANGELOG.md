@@ -8,11 +8,13 @@
 ### 升级前请注意
 
 - **ThreatFox、URLhaus 不再内置**：这两个源需要 abuse.ch Auth-Key，改为在「威胁情报 → 添加订阅」自行接入，地址写法见 [部署文档](documentation/deployment.md)。升级后旧的内置订阅视为关闭、残留条目清掉；`ABUSE_CH_AUTH_KEY` 与控制台「外部情报查询」里的 abuse.ch Auth-Key 已移除，不再使用。
+- **Solaris 本地会话目录格式升至 Schema v8**：从 0.7.0 升级后，`SOLARIS_DATA_DIR` 下遗留的旧版 Schema v7 会话目录会在续聊重建或到期清理时自动回收并从数据库历史衔接；旧研判会话的只读追问与轨迹视图自动降级返回数据库最新结论快照（不影响已落库的消息、研判结论与修订链）。
 
 ### 新增
 
 - **匿名使用遥测（可选，默认关闭）**：管理员可在控制台「系统设置 → 匿名遥测」按层勾选（安装画像、检测与研判、响应与自治、采集健康、AI 用量、结构化样本、脱敏文本样本）后开启，整装级生效、随时可「撤销并忘记」（重新生成安装 ID 并轮换假名盐，旧令牌全部失效）。结构化字段 HMAC 假名化、文本经 22 条清洗规则与发送前自检（不过检整条丢弃），模型名原样、样本每类每日封顶 20 条；支持保存前预览确切载荷 JSON 与字节数、「立即上传」及最近上传记录。上传由单活任务 `telemetry-upload` 按 `TELEMETRY_INTERVAL_SECONDS`（默认 600）循环执行；不内置接收地址，需在控制台或 `TELEMETRY_ENDPOINT` 指定（仓库内 `server/cmd/telemetryd` 可自建），未指定时不能开启；`TELEMETRY_DISABLED=true` 硬关闭；开启需 `HOST_CREDENTIAL_KEY` 加密假名盐（未配置时控制台禁用并提示）。server 镜像构建参数 `OPENXDR_VERSION` 以 `-ldflags -X main.version` 注入版本号。详见[匿名使用遥测](documentation/07-platform/telemetry.md)。
 - **自定义情报订阅**：管理员可添加任意 HTTPS 情报源（一行一条清单、hosts 文件或 ThreatFox CSV 压缩包），和内置源一样定时同步、开关、看命中；地址与认证头加密保存、只显示主机名，出站经系统集成放行清单校验。
+- **AI 运行时升级至 `solaris-agent/go/v2` v2.0.1**：手动停止流式回复后在对话页保留中止前已输出的部分内容（仅用于回看，不进入后续轮次模型上下文）；长对话与长调查压缩启用 `<unit_spine>` 目录索引与纯本地三模态 `recall_context` 历史召回；接入统一 `ModelErrorPolicy`（HTTP 5xx/408 `api_error` 步内重试、配额耗尽或存在健康备模时超长 `Retry-After` 快速切备模，并在日志记录脱敏 `request_id` 排障元数据）。
 
 ## [0.7.0] - 2026-12-16
 

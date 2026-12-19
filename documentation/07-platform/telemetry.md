@@ -341,11 +341,11 @@ server/internal/telemetry/upload
 | 2 | 平台/代码 token | `gh[pousr]_`、`github_pat_`、`glpat-`、`xox[abprs]-`、`oxe_`、`sk-(ant-)?` | 前缀 + `***` | `server/internal/redact/redact.go:21-27` |
 | 3 | AWS AKIA | `AKIA[0-9A-Z]{16}` | `AKIA***` | `server/internal/redact/redact.go:22` |
 | 4 | 长选项口令 | `--password\|passwd\|token\|secret\|api-key\|access-key[= ]value` | `--xxx=***` | `server/internal/redact/redact.go:27` |
-| 5 | PEM/PGP 私钥块 | `-----BEGIN ... PRIVATE KEY-----` 至 END（含截断） | `[REDACTED]` | `server/internal/airuntime/trace.go:819` |
-| 6 | Authorization/Cookie | `Authorization:`、`Bearer/Basic <token>`、`Cookie:` | `[REDACTED]` | `server/internal/airuntime/trace.go:821-824` |
-| 7 | 键值口令（含中文） | `password=`、`"secret": "x"`、`DB_PASS=`、`密码：`、`令牌：` | 键 + `[REDACTED]` | `server/internal/airuntime/trace.go:825-826` |
-| 8 | 命令行口令 | `mysql -p<pass>`、`sshpass -p`、`redis-cli -a`、`curl -u user:pass` | 口令 → `[REDACTED]` | `server/internal/airuntime/trace.go:827-833` |
-| 9 | crypt 口令哈希 | `$1$ $5$ $6$ $y$ $2a/b/y$…` | `[REDACTED]` | `server/internal/airuntime/trace.go:834-836` |
+| 5 | PEM/PGP 私钥块 | `-----BEGIN ... PRIVATE KEY-----` 至 END（含截断） | `[REDACTED]` | `server/internal/airuntime/trace.go:823` |
+| 6 | Authorization/Cookie | `Authorization:`、`Bearer/Basic <token>`、`Cookie:` | `[REDACTED]` | `server/internal/airuntime/trace.go:825-828` |
+| 7 | 键值口令（含中文） | `password=`、`"secret": "x"`、`DB_PASS=`、`密码：`、`令牌：` | 键 + `[REDACTED]` | `server/internal/airuntime/trace.go:829-830` |
+| 8 | 命令行口令 | `mysql -p<pass>`、`sshpass -p`、`redis-cli -a`、`curl -u user:pass` | 口令 → `[REDACTED]` | `server/internal/airuntime/trace.go:831-837` |
+| 9 | crypt 口令哈希 | `$1$ $5$ $6$ $y$ $2a/b/y$…` | `[REDACTED]` | `server/internal/airuntime/trace.go:838-840` |
 | 10 | JWT | `eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+` | `<jwt#hex>` | 新增 |
 | 11 | 高熵 token | 长度 ≥24、字符集 `[A-Za-z0-9+/_=-]`、香农熵 ≥3.5 bit/char 且含至少两类字符（排除纯数字版本号、UUID 与 `/` 开头的绝对路径，后者留给规则 20） | `<token#hex>` | 新增 |
 | 12 | UUID | `[0-9a-fA-F]{8}-…-…-…-…` | `<uuid#hex>` | 新增 |

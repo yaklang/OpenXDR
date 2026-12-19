@@ -56,7 +56,7 @@
 ### 2.4 启用边界与重新推送
 
 - `notify.since` 持久化：首次由控制台配置的保存时间（`settings.updated_at`）或当前时间确定；通知停用时删除，重新启用重新起算（`server/internal/notify/settings.go:85-122`）。
-- 事件在结论翻转（`benign` → 非 `benign`）时由研判侧清 `notified_at`，下个周期重新判定推送：主研判 `server/internal/triage/engine.go:423`、增强 `server/internal/triage/enrichment.go:596`、跟进 `server/internal/triage/followup.go:337`。
+- 事件在结论翻转（`benign` → 非 `benign`）时由研判侧清 `notified_at`，下个周期重新判定推送：主研判 `server/internal/triage/engine.go:423`、增强 `server/internal/triage/enrichment.go:597`、跟进 `server/internal/triage/followup.go:337`。
 
 ## 3. 待复核口径与 review 的关系
 

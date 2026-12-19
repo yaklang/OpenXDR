@@ -64,7 +64,7 @@
 
 | 术语 | 英文 / 代码标识 | 一句话定义 | 源码与详情 |
 |---|---|---|---|
-| AI 运行时 | airuntime | 基于 Solaris Agent Go SDK 的进程内统一运行时：会话、轮次、SSE 遥测、脱敏、模型容灾与用量 | `server/internal/airuntime/runtime.go:189`，[runtime.md](../04-ai/runtime.md) |
+| AI 运行时 | airuntime | 基于 Solaris Agent Go SDK 的进程内统一运行时：会话、轮次、SSE 遥测、脱敏、模型容灾与用量 | `server/internal/airuntime/runtime.go:193`，[runtime.md](../04-ai/runtime.md) |
 | Copilot / Orchestrator | Orchestrator Copilot | 控制台主入口的交互式助手，由 `xdr-copilot-orchestrator` / `xdr-chat-assistant` 配置运行，可调度研判/深度增强会话并执行工具 | `server/internal/agentchat/solaris.go:32`、`server/internal/airuntime/telemetry.go:723`，[copilot.md](../04-ai/copilot.md) |
 | 会话 | session | 一次持久化 AI 对话（`agent_sessions` 及消息、产物、绑定）；跨节点由 `SessionNodeRouter` 路由 | `server/internal/airuntime/session_router.go:49`、`server/ent/schema/agentsession.go:19`，[copilot.md](../04-ai/copilot.md) |
 | L1' / L2 / L3 技能 | policy / skill | L1' 是组织与组级防御策略（`ai_policies`）；L2 是领域排查 Skill、L3 为更深层 Skill（`ai_skills`），经 NATS 热同步到各节点 | `server/internal/aiskills/manager.go:28`、`server/internal/aiskills/defaults.go:4`、`:32`，[runtime.md](../04-ai/runtime.md) |

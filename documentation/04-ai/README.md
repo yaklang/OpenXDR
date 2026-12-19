@@ -1,6 +1,6 @@
 # AI 运行时与自治
 
-`04-ai` 分部覆盖 OpenXDR 全部 AI 能力的进程内底座与自治闭环：模型配置与多模型容灾、Solaris Go SDK 运行时与跨节点会话、Orchestrator Copilot 交互式会话与定时任务、`exec` 命令执行闸门与审批、自治总控的事实 / 常设规矩 / 提问协议。它回答「模型怎么接、会话怎么跑、AI 能做什么写操作、谁批准、归属与授权问题从哪找答案」。源码入口集中在 `server/internal/airuntime/runtime.go:189`（`New`）、`server/internal/agentchat/service.go:46`（`Service`）、`server/internal/commandgate/gate.go:143`（`Issue`）与 `server/internal/questions/questions.go:157`（`Ask`）。
+`04-ai` 分部覆盖 OpenXDR 全部 AI 能力的进程内底座与自治闭环：模型配置与多模型容灾、Solaris Go SDK 运行时与跨节点会话、Orchestrator Copilot 交互式会话与定时任务、`exec` 命令执行闸门与审批、自治总控的事实 / 常设规矩 / 提问协议。它回答「模型怎么接、会话怎么跑、AI 能做什么写操作、谁批准、归属与授权问题从哪找答案」。源码入口集中在 `server/internal/airuntime/runtime.go:193`（`New`）、`server/internal/agentchat/service.go:46`（`Service`）、`server/internal/commandgate/gate.go:143`（`Issue`）与 `server/internal/questions/questions.go:157`（`Ask`）。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。返回 [文档总索引](../README.md)。相关：[安装](../install.md)、[部署与使用手册](../deployment.md)、[AI 事件研判](../03-detection/triage.md)、[自主响应](../05-response/autonomous-response.md)、[REST API](../07-platform/api.md)。
 
@@ -17,7 +17,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `server/internal/airuntime/` | 进程内 AI 运行时：`Runtime` 与 `New`（`server/internal/airuntime/runtime.go:142`、`server/internal/airuntime/runtime.go:189`）、`SyncConfig` 热更新（`server/internal/airuntime/runtime.go:565`）、单轮执行 `RunTurn`（`server/internal/airuntime/turn_runner.go:43`）、跨节点路由 `SessionNodeRouter`（`server/internal/airuntime/session_router.go:49`）、SSE 遥测 `TelemetryHub`（`server/internal/airuntime/telemetry.go:138`）、冷却追踪（`server/internal/airuntime/cooldown.go:11`） |
+| `server/internal/airuntime/` | 进程内 AI 运行时：`Runtime` 与 `New`（`server/internal/airuntime/runtime.go:144`、`server/internal/airuntime/runtime.go:193`）、`SyncConfig` 热更新（`server/internal/airuntime/runtime.go:613`）、单轮执行 `RunTurn`（`server/internal/airuntime/turn_runner.go:43`）、跨节点路由 `SessionNodeRouter`（`server/internal/airuntime/session_router.go:49`）、SSE 遥测 `TelemetryHub`（`server/internal/airuntime/telemetry.go:138`）、冷却追踪（`server/internal/airuntime/cooldown.go:11`） |
 | `server/internal/aiconf/` | 控制台可改的 AI 配置：`settings` 表键 `"ai"`、缓存 15s（`server/internal/aiconf/aiconf.go:24`、`server/internal/aiconf/aiconf.go:25`）、上下文窗口默认 128_000（`server/internal/aiconf/aiconf.go:27`）、`HOST_CREDENTIAL_KEY` 加密落库（`server/internal/aiconf/aiconf.go:3`、`server/internal/aiconf/aiconf.go:625`）、模型目录与路由（`server/internal/aiconf/providers.go:156`） |
 | `server/internal/aiskills/` | L1' 策略与 L2/L3 Skill 管理：PostgreSQL 真相源、物化到 `SOLARIS_DATA_DIR/skills`、NATS 主题 `openxdr.ai.surface.reload` 热同步（`server/internal/aiskills/manager.go:26`、`server/internal/aiskills/manager.go:48`） |
 | `server/internal/modelroute/` | 候选端点 `Endpoint`（`server/internal/modelroute/route.go:5`）：地址、密钥、模型整组替换，仅服务端内存与可信输入传递 |
@@ -66,7 +66,7 @@
 
 | 入口 | 职责与行号 |
 |---|---|
-| `server/internal/airuntime/runtime.go:189`、`server/internal/airuntime/turn_runner.go:43` | `New` 构造运行时；`RunTurn` 单轮执行 |
+| `server/internal/airuntime/runtime.go:193`、`server/internal/airuntime/turn_runner.go:43` | `New` 构造运行时；`RunTurn` 单轮执行 |
 | `server/internal/airuntime/session_router.go:60`、`server/internal/airuntime/telemetry.go:152` | `NewSessionNodeRouter` 跨节点路由；`NewTelemetryHub` SSE 遥测 |
 | `server/internal/aiconf/aiconf.go:24`、`server/internal/aiconf/aiconf.go:27` | `settings` 键 `"ai"`；默认上下文窗口 128_000 |
 | `server/internal/aiskills/manager.go:48` | `New` 初始化 Skill 管理器与 NATS 热同步 |

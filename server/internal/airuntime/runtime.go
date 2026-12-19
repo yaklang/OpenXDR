@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	solarisagent "github.com/LordCasser/solaris-agent/go"
+	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
 	"github.com/google/uuid"
 )
 
@@ -98,6 +98,8 @@ type Options struct {
 	Clock func() time.Time
 	// ModelRetry 覆盖默认的同模型瞬时错误步内重试策略。
 	ModelRetry *solarisagent.ModelRetryOptions
+	// ModelErrorPolicy 覆盖默认的 Solaris 统一模型错误处理策略；为空时采用 OpenXDR 默认策略。
+	ModelErrorPolicy *solarisagent.ModelErrorPolicy
 	// Watch 可选覆盖 Solaris AgentServer 默认 WatchStream 缓冲与 delta 合并策略；为空时采用 DefaultWatchServerOptions()。
 	Watch *solarisagent.WatchServerOptions
 	// RegisteredTools 预先注册进 AgentServer 的全局工具集合。
@@ -151,6 +153,8 @@ type Runtime struct {
 	// credMu 保护最新内存目录，供 ResolveCredential 在任何锁外并发安全读取。
 	credMu  sync.RWMutex
 	catalog Catalog
+	// piProfiles 记录画像是否使用 Pi（助手/定时任务）候选模型列表，供 ModelErrorPolicy 无锁判定备选模型。
+	piProfiles sync.Map
 
 	// valMu 保护按 sessionID 隔离的一次性 OutputValidateFn、ResolveSpawnFn 与共享工具派发表。
 	valMu          sync.RWMutex
@@ -316,6 +320,7 @@ func (r *Runtime) RegisterProfile(spec ProfileSpec) error {
 		r.profileOrder = append(r.profileOrder, spec.ID)
 	}
 	r.profiles[spec.ID] = spec
+	r.piProfiles.Store(spec.ID, spec.UsePiModels)
 	r.profileVersion++
 	return nil
 }
@@ -557,8 +562,51 @@ func (r *Runtime) DeleteSessionsByPrefix(ctx context.Context, prefix, keepSessio
 		if id == keepSessionID || !strings.HasPrefix(id, prefix) {
 			continue
 		}
-		_ = srv.DeleteSession(ctx, id)
+		_ = r.deleteSessionOrPurgeUnopenable(ctx, srv, id)
 	}
+}
+
+// deleteSessionOrPurgeUnopenable 先走 Solaris 原生 DeleteSession；若冷态会话因升级前的旧 Schema（如 v7）
+// 或损坏日志被 DeleteSession 预检拒绝，则在已持有卷排他锁且确认无活跃句柄冲突的前提下直接移除精确匹配的子目录。
+func (r *Runtime) deleteSessionOrPurgeUnopenable(ctx context.Context, srv *solarisagent.AgentServer, sessionID string) error {
+	err := srv.DeleteSession(ctx, sessionID)
+	if err == nil {
+		return nil
+	}
+	if !solarisagent.IsErrorCode(err, "session-schema-unsupported") &&
+		!solarisagent.IsErrorCode(err, "corrupt-session") {
+		return err
+	}
+	if pErr := purgeUnopenableSessionDir(r.opts.DataDir, sessionID); pErr != nil {
+		if errors.Is(pErr, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("%w (purge: %v)", err, pErr)
+	}
+	slog.Info("已清理旧版或损坏的本地 Solaris 会话目录", "session", sessionID, "reason", err.Error())
+	return nil
+}
+
+func purgeUnopenableSessionDir(dataDir, sessionID string) error {
+	if dataDir == "" || sessionID == "" || sessionID == "." || sessionID == ".." || strings.ContainsAny(sessionID, "/\\\x00") {
+		return errors.New("airuntime: 非法会话目录标识")
+	}
+	sessionsRoot := filepath.Join(dataDir, "sessions")
+	entries, err := os.ReadDir(sessionsRoot)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		// 严格按精确大小写名称匹配真实子目录，防止大小写不敏感文件系统（如 macOS APFS）误删别名会话。
+		if entry.Name() != sessionID {
+			continue
+		}
+		if !entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
+			return errors.New("airuntime: 目标会话路径不是普通目录")
+		}
+		return os.RemoveAll(filepath.Join(sessionsRoot, sessionID))
+	}
+	return fs.ErrNotExist
 }
 
 // SyncConfig 立即从 aiconf 拉取配置并同步到 Solaris AgentServer（按需懒初始化或原子 UpdateSurface）。
@@ -895,6 +943,10 @@ func (r *Runtime) ensureServer(ctx context.Context, extra []ExtraModel) (*solari
 		if watchOpts == nil {
 			watchOpts = DefaultWatchServerOptions()
 		}
+		modelErrorPolicy := r.opts.ModelErrorPolicy
+		if modelErrorPolicy == nil {
+			modelErrorPolicy = r.defaultModelErrorPolicy()
+		}
 		srv, err := solarisagent.CreateAgentServer(ctx, solarisagent.AgentServerOptions{
 			DataDir: r.opts.DataDir,
 			Storage: &solarisagent.StorageOptions{
@@ -911,6 +963,7 @@ func (r *Runtime) ensureServer(ctx context.Context, extra []ExtraModel) (*solari
 			Protocol:          r.proto,
 			OnInteraction:     r.opts.OnInteraction,
 			BindingFallback:   new(solarisagent.DefaultBindingFallbackPolicy()),
+			ModelErrorPolicy:  modelErrorPolicy,
 			Watch:             watchOpts,
 		})
 		if err != nil {

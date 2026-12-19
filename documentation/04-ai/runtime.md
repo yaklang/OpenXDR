@@ -1,6 +1,6 @@
 # AI 运行时
 
-`server/internal/airuntime` 是 OpenXDR 全部 AI 能力的进程内底座：它用 Solaris Agent Go SDK（`github.com/LordCasser/solaris-agent/go`）承载模型推理、工具编排、会话持久化与轮次执行，取代了历史上的独立 Node.js Pi 子进程。上层的事件研判（`triage`）、Orchestrator Copilot 与定时任务（`agentchat`）、独立审计员（`commandreview` / `suppressreview` / `findingreview` / `closurereview`）和日志解读、资产标注、文档导入等一次性任务，都通过同一个 `airuntime.Runtime` 调用模型。
+`server/internal/airuntime` 是 OpenXDR 全部 AI 能力的进程内底座：它用 Solaris Agent Go SDK（`github.com/LordCasser/solaris-agent/go/v2`）承载模型推理、工具编排、会话持久化与轮次执行，取代了历史上的独立 Node.js Pi 子进程。上层的事件研判（`triage`）、Orchestrator Copilot 与定时任务（`agentchat`）、独立审计员（`commandreview` / `suppressreview` / `findingreview` / `closurereview`）和日志解读、资产标注、文档导入等一次性任务，都通过同一个 `airuntime.Runtime` 调用模型。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。相关文档：[Copilot 与会话](copilot.md)、[命令执行闸门](command-gate.md)、[自治总控](autonomy-controller.md)、[AI 事件研判](../03-detection/triage.md)、[REST API](../07-platform/api.md)、[部署配置](../deployment.md)。
 
@@ -30,17 +30,18 @@ airuntime.Runtime
 
 周边包：`aiconf`（控制台可改配置与密钥加密）、`modelroute`（仅内存传递的端点三元组）、`aiskills`（L1' 策略与 L2/L3 Skill）、`queryrole`（组只读 DB 身份）、`aijob`（后台 AI 任务）、`piruntime`（仅保留契约类型）、`agentchat` / `triage`（画像与工具面注册）。
 
-画像注册在启动时集中完成（`server/main.go:748-752`）：`triage.EnsureSolarisSurface`（`server/internal/triage/solaris.go:234`，研判调查员 / 综合 / 专家 / 深度增强）与 `agentchat.EnsureSolarisSurface`（`server/internal/agentchat/solaris.go:309`，`xdr-chat-assistant`、`xdr-task-runner`、`xdr-task-runner-large`、`xdr-task-worker`），底座另有兜底画像 `xdr-default`（`server/internal/airuntime/runtime.go:28`）。
+画像注册在启动时集中完成（`server/main.go:748-752`）：`triage.EnsureSolarisSurface`（`server/internal/triage/solaris.go:248`，研判调查员 / 综合 / 专家 / 深度增强）与 `agentchat.EnsureSolarisSurface`（`server/internal/agentchat/solaris.go:309`，`xdr-chat-assistant`、`xdr-task-runner`、`xdr-task-runner-large`、`xdr-task-worker`），底座另有兜底画像 `xdr-default`（`server/internal/airuntime/runtime.go:28`）。
 
 ## 2. 会话与轮次执行
 
 ### 2.1 节点归属与本地持久化
 
-- 会话数据卷由 `SOLARIS_DATA_DIR` 指定（默认 `./data/solaris`，`server/main.go:713`），Solaris 以 `LayoutPerSessionDir` + `LockScopeVolume` 落盘（`server/internal/airuntime/runtime.go:901-902`）。
-- 节点标识优先取 `NODE_ID`；为空时首次取主机名写入 `<SOLARIS_DATA_DIR>/node-id` 并固定，之后一律读文件（`server/internal/airuntime/runtime.go:254-279`），避免容器重建后主机名变化导致旧会话归属对不上。
-- `LocalSessionAccessor`（`server/internal/airuntime/accessor.go:35`）对打开的会话句柄做引用计数：`ReleaseSession` 仅在最后一个持有者归还时关闭底层句柄（`server/internal/airuntime/accessor.go:100`），避免只读追问关掉正在运行的研判/对话。
-- 归属校验 `CheckNodeOwnership`（`server/internal/airuntime/accessor.go:51`）：`ownerNodeID` 非空且不等于本节点即返回 `ErrWrongNode`，API 层映射 HTTP 409，绝不静默覆写。
-- `DeleteSession` 若运行时未冷启动会按需拉起再删（`server/internal/airuntime/accessor.go:119`），不静默跳过。
+- 会话数据卷由 `SOLARIS_DATA_DIR` 指定（默认 `./data/solaris`，`server/main.go:713`），Solaris 以 `LayoutPerSessionDir` + `LockScopeVolume` 落盘（`server/internal/airuntime/runtime.go:953-954`）。
+- 节点标识优先取 `NODE_ID`；为空时首次取主机名写入 `<SOLARIS_DATA_DIR>/node-id` 并固定，之后一律读文件（`server/internal/airuntime/runtime.go:258-283`），避免容器重建后主机名变化导致旧会话归属对不上。
+- `LocalSessionAccessor`（`server/internal/airuntime/accessor.go:57`）对打开的会话句柄做引用计数：`ReleaseSession` 仅在最后一个持有者归还时关闭底层句柄（`server/internal/airuntime/accessor.go:122`），避免只读追问关掉正在运行的研判/对话。
+- 归属校验 `CheckNodeOwnership`（`server/internal/airuntime/accessor.go:73`）：`ownerNodeID` 非空且不等于本节点即返回 `ErrWrongNode`，API 层映射 HTTP 409，绝不静默覆写。
+- 会话目录格式为 Solaris Schema v8。0.7.0 及以前留下的 Schema v7 目录打不开：`DeleteSession` 遇到 `session-schema-unsupported` 或 `corrupt-session` 时，直接移除 `sessions/` 下名字完全一致的普通目录（拒绝符号链接与 `..`，`server/internal/airuntime/runtime.go:571-610`），对话随后按数据库历史摘要重建；旧研判会话的只读追问、分叉与轨迹视图降级为数据库最新结论快照（`IsSessionUnavailableError`，`server/internal/airuntime/accessor.go:18-35`）。升级后新会话是 v8，回退到 v1 SDK 的旧版本删不掉它们，升级按单向处理。
+- `DeleteSession` 若运行时未冷启动会按需拉起再删（`server/internal/airuntime/accessor.go:142`），不静默跳过。
 
 ### 2.2 跨节点路由 SessionNodeRouter
 
@@ -61,19 +62,22 @@ airuntime.Runtime
 `airuntime.RunTurn`（`server/internal/airuntime/turn_runner.go:43`）是统一轮次执行器：
 
 1. 登记在途模型租约（`AcquireActiveModel` / `ReleaseActiveModel`，`server/internal/airuntime/turn_runner.go:56-62`），防止配置热更新移除仍在用的模型；
-2. 记录轮次锚点 `CaptureTurnAnchor`（`server/internal/airuntime/watch.go:92`），创建 `UsageLedger`（`server/internal/airuntime/watch.go:242`）；
+2. 记录轮次锚点 `CaptureTurnAnchor`（`server/internal/airuntime/watch.go:94`），创建 `UsageLedger`（`server/internal/airuntime/watch.go:276`）；
 3. 先 `sess.Watch` 再 `Dispatch` 派发输入，避免漏掉起始事件；
 4. 观察协程消费 `WatchStream`：喂 `RunTracker`、处理 `conversationBinding`（原地切模后更新租约）、`turnStarted`、`usage`（过账本去重）、`turnCompleted/turnFailed/turnCancelled`；触发 `OnEvent` / `OnReconnect`；
-5. 主协程等 `sess.WhenConversationIdle` 确认空闲，再给观察协程 100ms 排空尾部帧（`server/internal/airuntime/turn_runner.go:258-292`）；
-6. 终态以 `InspectTurnOutcome`（`server/internal/airuntime/watch.go:130`）从持久化轮次记录读出为准，不信任流上是否收到帧；若空闲却未终态，补一次取消并报错（`server/internal/airuntime/turn_runner.go:313-322`）。
+5. 主协程等 `sess.WhenConversationIdle` 确认空闲，再给观察协程 100ms 排空尾部帧（`server/internal/airuntime/turn_runner.go:258-300`）；
+6. 终态以 `InspectTurnOutcome`（`server/internal/airuntime/watch.go:132`）从持久化轮次记录读出为准，不信任流上是否收到帧；若空闲却未终态，补一次取消并报错（`server/internal/airuntime/turn_runner.go:321-330`）。
 
-`WatchStream` 遇到 slow-observer 时自动重建订阅，最多连续 `DefaultMaxSlowObserverReconnects = 16` 次（`server/internal/airuntime/watch.go:17`，`server/internal/airuntime/turn_runner.go:146-179`）；重建后调用 `UsageLedger.Reconcile` 补账，避免旧帧重放导致重复计费或漏记。轮次结束统一 `Reconcile` 一次（`server/internal/airuntime/watch.go:285`），即使 `OnEvent` 报错（如超预算）也先落完已产生用量（`server/internal/airuntime/turn_runner.go:294-304`）。
+上层取消或超时时，先 `CancelConversation` 再等 Solaris 完成取消结算（落盘未配对工具的取消回执、部分用量与 `TurnRecord.partialOutput`），随后对账并读出终态（`server/internal/airuntime/turn_runner.go:260-280`）。对话被手动停止时，`agentchat` 把 `partialOutput` 作为 `partial=true`、`stopReason="aborted"` 的助手消息写入 `session_messages` 供回看（`server/internal/agentchat/solaris.go:1149`）；Solaris 不把它写进权威对话日志，会话重建摘要也只排除 `partial` 残稿（`legacyHistoryDigest`，`server/internal/agentchat/solaris.go:1777`），停止或出错时同步的完整消息仍算历史。
+
+`WatchStream` 遇到 slow-observer 时自动重建订阅，最多连续 `DefaultMaxSlowObserverReconnects = 16` 次（`server/internal/airuntime/watch.go:18`，`server/internal/airuntime/turn_runner.go:146-179`）；重建后调用 `UsageLedger.Reconcile` 补账，避免旧帧重放导致重复计费或漏记。轮次结束统一 `Reconcile` 一次（`server/internal/airuntime/watch.go:319`），即使 `OnEvent` 报错（如超预算）也先落完已产生用量（`server/internal/airuntime/turn_runner.go:302-312`）。
 
 ### 2.4 预算、压缩与优雅收尾
 
-- 助手/任务会话画像默认限额：`MaxTurnSteps=520`、`MaxTurnModelCalls=500`、`MaxTurnToolCalls=1000`（`server/internal/agentchat/solaris.go:371-375`）；`PI_MAX_TURNS`（默认 500）经 `Service.maxTurns` 上限夹到 1000（`server/internal/agentchat/service.go:948-951`）。根对话跨故障切换累计调用数，每次派发前用 `UpdateLimits` 重设剩余额度（`server/internal/agentchat/solaris.go:1017-1040`）。
-- 上下文压缩使用 Solaris 原生 `CompactionOptions`（`server/internal/agentchat/solaris.go:347-349`），前端在压缩开始/结束时收到事件；`PI_HISTORY_FOLD_KB`（默认 64）仅用于旧会话历史回读折叠兜底（`server/main.go:1270`）。
-- 时间预算临近时，助手会话通过 `Steer` 原地收窄工具集并注入收尾指令，保留前缀 KV 缓存（`server/internal/agentchat/solaris.go:1043-1080`）。
+- 助手/任务会话画像默认限额：`MaxTurnSteps=520`、`MaxTurnModelCalls=500`、`MaxTurnToolCalls=1000`（`server/internal/agentchat/solaris.go:375-379`）；`PI_MAX_TURNS`（默认 500）经 `Service.maxTurns` 上限夹到 1000（`server/internal/agentchat/service.go:948-951`）。根对话跨故障切换累计调用数，每次派发前用 `UpdateLimits` 重设剩余额度（`server/internal/agentchat/solaris.go:1021-1044`）。
+- 交互对话、定时任务与研判/深度增强画像都启用 `RecallConfig`（`server/internal/agentchat/solaris.go:350`、`server/internal/triage/solaris.go:235`）：压缩后的视图带 `<unit_spine>` 目录索引，模型可调用 `recall_context` 在本地按关键词、单元范围或消息切片召回被压缩的原文，不额外调用模型。
+- 上下文压缩使用 Solaris 原生 `CompactionOptions`（`server/internal/agentchat/solaris.go:347-353`），前端在压缩开始/结束时收到事件；`PI_HISTORY_FOLD_KB`（默认 64）仅用于旧会话历史回读折叠兜底（`server/main.go:1270`）。
+- 时间预算临近时，助手会话通过 `Steer` 原地收窄工具集并注入收尾指令，保留前缀 KV 缓存（`server/internal/agentchat/solaris.go:1047-1084`）。
 - `runTimeout` 级差异（研判/会话/审计）与具体工具面见 [Copilot 与会话](copilot.md) 与 [AI 事件研判](../03-detection/triage.md)。
 - 独立审计与结构化任务走 `RunStructured`（`server/internal/airuntime/structured.go:85`）：全新无历史、零业务工具会话，严格 JSON Schema（`CompletionModeStrict`），单轮默认最多 3 次模型调用（`defaultMaxTurnModelCalls`）、默认输出 8000 token（`server/internal/airuntime/structured.go:17-20`），校验失败可同轮自修正；可回退错误切换下一候选，超时按 `FailureUpstream` 冷却 60s 后切备（`server/internal/airuntime/structured.go:202-221`）。
 - `RunSafeProbe`（`server/internal/airuntime/probe.go:117`）在现有会话上跑无历史只读探针，默认输出上限 8192（`server/internal/airuntime/probe.go:14`），用量按 `(session, requestRef)` 认领去重（TTL 30 分钟，`server/internal/airuntime/usage.go:100-143`）。
@@ -102,9 +106,9 @@ airuntime.Runtime
 ### 3.2 Trace 投影与脱敏
 
 - `ProjectEntityTrace`（`server/internal/airuntime/trace.go:186`）基于 `AISessionBinding` 绑定与 Solaris `SessionInspector` 投影实体轨迹，并叠加 `TelemetryHub` 实时状态；接口 `GET /api/incidents/{id}/trace`（`server/internal/api/ai_observability.go:115`）与 `GET /api/tasks/runs/{sessionId}/trace`（`server/internal/api/ai_observability.go:158`），均按可见组 viewer 鉴权、`no-store`。
-- 产物读取 `GET /api/ai/sessions/{sessionId}/artifacts/{ref}`（`server/internal/api/ai_observability.go:216`）：优先按 `AISessionBinding` 鉴权，兼容 `chat-<uuid>`；`offset` 默认 0，`limit` 默认 16384、最大 65536；跨节点经 `NodeRouter` 的 `artifact` 操作读取；`ReadRedactedArtifactSlice`（`server/internal/airuntime/trace.go:592`）先在完整内容上脱敏再按 UTF-8 边界切片，单次读取上限 `maxArtifactRedactBytes = 4 MiB`（`server/internal/airuntime/trace.go:588`），防止平移 offset 绕过前缀脱敏。
-- 脱敏规则（`server/internal/airuntime/trace.go:811-837`）：键名含 `password` / `passwd` / `passphrase` / `secret` / `token` / `api_key` / `apikey` / `api-key` / `access_key` / `accesskey` / `authorization` / `cookie` / `private_key` / `privatekey` / `credential` 等置 `[REDACTED]`；文本正则覆盖 PEM/PGP 私钥块、`Authorization` 头（含 JSON 引号写法）、Bearer/Basic 令牌、Cookie、URL 内嵌密码、`password=`/JSON 键值（键名含 password/passwd/passphrase/pass/pwd/secret/token/api_key/access_key/private_key/credential 及中文「密码/口令/密钥/令牌」）、mysql `-p`、sshpass `-p` / redis-cli `-a`/`--pass` 口令、`-u user:pass`、GitHub token、crypt(3) 哈希（`server/internal/airuntime/trace.go:812`、`server/internal/airuntime/trace.go:819-836`）。`RedactSecretText`（`server/internal/airuntime/trace.go:880`）供 `ClassifyTurnFailure` 对上游原文先脱敏（`server/internal/airuntime/cooldown.go:74`）。
-- 敏感凭据追踪：`trace.go` 的 `redactSensitiveMap` / `redactSensitiveValue`（`server/internal/airuntime/trace.go:839-878`）递归处理 map/数组中的键与字符串。
+- 产物读取 `GET /api/ai/sessions/{sessionId}/artifacts/{ref}`（`server/internal/api/ai_observability.go:216`）：优先按 `AISessionBinding` 鉴权，兼容 `chat-<uuid>`；`offset` 默认 0，`limit` 默认 16384、最大 65536；跨节点经 `NodeRouter` 的 `artifact` 操作读取；`ReadRedactedArtifactSlice`（`server/internal/airuntime/trace.go:596`）先在完整内容上脱敏再按 UTF-8 边界切片，单次读取上限 `maxArtifactRedactBytes = 4 MiB`（`server/internal/airuntime/trace.go:592`），防止平移 offset 绕过前缀脱敏。
+- 脱敏规则（`server/internal/airuntime/trace.go:815-841`）：键名含 `password` / `passwd` / `passphrase` / `secret` / `token` / `api_key` / `apikey` / `api-key` / `access_key` / `accesskey` / `authorization` / `cookie` / `private_key` / `privatekey` / `credential` 等置 `[REDACTED]`；文本正则覆盖 PEM/PGP 私钥块、`Authorization` 头（含 JSON 引号写法）、Bearer/Basic 令牌、Cookie、URL 内嵌密码、`password=`/JSON 键值（键名含 password/passwd/passphrase/pass/pwd/secret/token/api_key/access_key/private_key/credential 及中文「密码/口令/密钥/令牌」）、mysql `-p`、sshpass `-p` / redis-cli `-a`/`--pass` 口令、`-u user:pass`、GitHub token、crypt(3) 哈希（`server/internal/airuntime/trace.go:816`、`server/internal/airuntime/trace.go:823-840`）。`RedactSecretText`（`server/internal/airuntime/trace.go:884`）供 `ClassifyTurnFailure` 对上游原文先脱敏（`server/internal/airuntime/cooldown.go:74`）。
+- 敏感凭据追踪：`trace.go` 的 `redactSensitiveMap` / `redactSensitiveValue`（`server/internal/airuntime/trace.go:843-882`）递归处理 map/数组中的键与字符串。
 
 ### 3.3 五维用量统计
 
@@ -127,24 +131,24 @@ airuntime.Runtime
 
 ### 4.2 模型目录与协议
 
-`BuildCatalog`（`server/internal/airuntime/config.go:224`）把配置装配为 Solaris Provider 目录：
+`BuildCatalog`（`server/internal/airuntime/config.go:227`）把配置装配为 Solaris Provider 目录：
 
 | 项 | 说明 | 源码 |
 |---|---|---|
 | 协议 | `chat-completions`（默认）/ `openai-responses`（无状态 `store=false`）/ `anthropic-messages`（四断点缓存） | `server/internal/airuntime/config.go:21-28` |
 | Provider ID | 主服务 `primary`；备用服务 `backup-<id>` | `server/internal/airuntime/config.go:30-32` |
 | 凭据引用 | `aiconf:primary` / `aiconf:provider:<id>`，不落盘、不进目录；主备永不共用密钥 | `server/internal/airuntime/config.go:35-38` |
-| 认证方案 | Anthropic 用 `x-api-key`，其余 `bearer` | `server/internal/airuntime/config.go:386-389` |
-| 模型能力 | `inputModalities: [text, image]`，`reasoningEfforts` 取 SDK 全档 | `server/internal/airuntime/config.go:372-378` |
-| 输出字段 | 仅 `chat-completions` 写 `outputLimitField`（默认 `max_tokens`，可设 `max_completion_tokens`） | `server/internal/airuntime/config.go:400-402` |
-| 默认模型 | 先按用途解析候选首位，再退到目录首个；Pi 缺省时退回默认模型 | `server/internal/airuntime/config.go:407-417` |
-| 上下文/输出 | 每模型 `contextTokens` / `maxOutputTokens`；`ClampMaxOutputTokens` 按模型上限夹紧 | `server/internal/airuntime/config.go:143-179`, `:379-383` |
+| 认证方案 | Anthropic 用 `x-api-key`，其余 `bearer` | `server/internal/airuntime/config.go:389-392` |
+| 模型能力 | `inputModalities: [text, image]`，`reasoningEfforts` 取 SDK 全档 | `server/internal/airuntime/config.go:375-381` |
+| 输出字段 | 仅 `chat-completions` 写 `outputLimitField`（默认 `max_tokens`，可设 `max_completion_tokens`） | `server/internal/airuntime/config.go:403-405` |
+| 默认模型 | 先按用途解析候选首位，再退到目录首个；Pi 缺省时退回默认模型 | `server/internal/airuntime/config.go:410-422` |
+| 上下文/输出 | 每模型 `contextTokens` / `maxOutputTokens`；`ClampMaxOutputTokens` 按模型上限夹紧 | `server/internal/airuntime/config.go:146-182`, `:379-383` |
 | 空密钥本地服务 | 管理员显式配置无密钥服务时用占位 `openxdr-no-key` 满足 Fail-Closed，未知引用仍拒绝 | `server/internal/airuntime/config.go:40-43`, `:182-194` |
 | 额外模型 | `AI_VISION_MODEL` 或历史会话模型可临时补录，最多保留 `maxRetainedExtraModels = 32` | `server/internal/airuntime/runtime.go:32`, `:998-1032` |
 
-候选顺序 `ResolveCandidates`（`server/internal/airuntime/config.go:618`）：首选模型（`PreferredModel`，按归属服务定位）→ 主服务当前用途主模型 → 主服务 `FallbackModels` → 各备用服务按管理员保存顺序（主模型 → 各自备用模型），去重且仅保留目录中存在的模型。`aiconf.Config.Routes(pi)`（`server/internal/aiconf/providers.go:156`）为 `triage.LLM` / `agentchat` 兼容路径提供同序端点三元组；`server/internal/triage/fallback.go:74` 在该路径最多取 25 个模型（`airuntime` 目录候选本身不设 25 上限）。
+候选顺序 `ResolveCandidates`（`server/internal/airuntime/config.go:623`）：首选模型（`PreferredModel`，按归属服务定位）→ 主服务当前用途主模型 → 主服务 `FallbackModels` → 各备用服务按管理员保存顺序（主模型 → 各自备用模型），去重且仅保留目录中存在的模型。`aiconf.Config.Routes(pi)`（`server/internal/aiconf/providers.go:156`）为 `triage.LLM` / `agentchat` 兼容路径提供同序端点三元组；`server/internal/triage/fallback.go:74` 在该路径最多取 25 个模型（`airuntime` 目录候选本身不设 25 上限）。
 
-热更新分两阶段（`mergeRetiredActiveModels`，`server/internal/airuntime/config.go:502-616`）：新目录移除的模型若仍有在途会话租约，先并入旧 Provider/模型与凭据（Union），待租约释放后由 `ReleaseActiveModel` 触发第二阶段 Prune（`server/internal/airuntime/runtime.go:651-747`）；同一 providerId 端点或协议已变时绝不拼入旧模型，避免跨端点混用密钥。`UpdateSurface` 失败回滚结构但保留同一服务商已轮换的新密钥（`withRotatedCreds`，`server/internal/airuntime/config.go:446-470`，`server/internal/airuntime/runtime.go:936-958`）。
+热更新分两阶段（`mergeRetiredActiveModels`，`server/internal/airuntime/config.go:507-621`）：新目录移除的模型若仍有在途会话租约，先并入旧 Provider/模型与凭据（Union），待租约释放后由 `ReleaseActiveModel` 触发第二阶段 Prune（`server/internal/airuntime/runtime.go:699-795`）；同一 providerId 端点或协议已变时绝不拼入旧模型，避免跨端点混用密钥。`UpdateSurface` 失败回滚结构但保留同一服务商已轮换的新密钥（`withRotatedCreds`，`server/internal/airuntime/config.go:451-475`，`server/internal/airuntime/runtime.go:989-1011`）。
 
 ### 4.3 冷却、切换与失败分类
 
@@ -155,17 +159,18 @@ airuntime.Runtime
 | HTTP 429 / `rate-limit` | `FailureRateLimit` | 默认 30s；`Retry-After` 夹紧到 5s–5m | `server/internal/airuntime/cooldown.go:12-14`, `:79-83` |
 | HTTP 401 / 402 / 403、`model-auth` / `invalid-credential` | `FailureQuotaOrAuth` | 5m | `server/internal/airuntime/cooldown.go:16`, `:84-87` |
 | HTTP 404 或 ≥500、`transport` / `timeout` / `stream-idle-timeout` / `invalid-stream` / `overloaded` / `model-unavailable` / `model-error` | `FailureUpstream` | 默认 60s（`Retry-After` 夹紧 5s–5m） | `server/internal/airuntime/cooldown.go:15`, `:88-91`, `:102-105` |
-| HTTP 400 且 `upstream` 存在 / `invalid-request` | `FailureUpstream` | 60s（仅明确来自上游的 400 才回退） | `server/internal/airuntime/cooldown.go:106-111` |
+| HTTP 400 且 `upstream` 存在 / `invalid-request` | `FailureUpstream` | 60s（仅明确来自上游的 400 才回退） | `server/internal/airuntime/cooldown.go:114-119` |
 | 其他（业务校验、主动取消、步数耗尽、本地契约错） | `FailureNonFailover` | 不回退 | `server/internal/airuntime/cooldown.go:19-25`, `:45-47` |
 
 > 与旧设计稿 [09-history/model-fallback.md](../09-history/model-fallback.md) 的差异：旧文写 402 冷却 15 分钟、429 冷却 5 分钟、5xx 冷却 1 分钟；当前代码已统一为上述表（401/402/403 → 5m，429 → 默认 30s，404/5xx → 60s），以代码为准。
 
-- `CooldownTracker`（`server/internal/airuntime/cooldown.go:126`）按目录模型键记录冷却，仅进程内、按节点隔离、不持久化；`OrderCandidates`（`server/internal/airuntime/cooldown.go:186`）把健康候选保持配置顺序放前、冷却中按最早到期放后；全部冷却时仍按到期顺序尝试，绝不静默放弃。成功调用即解除冷却（`RecordSuccess`，`:157`）。
-- 步内重试：`defaultModelRetry`（`server/internal/airuntime/runtime.go:1143-1155`）按 `AI_MAX_RETRIES` 设 `MaxAttempts = retries + 1`（上限 10），初始 500ms、最大 5s、`RetryOnMidStream=false`；流式空闲看门狗 `StreamIdleTimeoutMS` 等于当前请求超时（`server/internal/airuntime/runtime.go:1088-1090`）。
+- `CooldownTracker`（`server/internal/airuntime/cooldown.go:134`）按目录模型键记录冷却，仅进程内、按节点隔离、不持久化；`OrderCandidates`（`server/internal/airuntime/cooldown.go:194`）把健康候选保持配置顺序放前、冷却中按最早到期放后；全部冷却时仍按到期顺序尝试，绝不静默放弃。成功调用即解除冷却（`RecordSuccess`，`:157`）。
+- 步内重试：`defaultModelRetry`（`server/internal/airuntime/runtime.go:1196-1208`）按 `AI_MAX_RETRIES` 设 `MaxAttempts = retries + 1`（上限 10），初始 500ms、最大 5s、`RetryOnMidStream=false`；流式空闲看门狗 `StreamIdleTimeoutMS` 等于当前请求超时（`server/internal/airuntime/runtime.go:1141-1143`）。
+- 统一错误策略：`AgentServer` 注入 `defaultModelErrorPolicy`（`server/internal/airuntime/error_policy.go:63`）。上游明确报配额或余额耗尽（`insufficient_quota`、`quota_exceeded`、`billing_hard_limit_reached`、`account_overdue`、`arrears`）时不做步内重试，`ClassifyTurnFailure` 归为 `FailureQuotaOrAuth`（冷却 5m）切备用（`server/internal/airuntime/cooldown.go:80`）；主轮次 `Retry-After` 超过 5s 且同用途还有未冷却的备选模型时跳过步内等待直接切换（`hasFailoverAlternative`，`server/internal/airuntime/error_policy.go:32`）；HTTP 5xx / 408 的 `api_error` 在尚未产出流式增量时按 `AI_MAX_RETRIES` 步内重试。最终失败记一条不含密钥与正文的日志（HTTP 状态、`request_id`、脱敏后的上游 type / code）。
 - 错误摘要带脱敏上游原文：`FailureInfo.Error()`（`server/internal/airuntime/cooldown.go:51-61`）在摘要中附上 `details["upstream"]["message"]`（先经 `RedactSecretText` 脱敏，`server/internal/airuntime/cooldown.go:64-74`），形如「模型调用失败（`code`，HTTP 402：`上游原文`）」，供测试连接、研判与助手错误提示直接展示，不丢上游的配额/限流/模型名线索。
-- 持久会话（助手/任务）：`agentchat` 观察到可回退 `turn_failed` 后调用 `Runtime.SwitchModelOnFailure`（`server/internal/airuntime/structured.go:349`），经 Solaris 原生 `conv.Configure({Model: next})` 原地切换并写 `route_handoff`，累计切换次数不超过候选数 − 1（`server/internal/agentchat/solaris.go:1276`, `:1515-1541`）；切换后下一条提示要求基于已有进度继续。成功消息与用量记实际命中的模型，会话设置仍显示主模型。
+- 持久会话（助手/任务）：`agentchat` 观察到可回退 `turn_failed` 后调用 `Runtime.SwitchModelOnFailure`（`server/internal/airuntime/structured.go:349`），经 Solaris 原生 `conv.Configure({Model: next})` 原地切换并写 `route_handoff`，累计切换次数不超过候选数 − 1（`server/internal/agentchat/solaris.go:1340`, `:1515-1541`）；切换后下一条提示要求基于已有进度继续。成功消息与用量记实际命中的模型，会话设置仍显示主模型。
 - 独立审计/结构化任务：`RunStructured` 按 `OrderCandidates` 逐个候选尝试，可回退错误或单次超时冷却后切下一个（`server/internal/airuntime/structured.go:142-220`）。
-- 平台研判：`triage` 在失败时 `RecordFailure`、成功 `RecordSuccess`，并按候选列表逐个尝试（`server/internal/triage/solaris.go:529-616`）。
+- 平台研判：`triage` 在失败时 `RecordFailure`、成功 `RecordSuccess`，并按候选列表逐个尝试（`server/internal/triage/solaris.go:546-633`）。
 
 ### 4.4 模型列表与测试连接
 
@@ -176,7 +181,7 @@ airuntime.Runtime
 
 `aiskills.Manager`（`server/internal/aiskills/manager.go:29`）以 PostgreSQL 为真相源（`ai_policies`、`ai_skills`，见 `server/ent/schema/aiknowledge.go:18-55`），启动及变更时把启用 Skill 物化到 `<SOLARIS_DATA_DIR>/skills/<skillId>/SKILL.md`，刷新 Solaris `SkillLoader` 并经 `UpdateSurface` 热生效。
 
-- **L1' 组织防御策略**：`ai_policies` 每作用域一行（`scope_key` 为 `global` 或 `group:<uuid>`），`version` 递增、`updated_by` 记录修改人。启动幂等补齐全局默认 `DefaultDefenseScopeMarkdown`（`server/internal/aiskills/defaults.go:4`），不覆盖管理员版本（`server/internal/aiskills/manager.go:118`）。全局文本进 `Runtime.SetDefenseScope`（`server/internal/airuntime/runtime.go:749`）；组级策略由 `GroupPolicy(groupID)` 精确按组读取、不跨组回退（`server/internal/aiskills/manager.go:209-218`），装配到 `triage.Engine.GroupPolicy`（`server/main.go:216-218`）。
+- **L1' 组织防御策略**：`ai_policies` 每作用域一行（`scope_key` 为 `global` 或 `group:<uuid>`），`version` 递增、`updated_by` 记录修改人。启动幂等补齐全局默认 `DefaultDefenseScopeMarkdown`（`server/internal/aiskills/defaults.go:4`），不覆盖管理员版本（`server/internal/aiskills/manager.go:118`）。全局文本进 `Runtime.SetDefenseScope`（`server/internal/airuntime/runtime.go:797`）；组级策略由 `GroupPolicy(groupID)` 精确按组读取、不跨组回退（`server/internal/aiskills/manager.go:209-218`），装配到 `triage.Engine.GroupPolicy`（`server/main.go:216-218`）。
 - **L2/L3 Skill 库**：预置 5 套内置 L2 Skill——`domains/linux-intrusion`、`domains/windows-ad`、`domains/container-escape`、`domains/web-rce`、`domains/ops-remediation`（`server/internal/aiskills/defaults.go:32-122`）。模型只能按需发现 `domains/*` 与 `custom/*`（`DefaultAllowedSkills`，`server/internal/airuntime/runtime.go:36-44`），API 创建时也强制校验（`server/internal/api/ai_knowledge.go:191-194`）。
 - **物化与原子更新**：先写 `SKILL.md.tmp` 再 rename，写新版本后清理已禁用/删除项与空目录，避免清空窗口（`server/internal/aiskills/manager.go:252-311`）；`EnsureFrontmatter`（`:314`）确保符合 Solaris Frontmatter，中文名写入正文、frontmatter 用 skillID 末段；入库前 `ValidateSkillMarkdown` 用 Solaris 原生解析器校验（`:340`）。
 - **NATS 原子热同步**：保存提交后本节点 `ReloadLocal` 并广播 `openxdr.ai.surface.reload`（带发送方 `NodeID`，自身忽略；`server/internal/aiskills/manager.go:26`, `:173-181`）；其他节点收到后异步重载（15 秒超时）；NATS 重连后主动对一次库（core pub/sub 不持久）。未配 `NATS_URL` 或连接失败时仅本节点热重载。库已提交即广播，本节点重载失败不阻塞其余节点更新。
@@ -253,7 +258,7 @@ airuntime.Runtime
 | 环境变量 | 默认值 | 说明 | 源码 |
 |---|---|---|---|
 | `SOLARIS_DATA_DIR` | `./data/solaris` | Solaris 持久会话卷（会话目录、skills、artifacts、node-id） | `server/main.go:713` |
-| `NODE_ID` | 空（首次取主机名写入 `<SOLARIS_DATA_DIR>/node-id` 后固定） | 会话归属与 NATS 路由主题 `openxdr.ai.node.<NODE_ID>` | `server/main.go:723`, `server/internal/airuntime/runtime.go:254-279` |
+| `NODE_ID` | 空（首次取主机名写入 `<SOLARIS_DATA_DIR>/node-id` 后固定） | 会话归属与 NATS 路由主题 `openxdr.ai.node.<NODE_ID>` | `server/main.go:723`, `server/internal/airuntime/runtime.go:258-283` |
 | `SOLARIS_SESSION_TTL_DAYS` | `14` | 归档会话保留天数（最少 1），janitor 清理 | `server/main.go:886` |
 | `SOLARIS_SESSION_MAX_MB` | `2048` | 单节点会话存储软上限（MiB），超出按 LRU 回收已结束会话 | `server/main.go:583` |
 | `NATS_URL` | 空 | 配置后启用跨节点会话路由与 Skill 热同步广播 | `server/main.go:161`, `:231` |
@@ -342,6 +347,7 @@ airuntime.Runtime
 | `server/internal/airuntime/turn_runner.go` | `RunTurn` 统一轮次执行、观察协程、slow-observer 重建、终态与对账 |
 | `server/internal/airuntime/watch.go` | `TurnAnchor`、`InspectTurnOutcome`、`UsageLedger`、`UsageGap`、`IsSlowObserverError` |
 | `server/internal/airuntime/cooldown.go` | `ClassifyTurnFailure`、`FailureInfo`、`CooldownTracker`、`OrderCandidates` |
+| `server/internal/airuntime/error_policy.go` | `defaultModelErrorPolicy`：配额耗尽快速失败、长 `Retry-After` 切备、5xx 步内重试、失败排障日志 |
 | `server/internal/airuntime/structured.go` | `RunStructured` 严格契约执行、`SwitchModelOnFailure` |
 | `server/internal/airuntime/probe.go` | `RunSafeProbe` 无历史探针、模型绑定解析、工具调用文本泄漏检测 |
 | `server/internal/airuntime/ping.go` | `TestConnection` 三协议连通性测试 |

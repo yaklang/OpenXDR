@@ -116,7 +116,7 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
 - `suppressreview`：AI 审计员评审抑制草案——草案生成时当场评审、单活循环兜底积压；有会话用会话模型，否则用平台模型，都没配留给组管理员；模型调不通留待下一轮重试，回复不合格按拒绝
 - `correlate`：按实体把告警关联成 incident 事件图
 - `ueba`：首次出现检测（先学习后告警）
-- `airuntime` / `aiskills`：进程内 Solaris Go SDK 运行时（`github.com/LordCasser/solaris-agent/go`）、多节点会话路由（`SessionNodeRouter`）、实时 SSE 遥测（含 Go `BuildInfo` 动态 `solaris-agent` 版本）、敏感凭据脱敏追踪，以及全局/组 L1' 策略（`AIPolicy`）与 L2/L3 技能库（`AISkill`）NATS 原子热同步
+- `airuntime` / `aiskills`：进程内 Solaris Go SDK 运行时（`github.com/LordCasser/solaris-agent/go/v2`）、多节点会话路由（`SessionNodeRouter`）、实时 SSE 遥测（含 Go `BuildInfo` 动态 `solaris-agent` 版本）、敏感凭据脱敏追踪，以及全局/组 L1' 策略（`AIPolicy`）与 L2/L3 技能库（`AISkill`）NATS 原子热同步
 - `triage`：安全事件两阶段 AI 研判引擎（快研判 + 异步深度增强、证据完整度门禁、只读调查工具、事务 `FOR UPDATE` 行锁与 `VerdictRevision` 修订链）
 - `agentchat` / `sandboxexec`：Orchestrator Copilot 交互式对话、定时任务会话与后台运行/停止、工具路由，以及配置 `SANDBOX_URL` 后按需调用 `cmd/sandboxd` 的 `--network=none` 离线数据处理沙箱（`piruntime` 仅保留共享消息/事件类型契约，无 Node.js 子进程）
 - `commandgate`：人工与 AI exec 的组权限、命令名单、审批（人工发起的阻塞等组管理员，AI 发起的交 AI 审计员）、硬拒绝清单与审计
