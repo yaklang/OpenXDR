@@ -43,6 +43,8 @@ func ScrubText(s string, p *Pseudonymizer) (string, bool) {
 	s = cookieRE.ReplaceAllString(s, "[REDACTED]")
 	// 7. 键值口令（含中文）
 	s = kvSecretRE.ReplaceAllString(s, "${1}[REDACTED]")
+	// 7b. 没有 :=： 分隔的口令（密码是Hunter2、password Hunter2）
+	s = replaceLooseSecrets(s)
 	// 8. 命令行口令
 	s = mysqlPassRE.ReplaceAllString(s, "${1}[REDACTED]")
 	s = sshpassRE.ReplaceAllString(s, "${1}[REDACTED]")
@@ -59,6 +61,9 @@ func ScrubText(s string, p *Pseudonymizer) (string, bool) {
 	// ---------- 实体类（12–22） ----------
 	// 12. UUID
 	s = uuidRE.ReplaceAllStringFunc(s, func(m string) string { return p.Token("uuid", strings.ToLower(m)) })
+	// 12b. 中国大陆身份证号、手机号
+	s = idCardRE.ReplaceAllStringFunc(s, func(m string) string { return p.Token("idcard", strings.ToUpper(m)) })
+	s = phoneRE.ReplaceAllStringFunc(s, func(m string) string { return p.Token("phone", m[len(m)-11:]) })
 	// 13. 邮箱
 	s = emailRE.ReplaceAllStringFunc(s, func(m string) string { return p.Email(m) })
 	// 14. URL（host/path 分别令牌，query 只留参数个数）
@@ -84,6 +89,11 @@ func ScrubText(s string, p *Pseudonymizer) (string, bool) {
 	s = replaceIPs(s, p)
 	// 16. FQDN
 	s = replaceFQDNs(s, p)
+	// 20a. UNC 路径 \\server\share\…（在 DOMAIN\user 前，免得 server\share 被拆成域账号、后半截路径漏掉）
+	s = uncRE.ReplaceAllStringFunc(s, func(m string) string {
+		sub := uncRE.FindStringSubmatch(m)
+		return sub[1] + p.Path(sub[2])
+	})
 	// 19. DOMAIN\user（排除盘符路径 X:\）
 	s = replaceDomainUser(s, p)
 	// 21. MAC（在 path 前，避免被当作路径片段）
@@ -127,14 +137,44 @@ var (
 	sidRE         = regexp.MustCompile(`\bS-1-\d+(?:-\d+)+\b`)
 	ipv4RE        = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b`)
 	ipv6RE        = regexp.MustCompile(`(?i)\b(?:[0-9a-f]{0,4}:){2,8}[0-9a-f]{0,4}(?:/\d{1,3})?\b`)
-	fqdnRE        = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|cn|ru|xyz|top|info|dev|local|internal|lan|corp|cloud|app|co|uk|de|jp|fr|us|edu|gov|mil|arpa|biz|me|tv|cc|site|online|store|tech|ai|sh|xn--[a-z0-9]+)\b`)
+	fqdnRE        = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|cn|ru|xyz|top|info|dev|local|internal|lan|corp|cloud|app|co|uk|de|jp|fr|us|edu|gov|mil|arpa|biz|me|tv|cc|site|online|store|tech|ai|sh|intra|intranet|localdomain|home|svc|test|lab|private|priv|int|office|example|invalid|xn--[a-z0-9]+)\b`)
 	domainUserRE  = regexp.MustCompile(`\b[A-Za-z0-9_.\-]{2,}\\[A-Za-z0-9_.\-]+`)
 	pathRE        = regexp.MustCompile(`(^|[\s"'=:(,\[])(/[A-Za-z0-9._~\-][^\s"'<>|,;]*|[A-Za-z]:\\[^\s"'<>|,;]+)`)
 	macRE         = regexp.MustCompile(`(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b`)
 	keyFpRE       = regexp.MustCompile(`\bSHA256:[A-Za-z0-9+/=]{20,}\b`)
 	longHexRE     = regexp.MustCompile(`(?i)\b[0-9a-f]{32,}\b`)
 	hex64RE       = regexp.MustCompile(`(?i)\b[0-9a-f]{64}\b`)
+	// uncRE UNC 路径；eventRaw 是整段 JSON 拿来清洗的，反斜杠翻倍（\\\\srv\\share），两种写法都认。
+	// 前缀不含冒号，C:\ 盘符路径留给规则 20。
+	uncRE    = regexp.MustCompile(`(^|[\s"'=(,\[])((?:\\\\){1,2}[^\s\\"'<>|]+\\[^\s"'<>|,;]*)`)
+	idCardRE = regexp.MustCompile(`\b[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b`)
+	phoneRE  = regexp.MustCompile(`(?:\+?86[- ]?)?\b1[3-9]\d{9}\b`)
+	// looseSecretRE 口令词后不带 :=：，用「是/为」或空白接值；空白接值时值须含数字或符号（见 looseSecretValue）
+	looseSecretRE = regexp.MustCompile(`(?i)((?:密码|口令|密钥|令牌)(?:是|为)[ \t]*|(?:密码|口令|密钥|令牌)[ \t]+|\b(?:password|passwd|passphrase|pwd)[ \t]+(?:is[ \t]+)?)([^\s"',;，；。]+)`)
 )
+
+// replaceLooseSecrets 替换没有分隔符的口令值。「密码是/为」后一律替换；只隔空白时（password for root、密码 错误）
+// 要求值含数字或符号才替换，免得把普通日志词当口令删掉。
+func replaceLooseSecrets(s string) string {
+	return looseSecretRE.ReplaceAllStringFunc(s, func(m string) string {
+		sub := looseSecretRE.FindStringSubmatch(m)
+		if !looseSecretValue(sub[1], sub[2]) {
+			return m
+		}
+		return sub[1] + "[REDACTED]"
+	})
+}
+
+// looseSecretValue 判断 looseSecretRE 匹配到的值是否当口令处理。
+func looseSecretValue(prefix, v string) bool {
+	if v == "[REDACTED]" || v == "***" || strings.HasPrefix(v, "<") {
+		return false
+	}
+	if strings.ContainsAny(prefix, "是为") {
+		return true
+	}
+	return strings.ContainsAny(v, "0123456789!@#$%^&*_+=?~")
+}
 
 var highEntropyRE = regexp.MustCompile(`[A-Za-z0-9+/_=\-]{24,}`)
 

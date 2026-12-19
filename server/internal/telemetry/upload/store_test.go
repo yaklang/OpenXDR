@@ -407,3 +407,25 @@ func TestFlagName(t *testing.T) {
 		}
 	}
 }
+
+func TestIsMetadataHost(t *testing.T) {
+	for host, want := range map[string]bool{
+		"169.254.169.254":           true,
+		"169.254.170.2":             true,
+		"fd00:ec2::254":             true,
+		"fe80::1":                   true,
+		"100.100.100.200":           true,
+		"metadata.google.internal":  true,
+		"METADATA.GOOGLE.INTERNAL.": true,
+		"::ffff:169.254.169.254":    true,
+		"10.1.1.5":                  false,
+		"telemetry.example.com":     false,
+	} {
+		if got := IsMetadataHost(host); got != want {
+			t.Errorf("IsMetadataHost(%q) = %v, want %v", host, got, want)
+		}
+	}
+	if validateEndpoint("http://[fd00:ec2::254]/v1/batches") == nil {
+		t.Fatal("AWS IPv6 元数据地址应被拒绝")
+	}
+}

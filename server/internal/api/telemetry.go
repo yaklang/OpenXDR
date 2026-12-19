@@ -195,8 +195,7 @@ func validateTelemetryEndpoint(raw string) error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return errors.New("接收地址必须是 http(s) 链接：" + raw)
 	}
-	host := strings.ToLower(u.Hostname())
-	if host == "169.254.169.254" || host == "100.100.100.200" || host == "metadata.google.internal" {
+	if upload.IsMetadataHost(u.Hostname()) {
 		return errors.New("禁止配置云元数据地址：" + raw)
 	}
 	return nil

@@ -18,12 +18,23 @@ var (
 	ssHomePath   = regexp.MustCompile(`(?:/home/[^/\s]+|/Users/[^/\s]+|[A-Za-z]:\\Users\\[^\\\s]+)`)
 	ssKVSecret   = regexp.MustCompile(`(?i)(?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|authorization|cookie|private[_-]?key)\s*[:=]\s*["']?\S+`)
 	ssUserAtHost = regexp.MustCompile(`\b[A-Za-z0-9_.\-]+@[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?)*\b`)
-	ssFQDN       = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|cn|ru|xyz|top|info|dev|local|internal|lan|corp|cloud|app|co|uk|de|jp|fr|us|edu|gov|mil|arpa|biz|me|tv|cc|site|online|store|tech|ai|sh|xn--[a-z0-9]+)\b`)
+	ssFQDN       = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|cn|ru|xyz|top|info|dev|local|internal|lan|corp|cloud|app|co|uk|de|jp|fr|us|edu|gov|mil|arpa|biz|me|tv|cc|site|online|store|tech|ai|sh|intra|intranet|localdomain|home|svc|test|lab|private|priv|int|office|example|invalid|xn--[a-z0-9]+)\b`)
 	ssSID        = regexp.MustCompile(`\bS-1-\d+(?:-\d+)+\b`)
 	ssUUID       = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
 	ssMAC        = regexp.MustCompile(`(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b`)
 	ssCrypt      = regexp.MustCompile(`\$(?:1|2[abxy]|5|6|7|y|gy)\$[^\s:]{8,}`)
+	ssUNC        = regexp.MustCompile(`(?:^|[\s"'=(,\[])(?:\\\\){1,2}[^\s\\"'<>|#]+\\`)
 )
+
+// hasResidualLooseSecret 没有分隔符的口令值仍是明文。
+func hasResidualLooseSecret(s string) bool {
+	for _, sub := range looseSecretRE.FindAllStringSubmatch(s, -1) {
+		if looseSecretValue(sub[1], sub[2]) {
+			return true
+		}
+	}
+	return false
+}
 
 // SelfScan 扫描一条已清洗文本，返回命中的模式名列表；空列表表示通过。
 // 返回值用于计数与调试（只记模式名，不记文本）。
@@ -55,6 +66,18 @@ func SelfScan(s string) []string {
 	}
 	if hasResidualKVSecret(s) {
 		hits = append(hits, "kv_secret")
+	}
+	if hasResidualLooseSecret(s) {
+		hits = append(hits, "loose_secret")
+	}
+	if idCardRE.MatchString(s) {
+		hits = append(hits, "idcard")
+	}
+	if phoneRE.MatchString(s) {
+		hits = append(hits, "phone")
+	}
+	if ssUNC.MatchString(s) {
+		hits = append(hits, "unc_path")
 	}
 	if ssUserAtHost.MatchString(s) {
 		hits = append(hits, "user_at_host")
