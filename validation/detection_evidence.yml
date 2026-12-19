@@ -1,5 +1,5 @@
 name: 检测证据补充
-# 规则与边界见 docs/detection-evidence.md；按规则 ID 的正反例对拍在 exact-rule-cases.json。
+# 规则与边界见 documentation/03-detection/evidence.md；按规则 ID 的正反例对拍在 exact-rule-cases.json。
 cases:
   - name: "用户 crontab 变更（SigmaHQ New Cron File Created）"
     technique: T1053.003

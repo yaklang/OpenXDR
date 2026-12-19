@@ -8,7 +8,8 @@
 - agent / sensor：Rust stable；内核特性（`ebpf` / `xdp`）需 nightly 与 bpf-linker
 - web：Node.js，`npm ci`
 
-架构与代码组织见 [docs/README.md](docs/README.md) 与 [AGENTS.md](AGENTS.md)。
+架构与代码组织见 [documentation/README.md](documentation/README.md) 与 [AGENTS.md](AGENTS.md)；
+改代码时如何同步文档见 [文档维护](documentation/07-platform/doc-maintenance.md)。
 
 ## 提交前检查
 
@@ -26,6 +27,9 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
 # web/
 npm run lint && npm run build
+
+# 文档（仓库根；改了 documentation/ 或代码行号时）
+python3 documentation/tools/check_docs.py
 ```
 
 集成测试需要 Postgres：
@@ -43,7 +47,9 @@ INTEGRATION_DATABASE_URL=postgres://openxdr:openxdr@localhost:5432/openxdr_test?
 - 改响应处置（`server/internal/response`、`grpcsvc/commands.go`、agent `respond/`）或命令审批
   （`commandgate`）时，不得削弱任何一道闸门。
 - 改 Windows 相关采集代码时，用 `x86_64-pc-windows-gnu` 交叉编译跑 clippy。
-- 一个 PR 只做一件事；行为变化同步更新 `docs/`。
+- 一个 PR 只做一件事；行为、配置、接口、控制台界面或 CI 变化，**在同一个 PR 里**同步更新
+  `documentation/` 对应篇目（按 [改动 → 文档映射](documentation/07-platform/doc-maintenance.md) 查表），
+  并跑 `python3 documentation/tools/check_docs.py` 确保行号引用与链接有效。历史稿在 `documentation/09-history/`，旧 `docs/` 已删除。
 
 ## 许可
 

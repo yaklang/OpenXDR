@@ -26,7 +26,7 @@ Cookie 文件内容为 JSON 字符串，使用有效平台会话，文件权限�
 失败或超时为不确定，POST 不自动重试。输出停留在 `dispatching` 时先查平台指令和审计记录，
 确认是否已下发；不要直接重跑。HTTP 异常会退出，保留最后状态，需同样核查。
 报告包含路径、用户名和主机信息，按私有证据保存。与事件证据核对后，管理员可通过平台现有处置复核
-入口人工登记结论（见 `docs/response-verification.md`）。
+入口人工登记结论（见 `documentation/05-response/verification.md`）。
 
 离线边界测试：`python3 -m unittest discover -s deploy/pilot -p 'test_verify_response.py'`。
 

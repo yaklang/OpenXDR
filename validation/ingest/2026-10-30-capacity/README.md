@@ -10,7 +10,7 @@
 每轮 30 秒，在自然业务之外向同一测试资产额外发送事件。95% 进程、3% 网络、2% DNS；
 全部带 process GUID 和 parent GUID，进程 GUID 写入数量逐轮核对；200/s 轮另核对父 GUID 为 6000/6000。
 测试没有执行所描述的进程或网络连接，原始事件带明确测试标记。
-方法、硬性上限与停止条件见 [入库容量验证](../../../docs/ingestion-capacity.md)。
+方法、硬性上限与停止条件见 [入库容量验证](../../../documentation/09-history/ingestion-capacity.md)。
 
 ## 实测
 

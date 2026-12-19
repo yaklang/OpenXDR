@@ -26,7 +26,7 @@ import (
 //     缺失的行，不删不改）；
 //   - 不产告警、不动派生表：证据物化是复制，不是重放。
 //
-// 重传判重（阶段 C 已接线，见 docs/event-archive.md 第 9 节）的调用方是接入路径：
+// 重传判重（阶段 C 已接线，见 documentation/07-platform/archive.md 第 9 节）的调用方是接入路径：
 // 它只经 main.go 的适配器调用 Exists 与 Boundary，且只在「事件时间不晚于归档边界」时
 // 发按 ID 查询；本包不知道自己被谁调用。
 

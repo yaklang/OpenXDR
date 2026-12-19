@@ -3,9 +3,9 @@
 开源 XDR 平台：EDR + SIEM + 全流量分析，AI 驱动降噪。核心理念："一万条告警进，三个真事件出"。
 
 本文面向接手本仓库的 AI 编码代理，汇总架构、构建、约定与验证方式。更详细的设计见
-`docs/deployment.md`（部署、使用与配置）、`docs/`（文档系统，从 `docs/README.md` 索引进入：
-架构 / 采集端详解 / 事件模型 / 检测链路 / REST API / 路线图）。注意 `ARCH.md` 是**目标架构讨论稿**，描述的是演进方向
-（如 Redis/MQ、多网关），不代表当前实现——当前实现以代码和 `docs/` 为准。
+`documentation/deployment.md`（部署、使用与配置）、`documentation/`（新文档系统，从 `documentation/README.md` 索引进入：
+01-overview 总览 / 02-collection 采集 / 03-detection 检测与降噪 / 04-ai AI 与自治 / 05-response 响应处置 / 06-assets 资产与身份 / 07-platform 平台与接口 / 08-deception 诱饵防御 / 09-history 历史；旧版 `docs/` 已删除，历史/设计稿迁入 `documentation/09-history/`）。注意 `ARCH.md` 是**目标架构讨论稿**，描述的是演进方向
+（如 Redis/MQ、多网关），不代表当前实现——当前实现以代码和 `documentation/` 为准。
 
 ## 架构与运行时
 
@@ -96,11 +96,12 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
   `x86_64-pc-windows-gnu` 的 clippy（Windows 侧 ETW 与 Packet Monitor 代码平时编不到，改
   `windows.rs`、`registry.rs` 等文件时注意 cfg 分支别破编译）。
 - web：`npm run lint`（oxlint）与 `npm run build`；pages：`npm run build`。容器镜像：server 与 web 的 Dockerfile 都要能构建。
+- 文档：改 `documentation/**` 或顶层文档时 `docs` job 跑 `python3 documentation/tools/check_docs.py`（行号引用、链接与锚点）。
 
 发版（.github/workflows/release.yml）：推 `v*` 标签即编 agent（Linux amd64 / arm64 musl 静态 + eBPF、Windows，另含桌面托盘产物 `openxdr-tray`）与 sensor（amd64 / arm64；arm64 在原生 arm runner 上编），
 把 agent 安装包、默认规则与预设任务打进 server 镜像，推 `ghcr.io/yaklang/openxdr-{server,web}`（amd64 / arm64），
 再建 GitHub Release（附 `deploy/install/` 的一行安装脚本与编排文件，说明取 `deploy/install/RELEASE_NOTES.md`
-加 CHANGELOG 对应版本）。改安装流程时同步 `docs/install.md`，它也是给用户 AI agent 的安装说明。
+加 CHANGELOG 对应版本）。改安装流程时同步 `documentation/install.md`，它也是给用户 AI agent 的安装说明。
 
 ## 代码组织（server/internal）
 
@@ -123,7 +124,7 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
 - `commandreview`：AI 审计员——AI 发起、命中名单的命令用会话自己的模型当场评审，结果记审批与审计
 - `schedule` / `report`：`tasks/*.yml` 预设任务按组定时拉起 Solaris 任务会话（系统身份，大组支持并行只读子巡检员委派），报告 HTML/PDF 渲染
 - `response`：响应处置（结束进程 / 隔离与解封主机或容器 / 封禁与解封 IP / 隔离与恢复文件），含自动响应钩子；`response/sign.go` 实现响应指令端到端 Ed25519 签名（私钥来自 `COMMAND_SIGNING_KEY_FILE`，绑定指令 ID、目标 agent、签发时间与动作参数，agent 侧 TOFU 钉住公钥验签）
-- `containment`：自主响应引擎（见 `docs/autonomous-response-design.md`）——快路径对确定性高危告警（横向喷洒、数据库进程拉起 shell、反弹 shell、高置信情报外联、爆破等）秒级下发容器/主机隔离、结束进程、封禁 IP 或文件隔离；慢路径按 AI 研判 `response_tier`（`observe` / `contain` / `isolate`）分级处置；所有自动处置带 TTL 租约到期自动解除、支持人工提前解除与全局熔断保护
+- `containment`：自主响应引擎（见 `documentation/05-response/autonomous-response.md`）——快路径对确定性高危告警（横向喷洒、数据库进程拉起 shell、反弹 shell、高置信情报外联、爆破等）秒级下发容器/主机隔离、结束进程、封禁 IP 或文件隔离；慢路径按 AI 研判 `response_tier`（`observe` / `contain` / `isolate`）分级处置；所有自动处置带 TTL 租约到期自动解除、支持人工提前解除与全局熔断保护
 - `natsretry`：NATS 选主瞬断的有界重试，只用于调用方能证明对端没收下的错误（事件发布、跨节点指令投递）
 - `notify`：Webhook 通知（generic / dingtalk / feishu / wecom）
 - `syslog`：syslog 接入（UDP+TCP，RFC3164/RFC5424）
@@ -137,14 +138,15 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
 - `review`：需人工复核的统一口径（通知、总览计数、列表筛选与自动结案共用）
 - `questions`：自治总控提问协议（P2）——子代理、常设规矩人工档与结案审计的归属 / 授权 / 策略 / 权限问题先确定性查找（事实、平台指令），答不了按主题合并成待答问题，管理员在控制台作答写回事实或规矩、关联待办重新排队，授权到期前 3 天提问续期，待答问题每天至多一条群消息
 - `testdb`：集成测试共享的 Postgres 连接与清表（仅 `integration` tag 编译）
-- `cmd/`：`detectcheck`（检测对拍）、`sigmacheck`（规则兼容检查）、`backtest`（用真实事件回测规则命中量）、`gencerts`（签发 mTLS 与指令签名密钥）、`sandboxd`（离线断网数据处理沙箱守护进程，仅暴露 `POST /exec`，见 `deploy/sandbox`）、`eventpartition`（老库 events 在线迁移成分区表，见 `docs/event-partitioning.md`）、`eventarchive`（冷归档与恢复，见 `docs/event-archive.md`）、`integrationexec`（集成测试按包独立库并行执行器）、`ipdb`（离线 IP 归属库拉取校验）、`suricata-import`（Suricata EVE 导入）、`triagecheck`（研判回归核验）、`decoyhost` / `decoyunit` / `sshdecoy`（欺骗诱饵运行与测试工具）等
+- `telemetry`（含 `payload/`、`upload/` 与 `cmd/telemetryd`）：匿名使用遥测——默认关闭、按层勾选、整装级 + admin 同意、可撤销；脱敏载荷（假名化 + 文本清洗 + 发送前自检）、`telemetry_uploads` 与单活上传循环、自建接收端，见 `documentation/07-platform/telemetry.md`
+- `cmd/`：`detectcheck`（检测对拍）、`sigmacheck`（规则兼容检查）、`backtest`（用真实事件回测规则命中量）、`gencerts`（签发 mTLS 与指令签名密钥）、`sandboxd`（离线断网数据处理沙箱守护进程，仅暴露 `POST /exec`，见 `deploy/sandbox`）、`eventpartition`（老库 events 在线迁移成分区表，见 `documentation/07-platform/partitioning.md`）、`eventarchive`（冷归档与恢复，见 `documentation/07-platform/archive.md`）、`integrationexec`（集成测试按包独立库并行执行器）、`ipdb`（离线 IP 归属库拉取校验）、`suricata-import`（Suricata EVE 导入）、`triagecheck`（研判回归核验）、`decoyhost` / `decoyunit` / `sshdecoy`（欺骗诱饵运行与测试工具）等
 
 数据库实体定义在 `server/ent/schema/`（ent 代码生成，生成物已提交在 `server/ent/` 下）。
 
 ## 开发约定
 
 - **语言**：代码注释、日志消息、文档均用简体中文；标识符与提交信息遵循各目录现状。
-- **配置**：server 全部走环境变量（`getenv`/`getenvInt`，见 `main.go` 与 `docs/deployment.md` 配置表），
+- **配置**：server 全部走环境变量（`getenv`/`getenvInt`，见 `main.go` 与 `documentation/deployment.md` 配置表），
   均有默认值，不加配置文件。少数运营中常改的项（通知目标、AI 端点与模型、外部情报查询）可在控制台改，
   存在 `settings` 表里覆盖环境变量（`notify.Settings`、`aiconf.Store`），密钥用 `HOST_CREDENTIAL_KEY` 加密。
 - **失败策略贯穿全项目**：拿不准就拒绝或降级，绝不静默产出错误数据——
@@ -160,7 +162,7 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
   停 agent、关机重启、清日志审计、清防火墙、格式化磁盘、删除系统目录 / 数据 / 备份 / 删库删卷在硬拒绝清单里，AI 发起的一律不执行、不送评审；
   其余写操作走黑名单（组名单命中交 AI 审计员），运维待办跟进不再限定修复模板。
   定时任务里经 `commandgate.ReadOnly` 判定为只读的 Linux 命令仍直接自动批准，省一次模型调用。
-  模型输出与工具结果视为不可信输入；配置和接口见 `docs/ai-runtime.md`。
+  模型输出与工具结果视为不可信输入；配置和接口见 `documentation/04-ai/runtime.md`。
 - **Rust 特性**：默认构建不依赖任何外部二进制（protoc 由 crate 分发）；
   `ebpf`/`xdp` 是可选特性，CI 单独构建。写采集端代码注意 `cfg(target_os)` 分支，
   Linux CI 上通过 Windows 交叉编译 clippy 来守 Windows 代码。
@@ -168,6 +170,10 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
   `detectcheck --strict`；若检测能力变化，同步更新 `validation/` 语料
   （`expect: undetected` 用于显式记录已知缺口与良性对照）。新规则上线前用 `cmd/backtest`
   在真实数据上回测命中量。
+- **文档改动**：行为、配置、接口、控制台界面或 CI 变化，在同一个 PR 更新 `documentation/` 对应篇目
+  （改动 → 文档映射见 `documentation/07-platform/doc-maintenance.md`），并跑
+  `python3 documentation/tools/check_docs.py`（行号引用、链接与锚点校验；CI `docs` job 同款）。
+  被 `documentation/` 引用的源码文件增删行后，按该页 §4 核对 `路径:行号` 引用；`documentation/09-history/` 是历史稿，只修链接不改正文。
 
 ## 测试策略
 

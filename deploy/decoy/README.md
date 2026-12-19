@@ -56,4 +56,4 @@ sudo systemctl disable --now "aidr-decoy-$decoy_id.service"
 
 卸载前先确认停止，随后移除本登记的 unit 与凭据文件、执行 `daemon-reload`。共享二进制可能供其他登记使用，不随单个登记撤销删除。
 
-凭据与动态用户机制参考 [systemd 官方文档](https://www.freedesktop.org/software/systemd/man/250/systemd.exec.html)。此处为手工部署流程。控制台远程安装的开关、限制与状态语义见 [设计说明](../../docs/multi-carrier-decoys.md#控制台远程安装)；远程安装使用每登记 `/opt/aidr-decoy/<UUID>/decoyhost`，不覆盖本页的共享二进制路径。远程安装脚本已完成 systemd 252 隔离容器验收，真实目标主机与生产端到端验收仍未完成，详见设计说明的凭据启动回归章节。
+凭据与动态用户机制参考 [systemd 官方文档](https://www.freedesktop.org/software/systemd/man/250/systemd.exec.html)。此处为手工部署流程。控制台远程安装的开关、限制与状态语义见 [设计说明](../../documentation/08-deception/multi-carrier-decoys.md#9-控制台远程安装)；远程安装使用每登记 `/opt/aidr-decoy/<UUID>/decoyhost`，不覆盖本页的共享二进制路径。远程安装脚本已完成 systemd 252 隔离容器验收，真实目标主机与生产端到端验收仍未完成，详见设计说明的凭据启动回归章节。

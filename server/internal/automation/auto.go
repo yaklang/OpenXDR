@@ -19,7 +19,7 @@ import (
 	"openxdr/server/internal/review"
 )
 
-// Config 自动识别的参数，见 docs/deployment.md 配置表
+// Config 自动识别的参数，见 documentation/deployment.md 配置表
 type Config struct {
 	Enabled bool
 	// 统计窗口（天）：登录规律与告警结论都只看这么久

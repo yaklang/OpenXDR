@@ -21,7 +21,7 @@ CI 的集成测试步骤已自动包含，不需要新增服务。
 
 ## 2026-11-02 Prowl 跳板横向（`2026-11-02-prowl-pivot.json`）
 
-复盘见 [docs/attack-campaign-design.md](../../docs/attack-campaign-design.md)。外部人员拿 Prowl 攻防平台（lab-host，10.66.1.170）的
+复盘见 [documentation/03-detection/correlation.md](../../documentation/03-detection/correlation.md)。外部人员拿 Prowl 攻防平台（lab-host，10.66.1.170）的
 admin 弱口令重新部署 AWD 比赛，攻陷靶机容器 `range_c11_comp1_t2`（docker `4f173e0d45b0`）当跳板，对其他纳管主机 SSH 口令喷洒。
 生产上跳板容器的告警全部并进 11-01 建的 lab-host 噪声 incident（2389 条告警），受害主机各自成「可疑」incident，没人收到通知。
 

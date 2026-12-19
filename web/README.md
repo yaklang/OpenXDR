@@ -15,7 +15,7 @@ npm run lint
 ```
 
 开发服务默认转发 API 到本机 8080；可用 `OPENXDR_API=http://localhost:8082 npm run dev` 指定后端。
-`build` 先运行 TypeScript 检查，再生成 `dist/`。生产部署由 Web 镜像中的 nginx 提供静态文件并转发 API，见 [部署文档](../docs/deployment.md)。
+`build` 先运行 TypeScript 检查，再生成 `dist/`。生产部署由 Web 镜像中的 nginx 提供静态文件并转发 API，见 [部署文档](../documentation/deployment.md)。
 
 ## 修改约定
 
@@ -30,3 +30,9 @@ npm run lint
 基础检查是 `npm run build` 与 `npm run lint`。涉及跳转、分页、窄屏或错误恢复时，补跑
 [离线浏览器回归](../validation/web/README.md)。它以本地固定 API 数据测试构建产物，不会连接生产或真实模型。
 目前 CI 的 Web 关卡执行构建，离线浏览器脚本需单独运行；真实后端与部署验收仍需另做。
+
+## 文档
+
+控制台的页面、路由、组件、`api.ts` 与 i18n 约定记录在
+[管理控制台文档](../documentation/07-platform/console.md)。改前端行为、路由或接口调用时，在同一个 PR 里同步该篇；
+改动 → 文档映射与校验方式见 [文档维护](../documentation/07-platform/doc-maintenance.md)。

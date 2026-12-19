@@ -71,3 +71,25 @@ func TestQueueSampleTimestamp(t *testing.T) {
 		t.Fatalf("采样时间应按分片独立保存，got %v", got)
 	}
 }
+
+func TestIngestCounters(t *testing.T) {
+	m := New(prometheus.NewRegistry())
+	m.Processed("agent", false, 1, time.Millisecond)
+	m.Processed("agent", true, 0, time.Millisecond)
+	m.Failed("decode")
+	m.Failed("poison")
+	m.Failed("process")
+	m.Failed("publish")
+	m.PublishFailed()
+	m.DroppedEvents(3)
+	m.DroppedEvents(0)
+
+	p, d, dec, poi, proc, drop := m.IngestCounters()
+	if p != 2 || d != 1 || dec != 1 || poi != 1 || proc != 1 || drop != 3 {
+		t.Fatalf("摄入计数不对: %d %d %d %d %d %d", p, d, dec, poi, proc, drop)
+	}
+	var nilMetrics *Metrics
+	if p, d, dec, poi, proc, drop := nilMetrics.IngestCounters(); p|d|dec|poi|proc|drop != 0 {
+		t.Fatal("nil Metrics 应返回零值")
+	}
+}

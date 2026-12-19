@@ -1,5 +1,5 @@
 // Package ipdb 离线 IP 归属库：在本地 mmdb 文件里查 AS 号、AS 组织名与国家，不向任何外部服务发送地址。
-// 数据用 DB-IP Lite（CC BY 4.0，展示时须署名并链接 https://db-ip.com），每月更新，见 cmd/ipdb 与 docs/asset-map.md。
+// 数据用 DB-IP Lite（CC BY 4.0，展示时须署名并链接 https://db-ip.com），每月更新，见 cmd/ipdb 与 documentation/06-assets/asset-map.md。
 // 同结构的 GeoLite2-ASN / GeoLite2-Country 改成下面的文件名也能用（许可由使用者自行遵守）。
 package ipdb
 
@@ -61,7 +61,7 @@ func (d *DB) Refresh() {
 	}
 	d.logged = true
 	if !d.Ready() {
-		slog.Info("离线 IP 归属库缺失：公网地址不填 AS / 国家，放入库文件后自动加载（更新方法见 docs/asset-map.md）", "dir", d.Dir)
+		slog.Info("离线 IP 归属库缺失：公网地址不填 AS / 国家，放入库文件后自动加载（更新方法见 documentation/06-assets/asset-map.md）", "dir", d.Dir)
 		return
 	}
 	slog.Info("离线 IP 归属库已加载", "dir", d.Dir, "asn", d.asn.built(), "country", d.country.built())

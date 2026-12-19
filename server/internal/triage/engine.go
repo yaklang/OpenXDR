@@ -211,7 +211,7 @@ func (e *Engine) batch(ctx context.Context) error {
 	return nil
 }
 
-// queue 本轮要研判的 incident，见 docs/detection.md「研判节奏」：
+// queue 本轮要研判的 incident，见 documentation/03-detection/triage.md「队列、冷却与优先级」：
 //   - 新事件（open：还没有可用结论）按最高告警级别与受影响核心资产重要度优先、按等待时长老化提权，同分按创建先后，占多数名额；
 //   - 重研判里升级类（Urgent）不等冷却，普通新证据（Retriage）要距上次研判满 Cooldown；
 //     两类都按上次研判时刻排（刚研判过的排后面），升级类在前，至少留 retriageSlots 个名额，新事件不满时补满；

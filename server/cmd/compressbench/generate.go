@@ -1,4 +1,4 @@
-// 合成数据与 --input 解析。合成画像按 docs/events.md 的字段形态构造：
+// 合成数据与 --input 解析。合成画像按 documentation/01-overview/events.md 的字段形态构造：
 // agent 事件带 raw_json 与真实采集端的信封字段；sensor 只有 FlowRecord。
 // 所有随机都来自 --seed 固定的 PCG，同一 seed 必须逐字节复现。
 package main

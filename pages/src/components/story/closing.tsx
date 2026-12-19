@@ -215,7 +215,7 @@ export function Closing() {
                 <ArrowRight className="ml-2 h-4 w-4" />
               </a>
               <a
-                href={`${REPO}/blob/master/docs/install.md`}
+                href={`${REPO}/blob/master/documentation/install.md`}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center justify-center rounded-full border border-white/20 px-7 py-3 text-sm font-medium text-white transition-colors hover:bg-white/10"
