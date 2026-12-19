@@ -301,3 +301,38 @@ func TestKnownHosts(t *testing.T) {
 		t.Fatalf("应生成 host 与 user 令牌: %q", got)
 	}
 }
+
+// 审查实测漏过的写法：无分隔符口令、UNC 路径、手机号、身份证号、不在旧后缀表里的内网域名。
+func TestScrubGaps(t *testing.T) {
+	p := NewPseudonymizer([]byte("0123456789abcdef0123456789abcdef"))
+	leaks := map[string][]string{
+		"密码是Hunter2 口令 Hunter3":                         {"Hunter2", "Hunter3"},
+		"login with password Hunter2! ok":               {"Hunter2"},
+		"password is S3cret":                            {"S3cret"},
+		`copy \\fileserver\share\财务\工资.xlsx done`:       {"fileserver", "财务", "工资"},
+		`{"path":"\\\\fileserver\\share\\财务\\工资.xlsx"}`: {"fileserver", "财务", "工资"},
+		"手机13812345678，备用 +86 13912345678":              {"13812345678", "13912345678"},
+		"身份证 110101199003074518 已核验":                    {"110101199003074518"},
+		"连 db.svc、node1.openxdr.test 与 nas.intra 失败":    {"db", "openxdr", "nas"},
+	}
+	for in, secrets := range leaks {
+		got, _ := ScrubText(in, p)
+		for _, sec := range secrets {
+			if strings.Contains(got, sec) {
+				t.Errorf("ScrubText(%q) = %q，仍含 %q", in, got, sec)
+			}
+		}
+		if hits := SelfScan(got); len(hits) > 0 {
+			t.Errorf("清洗后自检仍命中 %v: %q", hits, got)
+		}
+		if hits := SelfScan(in); len(hits) == 0 {
+			t.Errorf("原文应被自检拦下: %q", in)
+		}
+	}
+	// 普通日志词不当口令删；JSON 里翻倍的注册表 / 盘符路径不是 UNC
+	for _, in := range []string{"Failed password for root", "密码错误", "密码 错误，请重试", "password authentication failed", `{"path":"HKLM\\Software\\Run"}`} {
+		if got, _ := ScrubText(in, p); got != in || len(SelfScan(got)) > 0 {
+			t.Errorf("不应替换或被自检拦下: %q → %q %v", in, got, SelfScan(got))
+		}
+	}
+}

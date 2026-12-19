@@ -203,9 +203,12 @@ func (s *Service) Preview(ctx context.Context, tiers []string) (*payload.Payload
 	var salt []byte
 	if len(st.SaltSealed) > 0 {
 		salt, err = s.store.openSalt(st.SaltSealed)
-		if err != nil {
-			return nil, err
-		}
+	} else {
+		// 从未开启过还没有安装盐：用一次性随机盐，不用公开的固定开发盐（否则预览里的令牌可被字典反推）
+		salt, err = generateSalt()
+	}
+	if err != nil {
+		return nil, err
 	}
 	p, err := s.build(ctx, st, norm, salt, installID)
 	if err != nil {

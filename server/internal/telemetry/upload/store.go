@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -216,11 +217,25 @@ func validateEndpoint(raw string) error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return errors.New("接收地址必须是 http(s) 链接：" + raw)
 	}
-	host := strings.ToLower(u.Hostname())
-	if host == "169.254.169.254" || host == "100.100.100.200" || host == "metadata.google.internal" {
+	if IsMetadataHost(u.Hostname()) {
 		return errors.New("禁止配置云元数据地址：" + raw)
 	}
 	return nil
+}
+
+// IsMetadataHost 云元数据地址：链路本地段（含 169.254.169.254 与 fe80::/10）、阿里云 100.100.100.200、
+// AWS IPv6 的 fd00:ec2::254 与 metadata.google.internal。
+func IsMetadataHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "metadata.google.internal" {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLinkLocalUnicast() || addr == netip.MustParseAddr("100.100.100.200") || addr == netip.MustParseAddr("fd00:ec2::254")
 }
 
 // generateSalt 生成 32 字节随机安装盐。

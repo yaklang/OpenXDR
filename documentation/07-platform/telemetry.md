@@ -9,10 +9,10 @@ OpenXDR 可选地向项目方（或用户自建）的接收端上传**脱敏后�
 | 原则 | 落地方式 |
 |---|---|
 | 默认关闭 | 未保存过 `settings` 键 `telemetry` 时 `enabled=false`，不采集、不上传、不发任何网络请求 |
-| 用户同意 | 控制台「系统设置 → 匿名遥测」按层勾选，保存即记同意时间与操作者，并随载荷记录文案版本 `consentVersion`（当前 `1`）；当前代码在版本变化时只补默认值、不自动停用，改同意文案时需在发布说明里提示管理员重新确认（`server/internal/telemetry/upload/store.go:132-166`） |
+| 用户同意 | 控制台「系统设置 → 匿名遥测」按层勾选，保存即记同意时间与操作者，并随载荷记录文案版本 `consentVersion`（当前 `1`）；当前代码在版本变化时只补默认值、不自动停用，改同意文案时需在发布说明里提示管理员重新确认（`server/internal/telemetry/upload/store.go:133-167`） |
 | 整装级 + admin | 配置存在 `settings` 表（`server/ent/schema/setting.go`），全安装共用；写接口走 `/api/settings/` 前缀的 admin 门槛（`server/internal/auth/auth.go:47-50`） |
 | 可撤销 | 「撤销并忘记」清空层勾选、重新生成 `installId`、轮换 `installSalt`（`saltVersion+1`），并尽力通知接收端删除该安装的数据；旧令牌全部失效，跨安装不可关联 |
-| 可预览 | 保存前或撤销前可请求 `POST /api/settings/telemetry/preview`，看到**确切载荷 JSON** 与字节数 |
+| 可预览 | 保存前或撤销前可请求 `POST /api/settings/telemetry/preview`，看到**载荷 JSON** 与字节数；字段、层与清洗规则同真实上传，但每次重新构建，`batchId`、时间与抽样当日变化会不同；从未开启过时还没有安装盐，预览用一次性随机盐，令牌值与之后真正上传的不同 |
 | 自建接收端 | 仓库内 `server/cmd/telemetryd` 可独立部署，端点可在控制台或 `TELEMETRY_ENDPOINT` 配置 |
 | 失败不影响主业务 | 采集/上传失败只记 `telemetry_uploads` 与日志，不阻断任何检测、研判、响应 |
 | 拿不准就丢 | 文本样本清洗后过自检；任何一条命中残留敏感模式就**整条丢弃**并计数，绝不带病上传 |
@@ -108,7 +108,7 @@ server/internal/telemetry/upload
 | 字段 | 类型 | 说明 / 来源 |
 |---|---|---|
 | `schemaVersion` | int | `1` |
-| `batchId` | uuid | 幂等键，每次构建随机生成；预览与上传共用一次构建的 `batchId` |
+| `batchId` | uuid | 幂等键，每次构建随机生成；预览与「立即上传」各自构建，`batchId` 不同 |
 | `installId` | uuid | 设置中的安装 ID |
 | `sentAt` | RFC3339 | UTC 发送时刻 |
 | `window.from` / `window.to` | date | 聚合窗口（含首尾） |
@@ -344,18 +344,21 @@ server/internal/telemetry/upload
 | 5 | PEM/PGP 私钥块 | `-----BEGIN ... PRIVATE KEY-----` 至 END（含截断） | `[REDACTED]` | `server/internal/airuntime/trace.go:823` |
 | 6 | Authorization/Cookie | `Authorization:`、`Bearer/Basic <token>`、`Cookie:` | `[REDACTED]` | `server/internal/airuntime/trace.go:825-828` |
 | 7 | 键值口令（含中文） | `password=`、`"secret": "x"`、`DB_PASS=`、`密码：`、`令牌：` | 键 + `[REDACTED]` | `server/internal/airuntime/trace.go:829-830` |
+| 7b | 无分隔符口令 | `密码是/为…`（一律替换）；`密码 `、`口令 `、`password `、`password is ` 后只隔空白时值须含数字或符号（`password for root`、`密码 错误` 不动） | 口令词 + `[REDACTED]` | 新增 |
 | 8 | 命令行口令 | `mysql -p<pass>`、`sshpass -p`、`redis-cli -a`、`curl -u user:pass` | 口令 → `[REDACTED]` | `server/internal/airuntime/trace.go:831-837` |
 | 9 | crypt 口令哈希 | `$1$ $5$ $6$ $y$ $2a/b/y$…` | `[REDACTED]` | `server/internal/airuntime/trace.go:838-840` |
 | 10 | JWT | `eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+` | `<jwt#hex>` | 新增 |
 | 11 | 高熵 token | 长度 ≥24、字符集 `[A-Za-z0-9+/_=-]`、香农熵 ≥3.5 bit/char 且含至少两类字符（排除纯数字版本号、UUID 与 `/` 开头的绝对路径，后者留给规则 20） | `<token#hex>` | 新增 |
 | 12 | UUID | `[0-9a-fA-F]{8}-…-…-…-…` | `<uuid#hex>` | 新增 |
+| 12b | 身份证号、手机号 | 18 位身份证（含出生日期与校验位形态）；`1[3-9]` 开头 11 位手机号，可带 `+86` | `<idcard#hex>`、`<phone#hex>` | 新增 |
 | 13 | 邮箱 | 标准 email 正则 | `<email#hex>` | 新增 |
 | 14 | IPv4 / IPv6 / CIDR | 合法八位组；v6 用 `netip.ParseAddr` 校验；保留 `/prefix` | `<ip#hex>` / `<ip#hex>/24` | 新增 |
 | 15 | URL | `scheme://host[:port]/path[?q]` | `scheme://<host#hex>/<path#hex>`（query 只留参数个数 `?n=<k>`） | 新增 |
-| 16 | FQDN | 至少一个点、TLD 在公开后缀表（`com,net,org,io,cn,ru,xyz,top,info,dev,local,internal,lan,corp,cloud,app,co,uk,de,jp,fr,us,edu,gov,mil,arpa,biz,me,tv,cc,site,online,store,tech,ai,sh` 与 `xn--`） | `<host#hex>.<tld>` | 新增 |
+| 16 | FQDN | 至少一个点、TLD 在公开后缀表（`com,net,org,io,cn,ru,xyz,top,info,dev,local,internal,lan,corp,cloud,app,co,uk,de,jp,fr,us,edu,gov,mil,arpa,biz,me,tv,cc,site,online,store,tech,ai,sh`，内网常用的 `intra,intranet,localdomain,home,svc,test,lab,private,priv,int,office,example,invalid`，与 `xn--`） | `<host#hex>.<tld>` | 新增 |
 | 17 | `user@host` / `sshd: user@pts/0` | 登录日志形态 | `<user#hex>@<host#hex>` / `sshd: <user#hex>@pts/0` | 新增 |
 | 18 | Windows SID | `S-1-\d+(-[\d]+)+` | `<sid#hex>` | 新增 |
 | 19 | `DOMAIN\user` | 反斜杠分隔两段（非路径盘符） | `<domain#hex>\<user#hex>` | 新增 |
+| 20a | UNC 路径 | `\\server\share\…`（eventRaw 整段 JSON 清洗时反斜杠翻倍也认）；先于规则 19，免得 `server\share` 被拆成域账号、后半截路径漏掉 | `<path#hex>` | 新增 |
 | 20 | 绝对路径 | `/...` 或 `X:\...`（含 `/home/<u>`、`/Users/<u>`、`C:\Users\<u>`） | `<path#hex>` | 新增 |
 | 21 | MAC | `([0-9a-f]{2}:){5}[0-9a-f]{2}` | `<mac#hex>` | 新增 |
 | 22 | 哈希/指纹/长 hex | 64 位 hex → `<hash#hex>`；`SHA256:...` → `<keyfp#hex>`；32+ hex → `<hash#hex>` | `<hash#hex>` / `<keyfp#hex>` | 新增 |
@@ -377,6 +380,7 @@ server/internal/telemetry/upload
 | 绝对路径（含用户名段） | `/home/...`、`/Users/...`、`[A-Z]:\\Users\\` |
 | 键值敏感项 | `(?i)(password\|passwd\|secret\|token\|api[_-]?key\|authorization\|cookie\|private[_-]?key)\s*[:=]\s*\S+` 且值非 `***`/`[REDACTED]`/`<...>` |
 | 残留 `user@host` / FQDN | 同清洗正则（兜底） |
+| 无分隔符口令、身份证号、手机号、UNC 路径 | 同规则 7b / 12b / 20a |
 
 整包额外检查（`Validate`）：不含 `installSalt` 原始字节的 base64/hex、不含 `BEGIN CERTIFICATE`、`schemaVersion=1`、层集合 ⊆ 七层、每个 `day` 等于 `window.to`、样本条数不超封顶。
 
@@ -484,7 +488,7 @@ go run ./cmd/telemetryd -addr :8090 -dir ./telemetry-data [-token <bearer>]
   - [ ] 七层独立勾选，载荷只含已勾选层；样本层每类每日 ≤20 条
   - [ ] 模型名原样；`eventRaw` 覆盖 11 类
   - [ ] 撤销后 `installId` 变化、`saltVersion+1`、旧令牌无法与新批关联
-  - [ ] 金丝雀测试通过；预览内容与上传内容一致
+  - [ ] 金丝雀测试通过；预览与上传的字段、层、清洗结果一致（`batchId`、令牌盐见 §1）
   - [ ] `cmd/telemetryd` 可自建接收，幂等与删除可用
   - [ ] 文档（本篇、API、安全、控制台、工具、部署、CHANGELOG）同步
 
