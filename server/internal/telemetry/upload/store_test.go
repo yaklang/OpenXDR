@@ -52,7 +52,7 @@ func TestSettingsJSONShape(t *testing.T) {
 			t.Errorf("Settings JSON 缺 %s: %s", want, raw)
 		}
 	}
-	v := View{Enabled: true, Tiers: []string{"profile"}, TierDefs: payload.Tiers, DefaultEndpoint: DefaultEndpoint}
+	v := View{Enabled: true, Tiers: []string{"profile"}, TierDefs: payload.Tiers, DefaultEndpoint: testEndpoint}
 	vraw := mustJSON(t, v)
 	if strings.Contains(vraw, "salt") && strings.Contains(vraw, "AQID") {
 		t.Errorf("View 不应包含盐: %s", vraw)
@@ -73,8 +73,8 @@ func TestStoreEffectiveEndpoint(t *testing.T) {
 		t.Fatalf("设置地址应优先: %q", got)
 	}
 	s2 := NewStore(nil, nil, "", true)
-	if s2.defaultEndpoint != DefaultEndpoint || !s2.disabledByEnv {
-		t.Fatalf("空默认地址应回落 DefaultEndpoint，且锁定标记保留: %+v", s2)
+	if s2.defaultEndpoint != "" || s2.effectiveEndpoint(Settings{}) != "" || !s2.disabledByEnv {
+		t.Fatalf("不内置接收地址，空默认地址保持为空，且锁定标记保留: %+v", s2)
 	}
 }
 
@@ -381,3 +381,6 @@ func mustJSON(t *testing.T, v any) string {
 
 func sqlNullInt(v int64) sql.NullInt64     { return sql.NullInt64{Int64: v, Valid: true} }
 func sqlNullIntValid(v bool) sql.NullInt64 { return sql.NullInt64{Valid: v} }
+
+// testEndpoint 测试用接收地址：本机 1 号端口必然拒绝连接，上传快速失败。
+const testEndpoint = "http://127.0.0.1:1/v1/batches"

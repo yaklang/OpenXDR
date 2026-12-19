@@ -74,7 +74,7 @@ func TestTelemetrySettings(t *testing.T) {
 	}
 
 	// 无 Vault：GET 显示 vaultAvailable=false；PUT 开启返回 400
-	noVaultStore := upload.NewStore(client, nil, upload.DefaultEndpoint, false)
+	noVaultStore := upload.NewStore(client, nil, "http://127.0.0.1:1/v1/batches", false)
 	noVaultSvc := upload.NewService(noVaultStore, sqlDB, sources)
 	do := serve(noVaultStore, noVaultSvc)
 	if resp, v := do("GET", "/api/settings/telemetry", ""); resp.StatusCode != 200 || v["enabled"] != false || v["vaultAvailable"] != false {
@@ -85,7 +85,7 @@ func TestTelemetrySettings(t *testing.T) {
 	}
 
 	// 有 Vault
-	store := upload.NewStore(client, vault, upload.DefaultEndpoint, false)
+	store := upload.NewStore(client, vault, "http://127.0.0.1:1/v1/batches", false)
 	svc := upload.NewService(store, sqlDB, sources)
 	do = serve(store, svc)
 

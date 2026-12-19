@@ -22,9 +22,6 @@ import (
 	"openxdr/server/internal/telemetry/payload"
 )
 
-// DefaultEndpoint 默认遥测接收地址；可由 TELEMETRY_ENDPOINT 或控制台覆盖。
-const DefaultEndpoint = "https://telemetry.openxdr.dev/v1/batches"
-
 const settingKey = "telemetry"
 const saltBinding = "setting:telemetry:salt"
 const consentVersion = 1
@@ -111,12 +108,10 @@ type Store struct {
 	testSalt     []byte
 }
 
-// NewStore 构造设置存储。defaultEndpoint 通常是 TELEMETRY_ENDPOINT 或 DefaultEndpoint；
+// NewStore 构造设置存储。defaultEndpoint 取 TELEMETRY_ENDPOINT，可以为空：不内置接收地址，
+// 没有可用地址时不能开启（数据只发往部署方明确指定的接收端）；
 // disabledByEnv 为 true 时控制台无法开启（硬关闭）。
 func NewStore(db *ent.Client, vault *hostimport.Vault, defaultEndpoint string, disabledByEnv bool) *Store {
-	if strings.TrimSpace(defaultEndpoint) == "" {
-		defaultEndpoint = DefaultEndpoint
-	}
 	return &Store{
 		db:              db,
 		vault:           vault,
@@ -271,6 +266,9 @@ func (s *Store) Save(ctx context.Context, u Update) (View, error) {
 	endpoint := strings.TrimSpace(u.Endpoint)
 	if err := validateEndpoint(endpoint); err != nil {
 		return View{}, err
+	}
+	if u.Enabled && s.effectiveEndpoint(Settings{Endpoint: endpoint}) == "" {
+		return View{}, errors.New("开启遥测需要接收地址：填写接收地址或配置 TELEMETRY_ENDPOINT")
 	}
 	st, err := s.Load(ctx)
 	if err != nil {

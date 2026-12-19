@@ -352,7 +352,7 @@ func main() {
 	}
 	ver, build, commit := buildInfo()
 	slog.Info("服务端版本信息", "version", ver, "build", build, "commit", commit)
-	telemetryStore := upload.NewStore(client, credentialVault, getenv("TELEMETRY_ENDPOINT", upload.DefaultEndpoint), os.Getenv("TELEMETRY_DISABLED") == "true")
+	telemetryStore := upload.NewStore(client, credentialVault, os.Getenv("TELEMETRY_ENDPOINT"), os.Getenv("TELEMETRY_DISABLED") == "true")
 	telemetrySvc := upload.NewService(telemetryStore, db, upload.Sources{
 		Version: ver, Build: build, Commit: commit, GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH,
 		Deployment: payload.Deployment{

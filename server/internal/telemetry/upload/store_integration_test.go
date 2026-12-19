@@ -46,7 +46,7 @@ func TestStoreSaveLoadSaltForget(t *testing.T) {
 	vault := testVault(t)
 
 	// 无 Vault：开启返回 ErrNoVault
-	noVault := NewStore(client, nil, DefaultEndpoint, false)
+	noVault := NewStore(client, nil, testEndpoint, false)
 	if _, err := noVault.Save(ctx, Update{Enabled: true, Tiers: []string{"profile"}, Actor: "admin"}); !errors.Is(err, ErrNoVault) {
 		t.Fatalf("无 Vault 开启应返回 ErrNoVault，得到 %v", err)
 	}
@@ -56,7 +56,7 @@ func TestStoreSaveLoadSaltForget(t *testing.T) {
 	}
 
 	// 环境变量锁定：开启返回 ErrLocked，View.LockedByEnv=true
-	locked := NewStore(client, vault, DefaultEndpoint, true)
+	locked := NewStore(client, vault, testEndpoint, true)
 	lv, err := locked.View(ctx)
 	if err != nil || !lv.LockedByEnv {
 		t.Fatalf("锁定视图不对: %+v %v", lv, err)
@@ -65,7 +65,16 @@ func TestStoreSaveLoadSaltForget(t *testing.T) {
 		t.Fatalf("锁定时应返回 ErrLocked，得到 %v", err)
 	}
 
-	store := NewStore(client, vault, DefaultEndpoint, false)
+	// 不内置接收地址：没有 TELEMETRY_ENDPOINT 也没填地址时不能开启
+	noEndpoint := NewStore(client, vault, "", false)
+	if _, err := noEndpoint.Save(ctx, Update{Enabled: true, Tiers: []string{"profile"}, Actor: "admin"}); err == nil || !strings.HasPrefix(err.Error(), "开启遥测") {
+		t.Fatalf("没有接收地址时应拒绝开启，得到 %v", err)
+	}
+	if v, err := noEndpoint.View(ctx); err != nil || v.Enabled {
+		t.Fatalf("拒绝开启后不应落库为开启: %+v %v", v, err)
+	}
+
+	store := NewStore(client, vault, testEndpoint, false)
 	svc := NewService(store, sqlDB, testSources())
 	_ = svc
 
@@ -81,7 +90,7 @@ func TestStoreSaveLoadSaltForget(t *testing.T) {
 	if strings.Join(v.Tiers, ",") != "profile,detection" {
 		t.Fatalf("层应按固定顺序: %v", v.Tiers)
 	}
-	if len(v.TierDefs) != len(payload.Tiers) || v.DefaultEndpoint != DefaultEndpoint {
+	if len(v.TierDefs) != len(payload.Tiers) || v.DefaultEndpoint != testEndpoint {
 		t.Fatalf("视图应含层定义与默认地址: %+v", v)
 	}
 	installID := v.InstallID
@@ -134,7 +143,7 @@ VALUES ('6d1e4a2c-1b2c-4d5e-8f90-123456789abc', '2026-12-16', '2026-12-16', $1, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if oldID != installID || endpoint != DefaultEndpoint {
+	if oldID != installID || endpoint != testEndpoint {
 		t.Fatalf("Forget 应返回旧 installId 与生效 endpoint: %q %q", oldID, endpoint)
 	}
 	if fv.Enabled || len(fv.Tiers) != 0 || fv.InstallID == installID || fv.InstallID == "" || fv.SaltVersion != 2 {
@@ -174,14 +183,14 @@ func TestStoreDefaultViewWithoutRow(t *testing.T) {
 	if err := EnsureSchema(ctx, sqlDB); err != nil {
 		t.Fatal(err)
 	}
-	store := NewStore(client, testVault(t), DefaultEndpoint, false)
+	store := NewStore(client, testVault(t), testEndpoint, false)
 	store.attachDB(sqlDB)
 	v, err := store.View(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if v.Enabled || v.InstallID != "" || v.SaltVersion != 0 || len(v.Uploads) != 0 || v.LastUpload != nil ||
-		v.EffectiveEndpoint != DefaultEndpoint || !v.VaultAvailable || v.LockedByEnv {
+		v.EffectiveEndpoint != testEndpoint || !v.VaultAvailable || v.LockedByEnv {
 		t.Fatalf("默认视图不对: %+v", v)
 	}
 	salt, err := store.Salt(ctx)
@@ -196,7 +205,7 @@ func TestUploadWritesTelemetryUploads(t *testing.T) {
 	if err := EnsureSchema(ctx, sqlDB); err != nil {
 		t.Fatal(err)
 	}
-	store := NewStore(client, testVault(t), DefaultEndpoint, false)
+	store := NewStore(client, testVault(t), testEndpoint, false)
 	svc := NewService(store, sqlDB, testSources())
 	if _, err := store.Save(ctx, Update{Enabled: true, Tiers: []string{"profile"}, Actor: "admin"}); err != nil {
 		t.Fatal(err)
@@ -206,7 +215,7 @@ func TestUploadWritesTelemetryUploads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Status != "failed" { // DefaultEndpoint 未指向本地，应记录失败
+	if rec.Status != "failed" { // 测试地址拒绝连接，应记录失败
 		t.Fatalf("默认地址不可达应记 failed: %+v", rec)
 	}
 	var status string

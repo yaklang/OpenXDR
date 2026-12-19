@@ -48,7 +48,7 @@ func setupCollectFixture(t *testing.T) (*Service, *Store, context.Context, time.
 	}
 	seedYesterday(t, ctx, client, day)
 
-	store := NewStore(client, testVault(t), DefaultEndpoint, false)
+	store := NewStore(client, testVault(t), testEndpoint, false)
 	allTiers := make([]string, 0, len(payload.Tiers))
 	for _, d := range payload.Tiers {
 		allTiers = append(allTiers, d.Key)
@@ -427,7 +427,7 @@ func TestCollectSampleCap20(t *testing.T) {
 			SetCount(1).SetDetail("detail for alice at /home/alice/x").SaveX(ctx)
 	}
 	// 25 条不同 eventRaw class 1007 也应封顶 20
-	store := NewStore(client, testVault(t), DefaultEndpoint, false)
+	store := NewStore(client, testVault(t), testEndpoint, false)
 	store.attachDB(sqlDB)
 	svc := NewService(store, sqlDB, testSources())
 	svc.src.Rules = sigma.LoadDir(t.TempDir())

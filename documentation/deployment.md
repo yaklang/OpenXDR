@@ -331,7 +331,7 @@ server 全部通过环境变量配置，均有默认值；控制台可改项保�
 | `DECEPTION_ENABLED` / `DECOY_DIST_DIR` | 空（控制台默认关）/ 镜像 `/opt/openxdr/decoy-dist` | 诱饵全局开关（非空锁定）与安装包目录 | `server/main.go:348`、`server/main.go:1414` |
 | `WEBHOOK_URL` / `WEBHOOK_FORMAT` / `WEBHOOK_LINK_BASE` / `WEBHOOK_MIN_SEVERITY` | 空 / `generic` / 空 / `0` | 通知默认值；控制台保存后覆盖 | `server/main.go:971-974` |
 | `WEBHOOK_INTERVAL_SECONDS` / `NOTIFY_TRIAGE_WAIT_MINUTES` | `30` / `max(30, 2*AI_TIMEOUT_SECONDS/60)` | 通知投递周期与等研判上限 | `server/main.go:980-985` |
-| `TELEMETRY_ENDPOINT` / `TELEMETRY_INTERVAL_SECONDS` / `TELEMETRY_DISABLED` | `https://telemetry.openxdr.dev/v1/batches` / `600` / `false` | 匿名遥测默认接收地址（控制台可覆盖）、leader 上传循环间隔、`true` 时硬关闭；开启需 `HOST_CREDENTIAL_KEY` 加密假名盐（默认关，见 [匿名使用遥测](07-platform/telemetry.md)） | 见 [匿名使用遥测](07-platform/telemetry.md) |
+| `TELEMETRY_ENDPOINT` / `TELEMETRY_INTERVAL_SECONDS` / `TELEMETRY_DISABLED` | 空 / `600` / `false` | 匿名遥测接收地址（控制台可覆盖；不内置，都为空时不能开启）、leader 上传循环间隔、`true` 时硬关闭；开启需 `HOST_CREDENTIAL_KEY` 加密假名盐（默认关，见 [匿名使用遥测](07-platform/telemetry.md)） | 见 [匿名使用遥测](07-platform/telemetry.md) |
 | `OPENXDR_VERSION` | 空 | 版本兜底（镜像构建用 `-ldflags -X main.version` 注入，遥测 `server.version` 来源） | 见 [匿名使用遥测](07-platform/telemetry.md) |
 | `SYSLOG_ADDR` / `SYSLOG_TRUSTED_RELAYS` | 空 | syslog 监听地址与受信转发器 | `server/main.go:1156-1163` |
 | `INTEGRATION_WEBHOOK_ALLOW` | 空（用控制台） | 内网推送放行清单锁定值 | `server/main.go:393` |

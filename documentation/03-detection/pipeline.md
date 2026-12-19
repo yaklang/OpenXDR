@@ -462,7 +462,7 @@
 | `CHANGE_SYNC_INTERVAL_SECONDS` | `300`（最小 30） | 外部变更源同步周期（`server/main.go:401`） |
 | `VULN_SYNC_HOURS` / `VULN_OSV_URL` / `VULN_DIR` | `24` / `vuln.DefaultBaseURL` / 空 | 软件漏洞 OSV 同步（`server/main.go:1405-1407`） |
 | `ADMIN_PASSWORD` | 空（随机生成打印一次） | 初始 admin 密码（`server/internal/auth/auth.go:153`） |
-| `TELEMETRY_ENDPOINT` / `TELEMETRY_INTERVAL_SECONDS` / `TELEMETRY_DISABLED` | 默认接收地址 / `600` / 空（仅 `"true"` 锁定） | 匿名遥测默认接收地址（控制台可覆盖）、leader 上传循环间隔、`true` 时硬关闭（`server/main.go:355`、`server/internal/telemetry/upload/service.go:67`、`server/internal/telemetry/upload/store.go:25`）；详见 [匿名使用遥测](../07-platform/telemetry.md) |
+| `TELEMETRY_ENDPOINT` / `TELEMETRY_INTERVAL_SECONDS` / `TELEMETRY_DISABLED` | 空 / `600` / 空（仅 `"true"` 锁定） | 匿名遥测接收地址（控制台可覆盖；不内置，都为空时不能开启）、leader 上传循环间隔、`true` 时硬关闭（`server/main.go:355`、`server/internal/telemetry/upload/service.go:67`、`server/internal/telemetry/upload/store.go:114`）；详见 [匿名使用遥测](../07-platform/telemetry.md) |
 
 采集端环境变量见 [端点采集 agent](../02-collection/agent.md) 与 [流量探针 sensor](../02-collection/sensor.md)；日志接入配置见 [部署与使用手册](../deployment.md#日志接入)。
 

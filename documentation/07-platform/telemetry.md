@@ -62,7 +62,7 @@ server/internal/telemetry/upload
 |---|---|---|
 | `enabled` | bool | 总开关；默认 `false` |
 | `tiers` | string[] | 勾选的层，必须是 §1 七层子集；`enabled=true` 时至少一层 |
-| `endpoint` | string | 接收地址；空用 `TELEMETRY_ENDPOINT`，再空用默认 `https://telemetry.openxdr.dev/v1/batches` |
+| `endpoint` | string | 接收地址；空用 `TELEMETRY_ENDPOINT`。不内置接收地址，两者都为空时拒绝开启 |
 | `installId` | uuid | 安装随机 ID；首次保存时生成，撤销后重新生成 |
 | `saltVersion` | int | 假名盐版本；初始 1，每次撤销 +1 |
 | `saltSealed` | []byte | 32 字节 `installSalt` 经 `HOST_CREDENTIAL_KEY` 的 AES-256-GCM Vault 封装（`server/internal/hostimport/vault.go:21`、`server/internal/hostimport/vault.go:59`，AAD 绑定 `"setting:telemetry:salt"`）；**永不上传** |
@@ -409,7 +409,7 @@ CREATE INDEX IF NOT EXISTS telemetry_uploads_sent_at ON telemetry_uploads(sent_a
 ```
 
 - 上传：`POST <endpoint>`，`Content-Type: application/json`，`Content-Encoding: gzip`，`X-OpenXDR-Install: <installId>`，`X-OpenXDR-Schema: 1`，超时 30 秒；2xx 记 `sent`，非 2xx/网络错误记 `failed` 并保留 `error`（截 500 字节，不含响应体全文）。`Run` 每 10 分钟：若 `enabled` 且昨日在 `telemetry_uploads` 无 `sent` 记录则构建上传；同一天失败不反复狂刷（间隔 ≥10 分钟由循环自然保证）。
-- 环境变量：`TELEMETRY_ENDPOINT`（默认 `https://telemetry.openxdr.dev/v1/batches`）、`TELEMETRY_INTERVAL_SECONDS`（默认 600）、`TELEMETRY_DISABLED=true`（硬关闭：即使控制台开启也不上传，`GET` 显示 `lockedByEnv=true`）。`OPENXDR_VERSION` 作为版本兜底。
+- 环境变量：`TELEMETRY_ENDPOINT`（默认空；不内置接收地址，控制台也没填时不能开启）、`TELEMETRY_INTERVAL_SECONDS`（默认 600）、`TELEMETRY_DISABLED=true`（硬关闭：即使控制台开启也不上传，`GET` 显示 `lockedByEnv=true`）。`OPENXDR_VERSION` 作为版本兜底。
 
 ## 8. 接收端 `server/cmd/telemetryd`
 
@@ -452,7 +452,7 @@ go run ./cmd/telemetryd -addr :8090 -dir ./telemetry-data [-token <bearer>]
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
-| `TELEMETRY_ENDPOINT` | `https://telemetry.openxdr.dev/v1/batches` | 默认接收地址（控制台可覆盖） |
+| `TELEMETRY_ENDPOINT` | 空 | 接收地址（控制台可覆盖）；不内置，都为空时不能开启 |
 | `TELEMETRY_INTERVAL_SECONDS` | `600` | leader 上传循环间隔 |
 | `TELEMETRY_DISABLED` | `false` | `true` 时硬关闭，控制台无法开启 |
 | `OPENXDR_VERSION` | 空 | 版本兜底（镜像构建用 `-ldflags -X main.version` 注入） |
