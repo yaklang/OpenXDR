@@ -9,9 +9,9 @@
 ### 1.1 适用范围
 
 - **只有 `kind=exec` 走闸门**。`kill_process`、`isolate_host`、`block_network`、`quarantine_file` 等处置动作由 `hub.Issue` 直接下发（`server/internal/api/commands.go:170-184`）；exec 在 API 层转交 `gate.Issue`（`server/internal/api/commands.go:181`）。
-- 发起来源只有两种，由平台入口固定、不从客户端或模型参数读取：`human`（REST 控制台）与 `ai`（Copilot、定时任务、自治待办、端点取证、异步提议）。`server/internal/commandgate/gate.go:144-146` 拒绝其它值。
-- `server/main.go:1313` 构造唯一的 `commandgate.Gate`（挂在 `agentchat.Service` 上），并把 `ApprovalTimeout` 设为 `PI_APPROVAL_TIMEOUT_SECONDS`（默认 600 秒）。`api.Handler` 直接复用这个 `chat.Gate`（`server/internal/api/api.go:135-144`），因此 REST 人工 exec 与 AI exec 共享同一套名单、审批与审计。
-- 闸门依赖 `Hub.Enabled`（`RESPONSE_ENABLED=true`，`server/main.go:213`）：关闭时 `Issue` 直接返回「响应能力未启用」（`server/internal/commandgate/gate.go:193-195`）；AI 侧会提前在系统提示里说明 exec 不可用（`server/internal/agentchat/service.go:848-861`）。真正下发前还要求配置 `COMMAND_SIGNING_KEY_FILE`（`server/main.go:1661`）。
+- 发起来源只有两种，由平台入口固定、不从客户端或模型参数读取：`human`（REST 控制台）与 `ai`（Copilot、定时任务、自治待办、端点取证、异步提议）。`server/internal/commandgate/gate.go:145-147` 拒绝其它值。
+- `server/main.go:1326` 构造唯一的 `commandgate.Gate`（挂在 `agentchat.Service` 上），并把 `ApprovalTimeout` 设为 `PI_APPROVAL_TIMEOUT_SECONDS`（默认 600 秒）。`api.Handler` 直接复用这个 `chat.Gate`（`server/internal/api/api.go:135-144`），因此 REST 人工 exec 与 AI exec 共享同一套名单、审批与审计。
+- 闸门依赖 `Hub.Enabled`（`RESPONSE_ENABLED=true`，`server/main.go:213`）：关闭时 `Issue` 直接返回「响应能力未启用」（`server/internal/commandgate/gate.go:194-196`）；AI 侧会提前在系统提示里说明 exec 不可用（`server/internal/agentchat/service.go:849-862`）。真正下发前还要求配置 `COMMAND_SIGNING_KEY_FILE`（`server/main.go:1674`）。
 
 ### 1.2 处理流程
 
@@ -35,20 +35,20 @@ AI exec 工具 / 定时任务 / 取证   ─┤→ Gate.Issue
                                   │  11. defer 审计 exec_issued / exec_denied / exec_unknown
 ```
 
-`Gate.Issue` 的 defer 审计使用 3 秒超时上下文；若命令可能已下发而审计回写失败，返回「禁止自动重试」错误（`server/internal/commandgate/gate.go:165-183`）。
+`Gate.Issue` 的 defer 审计使用 3 秒超时上下文；若命令可能已下发而审计回写失败，返回「禁止自动重试」错误（`server/internal/commandgate/gate.go:166-184`）。
 
 ### 1.3 关键常量与入口
 
 | 项 | 值 / 位置 | 说明 |
 |---|---|---|
-| 命令来源 | `ai` / `human` | `server/internal/commandgate/gate.go:144` |
-| 命令长度 | 1–32768 字符 | `server/internal/commandgate/gate.go:147-149`；`Propose` 同限（`server/internal/commandgate/gate.go:379-381`） |
-| 命令超时 | ≤ 300000 ms | `server/internal/commandgate/gate.go:150-152` |
-| 系统身份名 | `system` | `SystemActor`，`server/internal/commandgate/gate.go:51` |
+| 命令来源 | `ai` / `human` | `server/internal/commandgate/gate.go:145` |
+| 命令长度 | 1–32768 字符 | `server/internal/commandgate/gate.go:148-150`；`Propose` 同限（`server/internal/commandgate/gate.go:383-385`） |
+| 命令超时 | ≤ 300000 ms | `server/internal/commandgate/gate.go:151-153` |
+| 系统身份名 | `system` | `SystemActor`，`server/internal/commandgate/gate.go:52` |
 | AI 审计员名 | `ai-reviewer` | `ReviewerActor`，`server/internal/commandgate/review.go:15` |
-| 人工审批默认等待 | 10 分钟 | `server/internal/commandgate/gate.go:240-242`；环境变量默认 600 秒（`server/main.go:1313`） |
+| 人工审批默认等待 | 10 分钟 | `server/internal/commandgate/gate.go:244-246`；环境变量默认 600 秒（`server/main.go:1326`） |
 | AI 评审超时 | 2 分钟 | `server/internal/commandgate/review.go:22` |
-| 名单匹配 | 非锚定正则，长度 1–4096 | `server/internal/commandgate/gate.go:55-64` |
+| 名单匹配 | 非锚定正则，长度 1–4096 | `server/internal/commandgate/gate.go:56-65` |
 | 未落定写窗口 | 24 小时 | `server/internal/commandgate/unsettled.go:14` |
 | 飞书回退等待 | 30 秒 | `server/internal/feishuapproval/notify.go:17` |
 
@@ -56,25 +56,25 @@ AI exec 工具 / 定时任务 / 取证   ─┤→ Gate.Issue
 
 ### 2.1 身份与组权限（authorize）
 
-`Gate.authorize`（`server/internal/commandgate/gate.go:68-101`）在等待前后各执行一次（`server/internal/commandgate/gate.go:184`、`server/internal/commandgate/gate.go:218`），防止等待期间主机转组或成员权限变化后仍放行：
+`Gate.authorize`（`server/internal/commandgate/gate.go:69-102`）在等待前后各执行一次（`server/internal/commandgate/gate.go:185`、`server/internal/commandgate/gate.go:219`），防止等待期间主机转组或成员权限变化后仍放行：
 
 | 检查 | 规则 |
 |---|---|
-| 用户发起 | 用户存在；`auth.Allowed(auth.GroupRole(...), "analyst")`，即组内 analyst / admin（`server/internal/commandgate/gate.go:75-82`；角色判定见 `server/internal/auth/auth.go:117-131`） |
-| 系统身份 | `System=true` 时必须绑定 `SessionID`（`server/internal/commandgate/gate.go:70-73`）；用户名不允许取 `system` |
-| 资产归属 | 资产必须存在且 `asset.GroupID == req.GroupID`（`server/internal/commandgate/gate.go:84-87`） |
-| 会话一致性 | 指定会话时：会话同组、`Initiator == actor`、`req.System == (session.Kind == "task")`（`server/internal/commandgate/gate.go:88-92`） |
-| 会话存活 | 状态 `running`、未请求取消、`RunExpiresAt` / `RunDeadlineAt` 未过期（`server/internal/commandgate/gate.go:93-98`） |
+| 用户发起 | 用户存在；`auth.Allowed(auth.GroupRole(...), "analyst")`，即组内 analyst / admin（`server/internal/commandgate/gate.go:76-83`；角色判定见 `server/internal/auth/auth.go:117-131`） |
+| 系统身份 | `System=true` 时必须绑定 `SessionID`（`server/internal/commandgate/gate.go:71-74`）；用户名不允许取 `system` |
+| 资产归属 | 资产必须存在且 `asset.GroupID == req.GroupID`（`server/internal/commandgate/gate.go:85-88`） |
+| 会话一致性 | 指定会话时：会话同组、`Initiator == actor`、`req.System == (session.Kind == "task")`（`server/internal/commandgate/gate.go:89-93`） |
+| 会话存活 | 状态 `running`、未请求取消、`RunExpiresAt` / `RunDeadlineAt` 未过期（`server/internal/commandgate/gate.go:94-99`） |
 
 API 层还要求 exec 资产已归组（否则 409）且用户已认证（`server/internal/api/commands.go:170-180`）；命令策略与审批列表要求组内 admin（`server/internal/api/commandpolicy.go:36,56,92,113,147`）。
 
 ### 2.2 名单模型与匹配
 
 - 表 `command_policies`（`server/ent/schema/commandpolicy.go:11-24`）：`group_id`、`origin`（`ai`/`human`）、`mode`（枚举 `allow`/`deny`，但闸门只接受 `deny`）、`pattern`，索引 `(group_id, origin)`。
-- 匹配按 `(GroupID, Origin)` 查询本组该来源的名单（`server/internal/commandgate/gate.go:104-108`）。任一条命中即需要审批；任一 mode 非 `deny` 直接报错「名单模式无效：只支持 deny」（`server/internal/commandgate/gate.go:116-118`）。
-- `Search` 在**整条命令**上做非锚定正则搜索，`x && rm -rf /` 这类拼接也会命中（`server/internal/commandgate/gate.go:53-64`）。
-- 为防引号、续行、反斜杠与路径噪音绕过，除原命令外还尝试三个规范化变体（`server/internal/commandgate/gate.go:110-137`）：`unquoteWordBypass(cmd, true)`、`collapseSlashNoise(...)`、`unquoteWordBypass(cmd, false)`（保留反斜杠以免破坏 Windows 路径）。规范化实现见 `server/internal/commandgate/review.go:64-136`。
-- 人工与 AI 同一语义：命中本组对应来源的任一高风险名单就等审批，否则直接执行（`server/internal/commandgate/gate.go:103`）。
+- 匹配按 `(GroupID, Origin)` 查询本组该来源的名单（`server/internal/commandgate/gate.go:105-109`）。任一条命中即需要审批；任一 mode 非 `deny` 直接报错「名单模式无效：只支持 deny」（`server/internal/commandgate/gate.go:117-119`）。
+- `Search` 在**整条命令**上做非锚定正则搜索，`x && rm -rf /` 这类拼接也会命中（`server/internal/commandgate/gate.go:54-65`）。
+- 为防引号、续行、反斜杠与路径噪音绕过，除原命令外还尝试三个规范化变体（`server/internal/commandgate/gate.go:111-138`）：`unquoteWordBypass(cmd, true)`、`collapseSlashNoise(...)`、`unquoteWordBypass(cmd, false)`（保留反斜杠以免破坏 Windows 路径）。规范化实现见 `server/internal/commandgate/review.go:64-136`。
+- 人工与 AI 同一语义：命中本组对应来源的任一高风险名单就等审批，否则直接执行（`server/internal/commandgate/gate.go:104`）。
 
 ### 2.3 默认 AI 高风险名单
 
@@ -109,7 +109,7 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 ### 3.1 语义
 
-`hardDeny`（`server/internal/commandgate/review.go:26-57`）是「平台自身或毁掉证据」的操作：**仅当 `Origin=ai` 时生效**，命中即拒绝，不创建审批、不送 AI 审计员（`server/internal/commandgate/gate.go:190-192`）；人工发起的命令不受此清单限制，仍按名单与审批处理。错误文案明确要求模型「不要换写法重试，确有必要在回复里说明，由人处理」。
+`hardDeny`（`server/internal/commandgate/review.go:26-57`）是「平台自身或毁掉证据」的操作：**仅当 `Origin=ai` 时生效**，命中即拒绝，不创建审批、不送 AI 审计员（`server/internal/commandgate/gate.go:191-193`）；人工发起的命令不受此清单限制，仍按名单与审批处理。错误文案明确要求模型「不要换写法重试，确有必要在回复里说明，由人处理」。
 
 匹配前对命令做同样的引号/转义/重复斜杠规范化，逐变体匹配（`server/internal/commandgate/review.go:139-157`）。`hardDeny` 的类别：
 
@@ -126,7 +126,7 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 ### 3.2 内部例外（有限修复）
 
-`AuthorizedRepair` 只由服务端在成功预留有限修复后设置（`server/internal/commandgate/gate.go:44-47`）。`authorizedReclaim` 的成立条件为：`AuthorizedRepair && BeforeIssue != nil && System && SessionID != nil && repaircmd.Parse(cmd)` 命中（`server/internal/commandgate/gate.go:188-189`）。`repaircmd.Parse` 只认封闭的磁盘回收模板（`server/internal/repaircmd/reclaim.go:13-14,190-201`），因此内部例外只放行 `find -- <授权目录> -xdev -type f -mtime +N -delete` 这类受保护路径删除；普通 AI exec 仍硬拒绝。例外不跳过组权限、名单/审批、`RESPONSE_ENABLED`、指令签名与下发前复核（`server/internal/repairpolicy/README.md:93-95`）。
+`AuthorizedRepair` 只由服务端在成功预留有限修复后设置（`server/internal/commandgate/gate.go:45-48`）。`authorizedReclaim` 的成立条件为：`AuthorizedRepair && BeforeIssue != nil && System && SessionID != nil && repaircmd.Parse(cmd)` 命中（`server/internal/commandgate/gate.go:189-190`）。`repaircmd.Parse` 只认封闭的磁盘回收模板（`server/internal/repaircmd/reclaim.go:13-14,190-201`），因此内部例外只放行 `find -- <授权目录> -xdev -type f -mtime +N -delete` 这类受保护路径删除；普通 AI exec 仍硬拒绝。例外不跳过组权限、名单/审批、`RESPONSE_ENABLED`、指令签名与下发前复核（`server/internal/repairpolicy/README.md:93-95`）。
 
 ## 4. 只读判定、自动批准与冷却
 
@@ -142,7 +142,7 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 ### 4.2 定时任务只读自动批准
 
-仅在**已命中名单**且满足 `req.System && linux && ReadOnly(cmd)` 时，`Issue` 选择 `autoApprove`（`server/internal/commandgate/gate.go:208-209`）。它仍写入一条审批记录：`status=consumed`、`decided_by=system`、`expires_at=now`，并写审计 `approval_auto`「定时任务只读命令自动批准」（`server/internal/commandgate/gate.go:310-330`）。`PreferReviewer` 优先级更高：命中高风险名单时优先交 AI 审计员，未配置审计员则直接拒绝，不走自动放行或人工等待（`server/internal/commandgate/gate.go:203-207`；端点取证使用此路径，`server/internal/agentchat/endpoint_evidence.go:159-165`）。
+仅在**已命中名单**且满足 `req.System && linux && ReadOnly(cmd)` 时，`Issue` 选择 `autoApprove`（`server/internal/commandgate/gate.go:209-210`）。它仍写入一条审批记录：`status=consumed`、`decided_by=system`、`expires_at=now`，并写审计 `approval_auto`「定时任务只读命令自动批准」（`server/internal/commandgate/gate.go:314-334`）。`PreferReviewer` 优先级更高：命中高风险名单时优先交 AI 审计员，未配置审计员则直接拒绝，不走自动放行或人工等待（`server/internal/commandgate/gate.go:204-208`；端点取证使用此路径，`server/internal/agentchat/endpoint_evidence.go:159-165`）。
 
 ### 4.3 冷却与未落定写操作
 
@@ -158,7 +158,7 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 ### 5.1 何时触发与身份
 
-AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当场评审，不再等组管理员（`server/internal/commandgate/gate.go:210-211`；`server/main.go:1323-1327` 注入 `chat.Gate.Reviewer`）。`PreferReviewer` 时同样走评审（`server/internal/commandgate/gate.go:203-207`）。人工发起且未设 `PreferReviewer` 的命令照旧等组管理员。
+AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当场评审，不再等组管理员（`server/internal/commandgate/gate.go:211-212`；`server/main.go:1336-1340` 注入 `chat.Gate.Reviewer`）。`PreferReviewer` 时同样走评审（`server/internal/commandgate/gate.go:204-208`）。人工发起且未设 `PreferReviewer` 的命令照旧等组管理员。
 
 ### 5.2 模型来源与调用
 
@@ -189,30 +189,30 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 ### 6.1 等待与状态机
 
-`Gate.await`（`server/internal/commandgate/gate.go:235-302`）创建 `approvals` 记录并阻塞等待：
+`Gate.await`（`server/internal/commandgate/gate.go:236-306`）创建 `approvals` 记录并阻塞等待：
 
-- 有效期 `ttl`：`req.ApprovalTimeout > 0` 时用它（定时任务按任务配置，`server/internal/commandgate/gate.go:40-41`），否则用 `Gate.ApprovalTimeout`（`PI_APPROVAL_TIMEOUT_SECONDS`，默认 600 秒），仍 ≤0 时回退 10 分钟；若上下文 deadline 更早则取更早值（`server/internal/commandgate/gate.go:236-246`）。
-- 记录字段：`group_id`、`session_id`（可空）、`asset_id`、`requested_by`（用户名或 `system`）、`origin`、`cmd`、`timeout_ms`、`expires_at`、`status`（`server/ent/schema/commandpolicy.go:26-45`）。创建后向组管理员推通知（`/approvals`，命令截断 300 字符，5 秒超时，失败只记日志，`server/internal/commandgate/gate.go:253,341-367`）。
-- 每 250ms 轮询状态（`server/internal/commandgate/gate.go:263-301`）：
-  - `approved` → 原子 `approved → consumed` 且 `expires_at > now`；影响行数不为 1 则返回「审批已过期或已消费」（`server/internal/commandgate/gate.go:279-288`）。
-  - `rejected` → 拒绝；AI 来源提示「管理员没有批准…不要换写法重复同一操作」，人工来源提示「审批未通过，命令未执行」（`server/internal/commandgate/gate.go:292-296`）。
-  - 到期 → 返回 pending 文案；AI 来源特别说明「仍在等待组管理员批准（已通知），暂未执行…」（`server/internal/commandgate/gate.go:332-339`）。
-  - 退出时 defer 把仍为 `pending/approved` 的记录改为 `cancelled`（已过期则 `expired`），使用 3 秒独立上下文（`server/internal/commandgate/gate.go:254-262`）。
+- 有效期 `ttl`：`req.ApprovalTimeout > 0` 时用它（定时任务按任务配置，`server/internal/commandgate/gate.go:41-42`），否则用 `Gate.ApprovalTimeout`（`PI_APPROVAL_TIMEOUT_SECONDS`，默认 600 秒），仍 ≤0 时回退 10 分钟；若上下文 deadline 更早则取更早值（`server/internal/commandgate/gate.go:237-250`）。
+- 记录字段：`group_id`、`session_id`（可空）、`asset_id`、`requested_by`（用户名或 `system`）、`origin`、`cmd`、`timeout_ms`、`expires_at`、`status`（`server/ent/schema/commandpolicy.go:26-45`）。创建后向组管理员推通知（`/approvals`，命令截断 300 字符，5 秒超时，失败只记日志，`server/internal/commandgate/gate.go:257,341-367`）。
+- 每 250ms 轮询状态（`server/internal/commandgate/gate.go:267-305`）：
+  - `approved` → 原子 `approved → consumed` 且 `expires_at > now`；影响行数不为 1 则返回「审批已过期或已消费」（`server/internal/commandgate/gate.go:283-292`）。
+  - `rejected` → 拒绝；AI 来源提示「管理员没有批准…不要换写法重复同一操作」，人工来源提示「审批未通过，命令未执行」（`server/internal/commandgate/gate.go:296-300`）。
+  - 到期 → 返回 pending 文案；AI 来源特别说明「仍在等待组管理员批准（已通知），暂未执行…」（`server/internal/commandgate/gate.go:336-343`）。
+  - 退出时 defer 把仍为 `pending/approved` 的记录改为 `cancelled`（已过期则 `expired`），使用 3 秒独立上下文（`server/internal/commandgate/gate.go:258-266`）。
 
 状态枚举：`pending`、`approved`、`rejected`、`expired`、`cancelled`、`consumed`（`server/ent/schema/commandpolicy.go:39`）。批准被消费一次后不能复用；重新提交会创建新的审批记录。
 
 ### 6.2 组管理员决定
 
-`Gate.Decide`（`server/internal/commandgate/gate.go:427-503`）：
+`Gate.Decide`（`server/internal/commandgate/gate.go:431-507`）：
 
-1. 只有组内 admin 可审批（`server/internal/commandgate/gate.go:432-434`；全局 admin 自动视为组 admin，`server/internal/auth/auth.go:120-123`）。
-2. 在事务中执行 CAS：`status=pending` 且 `expires_at > now` 才可改为 `approved`（普通）或 `rejected`；异步提议批准时直接置 `consumed`（`server/internal/commandgate/gate.go:444-464`）。并发决定只有一个成功，否则返回「审批已结束或已过期」。
-3. 审计 `approval_decided`，detail 为最终状态；来源取 `ViaChannel` 标记，默认 `server`（`server/internal/commandgate/gate.go:465-471`、`server/internal/commandgate/gate.go:369-374`）。
-4. 异步提议（`async=true`）批准后当场校验 `Hub.Enabled` 与资产归组，并调用 `Hub.IssueExec` 下发，再写 `exec_issued/exec_denied/exec_unknown` 审计（`server/internal/commandgate/gate.go:435-443,475-502`）。
+1. 只有组内 admin 可审批（`server/internal/commandgate/gate.go:436-438`；全局 admin 自动视为组 admin，`server/internal/auth/auth.go:120-123`）。
+2. 在事务中执行 CAS：`status=pending` 且 `expires_at > now` 才可改为 `approved`（普通）或 `rejected`；异步提议批准时直接置 `consumed`（`server/internal/commandgate/gate.go:448-468`）。并发决定只有一个成功，否则返回「审批已结束或已过期」。
+3. 审计 `approval_decided`，detail 为最终状态；来源取 `ViaChannel` 标记，默认 `server`（`server/internal/commandgate/gate.go:469-475`、`server/internal/commandgate/gate.go:373-378`）。
+4. 异步提议（`async=true`）批准后当场校验 `Hub.Enabled` 与资产归组，并调用 `Hub.IssueExec` 下发，再写 `exec_issued/exec_denied/exec_unknown` 审计（`server/internal/commandgate/gate.go:439-447,475-502`）。
 
 ### 6.3 异步提议（Propose）
 
-`Gate.Propose`（`server/internal/commandgate/gate.go:376-423`）供无活跃会话阻塞等待的平台提议使用，例如 SSH 授权钥匙移除提议（`server/internal/sshkeys/sshkeys.go:763-774`；其 Gate 由 `server/internal/grpcsvc/sshkeys.go:47-55` 构造）。默认 `timeout_ms=30000`、TTL 72 小时，`requested_by=system`、`origin=human`、`async=true`，保持 `pending` 从不自动执行，仅组内 admin 批准时当场下发；写审计 `approval_proposed`（`server/internal/commandgate/gate.go:378-422`）。
+`Gate.Propose`（`server/internal/commandgate/gate.go:380-427`）供无活跃会话阻塞等待的平台提议使用，例如 SSH 授权钥匙移除提议（`server/internal/sshkeys/sshkeys.go:763-774`；其 Gate 由 `server/internal/grpcsvc/sshkeys.go:47-55` 构造）。默认 `timeout_ms=30000`、TTL 72 小时，`requested_by=system`、`origin=human`、`async=true`，保持 `pending` 从不自动执行，仅组内 admin 批准时当场下发；写审计 `approval_proposed`（`server/internal/commandgate/gate.go:382-426`）。
 
 ### 6.4 审批 API 与页面
 
@@ -265,7 +265,7 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 ### 7.5 通知与降级
 
-- `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:19-42`）只用于命令审批通知（`server/main.go:337`、`server/main.go:1313`）：配置完整启用时返回 `nil`，由飞书队列发私聊卡片；未启用、配置不完整时直接走原 Webhook；读取配置失败或配置无效时返回错误且**不向 Webhook 发送**，避免配置故障时误发。
+- `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:19-42`）只用于命令审批通知（`server/main.go:337`、`server/main.go:1326`）：配置完整启用时返回 `nil`，由飞书队列发私聊卡片；未启用、配置不完整时直接走原 Webhook；读取配置失败或配置无效时返回错误且**不向 Webhook 发送**，避免配置故障时误发。
 - 申请创建 30 秒后仍没有任何有权审批人收到卡片（长连接/凭据故障、无人绑定、绑定人无组权限、发送失败、配置重存后未重新送达等），`fallback` 回退到原 Webhook 通知一次，占位表 `feishu_approval_fallbacks` 保证每申请只回退一次，并记警告日志（`server/internal/feishuapproval/notify.go:44-94`）。
 - 普通告警与报告继续直接使用原通知器，不受飞书审批配置影响（`server/internal/feishuapproval/notify.go:21`）。
 - 长连接或回调状态在 `GET /api/approvals/feishu` 中返回：`enabled`、`app_id`、`secret_set`、`bound`、`connection`（`disabled/connecting/connected/connection_error/reconnecting/disconnected/reconnect_wait/binding_rejected/configuration_unavailable/credential_unavailable`）、`callback_verified`；全局管理员额外得到有限诊断字段（时间戳与布尔值，`server/internal/feishuapproval/api.go:52-76`）。
@@ -286,10 +286,10 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 ### 8.1 有限修复与闸门的衔接
 
-`repairpolicy` 的授权模板（服务重启 `systemctl restart -- <unit>.service`、磁盘回收封闭命令）不是绕开闸门，而是在闸门**之前**做授权、诊断、冷却与一次性预留，再把 `AuthorizedRepair=true` 与 `BeforeIssue` 交给 `Gate.Issue`（`server/internal/agentchat/service.go:1153-1165`；详见 `server/internal/repairpolicy/README.md:26-41,93-95`）：
+`repairpolicy` 的授权模板（服务重启 `systemctl restart -- <unit>.service`、磁盘回收封闭命令）不是绕开闸门，而是在闸门**之前**做授权、诊断、冷却与一次性预留，再把 `AuthorizedRepair=true` 与 `BeforeIssue` 交给 `Gate.Issue`（`server/internal/agentchat/service.go:1154-1166`；详见 `server/internal/repairpolicy/README.md:26-41,93-95`）：
 
 1. 预留成功后仍按组权限、高风险名单、AI 审计员、`RESPONSE_ENABLED`、指令签名执行。
-2. 审批等待结束后、`Hub.IssueExec` 前调用 `BeforeIssue` 复核当前授权、租约、诊断与预留；失败即阻断下发（`server/internal/commandgate/gate.go:223-227`）。
+2. 审批等待结束后、`Hub.IssueExec` 前调用 `BeforeIssue` 复核当前授权、租约、诊断与预留；失败即阻断下发（`server/internal/commandgate/gate.go:224-228`）。
 3. 预留只消费一次；`UnsettledWrite` 的 24 小时窗口避免丢失的旧回执永久挡住修复（`server/internal/repairpolicy/README.md:38-41`）。
 4. `AuthorizedRepair` 例外只对精确模板生效；普通写命令仍走「硬拒绝 → 组黑名单 → AI 审计员」（`server/internal/agentchat/finding_work.go:68-70,124-149`）。
 
@@ -299,12 +299,12 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 | 动作 | 触发点 | 关键 detail |
 |---|---|---|
-| `exec_requested` | `Gate.Issue` 入口，先于授权 | `origin=… group=… cmd=…`（`server/internal/commandgate/gate.go:154-164`） |
-| `exec_issued` / `exec_denied` / `exec_unknown` | `Issue` defer、异步提议下发 | 指令 ID 与状态，或拒绝原因（`server/internal/commandgate/gate.go:165-183,486-501`） |
-| `approval_decided` | `Gate.Decide`（控制台与飞书共用） | 最终状态；来源 `server` 或 `feishu`（`server/internal/commandgate/gate.go:465-471`） |
-| `approval_auto` | 定时任务只读自动批准 | 「定时任务只读命令自动批准」（`server/internal/commandgate/gate.go:326`） |
+| `exec_requested` | `Gate.Issue` 入口，先于授权 | `origin=… group=… cmd=…`（`server/internal/commandgate/gate.go:155-165`） |
+| `exec_issued` / `exec_denied` / `exec_unknown` | `Issue` defer、异步提议下发 | 指令 ID 与状态，或拒绝原因（`server/internal/commandgate/gate.go:166-184,486-501`） |
+| `approval_decided` | `Gate.Decide`（控制台与飞书共用） | 最终状态；来源 `server` 或 `feishu`（`server/internal/commandgate/gate.go:469-475`） |
+| `approval_auto` | 定时任务只读自动批准 | 「定时任务只读命令自动批准」（`server/internal/commandgate/gate.go:330`） |
 | `approval_ai_reviewed` | AI 审计员评审 | `approved\|rejected: 理由`（`server/internal/commandgate/review.go:187`） |
-| `approval_proposed` | 异步提议创建 | 资产 ID（`server/internal/commandgate/gate.go:411`） |
+| `approval_proposed` | 异步提议创建 | 资产 ID（`server/internal/commandgate/gate.go:415`） |
 | `command_policy_created` / `command_policy_deleted` | 名单 API | `origin: pattern` 或 pattern（`server/internal/api/commandpolicy.go:75,99`） |
 | `command_issued` | `POST /api/commands` 成功下发 | `kind` / `kind: cmd` / `kind: target`（`server/internal/api/commands.go:189-195`） |
 | `feishu_configured`、`feishu_binding_requested`、`feishu_bound`、`feishu_unbound`、`feishu_private_test_requested`、`feishu_private_test_verified` | 飞书配置、绑定与测试 | 飞书专属动作（`server/internal/feishuapproval/api.go:127,170`、`server/internal/feishuapproval/store.go:149,182,205`、`server/internal/feishuapproval/events.go:229`） |
@@ -312,11 +312,11 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 ## 9. 失败策略与已知限制
 
-- **拿不准就拒绝**：名单正则无效、mode 非 `deny`、未配置 AI 审计员、评审出错/超时/回复不合格、审批过期或已消费、响应开关关闭，均拒绝执行并给出原因；AI 侧文案尽量避免模型把「待批」误当「被拒」而改写命令绕过（`server/internal/commandgate/gate.go:116-122,203-207,332-339`；`server/internal/commandgate/review.go:164-169`）。
+- **拿不准就拒绝**：名单正则无效、mode 非 `deny`、未配置 AI 审计员、评审出错/超时/回复不合格、审批过期或已消费、响应开关关闭，均拒绝执行并给出原因；AI 侧文案尽量避免模型把「待批」误当「被拒」而改写命令绕过（`server/internal/commandgate/gate.go:117-123,203-207,332-339`；`server/internal/commandgate/review.go:164-169`）。
 - **硬拒绝不送评审**：AI 发起命中硬拒绝直接拒绝，审计员也是模型，不赌其判断（`server/internal/commandgate/review.go:24`）；人工发起不受硬拒绝限制，按名单审批。
-- **审批记录先于执行**：无论最终因授权、名单或超时被拒，`exec_requested` 与审批记录都会留痕；审批等待期间的组权限/资产归属变化会在下发前再次校验（`server/internal/commandgate/gate.go:217-221`）。
-- **投递未知不自动重试**：`response.ErrDeliveryUnknown` 或状态 `unknown` 记 `exec_unknown`，若审计回写失败返回「命令可能已下发，禁止自动重试」（`server/internal/commandgate/gate.go:177-182`、`server/internal/response/hub.go:33`）；AI 侧用 `command_status` 查询已有指令（`server/internal/agentchat/service.go:1264-1286`）。
-- **只读判定偏保守**：Windows 不参与定时任务只读自动批准（`server/internal/commandgate/gate.go:304-308`）；命令替换、动态变量、通配、未知程序一律按非只读（`server/internal/commandgate/readonly.go:10-13`）。
+- **审批记录先于执行**：无论最终因授权、名单或超时被拒，`exec_requested` 与审批记录都会留痕；审批等待期间的组权限/资产归属变化会在下发前再次校验（`server/internal/commandgate/gate.go:218-222`）。
+- **投递未知不自动重试**：`response.ErrDeliveryUnknown` 或状态 `unknown` 记 `exec_unknown`，若审计回写失败返回「命令可能已下发，禁止自动重试」（`server/internal/commandgate/gate.go:178-183`、`server/internal/response/hub.go:33`）；AI 侧用 `command_status` 查询已有指令（`server/internal/agentchat/service.go:1265-1287`）。
+- **只读判定偏保守**：Windows 不参与定时任务只读自动批准（`server/internal/commandgate/gate.go:308-312`）；命令替换、动态变量、通配、未知程序一律按非只读（`server/internal/commandgate/readonly.go:10-13`）。
 - **冷却闸门不在 commandgate 内**：服务冷却与维护窗口由 `agentchat` 自治待办前置检查与 `repairpolicy` 持久冷却实现，直接走人工 REST exec 不经过 `hostWriteGate`；只对自治待办会话生效。
 - **审批阻塞在进程内**：普通人工审批由 `await` 轮询数据库等待，进程重启后记录停留在 `pending` 直到 `GET /api/approvals` 或超时清理将其置 `expired`；异步提议（`async=true`）与飞书卡片可跨重启。
 - **飞书连接单活与可见性**：同一集群仅一个节点维持长连接，非主节点页面的 `connection` 只反映本进程；绑定不校验租户；飞书审批只覆盖命令审批通知，普通告警与报告仍走原 Webhook。

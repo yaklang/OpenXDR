@@ -9,7 +9,7 @@ import (
 
 func withSpread(t *testing.T, d time.Duration) {
 	old := Spread
-	Spread = d
+	Spread = func() time.Duration { return d }
 	t.Cleanup(func() { Spread = old })
 }
 

@@ -36,7 +36,7 @@ func TestRunTaskFallbackReport(t *testing.T) {
 	db.Approval.Create().SetGroupID(group.ID).SetSessionID(session.ID).SetAssetID(host.ID).SetRequestedBy(commandgate.SystemActor).
 		SetOrigin(approval.OriginAi).SetCmd("cat /etc/shadow").SetTimeoutMs(60000).SetExpiresAt(time.Now()).SetStatus(approval.StatusExpired).SaveX(ctx)
 	calls := 0
-	service := &Service{DB: db, Timeout: 2 * time.Second, Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
+	service := &Service{DB: db, Timeout: fixed(2 * time.Second), Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
 		calls++
 		if calls == 1 {
 			emit(t, ctx, o, `{"role":"assistant","content":[{"type":"thinking","thinking":"THINKING-MARK"},{"type":"text","text":"ANSWER-MARK"},`+
@@ -96,7 +96,7 @@ func TestRunTaskReportBeforeDeadline(t *testing.T) {
 			session := db.AgentSession.Create().SetKind("task").SetGroupID(group.ID).SetTitle("日报").
 				SetInitiator(commandgate.SystemActor).SetModel("m").SaveX(ctx)
 			calls := 0
-			service := &Service{DB: db, Timeout: 2 * time.Second, Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
+			service := &Service{DB: db, Timeout: fixed(2 * time.Second), Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
 				calls++
 				if calls == 1 {
 					<-ctx.Done()
@@ -134,7 +134,7 @@ func TestRunTaskCanceledNoFallback(t *testing.T) {
 	session := db.AgentSession.Create().SetKind("task").SetGroupID(group.ID).SetTitle("日报").
 		SetInitiator(commandgate.SystemActor).SetModel("m").SaveX(ctx)
 	run, stop := context.WithCancel(ctx)
-	service := &Service{DB: db, Timeout: time.Minute, Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
+	service := &Service{DB: db, Timeout: fixed(time.Minute), Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
 		stop()
 		<-ctx.Done()
 		return nil, ctx.Err()

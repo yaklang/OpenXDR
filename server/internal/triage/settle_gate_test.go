@@ -77,7 +77,7 @@ func TestCompletionGateBounceAndFailClosedDowngrade(t *testing.T) {
 			APIKey:   "sk-gate",
 			Protocol: airuntime.ProtocolChatCompletions,
 		}, nil)
-		e := &Engine{Runtime: rt, scopeMu: &sync.Mutex{}, EvidenceGateEnabled: true}
+		e := &Engine{Runtime: rt, scopeMu: &sync.Mutex{}, EvidenceGateEnabled: yes}
 		inc := &ent.Incident{ID: uuid.New(), CreatedAt: time.Now().UTC().Truncate(time.Second)}
 
 		timing := &runTiming{}
@@ -121,7 +121,7 @@ func TestCompletionGateBounceAndFailClosedDowngrade(t *testing.T) {
 			APIKey:   "sk-gate",
 			Protocol: airuntime.ProtocolChatCompletions,
 		}, nil)
-		e := &Engine{Runtime: rt, scopeMu: &sync.Mutex{}, EvidenceGateEnabled: true}
+		e := &Engine{Runtime: rt, scopeMu: &sync.Mutex{}, EvidenceGateEnabled: yes}
 		inc := &ent.Incident{ID: uuid.New(), CreatedAt: time.Now().UTC().Truncate(time.Second)}
 
 		ans, _, sid, err := e.investigateWithSolaris(t.Context(), inc, nil, "# 事件: web-02", "initial", "r2", &runTiming{})
@@ -173,7 +173,7 @@ func TestCopilotFollowupKeepsCompletionGate(t *testing.T) {
 				APIKey:   "sk-gate",
 				Protocol: airuntime.ProtocolChatCompletions,
 			}, nil)
-			e := &Engine{Runtime: rt, scopeMu: &sync.Mutex{}, EvidenceGateEnabled: true}
+			e := &Engine{Runtime: rt, scopeMu: &sync.Mutex{}, EvidenceGateEnabled: yes}
 			inc := &ent.Incident{ID: uuid.New(), CreatedAt: time.Now().UTC().Truncate(time.Second)}
 
 			ans, _, _, err := e.investigateWithSolaris(t.Context(), inc, nil, material, "initial", "r3", &runTiming{})

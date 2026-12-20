@@ -643,7 +643,7 @@ func TestSolarisLargeTaskDelegationAndReadOnlyWorkerGuard(t *testing.T) {
 
 	svc := &Service{
 		AIRuntime:               rt,
-		TaskDelegationMinAssets: 10,
+		TaskDelegationMinAssets: fixed(10),
 		activeAssetCountOverride: func(uuid.UUID) int {
 			return 12
 		},

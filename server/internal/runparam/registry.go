@@ -29,7 +29,7 @@ type Param struct {
 	Group   string `json:"group"`
 	Type    Type   `json:"type"`
 	Default string `json:"default"`
-	// Int 的取值范围（含两端）与单位：minutes / hours / days / percent / count
+	// Int 的取值范围（含两端）与单位：seconds / minutes / hours / days / percent / count / tokens / mb
 	Min  int    `json:"min"`
 	Max  int    `json:"max"`
 	Unit string `json:"unit,omitempty"`
@@ -42,6 +42,8 @@ type Param struct {
 const (
 	GroupDetection  = "detection"
 	GroupOperations = "operations"
+	GroupAI         = "ai"
+	GroupSession    = "session"
 )
 
 // Registry 已迁到控制台的参数。新增参数在这里登记，并在 main.go 里改为经 Store 读取
@@ -62,6 +64,12 @@ var Registry = []Param{
 	{Key: "FP_SUPPRESS_COOLDOWN_DAYS", Group: GroupDetection, Type: Int, Default: "30", Min: 0, Max: 3650, Unit: "days"},
 	{Key: "AGENT_SILENT_MINUTES", Group: GroupDetection, Type: Int, Default: "10", Min: 1, Max: 10080, Unit: "minutes"},
 	{Key: "COLLECTOR_DROP_ALERT", Group: GroupDetection, Type: Int, Default: "1000", Min: 0, Max: 100000000, Unit: "count"},
+	{Key: "AUTOMATION_AUTO_ENABLED", Group: GroupDetection, Type: Bool, Default: "true"},
+	{Key: "AUTOMATION_AUTO_WINDOW_DAYS", Group: GroupDetection, Type: Int, Default: "7", Min: 1, Max: 365, Unit: "days"},
+	{Key: "AUTOMATION_AUTO_MIN_DAYS", Group: GroupDetection, Type: Int, Default: "3", Min: 1, Max: 365, Unit: "days"},
+	{Key: "AUTOMATION_AUTO_MIN_LOGINS", Group: GroupDetection, Type: Int, Default: "20", Min: 1, Max: 100000, Unit: "count"},
+	{Key: "AUTOMATION_AUTO_AI_BENIGN", Group: GroupDetection, Type: Int, Default: "3", Min: 1, Max: 1000, Unit: "count"},
+	{Key: "AUTOMATION_AUTO_TTL_DAYS", Group: GroupDetection, Type: Int, Default: "30", Min: 1, Max: 365, Unit: "days"},
 
 	{Key: "MAINTENANCE_WINDOW", Group: GroupOperations, Type: Text, Default: "", check: checkWindow},
 	{Key: "MAINTENANCE_TZ", Group: GroupOperations, Type: Text, Default: "Asia/Shanghai", check: checkTZ},
@@ -70,6 +78,24 @@ var Registry = []Param{
 	{Key: "RETENTION_DAYS", Group: GroupOperations, Type: Int, Default: "30", Min: 0, Max: 36500, Unit: "days"},
 	{Key: "IDENTITY_RUN_RETENTION_DAYS", Group: GroupOperations, Type: Int, Default: "30", Min: 0, Max: 3650, Unit: "days"},
 	{Key: "TEMPORAL_GAP_RETENTION_DAYS", Group: GroupOperations, Type: Int, Default: "30", Min: 0, Max: 3650, Unit: "days"},
+
+	{Key: "TRIAGE_COMPLETION_GATE", Group: GroupAI, Type: Bool, Default: "true"},
+	{Key: "TRIAGE_ASYNC_ENRICHMENT", Group: GroupAI, Type: Bool, Default: "true"},
+	{Key: "TRIAGE_ADVERSARIAL_CHECK", Group: GroupAI, Type: Bool, Default: "true"},
+	{Key: "AI_RETRIAGE_COOLDOWN_MINUTES", Group: GroupAI, Type: Int, Default: "30", Min: 0, Max: 10080, Unit: "minutes"},
+	// 0 跟着模型超时走：两倍超时，至少 30 分钟
+	{Key: "NOTIFY_TRIAGE_WAIT_MINUTES", Group: GroupAI, Type: Int, Default: "0", Min: 0, Max: 1440, Unit: "minutes"},
+	{Key: "ASSET_ANNOTATE_REFRESH_HOURS", Group: GroupAI, Type: Int, Default: "24", Min: 0, Max: 8760, Unit: "hours"},
+	{Key: "SOLARIS_SESSION_TTL_DAYS", Group: GroupAI, Type: Int, Default: "14", Min: 1, Max: 3650, Unit: "days"},
+	{Key: "SOLARIS_SESSION_MAX_MB", Group: GroupAI, Type: Int, Default: "2048", Min: 1, Max: 1048576, Unit: "mb"},
+
+	{Key: "PI_MAX_TURNS", Group: GroupSession, Type: Int, Default: "500", Min: 1, Max: 1000, Unit: "count"},
+	{Key: "PI_TIMEOUT_SECONDS", Group: GroupSession, Type: Int, Default: "14400", Min: 60, Max: 604800, Unit: "seconds"},
+	{Key: "PI_APPROVAL_TIMEOUT_SECONDS", Group: GroupSession, Type: Int, Default: "600", Min: 10, Max: 86400, Unit: "seconds"},
+	{Key: "PI_GROUP_DAILY_TOKENS", Group: GroupSession, Type: Int, Default: "0", Min: 0, Max: 1000000000000, Unit: "tokens"},
+	// 0 关闭子巡检员委派
+	{Key: "TASK_DELEGATION_MIN_ASSETS", Group: GroupSession, Type: Int, Default: "10", Min: 0, Max: 100000, Unit: "count"},
+	{Key: "SCHEDULE_SPREAD_MINUTES", Group: GroupSession, Type: Int, Default: "15", Min: 0, Max: 1440, Unit: "minutes"},
 }
 
 func checkWindow(v string) error {

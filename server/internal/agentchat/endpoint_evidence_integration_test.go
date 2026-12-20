@@ -26,7 +26,7 @@ import (
 func TestEndpointEvidenceEndToEndWithTriageAndFailClosedBoundaries(t *testing.T) {
 	ctx, db := testdb.New(t)
 	hub := response.NewHub(db, true)
-	gate := &commandgate.Gate{DB: db, Hub: hub, ApprovalTimeout: 2 * time.Second}
+	gate := &commandgate.Gate{DB: db, Hub: hub, ApprovalTimeout: fixed(2 * time.Second)}
 	svc := &Service{DB: db, Gate: gate}
 
 	groupA := db.Group.Create().SetName("ev-group-a").SaveX(ctx)
@@ -284,7 +284,7 @@ func TestEndpointEvidenceEndToEndWithTriageAndFailClosedBoundaries(t *testing.T)
 func TestEndpointEvidencePackageAndContainerTemplatesAndFailClosedBoundaries(t *testing.T) {
 	ctx, db := testdb.New(t)
 	hub := response.NewHub(db, true)
-	gate := &commandgate.Gate{DB: db, Hub: hub, ApprovalTimeout: 2 * time.Second}
+	gate := &commandgate.Gate{DB: db, Hub: hub, ApprovalTimeout: fixed(2 * time.Second)}
 	svc := &Service{DB: db, Gate: gate}
 
 	group := db.Group.Create().SetName("ev-template-group").SaveX(ctx)
@@ -642,7 +642,7 @@ func TestEndpointEvidencePackageAndContainerTemplatesAndFailClosedBoundaries(t *
 func TestEndpointEvidenceJournalUTCLegacyGuardAndOneTimeUpgrade(t *testing.T) {
 	ctx, db := testdb.New(t)
 	hub := response.NewHub(db, true)
-	gate := &commandgate.Gate{DB: db, Hub: hub, ApprovalTimeout: 2 * time.Second}
+	gate := &commandgate.Gate{DB: db, Hub: hub, ApprovalTimeout: fixed(2 * time.Second)}
 	svc := &Service{
 		DB:   db,
 		Gate: gate,

@@ -70,9 +70,9 @@ type Service struct {
 	FallbackEndpoints func() []modelroute.Endpoint
 	// 每组使用独立的只读数据库身份；组未开通则不注册 SQL 工具。
 	Query   QueryIdentity
-	Timeout time.Duration
+	Timeout func() time.Duration
 	// MaxTurns 一轮最多的模型调用次数，0 用默认 500
-	MaxTurns int
+	MaxTurns func() int
 	// MaxTokens 每次模型调用的输出上限，0 由 runner / 沙箱桥取默认值
 	MaxTokens int
 	// ContextWindow 模型的上下文窗口（token），0 由 runner / 沙箱桥取默认值
@@ -80,7 +80,7 @@ type Service struct {
 	// 规则 UUID 换标题；视图里只有 rule_id，模型自己查不到规则名
 	Rules interface{ TitleOf(id string) string }
 	// GroupDailyTokens 每组近 24 小时 Pi 会话的输入加输出 token 上限，0 表示不限
-	GroupDailyTokens int
+	GroupDailyTokens func() int
 	// ReviewSuppression 抑制草案生成后当场交 AI 审计员评审，返回评审后的状态与理由；为空时草案留给人审
 	ReviewSuppression func(ctx context.Context, id uuid.UUID) (status, reason string, err error)
 	// ReviewFinding 独立复核运维修复效果；未注入时不自动关闭待办。
@@ -112,7 +112,7 @@ type Service struct {
 	FoldAbove int
 	// TaskDelegationMinAssets 定时任务启用大组并行子巡检员委派的活跃主机数门槛：
 	// 0 使用默认值（10），<0 显式关闭（对应环境变量 TASK_DELEGATION_MIN_ASSETS=0）。
-	TaskDelegationMinAssets int
+	TaskDelegationMinAssets func() int
 	// activeAssetCountOverride / assetOSOverride 仅用于无库单元测试覆写查询，生产始终为 nil。
 	activeAssetCountOverride func(groupID uuid.UUID) int
 	assetOSOverride          func(assetID uuid.UUID) string
@@ -526,13 +526,14 @@ func (s *Service) investigateBudget(ctx context.Context) (time.Time, time.Durati
 }
 
 func (s *Service) taskDelegationThreshold() int {
-	if s.TaskDelegationMinAssets < 0 {
+	n := get(s.TaskDelegationMinAssets)
+	if n < 0 {
 		return 0
 	}
-	if s.TaskDelegationMinAssets == 0 {
+	if n == 0 {
 		return defaultTaskDelegationMinAssets
 	}
-	return s.TaskDelegationMinAssets
+	return n
 }
 
 func (s *Service) activeGroupAssetCount(ctx context.Context, groupID uuid.UUID) int {
@@ -946,8 +947,8 @@ func (s *Service) ruleTitles(ctx context.Context, group uuid.UUID) (map[string]s
 // maxTurns 一轮最多的模型调用次数：只是兜底上限，防模型陷入死循环把 token 烧光，正常任务碰不到；
 // 运行时（runner / 沙箱桥）允许到 1000
 func (s *Service) maxTurns() int {
-	if s.MaxTurns > 0 {
-		return min(s.MaxTurns, 1000)
+	if n := get(s.MaxTurns); n > 0 {
+		return min(n, 1000)
 	}
 	return 500
 }

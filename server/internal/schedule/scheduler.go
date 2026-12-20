@@ -64,8 +64,8 @@ type Scheduler struct {
 	// 任务未指定模型时使用（控制台可改，每轮取）；为空表示 Pi 未启用，任务照常同步但不运行
 	DefaultModel func() string
 	Notify       Notifier
-	// 单次运行上限，含模型、工具与审批等待
-	Timeout time.Duration
+	// 单次运行上限，含模型、工具与审批等待；每次取当前值，nil 或非正数按 30 分钟
+	Timeout func() time.Duration
 	// 全集群同一时刻运行中的定时任务会话上限（控制台可改，每轮取）；nil 或 <= 0 不限，到期即拉起、不排队
 	MaxRunning func() int
 
@@ -700,8 +700,10 @@ func (s *Scheduler) maxRunning() int {
 }
 
 func (s *Scheduler) runTimeout() time.Duration {
-	if s.Timeout > 0 {
-		return s.Timeout
+	if s.Timeout != nil {
+		if d := s.Timeout(); d > 0 {
+			return d
+		}
 	}
 	return 30 * time.Minute
 }

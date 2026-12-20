@@ -140,7 +140,7 @@ func TestRunTaskTimeoutWrapUp(t *testing.T) {
 	session := db.AgentSession.Create().SetKind("task").SetGroupID(group.ID).
 		SetInitiator(commandgate.SystemActor).SetModel("m").SaveX(ctx)
 	calls := 0
-	service := &Service{DB: db, Timeout: 2 * time.Second, Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
+	service := &Service{DB: db, Timeout: fixed(2 * time.Second), Runtime: fakeRunner{func(ctx context.Context, r piruntime.Request, h piruntime.Handler, o piruntime.Observer) (*piruntime.Result, error) {
 		calls++
 		if calls == 1 {
 			msg := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"sleep 999"}}]}}`

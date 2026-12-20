@@ -26,7 +26,7 @@ func TestCapabilityUpgradeCannotOverwriteManualClosureInFlight(t *testing.T) {
 				db.Incident.UpdateOneID(inc.ID).SetStatus(status).SetResolvedBy("analyst").
 					SetResolution("人工独立调查的结论").ExecX(ctx)
 			}}
-			e := &Engine{DB: db, Cooldown: time.Minute, LLM: stub.llm(t), OnVerdict: func(context.Context, uuid.UUID, json.RawMessage) { called = true }}
+			e := &Engine{DB: db, Cooldown: every(time.Minute), LLM: stub.llm(t), OnVerdict: func(context.Context, uuid.UUID, json.RawMessage) { called = true }}
 			if err := e.triageOne(ctx, inc); !errors.Is(err, context.Canceled) {
 				t.Fatal("人工终态应中止旧执行", err)
 			}

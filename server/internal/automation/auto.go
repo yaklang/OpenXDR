@@ -37,13 +37,13 @@ func DefaultConfig() Config {
 	return Config{Enabled: true, WindowDays: 7, MinDays: 3, MinLogins: 20, AIBenign: 3, TTLDays: 30}
 }
 
-var config = DefaultConfig()
+var config = DefaultConfig
 
-// Configure 启动时按环境变量设置一次，接口的候选解释与后台识别共用
-func Configure(c Config) { config = c }
+// Configure 启动时设置一次取值函数，接口的候选解释与后台识别共用；参数在控制台改了下次取就是新值
+func Configure(f func() Config) { config = f }
 
 // CurrentConfig 当前生效的参数
-func CurrentConfig() Config { return config }
+func CurrentConfig() Config { return config() }
 
 // 一个登录身份没被自动识别的原因。顺序即判断顺序：先看登录本身，再看告警结论
 const (

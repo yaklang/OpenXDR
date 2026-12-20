@@ -90,7 +90,7 @@ func TestEnrichmentRevisionBlockedByAdversarialKeepsConfidence(t *testing.T) {
 		SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","confidence":60,"summary":"s"}`)).SaveX(ctx)
 	db.Alert.Create().SetTs(time.Now()).SetRuleID("r-shell").SetSeverity(5).SetAssetID(host.ID).SetIncidentID(inc.ID).SaveX(ctx)
 
-	e := &Engine{investigationID: inc.ID, DB: db, Runtime: rt, AdversarialCheckEnabled: true}
+	e := &Engine{investigationID: inc.ID, DB: db, Runtime: rt, AdversarialCheckEnabled: yes}
 	ledger := []queryEvidence{{ID: "query-1", Tool: "query_events", Facts: map[string]any{"rows": 1.0}}}
 	revision := map[string]any{
 		"verdict_changed":    true,

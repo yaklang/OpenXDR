@@ -39,8 +39,8 @@ type Notifier struct {
 	Client     *http.Client
 	// Rules 查规则作者：社区规则（DRL 1.1）要求基于命中的消息保留作者
 	Rules interface{ AuthorOf(id string) string }
-	// MaxTriageWait 等研判结论最多这么久，零值按 maxTriageWait
-	MaxTriageWait time.Duration
+	// MaxTriageWait 等研判结论最多这么久，每次取当前值；nil 或非正数按 maxTriageWait
+	MaxTriageWait func() time.Duration
 
 	// 推送目标启用的时刻（Settings.since 的缓存，每次接手任务重新读）；未配置目标时为零值
 	start time.Time
@@ -398,8 +398,10 @@ const giveUpAfter = 3
 const maxTriageWait = 30 * time.Minute
 
 func (n *Notifier) triageWait() time.Duration {
-	if n.MaxTriageWait > 0 {
-		return n.MaxTriageWait
+	if n.MaxTriageWait != nil {
+		if d := n.MaxTriageWait(); d > 0 {
+			return d
+		}
 	}
 	return maxTriageWait
 }

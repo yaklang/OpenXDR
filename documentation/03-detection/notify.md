@@ -6,13 +6,13 @@
 
 ## 1. 总览与组件
 
-`notify` 是集群单活后台任务（`server/main.go:1018` 注册 `cluster.RunLeader(ctx, db, "notify", notifier.Run)`），每个周期执行五件事（`server/internal/notify/notify.go:191`）：逐条 incident 扫描推送（`sweep`）、高危良性/转人工每日汇总（`severeBenignDigest`）、总控待答问题每日汇总（`questionDigest`）、运维紧急风险通知（`sweepFindings`）、渠道异常日志告警（`watch`）。另暴露 `Webhook.Send` 供任务报告、审批通知、失联、自动化、维护与集成回写等复用同一推送目标（`server/internal/notify/notify.go:675`）。
+`notify` 是集群单活后台任务（`server/main.go:1025` 注册 `cluster.RunLeader(ctx, db, "notify", notifier.Run)`），每个周期执行五件事（`server/internal/notify/notify.go:191`）：逐条 incident 扫描推送（`sweep`）、高危良性/转人工每日汇总（`severeBenignDigest`）、总控待答问题每日汇总（`questionDigest`）、运维紧急风险通知（`sweepFindings`）、渠道异常日志告警（`watch`）。另暴露 `Webhook.Send` 供任务报告、审批通知、失联、自动化、维护与集成回写等复用同一推送目标（`server/internal/notify/notify.go:677`）。
 
 | 组件 | 职责 | 关键位置 |
 |---|---|---|
 | `Notifier` | 周期扫描、判定、节流、推送、落 `notified_at` | `server/internal/notify/notify.go:33` |
 | `Settings` | 推送目标（`settings.notify`）、启用时刻、节流状态、健康状态读写 | `server/internal/notify/settings.go:35` |
-| `Webhook` | 通用文本推送（`Send`）与"发送测试"（`SendTo`） | `server/internal/notify/notify.go:668` |
+| `Webhook` | 通用文本推送（`Send`）与"发送测试"（`SendTo`） | `server/internal/notify/notify.go:670` |
 | `Health` / collector | 渠道健康 API 与 Prometheus 指标 | `server/internal/notify/health.go:46`、`server/internal/notify/health.go:170` |
 | 每日汇总 | 高危良性/转人工、总控待答问题 | `server/internal/notify/severe_benign.go:24`、`server/internal/notify/questions.go:24` |
 | 运维风险 | 持续磁盘/内存压力升级通知 | `server/internal/notify/finding.go:23` |
@@ -22,7 +22,7 @@
 
 ### 2.1 周期与批次
 
-`WEBHOOK_INTERVAL_SECONDS`（默认 30 秒，`server/main.go:1011`）驱动 `Run` 的 ticker；每个 tick 依次执行 `sweep`、`severeBenignDigest`、`questionDigest`、`sweepFindings`、`watch`（`server/internal/notify/notify.go:207-219`）。
+`WEBHOOK_INTERVAL_SECONDS`（默认 30 秒，`server/main.go:1014`）驱动 `Run` 的 ticker；每个 tick 依次执行 `sweep`、`severeBenignDigest`、`questionDigest`、`sweepFindings`、`watch`（`server/internal/notify/notify.go:207-219`）。
 
 `sweep` 流程（`server/internal/notify/notify.go:236`）：
 
@@ -41,13 +41,13 @@
 |---|---|---|
 | `created_at` 早于 `notify.since` | 不推（历史不补发） | `server/internal/notify/notify.go:356-358` |
 | 状态为 `closed` / `authorized` / `false_positive` | 不推（已人工处理） | `server/internal/notify/notify.go:360-363` |
-| 结论不可用（无 `ai_verdict`、`status=open`、或 `review.IsUrgent`） | 等研判（`wait`），除非 AI 未启用、`triage_failures >= 3` 或等待超时 | `server/internal/notify/notify.go:367-373`、`server/internal/notify/notify.go:394-419` |
+| 结论不可用（无 `ai_verdict`、`status=open`、或 `review.IsUrgent`） | 等研判（`wait`），除非 AI 未启用、`triage_failures >= 3` 或等待超时 | `server/internal/notify/notify.go:367-373`、`server/internal/notify/notify.go:394-421` |
 | 需人工升级：`response_tier` 为 `contain`/`isolate`，或 `action_codes` 含 `review_response`/`collect_original_records` | 推（即使判良性） | `server/internal/notify/notify.go:386-392` |
 | `verdict=benign` | 静默（高危无事实兜底者走每日汇总） | `server/internal/notify/notify.go:377-379` |
 | `verdict=suspicious` 且最高级别 `< 4` | 静默（无需即时介入） | `server/internal/notify/notify.go:380-382` |
 | 其余（`malicious`、高危可疑、无结论超时/失败） | 推 | `server/internal/notify/notify.go:383` |
 
-等研判上限由 `NOTIFY_TRIAGE_WAIT_MINUTES` 决定，默认 `max(30, 2 * AI_TIMEOUT_SECONDS/60)` 分钟（`server/main.go:1015-1016`），等待起点：升级类证据从 `urgent_at` 算，其余从 `created_at` 算（`server/internal/notify/notify.go:408-414`）。结论可用条件为 `len(ai_verdict) > 0 && status != "open" && !review.IsUrgent`（`server/internal/notify/notify.go:416`）。等待超时或失败 3 次时正文注明"未等结论先推送"（`server/internal/notify/notify.go:472-476`）。
+等研判上限由 `NOTIFY_TRIAGE_WAIT_MINUTES` 决定（控制台「运行参数」可改），默认 0 即跟随模型超时：`max(30, 2 × 模型请求超时秒数 / 60)` 分钟，超时取控制台「AI 模型」的生效值（`server/main.go:1018-1023`），等待起点：升级类证据从 `urgent_at` 算，其余从 `created_at` 算（`server/internal/notify/notify.go:410-416`）。结论可用条件为 `len(ai_verdict) > 0 && status != "open" && !review.IsUrgent`（`server/internal/notify/notify.go:418`）。等待超时或失败 3 次时正文注明"未等结论先推送"（`server/internal/notify/notify.go:474-478`）。
 
 ### 2.3 同规则节流（burst）
 
@@ -91,17 +91,17 @@
 
 ### 5.1 推送目标与载荷
 
-`Target` 字段：`url`、`format`（`generic`/`dingtalk`/`feishu`/`wecom`）、`linkBase`、`minSeverity`（0–5，0 全推，`server/internal/notify/settings.go:24`）。`payload` 包装（`server/internal/notify/notify.go:640`）：
+`Target` 字段：`url`、`format`（`generic`/`dingtalk`/`feishu`/`wecom`）、`linkBase`、`minSeverity`（0–5，0 全推，`server/internal/notify/settings.go:24`）。`payload` 包装（`server/internal/notify/notify.go:642`）：
 
 - `generic`：直接发 `Message`（incident）或 `Text`（文本）。
 - `dingtalk`/`wecom`：`{"msgtype":"text","text":{"content":"…"}}`。
 - `feishu`：`{"msg_type":"text","content":{"text":"…"}}`。
 
-`Message` 字段（`server/internal/notify/notify.go:425`）：`incidentId`、`createdAt`、`title`、`verdict`、`confidence`、`summary`、`actionCodes`、`queryTools`、`alertCount`、`maxSeverity`、`link`、`ruleAuthors`。
+`Message` 字段（`server/internal/notify/notify.go:427`）：`incidentId`、`createdAt`、`title`、`verdict`、`confidence`、`summary`、`actionCodes`、`queryTools`、`alertCount`、`maxSeverity`、`link`、`ruleAuthors`。
 
 ### 5.2 IM 文本模板示例
 
-`text`（`server/internal/notify/notify.go:594`）拼出精简正文：
+`text`（`server/internal/notify/notify.go:596`）拼出精简正文：
 
 ```
 🚨【OpenXDR】Linux Webshell 特征 @ web
@@ -113,13 +113,13 @@
 🔗 处置直达: https://xdr.example.com/?incident=<uuid>
 ```
 
-摘要经 `conciseHeadline` 压到 110 字（`server/internal/notify/notify.go:520`）；无 verdict 时首行用"🔔"、摘要标"状态说明"；级别文案为 信息/低危/中危/高危/严重（`server/internal/notify/notify.go:483-485`）。
+摘要经 `conciseHeadline` 压到 110 字（`server/internal/notify/notify.go:522`）；无 verdict 时首行用"🔔"、摘要标"状态说明"；级别文案为 信息/低危/中危/高危/严重（`server/internal/notify/notify.go:485-487`）。
 
-通用文本 `Text{Title, Body, Link}`（`server/internal/notify/notify.go:661`）正文前加图标（标题含"紧急/失败/离线"用 🚨，否则 📋），末尾拼 `linkBase + path`。
+通用文本 `Text{Title, Body, Link}`（`server/internal/notify/notify.go:663`）正文前加图标（标题含"紧急/失败/离线"用 🚨，否则 📋），末尾拼 `linkBase + path`。
 
 ### 5.3 发送与回执校验
 
-`send`（`server/internal/notify/notify.go:714`）以 10 秒超时、不跟随重定向的 HTTP 客户端 POST JSON（`server/internal/notify/notify.go:191-196`）。HTTP 非 2xx 即失败（`server/internal/notify/notify.go:726`）；`dingtalk`/`wecom` 校验 `errcode=0`，`feishu` 校验 `code=0`（兼容 `StatusCode`，两者都有时均须 0，`server/internal/notify/notify.go:729-762`）；回执上限 64 KiB（`server/internal/notify/notify.go:733`）；`generic` 只约定 HTTP 2xx。错误经 `redact` 去掉带 token 的请求地址（`server/internal/notify/health.go:123`）。
+`send`（`server/internal/notify/notify.go:716`）以 10 秒超时、不跟随重定向的 HTTP 客户端 POST JSON（`server/internal/notify/notify.go:191-196`）。HTTP 非 2xx 即失败（`server/internal/notify/notify.go:728`）；`dingtalk`/`wecom` 校验 `errcode=0`，`feishu` 校验 `code=0`（兼容 `StatusCode`，两者都有时均须 0，`server/internal/notify/notify.go:731-764`）；回执上限 64 KiB（`server/internal/notify/notify.go:735`）；`generic` 只约定 HTTP 2xx。错误经 `redact` 去掉带 token 的请求地址（`server/internal/notify/health.go:123`）。
 
 ## 6. 配置、接口与状态
 
@@ -127,12 +127,12 @@
 
 | 变量 | 默认 | 说明 | 位置 |
 |---|---|---|---|
-| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:1002` |
-| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:1003` |
-| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:1004` |
-| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:1005` |
-| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:1011` |
-| `NOTIFY_TRIAGE_WAIT_MINUTES` | `max(30, 2*AI_TIMEOUT_SECONDS/60)` | 等研判结论上限 | `server/main.go:1015` |
+| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:1005` |
+| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:1006` |
+| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:1007` |
+| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:1008` |
+| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:1014` |
+| `NOTIFY_TRIAGE_WAIT_MINUTES` | `0`（跟随模型超时） | 等研判结论上限 | `server/main.go:1018-1023` |
 
 ### 6.2 控制台设置与加密
 

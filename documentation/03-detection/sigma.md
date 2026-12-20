@@ -117,7 +117,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 - `level` 映射 `severity`（`levelMap`，`server/internal/sigma/engine.go:138-140`）：`informational`=1、`low`=2、`medium`=3、`high`=4、`critical`=5；未写或未知级别默认 3（medium）（`server/internal/sigma/engine.go:862`、`server/internal/sigma/engine.go:878-882`）。
 - `id` 为空时用 `title` 作 ID；两者都空则拒绝加载（`server/internal/sigma/engine.go:872-877`）。
-- `author` 原样裁剪保存，社区规则（DRL 1.1）命中时告警、通知、规则页携带作者（`server/internal/sigma/engine.go:869-871`、`server/internal/notify/notify.go:454`）。
+- `author` 原样裁剪保存，社区规则（DRL 1.1）命中时告警、通知、规则页携带作者（`server/internal/sigma/engine.go:869-871`、`server/internal/notify/notify.go:456`）。
 - `openxdr_signal: true` 是 OpenXDR 自有扩展：只接受布尔 `true`，且 `level` 必须为 `informational`，否则拒绝加载；信号规则由 `EvaluateSignals` 返回，命中不单独产生告警，只供时序规则关联（`server/internal/sigma/engine.go:193-195`、`server/internal/sigma/engine.go:883-893`、`server/internal/sigma/engine.go:646-649`）。目录现有 7 条信号规则（`rules/signals/`）。
 
 ## 3. 求值
@@ -220,7 +220,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 `customrule.Loader`（`server/internal/customrule/customrule.go:93-176`）：
 
-- `Reload` 读 `custom_rules`（`enabled=true`）与 `disabled_rules`，按 ID 排序 + 原文 + 禁用列表算 SHA-256 指纹；指纹不变直接返回；变化时 `SetDisabled` + `SetCustom`，失败条目记入 `failed` 并日志，`Failed()` 供 API 展示本节点加载失败原因；读库失败保留当前已加载状态（`server/main.go:945-953` 启动时先 `Reload`，失败只记"先只用规则目录"）。
+- `Reload` 读 `custom_rules`（`enabled=true`）与 `disabled_rules`，按 ID 排序 + 原文 + 禁用列表算 SHA-256 指纹；指纹不变直接返回；变化时 `SetDisabled` + `SetCustom`，失败条目记入 `failed` 并日志，`Failed()` 供 API 展示本节点加载失败原因；读库失败保留当前已加载状态（`server/main.go:948-956` 启动时先 `Reload`，失败只记"先只用规则目录"）。
 - `Run` 每 `RULES_RELOAD_SECONDS`（与规则目录共用周期）重读，各节点都跑（`server/internal/customrule/customrule.go:152-165`、`server/main.go:183`）。
 - 控制台写操作后本节点立即 `loader.Reload`，其他节点在下一个周期生效（`server/internal/api/customrules.go:150-154`）。
 

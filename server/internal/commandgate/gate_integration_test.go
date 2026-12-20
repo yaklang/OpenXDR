@@ -41,7 +41,7 @@ func setup(t *testing.T) fixture {
 	// whoami 列入 AI 高风险名单，生命周期测试靠它挂起审批
 	db.CommandPolicy.Create().SetGroupID(group.ID).SetOrigin(commandpolicy.OriginAi).SetMode(commandpolicy.ModeDeny).SetPattern(`\bwhoami\b`).SaveX(ctx)
 	cmd := "id && whoami"
-	return fixture{ctx, db, &Gate{DB: db, Hub: hub, ApprovalTimeout: 2 * time.Second}, Request{UserID: actor.ID, GroupID: group.ID, Origin: "ai", Command: response.Request{Kind: "exec", AssetID: asset.ID, Cmd: &cmd}}, admin, ch}
+	return fixture{ctx, db, &Gate{DB: db, Hub: hub, ApprovalTimeout: func() time.Duration { return 2 * time.Second }}, Request{UserID: actor.ID, GroupID: group.ID, Origin: "ai", Command: response.Request{Kind: "exec", AssetID: asset.ID, Cmd: &cmd}}, admin, ch}
 }
 func waitApproval(t *testing.T, f fixture) *ent.Approval {
 	t.Helper()
@@ -71,7 +71,7 @@ func TestApprovalLifecycle(t *testing.T) {
 			ctx, cancel := context.WithCancel(f.ctx)
 			defer cancel()
 			if mode == "expire" {
-				f.gate.ApprovalTimeout = 80 * time.Millisecond
+				f.gate.ApprovalTimeout = func() time.Duration { return 80 * time.Millisecond }
 			}
 			done := make(chan error, 1)
 			go func() { _, err := f.gate.Issue(ctx, f.req); done <- err }()
@@ -153,7 +153,7 @@ func TestDenyNotifiesAndWording(t *testing.T) {
 		texts = append(texts, text)
 		return errors.New("webhook 挂了也不影响等待")
 	}
-	f.gate.ApprovalTimeout = 80 * time.Millisecond
+	f.gate.ApprovalTimeout = func() time.Duration { return 80 * time.Millisecond }
 	_, err := f.gate.Issue(f.ctx, f.req)
 	if err == nil || strings.Contains(err.Error(), "拒绝") || !strings.Contains(err.Error(), "等待组管理员批准") {
 		t.Fatalf("超时说法不对：%v", err)
@@ -164,7 +164,7 @@ func TestDenyNotifiesAndWording(t *testing.T) {
 	}
 	assertNoCommand(t, f)
 
-	f.gate.ApprovalTimeout = 2 * time.Second
+	f.gate.ApprovalTimeout = func() time.Duration { return 2 * time.Second }
 	done := make(chan error, 1)
 	go func() { _, err := f.gate.Issue(f.ctx, f.req); done <- err }()
 	a := waitApproval(t, f)
@@ -193,7 +193,7 @@ func TestHumanDenyPolicy(t *testing.T) {
 	}
 	<-f.ch
 	f.db.CommandPolicy.Create().SetGroupID(f.req.GroupID).SetOrigin(commandpolicy.OriginHuman).SetMode(commandpolicy.ModeDeny).SetPattern("whoami").SaveX(f.ctx)
-	f.gate.ApprovalTimeout = 50 * time.Millisecond
+	f.gate.ApprovalTimeout = func() time.Duration { return 50 * time.Millisecond }
 	if _, err := f.gate.Issue(f.ctx, f.req); err == nil || !strings.Contains(err.Error(), "超时") {
 		t.Fatalf("预期审批超时: %v", err)
 	}

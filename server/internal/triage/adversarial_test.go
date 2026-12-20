@@ -67,7 +67,7 @@ func TestAdversarialCheckPassRejectAndFailClosed(t *testing.T) {
 		}
 		defer func() { _ = rt.Close(context.Background()) }()
 
-		e := &Engine{Runtime: rt, AdversarialCheckEnabled: true}
+		e := &Engine{Runtime: rt, AdversarialCheckEnabled: yes}
 		cand := map[string]any{
 			"verdict":      "malicious",
 			"confidence":   92.0,
@@ -135,7 +135,7 @@ func TestAdversarialCheckPassRejectAndFailClosed(t *testing.T) {
 		}
 		defer func() { _ = rt.Close(context.Background()) }()
 
-		e := &Engine{Runtime: rt, AdversarialCheckEnabled: true}
+		e := &Engine{Runtime: rt, AdversarialCheckEnabled: yes}
 		// 故意给低置信度 65 + 真实 Markdown 上下文 + 超 12KB 中文，验证低置信高危良性不再绕过、UTF-8 不被劈断、旧 actions 被彻底替换
 		cand := map[string]any{
 			"verdict":       "benign",
@@ -198,7 +198,7 @@ func TestAdversarialCheckPassRejectAndFailClosed(t *testing.T) {
 		}
 		defer func() { _ = rt.Close(context.Background()) }()
 
-		e := &Engine{Runtime: rt, AdversarialCheckEnabled: true}
+		e := &Engine{Runtime: rt, AdversarialCheckEnabled: yes}
 		cand := map[string]any{
 			"verdict":       "malicious",
 			"confidence":    95.0,
@@ -238,7 +238,7 @@ func TestAdversarialCheckPassRejectAndFailClosed(t *testing.T) {
 		}
 		defer func() { _ = rt.Close(context.Background()) }()
 
-		e := &Engine{Runtime: rt, AdversarialCheckEnabled: true}
+		e := &Engine{Runtime: rt, AdversarialCheckEnabled: yes}
 		out, audit, _ := e.runAdversarialCheck(t.Context(), uuid.New(), nil, map[string]any{
 			"verdict":    "suspicious",
 			"confidence": 60.0,
@@ -336,7 +336,7 @@ func TestAdversarialMaterialKeepsAuthoritativeSections(t *testing.T) {
 	}
 	defer func() { _ = rt.Close(context.Background()) }()
 
-	e := &Engine{Runtime: rt, AdversarialCheckEnabled: true}
+	e := &Engine{Runtime: rt, AdversarialCheckEnabled: yes}
 	candOut := map[string]any{"verdict": "malicious", "confidence": 90.0, "summary": "s", "query_evidence": []any{"FULL_LEDGER_DUMP"}}
 	if _, _, err := e.runAdversarialCheck(t.Context(), uuid.New(), nil, candOut, ledgerText+"\n"+review, true); err != nil {
 		t.Fatal(err)

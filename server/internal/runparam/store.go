@@ -152,6 +152,7 @@ func (s *Store) Int(key string) int {
 func (s *Store) Bool(key string) bool { return s.Get(key) == "true" }
 
 // Minutes 等把整数参数换成时长
+func (s *Store) Seconds(key string) time.Duration { return time.Duration(s.Int(key)) * time.Second }
 func (s *Store) Minutes(key string) time.Duration { return time.Duration(s.Int(key)) * time.Minute }
 func (s *Store) Hours(key string) time.Duration   { return time.Duration(s.Int(key)) * time.Hour }
 func (s *Store) Days(key string) time.Duration    { return time.Duration(s.Int(key)) * 24 * time.Hour }

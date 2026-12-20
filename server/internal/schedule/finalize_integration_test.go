@@ -40,7 +40,7 @@ func TestAttemptFinalizeSurvivesParentCancellationWithBoundedWindow(t *testing.T
 			return next.Mutate(ctx, m)
 		})
 	})
-	s := &Scheduler{DB: db, Timeout: time.Minute, Runner: leaseFinalizeRunner(func(context.Context, Job) error { cancel(); return nil })}
+	s := &Scheduler{DB: db, Timeout: func() time.Duration { return time.Minute }, Runner: leaseFinalizeRunner(func(context.Context, Job) error { cancel(); return nil })}
 	if err := s.attempt(parent, task, group, run, session); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestAttemptFinalizeWaitsBeyondOldFiveSecondWindow(t *testing.T) {
 	tx.TaskRun.UpdateOneID(run.ID).SetError("持有行锁，模拟等待持久化").ExecX(ctx)
 	started := make(chan struct{})
 	done := make(chan error, 1)
-	s := &Scheduler{DB: db, Timeout: time.Minute, Runner: leaseFinalizeRunner(func(context.Context, Job) error { close(started); return nil })}
+	s := &Scheduler{DB: db, Timeout: func() time.Duration { return time.Minute }, Runner: leaseFinalizeRunner(func(context.Context, Job) error { close(started); return nil })}
 	go func() { done <- s.attempt(ctx, task, group, run, session) }()
 	<-started
 	select {
@@ -91,7 +91,7 @@ func TestAttemptFinalizeErrorPreservesPhaseAndUnknownOutcome(t *testing.T) {
 	db.TaskRun.Use(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(context.Context, ent.Mutation) (ent.Value, error) { return nil, storeErr })
 	})
-	s := &Scheduler{DB: db, Timeout: time.Minute, Runner: leaseFinalizeRunner(func(context.Context, Job) error { return errors.New("执行未完成") })}
+	s := &Scheduler{DB: db, Timeout: func() time.Duration { return time.Minute }, Runner: leaseFinalizeRunner(func(context.Context, Job) error { return errors.New("执行未完成") })}
 	err := s.attempt(ctx, task, group, run, session)
 	if !errors.Is(err, storeErr) || !strings.Contains(err.Error(), "task_run_finalize") {
 		t.Fatal("保存错误丢失阶段或原始错误语义", err)

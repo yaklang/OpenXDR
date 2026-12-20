@@ -170,7 +170,7 @@ func (e *Engine) runTrigger(inc *ent.Incident) (string, *time.Time) {
 		if inc.TriagedAt == nil {
 			return capabilityTrigger, nil
 		}
-		ready := inc.TriagedAt.Add(e.Cooldown)
+		ready := inc.TriagedAt.Add(get(e.Cooldown))
 		return capabilityTrigger, &ready
 	}
 	if workFollowup(inc, time.Now()) {
@@ -178,7 +178,7 @@ func (e *Engine) runTrigger(inc *ent.Incident) (string, *time.Time) {
 	}
 	ready := inc.EvidenceAt
 	if ready != nil && inc.TriagedAt != nil {
-		end := inc.TriagedAt.Add(e.Cooldown)
+		end := inc.TriagedAt.Add(get(e.Cooldown))
 		if end.After(*ready) {
 			ready = &end
 		}
@@ -200,7 +200,7 @@ func (e *Engine) beginRun(ctx context.Context, inc *ent.Incident, started time.T
 		claim.Where(incidentwork.Due(started))
 	}
 	if needsCapabilityUpgrade(inc) {
-		claim.Where(capabilityDue(started, e.Cooldown))
+		claim.Where(capabilityDue(started, get(e.Cooldown)))
 	}
 	n, err := claim.Save(ctx)
 	if err != nil || n == 0 {

@@ -128,7 +128,7 @@ func TestSolarisChatWrapUpBlocksReportOnFallbackAndSteer(t *testing.T) {
 		svc := &Service{
 			DB:        db,
 			AIRuntime: rt,
-			MaxTurns:  1,
+			MaxTurns:  fixed(1),
 			Gate:      &commandgate.Gate{Hub: &response.Hub{Enabled: true}},
 		}
 
@@ -161,7 +161,7 @@ func TestSolarisChatWrapUpBlocksReportOnFallbackAndSteer(t *testing.T) {
 		}
 
 		// 下一轮正常对话恢复完整工具并允许显式调用 report
-		svc.MaxTurns = 4
+		svc.MaxTurns = fixed(4)
 		res2, err := svc.Chat(ctx, session.ID, user, "请把刚才的结论保存为报告", nil)
 		if err != nil || res2.StopReason != "stop" {
 			t.Fatalf("后续正常对话失败: res=%+v err=%v", res2, err)
@@ -228,7 +228,7 @@ func TestSolarisChatWrapUpBlocksReportOnFallbackAndSteer(t *testing.T) {
 		svc := &Service{
 			DB:        db,
 			AIRuntime: rt,
-			Timeout:   2 * time.Second,
+			Timeout:   fixed(2 * time.Second),
 			Gate:      &commandgate.Gate{Hub: &response.Hub{Enabled: true}},
 		}
 
@@ -367,7 +367,7 @@ func TestSolarisTaskWrapUpAllowsReport(t *testing.T) {
 	svc := &Service{
 		DB:        db,
 		AIRuntime: rt,
-		MaxTurns:  1,
+		MaxTurns:  fixed(1),
 		Gate:      &commandgate.Gate{Hub: &response.Hub{Enabled: true}},
 	}
 	if err := svc.RunTask(ctx, schedule.Job{Session: session, Prompt: "开始每日巡检"}); err != nil {

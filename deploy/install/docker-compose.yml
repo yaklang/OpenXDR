@@ -90,7 +90,7 @@ services:
       # AI 写给人看的时间按此时区换算（证据一律是 UTC）
       DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Shanghai}
       # 每组近 24 小时 Pi 用量上限（输入加输出 token），0 不限
-      PI_GROUP_DAILY_TOKENS: ${PI_GROUP_DAILY_TOKENS:-0}
+      PI_GROUP_DAILY_TOKENS: ${PI_GROUP_DAILY_TOKENS:-}
       RESPONSE_ENABLED: ${RESPONSE_ENABLED:-false}
       # 隔离主机时放行的 server 地址（IP:8081）；不配则不隔离主机，其余处置照常
       ISOLATION_ALLOW: ${ISOLATION_ALLOW:-}
