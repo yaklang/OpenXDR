@@ -38,7 +38,9 @@ func TestAPITaskCalendar(t *testing.T) {
 	alice := client.User.Create().SetUsername("alice").SetPasswordHash("x").SetRole("viewer").SaveX(ctx)
 	client.GroupMember.Create().SetGroupID(gA.ID).SetUserID(alice.ID).SetRole("viewer").SaveX(ctx)
 	loc, _ := time.LoadLocation("Asia/Shanghai")
-	Maintenance = &maintenance.Config{Start: 2 * time.Hour, End: 5 * time.Hour, Location: loc}
+	Maintenance = func() *maintenance.Config {
+		return &maintenance.Config{Start: 2 * time.Hour, End: 5 * time.Hour, Location: loc}
+	}
 	t.Cleanup(func() { Maintenance = nil })
 
 	h := Handler(client, nil, loadRules(t), response.NewHub(client, false), suppress.New(client, time.Hour), intel.New(client, time.Hour), nil)

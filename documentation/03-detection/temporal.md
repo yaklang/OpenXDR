@@ -8,13 +8,13 @@
 
 | 维度 | 现状 | 源码依据 |
 |---|---|---|
-| 启用方式 | 未设 `TEMPORAL_RULES_PATH` 时完全不生效，走原单事件路径；设置后整批严格加载基础+时序规则 | `server/detection_rules.go:11`、`server/main.go:174` |
-| 失败策略 | 首次加载失败直接 `os.Exit(1)`；运行期重载失败保留旧快照 | `server/main.go:176`、`server/internal/temporal/catalog.go:63` |
+| 启用方式 | 未设 `TEMPORAL_RULES_PATH` 时完全不生效，走原单事件路径；设置后整批严格加载基础+时序规则 | `server/detection_rules.go:11`、`server/main.go:176` |
+| 失败策略 | 首次加载失败直接 `os.Exit(1)`；运行期重载失败保留旧快照 | `server/main.go:178`、`server/internal/temporal/catalog.go:63` |
 | 规则目录 | 仓库带 `temporal-rules/` 共 **28 条**（7 `event_count` / 20 `sequence` / 1 `temporal`），随镜像拷贝但不默认启用 | `temporal-rules/`、`server/Dockerfile:51` |
 | 信号输入 | `rules/signals/` 共 **7 条** `openxdr_signal: true` 规则，不单独告警 | `rules/signals/`、`server/internal/sigma/engine.go:193` |
 | 持久状态 | PostgreSQL 表 `temporal_rule_snapshots` / `temporal_candidates` / `temporal_detections` / `temporal_evidence` / `temporal_evaluation_gaps` | `server/internal/temporal/postgres.go:21` |
-| 清理 | 候选由单活任务清理；缺口由 janitor 按 `TEMPORAL_GAP_RETENTION_DAYS`；无引用归档随 `RETENTION_DAYS` | `server/main.go:194`、`server/main.go:581`、`server/internal/janitor/janitor.go:81` |
-| 接口 | `GET /api/temporal-gaps`、`GET /api/temporal-rule-snapshots[/{revision}]` | `server/main.go:1372` |
+| 清理 | 候选由单活任务清理；缺口由 janitor 按 `TEMPORAL_GAP_RETENTION_DAYS`；无引用归档随 `RETENTION_DAYS` | `server/main.go:196`、`server/main.go:607`、`server/internal/janitor/janitor.go:81` |
+| 接口 | `GET /api/temporal-gaps`、`GET /api/temporal-rule-snapshots[/{revision}]` | `server/main.go:1423` |
 | 可观测 | `openxdr_temporal_skipped_total{reason}` 指标 | `server/internal/telemetry/metrics.go:39` |
 
 > 文档漂移提示：`temporal-rules/README.md:167` 仍写「22 条规则」，实际目录 28 条；`validation/temporal/README.md:21` 写「81 个回放用例」，实际 `cases.json` 87 例 + `auth-burst-cases.json` 54 例（共 141 例）。`server/Dockerfile:51` 注释仍写「开发中」，按代码已接线可用。
@@ -85,10 +85,10 @@ level: high
 
 | 环境变量 | 默认 | 说明 |
 |---|---|---|
-| `RULES_PATH` | `../rules` | 基础 Sigma 规则目录 | `server/main.go:174` |
-| `TEMPORAL_RULES_PATH` | 空（关闭） | 时序规则目录或符号链接；设置后进入严格快照模式 | `server/main.go:176` |
-| `RULES_RELOAD_SECONDS` | 30 | 整批重载周期（秒），≤0 不重载 | `server/main.go:175`、`server/internal/temporal/catalog.go:64` |
-| `TEMPORAL_GAP_RETENTION_DAYS` | 30 | 缺口诊断保留天数，0 关闭；与 `RETENTION_DAYS` 独立 | `server/main.go:581`、`server/internal/janitor/janitor.go:45` |
+| `RULES_PATH` | `../rules` | 基础 Sigma 规则目录 | `server/main.go:176` |
+| `TEMPORAL_RULES_PATH` | 空（关闭） | 时序规则目录或符号链接；设置后进入严格快照模式 | `server/main.go:178` |
+| `RULES_RELOAD_SECONDS` | 30 | 整批重载周期（秒），≤0 不重载 | `server/main.go:177`、`server/internal/temporal/catalog.go:64` |
+| `TEMPORAL_GAP_RETENTION_DAYS` | 30 | 缺口诊断保留天数，0 关闭；与 `RETENTION_DAYS` 独立 | `server/main.go:607`、`server/internal/janitor/janitor.go:45` |
 
 - **两种模式**：`TEMPORAL_RULES_PATH` 为空时 `loadDetectionRules` 用宽松的 `sigma.LoadDir`（坏规则跳过），返回 `nil` 时序 Store；非空时构造 `temporal.Store` 并 `Reload`，使用 `sigma.LoadDirStrict` 整批拒绝任何加载失败或重复 ID（`server/detection_rules.go:11`、`server/internal/sigma/snapshot.go:12`）。
 - **原子快照**：`Snapshot` 私有持有基础 `*sigma.Engine`、时序 `[]*Rule`、引用集合、最大窗口、归档与版本哈希，调用者无法只热更一半（`server/internal/temporal/snapshot.go:22`）。`Store` 以 `atomic.Pointer[Snapshot]` 发布；`Reload` 失败不覆盖旧快照，版本相同不切换（`server/internal/temporal/snapshot.go:188`、`:193`）。`Watch` 周期重载并记录版本变更（`server/internal/temporal/catalog.go:63`）。
@@ -255,14 +255,14 @@ DATABASE_URL=<只读副本> TEMPORAL_RULES_PATH=../temporal-rules \
 
 | 对象 | 清理者 | 保留口径 | 源码 |
 |---|---|---|---|
-| `temporal_candidates` | `Store.PruneLoop`，集群单活 `temporal-candidates`，每 5 分钟一批 10000 条、删满继续 | 当前版本：`ts < now() - (MaxWindow + LateGrace 2h + pruneSlack 10m)`；其他版本：`ts < now() - (24h + 2h + 10m)`；数据库时钟 | `server/main.go:194`、`server/internal/temporal/catalog.go:89`、`server/internal/temporal/postgres.go:326`、`:332` |
+| `temporal_candidates` | `Store.PruneLoop`，集群单活 `temporal-candidates`，每 5 分钟一批 10000 条、删满继续 | 当前版本：`ts < now() - (MaxWindow + LateGrace 2h + pruneSlack 10m)`；其他版本：`ts < now() - (24h + 2h + 10m)`；数据库时钟 | `server/main.go:196`、`server/internal/temporal/catalog.go:89`、`server/internal/temporal/postgres.go:326`、`:332` |
 | `temporal_evaluation_gaps` | janitor `sweepTemporalGaps` → `temporal.PruneGaps` | `created_at < now() - TEMPORAL_GAP_RETENTION_DAYS`（默认 30 天，0 关闭），与 `RETENTION_DAYS` 独立 | `server/internal/janitor/janitor.go:426`、`server/internal/temporal/postgres.go:347` |
 | `temporal_rule_snapshots` | janitor `PruneArchives`（`RETENTION_DAYS > 0` 时，按 `RETENTION_INTERVAL_MINUTES` 周期） | `created_at < now() - Retention` 且无候选/命中/缺口引用；每轮最多 1000，`FOR UPDATE OF s SKIP LOCKED` 跳过使用中版本 | `server/internal/janitor/janitor.go:81`、`server/internal/temporal/archive.go:178` |
 | `temporal_detections` / `temporal_evidence` | 随告警删除级联（`alert_id` FK）或随锚点/证据事件删除 | 已绑告警的锚点与证据被 `PinnedIDs` 钉住；被抑制命中可随过期终点释放证据 | `server/internal/eventpart/schema.go:162`、`:170`、`:190` |
 
 - 候选删除不影响已落库命中、`temporal_evidence` 与原始事件；被删版本的归档随后可被 `PruneArchives` 释放（`server/internal/temporal/postgres.go:331`）。
 - 归档写入时先 `FOR KEY SHARE` 检查已存在，再 `INSERT ... ON CONFLICT DO NOTHING`（`server/internal/temporal/archive.go:164`）；与 `PruneArchives` 的 `FOR UPDATE SKIP LOCKED` 互斥。
-- 候选清理与 `RETENTION_DAYS` 无关：它决定候选表规模，不删原始事件或证据（`server/main.go:195`）。
+- 候选清理与 `RETENTION_DAYS` 无关：它决定候选表规模，不删原始事件或证据（`server/main.go:197`）。
 
 ## 11. 仓库规则清单概要（`temporal-rules/`，28 条）
 

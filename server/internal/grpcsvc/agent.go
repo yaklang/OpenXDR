@@ -39,7 +39,7 @@ type Server struct {
 	Events   eventbus.Bus
 	// agent 安装包与自动升级开关
 	Dist        *enroll.Dist
-	AutoUpgrade bool
+	AutoUpgrade func() bool
 	SSHKeys     *sshkeys.Service
 }
 
@@ -79,7 +79,7 @@ func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.Reg
 		resp.CommandSigner = s.Hub.SignerPublic()
 	}
 	// 自动升级：分发目录里的版本与 agent 自身不同就让它换。不报哈希的老 agent 不会升级，也不会被要求
-	if platform := s.Dist.Platform(req.Os, req.Arch); s.AutoUpgrade && req.BinarySha256 != "" && platform != "" {
+	if platform := s.Dist.Platform(req.Os, req.Arch); s.AutoUpgrade != nil && s.AutoUpgrade() && req.BinarySha256 != "" && platform != "" {
 		if want := s.Dist.SHA256(platform); want != "" && want != req.BinarySha256 {
 			resp.UpgradeSha256, resp.UpgradePlatform = want, platform
 			resp.UpgradeSignature = s.Dist.Signature(platform)

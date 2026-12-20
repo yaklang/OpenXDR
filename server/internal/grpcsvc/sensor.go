@@ -51,7 +51,7 @@ type SensorServer struct {
 	Events eventbus.Bus
 	// sensor 安装包与自动升级开关，与 agent 共用 AGENT_DIST_DIR / AGENT_AUTO_UPGRADE
 	Dist        *enroll.Dist
-	AutoUpgrade bool
+	AutoUpgrade func() bool
 
 	// 测试覆写项；零值使用默认常量
 	assetCacheTTL time.Duration

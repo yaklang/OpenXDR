@@ -49,7 +49,7 @@ func TestRegisterOffersUpgradeAndStreamsBinary(t *testing.T) {
 	}
 	sum := sha256.Sum256(binary)
 	want := hex.EncodeToString(sum[:])
-	srv := &Server{DB: client, Dist: enroll.AgentDist(dir), AutoUpgrade: true}
+	srv := &Server{DB: client, Dist: enroll.AgentDist(dir), AutoUpgrade: func() bool { return true }}
 
 	register := func(sha, arch string) *pb.RegisterResponse {
 		t.Helper()
@@ -91,7 +91,7 @@ func TestRegisterOffersUpgradeAndStreamsBinary(t *testing.T) {
 	if r := register("old", "aarch64"); r.UpgradeSha256 != "" {
 		t.Error("分发目录没有该平台安装包时不应升级")
 	}
-	srv.AutoUpgrade = false
+	srv.AutoUpgrade = func() bool { return false }
 	if r := register("old", "x86_64"); r.UpgradeSha256 != "" {
 		t.Error("关闭自动升级后不应下发")
 	}

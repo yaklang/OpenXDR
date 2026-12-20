@@ -54,7 +54,7 @@ services:
       IDENTITY_SOURCES_JSON: ${IDENTITY_SOURCES_JSON:-}
       # 目录来源的 tokenEnv 引用的变量要在这里透传进容器；用别的变量名时照此加一行
       AUTHENTIK_TOKEN: ${AUTHENTIK_TOKEN:-}
-      IDENTITY_RUN_RETENTION_DAYS: ${IDENTITY_RUN_RETENTION_DAYS:-30}
+      IDENTITY_RUN_RETENTION_DAYS: ${IDENTITY_RUN_RETENTION_DAYS:-}
       TASKS_PATH: /tasks
       # AI 研判：留空则不启用。接本地 Ollama/聚合网关时用 host.docker.internal
       AI_BASE_URL: ${AI_BASE_URL:-http://host.docker.internal:11434/v1}
@@ -122,8 +122,8 @@ services:
       # 自主响应：确定性信号命中直接遏制（来源按处置等级隔离、受害方封锁来源），默认关闭；SCOPE=lab 只处置实验等级来源
       CONTAINMENT_ENABLED: ${CONTAINMENT_ENABLED:-}
       CONTAINMENT_SCOPE: ${CONTAINMENT_SCOPE:-}
-      # 原始事件保留天数
-      RETENTION_DAYS: ${RETENTION_DAYS:-30}
+      # 原始事件保留天数（默认 30）；以下运营参数留空时在控制台「系统设置 → 运行参数」改，填了即锁定
+      RETENTION_DAYS: ${RETENTION_DAYS:-}
       # 生产采集端必须使用 mTLS；三项同时设置才启用
       TLS_CA_FILE: ${TLS_CA_FILE:-}
       TLS_CERT_FILE: ${TLS_CERT_FILE:-}

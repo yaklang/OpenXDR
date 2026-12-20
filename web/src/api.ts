@@ -1576,6 +1576,25 @@ export const addIntelAllow = async (body: { value: string; reason: string; expir
   (await send('POST', '/api/intel/allowlist', body)).json()
 export const deleteIntelAllow = (id: string) => send('DELETE', `/api/intel/allowlist/${id}`)
 
+// 运行参数：生效值与来源；env 为部署配置锁定，控制台只读
+export interface RunParam {
+  key: string
+  group: 'detection' | 'operations'
+  type: 'int' | 'bool' | 'text'
+  default: string
+  min: number
+  max: number
+  unit?: 'minutes' | 'hours' | 'days' | 'percent' | 'count'
+  restart?: boolean
+  value: string
+  source: 'default' | 'console' | 'env'
+}
+export interface RunParamChange { key: string; value?: string; reset?: boolean }
+
+export const fetchRunParams = () => get<RunParam[]>('/api/settings/runparams')
+export const saveRunParams = async (changes: RunParamChange[]): Promise<RunParam[]> =>
+  (await send('PUT', '/api/settings/runparams', { changes })).json()
+
 export interface UserRow {
   id: string
   createdAt: string

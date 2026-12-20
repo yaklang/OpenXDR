@@ -45,7 +45,7 @@ type Sources struct {
 	ContainmentScope                            string
 	ContainmentStatus                           func(ctx context.Context) (containment.Status, error)
 	DecoyEnabled                                func(ctx context.Context) bool
-	RetentionDays                               int
+	RetentionDays                               func() int
 	ArchiveEnabled                              bool
 	Selfwatch                                   bool
 	Ingest                                      func() IngestCounters

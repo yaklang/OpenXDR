@@ -67,7 +67,7 @@ func TestTelemetrySettings(t *testing.T) {
 		AIConfig:          func() aiconf.Config { return aiconf.Config{} },
 		Rules:             sigma.LoadDir(t.TempDir()),
 		NotifyTarget:      func(context.Context) notify.Target { return notify.Target{} },
-		RetentionDays:     30,
+		RetentionDays:     func() int { return 30 },
 		Selfwatch:         true,
 		ContainmentStatus: func(context.Context) (containment.Status, error) { return containment.Status{}, nil },
 		DecoyEnabled:      func(context.Context) bool { return false },

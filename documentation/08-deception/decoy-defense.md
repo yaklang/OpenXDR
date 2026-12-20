@@ -141,7 +141,7 @@ CLI 入口 `server/deception/runner/ssh.go:19`：`-listen` 默认 `127.0.0.1:222
 
 ### 6.3 全局开关
 
-`DECEPTION_ENABLED` 环境变量非空即锁定值，只能是 `true` 或 `false`，写错拒绝启动（`server/internal/decoy/config.go:35-41`、`server/main.go:348-352`）；未配置时读 `settings` 表 `deception` 键，默认关闭，读库失败按关闭处理（`server/internal/decoy/config.go:44-71`）。控制台 `GET/PUT /api/deception/config` 管理开关，PUT 写审计 `deception_config_updated`（`server/internal/api/deception_config.go:37-79`）。关闭时管理面路由返回 404、`/api/decoy-runtime/` 与 `/api/deception-runtime/` 返回 403（`server/main.go:416-419`、`server/main.go:1468-1469`）。
+`DECEPTION_ENABLED` 环境变量非空即锁定值，只能是 `true` 或 `false`，写错拒绝启动（`server/internal/decoy/config.go:35-41`、`server/main.go:353-357`）；未配置时读 `settings` 表 `deception` 键，默认关闭，读库失败按关闭处理（`server/internal/decoy/config.go:44-71`）。控制台 `GET/PUT /api/deception/config` 管理开关，PUT 写审计 `deception_config_updated`（`server/internal/api/deception_config.go:37-79`）。关闭时管理面路由返回 404、`/api/decoy-runtime/` 与 `/api/deception-runtime/` 返回 403（`server/main.go:421-424`、`server/main.go:1519-1520`）。
 
 ## 控制台登记
 
@@ -169,7 +169,7 @@ CLI 入口 `server/deception/runner/ssh.go:19`：`-listen` 默认 `127.0.0.1:222
 - **拿不准就拒绝**：未知策略、`profile` 与 `template` 同时选择、非内置模板、非法 UUID、模板超过 8192 字节、令牌/Manifest 模板不匹配一律报错，不降级运行（`server/deception/sshdecoy/profiles.go:17-36`、`server/deception/sdk/client.go:131-134`）。
 - **事件持久化失败即停服**：SSH 诱饵 `Record` 返回错误会关闭连接并终止服务；HTTP 载体记录失败后后续请求返回 503（`server/deception/native/http.go:66-69`）。
 - **配额与抽样**：旧运行端每日 1000 条事件上限；运行端 10 分钟同类抽样，最坏每类每日 144 条、单载体可抽样事件不超过 4 类，留在配额内（`server/deception/contract/catalog.go:85-88`）。
-- **远程安装边界**：`POST /api/decoy-install/{id}` 仅支持全新、未修订登记、非 Shell、Linux 且端口 ≥1024 的资产，使用已保存 SSH 凭据并核对主机指纹（`server/internal/api/decoyinstall.go:89-119`）；就绪条件为凭据库 + `ENROLL_PUBLIC_URL` + `DECOY_DIST_DIR`（`server/internal/api/decoyinstall.go:30-34`、`server/main.go:1414`）。控制台文案仍写 `DECOY_SSH_ENABLED`（`web/src/i18n.tsx:350`），实际代码已无该变量，属文案漂移。
+- **远程安装边界**：`POST /api/decoy-install/{id}` 仅支持全新、未修订登记、非 Shell、Linux 且端口 ≥1024 的资产，使用已保存 SSH 凭据并核对主机指纹（`server/internal/api/decoyinstall.go:89-119`）；就绪条件为凭据库 + `ENROLL_PUBLIC_URL` + `DECOY_DIST_DIR`（`server/internal/api/decoyinstall.go:30-34`、`server/main.go:1465`）。控制台文案仍写 `DECOY_SSH_ENABLED`（`web/src/i18n.tsx:350`），实际代码已无该变量，属文案漂移。
 - **未自动接入的能力**：通知、误报处置、隔离审批关联、授权演练时间窗、平台进程来源排除仍未完成；AI 会话通过 `decoy_exclusions` 获得组内诱饵避让上下文（最多 500 条，超限置 `decoys_truncated`），但只是提示而非强制隔离（`server/internal/agentchat/decoys.go:12-30`）。
 - **运行形态**：模拟 Shell 保持交互运行，`ServiceUnit` 常驻 unit 仅支持 `ssh`、`http`、`file`（`server/internal/decoy/service.go:51`）；文件载体父目录拒绝 `/etc`、`/usr`、`/proc`、`/opt/aidr-decoy` 等系统目录（`server/internal/decoy/service.go:86-97`）。
 
