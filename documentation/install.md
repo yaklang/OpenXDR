@@ -84,10 +84,10 @@ curl -fsS https://<地址>/readyz        # 返回 ready；/healthz 返回 ok
 
 ### AI 模型
 
-1. 控制台「系统设置 → AI 模型」填任意 OpenAI 兼容端点、模型名与密钥（`web/src/i18n.tsx:2310`）。不填也能用检测与降噪，只是没有 AI 研判与 AI 助手。
+1. 控制台「系统设置 → AI 模型」填任意 OpenAI 兼容端点、模型名与密钥（`web/src/i18n.tsx:2311`）。不填也能用检测与降噪，只是没有 AI 研判与 AI 助手。
 2. 控制台保存过的项优先于环境变量，各节点读库并缓存约 15 秒，十几秒内生效、无需重启（`server/internal/aiconf/aiconf.go:2-3`、`server/internal/aiconf/aiconf.go:25`）。密钥用 `HOST_CREDENTIAL_KEY` 加密落库，缺这把钥匙时控制台不能保存密钥，只能用环境变量（`server/internal/aiconf/aiconf.go:474`）；一行安装脚本会自动生成。
 3. 一行安装的编排把 `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY`、`PI_MODEL`、`PI_MAX_OUTPUT_TOKENS`、`PI_CONTEXT_WINDOW`、`AI_CONTEXT_WINDOW`、`AI_MAX_OUTPUT_TOKENS`、`AI_TIMEOUT_SECONDS`、`AI_MAX_RETRIES`、`SCHEDULE_MAX_RUNNING`、`DISPLAY_TZ`、`PI_GROUP_DAILY_TOKENS` 作为环境变量默认值透传给 server（`deploy/install/docker-compose.yml:75-93`）；`AI_MODEL` 用于研判与资产标注，`PI_MODEL` 用于 AI 助手与定时任务。
-4. 自部署推理服务出现测试连接空内容、思考耗尽预算或回复截断时，在控制台「系统设置 → AI 模型 → 默认推理强度」设为 `none`（字段对应 `AI_REASONING_EFFORT`，`web/src/i18n.tsx:2373`、`server/main.go:830`）。一行安装编排未透传 `AI_REASONING_EFFORT`，在控制台设置即可；从源码 `docker compose` 可用该变量（`./docker-compose.yml:64`）。推理服务模板不认这个参数时关不掉思考，需在服务侧关闭。
+4. 自部署推理服务出现测试连接空内容、思考耗尽预算或回复截断时，在控制台「系统设置 → AI 模型 → 默认推理强度」设为 `none`（字段对应 `AI_REASONING_EFFORT`，`web/src/i18n.tsx:2374`、`server/main.go:830`）。一行安装编排未透传 `AI_REASONING_EFFORT`，在控制台设置即可；从源码 `docker compose` 可用该变量（`./docker-compose.yml:64`）。推理服务模板不认这个参数时关不掉思考，需在服务侧关闭。
 5. 代理：server 默认不走环境代理（`AI_USE_ENV_PROXY=false`，`server/main.go:726`）。若自维护编排向容器注入 `HTTP_PROXY` 访问内网模型端点，设置 `NO_PROXY` 覆盖该端点，或设 `AI_USE_ENV_PROXY=true`；一行安装编排不向 server 注入代理变量（`deploy/install/docker-compose.yml:48-103`）。
 
 ### 信任 CA（仅自建 CA 模式）
@@ -96,7 +96,7 @@ curl -fsS https://<地址>/readyz        # 返回 ready；/healthz 返回 ok
 
 ### 添加主机
 
-「资产 → 添加主机」选组，复制命令到主机执行（`web/src/i18n.tsx:1673`；Linux root / Windows 管理员）：
+「资产 → 添加主机」选组，复制命令到主机执行（`web/src/i18n.tsx:1674`；Linux root / Windows 管理员）：
 
 ```bash
 # Linux
@@ -128,7 +128,7 @@ Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限�
 
 在公网入口（反代网关）上或交换机镜像口旁放一台 sensor，就能看到只握手不发请求的扫描、TLS 指纹（JA3 / JA3S）、证书与明文 HTTP 头。sensor 只出会话元数据，不存报文（`deploy/install/RELEASE_NOTES.md:30-31`）。
 
-1. **签发命令**：平台管理员在「资产 → 添加主机」切到「流量探针」，选组（探针所在主机归入这个组），填抓包网卡后生成命令（`web/src/i18n.tsx:1692-1693`）。探针令牌只有平台管理员能签：探针看到的会话按地址归到任何组的资产上（`server/internal/api/enrolltokens.go:37-39`、`server/internal/api/enrolltokens.go:93-95`）。
+1. **签发命令**：平台管理员在「资产 → 添加主机」切到「流量探针」，选组（探针所在主机归入这个组），填抓包网卡后生成命令（`web/src/i18n.tsx:1693-1694`）。探针令牌只有平台管理员能签：探针看到的会话按地址归到任何组的资产上（`server/internal/api/enrolltokens.go:37-39`、`server/internal/api/enrolltokens.go:93-95`）。
 2. **选网卡**：Linux 命令末尾是抓包网卡名。不知道填哪块就先不带网卡执行一次，脚本列出本机网卡（名称、状态、地址）后退出（`server/internal/enroll/sensor-install.sh:32-36`）；网卡名会校验字符、长度与 `/sys/class/net/<名>` 是否存在（`server/internal/enroll/sensor-install.sh:38-45`）。
 
    ```bash
@@ -143,7 +143,7 @@ Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限�
    ```
 
    反代网关上抓它的公网口；镜像口场景抓接镜像流量的那块网卡。
-3. **核对**：`systemctl status openxdr-sensor` 为 running；控制台资产列表里这台主机的来源有 `sensor` 标签，资产详情「流量探针」卡片显示抓包状态「已启用」、包/秒与会话/分钟在动（`web/src/i18n.tsx:1701-1702`、`web/src/i18n.tsx:298-303`）。抓包降级、不可用或探针失联走「主机采集异常」通知（`server/internal/liveness/health.go:246`）。
+3. **核对**：`systemctl status openxdr-sensor` 为 running；控制台资产列表里这台主机的来源有 `sensor` 标签，资产详情「流量探针」卡片显示抓包状态「已启用」、包/秒与会话/分钟在动（`web/src/i18n.tsx:1702-1703`、`web/src/i18n.tsx:298-303`）。抓包降级、不可用或探针失联走「主机采集异常」通知（`server/internal/liveness/health.go:246`）。
 
 与 agent 同一套机制：私钥在本机生成，证书 CN 为 `sensor:<主机名>`，只能进探针通道；安装包同样内置在 server 镜像里，升级 OpenXDR 后在线探针按哈希自动升级（失败继续跑旧版，旧版留作 `openxdr-sensor.prev`，`server/internal/enroll/sensor-install.sh:5`）。同一台主机可同时装 agent 与 sensor，两者共用 `/etc/openxdr`，配置分别是 `agent.env` 与 `sensor.env`（`server/internal/enroll/sensor-install.sh:16`、`server/internal/enroll/uninstall.sh:47-56`）。
 
@@ -167,6 +167,7 @@ Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限�
 | Let's Encrypt 申请失败 | 确认域名解析到本机公网 IPv4、公网能访问 80 与 443；内网环境改用 `OPENXDR_TLS=internal` |
 | 主机上执行安装命令报证书错误 | 自建 CA 模式下主机还没信任 CA，见「信任 CA」 |
 | agent 连不上 | 主机到 `<地址>:8081` 的网络与防火墙；`docker compose logs server` 看拒绝原因 |
+| 处置时提示「响应能力未启用」 | 处置功能默认关闭。在 `.env` 加 `RESPONSE_ENABLED=true` 后 `docker compose up -d server`；签名私钥 `certs/command-signing.key` 一行安装已生成。隔离主机还要配 `ISOLATION_ALLOW`（含 server 的 `<地址>:8081`），见 [部署与使用手册](deployment.md#5-响应处置)（`deploy/install/docker-compose.yml:94-96`） |
 | 控制台登录被拒（403） | 自建反代改写 `Host` 且控制台走明文 HTTP 时，把控制台来源写进 `.env` 的 `TRUSTED_ORIGINS`（逗号分隔）后重建 server（`deploy/install/docker-compose.yml:68-69`、`CHANGELOG.md:78`） |
 | 探针安装报「令牌用途不符」 | 用了 agent 令牌装探针（或反过来）；在「添加主机」里切到对应类型重新生成（`server/internal/enroll/enroll.go:57`） |
 | 探针抓包状态「不可用」或一直没状态 | `journalctl -u openxdr-sensor` 看原因；常见是网卡名写错或网卡没起来，改 `/etc/systemd/system/openxdr-sensor.service` 的 `SENSOR_IFACE`（`server/internal/enroll/sensor-install.sh:92`）或重新执行安装命令；Windows 看 `openxdr-sensor` 计划任务与 `C:\ProgramData\OpenXDR\sensor.env`（`server/internal/enroll/sensor-install.ps1:68`） |

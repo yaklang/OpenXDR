@@ -185,7 +185,7 @@ func (h *Hub) IssueExec(ctx context.Context, req Request) (*ent.Command, error) 
 // 到时候的处置意图很可能已经过期，比不执行更危险。
 func (h *Hub) issue(ctx context.Context, req Request) (*ent.Command, error) {
 	if !h.Enabled {
-		return nil, fmt.Errorf("响应能力未启用")
+		return nil, errors.New("响应能力未启用：在部署配置（一行安装为 .env）里设置 RESPONSE_ENABLED=true 后重建 server")
 	}
 	// agent 按 GUID + 启动时间核对进程身份，缺了一律拒绝；在这里拦下，别等指令落库下发后才失败
 	if req.Kind == "kill_process" && (req.PID == 0 || req.ProcessGUID == nil || *req.ProcessGUID == uuid.Nil) {
