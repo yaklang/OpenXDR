@@ -44,6 +44,8 @@ const (
 	GroupOperations = "operations"
 	GroupAI         = "ai"
 	GroupSession    = "session"
+	GroupResponse   = "response"
+	GroupIntel      = "intel"
 )
 
 // Registry 已迁到控制台的参数。新增参数在这里登记，并在 main.go 里改为经 Store 读取
@@ -70,6 +72,8 @@ var Registry = []Param{
 	{Key: "AUTOMATION_AUTO_MIN_LOGINS", Group: GroupDetection, Type: Int, Default: "20", Min: 1, Max: 100000, Unit: "count"},
 	{Key: "AUTOMATION_AUTO_AI_BENIGN", Group: GroupDetection, Type: Int, Default: "3", Min: 1, Max: 1000, Unit: "count"},
 	{Key: "AUTOMATION_AUTO_TTL_DAYS", Group: GroupDetection, Type: Int, Default: "30", Min: 1, Max: 365, Unit: "days"},
+	// 0 关闭认证失败族事件的未得手核验结案
+	{Key: "ATTEMPT_QUIET_HOURS", Group: GroupDetection, Type: Int, Default: "6", Min: 0, Max: 720, Unit: "hours"},
 
 	{Key: "MAINTENANCE_WINDOW", Group: GroupOperations, Type: Text, Default: "", check: checkWindow},
 	{Key: "MAINTENANCE_TZ", Group: GroupOperations, Type: Text, Default: "Asia/Shanghai", check: checkTZ},
@@ -96,6 +100,23 @@ var Registry = []Param{
 	// 0 关闭子巡检员委派
 	{Key: "TASK_DELEGATION_MIN_ASSETS", Group: GroupSession, Type: Int, Default: "10", Min: 0, Max: 100000, Unit: "count"},
 	{Key: "SCHEDULE_SPREAD_MINUTES", Group: GroupSession, Type: Int, Default: "15", Min: 0, Max: 1440, Unit: "minutes"},
+
+	// 总闸 RESPONSE_ENABLED / ISOLATION_ALLOW 与指令签名只走环境变量；自主响应开关与范围在自主响应页面
+	{Key: "AUTO_RESPONSE_ENABLED", Group: GroupResponse, Type: Bool, Default: "true"},
+	{Key: "AUTO_RESPONSE_MIN_CONFIDENCE", Group: GroupResponse, Type: Int, Default: "90", Min: 0, Max: 100, Unit: "percent"},
+	{Key: "RESPONSE_PROPOSE_MIN_CONFIDENCE", Group: GroupResponse, Type: Int, Default: "70", Min: 0, Max: 100, Unit: "percent"},
+	{Key: "RESPONSE_PROPOSAL_TTL_HOURS", Group: GroupResponse, Type: Int, Default: "4", Min: 1, Max: 168, Unit: "hours"},
+	{Key: "AUTO_RESPONSE_EXEMPT", Group: GroupResponse, Type: Text, Default: ""},
+	{Key: "CONTAINMENT_TTL_HOURS", Group: GroupResponse, Type: Int, Default: "24", Min: 1, Max: 720, Unit: "hours"},
+	// 0 等于暂停自动处置（熔断常开）
+	{Key: "CONTAINMENT_MAX_PER_HOUR", Group: GroupResponse, Type: Int, Default: "10", Min: 0, Max: 1000, Unit: "count"},
+	{Key: "CONTAINMENT_EDGE_HOSTS", Group: GroupResponse, Type: Text, Default: ""},
+
+	{Key: "THREATBOOK_PER_MINUTE", Group: GroupIntel, Type: Int, Default: "5", Min: 0, Max: 10000, Unit: "count"},
+	{Key: "THREATBOOK_PER_DAY", Group: GroupIntel, Type: Int, Default: "100", Min: 0, Max: 10000000, Unit: "count"},
+	{Key: "VT_PER_MINUTE", Group: GroupIntel, Type: Int, Default: "4", Min: 0, Max: 10000, Unit: "count"},
+	{Key: "VT_PER_DAY", Group: GroupIntel, Type: Int, Default: "500", Min: 0, Max: 10000000, Unit: "count"},
+	{Key: "IPINFO_TTL_DAYS", Group: GroupIntel, Type: Int, Default: "7", Min: 1, Max: 365, Unit: "days"},
 }
 
 func checkWindow(v string) error {

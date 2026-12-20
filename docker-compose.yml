@@ -97,8 +97,8 @@ services:
       TRIAGE_ASYNC_ENRICHMENT: ${TRIAGE_ASYNC_ENRICHMENT:-}
       # 首次启动的 admin 密码；不设则随机生成并打印在 server 日志里
       THREATBOOK_API_KEY: ${THREATBOOK_API_KEY:-}
-      THREATBOOK_PER_MINUTE: ${THREATBOOK_PER_MINUTE:-5}
-      THREATBOOK_PER_DAY: ${THREATBOOK_PER_DAY:-100}
+      THREATBOOK_PER_MINUTE: ${THREATBOOK_PER_MINUTE:-}
+      THREATBOOK_PER_DAY: ${THREATBOOK_PER_DAY:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       # 告警通知：留空不推送。格式 generic / dingtalk / feishu / wecom
       WEBHOOK_URL: ${WEBHOOK_URL:-}
@@ -116,7 +116,8 @@ services:
       # 指令签名私钥（gencerts 生成的 command-signing.key），开了 RESPONSE_ENABLED 必须配
       COMMAND_SIGNING_KEY_FILE: ${COMMAND_SIGNING_KEY_FILE:-}
       ISOLATION_ALLOW: ${ISOLATION_ALLOW:-}
-      # 自动响应：AI 高置信度判恶意时自动隔离主机，默认关闭；开了就是真执行
+      # 自动响应：AI 高置信度判恶意时自动隔离主机，默认关闭；开了就是真执行。
+      # 这里有意写死 false（server 自身默认是开），所以控制台「运行参数」里这一项显示锁定；要开在 .env 设 true
       AUTO_RESPONSE_ENABLED: ${AUTO_RESPONSE_ENABLED:-false}
       AUTO_RESPONSE_EXEMPT: ${AUTO_RESPONSE_EXEMPT:-}
       # 自主响应：确定性信号命中直接遏制（来源按处置等级隔离、受害方封锁来源），默认关闭；SCOPE=lab 只处置实验等级来源

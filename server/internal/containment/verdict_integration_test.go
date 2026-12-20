@@ -16,7 +16,7 @@ import (
 
 func (f *fixture) verdictEngine() *Engine {
 	e := f.engine(ScopeAll)
-	e.Verdicts = VerdictPolicy{Auto: true, AutoConfidence: 90, ProposeConfidence: 70, ProposalTTL: 4 * time.Hour}
+	e.Verdicts = fixed(VerdictPolicy{Auto: true, AutoConfidence: 90, ProposeConfidence: 70, ProposalTTL: 4 * time.Hour})
 	return e
 }
 
@@ -121,7 +121,7 @@ func TestApproveLeaseSetsExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("批准租约类处置不应失败：%v", err)
 	}
-	if approved.ExpiresAt == nil || !approved.ExpiresAt.Equal(f.now.Add(e.TTL)) {
+	if approved.ExpiresAt == nil || !approved.ExpiresAt.Equal(f.now.Add(e.TTL())) {
 		t.Fatalf("批准后应按租约到期：%v", approved.ExpiresAt)
 	}
 	if got := f.received("web"); len(got) != 1 || got[0].Kind != pb.CommandKind_BLOCK_NETWORK {

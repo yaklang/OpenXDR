@@ -1579,7 +1579,7 @@ export const deleteIntelAllow = (id: string) => send('DELETE', `/api/intel/allow
 // 运行参数：生效值与来源；env 为部署配置锁定，控制台只读
 export interface RunParam {
   key: string
-  group: 'detection' | 'operations' | 'ai' | 'session'
+  group: 'detection' | 'operations' | 'ai' | 'session' | 'response' | 'intel'
   type: 'int' | 'bool' | 'text'
   default: string
   min: number

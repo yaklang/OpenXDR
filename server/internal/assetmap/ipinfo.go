@@ -55,7 +55,9 @@ var (
 type Enricher struct {
 	DB *ent.Client
 	// Settings 每轮取一次反向解析开关、VirusTotal key 与转情报阈值（控制台可改）；为空用下面的固定值
-	Settings   func() (ptr bool, vtKey string, alertMin int)
+	Settings func() (ptr bool, vtKey string, alertMin int)
+	// Limits 每轮取一次 VirusTotal 每分钟、每天限额与缓存期（控制台「运行参数」可改）；为空用下面的固定值
+	Limits     func() (vtPerMin, vtPerDay int, ttl time.Duration)
 	PTR        bool
 	VTKey      string
 	VTAlertMin int
@@ -96,6 +98,9 @@ func (e *Enricher) Run(ctx context.Context) {
 func (e *Enricher) round(ctx context.Context, now time.Time) error {
 	if e.Settings != nil {
 		e.PTR, e.VTKey, e.VTAlertMin = e.Settings()
+	}
+	if e.Limits != nil {
+		e.VTPerMin, e.VTPerDay, e.TTL = e.Limits()
 	}
 	e.IPDB.Refresh()
 	if !e.PTR && e.VTKey == "" && !e.IPDB.Ready() {

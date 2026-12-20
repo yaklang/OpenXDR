@@ -311,7 +311,7 @@ func startContainment(t *testing.T, client *ent.Client, db *sql.DB, assets map[s
 		p.inbox[name] = hub.Attach(agent)
 	}
 	p.engine = &containment.Engine{DB: client, SQL: db, Hub: hub, AllowEndpoints: []string{"10.66.1.199:8081"},
-		Scope: containment.ScopeLab, TTL: 24 * time.Hour, MaxPerHour: 10, Now: func() time.Time { return p.now }}
+		Scope: containment.ScopeLab, TTL: func() time.Duration { return 24 * time.Hour }, MaxPerHour: func() int { return 10 }, Now: func() time.Time { return p.now }}
 	return p
 }
 

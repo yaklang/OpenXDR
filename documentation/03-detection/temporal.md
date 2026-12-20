@@ -14,7 +14,7 @@
 | 信号输入 | `rules/signals/` 共 **7 条** `openxdr_signal: true` 规则，不单独告警 | `rules/signals/`、`server/internal/sigma/engine.go:193` |
 | 持久状态 | PostgreSQL 表 `temporal_rule_snapshots` / `temporal_candidates` / `temporal_detections` / `temporal_evidence` / `temporal_evaluation_gaps` | `server/internal/temporal/postgres.go:21` |
 | 清理 | 候选由单活任务清理；缺口由 janitor 按 `TEMPORAL_GAP_RETENTION_DAYS`；无引用归档随 `RETENTION_DAYS` | `server/main.go:196`、`server/main.go:606`、`server/internal/janitor/janitor.go:81` |
-| 接口 | `GET /api/temporal-gaps`、`GET /api/temporal-rule-snapshots[/{revision}]` | `server/main.go:1436` |
+| 接口 | `GET /api/temporal-gaps`、`GET /api/temporal-rule-snapshots[/{revision}]` | `server/main.go:1441` |
 | 可观测 | `openxdr_temporal_skipped_total{reason}` 指标 | `server/internal/telemetry/metrics.go:39` |
 
 > 文档漂移提示：`temporal-rules/README.md:167` 仍写「22 条规则」，实际目录 28 条；`validation/temporal/README.md:21` 写「81 个回放用例」，实际 `cases.json` 87 例 + `auth-burst-cases.json` 54 例（共 141 例）。`server/Dockerfile:51` 注释仍写「开发中」，按代码已接线可用。
