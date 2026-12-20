@@ -48,6 +48,7 @@ import (
 	"openxdr/server/ent/integrationsubscription"
 	"openxdr/server/ent/integrationtoken"
 	"openxdr/server/ent/intel"
+	"openxdr/server/ent/intelallow"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
@@ -181,6 +182,7 @@ func checkColumn(t, c string) error {
 			integrationsubscription.Table: integrationsubscription.ValidColumn,
 			integrationtoken.Table:        integrationtoken.ValidColumn,
 			intel.Table:                   intel.ValidColumn,
+			intelallow.Table:              intelallow.ValidColumn,
 			intent.Table:                  intent.ValidColumn,
 			memory.Table:                  memory.ValidColumn,
 			processbaseline.Table:         processbaseline.ValidColumn,

@@ -98,6 +98,8 @@ type Tx struct {
 	IntegrationToken *IntegrationTokenClient
 	// Intel is the client for interacting with the Intel builders.
 	Intel *IntelClient
+	// IntelAllow is the client for interacting with the IntelAllow builders.
+	IntelAllow *IntelAllowClient
 	// Intent is the client for interacting with the Intent builders.
 	Intent *IntentClient
 	// Memory is the client for interacting with the Memory builders.
@@ -318,6 +320,7 @@ func (tx *Tx) init() {
 	tx.IntegrationSubscription = NewIntegrationSubscriptionClient(tx.config)
 	tx.IntegrationToken = NewIntegrationTokenClient(tx.config)
 	tx.Intel = NewIntelClient(tx.config)
+	tx.IntelAllow = NewIntelAllowClient(tx.config)
 	tx.Intent = NewIntentClient(tx.config)
 	tx.Memory = NewMemoryClient(tx.config)
 	tx.ProcessBaseline = NewProcessBaselineClient(tx.config)

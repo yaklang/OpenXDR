@@ -524,6 +524,18 @@ func (f IntelFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.IntelMutation", m)
 }
 
+// The IntelAllowFunc type is an adapter to allow the use of ordinary
+// function as IntelAllow mutator.
+type IntelAllowFunc func(context.Context, *ent.IntelAllowMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f IntelAllowFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.IntelAllowMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.IntelAllowMutation", m)
+}
+
 // The IntentFunc type is an adapter to allow the use of ordinary
 // function as Intent mutator.
 type IntentFunc func(context.Context, *ent.IntentMutation) (ent.Value, error)

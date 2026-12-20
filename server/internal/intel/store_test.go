@@ -1,6 +1,7 @@
 package intel
 
 import (
+	"net/netip"
 	"testing"
 	"time"
 
@@ -10,7 +11,7 @@ import (
 )
 
 func storeWith(keys map[string]entry) *Store {
-	return &Store{byKey: keys, counters: map[uuid.UUID]*counter{}}
+	return &Store{byKey: keys, counters: map[uuid.UUID]*counter{}, allowDomains: map[string]entry{}, allowCounters: map[uuid.UUID]*counter{}}
 }
 
 func e(sev int16, expires *time.Time) entry {
@@ -130,6 +131,71 @@ func TestMatchIPCanonical(t *testing.T) {
 		hits := s.Match(map[string]any{"dst_endpoint": map[string]any{"ip": ip}}, time.Now())
 		if len(hits) != 1 {
 			t.Errorf("%s 应规范化后命中：%v", ip, hits)
+		}
+	}
+}
+
+// 白名单挡掉的命中不出告警、记在白名单条目上；没被挡的照常命中
+func TestMatchAllowlist(t *testing.T) {
+	s := storeWith(map[string]entry{
+		"ip:6.6.6.6":      e(5, nil),
+		"ip:7.7.7.7":      e(5, nil),
+		"domain:evil.com": e(4, nil),
+	})
+	past := time.Now().Add(-time.Hour)
+	cdn, expired, partner := e(0, nil), e(0, &past), e(0, nil)
+	s.allowNets = []allowNet{
+		{netip.MustParsePrefix("6.6.6.0/24"), cdn},
+		{netip.MustParsePrefix("7.7.7.7/32"), expired},
+	}
+	s.allowDomains["partner.evil.com"] = partner
+
+	raw := map[string]any{
+		"dst_endpoint": map[string]any{"ip": "6.6.6.6"},
+		"src_endpoint": map[string]any{"ip": "7.7.7.7"},
+		"query":        map[string]any{"hostname": "api.partner.evil.com"},
+	}
+	hits := s.Match(raw, time.Now())
+	if len(hits) != 1 || hits[0].RuleID != "intel:ip:7.7.7.7" {
+		t.Fatalf("网段内地址与白名单子域应被放行、到期白名单不再放行，得到 %v", hits)
+	}
+	if s.allowCounters[cdn.id] == nil || s.allowCounters[partner.id] == nil || s.allowCounters[expired.id] != nil {
+		t.Fatalf("挡掉的命中应记到对应白名单条目上：%v", s.allowCounters)
+	}
+
+	// 同一事件里一个子域被放行、另一个没有，根域情报仍要出告警
+	raw = map[string]any{
+		"query": map[string]any{"hostname": "api.partner.evil.com"},
+		"tls":   map[string]any{"sni": "c2.evil.com"},
+	}
+	if hits := s.Match(raw, time.Now()); len(hits) != 1 || hits[0].RuleID != "intel:domain:evil.com" {
+		t.Fatalf("未放行的子域应照常命中根域情报，得到 %v", hits)
+	}
+
+	// 白名单里有、情报里没有的值不计数：只记真正挡掉的
+	before := s.allowCounters[cdn.id].hits
+	s.Match(map[string]any{"ip": "6.6.6.9"}, time.Now())
+	if s.allowCounters[cdn.id].hits != before {
+		t.Fatal("没撞上情报的不应计入白名单命中")
+	}
+}
+
+func TestParseAllow(t *testing.T) {
+	for _, c := range []struct{ in, kind, value string }{
+		{"1.2.3.4", "ip", "1.2.3.4/32"},
+		{"::ffff:1.2.3.4", "ip", "1.2.3.4/32"},
+		{"10.1.2.3/16", "ip", "10.1.0.0/16"},
+		{"2001:db8::1", "ip", "2001:db8::1/128"},
+		{" *.CDN.Example.com. ", "domain", "cdn.example.com"},
+	} {
+		kind, value, err := ParseAllow(c.in)
+		if err != nil || kind != c.kind || value != c.value {
+			t.Errorf("ParseAllow(%q) = %s %s %v，期望 %s %s", c.in, kind, value, err, c.kind, c.value)
+		}
+	}
+	for _, bad := range []string{"", "com", "0.0.0.0/0", "1.0.0.0/7", "::/15", "a..b.com", ".example.com", "evil.com/path", "exa mple.com"} {
+		if _, _, err := ParseAllow(bad); err == nil {
+			t.Errorf("ParseAllow(%q) 应拒绝", bad)
 		}
 	}
 }

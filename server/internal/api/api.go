@@ -150,6 +150,7 @@ func Handler(db *ent.Client, conn *stdsql.DB, rules sigma.Catalog, hub *response
 	mapTrustedSources(mux, db)
 	mapTrustedSourceEdits(mux, db)
 	mapIntel(mux, db, intelStore)
+	mapIntelAllow(mux, db, intelStore)
 	mapStats(mux, db, rules)
 	mapEvents(mux, db, conn)
 	mapRules(mux, db, rules)

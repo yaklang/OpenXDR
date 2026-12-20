@@ -28,7 +28,7 @@
 | `server/internal/sigma/` | 单事件 Sigma 引擎、Overlay、ATT&CK 标签解析、合成规则 ID 登记（`server/internal/sigma/engine.go:732`） |
 | `server/internal/customrule/` | 控制台自定义规则（`custom_rules`）与内置规则启停（`settings.disabled_rules`）热加载 |
 | `server/internal/temporal/` | 时序规则编译/求值/快照与 PostgreSQL 存储（`server/internal/temporal/evaluate.go:55`） |
-| `server/internal/intel/` | 威胁情报碰撞（IP/域名/文件哈希）与订阅源拉取（`server/internal/intel/store.go:24`、`server/internal/intel/store.go:107`） |
+| `server/internal/intel/` | 威胁情报碰撞（IP/域名/文件哈希）与订阅源拉取（`server/internal/intel/store.go:26`、`server/internal/intel/store.go:137`） |
 | `server/internal/suppress/`、`fpstats/`、`suppressreview/`、`suppressclose/` | 抑制匹配与良性链、误报统计草案、AI 审计员评审、抑制回溯结案 |
 | `server/internal/correlate/` | 告警关联、复发并回、事件图（`server/internal/correlate/engine.go:53`） |
 | `server/internal/ueba/`、`beacon/`、`automation/`、`cmdorigin/`、`liveness/` | 首次出现基线、外联心跳、已知自动化识别、平台指令归属、采集端静默与停止 |

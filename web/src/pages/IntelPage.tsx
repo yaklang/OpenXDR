@@ -3,7 +3,7 @@ import { DeleteOutlined, ImportOutlined, PlusOutlined, SyncOutlined } from '@ant
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Card, Checkbox, Empty, Flex, Form, Input, InputNumber, List, Modal, Popconfirm, Select, Space, Spin, Switch, Table, Tag, Typography } from 'antd'
 import { useMemo, useRef, useState } from 'react'
-import { addCustomIntelFeed, deleteCustomIntelFeed, deleteIntel, fetchIntel, fetchIntelFeeds, fetchIntelSources, importIntel, revokeIntelSource, saveIntelFeeds, syncIntelFeeds, type CustomFeedInput, type IntelFeeds, type IntelRow } from '../api'
+import { addCustomIntelFeed, addIntelAllow, deleteCustomIntelFeed, deleteIntel, deleteIntelAllow, fetchIntel, fetchIntelAllowlist, fetchIntelFeeds, fetchIntelSources, importIntel, revokeIntelSource, saveIntelFeeds, syncIntelFeeds, type CustomFeedInput, type IntelAllowRow, type IntelFeeds, type IntelRow } from '../api'
 import { useSession } from '../app/session'
 import { LoadError } from '../components/LoadError'
 import { Page, STICKY_HEADER, TableCard } from '../components/Page'
@@ -157,6 +157,84 @@ const FEED_HINT: Record<string, MsgKey> = { netapi: 'feedNetAPIHint' }
 const feedName = (f: { id: string; name: string }, t: (key: MsgKey) => string) => (FEED_KEY[f.id] ? t(FEED_KEY[f.id]) : f.name)
 
 // 情报类型：ip / domain / hash 是存储值，界面上显示成可读名称
+// 情报白名单：只有全局 admin 能增删（与情报写入同一门槛），必须写原因
+function AllowlistCard() {
+  const { t } = useI18n()
+  const { message } = App.useApp()
+  const client = useQueryClient()
+  const { isAdmin } = useSession()
+  const [adding, setAdding] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [form] = Form.useForm()
+  const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ['intel-allowlist'], queryFn: fetchIntelAllowlist })
+  const refresh = () => client.invalidateQueries({ queryKey: ['intel-allowlist'] })
+
+  const add = async (v: { value: string; reason: string; expiresInDays?: number }) => {
+    setBusy(true)
+    try {
+      await addIntelAllow({ value: v.value.trim(), reason: v.reason.trim(), expiresInDays: v.expiresInDays ?? 0 })
+      setAdding(false)
+      form.resetFields()
+      refresh()
+    } catch (e) {
+      message.error(errText(e, t))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const remove = (id: string) => deleteIntelAllow(id).then(refresh).catch(e => message.error(errText(e, t)))
+
+  return (
+    <TableCard
+      title={t('intelAllowTitle')}
+      extra={isAdmin && <Button icon={<PlusOutlined />} onClick={() => setAdding(true)}>{t('intelAllowAdd')}</Button>}
+    >
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12.5 }}>{t('intelAllowHint')}</Typography.Paragraph>
+      {isError ? <LoadError error={error} onRetry={() => refetch()} /> : <Table<IntelAllowRow>
+        rowKey="id"
+        size="small"
+        scroll={{ x: 900 }}
+        loading={isPending}
+        dataSource={data ?? []}
+        pagination={{ defaultPageSize: 10, hideOnSinglePage: true }}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('intelAllowEmpty')} /> }}
+        columns={[
+          { title: t('thKind'), dataIndex: 'kind', width: 95, render: v => <Tag>{kindLabel(v, t)}</Tag> },
+          { title: t('thValue'), dataIndex: 'value', render: v => <Typography.Text className="mono" copyable>{v}</Typography.Text> },
+          { title: t('reason'), dataIndex: 'reason', ellipsis: { showTitle: true } },
+          { title: t('thCreatedBy'), dataIndex: 'createdBy', width: 110 },
+          { title: t('thHits'), dataIndex: 'matchedCount', width: 80, align: 'right' },
+          { title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 170, render: fmtTime },
+          { title: t('thExpires'), dataIndex: 'expiresAt', width: 170, render: v => (v ? fmtTime(v) : t('longTerm')) },
+          ...(isAdmin
+            ? [{
+                title: t('actions'), width: 90,
+                render: (_: unknown, r: IntelAllowRow) => (
+                  <Popconfirm title={t('intelAllowRemoveConfirm')} okButtonProps={{ danger: true }} onConfirm={() => remove(r.id)}>
+                    <Button type="link" danger size="small" icon={<DeleteOutlined />} aria-label={t('revoke')} />
+                  </Popconfirm>
+                ),
+              }]
+            : []),
+        ]}
+      />}
+      <Modal open={adding} title={t('intelAllowAdd')} onCancel={() => { if (!busy) setAdding(false) }} onOk={() => form.submit()} confirmLoading={busy} destroyOnHidden>
+        <Form disabled={busy} form={form} layout="vertical" onFinish={add} initialValues={{ expiresInDays: 0 }}>
+          <Form.Item name="value" label={t('intelAllowValue')} extra={t('intelAllowValueHint')} rules={[{ required: true, whitespace: true }]}>
+            <Input className="mono" maxLength={256} />
+          </Form.Item>
+          <Form.Item name="reason" label={t('reason')} extra={t('intelAllowReasonHint')} rules={[{ required: true, whitespace: true }]}>
+            <Input.TextArea rows={2} maxLength={500} />
+          </Form.Item>
+          <Form.Item name="expiresInDays" label={t('validityDays')} extra={t('validityZero')}>
+            <InputNumber min={0} max={3650} precision={0} style={{ width: 160 }} />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </TableCard>
+  )
+}
+
 const KIND_KEY: Record<string, MsgKey> = { ip: 'intelKindIP', domain: 'intelKindDomain', hash: 'intelKindHash' }
 const kindLabel = (k: string, t: (key: MsgKey) => string) => (KIND_KEY[k] ? t(KIND_KEY[k]) : k)
 
@@ -225,6 +303,7 @@ export function IntelPage() {
       <Flex vertical gap={20}>
       <ThreatBookLookup />
       <FeedsCard />
+      <AllowlistCard />
       <TableCard
         title={t('intelManual')}
         extra={

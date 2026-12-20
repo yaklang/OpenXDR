@@ -53,6 +53,7 @@ import (
 	"openxdr/server/ent/integrationsubscription"
 	"openxdr/server/ent/integrationtoken"
 	"openxdr/server/ent/intel"
+	"openxdr/server/ent/intelallow"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
@@ -176,6 +177,8 @@ type Client struct {
 	IntegrationToken *IntegrationTokenClient
 	// Intel is the client for interacting with the Intel builders.
 	Intel *IntelClient
+	// IntelAllow is the client for interacting with the IntelAllow builders.
+	IntelAllow *IntelAllowClient
 	// Intent is the client for interacting with the Intent builders.
 	Intent *IntentClient
 	// Memory is the client for interacting with the Memory builders.
@@ -276,6 +279,7 @@ func (c *Client) init() {
 	c.IntegrationSubscription = NewIntegrationSubscriptionClient(c.config)
 	c.IntegrationToken = NewIntegrationTokenClient(c.config)
 	c.Intel = NewIntelClient(c.config)
+	c.IntelAllow = NewIntelAllowClient(c.config)
 	c.Intent = NewIntentClient(c.config)
 	c.Memory = NewMemoryClient(c.config)
 	c.ProcessBaseline = NewProcessBaselineClient(c.config)
@@ -434,6 +438,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		IntegrationSubscription: NewIntegrationSubscriptionClient(cfg),
 		IntegrationToken:        NewIntegrationTokenClient(cfg),
 		Intel:                   NewIntelClient(cfg),
+		IntelAllow:              NewIntelAllowClient(cfg),
 		Intent:                  NewIntentClient(cfg),
 		Memory:                  NewMemoryClient(cfg),
 		ProcessBaseline:         NewProcessBaselineClient(cfg),
@@ -519,6 +524,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		IntegrationSubscription: NewIntegrationSubscriptionClient(cfg),
 		IntegrationToken:        NewIntegrationTokenClient(cfg),
 		Intel:                   NewIntelClient(cfg),
+		IntelAllow:              NewIntelAllowClient(cfg),
 		Intent:                  NewIntentClient(cfg),
 		Memory:                  NewMemoryClient(cfg),
 		ProcessBaseline:         NewProcessBaselineClient(cfg),
@@ -580,11 +586,11 @@ func (c *Client) Use(hooks ...Hook) {
 		c.HostCredential, c.IPInfo, c.Incident, c.Integration, c.IntegrationAttempt,
 		c.IntegrationDelivery, c.IntegrationEvent, c.IntegrationGroup,
 		c.IntegrationIdempotency, c.IntegrationSubscription, c.IntegrationToken,
-		c.Intel, c.Intent, c.Memory, c.ProcessBaseline, c.Question, c.Report,
-		c.ReportRead, c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session,
-		c.SessionMessage, c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression,
-		c.Task, c.TaskRun, c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision,
-		c.VulnRecord, c.Zone,
+		c.Intel, c.IntelAllow, c.Intent, c.Memory, c.ProcessBaseline, c.Question,
+		c.Report, c.ReportRead, c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin,
+		c.Session, c.SessionMessage, c.Setting, c.StandingRule, c.StandingRuleRun,
+		c.Suppression, c.Task, c.TaskRun, c.TriageRun, c.TrustedSource, c.User,
+		c.VerdictRevision, c.VulnRecord, c.Zone,
 	} {
 		n.Use(hooks...)
 	}
@@ -603,11 +609,11 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.HostCredential, c.IPInfo, c.Incident, c.Integration, c.IntegrationAttempt,
 		c.IntegrationDelivery, c.IntegrationEvent, c.IntegrationGroup,
 		c.IntegrationIdempotency, c.IntegrationSubscription, c.IntegrationToken,
-		c.Intel, c.Intent, c.Memory, c.ProcessBaseline, c.Question, c.Report,
-		c.ReportRead, c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session,
-		c.SessionMessage, c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression,
-		c.Task, c.TaskRun, c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision,
-		c.VulnRecord, c.Zone,
+		c.Intel, c.IntelAllow, c.Intent, c.Memory, c.ProcessBaseline, c.Question,
+		c.Report, c.ReportRead, c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin,
+		c.Session, c.SessionMessage, c.Setting, c.StandingRule, c.StandingRuleRun,
+		c.Suppression, c.Task, c.TaskRun, c.TriageRun, c.TrustedSource, c.User,
+		c.VerdictRevision, c.VulnRecord, c.Zone,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -702,6 +708,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.IntegrationToken.mutate(ctx, m)
 	case *IntelMutation:
 		return c.Intel.mutate(ctx, m)
+	case *IntelAllowMutation:
+		return c.IntelAllow.mutate(ctx, m)
 	case *IntentMutation:
 		return c.Intent.mutate(ctx, m)
 	case *MemoryMutation:
@@ -6664,6 +6672,139 @@ func (c *IntelClient) mutate(ctx context.Context, m *IntelMutation) (Value, erro
 	}
 }
 
+// IntelAllowClient is a client for the IntelAllow schema.
+type IntelAllowClient struct {
+	config
+}
+
+// NewIntelAllowClient returns a client for the IntelAllow from the given config.
+func NewIntelAllowClient(c config) *IntelAllowClient {
+	return &IntelAllowClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `intelallow.Hooks(f(g(h())))`.
+func (c *IntelAllowClient) Use(hooks ...Hook) {
+	c.hooks.IntelAllow = append(c.hooks.IntelAllow, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `intelallow.Intercept(f(g(h())))`.
+func (c *IntelAllowClient) Intercept(interceptors ...Interceptor) {
+	c.inters.IntelAllow = append(c.inters.IntelAllow, interceptors...)
+}
+
+// Create returns a builder for creating a IntelAllow entity.
+func (c *IntelAllowClient) Create() *IntelAllowCreate {
+	mutation := newIntelAllowMutation(c.config, OpCreate)
+	return &IntelAllowCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of IntelAllow entities.
+func (c *IntelAllowClient) CreateBulk(builders ...*IntelAllowCreate) *IntelAllowCreateBulk {
+	return &IntelAllowCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *IntelAllowClient) MapCreateBulk(slice any, setFunc func(*IntelAllowCreate, int)) *IntelAllowCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &IntelAllowCreateBulk{err: fmt.Errorf("calling to IntelAllowClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*IntelAllowCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &IntelAllowCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for IntelAllow.
+func (c *IntelAllowClient) Update() *IntelAllowUpdate {
+	mutation := newIntelAllowMutation(c.config, OpUpdate)
+	return &IntelAllowUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *IntelAllowClient) UpdateOne(_m *IntelAllow) *IntelAllowUpdateOne {
+	mutation := newIntelAllowMutation(c.config, OpUpdateOne, withIntelAllow(_m))
+	return &IntelAllowUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *IntelAllowClient) UpdateOneID(id uuid.UUID) *IntelAllowUpdateOne {
+	mutation := newIntelAllowMutation(c.config, OpUpdateOne, withIntelAllowID(id))
+	return &IntelAllowUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for IntelAllow.
+func (c *IntelAllowClient) Delete() *IntelAllowDelete {
+	mutation := newIntelAllowMutation(c.config, OpDelete)
+	return &IntelAllowDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *IntelAllowClient) DeleteOne(_m *IntelAllow) *IntelAllowDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *IntelAllowClient) DeleteOneID(id uuid.UUID) *IntelAllowDeleteOne {
+	builder := c.Delete().Where(intelallow.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &IntelAllowDeleteOne{builder}
+}
+
+// Query returns a query builder for IntelAllow.
+func (c *IntelAllowClient) Query() *IntelAllowQuery {
+	return &IntelAllowQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeIntelAllow},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a IntelAllow entity by its id.
+func (c *IntelAllowClient) Get(ctx context.Context, id uuid.UUID) (*IntelAllow, error) {
+	return c.Query().Where(intelallow.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *IntelAllowClient) GetX(ctx context.Context, id uuid.UUID) *IntelAllow {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *IntelAllowClient) Hooks() []Hook {
+	return c.hooks.IntelAllow
+}
+
+// Interceptors returns the client interceptors.
+func (c *IntelAllowClient) Interceptors() []Interceptor {
+	return c.inters.IntelAllow
+}
+
+func (c *IntelAllowClient) mutate(ctx context.Context, m *IntelAllowMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&IntelAllowCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&IntelAllowUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&IntelAllowUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&IntelAllowDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown IntelAllow mutation op: %q", m.Op())
+	}
+}
+
 // IntentClient is a client for the Intent schema.
 type IntentClient struct {
 	config
@@ -9734,10 +9875,10 @@ type (
 		GroupMember, HostCredential, IPInfo, Incident, Integration, IntegrationAttempt,
 		IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
-		Intent, Memory, ProcessBaseline, Question, Report, ReportRead, SSHKeyBaseline,
-		SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting, StandingRule,
-		StandingRuleRun, Suppression, Task, TaskRun, TriageRun, TrustedSource, User,
-		VerdictRevision, VulnRecord, Zone []ent.Hook
+		IntelAllow, Intent, Memory, ProcessBaseline, Question, Report, ReportRead,
+		SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting,
+		StandingRule, StandingRuleRun, Suppression, Task, TaskRun, TriageRun,
+		TrustedSource, User, VerdictRevision, VulnRecord, Zone []ent.Hook
 	}
 	inters struct {
 		AIJob, AIPolicy, AISessionBinding, AISkill, AIUsage, AgentSession, Alert,
@@ -9748,9 +9889,9 @@ type (
 		GroupMember, HostCredential, IPInfo, Incident, Integration, IntegrationAttempt,
 		IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
-		Intent, Memory, ProcessBaseline, Question, Report, ReportRead, SSHKeyBaseline,
-		SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting, StandingRule,
-		StandingRuleRun, Suppression, Task, TaskRun, TriageRun, TrustedSource, User,
-		VerdictRevision, VulnRecord, Zone []ent.Interceptor
+		IntelAllow, Intent, Memory, ProcessBaseline, Question, Report, ReportRead,
+		SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting,
+		StandingRule, StandingRuleRun, Suppression, Task, TaskRun, TriageRun,
+		TrustedSource, User, VerdictRevision, VulnRecord, Zone []ent.Interceptor
 	}
 )

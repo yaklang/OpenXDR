@@ -84,10 +84,10 @@ curl -fsS https://<地址>/readyz        # 返回 ready；/healthz 返回 ok
 
 ### AI 模型
 
-1. 控制台「系统设置 → AI 模型」填任意 OpenAI 兼容端点、模型名与密钥（`web/src/i18n.tsx:2311`）。不填也能用检测与降噪，只是没有 AI 研判与 AI 助手。
+1. 控制台「系统设置 → AI 模型」填任意 OpenAI 兼容端点、模型名与密钥（`web/src/i18n.tsx:2319`）。不填也能用检测与降噪，只是没有 AI 研判与 AI 助手。
 2. 控制台保存过的项优先于环境变量，各节点读库并缓存约 15 秒，十几秒内生效、无需重启（`server/internal/aiconf/aiconf.go:2-3`、`server/internal/aiconf/aiconf.go:25`）。密钥用 `HOST_CREDENTIAL_KEY` 加密落库，缺这把钥匙时控制台不能保存密钥，只能用环境变量（`server/internal/aiconf/aiconf.go:474`）；一行安装脚本会自动生成。
 3. 一行安装的编排把 `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY`、`PI_MODEL`、`PI_MAX_OUTPUT_TOKENS`、`PI_CONTEXT_WINDOW`、`AI_CONTEXT_WINDOW`、`AI_MAX_OUTPUT_TOKENS`、`AI_TIMEOUT_SECONDS`、`AI_MAX_RETRIES`、`SCHEDULE_MAX_RUNNING`、`DISPLAY_TZ`、`PI_GROUP_DAILY_TOKENS` 作为环境变量默认值透传给 server（`deploy/install/docker-compose.yml:75-93`）；`AI_MODEL` 用于研判与资产标注，`PI_MODEL` 用于 AI 助手与定时任务。
-4. 自部署推理服务出现测试连接空内容、思考耗尽预算或回复截断时，在控制台「系统设置 → AI 模型 → 默认推理强度」设为 `none`（字段对应 `AI_REASONING_EFFORT`，`web/src/i18n.tsx:2374`、`server/main.go:830`）。一行安装编排未透传 `AI_REASONING_EFFORT`，在控制台设置即可；从源码 `docker compose` 可用该变量（`./docker-compose.yml:64`）。推理服务模板不认这个参数时关不掉思考，需在服务侧关闭。
+4. 自部署推理服务出现测试连接空内容、思考耗尽预算或回复截断时，在控制台「系统设置 → AI 模型 → 默认推理强度」设为 `none`（字段对应 `AI_REASONING_EFFORT`，`web/src/i18n.tsx:2382`、`server/main.go:830`）。一行安装编排未透传 `AI_REASONING_EFFORT`，在控制台设置即可；从源码 `docker compose` 可用该变量（`./docker-compose.yml:64`）。推理服务模板不认这个参数时关不掉思考，需在服务侧关闭。
 5. 代理：server 默认不走环境代理（`AI_USE_ENV_PROXY=false`，`server/main.go:726`）。若自维护编排向容器注入 `HTTP_PROXY` 访问内网模型端点，设置 `NO_PROXY` 覆盖该端点，或设 `AI_USE_ENV_PROXY=true`；一行安装编排不向 server 注入代理变量（`deploy/install/docker-compose.yml:48-103`）。
 
 ### 信任 CA（仅自建 CA 模式）
@@ -154,7 +154,7 @@ Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限�
 - **HA 备份**：节点外逻辑备份与恢复验收见 [高可用部署的备份与恢复](../deploy/ha/backup-recovery.md) 与 `deploy/ha/backup.py`；脚本导出角色、运行时配置与数据库（`deploy/ha/backup.py:55-65`），不含 NATS 队列、其他节点独有配置，也不含 `solarisdata` 卷（以脚本文件清单为准，`deploy/ha/backup.py:56-61`）。
 - **卸载服务端**：`cd /opt/openxdr && docker compose down -v`（`-v` 会删掉全部数据卷），再删目录。
 - **卸载主机上的 agent**：
-  - **平台连得上**：组管理员在资产详情点「卸载 agent」并填写原因（`POST /api/assets/{id}/uninstall`，`server/internal/api/api.go:178`、`server/internal/api/assetuninstall.go:16-20`）。平台记着生效中的自主响应处置时拒绝（`server/internal/api/assetuninstall.go:42-51`）；需要 `RESPONSE_ENABLED=true`（编排默认 `false`，`deploy/install/docker-compose.yml:94`、`server/internal/response/hub.go:62-66`）。平台下发签名指令，agent 回执成功后自动下线，不产生「agent 被卸载」告警（`server/internal/response/hub.go:550-551`）。旧版 agent 收到卸载指令会回执失败，需先升级（`CHANGELOG.md:98`）。
+  - **平台连得上**：组管理员在资产详情点「卸载 agent」并填写原因（`POST /api/assets/{id}/uninstall`，`server/internal/api/api.go:179`、`server/internal/api/assetuninstall.go:16-20`）。平台记着生效中的自主响应处置时拒绝（`server/internal/api/assetuninstall.go:42-51`）；需要 `RESPONSE_ENABLED=true`（编排默认 `false`，`deploy/install/docker-compose.yml:94`、`server/internal/response/hub.go:62-66`）。平台下发签名指令，agent 回执成功后自动下线，不产生「agent 被卸载」告警（`server/internal/response/hub.go:550-551`）。旧版 agent 收到卸载指令会回执失败，需先升级（`CHANGELOG.md:98`）。
   - **平台连不上**：先在控制台把这台主机下线，否则平台会按 agent 被卸载告警（`server/internal/enroll/uninstall.sh:4`）。再在主机执行本地卸载脚本：Linux `sudo sh /usr/local/bin/openxdr-agent-uninstall`，Windows 管理员 PowerShell `& "$env:ProgramData\OpenXDR\uninstall.ps1"`。较早安装的主机没有这份脚本，可从控制台下载：`curl -fsSL https://<地址>/api/enroll/uninstall.sh | sudo sh`，或 `& ([scriptblock]::Create((irm https://<地址>/api/enroll/uninstall.ps1)))`（`server/internal/enroll/http.go:55-61`）。
   - **还有处置在生效时拒绝卸载**：主机隔离、网络封锁、执行拦截，或隔离区里还有文件，卸载等于悄悄撤掉这些处置（`server/internal/enroll/uninstall.sh:24`、`server/internal/enroll/uninstall.ps1:22-31`）。本机脚本加 `--force`（Windows 为 `-Force`）放弃网络封锁与隔离文件：Linux 一并删 `openxdr_isolation` / `openxdr_block` nft 表（`server/internal/enroll/uninstall.sh:36-40`），Windows 删 `OpenXDR Block` 防火墙组（`server/internal/enroll/uninstall.ps1:39-41`）；Windows 的主机隔离与执行拦截只有 agent 撤得掉，`-Force` 也不跳过（`server/internal/enroll/uninstall.ps1:7`）。
   - **只删 agent 自己的东西**：同一主机上的探针（`sensor.env` 与它的证书）不受影响（`server/internal/enroll/uninstall.sh:47-56`、`server/internal/enroll/uninstall.ps1:46-55`）。要重新接入，再执行一次安装命令即可。
