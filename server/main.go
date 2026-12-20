@@ -220,7 +220,7 @@ func main() {
 	}
 	notifySettings, webhook := startNotify(ctx, db, client, rules, func() bool { return triageEngine.Enabled(ctx) }, conf, params)
 	startMaintenance(ctx, db, client, hub, webhook.Send, params)
-	containmentEngine, containmentConfig := startContainment(ctx, db, client, hub, allowlist, llmFor("containment"), aiRT, webhook.Send)
+	containmentEngine, containmentConfig := startContainment(ctx, db, client, hub, allowlist, llmFor("containment"), aiRT, webhook.Send, params)
 	// 自身监控：平台节点的 agent 掉线；配了 SELFWATCH_PATRONI_URL（HA 部署）再盯 Patroni 动态配置
 	go cluster.RunLeader(ctx, db, "selfwatch", (&selfwatch.Watch{
 		DB: client, PatroniURL: os.Getenv("SELFWATCH_PATRONI_URL"), Interval: time.Minute,
@@ -340,7 +340,7 @@ func main() {
 	routes.Handle("GET /api/trusted-sources/candidates", api.TrustedCandidates(client, db))
 	routes.Handle("POST /api/intel/threatbook/lookup", api.ThreatBookLookup(client, &threatbook.Service{
 		DB: db, Key: func(ctx context.Context) string { return aiConf.Get(ctx).ThreatBookKey },
-		PerMinute: getenvInt("THREATBOOK_PER_MINUTE", 5), PerDay: getenvInt("THREATBOOK_PER_DAY", 100),
+		Quota: func() (int, int) { return params.Int("THREATBOOK_PER_MINUTE"), params.Int("THREATBOOK_PER_DAY") },
 	}))
 	routes.Handle("GET /api/ingestion/syslog", api.SyslogStatus(syslogServer))
 	routes.Handle("GET /api/notify/health", api.NotifyHealth(client, notifySettings))
@@ -642,15 +642,14 @@ func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules s
 	// 退役资产未结事件兜底结案：补收历史遗留或退役与关联竞态窗口内产生的纯退役资产事件
 	go cluster.RunLeader(ctx, db, "asset-retire-close", (&assetretire.Closer{DB: client, Interval: time.Minute}).Run)
 	// 认证失败族事件确定性未得手核验：静默满 ATTEMPT_QUIET_HOURS（默认 6 小时，0 关闭）无同源成功且全属公网来源则按 closed 结案，并归并公网入口加固待办
-	if quietHours := getenvInt("ATTEMPT_QUIET_HOURS", attemptoutcome.DefaultQuietHours); quietHours > 0 {
-		attemptCloser := &attemptoutcome.Closer{
-			DB:          client,
-			SQL:         db,
-			QuietWindow: time.Duration(quietHours) * time.Hour,
-			Interval:    time.Duration(max(getenvInt("ATTEMPT_CHECK_SECONDS", 120), 10)) * time.Second,
+	attemptInterval := time.Duration(max(getenvInt("ATTEMPT_CHECK_SECONDS", 120), 10)) * time.Second
+	go cluster.RunLeader(ctx, db, "attempt-outcome", params.Reloading([]string{"ATTEMPT_QUIET_HOURS"}, func() func(context.Context) {
+		quiet := params.Hours("ATTEMPT_QUIET_HOURS")
+		if quiet <= 0 {
+			return nil
 		}
-		go cluster.RunLeader(ctx, db, "attempt-outcome", attemptCloser.Run)
-	}
+		return (&attemptoutcome.Closer{DB: client, SQL: db, QuietWindow: quiet, Interval: attemptInterval}).Run
+	}))
 }
 
 // startSuppressionReview 抑制草案由 AI 审计员评审：草案生成时当场评审，单活循环兜底积压与重启。
@@ -901,9 +900,11 @@ func startAssetMap(ctx context.Context, db *sql.DB, client *ent.Client, llmFor f
 	ipDB.Refresh()
 	ipEnricher := &assetmap.Enricher{
 		DB: client, IPDB: ipDB, Settings: func() (bool, string, int) { c := conf(); return c.PTR, c.VTKey, c.VTAlertMin },
-		VTPerMin: getenvInt("VT_PER_MINUTE", 4), VTPerDay: getenvInt("VT_PER_DAY", 500),
-		TTL: time.Duration(getenvInt("IPINFO_TTL_DAYS", 7)) * 24 * time.Hour, Interval: time.Minute,
-		HTTP: &http.Client{Timeout: 15 * time.Second},
+		Limits: func() (int, int, time.Duration) {
+			return params.Int("VT_PER_MINUTE"), params.Int("VT_PER_DAY"), params.Days("IPINFO_TTL_DAYS")
+		},
+		Interval: time.Minute,
+		HTTP:     &http.Client{Timeout: 15 * time.Second},
 	}
 	go cluster.RunLeader(ctx, db, "ipinfo", ipEnricher.Run)
 	return assetEngine, ipDB
@@ -959,7 +960,7 @@ func startCustomRules(ctx context.Context, client *ent.Client, base sigma.Catalo
 // startContainment 自主响应：确定性信号命中后按角色与处置等级直接遏制。开关与范围在控制台改，
 // CONTAINMENT_ENABLED / CONTAINMENT_SCOPE 设了就是锁定值；仍受 RESPONSE_ENABLED 约束
 func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *response.Hub, allowlist []string, llm *triage.LLM, aiRT *airuntime.Runtime,
-	notify func(ctx context.Context, title, text, path string) error) (*containment.Engine, *containment.Store) {
+	notify func(ctx context.Context, title, text, path string) error, params *runparam.Store) (*containment.Engine, *containment.Store) {
 	store := &containment.Store{DB: client, EnvOn: os.Getenv("CONTAINMENT_ENABLED"), EnvScope: os.Getenv("CONTAINMENT_SCOPE")}
 	if err := store.Validate(); err != nil {
 		slog.Error("自主响应配置错误", "err", err)
@@ -976,24 +977,28 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 	}
 	engine := &containment.Engine{
 		DB: client, SQL: db, Hub: hub, AllowEndpoints: allowlist, Config: store,
-		TTL:        time.Duration(getenvInt("CONTAINMENT_TTL_HOURS", 24)) * time.Hour,
-		MaxPerHour: getenvInt("CONTAINMENT_MAX_PER_HOUR", 10),
+		TTL:        func() time.Duration { return params.Hours("CONTAINMENT_TTL_HOURS") },
+		MaxPerHour: func() int { return params.Int("CONTAINMENT_MAX_PER_HOUR") },
 		Interval:   5 * time.Second,
 		Runtime:    aiRT,
 		LLM:        llm,
 		// 研判结论：恶意且高置信度默认自动处置（AUTO_RESPONSE_ENABLED=false 改为全部等批准），可疑的提出处置等批准
-		Verdicts: containment.VerdictPolicy{
-			Auto:              os.Getenv("AUTO_RESPONSE_ENABLED") != "false",
-			AutoConfidence:    getenvInt("AUTO_RESPONSE_MIN_CONFIDENCE", 90),
-			ProposeConfidence: getenvInt("RESPONSE_PROPOSE_MIN_CONFIDENCE", 70),
-			ProposalTTL:       time.Duration(getenvInt("RESPONSE_PROPOSAL_TTL_HOURS", 4)) * time.Hour,
-			Exempt:            hostSet(os.Getenv("AUTO_RESPONSE_EXEMPT")),
+		Verdicts: func() containment.VerdictPolicy {
+			return containment.VerdictPolicy{
+				Auto:              params.Bool("AUTO_RESPONSE_ENABLED"),
+				AutoConfidence:    params.Int("AUTO_RESPONSE_MIN_CONFIDENCE"),
+				ProposeConfidence: params.Int("RESPONSE_PROPOSE_MIN_CONFIDENCE"),
+				ProposalTTL:       params.Hours("RESPONSE_PROPOSAL_TTL_HOURS"),
+				Exempt:            hostSet(params.Get("AUTO_RESPONSE_EXEMPT")),
+			}
 		},
 		Notify: notify,
 		// SSO 账号停用：配了 Authentik 处置令牌才有；AUTHENTIK_PROTECTED 里的账号与超级管理员、服务账号永远不停用
 		SSO: authentikAccounts(),
 		// 边界网关：公网地址的封锁在这些主机上一并执行（逗号分隔的主机名，不配就不启用）
-		EdgeHosts: strings.FieldsFunc(os.Getenv("CONTAINMENT_EDGE_HOSTS"), func(r rune) bool { return r == ',' || r == ' ' }),
+		EdgeHosts: func() []string {
+			return strings.FieldsFunc(params.Get("CONTAINMENT_EDGE_HOSTS"), func(r rune) bool { return r == ',' || r == ' ' })
+		},
 	}
 	go cluster.RunLeader(ctx, db, "containment", engine.Run)
 	return engine, store

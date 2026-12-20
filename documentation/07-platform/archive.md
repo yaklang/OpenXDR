@@ -119,7 +119,7 @@ DATABASE_URL=... eventarchive report -run <uuid>
 
 ## 7. 冷热读取（阶段 B1 / P5）
 
-**开关**：`EVENT_ARCHIVE_READ=1` 才把 `*sql.DB` 交给 `/api/events` 与 related/explain 调查入口，默认关闭（`server/main.go:1404` `archiveConn`）。开启时启动阶段先跑 `EnsureSchema`，失败只告警并降级为「没有冷层」；关闭但库里有冷块时启动日志告警。**swap 之前必须在全部节点开启 `EVENT_ARCHIVE_READ=1`**。
+**开关**：`EVENT_ARCHIVE_READ=1` 才把 `*sql.DB` 交给 `/api/events` 与 related/explain 调查入口，默认关闭（`server/main.go:1409` `archiveConn`）。开启时启动阶段先跑 `EnsureSchema`，失败只告警并降级为「没有冷层」；关闭但库里有冷块时启动日志告警。**swap 之前必须在全部节点开启 `EVENT_ARCHIVE_READ=1`**。
 
 ### 7.1 `eventarchive.Query`
 
@@ -350,7 +350,7 @@ PostgreSQL DDL 事务性保证任何一步失败都整体回滚；终检把并�
 
 ## 10.10 重传判重接线（EVENT_ARCHIVE_DEDUP）
 
-`swap` 把行移出热表后，`INSERT ... ON CONFLICT DO NOTHING` 看不到它们：迟到或重传的老事件会被当成新事件重新入库、重新检测。`EVENT_ARCHIVE_DEDUP=1` 才把冷层存在性判断接进接入路径（`server/main.go:1085`；`Processor.Archive` 默认 `nil`，`server/internal/ingest/processor.go:42`）。
+`swap` 把行移出热表后，`INSERT ... ON CONFLICT DO NOTHING` 看不到它们：迟到或重传的老事件会被当成新事件重新入库、重新检测。`EVENT_ARCHIVE_DEDUP=1` 才把冷层存在性判断接进接入路径（`server/main.go:1090`；`Processor.Archive` 默认 `nil`，`server/internal/ingest/processor.go:42`）。
 
 - **依赖方向**：`ingest` 不 import `eventarchive`，只定义最小接口 `ingest.ArchiveDedup`（`Archived` + `ArchiveBoundary`，`server/internal/ingest/archive.go:25`），适配器在 `main.go`；`eventarchive` 不知道自己在被谁调用。
 - **时间闸门 + 60 秒缓存**：只有 `envelope.Timestamp <= 归档中最晚的 last_ts` 才查冷层；边界走 `CachedArchive` 的 60 秒 TTL（`DefaultArchiveBoundaryTTL`，`server/internal/ingest/archive.go:34`；`NewCachedArchive`，`:59`）。`Archived` 不缓存（单条存在性正是要判定的结果）。边界缓存放在 `ingest` 侧，冷读、覆盖度统计、证据物化不复用会过期的边界。
@@ -361,7 +361,7 @@ PostgreSQL DDL 事务性保证任何一步失败都整体回滚；终检把并�
 **运营不变式**：
 
 1. **一旦开始用 `eventarchive swap` 切走分区，server 的 `EVENT_ARCHIVE_DEDUP` 必须为 `1`**，否则重放会重复入库、重复告警。
-2. **`EVENT_ARCHIVE_READ` 同样必须有效**（`server/main.go:1404`）：已有切走数据的部署不能靠关闭读取悄悄变成「查询完整」。CLI 的 swap 成功输出会提醒（`server/cmd/eventarchive/main.go:352`），但 CLI 读不到 server 的环境变量。
+2. **`EVENT_ARCHIVE_READ` 同样必须有效**（`server/main.go:1409`）：已有切走数据的部署不能靠关闭读取悄悄变成「查询完整」。CLI 的 swap 成功输出会提醒（`server/cmd/eventarchive/main.go:352`），但 CLI 读不到 server 的环境变量。
 3. 两者相互独立：一个管 `/api/events` 与调查入口的冷读，一个管接入判重，各开各的。
 
 ## 11. 命令行速查
@@ -394,8 +394,8 @@ DATABASE_URL=... eventarchive <子命令>
 
 | 变量 | 默认 | 作用 | 位置 |
 |---|---|---|---|
-| `EVENT_ARCHIVE_READ` | 关（非 `1` 即关） | 开启冷热读取与调查入口按 ID 查冷层；启动先 `EnsureSchema`，失败降级为无冷层 | `server/main.go:1404` |
-| `EVENT_ARCHIVE_DEDUP` | 关（非 `1` 即关） | 开启接入路径冷层重传判重；启动时探一次边界写日志 | `server/main.go:1085` |
+| `EVENT_ARCHIVE_READ` | 关（非 `1` 即关） | 开启冷热读取与调查入口按 ID 查冷层；启动先 `EnsureSchema`，失败降级为无冷层 | `server/main.go:1409` |
+| `EVENT_ARCHIVE_DEDUP` | 关（非 `1` 即关） | 开启接入路径冷层重传判重；启动时探一次边界写日志 | `server/main.go:1090` |
 | `EVENT_ARCHIVE_MIN_AGE_DAYS` | 14 | P4 切换年龄项运营下限；非法非负天数直接报错 | `server/internal/eventarchive/guard.go:33` |
 | `BEACON_LEARNING_DAYS` | 7 | beacon 有效下限与扫描完成标记指纹 | `server/main.go:592`、`server/internal/eventarchive/guard.go:49` |
 | `BEACON_WINDOW_HOURS` | 12 | 同上 | `server/main.go:593`、`server/internal/eventarchive/guard.go:50` |

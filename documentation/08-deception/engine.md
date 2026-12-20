@@ -20,7 +20,7 @@
 
 ## 2. 统一启动与调度流程
 
-主编排通过 `COMPOSE_PROFILES=dygk` 启用 `deception` 服务，默认关闭、不影响原有部署（`./docker-compose.yml:159`、`./docker-compose.yml:160`）。server 与引擎共用 `deception-control` 卷，引擎状态独占 `deception-data` 卷（`./docker-compose.yml:178`、`./docker-compose.yml:179`）。
+主编排通过 `COMPOSE_PROFILES=dygk` 启用 `deception` 服务，默认关闭、不影响原有部署（`./docker-compose.yml:160`、`./docker-compose.yml:161`）。server 与引擎共用 `deception-control` 卷，引擎状态独占 `deception-data` 卷（`./docker-compose.yml:179`、`./docker-compose.yml:180`）。
 
 ```text
 OpenXDR 主 docker compose（同一 .env）
@@ -172,7 +172,7 @@ OpenXDR 主 docker compose（同一 .env）
 ### 7.2 镜像与部署
 
 - 多阶段镜像：Go 1.26.9 构建静态 `decoyhost`，Node 24.22.1 准备并暂存运行包，最终镜像含 `decoyhost`、运行包，`USER 10001`，默认 `DYGK_STATE_DIR=/data`、`DYGK_LISTEN_HOST=0.0.0.0`，入口 `node web/manager.mjs`（`integrations/dygk/Dockerfile:13`、`integrations/dygk/Dockerfile:19`、`integrations/dygk/Dockerfile:25`、`integrations/dygk/Dockerfile:28`）。
-- 主编排：`DYGK_VERSION` 固定镜像标签；`DYGK_BIND_IP` 默认 `127.0.0.1`、`DYGK_PORT_RANGE` 默认 `18080-18179`；容器只读根文件系统、丢全部 capability、`mem_limit 512m`、`pids_limit 64`、停止宽限 30s（`./docker-compose.yml:170`、`./docker-compose.yml:181`、`./docker-compose.yml:182`、`./docker-compose.yml:185`、`./docker-compose.yml:186`、`./docker-compose.yml:187`）。构建凭据经 BuildKit secret 注入，不进入镜像（`./docker-compose.yml:169`、`./docker-compose.yml:211`）。
+- 主编排：`DYGK_VERSION` 固定镜像标签；`DYGK_BIND_IP` 默认 `127.0.0.1`、`DYGK_PORT_RANGE` 默认 `18080-18179`；容器只读根文件系统、丢全部 capability、`mem_limit 512m`、`pids_limit 64`、停止宽限 30s（`./docker-compose.yml:171`、`./docker-compose.yml:182`、`./docker-compose.yml:183`、`./docker-compose.yml:186`、`./docker-compose.yml:187`、`./docker-compose.yml:188`）。构建凭据经 BuildKit secret 注入，不进入镜像（`./docker-compose.yml:170`、`./docker-compose.yml:212`）。
 - HA：只在选定的一个应用节点运行管理器，SQLite 状态留在该节点卷，运行租约不能替代状态复制；`docker-compose.dygk.yml` 仅补充 server 控制 socket、`deception` 服务与 `127.0.0.1:18179:18179`，`DYGK_IMAGE` 必须显式指定已验收镜像（`deploy/ha/docker-compose.dygk.yml:6`、`deploy/ha/docker-compose.dygk.yml:11`、`deploy/ha/docker-compose.dygk.yml:26`、`deploy/ha/dygk.md:3`）。`release.sh` 检测到该文件时自动合并，不分发文件、不改 `.env`（`deploy/ha/release.sh:108`）。
 - 完整启动、升级、冷备份、隔离恢复演练步骤见 [HA DYGK 部署说明](../../deploy/ha/dygk.md)；运行包构建与源码来源见 [运行包 README](../../integrations/dygk/README.md)。
 

@@ -1,6 +1,6 @@
 # 采集与接入
 
-`02-collection` 讲“数据怎么进入 OpenXDR”：受管主机上的端点采集 agent、旁路流量探针 sensor、主机在线接入与 SSH 纳管、外部 Suricata 告警的接入，以及它们与 server gRPC / HTTP 入口之间的契约。采集端在本地归一化为 OCSF 风格 JSON 后经 gRPC（默认 `:8081`，`server/main.go:1229`）上报，server 侧入口从 `server/internal/grpcsvc/` 进入检测主链路（`server/internal/ingest/processor.go:87`）；事件字段与 class_uid 见 [事件模型参考](../01-overview/events.md)，接入后的处理见 [检测与降噪主链路](../03-detection/pipeline.md)。
+`02-collection` 讲“数据怎么进入 OpenXDR”：受管主机上的端点采集 agent、旁路流量探针 sensor、主机在线接入与 SSH 纳管、外部 Suricata 告警的接入，以及它们与 server gRPC / HTTP 入口之间的契约。采集端在本地归一化为 OCSF 风格 JSON 后经 gRPC（默认 `:8081`，`server/main.go:1234`）上报，server 侧入口从 `server/internal/grpcsvc/` 进入检测主链路（`server/internal/ingest/processor.go:87`）；事件字段与 class_uid 见 [事件模型参考](../01-overview/events.md)，接入后的处理见 [检测与降噪主链路](../03-detection/pipeline.md)。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。返回 [文档总索引](../README.md)。
 

@@ -11,10 +11,11 @@ import (
 )
 
 type Service struct {
-	DB                *sql.DB
-	Key               func(context.Context) string
-	Client            *http.Client
-	PerMinute, PerDay int
+	DB     *sql.DB
+	Key    func(context.Context) string
+	Client *http.Client
+	// Quota 每分钟、每天的查询上限，每次查询取当前值；nil 按 0（不查）
+	Quota func() (perMinute, perDay int)
 }
 
 type quota struct {
@@ -85,7 +86,10 @@ func (s *Service) Lookup(ctx context.Context, value string) (Result, error) {
 	if err == nil && json.Unmarshal(raw, &q) != nil {
 		return Result{}, errors.New("微步额度记录损坏，拒绝查询")
 	}
-	minute, day := s.PerMinute, s.PerDay
+	var minute, day int
+	if s.Quota != nil {
+		minute, day = s.Quota()
+	}
 	if err = q.reserve(time.Now(), minute, day); err != nil {
 		return Result{}, err
 	}

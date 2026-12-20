@@ -55,9 +55,9 @@ type Engine struct {
 	// 本轮生效的范围，只在单活循环里读写
 	Scope string
 	// 租约长度：从最后一条证据算起
-	TTL time.Duration
+	TTL func() time.Duration
 	// 一小时内最多执行的处置数，超出熔断
-	MaxPerHour int
+	MaxPerHour func() int
 	Interval   time.Duration
 	// 测试回放历史时刻用，默认 time.Now
 	Now func() time.Time
@@ -66,12 +66,12 @@ type Engine struct {
 	// 租约到期时复核用的模型；未配置时到期直接解除（Runtime 为空时的兼容路径）
 	LLM *triage.LLM
 	// 慢路径：研判结论驱动的处置门槛（见 verdict.go）；Notify 推送待审批处置，nil 不推
-	Verdicts VerdictPolicy
+	Verdicts func() VerdictPolicy
 	Notify   func(ctx context.Context, title, text, path string) error
 	// SSO 账号的停用与恢复（Authentik），nil 时不停用 SSO 账号
 	SSO SSOAccounts
 	// 边界网关的主机名（CONTAINMENT_EDGE_HOSTS）：公网地址的封锁在这些主机上一并执行，见 edge.go
-	EdgeHosts []string
+	EdgeHosts func() []string
 	// 已处理过的结论：事件 → 研判时刻，只在单活循环里读写
 	verdictSeen map[uuid.UUID]time.Time
 	// 误报自动解除失败后的退避时刻：处置 ID → 下次可重试时刻，只在单活循环里读写
@@ -613,7 +613,7 @@ func (e *Engine) scoped(ctx context.Context, involved ...*ent.Asset) (string, er
 // decide 一条计划处置落表：已有生效或待确认租约就续期；人工在最后一条证据之后解除过、或这条告警已经为它做过决定，
 // 就不再动；否则新决定，能执行就下发。last 是告警最后一条证据的时间
 func (e *Engine) decide(ctx context.Context, al *ent.Alert, source *ent.Asset, a action, last time.Time) error {
-	key, expires := a.key(), last.Add(e.TTL)
+	key, expires := a.key(), last.Add(get(e.TTL))
 	// 同键在途的通常只有一条；历史并发留下多条时逐条续期，不能因为不止一条让整轮 Tick 中止
 	inFlight, err := e.DB.Containment.Query().
 		Where(entcontainment.KeyEQ(key), entcontainment.StateIn(entcontainment.StatePending, entcontainment.StateActive)).
@@ -846,8 +846,9 @@ func (e *Engine) fuse(ctx context.Context, a action) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if executed >= e.MaxPerHour {
-		return fmt.Sprintf("熔断：一小时内已自动处置 %d 次（上限 %d）", executed, e.MaxPerHour), nil
+	limit := get(e.MaxPerHour)
+	if executed >= limit {
+		return fmt.Sprintf("熔断：一小时内已自动处置 %d 次（上限 %d）", executed, limit), nil
 	}
 	if a.kind != "isolate_host" || a.asset.GroupID == nil {
 		return "", nil
@@ -929,7 +930,7 @@ func (e *Engine) expire(ctx context.Context) error {
 				v := e.review(ctx, c)
 				if !v.lift {
 					// 正常续一个租约；没拿到有效结论只续一小时，尽快再问
-					next := now.Add(e.TTL)
+					next := now.Add(get(e.TTL))
 					if v.retry {
 						next = now.Add(reviewRetry)
 					}

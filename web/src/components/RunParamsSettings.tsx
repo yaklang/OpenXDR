@@ -11,6 +11,8 @@ const GROUPS = [
   { key: 'operations', title: 'rpGroupOperations' },
   { key: 'ai', title: 'rpGroupAI' },
   { key: 'session', title: 'rpGroupSession' },
+  { key: 'response', title: 'rpGroupResponse' },
+  { key: 'intel', title: 'rpGroupIntel' },
 ] as const satisfies readonly { key: RunParam['group']; title: MsgKey }[]
 
 const UNIT: Record<NonNullable<RunParam['unit']>, MsgKey> = {

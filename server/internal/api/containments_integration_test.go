@@ -42,7 +42,7 @@ func TestContainmentsListAndLift(t *testing.T) {
 	hub := response.NewHub(client, true)
 	inbox := hub.Attach(agent)
 	store := &containment.Store{DB: client}
-	h := Containments(client, hub, &containment.Engine{Config: store, TTL: 24 * time.Hour, MaxPerHour: 10}, store)
+	h := Containments(client, hub, &containment.Engine{Config: store, TTL: func() time.Duration { return 24 * time.Hour }, MaxPerHour: func() int { return 10 }}, store)
 	vi := httptest.NewServer(as(viewer, h))
 	t.Cleanup(vi.Close)
 	an := httptest.NewServer(as(ana, h))

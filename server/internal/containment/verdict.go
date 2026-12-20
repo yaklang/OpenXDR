@@ -60,7 +60,7 @@ type verdictOf struct {
 
 // reactVerdicts 回看窗口内研判过的事件，结论新于上次处理的才看
 func (e *Engine) reactVerdicts(ctx context.Context) error {
-	p := e.Verdicts
+	p := get(e.Verdicts)
 	if p.ProposeConfidence <= 0 && !p.Auto {
 		return nil
 	}
@@ -96,7 +96,7 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 	if json.Unmarshal(inc.AiVerdict, &v) != nil || (v.Verdict != "malicious" && v.Verdict != "suspicious") {
 		return nil
 	}
-	p := e.Verdicts
+	p := get(e.Verdicts)
 	auto := p.Auto && v.Verdict == "malicious" && v.Confidence >= p.AutoConfidence
 	if !auto && (p.ProposeConfidence <= 0 || v.Confidence < p.ProposeConfidence) {
 		return nil
@@ -176,7 +176,7 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 			if err != nil {
 				return nil, err
 			}
-			hp = &hostPlan{host: host, tier: t, auto: auto && outOfScope == "" && !e.Verdicts.Exempt[host.Hostname], alert: al, last: lastOf(al)}
+			hp = &hostPlan{host: host, tier: t, auto: auto && outOfScope == "" && !get(e.Verdicts).Exempt[host.Hostname], alert: al, last: lastOf(al)}
 			hosts[host.ID] = hp
 			order = append(order, host.ID)
 		}
@@ -306,7 +306,7 @@ func (e *Engine) propose(ctx context.Context, al *ent.Alert, a action, last time
 		SetKind(a.kind).SetTarget(a.target).SetPid(a.pid).SetKey(key).
 		SetSignal(SignalVerdict).SetAlertID(al.ID).SetNillableIncidentID(al.IncidentID).
 		SetRole(entcontainment.Role(a.role)).SetState(entcontainment.StateProposed).
-		SetReason(a.why).SetExpiresAt(e.now().Add(e.Verdicts.ProposalTTL)).
+		SetReason(a.why).SetExpiresAt(e.now().Add(get(e.Verdicts).ProposalTTL)).
 		Exec(ctx)
 	if ent.IsConstraintError(err) {
 		return false, nil
@@ -393,7 +393,7 @@ func (e *Engine) Approve(ctx context.Context, c *ent.Containment, actor string) 
 			SetState(entcontainment.StatePending).SetCommandID(cmdID).SetReason(a.why).SetDecidedBy(actor)
 		// 租约就设到期、否则清掉审批期限；同一 update 里 Clear 再 Set 会让 PG 报重复赋值
 		if _, lease := leases[a.kind]; lease {
-			upd.SetExpiresAt(e.now().Add(e.TTL))
+			upd.SetExpiresAt(e.now().Add(get(e.TTL)))
 		} else {
 			upd.ClearExpiresAt()
 		}

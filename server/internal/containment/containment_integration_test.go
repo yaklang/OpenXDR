@@ -88,7 +88,7 @@ func (f *fixture) spray(t *testing.T, src *ent.Asset, ip string, victims ...*ent
 
 func (f *fixture) engine(scope string) *Engine {
 	return &Engine{DB: f.client, SQL: f.db, Hub: f.hub, AllowEndpoints: []string{"10.66.1.199:8081"}, Scope: scope,
-		TTL: 24 * time.Hour, MaxPerHour: 10, Now: func() time.Time { return f.now }}
+		TTL: fixed(24 * time.Hour), MaxPerHour: fixed(10), Now: func() time.Time { return f.now }}
 }
 
 // received 取走某台主机收到的全部指令，并模拟 agent 回报执行成功与对账
@@ -273,7 +273,7 @@ func TestFuseAndProtectedTargets(t *testing.T) {
 	}
 	f.spray(t, src, "10.66.1.170", victims...)
 	e := f.engine(ScopeAll)
-	e.MaxPerHour = 2
+	e.MaxPerHour = fixed(2)
 	if err := e.Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -893,7 +893,7 @@ func TestExpiryLiftFailureRetriesWithoutLivelock(t *testing.T) {
 		ExpiresAt: &exp,
 	}
 
-	eng := &Engine{DB: db, Hub: hub, TTL: 24 * time.Hour, MaxPerHour: 10, Now: func() time.Time { return store.now }}
+	eng := &Engine{DB: db, Hub: hub, TTL: fixed(24 * time.Hour), MaxPerHour: fixed(10), Now: func() time.Time { return store.now }}
 
 	// T=0：agent 离线，expire 下发 cmd1 失败
 	if err := eng.reconcile(context.Background()); err != nil {
@@ -1023,7 +1023,7 @@ func TestDisableSSOPersistsBeforeExternalCall(t *testing.T) {
 			order = append(order, "sso_"+op+":"+user)
 		},
 	}
-	eng := &Engine{DB: db, MaxPerHour: 10, SSO: sso, Now: func() time.Time { return store.now }}
+	eng := &Engine{DB: db, MaxPerHour: fixed(10), SSO: sso, Now: func() time.Time { return store.now }}
 	asset := &ent.Asset{ID: uuid.New(), Hostname: "sso-gw"}
 	al := &ent.Alert{ID: uuid.New(), RuleID: "auth.bruteforce"}
 	act := action{asset: asset, kind: KindSSO, target: "alice", role: "victim", why: "爆破得手"}
@@ -1181,7 +1181,7 @@ func TestFuseLockPreventsConcurrentBudgetOverrun(t *testing.T) {
 	store := newMemStore(now)
 	db := store.entClient(t)
 
-	eng := &Engine{DB: db, MaxPerHour: 1, Now: func() time.Time { return now }}
+	eng := &Engine{DB: db, MaxPerHour: fixed(1), Now: func() time.Time { return now }}
 	asset := &ent.Asset{ID: uuid.New(), Hostname: "host-a"}
 
 	const workers = 12

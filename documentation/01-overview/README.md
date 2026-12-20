@@ -18,7 +18,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `server/main.go` | 唯一进程入口：`main()`（`server/main.go:133`）、HTTP `HTTP_ADDR` 默认 `:8080`（`server/main.go:250`）、gRPC `GRPC_ADDR` 默认 `:8081`（`server/main.go:1229`）、35 个单活任务（`server/main.go:443`） |
+| `server/main.go` | 唯一进程入口：`main()`（`server/main.go:133`）、HTTP `HTTP_ADDR` 默认 `:8080`（`server/main.go:250`）、gRPC `GRPC_ADDR` 默认 `:8081`（`server/main.go:1234`）、35 个单活任务（`server/main.go:443`） |
 | `server/internal/` | 88 个业务包，按处理链排列；逐包职责见 [architecture.md](architecture.md) 第 6 节 |
 | `server/internal/ingest/` | 事件信封与主处理链：`ProcessBatch`（`server/internal/ingest/processor.go:92`）在同一事务提交事件与派生状态 |
 | `server/internal/eventbus/` | 队列抽象：未配 `NATS_URL` 走 `NewDirect`（`server/internal/eventbus/bus.go:53`），否则 JetStream 分片（`server/internal/eventbus/bus.go:81`） |
@@ -67,7 +67,7 @@
 
 | 入口 | 职责与行号 |
 |---|---|
-| `server/main.go:133`、`server/main.go:250`、`server/main.go:1229` | `main()` 启动装配、HTTP `:8080`、gRPC `:8081` |
+| `server/main.go:133`、`server/main.go:250`、`server/main.go:1234` | `main()` 启动装配、HTTP `:8080`、gRPC `:8081` |
 | `server/main.go:443` | `leaderLeases = 35`（单活任务数） |
 | `server/internal/ingest/processor.go:92` | `ProcessBatch` 单事务事件处理 |
 | `server/internal/eventbus/bus.go:53`、`server/internal/eventbus/bus.go:81` | 单机直连 `NewDirect` 与 JetStream `NewJetStream` |

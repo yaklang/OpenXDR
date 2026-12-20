@@ -103,8 +103,8 @@ func TestDecideToleratesDuplicateInFlight(t *testing.T) {
 		t.Fatalf("同键多条在途不应报错：%v", err)
 	}
 	for _, id := range []uuid.UUID{c.ID, dup.ID} {
-		if got := f.db.Containment.GetX(f.ctx, id); got.ExpiresAt == nil || !got.ExpiresAt.Equal(last.Add(f.engine.TTL)) {
-			t.Errorf("在途记录 %s 应续期到 %v，实际 %v", id, last.Add(f.engine.TTL), got.ExpiresAt)
+		if got := f.db.Containment.GetX(f.ctx, id); got.ExpiresAt == nil || !got.ExpiresAt.Equal(last.Add(f.engine.TTL())) {
+			t.Errorf("在途记录 %s 应续期到 %v，实际 %v", id, last.Add(f.engine.TTL()), got.ExpiresAt)
 		}
 	}
 	if n := f.db.Containment.Query().Where(entcontainment.KeyEQ(c.Key)).CountX(f.ctx); n != 2 {

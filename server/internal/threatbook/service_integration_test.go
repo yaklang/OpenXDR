@@ -25,7 +25,7 @@ func TestSharedCacheAndQuota(t *testing.T) {
 		calls++
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"response_code":0,"ips":{"8.8.8.8":{"judgments":["Info"]}}}`))}, nil
 	})}
-	service := Service{DB: db, Key: func(context.Context) string { return "secret" }, Client: client, PerMinute: 1, PerDay: 1}
+	service := Service{DB: db, Key: func(context.Context) string { return "secret" }, Client: client, Quota: func() (int, int) { return 1, 1 }}
 	first, err := service.Lookup(ctx, "8.8.8.8")
 	if err != nil || first.Cached {
 		t.Fatalf("首查: %v %+v", err, first)

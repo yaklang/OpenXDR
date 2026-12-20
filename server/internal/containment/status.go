@@ -60,7 +60,7 @@ func StatusOf(ctx context.Context, db *ent.Client, engine *Engine) (Status, erro
 		return Status{}, err
 	}
 	st.Enabled, st.Scope, st.EnabledLocked, st.ScopeLocked = v.Enabled, v.Scope, v.EnabledLocked, v.ScopeLocked
-	st.TTLHours, st.MaxPerHour = int(engine.TTL/time.Hour), engine.MaxPerHour
-	st.Tripped = v.Enabled && (executed+pendingLastHour) >= engine.MaxPerHour
+	st.TTLHours, st.MaxPerHour = int(get(engine.TTL)/time.Hour), get(engine.MaxPerHour)
+	st.Tripped = v.Enabled && (executed+pendingLastHour) >= st.MaxPerHour
 	return st, nil
 }

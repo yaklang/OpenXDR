@@ -195,7 +195,7 @@ triaged 事件
 
 ### 4.4 调度、结案与重开
 
-- **配置**：`ATTEMPT_QUIET_HOURS` 默认 6，`<=0` 关闭整个机制；`ATTEMPT_CHECK_SECONDS` 默认 120，最小 10 秒（`server/main.go:645`、`:545`）。单活租约 `attempt-outcome`（`:547`）。
+- **配置**：`ATTEMPT_QUIET_HOURS` 默认 6，`<=0` 关闭整个机制；`ATTEMPT_CHECK_SECONDS` 默认 120，最小 10 秒（`server/main.go:647`、`:645`）。单活租约 `attempt-outcome`（`:646`）。
 - **结案前守卫**（`evaluateOne`，`server/internal/attemptoutcome/closer.go:199`）：人工接管/锁定（`ManuallyHeld`，`server/internal/attemptoutcome/rules.go:88`）、研判心跳近 2 分钟、已有 `containment`、正在运行绑定该事件的 AI 对话、告警水位（条数与最大结束时间）变化，均不结案。事务内重新加载并 CAS 后写 `closed`、`FormatResolution()`（含时间窗、目标、来源、账号、失败次数、安静时长）、`incident_attempt_verified` 审计（`server/internal/attemptoutcome/rules.go:33`）；先写 `auth_attempt_closures` 再提交，提交失败则回滚清理（`server/internal/attemptoutcome/closer.go:292`、`:303`）。
 - **批量重开 `reopenVerified`**：每轮先清理超过 7 天观察期或已非 `closed+attempt_verified` 的索引行，再用 `auth_events (src_ip, ts)` 查同来源成功登录；命中则 CAS 改回 `open`，写 `evidence_at` 与 `urgent_at`（立即重研判），清结案与工作计划，落 `incident_attempt_reopened` 审计（`server/internal/attemptoutcome/closer.go:455`、`:925`、`server/internal/attemptoutcome/rules.go:34`）。
 - **关联热路径重开 `ReopenForPendingAlerts`**：关联引擎 `batchTx` 在归并待处理告警前调用（`server/internal/correlate/engine.go:111`），只对 `auth_attempt_closures (src_ip, resolved_at)` 做点查，按来源 IP + 资产/组匹配近 7 天内 `attempt_verified` 结案并立即重开（`server/internal/attemptoutcome/closer.go:713`）。

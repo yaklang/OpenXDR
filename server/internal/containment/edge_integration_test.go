@@ -24,7 +24,7 @@ func TestPublicBlocksAlsoLandOnEdge(t *testing.T) {
 	f.alertOn(t, web, RuleShellStdio, 1007, "", shell("10.66.1.77"))
 	f.alertOn(t, core, RuleShellStdio, 1007, "", shell("198.51.100.4"))
 	e := f.engine(ScopeAll)
-	e.EdgeHosts = []string{"gateway"}
+	e.EdgeHosts = fixed([]string{"gateway"})
 	if err := e.Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}

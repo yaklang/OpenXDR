@@ -12,11 +12,12 @@ import (
 // edgeActions 封锁公网地址时，在边界网关（EdgeHosts，公网流量的入口）上一并封锁：
 // 攻击来源在入口挡住，网关后面所有对外服务一起受保护。内网地址不上边界，原动作不该执行的边界也不执行
 func (e *Engine) edgeActions(ctx context.Context, a action) ([]action, error) {
-	if a.kind != "block_network" || a.role == "edge" || len(e.EdgeHosts) == 0 || !public(a.target) {
+	edges := get(e.EdgeHosts)
+	if a.kind != "block_network" || a.role == "edge" || len(edges) == 0 || !public(a.target) {
 		return nil, nil
 	}
 	hosts, err := e.DB.Asset.Query().
-		Where(entasset.HostnameIn(e.EdgeHosts...), entasset.AgentIDNotNil(), entasset.RetiredAtIsNil()).
+		Where(entasset.HostnameIn(edges...), entasset.AgentIDNotNil(), entasset.RetiredAtIsNil()).
 		All(ctx)
 	if err != nil {
 		return nil, err

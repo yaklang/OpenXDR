@@ -62,7 +62,7 @@ func TestThreatBookHTTPAndPostgres(t *testing.T) {
 	}
 	tlsClient := upstream.Client()
 	client := &http.Client{Transport: lookupTLS{target: target, transport: tlsClient.Transport}}
-	service := &threatbook.Service{DB: conn, Key: func(context.Context) string { return "mock-key" }, Client: client, PerMinute: 1, PerDay: 1}
+	service := &threatbook.Service{DB: conn, Key: func(context.Context) string { return "mock-key" }, Client: client, Quota: func() (int, int) { return 1, 1 }}
 	api := httptest.NewServer(asAdmin(ThreatBookLookup(db, service)))
 	defer api.Close()
 	lookup := func(ip string, expected int) []byte {

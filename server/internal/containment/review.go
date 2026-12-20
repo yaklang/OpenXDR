@@ -158,7 +158,7 @@ func (e *Engine) reviewFacts(ctx context.Context, c *ent.Containment) (reviewFac
 	// 只看本租约期：上一期的告警上一次复核已经看过，一直带着会让一次性的命中永远像是刚发生
 	f.Now = e.now()
 	f.PeriodStart = c.CreatedAt
-	if p := f.Now.Add(-e.TTL); p.After(f.PeriodStart) {
+	if p := f.Now.Add(-get(e.TTL)); p.After(f.PeriodStart) {
 		f.PeriodStart = p
 	}
 	if f.HostAlerts, err = e.briefs(ctx, c, c.AssetID, f.PeriodStart); err != nil {
