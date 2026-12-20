@@ -285,7 +285,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 页面：
 
 - 控制台「运营 → 自主响应」路由 `/containment`（`web/src/app/nav.tsx:31`、`web/src/App.tsx:118`）：`ContainmentPage`（`web/src/pages/ContainmentPage.tsx:42`）展示状态/开关/范围/TTL/熔断、可按状态筛选的决策记录、人工解除/恢复、批准/驳回、只读策略矩阵（`web/src/pages/ContainmentPage.tsx:241`）；每 15 秒刷新。
-- 事件详情页 `ResponsePanel`（`web/src/pages/IncidentDetailPage.tsx:324`、`web/src/components/ResponsePanel.tsx:23`）：隔离/解除与带目标动作下发，二次确认；指令详情 `CommandDetailDrawer`；资产详情页有指令标签页（`web/src/pages/AssetDetailPage.tsx:596`）。
+- 事件详情页 `ResponsePanel`（`web/src/pages/IncidentDetailPage.tsx:324`、`web/src/components/ResponsePanel.tsx:23`）：隔离/解除与带目标动作下发，二次确认；没开 `RESPONSE_ENABLED`（`/api/containments/status` 的 `unavailable`）时不显示处置按钮，改为提示如何开启；指令详情 `CommandDetailDrawer`；资产详情页有指令标签页（`web/src/pages/AssetDetailPage.tsx:596`）。
 - 审计页有处置动作的展示映射（`web/src/pages/AuditPage.tsx:74`）。
 
 ## 9. 失败策略、边界与已知限制

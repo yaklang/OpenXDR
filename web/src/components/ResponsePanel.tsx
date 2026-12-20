@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { App, Button, Card, Collapse, Empty, Input, Pagination, Select, Space, Typography } from 'antd'
+import { Alert, App, Button, Card, Collapse, Empty, Input, Pagination, Select, Space, Typography } from 'antd'
 import { useState } from 'react'
-import { fetchCommandsPage, issueCommand } from '../api'
+import { fetchCommandsPage, fetchContainmentStatus, issueCommand } from '../api'
 import { CommandDetailDrawer } from './CommandDetailDrawer'
 import { LoadError } from './LoadError'
 import { useI18n, type MsgKey } from '../i18n'
@@ -28,6 +28,8 @@ export function ResponsePanel({ incidentId, assetId, canAct }: { incidentId: str
   const [page, setPage] = useState(1)
   const [detail, setDetail] = useState<string | null>(null)
   const history = useQuery({ queryKey: ['commands', incidentId, page], queryFn: () => fetchCommandsPage({ incidentId }, page), refetchInterval: 5_000 })
+  // 没开 RESPONSE_ENABLED 时下发必然被拒：直接说明怎么开，不给可点的按钮
+  const disabled = useQuery({ queryKey: ['containment-status'], queryFn: fetchContainmentStatus }).data?.unavailable === true
 
   const [kind, setKind] = useState<string>()
   const [target, setTarget] = useState('')
@@ -58,7 +60,8 @@ export function ResponsePanel({ incidentId, assetId, canAct }: { incidentId: str
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('noAssetForResponse')} />
       ) : (
         <Space orientation="vertical" style={{ width: '100%' }}>
-          {canAct && (
+          {canAct && disabled && <Alert type="info" showIcon title={t('responseDisabled')} />}
+          {canAct && !disabled && (
             <>
               <Space wrap>
                 <Button danger loading={busy} onClick={() => issue('isolate_host')}>{t('isolateHost')}</Button>
