@@ -34,6 +34,8 @@ const (
 	maxPrograms      = 80
 	maxPeers         = 40
 	maxPublic        = 30
+	// 每个公网地址给模型看的端口数：被全端口扫描过的地址能有上万个端口
+	maxPorts = 20
 )
 
 // Lockable 人工可改的标注字段；改过即锁定，AI 不再覆盖
@@ -90,16 +92,28 @@ func (f Facts) fingerprint() string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// forModel 喂给模型的副本：端口截到 maxPorts 个并注明总数。整份事实是运行时的一条记录，
+// 全端口扫描留下的几万个端口会让它超过单条上限（1 MiB），标注永远失败；详情页仍看完整列表
+func (f Facts) forModel() Facts {
+	f.Public = slices.Clone(f.Public)
+	for i, d := range f.Public {
+		if n := len(d.Ports); n > maxPorts {
+			f.Public[i].Ports = append(slices.Clone(d.Ports[:maxPorts]), fmt.Sprintf("…共 %d 个端口", n))
+		}
+	}
+	return f
+}
+
 // annotateDue 人工要求的、刚入库从没标过的每轮都处理；事实变化与定时刷新要逐台重算指纹，
 // 按 checkEvery 周期做。失败的资产隔一个周期再试，模型出问题时不至于每分钟打一遍
 func (e *Engine) annotateDue(ctx context.Context) {
-	requested, err := e.DB.Asset.Query().Where(asset.AnnotateRequestedAtNotNil()).All(ctx)
+	requested, err := e.DB.Asset.Query().Where(asset.AnnotateRequestedAtNotNil(), asset.RetiredAtIsNil()).All(ctx)
 	if err != nil {
 		slog.Error("读取待标注资产失败", "err", err)
 		return
 	}
 	// 刚接入时清单还没到，只凭主机名标注等于让模型猜：等清单到了，最多等一个检查周期
-	fresh, err := e.DB.Asset.Query().Where(asset.AnnotatedAtIsNil(), asset.AnnotateRequestedAtIsNil(),
+	fresh, err := e.DB.Asset.Query().Where(asset.AnnotatedAtIsNil(), asset.AnnotateRequestedAtIsNil(), asset.RetiredAtIsNil(),
 		asset.Or(asset.InventoryAtNotNil(), asset.FirstSeenLT(time.Now().Add(-checkEvery)))).
 		Order(ent.Asc(asset.FieldFirstSeen)).All(ctx)
 	if err != nil {
@@ -127,7 +141,7 @@ func (e *Engine) annotateDue(ctx context.Context) {
 			if len(todo) == annotatePerRound {
 				break
 			}
-			if a.AnnotatedAt == nil || a.AnnotateRequestedAt != nil || time.Since(e.failed[a.ID]) < checkEvery {
+			if a.AnnotatedAt == nil || a.AnnotateRequestedAt != nil || a.RetiredAt != nil || time.Since(e.failed[a.ID]) < checkEvery {
 				continue
 			}
 			due, err := e.due(ctx, w, a)
@@ -384,7 +398,7 @@ func (e *Engine) annotate(ctx context.Context, w *World, a *ent.Asset) error {
 	if err != nil {
 		return err
 	}
-	facts, _ := json.Marshal(f)
+	facts, _ := json.Marshal(f.forModel())
 	var content string
 	if e.Runtime != nil && e.Runtime.Configured(ctx, false) {
 		res, err := airuntime.RunStructured[map[string]any](ctx, e.Runtime, airuntime.StructuredRequest{

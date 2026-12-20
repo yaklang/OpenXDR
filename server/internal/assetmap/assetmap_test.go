@@ -461,3 +461,21 @@ func TestBatchWatermarkMonotonic(t *testing.T) {
 		t.Fatalf("等于当前游标不应推进，实际=(%v, %v, %v)", ts, id, adv)
 	}
 }
+
+func TestFactsForModelCapsScannedPorts(t *testing.T) {
+	ports := make([]string, 65535)
+	for i := range ports {
+		ports[i] = "tcp/" + strings.Repeat("9", 5)
+	}
+	f := Facts{Public: []PublicDest{{IP: "203.0.113.7", Ports: ports}, {IP: "198.51.100.1", Ports: []string{"tcp/443"}}}}
+	m := f.forModel()
+	if got := m.Public[0].Ports; len(got) != maxPorts+1 || got[maxPorts] != "…共 65535 个端口" {
+		t.Fatalf("端口应截到 %d 个并注明总数，得到 %d 个，末项 %q", maxPorts, len(got), got[len(got)-1])
+	}
+	if len(m.Public[1].Ports) != 1 || len(f.Public[0].Ports) != 65535 {
+		t.Fatal("未超限的不应改动，原事实（详情页用）应保留完整端口")
+	}
+	if b, _ := json.Marshal(m); len(b) > 64<<10 {
+		t.Fatalf("给模型的事实仍有 %d 字节", len(b))
+	}
+}
