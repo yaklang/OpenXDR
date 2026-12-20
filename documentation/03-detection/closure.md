@@ -80,7 +80,7 @@ triaged 事件
 
 ### 3.1 调度、快照与一致性
 
-- **单活循环**：`cluster.RunLeader(ctx, db, "closure-review", ...)` 同时承载 `janitor.AutoClose`（若 `AUTO_CLOSE_BENIGN_DAYS > 0`）与 `closureReviewer.Run`，两条路共用同一租约，不会在不同节点为同一事件各调一次模型（`server/main.go:302`、`:276`、`:279`）。`Interval` 默认 5 分钟（`server/internal/closurereview/review.go:226`、`:1031`）。
+- **单活循环**：`cluster.RunLeader(ctx, db, "closure-review", ...)` 同时承载 `janitor.AutoClose`（若 `AUTO_CLOSE_BENIGN_DAYS > 0`）与 `closureReviewer.Run`，两条路共用同一租约，不会在不同节点为同一事件各调一次模型（`server/main.go:309`、`:276`、`:279`）。`Interval` 默认 5 分钟（`server/internal/closurereview/review.go:226`、`:1031`）。
 - **分页轮转**：`Sweep` 每轮按 `id > cursor` 取 `status=triaged` 至多 100 条，扫完回绕，避免被拒绝的旧事件长期占住队首（`server/internal/closurereview/review.go:941`）。
 - **单事件退避**：单个事件推理超时/报错记退避（首次 15 分钟，逐次翻倍，上限 6 小时 `maxSweepBackoff`），连续模型失败达到 `modelDownAfter = 3` 视为服务整体不可用，结束本轮但游标照走（`server/internal/closurereview/review.go:970`、`:994`、`:1008`）。
 - **快照与指纹**：`material` 含研判、告警、原始事件、事实、血缘等，`fingerprint(m)` 覆盖全部批次与提示词；同一快照的审计记录按 `snapshot=<hash>` 前缀查 `audit_logs`（`server/internal/closurereview/review.go:648`、`:794`）。同一快照默认只审一次；只有服务端驳回审计员批准或回复不合格时，带 `server_feedback` 再审一次，第二次仍不过才转人工（`server/internal/closurereview/review.go:798`、`server/internal/closurereview/stall.go:97`）。
@@ -195,7 +195,7 @@ triaged 事件
 
 ### 4.4 调度、结案与重开
 
-- **配置**：`ATTEMPT_QUIET_HOURS` 默认 6，`<=0` 关闭整个机制；`ATTEMPT_CHECK_SECONDS` 默认 120，最小 10 秒（`server/main.go:611`、`:545`）。单活租约 `attempt-outcome`（`:547`）。
+- **配置**：`ATTEMPT_QUIET_HOURS` 默认 6，`<=0` 关闭整个机制；`ATTEMPT_CHECK_SECONDS` 默认 120，最小 10 秒（`server/main.go:642`、`:545`）。单活租约 `attempt-outcome`（`:547`）。
 - **结案前守卫**（`evaluateOne`，`server/internal/attemptoutcome/closer.go:199`）：人工接管/锁定（`ManuallyHeld`，`server/internal/attemptoutcome/rules.go:88`）、研判心跳近 2 分钟、已有 `containment`、正在运行绑定该事件的 AI 对话、告警水位（条数与最大结束时间）变化，均不结案。事务内重新加载并 CAS 后写 `closed`、`FormatResolution()`（含时间窗、目标、来源、账号、失败次数、安静时长）、`incident_attempt_verified` 审计（`server/internal/attemptoutcome/rules.go:33`）；先写 `auth_attempt_closures` 再提交，提交失败则回滚清理（`server/internal/attemptoutcome/closer.go:292`、`:303`）。
 - **批量重开 `reopenVerified`**：每轮先清理超过 7 天观察期或已非 `closed+attempt_verified` 的索引行，再用 `auth_events (src_ip, ts)` 查同来源成功登录；命中则 CAS 改回 `open`，写 `evidence_at` 与 `urgent_at`（立即重研判），清结案与工作计划，落 `incident_attempt_reopened` 审计（`server/internal/attemptoutcome/closer.go:455`、`:925`、`server/internal/attemptoutcome/rules.go:34`）。
 - **关联热路径重开 `ReopenForPendingAlerts`**：关联引擎 `batchTx` 在归并待处理告警前调用（`server/internal/correlate/engine.go:111`），只对 `auth_attempt_closures (src_ip, resolved_at)` 做点查，按来源 IP + 资产/组匹配近 7 天内 `attempt_verified` 结案并立即重开（`server/internal/attemptoutcome/closer.go:713`）。

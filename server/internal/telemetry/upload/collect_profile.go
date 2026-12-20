@@ -237,7 +237,7 @@ func (c *collector) profileRules(ctx context.Context) payload.ProfileRules {
 // profileScale 近 7 日（含昨日）日均规模与保留配置。
 func (c *collector) profileScale(ctx context.Context) (payload.ProfileScale, error) {
 	out := payload.ProfileScale{
-		EventRetentionDays: c.svc.src.RetentionDays,
+		EventRetentionDays: c.svc.src.RetentionDays(),
 		ArchiveEnabled:     c.svc.src.ArchiveEnabled,
 	}
 	// 事件量：按日分区 pg_class.reltuples 估算，7 日均值

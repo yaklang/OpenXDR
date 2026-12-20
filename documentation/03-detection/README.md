@@ -1,6 +1,6 @@
 # 检测、降噪与研判
 
-本分部覆盖事件入库之后到形成可读结论的整条检测链路：单事件 Sigma 与威胁情报求值、时序与行为基线检测、误报抑制与持久去重、告警关联成 incident、AI 两阶段研判、复核口径与自动结案、通知推送，以及检测证据的验证边界。入口集中在 `server/internal/ingest/processor.go:92`（`ProcessBatch`）、`server/main.go:542`（`startAnalytics` 装配的关联/基线单活任务）与 `server/main.go:312`（`triage` 单活任务）。
+本分部覆盖事件入库之后到形成可读结论的整条检测链路：单事件 Sigma 与威胁情报求值、时序与行为基线检测、误报抑制与持久去重、告警关联成 incident、AI 两阶段研判、复核口径与自动结案、通知推送，以及检测证据的验证边界。入口集中在 `server/internal/ingest/processor.go:92`（`ProcessBatch`）、`server/main.go:558`（`startAnalytics` 装配的关联/基线单活任务）与 `server/main.go:316`（`triage` 单活任务）。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。返回 [文档总索引](../README.md)。相关：[安装](../install.md)、[部署与使用手册](../deployment.md)。
 
@@ -36,7 +36,7 @@
 | `server/internal/review/`、`closurereview/`、`attemptoutcome/`、`findingreview/`、`janitor/autoclose.go` | 复核统一口径、良性/已遏制/未得手自动结案、运维待办复核 |
 | `server/internal/incidentstate/`、`incidentwork/` | incident 状态变更事件与自治计划刷新 |
 | `server/internal/notify/` | Webhook 推送、每日汇总、通知健康（`server/internal/notify/notify.go:191`） |
-| `server/main.go`、`server/detection_rules.go` | 规则装载（`RULES_PATH`，`server/main.go:174`）与检测域单活任务装配（`server/main.go:542`、`server/main.go:312`、`server/main.go:987`） |
+| `server/main.go`、`server/detection_rules.go` | 规则装载（`RULES_PATH`，`server/main.go:176`）与检测域单活任务装配（`server/main.go:558`、`server/main.go:316`、`server/main.go:1018`） |
 | `rules/`、`temporal-rules/` | 规则目录：自研 87 条；`sigmahq/` 128、`falco/` 13、`signals/` 7、`benign-chains/` 11；`temporal-rules/` 28 条（默认不启用） |
 | `validation/`、`server/cmd/{sigmacheck,detectcheck,backtest,triagecheck}/` | 验证语料与规则检查、回放对拍、真实事件回测、研判回归工具 |
 

@@ -20,7 +20,7 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 ## 2. 写作约定
 
 - **以代码为准**：写结论前读源码确认，关键结论标 `路径:行号`（如 `server/internal/ingest/processor.go:50`），能写函数名时一并写。
-- **区分实现与设计**：已接线运行的写「已实现」，只有设计稿/实验的写「设计/实验」；当前实现是 NATS JetStream + PostgreSQL（`server/internal/eventbus/bus.go:81`、`server/main.go:144`），不是 `ARCH.md` 的目标形态。
+- **区分实现与设计**：已接线运行的写「已实现」，只有设计稿/实验的写「设计/实验」；当前实现是 NATS JetStream + PostgreSQL（`server/internal/eventbus/bus.go:81`、`server/main.go:145`），不是 `ARCH.md` 的目标形态。
 - **失败策略**：拿不准就拒绝或降级，绝不静默产出错误数据；文档写清边界、默认值与失败路径。
 - **不猜测**：拿不准的行为写「（未验证）」；实现变更时同步更新文档。
 - **链接**：只链 `documentation/` 路径与仓库真实文件；历史稿在 `09-history/`，正文不引用已删除的旧 `docs/` 目录。
@@ -30,8 +30,8 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 
 | 组件 | 技术栈与规模 | 源码 |
 |---|---|---|
-| server | Go 1.26.0（`server/go.mod:3`）、Ent ORM 0.14.6（`server/go.mod:7`）、Solaris Go SDK 1.2.0（`server/go.mod:8`）；88 个 `internal` 包（`documentation/01-overview/architecture.md:165`）、35 个单活任务（`server/main.go:438`） | `server/` |
-| 接入端口 | HTTP `:8080`（`HTTP_ADDR`，`server/main.go:249`）、gRPC `:8081`（`GRPC_ADDR`，`server/main.go:1173`）、syslog 需配 `SYSLOG_ADDR`（`server/main.go:1163`，未配则告警不启用，`server/internal/syslog/server.go:74`） | `server/main.go` |
+| server | Go 1.26.0（`server/go.mod:3`）、Ent ORM 0.14.6（`server/go.mod:7`）、Solaris Go SDK 1.2.0（`server/go.mod:8`）；88 个 `internal` 包（`documentation/01-overview/architecture.md:165`）、35 个单活任务（`server/main.go:443`） | `server/` |
+| 接入端口 | HTTP `:8080`（`HTTP_ADDR`，`server/main.go:250`）、gRPC `:8081`（`GRPC_ADDR`，`server/main.go:1224`）、syslog 需配 `SYSLOG_ADDR`（`server/main.go:1214`，未配则告警不启用，`server/internal/syslog/server.go:74`） | `server/main.go` |
 | agent / sensor | Rust edition 2024（`agent/Cargo.toml:4`、`sensor/Cargo.toml:4`）；eBPF/AF_XDP 为可选特性 | `agent/`、`sensor/` |
 | web | React 19.2 + antd 6.6 + react-router 8.4 + TypeScript 6 + Vite 8（`web/package.json:19`、`web/package.json:16`、`web/package.json:22`、`web/package.json:34`、`web/package.json:35`） | `web/` |
 | 数据 | 49 个 Ent schema 文件、66 个 Ent 实体（`documentation/01-overview/data-model.md:43`）；UUID 主键默认 v7（`server/ent/schema/asset.go:13`）；events 按天分区由 `eventpart` 维护（`server/internal/eventpart/schema.go:40`） | `server/ent/schema/`、`server/internal/eventpart/` |
@@ -209,7 +209,7 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 
 | 路径 | 职责 | 关键入口 |
 |---|---|---|
-| `server/main.go` | 启动装配：`DATABASE_URL`（`server/main.go:144`）、HTTP `:8080`（`server/main.go:249`）、gRPC `:8081`（`server/main.go:1173`）、syslog（`server/main.go:1163`）、`publicMux` 外层路由（`server/main.go:421`）、35 个单活任务（`server/main.go:438`） | `main()` |
+| `server/main.go` | 启动装配：`DATABASE_URL`（`server/main.go:145`）、HTTP `:8080`（`server/main.go:250`）、gRPC `:8081`（`server/main.go:1224`）、syslog（`server/main.go:1214`）、`publicMux` 外层路由（`server/main.go:426`）、35 个单活任务（`server/main.go:443`） | `main()` |
 | `server/internal/{grpcsvc,syslog,suricata,flowinput,ingest}` | 接入与归一化、幂等处理器、去重（`alert_dedup_state` 建表 `server/internal/ingest/processor.go:50`、查表 `server/internal/ingest/processor.go:393`） | `server/internal/grpcsvc/agent.go:149`、`server/internal/syslog/server.go:72` |
 | `server/internal/{eventbus,eventpart,eventarchive,eventsearch,cluster,natsretry}` | JetStream 分片队列（`server/internal/eventbus/bus.go:81`）、advisory lock 单活（`server/internal/cluster/leader.go:38`）、events 分区（`server/internal/eventpart/schema.go:40`）、冷归档与检索 | `server/internal/eventarchive/backfill.go`、`server/internal/eventsearch/eventsearch.go` |
 | `server/internal/{sigma,customrule,intel,suppress,fpstats,suppressreview,suppressclose,correlate,temporal,ueba,beacon,automation,cmdorigin}` | 规则求值（`server/internal/sigma/engine.go:642`）、自定义规则、情报、抑制与审计、关联、时序与行为基线 | `server/internal/suppress/store.go`、`server/internal/correlate/engine.go` |

@@ -68,7 +68,7 @@ func TestSensorRegisterHealthUpgrade(t *testing.T) {
 	}
 	sum := sha256.Sum256(binary)
 	want := hex.EncodeToString(sum[:])
-	srv := &SensorServer{DB: client, Dist: enroll.SensorDist(dir), AutoUpgrade: true}
+	srv := &SensorServer{DB: client, Dist: enroll.SensorDist(dir), AutoUpgrade: func() bool { return true }}
 
 	if _, err := srv.Register(ctxWithCN("sensor:gw01"), &pb.SensorRegisterRequest{Hostname: "db01"}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("探针证书冒名注册应拒绝：%v", err)

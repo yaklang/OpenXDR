@@ -59,7 +59,7 @@ func TestEnrollIssuesBoundCertAndGuardsIdentity(t *testing.T) {
 	t.Setenv("TLS_CA_FILE", caFile)
 	t.Setenv("TLS_CA_KEY_FILE", keyFile)
 	t.Setenv("ENROLL_GRPC_URL", "https://xdr:8081")
-	s, err := FromEnv(client, 10*time.Minute)
+	s, err := FromEnv(client, func() time.Duration { return 10 * time.Minute })
 	if err != nil || s.Disabled() != "" {
 		t.Fatalf("应可接入：%v %q", err, s.Disabled())
 	}
@@ -147,7 +147,7 @@ func TestEnrollIssuesBoundCertAndGuardsIdentity(t *testing.T) {
 func TestEnrollModes(t *testing.T) {
 	ctx, client := testdb.New(t)
 	t.Setenv("ENROLL_GRPC_URL", "http://xdr:8081")
-	s, _ := FromEnv(client, time.Minute)
+	s, _ := FromEnv(client, func() time.Duration { return time.Minute })
 	g := client.Group.Create().SetName("g").SaveX(ctx)
 	token, _, _ := s.Issue(ctx, g.ID, "admin", time.Hour)
 	_, grant, err := s.Enroll(ctx, token, Request{Hostname: "h1"})
@@ -158,7 +158,7 @@ func TestEnrollModes(t *testing.T) {
 	caFile, _ := testCA(t)
 	t.Setenv("TLS_CA_FILE", caFile)
 	t.Setenv("TLS_CA_KEY_FILE", "")
-	s, _ = FromEnv(client, time.Minute)
+	s, _ = FromEnv(client, func() time.Duration { return time.Minute })
 	if s.Disabled() == "" {
 		t.Fatal("缺 TLS_CA_KEY_FILE 时不应启用")
 	}
@@ -168,7 +168,7 @@ func TestEnrollModes(t *testing.T) {
 
 	_, otherKey := testCA(t)
 	t.Setenv("TLS_CA_KEY_FILE", otherKey)
-	if _, err := FromEnv(client, time.Minute); err == nil {
+	if _, err := FromEnv(client, func() time.Duration { return time.Minute }); err == nil {
 		t.Fatal("私钥与证书不匹配应报错")
 	}
 }
@@ -185,7 +185,7 @@ func TestEnrollWithCABundle(t *testing.T) {
 	t.Setenv("TLS_CA_FILE", bundle)
 	t.Setenv("TLS_CA_KEY_FILE", newKey)
 	t.Setenv("ENROLL_GRPC_URL", "https://xdr:8081")
-	s, err := FromEnv(client, time.Minute)
+	s, err := FromEnv(client, func() time.Duration { return time.Minute })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestConcurrentEnroll(t *testing.T) {
 		})
 	})
 	g := client.Group.Create().SetName("batch").SaveX(ctx)
-	s := &Service{DB: client, GRPCURL: "http://xdr:8081", OnlineWindow: time.Minute}
+	s := &Service{DB: client, GRPCURL: "http://xdr:8081", OnlineWindow: func() time.Duration { return time.Minute }}
 	if reason := s.Disabled(); reason != "" {
 		t.Fatal(reason)
 	}

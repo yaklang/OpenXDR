@@ -18,8 +18,16 @@ import (
 	"openxdr/server/internal/schedule"
 )
 
-// Maintenance 启用了夜间维护时由 main 设置，任务日历把维护时段画成底色；nil 表示没启用
-var Maintenance *maintenance.Config
+// Maintenance 由 main 设置，返回当前的夜间维护配置（运行参数可在控制台改），任务日历把维护时段画成底色；
+// 未设置或返回 nil 表示没启用
+var Maintenance func() *maintenance.Config
+
+func maintenanceConfig() *maintenance.Config {
+	if Maintenance == nil {
+		return nil
+	}
+	return Maintenance()
+}
 
 const (
 	// 日历一次最多查这么长：月视图连同首尾补齐的几天是 6 周
@@ -118,8 +126,8 @@ func mapTaskCalendar(api *http.ServeMux, db *ent.Client) {
 func buildCalendar(r *http.Request, db *ent.Client, tasks []*ent.Task, groups []*ent.Group, visible map[uuid.UUID]bool, from, to time.Time, loc *time.Location) (taskCalendar, error) {
 	ctx := r.Context()
 	out := taskCalendar{Tasks: []calendarTask{}, Slots: []calendarSlot{}, Days: []calendarDay{}, Maintenance: []calendarWindow{}}
-	if Maintenance != nil {
-		for _, win := range Maintenance.Windows(from, to) {
+	if cfg := maintenanceConfig(); cfg != nil {
+		for _, win := range cfg.Windows(from, to) {
 			out.Maintenance = append(out.Maintenance, calendarWindow{Start: win[0], End: win[1]})
 		}
 	}

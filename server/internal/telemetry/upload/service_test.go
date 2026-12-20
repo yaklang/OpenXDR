@@ -52,7 +52,7 @@ func testSources() Sources {
 		ResponseEnabled:    true,
 		ContainmentEnabled: true,
 		ContainmentScope:   "production",
-		RetentionDays:      30,
+		RetentionDays:      func() int { return 30 },
 		Selfwatch:          true,
 		ContainmentStatus: func(context.Context) (containment.Status, error) {
 			return containment.Status{Enabled: true, Scope: "production"}, nil

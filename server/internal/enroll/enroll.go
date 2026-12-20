@@ -79,12 +79,12 @@ type Service struct {
 	Bundle []byte
 	// mTLS 已开但缺签发密钥时的原因
 	broken string
-	// 判定"在线"的心跳窗口，与失联通知同一口径
-	OnlineWindow time.Duration
+	// 判定"在线"的心跳窗口，与失联通知同一口径（运行参数 AGENT_SILENT_MINUTES，每次现取）
+	OnlineWindow func() time.Duration
 }
 
 // FromEnv 读取启用接入所需的配置。返回的 Service 总是可用来查询状态。
-func FromEnv(db *ent.Client, onlineWindow time.Duration) (*Service, error) {
+func FromEnv(db *ent.Client, onlineWindow func() time.Duration) (*Service, error) {
 	s := &Service{DB: db, GRPCURL: os.Getenv("ENROLL_GRPC_URL"), OnlineWindow: onlineWindow}
 	caFile, keyFile := os.Getenv("TLS_CA_FILE"), os.Getenv("TLS_CA_KEY_FILE")
 	if caFile == "" {
@@ -190,9 +190,9 @@ func (s *Service) Enroll(ctx context.Context, token string, req Request) (*ent.A
 			return ErrNoGroup
 		case *a.GroupID != t.GroupID:
 			return ErrMoved
-		case kind == KindAgent && a.AgentID != nil && time.Since(a.LastSeen) < s.OnlineWindow && a.SilentSince == nil:
+		case kind == KindAgent && a.AgentID != nil && time.Since(a.LastSeen) < s.OnlineWindow() && a.SilentSince == nil:
 			return ErrOnline
-		case kind == KindSensor && a.SensorSeen != nil && time.Since(*a.SensorSeen) < s.OnlineWindow:
+		case kind == KindSensor && a.SensorSeen != nil && time.Since(*a.SensorSeen) < s.OnlineWindow():
 			return ErrSensor
 		default:
 			// 用令牌重新接入是管理员的明确动作：下线的主机就此恢复

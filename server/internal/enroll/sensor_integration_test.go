@@ -22,7 +22,7 @@ func TestEnrollSensorKind(t *testing.T) {
 	t.Setenv("TLS_CA_FILE", caFile)
 	t.Setenv("TLS_CA_KEY_FILE", keyFile)
 	t.Setenv("ENROLL_GRPC_URL", "https://xdr:8081")
-	s, err := FromEnv(client, 10*time.Minute)
+	s, err := FromEnv(client, func() time.Duration { return 10 * time.Minute })
 	if err != nil {
 		t.Fatal(err)
 	}

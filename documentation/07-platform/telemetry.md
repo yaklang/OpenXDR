@@ -52,7 +52,7 @@ server/internal/telemetry/upload
    GET    /healthz
 ```
 
-单活上传：`cluster.RunLeader(ctx, db, "telemetry-upload", svc.Run)`（`server/internal/cluster/leader.go:38`），`leaderLeases` 由 34 增为 35（`server/main.go:438`、`server/pool_test.go:10-17` 会核对）。任一节点保存同意后，持有租约的节点在下一轮（≤10 分钟）或用户点「立即上传」时发出。
+单活上传：`cluster.RunLeader(ctx, db, "telemetry-upload", svc.Run)`（`server/internal/cluster/leader.go:38`），`leaderLeases` 由 34 增为 35（`server/main.go:443`、`server/pool_test.go:10-17` 会核对）。任一节点保存同意后，持有租约的节点在下一轮（≤10 分钟）或用户点「立即上传」时发出。
 
 ## 3. 同意与设置
 
@@ -116,7 +116,7 @@ server/internal/telemetry/upload
 | `server.build` | `release` \| `dev` | version 非空且非 `dev` 即 `release` |
 | `server.commit` | string | `debug.ReadBuildInfo()` 的 `vcs.revision` 短提交；无则 `""` |
 | `server.goVersion` / `os` / `arch` | string | `runtime.Version()` / `GOOS` / `GOARCH` |
-| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:359`） |
+| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:364`） |
 | `server.deployment.queueShards` | int | `QUEUE_SHARDS`（默认 32） |
 | `consent.version` | int | `consentVersion` |
 | `consent.tiers` | string[] | 本次载荷包含的层（按七层固定顺序） |
@@ -466,7 +466,7 @@ go run ./cmd/telemetryd -addr :8090 -dir ./telemetry-data [-token <bearer>]
 
 ## 11. 控制台（`web/`）
 
-`SettingsPage` 新增标签 `telemetry`（`web/src/pages/SettingsPage.tsx:16` 的 `TABS` 加 `'telemetry'`，文案 key `settingsTelemetry` / `telemetry*` 在 `web/src/i18n.tsx` 中英文同步）：
+`SettingsPage` 新增标签 `telemetry`（`web/src/pages/SettingsPage.tsx:17` 的 `TABS` 加 `'telemetry'`，文案 key `settingsTelemetry` / `telemetry*` 在 `web/src/i18n.tsx` 中英文同步）：
 
 - 总开关 + 七层勾选（每层显示中文名、说明与样本封顶）；
 - 接收地址输入（默认值占位）；

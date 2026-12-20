@@ -83,6 +83,7 @@ import (
 	"openxdr/server/internal/repairpolicy"
 	"openxdr/server/internal/report"
 	"openxdr/server/internal/response"
+	"openxdr/server/internal/runparam"
 	"openxdr/server/internal/sandboxexec"
 	"openxdr/server/internal/schedule"
 	"openxdr/server/internal/selfwatch"
@@ -144,7 +145,8 @@ func main() {
 	dsn := getenv("DATABASE_URL", "postgres://openxdr:openxdr@localhost:5432/openxdr?sslmode=disable")
 	db, client := openStore(ctx, dsn)
 	defer client.Close()
-	startDirectorySync(ctx, db)
+	params := startRunParams(ctx, client)
+	startDirectorySync(ctx, db, params)
 
 	suppressions := suppress.New(client, time.Duration(getenvInt("SUPPRESSION_RELOAD_SECONDS", 30))*time.Second)
 	credentialVault := loadCredentialVault()
@@ -201,7 +203,7 @@ func main() {
 	closureReviewer := closurereview.NewWithRuntime(client, aiRT, func() string { return conf().Model })
 	closureReviewer.Rules = rules.Rules
 	closureReviewer.Suppress = suppressions
-	startAnalytics(ctx, db, client, rules, suppressions, suppressionReviewer, aiRT)
+	startAnalytics(ctx, db, client, rules, suppressions, suppressionReviewer, aiRT, params)
 
 	// 研判与资产标注共用一个端点与模型，每次调用按当时的配置，用量按用途分开记
 	llmFor := func(feature string) *triage.LLM { return newLLM(client, conf, feature) }
@@ -217,17 +219,16 @@ func main() {
 		triageEngine.GroupPolicy = skillMgr.GroupPolicy
 	}
 	notifySettings, webhook := startNotify(ctx, db, client, rules, func() bool { return triageEngine.Enabled(ctx) })
-	startMaintenance(ctx, db, client, hub, webhook.Send)
+	startMaintenance(ctx, db, client, hub, webhook.Send, params)
 	containmentEngine, containmentConfig := startContainment(ctx, db, client, hub, allowlist, llmFor("containment"), aiRT, webhook.Send)
 	// 自身监控：平台节点的 agent 掉线；配了 SELFWATCH_PATRONI_URL（HA 部署）再盯 Patroni 动态配置
 	go cluster.RunLeader(ctx, db, "selfwatch", (&selfwatch.Watch{
 		DB: client, PatroniURL: os.Getenv("SELFWATCH_PATRONI_URL"), Interval: time.Minute,
 	}).Run)
-	silentAfter := time.Duration(getenvInt("AGENT_SILENT_MINUTES", 10)) * time.Minute
-	startLiveness(ctx, db, client, webhook, silentAfter)
+	startLiveness(ctx, db, client, webhook, params)
 	startAutomation(ctx, db, client, webhook)
 
-	dedupWindow := time.Duration(getenvInt("ALERT_DEDUP_WINDOW_MINUTES", 5)) * time.Minute
+	dedupWindow := params.Minutes("ALERT_DEDUP_WINDOW_MINUTES")
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		telemetry.NewCollectorHealth(db), telemetry.NewIntegrationQueue(db), integration.RateLimitedRequests,
@@ -253,7 +254,7 @@ func main() {
 	sshKeysSvc := &sshkeys.Service{
 		DB: client, SQL: db, Suppress: suppressions, Gate: chat.Gate,
 	}
-	grpcServer, dists := startGRPC(db, client, hub, suppressions, events, sshKeysSvc)
+	grpcServer, dists := startGRPC(db, client, hub, suppressions, events, sshKeysSvc, params)
 	triageEngine.EndpointEvidence = chat.CollectEndpointEvidence
 	chat.Triage = triageEngine
 	chat.SkillManager = skillMgr
@@ -298,22 +299,26 @@ func main() {
 	}
 	// 良性事件到期仅进入独立结案复核；没有当前证据提案或审计拒绝时继续保留。0 关闭到期扫描。
 	// 到期复核与结案审计共用 closureReviewer，放进同一租约：两条路不会在不同节点为同一事件各调一次模型
-	autoCloseDays := getenvInt("AUTO_CLOSE_BENIGN_DAYS", 7)
+	autoClose := params.Reloading([]string{"AUTO_CLOSE_BENIGN_DAYS"}, func() func(context.Context) {
+		days := params.Int("AUTO_CLOSE_BENIGN_DAYS")
+		if days <= 0 {
+			return nil
+		}
+		return (&janitor.AutoClose{DB: client, Days: days, Interval: time.Hour, Review: closureReviewer.Review}).Run
+	})
 	go cluster.RunLeader(ctx, db, "closure-review", func(ctx context.Context) {
 		var wg sync.WaitGroup
-		if autoCloseDays > 0 {
-			autoClose := &janitor.AutoClose{DB: client, Days: autoCloseDays, Interval: time.Hour, Review: closureReviewer.Review}
-			wg.Go(func() { autoClose.Run(ctx) })
-		}
+		wg.Go(func() { autoClose(ctx) })
 		closureReviewer.Run(ctx)
 		wg.Wait()
 	})
 	go cluster.RunLeader(ctx, db, "questions-renewal", func(ctx context.Context) { questions.Run(ctx, client) })
 	go cluster.RunLeader(ctx, db, "triage", triageEngine.Run)
 	scheduler := startScheduler(ctx, db, client, chat, conf, webhook)
-	enrollSvc := loadEnroll(client, silentAfter)
+	enrollSvc := loadEnroll(client, func() time.Duration { return params.Minutes("AGENT_SILENT_MINUTES") })
 	routes := http.NewServeMux()
 	routes.Handle("/api/settings/repair-policy", repair.Handler())
+	routes.Handle("/api/settings/runparams", api.RunParams(client, params))
 	feishu := &feishuapproval.Service{SQL: db, DB: client, Gate: chat.Gate, Vault: credentialVault, Fallback: webhook.Send}
 	if containmentEngine != nil {
 		feishu.Containment = containmentEngine
@@ -369,7 +374,7 @@ func main() {
 			return containment.StatusOf(ctx, client, containmentEngine)
 		},
 		DecoyEnabled:   func(ctx context.Context) bool { return deceptionStore.Enabled(ctx) },
-		RetentionDays:  getenvInt("RETENTION_DAYS", 30),
+		RetentionDays:  func() int { return params.Int("RETENTION_DAYS") },
 		ArchiveEnabled: os.Getenv("EVENT_ARCHIVE_READ") == "1" || os.Getenv("EVENT_ARCHIVE_DEDUP") == "1",
 		Selfwatch:      true,
 		Ingest: func() upload.IngestCounters {
@@ -494,8 +499,23 @@ func migrateSchema(ctx context.Context, db *sql.DB, client *ent.Client) error {
 	return authevents.EnsureRecordedSince(ctx, db, time.Now().UTC())
 }
 
+// startRunParams 运营参数：锁定的环境变量写错拒绝启动；先读一次控制台的值，后台任务再按它启动
+func startRunParams(ctx context.Context, client *ent.Client) *runparam.Store {
+	params, err := runparam.New(client)
+	if err != nil {
+		slog.Error("运行参数配置错误", "err", err)
+		os.Exit(1)
+	}
+	if err := params.Refresh(ctx); err != nil {
+		slog.Error("读取运行参数失败", "err", err)
+		os.Exit(1)
+	}
+	go params.Run(ctx)
+	return params
+}
+
 // startDirectorySync 目录来源登记、单活同步、运行记录清理与身份图增量更新。
-func startDirectorySync(ctx context.Context, db *sql.DB) {
+func startDirectorySync(ctx context.Context, db *sql.DB, params *runparam.Store) {
 	directoryJobs, err := directory.LoadConfig(os.Getenv("IDENTITY_SOURCES_JSON"), os.Getenv)
 	if err != nil {
 		slog.Error("目录同步配置无效", "err", err)
@@ -510,14 +530,10 @@ func startDirectorySync(ctx context.Context, db *sql.DB) {
 			directory.RunWorker(ctx, db, directoryJobs)
 		})
 	}
-	directoryRetention := getenvInt("IDENTITY_RUN_RETENTION_DAYS", 30)
-	if directoryRetention < 0 || directoryRetention > 3650 {
-		slog.Error("IDENTITY_RUN_RETENTION_DAYS 必须为 0 到 3650")
-		os.Exit(1)
-	}
-	go cluster.RunLeader(ctx, db, "identity-maintenance", func(ctx context.Context) {
-		directory.RunMaintenance(ctx, db, time.Duration(directoryRetention)*24*time.Hour)
-	})
+	go cluster.RunLeader(ctx, db, "identity-maintenance", params.Reloading([]string{"IDENTITY_RUN_RETENTION_DAYS"}, func() func(context.Context) {
+		retention := params.Days("IDENTITY_RUN_RETENTION_DAYS")
+		return func(ctx context.Context) { directory.RunMaintenance(ctx, db, retention) }
+	}))
 	// 身份图不依赖目录配置：本地账号与登录观察也要建图
 	go cluster.RunLeader(ctx, db, "identity-graph", func(ctx context.Context) { identity.RunGraph(ctx, db) })
 }
@@ -539,72 +555,87 @@ func startIntel(ctx context.Context, db *sql.DB, client *ent.Client, vault *host
 }
 
 // startAnalytics 关联、UEBA、外联心跳、保留期清理与自动结案等单活后台任务。
-func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, suppressions *suppress.Store, reviewer *suppressreview.Reviewer, aiRT *airuntime.Runtime) {
-	correlator := &correlate.Engine{
-		DB:            client,
-		SQL:           db,
-		Rules:         rules,
-		Window:        time.Duration(getenvInt("CORRELATE_WINDOW_MINUTES", 30)) * time.Minute,
-		Interval:      time.Duration(getenvInt("CORRELATE_INTERVAL_SECONDS", 10)) * time.Second,
-		MaxGraphNodes: getenvInt("CORRELATE_MAX_GRAPH_NODES", 500),
-		RecurSpan:     time.Duration(getenvInt("CORRELATE_RECUR_HOURS", 24)) * time.Hour,
-		RecurCoarse:   getenvInt("CORRELATE_RECUR_COARSE", 1) == 1,
-	}
-	go cluster.RunLeader(ctx, db, "correlate", correlator.Run)
+// 运营参数（窗口、阈值、开关）经 params 读取，控制台改了按新值重建对应的单活任务
+func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, suppressions *suppress.Store, reviewer *suppressreview.Reviewer, aiRT *airuntime.Runtime, params *runparam.Store) {
+	go cluster.RunLeader(ctx, db, "correlate", params.Reloading([]string{"CORRELATE_WINDOW_MINUTES", "CORRELATE_MAX_GRAPH_NODES", "CORRELATE_RECUR_HOURS", "CORRELATE_RECUR_COARSE"}, func() func(context.Context) {
+		return (&correlate.Engine{
+			DB:            client,
+			SQL:           db,
+			Rules:         rules,
+			Window:        params.Minutes("CORRELATE_WINDOW_MINUTES"),
+			Interval:      time.Duration(getenvInt("CORRELATE_INTERVAL_SECONDS", 10)) * time.Second,
+			MaxGraphNodes: params.Int("CORRELATE_MAX_GRAPH_NODES"),
+			RecurSpan:     params.Hours("CORRELATE_RECUR_HOURS"),
+			RecurCoarse:   params.Bool("CORRELATE_RECUR_COARSE"),
+		}).Run
+	}))
 
 	// UEBA 首次出现：先学习后告警，学习期按资产从首次观测起算
-	uebaEngine := &ueba.Engine{
-		DB:             client,
-		SQL:            db,
-		Suppress:       suppressions,
-		LearningPeriod: time.Duration(getenvInt("UEBA_LEARNING_DAYS", 7)) * 24 * time.Hour,
-		Interval:       time.Duration(getenvInt("UEBA_INTERVAL_SECONDS", 30)) * time.Second,
-	}
-	go cluster.RunLeader(ctx, db, "ueba", uebaEngine.Run)
+	go cluster.RunLeader(ctx, db, "ueba", params.Reloading([]string{"UEBA_LEARNING_DAYS"}, func() func(context.Context) {
+		return (&ueba.Engine{
+			DB:             client,
+			SQL:            db,
+			Suppress:       suppressions,
+			LearningPeriod: params.Days("UEBA_LEARNING_DAYS"),
+			Interval:       time.Duration(getenvInt("UEBA_INTERVAL_SECONDS", 30)) * time.Second,
+		}).Run
+	}))
 
-	// 外联心跳：新出现的规律公网外联。首次上线回放学习期内的历史只学不报
-	if getenvInt("BEACON_ENABLED", 1) == 1 {
-		beaconEngine := &beacon.Engine{
+	// 外联心跳：新出现的规律公网外联。首次上线回放学习期内的历史只学不报。
+	// 学习期与窗口仍走环境变量：事件冷归档的守卫按它们留足回放所需的历史
+	go cluster.RunLeader(ctx, db, "beacon", params.Reloading([]string{"BEACON_ENABLED"}, func() func(context.Context) {
+		if !params.Bool("BEACON_ENABLED") {
+			return nil
+		}
+		return (&beacon.Engine{
 			DB: client, SQL: db, Suppress: suppressions,
 			LearningPeriod: time.Duration(getenvInt("BEACON_LEARNING_DAYS", 7)) * 24 * time.Hour,
 			Window:         time.Duration(getenvInt("BEACON_WINDOW_HOURS", 12)) * time.Hour,
 			Interval:       time.Duration(getenvInt("BEACON_INTERVAL_SECONDS", 300)) * time.Second,
-		}
-		go cluster.RunLeader(ctx, db, "beacon", beaconEngine.Run)
-	}
+		}).Run
+	}))
 
 	janitorEngine := &janitor.Janitor{
 		SQL:             db,
 		DB:              client,
-		Retention:       time.Duration(getenvInt("RETENTION_DAYS", 30)) * 24 * time.Hour,
 		Interval:        time.Duration(getenvInt("RETENTION_INTERVAL_MINUTES", 60)) * time.Minute,
-		GapRetention:    time.Duration(getenvInt("TEMPORAL_GAP_RETENTION_DAYS", 30)) * 24 * time.Hour,
 		AIRuntime:       aiRT,
 		SessionMaxBytes: int64(getenvInt("SOLARIS_SESSION_MAX_MB", 2048)) * 1024 * 1024,
 	}
-	go cluster.RunLeader(ctx, db, "janitor", janitorEngine.Run)
+	go cluster.RunLeader(ctx, db, "janitor", params.Reloading([]string{"RETENTION_DAYS", "TEMPORAL_GAP_RETENTION_DAYS"}, func() func(context.Context) {
+		j := *janitorEngine
+		j.Retention, j.GapRetention = params.Days("RETENTION_DAYS"), params.Days("TEMPORAL_GAP_RETENTION_DAYS")
+		return j.Run
+	}))
 	// 多节点下每个节点持有自己的 SOLARIS_DATA_DIR，独立执行本机归档会话 TTL/LRU 回收
 	go janitorEngine.RunLocalAISessionSweeper(ctx)
 	// 事件日分区预建与保留期退役无关：RETENTION_DAYS=0 也要按天建分区
 	partitions := &eventpart.Maintainer{DB: db, Interval: time.Hour}
 	go cluster.RunLeader(ctx, db, "event-partitions", partitions.Run)
 	// 同一规则在同一主机上被人反复判误报，生成抑制草案交 AI 审计员评审；AI 反复研判良性的模式另出草案，只能由人批准；0 关闭
-	if minCount := getenvInt("FP_SUPPRESS_MIN_COUNT", 5); minCount > 0 {
-		stats := &fpstats.Stats{
-			DB: client, MinCount: minCount, MinRatio: getenvInt("FP_SUPPRESS_MIN_RATIO", 90),
-			Window:   time.Duration(getenvInt("FP_SUPPRESS_WINDOW_DAYS", 30)) * 24 * time.Hour,
-			Days:     min(max(getenvInt("FP_SUPPRESS_DAYS", 30), 1), 90),
-			Cooldown: time.Duration(getenvInt("FP_SUPPRESS_COOLDOWN_DAYS", 30)) * 24 * time.Hour,
+	fpKeys := []string{"FP_SUPPRESS_MIN_COUNT", "FP_SUPPRESS_MIN_RATIO", "FP_SUPPRESS_WINDOW_DAYS", "FP_SUPPRESS_DAYS", "FP_SUPPRESS_COOLDOWN_DAYS"}
+	go cluster.RunLeader(ctx, db, "fp-stats", params.Reloading(fpKeys, func() func(context.Context) {
+		minCount := params.Int("FP_SUPPRESS_MIN_COUNT")
+		if minCount <= 0 {
+			return nil
+		}
+		return (&fpstats.Stats{
+			DB: client, MinCount: minCount, MinRatio: params.Int("FP_SUPPRESS_MIN_RATIO"),
+			Window:   params.Days("FP_SUPPRESS_WINDOW_DAYS"),
+			Days:     params.Int("FP_SUPPRESS_DAYS"),
+			Cooldown: params.Days("FP_SUPPRESS_COOLDOWN_DAYS"),
 			Interval: time.Duration(max(getenvInt("FP_SUPPRESS_INTERVAL_HOURS", 6), 1)) * time.Hour,
 			Proposed: func(id uuid.UUID) { reviewer.Submit(ctx, id) },
-		}
-		go cluster.RunLeader(ctx, db, "fp-stats", stats.Run)
-	}
+		}).Run
+	}))
 	// 抑制生效后回头结案被它覆盖全部告警的未结案良性事件；0 关闭
-	if minutes := getenvInt("SUPPRESSION_RETRO_CLOSE_MINUTES", 10); minutes > 0 {
-		closer := &suppressclose.Closer{DB: client, Store: suppressions, Interval: time.Duration(minutes) * time.Minute}
-		go cluster.RunLeader(ctx, db, "suppression-retro-close", closer.Run)
-	}
+	go cluster.RunLeader(ctx, db, "suppression-retro-close", params.Reloading([]string{"SUPPRESSION_RETRO_CLOSE_MINUTES"}, func() func(context.Context) {
+		minutes := params.Int("SUPPRESSION_RETRO_CLOSE_MINUTES")
+		if minutes <= 0 {
+			return nil
+		}
+		return (&suppressclose.Closer{DB: client, Store: suppressions, Interval: time.Duration(minutes) * time.Minute}).Run
+	}))
 	// 退役资产未结事件兜底结案：补收历史遗留或退役与关联竞态窗口内产生的纯退役资产事件
 	go cluster.RunLeader(ctx, db, "asset-retire-close", (&assetretire.Closer{DB: client, Interval: time.Minute}).Run)
 	// 认证失败族事件确定性未得手核验：静默满 ATTEMPT_QUIET_HOURS（默认 6 小时，0 关闭）无同源成功且全属公网来源则按 closed 结案，并归并公网入口加固待办
@@ -989,14 +1020,15 @@ func startNotify(ctx context.Context, db *sql.DB, client *ent.Client, rules sigm
 }
 
 // startLiveness 采集端静默与丢事件告警。
-func startLiveness(ctx context.Context, db *sql.DB, client *ent.Client, webhook *notify.Webhook, silentAfter time.Duration) {
-	watcher := &liveness.Watcher{
-		DB: client, Notify: webhook.Send,
-		SilentAfter: silentAfter,
-		Interval:    time.Minute,
-		DropAlert:   getenvInt("COLLECTOR_DROP_ALERT", 1000),
-	}
-	go cluster.RunLeader(ctx, db, "liveness", watcher.Run)
+func startLiveness(ctx context.Context, db *sql.DB, client *ent.Client, webhook *notify.Webhook, params *runparam.Store) {
+	go cluster.RunLeader(ctx, db, "liveness", params.Reloading([]string{"AGENT_SILENT_MINUTES", "COLLECTOR_DROP_ALERT"}, func() func(context.Context) {
+		return (&liveness.Watcher{
+			DB: client, Notify: webhook.Send,
+			SilentAfter: params.Minutes("AGENT_SILENT_MINUTES"),
+			Interval:    time.Minute,
+			DropAlert:   params.Int("COLLECTOR_DROP_ALERT"),
+		}).Run
+	}))
 }
 
 // startAutomation 运维自动化的自动识别。参数不合理（非正数、有效期超上限）的退回默认值；
@@ -1119,36 +1151,55 @@ func startAuthentik(ctx context.Context, db *sql.DB, client *ent.Client, events 
 	go cluster.RunLeader(ctx, db, "authentik-events", p.Run)
 }
 
-// startMaintenance 夜间维护：配了 MAINTENANCE_WINDOW（如 02:00-05:00）才启用，见 internal/maintenance
-func startMaintenance(ctx context.Context, db *sql.DB, client *ent.Client, hub *response.Hub, notify func(ctx context.Context, title, text, path string) error) {
-	window := os.Getenv("MAINTENANCE_WINDOW")
-	if window == "" {
-		return
-	}
+// startMaintenance 夜间维护：MAINTENANCE_WINDOW（如 02:00-05:00）非空才执行，见 internal/maintenance。
+// 窗口、时区与排除主机是运行参数，控制台改了按新值重建任务；进行中的状态存库，重建后接着走
+func startMaintenance(ctx context.Context, db *sql.DB, client *ent.Client, hub *response.Hub, notify func(ctx context.Context, title, text, path string) error, params *runparam.Store) {
 	if !hub.Enabled {
-		slog.Warn("夜间维护需要 RESPONSE_ENABLED=true，不启动")
+		if params.Get("MAINTENANCE_WINDOW") != "" {
+			slog.Warn("夜间维护需要 RESPONSE_ENABLED=true，不启动")
+		}
 		return
 	}
-	start, end, err := maintenance.ParseWindow(window)
-	if err != nil {
+	// 重启平台节点前交出数据库主节点：配了 Patroni 管理密码才做，否则主节点直接重启会让平台中断几分钟
+	var patroni *maintenance.Patroni
+	if pw := os.Getenv("PATRONI_RESTAPI_PASSWORD"); pw != "" {
+		patroni = &maintenance.Patroni{Port: 8008, User: getenv("MAINTENANCE_PATRONI_USER", "patroni-admin"), Password: pw}
+	}
+	config := func() (*maintenance.Config, error) {
+		window := params.Get("MAINTENANCE_WINDOW")
+		if window == "" {
+			return nil, nil
+		}
+		start, end, err := maintenance.ParseWindow(window)
+		if err != nil {
+			return nil, err
+		}
+		loc, err := time.LoadLocation(params.Get("MAINTENANCE_TZ"))
+		if err != nil {
+			return nil, err
+		}
+		return &maintenance.Config{Start: start, End: end, Location: loc, Exclude: hostSet(params.Get("MAINTENANCE_EXCLUDE")), Patroni: patroni}, nil
+	}
+	if cfg, err := config(); err != nil {
 		slog.Error("夜间维护配置错误", "err", err)
 		os.Exit(1)
-	}
-	loc, err := time.LoadLocation(getenv("MAINTENANCE_TZ", "Asia/Shanghai"))
-	if err != nil {
-		slog.Error("夜间维护时区错误", "err", err)
-		os.Exit(1)
-	}
-	cfg := maintenance.Config{Start: start, End: end, Location: loc, Exclude: hostSet(os.Getenv("MAINTENANCE_EXCLUDE"))}
-	// 重启平台节点前交出数据库主节点：配了 Patroni 管理密码才做，否则主节点直接重启会让平台中断几分钟
-	if pw := os.Getenv("PATRONI_RESTAPI_PASSWORD"); pw != "" {
-		cfg.Patroni = &maintenance.Patroni{Port: 8008, User: getenv("MAINTENANCE_PATRONI_USER", "patroni-admin"), Password: pw}
-	} else {
+	} else if cfg != nil && patroni == nil {
 		slog.Warn("未配置 PATRONI_RESTAPI_PASSWORD，夜间维护重启平台节点前不会交出数据库主节点")
 	}
-	api.Maintenance = &cfg
-	r := &maintenance.Runner{DB: client, SQL: db, Hub: hub, Notify: notify, Config: cfg}
-	go cluster.RunLeader(ctx, db, "maintenance", r.Run)
+	api.Maintenance = func() *maintenance.Config {
+		cfg, _ := config()
+		return cfg
+	}
+	go cluster.RunLeader(ctx, db, "maintenance", params.Reloading([]string{"MAINTENANCE_WINDOW", "MAINTENANCE_TZ", "MAINTENANCE_EXCLUDE"}, func() func(context.Context) {
+		cfg, err := config()
+		if err != nil {
+			slog.Error("夜间维护配置错误，本次不执行", "err", err)
+		}
+		if cfg == nil {
+			return nil
+		}
+		return (&maintenance.Runner{DB: client, SQL: db, Hub: hub, Notify: notify, Config: *cfg}).Run
+	}))
 }
 
 // startSyslog syslog 接入，与采集端共用同一事件管道。
@@ -1169,7 +1220,7 @@ func startSyslog(ctx context.Context, client *ent.Client, events eventbus.Bus) *
 }
 
 // startGRPC 监听 agent 与 sensor 接入，返回 gRPC 服务与采集端安装包目录。
-func startGRPC(db *sql.DB, client *ent.Client, hub *response.Hub, suppressions *suppress.Store, events eventbus.Bus, sshKeysSvc *sshkeys.Service) (*grpc.Server, enroll.Dists) {
+func startGRPC(db *sql.DB, client *ent.Client, hub *response.Hub, suppressions *suppress.Store, events eventbus.Bus, sshKeysSvc *sshkeys.Service, params *runparam.Store) (*grpc.Server, enroll.Dists) {
 	grpcAddr := getenv("GRPC_ADDR", ":8081")
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {
@@ -1188,7 +1239,7 @@ func startGRPC(db *sql.DB, client *ent.Client, hub *response.Hub, suppressions *
 	grpcServer := grpc.NewServer(append(tlsOpts, grpcsvc.Interceptors()...)...)
 	// 采集端安装包：一键接入从这里下载，在线 agent / sensor 也按这里的版本自动升级（AGENT_AUTO_UPGRADE=false 都关闭）
 	dists := enroll.NewDists(os.Getenv("AGENT_DIST_DIR"))
-	autoUpgrade := os.Getenv("AGENT_AUTO_UPGRADE") != "false"
+	autoUpgrade := func() bool { return params.Bool("AGENT_AUTO_UPGRADE") }
 	pb.RegisterAgentServiceServer(grpcServer, &grpcsvc.Server{
 		DB:          client,
 		SQL:         db,
@@ -1306,8 +1357,8 @@ func startScheduler(ctx context.Context, db *sql.DB, client *ent.Client, chat *a
 }
 
 // loadEnroll 主机在线接入配置。
-func loadEnroll(client *ent.Client, silentAfter time.Duration) *enroll.Service {
-	enrollSvc, err := enroll.FromEnv(client, silentAfter)
+func loadEnroll(client *ent.Client, onlineWindow func() time.Duration) *enroll.Service {
+	enrollSvc, err := enroll.FromEnv(client, onlineWindow)
 	if err != nil {
 		slog.Error("主机接入配置无效", "err", err)
 		os.Exit(1)

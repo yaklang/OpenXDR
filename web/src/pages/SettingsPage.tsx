@@ -8,12 +8,13 @@ import { AIKnowledgeSettings } from '../components/AIKnowledgeSettings'
 import { AIAccuracy } from '../components/AIAccuracy'
 import { AIUsageOverview } from '../components/AIUsage'
 import { TelemetrySettings } from '../components/TelemetrySettings'
+import { RunParamsSettings } from '../components/RunParamsSettings'
 import { LoadError } from '../components/LoadError'
 import { Page } from '../components/Page'
 import { useI18n } from '../i18n'
 import { errText } from '../components/format'
 
-const TABS = ['notify', 'ai', 'knowledge', 'intel', 'usage', 'accuracy', 'telemetry', 'features'] as const
+const TABS = ['notify', 'ai', 'knowledge', 'intel', 'usage', 'accuracy', 'telemetry', 'params', 'features'] as const
 
 // 系统设置：运营中会改的配置集中在这里，按标签分开；当前标签记在地址栏，链接可以直接打开某一页
 export function SettingsPage() {
@@ -31,6 +32,7 @@ export function SettingsPage() {
           { key: 'usage', label: t('settingsUsage'), children: <AIUsageOverview /> },
           { key: 'accuracy', label: t('settingsAccuracy'), children: <AIAccuracy /> },
           { key: 'telemetry', label: t('settingsTelemetry'), children: <TelemetrySettings /> },
+          { key: 'params', label: t('settingsRunParams'), children: <RunParamsSettings /> },
           { key: 'features', label: t('settingsFeatures'), children: <FeatureSettingsCard /> },
         ]} />
     </Page>

@@ -71,7 +71,7 @@
 
 `Store`（`server/internal/suppress/store.go:30-38`）维护 `byRule map[string][]entry`、`wildcards []entry`、`ruleByID`、`hasLineage` 与 `counters map[uuid.UUID]*counter`。
 
-- **重载**（`Reload`，`server/internal/suppress/store.go:102`）：只查 `status = active` 的行；`disabled` / `proposed` / `rejected` 不进索引。`rule_id` 为 `*` 的通配条目仅当 `created_by=builtin` 且条件数 ≥2 时进入 `wildcards`；其余按 `SplitRuleIDs` 拆成多个规则 ID 索引。有 `ancestor.*` 条件时置 `hasLineage`。`Run` 启动先 `Reload`，随后每 `SUPPRESSION_RELOAD_SECONDS`（默认 30 秒，`server/main.go:149`）先 `Flush` 再 `Reload`（`server/internal/suppress/store.go:84`）；控制台增删、启停、审批后立即调用 `store.Reload`（`server/internal/api/suppressions.go:132` 等），不等周期。
+- **重载**（`Reload`，`server/internal/suppress/store.go:102`）：只查 `status = active` 的行；`disabled` / `proposed` / `rejected` 不进索引。`rule_id` 为 `*` 的通配条目仅当 `created_by=builtin` 且条件数 ≥2 时进入 `wildcards`；其余按 `SplitRuleIDs` 拆成多个规则 ID 索引。有 `ancestor.*` 条件时置 `hasLineage`。`Run` 启动先 `Reload`，随后每 `SUPPRESSION_RELOAD_SECONDS`（默认 30 秒，`server/main.go:151`）先 `Flush` 再 `Reload`（`server/internal/suppress/store.go:84`）；控制台增删、启停、审批后立即调用 `store.Reload`（`server/internal/api/suppressions.go:132` 等），不等周期。
 - **匹配**（`CoveringWithLineage`，`server/internal/suppress/store.go:171`）：先查 `byRule[ruleID]`（`explicit=true`），再查 `wildcards`（`explicit=false`）；`matchRule`（`server/internal/suppress/store.go:186`）逐条检查过期（`now.After(expires)` 跳过）、资产归属（`assetID` 为 nil 通配所有资产，否则必须相等）、内置闸门（延迟计算一次 `builtinAllowedInMap`）与条件求值，返回第一条命中的抑制 ID。抑制本身无独立指纹，按 `rule_id` 索引 + 条件匹配。
 - **计数**（`SuppressedWithLineage`，`server/internal/suppress/store.go:157`）：命中即 `hit` 累加内存计数（`server/internal/suppress/store.go:214`）；`Flush`（`server/internal/suppress/store.go:229`）把计数原子换出后 `AddMatchedCount` + `SetLastMatchedAt` 写库，失败只告警不丢规则；停机时 `Run` 用 `context.WithoutCancel` 回写最后一批。`Covering` / `CoveringWithLineage`（`server/internal/suppress/store.go:166`、`server/internal/suppress/store.go:171`）同口径但**只查不计数**，供回溯结案与结案审计使用。
 
@@ -95,7 +95,7 @@
 | 战术 | 凭据窃取 `credential-access`、持久化 `persistence` 永远禁止（`server/internal/suppress/builtin.go:33`）；通配 `*` 额外禁止 `defense-impairment`、`impact`（`server/internal/suppress/builtin.go:39`） |
 | 技术前缀 | `alwaysBlockedTechniquePrefixes`（`server/internal/suppress/builtin.go:50`）覆盖凭据、清痕、削弱防御、破坏、容器逃逸（T1611）与持久化；通配额外禁止 `T1685`、`T1489` |
 
-显式点名（`explicit=true`）可放行通配额外禁止的战术/技术，但永远禁止项对两者都生效。**`SyncBuiltins`**（`server/internal/suppress/builtin.go:258`）在启动时经 `cluster.WithLock(..., "builtin-suppressions")` 单活同步（`server/main.go:183`），同步失败直接退出进程（`server/main.go:189-192`）：新链以 `created_by=builtin`、`status=active` 创建；已存在链更新标题、规则、依据与条件，保留停用状态与 `matched_count`；被同步自动停用（`reviewed_by` 为空）的链在仓库重新出现时自动恢复 `active`；仓库已移除的旧链自动置 `disabled` 并清空 `reviewed_by`/`reviewed_at`（不删记录），管理员手动停用（`reviewed_by` 非空）的链不会被同步重新启用。`local/` 下部署专属链按 README 约定不随发版删除。
+显式点名（`explicit=true`）可放行通配额外禁止的战术/技术，但永远禁止项对两者都生效。**`SyncBuiltins`**（`server/internal/suppress/builtin.go:258`）在启动时经 `cluster.WithLock(..., "builtin-suppressions")` 单活同步（`server/main.go:185`），同步失败直接退出进程（`server/main.go:191-194`）：新链以 `created_by=builtin`、`status=active` 创建；已存在链更新标题、规则、依据与条件，保留停用状态与 `matched_count`；被同步自动停用（`reviewed_by` 为空）的链在仓库重新出现时自动恢复 `active`；仓库已移除的旧链自动置 `disabled` 并清空 `reviewed_by`/`reviewed_at`（不删记录），管理员手动停用（`reviewed_by` 非空）的链不会被同步重新启用。`local/` 下部署专属链按 README 约定不随发版删除。
 
 **验证**：`cmd/detectcheck` 加载 `rules/benign-chains` 并对照 [validation/benign_chains.yml](../../validation/benign_chains.yml) 对拍（`server/cmd/detectcheck/main.go:88`、`server/cmd/detectcheck/main.go:164`、`server/cmd/detectcheck/main.go:177`、`server/cmd/detectcheck/main.go:184`），语料同时覆盖良性链放行与仿冒血缘告警；回归测试见 `server/cmd/detectcheck/main_test.go:78`、`server/internal/suppress/store_test.go:179`、`server/internal/suppress/store_test.go:246`。
 
@@ -111,16 +111,16 @@
 
 | 配置（环境变量） | 默认值 | 说明 | 源码 |
 |---|---|---|---|
-| `FP_SUPPRESS_MIN_COUNT` | 5（`0` 关闭整项） | 计入的结论至少几次 | `server/main.go:592` |
-| `FP_SUPPRESS_MIN_RATIO` | 90 | 支持抑制的占比下限（百分比） | `server/main.go:594` |
-| `FP_SUPPRESS_WINDOW_DAYS` | 30 | 统计窗口 | `server/main.go:595` |
-| `FP_SUPPRESS_DAYS` | 30（钳制 1–90） | 草案建议有效期（天），批准时重算 | `server/main.go:596` |
-| `FP_SUPPRESS_COOLDOWN_DAYS` | 30 | 被拒后同范围草案冷却期 | `server/main.go:597` |
-| `FP_SUPPRESS_INTERVAL_HOURS` | 6（最小 1） | 扫描周期 | `server/main.go:598` |
+| `FP_SUPPRESS_MIN_COUNT` | 5（`0` 关闭整项） | 计入的结论至少几次 | `server/main.go:618` |
+| `FP_SUPPRESS_MIN_RATIO` | 90 | 支持抑制的占比下限（百分比） | `server/main.go:623` |
+| `FP_SUPPRESS_WINDOW_DAYS` | 30 | 统计窗口 | `server/main.go:624` |
+| `FP_SUPPRESS_DAYS` | 30（钳制 1–90） | 草案建议有效期（天），批准时重算 | `server/main.go:625` |
+| `FP_SUPPRESS_COOLDOWN_DAYS` | 30 | 被拒后同范围草案冷却期 | `server/main.go:626` |
+| `FP_SUPPRESS_INTERVAL_HOURS` | 6（最小 1） | 扫描周期 | `server/main.go:627` |
 
 ### 4.2 扫描与草案收窄
 
-`Sweep`（`server/internal/fpstats/fpstats.go:248`）按 `cluster.RunLeader(..., "fp-stats")` 单活运行（`server/main.go:601`）。先取 `users` 中 `admin`/`analyst` 用户名集合，再查窗口内（`ts >= since OR last_ts >= since`）、`command_id IS NULL`、`asset_id` 与 `incident_id` 非空的告警并按 `(rule, asset)` 粗算；`severity >= review.Severity`（4，`server/internal/review/review.go:19`）的规则标记 `severe`，**不靠统计出草案**（要压由人手写条件）。两路依次执行：人工一路在前、AI 一路（要求 `aiBenign > 0`）在后，同范围时人工草案先占位。
+`Sweep`（`server/internal/fpstats/fpstats.go:248`）按 `cluster.RunLeader(..., "fp-stats")` 单活运行（`server/main.go:637`）。先取 `users` 中 `admin`/`analyst` 用户名集合，再查窗口内（`ts >= since OR last_ts >= since`）、`command_id IS NULL`、`asset_id` 与 `incident_id` 非空的告警并按 `(rule, asset)` 粗算；`severity >= review.Severity`（4，`server/internal/review/review.go:19`）的规则标记 `severe`，**不靠统计出草案**（要压由人手写条件）。两路依次执行：人工一路在前、AI 一路（要求 `aiBenign > 0`）在后，同范围时人工草案先占位。
 
 `drafts`（`server/internal/fpstats/fpstats.go:331`）按顺序尝试 `entityFields`（`server/internal/fpstats/fpstats.go:49`）：`query.hostname`、`dst_endpoint.ip`、`file.path`、`reg_key.path`、`module.file.path`、`process.cmd_line`、`process.file.path`、`src_endpoint.ip`。对每个字段按取值统计（`entityTalliesBy`，`server/internal/fpstats/fpstats.go:492`；事件体读不到的命中把 `tp`/`pending` 从严算进每个值、误报不算），跳过通用映像（`genericImages`：shell、解释器、`cmd.exe`/`powershell.exe`/`rundll32.exe` 等，`server/internal/fpstats/fpstats.go:66`）。够门槛的值生成 `equals` 条件；若这些命中都出自同一映像（`sameImage`，`server/internal/fpstats/fpstats.go:568`）再加一条 `process.file.path equals`。每个（规则、主机）最多 `maxDraftsPerKey = 5` 条（`server/internal/fpstats/fpstats.go:91`）。命令行字段另有 `tokenDrafts`（`server/internal/fpstats/fpstats.go:394`）：把词数与首词相同、变化位不超过一半且不落在首词/脚本参数位的命令行合并为 tokens 模板（`tokenTemplates`，`server/internal/fpstats/fpstats.go:421`；`mergeTokens`，`server/internal/fpstats/fpstats.go:457`），按模板重新计门槛，并要求同一映像，附带映像 `equals` 条件。`equals` 无结果时再按 `file.path`/`process.file.path` 的临时目录固定前缀（`tempDirPrefix`，`server/internal/fpstats/fpstats.go:537`）生成 `contains` 条件。都收窄不了且非 `xdr:*`、非 AI 一路、非实体集中时，才出整条规则草案（空条件）。
 
@@ -130,7 +130,7 @@
 
 ## 5. AI 审计员评审（suppressreview）
 
-`Reviewer`（`server/internal/suppressreview/review.go:42`）由 `startSuppressionReview` 装配（`server/main.go:624`）：经 `NewWithRuntime`（`server/internal/suppressreview/review.go:107`）调用 `airuntime.RunStructured`（Profile `xdr-audit-suppress`、Feature `review`、`UsePiModels: true`、`MaxOutputTokens: triage.ShortReplyTokens`），要求严格 JSON `{"approve": bool, "reason": string}`（`reviewOutputSchema`，`server/internal/suppressreview/review.go:96`）；模型选择函数为 `cmp.Or(c.PiModel, c.Model)`（`server/main.go:626`），即平台 Pi 模型优先、回退到研判模型。旧入口 `New`（`server/internal/suppressreview/review.go:61`）仍支持直连推理端点与 `FallbackModels`/`FallbackEndpoints`。
+`Reviewer`（`server/internal/suppressreview/review.go:42`）由 `startSuppressionReview` 装配（`server/main.go:655`）：经 `NewWithRuntime`（`server/internal/suppressreview/review.go:107`）调用 `airuntime.RunStructured`（Profile `xdr-audit-suppress`、Feature `review`、`UsePiModels: true`、`MaxOutputTokens: triage.ShortReplyTokens`），要求严格 JSON `{"approve": bool, "reason": string}`（`reviewOutputSchema`，`server/internal/suppressreview/review.go:96`）；模型选择函数为 `cmp.Or(c.PiModel, c.Model)`（`server/main.go:657`），即平台 Pi 模型优先、回退到研判模型。旧入口 `New`（`server/internal/suppressreview/review.go:61`）仍支持直连推理端点与 `FallbackModels`/`FallbackEndpoints`。
 
 **评审流程**（`Review`，`server/internal/suppressreview/review.go:157`）：同一节点串行（`mu`），重读库中状态，仅 `proposed` 且 `asset_id` 非空才继续。
 
@@ -143,7 +143,7 @@
 
 **失败策略**：`Judge` 返回的错误包了 `ErrUnavailable`（模型调不通、回复被截断）时草案不动、留待下一轮（`server/internal/suppressreview/review.go:198`）；`ctx` 取消返回错误；其余错误（收到回复但不合格，如 JSON 不合规）按拒绝记下 `审计员评审失败：...`；`commandreview.Verdict` 解析回复（`server/internal/suppressreview/review.go:86`）。
 
-**当场评审 + 兜底循环**：`Submit`（`server/internal/suppressreview/review.go:297`）起 goroutine 评审单条，不阻塞生成方；`Run`（`server/internal/suppressreview/review.go:256`）按 `Interval = 5 分钟` 周期执行 `Sweep`，经 `cluster.RunLeader(..., "suppression-review")` 单活（`server/main.go:627`）。`Sweep`（`server/internal/suppressreview/review.go:273`）只扫 `status=proposed`、`asset_id` 非空、`created_at < now - settle`（`settle = 5 分钟`，`server/internal/suppressreview/review.go:253`，给生成时那次评审留时间）的草案，按 `(created_at, id)` 游标分页（每页 50）扫完，留人工的草案不挡后面的可评审草案；模型调不通即结束本轮，不对坏端点逐条重试。AI 会话提议时由 `agentchat` 当场调用 `ReviewSuppression`（`server/main.go:1278`、`server/internal/agentchat/suppress.go:133`），批准/拒绝结果直接返回给会话，调不通时提示草案待评审、后台自动重试、不要重复提交。
+**当场评审 + 兜底循环**：`Submit`（`server/internal/suppressreview/review.go:297`）起 goroutine 评审单条，不阻塞生成方；`Run`（`server/internal/suppressreview/review.go:256`）按 `Interval = 5 分钟` 周期执行 `Sweep`，经 `cluster.RunLeader(..., "suppression-review")` 单活（`server/main.go:658`）。`Sweep`（`server/internal/suppressreview/review.go:273`）只扫 `status=proposed`、`asset_id` 非空、`created_at < now - settle`（`settle = 5 分钟`，`server/internal/suppressreview/review.go:253`，给生成时那次评审留时间）的草案，按 `(created_at, id)` 游标分页（每页 50）扫完，留人工的草案不挡后面的可评审草案；模型调不通即结束本轮，不对坏端点逐条重试。AI 会话提议时由 `agentchat` 当场调用 `ReviewSuppression`（`server/main.go:1329`、`server/internal/agentchat/suppress.go:133`），批准/拒绝结果直接返回给会话，调不通时提示草案待评审、后台自动重试、不要重复提交。
 
 ## 6. 抑制回溯结案（suppressclose）
 
@@ -161,7 +161,7 @@
 
 ### 6.2 运行与批次
 
-抑制只挡新命中，批准前已成事件的同一模式仍挂在未结案里。`Closer`（`server/internal/suppressclose/close.go:38-42`）按 `SUPPRESSION_RETRO_CLOSE_MINUTES`（默认 10，`0` 关闭，`server/main.go:604`）周期运行，经 `cluster.RunLeader(..., "suppression-retro-close")` 单活（`server/main.go:606`）。
+抑制只挡新命中，批准前已成事件的同一模式仍挂在未结案里。`Closer`（`server/internal/suppressclose/close.go:38-42`）按 `SUPPRESSION_RETRO_CLOSE_MINUTES`（默认 10，`0` 关闭，`server/main.go:633`）周期运行，经 `cluster.RunLeader(..., "suppression-retro-close")` 单活（`server/main.go:642`）。
 
 `Sweep`（`server/internal/suppressclose/close.go:63`）查所有 `active` 且未过期（`expires_at IS NULL OR expires_at > now`）的抑制，对每条按规则（通配 `*` 用 `severity <= MaxBuiltinSeverity`；多 ID 用 `IN`；单 ID 用 `=`）与资产（非 nil 时）找 `status IN (open, triaged)`、`triaged_at` 非空且含命中告警的未结案事件；游标 `id > lastID` 分页，每页 `perSuppression = 200`（`server/internal/suppressclose/close.go:36`）、每条抑制最多 10 页，`seen` 去重。
 

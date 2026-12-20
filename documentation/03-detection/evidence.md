@@ -20,12 +20,12 @@
 
 | 目录 | 当前文件数 | 加载与作用 |
 |---|---|---|
-| `rules/*.yml` | 87 | 单事件告警规则；`RULES_PATH` 默认 `../rules`（`server/main.go:174`） |
+| `rules/*.yml` | 87 | 单事件告警规则；`RULES_PATH` 默认 `../rules`（`server/main.go:176`） |
 | `rules/signals/` | 7 | 信号规则，`openxdr_signal: true`，不单独告警 |
 | `rules/sigmahq/` | 128 | SigmaHQ 社区规则（DRL 1.1） |
 | `rules/falco/` | 13 | Falco 风格规则 |
 | `rules/benign-chains/` | 11 | 内置良性链，详见 [误报抑制与良性链](suppress.md) |
-| `temporal-rules/*.yml` | 28 | 时序规则；默认不启用，需 `TEMPORAL_RULES_PATH`（`server/main.go:176`、`temporal-rules/README.md:3`） |
+| `temporal-rules/*.yml` | 28 | 时序规则；默认不启用，需 `TEMPORAL_RULES_PATH`（`server/main.go:178`、`temporal-rules/README.md:3`） |
 
 规则目录递归加载（`filepath.WalkDir`，`server/internal/sigma/engine.go:488`）；`LoadDirStrict` 在任一规则加载失败或 ID 重复时拒绝整批（`server/internal/sigma/snapshot.go:12`）。信号规则只能写 `openxdr_signal: true` 且 `level` 必须为 `informational`，否则拒绝加载（`server/internal/sigma/engine.go:885-892`）；控制台自定义规则（Overlay）不支持信号规则（`server/internal/sigma/overlay.go:135-136`）。`Evaluate` 不返回信号规则，只有 `EvaluateSignals` 返回（`server/internal/sigma/engine.go:646-647`、`server/internal/sigma/engine.go:686`），未启用时序检测时信号完全不生效。
 
