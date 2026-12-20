@@ -291,16 +291,20 @@ func TestAPIIntelAllowlist(t *testing.T) {
 	if code := send(t, ts, "POST", "/api/intel", `{"value":"6.6.6.6"}`); code != 201 {
 		t.Fatalf("建情报 = %d", code)
 	}
-	for body, want := range map[string]int{
-		`{"value":"6.6.6.0/24"}`:                                         400, // 没写原因
-		`{"value":"0.0.0.0/0","reason":"x"}`:                             400, // 太宽
-		`{"value":"com","reason":"x"}`:                                   400,
-		`{"value":"6.6.6.0/24","reason":"x","expiresInDays":-1}`:         400,
-		`{"value":"6.6.6.9/24","reason":"共用 CDN 出口","expiresInDays":30}`: 201,
-		`{"value":"6.6.6.0/24","reason":"重复"}`:                           409, // 规范化后同一网段
+	// 按顺序发：重复那条要在建成之后
+	for _, c := range []struct {
+		body string
+		want int
+	}{
+		{`{"value":"6.6.6.0/24"}`, 400},             // 没写原因
+		{`{"value":"0.0.0.0/0","reason":"x"}`, 400}, // 太宽
+		{`{"value":"com","reason":"x"}`, 400},
+		{`{"value":"6.6.6.0/24","reason":"x","expiresInDays":-1}`, 400},
+		{`{"value":"6.6.6.9/24","reason":"共用 CDN 出口","expiresInDays":30}`, 201},
+		{`{"value":"6.6.6.0/24","reason":"重复"}`, 409}, // 规范化后同一网段
 	} {
-		if code := send(t, ts, "POST", "/api/intel/allowlist", body); code != want {
-			t.Errorf("POST %s = %d，期望 %d", body, code, want)
+		if code := send(t, ts, "POST", "/api/intel/allowlist", c.body); code != c.want {
+			t.Errorf("POST %s = %d，期望 %d", c.body, code, c.want)
 		}
 	}
 	_, out := get(t, ts, "/api/intel/allowlist")
