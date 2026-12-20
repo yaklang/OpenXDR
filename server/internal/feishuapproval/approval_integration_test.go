@@ -47,7 +47,7 @@ func setup(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{SQL: raw, DB: db, Vault: vault, Gate: &commandgate.Gate{DB: db, Hub: response.NewHub(db, true), ApprovalTimeout: 4 * time.Second}}
+	s := &Service{SQL: raw, DB: db, Vault: vault, Gate: &commandgate.Gate{DB: db, Hub: response.NewHub(db, true), ApprovalTimeout: func() time.Duration { return 4 * time.Second }}}
 	if err = s.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}

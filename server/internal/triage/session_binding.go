@@ -15,8 +15,10 @@ import (
 const defaultSessionTTL = 14 * 24 * time.Hour
 
 func (e *Engine) sessionTTL() time.Duration {
-	if e != nil && e.SessionTTL > 0 {
-		return e.SessionTTL
+	if e != nil {
+		if ttl := get(e.SessionTTL); ttl > 0 {
+			return ttl
+		}
 	}
 	return defaultSessionTTL
 }

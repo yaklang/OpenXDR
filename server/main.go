@@ -207,18 +207,18 @@ func main() {
 
 	// 研判与资产标注共用一个端点与模型，每次调用按当时的配置，用量按用途分开记
 	llmFor := func(feature string) *triage.LLM { return newLLM(client, conf, feature) }
-	assetEngine, ipDB := startAssetMap(ctx, db, client, llmFor, conf, aiRT)
+	assetEngine, ipDB := startAssetMap(ctx, db, client, llmFor, conf, aiRT, params)
 	defer ipDB.Close()
 
 	hub := response.NewHub(client, os.Getenv("RESPONSE_ENABLED") == "true")
 	hub.Signer = commandSigner(hub.Enabled)
 	hub.Uninstalled = func(ctx context.Context, cmd *ent.Command) { assetretire.Uninstalled(ctx, client, cmd, time.Now()) }
 	allowlist := isolationAllowlist()
-	triageEngine := startTriage(ctx, db, client, rules, llmFor, aiRT)
+	triageEngine := startTriage(ctx, db, client, rules, llmFor, aiRT, params)
 	if skillMgr != nil {
 		triageEngine.GroupPolicy = skillMgr.GroupPolicy
 	}
-	notifySettings, webhook := startNotify(ctx, db, client, rules, func() bool { return triageEngine.Enabled(ctx) })
+	notifySettings, webhook := startNotify(ctx, db, client, rules, func() bool { return triageEngine.Enabled(ctx) }, conf, params)
 	startMaintenance(ctx, db, client, hub, webhook.Send, params)
 	containmentEngine, containmentConfig := startContainment(ctx, db, client, hub, allowlist, llmFor("containment"), aiRT, webhook.Send)
 	// 自身监控：平台节点的 agent 掉线；配了 SELFWATCH_PATRONI_URL（HA 部署）再盯 Patroni 动态配置
@@ -226,7 +226,7 @@ func main() {
 		DB: client, PatroniURL: os.Getenv("SELFWATCH_PATRONI_URL"), Interval: time.Minute,
 	}).Run)
 	startLiveness(ctx, db, client, webhook, params)
-	startAutomation(ctx, db, client, webhook)
+	startAutomation(ctx, db, client, webhook, params)
 
 	dedupWindow := params.Minutes("ALERT_DEDUP_WINDOW_MINUTES")
 	registry := prometheus.NewRegistry()
@@ -250,7 +250,7 @@ func main() {
 	httpAddr := getenv("HTTP_ADDR", ":8080")
 	slog.Info("HTTP 启动", "addr", httpAddr)
 	queryRoles := startQueryRoles(ctx, db, client, dsn)
-	chat := startChat(ctx, db, client, rules, hub, webhook, conf, queryRoles, suppressionReviewer, aiRT)
+	chat := startChat(ctx, db, client, rules, hub, webhook, conf, queryRoles, suppressionReviewer, aiRT, params)
 	sshKeysSvc := &sshkeys.Service{
 		DB: client, SQL: db, Suppress: suppressions, Gate: chat.Gate,
 	}
@@ -314,7 +314,7 @@ func main() {
 	})
 	go cluster.RunLeader(ctx, db, "questions-renewal", func(ctx context.Context) { questions.Run(ctx, client) })
 	go cluster.RunLeader(ctx, db, "triage", triageEngine.Run)
-	scheduler := startScheduler(ctx, db, client, chat, conf, webhook)
+	scheduler := startScheduler(ctx, db, client, chat, conf, webhook, params)
 	enrollSvc := loadEnroll(client, func() time.Duration { return params.Minutes("AGENT_SILENT_MINUTES") })
 	routes := http.NewServeMux()
 	routes.Handle("/api/settings/repair-policy", repair.Handler())
@@ -596,11 +596,10 @@ func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules s
 	}))
 
 	janitorEngine := &janitor.Janitor{
-		SQL:             db,
-		DB:              client,
-		Interval:        time.Duration(getenvInt("RETENTION_INTERVAL_MINUTES", 60)) * time.Minute,
-		AIRuntime:       aiRT,
-		SessionMaxBytes: int64(getenvInt("SOLARIS_SESSION_MAX_MB", 2048)) * 1024 * 1024,
+		SQL:       db,
+		DB:        client,
+		Interval:  time.Duration(getenvInt("RETENTION_INTERVAL_MINUTES", 60)) * time.Minute,
+		AIRuntime: aiRT,
 	}
 	go cluster.RunLeader(ctx, db, "janitor", params.Reloading([]string{"RETENTION_DAYS", "TEMPORAL_GAP_RETENTION_DAYS"}, func() func(context.Context) {
 		j := *janitorEngine
@@ -608,7 +607,11 @@ func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules s
 		return j.Run
 	}))
 	// 多节点下每个节点持有自己的 SOLARIS_DATA_DIR，独立执行本机归档会话 TTL/LRU 回收
-	go janitorEngine.RunLocalAISessionSweeper(ctx)
+	go params.Reloading([]string{"SOLARIS_SESSION_MAX_MB"}, func() func(context.Context) {
+		j := *janitorEngine
+		j.SessionMaxBytes = int64(params.Int("SOLARIS_SESSION_MAX_MB")) * 1024 * 1024
+		return j.RunLocalAISessionSweeper
+	})(ctx)
 	// 事件日分区预建与保留期退役无关：RETENTION_DAYS=0 也要按天建分区
 	partitions := &eventpart.Maintainer{DB: db, Interval: time.Hour}
 	go cluster.RunLeader(ctx, db, "event-partitions", partitions.Run)
@@ -880,14 +883,14 @@ func newLLM(client *ent.Client, conf func() aiconf.Config, feature string) *tria
 }
 
 // startAssetMap 资产图谱与攻击面，以及公网目的地址的背景信息补全。
-func startAssetMap(ctx context.Context, db *sql.DB, client *ent.Client, llmFor func(string) *triage.LLM, conf func() aiconf.Config, aiRT *airuntime.Runtime) (*assetmap.Engine, *ipdb.DB) {
+func startAssetMap(ctx context.Context, db *sql.DB, client *ent.Client, llmFor func(string) *triage.LLM, conf func() aiconf.Config, aiRT *airuntime.Runtime, params *runparam.Store) (*assetmap.Engine, *ipdb.DB) {
 	// 资产图谱与攻击面：物化清单与依赖边始终运行；配置了研判与标注模型才做 AI 标注
 	assetEngine := &assetmap.Engine{
 		DB: client, SQL: db,
 		Runtime:  aiRT,
 		LLM:      llmFor("annotate"),
 		Interval: time.Minute,
-		Refresh:  time.Duration(getenvInt("ASSET_ANNOTATE_REFRESH_HOURS", 24)) * time.Hour,
+		Refresh:  func() time.Duration { return params.Hours("ASSET_ANNOTATE_REFRESH_HOURS") },
 	}
 	// 标注是后台批量调用：关掉 GLM 隐式思考、限住输出，耗时才稳定（实测 pve1 默认模式波动到 120 秒超时）
 	assetEngine.LLM.NoThinking, assetEngine.LLM.MaxTokens = true, triage.ShortReplyTokens
@@ -907,19 +910,19 @@ func startAssetMap(ctx context.Context, db *sql.DB, client *ent.Client, llmFor f
 }
 
 // startTriage 研判引擎：AI 带只读调查工具逐个研判 incident。结论驱动的处置在自主响应引擎里（containment/verdict.go）
-func startTriage(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, llmFor func(string) *triage.LLM, aiRT *airuntime.Runtime) *triage.Engine {
+func startTriage(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, llmFor func(string) *triage.LLM, aiRT *airuntime.Runtime, params *runparam.Store) *triage.Engine {
 	return &triage.Engine{
 		DB:                      client,
 		SQL:                     db,
 		Rules:                   rules,
 		LLM:                     llmFor("triage"),
 		Runtime:                 aiRT,
-		SessionTTL:              time.Duration(max(getenvInt("SOLARIS_SESSION_TTL_DAYS", 14), 1)) * 24 * time.Hour,
-		EvidenceGateEnabled:     getenv("TRIAGE_COMPLETION_GATE", "true") == "true",
-		EnrichmentEnabled:       getenv("TRIAGE_ASYNC_ENRICHMENT", "true") == "true",
-		AdversarialCheckEnabled: getenv("TRIAGE_ADVERSARIAL_CHECK", "true") == "true",
+		SessionTTL:              func() time.Duration { return params.Days("SOLARIS_SESSION_TTL_DAYS") },
+		EvidenceGateEnabled:     func() bool { return params.Bool("TRIAGE_COMPLETION_GATE") },
+		EnrichmentEnabled:       func() bool { return params.Bool("TRIAGE_ASYNC_ENRICHMENT") },
+		AdversarialCheckEnabled: func() bool { return params.Bool("TRIAGE_ADVERSARIAL_CHECK") },
 		Interval:                time.Duration(getenvInt("AI_INTERVAL_SECONDS", 30)) * time.Second,
-		Cooldown:                time.Duration(getenvInt("AI_RETRIAGE_COOLDOWN_MINUTES", 30)) * time.Minute,
+		Cooldown:                func() time.Duration { return params.Minutes("AI_RETRIAGE_COOLDOWN_MINUTES") },
 	}
 }
 
@@ -997,7 +1000,7 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 }
 
 // startNotify 推送目标以控制台保存的为准，环境变量只是首次部署的默认值
-func startNotify(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, waitTriage func() bool) (*notify.Settings, *notify.Webhook) {
+func startNotify(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, waitTriage func() bool, conf func() aiconf.Config, params *runparam.Store) (*notify.Settings, *notify.Webhook) {
 	notifySettings := &notify.Settings{DB: client, Default: notify.Target{
 		URL:         os.Getenv("WEBHOOK_URL"),
 		Format:      getenv("WEBHOOK_FORMAT", "generic"),
@@ -1011,9 +1014,13 @@ func startNotify(ctx context.Context, db *sql.DB, client *ent.Client, rules sigm
 		Interval:   time.Duration(getenvInt("WEBHOOK_INTERVAL_SECONDS", 30)) * time.Second,
 		WaitTriage: waitTriage,
 		Rules:      rules,
-		// 等研判结论的上限跟着模型超时走：调大 AI_TIMEOUT_SECONDS 的部署不用再记着改这个
-		MaxTriageWait: time.Duration(getenvInt("NOTIFY_TRIAGE_WAIT_MINUTES",
-			max(30, 2*getenvInt("AI_TIMEOUT_SECONDS", 300)/60))) * time.Minute,
+		// 等研判结论的上限没设（0）就跟着模型超时走：调大模型超时的部署不用再记着改这个
+		MaxTriageWait: func() time.Duration {
+			if d := params.Minutes("NOTIFY_TRIAGE_WAIT_MINUTES"); d > 0 {
+				return d
+			}
+			return time.Duration(max(30, 2*conf().EffectiveRequestTimeoutSeconds()/60)) * time.Minute
+		},
 	}
 	go cluster.RunLeader(ctx, db, "notify", notifier.Run)
 	return notifySettings, webhook
@@ -1031,36 +1038,34 @@ func startLiveness(ctx context.Context, db *sql.DB, client *ent.Client, webhook 
 	}))
 }
 
-// startAutomation 运维自动化的自动识别。参数不合理（非正数、有效期超上限）的退回默认值；
+// startAutomation 运维自动化的自动识别。最少登录天数超过观察窗口时按窗口算；
 // 总开关关掉时仍收集登录、按结论停用已识别的条目并通知
-func startAutomation(ctx context.Context, db *sql.DB, client *ent.Client, webhook *notify.Webhook) {
-	def := automation.DefaultConfig()
-	positive := func(key string, d int) int {
-		if v := getenvInt(key, d); v > 0 {
-			return v
+func startAutomation(ctx context.Context, db *sql.DB, client *ent.Client, webhook *notify.Webhook, params *runparam.Store) {
+	keys := []string{"AUTOMATION_AUTO_ENABLED", "AUTOMATION_AUTO_WINDOW_DAYS", "AUTOMATION_AUTO_MIN_DAYS",
+		"AUTOMATION_AUTO_MIN_LOGINS", "AUTOMATION_AUTO_AI_BENIGN", "AUTOMATION_AUTO_TTL_DAYS"}
+	config := func() automation.Config {
+		c := automation.Config{
+			Enabled:    params.Bool("AUTOMATION_AUTO_ENABLED"),
+			WindowDays: params.Int("AUTOMATION_AUTO_WINDOW_DAYS"),
+			MinDays:    params.Int("AUTOMATION_AUTO_MIN_DAYS"),
+			MinLogins:  params.Int("AUTOMATION_AUTO_MIN_LOGINS"),
+			AIBenign:   params.Int("AUTOMATION_AUTO_AI_BENIGN"),
+			TTLDays:    params.Int("AUTOMATION_AUTO_TTL_DAYS"),
 		}
-		return d
+		c.MinDays = min(c.MinDays, c.WindowDays)
+		return c
 	}
-	conf := automation.Config{
-		Enabled:    getenv("AUTOMATION_AUTO_ENABLED", "true") != "false",
-		WindowDays: positive("AUTOMATION_AUTO_WINDOW_DAYS", def.WindowDays),
-		MinDays:    positive("AUTOMATION_AUTO_MIN_DAYS", def.MinDays),
-		MinLogins:  positive("AUTOMATION_AUTO_MIN_LOGINS", def.MinLogins),
-		AIBenign:   positive("AUTOMATION_AUTO_AI_BENIGN", def.AIBenign),
-		TTLDays:    positive("AUTOMATION_AUTO_TTL_DAYS", def.TTLDays),
+	automation.Configure(config)
+	interval := getenvInt("AUTOMATION_AUTO_INTERVAL_SECONDS", 300)
+	if interval <= 0 {
+		interval = 300
 	}
-	if conf.TTLDays > automation.MaxDays {
-		conf.TTLDays = def.TTLDays
-	}
-	if conf.MinDays > conf.WindowDays {
-		conf.MinDays = conf.WindowDays
-	}
-	automation.Configure(conf)
-	auto := &automation.Auto{
-		DB: client, SQL: db, Notify: webhook.Send, Config: conf,
-		Interval: time.Duration(positive("AUTOMATION_AUTO_INTERVAL_SECONDS", 300)) * time.Second,
-	}
-	go cluster.RunLeader(ctx, db, "automation", auto.Run)
+	go cluster.RunLeader(ctx, db, "automation", params.Reloading(keys, func() func(context.Context) {
+		return (&automation.Auto{
+			DB: client, SQL: db, Notify: webhook.Send, Config: config(),
+			Interval: time.Duration(interval) * time.Second,
+		}).Run
+	}))
 }
 
 // startEventBus 事件处理管道：配了 NATS_URL 走 JetStream 持久队列并挂上跨节点指令路由，
@@ -1304,18 +1309,26 @@ func newSandboxExec() *sandboxexec.Client {
 	return client
 }
 
+// piTimeout 会话与定时任务单次运行上限，两处共用
+func piTimeout(params *runparam.Store) func() time.Duration {
+	return func() time.Duration { return params.Seconds("PI_TIMEOUT_SECONDS") }
+}
+
 // startChat 对话与定时任务会话服务（进程内 Solaris Go 运行时），并恢复上次退出时未完成的会话。
-func startChat(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, hub *response.Hub, webhook *notify.Webhook, conf func() aiconf.Config, queryRoles *queryrole.Provisioner, suppressionReviewer *suppressreview.Reviewer, aiRT *airuntime.Runtime) *agentchat.Service {
-	taskDelegationMin := getenvInt("TASK_DELEGATION_MIN_ASSETS", 10)
-	if os.Getenv("TASK_DELEGATION_MIN_ASSETS") == "0" {
-		taskDelegationMin = -1
+func startChat(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, hub *response.Hub, webhook *notify.Webhook, conf func() aiconf.Config, queryRoles *queryrole.Provisioner, suppressionReviewer *suppressreview.Reviewer, aiRT *airuntime.Runtime, params *runparam.Store) *agentchat.Service {
+	// 0 关闭子巡检员委派（agentchat 里负数表示关闭）
+	taskDelegationMin := func() int {
+		if n := params.Int("TASK_DELEGATION_MIN_ASSETS"); n > 0 {
+			return n
+		}
+		return -1
 	}
-	chat := &agentchat.Service{Base: ctx, Rules: rules, Timeout: time.Duration(getenvInt("PI_TIMEOUT_SECONDS", 14400)) * time.Second, DB: client, SQL: db, Gate: &commandgate.Gate{DB: client, Hub: hub, ApprovalTimeout: time.Duration(getenvInt("PI_APPROVAL_TIMEOUT_SECONDS", 600)) * time.Second, Notify: feishuapproval.ApprovalNotifier(client, webhook.Send)},
+	chat := &agentchat.Service{Base: ctx, Rules: rules, Timeout: piTimeout(params), DB: client, SQL: db, Gate: &commandgate.Gate{DB: client, Hub: hub, ApprovalTimeout: func() time.Duration { return params.Seconds("PI_APPROVAL_TIMEOUT_SECONDS") }, Notify: feishuapproval.ApprovalNotifier(client, webhook.Send)},
 		AIRuntime: aiRT, SandboxExec: newSandboxExec(),
 		FallbackModels:    func() string { return conf().FallbackModels },
 		FallbackEndpoints: func() []modelroute.Endpoint { return conf().Routes(true) },
 		AI:                func() (string, string, string) { c := conf(); return c.BaseURL, c.APIKey, c.PiModel }, Query: queryRoles,
-		GroupDailyTokens: getenvInt("PI_GROUP_DAILY_TOKENS", 0), MaxTurns: getenvInt("PI_MAX_TURNS", 500),
+		GroupDailyTokens: func() int { return params.Int("PI_GROUP_DAILY_TOKENS") }, MaxTurns: func() int { return params.Int("PI_MAX_TURNS") },
 		TaskDelegationMinAssets: taskDelegationMin,
 		// 长会话在 Solaris 进程内自动压紧上下文，保留 FoldAbove 供旧会话历史回读兜底
 		FoldAbove: getenvInt("PI_HISTORY_FOLD_KB", 64) * 1024}
@@ -1334,17 +1347,17 @@ func startChat(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.
 // startScheduler 预设任务：Pi 启用才调度，集群单活；报告与失败通知走与 incident 相同的 webhook
 // 返回的通道在调度器完全退出后关闭：停机时要等它把被打断的运行记成 interrupted，
 // 否则进程先退出，运行记录停在 running，只能等执行期限过了按失败清理，接手的 leader 也不会重跑
-func startScheduler(ctx context.Context, db *sql.DB, client *ent.Client, chat *agentchat.Service, conf func() aiconf.Config, webhook *notify.Webhook) <-chan struct{} {
+func startScheduler(ctx context.Context, db *sql.DB, client *ent.Client, chat *agentchat.Service, conf func() aiconf.Config, webhook *notify.Webhook, params *runparam.Store) <-chan struct{} {
 	report.Chromium = getenv("CHROMIUM_PATH", "chromium")
 	// 错峰窗口调度器与任务页共用，必须在 HTTP 服务起来之前设好
-	schedule.Spread = time.Duration(max(0, getenvInt("SCHEDULE_SPREAD_MINUTES", 15))) * time.Minute
+	schedule.Spread = func() time.Duration { return params.Minutes("SCHEDULE_SPREAD_MINUTES") }
 	scheduler := &schedule.Scheduler{
 		DB: client, Runner: chat,
 		Dir:          getenv("TASKS_PATH", "../tasks"),
 		Interval:     time.Duration(getenvInt("SCHEDULE_INTERVAL_SECONDS", 30)) * time.Second,
 		DefaultModel: func() string { return conf().PiModel },
 		Notify:       webhook.Send,
-		Timeout:      time.Duration(getenvInt("PI_TIMEOUT_SECONDS", 14400)) * time.Second,
+		Timeout:      piTimeout(params),
 		MaxRunning:   func() int { return conf().EffectiveTaskMaxRunning() },
 	}
 	// 常驻：任务定义照常同步到库里，Pi 模型配上才运行

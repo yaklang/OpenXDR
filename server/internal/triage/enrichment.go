@@ -174,7 +174,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 	sourceSessionID string,
 	model string,
 ) {
-	if e == nil || !e.EnrichmentEnabled || e.Runtime == nil || e.DB == nil || sourceSessionID == "" {
+	if e == nil || !get(e.EnrichmentEnabled) || e.Runtime == nil || e.DB == nil || sourceSessionID == "" {
 		return
 	}
 	if !shouldTriggerEnrichment(inc, sampledAlerts, verdict) {
@@ -426,7 +426,7 @@ func (e *Engine) runAsyncEnrichment(
 	if eff := strings.TrimSpace(cat.ReasoningEffort); eff != "" {
 		behaviors = append(behaviors, solarisagent.BehaviorEffort(solarisagent.Set(eff)))
 	}
-	if e.EvidenceGateEnabled {
+	if get(e.EvidenceGateEnabled) {
 		behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Set(settlePresetEvidenceGate)))
 	}
 
@@ -471,7 +471,7 @@ func (e *Engine) runAsyncEnrichment(
 	if len(outMap) == 0 {
 		return nil
 	}
-	if e.EvidenceGateEnabled {
+	if get(e.EvidenceGateEnabled) {
 		outMap = enforceEnrichmentGate(outMap, active.getGateAudit())
 	}
 	outMap = worker.reviewEnrichmentRevision(ctx, inc, groupID, outMap, ledger.Snapshot(), hasHighSeverity)

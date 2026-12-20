@@ -128,7 +128,7 @@ func TestRetriageCooldown(t *testing.T) {
 	ctx, client := testdb.New(t)
 	f := &retriageFixture{t: t, ctx: ctx, client: client}
 	stub := &stubLLM{}
-	e := &Engine{DB: client, LLM: stub.llm(t), Cooldown: 30 * time.Minute}
+	e := &Engine{DB: client, LLM: stub.llm(t), Cooldown: every(30 * time.Minute)}
 
 	inc := f.triaged("Windows 服务变更", 5*time.Minute)
 	for _, rule := range []string{"rule-a", "rule-b", "rule-a"} {
@@ -173,7 +173,7 @@ func TestRetriageUrgentAndInFlight(t *testing.T) {
 	ctx, client := testdb.New(t)
 	f := &retriageFixture{t: t, ctx: ctx, client: client}
 	stub := &stubLLM{}
-	e := &Engine{DB: client, LLM: stub.llm(t), Cooldown: 30 * time.Minute}
+	e := &Engine{DB: client, LLM: stub.llm(t), Cooldown: every(30 * time.Minute)}
 
 	inc := f.triaged("升级", time.Minute)
 	f.evidence(inc, "rule-cred", 5, true)
@@ -204,7 +204,7 @@ func TestRetriageUrgentAndInFlight(t *testing.T) {
 func TestRetriageQueueFairness(t *testing.T) {
 	ctx, client := testdb.New(t)
 	f := &retriageFixture{t: t, ctx: ctx, client: client}
-	e := &Engine{DB: client, Cooldown: 30 * time.Minute}
+	e := &Engine{DB: client, Cooldown: every(30 * time.Minute)}
 	now := time.Now()
 
 	// 老 incident：很早创建、反复有新证据，旧口径下永远排第一
@@ -258,7 +258,7 @@ func TestSlowInferenceRetriesWithFullContext(t *testing.T) {
 	}}
 	llm := stub.llm(t)
 	llm.http.Timeout = 150 * time.Millisecond
-	e := &Engine{DB: client, LLM: llm, Cooldown: 30 * time.Minute}
+	e := &Engine{DB: client, LLM: llm, Cooldown: every(30 * time.Minute)}
 	now := time.Now()
 	inc := f.fresh("推理慢", now.Add(-time.Minute))
 	for range 40 {
@@ -288,7 +288,7 @@ func TestRetriageFailureBackoff(t *testing.T) {
 	ctx, client := testdb.New(t)
 	f := &retriageFixture{t: t, ctx: ctx, client: client}
 	stub := &stubLLM{fail: func(c string) bool { return strings.Contains(c, "超大事件") }}
-	e := &Engine{DB: client, LLM: stub.llm(t), Cooldown: 30 * time.Minute}
+	e := &Engine{DB: client, LLM: stub.llm(t), Cooldown: every(30 * time.Minute)}
 	now := time.Now()
 
 	bad := f.fresh("超大事件", now.Add(-time.Hour))

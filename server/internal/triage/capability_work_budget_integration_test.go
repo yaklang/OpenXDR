@@ -46,7 +46,7 @@ func TestExhaustedCapabilityWorkDoesNotBlockNormalFollowup(t *testing.T) {
 	db.Incident.UpdateOneID(stuck.ID).SetWork(&original).ExecX(ctx)
 	failedCapabilityBudget(ctx, db, stuck.ID, now, capabilityTrigger)
 	good := capabilityBudgetWork(t, ctx, db, now, evidenceCapabilityVersion, -7*time.Hour)
-	e := &Engine{DB: db, Cooldown: time.Minute}
+	e := &Engine{DB: db, Cooldown: every(time.Minute)}
 	for range 2 {
 		queued, err := e.queue(ctx, now)
 		if err != nil || len(queued) != 1 || queued[0].ID != good.ID {
@@ -87,7 +87,7 @@ func TestPendingCapabilityIsExcludedFromOrdinaryWorkAndCanWake(t *testing.T) {
 	good := capabilityBudgetWork(t, ctx, db, now, evidenceCapabilityVersion, -7*time.Hour)
 	// 有效执行租约阻止对账暂停；即便旧坏计划仍在队首，普通工作筛选也必须独立排除它。
 	db.Incident.UpdateOneID(stuck.ID).SetTriageStartedAt(now).SetTriageHeartbeatAt(now).ExecX(ctx)
-	e := &Engine{DB: db, Cooldown: time.Minute}
+	e := &Engine{DB: db, Cooldown: every(time.Minute)}
 	queued, err := e.queue(ctx, now)
 	if err != nil || len(queued) != 1 || queued[0].ID != good.ID {
 		t.Fatal("旧能力从普通WorkDue漏入Limit1", queued, err)
@@ -132,7 +132,7 @@ func TestPendingCapabilityIsExcludedFromOrdinaryWorkAndCanWake(t *testing.T) {
 	// 其他能力版本的历史失败不消耗当前 trigger 的额度。
 	fresh := capabilityBudgetWork(t, ctx, db, now, evidenceCapabilityVersion-1, -8*time.Hour)
 	failedCapabilityBudget(ctx, db, fresh.ID, now, fmt.Sprintf("capability_upgrade_v%d", evidenceCapabilityVersion-1))
-	if !db.Incident.Query().Where(incident.IDEQ(fresh.ID), capabilityDue(now, e.Cooldown)).ExistX(ctx) {
+	if !db.Incident.Query().Where(incident.IDEQ(fresh.ID), capabilityDue(now, e.Cooldown())).ExistX(ctx) {
 		t.Fatal("旧能力版本错误消耗新版本预算")
 	}
 }

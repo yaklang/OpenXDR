@@ -151,7 +151,7 @@ const (
 
 // adversarialDue 本次结论是否要过独立对抗复核
 func (e *Engine) adversarialDue(outMap map[string]any, hasHighSeverity bool) bool {
-	return e != nil && e.AdversarialCheckEnabled && e.Runtime != nil && shouldRunAdversarialCheck(outMap, hasHighSeverity)
+	return e != nil && get(e.AdversarialCheckEnabled) && e.Runtime != nil && shouldRunAdversarialCheck(outMap, hasHighSeverity)
 }
 
 // adversarialMaterial 拼交给复核员的服务端材料：候选结论引用的台账条目在前，

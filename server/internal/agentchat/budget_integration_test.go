@@ -43,11 +43,11 @@ func TestGroupBudget(t *testing.T) {
 	if err := s.checkBudget(ctx, group.ID); err != nil {
 		t.Fatalf("不设上限时不该拦：%v", err)
 	}
-	s.GroupDailyTokens = 1400
+	s.GroupDailyTokens = fixed(1400)
 	if err := s.checkBudget(ctx, group.ID); !errors.Is(err, errOverBudget) {
 		t.Fatalf("到上限应拦下，实际 %v", err)
 	}
-	s.GroupDailyTokens = 1401
+	s.GroupDailyTokens = fixed(1401)
 	if err := s.checkBudget(ctx, group.ID); err != nil {
 		t.Fatalf("没到上限不该拦：%v", err)
 	}
@@ -65,7 +65,7 @@ func TestDispatchEntitySessionRespectsGroupBudget(t *testing.T) {
 	db.SessionMessage.Create().SetSessionID(chat.ID).SetSeq(1).SetRole("assistant").
 		SetContent(json.RawMessage(`{"role":"assistant","usage":{"input":600,"output":100}}`)).ExecX(ctx)
 
-	s := &Service{DB: db, GroupDailyTokens: 700}
+	s := &Service{DB: db, GroupDailyTokens: fixed(700)}
 	args, _ := json.Marshal(map[string]any{"entity_kind": "task_run", "entity_id": run.ID, "mode": "probe", "message": "q"})
 	if _, err := s.dispatchEntitySession(ctx, chat, args); !errors.Is(err, errOverBudget) {
 		t.Fatalf("组额度到顶时调度应拦下，实际 %v", err)

@@ -31,15 +31,16 @@ func (s *Service) groupTokens(ctx context.Context, groupID uuid.UUID) (int, erro
 
 // checkBudget 本组用量到了 GroupDailyTokens 就不再调用模型；0 表示不限
 func (s *Service) checkBudget(ctx context.Context, groupID uuid.UUID) error {
-	if s.GroupDailyTokens <= 0 {
+	limit := get(s.GroupDailyTokens)
+	if limit <= 0 {
 		return nil
 	}
 	used, err := s.groupTokens(ctx, groupID)
 	if err != nil {
 		return err
 	}
-	if used >= s.GroupDailyTokens {
-		return fmt.Errorf("%w：本组近 24 小时用了 %d token，上限 %d（PI_GROUP_DAILY_TOKENS），稍后再试或请管理员调高", errOverBudget, used, s.GroupDailyTokens)
+	if used >= limit {
+		return fmt.Errorf("%w：本组近 24 小时用了 %d token，上限 %d（PI_GROUP_DAILY_TOKENS），稍后再试或请管理员调高", errOverBudget, used, limit)
 	}
 	return nil
 }

@@ -17,8 +17,8 @@ const recoveredReadOnlyTask = "任务短租约已过期，仅完成只读调查�
 const expiredSessionReason = "会话执行期限已过，结果未知；未重放命令"
 
 func (s *Service) timeout() time.Duration {
-	if s.Timeout > 0 {
-		return s.Timeout
+	if d := get(s.Timeout); d > 0 {
+		return d
 	}
 	return 4 * time.Hour
 }

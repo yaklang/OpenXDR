@@ -17,7 +17,7 @@ import (
 // 高危告警与高重要度核心资产必须插队排在更早到达的低危扫描积压之前，同分严格按 created_at 先进先出。
 func TestQueuePrioritizesHighSeverityAndCoreAssets(t *testing.T) {
 	ctx, db := testdb.New(t)
-	e := &Engine{DB: db, Cooldown: 30 * time.Minute}
+	e := &Engine{DB: db, Cooldown: every(30 * time.Minute)}
 	now := time.Now()
 
 	group := db.Group.Create().SetName("g-prio").SaveX(ctx)
@@ -65,7 +65,7 @@ func TestQueuePrioritizesHighSeverityAndCoreAssets(t *testing.T) {
 // 老化防饿死：等得够久的低危积压追平最高档后，按先来先研判排在新到的严重告警前面；没等够的仍被高危插队。
 func TestQueueAgingPreventsLowSeverityStarvation(t *testing.T) {
 	ctx, db := testdb.New(t)
-	e := &Engine{DB: db, Cooldown: 30 * time.Minute}
+	e := &Engine{DB: db, Cooldown: every(30 * time.Minute)}
 	now := time.Now()
 
 	group := db.Group.Create().SetName("g-aging").SaveX(ctx)

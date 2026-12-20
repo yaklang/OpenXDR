@@ -92,7 +92,7 @@ func TestSchedulerConcurrencyLimitQueues(t *testing.T) {
 	db.AgentSession.Create().SetKind("chat").SetGroupID(a.ID).SetInitiator("alice").SetModel("m").SaveX(ctx)
 
 	runner := newGateRunner(db)
-	s := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 2 }}
+	s := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return "m" }, Timeout: func() time.Duration { return time.Minute }, MaxRunning: func() int { return 2 }}
 	tasks := []*ent.Task{task}
 	now := time.Now()
 	s.fire(ctx, tasks, now)
@@ -105,7 +105,7 @@ func TestSchedulerConcurrencyLimitQueues(t *testing.T) {
 	}
 
 	// 接手的 leader：内存是空的，但库里有两个在跑
-	next := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 2 }}
+	next := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return "m" }, Timeout: func() time.Duration { return time.Minute }, MaxRunning: func() int { return 2 }}
 	next.fire(ctx, tasks, now)
 	if n := db.TaskRun.Query().CountX(ctx); n != 2 {
 		t.Fatalf("接手的调度器应以库为准不超发，得到 %d 条运行", n)
@@ -146,7 +146,7 @@ func TestSchedulerSkipsAfterQueueingAPeriod(t *testing.T) {
 	foreign := db.AgentSession.Create().SetKind("task").SetGroupID(other.ID).SetInitiator(Initiator).SetModel("m").SaveX(ctx)
 
 	runner := newGateRunner(db)
-	s := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 1 }}
+	s := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return "m" }, Timeout: func() time.Duration { return time.Minute }, MaxRunning: func() int { return 1 }}
 	tasks := []*ent.Task{task}
 	now := time.Now()
 	s.fire(ctx, tasks, now)
@@ -185,7 +185,7 @@ func TestSchedulerManualRunFirst(t *testing.T) {
 	manual := db.Task.GetX(ctx, "manual")
 
 	runner := newGateRunner(db)
-	s := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return 1 }}
+	s := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return "m" }, Timeout: func() time.Duration { return time.Minute }, MaxRunning: func() int { return 1 }}
 	tasks := db.Task.Query().AllX(ctx)
 	now := time.Now().Add(time.Second)
 	s.fire(ctx, tasks, now)
@@ -225,7 +225,7 @@ func TestSchedulerUnlimitedDoesNotQueue(t *testing.T) {
 
 	runner := newGateRunner(db)
 	limit := 0
-	s := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return "m" }, Timeout: time.Minute, MaxRunning: func() int { return limit }}
+	s := &Scheduler{DB: db, Runner: runner, DefaultModel: func() string { return "m" }, Timeout: func() time.Duration { return time.Minute }, MaxRunning: func() int { return limit }}
 	s.fire(ctx, []*ent.Task{task}, time.Now())
 	if n := db.TaskRun.Query().CountX(ctx); n != 3 {
 		t.Fatalf("不限并发应一次拉起三个组，得到 %d", n)

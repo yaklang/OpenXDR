@@ -11,7 +11,7 @@ func TestRunTriggerReadyTime(t *testing.T) {
 	old := now.Add(-time.Hour)
 	evidence := now.Add(-20 * time.Minute)
 	last := now.Add(-25 * time.Minute)
-	e := &Engine{Cooldown: 30 * time.Minute}
+	e := &Engine{Cooldown: every(30 * time.Minute)}
 	cases := []struct {
 		inc    ent.Incident
 		reason string
@@ -28,7 +28,7 @@ func TestRunTriggerReadyTime(t *testing.T) {
 		}
 	}
 	_, ready := e.runTrigger(&ent.Incident{Status: "triaged", TriagedAt: &last, EvidenceAt: &evidence})
-	if ready == nil || !ready.Equal(last.Add(e.Cooldown)) {
+	if ready == nil || !ready.Equal(last.Add(e.Cooldown())) {
 		t.Fatal("未扣除冷却期")
 	}
 }

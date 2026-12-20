@@ -21,9 +21,10 @@ import (
 )
 
 type Gate struct {
-	DB              *ent.Client
-	Hub             *response.Hub
-	ApprovalTimeout time.Duration
+	DB  *ent.Client
+	Hub *response.Hub
+	// ApprovalTimeout 审批等多久，每次取当前值；nil 或非正数按 10 分钟
+	ApprovalTimeout func() time.Duration
 	// Notify 新审批创建时推给组管理员，nil 表示不外发；签名同 schedule.Notifier
 	Notify func(ctx context.Context, title, text, path string) error
 	// Reviewer 非空时 AI 发起的待批准命令由 AI 审计员当场评审，不再等人；人发起的照旧等组管理员
@@ -233,7 +234,10 @@ func (g *Gate) log(ctx context.Context, actor, action, target, detail string) er
 }
 
 func (g *Gate) await(ctx context.Context, req Request, username string) error {
-	ttl := g.ApprovalTimeout
+	var ttl time.Duration
+	if g.ApprovalTimeout != nil {
+		ttl = g.ApprovalTimeout()
+	}
 	if req.ApprovalTimeout > 0 {
 		ttl = req.ApprovalTimeout
 	}

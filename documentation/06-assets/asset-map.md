@@ -6,7 +6,7 @@
 
 ## 1. 总览与数据来源
 
-`server/main.go:883` 的 `startAssetMap` 装配两个集群单活任务：`assetmap.Engine`（`server/main.go:894`，单活名 `assetmap`）物化资产画像与依赖边并按需触发 AI 标注；`assetmap.Enricher`（`server/main.go:905`，单活名 `ipinfo`）为公网目的地址补背景信息。两者默认每分钟一轮（`Interval: time.Minute`，`server/main.go:889`、`server/main.go:902`）。
+`server/main.go:886` 的 `startAssetMap` 装配两个集群单活任务：`assetmap.Engine`（`server/main.go:897`，单活名 `assetmap`）物化资产画像与依赖边并按需触发 AI 标注；`assetmap.Enricher`（`server/main.go:908`，单活名 `ipinfo`）为公网目的地址补背景信息。两者默认每分钟一轮（`Interval: time.Minute`，`server/main.go:892`、`server/main.go:905`）。
 
 | 事实 | 来源 | 说明 |
 |---|---|---|
@@ -16,7 +16,7 @@
 | 本机容器与地址 | 5001 的 `device.containers` | 每台上限 256 个（`server/internal/assetmap/inventory.go:190`、`server/internal/assetmap/inventory.go:193`）；旧 agent 不带该键时保留库里原值 |
 | 软件清单 | agent 5020 | 物化到 `assets.software` / `software_at`，供漏洞匹配；解析见 `server/internal/assetmap/inventory.go:33` |
 | 依赖边 | 网络事件 4001 | agent 出站连接与 sensor 会话，归一化成 `asset_links` 行 |
-| 见过的程序 | UEBA 基线 `process_baselines` | 只作为 AI 标注的参考事实（`server/internal/assetmap/annotate.go:184`） |
+| 见过的程序 | UEBA 基线 `process_baselines` | 只作为 AI 标注的参考事实（`server/internal/assetmap/annotate.go:188`） |
 | 区域定义 | `zones` 表（按组） | 组管理员在「攻击面 → 网段与区域」维护 |
 | AI 标注 | 标注模型 | 角色、功能说明、重要程度 1-5、处置等级与依据、关系/服务/外联说明 |
 | 公网地址背景 | `ip_infos` 表 | 离线 IP 归属库、PTR、VirusTotal，由 `ipinfo` 单活补全 |
@@ -123,7 +123,7 @@ ipinfo.Enricher(leader, 1m)
 
 ### 5.1 事实与触发
 
-`FactsOf`（`server/internal/assetmap/annotate.go:184`）汇总一台资产的事实：主机名、系统、地址、区域与暴露级别、云环境、监听（含回环标注）、端口表认不出且尚无更高结论的 `unknownServices`、内网出/入向依赖（对端按同组主机名显示）、公网目的地址个数与最多 30 个明细、见过的最多 80 个程序路径。`OutboundDetails` / `InboundDetails` 与 `PeerStat` 只给详情页，不进模型事实；对端列表经 `capSorted` 截断到 40（`server/internal/assetmap/annotate.go:299`）。发给模型前再经 `forModel`（`server/internal/assetmap/annotate.go:97`）把每个公网地址的端口截到 20 个、末尾注明总数——被全端口扫描过的地址能有上万个端口，整份事实会超过 Solaris 单条记录 1 MiB 的上限；详情页仍拿完整列表。
+`FactsOf`（`server/internal/assetmap/annotate.go:188`）汇总一台资产的事实：主机名、系统、地址、区域与暴露级别、云环境、监听（含回环标注）、端口表认不出且尚无更高结论的 `unknownServices`、内网出/入向依赖（对端按同组主机名显示）、公网目的地址个数与最多 30 个明细、见过的最多 80 个程序路径。`OutboundDetails` / `InboundDetails` 与 `PeerStat` 只给详情页，不进模型事实；对端列表经 `capSorted` 截断到 40（`server/internal/assetmap/annotate.go:303`）。发给模型前再经 `forModel`（`server/internal/assetmap/annotate.go:97`）把每个公网地址的端口截到 20 个、末尾注明总数——被全端口扫描过的地址能有上万个端口，整份事实会超过 Solaris 单条记录 1 MiB 的上限；详情页仍拿完整列表。
 
 事实指纹 `fingerprint`（`server/internal/assetmap/annotate.go:89`）只哈希主机名、系统、区域、暴露级别、云、监听、内网出/入向与未知服务；程序清单、公网目的地址、连接次数与时间不进指纹，避免依赖边抖动导致反复调模型。
 
@@ -132,14 +132,14 @@ ipinfo.Enricher(leader, 1m)
 - 人工点了「重新标注」的（`annotate_requested_at` 非空）优先；
 - 从未标过的新资产，等 `inventory_at` 到了或接入超过 10 分钟（`checkEvery`，`server/internal/assetmap/engine.go:30`）才开始，避免只凭主机名猜；
 - 每 10 分钟做一次全量指纹核对（`checkEvery`）；指纹变化且距上次标注超过 1 小时（`annotateDebounce`，`server/internal/assetmap/annotate.go:33`）才重标；
-- 达到 `Refresh` 周期强制重标，`ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时（`server/main.go:890`），为 0 表示只在事实变化或人工要求时标注；
+- 达到 `Refresh` 周期强制重标，`ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时（`server/main.go:893`），为 0 表示只在事实变化或人工要求时标注；
 - 标注失败的资产隔一个 10 分钟周期再试，失败时刻只记在单活进程内存里；人工请求失败后清掉 `annotate_requested_at`。
 
 ### 5.2 模型调用与输出约束
 
-`AIEnabled`（`server/internal/assetmap/annotate.go:389`）在 Solaris 运行时已配置或 `LLM.Enabled()` 时返回 true；未配置模型时不做标注，图谱与攻击面照常可用。模型来自 `llmFor("annotate")`，`startAssetMap` 关闭隐式思考并把输出限到 `ShortReplyTokens`（8000，`server/internal/triage/llm.go:25`），见 `server/main.go:893`。`annotate`（`server/internal/assetmap/annotate.go:396`）优先走 `airuntime.RunStructured`（画像 `xdr-worker-annotate`，schema `annotateSchema`，`server/internal/assetmap/annotate.go:341`），否则 `LLM.Chat`；提示词见 `server/internal/assetmap/annotate.go:308`。
+`AIEnabled`（`server/internal/assetmap/annotate.go:393`）在 Solaris 运行时已配置或 `LLM.Enabled()` 时返回 true；未配置模型时不做标注，图谱与攻击面照常可用。模型来自 `llmFor("annotate")`，`startAssetMap` 关闭隐式思考并把输出限到 `ShortReplyTokens`（8000，`server/internal/triage/llm.go:25`），见 `server/main.go:896`。`annotate`（`server/internal/assetmap/annotate.go:400`）优先走 `airuntime.RunStructured`（画像 `xdr-worker-annotate`，schema `annotateSchema`，`server/internal/assetmap/annotate.go:345`），否则 `LLM.Chat`；提示词见 `server/internal/assetmap/annotate.go:312`。
 
-模型输出按不可信处理（`parseAnnotation`，`server/internal/assetmap/annotate.go:483`）：只取第一个 JSON 对象，`role` 截 32、`summary` 截 300、`reason` 截 400；角色非空、`criticality` 必须在 1–5；`relations` 只保留事实里出现过的对端（最多 40），`egress` 用途只保留给过的公网地址；`services` 只接受 `unknownServices` 里的端口。`tierOf`（`server/internal/assetmap/annotate.go:605`）校正处置等级：认不出的按 `production`；模型给 `lab` 但重要程度大于 2 的自相矛盾，也按 `production`。
+模型输出按不可信处理（`parseAnnotation`，`server/internal/assetmap/annotate.go:487`）：只取第一个 JSON 对象，`role` 截 32、`summary` 截 300、`reason` 截 400；角色非空、`criticality` 必须在 1–5；`relations` 只保留事实里出现过的对端（最多 40），`egress` 用途只保留给过的公网地址；`services` 只接受 `unknownServices` 里的端口。`tierOf`（`server/internal/assetmap/annotate.go:609`）校正处置等级：认不出的按 `production`；模型给 `lab` 但重要程度大于 2 的自相矛盾，也按 `production`。
 
 写入时重新用 `FOR UPDATE` 读资产行，只覆盖未被锁定的字段：`Lockable` 为 `role / summary / criticality / response_tier`（`server/internal/assetmap/annotate.go:42`）；`relations`、`annotated_at`、`annotated_facts` 总是更新并清掉 `annotate_requested_at`。服务说明按来源优先级写回（见「服务说明与调查」）。`criticality` 与 `response_tier` 会进入研判队列优先级和自主响应定级，详见 [AI 事件研判](../03-detection/triage.md) 与 [自主响应与响应处置](../05-response/autonomous-response.md)。
 
@@ -183,15 +183,15 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 `Enricher`（`server/internal/assetmap/ipinfo.go:55`）为公网目的地址补背景，缓存表 `ip_infos`（字段见 `server/internal/assetmap/ipinfo.go:462` 的 `PublicDest` 与 schema）。每轮（1 分钟）先取配置、刷新离线库，若 PTR 关、VT 无 key 且离线库未就绪则直接返回（`server/internal/assetmap/ipinfo.go:96`）。
 
 - **候选地址**（`candidates`，`server/internal/assetmap/ipinfo.go:188`）：只补最近 7 天（`enrichWindow`）内还在连的公网地址，排除已纳管资产地址。顺序是先最近一周告警里出现的对端（`alertPeers`，`server/internal/assetmap/ipinfo.go:220`：最近 2000 条非指令触发的告警，情报命中取 `intel:ip:` 规则 ID 中的地址，其余取告警事件的源/目的地址，最近的在前），再按 `asset_links` 最近一周连接量从多到少。
-- **PTR**：默认开启（`IPINFO_PTR=true`，`server/main.go:865`），每轮最多 20 个（`ptrPerRound`），单个超时 3 秒（`ptrTimeout`）；查无记录记为空，超时/DNS 出错等临时失败不落库，30 分钟后重试（退避只在内存，换节点或重启从头来）。实现见 `server/internal/assetmap/ipinfo.go:294`。
+- **PTR**：默认开启（`IPINFO_PTR=true`，`server/main.go:868`），每轮最多 20 个（`ptrPerRound`），单个超时 3 秒（`ptrTimeout`）；查无记录记为空，超时/DNS 出错等临时失败不落库，30 分钟后重试（退避只在内存，换节点或重启从头来）。实现见 `server/internal/assetmap/ipinfo.go:294`。
 - **VirusTotal**：配置 `VT_API_KEY` 才查（每轮取控制台/环境配置）；请求 `GET /api/v3/ip_addresses/{ip}?relationships=resolutions`（`server/internal/assetmap/ipinfo.go:321`），取 AS 归属、ASN、国家、判恶意/可疑引擎数、历史解析域名（最多 5 个）。按 `VT_PER_MINUTE`（默认 4）与 `VT_PER_DAY`（默认 500）限额，`vtBudget`（`server/internal/assetmap/ipinfo.go:283`）按 UTC 日重置；429 停到下一轮，401/403 停一小时；404 视为查过但没有信息。**配置后资产连过的、告警里出现的公网 IP 会发给 VirusTotal**。
-- **同步情报**：`syncIntel`（`server/internal/assetmap/ipinfo.go:385`）在 `VT_ALERT_MIN_ENGINES`（默认 3，`server/main.go:865`）大于 0 且 `malicious` 达到阈值时，写入 `intel`（`kind=ip`、`source=virustotal`、`severity=4`，到期 `TTL+24h`）；重查后不再达阈值则立即失效；人工或其他来源已有的同一地址不动。来源常量为 `virustotal`（`server/internal/assetmap/ipinfo.go:412`）。
+- **同步情报**：`syncIntel`（`server/internal/assetmap/ipinfo.go:385`）在 `VT_ALERT_MIN_ENGINES`（默认 3，`server/main.go:868`）大于 0 且 `malicious` 达到阈值时，写入 `intel`（`kind=ip`、`source=virustotal`、`severity=4`，到期 `TTL+24h`）；重查后不再达阈值则立即失效；人工或其他来源已有的同一地址不动。来源常量为 `virustotal`（`server/internal/assetmap/ipinfo.go:412`）。
 - **离线归属库**：见下一节，与 VT 同类字段分开存、各自按到期重查（`server/internal/assetmap/ipinfo.go:430`）。
 - **归属合并**：`publicDests`（`server/internal/assetmap/ipinfo.go:512`）里组织名、ASN、国家优先用 VirusTotal，缺的用离线库补；任一字段来自离线库就置 `IPDB=true`，控制台据此显示 DB-IP 署名链接。私网、保留与 CGNAT 地址不查离线库（`geoOf`，`server/internal/assetmap/ipinfo.go:415`）。
 - **用途与调查结论**：`WithNotes`（`server/internal/assetmap/ipinfo.go:486`）给明细填 `Purpose`（资产标注写在 `relation_notes` 的公网用途）与 `Note`（`egress_notes` 里的调查结论）；只在接口层填，不回灌给模型。
-- **缓存 TTL**：`IPINFO_TTL_DAYS` 默认 7 天（`server/main.go:902`）；每个来源各用各的 `ptr_at` / `vt_at` / `ipdb_at` 判断过期。
+- **缓存 TTL**：`IPINFO_TTL_DAYS` 默认 7 天（`server/main.go:905`）；每个来源各用各的 `ptr_at` / `vt_at` / `ipdb_at` 判断过期。
 
-只读查询视图 `ip_infos` 对组开放：本组主机连过的公网地址、本组告警里 `intel:ip:` 命中的地址、本组告警对应事件的两端地址（`deploy/pi-query/group-views.sql:56`；自动开通的 DDL 见 `server/internal/queryrole/queryrole.go:205`）。字段与说明见 `deploy/pi-query/group-views.sql:157`，Copilot 的 `xdr sql` 视图说明在 `server/internal/agentchat/service.go:1040`。
+只读查询视图 `ip_infos` 对组开放：本组主机连过的公网地址、本组告警里 `intel:ip:` 命中的地址、本组告警对应事件的两端地址（`deploy/pi-query/group-views.sql:56`；自动开通的 DDL 见 `server/internal/queryrole/queryrole.go:205`）。字段与说明见 `deploy/pi-query/group-views.sql:157`，Copilot 的 `xdr sql` 视图说明在 `server/internal/agentchat/service.go:1041`。
 
 ## 离线归属库
 
@@ -219,7 +219,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 | 来源 | 怎么来的 | 覆盖规则 |
 |---|---|---|
-| `ai` AI 识别 | 资产标注时，把端口表认不出、且没有更高结论的对外监听列为 `unknownServices`，模型凭进程名与路径命名；写入 `ServiceNote{Source:"ai"}`（`server/internal/assetmap/annotate.go:442` 的写回循环） | 只覆盖自己写过的，不覆盖调查与人工 |
+| `ai` AI 识别 | 资产标注时，把端口表认不出、且没有更高结论的对外监听列为 `unknownServices`，模型凭进程名与路径命名；写入 `ServiceNote{Source:"ai"}`（`server/internal/assetmap/annotate.go:446` 的写回循环） | 只覆盖自己写过的，不覆盖调查与人工 |
 | `investigation` 已调查 | 在服务详情点「调查」唤起 Copilot，AI 上机只读查证后用 `identify` 工具写回（`server/internal/agentchat/identify.go:29`） | 覆盖 AI 识别，不覆盖人工；遇到人工结论返回 `locked` |
 | `human` 人工 | 服务详情里「标注服务」，`PUT /api/assets/{id}/services`（`server/internal/api/assetmap.go:383`） | 最高；清除后回到 AI 识别或端口推测 |
 
@@ -231,7 +231,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 ## 接口
 
-`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1485`、`server/main.go:1486`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
+`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1498`、`server/main.go:1499`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
 
 | 方法与路径 | 权限 | 说明 | 源码 |
 |---|---|---|---|
@@ -256,16 +256,16 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 | 变量 | 默认值 | 读取位置 | 说明 |
 |---|---|---|---|
-| `ASSET_ANNOTATE_REFRESH_HOURS` | 24 | `server/main.go:890` | 定时重标周期（小时），0 表示只在事实变化或人工要求时标 |
-| `IPDB_DIR` | 空（镜像内 `/opt/openxdr/ipdb`） | `server/main.go:897`、`server/Dockerfile:55` | 离线归属库目录 |
-| `IPINFO_PTR` | `true` | `server/main.go:865` | 反向解析开关，控制台可覆盖 |
-| `IPINFO_TTL_DAYS` | 7 | `server/main.go:902` | 公网地址背景缓存 TTL（天） |
-| `VT_API_KEY` | 空 | `server/main.go:865` | VirusTotal key，控制台可覆盖；配置后公网地址会发给 VT |
-| `VT_ALERT_MIN_ENGINES` | 3 | `server/main.go:865` | VT 判恶意引擎数阈值，0 表示不加入威胁情报；控制台可覆盖 |
-| `VT_PER_MINUTE` | 4 | `server/main.go:901` | VT 每分钟查询上限 |
-| `VT_PER_DAY` | 500 | `server/main.go:901` | VT 每日查询上限 |
+| `ASSET_ANNOTATE_REFRESH_HOURS` | 24 | `server/main.go:893` | 定时重标周期（小时），0 表示只在事实变化或人工要求时标 |
+| `IPDB_DIR` | 空（镜像内 `/opt/openxdr/ipdb`） | `server/main.go:900`、`server/Dockerfile:55` | 离线归属库目录 |
+| `IPINFO_PTR` | `true` | `server/main.go:868` | 反向解析开关，控制台可覆盖 |
+| `IPINFO_TTL_DAYS` | 7 | `server/main.go:905` | 公网地址背景缓存 TTL（天） |
+| `VT_API_KEY` | 空 | `server/main.go:868` | VirusTotal key，控制台可覆盖；配置后公网地址会发给 VT |
+| `VT_ALERT_MIN_ENGINES` | 3 | `server/main.go:868` | VT 判恶意引擎数阈值，0 表示不加入威胁情报；控制台可覆盖 |
+| `VT_PER_MINUTE` | 4 | `server/main.go:904` | VT 每分钟查询上限 |
+| `VT_PER_DAY` | 500 | `server/main.go:904` | VT 每日查询上限 |
 
-`PTR`、`VTKey`、`VTAlertMin` 每轮由 `conf()` 读取（`server/main.go:900`），控制台修改后下一轮生效；密钥走 `aiconf` 存储并由 `HOST_CREDENTIAL_KEY` 加密，优先级见 [AI 运行时](../04-ai/runtime.md)。`VT_PER_MINUTE`、`VT_PER_DAY`、`IPINFO_TTL_DAYS`、`ASSET_ANNOTATE_REFRESH_HOURS` 与 `IPDB_DIR` 在启动时读取。
+`PTR`、`VTKey`、`VTAlertMin` 每轮由 `conf()` 读取（`server/main.go:903`），控制台修改后下一轮生效；密钥走 `aiconf` 存储并由 `HOST_CREDENTIAL_KEY` 加密，优先级见 [AI 运行时](../04-ai/runtime.md)。`VT_PER_MINUTE`、`VT_PER_DAY`、`IPINFO_TTL_DAYS`、`ASSET_ANNOTATE_REFRESH_HOURS` 与 `IPDB_DIR` 在启动时读取。
 
 ## 失败策略、边界与验收
 

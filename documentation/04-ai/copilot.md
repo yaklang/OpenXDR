@@ -67,7 +67,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 ### 运行、收尾与超时
 
 - `run`（`server/internal/agentchat/service.go:303`）执行一次会话，`timeout()` 取 `PI_TIMEOUT_SECONDS`（默认 4h，
-  `server/main.go:1313`、`server/internal/agentchat/recovery.go:19`）；`watchCancel` 每 2s 轮询取消标记
+  `server/main.go:1326`、`server/internal/agentchat/recovery.go:19`）；`watchCancel` 每 2s 轮询取消标记
   （`server/internal/agentchat/service.go:384`）。
 - 终态映射：人工停止 → `idle`；`Base` 取消 → `idle` 并附 `interruptedNote`；超预算 `errOverBudget` → `idle`；
   其他错误 → `failed`（`server/internal/agentchat/service.go:303`）。
@@ -80,7 +80,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 - 任务会话 `RunTask`（`server/internal/agentchat/task.go:24`）：`kind=task`、`initiator=system`、`running`；
   启动租约、准备待办工作、追问 30 分钟超时、预算检查、`investigate`；过期且无报告则 `fallbackReport` 并标
   `partial`（`server/internal/agentchat/fallback.go:21`）；`StopReason` 非正常结束且无报告判失败。
-- 每轮最多 `PI_MAX_TURNS`（默认 500，`server/main.go:1318`）；`maxTurns` 上限 1000（`server/internal/agentchat/service.go:948`）。
+- 每轮最多 `PI_MAX_TURNS`（默认 500，`server/main.go:1331`）；`maxTurns` 上限 1000（`server/internal/agentchat/service.go:949`）。
 - 子专家会话：`investigateBudget`（`server/internal/agentchat/service.go:517`）、
   `taskDelegationThreshold`（`server/internal/agentchat/service.go:528`，由 `TASK_DELEGATION_MIN_ASSETS` 决定）。
 
@@ -88,7 +88,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 - 历史消息最多 1000 条，经 `repair` 修补 + `fold` 折叠，整体 2 MiB 上限（`server/internal/agentchat/service.go:444`）；
   折叠把工具输出压到 1024 字节、保留前缀 400 字节（`server/internal/agentchat/compact.go:18-19`）。
-- `PI_HISTORY_FOLD_KB`（默认 64，`server/main.go:1321`）控制历史折叠阈值。
+- `PI_HISTORY_FOLD_KB`（默认 64，`server/main.go:1334`）控制历史折叠阈值。
 - 消息分页 `GET /api/agent-sessions/{id}/messages?afterSeq=`，每页 1000（`server/internal/api/agentsessions.go:95`）。
 - 产物读取 `GET /api/agent-sessions/{id}/artifacts/{ref}`，`offset`/`limit` 1–262144，默认 65536
   （`server/internal/api/agentsessions.go:307`）；运行时按需脱敏读取（`server/internal/agentchat/solaris_live.go:469`）。
@@ -124,8 +124,8 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 ## 工具路由
 
-工具由 `Service.tools`（`server/internal/agentchat/service.go:1072`）注册，`tool` 分发 switch 位于
-`server/internal/agentchat/service.go:1100`。工具调用分两批：`chatAllTools`/`chatDeferredTools`
+工具由 `Service.tools`（`server/internal/agentchat/service.go:1073`）注册，`tool` 分发 switch 位于
+`server/internal/agentchat/service.go:1101`。工具调用分两批：`chatAllTools`/`chatDeferredTools`
 （`server/internal/agentchat/solaris.go:78`、`server/internal/agentchat/solaris.go:99`）与
 `taskAllTools`/`taskDeferredTools`（`server/internal/agentchat/solaris.go:112`、`server/internal/agentchat/solaris.go:130`）；
 串行工具见 `server/internal/agentchat/solaris.go:138`、`server/internal/agentchat/solaris.go:151`。
@@ -135,11 +135,11 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 | 工具 | 作用 | 关键参数 | 权限/归组 | 审批 | 限制与结果 |
 | --- | --- | --- | --- | --- | --- |
 | `query` | 组只读视图 SQL | `sql`（等） | 仅组专属只读身份（`PI_QUERY_DATABASE_URLS`），未开通则不注册 | 只读直批 | 只读事务、5s 超时、禁管理权限/基表；包壳 200 行 / 8 KiB，超限标 `truncated`（`server/internal/agentchat/query.go:16`） |
-| `exec` | 在目标主机执行命令 | 命令与目标资产 | 绑定组、组名单；AI 发起命中名单交 AI 审计员 | `commandgate` + `commandreview`（见[命令执行闸门](command-gate.md)） | 硬拒绝清单、冷却、组权限；`waitCommand` 默认等 60s（+15s），250ms 轮询，`unknown` 报错禁重试（`server/internal/agentchat/service.go:1116`、`server/internal/agentchat/service.go:1254`）；任务会话只读命令命中名单时由闸门自动批准（`server/internal/commandgate/gate.go:208`），子巡检员 `exec` 经 `ReadOnlyForOS` 强制只读（`server/internal/agentchat/solaris.go:539`） |
+| `exec` | 在目标主机执行命令 | 命令与目标资产 | 绑定组、组名单；AI 发起命中名单交 AI 审计员 | `commandgate` + `commandreview`（见[命令执行闸门](command-gate.md)） | 硬拒绝清单、冷却、组权限；`waitCommand` 默认等 60s（+15s），250ms 轮询，`unknown` 报错禁重试（`server/internal/agentchat/service.go:1117`、`server/internal/agentchat/service.go:1255`）；任务会话只读命令命中名单时由闸门自动批准（`server/internal/commandgate/gate.go:209`），子巡检员 `exec` 经 `ReadOnlyForOS` 强制只读（`server/internal/agentchat/solaris.go:539`） |
 | `command_status` | 查命令执行状态 | 命令 ID | 会话归组 | 只读 | 用于 `exec` 异步回执确认（`server/internal/agentchat/command_status.go:34`） |
 | `verify_command` | 人工/AI 核验命令效果 | 命令 ID、结论 | 会话归组 | 记录 `response.RecordMachineVerification`，`source=ai`，`reviewer=ai:session:<id>` | 供 `resolved` 证据链使用（`server/internal/agentchat/command_status.go:64`） |
-| `report` | 交付结构化报告 | 标题、摘要、分节 | 会话归组 | 无 | 标题 ≤50、摘要 ≤120；分节固定 `结论/已执行的操作/需要人处理/证据/推断/未验证`，`结论/需要人处理/未验证` 必填（`server/internal/agentchat/service.go:1182`、`server/internal/report/format.go:15`） |
-| `repair_capabilities` | 查当前主机可用的有限修复能力 | `finding_id`、`command`、`mount` | 会话归组 | 只读 | 返回 `templated` 模板与状态（`server/internal/agentchat/service.go:1213`） |
+| `report` | 交付结构化报告 | 标题、摘要、分节 | 会话归组 | 无 | 标题 ≤50、摘要 ≤120；分节固定 `结论/已执行的操作/需要人处理/证据/推断/未验证`，`结论/需要人处理/未验证` 必填（`server/internal/agentchat/service.go:1183`、`server/internal/report/format.go:15`） |
+| `repair_capabilities` | 查当前主机可用的有限修复能力 | `finding_id`、`command`、`mount` | 会话归组 | 只读 | 返回 `templated` 模板与状态（`server/internal/agentchat/service.go:1214`） |
 | `track` | 登记/更新/关闭运维待办 | `host`/`key`/`title`/`detail`/`severity`/`status`/`next_step`/`blocker`/`evidence_commands`/`resolution`/`recurrence_rules` | 会话归组 | `resolved` 需 ≤5 条证据命令并经 `findingreview` 复核通过（`resolved_by=system`） | 每轮新建 ≤10；`withdrawn` 仅限本轮新建；新登记默认 `WorkOwner=ai`、`NextCheckAt=now+1h`（`server/internal/agentchat/findings.go:52`） |
 | `ignore` | 将待办标为 `ignored` | `host`、`key`、`reason`（1–2000 字） | 仅 `chat` 会话且人类组 admin | 审计 `finding_status` | 非 `open` 需 `note` 1–2000（`server/internal/agentchat/findings.go:337`、`server/internal/findings/findings.go:18`） |
 | `identify` | 记录服务调查结论 | `host`、`port`、`name`、`note`、`risk` | 会话归组 | 写入 `assetmap.SetServiceNote`，人工结论 `locked` 不被覆盖 | `server/internal/agentchat/identify.go:29` |
@@ -158,8 +158,8 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 - 工具名路由：`command_status`、`verify_command`、`exec`、`report`、`repair_capabilities`、`track`、`ignore`、
   `identify`、`ask_controller`、`egress`、`memories`、`remember`、`forget`、`suppress`、`propose_close`、
-  `inspect_entity_sessions`、`dispatch_entity_session`、`query`、`sandbox_exec`（`server/internal/agentchat/service.go:1100`）。
-- 返回给模型的工具结果限 16 KiB（`server/internal/agentchat/service.go:1296`、`server/internal/agentchat/service.go:1299`）。
+  `inspect_entity_sessions`、`dispatch_entity_session`、`query`、`sandbox_exec`（`server/internal/agentchat/service.go:1101`）。
+- 返回给模型的工具结果限 16 KiB（`server/internal/agentchat/service.go:1297`、`server/internal/agentchat/service.go:1300`）。
 - `repair` 去掉 `incomplete` 并补 `unknownResult`（`server/internal/agentchat/repair.go:56`、`server/internal/agentchat/repair.go:9`）。
 - 模型不可用或超时的兜底：`fallbackReport`（`server/internal/agentchat/fallback.go:32`）、参数/结果/正文截断
   （`server/internal/agentchat/fallback.go:24`）、`unapproved` 与 `checkItems`（`server/internal/agentchat/fallback.go:159`、`server/internal/agentchat/fallback.go:191`）。
@@ -168,22 +168,22 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 | 项 | 默认值/机制 | 源码 |
 | --- | --- | --- |
-| `PI_MAX_TURNS` | 500 轮；`maxTurns` 上限 1000 | `server/main.go:1318`、`server/internal/agentchat/service.go:948` |
-| `PI_TIMEOUT_SECONDS` | 14400s（4h）；超时进收尾 | `server/main.go:1313`、`server/internal/agentchat/recovery.go:19` |
-| `PI_GROUP_DAILY_TOKENS` | 0（不限额）；按组近 24h `assistant` 用量 input+output 统计；超额 `errOverBudget` 转 `idle`；追问/重新研判/分叉探索旁路调模型前也检查（用量不进本会话） | `server/main.go:1318`、`server/internal/agentchat/budget.go:19`、`server/internal/agentchat/budget.go:33`、`server/internal/agentchat/copilot_dispatch.go:313-316` |
-| `PI_APPROVAL_TIMEOUT_SECONDS` | 600s；任务 YAML `approval_timeout` 默认 10m | `server/main.go:1313`、`server/internal/schedule/tasks.go:49` |
-| `PI_HISTORY_FOLD_KB` | 64 | `server/main.go:1321` |
+| `PI_MAX_TURNS` | 500 轮；`maxTurns` 上限 1000 | `server/main.go:1331`、`server/internal/agentchat/service.go:949` |
+| `PI_TIMEOUT_SECONDS` | 14400s（4h）；超时进收尾 | `server/main.go:1326`、`server/internal/agentchat/recovery.go:19` |
+| `PI_GROUP_DAILY_TOKENS` | 0（不限额）；按组近 24h `assistant` 用量 input+output 统计；超额 `errOverBudget` 转 `idle`；追问/重新研判/分叉探索旁路调模型前也检查（用量不进本会话） | `server/main.go:1331`、`server/internal/agentchat/budget.go:19`、`server/internal/agentchat/budget.go:33`、`server/internal/agentchat/copilot_dispatch.go:313-316` |
+| `PI_APPROVAL_TIMEOUT_SECONDS` | 600s；任务 YAML `approval_timeout` 默认 10m | `server/main.go:1326`、`server/internal/schedule/tasks.go:49` |
+| `PI_HISTORY_FOLD_KB` | 64 | `server/main.go:1334` |
 | 模型调用预算 | chat profile `MaxTurnModelCalls=500`；worker 30/36/60；上下文窗口默认 128000（最小 16384），输出默认 32768（最小 8192） | `server/internal/agentchat/solaris.go:377`、`server/internal/agentchat/solaris.go:426`、`server/internal/aiconf/aiconf.go:27-28`、`server/internal/aiconf/aiconf.go:30-31` |
-| 子专家/并行子巡检员 | `TASK_DELEGATION_MIN_ASSETS` 默认 10；`"0"` 映射 -1 关闭；大组用 `xdr-task-runner-large`（MaxDepth 1、MaxOpenChildren 4）并注册 `xdr-task-worker` SpawnResolver | `server/main.go:1309`、`server/internal/agentchat/solaris.go:37`、`server/internal/agentchat/solaris.go:394`、`server/internal/agentchat/solaris.go:769` |
+| 子专家/并行子巡检员 | `TASK_DELEGATION_MIN_ASSETS` 默认 10；`"0"` 映射 -1 关闭；大组用 `xdr-task-runner-large`（MaxDepth 1、MaxOpenChildren 4）并注册 `xdr-task-worker` SpawnResolver | `server/main.go:1321`、`server/internal/agentchat/solaris.go:37`、`server/internal/agentchat/solaris.go:394`、`server/internal/agentchat/solaris.go:769` |
 
 ## 错峰与并发上限
 
-- **错峰**：`Spread=15m`（主程序按 `SCHEDULE_SPREAD_MINUTES` 覆盖，`server/main.go:1340`）；按 `fnv64a(taskID, 0, group)`
+- **错峰**：`Spread=15m`（主程序按 `SCHEDULE_SPREAD_MINUTES` 覆盖，`server/main.go:1353`）；按 `fnv64a(taskID, 0, group)`
   取偏移，窗口 `min(Spread, Period/4)`（`server/internal/schedule/spread.go:13`、`server/internal/schedule/spread.go:27`、`server/internal/schedule/spread.go:42`）。
   手动触发 `RunRequestedAt` 立即执行、不错峰（`server/internal/schedule/scheduler.go:141`）。
-- **调度器并发**：`SCHEDULE_INTERVAL_SECONDS=30` 巡检（`server/main.go:1344`）；单节点在飞任务数 = 库中
+- **调度器并发**：`SCHEDULE_INTERVAL_SECONDS=30` 巡检（`server/main.go:1357`）；单节点在飞任务数 = 库中
   `kind=task` `running` 与本节点 active 取大（`server/internal/schedule/scheduler.go:319`）；全局上限 `SCHEDULE_MAX_RUNNING`
-  （控制台 `aiconf` 设置，0–64，默认 0 不限，`server/main.go:856`、`server/internal/aiconf/aiconf.go:40`、`server/internal/aiconf/aiconf.go:175`）。
+  （控制台 `aiconf` 设置，0–64，默认 0 不限，`server/main.go:859`、`server/internal/aiconf/aiconf.go:40`、`server/internal/aiconf/aiconf.go:175`）。
 - **同组互斥**：同一组已有任务运行则跳过（`server/internal/schedule/scheduler.go:220`）；`runTimeout` 默认 30m
   （`server/internal/schedule/scheduler.go:702`）。
 - **子会话并发**：chat 每会话最多 4 个并发工具（`chatMaxConcurrentTools=4`，`server/internal/agentchat/solaris.go:38`）；
@@ -287,7 +287,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 - 加载 `LoadDir`（`server/internal/schedule/tasks.go:98`）：坏文件跳过、重复 `id` 报错；`Sync` 将 YAML 同步入库，
   启停/周期不覆盖，消失的标 `removed`（`server/internal/schedule/tasks.go:124`）；`TASKS_PATH` 默认 `../tasks`
-  （`server/main.go:1343`）。
+  （`server/main.go:1356`）。
 - `Spec` 字段（`server/internal/schedule/tasks.go:24`）：`id`、`name`、`name_en`、`description`、`description_en`、
   `category`、`enabled`、`schedule`、`model`、`targets.group`、`approval_timeout`、`prompt`、`runtime_capability`。
 - 解析约束（`server/internal/schedule/tasks.go:49`）：`KnownFields` 严格；`runtime_capability` 仅支持 `finding_work_v1`
@@ -314,7 +314,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 ### 调度器
 
-- 主循环 `Run` 每 `SCHEDULE_INTERVAL_SECONDS`（默认 30s，`server/main.go:1344`）tick（`server/internal/schedule/scheduler.go:81`、`server/internal/schedule/scheduler.go:98`）。
+- 主循环 `Run` 每 `SCHEDULE_INTERVAL_SECONDS`（默认 30s，`server/main.go:1357`）tick（`server/internal/schedule/scheduler.go:81`、`server/internal/schedule/scheduler.go:98`）。
 - 到期判断 `due`：从上次 `StartedAt` 或 `CreatedAt` 起算，错过只补一次；`manual RunRequestedAt` 立即、不错峰；
   加 `Offset` 错峰（`server/internal/schedule/scheduler.go:141`、`server/internal/schedule/spread.go:42`）。
 - 收集 `collect`：空组/无资产跳过、同组 `running` 跳过、`interrupted` 重跑（`server/internal/schedule/scheduler.go:220`）。
@@ -347,7 +347,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
   证据/推断/未验证（`server/internal/report/format.go:89`）。
 - 渲染：goldmark GFM（`server/internal/report/report.go:23`）；CSP 为
   `default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'`
-  （`server/internal/report/report.go:26`）；PDF 经无头 Chromium（`CHROMIUM_PATH`，默认 `chromium`，`server/main.go:1338`、
+  （`server/internal/report/report.go:26`）；PDF 经无头 Chromium（`CHROMIUM_PATH`，默认 `chromium`，`server/main.go:1351`、
   `server/internal/report/report.go:85`），参数 `--no-sandbox --disable-gpu --no-pdf-header-footer`，
   `--host-resolver-rules=MAP * ~NOTFOUND`、`--proxy-server=http://127.0.0.1:0`，1 分钟超时（`server/internal/report/report.go:92`）；
   无 Chromium 返回 `ErrNoChromium`（`server/internal/report/report.go:88`）；PDF 并发 2/等待 8（`server/internal/report/report.go:28`）。
@@ -361,7 +361,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 ## 沙箱模式
 
 - 服务器配置 `SANDBOX_URL` 后 `newSandboxExec` 启用（空则 `nil`，`sandbox_exec` 不注册）；`SANDBOX_KEY` 必填 ≥32，
-  可选 `SANDBOX_CA_FILE`；`http://` 会告警明文；无效配置启动即 `os.Exit(1)`（`server/main.go:1290`、`server/internal/sandboxexec/client.go:45`）。
+  可选 `SANDBOX_CA_FILE`；`http://` 会告警明文；无效配置启动即 `os.Exit(1)`（`server/main.go:1295`、`server/internal/sandboxexec/client.go:45`）。
 - 协议：`POST /exec`，`Authorization: Bearer <key>`；请求 `cmd`/`timeout_seconds`/`stdin`/`files`，响应
   `exit_code`/`stdout`/`stderr`/`truncated`/`duration_ms`；HTTP 超时 130s，响应读上限 512 KiB（`server/internal/sandboxexec/client.go:69`、`server/internal/sandboxexec/client.go:103`、`server/internal/sandboxexec/client.go:74`）。
 - 守护进程 `cmd/sandboxd` 配置（`server/cmd/sandboxd/main.go:42`）：`SANDBOXD_ADDR=:8090`、`SANDBOXD_KEY`（必填 ≥32）、
@@ -380,7 +380,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 - 数据来源边界：`Related`（`server/internal/eventai/eventai.go:38`）查祖先/进程/子进程/连接/对端/邻近事件，仅热表；
   常量 `maxAncestors=4`、`maxPerGroup=20`、`nearby=2m`、`peerWindow=24h`（`server/internal/eventai/eventai.go:23`）；
-  冷归档需经 `EVENT_ARCHIVE_READ` 闸门读取（`server/main.go:1476`），并标注 `CandidatesHotOnly:true` 与
+  冷归档需经 `EVENT_ARCHIVE_READ` 闸门读取（`server/main.go:1489`），并标注 `CandidatesHotOnly:true` 与
   `CandidatesHotOnlyNote`（`server/internal/eventai/eventai.go:167`、`server/internal/eventai/eventai.go:177`）。
 - 解释：`explain` profile `xdr-worker-eventai`、`Feature="explain"`、`MaxOutputTokens=8000`（`server/internal/eventai/eventai.go:247`）；
   `Parse` 只接受候选 ID（`server/internal/eventai/eventai.go:277`）；消息截断 raw 600/4000（`server/internal/eventai/eventai.go:181`）。
@@ -434,17 +434,17 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 | 环境变量 | 默认值 | 说明 | 源码 |
 | --- | --- | --- | --- |
-| `PI_MAX_TURNS` | 500 | 单会话最大轮数 | `server/main.go:1318` |
-| `PI_TIMEOUT_SECONDS` | 14400 | 会话/任务超时 | `server/main.go:1313` |
-| `PI_GROUP_DAILY_TOKENS` | 0 | 组 24h token 额度（0 不限） | `server/main.go:1318` |
-| `PI_APPROVAL_TIMEOUT_SECONDS` | 600 | 审批等待超时 | `server/main.go:1313` |
-| `PI_HISTORY_FOLD_KB` | 64 | 历史折叠阈值 | `server/main.go:1321` |
-| `TASK_DELEGATION_MIN_ASSETS` | 10 | 大组并行子巡检员阈值；`0` 关闭 | `server/main.go:1309` |
-| `SCHEDULE_INTERVAL_SECONDS` | 30 | 调度器 tick | `server/main.go:1344` |
-| `SCHEDULE_SPREAD_MINUTES` | 15 | 错峰窗口 | `server/main.go:1340` |
-| `TASKS_PATH` | `../tasks` | 预设任务目录 | `server/main.go:1343` |
-| `CHROMIUM_PATH` | `chromium` | PDF 渲染浏览器 | `server/main.go:1338` |
-| `SANDBOX_URL` / `SANDBOX_KEY` / `SANDBOX_CA_FILE` | 空 | 离线沙箱客户端 | `server/main.go:1290` |
+| `PI_MAX_TURNS` | 500 | 单会话最大轮数 | `server/main.go:1331` |
+| `PI_TIMEOUT_SECONDS` | 14400 | 会话/任务超时 | `server/main.go:1326` |
+| `PI_GROUP_DAILY_TOKENS` | 0 | 组 24h token 额度（0 不限） | `server/main.go:1331` |
+| `PI_APPROVAL_TIMEOUT_SECONDS` | 600 | 审批等待超时 | `server/main.go:1326` |
+| `PI_HISTORY_FOLD_KB` | 64 | 历史折叠阈值 | `server/main.go:1334` |
+| `TASK_DELEGATION_MIN_ASSETS` | 10 | 大组并行子巡检员阈值；`0` 关闭 | `server/main.go:1321` |
+| `SCHEDULE_INTERVAL_SECONDS` | 30 | 调度器 tick | `server/main.go:1357` |
+| `SCHEDULE_SPREAD_MINUTES` | 15 | 错峰窗口 | `server/main.go:1353` |
+| `TASKS_PATH` | `../tasks` | 预设任务目录 | `server/main.go:1356` |
+| `CHROMIUM_PATH` | `chromium` | PDF 渲染浏览器 | `server/main.go:1351` |
+| `SANDBOX_URL` / `SANDBOX_KEY` / `SANDBOX_CA_FILE` | 空 | 离线沙箱客户端 | `server/main.go:1295` |
 | `SANDBOXD_ADDR` / `SANDBOXD_KEY` 等 | `:8090` / 必填 | 沙箱守护进程 | `server/cmd/sandboxd/main.go:42` |
 | `PI_QUERY_DATABASE_URLS` | 空 | 组只读视图身份；未配置不注册 `query` | `server/internal/agentchat/query.go:16`、`../../deploy/pi-query/group-views.sql` |
 
@@ -452,7 +452,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 ## 失败策略、边界与限制
 
-- **失败不静默**：模型输出与工具结果视为不可信；命令结果 `unknown` 禁止重试（`server/internal/agentchat/service.go:1254`）；
+- **失败不静默**：模型输出与工具结果视为不可信；命令结果 `unknown` 禁止重试（`server/internal/agentchat/service.go:1255`）；
   预算耗尽转 `idle` 并保留已有消息；超时/无报告走 `fallbackReport` 并标 `partial`（`server/internal/agentchat/fallback.go:21`）。
 - **人工边界**：`followup` 原地修订固定 `allowLocked=false`，不可由工具参数绕过人工锁定（`server/internal/agentchat/copilot_dispatch.go:384`）；
   人工持有的待办 AI 只读，多待办需 `finding_id`，修复预算耗尽禁写（`server/internal/agentchat/finding_work.go:71`）。

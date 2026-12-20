@@ -911,7 +911,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 				}
 				boundSettle, _ := ab["settlePreset"].(string)
 				wantSettle := ""
-				if e.EvidenceGateEnabled {
+				if get(e.EvidenceGateEnabled) {
 					wantSettle = settlePresetEvidenceGate
 				}
 				if boundSettle != wantSettle {
@@ -1077,7 +1077,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 			if groupPolicy != "" || reusedNeedsDirective {
 				behaviors = append(behaviors, solarisagent.BehaviorInstructions(solarisagent.Set(solarisInstructionsForProfile(profileID, groupPolicy))))
 			}
-			if e.EvidenceGateEnabled {
+			if get(e.EvidenceGateEnabled) {
 				behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Set(settlePresetEvidenceGate)))
 			} else {
 				behaviors = append(behaviors, solarisagent.BehaviorSettlePolicy(solarisagent.Clear[string]()))

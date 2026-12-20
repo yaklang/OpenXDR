@@ -101,16 +101,16 @@ type Engine struct {
 	// AttemptTimeout 可选覆写单次候选模型研判超时（默认取 max(LLM.Timeout(), 180s)）。
 	AttemptTimeout time.Duration
 	// SessionTTL 归档 Solaris 研判会话的保留期（默认 14 天，供无锁 Trace 与 Copilot 追问/分叉）。
-	SessionTTL time.Duration
+	SessionTTL func() time.Duration
 	// EvidenceGateEnabled 开启研判出厂前原生 Solaris CompletionGate 零污染证据自检。
-	EvidenceGateEnabled bool
+	EvidenceGateEnabled func() bool
 	// EnrichmentEnabled 开启高危/恶意事件 Fast Verdict 落盘后的后台异步 ForkSession 深度增强。
-	EnrichmentEnabled bool
+	EnrichmentEnabled func() bool
 	// AdversarialCheckEnabled 开启高影响结论（malicious 或高危告警高置信 benign）的独立干净上下文对抗复核（Fail-Closed）。
-	AdversarialCheckEnabled bool
+	AdversarialCheckEnabled func() bool
 	Interval                time.Duration
 	// Cooldown 已研判的 incident 又并入普通新证据时，距上次研判至少隔这么久才重研判；升级类证据不等
-	Cooldown time.Duration
+	Cooldown func() time.Duration
 	// Rules 用于把上下文里的规则 UUID 翻译成标题，模型看得懂才判得准
 	Rules interface{ TitleOf(id string) string }
 	// EndpointEvidence 受控端点只读模板补证回调（由 agentchat/commandgate 注入），nil 表示未启用
@@ -250,7 +250,7 @@ func (e *Engine) queue(ctx context.Context, now time.Time) ([]*ent.Incident, err
 	}
 	due, err := e.DB.Incident.Query().
 		Where(review.Retriage(), incident.Not(review.Urgent()), ready,
-			incident.Or(incident.TriagedAtIsNil(), incident.TriagedAtLTE(now.Add(-e.Cooldown)))).
+			incident.Or(incident.TriagedAtIsNil(), incident.TriagedAtLTE(now.Add(-get(e.Cooldown))))).
 		Order(lastLooked).
 		Limit(batchSize).
 		All(ctx)
@@ -264,7 +264,7 @@ func (e *Engine) queue(ctx context.Context, now time.Time) ([]*ent.Incident, err
 		return queued, nil
 	}
 	// 能力升级只使用空余名额，每批最多一条，不挤占新事件和新增证据。
-	upgrade, err := e.DB.Incident.Query().Where(capabilityDue(now, e.Cooldown)).
+	upgrade, err := e.DB.Incident.Query().Where(capabilityDue(now, get(e.Cooldown))).
 		Order(lastLooked).Limit(1).All(ctx)
 	if err != nil {
 		return nil, err

@@ -43,8 +43,8 @@ type Engine struct {
 	Runtime  *airuntime.Runtime
 	LLM      *triage.LLM
 	Interval time.Duration
-	// 定时重新标注的周期，0 表示只在事实变化或人工要求时标注
-	Refresh time.Duration
+	// 定时重新标注的周期，每次取当前值；nil 或 0 表示只在事实变化或人工要求时标注
+	Refresh func() time.Duration
 
 	cursor    time.Time
 	cursorID  uuid.UUID

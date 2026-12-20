@@ -31,7 +31,7 @@ func TestAutonomyFollowupLeaseRecoveryAndBudget(t *testing.T) {
 	ctx, db := testdb.New(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	inc := dueAutonomyIncident(t, ctx, db, now)
-	engine := &Engine{DB: db, Cooldown: time.Minute}
+	engine := &Engine{DB: db, Cooldown: every(time.Minute)}
 	first, err := engine.beginRun(ctx, inc, now, "test")
 	if err != nil || first == nil {
 		t.Fatalf("领取失败 row=%v err=%v", first, err)
@@ -99,7 +99,7 @@ func TestAutonomyFollowupLeaseRecoveryAndBudget(t *testing.T) {
 func TestAutonomyClaimRejectsNewEvidenceAndManualTerminal(t *testing.T) {
 	ctx, db := testdb.New(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	engine := &Engine{DB: db, Cooldown: time.Minute}
+	engine := &Engine{DB: db, Cooldown: every(time.Minute)}
 	for _, state := range []string{"new_evidence", "closed", "false_positive"} {
 		inc := dueAutonomyIncident(t, ctx, db, now)
 		if state == "new_evidence" {

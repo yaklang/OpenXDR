@@ -9,10 +9,12 @@ import { LoadError } from './LoadError'
 const GROUPS = [
   { key: 'detection', title: 'rpGroupDetection' },
   { key: 'operations', title: 'rpGroupOperations' },
+  { key: 'ai', title: 'rpGroupAI' },
+  { key: 'session', title: 'rpGroupSession' },
 ] as const satisfies readonly { key: RunParam['group']; title: MsgKey }[]
 
 const UNIT: Record<NonNullable<RunParam['unit']>, MsgKey> = {
-  minutes: 'rpUnitMinutes', hours: 'rpUnitHours', days: 'rpUnitDays', percent: 'rpUnitPercent', count: 'rpUnitCount',
+  minutes: 'rpUnitMinutes', hours: 'rpUnitHours', days: 'rpUnitDays', percent: 'rpUnitPercent', count: 'rpUnitCount', seconds: 'rpUnitSeconds', tokens: 'rpUnitTokens', mb: 'rpUnitMB',
 }
 
 // 运行参数：每组一张卡，改了点保存才提交；部署配置（环境变量）锁定的项只读，标明来源

@@ -27,7 +27,7 @@ func upgradeIncident(f *retriageFixture, title string) *ent.Incident {
 func TestCapabilityUpgradeQueueBoundaries(t *testing.T) {
 	ctx, db := testdb.New(t)
 	f := &retriageFixture{t: t, ctx: ctx, client: db}
-	e := &Engine{DB: db, Cooldown: 30 * time.Minute}
+	e := &Engine{DB: db, Cooldown: every(30 * time.Minute)}
 	old := upgradeIncident(f, "旧补证")
 	other := upgradeIncident(f, "另一条补证")
 	db.Incident.UpdateOne(other).SetTriagedAt(time.Now()).ExecX(ctx)
@@ -60,7 +60,7 @@ func TestCapabilityUpgradeQueueBoundaries(t *testing.T) {
 func TestCapabilityUpgradeAttemptBudgetAndNewEvidence(t *testing.T) {
 	ctx, db := testdb.New(t)
 	f := &retriageFixture{t: t, ctx: ctx, client: db}
-	e := &Engine{DB: db, Cooldown: time.Minute}
+	e := &Engine{DB: db, Cooldown: every(time.Minute)}
 	inc := upgradeIncident(f, "预算")
 	for attempt := range capabilityMaxAttempts {
 		queued, err := e.queue(ctx, time.Now())
@@ -89,7 +89,7 @@ func TestCapabilityUpgradeAttemptBudgetAndNewEvidence(t *testing.T) {
 func TestCapabilityUpgradeIgnoresTransportFailures(t *testing.T) {
 	ctx, db := testdb.New(t)
 	f := &retriageFixture{t: t, ctx: ctx, client: db}
-	e := &Engine{DB: db, Cooldown: time.Minute}
+	e := &Engine{DB: db, Cooldown: every(time.Minute)}
 	inc := upgradeIncident(f, "推理超时")
 	for attempt := range capabilityMaxAttempts + 2 {
 		queued, err := e.queue(ctx, time.Now())
@@ -118,7 +118,7 @@ func TestCapabilityUpgradeClaimFencesChangedState(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			ctx, db := testdb.New(t)
 			f := &retriageFixture{t: t, ctx: ctx, client: db}
-			e := &Engine{DB: db, Cooldown: time.Minute}
+			e := &Engine{DB: db, Cooldown: every(time.Minute)}
 			stale := upgradeIncident(f, "过期快照")
 			switch change {
 			case "closed":
@@ -166,7 +166,7 @@ func TestCapabilityUpgradeSuccessDoesNotInventEvidenceOrClose(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": Message{Role: "assistant", Content: `{"verdict":"benign","confidence":70,"summary":"仍缺非纳管客户端原始记录，不证明业务授权","action_codes":["collect_original_records"],"evidence_capability_version":999}`}}}})
 	}))
 	defer srv.Close()
-	e := &Engine{DB: db, Cooldown: time.Minute, LLM: NewLLM(srv.URL, "m", "", time.Second)}
+	e := &Engine{DB: db, Cooldown: every(time.Minute), LLM: NewLLM(srv.URL, "m", "", time.Second)}
 	if err := e.triageOne(ctx, inc); err != nil {
 		t.Fatal(err)
 	}

@@ -73,7 +73,7 @@ func TestSolarisLargeTaskWorkerKeepsProfileLimits(t *testing.T) {
 	}, nil)
 	svc := &Service{
 		AIRuntime:                rt,
-		TaskDelegationMinAssets:  10,
+		TaskDelegationMinAssets:  fixed(10),
 		activeAssetCountOverride: func(uuid.UUID) int { return 12 },
 		assetOSOverride:          func(uuid.UUID) string { return "linux" },
 	}

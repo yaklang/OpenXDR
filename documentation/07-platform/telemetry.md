@@ -215,7 +215,7 @@ server/internal/telemetry/upload
 | `approvals[]` | `day, origin`（`ai|human`）, `status`（`pending,approved,rejected,expired,cancelled,consumed`）, `decidedByKind`（`human,ai-reviewer,system,""`）, `async`（bool）, `count` |
 | `aiReviews[]` | `day, verdict`（`approved|rejected`）, `failed`（bool，评审出错按拒绝）, `count`；来源审计 `approval_ai_reviewed`（`server/internal/commandgate/review.go:161-190`） |
 | `hardDeny[]` | `day, rule, count`；稳定码：`delete_system_data,stop_agent,shutdown,clear_logs,flush_firewall,format_disk,other`（实现时在 `hardDenied` 旁加稳定 code，见 `server/internal/commandgate/review.go:26-57`） |
-| `execGate[]` | `day, action`（`exec_requested,exec_issued,exec_denied,exec_unknown`）, `origin`（`ai|human|system`）, `count`（审计 detail 的 `origin=`，`server/internal/commandgate/gate.go:143-228`） |
+| `execGate[]` | `day, action`（`exec_requested,exec_issued,exec_denied,exec_unknown`）, `origin`（`ai|human|system`）, `count`（审计 detail 的 `origin=`，`server/internal/commandgate/gate.go:144-229`） |
 | `containments[]` | `day, kind, state, role, decidedByKind, liftedByKind, reviews, count`；`kind` 同命令 17 种；`state`：`pending,active,expired,executed,lifted,held,skipped,failed,proposed,declined`（`server/ent/schema/containment.go:42`）；`role`：`source,victim,host,edge`；`decidedByKind`：`auto,human,other`（`decided_by` 为 `auto`/`system:false_positive` 等归 `auto`，其他非空归 `human`）；`liftedByKind`：`human,system:false_positive,auto,""`；`reviews` `B_count` |
 | `containmentStatus` | `day, enabled, scope, ttlHours, maxPerHour, executedLastHour, heldLastHour, active, pending, tripped`（计数 `B_count`；取自 `containment.StatusOf` 当前值） |
 | `standingRules[]` | `day, tier`（`auto,propose,human`）, `status`（`succeeded,failed,pending_approval,rejected,expired,queued_human,skipped`）, `count` |

@@ -167,7 +167,11 @@ func (e *Engine) annotateDue(ctx context.Context) {
 }
 
 func (e *Engine) due(ctx context.Context, w *World, a *ent.Asset) (bool, error) {
-	if e.Refresh > 0 && time.Since(*a.AnnotatedAt) >= e.Refresh {
+	var refresh time.Duration
+	if e.Refresh != nil {
+		refresh = e.Refresh()
+	}
+	if refresh > 0 && time.Since(*a.AnnotatedAt) >= refresh {
 		return true, nil
 	}
 	if time.Since(*a.AnnotatedAt) < annotateDebounce {

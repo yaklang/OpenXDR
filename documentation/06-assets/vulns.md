@@ -86,7 +86,7 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 
 ### 4.1 接线与调度
 
-- `server/main.go:1452-1460`：注册 `/api/assets/{id}/vulns` 与 `/api/vulns/summary`；当 `VULN_SYNC_HOURS`（默认 24，`getenvInt`）> 0 时构造 `vuln.Syncer{DB, SQL, BaseURL: getenv("VULN_OSV_URL", vuln.DefaultBaseURL), Dir: os.Getenv("VULN_DIR"), Interval: VULN_SYNC_HOURS*time.Hour}`，并以 `cluster.RunLeader(ctx, db, "vuln-sync", syncer.Run)` 单活运行（`server/internal/cluster/leader.go:38`）。
+- `server/main.go:1465-1473`：注册 `/api/assets/{id}/vulns` 与 `/api/vulns/summary`；当 `VULN_SYNC_HOURS`（默认 24，`getenvInt`）> 0 时构造 `vuln.Syncer{DB, SQL, BaseURL: getenv("VULN_OSV_URL", vuln.DefaultBaseURL), Dir: os.Getenv("VULN_DIR"), Interval: VULN_SYNC_HOURS*time.Hour}`，并以 `cluster.RunLeader(ctx, db, "vuln-sync", syncer.Run)` 单活运行（`server/internal/cluster/leader.go:38`）。
 - 环境变量（与 `documentation/deployment.md` 一致）：`VULN_SYNC_HOURS`（默认 `24`，0 关闭）、`VULN_OSV_URL`（默认 `https://osv-vulnerabilities.storage.googleapis.com`，`server/internal/vuln/sync.go:26`）、`VULN_DIR`（空；非空时只读离线目录 `<Debian|Ubuntu>.zip`，不联网）。
 - `Syncer.Run`（`server/internal/vuln/sync.go:69`）启动即同步一次，之后每小时 ticker 检查；`Sync`（`server/internal/vuln/sync.go:106`）用 `needed()`（`server/internal/vuln/sync.go:142`）从 `assets.software` 取 DISTINCT os/version，只同步资产实际用到的生态。`Ecosystem`（`server/internal/vuln/sync.go:29`）只认 `debian→Debian:<version>`、`ubuntu→Ubuntu:<version>`，其余返回空。到期判定 `due`（`server/internal/vuln/sync.go:94`）：从未同步过→是；上次失败→距失败 ≥ 1 小时重试；成功→距上次 ≥ `Interval`。状态存 settings 表键 `vuln_sync`（`server/internal/vuln/sync.go:91`，`LoadStatus`/`saveStatus`，`server/internal/vuln/sync.go:544`），按生态存 `Status{at, records, error}`（`server/internal/vuln/sync.go:85`）。
 - 下载地址 `<BaseURL 去尾斜杠>/<Debian|Ubuntu>/all.zip`（`open`，`server/internal/vuln/sync.go:160`），离线模式读 `<Dir>/<name>.zip`。
@@ -175,6 +175,6 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 | `server/internal/assetmap/engine.go` | 事件游标消费与 `assets.software`/`software_at` 物化（`server/internal/assetmap/engine.go:264`） |
 | `server/internal/assetmap/surface.go` | 攻击面 `ExposedService.Package` 与暴露服务装配（`server/internal/assetmap/surface.go:199`） |
 | `server/internal/api/vulns.go` | REST 接口 `Vulns`、`vulnReportOf`、summary 合并逻辑 |
-| `server/main.go` | 路由注册与 `vuln.Syncer` + `RunLeader("vuln-sync")` 接线（`server/main.go:1452-1460`） |
+| `server/main.go` | 路由注册与 `vuln.Syncer` + `RunLeader("vuln-sync")` 接线（`server/main.go:1465-1473`） |
 | `server/ent/schema/asset.go` | `software`、`software_at`、`listening` 字段 |
 | `web/src/components/AssetVulns.tsx`、`web/src/pages/AssetDetailPage.tsx`、`web/src/pages/AttackSurfacePage.tsx`、`web/src/api.ts` | 资产漏洞标签、攻击面漏洞列与 API 类型 |
