@@ -16,7 +16,7 @@
 | 本机容器与地址 | 5001 的 `device.containers` | 每台上限 256 个（`server/internal/assetmap/inventory.go:190`、`server/internal/assetmap/inventory.go:193`）；旧 agent 不带该键时保留库里原值 |
 | 软件清单 | agent 5020 | 物化到 `assets.software` / `software_at`，供漏洞匹配；解析见 `server/internal/assetmap/inventory.go:33` |
 | 依赖边 | 网络事件 4001 | agent 出站连接与 sensor 会话，归一化成 `asset_links` 行 |
-| 见过的程序 | UEBA 基线 `process_baselines` | 只作为 AI 标注的参考事实（`server/internal/assetmap/annotate.go:170`） |
+| 见过的程序 | UEBA 基线 `process_baselines` | 只作为 AI 标注的参考事实（`server/internal/assetmap/annotate.go:184`） |
 | 区域定义 | `zones` 表（按组） | 组管理员在「攻击面 → 网段与区域」维护 |
 | AI 标注 | 标注模型 | 角色、功能说明、重要程度 1-5、处置等级与依据、关系/服务/外联说明 |
 | 公网地址背景 | `ip_infos` 表 | 离线 IP 归属库、PTR、VirusTotal，由 `ipinfo` 单活补全 |
@@ -123,11 +123,11 @@ ipinfo.Enricher(leader, 1m)
 
 ### 5.1 事实与触发
 
-`FactsOf`（`server/internal/assetmap/annotate.go:170`）汇总一台资产的事实：主机名、系统、地址、区域与暴露级别、云环境、监听（含回环标注）、端口表认不出且尚无更高结论的 `unknownServices`、内网出/入向依赖（对端按同组主机名显示）、公网目的地址个数与最多 30 个明细、见过的最多 80 个程序路径。`OutboundDetails` / `InboundDetails` 与 `PeerStat` 只给详情页，不进模型事实；对端列表经 `capSorted` 截断到 40（`server/internal/assetmap/annotate.go:285`）。
+`FactsOf`（`server/internal/assetmap/annotate.go:184`）汇总一台资产的事实：主机名、系统、地址、区域与暴露级别、云环境、监听（含回环标注）、端口表认不出且尚无更高结论的 `unknownServices`、内网出/入向依赖（对端按同组主机名显示）、公网目的地址个数与最多 30 个明细、见过的最多 80 个程序路径。`OutboundDetails` / `InboundDetails` 与 `PeerStat` 只给详情页，不进模型事实；对端列表经 `capSorted` 截断到 40（`server/internal/assetmap/annotate.go:299`）。发给模型前再经 `forModel`（`server/internal/assetmap/annotate.go:97`）把每个公网地址的端口截到 20 个、末尾注明总数——被全端口扫描过的地址能有上万个端口，整份事实会超过 Solaris 单条记录 1 MiB 的上限；详情页仍拿完整列表。
 
-事实指纹 `fingerprint`（`server/internal/assetmap/annotate.go:87`）只哈希主机名、系统、区域、暴露级别、云、监听、内网出/入向与未知服务；程序清单、公网目的地址、连接次数与时间不进指纹，避免依赖边抖动导致反复调模型。
+事实指纹 `fingerprint`（`server/internal/assetmap/annotate.go:89`）只哈希主机名、系统、区域、暴露级别、云、监听、内网出/入向与未知服务；程序清单、公网目的地址、连接次数与时间不进指纹，避免依赖边抖动导致反复调模型。
 
-`annotateDue`（`server/internal/assetmap/annotate.go:95`）每轮最多标 3 台（`annotatePerRound`，`server/internal/assetmap/annotate.go:31`）：
+`annotateDue`（`server/internal/assetmap/annotate.go:109`）每轮最多标 3 台（`annotatePerRound`，`server/internal/assetmap/annotate.go:31`），已退役（`retired_at` 非空）的资产不再标注：
 
 - 人工点了「重新标注」的（`annotate_requested_at` 非空）优先；
 - 从未标过的新资产，等 `inventory_at` 到了或接入超过 10 分钟（`checkEvery`，`server/internal/assetmap/engine.go:30`）才开始，避免只凭主机名猜；
@@ -137,11 +137,11 @@ ipinfo.Enricher(leader, 1m)
 
 ### 5.2 模型调用与输出约束
 
-`AIEnabled`（`server/internal/assetmap/annotate.go:375`）在 Solaris 运行时已配置或 `LLM.Enabled()` 时返回 true；未配置模型时不做标注，图谱与攻击面照常可用。模型来自 `llmFor("annotate")`，`startAssetMap` 关闭隐式思考并把输出限到 `ShortReplyTokens`（8000，`server/internal/triage/llm.go:25`），见 `server/main.go:862`。`annotate`（`server/internal/assetmap/annotate.go:382`）优先走 `airuntime.RunStructured`（画像 `xdr-worker-annotate`，schema `annotateSchema`，`server/internal/assetmap/annotate.go:327`），否则 `LLM.Chat`；提示词见 `server/internal/assetmap/annotate.go:294`。
+`AIEnabled`（`server/internal/assetmap/annotate.go:389`）在 Solaris 运行时已配置或 `LLM.Enabled()` 时返回 true；未配置模型时不做标注，图谱与攻击面照常可用。模型来自 `llmFor("annotate")`，`startAssetMap` 关闭隐式思考并把输出限到 `ShortReplyTokens`（8000，`server/internal/triage/llm.go:25`），见 `server/main.go:862`。`annotate`（`server/internal/assetmap/annotate.go:396`）优先走 `airuntime.RunStructured`（画像 `xdr-worker-annotate`，schema `annotateSchema`，`server/internal/assetmap/annotate.go:341`），否则 `LLM.Chat`；提示词见 `server/internal/assetmap/annotate.go:308`。
 
-模型输出按不可信处理（`parseAnnotation`，`server/internal/assetmap/annotate.go:469`）：只取第一个 JSON 对象，`role` 截 32、`summary` 截 300、`reason` 截 400；角色非空、`criticality` 必须在 1–5；`relations` 只保留事实里出现过的对端（最多 40），`egress` 用途只保留给过的公网地址；`services` 只接受 `unknownServices` 里的端口。`tierOf`（`server/internal/assetmap/annotate.go:591`）校正处置等级：认不出的按 `production`；模型给 `lab` 但重要程度大于 2 的自相矛盾，也按 `production`。
+模型输出按不可信处理（`parseAnnotation`，`server/internal/assetmap/annotate.go:483`）：只取第一个 JSON 对象，`role` 截 32、`summary` 截 300、`reason` 截 400；角色非空、`criticality` 必须在 1–5；`relations` 只保留事实里出现过的对端（最多 40），`egress` 用途只保留给过的公网地址；`services` 只接受 `unknownServices` 里的端口。`tierOf`（`server/internal/assetmap/annotate.go:605`）校正处置等级：认不出的按 `production`；模型给 `lab` 但重要程度大于 2 的自相矛盾，也按 `production`。
 
-写入时重新用 `FOR UPDATE` 读资产行，只覆盖未被锁定的字段：`Lockable` 为 `role / summary / criticality / response_tier`（`server/internal/assetmap/annotate.go:40`）；`relations`、`annotated_at`、`annotated_facts` 总是更新并清掉 `annotate_requested_at`。服务说明按来源优先级写回（见「服务说明与调查」）。`criticality` 与 `response_tier` 会进入研判队列优先级和自主响应定级，详见 [AI 事件研判](../03-detection/triage.md) 与 [自主响应与响应处置](../05-response/autonomous-response.md)。
+写入时重新用 `FOR UPDATE` 读资产行，只覆盖未被锁定的字段：`Lockable` 为 `role / summary / criticality / response_tier`（`server/internal/assetmap/annotate.go:42`）；`relations`、`annotated_at`、`annotated_facts` 总是更新并清掉 `annotate_requested_at`。服务说明按来源优先级写回（见「服务说明与调查」）。`criticality` 与 `response_tier` 会进入研判队列优先级和自主响应定级，详见 [AI 事件研判](../03-detection/triage.md) 与 [自主响应与响应处置](../05-response/autonomous-response.md)。
 
 ## 6. graphqueue 持久待办与维护
 
@@ -219,7 +219,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 | 来源 | 怎么来的 | 覆盖规则 |
 |---|---|---|
-| `ai` AI 识别 | 资产标注时，把端口表认不出、且没有更高结论的对外监听列为 `unknownServices`，模型凭进程名与路径命名；写入 `ServiceNote{Source:"ai"}`（`server/internal/assetmap/annotate.go:428` 的写回循环） | 只覆盖自己写过的，不覆盖调查与人工 |
+| `ai` AI 识别 | 资产标注时，把端口表认不出、且没有更高结论的对外监听列为 `unknownServices`，模型凭进程名与路径命名；写入 `ServiceNote{Source:"ai"}`（`server/internal/assetmap/annotate.go:442` 的写回循环） | 只覆盖自己写过的，不覆盖调查与人工 |
 | `investigation` 已调查 | 在服务详情点「调查」唤起 Copilot，AI 上机只读查证后用 `identify` 工具写回（`server/internal/agentchat/identify.go:29`） | 覆盖 AI 识别，不覆盖人工；遇到人工结论返回 `locked` |
 | `human` 人工 | 服务详情里「标注服务」，`PUT /api/assets/{id}/services`（`server/internal/api/assetmap.go:383`） | 最高；清除后回到 AI 识别或端口推测 |
 

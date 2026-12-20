@@ -182,7 +182,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 | `production`（默认） | 生产主机 | 隔离容器；认不出容器不动 | 同上 |
 | `core` | 平台节点、数据库、网关等 | 只封锁，不隔离、不结束 | 规则各异：情报命中可结束进程，隔离文件/容器/账号锁定跳过 |
 
-`EffectiveTier`（`server/internal/containment/tier.go:32`）优先级：运行 `openxdr-server` 的资产（监听进程名或容器名 `openxdr-server`/`openxdr-server-*`，`server/internal/containment/tier.go:64`）一律核心 > 人工指定（`locked_fields` 含 `response_tier`）> 所在区域 `zones.response_tier` > AI 定级（`assets.response_tier`/`response_tier_reason`，模型同时给 `responseTier` 与依据，`server/internal/assetmap/annotate.go:302`）> 默认 `production`。人工指定走 `PUT /api/assets/{id}/response-tier`（组管理员，写 `locked_fields`；`null` 解锁并请 AI 重新定级，`server/internal/api/assetmap.go:341`）。
+`EffectiveTier`（`server/internal/containment/tier.go:32`）优先级：运行 `openxdr-server` 的资产（监听进程名或容器名 `openxdr-server`/`openxdr-server-*`，`server/internal/containment/tier.go:64`）一律核心 > 人工指定（`locked_fields` 含 `response_tier`）> 所在区域 `zones.response_tier` > AI 定级（`assets.response_tier`/`response_tier_reason`，模型同时给 `responseTier` 与依据，`server/internal/assetmap/annotate.go:316`）> 默认 `production`。人工指定走 `PUT /api/assets/{id}/response-tier`（组管理员，写 `locked_fields`；`null` 解锁并请 AI 重新定级，`server/internal/api/assetmap.go:341`）。
 
 ### 4.5 租约、到期复核与解除
 
