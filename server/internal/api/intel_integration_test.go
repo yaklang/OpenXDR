@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/auditlog"
 	entintel "openxdr/server/ent/intel"
 	"openxdr/server/internal/intel"
 	"openxdr/server/internal/response"
@@ -276,5 +277,51 @@ func TestAPIIntelRevokeSource(t *testing.T) {
 	}
 	if n := client.AuditLog.Query().CountX(ctx); n == 0 {
 		t.Error("批量撤销应记审计")
+	}
+}
+
+// 情报白名单：必须写原因、太宽的拒绝、增删落审计；放行的值撞上情报不出命中，删掉后恢复
+func TestAPIIntelAllowlist(t *testing.T) {
+	_, client := testdb.New(t)
+	store := intel.New(client, time.Hour)
+	ts := httptest.NewServer(Handler(client, nil, sigma.LoadDir(t.TempDir()), response.NewHub(client, false), suppress.New(client, time.Hour), store, nil))
+	defer ts.Close()
+	ctx := t.Context()
+
+	if code := send(t, ts, "POST", "/api/intel", `{"value":"6.6.6.6"}`); code != 201 {
+		t.Fatalf("建情报 = %d", code)
+	}
+	for body, want := range map[string]int{
+		`{"value":"6.6.6.0/24"}`:                                         400, // 没写原因
+		`{"value":"0.0.0.0/0","reason":"x"}`:                             400, // 太宽
+		`{"value":"com","reason":"x"}`:                                   400,
+		`{"value":"6.6.6.0/24","reason":"x","expiresInDays":-1}`:         400,
+		`{"value":"6.6.6.9/24","reason":"共用 CDN 出口","expiresInDays":30}`: 201,
+		`{"value":"6.6.6.0/24","reason":"重复"}`:                           409, // 规范化后同一网段
+	} {
+		if code := send(t, ts, "POST", "/api/intel/allowlist", body); code != want {
+			t.Errorf("POST %s = %d，期望 %d", body, code, want)
+		}
+	}
+	_, out := get(t, ts, "/api/intel/allowlist")
+	var rows []intelAllowRow
+	if err := json.Unmarshal(out, &rows); err != nil || len(rows) != 1 || rows[0].Value != "6.6.6.0/24" || rows[0].ExpiresAt == nil {
+		t.Fatalf("白名单列表 = %s (%v)", out, err)
+	}
+
+	raw := map[string]any{"dst_endpoint": map[string]any{"ip": "6.6.6.6"}}
+	if hits := store.Match(raw, time.Now()); len(hits) != 0 {
+		t.Fatalf("白名单内的地址不应出情报命中：%v", hits)
+	}
+	if code := send(t, ts, "DELETE", "/api/intel/allowlist/"+rows[0].ID.String(), ""); code != 204 {
+		t.Fatalf("删白名单 = %d", code)
+	}
+	if hits := store.Match(raw, time.Now()); len(hits) != 1 {
+		t.Fatalf("删掉白名单后应恢复命中：%v", hits)
+	}
+	for _, action := range []string{"intel_allow_created", "intel_allow_deleted"} {
+		if n := client.AuditLog.Query().Where(auditlog.ActionEQ(action)).CountX(ctx); n != 1 {
+			t.Errorf("审计 %s 条数 = %d", action, n)
+		}
 	}
 }

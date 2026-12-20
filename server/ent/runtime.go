@@ -45,6 +45,7 @@ import (
 	"openxdr/server/ent/integrationsubscription"
 	"openxdr/server/ent/integrationtoken"
 	"openxdr/server/ent/intel"
+	"openxdr/server/ent/intelallow"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
@@ -1051,6 +1052,24 @@ func init() {
 	intelDescID := intelFields[0].Descriptor()
 	// intel.DefaultID holds the default value on creation for the id field.
 	intel.DefaultID = intelDescID.Default.(func() uuid.UUID)
+	intelallowFields := schema.IntelAllow{}.Fields()
+	_ = intelallowFields
+	// intelallowDescCreatedAt is the schema descriptor for created_at field.
+	intelallowDescCreatedAt := intelallowFields[1].Descriptor()
+	// intelallow.DefaultCreatedAt holds the default value on creation for the created_at field.
+	intelallow.DefaultCreatedAt = intelallowDescCreatedAt.Default.(func() time.Time)
+	// intelallowDescCreatedBy is the schema descriptor for created_by field.
+	intelallowDescCreatedBy := intelallowFields[2].Descriptor()
+	// intelallow.DefaultCreatedBy holds the default value on creation for the created_by field.
+	intelallow.DefaultCreatedBy = intelallowDescCreatedBy.Default.(string)
+	// intelallowDescMatchedCount is the schema descriptor for matched_count field.
+	intelallowDescMatchedCount := intelallowFields[7].Descriptor()
+	// intelallow.DefaultMatchedCount holds the default value on creation for the matched_count field.
+	intelallow.DefaultMatchedCount = intelallowDescMatchedCount.Default.(int)
+	// intelallowDescID is the schema descriptor for id field.
+	intelallowDescID := intelallowFields[0].Descriptor()
+	// intelallow.DefaultID holds the default value on creation for the id field.
+	intelallow.DefaultID = intelallowDescID.Default.(func() uuid.UUID)
 	intentFields := schema.Intent{}.Fields()
 	_ = intentFields
 	// intentDescCreatedAt is the schema descriptor for created_at field.

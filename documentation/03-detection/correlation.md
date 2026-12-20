@@ -163,7 +163,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件）
 ### 3.7 跨组可见性与联动事件
 
 - 受害方横向允许跨组，但关联不扩大可见范围。REST 作用域 `scope.incident()` 要求 incident 至少有一条告警，且**全部告警**都有非空 `asset_id` 并落在用户可访问的资产集合内；无归属资产的告警、或别组资产上的告警，都会让非 admin 用户看不到该 incident（`server/internal/api/scope.go:21-28`、`server/internal/api/scope.go:88-99`、`server/internal/api/scope.go:101-116`）。
-- 列表/详情展示的 `group_id` 取该 incident 最早一条有资产告警所在资产的组（`server/internal/api/api.go:593-632`）；`incidentstate` 联动事件记录所有告警资产的去重组列表（`server/internal/incidentstate/events.go:39-69`）。
+- 列表/详情展示的 `group_id` 取该 incident 最早一条有资产告警所在资产的组（`server/internal/api/api.go:594-633`）；`incidentstate` 联动事件记录所有告警资产的去重组列表（`server/internal/incidentstate/events.go:39-69`）。
 - 会话/联动的归属检查同样按组重查（`server/internal/agentchat/subjects.go:238-239`）。外部联动订阅与工单可见性沿用同一"覆盖全部告警资产"口径（见 [外部系统集成](../07-platform/integrations.md)）。
 
 ### 3.8 合成告警与跨主机 campaign
@@ -218,7 +218,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件）
 
 - 标题格式：`<告警标题> @ <hostname>`；无资产时，平台自身规则（`platformSelfRule`）不拼 `@ unknown`，其余拼 `@ unknown`（`server/internal/correlate/engine.go:344-353`）。告警标题对 `suricata:` 取 `Detail`，其余取规则目录标题或 `rule_id`（`server/internal/correlate/suricata.go:27-32`、`server/internal/correlate/engine.go:523-528`）。
 - 新 incident 以 `graph={}`、标题为第一条告警标题创建，`status` 取 schema 默认 `open`（`server/internal/correlate/engine.go:207-218`、`server/ent/schema/incident.go`）。
-- incident 本身没有 `severity` 字段；列表/详情的最高级别由告警计算（`server/internal/api/api.go:334-343`、`server/internal/api/api.go:368`）。关联引擎在批内维护 `maxSev`：新 incident 取首条告警级别；已有 incident 首次遇到时从库查 `MAX(severity)`（`server/internal/correlate/engine.go:219-223`、`server/internal/correlate/engine.go:381-394`）。
+- incident 本身没有 `severity` 字段；列表/详情的最高级别由告警计算（`server/internal/api/api.go:335-344`、`server/internal/api/api.go:369`）。关联引擎在批内维护 `maxSev`：新 incident 取首条告警级别；已有 incident 首次遇到时从库查 `MAX(severity)`（`server/internal/correlate/engine.go:219-223`、`server/internal/correlate/engine.go:381-394`）。
 - 当告警 `severity > maxSev` 时视为升级：更新 `maxSev`、把标题改为该告警标题、记 `escalate` 并在保存时清空 `notified_at`，使通知按新级别/新结论重新评估（`server/internal/correlate/engine.go:224-229`、`server/internal/correlate/engine.go:317-322`）。同级告警不改标题。
 - 保存更新时，非新建 incident 追加 `WHERE status IN ('open','triaged')`；命中 0 行返回 `errIncidentClosed` 触发整批重试（`server/internal/correlate/engine.go:307-329`）。新 incident 的 `graph` 先写空对象，再随本批 `graphs[incID]` 写回（`server/internal/correlate/engine.go:209-212`、`server/internal/correlate/engine.go:307`）。
 - 写回顺序：先更新告警 `incident_id`，再记 `evidence_at`/`urgent_at`，保证研判按"证据时刻晚于取上下文时刻"能认出没看过的新证据（`server/internal/correlate/engine.go:298-316`）。

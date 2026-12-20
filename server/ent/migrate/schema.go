@@ -1476,6 +1476,31 @@ var (
 			},
 		},
 	}
+	// IntelAllowsColumns holds the columns for the "intel_allows" table.
+	IntelAllowsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "created_by", Type: field.TypeString, Default: ""},
+		{Name: "kind", Type: field.TypeEnum, Enums: []string{"ip", "domain"}},
+		{Name: "value", Type: field.TypeString},
+		{Name: "reason", Type: field.TypeString, Size: 2147483647},
+		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
+		{Name: "matched_count", Type: field.TypeInt, Default: 0},
+		{Name: "last_matched_at", Type: field.TypeTime, Nullable: true},
+	}
+	// IntelAllowsTable holds the schema information for the "intel_allows" table.
+	IntelAllowsTable = &schema.Table{
+		Name:       "intel_allows",
+		Columns:    IntelAllowsColumns,
+		PrimaryKey: []*schema.Column{IntelAllowsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "intelallow_kind_value",
+				Unique:  true,
+				Columns: []*schema.Column{IntelAllowsColumns[3], IntelAllowsColumns[4]},
+			},
+		},
+	}
 	// IntentsColumns holds the columns for the "intents" table.
 	IntentsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -2225,6 +2250,7 @@ var (
 		IntegrationSubscriptionsTable,
 		IntegrationTokensTable,
 		IntelsTable,
+		IntelAllowsTable,
 		IntentsTable,
 		MemoriesTable,
 		ProcessBaselinesTable,

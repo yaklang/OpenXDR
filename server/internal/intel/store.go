@@ -8,6 +8,7 @@ package intel
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/netip"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/intelallow"
 	"openxdr/server/internal/sigma"
 )
 
@@ -43,12 +45,22 @@ type entry struct {
 	expires  *time.Time
 }
 
+// allowNet 情报白名单里的一个网段
+type allowNet struct {
+	prefix netip.Prefix
+	entry
+}
+
 type Store struct {
 	db       *ent.Client
 	reload   time.Duration
 	mu       sync.RWMutex
 	byKey    map[string]entry // kind + ":" + value
 	counters map[uuid.UUID]*counter
+	// 情报白名单：网段与域名（含子域）；挡掉的命中单独计数，回写到白名单条目上
+	allowNets     []allowNet
+	allowDomains  map[string]entry
+	allowCounters map[uuid.UUID]*counter
 }
 
 type counter struct {
@@ -58,10 +70,12 @@ type counter struct {
 
 func New(db *ent.Client, reload time.Duration) *Store {
 	return &Store{
-		db:       db,
-		reload:   reload,
-		byKey:    map[string]entry{},
-		counters: map[uuid.UUID]*counter{},
+		db:            db,
+		reload:        reload,
+		byKey:         map[string]entry{},
+		counters:      map[uuid.UUID]*counter{},
+		allowDomains:  map[string]entry{},
+		allowCounters: map[uuid.UUID]*counter{},
 	}
 }
 
@@ -90,6 +104,21 @@ func (s *Store) Reload(ctx context.Context) {
 		slog.Error("加载威胁情报失败", "err", err)
 		return
 	}
+	allows, err := s.db.IntelAllow.Query().All(ctx)
+	if err != nil {
+		slog.Error("加载情报白名单失败", "err", err)
+		return
+	}
+	var nets []allowNet
+	domains := map[string]entry{}
+	for _, a := range allows {
+		e := entry{id: a.ID, expires: a.ExpiresAt}
+		if a.Kind == intelallow.KindDomain {
+			domains[a.Value] = e
+		} else if p, err := netip.ParsePrefix(a.Value); err == nil {
+			nets = append(nets, allowNet{p, e})
+		}
+	}
 	index := make(map[string]entry, len(rows))
 	for _, r := range rows {
 		index[string(r.Kind)+":"+strings.ToLower(r.Value)] = entry{
@@ -100,6 +129,7 @@ func (s *Store) Reload(ctx context.Context) {
 	}
 	s.mu.Lock()
 	s.byKey = index
+	s.allowNets, s.allowDomains = nets, domains
 	s.mu.Unlock()
 }
 
@@ -116,49 +146,98 @@ func (s *Store) Match(raw map[string]any, now time.Time) []Hit {
 	c.walk("", raw)
 
 	var hits []Hit
-	seen := map[string]bool{}
-	try := func(kind, value string) {
+	// 放行与命中分开去重：同一事件里 a.evil.com 在白名单、b.evil.com 不在，evil.com 的情报仍要出告警
+	seen, allowed := map[string]bool{}, map[string]bool{}
+	// allow 非空表示这个值在白名单里：撞上情报也不出告警，记到白名单条目上
+	try := func(kind, value string, allow uuid.UUID) {
 		key := kind + ":" + value
-		if seen[key] {
+		if seen[key] || (allow != uuid.Nil && allowed[key]) {
 			return
 		}
-		seen[key] = true
 		s.mu.RLock()
 		e, ok := s.byKey[key]
 		s.mu.RUnlock()
-		if !ok || (e.expires != nil && now.After(*e.expires)) {
+		if !ok || e.expired(now) {
 			return
 		}
-		s.hit(e.id, now)
+		if allow != uuid.Nil {
+			allowed[key] = true
+			s.bump(s.allowCounters, allow, now)
+			return
+		}
+		seen[key] = true
+		s.bump(s.counters, e.id, now)
 		hits = append(hits, Hit{RuleID: "intel:" + key, Severity: e.severity})
 	}
 
 	for _, v := range c.ips {
-		try("ip", v)
+		try("ip", v, s.allowedIP(v, now))
 	}
 	for _, v := range c.domains {
+		allow := s.allowedDomain(v, now)
 		// 情报常给根域，事件里是子域：evil.com 要能撞上 a.b.evil.com
-		for d := v; d != ""; {
-			try("domain", d)
-			i := strings.IndexByte(d, '.')
-			if i < 0 {
-				break
-			}
-			d = d[i+1:]
+		for d := range suffixes(v) {
+			try("domain", d, allow)
 		}
 	}
 	for _, v := range c.hashes {
-		try("hash", v)
+		try("hash", v, uuid.Nil)
 	}
 	return hits
 }
 
-func (s *Store) hit(id uuid.UUID, now time.Time) {
+func (e entry) expired(now time.Time) bool { return e.expires != nil && now.After(*e.expires) }
+
+// suffixes 域名自身及各级父域：a.b.evil.com → a.b.evil.com、b.evil.com、evil.com、com
+func suffixes(d string) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		for d != "" {
+			if !yield(d) {
+				return
+			}
+			i := strings.IndexByte(d, '.')
+			if i < 0 {
+				return
+			}
+			d = d[i+1:]
+		}
+	}
+}
+
+// allowedIP 地址落在哪条未到期的白名单网段里；不在返回零值
+func (s *Store) allowedIP(v string, now time.Time) uuid.UUID {
+	addr, err := netip.ParseAddr(v)
+	if err != nil {
+		return uuid.Nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, n := range s.allowNets {
+		if n.prefix.Contains(addr) && !n.expired(now) {
+			return n.id
+		}
+	}
+	return uuid.Nil
+}
+
+// allowedDomain 域名本身或某级父域在白名单里（未到期）；不在返回零值
+func (s *Store) allowedDomain(v string, now time.Time) uuid.UUID {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for d := range suffixes(v) {
+		if e, ok := s.allowDomains[d]; ok && !e.expired(now) {
+			return e.id
+		}
+	}
+	return uuid.Nil
+}
+
+func (s *Store) bump(m map[uuid.UUID]*counter, id uuid.UUID, now time.Time) {
 	s.mu.Lock()
-	c, ok := s.counters[id]
+	c, ok := m[id]
 	if !ok {
 		c = &counter{}
-		s.counters[id] = c
+		m[id] = c
 	}
 	c.hits++
 	c.last = now
@@ -167,8 +246,8 @@ func (s *Store) hit(id uuid.UUID, now time.Time) {
 
 func (s *Store) flush(ctx context.Context) {
 	s.mu.Lock()
-	pending := s.counters
-	s.counters = map[uuid.UUID]*counter{}
+	pending, allowed := s.counters, s.allowCounters
+	s.counters, s.allowCounters = map[uuid.UUID]*counter{}, map[uuid.UUID]*counter{}
 	s.mu.Unlock()
 
 	for id, c := range pending {
@@ -179,6 +258,38 @@ func (s *Store) flush(ctx context.Context) {
 			slog.Warn("回写情报命中数失败", "intel", id, "err", err)
 		}
 	}
+	// 白名单条目可能刚被删掉，找不到不算错
+	for id, c := range allowed {
+		err := s.db.IntelAllow.UpdateOneID(id).AddMatchedCount(c.hits).SetLastMatchedAt(c.last).Exec(ctx)
+		if err != nil && !ent.IsNotFound(err) {
+			slog.Warn("回写情报白名单命中数失败", "allow", id, "err", err)
+		}
+	}
+}
+
+// ParseAllow 规范化白名单取值：IP 与网段存成网段（单个地址 /32、/128），域名小写、去尾点和开头的 *.。
+// 放得太宽等于关掉整类情报，拒绝：IPv4 网段短于 /8、IPv6 短于 /16、只有一级的域名。
+func ParseAllow(raw string) (kind, value string, err error) {
+	v := strings.TrimSpace(raw)
+	if p, perr := netip.ParsePrefix(v); perr == nil {
+		least := 16
+		if p.Addr().Is4() {
+			least = 8
+		}
+		if p.Bits() < least {
+			return "", "", errors.New("网段太宽：IPv4 至少 /8，IPv6 至少 /16")
+		}
+		return "ip", p.Masked().String(), nil
+	}
+	if a, aerr := netip.ParseAddr(v); aerr == nil {
+		a = a.Unmap()
+		return "ip", netip.PrefixFrom(a, a.BitLen()).String(), nil
+	}
+	d := strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(v), "."), "*.")
+	if len(d) > 253 || !strings.Contains(d, ".") || strings.Trim(d, "abcdefghijklmnopqrstuvwxyz0123456789-.") != "" || strings.Contains(d, "..") || strings.HasPrefix(d, ".") {
+		return "", "", errors.New("只接受 IP、网段（CIDR）或至少两级的域名")
+	}
+	return "domain", d, nil
 }
 
 // collector 递归收集事件体里可与情报碰撞的值，按键名分类。

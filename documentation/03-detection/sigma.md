@@ -298,7 +298,7 @@ CI 关卡（`.github/workflows/ci.yml:143-149`）：`go run ./cmd/sigmacheck --s
 | `server/internal/api/attack.go` | `GET /api/attack` 覆盖矩阵 |
 | `server/internal/api/customrules.go` | `/api/custom-rules` 增删改查、草稿检查、保存后重载 |
 | `server/internal/api/customrules_import.go` | 批量导入、批量启停/删除、`PUT /api/rules/{id}/enabled`、`ruleLocked` |
-| `server/internal/api/api.go:155-156` | `mapRules`、`mapAttack` 注册 |
+| `server/internal/api/api.go:156-157` | `mapRules`、`mapAttack` 注册 |
 | `server/internal/suppress/builtin.go` | 内置良性链加载校验（`LoadBuiltinDir`）、闸门（`BuiltinAllowedRule`）、启动同步（`SyncBuiltins`） |
 | `server/internal/containment/signals.go:47-49` | 自主响应快路径依赖的 Sigma 规则清单（不可禁用） |
 | `server/cmd/sigmacheck/main.go` | 规则兼容率、按 class 分布、失败原因、吞吐、良性链校验 |

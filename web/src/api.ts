@@ -1558,6 +1558,24 @@ export async function deleteIntel(id: string): Promise<void> {
   if (!r.ok) await fail(r)
 }
 
+// 情报白名单：这些 IP、网段、域名撞上任何情报都不出告警，挡掉的次数计在 matchedCount
+export interface IntelAllowRow {
+  id: string
+  createdAt: string
+  createdBy: string
+  kind: 'ip' | 'domain'
+  value: string
+  reason: string
+  expiresAt: string | null
+  matchedCount: number
+  lastMatchedAt: string | null
+}
+
+export const fetchIntelAllowlist = () => get<IntelAllowRow[]>('/api/intel/allowlist')
+export const addIntelAllow = async (body: { value: string; reason: string; expiresInDays: number }): Promise<IntelAllowRow> =>
+  (await send('POST', '/api/intel/allowlist', body)).json()
+export const deleteIntelAllow = (id: string) => send('DELETE', `/api/intel/allowlist/${id}`)
+
 export interface UserRow {
   id: string
   createdAt: string

@@ -135,6 +135,9 @@ type IntegrationToken func(*sql.Selector)
 // Intel is the predicate function for intel builders.
 type Intel func(*sql.Selector)
 
+// IntelAllow is the predicate function for intelallow builders.
+type IntelAllow func(*sql.Selector)
+
 // Intent is the predicate function for intent builders.
 type Intent func(*sql.Selector)
 

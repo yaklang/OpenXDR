@@ -138,7 +138,7 @@
 - 事件先落库，再对 `Raw` 解析为 map 并注入 actor（`sigma.WithActor(raw, e.Username)`）（`server/internal/ingest/processor.go:244-248`）。
 - 配置了时序规则时，`snapshot.EvaluateBase` 求值基础规则，再叠加 `sigma.Overlay.EvaluateCustom`；时序候选由 `snapshot.CandidateRules` + `snapshot.Observe` 在同一事务内记录（`server/internal/ingest/processor.go:249-268`）。被禁用的内置规则在时序拿到完整命中后才由 `DropDisabled` 去掉（`server/internal/ingest/processor.go:269-272`）。
 - 未配置时序规则时直接调用 `p.Rules.Evaluate`（`server/internal/ingest/processor.go:255-257`）。
-- 情报：`intel.Detections(baseHits, p.Intel.Match(raw, e.Timestamp))` 把 Sigma 命中（`Hit{RuleID, Severity}`）与情报命中合并为有序命中序列（`server/internal/ingest/processor.go:273`、`server/internal/intel/store.go:24-35`）。情报命中的规则 ID 为 `intel:<kind>:<value>`（kind 为 `ip` / `domain` / `hash`）（`server/internal/intel/store.go:133`）；`sigma.TitleOf` 对无规则文件的情报 ID 生成可读标题（`server/internal/sigma/engine.go:782-800`）。
+- 情报：`intel.Detections(baseHits, p.Intel.Match(raw, e.Timestamp))` 把 Sigma 命中（`Hit{RuleID, Severity}`）与情报命中合并为有序命中序列（`server/internal/ingest/processor.go:273`、`server/internal/intel/store.go:26-37`）。情报命中的规则 ID 为 `intel:<kind>:<value>`（kind 为 `ip` / `domain` / `hash`）（`server/internal/intel/store.go:170`）；`sigma.TitleOf` 对无规则文件的情报 ID 生成可读标题（`server/internal/sigma/engine.go:782-800`）。 落在情报白名单（IP 网段或域名及其子域，`server/internal/intel/store.go:208`）里的值撞上情报不出命中，只累加白名单条目的计数，见 [部署与使用手册](../deployment.md#32-内置-ioc-与订阅源)。
 - Suricata 派生的 `external *intel.Hit` 直接追加到命中序列（`server/internal/ingest/processor.go:274-276`）。
 - 自定义规则：`startCustomRules` 构造 `sigma.Overlay{Base: base}` 与 `customrule.Loader`，读库失败先只用规则目录，按 `RULES_RELOAD_SECONDS` 周期热加载（`server/main.go:914-923`）。详见 [Sigma 规则引擎](sigma.md)。
 
@@ -196,7 +196,7 @@
 | `xdr:new-ssh-key` | 4 | `server/internal/sshkeys/sshkeys.go:624` | sshkeys | 已有盘点基线的资产新增 SSH 授权钥匙 |
 | `temporal:<rule-id>` | 规则 YAML `level` | `server/internal/ingest/temporal_alert.go:22` | 时序规则（event_count / sequence）命中 |
 | `suricata:<gid>:<sid>` | `5-min(sev,4)` | `server/internal/ingest/suricata.go:57` | Suricata EVE 告警 |
-| `intel:<kind>:<value>` | 情报条目级别 | `server/internal/intel/store.go:133` | IP / 域名 / 文件哈希情报碰撞 |
+| `intel:<kind>:<value>` | 情报条目级别 | `server/internal/intel/store.go:170` | IP / 域名 / 文件哈希情报碰撞 |
 
 `sigma.syntheticTitles` 为上述无规则文件的合成规则登记中文标题（`server/internal/sigma/engine.go:762-772`）；`automation.syntheticWatch` 把它们列入高危例外（`server/internal/automation/automation.go:142-150`）。
 
@@ -252,7 +252,7 @@
 
 ### ManualLock 与人工接管
 
-- `IncidentWork`（`server/ent/schema/incident.go:82-96`）含 `ManualOwner`、`ManualLock`、`Owner`、`Stage` 等；人工接管时 API 设 `Owner="human"`、`ManualOwner=用户名` 并清空结案与重试字段（`server/internal/api/api.go:421`）。
+- `IncidentWork`（`server/ent/schema/incident.go:82-96`）含 `ManualOwner`、`ManualLock`、`Owner`、`Stage` 等；人工接管时 API 设 `Owner="human"`、`ManualOwner=用户名` 并清空结案与重试字段（`server/internal/api/api.go:422`）。
 - `ManualLock` 为真时，Copilot 自动覆写研判结论返回 `ErrManualLocked`（`server/internal/triage/followup.go:26-27`、`server/internal/triage/followup.go:228-229`）；异步增强跳过锁定事件（`server/internal/triage/enrichment.go:136`）。
 - 自动结案复核 `manuallyHeld`：`ManualLock`、`ManualOwner` 非空、或 `Owner=="human" && Stage!="escalated"` 均视为人工接管，禁止自动结案（`server/internal/closurereview/contained.go:55-57`）。详见 [复核与自动结案](closure.md)。
 

@@ -49,6 +49,7 @@ import (
 	"openxdr/server/ent/integrationsubscription"
 	"openxdr/server/ent/integrationtoken"
 	"openxdr/server/ent/intel"
+	"openxdr/server/ent/intelallow"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
@@ -135,6 +136,7 @@ const (
 	TypeIntegrationSubscription = "IntegrationSubscription"
 	TypeIntegrationToken        = "IntegrationToken"
 	TypeIntel                   = "Intel"
+	TypeIntelAllow              = "IntelAllow"
 	TypeIntent                  = "Intent"
 	TypeMemory                  = "Memory"
 	TypeProcessBaseline         = "ProcessBaseline"
@@ -44904,6 +44906,793 @@ func (m *IntelMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *IntelMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown Intel edge %s", name)
+}
+
+// IntelAllowMutation represents an operation that mutates the IntelAllow nodes in the graph.
+type IntelAllowMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *uuid.UUID
+	created_at       *time.Time
+	created_by       *string
+	kind             *intelallow.Kind
+	value            *string
+	reason           *string
+	expires_at       *time.Time
+	matched_count    *int
+	addmatched_count *int
+	last_matched_at  *time.Time
+	clearedFields    map[string]struct{}
+	done             bool
+	oldValue         func(context.Context) (*IntelAllow, error)
+	predicates       []predicate.IntelAllow
+}
+
+var _ ent.Mutation = (*IntelAllowMutation)(nil)
+
+// intelallowOption allows management of the mutation configuration using functional options.
+type intelallowOption func(*IntelAllowMutation)
+
+// newIntelAllowMutation creates new mutation for the IntelAllow entity.
+func newIntelAllowMutation(c config, op Op, opts ...intelallowOption) *IntelAllowMutation {
+	m := &IntelAllowMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeIntelAllow,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withIntelAllowID sets the ID field of the mutation.
+func withIntelAllowID(id uuid.UUID) intelallowOption {
+	return func(m *IntelAllowMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *IntelAllow
+		)
+		m.oldValue = func(ctx context.Context) (*IntelAllow, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().IntelAllow.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withIntelAllow sets the old IntelAllow of the mutation.
+func withIntelAllow(node *IntelAllow) intelallowOption {
+	return func(m *IntelAllowMutation) {
+		m.oldValue = func(context.Context) (*IntelAllow, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m IntelAllowMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m IntelAllowMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of IntelAllow entities.
+func (m *IntelAllowMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *IntelAllowMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *IntelAllowMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().IntelAllow.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *IntelAllowMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *IntelAllowMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the IntelAllow entity.
+// If the IntelAllow object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IntelAllowMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *IntelAllowMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetCreatedBy sets the "created_by" field.
+func (m *IntelAllowMutation) SetCreatedBy(s string) {
+	m.created_by = &s
+}
+
+// CreatedBy returns the value of the "created_by" field in the mutation.
+func (m *IntelAllowMutation) CreatedBy() (r string, exists bool) {
+	v := m.created_by
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedBy returns the old "created_by" field's value of the IntelAllow entity.
+// If the IntelAllow object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IntelAllowMutation) OldCreatedBy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedBy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedBy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedBy: %w", err)
+	}
+	return oldValue.CreatedBy, nil
+}
+
+// ResetCreatedBy resets all changes to the "created_by" field.
+func (m *IntelAllowMutation) ResetCreatedBy() {
+	m.created_by = nil
+}
+
+// SetKind sets the "kind" field.
+func (m *IntelAllowMutation) SetKind(i intelallow.Kind) {
+	m.kind = &i
+}
+
+// Kind returns the value of the "kind" field in the mutation.
+func (m *IntelAllowMutation) Kind() (r intelallow.Kind, exists bool) {
+	v := m.kind
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKind returns the old "kind" field's value of the IntelAllow entity.
+// If the IntelAllow object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IntelAllowMutation) OldKind(ctx context.Context) (v intelallow.Kind, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKind is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKind requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKind: %w", err)
+	}
+	return oldValue.Kind, nil
+}
+
+// ResetKind resets all changes to the "kind" field.
+func (m *IntelAllowMutation) ResetKind() {
+	m.kind = nil
+}
+
+// SetValue sets the "value" field.
+func (m *IntelAllowMutation) SetValue(s string) {
+	m.value = &s
+}
+
+// Value returns the value of the "value" field in the mutation.
+func (m *IntelAllowMutation) Value() (r string, exists bool) {
+	v := m.value
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldValue returns the old "value" field's value of the IntelAllow entity.
+// If the IntelAllow object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IntelAllowMutation) OldValue(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldValue is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldValue requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldValue: %w", err)
+	}
+	return oldValue.Value, nil
+}
+
+// ResetValue resets all changes to the "value" field.
+func (m *IntelAllowMutation) ResetValue() {
+	m.value = nil
+}
+
+// SetReason sets the "reason" field.
+func (m *IntelAllowMutation) SetReason(s string) {
+	m.reason = &s
+}
+
+// Reason returns the value of the "reason" field in the mutation.
+func (m *IntelAllowMutation) Reason() (r string, exists bool) {
+	v := m.reason
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReason returns the old "reason" field's value of the IntelAllow entity.
+// If the IntelAllow object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IntelAllowMutation) OldReason(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReason is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReason requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReason: %w", err)
+	}
+	return oldValue.Reason, nil
+}
+
+// ResetReason resets all changes to the "reason" field.
+func (m *IntelAllowMutation) ResetReason() {
+	m.reason = nil
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (m *IntelAllowMutation) SetExpiresAt(t time.Time) {
+	m.expires_at = &t
+}
+
+// ExpiresAt returns the value of the "expires_at" field in the mutation.
+func (m *IntelAllowMutation) ExpiresAt() (r time.Time, exists bool) {
+	v := m.expires_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExpiresAt returns the old "expires_at" field's value of the IntelAllow entity.
+// If the IntelAllow object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IntelAllowMutation) OldExpiresAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExpiresAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExpiresAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExpiresAt: %w", err)
+	}
+	return oldValue.ExpiresAt, nil
+}
+
+// ClearExpiresAt clears the value of the "expires_at" field.
+func (m *IntelAllowMutation) ClearExpiresAt() {
+	m.expires_at = nil
+	m.clearedFields[intelallow.FieldExpiresAt] = struct{}{}
+}
+
+// ExpiresAtCleared returns if the "expires_at" field was cleared in this mutation.
+func (m *IntelAllowMutation) ExpiresAtCleared() bool {
+	_, ok := m.clearedFields[intelallow.FieldExpiresAt]
+	return ok
+}
+
+// ResetExpiresAt resets all changes to the "expires_at" field.
+func (m *IntelAllowMutation) ResetExpiresAt() {
+	m.expires_at = nil
+	delete(m.clearedFields, intelallow.FieldExpiresAt)
+}
+
+// SetMatchedCount sets the "matched_count" field.
+func (m *IntelAllowMutation) SetMatchedCount(i int) {
+	m.matched_count = &i
+	m.addmatched_count = nil
+}
+
+// MatchedCount returns the value of the "matched_count" field in the mutation.
+func (m *IntelAllowMutation) MatchedCount() (r int, exists bool) {
+	v := m.matched_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMatchedCount returns the old "matched_count" field's value of the IntelAllow entity.
+// If the IntelAllow object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IntelAllowMutation) OldMatchedCount(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMatchedCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMatchedCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMatchedCount: %w", err)
+	}
+	return oldValue.MatchedCount, nil
+}
+
+// AddMatchedCount adds i to the "matched_count" field.
+func (m *IntelAllowMutation) AddMatchedCount(i int) {
+	if m.addmatched_count != nil {
+		*m.addmatched_count += i
+	} else {
+		m.addmatched_count = &i
+	}
+}
+
+// AddedMatchedCount returns the value that was added to the "matched_count" field in this mutation.
+func (m *IntelAllowMutation) AddedMatchedCount() (r int, exists bool) {
+	v := m.addmatched_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetMatchedCount resets all changes to the "matched_count" field.
+func (m *IntelAllowMutation) ResetMatchedCount() {
+	m.matched_count = nil
+	m.addmatched_count = nil
+}
+
+// SetLastMatchedAt sets the "last_matched_at" field.
+func (m *IntelAllowMutation) SetLastMatchedAt(t time.Time) {
+	m.last_matched_at = &t
+}
+
+// LastMatchedAt returns the value of the "last_matched_at" field in the mutation.
+func (m *IntelAllowMutation) LastMatchedAt() (r time.Time, exists bool) {
+	v := m.last_matched_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastMatchedAt returns the old "last_matched_at" field's value of the IntelAllow entity.
+// If the IntelAllow object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IntelAllowMutation) OldLastMatchedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastMatchedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastMatchedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastMatchedAt: %w", err)
+	}
+	return oldValue.LastMatchedAt, nil
+}
+
+// ClearLastMatchedAt clears the value of the "last_matched_at" field.
+func (m *IntelAllowMutation) ClearLastMatchedAt() {
+	m.last_matched_at = nil
+	m.clearedFields[intelallow.FieldLastMatchedAt] = struct{}{}
+}
+
+// LastMatchedAtCleared returns if the "last_matched_at" field was cleared in this mutation.
+func (m *IntelAllowMutation) LastMatchedAtCleared() bool {
+	_, ok := m.clearedFields[intelallow.FieldLastMatchedAt]
+	return ok
+}
+
+// ResetLastMatchedAt resets all changes to the "last_matched_at" field.
+func (m *IntelAllowMutation) ResetLastMatchedAt() {
+	m.last_matched_at = nil
+	delete(m.clearedFields, intelallow.FieldLastMatchedAt)
+}
+
+// Where appends a list predicates to the IntelAllowMutation builder.
+func (m *IntelAllowMutation) Where(ps ...predicate.IntelAllow) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the IntelAllowMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *IntelAllowMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.IntelAllow, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *IntelAllowMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *IntelAllowMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (IntelAllow).
+func (m *IntelAllowMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *IntelAllowMutation) Fields() []string {
+	fields := make([]string, 0, 8)
+	if m.created_at != nil {
+		fields = append(fields, intelallow.FieldCreatedAt)
+	}
+	if m.created_by != nil {
+		fields = append(fields, intelallow.FieldCreatedBy)
+	}
+	if m.kind != nil {
+		fields = append(fields, intelallow.FieldKind)
+	}
+	if m.value != nil {
+		fields = append(fields, intelallow.FieldValue)
+	}
+	if m.reason != nil {
+		fields = append(fields, intelallow.FieldReason)
+	}
+	if m.expires_at != nil {
+		fields = append(fields, intelallow.FieldExpiresAt)
+	}
+	if m.matched_count != nil {
+		fields = append(fields, intelallow.FieldMatchedCount)
+	}
+	if m.last_matched_at != nil {
+		fields = append(fields, intelallow.FieldLastMatchedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *IntelAllowMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case intelallow.FieldCreatedAt:
+		return m.CreatedAt()
+	case intelallow.FieldCreatedBy:
+		return m.CreatedBy()
+	case intelallow.FieldKind:
+		return m.Kind()
+	case intelallow.FieldValue:
+		return m.Value()
+	case intelallow.FieldReason:
+		return m.Reason()
+	case intelallow.FieldExpiresAt:
+		return m.ExpiresAt()
+	case intelallow.FieldMatchedCount:
+		return m.MatchedCount()
+	case intelallow.FieldLastMatchedAt:
+		return m.LastMatchedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *IntelAllowMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case intelallow.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case intelallow.FieldCreatedBy:
+		return m.OldCreatedBy(ctx)
+	case intelallow.FieldKind:
+		return m.OldKind(ctx)
+	case intelallow.FieldValue:
+		return m.OldValue(ctx)
+	case intelallow.FieldReason:
+		return m.OldReason(ctx)
+	case intelallow.FieldExpiresAt:
+		return m.OldExpiresAt(ctx)
+	case intelallow.FieldMatchedCount:
+		return m.OldMatchedCount(ctx)
+	case intelallow.FieldLastMatchedAt:
+		return m.OldLastMatchedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown IntelAllow field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *IntelAllowMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case intelallow.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case intelallow.FieldCreatedBy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedBy(v)
+		return nil
+	case intelallow.FieldKind:
+		v, ok := value.(intelallow.Kind)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKind(v)
+		return nil
+	case intelallow.FieldValue:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetValue(v)
+		return nil
+	case intelallow.FieldReason:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReason(v)
+		return nil
+	case intelallow.FieldExpiresAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExpiresAt(v)
+		return nil
+	case intelallow.FieldMatchedCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMatchedCount(v)
+		return nil
+	case intelallow.FieldLastMatchedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastMatchedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown IntelAllow field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *IntelAllowMutation) AddedFields() []string {
+	var fields []string
+	if m.addmatched_count != nil {
+		fields = append(fields, intelallow.FieldMatchedCount)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *IntelAllowMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case intelallow.FieldMatchedCount:
+		return m.AddedMatchedCount()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *IntelAllowMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case intelallow.FieldMatchedCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMatchedCount(v)
+		return nil
+	}
+	return fmt.Errorf("unknown IntelAllow numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *IntelAllowMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(intelallow.FieldExpiresAt) {
+		fields = append(fields, intelallow.FieldExpiresAt)
+	}
+	if m.FieldCleared(intelallow.FieldLastMatchedAt) {
+		fields = append(fields, intelallow.FieldLastMatchedAt)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *IntelAllowMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *IntelAllowMutation) ClearField(name string) error {
+	switch name {
+	case intelallow.FieldExpiresAt:
+		m.ClearExpiresAt()
+		return nil
+	case intelallow.FieldLastMatchedAt:
+		m.ClearLastMatchedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown IntelAllow nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *IntelAllowMutation) ResetField(name string) error {
+	switch name {
+	case intelallow.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case intelallow.FieldCreatedBy:
+		m.ResetCreatedBy()
+		return nil
+	case intelallow.FieldKind:
+		m.ResetKind()
+		return nil
+	case intelallow.FieldValue:
+		m.ResetValue()
+		return nil
+	case intelallow.FieldReason:
+		m.ResetReason()
+		return nil
+	case intelallow.FieldExpiresAt:
+		m.ResetExpiresAt()
+		return nil
+	case intelallow.FieldMatchedCount:
+		m.ResetMatchedCount()
+		return nil
+	case intelallow.FieldLastMatchedAt:
+		m.ResetLastMatchedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown IntelAllow field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *IntelAllowMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *IntelAllowMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *IntelAllowMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *IntelAllowMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *IntelAllowMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *IntelAllowMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *IntelAllowMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown IntelAllow unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *IntelAllowMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown IntelAllow edge %s", name)
 }
 
 // IntentMutation represents an operation that mutates the Intent nodes in the graph.
