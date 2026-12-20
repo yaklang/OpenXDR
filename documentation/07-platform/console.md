@@ -88,7 +88,7 @@ main.tsx
 | 检测配置 | `navGroupDetect` | `/rules`（`d`）、`/suppressions`、`/trusted-sources`、`/intel` | 全部用户 |
 | 系统管理 | `navGroupSystem` | `/settings`、`/integrations`、`/users`、`/groups`、`/audit` | 仅全局 `admin`（`web/src/app/nav.tsx:66-75`） |
 
-分组中文名见 `web/src/i18n.tsx:724-733`、`web/src/i18n.tsx:890`、`web/src/i18n.tsx:2017`（英文对应 `web/src/i18n.tsx:3825` 起：`navGroupOps`/`navGroupAuto`/`navGroupDetect`；`navGroupSystem` 在 `web/src/i18n.tsx:3990`，`navGroupAssets` 在 `web/src/i18n.tsx:5096`）。`crumbsOf()` 用路径第一段反查分组与页面，供顶栏面包屑、页面面包屑和文档标题共用（`web/src/app/nav.tsx:79-88`）。
+分组中文名见 `web/src/i18n.tsx:724-733`、`web/src/i18n.tsx:890`、`web/src/i18n.tsx:2018`（英文对应 `web/src/i18n.tsx:3826` 起：`navGroupOps`/`navGroupAuto`/`navGroupDetect`；`navGroupSystem` 在 `web/src/i18n.tsx:3991`，`navGroupAssets` 在 `web/src/i18n.tsx:5098`）。`crumbsOf()` 用路径第一段反查分组与页面，供顶栏面包屑、页面面包屑和文档标题共用（`web/src/app/nav.tsx:79-88`）。
 
 侧栏还承载三块运行信息：菜单待办计数、检测态势卡、账号菜单。计数与总览共用同一份查询缓存（`web/src/app/Layout.tsx:28-51`）：`/incidents` 用 `stats.reviewIncidents`（30s 轮询）、`/findings` 用 open 总数（60s）、`/approvals` 用 pending 数（仅组 admin，10s）、`/suppressions` 用 `status === 'proposed'`（60s）、`/control` 用 open 问题数（60s）、`/reports` 用未读且 `level !== 'ok'` 的报告数（30s）。检测态势卡展示待复核数与 `assetsOnline/assetsTotal`、24 小时告警数（`web/src/app/Layout.tsx:448-465`）。浏览器标签页标题带待复核数：`(n) 页面 · OpenXDR`（`web/src/app/Layout.tsx:220-226`）。
 
@@ -188,9 +188,9 @@ main.tsx
 
 `web/src/i18n.tsx` 是自制轻量字典（6170 行）：
 
-- 中文词典 `zh`（`web/src/i18n.tsx:4`）与英文词典 `en`（`web/src/i18n.tsx:3107`）；`MsgKey = keyof typeof zh`（`web/src/i18n.tsx:3105`），英文以 `satisfies Record<MsgKey, string>` 约束（`web/src/i18n.tsx:6178`），**缺键或多余键编译不过**。新增可见文案必须中英文同时维护（`web/README.md:23`）。
-- `I18nProvider` 默认 `zh`，仅当 `localStorage['locale'] === 'en'` 用 `en`（`web/src/i18n.tsx:6191-6197`）；切换同步写 `localStorage['locale']` 与 `document.documentElement.lang`（`zh-CN` / `en`，`web/src/i18n.tsx:6193-6196`）。
-- `t(key, vars?)` 取当前词典，`{name}` 占位符按 `vars` 顺序替换（`web/src/i18n.tsx:6198-6202`）；页面通过 `useI18n()` 获取 `locale/setLocale/t`（`web/src/i18n.tsx:6206`）。键名按功能前缀分组（`nav*`、`incident*`、`finding*`、`copilot*`、`shell*`、`iso*` 等）。
+- 中文词典 `zh`（`web/src/i18n.tsx:4`）与英文词典 `en`（`web/src/i18n.tsx:3108`）；`MsgKey = keyof typeof zh`（`web/src/i18n.tsx:3106`），英文以 `satisfies Record<MsgKey, string>` 约束（`web/src/i18n.tsx:6180`），**缺键或多余键编译不过**。新增可见文案必须中英文同时维护（`web/README.md:23`）。
+- `I18nProvider` 默认 `zh`，仅当 `localStorage['locale'] === 'en'` 用 `en`（`web/src/i18n.tsx:6193-6199`）；切换同步写 `localStorage['locale']` 与 `document.documentElement.lang`（`zh-CN` / `en`，`web/src/i18n.tsx:6195-6198`）。
+- `t(key, vars?)` 取当前词典，`{name}` 占位符按 `vars` 顺序替换（`web/src/i18n.tsx:6200-6204`）；页面通过 `useI18n()` 获取 `locale/setLocale/t`（`web/src/i18n.tsx:6208`）。键名按功能前缀分组（`nav*`、`incident*`、`finding*`、`copilot*`、`shell*`、`iso*` 等）。
 - 语言切换入口在顶栏、账号菜单、命令面板、登录页与欢迎页；欢迎页文案另在 `web/src/welcome/copy.ts` 中按 locale 维护，协议正文在 `AGREEMENT`（`web/src/welcome/copy.ts:109-113`）。少数服务端原始文本（如数据源括号中的采集端）在英文界面可能保留中文，见 `web/src/pages/RulesPage.tsx:21`。
 
 ## 7. 首次引导与欢迎流程
@@ -266,7 +266,7 @@ main.tsx
 - **运维待办**（`web/src/pages/FindingsPage.tsx`）：批量勾选条件为「有处置权限」或「待处理且可对话」；批量条按选中项状态给出 标记已解决/已忽略（仅 open 且有权限）、重开（仅已关闭且有权限）、交接 AI 助手（仅 open 且同组 ≤10 条）（`web/src/pages/FindingsPage.tsx:193-198`、`web/src/pages/FindingsPage.tsx:263-295`）；`changeBatch` 调 `POST /api/findings/batch-status`，成功后提示 `affected` 数、清空选择并刷新列表（`web/src/pages/FindingsPage.tsx:163-180`）；翻页/改筛选清空选择（`web/src/pages/FindingsPage.tsx:182`）；批量操作经 `ResolveModal` 收集备注（`web/src/pages/FindingsPage.tsx:347-360`）。
 - **自定义规则**（`web/src/components/CustomRules.tsx`）：筛选 `q/severity/class/platform/state`（含「未标平台」`__none__` 与「加载失败」`broken`），筛选变化清空已选（`web/src/components/CustomRules.tsx:70`、`web/src/components/CustomRules.tsx:88`、`web/src/components/CustomRules.tsx:210-226`）；admin 批量条支持「全选当前筛选结果」、启用/禁用/删除（经 `POST /api/custom-rules/batch`），跨页保留选择（`web/src/components/CustomRules.tsx:96`、`web/src/components/CustomRules.tsx:144-158`、`web/src/components/CustomRules.tsx:230-248`、`web/src/components/CustomRules.tsx:259`）；导入弹窗接受 `.zip,.yml,.yaml` 多选，含任意 `.zip` 时「导入后启用」默认关闭、仅 YAML 时默认开启（避免大规则包直接生效，`web/src/components/CustomRules.tsx:160-167`、`web/src/components/CustomRules.tsx:320`）；结果按 `unsupportedReasons` 分组折叠展示来源与条数、`errors` 列表与汇总（`web/src/components/CustomRules.tsx:337-396`）。
 - **任务日历**（`web/src/components/TaskCalendar.tsx`、`web/src/pages/TasksPage.tsx`）：列表/日历模式记在 `localStorage['tasksView']`（`web/src/pages/TasksPage.tsx:430-431`、`web/src/pages/TasksPage.tsx:477-489`）；日历默认周视图，可切日/周/月，月视图点某天进日视图；时区取浏览器本地 IANA 时区并作为 `tz` 请求参数（`web/src/components/TaskCalendar.tsx:18`、`web/src/components/TaskCalendar.tsx:280`、`web/src/components/TaskCalendar.tsx:289-290`、`web/src/components/TaskCalendar.tsx:342-348`）；左侧按状态勾选筛选（计数不随勾选变化）并列出未来 6 个计划槽；60 秒刷新；时间网格画维护窗口底色与当前时刻线（`web/src/components/TaskCalendar.tsx:21-24`、`web/src/components/TaskCalendar.tsx:193-200`、`web/src/components/TaskCalendar.tsx:285`、`web/src/components/TaskCalendar.tsx:305`、`web/src/components/TaskCalendar.tsx:314-331`）；点格子打开详情弹窗（含会话记录链接，admin 可立即运行），`truncated` 时提示（`web/src/components/TaskCalendar.tsx:249-275`、`web/src/components/TaskCalendar.tsx:344`）。
-- **抑制列表**：命令行条件为 `cmd_line`/`*.cmd_line` 且操作为 `contains`/`endswith` 时显示红色「可被绕过」标签与迁移提示（新建已不允许，旧数据仍加载生效，见 [抑制与误报](../03-detection/suppress.md)）（`web/src/pages/SuppressionsPage.tsx:28-31`、`web/src/pages/SuppressionsPage.tsx:159`、`web/src/i18n.tsx:1916-1917`）。
+- **抑制列表**：命令行条件为 `cmd_line`/`*.cmd_line` 且操作为 `contains`/`endswith` 时显示红色「可被绕过」标签与迁移提示（新建已不允许，旧数据仍加载生效，见 [抑制与误报](../03-detection/suppress.md)）（`web/src/pages/SuppressionsPage.tsx:28-31`、`web/src/pages/SuppressionsPage.tsx:159`、`web/src/i18n.tsx:1917-1918`）。
 
 ## 9. 构建、nginx 与开发代理
 
