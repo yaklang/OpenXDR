@@ -207,11 +207,11 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
   （`server/internal/findings/work.go:37`）；`Claim` 用 `FOR UPDATE SKIP LOCKED`、优先级 `high/medium/low`、
   `next_check_at`、每次 3 条、租约 30m 且不超过 `RunDeadlineAt`；`Version≥2`、`RepairSpent≥3` 转 `monitoring`、
   有 blocker 转 `blocked`、证据超 1h 标 `EvidenceStale`（`server/internal/findings/work.go:97`、`server/internal/findings/work.go:21`）。
-- 退避：`BlockedDelay` 指数退避 `6h×2^rounds` 上限 72h，外部依赖 ≤12h（`server/internal/findings/work.go:287`）。
+- 退避：`BlockedDelay` 指数退避 `6h×2^rounds` 上限 72h，外部依赖 ≤12h（`server/internal/findings/work.go:287`）；等人或等外部依赖类阻塞（`WaitingBlocker`，`server/internal/findings/capabilities.go:51`）不接受模型自填 `wake_at` 提前唤醒，无阻塞高危待办仍保持 1 小时，`RiskSince` 风险观察仍保持 15 分钟，管理员答复/授权变化/依赖恢复照常立即唤醒。
 - 结案类型 `ResolutionKinds={"repaired","authorized","subsided"}`（`server/internal/findings/work.go:308`、`server/internal/findings/work.go:314`）；
   人工持有待办仅允许只读、多待办需 `finding_id`、`RepairSpent≥RepairBudget` 禁写（`server/internal/agentchat/finding_work.go:71`）。
 - 依赖与唤醒：`EvaluateDependencies`、`DependencyState`、`ValidateDependencies`、`RefreshWake`
-  （`server/internal/findings/wake.go:62`、`server/internal/findings/wake.go:118`、`server/internal/findings/wake.go:162`、`server/internal/findings/wake.go:215`）。
+  （`server/internal/findings/wake.go:67`、`server/internal/findings/wake.go:123`、`server/internal/findings/wake.go:167`、`server/internal/findings/wake.go:220`）。
 
 ### 计划、CAS 与阻塞
 
@@ -220,8 +220,8 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 - 合法阻塞意图：`policy_required`、`maintenance_window_required`、`manual_business_decision`、
   `legacy_decommission_confirm`、`external_dependency`、`permission`、`unsupported`、`cooldown`、`probe_invalid`、
   `action_unsupported`、`budget_exhausted`（`server/internal/findings/plan.go:36`）。
-- 写闸门 `hostWriteGate`：同主机人工阻塞、依赖、冷却、维护窗口阻断写（`server/internal/agentchat/finding_work.go:536`）；
-  重启单元解析 `restartUnits`（`server/internal/agentchat/finding_work.go:605`）。
+- 写闸门 `hostWriteGate`：同主机人工阻塞、依赖、冷却、维护窗口阻断写（`server/internal/agentchat/finding_work.go:539`）；
+  重启单元解析 `restartUnits`（`server/internal/agentchat/finding_work.go:608`）。
 - 风险目标与升级：`disk_root→df -P /`、`memory→free -b`（`server/internal/agentchat/finding_risk.go:25`）；
   风险持续 ≥10 分钟置 `EscalatedAt`（`server/internal/agentchat/finding_escalation.go:35`）。
 - 任务会话准备 `prepareFindingWork`：`TaskRun task=ops-followup running`、`findings.Claim`、`subjects=finding:<id>`
@@ -252,7 +252,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
   解析校验 N 在 7–3650（`server/internal/repaircmd/reclaim.go:191`）；禁止系统目录与 `/opt/openxdr`（`server/internal/repaircmd/reclaim.go:25`）；
   备份目录与模板格式化见 `server/internal/repaircmd/reclaim.go:39`、`server/internal/repaircmd/reclaim.go:80`、`server/internal/repaircmd/reclaim.go:100`；
   `IsStandingDiskAction` 判定常设磁盘动作（`server/internal/repaircmd/reclaim.go:128`）。
-- 重启服务模板正则 `^systemctl restart -- ...$` 见 `server/internal/repairpolicy/policy.go:79`（与 `server/internal/agentchat/finding_work.go:639` 的 `findingRestart` 同口径）。
+- 重启服务模板正则 `^systemctl restart -- ...$` 见 `server/internal/repairpolicy/policy.go:79`（与 `server/internal/agentchat/finding_work.go:642` 的 `findingRestart` 同口径）。
 
 ### findingreview：独立效果复核与 repair 复核
 

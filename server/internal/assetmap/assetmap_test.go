@@ -190,13 +190,25 @@ func TestParseAnnotation(t *testing.T) {
 }
 
 func TestFingerprintIgnoresVolatileFacts(t *testing.T) {
-	f := Facts{Hostname: "db-01", Listening: []string{"tcp/5432 postgres"}, Programs: []string{"/usr/bin/a"}, PublicDestinations: 3}
+	f := Facts{
+		Hostname:           "db-01",
+		Listening:          []string{"tcp/5432 postgres"},
+		Outbound:           []string{"cache-01:6379 ← postgres"},
+		Inbound:            []string{"web-01 → 5432"},
+		Programs:           []string{"/usr/bin/a"},
+		PublicDestinations: 3,
+	}
 	g := f
 	g.Programs = append(g.Programs, "/usr/bin/b")
 	g.PublicDestinations = 9
 	g.Public = []PublicDest{{IP: "1.2.3.4", Ports: []string{"tcp/443"}}}
+	g.Outbound = []string{"cache-01:6379 ← postgres", "worker-99:8080 ← curl"}
+	g.Inbound = []string{"web-01 → 5432", "ci-02 → 5432"}
 	if f.fingerprint() != g.fingerprint() {
-		t.Fatal("程序清单与公网目的地变化不应触发重新标注")
+		t.Fatal("程序清单、公网目的地与高频内网对端变化不应触发重新标注")
+	}
+	if model := g.forModel(); len(model.Outbound) != 2 || len(model.Inbound) != 2 {
+		t.Fatalf("喂给模型的事实仍应保留内网连接关系: %+v", model)
 	}
 	g.Listening = append(g.Listening, "tcp/22 sshd")
 	if f.fingerprint() == g.fingerprint() {

@@ -149,7 +149,7 @@ Runner 单活（`server/main.go:332`，`server/internal/standingrules/runner.go:
 | 入口 | 约束 | 源码 |
 |---|---|---|
 | Pi 会话工具 `ask_controller` | 会话确定组、证据引用与提问人；`finding_id` 须本组 open 且（自主跟进任务）为本轮领取的待办；`incident_id` 须本组；模型不能就 `rule` / `fact` 提问；每会话最多新开 10 个问题（合并不限） | `server/internal/agentchat/ask.go:44`、`server/internal/agentchat/ask.go:40`、`server/internal/agentchat/ask.go:128` |
-| 运维待办 | 标 `manual_business_decision` 前须已用 `ask_controller` 带 `finding_id` 提问，否则拒绝；问题编号记入 `work.question` | `server/internal/agentchat/finding_work.go:364`、`server/internal/agentchat/finding_work.go:547` |
+| 运维待办 | 标 `manual_business_decision` 前须已用 `ask_controller` 带 `finding_id` 提问，否则拒绝；问题编号记入 `work.question` | `server/internal/agentchat/finding_work.go:365`、`server/internal/agentchat/finding_work.go:549` |
 | 常设规矩 `human` 档 | 提 `policy` / `rule` 问题，同一规矩合并；管理员已写决定则总控直接答 | `server/internal/standingrules/runner.go:239` |
 | 结案审计 | 良性/运维会话审计拒绝时返回结构化 `missing_facts`（最多 3 条，只用于拒绝），服务端核对材料原文后提问；主机缺口由 `askHost` 提 `authorization` / `asset` 问题 | `server/internal/closurereview/review.go:61`、`server/internal/closurereview/missing.go:19`、`server/internal/closurereview/stall.go:73` |
 | 受阻待办兜底 | `BlockedSweep` 对卡在 `humanBlockers` 且未挂问题的待办提变更类问题 | `server/internal/questions/blocked.go:18`、`server/internal/questions/blocked.go:23` |

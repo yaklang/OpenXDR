@@ -405,3 +405,72 @@ func TestLoadAllJoinsGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestAnnotateFingerprintTransitionDoesNotReannotateAll(t *testing.T) {
+	ctx, client := testdb.New(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	g := client.Group.Create().SetName("g").SaveX(ctx)
+	annotatedAt := now.Add(-2 * time.Hour)
+	legacyFP := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	a := client.Asset.Create().
+		SetHostname("app-01").
+		SetGroupID(g.ID).
+		SetIPAddrs([]string{"10.0.0.1"}).
+		SetListening(json.RawMessage(`[{"proto":"tcp","addr":"0.0.0.0","port":443,"process":"nginx"}]`)).
+		SetAnnotatedAt(annotatedAt).
+		SetAnnotatedFacts(legacyFP).
+		SaveX(ctx)
+
+	e := &Engine{DB: client, Refresh: func() time.Duration { return 24 * time.Hour }}
+	w, err := LoadWorld(ctx, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due, err := e.due(ctx, w, a)
+	if err != nil || due {
+		t.Fatalf("旧格式指纹升级过渡不应立刻触发全网重标: due=%v err=%v", due, err)
+	}
+	upgraded := client.Asset.GetX(ctx, a.ID)
+	if upgraded.AnnotatedFacts == nil || *upgraded.AnnotatedFacts == legacyFP {
+		t.Fatalf("过渡后应就地升级为新指纹: %v", upgraded.AnnotatedFacts)
+	}
+	if upgraded.AnnotatedAt == nil || !upgraded.AnnotatedAt.Equal(annotatedAt) {
+		t.Fatalf("静默升级指纹不应改写 annotated_at: %v vs %v", upgraded.AnnotatedAt, annotatedAt)
+	}
+
+	// 新增高频内网连接边不触发重标
+	client.AssetLink.Create().SetSrcIP("10.0.0.1").SetSrcAssetID(a.ID).SetDstIP("10.0.0.99").
+		SetDstPort(8080).SetProto("tcp").SetProcess("curl").SetCount(3).SetFirstSeen(now).SetLastSeen(now).ExecX(ctx)
+	w, err = LoadWorld(ctx, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if due, err := e.due(ctx, w, upgraded); err != nil || due {
+		t.Fatalf("新增内网对端不应触发重新标注: due=%v err=%v", due, err)
+	}
+
+	// 监听端口变化仍应立即触发重标
+	upgraded = client.Asset.UpdateOneID(a.ID).
+		SetListening(json.RawMessage(`[{"proto":"tcp","addr":"0.0.0.0","port":443,"process":"nginx"},{"proto":"tcp","addr":"0.0.0.0","port":5432,"process":"postgres"}]`)).
+		SaveX(ctx)
+	w, err = LoadWorld(ctx, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if due, err := e.due(ctx, w, upgraded); err != nil || !due {
+		t.Fatalf("监听端口变化应触发重新标注: due=%v err=%v", due, err)
+	}
+
+	// 达到 24 小时 Refresh 周期仍应强制重标（质量不降）
+	stale := client.Asset.UpdateOneID(a.ID).
+		SetListening(json.RawMessage(`[{"proto":"tcp","addr":"0.0.0.0","port":443,"process":"nginx"}]`)).
+		SetAnnotatedAt(now.Add(-25 * time.Hour)).
+		SaveX(ctx)
+	w, err = LoadWorld(ctx, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if due, err := e.due(ctx, w, stale); err != nil || !due {
+		t.Fatalf("超过 24 小时刷新周期仍应触发重标: due=%v err=%v", due, err)
+	}
+}

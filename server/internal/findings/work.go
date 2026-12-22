@@ -213,7 +213,7 @@ func Release(ctx context.Context, db *ent.Client, session uuid.UUID, now time.Ti
 		} else if f.WorkAttempts > 1 {
 			delay = 4 * time.Hour
 		}
-		if f.Severity == "high" && w.EscalatedAt == nil {
+		if f.Severity == "high" && w.EscalatedAt == nil && w.Blocker == "" {
 			delay = time.Hour
 		}
 		if blocked := BlockedDelay(&w, true); blocked > 0 {
