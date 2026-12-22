@@ -150,6 +150,7 @@ func RunStructured[T any](ctx context.Context, rt *Runtime, req StructuredReques
 
 	var totalUsage UsageTotals
 	var lastErr error
+	failures := ModelFailures{}
 
 	for idx, modelKey := range ordered {
 		if err := ctx.Err(); err != nil {
@@ -163,7 +164,7 @@ func RunStructured[T any](ctx context.Context, rt *Runtime, req StructuredReques
 		totalUsage.Add(attemptUsage)
 
 		if runErr == nil {
-			rt.cooldown.RecordSuccess(modelKey)
+			rt.ModelSucceeded(modelKey)
 			val, decodeErr := decodeStructuredOutput[T](rawOut)
 			if decodeErr != nil {
 				return zero, fmt.Errorf("airuntime: 解码结构化输出失败: %w", decodeErr)
@@ -183,6 +184,7 @@ func RunStructured[T any](ctx context.Context, rt *Runtime, req StructuredReques
 			return zero, ctx.Err()
 		}
 		if failure != nil && failure.FailoverEligible() {
+			failures[modelKey] = *failure
 			rt.cooldown.RecordFailure(modelKey, failure.Cooldown)
 			if idx+1 < len(ordered) {
 				nextModel := ordered[idx+1]
@@ -206,6 +208,7 @@ func RunStructured[T any](ctx context.Context, rt *Runtime, req StructuredReques
 				Kind:     FailureUpstream,
 				Cooldown: upstreamCooldown,
 			}
+			failures[modelKey] = timeoutFailure
 			rt.cooldown.RecordFailure(modelKey, upstreamCooldown)
 			nextModel := ordered[idx+1]
 			slog.Warn("AI 模型推理超时，切换至备用模型",
@@ -224,6 +227,11 @@ func RunStructured[T any](ctx context.Context, rt *Runtime, req StructuredReques
 		break
 	}
 
+	if !req.DisableFallbacks {
+		if outage := rt.Exhausted(req.UsePiModels, failures); outage != 0 {
+			return zero, outage
+		}
+	}
 	return zero, lastErr
 }
 

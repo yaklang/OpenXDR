@@ -36,6 +36,7 @@ type Notifier struct {
 	Interval time.Duration
 	// AI 研判启用时返回 true：等 verdict 出来再推。模型可在控制台随时改，每次判断时取
 	WaitTriage func() bool
+	AIAlerts   *AIAlerts
 	Client     *http.Client
 	// Rules 查规则作者：社区规则（DRL 1.1）要求基于命中的消息保留作者
 	Rules interface{ AuthorOf(id string) string }
@@ -44,6 +45,8 @@ type Notifier struct {
 
 	// 推送目标启用的时刻（Settings.since 的缓存，每次接手任务重新读）；未配置目标时为零值
 	start time.Time
+	// 本轮平台模型断服时不等研判，助手单独断服不影响事件通知。
+	platformDown bool
 	// 上次打"通知未送达"日志的时刻
 	warned time.Time
 	// 同一规则的推送节流：窗口内只推第一条，其余攒成一条汇总。每轮从库里读（见 loadBursts）：
@@ -254,6 +257,7 @@ func (n *Notifier) sweep(ctx context.Context) error {
 		pageSize = 50
 		maxPages = 10
 	)
+	n.platformDown = n.AIAlerts != nil && n.AIAlerts.platformDown(ctx)
 	var cursorTime time.Time
 	var cursorID uuid.UUID
 	var failed time.Duration
@@ -364,7 +368,7 @@ func (n *Notifier) decide(inc *ent.Incident, severity int16) (bool, string) {
 	// 研判连续失败到 giveUpAfter 次就不等了，AI 未启用也不等——照推，不拿旧结论静默掉升级。
 	// 普通新证据待重研判（冷却中）不在此列：旧结论仍可用，照它决定，不把通知卡在冷却上
 	if !usable(inc) {
-		if n.WaitTriage != nil && n.WaitTriage() && inc.TriageFailures < giveUpAfter && time.Since(waitingSince(inc)) < n.triageWait() {
+		if !n.platformDown && n.WaitTriage != nil && n.WaitTriage() && inc.TriageFailures < giveUpAfter && time.Since(waitingSince(inc)) < n.triageWait() {
 			return false, "wait"
 		}
 		return true, ""
@@ -471,6 +475,8 @@ func (n *Notifier) message(ctx context.Context, inc *ent.Incident, linkBase stri
 				m.QueryTools = append(m.QueryTools, q.Tool)
 			}
 		}
+	} else if n.platformDown {
+		m.Summary = "AI 平台模型不可用，未等研判结论先推送"
 	} else if inc.TriageFailures > 0 {
 		m.Summary = fmt.Sprintf("AI 研判连续失败 %d 次，未等结论先推送", inc.TriageFailures)
 	} else if wait := n.triageWait(); time.Since(waitingSince(inc)) >= wait {
@@ -688,6 +694,10 @@ func (h *Webhook) Send(ctx context.Context, title, body, path string) error {
 
 // SendTo 推到指定目标，供"发送测试"在保存前验证配置。
 func (h *Webhook) SendTo(ctx context.Context, target Target, title, body, path string) error {
+	return h.sendTo(ctx, target, title, body, path, "")
+}
+
+func (h *Webhook) sendTo(ctx context.Context, target Target, title, body, path, key string) error {
 	if target.URL == "" {
 		return nil
 	}
@@ -710,16 +720,23 @@ func (h *Webhook) SendTo(ctx context.Context, target Target, title, body, path s
 	if t.Link != "" {
 		full += "\n🔗 查看详情: " + t.Link
 	}
-	return send(ctx, client, target.URL, target.Format, payload(target.Format, t, full))
+	return sendWithKey(ctx, client, target.URL, target.Format, payload(target.Format, t, full), key)
 }
 
 func send(ctx context.Context, client *http.Client, url, format string, body []byte) error {
+	return sendWithKey(ctx, client, url, format, body, "")
+}
+
+func sendWithKey(ctx context.Context, client *http.Client, url, format string, body []byte, key string) error {
 	// 地址解析与请求错误都带完整地址，返回前去掉：所有调用方（推送、任务报告、失联、审批回退）都会把错误打进日志
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return redact(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return redact(err)

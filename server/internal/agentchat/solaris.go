@@ -1337,6 +1337,7 @@ func (s *Service) runWithSolaris(
 	}
 
 	var switchedCount int
+	failures := airuntime.ModelFailures{}
 	maxSwitches := max(0, len(candidates)-1)
 	nextPrompt := effectivePrompt
 	promptDispatched := false
@@ -1544,7 +1545,7 @@ func (s *Service) runWithSolaris(
 
 		switch turnRes.Outcome.Status {
 		case airuntime.TurnStatusCompleted:
-			s.AIRuntime.Cooldown().RecordSuccess(getCurrentModel())
+			s.AIRuntime.ModelSucceeded(getCurrentModel())
 			persistContextSig(ctx)
 			if err := syncNewMessages(ctx, "stop"); err != nil {
 				finalStatus, finalErrMsg = "failed", err.Error()
@@ -1580,6 +1581,7 @@ func (s *Service) runWithSolaris(
 			flushResidualUsage(ctx, "error")
 
 			info := airuntime.ClassifyTurnFailure(code, details)
+			failures[getCurrentModel()] = info
 			if info.FailoverEligible() && switchedCount < maxSwitches {
 				fromModel := getCurrentModel()
 				nextModel, switched, swErr := s.AIRuntime.SwitchModelOnFailure(ctx, conv, fromModel, info, airuntime.CandidateOptions{Pi: true})
@@ -1604,6 +1606,10 @@ func (s *Service) runWithSolaris(
 				}
 			}
 
+			if outage := s.AIRuntime.Exhausted(true, failures); outage != 0 {
+				finalStatus, finalErrMsg = "failed", outage.Error()
+				return nil, outage
+			}
 			finalStatus, finalErrMsg = "failed", info.Error()
 			return nil, errors.New(info.Error())
 

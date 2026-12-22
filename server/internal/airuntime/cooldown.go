@@ -77,7 +77,7 @@ func ClassifyTurnFailure(code string, details map[string]any) FailureInfo {
 
 	// 优先识别上游显式配额/余额耗尽（常见于 HTTP 429 携带 insufficient_quota），
 	// 直接走较长冷却并切备用服务商，避免 30s 后反复打回欠费端点。
-	if IsQuotaExhaustedToken(strField(upstream, "code"), strField(upstream, "type")) {
+	if IsQuotaExhaustedToken(code, strField(upstream, "code"), strField(upstream, "type")) {
 		info.Kind = FailureQuotaOrAuth
 		info.Cooldown = quotaAuthCooldown
 		return info

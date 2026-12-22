@@ -1317,3 +1317,34 @@ func TestSolarisCancelledStreamingPreservesPartialOutputWithoutPollutingContext(
 		t.Fatalf("第二轮发往上游 LLM 的请求不应包含上轮取消的 partialOutput，payload=%s", payload2)
 	}
 }
+
+func failedTask(t *testing.T, status int, body string) (int32, error) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	rt := newTestChatRuntime(t, "node", airuntime.Config{BaseURL: srv.URL, PiModel: "a", FallbackModels: "b", APIKey: "test", Protocol: airuntime.ProtocolChatCompletions}, nil)
+	svc := &Service{AIRuntime: rt}
+	task := &ent.AgentSession{ID: uuid.New(), Kind: "task", GroupID: uuid.New(), Initiator: "system", Model: "a", Status: "running"}
+	_, err := svc.runWithSolaris(t.Context(), task, piruntime.Request{Model: "a", Prompt: "巡检", Tools: []piruntime.Tool{{Name: "query"}}}, func(context.Context, string, json.RawMessage) (string, error) { return "{}", nil }, func(context.Context, piruntime.Event) error { return nil }, new(int))
+	return hits.Load(), err
+}
+
+func TestTaskModelOutage(t *testing.T) {
+	hits, err := failedTask(t, 402, `{"error":{"message":"PRIVATE","type":"insufficient_balance_error"}}`)
+	if !errors.Is(err, airuntime.QuotaExhausted) || strings.Contains(err.Error(), "PRIVATE") || hits != 2 {
+		t.Fatalf("主备均欠费时应返回固定原因：%v 调用 %d 次", err, hits)
+	}
+}
+
+func TestTaskOrdinaryModelError(t *testing.T) {
+	_, err := failedTask(t, 400, `{"error":{"message":"unsupported parameter","type":"invalid_request_error"}}`)
+	if err == nil || !strings.Contains(err.Error(), "unsupported parameter") {
+		t.Fatalf("普通任务错误应保留排障信息：%v", err)
+	}
+}

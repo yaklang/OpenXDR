@@ -152,7 +152,8 @@ func main() {
 	credentialVault := loadCredentialVault()
 	aiConf := newAIConf(client, credentialVault)
 	conf := func() aiconf.Config { return aiConf.Get(ctx) }
-	aiRT, aiUsage := startAIRuntime(ctx, client, aiConf)
+	aiAlerts := notify.NewAIAlerts(db)
+	aiRT, aiUsage := startAIRuntime(ctx, client, aiConf, aiAlerts)
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -218,7 +219,7 @@ func main() {
 	if skillMgr != nil {
 		triageEngine.GroupPolicy = skillMgr.GroupPolicy
 	}
-	notifySettings, webhook := startNotify(ctx, db, client, rules, func() bool { return triageEngine.Enabled(ctx) }, conf, params)
+	notifySettings, webhook := startNotify(ctx, db, client, rules, func() bool { return triageEngine.Enabled(ctx) }, conf, params, aiAlerts)
 	startMaintenance(ctx, db, client, hub, webhook.Send, params)
 	containmentEngine, containmentConfig := startContainment(ctx, db, client, hub, allowlist, llmFor("containment"), aiRT, webhook.Send, params)
 	// 自身监控：平台节点的 agent 掉线；配了 SELFWATCH_PATRONI_URL（HA 部署）再盯 Patroni 动态配置
@@ -742,7 +743,7 @@ func (q *usageQueue) closeAndWait(timeout time.Duration) {
 }
 
 // startAIRuntime 初始化 OpenXDR 进程内 Solaris 统一 AI 运行时，并接通控制台热更新与异步五维用量落库。
-func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Store) (*airuntime.Runtime, *usageQueue) {
+func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Store, alerts *notify.AIAlerts) (*airuntime.Runtime, *usageQueue) {
 	dataDir := getenv("SOLARIS_DATA_DIR", "./data/solaris")
 	visionModel := strings.TrimSpace(os.Getenv("AI_VISION_MODEL"))
 	usageQ := newUsageQueue(func(rctx context.Context, ev airuntime.UsageEvent) {
@@ -763,6 +764,7 @@ func startAIRuntime(ctx context.Context, client *ent.Client, aiConf *aiconf.Stor
 			}
 			return []airuntime.ExtraModel{{ModelID: visionModel}}
 		},
+		OnAvailability: alerts.Observe,
 		OnUsage: func(ev airuntime.UsageEvent) {
 			feat := cmp.Or(ev.Feature, ev.Purpose)
 			// chat / task 的五维用量已由 agentchat 增量投影至 session_messages（供 piRows / topSessions / 组配额统计），
@@ -1005,7 +1007,7 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 }
 
 // startNotify 推送目标以控制台保存的为准，环境变量只是首次部署的默认值
-func startNotify(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, waitTriage func() bool, conf func() aiconf.Config, params *runparam.Store) (*notify.Settings, *notify.Webhook) {
+func startNotify(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, waitTriage func() bool, conf func() aiconf.Config, params *runparam.Store, aiAlerts *notify.AIAlerts) (*notify.Settings, *notify.Webhook) {
 	notifySettings := &notify.Settings{DB: client, Default: notify.Target{
 		URL:         os.Getenv("WEBHOOK_URL"),
 		Format:      getenv("WEBHOOK_FORMAT", "generic"),
@@ -1018,6 +1020,7 @@ func startNotify(ctx context.Context, db *sql.DB, client *ent.Client, rules sigm
 		Settings:   notifySettings,
 		Interval:   time.Duration(getenvInt("WEBHOOK_INTERVAL_SECONDS", 30)) * time.Second,
 		WaitTriage: waitTriage,
+		AIAlerts:   aiAlerts,
 		Rules:      rules,
 		// 等研判结论的上限没设（0）就跟着模型超时走：调大模型超时的部署不用再记着改这个
 		MaxTriageWait: func() time.Duration {
@@ -1027,7 +1030,13 @@ func startNotify(ctx context.Context, db *sql.DB, client *ent.Client, rules sigm
 			return time.Duration(max(30, 2*conf().EffectiveRequestTimeoutSeconds()/60)) * time.Minute
 		},
 	}
-	go cluster.RunLeader(ctx, db, "notify", notifier.Run)
+	go aiAlerts.Run(ctx, webhook)
+	go cluster.RunLeader(ctx, db, "notify", func(ctx context.Context) {
+		go aiAlerts.WatchUsage(ctx, triage.DisplayLocation, func() (int, int) {
+			return params.Int("AI_USAGE_SPIKE_MULTIPLE"), params.Int("AI_USAGE_SPIKE_MIN_TOKENS")
+		})
+		notifier.Run(ctx)
+	})
 	return notifySettings, webhook
 }
 

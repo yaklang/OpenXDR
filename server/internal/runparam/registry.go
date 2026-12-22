@@ -89,6 +89,8 @@ var Registry = []Param{
 	{Key: "AI_RETRIAGE_COOLDOWN_MINUTES", Group: GroupAI, Type: Int, Default: "30", Min: 0, Max: 10080, Unit: "minutes"},
 	// 0 跟着模型超时走：两倍超时，至少 30 分钟
 	{Key: "NOTIFY_TRIAGE_WAIT_MINUTES", Group: GroupAI, Type: Int, Default: "0", Min: 0, Max: 1440, Unit: "minutes"},
+	{Key: "AI_USAGE_SPIKE_MULTIPLE", Group: GroupAI, Type: Int, Default: "3", Min: 0, Max: 100},
+	{Key: "AI_USAGE_SPIKE_MIN_TOKENS", Group: GroupAI, Type: Int, Default: "50000000", Min: 1, Max: 1000000000000, Unit: "tokens"},
 	{Key: "ASSET_ANNOTATE_REFRESH_HOURS", Group: GroupAI, Type: Int, Default: "24", Min: 0, Max: 8760, Unit: "hours"},
 	{Key: "SOLARIS_SESSION_TTL_DAYS", Group: GroupAI, Type: Int, Default: "14", Min: 1, Max: 3650, Unit: "days"},
 	{Key: "SOLARIS_SESSION_MAX_MB", Group: GroupAI, Type: Int, Default: "2048", Min: 1, Max: 1048576, Unit: "mb"},

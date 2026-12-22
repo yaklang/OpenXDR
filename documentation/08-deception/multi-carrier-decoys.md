@@ -6,7 +6,7 @@
 
 ## 1. 总览与支持范围
 
-诱饵与欺骗防御默认关闭：全局开关存 `settings` 表键 `deception`，环境变量 `DECEPTION_ENABLED`（`true`/`false`）非空即锁定并优先于控制台（`server/internal/decoy/config.go:29`、`server/internal/decoy/config.go:32`）；非法值拒绝启动（`server/internal/decoy/config.go:36`），读库失败按关闭处理（`server/internal/decoy/config.go:44`）。关闭时 `GateDeception` 拦截全部管理面路径（`server/internal/api/deception_config.go:15`、`server/internal/api/deception_config.go:26`），运行端入口 `/api/decoy-runtime/` 与 `/api/deception-runtime/` 返回 403（`server/main.go:1537`、`server/main.go:1538`）。
+诱饵与欺骗防御默认关闭：全局开关存 `settings` 表键 `deception`，环境变量 `DECEPTION_ENABLED`（`true`/`false`）非空即锁定并优先于控制台（`server/internal/decoy/config.go:29`、`server/internal/decoy/config.go:32`）；非法值拒绝启动（`server/internal/decoy/config.go:36`），读库失败按关闭处理（`server/internal/decoy/config.go:44`）。关闭时 `GateDeception` 拦截全部管理面路径（`server/internal/api/deception_config.go:15`、`server/internal/api/deception_config.go:26`），运行端入口 `/api/decoy-runtime/` 与 `/api/deception-runtime/` 返回 403（`server/main.go:1546`、`server/main.go:1547`）。
 
 | 载体 | 运行方式 | 已实现 | 未覆盖 / 限制 |
 | --- | --- | --- | --- |
@@ -102,12 +102,12 @@ Linux 下 `WatchFile` 用 inotify 监视 `IN_OPEN|IN_DELETE_SELF|IN_MOVE_SELF|IN
 - `decoy.AutoReview` 仅对 `marker_used`、`ssh_marker_followed`、`dygk_triggered` 自动开单；`ReviewSeverity` 返回 3（标记类）或 2（`http_page`、`file_opened`、`shell_started`、`shell_action`、`ssh_authentication_attempt`、`ssh_marker_rejected`），生命周期事件不可复核（`server/internal/decoy/catalog.go:20`、`server/internal/decoy/catalog.go:24`、`server/internal/api/decoyreview.go:55`）。
 - 自动开单在观察入库同一事务内完成（`server/internal/api/decoyruntime.go:188`），审计 `decoy_marker_review_opened`；人工 `POST /api/decoys/{id}/observations/{observation}/review` 需组 analyst，审计 `decoy_observation_review_requested`（`server/internal/api/decoyreview.go:20`、`server/internal/api/decoyreview.go:67`）。并发/重复提交返回同一 incident（`server/internal/api/decoyreview.go:51`）。
 - `openDecoyIncident` 写原始事件 `source=decoy`、`class_uid=0`、`attribution=unconfirmed`，告警规则 `decoy.observation.<kind>`（前缀 `server/internal/decoy/catalog.go:17`），标题“诱饵观察待复核：…”，并写 `incidentstate`（`server/internal/api/decoyreview.go:84`、`server/internal/api/decoyreview.go:97`）。
-- 仅含诱饵告警的 incident 只站内复核、不推送（`server/internal/review/review.go:85`）；始终计入待复核、AI 判良性也不自动结案（`server/internal/review/review.go:82`、`server/internal/review/review.go:99`）；自动响应排除 `decoy.observation.*` 告警，不能仅凭诱饵观察隔离主机（`server/internal/containment/verdict.go:145`）；`closurereview` 遇诱饵观察告警需人工确认（`server/internal/closurereview/benign.go:445`、`server/internal/closurereview/ops.go:260`）。
+- 仅含诱饵告警的 incident 只站内复核、不推送（`server/internal/review/review.go:92`）；始终计入待复核、AI 判良性也不自动结案（`server/internal/review/review.go:89`、`server/internal/review/review.go:106`）；自动响应排除 `decoy.observation.*` 告警，不能仅凭诱饵观察隔离主机（`server/internal/containment/verdict.go:145`）；`closurereview` 遇诱饵观察告警需人工确认（`server/internal/closurereview/benign.go:445`、`server/internal/closurereview/ops.go:260`）。
 - 保留期：`janitor.sweepDecoys` 按 `max(RETENTION_DAYS, 48h)` 清理未关联 incident 的观察，每批 10000 条，删除时复查 `incident_id IS NULL`；`RETENTION_DAYS=0` 关闭清理（`server/internal/janitor/janitor.go:439`、`server/internal/janitor/janitor.go:443`、`server/internal/janitor/janitor.go:452`）。
 
 ## 9. 控制台远程安装
 
-适用全新登记（`status=registered`、`install_state=idle`、无运行实例、无令牌、无引擎修订），组管理员（全局至少 analyst）可在控制台「资产 → 诱饵管理」点击「远程安装」。开关与前置条件：全局诱饵已启用、`HOST_CREDENTIAL_KEY` 配置了凭据库、`ENROLL_PUBLIC_URL` 为合法 HTTPS origin、`DECOY_DIST_DIR` 指向安装包目录（`server/internal/api/decoyinstall.go:30`、`server/main.go:1483`）。
+适用全新登记（`status=registered`、`install_state=idle`、无运行实例、无令牌、无引擎修订），组管理员（全局至少 analyst）可在控制台「资产 → 诱饵管理」点击「远程安装」。开关与前置条件：全局诱饵已启用、`HOST_CREDENTIAL_KEY` 配置了凭据库、`ENROLL_PUBLIC_URL` 为合法 HTTPS origin、`DECOY_DIST_DIR` 指向安装包目录（`server/internal/api/decoyinstall.go:30`、`server/main.go:1492`）。
 
 | 接口 | 说明 |
 | --- | --- |
@@ -136,7 +136,7 @@ Linux 下 `WatchFile` 用 inotify 监视 `IN_OPEN|IN_DELETE_SELF|IN_MOVE_SELF|IN
 
 ## 11. API 速查与权限
 
-管理面路由受 `GateDeception` 管控（关闭时返回 404；`server/main.go:422`），运行端路由关闭时返回 403（`server/main.go:1537`）。权限：查询需 viewer 及组范围，登记/令牌/撤销/远程安装/修订需组管理员且全局至少 analyst（`server/internal/api/decoys.go:217`、`server/internal/api/decoys.go:218`），引擎版本准入/停用仅全局 admin（`server/internal/api/deception.go:102`）。
+管理面路由受 `GateDeception` 管控（关闭时返回 404；`server/main.go:423`），运行端路由关闭时返回 403（`server/main.go:1546`）。权限：查询需 viewer 及组范围，登记/令牌/撤销/远程安装/修订需组管理员且全局至少 analyst（`server/internal/api/decoys.go:217`、`server/internal/api/decoys.go:218`），引擎版本准入/停用仅全局 admin（`server/internal/api/deception.go:102`）。
 
 | 方法与路径 | 作用 | 主要实现 |
 | --- | --- | --- |

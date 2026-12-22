@@ -15,6 +15,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/agentsession"
 	"openxdr/server/ent/taskrun"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/testdb"
 )
 
@@ -441,5 +442,31 @@ func TestGroupEnabledAndQuietReports(t *testing.T) {
 	}
 	if client.Task.GetX(ctx, "t").Enabled {
 		t.Fatal("同步不应覆盖已入库任务的开关")
+	}
+}
+
+type outageRunner struct{ calls int }
+
+func (r *outageRunner) RunTask(context.Context, Job) error {
+	r.calls++
+	return errors.Join(airuntime.QuotaExhausted, errors.New("PRIVATE"))
+}
+
+func TestSchedulerOutageDoesNotRetry(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("A").SaveX(ctx)
+	task := db.Task.Create().SetID("test").SetName("巡检").SetPrompt("看看").SetSchedule("0 2 * * *").SaveX(ctx)
+	r := &outageRunner{}
+	s := &Scheduler{DB: db, Runner: r, Timeout: func() time.Duration { return time.Minute }, Notify: func(context.Context, string, string, string) error {
+		t.Fatal("断服由集群统一通知")
+		return nil
+	}}
+	run, session, err := s.begin(ctx, task, g, "m", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.execute(ctx, task, g, run, session)
+	if r.calls != 1 || db.AgentSession.Query().CountX(ctx) != 1 || db.TaskRun.GetX(ctx, run.ID).Status != "failed" {
+		t.Fatal("断服丢失失败记录或重复开会话")
 	}
 }

@@ -192,6 +192,12 @@ func (e *Engine) batch(ctx context.Context) error {
 			if errors.Is(err, context.Canceled) {
 				continue
 			}
+			if _, down := errors.AsType[airuntime.Outage](err); down {
+				if err := e.deferOutage(ctx, inc, time.Now()); err != nil {
+					return err
+				}
+				continue
+			}
 			// 推理没在超时内跑完不是研判失败：不计失败次数、不缩小上下文，稍后原样重试
 			var transport *LLMTransportError
 			if errors.As(err, &transport) && transport.Timeout > 0 {

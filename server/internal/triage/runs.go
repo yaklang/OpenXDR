@@ -2,15 +2,18 @@ package triage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
 	"sync"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"openxdr/server/ent"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/triagerun"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/incidentwork"
 	"openxdr/server/internal/review"
 )
@@ -270,6 +273,9 @@ func (e *Engine) failRun(row *ent.TriageRun, timing *runTiming, stage string, ca
 			stage, status = inferenceTimeout, triagerun.StatusInterrupted
 		}
 	}
+	if _, down := errors.AsType[airuntime.Outage](cause); down {
+		stage = transportFailure
+	}
 	if err := runUpdate(e.DB, row, timing, time.Now()).SetStatus(status).SetErrorCode(stage).Exec(ctx); err != nil && !ent.IsNotFound(err) {
 		slog.Error("保存研判尝试失败", "run", row.ID, "err", err)
 	}
@@ -277,4 +283,24 @@ func (e *Engine) failRun(row *ent.TriageRun, timing *runTiming, stage string, ca
 
 func workFollowup(inc *ent.Incident, now time.Time) bool {
 	return inc.Status == "triaged" && !review.IsRetriage(inc) && !review.IsUrgent(inc) && !needsCapabilityUpgrade(inc) && inc.Work != nil && inc.Work.Owner == "ai" && inc.Work.Stage == "followup" && inc.Work.Attempts < incidentwork.MaxAttempts && inc.WorkNextCheckAt != nil && !inc.WorkNextCheckAt.After(now)
+}
+
+// 断服不缩减证据、不消费调查预算。只撤销 beginRun 对同一份跟进计划的计数，
+// 不能用排队快照覆盖期间的人工接管或新证据，也不把到期时间再推后几小时。
+func (e *Engine) deferOutage(ctx context.Context, inc *ent.Incident, now time.Time) error {
+	upd := e.DB.Incident.Update().Where(incident.IDEQ(inc.ID), incident.StatusEQ(inc.Status), incident.TriageCountEQ(inc.TriageCount)).SetTriageRetryAt(now.Add(backoffBase))
+	if workFollowup(inc, now) {
+		claimed := *inc.Work
+		claimed.Attempts++
+		raw, err := json.Marshal(claimed)
+		if err != nil {
+			return err
+		}
+		upd.Where(func(s *sql.Selector) {
+			s.Where(sql.P(func(b *sql.Builder) {
+				b.Ident(s.C(incident.FieldWork)).WriteString(" = ").Arg(string(raw)).WriteString("::jsonb")
+			}))
+		}).SetWork(inc.Work)
+	}
+	return upd.Exec(ctx)
 }

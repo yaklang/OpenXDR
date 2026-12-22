@@ -144,7 +144,7 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 
 ### 4.2 自动重开 `ReopenContained`
 
-`ReopenContained` 在关联引擎每批事务开头调用（`server/internal/correlate/engine.go:96`，关联默认间隔 `CORRELATE_INTERVAL_SECONDS=10`，`server/main.go:566-569`）。只扫描：
+`ReopenContained` 在关联引擎每批事务开头调用（`server/internal/correlate/engine.go:96`，关联默认间隔 `CORRELATE_INTERVAL_SECONDS=10`，`server/main.go:567-570`）。只扫描：
 
 - `status=closed`、`resolution_source=ai_review`、`resolved_at` 非空且晚于 `now-7天` 的事件（`server/internal/closurereview/contained_evidence.go:24`、`server/internal/closurereview/contained_evidence.go:194-202`）。
 
@@ -186,7 +186,7 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 | 来源 | `ai_review` | `ai_review` | `ops_session` | `ai_review` |
 | 被 `ReopenContained` 扫描 | 是（7 天内） | 否（`false_positive`） | 否（`authorized`） | 否（`false_positive`） |
 
-共用机制：同一 `Review` 主循环（`server/internal/closurereview/review.go:776-918`）、同一快照指纹与重审规则、同一 `ParseDecision`/`rejection`、同一 Serializable 事务与 `incident_closure_ai_reviewed` 审计、同一 `closure-review` 单活租约（`server/main.go:303-314`；租约同时驱动 `AUTO_CLOSE_BENIGN_DAYS` 到期扫描，默认 7 天）。contained 分支在 `loadWithRules` 中先于其他分支判断（`server/internal/closurereview/review.go:468-473`），因为其研判结论为可疑/恶意，不会命中良性/运维分支的结论要求。
+共用机制：同一 `Review` 主循环（`server/internal/closurereview/review.go:776-918`）、同一快照指纹与重审规则、同一 `ParseDecision`/`rejection`、同一 Serializable 事务与 `incident_closure_ai_reviewed` 审计、同一 `closure-review` 单活租约（`server/main.go:304-315`；租约同时驱动 `AUTO_CLOSE_BENIGN_DAYS` 到期扫描，默认 7 天）。contained 分支在 `loadWithRules` 中先于其他分支判断（`server/internal/closurereview/review.go:468-473`），因为其研判结论为可疑/恶意，不会命中良性/运维分支的结论要求。
 
 ## 7. 失败策略、边界与已知限制
 
@@ -208,9 +208,9 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 | 安静窗口 | 6 小时硬编码 | `server/internal/closurereview/contained.go:106`、`server/internal/closurereview/contained.go:165` | 材料 `quiet_hours=6` |
 | 重开扫描窗口 | 7 天硬编码 | `server/internal/closurereview/contained_evidence.go:24` | 只扫 `closed + ai_review` |
 | 告警/材料上限 | ≤20 条告警；≤64000 字节 | `server/internal/closurereview/contained.go:87`、`server/internal/closurereview/contained.go:195` | 超限拒绝 |
-| 单活任务 | `closure-review` | `server/main.go:309` | 与 `AUTO_CLOSE_BENIGN_DAYS` 到期扫描共租约 |
-| `AUTO_CLOSE_BENIGN_DAYS` | 默认 7；0 关闭到期扫描 | `server/main.go:303-314` | 仅影响良性到期扫描，不影响 contained 分支 |
-| 模型配置 | 复用控制台/环境配置的模型与 `xdr-audit-closure` profile | `server/main.go:203`、`server/internal/closurereview/review.go:220-239` | 模型未配置时等待 |
+| 单活任务 | `closure-review` | `server/main.go:310` | 与 `AUTO_CLOSE_BENIGN_DAYS` 到期扫描共租约 |
+| `AUTO_CLOSE_BENIGN_DAYS` | 默认 7；0 关闭到期扫描 | `server/main.go:304-315` | 仅影响良性到期扫描，不影响 contained 分支 |
+| 模型配置 | 复用控制台/环境配置的模型与 `xdr-audit-closure` profile | `server/main.go:204`、`server/internal/closurereview/review.go:220-239` | 模型未配置时等待 |
 
 ## 9. 源码地图
 

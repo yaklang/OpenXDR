@@ -570,6 +570,7 @@ func (e *Engine) investigateWithSolaris(
 
 	var lastErr error
 	var lastFailure *airuntime.FailureInfo
+	failures := airuntime.ModelFailures{}
 	allTimedOut := true
 
 	for idx, modelKey := range candidates {
@@ -599,7 +600,7 @@ func (e *Engine) investigateWithSolaris(
 		cancel()
 
 		if runErr == nil {
-			e.Runtime.Cooldown().RecordSuccess(modelKey)
+			e.Runtime.ModelSucceeded(modelKey)
 			// 全部成功研判会话默认归档保留（供无锁 Trace 投影与 Copilot probe/followup/fork_explore 复用），
 			// 由 janitor 按 SOLARIS_SESSION_TTL_DAYS 与磁盘水位统一回收。
 			_ = resVerdictLabel
@@ -619,11 +620,14 @@ func (e *Engine) investigateWithSolaris(
 		}
 
 		isAttemptTimeout := errors.Is(runErr, context.DeadlineExceeded)
-		if !isAttemptTimeout {
+		if isAttemptTimeout {
+			failures[modelKey] = airuntime.FailureInfo{Kind: airuntime.FailureUpstream, Code: "timeout"}
+		} else {
 			allTimedOut = false
 		}
 
 		if failure != nil && failure.FailoverEligible() {
+			failures[modelKey] = *failure
 			e.Runtime.Cooldown().RecordFailure(modelKey, failure.Cooldown)
 			if idx+1 < len(candidates) {
 				slog.Warn("事件研判模型调用失败，按冷却策略切换至备用模型",
@@ -650,6 +654,9 @@ func (e *Engine) investigateWithSolaris(
 		}
 	}
 
+	if outage := e.Runtime.Exhausted(false, failures); outage != 0 {
+		return "", "", "", outage
+	}
 	if allTimedOut && errors.Is(lastErr, context.DeadlineExceeded) {
 		return "", "", "", &LLMTransportError{Timeout: timeout}
 	}

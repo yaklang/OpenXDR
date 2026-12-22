@@ -117,7 +117,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 - `level` 映射 `severity`（`levelMap`，`server/internal/sigma/engine.go:138-140`）：`informational`=1、`low`=2、`medium`=3、`high`=4、`critical`=5；未写或未知级别默认 3（medium）（`server/internal/sigma/engine.go:862`、`server/internal/sigma/engine.go:878-882`）。
 - `id` 为空时用 `title` 作 ID；两者都空则拒绝加载（`server/internal/sigma/engine.go:872-877`）。
-- `author` 原样裁剪保存，社区规则（DRL 1.1）命中时告警、通知、规则页携带作者（`server/internal/sigma/engine.go:869-871`、`server/internal/notify/notify.go:456`）。
+- `author` 原样裁剪保存，社区规则（DRL 1.1）命中时告警、通知、规则页携带作者（`server/internal/sigma/engine.go:869-871`、`server/internal/notify/notify.go:460`）。
 - `openxdr_signal: true` 是 OpenXDR 自有扩展：只接受布尔 `true`，且 `level` 必须为 `informational`，否则拒绝加载；信号规则由 `EvaluateSignals` 返回，命中不单独产生告警，只供时序规则关联（`server/internal/sigma/engine.go:193-195`、`server/internal/sigma/engine.go:883-893`、`server/internal/sigma/engine.go:646-649`）。目录现有 7 条信号规则（`rules/signals/`）。
 
 ## 3. 求值
@@ -151,7 +151,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 | 项 | 行为 | 源码 |
 |---|---|---|
-| 默认目录 / 周期 | `RULES_PATH` 默认 `../rules`；`RULES_RELOAD_SECONDS` 默认 30 秒，0 关闭 | `server/main.go:176-177` |
+| 默认目录 / 周期 | `RULES_PATH` 默认 `../rules`；`RULES_RELOAD_SECONDS` 默认 30 秒，0 关闭 | `server/main.go:177-178` |
 | 指纹 | 所有 `.yml`/`.yaml` 的路径 + 内容 + `titles.zh.json` 内容做 SHA-256；只看 mtime/大小会漏掉等长同时间覆盖写 | `server/internal/sigma/engine.go:582-614` |
 | 触发 | `Watch` 周期算指纹，不同则 `loadState` 重建并原子替换；日志"Sigma 规则已热重载" + 跳过规则汇总 | `server/internal/sigma/engine.go:550-580` |
 | 失败隔离 | 编译失败的规则跳过并记日志，旧规则集不被破坏；改坏一条只损失那一条 | `server/internal/sigma/engine.go:551-552` |
@@ -185,7 +185,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 ### 4.3 内置良性链同步（SyncBuiltins）
 
-`server/main.go:185-193` 在 `cluster.WithLock("builtin-suppressions")` 单活锁下调用 `suppress.SyncBuiltins(ctx, client, rules, filepath.Join(rulesPath, "benign-chains"))`；失败直接 `os.Exit(1)`：
+`server/main.go:186-194` 在 `cluster.WithLock("builtin-suppressions")` 单活锁下调用 `suppress.SyncBuiltins(ctx, client, rules, filepath.Join(rulesPath, "benign-chains"))`；失败直接 `os.Exit(1)`：
 
 - `LoadBuiltinDir` 递归读 `.yml`/`.yaml`，`KnownFields(true)` 严格解码，校验 `id`（`^[a-z0-9][a-z0-9-]{2,63}$`）、`title`、`description`、`sample`、`rules`（`*` 或显式 ID 列表，不能混写）、`conditions`（2–12 条，须含可执行路径与血缘条件，同组 `group` 祖先匹配）；按 ID 排序，重复 ID 拒绝（`server/internal/suppress/builtin.go:156-256`、`server/internal/suppress/conditions.go:212-240`）。
 - 硬性闸门（`BuiltinAllowedRule`，`server/internal/suppress/builtin.go:101-154`）：只放行 `severity <= 3`；`intel:*` / `decoy:*` 不放行；`xdr:*` 中只放行 `RuleNewProcess`；禁止战术 `credential-access`、`persistence`（通配还禁 `defense-impairment`、`impact`）；禁止技术前缀（凭据窃取、清痕、削弱防御、破坏、容器逃逸、持久化等）。
@@ -220,8 +220,8 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 `customrule.Loader`（`server/internal/customrule/customrule.go:93-176`）：
 
-- `Reload` 读 `custom_rules`（`enabled=true`）与 `disabled_rules`，按 ID 排序 + 原文 + 禁用列表算 SHA-256 指纹；指纹不变直接返回；变化时 `SetDisabled` + `SetCustom`，失败条目记入 `failed` 并日志，`Failed()` 供 API 展示本节点加载失败原因；读库失败保留当前已加载状态（`server/main.go:949-957` 启动时先 `Reload`，失败只记"先只用规则目录"）。
-- `Run` 每 `RULES_RELOAD_SECONDS`（与规则目录共用周期）重读，各节点都跑（`server/internal/customrule/customrule.go:152-165`、`server/main.go:183`）。
+- `Reload` 读 `custom_rules`（`enabled=true`）与 `disabled_rules`，按 ID 排序 + 原文 + 禁用列表算 SHA-256 指纹；指纹不变直接返回；变化时 `SetDisabled` + `SetCustom`，失败条目记入 `failed` 并日志，`Failed()` 供 API 展示本节点加载失败原因；读库失败保留当前已加载状态（`server/main.go:951-959` 启动时先 `Reload`，失败只记"先只用规则目录"）。
+- `Run` 每 `RULES_RELOAD_SECONDS`（与规则目录共用周期）重读，各节点都跑（`server/internal/customrule/customrule.go:152-165`、`server/main.go:184`）。
 - 控制台写操作后本节点立即 `loader.Reload`，其他节点在下一个周期生效（`server/internal/api/customrules.go:150-154`）。
 
 ### 5.4 API 与控制台

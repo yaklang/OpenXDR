@@ -23,6 +23,7 @@ import (
 	"openxdr/server/ent/sessionmessage"
 	enttask "openxdr/server/ent/task"
 	"openxdr/server/ent/taskrun"
+	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/commandgate"
 )
 
@@ -485,6 +486,10 @@ func (s *Scheduler) execute(ctx context.Context, t *ent.Task, g *ent.Group, run 
 	if err != nil && ctx.Err() != nil {
 		return
 	}
+	// 断服由集群统一通知，原任务已记失败，换会话仍然无法调用。
+	if _, down := errors.AsType[airuntime.Outage](err); down {
+		return
+	}
 	// 模型偶尔乱写、漏交报告，换个新会话重跑一次通常就好；超时与失去租约不重跑
 	if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
 		if next, rerr := s.rerun(ctx, t, g, run, session.Model); errors.Is(rerr, errRunSuperseded) {
@@ -509,6 +514,9 @@ func (s *Scheduler) execute(ctx context.Context, t *ent.Task, g *ent.Group, run 
 	defer cancel()
 	if err == nil {
 		s.pushReports(done, g, session)
+		return
+	}
+	if _, down := errors.AsType[airuntime.Outage](err); down {
 		return
 	}
 	// 巡检失败不能悄无声息：没人看控制台时，Webhook 是唯一的信号

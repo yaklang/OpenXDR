@@ -85,3 +85,31 @@ func TestHandedOffInDailyDigest(t *testing.T) {
 		t.Fatalf("应推一条只含转人工事件的汇总：%v", got)
 	}
 }
+
+func TestOverdueHumanDigest(t *testing.T) {
+	ctx, db := testdb.New(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	var body string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer hook.Close()
+	n := &Notifier{DB: db, Client: hook.Client(), Settings: &Settings{DB: db, Default: Target{URL: hook.URL, LinkBase: "http://console"}}}
+	add := func(title, status, label, owner, reason string, age time.Duration) {
+		db.Incident.Create().SetGraph(json.RawMessage("{}")).SetTitle(title).SetCreatedAt(now.Add(-age)).SetNotifiedAt(now).SetStatus(status).
+			SetAiVerdict(json.RawMessage(`{"verdict":"` + label + `"}`)).SetWork(&schema.IncidentWork{Owner: owner, Stage: "escalated", Reason: reason}).ExecX(ctx)
+	}
+	add("积压甲", "triaged", "suspicious", "human", "高危可疑", 73*time.Hour)
+	add("积压乙", "open", "malicious", "human", "人工接管", 80*time.Hour)
+	add("移交丙", "triaged", "suspicious", "human", review.HandoffPrefix+"缺证", 80*time.Hour)
+	add("忽略已结", "closed", "malicious", "human", "", 80*time.Hour)
+	add("忽略未满", "triaged", "malicious", "human", "", 72*time.Hour)
+	add("忽略自动", "triaged", "suspicious", "ai", "", 80*time.Hour)
+	if err := n.severeBenignDigest(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, "忽略") || strings.Count(body, "移交丙") != 1 || strings.Count(body, "积压甲") != 1 || strings.Count(body, "积压乙") != 1 || !strings.Contains(body, "超过 3 天") {
+		t.Fatal(body)
+	}
+}
