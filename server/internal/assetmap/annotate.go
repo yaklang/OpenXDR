@@ -36,13 +36,16 @@ const (
 	maxPublic        = 30
 	// 每个公网地址给模型看的端口数：被全端口扫描过的地址能有上万个端口
 	maxPorts = 20
+	// 新版稳定事实指纹前缀（移除了高频抖动的内网出/入向对端）；
+	// 存量资产的旧裸 hex 指纹在下次检查时静默升级，避免上线瞬间全网重标。
+	fingerprintPrefix = "v2:"
 )
 
 // Lockable 人工可改的标注字段；改过即锁定，AI 不再覆盖
 var Lockable = []string{"role", "summary", "criticality", "response_tier"}
 
-// Facts 喂给模型的事实。指纹只取相对稳定的部分：程序清单会随新进程不断增长，
-// 公网目的地址经常变化，都不进指纹，否则会反复触发标注。
+// Facts 喂给模型的事实。指纹只取相对稳定的部分：程序清单、公网目的地址以及高频变化的
+// 内网出/入向对端都不进指纹（连接关系仍照常喂给模型，并随定时刷新更新），否则会反复触发标注。
 type Facts struct {
 	Hostname  string   `json:"hostname"`
 	OS        string   `json:"os"`
@@ -88,8 +91,8 @@ func addStat(m map[string]PeerStat, peer string, count int64, last time.Time) {
 
 func (f Facts) fingerprint() string {
 	h := sha256.New()
-	_ = json.NewEncoder(h).Encode([]any{f.Hostname, f.OS, f.Zone.Kind, f.Zone.Name, f.Exposure, f.Cloud, f.Listening, f.Outbound, f.Inbound, f.UnknownServices})
-	return hex.EncodeToString(h.Sum(nil))
+	_ = json.NewEncoder(h).Encode([]any{f.Hostname, f.OS, f.Zone.Kind, f.Zone.Name, f.Exposure, f.Cloud, f.Listening, f.UnknownServices})
+	return fingerprintPrefix + hex.EncodeToString(h.Sum(nil))
 }
 
 // forModel 喂给模型的副本：端口截到 maxPorts 个并注明总数。整份事实是运行时的一条记录，
@@ -181,7 +184,19 @@ func (e *Engine) due(ctx context.Context, w *World, a *ent.Asset) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	return a.AnnotatedFacts == nil || *a.AnnotatedFacts != f.fingerprint(), nil
+	fp := f.fingerprint()
+	if a.AnnotatedFacts == nil || *a.AnnotatedFacts == "" {
+		return true, nil
+	}
+	if !strings.HasPrefix(*a.AnnotatedFacts, fingerprintPrefix) {
+		if err := e.DB.Asset.Update().
+			Where(asset.IDEQ(a.ID), asset.AnnotatedFactsEQ(*a.AnnotatedFacts)).
+			SetAnnotatedFacts(fp).Exec(ctx); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	return *a.AnnotatedFacts != fp, nil
 }
 
 // FactsOf 汇总一台资产的事实：清单、区域、内外依赖与见过的程序

@@ -44,3 +44,14 @@ func MachineBlocker(code string) bool {
 	}
 	return false
 }
+
+// WaitingBlocker 报告阻塞是否属于等人决定、人工权限/能力或外部依赖等待。
+// 这类阻塞按服务端 BlockedDelay 退避，不由模型自填的 wake_at 提前唤醒；
+// 管理员答复、维护授权变化、上游依赖恢复与风险观察仍照常立即触发。
+func WaitingBlocker(code string) bool {
+	switch code {
+	case "manual_business_decision", "legacy_decommission_confirm", "permission", "unsupported", "external_dependency":
+		return true
+	}
+	return false
+}

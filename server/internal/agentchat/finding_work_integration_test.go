@@ -17,6 +17,7 @@ import (
 	"openxdr/server/internal/clockskew"
 	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/findings"
+	"openxdr/server/internal/questions"
 	"openxdr/server/internal/response"
 	"openxdr/server/internal/schedule"
 	"openxdr/server/internal/testdb"
@@ -307,5 +308,101 @@ func TestFindingReclaimTemplatesReachGrantAndRequireVerification(t *testing.T) {
 	probe := db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCmd("df -P /").SetCreatedAt(now.Add(-time.Second)).SetStatus("succeeded").SetExitCode(0).SetStdout("fresh probe").SetCompletedAt(now).SaveX(ctx)
 	if err := svc.findingEvidence(ctx, session, f, []uuid.UUID{probe.ID}, true, ""); err == nil || !strings.Contains(err.Error(), "空间尚未增加") {
 		t.Fatal("结案绕过独立回收验证", err)
+	}
+}
+
+func TestSaveFindingPlanHighBlockedAndWakeAt(t *testing.T) {
+	ctx, db := testdb.New(t)
+	now, err := clockskew.DBNow(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := now.Add(-30 * time.Second)
+	g := db.Group.Create().SetName("g").SaveX(ctx)
+	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
+	session := db.AgentSession.Create().SetCreatedAt(base).SetKind("task").SetInitiator("system").SetGroupID(g.ID).SetModel("m").SetStatus("running").SaveX(ctx)
+	probe := db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCmd("ss -tulpn").
+		SetCreatedAt(base.Add(time.Second)).SetCompletedAt(base.Add(2 * time.Second)).
+		SetStatus("succeeded").SetExitCode(0).SetStdout("LISTEN 0 128 *:443").SaveX(ctx)
+
+	svc := &Service{DB: db}
+
+	// 1. 高危 + manual_business_decision + 模型自填 30m wake_at：按 BlockedDelay（6h）退避，不能提前到 30m 或 1h
+	blocked := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("auth-hardening").SetTitle("高危业务待决").
+		SetSeverity("high").SetWorkOwner("ai").SetWorkAttempts(5).SetWorkSessionID(session.ID).SetWorkLeaseUntil(now.Add(10 * time.Minute)).SaveX(ctx)
+	asked, err := questions.Ask(ctx, db, questions.Request{
+		Kind: "policy", SubjectKind: "asset", Subject: a.ID.String(),
+		Groups: []uuid.UUID{g.ID}, Assets: []uuid.UUID{a.ID}, Finding: &blocked.ID,
+		Source: "finding", Note: "需确认是否允许公网暴露", CreatedBy: "system",
+	}, now)
+	if err != nil || asked.Question == nil {
+		t.Fatalf("ask_controller failed: %+v %v", asked, err)
+	}
+	wakeSoon := now.Add(30 * time.Minute)
+	if err := svc.saveFindingPlan(ctx, session, blocked, "等待业务确认", "manual_business_decision", []uuid.UUID{probe.ID}, findingPlanOptions{WakeAt: &wakeSoon}); err != nil {
+		t.Fatal(err)
+	}
+	got := db.Finding.GetX(ctx, blocked.ID)
+	if got.WorkNextCheckAt == nil || got.WorkNextCheckAt.Before(now.Add(5*time.Hour+50*time.Minute)) {
+		t.Fatalf("高危等人决定不应被 wake_at 或 1h 覆写提前: next=%v now=%v", got.WorkNextCheckAt, now)
+	}
+	// Release 后仍按 BlockedDelay 退避，不被模型 wake_at 提前
+	if err := findings.Release(ctx, db, session.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	got = db.Finding.GetX(ctx, blocked.ID)
+	if got.WorkNextCheckAt == nil || got.WorkNextCheckAt.Before(now.Add(5*time.Hour+50*time.Minute)) {
+		t.Fatalf("Release 后高危等人决定不应被提前: next=%v now=%v", got.WorkNextCheckAt, now)
+	}
+
+	// 2. 管理员答复关联问题后必须立即唤醒
+	tx, err := db.Tx(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ansAt := now.Add(time.Minute)
+	if _, err := questions.Answer(ctx, tx, asked.Question.ID, questions.AnswerInput{
+		Choice: "decision", Content: "保留现状，仅做监控",
+	}, "admin", "127.0.0.1", ansAt); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	got = db.Finding.GetX(ctx, blocked.ID)
+	if got.WorkNextCheckAt == nil || got.WorkNextCheckAt.After(ansAt.Add(time.Second)) {
+		t.Fatalf("管理员答复后应立即唤醒: next=%v ansAt=%v", got.WorkNextCheckAt, ansAt)
+	}
+
+	// 3. 没有 blocker 的高危待办仍保持 1 小时复查
+	unblocked := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("high-open").SetTitle("高危无阻塞").
+		SetSeverity("high").SetWorkOwner("ai").SetWorkAttempts(5).SetWorkSessionID(session.ID).SetWorkLeaseUntil(now.Add(10 * time.Minute)).SaveX(ctx)
+	if err := svc.saveFindingPlan(ctx, session, unblocked, "继续排查", "", []uuid.UUID{probe.ID}); err != nil {
+		t.Fatal(err)
+	}
+	got = db.Finding.GetX(ctx, unblocked.ID)
+	if got.WorkNextCheckAt == nil || got.WorkNextCheckAt.After(now.Add(time.Hour+2*time.Minute)) || got.WorkNextCheckAt.Before(now.Add(58*time.Minute)) {
+		t.Fatalf("无阻塞高危待办应保持 1 小时复查: next=%v now=%v", got.WorkNextCheckAt, now)
+	}
+	if err := findings.Release(ctx, db, session.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	got = db.Finding.GetX(ctx, unblocked.ID)
+	if got.WorkNextCheckAt == nil || got.WorkNextCheckAt.After(now.Add(time.Hour+2*time.Minute)) || got.WorkNextCheckAt.Before(now.Add(58*time.Minute)) {
+		t.Fatalf("Release 后无阻塞高危待办应保持 1 小时复查: next=%v now=%v", got.WorkNextCheckAt, now)
+	}
+
+	// 4. 阻塞态但存在 RiskSince（未升级）仍保持 15 分钟快速风险观察
+	riskAt := now.Add(-2 * time.Minute)
+	riskBlocked := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("high-disk-blocked").SetTitle("磁盘高危阻塞").
+		SetSeverity("high").SetWorkOwner("ai").SetWorkSessionID(session.ID).SetWorkLeaseUntil(now.Add(10 * time.Minute)).
+		SetWork(findings.EncodeWork(findings.Work{Blocker: "manual_business_decision", Question: "Q-test", RiskSince: &riskAt})).SaveX(ctx)
+	if err := svc.saveFindingPlan(ctx, session, riskBlocked, "继续风险观察", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	got = db.Finding.GetX(ctx, riskBlocked.ID)
+	if got.WorkNextCheckAt == nil || got.WorkNextCheckAt.After(now.Add(16*time.Minute)) || got.WorkNextCheckAt.Before(now.Add(14*time.Minute)) {
+		t.Fatalf("阻塞态存在 RiskSince 仍应保持 15 分钟快速观察: next=%v now=%v", got.WorkNextCheckAt, now)
 	}
 }

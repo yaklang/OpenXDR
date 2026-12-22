@@ -422,7 +422,7 @@ func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSes
 		next = now.Add(24 * time.Hour)
 		stage = "monitoring"
 	}
-	if f.Severity == "high" && prior.EscalatedAt == nil {
+	if f.Severity == "high" && prior.EscalatedAt == nil && outcome.Blocker == "" {
 		next = now.Add(time.Hour)
 	}
 	if outcome.Blocker != "" {
@@ -444,6 +444,9 @@ func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSes
 	prior.BlockerDetail = outcome.BlockerDetail
 	prior.RetryAt = outcome.RetryAt
 	prior.Question = outcome.Question
+	if findings.WaitingBlocker(prior.Blocker) {
+		prior.WakeAt = nil
+	}
 	prior.WakeOn = "new_observation_or_next_check"
 	if prior.RetryAt != nil || prior.WakeAt != nil || len(prior.DependsOn) > 0 || prior.PolicyFingerprint != "" {
 		prior.WakeOn = "condition_or_next_check"

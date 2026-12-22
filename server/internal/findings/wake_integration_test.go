@@ -111,3 +111,55 @@ func TestClaimPreservesConditionVersionAndActiveLease(t *testing.T) {
 		t.Fatal("唤醒覆盖了活跃任务租约")
 	}
 }
+
+func TestRefreshWakeIgnoresModelWakeAtForWaitingBlockers(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("g").SaveX(ctx)
+	a := db.Asset.Create().SetHostname("a").SetGroupID(g.ID).SaveX(ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	past := now.Add(-time.Minute)
+	future := now.Add(24 * time.Hour)
+	dep := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("up").SetTitle("up").SaveX(ctx)
+	for _, blocker := range []string{"manual_business_decision", "legacy_decommission_confirm", "permission", "unsupported", "external_dependency"} {
+		t.Run(blocker, func(t *testing.T) {
+			w := Work{Version: 3, Stage: "blocked", Blocker: blocker, PolicyFingerprint: "same", WakeAt: &past}
+			if blocker == "external_dependency" {
+				fp, _, err := DependencyState(ctx, db, g.ID, uuid.Nil, []uuid.UUID{dep.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.DependsOn = []uuid.UUID{dep.ID}
+				w.DependencyFingerprint = fp
+			}
+			f := db.Finding.Create().SetGroupID(g.ID).SetAssetID(a.ID).SetKey("k-" + blocker).SetTitle("t").
+				SetWorkOwner("ai").SetWorkNextCheckAt(future).SetWork(EncodeWork(w)).SaveX(ctx)
+			inspect := func(context.Context, *ent.Finding) (RepairCapabilities, error) {
+				return RepairCapabilities{PolicyFingerprint: "same"}, nil
+			}
+			if err := RefreshWake(ctx, db, g.ID, now, inspect); err != nil {
+				t.Fatal(err)
+			}
+			got := db.Finding.GetX(ctx, f.ID)
+			var after Work
+			if err := json.Unmarshal(got.Work, &after); err != nil {
+				t.Fatal(err)
+			}
+			if got.WorkNextCheckAt == nil || got.WorkNextCheckAt.Before(future.Add(-time.Second)) {
+				t.Fatalf("%s 不应被过期 wake_at 唤醒: next=%v", blocker, got.WorkNextCheckAt)
+			}
+			if after.LastWakeReason == "scheduled_review" || after.WakeAt != nil {
+				t.Fatalf("应清理过期 wake_at 且不记录 scheduled_review: %+v", after)
+			}
+			// 授权变更仍须立即唤醒
+			if err := RefreshWake(ctx, db, g.ID, now.Add(time.Second), func(context.Context, *ent.Finding) (RepairCapabilities, error) {
+				return RepairCapabilities{PolicyFingerprint: "changed"}, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got = db.Finding.GetX(ctx, f.ID)
+			if got.WorkNextCheckAt == nil || got.WorkNextCheckAt.After(now.Add(2*time.Second)) {
+				t.Fatalf("%s 授权变化应立即唤醒: next=%v", blocker, got.WorkNextCheckAt)
+			}
+		})
+	}
+}

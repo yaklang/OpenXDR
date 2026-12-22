@@ -20,8 +20,13 @@ import (
 )
 
 // EarlierWake 只缩短复查时间，不解除租约、冷却或授予执行权。
+// 等人或等外部依赖阻塞期间忽略模型自填的 WakeAt，避免把服务端 BlockedDelay 退避提前。
 func EarlierWake(w *Work, now, next time.Time) time.Time {
-	for _, at := range []*time.Time{w.RetryAt, w.WakeAt} {
+	candidates := []*time.Time{w.RetryAt}
+	if !WaitingBlocker(w.Blocker) {
+		candidates = append(candidates, w.WakeAt)
+	}
+	for _, at := range candidates {
 		if at != nil && at.After(now) && at.Before(next) {
 			next = *at
 		}
@@ -259,7 +264,9 @@ func RefreshWake(ctx context.Context, db *ent.Client, group uuid.UUID, now time.
 			w.RetryAt = nil
 		}
 		if w.WakeAt != nil && !w.WakeAt.After(now) {
-			reason = "scheduled_review"
+			if !WaitingBlocker(w.Blocker) {
+				reason = "scheduled_review"
+			}
 			w.WakeAt = nil
 		}
 		if len(w.DependsOn) > 0 {

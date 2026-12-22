@@ -53,3 +53,34 @@ func TestBlockedDelayResets(t *testing.T) {
 		})
 	}
 }
+
+func TestEarlierWakeIgnoresModelWakeAtForWaitingBlockers(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	soon := now.Add(30 * time.Minute)
+	retry := now.Add(2 * time.Hour)
+	base := now.Add(24 * time.Hour)
+
+	for _, blocker := range []string{
+		"manual_business_decision",
+		"legacy_decommission_confirm",
+		"permission",
+		"unsupported",
+		"external_dependency",
+	} {
+		w := Work{Blocker: blocker, WakeAt: &soon}
+		if got := EarlierWake(&w, now, base); !got.Equal(base) {
+			t.Fatalf("%s 不应被模型 wake_at 提前: got=%v want=%v", blocker, got, base)
+		}
+		w.RetryAt = &retry
+		if got := EarlierWake(&w, now, base); !got.Equal(retry) {
+			t.Fatalf("%s 服务端 RetryAt 仍应生效: got=%v want=%v", blocker, got, retry)
+		}
+	}
+
+	for _, blocker := range []string{"", "maintenance_window_required", "cooldown", "policy_required"} {
+		w := Work{Blocker: blocker, WakeAt: &soon}
+		if got := EarlierWake(&w, now, base); !got.Equal(soon) {
+			t.Fatalf("%q 应保留模型 wake_at 提前能力: got=%v want=%v", blocker, got, soon)
+		}
+	}
+}
