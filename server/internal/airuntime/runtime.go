@@ -220,7 +220,7 @@ func New(opts Options) (*Runtime, error) {
 
 	rt := &Runtime{
 		opts:           opts,
-		proto:          proto,
+		proto:          prefixCacheProtocol{proto},
 		cooldown:       NewCooldownTracker(opts.Clock),
 		telemetry:      NewTelemetryHub(),
 		validators:     make(map[string]solarisagent.OutputValidateFn),

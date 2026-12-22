@@ -81,6 +81,7 @@ airuntime.Runtime
 - `runTimeout` 级差异（研判/会话/审计）与具体工具面见 [Copilot 与会话](copilot.md) 与 [AI 事件研判](../03-detection/triage.md)。
 - 独立审计与结构化任务走 `RunStructured`（`server/internal/airuntime/structured.go:85`）：全新无历史、零业务工具会话，严格 JSON Schema（`CompletionModeStrict`），单轮默认最多 3 次模型调用（`defaultMaxTurnModelCalls`）、默认输出 8000 token（`server/internal/airuntime/structured.go:17-20`），校验失败可同轮自修正；可回退错误切换下一候选，超时按 `FailureUpstream` 冷却 60s 后切备（`server/internal/airuntime/structured.go:202-221`）。
 - `RunSafeProbe`（`server/internal/airuntime/probe.go:117`）在现有会话上跑无历史只读探针，默认输出上限 8192（`server/internal/airuntime/probe.go:14`），用量按 `(session, requestRef)` 认领去重（TTL 30 分钟，`server/internal/airuntime/usage.go:100-143`）。
+- DeepSeek 前缀缓存：SDK 的旁路探针在 inherit 模式下发 `tool_choice=none`，带 schema 时再发 `response_format=json_schema`，DeepSeek 会因此改写提示词最前段，整段会话都不命中（实测命中 11%，两个字段都去掉为 98%）。`prefixCacheProtocol`（`server/internal/airuntime/prefix_cache.go:21`）只对 DeepSeek 官方端点（`deepseek.com` 及其子域，chat-completions）去掉这两个字段：schema 改写进最后一条用户消息，由 SDK 本地严格校验；模型仍发工具调用的按无效流拒收，走原有的 disabled 模式重试。其他供应商与自建端点的请求不变。
 
 ## 3. 实时 SSE 遥测、Trace 脱敏与用量
 
@@ -350,6 +351,7 @@ airuntime.Runtime
 | `server/internal/airuntime/error_policy.go` | `defaultModelErrorPolicy`：配额耗尽快速失败、长 `Retry-After` 切备、5xx 步内重试、失败排障日志 |
 | `server/internal/airuntime/structured.go` | `RunStructured` 严格契约执行、`SwitchModelOnFailure` |
 | `server/internal/airuntime/probe.go` | `RunSafeProbe` 无历史探针、模型绑定解析、工具调用文本泄漏检测 |
+| `server/internal/airuntime/prefix_cache.go` | DeepSeek 旁路探针的请求改形，保住主会话前缀缓存 |
 | `server/internal/airuntime/ping.go` | `TestConnection` 三协议连通性测试 |
 | `server/internal/airuntime/session_router.go` | `SessionNodeRouter` NATS 跨节点会话路由、`ErrNodeOffline` |
 | `server/internal/airuntime/telemetry.go` | `TelemetryHub`、`RunTracker`、`LiveAgentsSnapshot`、SSE 事件与合并推送 |
