@@ -20,7 +20,7 @@ import (
 // aiUsageFeatures AI 用量用途白名单（其余归 other）。
 var aiUsageFeatures = map[string]bool{
 	"chat": true, "task": true, "triage": true, "triage_eval": true, "triage_adversarial": true,
-	"enrichment_seed": true, "fork_seed": true, "review": true, "suppress_review": true,
+	"enrichment": true, "enrichment_seed": true, "fork_seed": true, "review": true, "suppress_review": true,
 	"finding_review": true, "closure_review": true, "command_review": true, "containment": true,
 	"explain": true, "annotate": true, "host_import": true, "probe": true,
 }

@@ -380,6 +380,11 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		return err
 	}
 	snapshot := started.Add(-clockSkew)
+	// 先于上下文取指纹：之后并进来的证据不在指纹里，下一轮会认出来
+	fingerprint := ""
+	if useSolaris && get(e.EnrichmentEnabled) {
+		fingerprint = e.enrichmentFingerprint(ctx, inc)
+	}
 	context_, sampledAlerts, err := e.buildContextWithAlerts(ctx, inc)
 	if err != nil {
 		return err
@@ -493,7 +498,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		e.OnVerdict(ctx, inc.ID, verdict)
 	}
 	if useSolaris && keepSessionID != "" {
-		e.MaybeLaunchEnrichment(runParentCtx, current, sampledAlerts, verdict, keepSessionID, actualModel)
+		e.MaybeLaunchEnrichment(runParentCtx, current, sampledAlerts, verdict, keepSessionID, actualModel, fingerprint)
 	}
 	return nil
 }

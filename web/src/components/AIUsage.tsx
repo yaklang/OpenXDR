@@ -10,7 +10,7 @@ import { BarList, StackedColumnChart, compact, useCategorical } from './charts'
 import { LoadError } from './LoadError'
 
 // 用途固定顺序，颜色跟着用途走，不随筛选重排；独立审计类用途归并至 review，避免图表过密或漏统
-type UsageBucket = 'chat' | 'task' | 'triage' | 'review' | 'annotate' | 'explain'
+type UsageBucket = 'chat' | 'task' | 'triage' | 'review' | 'annotate' | 'explain' | 'enrichment'
 
 const FEATURES: { key: UsageBucket; label: MsgKey }[] = [
   { key: 'chat', label: 'usageChat' },
@@ -19,6 +19,7 @@ const FEATURES: { key: UsageBucket; label: MsgKey }[] = [
   { key: 'review', label: 'usageReview' },
   { key: 'annotate', label: 'usageAnnotate' },
   { key: 'explain', label: 'usageExplain' },
+  { key: 'enrichment', label: 'usageEnrichment' },
 ]
 
 function featureBucket(feature: string): UsageBucket {
@@ -28,7 +29,10 @@ function featureBucket(feature: string): UsageBucket {
     case 'triage':
     case 'annotate':
     case 'explain':
+    case 'enrichment':
       return feature
+    case 'enrichment_seed':
+      return 'enrichment'
     case 'review':
     case 'finding_review':
     case 'closure_review':

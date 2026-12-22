@@ -253,7 +253,7 @@
 ### ManualLock 与人工接管
 
 - `IncidentWork`（`server/ent/schema/incident.go:82-96`）含 `ManualOwner`、`ManualLock`、`Owner`、`Stage` 等；人工接管时 API 设 `Owner="human"`、`ManualOwner=用户名` 并清空结案与重试字段（`server/internal/api/api.go:422`）。
-- `ManualLock` 为真时，Copilot 自动覆写研判结论返回 `ErrManualLocked`（`server/internal/triage/followup.go:26-27`、`server/internal/triage/followup.go:228-229`）；异步增强跳过锁定事件（`server/internal/triage/enrichment.go:136`）。
+- `ManualLock` 为真时，Copilot 自动覆写研判结论返回 `ErrManualLocked`（`server/internal/triage/followup.go:26-27`、`server/internal/triage/followup.go:228-229`）；异步增强跳过锁定事件（`server/internal/triage/enrichment.go:139`）。
 - 自动结案复核 `manuallyHeld`：`ManualLock`、`ManualOwner` 非空、或 `Owner=="human" && Stage!="escalated"` 均视为人工接管，禁止自动结案（`server/internal/closurereview/contained.go:55-57`）。详见 [复核与自动结案](closure.md)。
 
 ### 去重与关联关系

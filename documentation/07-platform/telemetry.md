@@ -187,7 +187,7 @@ server/internal/telemetry/upload
 |---|---|---|
 | `day`, `model`（原样）, `trigger` | `initial,reopened,urgent,evidence,capability_upgrade_v5,autonomy_followup` | `triage_runs.trigger`（`server/internal/triage/runs.go:159-187`） |
 | `status` | `succeeded`\|`failed`\|`interrupted`（`running` 不计） | `triage_runs.status` |
-| `errorCode` | `""` 或 `lease_replaced,inference_timeout,inference_unreachable,canceled,timeout,context,model_or_verdict,persist` 或 `other` | `triage_runs.error_code`（`server/internal/triage/runs.go:254-274`、`server/internal/triage/engine.go:368-407`） |
+| `errorCode` | `""` 或 `lease_replaced,inference_timeout,inference_unreachable,canceled,timeout,context,model_or_verdict,persist` 或 `other` | `triage_runs.error_code`（`server/internal/triage/runs.go:254-274`、`server/internal/triage/engine.go:368-412`） |
 | `runs` | `B_count` | 组内行数 |
 | `durationMsP50` / `durationMsP95` / `modelMsP95` / `toolMsP95` | `B_ms` | 组内 `duration_ms`/`model_ms`/`tool_ms` 分位（`percentile_cont`） |
 | `modelCalls` / `toolCalls` / `toolErrors` / `validationBounces` / `delegationCount` | `B_count`（组内均值） | |
@@ -240,7 +240,7 @@ server/internal/telemetry/upload
 | 字段 | 类型 | 来源 |
 |---|---|---|
 | `day` | date | `ai_usages.ts` UTC 日 |
-| `feature` | string | 白名单 `chat,task,triage,triage_eval,triage_adversarial,enrichment_seed,fork_seed,review,suppress_review,finding_review,closure_review,command_review,containment,explain,annotate,host_import,probe`，其余归 `other` |
+| `feature` | string | 白名单 `chat,task,triage,triage_eval,triage_adversarial,enrichment,enrichment_seed,fork_seed,review,suppress_review,finding_review,closure_review,command_review,containment,explain,annotate,host_import,probe`，其余归 `other` |
 | `model` | string | **原样** |
 | `calls` | `B_count` | `sum(calls)` |
 | `input` / `output` / `cacheRead` / `cacheWrite` / `reasoning` | `B_tok` | `sum(...)` |

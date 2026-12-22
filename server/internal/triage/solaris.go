@@ -154,6 +154,8 @@ type activeTriageSession struct {
 	gateMu          sync.Mutex
 	gateAudit       *airuntime.TraceGateAudit
 	cancelRunFn     context.CancelFunc
+	// budget 深度增强的核查预算；主研判为空，不限
+	budget *turnBudget
 }
 
 func (s *activeTriageSession) resolveGateMaxOutputTokens() uint64 {
@@ -393,6 +395,10 @@ func executeSolarisTriageTool(ctx context.Context, name string, args any, toolCt
 	}
 	sess := rawSess.(*activeTriageSession)
 	e := sess.engine
+	budgetNote, ok := sess.budget.take(toolCtx.ConversationID)
+	if !ok {
+		return refusedQueryResult(budgetNote), nil
+	}
 
 	started := time.Now()
 	limit := toolTimeout
@@ -484,6 +490,9 @@ func executeSolarisTriageTool(ctx context.Context, name string, args any, toolCt
 
 	qe := sess.ledger.Record(name, resultMap)
 	enriched := EmbedIntoToolResult(resultMap, qe)
+	if budgetNote != nil {
+		enriched["budget"] = budgetNote
+	}
 
 	toolLabel := name
 	if !isKnownInvestigationTool(toolLabel) {

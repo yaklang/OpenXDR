@@ -30,7 +30,7 @@ airuntime.Runtime
 
 周边包：`aiconf`（控制台可改配置与密钥加密）、`modelroute`（仅内存传递的端点三元组）、`aiskills`（L1' 策略与 L2/L3 Skill）、`queryrole`（组只读 DB 身份）、`aijob`（后台 AI 任务）、`piruntime`（仅保留契约类型）、`agentchat` / `triage`（画像与工具面注册）。
 
-画像注册在启动时集中完成（`server/main.go:781-785`）：`triage.EnsureSolarisSurface`（`server/internal/triage/solaris.go:248`，研判调查员 / 综合 / 专家 / 深度增强）与 `agentchat.EnsureSolarisSurface`（`server/internal/agentchat/solaris.go:309`，`xdr-chat-assistant`、`xdr-task-runner`、`xdr-task-runner-large`、`xdr-task-worker`），底座另有兜底画像 `xdr-default`（`server/internal/airuntime/runtime.go:28`）。
+画像注册在启动时集中完成（`server/main.go:781-785`）：`triage.EnsureSolarisSurface`（`server/internal/triage/solaris.go:250`，研判调查员 / 综合 / 专家 / 深度增强）与 `agentchat.EnsureSolarisSurface`（`server/internal/agentchat/solaris.go:309`，`xdr-chat-assistant`、`xdr-task-runner`、`xdr-task-runner-large`、`xdr-task-worker`），底座另有兜底画像 `xdr-default`（`server/internal/airuntime/runtime.go:28`）。
 
 ## 2. 会话与轮次执行
 
@@ -75,7 +75,7 @@ airuntime.Runtime
 ### 2.4 预算、压缩与优雅收尾
 
 - 助手/任务会话画像默认限额：`MaxTurnSteps=520`、`MaxTurnModelCalls=500`、`MaxTurnToolCalls=1000`（`server/internal/agentchat/solaris.go:375-379`）；`PI_MAX_TURNS`（默认 500）经 `Service.maxTurns` 上限夹到 1000（`server/internal/agentchat/service.go:949-952`）。根对话跨故障切换累计调用数，每次派发前用 `UpdateLimits` 重设剩余额度（`server/internal/agentchat/solaris.go:1021-1044`）。
-- 交互对话、定时任务与研判/深度增强画像都启用 `RecallConfig`（`server/internal/agentchat/solaris.go:350`、`server/internal/triage/solaris.go:235`）：压缩后的视图带 `<unit_spine>` 目录索引，模型可调用 `recall_context` 在本地按关键词、单元范围或消息切片召回被压缩的原文，不额外调用模型。
+- 交互对话、定时任务与研判/深度增强画像都启用 `RecallConfig`（`server/internal/agentchat/solaris.go:350`、`server/internal/triage/solaris.go:237`）：压缩后的视图带 `<unit_spine>` 目录索引，模型可调用 `recall_context` 在本地按关键词、单元范围或消息切片召回被压缩的原文，不额外调用模型。
 - 上下文压缩使用 Solaris 原生 `CompactionOptions`（`server/internal/agentchat/solaris.go:347-353`），前端在压缩开始/结束时收到事件；`PI_HISTORY_FOLD_KB`（默认 64）仅用于旧会话历史回读折叠兜底（`server/main.go:1339`）。
 - 时间预算临近时，助手会话通过 `Steer` 原地收窄工具集并注入收尾指令，保留前缀 KV 缓存（`server/internal/agentchat/solaris.go:1047-1084`）。
 - `runTimeout` 级差异（研判/会话/审计）与具体工具面见 [Copilot 与会话](copilot.md) 与 [AI 事件研判](../03-detection/triage.md)。
@@ -171,7 +171,7 @@ airuntime.Runtime
 - 错误摘要带脱敏上游原文：`FailureInfo.Error()`（`server/internal/airuntime/cooldown.go:51-61`）在摘要中附上 `details["upstream"]["message"]`（先经 `RedactSecretText` 脱敏，`server/internal/airuntime/cooldown.go:64-74`），形如「模型调用失败（`code`，HTTP 402：`上游原文`）」，供测试连接、研判与助手错误提示直接展示，不丢上游的配额/限流/模型名线索。
 - 持久会话（助手/任务）：`agentchat` 观察到可回退 `turn_failed` 后调用 `Runtime.SwitchModelOnFailure`（`server/internal/airuntime/structured.go:349`），经 Solaris 原生 `conv.Configure({Model: next})` 原地切换并写 `route_handoff`，累计切换次数不超过候选数 − 1（`server/internal/agentchat/solaris.go:1340`, `:1515-1541`）；切换后下一条提示要求基于已有进度继续。成功消息与用量记实际命中的模型，会话设置仍显示主模型。
 - 独立审计/结构化任务：`RunStructured` 按 `OrderCandidates` 逐个候选尝试，可回退错误或单次超时冷却后切下一个（`server/internal/airuntime/structured.go:142-220`）。
-- 平台研判：`triage` 在失败时 `RecordFailure`、成功 `RecordSuccess`，并按候选列表逐个尝试（`server/internal/triage/solaris.go:546-633`）。
+- 平台研判：`triage` 在失败时 `RecordFailure`、成功 `RecordSuccess`，并按候选列表逐个尝试（`server/internal/triage/solaris.go:555-642`）。
 
 ### 4.4 模型列表与测试连接
 
