@@ -6,7 +6,7 @@
 
 ## 1. 总览与数据来源
 
-`server/main.go:885` 的 `startAssetMap` 装配两个集群单活任务：`assetmap.Engine`（`server/main.go:896`，单活名 `assetmap`）物化资产画像与依赖边并按需触发 AI 标注；`assetmap.Enricher`（`server/main.go:909`，单活名 `ipinfo`）为公网目的地址补背景信息。两者默认每分钟一轮（`Interval: time.Minute`，`server/main.go:891`、`server/main.go:904`）。
+`server/main.go:887` 的 `startAssetMap` 装配两个集群单活任务：`assetmap.Engine`（`server/main.go:898`，单活名 `assetmap`）物化资产画像与依赖边并按需触发 AI 标注；`assetmap.Enricher`（`server/main.go:911`，单活名 `ipinfo`）为公网目的地址补背景信息。两者默认每分钟一轮（`Interval: time.Minute`，`server/main.go:893`、`server/main.go:906`）。
 
 | 事实 | 来源 | 说明 |
 |---|---|---|
@@ -132,12 +132,12 @@ ipinfo.Enricher(leader, 1m)
 - 人工点了「重新标注」的（`annotate_requested_at` 非空）优先；
 - 从未标过的新资产，等 `inventory_at` 到了或接入超过 10 分钟（`checkEvery`，`server/internal/assetmap/engine.go:30`）才开始，避免只凭主机名猜；
 - 每 10 分钟做一次全量指纹核对（`checkEvery`）；指纹变化且距上次标注超过 1 小时（`annotateDebounce`，`server/internal/assetmap/annotate.go:33`）才重标；
-- 达到 `Refresh` 周期强制重标，`ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时（`server/main.go:892`），为 0 表示只在事实变化或人工要求时标注；
+- 达到 `Refresh` 周期强制重标，`ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时（`server/main.go:894`），为 0 表示只在事实变化或人工要求时标注；
 - 标注失败的资产隔一个 10 分钟周期再试，失败时刻只记在单活进程内存里；人工请求失败后清掉 `annotate_requested_at`。
 
 ### 5.2 模型调用与输出约束
 
-`AIEnabled`（`server/internal/assetmap/annotate.go:408`）在 Solaris 运行时已配置或 `LLM.Enabled()` 时返回 true；未配置模型时不做标注，图谱与攻击面照常可用。模型来自 `llmFor("annotate")`，`startAssetMap` 关闭隐式思考并把输出限到 `ShortReplyTokens`（8000，`server/internal/triage/llm.go:25`），见 `server/main.go:895`。`annotate`（`server/internal/assetmap/annotate.go:415`）优先走 `airuntime.RunStructured`（画像 `xdr-worker-annotate`，schema `annotateSchema`，`server/internal/assetmap/annotate.go:360`），否则 `LLM.Chat`；提示词见 `server/internal/assetmap/annotate.go:327`。
+`AIEnabled`（`server/internal/assetmap/annotate.go:408`）在 Solaris 运行时已配置或 `LLM.Enabled()` 时返回 true；未配置模型时不做标注，图谱与攻击面照常可用。模型来自 `llmFor("annotate")`，`startAssetMap` 关闭隐式思考并把输出限到 `ShortReplyTokens`（8000，`server/internal/triage/llm.go:25`），见 `server/main.go:897`。`annotate`（`server/internal/assetmap/annotate.go:415`）优先走 `airuntime.RunStructured`（画像 `xdr-worker-annotate`，schema `annotateSchema`，`server/internal/assetmap/annotate.go:360`），否则 `LLM.Chat`；提示词见 `server/internal/assetmap/annotate.go:327`。
 
 模型输出按不可信处理（`parseAnnotation`，`server/internal/assetmap/annotate.go:502`）：只取第一个 JSON 对象，`role` 截 32、`summary` 截 300、`reason` 截 400；角色非空、`criticality` 必须在 1–5；`relations` 只保留事实里出现过的对端（最多 40），`egress` 用途只保留给过的公网地址；`services` 只接受 `unknownServices` 里的端口。`tierOf`（`server/internal/assetmap/annotate.go:624`）校正处置等级：认不出的按 `production`；模型给 `lab` 但重要程度大于 2 的自相矛盾，也按 `production`。
 
@@ -183,13 +183,13 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 `Enricher`（`server/internal/assetmap/ipinfo.go:55`）为公网目的地址补背景，缓存表 `ip_infos`（字段见 `server/internal/assetmap/ipinfo.go:467` 的 `PublicDest` 与 schema）。每轮（1 分钟）先取配置、刷新离线库，若 PTR 关、VT 无 key 且离线库未就绪则直接返回（`server/internal/assetmap/ipinfo.go:98`）。
 
 - **候选地址**（`candidates`，`server/internal/assetmap/ipinfo.go:193`）：只补最近 7 天（`enrichWindow`）内还在连的公网地址，排除已纳管资产地址。顺序是先最近一周告警里出现的对端（`alertPeers`，`server/internal/assetmap/ipinfo.go:225`：最近 2000 条非指令触发的告警，情报命中取 `intel:ip:` 规则 ID 中的地址，其余取告警事件的源/目的地址，最近的在前），再按 `asset_links` 最近一周连接量从多到少。
-- **PTR**：默认开启（`IPINFO_PTR=true`，`server/main.go:867`），每轮最多 20 个（`ptrPerRound`），单个超时 3 秒（`ptrTimeout`）；查无记录记为空，超时/DNS 出错等临时失败不落库，30 分钟后重试（退避只在内存，换节点或重启从头来）。实现见 `server/internal/assetmap/ipinfo.go:299`。
+- **PTR**：默认开启（`IPINFO_PTR=true`，`server/main.go:869`），每轮最多 20 个（`ptrPerRound`），单个超时 3 秒（`ptrTimeout`）；查无记录记为空，超时/DNS 出错等临时失败不落库，30 分钟后重试（退避只在内存，换节点或重启从头来）。实现见 `server/internal/assetmap/ipinfo.go:299`。
 - **VirusTotal**：配置 `VT_API_KEY` 才查（每轮取控制台/环境配置）；请求 `GET /api/v3/ip_addresses/{ip}?relationships=resolutions`（`server/internal/assetmap/ipinfo.go:326`），取 AS 归属、ASN、国家、判恶意/可疑引擎数、历史解析域名（最多 5 个）。按 `VT_PER_MINUTE`（默认 4）与 `VT_PER_DAY`（默认 500）限额，`vtBudget`（`server/internal/assetmap/ipinfo.go:288`）按 UTC 日重置；429 停到下一轮，401/403 停一小时；404 视为查过但没有信息。**配置后资产连过的、告警里出现的公网 IP 会发给 VirusTotal**。
-- **同步情报**：`syncIntel`（`server/internal/assetmap/ipinfo.go:390`）在 `VT_ALERT_MIN_ENGINES`（默认 3，`server/main.go:867`）大于 0 且 `malicious` 达到阈值时，写入 `intel`（`kind=ip`、`source=virustotal`、`severity=4`，到期 `TTL+24h`）；重查后不再达阈值则立即失效；人工或其他来源已有的同一地址不动。来源常量为 `virustotal`（`server/internal/assetmap/ipinfo.go:417`）。
+- **同步情报**：`syncIntel`（`server/internal/assetmap/ipinfo.go:390`）在 `VT_ALERT_MIN_ENGINES`（默认 3，`server/main.go:869`）大于 0 且 `malicious` 达到阈值时，写入 `intel`（`kind=ip`、`source=virustotal`、`severity=4`，到期 `TTL+24h`）；重查后不再达阈值则立即失效；人工或其他来源已有的同一地址不动。来源常量为 `virustotal`（`server/internal/assetmap/ipinfo.go:417`）。
 - **离线归属库**：见下一节，与 VT 同类字段分开存、各自按到期重查（`server/internal/assetmap/ipinfo.go:435`）。
 - **归属合并**：`publicDests`（`server/internal/assetmap/ipinfo.go:517`）里组织名、ASN、国家优先用 VirusTotal，缺的用离线库补；任一字段来自离线库就置 `IPDB=true`，控制台据此显示 DB-IP 署名链接。私网、保留与 CGNAT 地址不查离线库（`geoOf`，`server/internal/assetmap/ipinfo.go:420`）。
 - **用途与调查结论**：`WithNotes`（`server/internal/assetmap/ipinfo.go:491`）给明细填 `Purpose`（资产标注写在 `relation_notes` 的公网用途）与 `Note`（`egress_notes` 里的调查结论）；只在接口层填，不回灌给模型。
-- **缓存 TTL**：`IPINFO_TTL_DAYS` 默认 7 天（`server/main.go:904`）；每个来源各用各的 `ptr_at` / `vt_at` / `ipdb_at` 判断过期。
+- **缓存 TTL**：`IPINFO_TTL_DAYS` 默认 7 天（`server/main.go:906`）；每个来源各用各的 `ptr_at` / `vt_at` / `ipdb_at` 判断过期。
 
 只读查询视图 `ip_infos` 对组开放：本组主机连过的公网地址、本组告警里 `intel:ip:` 命中的地址、本组告警对应事件的两端地址（`deploy/pi-query/group-views.sql:56`；自动开通的 DDL 见 `server/internal/queryrole/queryrole.go:205`）。字段与说明见 `deploy/pi-query/group-views.sql:157`，Copilot 的 `xdr sql` 视图说明在 `server/internal/agentchat/service.go:1041`。
 
@@ -231,7 +231,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 ## 接口
 
-`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1503`、`server/main.go:1504`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
+`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1512`、`server/main.go:1513`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
 
 | 方法与路径 | 权限 | 说明 | 源码 |
 |---|---|---|---|
@@ -256,16 +256,16 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 | 变量 | 默认值 | 读取位置 | 说明 |
 |---|---|---|---|
-| `ASSET_ANNOTATE_REFRESH_HOURS` | 24 | `server/main.go:892` | 定时重标周期（小时），0 表示只在事实变化或人工要求时标 |
-| `IPDB_DIR` | 空（镜像内 `/opt/openxdr/ipdb`） | `server/main.go:899`、`server/Dockerfile:55` | 离线归属库目录 |
-| `IPINFO_PTR` | `true` | `server/main.go:867` | 反向解析开关，控制台可覆盖 |
-| `IPINFO_TTL_DAYS` | 7 | `server/main.go:904` | 公网地址背景缓存 TTL（天） |
-| `VT_API_KEY` | 空 | `server/main.go:867` | VirusTotal key，控制台可覆盖；配置后公网地址会发给 VT |
-| `VT_ALERT_MIN_ENGINES` | 3 | `server/main.go:867` | VT 判恶意引擎数阈值，0 表示不加入威胁情报；控制台可覆盖 |
-| `VT_PER_MINUTE` | 4 | `server/main.go:904` | VT 每分钟查询上限 |
-| `VT_PER_DAY` | 500 | `server/main.go:904` | VT 每日查询上限 |
+| `ASSET_ANNOTATE_REFRESH_HOURS` | 24 | `server/main.go:894` | 定时重标周期（小时），0 表示只在事实变化或人工要求时标 |
+| `IPDB_DIR` | 空（镜像内 `/opt/openxdr/ipdb`） | `server/main.go:901`、`server/Dockerfile:55` | 离线归属库目录 |
+| `IPINFO_PTR` | `true` | `server/main.go:869` | 反向解析开关，控制台可覆盖 |
+| `IPINFO_TTL_DAYS` | 7 | `server/main.go:906` | 公网地址背景缓存 TTL（天） |
+| `VT_API_KEY` | 空 | `server/main.go:869` | VirusTotal key，控制台可覆盖；配置后公网地址会发给 VT |
+| `VT_ALERT_MIN_ENGINES` | 3 | `server/main.go:869` | VT 判恶意引擎数阈值，0 表示不加入威胁情报；控制台可覆盖 |
+| `VT_PER_MINUTE` | 4 | `server/main.go:906` | VT 每分钟查询上限 |
+| `VT_PER_DAY` | 500 | `server/main.go:906` | VT 每日查询上限 |
 
-`VT_PER_MINUTE`、`VT_PER_DAY`、`IPINFO_TTL_DAYS` 每轮经 `Limits` 从运行参数读取（控制台「运行参数」可改），`PTR`、`VTKey`、`VTAlertMin` 每轮由 `conf()` 读取（`server/main.go:902`），控制台修改后下一轮生效；密钥走 `aiconf` 存储并由 `HOST_CREDENTIAL_KEY` 加密，优先级见 [AI 运行时](../04-ai/runtime.md)。`VT_PER_MINUTE`、`VT_PER_DAY`、`IPINFO_TTL_DAYS`、`ASSET_ANNOTATE_REFRESH_HOURS` 与 `IPDB_DIR` 在启动时读取。
+`VT_PER_MINUTE`、`VT_PER_DAY`、`IPINFO_TTL_DAYS` 每轮经 `Limits` 从运行参数读取（控制台「运行参数」可改），`PTR`、`VTKey`、`VTAlertMin` 每轮由 `conf()` 读取（`server/main.go:904`），控制台修改后下一轮生效；密钥走 `aiconf` 存储并由 `HOST_CREDENTIAL_KEY` 加密，优先级见 [AI 运行时](../04-ai/runtime.md)。`VT_PER_MINUTE`、`VT_PER_DAY`、`IPINFO_TTL_DAYS`、`ASSET_ANNOTATE_REFRESH_HOURS` 与 `IPDB_DIR` 在启动时读取。
 
 ## 失败策略、边界与验收
 

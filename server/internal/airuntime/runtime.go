@@ -94,6 +94,8 @@ type Options struct {
 	Protocol solarisagent.Protocol
 	// OnUsage 全局五维用量回调（例如写入 ai_usages）。
 	OnUsage UsageSink
+	// OnAvailability 仅上报主备耗尽的断服和实际成功的用途，成功原因为零。
+	OnAvailability func(ModelScope, Outage)
 	// Clock 可选时钟函数（冷却测试注入用）。
 	Clock func() time.Time
 	// ModelRetry 覆盖默认的同模型瞬时错误步内重试策略。

@@ -18,6 +18,7 @@ func IsQuotaExhaustedToken(tokens ...string) bool {
 	for _, raw := range tokens {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
 		case "insufficient_quota",
+			"insufficient_balance_error", "insufficient_balance",
 			"quota_exceeded",
 			"billing_hard_limit_reached",
 			"account_overdue",

@@ -71,6 +71,13 @@ func HandedOff() predicate.Incident {
 	})
 }
 
+// OverdueThreat 人工接手的可疑或恶意事件，按事件年龄提醒，不依赖工作原因文案。
+func OverdueThreat(now time.Time) predicate.Incident {
+	return incident.And(unresolved(), incident.CreatedAtLT(now.Add(-72*time.Hour)), func(s *sql.Selector) {
+		s.Where(sql.ExprP(fmt.Sprintf("%s->>'owner' = 'human' AND %s->>'verdict' IN ('suspicious','malicious')", s.C(incident.FieldWork), s.C(incident.FieldAiVerdict))))
+	})
+}
+
 // SevereBenign 未结案、AI 判良性但带没有事实兜底的高危或严重告警：要人确认，按天汇总推送而不逐条推
 func SevereBenign() predicate.Incident {
 	return incident.And(unresolved(), benign(), uncoveredSevere())

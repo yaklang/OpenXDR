@@ -707,3 +707,18 @@ func TestSolarisEvaluateSnapshotWithRuntime(t *testing.T) {
 		t.Fatalf("离线评测应生成服务端 actions: %v", obj["actions"])
 	}
 }
+
+func TestSolarisTriageOutage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(402)
+		_, _ = w.Write([]byte(`{"error":{"type":"insufficient_balance_error","message":"PRIVATE"}}`))
+	}))
+	defer srv.Close()
+	rt := newTestTriageRuntime(t, airuntime.Config{BaseURL: srv.URL, Model: "primary", APIKey: "test", Protocol: airuntime.ProtocolChatCompletions}, nil)
+	e := &Engine{Runtime: rt, scopeMu: &sync.Mutex{}}
+	_, _, _, err := e.investigateWithSolaris(t.Context(), &ent.Incident{ID: uuid.New()}, nil, "test", "initial", "run", &runTiming{})
+	if err == nil || strings.Contains(err.Error(), "PRIVATE") || !strings.Contains(err.Error(), "余额") {
+		t.Fatalf("未识别断服或泄露上游原文: %v", err)
+	}
+}

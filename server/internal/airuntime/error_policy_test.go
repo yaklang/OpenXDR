@@ -108,8 +108,10 @@ func TestModelErrorPolicyFastFailsQuotaExhaustedAndClassifiesQuota(t *testing.T)
 	}))
 	defer srv.Close()
 
+	var reports []Outage
 	rt, err := New(Options{
-		DataDir: t.TempDir(),
+		OnAvailability: func(_ ModelScope, o Outage) { reports = append(reports, o) },
+		DataDir:        t.TempDir(),
 		Config: func(context.Context) Config {
 			return Config{
 				BaseURL:        srv.URL,
@@ -143,6 +145,9 @@ func TestModelErrorPolicyFastFailsQuotaExhaustedAndClassifiesQuota(t *testing.T)
 	})
 	if err != nil {
 		t.Fatalf("配额耗尽后切备模失败: %v", err)
+	}
+	if len(reports) != 1 || reports[0] != 0 {
+		t.Fatalf("备用模型成功时只能报告可用: %v", reports)
 	}
 	if !res.Value.OK || res.Model != "m-backup" {
 		t.Fatalf("应切至 m-backup 成功，实际 model=%q ok=%v", res.Model, res.Value.OK)

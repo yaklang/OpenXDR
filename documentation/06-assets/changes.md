@@ -13,7 +13,7 @@
 | 主机资源指标 | `server/internal/hostres` + `server/internal/grpcsvc/health.go` | 校验 agent 随健康上报带来的资源样本，计算过期标记 | `assets.resources`（仅最新一份） |
 | 资产元数据/分组 | `server/internal/api`（`contacts.go` / `assetmap.go` / `groups.go` / `agentconfig.go`） | 负责人、位置、备注、标注、区域、分组与采集配置 | `assets`、`contacts`、`zones`、`groups`、`group_members` |
 
-启动装配：`change-records` 与 `asset-retire-close` 都是经 `cluster.RunLeader` 的单活任务（`server/main.go:408`、`server/main.go:643`）；卸载回执回调接在 `hub.Uninstalled`（`server/main.go:215`）。运行形态与单活机制见 [服务端运行时与启动装配](../01-overview/runtime.md)。
+启动装配：`change-records` 与 `asset-retire-close` 都是经 `cluster.RunLeader` 的单活任务（`server/main.go:409`、`server/main.go:644`）；卸载回执回调接在 `hub.Uninstalled`（`server/main.go:216`）。运行形态与单活机制见 [服务端运行时与启动装配](../01-overview/runtime.md)。
 
 ## 2. 外部变更记录（changerecords）
 
@@ -29,7 +29,7 @@
 
 ### 2.2 增量同步（`Syncer`）
 
-常量（`server/internal/changerecords/sync.go:23`）：默认周期 5 分钟（`CHANGE_SYNC_INTERVAL_SECONDS` 可覆盖，下限 30 秒、默认 300 秒，`server/main.go:406`）、首次回溯 14 天、重关联窗口 30 天、游标重叠 1 分钟、每页 100 条、单轮最多 10 页（`server/internal/changerecords/sync.go:25-30`）。
+常量（`server/internal/changerecords/sync.go:23`）：默认周期 5 分钟（`CHANGE_SYNC_INTERVAL_SECONDS` 可覆盖，下限 30 秒、默认 300 秒，`server/main.go:407`）、首次回溯 14 天、重关联窗口 30 天、游标重叠 1 分钟、每页 100 条、单轮最多 10 页（`server/internal/changerecords/sync.go:25-30`）。
 
 流程（`syncSourceLocked`，`server/internal/changerecords/sync.go:122`）：
 
@@ -66,7 +66,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 - `LookupAssetRecent`（`server/internal/changerecords/render.go:106`）供控制台资产详情，默认 20 条。
 - 渲染 `RenderMarkdown`（`server/internal/changerecords/render.go:188`）：固定章节头 `## 外部变更记录（外部变更记录：仅作佐证，不是权威事实；…）`，每行 `- [repo@8位sha] RFC3339 改动文件数=N 资产=… 线索=… 标题="…"`；`ToPromptItems`（`server/internal/changerecords/render.go:219`）输出结构化字段 `source/repo/short_sha/committed_at/title/file_count/assets/clues`。所有不可信文本经 `sanitizeSingleLine`（`server/internal/changerecords/render.go:263`）去换行、控制字符与行首 `#>`，防止提交标题伪造 Markdown 章节；`SourceDisclaimer` 常量见 `server/internal/changerecords/render.go:26`。
 - 注入点（均为只读上下文，不产生告警或事件）：
-  - 事件研判：`appendChangeRecords`（`server/internal/triage/engine.go:1200`）把窗口内记录渲染进研判提示；
+  - 事件研判：`appendChangeRecords`（`server/internal/triage/engine.go:1206`）把窗口内记录渲染进研判提示；
   - Copilot 事件调查：`server/internal/agentchat/subjects.go:159` 以 `corroborating_changes` 与 `corroborating_changes_note` 挂载（`server/internal/agentchat/subjects.go:161`）；
   - 独立结案审计：`corroboratingChanges`（`server/internal/closurereview/benign.go:245`）作为独立于权威事实的佐证节。
 
@@ -111,11 +111,11 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 - `POST /api/assets/{id}/uninstall`（`server/internal/api/assetuninstall.go:20`）：组 admin；`reason` 必填 ≤500 字符；已退役或无 agent 返回 409，存在 `pending/active` 处置也返回 409；经 `hub.Issue` 下发 `uninstall_agent`（下发人记为登录用户名），立即返回 202 `{commandId, status}`，审计 `agent_uninstall_requested`（`server/internal/api/assetuninstall.go:58`）。`hub.Issue` 要求 `RESPONSE_ENABLED=true`，否则失败（`server/internal/response/hub.go:186`）。
 - agent 侧 `uninstall`（`agent/src/respond/uninstall.rs:49`）先查本机残留处置（主机隔离/隔离表副本、网络封锁、执行拦截、隔离文件，`agent/src/respond/uninstall.rs:18`），有残留回执失败；否则安排卸载脚本几秒后停止并删除自身，先回执成功。
-- 回执成功时 `hub` 调用 `Uninstalled`（`server/internal/response/hub.go:550`，回调接在 `server/main.go:215`）→ `assetretire.Uninstalled`（`server/internal/assetretire/uninstall.go:15`）以 `cmd.IssuedBy` 为操作人、原因「已卸载 agent（指令 …）」调用 `Retire`，再记系统审计 `asset_retired`（`server/internal/assetretire/uninstall.go:28`）。先下线再停自身，最后上报的停止动作不会变成篡改告警；失败只记日志，管理员仍可手动下线。旧版 agent 收到该指令回执失败，需先升级（`CHANGELOG.md:98`）。
+- 回执成功时 `hub` 调用 `Uninstalled`（`server/internal/response/hub.go:550`，回调接在 `server/main.go:216`）→ `assetretire.Uninstalled`（`server/internal/assetretire/uninstall.go:15`）以 `cmd.IssuedBy` 为操作人、原因「已卸载 agent（指令 …）」调用 `Retire`，再记系统审计 `asset_retired`（`server/internal/assetretire/uninstall.go:28`）。先下线再停自身，最后上报的停止动作不会变成篡改告警；失败只记日志，管理员仍可手动下线。旧版 agent 收到该指令回执失败，需先升级（`CHANGELOG.md:98`）。
 
 ### 3.4 退役资产未结项兜底（`assetretire.Closer`）
 
-`Closer`（`server/internal/assetretire/retire.go:120`）经 `cluster.RunLeader` 单活运行，间隔默认 1 分钟（`server/main.go:643`），批大小 200（`server/internal/assetretire/retire.go:49`）；`Sweep` 供测试或按需触发（`server/internal/assetretire/retire.go:148`）。每轮三件事（`sweepAll`，`server/internal/assetretire/retire.go:153`）：
+`Closer`（`server/internal/assetretire/retire.go:120`）经 `cluster.RunLeader` 单活运行，间隔默认 1 分钟（`server/main.go:644`），批大小 200（`server/internal/assetretire/retire.go:49`）；`Sweep` 供测试或按需触发（`server/internal/assetretire/retire.go:148`）。每轮三件事（`sweepAll`，`server/internal/assetretire/retire.go:153`）：
 
 | 对象 | 条件 | 动作 | 审计/记录 |
 |---|---|---|---|
