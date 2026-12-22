@@ -78,7 +78,7 @@ var enrichmentOutputSchema = map[string]any{
 }
 
 func solarisEnrichmentInstructions() string {
-	return `你是 OpenXDR 告警后异步深度增强狩猎员（xdr-triage-enrichment），在 Fast Verdict 已落盘并通知后，零拷贝继承初判上下文在后台执行更深一层的只读排查。
+	return fmt.Sprintf(`你是 OpenXDR 告警后异步深度增强狩猎员（xdr-triage-enrichment），在 Fast Verdict 已落盘并通知后，零拷贝继承初判上下文在后台执行更深一层的只读排查。
 核心任务（严格只读，不触发主机写操作）：
 1. 跨主机同源扩散狩猎：提取初判中的关键命令特征、外联 IP/域名、哈希或账户，检索同组其他资产近 7 天是否存在同源命中或横向移动；
 2. 二阶段与持久化检查：核查受影响主机在告警时间窗之后是否新增异常进程、持久化、容器变动或关联告警；
@@ -87,7 +87,9 @@ func solarisEnrichmentInstructions() string {
 - 仅引用本次或原台账真实工具返回的 evidence_id，绝不编造；
 - 如无实质新发现，保持 verdict_changed=false，简洁记录核查范围与覆盖限制；
 - 仅在获得确凿硬证据或硬反证时设置 verdict_changed=true；
-- 完成后必须调用 submit_turn_output 输出结构化增强结论。` + TimeNote()
+- 预算：最多 %d 次查询、%d 轮带查询的模型调用，回执的 budget 是余量。先查最能改变结论的线索，互不依赖的查询放在同一轮并行；
+- 余量将尽就收尾；预算用完后查询不再执行，须立即提交，没查到的范围写成未查完，不得写成没有发现；
+- 完成后必须调用 submit_turn_output 输出结构化增强结论。`, enrichmentQueryBudget, enrichmentRoundBudget) + TimeNote()
 }
 
 func buildEnrichmentProfileSpec() airuntime.ProfileSpec {
@@ -124,9 +126,10 @@ func buildEnrichmentProfileSpec() airuntime.ProfileSpec {
 		UseSessionValidator: true,
 		EnableKnowledge:     true,
 		Limits: solarisagent.ProfileLimits{
-			MaxTurnSteps:      new(uint64(10)),
-			MaxTurnModelCalls: new(uint64(8)),
-			MaxTurnToolCalls:  new(uint64(20)),
+			// 正常收尾靠 turnBudget，这里只兜底
+			MaxTurnSteps:      new(uint64(16)),
+			MaxTurnModelCalls: new(uint64(14)),
+			MaxTurnToolCalls:  new(uint64(48)),
 		},
 	}
 }
@@ -173,6 +176,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 	verdict json.RawMessage,
 	sourceSessionID string,
 	model string,
+	fingerprint string,
 ) {
 	if e == nil || !get(e.EnrichmentEnabled) || e.Runtime == nil || e.DB == nil || sourceSessionID == "" {
 		return
@@ -192,6 +196,9 @@ func (e *Engine) MaybeLaunchEnrichment(
 
 	go func() {
 		defer activeEnrichRuns.Delete(enrichSID)
+		if e.reuseEnrichment(parentCtx, inc, verdict, fingerprint) {
+			return
+		}
 		select {
 		case enrichmentSem <- struct{}{}:
 			defer func() { <-enrichmentSem }()
@@ -200,7 +207,7 @@ func (e *Engine) MaybeLaunchEnrichment(
 		}
 		ctx, cancel := context.WithTimeout(parentCtx, max(enrichmentTimeout, e.Runtime.RequestTimeout(parentCtx)))
 		defer cancel()
-		if err := e.runAsyncEnrichment(ctx, inc, verdict, sourceSessionID, model); err != nil {
+		if err := e.runAsyncEnrichment(ctx, inc, verdict, sourceSessionID, model, fingerprint); err != nil {
 			slog.Warn("告警后异步深度增强未能完成", "incident", inc.ID, "err", err)
 		}
 	}()
@@ -212,6 +219,7 @@ func (e *Engine) runAsyncEnrichment(
 	baseVerdict json.RawMessage,
 	sourceSessionID string,
 	baseModel string,
+	fingerprint string,
 ) error {
 	if err := ensureSolarisSurface(e.Runtime); err != nil {
 		return err
@@ -358,6 +366,14 @@ func (e *Engine) runAsyncEnrichment(
 		tracker:     tracker,
 		gateMaxOut:  cat.ClampMaxOutputTokens(modelKey, airuntime.DefaultProbeMaxOutputTokens),
 		cancelRunFn: cancelRun,
+		budget: &turnBudget{conversationID: "enrichment", rounds: func() int {
+			// 模型调用先记账再派发工具；读不到就只按查询次数约束，硬上限兜底
+			rep, err := forked.UsageQuery(solarisagent.UsageQuery{ConversationID: "enrichment", Purpose: "turn"})
+			if err != nil || rep == nil {
+				return 0
+			}
+			return int(rep.Totals.Attempts)
+		}},
 	}
 	activeTriageSessions.Store(enrichSID, active)
 	defer activeTriageSessions.Delete(enrichSID)
@@ -409,6 +425,9 @@ func (e *Engine) runAsyncEnrichment(
 		if spawnCtx.ProfileID != profileTriageSpecialist {
 			return nil, fmt.Errorf("深度增强仅允许委派 %s", profileTriageSpecialist)
 		}
+		if spent, _, _ := active.budget.state(); spent {
+			return nil, fmt.Errorf("%s", budgetSpentNote)
+		}
 		return &solarisagent.SpawnResolution{Metadata: solarisagent.InheritMetadata(), Model: modelKey}, nil
 	})
 	defer e.Runtime.UnregisterSessionSpawnResolver(enrichSID)
@@ -432,7 +451,7 @@ func (e *Engine) runAsyncEnrichment(
 
 	turnRes, err := airuntime.RunTurn(runCtx, e.Runtime, forked, airuntime.RunTurnOptions{
 		ConversationID: "enrichment",
-		Feature:        "triage",
+		Feature:        "enrichment",
 		WatchOptions:   airuntime.BackgroundWatchOptions(""),
 		Tracker:        tracker,
 		Dispatch: func(dCtx context.Context) (string, error) {
@@ -474,6 +493,8 @@ func (e *Engine) runAsyncEnrichment(
 	if get(e.EvidenceGateEnabled) {
 		outMap = enforceEnrichmentGate(outMap, active.getGateAudit())
 	}
+	outMap = enforceEnrichmentBudget(outMap, active.budget, verdictLabel(baseVerdict))
+	outMap["evidence_fingerprint"] = fingerprint
 	outMap = worker.reviewEnrichmentRevision(ctx, inc, groupID, outMap, ledger.Snapshot(), hasHighSeverity)
 
 	return worker.commitEnrichmentOutcome(ctx, base.TriageCount, groupID, enrichSID, evKey, displayModel, outMap)
@@ -577,10 +598,15 @@ func (e *Engine) commitEnrichmentOutcome(
 		"blast_radius":         enrichOut["blast_radius"],
 		"persistence_findings": enrichOut["persistence_findings"],
 		"counter_evidence":     enrichOut["counter_evidence"],
+		"summary_addendum":     enrichOut["summary_addendum"],
+		"evidence_fingerprint": enrichOut["evidence_fingerprint"],
 		"updated_at":           now.Format(time.RFC3339),
 	}
 	if audit := enrichOut["adversarial_audit"]; audit != nil {
 		meta["adversarial_audit"] = audit
+	}
+	if budget := enrichOut["budget"]; budget != nil {
+		meta["budget"] = budget
 	}
 	merged["enrichment"] = meta
 
