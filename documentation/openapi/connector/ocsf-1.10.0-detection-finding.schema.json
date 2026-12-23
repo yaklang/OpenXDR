@@ -47,7 +47,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 9223372036854775807,
-      "description": "UTC epoch milliseconds. Must not precede time or exceed the five-minute skew. Used for late arrival checks."
+      "description": "UTC epoch milliseconds at or after time, at most five minutes ahead. OpenXDR adds a late-arrival convention to OCSF. Events received more than ten minutes after end_time (or time if absent) remain unattributed."
     },
     "message": {"type": "string", "minLength": 1, "pattern": "\\S"},
     "is_alert": {"type": "boolean"},
@@ -167,6 +167,33 @@
                   "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
                   "domain": {"type": "string", "minLength": 1, "pattern": "\\S"}
                 }
+              },
+              "parent_process": {
+                "type": "object",
+                "properties": {
+                  "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                  "uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                  "cmd_line": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                  "working_directory": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                  "pid": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+                  "file": {
+                    "type": "object",
+                    "properties": {
+                      "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                      "path": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                      "uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                      "type_id": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807}
+                    }
+                  },
+                  "user": {
+                    "type": "object",
+                    "properties": {
+                      "uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                      "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                      "domain": {"type": "string", "minLength": 1, "pattern": "\\S"}
+                    }
+                  }
+                }
               }
             }
           },
@@ -180,7 +207,8 @@
                 "type": "object",
                 "properties": {
                   "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
-                  "uid": {"type": "string", "minLength": 1, "pattern": "\\S"}
+                  "uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                  "tag": {"type": "string", "minLength": 1, "pattern": "\\S"}
                 }
               }
             }
@@ -213,6 +241,10 @@
           {"required": ["user"]}
         ]
       }
+    },
+    "unmapped": {
+      "type": "object",
+      "description": "Stored without detection or unknown-field warnings. Other unknown fields are merged here by path. Conflicting keys are rejected."
     }
   },
   "required": ["metadata", "class_uid", "category_uid", "activity_id", "type_uid", "severity_id", "time", "finding_info"],

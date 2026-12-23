@@ -67,3 +67,63 @@ func TestConnectorProjection(t *testing.T) {
 		t.Fatal("投影错误", err, e.Unmapped, obj)
 	}
 }
+
+func TestConnectorLineCodes(t *testing.T) {
+	now := time.UnixMilli(1800000000000)
+	rows := []string{
+		strings.Replace(network, "1800000000000", "1799395199999", 1),
+		strings.Replace(network, "1800000000000", "1800000300001", 1),
+		strings.TrimSuffix(network, "}") + `,"end_time":1800000300001}`,
+		strings.Repeat(" ", MaxEventBytes+1), `{}`,
+		strings.TrimSuffix(network, "}") + `,"unmapped":null}`,
+		strings.TrimSuffix(network, "}") + `,"unmapped":{"x":0},"x":1}`,
+		strings.Replace(network, "example", strings.Repeat("字", 86), 1),
+	}
+	codes := []string{"expired", "clock_ahead", "clock_ahead", "too_large", "invalid", "invalid", "invalid", "invalid"}
+	events, bad, err := ParseBatch([]byte(strings.Join(rows, "\n")), now)
+	if err != nil || len(bad) != len(codes) || events != nil {
+		t.Fatal(bad, err)
+	}
+	for i, line := range bad {
+		if line.Code != codes[i] || line.Line != i+1 {
+			t.Errorf("第 %d 行错误码 %v", i+1, line)
+		}
+	}
+}
+
+func TestConnectorEvidenceAndUnmapped(t *testing.T) {
+	now := time.UnixMilli(1800000000000)
+	row := `{"metadata":{"uid":"one","version":"1.10.0","product":{"name":"example"}},"class_uid":2004,"category_uid":2,"activity_id":1,"type_uid":200401,"severity_id":6,"time":1800000000000,"finding_info":{"uid":"id","title":"alert","analytic":{"uid":"rule"}},"is_alert":true,"unmapped":{"original":{"ip":"192.0.2.1"}},"evidences":[{"process":{"parent_process":{"cmd_line":"parent","parent_process":{"pid":1}}},"container":{"image":{"tag":"stable"}}}]}`
+	e, err := parse([]byte(row), now)
+	if err != nil || e.Finding == nil || e.Finding.Severity != 5 || len(e.Unmapped) != 1 || e.Unmapped[0] != "evidences[0].process.parent_process.parent_process" {
+		t.Fatal(e.Unmapped, err)
+	}
+	_, m, err := Restore(e.Fields, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := object(m["unmapped"])
+	ev := object(m["evidences"].([]any)[0])
+	if len(extra) != 2 || object(extra["original"])["ip"] != "192.0.2.1" || object(object(ev["process"])["parent_process"])["cmd_line"] != "parent" || object(object(ev["container"])["image"])["tag"] != "stable" {
+		t.Fatal(m)
+	}
+	for _, sev := range []string{"0", "99"} {
+		if _, err := parse([]byte(strings.Replace(row, `"severity_id":6`, `"severity_id":`+sev, 1)), now); err == nil {
+			t.Fatal("直接告警等级无效")
+		}
+	}
+	for _, stored := range []string{strings.Replace(row, "true", "false", 1), strings.NewReplacer(`"activity_id":1`, `"activity_id":2`, "200401", "200402").Replace(row)} {
+		if e, err := parse([]byte(stored), now); err != nil || e.Finding != nil {
+			t.Fatal("非直接告警", err)
+		}
+	}
+}
+
+func TestConnectorUnmappedOnlyAndTuple(t *testing.T) {
+	row := strings.TrimSuffix(network, "}") + `,"unmapped":{"original":{"ip":"192.0.2.3"}},"dst_endpoint":{"ip":"2001:db8::1","port":443},"connection_info":{"direction_id":1,"protocol_num":6}}`
+	row = strings.Replace(row, `"192.0.2.1"`, `"::ffff:192.0.2.1","port":123`, 1)
+	e, err := parse([]byte(row), time.UnixMilli(1800000000000))
+	if err != nil || e.ConnTuple != "tcp:192.0.2.1:123>[2001:db8::1]:443" || len(e.Unmapped) != 0 || !strings.Contains(string(e.Fields), `"original"`) {
+		t.Fatal(e, err)
+	}
+}
