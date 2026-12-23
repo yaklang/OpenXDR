@@ -9,7 +9,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,6 +22,8 @@ import (
 const (
 	streamName = "OPENXDR_EVENTS"
 	subjectAll = "openxdr.events.*"
+	// connectorLane 第三方连接器独占的通道：不和第一方采集排同一条队，积压再多也不拖慢 agent
+	connectorLane = "connector"
 
 	// DefaultMaxBytesGB 事件队列默认磁盘容量上限（GiB），与各部署模板的 max_file_store: 20GB 对齐。
 	DefaultMaxBytesGB = 20
@@ -46,15 +48,10 @@ type Bus interface {
 	Close() error
 }
 
-// BacklogReporter 有持久队列的传输层报告各分片中最大的待处理消息数；单机直连不实现此接口。
-type BacklogReporter interface {
-	MaxShardPending() uint64
-}
-
-// MaxShardPending 返回队列各分片中最大的待处理消息数；无队列（如单机直连）返回 (0, false)。
-func MaxShardPending(bus Bus) (uint64, bool) {
-	if r, ok := bus.(BacklogReporter); ok {
-		return r.MaxShardPending(), true
+// ConnectorPending 连接器通道里待处理的消息数；没有队列的传输层（单机直连）返回 (0, false)。
+func ConnectorPending(bus Bus) (uint64, bool) {
+	if b, ok := bus.(*JetStream); ok {
+		return b.connectorPending.Load(), true
 	}
 	return 0, false
 }
@@ -80,18 +77,17 @@ func (d *Direct) Ready() bool  { return true }
 func (d *Direct) Close() error { return nil }
 
 type JetStream struct {
-	nc           *nats.Conn
-	js           nats.JetStreamContext
-	shards       int
-	replicas     int
-	metrics      Metrics
-	subs         []*nats.Subscription
-	monitorEnd   chan struct{}
-	retry        natsretry.Policy
-	batchSize    int
-	monitorNext  int
-	pendingMu    sync.RWMutex
-	shardPending []uint64
+	nc               *nats.Conn
+	js               nats.JetStreamContext
+	shards           int
+	replicas         int
+	metrics          Metrics
+	subs             []*nats.Subscription
+	monitorEnd       chan struct{}
+	retry            natsretry.Policy
+	batchSize        int
+	monitorNext      int
+	connectorPending atomic.Uint64
 }
 
 func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, maxAge time.Duration, processor Processor, metrics Metrics, batchSize int) (*JetStream, error) {
@@ -154,8 +150,7 @@ func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, ma
 		return nil, err
 	}
 	b := &JetStream{nc: nc, js: js, shards: shards, replicas: replicas, metrics: metrics, monitorEnd: make(chan struct{}), retry: natsretry.Default, batchSize: batchSize}
-	for i := 0; i < shards; i++ {
-		shard := fmt.Sprintf("%02x", i)
+	for _, shard := range Lanes(shards) {
 		metrics.SetQueueSampleTimestamp(shard, 0)
 		subject := "openxdr.events." + shard
 		durable := "ingest-" + shard
@@ -219,41 +214,15 @@ func (b *JetStream) Publish(ctx context.Context, e ingest.Envelope) error {
 	if err != nil {
 		return err
 	}
-	if err := b.publishMessage(ctx, body, e.PartitionKey, e.ID.String()); err != nil {
+	if err := b.publishMessage(ctx, body, b.laneOf(e), e.ID.String()); err != nil {
 		return err
 	}
 	b.metrics.Published(e.Source)
 	return nil
 }
 
-func (b *JetStream) MaxShardPending() uint64 {
-	b.pendingMu.RLock()
-	defer b.pendingMu.RUnlock()
-	var peak uint64
-	for _, n := range b.shardPending {
-		if n > peak {
-			peak = n
-		}
-	}
-	return peak
-}
-
-func (b *JetStream) setShardPending(idx int, count uint64) {
-	b.pendingMu.Lock()
-	defer b.pendingMu.Unlock()
-	if len(b.shardPending) < b.shards {
-		next := make([]uint64, b.shards)
-		copy(next, b.shardPending)
-		b.shardPending = next
-	}
-	if idx >= 0 && idx < len(b.shardPending) {
-		b.shardPending[idx] = count
-	}
-}
-
-func (b *JetStream) publishMessage(ctx context.Context, body []byte, partitionKey, id string) error {
-	shard := shardOf(partitionKey, b.shards)
-	msg := nats.NewMsg("openxdr.events." + fmt.Sprintf("%02x", shard))
+func (b *JetStream) publishMessage(ctx context.Context, body []byte, lane, id string) error {
+	msg := nats.NewMsg("openxdr.events." + lane)
 	msg.Data = body
 	msg.Header.Set(nats.MsgIdHdr, id)
 	// 仅重试能证明未入队的错误；超时仍交给来源端重投，由事件 ID 保证幂等。
@@ -351,7 +320,7 @@ func notStored(err error) bool {
 }
 
 func (b *JetStream) Ready() bool {
-	if !b.nc.IsConnected() || len(b.subs) != b.shards {
+	if !b.nc.IsConnected() || len(b.subs) != len(Lanes(b.shards)) {
 		return false
 	}
 	for _, sub := range b.subs {
@@ -399,18 +368,20 @@ func (b *JetStream) monitor() {
 func (b *JetStream) sampleQueue(ctx context.Context) {
 	info, err := b.js.StreamInfo(streamName, nats.Context(ctx))
 	b.metrics.SetQueueReplicasUnhealthy(unhealthyReplicas(info, err, b.replicas))
-	for i := 0; i < b.shards && ctx.Err() == nil; i++ {
+	lanes := Lanes(b.shards)
+	for i := 0; i < len(lanes) && ctx.Err() == nil; i++ {
 		select {
 		case <-b.monitorEnd:
 			return
 		default:
 		}
-		idx := b.monitorNext
-		shard := fmt.Sprintf("%02x", idx)
-		b.monitorNext = (b.monitorNext + 1) % b.shards
+		shard := lanes[b.monitorNext]
+		b.monitorNext = (b.monitorNext + 1) % len(lanes)
 		if info, err := b.js.ConsumerInfo(streamName, "ingest-"+shard, nats.Context(ctx)); err == nil {
 			pending := info.NumPending + uint64(info.NumAckPending)
-			b.setShardPending(idx, pending)
+			if shard == connectorLane {
+				b.connectorPending.Store(pending)
+			}
 			b.metrics.SetQueuePending(shard, pending)
 			b.metrics.SetQueueSampleTimestamp(shard, float64(time.Now().Unix()))
 		}
@@ -432,6 +403,22 @@ func unhealthyReplicas(info *nats.StreamInfo, err error, replicas int) int {
 		}
 	}
 	return max(replicas-healthy, 0)
+}
+
+// Lanes 队列的全部通道：按资产分的分片，加上连接器独占的一条。
+func Lanes(shards int) []string {
+	out := make([]string, shards, shards+1)
+	for i := range out {
+		out[i] = fmt.Sprintf("%02x", i)
+	}
+	return append(out, connectorLane)
+}
+
+func (b *JetStream) laneOf(e ingest.Envelope) string {
+	if e.Connector != nil {
+		return connectorLane
+	}
+	return fmt.Sprintf("%02x", shardOf(e.PartitionKey, b.shards))
 }
 
 func shardOf(key string, shards int) int {

@@ -1553,7 +1553,7 @@ func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prome
 			return params.Int("CONNECTOR_EVENTS_PER_MINUTE")
 		},
 		ConnectorBacklog: func() (uint64, bool) {
-			return eventbus.MaxShardPending(events)
+			return eventbus.ConnectorPending(events)
 		}}
 	mux.Handle("/api/integration/v1/", integrationAPI.Handler())
 	mux.Handle("/metrics", telemetry.Handler(registry))

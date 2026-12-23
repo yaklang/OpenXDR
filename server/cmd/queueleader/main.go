@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+
+	"openxdr/server/internal/eventbus"
 )
 
 const stream = "OPENXDR_EVENTS"
@@ -53,8 +55,8 @@ func run(url, from, to string, apply bool) error {
 	if _, err := fmt.Sscanf(info.Config.Description, "OpenXDR events; shards=%d", &shards); err != nil || shards < 1 || shards > 256 {
 		return fmt.Errorf("无法确认事件流分片数，停止迁移")
 	}
-	for i := 0; i < shards; i++ {
-		name := fmt.Sprintf("ingest-%02x", i)
+	for _, lane := range eventbus.Lanes(shards) {
+		name := "ingest-" + lane
 		c, err := js.ConsumerInfo(stream, name)
 		if err != nil {
 			return err

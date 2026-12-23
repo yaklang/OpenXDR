@@ -5,6 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/ingest"
 )
 
@@ -28,11 +31,13 @@ func TestDecodeMessage(t *testing.T) {
 	invalid.Version++
 	foreign := second
 	foreign.PartitionKey = "b"
+	external := second
+	external.Source, external.Connector = connector.Source, &connector.Origin{IntegrationID: uuid.New(), GroupID: uuid.New(), Received: time.Now()}
 	excessive := make([]ingest.Envelope, MaxBatchSize+1)
 	for i := range excessive {
 		excessive[i] = first
 	}
-	for _, value := range []any{[]ingest.Envelope{}, []ingest.Envelope{first, invalid}, []ingest.Envelope{first, foreign}, excessive} {
+	for _, value := range []any{[]ingest.Envelope{}, []ingest.Envelope{first, invalid}, []ingest.Envelope{first, foreign}, []ingest.Envelope{first, external}, excessive} {
 		body, _ := json.Marshal(value)
 		if _, err := decodeMessage(body); err == nil {
 			t.Fatal("接受了无效批消息")
