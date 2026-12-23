@@ -20,14 +20,14 @@
 
 | 目录 | 当前文件数 | 加载与作用 |
 |---|---|---|
-| `rules/*.yml` | 87 | 单事件告警规则；`RULES_PATH` 默认 `../rules`（`server/main.go:177`） |
+| `rules/*.yml` | 87 | 单事件告警规则；`RULES_PATH` 默认 `../rules`（`server/main.go:178`） |
 | `rules/signals/` | 7 | 信号规则，`openxdr_signal: true`，不单独告警 |
 | `rules/sigmahq/` | 128 | SigmaHQ 社区规则（DRL 1.1） |
 | `rules/falco/` | 13 | Falco 风格规则 |
 | `rules/benign-chains/` | 11 | 内置良性链，详见 [误报抑制与良性链](suppress.md) |
-| `temporal-rules/*.yml` | 28 | 时序规则；默认不启用，需 `TEMPORAL_RULES_PATH`（`server/main.go:179`、`temporal-rules/README.md:3`） |
+| `temporal-rules/*.yml` | 28 | 时序规则；默认不启用，需 `TEMPORAL_RULES_PATH`（`server/main.go:180`、`temporal-rules/README.md:3`） |
 
-规则目录递归加载（`filepath.WalkDir`，`server/internal/sigma/engine.go:488`）；`LoadDirStrict` 在任一规则加载失败或 ID 重复时拒绝整批（`server/internal/sigma/snapshot.go:12`）。信号规则只能写 `openxdr_signal: true` 且 `level` 必须为 `informational`，否则拒绝加载（`server/internal/sigma/engine.go:885-892`）；控制台自定义规则（Overlay）不支持信号规则（`server/internal/sigma/overlay.go:135-136`）。`Evaluate` 不返回信号规则，只有 `EvaluateSignals` 返回（`server/internal/sigma/engine.go:646-647`、`server/internal/sigma/engine.go:686`），未启用时序检测时信号完全不生效。
+规则目录递归加载（`filepath.WalkDir`，`server/internal/sigma/engine.go:490`）；`LoadDirStrict` 在任一规则加载失败或 ID 重复时拒绝整批（`server/internal/sigma/snapshot.go:12`）。信号规则只能写 `openxdr_signal: true` 且 `level` 必须为 `informational`，否则拒绝加载（`server/internal/sigma/engine.go:901-908`）；控制台自定义规则（Overlay）不支持信号规则（`server/internal/sigma/overlay.go:135-136`）。`Evaluate` 不返回信号规则，只有 `EvaluateSignals` 返回（`server/internal/sigma/engine.go:648-649`、`server/internal/sigma/engine.go:702`），未启用时序检测时信号完全不生效。
 
 ### 2.2 补充单事件规则（Windows / 应用 / AD）
 
@@ -146,7 +146,7 @@
 | 编码 | 未加引号的 `exe` / `comm` 按十六进制解码；保留原 message，追加 `audit` 对象（`:52-66`） |
 | 边界 | `audit.record_scope = "single_record"`，不关联 SYSCALL/EXECVE/PATH 多条记录（`:14`、`:27`） |
 
-需要客户自己配置可信 auditd 日志转发与接入来源；启用 Agent 文件监控不会自动产生这些审计字段。当前消费 `audit.*` 的规则只有 `app_auditd_disabled`（`rules/app_auditd_disabled.yml:15-17`）；`audit.record_scope` 与其余字段先为后续规则与研判保留原文结构。syslog 应用事件 class 为 100001（`server/internal/syslog/server.go:27`），`application` / `antivirus` 映射到 100001（`server/internal/sigma/engine.go:116-117`）。
+需要客户自己配置可信 auditd 日志转发与接入来源；启用 Agent 文件监控不会自动产生这些审计字段。当前消费 `audit.*` 的规则只有 `app_auditd_disabled`（`rules/app_auditd_disabled.yml:15-17`）；`audit.record_scope` 与其余字段先为后续规则与研判保留原文结构。syslog 应用事件 class 为 100001（`server/internal/syslog/server.go:27`），`application` / `antivirus` 映射到 100001（`server/internal/sigma/engine.go:117-118`）。
 
 ## 5. 验证边界：三层验证
 
@@ -216,7 +216,7 @@
 
 ## 7. 失败策略与边界
 
-- **信号规则写错直接拒绝加载**：`openxdr_signal` 非 `true` 或 `level` 非 `informational` 即报错，不猜它该不该告警（`server/internal/sigma/engine.go:885-892`）；自定义规则写 `openxdr_signal` 拒绝（`server/internal/sigma/overlay.go:135-136`）。
+- **信号规则写错直接拒绝加载**：`openxdr_signal` 非 `true` 或 `level` 非 `informational` 即报错，不猜它该不该告警（`server/internal/sigma/engine.go:901-908`）；自定义规则写 `openxdr_signal` 拒绝（`server/internal/sigma/overlay.go:135-136`）。
 - **时序规则未知 `group_by` 拒绝加载**；基础规则引用不存在也拒绝（`server/internal/temporal/rule.go:74-80`、`:115-119`）。
 - **缺失来源不凑数**：无来源 IP 记 `no_source_ip`、无用户名记 `no_account`，不归并到默认桶（`server/internal/temporal/postgres.go:168-176`）。
 - **候选过多显式失败**：不截断窗口，记 `candidate_limit` 缺口（`server/internal/temporal/evaluate.go:59-60`）。

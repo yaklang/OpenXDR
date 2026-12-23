@@ -1,6 +1,6 @@
 # AI 运行时与自治
 
-`04-ai` 分部覆盖 OpenXDR 全部 AI 能力的进程内底座与自治闭环：模型配置与多模型容灾、Solaris Go SDK 运行时与跨节点会话、Orchestrator Copilot 交互式会话与定时任务、`exec` 命令执行闸门与审批、自治总控的事实 / 常设规矩 / 提问协议。它回答「模型怎么接、会话怎么跑、AI 能做什么写操作、谁批准、归属与授权问题从哪找答案」。源码入口集中在 `server/internal/airuntime/runtime.go:195`（`New`）、`server/internal/agentchat/service.go:46`（`Service`）、`server/internal/commandgate/gate.go:144`（`Issue`）与 `server/internal/questions/questions.go:157`（`Ask`）。
+`04-ai` 分部覆盖 OpenXDR 全部 AI 能力的进程内底座与自治闭环：模型配置与多模型容灾、Solaris Go SDK 运行时与跨节点会话、Orchestrator Copilot 交互式会话与定时任务、`exec` 命令执行闸门与审批、自治总控的事实 / 常设规矩 / 提问协议。它回答「模型怎么接、会话怎么跑、AI 能做什么写操作、谁批准、归属与授权问题从哪找答案」。源码入口集中在 `server/internal/airuntime/runtime.go:195`（`New`）、`server/internal/agentchat/service.go:47`（`Service`）、`server/internal/commandgate/gate.go:144`（`Issue`）与 `server/internal/questions/questions.go:157`（`Ask`）。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。返回 [文档总索引](../README.md)。相关：[安装](../install.md)、[部署与使用手册](../deployment.md)、[AI 事件研判](../03-detection/triage.md)、[自主响应](../05-response/autonomous-response.md)、[REST API](../07-platform/api.md)。
 
@@ -23,15 +23,15 @@
 | `server/internal/modelroute/` | 候选端点 `Endpoint`（`server/internal/modelroute/route.go:5`）：地址、密钥、模型整组替换，仅服务端内存与可信输入传递 |
 | `server/internal/queryrole/` | 每组一个只读 schema 与登录角色，组过滤固化在视图（`server/internal/queryrole/queryrole.go:29`、`server/internal/queryrole/queryrole.go:47`）；手工流程见 `deploy/pi-query/group-views.sql` |
 | `server/internal/aijob/`、`server/internal/piruntime/` | 后台模型任务 `aijob`（单次上限 5 分钟 `server/internal/aijob/aijob.go:22`）；`piruntime` 仅保留会话层共用契约类型（`server/internal/piruntime/runtime.go:1`） |
-| `server/internal/agentchat/` | Copilot 与定时任务会话服务 `Service`（`server/internal/agentchat/service.go:46`）、启动 `Start`（`server/internal/agentchat/service.go:199`）、定时任务入口 `RunTask`（`server/internal/agentchat/task.go:24`）、工具表（`server/internal/agentchat/service.go:1073`）、长期记忆工具（`server/internal/agentchat/memory.go:63`） |
-| `server/internal/sandboxexec/`、`server/cmd/sandboxd/`、`deploy/sandbox/` | 离线断网沙箱：客户端 `Exec`（`server/internal/sandboxexec/client.go:74`），`SANDBOX_URL` 接入（`server/main.go:1310`）；守护进程仅 `GET /healthz`、`POST /exec`（`server/cmd/sandboxd/main.go:305`、`server/cmd/sandboxd/main.go:306`） |
+| `server/internal/agentchat/` | Copilot 与定时任务会话服务 `Service`（`server/internal/agentchat/service.go:47`）、启动 `Start`（`server/internal/agentchat/service.go:200`）、定时任务入口 `RunTask`（`server/internal/agentchat/task.go:24`）、工具表（`server/internal/agentchat/service.go:1075`）、长期记忆工具（`server/internal/agentchat/memory.go:63`） |
+| `server/internal/sandboxexec/`、`server/cmd/sandboxd/`、`deploy/sandbox/` | 离线断网沙箱：客户端 `Exec`（`server/internal/sandboxexec/client.go:74`），`SANDBOX_URL` 接入（`server/main.go:1311`）；守护进程仅 `GET /healthz`、`POST /exec`（`server/cmd/sandboxd/main.go:305`、`server/cmd/sandboxd/main.go:306`） |
 | `server/internal/commandgate/`、`commandreview/`、`feishuapproval/` | 命令闸门 `Issue` / `Decide`（`server/internal/commandgate/gate.go:144`、`server/internal/commandgate/gate.go:431`）、默认 AI 高风险名单（`server/internal/commandgate/defaults.go:38`）、硬拒绝清单（`server/internal/commandgate/review.go:26`）、只读判定（`server/internal/commandgate/readonly.go:14`）、AI 审计员（`server/internal/commandreview/review.go:73`）、飞书审批（`server/internal/feishuapproval/notify.go:22`） |
 | `server/internal/findings/`、`repairpolicy/`、`repaircmd/`、`findingreview/` | 运维待办状态与领取（`server/internal/findings/findings.go:31`、`server/internal/findings/work.go:97`）、有限修复委托（`server/internal/repairpolicy/policy.go:51`、`server/internal/repairpolicy/policy.go:380`）、封闭回收语法（`server/internal/repaircmd/reclaim.go:13`）、效果独立复核（`server/internal/findingreview/review.go:155`） |
 | `server/internal/schedule/`、`tasks/`、`server/internal/report/` | 预设任务调度 `Scheduler.Run`（`server/internal/schedule/scheduler.go:82`）、YAML 加载 `LoadDir`（`server/internal/schedule/tasks.go:98`）、`tasks/*.yml` 共 21 个；报告 HTML/PDF（`server/internal/report/report.go:63`、`server/internal/report/report.go:92`） |
 | `server/internal/eventai/`、`memories/`、`worklimit/` | 问 AI 事件解读（`server/internal/eventai/eventai.go:247`）；组内长期记忆上限 200（`server/internal/memories/memories.go:20`）；并发限流（`server/internal/worklimit/limit.go:13`，报告 PDF 槽位 `server/internal/report/report.go:28`） |
 | `server/internal/facts/`、`standingrules/`、`questions/` | 权威事实查询 `Lookup`（`server/internal/facts/facts.go:231`）、常设规矩循环（`server/internal/standingrules/runner.go:85`）、提问与确定性查找（`server/internal/questions/questions.go:157`、`server/internal/questions/questions.go:342`）、管理员作答（`server/internal/questions/answer.go:65`） |
 | `server/internal/triage/`、`suppressreview/`、`closurereview/`、`server/internal/api/` | 与 AI 共用运行时的相邻子系统（详见 03-detection）；AI 相关 REST 处理（`agentsessions.go`、`tasks.go`、`findings.go`、`commandpolicy.go`、`questions.go`、`eventai.go`、`memories.go`、`triageruns.go` 等） |
-| `server/main.go` | 装配与单活任务：`startAIRuntime`（`server/main.go:746`）、`startChat`（`server/main.go:1332`）、`startScheduler`（`server/main.go:1364`）、`closure-review` / `questions-renewal` / `triage` / `standing-rules` / `suppression-review` / `feishu-approval` / `schedule` 单活（`server/main.go:310`、`server/main.go:316`、`server/main.go:317`、`server/main.go:333`、`server/main.go:661`、`server/main.go:332`、`server/main.go:1381`） |
+| `server/main.go` | 装配与单活任务：`startAIRuntime`（`server/main.go:747`）、`startChat`（`server/main.go:1333`）、`startScheduler`（`server/main.go:1365`）、`closure-review` / `questions-renewal` / `triage` / `standing-rules` / `suppression-review` / `feishu-approval` / `schedule` 单活（`server/main.go:311`、`server/main.go:317`、`server/main.go:318`、`server/main.go:334`、`server/main.go:662`、`server/main.go:333`、`server/main.go:1382`） |
 
 ## 边界与相邻分部
 
@@ -70,11 +70,11 @@
 | `server/internal/airuntime/session_router.go:60`、`server/internal/airuntime/telemetry.go:152` | `NewSessionNodeRouter` 跨节点路由；`NewTelemetryHub` SSE 遥测 |
 | `server/internal/aiconf/aiconf.go:24`、`server/internal/aiconf/aiconf.go:27` | `settings` 键 `"ai"`；默认上下文窗口 128_000 |
 | `server/internal/aiskills/manager.go:48` | `New` 初始化 Skill 管理器与 NATS 热同步 |
-| `server/internal/agentchat/service.go:199`、`server/internal/agentchat/task.go:24` | Copilot 会话 `Start`；定时任务 `RunTask` |
+| `server/internal/agentchat/service.go:200`、`server/internal/agentchat/task.go:24` | Copilot 会话 `Start`；定时任务 `RunTask` |
 | `server/internal/commandgate/gate.go:144`、`server/internal/commandgate/gate.go:431` | 命令闸门 `Issue` 与人工审批 `Decide` |
 | `server/internal/commandgate/readonly.go:14`、`server/internal/commandgate/defaults.go:38` | `ReadOnly` 只读判定；`DefaultAIDeny` 默认高风险名单 |
 | `server/internal/schedule/scheduler.go:82`、`server/internal/report/report.go:92` | 预设任务调度 `Run`；报告 `PDF` 渲染 |
 | `server/internal/sandboxexec/client.go:74`、`server/cmd/sandboxd/main.go:297` | 离线沙箱客户端 `Exec`；沙箱守护进程入口 |
 | `server/internal/questions/questions.go:157`、`server/internal/facts/facts.go:231` | 提问协议 `Ask`；事实查询 `Lookup` |
-| `server/internal/triage/engine.go:138`、`server/internal/triage/tools.go:24` | 研判循环 `Run`；8 个只读调查工具（详见 [AI 事件研判](../03-detection/triage.md)） |
-| `server/main.go:746`、`server/main.go:1332`、`server/main.go:1364` | `startAIRuntime`、`startChat`、`startScheduler` 装配 |
+| `server/internal/triage/engine.go:142`、`server/internal/triage/tools.go:24` | 研判循环 `Run`；8 个只读调查工具（详见 [AI 事件研判](../03-detection/triage.md)） |
+| `server/main.go:747`、`server/main.go:1333`、`server/main.go:1365` | `startAIRuntime`、`startChat`、`startScheduler` 装配 |

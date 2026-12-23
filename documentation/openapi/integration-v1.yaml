@@ -378,8 +378,8 @@ paths:
         Validation is atomic across the batch: if any line fails validation, 400 is returned
         with up to 50 line errors and no events are accepted.
         Rate limiting is enforced per server node and per integration by event count
-        (`CONNECTOR_EVENTS_PER_MINUTE`, default 30000 events/minute). When a shared event queue
-        backs up beyond the protection threshold, connector writes are refused first with 429.
+        (`CONNECTOR_EVENTS_PER_MINUTE`, default 30000 events/minute). Connector events use
+        their own queue, shared by all connectors; while it is backed up, writes are refused with 429.
         Disabled by default until `CONNECTOR_INGEST_ENABLED=true` (returns 503 `not_enabled` while off).
       requestBody:
         required: true
@@ -420,7 +420,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          description: Per-node per-integration event rate limit exceeded (`rate_limited`) or shared queue backpressure active (`backpressure`). Respect `Retry-After` (seconds) and replay the unchanged batch.
+          description: Per-node per-integration event rate limit exceeded (`rate_limited`) or the connector queue is backed up (`backpressure`). Respect `Retry-After` (seconds) and replay the unchanged batch.
           headers:
             Retry-After:
               description: Seconds to wait before retrying.

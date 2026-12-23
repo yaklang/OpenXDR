@@ -8,41 +8,41 @@ OpenXDR 接收外部 Suricata 已产生的 EVE `alert` 事件，经独立集成 
 
 | 项 | 当前实现 |
 |---|---|
-| 接入端点 | `POST /api/integration/v1/suricata/events`（`server/internal/integration/service.go:145`、`:198-200`） |
-| 认证 | `Authorization: Bearer oxi_...` 集成 Token，需 `suricata:write`（`server/internal/integration/service.go:156-214`） |
+| 接入端点 | `POST /api/integration/v1/suricata/events`（`server/internal/integration/service.go:160`、`:215-217`） |
+| 认证 | `Authorization: Bearer oxi_...` 集成 Token，需 `suricata:write`（`server/internal/integration/service.go:173-239`） |
 | 报文 | 每次一个完整 JSON 对象（单条 EVE `alert`），上限 256 KiB（`server/internal/suricata/http.go:11-20`） |
 | 事件 | `source=suricata`、`class_uid=2004`；规则 ID `suricata:<gid>:<sid>`（`server/internal/ingest/suricata.go:30`、`server/internal/suricata/eve.go:120`） |
-| 平台闸门 | 控制台启用集成并签发有效 Token；未配 `HOST_CREDENTIAL_KEY` 时整个集成 API 返回 503（`server/internal/integration/service.go:152-155`、`server/main.go:1527-1534`） |
+| 平台闸门 | 控制台启用集成并签发有效 Token；未配 `HOST_CREDENTIAL_KEY` 时整个集成 API 返回 503（`server/internal/integration/service.go:169-172`、`server/main.go:1528-1535`） |
 | 异步语义 | 202 仅表示已进入持久事件队列，不表示已落库、已出告警或已完成研判（`server/internal/suricata/http.go:27-32`） |
 | 不做什么 | 不执行/同步 Suricata 规则；只收 `event_type=alert`（DNS、HTTP、flow 等独立事件不导入，避免与 sensor 重复）；不据单条签名直接阻断（`server/internal/suricata/eve.go:60-62`） |
 
 ## 2. 配置
 
-接入走[外部系统集成 API](../deployment.md#外部系统集成-api)，没有 Suricata 专属环境变量。前提是已配置 `HOST_CREDENTIAL_KEY`（base64 编码 32 字节密钥，`server/internal/hostimport/vault.go:51-57`）；`publicMux` 用它经 HKDF 派生游标密钥 `openxdr/integration-cursor/v1`，密钥格式无效则启动即退出，未配置则集成 API 返回 503（`server/main.go:1527-1542`、`server/internal/hostimport/vault.go:42-49`）。
+接入走[外部系统集成 API](../deployment.md#外部系统集成-api)，没有 Suricata 专属环境变量。前提是已配置 `HOST_CREDENTIAL_KEY`（base64 编码 32 字节密钥，`server/internal/hostimport/vault.go:51-57`）；`publicMux` 用它经 HKDF 派生游标密钥 `openxdr/integration-cursor/v1`，密钥格式无效则启动即退出，未配置则集成 API 返回 503（`server/main.go:1528-1558`、`server/internal/hostimport/vault.go:42-49`）。
 
-1. 全局管理员在控制台「系统集成」创建并启用集成（`/api/system-integrations`，仅 `admin` 可管理，`server/internal/api/integrations.go:313-322`）。
-2. scopes 勾选「Suricata 告警写入」（`suricata:write`），授权组**恰好一个**；保存时含 `suricata:write` 或 `flows:write` 而组数不为 1 直接 400（`server/internal/api/integrations.go:141-145`）。运行时授权组数不为 1 也回 403（`server/internal/integration/service.go:258-260`）。
-3. 为该集成签发 Token（`POST /api/system-integrations/{id}/tokens`）：Token scope 必须是集成 scope 子集（`server/internal/api/integrations.go:255-260`）；有效期 `days` 缺省 90、范围 1..365（`server/internal/api/integrations.go:235-241`）；明文 `oxi_` + 32 字节随机数的 base64url，仅在签发响应中出现一次，库里只存 SHA-256 摘要与前 12 字符前缀（`server/internal/api/integrations.go:261-266`、`server/internal/integration/service.go:46-49`）。未配主密钥时签发返回 409（`server/internal/api/integrations.go:242-245`）。
-4. 吊销 `DELETE /api/system-integrations/{id}/tokens/{tokenId}` 置 `revoked=true`（`server/internal/api/integrations.go:281-312`）；到期、吊销、集成停用均在下一次请求认证时立即生效（`server/internal/integration/service.go:163-180`）。
+1. 全局管理员在控制台「系统集成」创建并启用集成（`/api/system-integrations`，仅 `admin` 可管理，`server/internal/api/integrations.go:352-361`）。
+2. scopes 勾选「Suricata 告警写入」（`suricata:write`），授权组**恰好一个**；保存时含 `suricata:write` 或 `flows:write` 而组数不为 1 直接 400（`server/internal/api/integrations.go:160-164`）。运行时授权组数不为 1 也回 403（`server/internal/integration/service.go:283-285`）。
+3. 为该集成签发 Token（`POST /api/system-integrations/{id}/tokens`）：Token scope 必须是集成 scope 子集（`server/internal/api/integrations.go:294-299`）；有效期 `days` 缺省 90、范围 1..365（`server/internal/api/integrations.go:274-280`）；明文 `oxi_` + 32 字节随机数的 base64url，仅在签发响应中出现一次，库里只存 SHA-256 摘要与前 12 字符前缀（`server/internal/api/integrations.go:300-305`、`server/internal/integration/service.go:47-50`）。未配主密钥时签发返回 409（`server/internal/api/integrations.go:281-284`）。
+4. 吊销 `DELETE /api/system-integrations/{id}/tokens/{tokenId}` 置 `revoked=true`（`server/internal/api/integrations.go:320-351`）；到期、吊销、集成停用均在下一次请求认证时立即生效（`server/internal/integration/service.go:180-197`）。
 
-`suricata:write` 属于持续数据流，不受面向人工调用的令牌桶限流（`server/internal/integration/service.go:215-228`）：普通调用 20 令牌、每秒补 1，写调用 10 令牌、每 6 秒补 1，Suricata 写入跳过两者，只受 256 KiB 报文上限与队列背压（503）约束。改集成名称不影响幂等与去重（探针身份取集成 ID，`server/internal/integration/service.go:266`）；改授权组只影响之后的投递，不重写已入队信封的来源组。
+`suricata:write` 属于持续数据流，不受面向人工调用的令牌桶限流（`server/internal/integration/service.go:240-253`）：普通调用 20 令牌、每秒补 1，写调用 10 令牌、每 6 秒补 1，Suricata 写入跳过两者，只受 256 KiB 报文上限与队列背压（503）约束。改集成名称不影响幂等与去重（探针身份取集成 ID，`server/internal/integration/service.go:291`）；改授权组只影响之后的投递，不重写已入队信封的来源组。
 
 ## 3. 接口：请求、响应与错误
 
-请求体为单条 EVE `alert` JSON 对象；不支持 JSON 数组、JSONL 多对象或 Content-Type 强校验。鉴权与错误响应为 JSON `{"error":{"code","message","requestId"}}`（`server/internal/integration/service.go:134-136`），每个响应带 `X-Request-ID`（`:150`）；成功 202 无响应体（`server/internal/suricata/http.go:32`）。
+请求体为单条 EVE `alert` JSON 对象；不支持 JSON 数组、JSONL 多对象或 Content-Type 强校验。鉴权与错误响应为 JSON `{"error":{"code","message","requestId"}}`（`server/internal/integration/service.go:149-151`），每个响应带 `X-Request-ID`（`:167`）；成功 202 无响应体（`server/internal/suricata/http.go:32`）。
 
 | HTTP | `error.code` | 触发条件与处理 |
 |---|---|---|
 | 202 | — | 队列确认持久接收（`server/internal/suricata/http.go:27-32`）；不代表已落库/已研判 |
-| 400 | `invalid_argument` | EVE 无效、非 `alert`、时间/IP/协议/告警字段不合法等（`server/internal/suricata/http.go:21-25`、`server/internal/integration/service.go:267-270`）；修正数据，不要盲目重试 |
-| 401 | `unauthorized` | 头不是 `Bearer oxi_...` 或超 256 字符、Token 不存在/已吊销/已过期、集成已停用、集成负责人不存在（`server/internal/integration/service.go:156-184`） |
-| 403 | `forbidden` | 集成或 Token 缺 `suricata:write`（`:211-214`），或授权组不是恰好一个（`:258-260`） |
-| 404 | `not_found` | 方法/路径不在 scope 映射内（`:207-210`）或 mux 未匹配 |
+| 400 | `invalid_argument` | EVE 无效、非 `alert`、时间/IP/协议/告警字段不合法等（`server/internal/suricata/http.go:21-25`、`server/internal/integration/service.go:292-295`）；修正数据，不要盲目重试 |
+| 401 | `unauthorized` | 头不是 `Bearer oxi_...` 或超 256 字符、Token 不存在/已吊销/已过期、集成已停用、集成负责人不存在（`server/internal/integration/service.go:173-201`） |
+| 403 | `forbidden` | 集成或 Token 缺 `suricata:write`（`:236-239`），或授权组不是恰好一个（`:283-285`） |
+| 404 | `not_found` | 方法/路径不在 scope 映射内（`:232-235`）或 mux 未匹配 |
 | 413 | `payload_too_large` | 报文超 256 KiB 或读取失败（`server/internal/suricata/http.go:16-20`） |
 | 503 | `unavailable` | 未配 `HOST_CREDENTIAL_KEY`（`:152-155`）、认证/授权/令牌使用信息读写失败、`s.Suricata` 回调为空（`:262-265`）、队列发布失败（`server/internal/suricata/http.go:27-31`）；保留原始事件，恢复后重传 |
-| 429 | `rate_limited` | 仅非 ingest scope 会触发；`suricata:write` 不会收到（`server/internal/integration/service.go:215-228`） |
+| 429 | `rate_limited` | 仅非 ingest scope 会触发；`suricata:write` 不会收到（`server/internal/integration/service.go:240-253`） |
 
-> 与旧文档的差异：旧文档列出的 405 在当前中间件下通常表现为 404——`needed` 只按「方法 + 路径」计算，非 POST 进入时 `needed==""` 在 `server/internal/integration/service.go:207-210` 直接 404；仅当请求进入 `mux` 且路径匹配、方法不符时 Go ServeMux 才回 405（当前路径只注册 POST，经中间件难以触发）。
+> 与旧文档的差异：旧文档列出的 405 在当前中间件下通常表现为 404——`needed` 只按「方法 + 路径」计算，非 POST 进入时 `needed==""` 在 `server/internal/integration/service.go:232-235` 直接 404；仅当请求进入 `mux` 且路径匹配、方法不符时 Go ServeMux 才回 405（当前路径只注册 POST，经中间件难以触发）。
 
 ## 4. 数据流与信封
 
@@ -55,11 +55,11 @@ Suricata EVE alert
                   └─ Sigma/情报 + 外部命中 → 抑制 → 去重 upsertAlert → 关联 → 研判
 ```
 
-- 回调在 `publicMux` 装配：`integrationAPI.Suricata` 直接 `events.Publish(ctx, ingest.SuricataEnvelope(origin, event))`（`server/main.go:1535-1541`），成功才回 202；队列发布失败回 503（`server/internal/suricata/http.go:27-31`）。
+- 回调在 `publicMux` 装配：`integrationAPI.Suricata` 直接 `events.Publish(ctx, ingest.SuricataEnvelope(origin, event))`（`server/main.go:1536-1557`），成功才回 202；队列发布失败回 503（`server/internal/suricata/http.go:27-31`）。
 - `Origin` 只由服务端设置（`Observer`=集成 ID、`GroupID`=唯一授权组、`Received`=Accept 时刻 UTC），EVE 报文内的同名身份字段、`asset_id`、进程 GUID、平台指令标记一律不采信（`server/internal/suricata/eve.go:18-24`、`server/internal/ingest/suricata.go:17-27`）。
-- 信封 `Envelope` 新增 `Suricata *Origin` 字段；`source=suricata` 必须携带完整来源（GroupID 非空、Observer 非空、Received 非零），非 Suricata 事件不得携带（`server/internal/ingest/envelope.go:35`、`:46-51`）。
+- 信封 `Envelope` 新增 `Suricata *Origin` 字段；`source=suricata` 必须携带完整来源（GroupID 非空、Observer 非空、Received 非零），非 Suricata 事件不得携带（`server/internal/ingest/envelope.go:36`、`:48-53`）。
 - `SuricataEnvelope`（`server/internal/ingest/suricata.go:19-34`）：
-  - `ID = StableID("suricata", groupID, observer, canonicalRaw)`（`server/internal/ingest/suricata.go:29`、`server/internal/ingest/envelope.go:66-78`，确定性 UUID 私有变体）；
+  - `ID = StableID("suricata", groupID, observer, canonicalRaw)`（`server/internal/ingest/suricata.go:29`、`server/internal/ingest/envelope.go:74-86`，确定性 UUID 私有变体）；
   - `PartitionKey = "suricata|" + groupID + "|" + observer + "|" + attacker`（归属后改为资产 ID，`server/internal/ingest/suricata.go:20-21`、`:30`、`:76`），`attacker` 取规则标出的 `alert.source.ip`，否则连接源端（`server/internal/suricata/eve.go:125-131`）；
   - `Timestamp=event.Time`（UTC）、`ClassUID=2004`、`Source="suricata"`、`ConnTuple=proto:src:port>dst:port`（`server/internal/suricata/eve.go:133-135`）；
   - `FingerprintSuffix = "|" + groupID + "|" + observer + "|" + srcIP + ">" + dstIP`（**不含端口**，`server/internal/ingest/suricata.go:32`）；
@@ -82,9 +82,9 @@ EVE 校验与映射集中在 `suricata.Parse`（`server/internal/suricata/eve.go
 | `flow_id` | 以 `json.Number` + `UseNumber` 解析并重编码，保留 64 位整数精度 | `server/internal/suricata/eve.go:43`、`:102-109` |
 | `community_id` 及其他未知字段 | 不解析、不校验，仅随 `raw.suricata` 原样（规范化键序/空白后）保留；当前不用于去重或关联（未验证其参与任何逻辑） | `server/internal/suricata/eve.go:102-109`、`server/internal/suricata/eve_test.go:25` |
 
-- `raw.suricata` 保留完整 EVE JSON（`UseNumber` 重编码，键按 Go map 序列化排序，不承诺字节级原样；`e.Raw` 写入 `raw.suricata` 后入库为 jsonb，`server/internal/ingest/suricata.go:26`、`server/internal/ingest/processor.go:207-212`）。
+- `raw.suricata` 保留完整 EVE JSON（`UseNumber` 重编码，键按 Go map 序列化排序，不承诺字节级原样；`e.Raw` 写入 `raw.suricata` 后入库为 jsonb，`server/internal/ingest/suricata.go:26`、`server/internal/ingest/processor.go:237-242`）。
 - 告警规则 ID 为 `suricata:<gid>:<signature_id>`（`server/internal/suricata/eve.go:120`）；`rev` 保留在 `raw.suricata` 与告警 `detail` 中：`<signature>（Suricata gid=.. sid=.. rev=..）`（`server/internal/ingest/suricata.go:57`）。
-- 告警标题：关联时 `alertTitle` 对 `suricata:` 规则直接取 `detail`（`server/internal/correlate/suricata.go:27-32`），incident 标题为 `detail @ 主机名` 或 `detail @ unknown`（`server/internal/correlate/engine.go:345-353`）；REST 告警列表在规则目录无标题时也回退 `detail`（`server/internal/api/api.go:349-353`）；研判上下文用规则 ID 并在明细下输出「依据：detail」（`server/internal/triage/engine.go:884-895`、`:924-931`）。
+- 告警标题：关联时 `alertTitle` 对 `suricata:` 规则直接取 `detail`（`server/internal/correlate/suricata.go:26-31`），incident 标题为 `detail @ 主机名` 或 `detail @ unknown`（`server/internal/correlate/engine.go:347-355`）；REST 告警列表在规则目录无标题时也回退 `detail`（`server/internal/api/api.go:350-354`）；研判上下文用规则 ID 并在明细下输出「依据：detail」（`server/internal/triage/engine.go:892-908`、`:937-944`）。
 
 ## 6. 资产归属与未知归属
 
@@ -103,24 +103,24 @@ EVE 校验与映射集中在 `suricata.Parse`（`server/internal/suricata/eve.go
 
 未知归属告警的隔离与展示：
 
-- `metadata.suricata_scope = groupID|observer|attacker`（`server/internal/ingest/suricata.go:21-23`）；关联时 `externalScope` 读回它（`server/internal/correlate/suricata.go:10-25`），无资产 Suricata 告警按 `suricata|<scope>` 分桶（`server/internal/correlate/window.go:45-62`、`:76-79`），不进入全局 unknown 桶；同来源扫描多台主机/多个端口（指纹按地址对、端口不参与）归入同一 incident，跨组、跨探针、跨来源隔离（测试 `server/internal/correlate/suricata_integration_test.go:125-151`）。有资产告警按 `资产|容器` 分桶（`server/internal/correlate/window.go:55-57`）。
-- 权限：非 admin 用户的作用域按「组内资产」过滤，`alert.AssetIDIsNil()` 的告警和含无资产告警的 incident 均不可见（`server/internal/api/scope.go:21-47`、`:74-79`、`:88-99`；测试 `server/internal/api/suricata_integration_test.go:20-62` 验证未知 incident 返回 404）；因此未知资产事件/告警**仅全局管理员可见**。研判会话的组绑定遇到无资产告警返回 nil（`server/internal/triage/session_binding.go:27-37`），同样 fail-closed 为仅 admin。
-- 横向移动关联只在同组资产间寻找（`server/internal/correlate/engine.go:431-469`；测试 `server/internal/correlate/suricata_integration_test.go:153-171`），东西向两端各一条告警可经横向关联并入同一 incident（`server/internal/correlate/suricata_integration_test.go:86-123`）；网络类事件在图上是 `conn:<conn_tuple>` 连接节点（`server/internal/correlate/engine.go:540-547`、`:575-605`）。
+- `metadata.suricata_scope = groupID|observer|attacker`（`server/internal/ingest/suricata.go:21-23`）；关联时 `externalScope` 读回它（`server/internal/correlate/suricata.go:9-24`），无资产 Suricata 告警按 `suricata|<scope>` 分桶（`server/internal/correlate/window.go:45-65`、`:84-87`），不进入全局 unknown 桶；同来源扫描多台主机/多个端口（指纹按地址对、端口不参与）归入同一 incident，跨组、跨探针、跨来源隔离（测试 `server/internal/correlate/suricata_integration_test.go:125-151`）。有资产告警按 `资产|容器` 分桶（`server/internal/correlate/window.go:55-57`）。
+- 权限：告警按资产当前的组授权，没有资产时看告警自带的 `group_id`（`server/internal/alertscope/scope.go:16-33`）。Suricata 告警不写 `group_id`，所以无资产的 Suricata 告警和含它的 incident 对非 admin 均不可见（`server/internal/api/scope.go:21-48`、`:75-80`、`:89-96`；测试 `server/internal/api/suricata_integration_test.go:20-62` 验证未知 incident 返回 404）；因此未知资产事件/告警**仅全局管理员可见**。研判会话的组绑定遇到这类告警返回 nil（`server/internal/triage/session_binding.go:28-48`），同样 fail-closed 为仅 admin。
+- 横向移动关联只在同组资产间寻找（`server/internal/correlate/engine.go:437-475`；测试 `server/internal/correlate/suricata_integration_test.go:153-171`），东西向两端各一条告警可经横向关联并入同一 incident（`server/internal/correlate/suricata_integration_test.go:86-123`）；网络类事件在图上是 `conn:<conn_tuple>` 连接节点（`server/internal/correlate/engine.go:546-561`、`:589-619`）。
 
 ## 7. 幂等、去重、抑制与检测管线
 
-- **事件幂等**：`INSERT INTO events ... ON CONFLICT DO NOTHING`，主键 `(id, ts)`（`server/internal/ingest/processor.go:207-218`）；已存在则 `stored=false`、不出告警。事件 ID 来自来源组、集成 ID 与规范化 EVE（键序/空白不影响）；不同集成或不同组 ID 不同。冷归档后迟到重传先由 `archivedBefore` 判重（`server/internal/ingest/processor.go:202-204`）。
-- **队列重试**：JetStream 发布只对能证明未入队的错误重试（`server/internal/eventbus/bus.go:213-301`）；超时等「可能已入队」错误交给来源重传，由稳定 ID 与 `Nats-Msg-Id` 兜底（`server/internal/eventbus/bus.go:217-219`）。连接超时可能已接收，客户端原样重传即可。
-- **告警去重**：指纹 `ruleID|PartitionKey|FingerprintSuffix`（`server/internal/ingest/processor.go:456-472`）：
+- **事件幂等**：`INSERT INTO events ... ON CONFLICT DO NOTHING`，主键 `(id, ts)`（`server/internal/ingest/processor.go:237-248`）；已存在则 `stored=false`、不出告警。事件 ID 来自来源组、集成 ID 与规范化 EVE（键序/空白不影响）；不同集成或不同组 ID 不同。冷归档后迟到重传先由 `archivedBefore` 判重（`server/internal/ingest/processor.go:232-234`）。
+- **队列重试**：JetStream 发布只对能证明未入队的错误重试（`server/internal/eventbus/bus.go:224-320`）；超时等「可能已入队」错误交给来源重传，由稳定 ID 与 `Nats-Msg-Id` 兜底（`server/internal/eventbus/bus.go:227-229`）。连接超时可能已接收，客户端原样重传即可。
+- **告警去重**：指纹 `ruleID|PartitionKey|FingerprintSuffix`（`server/internal/ingest/processor.go:501-525`）：
   - 已归属：`suricata:<gid>:<sid>|<assetID>|<group>|<observer>|<src>><dst>`；东西向两端 `PartitionKey` 不同，各一条告警。
   - 未归属：`suricata:<gid>:<sid>|suricata|<group>|<observer>|<attacker>|<group>|<observer>|<src>><dst>`。
   - 端口不参与指纹：同一签名在同一地址对上的重复命中（换源端口）在窗口内累计到一条告警的 `count/last_ts`（测试 `server/internal/ingest/suricata_integration_test.go:152-178`）；不同目的地址产生不同告警，由关联按 scope 合并。
-  - 去重窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 分钟（`server/main.go:232`、`server/internal/ingest/processor.go:399`）；`alert_dedup_state` 存指纹→告警、`first_ts/last_ts`（建表 `server/internal/ingest/processor.go:50-56`）；事务内 `pg_advisory_xact_lock` 串行同指纹，集群一致（`server/internal/ingest/processor.go:384-388`）。
-  - 若原 incident 已 `closed`/`authorized`/`false_positive`，打破去重建新告警（`server/internal/ingest/processor.go:403-404`）；命中并入 `open`/`triaged` 事件时更新 `evidence_at` 触发重研判（`:408-415`）。不同集成（探针）独立去重，不声称解决多探针重复观察同一报文。
-- **抑制**：命中 `hit.RuleID = suricata:<gid>:<sid>` 后查 `p.Suppress.SuppressedWithLineage`（`server/internal/ingest/processor.go:296-299`、`server/internal/suppress/store.go:156-158`）；命中则跳过建告警，但事件仍落库（`server/internal/ingest/suricata_integration_test.go:74-76`）。`class_uid=2004` 无进程血缘（`HasLineage` 仅 1007/1001，`server/internal/suppress/lineage.go:32-36`）；抑制条件可匹配信封 raw 字段（如 `dst_endpoint.ip`，测试 `:66`）或 `metadata.suricata_scope`。资产级抑制要求告警已归属该资产（`server/internal/suppress/store.go:194-196`），未归属告警只命中全局（asset 为空）抑制。内置良性链的闸门要求规则在 Sigma 目录中（`server/internal/suppress/builtin.go:113-131`），`suricata:` 规则不在目录中，因此**需人工/条件抑制**才能压制；撤销抑制后恢复告警并复用既有去重窗口（测试 `:77-85`）。命中计数在内存累计后 `Flush` 回写（`server/internal/suppress/store.go:214-245`）。
-- **情报**：`intel.Detections` 将基础命中与 `p.Intel.Match(raw, ts)` 合并，外部 Suricata 命中作为附加 hit 追加（`server/internal/ingest/processor.go:273-276`）。情报遍历信封 raw 中键为 `ip`、`hostname`/`sni`、哈希字段的字符串（`server/internal/intel/store.go:296-325`）：`src_endpoint.ip`、`dst_endpoint.ip`、EVE 中 `alert.source.ip`/`target.ip`、HTTP/TLS 上下文等均可能命中，产生独立 `intel:<kind>:<value>` 告警。
-- **Sigma / 时序 / 已知来源**：Sigma 按 `class_uid=2004` 与资产 OS 求值（`server/internal/ingest/processor.go:250-257`；`rules/` 当前未见到面向 2004 的规则，自定义规则可覆盖）；时序观察同样按候选规则运行（`:258-268`）。平台指令/已知自动化/容器健康检查只对 `source=agent` 事件计算（`server/internal/ingest/processor.go:283-288`），Suricata 告警 `command_id` 为空，测试 `server/internal/ingest/suricata_integration_test.go:59`。
-- **关联与研判**：`suricataHit` 产出的每条信封分别走 `store`（`server/internal/ingest/processor.go:135-148`），告警进入 `correlate`（时间窗 `CORRELATE_WINDOW_MINUTES` 默认 30 分钟，`server/main.go:566`）与 `triage`；研判上下文含规则 ID、detail（含 `rev`）、原始证据（测试 `server/internal/triage/suricata_integration_test.go:15-42`）。未知资产告警不参与自动响应（`containment` 仅取 `AssetIDNotNil`，`server/internal/containment/containment.go:563-572`），研判时跳过资产级 facts/memories（`server/internal/triage/engine.go:1091-1110`、`:1130-1138`）。
+  - 去重窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 分钟（`server/main.go:233`、`server/internal/ingest/processor.go:434`）；`alert_dedup_state` 存指纹→告警、`first_ts/last_ts`（建表 `server/internal/ingest/processor.go:52-58`）；事务内 `pg_advisory_xact_lock` 串行同指纹，集群一致（`server/internal/ingest/processor.go:419-423`）。
+  - 若原 incident 已 `closed`/`authorized`/`false_positive`，打破去重建新告警（`server/internal/ingest/processor.go:438-439`）；命中并入 `open`/`triaged` 事件时更新 `evidence_at` 触发重研判（`:443-450`）。不同集成（探针）独立去重，不声称解决多探针重复观察同一报文。
+- **抑制**：命中 `hit.RuleID = suricata:<gid>:<sid>` 后查 `p.Suppress.SuppressedWithLineage`（`server/internal/ingest/processor.go:328-331`、`server/internal/suppress/store.go:156-158`）；命中则跳过建告警，但事件仍落库（`server/internal/ingest/suricata_integration_test.go:74-76`）。`class_uid=2004` 无进程血缘（`HasLineage` 仅 1007/1001，`server/internal/suppress/lineage.go:32-36`）；抑制条件可匹配信封 raw 字段（如 `dst_endpoint.ip`，测试 `:66`）或 `metadata.suricata_scope`。资产级抑制要求告警已归属该资产（`server/internal/suppress/store.go:194-196`），未归属告警只命中全局（asset 为空）抑制。内置良性链的闸门要求规则在 Sigma 目录中（`server/internal/suppress/builtin.go:113-131`），`suricata:` 规则不在目录中，因此**需人工/条件抑制**才能压制；撤销抑制后恢复告警并复用既有去重窗口（测试 `:77-85`）。命中计数在内存累计后 `Flush` 回写（`server/internal/suppress/store.go:214-245`）。
+- **情报**：`intel.Detections` 将基础命中与 `p.Intel.Match(raw, ts)` 合并，外部 Suricata 命中作为附加 hit 追加（`server/internal/ingest/processor.go:305-308`）。情报遍历信封 raw 中键为 `ip`、`hostname`/`sni`、哈希字段的字符串（`server/internal/intel/store.go:296-327`）：`src_endpoint.ip`、`dst_endpoint.ip`、EVE 中 `alert.source.ip`/`target.ip`、HTTP/TLS 上下文等均可能命中，产生独立 `intel:<kind>:<value>` 告警。
+- **Sigma / 时序 / 已知来源**：Sigma 按 `class_uid=2004` 与资产 OS 求值（`server/internal/ingest/processor.go:281-288`；`rules/` 当前未见到面向 2004 的规则，自定义规则可覆盖）；时序观察同样按候选规则运行（`:289-300`）。平台指令/已知自动化/容器健康检查只对 `source=agent` 事件计算（`server/internal/ingest/processor.go:315-320`），Suricata 告警 `command_id` 为空，测试 `server/internal/ingest/suricata_integration_test.go:59`。
+- **关联与研判**：`suricataHit` 产出的每条信封分别走 `store`（`server/internal/ingest/processor.go:146-159`），告警进入 `correlate`（时间窗 `CORRELATE_WINDOW_MINUTES` 默认 30 分钟，`server/main.go:567`）与 `triage`；研判上下文含规则 ID、detail（含 `rev`）、原始证据（测试 `server/internal/triage/suricata_integration_test.go:15-42`）。未知资产告警不参与自动响应（`containment` 仅取 `AssetIDNotNil`，`server/internal/containment/containment.go:563-572`），研判时跳过资产级 facts/memories（`server/internal/triage/engine.go:1110-1129`、`:1149-1157`）。
 
 ## 8. 导入与转发（cmd/suricata-import）
 
@@ -204,7 +204,7 @@ INTEGRATION_DATABASE_URL='<专用测试库DSN>' go test -tags integration -p 1 \
 | `server/internal/correlate/engine.go` | 关联主流程、连接节点与横向关联 |
 | `server/internal/suppress/` | 抑制匹配（`store.go`）、内置闸门（`builtin.go`）、血缘（`lineage.go`） |
 | `server/internal/intel/store.go` | 情报遍历匹配（`Match`、`collector.walk`） |
-| `server/internal/api/scope.go` | 组作用域过滤（无资产仅 admin 可见） |
+| `server/internal/api/scope.go` | 组作用域过滤（未归属仅 admin 可见） |
 | `server/internal/api/api.go` | 告警/incident 展示，Suricata 标题回退 detail |
 | `server/internal/triage/engine.go`、`session_binding.go` | 研判上下文与无资产告警的组绑定 |
 | `server/internal/containment/containment.go` | 自动响应只取有资产告警 |

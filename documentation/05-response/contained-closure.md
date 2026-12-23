@@ -8,7 +8,7 @@
 
 | 组件 | 位置 | 职责 |
 |---|---|---|
-| 独立结案审计员 `Reviewer` | `server/internal/closurereview/review.go:776` | 轮询 `triaged` 事件，按分支组装材料、调模型、事务落库；`Run` 默认 5 分钟一轮（`server/internal/closurereview/review.go:1031-1048`） |
+| 独立结案审计员 `Reviewer` | `server/internal/closurereview/review.go:779` | 轮询 `triaged` 事件，按分支组装材料、调模型、事务落库；`Run` 默认 5 分钟一轮（`server/internal/closurereview/review.go:1034-1051`） |
 | 遏制分支加载 `loadContained` | `server/internal/closurereview/contained.go:82` | 核对全部告警、处置状态/回执、核心资产、6 小时安静窗口、实体证据与材料上限 |
 | 遏制提示词与材料结构 | `server/internal/closurereview/contained.go:20`、`server/internal/closurereview/contained.go:47-52` | 独立审计口径 `containedPrompt`；材料字段 `containments` / `receipts` / `quiet_since` / `quiet_hours` |
 | 实体比对与重开 | `server/internal/closurereview/contained_evidence.go:58`、`server/internal/closurereview/contained_evidence.go:190` | 抽取锚点实体、SQL 定向查新证据；`ReopenContained` 在关联事务中重开 |
@@ -45,12 +45,12 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 | 条件 | 判定 | 源码 |
 |---|---|---|
 | 状态与研判时刻 | `status=triaged`、`triaged_at` 非空且不早于 `created_at` | `server/internal/closurereview/contained.go:60-63` |
-| 研判结论 | `ai_verdict.verdict` 为 `suspicious` 或 `malicious`，且 `VerdictHash` 非空 | `server/internal/closurereview/contained.go:72-80`、`server/internal/closurereview/review.go:324` |
+| 研判结论 | `ai_verdict.verdict` 为 `suspicious` 或 `malicious`，且 `VerdictHash` 非空 | `server/internal/closurereview/contained.go:72-80`、`server/internal/closurereview/review.go:325` |
 | 研判后无新证据 | `evidence_at`、`urgent_at` 均不晚于 `triaged_at` | `server/internal/closurereview/contained.go:64-68` |
 | 当前无研判在跑 | `triage_heartbeat_at` 为空或早于 2 分钟前 | `server/internal/closurereview/contained.go:69` |
 | 无人接管/锁定 | `manuallyHeld` 为假（见第 4 节） | `server/internal/closurereview/contained.go:55-57` |
 
-`loadWithRules` 中 contained 分支先于提案（`eligible`）、运维会话（`opsEligible`）、普通良性（`benignEligible`）检查（`server/internal/closurereview/review.go:468-490`）。返回 `ErrIneligible` 时继续回落后续分支；最终由 `verdictStall` 生成结论性原因（`server/internal/closurereview/review.go:494`）。
+`loadWithRules` 中 contained 分支先于提案（`eligible`）、运维会话（`opsEligible`）、普通良性（`benignEligible`）检查（`server/internal/closurereview/review.go:471-493`）。返回 `ErrIneligible` 时继续回落后续分支；最终由 `verdictStall` 生成结论性原因（`server/internal/closurereview/review.go:497`）。
 
 ### 2.2 门禁明细（`loadContained`）
 
@@ -58,7 +58,7 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 |---|---|---|
 | 告警数量 | 1–20 条；0 条或 >20 条拒绝 | `server/internal/closurereview/contained.go:87` |
 | 告警时间 | 每条告警 `ts` 与 `last_ts` 都不晚于 `triaged_at`；否则视为研判后新告警 | `server/internal/closurereview/contained.go:93` |
-| 告警归属 | 每条告警须有资产与原始事件 ID；告警资产不得为 core | `server/internal/closurereview/contained.go:93-98` |
+| 告警归属 | 每条告警须有资产与原始事件 ID，且不是第三方连接器提交的；告警资产不得为 core | `server/internal/closurereview/contained.go:93-98` |
 | 处置覆盖 | 查询 `incident_id=inc.ID` 或 `alert_id IN 本事件告警` 的全部 `containments`；每条告警都必须被至少一条处置覆盖；处置若带 `incident_id` 必须等于本事件 | `server/internal/closurereview/contained.go:102`、`server/internal/closurereview/contained.go:109-111`、`server/internal/closurereview/contained.go:153-163` |
 | 处置状态 | 只接受 `active` / `executed` / `expired` / `lifted`；`active` 还须 `expires_at > now` | `server/internal/closurereview/contained.go:112-117`、`server/ent/schema/containment.go:38-42` |
 | 执行回执 | 必须有 `command_id`；对应 `commands` 存在、`status=succeeded`、`completed_at` 非空、指令资产与处置资产一致、`kind` 一致 | `server/internal/closurereview/contained.go:115-127` |
@@ -82,7 +82,7 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 4. 资产自身 `assets.response_tier`（AI 标注）；
 5. 默认 `production`。
 
-等级为 `core` 即拒绝；查询失败（如读区报错）原样返回错误，不降级放行，`Review` 记录错误并退避（`server/internal/closurereview/contained.go:214-222`、`server/internal/closurereview/review.go:970-1028`）。
+等级为 `core` 即拒绝；查询失败（如读区报错）原样返回错误，不降级放行，`Review` 记录错误并退避（`server/internal/closurereview/contained.go:214-222`、`server/internal/closurereview/review.go:973-1031`）。
 
 ### 2.4 实体匹配规则（安静窗口与重开共用）
 
@@ -99,26 +99,26 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 ### 2.5 独立审计与服务端校验
 
 - **独立提示词**：材料带 `contained` 字段时使用 `containedPrompt`，要求核对研判、攻击链、全部告警、处置与成功回执、6 小时安静窗口；处置与威胁不匹配、覆盖不全、横向影响未知、证据不足或任何疑问均拒绝；批准须引用全部原始事件及逐项可核验字段（`server/internal/closurereview/contained.go:20`、`server/internal/closurereview/contained.go:23-40`）。
-- **运行时调用**：`ProfileID="xdr-audit-closure"`、`Feature="closure_review"`，按材料选择 `contained` 预设（`server/internal/closurereview/review.go:220-239`）。
-- **回复格式**：`ParseDecision` 限制 `reason` 10–3000 字符、`positive_evidence` ≤4000、`event_ids` ≤60、`claims` ≤120；批准必须给出 ≥20 字节正面证据、非空 `event_ids` 与 `claims`（`server/internal/closurereview/review.go:291-322`）。
-- **服务端驳回校验 `rejection`**（`server/internal/closurereview/review.go:662-745`）：contained 属 `serverScoped`（不要求提案来源链 `Basis`）；`event_ids` 须覆盖材料全部原始事件；每条事件至少一条 `claims`，字段在事件或原文中按原值逐字比对；字段不存在、被截断、值过短/过长或超长值抄错仅不计入覆盖，短值不符则整份驳回。
-- **同快照重审**：快照指纹覆盖材料与提示词（`server/internal/closurereview/review.go:648-660`）；审计记录 `incident_closure_ai_reviewed` 中同一快照最多审两次，第二次附 `server_feedback`，仅服务端驳回批准或回复格式不合格可重审（`server/internal/closurereview/review.go:792-808`、`server/internal/closurereview/stall.go:96-109`）。
-- **事务落库**：`LevelSerializable` 事务内重新加载材料并比对指纹（`server/internal/closurereview/review.go:836-845`）；以 `status=triaged AND triaged_at=旧值` 为条件更新，写入 `status=closed`、`resolved_by=system`、`resolution_source=ai_review`、`resolved_at=now`、`resolution="独立结案审计：…；正面证据：…；已遏制处置：…"`，清空 `closure_proposal`（`server/internal/closurereview/review.go:849-867`）；随后 `incidentwork.Refresh`、记录状态历史、写审计（`server/internal/closurereview/review.go:876-905`）。成功时**不改动任何 `containments` 行**。
+- **运行时调用**：`ProfileID="xdr-audit-closure"`、`Feature="closure_review"`，按材料选择 `contained` 预设（`server/internal/closurereview/review.go:221-240`）。
+- **回复格式**：`ParseDecision` 限制 `reason` 10–3000 字符、`positive_evidence` ≤4000、`event_ids` ≤60、`claims` ≤120；批准必须给出 ≥20 字节正面证据、非空 `event_ids` 与 `claims`（`server/internal/closurereview/review.go:292-323`）。
+- **服务端驳回校验 `rejection`**（`server/internal/closurereview/review.go:665-748`）：contained 属 `serverScoped`（不要求提案来源链 `Basis`）；`event_ids` 须覆盖材料全部原始事件；每条事件至少一条 `claims`，字段在事件或原文中按原值逐字比对；字段不存在、被截断、值过短/过长或超长值抄错仅不计入覆盖，短值不符则整份驳回。
+- **同快照重审**：快照指纹覆盖材料与提示词（`server/internal/closurereview/review.go:651-663`）；审计记录 `incident_closure_ai_reviewed` 中同一快照最多审两次，第二次附 `server_feedback`，仅服务端驳回批准或回复格式不合格可重审（`server/internal/closurereview/review.go:795-811`、`server/internal/closurereview/stall.go:96-109`）。
+- **事务落库**：`LevelSerializable` 事务内重新加载材料并比对指纹（`server/internal/closurereview/review.go:839-848`）；以 `status=triaged AND triaged_at=旧值` 为条件更新，写入 `status=closed`、`resolved_by=system`、`resolution_source=ai_review`、`resolved_at=now`、`resolution="独立结案审计：…；正面证据：…；已遏制处置：…"`，清空 `closure_proposal`（`server/internal/closurereview/review.go:852-870`）；随后 `incidentwork.Refresh`、记录状态历史、写审计（`server/internal/closurereview/review.go:879-908`）。成功时**不改动任何 `containments` 行**。
 
 ### 2.6 审计、失败与转人工
 
 | 情形 | 结果 | 源码 |
 |---|---|---|
-| 审计员批准且校验通过 | 结案；`resolution` 汇总处置 ID/kind/target/state | `server/internal/closurereview/contained.go:206-212`、`server/internal/closurereview/review.go:853-867` |
-| 审计员拒绝 / 回复不合格 | 保持 `triaged`；不合格按 `invalidDecision` 处理；非纠正性失败尝试 `handoff` | `server/internal/closurereview/review.go:901-916`、`server/internal/closurereview/review.go:281-289` |
-| 模型未配置或模型名为空 | 等待，不调模型、不改状态 | `server/internal/closurereview/review.go:809-814` |
-| 模型调用出错 | 返回错误；`sweepOne` 记退避（首次 15 分钟、逐次翻倍、上限 6 小时）；连续 3 次失败视为服务整体不可用并结束本轮 | `server/internal/closurereview/review.go:921-938`、`server/internal/closurereview/review.go:970-1028` |
-| 门禁不满足（`ErrIneligible`） | 不结案；等待类原因留待下轮；确定结不掉且事件处于 AI 静默自治（`owner=ai`、`stage=monitoring`）时转人工 | `server/internal/closurereview/review.go:786-788`、`server/internal/closurereview/stall.go:35-70` |
-| 事务内指纹变化/并发改状态 | 放弃本次批准，保持事件现状 | `server/internal/closurereview/review.go:841-851` |
+| 审计员批准且校验通过 | 结案；`resolution` 汇总处置 ID/kind/target/state | `server/internal/closurereview/contained.go:206-212`、`server/internal/closurereview/review.go:856-870` |
+| 审计员拒绝 / 回复不合格 | 保持 `triaged`；不合格按 `invalidDecision` 处理；非纠正性失败尝试 `handoff` | `server/internal/closurereview/review.go:904-919`、`server/internal/closurereview/review.go:282-290` |
+| 模型未配置或模型名为空 | 等待，不调模型、不改状态 | `server/internal/closurereview/review.go:812-817` |
+| 模型调用出错 | 返回错误；`sweepOne` 记退避（首次 15 分钟、逐次翻倍、上限 6 小时）；连续 3 次失败视为服务整体不可用并结束本轮 | `server/internal/closurereview/review.go:924-941`、`server/internal/closurereview/review.go:973-1031` |
+| 门禁不满足（`ErrIneligible`） | 不结案；等待类原因留待下轮；确定结不掉且事件处于 AI 静默自治（`owner=ai`、`stage=monitoring`）时转人工 | `server/internal/closurereview/review.go:789-791`、`server/internal/closurereview/stall.go:35-70` |
+| 事务内指纹变化/并发改状态 | 放弃本次批准，保持事件现状 | `server/internal/closurereview/review.go:844-854` |
 
-审计动作：`incident_closure_ai_reviewed`（`server/internal/closurereview/review.go:905`），操作者 `system:closure-review`（`server/internal/closurereview/review.go:44`）；转人工写 `incident_closure_handoff`（`server/internal/closurereview/stall.go:69`），原因前缀 `review.HandoffPrefix`（`server/internal/review/review.go:25`），并进入 `review.HandedOff` 每日汇总（`server/internal/notify/severe_benign.go:46`）。
+审计动作：`incident_closure_ai_reviewed`（`server/internal/closurereview/review.go:908`），操作者 `system:closure-review`（`server/internal/closurereview/review.go:45`）；转人工写 `incident_closure_handoff`（`server/internal/closurereview/stall.go:69`），原因前缀 `review.HandoffPrefix`（`server/internal/review/review.go:25`），并进入 `review.HandedOff` 每日汇总（`server/internal/notify/severe_benign.go:46`）。
 
-> 注意：`handoff` 只改写 `owner=ai AND stage=monitoring` 的事件（`server/internal/closurereview/stall.go:59-62`）。对恶意事件，工作计划通常已是 `owner=human`、`stage=escalated`（`server/internal/incidentwork/work.go:90-94`），因此拒绝/等待时保持 `triaged` 原样、每轮继续重审；若 `suspicious` 低危事件仍是 `owner=ai`，contained 门禁未过而回落到 `verdictStall` 时会被转人工（`server/internal/closurereview/review.go:494`、`server/internal/closurereview/review.go:497-515`）。
+> 注意：`handoff` 只改写 `owner=ai AND stage=monitoring` 的事件（`server/internal/closurereview/stall.go:59-62`）。对恶意事件，工作计划通常已是 `owner=human`、`stage=escalated`（`server/internal/incidentwork/work.go:90-94`），因此拒绝/等待时保持 `triaged` 原样、每轮继续重审；若 `suspicious` 低危事件仍是 `owner=ai`，contained 门禁未过而回落到 `verdictStall` 时会被转人工（`server/internal/closurereview/review.go:497`、`server/internal/closurereview/review.go:500-518`）。
 
 ## 3. 已遏制威胁结案：处置租约独立与"只遏制不恢复"
 
@@ -140,11 +140,11 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 
 `incidentwork.Refresh` 会保留 `ManualOwner` / `ManualLock` 并在后续重算时把 `owner=human`、`stage=escalated`、原因写为"人工接管或锁定，保留人工决定权"（`server/internal/incidentwork/work.go:72-81`）。`ManualLock` 还会阻止 Copilot 修订研判结论，除非显式允许（`server/internal/triage/followup.go:26-27`、`server/internal/triage/followup.go:228-229`）。
 
-当前生产代码中，`POST /api/incidents/{id}/status` 传 `open` 时写入 `manual_owner=当前用户名`（`server/internal/api/api.go:420-422`）；`manual_lock` 的独立 UI/写入端点尚未提供（`server/internal/closurereview/README.md:61` 亦注明"当前不增加独立锁定 UI"），当前主要由测试夹具与直接字段设置覆盖。
+当前生产代码中，`POST /api/incidents/{id}/status` 传 `open` 时写入 `manual_owner=当前用户名`（`server/internal/api/api.go:421-423`）；`manual_lock` 的独立 UI/写入端点尚未提供（`server/internal/closurereview/README.md:61` 亦注明"当前不增加独立锁定 UI"），当前主要由测试夹具与直接字段设置覆盖。
 
 ### 4.2 自动重开 `ReopenContained`
 
-`ReopenContained` 在关联引擎每批事务开头调用（`server/internal/correlate/engine.go:96`，关联默认间隔 `CORRELATE_INTERVAL_SECONDS=10`，`server/main.go:567-570`）。只扫描：
+`ReopenContained` 在关联引擎每批事务开头调用（`server/internal/correlate/engine.go:97`，关联默认间隔 `CORRELATE_INTERVAL_SECONDS=10`，`server/main.go:568-571`）。只扫描：
 
 - `status=closed`、`resolution_source=ai_review`、`resolved_at` 非空且晚于 `now-7天` 的事件（`server/internal/closurereview/contained_evidence.go:24`、`server/internal/closurereview/contained_evidence.go:194-202`）。
 
@@ -159,19 +159,19 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 
 ### 4.3 人工重开
 
-分析师在控制台对事件调用 `POST /api/incidents/{id}/status`（`server/internal/api/api.go:194`），状态置 `open` 时写入 `work={version:1, owner:"human", manual_owner:<用户名>}` 并清理结案字段与研判重试状态（`server/internal/api/api.go:420-422`）。此后 `manuallyHeld` 为真，`systemReviewable` 直接返回 false，禁止再次自动结案（`server/internal/closurereview/contained.go:55-63`）。人也可以随时把事件改回终态；批量结案走 `POST /api/incidents/batch-status`（`server/internal/api/api.go:190`、`server/internal/api/incidentbatch.go:206`）。
+分析师在控制台对事件调用 `POST /api/incidents/{id}/status`（`server/internal/api/api.go:195`），状态置 `open` 时写入 `work={version:1, owner:"human", manual_owner:<用户名>}` 并清理结案字段与研判重试状态（`server/internal/api/api.go:421-423`）。此后 `manuallyHeld` 为真，`systemReviewable` 直接返回 false，禁止再次自动结案（`server/internal/closurereview/contained.go:55-63`）。人也可以随时把事件改回终态；批量结案走 `POST /api/incidents/batch-status`（`server/internal/api/api.go:191`、`server/internal/api/incidentbatch.go:216`）。
 
 ## 5. 来源标记与统计口径
 
 | 字段/统计 | 取值与处理 | 源码 |
 |---|---|---|
-| 事件终态 | `status=closed`（属实已处置） | `server/internal/closurereview/review.go:859-861` |
-| 结案人 | `resolved_by=system`（`review.ClosedBy`） | `server/internal/closurereview/review.go:867`、`server/internal/review/review.go:22` |
-| 来源 | `resolution_source=ai_review` | `server/internal/closurereview/review.go:856`、`server/internal/closurereview/review.go:867` |
+| 事件终态 | `status=closed`（属实已处置） | `server/internal/closurereview/review.go:862-864` |
+| 结案人 | `resolved_by=system`（`review.ClosedBy`） | `server/internal/closurereview/review.go:870`、`server/internal/review/review.go:22` |
+| 来源 | `resolution_source=ai_review` | `server/internal/closurereview/review.go:859`、`server/internal/closurereview/review.go:870` |
 | AI 准确率统计 | `resolved_by='system'` 归入 `auto` 计数，不计入独立人工 `reviewed`（避免把 AI 自己的结论算进准确率） | `server/internal/api/accuracy.go:47-54` |
-| 误报统计 / 抑制草案 | 非人工来源（任意非空 `resolution_source`，含 `ai_review`；`resolved_by=system`）不计入独立人工判断，不推动 `fpstats` 草案 | `server/internal/fpstats/fpstats.go:6-11`、`server/internal/fpstats/fpstats.go:169-173` |
-| 与运维会话区分 | `ops_session` 用 `status=authorized` + `resolution_source=ops_session`，不进入误报统计，也不被 `ReopenContained` 扫描 | `server/internal/closurereview/ops.go:31-36`、`server/internal/closurereview/review.go:862-865` |
-| 审计与界面 | 审计动作 `incident_closure_ai_reviewed`、`incident_contained_reopened`；控制台审计页已映射后者 | `server/internal/closurereview/review.go:905`、`server/internal/closurereview/contained_evidence.go:266`、`web/src/pages/AuditPage.tsx:111` |
+| 误报统计 / 抑制草案 | 非人工来源（任意非空 `resolution_source`，含 `ai_review`；`resolved_by=system`）不计入独立人工判断，不推动 `fpstats` 草案 | `server/internal/fpstats/fpstats.go:6-11`、`server/internal/fpstats/fpstats.go:170-174` |
+| 与运维会话区分 | `ops_session` 用 `status=authorized` + `resolution_source=ops_session`，不进入误报统计，也不被 `ReopenContained` 扫描 | `server/internal/closurereview/ops.go:31-36`、`server/internal/closurereview/review.go:865-868` |
+| 审计与界面 | 审计动作 `incident_closure_ai_reviewed`、`incident_contained_reopened`；控制台审计页已映射后者 | `server/internal/closurereview/review.go:908`、`server/internal/closurereview/contained_evidence.go:266`、`web/src/pages/AuditPage.tsx:111` |
 
 ## 6. 与 `closure.md`（复核口径与自动结案）的关系
 
@@ -186,31 +186,31 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 | 来源 | `ai_review` | `ai_review` | `ops_session` | `ai_review` |
 | 被 `ReopenContained` 扫描 | 是（7 天内） | 否（`false_positive`） | 否（`authorized`） | 否（`false_positive`） |
 
-共用机制：同一 `Review` 主循环（`server/internal/closurereview/review.go:776-918`）、同一快照指纹与重审规则、同一 `ParseDecision`/`rejection`、同一 Serializable 事务与 `incident_closure_ai_reviewed` 审计、同一 `closure-review` 单活租约（`server/main.go:304-315`；租约同时驱动 `AUTO_CLOSE_BENIGN_DAYS` 到期扫描，默认 7 天）。contained 分支在 `loadWithRules` 中先于其他分支判断（`server/internal/closurereview/review.go:468-473`），因为其研判结论为可疑/恶意，不会命中良性/运维分支的结论要求。
+共用机制：同一 `Review` 主循环（`server/internal/closurereview/review.go:779-921`）、同一快照指纹与重审规则、同一 `ParseDecision`/`rejection`、同一 Serializable 事务与 `incident_closure_ai_reviewed` 审计、同一 `closure-review` 单活租约（`server/main.go:305-316`；租约同时驱动 `AUTO_CLOSE_BENIGN_DAYS` 到期扫描，默认 7 天）。contained 分支在 `loadWithRules` 中先于其他分支判断（`server/internal/closurereview/review.go:471-476`），因为其研判结论为可疑/恶意，不会命中良性/运维分支的结论要求。
 
 ## 7. 失败策略、边界与已知限制
 
-- **失败即保留**：缺回执、处置状态不符、告警未全覆盖、资产为 core、安静不足 6 小时、实体无法识别、材料超限、审计员不确定、服务端校验不过、并发快照变化，均保持事件打开（`server/internal/closurereview/contained.go:82-199`、`server/internal/closurereview/review.go:841-851`）。
+- **失败即保留**：缺回执、处置状态不符、告警未全覆盖、资产为 core、安静不足 6 小时、实体无法识别、材料超限、审计员不确定、服务端校验不过、并发快照变化，均保持事件打开（`server/internal/closurereview/contained.go:82-199`、`server/internal/closurereview/review.go:844-854`）。
 - **安静窗口不是恢复证明**：`containedPrompt` 强调安静窗口本身不能证明遏制成功，审计员须核对处置与威胁的对应关系（`server/internal/closurereview/contained.go:20`）。
 - **查询上限的文档漂移**：旧版 `server/internal/closurereview/README.md:57` 写"原始事件查询超过 1000 条或实体无法识别时拒绝"；当前 `loadContained` 代码实际只有告警 ≤20 条（`server/internal/closurereview/contained.go:87`）和材料 ≤64000 字节（`server/internal/closurereview/contained.go:195`）两个显式上限，实体匹配在 SQL 层 `Exist` 查询，无 1000 条截断逻辑（`server/internal/closurereview/contained_evidence.go:154-163`）。改门禁时以代码为准。
 - **重开窗口 7 天**：`ReopenContained` 只扫描最近 7 天内 `ai_review` 结案的事件（`server/internal/closurereview/contained_evidence.go:24`、`server/internal/closurereview/contained_evidence.go:197-202`）；超过窗口的历史事件不再由该扫描重开。
 - **实体无法识别即拒绝**：锚点事件缺少 GUID/连接/原文实体字段时 `quietEvidence` 返回 false（`server/internal/closurereview/contained_evidence.go:178-181`），宁可保留事件。
 - **系统自动升级不算人工接管**：`owner=human`、`stage=escalated`、无 `manual_owner`/`manual_lock` 仍可被 contained 结案（`server/internal/closurereview/contained.go:55-57`、`server/internal/closurereview/contained_test.go:25-40`）；人工接管须靠 `manual_owner` 或 `manual_lock` 明确标记。
-- **不解除租约**：结案后处置继续按自身 TTL/复核周期运行（`server/internal/closurereview/review.go:853-880`、`server/internal/containment/containment.go:933-939`）。
+- **不解除租约**：结案后处置继续按自身 TTL/复核周期运行（`server/internal/closurereview/review.go:856-883`、`server/internal/containment/containment.go:933-939`）。
 - **未验证项**：`manual_lock` 在生产 API 中未见独立写入端点（仅见测试与字段读取），若后续新增需同步本文第 4.1 节。
 
 ## 8. 配置与可调参数
 
 | 项 | 默认/取值 | 位置 | 说明 |
 |---|---|---|---|
-| 审计轮询间隔 | `5m`（`Interval` 非正时兜底 5 分钟） | `server/internal/closurereview/review.go:121`、`server/internal/closurereview/review.go:1031-1035` | `main.go` 未单独暴露环境变量 |
-| 单事件退避 | 15 分钟起翻倍，上限 6 小时 | `server/internal/closurereview/review.go:1008-1025` | 连续 3 次模型失败结束本轮 |
+| 审计轮询间隔 | `5m`（`Interval` 非正时兜底 5 分钟） | `server/internal/closurereview/review.go:122`、`server/internal/closurereview/review.go:1034-1038` | `main.go` 未单独暴露环境变量 |
+| 单事件退避 | 15 分钟起翻倍，上限 6 小时 | `server/internal/closurereview/review.go:1011-1028` | 连续 3 次模型失败结束本轮 |
 | 安静窗口 | 6 小时硬编码 | `server/internal/closurereview/contained.go:106`、`server/internal/closurereview/contained.go:165` | 材料 `quiet_hours=6` |
 | 重开扫描窗口 | 7 天硬编码 | `server/internal/closurereview/contained_evidence.go:24` | 只扫 `closed + ai_review` |
 | 告警/材料上限 | ≤20 条告警；≤64000 字节 | `server/internal/closurereview/contained.go:87`、`server/internal/closurereview/contained.go:195` | 超限拒绝 |
-| 单活任务 | `closure-review` | `server/main.go:310` | 与 `AUTO_CLOSE_BENIGN_DAYS` 到期扫描共租约 |
-| `AUTO_CLOSE_BENIGN_DAYS` | 默认 7；0 关闭到期扫描 | `server/main.go:304-315` | 仅影响良性到期扫描，不影响 contained 分支 |
-| 模型配置 | 复用控制台/环境配置的模型与 `xdr-audit-closure` profile | `server/main.go:204`、`server/internal/closurereview/review.go:220-239` | 模型未配置时等待 |
+| 单活任务 | `closure-review` | `server/main.go:311` | 与 `AUTO_CLOSE_BENIGN_DAYS` 到期扫描共租约 |
+| `AUTO_CLOSE_BENIGN_DAYS` | 默认 7；0 关闭到期扫描 | `server/main.go:305-316` | 仅影响良性到期扫描，不影响 contained 分支 |
+| 模型配置 | 复用控制台/环境配置的模型与 `xdr-audit-closure` profile | `server/main.go:205`、`server/internal/closurereview/review.go:221-240` | 模型未配置时等待 |
 
 ## 9. 源码地图
 
