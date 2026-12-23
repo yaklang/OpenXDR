@@ -75,7 +75,7 @@ func TestInvestigationCoverage(t *testing.T) {
 func TestBriefTruncationUTF8(t *testing.T) {
 	ctx, db := testdb.New(t)
 	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(4001).SetSource("agent").SetRaw(json.RawMessage(`{"message":"` + strings.Repeat("中文", 100) + `"}`)).SaveX(ctx)
-	b := brief(ev)
+	b := briefLimit(ev, eventExcerptBytes)
 	if !b.RawTruncated || !utf8.ValidString(b.Raw) {
 		t.Fatal(b)
 	}

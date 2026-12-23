@@ -609,6 +609,10 @@ func (e *Engine) commitEnrichmentOutcome(
 		meta["budget"] = budget
 	}
 	merged["enrichment"] = meta
+	// 已落库结论的标记随 merged 保留，增强期间看到的在这里补上
+	if e.sawExternal() {
+		merged[externalField] = true
+	}
 
 	encoded, err := json.Marshal(merged)
 	if err != nil {

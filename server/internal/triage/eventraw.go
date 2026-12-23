@@ -49,7 +49,7 @@ func (e *Engine) toolEventRaw(ctx context.Context, args string) (any, error) {
 	if len(ev.Raw) > limit {
 		limit -= len("…")
 	}
-	item := briefLimit(ev, limit)
+	item := e.brief(ev, limit)
 	// 原文按同一预算返回；不额外复制 DNS 字段来绕过单条正文上限。
 	item.DNS, item.DNSOmitted = nil, nil
 	return map[string]any{

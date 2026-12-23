@@ -299,7 +299,7 @@ func (e *Engine) FollowupIncident(
 	}
 
 	actualModel := airuntime.DisplayModel(cands[0])
-	verdict := withEvidenceCapability(withModel(parseVerdict(inc.ID.String(), answer), actualModel))
+	verdict := worker.withExternal(withEvidenceCapability(withModel(parseVerdict(inc.ID.String(), answer), actualModel)))
 	newLabel := verdictLabel(verdict)
 	now := time.Now().UTC()
 

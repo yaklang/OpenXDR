@@ -57,6 +57,8 @@ var ErrNotProposed = errors.New("这条处置不在待审批状态")
 type verdictOf struct {
 	Verdict    string `json:"verdict"`
 	Confidence int    `json:"confidence"`
+	// External 平台打的标记：研判或深度增强时模型看过第三方连接器提交的内容（internal/triage/external.go）
+	External bool `json:"external_evidence"`
 }
 
 // reactVerdicts 回看窗口内研判过的事件，结论新于上次处理的才看
@@ -98,9 +100,10 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 		return nil
 	}
 	p := get(e.Verdicts)
-	auto := p.Auto && v.Verdict == "malicious" && v.Confidence >= p.AutoConfidence
+	auto := p.Auto && v.Verdict == "malicious" && v.Confidence >= p.AutoConfidence && !v.External
 	if auto {
-		// 结论里掺了第三方连接器自报的内容，伪造一条就能左右它：只提出，由人批准
+		// 第三方连接器自报的内容伪造一条就能左右结论：只提出，由人批准。
+		// 标记之外再查一遍告警，研判之后才并进来的、没有标记的旧结论也要挡住
 		external, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(inc.ID), alert.IntegrationIDNotNil()).Exist(ctx)
 		if err != nil {
 			return err

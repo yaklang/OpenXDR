@@ -94,6 +94,7 @@ type Engine struct {
 	investigationReferences map[uuid.UUID]string
 	investigationMembers    []string
 	investigationInvalid    bool
+	externalSeen            bool      // 本轮模型看过第三方连接器提交的内容，见 external.go
 	investigationID         uuid.UUID // 每次研判的内部绑定，模型不能提供或覆盖。
 	activeModel             string
 	DB                      *ent.Client
@@ -373,6 +374,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 	localEngine.activeModel = model
 	localEngine.investigationID = inc.ID
 	localEngine.investigationReferences = nil
+	localEngine.externalSeen = false
 	e = &localEngine
 	stage := "context"
 	defer func() {
@@ -417,7 +419,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 			return err
 		}
 	}
-	verdict := withEvidenceCapability(withModel(parseVerdict(inc.ID.String(), answer), actualModel))
+	verdict := e.withExternal(withEvidenceCapability(withModel(parseVerdict(inc.ID.String(), answer), actualModel)))
 	stage = "persist"
 	tx, err := e.DB.Tx(ctx)
 	if err != nil {
@@ -712,6 +714,9 @@ func (e *Engine) buildContextParts(ctx context.Context, inc *ent.Incident, cite 
 		return p, nil, err
 	}
 
+	if err := e.noteExternalIncidents(ctx, inc.ID); err != nil {
+		return p, nil, err
+	}
 	title := ""
 	if inc.Title != nil {
 		title = *inc.Title
@@ -887,7 +892,7 @@ func (e *Engine) attachEvents(ctx context.Context, alerts []*ent.Alert) error {
 func (e *Engine) writeAlert(ctx context.Context, sb *strings.Builder, a *ent.Alert) {
 	raw := "{}"
 	if a.Edges.Event != nil {
-		b, _ := json.Marshal(briefLimit(a.Edges.Event, 500))
+		b, _ := json.Marshal(e.brief(a.Edges.Event, 500))
 		raw = string(b)
 	}
 	fmt.Fprintf(sb, "- [%s] severity=%d count=%d rule=%s%s event=%s\n",
@@ -963,6 +968,8 @@ func (e *Engine) appendRetriage(ctx context.Context, sb *strings.Builder, inc *e
 		Summary    string `json:"summary"`
 	}
 	_ = json.Unmarshal(inc.AiVerdict, &last)
+	// 上次结论会转述给模型，续用的会话里也还留着上次查到的原文：标记跟着走
+	e.noteExternal(externalVerdict(inc.AiVerdict))
 	fmt.Fprintf(sb, "## 重新研判（此前已研判 %d 次）\n", max(inc.TriageCount, 1))
 	when := "时刻未记录"
 	if inc.TriagedAt != nil {
@@ -1289,6 +1296,15 @@ func (e *Engine) appendCaseHistory(ctx context.Context, sb *strings.Builder, inc
 		Limit(8).
 		All(ctx)
 	if err != nil {
+		sb.WriteString("查询失败，覆盖未知；不能据此推断不存在人工确认。\n")
+		return
+	}
+	caseIDs := make([]uuid.UUID, len(cases))
+	for i, c := range cases {
+		caseIDs[i] = c.ID
+		e.noteExternal(externalVerdict(c.AiVerdict))
+	}
+	if err := e.noteExternalIncidents(ctx, caseIDs...); err != nil {
 		sb.WriteString("查询失败，覆盖未知；不能据此推断不存在人工确认。\n")
 		return
 	}

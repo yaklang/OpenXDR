@@ -218,7 +218,7 @@ func (e *Engine) toolQueryEvents(ctx context.Context, args string) (any, error) 
 	}
 	out := make([]eventBrief, len(rows))
 	for i, ev := range rows {
-		out[i] = brief(ev)
+		out[i] = e.brief(ev, eventExcerptBytes)
 	}
 	// 归档缺口如实说：本工具只查热表，已归档冷事件（含时间窗早于归档边界的部分）搜不到。
 	// 不带归档边界日期——triage 引擎没有冷层连接，写死一个日期反而会变成假话。
@@ -260,7 +260,7 @@ func (e *Engine) toolProcessLineage(ctx context.Context, args string) (any, erro
 		if err := e.rememberInvestigationAssets(ctx, ev.Edges.Asset); err != nil {
 			return nil, err
 		}
-		b := brief(ev)
+		b := e.brief(ev, eventExcerptBytes)
 		if record := ProcessRecord(ev.Raw); record != nil {
 			b.Raw, b.RawTruncated = string(record), false
 		}
@@ -291,7 +291,7 @@ func (e *Engine) toolProcessLineage(ctx context.Context, args string) (any, erro
 	}
 	childOut := make([]eventBrief, len(children))
 	for i, ev := range children {
-		childOut[i] = brief(ev)
+		childOut[i] = e.brief(ev, eventExcerptBytes)
 	}
 	return map[string]any{"self_and_ancestors": ancestors, "children": childOut, "status": "ok", "returned": len(ancestors) + len(childOut), "truncated": ancestorTruncated || childTruncated, "ancestors_truncated": ancestorTruncated, "children_truncated": childTruncated, "missing_ancestor": missingAncestor, "coverage": "仅限本事件资产组内已采集并保留的进程记录；血缘缺失不是正常或无父进程的证据。self_and_ancestors 每级的 raw 去掉了与上一级重复的 process.parent_process，4096 字节内完整给出，不按列表摘录裁剪；仍超限的才是摘录并标 raw_truncated"}, nil
 }
@@ -339,6 +339,7 @@ func (e *Engine) toolHostAlerts(ctx context.Context, args string) (any, error) {
 	}
 	out := make([]alertBrief, len(rows))
 	for i, a := range rows {
+		e.noteExternal(a.IntegrationID != nil)
 		rule := a.RuleID
 		if e.Rules != nil {
 			if title := e.Rules.TitleOf(a.RuleID); title != "" {
@@ -354,8 +355,7 @@ func (e *Engine) toolHostAlerts(ctx context.Context, args string) (any, error) {
 	return result, nil
 }
 
-func brief(ev *ent.Event) eventBrief { return briefLimit(ev, eventExcerptBytes) }
-
+// briefLimit 只做裁剪；交给模型的一律走 Engine.brief，那里记来源
 func briefLimit(ev *ent.Event, limit int) eventBrief {
 	raw := string(ev.Raw)
 	truncated := len(raw) > limit
