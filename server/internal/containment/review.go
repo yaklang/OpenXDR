@@ -177,7 +177,7 @@ func (e *Engine) reviewFacts(ctx context.Context, c *ent.Containment) (reviewFac
 	}
 	if c.Kind == "isolate_container" {
 		var active bool
-		if err := e.SQL.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE asset_id=$1 AND ts>$2 AND raw->'container'->>'uid'=$3)`,
+		if err := e.SQL.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE asset_id=$1 AND ts>$2 AND source<>'connector' AND raw->'container'->>'uid'=$3)`,
 			c.AssetID, e.now().Add(-time.Hour), c.Target).Scan(&active); err != nil {
 			return f, err
 		}

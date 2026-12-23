@@ -67,8 +67,8 @@ export function IntegrationsPage() {
         <Form.Item name="purpose" label={t('integrationPurpose')}><Input.TextArea maxLength={1000} /></Form.Item>
         <Form.Item name="ownerId" label={t('integrationOwner')} rules={[{ required: true }]}><Select loading={users.isPending} options={users.data?.map(u => ({ value: u.id, label: u.username }))} /></Form.Item>
         {users.isError && <LoadError error={users.error} onRetry={() => users.refetch()} />}
-        <Form.Item name="groupIds" label={t('group')} extra={editing && editing !== 'new' && editing.scopes.includes('events:write') ? t('integrationEventsGroupLocked') : t('integrationEmptyGroups')}>
-          <Select mode="multiple" disabled={!!editing && editing !== 'new' && editing.scopes.includes('events:write')} options={groups.map(g => ({ value: g.id, label: g.name }))} />
+        <Form.Item name="groupIds" label={t('group')} extra={editing && editing !== 'new' && editing.groupsLocked ? t('integrationEventsGroupLocked') : t('integrationEmptyGroups')}>
+          <Select mode="multiple" disabled={!!editing && editing !== 'new' && editing.groupsLocked} options={groups.map(g => ({ value: g.id, label: g.name }))} />
         </Form.Item>
         <Form.Item name="scopes" label={t('integrationScopes')} rules={[{ required: true, type: 'array', min: 1 }]}><Select mode="multiple" options={scopeOptions} /></Form.Item>
         <Form.Item name="resolutionEnabled" label={t('integrationEnableResolve')} valuePropName="checked"><Switch /></Form.Item>

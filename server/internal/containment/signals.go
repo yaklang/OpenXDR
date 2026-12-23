@@ -427,7 +427,7 @@ func (e *Engine) sourceContainers(ctx context.Context, src *ent.Asset, victims m
 		return nil, nil
 	}
 	rows, err := e.SQL.QueryContext(ctx, `SELECT DISTINCT raw->'container'->>'uid', COALESCE(raw->'container'->>'name','') FROM events
-WHERE asset_id=$1 AND class_uid=4001 AND ts>$2 AND ts<=$3 AND raw ? 'container'
+WHERE asset_id=$1 AND class_uid=4001 AND source<>'connector' AND ts>$2 AND ts<=$3 AND raw ? 'container'
   AND raw->'connection_info'->>'direction'='outbound' AND raw->'dst_endpoint'->>'ip' = ANY($4)
   AND raw->'container'->>'runtime' <> 'qemu' ORDER BY 1`, src.ID, from, to, ips)
 	if err != nil {

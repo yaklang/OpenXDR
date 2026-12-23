@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -39,14 +40,17 @@ func connectorKey(id uuid.UUID, event connector.Event) string {
 }
 
 // connectorHit 只用可信来源和白名单重新构造落库信封，不沿用队列里可能过期的资产信息。
+// ErrInvalid 事件内容不合约定，重投多少次结果都一样
+var ErrInvalid = errors.New("事件内容无效")
+
 func connectorHit(ctx context.Context, tx *sql.Tx, in Envelope) (Envelope, *intel.Hit, error) {
 	o := in.Connector
 	event, raw, err := connector.Restore(in.Raw, o.Received)
 	if err != nil {
-		return Envelope{}, nil, err
+		return Envelope{}, nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if !event.Time.Equal(in.Timestamp) || event.ClassUID != in.ClassUID || event.ConnTuple != in.ConnTuple {
-		return Envelope{}, nil, fmt.Errorf("连接器信封与事件不一致")
+		return Envelope{}, nil, fmt.Errorf("%w: 连接器信封与事件不一致", ErrInvalid)
 	}
 	key := connectorKey(in.ID, event)
 	e := connectorEnvelope(in.ID, o, event)

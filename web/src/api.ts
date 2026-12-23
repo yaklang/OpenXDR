@@ -2475,7 +2475,7 @@ export interface IntegrationInput {
   name: string; purpose: string; ownerId: string; enabled: boolean; scopes: string[]; groupIds: string[]
   resolutionEnabled?: boolean; allowedResolutions?: string[]; allowMaliciousFalsePositive?: boolean
 }
-export interface IntegrationRow extends IntegrationInput { id: string; permissionVersion: number; createdAt: string }
+export interface IntegrationRow extends IntegrationInput { id: string; permissionVersion: number; createdAt: string; groupsLocked: boolean }
 export interface IntegrationTokenRow {
   id: string; prefix: string; scopes: string[]; createdAt: string; expiresAt: string; revoked: boolean
   lastUsedAt: string | null; lastRemoteAddr: string; token?: string

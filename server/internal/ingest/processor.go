@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -246,8 +247,11 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 	if inserted, _ := result.RowsAffected(); inserted == 0 {
 		return false, 0, nil, nil
 	}
-	if err := graphqueue.Capture(ctx, tx, e.ID, e.Timestamp, e.ClassUID); err != nil {
-		return false, 0, nil, err
+	// 没认出资产的连接器流量推断不出依赖，不必排队
+	if e.Connector == nil || e.AssetID != nil {
+		if err := graphqueue.Capture(ctx, tx, e.ID, e.Timestamp, e.ClassUID); err != nil {
+			return false, 0, nil, err
+		}
 	}
 
 	if (e.ClassUID == 3002 || e.ClassUID == 100001) && e.AssetID != nil && *e.AssetID != uuid.Nil {
@@ -503,7 +507,8 @@ func alertFingerprint(e Envelope, hit intel.Hit, from origin) string {
 	if e.Connector != nil {
 		fingerprint += "|connector:" + e.Connector.IntegrationID.String()
 		if strings.HasPrefix(hit.RuleID, connector.RulePrefix) {
-			fingerprint += e.FingerprintSuffix
+			// 级别由来源逐条给出，高危不能折叠进先到的低危
+			fingerprint += e.FingerprintSuffix + "|" + strconv.Itoa(int(hit.Severity))
 		}
 		return fingerprint
 	}

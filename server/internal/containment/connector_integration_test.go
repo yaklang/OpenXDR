@@ -88,3 +88,17 @@ func TestExternalEvidenceVerdictOnlyProposes(t *testing.T) {
 		t.Fatalf("应照常提出：%v", st)
 	}
 }
+
+// 横向来源落到哪个容器，只看第一方采集的外连：伪造的流不能把隔离引到别的容器上
+func TestConnectorFlowDoesNotNameSourceContainer(t *testing.T) {
+	f := setup(t)
+	src := f.host(t, "src", "10.66.1.10", nil, "")
+	victim := f.host(t, "victim", "10.66.1.11", nil, "")
+	f.outbound(t, src, "10.66.1.11", "real", "app", "docker")
+	f.client.Event.Create().SetTs(f.now.Add(-5 * time.Minute)).SetClassUID(4001).SetSource("connector").SetAssetID(src.ID).
+		SetRaw(json.RawMessage(`{"connection_info":{"direction":"outbound"},"dst_endpoint":{"ip":"10.66.1.11"},"container":{"uid":"forged","runtime":"docker"}}`)).SaveX(f.ctx)
+	got, err := f.engine(ScopeAll).sourceContainers(f.ctx, src, map[uuid.UUID]bool{victim.ID: true}, f.now.Add(-time.Hour), f.now)
+	if err != nil || len(got) != 1 || got[0].uid != "real" {
+		t.Fatalf("来源容器：%v %v", got, err)
+	}
+}

@@ -1,7 +1,7 @@
 import { Descriptions, Tag, Typography } from 'antd'
 import type { ReactNode } from 'react'
 import { useI18n } from '../i18n'
-import { RCODE, containerLabel, fmtDuration } from './eventSummary'
+import { RCODE, containerLabel, fmtDuration, isInbound, protocolOf, rcodeOf } from './eventSummary'
 
 type Raw = Record<string, any>
 
@@ -50,13 +50,13 @@ export function EventFacts({ classUid, raw, username }: { classUid: number; raw:
     add('exit', t('factExit'), p.exit_code != null ? t('factExitValue', { code: p.exit_code, duration }) : t('factExitUnknown', { duration }))
   }
 
-  if (classUid === 4001 && r.src_endpoint) {
-    const inbound = r.connection_info?.direction === 'inbound' || r.connection_info?.direction_id === 1
-    const proto = (r.connection_info?.protocol_name ?? 'tcp').toUpperCase()
+  if (classUid === 4001 && (r.src_endpoint || r.dst_endpoint)) {
+    const inbound = isInbound(r)
+    const proto = protocolOf(r)
     add('conn', t('factConnection'), <>
-      <Tag variant="filled" color={inbound ? 'orange' : 'blue'}>{inbound ? t('factInbound') : t('factOutbound')}</Tag>
-      <Tag variant="filled">{proto}</Tag>
-      <span className="mono">{endpoint(r.src_endpoint)} → {endpoint(r.dst_endpoint)}</span>
+      {inbound != null && <Tag variant="filled" color={inbound ? 'orange' : 'blue'}>{inbound ? t('factInbound') : t('factOutbound')}</Tag>}
+      {proto && <Tag variant="filled">{proto}</Tag>}
+      <span className="mono">{endpoint(r.src_endpoint) || '?'} → {endpoint(r.dst_endpoint) || '?'}</span>
     </>)
     add('domain', t('factDomain'), r.dst_endpoint?.hostname || r.tls?.sni || r.http_request?.hostname)
     if (r.tls && (r.tls.version || r.tls.alpn || r.tls.ja3_hash || r.tls.ja3s_hash || r.tls.cert?.subject || r.tls.handshake_only)) {
@@ -72,7 +72,7 @@ export function EventFacts({ classUid, raw, username }: { classUid: number; raw:
   }
 
   if (classUid === 4003 && r.query) {
-    const rcode = r.query.rcode_id
+    const rcode = rcodeOf(r)
     add('query', t('factQuery'), <>
       <span className="mono">{r.query.hostname}</span> {r.query.type && <Tag variant="filled">{r.query.type}</Tag>}
       {rcode == null ? <Tag>{t('evNoAnswer')}</Tag> : rcode ? <Tag color="red">{RCODE[rcode] ?? `RCODE ${rcode}`}</Tag> : null}

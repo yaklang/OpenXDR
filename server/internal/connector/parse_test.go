@@ -127,3 +127,15 @@ func TestConnectorUnmappedOnlyAndTuple(t *testing.T) {
 		t.Fatal(e, err)
 	}
 }
+
+// 字段名自身无碍，拼成 unmapped 路径后才像凭据：入口就要拒绝，收下的必须能在消费端还原
+func TestConnectorAcceptedMeansRestorable(t *testing.T) {
+	now := time.UnixMilli(1800000000000)
+	row := strings.Replace(network, `"metadata":{`, `"metadata":{"://secret@host":1,`, 1)
+	if row == network {
+		t.Fatal("样例没有 metadata")
+	}
+	if e, bad, err := ParseBatch([]byte(row), now); err != nil || e != nil || len(bad) != 1 || bad[0].Code != "invalid" {
+		t.Fatalf("应按行拒绝：%v %v %v", e, bad, err)
+	}
+}

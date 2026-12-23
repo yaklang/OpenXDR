@@ -239,7 +239,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 			}
 			windows[bucket] = w
 		}
-		if al.AssetID != nil {
+		if al.AssetID != nil && al.IntegrationID == nil {
 			byPeer[*al.AssetID] = append(byPeer[*al.AssetID], peerCandidate{incident: inc, severity: al.Severity, ts: al.Ts})
 		}
 		// 已研判的 incident 收到新证据：记下时刻，研判引擎冷却到期后带新证据重新定性，旧结论在此之前继续有效。
@@ -438,8 +438,9 @@ func (e *Engine) findByLineage(ctx context.Context, al *ent.Alert) (*ent.Inciden
 // 主机向本机发起过网络会话（sensor 流事件按源 IP 归属，conn_tuple 的
 // 目的端是本机 IP），有则归并进对端的 incident（取法见 findPeer）。返回对端资产用于画图。
 // 只在同组内找；跨组的横向只认受害方证据（lateralSource）。
+// 连接器的告警与它报来的会话都不算：一条伪造的流就能把两台主机串进同一个 incident。
 func (e *Engine) findByLateral(ctx context.Context, al *ent.Alert, batch map[uuid.UUID][]peerCandidate) (*ent.Incident, *ent.Asset, error) {
-	if al.AssetID == nil || al.Edges.Asset == nil {
+	if al.IntegrationID != nil || al.AssetID == nil || al.Edges.Asset == nil {
 		return nil, nil, errNoLateral
 	}
 	since := al.Ts.Add(-e.Window)
@@ -457,6 +458,7 @@ func (e *Engine) findByLateral(ctx context.Context, al *ent.Alert, batch map[uui
 				event.TsGTE(since),
 				event.TsLTE(al.Ts),
 				event.AssetIDIn(peers...),
+				event.SourceNEQ(connector.Source),
 				event.ConnTupleContains(">"+ip+":"),
 			).
 			WithAsset().

@@ -125,3 +125,35 @@ func TestConnectorDoesNotMaskFirstPartyEvidence(t *testing.T) {
 		t.Fatalf("第一方命中应并入并记为新证据：同一事件=%v evidence_at=%v", got.ID == inc.ID, got.EvidenceAt)
 	}
 }
+
+// 会跨主机、跨组并案的两条路都不认连接器：它的告警不能当对端，它报来的会话也不能把主机串起来
+func TestConnectorDoesNotBridgeHosts(t *testing.T) {
+	f := newConnectorFixture(t)
+	g1 := f.db.Group.Create().SetName("g1").SaveX(f.ctx)
+	g2 := f.db.Group.Create().SetName("g2").SaveX(f.ctx)
+	a := f.db.Asset.Create().SetHostname("a").SetGroupID(g1.ID).SetIPAddrs([]string{"10.0.0.1"}).SaveX(f.ctx)
+	b := f.db.Asset.Create().SetHostname("b").SetGroupID(g1.ID).SetIPAddrs([]string{"10.0.0.2"}).SaveX(f.ctx)
+	c := f.db.Asset.Create().SetHostname("c").SetGroupID(g2.ID).SetIPAddrs([]string{"10.0.0.3"}).SaveX(f.ctx)
+	own := func(host *ent.Asset, rule string, class int, raw string, ago time.Duration) *ent.Alert {
+		ev := f.db.Event.Create().SetTs(f.now.Add(-ago)).SetClassUID(class).SetSource("agent").SetAssetID(host.ID).SetRaw(json.RawMessage(raw)).SaveX(f.ctx)
+		return f.db.Alert.Create().SetTs(ev.Ts).SetEventID(ev.ID).SetAssetID(host.ID).SetRuleID(rule).SetSeverity(3).SaveX(f.ctx)
+	}
+	login := `{"activity_id":1,"status_id":1,"src_endpoint":{"ip":"10.0.0.1"},"user":{"name":"root"}}`
+
+	ext := f.add(uuid.New(), g1.ID, &a.ID, "", "ext:a:1", "", 2*time.Minute)
+	victim := own(c, "login-rule", 3002, login, time.Minute)
+	f.run()
+	if f.incident(ext).ID == f.incident(victim).ID {
+		t.Fatal("别组的第一方告警并进了连接器的 incident")
+	}
+
+	first := own(a, "proc-rule", 1007, `{"process":{"cmd_line":"x"}}`, 50*time.Second)
+	f.db.Event.Create().SetTs(f.now.Add(-45 * time.Second)).SetClassUID(4001).SetSource(connector.Source).SetAssetID(a.ID).
+		SetConnTuple("tcp:10.0.0.1:1000>10.0.0.2:22").SetRaw(json.RawMessage(`{}`)).SaveX(f.ctx)
+	second := own(b, "proc-rule", 1007, `{"process":{"cmd_line":"y"}}`, 40*time.Second)
+	third := f.add(uuid.New(), g1.ID, &b.ID, "", "ext:b:1", "", 39*time.Second)
+	f.run()
+	if id := f.incident(first).ID; f.incident(second).ID == id || f.incident(third).ID == id {
+		t.Fatal("连接器报来的会话把两台主机串进了同一个 incident")
+	}
+}

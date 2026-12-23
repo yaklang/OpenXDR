@@ -62,6 +62,9 @@ func recurKeys(al *ent.Alert) (exact, coarse string) {
 		Dst struct {
 			IP string `json:"ip"`
 		} `json:"dst_endpoint"`
+		Metadata struct {
+			AssetRole string `json:"asset_role"`
+		} `json:"metadata"`
 	}
 	if json.Unmarshal(evt.Raw, &raw) != nil {
 		return "", ""
@@ -74,9 +77,9 @@ func recurKeys(al *ent.Alert) (exact, coarse string) {
 	case evt.ClassUID == classDNSActivity:
 		entity = strings.ToLower(raw.Query.Hostname)
 	case evt.ClassUID == classNetworkActivity:
-		// agent 入站时 src 是对端；出站与 sensor 会话（src 摆正为客户端，资产按源 IP 归属）对端在 dst
+		// agent 入站、连接器按目的端归属时 src 是对端；出站与 sensor 会话（src 摆正为客户端，资产按源 IP 归属）对端在 dst
 		entity = raw.Dst.IP
-		if raw.Conn.Direction == "inbound" {
+		if raw.Conn.Direction == "inbound" || raw.Metadata.AssetRole == "destination" {
 			entity = raw.Src.IP
 		}
 	case evt.ClassUID == classFileActivity:

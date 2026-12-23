@@ -22,7 +22,15 @@ func connectorOrigin() connector.Origin {
 
 func connectorRow(t *testing.T, o connector.Origin, class int, ts time.Time, extra string) Envelope {
 	t.Helper()
-	body := fmt.Sprintf(`{"metadata":{"uid":"row","version":"1.10.0","product":{"name":"example"},"observer":"fake","group_id":"fake","asset_role":"fake"},"time":%d,"class_uid":%d,"category_uid":%d,"activity_id":1,"type_uid":%d,"severity_id":6,%s}`, ts.UnixMilli(), class, class/1000, class*100+1, extra)
+	return connectorRowFrom(t, o, connectorBody(class, ts, extra))
+}
+
+func connectorBody(class int, ts time.Time, extra string) string {
+	return fmt.Sprintf(`{"metadata":{"uid":"row","version":"1.10.0","product":{"name":"example"},"observer":"fake","group_id":"fake","asset_role":"fake"},"time":%d,"class_uid":%d,"category_uid":%d,"activity_id":1,"type_uid":%d,"severity_id":6,%s}`, ts.UnixMilli(), class, class/1000, class*100+1, extra)
+}
+
+func connectorRowFrom(t *testing.T, o connector.Origin, body string) Envelope {
+	t.Helper()
 	rows, bad, err := connector.ParseBatch([]byte(body), o.Received)
 	if err != nil || len(bad) != 0 {
 		t.Fatalf("解析失败 %v %v", bad, err)
@@ -257,5 +265,23 @@ func TestConnectorLinkRetention(t *testing.T) {
 	check(1)
 	if !eventRowExists(t, ctx, db, batch[0].ID) || eventRowExists(t, ctx, db, batch[2].ID) {
 		t.Fatal("退役未按告警首条证据保留")
+	}
+}
+
+// 级别由来源逐条给出：先到的低危不能吞掉随后的高危
+func TestConnectorSeverityIsNotFolded(t *testing.T) {
+	p, client, db := testProcessor(t)
+	defer client.Close()
+	defer db.Close()
+	ctx := context.Background()
+	o := connectorOrigin()
+	high := connectorRow(t, o, 2004, o.Received, findingFields)
+	body := strings.NewReplacer(`"severity_id":6`, `"severity_id":2`, `"uid":"row"`, `"uid":"low"`)
+	low := connectorRowFrom(t, o, body.Replace(connectorBody(2004, o.Received.Add(-time.Second), findingFields)))
+	if err := p.ProcessBatch(ctx, []Envelope{low, high}); err != nil {
+		t.Fatal(err)
+	}
+	if n := client.Alert.Query().CountX(ctx); n != 2 {
+		t.Fatalf("应有两条告警，实际 %d", n)
 	}
 }

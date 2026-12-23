@@ -70,9 +70,16 @@ func parse(row []byte, received time.Time) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
-	e.Fields, err = json.Marshal(obj)
+	if e.Fields, err = json.Marshal(obj); err != nil {
+		return Event{}, err
+	}
+	// 投影会改写字段名（unmapped 用路径作键）。消费端按同一套规则还原，还原不了的必须在这里拒绝，
+	// 收下就成了永远处理不掉的消息
+	if _, _, err := Restore(e.Fields, received); err != nil {
+		return Event{}, err
+	}
 	e.Digest = digest
-	return e, err
+	return e, nil
 }
 
 // Restore 从队列中的投影重新推导端点和告警；平台字段只由消费端写入。

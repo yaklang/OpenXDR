@@ -43,6 +43,8 @@ type integrationRow struct {
 	integrationInput
 	PermissionVersion int64     `json:"permissionVersion"`
 	CreatedAt         time.Time `json:"createdAt"`
+	// GroupsLocked 写过或能写事件，授权组不能再改
+	GroupsLocked bool `json:"groupsLocked"`
 }
 type integrationTokenRow struct {
 	ID             uuid.UUID  `json:"id"`
@@ -124,13 +126,21 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		for _, g := range grants {
 			by[g.IntegrationID] = append(by[g.IntegrationID], g.GroupID)
 		}
+		tokens, err := db.IntegrationToken.Query().Select(integrationtoken.FieldIntegrationID, integrationtoken.FieldScopes).All(r.Context())
+		if integrationFailure(w, err) {
+			return
+		}
+		writes := map[uuid.UUID]bool{}
+		for _, tok := range tokens {
+			writes[tok.IntegrationID] = writes[tok.IntegrationID] || slices.Contains(tok.Scopes, "events:write")
+		}
 		out := make([]integrationRow, 0, len(rows))
 		for _, i := range rows {
 			ids := by[i.ID]
 			if ids == nil {
 				ids = []uuid.UUID{}
 			}
-			out = append(out, integrationRow{i.ID, integrationInput{i.Name, i.Purpose, i.OwnerID, i.Enabled, i.Scopes, ids, i.ResolutionEnabled, i.AllowedResolutions, i.AllowMaliciousFalsePositive}, i.PermissionVersion, i.CreatedAt})
+			out = append(out, integrationRow{i.ID, integrationInput{i.Name, i.Purpose, i.OwnerID, i.Enabled, i.Scopes, ids, i.ResolutionEnabled, i.AllowedResolutions, i.AllowMaliciousFalsePositive}, i.PermissionVersion, i.CreatedAt, writes[i.ID] || slices.Contains(i.Scopes, "events:write")})
 		}
 		integrationapi.JSON(w, 200, out)
 	})
@@ -230,6 +240,10 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		if integrationFailure(w, err) {
 			return
 		}
+		locked, err := connectorGroupLocked(r.Context(), tx, row)
+		if integrationFailure(w, err) {
+			return
+		}
 		if integrationFailure(w, tx.Commit()) {
 			return
 		}
@@ -237,7 +251,7 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		if r.Method == http.MethodPost {
 			code = 201
 		}
-		integrationapi.JSON(w, code, integrationRow{row.ID, body, row.PermissionVersion, row.CreatedAt})
+		integrationapi.JSON(w, code, integrationRow{row.ID, body, row.PermissionVersion, row.CreatedAt, locked})
 	}
 	mux.HandleFunc("POST /api/system-integrations", save)
 	mux.HandleFunc("PUT /api/system-integrations/{id}", save)

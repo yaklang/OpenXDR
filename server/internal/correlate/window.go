@@ -159,7 +159,7 @@ type peerCandidate struct {
 
 // findPeer 源主机在时间窗内未结案、未被 AI 判良性的 incident：取窗内级别最高的告警所在的，同级取最近。
 // 不按容器分桶：容器里的连接是采集盲区，受害方只看得到宿主机地址，源头可能是主机上任一容器；
-// 按级别挑，宿主机上长期的巡检噪声不会盖过同时段的攻击。批内刚归属、尚未落库的告警一并比较
+// 按级别挑，宿主机上长期的巡检噪声不会盖过同时段的攻击。只认第一方告警：这一步可能跨组，连接器只对自己的组负责。批内刚归属、尚未落库的告警一并比较
 func (e *Engine) findPeer(ctx context.Context, src *ent.Asset, at time.Time, batch map[uuid.UUID][]peerCandidate) (*ent.Incident, error) {
 	if src == nil {
 		return nil, errNoLateral
@@ -177,6 +177,7 @@ func (e *Engine) findPeer(ctx context.Context, src *ent.Asset, at time.Time, bat
 	row, err := e.DB.Alert.Query().
 		Where(
 			alert.AssetIDEQ(src.ID),
+			alert.IntegrationIDIsNil(),
 			alert.TsGTE(since),
 			alert.TsLTE(at),
 			alert.IncidentIDNotNil(),

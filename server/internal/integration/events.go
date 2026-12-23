@@ -89,8 +89,7 @@ func PublishConnectorEvents(ctx context.Context, bus eventbus.Bus, build func(co
 }
 
 func writeConnectorLineErrors(w http.ResponseWriter, lineErrs []connector.LineError) {
-	total := len(lineErrs)
-	out := make([]connector.LineError, min(total, maxValidationErrorLines))
+	out := make([]connector.LineError, min(len(lineErrs), maxValidationErrorLines))
 	copy(out, lineErrs)
 	for i := range out {
 		if out[i].Code == "" {
@@ -100,7 +99,7 @@ func writeConnectorLineErrors(w http.ResponseWriter, lineErrs []connector.LineEr
 	JSON(w, 400, map[string]any{
 		"error": map[string]any{
 			"code":      "invalid_argument",
-			"message":   fmt.Sprintf("批次包含 %d 行无效事件，整批已拒绝", total),
+			"message":   fmt.Sprintf("批次有无效事件，整批已拒绝；最多列出前 %d 行", maxValidationErrorLines),
 			"requestId": w.Header().Get("X-Request-ID"),
 			"lines":     out,
 		},
@@ -289,9 +288,7 @@ func (s *Service) getEvent(w http.ResponseWriter, r *http.Request) {
 		alert.IntegrationIDEQ(p.Integration.ID),
 		func(sel *sql.Selector) {
 			sel.Where(sql.P().Append(func(b *sql.Builder) {
-				b.WriteString("(").Ident(sel.C(alert.FieldEventID)).WriteString(" = ").Arg(ev.ID).
-					WriteString(" OR EXISTS (SELECT 1 FROM connector_event_alerts cea WHERE cea.event_id = ").Arg(ev.ID).
-					WriteString(" AND cea.alert_id = ").Ident(sel.C(alert.FieldID)).WriteString("))")
+				b.Ident(sel.C(alert.FieldID)).WriteString(" IN (SELECT alert_id FROM connector_event_alerts WHERE event_id = ").Arg(ev.ID).WriteString(")")
 			}))
 		},
 	).Order(ent.Asc(alert.FieldTs), ent.Asc(alert.FieldID)).All(r.Context())

@@ -185,11 +185,11 @@ func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, ma
 	return b, nil
 }
 
-// poison 数据本身不合法（SQLSTATE 22 类，如 jsonb 拒收 NUL 的 22P05）：重投多少次都一样失败。
+// poison 数据本身不合法（内容不合约定，或 SQLSTATE 22 类，如 jsonb 拒收 NUL 的 22P05）：重投多少次都一样失败。
 // 分片消费者是 MaxAckPending(1)，这种消息无限 Nak 会卡死整个分片；库不可用这类暂时性错误不算，照旧重投
 func poison(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")
+	return errors.Is(err, ingest.ErrInvalid) || errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")
 }
 
 // dropPoison 消息里有坏数据：逐条重做，好的照常入库（按事件 ID 幂等），仍报数据错误的丢弃并记日志与指标；

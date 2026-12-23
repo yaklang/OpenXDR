@@ -109,7 +109,9 @@ func listIncidentGroups(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 		err = db.Alert.Query().
 			Where(alert.IncidentIDIn(ids...)).
 			GroupBy(alert.FieldIncidentID, alert.FieldRuleID, alert.FieldAssetID).
-			Aggregate(ent.Count(), ent.Max(alert.FieldSeverity), ent.Min(alert.FieldTs), ent.As(ent.Max(alert.FieldDetail), "detail")).
+			Aggregate(ent.Count(), ent.Max(alert.FieldSeverity), ent.Min(alert.FieldTs), func(s *sql.Selector) string {
+				return "(array_agg(" + s.C(alert.FieldDetail) + " ORDER BY " + s.C(alert.FieldSeverity) + " DESC, " + s.C(alert.FieldTs) + "))[1] AS detail"
+			}).
 			Scan(r.Context(), &rows)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
