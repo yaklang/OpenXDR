@@ -25,6 +25,10 @@ An OpenXDR administrator does this once:
 4. Issue a token (`oxi_…`). It is shown once and expires, after 90 days unless set otherwise. To rotate it,
    issue a second token, switch the connector, then revoke the first.
 
+The console's integrations page has a "Generic connectors" card. It shows whether ingest is on, the endpoint to
+post to and, for each integration that can write events, when its token was last used and how many alerts it
+raised in the last 24 hours.
+
 Create one integration per product instance. Rate limits, rule IDs and event visibility are all per integration.
 
 ## 2. Send your first events

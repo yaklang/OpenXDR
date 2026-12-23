@@ -12,6 +12,7 @@ import { useCanActIn, useSession } from '../app/session'
 import { useRemember } from '../app/recent'
 import { useKeys } from '../app/shortcuts'
 import { AutomationTag, HealthcheckTag } from '../components/AutomationTag'
+import { ExternalEvidenceNotice, IntegrationTag } from '../components/ExternalEvidence'
 import { IncidentFacts } from '../components/IncidentFacts'
 import { AITracePanel } from '../components/AITracePanel'
 import { VerdictRevisions } from '../components/VerdictRevisions'
@@ -37,6 +38,12 @@ function evidence(raw: unknown): string {
   return r.process?.cmd_line || r.file?.path || dst || r.message || ''
 }
 
+// 规则名点开看规则；外部产品自己的检测（ext: 前缀）不在规则库里，只显示名称
+function RuleLink({ alert: a, strong }: { alert: AlertRow; strong?: boolean }) {
+  const title = <Typography.Text strong={strong} style={{ color: 'inherit' }}>{a.ruleTitle ?? a.ruleId}</Typography.Text>
+  return a.ruleId.startsWith('ext:') ? title : <Link to={`/rules?q=${encodeURIComponent(a.ruleId)}`}>{title}</Link>
+}
+
 // 告警按时间排开：每条带级别、规则与关键证据，读起来就是一条攻击经过
 function AlertTimeline({ alerts }: { alerts: AlertRow[] }) {
   const { t } = useI18n()
@@ -54,7 +61,8 @@ function AlertTimeline({ alerts }: { alerts: AlertRow[] }) {
               </Tooltip>
               <SeverityTag value={a.severity} />
               {(a.assetId || a.hostname) && <Tag variant="outlined" style={{ marginInlineEnd: 0 }}>{a.assetId ? <Link to={`/assets/${a.assetId}`}>{a.hostname || a.assetId.slice(-8)}</Link> : a.hostname}</Tag>}
-              <Link to={`/rules?q=${encodeURIComponent(a.ruleId)}`}><Typography.Text strong>{a.ruleTitle ?? a.ruleId}</Typography.Text></Link>
+              <RuleLink alert={a} strong />
+              <IntegrationTag value={a.integration} />
               {a.count > 1 && <Typography.Text type="secondary">×{a.count}</Typography.Text>}
               {a.ruleAuthor && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('ruleBy', { author: a.ruleAuthor })}</Typography.Text>}
               <AutomationTag value={a.automation} />
@@ -241,6 +249,7 @@ export function IncidentDetailPage() {
                   </Space>
                 )} />
             )}
+            <ExternalEvidenceNotice alerts={inc.alerts} verdict={inc.aiVerdict} />
             <VerdictCard verdict={inc.aiVerdict} />
             <Card title={t('alertsTitle', { n: inc.alerts.length })} styles={{ body: { padding: alertView === 'timeline' ? '14px 16px 2px' : 0 } }}
               extra={<Segmented size="small" value={alertView} onChange={v => setAlertView(v as 'table' | 'timeline')}
@@ -265,7 +274,7 @@ export function IncidentDetailPage() {
                   { title: t('thFirst'), dataIndex: 'ts', render: fmtTime, width: 170 },
                   { title: t('thLast'), dataIndex: 'lastTs', render: fmtTime, width: 170 },
                   { title: t('thHostname'), dataIndex: 'hostname', width: 150, render: (v, a) => (a.assetId ? <Link to={`/assets/${a.assetId}`}>{v || a.assetId.slice(-8)}</Link> : v || '-') },
-                  { title: t('thRule'), dataIndex: 'ruleTitle', render: (v, a) => <Space size={4} wrap><Tooltip title={a.ruleAuthor && t('ruleBy', { author: a.ruleAuthor })}><Link to={`/rules?q=${encodeURIComponent(a.ruleId)}`}>{v ?? a.ruleId}</Link></Tooltip><AutomationTag value={a.automation} /><HealthcheckTag value={a.healthcheck} /></Space> },
+                  { title: t('thRule'), dataIndex: 'ruleTitle', render: (_, a) => <Space size={4} wrap><Tooltip title={a.ruleAuthor && t('ruleBy', { author: a.ruleAuthor })}><span><RuleLink alert={a} /></span></Tooltip><IntegrationTag value={a.integration} /><AutomationTag value={a.automation} /><HealthcheckTag value={a.healthcheck} /></Space> },
                   { title: t('thSeverity'), dataIndex: 'severity', render: v => <SeverityTag value={v} />, width: 90 },
                   { title: t('thCount'), dataIndex: 'count', align: 'right', width: 70 },
                   {

@@ -42,7 +42,7 @@ main.tsx
 | `/login` | `<Navigate to="/">` | 否 | 已登录再访问直接回首页（`web/src/App.tsx:94`）；未登录时由 `App` 渲染 `LoginPage` |
 | `/chat`、`/chat/:sessionId` | `ChatLegacyRedirect` | 否 | 取消独立对话页：回 `/overview` 并派发 `openxdr:open-copilot` 打开目标会话/预填 prompt（`web/src/App.tsx:22-36`） |
 | `/overview` | `OverviewPage` | 是 | 态势总览，默认首页 |
-| `/incidents`、`/incidents/:id` | `IncidentsPage`、`IncidentDetailPage` | 是 | 安全事件列表与详情（详情含图谱、进程树/证据图切换、AI 研判、处置；进程链见 §8.1） |
+| `/incidents`、`/incidents/:id` | `IncidentsPage`、`IncidentDetailPage` | 是 | 安全事件列表与详情（详情含图谱、进程树/证据图切换、AI 研判、处置；进程链见 §8.1）。第三方连接器提交的告警标「第三方 · 集成名」，含第三方内容的事件在研判结论上方说明其未经平台核实、处置须审批且不自动结案（`web/src/components/ExternalEvidence.tsx:8`、`:19`） |
 | `/events` | `EventsPage` | 是 | 日志检索 |
 | `/decoys` | `DecoysPage` | 是 | 诱饵；仅 `deceptionConfig.enabled === true` 时出现在导航与命令面板（`web/src/app/Layout.tsx:228-234`） |
 | `/assets`、`/assets/:id` | `AssetsPage`、`AssetDetailPage` | 是 | 资产列表与详情（可选列、批量归组/交接 AI，见 §8.2） |
@@ -61,7 +61,7 @@ main.tsx
 | `/suppressions` | `SuppressionsPage` | 是 | 抑制规则与误报草案 |
 | `/trusted-sources` | `TrustedSourcesPage` | 是 | 已知自动化来源 |
 | `/intel` | `IntelPage` | 是 | 威胁情报与订阅 |
-| `/integrations` | `IntegrationsPage` | 是 | admin-only（`web/src/App.tsx:122`） |
+| `/integrations` | `IntegrationsPage` | 是 | admin-only（`web/src/App.tsx:122`）；顶部「通用连接器」卡（`web/src/components/ConnectorCard.tsx:14`）显示事件入口是否开启、接入步骤与各连接器近况 |
 | `/users` | `UsersPage` | 是 | admin-only（`web/src/App.tsx:123`） |
 | `/groups` | `GroupsPage` | 是 | admin-only（`web/src/App.tsx:124`） |
 | `/audit` | `AuditPage` | 是 | admin-only（`web/src/App.tsx:125`） |
@@ -88,7 +88,7 @@ main.tsx
 | 检测配置 | `navGroupDetect` | `/rules`（`d`）、`/suppressions`、`/trusted-sources`、`/intel` | 全部用户 |
 | 系统管理 | `navGroupSystem` | `/settings`、`/integrations`、`/users`、`/groups`、`/audit` | 仅全局 `admin`（`web/src/app/nav.tsx:66-75`） |
 
-分组中文名见 `web/src/i18n.tsx:728-737`、`web/src/i18n.tsx:894`、`web/src/i18n.tsx:2030`（英文对应 `web/src/i18n.tsx:3993` 起：`navGroupOps`/`navGroupAuto`/`navGroupDetect`；`navGroupSystem` 在 `web/src/i18n.tsx:4158`，`navGroupAssets` 在 `web/src/i18n.tsx:5273`）。`crumbsOf()` 用路径第一段反查分组与页面，供顶栏面包屑、页面面包屑和文档标题共用（`web/src/app/nav.tsx:79-88`）。
+分组中文名见 `web/src/i18n.tsx:747-756`、`web/src/i18n.tsx:913`、`web/src/i18n.tsx:2049`（英文对应 `web/src/i18n.tsx:4031` 起：`navGroupOps`/`navGroupAuto`/`navGroupDetect`；`navGroupSystem` 在 `web/src/i18n.tsx:4196`，`navGroupAssets` 在 `web/src/i18n.tsx:5311`）。`crumbsOf()` 用路径第一段反查分组与页面，供顶栏面包屑、页面面包屑和文档标题共用（`web/src/app/nav.tsx:79-88`）。
 
 侧栏还承载三块运行信息：菜单待办计数、检测态势卡、账号菜单。计数与总览共用同一份查询缓存（`web/src/app/Layout.tsx:28-51`）：`/incidents` 用 `stats.reviewIncidents`（30s 轮询）、`/findings` 用 open 总数（60s）、`/approvals` 用 pending 数（仅组 admin，10s）、`/suppressions` 用 `status === 'proposed'`（60s）、`/control` 用 open 问题数（60s）、`/reports` 用未读且 `level !== 'ok'` 的报告数（30s）。检测态势卡展示待复核数与 `assetsOnline/assetsTotal`、24 小时告警数（`web/src/app/Layout.tsx:448-465`）。浏览器标签页标题带待复核数：`(n) 页面 · OpenXDR`（`web/src/app/Layout.tsx:220-226`）。
 
@@ -112,7 +112,7 @@ main.tsx
 | `[` | 收起/展开侧栏（窄屏开关抽屉） | `web/src/app/shortcuts.tsx:49`、`web/src/app/Layout.tsx:283` |
 | `N` | 新建 Copilot 对话（唤起悬浮入口） | `web/src/app/shortcuts.tsx:50` |
 | `G` 后 1.5s 内按页面键 | 跳转页面；可用键由 `NAV` 的 `hotkey` 且当前用户可见决定 | `web/src/app/shortcuts.tsx:32-37`、`web/src/app/shortcuts.tsx:43-52` |
-| `J / K` | 帮助面板列为事件队列切换（帮助文案 `shortcutQueue`） | `web/src/app/shortcuts.tsx:64`；详情侧栏队列见 `web/src/pages/IncidentDetailPage.tsx:72`（按键绑定未逐行核实） |
+| `J / K` | 帮助面板列为事件队列切换（帮助文案 `shortcutQueue`） | `web/src/app/shortcuts.tsx:64`；详情侧栏队列见 `web/src/pages/IncidentDetailPage.tsx:80`（按键绑定未逐行核实） |
 
 输入框、文本域、下拉框、可编辑元素、带修饰键或模态框打开时不抢键（`web/src/app/shortcuts.tsx:9-13`）。
 
@@ -124,7 +124,7 @@ main.tsx
 4. **未结案事件**：匹配标题或 ID，最多 6 条，带级别标签（`web/src/app/CommandPalette.tsx:59-60`）。
 5. **操作**：打开 Copilot、切换到其他组、切主题、切语言、启动导览、重看欢迎页、打开快捷键帮助；支持中英关键词搜索（`web/src/app/CommandPalette.tsx:62-70`）。
 
-键盘 `↑/↓/Enter/Esc` 操作，`Esc` 关闭并清空输入（`web/src/app/CommandPalette.tsx:75-107`）。最近访问记录由详情页的 `useRemember` 写入：事件详情（`web/src/pages/IncidentDetailPage.tsx:118`）、资产详情（`web/src/pages/AssetDetailPage.tsx:210`），去重后最多保留 8 条，登出或会话过期时清空（`web/src/app/session.tsx:27`、`web/src/app/recent.ts:25`）。
+键盘 `↑/↓/Enter/Esc` 操作，`Esc` 关闭并清空输入（`web/src/app/CommandPalette.tsx:75-107`）。最近访问记录由详情页的 `useRemember` 写入：事件详情（`web/src/pages/IncidentDetailPage.tsx:126`）、资产详情（`web/src/pages/AssetDetailPage.tsx:210`），去重后最多保留 8 条，登出或会话过期时清空（`web/src/app/session.tsx:27`、`web/src/app/recent.ts:25`）。
 
 ### 3.4 会话、当前组与主题
 
@@ -137,7 +137,7 @@ main.tsx
 
 ### 4.1 悬浮入口与上下文
 
-控制台不保留独立 AI 对话页，Copilot 是全局抽屉（`CopilotDrawer`），状态由 `CopilotProvider` 管理（`web/src/app/copilot.tsx:44-158`）。外部入口（顶栏 `Ask AI`、`N` 快捷键、旧 `/chat` 路由、`LiveAgentBar`、上手清单、交接链接）一律通过 `window` 事件 `openxdr:open-copilot` 唤起（`web/src/app/copilot.tsx:119-127`），可带 `sessionId`、`prompt`、`attached`、`fullscreen`；任何入口只能预填可编辑草稿，**严禁静默自动发送**（`web/src/app/copilot.tsx:84-98`）。页面通过 `useCopilotContext()` 登记当前焦点实体（资产、事件、待办、任务会话等），离开时只清自己的注册项，避免多实例互相覆盖（`web/src/app/copilot.tsx:167-178`；调用方见 `web/src/pages/AssetDetailPage.tsx:240`、`web/src/pages/IncidentDetailPage.tsx:129`、`web/src/pages/FindingsPage.tsx:187`、`web/src/pages/TasksPage.tsx:338`）。
+控制台不保留独立 AI 对话页，Copilot 是全局抽屉（`CopilotDrawer`），状态由 `CopilotProvider` 管理（`web/src/app/copilot.tsx:44-158`）。外部入口（顶栏 `Ask AI`、`N` 快捷键、旧 `/chat` 路由、`LiveAgentBar`、上手清单、交接链接）一律通过 `window` 事件 `openxdr:open-copilot` 唤起（`web/src/app/copilot.tsx:119-127`），可带 `sessionId`、`prompt`、`attached`、`fullscreen`；任何入口只能预填可编辑草稿，**严禁静默自动发送**（`web/src/app/copilot.tsx:84-98`）。页面通过 `useCopilotContext()` 登记当前焦点实体（资产、事件、待办、任务会话等），离开时只清自己的注册项，避免多实例互相覆盖（`web/src/app/copilot.tsx:167-178`；调用方见 `web/src/pages/AssetDetailPage.tsx:240`、`web/src/pages/IncidentDetailPage.tsx:137`、`web/src/pages/FindingsPage.tsx:187`、`web/src/pages/TasksPage.tsx:338`）。
 
 `CopilotDrawer`（`web/src/components/CopilotDrawer.tsx:230`）关键行为：
 
@@ -145,7 +145,7 @@ main.tsx
 |---|---|---|
 | 会话来源 | 每个资产组单线程活跃会话（`fetchActiveCopilotSession`）；外部链接查看指定会话时改取 `fetchAgentSession`；无独立会话列表 | `web/src/components/CopilotDrawer.tsx:240-253` |
 | 运行态轮询 | 活跃/查看会话 `running` 时 5s；消息历史 4s；任务看板 6s；待审批命令 3s（仅目标组 admin 且运行中） | `web/src/components/CopilotDrawer.tsx:245`、`web/src/components/CopilotDrawer.tsx:324`、`web/src/components/CopilotDrawer.tsx:332`、`web/src/components/CopilotDrawer.tsx:351` |
-| 实时流 | `EventSource(/api/agent-sessions/:id/events)`，收 `snapshot` 帧更新流式文本、活跃工具、交互、压缩/收尾、看板；终态非 `running` 时关闭 SSE 并刷新终态，避免无限重连 | `web/src/components/CopilotDrawer.tsx:371-409`、`web/src/api.ts:1954` |
+| 实时流 | `EventSource(/api/agent-sessions/:id/events)`，收 `snapshot` 帧更新流式文本、活跃工具、交互、压缩/收尾、看板；终态非 `running` 时关闭 SSE 并刷新终态，避免无限重连 | `web/src/components/CopilotDrawer.tsx:371-409`、`web/src/api.ts:1961` |
 | 发送 | 无活跃会话先创建再 `startSessionMessage`；群角色须为 `admin` 或 `analyst` | `web/src/components/CopilotDrawer.tsx:238`、`web/src/components/CopilotDrawer.tsx:614` |
 | 全屏 | 抽屉可切全屏 | `web/src/components/CopilotDrawer.tsx:778`、`web/src/components/CopilotDrawer.tsx:795` |
 
@@ -153,9 +153,9 @@ main.tsx
 
 `LiveAgentBar` 是顶栏常驻的 AI 运行态胶囊（`web/src/components/LiveAgentBar.tsx:41`）：
 
-- **首屏与实时**：挂载时先 `GET /api/ai/live-agents` 拿快照（`web/src/components/LiveAgentBar.tsx:63`、`web/src/api.ts:2888`），同时 `subscribeGlobalAIEvents` 订阅 `EventSource('/api/ai/events')`（`web/src/components/LiveAgentBar.tsx:67`、`web/src/api.ts:3000`）。晚到的 HTTP 快照不覆盖已收到的 SSE 帧；SSE 重连后的新帧权威生效（`web/src/components/LiveAgentBar.tsx:57-65`）。
-- **全局事件**：`agents.update` 更新快照；`incident.updated` 失效 `incidents`/`stats` 与当前事件相关查询；`verdict.revised` 失效事件查询；`question.opened` 失效 `questions`（`web/src/api.ts:3005-3035`、`web/src/components/LiveAgentBar.tsx:71-93`）。
-- **断线重连**：连接状态 `connecting/live/reconnecting`；出错后指数退避，初始 3000ms、上限 30000ms，连接成功后重置（`web/src/api.ts:2994-3042`）。快照与连接状态由 `web/src/app/liveAgents.ts` 的 `useSyncExternalStore` 共享，登出/卸载清空，避免换账号短暂看到上一账号运行态（`web/src/app/liveAgents.ts:54-59`）。
+- **首屏与实时**：挂载时先 `GET /api/ai/live-agents` 拿快照（`web/src/components/LiveAgentBar.tsx:63`、`web/src/api.ts:2897`），同时 `subscribeGlobalAIEvents` 订阅 `EventSource('/api/ai/events')`（`web/src/components/LiveAgentBar.tsx:67`、`web/src/api.ts:3009`）。晚到的 HTTP 快照不覆盖已收到的 SSE 帧；SSE 重连后的新帧权威生效（`web/src/components/LiveAgentBar.tsx:57-65`）。
+- **全局事件**：`agents.update` 更新快照；`incident.updated` 失效 `incidents`/`stats` 与当前事件相关查询；`verdict.revised` 失效事件查询；`question.opened` 失效 `questions`（`web/src/api.ts:3014-3044`、`web/src/components/LiveAgentBar.tsx:71-93`）。
+- **断线重连**：连接状态 `connecting/live/reconnecting`；出错后指数退避，初始 3000ms、上限 30000ms，连接成功后重置（`web/src/api.ts:3003-3051`）。快照与连接状态由 `web/src/app/liveAgents.ts` 的 `useSyncExternalStore` 共享，登出/卸载清空，避免换账号短暂看到上一账号运行态（`web/src/app/liveAgents.ts:54-59`）。
 - **展示与跳转**：定时任务运行只汇总个数，其他运行展示主任务进度、已用时（每秒计时，仅 `activeCount > 0` 时开）与模型名；点击任务卡片，事件运行跳 `/incidents/:id?tab=trace`，会话运行唤起 Copilot 查看该会话（`web/src/components/LiveAgentBar.tsx:103-107`、`web/src/components/LiveAgentBar.tsx:131-144`）。进度分段与任务看板状态映射在 `web/src/app/liveAgents.ts:103-140`。
 - **保底轮询**：LiveAgentBar 本身不轮询快照，依赖 SSE + 重连；单个会话运行态另有上述 4–6s 轮询兜底（SSE 终态丢失时也能收尾，`web/src/components/CopilotDrawer.tsx:354`）。
 
@@ -167,35 +167,35 @@ main.tsx
 
 | 封装 | 行为 | 源码 |
 |---|---|---|
-| `get<T>` | GET 并 `r.json()`；非 2xx 走 `fail` | `web/src/api.ts:174-179` |
-| `list<T>` | GET 列表，返回 `{ items, total?, truncated }`：总数读 `X-Total-Count`（缺失为 `undefined`），截断读 `X-Truncated === '1'` | `web/src/api.ts:182-194` |
-| `post` | JSON POST，返回 `Response` 由调用方判 `ok` 并解析 | `web/src/api.ts:196-204` |
-| `send(method, url, body?)` | 通用 JSON 写操作；非 2xx 抛 `HttpError`；返回 `Response` | `web/src/api.ts:1656-1666` |
-| `check` | 401 派发 `SESSION_EXPIRED` 并抛 `Unauthorized` | `web/src/api.ts:163-168` |
-| `fail` | 抛 `HttpError(status, 响应文本或 statusText)` | `web/src/api.ts:155-161`、`web/src/api.ts:170-172` |
+| `get<T>` | GET 并 `r.json()`；非 2xx 走 `fail` | `web/src/api.ts:181-186` |
+| `list<T>` | GET 列表，返回 `{ items, total?, truncated }`：总数读 `X-Total-Count`（缺失为 `undefined`），截断读 `X-Truncated === '1'` | `web/src/api.ts:189-201` |
+| `post` | JSON POST，返回 `Response` 由调用方判 `ok` 并解析 | `web/src/api.ts:203-211` |
+| `send(method, url, body?)` | 通用 JSON 写操作；非 2xx 抛 `HttpError`；返回 `Response` | `web/src/api.ts:1663-1673` |
+| `check` | 401 派发 `SESSION_EXPIRED` 并抛 `Unauthorized` | `web/src/api.ts:170-175` |
+| `fail` | 抛 `HttpError(status, 响应文本或 statusText)` | `web/src/api.ts:162-168`、`web/src/api.ts:177-179` |
 | `errText` | 403/404/5xx 用统一文案；其他保留后端说明；`TypeError` 视为网络错误 | `web/src/components/format.tsx:124-133` |
 
-`Unauthorized` 与 `SESSION_EXPIRED` 定义在 `web/src/api.ts:151-152`。类型按域集中：事件/告警/研判（`web/src/api.ts:1-148`）、进程树（`web/src/api.ts:235-280`）、待办（`web/src/api.ts:323-395`）、响应指令与复核（`web/src/api.ts:411-483`）、资产/图谱/攻击面/漏洞（`web/src/api.ts:559-2358`）、身份与目录（`web/src/api.ts:661-826`）、自治总控（`web/src/api.ts:912-1221`）、规则与情报（`web/src/api.ts:1379-1555`）、AI 设置与会话（`web/src/api.ts:1719-2022`）、任务/报告/主机导入（`web/src/api.ts:2024-2202`）、欺骗（`web/src/api.ts:2398-2458`）、AI 技能/策略与实时事件（`web/src/api.ts:2942-3054`）、匿名遥测设置（`web/src/api.ts:3056-3082`，`TelemetryView`/`TelemetryPreview` 与五个接口函数）。
+`Unauthorized` 与 `SESSION_EXPIRED` 定义在 `web/src/api.ts:158-159`。类型按域集中：事件/告警/研判（`web/src/api.ts:1-155`）、进程树（`web/src/api.ts:242-287`）、待办（`web/src/api.ts:330-402`）、响应指令与复核（`web/src/api.ts:418-490`）、资产/图谱/攻击面/漏洞（`web/src/api.ts:566-2365`）、身份与目录（`web/src/api.ts:668-833`）、自治总控（`web/src/api.ts:919-1228`）、规则与情报（`web/src/api.ts:1386-1562`）、AI 设置与会话（`web/src/api.ts:1726-2029`）、任务/报告/主机导入（`web/src/api.ts:2031-2209`）、欺骗（`web/src/api.ts:2405-2465`）、AI 技能/策略与实时事件（`web/src/api.ts:2951-3063`）、匿名遥测设置（`web/src/api.ts:3065-3091`，`TelemetryView`/`TelemetryPreview` 与五个接口函数）。
 
 ### 5.2 轮询、后台任务与增量读取
 
 - 轮询统一用 TanStack Query `refetchInterval`：导航计数 10–60s（`web/src/app/Layout.tsx:30-42`）、总览 30–60s（`web/src/pages/OverviewPage.tsx:139-146`）、通知健康 60s（`web/src/components/NotifyBanner.tsx:18`）、Copilot 3–6s（见上节）。运行态结束后多改为 `false` 停止轮询。
-- 后台任务型接口返回 `AIJob<T>`：`status` 为 `none/running/done/failed`，带 `result/error/createdAt/finishedAt`（`web/src/api.ts:1321`）；事件解释、主机文档解析等使用它。
-- 长会话历史 `fetchSessionHistory` 按 `afterSeq` 跨页拉取，刷新只取新增并保持窗口有界；切换会话中止追取，服务端重复返回旧页时终止（`web/src/api.ts:1919`，测试见 `web/test/sessionHistory.test.mjs:5-47`）。
+- 后台任务型接口返回 `AIJob<T>`：`status` 为 `none/running/done/failed`，带 `result/error/createdAt/finishedAt`（`web/src/api.ts:1328`）；事件解释、主机文档解析等使用它。
+- 长会话历史 `fetchSessionHistory` 按 `afterSeq` 跨页拉取，刷新只取新增并保持窗口有界；切换会话中止追取，服务端重复返回旧页时终止（`web/src/api.ts:1926`，测试见 `web/test/sessionHistory.test.mjs:5-47`）。
 - 列表筛选与分页以 URL 为准（`useSearchParams`）：事件、资产、待办、规则、设置、自治总控、事件详情、资产详情等页面把标签/页码/筛选写入 URL（如 `web/src/pages/FindingsPage.tsx:116-141`、`web/src/pages/AssetDetailPage.tsx:147-155`、`web/src/pages/SettingsPage.tsx:22-23`）。总数未知时显示未知或 `—`，不当作 0，也不据此宣称「全部处理完毕」（`web/src/pages/AssetDetailPage.tsx:249-252`、`web/src/pages/AssetDetailPage.tsx:452-456`）。
 
 ## 6. i18n 约定
 
 `web/src/i18n.tsx` 是自制轻量字典（6170 行）：
 
-- 中文词典 `zh`（`web/src/i18n.tsx:4`）与英文词典 `en`（`web/src/i18n.tsx:3271`）；`MsgKey = keyof typeof zh`（`web/src/i18n.tsx:3269`），英文以 `satisfies Record<MsgKey, string>` 约束（`web/src/i18n.tsx:6506`），**缺键或多余键编译不过**。新增可见文案必须中英文同时维护（`web/README.md:23`）。
-- `I18nProvider` 默认 `zh`，仅当 `localStorage['locale'] === 'en'` 用 `en`（`web/src/i18n.tsx:6519-6525`）；切换同步写 `localStorage['locale']` 与 `document.documentElement.lang`（`zh-CN` / `en`，`web/src/i18n.tsx:6521-6524`）。
-- `t(key, vars?)` 取当前词典，`{name}` 占位符按 `vars` 顺序替换（`web/src/i18n.tsx:6526-6530`）；页面通过 `useI18n()` 获取 `locale/setLocale/t`（`web/src/i18n.tsx:6534`）。键名按功能前缀分组（`nav*`、`incident*`、`finding*`、`copilot*`、`shell*`、`iso*` 等）。
+- 中文词典 `zh`（`web/src/i18n.tsx:4`）与英文词典 `en`（`web/src/i18n.tsx:3290`）；`MsgKey = keyof typeof zh`（`web/src/i18n.tsx:3288`），英文以 `satisfies Record<MsgKey, string>` 约束（`web/src/i18n.tsx:6544`），**缺键或多余键编译不过**。新增可见文案必须中英文同时维护（`web/README.md:23`）。
+- `I18nProvider` 默认 `zh`，仅当 `localStorage['locale'] === 'en'` 用 `en`（`web/src/i18n.tsx:6557-6563`）；切换同步写 `localStorage['locale']` 与 `document.documentElement.lang`（`zh-CN` / `en`，`web/src/i18n.tsx:6559-6562`）。
+- `t(key, vars?)` 取当前词典，`{name}` 占位符按 `vars` 顺序替换（`web/src/i18n.tsx:6564-6568`）；页面通过 `useI18n()` 获取 `locale/setLocale/t`（`web/src/i18n.tsx:6572`）。键名按功能前缀分组（`nav*`、`incident*`、`finding*`、`copilot*`、`shell*`、`iso*` 等）。
 - 语言切换入口在顶栏、账号菜单、命令面板、登录页与欢迎页；欢迎页文案另在 `web/src/welcome/copy.ts` 中按 locale 维护，协议正文在 `AGREEMENT`（`web/src/welcome/copy.ts:109-113`）。少数服务端原始文本（如数据源括号中的采集端）在英文界面可能保留中文，见 `web/src/pages/RulesPage.tsx:21`。
 
 ## 7. 首次引导与欢迎流程
 
-`SetupGate` 包在路由外层（`web/src/App.tsx:140-142`），读取 `GET /api/setup`（`SetupState`：`agreementVersion`、`accepted`、`acceptedBy`、`acceptedAt`、`onboarded`，`web/src/api.ts:1687-1696`）：
+`SetupGate` 包在路由外层（`web/src/App.tsx:140-142`），读取 `GET /api/setup`（`SetupState`：`agreementVersion`、`accepted`、`acceptedBy`、`acceptedAt`、`onboarded`，`web/src/api.ts:1694-1703`）：
 
 | 条件 | 渲染 | 源码 |
 |---|---|---|
@@ -207,8 +207,8 @@ main.tsx
 `WelcomeFlow`（`web/src/welcome/WelcomeFlow.tsx:45`）整体暗色、不继承控制台亮色 token（`web/src/welcome/WelcomeFlow.tsx:36-41`），四阶段 `present → hero → agreement → wizard`（`web/src/welcome/WelcomeFlow.tsx:19`）：
 
 1. **片头 / 首屏**：`BlackHole` 懒加载 three.js 背景，无 WebGL 时退回渐变；片头可点击跳过（`web/src/welcome/WelcomeFlow.tsx:73-100`、`web/src/welcome/WelcomeFlow.tsx:100-162`）。
-2. **用户协议**：`acceptAgreement(setup.agreementVersion)` 提交（`POST /api/setup/agreement`，`web/src/api.ts:1695`）；升级实例 `onboarded` 已为 true 时同意后直接回控制台；可拒绝并登出（`web/src/welcome/WelcomeFlow.tsx:163-200`）。
-3. **四步引导**：`STEP_KEYS = ['ai', 'project', 'assets', 'webhook']`（`web/src/welcome/WelcomeFlow.tsx:20`），复用设置页 `AIModelSettings`、`NotifySettingsCard` 与资产页 `AddHostModal`；每步可跳过，跳过的键通过 `finishOnboarding(skipped)` 记入审计（`POST /api/setup/onboarded`，`web/src/welcome/WelcomeFlow.tsx:207-272`、`web/src/api.ts:1696`）；AI 与通知步骤点下一步前先保存，失败停在本步（`web/src/welcome/WelcomeFlow.tsx:218-231`）；资产步骤 5s 轮询等待新主机上线（`web/src/welcome/WelcomeFlow.tsx:306-320`）；支持「全部跳过」（`web/src/welcome/WelcomeFlow.tsx:246`）。
+2. **用户协议**：`acceptAgreement(setup.agreementVersion)` 提交（`POST /api/setup/agreement`，`web/src/api.ts:1702`）；升级实例 `onboarded` 已为 true 时同意后直接回控制台；可拒绝并登出（`web/src/welcome/WelcomeFlow.tsx:163-200`）。
+3. **四步引导**：`STEP_KEYS = ['ai', 'project', 'assets', 'webhook']`（`web/src/welcome/WelcomeFlow.tsx:20`），复用设置页 `AIModelSettings`、`NotifySettingsCard` 与资产页 `AddHostModal`；每步可跳过，跳过的键通过 `finishOnboarding(skipped)` 记入审计（`POST /api/setup/onboarded`，`web/src/welcome/WelcomeFlow.tsx:207-272`、`web/src/api.ts:1703`）；AI 与通知步骤点下一步前先保存，失败停在本步（`web/src/welcome/WelcomeFlow.tsx:218-231`）；资产步骤 5s 轮询等待新主机上线（`web/src/welcome/WelcomeFlow.tsx:306-320`）；支持「全部跳过」（`web/src/welcome/WelcomeFlow.tsx:246`）。
 4. **重看模式**：`/welcome` 的 `WelcomeReplay` 以 `onExit` 运行，只读协议、不改任何初始化状态（`web/src/welcome/WelcomeReplay.tsx:8-14`）。
 
 升级与首次安装的区分由服务端 `SetupState.onboarded` 判定。另有管理员上手清单 `GettingStarted`（`web/src/components/GettingStarted.tsx:12`）：六步（建组、加主机、分配组、配通知、开始对话、看导览）完成状态全部从真实查询推导，全部完成或手动关闭后不再显示（`localStorage['gettingStarted'] = 'off'`），挂在总览页顶部（`web/src/pages/OverviewPage.tsx:162`）。界面导览 `TourProvider` 首次登录自动播放，10 步指向菜单、搜索与账号入口，完成标记 `localStorage['tourDone']`，可从账号菜单、命令面板或上手清单重看（`web/src/app/tour.tsx:17-52`）。
@@ -232,7 +232,7 @@ main.tsx
 
 ### 8.1 事件详情：进程谱系（进程链）
 
-事件详情的图谱视图在「进程链 / 证据图」间切换（`graphView` 默认 `auto`，`web/src/pages/IncidentDetailPage.tsx:105`、`web/src/pages/IncidentDetailPage.tsx:301-315`），进程链数据取 `GET /api/incidents/{id}/process-tree`（`web/src/pages/IncidentDetailPage.tsx:107-112`，`staleTime: 30_000`，可手动刷新）。
+事件详情的图谱视图在「进程链 / 证据图」间切换（`graphView` 默认 `auto`，`web/src/pages/IncidentDetailPage.tsx:113`、`web/src/pages/IncidentDetailPage.tsx:310-324`），进程链数据取 `GET /api/incidents/{id}/process-tree`（`web/src/pages/IncidentDetailPage.tsx:115-120`，`staleTime: 30_000`，可手动刷新）。
 
 **服务端构图**（`server/internal/api/processtree.go:116-422`）以事件告警为种子、从 `events` 的进程事件（class_uid 1007）还原血缘：
 
@@ -257,7 +257,7 @@ main.tsx
 - **二维自上而下缩进链**（`ProcessChainPanel`，`web/src/components/ProcessTreeGraph.tsx:327-669`）：每行一个进程，缩进每层 22px、8 层以后每层 10px（`web/src/components/ProcessTreeGraph.tsx:325`）；告警节点带警示图标与高亮底/边框（`≥5` 级红、其余黄），合成节点虚线斜体、已终止非告警节点变淡（`web/src/components/ProcessTreeGraph.tsx:583-601`）；显示 `container/name`、PID、相对父进程的启动时差（`web/src/components/ProcessTreeGraph.tsx:619-634`）；同一节点多告警显示 `!N`。
 - **默认高亮**：优先最高危的告警进程，否则首个进程（`pickDefaultNodeId`，`web/src/components/ProcessTreeGraph.tsx:67-77`）；选中节点后其祖先链一并高亮（`ancestorsOf`，`web/src/components/ProcessTreeGraph.tsx:30`、`web/src/components/ProcessTreeGraph.tsx:375-378`）。
 - **只看告警分支**：存在非告警分支时出现开关（`alertOnly`），开启后只保留告警节点及其祖先与全部后代（`alertLineageOf`，`web/src/components/ProcessTreeGraph.tsx:47-64`、`web/src/components/ProcessTreeGraph.tsx:350-364`、`web/src/components/ProcessTreeGraph.tsx:401-406`）；节点可折叠/展开；顶部显示进程数与告警数、刷新按钮、全屏按钮（全屏用 `Modal`，`web/src/components/ProcessTreeGraph.tsx:671-720`）；`truncated` 时提示只展示了部分（`web/src/components/ProcessTreeGraph.tsx:664-666`）。
-- **右侧常驻详情**（`ProcessDetailBody`，`web/src/components/ProcessTreeGraph.tsx:156-322`）：头卡显示可执行路径、命令行（可复制）、PID、运行/终止标签、关联事件数与 file/net/dns 计数；列出该节点告警（链接到规则页）；字段表（`@timestamp`、`ended_at`、`process.*`、`user.name`、`host.name`、`container`、`process.args`）、可展开原始 JSON；跳转本资产/全局事件检索（`incidentId` 与 `canAct` 由详情页传入，`web/src/pages/IncidentDetailPage.tsx:304-312`）。
+- **右侧常驻详情**（`ProcessDetailBody`，`web/src/components/ProcessTreeGraph.tsx:156-322`）：头卡显示可执行路径、命令行（可复制）、PID、运行/终止标签、关联事件数与 file/net/dns 计数；列出该节点告警（链接到规则页）；字段表（`@timestamp`、`ended_at`、`process.*`、`user.name`、`host.name`、`container`、`process.args`）、可展开原始 JSON；跳转本资产/全局事件检索（`incidentId` 与 `canAct` 由详情页传入，`web/src/pages/IncidentDetailPage.tsx:313-321`）。
 - **结束进程**：仅当用户在该组有处置权限（`canAct`）、节点有 `assetId` 与 `pid`、未终止且非合成节点时显示；下发 `kill_process` 并携带 `processGuid` 供 agent 核对进程身份（`web/src/components/ProcessTreeGraph.tsx:194-207`、`web/src/components/ProcessTreeGraph.tsx:277-282`；后端与签名见 [自主响应与响应处置](../05-response/autonomous-response.md)）。
 
 ### 8.2 列表页交互：列选择、批量操作与本地偏好
@@ -266,7 +266,7 @@ main.tsx
 - **运维待办**（`web/src/pages/FindingsPage.tsx`）：批量勾选条件为「有处置权限」或「待处理且可对话」；批量条按选中项状态给出 标记已解决/已忽略（仅 open 且有权限）、重开（仅已关闭且有权限）、交接 AI 助手（仅 open 且同组 ≤10 条）（`web/src/pages/FindingsPage.tsx:193-198`、`web/src/pages/FindingsPage.tsx:263-295`）；`changeBatch` 调 `POST /api/findings/batch-status`，成功后提示 `affected` 数、清空选择并刷新列表（`web/src/pages/FindingsPage.tsx:163-180`）；翻页/改筛选清空选择（`web/src/pages/FindingsPage.tsx:182`）；批量操作经 `ResolveModal` 收集备注（`web/src/pages/FindingsPage.tsx:347-360`）。
 - **自定义规则**（`web/src/components/CustomRules.tsx`）：筛选 `q/severity/class/platform/state`（含「未标平台」`__none__` 与「加载失败」`broken`），筛选变化清空已选（`web/src/components/CustomRules.tsx:70`、`web/src/components/CustomRules.tsx:88`、`web/src/components/CustomRules.tsx:210-226`）；admin 批量条支持「全选当前筛选结果」、启用/禁用/删除（经 `POST /api/custom-rules/batch`），跨页保留选择（`web/src/components/CustomRules.tsx:96`、`web/src/components/CustomRules.tsx:144-158`、`web/src/components/CustomRules.tsx:230-248`、`web/src/components/CustomRules.tsx:259`）；导入弹窗接受 `.zip,.yml,.yaml` 多选，含任意 `.zip` 时「导入后启用」默认关闭、仅 YAML 时默认开启（避免大规则包直接生效，`web/src/components/CustomRules.tsx:160-167`、`web/src/components/CustomRules.tsx:320`）；结果按 `unsupportedReasons` 分组折叠展示来源与条数、`errors` 列表与汇总（`web/src/components/CustomRules.tsx:337-396`）。
 - **任务日历**（`web/src/components/TaskCalendar.tsx`、`web/src/pages/TasksPage.tsx`）：列表/日历模式记在 `localStorage['tasksView']`（`web/src/pages/TasksPage.tsx:430-431`、`web/src/pages/TasksPage.tsx:477-489`）；日历默认周视图，可切日/周/月，月视图点某天进日视图；时区取浏览器本地 IANA 时区并作为 `tz` 请求参数（`web/src/components/TaskCalendar.tsx:18`、`web/src/components/TaskCalendar.tsx:280`、`web/src/components/TaskCalendar.tsx:289-290`、`web/src/components/TaskCalendar.tsx:342-348`）；左侧按状态勾选筛选（计数不随勾选变化）并列出未来 6 个计划槽；60 秒刷新；时间网格画维护窗口底色与当前时刻线（`web/src/components/TaskCalendar.tsx:21-24`、`web/src/components/TaskCalendar.tsx:193-200`、`web/src/components/TaskCalendar.tsx:285`、`web/src/components/TaskCalendar.tsx:305`、`web/src/components/TaskCalendar.tsx:314-331`）；点格子打开详情弹窗（含会话记录链接，admin 可立即运行），`truncated` 时提示（`web/src/components/TaskCalendar.tsx:249-275`、`web/src/components/TaskCalendar.tsx:344`）。
-- **抑制列表**：命令行条件为 `cmd_line`/`*.cmd_line` 且操作为 `contains`/`endswith` 时显示红色「可被绕过」标签与迁移提示（新建已不允许，旧数据仍加载生效，见 [抑制与误报](../03-detection/suppress.md)）（`web/src/pages/SuppressionsPage.tsx:28-31`、`web/src/pages/SuppressionsPage.tsx:159`、`web/src/i18n.tsx:1921-1922`）。
+- **抑制列表**：命令行条件为 `cmd_line`/`*.cmd_line` 且操作为 `contains`/`endswith` 时显示红色「可被绕过」标签与迁移提示（新建已不允许，旧数据仍加载生效，见 [抑制与误报](../03-detection/suppress.md)）（`web/src/pages/SuppressionsPage.tsx:28-31`、`web/src/pages/SuppressionsPage.tsx:159`、`web/src/i18n.tsx:1940-1941`）。
 
 ## 9. 构建、nginx 与开发代理
 
@@ -311,7 +311,7 @@ main.tsx
 - **状态与本地存储**：`theme`、`locale`、`groupId`、`siderCollapsed`、`tourDone`、`desktopNotify`、`recentVisits`、`gettingStarted` 存 `localStorage`；另有列表页偏好 `openxdr.assets.columns.v1`（资产列选择，`web/src/pages/AssetsPage.tsx:28`）与 `tasksView`（任务列表/日历模式，`web/src/pages/TasksPage.tsx:430`）；`openxdr_notify_banner_dismissed` 存 `sessionStorage`；登出/401 只清查询、实时态与最近访问，保留主题、语言与组偏好（`web/src/app/session.tsx:23-28`）。存储访问在 `NotifyBanner`、`recent.ts` 等处以 try/catch 容错（隐私模式配额/禁用）。
 - **旧链接兼容**：`/?incident=`、`/?session=`、`/chat`、`/chat/:sessionId`、`/attack` 均重定向；`/login` 已登录回首页。保留这些跳转以免 Webhook 与书签失效（`web/src/App.tsx:11-36`）。
 - **Copilot 单活跃会话**：每组只有一条活跃 Copilot 会话，无会话列表；查看其他会话须经外部链接（任务、审批、报告等）带 `sessionId` 打开（`web/src/components/CopilotDrawer.tsx:240-253`）。
-- **实时流边界**：SSE 断线指数退避到 30s；会话结束依赖 `snapshot.status` 或轮询兜底；SSE 帧解析失败静默忽略单帧（`web/src/api.ts:3005-3035`、`web/src/components/CopilotDrawer.tsx:385-386`）。
+- **实时流边界**：SSE 断线指数退避到 30s；会话结束依赖 `snapshot.status` 或轮询兜底；SSE 帧解析失败静默忽略单帧（`web/src/api.ts:3014-3044`、`web/src/components/CopilotDrawer.tsx:385-386`）。
 - **测试边界**：无前端组件单测框架，靠 `tsc` + oxlint + 构建 + 一个 Node 历史读取测试 + 手动离线浏览器回归；CI 只跑 lint/build（`web/README.md:28-32`）。
 - **开发/部署边界**：开发代理只代理 `/api`，无热更新配置说明；生产同源部署避免 CORS，登录退避与审计依赖 `X-Forwarded-For` 由 server 按 `TRUSTED_PROXIES` 还原（`web/nginx.conf:80-83`）。
 - **未验证项**：`J/K` 队列切换的全局按键绑定位置；`web/test` 是否在 CI 某处执行；英文界面残留的中文服务端字段范围。

@@ -168,7 +168,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件，仅第一方
 ### 3.7 跨组可见性与联动事件
 
 - 受害方横向允许跨组，但关联不扩大可见范围。告警归哪个组只有一个口径：有资产的跟着资产当前的组，没有资产的用告警自带的 `group_id`（目前只有连接器告警有），两样都没有才算未归属；资产未分组时不回退到 `group_id`（`server/internal/alertscope/scope.go:16-33`）。REST 作用域 `scope.incident()` 要求 incident 至少有一条告警，且**全部告警**都归在用户可访问的组内；有一条未归属或属于别组，非 admin 用户就看不到该 incident（`server/internal/alertscope/scope.go:35-38`、`server/internal/api/scope.go:89-96`、`server/internal/api/scope.go:98-113`）。
-- 列表/详情展示的 `group_id` 取该 incident 最早一条带资产或 `group_id` 的告警的组（`server/internal/api/api.go:595-638`）；`incidentstate` 联动事件记录所有告警归属组的去重列表（`server/internal/incidentstate/events.go:40-70`）。
+- 列表/详情展示的 `group_id` 取该 incident 最早一条带资产或 `group_id` 的告警的组（`server/internal/api/api.go:603-646`）；`incidentstate` 联动事件记录所有告警归属组的去重列表（`server/internal/incidentstate/events.go:40-70`）。
 - 会话/联动的归属检查同样按组重查（`server/internal/agentchat/subjects.go:259`）。外部联动订阅与工单可见性沿用同一"覆盖全部告警"口径（见 [外部系统集成](../07-platform/integrations.md)）。
 
 ### 3.8 合成告警与跨主机 campaign
@@ -224,7 +224,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件，仅第一方
 
 - 标题格式：`<告警标题> @ <hostname>`；无资产时，平台自身规则（`platformSelfRule`）不拼 `@ unknown`，其余拼 `@ unknown`（`server/internal/correlate/engine.go:381-390`）。告警标题对 `suricata:`、`ext:` 取 `Detail`，其余取规则目录标题或 `rule_id`（`server/internal/correlate/suricata.go:26-31`、`server/internal/correlate/engine.go:570-575`）。
 - 新 incident 以 `graph={}`、标题为第一条告警标题创建，`status` 取 schema 默认 `open`（`server/internal/correlate/engine.go:242-253`、`server/ent/schema/incident.go`）。
-- incident 本身没有 `severity` 字段；列表/详情的最高级别由告警计算（`server/internal/api/api.go:336-345`、`server/internal/api/api.go:370`）。关联引擎在批内维护 `maxSev`：新 incident 取首条告警级别；已有 incident 首次遇到时从库查 `MAX(severity)`（`server/internal/correlate/engine.go:254-258`、`server/internal/correlate/engine.go:428-441`）。
+- incident 本身没有 `severity` 字段；列表/详情的最高级别由告警计算（`server/internal/api/api.go:343-352`、`server/internal/api/api.go:378`）。关联引擎在批内维护 `maxSev`：新 incident 取首条告警级别；已有 incident 首次遇到时从库查 `MAX(severity)`（`server/internal/correlate/engine.go:254-258`、`server/internal/correlate/engine.go:428-441`）。
 - 当告警 `severity > maxSev` 时视为升级：更新 `maxSev`、把标题改为该告警标题、记 `escalate` 并在保存时清空 `notified_at`，使通知按新级别/新结论重新评估（`server/internal/correlate/engine.go:259-264`、`server/internal/correlate/engine.go:354-359`）。同级告警不改标题。
 - 保存更新时，非新建 incident 追加 `WHERE status IN ('open','triaged')`；命中 0 行返回 `errIncidentClosed` 触发整批重试（`server/internal/correlate/engine.go:344-366`）。新 incident 的 `graph` 先写空对象，再随本批 `graphs[incID]` 写回（`server/internal/correlate/engine.go:244-247`、`server/internal/correlate/engine.go:344`）。
 - 写回顺序：先更新告警 `incident_id`，再记 `evidence_at`/`urgent_at`，保证研判按"证据时刻晚于取上下文时刻"能认出没看过的新证据（`server/internal/correlate/engine.go:335-353`）。

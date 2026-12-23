@@ -1,4 +1,5 @@
 import { ChangeSourcesCard } from '../components/ChangeSourcesCard'
+import { ConnectorCard } from '../components/ConnectorCard'
 import { SyslogIngestionCard } from '../components/SyslogIngestionCard'
 import { TableActions } from '../components/TableActions'
 import { PlusOutlined } from '@ant-design/icons'
@@ -48,6 +49,7 @@ export function IntegrationsPage() {
   }
   const openTokens = (row: IntegrationRow) => { setTokensFor(row); setTokenScopes(row.scopes); setPlain(null); setDays(90) }
   return <Page title={t('navIntegrations')} subtitle={t('integrationHint')} extra={<Space><Button onClick={() => { setAllowText(undefined); setAllowOpen(true) }}>{t('integrationOutboundAllow')}</Button><Button type="primary" icon={<PlusOutlined />} onClick={() => edit()}>{t('create')}</Button></Space>}>
+    <ConnectorCard rows={query.data ?? []} />
     <SyslogIngestionCard />
     <ChangeSourcesCard />
     <Alert type="info" showIcon title={t('integrationFlowsWrite')} description={t('integrationFlowsHint')} style={{ marginBottom: 16 }} />

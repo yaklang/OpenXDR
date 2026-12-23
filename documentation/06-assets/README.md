@@ -84,7 +84,7 @@
 | `server/internal/sshkeys/sshkeys.go:103`、`server/internal/sshkeys/sshkeys.go:176`、`server/internal/sshkeys/sshkeys.go:823` | 登录刷新 `RecordLogin`、快照入库 `IngestSnapshot`、列表 `List` |
 | `server/internal/ipdb/ipdb.go:156`、`server/cmd/ipdb/main.go:1` | 离线库校验 `Validate` 与 DB-IP Lite 下载工具 |
 | `server/cmd/graphaudit/main.go:1`、`server/cmd/graphrebuild/main.go:1` | 只读核对工具与图谱重建工具 |
-| `server/internal/api/assetmap.go:22`、`server/internal/api/api.go:177-183` | `AssetMapPaths` 与图谱/攻击面/区域/画像路由；资产列表、retire/restore/uninstall/park/unpark、导出路由 |
+| `server/internal/api/assetmap.go:22`、`server/internal/api/api.go:179-185` | `AssetMapPaths` 与图谱/攻击面/区域/画像路由；资产列表、retire/restore/uninstall/park/unpark、导出路由 |
 | `server/internal/api/vulns.go:57`、`server/internal/api/vulns.go:78` | `GET /api/assets/{id}/vulns` 与 `GET /api/vulns/summary` |
 | `server/internal/api/identities.go:117`、`server/internal/api/changerecords.go:374-376` | 身份合并/撤销接口与变更源、资产变更记录路由 |
 | `agent/src/collector/inventory.rs:27`、`agent/src/collector/software.rs:21` | agent 5001 设备清单与 5020 软件清单常量 |

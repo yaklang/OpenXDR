@@ -66,7 +66,7 @@
 
 | 谓词 | 语义 | 通知中的用法 |
 |---|---|---|
-| `review.Needed` | 未结案且超出静默自治范围（未研判、升级待重研判、恶意、高危可疑、需人工响应/补证、含人工诱饵观察） | 列表 `status=review`（`server/internal/api/api.go:209`）、总览 `reviewIncidents`（`server/internal/api/stats.go:87`）、通知最终是否推送（`server/internal/notify/notify.go:352`） |
+| `review.Needed` | 未结案且超出静默自治范围（未研判、升级待重研判、恶意、高危可疑、需人工响应/补证、含人工诱饵观察） | 列表 `status=review`（`server/internal/api/api.go:211`）、总览 `reviewIncidents`（`server/internal/api/stats.go:87`）、通知最终是否推送（`server/internal/notify/notify.go:352`） |
 | `review.SevereBenign` | 未结案、AI 判良性但含无主机事实兜底的高危/严重告警 | 不逐条推，进每日汇总（`server/internal/review/review.go:82`） |
 | `review.HandedOff` | 结案审计结不掉、已转人工（`work.owner=human` 且原因带 `AI 无法自动结案：`） | 进每日汇总（`server/internal/review/review.go:68`） |
 | `review.DecoyOnly` | 仅有诱饵观察告警 | 仅站内复核，不推送（`server/internal/review/review.go:92`、`server/internal/notify/notify.go:324`） |

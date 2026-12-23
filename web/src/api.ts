@@ -42,6 +42,8 @@ export interface Verdict {
   actions?: string[]
   error?: string
   raw?: string
+  // 平台标记：得出结论时模型看过第三方连接器提交的内容
+  external_evidence?: boolean
 }
 
 export interface GraphNode {
@@ -130,9 +132,14 @@ export interface AlertRow {
   automation?: AutomationRef
   // 来自容器健康检查（同上，只有高危例外）
   healthcheck?: boolean
+  // 由第三方连接器提交，内容未经平台核实
+  integration?: IntegrationRef
   assetId?: string
   hostname?: string
 }
+
+// 提交告警的第三方集成；集成已不在时 name 为空
+export interface IntegrationRef { id: string; name: string }
 
 // 告警或事件标注的运维自动化；watch 为高危例外（仍进研判）
 export interface AutomationRef {
@@ -2475,7 +2482,9 @@ export interface IntegrationInput {
   name: string; purpose: string; ownerId: string; enabled: boolean; scopes: string[]; groupIds: string[]
   resolutionEnabled?: boolean; allowedResolutions?: string[]; allowMaliciousFalsePositive?: boolean
 }
-export interface IntegrationRow extends IntegrationInput { id: string; permissionVersion: number; createdAt: string; groupsLocked: boolean }
+export interface IntegrationRow extends IntegrationInput { id: string; permissionVersion: number; createdAt: string; groupsLocked: boolean; connector?: ConnectorActivity }
+// 能写事件的集成近况，列表接口才带
+export interface ConnectorActivity { lastUsedAt: string | null; alerts24h: number; lastAlertAt: string | null }
 export interface IntegrationTokenRow {
   id: string; prefix: string; scopes: string[]; createdAt: string; expiresAt: string; revoked: boolean
   lastUsedAt: string | null; lastRemoteAddr: string; token?: string

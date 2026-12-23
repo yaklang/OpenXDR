@@ -20,10 +20,10 @@ OpenXDR 接收外部 Suricata 已产生的 EVE `alert` 事件，经独立集成 
 
 接入走[外部系统集成 API](../deployment.md#外部系统集成-api)，没有 Suricata 专属环境变量。前提是已配置 `HOST_CREDENTIAL_KEY`（base64 编码 32 字节密钥，`server/internal/hostimport/vault.go:51-57`）；`publicMux` 用它经 HKDF 派生游标密钥 `openxdr/integration-cursor/v1`，密钥格式无效则启动即退出，未配置则集成 API 返回 503（`server/main.go:1529-1559`、`server/internal/hostimport/vault.go:42-49`）。
 
-1. 全局管理员在控制台「系统集成」创建并启用集成（`/api/system-integrations`，仅 `admin` 可管理，`server/internal/api/integrations.go:352-361`）。
-2. scopes 勾选「Suricata 告警写入」（`suricata:write`），授权组**恰好一个**；保存时含 `suricata:write` 或 `flows:write` 而组数不为 1 直接 400（`server/internal/api/integrations.go:160-164`）。运行时授权组数不为 1 也回 403（`server/internal/integration/service.go:283-285`）。
-3. 为该集成签发 Token（`POST /api/system-integrations/{id}/tokens`）：Token scope 必须是集成 scope 子集（`server/internal/api/integrations.go:294-299`）；有效期 `days` 缺省 90、范围 1..365（`server/internal/api/integrations.go:274-280`）；明文 `oxi_` + 32 字节随机数的 base64url，仅在签发响应中出现一次，库里只存 SHA-256 摘要与前 12 字符前缀（`server/internal/api/integrations.go:300-305`、`server/internal/integration/service.go:47-50`）。未配主密钥时签发返回 409（`server/internal/api/integrations.go:281-284`）。
-4. 吊销 `DELETE /api/system-integrations/{id}/tokens/{tokenId}` 置 `revoked=true`（`server/internal/api/integrations.go:320-351`）；到期、吊销、集成停用均在下一次请求认证时立即生效（`server/internal/integration/service.go:180-197`）。
+1. 全局管理员在控制台「系统集成」创建并启用集成（`/api/system-integrations`，仅 `admin` 可管理，`server/internal/api/integrations.go:371-380`）。
+2. scopes 勾选「Suricata 告警写入」（`suricata:write`），授权组**恰好一个**；保存时含 `suricata:write` 或 `flows:write` 而组数不为 1 直接 400（`server/internal/api/integrations.go:179-183`）。运行时授权组数不为 1 也回 403（`server/internal/integration/service.go:283-285`）。
+3. 为该集成签发 Token（`POST /api/system-integrations/{id}/tokens`）：Token scope 必须是集成 scope 子集（`server/internal/api/integrations.go:313-318`）；有效期 `days` 缺省 90、范围 1..365（`server/internal/api/integrations.go:293-299`）；明文 `oxi_` + 32 字节随机数的 base64url，仅在签发响应中出现一次，库里只存 SHA-256 摘要与前 12 字符前缀（`server/internal/api/integrations.go:319-324`、`server/internal/integration/service.go:47-50`）。未配主密钥时签发返回 409（`server/internal/api/integrations.go:300-303`）。
+4. 吊销 `DELETE /api/system-integrations/{id}/tokens/{tokenId}` 置 `revoked=true`（`server/internal/api/integrations.go:339-370`）；到期、吊销、集成停用均在下一次请求认证时立即生效（`server/internal/integration/service.go:180-197`）。
 
 `suricata:write` 属于持续数据流，不受面向人工调用的令牌桶限流（`server/internal/integration/service.go:240-253`）：普通调用 20 令牌、每秒补 1，写调用 10 令牌、每 6 秒补 1，Suricata 写入跳过两者，只受 256 KiB 报文上限与队列背压（503）约束。改集成名称不影响幂等与去重（探针身份取集成 ID，`server/internal/integration/service.go:291`）；改授权组只影响之后的投递，不重写已入队信封的来源组。
 
@@ -84,7 +84,7 @@ EVE 校验与映射集中在 `suricata.Parse`（`server/internal/suricata/eve.go
 
 - `raw.suricata` 保留完整 EVE JSON（`UseNumber` 重编码，键按 Go map 序列化排序，不承诺字节级原样；`e.Raw` 写入 `raw.suricata` 后入库为 jsonb，`server/internal/ingest/suricata.go:26`、`server/internal/ingest/processor.go:249-254`）。
 - 告警规则 ID 为 `suricata:<gid>:<signature_id>`（`server/internal/suricata/eve.go:120`）；`rev` 保留在 `raw.suricata` 与告警 `detail` 中：`<signature>（Suricata gid=.. sid=.. rev=..）`（`server/internal/ingest/suricata.go:57`）。
-- 告警标题：关联时 `alertTitle` 对 `suricata:` 规则直接取 `detail`（`server/internal/correlate/suricata.go:26-31`），incident 标题为 `detail @ 主机名` 或 `detail @ unknown`（`server/internal/correlate/engine.go:382-390`）；REST 告警列表在规则目录无标题时也回退 `detail`（`server/internal/api/api.go:350-354`）；研判上下文用规则 ID 并在明细下输出「依据：detail」（`server/internal/triage/engine.go:944-960`、`:989-996`）。
+- 告警标题：关联时 `alertTitle` 对 `suricata:` 规则直接取 `detail`（`server/internal/correlate/suricata.go:26-31`），incident 标题为 `detail @ 主机名` 或 `detail @ unknown`（`server/internal/correlate/engine.go:382-390`）；REST 告警列表在规则目录无标题时也回退 `detail`（`server/internal/api/api.go:358-362`）；研判上下文用规则 ID 并在明细下输出「依据：detail」（`server/internal/triage/engine.go:944-960`、`:989-996`）。
 
 ## 6. 资产归属与未知归属
 

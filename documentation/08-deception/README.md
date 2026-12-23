@@ -29,7 +29,7 @@
 | `integrations/dygk/` | DYGK 运行包：`upstream.lock.json` 锁定上游提交与文件摘要（`integrations/dygk/upstream.lock.json:2`）、`scripts/` 源码获取与适配、`web/` 运行端/托管管理器/导出、`tests/` 与独立镜像 |
 | `deploy/decoy/README.md`、`deploy/ha/dygk.md`、`deploy/ha/docker-compose.dygk.yml` | Linux systemd 手工部署、HA 单节点 DYGK 部署与升级/恢复 |
 | `validation/ssh-decoy/` | 靶场实验脚本、证据与十轮评估索引（`validation/ssh-decoy/README.md:3`） |
-| `web/src/pages/DecoysPage.tsx`、`web/src/components/DeceptionEngine.tsx`、`web/src/api.ts` | 控制台「资产 → 诱饵管理」与引擎配置/升级界面（`web/src/pages/DecoysPage.tsx:17`、`web/src/components/DeceptionEngine.tsx:39`、`web/src/api.ts:2433`）；路由与导航见 `web/src/App.tsx:102`、`web/src/app/nav.tsx:42` |
+| `web/src/pages/DecoysPage.tsx`、`web/src/components/DeceptionEngine.tsx`、`web/src/api.ts` | 控制台「资产 → 诱饵管理」与引擎配置/升级界面（`web/src/pages/DecoysPage.tsx:17`、`web/src/components/DeceptionEngine.tsx:39`、`web/src/api.ts:2440`）；路由与导航见 `web/src/App.tsx:102`、`web/src/app/nav.tsx:42` |
 | `docker-compose.yml`、`deploy/install/docker-compose.yml`、`.github/workflows/ci.yml` | `dygk` profile（默认关闭）与 `deception-control` / `deception-data` 卷（`./docker-compose.yml:160`、`./docker-compose.yml:182`）、安装编排（`deploy/install/docker-compose.yml:116`）、CI `deception-runtime` 作业（`.github/workflows/ci.yml:200`） |
 | `server/main.go`、`server/internal/janitor/janitor.go` | 启动接线：开关存储（`server/main.go:355`）、控制 socket（`server/main.go:436`）、远程安装与运行端路由（`server/main.go:1494`、`server/main.go:1563`）；过期未开单观察清理（`server/internal/janitor/janitor.go:439`） |
 
