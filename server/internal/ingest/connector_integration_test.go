@@ -275,9 +275,10 @@ func TestConnectorSeverityIsNotFolded(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 	o := connectorOrigin()
-	high := connectorRow(t, o, 2004, o.Received, findingFields)
+	fields := findingFields + `,"evidences":[{"src_endpoint":{"ip":"192.0.2.1"},"dst_endpoint":{"ip":"192.0.2.2"}}]`
+	high := connectorRow(t, o, 2004, o.Received, fields)
 	body := strings.NewReplacer(`"severity_id":6`, `"severity_id":2`, `"uid":"row"`, `"uid":"low"`)
-	low := connectorRowFrom(t, o, body.Replace(connectorBody(2004, o.Received.Add(-time.Second), findingFields)))
+	low := connectorRowFrom(t, o, body.Replace(connectorBody(2004, o.Received.Add(-time.Second), fields)))
 	if err := p.ProcessBatch(ctx, []Envelope{low, high}); err != nil {
 		t.Fatal(err)
 	}
