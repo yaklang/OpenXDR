@@ -35,8 +35,8 @@
 | `server/internal/triage/`、`triageeval/` | 两阶段研判、只读调查工具（`server/internal/triage/tools.go:24`）、修订链、评测 |
 | `server/internal/review/`、`closurereview/`、`attemptoutcome/`、`findingreview/`、`janitor/autoclose.go` | 复核统一口径、良性/已遏制/未得手自动结案、运维待办复核 |
 | `server/internal/incidentstate/`、`incidentwork/` | incident 状态变更事件与自治计划刷新 |
-| `server/internal/notify/` | Webhook 推送、每日汇总、通知健康（`server/internal/notify/notify.go:194`） |
-| `server/main.go`、`server/detection_rules.go` | 规则装载（`RULES_PATH`，`server/main.go:178`）与检测域单活任务装配（`server/main.go:560`、`server/main.go:318`、`server/main.go:1034`） |
+| `server/internal/notify/` | Webhook 推送、每日汇总、通知健康（`server/internal/notify/notify.go:255`） |
+| `server/main.go`、`server/detection_rules.go` | 规则装载（`RULES_PATH`，`server/main.go:178`）与检测域单活任务装配（`server/main.go:560`、`server/main.go:318`、`server/main.go:1035`） |
 | `rules/`、`temporal-rules/` | 规则目录：自研 87 条；`sigmahq/` 128、`falco/` 13、`signals/` 7、`benign-chains/` 11；`temporal-rules/` 28 条（默认不启用） |
 | `validation/`、`server/cmd/{sigmacheck,detectcheck,backtest,triagecheck}/` | 验证语料与规则检查、回放对拍、真实事件回测、研判回归工具 |
 

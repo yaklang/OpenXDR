@@ -55,21 +55,22 @@ ipinfo.Enricher(leader, 1m)
 - 系统显示名清洗截断 128 字符；旧 agent 不带该键返回空串。
 - 本机容器 `hostedContainers`（`server/internal/assetmap/inventory.go:193`）要求 `uid` 非空且不超过 64，每个容器最多 16 个非回环地址，总上限 256。
 
-物化写入在 `Engine.batch`（`server/internal/assetmap/engine.go:141`）内完成，同一批取每台资产最新的 5001/5020 快照，并且只接受比已物化更新的快照（`inventory_at IS NULL OR inventory_at < $4`、`software_at` 同理），乱序到达的旧快照不回滚状态。`os_display` 用 `COALESCE(NULLIF($5,''), os_display)` 只在新事件带值时覆盖；`containers` 用 `COALESCE($6::jsonb, containers)`，旧 agent 不带该键时保留原值。软件清单 `software`（`server/internal/assetmap/inventory.go:33`）只接受 `dpkg` / `rpm`，包数 1–20000，每项必须 4 列；RPM 允许源码包两列为空，但不允许只缺一列。
+物化写入在 `Engine.batch`（`server/internal/assetmap/engine.go:143`）内完成，同一批取每台资产最新的 5001/5020 快照，并且只接受比已物化更新的快照（`inventory_at IS NULL OR inventory_at < $4`、`software_at` 同理），乱序到达的旧快照不回滚状态。`os_display` 用 `COALESCE(NULLIF($5,''), os_display)` 只在新事件带值时覆盖；`containers` 用 `COALESCE($6::jsonb, containers)`，旧 agent 不带该键时保留原值。软件清单 `software`（`server/internal/assetmap/inventory.go:33`）只接受 `dpkg` / `rpm`，包数 1–20000，每项必须 4 列；RPM 允许源码包两列为空，但不允许只缺一列。
 
 ### 3.2 依赖边归一化
 
-连接身份由 `eventLink`（`server/internal/assetmap/links.go:127`）统一给出，日常消费与 `graphaudit` / `graphrebuild` 共用：
+连接身份由 `eventLink`（`server/internal/assetmap/links.go:158`）统一给出，日常消费与 `graphaudit` / `graphrebuild` 共用：
 
-1. `connOf`（`server/internal/assetmap/links.go:28`）从事件体 `src_endpoint` / `dst_endpoint` / `process` / `container` / `connection_info.direction` 取两端；协议取 `conn_tuple` 前缀，缺省 `tcp`；进程在容器里记成「容器/进程」，区分哪个容器发起。
+1. `connOf`（`server/internal/assetmap/links.go:29`）从事件体 `src_endpoint` / `dst_endpoint` / `process` / `container` / `connection_info.direction` 取两端；协议取 `conn_tuple` 前缀，缺省 `tcp`；进程在容器里记成「容器/进程」，区分哪个容器发起。
 2. sensor 会话的源地址不在本资产登记地址里时，按入站处理；入站只记发起方未纳管、目的为本机登记地址、且通过 `dependency` 的连接，此时 `src_asset_id` 为空、不记本机服务端进程。发起方已纳管时由它自己的出站边覆盖。
-3. 出站源地址缺省或为未指定地址时，由 `sourceOf`（`server/internal/assetmap/links.go:79`）取资产登记的与目的同族地址，私网优先；没有可用地址就不记。
-4. `dependency`（`server/internal/assetmap/links.go:109`）剔除回环、组播、链路本地、未指定、自连、云厂商实例元数据服务（`100.100.100.200`、`fd00:ec2::254`，见 `server/internal/assetmap/links.go:101`；`169.254.169.254`、`169.254.0.23` 已按链路本地剔除），以及源地址不是本机登记地址且与目的同处私网段的连接（宿主机内 docker 网桥等容器间通信）。私网同网段按 IPv4 /16、IPv6 /64 判断。
-5. 旧版 agent 出站事件只有 `process_guid` 没有进程名时，`processNamesFrom`（`server/internal/assetmap/engine.go:355`）回查同一进程的 1007 启动事件补名字。
+3. 出站源地址缺省或为未指定地址时，由 `sourceOf`（`server/internal/assetmap/links.go:80`）取资产登记的与目的同族地址，私网优先；没有可用地址就不记。
+4. `dependency`（`server/internal/assetmap/links.go:110`）剔除回环、组播、链路本地、未指定、自连、云厂商实例元数据服务（`100.100.100.200`、`fd00:ec2::254`，见 `server/internal/assetmap/links.go:102`；`169.254.169.254`、`169.254.0.23` 已按链路本地剔除），以及源地址不是本机登记地址且与目的同处私网段的连接（宿主机内 docker 网桥等容器间通信）。私网同网段按 IPv4 /16、IPv6 /64 判断。
+5. 连接器事件的任一端是别的组的资产地址时不建边：连接器只对自己的授权组负责（`foreign`，`server/internal/assetmap/links.go:152-155`、`server/internal/assetmap/links.go:172-178`）。
+6. 旧版 agent 出站事件只有 `process_guid` 没有进程名时，`processNamesFrom`（`server/internal/assetmap/engine.go:351`）回查同一进程的 1007 启动事件补名字。
 
-`asset_links` 以（`src_ip`, `dst_ip`, `dst_port`, `proto`, `process`）为唯一键（`server/internal/assetmap/engine.go:119` 的 `upsertLink`）：计数相加，`first_seen` 取最小、`last_seen` 取最大，`src_asset_id` 用 `COALESCE` 保留已有归属。对端是哪台资产在**读取时**按 IP 解析，发现的机器后来纳管后图谱自动连上。引擎启动时 `dropNonDependencies`（`server/internal/assetmap/engine.go:396`）删掉源地址为 `0.0.0.0` / `::` 或目的为实例元数据地址的旧边；每满一小时清理 `last_seen` 早于 30 天的边（`linkTTL`，`server/internal/assetmap/engine.go:28`）。
+`asset_links` 以（`src_ip`, `dst_ip`, `dst_port`, `proto`, `process`）为唯一键（`server/internal/assetmap/engine.go:119` 的 `upsertLink`）：计数相加，`first_seen` 取最小、`last_seen` 取最大，`src_asset_id` 用 `COALESCE` 保留已有归属；`external` 标明这条边只由第三方连接器的流量得出，第一方也看到同一条连接后变为 `false`。对端是哪台资产在**读取时**按 IP 解析，发现的机器后来纳管后图谱自动连上。引擎启动时 `dropNonDependencies`（`server/internal/assetmap/engine.go:392`）删掉源地址为 `0.0.0.0` / `::` 或目的为实例元数据地址的旧边；每满一小时清理 `last_seen` 早于 30 天的边（`linkTTL`，`server/internal/assetmap/engine.go:28`）。
 
-游标是 `(ts,id)` 元组：`batchWatermark`（`server/internal/assetmap/engine.go:321`）只在本批最大 `(ts,id)` 严格大于当前游标时推进，空批次不推进；旧格式裸时间游标按 `(ts, uuid.Max)` 读入（`server/internal/assetmap/engine.go:98`）。依赖边/清单更新、游标 upsert 与待办删除在同一事务提交，整批失败全部回滚。冷归档切换闸门把 `settings[assetmap.cursor]` 当作物化进度证明，空区间不推进会按「未追平」保守拒绝（`server/internal/eventarchive/guard.go:267`、`server/internal/eventarchive/guard.go:329`）。
+游标是 `(ts,id)` 元组：`batchWatermark`（`server/internal/assetmap/engine.go:317`）只在本批最大 `(ts,id)` 严格大于当前游标时推进，空批次不推进；旧格式裸时间游标按 `(ts, uuid.Max)` 读入（`server/internal/assetmap/engine.go:98`）。依赖边/清单更新、游标 upsert 与待办删除在同一事务提交，整批失败全部回滚。冷归档切换闸门把 `settings[assetmap.cursor]` 当作物化进度证明，空区间不推进会按「未追平」保守拒绝（`server/internal/eventarchive/guard.go:267`、`server/internal/eventarchive/guard.go:329`）。
 
 ### 3.3 容器地址归属
 
@@ -168,21 +169,21 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 不要手工跳过 `requested` 直接写 `queue`。`Engine.Run` 在 `legacy` 模式打印告警（`server/internal/assetmap/engine.go:57`）。切换前已被旧游标漏掉的历史事件不会自动修复；切换后不要直接回滚到不支持待办的旧版本，也不要手工改回 `legacy`。
 
-`Engine.batch`（`server/internal/assetmap/engine.go:141`）在 `queue` 模式下用 `queuedEvents`（`server/internal/assetmap/queue.go:12`）领取待办：`ORDER BY enqueued_at, event_id LIMIT 1000 FOR UPDATE SKIP LOCKED`，再按 `event_id + event_ts` 回查事件；消费按入库待办顺序推进，不以事件时间过滤，补传的旧事件也能进入图谱。提交事务时 `graphqueue.Ack`（`server/internal/graphqueue/queue.go:151`）删除已领取待办；回滚则待办保留可重试。`settings.assetmap.cursor` 仍随批推进以记录进度，但 `queue` 模式下不再决定消费范围。
+`Engine.batch`（`server/internal/assetmap/engine.go:143`）在 `queue` 模式下用 `queuedEvents`（`server/internal/assetmap/queue.go:12`）领取待办：`ORDER BY enqueued_at, event_id LIMIT 1000 FOR UPDATE SKIP LOCKED`，再按 `event_id + event_ts` 回查事件；消费按入库待办顺序推进，不以事件时间过滤，补传的旧事件也能进入图谱。提交事务时 `graphqueue.Ack`（`server/internal/graphqueue/queue.go:151`）删除已领取待办；回滚则待办保留可重试。`settings.assetmap.cursor` 仍随批推进以记录进度，但 `queue` 模式下不再决定消费范围。
 
 ### 6.2 维护锁、只读核对与重建
 
 图谱消费与清理都取事务级咨询锁 `openxdr:assetmap-materialization`（`server/internal/assetmap/maintenance.go:9`、`server/internal/assetmap/maintenance.go:11`），只协调派生数据，不阻塞原始事件入库与待办登记。
 
-**只读核对 `server/cmd/graphaudit`**（`server/cmd/graphaudit/main.go:23`，核心 `AuditGraph`，`server/internal/assetmap/audit.go:46`）：使用与日常消费相同的 `eventLink`、过滤与进程名回查逻辑，在一个 `REPEATABLE READ` 只读事务、同一 MVCC 快照中对比事件、待办与图谱。参数：`-since`、`-until`（左闭右开，必填 RFC3339）、`-max-events`（默认 100000，超限失败）、`-timeout`（默认 2 分钟）、`-replica-only`（要求备库，校验 `pg_is_in_recovery()`，连到主库直接失败）；`DATABASE_URL` 必填。每段查询 `statement_timeout=30s`，按小时分段扫描 4001 事件，每批 `FETCH FORWARD 1000`。输出 `GraphAudit`（`server/internal/assetmap/audit.go:30`）：`pending` 是快照中仍在待办里的记录，不参与差异；`missingLinks` 是窗口内观测到、图谱没有的边；`belowObservedCount` 是已有累计计数小于窗口内观测数的边；`examples` 最多 50 个差异样本。窗口内计数只是累计计数的下界，零差异不证明窗口外完整；核对使用资产当前登记地址与现存进程记录，历史 IP 变更或过期进程事件需另行核实；工具不重放、不修改计数。
+**只读核对 `server/cmd/graphaudit`**（`server/cmd/graphaudit/main.go:23`，核心 `AuditGraph`，`server/internal/assetmap/audit.go:45`）：使用与日常消费相同的 `eventLink`、过滤与进程名回查逻辑，在一个 `REPEATABLE READ` 只读事务、同一 MVCC 快照中对比事件、待办与图谱。参数：`-since`、`-until`（左闭右开，必填 RFC3339）、`-max-events`（默认 100000，超限失败）、`-timeout`（默认 2 分钟）、`-replica-only`（要求备库，校验 `pg_is_in_recovery()`，连到主库直接失败）；`DATABASE_URL` 必填。每段查询 `statement_timeout=30s`，按小时分段扫描 4001 事件，每批 `FETCH FORWARD 1000`。输出 `GraphAudit`（`server/internal/assetmap/audit.go:29`）：`pending` 是快照中仍在待办里的记录，不参与差异；`missingLinks` 是窗口内观测到、图谱没有的边；`belowObservedCount` 是已有累计计数小于窗口内观测数的边；`examples` 最多 50 个差异样本。窗口内计数只是累计计数的下界，零差异不证明窗口外完整；核对使用资产当前登记地址与现存进程记录，历史 IP 变更或过期进程事件需另行核实；工具不重放、不修改计数。
 
-**重建 `server/cmd/graphrebuild`**（`server/cmd/graphrebuild/main.go:23`，核心 `RebuildGraph`，`server/internal/assetmap/rebuild.go:27`）：必须显式 `-apply`；`-since` 必填、`-max-events` 默认 100000、`-timeout` 默认 10 分钟；`DATABASE_URL` 必填。要求全部工作者已升级到支持维护锁的版本，且主库、`assetmap.delivery=queue`、`since` 早于快照时间（`server/internal/assetmap/rebuild.go:53` 附近校验）。先取得会话级咨询锁（`pg_try_advisory_lock`），再在 `REPEATABLE READ` 事务里按保留的 4001 事件重建边与计数；事务内建 `assetmap_rebuilds` 记录并把原 `asset_links` 全量存进 `previous_links`，用临时表 `graph_rebuilt` 替换现存边（同键保留 ID，计数与时间按证据重设，窗口外旧边删除），同时确认快照内网络待办（`assetmap_queue` 中 4001 且 `ts` 在窗口内），库存/软件待办不受影响；快照之后入库的事件（即使事件时间早于快照）仍留在队列。失败或超限全部回滚；释放锁失败时把连接标记为坏连接，不归还连接池（`server/internal/assetmap/rebuild.go:138`）。重复执行会重新计算，不累加；原图 JSON 只是证据，不是自动回滚脚本。
+**重建 `server/cmd/graphrebuild`**（`server/cmd/graphrebuild/main.go:23`，核心 `RebuildGraph`，`server/internal/assetmap/rebuild.go:27`）：必须显式 `-apply`；`-since` 必填、`-max-events` 默认 100000、`-timeout` 默认 10 分钟；`DATABASE_URL` 必填。要求全部工作者已升级到支持维护锁的版本，且主库、`assetmap.delivery=queue`、`since` 早于快照时间（`server/internal/assetmap/rebuild.go:53` 附近校验）。先取得会话级咨询锁（`pg_try_advisory_lock`），再在 `REPEATABLE READ` 事务里按保留的 4001 事件重建边与计数；事务内建 `assetmap_rebuilds` 记录并把原 `asset_links` 全量存进 `previous_links`，用临时表 `graph_rebuilt` 替换现存边（同键保留 ID，计数与时间按证据重设，窗口外旧边删除），同时确认快照内网络待办（`assetmap_queue` 中 4001 且 `ts` 在窗口内），库存/软件待办不受影响；快照之后入库的事件（即使事件时间早于快照）仍留在队列。失败或超限全部回滚；释放锁失败时把连接标记为坏连接，不归还连接池（`server/internal/assetmap/rebuild.go:133`）。重复执行会重新计算，不累加；原图 JSON 只是证据，不是自动回滚脚本。
 
 ## 7. 公网地址背景信息
 
 `Enricher`（`server/internal/assetmap/ipinfo.go:55`）为公网目的地址补背景，缓存表 `ip_infos`（字段见 `server/internal/assetmap/ipinfo.go:467` 的 `PublicDest` 与 schema）。每轮（1 分钟）先取配置、刷新离线库，若 PTR 关、VT 无 key 且离线库未就绪则直接返回（`server/internal/assetmap/ipinfo.go:98`）。
 
-- **候选地址**（`candidates`，`server/internal/assetmap/ipinfo.go:193`）：只补最近 7 天（`enrichWindow`）内还在连的公网地址，排除已纳管资产地址。顺序是先最近一周告警里出现的对端（`alertPeers`，`server/internal/assetmap/ipinfo.go:225`：最近 2000 条非指令触发的告警，情报命中取 `intel:ip:` 规则 ID 中的地址，其余取告警事件的源/目的地址，最近的在前），再按 `asset_links` 最近一周连接量从多到少。
+- **候选地址**（`candidates`，`server/internal/assetmap/ipinfo.go:193`）：只补最近 7 天（`enrichWindow`）内还在连的公网地址，排除已纳管资产地址。顺序是先最近一周告警里出现的对端（`alertPeers`，`server/internal/assetmap/ipinfo.go:225`：最近 2000 条非指令触发、非连接器的告警，情报命中取 `intel:ip:` 规则 ID 中的地址，其余取告警事件的源/目的地址，最近的在前），再按 `asset_links` 最近一周连接量从多到少。
 - **PTR**：默认开启（`IPINFO_PTR=true`，`server/main.go:870`），每轮最多 20 个（`ptrPerRound`），单个超时 3 秒（`ptrTimeout`）；查无记录记为空，超时/DNS 出错等临时失败不落库，30 分钟后重试（退避只在内存，换节点或重启从头来）。实现见 `server/internal/assetmap/ipinfo.go:299`。
 - **VirusTotal**：配置 `VT_API_KEY` 才查（每轮取控制台/环境配置）；请求 `GET /api/v3/ip_addresses/{ip}?relationships=resolutions`（`server/internal/assetmap/ipinfo.go:326`），取 AS 归属、ASN、国家、判恶意/可疑引擎数、历史解析域名（最多 5 个）。按 `VT_PER_MINUTE`（默认 4）与 `VT_PER_DAY`（默认 500）限额，`vtBudget`（`server/internal/assetmap/ipinfo.go:288`）按 UTC 日重置；429 停到下一轮，401/403 停一小时；404 视为查过但没有信息。**配置后资产连过的、告警里出现的公网 IP 会发给 VirusTotal**。
 - **同步情报**：`syncIntel`（`server/internal/assetmap/ipinfo.go:390`）在 `VT_ALERT_MIN_ENGINES`（默认 3，`server/main.go:870`）大于 0 且 `malicious` 达到阈值时，写入 `intel`（`kind=ip`、`source=virustotal`、`severity=4`，到期 `TTL+24h`）；重查后不再达阈值则立即失效；人工或其他来源已有的同一地址不动。来源常量为 `virustotal`（`server/internal/assetmap/ipinfo.go:417`）。
@@ -231,7 +232,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 ## 接口
 
-`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1513`、`server/main.go:1514`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
+`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1514`、`server/main.go:1515`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
 
 | 方法与路径 | 权限 | 说明 | 源码 |
 |---|---|---|---|

@@ -146,8 +146,10 @@ Unlinked events are kept, belong to the integration's group, and their alerts ar
 
 - It never triggers an automatic response. If an incident contains a connector alert, or the AI read connector
   data while judging it, OpenXDR only proposes an action for a person to approve.
-- It never closes an incident automatically. Incidents with connector alerts go to a person, except when
-  every alert in them is already covered by a suppression or no longer matches its rule.
+- It never closes an incident automatically, and it never reopens one that was closed on evidence OpenXDR
+  collected itself. Incidents with connector alerts, or judged with connector data in view, go to a person.
+- It is not counted when OpenXDR works out suppressions, checks whether a login attack succeeded, or decides
+  which hosts it may collect evidence from.
 - It does not feed multi-event detections such as brute force or lateral movement. Single-event rules and
   threat intelligence do run on it.
 
@@ -164,7 +166,8 @@ Unlinked events are kept, belong to the integration's group, and their alerts ar
 | 0, 99 | Unknown, Other | An alert with this severity is rejected. Fine for anything else |
 
 If your product has no severity, choose one per rule and let the user override it. Do not send everything as
-an alert: each one is correlated and triaged.
+an alert: each one is correlated, and incidents that contain only connector alerts share a triage budget of
+30 per hour by default (`CONNECTOR_TRIAGE_PER_HOUR`). Incidents over the budget wait for the next hour.
 
 ## 5. Identity and resending
 
