@@ -80,13 +80,19 @@ export function eventSummary(classUid: number, raw: unknown, t: T, withAction = 
       const ok = !withAction ? undefined : r.status_id === 1 ? t('evLoginOk') : t('evLoginFail')
       return join(ok, r.user?.name, r.src_endpoint?.ip ? `← ${r.src_endpoint.ip}` : undefined, r.service?.name ? `(${r.service.name})` : undefined)
     }
-    case 2004:
-      return join(r.suricata?.alert?.signature, endpoint(r.src_endpoint), '→', endpoint(r.dst_endpoint))
+    case 2004: {
+      const title = r.finding_info?.title || r.suricata?.alert?.signature
+      const product = r.metadata?.product?.name
+      const src = endpoint(r.src_endpoint)
+      const dst = endpoint(r.dst_endpoint)
+      const target = src && dst ? `${src} → ${dst}` : src || dst || r.device?.hostname || r.device?.ip
+      return join(product ? `[${product}]` : undefined, title, target)
+    }
     case 4001: {
       const host = r.tls?.sni || r.http_request?.hostname || r.dst_endpoint?.hostname
       const udp = r.connection_info?.protocol_name === 'udp' ? 'UDP' : undefined
-      // 入站：进程是本机服务，箭头指向它；出站：进程是发起方
-      const flow = r.connection_info?.direction === 'inbound'
+      // 入站：进程是本机服务，箭头指向它；出站：进程是发起方（兼容 OCSF direction_id=1）
+      const flow = r.connection_info?.direction === 'inbound' || r.connection_info?.direction_id === 1
         ? [endpoint(r.dst_endpoint), '←', endpoint(r.src_endpoint)]
         : [endpoint(r.src_endpoint), '→', endpoint(r.dst_endpoint)]
       const tlsTag = [r.tls?.version, r.tls?.alpn].filter(Boolean).join('/')

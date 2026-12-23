@@ -51,7 +51,7 @@ export function EventFacts({ classUid, raw, username }: { classUid: number; raw:
   }
 
   if (classUid === 4001 && r.src_endpoint) {
-    const inbound = r.connection_info?.direction === 'inbound'
+    const inbound = r.connection_info?.direction === 'inbound' || r.connection_info?.direction_id === 1
     const proto = (r.connection_info?.protocol_name ?? 'tcp').toUpperCase()
     add('conn', t('factConnection'), <>
       <Tag variant="filled" color={inbound ? 'orange' : 'blue'}>{inbound ? t('factInbound') : t('factOutbound')}</Tag>

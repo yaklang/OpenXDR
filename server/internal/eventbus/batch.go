@@ -43,6 +43,17 @@ func PublishBatch(ctx context.Context, bus Bus, events []ingest.Envelope) error 
 
 func (b *JetStream) BatchSize() int { return b.batchSize }
 
+// EventLimit 单条事件编码后的字节上限；没有上限的传输层返回 (0, false)。
+func EventLimit(bus Bus) (int, bool) {
+	if b, ok := bus.(interface{ EventLimit() int }); ok {
+		return b.EventLimit(), true
+	}
+	return 0, false
+}
+
+// EventLimit 给消息头留 512 字节。
+func (b *JetStream) EventLimit() int { return int(b.nc.MaxPayload()) - 512 }
+
 // PublishBatch 只合并相邻的同资产事件，数量和编码后字节均有上限。
 // 旧节点退出前必须保持 batchSize=1；消费端始终同时接受单事件与批消息。
 func (b *JetStream) PublishBatch(ctx context.Context, events []ingest.Envelope) error {
@@ -57,7 +68,7 @@ func (b *JetStream) PublishBatch(ctx context.Context, events []ingest.Envelope) 
 		}
 		encoded[i] = raw
 	}
-	limit := min(maxBatchBytes, int(b.nc.MaxPayload())-512)
+	limit := min(maxBatchBytes, b.EventLimit())
 	for start := 0; start < len(events); {
 		end, size := start+1, len(encoded[start])+2
 		for end < len(events) && end-start < b.batchSize && events[end].PartitionKey == events[start].PartitionKey && size+len(encoded[end])+1 <= limit {

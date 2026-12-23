@@ -30,6 +30,9 @@ func TestNormalize(t *testing.T) {
 		{"BEACON_ENABLED", "yes"},
 		{"MAINTENANCE_WINDOW", "2am"},
 		{"MAINTENANCE_TZ", "Mars/Olympus"},
+		{"CONNECTOR_INGEST_ENABLED", "maybe"},
+		{"CONNECTOR_EVENTS_PER_MINUTE", "0"},
+		{"CONNECTOR_EVENTS_PER_MINUTE", "499"},
 	} {
 		p, _ := Lookup(c.key)
 		if _, err := p.normalize(c.in); !errors.Is(err, ErrInvalid) {

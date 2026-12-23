@@ -112,7 +112,11 @@ export function EventsPage() {
               style={{ width: 130 }}
               value={filter.source}
               onChange={source => setFilter({ source })}
-              options={[{ value: '', label: t('allSources') }, ...['agent', 'sensor', 'syslog', 'suricata', 'ntopng', 'nprobe'].map(s => ({ value: s, label: s }))]}
+              options={[
+                { value: '', label: t('allSources') },
+                ...['agent', 'sensor', 'syslog', 'suricata', 'ntopng', 'nprobe'].map(s => ({ value: s, label: s })),
+                { value: 'connector', label: t('eventSourceConnector') },
+              ]}
             />
             {(['srcIp', 'dstIp', 'srcPort', 'dstPort', 'processName', 'commandLine', 'filePath'] as const).map(field => (
               <Input.Search key={`${field}:${filter[field]}`} allowClear style={{ width: 190 }}
