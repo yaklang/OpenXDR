@@ -26,7 +26,6 @@ import (
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/commandgate"
-	"openxdr/server/internal/connector"
 	"openxdr/server/internal/hostres"
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/intel"
@@ -350,7 +349,7 @@ func getIncident(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 			}
 			if title := rules.TitleOf(a.RuleID); title != "" {
 				row.RuleTitle = &title
-			} else if strings.HasPrefix(a.RuleID, "suricata:") || strings.HasPrefix(a.RuleID, connector.RulePrefix) {
+			} else if externalRule(a.RuleID) {
 				row.RuleTitle = a.Detail
 			}
 			row.RuleAuthor = rules.AuthorOf(a.RuleID)

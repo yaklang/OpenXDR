@@ -164,7 +164,7 @@ server/internal/telemetry/upload
 | `day` | date | |
 | `events` | `B_count` | 昨日 `events` 估算/计数 |
 | `eventsByClass` | map[class_uid]`B_count` | 11 类：`1001,1005,1007,2004,3002,4001,4003,5001,5020,201002,100001`（`documentation/01-overview/events.md:28-43`） |
-| `eventsBySource` | map[source]`B_count` | `agent,sensor,syslog,suricata,ntopng,nprobe` |
+| `eventsBySource` | map[source]`B_count` | `agent,sensor,syslog,suricata,ntopng,nprobe,connector` |
 | `alertsRaw` / `alertsDedup` | `B_count` | `alerts` 行数 / `sum(count)`（按 `ts` 落昨日） |
 | `incidentsCreated` | `B_count` | `incidents.created_at` 在昨日 |
 | `incidentsClosed` / `incidentsFalsePositive` / `incidentsAuthorized` / `incidentsOpenAtEnd` | `B_count` | `resolved_at` 在昨日按 `status` 计数；`incidentsOpenAtEnd` 为昨日结束仍 `open/triaged` 的累计 |
@@ -175,8 +175,8 @@ server/internal/telemetry/upload
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `day` | date | |
-| `ruleId` | string | 内置/合成/时序/Suricata 原样（UUID、`xdr:*`、`temporal:*`、`suricata:<gid>:<sid>`）；自定义规则 `custom:<hmac16>`；情报规则 `intel:ip` / `intel:domain` / `intel:hash`（去掉 IOC 值） |
-| `ruleKind` | `builtin`\|`custom`\|`synthetic`\|`temporal`\|`intel`\|`suricata` | |
+| `ruleId` | string | 内置/合成/时序/Suricata 原样（UUID、`xdr:*`、`temporal:*`、`suricata:<gid>:<sid>`）；自定义规则与连接器检测 `custom:<hmac16>`；情报规则 `intel:ip` / `intel:domain` / `intel:hash`（去掉 IOC 值） |
+| `ruleKind` | `builtin`\|`custom`\|`synthetic`\|`temporal`\|`intel`\|`suricata`\|`connector` | |
 | `severity` | 1–5 | |
 | `alertsRaw` / `alertsDedup` / `suppressedHits` | `B_count` | 告警行数 / `sum(count)` / 被生效抑制挡下的命中（无直接计数时为 `"0"`） |
 | `closedMalicious` / `closedFalsePositive` / `closedAuthorized` / `closedBenignAuto` | `B_count` | 关联到该规则告警的昨日结案：`closed` 且 `resolved_by<>system` / `false_positive` 且 `resolved_by<>system` / `authorized` / `false_positive` 且 `resolved_by=system` |

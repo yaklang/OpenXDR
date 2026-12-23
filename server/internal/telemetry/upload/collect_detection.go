@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/internal/commandgate"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/review"
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/telemetry/payload"
@@ -19,7 +20,7 @@ import (
 
 // 11 类事件 class_uid（见 documentation/01-overview/events.md）与来源白名单。
 var allClassUIDs = []int{1001, 1005, 1007, 2004, 3002, 4001, 4003, 5001, 5020, 201002, 100001}
-var allSources = []string{"agent", "sensor", "syslog", "suricata", "ntopng", "nprobe"}
+var allSources = []string{"agent", "sensor", "syslog", "suricata", "ntopng", "nprobe", connector.Source}
 
 // catalogRule 在规则目录里按 ID 查找（不含时序规则）。
 func (c *collector) catalogRule(id string) *sigma.Rule {
@@ -77,6 +78,8 @@ func (c *collector) ruleKind(id string) string {
 		return "intel"
 	case strings.HasPrefix(id, "suricata:"):
 		return "suricata"
+	case strings.HasPrefix(id, connector.RulePrefix):
+		return "connector"
 	case strings.HasPrefix(id, "temporal:"):
 		return "temporal"
 	case strings.HasPrefix(id, "xdr:"):

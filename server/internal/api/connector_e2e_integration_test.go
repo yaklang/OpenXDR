@@ -99,5 +99,9 @@ func TestConnectorFindingEndToEnd(t *testing.T) {
 		if resp.StatusCode != 200 || strings.Contains(string(raw), "云控制台异常登录") != (group == gA) {
 			t.Errorf("%s 看到的列表 %d：%s", name, resp.StatusCode, raw)
 		}
+		resp, raw = get(t, ts, "/api/incidents/groups?status=unresolved")
+		if resp.StatusCode != 200 || strings.Contains(string(raw), `"ruleTitle":"云控制台异常登录`) != (group == gA) {
+			t.Errorf("%s 看到的归并视图 %d：%s", name, resp.StatusCode, raw)
+		}
 	}
 }
