@@ -101,37 +101,35 @@ func TestQueueSampleResumesAfterTimeout(t *testing.T) {
 		cancel()
 		return &nats.ConsumerInfo{}, nil
 	}}
-	for range 33 {
+	for range 34 {
 		var ctx context.Context
 		ctx, cancel = context.WithCancel(context.Background())
 		b.sampleQueue(ctx)
 		cancel()
 	}
-	if len(got) != 33 || got[0] != "ingest-00" || got[31] != "ingest-1f" || got[32] != "ingest-00" {
+	if len(got) != 34 || got[0] != "ingest-00" || got[31] != "ingest-1f" || got[32] != "ingest-connector" || got[33] != "ingest-00" {
 		t.Fatalf("分片未公平轮询: %v", got)
 	}
 }
 
-func TestMaxShardPendingReporting(t *testing.T) {
-	if n, ok := MaxShardPending(NewDirect(&fakeProcessor{}, &fakeMetrics{})); ok || n != 0 {
-		t.Fatalf("单机直连不应报告队列积压: n=%d ok=%v", n, ok)
+// 连接器的背压只看自己的通道，第一方分片积压不算在内
+func TestConnectorPending(t *testing.T) {
+	if n, ok := ConnectorPending(NewDirect(&fakeProcessor{}, &fakeMetrics{})); ok || n != 0 {
+		t.Fatalf("单机直连没有队列: n=%d ok=%v", n, ok)
 	}
-	m := &monitorMetrics{}
-	b := &JetStream{shards: 3, replicas: 1, metrics: m, monitorEnd: make(chan struct{})}
-	counts := map[string]uint64{"ingest-00": 12, "ingest-01": 500, "ingest-02": 80}
+	b := &JetStream{shards: 2, replicas: 1, metrics: &monitorMetrics{}, monitorEnd: make(chan struct{})}
+	counts := map[string]uint64{"ingest-00": 500, "ingest-connector": 80}
 	b.js = monitorJS{
 		stream: func(...nats.JSOpt) (*nats.StreamInfo, error) { return &nats.StreamInfo{}, nil },
 		consumer: func(name string, _ ...nats.JSOpt) (*nats.ConsumerInfo, error) {
 			return &nats.ConsumerInfo{NumPending: counts[name], NumAckPending: 1}, nil
 		},
 	}
-	b.sampleQueue(context.Background())
-	if n, ok := MaxShardPending(b); !ok || n != 501 {
-		t.Fatalf("最大分片积压错误: n=%d ok=%v want=501", n, ok)
-	}
-	counts["ingest-01"] = 10
-	b.sampleQueue(context.Background())
-	if n, ok := MaxShardPending(b); !ok || n != 81 {
-		t.Fatalf("积压回落后未更新最大值: n=%d ok=%v want=81", n, ok)
+	for _, want := range []uint64{81, 11} {
+		b.sampleQueue(context.Background())
+		if n, ok := ConnectorPending(b); !ok || n != want {
+			t.Fatalf("连接器通道积压: n=%d ok=%v want=%d", n, ok, want)
+		}
+		counts["ingest-connector"] = 10
 	}
 }

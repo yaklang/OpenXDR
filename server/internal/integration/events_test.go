@@ -203,7 +203,7 @@ func TestConnectorEventsSwitchValidationRateAndBacklog(t *testing.T) {
 	}
 
 	// 6. 单条编码超过队列上限返回 400 + error.lines(code=too_large)（不回 413；413 仅用于整批超 1 MiB），
-	// 且在按 PartitionKey 排序后仍能精确还原原始 1-based 行号。
+	// 且行号是原始的 1-based 行号。
 	overBus := &oversizedBatchBus{limit: 1024}
 	s.ParseEvents = func([]byte, time.Time) ([]connector.Event, []connector.LineError, error) {
 		e1 := fakeEvent("small-z", "10.0.0.9", now)
@@ -246,7 +246,7 @@ func (b *oversizedBatchBus) EventLimit() int                                { re
 func (b *oversizedBatchBus) Ready() bool                                    { return true }
 func (b *oversizedBatchBus) Close() error                                   { return nil }
 
-func TestPublishConnectorEventsStableSortAndReplay(t *testing.T) {
+func TestPublishConnectorEventsReplay(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 30, 0, 0, time.UTC)
 	id, group := uuid.New(), uuid.New()
 	bus := &captureBatchBus{failAfter: 2}
@@ -279,7 +279,7 @@ func TestPublishConnectorEventsStableSortAndReplay(t *testing.T) {
 		t.Fatalf("应已发出前 2 条后失败，实际 %d", len(bus.sent))
 	}
 
-	// 2. 故障恢复后原样重发 -> 202，批内按 PartitionKey 稳定排序，但返回按原行号 1..4 且 ID 稳定一致
+	// 2. 故障恢复后原样重发 -> 202，返回按原行号 1..4 且 ID 稳定一致
 	bus.failAfter = 0
 	bus.sent = nil
 	bus.batches = nil
@@ -290,20 +290,7 @@ func TestPublishConnectorEventsStableSortAndReplay(t *testing.T) {
 	if len(bus.batches) != 1 || len(bus.batches[0]) != 4 {
 		t.Fatalf("应整批调用 PublishBatch: %d", len(bus.batches))
 	}
-	// 验证按 PartitionKey 稳定排序：10.0.0.1 的 e2, e4 在前，10.0.0.2 的 e1, e3 在后，各自相对顺序不变
 	orig := makeBatch()
-	wantOrder := []uuid.UUID{
-		ingest.ConnectorEventID(id, orig[1]),
-		ingest.ConnectorEventID(id, orig[3]),
-		ingest.ConnectorEventID(id, orig[0]),
-		ingest.ConnectorEventID(id, orig[2]),
-	}
-	for i, wantID := range wantOrder {
-		if bus.batches[0][i].ID != wantID {
-			t.Fatalf("批内排序位置 %d 错: got %s want %s", i, bus.batches[0][i].ID, wantID)
-		}
-	}
-
 	// 验证 HTTP 202 返回仍按原行号 1..4
 	var resp struct {
 		Events []connectorEventAck `json:"events"`

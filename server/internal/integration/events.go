@@ -8,9 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
@@ -27,8 +25,8 @@ import (
 const (
 	// DefaultConnectorEventsPerMinute 连接器默认每节点每集成事件速率上限（条/分钟）。
 	DefaultConnectorEventsPerMinute = 30000
-	// DefaultConnectorBacklogLimit 队列单分片积压超过该消息数时先 429 拒收连接器事件，保护第一方采集。
-	DefaultConnectorBacklogLimit uint64 = 10000
+	// DefaultConnectorBacklogLimit 连接器通道积压超过该消息数（每条至多 64 个事件）时 429 拒收，别让积压占满与第一方共用的磁盘。
+	DefaultConnectorBacklogLimit uint64 = 1000
 	maxValidationErrorLines             = 50
 	lineCodeInvalid                     = "invalid"
 	lineCodeTooLarge                    = "too_large"
@@ -64,7 +62,7 @@ type connectorEventStatus struct {
 	Alerts    []connectorEventAlert `json:"alerts"`
 }
 
-// PublishConnectorEvents 封装成信封后按分片键稳定排序发布，同资产事件可合并入队。
+// PublishConnectorEvents 封装成信封后整批发布。
 // 发布前先查完整批的编码大小：超过队列单条上限的返回行错误，否则客户端原样重发永远失败。
 func PublishConnectorEvents(ctx context.Context, bus eventbus.Bus, build func(connector.Origin, connector.Event) ingest.Envelope, origin connector.Origin, events []connector.Event) error {
 	limit, limited := eventbus.EventLimit(bus)
@@ -87,9 +85,6 @@ func PublishConnectorEvents(ctx context.Context, bus eventbus.Bus, build func(co
 	if len(bad) > 0 {
 		return batchLineErrors{lines: bad}
 	}
-	slices.SortStableFunc(envelopes, func(a, b ingest.Envelope) int {
-		return strings.Compare(a.PartitionKey, b.PartitionKey)
-	})
 	return eventbus.PublishBatch(ctx, bus, envelopes)
 }
 

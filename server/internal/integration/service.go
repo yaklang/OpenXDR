@@ -73,9 +73,9 @@ type Service struct {
 	ConnectorEnabled func() bool
 	// ConnectorRateLimit 返回 CONNECTOR_EVENTS_PER_MINUTE 当前生效值；为空时按默认 30000 处理
 	ConnectorRateLimit func() int
-	// ConnectorBacklog 返回队列各分片最大待处理消息数；为空或返回 false 表示无队列（如单机直连）
+	// ConnectorBacklog 返回连接器通道待处理消息数；为空或返回 false 表示无队列（如单机直连）
 	ConnectorBacklog func() (uint64, bool)
-	// ConnectorBacklogLimit 队列分片积压超过该值时 429 拒收连接器事件；为 0 时取 DefaultConnectorBacklogLimit
+	// ConnectorBacklogLimit 连接器通道积压超过该值时 429 拒收连接器事件；为 0 时取 DefaultConnectorBacklogLimit
 	ConnectorBacklogLimit uint64
 	// Notify 运维意图登记的实时推送；为空时不推
 	Notify       func(ctx context.Context, title, body, path string) error

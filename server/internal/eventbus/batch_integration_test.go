@@ -6,11 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/ingest"
 )
 
@@ -132,5 +136,66 @@ func TestBatchRetryAcrossConsumersPreservesOrder(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("批消息重投超时")
 		}
+	}
+}
+
+type laneRecorder struct {
+	hold      chan struct{}
+	connector chan int
+	firstP    chan struct{}
+}
+
+func (p *laneRecorder) Process(ctx context.Context, e ingest.Envelope) error {
+	return p.ProcessBatch(ctx, []ingest.Envelope{e})
+}
+func (p *laneRecorder) ProcessBatch(_ context.Context, events []ingest.Envelope) error {
+	if events[0].Connector == nil {
+		p.firstP <- struct{}{}
+		return nil
+	}
+	p.connector <- len(events)
+	<-p.hold
+	return nil
+}
+
+// 连接器积压时第一方照常入库；只有一个分片，走同一条队就必然堵住。
+// batchSize=1 时连接器仍按 64 条合并：旧节点不消费这条通道
+func TestConnectorLaneDoesNotBlockFirstParty(t *testing.T) {
+	p := &laneRecorder{hold: make(chan struct{}), connector: make(chan int, 10), firstP: make(chan struct{}, 1)}
+	bus, err := NewJetStream(isolatedNATS(t), "lane", 1, 1, 16<<20, 0, p, testMetrics{}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close()
+	defer close(p.hold)
+	if !bus.Ready() {
+		t.Fatal("通道未全部就绪")
+	}
+	origin := connector.Origin{IntegrationID: uuid.New(), GroupID: uuid.New(), Received: time.Now().UTC()}
+	events := make([]ingest.Envelope, 130)
+	for i := range events {
+		events[i] = ingest.ConnectorEnvelope(origin, connector.Event{
+			Time: origin.Received, ClassUID: connector.ClassNetworkActivity, UID: fmt.Sprint(i),
+			SrcIP: fmt.Sprintf("10.0.0.%d", i), Fields: json.RawMessage(`{}`),
+		})
+	}
+	if err := bus.PublishBatch(context.Background(), events); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case n := <-p.connector:
+		if n != 64 {
+			t.Fatalf("连接器批消息 %d 条，应为 64", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("连接器通道没有消费")
+	}
+	if err := bus.Publish(context.Background(), batchEvent("host", 1)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.firstP:
+	case <-time.After(5 * time.Second):
+		t.Fatal("第一方事件被连接器积压堵住")
 	}
 }
