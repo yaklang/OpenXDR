@@ -76,6 +76,11 @@ func TestQueueLeaderPlanProtocol(t *testing.T) {
 	consumer := func(cluster string) reply { return reply{ci, `{"name":"ingest-00","cluster":` + cluster + `}`} }
 	s, c := streamInfo("1", source), consumer(source)
 	moved, cmoved := streamInfo("1", target), consumer(target)
+	// 连接器独立通道排在分片之后，同样要核对和迁移
+	const li = "$JS.API.CONSUMER.INFO.OPENXDR_EVENTS.ingest-connector"
+	const lm = "$JS.API.CONSUMER.LEADER.STEPDOWN.OPENXDR_EVENTS.ingest-connector"
+	lane := func(cluster string) reply { return reply{li, `{"name":"ingest-connector","cluster":` + cluster + `}`} }
+	l, lmoved := lane(source), lane(target)
 	denied := `{"error":{"code":503,"description":"fixture unavailable"}}`
 	success := `{"success":true}`
 	for _, tc := range []struct {
@@ -85,23 +90,25 @@ func TestQueueLeaderPlanProtocol(t *testing.T) {
 		status  int
 		want    string
 	}{
-		{"预览不投递迁移", false, []reply{s, c}, 0, cm + ": source -> target"},
-		{"只预览尚未迁走的对象", false, []reply{moved, c}, 0, cm + ": source -> target"},
-		{"流与消费者全部迁移并核验", true, []reply{s, c, s, {sm, success}, moved, c, {cm, success}, cmoved}, 0, "已验证 Leader: target"},
-		{"已迁走的流不重复投递", true, []reply{moved, c, c, {cm, success}, cmoved}, 0, "已验证 Leader: target"},
+		{"预览不投递迁移", false, []reply{s, c, lmoved}, 0, cm + ": source -> target"},
+		{"只预览尚未迁走的对象", false, []reply{moved, c, lmoved}, 0, cm + ": source -> target"},
+		{"流与消费者全部迁移并核验", true, []reply{s, c, lmoved, s, {sm, success}, moved, c, {cm, success}, cmoved}, 0, "已验证 Leader: target"},
+		{"已迁走的流不重复投递", true, []reply{moved, c, lmoved, c, {cm, success}, cmoved}, 0, "已验证 Leader: target"},
+		{"连接器通道一并迁移", true, []reply{moved, cmoved, l, l, {lm, success}, lmoved}, 0, lm + ": source -> target"},
+		{"连接器通道目标离线不迁流", true, []reply{s, c, lane(offline)}, 1, "不是已同步的在线副本"},
 		{"流信息查询失败", true, []reply{{si, denied}}, 1, "fixture unavailable"},
 		{"缺少分片数", true, []reply{streamInfo("unknown", source)}, 1, "无法确认事件流分片数"},
 		{"零分片", true, []reply{streamInfo("0", source)}, 1, "无法确认事件流分片数"},
 		{"超过分片上限", true, []reply{streamInfo("257", source)}, 1, "无法确认事件流分片数"},
 		{"消费者读取失败不迁流", true, []reply{s, {ci, denied}}, 1, "fixture unavailable"},
-		{"消费者目标离线不迁流", true, []reply{s, consumer(offline)}, 1, "不是已同步的在线副本"},
-		{"执行前已换主", true, []reply{s, c, moved}, 1, "Leader 已变化"},
-		{"执行前失去同步", true, []reply{s, c, streamInfo("1", offline)}, 1, "不是已同步的在线副本"},
-		{"执行前流查询失败", true, []reply{s, c, {si, denied}}, 1, "fixture unavailable"},
-		{"执行前消费者查询失败", true, []reply{moved, c, {ci, denied}}, 1, "fixture unavailable"},
-		{"迁移拒绝不继续", true, []reply{s, c, s, {sm, denied}}, 1, "fixture unavailable"},
-		{"迁移未确认不继续", true, []reply{s, c, s, {sm, `{"success":false}`}}, 1, "迁移未确认成功"},
-		{"无法解码回执不继续", true, []reply{s, c, s, {sm, "{"}}, 1, "unexpected end"},
+		{"消费者目标离线不迁流", true, []reply{s, consumer(offline), lmoved}, 1, "不是已同步的在线副本"},
+		{"执行前已换主", true, []reply{s, c, lmoved, moved}, 1, "Leader 已变化"},
+		{"执行前失去同步", true, []reply{s, c, lmoved, streamInfo("1", offline)}, 1, "不是已同步的在线副本"},
+		{"执行前流查询失败", true, []reply{s, c, lmoved, {si, denied}}, 1, "fixture unavailable"},
+		{"执行前消费者查询失败", true, []reply{moved, c, lmoved, {ci, denied}}, 1, "fixture unavailable"},
+		{"迁移拒绝不继续", true, []reply{s, c, lmoved, s, {sm, denied}}, 1, "fixture unavailable"},
+		{"迁移未确认不继续", true, []reply{s, c, lmoved, s, {sm, `{"success":false}`}}, 1, "迁移未确认成功"},
+		{"无法解码回执不继续", true, []reply{s, c, lmoved, s, {sm, "{"}}, 1, "unexpected end"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
@@ -115,7 +122,7 @@ func TestQueueLeaderPlanProtocol(t *testing.T) {
 					_ = m.Respond([]byte(denied))
 					return
 				}
-				if m.Subject == sm || m.Subject == cm {
+				if m.Subject == sm || m.Subject == cm || m.Subject == lm {
 					var payload struct{ Placement struct{ Preferred string } }
 					if err := json.Unmarshal(m.Data, &payload); err != nil || payload.Placement.Preferred != "target" {
 						t.Errorf("迁移目标错误：%s", m.Data)

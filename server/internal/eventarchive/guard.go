@@ -446,15 +446,16 @@ func topTermSource(terms []GuardTerm, effective time.Duration) string {
 //	temporal_detections          | 清（现行为）| 按锚点删。已出告警的检测锚点在 PinnedIDs 里（WHERE alert_id IS NOT NULL），事件被 pin 保留、检测行不会被删；能被删到的只有被抑制（alert_id NULL）的检测，与 retire 同口径 | api/temporal_rules.go、ingest 告警关联
 //	identity_observations        | 清（现行为）| 只由 agent+3002+Windows 登录写入（identity/postgres.go ObserveWindows），**默认口径 4001/4003 不产生行（no-op）**。注意它的读者 JOIN events（api/identity.go 等），事件移出热表后行会从联查结果里消失——扩口径到 3002 前必须重新评审 | api/identity*.go（多数 JOIN events）
 //	identity_local_snapshots     | 清（现行为）| 只由 agent+5001+Linux 清单写入（identity/linux_accounts_postgres.go），**默认口径 4001/4003 不产生行（no-op）**；读者同样 JOIN events，扩口径到 5001 前重新评审 | api/local_accounts.go、identity/graph.go
+//	connector_event_alerts       | **不清**    | 连接器事件到告警的对应，告警还在就仍然成立；事件恢复回热表后要靠它查回告警。告警删除时外键级联清理 | integration/events.go
 //
 // 结论：默认归档口径（4001/4003）下，identity_* 与 temporal_matches 对 swap 是 no-op；
 // 真正会被删且需要保护的是 temporal_evaluation_gaps。T17/T18 的测试逐表断言本表。
 
 // swapDerivedSkip 是 swap 注入 eventpart.RewriteHooks.DerivedSkip 的口径：
-// 只跳过 temporal_evaluation_gaps（诊断记录，见上表），其余按 derived 清单照旧清理。
+// 只跳过 temporal_evaluation_gaps 与 connector_event_alerts（见上表），其余按 derived 清单照旧清理。
 // retire 不走这里，但 retire 的差集清理同样只覆盖仍留在日分区里的事件——已被 swap
 // 移出热表的事件的 gap 两条路径（retire 差集、逐行删除触发器）都看不到，由 janitor
 // 按 created_at 诊断保留期清理（R6）。
 func swapDerivedSkip(table string) bool {
-	return table == "temporal_evaluation_gaps"
+	return table == "temporal_evaluation_gaps" || table == "connector_event_alerts"
 }

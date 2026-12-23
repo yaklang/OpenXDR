@@ -2,7 +2,6 @@ package grpcsvc
 
 import (
 	"encoding/json"
-	"strings"
 
 	"openxdr/server/internal/redact"
 )
@@ -16,30 +15,10 @@ func sanitizeRawJSON(raw json.RawMessage) json.RawMessage {
 	if json.Unmarshal(raw, &v) != nil {
 		return json.RawMessage("{}")
 	}
-	v = clean(v)
+	v = redact.Clean(v)
 	out, err := json.Marshal(v)
 	if err != nil {
 		return json.RawMessage("{}")
 	}
 	return out
-}
-
-// 递归遍历解码后的 JSON 值，逐个清洗字符串。
-func clean(v any) any {
-	switch t := v.(type) {
-	case string:
-		return redact.String(strings.ReplaceAll(t, "\x00", ""))
-	case map[string]any:
-		for k, val := range t {
-			t[k] = clean(val)
-		}
-		return t
-	case []any:
-		for i, val := range t {
-			t[i] = clean(val)
-		}
-		return t
-	default:
-		return v
-	}
 }

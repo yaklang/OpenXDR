@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -42,6 +43,8 @@ type integrationRow struct {
 	integrationInput
 	PermissionVersion int64     `json:"permissionVersion"`
 	CreatedAt         time.Time `json:"createdAt"`
+	// GroupsLocked 写过或能写事件，授权组不能再改
+	GroupsLocked bool `json:"groupsLocked"`
 }
 type integrationTokenRow struct {
 	ID             uuid.UUID  `json:"id"`
@@ -86,6 +89,24 @@ func integrationID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, err == nil
 }
 
+// connectorGroupLocked 当前含 events:write 或签发过该 scope 令牌的集成终身绑定原授权组，
+// 防止重发或历史数据串组。吊销的令牌仍留在表里，写过事件的集成必然签发过，不必去翻事件表。
+func connectorGroupLocked(ctx context.Context, tx *ent.Tx, row *ent.Integration) (bool, error) {
+	if slices.Contains(row.Scopes, "events:write") {
+		return true, nil
+	}
+	tokens, err := tx.IntegrationToken.Query().Where(integrationtoken.IntegrationIDEQ(row.ID)).All(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, tok := range tokens {
+		if slices.Contains(tok.Scopes, "events:write") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Integrations 管理端只接受浏览器管理员，不与机器认证共享身份。
 // vault 为空表示没配 HOST_CREDENTIAL_KEY：集成 API 不可用，不签发 Token 也不建订阅。
 func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi.OutboundAllow) http.Handler {
@@ -105,13 +126,21 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		for _, g := range grants {
 			by[g.IntegrationID] = append(by[g.IntegrationID], g.GroupID)
 		}
+		tokens, err := db.IntegrationToken.Query().Select(integrationtoken.FieldIntegrationID, integrationtoken.FieldScopes).All(r.Context())
+		if integrationFailure(w, err) {
+			return
+		}
+		writes := map[uuid.UUID]bool{}
+		for _, tok := range tokens {
+			writes[tok.IntegrationID] = writes[tok.IntegrationID] || slices.Contains(tok.Scopes, "events:write")
+		}
 		out := make([]integrationRow, 0, len(rows))
 		for _, i := range rows {
 			ids := by[i.ID]
 			if ids == nil {
 				ids = []uuid.UUID{}
 			}
-			out = append(out, integrationRow{i.ID, integrationInput{i.Name, i.Purpose, i.OwnerID, i.Enabled, i.Scopes, ids, i.ResolutionEnabled, i.AllowedResolutions, i.AllowMaliciousFalsePositive}, i.PermissionVersion, i.CreatedAt})
+			out = append(out, integrationRow{i.ID, integrationInput{i.Name, i.Purpose, i.OwnerID, i.Enabled, i.Scopes, ids, i.ResolutionEnabled, i.AllowedResolutions, i.AllowMaliciousFalsePositive}, i.PermissionVersion, i.CreatedAt, writes[i.ID] || slices.Contains(i.Scopes, "events:write")})
 		}
 		integrationapi.JSON(w, 200, out)
 	})
@@ -138,9 +167,9 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		}
 		slices.SortFunc(body.GroupIDs, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 		body.GroupIDs = slices.Compact(body.GroupIDs)
-		// Suricata 告警按集成的唯一授权组归属，多组时无从判断写入哪个组
-		if (slices.Contains(body.Scopes, "suricata:write") || slices.Contains(body.Scopes, "flows:write")) && len(body.GroupIDs) != 1 {
-			integrationapi.Error(w, 400, "invalid_argument", "告警与流量写入须恰好授权一个组")
+		// Suricata、流量与通用事件写入按集成的唯一授权组归属，多组时无从判断写入哪个组
+		if (slices.Contains(body.Scopes, "suricata:write") || slices.Contains(body.Scopes, "flows:write") || slices.Contains(body.Scopes, "events:write")) && len(body.GroupIDs) != 1 {
+			integrationapi.Error(w, 400, "invalid_argument", "事件、告警与流量写入须恰好授权一个组")
 			return
 		}
 		tx, err := db.Tx(r.Context())
@@ -168,9 +197,29 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 			if !ok {
 				return
 			}
-			_, err = tx.Integration.Query().Where(integration.IDEQ(id)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(r.Context())
+			existing, err := tx.Integration.Query().Where(integration.IDEQ(id)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(r.Context())
 			if integrationFailure(w, err) {
 				return
+			}
+			oldGrants, err := tx.IntegrationGroup.Query().Where(integrationgroup.IntegrationIDEQ(id)).All(r.Context())
+			if integrationFailure(w, err) {
+				return
+			}
+			oldGroups := make([]uuid.UUID, 0, len(oldGrants))
+			for _, g := range oldGrants {
+				oldGroups = append(oldGroups, g.GroupID)
+			}
+			slices.SortFunc(oldGroups, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+			oldGroups = slices.Compact(oldGroups)
+			if !slices.Equal(oldGroups, body.GroupIDs) {
+				locked, lockErr := connectorGroupLocked(r.Context(), tx, existing)
+				if integrationFailure(w, lockErr) {
+					return
+				}
+				if locked {
+					integrationapi.Error(w, 409, "conflict", "写入事件的集成终身绑定单个组，不能更改授权组，请新建集成")
+					return
+				}
 			}
 			row, err = tx.Integration.UpdateOneID(id).SetName(body.Name).SetPurpose(body.Purpose).SetOwnerID(body.OwnerID).SetEnabled(body.Enabled).SetScopes(body.Scopes).SetResolutionEnabled(body.ResolutionEnabled).SetAllowedResolutions(body.AllowedResolutions).SetAllowMaliciousFalsePositive(body.AllowMaliciousFalsePositive).AddPermissionVersion(1).Save(r.Context())
 		}
@@ -191,6 +240,10 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		if integrationFailure(w, err) {
 			return
 		}
+		locked, err := connectorGroupLocked(r.Context(), tx, row)
+		if integrationFailure(w, err) {
+			return
+		}
 		if integrationFailure(w, tx.Commit()) {
 			return
 		}
@@ -198,7 +251,7 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		if r.Method == http.MethodPost {
 			code = 201
 		}
-		integrationapi.JSON(w, code, integrationRow{row.ID, body, row.PermissionVersion, row.CreatedAt})
+		integrationapi.JSON(w, code, integrationRow{row.ID, body, row.PermissionVersion, row.CreatedAt, locked})
 	}
 	mux.HandleFunc("POST /api/system-integrations", save)
 	mux.HandleFunc("PUT /api/system-integrations/{id}", save)

@@ -20,6 +20,7 @@ import (
 	"openxdr/server/ent/verdictrevision"
 	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/incidentwork"
+	"openxdr/server/internal/review"
 )
 
 const (
@@ -163,8 +164,10 @@ func shouldTriggerEnrichment(inc *ent.Incident, sampledAlerts []*ent.Alert, verd
 }
 
 var (
-	enrichmentSem    = make(chan struct{}, maxConcurrentEnrichments)
-	activeEnrichRuns sync.Map // key: enrichmentSessionID -> struct{}
+	enrichmentSem = make(chan struct{}, maxConcurrentEnrichments)
+	// externalEnrichmentSem 只含连接器告警的事件单独一路，不占第一方深度增强的并发
+	externalEnrichmentSem = make(chan struct{}, 1)
+	activeEnrichRuns      sync.Map // key: enrichmentSessionID -> struct{}
 )
 
 // MaybeLaunchEnrichment 在 Fast Verdict 落库后非阻塞触发后台零拷贝 ForkSession 深度增强。
@@ -199,9 +202,13 @@ func (e *Engine) MaybeLaunchEnrichment(
 		if e.reuseEnrichment(parentCtx, inc, verdict, fingerprint) {
 			return
 		}
+		sem := enrichmentSem
+		if external, err := e.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.ExternalOnly()).Exist(parentCtx); err != nil || external {
+			sem = externalEnrichmentSem
+		}
 		select {
-		case enrichmentSem <- struct{}{}:
-			defer func() { <-enrichmentSem }()
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
 		case <-parentCtx.Done():
 			return
 		}
@@ -609,6 +616,10 @@ func (e *Engine) commitEnrichmentOutcome(
 		meta["budget"] = budget
 	}
 	merged["enrichment"] = meta
+	// 已落库结论的标记随 merged 保留，增强期间看到的在这里补上
+	if e.sawExternal() {
+		merged[externalField] = true
+	}
 
 	encoded, err := json.Marshal(merged)
 	if err != nil {

@@ -154,7 +154,8 @@ func classify(inc *ent.Incident, humanUsers map[string]bool) kind {
 		// 授权活动有期限而抑制是长期的：既不作为真实攻击阻断误报草案，也不计入误报数推动抑制草案
 		return ignored
 	case "open", "triaged":
-		if verdictOf(inc) == "benign" {
+		// 看过连接器内容得出的良性不算：外部文本能左右结论，不能再由它推出对第一方告警的抑制
+		if verdictOf(inc) == "benign" && !review.ExternalVerdict(inc.AiVerdict) {
 			return aiBenign
 		}
 		return pending
@@ -266,8 +267,10 @@ func (s *Stats) Sweep(ctx context.Context, now time.Time) (int, error) {
 	since := now.Add(-s.Window)
 	inWindow := alert.Or(alert.TsGTE(since), alert.LastTsGTE(since))
 	// 先不带事件体按（规则、主机）粗算，只有人工误报够数的才去读事件体按实体细算
+	// 连接器触发内置规则的误报不计：抑制按规则与主机生效，不能让外部提交的事件压掉第一方的同名告警
 	alerts, err := s.DB.Alert.Query().
-		Where(inWindow, alert.CommandIDIsNil(), alert.AssetIDNotNil(), alert.IncidentIDNotNil()).
+		Where(inWindow, alert.CommandIDIsNil(), alert.AssetIDNotNil(), alert.IncidentIDNotNil(),
+			review.OwnHits()).
 		WithIncident().All(ctx)
 	if err != nil {
 		return 0, err
@@ -302,7 +305,7 @@ func (s *Stats) Sweep(ctx context.Context, now time.Time) (int, error) {
 		})
 		for _, k := range keys {
 			hits, err := s.DB.Alert.Query().
-				Where(inWindow, alert.CommandIDIsNil(), alert.RuleIDEQ(k.rule), alert.AssetIDEQ(k.asset), alert.IncidentIDNotNil()).
+				Where(inWindow, alert.CommandIDIsNil(), alert.RuleIDEQ(k.rule), alert.AssetIDEQ(k.asset), alert.IncidentIDNotNil(), review.OwnHits()).
 				WithIncident().WithEvent().All(ctx)
 			if err != nil {
 				return created, err

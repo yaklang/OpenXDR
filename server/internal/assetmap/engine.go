@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log/slog"
-	"net/netip"
 	"strings"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/event"
 	"openxdr/server/internal/airuntime"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/graphqueue"
 	"openxdr/server/internal/triage"
 )
@@ -117,12 +117,13 @@ func (e *Engine) loadCursor(ctx context.Context) (time.Time, uuid.UUID) {
 
 // upsertLink 依赖边累加：同键的计数相加、时间取并集
 const upsertLink = `INSERT INTO asset_links
-  (id, src_ip, src_asset_id, dst_ip, dst_port, proto, process, count, first_seen, last_seen)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+  (id, src_ip, src_asset_id, dst_ip, dst_port, proto, process, count, first_seen, last_seen, external)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 ON CONFLICT (src_ip, dst_ip, dst_port, proto, process) DO UPDATE SET
   count = asset_links.count + EXCLUDED.count,
   first_seen = LEAST(asset_links.first_seen, EXCLUDED.first_seen),
   last_seen = GREATEST(asset_links.last_seen, EXCLUDED.last_seen),
+  external = asset_links.external AND EXCLUDED.external,
   src_asset_id = COALESCE(EXCLUDED.src_asset_id, asset_links.src_asset_id)`
 
 type linkKey struct {
@@ -136,6 +137,7 @@ type linkAgg struct {
 	srcAsset    *uuid.UUID
 	count       int64
 	first, last time.Time
+	external    bool // 全部来自第三方连接器
 }
 
 func (e *Engine) batch(ctx context.Context) (int, error) {
@@ -182,7 +184,7 @@ func (e *Engine) batch(ctx context.Context) (int, error) {
 	if err != nil || len(events) == 0 {
 		return 0, err
 	}
-	own, err := e.assetIPs(ctx)
+	assets, err := e.assets(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -190,13 +192,6 @@ func (e *Engine) batch(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	managed := map[netip.Addr]bool{}
-	for _, ips := range own {
-		for _, ip := range ips {
-			managed[ip] = true
-		}
-	}
-
 	links := map[linkKey]*linkAgg{}
 	type snapshot struct {
 		ts        time.Time
@@ -230,15 +225,16 @@ func (e *Engine) batch(ctx context.Context) (int, error) {
 			}
 			continue
 		}
-		k, srcAsset, ok := eventLink(ev, own, names, managed)
+		k, srcAsset, ok := eventLink(ev, assets, names)
 		if !ok {
 			continue
 		}
 		agg := links[k]
 		if agg == nil {
-			agg = &linkAgg{srcAsset: srcAsset, first: ev.Ts}
+			agg = &linkAgg{srcAsset: srcAsset, first: ev.Ts, external: true}
 			links[k] = agg
 		}
+		agg.external = agg.external && ev.Source == connector.Source
 		agg.count++
 		if ev.Ts.Before(agg.first) {
 			agg.first = ev.Ts
@@ -255,7 +251,7 @@ func (e *Engine) batch(ctx context.Context) (int, error) {
 	}
 	for k, a := range links {
 		if _, err := tx.ExecContext(ctx, upsertLink,
-			uuid.Must(uuid.NewV7()), k.srcIP, a.srcAsset, k.dstIP, k.port, k.proto, k.process, a.count, a.first, a.last); err != nil {
+			uuid.Must(uuid.NewV7()), k.srcIP, a.srcAsset, k.dstIP, k.port, k.proto, k.process, a.count, a.first, a.last, a.external); err != nil {
 			return 0, err
 		}
 	}
@@ -334,15 +330,15 @@ func batchWatermark(events []*ent.Event, curTs time.Time, curID uuid.UUID) (time
 	return maxTs, maxID, true
 }
 
-// assetIPs 资产登记的地址，判断连接是否发自宿主机本身
-func (e *Engine) assetIPs(ctx context.Context) (map[uuid.UUID][]netip.Addr, error) {
+// assets 资产登记的地址与分组，判断连接是否发自宿主机本身、对端是谁的
+func (e *Engine) assets(ctx context.Context) (*roster, error) {
 	assets, err := e.DB.Asset.Query().All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[uuid.UUID][]netip.Addr, len(assets))
+	out := newRoster()
 	for _, a := range assets {
-		out[a.ID] = parseIPs(a.IPAddrs)
+		out.add(a.ID, a.GroupID, parseIPs(a.IPAddrs))
 	}
 	return out, nil
 }

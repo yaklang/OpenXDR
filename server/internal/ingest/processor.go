@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +16,7 @@ import (
 	"openxdr/server/internal/authevents"
 	"openxdr/server/internal/automation"
 	"openxdr/server/internal/cmdorigin"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/eventarchive"
 	"openxdr/server/internal/eventpart"
 	"openxdr/server/internal/graphqueue"
@@ -68,7 +72,16 @@ CREATE TABLE IF NOT EXISTS lateral_evidence (
 );
 CREATE INDEX IF NOT EXISTS lateral_evidence_src_ts ON lateral_evidence(src_asset, ts);
 -- 受害方看到的来源地址：自主响应在受害主机上封锁的就是它，资产登记的地址里有 docker 网桥这类不能封的
-ALTER TABLE lateral_evidence ADD COLUMN IF NOT EXISTS src_ip text;`)
+ALTER TABLE lateral_evidence ADD COLUMN IF NOT EXISTS src_ip text;
+-- 连接器事件产出或折叠进了哪些告警，供集成按事件 ID 回查；告警的 event_id 只留首条
+CREATE TABLE IF NOT EXISTS connector_event_alerts (
+ event_id uuid NOT NULL,
+ alert_id uuid NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+ ts timestamptz NOT NULL,
+ PRIMARY KEY(event_id,alert_id)
+);
+CREATE INDEX IF NOT EXISTS connector_event_alerts_alert ON connector_event_alerts(alert_id);
+CREATE INDEX IF NOT EXISTS connector_event_alerts_ts ON connector_event_alerts(ts);`)
 	if err != nil {
 		return err
 	}
@@ -119,26 +132,27 @@ func (p *Processor) ProcessBatch(ctx context.Context, events []Envelope) (err er
 	if err := p.lockReferenceDays(ctx, tx, events, snapshot); err != nil {
 		return err
 	}
+	boundary, err := connectorBoundary(ctx, tx, events)
+	if err != nil {
+		return err
+	}
 	type result struct {
-		elapsed   time.Duration
-		duplicate bool
-		alerts    int
-		skipped   []string
+		elapsed      time.Duration
+		duplicate    bool
+		alerts       int
+		skipped      []string
+		omittedIntel int
 	}
 	results := make([]result, len(events))
 	for i, e := range events {
 		started := time.Now()
-		e, err = flowAsset(ctx, tx, e)
-		if err != nil {
-			return err
-		}
-		envelopes, external, err := suricataHit(ctx, tx, e)
+		envelopes, external, err := p.prepareEvents(ctx, tx, e, boundary)
 		if err != nil {
 			return err
 		}
 		results[i].duplicate = true
 		for _, item := range envelopes {
-			stored, n, skipped, err := p.store(ctx, tx, item, snapshot, external)
+			stored, n, skipped, err := p.store(ctx, tx, item, snapshot, external, &results[i].omittedIntel)
 			if err != nil {
 				return err
 			}
@@ -153,25 +167,53 @@ func (p *Processor) ProcessBatch(ctx context.Context, events []Envelope) (err er
 	}
 	// 仅提交成功才计入成功数。单事件耗时只算它自己的处理，不含等同批其他事件与提交——
 	// 否则批越大数越大，与「单事件处理耗时」的口径和告警阈值对不上；整批（含取锁与提交）另记一份。
-	if p.Metrics != nil {
-		if metrics, ok := p.Metrics.(interface{ Batch(int, time.Duration) }); ok {
-			metrics.Batch(len(events), time.Since(begun))
+	if metrics, ok := p.Metrics.(interface{ Batch(int, time.Duration) }); ok {
+		metrics.Batch(len(events), time.Since(begun))
+	}
+	for i, r := range results {
+		e := events[i]
+		if r.omittedIntel > 0 {
+			slog.Warn("连接器事件情报命中超限", "event", e.ID, "omitted", r.omittedIntel)
 		}
-		for i, e := range events {
-			r := results[i]
-			p.Metrics.Processed(e.Source, r.duplicate, r.alerts, r.elapsed)
-			if metrics, ok := p.Metrics.(interface{ TemporalSkipped(string) }); ok {
-				for _, reason := range r.skipped {
-					metrics.TemporalSkipped(reason)
-				}
+		if p.Metrics == nil {
+			continue
+		}
+		p.Metrics.Processed(e.Source, r.duplicate, r.alerts, r.elapsed)
+		for range r.omittedIntel {
+			p.Metrics.Failed("connector_intel_truncated")
+		}
+		if metrics, ok := p.Metrics.(interface{ TemporalSkipped(string) }); ok {
+			for _, reason := range r.skipped {
+				metrics.TemporalSkipped(reason)
 			}
 		}
 	}
 	return nil
 }
 
+// prepareEvents 在同一消费事务内复核归属。已归档的连接器事件不再派生告警。
+func (p *Processor) prepareEvents(ctx context.Context, tx *sql.Tx, e Envelope, boundary time.Time) ([]Envelope, *intel.Hit, error) {
+	if e.Connector != nil {
+		if !e.Timestamp.After(boundary) {
+			_, found, err := eventarchive.LocateTx(ctx, tx, e.ID)
+			if errors.Is(err, eventarchive.ErrLocatorIncomplete) {
+				p.archiveFailOpen("lookup", e.ID, eventarchive.ErrLocatorIncomplete)
+			} else if err != nil || found {
+				return nil, nil, err
+			}
+		}
+		item, hit, err := connectorHit(ctx, tx, e)
+		return []Envelope{item}, hit, err
+	}
+	e, err := flowAsset(ctx, tx, e)
+	if err != nil {
+		return nil, nil, err
+	}
+	return suricataHit(ctx, tx, e)
+}
+
 // store 在调用方事务内落一条事件并产出告警；事件已存在（重传）时返回 stored=false。
-func (p *Processor) store(ctx context.Context, tx *sql.Tx, e Envelope, snapshot *temporal.Snapshot, external *intel.Hit) (stored bool, alerts int, temporalSkipped []string, err error) {
+func (p *Processor) store(ctx context.Context, tx *sql.Tx, e Envelope, snapshot *temporal.Snapshot, external *intel.Hit, omittedIntel *int) (stored bool, alerts int, temporalSkipped []string, err error) {
 	// 同一身份的认证写入先串行，避免并发失败和成功都看不到对方未提交的事件。
 	if authEntity(e) {
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`,
@@ -199,7 +241,7 @@ func (p *Processor) store(ctx context.Context, tx *sql.Tx, e Envelope, snapshot 
 	//     已归档——数据不丢，也不会有第二种结果。
 	//   - 闸门边界有 60 秒缓存：刚归档/刚切走的时段最多 60 秒内仍可能被判成「不在归档」，
 	//     后果与接线前一样（重复入库 + 告警去重窗口吸收），不会反过来丢事件（见 CachedArchive）。
-	if p.archivedBefore(ctx, e) {
+	if e.Connector == nil && p.archivedBefore(ctx, e) {
 		return false, 0, nil, nil
 	}
 	// R1 引用生命周期锁已由 ProcessBatch 在事务开头按整批取齐（见 lockReferenceDays）。
@@ -216,8 +258,11 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 	if inserted, _ := result.RowsAffected(); inserted == 0 {
 		return false, 0, nil, nil
 	}
-	if err := graphqueue.Capture(ctx, tx, e.ID, e.Timestamp, e.ClassUID); err != nil {
-		return false, 0, nil, err
+	// 没认出资产的连接器流量推断不出依赖，不必排队
+	if e.Connector == nil || e.AssetID != nil {
+		if err := graphqueue.Capture(ctx, tx, e.ID, e.Timestamp, e.ClassUID); err != nil {
+			return false, 0, nil, err
+		}
 	}
 
 	if (e.ClassUID == 3002 || e.ClassUID == 100001) && e.AssetID != nil && *e.AssetID != uuid.Nil {
@@ -245,6 +290,7 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 	if json.Unmarshal(e.Raw, &raw) != nil {
 		raw = map[string]any{}
 	}
+	delete(raw, "unmapped")
 	sigma.WithActor(raw, e.Username)
 	var baseHits []*sigma.Rule
 	if snapshot != nil {
@@ -256,7 +302,8 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 		baseHits = p.Rules.Evaluate(e.ClassUID, e.AssetOS, raw)
 	}
 	var observation temporal.Observation
-	if snapshot != nil {
+	// 跨事件合成会混合不同信任来源，连接器只参与单事件检测。
+	if snapshot != nil && e.Connector == nil {
 		ids := snapshot.CandidateRules(e.ClassUID, e.AssetOS, raw, baseHits)
 		if len(ids) > 0 {
 			observation, err = snapshot.Observe(ctx, tx, e.ID, ids)
@@ -270,12 +317,17 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 	if overlay, ok := p.Rules.(*sigma.Overlay); ok && snapshot != nil {
 		baseHits = overlay.DropDisabled(baseHits)
 	}
-	hits := intel.Detections(baseHits, p.Intel.Match(raw, e.Timestamp))
+	iocs := p.Intel.Match(raw, e.Timestamp)
+	if e.Connector != nil && len(iocs) > connectorIntelLimit {
+		*omittedIntel = len(iocs) - connectorIntelLimit
+		iocs = topConnectorIntel(iocs)
+	}
+	hits := intel.Detections(baseHits, iocs)
 	if external != nil {
 		hits = append(hits, *external)
 	}
 	var from origin
-	if len(hits) > 0 {
+	if len(hits) > 0 && e.Connector == nil {
 		if from.command, err = cmdorigin.Of(ctx, tx, raw, e.AssetID, e.Timestamp); err != nil {
 			return false, 0, nil, err
 		}
@@ -307,6 +359,9 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 			alerts++
 		}
 		alerted = alerted || from.command == nil && (from.automation == nil && !from.healthcheck || hitFrom.watch)
+	}
+	if e.Connector != nil {
+		return true, alerts, nil, nil
 	}
 	n, err := p.authSequence(ctx, tx, e, authStatus(raw))
 	if err != nil {
@@ -391,7 +446,7 @@ func (p *Processor) upsertAlert(ctx context.Context, tx *sql.Tx, e Envelope, hit
 	var incStatus string
 	err := tx.QueryRowContext(ctx, `SELECT d.alert_id, d.first_ts, COALESCE(i.status, '')
 FROM alert_dedup_state d
-LEFT JOIN alerts a ON a.id = d.alert_id
+JOIN alerts a ON a.id = d.alert_id
 LEFT JOIN incidents i ON i.id = a.incident_id
 WHERE d.fingerprint=$1`, fingerprint).
 		Scan(&alertID, &first, &incStatus)
@@ -415,23 +470,33 @@ WHERE a.id=$1 AND i.id=a.incident_id AND (
 			return false, err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE alert_dedup_state SET last_ts=GREATEST(last_ts,$2) WHERE fingerprint=$1`, fingerprint, e.Timestamp)
-		return false, err
+		if err != nil {
+			return false, err
+		}
+		return false, linkConnector(ctx, tx, e, alertID)
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
 
+	var integration, group *uuid.UUID
+	if e.Connector != nil {
+		integration, group = &e.Connector.IntegrationID, &e.Connector.GroupID
+	}
 	alertID = uuid.Must(uuid.NewV7())
 	if _, err := tx.ExecContext(ctx, `INSERT INTO alerts
-  (id, ts, rule_id, severity, event_id, asset_id, count, last_ts, command_id, automation_id, automation_watch, healthcheck, detail)
-VALUES ($1,$2,$3,$4,$5,$6,1,$2,$7,$8,$9,$10,$11)`, alertID, e.Timestamp, hit.RuleID, hit.Severity, nullUUID(&e.ID), nullUUID(e.AssetID),
-		nullUUID(from.command), nullUUID(from.automation), from.watch, from.healthcheck, nullString(hit.Detail)); err != nil {
+  (id, ts, rule_id, severity, event_id, asset_id, count, last_ts, command_id, automation_id, automation_watch, healthcheck, detail, integration_id, group_id)
+VALUES ($1,$2,$3,$4,$5,$6,1,$2,$7,$8,$9,$10,$11,$12,$13)`, alertID, e.Timestamp, hit.RuleID, hit.Severity, nullUUID(&e.ID), nullUUID(e.AssetID),
+		nullUUID(from.command), nullUUID(from.automation), from.watch, from.healthcheck, nullString(hit.Detail), integration, group); err != nil {
 		return false, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO alert_dedup_state(fingerprint,alert_id,first_ts,last_ts)
 VALUES($1,$2,$3,$3) ON CONFLICT(fingerprint) DO UPDATE
 SET alert_id=EXCLUDED.alert_id, first_ts=EXCLUDED.first_ts, last_ts=EXCLUDED.last_ts`, fingerprint, alertID, e.Timestamp)
-	return true, err
+	if err != nil {
+		return false, err
+	}
+	return true, linkConnector(ctx, tx, e, alertID)
 }
 
 func authStatus(raw map[string]any) int {
@@ -454,7 +519,16 @@ func nullString(v string) any {
 }
 
 func alertFingerprint(e Envelope, hit intel.Hit, from origin) string {
-	fingerprint := hit.RuleID + "|" + e.PartitionKey + e.FingerprintSuffix
+	fingerprint := hit.RuleID + "|" + e.PartitionKey
+	if e.Connector != nil {
+		fingerprint += "|connector:" + e.Connector.IntegrationID.String()
+		if strings.HasPrefix(hit.RuleID, connector.RulePrefix) {
+			// 级别由来源逐条给出，高危不能折叠进先到的低危
+			fingerprint += e.FingerprintSuffix + "|" + strconv.Itoa(int(hit.Severity))
+		}
+		return fingerprint
+	}
+	fingerprint += e.FingerprintSuffix
 	if hit.RuleID == sigma.RuleBruteforceSuccess {
 		fingerprint += "|" + e.Username
 	}

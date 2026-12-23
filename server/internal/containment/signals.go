@@ -48,13 +48,14 @@ func SignalRules() []string {
 	return []string{RuleDatabaseShell, RuleContainerEscape, RuleReleaseAgent, RuleShellStdio}
 }
 
-// signalAlerts 快路径的信号：只认确定性的合成检测与高级别情报命中，不认 Sigma 规则与 AI 结论
+// signalAlerts 快路径的信号：只认确定性的合成检测与高级别情报命中，不认 Sigma 规则与 AI 结论，
+// 也不认第三方连接器提交的事件触发的告警
 func signalAlerts() predicate.Alert {
-	return alert.Or(
+	return alert.And(alert.IntegrationIDIsNil(), alert.Or(
 		alert.RuleIDIn(sigma.RuleLateralSpray, sigma.RuleBruteforceSuccess, RuleDatabaseShell,
 			RuleContainerEscape, RuleReleaseAgent, RuleShellStdio),
 		alert.And(alert.RuleIDHasPrefix("intel:"), alert.SeverityGTE(intelMinSeverity)),
-	)
+	))
 }
 
 func (e *Engine) planFor(ctx context.Context, al *ent.Alert) (plan, error) {
@@ -426,7 +427,7 @@ func (e *Engine) sourceContainers(ctx context.Context, src *ent.Asset, victims m
 		return nil, nil
 	}
 	rows, err := e.SQL.QueryContext(ctx, `SELECT DISTINCT raw->'container'->>'uid', COALESCE(raw->'container'->>'name','') FROM events
-WHERE asset_id=$1 AND class_uid=4001 AND ts>$2 AND ts<=$3 AND raw ? 'container'
+WHERE asset_id=$1 AND class_uid=4001 AND source<>'connector' AND ts>$2 AND ts<=$3 AND raw ? 'container'
   AND raw->'connection_info'->>'direction'='outbound' AND raw->'dst_endpoint'->>'ip' = ANY($4)
   AND raw->'container'->>'runtime' <> 'qemu' ORDER BY 1`, src.ID, from, to, ips)
 	if err != nil {
@@ -514,6 +515,9 @@ type eventDoc struct {
 		Name    string `json:"name"`
 		Runtime string `json:"runtime"`
 	} `json:"container"`
+	Metadata struct {
+		AssetRole string `json:"asset_role"`
+	} `json:"metadata"`
 }
 
 type fileInfo struct {

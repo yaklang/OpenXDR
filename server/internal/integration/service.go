@@ -20,6 +20,7 @@ import (
 	"openxdr/server/ent/integrationgroup"
 	"openxdr/server/ent/integrationtoken"
 	"openxdr/server/internal/audit"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/flowinput"
 	"openxdr/server/internal/suricata"
 )
@@ -28,7 +29,7 @@ import (
 var RateLimitedRequests = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "openxdr_integration_rate_limited_total", Help: "集成 API 被限流的请求数"}, []string{"kind"})
 
 var ReadScopes = []string{"assets:read", "incidents:read"}
-var AllowedScopes = []string{"assets:read", "incidents:read", "tickets:write", "incidents:resolve", "suricata:write", "flows:write", "intents:write"}
+var AllowedScopes = []string{"assets:read", "incidents:read", "tickets:write", "incidents:resolve", "suricata:write", "flows:write", "intents:write", "events:write"}
 
 func ValidScopes(scopes []string) bool {
 	if len(scopes) == 0 || len(scopes) > len(AllowedScopes) {
@@ -64,11 +65,25 @@ type Service struct {
 	CursorKey []byte
 	// Suricata 把通过认证的 EVE 告警写入持久事件队列；为空时该接口不可用
 	Suricata func(context.Context, suricata.Origin, suricata.Event) error
+	// Events 批量发布通过校验的通用连接器事件；为空时该接口不可用
+	Events func(context.Context, connector.Origin, []connector.Event) error
+	// ParseEvents 解析 NDJSON 连接器事件批；为空时默认使用 connector.ParseBatch
+	ParseEvents func(body []byte, received time.Time) ([]connector.Event, []connector.LineError, error)
+	// ConnectorEnabled 返回 CONNECTOR_INGEST_ENABLED 当前生效值；为空时按关闭处理
+	ConnectorEnabled func() bool
+	// ConnectorRateLimit 返回 CONNECTOR_EVENTS_PER_MINUTE 当前生效值；为空时按默认 30000 处理
+	ConnectorRateLimit func() int
+	// ConnectorBacklog 返回连接器通道待处理消息数；为空或返回 false 表示无队列（如单机直连）
+	ConnectorBacklog func() (uint64, bool)
+	// ConnectorBacklogLimit 连接器通道积压超过该值时 429 拒收连接器事件；为 0 时取 DefaultConnectorBacklogLimit
+	ConnectorBacklogLimit uint64
 	// Notify 运维意图登记的实时推送；为空时不推
 	Notify       func(ctx context.Context, title, body, path string) error
 	mu           sync.Mutex
 	buckets      map[uuid.UUID]bucket
 	writeBuckets map[uuid.UUID]bucket
+	eventBuckets map[uuid.UUID]bucket
+	now          func() time.Time
 }
 
 func (s *Service) allow(id uuid.UUID) bool {
@@ -145,6 +160,8 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /api/integration/v1/suricata/events", s.suricataEvents)
 	mux.HandleFunc("POST /api/integration/v1/flows/{source}/events", s.flowEvents)
 	mux.HandleFunc("POST /api/integration/v1/intents", s.intents)
+	mux.HandleFunc("POST /api/integration/v1/events", s.postEvents)
+	mux.HandleFunc("GET /api/integration/v1/events/{id}", s.getEvent)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { Error(w, 404, "not_found", "接口不存在") })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-ID", uuid.NewString())
@@ -204,6 +221,14 @@ func (s *Service) Handler() http.Handler {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/integration/v1/intents" {
 			needed = "intents:write"
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/integration/v1/events" {
+			needed = "events:write"
+		}
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/integration/v1/events/") {
+			if rest := strings.TrimPrefix(r.URL.Path, "/api/integration/v1/events/"); rest != "" && !strings.Contains(rest, "/") {
+				needed = "events:write"
+			}
+		}
 		if needed == "" {
 			Error(w, 404, "not_found", "接口不存在")
 			return
@@ -212,8 +237,8 @@ func (s *Service) Handler() http.Handler {
 			Error(w, 403, "forbidden", "缺少接口授权")
 			return
 		}
-		// 告警写入是持续数据流，由队列背压与报文上限约束，不走面向人工调用的限流
-		ingest := needed == "suricata:write" || needed == "flows:write"
+		// 告警与通用事件写入是持续数据流：suricata/flows 由队列背压约束，POST /events 单独按行数和字节数限流与背压，不走面向人工调用的请求数限流
+		ingest := needed == "suricata:write" || needed == "flows:write" || (needed == "events:write" && r.Method == http.MethodPost)
 		if !ingest && !s.allow(i.ID) {
 			RateLimitedRequests.WithLabelValues("all").Inc()
 			w.Header().Set("Retry-After", "1")

@@ -55,7 +55,7 @@ func TemporalRuleSnapshots(db *sql.DB) http.Handler {
  (SELECT COALESCE(jsonb_agg(k ORDER BY k),'[]'::jsonb) FROM jsonb_object_keys(CASE WHEN jsonb_typeof(s.document->'temporal')='object' THEN s.document->'temporal' END) k)
  FROM temporal_rule_snapshots s JOIN users u ON u.id=$1
  WHERE $2::uuid IS NULL OR EXISTS(SELECT 1 FROM temporal_detections d JOIN alerts a ON a.id=d.alert_id LEFT JOIN assets x ON x.id=a.asset_id
-  WHERE d.revision=s.revision AND d.alert_id=$2 AND (u.role='admin' OR EXISTS(SELECT 1 FROM group_members m WHERE m.user_id=u.id AND m.group_id=x.group_id)))
+  WHERE d.revision=s.revision AND d.alert_id=$2 AND (u.role='admin' OR EXISTS(SELECT 1 FROM group_members m WHERE m.user_id=u.id AND m.group_id=CASE WHEN a.asset_id IS NULL THEN a.group_id ELSE x.group_id END)))
  ORDER BY s.created_at DESC,s.revision DESC LIMIT $3`, u, alert, limit+1)
 		if err != nil {
 			http.Error(w, "读取时序规则版本失败", http.StatusInternalServerError)

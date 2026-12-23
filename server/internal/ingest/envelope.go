@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/flowinput"
 	"openxdr/server/internal/suricata"
 )
@@ -33,6 +34,7 @@ type Envelope struct {
 	FingerprintSuffix string            `json:"fingerprint_suffix,omitempty"`
 	Raw               json.RawMessage   `json:"raw"`
 	Suricata          *suricata.Origin  `json:"suricata,omitempty"`
+	Connector         *connector.Origin `json:"connector,omitempty"`
 }
 
 func (e Envelope) Validate() error {
@@ -48,6 +50,12 @@ func (e Envelope) Validate() error {
 	}
 	if e.Source != "suricata" && e.Suricata != nil {
 		return fmt.Errorf("非 Suricata 事件不得携带其接入来源")
+	}
+	if e.Source == connector.Source && (e.Connector == nil || !e.Connector.Valid()) {
+		return fmt.Errorf("连接器信封缺少可信接入来源")
+	}
+	if e.Source != connector.Source && e.Connector != nil {
+		return fmt.Errorf("非连接器事件不得携带其接入来源")
 	}
 	if e.Version != EnvelopeVersion {
 		return fmt.Errorf("不支持的事件信封版本 %d", e.Version)

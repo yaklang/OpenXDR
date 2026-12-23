@@ -182,6 +182,34 @@ func (_c *AlertCreate) SetNillableDetail(v *string) *AlertCreate {
 	return _c
 }
 
+// SetIntegrationID sets the "integration_id" field.
+func (_c *AlertCreate) SetIntegrationID(v uuid.UUID) *AlertCreate {
+	_c.mutation.SetIntegrationID(v)
+	return _c
+}
+
+// SetNillableIntegrationID sets the "integration_id" field if the given value is not nil.
+func (_c *AlertCreate) SetNillableIntegrationID(v *uuid.UUID) *AlertCreate {
+	if v != nil {
+		_c.SetIntegrationID(*v)
+	}
+	return _c
+}
+
+// SetGroupID sets the "group_id" field.
+func (_c *AlertCreate) SetGroupID(v uuid.UUID) *AlertCreate {
+	_c.mutation.SetGroupID(v)
+	return _c
+}
+
+// SetNillableGroupID sets the "group_id" field if the given value is not nil.
+func (_c *AlertCreate) SetNillableGroupID(v *uuid.UUID) *AlertCreate {
+	if v != nil {
+		_c.SetGroupID(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *AlertCreate) SetID(v uuid.UUID) *AlertCreate {
 	_c.mutation.SetID(v)
@@ -358,6 +386,14 @@ func (_c *AlertCreate) createSpec() (*Alert, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Detail(); ok {
 		_spec.SetField(alert.FieldDetail, field.TypeString, value)
 		_node.Detail = &value
+	}
+	if value, ok := _c.mutation.IntegrationID(); ok {
+		_spec.SetField(alert.FieldIntegrationID, field.TypeUUID, value)
+		_node.IntegrationID = &value
+	}
+	if value, ok := _c.mutation.GroupID(); ok {
+		_spec.SetField(alert.FieldGroupID, field.TypeUUID, value)
+		_node.GroupID = &value
 	}
 	if nodes := _c.mutation.EventIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{

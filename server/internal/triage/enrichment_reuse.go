@@ -21,6 +21,7 @@ import (
 	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/automation"
 	"openxdr/server/internal/incidentwork"
+	"openxdr/server/internal/review"
 	"openxdr/server/internal/sigma"
 )
 
@@ -198,6 +199,9 @@ func (e *Engine) carryEnrichment(ctx context.Context, base *ent.Incident, last *
 	merged := normalizeJSONMap(inc.AiVerdict)
 	meta["reused"] = true
 	merged["enrichment"] = meta
+	if review.ExternalVerdict(last.VerdictJSON) {
+		merged[externalField] = true
+	}
 	merged["summary"] = strings.TrimSpace(strVal(merged["summary"])) + fmt.Sprintf(
 		"\n\n【深度增强核查】（沿用 %s 的核查，此后证据没有实质变化；证据编号以那次会话为准）%s",
 		last.CreatedAt.In(DisplayLocation).Format("2006-01-02 15:04"), strVal(meta["summary_addendum"]))

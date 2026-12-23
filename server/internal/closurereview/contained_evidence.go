@@ -16,6 +16,7 @@ import (
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/internal/audit"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/suppress"
 )
@@ -157,6 +158,7 @@ func hasMatchingEvidence(ctx context.Context, db *ent.Client, assets []uuid.UUID
 	}
 	return db.Event.Query().Where(
 		event.AssetIDIn(assets...),
+		event.SourceNEQ(connector.Source),
 		event.TsGT(since),
 		buildEntityPredicate(entities),
 	).Exist(ctx)
@@ -187,6 +189,7 @@ func quietEvidence(ctx context.Context, db *ent.Client, assets []uuid.UUID, anch
 }
 
 // ReopenContained 在关联事务中检查最近 7 天内自动遏制结案后的新增告警或匹配实体的新证据；人工终态不受影响。
+// 连接器自报的告警与事件不算：它们另建事件，不能把已结案的第一方事件翻出来。
 func ReopenContained(ctx context.Context, tx *ent.Tx) error {
 	return reopenContainedAt(ctx, tx, time.Now())
 }
@@ -207,7 +210,7 @@ func reopenContainedAt(ctx context.Context, tx *ent.Tx, now time.Time) error {
 		if inc.ResolvedAt == nil {
 			continue
 		}
-		alerts, err := db.Alert.Query().Where(alert.IncidentIDEQ(inc.ID)).WithEvent().All(ctx)
+		alerts, err := db.Alert.Query().Where(alert.IncidentIDEQ(inc.ID), alert.IntegrationIDIsNil()).WithEvent().All(ctx)
 		if err != nil {
 			return err
 		}
@@ -239,7 +242,7 @@ func reopenContainedAt(ctx context.Context, tx *ent.Tx, now time.Time) error {
 		if len(assets) == 0 {
 			continue
 		}
-		noisy, err := db.Alert.Query().Where(alert.AssetIDIn(assets...), alert.Or(alert.TsGT(*inc.ResolvedAt), alert.LastTsGT(*inc.ResolvedAt))).Exist(ctx)
+		noisy, err := db.Alert.Query().Where(alert.AssetIDIn(assets...), alert.IntegrationIDIsNil(), alert.Or(alert.TsGT(*inc.ResolvedAt), alert.LastTsGT(*inc.ResolvedAt))).Exist(ctx)
 		if err != nil {
 			return err
 		}

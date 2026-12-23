@@ -52,7 +52,7 @@ server/internal/telemetry/upload
    GET    /healthz
 ```
 
-单活上传：`cluster.RunLeader(ctx, db, "telemetry-upload", svc.Run)`（`server/internal/cluster/leader.go:38`），`leaderLeases` 由 34 增为 35（`server/main.go:444`、`server/pool_test.go:10-17` 会核对）。任一节点保存同意后，持有租约的节点在下一轮（≤10 分钟）或用户点「立即上传」时发出。
+单活上传：`cluster.RunLeader(ctx, db, "telemetry-upload", svc.Run)`（`server/internal/cluster/leader.go:38`），`leaderLeases` 由 34 增为 35（`server/main.go:445`、`server/pool_test.go:10-17` 会核对）。任一节点保存同意后，持有租约的节点在下一轮（≤10 分钟）或用户点「立即上传」时发出。
 
 ## 3. 同意与设置
 
@@ -116,7 +116,7 @@ server/internal/telemetry/upload
 | `server.build` | `release` \| `dev` | version 非空且非 `dev` 即 `release` |
 | `server.commit` | string | `debug.ReadBuildInfo()` 的 `vcs.revision` 短提交；无则 `""` |
 | `server.goVersion` / `os` / `arch` | string | `runtime.Version()` / `GOOS` / `GOARCH` |
-| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:365`） |
+| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:366`） |
 | `server.deployment.queueShards` | int | `QUEUE_SHARDS`（默认 32） |
 | `consent.version` | int | `consentVersion` |
 | `consent.tiers` | string[] | 本次载荷包含的层（按七层固定顺序） |
@@ -164,7 +164,7 @@ server/internal/telemetry/upload
 | `day` | date | |
 | `events` | `B_count` | 昨日 `events` 估算/计数 |
 | `eventsByClass` | map[class_uid]`B_count` | 11 类：`1001,1005,1007,2004,3002,4001,4003,5001,5020,201002,100001`（`documentation/01-overview/events.md:28-43`） |
-| `eventsBySource` | map[source]`B_count` | `agent,sensor,syslog,suricata,ntopng,nprobe` |
+| `eventsBySource` | map[source]`B_count` | `agent,sensor,syslog,suricata,ntopng,nprobe,connector` |
 | `alertsRaw` / `alertsDedup` | `B_count` | `alerts` 行数 / `sum(count)`（按 `ts` 落昨日） |
 | `incidentsCreated` | `B_count` | `incidents.created_at` 在昨日 |
 | `incidentsClosed` / `incidentsFalsePositive` / `incidentsAuthorized` / `incidentsOpenAtEnd` | `B_count` | `resolved_at` 在昨日按 `status` 计数；`incidentsOpenAtEnd` 为昨日结束仍 `open/triaged` 的累计 |
@@ -175,8 +175,8 @@ server/internal/telemetry/upload
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `day` | date | |
-| `ruleId` | string | 内置/合成/时序/Suricata 原样（UUID、`xdr:*`、`temporal:*`、`suricata:<gid>:<sid>`）；自定义规则 `custom:<hmac16>`；情报规则 `intel:ip` / `intel:domain` / `intel:hash`（去掉 IOC 值） |
-| `ruleKind` | `builtin`\|`custom`\|`synthetic`\|`temporal`\|`intel`\|`suricata` | |
+| `ruleId` | string | 内置/合成/时序/Suricata 原样（UUID、`xdr:*`、`temporal:*`、`suricata:<gid>:<sid>`）；自定义规则与连接器检测 `custom:<hmac16>`；情报规则 `intel:ip` / `intel:domain` / `intel:hash`（去掉 IOC 值） |
+| `ruleKind` | `builtin`\|`custom`\|`synthetic`\|`temporal`\|`intel`\|`suricata`\|`connector` | |
 | `severity` | 1–5 | |
 | `alertsRaw` / `alertsDedup` / `suppressedHits` | `B_count` | 告警行数 / `sum(count)` / 被生效抑制挡下的命中（无直接计数时为 `"0"`） |
 | `closedMalicious` / `closedFalsePositive` / `closedAuthorized` / `closedBenignAuto` | `B_count` | 关联到该规则告警的昨日结案：`closed` 且 `resolved_by<>system` / `false_positive` 且 `resolved_by<>system` / `authorized` / `false_positive` 且 `resolved_by=system` |
@@ -187,7 +187,7 @@ server/internal/telemetry/upload
 |---|---|---|
 | `day`, `model`（原样）, `trigger` | `initial,reopened,urgent,evidence,capability_upgrade_v5,autonomy_followup` | `triage_runs.trigger`（`server/internal/triage/runs.go:162-190`） |
 | `status` | `succeeded`\|`failed`\|`interrupted`（`running` 不计） | `triage_runs.status` |
-| `errorCode` | `""` 或 `lease_replaced,inference_timeout,inference_unreachable,canceled,timeout,context,model_or_verdict,persist` 或 `other` | `triage_runs.error_code`（`server/internal/triage/runs.go:257-280`、`server/internal/triage/engine.go:374-418`） |
+| `errorCode` | `""` 或 `lease_replaced,inference_timeout,inference_unreachable,canceled,timeout,context,model_or_verdict,persist` 或 `other` | `triage_runs.error_code`（`server/internal/triage/runs.go:257-280`、`server/internal/triage/engine.go:426-470`） |
 | `runs` | `B_count` | 组内行数 |
 | `durationMsP50` / `durationMsP95` / `modelMsP95` / `toolMsP95` | `B_ms` | 组内 `duration_ms`/`model_ms`/`tool_ms` 分位（`percentile_cont`） |
 | `modelCalls` / `toolCalls` / `toolErrors` / `validationBounces` / `delegationCount` | `B_count`（组内均值） | |

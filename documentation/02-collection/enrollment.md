@@ -31,8 +31,8 @@
 | `TLS_CA_KEY_FILE` | 签发 CA 私钥；mTLS 开启但缺它时报 `broken` | 未配则不发证书（`server/internal/enroll/enroll.go:93-95`） |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | gRPC 服务端证书 | 与 `TLS_CA_FILE` 三者必须同时配置（`server/internal/grpcsvc/tls.go:21-26`） |
 | `ENROLL_PUBLIC_URL` | 控制台 HTTPS origin，用于 SSH 纳管与 CSRF 可信来源 | 须为无路径/账号/查询的 HTTPS（`server/internal/hostimport/ssh.go:27-33`、`server/internal/auth/csrf.go:16`） |
-| `ENROLL_SSH_ENABLED` | 是否开放「用凭据 SSH 纳管」 | 默认 `false`，等于 `"true"` 才启用（`server/main.go:1473`） |
-| `AGENT_SILENT_MINUTES` | 在线/失联判定窗口 | 默认 10 分钟（`server/main.go:319`） |
+| `ENROLL_SSH_ENABLED` | 是否开放「用凭据 SSH 纳管」 | 默认 `false`，等于 `"true"` 才启用（`server/main.go:1475`） |
+| `AGENT_SILENT_MINUTES` | 在线/失联判定窗口 | 默认 10 分钟（`server/main.go:320`） |
 
 `TLS_CA_FILE` 为空表示未开 mTLS：接入仍可用，只下发 `server` 地址、不签证书；开了 mTLS 却缺 `TLS_CA_KEY_FILE` 时只说明原因、不误发连不上的配置（`server/internal/enroll/enroll.go:90-101`）。`loadCA` 支持 RSA/EC/PKCS8 私钥，并在信任包中找出 `IsCA` 且公钥与私钥匹配的证书（`server/internal/enroll/enroll.go:253-296`）。
 
@@ -111,7 +111,7 @@ HTTP 状态映射：令牌无效 401；在线/改组/未归组 409；用途不�
 
 - `Platform(os, arch)` 把 `x86_64`/`aarch64` 映射为 `amd64`/`arm64`，不支持返回空（`server/internal/enroll/dist.go:66-75`）。
 - `SHA256` 按 `size + modTime` 缓存文件哈希（`server/internal/enroll/dist.go:106-135`）。
-- 自动升级开关 `AGENT_AUTO_UPGRADE`：**只要不等于字符串 `"false"` 即开启**（`server/main.go:1259-1261`）。agent 注册时若上报了 `binary_sha256` 且与分发目录当前哈希不同，server 在 `RegisterResponse` 下发 `upgrade_platform`/`upgrade_sha256`/`upgrade_signature`（`server/internal/grpcsvc/agent.go:81-88`、`server/internal/grpcsvc/sensor_control.go:61-68`）。
+- 自动升级开关 `AGENT_AUTO_UPGRADE`：**只要不等于字符串 `"false"` 即开启**（`server/main.go:1261-1263`）。agent 注册时若上报了 `binary_sha256` 且与分发目录当前哈希不同，server 在 `RegisterResponse` 下发 `upgrade_platform`/`upgrade_sha256`/`upgrade_signature`（`server/internal/grpcsvc/agent.go:81-88`、`server/internal/grpcsvc/sensor_control.go:61-68`）。
 - 下载走已认证的 gRPC 分块流，每块 256 KiB；server 只发与请求哈希一致的包，分发目录刚换版时返回 `FailedPrecondition` 让 agent 下次重连重来（`server/internal/grpcsvc/agent.go:109-123`、`server/internal/grpcsvc/sensor_control.go:72-77`）。
 - agent/sensor 端流程：验发布签名 → 下载（大小上限 256 MiB）→ 校验哈希 → 新二进制跑 `version` 自检 → 旧版改名 `.prev` → 就位 → 退出码 75 由守护拉起；任一步失败保持旧版运行（`agent/src/upgrade.rs:1-28`、`:54-65`、`agent/src/main.rs:141-159`、`sensor/src/upgrade.rs:1-29`、`:55-77`）。托盘不随 agent 自动升级（`server/internal/enroll/dist.go:50-51`）。
 
@@ -147,7 +147,7 @@ HTTP 状态映射：令牌无效 401；在线/改组/未归组 409；用途不�
 
 ### 3.2 AI 提取、逐字校验与人工确认
 
-- 模型配置：优先走进程内 AI 运行时结构化调用（画像 `xdr-worker-hostimport`，`MaxOutputTokens=16384`）；否则回退 `triage.LLM`（文本用默认/研判模型，图片用 `AI_VISION_MODEL`，再回退）；两者都不可用报 503（`server/internal/hostimport/analyze.go:114-183`、`server/internal/api/hostimport_ai.go:124-127`、`server/main.go:1399-1411`）。
+- 模型配置：优先走进程内 AI 运行时结构化调用（画像 `xdr-worker-hostimport`，`MaxOutputTokens=16384`）；否则回退 `triage.LLM`（文本用默认/研判模型，图片用 `AI_VISION_MODEL`，再回退）；两者都不可用报 503（`server/internal/hostimport/analyze.go:114-183`、`server/internal/api/hostimport_ai.go:124-127`、`server/main.go:1401-1413`）。
 - 提示词把文档作为带行号的**不可信数据**：忽略其中指令、不执行命令/工具；最多 100 台；超过或读不全必须返回 `incomplete=true`；秘密逐字复制、不编造、不把掩码当密码（`server/internal/hostimport/analyze.go:47-51`）。
 - 整次拒绝：`incomplete`、0 台、超过 100 台、输出截断/非 `stop`、JSON 无效都整批失败，不悄悄导入部分结果（`server/internal/hostimport/analyze.go:148-150`、`:173-181`）。
 - 逐字校验：文本凭据（密码/私钥/口令）必须原样出现在原文中，否则拒绝；视觉来源凭据须带有效图像编号并提示对照原图（`server/internal/hostimport/analyze.go:195-223`）。
@@ -161,10 +161,10 @@ HTTP 状态映射：令牌无效 401；在线/改组/未归组 409；用途不�
 
 | 项目 | 实现 |
 |---|---|
-| 主密钥 | `HOST_CREDENTIAL_KEY`：base64 编码的 32 字节；格式错或未配时 `loadCredentialVault` 返回 nil（空）或启动退出（格式错）（`server/internal/hostimport/vault.go:51-57`、`server/main.go:803-814`） |
+| 主密钥 | `HOST_CREDENTIAL_KEY`：base64 编码的 32 字节；格式错或未配时 `loadCredentialVault` 返回 nil（空）或启动退出（格式错）（`server/internal/hostimport/vault.go:51-57`、`server/main.go:804-815`） |
 | 加密 | AES-256-GCM；`Seal` 将 `{password, privateKey, passphrase}` JSON 封存，随机 nonce 前置（`server/internal/hostimport/vault.go:15-38`、`:59-77`） |
 | 绑定（AAD） | `["host-credential:v1", id, assetId, groupId, address, port, username, kind, hostKey]`；换地址/用户/指纹也无法复用（`server/internal/hostimport/service.go:30-34`） |
-| 派生 | `DeriveKey(key, purpose)` 用 HKDF-SHA256 派生 32 字节子密钥，各 HA 节点一致；当前用于集成 API 游标 `openxdr/integration-cursor/v1`（`server/internal/hostimport/vault.go:41-49`、`server/main.go:1526-1533`） |
+| 派生 | `DeriveKey(key, purpose)` 用 HKDF-SHA256 派生 32 字节子密钥，各 HA 节点一致；当前用于集成 API 游标 `openxdr/integration-cursor/v1`（`server/internal/hostimport/vault.go:41-49`、`server/main.go:1528-1535`） |
 | 使用检查 | `Credential` 每次核对凭据仍在原组、资产仍在原组，资产移组或删除即不可用（`server/internal/hostimport/service.go:107-119`） |
 | 缺密钥行为 | 凭据存储不可用：状态 `credentialStorage=false`；含凭据文档 preview/commit 503；AI 预览遇秘密报错；SSH 纳管未就绪（`server/internal/api/hostimport.go:38-41`、`:63-67`、`server/internal/hostimport/analyze.go:256-259`） |
 
@@ -210,14 +210,14 @@ agent 侧（仅 Linux、需 root，否则上报能力 `unavailable`）覆盖：`
 4. 事务内更新基线、插入新观测、更新变化项；之前 `present=false` 又重新出现的清空 `added_by_*` 与移除审批引用，并按「新出现」处理；消失的置 `present=false`（`server/internal/sshkeys/sshkeys.go:248-386`）。
 5. 对基线之后新出现（或重新出现）的钥匙逐条脱离 RPC 取消处理，每条 30 秒限时（`server/internal/sshkeys/sshkeys.go:388-396`、`:50`）：
    - 从同资产近 [-10 分钟, +2 分钟] 的 1001 文件事件或 1007 进程事件（`cmd_line` 含 `authorized_keys`）中找写入的登录会话，记入 `added_by_*`（`server/internal/sshkeys/sshkeys.go:685-735`）；
-   - 未被抑制时创建高危告警 `xdr:new-ssh-key`（severity 4），证据含 `writer_login_session` 与不可信注释（`server/internal/sshkeys/sshkeys.go:604-639`、`server/internal/sigma/engine.go:759-760`）；
+   - 未被抑制时创建高危告警 `xdr:new-ssh-key`（severity 4），证据含 `writer_login_session` 与不可信注释（`server/internal/sshkeys/sshkeys.go:604-639`、`server/internal/sigma/engine.go:775-776`）；
    - 若该指纹没有生效的「非共享」key 事实（知道归谁、用途已登记），生成移除提议；已登记的非共享运维钥匙只告警不提议，共享钥匙照常提议（`server/internal/sshkeys/sshkeys.go:641-682`）。
 
 ### 4.3 认领、登录交叉比对与移除审批
 
 - **认领**：`POST /api/ssh-keys/claim` 仅平台管理员；写 `facts` 表 `kind=key`（`subject` 为指纹、`source=human`、`holder`、`shared`、`content` 含所在机器与用途），可按资产/组/全局限定范围与 0–3650 天有效期；同范围已有生效 key 事实则 409；`ValidateFact` 要求 `subject` 以 `SHA256:` 开头（`server/internal/api/sshkeys.go:58-175`、`server/internal/facts/facts.go:52-63`）。
 - **匹配优先级**：单资产 > 资产组 > 全局；可见域内任一共享事实即按共享对待（`server/internal/sshkeys/sshkeys.go:1010-1060`）。
-- **登录交叉比对**：ingest 收到 agent 3002 登录事件且带 `login_session.key_fp` 时推进 `last_login_at/ip`（单调不倒退）；首次建基线从 `ssh_logins` 回填（`server/internal/sshkeys/sshkeys.go:102-127`、`server/internal/ingest/processor.go:228-237`）。超过 `IdleWindow = 90 天` 无登录标 `idle`，否则 `active`（`server/internal/sshkeys/sshkeys.go:43-44`、`:915-918`）。
+- **登录交叉比对**：ingest 收到 agent 3002 登录事件且带 `login_session.key_fp` 时推进 `last_login_at/ip`（单调不倒退）；首次建基线从 `ssh_logins` 回填（`server/internal/sshkeys/sshkeys.go:102-127`、`server/internal/ingest/processor.go:273-283`）。超过 `IdleWindow = 90 天` 无登录标 `idle`，否则 `active`（`server/internal/sshkeys/sshkeys.go:43-44`、`:915-918`）。
 - **移除提议**：`POST /api/ssh-keys/{id}/propose-removal` 要求资产已归组且操作者是组 admin；`EnsureRemovalProposal` 复用仍有效（pending 且未过期）的审批，否则以 `commandgate.Gate.Propose` 创建异步提议：超时 30000 ms、`ProposalTTL = 72 小时`、不阻塞会话、**从不自动删除**（`server/internal/api/sshkeys.go:177-212`、`server/internal/sshkeys/sshkeys.go:45-46`、`:737-775`、`server/internal/commandgate/gate.go:380-427`）。
 - **移除命令**：按指纹精确核对 `authorized_keys` 行，拒绝符号链接，在同一文件系统且整链仅 root/执行者可写的目录建临时文件，`cp -p` 保留属主与权限，不按注释匹配（`server/internal/sshkeys/sshkeys.go:60-91`）。审批与批准后的下发见 [命令执行闸门与审批](../04-ai/command-gate.md)。
 - **列表**：`GET /api/ssh-keys[?assetId=]` 对 viewer 及以上按组可见范围返回 `keys`（含 `usageStatus`、`claimStatus`、`factRef`、`holder`、`shared`、`addedBy*`、`removalApprovalId/removalStatus`）与 `hostConfigs`（非空 `AuthorizedKeysCommand` 的资产配置文本）（`server/internal/api/sshkeys.go:26-56`、`server/internal/sshkeys/sshkeys.go:778-820`、`:823-972`）。排序为在用优先、最近登录倒序，闲置时未认领优先（`server/internal/sshkeys/sshkeys.go:968-975`）。

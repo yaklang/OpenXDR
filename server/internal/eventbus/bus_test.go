@@ -80,7 +80,7 @@ func (p *badProcessor) Process(_ context.Context, e ingest.Envelope) error {
 func TestDropPoison(t *testing.T) {
 	nul := fmt.Errorf("插入事件: %w", &pgconn.PgError{Code: "22P05", Message: "unsupported Unicode escape sequence"})
 	down := fmt.Errorf("插入事件: %w", &pgconn.PgError{Code: "57P01", Message: "terminating connection"})
-	if !poison(nul) || poison(down) || poison(context.DeadlineExceeded) || poison(nil) {
+	if !poison(nul) || !poison(fmt.Errorf("还原: %w", ingest.ErrInvalid)) || poison(down) || poison(context.DeadlineExceeded) || poison(nil) {
 		t.Fatal("只有数据错误算坏数据")
 	}
 	events := []ingest.Envelope{env("a"), env("bad"), env("c")}

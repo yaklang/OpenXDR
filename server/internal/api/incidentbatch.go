@@ -21,6 +21,7 @@ import (
 	"openxdr/server/ent/incident"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/sigma"
 )
@@ -57,6 +58,11 @@ func verdictOf(raw json.RawMessage) string {
 		return v.Verdict
 	}
 	return "none"
+}
+
+// externalRule 外部产品自己的检测：规则目录里没有标题，用告警带来的
+func externalRule(id string) bool {
+	return strings.HasPrefix(id, "suricata:") || strings.HasPrefix(id, connector.RulePrefix)
 }
 
 // listIncidentGroups 待复核 / 未结案事件按规则 + 主机归并
@@ -98,11 +104,14 @@ func listIncidentGroups(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 			Count      int        `json:"count"`
 			Max        int16      `json:"max"`
 			Min        time.Time  `json:"min"`
+			Detail     *string    `json:"detail"`
 		}
 		err = db.Alert.Query().
 			Where(alert.IncidentIDIn(ids...)).
 			GroupBy(alert.FieldIncidentID, alert.FieldRuleID, alert.FieldAssetID).
-			Aggregate(ent.Count(), ent.Max(alert.FieldSeverity), ent.Min(alert.FieldTs)).
+			Aggregate(ent.Count(), ent.Max(alert.FieldSeverity), ent.Min(alert.FieldTs), func(s *sql.Selector) string {
+				return "(array_agg(" + s.C(alert.FieldDetail) + " ORDER BY " + s.C(alert.FieldSeverity) + " DESC, " + s.C(alert.FieldTs) + "))[1] AS detail"
+			}).
 			Scan(r.Context(), &rows)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -110,6 +119,7 @@ func listIncidentGroups(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 		}
 		type primary struct {
 			rule  string
+			title *string
 			asset *uuid.UUID
 			sev   int16
 			first time.Time
@@ -125,7 +135,7 @@ func listIncidentGroups(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 			}
 			p.count += row.Count
 			if row.Max > p.sev || row.Max == p.sev && row.Min.Before(p.first) {
-				p.rule, p.asset, p.sev, p.first = row.RuleID, row.AssetID, row.Max, row.Min
+				p.rule, p.title, p.asset, p.sev, p.first = row.RuleID, row.Detail, row.AssetID, row.Max, row.Min
 			}
 			if row.AssetID != nil {
 				assetIDs = append(assetIDs, *row.AssetID)
@@ -163,6 +173,8 @@ func listIncidentGroups(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 				g = &incidentGroup{Key: key, RuleID: p.rule, AssetID: p.asset, Verdicts: map[string]int{}, FirstAt: inc.CreatedAt, LastAt: inc.CreatedAt}
 				if title := rules.TitleOf(p.rule); title != "" {
 					g.RuleTitle = &title
+				} else if externalRule(p.rule) {
+					g.RuleTitle = p.title
 				}
 				if p.asset != nil {
 					if h, ok := hostOf[*p.asset]; ok {

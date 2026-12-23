@@ -16,6 +16,7 @@ import (
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/suppression"
+	"openxdr/server/internal/review"
 	"openxdr/server/internal/suppress"
 )
 
@@ -79,9 +80,9 @@ func (s *Service) suppress(ctx context.Context, session *ent.AgentSession, args 
 	if !inGroup {
 		return "", errors.New("主机不在本组")
 	}
-	// 只能抑制这台主机上真实命中过的规则（平台指令触发的不算，那些本来就不进事件），
+	// 只能抑制这台主机上真实命中过的规则（平台指令触发的不算，那些本来就不进事件；连接器事件碰上内置规则的也不算），
 	// 条件还要对得上其中至少一次命中的事件：写错字段或编造的值在这里就挡住
-	hits, err := s.DB.Alert.Query().Where(alert.AssetIDEQ(body.Host), alert.RuleIDEQ(body.RuleID), alert.CommandIDIsNil(),
+	hits, err := s.DB.Alert.Query().Where(alert.AssetIDEQ(body.Host), alert.RuleIDEQ(body.RuleID), alert.CommandIDIsNil(), review.OwnHits(),
 		alert.Or(alert.TsGT(time.Now().Add(-30*24*time.Hour)), alert.LastTsGT(time.Now().Add(-30*24*time.Hour)))).
 		Order(ent.Desc(alert.FieldTs)).Limit(100).WithEvent().All(ctx)
 	if err != nil {

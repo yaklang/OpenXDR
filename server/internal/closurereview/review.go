@@ -29,6 +29,7 @@ import (
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/schema"
 	"openxdr/server/internal/airuntime"
+	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/cmdorigin"
 	"openxdr/server/internal/commandgate"
@@ -36,6 +37,7 @@ import (
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/incidentwork"
 	"openxdr/server/internal/modelroute"
+	"openxdr/server/internal/review"
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/suppress"
 	"openxdr/server/internal/triage"
@@ -356,10 +358,12 @@ func scope(ctx context.Context, db *ent.Client, id, group uuid.UUID) ([]uuid.UUI
 	}
 	ids := []uuid.UUID{}
 	for _, a := range rows {
-		if a.Edges.Asset == nil || a.Edges.Asset.GroupID == nil || *a.Edges.Asset.GroupID != group {
+		if g := alertscope.Group(a); g == nil || *g != group {
 			return nil, ErrIneligible
 		}
-		ids = append(ids, *a.AssetID)
+		if a.AssetID != nil {
+			ids = append(ids, *a.AssetID)
+		}
 	}
 	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 	return slices.Compact(ids), nil
@@ -464,6 +468,18 @@ func loadWithRules(ctx context.Context, db *ent.Client, rules []*sigma.Rule, sif
 	inc, err := db.Incident.Get(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	// 连接器的内容是外部产品自报的，服务端没有可核验的来源链：哪条自动结案路径都不走，先于降噪判断。
+	// 还在等的（没研判完、有新证据）照旧等，不转人工
+	external, err := db.Incident.Query().Where(incident.IDEQ(id), review.External()).Exist(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if external {
+		if !systemReviewable(inc) {
+			return nil, ErrIneligible
+		}
+		return nil, stall("含第三方连接器提交的内容，未经平台核实，须人工确认后结案")
 	}
 	if containedEligible(inc) {
 		m, err := loadContained(ctx, db, inc)

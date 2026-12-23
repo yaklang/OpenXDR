@@ -39,5 +39,5 @@ func (TriageRun) Fields() []ent.Field {
 	}
 }
 func (TriageRun) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("incident_id", "started_at"), index.Fields("status", "started_at")}
+	return []ent.Index{index.Fields("incident_id", "started_at"), index.Fields("status", "started_at"), index.Fields("started_at")}
 }

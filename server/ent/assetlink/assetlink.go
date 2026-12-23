@@ -30,6 +30,8 @@ const (
 	FieldFirstSeen = "first_seen"
 	// FieldLastSeen holds the string denoting the last_seen field in the database.
 	FieldLastSeen = "last_seen"
+	// FieldExternal holds the string denoting the external field in the database.
+	FieldExternal = "external"
 	// Table holds the table name of the assetlink in the database.
 	Table = "asset_links"
 )
@@ -46,6 +48,7 @@ var Columns = []string{
 	FieldCount,
 	FieldFirstSeen,
 	FieldLastSeen,
+	FieldExternal,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -61,6 +64,8 @@ func ValidColumn(column string) bool {
 var (
 	// DefaultProcess holds the default value on creation for the "process" field.
 	DefaultProcess string
+	// DefaultExternal holds the default value on creation for the "external" field.
+	DefaultExternal bool
 	// DefaultID holds the default value on creation for the "id" field.
 	DefaultID func() uuid.UUID
 )
@@ -116,4 +121,9 @@ func ByFirstSeen(opts ...sql.OrderTermOption) OrderOption {
 // ByLastSeen orders the results by the last_seen field.
 func ByLastSeen(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLastSeen, opts...).ToFunc()
+}
+
+// ByExternal orders the results by the external field.
+func ByExternal(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldExternal, opts...).ToFunc()
 }

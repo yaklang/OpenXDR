@@ -50,11 +50,11 @@ AI：会话工具 verify_command
 
 ### 2.2 系统自动核验
 
-`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:500`）。启动时在 `migrateSchema` 中建表（`server/main.go:491`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:975`、`server/main.go:976`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:984`、`server/main.go:1005`、`server/internal/containment/containment.go:151`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
+`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:500`）。启动时在 `migrateSchema` 中建表（`server/main.go:492`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:977`、`server/main.go:978`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:986`、`server/main.go:1007`、`server/internal/containment/containment.go:151`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
 
 ### 2.3 AI 会话核验
 
-`verify_command` 是会话工具（`server/internal/agentchat/command_status.go:26`），在 `chatAllTools` 与 `taskAllTools` 中，但不在大组只读子巡检员的 `taskWorkerTools` 中（`server/internal/agentchat/solaris.go:78`、`server/internal/agentchat/solaris.go:112`、`server/internal/agentchat/solaris.go:163`）。工具只接受当前运行会话所属组的指令，服务端从会话派生 `source=ai`、`reviewer=ai:session:<id>` 与 `session_id`（`server/internal/agentchat/command_status.go:92`）。它不属于 `replaySafeTool`，任务租约会将 `RunReplaySafe` 置为 `false`（`server/internal/agentchat/task_lease.go:211`、`server/internal/agentchat/command_status_integration_test.go:68`）；已撤销的委托也会阻止它执行（`server/internal/agentchat/service.go:1109`）。
+`verify_command` 是会话工具（`server/internal/agentchat/command_status.go:26`），在 `chatAllTools` 与 `taskAllTools` 中，但不在大组只读子巡检员的 `taskWorkerTools` 中（`server/internal/agentchat/solaris.go:78`、`server/internal/agentchat/solaris.go:112`、`server/internal/agentchat/solaris.go:163`）。工具只接受当前运行会话所属组的指令，服务端从会话派生 `source=ai`、`reviewer=ai:session:<id>` 与 `session_id`（`server/internal/agentchat/command_status.go:92`）。它不属于 `replaySafeTool`，任务租约会将 `RunReplaySafe` 置为 `false`（`server/internal/agentchat/task_lease.go:211`、`server/internal/agentchat/command_status_integration_test.go:68`）；已撤销的委托也会阻止它执行（`server/internal/agentchat/service.go:1111`）。
 
 ## 3. 关键机制
 
@@ -87,7 +87,7 @@ OCSF 1007 的 `activity_id=1` 为进程启动、`2` 为进程退出（`agent/src
 
 ### 3.3 会话核验的身份与校验
 
-`RecordMachineVerification` 对 `source=ai` 额外校验：会话存在、`group_id` 与输入组一致、`status=running`、未 `cancel_requested_at`、`run_expires_at`/`run_deadline_at` 未过期；指令当前资产组必须存在且等于输入组（`server/internal/response/verification.go:278`、`server/internal/response/verification.go:313`）。`verify_command` 参数上限 16 KiB，未知字段与尾随 JSON 拒绝；返回 `verificationId`、`commandId`、`source`、`method`、`reviewer`、`commandStatus`、`outcome`（`server/internal/agentchat/command_status.go:79`、`server/internal/agentchat/command_status.go:107`）。数据库句柄优先用 `Service.SQL`（主程序传入 `db`，`server/main.go:1340`），否则按 `DATABASE_URL` 或 `INTEGRATION_DATABASE_URL` 临时打开 pgx（`server/internal/agentchat/command_status.go:118`）。
+`RecordMachineVerification` 对 `source=ai` 额外校验：会话存在、`group_id` 与输入组一致、`status=running`、未 `cancel_requested_at`、`run_expires_at`/`run_deadline_at` 未过期；指令当前资产组必须存在且等于输入组（`server/internal/response/verification.go:278`、`server/internal/response/verification.go:313`）。`verify_command` 参数上限 16 KiB，未知字段与尾随 JSON 拒绝；返回 `verificationId`、`commandId`、`source`、`method`、`reviewer`、`commandStatus`、`outcome`（`server/internal/agentchat/command_status.go:79`、`server/internal/agentchat/command_status.go:107`）。数据库句柄优先用 `Service.SQL`（主程序传入 `db`，`server/main.go:1342`），否则按 `DATABASE_URL` 或 `INTEGRATION_DATABASE_URL` 临时打开 pgx（`server/internal/agentchat/command_status.go:118`）。
 
 ### 3.4 证据快照
 
@@ -99,13 +99,13 @@ OCSF 1007 的 `activity_id=1` 为进程启动、`2` 为进程退出（`agent/src
 
 | 情形 | 行为 |
 |---|---|
-| `command_status` 查询 | 只读；输出 `stdout`/`stderr` 送入模型前各裁到 16 KiB（`modelOutputLimit`，`server/internal/agentchat/service.go:1297`），不评估效果、不批准重试 |
-| `exec` 正常终态 | 返回指令字段并附加相同的 `effect`/`retry` 标记；成功、失败或不支持都不等于效果复核（`server/internal/agentchat/service.go:1276`） |
-| `exec` 等待收到 `unknown` | 立即报错，带指令 ID、指向 `command_status`、禁止自动重试（`server/internal/agentchat/service.go:1264`） |
-| `exec` 等待超时或读库失败 | 错误保留指令 ID，指向 `command_status`，禁止自动重试（`server/internal/agentchat/service.go:1279`） |
+| `command_status` 查询 | 只读；输出 `stdout`/`stderr` 送入模型前各裁到 16 KiB（`modelOutputLimit`，`server/internal/agentchat/service.go:1299`），不评估效果、不批准重试 |
+| `exec` 正常终态 | 返回指令字段并附加相同的 `effect`/`retry` 标记；成功、失败或不支持都不等于效果复核（`server/internal/agentchat/service.go:1278`） |
+| `exec` 等待收到 `unknown` | 立即报错，带指令 ID、指向 `command_status`、禁止自动重试（`server/internal/agentchat/service.go:1266`） |
+| `exec` 等待超时或读库失败 | 错误保留指令 ID，指向 `command_status`，禁止自动重试（`server/internal/agentchat/service.go:1281`） |
 | 会话中断后的工具调用 | 补写“未取得完整结果；不代表动作没有执行；先核对已有指令记录和副作用，禁止自动重试”（`server/internal/agentchat/repair.go:9`） |
 
-`exec` 的默认等待超时为 60 秒（`timeout=0` 时），实际等待为 `timeout+15` 秒、每 250ms 轮询；模型看到的是裁剪后的副本，`commands` 表保留完整输出（`server/internal/agentchat/service.go:1255`、`server/internal/agentchat/service.go:1300`）。
+`exec` 的默认等待超时为 60 秒（`timeout=0` 时），实际等待为 `timeout+15` 秒、每 250ms 轮询；模型看到的是裁剪后的副本，`commands` 表保留完整输出（`server/internal/agentchat/service.go:1257`、`server/internal/agentchat/service.go:1302`）。
 
 ### 3.6 Agent 持久回执队列与独立 ACK
 
@@ -129,7 +129,7 @@ agent 在执行前先持久预留，执行后先落盘再上报，重启只补�
 
 ### 4.1 HTTP API
 
-路由在 `registerSQLRoutes` 注册并包在 `auth.Middleware` 内（`server/main.go:1453`、`server/main.go:1454`、`server/main.go:1455`、`server/main.go:427`），受会话认证与来源保护约束（`server/internal/auth/auth.go:176`、`server/internal/auth/csrf.go:14`）。
+路由在 `registerSQLRoutes` 注册并包在 `auth.Middleware` 内（`server/main.go:1455`、`server/main.go:1456`、`server/main.go:1457`、`server/main.go:428`），受会话认证与来源保护约束（`server/internal/auth/auth.go:176`、`server/internal/auth/csrf.go:14`）。
 
 | 方法与路径 | 行为 | 权限 | 主要响应/错误 |
 |---|---|---|---|
@@ -166,11 +166,11 @@ POST 请求体（`server/internal/api/command_verification.go:50`、`server/inte
 - 保存时禁用表单并显示进度；失败保留输入并提示刷新历史确认是否已保存（`web/src/components/CommandVerificationDrawer.tsx:58`、`web/src/components/CommandVerificationDrawer.tsx:81`）。
 - 历史按页展示（每页 10 条，前端分页），截断时显示提示；证据原文仅在展开时请求详情，分别展示下发后证据与下发前上下文；来源、方法、会话 ID、记录者与复核时指令状态分列显示（`web/src/components/CommandVerificationDrawer.tsx:99`、`web/src/components/CommandVerificationDrawer.tsx:101`、`web/src/components/CommandVerificationDrawer.tsx:113`）。
 - 查询 key 含用户/角色/组信息 `scope`，`gcTime: 0`，抽屉关闭即移除缓存；抽屉 key 含 `command.id:asset.groupId`，资产换组重建抽屉（`web/src/components/CommandVerificationDrawer.tsx:50`、`web/src/components/CommandVerificationDrawer.tsx:56`、`web/src/pages/AssetDetailPage.tsx:408`）。
-- 中文与英文文案成对维护（`web/src/i18n.tsx:243`、`web/src/i18n.tsx:3500`）；API 类型见 `web/src/api.ts:450`。
+- 中文与英文文案成对维护（`web/src/i18n.tsx:243`、`web/src/i18n.tsx:3510`）；API 类型见 `web/src/api.ts:450`。
 
 ## 5. 数据模型与存储
 
-`command_verifications` 由原生 SQL 创建，不在 `server/ent/schema/` 中；`EnsureVerificationSchema` 使用 `CREATE TABLE IF NOT EXISTS` 与 `ADD COLUMN IF NOT EXISTS` 幂等升级（`server/internal/response/verification.go:69`），并在启动迁移的 schema 锁内调用（`server/main.go:491`）。
+`command_verifications` 由原生 SQL 创建，不在 `server/ent/schema/` 中；`EnsureVerificationSchema` 使用 `CREATE TABLE IF NOT EXISTS` 与 `ADD COLUMN IF NOT EXISTS` 幂等升级（`server/internal/response/verification.go:69`），并在启动迁移的 schema 锁内调用（`server/main.go:492`）。
 
 | 字段 | 类型/约束 | 说明 |
 |---|---|---|

@@ -57,7 +57,7 @@ func p0Open(t *testing.T) (context.Context, *ent.Client, *sql.DB) {
 	// 生产里由 main.go 启动时统一初始化，这里用同一批入口把它们建出来（幂等）。
 	// 注意不能 import ingest.EnsureSchema：ingest 为 R1 引用补链反向依赖本包
 	// （eventarchive.EnsureHotEvents），测试同包引用 ingest 会成环；接入侧的
-	// temporal_matches 按 ingest.EnsureSchema 的同一 DDL 建在本夹具里（该处是唯一权威）。
+	// 两张接入派生表按 ingest.EnsureSchema 的 DDL 建在本夹具里。
 	if err := temporal.EnsureSchema(ctx, db); err != nil {
 		t.Fatalf("建时序表: %v", err)
 	}
@@ -69,8 +69,14 @@ func p0Open(t *testing.T) (context.Context, *ent.Client, *sql.DB) {
  event_id uuid NOT NULL,
  PRIMARY KEY(rule_id,event_id)
 );
-CREATE INDEX IF NOT EXISTS temporal_matches_event ON temporal_matches(event_id);`); err != nil {
-		t.Fatalf("建接入侧 temporal_matches: %v", err)
+CREATE INDEX IF NOT EXISTS temporal_matches_event ON temporal_matches(event_id);
+CREATE TABLE IF NOT EXISTS connector_event_alerts (
+ event_id uuid NOT NULL,
+ alert_id uuid NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+ ts timestamptz NOT NULL,
+ PRIMARY KEY(event_id,alert_id)
+);`); err != nil {
+		t.Fatalf("建接入派生表: %v", err)
 	}
 	for _, table := range []string{"event_archive_chunks", "event_archive_runs"} {
 		if _, err := db.ExecContext(ctx, `DELETE FROM `+table); err != nil {

@@ -150,8 +150,8 @@ func classify(a *ent.Alert, maxSev map[uuid.UUID]int16) conclusion {
 	case "malicious", "suspicious":
 		return bad
 	case "benign":
-		// 重开待重新研判的旧结论不作数；高危事件的良性结论要人复核，与通知、待复核同一口径
-		if inc.Status == "triaged" && maxSev[inc.ID] < review.Severity {
+		// 重开待重新研判的旧结论、看过连接器内容得出的良性都不作数；高危事件的良性结论要人复核，与通知、待复核同一口径
+		if inc.Status == "triaged" && maxSev[inc.ID] < review.Severity && !review.ExternalVerdict(inc.AiVerdict) {
 			return aiBenign
 		}
 	}
@@ -294,7 +294,7 @@ func (c Config) reason(a *Assessment) string {
 // loadFacts 窗口内 agent 事件触发、带登录归属的告警，连同它所在事件的结论。
 // 告警表很小，按资产与时间取出后在内存里筛登录归属，比按 JSON 条件扫事件便宜得多
 func loadFacts(ctx context.Context, db *ent.Client, sqlDB *sql.DB, group *uuid.UUID, since time.Time) ([]fact, error) {
-	q := db.Alert.Query().Where(alert.TsGT(since), alert.CommandIDIsNil(), alert.EventIDNotNil(), alert.AssetIDNotNil())
+	q := db.Alert.Query().Where(alert.TsGT(since), alert.CommandIDIsNil(), alert.IntegrationIDIsNil(), alert.EventIDNotNil(), alert.AssetIDNotNil())
 	if group != nil {
 		q = q.Where(alert.HasAssetWith(asset.GroupIDEQ(*group)))
 	}

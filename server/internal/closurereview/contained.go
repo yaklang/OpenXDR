@@ -165,8 +165,8 @@ func loadContained(ctx context.Context, db *ent.Client, inc *ent.Incident) (*mat
 	if ce.QuietSince.IsZero() || time.Now().Before(ce.QuietSince.Add(6*time.Hour)) {
 		return nil, ErrIneligible
 	}
-	// 保守地以相关资产全部新增告警为界，包含去重告警的最近命中时间。
-	noisy, err := db.Alert.Query().Where(alert.AssetIDIn(assets...), alert.Or(alert.TsGT(ce.QuietSince), alert.LastTsGT(ce.QuietSince))).Exist(ctx)
+	// 保守地以相关资产全部新增第一方告警为界，包含去重告警的最近命中时间。
+	noisy, err := db.Alert.Query().Where(alert.AssetIDIn(assets...), alert.IntegrationIDIsNil(), alert.Or(alert.TsGT(ce.QuietSince), alert.LastTsGT(ce.QuietSince))).Exist(ctx)
 	if err != nil {
 		return nil, err
 	}

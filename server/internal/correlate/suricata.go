@@ -2,7 +2,6 @@ package correlate
 
 import (
 	"encoding/json"
-	"strings"
 
 	"openxdr/server/ent"
 )
@@ -25,8 +24,8 @@ func externalScope(al *ent.Alert) string {
 }
 
 func (e *Engine) alertTitle(al *ent.Alert) string {
-	if strings.HasPrefix(al.RuleID, "suricata:") && al.Detail != nil {
-		return *al.Detail
+	if externalTitle(al.RuleID) && al.Detail != nil {
+		return oneLine(*al.Detail)
 	}
 	return e.ruleTitle(al.RuleID)
 }

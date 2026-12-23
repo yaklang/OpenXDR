@@ -11,6 +11,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
 	"openxdr/server/internal/airuntime"
+	"openxdr/server/internal/review"
 	"openxdr/server/internal/triage"
 )
 
@@ -177,7 +178,7 @@ func (e *Engine) reviewFacts(ctx context.Context, c *ent.Containment) (reviewFac
 	}
 	if c.Kind == "isolate_container" {
 		var active bool
-		if err := e.SQL.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE asset_id=$1 AND ts>$2 AND raw->'container'->>'uid'=$3)`,
+		if err := e.SQL.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE asset_id=$1 AND ts>$2 AND source<>'connector' AND raw->'container'->>'uid'=$3)`,
 			c.AssetID, e.now().Add(-time.Hour), c.Target).Scan(&active); err != nil {
 			return f, err
 		}
@@ -190,14 +191,14 @@ func (e *Engine) reviewFacts(ctx context.Context, c *ent.Containment) (reviewFac
 // 租约前就在这台主机上例行出现的规则也不算（触发这条处置的信号规则除外），已判定无害的也不算（见 harmless）
 func (e *Engine) briefs(ctx context.Context, c *ent.Containment, asset uuid.UUID, since time.Time) ([]alertBrief, error) {
 	background, err := e.DB.Alert.Query().
-		Where(alert.AssetIDEQ(asset), alert.RuleIDNEQ(c.Signal),
+		Where(alert.AssetIDEQ(asset), alert.IntegrationIDIsNil(), alert.RuleIDNEQ(c.Signal),
 			alert.TsGTE(c.CreatedAt.Add(-baselineFrom)), alert.TsLT(c.CreatedAt.Add(-baselineTo))).
 		Unique(true).Select(alert.FieldRuleID).Strings(ctx)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := e.DB.Alert.Query().
-		Where(alert.AssetIDEQ(asset), alert.SeverityGTE(3), alert.CommandIDIsNil(), alert.AutomationIDIsNil(),
+		Where(alert.AssetIDEQ(asset), alert.IntegrationIDIsNil(), alert.SeverityGTE(3), alert.CommandIDIsNil(), alert.AutomationIDIsNil(),
 			alert.RuleIDNotIn(background...), alert.Or(alert.LastTsGTE(since), alert.TsGTE(since))).
 		Order(ent.Desc(alert.FieldSeverity)).WithIncident().All(ctx)
 	if err != nil {
@@ -221,7 +222,7 @@ func (e *Engine) briefs(ctx context.Context, c *ent.Containment, asset uuid.UUID
 }
 
 // harmless 这条告警已经判定无害，不能当作攻击仍在继续的迹象：所在事件按误报结案，或最近一次研判覆盖了它并判为良性。
-// 研判会被诱导，所以严重级告警不认 AI 的良性结论；触发这条处置的信号规则两种都不排除。
+// 研判会被诱导，所以严重级告警不认 AI 的良性结论，看过第三方连接器内容得出的良性也不认；触发这条处置的信号规则两种都不排除。
 // 按已关闭结案的不算无害：已遏制的真实攻击也是这样结案的
 func harmless(a *ent.Alert, signal string) bool {
 	inc := a.Edges.Incident
@@ -241,5 +242,5 @@ func harmless(a *ent.Alert, signal string) bool {
 	var v struct {
 		Verdict string `json:"verdict"`
 	}
-	return json.Unmarshal(inc.AiVerdict, &v) == nil && v.Verdict == "benign"
+	return json.Unmarshal(inc.AiVerdict, &v) == nil && v.Verdict == "benign" && !review.ExternalVerdict(inc.AiVerdict)
 }

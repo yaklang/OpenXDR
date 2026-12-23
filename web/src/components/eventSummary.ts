@@ -36,6 +36,27 @@ export function fmtDuration(ms: number): string {
   return `${Math.floor(ms / big)}${a}${rest ? `${rest}${b}` : ''}`
 }
 
+// 连接器事件带平台写的归并范围；它的缺省值不能当成第一方采集的缺省值来猜
+const isExternal = (r: Raw) => !!r.metadata?.correlation_scope
+
+// 入站 true、出站 false、说不清 undefined。第一方采集不写方向就是出站
+export function isInbound(r: Raw): boolean | undefined {
+  const { direction, direction_id: id } = r.connection_info ?? {}
+  if (direction === 'inbound' || id === 1) return true
+  return !isExternal(r) || direction === 'outbound' || id === 2 ? false : undefined
+}
+
+const PROTOCOL: Record<number, string> = { 1: 'ICMP', 6: 'TCP', 17: 'UDP', 58: 'ICMPV6' }
+export function protocolOf(r: Raw): string | undefined {
+  const { protocol_name: name, protocol_num: num } = r.connection_info ?? {}
+  if (name) return String(name).toUpperCase()
+  if (num != null) return PROTOCOL[num] ?? `IP ${num}`
+  return isExternal(r) ? undefined : 'TCP'
+}
+
+// 第一方采集把结果码放在 query 里，OCSF 标准位置在顶层；带着应答就不是「无应答」
+export const rcodeOf = (r: Raw): number | undefined => r.query?.rcode_id ?? r.rcode_id ?? (r.answers?.length ? 0 : undefined)
+
 // DNS 结果码：0 是正常应答，其余直接用协议里的名字
 export const RCODE: Record<number, string> = { 1: 'FORMERR', 2: 'SERVFAIL', 3: 'NXDOMAIN', 4: 'NOTIMP', 5: 'REFUSED' }
 
@@ -80,21 +101,28 @@ export function eventSummary(classUid: number, raw: unknown, t: T, withAction = 
       const ok = !withAction ? undefined : r.status_id === 1 ? t('evLoginOk') : t('evLoginFail')
       return join(ok, r.user?.name, r.src_endpoint?.ip ? `← ${r.src_endpoint.ip}` : undefined, r.service?.name ? `(${r.service.name})` : undefined)
     }
-    case 2004:
-      return join(r.suricata?.alert?.signature, endpoint(r.src_endpoint), '→', endpoint(r.dst_endpoint))
+    case 2004: {
+      const title = r.finding_info?.title || r.suricata?.alert?.signature
+      const product = r.metadata?.product?.name
+      const src = endpoint(r.src_endpoint)
+      const dst = endpoint(r.dst_endpoint)
+      const target = src && dst ? `${src} → ${dst}` : src || dst || r.device?.hostname || r.device?.ip
+      return join(product ? `[${product}]` : undefined, title, target)
+    }
     case 4001: {
       const host = r.tls?.sni || r.http_request?.hostname || r.dst_endpoint?.hostname
-      const udp = r.connection_info?.protocol_name === 'udp' ? 'UDP' : undefined
-      // 入站：进程是本机服务，箭头指向它；出站：进程是发起方
-      const flow = r.connection_info?.direction === 'inbound'
+      const proto = protocolOf(r)
+      const other = proto === 'TCP' ? undefined : proto
+      // 入站：进程是本机服务，箭头指向它；出站：进程是发起方（兼容 OCSF direction_id=1）
+      const flow = isInbound(r)
         ? [endpoint(r.dst_endpoint), '←', endpoint(r.src_endpoint)]
         : [endpoint(r.src_endpoint), '→', endpoint(r.dst_endpoint)]
       const tlsTag = [r.tls?.version, r.tls?.alpn].filter(Boolean).join('/')
-      return join(inContainer(r), r.process?.name, udp, ...flow, host ? `(${host})` : undefined, tlsTag ? `[${tlsTag}]` : undefined)
+      return join(inContainer(r), r.process?.name, other, ...flow, host ? `(${host})` : undefined, tlsTag ? `[${tlsTag}]` : undefined)
     }
     case 4003: {
       const answers = Array.isArray(r.answers) ? r.answers.map((a: Raw) => a.ip || a.rdata).filter(Boolean).join(', ') : ''
-      const rcode = r.query?.rcode_id
+      const rcode = rcodeOf(r)
       const result = rcode == null ? `(${t('evNoAnswer')})` : rcode ? RCODE[rcode] ?? `RCODE ${rcode}` : answers ? `→ ${answers}` : undefined
       const type = r.query?.type && r.query.type !== 'A' ? r.query.type : undefined
       // 解析器转发的查询：标出真正问的客户端

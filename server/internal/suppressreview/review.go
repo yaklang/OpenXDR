@@ -28,6 +28,7 @@ import (
 	"openxdr/server/internal/commandreview"
 	"openxdr/server/internal/fpstats"
 	"openxdr/server/internal/modelroute"
+	"openxdr/server/internal/review"
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/suppress"
 	"openxdr/server/internal/triage"
@@ -445,7 +446,7 @@ func conditions(conds []suppress.Condition) string {
 // samples 近 30 天最多 scanLimit 次命中里条件压得住与压不住的各几条，加上计数，审计员据此看范围是否对得上
 func (r *Reviewer) samples(ctx context.Context, s *ent.Suppression) (string, error) {
 	since := time.Now().Add(-sampleWindow)
-	hits, err := r.DB.Alert.Query().Where(alert.AssetIDEQ(*s.AssetID), alert.RuleIDEQ(s.RuleID), alert.CommandIDIsNil(),
+	hits, err := r.DB.Alert.Query().Where(alert.AssetIDEQ(*s.AssetID), alert.RuleIDEQ(s.RuleID), alert.CommandIDIsNil(), review.OwnHits(),
 		alert.Or(alert.TsGT(since), alert.LastTsGT(since))).
 		Order(ent.Desc(alert.FieldTs)).Limit(scanLimit).WithEvent().All(ctx)
 	if err != nil {

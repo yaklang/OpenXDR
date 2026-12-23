@@ -28,7 +28,7 @@ func testPublicMux(t *testing.T, db *sql.DB, bus eventbus.Bus) http.Handler {
 	gauge := prometheus.NewGauge(prometheus.GaugeOpts{Name: "fixture_ready", Help: "测试指标"})
 	reg.MustRegister(gauge)
 	gauge.Set(2)
-	return publicMux(app, db, nil, reg, &enroll.Service{}, enroll.NewDists(t.TempDir()), bus, nil, &decoy.Store{EnvOn: "false"})
+	return publicMux(app, db, nil, reg, &enroll.Service{}, enroll.NewDists(t.TempDir()), bus, nil, &decoy.Store{EnvOn: "false"}, nil)
 }
 
 func TestPublicHTTPRouting(t *testing.T) {

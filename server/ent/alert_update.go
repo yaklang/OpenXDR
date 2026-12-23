@@ -270,6 +270,46 @@ func (_u *AlertUpdate) ClearDetail() *AlertUpdate {
 	return _u
 }
 
+// SetIntegrationID sets the "integration_id" field.
+func (_u *AlertUpdate) SetIntegrationID(v uuid.UUID) *AlertUpdate {
+	_u.mutation.SetIntegrationID(v)
+	return _u
+}
+
+// SetNillableIntegrationID sets the "integration_id" field if the given value is not nil.
+func (_u *AlertUpdate) SetNillableIntegrationID(v *uuid.UUID) *AlertUpdate {
+	if v != nil {
+		_u.SetIntegrationID(*v)
+	}
+	return _u
+}
+
+// ClearIntegrationID clears the value of the "integration_id" field.
+func (_u *AlertUpdate) ClearIntegrationID() *AlertUpdate {
+	_u.mutation.ClearIntegrationID()
+	return _u
+}
+
+// SetGroupID sets the "group_id" field.
+func (_u *AlertUpdate) SetGroupID(v uuid.UUID) *AlertUpdate {
+	_u.mutation.SetGroupID(v)
+	return _u
+}
+
+// SetNillableGroupID sets the "group_id" field if the given value is not nil.
+func (_u *AlertUpdate) SetNillableGroupID(v *uuid.UUID) *AlertUpdate {
+	if v != nil {
+		_u.SetGroupID(*v)
+	}
+	return _u
+}
+
+// ClearGroupID clears the value of the "group_id" field.
+func (_u *AlertUpdate) ClearGroupID() *AlertUpdate {
+	_u.mutation.ClearGroupID()
+	return _u
+}
+
 // SetEvent sets the "event" edge to the Event entity.
 func (_u *AlertUpdate) SetEvent(v *Event) *AlertUpdate {
 	return _u.SetEventID(v.ID)
@@ -391,6 +431,18 @@ func (_u *AlertUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.DetailCleared() {
 		_spec.ClearField(alert.FieldDetail, field.TypeString)
+	}
+	if value, ok := _u.mutation.IntegrationID(); ok {
+		_spec.SetField(alert.FieldIntegrationID, field.TypeUUID, value)
+	}
+	if _u.mutation.IntegrationIDCleared() {
+		_spec.ClearField(alert.FieldIntegrationID, field.TypeUUID)
+	}
+	if value, ok := _u.mutation.GroupID(); ok {
+		_spec.SetField(alert.FieldGroupID, field.TypeUUID, value)
+	}
+	if _u.mutation.GroupIDCleared() {
+		_spec.ClearField(alert.FieldGroupID, field.TypeUUID)
 	}
 	if _u.mutation.EventCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -737,6 +789,46 @@ func (_u *AlertUpdateOne) ClearDetail() *AlertUpdateOne {
 	return _u
 }
 
+// SetIntegrationID sets the "integration_id" field.
+func (_u *AlertUpdateOne) SetIntegrationID(v uuid.UUID) *AlertUpdateOne {
+	_u.mutation.SetIntegrationID(v)
+	return _u
+}
+
+// SetNillableIntegrationID sets the "integration_id" field if the given value is not nil.
+func (_u *AlertUpdateOne) SetNillableIntegrationID(v *uuid.UUID) *AlertUpdateOne {
+	if v != nil {
+		_u.SetIntegrationID(*v)
+	}
+	return _u
+}
+
+// ClearIntegrationID clears the value of the "integration_id" field.
+func (_u *AlertUpdateOne) ClearIntegrationID() *AlertUpdateOne {
+	_u.mutation.ClearIntegrationID()
+	return _u
+}
+
+// SetGroupID sets the "group_id" field.
+func (_u *AlertUpdateOne) SetGroupID(v uuid.UUID) *AlertUpdateOne {
+	_u.mutation.SetGroupID(v)
+	return _u
+}
+
+// SetNillableGroupID sets the "group_id" field if the given value is not nil.
+func (_u *AlertUpdateOne) SetNillableGroupID(v *uuid.UUID) *AlertUpdateOne {
+	if v != nil {
+		_u.SetGroupID(*v)
+	}
+	return _u
+}
+
+// ClearGroupID clears the value of the "group_id" field.
+func (_u *AlertUpdateOne) ClearGroupID() *AlertUpdateOne {
+	_u.mutation.ClearGroupID()
+	return _u
+}
+
 // SetEvent sets the "event" edge to the Event entity.
 func (_u *AlertUpdateOne) SetEvent(v *Event) *AlertUpdateOne {
 	return _u.SetEventID(v.ID)
@@ -888,6 +980,18 @@ func (_u *AlertUpdateOne) sqlSave(ctx context.Context) (_node *Alert, err error)
 	}
 	if _u.mutation.DetailCleared() {
 		_spec.ClearField(alert.FieldDetail, field.TypeString)
+	}
+	if value, ok := _u.mutation.IntegrationID(); ok {
+		_spec.SetField(alert.FieldIntegrationID, field.TypeUUID, value)
+	}
+	if _u.mutation.IntegrationIDCleared() {
+		_spec.ClearField(alert.FieldIntegrationID, field.TypeUUID)
+	}
+	if value, ok := _u.mutation.GroupID(); ok {
+		_spec.SetField(alert.FieldGroupID, field.TypeUUID, value)
+	}
+	if _u.mutation.GroupIDCleared() {
+		_spec.ClearField(alert.FieldGroupID, field.TypeUUID)
 	}
 	if _u.mutation.EventCleared() {
 		edge := &sqlgraph.EdgeSpec{

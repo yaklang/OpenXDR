@@ -12,6 +12,7 @@ func TestNormalize(t *testing.T) {
 	for _, c := range []struct{ key, in, want string }{
 		{"RETENTION_DAYS", " 45 ", "45"},
 		{"RETENTION_DAYS", "0", "0"},
+		{"CONNECTOR_EVENTS_PER_MINUTE", "512", "512"},
 		{"BEACON_ENABLED", "1", "true"},
 		{"BEACON_ENABLED", "FALSE", "false"},
 		{"MAINTENANCE_WINDOW", "02:00-05:00", "02:00-05:00"},
@@ -30,6 +31,9 @@ func TestNormalize(t *testing.T) {
 		{"BEACON_ENABLED", "yes"},
 		{"MAINTENANCE_WINDOW", "2am"},
 		{"MAINTENANCE_TZ", "Mars/Olympus"},
+		{"CONNECTOR_INGEST_ENABLED", "maybe"},
+		{"CONNECTOR_EVENTS_PER_MINUTE", "0"},
+		{"CONNECTOR_EVENTS_PER_MINUTE", "511"},
 	} {
 		p, _ := Lookup(c.key)
 		if _, err := p.normalize(c.in); !errors.Is(err, ErrInvalid) {

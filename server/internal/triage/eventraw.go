@@ -26,7 +26,7 @@ func (e *Engine) toolEventRaw(ctx context.Context, args string) (any, error) {
 	if err != nil || id == uuid.Nil {
 		return nil, fmt.Errorf("event_id 必须是事件 UUID")
 	}
-	scope, err := e.incidentEventScope(ctx, e.investigationID)
+	scope, err := e.incidentOwnEventScope(ctx, e.investigationID)
 	if err != nil {
 		return nil, err
 	}
@@ -40,14 +40,16 @@ func (e *Engine) toolEventRaw(ctx context.Context, args string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := e.rememberInvestigationAssets(ctx, ev.Edges.Asset); err != nil {
-		return nil, err
+	if ev.AssetID != nil {
+		if err := e.rememberInvestigationAssets(ctx, ev.Edges.Asset); err != nil {
+			return nil, err
+		}
 	}
 	limit := eventRawLimitBytes
 	if len(ev.Raw) > limit {
 		limit -= len("…")
 	}
-	item := briefLimit(ev, limit)
+	item := e.brief(ev, limit)
 	// 原文按同一预算返回；不额外复制 DNS 字段来绕过单条正文上限。
 	item.DNS, item.DNSOmitted = nil, nil
 	return map[string]any{

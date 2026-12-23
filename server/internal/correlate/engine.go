@@ -24,6 +24,7 @@ import (
 	"openxdr/server/internal/attemptoutcome"
 	"openxdr/server/internal/automation"
 	"openxdr/server/internal/closurereview"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/sigma"
 )
@@ -67,9 +68,26 @@ func (e *Engine) Run(ctx context.Context) {
 
 var errIncidentClosed = errors.New("incident closed concurrently")
 
+// intake 一轮里各来源的取批名额，按顺序各自成批提交。第三方连接器单独一批、排在后面：
+// 它灌多少告警、报多早的时间都不占第一方的名额，处理失败也不拖回第一方已归并的结果
+type intake struct {
+	external bool
+	limit    int
+}
+
+var intakes = []intake{{false, 500}, {true, 200}}
+
 func (e *Engine) batch(ctx context.Context) error {
+	var errs []error
+	for _, in := range intakes {
+		errs = append(errs, e.intakeBatch(ctx, in))
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) intakeBatch(ctx context.Context, in intake) error {
 	for attempt := 0; attempt < 2; attempt++ {
-		err := e.runBatch(ctx)
+		err := e.runBatch(ctx, in)
 		if errors.Is(err, errIncidentClosed) {
 			continue
 		}
@@ -78,7 +96,7 @@ func (e *Engine) batch(ctx context.Context) error {
 	return nil
 }
 
-func (e *Engine) runBatch(ctx context.Context) error {
+func (e *Engine) runBatch(ctx context.Context, in intake) error {
 	tx, err := e.DB.Tx(ctx)
 	if err != nil {
 		return err
@@ -86,22 +104,26 @@ func (e *Engine) runBatch(ctx context.Context) error {
 	defer tx.Rollback()
 	worker := *e
 	worker.DB = tx.Client()
-	if err := worker.batchTx(ctx, tx); err != nil {
+	if err := worker.batchTx(ctx, tx, in); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
-	if err := closurereview.ReopenContained(ctx, tx); err != nil {
-		return err
+func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
+	source := alert.IntegrationIDNotNil()
+	if !in.external {
+		source = alert.IntegrationIDIsNil()
+		if err := closurereview.ReopenContained(ctx, tx); err != nil {
+			return err
+		}
 	}
 	// 平台指令触发的告警挂在指令上，不组成事件：来源已知，发起与审批都有记录。
 	// 登记的可信自动化来源同理，只有高危例外照常进关联
 	pending, err := e.DB.Alert.Query().
-		Where(alert.IncidentIDIsNil(), alert.CommandIDIsNil(), automation.Counted()).
+		Where(alert.IncidentIDIsNil(), alert.CommandIDIsNil(), automation.Counted(), source).
 		Order(ent.Asc(alert.FieldTs), ent.Asc(alert.FieldID)).
-		Limit(500).
+		Limit(in.limit).
 		WithEvent().
 		WithAsset().
 		All(ctx)
@@ -124,7 +146,20 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 	byPeer := map[uuid.UUID][]peerCandidate{}
 	var owners map[string]*ent.Asset
 	known := e.ruleCache(automation.KnownCritical)
-	renews := func(a *ent.Alert) bool { return a.Severity >= 3 || known(a.RuleID) }
+	// 连接器告警撑不长第一方的 incident：否则它不断续期，就能一直挂在上面反复引发重研判
+	own := map[uuid.UUID]bool{}
+	renews := func(a *ent.Alert, incID uuid.UUID) bool {
+		if a.Severity < 3 && !known(a.RuleID) {
+			return false
+		}
+		if a.IntegrationID == nil {
+			return true
+		}
+		if _, ok := own[incID]; !ok {
+			own[incID] = e.hasOwn(ctx, incID)
+		}
+		return !own[incID]
+	}
 	graphs := map[uuid.UUID]*Graph{}
 	created := map[uuid.UUID]bool{}
 	assign := map[uuid.UUID][]uuid.UUID{}
@@ -145,7 +180,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 	escalate := map[uuid.UUID]bool{}
 
 	for _, al := range pending {
-		// 有资产的按资产 + 容器分桶；未归属的 Suricata 告警按组、探针与连接分桶，其余沿用全局 unknown 桶。
+		// 有资产的按资产 + 容器分桶；未归属的连接器与 Suricata 告警按各自的来源范围分桶，其余沿用全局 unknown 桶。
 		bucket := correlationBucket(al)
 		// 高危（级别 ≥ 4 或确知的高危例外）不被老 incident 吸收：经血缘、横向证据、同一归属桶的时间窗并入，
 		// 复发只认精确实体（同一 IOC、同一条命令行），不按粗键；血缘、横向与时间窗都不挂到 AI 已判良性的 incident 上——否则另开。
@@ -158,9 +193,9 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 		}
 		entity, coarseEntity := "", ""
 		if key != "" && al.AssetID != nil {
-			entity = al.AssetID.String() + "|" + al.RuleID + "|" + key
+			entity = al.AssetID.String() + "|" + originRule(al) + "|" + key
 			if coarse != "" {
-				coarseEntity = al.AssetID.String() + "|" + al.RuleID + "|~" + coarse
+				coarseEntity = al.AssetID.String() + "|" + originRule(al) + "|~" + coarse
 			}
 		}
 
@@ -233,26 +268,28 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 			if w.incident == nil || w.incident.ID != inc.ID {
 				w = window{incident: inc}
 			}
-			if fresh || renews(al) {
+			if fresh || renews(al, inc.ID) {
 				w.anchor = al.Ts
 			}
 			windows[bucket] = w
 		}
-		if al.AssetID != nil {
+		if al.AssetID != nil && al.IntegrationID == nil {
 			byPeer[*al.AssetID] = append(byPeer[*al.AssetID], peerCandidate{incident: inc, severity: al.Severity, ts: al.Ts})
 		}
 		// 已研判的 incident 收到新证据：记下时刻，研判引擎冷却到期后带新证据重新定性，旧结论在此之前继续有效。
 		// 普通规则按（规则, 资产）认新证据：这台机器上这条规则已在 incident 里，再来多少次、换什么命令行都不算——
 		// 健康检查、开发机上人和脚本的命令千变万化，按实体认会让 incident 每过冷却期就重研判一遍。
-		// 重复的告警照常并入、计数，下次因别的证据重研判时一并带上。资产不明的认不出是不是同一台机器，照常算。
+		// 重复的告警照常并入、计数，下次因别的证据重研判时一并带上。资产不明的认不出是不是同一台机器，照常算；
+		// 连接器告警例外，同一 incident 里来源范围相同，按规则认就够。同一条规则来自不同来源（第一方与连接器）各算各的。
 		// 高危例外规则仍按实体认：同一实体同一规则又来一次不算，换了实体（新命令行、新域名）要重新定性。
 		// 升级类证据不等冷却：级别升高，或这个 incident 里头一回出现的高危例外规则（情报命中、拿凭据、抹痕迹、
 		// 关防护、搞破坏，与可信来源的高危例外同一口径）。同一条高危规则再来只按普通新证据冷却，免得它自己成风暴。
+		// 连接器告警不算升级类：换个规则名、抬个级别都由对方说了算，不能靠它绕过冷却。
 		// 还没研判过的照样记：首次研判可能正在进行，完成时据此知道有没看过的证据
 		seenKey := inc.ID.String() + "|" + entity
-		ruleKey := inc.ID.String() + "|" + al.RuleID
-		if escalated || crit(al.RuleID) && !ruleIn[ruleKey] && !e.ruleIn(ctx, inc.ID, al.RuleID) {
-			urgent[inc.ID] = true
+		ruleKey := inc.ID.String() + "|" + originRule(al)
+		if escalated || crit(al.RuleID) && !ruleIn[ruleKey] && !e.ruleIn(ctx, inc.ID, al) {
+			urgent[inc.ID] = urgent[inc.ID] || al.IntegrationID == nil
 			evidence[inc.ID] = true
 		}
 		ruleIn[ruleKey] = true
@@ -262,7 +299,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 		}
 		novel := func() bool {
 			if !crit(al.RuleID) {
-				return al.AssetID == nil || !pairs[pairKey] && !e.pairIn(ctx, inc.ID, al)
+				return al.AssetID == nil && al.IntegrationID == nil || !pairs[pairKey] && !e.pairIn(ctx, inc.ID, al)
 			}
 			return entity == "" || !seen[seenKey] && !e.seenIn(ctx, inc.ID, al, key)
 		}
@@ -337,7 +374,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 			}
 		}
 	}
-	slog.Info("关联完成", "alerts", len(pending), "incidents", len(graphs))
+	slog.Info("关联完成", "external", in.external, "alerts", len(pending), "incidents", len(graphs))
 	return nil
 }
 
@@ -366,15 +403,25 @@ func (e *Engine) ruleCache(judge func(string, []*sigma.Rule) bool) func(ruleID s
 	}
 }
 
+// hasOwn incident 里有没有第一方告警；查不了按有算，宁可另开一个也不替它续期
+func (e *Engine) hasOwn(ctx context.Context, incID uuid.UUID) bool {
+	ok, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incID), alert.IntegrationIDIsNil()).Exist(ctx)
+	return ok || err != nil
+}
+
 // ruleIn incident 里是否已有这条规则的告警；查不了按没有算，宁可多研判一次也不把高危压进冷却
-func (e *Engine) ruleIn(ctx context.Context, incID uuid.UUID, ruleID string) bool {
-	ok, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incID), alert.RuleIDEQ(ruleID)).Exist(ctx)
+func (e *Engine) ruleIn(ctx context.Context, incID uuid.UUID, al *ent.Alert) bool {
+	ok, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incID), sameRule(al)).Exist(ctx)
 	return ok && err == nil
 }
 
 // pairIn incident 里是否已有这台资产上这条规则的告警；查不了按没有算，宁可多研判一次
 func (e *Engine) pairIn(ctx context.Context, incID uuid.UUID, al *ent.Alert) bool {
-	ok, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incID), alert.RuleIDEQ(al.RuleID), alert.AssetIDEQ(*al.AssetID)).Exist(ctx)
+	host := alert.AssetIDIsNil()
+	if al.AssetID != nil {
+		host = alert.AssetIDEQ(*al.AssetID)
+	}
+	ok, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incID), sameRule(al), host).Exist(ctx)
 	return ok && err == nil
 }
 
@@ -432,8 +479,9 @@ func (e *Engine) findByLineage(ctx context.Context, al *ent.Alert) (*ent.Inciden
 // 主机向本机发起过网络会话（sensor 流事件按源 IP 归属，conn_tuple 的
 // 目的端是本机 IP），有则归并进对端的 incident（取法见 findPeer）。返回对端资产用于画图。
 // 只在同组内找；跨组的横向只认受害方证据（lateralSource）。
+// 连接器的告警与它报来的会话都不算：一条伪造的流就能把两台主机串进同一个 incident。
 func (e *Engine) findByLateral(ctx context.Context, al *ent.Alert, batch map[uuid.UUID][]peerCandidate) (*ent.Incident, *ent.Asset, error) {
-	if al.AssetID == nil || al.Edges.Asset == nil {
+	if al.IntegrationID != nil || al.AssetID == nil || al.Edges.Asset == nil {
 		return nil, nil, errNoLateral
 	}
 	since := al.Ts.Add(-e.Window)
@@ -451,6 +499,7 @@ func (e *Engine) findByLateral(ctx context.Context, al *ent.Alert, batch map[uui
 				event.TsGTE(since),
 				event.TsLTE(al.Ts),
 				event.AssetIDIn(peers...),
+				event.SourceNEQ(connector.Source),
 				event.ConnTupleContains(">"+ip+":"),
 			).
 			WithAsset().
@@ -536,8 +585,16 @@ const (
 )
 
 // eventNode 事件在图上的节点：端点事件画成进程，网络事件画成连接，
-// 没有进程上下文的文件事件画成文件。同一进程/连接/文件的多条告警共用一个节点，靠 id 去重。
+// 没有进程上下文的文件事件画成文件，连接器检测画成连接或发现。同一进程/连接/文件的多条告警共用一个节点，靠 id 去重。
 func eventNode(evt *ent.Event) (id, typ, label string) {
+	if evt.Source == connector.Source && evt.ClassUID == connector.ClassDetectionFinding {
+		id = "event:" + evt.ID.String()
+		typ, label = connectorNode(evt)
+		if typ == "connection" && evt.ConnTuple != nil {
+			id = "conn:" + *evt.ConnTuple
+		}
+		return id, typ, label
+	}
 	if evt.ClassUID == classNetworkActivity || evt.ClassUID == classDNSActivity || evt.Source == "suricata" {
 		id = "event:" + evt.ID.String()
 		if evt.ConnTuple != nil {

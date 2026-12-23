@@ -11,16 +11,17 @@ import { ArchitectureLegend, type LegendLinkItem, type LegendStateItem } from '.
 import { IsoDevice, IsoDeviceBadge, isoGridLines } from './iso/IsoDevice'
 import { deviceKindForIncidentNode, type DeviceKind } from './iso/deviceKinds'
 
-// 中间一列放进程、连接与文件：端点证据和流量证据在同一层
-const COLUMNS = ['asset', 'process', 'connection', 'file', 'alert'] as const
-const COL_X: Record<string, number> = { asset: 14, process: 316, connection: 316, file: 316, alert: 618 }
+// 中间一列放进程、连接、文件与外部产品的发现：端点证据和流量证据在同一层
+const COLUMNS = ['asset', 'process', 'connection', 'file', 'finding', 'alert'] as const
+const COL_X: Record<string, number> = { asset: 14, process: 316, connection: 316, file: 316, finding: 316, alert: 618 }
 const NODE_W = 246
-const LEGEND = { asset: 'graphAsset', process: 'graphProcess', connection: 'graphConnection', file: 'graphFile', alert: 'graphAlert' } as const
+const LEGEND = { asset: 'graphAsset', process: 'graphProcess', connection: 'graphConnection', file: 'graphFile', finding: 'graphFinding', alert: 'graphAlert' } as const
 const LEGEND_ICON: Record<(typeof COLUMNS)[number], DeviceKind> = {
   asset: 'edr',
   process: 'worker',
   connection: 'internet',
   file: 'storage',
+  finding: 'generic',
   alert: 'attacker',
 }
 // 适配宽度时最多缩到这里：再小字就看不清了，放不下的部分拖动查看
@@ -61,18 +62,19 @@ export function IncidentGraph({
     process: token.purple,
     connection: token.colorSuccess,
     file: token.cyan,
+    finding: token.colorWarning,
     alert: token.colorError,
   }
   const nodes = useMemo(() => graph?.nodes ?? [], [graph?.nodes])
   const edges = useMemo(() => graph?.edges ?? [], [graph?.edges])
-  const columns: Record<string, GraphNode[]> = { asset: [], process: [], connection: [], file: [], alert: [] }
+  const columns: Record<string, GraphNode[]> = { asset: [], process: [], connection: [], file: [], finding: [], alert: [] }
   for (const node of nodes) (columns[node.type] ?? columns.process).push(node)
 
   const pos = new Map<string, { x: number; y: number }>()
   let middleRow = 0
   for (const col of COLUMNS) {
     // 中间列几类共用，纵向接着排，不能各自从 0 开始
-    const shared = col === 'process' || col === 'connection' || col === 'file'
+    const shared = col === 'process' || col === 'connection' || col === 'file' || col === 'finding'
     columns[col].forEach((n, i) => {
       const row = shared ? middleRow++ : i
       pos.set(n.id, { x: COL_X[col], y: 20 + row * GAP_Y })

@@ -103,7 +103,7 @@ server gRPC :8081（SensorService：Register / ReportHealth / ReportFlows / Down
 
 ### 6.2 自动升级
 
-- 注册时带上二进制 SHA-256、版本、OS/ARCH（`sensor/src/report.rs:195-215`）；server 从 `AGENT_DIST_DIR` 的 `SensorDist` 比对当前哈希，不同则下发 `upgrade_sha256/platform/signature`（`server/internal/grpcsvc/sensor_control.go:61-69`、`server/internal/enroll/dist.go:41-49`）。`AGENT_AUTO_UPGRADE=false` 同时关掉 agent 与 sensor 升级（`server/main.go:1261`）。
+- 注册时带上二进制 SHA-256、版本、OS/ARCH（`sensor/src/report.rs:195-215`）；server 从 `AGENT_DIST_DIR` 的 `SensorDist` 比对当前哈希，不同则下发 `upgrade_sha256/platform/signature`（`server/internal/grpcsvc/sensor_control.go:61-69`、`server/internal/enroll/dist.go:41-49`）。`AGENT_AUTO_UPGRADE=false` 同时关掉 agent 与 sensor 升级（`server/main.go:1263`）。
 - 探针流程（`sensor/src/upgrade.rs:55-77`）：若编译时嵌入发布公钥（`OPENXDR_RELEASE_PUBKEY`），先验 Ed25519 签名（域前缀 `openxdr-sensor-release-v1\0` + 平台 + `\0` + 哈希，`sensor/src/upgrade.rs:23-26`、`sensor/src/upgrade.rs:100-125`；未嵌公钥只校验哈希）→ `DownloadSensor` 分块下载（上限 `MAX_DOWNLOAD_BYTES = 256 MiB`，`sensor/src/upgrade.rs:29`、`sensor/src/upgrade.rs:80-97`）→ 校验 SHA-256 → 新版跑 `version` 自检（10s 超时，遇 ETXTBSY 重试 5 次）→ 旧版留 `.prev`、新版原子覆盖（`sensor/src/upgrade.rs:141-206`）→ 收尾推送在途会话（最多 30s，`sensor/src/report.rs:173-193`）→ 以 `EXIT_UPGRADED = 75` 退出，systemd 拉起新版（`sensor/src/main.rs:174-179`、`sensor/src/upgrade.rs:18`）。任何一步失败继续跑旧版。
 
 ### 6.3 抓包状态
@@ -116,9 +116,9 @@ server gRPC :8081（SensorService：Register / ReportHealth / ReportFlows / Down
 ## 7. 与 server 的关系
 
 - **事件生成**：`ReportFlows` 对每批逐条转为 `ingest.Envelope` 发布到事件总线（`server/internal/grpcsvc/sensor.go:108-147`）；`DnsQuery != ""` 时 `class_uid = 4003`（DNS 活动），否则 `4001`（网络活动），`Source = "sensor"`（`server/internal/grpcsvc/sensor.go:30-35`、`server/internal/grpcsvc/sensor.go:119-122`、`server/internal/grpcsvc/sensor.go:134`）。幂等 ID 由 `ingest.StableID(sensor_id, start_ns, end_ns, conn_tuple, raw)` 生成（`server/internal/grpcsvc/sensor.go:130-131`）。
-- **资产归属**：按 IP 查非退役资产（30s 缓存，`defaultSensorAssetCacheTTL = 30s`，`server/internal/grpcsvc/sensor.go:34`、`server/internal/grpcsvc/sensor.go:150-199`）：源地址是纳管资产就归源，否则归目的地址（公网打进网关的会话归到网关，`server/internal/grpcsvc/sensor.go:201-209`）；`PartitionKey` 优先用 `asset_id`，否则用源 IP（`server/internal/grpcsvc/sensor.go:126-129`）。资产图谱把「源地址不是本机地址的 sensor 会话」按入站处理（`server/internal/assetmap/links.go:137-139`）。
-- **事件体**：`flowRaw` 输出 `activity_id = 6`、`duration_ms`、`connection_info`、`src_endpoint`/`dst_endpoint`、`traffic`、`query`（含 `hostname`/`rcode_id`/`answers[].ip`）、`tls`（`sni/version/alpn/ja3_hash/ja3s_hash/handshake_only/cert{subject,issuer,self_signed,not_before,not_after}`）、`http_request`（`hostname/url.path/user_agent`）（`server/internal/grpcsvc/sensor.go:219-300`）；入库前清洗 NUL 与凭据（`server/internal/grpcsvc/sanitize.go:14-41`）。字段完整定义见[事件模型](../01-overview/events.md)。
-- **规则匹配与情报**：Sigma 映射 `network_connection` → 4001、`dns_query`/`dns` → 4003，并支持 `query.hostname`、`http_request.*`、`tls.ja3_hash` 等字段（`server/internal/sigma/engine.go:70-77`、`server/internal/sigma/engine.go:107-128`）；威胁情报按键名递归收集 `ip`/`hostname`/`sni`/`ja3_hash`/`ja3s_hash` 等（`server/internal/intel/store.go:317-321`），因此 DNS 应答 IP、SNI 与 JA3 可直接参与碰撞。检测链路的后续阶段（抑制、去重、告警）见[检测与降噪主链路](../03-detection/pipeline.md)。
+- **资产归属**：按 IP 查非退役资产（30s 缓存，`defaultSensorAssetCacheTTL = 30s`，`server/internal/grpcsvc/sensor.go:34`、`server/internal/grpcsvc/sensor.go:150-199`）：源地址是纳管资产就归源，否则归目的地址（公网打进网关的会话归到网关，`server/internal/grpcsvc/sensor.go:201-209`）；`PartitionKey` 优先用 `asset_id`，否则用源 IP（`server/internal/grpcsvc/sensor.go:126-129`）。资产图谱把「源地址不是本机地址的 sensor 会话」按入站处理（`server/internal/assetmap/links.go:180-182`）。
+- **事件体**：`flowRaw` 输出 `activity_id = 6`、`duration_ms`、`connection_info`、`src_endpoint`/`dst_endpoint`、`traffic`、`query`（含 `hostname`/`rcode_id`/`answers[].ip`）、`tls`（`sni/version/alpn/ja3_hash/ja3s_hash/handshake_only/cert{subject,issuer,self_signed,not_before,not_after}`）、`http_request`（`hostname/url.path/user_agent`）（`server/internal/grpcsvc/sensor.go:219-300`）；入库前清洗 NUL 与凭据（`server/internal/grpcsvc/sanitize.go:13-24`）。字段完整定义见[事件模型](../01-overview/events.md)。
+- **规则匹配与情报**：Sigma 映射 `network_connection` → 4001、`dns_query`/`dns` → 4003，并支持 `query.hostname`、`http_request.*`、`tls.ja3_hash` 等字段（`server/internal/sigma/engine.go:71-78`、`server/internal/sigma/engine.go:108-130`）；威胁情报按键名递归收集 `ip`/`hostname`/`sni`/`ja3_hash`/`ja3s_hash` 等（`server/internal/intel/store.go:319-323`），因此 DNS 应答 IP、SNI 与 JA3 可直接参与碰撞。检测链路的后续阶段（抑制、去重、告警）见[检测与降噪主链路](../03-detection/pipeline.md)。
 
 ## 8. 失败策略、边界与已知限制
 
@@ -155,7 +155,7 @@ server gRPC :8081（SensorService：Register / ReportHealth / ReportFlows / Down
 | `SENSOR_GRPC_COMPRESSION` | 空（关闭） | 设为 `gzip` 时上行消息压缩；需先升级 server | `sensor/src/report.rs:17-37`、`documentation/deployment.md:347` |
 | `OPENXDR_CA` / `OPENXDR_CERT` / `OPENXDR_KEY` | 空 | mTLS 三件套，必须同时配置，否则启动报错 | `sensor/src/tls.rs:16-32` |
 | `OPENXDR_RELEASE_PUBKEY` | 未嵌入 | **编译期** `option_env!` 嵌入的 Ed25519 发布公钥（十六进制），嵌入后只装签过名的安装包 | `sensor/src/upgrade.rs:20-23` |
-| `AGENT_DIST_DIR` / `AGENT_AUTO_UPGRADE`（server 侧） | 空 / `true` | 探针安装包分发目录（`openxdr-sensor-<os>-<arch>`）与自动升级开关，与 agent 共用 | `server/main.go:1259-1261`、`server/internal/enroll/dist.go:41-49` |
+| `AGENT_DIST_DIR` / `AGENT_AUTO_UPGRADE`（server 侧） | 空 / `true` | 探针安装包分发目录（`openxdr-sensor-<os>-<arch>`）与自动升级开关，与 agent 共用 | `server/main.go:1261-1263`、`server/internal/enroll/dist.go:41-49` |
 
 ## 10. 源码地图
 

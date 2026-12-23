@@ -13,13 +13,12 @@ import (
 	"github.com/google/uuid"
 	"openxdr/server/ent"
 	"openxdr/server/ent/agentsession"
-	entalert "openxdr/server/ent/alert"
-	entasset "openxdr/server/ent/asset"
 	"openxdr/server/ent/finding"
 	entincident "openxdr/server/ent/incident"
 	"openxdr/server/ent/report"
 	"openxdr/server/ent/sessionmessage"
 	"openxdr/server/internal/agentchat"
+	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/auth"
 )
 
@@ -444,19 +443,7 @@ func checkSubjects(ctx context.Context, db *ent.Client, group uuid.UUID, subject
 		}
 	}
 	if len(incidents) > 0 {
-		assets, err := db.Asset.Query().Where(entasset.GroupIDEQ(group)).IDs(ctx)
-		if err != nil {
-			return err
-		}
-		n, err := db.Incident.Query().
-			Where(
-				entincident.IDIn(incidents...),
-				entincident.HasAlerts(),
-				entincident.Not(entincident.HasAlertsWith(
-					entalert.Or(entalert.AssetIDIsNil(), entalert.AssetIDNotIn(assets...)),
-				)),
-			).
-			Count(ctx)
+		n, err := db.Incident.Query().Where(entincident.IDIn(incidents...), alertscope.Incident(group)).Count(ctx)
 		if err != nil {
 			return err
 		}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"openxdr/server/ent"
+	"openxdr/server/internal/connector"
 )
 
 // conn 一条网络事件的两端：src 是发起方
@@ -18,7 +19,8 @@ type conn struct {
 	proto    string
 	process  string
 	// inbound agent 在服务端看到的入站：进程是本机的服务进程，不是发起方
-	inbound bool
+	inbound   bool
+	assetRole string
 }
 
 // connOf 从网络事件取出两端。agent 与 sensor 的事件体同一约定：src_endpoint / dst_endpoint。
@@ -41,6 +43,9 @@ func connOf(raw json.RawMessage, tuple string) (conn, bool) {
 			Name    string `json:"name"`
 			Runtime string `json:"runtime"`
 		} `json:"container"`
+		Metadata struct {
+			Role string `json:"asset_role"`
+		} `json:"metadata"`
 		Info struct {
 			Direction string `json:"direction"`
 		} `json:"connection_info"`
@@ -65,7 +70,7 @@ func connOf(raw json.RawMessage, tuple string) (conn, bool) {
 	if label := clean(cmp.Or(body.Container.Name, strings.TrimSpace(body.Container.Runtime+" "+body.Container.UID)), 64); label != "" && process != "" {
 		process = label + "/" + process
 	}
-	return conn{src.Unmap(), dst.Unmap(), body.Dst.Port, proto, process, body.Info.Direction == "inbound"}, true
+	return conn{src.Unmap(), dst.Unmap(), body.Dst.Port, proto, process, body.Info.Direction == "inbound", body.Metadata.Role}, true
 }
 
 // sourceOf 发起方地址。未 connect 的 UDP 套接字在 agent 上看到的源地址是未指定地址
@@ -119,8 +124,38 @@ func dependency(c conn, own []netip.Addr) bool {
 	return !srcNet.Contains(d)
 }
 
+// roster 纳管资产的登记地址：own 按资产取地址，groups 按地址取它所属的资产组
+type roster struct {
+	own    map[uuid.UUID][]netip.Addr
+	group  map[uuid.UUID]uuid.UUID
+	groups map[netip.Addr][]uuid.UUID
+}
+
+func newRoster() *roster {
+	return &roster{map[uuid.UUID][]netip.Addr{}, map[uuid.UUID]uuid.UUID{}, map[netip.Addr][]uuid.UUID{}}
+}
+
+// add 登记一台资产，没有分组的按空组算
+func (r *roster) add(id uuid.UUID, group *uuid.UUID, ips []netip.Addr) {
+	g := uuid.Nil
+	if group != nil {
+		g = *group
+	}
+	r.own[id], r.group[id] = ips, g
+	for _, ip := range ips {
+		r.groups[ip] = append(r.groups[ip], g)
+	}
+}
+
+func (r *roster) managed(ip netip.Addr) bool { return len(r.groups[ip]) > 0 }
+
+// foreign 地址只属于别的组的资产
+func (r *roster) foreign(ip netip.Addr, asset uuid.UUID) bool {
+	return r.managed(ip) && !slices.Contains(r.groups[ip], r.group[asset])
+}
+
 // eventLink 统一日常消费和历史核对使用的连接身份与过滤规则。
-func eventLink(ev *ent.Event, own map[uuid.UUID][]netip.Addr, names map[uuid.UUID]string, managed map[netip.Addr]bool) (linkKey, *uuid.UUID, bool) {
+func eventLink(ev *ent.Event, r *roster, names map[uuid.UUID]string) (linkKey, *uuid.UUID, bool) {
 	tuple := ""
 	if ev.ConnTuple != nil {
 		tuple = *ev.ConnTuple
@@ -132,7 +167,15 @@ func eventLink(ev *ent.Event, own map[uuid.UUID][]netip.Addr, names map[uuid.UUI
 	srcAsset, process := ev.AssetID, c.process
 	var ownIPs []netip.Addr
 	if ev.AssetID != nil {
-		ownIPs = own[*ev.AssetID]
+		ownIPs = r.own[*ev.AssetID]
+	}
+	// 连接器按平台判定的端点角色记入站，未归属或没有发起地址的事件不推断依赖；
+	// 它只对自己的组负责，任一端是别组资产的地址都不记，免得外部自报的流量改动别组的图谱与攻击面。
+	if ev.Source == connector.Source {
+		if ev.AssetID == nil || !c.src.IsValid() || c.src.IsUnspecified() || r.foreign(c.src, *ev.AssetID) || r.foreign(c.dst, *ev.AssetID) {
+			return linkKey{}, nil, false
+		}
+		c.inbound = c.assetRole == "destination"
 	}
 	// sensor 会话源地址不是纳管资产时归到目的端（公网打进网关的），发起方不是这台资产，按入站记
 	if ev.Source == "sensor" && ev.AssetID != nil && !slices.Contains(ownIPs, c.src) {
@@ -142,7 +185,7 @@ func eventLink(ev *ent.Event, own map[uuid.UUID][]netip.Addr, names map[uuid.UUI
 		// 入站只补发起方未纳管的那部分：发起方纳管时它自己的出站已经记过这条依赖。
 		// 只认连到宿主机自己地址上的：宿主机上容器的服务（docker 网桥、LXC）不是这台资产的服务。
 		// 发起方由地址解析，进程是本机服务端，不是发起方，不记
-		if managed[c.src] || !slices.Contains(ownIPs, c.dst) || !dependency(c, nil) {
+		if r.managed(c.src) || !slices.Contains(ownIPs, c.dst) || !dependency(c, nil) {
 			return linkKey{}, nil, false
 		}
 		srcAsset, process = nil, ""

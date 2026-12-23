@@ -47,6 +47,10 @@ type Alert struct {
 	Healthcheck bool `json:"healthcheck,omitempty"`
 	// Detail holds the value of the "detail" field.
 	Detail *string `json:"detail,omitempty"`
+	// IntegrationID holds the value of the "integration_id" field.
+	IntegrationID *uuid.UUID `json:"integration_id,omitempty"`
+	// GroupID holds the value of the "group_id" field.
+	GroupID *uuid.UUID `json:"group_id,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the AlertQuery when eager-loading is set.
 	Edges        AlertEdges `json:"edges"`
@@ -104,7 +108,7 @@ func (*Alert) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case alert.FieldEventID, alert.FieldAssetID, alert.FieldIncidentID, alert.FieldCommandID, alert.FieldAutomationID:
+		case alert.FieldEventID, alert.FieldAssetID, alert.FieldIncidentID, alert.FieldCommandID, alert.FieldAutomationID, alert.FieldIntegrationID, alert.FieldGroupID:
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
 		case alert.FieldAutomationWatch, alert.FieldHealthcheck:
 			values[i] = new(sql.NullBool)
@@ -222,6 +226,20 @@ func (_m *Alert) assignValues(columns []string, values []any) error {
 				_m.Detail = new(string)
 				*_m.Detail = value.String
 			}
+		case alert.FieldIntegrationID:
+			if value, ok := values[i].(*sql.NullScanner); !ok {
+				return fmt.Errorf("unexpected type %T for field integration_id", values[i])
+			} else if value.Valid {
+				_m.IntegrationID = new(uuid.UUID)
+				*_m.IntegrationID = *value.S.(*uuid.UUID)
+			}
+		case alert.FieldGroupID:
+			if value, ok := values[i].(*sql.NullScanner); !ok {
+				return fmt.Errorf("unexpected type %T for field group_id", values[i])
+			} else if value.Valid {
+				_m.GroupID = new(uuid.UUID)
+				*_m.GroupID = *value.S.(*uuid.UUID)
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -324,6 +342,16 @@ func (_m *Alert) String() string {
 	if v := _m.Detail; v != nil {
 		builder.WriteString("detail=")
 		builder.WriteString(*v)
+	}
+	builder.WriteString(", ")
+	if v := _m.IntegrationID; v != nil {
+		builder.WriteString("integration_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.GroupID; v != nil {
+		builder.WriteString("group_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
 	builder.WriteByte(')')
 	return builder.String()

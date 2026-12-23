@@ -35,7 +35,9 @@ type AssetLink struct {
 	// FirstSeen holds the value of the "first_seen" field.
 	FirstSeen time.Time `json:"first_seen,omitempty"`
 	// LastSeen holds the value of the "last_seen" field.
-	LastSeen     time.Time `json:"last_seen,omitempty"`
+	LastSeen time.Time `json:"last_seen,omitempty"`
+	// External holds the value of the "external" field.
+	External     bool `json:"external,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -46,6 +48,8 @@ func (*AssetLink) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case assetlink.FieldSrcAssetID:
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
+		case assetlink.FieldExternal:
+			values[i] = new(sql.NullBool)
 		case assetlink.FieldDstPort, assetlink.FieldCount:
 			values[i] = new(sql.NullInt64)
 		case assetlink.FieldSrcIP, assetlink.FieldDstIP, assetlink.FieldProto, assetlink.FieldProcess:
@@ -130,6 +134,12 @@ func (_m *AssetLink) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.LastSeen = value.Time
 			}
+		case assetlink.FieldExternal:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field external", values[i])
+			} else if value.Valid {
+				_m.External = value.Bool
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -194,6 +204,9 @@ func (_m *AssetLink) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("last_seen=")
 	builder.WriteString(_m.LastSeen.Format(time.ANSIC))
+	builder.WriteString(", ")
+	builder.WriteString("external=")
+	builder.WriteString(fmt.Sprintf("%v", _m.External))
 	builder.WriteByte(')')
 	return builder.String()
 }

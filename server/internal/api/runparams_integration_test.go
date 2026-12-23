@@ -71,4 +71,13 @@ func TestAPIRunParams(t *testing.T) {
 	if n := client.AuditLog.Query().Where(auditlog.ActionEQ("runparam_updated")).CountX(ctx); n != 4 {
 		t.Fatalf("应有 4 条改动审计，实际 %d", n)
 	}
+	if params.Bool("CONNECTOR_INGEST_ENABLED") || params.Int("CONNECTOR_EVENTS_PER_MINUTE") != 30000 {
+		t.Fatalf("连接器运行参数默认值不对: enabled=%v rate=%d", params.Bool("CONNECTOR_INGEST_ENABLED"), params.Int("CONNECTOR_EVENTS_PER_MINUTE"))
+	}
+	if code := send(t, ts, "PUT", "/api/settings/runparams", `{"changes":[{"key":"CONNECTOR_INGEST_ENABLED","value":"true"},{"key":"CONNECTOR_EVENTS_PER_MINUTE","value":"12000"}]}`); code != 200 {
+		t.Fatalf("更新连接器运行参数失败 = %d", code)
+	}
+	if !params.Bool("CONNECTOR_INGEST_ENABLED") || params.Int("CONNECTOR_EVENTS_PER_MINUTE") != 12000 {
+		t.Fatalf("连接器运行参数未立即生效: enabled=%v rate=%d", params.Bool("CONNECTOR_INGEST_ENABLED"), params.Int("CONNECTOR_EVENTS_PER_MINUTE"))
+	}
 }

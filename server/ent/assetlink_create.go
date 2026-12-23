@@ -91,6 +91,20 @@ func (_c *AssetLinkCreate) SetLastSeen(v time.Time) *AssetLinkCreate {
 	return _c
 }
 
+// SetExternal sets the "external" field.
+func (_c *AssetLinkCreate) SetExternal(v bool) *AssetLinkCreate {
+	_c.mutation.SetExternal(v)
+	return _c
+}
+
+// SetNillableExternal sets the "external" field if the given value is not nil.
+func (_c *AssetLinkCreate) SetNillableExternal(v *bool) *AssetLinkCreate {
+	if v != nil {
+		_c.SetExternal(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *AssetLinkCreate) SetID(v uuid.UUID) *AssetLinkCreate {
 	_c.mutation.SetID(v)
@@ -144,6 +158,10 @@ func (_c *AssetLinkCreate) defaults() {
 		v := assetlink.DefaultProcess
 		_c.mutation.SetProcess(v)
 	}
+	if _, ok := _c.mutation.External(); !ok {
+		v := assetlink.DefaultExternal
+		_c.mutation.SetExternal(v)
+	}
 	if _, ok := _c.mutation.ID(); !ok {
 		v := assetlink.DefaultID()
 		_c.mutation.SetID(v)
@@ -175,6 +193,9 @@ func (_c *AssetLinkCreate) check() error {
 	}
 	if _, ok := _c.mutation.LastSeen(); !ok {
 		return &ValidationError{Name: "last_seen", err: errors.New(`ent: missing required field "AssetLink.last_seen"`)}
+	}
+	if _, ok := _c.mutation.External(); !ok {
+		return &ValidationError{Name: "external", err: errors.New(`ent: missing required field "AssetLink.external"`)}
 	}
 	return nil
 }
@@ -246,6 +267,10 @@ func (_c *AssetLinkCreate) createSpec() (*AssetLink, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.LastSeen(); ok {
 		_spec.SetField(assetlink.FieldLastSeen, field.TypeTime, value)
 		_node.LastSeen = value
+	}
+	if value, ok := _c.mutation.External(); ok {
+		_spec.SetField(assetlink.FieldExternal, field.TypeBool, value)
+		_node.External = value
 	}
 	return _node, _spec
 }
