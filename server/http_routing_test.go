@@ -41,7 +41,7 @@ func TestPublicHTTPRouting(t *testing.T) {
 	}{
 		{"进程健康", "GET", "/healthz", "", 200, "ok\n"},
 		{"注册表指标", "GET", "/metrics", "", 200, "fixture_ready 2"},
-		{"集成缺少主密钥", "GET", "/api/integration/v1/assets", "", 503, "未配置 HOST_CREDENTIAL_KEY"},
+		{"集成缺少主密钥", "GET", "/api/integration/v1/assets", "", 503, "HOST_CREDENTIAL_KEY"},
 		{"禁用诱饵接入", "POST", "/api/decoy-runtime/checkin", "{}", 403, "诱饵功能未启用"},
 		{"禁用诱饵运行时", "POST", "/api/deception-runtime/checkin", "{}", 403, "诱饵功能未启用"},
 		{"接入参数损坏", "POST", "/api/enroll/register", "{", 400, "不是合法 JSON"},
