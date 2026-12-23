@@ -135,14 +135,19 @@ Candidates are tried in order: `device` (address, then hostname), source, destin
 destination for 4001 and 4003. The first one matching **exactly one** active asset in the integration's group
 wins, and the match is reported as `assetRole`. Two assets with the same address match nothing.
 
-An event that arrives more than 5 minutes after its `end_time` (or `time`) is never linked, because the
+An event that arrives more than 10 minutes after its `end_time` (or `time`) is never linked, because the
 address may have moved. Send promptly, and set `end_time` for records that are written when something ends.
 
 Unlinked events are kept, belong to the integration's group, and their alerts are correlated and triaged too.
 
 ### What connector data cannot do
 
-It never triggers an automatic response by itself. OpenXDR only proposes an action for a person to approve.
+- It never triggers an automatic response. If an incident contains a connector alert, or the AI read connector
+  data while judging it, OpenXDR only proposes an action for a person to approve.
+- It never closes an incident automatically. Incidents with connector alerts go to a person, except when
+  every alert in them is already covered by a suppression or no longer matches its rule.
+- It does not feed multi-event detections such as brute force or lateral movement. Single-event rules and
+  threat intelligence do run on it.
 
 ## 4. Severity
 
@@ -186,20 +191,29 @@ Errors look like `{"error":{"code":"…","message":"…","requestId":"…"}}`. L
 | 400 with `error.lines` | Those lines are invalid. **Nothing** from the batch was accepted | Drop and log the listed lines, resend the rest at once. At most 50 are listed, so repeat until it passes |
 | 400 without `error.lines` | The request itself is wrong | Stop and fix |
 | 401 | Token missing, expired or revoked, or the integration is disabled | Stop, keep the position |
-| 403 | The token lacks `events:write` | Stop, keep the position |
+| 403 | The token lacks `events:write`, or the integration does not have exactly one group | Stop, keep the position |
 | 404 | This server has no such endpoint | Check the URL and version |
-| 413 | The request is over 1 MiB, or one event is too large for the server's queue. Nothing was accepted | Split the batch in half and send both. Drop and log a single event that still gets 413 |
+| 413 | The request is over 1 MiB. Nothing was accepted | Split the batch and send the parts |
 | 429 | Over the integration's rate, or the server's queue is backed up. Connectors are held back before agents | Wait `Retry-After` seconds, resend the same bytes |
 | 503, code `not_enabled` | The switch in section 1 is off | Tell the operator, keep retrying slowly |
 | 503, other 5xx, timeout | Part of the batch may be stored already | Back off exponentially up to about a minute, resend the same bytes |
 
 ```json
 {"error":{"code":"invalid_argument","message":"…","requestId":"…",
-  "lines":[{"line":3,"field":"time","message":"…"}]}}
+  "lines":[{"line":3,"code":"expired","field":"time","message":"…"}]}}
 ```
 
-`line` counts from 1 within the request. `field` is missing when the whole line is unreadable. The rate is counted in events, `CONNECTOR_EVENTS_PER_MINUTE`, 30000 by
-default, separately on each server node.
+`line` counts from 1 within the request. `field` is missing when the problem is not one field. `code` is one of:
+
+| `code` | Meaning |
+|---|---|
+| `expired` | `time` is more than 7 days old |
+| `clock_ahead` | `time` or `end_time` is more than 5 minutes ahead of the server |
+| `too_large` | The line is over 64 KiB, or the event is over the server queue's message limit once encoded |
+| `invalid` | Everything else |
+
+429 has two codes: `rate_limited` and `backpressure`. The rate is counted in events, separately for each
+integration on each server node: `CONNECTOR_EVENTS_PER_MINUTE`, 30000 by default, 500 at least.
 
 Three things that are easy to get wrong:
 

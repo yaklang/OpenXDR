@@ -36,7 +36,7 @@ OpenXDR 主 docker compose（同一 .env）
 
 ### 2.1 控制通道启动
 
-- `DYGK_CONTROL_SOCKET` 为空时不启动控制通道（`server/main.go:435`）。非空时要求 Linux，目录 `0700`、socket `0600`，已存在且非 socket 或正被占用则拒绝启动（`server/internal/api/deception_host.go:29`、`server/internal/api/deception_host.go:37`、`server/internal/api/deception_host.go:62`）。HTTP 超时 3s/10s/10s、头部上限 8 KiB（`server/internal/api/deception_host.go:66`）。
+- `DYGK_CONTROL_SOCKET` 为空时不启动控制通道（`server/main.go:436`）。非空时要求 Linux，目录 `0700`、socket `0600`，已存在且非 socket 或正被占用则拒绝启动（`server/internal/api/deception_host.go:29`、`server/internal/api/deception_host.go:37`、`server/internal/api/deception_host.go:62`）。HTTP 超时 3s/10s/10s、头部上限 8 KiB（`server/internal/api/deception_host.go:66`）。
 - 控制面挂 `HostedDeception`：`/api/deception-runtime/` 复用运行 handler，另提供 `POST /engine/poll` 与 `POST /engine/finished`（`server/internal/api/deception_host.go:82`、`server/internal/api/deception_host.go:84`、`server/internal/api/deception_host.go:85`、`server/internal/api/deception_host.go:192`）。socket 权限即管理面认证，不开放网络管理端口。
 - 管理器 `runManager` 要求同时有 `DYGK_CONTROL_SOCKET` 与 `DYGK_STATE_DIR`，计算本地产物 `releaseInfo` 后每 5s 轮询（`integrations/dygk/web/manager.mjs:8`、`integrations/dygk/web/manager.mjs:9`、`integrations/dygk/web/manager.mjs:10`、`integrations/dygk/web/manager.mjs:56`）。收到 403（版本停用）时停止全部活动实例并确认退出（`integrations/dygk/web/manager.mjs:48`）。
 

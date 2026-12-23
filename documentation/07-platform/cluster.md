@@ -8,17 +8,17 @@ OpenXDR 的事件处理有单机直连与 NATS JetStream 集群两种形态；�
 
 ### 1.1 单机直连 vs JetStream
 
-`server/main.go` 的 `startEventBus` 根据 `NATS_URL` 决定事件传输形态（`server/main.go:1085-1140`）：
+`server/main.go` 的 `startEventBus` 根据 `NATS_URL` 决定事件传输形态（`server/main.go:1086-1141`）：
 
 | 形态 | 触发条件 | 传输实现 | 跨节点能力 |
 |---|---|---|---|
-| 单机直连 | `NATS_URL` 为空（默认） | `eventbus.NewDirect` 在进程内同步调用 `ingest.Processor`（`server/internal/eventbus/bus.go:48-66`、`server/main.go:1116-1122`） | 无事件队列；无指令/会话路由器（`hub.Router == nil`） |
-| JetStream 集群 | 配置 `NATS_URL`（多个地址逗号分隔） | `eventbus.NewJetStream` 发布到持久流，多个 server 以 durable consumer 消费；同时创建 `response.NATSRouter`（`server/main.go:1124-1139`） | 跨节点消费、指令路由、AI 会话路由 |
+| 单机直连 | `NATS_URL` 为空（默认） | `eventbus.NewDirect` 在进程内同步调用 `ingest.Processor`（`server/internal/eventbus/bus.go:62-80`、`server/main.go:1117-1123`） | 无事件队列；无指令/会话路由器（`hub.Router == nil`） |
+| JetStream 集群 | 配置 `NATS_URL`（多个地址逗号分隔） | `eventbus.NewJetStream` 发布到持久流，多个 server 以 durable consumer 消费；同时创建 `response.NATSRouter`（`server/main.go:1125-1140`） | 跨节点消费、指令路由、AI 会话路由 |
 
-- 两种形态共用同一个 `ingest.Processor`，规则、情报、抑制、去重与落库语义不因部署形态改变（`server/main.go:1091-1094`）。
-- 配置了 `NATS_URL` 但 `NewJetStream` 或 `NewNATSRouter` 初始化失败时，server 直接退出（`server/main.go:1128-1136`），不会悄悄退回单机直连。
-- `NATS_URL` 还被 `aiskills`（热同步技能/策略）与 `airuntime.NewSessionNodeRouter` 读取（`server/main.go:164`、`server/main.go:262`）。会话路由器初始化失败只告警并降级为本地直调（`server/main.go:262-270`）；技能管理器初始化失败也只告警跳过（`server/main.go:164-173`）。
-- 单机直连下 `Direct.Publish` 的 `Ready()` 恒为 `true`（`server/internal/eventbus/bus.go:65`），`/readyz` 只看数据库；JetStream 下还要求 NATS 已连接且全部分片消费者有效（`server/internal/eventbus/bus.go:312-322`）。
+- 两种形态共用同一个 `ingest.Processor`，规则、情报、抑制、去重与落库语义不因部署形态改变（`server/main.go:1092-1095`）。
+- 配置了 `NATS_URL` 但 `NewJetStream` 或 `NewNATSRouter` 初始化失败时，server 直接退出（`server/main.go:1129-1137`），不会悄悄退回单机直连。
+- `NATS_URL` 还被 `aiskills`（热同步技能/策略）与 `airuntime.NewSessionNodeRouter` 读取（`server/main.go:165`、`server/main.go:263`）。会话路由器初始化失败只告警并降级为本地直调（`server/main.go:263-271`）；技能管理器初始化失败也只告警跳过（`server/main.go:165-174`）。
+- 单机直连下 `Direct.Publish` 的 `Ready()` 恒为 `true`（`server/internal/eventbus/bus.go:79`），`/readyz` 只看数据库；JetStream 下还要求 NATS 已连接且全部分片消费者有效（`server/internal/eventbus/bus.go:353-363`）。
 
 ### 1.2 事件从接入到消费
 
@@ -45,12 +45,13 @@ PostgreSQL：events（稳定 ID 主键幂等）→ 规则/情报/时序 → 告�
 | syslog | 归属到资产时用 `asset_id`，否则用主机名或来源 IP | `server/internal/syslog/server.go:250-253` |
 | ntopng/nProbe flow | 来源 + 接入组 + observer（无资产时） | `server/internal/ingest/flow.go:21-22` |
 | Suricata EVE | `suricata` 前缀 + 归属范围 | `server/internal/ingest/suricata.go:29-30` |
+| 通用连接器 | 归属到资产后用 `asset_id`；入队时用 `connector` 前缀 + 集成 ID + 源 IP（没有则设备，再没有用事件 ID） | `server/internal/ingest/connector.go:30-39` |
 
 ## 2. JetStream 队列配置与一致性
 
 ### 2.1 环境变量与校验
 
-默认值与参数校验（`server/main.go:1124-1127`、`server/internal/eventbus/bus.go:81-96`）：
+默认值与参数校验（`server/main.go:1125-1128`、`server/internal/eventbus/bus.go:97-112`）：
 
 | 变量 | 默认 | 合法范围 / 约束 | 含义 |
 |---|---|---|---|
@@ -61,68 +62,69 @@ PostgreSQL：events（稳定 ID 主键幂等）→ 规则/情报/时序 → 告�
 | `QUEUE_MAX_AGE_HOURS` | `0` | 必须为 `0`，非零直接拒绝启动 | 未处理事件不按时间过期 |
 | `QUEUE_BATCH_SIZE` | `1` | `1..64` | 同资产批消息最大事件数；`1` 表示旧单事件格式 |
 
-连接参数：`nats.MaxReconnects(-1)` 无限重连、`ReconnectWait(1s)`、`PublishAsyncMaxPending(4096)`（`server/internal/eventbus/bus.go:97-107`）。实例名由主机名与 PID 组成（`eventbus.InstanceName`，`server/internal/eventbus/bus.go:399`）。
+连接参数：`nats.MaxReconnects(-1)` 无限重连、`ReconnectWait(1s)`、`PublishAsyncMaxPending(4096)`（`server/internal/eventbus/bus.go:113-123`）。实例名由主机名与 PID 组成（`eventbus.InstanceName`，`server/internal/eventbus/bus.go:443`）。
 
 ### 2.2 Stream 与消费者
 
-Stream 配置见 `server/internal/eventbus/bus.go:112-139`：
+Stream 配置见 `server/internal/eventbus/bus.go:128-155`：
 
 | 配置项 | 值 | 说明 |
 |---|---|---|
-| 名称 / 主题 | `OPENXDR_EVENTS` / `openxdr.events.*` | 常量 `streamName`、`subjectAll`（`server/internal/eventbus/bus.go:21-27`） |
+| 名称 / 主题 | `OPENXDR_EVENTS` / `openxdr.events.*` | 常量 `streamName`、`subjectAll`（`server/internal/eventbus/bus.go:22-28`） |
 | Retention | `nats.WorkQueuePolicy` | 已 ACK 消息删除；长期证据仍在 PostgreSQL |
 | Storage | `nats.FileStorage` | 文件持久化 |
 | Replicas | `QUEUE_REPLICAS` | 集群副本数 |
 | MaxBytes / MaxAge | `QUEUE_MAX_BYTES_GB` / `QUEUE_MAX_AGE_HOURS` | 容量满由 DiscardNew 拒收；默认不过期 |
 | Discard | `nats.DiscardNew` | 已确认旧消息不为新消息腾空间 |
 
-启动时的 stream 校验与迁移（`server/internal/eventbus/bus.go:123-139`）：
+启动时的 stream 校验与迁移（`server/internal/eventbus/bus.go:139-155`）：
 
-- 不存在则 `AddStream`；已存在且描述中的分片数与本次不一致则报错退出（`server/internal/eventbus/bus.go:129-131`）。
-- 拒绝在线缩小容量：新 `MaxBytes` 小于现有配置，或当前已用字节已超过新上限，均报错（`server/internal/eventbus/bus.go:132-134`）；需要停写维护窗口核对积压后调整。
-- 其余情况 `UpdateStream` 应用新配置；保留策略变更不清空积压（`server/internal/eventbus/bus.go:135`）。
+- 不存在则 `AddStream`；已存在且描述中的分片数与本次不一致则报错退出（`server/internal/eventbus/bus.go:145-147`）。
+- 拒绝在线缩小容量：新 `MaxBytes` 小于现有配置，或当前已用字节已超过新上限，均报错（`server/internal/eventbus/bus.go:148-150`）；需要停写维护窗口核对积压后调整。
+- 其余情况 `UpdateStream` 应用新配置；保留策略变更不清空积压（`server/internal/eventbus/bus.go:151`）。
 
-每个分片创建一个 durable 队列订阅（`server/internal/eventbus/bus.go:141-172`）：
+每个分片创建一个 durable 队列订阅（`server/internal/eventbus/bus.go:157-188`）：
 
-- 分片编号以两位十六进制表示：`00`、`01`…；subject 为 `openxdr.events.<shard>`，durable 与队列组名均为 `ingest-<shard>`（`server/internal/eventbus/bus.go:142-146`）。
-- 订阅选项：`BindStream(OPENXDR_EVENTS)`、`ManualAck`、`AckExplicit`、`MaxAckPending(1)`、`DeliverAll`（`server/internal/eventbus/bus.go:165-166`）。`MaxAckPending(1)` 保证同一分片内上一条处理完成（ACK/NAK/Term）后才投下一条，同资产顺序由分片保证。
-- 代码未显式设置 `AckWait`，沿用 nats-server 默认；单条消息处理上下文超时为 30 秒（`server/internal/eventbus/bus.go:153`）。
-- 分片映射用 FNV-1a 32 位哈希后取模（`shardOf`，`server/internal/eventbus/bus.go:393-397`）。
-- 消费者只接受单事件或批消息；解码失败记 `openxdr_pipeline_failures_total{stage="decode"}` 并 `msg.Term()` 永久丢弃（`server/internal/eventbus/bus.go:147-152`）。
+- 分片编号以两位十六进制表示：`00`、`01`…；subject 为 `openxdr.events.<shard>`，durable 与队列组名均为 `ingest-<shard>`（`server/internal/eventbus/bus.go:158-162`）。
+- 订阅选项：`BindStream(OPENXDR_EVENTS)`、`ManualAck`、`AckExplicit`、`MaxAckPending(1)`、`DeliverAll`（`server/internal/eventbus/bus.go:181-182`）。`MaxAckPending(1)` 保证同一分片内上一条处理完成（ACK/NAK/Term）后才投下一条，同资产顺序由分片保证。
+- 代码未显式设置 `AckWait`，沿用 nats-server 默认；单条消息处理上下文超时为 30 秒（`server/internal/eventbus/bus.go:169`）。
+- 分片映射用 FNV-1a 32 位哈希后取模（`shardOf`，`server/internal/eventbus/bus.go:437-441`）。
+- 消费者只接受单事件或批消息；解码失败记 `openxdr_pipeline_failures_total{stage="decode"}` 并 `msg.Term()` 永久丢弃（`server/internal/eventbus/bus.go:163-168`）。
 
 ### 2.3 批处理（`QUEUE_BATCH_SIZE`）
 
-`batch.go` 只合并**相邻且同 PartitionKey** 的事件，数量上限 64、编码后字节上限 256 KiB（`server/internal/eventbus/batch.go:12-13`、`server/internal/eventbus/batch.go:48-87`）：
+`batch.go` 只合并**相邻且同 PartitionKey** 的事件，数量上限 64、编码后字节上限 256 KiB（`server/internal/eventbus/batch.go:12-13`、`server/internal/eventbus/batch.go:59-98`）：
 
-- 单条批消息上限取 `min(256 KiB, nats.MaxPayload - 512)`（`server/internal/eventbus/batch.go:60`）；`deploy/nats.conf:1` 将 `max_payload` 设为 `4MB`。
-- 只有相邻同资产事件合并；超限或资产切换即切分（`server/internal/eventbus/batch.go:63-66`）。
-- 只有一条时仍按单事件发布；多条时以 JSON 数组发布，消息 ID 为 `StableID("queue-batch-v1", body)`（`server/internal/eventbus/batch.go:67-79`）。
-- 消费端 `decodeMessage` 兼容单事件与数组；数组必须 1..64 条、全部通过 `Validate()`、且 `PartitionKey` 相同，否则解码失败并 Term（`server/internal/eventbus/batch.go:89-114`）。
-- 多条批消息由 `Processor.ProcessBatch` 在**同一事务**内处理并提交整批事件与派生状态（`server/internal/eventbus/batch.go:116-125`、`server/internal/ingest/processor.go:91-171`）。
+- 单条批消息上限取 `min(256 KiB, nats.MaxPayload - 512)`（`server/internal/eventbus/batch.go:71`）；`deploy/nats.conf:1` 将 `max_payload` 设为 `4MB`。
+- 只有相邻同资产事件合并；超限或资产切换即切分（`server/internal/eventbus/batch.go:74-77`）。
+- 只有一条时仍按单事件发布；多条时以 JSON 数组发布，消息 ID 为 `StableID("queue-batch-v1", body)`（`server/internal/eventbus/batch.go:78-90`）。
+- 消费端 `decodeMessage` 兼容单事件与数组；数组必须 1..64 条、全部通过 `Validate()`、且 `PartitionKey` 相同，否则解码失败并 Term（`server/internal/eventbus/batch.go:100-125`）。
+- 多条批消息由 `Processor.ProcessBatch` 在**同一事务**内处理并提交整批事件与派生状态（`server/internal/eventbus/batch.go:127-136`、`server/internal/ingest/processor.go:102-182`）。
 - agent 上报流在满批、2 秒定时刷新或流结束时发布；sensor 按 `BatchSize` 或 256 KiB 阈值调用 `PublishBatch`（`server/internal/grpcsvc/agent.go:226-234`、`server/internal/grpcsvc/agent.go:342-343`、`server/internal/grpcsvc/sensor.go:138-146`、`deploy/ha/README.md:188`）。
 - 两阶段启用：先保持 `QUEUE_BATCH_SIZE=1` 升级所有节点，确认旧消费者退出后再统一设为 `64`。回退到不认识批消息的旧版本前，必须把所有发布节点恢复为 `1` 并等各分片 `num_pending=0`、`num_ack_pending=0`；否则旧消费者会把批消息当非法信封终止处理（`deploy/ha/README.md:183-198`）。
+- 通用连接器接入同样分两步：全部节点升级后才能开 `CONNECTOR_INGEST_ENABLED`，回退前先关掉并等队列排空，见 [安全边界清单](security.md#10-安全边界清单)。
 
 ### 2.4 幂等与告警去重
 
-- 投递语义是 **at-least-once**，不是 exactly-once。接入端用来源稳定字段经 SHA-256 派生确定性 UUID v8（`ingest.StableID`，`server/internal/ingest/envelope.go:64-78`）；agent/sensor/syslog 的 ID 组成见 `server/internal/grpcsvc/agent.go:330-332`、`server/internal/grpcsvc/sensor.go:130-131`、`server/internal/syslog/server.go:254`。
-- 落库用 `INSERT INTO events ... ON CONFLICT DO NOTHING`；`RowsAffected()==0` 视为重复事件，不再执行检测派生（`server/internal/ingest/processor.go:205-218`）。分区表主键为 `(id, ts)`，老表为 `id`（`server/internal/ingest/processor.go:206`）。
-- 同一认证身份（资产 + 用户名）在事务内用 `pg_advisory_xact_lock("auth-sequence|...")` 串行（`server/internal/ingest/processor.go:175-181`）；内部横向喷洒按来源 IP 另加事务锁（`server/internal/ingest/lateral_spray.go:57`）。
-- 告警去重状态在 `alert_dedup_state` 表（建表见 `server/internal/ingest/processor.go:50-56`）。同一告警指纹在事务内取 `pg_advisory_xact_lock(fingerprint)` 串行，窗口判断与计数更新不会跨节点竞争（`server/internal/ingest/processor.go:384-419`）。
-- 指纹默认由「规则 ID + PartitionKey + 指纹后缀」组成；爆破得手再拼用户名，平台指令/已知自动化/健康检查各有后缀（`server/internal/ingest/processor.go:456-470`）。去重窗口由 `ALERT_DEDUP_WINDOW_MINUTES` 控制，默认 5 分钟（`server/main.go:232`、`server/internal/ingest/processor.go:399-404`）；原 incident 已 `closed` / `authorized` / `false_positive` 时打破窗口新建告警（`server/internal/ingest/processor.go:403-404`）。
-- 已启用冷归档重传判重时，`archivedBefore` 在插入前检查（`server/internal/ingest/processor.go:182-204`）；详见 [冷归档](archive.md)。
+- 投递语义是 **at-least-once**，不是 exactly-once。接入端用来源稳定字段经 SHA-256 派生确定性 UUID v8（`ingest.StableID`，`server/internal/ingest/envelope.go:72-86`）；agent/sensor/syslog 的 ID 组成见 `server/internal/grpcsvc/agent.go:330-332`、`server/internal/grpcsvc/sensor.go:130-131`、`server/internal/syslog/server.go:254`。
+- 落库用 `INSERT INTO events ... ON CONFLICT DO NOTHING`；`RowsAffected()==0` 视为重复事件，不再执行检测派生（`server/internal/ingest/processor.go:235-248`）。分区表主键为 `(id, ts)`，老表为 `id`（`server/internal/ingest/processor.go:236`）。
+- 同一认证身份（资产 + 用户名）在事务内用 `pg_advisory_xact_lock("auth-sequence|...")` 串行（`server/internal/ingest/processor.go:205-211`）；内部横向喷洒按来源 IP 另加事务锁（`server/internal/ingest/lateral_spray.go:57`）。
+- 告警去重状态在 `alert_dedup_state` 表（建表见 `server/internal/ingest/processor.go:52-58`）。同一告警指纹在事务内取 `pg_advisory_xact_lock(fingerprint)` 串行，窗口判断与计数更新不会跨节点竞争（`server/internal/ingest/processor.go:419-457`）。
+- 指纹默认由「规则 ID + PartitionKey + 指纹后缀」组成；爆破得手再拼用户名，平台指令/已知自动化/健康检查各有后缀（`server/internal/ingest/processor.go:501-523`）。去重窗口由 `ALERT_DEDUP_WINDOW_MINUTES` 控制，默认 5 分钟（`server/main.go:233`、`server/internal/ingest/processor.go:434-439`）；原 incident 已 `closed` / `authorized` / `false_positive` 时打破窗口新建告警（`server/internal/ingest/processor.go:438-439`）。
+- 已启用冷归档重传判重时，`archivedBefore` 在插入前检查（`server/internal/ingest/processor.go:212-234`）；详见 [冷归档](archive.md)。
 
 ### 2.5 失败与重投策略
 
 | 场景 | 行为 | 源码 |
 |---|---|---|
-| 单条消息处理返回错误 | 记 `stage="process"` 失败，`NakWithDelay(1s)` 重投；已提交的整批回滚后整批重做 | `server/internal/eventbus/bus.go:153-162`、`server/internal/ingest/processor.go:96-100` |
-| 数据本身不合法（SQLSTATE 22 类，如 jsonb 拒收 NUL 的 22P05） | 批消息逐条重做：好事件照常入库（按 ID 幂等），仍报数据错误的丢弃并记 `stage="poison"`，避免无限 NAK 卡死 `MaxAckPending=1` 的分片 | `server/internal/eventbus/bus.go:177-199` |
-| 解码失败 | `Failed("decode")` + `Term()`，不重投 | `server/internal/eventbus/bus.go:147-152` |
-| 发布时流已满（`DiscardNew`） | 发布报错，由来源端保留本地缓存并重试；服务端不淘汰已确认消息 | `server/internal/eventbus/bus.go:121` |
-| 非 SQLSTATE 22 的持久错误 | 会持续 NAK 重投并阻塞该分片（`MaxAckPending=1`）；需要人工处理 | `server/internal/eventbus/bus.go:155-182`、`server/internal/eventbus/bus.go:166` |
-| NATS 发布瞬断 | 仅重试能证明未入队的错误；超时交给来源端重投，稳定 ID 兜底幂等 | `server/internal/eventbus/bus.go:218-310` |
+| 单条消息处理返回错误 | 记 `stage="process"` 失败，`NakWithDelay(1s)` 重投；已提交的整批回滚后整批重做 | `server/internal/eventbus/bus.go:169-178`、`server/internal/ingest/processor.go:107-111` |
+| 数据本身不合法（SQLSTATE 22 类，如 jsonb 拒收 NUL 的 22P05） | 批消息逐条重做：好事件照常入库（按 ID 幂等），仍报数据错误的丢弃并记 `stage="poison"`，避免无限 NAK 卡死 `MaxAckPending=1` 的分片 | `server/internal/eventbus/bus.go:193-215` |
+| 解码失败 | `Failed("decode")` + `Term()`，不重投 | `server/internal/eventbus/bus.go:163-168` |
+| 发布时流已满（`DiscardNew`） | 发布报错，由来源端保留本地缓存并重试；服务端不淘汰已确认消息 | `server/internal/eventbus/bus.go:137` |
+| 非 SQLSTATE 22 的持久错误 | 会持续 NAK 重投并阻塞该分片（`MaxAckPending=1`）；需要人工处理 | `server/internal/eventbus/bus.go:171-198`、`server/internal/eventbus/bus.go:182` |
+| NATS 发布瞬断 | 仅重试能证明未入队的错误；超时交给来源端重投，稳定 ID 兜底幂等 | `server/internal/eventbus/bus.go:259-351` |
 
-`QUEUE_MAX_AGE_HOURS` 默认且必须为 0：未处理事件不会按时间过期；旧配置显式设成非零值时新 server 拒绝启动（`server/internal/eventbus/bus.go:94-96`）。`DiscardNew` 满队列时拒绝新发布而非丢弃旧消息（`server/internal/eventbus/bus.go:121`）。
+`QUEUE_MAX_AGE_HOURS` 默认且必须为 0：未处理事件不会按时间过期；旧配置显式设成非零值时新 server 拒绝启动（`server/internal/eventbus/bus.go:110-112`）。`DiscardNew` 满队列时拒绝新发布而非丢弃旧消息（`server/internal/eventbus/bus.go:137`）。
 
 ## 3. 集群单活与数据库连接
 
@@ -138,13 +140,13 @@ Stream 配置见 `server/internal/eventbus/bus.go:112-139`：
 - 锁名统一加前缀 `openxdr:`，用 `hashtextextended` 映射为 64 位锁键（`server/internal/cluster/leader.go:17`、`server/internal/cluster/leader.go:29`、`server/internal/cluster/leader.go:46`）。
 - `unlockTimeout = 5s`：释放锁设超时，避免数据库网络半开时无限阻塞停机或切主（`server/internal/cluster/leader.go:11-20`）。
 - `RunLeader` 只在任务退出、上下文取消或 ping 失败时取消 worker 并释放锁；节点宕机时连接断开，PostgreSQL 自动释放会话锁，其他节点随后接管。
-- 连接池中的 `leaderLeases = 35` 是本文件 `cluster.RunLeader` 调用数（含按配置才启动的任务），每个拿到租约的节点每个任务长期占一条连接；`TestLeaderLeasesMatchMain` 核对常量与调用数一致（`server/main.go:442-444`、`server/pool_test.go:9-16`）。
-- `WithLock` 用于：`schema` 建表与模块迁移（`server/main.go:465`）、`bootstrap` 管理员初始化（`server/main.go:246`）、`builtin-suppressions` 内置良性链同步（`server/main.go:186`）、`feishu-schema` 飞书表结构（`server/main.go:327`）。`openStore` 先 `cluster.OpenDB` 再取 `schema` 锁执行 `migrateSchema`（`server/main.go:446-470`）。
+- 连接池中的 `leaderLeases = 35` 是本文件 `cluster.RunLeader` 调用数（含按配置才启动的任务），每个拿到租约的节点每个任务长期占一条连接；`TestLeaderLeasesMatchMain` 核对常量与调用数一致（`server/main.go:443-445`、`server/pool_test.go:9-16`）。
+- `WithLock` 用于：`schema` 建表与模块迁移（`server/main.go:466`）、`bootstrap` 管理员初始化（`server/main.go:247`）、`builtin-suppressions` 内置良性链同步（`server/main.go:187`）、`feishu-schema` 飞书表结构（`server/main.go:328`）。`openStore` 先 `cluster.OpenDB` 再取 `schema` 锁执行 `migrateSchema`（`server/main.go:447-471`）。
 
 ### 3.2 数据库连接池与只读实例防护
 
-- 默认连接池上限 `DB_MAX_OPEN_CONNS = leaderLeases + QUEUE_SHARDS + 32`：35 条任务租约 + 每分片一个并发写入 + 32 条给 API 与各任务查询（`server/main.go:453-456`）。按默认 `QUEUE_SHARDS=32` 计算为 **99**；`server/main.go:454` 的行内注释同写「默认 99」，与 `leaderLeases=35` 一致。多节点部署时，各节点上限之和不得超过 PostgreSQL `max_connections`（`server/main.go:455`、`deploy/ha/README.md:220-221`）。
-- `DB_MAX_IDLE_CONNS` 默认 40，超过 `DB_MAX_OPEN_CONNS` 时被截到上限；`DB_CONN_MAX_LIFETIME` 默认 30 分钟（`server/main.go:457-463`）。
+- 默认连接池上限 `DB_MAX_OPEN_CONNS = leaderLeases + QUEUE_SHARDS + 32`：35 条任务租约 + 每分片一个并发写入 + 32 条给 API 与各任务查询（`server/main.go:454-457`）。按默认 `QUEUE_SHARDS=32` 计算为 **99**；`server/main.go:455` 的行内注释同写「默认 99」，与 `leaderLeases=35` 一致。多节点部署时，各节点上限之和不得超过 PostgreSQL `max_connections`（`server/main.go:456`、`deploy/ha/README.md:220-221`）。
+- `DB_MAX_IDLE_CONNS` 默认 40，超过 `DB_MAX_OPEN_CONNS` 时被截到上限；`DB_CONN_MAX_LIFETIME` 默认 30 分钟（`server/main.go:458-464`）。
 - `cluster.OpenDB` 用 `pgx` 建池并设 `ValidateConnect = pgconn.ValidateConnectTargetSessionAttrsReadWrite`：新建连接查 `transaction_read_only`，只读备库当场拒绝，由调用方重试（`server/internal/cluster/open.go:11-24`）。这防止切主时代理尚未摘除旧主、旧主已降级为备库时仍连上只读实例；advisory lock 在备库上也能拿到，因此仅靠锁不能防双主（`server/internal/cluster/open.go:11-16`）。
 - HA 中每个应用节点的 HAProxy 在 `127.0.0.1:15432` 只转发 Patroni primary，并在节点被摘除时用 `on-marked-down shutdown-sessions` 断开旧连接（`deploy/ha/haproxy.cfg:10-22`、`deploy/ha/README.md:11-12`）。
 
@@ -154,24 +156,24 @@ Stream 配置见 `server/internal/eventbus/bus.go:112-139`：
 
 | 任务名 | 位置 | 任务名 | 位置 |
 |---|---|---|---|
-| `temporal-candidates` | `server/main.go:199` | `selfwatch` | `server/main.go:226` |
-| `closure-review` | `server/main.go:310` | `questions-renewal` | `server/main.go:316` |
-| `triage` | `server/main.go:317` | `feishu-approval` | `server/main.go:332` |
-| `standing-rules` | `server/main.go:333` | `change-records` | `server/main.go:409` |
-| `identity-directories` | `server/main.go:530` | `identity-maintenance` | `server/main.go:539` |
-| `identity-graph` | `server/main.go:539` | `intel-feeds` | `server/main.go:554` |
-| `correlate` | `server/main.go:570` | `ueba` | `server/main.go:582` |
-| `beacon` | `server/main.go:597` | `janitor` | `server/main.go:605` |
-| `event-partitions` | `server/main.go:618` | `fp-stats` | `server/main.go:621` |
-| `suppression-retro-close` | `server/main.go:636` | `asset-retire-close` | `server/main.go:644` |
-| `attempt-outcome` | `server/main.go:647` | `suppression-review` | `server/main.go:661` |
-| `assetmap` | `server/main.go:898` | `ipinfo` | `server/main.go:911` |
-| `auditchain` | `server/main.go:939` | `command-verification` | `server/main.go:975` |
-| `containment` | `server/main.go:1005` | `notify` | `server/main.go:1033` |
-| `liveness` | `server/main.go:1051` | `automation` | `server/main.go:1088` |
-| `authentik-events` | `server/main.go:1170` | `maintenance` | `server/main.go:1210` |
-| `schedule` | `server/main.go:1381` | `vuln-sync` | `server/main.go:1486` |
-| `telemetry-upload` | `server/main.go:389` | | |
+| `temporal-candidates` | `server/main.go:200` | `selfwatch` | `server/main.go:227` |
+| `closure-review` | `server/main.go:311` | `questions-renewal` | `server/main.go:317` |
+| `triage` | `server/main.go:318` | `feishu-approval` | `server/main.go:333` |
+| `standing-rules` | `server/main.go:334` | `change-records` | `server/main.go:410` |
+| `identity-directories` | `server/main.go:531` | `identity-maintenance` | `server/main.go:540` |
+| `identity-graph` | `server/main.go:540` | `intel-feeds` | `server/main.go:555` |
+| `correlate` | `server/main.go:571` | `ueba` | `server/main.go:583` |
+| `beacon` | `server/main.go:598` | `janitor` | `server/main.go:606` |
+| `event-partitions` | `server/main.go:619` | `fp-stats` | `server/main.go:622` |
+| `suppression-retro-close` | `server/main.go:637` | `asset-retire-close` | `server/main.go:645` |
+| `attempt-outcome` | `server/main.go:648` | `suppression-review` | `server/main.go:662` |
+| `assetmap` | `server/main.go:899` | `ipinfo` | `server/main.go:912` |
+| `auditchain` | `server/main.go:940` | `command-verification` | `server/main.go:976` |
+| `containment` | `server/main.go:1006` | `notify` | `server/main.go:1034` |
+| `liveness` | `server/main.go:1052` | `automation` | `server/main.go:1089` |
+| `authentik-events` | `server/main.go:1171` | `maintenance` | `server/main.go:1211` |
+| `schedule` | `server/main.go:1382` | `vuln-sync` | `server/main.go:1487` |
+| `telemetry-upload` | `server/main.go:390` | | |
 
 另有匿名遥测上传单活任务 `telemetry-upload`（`cluster.RunLeader`，`leaderLeases` 相应由 34 增为 35）：仅当控制台开启遥测且昨日在 `telemetry_uploads` 无 `sent` 记录时，按 `TELEMETRY_INTERVAL_SECONDS`（默认 600 秒）周期检查并补传，详见 [匿名使用遥测](telemetry.md)。
 
@@ -183,7 +185,7 @@ Stream 配置见 `server/internal/eventbus/bus.go:112-139`：
 |---|---|---|
 | server 节点宕机或重启 | HAProxy `/readyz` 健康检查摘除节点；HTTP 轮询/粘性会话重投，gRPC `leastconn` 重连；JetStream 其余节点继续消费分片；租约连接断开后其他节点接管单活任务 | 入口恢复不是零中断；Keepalived 实测恢复窗口约 30 秒，客户端需重连（`deploy/ha/README.md:141-144`） |
 | 事务提交前进程被杀 | 消息未 ACK，重投后重做；稳定 ID 使 `events` 最多一条，告警去重由 `alert_dedup_state` 吸收重复 | 投递 at-least-once；指标 `duplicate="true"` 记录幂等丢弃（`server/internal/telemetry/metrics.go:75-99`） |
-| 告警已提交但 ACK 丢失 | 重投同事件时 `ON CONFLICT DO NOTHING` 返回 duplicate，不再触发检测派生 | 见 `server/internal/ingest/processor.go:207-218` |
+| 告警已提交但 ACK 丢失 | 重投同事件时 `ON CONFLICT DO NOTHING` 返回 duplicate，不再触发检测派生 | 见 `server/internal/ingest/processor.go:237-248` |
 | PostgreSQL 主库切换 | Patroni 晋升同步副本；HAProxy 断开旧主会话；`cluster.OpenDB` 拒绝新连到只读备库的连接；advisory lock 在新主上重新获取 | 旧主网络半开时，`unlockTimeout` 5 秒、ping 每 5 秒避免长期阻塞；生产曾出现连接打满与同步提交等待，记录见 `deploy/ha/README.md:213-221` |
 | NATS 单节点宕机（3 副本） | 2/3 仍保有 quorum，可继续发布与消费；恢复后副本追平 | 连续 5 分钟 `openxdr_queue_replicas_unhealthy > 0` 告警（`deploy/cluster/openxdr-alerts.yml:16-21`） |
 | NATS 选主瞬断 | 事件发布与指令投递对「肯定未收下」的错误做有界重试；其余按原错误处理 | 见下节「选主瞬断」 |
@@ -199,22 +201,22 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 
 | 路径 | 重试的错误 | 依据 | 源码 |
 |---|---|---|---|
-| 事件发布 | `ErrNoStreamResponse` / `ErrNoResponders` | 流 leader 只在当选后订阅主题，选主空档没有订阅者，NATS 直接回 no responders，消息没进任何副本 | `server/internal/eventbus/bus.go:293-310` |
-| 事件发布 | 503 `raft: not leader`、10009 集群非 leader | 旧 leader 已卸任，raft 提案被拒，没有写入日志 | `server/internal/eventbus/bus.go:229-309` |
+| 事件发布 | `ErrNoStreamResponse` / `ErrNoResponders` | 流 leader 只在当选后订阅主题，选主空档没有订阅者，NATS 直接回 no responders，消息没进任何副本 | `server/internal/eventbus/bus.go:334-351` |
+| 事件发布 | 503 `raft: not leader`、10009 集群非 leader | 旧 leader 已卸任，raft 提案被拒，没有写入日志 | `server/internal/eventbus/bus.go:270-350` |
 | 指令投递 | `ErrNoResponders` | 服务端查不到订阅才回此状态，没有交给任何节点（agent 重连换节点空档） | `server/internal/response/router.go:134-141` |
 | 指令投递 | 持有订阅的节点回 `errConnGone`（agent 指令连接已失效） | 同一队列组只投一个成员，它没把指令放进通道（旧连接尚未退订） | `server/internal/response/router.go:104-141` |
 | 跨节点 AI 会话 | `ErrNoResponders` | 目标节点没有订阅 `openxdr.ai.node.<nodeID>` | `server/internal/airuntime/session_router.go:178-187` |
 
 其它错误照原样处理：
 
-- 事件发布超时等「可能已写入」的错误不重试，直接返回给来源端；即便误判，`Nats-Msg-Id` 去重窗口与事件稳定 ID 主键也保证重发不产生重复事件（`server/internal/eventbus/bus.go:218`、`server/internal/eventbus/bus.go:299-300`）。
+- 事件发布超时等「可能已写入」的错误不重试，直接返回给来源端；即便误判，`Nats-Msg-Id` 去重窗口与事件稳定 ID 主键也保证重发不产生重复事件（`server/internal/eventbus/bus.go:259`、`server/internal/eventbus/bus.go:340-341`）。
 - 指令投递超时、连接中断等可能已下发的失败不重试；`Hub` 按 `deliveryConfirmedFailed` 判断：离线或远端明确拒收记 `failed`，其余记 `unknown` 并禁止自动重试（`server/internal/response/router.go:143-147`、`server/internal/response/hub.go:257-271`）。
 - 重试超限后返回最后一次错误，判定口径与重试前相同（`server/internal/natsretry/retry.go:20`）。
 - 事件发布瞬断的集成测试见 `server/internal/eventbus/bus_integration_test.go:41`；时序/退避测试见 `server/internal/natsretry/timing_test.go:12`。
 
 ### 4.2 跨节点响应指令路由
 
-配置 `NATS_URL` 后，`response.NATSRouter` 挂到 `Hub.Router`（`server/main.go:1132-1137`）：
+配置 `NATS_URL` 后，`response.NATSRouter` 挂到 `Hub.Router`（`server/main.go:1133-1138`）：
 
 - agent 在某个 server 建立 gRPC 指令流时，`Attach` 注册队列订阅 `openxdr.commands.<agentID>`（队列组 `agent-<agentID>`）与在线探测订阅 `openxdr.presence.<agentID>`（队列组 `presence-<agentID>`），并广播 `openxdr.evict.<agentID>` 让同 agent 在其他节点的残留订阅退订、关闭旧通道（`server/internal/response/router.go:48-97`）。
 - 投递 `Deliver` 用 NATS request/reply 发到 `openxdr.commands.<agentID>`；单次请求超时 10 秒（`natsRequestTimeout`），注册后 flush 超时 5 秒（`natsFlushTimeout`）（`server/internal/response/router.go:39-44`、`server/internal/response/router.go:106-132`）。
@@ -241,9 +243,9 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 
 ### 4.5 优雅停机
 
-- 收到 SIGINT/SIGTERM 后 `serveUntilDone` 用 15 秒上下文依次排空 HTTP、等待 AI 会话收尾、等定时任务收尾（超时告警）、`GracefulStop` gRPC（超时则 `Stop`）（`server/main.go:1561-1589`）。
-- `eventbus.JetStream.Close` 停止采样，`Drain` 各分片订阅与 NATS 连接，最多等 10 秒让在途回调与 ACK 排空，避免数据库先于消费者关闭（`server/internal/eventbus/bus.go:324-340`）。
-- `main` 中 `defer events.Close()`、`router.Close()` 在 `client.Close()` 之后注册（后进先出），因此事件队列先于数据库关闭（`server/main.go:147`、`server/main.go:238-242`）。
+- 收到 SIGINT/SIGTERM 后 `serveUntilDone` 用 15 秒上下文依次排空 HTTP、等待 AI 会话收尾、等定时任务收尾（超时告警）、`GracefulStop` gRPC（超时则 `Stop`）（`server/main.go:1577-1605`）。
+- `eventbus.JetStream.Close` 停止采样，`Drain` 各分片订阅与 NATS 连接，最多等 10 秒让在途回调与 ACK 排空，避免数据库先于消费者关闭（`server/internal/eventbus/bus.go:365-381`）。
+- `main` 中 `defer events.Close()`、`router.Close()` 在 `client.Close()` 之后注册（后进先出），因此事件队列先于数据库关闭（`server/main.go:148`、`server/main.go:239-243`）。
 - 集群 Compose 与 HA Compose 都给 server 设 `stop_grace_period: 30s`，让进行中的定时任务把运行记成 interrupted 交给接手节点重跑（`./docker-compose.cluster.yml:1-2`、`./docker-compose.ha-node.yml:46-47`）。
 
 ## 5. 高可用拓扑
@@ -275,51 +277,51 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 
 ### 6.1 健康检查端点
 
-`publicMux` 在登录中间件之外暴露 `/metrics`、`/healthz`、`/readyz` 与免登录接入端点（`server/main.go:1523-1558`）：
+`publicMux` 在登录中间件之外暴露 `/metrics`、`/healthz`、`/readyz` 与免登录接入端点（`server/main.go:1524-1574`）：
 
 | 端点 | 语义 | 源码 |
 |---|---|---|
-| `GET /healthz` | 进程存活，固定返回 `ok` | `server/main.go:1548` |
-| `GET /readyz` | `db.PingContext` 成功且 `events.Ready()` 为真返回 200 `ready`；否则 503 `not ready` | `server/main.go:1549-1555` |
-| `GET /metrics` | 自定义 Prometheus registry 的文本指标 | `server/main.go:1543`、`server/internal/telemetry/metrics.go:112-113` |
+| `GET /healthz` | 进程存活，固定返回 `ok` | `server/main.go:1564` |
+| `GET /readyz` | `db.PingContext` 成功且 `events.Ready()` 为真返回 200 `ready`；否则 503 `not ready` | `server/main.go:1565-1571` |
+| `GET /metrics` | 自定义 Prometheus registry 的文本指标 | `server/main.go:1559`、`server/internal/telemetry/metrics.go:112-113` |
 
-- `events.Ready()`：单机直连恒为 true；JetStream 要求 NATS 已连接、订阅数等于分片数且每个订阅有效（`server/internal/eventbus/bus.go:312-322`）。
+- `events.Ready()`：单机直连恒为 true；JetStream 要求 NATS 已连接、订阅数等于分片数且每个订阅有效（`server/internal/eventbus/bus.go:353-363`）。
 - `/metrics` 在 `publicMux` 中不要求登录；集群与 HA 的 HAProxy 都用 `http-request deny if { path_beg /metrics }` 拒绝外部经代理访问，Prometheus 直接抓各 server（`deploy/cluster/haproxy.cfg:14`、`deploy/ha/haproxy.cfg:28`、`deploy/cluster/prometheus.yml:8-13`、`deploy/ha/prometheus.yml:9-11`）。因此直接暴露 server 端口时需自行用网络策略保护 `/metrics`。
 - `/readyz` 被 HAProxy 用作 HTTP 后端健康检查，也被 Keepalived 用作 VIP 漂移依据（`deploy/cluster/haproxy.cfg:19-20`、`deploy/ha/haproxy.cfg:33-34`、`deploy/ha/keepalived.conf:6-13`）。
 
 ### 6.2 Prometheus 指标全表
 
-自定义 registry 还注册 Go 运行时与进程采集器（`server/main.go:233-236`），以及下列业务指标：
+自定义 registry 还注册 Go 运行时与进程采集器（`server/main.go:234-237`），以及下列业务指标：
 
 | 指标 | 类型 | 标签 | 含义 / 口径 | 源码 |
 |---|---|---|---|---|
 | `openxdr_temporal_skipped_total` | CounterVec | `reason` | 时序检测未覆盖的事件数 | `server/internal/telemetry/metrics.go:39`、`server/internal/telemetry/metrics.go:56` |
 | `openxdr_events_published_total` | CounterVec | `source` | 成功发布到处理管线的事件数 | `server/internal/telemetry/metrics.go:40`、`server/internal/telemetry/metrics.go:62` |
 | `openxdr_events_processed_total` | CounterVec | `source`、`duplicate` | 处理完成事件数；`duplicate=true` 为幂等丢弃 | `server/internal/telemetry/metrics.go:41`、`server/internal/telemetry/metrics.go:75-99` |
-| `openxdr_pipeline_failures_total` | CounterVec | `stage` | 管线失败数；stage 含 `publish`、`process`、`decode`、`poison` 等 | `server/internal/telemetry/metrics.go:42`、`server/internal/telemetry/metrics.go:63-64`、`server/internal/eventbus/bus.go:149`、`server/internal/eventbus/bus.go:190` |
+| `openxdr_pipeline_failures_total` | CounterVec | `stage` | 管线失败数；stage 含 `publish`、`process`、`decode`、`poison` 等 | `server/internal/telemetry/metrics.go:42`、`server/internal/telemetry/metrics.go:63-64`、`server/internal/eventbus/bus.go:165`、`server/internal/eventbus/bus.go:206` |
 | `openxdr_alerts_created_total` | CounterVec | `source` | 新建告警数 | `server/internal/telemetry/metrics.go:43`、`server/internal/telemetry/metrics.go:81` |
-| `openxdr_event_processing_seconds` | HistogramVec | `source` | 单事件处理耗时（不含等待同批其他事件与提交），默认桶 | `server/internal/telemetry/metrics.go:44`、`server/internal/telemetry/metrics.go:82`、`server/internal/ingest/processor.go:154-159` |
+| `openxdr_event_processing_seconds` | HistogramVec | `source` | 单事件处理耗时（不含等待同批其他事件与提交），默认桶 | `server/internal/telemetry/metrics.go:44`、`server/internal/telemetry/metrics.go:82`、`server/internal/ingest/processor.go:165-170` |
 | `openxdr_event_batch_seconds` | Histogram | 无 | 整批入库事务耗时（含取锁与提交），默认桶 | `server/internal/telemetry/metrics.go:45`、`server/internal/telemetry/metrics.go:100-102` |
 | `openxdr_event_batch_size` | Histogram | 无 | 每批入库事件数；桶 `1,2,4,8,16,32,64,128` | `server/internal/telemetry/metrics.go:46`、`server/internal/telemetry/metrics.go:101` |
-| `openxdr_queue_pending_messages` | GaugeVec | `shard` | JetStream 分片待处理消息数 = `NumPending + NumAckPending` | `server/internal/telemetry/metrics.go:47`、`server/internal/eventbus/bus.go:369-371` |
-| `openxdr_queue_sample_timestamp_seconds` | GaugeVec | `shard` | 分片最近一次成功采样 Unix 时间；0 表示尚未成功 | `server/internal/telemetry/metrics.go:48`、`server/internal/eventbus/bus.go:143`、`server/internal/eventbus/bus.go:371` |
-| `openxdr_queue_replicas_unhealthy` | Gauge | 无 | 事件流不在同步状态的副本数；流信息取不到时等于配置的副本总数 | `server/internal/telemetry/metrics.go:49`、`server/internal/eventbus/bus.go:376-391` |
+| `openxdr_queue_pending_messages` | GaugeVec | `shard` | JetStream 分片待处理消息数 = `NumPending + NumAckPending` | `server/internal/telemetry/metrics.go:47`、`server/internal/eventbus/bus.go:411-415` |
+| `openxdr_queue_sample_timestamp_seconds` | GaugeVec | `shard` | 分片最近一次成功采样 Unix 时间；0 表示尚未成功 | `server/internal/telemetry/metrics.go:48`、`server/internal/eventbus/bus.go:159`、`server/internal/eventbus/bus.go:415` |
+| `openxdr_queue_replicas_unhealthy` | Gauge | 无 | 事件流不在同步状态的副本数；流信息取不到时等于配置的副本总数 | `server/internal/telemetry/metrics.go:49`、`server/internal/eventbus/bus.go:420-435` |
 | `openxdr_archive_dedup_failopen_total` | CounterVec | `stage`（`boundary`、`lookup`） | 冷归档重传判重拿不准而按未归档继续入库的事件数 | `server/internal/telemetry/metrics.go:50`、`server/internal/telemetry/metrics.go:58-60` |
 | `openxdr_collector_capability_problem_hosts` | GaugeVec | `capability`、`state`、`silent` | 采集能力降级/不可用的在线主机数；抓取时现查数据库，5 分钟快照、`degraded`/`unavailable`；`silent=true` 表示通道开着却持续无事件 | `server/internal/telemetry/collector_health.go:14-21`、`server/internal/telemetry/collector_health.go:30-37` |
 | `openxdr_integration_deliveries` | GaugeVec | `status` | 保留期内集成投递记录数（数据库全局快照） | `server/internal/telemetry/integration.go:19`、`server/internal/telemetry/integration.go:39` |
 | `openxdr_integration_attempts_retained` | GaugeVec | `result` | 保留期内投递尝试数，非永久累计值 | `server/internal/telemetry/integration.go:20`、`server/internal/telemetry/integration.go:40` |
 | `openxdr_integration_oldest_pending_seconds` | Gauge | 无 | 最老 `pending`/`sending` 记录的等待秒数 | `server/internal/telemetry/integration.go:21`、`server/internal/telemetry/integration.go:62` |
 | `openxdr_integration_metrics_up` | Gauge | 无 | 集成队列指标查询是否成功（1/0） | `server/internal/telemetry/integration.go:22`、`server/internal/telemetry/integration.go:67-71` |
-| `openxdr_integration_rate_limited_total` | CounterVec | `kind`（`all`、`write`） | 集成 API 被限流的请求数；进程内累计，重启清零 | `server/internal/integration/service.go:27-28`、`server/internal/integration/service.go:215-228` |
+| `openxdr_integration_rate_limited_total` | CounterVec | `kind`（`all`、`write`） | 集成 API 被限流的请求数；进程内累计，重启清零 | `server/internal/integration/service.go:28-29`、`server/internal/integration/service.go:240-253` |
 | `openxdr_notify_configured` | Gauge | 无 | 通知推送目标是否已配置（1/0） | `server/internal/notify/health.go:172`、`server/internal/notify/health.go:195-202` |
 | `openxdr_notify_pending_incidents` | Gauge | 无 | 需人工处理、创建超过 15 分钟仍未推送的事件数 | `server/internal/notify/health.go:173`、`server/internal/notify/health.go:203` |
 | `openxdr_notify_consecutive_failures` | Gauge | 无 | 通知连续发送失败次数，成功一次清零 | `server/internal/notify/health.go:174`、`server/internal/notify/health.go:204` |
 | `openxdr_notify_last_success_timestamp_seconds` | Gauge | 无 | 最近一次推送成功 Unix 时间，0 表示从未成功 | `server/internal/notify/health.go:175`、`server/internal/notify/health.go:199-205` |
-| `openxdr_audit_sealed_seq` | GaugeFunc | 无 | 审计链已封存最大编号；查询出错为 -1，用于发现尾部审计被删 | `server/main.go:940-947`、`deploy/ha/openxdr-ha-alerts.yml:22-30` |
+| `openxdr_audit_sealed_seq` | GaugeFunc | 无 | 审计链已封存最大编号；查询出错为 -1，用于发现尾部审计被删 | `server/main.go:941-948`、`deploy/ha/openxdr-ha-alerts.yml:22-30` |
 
 口径与采样细节：
 
-- 队列采样协程每 10 秒执行一轮，整轮共用 5 秒上下文（`server/internal/eventbus/bus.go:342-374`）。每轮先查 stream 副本健康，再轮转查询各分片 consumer；流查询失败按全部副本不健康计；某分片查询失败或本轮超时则保留上次待办值，不视为实时零积压；下一轮从上次位置继续，避免后面的分片长期得不到更新（`server/internal/eventbus/bus.go:357-374`、`deploy/ha/README.md:174-177`）。
+- 队列采样协程每 10 秒执行一轮，整轮共用 5 秒上下文（`server/internal/eventbus/bus.go:383-418`）。每轮先查 stream 副本健康，再轮转查询各分片 consumer；流查询失败按全部副本不健康计；某分片查询失败或本轮超时则保留上次待办值，不视为实时零积压；下一轮从上次位置继续，避免后面的分片长期得不到更新（`server/internal/eventbus/bus.go:398-418`、`deploy/ha/README.md:174-177`）。
 - `openxdr_queue_sample_timestamp_seconds` 用于判断指标年龄：`time() - timestamp`；0 表示从未采样成功（`deploy/ha/README.md:176-177`）。
 - `openxdr_collector_capability_problem_hosts`、`openxdr_notify_*`、集成队列指标都在抓取时现查数据库，各节点报同一份快照；聚合时通常用 `max` 而非 `sum`，单个节点查询失败不让整个 `/metrics` 失败（`server/internal/telemetry/collector_health.go:23-24`、`server/internal/telemetry/collector_health.go:44-48`、`server/internal/notify/health.go:162-163`、`server/internal/notify/health.go:189-193`、`server/internal/telemetry/integration.go:31-71`）。
 - HTTP `/jsz` 的本地副本视图可能不同于 Leader 状态，排障需结合 JetStream API 与实际 Leader 的监控输出，不能仅凭从节点本地视图判断整个集群失去同步（`deploy/ha/README.md:179-180`）。
@@ -347,15 +349,15 @@ HA 追加告警（`deploy/ha/openxdr-ha-alerts.yml:4-30`）：`OpenXDRHostLost`�
 
 ### 6.4 日志
 
-- 日志使用 Go `log/slog` 输出到 stdout；`LOG_LEVEL` 支持 `debug`、`info`、`warn`、`error`，默认 `info`；未识别的值落回 `info`（`server/main.go:1591-1600`）。
-- `LOG_FORMAT=json` 时使用 JSON handler，否则使用 text handler；比较是精确匹配 `json`（`server/main.go:1601-1606`）。集群 Compose 与 HA Compose 均设 `LOG_FORMAT: json`（`./docker-compose.cluster.yml:24`、`./docker-compose.ha-node.yml:73`）。
+- 日志使用 Go `log/slog` 输出到 stdout；`LOG_LEVEL` 支持 `debug`、`info`、`warn`、`error`，默认 `info`；未识别的值落回 `info`（`server/main.go:1607-1616`）。
+- `LOG_FORMAT=json` 时使用 JSON handler，否则使用 text handler；比较是精确匹配 `json`（`server/main.go:1617-1622`）。集群 Compose 与 HA Compose 均设 `LOG_FORMAT: json`（`./docker-compose.cluster.yml:24`、`./docker-compose.ha-node.yml:73`）。
 - HA 节点把 server/web 日志驱动设为 `journald`，容器重建后旧日志仍可查询（`deploy/ha/docker-compose.logs.yml:1-9`）。集中归档见 [业务日志跨发布留存](../../deploy/ha/logs/README.md)：通过受限 SSH 拉取两节点 journal，SQLite 按 `(host, cursor)` 去重，默认保留 7 天且限制约 2 GiB 活跃页，先到先退役；归档前 journal 已丢或游标失效时服务报错，不声称日志完整（`deploy/ha/logs/README.md:1-11`）。
 
 ## 7. 部署模板要点
 
 ### 7.1 `deploy/nats.conf` 与三节点 Compose
 
-- `deploy/nats.conf`：`max_payload: 4MB`、`jetstream.store_dir: /data`、`max_file_store: 20GB`、`sync_interval: 1s`（`deploy/nats.conf:1-12`）。`max_file_store` 与默认 `QUEUE_MAX_BYTES_GB=20` 对齐：不设时 NATS 每次重启按所在分区空闲空间的 75% 重算上限，同盘 PostgreSQL 增长把空闲压到约 26.7 GiB 以下后会以 `insufficient storage resources available (10047)` 拒绝恢复事件流（`deploy/nats.conf:5-7`）；调大 `QUEUE_MAX_BYTES_GB` 超过 20 或用外部 NATS 时须同步提高 `max_file_store`，存储不足的启动报错会给出请求容量与账户上限（`server/internal/eventbus/bus.go:243-270`）。默认落盘间隔为 2 分钟；Agent 收到 ACK 即删本地缓存，若副本所在机器同时断电，已确认事件可能丢失这段窗口。`1s` 把窗口缩到约 1 秒；`always` 每条确认前落盘，生产实测把单流吞吐压到约三分之一、16 并发封顶约 1500 条/秒，并与同盘 PostgreSQL 争抢 fsync（`deploy/nats.conf:2-4`）。外部 NATS 必须自行设置 `sync_interval` 与 `max_payload`（`deploy/nats.conf:1-12`、`deploy/ha/nats.conf:1-10`）。
+- `deploy/nats.conf`：`max_payload: 4MB`、`jetstream.store_dir: /data`、`max_file_store: 20GB`、`sync_interval: 1s`（`deploy/nats.conf:1-12`）。`max_file_store` 与默认 `QUEUE_MAX_BYTES_GB=20` 对齐：不设时 NATS 每次重启按所在分区空闲空间的 75% 重算上限，同盘 PostgreSQL 增长把空闲压到约 26.7 GiB 以下后会以 `insufficient storage resources available (10047)` 拒绝恢复事件流（`deploy/nats.conf:5-7`）；调大 `QUEUE_MAX_BYTES_GB` 超过 20 或用外部 NATS 时须同步提高 `max_file_store`，存储不足的启动报错会给出请求容量与账户上限（`server/internal/eventbus/bus.go:284-311`）。默认落盘间隔为 2 分钟；Agent 收到 ACK 即删本地缓存，若副本所在机器同时断电，已确认事件可能丢失这段窗口。`1s` 把窗口缩到约 1 秒；`always` 每条确认前落盘，生产实测把单流吞吐压到约三分之一、16 并发封顶约 1500 条/秒，并与同盘 PostgreSQL 争抢 fsync（`deploy/nats.conf:2-4`）。外部 NATS 必须自行设置 `sync_interval` 与 `max_payload`（`deploy/nats.conf:1-12`、`deploy/ha/nats.conf:1-10`）。
 - 三节点示例 `docker-compose.cluster.yml`：3×NATS JetStream（`nats1`/`nats2`/`nats3`，`deploy/nats.conf` 挂载，`QUEUE_REPLICAS: 3`）、3×server、1×PostgreSQL、HAProxy、web、Prometheus、Grafana、nats-exporter（`./docker-compose.cluster.yml:18-22`、`./docker-compose.cluster.yml:89-100`、`./docker-compose.cluster.yml:115-165`）。入口：Web `:5173`、REST `:8080`、gRPC `:8081`、Prometheus `:9090`、Grafana `:3000`。
 - 示例 PostgreSQL 为单节点，仅用于本机验收；生产必须把 `DATABASE_URL` 指向 Patroni、CloudNativePG 或云厂商高可用 PostgreSQL（`./docker-compose.cluster.yml:75-87`）。
 - `deploy/cluster/haproxy.cfg`：HTTP `:8080` 轮询三节点并检查 `/readyz`，拒绝 `/metrics`；gRPC `:8081` TCP 模式 `leastconn`（`deploy/cluster/haproxy.cfg:10-37`）。
@@ -384,20 +386,20 @@ HA 追加告警（`deploy/ha/openxdr-ha-alerts.yml:4-30`）：`OpenXDRHostLost`�
 
 ## 8. 已知限制
 
-1. **at-least-once，不是 exactly-once**：重投与来源重试可能多次到达；靠稳定 ID 主键、`ON CONFLICT DO NOTHING` 与 `alert_dedup_state` 事务锁保证结果幂等（`server/internal/ingest/processor.go:205-218`、`server/internal/ingest/processor.go:384-419`）。
-2. **分片并行度等于 `QUEUE_SHARDS`**：每分片 `MaxAckPending=1`，同分片严格串行；默认 32 个分片。提高 `MaxAckPending` 会破坏同资产顺序（`deploy/ha/README.md:154`、`server/internal/eventbus/bus.go:166`）。
-3. **非 SQLSTATE 22 的持久错误会卡分片**：`dropPoison` 只对数据错误（22 类）逐条丢弃；其它永久性错误会无限 NAK 重投并阻塞该分片，需要修复代码或人工处理（`server/internal/eventbus/bus.go:155-182`）。
-4. **解码失败的坏消息直接 Term 丢弃**：不重投，只留日志与 `stage="decode"` 指标（`server/internal/eventbus/bus.go:147-152`）。
-5. **容量与保留不可在线缩减**：`QUEUE_MAX_AGE_HOURS` 必须为 0；缩小 `QUEUE_MAX_BYTES_GB`、改分片数都会被拒绝启动或拒绝更新；需停写、核对并排空积压后人工维护（`server/internal/eventbus/bus.go:94-96`、`server/internal/eventbus/bus.go:129-134`）。
-6. **满队列依赖来源端缓存**：`DiscardNew` 满时拒收新事件，不淘汰已确认消息；Agent 本地缓存与补传覆盖不到的操作员手删、磁盘损坏或旧采集端无缓存情形不在保证内（`server/internal/eventbus/bus.go:121`）。
+1. **at-least-once，不是 exactly-once**：重投与来源重试可能多次到达；靠稳定 ID 主键、`ON CONFLICT DO NOTHING` 与 `alert_dedup_state` 事务锁保证结果幂等（`server/internal/ingest/processor.go:235-248`、`server/internal/ingest/processor.go:419-457`）。
+2. **分片并行度等于 `QUEUE_SHARDS`**：每分片 `MaxAckPending=1`，同分片严格串行；默认 32 个分片。提高 `MaxAckPending` 会破坏同资产顺序（`deploy/ha/README.md:154`、`server/internal/eventbus/bus.go:182`）。
+3. **非 SQLSTATE 22 的持久错误会卡分片**：`dropPoison` 只对数据错误（22 类）逐条丢弃；其它永久性错误会无限 NAK 重投并阻塞该分片，需要修复代码或人工处理（`server/internal/eventbus/bus.go:171-198`）。
+4. **解码失败的坏消息直接 Term 丢弃**：不重投，只留日志与 `stage="decode"` 指标（`server/internal/eventbus/bus.go:163-168`）。
+5. **容量与保留不可在线缩减**：`QUEUE_MAX_AGE_HOURS` 必须为 0；缩小 `QUEUE_MAX_BYTES_GB`、改分片数都会被拒绝启动或拒绝更新；需停写、核对并排空积压后人工维护（`server/internal/eventbus/bus.go:110-112`、`server/internal/eventbus/bus.go:145-150`）。
+6. **满队列依赖来源端缓存**：`DiscardNew` 满时拒收新事件，不淘汰已确认消息；Agent 本地缓存与补传覆盖不到的操作员手删、磁盘损坏或旧采集端无缓存情形不在保证内（`server/internal/eventbus/bus.go:137`）。
 7. **批消息回退需排空**：旧服务端不认识批消息会把数组当非法信封 Term；回退前必须所有发布节点恢复 `QUEUE_BATCH_SIZE=1` 且各分片 `num_pending=0`、`num_ack_pending=0`（`deploy/ha/README.md:194-198`）。
-8. **指标有采样延迟与陈旧值**：队列指标每 10 秒一轮、整轮 5 秒超时；查询失败保留上次值；`openxdr_queue_sample_timestamp_seconds` 用于识别陈旧（`server/internal/eventbus/bus.go:342-374`、`deploy/ha/README.md:174-177`）。
+8. **指标有采样延迟与陈旧值**：队列指标每 10 秒一轮、整轮 5 秒超时；查询失败保留上次值；`openxdr_queue_sample_timestamp_seconds` 用于识别陈旧（`server/internal/eventbus/bus.go:383-418`、`deploy/ha/README.md:174-177`）。
 9. **告警规则不自带通知**：Compose 无 Alertmanager；HA 的 Keepalived 恢复窗口约 30 秒，不是零中断（`./docker-compose.cluster.yml:144-165`、`deploy/ha/README.md:141-144`）。
 10. **HA 容错边界**：两 PVE + 独立 witness 的架构容忍一个 PVE 故障，不容忍 PVE 与 witness 同时故障；witness 异地时可能拖慢 JetStream Leader，需要人工回迁（`deploy/ha/README.md:146-154`）。
-11. **连接池默认值**：代码 `leaderLeases = 35`、默认 `DB_MAX_OPEN_CONNS = 35 + QUEUE_SHARDS + 32`（默认 99），`server/main.go:454` 注释同写 99；多节点上限之和必须不超过数据库 `max_connections`（`server/main.go:444-456`、`deploy/ha/README.md:213-221`）。
-12. **跨节点路由依赖同一 NATS**：指令、会话、技能同步与事件队列共用 `NATS_URL`；NATS 启动不可用时事件队列与指令路由初始化失败即退出，会话路由器则告警降级本地（`server/main.go:1128-1136`、`server/main.go:262-270`、`server/main.go:164-173`）。
+11. **连接池默认值**：代码 `leaderLeases = 35`、默认 `DB_MAX_OPEN_CONNS = 35 + QUEUE_SHARDS + 32`（默认 99），`server/main.go:455` 注释同写 99；多节点上限之和必须不超过数据库 `max_connections`（`server/main.go:445-457`、`deploy/ha/README.md:213-221`）。
+12. **跨节点路由依赖同一 NATS**：指令、会话、技能同步与事件队列共用 `NATS_URL`；NATS 启动不可用时事件队列与指令路由初始化失败即退出，会话路由器则告警降级本地（`server/main.go:1129-1137`、`server/main.go:263-271`、`server/main.go:165-174`）。
 13. **AI 会话有属主**：会话归属创建它的节点，跨节点调用失败降级数据库快照；HAProxy 用粘性 cookie 固定浏览器，节点下线后需要重连或降级（`deploy/ha/haproxy.cfg:36-38`、`server/internal/airuntime/session_router.go:17-18`）。
-14. **`/metrics` 自身无认证**：依赖 HAProxy 拒绝外部访问或网络隔离；直接暴露 server 端口时 `/metrics` 可被任意读取（`server/main.go:1543`、`deploy/ha/haproxy.cfg:28`）。
+14. **`/metrics` 自身无认证**：依赖 HAProxy 拒绝外部访问或网络隔离；直接暴露 server 端口时 `/metrics` 可被任意读取（`server/main.go:1559`、`deploy/ha/haproxy.cfg:28`）。
 
 ## 源码地图
 
