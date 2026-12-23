@@ -49,7 +49,7 @@ func readWriteBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 	dec.DisallowUnknownFields()
 	if dec.Decode(v) != nil || dec.Decode(new(any)) != io.EOF {
-		Error(w, 400, "invalid_argument", "请求格式无效")
+		Error(w, 400, "invalid_argument", "malformed request")
 		return false
 	}
 	return true
@@ -59,16 +59,16 @@ func readWriteBody(w http.ResponseWriter, r *http.Request, v any) bool {
 func (s *Service) writeTransaction(w http.ResponseWriter, r *http.Request, body any, scope string, apply func(*ent.Tx, *ent.Incident, *ent.Integration) (any, int, string)) {
 	key := r.Header.Get("Idempotency-Key")
 	if len(key) < 1 || len(key) > 200 || strings.TrimSpace(key) != key || strings.ContainsAny(key, "\r\n") {
-		Error(w, 400, "invalid_argument", "Idempotency-Key 必填且最多 200 字节")
+		Error(w, 400, "invalid_argument", "Idempotency-Key is required and limited to 200 bytes")
 		return
 	}
 	if len(r.URL.Path) > 1024 || r.URL.RawQuery != "" {
-		Error(w, 400, "invalid_argument", "写接口不接受查询参数")
+		Error(w, 400, "invalid_argument", "write endpoints take no query parameters")
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
-		Error(w, 404, "not_found", "事件不存在")
+		Error(w, 404, "not_found", "not found")
 		return
 	}
 	p := r.Context().Value(principalKey{}).(principal)
@@ -87,7 +87,7 @@ func (s *Service) writeTransaction(w http.ResponseWriter, r *http.Request, body 
 		return
 	}
 	if !owner.Enabled || token.Revoked || !time.Now().Before(token.ExpiresAt) || !slices.Contains(owner.Scopes, scope) || !slices.Contains(token.Scopes, scope) {
-		Error(w, 403, "forbidden", "授权已变化")
+		Error(w, 403, "forbidden", "permissions changed")
 		return
 	}
 	grants, err := tx.IntegrationGroup.Query().Where(integrationgroup.IntegrationIDEQ(owner.ID)).All(ctx)
@@ -102,12 +102,12 @@ func (s *Service) writeTransaction(w http.ResponseWriter, r *http.Request, body 
 	if visible, err := tx.Incident.Query().Where(incident.IDEQ(id)).Where(incidentScope(groups)...).Exist(ctx); readError(w, err) {
 		return
 	} else if !visible {
-		Error(w, 404, "not_found", "事件不存在")
+		Error(w, 404, "not_found", "not found")
 		return
 	}
 	row, err := tx.Incident.Query().Where(incident.IDEQ(id)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 	if ent.IsNotFound(err) {
-		Error(w, 404, "not_found", "事件不存在")
+		Error(w, 404, "not_found", "not found")
 		return
 	}
 	if readError(w, err) {
@@ -132,7 +132,7 @@ func (s *Service) writeTransaction(w http.ResponseWriter, r *http.Request, body 
 		return
 	}
 	if !visible {
-		Error(w, 404, "not_found", "事件不存在")
+		Error(w, 404, "not_found", "not found")
 		return
 	}
 	raw, err := json.Marshal(body)
@@ -147,7 +147,7 @@ func (s *Service) writeTransaction(w http.ResponseWriter, r *http.Request, body 
 	}
 	if previous != nil && previous.ExpiresAt.After(time.Now()) {
 		if previous.RequestHash != hash {
-			Error(w, 409, "idempotency_conflict", "相同幂等键已用于不同请求")
+			Error(w, 409, "idempotency_conflict", "this idempotency key was used for a different request")
 			return
 		}
 		JSON(w, previous.Status, json.RawMessage(previous.Response))
@@ -194,13 +194,13 @@ func (s *Service) putTicket(w http.ResponseWriter, r *http.Request) {
 	external := r.PathValue("externalId")
 	u, err := url.Parse(body.URL)
 	if utf8.RuneCountInString(external) < 1 || utf8.RuneCountInString(external) > 200 || strings.ContainsAny(external, "\r\n") || utf8.RuneCountInString(body.Title) > 500 || utf8.RuneCountInString(body.Status) > 100 || len(body.URL) > 2048 || err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
-		Error(w, 400, "invalid_argument", "工单编号、链接、标题或状态无效")
+		Error(w, 400, "invalid_argument", "the ticket ID, link, title or status is invalid")
 		return
 	}
 	s.writeTransaction(w, r, body, "tickets:write", func(tx *ent.Tx, inc *ent.Incident, i *ent.Integration) (any, int, string) {
 		existing, err := tx.ExternalTicket.Query().Where(externalticket.IntegrationIDEQ(i.ID), externalticket.ExternalIDEQ(external)).Only(r.Context())
 		if err != nil && !ent.IsNotFound(err) {
-			return nil, 503, "查询工单失败"
+			return nil, 503, "could not read the ticket"
 		}
 		var ticket *ent.ExternalTicket
 		code := 200
@@ -209,15 +209,15 @@ func (s *Service) putTicket(w http.ResponseWriter, r *http.Request) {
 			ticket, err = tx.ExternalTicket.Create().SetIntegrationID(i.ID).SetIncidentID(inc.ID).SetExternalID(external).SetURL(body.URL).SetTitle(body.Title).SetStatus(body.Status).Save(r.Context())
 		} else {
 			if existing.IncidentID != inc.ID {
-				return nil, 409, "该工单已关联其他事件"
+				return nil, 409, "this ticket is linked to another incident"
 			}
 			ticket, err = tx.ExternalTicket.UpdateOne(existing).SetURL(body.URL).SetTitle(body.Title).SetStatus(body.Status).SetUpdatedAt(time.Now()).Save(r.Context())
 		}
 		if err != nil {
-			return nil, 503, "保存工单失败"
+			return nil, 503, "could not save the ticket"
 		}
 		if err = audit.Checked(r.Context(), tx.AuditLog.Create(), "integration:"+i.ID.String(), audit.RemoteAddr(r), "external_ticket_saved", inc.ID.String(), external); err != nil {
-			return nil, 503, "工单审计失败"
+			return nil, 503, "could not audit the ticket change"
 		}
 		return TicketDTO(ticket), code, ""
 	})
@@ -239,29 +239,29 @@ func (s *Service) resolve(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Note = strings.TrimSpace(body.Note)
 	if body.ExpectedRevision == nil || *body.ExpectedRevision < 0 || body.ExternalID == "" || utf8.RuneCountInString(body.ExternalID) > 200 || !slices.Contains([]string{"open", "closed", "authorized", "false_positive"}, body.Status) || utf8.RuneCountInString(body.Note) > 2000 || body.Status != "open" && body.Note == "" || utf8.RuneCountInString(body.Operator) > 200 {
-		Error(w, 400, "invalid_argument", "版本、工单编号、状态或处置说明无效")
+		Error(w, 400, "invalid_argument", "the version, ticket ID, status or resolution note is invalid")
 		return
 	}
 	s.writeTransaction(w, r, body, "incidents:resolve", func(tx *ent.Tx, inc *ent.Incident, i *ent.Integration) (any, int, string) {
 		if !i.ResolutionEnabled || !slices.Contains(i.AllowedResolutions, body.Status) {
-			return nil, 403, "此集成未获该状态的回写授权"
+			return nil, 403, "this integration may not set that status"
 		}
 		if inc.IntegrationRevision != *body.ExpectedRevision {
-			return nil, 409, "事件已变化，请重新读取后确认"
+			return nil, 409, "the incident changed; read it again and confirm"
 		}
 		exists, err := tx.ExternalTicket.Query().Where(externalticket.IntegrationIDEQ(i.ID), externalticket.IncidentIDEQ(inc.ID), externalticket.ExternalIDEQ(body.ExternalID)).Exist(r.Context())
 		if err != nil {
-			return nil, 503, "查询工单失败"
+			return nil, 503, "could not read the ticket"
 		}
 		if !exists {
-			return nil, 409, "必须先关联本集成的工单"
+			return nil, 409, "link a ticket from this integration first"
 		}
 		var verdict struct {
 			Verdict string `json:"verdict"`
 		}
 		_ = json.Unmarshal(inc.AiVerdict, &verdict)
 		if (body.Status == "false_positive" || body.Status == "authorized") && verdict.Verdict == "malicious" && (!i.AllowMaliciousFalsePositive || !body.ConfirmMalicious) {
-			return nil, 403, "恶意事件按误报或授权活动关闭需要独立授权与显式确认"
+			return nil, 403, "closing a malicious incident as false positive or authorized needs a separate permission and explicit confirmation"
 		}
 		actor := "integration:" + i.ID.String()
 		update := tx.Incident.UpdateOneID(inc.ID).SetStatus(body.Status).ClearClosureProposal()
@@ -271,14 +271,14 @@ func (s *Service) resolve(w http.ResponseWriter, r *http.Request) {
 			update.SetResolution(body.Note).SetResolutionSource("external_integration").SetResolvedBy(actor).SetResolvedAt(time.Now())
 		}
 		if err = update.Exec(r.Context()); err != nil {
-			return nil, 503, "保存状态失败"
+			return nil, 503, "could not save the status"
 		}
 		detail, _ := json.Marshal(map[string]string{"externalId": body.ExternalID, "status": body.Status, "note": body.Note, "claimedOperator": body.Operator})
 		if err = audit.Checked(r.Context(), tx.AuditLog.Create(), actor, audit.RemoteAddr(r), "integration_incident_resolved", inc.ID.String(), string(detail)); err != nil {
-			return nil, 503, "回写审计失败"
+			return nil, 503, "could not audit the status change"
 		}
 		if err = incidentstate.Record(r.Context(), tx, inc.ID, incidentstate.StatusChanged, incidentstate.Origin{Kind: "integration", ID: i.ID.String()}, inc.Status); err != nil {
-			return nil, 503, "保存事件消息失败"
+			return nil, 503, "could not save the incident message"
 		}
 		return map[string]any{"incidentId": inc.ID, "revision": inc.IntegrationRevision + 1, "status": body.Status}, 200, ""
 	})

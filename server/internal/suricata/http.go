@@ -15,7 +15,7 @@ const MaxEventBytes = 256 << 10
 func Accept(w http.ResponseWriter, r *http.Request, origin Origin, publish func(context.Context, Origin, Event) error, fail func(status int, message string)) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxEventBytes))
 	if err != nil {
-		fail(http.StatusRequestEntityTooLarge, "报文读取失败或超过 256 KiB")
+		fail(http.StatusRequestEntityTooLarge, "the body could not be read or is over 256 KiB")
 		return
 	}
 	event, err := Parse(raw)
@@ -26,7 +26,7 @@ func Accept(w http.ResponseWriter, r *http.Request, origin Origin, publish func(
 	origin.Received = time.Now().UTC()
 	if err := publish(r.Context(), origin, event); err != nil {
 		slog.Error("Suricata 告警接入失败", "observer", origin.Observer, "err", err)
-		fail(http.StatusServiceUnavailable, "暂时无法接收，请保留原始事件重试")
+		fail(http.StatusServiceUnavailable, "the alert could not be accepted; keep it and retry")
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)

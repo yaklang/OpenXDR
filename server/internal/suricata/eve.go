@@ -55,26 +55,26 @@ type Event struct {
 func Parse(raw []byte) (Event, error) {
 	var e Event
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return e, fmt.Errorf("EVE JSON 无效")
+		return e, fmt.Errorf("invalid EVE JSON")
 	}
 	if e.EventType != "alert" {
-		return e, fmt.Errorf("只接受 EVE alert 事件")
+		return e, fmt.Errorf("only EVE alert events are accepted")
 	}
 	ts, err := time.Parse(time.RFC3339Nano, e.Timestamp)
 	if err != nil {
 		ts, err = time.Parse("2006-01-02T15:04:05.999999999-0700", e.Timestamp)
 	}
 	if err != nil {
-		return e, fmt.Errorf("timestamp 必须为带时区的 RFC3339 时间")
+		return e, fmt.Errorf("timestamp must be RFC 3339 with a time zone")
 	}
 	e.Time = ts.UTC()
 	if e.Time.Year() < 1 || e.Time.Year() > 9999 {
-		return e, fmt.Errorf("timestamp 超出支持的年份范围")
+		return e, fmt.Errorf("timestamp is outside the supported years")
 	}
 	// 资产与 sensor 都用规范写法，未压缩的 IPv6 不规范化就永远对不上
 	for _, ip := range []*string{&e.SrcIP, &e.DestIP} {
 		if *ip, err = canonicalIP(*ip); err != nil {
-			return e, fmt.Errorf("源或目的 IP 无效")
+			return e, fmt.Errorf("the source or destination IP is invalid")
 		}
 	}
 	// Suricata 把 ICMPv6 写作 IPv6-ICMP；其余协议名照录，不因不认识就丢告警。
@@ -83,20 +83,20 @@ func Parse(raw []byte) (Event, error) {
 		e.Proto = "icmpv6"
 	}
 	if !protoName.MatchString(e.Proto) {
-		return e, fmt.Errorf("网络协议名无效")
+		return e, fmt.Errorf("the protocol name is invalid")
 	}
 	if e.Alert.GID == 0 || e.Alert.SID == 0 || strings.TrimSpace(e.Alert.Signature) == "" || len(e.Alert.Signature) > 1024 {
-		return e, fmt.Errorf("告警缺少有效的 gid、signature_id 或 signature")
+		return e, fmt.Errorf("the alert needs a valid gid, signature_id and signature")
 	}
 	if e.Alert.Severity < 1 || e.Alert.Severity > 255 {
-		return e, fmt.Errorf("告警 severity 必须为 1..255")
+		return e, fmt.Errorf("the alert severity must be 1..255")
 	}
 	for _, endpoint := range []*Endpoint{e.Alert.Source, e.Alert.Target} {
 		if endpoint == nil {
 			continue
 		}
 		if endpoint.IP, err = canonicalIP(endpoint.IP); err != nil || endpoint.IP != e.SrcIP && endpoint.IP != e.DestIP {
-			return e, fmt.Errorf("告警角色 IP 必须属于本连接")
+			return e, fmt.Errorf("the alert role IPs must belong to this connection")
 		}
 	}
 	var value map[string]any
@@ -112,7 +112,7 @@ func Parse(raw []byte) (Event, error) {
 func canonicalIP(ip string) (string, error) {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil || addr.Zone() != "" {
-		return "", fmt.Errorf("IP 无效")
+		return "", fmt.Errorf("the IP is invalid")
 	}
 	return addr.Unmap().String(), nil
 }
