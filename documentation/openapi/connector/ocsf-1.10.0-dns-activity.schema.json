@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenXDR OCSF 1.10.0 Dns Activity",
+  "description": "OCSF base fields are required. OpenXDR accepts this subset only. Unknown fields are reported and stored under unmapped, outside detection. Each NDJSON line must be UTF-8, at most 64 KiB, with unique keys, no NUL, at most 32 nesting levels and signed 64-bit integer literals. Refresh the example time before submitting.",
+  "type": "object",
+  "properties": {
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "maxLength": 256,
+          "description": "Nonblank identifier limited by OpenXDR to 256 UTF-8 bytes."
+        },
+        "version": {"const": "1.10.0"},
+        "product": {
+          "type": "object",
+          "properties": {
+            "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "version": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "vendor_name": {"type": "string", "minLength": 1, "pattern": "\\S"}
+          },
+          "required": ["name"]
+        },
+        "log_name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "correlation_uid": {"type": "string", "minLength": 1, "pattern": "\\S"}
+      },
+      "required": ["uid", "version", "product"],
+      "description": "OCSF requires version and product. OpenXDR also requires metadata.uid and product.name. Neither identifies the authenticated writer."
+    },
+    "class_uid": {"const": 4003},
+    "category_uid": {"const": 4},
+    "activity_id": {"enum": [0, 1, 2, 6, 99]},
+    "type_uid": {"type": "integer", "description": "OCSF class_uid times 100 plus activity_id."},
+    "severity_id": {"enum": [0, 1, 2, 3, 4, 5, 6, 99]},
+    "time": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807,
+      "description": "UTC epoch milliseconds. OpenXDR accepts at most seven days in the past or five minutes in the future."
+    },
+    "start_time": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "end_time": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807,
+      "description": "UTC epoch milliseconds. Must not precede time or exceed the five-minute skew. Used for late arrival checks."
+    },
+    "message": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "src_endpoint": {
+      "type": "object",
+      "properties": {
+        "hostname": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "ip": {"type": "string", "anyOf": [{"format": "ipv4"}, {"format": "ipv6"}]},
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535}
+      },
+      "anyOf": [{"required": ["ip"]}, {"required": ["hostname"]}, {"required": ["name"]}, {"required": ["uid"]}]
+    },
+    "dst_endpoint": {
+      "type": "object",
+      "properties": {
+        "hostname": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "ip": {"type": "string", "anyOf": [{"format": "ipv4"}, {"format": "ipv6"}]},
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535}
+      },
+      "anyOf": [{"required": ["ip"]}, {"required": ["hostname"]}, {"required": ["name"]}, {"required": ["uid"]}]
+    },
+    "connection_info": {
+      "type": "object",
+      "properties": {
+        "protocol_name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "protocol_num": {"type": "integer", "minimum": 0, "maximum": 255},
+        "direction_id": {"enum": [0, 1, 2, 3, 4, 99]}
+      },
+      "required": ["direction_id"],
+      "description": "OCSF requires direction_id when connection_info is present. The initiator is always src_endpoint. The free-text direction is stored under unmapped."
+    },
+    "query": {
+      "type": "object",
+      "properties": {
+        "hostname": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "type": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "class": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "packet_uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "opcode_id": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807}
+      },
+      "required": ["hostname"]
+    },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rdata": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "type": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "hostname": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "class": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "ttl": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807}
+        },
+        "required": ["rdata"]
+      }
+    },
+    "rcode": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "rcode_id": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807}
+  },
+  "required": ["metadata", "class_uid", "category_uid", "activity_id", "type_uid", "severity_id", "time"],
+  "allOf": [
+    {
+      "oneOf": [
+        {"properties": {"activity_id": {"const": 0}, "type_uid": {"const": 400300}}},
+        {"properties": {"activity_id": {"const": 1}, "type_uid": {"const": 400301}}},
+        {"properties": {"activity_id": {"const": 2}, "type_uid": {"const": 400302}}},
+        {"properties": {"activity_id": {"const": 6}, "type_uid": {"const": 400306}}},
+        {"properties": {"activity_id": {"const": 99}, "type_uid": {"const": 400399}}}
+      ]
+    },
+    {
+      "description": "OCSF requires an endpoint. OpenXDR additionally requires an IP address on at least one endpoint.",
+      "anyOf": [
+        {"required": ["src_endpoint"], "properties": {"src_endpoint": {"required": ["ip"]}}},
+        {"required": ["dst_endpoint"], "properties": {"dst_endpoint": {"required": ["ip"]}}}
+      ]
+    }
+  ],
+  "examples": [
+    {
+      "metadata": {"uid": "sample-4003", "version": "1.10.0", "product": {"name": "Example"}},
+      "class_uid": 4003,
+      "category_uid": 4,
+      "activity_id": 1,
+      "type_uid": 400301,
+      "severity_id": 4,
+      "time": 1800000000000,
+      "src_endpoint": {"ip": "192.0.2.1", "port": 12345},
+      "dst_endpoint": {"ip": "198.51.100.1", "port": 53},
+      "connection_info": {"direction_id": 2, "protocol_name": "udp"},
+      "query": {"hostname": "example.test", "type": "A"}
+    }
+  ]
+}

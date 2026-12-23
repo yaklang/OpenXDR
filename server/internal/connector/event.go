@@ -73,6 +73,7 @@ type Finding struct {
 
 // LineError 批次里不合格的一行，Line 从 1 起
 type LineError struct {
+	Code    string `json:"code"`
 	Line    int    `json:"line"`
 	Field   string `json:"field,omitempty"`
 	Message string `json:"message"`

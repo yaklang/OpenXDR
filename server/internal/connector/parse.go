@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -54,21 +54,59 @@ func parse(row []byte, received time.Time) (Event, error) {
 	if !utf8.Valid(row) {
 		return Event{}, errors.New("事件必须是合法 UTF-8")
 	}
-	d := json.NewDecoder(bytes.NewReader(row))
-	d.UseNumber()
-	value, err := readValue(d, 0)
+	digest := sha256.Sum256(row)
+	obj, err := decode(row, 0)
 	if err != nil {
 		return Event{}, err
 	}
-	obj, ok := value.(map[string]any)
-	if _, err = d.Token(); !ok || err != io.EOF {
-		return Event{}, errors.New("每行必须恰好是一个 JSON 对象")
-	}
-	digest := sha256.Sum256(row)
 	redact.Clean(obj)
 	e, err := project(obj, received)
+	if err != nil {
+		return Event{}, err
+	}
+	e.Fields, err = json.Marshal(obj)
 	e.Digest = digest
 	return e, err
+}
+
+// Restore 从队列中的投影重新推导端点和告警；平台字段只由消费端写入。
+// 投影可能因 JSON 转义和 unmapped 包装变长、变深，原始行大小限制只在入口执行。
+func Restore(raw json.RawMessage, received time.Time) (Event, map[string]any, error) {
+	m, err := decode(raw, -1)
+	if err != nil {
+		return Event{}, nil, err
+	}
+	extra := m["unmapped"]
+	delete(m, "unmapped")
+	if num(m["class_uid"]) == ClassDetectionFinding {
+		delete(m, "src_endpoint")
+		delete(m, "dst_endpoint")
+	}
+	e, err := project(m, received)
+	if err != nil {
+		return Event{}, nil, err
+	}
+	if len(e.Unmapped) > 0 {
+		return Event{}, nil, errors.New("信封投影含未声明字段")
+	}
+	if extra != nil {
+		m["unmapped"] = extra
+	}
+	return e, m, nil
+}
+
+func decode(row []byte, depth int) (map[string]any, error) {
+	d := json.NewDecoder(bytes.NewReader(row))
+	d.UseNumber()
+	value, err := readValue(d, depth)
+	if err != nil {
+		return nil, err
+	}
+	obj, ok := value.(map[string]any)
+	if _, err = d.Token(); !ok || err != io.EOF {
+		return nil, errors.New("每行必须恰好是一个 JSON 对象")
+	}
+	return obj, nil
 }
 
 // 按 token 解码，防止重复键被覆盖、整数精度丢失或非法值进入 jsonb。
@@ -92,6 +130,9 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 				k, ok := key.(string)
 				if !ok {
 					return nil, errors.New("对象键必须是字符串")
+				}
+				if redact.String(k) != k {
+					return nil, errors.New("字段名不能包含凭据")
 				}
 				if _, ok := obj[k]; ok {
 					return nil, errors.New("对象包含重复键")
@@ -131,8 +172,14 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 			}
 			return n, nil
 		}
+		if i := strings.IndexAny(string(v), "eE"); i >= 0 {
+			exp, err := strconv.Atoi(string(v)[i+1:])
+			if err != nil || exp < -308 || exp > 308 {
+				return nil, errors.New("指数超出范围")
+			}
+		}
 		if _, err := v.Float64(); err != nil || len(v) > 64 {
-			return nil, fmt.Errorf("小数超出范围")
+			return nil, errors.New("小数超出范围")
 		}
 	}
 	return tok, nil
