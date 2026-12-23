@@ -188,7 +188,7 @@ Errors look like `{"error":{"code":"…","message":"…","requestId":"…"}}`. L
 | 401 | Token missing, expired or revoked, or the integration is disabled | Stop, keep the position |
 | 403 | The token lacks `events:write` | Stop, keep the position |
 | 404 | This server has no such endpoint | Check the URL and version |
-| 413 | Request too large | Send fewer lines |
+| 413 | The request is over 1 MiB, or one event is too large for the server's queue. Nothing was accepted | Split the batch in half and send both. Drop and log a single event that still gets 413 |
 | 429 | Over the integration's rate, or the server's queue is backed up. Connectors are held back before agents | Wait `Retry-After` seconds, resend the same bytes |
 | 503, code `not_enabled` | The switch in section 1 is off | Tell the operator, keep retrying slowly |
 | 503, other 5xx, timeout | Part of the batch may be stored already | Back off exponentially up to about a minute, resend the same bytes |
@@ -198,7 +198,7 @@ Errors look like `{"error":{"code":"…","message":"…","requestId":"…"}}`. L
   "lines":[{"line":3,"field":"time","message":"…"}]}}
 ```
 
-`line` counts from 1 within the request. The rate is counted in events, `CONNECTOR_EVENTS_PER_MINUTE`, 30000 by
+`line` counts from 1 within the request. `field` is missing when the whole line is unreadable. The rate is counted in events, `CONNECTOR_EVENTS_PER_MINUTE`, 30000 by
 default, separately on each server node.
 
 Three things that are easy to get wrong:
