@@ -1,0 +1,238 @@
+# Writing a connector
+
+A connector is a program you run next to another product. It reads that product's detections or
+telemetry, maps them to a small subset of [OCSF 1.10.0](https://schema.ocsf.io/1.10.0/) and posts them
+to OpenXDR over HTTPS. OpenXDR stores the events, links them to assets, correlates alerts into
+incidents and triages them. You need no change to OpenXDR and no code inside it.
+
+Contract: [OpenAPI](../openapi/integration-v1.yaml) and one JSON Schema per class:
+[2004 Detection Finding](../openapi/connector/ocsf-1.10.0-detection-finding.schema.json),
+[4001 Network Activity](../openapi/connector/ocsf-1.10.0-network-activity.schema.json),
+[4003 DNS Activity](../openapi/connector/ocsf-1.10.0-dns-activity.schema.json).
+Other classes are rejected. This is an OCSF subset, not full OCSF compatibility.
+
+## 1. Prerequisites
+
+An OpenXDR administrator does this once:
+
+1. Set `HOST_CREDENTIAL_KEY` on the server. The one-line installer already does. Without it the whole
+   integration API answers 503 and no token can be issued. See [deployment](../deployment.md).
+2. Upgrade **every** server node to a version that has this API, then turn on
+   `CONNECTOR_INGEST_ENABLED` in the console under system settings, runtime parameters. It is off by default.
+3. Create an integration with the scope `events:write` and **exactly one** asset group. The group decides who
+   can see the data and which assets it can be linked to. It cannot be changed later: to write to another
+   group, create another integration. Add `incidents:read` if the connector should read results back.
+4. Issue a token (`oxi_…`). It is shown once and expires, after 90 days unless set otherwise. To rotate it,
+   issue a second token, switch the connector, then revoke the first.
+
+Create one integration per product instance. Rate limits, rule IDs and event visibility are all per integration.
+
+## 2. Send your first events
+
+```bash
+export XDR=https://xdr.example.com
+read -rs OPENXDR_TOKEN && export OPENXDR_TOKEN
+```
+
+The token goes in a header, never in the URL. Passing the header on standard input, as below, keeps it
+out of the process list. Each example is one complete NDJSON line. Times are filled in because events
+older than seven days are rejected.
+
+```bash
+post() {
+  printf 'Authorization: Bearer %s\n' "$OPENXDR_TOKEN" |
+    curl -sS -H @- -H 'Content-Type: application/x-ndjson' --data-binary "$1" "$XDR/api/integration/v1/events"
+}
+now=$(date +%s)000
+```
+
+A detection. This one becomes an alert:
+
+```bash
+post '{"metadata":{"uid":"finding-'$now'","version":"1.10.0","product":{"name":"ExampleEDR"}},"class_uid":2004,"category_uid":2,"activity_id":1,"type_uid":200401,"severity_id":4,"time":'$now',"is_alert":true,"finding_info":{"uid":"finding-'$now'","title":"Credential dumping tool started","analytic":{"uid":"EDR-1042","name":"Credential dumping","type_id":1}},"device":{"hostname":"web-1","ip":"10.0.0.5","type_id":0},"evidences":[{"process":{"name":"dump.exe","pid":4242,"cmd_line":"dump.exe --all"},"user":{"name":"alice"}}]}'
+```
+
+A connection:
+
+```bash
+post '{"metadata":{"uid":"conn-'$now'","version":"1.10.0","product":{"name":"ExampleNDR"}},"class_uid":4001,"category_uid":4,"activity_id":6,"type_uid":400106,"severity_id":1,"time":'$now',"end_time":'$now',"src_endpoint":{"ip":"10.0.0.5","port":51544},"dst_endpoint":{"ip":"203.0.113.10","port":443},"connection_info":{"direction_id":2,"protocol_name":"tcp","protocol_num":6},"traffic":{"bytes_out":1840,"bytes_in":9120}}'
+```
+
+A DNS transaction:
+
+```bash
+post '{"metadata":{"uid":"dns-'$now'","version":"1.10.0","product":{"name":"ExampleNDR"}},"class_uid":4003,"category_uid":4,"activity_id":6,"type_uid":400306,"severity_id":1,"time":'$now',"src_endpoint":{"ip":"10.0.0.5","port":40112},"dst_endpoint":{"ip":"10.0.0.53","port":53},"connection_info":{"direction_id":3,"protocol_name":"udp"},"query":{"hostname":"www.example.com","type":"A"},"rcode_id":0,"answers":[{"rdata":"203.0.113.80","type":"A","ttl":300}]}'
+```
+
+The answer is 202 with one entry per line. `unmapped` lists the fields that were kept but not understood:
+
+```json
+{"events":[{"line":1,"id":"6f0c…","unmapped":[]}]}
+```
+
+202 means the events are safely queued, or already stored on an installation without a queue. To see what
+became of one:
+
+```bash
+printf 'Authorization: Bearer %s\n' "$OPENXDR_TOKEN" | curl -sS -H @- "$XDR/api/integration/v1/events/<id>"
+```
+
+```json
+{"id":"6f0c…","status":"stored","time":"2026-12-23T09:00:00Z","classUid":2004,"assetId":"0b7e…","assetRole":"device",
+ "alerts":[{"id":"91d2…","ruleId":"ext:<integration ID>:EDR-1042","incidentId":"c51a…"}]}
+```
+
+404 means the event is not processed yet, does not exist or belongs to another integration. `incidentId` is
+filled in once correlation has run, so poll every few seconds. This call is for debugging: ordinary calls are
+limited to 60 per minute per integration, so do not check every event.
+
+## 3. Fields
+
+The schemas are authoritative. This is the part that needs explaining.
+
+### Every event
+
+| Field | Rule |
+|---|---|
+| `metadata.uid` | Required, 1 to 256 bytes. Your stable ID for this record, see [section 5](#5-identity-and-resending) |
+| `metadata.version` | Exactly `1.10.0` |
+| `metadata.product.name` | Required. A label only: trust comes from the token, not from this field |
+| `class_uid`, `category_uid` | 2004 with 2, 4001 with 4, 4003 with 4 |
+| `activity_id`, `type_uid` | `type_uid` = `class_uid` × 100 + `activity_id` |
+| `severity_id` | See [section 4](#4-severity). For plain telemetry use 1 |
+| `time` | UTC epoch **milliseconds**, an integer. At most 7 days old and 5 minutes ahead of the server |
+| `end_time` | Optional, not before `time`. Decides whether the event is late, see below |
+
+### 2004 Detection Finding
+
+| Field | Rule |
+|---|---|
+| `finding_info.uid` | Required. This occurrence of the finding |
+| `is_alert`, `activity_id` | An alert is created only for `is_alert: true` with `activity_id: 1` (Create). Everything else is stored as evidence |
+| `finding_info.title` | Required for alerts. Shown as the alert text, so make it readable |
+| `finding_info.analytic.uid` | Required for alerts. The **rule**, not the occurrence: keep it the same every time the rule fires. The alert's rule ID is `ext:<integration ID>:<analytic uid>` |
+| `device` | The affected host, if you know it. Not the sensor that saw the traffic. `hostname` must equal the asset's hostname |
+| `evidences[]` | What was seen: `src_endpoint`, `dst_endpoint`, `connection_info`, `process`, `container`, `file`, `user`. The endpoints are read from the first entry that has any. All of it is optional |
+
+Put process, container, file and user inside `evidences[]`. At the top level they are treated as unknown fields.
+
+### 4001 and 4003
+
+At least one of `src_endpoint` and `dst_endpoint` needs a valid `ip`. The source is the side that
+**initiated** the connection, also for inbound traffic. When `connection_info` is present OCSF requires
+`direction_id`; use 0 if you do not know. ICMP has no ports, so leave them out.
+For 4003, `query.hostname` is required when `query` is present, and `rdata` in every answer.
+
+### Unknown fields
+
+Fields outside the subset are not an error. They are stored under `unmapped`, listed in the response, and no
+detection rule or threat intelligence match reads them. If a field you rely on shows up there, it is in the
+wrong place or not supported yet.
+
+### Which asset an event belongs to
+
+Candidates are tried in order: `device` (address, then hostname), source, destination for 2004; source, then
+destination for 4001 and 4003. The first one matching **exactly one** active asset in the integration's group
+wins, and the match is reported as `assetRole`. Two assets with the same address match nothing.
+
+An event that arrives more than 5 minutes after its `end_time` (or `time`) is never linked, because the
+address may have moved. Send promptly, and set `end_time` for records that are written when something ends.
+
+Unlinked events are kept, belong to the integration's group, and their alerts are correlated and triaged too.
+
+### What connector data cannot do
+
+It never triggers an automatic response by itself. OpenXDR only proposes an action for a person to approve.
+
+## 4. Severity
+
+| `severity_id` | Meaning | Severity of the alert |
+|---|---|---|
+| 1 | Informational | 1 |
+| 2 | Low | 2 |
+| 3 | Medium | 3 |
+| 4 | High | 4 |
+| 5 | Critical | 5 |
+| 6 | Fatal | 5 |
+| 0, 99 | Unknown, Other | An alert with this severity is rejected. Fine for anything else |
+
+If your product has no severity, choose one per rule and let the user override it. Do not send everything as
+an alert: each one is correlated and triaged.
+
+## 5. Identity and resending
+
+Delivery is at least once. OpenXDR recognizes a repeated event from the integration, `metadata.uid`, `time`
+and the submitted content together, so:
+
+- Derive `metadata.uid` from the source record, for example its native ID or a hash of the raw line. Never use
+  a random value or the time of sending: after a restart the same record would become a second event.
+- Two different records need different uids, even in the same millisecond. A connection ID is not enough for
+  DNS, where one connection carries many queries.
+- Resend **the same bytes**. Do not refresh a timestamp or add a retry counter.
+- Correcting an event and sending it again creates a new event. Events cannot be updated or deleted.
+
+Move your read position only after a 202, and write it to disk. A crash then costs a resend, not data.
+
+## 6. Limits, errors and retries
+
+One request: at most 500 lines and 1 MiB. One line: at most 64 KiB, UTF-8, no duplicate keys, no NUL
+(`\u0000`), no empty strings in known fields, whole numbers only where the schema says integer.
+
+Errors look like `{"error":{"code":"…","message":"…","requestId":"…"}}`. Log the `requestId`, not the token.
+
+| Status | Meaning | What to do |
+|---|---|---|
+| 202 | Every line accepted | Advance |
+| 400 with `error.lines` | Those lines are invalid. **Nothing** from the batch was accepted | Drop and log the listed lines, resend the rest at once. At most 50 are listed, so repeat until it passes |
+| 400 without `error.lines` | The request itself is wrong | Stop and fix |
+| 401 | Token missing, expired or revoked, or the integration is disabled | Stop, keep the position |
+| 403 | The token lacks `events:write` | Stop, keep the position |
+| 404 | This server has no such endpoint | Check the URL and version |
+| 413 | Request too large | Send fewer lines |
+| 429 | Over the integration's rate, or the server's queue is backed up. Connectors are held back before agents | Wait `Retry-After` seconds, resend the same bytes |
+| 503, code `not_enabled` | The switch in section 1 is off | Tell the operator, keep retrying slowly |
+| 503, other 5xx, timeout | Part of the batch may be stored already | Back off exponentially up to about a minute, resend the same bytes |
+
+```json
+{"error":{"code":"invalid_argument","message":"…","requestId":"…",
+  "lines":[{"line":3,"field":"time","message":"…"}]}}
+```
+
+`line` counts from 1 within the request. The rate is counted in events, `CONNECTOR_EVENTS_PER_MINUTE`, 30000 by
+default, separately on each server node.
+
+Three things that are easy to get wrong:
+
+- **Do not let content get an event dropped.** Command lines, DNS names and log messages are chosen by
+  attackers and may contain NUL or invalid UTF-8. Replace such characters with a visible escape. If you pass
+  them on, the line is rejected and the attack goes unseen.
+- **Long outages expire data.** After 7 days `time` is too old and those lines come back in `error.lines`.
+  Drop them and send the rest.
+- **Check the clock.** A source running more than 5 minutes fast has all its events rejected.
+
+Do not follow redirects, because the token would go with them, and do not disable certificate checks.
+For a private CA, add it to the trust store.
+
+## 7. Upgrading and rolling back
+
+**OpenXDR, upgrade:** upgrade all server nodes first, then turn on `CONNECTOR_INGEST_ENABLED`, then start
+connectors. A node on an older version cannot read connector events from the shared queue.
+
+**OpenXDR, roll back:** the reverse. Stop connectors, turn the switch off, wait until
+`openxdr_queue_pending_messages` is 0 on every shard, and only then install the older version. See
+[cluster operation](cluster.md). Connectors lose nothing meanwhile, as long as the source keeps its data and the
+break is shorter than 7 days.
+
+**Your connector:** an upgrade that changes the mapping changes the submitted content, so records that were in
+flight can be stored twice. Let the old version finish its batch before replacing it. Keep the `metadata.uid`
+and `analytic.uid` schemes stable: suppressions and history refer to the rule ID.
+
+## 8. Checklist
+
+- [ ] Every event validates against the published schema in your unit tests
+- [ ] Running twice over the same input returns the same event IDs
+- [ ] Killed in the middle of a batch, it continues without a gap
+- [ ] One bad line in a batch costs only that line, and is logged with its origin
+- [ ] The source rotates its files, and nothing is skipped
+- [ ] The token appears in no log, URL or command line
+- [ ] One finding with a matching asset and one without both reach an incident
