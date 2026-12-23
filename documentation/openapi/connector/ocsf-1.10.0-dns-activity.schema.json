@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OpenXDR OCSF 1.10.0 Dns Activity",
-  "description": "OCSF base fields are required. OpenXDR accepts this subset only. Unknown fields are reported and stored under unmapped, outside detection. Each NDJSON line must be UTF-8, at most 64 KiB, with unique keys, no NUL, at most 32 nesting levels and signed 64-bit integer literals. Refresh the example time before submitting.",
+  "description": "OCSF base fields are required. OpenXDR accepts this subset only. Unknown fields are reported and stored under unmapped, outside detection. Each NDJSON line must be UTF-8, at most 64 KiB, with unique keys, no NUL, at most 32 nesting levels and signed 64-bit integer literals. Projected JSON must fit in 256 KiB. Each event can produce up to eight threat intelligence alerts, selected by highest severity. Refresh the example time before submitting.",
   "type": "object",
   "properties": {
     "metadata": {

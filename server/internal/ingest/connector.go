@@ -17,6 +17,16 @@ import (
 	"openxdr/server/internal/intel"
 )
 
+const connectorIntelLimit = 8
+
+// 同级按规则 ID 打破平局，避免 map 遍历顺序影响重投结果。
+func topConnectorIntel(hits []intel.Hit) []intel.Hit {
+	slices.SortFunc(hits, func(a, b intel.Hit) int {
+		return cmp.Or(cmp.Compare(b.Severity, a.Severity), cmp.Compare(a.RuleID, b.RuleID))
+	})
+	return hits[:connectorIntelLimit]
+}
+
 // ConnectorEventID 同一集成逐字重发同一事件得到同一个 ID；时间参与计算，保证同一 ID 必是同一 ts（分区表主键前提）
 func ConnectorEventID(integration uuid.UUID, e connector.Event) uuid.UUID {
 	return StableID("connector", integration.String(), e.UID, e.Time.UTC().Format(time.RFC3339Nano), hex.EncodeToString(e.Digest[:]))

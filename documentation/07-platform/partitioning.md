@@ -159,7 +159,7 @@ janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:603`
   **上界不晚于 cutoff** 的日分区；`janitor.retireExpired` 先按同一判定列出日子（`retireWindowDays`，`server/internal/janitor/janitor.go:376`），
   逐日取同日生命周期排他锁（`retireOneDay`，`:351`）后只退役该日（以次日零点为上界）。
 - 生命周期锁：key 为 `openxdr:lifecycle:<UTC 日>`（`server/internal/eventpart/rewrite.go:22`、`:25`），
-  引用写入者（入库/时序）取事务级共享锁（`server/internal/ingest/processor.go:401`、`server/internal/temporal/postgres.go:275`），
+  引用写入者（入库/时序）取事务级共享锁（`server/internal/ingest/processor.go:421`、`server/internal/temporal/postgres.go:275`），
   退役/重写/到期清理取排他锁（`server/internal/eventpart/rewrite.go:73`、`:81`）；多日操作按 UTC 日升序取锁防死锁。
 
 **`retireDay` 一个事务**（`server/internal/eventpart/partitions.go:184`）：

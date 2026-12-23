@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,7 +25,8 @@ const (
 	streamName = "OPENXDR_EVENTS"
 	subjectAll = "openxdr.events.*"
 	// connectorLane 第三方连接器独占的通道：不和第一方采集排同一条队，积压再多也不拖慢 agent
-	connectorLane = "connector"
+	connectorLane  = "connector"
+	processTimeout = 30 * time.Second
 
 	// DefaultMaxBytesGB 事件队列默认磁盘容量上限（GiB），与各部署模板的 max_file_store: 20GB 对齐。
 	DefaultMaxBytesGB = 20
@@ -48,10 +51,26 @@ type Bus interface {
 	Close() error
 }
 
-// ConnectorPending 连接器通道里待处理的消息数；没有队列的传输层（单机直连）返回 (0, false)。
+type connectorSample struct {
+	pending uint64
+	at      time.Time
+}
+
+// ConnectorPending 返回连接器通道积压。无可用采样时按满队列背压，单机直连返回 (0, false)。
 func ConnectorPending(bus Bus) (uint64, bool) {
 	if b, ok := bus.(*JetStream); ok {
-		return b.connectorPending.Load(), true
+		b.firstSample.Do(func() {
+			if b.connectorSample.Load() == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				b.sampleLane(ctx, connectorLane)
+			}
+		})
+		sample := b.connectorSample.Load()
+		if sample == nil || time.Since(sample.at) > time.Minute {
+			return math.MaxUint64, true
+		}
+		return sample.pending, true
 	}
 	return 0, false
 }
@@ -77,17 +96,18 @@ func (d *Direct) Ready() bool  { return true }
 func (d *Direct) Close() error { return nil }
 
 type JetStream struct {
-	nc               *nats.Conn
-	js               nats.JetStreamContext
-	shards           int
-	replicas         int
-	metrics          Metrics
-	subs             []*nats.Subscription
-	monitorEnd       chan struct{}
-	retry            natsretry.Policy
-	batchSize        int
-	monitorNext      int
-	connectorPending atomic.Uint64
+	nc              *nats.Conn
+	js              nats.JetStreamContext
+	shards          int
+	replicas        int
+	metrics         Metrics
+	subs            []*nats.Subscription
+	monitorEnd      chan struct{}
+	retry           natsretry.Policy
+	batchSize       int
+	monitorNext     int
+	firstSample     sync.Once
+	connectorSample atomic.Pointer[connectorSample]
 }
 
 func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, maxAge time.Duration, processor Processor, metrics Metrics, batchSize int) (*JetStream, error) {
@@ -161,9 +181,20 @@ func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, ma
 				_ = msg.Term()
 				return
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			connectorBatch := shard == connectorLane && len(events) > 1
+			if connectorBatch {
+				done := make(chan struct{})
+				defer close(done)
+				go keepPending(msg, done)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
 			err := processMessage(ctx, processor, events)
-			if poison(err) {
+			timedOut := err != nil && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded)
+			if poison(err) || connectorBatch && timedOut {
+				if connectorBatch {
+					// 原批次的截止时间不能沿用，每条各有自己的处理预算。
+					ctx = context.Background()
+				}
 				err = dropPoison(ctx, processor, events, metrics)
 			}
 			cancel()
@@ -185,6 +216,20 @@ func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, ma
 	return b, nil
 }
 
+// 拆批重做可能超过 JetStream 的默认确认期限，处理期间续期以免并发重投。
+func keepPending(msg *nats.Msg, done <-chan struct{}) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			_ = msg.InProgress()
+		}
+	}
+}
+
 // poison 数据本身不合法（内容不合约定，或 SQLSTATE 22 类，如 jsonb 拒收 NUL 的 22P05）：重投多少次都一样失败。
 // 分片消费者是 MaxAckPending(1)，这种消息无限 Nak 会卡死整个分片；库不可用这类暂时性错误不算，照旧重投
 func poison(err error) bool {
@@ -192,11 +237,18 @@ func poison(err error) bool {
 	return errors.Is(err, ingest.ErrInvalid) || errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")
 }
 
-// dropPoison 消息里有坏数据：逐条重做，好的照常入库（按事件 ID 幂等），仍报数据错误的丢弃并记日志与指标；
+// dropPoison 批处理超时或有坏数据时逐条重做。只丢弃确认的数据错误并记日志与指标，
 // 其他错误返回，整条消息照旧重投
 func dropPoison(ctx context.Context, processor Processor, events []ingest.Envelope, metrics Metrics) error {
 	for _, e := range events {
-		err := processor.Process(ctx, e)
+		var err error
+		if e.Connector != nil {
+			itemCtx, cancel := context.WithTimeout(ctx, processTimeout)
+			err = processor.Process(itemCtx, e)
+			cancel()
+		} else {
+			err = processor.Process(ctx, e)
+		}
 		if poison(err) {
 			metrics.Failed("poison")
 			slog.Error("队列事件数据不合法，丢弃", "event", e.ID, "source", e.Source, "err", err)
@@ -377,15 +429,22 @@ func (b *JetStream) sampleQueue(ctx context.Context) {
 		}
 		shard := lanes[b.monitorNext]
 		b.monitorNext = (b.monitorNext + 1) % len(lanes)
-		if info, err := b.js.ConsumerInfo(streamName, "ingest-"+shard, nats.Context(ctx)); err == nil {
-			pending := info.NumPending + uint64(info.NumAckPending)
-			if shard == connectorLane {
-				b.connectorPending.Store(pending)
-			}
-			b.metrics.SetQueuePending(shard, pending)
-			b.metrics.SetQueueSampleTimestamp(shard, float64(time.Now().Unix()))
-		}
+		b.sampleLane(ctx, shard)
 	}
+}
+
+func (b *JetStream) sampleLane(ctx context.Context, shard string) {
+	info, err := b.js.ConsumerInfo(streamName, "ingest-"+shard, nats.Context(ctx))
+	if err != nil {
+		return
+	}
+	pending := info.NumPending + uint64(info.NumAckPending)
+	now := time.Now()
+	if shard == connectorLane {
+		b.connectorSample.Store(&connectorSample{pending: pending, at: now})
+	}
+	b.metrics.SetQueuePending(shard, pending)
+	b.metrics.SetQueueSampleTimestamp(shard, float64(now.Unix()))
 }
 
 // unhealthyReplicas 不在同步状态的副本数。StreamInfo 由流 leader 应答，答得上来就算 leader 健康；

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -132,4 +133,40 @@ func TestConnectorPending(t *testing.T) {
 		}
 		counts["ingest-connector"] = 10
 	}
+}
+
+func TestConnectorSampleFreshness(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pending := uint64(7)
+		fail := false
+		b := &JetStream{shards: 1, replicas: 1, metrics: &monitorMetrics{}, monitorEnd: make(chan struct{})}
+		b.js = monitorJS{
+			stream: func(...nats.JSOpt) (*nats.StreamInfo, error) { return &nats.StreamInfo{}, nil },
+			consumer: func(name string, _ ...nats.JSOpt) (*nats.ConsumerInfo, error) {
+				if name == "ingest-connector" && fail {
+					return nil, errors.New("采样失败")
+				}
+				return &nats.ConsumerInfo{NumPending: pending}, nil
+			},
+		}
+		if n, ok := ConnectorPending(b); !ok || n != pending {
+			t.Errorf("启动时未采样 %d", n)
+		}
+		b.sampleQueue(context.Background())
+		fail = true
+		time.Sleep(time.Minute)
+		b.sampleQueue(context.Background())
+		if n, ok := ConnectorPending(b); !ok || n != pending {
+			t.Errorf("60 秒内应沿用上次采样 %d", n)
+		}
+		time.Sleep(time.Second)
+		if n, ok := ConnectorPending(b); !ok || n <= 1000 {
+			t.Errorf("过期采样未背压 %d", n)
+		}
+		fail, pending = false, 3
+		b.sampleQueue(context.Background())
+		if n, ok := ConnectorPending(b); !ok || n != pending {
+			t.Errorf("采样恢复 %d", n)
+		}
+	})
 }

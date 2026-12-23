@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"openxdr/server/internal/redact"
@@ -65,6 +66,16 @@ func parse(row []byte, received time.Time) (Event, error) {
 	if len(str(object(obj["metadata"])["uid"])) > 256 {
 		return Event{}, invalid("metadata.uid")
 	}
+	// 在清洗前核对原始标识符。入口限额不追溯拒收已入队的旧投影。
+	if num(obj["class_uid"]) == ClassDetectionFinding {
+		if evidence, _ := obj["evidences"].([]any); len(evidence) > 32 {
+			return Event{}, invalid("evidences")
+		}
+		analytic := object(object(obj["finding_info"])["analytic"])
+		if strings.ContainsFunc(str(analytic["uid"]), unicode.IsControl) {
+			return Event{}, invalid("finding_info.analytic.uid")
+		}
+	}
 	redact.Clean(obj)
 	e, err := project(obj, received)
 	if err != nil {
@@ -72,6 +83,9 @@ func parse(row []byte, received time.Time) (Event, error) {
 	}
 	if e.Fields, err = json.Marshal(obj); err != nil {
 		return Event{}, err
+	}
+	if len(e.Fields) > 256<<10 {
+		return Event{}, LineError{Code: "too_large", Message: "投影后事件超过 256 KiB"}
 	}
 	// 投影会改写字段名（unmapped 用路径作键）。消费端按同一套规则还原，还原不了的必须在这里拒绝，
 	// 收下就成了永远处理不掉的消息

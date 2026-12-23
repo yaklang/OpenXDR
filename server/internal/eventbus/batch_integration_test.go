@@ -199,3 +199,51 @@ func TestConnectorLaneDoesNotBlockFirstParty(t *testing.T) {
 		t.Fatal("第一方事件被连接器积压堵住")
 	}
 }
+
+type timeoutRecorder struct {
+	attempts atomic.Int32
+	stored   chan uuid.UUID
+}
+
+func (p *timeoutRecorder) ProcessBatch(context.Context, []ingest.Envelope) error {
+	p.attempts.Add(1)
+	return context.DeadlineExceeded
+}
+
+func (p *timeoutRecorder) Process(ctx context.Context, e ingest.Envelope) error {
+	if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+		return errors.New("单条缺少有效截止时间")
+	}
+	if p.attempts.Load() == 1 {
+		return errors.New("暂时不可用")
+	}
+	p.stored <- e.ID
+	return nil
+}
+
+func TestConnectorTimeoutRetry(t *testing.T) {
+	p := &timeoutRecorder{stored: make(chan uuid.UUID, 4)}
+	b, err := NewJetStream(isolatedNATS(t), "timeout", 1, 1, 16<<20, 0, p, testMetrics{}, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	o := connector.Origin{IntegrationID: uuid.New(), GroupID: uuid.New(), Received: time.Now().UTC()}
+	var events []ingest.Envelope
+	for _, uid := range []string{"a", "b"} {
+		events = append(events, ingest.ConnectorEnvelope(o, connector.Event{Time: o.Received, ClassUID: connector.ClassNetworkActivity, UID: uid, Fields: json.RawMessage(`{}`)}))
+	}
+	if err := b.PublishBatch(context.Background(), events); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		select {
+		case id := <-p.stored:
+			if id != e.ID {
+				t.Fatalf("单条重做顺序错误 %v", id)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("批超时后未逐条重做，批次尝试 %d 次", p.attempts.Load())
+		}
+	}
+}

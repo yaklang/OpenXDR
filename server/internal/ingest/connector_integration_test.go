@@ -305,3 +305,79 @@ func TestConnectorContainersAreNotFolded(t *testing.T) {
 		t.Fatalf("应按容器分成两条告警，实际 %d", n)
 	}
 }
+
+func TestConnectorIncompleteLocator(t *testing.T) {
+	f := newSwappedFixture(t)
+	ctx := context.Background()
+	if _, err := f.db.ExecContext(ctx, `DELETE FROM event_archive_locator WHERE event_id=$1`, f.e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `DELETE FROM settings WHERE id='archive.locator.complete'`); err != nil {
+		t.Fatal(err)
+	}
+	m := &fakeMetrics{}
+	f.p.Metrics = m
+	e := connectorRow(t, connectorOrigin(), 4001, f.e.Timestamp, `"src_endpoint":{"ip":"192.0.2.1"}`)
+	if err := f.p.Process(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if !eventRowExists(t, ctx, f.db, e.ID) || m.count("lookup") != 1 {
+		t.Fatal("冷索引不完整时应记录并放行")
+	}
+}
+
+type connectorMetrics struct {
+	fakeMetrics
+	truncated int
+}
+
+func (m *connectorMetrics) Failed(stage string) {
+	if stage == "connector_intel_truncated" {
+		m.truncated++
+	}
+}
+
+func TestConnectorIntelLimit(t *testing.T) {
+	p, client, db := testProcessor(t)
+	defer client.Close()
+	defer db.Close()
+	ctx := context.Background()
+	o := connectorOrigin()
+	m := &connectorMetrics{}
+	p.Metrics = m
+	var evidence []string
+	for i := 1; i <= 10; i++ {
+		ip := fmt.Sprintf("192.0.2.%d", i)
+		ioc := client.Intel.Create().SetKind("ip").SetValue(ip).SetSeverity(int16(min(i, 5))).SaveX(ctx)
+		defer client.Intel.DeleteOne(ioc).ExecX(ctx)
+		evidence = append(evidence, fmt.Sprintf(`{"src_endpoint":{"ip":%q}}`, ip))
+	}
+	p.Intel.Reload(ctx)
+	extra := `"evidences":[` + strings.Join(evidence, ",") + "]"
+	e := connectorRow(t, o, 2004, o.Received, findingFields+","+extra)
+	if err := p.Process(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	alerts := client.Alert.Query().AllX(ctx)
+	if len(alerts) != 9 {
+		t.Fatalf("应保留最高的 8 条情报和直接告警，得到 %d", len(alerts))
+	}
+	for _, a := range alerts {
+		if a.Severity < 3 {
+			t.Errorf("保留了低优先级情报 %s", a.RuleID)
+		}
+	}
+	first := Envelope{ID: uuid.New(), Version: EnvelopeVersion, Source: "sensor", Timestamp: o.Received, ClassUID: 4001, PartitionKey: "sensor", Raw: []byte("{" + extra + "}")}
+	if err := p.Process(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Process(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if m.truncated != 2 {
+		t.Fatalf("重投后情报截断数应仍为 2，得到 %d", m.truncated)
+	}
+	if n := client.Alert.Query().CountX(ctx); n != 19 {
+		t.Fatalf("第一方应保留全部情报，总计 %d", n)
+	}
+}

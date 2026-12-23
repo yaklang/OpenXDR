@@ -81,7 +81,7 @@ func callPostEvents(s *Service, id, group uuid.UUID, body []byte) *httptest.Resp
 func TestConnectorEventsSwitchValidationRateAndBacklog(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	enabled := false
-	ratePerMin := 5
+	ratePerMin := 512
 	backlog := uint64(0)
 	hasQueue := true
 	published := 0
@@ -158,6 +158,7 @@ func TestConnectorEventsSwitchValidationRateAndBacklog(t *testing.T) {
 	}
 
 	// 4. 队列积压超阈值 -> 429 带 Retry-After 且不发；单机无队列(hasQueue=false)不触发
+	ratePerMin = 5
 	backlog = DefaultConnectorBacklogLimit + 1
 	w = callPostEvents(s, id, group, []byte("ok1\n"))
 	if w.Code != 429 || w.Header().Get("Retry-After") == "" || !strings.Contains(w.Body.String(), `"backpressure"`) || published != 0 {
@@ -170,7 +171,7 @@ func TestConnectorEventsSwitchValidationRateAndBacklog(t *testing.T) {
 	}
 	hasQueue, backlog = true, 0
 
-	// 5. 按事件数限流（ratePerMin=5，已消耗 1，剩余 4）：3 条通过，再 2 条被拒，1 条通过；另一个集成独立配额
+	// 5. 小批按行数限流（ratePerMin=5，已消耗 1，剩余 4）：3 条通过，再 2 条被拒，1 条通过；另一个集成独立配额
 	w = callPostEvents(s, id, group, []byte("a\nb\nc\n"))
 	if w.Code != 202 || published != 4 {
 		t.Fatalf("额度内 3 条应 202: code=%d published=%d", w.Code, published)
@@ -312,5 +313,35 @@ func TestPublishConnectorEventsReplay(t *testing.T) {
 	}
 	if len(resp.Events[0].Unmapped) != 1 || resp.Events[0].Unmapped[0] != "extra.a" || len(resp.Events[1].Unmapped) != 0 {
 		t.Fatalf("unmapped 内容不符: %+v", resp.Events)
+	}
+}
+
+func TestConnectorRateBeforeParsing(t *testing.T) {
+	for _, c := range []struct {
+		body string
+		cost int
+	}{
+		{"bad\nbad\nbad\n", 3}, {strings.Repeat("a", 2049), 2}, {strings.Repeat("a", connector.MaxBatchBytes), 512}, {strings.Repeat("\n", 600), 512},
+	} {
+		calls := 0
+		s := &Service{
+			ConnectorEnabled:   func() bool { return true },
+			ConnectorRateLimit: func() int { return 512 },
+			now:                func() time.Time { return time.Unix(1, 0) },
+			Events:             func(context.Context, connector.Origin, []connector.Event) error { return nil },
+			ParseEvents: func([]byte, time.Time) ([]connector.Event, []connector.LineError, error) {
+				calls++
+				return nil, nil, errors.New("无效批次")
+			},
+		}
+		id, group := uuid.New(), uuid.New()
+		w := callPostEvents(s, id, group, []byte(c.body))
+		if w.Code != 400 || s.eventBuckets[id].tokens != float64(512-c.cost) {
+			t.Errorf("%d 字节应扣 %d，得到 %d %+v", len(c.body), c.cost, w.Code, s.eventBuckets[id])
+		}
+		w = callPostEvents(s, id, group, bytes.Repeat([]byte("x"), connector.MaxBatchBytes))
+		if w.Code != 429 || calls != 1 {
+			t.Errorf("额度不足仍解析 %d 次，状态 %d", calls, w.Code)
+		}
 	}
 }

@@ -348,7 +348,7 @@ server 全部通过环境变量配置，均有默认值；通知、AI 模型、�
 | `SYSLOG_ADDR` / `SYSLOG_TRUSTED_RELAYS` | 空 | syslog 监听地址与受信转发器 | `server/main.go:1227-1234` |
 | `INTEGRATION_WEBHOOK_ALLOW` | 空（用控制台） | 内网推送放行清单锁定值 | `server/main.go:400` |
 | ★ `CONNECTOR_INGEST_ENABLED` | `false` | 通用连接器事件接入 `POST /api/integration/v1/events` 的总开关。集群须**全部节点升级后**再开；还需 `HOST_CREDENTIAL_KEY`，见 [编写连接器](07-platform/connector-guide.md) | `server/internal/runparam/registry.go:85`、`server/main.go:1546-1548` |
-| ★ `CONNECTOR_EVENTS_PER_MINUTE` | `30000`（500–10000000） | 每个集成在每个节点上每分钟最多接收的事件条数，超出回 429；下限等于单批上限。连接器队列通道积压超过 1000 条消息时也回 429，该阈值不可配 | `server/internal/runparam/registry.go:86`、`server/main.go:1549-1554` |
+| ★ `CONNECTOR_EVENTS_PER_MINUTE` | `30000`（512–10000000） | 每节点每集成每分钟的额度。解析前按行数与向上取整的每 2048 字节份数中的较大值扣除，单批最多 512，无效批次也扣。超额、队列积压超过 1000 条消息或 60 秒内无成功采样时回 429。升级前请把旧值 500–511 调到至少 512，越界环境变量会阻止启动，越界控制台值会回退到默认值 | `server/internal/runparam/registry.go:86`、`server/main.go:1549-1554` |
 | `DYGK_CONTROL_SOCKET` | 编排注入 `/run/openxdr/deception/control.sock` | 独立欺骗引擎控制通道 socket | `server/main.go:436` |
 
 ### agent / sensor 与独立服务
