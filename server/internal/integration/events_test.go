@@ -17,7 +17,6 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/internal/connector"
-	"openxdr/server/internal/eventbus"
 	"openxdr/server/internal/ingest"
 )
 
@@ -243,25 +242,9 @@ type oversizedBatchBus struct {
 }
 
 func (b *oversizedBatchBus) Publish(context.Context, ingest.Envelope) error { return nil }
-func (b *oversizedBatchBus) BatchSize() int                                 { return 16 }
-func (b *oversizedBatchBus) PublishBatch(_ context.Context, events []ingest.Envelope) error {
-	var items []eventbus.PayloadTooLargeItem
-	for i, e := range events {
-		raw, err := e.Marshal()
-		if err != nil {
-			return err
-		}
-		if len(raw) > b.limit {
-			items = append(items, eventbus.PayloadTooLargeItem{Index: i, Size: len(raw)})
-		}
-	}
-	if len(items) > 0 {
-		return &eventbus.PayloadTooLargeError{Limit: b.limit, Items: items}
-	}
-	return nil
-}
-func (b *oversizedBatchBus) Ready() bool  { return true }
-func (b *oversizedBatchBus) Close() error { return nil }
+func (b *oversizedBatchBus) EventLimit() int                                { return b.limit }
+func (b *oversizedBatchBus) Ready() bool                                    { return true }
+func (b *oversizedBatchBus) Close() error                                   { return nil }
 
 func TestPublishConnectorEventsStableSortAndReplay(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 30, 0, 0, time.UTC)

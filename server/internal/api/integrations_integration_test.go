@@ -11,11 +11,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"openxdr/server/ent"
 	"openxdr/server/internal/auth"
-	"openxdr/server/internal/connector"
 	"openxdr/server/internal/hostimport"
 	integrationapi "openxdr/server/internal/integration"
 	"openxdr/server/internal/testdb"
@@ -165,7 +163,7 @@ func TestOutboundAllowSettings(t *testing.T) {
 	}
 }
 
-// events:write 创建时须恰好一个组；带此 scope、签发过该 scope 令牌或写过连接器事件/告警的集成一律禁止改组。
+// events:write 创建时须恰好一个组；带此 scope或签发过该 scope 令牌的集成一律禁止改组。
 func TestConnectorIntegrationGroupImmutability(t *testing.T) {
 	ctx, db := testdb.New(t)
 	admin := db.User.Create().SetUsername("admin").SetPasswordHash("x").SetRole("admin").SaveX(ctx)
@@ -243,19 +241,15 @@ func TestConnectorIntegrationGroupImmutability(t *testing.T) {
 		t.Fatalf("曾签发 events:write 令牌的集成改组应 409: %d %s", w.Code, w.Body.String())
 	}
 
-	// 6. 写过连接器事件（即便当前没有 events:write scope 与令牌）也禁止改组
-	writer := db.Integration.Create().SetName("written").SetPurpose("test").SetOwnerID(admin.ID).SetEnabled(true).SetScopes([]string{"assets:read"}).SaveX(ctx)
-	db.IntegrationGroup.Create().SetIntegrationID(writer.ID).SetGroupID(gA.ID).SaveX(ctx)
-	rawEv, _ := json.Marshal(map[string]any{"metadata": map[string]any{"observer": writer.ID.String(), "group_id": gA.ID.String()}})
-	db.Event.Create().SetTs(time.Now().UTC()).SetClassUID(4001).SetSource(connector.Source).SetRaw(rawEv).SaveX(ctx)
-	if w := call("PUT", "/api/system-integrations/"+writer.ID.String(), integrationInput{
-		Name: "written", Purpose: "test", OwnerID: admin.ID, Enabled: true,
-		Scopes: []string{"assets:read"}, GroupIDs: []uuid.UUID{gB.ID},
-	}); w.Code != 409 {
-		t.Fatalf("写过事件的集成改组应 409: %d %s", w.Code, w.Body.String())
+	// 6. 令牌吊销后依然 409
+	if n := db.IntegrationToken.Update().SetRevoked(true).SaveX(ctx); n != 1 {
+		t.Fatalf("应吊销 1 个令牌，实际 %d", n)
+	}
+	if w := call("PUT", putPath, dropOnly); w.Code != 409 {
+		t.Fatalf("令牌吊销后改组应 409: %d %s", w.Code, w.Body.String())
 	}
 
-	// 7. 普通未带 events:write 且未写过事件的集成允许正常改组
+	// 7. 从未带过 events:write 的集成允许正常改组
 	plain := db.Integration.Create().SetName("reader").SetPurpose("test").SetOwnerID(admin.ID).SetEnabled(true).SetScopes([]string{"assets:read"}).SaveX(ctx)
 	db.IntegrationGroup.Create().SetIntegrationID(plain.ID).SetGroupID(gA.ID).SaveX(ctx)
 	if w := call("PUT", "/api/system-integrations/"+plain.ID.String(), integrationInput{

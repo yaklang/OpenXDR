@@ -83,7 +83,7 @@ var Registry = []Param{
 	{Key: "IDENTITY_RUN_RETENTION_DAYS", Group: GroupOperations, Type: Int, Default: "30", Min: 0, Max: 3650, Unit: "days"},
 	{Key: "TEMPORAL_GAP_RETENTION_DAYS", Group: GroupOperations, Type: Int, Default: "30", Min: 0, Max: 3650, Unit: "days"},
 	{Key: "CONNECTOR_INGEST_ENABLED", Group: GroupOperations, Type: Bool, Default: "false"},
-	{Key: "CONNECTOR_EVENTS_PER_MINUTE", Group: GroupOperations, Type: Int, Default: "30000", Min: 1, Max: 10000000, Unit: "count"},
+	{Key: "CONNECTOR_EVENTS_PER_MINUTE", Group: GroupOperations, Type: Int, Default: "30000", Min: 500, Max: 10000000, Unit: "count"},
 
 	{Key: "TRIAGE_COMPLETION_GATE", Group: GroupAI, Type: Bool, Default: "true"},
 	{Key: "TRIAGE_ASYNC_ENRICHMENT", Group: GroupAI, Type: Bool, Default: "true"},

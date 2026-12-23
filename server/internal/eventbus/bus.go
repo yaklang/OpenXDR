@@ -92,7 +92,6 @@ type JetStream struct {
 	monitorNext  int
 	pendingMu    sync.RWMutex
 	shardPending []uint64
-	maxPayloadFn func() int64
 }
 
 func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, maxAge time.Duration, processor Processor, metrics Metrics, batchSize int) (*JetStream, error) {
@@ -219,9 +218,6 @@ func (b *JetStream) Publish(ctx context.Context, e ingest.Envelope) error {
 	body, err := e.Marshal()
 	if err != nil {
 		return err
-	}
-	if limit := b.singlePayloadLimit(); len(body) > limit {
-		return fmt.Errorf("%w: %d 字节超过上限 %d", ErrPayloadTooLarge, len(body), limit)
 	}
 	if err := b.publishMessage(ctx, body, e.PartitionKey, e.ID.String()); err != nil {
 		return err

@@ -16,8 +16,6 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 	"openxdr/server/ent"
-	"openxdr/server/ent/alert"
-	"openxdr/server/ent/event"
 	"openxdr/server/ent/group"
 	"openxdr/server/ent/integration"
 	"openxdr/server/ent/integrationgroup"
@@ -25,7 +23,6 @@ import (
 	"openxdr/server/ent/user"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
-	"openxdr/server/internal/connector"
 	"openxdr/server/internal/hostimport"
 	integrationapi "openxdr/server/internal/integration"
 )
@@ -90,8 +87,8 @@ func integrationID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, err == nil
 }
 
-// connectorGroupLocked 凡当前含 events:write、曾签发过该 scope 令牌或写过连接器事件/告警的集成，
-// 终身绑定原授权组；换组必须新建集成，防止重发或历史数据串组。
+// connectorGroupLocked 当前含 events:write 或签发过该 scope 令牌的集成终身绑定原授权组，
+// 防止重发或历史数据串组。吊销的令牌仍留在表里，写过事件的集成必然签发过，不必去翻事件表。
 func connectorGroupLocked(ctx context.Context, tx *ent.Tx, row *ent.Integration) (bool, error) {
 	if slices.Contains(row.Scopes, "events:write") {
 		return true, nil
@@ -105,17 +102,7 @@ func connectorGroupLocked(ctx context.Context, tx *ent.Tx, row *ent.Integration)
 			return true, nil
 		}
 	}
-	if ok, err := tx.Alert.Query().Where(alert.IntegrationIDEQ(row.ID)).Exist(ctx); err != nil || ok {
-		return ok, err
-	}
-	return tx.Event.Query().Where(
-		event.SourceEQ(connector.Source),
-		func(s *sql.Selector) {
-			s.Where(sql.P().Append(func(b *sql.Builder) {
-				b.WriteString("raw->'metadata'->>'observer' = ").Arg(row.ID.String())
-			}))
-		},
-	).Exist(ctx)
+	return false, nil
 }
 
 // Integrations 管理端只接受浏览器管理员，不与机器认证共享身份。
