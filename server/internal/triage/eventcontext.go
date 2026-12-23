@@ -79,7 +79,7 @@ func (e *Engine) toolEventContext(ctx context.Context, args string) (any, error)
 	}
 	items := make([]eventBrief, len(rows))
 	for i, row := range rows {
-		items[i] = brief(row)
+		items[i] = e.brief(row, eventExcerptBytes)
 	}
 	return map[string]any{
 		"status": "ok", "anchor_event_id": id, "anchor_ts": anchor.Ts, "asset_id": *anchor.AssetID,

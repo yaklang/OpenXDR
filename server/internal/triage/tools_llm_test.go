@@ -19,7 +19,7 @@ func TestBrief(t *testing.T) {
 	ts := time.Date(2026, 8, 8, 14, 30, 0, 0, time.UTC)
 	long := strings.Repeat("x", 400)
 	ev := &ent.Event{Ts: ts, ClassUID: 1001, Source: "agent", Raw: []byte(long)}
-	b := brief(ev)
+	b := briefLimit(ev, eventExcerptBytes)
 
 	if b.Class != 1001 || b.Source != "agent" {
 		t.Errorf("brief 基础字段错误: %+v", b)
@@ -37,7 +37,7 @@ func TestBrief(t *testing.T) {
 	id := uuid.New()
 	ev.AssetID = &id
 	ev.Edges.Asset = &ent.Asset{ID: id, Hostname: "pve1"}
-	if b := brief(ev); b.AssetID != id.String() || b.Host != "pve1" {
+	if b := briefLimit(ev, eventExcerptBytes); b.AssetID != id.String() || b.Host != "pve1" {
 		t.Errorf("brief 应带资产 ID 与主机名: %+v", b)
 	}
 }
@@ -134,7 +134,7 @@ func TestBriefUsesNormalizedProcessIdentity(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 	ev.ParentProcessGUID = nil
-	b = brief(ev)
+	b = briefLimit(ev, eventExcerptBytes)
 	if b.ParentProcessGUID != "" {
 		t.Fatal("不能从 raw 补写父进程")
 	}

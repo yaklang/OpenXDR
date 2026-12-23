@@ -3,6 +3,7 @@
 package containment
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -68,5 +69,22 @@ func TestReviewIgnoresConnectorAlerts(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Rule != "rule-y" {
 		t.Fatalf("只应剩第一方告警：%+v", got)
+	}
+}
+
+// 事件里没有连接器告警，但研判时模型看过连接器内容：平台标记同样只提出
+func TestExternalEvidenceVerdictOnlyProposes(t *testing.T) {
+	f := setup(t)
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	inc := f.incidentWith(t, "malicious", 99, f.alertOn(t, web, "rule-x", 1007, "", curlShell))
+	f.client.Incident.UpdateOne(inc).SetAiVerdict(json.RawMessage(`{"verdict":"malicious","confidence":99,"external_evidence":true}`)).ExecX(f.ctx)
+	if err := f.verdictEngine().Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.received("web"); len(got) != 0 {
+		t.Fatalf("不应自动执行：%v", got)
+	}
+	if st := f.states(); st["block_network 203.0.113.7"] != entcontainment.StateProposed {
+		t.Fatalf("应照常提出：%v", st)
 	}
 }
