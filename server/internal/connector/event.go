@@ -4,7 +4,7 @@ package connector
 
 import (
 	"encoding/json"
-	"errors"
+
 	"time"
 
 	"github.com/google/uuid"
@@ -83,12 +83,4 @@ func (e LineError) Error() string { return e.Message }
 // RuleID 连接器检测在平台里的规则 ID
 func RuleID(integration uuid.UUID, analyticUID string) string {
 	return RulePrefix + integration.String() + ":" + analyticUID
-}
-
-var errNotImplemented = errors.New("连接器事件解析尚未实现")
-
-// ParseBatch 解析整个 NDJSON 批次。任何一行不合格时返回全部行错误且不返回事件；
-// 批次本身超限或为空返回 error
-func ParseBatch(body []byte, received time.Time) ([]Event, []LineError, error) {
-	return nil, nil, errNotImplemented
 }
