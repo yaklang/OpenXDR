@@ -199,6 +199,7 @@ func upsertOneHardeningFinding(
 			alert.TsGTE(windowFrom.Add(-dedupLookbackSlack)),
 			alert.TsLTE(queryTo),
 			alert.RuleIDIn(authFailureRuleList...),
+			alert.IntegrationIDIsNil(),
 		).
 		Limit(maxAlertScanRows).
 		All(qctx)

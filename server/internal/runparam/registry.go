@@ -88,6 +88,8 @@ var Registry = []Param{
 	{Key: "TRIAGE_COMPLETION_GATE", Group: GroupAI, Type: Bool, Default: "true"},
 	{Key: "TRIAGE_ASYNC_ENRICHMENT", Group: GroupAI, Type: Bool, Default: "true"},
 	{Key: "TRIAGE_ADVERSARIAL_CHECK", Group: GroupAI, Type: Bool, Default: "true"},
+	// 0 不自动研判只含连接器告警的事件
+	{Key: "CONNECTOR_TRIAGE_PER_HOUR", Group: GroupAI, Type: Int, Default: "30", Min: 0, Max: 10000, Unit: "count"},
 	{Key: "AI_RETRIAGE_COOLDOWN_MINUTES", Group: GroupAI, Type: Int, Default: "30", Min: 0, Max: 10080, Unit: "minutes"},
 	// 0 跟着模型超时走：两倍超时，至少 30 分钟
 	{Key: "NOTIFY_TRIAGE_WAIT_MINUTES", Group: GroupAI, Type: Int, Default: "0", Min: 0, Max: 1440, Unit: "minutes"},

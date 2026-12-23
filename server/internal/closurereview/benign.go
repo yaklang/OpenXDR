@@ -122,10 +122,6 @@ func loadBenign(ctx context.Context, db *ent.Client, sift *sifter, inc *ent.Inci
 		}
 		return nil, ErrIneligible
 	}
-	// 连接器的内容是外部产品自报的，服务端没有可核验的来源链，不能据此自动结案
-	if slices.ContainsFunc(alerts, func(a *ent.Alert) bool { return a.IntegrationID != nil }) {
-		return nil, stall("含第三方连接器提交的告警，内容未经平台核实，须人工确认后结案")
-	}
 	// 研判时已看过的规则与主机：之后关联进来的同规则同主机告警，关联引擎不当新证据、不重研判，
 	// 这里也放行（原始事件照样逐条交审计员），否则事件既不重研判也结不了案，就此挂住
 	type ruleHost struct {

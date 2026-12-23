@@ -175,6 +175,20 @@ func (_u *AssetLinkUpdate) SetNillableLastSeen(v *time.Time) *AssetLinkUpdate {
 	return _u
 }
 
+// SetExternal sets the "external" field.
+func (_u *AssetLinkUpdate) SetExternal(v bool) *AssetLinkUpdate {
+	_u.mutation.SetExternal(v)
+	return _u
+}
+
+// SetNillableExternal sets the "external" field if the given value is not nil.
+func (_u *AssetLinkUpdate) SetNillableExternal(v *bool) *AssetLinkUpdate {
+	if v != nil {
+		_u.SetExternal(*v)
+	}
+	return _u
+}
+
 // Mutation returns the AssetLinkMutation object of the builder.
 func (_u *AssetLinkUpdate) Mutation() *AssetLinkMutation {
 	return _u.mutation
@@ -251,6 +265,9 @@ func (_u *AssetLinkUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.LastSeen(); ok {
 		_spec.SetField(assetlink.FieldLastSeen, field.TypeTime, value)
+	}
+	if value, ok := _u.mutation.External(); ok {
+		_spec.SetField(assetlink.FieldExternal, field.TypeBool, value)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -418,6 +435,20 @@ func (_u *AssetLinkUpdateOne) SetNillableLastSeen(v *time.Time) *AssetLinkUpdate
 	return _u
 }
 
+// SetExternal sets the "external" field.
+func (_u *AssetLinkUpdateOne) SetExternal(v bool) *AssetLinkUpdateOne {
+	_u.mutation.SetExternal(v)
+	return _u
+}
+
+// SetNillableExternal sets the "external" field if the given value is not nil.
+func (_u *AssetLinkUpdateOne) SetNillableExternal(v *bool) *AssetLinkUpdateOne {
+	if v != nil {
+		_u.SetExternal(*v)
+	}
+	return _u
+}
+
 // Mutation returns the AssetLinkMutation object of the builder.
 func (_u *AssetLinkUpdateOne) Mutation() *AssetLinkMutation {
 	return _u.mutation
@@ -524,6 +555,9 @@ func (_u *AssetLinkUpdateOne) sqlSave(ctx context.Context) (_node *AssetLink, er
 	}
 	if value, ok := _u.mutation.LastSeen(); ok {
 		_spec.SetField(assetlink.FieldLastSeen, field.TypeTime, value)
+	}
+	if value, ok := _u.mutation.External(); ok {
+		_spec.SetField(assetlink.FieldExternal, field.TypeBool, value)
 	}
 	_node = &AssetLink{config: _u.config}
 	_spec.Assign = _node.assignValues

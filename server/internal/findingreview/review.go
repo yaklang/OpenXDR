@@ -23,6 +23,7 @@ import (
 	"openxdr/server/internal/findings"
 	"openxdr/server/internal/modelroute"
 	"openxdr/server/internal/questions"
+	"openxdr/server/internal/review"
 	"openxdr/server/internal/triage"
 )
 
@@ -100,7 +101,7 @@ type Recurrence struct {
 
 // recurrence 安静期未满足时返回不通过的理由；规则在该主机上没有任何记录也不通过——没法据此判断现象消失
 func (r *Reviewer) recurrence(ctx context.Context, f *ent.Finding, rules []string, now time.Time) (*Recurrence, string, error) {
-	rows, err := r.DB.Alert.Query().Where(alert.AssetIDEQ(f.AssetID), alert.RuleIDIn(rules...), alert.TsGTE(now.Add(-recurrenceLookback))).All(ctx)
+	rows, err := r.DB.Alert.Query().Where(alert.AssetIDEQ(f.AssetID), alert.RuleIDIn(rules...), review.OwnHits(), alert.TsGTE(now.Add(-recurrenceLookback))).All(ctx)
 	if err != nil {
 		return nil, "", err
 	}

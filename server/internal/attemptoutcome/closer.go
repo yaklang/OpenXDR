@@ -142,6 +142,7 @@ func (c *Closer) closeAndTrack(ctx context.Context, now time.Time) (int, int, er
 				incident.IDGT(cursor),
 				incident.HasAlertsWith(alert.RuleIDIn(authFailureRuleList...)),
 				incident.Not(incident.HasAlertsWith(alert.RuleIDNotIn(authFailureRuleList...))),
+				incident.Not(review.External()),
 			).
 			Order(ent.Asc(incident.FieldID)).
 			Limit(200).
@@ -262,6 +263,7 @@ func (c *Closer) evaluateOne(ctx context.Context, inc *ent.Incident, now time.Ti
 		Where(
 			incident.IDEQ(inc.ID),
 			incident.StatusEQ(fresh.Status),
+			incident.Not(review.External()),
 		).
 		SetStatus("closed").
 		SetResolvedBy(review.ClosedBy).
@@ -723,7 +725,8 @@ func ReopenForPendingAlerts(ctx context.Context, tx *ent.Tx, sqlDB *sql.DB, pend
 	ipDedup := map[string]bool{}
 
 	for _, al := range pending {
-		if al == nil || al.AssetID == nil {
+		// 连接器自报的来源地址不能重开已结案的第一方事件，它的告警另建事件
+		if al == nil || al.AssetID == nil || al.IntegrationID != nil {
 			continue
 		}
 		cuid := 0

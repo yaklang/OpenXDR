@@ -14,6 +14,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/incident"
+	"openxdr/server/internal/review"
 	"openxdr/server/internal/testdb"
 )
 
@@ -23,10 +24,10 @@ func TestExternalFieldIsPlatformOwned(t *testing.T) {
 		clean, seen := &Engine{}, &Engine{}
 		seen.noteExternal(true)
 		seen.noteExternal(false)
-		if externalVerdict(clean.withExternal(json.RawMessage(fmt.Sprintf(forged, true)))) {
+		if review.ExternalVerdict(clean.withExternal(json.RawMessage(fmt.Sprintf(forged, true)))) {
 			t.Errorf("模型自己写的标记应丢弃：%s", forged)
 		}
-		if !externalVerdict(seen.withExternal(json.RawMessage(fmt.Sprintf(forged, false)))) {
+		if !review.ExternalVerdict(seen.withExternal(json.RawMessage(fmt.Sprintf(forged, false)))) {
 			t.Errorf("平台标记应覆盖模型写的：%s", forged)
 		}
 	}
@@ -97,9 +98,9 @@ func TestExternalMarkFollowsEnrichment(t *testing.T) {
 	h.noRevision.Store(true)
 	h.db.Event.Create().SetTs(time.Now()).SetClassUID(4003).SetSource("connector").SetAssetID(h.host.ID).
 		SetRaw(json.RawMessage(`{"query":{"hostname":"k1-0"}}`)).SaveX(h.ctx)
-	marked := func() bool { return externalVerdict(h.db.Incident.GetX(h.ctx, h.inc.ID).AiVerdict) }
+	marked := func() bool { return review.ExternalVerdict(h.db.Incident.GetX(h.ctx, h.inc.ID).AiVerdict) }
 	h.engine.OnVerdict = func(_ context.Context, _ uuid.UUID, v json.RawMessage) {
-		if externalVerdict(v) {
+		if review.ExternalVerdict(v) {
 			t.Error("主研判没看过连接器内容，不该有标记")
 		}
 	}

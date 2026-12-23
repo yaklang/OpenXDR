@@ -927,6 +927,7 @@ func startTriage(ctx context.Context, db *sql.DB, client *ent.Client, rules sigm
 		AdversarialCheckEnabled: func() bool { return params.Bool("TRIAGE_ADVERSARIAL_CHECK") },
 		Interval:                time.Duration(getenvInt("AI_INTERVAL_SECONDS", 30)) * time.Second,
 		Cooldown:                func() time.Duration { return params.Minutes("AI_RETRIAGE_COOLDOWN_MINUTES") },
+		ExternalPerHour:         func() int { return params.Int("CONNECTOR_TRIAGE_PER_HOUR") },
 	}
 }
 

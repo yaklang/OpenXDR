@@ -28,6 +28,7 @@ import (
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/decoy"
+	"openxdr/server/internal/review"
 )
 
 // SignalVerdict 研判结论驱动的处置在 containments.signal 里的标记
@@ -57,8 +58,8 @@ var ErrNotProposed = errors.New("这条处置不在待审批状态")
 type verdictOf struct {
 	Verdict    string `json:"verdict"`
 	Confidence int    `json:"confidence"`
-	// External 平台打的标记：研判或深度增强时模型看过第三方连接器提交的内容（internal/triage/external.go）
-	External bool `json:"external_evidence"`
+	// held 达到自动处置条件却只提出的原因，附在每条处置的理由后面
+	held string
 }
 
 // reactVerdicts 回看窗口内研判过的事件，结论新于上次处理的才看
@@ -100,15 +101,17 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 		return nil
 	}
 	p := get(e.Verdicts)
-	auto := p.Auto && v.Verdict == "malicious" && v.Confidence >= p.AutoConfidence && !v.External
+	auto := p.Auto && v.Verdict == "malicious" && v.Confidence >= p.AutoConfidence
 	if auto {
-		// 第三方连接器自报的内容伪造一条就能左右结论：只提出，由人批准。
+		// 第三方连接器自报的内容伪造一条就能左右结论：只提出，由人批准，原因写进处置记录与通知。
 		// 标记之外再查一遍告警，研判之后才并进来的、没有标记的旧结论也要挡住
-		external, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(inc.ID), alert.IntegrationIDNotNil()).Exist(ctx)
+		external, err := e.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.External()).Exist(ctx)
 		if err != nil {
 			return err
 		}
-		auto = !external
+		if external {
+			auto, v.held = false, "，结论含第三方连接器提交的未核实内容，不自动执行，须人工批准"
+		}
 	}
 	if !auto && (p.ProposeConfidence <= 0 || v.Confidence < p.ProposeConfidence) {
 		return nil
@@ -161,7 +164,7 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 		return nil, err
 	}
 	label := map[string]string{"malicious": "恶意", "suspicious": "可疑"}[v.Verdict]
-	because := fmt.Sprintf("事件「%s」研判为%s（置信度 %d）", title(inc), label, v.Confidence)
+	because := fmt.Sprintf("事件「%s」研判为%s（置信度 %d%s）", title(inc), label, v.Confidence, v.held)
 	type hostPlan struct {
 		host    *ent.Asset
 		tier    string

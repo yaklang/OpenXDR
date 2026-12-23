@@ -306,6 +306,10 @@ func init() {
 	assetlinkDescProcess := assetlinkFields[6].Descriptor()
 	// assetlink.DefaultProcess holds the default value on creation for the process field.
 	assetlink.DefaultProcess = assetlinkDescProcess.Default.(string)
+	// assetlinkDescExternal is the schema descriptor for external field.
+	assetlinkDescExternal := assetlinkFields[10].Descriptor()
+	// assetlink.DefaultExternal holds the default value on creation for the external field.
+	assetlink.DefaultExternal = assetlinkDescExternal.Default.(bool)
 	// assetlinkDescID is the schema descriptor for id field.
 	assetlinkDescID := assetlinkFields[0].Descriptor()
 	// assetlink.DefaultID holds the default value on creation for the id field.

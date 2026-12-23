@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
 	"openxdr/server/ent"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/graphqueue"
 )
 
@@ -59,15 +59,9 @@ func RebuildGraph(ctx context.Context, db *sql.DB, since time.Time, maxEvents in
 	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout='30s'; SET LOCAL lock_timeout='5s'`); err != nil {
 		return report, err
 	}
-	own, err := auditAssets(ctx, tx)
+	assets, err := auditAssets(ctx, tx)
 	if err != nil {
 		return report, err
-	}
-	managed := map[netip.Addr]bool{}
-	for _, ips := range own {
-		for _, ip := range ips {
-			managed[ip] = true
-		}
 	}
 	links := map[linkKey]*linkAgg{}
 	report.Events, err = scanGraphEvents(ctx, tx, since, report.SnapshotAt, maxEvents, func(events []*ent.Event) error {
@@ -76,15 +70,16 @@ func RebuildGraph(ctx context.Context, db *sql.DB, since time.Time, maxEvents in
 			return err
 		}
 		for _, ev := range events {
-			key, asset, ok := eventLink(ev, own, names, managed)
+			key, asset, ok := eventLink(ev, assets, names)
 			if !ok {
 				continue
 			}
 			a := links[key]
 			if a == nil {
-				a = &linkAgg{srcAsset: asset, first: ev.Ts, last: ev.Ts}
+				a = &linkAgg{srcAsset: asset, first: ev.Ts, last: ev.Ts, external: true}
 				links[key] = a
 			}
+			a.external = a.external && ev.Source == connector.Source
 			a.count++
 			if ev.Ts.Before(a.first) {
 				a.first = ev.Ts
@@ -111,8 +106,8 @@ func RebuildGraph(ctx context.Context, db *sql.DB, since time.Time, maxEvents in
 		return report, err
 	}
 	for key, a := range links {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO graph_rebuilt(id,src_ip,src_asset_id,dst_ip,dst_port,proto,process,count,first_seen,last_seen)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, uuid.New(), key.srcIP, a.srcAsset, key.dstIP, key.port, key.proto, key.process, a.count, a.first, a.last); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO graph_rebuilt(id,src_ip,src_asset_id,dst_ip,dst_port,proto,process,count,first_seen,last_seen,external)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, uuid.New(), key.srcIP, a.srcAsset, key.dstIP, key.port, key.proto, key.process, a.count, a.first, a.last, a.external); err != nil {
 			return report, err
 		}
 	}
@@ -120,7 +115,7 @@ func RebuildGraph(ctx context.Context, db *sql.DB, since time.Time, maxEvents in
  WHERE (l.src_ip,l.dst_ip,l.dst_port,l.proto,l.process)=(r.src_ip,r.dst_ip,r.dst_port,r.proto,r.process));
  INSERT INTO asset_links SELECT * FROM graph_rebuilt
  ON CONFLICT(src_ip,dst_ip,dst_port,proto,process) DO UPDATE SET
- count=EXCLUDED.count,first_seen=EXCLUDED.first_seen,last_seen=EXCLUDED.last_seen,src_asset_id=EXCLUDED.src_asset_id`); err != nil {
+ count=EXCLUDED.count,first_seen=EXCLUDED.first_seen,last_seen=EXCLUDED.last_seen,src_asset_id=EXCLUDED.src_asset_id,external=EXCLUDED.external`); err != nil {
 		return report, err
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM assetmap_queue q USING events e WHERE q.event_id=e.id

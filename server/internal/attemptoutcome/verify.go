@@ -20,6 +20,7 @@ import (
 	entasset "openxdr/server/ent/asset"
 	"openxdr/server/ent/event"
 	"openxdr/server/ent/fact"
+	"openxdr/server/ent/incident"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/sshlogin"
 	"openxdr/server/ent/trustedsource"
@@ -28,6 +29,7 @@ import (
 	"openxdr/server/internal/authfields"
 	"openxdr/server/internal/eventpart"
 	"openxdr/server/internal/facts"
+	"openxdr/server/internal/review"
 )
 
 // Outcome 认证尝试核验的三态细分结论。
@@ -344,7 +346,7 @@ func Verify(ctx context.Context, db *ent.Client, sqlDB *sql.DB, incidentID uuid.
 func verifyInner(ctx context.Context, db *ent.Client, sqlDB *sql.DB, incidentID uuid.UUID, opts Options) (*Verification, error) {
 	// 注意：绝不使用 .WithEvent()（Ent 会生成无 ts 的 WHERE id IN (...) 跨全部分区探主键）
 	alerts, err := db.Alert.Query().
-		Where(alert.IncidentIDEQ(incidentID)).
+		Where(alert.IncidentIDEQ(incidentID), alert.IntegrationIDIsNil()).
 		WithAsset().
 		Order(ent.Asc(alert.FieldTs), ent.Asc(alert.FieldID)).
 		All(ctx)
@@ -364,6 +366,13 @@ func verifyInner(ctx context.Context, db *ent.Client, sqlDB *sql.DB, incidentID 
 		if reason != "" && !slices.Contains(v.IncompleteReasons, reason) {
 			v.IncompleteReasons = append(v.IncompleteReasons, reason)
 		}
+	}
+	external, err := db.Incident.Query().Where(incident.IDEQ(incidentID), review.External()).Exist(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if external {
+		addIncomplete("事件含第三方连接器提交的内容，未经平台核实，须人工确认后结案")
 	}
 	if !v.AllAuthFailureRules {
 		addIncomplete("事件包含认证失败族以外的告警规则")
@@ -1118,7 +1127,7 @@ func resolveScopeAssetIDs(ctx context.Context, db *ent.Client, groupIDs, assetID
 	return out, nil
 }
 
-// querySameSourceAlerts 查询同组/目标资产在核验窗口内由相同来源 IP 触发的其他告警。
+// querySameSourceAlerts 查询同组/目标资产在核验窗口内由相同来源 IP 触发的其他第一方告警（连接器自报的不能改变核验结论）。
 // 查询条件严格收敛在 alert_asset_id_ts (asset_id, ts) 索引上（不用未建索引的 last_ts OR 或 assets LEFT JOIN）；
 // 认证失败族告警从 auth_events 取来源 IP，其余告警仅按主键 (id, ts) 点查锚点事件正文。
 func querySameSourceAlerts(
@@ -1152,6 +1161,7 @@ FROM alerts a
 WHERE a.asset_id = ANY($1)
   AND a.ts >= $2 AND a.ts <= $3
   AND (a.incident_id IS NULL OR a.incident_id <> $4)
+  AND a.integration_id IS NULL
 ORDER BY a.ts ASC
 LIMIT $5`, scopeAssetIDs, scanFrom, to, incidentID, maxAlertScanRows+1)
 		if err != nil {
@@ -1200,6 +1210,7 @@ LIMIT $5`, scopeAssetIDs, scanFrom, to, incidentID, maxAlertScanRows+1)
 				alert.TsGTE(scanFrom),
 				alert.TsLTE(to),
 				alert.Or(alert.IncidentIDIsNil(), alert.IncidentIDNEQ(incidentID)),
+				alert.IntegrationIDIsNil(),
 			).
 			Order(ent.Asc(alert.FieldTs)).
 			Limit(maxAlertScanRows + 1).

@@ -43,14 +43,14 @@ func (e *Engine) sawExternal() bool {
 	return e.externalSeen
 }
 
-// noteExternalIncidents 这些 incident 的标题、图与规则要交给模型：其中有连接器告警就记下
-func (e *Engine) noteExternalIncidents(ctx context.Context, ids ...uuid.UUID) error {
+// noteExternalIncidents 这些 incident 的标题、图与规则要交给模型：其中有连接器告警就记下并返回真
+func (e *Engine) noteExternalIncidents(ctx context.Context, ids ...uuid.UUID) (bool, error) {
 	seen, err := e.DB.Alert.Query().Where(alert.IncidentIDIn(ids...), alert.IntegrationIDNotNil()).Exist(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	e.noteExternal(seen)
-	return nil
+	return seen, nil
 }
 
 // withExternal 给主研判的结论打标：先丢掉模型自己写的（JSON 解码不分大小写，变体也算），再按平台记录写
@@ -68,12 +68,4 @@ func (e *Engine) withExternal(verdict json.RawMessage) json.RawMessage {
 		return verdict
 	}
 	return out
-}
-
-// externalVerdict 结论带有连接器标记
-func externalVerdict(verdict json.RawMessage) bool {
-	var v struct {
-		External bool `json:"external_evidence"`
-	}
-	return json.Unmarshal(verdict, &v) == nil && v.External
 }

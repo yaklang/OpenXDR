@@ -27,6 +27,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/incident"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/review"
 )
 
@@ -66,6 +67,9 @@ const burstWindow = 15 * time.Minute
 // 超出仅累计 Overflow，防止 Webhook 故障期间 JSONB 无限膨胀拖垮整个通知循环。
 const maxHeldMessages = 20
 
+// maxBursts 同时保留的窗口数上限，整张表存在一行设置里，不能随标题种类无限增长
+const maxBursts = 200
+
 // burst 一条规则的节流状态：上次推送时刻与窗口内攒下的消息
 type burst struct {
 	Last     time.Time `json:"last"`
@@ -81,6 +85,49 @@ func burstKey(title string) string {
 	return title
 }
 
+// key 合并键。标题是第三方连接器给的时不能拿来合并（见 connectorKey），由 message 另行指定
+func (m Message) key() string {
+	if m.burst != "" {
+		return m.burst
+	}
+	return burstKey(m.Title)
+}
+
+// connectorKey 标题可能出自连接器的事件用什么合并，空串表示照常按标题。外部标题由对方任意指定：
+// 每条换一个就绕过合并，抄一条内置规则的名字就能压住第一方的通知。
+//   - 只含连接器告警：按集成加规则前缀，一个集成一个窗口
+//   - 并入第一方事件：按其中最高级的第一方规则，不进连接器的窗口
+func (n *Notifier) connectorKey(ctx context.Context, title string, alerts []*ent.Alert) (string, error) {
+	var own, external *ent.Alert
+	foreign := false
+	for _, a := range alerts {
+		top := &own
+		if a.IntegrationID != nil {
+			top = &external
+			foreign = foreign || strings.HasPrefix(a.RuleID, connector.RulePrefix) && a.Detail != nil &&
+				strings.HasPrefix(title, strings.Join(strings.Fields(*a.Detail), " "))
+		}
+		if *top == nil || a.Severity > (*top).Severity {
+			*top = a
+		}
+	}
+	switch {
+	case external == nil || own != nil && !foreign:
+		return "", nil
+	case own != nil:
+		return own.RuleID, nil
+	}
+	name := "已删除"
+	in, err := n.DB.Integration.Get(ctx, *external.IntegrationID)
+	if err != nil && !ent.IsNotFound(err) {
+		return "", err
+	}
+	if in != nil {
+		name = in.Name
+	}
+	return fmt.Sprintf("第三方连接器「%s」（%s%s）", name, connector.RulePrefix, external.IntegrationID), nil
+}
+
 // urgent 恶意或要求人审批遏制的事件从不节流
 func urgent(m Message) bool {
 	return m.Verdict == "malicious" || slices.Contains(m.ActionCodes, "review_response")
@@ -89,7 +136,7 @@ func urgent(m Message) bool {
 // hold 窗口内同规则已推过的，攒起来不即时推；返回 true 表示已攒下。
 // 窗口到期但汇总还没推出去的也继续攒，不能另开窗口把它们丢掉
 func (n *Notifier) hold(m Message, now time.Time) bool {
-	b := n.bursts[burstKey(m.Title)]
+	b := n.bursts[m.key()]
 	if urgent(m) || b == nil || (len(b.Held) == 0 && now.Sub(b.Last) >= burstWindow) {
 		return false
 	}
@@ -104,11 +151,25 @@ func (n *Notifier) hold(m Message, now time.Time) bool {
 	return true
 }
 
-// opened 即时推送成功后开窗口；紧急事件不参与节流
+// opened 即时推送成功后开窗口；紧急事件不参与节流。
+// 表满时淘汰最早的空窗口；全都攒着消息就不开新窗口，宁可多推也不丢
 func (n *Notifier) opened(m Message, now time.Time) {
-	if !urgent(m) {
-		n.bursts[burstKey(m.Title)] = &burst{Last: now}
+	if urgent(m) {
+		return
 	}
+	if n.bursts[m.key()] == nil && len(n.bursts) >= maxBursts {
+		oldest := ""
+		for key, b := range n.bursts {
+			if len(b.Held) == 0 && b.Overflow == 0 && (oldest == "" || b.Last.Before(n.bursts[oldest].Last)) {
+				oldest = key
+			}
+		}
+		if oldest == "" {
+			return
+		}
+		delete(n.bursts, oldest)
+	}
+	n.bursts[m.key()] = &burst{Last: now}
 }
 
 // flush 窗口到期的规则把攒下的合成一条汇总推出去；推不出去的留到下一轮
@@ -442,6 +503,8 @@ type Message struct {
 	Link        string    `json:"link,omitempty"`
 	// RuleAuthors 命中规则的作者（去重）
 	RuleAuthors []string `json:"ruleAuthors,omitempty"`
+
+	burst string // 合并键，空串按标题
 }
 
 func (n *Notifier) message(ctx context.Context, inc *ent.Incident, linkBase string) (Message, error) {
@@ -465,6 +528,10 @@ func (n *Notifier) message(ctx context.Context, inc *ent.Incident, linkBase stri
 	if inc.Title != nil {
 		m.Title = *inc.Title
 	}
+	if m.burst, err = n.connectorKey(ctx, m.Title, alerts); err != nil {
+		return Message{}, err
+	}
+	externalOnly := len(alerts) > 0 && !slices.ContainsFunc(alerts, func(a *ent.Alert) bool { return a.IntegrationID == nil })
 	if usable(inc) {
 		var v verdict
 		_ = json.Unmarshal(inc.AiVerdict, &v)
@@ -479,7 +546,9 @@ func (n *Notifier) message(ctx context.Context, inc *ent.Incident, linkBase stri
 		m.Summary = "AI 平台模型不可用，未等研判结论先推送"
 	} else if inc.TriageFailures > 0 {
 		m.Summary = fmt.Sprintf("AI 研判连续失败 %d 次，未等结论先推送", inc.TriageFailures)
-	} else if wait := n.triageWait(); time.Since(waitingSince(inc)) >= wait {
+	} else if wait := n.triageWait(); time.Since(waitingSince(inc)) >= wait && externalOnly {
+		m.Summary = "只含第三方连接器告警，自动研判受每小时名额限制，未等结论先推送"
+	} else if time.Since(waitingSince(inc)) >= wait {
 		m.Summary = fmt.Sprintf("AI 研判 %d 分钟内还没出结论（推理较慢），未等结论先推送", int(wait.Minutes()))
 	}
 	if linkBase != "" {
