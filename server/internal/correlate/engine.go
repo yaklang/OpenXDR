@@ -68,9 +68,26 @@ func (e *Engine) Run(ctx context.Context) {
 
 var errIncidentClosed = errors.New("incident closed concurrently")
 
+// intake 一轮里各来源的取批名额，按顺序各自成批提交。第三方连接器单独一批、排在后面：
+// 它灌多少告警、报多早的时间都不占第一方的名额，处理失败也不拖回第一方已归并的结果
+type intake struct {
+	external bool
+	limit    int
+}
+
+var intakes = []intake{{false, 500}, {true, 200}}
+
 func (e *Engine) batch(ctx context.Context) error {
+	var errs []error
+	for _, in := range intakes {
+		errs = append(errs, e.intakeBatch(ctx, in))
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) intakeBatch(ctx context.Context, in intake) error {
 	for attempt := 0; attempt < 2; attempt++ {
-		err := e.runBatch(ctx)
+		err := e.runBatch(ctx, in)
 		if errors.Is(err, errIncidentClosed) {
 			continue
 		}
@@ -79,7 +96,7 @@ func (e *Engine) batch(ctx context.Context) error {
 	return nil
 }
 
-func (e *Engine) runBatch(ctx context.Context) error {
+func (e *Engine) runBatch(ctx context.Context, in intake) error {
 	tx, err := e.DB.Tx(ctx)
 	if err != nil {
 		return err
@@ -87,22 +104,26 @@ func (e *Engine) runBatch(ctx context.Context) error {
 	defer tx.Rollback()
 	worker := *e
 	worker.DB = tx.Client()
-	if err := worker.batchTx(ctx, tx); err != nil {
+	if err := worker.batchTx(ctx, tx, in); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
-	if err := closurereview.ReopenContained(ctx, tx); err != nil {
-		return err
+func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
+	source := alert.IntegrationIDNotNil()
+	if !in.external {
+		source = alert.IntegrationIDIsNil()
+		if err := closurereview.ReopenContained(ctx, tx); err != nil {
+			return err
+		}
 	}
 	// 平台指令触发的告警挂在指令上，不组成事件：来源已知，发起与审批都有记录。
 	// 登记的可信自动化来源同理，只有高危例外照常进关联
 	pending, err := e.DB.Alert.Query().
-		Where(alert.IncidentIDIsNil(), alert.CommandIDIsNil(), automation.Counted()).
+		Where(alert.IncidentIDIsNil(), alert.CommandIDIsNil(), automation.Counted(), source).
 		Order(ent.Asc(alert.FieldTs), ent.Asc(alert.FieldID)).
-		Limit(500).
+		Limit(in.limit).
 		WithEvent().
 		WithAsset().
 		All(ctx)
@@ -339,7 +360,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 			}
 		}
 	}
-	slog.Info("关联完成", "alerts", len(pending), "incidents", len(graphs))
+	slog.Info("关联完成", "external", in.external, "alerts", len(pending), "incidents", len(graphs))
 	return nil
 }
 

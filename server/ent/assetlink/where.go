@@ -100,6 +100,11 @@ func LastSeen(v time.Time) predicate.AssetLink {
 	return predicate.AssetLink(sql.FieldEQ(FieldLastSeen, v))
 }
 
+// External applies equality check predicate on the "external" field. It's identical to ExternalEQ.
+func External(v bool) predicate.AssetLink {
+	return predicate.AssetLink(sql.FieldEQ(FieldExternal, v))
+}
+
 // SrcIPEQ applies the EQ predicate on the "src_ip" field.
 func SrcIPEQ(v string) predicate.AssetLink {
 	return predicate.AssetLink(sql.FieldEQ(FieldSrcIP, v))
@@ -568,6 +573,16 @@ func LastSeenLT(v time.Time) predicate.AssetLink {
 // LastSeenLTE applies the LTE predicate on the "last_seen" field.
 func LastSeenLTE(v time.Time) predicate.AssetLink {
 	return predicate.AssetLink(sql.FieldLTE(FieldLastSeen, v))
+}
+
+// ExternalEQ applies the EQ predicate on the "external" field.
+func ExternalEQ(v bool) predicate.AssetLink {
+	return predicate.AssetLink(sql.FieldEQ(FieldExternal, v))
+}
+
+// ExternalNEQ applies the NEQ predicate on the "external" field.
+func ExternalNEQ(v bool) predicate.AssetLink {
+	return predicate.AssetLink(sql.FieldNEQ(FieldExternal, v))
 }
 
 // And groups predicates with the AND operator between them.

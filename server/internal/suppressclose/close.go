@@ -1,6 +1,7 @@
 // Package suppressclose 抑制生效后回头结案：生效抑制覆盖了全部告警、AI 研判为良性的未结案事件，按抑制口径结案。
 //
 // 抑制只挡新命中，批准之前已经成了事件的同一模式仍挂在未结案里；不回头收，人批准一个模式之后还得一个个点。
+// 含第三方连接器内容的不收：外部自报的内容不能作为结案依据（review.External）。
 // 研判可疑或恶意的不收：抑制说的是这类命中是噪声，研判说这个事件里还有别的疑点，留给人。
 // 结案来源记为 suppression，误报统计不把它当人工误报，抑制不会自己喂大自己。
 package suppressclose
@@ -82,7 +83,7 @@ func (c *Closer) Sweep(ctx context.Context, now time.Time) (int, error) {
 		var lastID uuid.UUID
 		for page := 0; page < 10; page++ {
 			q := c.DB.Incident.Query().
-				Where(incident.StatusIn("open", "triaged"), incident.TriagedAtNotNil(), incident.HasAlertsWith(hits))
+				Where(incident.StatusIn("open", "triaged"), incident.TriagedAtNotNil(), incident.HasAlertsWith(hits), incident.Not(review.External()))
 			if lastID != uuid.Nil {
 				q = q.Where(incident.IDGT(lastID))
 			}
@@ -161,7 +162,7 @@ func (c *Closer) close(ctx context.Context, inc *ent.Incident, now time.Time) (b
 	resolution := fmt.Sprintf("已生效的抑制覆盖本事件全部 %d 条告警（抑制 %s），研判为良性，按抑制口径结案", len(alerts), strings.Join(by, "、"))
 	// 研判时间对得上才改：期间重研判或有人处理过的，下一轮按新状态再看
 	n, err := tx.Incident.Update().
-		Where(incident.IDEQ(inc.ID), incident.StatusEQ(inc.Status), incident.TriagedAtEQ(*inc.TriagedAt)).
+		Where(incident.IDEQ(inc.ID), incident.StatusEQ(inc.Status), incident.TriagedAtEQ(*inc.TriagedAt), incident.Not(review.External())).
 		SetStatus("false_positive").SetResolvedBy(review.ClosedBy).SetResolutionSource(Source).
 		SetResolvedAt(now).SetResolution(resolution).ClearClosureProposal().Save(ctx)
 	if err != nil || n != 1 {

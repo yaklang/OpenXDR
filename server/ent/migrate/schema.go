@@ -403,6 +403,7 @@ var (
 		{Name: "count", Type: field.TypeInt64},
 		{Name: "first_seen", Type: field.TypeTime},
 		{Name: "last_seen", Type: field.TypeTime},
+		{Name: "external", Type: field.TypeBool, Default: false},
 	}
 	// AssetLinksTable holds the schema information for the "asset_links" table.
 	AssetLinksTable = &schema.Table{

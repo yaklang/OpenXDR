@@ -21,6 +21,7 @@ import (
 	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/automation"
 	"openxdr/server/internal/incidentwork"
+	"openxdr/server/internal/review"
 	"openxdr/server/internal/sigma"
 )
 
@@ -198,7 +199,7 @@ func (e *Engine) carryEnrichment(ctx context.Context, base *ent.Incident, last *
 	merged := normalizeJSONMap(inc.AiVerdict)
 	meta["reused"] = true
 	merged["enrichment"] = meta
-	if externalVerdict(last.VerdictJSON) {
+	if review.ExternalVerdict(last.VerdictJSON) {
 		merged[externalField] = true
 	}
 	merged["summary"] = strings.TrimSpace(strVal(merged["summary"])) + fmt.Sprintf(

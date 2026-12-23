@@ -25,6 +25,8 @@ func (AssetLink) Fields() []ent.Field {
 		field.Int64("count"),
 		field.Time("first_seen"),
 		field.Time("last_seen"),
+		// 只由第三方连接器的流量得出：不拿这条边的对端去查外部情报
+		field.Bool("external").Default(false),
 	}
 }
 

@@ -199,12 +199,12 @@ func (e *Engine) toolEndpointEvidence(ctx context.Context, args string) (any, er
 	if host.GroupID == nil || *host.GroupID == uuid.Nil {
 		return nil, errors.New("资产未归属资产组，拒绝自动取证")
 	}
-	inIncident, err := e.DB.Alert.Query().Where(entalert.IncidentIDEQ(e.investigationID), entalert.AssetIDEQ(assetID)).Exist(ctx)
+	inIncident, err := e.DB.Alert.Query().Where(entalert.IncidentIDEQ(e.investigationID), entalert.AssetIDEQ(assetID), entalert.IntegrationIDIsNil()).Exist(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if !inIncident {
-		return nil, errors.New("目标资产不属于本安全事件的关联告警主机，拒绝取证")
+		return nil, errors.New("目标资产在本安全事件里没有第一方告警（第三方连接器提交的不算），拒绝取证")
 	}
 
 	inc, err := e.DB.Incident.Get(ctx, e.investigationID)
@@ -383,7 +383,7 @@ func (e *Engine) buildEndpointEvidenceTemplate(ctx context.Context, incidentID, 
 
 func (e *Engine) resolveIncidentAssetAnchorEvent(ctx context.Context, incidentID, assetID, eventID uuid.UUID) (*ent.Event, error) {
 	alerts, err := e.DB.Alert.Query().
-		Where(entalert.IncidentIDEQ(incidentID), entalert.AssetIDEQ(assetID), entalert.EventIDEQ(eventID)).
+		Where(entalert.IncidentIDEQ(incidentID), entalert.AssetIDEQ(assetID), entalert.EventIDEQ(eventID), entalert.IntegrationIDIsNil()).
 		Select(entalert.FieldID, entalert.FieldEventID, entalert.FieldAssetID, entalert.FieldTs).
 		All(ctx)
 	if err != nil {
@@ -507,7 +507,7 @@ func (e *Engine) resolveIncidentAssetAuthTarget(ctx context.Context, incidentID,
 }
 
 func (e *Engine) incidentAlertWindow(ctx context.Context, incidentID uuid.UUID) (since, until time.Time, err error) {
-	alerts, err := e.DB.Alert.Query().Where(entalert.IncidentIDEQ(incidentID)).Select(entalert.FieldTs, entalert.FieldLastTs).All(ctx)
+	alerts, err := e.DB.Alert.Query().Where(entalert.IncidentIDEQ(incidentID), entalert.IntegrationIDIsNil()).Select(entalert.FieldTs, entalert.FieldLastTs).All(ctx)
 	if err != nil {
 		return time.Time{}, time.Time{}, err
 	}

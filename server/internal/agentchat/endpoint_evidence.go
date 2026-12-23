@@ -195,12 +195,12 @@ func (s *Service) verifyEndpointEvidenceScope(ctx context.Context, req triage.En
 	if !allowed {
 		return nil, errors.New("安全事件不在当前资产组或关联资产已发生转组")
 	}
-	inIncident, err := s.DB.Alert.Query().Where(alert.IncidentIDEQ(req.IncidentID), alert.AssetIDEQ(req.AssetID)).Exist(ctx)
+	inIncident, err := s.DB.Alert.Query().Where(alert.IncidentIDEQ(req.IncidentID), alert.AssetIDEQ(req.AssetID), alert.IntegrationIDIsNil()).Exist(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if !inIncident {
-		return nil, errors.New("目标资产不属于当前安全事件关联主机")
+		return nil, errors.New("目标资产在当前安全事件里没有第一方告警（第三方连接器提交的不算）")
 	}
 	host, err := s.DB.Asset.Get(ctx, req.AssetID)
 	if err != nil {

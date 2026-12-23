@@ -181,7 +181,7 @@ janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:603`
 （归档、默认分区里的迟到事件/引用已解除证据），日分区内过期行留给整体退役；生产路径按 UTC 日取生命周期排他锁后分批删
 （`sweepDayLocked`，`:182`；`batchSize = 10000`，`server/internal/janitor/janitor.go:36`）。
 归档分区的最早热日边界也被 `attemptoutcome` 用于判断核验窗口是否已超出保留期
-（`server/internal/attemptoutcome/verify.go:1382`、`:1394`）。
+（`server/internal/attemptoutcome/verify.go:1393`、`:1405`）。
 
 ## 7. 分区重建（冷归档 swap 复用）
 

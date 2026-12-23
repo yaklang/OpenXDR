@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/netip"
 	"sort"
 	"time"
 
@@ -62,15 +61,9 @@ func AuditGraph(ctx context.Context, db *sql.DB, since, until time.Time, maxEven
 	if _, err = tx.ExecContext(ctx, `SET LOCAL statement_timeout='30s'`); err != nil {
 		return report, err
 	}
-	own, err := auditAssets(ctx, tx)
+	assets, err := auditAssets(ctx, tx)
 	if err != nil {
 		return report, err
-	}
-	managed := map[netip.Addr]bool{}
-	for _, ips := range own {
-		for _, ip := range ips {
-			managed[ip] = true
-		}
 	}
 	observed := map[linkKey]int64{}
 	report.Events, err = scanGraphEvents(ctx, tx, since, until, maxEvents, func(events []*ent.Event) error {
@@ -91,7 +84,7 @@ func AuditGraph(ctx context.Context, db *sql.DB, since, until time.Time, maxEven
 			return fmt.Errorf("回查进程名称：%w", err)
 		}
 		for _, ev := range eligible {
-			key, _, ok := eventLink(ev, own, names, managed)
+			key, _, ok := eventLink(ev, assets, names)
 			if !ok {
 				continue
 			}
@@ -162,18 +155,19 @@ func AuditGraph(ctx context.Context, db *sql.DB, since, until time.Time, maxEven
 	return report, tx.Commit()
 }
 
-func auditAssets(ctx context.Context, db graphReader) (map[uuid.UUID][]netip.Addr, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id,ip_addrs FROM assets`)
+func auditAssets(ctx context.Context, db graphReader) (*roster, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id,group_id,ip_addrs FROM assets`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	own := map[uuid.UUID][]netip.Addr{}
+	out := newRoster()
 	for rows.Next() {
 		var id uuid.UUID
+		var group *uuid.UUID
 		var raw []byte
 		var ips []string
-		if err = rows.Scan(&id, &raw); err != nil {
+		if err = rows.Scan(&id, &group, &raw); err != nil {
 			return nil, err
 		}
 		if len(raw) > 0 {
@@ -181,9 +175,9 @@ func auditAssets(ctx context.Context, db graphReader) (map[uuid.UUID][]netip.Add
 				return nil, err
 			}
 		}
-		own[id] = parseIPs(ips)
+		out.add(id, group, parseIPs(ips))
 	}
-	return own, rows.Err()
+	return out, rows.Err()
 }
 
 func auditBatch(ctx context.Context, tx *sql.Tx) ([]*ent.Event, error) {

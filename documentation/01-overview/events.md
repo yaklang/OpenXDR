@@ -254,7 +254,7 @@ Linux kmodwatch（`agent/src/collector/kmodwatch.rs`）每 30 秒读 `/proc/modu
 
 ### 5001 设备清单
 
-agent inventory（`agent/src/collector/inventory.rs`）产出 OCSF Device Inventory Info（`class_uid=5001`、`activity_id=2`，`agent/src/collector/inventory.rs:27-30`）：启动时报一次全量，之后每 60 秒比对监听表（`POLL_INTERVAL`，`agent/src/collector/inventory.rs:33`），（协议、地址、端口、进程名）有变化或满 6 小时才再报（`HEARTBEAT`，`agent/src/collector/inventory.rs:36`）。不产告警，由 server `assetmap` 物化到资产上（`server/internal/assetmap/inventory.go:97-160`、`server/internal/assetmap/engine.go:216-284`），见 [资产图谱与攻击面](../06-assets/asset-map.md)：
+agent inventory（`agent/src/collector/inventory.rs`）产出 OCSF Device Inventory Info（`class_uid=5001`、`activity_id=2`，`agent/src/collector/inventory.rs:27-30`）：启动时报一次全量，之后每 60 秒比对监听表（`POLL_INTERVAL`，`agent/src/collector/inventory.rs:33`），（协议、地址、端口、进程名）有变化或满 6 小时才再报（`HEARTBEAT`，`agent/src/collector/inventory.rs:36`）。不产告警，由 server `assetmap` 物化到资产上（`server/internal/assetmap/inventory.go:97-160`、`server/internal/assetmap/engine.go:211-280`），见 [资产图谱与攻击面](../06-assets/asset-map.md)：
 
 ```json
 {
@@ -274,8 +274,8 @@ agent inventory（`agent/src/collector/inventory.rs`）产出 OCSF Device Invent
 
 - `listening` 按 (proto, addr, port) 去重排序，最多 512 条（`MAX_LISTENERS`，`agent/src/collector/inventory.rs:39,200`）；属主进程拿不到时省略整个 `process`；`file.package` 在能归属到已装包时出现（`agent/src/collector/inventory.rs:234-252`）。
 - `cloud` 不在云上时省略；server 只认 `aws/azure/gcp/aliyun/tencent` 且 `instance_id` 非空（`server/internal/assetmap/inventory.go:95,152-160`）。
-- `os` 为系统显示名：Linux 读 os-release 的 `PRETTY_NAME`，Windows 读注册表 ProductName/DisplayVersion/build；识别不到时省略，server 侧 `os_display` 仅在带值时覆盖（`server/internal/assetmap/engine.go:277-284`）。注册请求仍只报 linux/windows family。
-- Linux 另带 `device.local_accounts`（`agent/src/collector/inventory.rs:172-188`，`source=etc-passwd`，`state=observed|unavailable`）与 `device.containers`（本机容器与地址，`agent/src/collector/inventory.rs:190-196`、`agent/src/collector/hosted.rs:105`）；旧 agent 无这两个键时 server 保留原值（`server/internal/assetmap/engine.go:278-284`）。
+- `os` 为系统显示名：Linux 读 os-release 的 `PRETTY_NAME`，Windows 读注册表 ProductName/DisplayVersion/build；识别不到时省略，server 侧 `os_display` 仅在带值时覆盖（`server/internal/assetmap/engine.go:273-280`）。注册请求仍只报 linux/windows family。
+- Linux 另带 `device.local_accounts`（`agent/src/collector/inventory.rs:172-188`，`source=etc-passwd`，`state=observed|unavailable`）与 `device.containers`（本机容器与地址，`agent/src/collector/inventory.rs:190-196`、`agent/src/collector/hosted.rs:105`）；旧 agent 无这两个键时 server 保留原值（`server/internal/assetmap/engine.go:274-280`）。
 - server 侧对 agent 数据逐字段清洗（去不可打印字符并截断，`server/internal/assetmap/inventory.go:164-177`）。
 
 ### 5020 软件清单

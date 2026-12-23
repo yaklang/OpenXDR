@@ -196,7 +196,7 @@ func (e *Enricher) candidates(ctx context.Context, now time.Time) ([]string, err
 		return nil, err
 	}
 	var sums []ipSum
-	err = e.DB.AssetLink.Query().Where(assetlink.LastSeenGT(now.Add(-enrichWindow))).
+	err = e.DB.AssetLink.Query().Where(assetlink.LastSeenGT(now.Add(-enrichWindow)), assetlink.ExternalEQ(false)).
 		GroupBy(assetlink.FieldDstIP).Aggregate(ent.Sum(assetlink.FieldCount)).Scan(ctx, &sums)
 	if err != nil {
 		return nil, err
@@ -221,10 +221,10 @@ func (e *Enricher) candidates(ctx context.Context, now time.Time) ([]string, err
 }
 
 // alertPeers 最近一周告警里出现的地址，最近的在前：情报命中的地址取自规则 ID，其余取告警对应事件的两端。
-// 平台自己下发的指令触发的告警不算；只取最近 alertPeerLimit 条告警，公网与否由调用方筛
+// 平台自己下发的指令触发的、第三方连接器提交的告警都不算（外部报多少地址都不能花掉情报额度）；只取最近 alertPeerLimit 条告警，公网与否由调用方筛
 func (e *Enricher) alertPeers(ctx context.Context, now time.Time) ([]string, error) {
 	since := now.Add(-enrichWindow)
-	alerts, err := e.DB.Alert.Query().Where(alert.TsGT(since), alert.CommandIDIsNil()).
+	alerts, err := e.DB.Alert.Query().Where(alert.TsGT(since), alert.CommandIDIsNil(), alert.IntegrationIDIsNil()).
 		Order(ent.Desc(alert.FieldTs)).Limit(alertPeerLimit).All(ctx)
 	if err != nil {
 		return nil, err

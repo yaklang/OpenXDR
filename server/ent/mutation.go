@@ -12913,6 +12913,7 @@ type AssetLinkMutation struct {
 	addcount      *int64
 	first_seen    *time.Time
 	last_seen     *time.Time
+	external      *bool
 	clearedFields map[string]struct{}
 	done          bool
 	oldValue      func(context.Context) (*AssetLink, error)
@@ -13400,6 +13401,42 @@ func (m *AssetLinkMutation) ResetLastSeen() {
 	m.last_seen = nil
 }
 
+// SetExternal sets the "external" field.
+func (m *AssetLinkMutation) SetExternal(b bool) {
+	m.external = &b
+}
+
+// External returns the value of the "external" field in the mutation.
+func (m *AssetLinkMutation) External() (r bool, exists bool) {
+	v := m.external
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExternal returns the old "external" field's value of the AssetLink entity.
+// If the AssetLink object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AssetLinkMutation) OldExternal(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExternal is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExternal requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExternal: %w", err)
+	}
+	return oldValue.External, nil
+}
+
+// ResetExternal resets all changes to the "external" field.
+func (m *AssetLinkMutation) ResetExternal() {
+	m.external = nil
+}
+
 // Where appends a list predicates to the AssetLinkMutation builder.
 func (m *AssetLinkMutation) Where(ps ...predicate.AssetLink) {
 	m.predicates = append(m.predicates, ps...)
@@ -13434,7 +13471,7 @@ func (m *AssetLinkMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AssetLinkMutation) Fields() []string {
-	fields := make([]string, 0, 9)
+	fields := make([]string, 0, 10)
 	if m.src_ip != nil {
 		fields = append(fields, assetlink.FieldSrcIP)
 	}
@@ -13462,6 +13499,9 @@ func (m *AssetLinkMutation) Fields() []string {
 	if m.last_seen != nil {
 		fields = append(fields, assetlink.FieldLastSeen)
 	}
+	if m.external != nil {
+		fields = append(fields, assetlink.FieldExternal)
+	}
 	return fields
 }
 
@@ -13488,6 +13528,8 @@ func (m *AssetLinkMutation) Field(name string) (ent.Value, bool) {
 		return m.FirstSeen()
 	case assetlink.FieldLastSeen:
 		return m.LastSeen()
+	case assetlink.FieldExternal:
+		return m.External()
 	}
 	return nil, false
 }
@@ -13515,6 +13557,8 @@ func (m *AssetLinkMutation) OldField(ctx context.Context, name string) (ent.Valu
 		return m.OldFirstSeen(ctx)
 	case assetlink.FieldLastSeen:
 		return m.OldLastSeen(ctx)
+	case assetlink.FieldExternal:
+		return m.OldExternal(ctx)
 	}
 	return nil, fmt.Errorf("unknown AssetLink field %s", name)
 }
@@ -13586,6 +13630,13 @@ func (m *AssetLinkMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetLastSeen(v)
+		return nil
+	case assetlink.FieldExternal:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExternal(v)
 		return nil
 	}
 	return fmt.Errorf("unknown AssetLink field %s", name)
@@ -13698,6 +13749,9 @@ func (m *AssetLinkMutation) ResetField(name string) error {
 		return nil
 	case assetlink.FieldLastSeen:
 		m.ResetLastSeen()
+		return nil
+	case assetlink.FieldExternal:
+		m.ResetExternal()
 		return nil
 	}
 	return fmt.Errorf("unknown AssetLink field %s", name)
