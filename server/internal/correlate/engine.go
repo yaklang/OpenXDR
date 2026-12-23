@@ -24,6 +24,7 @@ import (
 	"openxdr/server/internal/attemptoutcome"
 	"openxdr/server/internal/automation"
 	"openxdr/server/internal/closurereview"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/sigma"
 )
@@ -145,7 +146,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 	escalate := map[uuid.UUID]bool{}
 
 	for _, al := range pending {
-		// 有资产的按资产 + 容器分桶；未归属的 Suricata 告警按组、探针与连接分桶，其余沿用全局 unknown 桶。
+		// 有资产的按资产 + 容器分桶；未归属的连接器与 Suricata 告警按各自的来源范围分桶，其余沿用全局 unknown 桶。
 		bucket := correlationBucket(al)
 		// 高危（级别 ≥ 4 或确知的高危例外）不被老 incident 吸收：经血缘、横向证据、同一归属桶的时间窗并入，
 		// 复发只认精确实体（同一 IOC、同一条命令行），不按粗键；血缘、横向与时间窗都不挂到 AI 已判良性的 incident 上——否则另开。
@@ -158,9 +159,9 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 		}
 		entity, coarseEntity := "", ""
 		if key != "" && al.AssetID != nil {
-			entity = al.AssetID.String() + "|" + al.RuleID + "|" + key
+			entity = al.AssetID.String() + "|" + originRule(al) + "|" + key
 			if coarse != "" {
-				coarseEntity = al.AssetID.String() + "|" + al.RuleID + "|~" + coarse
+				coarseEntity = al.AssetID.String() + "|" + originRule(al) + "|~" + coarse
 			}
 		}
 
@@ -244,14 +245,15 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 		// 已研判的 incident 收到新证据：记下时刻，研判引擎冷却到期后带新证据重新定性，旧结论在此之前继续有效。
 		// 普通规则按（规则, 资产）认新证据：这台机器上这条规则已在 incident 里，再来多少次、换什么命令行都不算——
 		// 健康检查、开发机上人和脚本的命令千变万化，按实体认会让 incident 每过冷却期就重研判一遍。
-		// 重复的告警照常并入、计数，下次因别的证据重研判时一并带上。资产不明的认不出是不是同一台机器，照常算。
+		// 重复的告警照常并入、计数，下次因别的证据重研判时一并带上。资产不明的认不出是不是同一台机器，照常算；
+		// 连接器告警例外，同一 incident 里来源范围相同，按规则认就够。同一条规则来自不同来源（第一方与连接器）各算各的。
 		// 高危例外规则仍按实体认：同一实体同一规则又来一次不算，换了实体（新命令行、新域名）要重新定性。
 		// 升级类证据不等冷却：级别升高，或这个 incident 里头一回出现的高危例外规则（情报命中、拿凭据、抹痕迹、
 		// 关防护、搞破坏，与可信来源的高危例外同一口径）。同一条高危规则再来只按普通新证据冷却，免得它自己成风暴。
 		// 还没研判过的照样记：首次研判可能正在进行，完成时据此知道有没看过的证据
 		seenKey := inc.ID.String() + "|" + entity
-		ruleKey := inc.ID.String() + "|" + al.RuleID
-		if escalated || crit(al.RuleID) && !ruleIn[ruleKey] && !e.ruleIn(ctx, inc.ID, al.RuleID) {
+		ruleKey := inc.ID.String() + "|" + originRule(al)
+		if escalated || crit(al.RuleID) && !ruleIn[ruleKey] && !e.ruleIn(ctx, inc.ID, al) {
 			urgent[inc.ID] = true
 			evidence[inc.ID] = true
 		}
@@ -262,7 +264,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx) error {
 		}
 		novel := func() bool {
 			if !crit(al.RuleID) {
-				return al.AssetID == nil || !pairs[pairKey] && !e.pairIn(ctx, inc.ID, al)
+				return al.AssetID == nil && al.IntegrationID == nil || !pairs[pairKey] && !e.pairIn(ctx, inc.ID, al)
 			}
 			return entity == "" || !seen[seenKey] && !e.seenIn(ctx, inc.ID, al, key)
 		}
@@ -367,14 +369,18 @@ func (e *Engine) ruleCache(judge func(string, []*sigma.Rule) bool) func(ruleID s
 }
 
 // ruleIn incident 里是否已有这条规则的告警；查不了按没有算，宁可多研判一次也不把高危压进冷却
-func (e *Engine) ruleIn(ctx context.Context, incID uuid.UUID, ruleID string) bool {
-	ok, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incID), alert.RuleIDEQ(ruleID)).Exist(ctx)
+func (e *Engine) ruleIn(ctx context.Context, incID uuid.UUID, al *ent.Alert) bool {
+	ok, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incID), sameRule(al)).Exist(ctx)
 	return ok && err == nil
 }
 
 // pairIn incident 里是否已有这台资产上这条规则的告警；查不了按没有算，宁可多研判一次
 func (e *Engine) pairIn(ctx context.Context, incID uuid.UUID, al *ent.Alert) bool {
-	ok, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incID), alert.RuleIDEQ(al.RuleID), alert.AssetIDEQ(*al.AssetID)).Exist(ctx)
+	host := alert.AssetIDIsNil()
+	if al.AssetID != nil {
+		host = alert.AssetIDEQ(*al.AssetID)
+	}
+	ok, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incID), sameRule(al), host).Exist(ctx)
 	return ok && err == nil
 }
 
@@ -536,8 +542,16 @@ const (
 )
 
 // eventNode 事件在图上的节点：端点事件画成进程，网络事件画成连接，
-// 没有进程上下文的文件事件画成文件。同一进程/连接/文件的多条告警共用一个节点，靠 id 去重。
+// 没有进程上下文的文件事件画成文件，连接器检测画成连接或发现。同一进程/连接/文件的多条告警共用一个节点，靠 id 去重。
 func eventNode(evt *ent.Event) (id, typ, label string) {
+	if evt.Source == connector.Source && evt.ClassUID == connector.ClassDetectionFinding {
+		id = "event:" + evt.ID.String()
+		typ, label = connectorNode(evt)
+		if typ == "connection" && evt.ConnTuple != nil {
+			id = "conn:" + *evt.ConnTuple
+		}
+		return id, typ, label
+	}
 	if evt.ClassUID == classNetworkActivity || evt.ClassUID == classDNSActivity || evt.Source == "suricata" {
 		id = "event:" + evt.ID.String()
 		if evt.ConnTuple != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
+	"openxdr/server/internal/alertscope"
 )
 
 const (
@@ -51,8 +52,8 @@ func Record(ctx context.Context, tx *ent.Tx, id uuid.UUID, kind string, origin O
 	groups := []string{}
 	for _, a := range alerts {
 		groupID := uuid.Nil.String()
-		if a.Edges.Asset != nil && a.Edges.Asset.GroupID != nil {
-			groupID = a.Edges.Asset.GroupID.String()
+		if g := alertscope.Group(a); g != nil {
+			groupID = g.String()
 		}
 		groups = append(groups, groupID)
 	}

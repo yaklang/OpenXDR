@@ -165,7 +165,7 @@ func (e *Engine) findRecurrence(ctx context.Context, al *ent.Alert, key, coarse 
 	prior, err := e.DB.Alert.Query().
 		Where(
 			alert.AssetIDEQ(*al.AssetID),
-			alert.RuleIDEQ(al.RuleID),
+			sameRule(al),
 			alert.HasIncidentWith(
 				incident.StatusIn("open", "triaged"),
 				incident.CreatedAtGTE(al.Ts.Add(-e.RecurSpan)),
@@ -194,7 +194,7 @@ func (e *Engine) seenIn(ctx context.Context, incID uuid.UUID, al *ent.Alert, key
 		return false
 	}
 	prior, err := e.DB.Alert.Query().
-		Where(alert.IncidentIDEQ(incID), alert.AssetIDEQ(*al.AssetID), alert.RuleIDEQ(al.RuleID)).
+		Where(alert.IncidentIDEQ(incID), alert.AssetIDEQ(*al.AssetID), sameRule(al)).
 		Order(ent.Desc(alert.FieldTs)).
 		Limit(recurCandidates).
 		WithEvent().

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"openxdr/server/ent"
 	"openxdr/server/ent/integrationevent"
 	"openxdr/server/internal/testdb"
@@ -85,5 +87,34 @@ func TestOutboxFailureRollsBackState(t *testing.T) {
 	row := db.Incident.GetX(ctx, inc.ID)
 	if row.Status != "open" || row.IntegrationRevision != 0 {
 		t.Fatal("发件箱失败遗留状态")
+	}
+}
+
+// 没认出主机的连接器告警按告警自带的组外发；资产未分组的不回退到告警的组
+func TestOutboxGroupsFollowAlertOwnership(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("A").SaveX(ctx)
+	loose := db.Asset.Create().SetHostname("loose").SaveX(ctx)
+	inc := db.Incident.Create().SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
+	db.Alert.Create().SetTs(time.Now()).SetSeverity(3).SetRuleID("ext:a:1").SetIntegrationID(uuid.New()).SetGroupID(g.ID).SetIncidentID(inc.ID).SaveX(ctx)
+	groups := func() []string {
+		tx, err := db.Tx(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Record(ctx, tx, inc.ID, StatusChanged, Origin{Kind: "system"}, "open"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return db.IntegrationEvent.Query().Order(ent.Desc(integrationevent.FieldRevision)).FirstX(ctx).GroupIds
+	}
+	if got := groups(); len(got) != 1 || got[0] != g.ID.String() {
+		t.Fatalf("应归到告警的组：%v", got)
+	}
+	db.Alert.Create().SetTs(time.Now()).SetSeverity(3).SetRuleID("ext:a:2").SetAssetID(loose.ID).SetGroupID(g.ID).SetIncidentID(inc.ID).SaveX(ctx)
+	if got := groups(); len(got) != 2 {
+		t.Fatalf("未分组资产应记成未归属：%v", got)
 	}
 }

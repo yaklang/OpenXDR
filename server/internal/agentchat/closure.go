@@ -12,10 +12,10 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
-	"openxdr/server/ent/asset"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/report"
 	"openxdr/server/ent/schema"
+	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/closurereview"
 )
 
@@ -59,7 +59,7 @@ func (s *Service) proposeClose(ctx context.Context, session *ent.AgentSession, a
 	if inc.Status == "closed" || inc.Status == "authorized" || inc.Status == "false_positive" {
 		return marshal(map[string]any{"status": "already_closed", "note": "事件已经结案"})
 	}
-	inGroup := alert.HasAssetWith(asset.GroupIDEQ(session.GroupID))
+	inGroup := alertscope.In(session.GroupID)
 	total, err := s.DB.Alert.Query().Where(alert.IncidentIDEQ(inc.ID)).Count(ctx)
 	if err != nil {
 		return "", err
@@ -69,7 +69,7 @@ func (s *Service) proposeClose(ctx context.Context, session *ent.AgentSession, a
 		return "", err
 	}
 	if total == 0 || mine != total {
-		return "", errors.New("事件不全在本组资产上，不能提结案建议")
+		return "", errors.New("事件不全归属本组，不能提结案建议")
 	}
 	proposal := &schema.ClosureProposal{Status: body.Status, Note: note, SessionID: session.ID, At: time.Now()}
 	if body.Report != "" {

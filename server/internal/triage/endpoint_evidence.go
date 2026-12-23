@@ -419,7 +419,7 @@ func (e *Engine) resolveIncidentAssetAnchorEvent(ctx context.Context, incidentID
 
 func (e *Engine) resolveIncidentAssetAuthTarget(ctx context.Context, incidentID, assetID uuid.UUID) (string, error) {
 	alerts, err := e.DB.Alert.Query().
-		Where(entalert.IncidentIDEQ(incidentID), entalert.AssetIDEQ(assetID)).
+		Where(entalert.IncidentIDEQ(incidentID), entalert.AssetIDEQ(assetID), entalert.IntegrationIDIsNil()).
 		Select(entalert.FieldID, entalert.FieldEventID, entalert.FieldAssetID, entalert.FieldTs).
 		All(ctx)
 	if err != nil {
@@ -540,13 +540,13 @@ func (e *Engine) incidentAlertWindow(ctx context.Context, incidentID uuid.UUID) 
 }
 
 // resolveIncidentAssetContainer 仅从本事件在目标资产上的关联告警原始事件提取唯一可信容器身份：
-//   - 必须所有关联告警均绑定真实 EventID，且原始事件仍在热表；
+//   - 必须所有关联告警（第三方连接器提交的不算）均绑定真实 EventID，且原始事件仍在热表；
 //   - 原始事件必须满足 asset_id == 目标资产、source == "agent"、时间戳落在告警时间窗内；
 //   - 仅读取结构化 raw.container.{runtime,uid}，绝不按容器名称、模型输入、同组其他主机或最新设备清单推导；
 //   - 若任一告警无容器、或同一事件在该主机上涉及多个不同容器，一律按歧义 fail-closed 拒绝。
 func (e *Engine) resolveIncidentAssetContainer(ctx context.Context, incidentID, assetID uuid.UUID) (runtimeName, uid string, err error) {
 	alerts, err := e.DB.Alert.Query().
-		Where(entalert.IncidentIDEQ(incidentID), entalert.AssetIDEQ(assetID)).
+		Where(entalert.IncidentIDEQ(incidentID), entalert.AssetIDEQ(assetID), entalert.IntegrationIDIsNil()).
 		Select(entalert.FieldID, entalert.FieldEventID, entalert.FieldAssetID, entalert.FieldTs, entalert.FieldLastTs).
 		All(ctx)
 	if err != nil {
