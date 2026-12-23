@@ -52,6 +52,8 @@ type Event struct {
 	ConnTuple string
 	Device    Device   // 2004 的 device，其余为空
 	Finding   *Finding // 只有 2004 且应直接成告警时非空
+	// ContainerUID 2004 的 evidences 里第一个容器，去重时区分同一台主机上的不同容器
+	ContainerUID string
 	// Fields 白名单投影后的 OCSF 对象，含 unmapped，不含任何平台字段
 	Fields json.RawMessage
 	// Unmapped 被收进 unmapped 的顶层或嵌套路径，回给调用方

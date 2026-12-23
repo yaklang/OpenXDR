@@ -13,6 +13,12 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: JetStream 分片积压超过 10000 条
+      - alert: OpenXDRConnectorBacklog
+        expr: sum(increase(openxdr_integration_rate_limited_total{kind="backpressure"}[10m])) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: 连接器通道持续积压，新的连接器事件正被拒收
       - alert: OpenXDRQueueReplicaUnhealthy
         expr: max(openxdr_queue_replicas_unhealthy) > 0
         for: 5m

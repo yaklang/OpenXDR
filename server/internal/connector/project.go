@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"net"
@@ -124,6 +125,9 @@ func (e *Event) finding(m map[string]any) error {
 		e.Finding = &Finding{str(info["uid"]), str(analytic["uid"]), str(info["title"]), min(5, int(sev))}
 	}
 	evidence, _ := m["evidences"].([]any)
+	for _, item := range evidence {
+		e.ContainerUID = cmp.Or(e.ContainerUID, str(object(object(item)["container"])["uid"]))
+	}
 	for _, item := range evidence {
 		ev := object(item)
 		if ev["src_endpoint"] == nil && ev["dst_endpoint"] == nil {

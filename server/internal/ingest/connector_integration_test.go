@@ -286,3 +286,22 @@ func TestConnectorSeverityIsNotFolded(t *testing.T) {
 		t.Fatalf("应有两条告警，实际 %d", n)
 	}
 }
+
+// 同一台主机上不同容器的同名检测各算各的：一个容器里的攻击不能被别的容器的日常噪声盖住
+func TestConnectorContainersAreNotFolded(t *testing.T) {
+	p, client, db := testProcessor(t)
+	defer client.Close()
+	defer db.Close()
+	ctx := context.Background()
+	o := connectorOrigin()
+	in := func(uid, container string) Envelope {
+		fields := findingFields + `,"device":{"hostname":"host"},"evidences":[{"container":{"uid":"` + container + `"}}]`
+		return connectorRowFrom(t, o, strings.Replace(connectorBody(2004, o.Received, fields), `"uid":"row"`, `"uid":"`+uid+`"`, 1))
+	}
+	if err := p.ProcessBatch(ctx, []Envelope{in("1", "noise"), in("2", "noise"), in("3", "target")}); err != nil {
+		t.Fatal(err)
+	}
+	if n := client.Alert.Query().CountX(ctx); n != 2 {
+		t.Fatalf("应按容器分成两条告警，实际 %d", n)
+	}
+}

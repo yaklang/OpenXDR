@@ -339,6 +339,7 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 |---|---|---|---|
 | `OpenXDRNodeDown` | `up{job="openxdr"} == 0` | 1m | critical |
 | `OpenXDRQueueBacklog` | `max by (shard) (openxdr_queue_pending_messages) > 10000` | 5m | warning |
+| `OpenXDRConnectorBacklog` | `sum(increase(openxdr_integration_rate_limited_total{kind="backpressure"}[10m])) > 0` | 15m | warning |
 | `OpenXDRQueueReplicaUnhealthy` | `max(openxdr_queue_replicas_unhealthy) > 0` | 5m | critical |
 | `OpenXDRPipelineFailures` | `sum(rate(openxdr_pipeline_failures_total[5m])) > 0` | 2m | warning |
 | `OpenXDRProcessingLatency` | 处理耗时 P95 超过 1 秒 | 5m | warning |
