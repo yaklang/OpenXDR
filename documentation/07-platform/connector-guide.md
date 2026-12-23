@@ -71,7 +71,8 @@ The answer is 202 with one entry per line. `unmapped` lists the fields that were
 ```
 
 202 means the events are safely queued, or already stored on an installation without a queue. To see what
-became of one:
+became of one (lookups are limited to about one per second, so check samples rather than every event, and wait
+`Retry-After` seconds on 429):
 
 ```bash
 printf 'Authorization: Bearer %s\n' "$OPENXDR_TOKEN" | curl -sS -H @- "$XDR/api/integration/v1/events/<id>"
@@ -127,7 +128,8 @@ For 4003, `query.hostname` is required when `query` is present, and `rdata` in e
 
 Fields outside the subset are not an error. They are stored under `unmapped`, listed in the response, and no
 detection rule or threat intelligence match reads them. If a field you rely on shows up there, it is in the
-wrong place or not supported yet.
+wrong place or not supported yet. You may also send your own top-level `unmapped` object: it is stored as is and
+not listed in the response. Anything other than an object there is a 400.
 
 ### Which asset an event belongs to
 
@@ -136,7 +138,7 @@ destination for 4001 and 4003. The first one matching **exactly one** active ass
 wins, and the match is reported as `assetRole`. Two assets with the same address match nothing.
 
 An event that arrives more than 10 minutes after its `end_time` (or `time`) is never linked, because the
-address may have moved. Send promptly, and set `end_time` for records that are written when something ends.
+address may have moved. Neither is one that happened before OpenXDR first saw the asset. Send promptly, and set `end_time` for records that are written when something ends.
 
 Unlinked events are kept, belong to the integration's group, and their alerts are correlated and triaged too.
 
