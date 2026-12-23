@@ -180,7 +180,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件）
 
 **内部横向喷洒（`xdr:internal-lateral-spray`）**（`server/internal/ingest/lateral_spray.go:19-117`）：
 
-- 触发证据：一条事件的对端地址（`authfields.PeerIP`）唯一属于另一台纳管主机（`addressOwner` 要求 `assets.ip_addrs ? $ip` 恰好 1 条，`server/internal/ingest/lateral_spray.go:119-138`），且本机资产非空、源不是本机；事件要么产出了计入关联的告警（`alerted`），要么是 class 3002 登录失败（`status_id=2`）；平台指令、已知自动化、容器健康检查来源的登录不计（`server/internal/ingest/lateral_spray.go:37-56`、`server/internal/ingest/lateral_spray.go:140-148`）。
+- 触发证据：一条事件的对端地址（`authfields.PeerIP`）唯一属于另一台纳管主机（`addressOwner` 要求 `assets.ip_addrs ? $ip` 恰好 1 条，`server/internal/ingest/lateral_spray.go:119-138`），且本机资产非空、源不是本机；事件要么产出了计入关联的告警（`alerted`），要么是 class 3002 登录失败（`status_id=2`）；平台指令、已知自动化、容器健康检查来源的登录不计；syslog 不认证发送方，其事件照常出告警但不作喷洒证据（`server/internal/ingest/lateral_spray.go:37-56`、`server/internal/ingest/lateral_spray.go:140-148`）。
 - 证据写入 `lateral_evidence(event_id, src_asset, victim_asset, ts, src_ip)`，`ON CONFLICT DO NOTHING`；每次写入顺手删除同一源主机 24 小时前的证据；同一源主机在事务锁 `lateral-spray\|<src_asset>` 下串行（`server/internal/ingest/lateral_spray.go:30-35`、`server/internal/ingest/lateral_spray.go:57-66`）。
 - 阈值：以触发事件为终点回看 **60 分钟**，不同受害主机 **≥ 3 台**（常量，不开配置）；同时要求不被抑制（`server/internal/ingest/lateral_spray.go:30-35`、`server/internal/ingest/lateral_spray.go:67-74`）。
 - 告警：`rule_id=xdr:internal-lateral-spray`、severity=5、落在源主机、**不挂事件**（避免把别组受害方事件原文带进源主机所在组）；detail 列出"首次达到阈值前 60 分钟以来"的受害主机地址与次数，只列地址不列主机名（`server/internal/ingest/lateral_spray.go:75-117`）。
@@ -272,7 +272,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件）
 | 图与溢出 | 节点上限默认 500；触顶后只累加 `overflow`，不再加节点，横向边在节点已满时被跳过（`server/internal/correlate/engine.go:290-294`、`server/internal/correlate/engine.go:472-477`）。`overflow` 按告警条数计，不等于丢掉的节点数；给模型看的 `compactGraph` 另有 `dropped_nodes`/`dropped_edges`（`server/internal/triage/engine.go:1323-1406`） |
 | 无按用户维度关联 | 关联键不含用户名/身份；仅登录事件的 `username` 进入进程复发键（`server/internal/correlate/recur.go:84-92`），没有跨主机同用户聚合实现 |
 | 无独立 campaign / 风险层 | 仓库中无 `campaign` 实体或 `risk_score` 字段；跨主机故事只到 incident 层（`rg` 未见对应实现） |
-| 喷洒检测边界 | 仅入库处理器路径有；来源按地址认，NAT 后主机/地址漂移认不出；源主机上的平台指令拉起 ssh 失败在受害方看不出来源，照常计数（`server/internal/ingest/lateral_spray.go:19-29`） |
+| 喷洒检测边界 | 仅入库处理器路径有；来源按地址认，NAT 后主机/地址漂移认不出；源主机上的平台指令拉起 ssh 失败在受害方看不出来源，照常计数；只靠 syslog 接入、没装 agent 的主机不计入受害主机（`server/internal/ingest/lateral_spray.go:19-29`） |
 | 血缘上溯细节 | 中间进程查询 `First` 未排序，同 GUID 多条事件时取哪条不确定；最多 16 层（`server/internal/correlate/engine.go:31-32`、`server/internal/correlate/engine.go:420-426`） |
 | 查询错误策略 | 血缘/横向/时间窗/复发查询失败均按"未命中"继续下一机制，最坏新建 incident；`ruleIn`/`pairIn` 失败按"没有"算，宁可多研判一次也不把高危压进冷却（`server/internal/correlate/engine.go:188-206`、`server/internal/correlate/engine.go:369-379`）；批次内数据库写错误则整批回滚 |
 | 通知看门狗边界 | 连续失败数是近似值（多节点同时写可能丢一次计数）；未配置目标期间不落投递标记，配置后启用前的不补发（`server/internal/notify/health.go:3-6`、`server/internal/notify/health.go:56-65`） |
