@@ -29,6 +29,7 @@ import (
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/schema"
 	"openxdr/server/internal/airuntime"
+	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/cmdorigin"
 	"openxdr/server/internal/commandgate"
@@ -356,10 +357,12 @@ func scope(ctx context.Context, db *ent.Client, id, group uuid.UUID) ([]uuid.UUI
 	}
 	ids := []uuid.UUID{}
 	for _, a := range rows {
-		if a.Edges.Asset == nil || a.Edges.Asset.GroupID == nil || *a.Edges.Asset.GroupID != group {
+		if g := alertscope.Group(a); g == nil || *g != group {
 			return nil, ErrIneligible
 		}
-		ids = append(ids, *a.AssetID)
+		if a.AssetID != nil {
+			ids = append(ids, *a.AssetID)
+		}
 	}
 	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 	return slices.Compact(ids), nil

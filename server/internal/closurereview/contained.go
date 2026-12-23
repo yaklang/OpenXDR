@@ -90,7 +90,7 @@ func loadContained(ctx context.Context, db *ent.Client, inc *ent.Incident) (*mat
 	ids := make([]uuid.UUID, 0, len(alerts))
 	assets := []uuid.UUID{}
 	for _, a := range alerts {
-		if a.Ts.After(*inc.TriagedAt) || (a.LastTs != nil && a.LastTs.After(*inc.TriagedAt)) || a.AssetID == nil || a.Edges.Asset == nil || a.EventID == nil {
+		if a.Ts.After(*inc.TriagedAt) || (a.LastTs != nil && a.LastTs.After(*inc.TriagedAt)) || a.AssetID == nil || a.Edges.Asset == nil || a.EventID == nil || a.IntegrationID != nil {
 			return nil, ErrIneligible
 		}
 		if err := requireNonCore(ctx, db, a.Edges.Asset); err != nil {

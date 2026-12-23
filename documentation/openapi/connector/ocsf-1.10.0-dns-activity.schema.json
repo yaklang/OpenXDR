@@ -47,7 +47,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 9223372036854775807,
-      "description": "UTC epoch milliseconds. Must not precede time or exceed the five-minute skew. Used for late arrival checks."
+      "description": "UTC epoch milliseconds at or after time, at most five minutes ahead. OpenXDR adds a late-arrival convention to OCSF. Events received more than ten minutes after end_time (or time if absent) remain unattributed."
     },
     "message": {"type": "string", "minLength": 1, "pattern": "\\S"},
     "src_endpoint": {
@@ -89,7 +89,7 @@
         "hostname": {"type": "string", "minLength": 1, "pattern": "\\S"},
         "type": {"type": "string", "minLength": 1, "pattern": "\\S"},
         "class": {"type": "string", "minLength": 1, "pattern": "\\S"},
-        "packet_uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "packet_uid": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
         "opcode_id": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807}
       },
       "required": ["hostname"]
@@ -109,7 +109,11 @@
       }
     },
     "rcode": {"type": "string", "minLength": 1, "pattern": "\\S"},
-    "rcode_id": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807}
+    "rcode_id": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "unmapped": {
+      "type": "object",
+      "description": "Stored without detection or unknown-field warnings. Other unknown fields are merged here by path. Conflicting keys are rejected."
+    }
   },
   "required": ["metadata", "class_uid", "category_uid", "activity_id", "type_uid", "severity_id", "time"],
   "allOf": [

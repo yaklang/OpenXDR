@@ -17,6 +17,7 @@ import (
 	"openxdr/server/ent/command"
 	"openxdr/server/ent/finding"
 	"openxdr/server/ent/incident"
+	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/attemptoutcome"
 	"openxdr/server/internal/changerecords"
 	"openxdr/server/internal/findings"
@@ -241,7 +242,7 @@ func (s *Service) incidentInGroup(ctx context.Context, id, group uuid.UUID) (boo
 	if err != nil || total == 0 {
 		return false, err
 	}
-	mine, err := s.DB.Alert.Query().Where(alert.IncidentIDEQ(id), alert.HasAssetWith(asset.GroupIDEQ(group))).Count(ctx)
+	mine, err := s.DB.Alert.Query().Where(alert.IncidentIDEQ(id), alertscope.In(group)).Count(ctx)
 	return mine == total, err
 }
 

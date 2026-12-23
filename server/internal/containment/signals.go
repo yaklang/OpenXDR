@@ -48,13 +48,14 @@ func SignalRules() []string {
 	return []string{RuleDatabaseShell, RuleContainerEscape, RuleReleaseAgent, RuleShellStdio}
 }
 
-// signalAlerts 快路径的信号：只认确定性的合成检测与高级别情报命中，不认 Sigma 规则与 AI 结论
+// signalAlerts 快路径的信号：只认确定性的合成检测与高级别情报命中，不认 Sigma 规则与 AI 结论，
+// 也不认第三方连接器提交的事件触发的告警
 func signalAlerts() predicate.Alert {
-	return alert.Or(
+	return alert.And(alert.IntegrationIDIsNil(), alert.Or(
 		alert.RuleIDIn(sigma.RuleLateralSpray, sigma.RuleBruteforceSuccess, RuleDatabaseShell,
 			RuleContainerEscape, RuleReleaseAgent, RuleShellStdio),
 		alert.And(alert.RuleIDHasPrefix("intel:"), alert.SeverityGTE(intelMinSeverity)),
-	)
+	))
 }
 
 func (e *Engine) planFor(ctx context.Context, al *ent.Alert) (plan, error) {
@@ -514,6 +515,9 @@ type eventDoc struct {
 		Name    string `json:"name"`
 		Runtime string `json:"runtime"`
 	} `json:"container"`
+	Metadata struct {
+		AssetRole string `json:"asset_role"`
+	} `json:"metadata"`
 }
 
 type fileInfo struct {

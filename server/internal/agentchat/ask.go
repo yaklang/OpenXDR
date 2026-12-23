@@ -16,6 +16,7 @@ import (
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/finding"
 	"openxdr/server/ent/question"
+	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/facts"
 	"openxdr/server/internal/questions"
 )
@@ -106,7 +107,7 @@ func (s *Service) ask(ctx context.Context, session *ent.AgentSession, args json.
 		req.Subject = questions.ChangeSubject(req.Assets[0], body.ChangeKey)
 	}
 	if body.IncidentID != nil {
-		ids, err := s.DB.Alert.Query().Where(alert.IncidentIDEQ(*body.IncidentID), alert.HasAssetWith(asset.GroupIDEQ(session.GroupID))).
+		ids, err := s.DB.Alert.Query().Where(alert.IncidentIDEQ(*body.IncidentID), alertscope.In(session.GroupID)).
 			Select(alert.FieldAssetID).All(ctx)
 		if err != nil {
 			return "", err

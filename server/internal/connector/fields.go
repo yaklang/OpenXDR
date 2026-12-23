@@ -10,7 +10,9 @@ var endpoint = fields{"ip": "ip", "hostname": "string", "name": "string", "port"
 var connection = fields{"direction_id": "direction", "protocol_name": "string", "protocol_num": "protocol", "uid": "string"}
 var file = fields{"name": "string", "path": "string", "uid": "string", "type_id": "int"}
 var user = fields{"name": "string", "uid": "string", "domain": "string"}
+var process = fields{"name": "string", "pid": "int", "cmd_line": "string", "uid": "string", "file": file, "user": user, "working_directory": "string"}
 var common = fields{
+	"unmapped":  "object",
 	"class_uid": "int", "category_uid": "int", "activity_id": "int", "type_uid": "int", "severity_id": "int",
 	"time": "int", "start_time": "int", "end_time": "int", "message": "string",
 	"metadata": fields{
@@ -30,8 +32,8 @@ var classes = map[int]fields{
 		"device":       fields{"uid": "uid", "ip": "ip", "hostname": "uid", "name": "string", "type_id": "int"},
 		"evidences": array{
 			"src_endpoint": endpoint, "dst_endpoint": endpoint, "connection_info": connection,
-			"process":   fields{"name": "string", "pid": "int", "cmd_line": "string", "uid": "string", "file": file, "user": user, "working_directory": "string"},
-			"container": fields{"name": "string", "uid": "string", "runtime": "string", "image": fields{"name": "string", "uid": "string"}},
+			"process":   process,
+			"container": fields{"name": "string", "uid": "string", "runtime": "string", "image": fields{"name": "string", "uid": "string", "tag": "string"}},
 			"file":      file, "user": user,
 		},
 	},
@@ -39,13 +41,14 @@ var classes = map[int]fields{
 		"traffic": fields{"bytes": "int", "bytes_in": "int", "bytes_out": "int", "bytes_missed": "int", "packets": "int", "packets_in": "int", "packets_out": "int"},
 	},
 	ClassDNSActivity: {
-		"query":    fields{"hostname": "string", "type": "string", "class": "string", "opcode_id": "int", "packet_uid": "string"},
+		"query":    fields{"hostname": "string", "type": "string", "class": "string", "opcode_id": "int", "packet_uid": "int"},
 		"answers":  array{"rdata": "string", "type": "string", "hostname": "string", "ttl": "int", "class": "string"},
 		"rcode_id": "int", "rcode": "string",
 	},
 }
 
 func init() {
+	process["parent_process"] = maps.Clone(process)
 	for id, f := range classes {
 		maps.Copy(f, common)
 		if id != ClassDetectionFinding {

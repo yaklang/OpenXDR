@@ -108,6 +108,10 @@ func TestBenignDisqualifiers(t *testing.T) {
 			f.db.Fact.Create().SetKind("change").SetAssetID(f.asset.ID).SetContent("授权测试").SetCreatedBy("admin").SetExpiresAt(time.Now().Add(-time.Hour)).ExecX(f.ctx)
 			f.db.Alert.UpdateOneID(f.al.ID).SetSeverity(4).ExecX(f.ctx)
 		},
+		"connector": func(f *fixture) { f.db.Alert.UpdateOneID(f.al.ID).SetIntegrationID(uuid.New()).ExecX(f.ctx) },
+		"connector_unowned": func(f *fixture) {
+			f.db.Alert.UpdateOneID(f.al.ID).SetIntegrationID(uuid.New()).ClearAssetID().ExecX(f.ctx)
+		},
 		"intel":     func(f *fixture) { f.db.Alert.UpdateOneID(f.al.ID).SetRuleID("intel:ip:1.2.3.4").ExecX(f.ctx) },
 		"synthetic": func(f *fixture) { f.db.Alert.UpdateOneID(f.al.ID).SetRuleID("xdr:beacon").ExecX(f.ctx) },
 		"decoy": func(f *fixture) {

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -122,6 +123,7 @@ var ingestedClasses = map[int]string{
 	1001:   "文件活动（agent）",
 	1005:   "模块加载（agent）",
 	1007:   "进程活动（agent）",
+	2004:   "检测发现（连接器）",
 	3002:   "认证活动（agent）",
 	201002: "注册表变更（agent）",
 	4001:   "网络活动（sensor/agent）",
@@ -664,10 +666,24 @@ func isProcessExit(classUID int, raw map[string]any) bool {
 	}
 }
 
+// 回测、信号、自定义和普通规则统一过滤未映射字段。连接器的归属范围由平台写入，
+// 没有资产系统信息时只跑不限定产品的规则；其他来源保留原有的未知系统语义。
+func detectionInput(os string, raw map[string]any) (string, map[string]any) {
+	if _, ok := raw["unmapped"]; ok {
+		raw = maps.Clone(raw)
+		delete(raw, "unmapped")
+	}
+	if meta, _ := raw["metadata"].(map[string]any); os == "" && meta["correlation_scope"] != nil {
+		os = "unknown"
+	}
+	return os, raw
+}
+
 func (e *Engine) evaluate(classUID int, os string, raw map[string]any, signal bool) []*Rule {
 	if isProcessExit(classUID, raw) {
 		return nil
 	}
+	os, raw = detectionInput(os, raw)
 	s := e.load()
 	ctx, _ := s.contexts.Get().(*evalCtx)
 	if ctx == nil {
@@ -686,7 +702,6 @@ func (e *Engine) evaluate(classUID int, os string, raw map[string]any, signal bo
 			if r.Signal != signal {
 				continue
 			}
-			// 资产 OS 未知时不做限制，宁可多看一眼也别漏；已知就必须对得上
 			if r.Product != "" && os != "" && r.Product != os {
 				continue
 			}
@@ -716,6 +731,7 @@ func (r *Rule) Matches(classUID int, os string, raw map[string]any) bool {
 	if r.ClassUID != 0 && r.ClassUID != classUID {
 		return false
 	}
+	os, raw = detectionInput(os, raw)
 	if r.Product != "" && os != "" && r.Product != os {
 		return false
 	}

@@ -64,6 +64,32 @@ func (e *Engine) incidentEventScope(ctx context.Context, id uuid.UUID) (predicat
 	return entevent.AssetIDIn(ids...), nil
 }
 
+// incidentOwnEventScope 在资产范围之外，再放行本事件里没认出资产的连接器告警自己的那几条事件。
+// 整起事件都没有资产时就只剩这几条，别的未归属数据一律拿不到
+func (e *Engine) incidentOwnEventScope(ctx context.Context, id uuid.UUID) (predicate.Event, error) {
+	hosts, err := e.incidentEventScope(ctx, id)
+	if err != nil && !errors.Is(err, errNoInvestigationAssets) {
+		return nil, err
+	}
+	alerts, qerr := e.DB.Alert.Query().Where(alert.IncidentIDEQ(id), alert.AssetIDIsNil(), alert.IntegrationIDNotNil(), alert.EventIDNotNil()).
+		Select(alert.FieldEventID).All(ctx)
+	if qerr != nil {
+		return nil, qerr
+	}
+	if len(alerts) == 0 {
+		return hosts, err
+	}
+	ids := make([]uuid.UUID, 0, len(alerts))
+	for _, a := range alerts {
+		ids = append(ids, *a.EventID)
+	}
+	own := entevent.And(entevent.IDIn(ids...), entevent.AssetIDIsNil())
+	if hosts == nil {
+		return own, nil
+	}
+	return entevent.Or(hosts, own), nil
+}
+
 func (e *Engine) investigationAsset(ctx context.Context, id uuid.UUID) (*ent.Asset, error) {
 	scope, err := e.incidentAssetScope(ctx, e.investigationID)
 	if err != nil {

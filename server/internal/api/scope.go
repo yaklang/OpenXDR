@@ -8,18 +8,19 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
-	entalert "openxdr/server/ent/alert"
 	entasset "openxdr/server/ent/asset"
 	entcommand "openxdr/server/ent/command"
 	entevent "openxdr/server/ent/event"
 	"openxdr/server/ent/groupmember"
 	entincident "openxdr/server/ent/incident"
 	"openxdr/server/ent/predicate"
+	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/auth"
 )
 
 // scope 当前用户在某档角色下能触达的资产。全局 admin 不受限；其余用户只覆盖
-// 自己在组内角色够格的那些组的资产。未分组资产与无归属的数据（syslog 等）只有 admin 能碰。
+// 自己在组内角色够格的那些组的资产，以及没有资产但归在这些组的告警（见 alertscope）。
+// 未分组资产与无归属的数据（syslog 等）只有 admin 能碰。
 // 各 Where 谓词返回切片，admin 时为空，直接展开进查询。
 type scope struct {
 	all    bool
@@ -75,7 +76,7 @@ func (s scope) alert() []predicate.Alert {
 	if s.all {
 		return nil
 	}
-	return []predicate.Alert{entalert.AssetIDIn(s.assets...)}
+	return []predicate.Alert{alertscope.In(s.groups...)}
 }
 
 func (s scope) command() []predicate.Command {
@@ -91,11 +92,7 @@ func (s scope) incident() []predicate.Incident {
 	if s.all {
 		return nil
 	}
-	return []predicate.Incident{
-		entincident.HasAlerts(),
-		entincident.Not(entincident.HasAlertsWith(
-			entalert.Or(entalert.AssetIDIsNil(), entalert.AssetIDNotIn(s.assets...)))),
-	}
+	return []predicate.Incident{alertscope.Incident(s.groups...)}
 }
 
 // incidentVisible 单个 incident 的作用域检查。

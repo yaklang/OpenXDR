@@ -33,6 +33,9 @@ func ParseBatch(body []byte, received time.Time) ([]Event, []LineError, error) {
 		if err != nil {
 			issue, _ := err.(LineError)
 			issue.Line, issue.Message = line, err.Error()
+			if issue.Code == "" {
+				issue.Code = "invalid"
+			}
 			bad = append(bad, issue)
 			if len(bad) == 50 {
 				break
@@ -49,7 +52,7 @@ func ParseBatch(body []byte, received time.Time) ([]Event, []LineError, error) {
 
 func parse(row []byte, received time.Time) (Event, error) {
 	if len(row) > MaxEventBytes {
-		return Event{}, errors.New("单条事件超过 64 KiB")
+		return Event{}, LineError{Code: "too_large", Message: "单条事件超过 64 KiB"}
 	}
 	if !utf8.Valid(row) {
 		return Event{}, errors.New("事件必须是合法 UTF-8")
@@ -58,6 +61,9 @@ func parse(row []byte, received time.Time) (Event, error) {
 	obj, err := decode(row, 0)
 	if err != nil {
 		return Event{}, err
+	}
+	if len(str(object(obj["metadata"])["uid"])) > 256 {
+		return Event{}, invalid("metadata.uid")
 	}
 	redact.Clean(obj)
 	e, err := project(obj, received)
@@ -76,8 +82,6 @@ func Restore(raw json.RawMessage, received time.Time) (Event, map[string]any, er
 	if err != nil {
 		return Event{}, nil, err
 	}
-	extra := m["unmapped"]
-	delete(m, "unmapped")
 	if num(m["class_uid"]) == ClassDetectionFinding {
 		delete(m, "src_endpoint")
 		delete(m, "dst_endpoint")
@@ -88,9 +92,6 @@ func Restore(raw json.RawMessage, received time.Time) (Event, map[string]any, er
 	}
 	if len(e.Unmapped) > 0 {
 		return Event{}, nil, errors.New("信封投影含未声明字段")
-	}
-	if extra != nil {
-		m["unmapped"] = extra
 	}
 	return e, m, nil
 }

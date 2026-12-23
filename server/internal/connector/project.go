@@ -18,6 +18,10 @@ func invalid(path string) error {
 	return LineError{Field: path, Message: "缺失、类型错误或取值不合法"}
 }
 
+func clockAhead(field string) error {
+	return LineError{Code: "clock_ahead", Field: field, Message: "事件时间超前超过五分钟"}
+}
+
 func project(m map[string]any, received time.Time) (Event, error) {
 	e := Event{ClassUID: int(num(m["class_uid"])), Unmapped: []string{}}
 	schema := classes[e.ClassUID]
@@ -29,8 +33,14 @@ func project(m map[string]any, received time.Time) (Event, error) {
 		return e, err
 	}
 	if len(extra) > 0 {
-		m["unmapped"] = extra
 		e.Unmapped = slices.Sorted(maps.Keys(extra))
+		for k, v := range object(m["unmapped"]) {
+			if _, exists := extra[k]; exists {
+				return e, LineError{Field: "unmapped", Message: "自带字段与未知字段路径冲突"}
+			}
+			extra[k] = v
+		}
+		m["unmapped"] = extra
 	}
 	meta := object(m["metadata"])
 	e.UID = str(meta["uid"])
@@ -62,13 +72,19 @@ func project(m map[string]any, received time.Time) (Event, error) {
 		return e, invalid("severity_id")
 	}
 	e.Time = time.UnixMilli(num(m["time"])).UTC()
-	if e.Time.Before(received.Add(-MaxAge)) || e.Time.After(received.Add(MaxSkew)) {
-		return e, invalid("time")
+	if e.Time.Before(received.Add(-MaxAge)) {
+		return e, LineError{Code: "expired", Field: "time", Message: "事件时间早于七天前"}
+	}
+	if e.Time.After(received.Add(MaxSkew)) {
+		return e, clockAhead("time")
 	}
 	e.EndTime = e.Time
 	if m["end_time"] != nil {
 		e.EndTime = time.UnixMilli(num(m["end_time"])).UTC()
-		if e.EndTime.Before(e.Time) || e.EndTime.After(received.Add(MaxSkew)) {
+		if e.EndTime.After(received.Add(MaxSkew)) {
+			return e, clockAhead("end_time")
+		}
+		if e.EndTime.Before(e.Time) {
 			return e, invalid("end_time")
 		}
 	}
@@ -221,6 +237,10 @@ func scalar(m map[string]any, k, typ string) error {
 	case "int", "port", "protocol", "direction":
 		n, ok := v.(int64)
 		if !ok || n < 0 || typ == "port" && n > 65535 || typ == "protocol" && n > 255 || typ == "direction" && n > 4 && n != 99 {
+			return invalid(k)
+		}
+	case "object":
+		if object(v) == nil {
 			return invalid(k)
 		}
 	case "bool":

@@ -22,9 +22,11 @@ import (
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/schema"
 	"openxdr/server/internal/agentchat"
+	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/commandgate"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/hostres"
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/intel"
@@ -348,7 +350,7 @@ func getIncident(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 			}
 			if title := rules.TitleOf(a.RuleID); title != "" {
 				row.RuleTitle = &title
-			} else if strings.HasPrefix(a.RuleID, "suricata:") {
+			} else if strings.HasPrefix(a.RuleID, "suricata:") || strings.HasPrefix(a.RuleID, connector.RulePrefix) {
 				row.RuleTitle = a.Detail
 			}
 			row.RuleAuthor = rules.AuthorOf(a.RuleID)
@@ -591,43 +593,47 @@ func retriageOf(inc *ent.Incident) string {
 	return ""
 }
 
-// incidentGroups 各 incident 第一条有归属资产的告警所在资产的组。
-// 按 (incident, 资产) 聚合最早时间，行数只随涉及的主机数增长，不随告警量膨胀。
+// incidentGroups 各 incident 第一条有归属的告警的组（口径见 alertscope）。
+// 按 (incident, 资产, 告警自带的组) 聚合最早时间，行数只随涉及的主机数增长，不随告警量膨胀。
 func incidentGroups(ctx context.Context, db *ent.Client, ids []uuid.UUID) (map[uuid.UUID]*uuid.UUID, error) {
 	var firsts []struct {
-		IncidentID uuid.UUID `json:"incident_id"`
-		AssetID    uuid.UUID `json:"asset_id"`
-		Min        time.Time `json:"min"`
+		IncidentID uuid.UUID  `json:"incident_id"`
+		AssetID    *uuid.UUID `json:"asset_id"`
+		GroupID    *uuid.UUID `json:"group_id"`
+		Min        time.Time  `json:"min"`
 	}
 	err := db.Alert.Query().
-		Where(alert.IncidentIDIn(ids...), alert.AssetIDNotNil()).
-		GroupBy(alert.FieldIncidentID, alert.FieldAssetID).
+		Where(alert.IncidentIDIn(ids...), alert.Or(alert.AssetIDNotNil(), alert.GroupIDNotNil())).
+		GroupBy(alert.FieldIncidentID, alert.FieldAssetID, alert.FieldGroupID).
 		Aggregate(ent.Min(alert.FieldTs)).
 		Scan(ctx, &firsts)
 	if err != nil {
 		return nil, err
 	}
-	first := map[uuid.UUID]uuid.UUID{}
-	earliest := map[uuid.UUID]time.Time{}
+	first := map[uuid.UUID]*ent.Alert{}
 	assetIDs := make([]uuid.UUID, 0, len(firsts))
 	for _, f := range firsts {
-		if ts, ok := earliest[f.IncidentID]; !ok || f.Min.Before(ts) {
-			earliest[f.IncidentID] = f.Min
-			first[f.IncidentID] = f.AssetID
+		if old, ok := first[f.IncidentID]; !ok || f.Min.Before(old.Ts) {
+			first[f.IncidentID] = &ent.Alert{Ts: f.Min, AssetID: f.AssetID, GroupID: f.GroupID}
 		}
-		assetIDs = append(assetIDs, f.AssetID)
+		if f.AssetID != nil {
+			assetIDs = append(assetIDs, *f.AssetID)
+		}
 	}
 	assets, err := db.Asset.Query().Where(entasset.IDIn(assetIDs...)).All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	groupOf := map[uuid.UUID]*uuid.UUID{}
+	byID := map[uuid.UUID]*ent.Asset{}
 	for _, a := range assets {
-		groupOf[a.ID] = a.GroupID
+		byID[a.ID] = a
 	}
 	out := make(map[uuid.UUID]*uuid.UUID, len(first))
-	for inc, asset := range first {
-		out[inc] = groupOf[asset]
+	for inc, a := range first {
+		if a.AssetID != nil {
+			a.Edges.Asset = byID[*a.AssetID]
+		}
+		out[inc] = alertscope.Group(a)
 	}
 	return out, nil
 }
