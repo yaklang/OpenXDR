@@ -68,7 +68,16 @@ CREATE TABLE IF NOT EXISTS lateral_evidence (
 );
 CREATE INDEX IF NOT EXISTS lateral_evidence_src_ts ON lateral_evidence(src_asset, ts);
 -- 受害方看到的来源地址：自主响应在受害主机上封锁的就是它，资产登记的地址里有 docker 网桥这类不能封的
-ALTER TABLE lateral_evidence ADD COLUMN IF NOT EXISTS src_ip text;`)
+ALTER TABLE lateral_evidence ADD COLUMN IF NOT EXISTS src_ip text;
+-- 连接器事件产出或折叠进了哪些告警，供集成按事件 ID 回查；告警的 event_id 只留首条
+CREATE TABLE IF NOT EXISTS connector_event_alerts (
+ event_id uuid NOT NULL,
+ alert_id uuid NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+ ts timestamptz NOT NULL,
+ PRIMARY KEY(event_id,alert_id)
+);
+CREATE INDEX IF NOT EXISTS connector_event_alerts_alert ON connector_event_alerts(alert_id);
+CREATE INDEX IF NOT EXISTS connector_event_alerts_ts ON connector_event_alerts(ts);`)
 	if err != nil {
 		return err
 	}

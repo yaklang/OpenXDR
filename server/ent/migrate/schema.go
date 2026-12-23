@@ -230,6 +230,8 @@ var (
 		{Name: "automation_watch", Type: field.TypeBool, Default: false},
 		{Name: "healthcheck", Type: field.TypeBool, Default: false},
 		{Name: "detail", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "integration_id", Type: field.TypeUUID, Nullable: true},
+		{Name: "group_id", Type: field.TypeUUID, Nullable: true},
 		{Name: "asset_id", Type: field.TypeUUID, Nullable: true},
 		{Name: "event_id", Type: field.TypeUUID, Nullable: true},
 		{Name: "incident_id", Type: field.TypeUUID, Nullable: true},
@@ -242,19 +244,19 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "alerts_assets_alerts",
-				Columns:    []*schema.Column{AlertsColumns[11]},
+				Columns:    []*schema.Column{AlertsColumns[13]},
 				RefColumns: []*schema.Column{AssetsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 			{
 				Symbol:     "alerts_events_alerts",
-				Columns:    []*schema.Column{AlertsColumns[12]},
+				Columns:    []*schema.Column{AlertsColumns[14]},
 				RefColumns: []*schema.Column{EventsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 			{
 				Symbol:     "alerts_incidents_alerts",
-				Columns:    []*schema.Column{AlertsColumns[13]},
+				Columns:    []*schema.Column{AlertsColumns[15]},
 				RefColumns: []*schema.Column{IncidentsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
@@ -263,12 +265,12 @@ var (
 			{
 				Name:    "alert_incident_id",
 				Unique:  false,
-				Columns: []*schema.Column{AlertsColumns[13]},
+				Columns: []*schema.Column{AlertsColumns[15]},
 			},
 			{
 				Name:    "alert_asset_id_ts",
 				Unique:  false,
-				Columns: []*schema.Column{AlertsColumns[11], AlertsColumns[1]},
+				Columns: []*schema.Column{AlertsColumns[13], AlertsColumns[1]},
 			},
 			{
 				Name:    "alert_command_id",
@@ -279,6 +281,11 @@ var (
 				Name:    "alert_automation_id",
 				Unique:  false,
 				Columns: []*schema.Column{AlertsColumns[7]},
+			},
+			{
+				Name:    "alert_group_id_ts",
+				Unique:  false,
+				Columns: []*schema.Column{AlertsColumns[12], AlertsColumns[1]},
 			},
 		},
 	}

@@ -35,6 +35,10 @@ func (Alert) Fields() []ent.Field {
 		field.Bool("healthcheck").Default(false),
 		// 合成检测的依据（如心跳的间隔统计），一行人读的话；研判上下文与事件页一并展示。规则命中为空
 		field.Text("detail").Optional().Nillable(),
+		// 证据来自第三方连接器时写入，取自接入凭据：空即第一方证据。自主响应只认第一方，两者不互相去重
+		field.UUID("integration_id", uuid.UUID{}).Optional().Nillable(),
+		// 连接器告警归属的组，不依赖资产：资产没认出来时按它授权、关联与回读
+		field.UUID("group_id", uuid.UUID{}).Optional().Nillable(),
 	}
 }
 
@@ -52,5 +56,6 @@ func (Alert) Indexes() []ent.Index {
 		index.Fields("asset_id", "ts"),
 		index.Fields("command_id"),
 		index.Fields("automation_id"),
+		index.Fields("group_id", "ts"),
 	}
 }

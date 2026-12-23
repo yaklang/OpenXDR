@@ -5980,6 +5980,8 @@ type AlertMutation struct {
 	automation_watch *bool
 	healthcheck      *bool
 	detail           *string
+	integration_id   *uuid.UUID
+	group_id         *uuid.UUID
 	clearedFields    map[string]struct{}
 	event            *uuid.UUID
 	clearedevent     bool
@@ -6695,6 +6697,104 @@ func (m *AlertMutation) ResetDetail() {
 	delete(m.clearedFields, alert.FieldDetail)
 }
 
+// SetIntegrationID sets the "integration_id" field.
+func (m *AlertMutation) SetIntegrationID(u uuid.UUID) {
+	m.integration_id = &u
+}
+
+// IntegrationID returns the value of the "integration_id" field in the mutation.
+func (m *AlertMutation) IntegrationID() (r uuid.UUID, exists bool) {
+	v := m.integration_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIntegrationID returns the old "integration_id" field's value of the Alert entity.
+// If the Alert object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlertMutation) OldIntegrationID(ctx context.Context) (v *uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIntegrationID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIntegrationID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIntegrationID: %w", err)
+	}
+	return oldValue.IntegrationID, nil
+}
+
+// ClearIntegrationID clears the value of the "integration_id" field.
+func (m *AlertMutation) ClearIntegrationID() {
+	m.integration_id = nil
+	m.clearedFields[alert.FieldIntegrationID] = struct{}{}
+}
+
+// IntegrationIDCleared returns if the "integration_id" field was cleared in this mutation.
+func (m *AlertMutation) IntegrationIDCleared() bool {
+	_, ok := m.clearedFields[alert.FieldIntegrationID]
+	return ok
+}
+
+// ResetIntegrationID resets all changes to the "integration_id" field.
+func (m *AlertMutation) ResetIntegrationID() {
+	m.integration_id = nil
+	delete(m.clearedFields, alert.FieldIntegrationID)
+}
+
+// SetGroupID sets the "group_id" field.
+func (m *AlertMutation) SetGroupID(u uuid.UUID) {
+	m.group_id = &u
+}
+
+// GroupID returns the value of the "group_id" field in the mutation.
+func (m *AlertMutation) GroupID() (r uuid.UUID, exists bool) {
+	v := m.group_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGroupID returns the old "group_id" field's value of the Alert entity.
+// If the Alert object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlertMutation) OldGroupID(ctx context.Context) (v *uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGroupID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGroupID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGroupID: %w", err)
+	}
+	return oldValue.GroupID, nil
+}
+
+// ClearGroupID clears the value of the "group_id" field.
+func (m *AlertMutation) ClearGroupID() {
+	m.group_id = nil
+	m.clearedFields[alert.FieldGroupID] = struct{}{}
+}
+
+// GroupIDCleared returns if the "group_id" field was cleared in this mutation.
+func (m *AlertMutation) GroupIDCleared() bool {
+	_, ok := m.clearedFields[alert.FieldGroupID]
+	return ok
+}
+
+// ResetGroupID resets all changes to the "group_id" field.
+func (m *AlertMutation) ResetGroupID() {
+	m.group_id = nil
+	delete(m.clearedFields, alert.FieldGroupID)
+}
+
 // ClearEvent clears the "event" edge to the Event entity.
 func (m *AlertMutation) ClearEvent() {
 	m.clearedevent = true
@@ -6810,7 +6910,7 @@ func (m *AlertMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AlertMutation) Fields() []string {
-	fields := make([]string, 0, 13)
+	fields := make([]string, 0, 15)
 	if m.ts != nil {
 		fields = append(fields, alert.FieldTs)
 	}
@@ -6850,6 +6950,12 @@ func (m *AlertMutation) Fields() []string {
 	if m.detail != nil {
 		fields = append(fields, alert.FieldDetail)
 	}
+	if m.integration_id != nil {
+		fields = append(fields, alert.FieldIntegrationID)
+	}
+	if m.group_id != nil {
+		fields = append(fields, alert.FieldGroupID)
+	}
 	return fields
 }
 
@@ -6884,6 +6990,10 @@ func (m *AlertMutation) Field(name string) (ent.Value, bool) {
 		return m.Healthcheck()
 	case alert.FieldDetail:
 		return m.Detail()
+	case alert.FieldIntegrationID:
+		return m.IntegrationID()
+	case alert.FieldGroupID:
+		return m.GroupID()
 	}
 	return nil, false
 }
@@ -6919,6 +7029,10 @@ func (m *AlertMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldHealthcheck(ctx)
 	case alert.FieldDetail:
 		return m.OldDetail(ctx)
+	case alert.FieldIntegrationID:
+		return m.OldIntegrationID(ctx)
+	case alert.FieldGroupID:
+		return m.OldGroupID(ctx)
 	}
 	return nil, fmt.Errorf("unknown Alert field %s", name)
 }
@@ -7019,6 +7133,20 @@ func (m *AlertMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetDetail(v)
 		return nil
+	case alert.FieldIntegrationID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIntegrationID(v)
+		return nil
+	case alert.FieldGroupID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGroupID(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Alert field %s", name)
 }
@@ -7097,6 +7225,12 @@ func (m *AlertMutation) ClearedFields() []string {
 	if m.FieldCleared(alert.FieldDetail) {
 		fields = append(fields, alert.FieldDetail)
 	}
+	if m.FieldCleared(alert.FieldIntegrationID) {
+		fields = append(fields, alert.FieldIntegrationID)
+	}
+	if m.FieldCleared(alert.FieldGroupID) {
+		fields = append(fields, alert.FieldGroupID)
+	}
 	return fields
 }
 
@@ -7131,6 +7265,12 @@ func (m *AlertMutation) ClearField(name string) error {
 		return nil
 	case alert.FieldDetail:
 		m.ClearDetail()
+		return nil
+	case alert.FieldIntegrationID:
+		m.ClearIntegrationID()
+		return nil
+	case alert.FieldGroupID:
+		m.ClearGroupID()
 		return nil
 	}
 	return fmt.Errorf("unknown Alert nullable field %s", name)
@@ -7178,6 +7318,12 @@ func (m *AlertMutation) ResetField(name string) error {
 		return nil
 	case alert.FieldDetail:
 		m.ResetDetail()
+		return nil
+	case alert.FieldIntegrationID:
+		m.ResetIntegrationID()
+		return nil
+	case alert.FieldGroupID:
+		m.ResetGroupID()
 		return nil
 	}
 	return fmt.Errorf("unknown Alert field %s", name)
