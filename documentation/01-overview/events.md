@@ -399,7 +399,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 - **进程退出事件不参与规则匹配**：`class_uid=1007` 且 `activity_id=2` 只用于血缘与耗时留痕，Sigma 求值直接跳过（`server/internal/sigma/engine.go:651-663,667-670`）。
 - **爆破得手（`xdr:bruteforce-success`）**：认证失败（3002，`status_id=2`）后同资产同用户 10 分钟内登录成功（`status_id=1`），由消费端 `authSequence` 写 `temporal_matches` 并生成合成告警（`server/internal/ingest/auth_sequence.go:22-78`、`server/internal/sigma/engine.go:730-732`）；告警指纹追加 `|username`（`server/internal/ingest/processor.go:458-460`）。
-- **内部横向喷洒（`xdr:internal-lateral-spray`）**：同一台纳管主机地址 60 分钟内在 ≥ 3 台其他纳管主机上出现登录失败，生成合成告警（`server/internal/ingest/lateral_spray.go:20`、`server/internal/sigma/engine.go:740-743`）；无事件锚点，指纹按地址对累计。
+- **内部横向喷洒（`xdr:internal-lateral-spray`）**：同一台纳管主机地址 60 分钟内在 ≥ 3 台其他纳管主机上出现登录失败，生成合成告警（syslog 来源不计，`server/internal/ingest/lateral_spray.go:20`、`server/internal/sigma/engine.go:740-743`）；无事件锚点，指纹按地址对累计。
 - **时序检测**：由 `temporal` 引擎按资产/账号/资产+来源 IP 分组（`GroupByAsset`/`GroupByAccount`/`GroupByAssetSourceIP`，`server/internal/temporal/rule.go:33`），命中后 `temporalAlert` 绑定锚点事件并生成告警，指纹后缀 `|temporal:<revision>|group:<group>`（`server/internal/ingest/temporal_alert.go:22-72`）；详见 [时序检测](../03-detection/temporal.md)。
 - **告警合成与抑制依据**：消费端还读取 raw 中的 `platform_command`、`login_session`、`container` 与进程血缘（`parent_process_guid`）判定平台指令、已知自动化、容器健康检查与抑制血缘（`server/internal/ingest/processor.go:279-297`）。相关规则见 [检测与降噪主链路](../03-detection/pipeline.md)、[关联引擎](../03-detection/correlation.md)。
 

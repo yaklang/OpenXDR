@@ -80,6 +80,30 @@ func TestLateralSpray(t *testing.T) {
 		t.Errorf("detail 应列出全部受害主机地址与次数、不带主机名：%v", a.Detail)
 	}
 
+	// syslog 命中规则照常出告警，但不作喷洒证据；同样三台换成 agent 上报才算
+	relay := asset("relay", "10.66.1.172")
+	sshd := func(victim uuid.UUID, at time.Duration, source string) Envelope {
+		e := failure(victim, at, "10.66.1.172")
+		e.ClassUID, e.Source, e.Username = 100001, source, ""
+		e.Raw = json.RawMessage(`{"message":"Failed password for root from 10.66.1.172 port 22 ssh2","metadata":{"product":{"name":"sshd"}},"src_endpoint":{"ip":"10.66.1.172"}}`)
+		return e
+	}
+	p.Rules = sigma.LoadDir("../../../rules")
+	onRelay := func() bool {
+		return client.Alert.Query().Where(alert.RuleIDEQ(sigma.RuleLateralSpray), alert.AssetIDEQ(relay)).ExistX(ctx)
+	}
+	process(sshd(victims[0], 0, "syslog"), sshd(victims[1], time.Second, "syslog"), sshd(victims[2], 2*time.Second, "syslog"))
+	if n := client.Alert.Query().Where(alert.RuleIDEQ("b1e7a4f0-2c93-4d58-9a16-5f0d3e8c7b24")).CountX(ctx); n != 3 {
+		t.Errorf("syslog 的登录失败告警应照常产出 3 条，实际 %d", n)
+	}
+	if onRelay() {
+		t.Error("syslog 不该作喷洒证据")
+	}
+	process(sshd(victims[0], 3*time.Second, "agent"), sshd(victims[1], 4*time.Second, "agent"), sshd(victims[2], 5*time.Second, "agent"))
+	if !onRelay() {
+		t.Error("agent 上报的同样证据应出喷洒告警")
+	}
+
 	// 窗口外：另一台源主机隔 35 分钟各打一台，任一 60 分钟回看里都凑不齐三台
 	other := asset("range", "10.66.1.171")
 	process(failure(victims[0], 0, "10.66.1.171"), failure(victims[1], 35*time.Minute, "10.66.1.171"), failure(victims[2], 70*time.Minute, "10.66.1.171"))

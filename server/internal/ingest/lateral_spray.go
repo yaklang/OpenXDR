@@ -35,9 +35,9 @@ const (
 )
 
 // lateralSpray 记一条受害方证据并判定是否达到喷洒阈值。alerted 表示这条事件刚产出了计入关联的告警
-// （平台指令、已知自动化、容器健康检查触发的不算）；没有告警的只认登录失败。
+// （平台指令、已知自动化、容器健康检查触发的不算）；没有告警的只认登录失败。syslog 不认证发送方，不作证据。
 func (p *Processor) lateralSpray(ctx context.Context, tx *sql.Tx, e Envelope, raw map[string]any, alerted bool) (bool, error) {
-	if e.AssetID == nil || *e.AssetID == uuid.Nil || !alerted && (e.ClassUID != 3002 || authStatus(raw) != 2) {
+	if e.AssetID == nil || *e.AssetID == uuid.Nil || e.Source == "syslog" || !alerted && (e.ClassUID != 3002 || authStatus(raw) != 2) {
 		return false, nil
 	}
 	ip := authfields.PeerIP(e.ClassUID, e.Raw)
