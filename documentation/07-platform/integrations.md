@@ -220,7 +220,7 @@
 | 原文 `Raw` | 全部字段 | `json.Marshal(map)` 按键排序，空白或键顺序不同的重传得到相同原文，用于幂等（`:113`） |
 
 - 会话元组 `ConnTuple()` 为 `协议:src:port>dst:port`，IPv6 加方括号（`:31`）。
-- 接入端点 `POST /flows/{source}/events`（`server/internal/integration/flows.go:10`）：集成须恰好授权一个组；`io.ReadAll` 上限 256 KiB；`flowinput.Parse` 失败 400；队列发布失败 503"请保留原始流量重试"；成功 202。
+- 接入端点 `POST /flows/{source}/events`（`server/internal/integration/flows.go:10`）：集成须恰好授权一个组；`io.ReadAll` 上限 256 KiB；`flowinput.Parse` 失败 400；队列发布失败 503，发送方须保留原始流量重试；成功 202。
 - 来源标识由服务端设置：`Origin{Observer: 集成 ID, GroupID: 唯一授权组, Received: 收到时刻}`（`server/internal/integration/flows.go:30`），报文中同名字段不被采信。`FlowEnvelope`（`server/internal/ingest/flow.go:12`）生成 `ClassUID=4001`、`Source=ntopng|nprobe`、`PartitionKey=source|group|observer`、`StableID(source, group, observer, raw)`，`Raw` 包含 `metadata`、`src_endpoint`、`dst_endpoint`、`connection_info`、`flow`（原文）、`traffic`（归一化计数）。
 - 消费时 `flowAsset` 复核信封与原文一致（时间、class_uid、元组），仅当收到时刻距事件 ≤5 分钟才按组内当前在线资产（`first_seen<=ts`、`last_seen>=ts-5min`）归属；优先发起端、未匹配再查目的端；不按当前 IP 反推历史流资产（`server/internal/ingest/flow.go:27`–`:58`）。
 - 离线样本 `server/internal/flowinput/testdata/ntopng-7.0.261106.jsonl` 来自官方 ntopng 镜像 Syslog 导出（2 条会话，HTTP 与 DNS），测试见 `server/internal/flowinput/flow_test.go:64`；nProbe 官方镜像缺许可证拒绝执行，未标为原生导出（`server/internal/flowinput/testdata/README.md`）。真实部署未见 nProbe 生产接入验证（未验证）。

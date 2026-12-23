@@ -20,12 +20,12 @@ func (s *Service) intents(w http.ResponseWriter, r *http.Request) {
 	p := r.Context().Value(principalKey{}).(principal)
 	var body facts.IntentBody
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&body) != nil {
-		Error(w, 400, "invalid_request", "请求无效")
+		Error(w, 400, "invalid_request", "invalid request")
 		return
 	}
 	allowed, err := s.DB.Asset.Query().Where(asset.GroupIDIn(p.Groups...)).IDs(r.Context())
 	if err != nil {
-		Error(w, 503, "unavailable", "读取授权失败")
+		Error(w, 503, "unavailable", "could not read permissions")
 		return
 	}
 	now := time.Now()
@@ -35,10 +35,12 @@ func (s *Service) intents(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &bad):
 		Error(w, 400, "invalid_request", err.Error())
-	case errors.Is(err, facts.ErrNotOwner), errors.Is(err, facts.ErrForbiddenHost):
-		Error(w, 403, "forbidden", err.Error())
+	case errors.Is(err, facts.ErrNotOwner):
+		Error(w, 403, "forbidden", "the source address or key is not registered to this integration")
+	case errors.Is(err, facts.ErrForbiddenHost):
+		Error(w, 403, "forbidden", "some hosts are outside the authorized groups")
 	case err != nil:
-		Error(w, 503, "unavailable", "登记失败")
+		Error(w, 503, "unavailable", "the intent could not be registered")
 	default:
 		JSON(w, 201, map[string]any{"id": in.ID, "ref": facts.Ref("I", in.ID), "startsAt": in.StartsAt, "expiresAt": in.ExpiresAt, "late": in.Late})
 	}

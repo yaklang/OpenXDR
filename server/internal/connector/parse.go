@@ -18,11 +18,11 @@ import (
 // ParseBatch 先校验整批；任一行失败都不返回可发布的事件。
 func ParseBatch(body []byte, received time.Time) ([]Event, []LineError, error) {
 	if len(body) == 0 || len(body) > MaxBatchBytes {
-		return nil, nil, errors.New("批次为空或超过 1 MiB")
+		return nil, nil, errors.New("the batch is empty or over 1 MiB")
 	}
 	body = bytes.TrimSuffix(body, []byte("\n"))
 	if bytes.Count(body, []byte("\n")) >= MaxBatchEvents {
-		return nil, nil, errors.New("批次超过 500 条")
+		return nil, nil, errors.New("the batch has more than 500 events")
 	}
 	var events []Event
 	var bad []LineError
@@ -53,10 +53,10 @@ func ParseBatch(body []byte, received time.Time) ([]Event, []LineError, error) {
 
 func parse(row []byte, received time.Time) (Event, error) {
 	if len(row) > MaxEventBytes {
-		return Event{}, LineError{Code: "too_large", Message: "单条事件超过 64 KiB"}
+		return Event{}, LineError{Code: "too_large", Message: "the event is over 64 KiB"}
 	}
 	if !utf8.Valid(row) {
-		return Event{}, errors.New("事件必须是合法 UTF-8")
+		return Event{}, errors.New("the event is not valid UTF-8")
 	}
 	digest := sha256.Sum256(row)
 	obj, err := decode(row, 0)
@@ -85,7 +85,7 @@ func parse(row []byte, received time.Time) (Event, error) {
 		return Event{}, err
 	}
 	if len(e.Fields) > 256<<10 {
-		return Event{}, LineError{Code: "too_large", Message: "投影后事件超过 256 KiB"}
+		return Event{}, LineError{Code: "too_large", Message: "the event is over 256 KiB after mapping"}
 	}
 	// 投影会改写字段名（unmapped 用路径作键）。消费端按同一套规则还原，还原不了的必须在这里拒绝，
 	// 收下就成了永远处理不掉的消息
@@ -112,7 +112,7 @@ func Restore(raw json.RawMessage, received time.Time) (Event, map[string]any, er
 		return Event{}, nil, err
 	}
 	if len(e.Unmapped) > 0 {
-		return Event{}, nil, errors.New("信封投影含未声明字段")
+		return Event{}, nil, errors.New("the stored projection has undeclared fields")
 	}
 	return e, m, nil
 }
@@ -126,7 +126,7 @@ func decode(row []byte, depth int) (map[string]any, error) {
 	}
 	obj, ok := value.(map[string]any)
 	if _, err = d.Token(); !ok || err != io.EOF {
-		return nil, errors.New("每行必须恰好是一个 JSON 对象")
+		return nil, errors.New("each line must be exactly one JSON object")
 	}
 	return obj, nil
 }
@@ -134,11 +134,11 @@ func decode(row []byte, depth int) (map[string]any, error) {
 // 按 token 解码，防止重复键被覆盖、整数精度丢失或非法值进入 jsonb。
 func readValue(d *json.Decoder, depth int) (any, error) {
 	if depth > 32 {
-		return nil, errors.New("JSON 嵌套超过 32 层")
+		return nil, errors.New("JSON is nested more than 32 levels deep")
 	}
 	tok, err := d.Token()
 	if err != nil {
-		return nil, errors.New("JSON 格式错误")
+		return nil, errors.New("malformed JSON")
 	}
 	switch v := tok.(type) {
 	case json.Delim:
@@ -151,13 +151,13 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 				}
 				k, ok := key.(string)
 				if !ok {
-					return nil, errors.New("对象键必须是字符串")
+					return nil, errors.New("object keys must be strings")
 				}
 				if redact.String(k) != k {
-					return nil, errors.New("字段名不能包含凭据")
+					return nil, errors.New("field names must not contain credentials")
 				}
 				if _, ok := obj[k]; ok {
-					return nil, errors.New("对象包含重复键")
+					return nil, errors.New("the object has a duplicate key")
 				}
 				obj[k], err = readValue(d, depth+1)
 				if err != nil {
@@ -181,27 +181,27 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 				return arr, nil
 			}
 		}
-		return nil, errors.New("JSON 括号不匹配")
+		return nil, errors.New("unbalanced JSON brackets")
 	case string:
 		if strings.ContainsRune(v, 0) {
-			return nil, errors.New("字符串不能含 NUL")
+			return nil, errors.New("strings must not contain NUL")
 		}
 	case json.Number:
 		if !strings.ContainsAny(string(v), ".eE") {
 			n, err := v.Int64()
 			if err != nil {
-				return nil, errors.New("整数超出 int64 范围")
+				return nil, errors.New("an integer is out of int64 range")
 			}
 			return n, nil
 		}
 		if i := strings.IndexAny(string(v), "eE"); i >= 0 {
 			exp, err := strconv.Atoi(string(v)[i+1:])
 			if err != nil || exp < -308 || exp > 308 {
-				return nil, errors.New("指数超出范围")
+				return nil, errors.New("an exponent is out of range")
 			}
 		}
 		if _, err := v.Float64(); err != nil || len(v) > 64 {
-			return nil, errors.New("小数超出范围")
+			return nil, errors.New("a decimal is out of range")
 		}
 	}
 	return tok, nil

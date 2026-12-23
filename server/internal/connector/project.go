@@ -17,11 +17,11 @@ func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func str(v any) string            { s, _ := v.(string); return s }
 func num(v any) int64             { n, _ := v.(int64); return n }
 func invalid(path string) error {
-	return LineError{Field: path, Message: "缺失、类型错误或取值不合法"}
+	return LineError{Field: path, Message: "missing, wrong type or invalid value"}
 }
 
 func clockAhead(field string) error {
-	return LineError{Code: "clock_ahead", Field: field, Message: "事件时间超前超过五分钟"}
+	return LineError{Code: "clock_ahead", Field: field, Message: "the event time is more than five minutes ahead"}
 }
 
 func project(m map[string]any, received time.Time) (Event, error) {
@@ -38,7 +38,7 @@ func project(m map[string]any, received time.Time) (Event, error) {
 		e.Unmapped = slices.Sorted(maps.Keys(extra))
 		for k, v := range object(m["unmapped"]) {
 			if _, exists := extra[k]; exists {
-				return e, LineError{Field: "unmapped", Message: "自带字段与未知字段路径冲突"}
+				return e, LineError{Field: "unmapped", Message: "a key in unmapped collides with the path of an unknown field"}
 			}
 			extra[k] = v
 		}
@@ -75,7 +75,7 @@ func project(m map[string]any, received time.Time) (Event, error) {
 	}
 	e.Time = time.UnixMilli(num(m["time"])).UTC()
 	if e.Time.Before(received.Add(-MaxAge)) {
-		return e, LineError{Code: "expired", Field: "time", Message: "事件时间早于七天前"}
+		return e, LineError{Code: "expired", Field: "time", Message: "the event is older than seven days"}
 	}
 	if e.Time.After(received.Add(MaxSkew)) {
 		return e, clockAhead("time")

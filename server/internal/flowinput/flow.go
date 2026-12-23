@@ -35,11 +35,11 @@ func (e Event) ConnTuple() string {
 func Parse(source string, raw []byte) (Event, error) {
 	e := Event{Source: source}
 	if source != "ntopng" && source != "nprobe" {
-		return e, fmt.Errorf("不支持的流量来源")
+		return e, fmt.Errorf("unsupported flow source")
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return e, fmt.Errorf("流量必须是 JSON 对象")
+		return e, fmt.Errorf("the flow must be a JSON object")
 	}
 	text := func(key string) string {
 		value := fields[key]
@@ -56,7 +56,7 @@ func Parse(source string, raw []byte) (Event, error) {
 		}
 		ip, err := netip.ParseAddr(value)
 		if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
-			return "", fmt.Errorf("无效的流量端点地址")
+			return "", fmt.Errorf("invalid flow endpoint address")
 		}
 		return ip.Unmap().String(), nil
 	}
@@ -69,7 +69,7 @@ func Parse(source string, raw []byte) (Event, error) {
 	}
 	protocol, err := strconv.ParseUint(text("PROTOCOL"), 10, 8)
 	if err != nil {
-		return e, fmt.Errorf("PROTOCOL 必须是 0..255 的协议号")
+		return e, fmt.Errorf("PROTOCOL must be a protocol number from 0 to 255")
 	}
 	e.ProtocolNum = uint8(protocol)
 	e.Protocol = map[uint64]string{6: "tcp", 17: "udp", 1: "icmp", 58: "icmpv6"}[protocol]
@@ -83,7 +83,7 @@ func Parse(source string, raw []byte) (Event, error) {
 		}
 		port, err := strconv.ParseUint(value, 10, 16)
 		if err != nil {
-			return e, fmt.Errorf("%s 必须是 0..65535 的端口", key)
+			return e, fmt.Errorf("%s must be a port from 0 to 65535", key)
 		}
 		*target = uint16(port)
 	}
@@ -96,7 +96,7 @@ func Parse(source string, raw []byte) (Event, error) {
 	}
 	stamp, err := strconv.ParseInt(text(key), 10, 64)
 	if err != nil || stamp/unit < 946684800 || stamp/unit > 253402300799 {
-		return e, fmt.Errorf("%s 需要有效的 epoch 时间字段 %s", source, key)
+		return e, fmt.Errorf("%s needs a valid epoch time in %s", source, key)
 	}
 	e.Time = time.Unix(stamp/unit, (stamp%unit)*(int64(time.Second)/unit)).UTC()
 	e.Traffic = map[string]uint64{}
@@ -104,7 +104,7 @@ func Parse(source string, raw []byte) (Event, error) {
 		if value := text(key); value != "" {
 			count, err := strconv.ParseUint(value, 10, 64)
 			if err != nil {
-				return e, fmt.Errorf("%s 必须是无符号整数", key)
+				return e, fmt.Errorf("%s must be an unsigned integer", key)
 			}
 			e.Traffic[normalized] = count
 		}

@@ -37,11 +37,11 @@ func (s *Service) signCursor(c cursor) string {
 }
 func (s *Service) parseCursor(value, binding string) (uuid.UUID, error) {
 	if len(value) > 2048 {
-		return uuid.Nil, errors.New("cursor 过长")
+		return uuid.Nil, errors.New("cursor is too long")
 	}
 	parts := strings.Split(value, ".")
 	if len(parts) != 2 {
-		return uuid.Nil, errors.New("cursor 无效")
+		return uuid.Nil, errors.New("cursor is invalid")
 	}
 	body, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
@@ -55,7 +55,7 @@ func (s *Service) parseCursor(value, binding string) (uuid.UUID, error) {
 	mac.Write(body)
 	var c cursor
 	if !hmac.Equal(signature, mac.Sum(nil)) || json.Unmarshal(body, &c) != nil || c.Binding != binding || c.Expires <= time.Now().Unix() {
-		return uuid.Nil, errors.New("cursor 已失效，请重新分页")
+		return uuid.Nil, errors.New("cursor has expired; restart from the first page")
 	}
 	return c.After, nil
 }
@@ -71,7 +71,7 @@ func (s *Service) page(w http.ResponseWriter, r *http.Request, allowed ...string
 	q := r.URL.Query()
 	for k, values := range q {
 		if len(values) != 1 || (!slices.Contains(allowed, k) && k != "limit" && k != "cursor") {
-			Error(w, 400, "invalid_argument", "未知或重复查询参数")
+			Error(w, 400, "invalid_argument", "unknown or repeated query parameter")
 			return 0, uuid.Nil, "", false
 		}
 	}
@@ -80,7 +80,7 @@ func (s *Service) page(w http.ResponseWriter, r *http.Request, allowed ...string
 		var err error
 		limit, err = strconv.Atoi(value)
 		if err != nil || limit < 1 || limit > 500 {
-			Error(w, 400, "invalid_argument", "limit 必须为 1–500")
+			Error(w, 400, "invalid_argument", "limit must be between 1 and 500")
 			return 0, uuid.Nil, "", false
 		}
 	}
@@ -90,7 +90,7 @@ func (s *Service) page(w http.ResponseWriter, r *http.Request, allowed ...string
 		var err error
 		after, err = s.parseCursor(v, b)
 		if err != nil {
-			Error(w, 400, "invalid_cursor", "游标无效或授权已变化，请重新分页")
+			Error(w, 400, "invalid_cursor", "the cursor is invalid or permissions changed; restart from the first page")
 			return 0, uuid.Nil, "", false
 		}
 	}
@@ -131,7 +131,7 @@ func (s *Service) assets(w http.ResponseWriter, r *http.Request) {
 	if id := r.PathValue("id"); id != "" {
 		parsed, err := uuid.Parse(id)
 		if err != nil {
-			Error(w, 404, "not_found", "资产不存在")
+			Error(w, 404, "not_found", "asset not found")
 			return
 		}
 		a, err := q.Where(asset.IDEQ(parsed)).Only(r.Context())
@@ -151,14 +151,14 @@ func (s *Service) assets(w http.ResponseWriter, r *http.Request) {
 	if id := r.URL.Query().Get("groupId"); id != "" {
 		g, err := uuid.Parse(id)
 		if err != nil {
-			Error(w, 400, "invalid_argument", "groupId 无效")
+			Error(w, 400, "invalid_argument", "groupId is invalid")
 			return
 		}
 		q.Where(asset.GroupIDEQ(g))
 	}
 	if v := r.URL.Query().Get("q"); v != "" {
 		if len(v) > 1000 {
-			Error(w, 400, "invalid_argument", "搜索内容过长")
+			Error(w, 400, "invalid_argument", "the search text is too long")
 			return
 		}
 		q.Where(asset.Or(asset.HostnameContainsFold(v), func(s *sql.Selector) {
@@ -217,7 +217,7 @@ func (s *Service) incidents(w http.ResponseWriter, r *http.Request) {
 	if id := r.PathValue("id"); id != "" {
 		parsed, err := uuid.Parse(id)
 		if err != nil {
-			Error(w, 404, "not_found", "事件不存在")
+			Error(w, 404, "not_found", "not found")
 			return
 		}
 		row, err := q.Where(incident.IDEQ(parsed)).Only(r.Context())
@@ -237,7 +237,7 @@ func (s *Service) incidents(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	if status := v.Get("status"); status != "" {
 		if !slices.Contains([]string{"open", "triaged", "closed", "authorized", "false_positive"}, status) {
-			Error(w, 400, "invalid_argument", "status 无效")
+			Error(w, 400, "invalid_argument", "status is invalid")
 			return
 		}
 		q.Where(incident.StatusEQ(status))
@@ -245,7 +245,7 @@ func (s *Service) incidents(w http.ResponseWriter, r *http.Request) {
 	from, e1 := timeFilter(v, "createdFrom")
 	to, e2 := timeFilter(v, "createdTo")
 	if e1 != nil || e2 != nil || (from != nil && to != nil && !from.Before(*to)) {
-		Error(w, 400, "invalid_argument", "创建时间范围无效")
+		Error(w, 400, "invalid_argument", "the creation time range is invalid")
 		return
 	}
 	if from != nil {
@@ -275,9 +275,9 @@ func readError(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	if ent.IsNotFound(err) {
-		Error(w, 404, "not_found", "资源不存在")
+		Error(w, 404, "not_found", "not found")
 	} else {
-		Error(w, 503, "unavailable", "查询暂不可用")
+		Error(w, 503, "unavailable", "the query is temporarily unavailable")
 	}
 	return true
 }

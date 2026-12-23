@@ -38,7 +38,7 @@ type batchLineErrors struct {
 }
 
 func (e batchLineErrors) Error() string {
-	return fmt.Sprintf("批次包含 %d 行无效事件", len(e.lines))
+	return fmt.Sprintf("the batch has %d invalid lines", len(e.lines))
 }
 
 type connectorEventAck struct {
@@ -80,7 +80,7 @@ func PublishConnectorEvents(ctx context.Context, bus eventbus.Bus, build func(co
 		}
 		if len(body) > limit {
 			bad = append(bad, connector.LineError{Code: lineCodeTooLarge, Line: i + 1,
-				Message: fmt.Sprintf("事件编码后 %d 字节超过队列单条上限 %d 字节", len(body), limit)})
+				Message: fmt.Sprintf("the encoded event is %d bytes, over the %d byte limit", len(body), limit)})
 		}
 	}
 	if len(bad) > 0 {
@@ -100,7 +100,7 @@ func writeConnectorLineErrors(w http.ResponseWriter, lineErrs []connector.LineEr
 	JSON(w, 400, map[string]any{
 		"error": map[string]any{
 			"code":      "invalid_argument",
-			"message":   fmt.Sprintf("批次有无效事件，整批已拒绝；最多列出前 %d 行", maxValidationErrorLines),
+			"message":   fmt.Sprintf("the batch has invalid events and was rejected as a whole; at most the first %d lines are listed", maxValidationErrorLines),
 			"requestId": w.Header().Get("X-Request-ID"),
 			"lines":     out,
 		},
@@ -169,22 +169,22 @@ func (s *Service) allowEvents(id uuid.UUID, count int) (bool, int) {
 func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 	p := r.Context().Value(principalKey{}).(principal)
 	if len(p.Groups) != 1 {
-		Error(w, 403, "forbidden", "通用事件写入须恰好授权一个组")
+		Error(w, 403, "forbidden", "writing events requires exactly one authorized group")
 		return
 	}
 	if s.ConnectorEnabled == nil || !s.ConnectorEnabled() {
-		Error(w, 503, "not_enabled", "通用事件接入未启用")
+		Error(w, 503, "not_enabled", "event ingest is not enabled")
 		return
 	}
 	if s.Events == nil {
-		Error(w, 503, "unavailable", "通用事件接入暂不可用")
+		Error(w, 503, "unavailable", "event ingest is temporarily unavailable")
 		return
 	}
 	if s.ConnectorBacklog != nil {
 		if pending, ok := s.ConnectorBacklog(); ok && pending > s.connectorBacklogLimit() {
 			RateLimitedRequests.WithLabelValues("backpressure").Inc()
 			w.Header().Set("Retry-After", "10")
-			Error(w, 429, "backpressure", "事件队列积压，请稍后重试")
+			Error(w, 429, "backpressure", "the event queue is backed up, retry later")
 			return
 		}
 	}
@@ -192,10 +192,10 @@ func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			Error(w, 413, "payload_too_large", "请求体超过 1 MiB 上限")
+			Error(w, 413, "payload_too_large", "the request body is over the 1 MiB limit")
 			return
 		}
-		Error(w, 400, "invalid_argument", "请求体读取失败")
+		Error(w, 400, "invalid_argument", "the request body could not be read")
 		return
 	}
 	// 坏批次也占用解析资源。行数超标时最多按满批扣费，最低配额也能拿到校验错误。
@@ -205,7 +205,7 @@ func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 	if ok, retryAfter := s.allowEvents(p.Integration.ID, cost); !ok {
 		RateLimitedRequests.WithLabelValues("events").Inc()
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		Error(w, 429, "rate_limited", "超出连接器事件速率限制")
+		Error(w, 429, "rate_limited", "the event rate limit was exceeded")
 		return
 	}
 	received := s.clock().UTC()
@@ -223,11 +223,11 @@ func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(events) == 0 {
-		Error(w, 400, "invalid_argument", "批次不能为空")
+		Error(w, 400, "invalid_argument", "the batch is empty")
 		return
 	}
 	if len(events) > connector.MaxBatchEvents {
-		Error(w, 400, "invalid_argument", fmt.Sprintf("单批事件数超过 %d 上限", connector.MaxBatchEvents))
+		Error(w, 400, "invalid_argument", fmt.Sprintf("the batch has more than %d events", connector.MaxBatchEvents))
 		return
 	}
 	origin := connector.Origin{IntegrationID: p.Integration.ID, GroupID: p.Groups[0], Received: received}
@@ -237,7 +237,7 @@ func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 			writeConnectorLineErrors(w, lineErr.lines)
 			return
 		}
-		Error(w, 503, "unavailable", "暂时无法接收，可能已存储部分事件，请保留原始批次原样重发")
+		Error(w, 503, "unavailable", "the batch could not be accepted and some events may already be stored; keep it and resend it unchanged")
 		return
 	}
 	acks := make([]connectorEventAck, len(events))
@@ -258,12 +258,12 @@ func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 func (s *Service) getEvent(w http.ResponseWriter, r *http.Request) {
 	p := r.Context().Value(principalKey{}).(principal)
 	if len(p.Groups) != 1 {
-		Error(w, 403, "forbidden", "通用事件查询须恰好授权一个组")
+		Error(w, 403, "forbidden", "reading events requires exactly one authorized group")
 		return
 	}
 	eventID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
-		Error(w, 404, "not_found", "事件不存在")
+		Error(w, 404, "not_found", "not found")
 		return
 	}
 	ev, err := s.DB.Event.Query().Where(

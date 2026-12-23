@@ -193,6 +193,7 @@ and JSON escaping, the event must fit in 256 KiB. Use unique keys and avoid NUL
 (`\u0000`), empty strings in known fields and fractional numbers in integer fields.
 
 Errors look like `{"error":{"code":"…","message":"…","requestId":"…"}}`. Log the `requestId`, not the token.
+`message` is English text for people and may change. Branch on `code`.
 
 | Status | Meaning | What to do |
 |---|---|---|

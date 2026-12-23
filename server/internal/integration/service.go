@@ -162,41 +162,41 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /api/integration/v1/intents", s.intents)
 	mux.HandleFunc("POST /api/integration/v1/events", s.postEvents)
 	mux.HandleFunc("GET /api/integration/v1/events/{id}", s.getEvent)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { Error(w, 404, "not_found", "接口不存在") })
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { Error(w, 404, "not_found", "no such endpoint") })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-ID", uuid.NewString())
 		// 游标密钥由 HOST_CREDENTIAL_KEY 派生；没配主密钥时整个集成 API 不可用，不退回弱密钥
 		if len(s.CursorKey) < 32 {
-			Error(w, 503, "unavailable", "未配置 HOST_CREDENTIAL_KEY，集成 API 不可用")
+			Error(w, 503, "unavailable", "the integration API is unavailable because HOST_CREDENTIAL_KEY is not set")
 			return
 		}
 		header := r.Header.Get("Authorization")
 		if !strings.HasPrefix(header, "Bearer oxi_") || len(header) > 256 {
-			Error(w, 401, "unauthorized", "凭据无效")
+			Error(w, 401, "unauthorized", "invalid credentials")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		token, err := s.DB.IntegrationToken.Query().Where(integrationtoken.TokenHashEQ(TokenHash(strings.TrimPrefix(header, "Bearer "))), integrationtoken.RevokedEQ(false), integrationtoken.ExpiresAtGT(time.Now())).Only(ctx)
 		if ent.IsNotFound(err) {
-			Error(w, 401, "unauthorized", "凭据无效")
+			Error(w, 401, "unauthorized", "invalid credentials")
 			return
 		}
 		if err != nil {
-			Error(w, 503, "unavailable", "认证暂不可用")
+			Error(w, 503, "unavailable", "authentication is temporarily unavailable")
 			return
 		}
 		i, err := s.DB.Integration.Get(ctx, token.IntegrationID)
 		if ent.IsNotFound(err) || err == nil && !i.Enabled {
-			Error(w, 401, "unauthorized", "集成身份已停用")
+			Error(w, 401, "unauthorized", "the integration is disabled")
 			return
 		}
 		if err != nil {
-			Error(w, 503, "unavailable", "认证暂不可用")
+			Error(w, 503, "unavailable", "authentication is temporarily unavailable")
 			return
 		}
 		if _, err = s.DB.User.Get(ctx, i.OwnerID); err != nil {
-			Error(w, 401, "unauthorized", "集成负责人不可用")
+			Error(w, 401, "unauthorized", "the integration owner is not active")
 			return
 		}
 		needed := ""
@@ -230,11 +230,11 @@ func (s *Service) Handler() http.Handler {
 			}
 		}
 		if needed == "" {
-			Error(w, 404, "not_found", "接口不存在")
+			Error(w, 404, "not_found", "no such endpoint")
 			return
 		}
 		if !slices.Contains(i.Scopes, needed) || !slices.Contains(token.Scopes, needed) {
-			Error(w, 403, "forbidden", "缺少接口授权")
+			Error(w, 403, "forbidden", "the token lacks the scope for this endpoint")
 			return
 		}
 		// 告警与通用事件写入是持续数据流：suricata/flows 由队列背压约束，POST /events 单独按行数和字节数限流与背压，不走面向人工调用的请求数限流
@@ -242,18 +242,18 @@ func (s *Service) Handler() http.Handler {
 		if !ingest && !s.allow(i.ID) {
 			RateLimitedRequests.WithLabelValues("all").Inc()
 			w.Header().Set("Retry-After", "1")
-			Error(w, 429, "rate_limited", "请求过于频繁")
+			Error(w, 429, "rate_limited", "too many requests")
 			return
 		}
 		if !ingest && r.Method != http.MethodGet && !s.allowWrite(i.ID) {
 			RateLimitedRequests.WithLabelValues("write").Inc()
 			w.Header().Set("Retry-After", "6")
-			Error(w, 429, "rate_limited", "写请求过于频繁")
+			Error(w, 429, "rate_limited", "too many write requests")
 			return
 		}
 		grants, err := s.DB.IntegrationGroup.Query().Where(integrationgroup.IntegrationIDEQ(i.ID)).All(ctx)
 		if err != nil {
-			Error(w, 503, "unavailable", "读取授权失败")
+			Error(w, 503, "unavailable", "could not read permissions")
 			return
 		}
 		ids := make([]uuid.UUID, 0, len(grants))
@@ -262,13 +262,13 @@ func (s *Service) Handler() http.Handler {
 		}
 		ids, err = s.DB.Group.Query().Where(group.IDIn(ids...)).IDs(ctx)
 		if err != nil {
-			Error(w, 503, "unavailable", "读取授权失败")
+			Error(w, 503, "unavailable", "could not read permissions")
 			return
 		}
 		if token.LastUsedAt == nil || time.Since(*token.LastUsedAt) > time.Minute {
 			_, err = s.DB.IntegrationToken.Update().Where(integrationtoken.IDEQ(token.ID), integrationtoken.Or(integrationtoken.LastUsedAtIsNil(), integrationtoken.LastUsedAtLT(time.Now().Add(-time.Minute)))).SetLastUsedAt(time.Now()).SetLastRemoteAddr(audit.RemoteAddr(r)).Save(ctx)
 			if err != nil {
-				Error(w, 503, "unavailable", "更新令牌使用信息失败")
+				Error(w, 503, "unavailable", "could not record token use")
 				return
 			}
 		}
@@ -281,11 +281,11 @@ func (s *Service) Handler() http.Handler {
 func (s *Service) suricataEvents(w http.ResponseWriter, r *http.Request) {
 	p := r.Context().Value(principalKey{}).(principal)
 	if len(p.Groups) != 1 {
-		Error(w, 403, "forbidden", "Suricata 写入须恰好授权一个组")
+		Error(w, 403, "forbidden", "writing Suricata alerts requires exactly one authorized group")
 		return
 	}
 	if s.Suricata == nil {
-		Error(w, 503, "unavailable", "告警接入暂不可用")
+		Error(w, 503, "unavailable", "alert ingest is temporarily unavailable")
 		return
 	}
 	origin := suricata.Origin{Observer: p.Integration.ID.String(), GroupID: p.Groups[0]}
