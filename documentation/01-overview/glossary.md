@@ -86,8 +86,8 @@
 |---|---|---|---|
 | 单活任务 | cluster.RunLeader | 基于 PostgreSQL advisory lock（`pg_try_advisory_lock`）的集群任务租约，每节点每任务占一条连接；`server/main.go` 共 35 处调用 | `server/internal/cluster/leader.go:38`、`:46`、`server/main.go:445`，[runtime.md](runtime.md) |
 | 事件信封 | Envelope | 队列中的唯一事件契约，含 `id`、`partition_key`、`class_uid`、`source`、`asset_id`、`raw` 等；接入节点只归一化与归属，检测节点消费 | `server/internal/ingest/envelope.go:20`、`:63`，[runtime.md](runtime.md) |
-| 分片键 | partition_key | 按资产/来源归桶的稳定字符串，决定 JetStream 分片（默认 `QUEUE_SHARDS=32`）与告警去重指纹前缀 | `server/internal/ingest/envelope.go:24`、`server/internal/eventbus/bus.go:255`、`server/main.go:1126` |
-| 队列 | eventbus / JetStream | 未配 `NATS_URL` 走进程内 `Direct`；配了走 JetStream 流 `OPENXDR_EVENTS`，按 `partition_key` 分片、durable 消费者 `ingest-NN` | `server/internal/eventbus/bus.go:67`、`:86`、`:159`，[cluster.md](../07-platform/cluster.md) |
+| 分片键 | partition_key | 按资产/来源归桶的稳定字符串，决定 JetStream 分片（默认 `QUEUE_SHARDS=32`；连接器事件走独立通道，不按它分片）与告警去重指纹前缀 | `server/internal/ingest/envelope.go:24`、`server/internal/eventbus/bus.go:417-422`、`server/main.go:1126` |
+| 队列 | eventbus / JetStream | 未配 `NATS_URL` 走进程内 `Direct`；配了走 JetStream 流 `OPENXDR_EVENTS`，按 `partition_key` 分片、durable 消费者 `ingest-NN`；连接器事件独占 `ingest-connector` | `server/internal/eventbus/bus.go:64`、`:93`、`:154`，[cluster.md](../07-platform/cluster.md) |
 | 事件分区 | partition | `events` 按 `ts` 日分区，`eventpart` 负责建表、预建、退役与在线迁移 | `server/internal/eventpart/schema.go:59`、`server/internal/eventpart/maintain.go:39`，[partitioning.md](../07-platform/partitioning.md) |
 | 冷归档 | eventarchive | 将过期事件编码为自校验冷块（Magic `OXDRARC1`、FormatV1）并支持读取、切换与恢复；读/重传判重各有开关 | `server/internal/eventarchive/chunk.go:29`、`:31`，[archive.md](../07-platform/archive.md) |
 | trgm 检索 | eventsearch | 关键词检索统一口径：`pg_trgm` 索引 `events_search_trgm` 只索引标量值并排除 UUID/长十六进制串，控制台与研判工具共用 | `server/internal/eventsearch/eventsearch.go:45`，[partitioning.md](../07-platform/partitioning.md) |

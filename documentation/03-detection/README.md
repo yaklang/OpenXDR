@@ -24,7 +24,7 @@
 | 路径 | 职责 |
 |---|---|
 | `server/internal/ingest/` | 主处理链：`processor.go`（`ProcessBatch` `server/internal/ingest/processor.go:103`、`store` `server/internal/ingest/processor.go:204`、`upsertAlert` `server/internal/ingest/processor.go:404`）、`lateral_spray.go` 横向喷洒、`auth_sequence.go` 爆破得手、`temporal_alert.go` 时序告警落库、`archive.go` 冷归档判重 |
-| `server/internal/eventbus/` | 队列抽象：`NATS_URL` 为空走 Direct，否则 JetStream 分片（`server/internal/eventbus/bus.go:67`、`server/internal/eventbus/bus.go:97`） |
+| `server/internal/eventbus/` | 队列抽象：`NATS_URL` 为空走 Direct，否则 JetStream 分片（`server/internal/eventbus/bus.go:64`、`server/internal/eventbus/bus.go:93`） |
 | `server/internal/sigma/` | 单事件 Sigma 引擎、Overlay、ATT&CK 标签解析、合成规则 ID 登记（`server/internal/sigma/engine.go:748`） |
 | `server/internal/customrule/` | 控制台自定义规则（`custom_rules`）与内置规则启停（`settings.disabled_rules`）热加载 |
 | `server/internal/temporal/` | 时序规则编译/求值/快照与 PostgreSQL 存储（`server/internal/temporal/evaluate.go:55`） |

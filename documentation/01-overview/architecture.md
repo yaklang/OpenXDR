@@ -85,10 +85,10 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 
 ### 2.2 队列与消费语义
 
-- NATS 未配置（`NATS_URL` 为空）时用 `eventbus.Direct` 同步直调 `Processor`，单机可用（`server/main.go:1088`、`server/internal/eventbus/bus.go:67`）。
-- 配置 NATS 时创建 stream `OPENXDR_EVENTS`（WorkQueuePolicy、FileStorage、DiscardNew），主题 `openxdr.events.*`；分片数 `QUEUE_SHARDS` 默认 32（1..256），副本 `QUEUE_REPLICAS` 默认 1（1..5），容量 `QUEUE_MAX_BYTES_GB` 默认 20，`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理的事件不能按时间过期），批大小 `QUEUE_BATCH_SIZE` 默认 1（1..64）（`server/internal/eventbus/bus.go:23`、`server/internal/eventbus/bus.go:97`、`server/main.go:1126`）。
-- 每个分片一个 durable consumer `ingest-<shard>`，`AckExplicit`、`MaxAckPending(1)`、`DeliverAll`；处理成功才 ACK，失败 `NakWithDelay(1s)`；SQLSTATE 22 类数据错误按毒丸处理，逐条重做后丢弃坏条、保留同批好条，避免卡死分片（`server/internal/eventbus/bus.go:162`、`server/internal/eventbus/bus.go:182`、`server/internal/eventbus/bus.go:195`）。
-- 分片发布遇 NATS 选主瞬断由 `natsretry` 有界重试，只重试调用方能证明对端未收下的错误（`server/internal/eventbus/bus.go:254`、`server/internal/natsretry/retry.go`）。
+- NATS 未配置（`NATS_URL` 为空）时用 `eventbus.Direct` 同步直调 `Processor`，单机可用（`server/main.go:1088`、`server/internal/eventbus/bus.go:64`）。
+- 配置 NATS 时创建 stream `OPENXDR_EVENTS`（WorkQueuePolicy、FileStorage、DiscardNew），主题 `openxdr.events.*`；分片数 `QUEUE_SHARDS` 默认 32（1..256），副本 `QUEUE_REPLICAS` 默认 1（1..5），容量 `QUEUE_MAX_BYTES_GB` 默认 20，`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理的事件不能按时间过期），批大小 `QUEUE_BATCH_SIZE` 默认 1（1..64）（`server/internal/eventbus/bus.go:23`、`server/internal/eventbus/bus.go:93`、`server/main.go:1126`）。
+- 每个分片一个 durable consumer `ingest-<shard>`，`AckExplicit`、`MaxAckPending(1)`、`DeliverAll`；处理成功才 ACK，失败 `NakWithDelay(1s)`；SQLSTATE 22 类数据错误按毒丸处理，逐条重做后丢弃坏条、保留同批好条，避免卡死分片；通用连接器事件不进分片，单独走 `openxdr.events.connector` 与 `ingest-connector`（`server/internal/eventbus/bus.go:157`、`server/internal/eventbus/bus.go:177`、`server/internal/eventbus/bus.go:190`）。
+- 分片发布遇 NATS 选主瞬断由 `natsretry` 有界重试，只重试调用方能证明对端未收下的错误（`server/internal/eventbus/bus.go:224`、`server/internal/natsretry/retry.go`）。
 
 ### 2.3 单事务检测与落库（ingest）
 

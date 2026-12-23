@@ -20,7 +20,7 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 ## 2. 写作约定
 
 - **以代码为准**：写结论前读源码确认，关键结论标 `路径:行号`（如 `server/internal/ingest/processor.go:52`），能写函数名时一并写。
-- **区分实现与设计**：已接线运行的写「已实现」，只有设计稿/实验的写「设计/实验」；当前实现是 NATS JetStream + PostgreSQL（`server/internal/eventbus/bus.go:97`、`server/main.go:146`），不是 `ARCH.md` 的目标形态。
+- **区分实现与设计**：已接线运行的写「已实现」，只有设计稿/实验的写「设计/实验」；当前实现是 NATS JetStream + PostgreSQL（`server/internal/eventbus/bus.go:93`、`server/main.go:146`），不是 `ARCH.md` 的目标形态。
 - **失败策略**：拿不准就拒绝或降级，绝不静默产出错误数据；文档写清边界、默认值与失败路径。
 - **不猜测**：拿不准的行为写「（未验证）」；实现变更时同步更新文档。
 - **链接**：只链 `documentation/` 路径与仓库真实文件；历史稿在 `09-history/`，正文不引用已删除的旧 `docs/` 目录。
@@ -212,7 +212,7 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 |---|---|---|
 | `server/main.go` | 启动装配：`DATABASE_URL`（`server/main.go:146`）、HTTP `:8080`（`server/main.go:252`）、gRPC `:8081`（`server/main.go:1244`）、syslog（`server/main.go:1234`）、`publicMux` 外层路由（`server/main.go:428`）、35 个单活任务（`server/main.go:445`） | `main()` |
 | `server/internal/{grpcsvc,syslog,suricata,flowinput,ingest}` | 接入与归一化、幂等处理器、去重（`alert_dedup_state` 建表 `server/internal/ingest/processor.go:52`、查表 `server/internal/ingest/processor.go:428`） | `server/internal/grpcsvc/agent.go:149`、`server/internal/syslog/server.go:72` |
-| `server/internal/{eventbus,eventpart,eventarchive,eventsearch,cluster,natsretry}` | JetStream 分片队列（`server/internal/eventbus/bus.go:97`）、advisory lock 单活（`server/internal/cluster/leader.go:38`）、events 分区（`server/internal/eventpart/schema.go:40`）、冷归档与检索 | `server/internal/eventarchive/backfill.go`、`server/internal/eventsearch/eventsearch.go` |
+| `server/internal/{eventbus,eventpart,eventarchive,eventsearch,cluster,natsretry}` | JetStream 分片队列（`server/internal/eventbus/bus.go:93`）、advisory lock 单活（`server/internal/cluster/leader.go:38`）、events 分区（`server/internal/eventpart/schema.go:40`）、冷归档与检索 | `server/internal/eventarchive/backfill.go`、`server/internal/eventsearch/eventsearch.go` |
 | `server/internal/{sigma,customrule,intel,suppress,fpstats,suppressreview,suppressclose,correlate,temporal,ueba,beacon,automation,cmdorigin}` | 规则求值（`server/internal/sigma/engine.go:644`）、自定义规则、情报、抑制与审计、关联、时序与行为基线 | `server/internal/suppress/store.go`、`server/internal/correlate/engine.go` |
 | `server/internal/{triage,review,closurereview,attemptoutcome,notify}` | AI 研判（`server/internal/triage/engine.go:142`）、统一复核口径、自动结案、通知 | `server/internal/closurereview/review.go`、`server/internal/attemptoutcome/closer.go` |
 | `server/internal/{airuntime,aiskills,aiconf,modelroute,agentchat,eventai,sandboxexec,schedule,report,findings,memories,facts,standingrules,questions,commandgate,commandreview,feishuapproval,repairpolicy,repaircmd}` | 进程内 AI 运行时与模型容灾、Copilot 会话与工具、自治总控、命令闸门与审批、预设任务与报告 | `server/internal/airuntime/runtime.go`、`server/internal/agentchat/ask.go` |

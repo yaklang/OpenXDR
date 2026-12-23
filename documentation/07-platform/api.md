@@ -540,7 +540,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 - 单请求超时 15 秒（`server/internal/integration/service.go:178`）；响应带 `X-Request-ID` 与 `Cache-Control: no-store`。
 - 错误体：`{"error":{"code","message","requestId"}}`（`POST /events` 行校验失败另附 `error.lines`）；code 包括 `unauthorized`、`forbidden`、`not_found`、`invalid_argument`、`invalid_cursor`、`rate_limited`、`backpressure`、`not_enabled`、`payload_too_large`、`unavailable`（`server/internal/integration/service.go:149-151`、`:165`）。
 - Scope 集合：`assets:read`、`incidents:read`、`tickets:write`、`incidents:resolve`、`suricata:write`、`flows:write`、`events:write`、`intents:write`；**集成与 Token 两者都须包含所需 scope**（`server/internal/integration/service.go:31-32`、`:236`）。
-- 限速：读/常规请求按集成令牌桶 20 令牌、每秒补 1；写请求 10 令牌、每 6 秒补 1；超限 429 并带 `Retry-After`（读 1s、写 6s）；`suricata:write` 与 `flows:write` 持续数据流不限速；`POST /events` 按每节点每集成的事件条数限速（`CONNECTOR_EVENTS_PER_MINUTE`，默认 30000 条/分钟，下限 500）并在队列分片积压超阈值时 429 `backpressure` 先拒连接器（`server/internal/integration/service.go:89-133`、`server/internal/integration/events.go`）。
+- 限速：读/常规请求按集成令牌桶 20 令牌、每秒补 1；写请求 10 令牌、每 6 秒补 1；超限 429 并带 `Retry-After`（读 1s、写 6s）；`suricata:write` 与 `flows:write` 持续数据流不限速；`POST /events` 按每节点每集成的事件条数限速（`CONNECTOR_EVENTS_PER_MINUTE`，默认 30000 条/分钟，下限 500）并在连接器独立队列通道积压超过 1000 条消息时 429 `backpressure`（`server/internal/integration/service.go:89-133`、`server/internal/integration/events.go`）。
 - 授权组：Token 可见资产与事件限于集成被授予的组（`integration_groups`）；读列表用签名游标分页（`limit` 默认 100、1–500；`cursor` 绑定路径、查询、集成/Token ID、权限版本、scope 与组集合，有效期 1 小时，授权变化即失效）（`server/internal/integration/read.go:72-110`）。
 - 写接口要求 `Idempotency-Key`（1–200 字节、无首尾空白与换行）、不接受查询参数、body 上限 16 KiB 且严格字段（`server/internal/integration/tickets.go:52-62`、`:70-80`）。
 

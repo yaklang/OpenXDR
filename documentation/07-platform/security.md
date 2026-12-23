@@ -301,7 +301,7 @@ TCP :8080 (HTTP_ADDR)
 - **密钥不落明文**：`HOST_CREDENTIAL_KEY` 加密控制台密钥/主机凭据/订阅密钥/令牌；bcrypt 密码；会话仅存 SHA-256；审计链密钥由签名私钥派生、不在库里；指令私钥文件不入库；`TRUSTED_PROXIES` 决定是否信任 `X-Forwarded-For`；`TRUSTED_ORIGINS`/`ENROLL_PUBLIC_URL` 决定跨源写放行。
 - **失败策略**：TLS 三变量部分配置报错；`TRUSTED_PROXIES` 非法退出启动；`CONTAINMENT_ENABLED/SCOPE`、`DECEPTION_ENABLED`、`MAINTENANCE_WINDOW/TZ` 非法退出启动；`HOST_CREDENTIAL_KEY` 非法退出启动；`RESPONSE_ENABLED=true` 缺签名私钥退出启动；签名私钥加载失败退出启动；审计普通写入失败只记日志，事务内失败回滚；登录限速 map 满时清理过期项。
 - **第三方连接器**：来源、组与信任由 Token 决定，报文改写不了（`server/internal/connector/event.go:32-37`）；Token 只能写自己那一个授权组。连接器证据可以出告警、进研判，但不触发快路径处置，研判结论只提出、由人批准，也不据此自动结案，见 [自主响应](../05-response/autonomous-response.md) 与 [结案](../03-detection/closure.md)。
-- **集群开启连接器接入的顺序**：先把**全部** server 节点升级到支持它的版本，再开 `CONNECTOR_INGEST_ENABLED`，最后启动连接器。连接器事件与其他事件共用队列，旧版本节点读不懂这种信封，不会做来源校验与归属。回退反过来：停连接器、关开关、等各分片 `openxdr_queue_pending_messages` 归零，再装旧版本。
+- **集群开启连接器接入的顺序**：先把**全部** server 节点升级到支持它的版本，再开 `CONNECTOR_INGEST_ENABLED`，最后启动连接器。旧版本节点不消费连接器的队列通道，消息会留着等新节点处理。回退反过来：停连接器、关开关、等 `openxdr_queue_pending_messages{shard="connector"}` 归零，再装旧版本。
 
 ## 11. 已知限制与边界
 

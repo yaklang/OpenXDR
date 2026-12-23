@@ -90,7 +90,7 @@
 | `ingestload` | 用专用测试机身份发送有界、明确标记的合成事件 | `-agent-id -run-id -source-ip -rate（≤1000/s）-duration（≤60s）` | `OPENXDR_SERVER`、`OPENXDR_CA`、`OPENXDR_CERT`、`OPENXDR_KEY`（`server/cmd/ingestload/main.go:71`） |
 | `integrationexec` | 作为 `go test -exec` 包装，按包分配独立测试库 | `INTEGRATION_DATABASE_URL=... go test -tags integration -p 4 -exec <integrationexec> ./...` | PostgreSQL；未设 URL 时原样启动（`server/cmd/integrationexec/main.go:2`） |
 | `ipdb` | 下载/更新离线 IP 归属库（DB-IP Lite，ASN + 国家 mmdb） | `openxdr-ipdb [-dir <目录>] [-month YYYY-MM]` | 公网下载；默认取 `IPDB_DIR`，当月未发布退回上月（`server/cmd/ipdb/main.go:5`、`:39`） |
-| `queueleader` | 预览/迁移事件队列 Leader 到已同步节点 | `-url nats://127.0.0.1:4222 -from openxdr-witness -to <节点> [-apply]` | NATS；默认只预览（`server/cmd/queueleader/main.go:22`） |
+| `queueleader` | 预览/迁移事件队列 Leader 到已同步节点 | `-url nats://127.0.0.1:4222 -from openxdr-witness -to <节点> [-apply]` | NATS；默认只预览（`server/cmd/queueleader/main.go:24`） |
 | `sandboxd` | 离线数据处理沙箱守护进程，承接 `POST /exec` | `SANDBOXD_ADDR`（默认 `:8090`）、`SANDBOXD_KEY`（≥32 字符）、TLS、`SANDBOX_IMAGE`、`SANDBOX_MEMORY 1g`、`SANDBOX_CPUS 1.5`、`SANDBOX_PIDS 256`、`SANDBOX_WORK_SIZE 512m`、`SANDBOX_MAX_RUNS 4`、`SANDBOX_MAX_MINUTES 60` | Docker；仅 `GET /healthz` 与 `POST /exec`（`server/cmd/sandboxd/main.go:44`、`:305`） |
 | `sigmacheck` | 统计规则目录兼容性（可加载数、失败原因分布） | `go run ./cmd/sigmacheck [--strict] <规则目录> [样例条数]` | 本地规则目录；`--strict` 任一加载失败即非零退出（`server/cmd/sigmacheck/main.go:2`、`:56`） |
 | `signrelease` | 给 agent/sensor 安装包做 Ed25519 发布签名 | `keygen <私钥文件>`、`sign [--kind agent\|sensor] <私钥> <平台> <包>`、`pubkey <私钥文件>` | 离线；域分离前缀与采集端升级验签一致（`server/cmd/signrelease/main.go:4`、`:26-29`） |

@@ -110,7 +110,7 @@ EVE 校验与映射集中在 `suricata.Parse`（`server/internal/suricata/eve.go
 ## 7. 幂等、去重、抑制与检测管线
 
 - **事件幂等**：`INSERT INTO events ... ON CONFLICT DO NOTHING`，主键 `(id, ts)`（`server/internal/ingest/processor.go:237-248`）；已存在则 `stored=false`、不出告警。事件 ID 来自来源组、集成 ID 与规范化 EVE（键序/空白不影响）；不同集成或不同组 ID 不同。冷归档后迟到重传先由 `archivedBefore` 判重（`server/internal/ingest/processor.go:232-234`）。
-- **队列重试**：JetStream 发布只对能证明未入队的错误重试（`server/internal/eventbus/bus.go:254-342`）；超时等「可能已入队」错误交给来源重传，由稳定 ID 与 `Nats-Msg-Id` 兜底（`server/internal/eventbus/bus.go:258-260`）。连接超时可能已接收，客户端原样重传即可。
+- **队列重试**：JetStream 发布只对能证明未入队的错误重试（`server/internal/eventbus/bus.go:224-320`）；超时等「可能已入队」错误交给来源重传，由稳定 ID 与 `Nats-Msg-Id` 兜底（`server/internal/eventbus/bus.go:227-229`）。连接超时可能已接收，客户端原样重传即可。
 - **告警去重**：指纹 `ruleID|PartitionKey|FingerprintSuffix`（`server/internal/ingest/processor.go:501-525`）：
   - 已归属：`suricata:<gid>:<sid>|<assetID>|<group>|<observer>|<src>><dst>`；东西向两端 `PartitionKey` 不同，各一条告警。
   - 未归属：`suricata:<gid>:<sid>|suricata|<group>|<observer>|<attacker>|<group>|<observer>|<src>><dst>`。

@@ -234,7 +234,7 @@ server 全部通过环境变量配置，均有默认值；通知、AI 模型、�
 | `LOG_LEVEL` / `LOG_FORMAT` | `info` / text（`json` 结构化） | 日志级别与格式 | `server/main.go:1607-1624` |
 | `DISPLAY_TZ` | `Asia/Shanghai` | AI 写给人看的时间时区（证据一律 UTC） | `server/main.go:137-142` |
 | `NATS_URL` | 空（单机直连） | 配置后启用 JetStream，多地址逗号分隔 | `server/main.go:1120-1140` |
-| `QUEUE_SHARDS` / `QUEUE_BATCH_SIZE` | `32` / `1`（1–64） | 分片数与同资产批消息上限 | `server/main.go:1126-1128` |
+| `QUEUE_SHARDS` / `QUEUE_BATCH_SIZE` | `32` / `1`（1–64） | 分片数与同资产批消息上限；通用连接器另走一条独立通道，固定最多 64 条一批，不受这两项影响 | `server/main.go:1126-1128` |
 | `QUEUE_REPLICAS` / `QUEUE_MAX_BYTES_GB` / `QUEUE_MAX_AGE_HOURS` | `1` / `20` / `0`（必须 0） | stream 副本、容量、消息过期 | `server/main.go:1126-1128` |
 | ★ `RETENTION_DAYS` / `RETENTION_INTERVAL_MINUTES` | `30`（0 清理关闭）/ `60` | 原始事件保留与清理周期 | `server/main.go:603-608` |
 | ★ `TEMPORAL_GAP_RETENTION_DAYS` | `30`（0 关闭） | 时序缺口诊断记录保留 | `server/main.go:608` |
@@ -348,7 +348,7 @@ server 全部通过环境变量配置，均有默认值；通知、AI 模型、�
 | `SYSLOG_ADDR` / `SYSLOG_TRUSTED_RELAYS` | 空 | syslog 监听地址与受信转发器 | `server/main.go:1227-1234` |
 | `INTEGRATION_WEBHOOK_ALLOW` | 空（用控制台） | 内网推送放行清单锁定值 | `server/main.go:400` |
 | ★ `CONNECTOR_INGEST_ENABLED` | `false` | 通用连接器事件接入 `POST /api/integration/v1/events` 的总开关。集群须**全部节点升级后**再开；还需 `HOST_CREDENTIAL_KEY`，见 [编写连接器](07-platform/connector-guide.md) | `server/internal/runparam/registry.go:85`、`server/main.go:1546-1548` |
-| ★ `CONNECTOR_EVENTS_PER_MINUTE` | `30000`（500–10000000） | 每个集成在每个节点上每分钟最多接收的事件条数，超出回 429；下限等于单批上限 | `server/internal/runparam/registry.go:86`、`server/main.go:1549-1554` |
+| ★ `CONNECTOR_EVENTS_PER_MINUTE` | `30000`（500–10000000） | 每个集成在每个节点上每分钟最多接收的事件条数，超出回 429；下限等于单批上限。连接器队列通道积压超过 1000 条消息时也回 429，该阈值不可配 | `server/internal/runparam/registry.go:86`、`server/main.go:1549-1554` |
 | `DYGK_CONTROL_SOCKET` | 编排注入 `/run/openxdr/deception/control.sock` | 独立欺骗引擎控制通道 socket | `server/main.go:436` |
 
 ### agent / sensor 与独立服务

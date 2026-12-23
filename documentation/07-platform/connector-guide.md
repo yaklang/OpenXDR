@@ -194,7 +194,7 @@ Errors look like `{"error":{"code":"…","message":"…","requestId":"…"}}`. L
 | 403 | The token lacks `events:write`, or the integration does not have exactly one group | Stop, keep the position |
 | 404 | This server has no such endpoint | Check the URL and version |
 | 413 | The request is over 1 MiB. Nothing was accepted | Split the batch and send the parts |
-| 429 | Over the integration's rate, or the server's queue is backed up. Connectors are held back before agents | Wait `Retry-After` seconds, resend the same bytes |
+| 429 | Over the integration's rate, or the queue for connector events is backed up | Wait `Retry-After` seconds, resend the same bytes |
 | 503, code `not_enabled` | The switch in section 1 is off | Tell the operator, keep retrying slowly |
 | 503, other 5xx, timeout | Part of the batch may be stored already | Back off exponentially up to about a minute, resend the same bytes |
 
@@ -213,7 +213,8 @@ Errors look like `{"error":{"code":"…","message":"…","requestId":"…"}}`. L
 | `invalid` | Everything else |
 
 429 has two codes: `rate_limited` and `backpressure`. The rate is counted in events, separately for each
-integration on each server node: `CONNECTOR_EVENTS_PER_MINUTE`, 30000 by default, 500 at least.
+integration on each server node: `CONNECTOR_EVENTS_PER_MINUTE`, 30000 by default, 500 at least. Backpressure
+is shared: all connectors use one queue, separate from agents, and are held back when it falls behind.
 
 Three things that are easy to get wrong:
 
@@ -230,10 +231,11 @@ For a private CA, add it to the trust store.
 ## 7. Upgrading and rolling back
 
 **OpenXDR, upgrade:** upgrade all server nodes first, then turn on `CONNECTOR_INGEST_ENABLED`, then start
-connectors. A node on an older version cannot read connector events from the shared queue.
+connectors. A node on an older version does not process connector events. They wait
+in the queue for an upgraded node.
 
 **OpenXDR, roll back:** the reverse. Stop connectors, turn the switch off, wait until
-`openxdr_queue_pending_messages` is 0 on every shard, and only then install the older version. See
+`openxdr_queue_pending_messages{shard="connector"}` is 0, and only then install the older version. See
 [cluster operation](cluster.md). Connectors lose nothing meanwhile, as long as the source keeps its data and the
 break is shorter than 7 days.
 

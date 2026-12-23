@@ -21,7 +21,7 @@
 | `server/main.go` | 唯一进程入口：`main()`（`server/main.go:134`）、HTTP `HTTP_ADDR` 默认 `:8080`（`server/main.go:252`）、gRPC `GRPC_ADDR` 默认 `:8081`（`server/main.go:1244`）、35 个单活任务（`server/main.go:445`） |
 | `server/internal/` | 88 个业务包，按处理链排列；逐包职责见 [architecture.md](architecture.md) 第 6 节 |
 | `server/internal/ingest/` | 事件信封与主处理链：`ProcessBatch`（`server/internal/ingest/processor.go:103`）在同一事务提交事件与派生状态 |
-| `server/internal/eventbus/` | 队列抽象：未配 `NATS_URL` 走 `NewDirect`（`server/internal/eventbus/bus.go:67`），否则 JetStream 分片（`server/internal/eventbus/bus.go:97`） |
+| `server/internal/eventbus/` | 队列抽象：未配 `NATS_URL` 走 `NewDirect`（`server/internal/eventbus/bus.go:64`），否则 JetStream 分片（`server/internal/eventbus/bus.go:93`） |
 | `server/internal/cluster/` | 基于 PostgreSQL advisory lock 的单活租约 `RunLeader`（`server/internal/cluster/leader.go:38`） |
 | `server/internal/eventpart/` | `events` 按天分区：建表、预建、退役与在线迁移 `Migrate`（`server/internal/eventpart/schema.go:59`） |
 | `server/internal/grpcsvc/`、`server/pb/`、`proto/` | gRPC 接入服务（`server/internal/grpcsvc/agent.go:30`）与契约 `AgentService`（`proto/agent.proto:9`）、`SensorService`（`proto/sensor.proto:10`） |
@@ -70,7 +70,7 @@
 | `server/main.go:134`、`server/main.go:252`、`server/main.go:1244` | `main()` 启动装配、HTTP `:8080`、gRPC `:8081` |
 | `server/main.go:445` | `leaderLeases = 35`（单活任务数） |
 | `server/internal/ingest/processor.go:103` | `ProcessBatch` 单事务事件处理 |
-| `server/internal/eventbus/bus.go:67`、`server/internal/eventbus/bus.go:97` | 单机直连 `NewDirect` 与 JetStream `NewJetStream` |
+| `server/internal/eventbus/bus.go:64`、`server/internal/eventbus/bus.go:93` | 单机直连 `NewDirect` 与 JetStream `NewJetStream` |
 | `server/internal/cluster/leader.go:38` | `RunLeader` 单活租约 |
 | `server/internal/eventpart/schema.go:59` | `Migrate` 分区表迁移 |
 | `server/internal/sigma/engine.go:468` | `LoadDir` 加载 Sigma 规则目录 |
