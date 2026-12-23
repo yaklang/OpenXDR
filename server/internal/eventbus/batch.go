@@ -16,6 +16,27 @@ const maxBatchBytes = 256 << 10
 // ErrPayloadTooLarge 单条事件信封编码后超过传输层单消息上限；在发布前预检并返回，避免半批提交或永久 503。
 var ErrPayloadTooLarge = errors.New("事件编码后超过队列单条消息上限")
 
+// PayloadTooLargeItem 批发布预检中单条超限记录（Index 为传给 PublishBatch 的 0-based 下标）。
+type PayloadTooLargeItem struct {
+	Index int
+	Size  int
+}
+
+// PayloadTooLargeError 批发布预检发现一条或多条信封超过队列单消息上限时返回。
+type PayloadTooLargeError struct {
+	Limit int
+	Items []PayloadTooLargeItem
+}
+
+func (e *PayloadTooLargeError) Error() string {
+	if len(e.Items) == 0 {
+		return ErrPayloadTooLarge.Error()
+	}
+	return fmt.Sprintf("%s: 共 %d 条超限（首条第 %d 条 %d 字节超过上限 %d）", ErrPayloadTooLarge, len(e.Items), e.Items[0].Index+1, e.Items[0].Size, e.Limit)
+}
+
+func (e *PayloadTooLargeError) Unwrap() error { return ErrPayloadTooLarge }
+
 type batchProcessor interface {
 	ProcessBatch(context.Context, []ingest.Envelope) error
 }
@@ -66,6 +87,7 @@ func (b *JetStream) singlePayloadLimit() int {
 func (b *JetStream) PublishBatch(ctx context.Context, events []ingest.Envelope) error {
 	singleLimit := b.singlePayloadLimit()
 	encoded := make([]json.RawMessage, len(events))
+	var oversized []PayloadTooLargeItem
 	for i, e := range events {
 		if err := e.Validate(); err != nil {
 			return err
@@ -75,9 +97,13 @@ func (b *JetStream) PublishBatch(ctx context.Context, events []ingest.Envelope) 
 			return err
 		}
 		if len(raw) > singleLimit {
-			return fmt.Errorf("%w: 第 %d 条 %d 字节超过上限 %d", ErrPayloadTooLarge, i+1, len(raw), singleLimit)
+			oversized = append(oversized, PayloadTooLargeItem{Index: i, Size: len(raw)})
+			continue
 		}
 		encoded[i] = raw
+	}
+	if len(oversized) > 0 {
+		return &PayloadTooLargeError{Limit: singleLimit, Items: oversized}
 	}
 	limit := min(maxBatchBytes, singleLimit)
 	for start := 0; start < len(events); {

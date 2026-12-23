@@ -57,8 +57,10 @@ func (f *failPublishJS) PublishMsg(*nats.Msg, ...nats.PubOpt) (*nats.PubAck, err
 
 func TestPublishBatchPreflightPayloadLimit(t *testing.T) {
 	small := batchEvent("a", 0)
-	big := batchEvent("a", 1)
-	big.Raw = json.RawMessage(`{"pad":"` + strings.Repeat("x", 2048) + `"}`)
+	big1 := batchEvent("a", 1)
+	big1.Raw = json.RawMessage(`{"pad":"` + strings.Repeat("x", 2048) + `"}`)
+	big2 := batchEvent("b", 2)
+	big2.Raw = json.RawMessage(`{"pad":"` + strings.Repeat("y", 2048) + `"}`)
 
 	js := &failPublishJS{}
 	b := &JetStream{
@@ -68,9 +70,13 @@ func TestPublishBatchPreflightPayloadLimit(t *testing.T) {
 		batchSize:    8,
 		maxPayloadFn: func() int64 { return 1024 },
 	}
-	err := b.PublishBatch(context.Background(), []ingest.Envelope{small, big})
+	err := b.PublishBatch(context.Background(), []ingest.Envelope{small, big1, small, big2})
 	if !errors.Is(err, ErrPayloadTooLarge) {
 		t.Fatalf("超限信封应预检返回 ErrPayloadTooLarge，实际: %v", err)
+	}
+	var pErr *PayloadTooLargeError
+	if !errors.As(err, &pErr) || len(pErr.Items) != 2 || pErr.Items[0].Index != 1 || pErr.Items[1].Index != 3 {
+		t.Fatalf("应返回全部超限下标 [1,3]: %+v", pErr)
 	}
 	if js.calls != 0 {
 		t.Fatalf("预检失败前不应发布任何消息，实际发布 %d 次", js.calls)

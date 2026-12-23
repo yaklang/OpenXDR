@@ -30,7 +30,17 @@ const (
 	// DefaultConnectorBacklogLimit 队列单分片积压超过该消息数时先 429 拒收连接器事件，保护第一方采集。
 	DefaultConnectorBacklogLimit uint64 = 10000
 	maxValidationErrorLines             = 50
+	lineCodeInvalid                     = "invalid"
+	lineCodeTooLarge                    = "too_large"
 )
+
+type batchLineErrors struct {
+	lines []connector.LineError
+}
+
+func (e batchLineErrors) Error() string {
+	return fmt.Sprintf("批次包含 %d 行无效事件", len(e.lines))
+}
 
 type connectorEventAck struct {
 	Line     int      `json:"line"`
@@ -55,16 +65,65 @@ type connectorEventStatus struct {
 }
 
 // PublishConnectorEvents 把通过校验的连接器事件封装成信封、按 PartitionKey 稳定排序后经 eventbus.PublishBatch 发布。
-// 不改写调用方传入的 events 顺序，响应里的行号与原批次保持一致。
+// 不改写调用方传入的 events 顺序，响应里的行号与原批次保持一致；
+// 若队列发布前预检发现单条编码超限，按原始行号升序返回行错误（code=too_large）供 HTTP 返回 400。
 func PublishConnectorEvents(ctx context.Context, bus eventbus.Bus, build func(connector.Origin, connector.Event) ingest.Envelope, origin connector.Origin, events []connector.Event) error {
-	envelopes := make([]ingest.Envelope, len(events))
-	for i, e := range events {
-		envelopes[i] = build(origin, e)
+	type indexedEnvelope struct {
+		line int
+		env  ingest.Envelope
 	}
-	slices.SortStableFunc(envelopes, func(a, b ingest.Envelope) int {
-		return strings.Compare(a.PartitionKey, b.PartitionKey)
+	indexed := make([]indexedEnvelope, len(events))
+	for i, e := range events {
+		indexed[i] = indexedEnvelope{line: i + 1, env: build(origin, e)}
+	}
+	slices.SortStableFunc(indexed, func(a, b indexedEnvelope) int {
+		return strings.Compare(a.env.PartitionKey, b.env.PartitionKey)
 	})
-	return eventbus.PublishBatch(ctx, bus, envelopes)
+	envelopes := make([]ingest.Envelope, len(indexed))
+	for i, item := range indexed {
+		envelopes[i] = item.env
+	}
+	err := eventbus.PublishBatch(ctx, bus, envelopes)
+	if err == nil {
+		return nil
+	}
+	var tooLarge *eventbus.PayloadTooLargeError
+	if errors.As(err, &tooLarge) && len(tooLarge.Items) > 0 {
+		bad := make([]connector.LineError, 0, len(tooLarge.Items))
+		for _, item := range tooLarge.Items {
+			line := item.Index + 1
+			if item.Index >= 0 && item.Index < len(indexed) {
+				line = indexed[item.Index].line
+			}
+			bad = append(bad, connector.LineError{
+				Code:    lineCodeTooLarge,
+				Line:    line,
+				Message: fmt.Sprintf("事件编码后 %d 字节超过队列单条上限 %d 字节", item.Size, tooLarge.Limit),
+			})
+		}
+		slices.SortFunc(bad, func(a, b connector.LineError) int { return a.Line - b.Line })
+		return batchLineErrors{lines: bad}
+	}
+	return err
+}
+
+func writeConnectorLineErrors(w http.ResponseWriter, lineErrs []connector.LineError) {
+	total := len(lineErrs)
+	out := make([]connector.LineError, min(total, maxValidationErrorLines))
+	copy(out, lineErrs)
+	for i := range out {
+		if out[i].Code == "" {
+			out[i].Code = lineCodeInvalid
+		}
+	}
+	JSON(w, 400, map[string]any{
+		"error": map[string]any{
+			"code":      "invalid_argument",
+			"message":   fmt.Sprintf("批次包含 %d 行无效事件，整批已拒绝", total),
+			"requestId": w.Header().Get("X-Request-ID"),
+			"lines":     out,
+		},
+	})
 }
 
 func (s *Service) clock() time.Time {
@@ -169,18 +228,7 @@ func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	events, lineErrs, err := parse(body, received)
 	if len(lineErrs) > 0 {
-		total := len(lineErrs)
-		if len(lineErrs) > maxValidationErrorLines {
-			lineErrs = lineErrs[:maxValidationErrorLines]
-		}
-		JSON(w, 400, map[string]any{
-			"error": map[string]any{
-				"code":      "invalid_argument",
-				"message":   fmt.Sprintf("批次包含 %d 行无效事件，整批已拒绝", total),
-				"requestId": w.Header().Get("X-Request-ID"),
-				"lines":     lineErrs,
-			},
-		})
+		writeConnectorLineErrors(w, lineErrs)
 		return
 	}
 	if err != nil {
@@ -203,8 +251,13 @@ func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	origin := connector.Origin{IntegrationID: p.Integration.ID, GroupID: p.Groups[0], Received: received}
 	if err := s.Events(r.Context(), origin, events); err != nil {
+		var lineErr batchLineErrors
+		if errors.As(err, &lineErr) {
+			writeConnectorLineErrors(w, lineErr.lines)
+			return
+		}
 		if errors.Is(err, eventbus.ErrPayloadTooLarge) {
-			Error(w, 413, "payload_too_large", "事件编码后超过队列单条消息上限")
+			writeConnectorLineErrors(w, []connector.LineError{{Code: lineCodeTooLarge, Line: 1, Message: err.Error()}})
 			return
 		}
 		Error(w, 503, "unavailable", "暂时无法接收，可能已存储部分事件，请保留原始批次原样重发")

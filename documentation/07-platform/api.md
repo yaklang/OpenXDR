@@ -556,7 +556,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `POST /api/integration/v1/incidents/{id}/resolution` | `incidents:resolve` | 受控结果回写（`server/internal/integration/tickets.go`） |
 | `POST /api/integration/v1/suricata/events` | `suricata:write` | 接收 Suricata EVE 告警入持久事件队列（`server/internal/integration/service.go:145`） |
 | `POST /api/integration/v1/flows/{source}/events` | `flows:write` | `source` 为 `ntopng` 或 `nprobe`；要求恰好授权一个组；body ≤256 KiB；202；队列不可用 503（`server/internal/integration/flows.go`） |
-| `POST /api/integration/v1/events` | `events:write` | 通用 OCSF 1.10.0（2004/4001/4003）NDJSON 批次接入（≤500 条、≤1 MiB、单条 ≤64 KiB）；终身单组；受 `CONNECTOR_INGEST_ENABLED` 开关与 `CONNECTOR_EVENTS_PER_MINUTE` 每节点事件限速约束；整批校验 400（`error.lines` 最多 50 行），成功 202，积压/超速 429，未启用 503 `not_enabled`（`server/internal/integration/events.go`） |
+| `POST /api/integration/v1/events` | `events:write` | 通用 OCSF 1.10.0（2004/4001/4003）NDJSON 批次接入（≤500 条、≤1 MiB、单条 ≤64 KiB）；终身单组；受 `CONNECTOR_INGEST_ENABLED` 开关与 `CONNECTOR_EVENTS_PER_MINUTE` 每节点事件限速约束；整批校验与单条编码超队列上限均回 400（`error.lines` 含 `code`: `expired`/`clock_ahead`/`too_large`/`invalid`，最多 50 行），整批超 1 MiB 回 413，成功 202，积压/超速 429，未启用 503 `not_enabled`（`server/internal/integration/events.go`） |
 | `GET /api/integration/v1/events/{id}` | `events:write` | 回查本集成提交的事件落库状态、归属资产角色及关联/折叠告警；不存在、未落库或属其他集成均返回 404（`server/internal/integration/events.go`） |
 | `POST /api/integration/v1/intents` | `intents:write` | 集成身份登记运维意图；主机限于授权组；201 `{id,ref,startsAt,expiresAt,late}`（`server/internal/integration/intents.go`） |
 

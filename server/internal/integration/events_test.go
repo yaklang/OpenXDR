@@ -97,8 +97,12 @@ func TestConnectorEventsSwitchValidationRateAndBacklog(t *testing.T) {
 			var evs []connector.Event
 			var bad []connector.LineError
 			for i, l := range lines {
+				if strings.HasPrefix(l, "expired") {
+					bad = append(bad, connector.LineError{Code: "expired", Line: i + 1, Field: "time", Message: "事件超过 7 天"})
+					continue
+				}
 				if strings.HasPrefix(l, "bad") {
-					bad = append(bad, connector.LineError{Line: i + 1, Field: "class_uid", Message: "无效类别"})
+					bad = append(bad, connector.LineError{Code: "invalid", Line: i + 1, Field: "class_uid", Message: "无效类别"})
 					continue
 				}
 				evs = append(evs, fakeEvent(fmt.Sprintf("u-%s-%d", l, i+1), "10.0.0.1", received))
@@ -129,9 +133,9 @@ func TestConnectorEventsSwitchValidationRateAndBacklog(t *testing.T) {
 		t.Fatalf("超过 1 MiB 应返回 413: %d %s", w.Code, w.Body.String())
 	}
 
-	// 3. 坏行：整批 400 且一条不发；超过 50 个坏行截断到 50
+	// 3. 坏行：整批 400 且一条不发；透出 code 且超过 50 个坏行截断到 50
 	var manyBad strings.Builder
-	manyBad.WriteString("ok1\n")
+	manyBad.WriteString("ok1\nexpired-0\n")
 	for i := range 60 {
 		fmt.Fprintf(&manyBad, "bad-%d\n", i)
 	}
@@ -148,7 +152,9 @@ func TestConnectorEventsSwitchValidationRateAndBacklog(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &errResp); err != nil {
 		t.Fatal(err)
 	}
-	if errResp.Error.Code != "invalid_argument" || len(errResp.Error.Lines) != 50 || errResp.Error.Lines[0].Line != 2 {
+	if errResp.Error.Code != "invalid_argument" || len(errResp.Error.Lines) != 50 ||
+		errResp.Error.Lines[0].Line != 2 || errResp.Error.Lines[0].Code != "expired" ||
+		errResp.Error.Lines[1].Line != 3 || errResp.Error.Lines[1].Code != "invalid" {
 		t.Fatalf("坏行列表异常: %+v", errResp.Error)
 	}
 
@@ -197,15 +203,65 @@ func TestConnectorEventsSwitchValidationRateAndBacklog(t *testing.T) {
 		t.Fatalf("提高限速后应立即生效: code=%d %s", w.Code, w.Body.String())
 	}
 
-	// 6. 发布前大小预检失败返回 413 而非 503（避免客户端原样重发永远 503）
-	s.Events = func(context.Context, connector.Origin, []connector.Event) error {
-		return fmt.Errorf("编码超限: %w", eventbus.ErrPayloadTooLarge)
+	// 6. 单条编码超过队列上限返回 400 + error.lines(code=too_large)（不回 413；413 仅用于整批超 1 MiB），
+	// 且在按 PartitionKey 排序后仍能精确还原原始 1-based 行号。
+	overBus := &oversizedBatchBus{limit: 1024}
+	s.ParseEvents = func([]byte, time.Time) ([]connector.Event, []connector.LineError, error) {
+		e1 := fakeEvent("small-z", "10.0.0.9", now)
+		e2 := fakeEvent("big-b", "10.0.0.5", now)
+		e2.Fields = []byte(`{"pad":"` + strings.Repeat("x", 1500) + `"}`)
+		e3 := fakeEvent("small-a", "10.0.0.1", now)
+		e4 := fakeEvent("big-a", "10.0.0.1", now)
+		e4.Fields = []byte(`{"pad":"` + strings.Repeat("y", 1600) + `"}`)
+		return []connector.Event{e1, e2, e3, e4}, nil, nil
+	}
+	s.Events = func(ctx context.Context, origin connector.Origin, batch []connector.Event) error {
+		return PublishConnectorEvents(ctx, overBus, ingest.ConnectorEnvelope, origin, batch)
 	}
 	w = callPostEvents(s, id, group, []byte("big\n"))
-	if w.Code != 413 || !strings.Contains(w.Body.String(), `"payload_too_large"`) {
-		t.Fatalf("预检超限应返回 413 而非 503: %d %s", w.Code, w.Body.String())
+	if w.Code != 400 {
+		t.Fatalf("单条编码超队列上限应返回 400 而非 413/503: %d %s", w.Code, w.Body.String())
+	}
+	var tooLargeResp struct {
+		Error struct {
+			Code  string                `json:"code"`
+			Lines []connector.LineError `json:"lines"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &tooLargeResp); err != nil {
+		t.Fatal(err)
+	}
+	if tooLargeResp.Error.Code != "invalid_argument" || len(tooLargeResp.Error.Lines) != 2 ||
+		tooLargeResp.Error.Lines[0].Line != 2 || tooLargeResp.Error.Lines[0].Code != "too_large" ||
+		tooLargeResp.Error.Lines[1].Line != 4 || tooLargeResp.Error.Lines[1].Code != "too_large" {
+		t.Fatalf("超限行号或 code 错误: %+v", tooLargeResp.Error)
 	}
 }
+
+type oversizedBatchBus struct {
+	limit int
+}
+
+func (b *oversizedBatchBus) Publish(context.Context, ingest.Envelope) error { return nil }
+func (b *oversizedBatchBus) BatchSize() int                                 { return 16 }
+func (b *oversizedBatchBus) PublishBatch(_ context.Context, events []ingest.Envelope) error {
+	var items []eventbus.PayloadTooLargeItem
+	for i, e := range events {
+		raw, err := e.Marshal()
+		if err != nil {
+			return err
+		}
+		if len(raw) > b.limit {
+			items = append(items, eventbus.PayloadTooLargeItem{Index: i, Size: len(raw)})
+		}
+	}
+	if len(items) > 0 {
+		return &eventbus.PayloadTooLargeError{Limit: b.limit, Items: items}
+	}
+	return nil
+}
+func (b *oversizedBatchBus) Ready() bool  { return true }
+func (b *oversizedBatchBus) Close() error { return nil }
 
 func TestPublishConnectorEventsStableSortAndReplay(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 30, 0, 0, time.UTC)

@@ -396,7 +396,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ConnectorBatchResponse'
         '400':
-          description: Batch or line validation failed. No events were accepted. When individual lines fail, `error.lines` lists up to 50 invalid lines.
+          description: "Batch or line validation failed (including individual encoded envelopes exceeding the queue single-message limit, reported with code `too_large`). No events were accepted. When individual lines fail, `error.lines` lists up to 50 invalid lines."
           content:
             application/json:
               schema:
@@ -414,7 +414,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '413':
-          description: Request body exceeds 1 MiB or an encoded event envelope exceeds the queue single-message size limit. No events were accepted.
+          description: Total HTTP request body exceeds 1 MiB. No events were accepted.
           content:
             application/json:
               schema:
@@ -836,9 +836,18 @@ components:
       type: object
       additionalProperties: false
       required:
+      - code
       - line
       - message
       properties:
+        code:
+          type: string
+          enum:
+          - expired
+          - clock_ahead
+          - too_large
+          - invalid
+          description: Machine-readable line rejection reason (`expired` older than 7 days, `clock_ahead` more than 5 minutes ahead, `too_large` line or encoded envelope exceeds limit, `invalid` all other validation failures).
         line:
           type: integer
           minimum: 1

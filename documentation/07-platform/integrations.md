@@ -96,7 +96,7 @@
 ### 3.2 认证、限流与错误
 
 - 限流按集成 ID 每节点内存令牌桶，重启清零、集群总量随节点数增加（`server/internal/integration/service.go:74`、`:101`）：所有常规调用 20 令牌突发、每秒补 1（即 60 次/分钟），429 带 `Retry-After: 1`；非 GET 另限 10 令牌、每 6 秒补 1，429 带 `Retry-After: 6`（`:223`–`:228`）。`suricata:write` 与 `flows:write` 属于持续数据流，不受人工限流（`:216`）。`POST /events` 不走请求数限流，改为**每节点每集成按事件条数**的进程内令牌桶（`CONNECTOR_EVENTS_PER_MINUTE`，默认 30000 条/分钟，运行参数热生效）；配置了 NATS 队列且任一分片积压超过 `DefaultConnectorBacklogLimit`（10000 条消息）时，先对连接器返回 `429 backpressure`（带 `Retry-After: 10`），保护第一方采集（单机直连无队列时不适用）。拒绝计数导出 `openxdr_integration_rate_limited_total{kind="all"|"write"|"events"|"backpressure"}`（`:28`）。
-- 统一错误 `{error:{code,message,requestId}}`（`server/internal/integration/service.go:134`）；`POST /events` 校验失败时附加 `error.lines=[{line,field?,message}]`（最多 50 行）。错误码：`invalid_argument`、`invalid_cursor`、`unauthorized`、`forbidden`、`not_found`、`conflict`、`idempotency_conflict`、`payload_too_large`、`rate_limited`、`backpressure`、`not_enabled`、`unavailable`、`locked`、`invalid_request`。
+- 统一错误 `{error:{code,message,requestId}}`（`server/internal/integration/service.go:134`）；`POST /events` 校验失败时附加 `error.lines=[{code,line,field?,message}]`（最多 50 行，其中 `code` 取 `expired`/`clock_ahead`/`too_large`/`invalid`）。错误码：`invalid_argument`、`invalid_cursor`、`unauthorized`、`forbidden`、`not_found`、`conflict`、`idempotency_conflict`、`payload_too_large`、`rate_limited`、`backpressure`、`not_enabled`、`unavailable`、`locked`、`invalid_request`。
 - 状态码：400 参数/游标；401 凭据无效/集成停用/负责人不可用；403 缺 scope 或权限变化；404 不存在或不在授权组（两者同一应答，不给范围外行加锁，见 `server/internal/integration/tickets.go:101`）；409 幂等或版本冲突；413 超 256 KiB；429 限流；503 未配置主密钥、认证/查询/队列不可用。
 
 ### 3.3 分页与游标
@@ -278,7 +278,7 @@
 - **外部工单**：仅登记外部状态与 URL，服务端不访问；工单创建幂等由适配器负责；源事件清理后标 `source_deleted` 保留记录。
 - **出站**：仅 HTTPS、无重定向、无代理继承、不跳过证书校验；私有/内网地址必须精确域名或 CIDR 放行；解析与拨号使用同一地址，但多地址只拨第一个；放行清单最多 200 项。
 - **事件订阅**：仅 4 类 incident 生命周期事件；暂停期间新事件不补发；修改 URL 默认不迁移积压（需 `movePending`）；终态 30 天后清理，之后不可重放；dead 载荷清理后重放 409。
-- **通用连接器事件（`POST /events` / `GET /events/{id}`）**：默认关闭，通过运行参数 `CONNECTOR_INGEST_ENABLED=true` 实时开启（关闭时 `POST /events` 返回 `503 not_enabled`）。单批 1–500 条、≤1 MiB（`web/nginx.conf` 对该路径放宽到 `2m` 让后端返回规范 JSON 413）、单条 ≤64 KiB；仅接受 OCSF 1.10.0 的 `2004` / `4001` / `4003`。整批校验原子（任一行不合格则 400 一条不收，最多返回 50 条行错误）；发布前按 `PartitionKey` 稳定排序并预检编码后单条消息大小（超传输上限返回 `413 payload_too_large`，避免永久 503），202 响应仍按原行号顺序返回确定性事件 ID 与 `unmapped` 路径；503 时可能已存一部分，保留原批次原样重发即可幂等。`GET /events/{id}` 仅能查本集成已落库的事件（含经 `connector_event_alerts` 折叠命中的告警），未落库或属于其他集成均返回 404。
+- **通用连接器事件（`POST /events` / `GET /events/{id}`）**：默认关闭，通过运行参数 `CONNECTOR_INGEST_ENABLED=true` 实时开启（关闭时 `POST /events` 返回 `503 not_enabled`）。单批 1–500 条、≤1 MiB（整批超 1 MiB 返回 `413 payload_too_large`，`web/nginx.conf` 对该路径放宽到 `2m` 让后端返回规范 JSON 413）、单条 ≤64 KiB；仅接受 OCSF 1.10.0 的 `2004` / `4001` / `4003`。整批校验原子（任一行不合格则 400 一条不收，最多返回 50 条行错误 `error.lines=[{code,line,field?,message}]`）；发布前按 `PartitionKey` 稳定排序并预检编码后单条消息大小，单条超队列上限返回 `400 invalid_argument` 并在 `error.lines` 中按原行号标 `code="too_large"`（避免永久 503），202 响应仍按原行号顺序返回确定性事件 ID 与 `unmapped` 路径；503 时可能已存一部分，保留原批次原样重发即可幂等。`GET /events/{id}` 仅能查本集成已落库的事件（含经 `connector_event_alerts` 折叠命中的告警），未落库或属于其他集成均返回 404。
 - **流量/Suricata**：单条报文 ≤256 KiB；`flows:write` / `suricata:write` 集成只能授权一个组；仅接收时距事件 ≤5 分钟才按当前在线资产归属，历史/延迟数据可能无资产归属；Suricata 只收 `alert`；nProbe 无原生样本验证。
 - **集成管理**：仅全局 admin 可管理；无 OAuth、无通用 SQL 查询、无厂商连接器、无主机响应动作；一个事件可关联多系统工单但每个集成只见自己的；`integration.test` 不模拟真实安全事件。
 - **资产导出**：同步上限 10,000 条 / 32 MiB；CSV 有公式转义，不保证逐字往返；无异步导出；未分组资产仅 admin 可见（`server/internal/api/scope.go:30`）。
