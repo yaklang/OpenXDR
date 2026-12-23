@@ -1,6 +1,6 @@
 # 检测、降噪与研判
 
-本分部覆盖事件入库之后到形成可读结论的整条检测链路：单事件 Sigma 与威胁情报求值、时序与行为基线检测、误报抑制与持久去重、告警关联成 incident、AI 两阶段研判、复核口径与自动结案、通知推送，以及检测证据的验证边界。入口集中在 `server/internal/ingest/processor.go:103`（`ProcessBatch`）、`server/main.go:560`（`startAnalytics` 装配的关联/基线单活任务）与 `server/main.go:318`（`triage` 单活任务）。
+本分部覆盖事件入库之后到形成可读结论的整条检测链路：单事件 Sigma 与威胁情报求值、时序与行为基线检测、误报抑制与持久去重、告警关联成 incident、AI 两阶段研判、复核口径与自动结案、通知推送，以及检测证据的验证边界。入口集中在 `server/internal/ingest/processor.go:105`（`ProcessBatch`）、`server/main.go:560`（`startAnalytics` 装配的关联/基线单活任务）与 `server/main.go:318`（`triage` 单活任务）。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。返回 [文档总索引](../README.md)。相关：[安装](../install.md)、[部署与使用手册](../deployment.md)。
 
@@ -23,8 +23,8 @@
 
 | 路径 | 职责 |
 |---|---|
-| `server/internal/ingest/` | 主处理链：`processor.go`（`ProcessBatch` `server/internal/ingest/processor.go:103`、`store` `server/internal/ingest/processor.go:204`、`upsertAlert` `server/internal/ingest/processor.go:404`）、`lateral_spray.go` 横向喷洒、`auth_sequence.go` 爆破得手、`temporal_alert.go` 时序告警落库、`archive.go` 冷归档判重 |
-| `server/internal/eventbus/` | 队列抽象：`NATS_URL` 为空走 Direct，否则 JetStream 分片（`server/internal/eventbus/bus.go:64`、`server/internal/eventbus/bus.go:93`） |
+| `server/internal/ingest/` | 主处理链：`processor.go`（`ProcessBatch` `server/internal/ingest/processor.go:105`、`store` `server/internal/ingest/processor.go:216`、`upsertAlert` `server/internal/ingest/processor.go:424`）、`lateral_spray.go` 横向喷洒、`auth_sequence.go` 爆破得手、`temporal_alert.go` 时序告警落库、`archive.go` 冷归档判重 |
+| `server/internal/eventbus/` | 队列抽象：`NATS_URL` 为空走 Direct，否则 JetStream 分片（`server/internal/eventbus/bus.go:83`、`server/internal/eventbus/bus.go:113`） |
 | `server/internal/sigma/` | 单事件 Sigma 引擎、Overlay、ATT&CK 标签解析、合成规则 ID 登记（`server/internal/sigma/engine.go:748`） |
 | `server/internal/customrule/` | 控制台自定义规则（`custom_rules`）与内置规则启停（`settings.disabled_rules`）热加载 |
 | `server/internal/temporal/` | 时序规则编译/求值/快照与 PostgreSQL 存储（`server/internal/temporal/evaluate.go:55`） |

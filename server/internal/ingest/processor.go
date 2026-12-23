@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -136,21 +137,22 @@ func (p *Processor) ProcessBatch(ctx context.Context, events []Envelope) (err er
 		return err
 	}
 	type result struct {
-		elapsed   time.Duration
-		duplicate bool
-		alerts    int
-		skipped   []string
+		elapsed      time.Duration
+		duplicate    bool
+		alerts       int
+		skipped      []string
+		omittedIntel int
 	}
 	results := make([]result, len(events))
 	for i, e := range events {
 		started := time.Now()
-		envelopes, external, err := prepareEvents(ctx, tx, e, boundary)
+		envelopes, external, err := p.prepareEvents(ctx, tx, e, boundary)
 		if err != nil {
 			return err
 		}
 		results[i].duplicate = true
 		for _, item := range envelopes {
-			stored, n, skipped, err := p.store(ctx, tx, item, snapshot, external)
+			stored, n, skipped, err := p.store(ctx, tx, item, snapshot, external, &results[i].omittedIntel)
 			if err != nil {
 				return err
 			}
@@ -165,17 +167,24 @@ func (p *Processor) ProcessBatch(ctx context.Context, events []Envelope) (err er
 	}
 	// 仅提交成功才计入成功数。单事件耗时只算它自己的处理，不含等同批其他事件与提交——
 	// 否则批越大数越大，与「单事件处理耗时」的口径和告警阈值对不上；整批（含取锁与提交）另记一份。
-	if p.Metrics != nil {
-		if metrics, ok := p.Metrics.(interface{ Batch(int, time.Duration) }); ok {
-			metrics.Batch(len(events), time.Since(begun))
+	if metrics, ok := p.Metrics.(interface{ Batch(int, time.Duration) }); ok {
+		metrics.Batch(len(events), time.Since(begun))
+	}
+	for i, r := range results {
+		e := events[i]
+		if r.omittedIntel > 0 {
+			slog.Warn("连接器事件情报命中超限", "event", e.ID, "omitted", r.omittedIntel)
 		}
-		for i, e := range events {
-			r := results[i]
-			p.Metrics.Processed(e.Source, r.duplicate, r.alerts, r.elapsed)
-			if metrics, ok := p.Metrics.(interface{ TemporalSkipped(string) }); ok {
-				for _, reason := range r.skipped {
-					metrics.TemporalSkipped(reason)
-				}
+		if p.Metrics == nil {
+			continue
+		}
+		p.Metrics.Processed(e.Source, r.duplicate, r.alerts, r.elapsed)
+		for range r.omittedIntel {
+			p.Metrics.Failed("connector_intel_truncated")
+		}
+		if metrics, ok := p.Metrics.(interface{ TemporalSkipped(string) }); ok {
+			for _, reason := range r.skipped {
+				metrics.TemporalSkipped(reason)
 			}
 		}
 	}
@@ -183,11 +192,13 @@ func (p *Processor) ProcessBatch(ctx context.Context, events []Envelope) (err er
 }
 
 // prepareEvents 在同一消费事务内复核归属。已归档的连接器事件不再派生告警。
-func prepareEvents(ctx context.Context, tx *sql.Tx, e Envelope, boundary time.Time) ([]Envelope, *intel.Hit, error) {
+func (p *Processor) prepareEvents(ctx context.Context, tx *sql.Tx, e Envelope, boundary time.Time) ([]Envelope, *intel.Hit, error) {
 	if e.Connector != nil {
 		if !e.Timestamp.After(boundary) {
 			_, found, err := eventarchive.LocateTx(ctx, tx, e.ID)
-			if err != nil || found {
+			if errors.Is(err, eventarchive.ErrLocatorIncomplete) {
+				p.archiveFailOpen("lookup", e.ID, eventarchive.ErrLocatorIncomplete)
+			} else if err != nil || found {
 				return nil, nil, err
 			}
 		}
@@ -202,7 +213,7 @@ func prepareEvents(ctx context.Context, tx *sql.Tx, e Envelope, boundary time.Ti
 }
 
 // store 在调用方事务内落一条事件并产出告警；事件已存在（重传）时返回 stored=false。
-func (p *Processor) store(ctx context.Context, tx *sql.Tx, e Envelope, snapshot *temporal.Snapshot, external *intel.Hit) (stored bool, alerts int, temporalSkipped []string, err error) {
+func (p *Processor) store(ctx context.Context, tx *sql.Tx, e Envelope, snapshot *temporal.Snapshot, external *intel.Hit, omittedIntel *int) (stored bool, alerts int, temporalSkipped []string, err error) {
 	// 同一身份的认证写入先串行，避免并发失败和成功都看不到对方未提交的事件。
 	if authEntity(e) {
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`,
@@ -306,7 +317,12 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 	if overlay, ok := p.Rules.(*sigma.Overlay); ok && snapshot != nil {
 		baseHits = overlay.DropDisabled(baseHits)
 	}
-	hits := intel.Detections(baseHits, p.Intel.Match(raw, e.Timestamp))
+	iocs := p.Intel.Match(raw, e.Timestamp)
+	if e.Connector != nil && len(iocs) > connectorIntelLimit {
+		*omittedIntel = len(iocs) - connectorIntelLimit
+		iocs = topConnectorIntel(iocs)
+	}
+	hits := intel.Detections(baseHits, iocs)
 	if external != nil {
 		hits = append(hits, *external)
 	}

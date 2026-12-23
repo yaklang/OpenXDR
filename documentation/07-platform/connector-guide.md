@@ -110,10 +110,10 @@ The schemas are authoritative. This is the part that needs explaining.
 |---|---|
 | `finding_info.uid` | Required. This occurrence of the finding |
 | `is_alert`, `activity_id` | An alert is created only for `is_alert: true` with `activity_id: 1` (Create). Everything else is stored as evidence |
-| `finding_info.title` | Required for alerts. Shown as the alert text, so make it readable |
-| `finding_info.analytic.uid` | Required for alerts. The **rule**, not the occurrence: keep it the same every time the rule fires. The alert's rule ID is `ext:<integration ID>:<analytic uid>` |
+| `finding_info.title` | Required for alerts. The server trims the title and replaces runs of whitespace and control characters, including line breaks, with one space. Include visible text |
+| `finding_info.analytic.uid` | Required for alerts. Use a stable rule identifier without control characters. The alert's rule ID is `ext:<integration ID>:<analytic uid>` |
 | `device` | The affected host, if you know it. Not the sensor that saw the traffic. `hostname` must equal the asset's hostname |
-| `evidences[]` | What was seen: `src_endpoint`, `dst_endpoint`, `connection_info`, `process`, `container`, `file`, `user`. The endpoints are read from the first entry that has any. All of it is optional |
+| `evidences[]` | Up to 32 entries with `src_endpoint`, `dst_endpoint`, `connection_info`, `process`, `container`, `file`, `user`. The endpoints are read from the first entry that has any. All of it is optional |
 
 Put process, container, file and user inside `evidences[]`. At the top level they are treated as unknown fields.
 
@@ -182,8 +182,12 @@ Move your read position only after a 202, and write it to disk. A crash then cos
 
 ## 6. Limits, errors and retries
 
-One request: at most 500 lines and 1 MiB. One line: at most 64 KiB, UTF-8, no duplicate keys, no NUL
-(`\u0000`), no empty strings in known fields, whole numbers only where the schema says integer.
+Each event can produce up to eight threat intelligence alerts. OpenXDR keeps the highest severities,
+using the rule ID to break ties. This limit leaves direct finding alerts and Sigma matches unaffected.
+
+Send up to 500 lines and 1 MiB per request. Each UTF-8 line must fit in 64 KiB. After field projection
+and JSON escaping, the event must fit in 256 KiB. Use unique keys and avoid NUL
+(`\u0000`), empty strings in known fields and fractional numbers in integer fields.
 
 Errors look like `{"error":{"code":"…","message":"…","requestId":"…"}}`. Log the `requestId`, not the token.
 
@@ -196,7 +200,7 @@ Errors look like `{"error":{"code":"…","message":"…","requestId":"…"}}`. L
 | 403 | The token lacks `events:write`, or the integration does not have exactly one group | Stop, keep the position |
 | 404 | This server has no such endpoint | Check the URL and version |
 | 413 | The request is over 1 MiB. Nothing was accepted | Split the batch and send the parts |
-| 429 | Over the integration's rate, or the queue for connector events is backed up | Wait `Retry-After` seconds, resend the same bytes |
+| 429 | Quota exhausted, queue backed up or no recent queue sample | Wait `Retry-After` seconds, resend the same bytes |
 | 503, code `not_enabled` | The switch in section 1 is off | Tell the operator, keep retrying slowly |
 | 503, other 5xx, timeout | Part of the batch may be stored already | Back off exponentially up to about a minute, resend the same bytes |
 
@@ -211,12 +215,18 @@ Errors look like `{"error":{"code":"…","message":"…","requestId":"…"}}`. L
 |---|---|
 | `expired` | `time` is more than 7 days old |
 | `clock_ahead` | `time` or `end_time` is more than 5 minutes ahead of the server |
-| `too_large` | The line is over 64 KiB, or the event is over the server queue's message limit once encoded |
+| `too_large` | The line exceeds 64 KiB, the projected JSON exceeds 256 KiB or the encoded event exceeds the queue message limit |
 | `invalid` | Everything else |
 
-429 has two codes: `rate_limited` and `backpressure`. The rate is counted in events, separately for each
-integration on each server node: `CONNECTOR_EVENTS_PER_MINUTE`, 30000 by default, 500 at least. Backpressure
-is shared: all connectors use one queue, separate from agents, and are held back when it falls behind.
+For `429 rate_limited`, each server node gives each integration a separate budget of
+`CONNECTOR_EVENTS_PER_MINUTE` units per minute (default 30000, minimum 512). The server charges
+the batch after reading the body and before parsing, including batches that fail validation.
+The cost is the larger of the line count and the byte count divided by 2048 rounded up, capped at
+512 units. For example, 20 lines in 100 KiB cost 50 units.
+
+All connectors share a queue separate from agents. `429 backpressure` means more than 1000 messages
+are pending or the last successful sample is over 60 seconds old. If no sample exists, the server
+tries once on first use and returns backpressure if that fails.
 
 Three things that are easy to get wrong:
 

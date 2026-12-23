@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,7 +24,7 @@ import (
 )
 
 const (
-	// DefaultConnectorEventsPerMinute 连接器默认每节点每集成事件速率上限（条/分钟）。
+	// DefaultConnectorEventsPerMinute 连接器默认每节点每集成接入额度（单位/分钟）。
 	DefaultConnectorEventsPerMinute = 30000
 	// DefaultConnectorBacklogLimit 连接器通道积压超过该消息数（每条至多 64 个事件）时 429 拒收，别让积压占满与第一方共用的磁盘。
 	DefaultConnectorBacklogLimit uint64 = 1000
@@ -129,7 +130,7 @@ func (s *Service) connectorBacklogLimit() uint64 {
 	return DefaultConnectorBacklogLimit
 }
 
-// allowEvents 进程内每节点每集成按事件数限流的令牌桶；运行参数变更后立即按新上限生效。
+// allowEvents 进程内每节点每集成按行数和字节数限流的令牌桶；运行参数变更后立即按新上限生效。
 func (s *Service) allowEvents(id uuid.UUID, count int) (bool, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,6 +198,16 @@ func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 		Error(w, 400, "invalid_argument", "请求体读取失败")
 		return
 	}
+	// 坏批次也占用解析资源。行数超标时最多按满批扣费，最低配额也能拿到校验错误。
+	lines := bytes.Count(bytes.TrimSuffix(body, []byte("\n")), []byte("\n")) + 1
+	const unit = 2048
+	cost := min(connector.MaxBatchBytes/unit, max(lines, (len(body)+unit-1)/unit))
+	if ok, retryAfter := s.allowEvents(p.Integration.ID, cost); !ok {
+		RateLimitedRequests.WithLabelValues("events").Inc()
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		Error(w, 429, "rate_limited", "超出连接器事件速率限制")
+		return
+	}
 	received := s.clock().UTC()
 	parse := s.ParseEvents
 	if parse == nil {
@@ -217,12 +228,6 @@ func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(events) > connector.MaxBatchEvents {
 		Error(w, 400, "invalid_argument", fmt.Sprintf("单批事件数超过 %d 上限", connector.MaxBatchEvents))
-		return
-	}
-	if ok, retryAfter := s.allowEvents(p.Integration.ID, len(events)); !ok {
-		RateLimitedRequests.WithLabelValues("events").Inc()
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		Error(w, 429, "rate_limited", "超出连接器事件速率限制")
 		return
 	}
 	origin := connector.Origin{IntegrationID: p.Integration.ID, GroupID: p.Groups[0], Received: received}

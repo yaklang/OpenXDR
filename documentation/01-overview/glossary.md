@@ -15,7 +15,7 @@
 | 安全事件 | incident | 关联引擎把同源告警聚合成的事件图（`incidents` 表），AI 研判、响应、结案的对象。**歧义提示**：代码里 `event` 是原始遥测，`incident` 才是"安全事件"；中文"事件"两者都有人用，本文一律写"事件（event）"与"安全事件（incident）" | `server/ent/schema/incident.go:22`，[correlation.md](../03-detection/correlation.md) |
 | 关联 | correlate | 周期性把未归属告警按进程血缘、横向源头、资产+容器时间窗、复发与连接记录聚成 incident 的引擎；默认窗 30 分钟、间隔 10 秒 | `server/internal/correlate/engine.go:54`、`server/main.go:567`，[correlation.md](../03-detection/correlation.md) |
 | 事件图 | incident graph | 存于 `incidents.graph` 的 JSON 图：节点 `asset` / `process` / `alert`，边 `hosts` / `triggered`；节点上限 `CORRELATE_MAX_GRAPH_NODES` 默认 500 | `server/internal/correlate/graph.go:8`、`server/main.go:569` |
-| 去重 | dedup | 接入事务内按 `rule_id + partition_key + 指纹后缀` 算 `fingerprint`，在 `alert_dedup_state` 查窗口内已有告警并合并，窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 | `server/internal/ingest/processor.go:419`、`:501`、`server/main.go:233` |
+| 去重 | dedup | 接入事务内按 `rule_id + partition_key + 指纹后缀` 算 `fingerprint`，在 `alert_dedup_state` 查窗口内已有告警并合并，窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 | `server/internal/ingest/processor.go:439`、`:521`、`server/main.go:233` |
 | 抑制 | suppress | 检测前闸门：按规则/资产/条件/进程血缘判定命中是否被已生效抑制覆盖；批准、停用、撤销均留审计 | `server/internal/suppress/store.go:30`、`:157`，[suppress.md](../03-detection/suppress.md) |
 | 良性链 | benign chain | `rules/benign-chains/*.yml` 定义的内置已知良性模式，加载成抑制条目，由 `suppress` 统一生效 | `server/internal/suppress/builtin.go:59`、`:156` |
 | 误报统计 | fpstats | 统计同规则同主机被独立人工反复判误报，达到阈值自动生成抑制草案；阈值 `FP_SUPPRESS_MIN_COUNT` 默认 5 | `server/internal/fpstats/fpstats.go:6`、`:115`、`server/main.go:623` |
@@ -86,8 +86,8 @@
 |---|---|---|---|
 | 单活任务 | cluster.RunLeader | 基于 PostgreSQL advisory lock（`pg_try_advisory_lock`）的集群任务租约，每节点每任务占一条连接；`server/main.go` 共 35 处调用 | `server/internal/cluster/leader.go:38`、`:46`、`server/main.go:445`，[runtime.md](runtime.md) |
 | 事件信封 | Envelope | 队列中的唯一事件契约，含 `id`、`partition_key`、`class_uid`、`source`、`asset_id`、`raw` 等；接入节点只归一化与归属，检测节点消费 | `server/internal/ingest/envelope.go:20`、`:63`，[runtime.md](runtime.md) |
-| 分片键 | partition_key | 按资产/来源归桶的稳定字符串，决定 JetStream 分片（默认 `QUEUE_SHARDS=32`；连接器事件走独立通道，不按它分片）与告警去重指纹前缀 | `server/internal/ingest/envelope.go:24`、`server/internal/eventbus/bus.go:417-422`、`server/main.go:1126` |
-| 队列 | eventbus / JetStream | 未配 `NATS_URL` 走进程内 `Direct`；配了走 JetStream 流 `OPENXDR_EVENTS`，按 `partition_key` 分片、durable 消费者 `ingest-NN`；连接器事件独占 `ingest-connector` | `server/internal/eventbus/bus.go:64`、`:93`、`:154`，[cluster.md](../07-platform/cluster.md) |
+| 分片键 | partition_key | 按资产/来源归桶的稳定字符串，决定 JetStream 分片（默认 `QUEUE_SHARDS=32`；连接器事件走独立通道，不按它分片）与告警去重指纹前缀 | `server/internal/ingest/envelope.go:24`、`server/internal/eventbus/bus.go:476-481`、`server/main.go:1126` |
+| 队列 | eventbus / JetStream | 未配 `NATS_URL` 走进程内 `Direct`；配了走 JetStream 流 `OPENXDR_EVENTS`，按 `partition_key` 分片、durable 消费者 `ingest-NN`；连接器事件独占 `ingest-connector` | `server/internal/eventbus/bus.go:83`、`:113`、`:174`，[cluster.md](../07-platform/cluster.md) |
 | 事件分区 | partition | `events` 按 `ts` 日分区，`eventpart` 负责建表、预建、退役与在线迁移 | `server/internal/eventpart/schema.go:59`、`server/internal/eventpart/maintain.go:39`，[partitioning.md](../07-platform/partitioning.md) |
 | 冷归档 | eventarchive | 将过期事件编码为自校验冷块（Magic `OXDRARC1`、FormatV1）并支持读取、切换与恢复；读/重传判重各有开关 | `server/internal/eventarchive/chunk.go:29`、`:31`，[archive.md](../07-platform/archive.md) |
 | trgm 检索 | eventsearch | 关键词检索统一口径：`pg_trgm` 索引 `events_search_trgm` 只索引标量值并排除 UUID/长十六进制串，控制台与研判工具共用 | `server/internal/eventsearch/eventsearch.go:45`，[partitioning.md](../07-platform/partitioning.md) |
@@ -163,7 +163,7 @@
 | `events` | 原生分区表 | 归一化事件，按 `ts` 日分区，主键 `(id, ts)`，事件幂等 | `server/ent/schema/event.go:19`、`server/internal/eventpart/schema.go:59` |
 | `alerts` | Ent | 规则/情报/合成检测告警；去重累加 `count`，记 `command_id` / `automation_id` / `healthcheck` | `server/ent/schema/alert.go:16` |
 | `incidents` | Ent | 安全事件：状态、事件图、`ai_verdict`、结案字段、证据/重研判时间 | `server/ent/schema/incident.go:22` |
-| `alert_dedup_state` | 原生 SQL | 去重指纹 → 告警 ID 与首末时间，窗口内合并告警 | `server/internal/ingest/processor.go:52` |
+| `alert_dedup_state` | 原生 SQL | 去重指纹 → 告警 ID 与首末时间，窗口内合并告警 | `server/internal/ingest/processor.go:54` |
 | `triage_runs` | Ent | 每次研判执行的耗时、模型、工具调用、token 与状态 | `server/ent/schema/triagerun.go:14` |
 | `verdict_revisions` | Ent | 结论修订链：`revision_no`、来源、结论 JSON、变更摘要 | `server/ent/schema/verdictrevision.go:20` |
 | `audit_logs` | Ent | 操作审计：谁、何时、何地、做了什么；含防篡改 `seq` / `seal` | `server/ent/schema/auditlog.go:18` |

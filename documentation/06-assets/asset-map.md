@@ -21,7 +21,7 @@
 | AI 标注 | 标注模型 | 角色、功能说明、重要程度 1-5、处置等级与依据、关系/服务/外联说明 |
 | 公网地址背景 | `ip_infos` 表 | 离线 IP 归属库、PTR、VirusTotal，由 `ipinfo` 单活补全 |
 
-事件接入事务中，落库成功后立即调用 `graphqueue.Capture` 登记图谱待办（`server/internal/ingest/processor.go:249`）；待办表由 `graphqueue.EnsureSchema` 建立（`server/internal/ingest/processor.go:95`）。
+事件接入事务中，落库成功后立即调用 `graphqueue.Capture` 登记图谱待办（`server/internal/ingest/processor.go:263`）；待办表由 `graphqueue.EnsureSchema` 建立（`server/internal/ingest/processor.go:97`）。
 
 ## 2. 处理流程
 

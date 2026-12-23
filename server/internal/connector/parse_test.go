@@ -139,3 +139,25 @@ func TestConnectorAcceptedMeansRestorable(t *testing.T) {
 		t.Fatalf("应按行拒绝：%v %v %v", e, bad, err)
 	}
 }
+
+func TestConnectorFindingLimits(t *testing.T) {
+	now := time.UnixMilli(1800000000000)
+	const row = `{"metadata":{"uid":"one","version":"1.10.0","product":{"name":"example"}},"class_uid":2004,"category_uid":2,"activity_id":1,"type_uid":200401,"severity_id":6,"time":1800000000000,"finding_info":{"uid":"id","title":"first\r\n\t\u0085second","analytic":{"uid":"rule"}},"is_alert":true,"evidences":[`
+	const evidence = `{"process":{"pid":1}}`
+	valid := row + strings.Repeat(evidence+",", 31) + evidence + "]}"
+	e, err := parse([]byte(valid), now)
+	if err != nil || e.Finding == nil || e.Finding.Title != "first second" || !strings.Contains(string(e.Fields), `"title":"first second"`) {
+		t.Errorf("32 组证据或标题投影错误 %v %v", e.Finding, err)
+	}
+	for _, c := range []struct{ body, field, code string }{
+		{row + strings.Repeat(evidence+",", 32) + evidence + "]}", "evidences", "invalid"},
+		{strings.Replace(valid, "rule", `rule\u007f`, 1), "finding_info.analytic.uid", "invalid"},
+		{strings.Replace(valid, "rule", `r\nule`, 1), "finding_info.analytic.uid", "invalid"},
+		{strings.TrimSuffix(network, "}") + `,"message":"` + strings.Repeat("<", 45000) + `"}`, "", "too_large"},
+	} {
+		events, bad, err := ParseBatch([]byte(network+"\n"+c.body), now)
+		if err != nil || events != nil || len(bad) != 1 || bad[0].Line != 2 || bad[0].Field != c.field || bad[0].Code != c.code {
+			t.Errorf("应拒绝第 2 行 %s %s，得到 %+v %v", c.field, c.code, bad, err)
+		}
+	}
+}

@@ -179,7 +179,7 @@ triaged 事件
 | `auth_events` | `event_id` PK、`asset_id`、`ts`、`src_ip`、`service`、`source_kind`、`account`、`success` | `(src_ip, ts)`、`(asset_id, ts)`、`(ts)` | 认证事件物化，供核验、成功重开与加固统计点查 |
 | `auth_attempt_closures` | `incident_id`、`src_ip`、`asset_id`、`group_id`、`first_failure`、`resolved_at` | PK `(incident_id, src_ip, asset_id)`；`(src_ip, resolved_at)`；`(resolved_at)` | 已结案来源索引，供热路径重开与 7 天批量重开 |
 
-接入事务内 `authevents.Record` 单次 INSERT 物化 3002 / 100001 sshd 事件（`server/internal/ingest/processor.go:254`、`server/internal/authevents/authevents.go:97`）；`settings` 键 `auth_events.recorded_since` 记录物化起始时刻，早于等于该时刻的存量事件不自动结案（`server/internal/authevents/authevents.go:22`、`:77`）；`Prune` 按保留期清理，结案索引至少保留 8 天（`:130`）。
+接入事务内 `authevents.Record` 单次 INSERT 物化 3002 / 100001 sshd 事件（`server/internal/ingest/processor.go:269`、`server/internal/authevents/authevents.go:97`）；`settings` 键 `auth_events.recorded_since` 记录物化起始时刻，早于等于该时刻的存量事件不自动结案（`server/internal/authevents/authevents.go:22`、`:77`）；`Prune` 按保留期清理，结案索引至少保留 8 天（`:130`）。
 
 ### 4.3 确定性核验 `Verify`
 

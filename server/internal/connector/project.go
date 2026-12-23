@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
@@ -109,6 +110,13 @@ func (e *Event) finding(m map[string]any) error {
 	e.Device = Device{str(dev["uid"]), str(dev["hostname"]), str(dev["ip"])}
 	if info["uid"] == nil {
 		return invalid("finding_info.uid")
+	}
+	if title, ok := info["title"].(string); ok {
+		words := strings.FieldsFunc(title, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) })
+		if len(words) == 0 {
+			return invalid("finding_info.title")
+		}
+		info["title"] = strings.Join(words, " ")
 	}
 	sev := num(m["severity_id"])
 	if num(m["activity_id"]) == 1 && m["is_alert"] == true {

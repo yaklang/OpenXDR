@@ -193,10 +193,10 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 
 | 表 | 列/约束 | 索引 | 源码 |
 |---|---|---|---|
-| `alert_dedup_state` | `fingerprint` text PK、`alert_id` uuid、`first_ts`、`last_ts` | `alert_dedup_last_ts(last_ts)` | `server/internal/ingest/processor.go:52-58` |
-| `temporal_matches` | `rule_id`、`event_id`，PK(rule_id,event_id) | `temporal_matches_event(event_id)` | `server/internal/ingest/processor.go:59-63` |
-| `lateral_evidence` | `event_id` PK、`src_asset`、`victim_asset`、`ts`、`src_ip`（`ADD COLUMN IF NOT EXISTS`） | `lateral_evidence_src_ts(src_asset, ts)` | `server/internal/ingest/processor.go:65-73` |
-| `connector_event_alerts` | `event_id`、`alert_id`（FK alerts ON DELETE CASCADE）、`ts`，PK(event_id,alert_id) | `connector_event_alerts_alert(alert_id)`、`connector_event_alerts_ts(ts)` | `server/internal/ingest/processor.go:74-82` |
+| `alert_dedup_state` | `fingerprint` text PK、`alert_id` uuid、`first_ts`、`last_ts` | `alert_dedup_last_ts(last_ts)` | `server/internal/ingest/processor.go:54-60` |
+| `temporal_matches` | `rule_id`、`event_id`，PK(rule_id,event_id) | `temporal_matches_event(event_id)` | `server/internal/ingest/processor.go:61-65` |
+| `lateral_evidence` | `event_id` PK、`src_asset`、`victim_asset`、`ts`、`src_ip`（`ADD COLUMN IF NOT EXISTS`） | `lateral_evidence_src_ts(src_asset, ts)` | `server/internal/ingest/processor.go:67-75` |
+| `connector_event_alerts` | `event_id`、`alert_id`（FK alerts ON DELETE CASCADE）、`ts`，PK(event_id,alert_id) | `connector_event_alerts_alert(alert_id)`、`connector_event_alerts_ts(ts)` | `server/internal/ingest/processor.go:77-85` |
 | `temporal_rule_snapshots` | `revision` text PK、`document` jsonb、`created_at` | 主键 | `server/internal/temporal/postgres.go:22-23` |
 | `temporal_candidates` | `revision`、`event_id`、`asset_id`（FK assets ON DELETE CASCADE）、`group_id`、`ts`、`rules`、`account`、`source_entity`；PK(revision,event_id) | `temporal_candidates_window`、`_source`（部分）、`_ts`、`_account`（部分）、`_event` | `server/internal/temporal/postgres.go:24-33` |
 | `temporal_evaluation_gaps` | `revision`、`event_id`、`asset_id`（FK assets）、`group_id`、`reason`、`candidate_count_lower_bound`、`window_from/to`、`created_at`；PK(revision,event_id) | `_scope`、`_asset`、`_created`、`_event` | `server/internal/temporal/postgres.go:35-41` |
@@ -210,7 +210,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | `telemetry_uploads` | `batch_id` uuid PK、`window_from`/`window_to` date、`tiers` text[]、`payload_sha256`、`bytes`、`status`、`http_status`、`error`、`sent_at`；无外键 | `telemetry_uploads_sent_at(sent_at)` | `server/internal/telemetry/upload/schema.go:15-29` |
 
 指向 `events` 的列（`alert_dedup_state` 无 event 列；`temporal_*` 的 `event_id`/`anchor_id`、`lateral_evidence.event_id`、`auth_events.event_id`）
-不建外键，删除级联由 `eventpart` 触发器与分区退役显式清理（`server/internal/ingest/processor.go:47-50`、`server/internal/authevents/authevents.go:44-45`）。
+不建外键，删除级联由 `eventpart` 触发器与分区退役显式清理（`server/internal/ingest/processor.go:49-52`、`server/internal/authevents/authevents.go:44-45`）。
 
 ### 3.3 冷归档、检索与审计封存
 
@@ -265,7 +265,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | 告警聚合与研判 | `alerts(incident_id)`、`alerts(asset_id,ts)`；`incidents(status, work_next_check_at)`；`findings(group_id,asset_id,key)` | `server/ent/schema/alert.go:55-58`、`server/ent/schema/incident.go:99`、`server/ent/schema/finding.go:51-53` |
 | 单活任务/单跑互斥 | `ai_jobs_one_running (kind,subject,variant,owner) WHERE status='running'`；`task_runs(task_id,group_id,scheduled_at)` 唯一 | 建索引前把卡死与重复 running 记失败（`server/internal/aijob/aijob.go:75-84`） |
 | 待批/到期扫描 | `approvals(group_id,status)`、`approvals(expires_at)`；`containments(state,expires_at)` | janitor 收口过期审批（`server/internal/janitor/janitor.go:125-131`） |
-| 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:428-473`） |
+| 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:448-493`） |
 | 组隔离视图 | `xdr_g_*` schema + `security_barrier` 视图 | Pi query 工具只读身份（`server/internal/queryrole/queryrole.go:183-309`） |
 
 部分索引清单：`event_process_creation_guid`、`event_process_guid_ts`、`event_conn_tuple_ts`、`trusted_sources` 自动来源唯一、

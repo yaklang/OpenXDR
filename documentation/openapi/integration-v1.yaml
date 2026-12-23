@@ -375,11 +375,16 @@ paths:
         Requires `events:write` and an integration permanently bound to exactly one group.
         Accepts newline-delimited JSON (NDJSON) containing 1 to 500 OCSF 1.10.0 records
         (classes `2004`, `4001`, or `4003`), up to 1 MiB total body size and 64 KiB per line.
-        Validation is atomic across the batch: if any line fails validation, 400 is returned
-        with up to 50 line errors and no events are accepted.
-        Rate limiting is enforced per server node and per integration by event count
-        (`CONNECTOR_EVENTS_PER_MINUTE`, default 30000 events/minute). Connector events use
-        their own queue, shared by all connectors; while it is backed up, writes are refused with 429.
+        Each projected JSON event must fit in 256 KiB. A finding accepts at most 32 `evidences` entries.
+        Projection trims `finding_info.title` and collapses whitespace and control characters to a single space.
+        Control characters in `finding_info.analytic.uid` fail validation. Each event can generate up to eight
+        threat intelligence alerts, selected by highest severity. Direct finding and Sigma alerts are separate.
+        If any line fails validation, the entire batch is rejected with 400 and up to 50 line errors.
+        After reading the body and before parsing, the server charges the greater of the line count and
+        the byte count divided by 2048 rounded up, capped at 512 units even for invalid batches.
+        `CONNECTOR_EVENTS_PER_MINUTE` sets the budget per node and integration (default 30000, minimum 512).
+        The shared connector queue returns 429 `backpressure` above 1000 pending messages or when no successful
+        sample is available from the last 60 seconds. The server samples on first use if needed.
         Disabled by default until `CONNECTOR_INGEST_ENABLED=true` (returns 503 `not_enabled` while off).
       requestBody:
         required: true
@@ -396,7 +401,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ConnectorBatchResponse'
         '400':
-          description: "Batch or line validation failed (including individual encoded envelopes exceeding the queue single-message limit, reported with code `too_large`). No events were accepted. When individual lines fail, `error.lines` lists up to 50 invalid lines."
+          description: "Batch or line validation failed (including projected JSON over 256 KiB or encoded envelopes exceeding the queue single-message limit, reported with code `too_large`). No events were accepted. When individual lines fail, `error.lines` lists up to 50 invalid lines."
           content:
             application/json:
               schema:
@@ -420,7 +425,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          description: Per-node per-integration event rate limit exceeded (`rate_limited`) or the connector queue is backed up (`backpressure`). Respect `Retry-After` (seconds) and replay the unchanged batch.
+          description: Per-node per-integration quota exceeded (`rate_limited`) or the connector queue is backed up or lacks a fresh sample (`backpressure`). Respect `Retry-After` (seconds) and replay the unchanged batch.
           headers:
             Retry-After:
               description: Seconds to wait before retrying.
@@ -847,7 +852,7 @@ components:
           - clock_ahead
           - too_large
           - invalid
-          description: Machine-readable line rejection reason (`expired` older than 7 days, `clock_ahead` more than 5 minutes ahead, `too_large` line or encoded envelope exceeds limit, `invalid` all other validation failures).
+          description: Machine-readable line rejection reason (`expired` older than 7 days, `clock_ahead` more than 5 minutes ahead, `too_large` line, projected JSON or encoded envelope exceeds limit, `invalid` all other validation failures).
         line:
           type: integer
           minimum: 1

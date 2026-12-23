@@ -237,7 +237,7 @@ func (s *Service) Handler() http.Handler {
 			Error(w, 403, "forbidden", "缺少接口授权")
 			return
 		}
-		// 告警与通用事件写入是持续数据流：suricata/flows 由队列背压约束，POST /events 单独按事件数限流与背压，不走面向人工调用的请求数限流
+		// 告警与通用事件写入是持续数据流：suricata/flows 由队列背压约束，POST /events 单独按行数和字节数限流与背压，不走面向人工调用的请求数限流
 		ingest := needed == "suricata:write" || needed == "flows:write" || (needed == "events:write" && r.Method == http.MethodPost)
 		if !ingest && !s.allow(i.ID) {
 			RateLimitedRequests.WithLabelValues("all").Inc()
