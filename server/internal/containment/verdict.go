@@ -26,6 +26,7 @@ import (
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/internal/audit"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/decoy"
 )
 
@@ -98,6 +99,14 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 	}
 	p := get(e.Verdicts)
 	auto := p.Auto && v.Verdict == "malicious" && v.Confidence >= p.AutoConfidence
+	if auto {
+		// 结论里掺了第三方连接器自报的内容，伪造一条就能左右它：只提出，由人批准
+		external, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(inc.ID), alert.IntegrationIDNotNil()).Exist(ctx)
+		if err != nil {
+			return err
+		}
+		auto = !external
+	}
 	if !auto && (p.ProposeConfidence <= 0 || v.Confidence < p.ProposeConfidence) {
 		return nil
 	}
@@ -229,7 +238,10 @@ func (e *Engine) evidenceActions(ctx context.Context, host *ent.Asset, tier stri
 	var doc eventDoc
 	_ = json.Unmarshal(ev.Raw, &doc)
 	var out []action
+	external := ev.Source == connector.Source
 	switch {
+	case external:
+		// 连接器报的进程与容器没有平台核实过的身份，不作为处置对象
 	case doc.Container.UID != "" && doc.Container.Runtime == "docker":
 		if tier != TierCore {
 			out = append(out, action{asset: host, kind: "isolate_container", target: doc.Container.UID, role: "host",
@@ -239,7 +251,7 @@ func (e *Engine) evidenceActions(ctx context.Context, host *ent.Asset, tier stri
 		out = append(out, e.killProcess(host, ev, doc, "", because+"，结束涉事进程 "+doc.Process.Name))
 	}
 	peer := doc.Dst.IP
-	if ev.ClassUID == 3002 || doc.Connection.Direction == "inbound" {
+	if ev.ClassUID == 3002 || external && doc.Metadata.AssetRole == "destination" || !external && doc.Connection.Direction == "inbound" {
 		peer = doc.Src.IP
 	}
 	if public(peer) {

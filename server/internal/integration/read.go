@@ -16,10 +16,10 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 	"openxdr/server/ent"
-	"openxdr/server/ent/alert"
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/predicate"
+	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/hostres"
 )
 
@@ -186,9 +186,7 @@ func (s *Service) assets(w http.ResponseWriter, r *http.Request) {
 }
 
 func incidentScope(groups []uuid.UUID) []predicate.Incident {
-	return []predicate.Incident{
-		incident.HasAlerts(), incident.Not(incident.HasAlertsWith(alert.Not(alert.HasAssetWith(asset.GroupIDIn(groups...))))),
-	}
+	return []predicate.Incident{alertscope.Incident(groups...)}
 }
 
 type incidentRow struct {

@@ -59,10 +59,10 @@ CREATE OR REPLACE VIEW :"schema".ip_infos WITH (security_barrier) AS
   FROM public.ip_infos WHERE ip IN (SELECT dst_ip FROM public.asset_links
     WHERE src_asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id'))
   OR ip IN (SELECT substring(rule_id from 10) FROM public.alerts WHERE rule_id LIKE 'intel:ip:%'
-    AND asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id'))
+    AND (asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id') OR (asset_id IS NULL AND group_id = :'group_id')))
   OR ip IN (SELECT unnest(ARRAY[e.raw->'src_endpoint'->>'ip', e.raw->'dst_endpoint'->>'ip'])
-    FROM public.alerts a JOIN public.events e ON e.id = a.event_id AND e.ts = a.ts AND e.asset_id = a.asset_id
-    WHERE a.asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id'));
+    FROM public.alerts a JOIN public.events e ON e.id = a.event_id AND e.ts = a.ts AND (e.asset_id = a.asset_id OR (a.asset_id IS NULL AND e.asset_id IS NULL AND e.raw->'metadata'->>'group_id' = a.group_id::text))
+    WHERE (a.asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id') OR (a.asset_id IS NULL AND a.group_id = :'group_id')));
 
 CREATE OR REPLACE VIEW :"schema".reports WITH (security_barrier) AS
   SELECT id, created_at, title, level, markdown, summary
@@ -74,23 +74,23 @@ CREATE OR REPLACE VIEW :"schema".events WITH (security_barrier) AS
   FROM public.events
   WHERE asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id');
 
--- 告警：只含本组资产
+-- 告警：本组资产的，加上没有资产但归在本组的（连接器提交，integration_id 不为空）。口径与 server/internal/alertscope 一致
 CREATE OR REPLACE VIEW :"schema".alerts WITH (security_barrier) AS
   SELECT id, ts, last_ts, count, rule_id, severity, event_id, asset_id, incident_id, command_id, detail,
-         automation_id, automation_watch, healthcheck
+         automation_id, automation_watch, healthcheck, integration_id
   FROM public.alerts
-  WHERE asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id');
+  WHERE (asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id') OR (asset_id IS NULL AND group_id = :'group_id'));
 
 -- 告警连同它的原始事件：在视图里按主键回查，跨视图 JOIN events 会全表扫描、必然超时。
 -- 告警 ts 就是事件 ts，带上它每条告警只探一个日分区
 CREATE OR REPLACE VIEW :"schema".alert_events WITH (security_barrier) AS
   SELECT a.id AS alert_id, a.ts, a.last_ts, a.count, a.rule_id, a.severity, a.asset_id, a.incident_id, a.command_id,
          e.id AS event_id, e.ts AS event_ts, e.class_uid, e.username, e.conn_tuple, e.raw,
-         a.automation_id, a.automation_watch, a.healthcheck
-  FROM public.alerts a JOIN public.events e ON e.id = a.event_id AND e.ts = a.ts AND e.asset_id = a.asset_id
-  WHERE a.asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id');
+         a.automation_id, a.automation_watch, a.healthcheck, a.integration_id
+  FROM public.alerts a JOIN public.events e ON e.id = a.event_id AND e.ts = a.ts AND (e.asset_id = a.asset_id OR (a.asset_id IS NULL AND e.asset_id IS NULL AND e.raw->'metadata'->>'group_id' = a.group_id::text))
+  WHERE (a.asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id') OR (a.asset_id IS NULL AND a.group_id = :'group_id'));
 
--- incident：与 REST 接口同一口径，全部告警都落在本组资产上才可见，跨组的不给
+-- incident：与 REST 接口同一口径，全部告警都归属本组才可见，跨组的不给
 CREATE OR REPLACE VIEW :"schema".incidents WITH (security_barrier) AS
   SELECT i.id, i.created_at, i.status, i.title, i.ai_verdict, i.graph, i.triaged_at, i.triage_count,
          CASE WHEN i.status <> 'triaged' THEN NULL
@@ -101,8 +101,7 @@ CREATE OR REPLACE VIEW :"schema".incidents WITH (security_barrier) AS
     AND NOT EXISTS (
       SELECT 1 FROM public.alerts a
       WHERE a.incident_id = i.id
-        AND (a.asset_id IS NULL OR a.asset_id NOT IN
-             (SELECT id FROM public.assets WHERE group_id = :'group_id')));
+        AND (a.asset_id IN (SELECT id FROM public.assets WHERE group_id = :'group_id') OR (a.asset_id IS NULL AND a.group_id = :'group_id')) IS NOT TRUE);
 
 -- 处置与命令记录：只含本组资产。旧版视图带已删除的 dry_run 列，CREATE OR REPLACE 删不掉列，先整个删掉重建
 DROP VIEW IF EXISTS :"schema".commands;
@@ -144,7 +143,7 @@ CREATE OR REPLACE VIEW :"schema".identity_linux_logins WITH (security_barrier) A
 COMMENT ON SCHEMA :"schema" IS 'OpenXDR 单组只读视图，供 Pi query 工具使用';
 COMMENT ON VIEW :"schema".assets IS '本组资产';
 COMMENT ON VIEW :"schema".events IS '本组原始事件（OCSF 风格，raw 为 JSON）；查询务必带 ts 范围';
-COMMENT ON VIEW :"schema".alerts IS '本组告警（去重后，count 为累计次数）';
+COMMENT ON VIEW :"schema".alerts IS '本组告警（去重后，count 为累计次数）；integration_id 不为空的由第三方连接器提交，内容未经平台核实';
 COMMENT ON VIEW :"schema".alert_events IS '本组告警连同触发它的原始事件（event_ts、class_uid、raw）；按 incident_id、rule_id、alert_id 过滤';
 COMMENT ON VIEW :"schema".incidents IS '本组 incident（全部告警都在本组）；status=triaged 时 retriage 为 pending 表示研判之后又并入了新证据、待冷却到期重研判，urgent 表示升级类证据、立即重研判，ai_verdict 尚未看过这些证据';
 COMMENT ON VIEW :"schema".commands IS '本组处置与命令执行记录';

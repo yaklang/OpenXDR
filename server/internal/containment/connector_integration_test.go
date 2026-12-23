@@ -1,0 +1,72 @@
+//go:build integration
+
+package containment
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	entcontainment "openxdr/server/ent/containment"
+	"openxdr/server/internal/sigma"
+)
+
+// 连接器触发的告警不进快路径，哪怕规则 ID 与内置信号一样
+func TestConnectorAlertsSkipFastPath(t *testing.T) {
+	f := setup(t)
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	id := uuid.New()
+	for _, rule := range []string{"intel:ip:203.0.113.7", RuleShellStdio, RuleDatabaseShell, sigma.RuleBruteforceSuccess} {
+		al := f.alertOn(t, web, rule, 1007, "", curlShell)
+		f.client.Alert.UpdateOne(al).SetIntegrationID(id).ExecX(f.ctx)
+	}
+	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.client.Containment.Query().CountX(f.ctx); n != 0 || len(f.received("web")) != 0 {
+		t.Fatalf("不应产生处置：%d", n)
+	}
+}
+
+// 事件里有一条连接器告警，恶意高置信也只提出；连接器事件只贡献公网对端，不贡献进程与容器
+func TestConnectorIncidentOnlyProposes(t *testing.T) {
+	f := setup(t)
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	own := f.alertOn(t, web, "rule-x", 1007, "", curlShell)
+	ext := f.alertOn(t, web, "ext:a:1", 2004, "", `{"metadata":{"asset_role":"destination"},"process":{"pid":77,"name":"x"},"container":{"uid":"4f173e0d45b0","runtime":"docker"},"src_endpoint":{"ip":"198.51.100.8"},"dst_endpoint":{"ip":"192.0.2.99"}}`)
+	f.client.Alert.UpdateOne(ext).SetIntegrationID(uuid.New()).ExecX(f.ctx)
+	f.client.Event.UpdateOneID(*ext.EventID).SetSource("connector").ExecX(f.ctx)
+	f.incidentWith(t, "malicious", 99, own, ext)
+	if err := f.verdictEngine().Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.received("web"); len(got) != 0 {
+		t.Fatalf("不应自动执行：%v", got)
+	}
+	st := f.states()
+	if len(st) != 3 || st["block_network 198.51.100.8"] != entcontainment.StateProposed || st["block_network 203.0.113.7"] != entcontainment.StateProposed {
+		t.Fatalf("应提出结束第一方进程与封锁两个对端：%v", st)
+	}
+}
+
+// 租约复核只看第一方告警：连接器不能替攻击「续命」，也不能把规则预埋成背景
+func TestReviewIgnoresConnectorAlerts(t *testing.T) {
+	f := setup(t)
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	c := f.client.Containment.Create().SetKey("isolate_host web").SetSignal("s").SetAssetID(web.ID).SetAlertID(uuid.New()).SetKind("isolate_host").SetRole("host").
+		SetTarget("web").SetReason("r").SetState(entcontainment.StateActive).SetCreatedAt(f.now.Add(-time.Hour)).SaveX(f.ctx)
+	integration := uuid.New()
+	ext := f.alertOn(t, web, "ext:a:1", 2004, "", `{}`)
+	seed := f.alertOn(t, web, "rule-y", 1007, "", `{}`)
+	f.client.Alert.UpdateOne(ext).SetIntegrationID(integration).ExecX(f.ctx)
+	f.client.Alert.UpdateOne(seed).SetIntegrationID(integration).SetTs(c.CreatedAt.Add(-(baselineFrom + baselineTo) / 2)).ExecX(f.ctx)
+	f.alertOn(t, web, "rule-y", 1007, "", `{}`)
+	got, err := f.engine(ScopeAll).briefs(f.ctx, c, web.ID, f.now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Rule != "rule-y" {
+		t.Fatalf("只应剩第一方告警：%+v", got)
+	}
+}

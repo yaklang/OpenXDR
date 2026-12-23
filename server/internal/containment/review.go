@@ -190,14 +190,14 @@ func (e *Engine) reviewFacts(ctx context.Context, c *ent.Containment) (reviewFac
 // 租约前就在这台主机上例行出现的规则也不算（触发这条处置的信号规则除外），已判定无害的也不算（见 harmless）
 func (e *Engine) briefs(ctx context.Context, c *ent.Containment, asset uuid.UUID, since time.Time) ([]alertBrief, error) {
 	background, err := e.DB.Alert.Query().
-		Where(alert.AssetIDEQ(asset), alert.RuleIDNEQ(c.Signal),
+		Where(alert.AssetIDEQ(asset), alert.IntegrationIDIsNil(), alert.RuleIDNEQ(c.Signal),
 			alert.TsGTE(c.CreatedAt.Add(-baselineFrom)), alert.TsLT(c.CreatedAt.Add(-baselineTo))).
 		Unique(true).Select(alert.FieldRuleID).Strings(ctx)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := e.DB.Alert.Query().
-		Where(alert.AssetIDEQ(asset), alert.SeverityGTE(3), alert.CommandIDIsNil(), alert.AutomationIDIsNil(),
+		Where(alert.AssetIDEQ(asset), alert.IntegrationIDIsNil(), alert.SeverityGTE(3), alert.CommandIDIsNil(), alert.AutomationIDIsNil(),
 			alert.RuleIDNotIn(background...), alert.Or(alert.LastTsGTE(since), alert.TsGTE(since))).
 		Order(ent.Desc(alert.FieldSeverity)).WithIncident().All(ctx)
 	if err != nil {

@@ -7,9 +7,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"openxdr/server/ent"
 	"openxdr/server/ent/aisessionbinding"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/asset"
+	"openxdr/server/internal/alertscope"
 )
 
 const defaultSessionTTL = 14 * 24 * time.Hour
@@ -23,38 +25,26 @@ func (e *Engine) sessionTTL() time.Duration {
 	return defaultSessionTTL
 }
 
-// incidentSingleGroupID 返回事件所有告警资产共属的唯一资产组；
-// 若跨组、含无资产告警（asset_id IS NULL）、含未分组资产或数据库未注入，返回 nil（Fail-Closed：仅全局 admin 在顶栏可见）。
+// incidentSingleGroupID 返回事件所有告警共同归属的唯一组（口径见 alertscope）；
+// 跨组、含未归属告警或数据库未注入时返回 nil（Fail-Closed：仅全局 admin 在顶栏可见）。
 func (e *Engine) incidentSingleGroupID(ctx context.Context, incidentID uuid.UUID) *uuid.UUID {
 	if e == nil || e.DB == nil || incidentID == uuid.Nil {
 		return nil
 	}
-	hasNilAsset, err := e.DB.Alert.Query().
-		Where(alert.IncidentIDEQ(incidentID), alert.AssetIDIsNil()).
-		Exist(ctx)
-	if err != nil || hasNilAsset {
+	alerts, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incidentID)).
+		Select(alert.FieldAssetID, alert.FieldGroupID).
+		WithAsset(func(q *ent.AssetQuery) { q.Select(asset.FieldGroupID) }).All(ctx)
+	if err != nil || len(alerts) == 0 {
 		return nil
 	}
-	hosts, err := e.DB.Asset.Query().
-		Where(asset.HasAlertsWith(alert.IncidentIDEQ(incidentID))).
-		Select(asset.FieldGroupID).
-		All(ctx)
-	if err != nil || len(hosts) == 0 {
-		return nil
-	}
-	var groupID *uuid.UUID
-	for _, h := range hosts {
-		if h.GroupID == nil {
-			return nil
-		}
-		if groupID == nil {
-			g := *h.GroupID
-			groupID = &g
-		} else if *groupID != *h.GroupID {
+	first := alertscope.Group(alerts[0])
+	for _, a := range alerts {
+		g := alertscope.Group(a)
+		if g == nil || *g != *first {
 			return nil
 		}
 	}
-	return groupID
+	return first
 }
 
 // upsertSessionBinding 幂等登记或更新实体与 Solaris 持久化会话的绑定关系。

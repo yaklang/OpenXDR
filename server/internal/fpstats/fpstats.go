@@ -34,6 +34,7 @@ import (
 	"openxdr/server/ent/suppression"
 	"openxdr/server/ent/user"
 	"openxdr/server/internal/audit"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/review"
 	"openxdr/server/internal/suppress"
 )
@@ -266,8 +267,10 @@ func (s *Stats) Sweep(ctx context.Context, now time.Time) (int, error) {
 	since := now.Add(-s.Window)
 	inWindow := alert.Or(alert.TsGTE(since), alert.LastTsGTE(since))
 	// 先不带事件体按（规则、主机）粗算，只有人工误报够数的才去读事件体按实体细算
+	// 连接器触发内置规则的误报不计：抑制按规则与主机生效，不能让外部提交的事件压掉第一方的同名告警
 	alerts, err := s.DB.Alert.Query().
-		Where(inWindow, alert.CommandIDIsNil(), alert.AssetIDNotNil(), alert.IncidentIDNotNil()).
+		Where(inWindow, alert.CommandIDIsNil(), alert.AssetIDNotNil(), alert.IncidentIDNotNil(),
+			alert.Or(alert.IntegrationIDIsNil(), alert.RuleIDHasPrefix(connector.RulePrefix))).
 		WithIncident().All(ctx)
 	if err != nil {
 		return 0, err
