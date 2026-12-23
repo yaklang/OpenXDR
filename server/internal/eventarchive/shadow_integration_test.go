@@ -18,6 +18,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/internal/eventarchive"
+	"openxdr/server/internal/ingest"
 	"openxdr/server/internal/testdb"
 )
 
@@ -30,6 +31,10 @@ func open(t *testing.T) (context.Context, *ent.Client, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	// 单跑 swap 测试时也需要退役清单中的接入派生表。
+	if err := ingest.EnsureSchema(ctx, db); err != nil {
+		t.Fatal(err)
+	}
 	clean(t, ctx, db)
 	return ctx, client, db
 }

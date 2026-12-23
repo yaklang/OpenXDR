@@ -303,7 +303,9 @@ func (c *collector) walk(key string, v any) {
 	switch val := v.(type) {
 	case map[string]any:
 		for k, child := range val {
-			c.walk(k, child)
+			if k != "unmapped" {
+				c.walk(k, child)
+			}
 		}
 	case []any:
 		for _, child := range val {

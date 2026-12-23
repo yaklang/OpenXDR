@@ -18,7 +18,8 @@ type conn struct {
 	proto    string
 	process  string
 	// inbound agent 在服务端看到的入站：进程是本机的服务进程，不是发起方
-	inbound bool
+	inbound   bool
+	assetRole string
 }
 
 // connOf 从网络事件取出两端。agent 与 sensor 的事件体同一约定：src_endpoint / dst_endpoint。
@@ -41,6 +42,9 @@ func connOf(raw json.RawMessage, tuple string) (conn, bool) {
 			Name    string `json:"name"`
 			Runtime string `json:"runtime"`
 		} `json:"container"`
+		Metadata struct {
+			Role string `json:"asset_role"`
+		} `json:"metadata"`
 		Info struct {
 			Direction string `json:"direction"`
 		} `json:"connection_info"`
@@ -65,7 +69,7 @@ func connOf(raw json.RawMessage, tuple string) (conn, bool) {
 	if label := clean(cmp.Or(body.Container.Name, strings.TrimSpace(body.Container.Runtime+" "+body.Container.UID)), 64); label != "" && process != "" {
 		process = label + "/" + process
 	}
-	return conn{src.Unmap(), dst.Unmap(), body.Dst.Port, proto, process, body.Info.Direction == "inbound"}, true
+	return conn{src.Unmap(), dst.Unmap(), body.Dst.Port, proto, process, body.Info.Direction == "inbound", body.Metadata.Role}, true
 }
 
 // sourceOf 发起方地址。未 connect 的 UDP 套接字在 agent 上看到的源地址是未指定地址
@@ -133,6 +137,13 @@ func eventLink(ev *ent.Event, own map[uuid.UUID][]netip.Addr, names map[uuid.UUI
 	var ownIPs []netip.Addr
 	if ev.AssetID != nil {
 		ownIPs = own[*ev.AssetID]
+	}
+	// 连接器按平台判定的端点角色记入站，未归属或没有发起地址的事件不推断依赖。
+	if ev.Source == "connector" {
+		if ev.AssetID == nil || !c.src.IsValid() || c.src.IsUnspecified() {
+			return linkKey{}, nil, false
+		}
+		c.inbound = c.assetRole == "destination"
 	}
 	// sensor 会话源地址不是纳管资产时归到目的端（公网打进网关的），发起方不是这台资产，按入站记
 	if ev.Source == "sensor" && ev.AssetID != nil && !slices.Contains(ownIPs, c.src) {

@@ -155,6 +155,7 @@ const skipWhenMoving = ` IF current_setting('openxdr.moving_rows', true) = 'on' 
 const releaseFunctions = `CREATE OR REPLACE FUNCTION openxdr_events_release() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
 ` + skipWhenMoving + ` IF to_regclass('temporal_matches') IS NOT NULL THEN DELETE FROM temporal_matches WHERE event_id = OLD.id; END IF;
+ IF OLD.source='connector' AND to_regclass('connector_event_alerts') IS NOT NULL THEN DELETE FROM connector_event_alerts WHERE event_id = OLD.id; END IF;
  IF to_regclass('temporal_candidates') IS NOT NULL THEN DELETE FROM temporal_candidates WHERE event_id = OLD.id; END IF;
  -- temporal_evaluation_gaps 不在这里删：它是诊断记录，按自身 created_at 的独立保留期
  -- 由 janitor 的 temporal.PruneGaps 清理（TEMPORAL_GAP_RETENTION_DAYS），与事件的生命
@@ -176,6 +177,7 @@ END $$`
 // derived 是原先 ON DELETE CASCADE 指向 events 的派生表及其事件列；退役分区时按同一清单清理。
 var derived = []struct{ table, column string }{
 	{"temporal_matches", "event_id"},
+	{"connector_event_alerts", "event_id"},
 	{"temporal_candidates", "event_id"},
 	// temporal_evaluation_gaps 不在派生清理清单里：诊断记录按自身 created_at 的独立保留期
 	// 由 temporal.PruneGaps 清理（TEMPORAL_GAP_RETENTION_DAYS），与事件是否仍在分区/热表
