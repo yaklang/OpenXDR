@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -15,6 +16,8 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 	"openxdr/server/ent"
+	"openxdr/server/ent/alert"
+	"openxdr/server/ent/event"
 	"openxdr/server/ent/group"
 	"openxdr/server/ent/integration"
 	"openxdr/server/ent/integrationgroup"
@@ -22,6 +25,7 @@ import (
 	"openxdr/server/ent/user"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/hostimport"
 	integrationapi "openxdr/server/internal/integration"
 )
@@ -86,6 +90,34 @@ func integrationID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, err == nil
 }
 
+// connectorGroupLocked 凡当前含 events:write、曾签发过该 scope 令牌或写过连接器事件/告警的集成，
+// 终身绑定原授权组；换组必须新建集成，防止重发或历史数据串组。
+func connectorGroupLocked(ctx context.Context, tx *ent.Tx, row *ent.Integration) (bool, error) {
+	if slices.Contains(row.Scopes, "events:write") {
+		return true, nil
+	}
+	tokens, err := tx.IntegrationToken.Query().Where(integrationtoken.IntegrationIDEQ(row.ID)).All(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, tok := range tokens {
+		if slices.Contains(tok.Scopes, "events:write") {
+			return true, nil
+		}
+	}
+	if ok, err := tx.Alert.Query().Where(alert.IntegrationIDEQ(row.ID)).Exist(ctx); err != nil || ok {
+		return ok, err
+	}
+	return tx.Event.Query().Where(
+		event.SourceEQ(connector.Source),
+		func(s *sql.Selector) {
+			s.Where(sql.P().Append(func(b *sql.Builder) {
+				b.WriteString("raw->'metadata'->>'observer' = ").Arg(row.ID.String())
+			}))
+		},
+	).Exist(ctx)
+}
+
 // Integrations 管理端只接受浏览器管理员，不与机器认证共享身份。
 // vault 为空表示没配 HOST_CREDENTIAL_KEY：集成 API 不可用，不签发 Token 也不建订阅。
 func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi.OutboundAllow) http.Handler {
@@ -138,9 +170,9 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		}
 		slices.SortFunc(body.GroupIDs, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 		body.GroupIDs = slices.Compact(body.GroupIDs)
-		// Suricata 告警按集成的唯一授权组归属，多组时无从判断写入哪个组
-		if (slices.Contains(body.Scopes, "suricata:write") || slices.Contains(body.Scopes, "flows:write")) && len(body.GroupIDs) != 1 {
-			integrationapi.Error(w, 400, "invalid_argument", "告警与流量写入须恰好授权一个组")
+		// Suricata、流量与通用事件写入按集成的唯一授权组归属，多组时无从判断写入哪个组
+		if (slices.Contains(body.Scopes, "suricata:write") || slices.Contains(body.Scopes, "flows:write") || slices.Contains(body.Scopes, "events:write")) && len(body.GroupIDs) != 1 {
+			integrationapi.Error(w, 400, "invalid_argument", "事件、告警与流量写入须恰好授权一个组")
 			return
 		}
 		tx, err := db.Tx(r.Context())
@@ -168,9 +200,29 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 			if !ok {
 				return
 			}
-			_, err = tx.Integration.Query().Where(integration.IDEQ(id)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(r.Context())
+			existing, err := tx.Integration.Query().Where(integration.IDEQ(id)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(r.Context())
 			if integrationFailure(w, err) {
 				return
+			}
+			oldGrants, err := tx.IntegrationGroup.Query().Where(integrationgroup.IntegrationIDEQ(id)).All(r.Context())
+			if integrationFailure(w, err) {
+				return
+			}
+			oldGroups := make([]uuid.UUID, 0, len(oldGrants))
+			for _, g := range oldGrants {
+				oldGroups = append(oldGroups, g.GroupID)
+			}
+			slices.SortFunc(oldGroups, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+			oldGroups = slices.Compact(oldGroups)
+			if !slices.Equal(oldGroups, body.GroupIDs) {
+				locked, lockErr := connectorGroupLocked(r.Context(), tx, existing)
+				if integrationFailure(w, lockErr) {
+					return
+				}
+				if locked {
+					integrationapi.Error(w, 409, "conflict", "写入事件的集成终身绑定单个组，不能更改授权组，请新建集成")
+					return
+				}
 			}
 			row, err = tx.Integration.UpdateOneID(id).SetName(body.Name).SetPurpose(body.Purpose).SetOwnerID(body.OwnerID).SetEnabled(body.Enabled).SetScopes(body.Scopes).SetResolutionEnabled(body.ResolutionEnabled).SetAllowedResolutions(body.AllowedResolutions).SetAllowMaliciousFalsePositive(body.AllowMaliciousFalsePositive).AddPermissionVersion(1).Save(r.Context())
 		}

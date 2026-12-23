@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"openxdr/server/internal/ingest"
@@ -11,6 +12,9 @@ import (
 
 const MaxBatchSize = 64
 const maxBatchBytes = 256 << 10
+
+// ErrPayloadTooLarge 单条事件信封编码后超过传输层单消息上限；在发布前预检并返回，避免半批提交或永久 503。
+var ErrPayloadTooLarge = errors.New("事件编码后超过队列单条消息上限")
 
 type batchProcessor interface {
 	ProcessBatch(context.Context, []ingest.Envelope) error
@@ -43,9 +47,24 @@ func PublishBatch(ctx context.Context, bus Bus, events []ingest.Envelope) error 
 
 func (b *JetStream) BatchSize() int { return b.batchSize }
 
+func (b *JetStream) singlePayloadLimit() int {
+	var maxPayload int64
+	if b.maxPayloadFn != nil {
+		maxPayload = b.maxPayloadFn()
+	} else if b.nc != nil {
+		maxPayload = b.nc.MaxPayload()
+	}
+	if limit := int(maxPayload) - 512; limit > 0 {
+		return limit
+	}
+	return maxBatchBytes
+}
+
 // PublishBatch 只合并相邻的同资产事件，数量和编码后字节均有上限。
+// 发送前先整批校验并预检单条编码大小，避免半批失败或客户端原样重试永远 503。
 // 旧节点退出前必须保持 batchSize=1；消费端始终同时接受单事件与批消息。
 func (b *JetStream) PublishBatch(ctx context.Context, events []ingest.Envelope) error {
+	singleLimit := b.singlePayloadLimit()
 	encoded := make([]json.RawMessage, len(events))
 	for i, e := range events {
 		if err := e.Validate(); err != nil {
@@ -55,9 +74,12 @@ func (b *JetStream) PublishBatch(ctx context.Context, events []ingest.Envelope) 
 		if err != nil {
 			return err
 		}
+		if len(raw) > singleLimit {
+			return fmt.Errorf("%w: 第 %d 条 %d 字节超过上限 %d", ErrPayloadTooLarge, i+1, len(raw), singleLimit)
+		}
 		encoded[i] = raw
 	}
-	limit := min(maxBatchBytes, int(b.nc.MaxPayload())-512)
+	limit := min(maxBatchBytes, singleLimit)
 	for start := 0; start < len(events); {
 		end, size := start+1, len(encoded[start])+2
 		for end < len(events) && end-start < b.batchSize && events[end].PartitionKey == events[start].PartitionKey && size+len(encoded[end])+1 <= limit {
@@ -65,9 +87,10 @@ func (b *JetStream) PublishBatch(ctx context.Context, events []ingest.Envelope) 
 			end++
 		}
 		if end-start == 1 {
-			if err := b.Publish(ctx, events[start]); err != nil {
+			if err := b.publishMessage(ctx, encoded[start], events[start].PartitionKey, events[start].ID.String()); err != nil {
 				return err
 			}
+			b.metrics.Published(events[start].Source)
 		} else {
 			body, err := json.Marshal(encoded[start:end])
 			if err != nil {

@@ -363,6 +363,137 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /events:
+    post:
+      operationId: postConnectorEvents
+      tags:
+      - events
+      security:
+      - BearerToken: []
+      summary: Ingest a batch of OCSF 1.10.0 connector events
+      description: |-
+        Requires `events:write` and an integration permanently bound to exactly one group.
+        Accepts newline-delimited JSON (NDJSON) containing 1 to 500 OCSF 1.10.0 records
+        (classes `2004`, `4001`, or `4003`), up to 1 MiB total body size and 64 KiB per line.
+        Validation is atomic across the batch: if any line fails validation, 400 is returned
+        with up to 50 line errors and no events are accepted.
+        Rate limiting is enforced per server node and per integration by event count
+        (`CONNECTOR_EVENTS_PER_MINUTE`, default 30000 events/minute). When a shared event queue
+        backs up beyond the protection threshold, connector writes are refused first with 429.
+        Disabled by default until `CONNECTOR_INGEST_ENABLED=true` (returns 503 `not_enabled` while off).
+      requestBody:
+        required: true
+        description: Newline-delimited JSON (NDJSON) batch of 1 to 500 OCSF 1.10.0 event objects (max 1 MiB total, max 64 KiB per line).
+        content:
+          application/x-ndjson:
+            schema:
+              $ref: '#/components/schemas/ConnectorEventRecord'
+      responses:
+        '202':
+          description: All events in the batch were durably accepted (enqueued to the event bus or committed directly in single-node mode). Returned in original 1-based line order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectorBatchResponse'
+        '400':
+          description: Batch or line validation failed. No events were accepted. When individual lines fail, `error.lines` lists up to 50 invalid lines.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectorValidationError'
+        '401':
+          description: Missing, invalid, revoked, or expired Bearer token, or disabled integration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Missing `events:write` scope or integration is not bound to exactly one group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Request body exceeds 1 MiB or an encoded event envelope exceeds the queue single-message size limit. No events were accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Per-node per-integration event rate limit exceeded (`rate_limited`) or shared queue backpressure active (`backpressure`). Respect `Retry-After` (seconds) and replay the unchanged batch.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Generic connector ingest is disabled (`not_enabled`), or queue/storage is temporarily unavailable (`unavailable`, a prefix of the batch may already have been stored—replay the exact original batch unchanged).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /events/{id}:
+    get:
+      operationId: getConnectorEvent
+      tags:
+      - events
+      security:
+      - BearerToken: []
+      summary: Query storage and alert status of a submitted connector event
+      description: |-
+        Requires `events:write` and returns the stored status of an event submitted by the
+        calling integration. Events owned by another integration, non-existent IDs, and events
+        that have not yet been persisted from the queue all return 404.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Deterministic event UUID returned by `POST /events`.
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Event has been persisted by this integration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectorEventStatus'
+        '401':
+          description: Missing, invalid, revoked, or expired Bearer token, or disabled integration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Missing `events:write` scope or integration is not bound to exactly one group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Event not found, not yet persisted, or owned by a different integration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Per-node integration read rate limit exceeded. Respect `Retry-After` (seconds).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Integration API or backing storage is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     BearerToken:
@@ -664,3 +795,149 @@ components:
           type: integer
           format: int64
         status: *id028
+    ConnectorEventRecord:
+      description: A single NDJSON line representing an accepted OCSF 1.10.0 event class (`2004`, `4001`, or `4003`).
+      oneOf:
+      - $ref: './connector/ocsf-1.10.0-detection-finding.schema.json'
+      - $ref: './connector/ocsf-1.10.0-network-activity.schema.json'
+      - $ref: './connector/ocsf-1.10.0-dns-activity.schema.json'
+    ConnectorEventAck:
+      type: object
+      additionalProperties: false
+      required:
+      - line
+      - id
+      - unmapped
+      properties:
+        line:
+          type: integer
+          minimum: 1
+          description: 1-based line number from the submitted NDJSON batch.
+        id:
+          type: string
+          format: uuid
+          description: Deterministic event UUID derived from integration ID, `metadata.uid`, event time, and exact raw line digest.
+        unmapped:
+          type: array
+          items:
+            type: string
+          description: Dot-delimited field paths retained under `unmapped` for storage only and excluded from detection.
+    ConnectorBatchResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - events
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConnectorEventAck'
+    ConnectorLineError:
+      type: object
+      additionalProperties: false
+      required:
+      - line
+      - message
+      properties:
+        line:
+          type: integer
+          minimum: 1
+          description: 1-based line number of the invalid NDJSON record.
+        field:
+          type: string
+          description: Failing field path, when applicable.
+        message:
+          type: string
+          description: Human-readable validation failure reason.
+    ConnectorValidationError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          - requestId
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            requestId:
+              type: string
+            lines:
+              type: array
+              maxItems: 50
+              description: Per-line validation errors (at most 50 entries returned).
+              items:
+                $ref: '#/components/schemas/ConnectorLineError'
+    ConnectorEventAlert:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - ruleId
+      - incidentId
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Alert UUID created or deduplicated by this event.
+        ruleId:
+          type: string
+          description: Rule identifier (`ext:<integrationId>:<analyticUid>` for direct connector findings, or matched Sigma/intel rule ID).
+        incidentId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Correlated incident UUID, or `null` if not yet correlated.
+    ConnectorEventStatus:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - status
+      - time
+      - classUid
+      - assetId
+      - assetRole
+      - alerts
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - stored
+          description: Always `stored` when returned with HTTP 200.
+        time:
+          type: string
+          format: date-time
+          description: Event timestamp (UTC).
+        classUid:
+          type: integer
+          enum:
+          - 2004
+          - 4001
+          - 4003
+        assetId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Attributed asset UUID within the integration's group, or `null` when unattributed.
+        assetRole:
+          type: string
+          enum:
+          - device
+          - source
+          - destination
+          nullable: true
+          description: Matched role used for attribution, or `null` when unattributed.
+        alerts:
+          type: array
+          description: Alerts produced by or deduplicated from this event.
+          items:
+            $ref: '#/components/schemas/ConnectorEventAlert'

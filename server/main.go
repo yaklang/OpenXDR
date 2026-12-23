@@ -50,6 +50,7 @@ import (
 	"openxdr/server/internal/cluster"
 	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/commandreview"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/containment"
 	"openxdr/server/internal/correlate"
 	"openxdr/server/internal/customrule"
@@ -424,7 +425,7 @@ func main() {
 		routes.Handle(p, api.GateDeception(deceptionStore, http.StatusNotFound, coreHandler))
 	}
 	routes.Handle("/", coreHandler)
-	mux := publicMux(auth.Middleware(client, routes), db, client, registry, enrollSvc, dists, events, webhook.Send, deceptionStore)
+	mux := publicMux(auth.Middleware(client, routes), db, client, registry, enrollSvc, dists, events, webhook.Send, deceptionStore, params)
 	// 经反向代理时还原客户端地址，登录退避与审计才按真人计
 	trustedProxies, err := realip.Parse(os.Getenv("TRUSTED_PROXIES"))
 	if err != nil {
@@ -1520,7 +1521,7 @@ func registerAIRoutes(ctx context.Context, routes *http.ServeMux, client *ent.Cl
 }
 
 // publicMux 外层路由：指标、健康检查与免登录的接入端点，其余交给需登录的 app。
-func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prometheus.Registry, enrollSvc *enroll.Service, dists enroll.Dists, events eventbus.Bus, notify func(ctx context.Context, title, body, path string) error, deceptionStore *decoy.Store) *http.ServeMux {
+func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prometheus.Registry, enrollSvc *enroll.Service, dists enroll.Dists, events eventbus.Bus, notify func(ctx context.Context, title, body, path string) error, deceptionStore *decoy.Store, params *runparam.Store) *http.ServeMux {
 	mux := http.NewServeMux()
 	// 集成 API 的闸门是控制台里由全局管理员启用的集成与签发的 Token，不再另设全局开关；
 	// 游标密钥由 HOST_CREDENTIAL_KEY 派生，没配主密钥时集成 API 返回 503
@@ -1538,6 +1539,21 @@ func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prome
 		},
 		Suricata: func(ctx context.Context, origin suricata.Origin, event suricata.Event) error {
 			return events.Publish(ctx, ingest.SuricataEnvelope(origin, event))
+		},
+		Events: func(ctx context.Context, origin connector.Origin, batch []connector.Event) error {
+			return integration.PublishConnectorEvents(ctx, events, ingest.ConnectorEnvelope, origin, batch)
+		},
+		ConnectorEnabled: func() bool {
+			return params != nil && params.Bool("CONNECTOR_INGEST_ENABLED")
+		},
+		ConnectorRateLimit: func() int {
+			if params == nil {
+				return integration.DefaultConnectorEventsPerMinute
+			}
+			return params.Int("CONNECTOR_EVENTS_PER_MINUTE")
+		},
+		ConnectorBacklog: func() (uint64, bool) {
+			return eventbus.MaxShardPending(events)
 		}}
 	mux.Handle("/api/integration/v1/", integrationAPI.Handler())
 	mux.Handle("/metrics", telemetry.Handler(registry))

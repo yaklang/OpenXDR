@@ -11,9 +11,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"openxdr/server/ent"
 	"openxdr/server/internal/auth"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/hostimport"
 	integrationapi "openxdr/server/internal/integration"
 	"openxdr/server/internal/testdb"
@@ -160,5 +162,106 @@ func TestOutboundAllowSettings(t *testing.T) {
 	locked.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), admin)))
 	if !strings.Contains(w.Body.String(), `"locked":true`) || !strings.Contains(w.Body.String(), "192.168.0.0/16") {
 		t.Fatal("锁定值未展示", w.Body.String())
+	}
+}
+
+// events:write 创建时须恰好一个组；带此 scope、签发过该 scope 令牌或写过连接器事件/告警的集成一律禁止改组。
+func TestConnectorIntegrationGroupImmutability(t *testing.T) {
+	ctx, db := testdb.New(t)
+	admin := db.User.Create().SetUsername("admin").SetPasswordHash("x").SetRole("admin").SaveX(ctx)
+	gA := db.Group.Create().SetName("A").SaveX(ctx)
+	gB := db.Group.Create().SetName("B").SaveX(ctx)
+	vault, err := hostimport.NewVault(base64.StdEncoding.EncodeToString([]byte(strings.Repeat("v", 32))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Integrations(db, vault, &integrationapi.OutboundAllow{DB: db})
+	call := func(method, path string, body any) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(body)
+		r := httptest.NewRequest(method, path, bytes.NewReader(b))
+		r = r.WithContext(auth.WithUser(r.Context(), admin))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	// 1. 创建时 0 组或 2 组均被 400 拒绝
+	for _, groups := range [][]uuid.UUID{{}, {gA.ID, gB.ID}} {
+		w := call("POST", "/api/system-integrations", integrationInput{
+			Name: "zeek", Purpose: "ingest", OwnerID: admin.ID, Enabled: true,
+			Scopes: []string{"events:write"}, GroupIDs: groups,
+		})
+		if w.Code != 400 {
+			t.Fatalf("events:write 绑定 %d 个组应 400，实际 %d %s", len(groups), w.Code, w.Body.String())
+		}
+	}
+
+	// 2. 绑定恰好 1 组创建成功
+	base := integrationInput{
+		Name: "zeek", Purpose: "ingest", OwnerID: admin.ID, Enabled: true,
+		Scopes: []string{"events:write"}, GroupIDs: []uuid.UUID{gA.ID},
+	}
+	w := call("POST", "/api/system-integrations", base)
+	if w.Code != 201 {
+		t.Fatalf("合法创建应 201: %d %s", w.Code, w.Body.String())
+	}
+	var created integrationRow
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	putPath := "/api/system-integrations/" + created.ID.String()
+
+	// 3. 不改组更新名称/启用态允许
+	base.Name = "zeek-prod"
+	if w := call("PUT", putPath, base); w.Code != 200 {
+		t.Fatalf("同组更新名称应 200: %d %s", w.Code, w.Body.String())
+	}
+
+	// 4. 带 events:write 尝试换组 -> 409；同时移除 events:write 并换组 -> 同样 409
+	changeGroup := base
+	changeGroup.GroupIDs = []uuid.UUID{gB.ID}
+	if w := call("PUT", putPath, changeGroup); w.Code != 409 {
+		t.Fatalf("带 events:write 换组应 409: %d %s", w.Code, w.Body.String())
+	}
+	dropAndChange := changeGroup
+	dropAndChange.Scopes = []string{"assets:read"}
+	if w := call("PUT", putPath, dropAndChange); w.Code != 409 {
+		t.Fatalf("移除 events:write 同时换组应 409: %d %s", w.Code, w.Body.String())
+	}
+
+	// 5. 先签过 events:write 令牌，即使不改组地移除了 events:write，后续再改组依然 409
+	if w := call("POST", putPath+"/tokens", map[string]any{"days": 30, "scopes": []string{"events:write"}}); w.Code != 201 {
+		t.Fatalf("签发令牌应 201: %d %s", w.Code, w.Body.String())
+	}
+	dropOnly := base
+	dropOnly.Scopes = []string{"assets:read"}
+	if w := call("PUT", putPath, dropOnly); w.Code != 200 {
+		t.Fatalf("仅移除 scope 不改组应 200: %d %s", w.Code, w.Body.String())
+	}
+	dropOnly.GroupIDs = []uuid.UUID{gB.ID}
+	if w := call("PUT", putPath, dropOnly); w.Code != 409 {
+		t.Fatalf("曾签发 events:write 令牌的集成改组应 409: %d %s", w.Code, w.Body.String())
+	}
+
+	// 6. 写过连接器事件（即便当前没有 events:write scope 与令牌）也禁止改组
+	writer := db.Integration.Create().SetName("written").SetPurpose("test").SetOwnerID(admin.ID).SetEnabled(true).SetScopes([]string{"assets:read"}).SaveX(ctx)
+	db.IntegrationGroup.Create().SetIntegrationID(writer.ID).SetGroupID(gA.ID).SaveX(ctx)
+	rawEv, _ := json.Marshal(map[string]any{"metadata": map[string]any{"observer": writer.ID.String(), "group_id": gA.ID.String()}})
+	db.Event.Create().SetTs(time.Now().UTC()).SetClassUID(4001).SetSource(connector.Source).SetRaw(rawEv).SaveX(ctx)
+	if w := call("PUT", "/api/system-integrations/"+writer.ID.String(), integrationInput{
+		Name: "written", Purpose: "test", OwnerID: admin.ID, Enabled: true,
+		Scopes: []string{"assets:read"}, GroupIDs: []uuid.UUID{gB.ID},
+	}); w.Code != 409 {
+		t.Fatalf("写过事件的集成改组应 409: %d %s", w.Code, w.Body.String())
+	}
+
+	// 7. 普通未带 events:write 且未写过事件的集成允许正常改组
+	plain := db.Integration.Create().SetName("reader").SetPurpose("test").SetOwnerID(admin.ID).SetEnabled(true).SetScopes([]string{"assets:read"}).SaveX(ctx)
+	db.IntegrationGroup.Create().SetIntegrationID(plain.ID).SetGroupID(gA.ID).SaveX(ctx)
+	if w := call("PUT", "/api/system-integrations/"+plain.ID.String(), integrationInput{
+		Name: "reader", Purpose: "test", OwnerID: admin.ID, Enabled: true,
+		Scopes: []string{"assets:read"}, GroupIDs: []uuid.UUID{gB.ID},
+	}); w.Code != 200 {
+		t.Fatalf("普通只读集成改组应 200: %d %s", w.Code, w.Body.String())
 	}
 }
