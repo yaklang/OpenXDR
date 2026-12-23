@@ -157,3 +157,32 @@ func TestConnectorDoesNotBridgeHosts(t *testing.T) {
 		t.Fatal("连接器报来的会话把两台主机串进了同一个 incident")
 	}
 }
+
+// 连接器告警并入第一方事件只算普通新证据：换规则名、抬级别都不触发立即重研判，也不替事件续期
+func TestConnectorCannotRushOrHoldOwnIncident(t *testing.T) {
+	f := newConnectorFixture(t)
+	g := f.db.Group.Create().SetName("g").SaveX(f.ctx)
+	host := f.db.Asset.Create().SetHostname("web").SetGroupID(g.ID).SaveX(f.ctx)
+	integration := uuid.New()
+	own := f.db.Alert.Create().SetTs(f.now.Add(-12 * time.Minute)).SetAssetID(host.ID).SetRuleID("own").SetSeverity(2).SaveX(f.ctx)
+	f.run()
+	inc := f.incident(own)
+	f.db.Incident.UpdateOne(inc).SetStatus("triaged").SetTriagedAt(f.now.Add(-11 * time.Minute)).ClearEvidenceAt().ClearUrgentAt().
+		SetAiVerdict(json.RawMessage(`{"verdict":"suspicious"}`)).ExecX(f.ctx)
+	joined := f.add(integration, g.ID, &host.ID, "", "ext:a:1", "", 8*time.Minute)
+	f.run()
+	if got := f.incident(joined); got.ID != inc.ID || got.EvidenceAt == nil || got.UrgentAt != nil {
+		t.Fatalf("应并入、记新证据、不算紧急：%+v", got)
+	}
+	// 距第一方告警已超过窗口，中间只有连接器告警：另开事件。分两次跑覆盖批内与查库两条路径
+	late := f.add(integration, g.ID, &host.ID, "", "ext:a:2", "", 5*time.Minute)
+	f.run()
+	if got := f.incident(late); got.ID == inc.ID {
+		t.Fatal("连接器告警不应替第一方事件续期")
+	}
+	next := f.add(integration, g.ID, &host.ID, "", "ext:a:3", "", time.Minute)
+	f.run()
+	if f.incident(next).ID != f.incident(late).ID {
+		t.Fatal("只含连接器告警的事件应照常续期")
+	}
+}

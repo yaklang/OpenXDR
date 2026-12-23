@@ -26,7 +26,7 @@ groups:
         annotations:
           summary: JetStream 事件流有 {{ $value }} 个副本不同步，再坏一个节点就会失去多数、入队全停
       - alert: OpenXDRPipelineFailures
-        expr: sum(rate(openxdr_pipeline_failures_total[5m])) > 0
+        expr: sum(rate(openxdr_pipeline_failures_total{stage!="connector_intel_truncated"}[5m])) > 0
         for: 2m
         labels: {severity: warning}
         annotations:

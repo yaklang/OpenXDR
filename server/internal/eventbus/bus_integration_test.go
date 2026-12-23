@@ -137,3 +137,55 @@ func TestJetStreamMonitorSample(t *testing.T) {
 		t.Fatalf("真实 JetStream 采样错误: %+v", m)
 	}
 }
+
+type countProcessor struct{ seen atomic.Int32 }
+
+func (p *countProcessor) Process(context.Context, ingest.Envelope) error { p.seen.Add(1); return nil }
+
+// 建消费者的节点正常退出，另一个节点照常消费；消费者被旧版节点删掉或重建成别的投递主题，采样时重新订阅
+func TestConsumerOutlivesItsCreator(t *testing.T) {
+	url, ctx := isolatedNATS(t), context.Background()
+	open := func(name string) (*JetStream, *countProcessor) {
+		p := &countProcessor{}
+		bus, err := NewJetStream(url, name, 1, 1, 1<<30, 0, p, testMetrics{}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { bus.Close() })
+		return bus, p
+	}
+	first, _ := open("first")
+	second, p := open("second")
+	n := 0
+	receives := func(when string) {
+		t.Helper()
+		n++
+		want := p.seen.Load() + 1
+		if err := second.Publish(ctx, batchEvent("host", n)); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(5 * time.Second); p.seen.Load() < want; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s后不再收到事件", when)
+			}
+		}
+	}
+	first.Close()
+	receives("创建者退出")
+
+	if err := second.js.DeleteConsumer(streamName, "ingest-00"); err != nil {
+		t.Fatal(err)
+	}
+	second.sampleLane(ctx, "00")
+	receives("消费者被删")
+
+	if err := second.js.DeleteConsumer(streamName, "ingest-00"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.js.AddConsumer(streamName, &nats.ConsumerConfig{Durable: "ingest-00", FilterSubject: "openxdr.events.00",
+		DeliverSubject: "old.inbox", DeliverGroup: "ingest-00", AckPolicy: nats.AckExplicitPolicy, MaxAckPending: 1}); err != nil {
+		t.Fatal(err)
+	}
+	second.sampleLane(ctx, "00")
+	receives("消费者换了投递主题")
+}

@@ -146,7 +146,20 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 	byPeer := map[uuid.UUID][]peerCandidate{}
 	var owners map[string]*ent.Asset
 	known := e.ruleCache(automation.KnownCritical)
-	renews := func(a *ent.Alert) bool { return a.Severity >= 3 || known(a.RuleID) }
+	// 连接器告警撑不长第一方的 incident：否则它不断续期，就能一直挂在上面反复引发重研判
+	own := map[uuid.UUID]bool{}
+	renews := func(a *ent.Alert, incID uuid.UUID) bool {
+		if a.Severity < 3 && !known(a.RuleID) {
+			return false
+		}
+		if a.IntegrationID == nil {
+			return true
+		}
+		if _, ok := own[incID]; !ok {
+			own[incID] = e.hasOwn(ctx, incID)
+		}
+		return !own[incID]
+	}
 	graphs := map[uuid.UUID]*Graph{}
 	created := map[uuid.UUID]bool{}
 	assign := map[uuid.UUID][]uuid.UUID{}
@@ -255,7 +268,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 			if w.incident == nil || w.incident.ID != inc.ID {
 				w = window{incident: inc}
 			}
-			if fresh || renews(al) {
+			if fresh || renews(al, inc.ID) {
 				w.anchor = al.Ts
 			}
 			windows[bucket] = w
@@ -271,11 +284,12 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 		// 高危例外规则仍按实体认：同一实体同一规则又来一次不算，换了实体（新命令行、新域名）要重新定性。
 		// 升级类证据不等冷却：级别升高，或这个 incident 里头一回出现的高危例外规则（情报命中、拿凭据、抹痕迹、
 		// 关防护、搞破坏，与可信来源的高危例外同一口径）。同一条高危规则再来只按普通新证据冷却，免得它自己成风暴。
+		// 连接器告警不算升级类：换个规则名、抬个级别都由对方说了算，不能靠它绕过冷却。
 		// 还没研判过的照样记：首次研判可能正在进行，完成时据此知道有没看过的证据
 		seenKey := inc.ID.String() + "|" + entity
 		ruleKey := inc.ID.String() + "|" + originRule(al)
 		if escalated || crit(al.RuleID) && !ruleIn[ruleKey] && !e.ruleIn(ctx, inc.ID, al) {
-			urgent[inc.ID] = true
+			urgent[inc.ID] = urgent[inc.ID] || al.IntegrationID == nil
 			evidence[inc.ID] = true
 		}
 		ruleIn[ruleKey] = true
@@ -387,6 +401,12 @@ func (e *Engine) ruleCache(judge func(string, []*sigma.Rule) bool) func(ruleID s
 		}
 		return c
 	}
+}
+
+// hasOwn incident 里有没有第一方告警；查不了按有算，宁可另开一个也不替它续期
+func (e *Engine) hasOwn(ctx context.Context, incID uuid.UUID) bool {
+	ok, err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(incID), alert.IntegrationIDIsNil()).Exist(ctx)
+	return ok || err != nil
 }
 
 // ruleIn incident 里是否已有这条规则的告警；查不了按没有算，宁可多研判一次也不把高危压进冷却

@@ -66,6 +66,10 @@ func TestConnectorBurstKey(t *testing.T) {
 	if m := connectorMessage(t, n, "暴力破解 @ db", external("暴力破解"), alertSpec{"own-rule", "", 3, nil}); m.key() != "第一方规则" {
 		t.Errorf("混合事件应按第一方规则名合并：%q", m.key())
 	}
+	// 连接器流量碰上更高级的内置规则，标题随之变成那条规则：仍按第一方规则合并，不压住它在别处的通知
+	if m := connectorMessage(t, n, "高危规则 @ db", alertSpec{"high", "", 5, &in.ID}, alertSpec{"own-rule", "", 3, nil}); m.key() != "第一方规则" {
+		t.Errorf("标题被连接器抬走时不应占用那条规则的窗口：%q", m.key())
+	}
 	for key := range n.bursts {
 		if strings.Contains(key, "暴力破解") || !strings.Contains(key, "外部产品") {
 			t.Errorf("合并键不应含外部标题：%q", key)

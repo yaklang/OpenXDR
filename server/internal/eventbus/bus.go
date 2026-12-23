@@ -101,7 +101,9 @@ type JetStream struct {
 	shards          int
 	replicas        int
 	metrics         Metrics
-	subs            []*nats.Subscription
+	processor       Processor
+	mu              sync.Mutex // 保护 subs：采样发现消费者没了会重新订阅
+	subs            map[string]*nats.Subscription
 	monitorEnd      chan struct{}
 	retry           natsretry.Policy
 	batchSize       int
@@ -169,51 +171,85 @@ func NewJetStream(url, instance string, shards, replicas int, maxBytes int64, ma
 		nc.Close()
 		return nil, err
 	}
-	b := &JetStream{nc: nc, js: js, shards: shards, replicas: replicas, metrics: metrics, monitorEnd: make(chan struct{}), retry: natsretry.Default, batchSize: batchSize}
-	for _, shard := range Lanes(shards) {
-		metrics.SetQueueSampleTimestamp(shard, 0)
-		subject := "openxdr.events." + shard
-		durable := "ingest-" + shard
-		sub, err := js.QueueSubscribe(subject, durable, func(msg *nats.Msg) {
-			events, decodeErr := decodeMessage(msg.Data)
-			if decodeErr != nil {
-				metrics.Failed("decode")
-				_ = msg.Term()
-				return
-			}
-			connectorBatch := shard == connectorLane && len(events) > 1
-			if connectorBatch {
-				done := make(chan struct{})
-				defer close(done)
-				go keepPending(msg, done)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
-			err := processMessage(ctx, processor, events)
-			timedOut := err != nil && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded)
-			if poison(err) || connectorBatch && timedOut {
-				if connectorBatch {
-					// 原批次的截止时间不能沿用，每条各有自己的处理预算。
-					ctx = context.Background()
-				}
-				err = dropPoison(ctx, processor, events, metrics)
-			}
-			cancel()
-			if err != nil {
-				slog.Error("队列事件处理失败", "event", events[0].ID, "batch_size", len(events), "err", err)
-				_ = msg.NakWithDelay(time.Second)
-				return
-			}
-			_ = msg.Ack()
-		}, nats.BindStream(streamName), nats.Durable(durable), nats.ManualAck(),
-			nats.AckExplicit(), nats.MaxAckPending(1), nats.DeliverAll())
-		if err != nil {
+	b := &JetStream{nc: nc, js: js, shards: shards, replicas: replicas, metrics: metrics, monitorEnd: make(chan struct{}), retry: natsretry.Default, batchSize: batchSize, processor: processor, subs: map[string]*nats.Subscription{}}
+	for _, lane := range Lanes(shards) {
+		metrics.SetQueueSampleTimestamp(lane, 0)
+		if err := b.subscribe(lane); err != nil {
 			b.Close()
-			return nil, fmt.Errorf("创建分片消费者 %s: %w", shard, err)
+			return nil, fmt.Errorf("创建分片消费者 %s: %w", lane, err)
 		}
-		b.subs = append(b.subs, sub)
 	}
 	go b.monitor()
 	return b, nil
+}
+
+// subscribe 绑定一条通道的消费者，没有就先建。不能让 QueueSubscribe 顺手建：由客户端库建的消费者，
+// 建它的节点一正常退出就被库删掉，别的节点从此收不到，看上去却一切正常。
+func (b *JetStream) subscribe(lane string) error {
+	durable := "ingest-" + lane
+	var createErr error
+	if _, err := b.js.ConsumerInfo(streamName, durable); errors.Is(err, nats.ErrConsumerNotFound) {
+		_, createErr = b.js.AddConsumer(streamName, &nats.ConsumerConfig{
+			Durable: durable, FilterSubject: "openxdr.events." + lane,
+			DeliverSubject: "openxdr.deliver." + lane, DeliverGroup: durable,
+			DeliverPolicy: nats.DeliverAllPolicy, AckPolicy: nats.AckExplicitPolicy, MaxAckPending: 1,
+		})
+	}
+	// 别的节点可能抢先建好，能绑上就不算失败
+	sub, err := b.js.QueueSubscribe("openxdr.events."+lane, durable, func(msg *nats.Msg) { b.consume(lane, msg) },
+		nats.Bind(streamName, durable), nats.ManualAck())
+	if err != nil {
+		return errors.Join(createErr, err)
+	}
+	b.mu.Lock()
+	old := b.subs[lane]
+	b.subs[lane] = sub
+	b.mu.Unlock()
+	if old != nil {
+		_ = old.Drain()
+	}
+	return nil
+}
+
+// detached 本节点的订阅已收不到这条通道：消费者没了，或被重建后换了投递主题。
+// 旧版节点退出时会删掉它建的消费者，滚动升级期间会遇到
+func (b *JetStream) detached(lane string, info *nats.ConsumerInfo, err error) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sub := b.subs[lane]
+	return sub != nil && (errors.Is(err, nats.ErrConsumerNotFound) || err == nil && info.Config.DeliverSubject != sub.Subject)
+}
+
+func (b *JetStream) consume(lane string, msg *nats.Msg) {
+	events, decodeErr := decodeMessage(msg.Data)
+	if decodeErr != nil {
+		b.metrics.Failed("decode")
+		_ = msg.Term()
+		return
+	}
+	connectorBatch := lane == connectorLane && len(events) > 1
+	if connectorBatch {
+		done := make(chan struct{})
+		defer close(done)
+		go keepPending(msg, done)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+	err := processMessage(ctx, b.processor, events)
+	timedOut := err != nil && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded)
+	if poison(err) || connectorBatch && timedOut {
+		if connectorBatch {
+			// 原批次的截止时间不能沿用，每条各有自己的处理预算。
+			ctx = context.Background()
+		}
+		err = dropPoison(ctx, b.processor, events, b.metrics)
+	}
+	cancel()
+	if err != nil {
+		slog.Error("队列事件处理失败", "event", events[0].ID, "batch_size", len(events), "err", err)
+		_ = msg.NakWithDelay(time.Second)
+		return
+	}
+	_ = msg.Ack()
 }
 
 // 拆批重做可能超过 JetStream 的默认确认期限，处理期间续期以免并发重投。
@@ -372,6 +408,8 @@ func notStored(err error) bool {
 }
 
 func (b *JetStream) Ready() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if !b.nc.IsConnected() || len(b.subs) != len(Lanes(b.shards)) {
 		return false
 	}
@@ -389,9 +427,7 @@ func (b *JetStream) Close() error {
 	default:
 		close(b.monitorEnd)
 	}
-	for _, sub := range b.subs {
-		_ = sub.Drain()
-	}
+	// 连接排空时一并排空全部订阅
 	_ = b.nc.Drain()
 	// Drain 为异步调用，阻塞等待在途分片回调与 Ack 排空完成（上限 10 秒），避免 DB 先于消费者关闭
 	deadline := time.Now().Add(10 * time.Second)
@@ -435,6 +471,10 @@ func (b *JetStream) sampleQueue(ctx context.Context) {
 
 func (b *JetStream) sampleLane(ctx context.Context, shard string) {
 	info, err := b.js.ConsumerInfo(streamName, "ingest-"+shard, nats.Context(ctx))
+	if b.detached(shard, info, err) {
+		slog.Warn("队列消费者已被删除或重建，重新订阅", "shard", shard, "err", b.subscribe(shard))
+		return
+	}
 	if err != nil {
 		return
 	}

@@ -325,10 +325,9 @@ func (e *Engine) externalTurn(ctx context.Context, now time.Time) ([]*ent.Incide
 			return nil, nil
 		}
 		used, err := e.DB.TriageRun.Query().Where(triagerun.StartedAtGT(now.Add(-time.Hour)), func(s *sql.Selector) {
-			t := sql.Table(incident.Table)
-			only := sql.Select(t.C(incident.FieldID)).From(t)
-			review.ExternalOnly()(only)
-			s.Where(sql.In(s.C(triagerun.FieldIncidentID), only))
+			// 与 review.ExternalOnly 同一口径，直接按 incident_id 查告警，不扫 incidents
+			s.Where(sql.ExprP(fmt.Sprintf(`EXISTS (SELECT 1 FROM alerts a WHERE a.incident_id = %[1]s AND a.integration_id IS NOT NULL)
+AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.incident_id = %[1]s AND a.integration_id IS NULL)`, s.C(triagerun.FieldIncidentID))))
 		}).Count(ctx)
 		if err != nil || used >= limit {
 			return nil, err

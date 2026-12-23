@@ -106,7 +106,7 @@ func eventText(path, value string) predicate.Alert {
 
 // findWindow 同一归属桶时间窗内的 open/triaged incident。窗口锚点是有意义的告警（renews）或 incident 的第一条告警，
 // 从最近的告警往前找第一个锚点；低危重复照常并入、不续期。高危告警跳过 AI 已判良性的 incident
-func (e *Engine) findWindow(ctx context.Context, al *ent.Alert, high bool, renews func(*ent.Alert) bool) (*ent.Incident, error) {
+func (e *Engine) findWindow(ctx context.Context, al *ent.Alert, high bool, renews func(*ent.Alert, uuid.UUID) bool) (*ent.Incident, error) {
 	since := al.Ts.Add(-e.Window)
 	rows, err := e.DB.Alert.Query().
 		Where(
@@ -129,7 +129,7 @@ func (e *Engine) findWindow(ctx context.Context, al *ent.Alert, high bool, renew
 		if high && benign(inc) {
 			continue
 		}
-		if renews(r) {
+		if renews(r, inc.ID) {
 			return inc, nil
 		}
 		s, ok := started[inc.ID]

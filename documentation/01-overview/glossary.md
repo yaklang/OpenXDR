@@ -30,8 +30,8 @@
 
 | 术语 | 英文 / 代码标识 | 一句话定义 | 源码与详情 |
 |---|---|---|---|
-| 研判 | triage | 对 incident 做两阶段 AI 定性：快研判落盘并通知，高危/恶意可选异步深度增强；产出 `incidents.ai_verdict` 并推进状态到 `triaged` | `server/internal/triage/engine.go:145`、`:385`，[triage.md](../03-detection/triage.md) |
-| 研判结论 | Verdict | `ai_verdict` JSON 中的 `verdict` 字段，取值仅 `malicious` / `suspicious` / `benign`，另含 `confidence`（0–100）、`summary` 等；校验失败按无效处理 | `server/internal/triage/engine.go:642`、`:694` |
+| 研判 | triage | 对 incident 做两阶段 AI 定性：快研判落盘并通知，高危/恶意可选异步深度增强；产出 `incidents.ai_verdict` 并推进状态到 `triaged` | `server/internal/triage/engine.go:145`、`:384`，[triage.md](../03-detection/triage.md) |
+| 研判结论 | Verdict | `ai_verdict` JSON 中的 `verdict` 字段，取值仅 `malicious` / `suspicious` / `benign`，另含 `confidence`（0–100）、`summary` 等；校验失败按无效处理 | `server/internal/triage/engine.go:641`、`:693` |
 | 结论修订 | VerdictRevision | 每次研判/重研判/增强/追问修订追加一条递增 `revision_no` 的不可变快照，生成与上一版的变更摘要 | `server/internal/triage/revisions.go:38`、`server/ent/schema/verdictrevision.go:20` |
 | 证据完整度门控 | evidence gate | 研判出厂前用原生 Solaris `CompletionGate` 零污染核验依据，失败按 Fail-Closed 降级为 `suspicious`；开关 `TRIAGE_COMPLETION_GATE` 默认 `true` | `server/internal/triage/settle_gate.go:53`、`server/main.go:925` |
 | 对抗复核 | adversarial check | 高影响结论在全新干净上下文中由独立复核员复核，不确认即降级为 `suspicious`；开关 `TRIAGE_ADVERSARIAL_CHECK` 默认 `true` | `server/internal/triage/adversarial.go:55`、`:114`、`server/main.go:927` |
@@ -86,8 +86,8 @@
 |---|---|---|---|
 | 单活任务 | cluster.RunLeader | 基于 PostgreSQL advisory lock（`pg_try_advisory_lock`）的集群任务租约，每节点每任务占一条连接；`server/main.go` 共 35 处调用 | `server/internal/cluster/leader.go:38`、`:46`、`server/main.go:445`，[runtime.md](runtime.md) |
 | 事件信封 | Envelope | 队列中的唯一事件契约，含 `id`、`partition_key`、`class_uid`、`source`、`asset_id`、`raw` 等；接入节点只归一化与归属，检测节点消费 | `server/internal/ingest/envelope.go:20`、`:63`，[runtime.md](runtime.md) |
-| 分片键 | partition_key | 按资产/来源归桶的稳定字符串，决定 JetStream 分片（默认 `QUEUE_SHARDS=32`；连接器事件走独立通道，不按它分片）与告警去重指纹前缀 | `server/internal/ingest/envelope.go:24`、`server/internal/eventbus/bus.go:476-481`、`server/main.go:1127` |
-| 队列 | eventbus / JetStream | 未配 `NATS_URL` 走进程内 `Direct`；配了走 JetStream 流 `OPENXDR_EVENTS`，按 `partition_key` 分片、durable 消费者 `ingest-NN`；连接器事件独占 `ingest-connector` | `server/internal/eventbus/bus.go:83`、`:113`、`:174`，[cluster.md](../07-platform/cluster.md) |
+| 分片键 | partition_key | 按资产/来源归桶的稳定字符串，决定 JetStream 分片（默认 `QUEUE_SHARDS=32`；连接器事件走独立通道，不按它分片）与告警去重指纹前缀 | `server/internal/ingest/envelope.go:24`、`server/internal/eventbus/bus.go:516-521`、`server/main.go:1127` |
+| 队列 | eventbus / JetStream | 未配 `NATS_URL` 走进程内 `Direct`；配了走 JetStream 流 `OPENXDR_EVENTS`，按 `partition_key` 分片、durable 消费者 `ingest-NN`；连接器事件独占 `ingest-connector` | `server/internal/eventbus/bus.go:83`、`:115`、`:188`，[cluster.md](../07-platform/cluster.md) |
 | 事件分区 | partition | `events` 按 `ts` 日分区，`eventpart` 负责建表、预建、退役与在线迁移 | `server/internal/eventpart/schema.go:59`、`server/internal/eventpart/maintain.go:39`，[partitioning.md](../07-platform/partitioning.md) |
 | 冷归档 | eventarchive | 将过期事件编码为自校验冷块（Magic `OXDRARC1`、FormatV1）并支持读取、切换与恢复；读/重传判重各有开关 | `server/internal/eventarchive/chunk.go:29`、`:31`，[archive.md](../07-platform/archive.md) |
 | trgm 检索 | eventsearch | 关键词检索统一口径：`pg_trgm` 索引 `events_search_trgm` 只索引标量值并排除 UUID/长十六进制串，控制台与研判工具共用 | `server/internal/eventsearch/eventsearch.go:45`，[partitioning.md](../07-platform/partitioning.md) |

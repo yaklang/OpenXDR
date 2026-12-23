@@ -2065,6 +2065,11 @@ var (
 				Unique:  false,
 				Columns: []*schema.Column{TriageRunsColumns[6], TriageRunsColumns[2]},
 			},
+			{
+				Name:    "triagerun_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{TriageRunsColumns[2]},
+			},
 		},
 	}
 	// TrustedSourcesColumns holds the columns for the "trusted_sources" table.

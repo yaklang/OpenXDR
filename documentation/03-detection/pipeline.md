@@ -113,17 +113,17 @@
 ### events.Publish 与信封
 
 - `Direct.Publish` 同步调用 `Processor.Process`，失败计 `publish` 失败并返回（`server/internal/eventbus/bus.go:87-94`）。
-- `JetStream.Publish` 序列化后按 `partition_key` 选分片发布，消息头 `Nats-Msg-Id` 设事件 ID（`server/internal/eventbus/bus.go:264-289`）。
+- `JetStream.Publish` 序列化后按 `partition_key` 选分片发布，消息头 `Nats-Msg-Id` 设事件 ID（`server/internal/eventbus/bus.go:300-325`）。
 - `Validate` 额外要求：流量信封必须带可信 `Flow` 来源（group/observer/received），非流量事件不得携带；Suricata 同理（`server/internal/ingest/envelope.go:40-59`）。
 
 ## 队列、批处理、幂等与失败重试
 
 ### JetStream 与直连
 
-- `NATS_URL` 为空时使用 `eventbus.NewDirect` 单机直连（`server/main.go:1118-1125`）；配置后建 JetStream stream `OPENXDR_EVENTS`（WorkQueuePolicy、FileStorage、`DiscardNew`），按 `QUEUE_SHARDS` 建队列消费者 `ingest-<shard>`（`server/internal/eventbus/bus.go:24-33`、`server/internal/eventbus/bus.go:144-214`）。
-- 参数约束：`QUEUE_BATCH_SIZE` 1..64，`QUEUE_SHARDS` 1..256，`QUEUE_REPLICAS` 1..5，`QUEUE_MAX_BYTES_GB` > 0，`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理事件不能按时间过期）；分片数与既有 stream 描述不一致、或试图在线缩小容量时拒绝启动（`server/internal/eventbus/bus.go:113-171`）。
-- 分片映射为 FNV-32a 取模（`server/internal/eventbus/bus.go:483-487`）；消费者 `MaxAckPending(1)`，每分片串行处理（`server/internal/eventbus/bus.go:207-208`）。消费者上下文 30 秒超时（`server/internal/eventbus/bus.go:190`）。
-- 通用连接器事件不进分片，单独走主题 `openxdr.events.connector` 与消费者 `ingest-connector`，全集群串行（`server/internal/eventbus/bus.go:467-481`）。批处理超时后按原顺序逐条重做，每条有独立的 30 秒时限。单条超时或数据库故障仍按整批重投，不设投递次数上限（`server/internal/eventbus/bus.go:184-206`、`server/internal/eventbus/bus.go:242-262`）。
+- `NATS_URL` 为空时使用 `eventbus.NewDirect` 单机直连（`server/main.go:1118-1125`）；配置后建 JetStream stream `OPENXDR_EVENTS`（WorkQueuePolicy、FileStorage、`DiscardNew`），按 `QUEUE_SHARDS` 建队列消费者 `ingest-<shard>`（`server/internal/eventbus/bus.go:24-33`、`server/internal/eventbus/bus.go:146-181`）。
+- 参数约束：`QUEUE_BATCH_SIZE` 1..64，`QUEUE_SHARDS` 1..256，`QUEUE_REPLICAS` 1..5，`QUEUE_MAX_BYTES_GB` > 0，`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理事件不能按时间过期）；分片数与既有 stream 描述不一致、或试图在线缩小容量时拒绝启动（`server/internal/eventbus/bus.go:115-173`）。
+- 分片映射为 FNV-32a 取模（`server/internal/eventbus/bus.go:523-527`）；消费者 `MaxAckPending(1)`，每分片串行处理（`server/internal/eventbus/bus.go:188-213`）。消费者上下文 30 秒超时（`server/internal/eventbus/bus.go:236`）。
+- 通用连接器事件不进分片，单独走主题 `openxdr.events.connector` 与消费者 `ingest-connector`，全集群串行（`server/internal/eventbus/bus.go:507-521`）。批处理超时后按原顺序逐条重做，每条有独立的 30 秒时限。单条超时或数据库故障仍按整批重投，不设投递次数上限（`server/internal/eventbus/bus.go:230-252`、`server/internal/eventbus/bus.go:278-298`）。
 
 ### 批处理
 
@@ -135,13 +135,13 @@
 ### 幂等、毒消息与重试
 
 - **幂等**：`events` 主键（分区表为 `(id, ts)`）由稳定 ID 保证；`INSERT ... ON CONFLICT DO NOTHING` 命中即跳过后续检测（`server/internal/ingest/processor.go:248-260`）。冷归档切走分区后，`EVENT_ARCHIVE_DEDUP=1` 启用 `archivedBefore` 先查后插判重（`server/internal/ingest/processor.go:224-246`、`server/main.go:1097-1117`），详见 [冷归档](../07-platform/archive.md)。
-- **毒消息**：`ingest.ErrInvalid` 和 SQLSTATE 22 类（如 jsonb 拒收 NUL 的 22P05）视为数据本身非法；整批失败时 `dropPoison` 逐条重做，好的照常入库、坏的丢弃并记 `poison` 指标，避免无限 Nak 卡死 `MaxAckPending(1)` 的分片（`server/internal/eventbus/bus.go:233-262`）。sensor 在入队前清洗 NUL 与凭据，StableID 也基于清洗后的 raw（`server/internal/grpcsvc/sensor.go:123-131`）；agent 的 `Raw` 经 `sanitizeRawJSON` 清洗，但 StableID 用清洗前的 raw（`server/internal/grpcsvc/agent.go:330-338`）；syslog 只对 `Content` 做凭据脱敏，StableID 基于脱敏后的 `Content`（`server/internal/syslog/server.go:232-260`）。
-- **重试**：`natsretry.Default` 为首次 100ms、上限 1s、总预算 5s（`server/internal/natsretry/retry.go:17`）；只重试能证明「流未收下」的错误（无响应、raft not leader、集群非 leader 10009），超时等不确定错误交来源重投（`server/internal/eventbus/bus.go:276-372`、`server/internal/natsretry/retry.go:21`）。消费失败按 `NakWithDelay(1s)` 重投（`server/internal/eventbus/bus.go:201-204`）。详见 [队列与集群](../07-platform/cluster.md)。
-- **关闭**：`Close` 排空订阅与 NATS，最多等待 10 秒，避免 DB 先于消费者关闭（`server/internal/eventbus/bus.go:386-401`）。
+- **毒消息**：`ingest.ErrInvalid` 和 SQLSTATE 22 类（如 jsonb 拒收 NUL 的 22P05）视为数据本身非法；整批失败时 `dropPoison` 逐条重做，好的照常入库、坏的丢弃并记 `poison` 指标，避免无限 Nak 卡死 `MaxAckPending(1)` 的分片（`server/internal/eventbus/bus.go:269-298`）。sensor 在入队前清洗 NUL 与凭据，StableID 也基于清洗后的 raw（`server/internal/grpcsvc/sensor.go:123-131`）；agent 的 `Raw` 经 `sanitizeRawJSON` 清洗，但 StableID 用清洗前的 raw（`server/internal/grpcsvc/agent.go:330-338`）；syslog 只对 `Content` 做凭据脱敏，StableID 基于脱敏后的 `Content`（`server/internal/syslog/server.go:232-260`）。
+- **重试**：`natsretry.Default` 为首次 100ms、上限 1s、总预算 5s（`server/internal/natsretry/retry.go:17`）；只重试能证明「流未收下」的错误（无响应、raft not leader、集群非 leader 10009），超时等不确定错误交来源重投（`server/internal/eventbus/bus.go:312-408`、`server/internal/natsretry/retry.go:21`）。消费失败按 `NakWithDelay(1s)` 重投（`server/internal/eventbus/bus.go:247-250`）。详见 [队列与集群](../07-platform/cluster.md)。
+- **关闭**：`Close` 排空订阅与 NATS，最多等待 10 秒，避免 DB 先于消费者关闭（`server/internal/eventbus/bus.go:424-437`）。
 
 ### 积压与指标
 
-`monitor` 每 10 秒采样（`server/internal/eventbus/bus.go:404-448`）：逐个轮转分片读取 `ConsumerInfo`，把 `NumPending + NumAckPending` 写入 `SetQueuePending` 与采样时间戳；`unhealthyReplicas` 按 stream leader 应答与副本 `Current && !Offline` 计算不健康副本数（`server/internal/eventbus/bus.go:450-465`）。指标定义见 `server/internal/telemetry/metrics.go:56-110`（`Processed`、`Batch`、`Published`、`PublishFailed`、`Failed`、`TemporalSkipped`、`ArchiveFailOpen` 及队列 gauge）。
+`monitor` 每 10 秒采样（`server/internal/eventbus/bus.go:440-488`）：逐个轮转分片读取 `ConsumerInfo`，把 `NumPending + NumAckPending` 写入 `SetQueuePending` 与采样时间戳；`unhealthyReplicas` 按 stream leader 应答与副本 `Current && !Offline` 计算不健康副本数（`server/internal/eventbus/bus.go:490-505`）。指标定义见 `server/internal/telemetry/metrics.go:56-110`（`Processed`、`Batch`、`Published`、`PublishFailed`、`Failed`、`TemporalSkipped`、`ArchiveFailOpen` 及队列 gauge）。
 
 ## 检测求值：Sigma、情报与自定义规则
 
@@ -252,14 +252,14 @@
 ```
 
 - 状态语义见 `server/ent/schema/incident.go:15-17`：`open` 无可用结论（新建、分析师重开）→ `triaged`；`closed` / `authorized` / `false_positive` 为终态。
-- 关联引擎新建 incident 时默认 `open`（`server/internal/correlate/engine.go:231-234`）；窗口只并入未结案的 `open`/`triaged` incident（`server/internal/correlate/window.go:117`）。
+- 关联引擎新建 incident 时默认 `open`（`server/internal/correlate/engine.go:244-247`）；窗口只并入未结案的 `open`/`triaged` incident（`server/internal/correlate/window.go:117`）。
 - `resolution_source` 取值：空=人工填写；`ai_verdict`=采纳 AI 研判理由；`ai_proposal`=原样采纳 AI 结案建议；自动复核结案记 `ai_review`（`server/ent/schema/incident.go:37-39`、`server/internal/closurereview/review.go:871-883`）；另有 `suppression`（`server/internal/suppressclose/close.go:34`）、`attempt_verified`（`server/internal/attemptoutcome/rules.go:25`）、`asset_retired`（`server/internal/assetretire/retire.go:47`）、`external_integration`（`server/internal/integration/tickets.go:271`）、`ops_session`（`server/internal/closurereview/ops.go:36`）。
 - `closed` 且 `resolution_source=ai_review` 的已遏制结案，出现新证据时可由 `contained_evidence` 重开为 `open` 并清空结案字段（`server/internal/closurereview/contained_evidence.go:262-272`）；`closed` 且 `resolution_source=attempt_verified` 的认证未得手结案，出现同源新告警时由 `attemptoutcome` 重开为 `open` 并记 `evidence_at`/`urgent_at`（`server/internal/attemptoutcome/closer.go:928-961`）。
 
 ### 重研判与 urgent
 
 - 统一口径在 `server/internal/review/retriage.go`：`Retriage()` 谓词为 `status=triaged` 且 `evidence_at > triaged_at`；`Urgent()` 为 `status=triaged` 且 `urgent_at > triaged_at`（`server/internal/review/retriage.go:28-44`）。
-- 关联引擎对升级类证据（级别高于 incident 已有最高级别，或该 incident 首次出现的高危例外规则）记 `urgent_at`；普通新证据只记 `evidence_at`（`server/internal/correlate/engine.go:246-293`）。
+- 关联引擎对升级类证据（级别高于 incident 已有最高级别，或该 incident 首次出现的高危例外规则）记 `urgent_at`；普通新证据只记 `evidence_at`（`server/internal/correlate/engine.go:259-307`）。
 - 研判队列：`urgent` 不等冷却、排最前；普通 `Retriage` 需距上次研判满 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 30 分钟）；至少留 `retriageSlots=1` 个名额给重研判；只含连接器告警的事件另占至多 1 个名额，受 `CONNECTOR_TRIAGE_PER_HOUR` 限额（`server/internal/triage/engine.go:171-173`、`server/internal/triage/engine.go:229-287`）。详见 [AI 研判](triage.md)。
 
 ### ManualLock 与人工接管
@@ -481,7 +481,7 @@
 
 ## 失败策略、边界与已知限制
 
-- **整批事务**：`ProcessBatch` 任一环节出错整批回滚。连接器批处理超时或有非法数据时逐条重做，仅丢弃确认非法的行，暂时性 DB 错误原样重投（`server/internal/ingest/processor.go:105-167`、`server/internal/eventbus/bus.go:235-262`）。
+- **整批事务**：`ProcessBatch` 任一环节出错整批回滚。连接器批处理超时或有非法数据时逐条重做，仅丢弃确认非法的行，暂时性 DB 错误原样重投（`server/internal/ingest/processor.go:105-167`、`server/internal/eventbus/bus.go:271-298`）。
 - **拿不准就拒绝**：信封字段不一致（时间/conn_tuple/class_uid）报错；Suricata/flow 资产在 ±5 分钟外不猜归属；组内 IP 对应多台资产不归属（`server/internal/ingest/suricata.go:54-66`、`server/internal/ingest/flow.go:41-48`、`server/internal/ingest/suricata.go:89-100`）。
 - **时序规则配置但无有效快照**时 `ProcessBatch` 返回错误，事件不落库（`server/internal/ingest/processor.go:119-125`）。
 - **告警窗口**：指纹粒度到规则+主机（+文件路径等后缀），同主机同规则窗口内换命令行仍合并；高危规则靠 `evidence_at` 触发重研判，而非新告警（`server/internal/ingest/processor.go:463-471`）。

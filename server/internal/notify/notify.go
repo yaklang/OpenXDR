@@ -96,28 +96,25 @@ func (m Message) key() string {
 	return burstKey(m.Title)
 }
 
-// connectorKey 标题可能出自连接器的事件用什么合并，空串表示照常按标题。外部标题由对方任意指定：
-// 每条换一个就绕过合并，抄一条内置规则的名字就能压住第一方的通知。
+// connectorKey 含连接器告警的事件用什么合并，空串表示照常按标题。这时的标题可能是外部任意给的，
+// 也可能是连接器碰上的内置规则：每条换一个就绕过合并，凑出一条内置规则的名字就能压住第一方的通知。
 //   - 只含连接器告警：按集成加规则前缀，一个集成一个窗口
 //   - 并入第一方事件：按其中最高级的第一方规则，不进连接器的窗口
-func (n *Notifier) connectorKey(ctx context.Context, title string, alerts []*ent.Alert) (string, error) {
+func (n *Notifier) connectorKey(ctx context.Context, alerts []*ent.Alert) (string, error) {
 	var own, external *ent.Alert
-	foreign := false
 	for _, a := range alerts {
 		top := &own
 		if a.IntegrationID != nil {
 			top = &external
-			foreign = foreign || strings.HasPrefix(a.RuleID, connector.RulePrefix) && a.Detail != nil &&
-				strings.HasPrefix(title, strings.Join(strings.Fields(*a.Detail), " "))
 		}
-		if *top == nil || a.Severity > (*top).Severity {
+		if *top == nil || a.Severity > (*top).Severity || a.Severity == (*top).Severity && a.ID.String() < (*top).ID.String() {
 			*top = a
 		}
 	}
-	switch {
-	case external == nil || own != nil && !foreign:
+	if external == nil {
 		return "", nil
-	case own != nil:
+	}
+	if own != nil {
 		// 合并键也是汇总的标题，给人看的是规则名
 		if n.Rules != nil {
 			if t := n.Rules.TitleOf(own.RuleID); t != "" {
@@ -537,7 +534,7 @@ func (n *Notifier) message(ctx context.Context, inc *ent.Incident, linkBase stri
 	if inc.Title != nil {
 		m.Title = *inc.Title
 	}
-	if m.burst, err = n.connectorKey(ctx, m.Title, alerts); err != nil {
+	if m.burst, err = n.connectorKey(ctx, alerts); err != nil {
 		return Message{}, err
 	}
 	externalOnly := len(alerts) > 0 && !slices.ContainsFunc(alerts, func(a *ent.Alert) bool { return a.IntegrationID == nil })

@@ -86,9 +86,9 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 ### 2.2 队列与消费语义
 
 - NATS 未配置（`NATS_URL` 为空）时用 `eventbus.Direct` 同步直调 `Processor`，单机可用（`server/main.go:1089`、`server/internal/eventbus/bus.go:83`）。
-- 配置 NATS 时创建 stream `OPENXDR_EVENTS`（WorkQueuePolicy、FileStorage、DiscardNew），主题 `openxdr.events.*`；分片数 `QUEUE_SHARDS` 默认 32（1..256），副本 `QUEUE_REPLICAS` 默认 1（1..5），容量 `QUEUE_MAX_BYTES_GB` 默认 20，`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理的事件不能按时间过期），批大小 `QUEUE_BATCH_SIZE` 默认 1（1..64）（`server/internal/eventbus/bus.go:25`、`server/internal/eventbus/bus.go:113`、`server/main.go:1127`）。
-- 每个分片一个 durable consumer `ingest-<shard>`，`AckExplicit`、`MaxAckPending(1)`、`DeliverAll`；处理成功才 ACK，失败 `NakWithDelay(1s)`；`ingest.ErrInvalid` 和 SQLSTATE 22 类数据错误按毒丸处理，逐条重做后丢弃坏条、保留同批好条，避免卡死分片；通用连接器事件不进分片，单独走 `openxdr.events.connector` 与 `ingest-connector`，批处理超时也逐条重做，数据库故障继续重投（`server/internal/eventbus/bus.go:177-206`、`server/internal/eventbus/bus.go:208`、`server/internal/eventbus/bus.go:235`）。
-- 分片发布遇 NATS 选主瞬断由 `natsretry` 有界重试，只重试调用方能证明对端未收下的错误（`server/internal/eventbus/bus.go:276`、`server/internal/natsretry/retry.go`）。
+- 配置 NATS 时创建 stream `OPENXDR_EVENTS`（WorkQueuePolicy、FileStorage、DiscardNew），主题 `openxdr.events.*`；分片数 `QUEUE_SHARDS` 默认 32（1..256），副本 `QUEUE_REPLICAS` 默认 1（1..5），容量 `QUEUE_MAX_BYTES_GB` 默认 20，`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理的事件不能按时间过期），批大小 `QUEUE_BATCH_SIZE` 默认 1（1..64）（`server/internal/eventbus/bus.go:25`、`server/internal/eventbus/bus.go:115`、`server/main.go:1127`）。
+- 每个分片一个 durable consumer `ingest-<shard>`，`AckExplicit`、`MaxAckPending(1)`、`DeliverAll`；处理成功才 ACK，失败 `NakWithDelay(1s)`；`ingest.ErrInvalid` 和 SQLSTATE 22 类数据错误按毒丸处理，逐条重做后丢弃坏条、保留同批好条，避免卡死分片；通用连接器事件不进分片，单独走 `openxdr.events.connector` 与 `ingest-connector`，批处理超时也逐条重做，数据库故障继续重投（`server/internal/eventbus/bus.go:223-253`、`server/internal/eventbus/bus.go:177`、`server/internal/eventbus/bus.go:271`）。
+- 分片发布遇 NATS 选主瞬断由 `natsretry` 有界重试，只重试调用方能证明对端未收下的错误（`server/internal/eventbus/bus.go:312`、`server/internal/natsretry/retry.go`）。
 
 ### 2.3 单事务检测与落库（ingest）
 
@@ -113,7 +113,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 | 1 去重 | 窗口内同指纹告警合并计数（默认 5 分钟） | 扫描、爆破造成的重复风暴 | `server/internal/ingest/processor.go:424` |
 | 2 抑制 / 良性链 | 分析师抑制（规则×资产×条件×血缘）与内置良性链；命中计数持续累加；内置链只放行 severity ≤ 3 的规则 | 已知误报源，绝不静默 | `server/internal/suppress/store.go:157`、`server/internal/suppress/builtin.go:28` |
 | 3 已知来源 | 平台指令拉起的进程挂到指令、可信自动化挂到条目、容器健康检查归并，不进关联与研判；高危例外照常研判 | 运维脚本与平台自身动作 | `server/internal/cmdorigin/cmdorigin.go:36`、`server/internal/automation/sweep.go:73` |
-| 4 关联 | 告警按实体归并成 incident；血缘 > 受害方横向 > 同资产时间窗 > 复发 > 连接横向 | 碎片告警 → 攻击故事 | `server/internal/correlate/engine.go:210` |
+| 4 关联 | 告警按实体归并成 incident；血缘 > 受害方横向 > 同资产时间窗 > 复发 > 连接横向 | 碎片告警 → 攻击故事 | `server/internal/correlate/engine.go:223` |
 | 5 研判 | LLM 只看聚合后的 incident 与只读调查工具；三档结论 + 置信度；证据门禁、对抗复核 | 噪声定性、缺证结论 | `server/internal/triage/engine.go:92` |
 | 6 复核 / 结案 | 统一"需人看"口径；良性/已遏制事件由独立 `closurereview` 审计后结案；新证据重开；AI 来源不计独立人工统计 | 挂住事件与草率结案 | `server/internal/review/review.go:19`、`server/internal/closurereview/review.go:1` |
 
@@ -128,7 +128,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 | 规则命中与情报命中同管线 | IOC 碰撞产出 `intel:<kind>:<value>` 形式的 rule_id，与 Sigma 命中共享抑制、去重、关联、研判；没有第二套告警逻辑（`server/internal/intel/store.go:26`、`server/internal/intel/store.go:170`） |
 | 匹配热路径在内存，幂等与去重在 DB 事务 | 规则、抑制、情报在各节点内存原子快照求值并周期热加载；事件主键、去重状态、租约必须经过共享 PostgreSQL（`server/internal/sigma/engine.go:644`、`server/internal/ingest/processor.go:105`） |
 | 最终一致 vs 强一致 | 规则（默认 30s）、抑制（默认 30s）、情报（默认 30s）允许节点间短暂不一致；事件 ID、告警去重、单活任务租约用共享强一致状态（`server/main.go:178`、`server/main.go:544`） |
-| 关联优先级 | 进程血缘（跨时间窗，`findByLineage`）> 受害方横向证据（`findPeer`）> 同归属桶时间窗（`findWindow`）> 同实体复发（`findRecurrence`）> 源主机连接横向（`findByLateral`）；高危告警不被已判良性的旧 incident 吸收（`server/internal/correlate/engine.go:210`） |
+| 关联优先级 | 进程血缘（跨时间窗，`findByLineage`）> 受害方横向证据（`findPeer`）> 同归属桶时间窗（`findWindow`）> 同实体复发（`findRecurrence`）> 源主机连接横向（`findByLateral`）；高危告警不被已判良性的旧 incident 吸收（`server/internal/correlate/engine.go:223`） |
 | 事件不可变、告警可变 | 原始事件只增不改；告警 `count/last_ts` 随去重更新；incident 状态与图随关联/研判演进；清理只删无引用的过期事件（`server/internal/janitor/aisessions.go`） |
 | 采集端降级而非失败 | Linux 进程采集 eBPF → netlink proc connector → 轮询逐级回落；Windows ETW → 轮询；网络、退出码、文件监控各自独立降级；上报堵塞丢弃并计数，不反压采集（`agent/src/collector/mod.rs:3`、`agent/src/collector/linux.rs:5`） |
 | 拿不准就拒绝 | 未实现修饰符直接判规则不兼容；TLS 三变量必须同时配置，否则报错不降级明文；坏配置拒绝启动；自主响应配置损坏按关闭；容器/WSL2 中 netlink 不可用主动退轮询（`server/internal/sigma/engine.go:996`、`server/internal/grpcsvc/tls.go:25`、`server/internal/containment/config.go:49-59`） |

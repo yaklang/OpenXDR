@@ -129,7 +129,7 @@
 | 25 | `auditchain` | `server/main.go:941` | 5s（全量校验 10m） | 审计链封存与校验（`server/internal/auditchain/auditchain.go:53`） | 配了 `COMMAND_SIGNING_KEY_FILE` | `COMMAND_SIGNING_KEY_FILE` |
 | 26 | `command-verification` | `server/main.go:977` | 30s | 非 exec 处置指令效果自动核验（`server/internal/response/verification.go:478`） | `RESPONSE_ENABLED != true` 时启动 | `RESPONSE_ENABLED` |
 | 27 | `containment` | `server/main.go:1007` | 5s | 自主响应快/慢路径、租约对账（`server/internal/containment/containment.go:114`） | `RESPONSE_ENABLED=true` | `RESPONSE_ENABLED`、`CONTAINMENT_*` |
-| 28 | `notify` | `server/main.go:1035` | 30s | Webhook 推送、高危良性汇总、待答问题汇总、findings 通知（`server/internal/notify/notify.go:255`） | 总是 | `WEBHOOK_INTERVAL_SECONDS`（30） |
+| 28 | `notify` | `server/main.go:1035` | 30s | Webhook 推送、高危良性汇总、待答问题汇总、findings 通知（`server/internal/notify/notify.go:252`） | 总是 | `WEBHOOK_INTERVAL_SECONDS`（30） |
 | 29 | `liveness` | `server/main.go:1053` | 1m（首次等待 `SilentAfter`） | 采集端失联、采集健康、探针状态巡视（`server/internal/liveness/liveness.go:33`） | 总是 | `AGENT_SILENT_MINUTES`（10）、`COLLECTOR_DROP_ALERT`（1000） |
 | 30 | `automation` | `server/main.go:1090` | 300s | 已知自动化识别/续期/停用（`server/internal/automation/sweep.go:57`） | 总是（总开关关闭仍收集登录与停用） | `AUTOMATION_AUTO_*` |
 | 31 | `authentik-events` | `server/main.go:1172` | 30s | 轮询 Authentik 登录事件并发布到事件总线（`server/internal/authentik/events.go:122`） | `AUTHENTIK_URL` 为 https、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 均配置且事件总线非 nil | `AUTHENTIK_*` |
@@ -184,7 +184,7 @@
 3. 等 `scheduler` 完成通道（`server/main.go:1594`；`startScheduler` 在 `RunLeader` 返回后关闭，`server/main.go:1380-1383`），超时告警；
 4. `grpcServer.GracefulStop`（`server/main.go:1600`），超时则 `Stop()`（`server/main.go:1604`）。
 
-`main` 中按注册逆序执行 `defer`：`router.Close()`（NATS 指令路由，`server/main.go:241`）、`events.Close()`（JetStream 排空，`server/main.go:243`，最长等 10 秒，`server/internal/eventbus/bus.go:397`）、`nodeRouter.Close()`（`server/main.go:272`）、`ipDB.Close()`（`server/main.go:213`）、`skillMgr.Close`（5s，`server/main.go:169`）、`aiRT.Close`（5s）后 `aiUsage.closeAndWait(10s)`（`server/main.go:158`–`server/main.go:164`）、`client.Close()`（`server/main.go:148`）。`usageQueue.closeAndWait`（`server/main.go:721`）停止接收、等落库协程排空；超时则取消在途写入并丢弃剩余统计（`server/main.go:737`）。docker compose 为 server 设 `stop_grace_period: 30s`（`./docker-compose.yml:34`、`./docker-compose.yml:188`），给调度器把被打断运行记成 `interrupted` 留出时间。
+`main` 中按注册逆序执行 `defer`：`router.Close()`（NATS 指令路由，`server/main.go:241`）、`events.Close()`（JetStream 排空，`server/main.go:243`，最长等 10 秒，`server/internal/eventbus/bus.go:433`）、`nodeRouter.Close()`（`server/main.go:272`）、`ipDB.Close()`（`server/main.go:213`）、`skillMgr.Close`（5s，`server/main.go:169`）、`aiRT.Close`（5s）后 `aiUsage.closeAndWait(10s)`（`server/main.go:158`–`server/main.go:164`）、`client.Close()`（`server/main.go:148`）。`usageQueue.closeAndWait`（`server/main.go:721`）停止接收、等落库协程排空；超时则取消在途写入并丢弃剩余统计（`server/main.go:737`）。docker compose 为 server 设 `stop_grace_period: 30s`（`./docker-compose.yml:34`、`./docker-compose.yml:188`），给调度器把被打断运行记成 `interrupted` 留出时间。
 
 ## 8. eventbus：单机直连与 JetStream
 
@@ -193,18 +193,18 @@
 | 模式 | 触发条件 | 行为 | Ready/Close |
 |---|---|---|---|
 | 单机直连 | `NATS_URL` 为空（`server/main.go:1122`） | `Direct.Publish` 同步调用 `processor.Process`（`server/internal/eventbus/bus.go:87`），失败计 `PublishFailed` | `Ready()` 恒 true，`Close()` 空操作（`server/internal/eventbus/bus.go:95`） |
-| JetStream | 配置 `NATS_URL`（`server/main.go:1126`） | 持久流 `OPENXDR_EVENTS`（`server/internal/eventbus/bus.go:25`），主题 `openxdr.events.*`，`WorkQueuePolicy` + `FileStorage` + `DiscardNew`（`server/internal/eventbus/bus.go:148`、`server/internal/eventbus/bus.go:149`、`server/internal/eventbus/bus.go:153`），副本数与容量由参数给定 | `Ready()` 要求 NATS 已连接且全部分片与连接器通道的订阅有效（`server/internal/eventbus/bus.go:374`）；`Close()` 排空订阅与连接，最多等 10s（`server/internal/eventbus/bus.go:386`） |
+| JetStream | 配置 `NATS_URL`（`server/main.go:1126`） | 持久流 `OPENXDR_EVENTS`（`server/internal/eventbus/bus.go:25`），主题 `openxdr.events.*`，`WorkQueuePolicy` + `FileStorage` + `DiscardNew`（`server/internal/eventbus/bus.go:150`、`server/internal/eventbus/bus.go:151`、`server/internal/eventbus/bus.go:155`），副本数与容量由参数给定 | `Ready()` 要求 NATS 已连接且全部分片与连接器通道的订阅有效（`server/internal/eventbus/bus.go:410`）；`Close()` 排空订阅与连接，最多等 10s（`server/internal/eventbus/bus.go:424`） |
 
-JetStream 关键参数与校验（`server/internal/eventbus/bus.go:113`）：
+JetStream 关键参数与校验（`server/internal/eventbus/bus.go:115`）：
 
-- `QUEUE_SHARDS` 1..256（默认 32）、`QUEUE_REPLICAS` 1..5（默认 1）、`QUEUE_BATCH_SIZE` 1..64（默认 1）、`QUEUE_MAX_BYTES_GB` > 0（默认 20）、`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理的事件不能按时间过期，`server/internal/eventbus/bus.go:126`）；任一越界返回错误，`startEventBus` 直接退出（`server/main.go:1131`）。
-- 流描述记录 `shards=N`，与现有流不一致或在线缩小容量时拒绝启动（`server/internal/eventbus/bus.go:161`、`server/internal/eventbus/bus.go:164`）。
-- 分片：`shardOf` 用 FNV-32a 对 `PartitionKey` 取模（`server/internal/eventbus/bus.go:483`），主题 `openxdr.events.<shard>`（两位十六进制）；每个分片一个 durable 队列订阅 `ingest-<shard>`，`ManualAck` + `AckExplicit` + `MaxAckPending(1)` + `DeliverAll`（`server/internal/eventbus/bus.go:173`、`server/internal/eventbus/bus.go:207`、`server/internal/eventbus/bus.go:208`）。
-- 消费：单条消息处理超时 30s（`server/internal/eventbus/bus.go:190`）；解码失败 `Term()` 并计 `decode`；连接器批处理超时或消息含非法数据时逐条重做。只丢弃确定非法的行并计 `poison`，其他错误按 `NakWithDelay(1s)` 重投（`server/internal/eventbus/bus.go:193`、`server/internal/eventbus/bus.go:203`、`server/internal/eventbus/bus.go:235`、`server/internal/eventbus/bus.go:242`）；成功 `Ack`（`server/internal/eventbus/bus.go:206`）。
-- 连接器通道：通用连接器事件不进分片，统一发到 `openxdr.events.connector`，由 durable `ingest-connector` 消费，全集群一次只处理一条消息（`server/internal/eventbus/bus.go:467-481`）；积压再多也不占第一方分片。
+- `QUEUE_SHARDS` 1..256（默认 32）、`QUEUE_REPLICAS` 1..5（默认 1）、`QUEUE_BATCH_SIZE` 1..64（默认 1）、`QUEUE_MAX_BYTES_GB` > 0（默认 20）、`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理的事件不能按时间过期，`server/internal/eventbus/bus.go:128`）；任一越界返回错误，`startEventBus` 直接退出（`server/main.go:1131`）。
+- 流描述记录 `shards=N`，与现有流不一致或在线缩小容量时拒绝启动（`server/internal/eventbus/bus.go:163`、`server/internal/eventbus/bus.go:166`）。
+- 分片：`shardOf` 用 FNV-32a 对 `PartitionKey` 取模（`server/internal/eventbus/bus.go:523`），主题 `openxdr.events.<shard>`（两位十六进制）；每个分片一个 durable 队列订阅 `ingest-<shard>`，`ManualAck` + `AckExplicit` + `MaxAckPending(1)` + `DeliverAll`（`server/internal/eventbus/bus.go:188-213`）。
+- 消费：单条消息处理超时 30s（`server/internal/eventbus/bus.go:236`）；解码失败 `Term()` 并计 `decode`；连接器批处理超时或消息含非法数据时逐条重做。只丢弃确定非法的行并计 `poison`，其他错误按 `NakWithDelay(1s)` 重投（`server/internal/eventbus/bus.go:239`、`server/internal/eventbus/bus.go:249`、`server/internal/eventbus/bus.go:271`、`server/internal/eventbus/bus.go:278`）；成功 `Ack`（`server/internal/eventbus/bus.go:252`）。
+- 连接器通道：通用连接器事件不进分片，统一发到 `openxdr.events.connector`，由 durable `ingest-connector` 消费，全集群一次只处理一条消息（`server/internal/eventbus/bus.go:507-521`）；积压再多也不占第一方分片。
 - 批处理：`PublishBatch` 只合并相邻同 `PartitionKey` 的事件，受 `batchSize` 与 `min(256KiB, MaxPayload-512)` 限制（`server/internal/eventbus/batch.go:12`、`server/internal/eventbus/batch.go:13`、`server/internal/eventbus/batch.go:71`、`server/internal/eventbus/batch.go:74`）；批消息 ID 为 `StableID("queue-batch-v1", body)`（`server/internal/eventbus/batch.go:87`）；解码同时接受单事件与批消息，批消息不得跨资产分区；连接器事件不分资产，固定最多 64 条一批，不受 `QUEUE_BATCH_SIZE` 约束（`server/internal/eventbus/batch.go:100-114`）（`server/internal/eventbus/batch.go:116`、`server/internal/eventbus/batch.go:136`）。`QUEUE_BATCH_SIZE` 默认 1，旧节点退出前须保持 1。
-- 积压与健康：每 10 秒采样一次流信息与分片消费者（`server/internal/eventbus/bus.go:404`、`server/internal/eventbus/bus.go:405`），写 `openxdr_queue_pending_messages`、`openxdr_queue_sample_timestamp_seconds`、`openxdr_queue_replicas_unhealthy`（`server/internal/eventbus/bus.go:422`、`server/internal/eventbus/bus.go:446`）。
-- 发布重试：`publishMessage`（`server/internal/eventbus/bus.go:276`）经 `natsretry.Default`（`server/internal/eventbus/bus.go:281`）只重试能证明未被流收下的错误（`ErrNoStreamResponse`/`ErrNoResponders`、503 `raft: not leader`、错误码 10009，`server/internal/eventbus/bus.go:292`、`server/internal/eventbus/bus.go:363`）；超时等“可能已写入”错误原样返回，由事件稳定 ID 主键幂等兜底。
+- 积压与健康：每 10 秒采样一次流信息与分片消费者（`server/internal/eventbus/bus.go:440`、`server/internal/eventbus/bus.go:441`），写 `openxdr_queue_pending_messages`、`openxdr_queue_sample_timestamp_seconds`、`openxdr_queue_replicas_unhealthy`（`server/internal/eventbus/bus.go:458`、`server/internal/eventbus/bus.go:486`）。
+- 发布重试：`publishMessage`（`server/internal/eventbus/bus.go:312`）经 `natsretry.Default`（`server/internal/eventbus/bus.go:317`）只重试能证明未被流收下的错误（`ErrNoStreamResponse`/`ErrNoResponders`、503 `raft: not leader`、错误码 10009，`server/internal/eventbus/bus.go:328`、`server/internal/eventbus/bus.go:399`）；超时等“可能已写入”错误原样返回，由事件稳定 ID 主键幂等兜底。
 
 冷归档重传判重：`EVENT_ARCHIVE_DEDUP=1` 时给 `processor.Archive` 注入 `ingest.NewCachedArchive`（`server/main.go:1101`、`server/main.go:1102`），启动时探一次归档边界并写日志，读不到按 fail-open 运行（`server/main.go:1108`）。`EVENT_ARCHIVE_READ=1` 只影响读取连接（`server/main.go:1419`），两者相互独立。
 
