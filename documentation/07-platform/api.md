@@ -86,13 +86,13 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 - 失败响应统一用 `http.Error`：**纯文本**错误信息 + 状态码（不是 JSON）。常见状态码：`400` 参数/请求体无效、`401 未登录`、`403 当前角色无此权限` / `无组内权限` / `请求来源不受信任`、`404` 不存在或作用域外、`409` 状态冲突（已撤销、重复、审批过期等）、`422` 导出超限、`429` 文档解析繁忙或登录限速、`500` 服务端错误、`502` 下游失败、`503` AI/SSH 纳管未启用。
 - 例外：集成管理端点（`/api/system-integrations*`）复用 `integration.Error`，返回 JSON `{"error":{"code","message","requestId"}}`（`server/internal/integration/service.go:149`）；`/api/integration/v1/*` 同样使用该 JSON 错误体。
 - 报告与导出：`GET /api/incidents/{id}/report` 返回 `text/markdown` 附件；`GET /api/agent-reports/{id}/html` 返回 `text/html` 并带 CSP；`/pdf` 返回 `application/pdf`；`POST /api/assets/export` 返回 CSV 或 JSON 文件流并带 `X-Request-ID`；SSE 端点返回 `text/event-stream`。
-- 401 在前端会触发 `SESSION_EXPIRED` 事件（`web/src/api.ts:163-168`）。
+- 401 在前端会触发 `SESSION_EXPIRED` 事件（`web/src/api.ts:170-175`）。
 
 ### 1.5 分页、批量、请求体与字段约定
 
 | 约定 | 行为 | 源码 |
 |---|---|---|
-| incident 列表分页 | `limit` 默认 50、夹在 1–500；`offset` ≥0；响应头 `X-Total-Count` | `server/internal/api/api.go:233-287` |
+| incident 列表分页 | `limit` 默认 50、夹在 1–500；`offset` ≥0；响应头 `X-Total-Count` | `server/internal/api/api.go:235-289` |
 | 待办列表分页 | `limit` 默认 500、夹在 1–500；`offset`；`X-Total-Count`，不足时 `X-Truncated: 1` | `server/internal/api/findings.go:92-128` |
 | 事件检索 | `limit` 默认 100，有效范围 1–200（`maxEventRows`）；游标 `cursor`（base64url `ts|id`）；`truncated`、`nextCursor` 在响应体；`X-Truncated` 与 `X-Archive-Coverage` 为调试头 | `server/internal/api/events.go:27`、`:176-224` |
 | 指令列表 | 不传 `page` 返回数组（默认 limit 100）；传 `page` 需 `pageSize` 默认 20、1–100，返回 `{items,total}`；`view=summary` 省略大字段 | `server/internal/api/commands.go:256-284` |
@@ -100,11 +100,11 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | 事件归并视图 | 最多扫最近 `groupScanMax` 条，超出标 `X-Truncated: 1`；`X-Total-Count` | `server/internal/api/incidentbatch.go:205-207` |
 | 审计列表 | 最近 500 条，`q` 关键词匹配用户/动作/目标/详情，满 500 条标 `X-Truncated: 1` | `server/internal/api/users.go:191-212` |
 | 批量上限 | 待办批量状态 1–200 条；incident 批量结案 1–`batchResolveMax`；批量待办查询 `ids` 最多 10 个；host-import 文档、资产导出勾选 1–10000 个 | `server/internal/api/findings.go:74-78`、`:180`；`server/internal/api/incidentbatch.go:230`；`server/internal/api/assetexport.go:28`、`:88` |
-| 请求体上限 | 逐 handler 设 `http.MaxBytesReader`：登录 4 KiB、通知设置/命令审批等小体 1–8 KiB、AI 策略 128 KiB、Skill 256 KiB、集成管理 64 KiB、资产导出 1 MiB、自定义规则上传 32 MiB、host-import 文档 2×`MaxDocument`（上传为 `MaxUpload+1MiB`，≤20 MiB）、导出 1 MiB | `server/internal/auth/auth.go`；`server/internal/api/settings.go:107`；`server/internal/api/ai_knowledge.go:89`、`:182`；`server/internal/api/integrations.go:63`；`server/internal/api/assetexport.go:108`；`server/internal/api/customrules_import.go:69`；`server/internal/api/hostimport.go:51`；`server/internal/api/hostimport_ai.go:39` |
-| 未知字段 | 部分接口 `DisallowUnknownFields` 且拒绝尾随数据（集成管理、导出、复核、决策、诱饵安装/租约、deception 等）；其余 `json.Decode` 宽松 | `server/internal/api/integrations.go:63-64`、`server/internal/api/assetexport.go:111-116`、`server/internal/api/command_verification.go:51-58` |
+| 请求体上限 | 逐 handler 设 `http.MaxBytesReader`：登录 4 KiB、通知设置/命令审批等小体 1–8 KiB、AI 策略 128 KiB、Skill 256 KiB、集成管理 64 KiB、资产导出 1 MiB、自定义规则上传 32 MiB、host-import 文档 2×`MaxDocument`（上传为 `MaxUpload+1MiB`，≤20 MiB）、导出 1 MiB | `server/internal/auth/auth.go`；`server/internal/api/settings.go:107`；`server/internal/api/ai_knowledge.go:89`、`:182`；`server/internal/api/integrations.go:65`；`server/internal/api/assetexport.go:108`；`server/internal/api/customrules_import.go:69`；`server/internal/api/hostimport.go:51`；`server/internal/api/hostimport_ai.go:39` |
+| 未知字段 | 部分接口 `DisallowUnknownFields` 且拒绝尾随数据（集成管理、导出、复核、决策、诱饵安装/租约、deception 等）；其余 `json.Decode` 宽松 | `server/internal/api/integrations.go:65-66`、`server/internal/api/assetexport.go:111-116`、`server/internal/api/command_verification.go:51-58` |
 | 方法不支持 | 405 + `Allow`（显式见命令复核；其余由 `ServeMux` 返回） | `server/internal/api/command_verification.go:20-24` |
 | 缓存 | 多处敏感/实时接口设置 `Cache-Control: no-store`（报告渲染、AI trace、host-import、诱饵运行时等） | `server/internal/api/reportrender.go:39`、`server/internal/api/ai_observability.go:28` |
-| 前端客户端 | `web/src/api.ts` 封装 `get/list/post/send`；`list` 读取 `X-Total-Count`/`X-Truncated` 返回 `{items,total,truncated}`；`fetch` 默认同源 cookie | `web/src/api.ts:160-210` |
+| 前端客户端 | `web/src/api.ts` 封装 `get/list/post/send`；`list` 读取 `X-Total-Count`/`X-Truncated` 返回 `{items,total,truncated}`；`fetch` 默认同源 cookie | `web/src/api.ts:167-217` |
 | 对齐说明 | 本表覆盖源码中抽取的约 370 条注册语句（含前缀/重复注册；`api` 包 276、`main.go` 63，其余在 auth/feishuapproval/integration/enroll 等包）并与 `web/src/api.ts` 引用路径对照；前端还引用飞书审批与集成订阅等由独立包注册的路由，一并列出 | `web/src/api.ts`、`server/main.go:341-428` |
 
 ## 概览与统计
@@ -138,15 +138,15 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 
 | 方法 路径 | 最低角色 | 关键参数与响应 |
 |---|---|---|
-| `GET /api/incidents` | viewer | `status`：空、`unresolved`（open+triaged）、`review`（`review.Needed`）或具体状态；`assetId`；`limit` 默认 50（1–500）、`offset`；响应 `incidentSummary[]`（含 `aiVerdict`、`alertCount`、`severity`、`groupId`、`resolution/resolvedBy/resolvedAt/resolutionSource`、`closureProposal`、`work`、`triagedAt`、`triageCount`、`triageStartedAt`、`retriage`、`triageFailures/triageRetryAt`）+ `X-Total-Count`（`server/internal/api/api.go:189`、`:217-289`） |
-| `GET /api/incidents/groups` | viewer | 按规则+主机归并待复核/未结案事件；`status` 只能 `review`（默认）或 `unresolved`；响应 `X-Total-Count`，超过 `groupScanMax` 标 `X-Truncated`（`server/internal/api/api.go:190`、`server/internal/api/incidentbatch.go:68-207`） |
-| `GET /api/incidents/{id}` | viewer | 详情：`graph`、`assetId`（第一条有归属告警的资产）、`alerts[]`（最多 500 条，含 `event` 原文、`ruleTitle`、`ruleAuthor`、`automation`、`healthcheck`、`hostname`）（`server/internal/api/api.go:192`、`:293-379`） |
-| `GET /api/incidents/{id}/process-tree` | viewer | 事件进程谱系 `{nodes[{id,parentId,assetId,hostname,name,executable,cmdLine,args,pid,ppid,username,container,startedAt,endedAt,terminated,synthetic,alerted,maxSeverity,alerts[],eventCount,fileCount,networkCount,dnsCount,raw}],edges[{from,to,deltaMs}],truncated}`；种子≤500 告警、祖先≤10 层、后代≤4 层、节点≤80、兄弟≤40、每查询子进程≤120，超限置 `truncated`（`server/internal/api/api.go:193`、`server/internal/api/processtree.go:21-32`、`server/internal/api/processtree.go:116-422`；机制见 [管理控制台](console.md#81-事件详情进程谱系进程链)） |
-| `GET /api/incidents/{id}/triage-runs` | viewer | `page`（默认 1，每页 20）→ `{items[{...TriageRun,heartbeat_valid}],more}`；`Cache-Control: no-store`（`server/internal/api/api.go:194`、`server/internal/api/triageruns.go:28-63`） |
-| `POST /api/incidents/{id}/status` | analyst（作用域） | `{status,note}`；`status` ∈ `open/closed/authorized/false_positive`；备注 ≤2000 字；`open` 清结案与人工接管并标 `work.owner=human`；结案时按 `resolutionOf` 校验（与 AI 研判不一致且未写理由 → 400）；事务内 `FOR UPDATE` + 审计 + `incidentstate` 消息（`server/internal/api/api.go:195`、`:382-457`） |
-| `POST /api/incidents/batch-status` | analyst | `{ids[],status,note,confirmMalicious}`；`status` ∈ `closed/authorized/false_positive`；`ids` 去重后 1–`batchResolveMax`；整批同事务全成或全不动；AI 判恶意按误报关需 `confirmMalicious:true`（`server/internal/api/api.go:191`、`server/internal/api/incidentbatch.go:218-300`） |
-| `GET /api/incidents/{id}/tickets` | viewer | 关联外部工单 `TicketDTO[]`（`server/internal/api/api.go:196`、`server/internal/api/externaltickets.go`） |
-| `DELETE /api/incidents/{id}/closure-proposal` | analyst | 忽略 AI 结案建议，204 + 审计 `incident_proposal_dismissed`（`server/internal/api/api.go:197`、`:459-477`） |
+| `GET /api/incidents` | viewer | `status`：空、`unresolved`（open+triaged）、`review`（`review.Needed`）或具体状态；`assetId`；`limit` 默认 50（1–500）、`offset`；响应 `incidentSummary[]`（含 `aiVerdict`、`alertCount`、`severity`、`groupId`、`resolution/resolvedBy/resolvedAt/resolutionSource`、`closureProposal`、`work`、`triagedAt`、`triageCount`、`triageStartedAt`、`retriage`、`triageFailures/triageRetryAt`）+ `X-Total-Count`（`server/internal/api/api.go:191`、`:219-291`） |
+| `GET /api/incidents/groups` | viewer | 按规则+主机归并待复核/未结案事件；`status` 只能 `review`（默认）或 `unresolved`；响应 `X-Total-Count`，超过 `groupScanMax` 标 `X-Truncated`（`server/internal/api/api.go:192`、`server/internal/api/incidentbatch.go:68-207`） |
+| `GET /api/incidents/{id}` | viewer | 详情：`graph`、`assetId`（第一条有归属告警的资产）、`alerts[]`（最多 500 条，含 `event` 原文、`ruleTitle`、`ruleAuthor`、`automation`、`healthcheck`、`hostname`；第三方连接器提交的告警带 `integration: {id,name}`，集成已不在时 `name` 为空）（`server/internal/api/api.go:194`、`:295-387`） |
+| `GET /api/incidents/{id}/process-tree` | viewer | 事件进程谱系 `{nodes[{id,parentId,assetId,hostname,name,executable,cmdLine,args,pid,ppid,username,container,startedAt,endedAt,terminated,synthetic,alerted,maxSeverity,alerts[],eventCount,fileCount,networkCount,dnsCount,raw}],edges[{from,to,deltaMs}],truncated}`；种子≤500 告警、祖先≤10 层、后代≤4 层、节点≤80、兄弟≤40、每查询子进程≤120，超限置 `truncated`（`server/internal/api/api.go:195`、`server/internal/api/processtree.go:21-32`、`server/internal/api/processtree.go:116-422`；机制见 [管理控制台](console.md#81-事件详情进程谱系进程链)） |
+| `GET /api/incidents/{id}/triage-runs` | viewer | `page`（默认 1，每页 20）→ `{items[{...TriageRun,heartbeat_valid}],more}`；`Cache-Control: no-store`（`server/internal/api/api.go:196`、`server/internal/api/triageruns.go:28-63`） |
+| `POST /api/incidents/{id}/status` | analyst（作用域） | `{status,note}`；`status` ∈ `open/closed/authorized/false_positive`；备注 ≤2000 字；`open` 清结案与人工接管并标 `work.owner=human`；结案时按 `resolutionOf` 校验（与 AI 研判不一致且未写理由 → 400）；事务内 `FOR UPDATE` + 审计 + `incidentstate` 消息（`server/internal/api/api.go:197`、`:390-465`） |
+| `POST /api/incidents/batch-status` | analyst | `{ids[],status,note,confirmMalicious}`；`status` ∈ `closed/authorized/false_positive`；`ids` 去重后 1–`batchResolveMax`；整批同事务全成或全不动；AI 判恶意按误报关需 `confirmMalicious:true`（`server/internal/api/api.go:193`、`server/internal/api/incidentbatch.go:218-300`） |
+| `GET /api/incidents/{id}/tickets` | viewer | 关联外部工单 `TicketDTO[]`（`server/internal/api/api.go:198`、`server/internal/api/externaltickets.go`） |
+| `DELETE /api/incidents/{id}/closure-proposal` | analyst | 忽略 AI 结案建议，204 + 审计 `incident_proposal_dismissed`（`server/internal/api/api.go:199`、`:467-485`） |
 | `GET /api/incidents/{id}/report` | viewer | 事件 Markdown 报告，附件 `incident-<id>.md`（`server/internal/api/report.go:208`） |
 | `GET /api/incidents/{id}/revisions` | viewer | `VerdictRevision` 最近 50 条，按 `revisionNo` 倒序（`server/internal/api/ai_revisions.go:23`） |
 | `GET /api/incidents/{id}/trace` | viewer | 无锁 AI Trace 投影（会话、阶段、任务板、工具调用、时间线）；未启用运行时返回空骨架（`server/internal/api/ai_observability.go:115`） |
@@ -169,13 +169,13 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 
 | 方法 路径 | 最低角色 | 关键参数与响应 |
 |---|---|---|
-| `GET /api/assets` | viewer | 默认不列已下线资产，`retired=1` 一并列出；返回主机名、OS、IP、agent/sensor 版本与健康、`groupId`、`silentSince`、下线/停机保留字段、负责人（仅姓名/组织，不返邮箱手机）、`resources`（`server/internal/api/api.go:177`、`:479-570`） |
-| `POST /api/assets/export` | viewer（作用域） | 严格 JSON `{format:"csv"|"json",selection:{mode:"filter",q?,groupId?}|{mode:"ids",ids[]}}`；1 MiB 上限；`ids` 1–10000 且不能混用筛选条件；超 10000 返回 422；`X-Request-ID`（`server/internal/api/api.go:183`、`server/internal/api/assetexport.go:100-200`） |
-| `POST /api/assets/{id}/retire` | viewer（handler 组 admin） | `{reason}` 必填；已下线 409（`server/internal/api/api.go:178`、`server/internal/api/assetretire.go`） |
-| `POST /api/assets/{id}/restore` | viewer（handler 组 admin） | 恢复已下线资产；未下线 409（`server/internal/api/api.go:179`、`server/internal/api/assetretire.go`） |
-| `POST /api/assets/{id}/uninstall` | viewer（handler 组 admin） | `{reason}` 必填 ≤500 字；有生效中处置 409；下发 `uninstall_agent`，202 `{commandId,status}`（`server/internal/api/api.go:180`、`server/internal/api/assetuninstall.go:26`） |
-| `POST /api/assets/{id}/park` | viewer（handler 组 admin） | `{reason}` 必填；停机保留（`server/internal/api/api.go:181`、`server/internal/api/assetretire.go`） |
-| `POST /api/assets/{id}/unpark` | viewer（handler 组 admin） | 取消停机保留（`server/internal/api/api.go:182`、`server/internal/api/assetretire.go`） |
+| `GET /api/assets` | viewer | 默认不列已下线资产，`retired=1` 一并列出；返回主机名、OS、IP、agent/sensor 版本与健康、`groupId`、`silentSince`、下线/停机保留字段、负责人（仅姓名/组织，不返邮箱手机）、`resources`（`server/internal/api/api.go:179`、`:487-578`） |
+| `POST /api/assets/export` | viewer（作用域） | 严格 JSON `{format:"csv"|"json",selection:{mode:"filter",q?,groupId?}|{mode:"ids",ids[]}}`；1 MiB 上限；`ids` 1–10000 且不能混用筛选条件；超 10000 返回 422；`X-Request-ID`（`server/internal/api/api.go:185`、`server/internal/api/assetexport.go:100-200`） |
+| `POST /api/assets/{id}/retire` | viewer（handler 组 admin） | `{reason}` 必填；已下线 409（`server/internal/api/api.go:180`、`server/internal/api/assetretire.go`） |
+| `POST /api/assets/{id}/restore` | viewer（handler 组 admin） | 恢复已下线资产；未下线 409（`server/internal/api/api.go:181`、`server/internal/api/assetretire.go`） |
+| `POST /api/assets/{id}/uninstall` | viewer（handler 组 admin） | `{reason}` 必填 ≤500 字；有生效中处置 409；下发 `uninstall_agent`，202 `{commandId,status}`（`server/internal/api/api.go:182`、`server/internal/api/assetuninstall.go:26`） |
+| `POST /api/assets/{id}/park` | viewer（handler 组 admin） | `{reason}` 必填；停机保留（`server/internal/api/api.go:183`、`server/internal/api/assetretire.go`） |
+| `POST /api/assets/{id}/unpark` | viewer（handler 组 admin） | 取消停机保留（`server/internal/api/api.go:184`、`server/internal/api/assetretire.go`） |
 | `GET /api/assets/{id}/config` | viewer（资产作用域） | 采集配置；无配置返回 `{}`（`server/internal/api/agentconfig.go:34`） |
 | `PUT /api/assets/{id}/config` | analyst（资产作用域） | 严格结构 `agentConfig`：`fileWatchDirs`、`collectFiles/auth/sysmon/persist/network/inventory/resources`、`collapsePeriodic`；关闭 `collectResources` 时清旧样本；审计 `agent_config_set`（`server/internal/api/agentconfig.go:12-92`） |
 | `GET /api/assets/{id}/change-records` | viewer（资产作用域） | `limit` 默认 20，1–100；最近关联变更（`server/internal/api/changerecords.go:376`） |
@@ -515,14 +515,14 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 
 | 方法 路径 | 最低角色 | 说明 |
 |---|---|---|
-| `GET /api/system-integrations` | admin | 集成列表（含授权组、scope、解析回写设置）（`server/internal/api/integrations.go:114`） |
-| `POST /api/system-integrations` | admin | 新建集成，64 KiB 严格 JSON；201（`server/internal/api/integrations.go:242`） |
-| `PUT /api/system-integrations/{id}` | admin | 更新集成，权限版本递增（`server/internal/api/integrations.go:243`） |
-| `GET /api/system-integrations/{id}/tokens` | admin | Token 列表（不返明文）（`server/internal/api/integrations.go:244`） |
-| `POST /api/system-integrations/{id}/tokens` | admin | `{days(默认 90，1–365),scopes[]}`；scope 须在集成授权内；`HOST_CREDENTIAL_KEY` 未配 409；201 仅此次返回 `oxi_...`（`server/internal/api/integrations.go:262-319`） |
-| `DELETE /api/system-integrations/{id}/tokens/{tokenId}` | admin | 吊销 Token（`server/internal/api/integrations.go:320`） |
-| `GET /api/system-integrations/outbound-allow` | admin | Webhook 内网放行清单与是否被 `INTEGRATION_WEBHOOK_ALLOW` 锁定（`server/internal/api/integrations.go:370`） |
-| `PUT /api/system-integrations/outbound-allow` | admin | `{entries[]}`；锁定时 409（`server/internal/api/integrations.go:377-408`） |
+| `GET /api/system-integrations` | admin | 集成列表（含授权组、scope、解析回写设置）；能写事件的集成另带 `connector: {lastUsedAt,alerts24h,lastAlertAt}`（`server/internal/api/connectoractivity.go:61`）（`server/internal/api/integrations.go:116`） |
+| `POST /api/system-integrations` | admin | 新建集成，64 KiB 严格 JSON；201（`server/internal/api/integrations.go:261`） |
+| `PUT /api/system-integrations/{id}` | admin | 更新集成，权限版本递增（`server/internal/api/integrations.go:262`） |
+| `GET /api/system-integrations/{id}/tokens` | admin | Token 列表（不返明文）（`server/internal/api/integrations.go:263`） |
+| `POST /api/system-integrations/{id}/tokens` | admin | `{days(默认 90，1–365),scopes[]}`；scope 须在集成授权内；`HOST_CREDENTIAL_KEY` 未配 409；201 仅此次返回 `oxi_...`（`server/internal/api/integrations.go:281-338`） |
+| `DELETE /api/system-integrations/{id}/tokens/{tokenId}` | admin | 吊销 Token（`server/internal/api/integrations.go:339`） |
+| `GET /api/system-integrations/outbound-allow` | admin | Webhook 内网放行清单与是否被 `INTEGRATION_WEBHOOK_ALLOW` 锁定（`server/internal/api/integrations.go:389`） |
+| `PUT /api/system-integrations/outbound-allow` | admin | `{entries[]}`；锁定时 409（`server/internal/api/integrations.go:396-427`） |
 | `GET /api/system-integrations/{id}/deliveries` | admin | 订阅投递记录；筛选 `status/subscriptionId/from/to/limit/offset`（每键仅一次）；返回 `{items,total,limit,offset,truncated,summary{counts,oldestPendingAt}}`（`server/internal/api/integrationsubscriptions.go:339-442`） |
 | `GET /api/system-integrations/{id}/deliveries/{deliveryId}/attempts` | admin | 最近 100 次尝试（`server/internal/api/integrationsubscriptions.go:443-474`） |
 | `POST /api/system-integrations/{id}/deliveries/{deliveryId}/retry` | admin | 重试投递（`server/internal/api/integrationsubscriptions.go:475`） |

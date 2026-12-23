@@ -45,6 +45,8 @@ type integrationRow struct {
 	CreatedAt         time.Time `json:"createdAt"`
 	// GroupsLocked 写过或能写事件，授权组不能再改
 	GroupsLocked bool `json:"groupsLocked"`
+	// Connector 能写事件的集成近况，只在列表里给
+	Connector *connectorActivity `json:"connector,omitempty"`
 }
 type integrationTokenRow struct {
 	ID             uuid.UUID  `json:"id"`
@@ -126,7 +128,7 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		for _, g := range grants {
 			by[g.IntegrationID] = append(by[g.IntegrationID], g.GroupID)
 		}
-		tokens, err := db.IntegrationToken.Query().Select(integrationtoken.FieldIntegrationID, integrationtoken.FieldScopes).All(r.Context())
+		tokens, err := db.IntegrationToken.Query().Select(integrationtoken.FieldIntegrationID, integrationtoken.FieldScopes, integrationtoken.FieldLastUsedAt).All(r.Context())
 		if integrationFailure(w, err) {
 			return
 		}
@@ -134,13 +136,30 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		for _, tok := range tokens {
 			writes[tok.IntegrationID] = writes[tok.IntegrationID] || slices.Contains(tok.Scopes, "events:write")
 		}
+		var connectorGroups []uuid.UUID
+		for _, i := range rows {
+			writes[i.ID] = writes[i.ID] || slices.Contains(i.Scopes, "events:write")
+			if writes[i.ID] {
+				connectorGroups = append(connectorGroups, by[i.ID]...)
+			}
+		}
+		activity, err := connectorActivities(r.Context(), db, tokens, connectorGroups, time.Now())
+		if integrationFailure(w, err) {
+			return
+		}
 		out := make([]integrationRow, 0, len(rows))
 		for _, i := range rows {
 			ids := by[i.ID]
 			if ids == nil {
 				ids = []uuid.UUID{}
 			}
-			out = append(out, integrationRow{i.ID, integrationInput{i.Name, i.Purpose, i.OwnerID, i.Enabled, i.Scopes, ids, i.ResolutionEnabled, i.AllowedResolutions, i.AllowMaliciousFalsePositive}, i.PermissionVersion, i.CreatedAt, writes[i.ID] || slices.Contains(i.Scopes, "events:write")})
+			row := integrationRow{ID: i.ID, integrationInput: integrationInput{i.Name, i.Purpose, i.OwnerID, i.Enabled, i.Scopes, ids, i.ResolutionEnabled, i.AllowedResolutions, i.AllowMaliciousFalsePositive}, PermissionVersion: i.PermissionVersion, CreatedAt: i.CreatedAt, GroupsLocked: writes[i.ID]}
+			if row.GroupsLocked {
+				if row.Connector = activity[i.ID]; row.Connector == nil {
+					row.Connector = &connectorActivity{}
+				}
+			}
+			out = append(out, row)
 		}
 		integrationapi.JSON(w, 200, out)
 	})
@@ -251,7 +270,7 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		if r.Method == http.MethodPost {
 			code = 201
 		}
-		integrationapi.JSON(w, code, integrationRow{row.ID, body, row.PermissionVersion, row.CreatedAt, locked})
+		integrationapi.JSON(w, code, integrationRow{ID: row.ID, integrationInput: body, PermissionVersion: row.PermissionVersion, CreatedAt: row.CreatedAt, GroupsLocked: locked})
 	}
 	mux.HandleFunc("POST /api/system-integrations", save)
 	mux.HandleFunc("PUT /api/system-integrations/{id}", save)

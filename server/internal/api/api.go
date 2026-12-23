@@ -116,6 +116,8 @@ type alertRow struct {
 	Automation *automationRef `json:"automation,omitempty"`
 	// 来自容器健康检查（能出现在 incident 里的只有高危例外）
 	Healthcheck bool `json:"healthcheck,omitempty"`
+	// 第三方连接器提交的告警来自哪个集成，第一方告警为空
+	Integration *integrationRef `json:"integration,omitempty"`
 	// 告警所在主机：跨主机的事件要看得出每条落在哪台上
 	AssetID  *uuid.UUID `json:"assetId,omitempty"`
 	Hostname string     `json:"hostname,omitempty"`
@@ -333,6 +335,11 @@ func getIncident(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		refs, err := integrationRefs(r.Context(), db, alerts)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		var assetID *uuid.UUID
 		var maxSev int16
 		rows := make([]alertRow, len(alerts))
@@ -346,6 +353,7 @@ func getIncident(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 			row := alertRow{
 				ID: a.ID, Ts: a.Ts, LastTs: a.LastTs, Count: a.Count,
 				Severity: a.Severity, RuleID: a.RuleID, Detail: a.Detail, Automation: refOf(a, names), Healthcheck: a.Healthcheck,
+				Integration: refs[a.ID],
 			}
 			if title := rules.TitleOf(a.RuleID); title != "" {
 				row.RuleTitle = &title

@@ -10,8 +10,8 @@
 
 | 阶段 | 能力 | 代码状态（已核实） | 部署/验证边界 |
 |---|---|---|---|
-| A 资产导出 | `POST /api/assets/export`，CSV / JSON，筛选或勾选，服务端重新授权与审计 | 已实现：`server/internal/api/assetexport.go:100`、`server/internal/api/api.go:183`、`server/internal/auth/auth.go:49`、`web/src/components/ExportAssetsModal.tsx:7` | 同步上限 10,000 条、32 MiB、30 秒；无异步任务（未部署到厂商生产验证） |
-| B 集成 API | 集成身份、Token、按组授权、`/api/integration/v1` 只读接口、OpenAPI | 已实现：`server/internal/integration/service.go:152`、`server/internal/api/integrations.go:110`、`documentation/openapi/integration-v1.yaml` | 另含 `flows:write`、`suricata:write`、`intents:write`（超出设计稿 B 的首期范围，已随 v0.7.0 实现） |
+| A 资产导出 | `POST /api/assets/export`，CSV / JSON，筛选或勾选，服务端重新授权与审计 | 已实现：`server/internal/api/assetexport.go:100`、`server/internal/api/api.go:185`、`server/internal/auth/auth.go:49`、`web/src/components/ExportAssetsModal.tsx:7` | 同步上限 10,000 条、32 MiB、30 秒；无异步任务（未部署到厂商生产验证） |
+| B 集成 API | 集成身份、Token、按组授权、`/api/integration/v1` 只读接口、OpenAPI | 已实现：`server/internal/integration/service.go:152`、`server/internal/api/integrations.go:112`、`documentation/openapi/integration-v1.yaml` | 另含 `flows:write`、`suricata:write`、`intents:write`（超出设计稿 B 的首期范围，已随 v0.7.0 实现） |
 | C 事件工单联动 | 事务发件箱、多目标订阅、重试/租约、外部工单、受控回写、重放 | 已实现：`server/internal/integration/worker.go:37`、`server/internal/integration/tickets.go:189`、`server/internal/api/integrationsubscriptions.go:87` | 只提供通用契约，无厂商内置连接器、无可视化工作流；未连接真实厂商生产工单系统（未验证） |
 
 与设计稿相比，当前实现新增了 `flows:write`（ntopng / nProbe 流量）与 `intents:write`（运维意图登记），并把 Suricata EVE 接入并入同一身份体系；`incident` 状态新增 `authorized` 枚举（见 `CHANGELOG.md:79`、`CHANGELOG.md:96`）。阶段 C 的"集成 API 默认关闭"闸门已简化为：控制台里全局管理员启用集成并签发有效 Token，无额外全局开关（`server/main.go:1528`）；但 `HOST_CREDENTIAL_KEY` 未配置时整个集成 API 返回 503、不能签发 Token 或建订阅。
@@ -40,23 +40,23 @@
 | `events:write` | `POST /events`、`GET /events/{id}` | 通用 OCSF 1.10.0 连接器事件写入与状态回查；集成终身绑定恰好一个组，建后不可改组 |
 | `intents:write` | `POST /intents` | 登记运维意图 |
 
-`ValidScopes` 要求非空、无重复、全部在白名单内（`server/internal/integration/service.go:34`）。管理员保存集成时另有限制：`resolutionEnabled` 必须同时含 `incidents:resolve` 且有允许状态（`server/internal/api/integrations.go:148`）；含 `suricata:write`、`flows:write` 或 `events:write` 的集成必须恰好授权 1 个组（`server/internal/api/integrations.go:161`）；含 `events:write`、曾签发过 `events:write` 令牌或已写入过连接器事件/告警的集成禁止更改授权组（返回 `409 conflict`，换组须新建集成，`server/internal/api/integrations.go:205-212`）。
+`ValidScopes` 要求非空、无重复、全部在白名单内（`server/internal/integration/service.go:34`）。管理员保存集成时另有限制：`resolutionEnabled` 必须同时含 `incidents:resolve` 且有允许状态（`server/internal/api/integrations.go:167`）；含 `suricata:write`、`flows:write` 或 `events:write` 的集成必须恰好授权 1 个组（`server/internal/api/integrations.go:180`）；含 `events:write`、曾签发过 `events:write` 令牌或已写入过连接器事件/告警的集成禁止更改授权组（返回 `409 conflict`，换组须新建集成，`server/internal/api/integrations.go:224-231`）。
 
 ### 2.3 Token 生命周期
 
-- 创建：`POST /api/system-integrations/{id}/tokens`（`server/internal/api/integrations.go:262`）。`days` 默认 90（0 省略时），范围 1–365；`scopes` 必须是集成 scope 的子集。明文 `"oxi_" + base64.RawURLEncoding(32 字节随机)`（`:304`），数据库只存 SHA-256 摘要 `token_hash` 与展示前缀 `prefix`（前 12 字符，`:305`），明文仅在创建响应返回一次。
+- 创建：`POST /api/system-integrations/{id}/tokens`（`server/internal/api/integrations.go:281`）。`days` 默认 90（0 省略时），范围 1–365；`scopes` 必须是集成 scope 的子集。明文 `"oxi_" + base64.RawURLEncoding(32 字节随机)`（`:323`），数据库只存 SHA-256 摘要 `token_hash` 与展示前缀 `prefix`（前 12 字符，`:324`），明文仅在创建响应返回一次。
 - 校验：`Authorization: Bearer oxi_…`，长度 ≤256（`server/internal/integration/service.go:173`）；查 `token_hash` 唯一、未吊销、未过期；集成须启用、负责人用户存在（`:198`）。Token 不放 URL。
-- 吊销：`DELETE /api/system-integrations/{id}/tokens/{tokenId}` 置 `revoked=true`，返回 204（`server/internal/api/integrations.go:320`）。轮换 = 签第二枚 → 切换 → 吊销旧枚，不自动续期。
+- 吊销：`DELETE /api/system-integrations/{id}/tokens/{tokenId}` 置 `revoked=true`，返回 204（`server/internal/api/integrations.go:339`）。轮换 = 签第二枚 → 切换 → 吊销旧枚，不自动续期。
 - 使用元数据：`last_used_at`、`last_remote_addr`，每 ≥1 分钟最多更新一次（`server/internal/integration/service.go:268`）。
-- 未配 `HOST_CREDENTIAL_KEY` 时签发 Token 返回 409"签发的 Token 无法使用"（`server/internal/api/integrations.go:281`）。
+- 未配 `HOST_CREDENTIAL_KEY` 时签发 Token 返回 409"签发的 Token 无法使用"（`server/internal/api/integrations.go:300`）。
 
 ### 2.4 管理端 API（仅全局 admin）
 
-`server/internal/api/integrations.go:356` 的中间件要求 cookie 会话角色为 `admin`；`/api/system-integrations*` 也在 `server/internal/auth/auth.go:51` 要求 admin。路由挂在 `server/main.go:401`。
+`server/internal/api/integrations.go:375` 的中间件要求 cookie 会话角色为 `admin`；`/api/system-integrations*` 也在 `server/internal/auth/auth.go:51` 要求 admin。路由挂在 `server/main.go:401`。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/system-integrations` | 列表（含授权组） |
+| GET | `/api/system-integrations` | 列表（含授权组）；能写事件的集成带令牌最近使用、近 24 小时告警数与最近告警时间 |
 | POST / PUT | `/api/system-integrations`、`/api/system-integrations/{id}` | 新建 / 修改；审计 `integration_saved`；修改 `permission_version +1` |
 | GET / POST | `/api/system-integrations/{id}/tokens` | 列出 / 签发 Token（审计 `integration_token_created`） |
 | DELETE | `/api/system-integrations/{id}/tokens/{tokenId}` | 吊销（审计 `integration_token_revoked`） |
@@ -199,7 +199,7 @@
 ## 6. 出站白名单与地址校验
 
 - 内网目标默认拒绝，须显式放行。生效清单来源：`INTEGRATION_WEBHOOK_ALLOW`（逗号分隔）非空时作为锁定值、控制台只读；否则读 `settings` 表键 `integration.outbound_allow`（JSON 字符串数组），控制台保存即生效、各节点一致（`server/internal/integration/outbound.go:119`、`:127`、`server/main.go:400`）。锁定值启动时经 `CleanAllow` 校验，无效则 `os.Exit(1)`（`server/main.go:1691`）。
-- `CleanAllow`（`server/internal/integration/outbound.go:160`）：每项须是精确域名（≤253 字符）或 CIDR，小写去重，最多 200 项；保存时审计 `integration_outbound_allow`（`server/internal/api/integrations.go:402`）。锁定状态 `PUT` 返回 409 `locked`（`:396`）。
+- `CleanAllow`（`server/internal/integration/outbound.go:160`）：每项须是精确域名（≤253 字符）或 CIDR，小写去重，最多 200 项；保存时审计 `integration_outbound_allow`（`server/internal/api/integrations.go:421`）。锁定状态 `PUT` 返回 409 `locked`（`:415`）。
 - `ParseOutboundPolicy`（`server/internal/integration/outbound.go:30`）：域名与 CIDR 混排，域名不得含 `/ : * ? # @` 或空格。解析失败时报错而不是放宽：`Policy` 错误使本次投递按暂时失败重试（`:146`–`:155`）。
 - 地址判定 `permits`（`:61`）：非全局单播、环回、链路本地单播一律拒绝；始终拒绝 `0.0.0.0/8`、`240.0.0.0/4`、`100.100.100.200/32`（云元数据）、`64:ff9b::/96`、`64:ff9b:1::/48`；私有地址与 `100.64.0.0/10` 仅在精确域名或 CIDR 命中时放行；其余公网地址默认放行。
 - 拨号 `transport`（`:87`）：连接超时 5 秒、TLS 握手 5 秒、响应头 10 秒；`LookupNetIP` 解析后**逐个校验**所有地址，使用已校验的第一个地址拨号，TLS 仍按 URL 主机名校验证书（`:94`–`:107`）。不继承 `HTTP_PROXY`，不跟随重定向；重试重新解析校验。
