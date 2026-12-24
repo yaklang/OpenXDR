@@ -282,7 +282,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件，仅第一方
 | 喷洒检测边界 | 仅入库处理器路径有；来源按地址认，NAT 后主机/地址漂移认不出；源主机上的平台指令拉起 ssh 失败在受害方看不出来源，照常计数；只靠 syslog 接入、没装 agent 的主机不计入受害主机（`server/internal/ingest/lateral_spray.go:19-29`） |
 | 血缘上溯细节 | 中间进程查询 `First` 未排序，同 GUID 多条事件时取哪条不确定；最多 16 层（`server/internal/correlate/engine.go:32-33`、`server/internal/correlate/engine.go:467-473`） |
 | 查询错误策略 | 血缘/横向/时间窗/复发查询失败均按"未命中"继续下一机制，最坏新建 incident；`ruleIn`/`pairIn` 失败按"没有"算，宁可多研判一次也不把高危压进冷却（`server/internal/correlate/engine.go:223-241`、`server/internal/correlate/engine.go:412-426`）；批次内数据库写错误则整批回滚 |
-| 通知看门狗边界 | 连续失败数是近似值（多节点同时写可能丢一次计数）；未配置目标期间不落投递标记，配置后启用前的不补发（`server/internal/notify/health.go:3-6`、`server/internal/notify/health.go:58-68`） |
+| 通知看门狗边界 | 连续失败数是近似值（多节点同时写可能丢一次计数）；未配置目标期间不落投递标记，配置后启用前的不补发（`server/internal/notify/health.go:3-6`、`server/internal/notify/health.go:58-67`） |
 
 **`graphqueue` 与 `incidents.graph` 的区别**：`server/internal/graphqueue` 的 `assetmap_queue` 记录"已入库但尚未物化到**资产图谱**的事件"（只针对 class 4001/5001/5020），用于 `assetmap` 增量物化与核对；模式存于 `settings` 的 `assetmap.delivery`（`legacy` / `requested` / `queue`），并带事件删除触发器清理待办（`server/internal/graphqueue/queue.go:1-62`）。它与 `correlate` 写 `incidents.graph` 的事件关系图是两套独立机制：前者是资产图谱的投递队列，后者是单个 incident 的告警/进程/连接/横向边图，二者没有共享表或代码路径。详见 [资产图谱](../06-assets/asset-map.md)。
 

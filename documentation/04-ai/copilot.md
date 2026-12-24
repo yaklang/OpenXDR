@@ -27,7 +27,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
   `GET /api/copilot/active` 取回最近活跃会话（`server/internal/api/ai_revisions.go:146`），SSE 先发快照再推增量
   （`server/internal/agentchat/solaris_live.go:327`）。
 - **SSE/轮询降级**：SSE 不可用或终态事件丢失时，抽屉的 3–6s 轮询自动补齐状态；`LiveAgentBar` 同样靠 SSE 驱动
-  （`web/src/api.ts:3009`）。多节点下，会话所属节点活跃时 SSE `active=true` 并转发实时快照，否则返回静态快照
+  （`web/src/api.ts:3010`）。多节点下，会话所属节点活跃时 SSE `active=true` 并转发实时快照，否则返回静态快照
   `active=false`（`server/internal/agentchat/solaris_live.go:327`）。
 
 ### agentchat 文件归类（29 个非测试文件）
@@ -140,8 +140,8 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 | `verify_command` | 人工/AI 核验命令效果 | 命令 ID、结论 | 会话归组 | 记录 `response.RecordMachineVerification`，`source=ai`，`reviewer=ai:session:<id>` | 供 `resolved` 证据链使用（`server/internal/agentchat/command_status.go:64`） |
 | `report` | 交付结构化报告 | 标题、摘要、分节 | 会话归组 | 无 | 标题 ≤50、摘要 ≤120；分节固定 `结论/已执行的操作/需要人处理/证据/推断/未验证`，`结论/需要人处理/未验证` 必填（`server/internal/agentchat/service.go:1185`、`server/internal/report/format.go:15`） |
 | `repair_capabilities` | 查当前主机可用的有限修复能力 | `finding_id`、`command`、`mount` | 会话归组 | 只读 | 返回 `templated` 模板与状态（`server/internal/agentchat/service.go:1216`） |
-| `track` | 登记/更新/关闭运维待办 | `host`/`key`/`title`/`detail`/`severity`/`status`/`next_step`/`blocker`/`evidence_commands`/`resolution`/`recurrence_rules` | 会话归组 | `resolved` 需 ≤5 条证据命令并经 `findingreview` 复核通过（`resolved_by=system`） | 每轮新建 ≤10；`withdrawn` 仅限本轮新建；新登记默认 `WorkOwner=ai`、`NextCheckAt=now+1h`（`server/internal/agentchat/findings.go:52`） |
-| `ignore` | 将待办标为 `ignored` | `host`、`key`、`reason`（1–2000 字） | 仅 `chat` 会话且人类组 admin | 审计 `finding_status` | 非 `open` 需 `note` 1–2000（`server/internal/agentchat/findings.go:337`、`server/internal/findings/findings.go:18`） |
+| `track` | 登记/更新/关闭运维待办 | `host`/`key`/`title`/`detail`/`severity`/`status`/`next_step`/`blocker`/`evidence_commands`/`resolution`/`recurrence_rules` | 会话归组 | `resolved` 需 ≤5 条证据命令并经 `findingreview` 复核通过（`resolved_by=system`） | 每轮新建 ≤10；`withdrawn` 仅限本轮新建；新登记默认 `WorkOwner=ai`、`NextCheckAt=now+1h`（`server/internal/agentchat/findings.go:55`） |
+| `ignore` | 将待办标为 `ignored` | `host`、`key`、`reason`（1–2000 字） | 仅 `chat` 会话且人类组 admin | 审计 `finding_status` | 非 `open` 需 `note` 1–2000（`server/internal/agentchat/findings.go:355`、`server/internal/findings/findings.go:18`） |
 | `identify` | 记录服务调查结论 | `host`、`port`、`name`、`note`、`risk` | 会话归组 | 写入 `assetmap.SetServiceNote`，人工结论 `locked` 不被覆盖 | `server/internal/agentchat/identify.go:29` |
 | `ask_controller` | 向总控提问 | 主题、问题 | 会话归组 | 待答问题按主题合并 | 每轮最多 10（`server/internal/agentchat/ask.go:45`、`server/internal/agentchat/ask.go:41`）；见[自治总控](autonomy-controller.md) |
 | `egress` | 标注外联观察 | `host`、`ip`、`name`、`note`、`risk` | 会话归组 | `assetmap.SetEgressNote` | `server/internal/agentchat/egress.go:29` |
@@ -261,7 +261,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 - `approve` 必须逐字引用 `proofs`（`server/internal/findingreview/evidence.go:31`）；模型未配置时保留 `open`；
   复核拒绝只返回理由并保持待办 `open`（不设冷却）；`rejectedCooldown=30天` 是 `suppress` 草案的拒绝冷却（`server/internal/agentchat/suppress.go:47`）。
 - 已解决 30 天内复发检测 `recurrence`（`server/internal/findingreview/review.go:103`）；`recentResolvedWindow=30天`
-  （`server/internal/agentchat/findings.go:273`）。
+  （`server/internal/agentchat/findings.go:291`）。
 - 命令效果复核 `repair`（`server/internal/agentchat/repair.go:56`）与任务结束后的 `ReviewFinding`/`repair` 装配见
   `server/main.go:274`。
 
@@ -313,7 +313,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 ### 调度器
 
-- 主循环 `Run` 每 `SCHEDULE_INTERVAL_SECONDS`（默认 30s，`server/main.go:1373`）tick（`server/internal/schedule/scheduler.go:86`、`server/internal/schedule/scheduler.go:104`）。
+- 主循环 `Run` 每 `SCHEDULE_INTERVAL_SECONDS`（默认 30s，`server/main.go:1374`）tick（`server/internal/schedule/scheduler.go:86`、`server/internal/schedule/scheduler.go:104`）。
 - 到期判断 `due`：从上次 `StartedAt` 或 `CreatedAt` 起算，错过只补一次；`manual RunRequestedAt` 立即、不错峰；
   加 `Offset` 错峰（`server/internal/schedule/scheduler.go:151`、`server/internal/schedule/spread.go:42`）。
 - 收集 `collect`：空组/无资产跳过、同组 `running` 跳过、`interrupted` 重跑（`server/internal/schedule/scheduler.go:230`）。
@@ -424,9 +424,9 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 | `/api/events/{id}/related`、`/explain` | 问 AI | `server/internal/api/eventai.go:59` |
 | `/api/settings/repair-policy` | 有限修复范围（仅 admin） | `server/main.go:322`、`server/internal/repairpolicy/policy.go:214` |
 
-前端调用封装见 `web/src/api.ts:1898`（agent-sessions）、`web/src/api.ts:2047`（agent-reports）、`web/src/api.ts:2117`（tasks）、
-`web/src/api.ts:1329`（事件 explain）、`web/src/api.ts:1688`（memories）、`web/src/api.ts:383`（findings）、
-`web/src/api.ts:2897`（live-agents/trace/artifacts）、`web/src/api.ts:2973`（AI 策略/技能）。
+前端调用封装见 `web/src/api.ts:1899`（agent-sessions）、`web/src/api.ts:2048`（agent-reports）、`web/src/api.ts:2118`（tasks）、
+`web/src/api.ts:1330`（事件 explain）、`web/src/api.ts:1689`（memories）、`web/src/api.ts:384`（findings）、
+`web/src/api.ts:2898`（live-agents/trace/artifacts）、`web/src/api.ts:2974`（AI 策略/技能）。
 完整路由与认证见 [REST API](../07-platform/api.md)。
 
 ## 配置

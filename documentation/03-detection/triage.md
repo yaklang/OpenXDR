@@ -92,7 +92,7 @@ incident 状态机：`open`（尚无可用结论：新事件、分析师重开�
 | 连接推理服务失败 | run `failed`，`error_code=inference_unreachable` | 按普通失败退避 | 是 |
 | 失败重试时上下文缩容 | `detailLimit=50`、`graphNodeLimit=60`，按 `min(failures,10)` 右移减半，最少 5 条 / 10 节点（`server/internal/triage/engine.go:778-783`、`820-822`） | — | — |
 
-失败只退避它自己，同批后面照常（`server/internal/triage/engine.go:218-222`）。成功清零 `triage_failures` 并清 `triage_retry_at`（`server/internal/triage/engine.go:485`）。平台模型断服时，事件通知当轮就不再等结论。其他研判错误仍按连续失败 3 次处理（`server/internal/notify/notify.go:198-202`、`server/internal/notify/notify.go:253-254`）。
+失败只退避它自己，同批后面照常（`server/internal/triage/engine.go:218-222`）。成功清零 `triage_failures` 并清 `triage_retry_at`（`server/internal/triage/engine.go:485`）。平台模型断服时，事件通知当轮就不再等结论。其他研判错误仍按连续失败 3 次处理（`server/internal/notify/notify.go:192-197`、`server/internal/notify/notify.go:203-204`）。
 
 ### 3.5 执行心跳与租约
 
