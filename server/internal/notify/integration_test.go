@@ -130,6 +130,7 @@ func testSweepRetries(t *testing.T, format string) {
 		t.Fatal(err)
 	}
 
+	client.Alert.Create().SetTs(time.Now()).SetRuleID("retry").SetSeverity(4).SetIncidentID(inc.ID).ExecX(ctx)
 	if err := n.sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -308,9 +309,8 @@ func TestSettingsOverrideAndLateEnable(t *testing.T) {
 		t.Fatal("启用前的历史事件不应补发")
 	}
 	time.Sleep(10 * time.Millisecond)
-	if _, err := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("open").Save(ctx); err != nil {
-		t.Fatal(err)
-	}
+	after := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("open").SaveX(ctx)
+	client.Alert.Create().SetTs(time.Now()).SetRuleID("after").SetSeverity(4).SetIncidentID(after.ID).ExecX(ctx)
 	if err := n.sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestSweepDuringRetriage(t *testing.T) {
 	mk := func(verdict string) uuid.UUID {
 		inc := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("triaged").
 			SetAiVerdict(json.RawMessage(verdict)).SetTriagedAt(triaged).SetEvidenceAt(later).SaveX(ctx)
-		client.Alert.Create().SetTs(later).SetRuleID("r").SetSeverity(3).SetIncidentID(inc.ID).ExecX(ctx)
+		client.Alert.Create().SetTs(later).SetRuleID("r").SetSeverity(4).SetIncidentID(inc.ID).ExecX(ctx)
 		return inc.ID
 	}
 	cooling := mk(`{"verdict":"malicious","confidence":90,"summary":"外连"}`)

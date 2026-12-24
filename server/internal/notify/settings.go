@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -34,6 +35,7 @@ type Target struct {
 // Settings 推送目标以控制台保存的为准，从没保存过时用环境变量给的 Default。
 type Settings struct {
 	DB      *ent.Client
+	SQL     *sql.DB
 	Default Target
 
 	mu   sync.Mutex
@@ -116,7 +118,7 @@ func (s *Settings) since(ctx context.Context) (time.Time, error) {
 
 // clearEnabled 通知停用：再启用时重新起算，停用前攒下的与停用期间的事件都不补发
 func (s *Settings) clearEnabled(ctx context.Context) error {
-	_, err := s.DB.Setting.Delete().Where(setting.IDIn(sinceKey, burstsKey)).Exec(ctx)
+	_, err := s.DB.Setting.Delete().Where(setting.IDIn(sinceKey, burstsKey, dailyKey, "notify-severe-benign", "notify-questions")).Exec(ctx)
 	return err
 }
 
@@ -164,6 +166,9 @@ func (s *Settings) Save(ctx context.Context, t Target) error {
 		st := s.state(ctx)
 		st.ConsecutiveFailures, st.LastError = 0, ""
 		s.saveState(ctx, st)
+		if s.SQL != nil {
+			_, err = s.SQL.ExecContext(ctx, `UPDATE settings SET value=value #- '{Health,consecutiveFailures}' #- '{Health,lastError}' WHERE id=$1`, dailyKey)
+		}
 	}
 	return err
 }

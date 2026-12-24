@@ -69,12 +69,17 @@ func TestSchedulerTick(t *testing.T) {
 	runner := &fakeRunner{db: client, fail: gB.ID.String()}
 	var mu sync.Mutex
 	notes := map[string]string{}
+	var later string
 	s := &Scheduler{
 		DB: client, Runner: runner, Dir: dir, DefaultModel: func() string { return "m" }, Timeout: func() time.Duration { return time.Minute }, MaxRunning: func() int { return 10 },
 		Notify: func(_ context.Context, title, text, path string) error {
 			mu.Lock()
 			defer mu.Unlock()
 			notes[title] = text + "\n" + path
+			return nil
+		},
+		Later: func(_ context.Context, title, text, path string) error {
+			later = title + text + path
 			return nil
 		},
 		start: time.Now().Add(-10 * time.Minute),
@@ -109,10 +114,10 @@ func TestSchedulerTick(t *testing.T) {
 	if err := s.sendReports(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	// A 推紧急报告（带摘要与链接），B 推失败
-	if len(notes) != 2 || !strings.Contains(notes["【紧急】日报"], "发现紧急风险") ||
-		!strings.Contains(notes["【紧急】日报"], "/api/agent-reports/") || notes["任务失败：巡检"] == "" {
-		t.Errorf("通知不符：%v", notes)
+	// A 推紧急报告（带摘要与链接），B 失败进日报
+	if len(notes) != 1 || !strings.Contains(notes["【紧急】日报"], "发现紧急风险") ||
+		!strings.Contains(notes["【紧急】日报"], "/api/agent-reports/") || !strings.Contains(later, "任务失败：巡检") || !strings.Contains(later, "/?session=") {
+		t.Errorf("通知不符：%v 日报：%s", notes, later)
 	}
 
 	// 刚跑过，同一时刻不会再触发
@@ -548,6 +553,7 @@ func TestSchedulerOutageDoesNotRetry(t *testing.T) {
 		t.Fatal("断服由集群统一通知")
 		return nil
 	}}
+	s.Later = s.Notify
 	run, session, err := s.begin(ctx, task, g, "m", time.Now())
 	if err != nil {
 		t.Fatal(err)

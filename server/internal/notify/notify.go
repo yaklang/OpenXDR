@@ -2,10 +2,7 @@
 // "一万条进三个出"——那三个出来了得有人知道，不能指望有人一直盯着屏幕。
 //
 // 投递语义：
-//   - AI 启用时等研判完成再推，避免推完 AI 又改口；未启用则事件一出就推。
-//     升级类证据待重研判时同样等新结论；研判连续失败几次就不等了，照推
-//   - benign 判定静默跳过：AI 说是噪声的不打扰人。但高危及以上照推并标"需复核"——
-//     AI 会看错，高危事件被它一句"良性"吞掉的代价太大
+//   - 研判可用或等到上限后分档，紧急事件即时推送，其余需人工看的进日报
 //   - 推送目标启用前的历史事件不补发，防止首次启用时轰炸群
 //   - 发送失败不落投递标记，下个周期自动重试
 package notify
@@ -29,9 +26,11 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
+	"openxdr/server/ent/asset"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/internal/connector"
+	"openxdr/server/internal/containment"
 	"openxdr/server/internal/review"
 )
 
@@ -42,6 +41,7 @@ type Notifier struct {
 	// AI 研判启用时返回 true：等 verdict 出来再推。模型可在控制台随时改，每次判断时取
 	WaitTriage func() bool
 	AIAlerts   *AIAlerts
+	DisplayTZ  *time.Location
 	Client     *http.Client
 	// Rules 查规则标题与作者：社区规则（DRL 1.1）要求基于命中的消息保留作者
 	Rules interface {
@@ -271,6 +271,9 @@ func (n *Notifier) Run(ctx context.Context) {
 	}
 	// 别的节点执行期间可能停用又启用过，不能沿用上次接手时的缓存
 	n.start = time.Time{}
+	if n.Settings.SQL != nil {
+		go n.runDaily(ctx)
+	}
 	ticker := time.NewTicker(n.Interval)
 	defer ticker.Stop()
 	for {
@@ -280,12 +283,6 @@ func (n *Notifier) Run(ctx context.Context) {
 		case <-ticker.C:
 			if err := n.sweep(ctx); err != nil {
 				slog.Error("通知批次失败", "err", err)
-			}
-			if err := n.severeBenignDigest(ctx, time.Now()); err != nil {
-				slog.Error("高危良性每日汇总失败", "err", err)
-			}
-			if err := n.questionDigest(ctx, time.Now()); err != nil {
-				slog.Error("总控待答问题汇总失败", "err", err)
 			}
 			if err := n.sweepFindings(ctx); err != nil {
 				slog.Error("运维紧急风险通知失败", "err", err)
@@ -362,30 +359,7 @@ func (n *Notifier) sweep(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			send, why := n.decide(inc, msg.Severity)
-			// 通知和待复核列表使用同一持久工作责任口径。
-			if usable(inc) && !inc.CreatedAt.Before(n.start) && inc.Status != "closed" && inc.Status != "authorized" && inc.Status != "false_positive" {
-				needed, err := n.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.Needed()).Exist(ctx)
-				if err != nil {
-					return err
-				}
-				send = needed
-				if !needed {
-					send = false
-					why = "AI 已接管持续跟进"
-				}
-				// AI 判良性却因高危告警没有事实兜底要人确认的，不逐条推，进每日汇总
-				if needed {
-					daily, err := n.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.SevereBenign()).Exist(ctx)
-					if err != nil {
-						return err
-					}
-					if daily {
-						send = false
-						why = "高危良性待确认，进每日汇总"
-					}
-				}
-			}
+			send, why := n.decide(ctx, inc, msg.Severity)
 			if why == "wait" {
 				continue // 等研判，先不落标记
 			}
@@ -435,7 +409,7 @@ func (n *Notifier) sweep(ctx context.Context) error {
 }
 
 // decide 是否推送。返回 (false, "wait") 表示暂缓，(false, 其他) 表示静默跳过。
-func (n *Notifier) decide(inc *ent.Incident, severity int16) (bool, string) {
+func (n *Notifier) decide(ctx context.Context, inc *ent.Incident, severity int16) (bool, string) {
 	if inc.CreatedAt.Before(n.start) {
 		return false, "历史事件不补发"
 	}
@@ -443,34 +417,59 @@ func (n *Notifier) decide(inc *ent.Incident, severity int16) (bool, string) {
 	if inc.Status == "closed" || inc.Status == "authorized" || inc.Status == "false_positive" {
 		return false, "已人工处理"
 	}
-	// 没有可用结论（没研判过、分析师重开、升级类证据还没重研判）：先等研判；
-	// 研判连续失败到 giveUpAfter 次就不等了，AI 未启用也不等——照推，不拿旧结论静默掉升级。
-	// 普通新证据待重研判（冷却中）不在此列：旧结论仍可用，照它决定，不把通知卡在冷却上
-	if !usable(inc) {
-		if !n.platformDown && n.WaitTriage != nil && n.WaitTriage() && inc.TriageFailures < giveUpAfter && time.Since(waitingSince(inc)) < n.triageWait() {
-			return false, "wait"
-		}
-		return true, ""
+	if !usable(inc) && !n.platformDown && n.WaitTriage != nil && n.WaitTriage() &&
+		inc.TriageFailures < giveUpAfter && time.Since(waitingSince(inc)) < n.triageWait() {
+		return false, "wait"
 	}
-	var v verdict
-	_ = json.Unmarshal(inc.AiVerdict, &v)
-	if needsHumanEscalation(v) {
-		return true, ""
-	}
-	if v.Verdict == "benign" {
-		return false, "AI 判定良性"
-	}
-	if v.Verdict == "suspicious" && severity < review.Severity {
-		return false, "可疑事件无需人工即时介入"
-	}
-	return true, ""
+	return n.isInstant(ctx, inc, severity), ""
 }
 
-func needsHumanEscalation(v verdict) bool {
-	return v.ResponseTier == "contain" ||
-		v.ResponseTier == "isolate" ||
-		slices.Contains(v.ActionCodes, "review_response") ||
-		slices.Contains(v.ActionCodes, "collect_original_records")
+// 只有 4 级可疑的档位取决于资产等级。任一关联资产为核心即按核心处理。
+func (n *Notifier) isInstant(ctx context.Context, inc *ent.Incident, severity int16) bool {
+	var v verdict
+	if usable(inc) {
+		_ = json.Unmarshal(inc.AiVerdict, &v)
+	}
+	var core bool
+	var err error
+	if severity == review.Severity && v.Verdict == "suspicious" {
+		core, err = n.hasCore(ctx, inc.ID)
+		if err != nil {
+			slog.Warn("查询资产等级失败，按核心处理", "incident", inc.ID, "err", err)
+		}
+	}
+	return instant(v, severity, core, err)
+}
+
+func (n *Notifier) hasCore(ctx context.Context, id uuid.UUID) (bool, error) {
+	hosts, err := n.DB.Asset.Query().Where(asset.HasAlertsWith(alert.IncidentIDEQ(id))).All(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, host := range hosts {
+		tier, _, err := containment.EffectiveTier(ctx, n.DB, host)
+		if err != nil || tier == containment.TierCore {
+			return tier == containment.TierCore, err
+		}
+	}
+	return false, nil
+}
+
+// instant 即时与日报共用同一档位判定。无可用结论时传零值，不看旧研判。
+func instant(v verdict, severity int16, core bool, coreErr error) bool {
+	if v.DowngradedFrom == "malicious" || v.ResponseTier == "contain" || v.ResponseTier == "isolate" {
+		return true
+	}
+	switch v.Verdict {
+	case "malicious":
+		return true
+	case "benign":
+		return false
+	case "suspicious":
+		return severity >= 5 || severity >= review.Severity && (core || coreErr != nil)
+	default:
+		return severity >= review.Severity
+	}
 }
 
 // giveUpAfter 研判连续失败这么多次后通知不再等结论

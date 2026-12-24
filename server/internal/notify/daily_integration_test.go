@@ -1,0 +1,243 @@
+//go:build integration
+
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"openxdr/server/ent"
+	"openxdr/server/ent/containment"
+	"openxdr/server/ent/schema"
+	"openxdr/server/internal/review"
+	"openxdr/server/internal/testdb"
+)
+
+type dailyFixture struct {
+	*Notifier
+	t            *testing.T
+	ctx          context.Context
+	now          time.Time
+	bodies, keys []string
+	immediate    int
+	fail         bool
+	during       func()
+}
+
+func newDaily(t *testing.T) *dailyFixture {
+	ctx, db := testdb.New(t)
+	f := &dailyFixture{ctx: ctx, t: t, now: time.Date(2026, 1, 5, 9, 0, 0, 0, time.FixedZone("测试", 8*3600))}
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg Text
+		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+			t.Error(err)
+		}
+		if msg.Title != "OpenXDR 日报" {
+			f.immediate++
+			return
+		}
+		f.bodies = append(f.bodies, msg.Body)
+		f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
+		if f.during != nil {
+			f.during()
+		}
+		if f.fail {
+			w.WriteHeader(503)
+		}
+	}))
+	t.Cleanup(hook.Close)
+	f.Notifier = &Notifier{DB: db, Client: hook.Client(), Settings: &Settings{DB: db, SQL: alertDB(t), Default: Target{URL: hook.URL}}, start: f.now.AddDate(0, 0, -10)}
+	return f
+}
+
+func (f *dailyFixture) send(at time.Time) string {
+	f.t.Helper()
+	count := len(f.bodies)
+	if err := f.dailyDigest(f.ctx, at); err != nil || len(f.bodies) != count+1 {
+		f.t.Fatal("日报未发", err, f.bodies)
+	}
+	return f.bodies[count]
+}
+
+func (f *dailyFixture) add(title, v string, severity int16) *ent.Incident {
+	inc := f.DB.Incident.Create().SetStatus("triaged").SetGraph(json.RawMessage(`{}`)).SetTitle(title).
+		SetCreatedAt(f.now).SetTriagedAt(f.now).SetAiVerdict(json.RawMessage(`{"verdict":"` + v + `"}`)).SaveX(f.ctx)
+	f.DB.Alert.Create().SetTs(f.now).SetRuleID("r").SetSeverity(severity).SetIncidentID(inc.ID).ExecX(f.ctx)
+	return inc
+}
+
+func (f *dailyFixture) sweepNow() {
+	f.t.Helper()
+	if err := f.sweep(f.ctx); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestDailyUpgradeAndChanges(t *testing.T) {
+	f := newDaily(t)
+	for _, key := range []string{"notify-severe-benign", "notify-questions"} {
+		f.DB.Setting.Create().SetID(key).SetValue(json.RawMessage(`{}`)).ExecX(f.ctx)
+	}
+	old := f.add("原有事件", "benign", 4)
+	f.DisplayTZ = f.now.Location()
+	if err := (&Webhook{Settings: f.Settings}).Later(f.ctx, "已有运维消息", "详情", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.sweepNow()
+	if f.immediate != 0 || f.DB.Incident.GetX(f.ctx, old.ID).NotifiedAt == nil {
+		t.Fatal("高危良性应只落标记")
+	}
+	if err := f.dailyDigest(f.ctx, f.now.Add(-time.Minute)); err != nil || len(f.bodies) > 0 {
+		t.Fatal("过早发送", err)
+	}
+	first := f.send(f.now.UTC())
+	if !strings.Contains(first, "运维消息 1 条") || strings.Contains(first, "原有事件") || !strings.Contains(first, "待复核 1 起") || strings.Contains(first, "\n") {
+		t.Fatal(first)
+	}
+	for _, key := range []string{"notify-severe-benign", "notify-questions"} {
+		if _, err := f.DB.Setting.Get(f.ctx, key); !ent.IsNotFound(err) {
+			t.Fatal("旧状态未清理", err)
+		}
+	}
+	f.DB.Incident.UpdateOne(old).SetStatus("closed").ExecX(f.ctx)
+	for range 2 {
+		f.add("新规则 @ web", "benign", 4)
+	}
+	f.add("即时恶意", "malicious", 4)
+	f.add("即时严重", "suspicious", 5)
+	f.sweepNow()
+	f.add("尚未完成即时扫描", "suspicious", 4)
+	second := f.send(f.now.AddDate(0, 0, 1))
+	if !strings.Contains(second, "新规则 @ web ×2") || !strings.Contains(second, "待复核 4 起") || strings.Contains(second, "即时") {
+		t.Fatal(second)
+	}
+	f.DB.Incident.UpdateOne(old).SetStatus("triaged").ExecX(f.ctx)
+	third := f.send(f.now.AddDate(0, 0, 2))
+	if !strings.Contains(third, "原有事件") || strings.Contains(third, "新规则") || !strings.Contains(third, "待复核 5 起") {
+		t.Fatal(third)
+	}
+	fourth := f.send(f.now.AddDate(0, 0, 3))
+	if !strings.Contains(fourth, "无新增") || strings.Contains(fourth, "\n") {
+		t.Fatal(fourth)
+	}
+}
+
+func TestDailyHandedOffAndOverdue(t *testing.T) {
+	f := newDaily(t)
+	f.send(f.now)
+	f.Settings.Default.MinSeverity = 2
+	handed := f.add("转人工 @ db", "benign", 2)
+	f.DB.Incident.UpdateOne(handed).SetWork(&schema.IncidentWork{Owner: "human", Reason: review.HandoffPrefix + "证据不足"}).ExecX(f.ctx)
+	overdue := f.add("待复核 @ web", "suspicious", 4)
+	f.DB.Incident.UpdateOne(overdue).SetWork(&schema.IncidentWork{Owner: "human"}).ExecX(f.ctx)
+	f.add("忽略低级别", "benign", 1)
+	closed := f.add("忽略已结案", "suspicious", 4)
+	f.DB.Incident.UpdateOne(closed).SetStatus("closed").ExecX(f.ctx)
+	f.sweepNow()
+	for _, state := range []containment.State{containment.StateProposed, containment.StateDeclined, containment.StateExpired} {
+		f.DB.Containment.Create().SetState(state).SetAssetID(uuid.New()).SetKind("isolate_host").SetKey("k").SetSignal("s").SetAlertID(uuid.New()).SetRole("host").SetReason("提议；审批超时未批准，作废").ExecX(f.ctx)
+	}
+	body := f.send(f.now.AddDate(0, 0, 4))
+	if !strings.Contains(body, "转人工 @ db：证据不足") || !strings.Contains(body, "待复核 @ web（超过 3 天）") || strings.Contains(body, "忽略") || !strings.HasSuffix(body, "待批或已过期的处置提议 2 个") {
+		t.Fatal(body)
+	}
+}
+
+func TestDailyCoreAndDowngrade(t *testing.T) {
+	f := newDaily(t)
+	f.send(f.now)
+	core := f.DB.Asset.Create().SetHostname("core").SetResponseTier("core").SaveX(f.ctx)
+	c := f.add("核心关联", "suspicious", 4)
+	f.DB.Alert.Create().SetTs(f.now).SetIncidentID(c.ID).SetSeverity(1).SetRuleID("other").SetAssetID(core.ID).ExecX(f.ctx)
+	d := f.add("改判", "suspicious", 2)
+	f.DB.Incident.UpdateOne(d).SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","downgraded_from":"malicious"}`)).ExecX(f.ctx)
+	f.add("普通", "suspicious", 4)
+	f.sweepNow()
+	if f.immediate != 2 || len(f.bursts) != 2 || f.bursts["核心关联"] == nil || f.bursts["改判"] == nil {
+		t.Fatal(f.bursts)
+	}
+	body := f.send(f.now.AddDate(0, 0, 1))
+	if strings.Contains(body, "核心关联") || strings.Contains(body, "改判") || !strings.Contains(body, "普通") {
+		t.Fatal(body)
+	}
+}
+
+func TestDailyRetryTakeoverAndCatchup(t *testing.T) {
+	f := newDaily(t)
+	f.send(f.now)
+	f.add("重试事件", "benign", 4)
+	f.sweepNow()
+	h := Webhook{Settings: f.Settings}
+	if err := h.Later(f.ctx, "任务失败", "检查", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.fail = true
+	late := f.now.AddDate(0, 0, 2).Add(-time.Hour)
+	for range FailingAfter {
+		if err := f.dailyDigest(f.ctx, late); err == nil {
+			t.Fatal("未报失败")
+		}
+		f.Settings.Record(f.ctx, nil)
+	}
+	health, err := f.Settings.Health(f.ctx)
+	if err != nil || health.Status != "failing" || !strings.Contains(health.LastError, "日报") {
+		t.Fatal(health, err)
+	}
+	expectGauge(t, f.Settings, "openxdr_notify_consecutive_failures", "即时与日报两档中较大的连续发送失败次数", FailingAfter)
+	f.fail = false
+	f.during = func() {
+		if err := h.Later(f.ctx, "发送期间追加", "保留", ""); err != nil {
+			t.Error(err)
+		}
+	}
+	body := f.send(late)
+	f.during = nil
+	if f.keys[1] != "daily-2026-01-06" || f.keys[1] != f.keys[len(f.keys)-1] || !strings.Contains(body, "任务失败") || !strings.Contains(body, "重试事件") {
+		t.Fatal(f.keys, body)
+	}
+	if health, err = f.Settings.Health(f.ctx); err != nil || health.Status != "ok" {
+		t.Fatal(health, err)
+	}
+	fresh := &Notifier{DB: f.DB, Settings: &Settings{DB: f.DB, SQL: alertDB(t), Default: f.Settings.Default}, Client: f.Client}
+	count := len(f.bodies)
+	if err := fresh.dailyDigest(f.ctx, late); err != nil || len(f.bodies) != count {
+		t.Fatal("换实例重复发送", err)
+	}
+	next := f.send(late.Add(time.Hour))
+	if !strings.Contains(next, "发送期间追加") || strings.Contains(next, "任务失败") || strings.Contains(next, "重试事件") {
+		t.Fatal(next)
+	}
+}
+
+func TestLaterBound(t *testing.T) {
+	f := newDaily(t)
+	f.send(f.now)
+	h := Webhook{Settings: f.Settings}
+	for range maxNotes + 2 {
+		if err := h.Later(f.ctx, "任务失败", "摘要", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var s daily
+	if err := json.Unmarshal(f.DB.Setting.GetX(f.ctx, dailyKey).Value, &s); err != nil || len(s.Notes) != maxNotes || s.Overflow != 2 {
+		t.Fatal(err, len(s.Notes), s.Overflow)
+	}
+	f.during = func() {
+		if err := h.Later(f.ctx, "追加", "摘要", ""); err != nil {
+			t.Error(err)
+		}
+	}
+	if body := f.send(f.now.AddDate(0, 0, 1)); !strings.Contains(body, "另有 2 条") {
+		t.Fatal(body)
+	}
+	f.during = nil
+	if body := f.send(f.now.AddDate(0, 0, 2)); !strings.Contains(body, "运维消息 1") {
+		t.Fatal(body)
+	}
+}
