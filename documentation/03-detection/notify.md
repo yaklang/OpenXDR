@@ -15,7 +15,7 @@
 | `Webhook` | 即时发送 `Send`、日报暂存 `Later`、发送测试 `SendTo` | `server/internal/notify/notify.go:556` |
 | `Health` / collector | 渠道健康 API 与 Prometheus 指标 | `server/internal/notify/health.go:47`、`server/internal/notify/health.go:197` |
 | 每日汇总 | 待复核事件、待答问题、运维消息和处置提议计数 | `server/internal/notify/daily.go:72` |
-| 运维风险 | 持续磁盘/内存压力升级通知 | `server/internal/notify/finding.go:23` |
+| 运维风险 | 持续磁盘/内存/thin 池压力升级通知 | `server/internal/notify/finding.go:28` |
 | `review` 口径 | 待复核、静默自治、高危良性、转人工、重研判 | `server/internal/review/review.go:19`、`server/internal/review/retriage.go:28` |
 
 ## 2. 推送流程（`sweep`）
@@ -83,7 +83,7 @@
 
 ### 4.3 运维紧急风险
 
-`sweepFindings`（`server/internal/notify/finding.go:23`）只推服务端已核验的持续资源压力（`risk_kind` 为 `disk_pressure` / `memory_pressure`），要求 `version=2`、`escalated_at` 已设、`escalation_notified_at` 为空、观测与升级在 10 分钟内（`server/internal/notify/finding.go:39-41`）。发送前重验资产归组、快照 CAS、证据命令成功回执（`df -P /` 或 `free -b`，`server/internal/notify/finding.go:146`）；发送成功写 `escalation_notified_at`（`server/internal/notify/finding.go:88`）。`MinSeverity > 5` 时不发（`server/internal/notify/finding.go:34`）。升级时刻由 `server/internal/agentchat/finding_escalation.go:65` 在持续 10 分钟后写入。
+`sweepFindings`（`server/internal/notify/finding.go:28`）只推服务端已核验的持续资源压力（`risk_kind` 为 `disk_pressure` / `memory_pressure` / `thin_pool_pressure`），要求 `version` 命中 `findings.SupportedWorkVersions`（`2` 或 `3`，`server/internal/findings/work.go:35`）、`escalated_at` 已设、`escalation_notified_at` 为空、观测与升级在 10 分钟内（`server/internal/notify/finding.go:44-47`），且未处于 24 小时已通知冷却期内（`risk_notified_at`，读到恢复后清零）。发送前重验资产归组、快照 CAS、证据命令成功回执（`df -P /`、`free -b` 或 `lvs --noheadings -o lv_attr,data_percent,metadata_percent -- <VG>/<LV>`，thin 池同时重验输出格式与阈值并在正文中写出资源名和实测数据/元数据百分比，`server/internal/notify/finding.go:158`）；发送成功写 `escalation_notified_at` 与 `risk_notified_at`（`server/internal/notify/finding.go:97`）。`MinSeverity > 5` 时不发（`server/internal/notify/finding.go:39`）。升级时刻由 `server/internal/agentchat/finding_escalation.go:170` 在持续 10 分钟后写入。
 
 ### 4.4 AI 断服、恢复与用量突增
 

@@ -59,7 +59,9 @@ prompt: |
   指令 pending/sent/unknown 先查 command_status（沙箱内为 xdr command-status）并只读核实效果，绝不换命令重放不确定的动作。
   work_attempts / investigation_attempts 仅为调查次数，不是修复次数；只读调查和模型失败不消耗修复预算。
   实际修复预算看 work.repair_attempts（最多3次真实持久预留）；不得因调查次数多就放弃尚未尝试的合规模板。
-  复查风险时优先使用固定只读探针 df -P / 与 free -b，保留完整回执。
+  复查风险时优先使用固定只读探针：根分区用 df -P /（risk_target.kind=disk_root），内存用 free -b（risk_target.kind=memory），
+  LVM thin 池用精确固定命令 lvs --noheadings -o lv_attr,data_percent,metadata_percent -- <VG>/<LV>（不得附加管道、重定向、额外选项或环境变量前缀；数据或元数据 ≥85% 即压力），
+  并在 track 时通过 risk_target（{"kind":"thin_pool","pool":"<VG>/<LV>"}）绑定精确存储池，保留完整回执。
   对每条待办：若仍存在，用 track status=open 写具体 next_step，明确下一步与等待条件；
   若已经恢复，必须另外执行独立的只读复查，引用 evidence_commands 中的本轮真实指令 ID，
   detail 写清原问题、验证命令结果及覆盖边界，再 track status=resolved。修复命令 succeeded 本身不算效果验证；

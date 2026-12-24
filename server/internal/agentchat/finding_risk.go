@@ -14,6 +14,7 @@ import (
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/command"
 	"openxdr/server/internal/clockskew"
+	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/findings"
 )
 
@@ -36,19 +37,11 @@ func (s *Service) findingRiskWithDB(ctx context.Context, db *ent.Client, session
 	if work.RiskTarget.AssetID != f.AssetID {
 		return "", time.Time{}, errors.New("风险目标不属于当前主机或组")
 	}
-	probe := ""
-	switch work.RiskTarget.Kind {
-	case "disk_root":
-		if work.RiskTarget.Mount != "/" {
-			return "", time.Time{}, errors.New("根磁盘风险目标必须精确为根挂载")
-		}
-		probe = "df -P /"
-	case "memory":
-		if work.RiskTarget.Mount != "" {
-			return "", time.Time{}, errors.New("内存风险目标不能包含挂载路径")
-		}
-		probe = "free -b"
-	default:
+	probe, err := findingRiskProbe(work.RiskTarget)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if probe == "" {
 		return "", time.Time{}, nil
 	}
 	current, err := db.Asset.Query().Where(asset.IDEQ(f.AssetID), asset.GroupIDEQ(session.GroupID)).Exist(ctx)
@@ -87,10 +80,13 @@ func (s *Service) findingRiskWithDB(ctx context.Context, db *ent.Client, session
 			return "", time.Time{}, errors.New("风险探针须为新鲜、完整、无错误的成功回执")
 		}
 		var measured string
-		if probe == "df -P /" {
+		switch work.RiskTarget.Kind {
+		case "disk_root":
 			measured, err = parseFindingDiskRisk(*c.Stdout)
-		} else {
+		case "memory":
 			measured, err = parseFindingMemoryRisk(*c.Stdout)
+		case "thin_pool":
+			measured, err = parseFindingThinPoolRisk(*c.Stdout)
 		}
 		if err != nil {
 			return "", time.Time{}, err
@@ -228,4 +224,41 @@ func parseFindingMemoryRisk(out string) (string, error) {
 	}
 	// 没有 swap 且可用内存仍低，不把“无法满足该探针条件”冒充恢复。
 	return "", nil
+}
+
+func findingRiskProbe(target *findings.RiskTarget) (string, error) {
+	if target == nil {
+		return "", nil
+	}
+	switch target.Kind {
+	case "disk_root":
+		if target.Mount != "/" || target.Pool != "" {
+			return "", errors.New("根磁盘风险目标必须精确为根挂载")
+		}
+		return "df -P /", nil
+	case "memory":
+		if target.Mount != "" || target.Pool != "" {
+			return "", errors.New("内存风险目标不能包含挂载路径或存储池")
+		}
+		return "free -b", nil
+	case "thin_pool":
+		if target.Mount != "" || !commandgate.ValidThinPool(target.Pool) {
+			return "", errors.New("thin 池风险目标必须精确为合法的 VG/LV")
+		}
+		probe, _ := commandgate.ThinPoolProbeCommand(target.Pool)
+		return probe, nil
+	default:
+		return "", nil
+	}
+}
+
+func parseFindingThinPoolRisk(out string) (string, error) {
+	reading, err := findings.ParseThinPoolProbe(out)
+	if err != nil {
+		return "", err
+	}
+	if reading.Pressure {
+		return "thin_pool_pressure", nil
+	}
+	return "thin_pool_ok", nil
 }

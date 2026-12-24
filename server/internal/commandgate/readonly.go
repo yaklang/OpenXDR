@@ -987,6 +987,7 @@ var readOnlyPrograms = map[string]func(args []string) bool{
 	"qm":               subcommand(false, nil, "list", "status", "config", "pending", "listsnapshot"),
 	"pct":              subcommand(false, nil, "list", "status", "config", "pending", "listsnapshot"),
 	"pvecm":            subcommand(false, nil, "status", "nodes"),
+	"lvs":              lvsReadOnly,
 	"zpool":            subcommand(false, nil, "status", "list", "iostat"),
 	"zfs":              subcommand(false, nil, "list", "get"),
 	"chronyc":          subcommand(false, nil, "tracking", "sources", "sourcestats", "activity"),
@@ -1834,4 +1835,38 @@ func dockerReadOnly(args []string) bool {
 	default:
 		return false
 	}
+}
+
+var (
+	// lvmNameRe 校验单个 VG 或 LV 名称：首字符仅允许字母、数字或下划线（拒绝 '.'、'..' 与前导 '-'），
+	// 其余仅允许 LVM 合法字符 [A-Za-z0-9+_.-]，总长不超过 LVM 127 字符上限。
+	lvmNameRe           = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9+_.-]{0,126}$`)
+	thinPoolProbePrefix = []string{"--noheadings", "-o", "lv_attr,data_percent,metadata_percent", "--"}
+)
+
+// ValidThinPool 校验 LVM thin 池的精确 VG/LV 标识，供只读闸门与容量探针共用。
+func ValidThinPool(target string) bool {
+	vg, lv, ok := strings.Cut(target, "/")
+	return ok && lvmNameRe.MatchString(vg) && lvmNameRe.MatchString(lv)
+}
+
+// ThinPoolProbeCommand 构造固定的 LVM thin 池只读探针命令。
+func ThinPoolProbeCommand(target string) (string, bool) {
+	if !ValidThinPool(target) {
+		return "", false
+	}
+	return "lvs --noheadings -o lv_attr,data_percent,metadata_percent -- " + target, true
+}
+
+// lvsReadOnly 仅放行固定探针写法，不做通用选项白名单，避免 --config/--profile/--devicesfile 等改配置参数扩大执行面。
+func lvsReadOnly(args []string) bool {
+	if len(args) != len(thinPoolProbePrefix)+1 {
+		return false
+	}
+	for i, want := range thinPoolProbePrefix {
+		if args[i] != want {
+			return false
+		}
+	}
+	return ValidThinPool(args[len(thinPoolProbePrefix)])
 }
