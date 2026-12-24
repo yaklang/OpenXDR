@@ -24,7 +24,7 @@
 | 平台指令归属 | cmdorigin | 核对 `platform_command` 标记的包；核对不上当没有标记照常告警，对上的告警记 `alerts.command_id`，不进关联与研判 | `server/internal/cmdorigin/cmdorigin.go:36`、`server/ent/schema/alert.go:28` |
 | 行为基线 | UEBA | 只做"新进程首次出现"：基线为（资产，可执行文件路径），学习期 `UEBA_LEARNING_DAYS` 默认 7 天 | `server/internal/ueba/engine.go:55`、`server/main.go:581` |
 | 外联心跳 | beacon | 同一进程近似固定间隔反复连同一公网目的地；默认启用（`BEACON_ENABLED=1`），晚到事件回看 30 秒 | `server/internal/beacon/engine.go:100`、`server/main.go:589` |
-| 主机失联 | liveness | agent 心跳超过静默阈值后记录失联、恢复后记录恢复，同一次失联只通知一次 | `server/internal/liveness/liveness.go:25`、`:33` |
+| 主机失联 | liveness | agent 心跳超过静默阈值后记录失联、恢复后记录恢复，同一次失联只通知一次 | `server/internal/liveness/liveness.go:25`、`:34` |
 
 ### 1.2 研判、结案与闭环
 
@@ -34,7 +34,7 @@
 | 研判结论 | Verdict | `ai_verdict` JSON 中的 `verdict` 字段，取值仅 `malicious` / `suspicious` / `benign`，另含 `confidence`（0–100）、`summary` 等；校验失败按无效处理 | `server/internal/triage/engine.go:707`、`:759` |
 | 结论修订 | VerdictRevision | 每次研判/重研判/增强/追问修订追加一条递增 `revision_no` 的不可变快照，生成与上一版的变更摘要 | `server/internal/triage/revisions.go:38`、`server/ent/schema/verdictrevision.go:20` |
 | 证据完整度门控 | evidence gate | 研判出厂前用原生 Solaris `CompletionGate` 零污染核验依据，失败按 Fail-Closed 降级为 `suspicious`；开关 `TRIAGE_COMPLETION_GATE` 默认 `true` | `server/internal/triage/settle_gate.go:53`、`server/main.go:925` |
-| 对抗复核 | adversarial check | 高影响结论在全新干净上下文中由独立复核员复核，不确认即降级为 `suspicious`；开关 `TRIAGE_ADVERSARIAL_CHECK` 默认 `true` | `server/internal/triage/adversarial.go:56`、`:114`、`server/main.go:927` |
+| 对抗复核 | adversarial check | 高影响结论在全新干净上下文中由独立复核员复核，不确认即降级为 `suspicious`；开关 `TRIAGE_ADVERSARIAL_CHECK` 默认 `true` | `server/internal/triage/adversarial.go:56`、`:115`、`server/main.go:927` |
 | 人工锁定 / 人工接管 | ManualLock / manual takeover | 人工接管或锁定的事件禁止 AI 自动结案与自动修订，Copilot 追问也只读；新证据可重开 | `server/internal/closurereview/review.go:1047`，[closure.md](../03-detection/closure.md) |
 | 复核口径 | review | "需要人看"的统一谓词：未结案 `open` / `triaged`、良性、可疑、高危（严重度 ≥4）、缺主机事实兜底、待重研判（`evidence_at > triaged_at`） | `server/internal/review/review.go:19`、`:28`、`:31`、`:59`、`server/internal/review/retriage.go:28` |
 | 自动结案 / 结案 | closure | 将 incident 置终态 `closed`（属实已处置）/ `authorized`（授权活动）/ `false_positive`（误报或良性），记录 `resolved_by`、`resolution_source` 与说明 | `server/ent/schema/incident.go:15`、`:35`、[closure.md](../03-detection/closure.md) |

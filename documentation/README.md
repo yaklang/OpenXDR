@@ -14,7 +14,7 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 | [install.md](install.md) | 一行安装：准备、安装、核对、接上 AI 与主机、升级备份、常见问题；同时写给人和 AI agent | 第一次安装、升级 |
 | [deployment.md](deployment.md) | 部署与使用手册：启动、接入主机、日志与情报、抑制与处置、mTLS、配置项全表、外部系统集成 API | 部署、接入主机、查配置项 |
 | [AGENTS.md](../AGENTS.md) | AI 编码代理工作指南：架构与运行时、构建与测试命令、CI 关卡、代码组织、开发约定、安全注意事项 | 用 AI 改代码前；新成员查构建与约定 |
-| [CHANGELOG.md](../CHANGELOG.md) | 版本变更与升级前注意事项（v0.7.0 条目见 `CHANGELOG.md:12`） | 升级前、查某版本变化 |
+| [CHANGELOG.md](../CHANGELOG.md) | 版本变更与升级前注意事项（v0.8.0 条目见 `CHANGELOG.md:8`） | 升级前、查某版本变化 |
 | [ARCH.md](../ARCH.md) | 目标架构讨论稿（`ARCH.md:1`）：Redis/MQ、多网关等演进方向，**不代表当前实现** | 了解演进方向；不要当现状引用 |
 
 ## 2. 写作约定
@@ -36,7 +36,7 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 | web | React 19.2 + antd 6.6 + react-router 8.4 + TypeScript 6 + Vite 8（`web/package.json:19`、`web/package.json:16`、`web/package.json:22`、`web/package.json:34`、`web/package.json:35`） | `web/` |
 | 数据 | 49 个 Ent schema 文件、66 个 Ent 实体（`documentation/01-overview/data-model.md:43`）；UUID 主键默认 v7（`server/ent/schema/asset.go:13`）；events 按天分区由 `eventpart` 维护（`server/internal/eventpart/schema.go:40`） | `server/ent/schema/`、`server/internal/eventpart/` |
 | 规则与工具 | `rules/`（内置 + `sigmahq/`、`falco/`、`signals/`、`benign-chains/`）、`temporal-rules/`、`validation/`；`server/cmd/` 21 个工具（`sigmacheck`、`detectcheck`、`backtest`、`eventpartition`、`eventarchive`、`sandboxd`、`telemetryd` 等） | `rules/`、`server/cmd/` |
-| 默认值 | `RETENTION_DAYS` 默认 30（`deploy/install/docker-compose.yml:100`）；当前版本 v0.7.0（`README.md:80`） | `deploy/install/` |
+| 默认值 | `RETENTION_DAYS` 默认 30（`deploy/install/docker-compose.yml:100`）；当前版本 v0.8.0（`README.md:80`） | `deploy/install/` |
 
 ## 4. 文档地图
 

@@ -59,7 +59,7 @@
 | `review.Needed` | 未结案且超出静默自治范围（未研判、升级待重研判、恶意、高危可疑、需人工响应/补证、含人工诱饵观察） | 列表 `status=review`（`server/internal/api/api.go:211`）、总览 `reviewIncidents`（`server/internal/api/stats.go:87`）、日报事件集合（`server/internal/notify/daily.go:136`） |
 | `review.SevereBenign` | 未结案、AI 判良性但含无主机事实兜底的高危/严重告警 | 不逐条推，进每日汇总（`server/internal/review/review.go:82`） |
 | `review.HandedOff` | 结案审计结不掉、已转人工（`work.owner=human` 且原因带 `AI 无法自动结案：`） | 进每日汇总（`server/internal/review/review.go:68`） |
-| `review.DecoyOnly` | 仅有诱饵观察告警 | 仅站内复核，不推送（`server/internal/review/review.go:92`、`server/internal/notify/notify.go:133`） |
+| `review.DecoyOnly` | 仅有诱饵观察告警 | 仅站内复核，不推送（`server/internal/review/review.go:92`、`server/internal/notify/notify.go:124`） |
 | `review.IsUrgent` | 已研判后又并入升级类证据（`urgent_at > triaged_at`） | 旧结论不作数，通知等新结论（`server/internal/review/retriage.go:43`） |
 | `review.StaleBenign` | 到期良性候选 | 交 `janitor` 自动结案复核，通知器不直接消费 |
 
@@ -113,7 +113,7 @@
 
 ### 5.2 IM 文本模板示例
 
-`text`（`server/internal/notify/notify.go:472`）拼出精简正文：
+`text`（`server/internal/notify/notify.go:463`）拼出精简正文：
 
 ```
 🚨【OpenXDR】Linux Webshell 特征 @ web
@@ -134,13 +134,13 @@
 
 良性结论只在最高级别 ≥4 时写“级别高”。规则作者是 DRL 1.1 对命中消息的要求，压成一行、同一人只写一次，自研规则不署名。摘要里写成两个字符的 `\n` 按换行处理，其后跟小写字母的视为路径不动。
 
-摘要经 `conciseHeadline` 压到 110 字（`server/internal/notify/notify.go:412`）；无 verdict 时首行用"🔔"、摘要标"状态说明"；级别文案为 信息/低危/中危/高危/严重（`server/internal/notify/notify.go:376-378`）。
+摘要经 `conciseHeadline` 压到 110 字（`server/internal/notify/notify.go:400`）；无 verdict 时首行用"🔔"、摘要标"状态说明"；级别文案为 信息/低危/中危/高危/严重（`server/internal/notify/notify.go:367-369`）。
 
-通用文本 `Text{Title, Body, Link}`（`server/internal/notify/notify.go:549`）正文前加图标（标题含"紧急/失败/离线"用 🚨，否则 📋），末尾拼 `linkBase + path`。
+通用文本 `Text{Title, Body, Link}`（`server/internal/notify/notify.go:540`）正文前加图标（标题含"紧急/失败/离线"用 🚨，否则 📋），末尾拼 `linkBase + path`。
 
 ### 5.3 发送与回执校验
 
-`send`（`server/internal/notify/notify.go:606`）以 10 秒超时、不跟随重定向的 HTTP 客户端 POST JSON（`server/internal/notify/notify.go:64-69`）。HTTP 非 2xx 即失败（`server/internal/notify/notify.go:625`）；`dingtalk`/`wecom` 校验 `errcode=0`，`feishu` 校验 `code=0`（兼容 `StatusCode`，两者都有时均须 0，`server/internal/notify/notify.go:628-661`）；回执上限 64 KiB（`server/internal/notify/notify.go:632`）；`generic` 只约定 HTTP 2xx。错误经 `redact` 去掉带 token 的请求地址（`server/internal/notify/health.go:150`）。
+`send`（`server/internal/notify/notify.go:597`）以 10 秒超时、不跟随重定向的 HTTP 客户端 POST JSON（`server/internal/notify/notify.go:64-69`）。HTTP 非 2xx 即失败（`server/internal/notify/notify.go:616`）；`dingtalk`/`wecom` 校验 `errcode=0`，`feishu` 校验 `code=0`（兼容 `StatusCode`，两者都有时均须 0，`server/internal/notify/notify.go:619-652`）；回执上限 64 KiB（`server/internal/notify/notify.go:623`）；`generic` 只约定 HTTP 2xx。错误经 `redact` 去掉带 token 的请求地址（`server/internal/notify/health.go:150`）。
 
 ## 6. 配置、接口与状态
 
@@ -157,7 +157,7 @@
 
 ### 6.2 控制台设置与加密
 
-`settings` 表按 key 存 JSON（`server/ent/schema/setting.go`）；通知键为 `notify`（`server/internal/notify/settings.go:16`）。读取优先级：库中保存值优先，从未保存才用环境变量默认（`server/internal/notify/settings.go:59-70`）。`Current` 在库读取失败或 JSON 损坏时沿用上次成功值，从不退回 `Default`（避免悄悄停掉通知），从没读到过则报错（`server/internal/notify/settings.go:44-57`）。`Save` 在 URL 或格式变化时清零连续失败计数（`server/internal/notify/settings.go:123-142`）。通知 URL/LinkBase 明文存库（其中可能带 token）；审计只记 `enabled/format/minSeverity`（`server/internal/api/settings.go:40-43`）。注意：AI 供应商密钥用 `HOST_CREDENTIAL_KEY` 加密，通知目标本身不走该加密（未在 `settings.go` 中封装）。
+`settings` 表按 key 存 JSON（`server/ent/schema/setting.go`）；通知键为 `notify`（`server/internal/notify/settings.go:16`）。读取优先级：库中保存值优先，从未保存才用环境变量默认（`server/internal/notify/settings.go:59-70`）。`Current` 在库读取失败或 JSON 损坏时沿用上次成功值，从不退回 `Default`（避免悄悄停掉通知），从没读到过则报错（`server/internal/notify/settings.go:44-57`）。`Save` 在 URL 或格式变化时清零连续失败计数（`server/internal/notify/settings.go:123-141`）。通知 URL/LinkBase 明文存库（其中可能带 token）；审计只记 `enabled/format/minSeverity`（`server/internal/api/settings.go:40-43`）。注意：AI 供应商密钥用 `HOST_CREDENTIAL_KEY` 加密，通知目标本身不走该加密（未在 `settings.go` 中封装）。
 
 控制台 API（`/api/settings*` 为 `admin` 门槛，`server/internal/auth/auth.go:51`；`/api/notify/health` 为 `viewer`，积压按可见范围计）：
 
@@ -182,9 +182,9 @@
 
 ## 7. 失败策略与限制
 
-- **推送失败不落标记**，下周期重试；单轮失败耗时到 30 秒即结束本轮（`server/internal/notify/notify.go:62`、`server/internal/notify/notify.go:164-169`）。
+- **推送失败不落标记**，下周期重试；单轮失败耗时到 30 秒即结束本轮（`server/internal/notify/notify.go:59`、`server/internal/notify/notify.go:164-169`）。
 - **紧急报告失败会补发**：任务的紧急报告先在 `settings` 记一行 `schedule.report.<报告 id>`，由单活的调度循环发送，成功才删；失败、重启或换节点后下一轮继续，从新到旧发，任务调度出错也照发（`server/internal/schedule/scheduler.go:645`）。发出后、删行前崩溃会重发一次；未配置通知目标时直接删行，不补发；生成超过 24 小时仍没发出的删行并记警告，正文仍在控制台。
-- **配置读失败不静默停推**：`Current` 沿用上次目标，首次读不到返回错误；`Settings.Load` 仅用于展示（`server/internal/notify/settings.go:44-80`）。
+- **配置读失败不静默停推**：`Current` 沿用上次目标，首次读不到返回错误；`Settings.Load` 仅用于展示（`server/internal/notify/settings.go:44-81`）。
 - **重启/换节点安全**：启用时刻、每日汇总时刻、健康状态均落库；`notify.since` 首次写入有并发冲突重读（`server/internal/notify/settings.go:84-114`）。
 - **多节点近似计数**：任务报告、审批回退等也写 `notify.health`，并发可能丢一次计数，连续失败为近似值（`server/internal/notify/health.go:3-9`）。
 - **不补发历史**：启用前创建的事件不即时推送；停用再启用重新起算。

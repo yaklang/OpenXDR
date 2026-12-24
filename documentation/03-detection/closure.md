@@ -208,8 +208,8 @@ triaged 事件
 详见 [copilot](../04-ai/copilot.md) 与 [有限运维修复委托](../../server/internal/repairpolicy/README.md)。
 
 - **人工状态**：`findings.Clean` / `Set` / `SetTx` 只接受 `open`/`resolved`/`ignored`，非 `open` 必须写 1–2000 字原因；`open` 会重置 AI 工作计划并刷新 `first_seen`；写 `finding_status` 审计（`server/internal/findings/findings.go:18`、`:31`、`:44`）。接口 `GET /api/findings`、`POST /api/findings/{id}/status`、`POST /api/findings/batch-status`。
-- **AI 结案须独立复核**：`agentchat` `track` 标 `resolved` 时必须附 1–5 条本轮只读复查回执（`evidence_commands`），由 `findingreview.Reviewer.Review` 复核；未配置复核或证据不足保持 `open`（`server/internal/agentchat/findings.go:169`、`:184`、`server/internal/findingreview/review.go:156`）。通过后写 `status=resolved`、`resolved_by=commandgate.SystemActor`、`finding_ai_review` 审计（`server/internal/agentchat/findings.go:208`、`:214`）。
-- **三种结案口径**（`findings.ResolutionKinds`，`server/internal/findings/work.go:314`）：
+- **AI 结案须独立复核**：`agentchat` `track` 标 `resolved` 时必须附 1–5 条本轮只读复查回执（`evidence_commands`），由 `findingreview.Reviewer.Review` 复核；未配置复核或证据不足保持 `open`（`server/internal/agentchat/findings.go:180`、`:193`、`server/internal/findingreview/review.go:156`）。通过后写 `status=resolved`、`resolved_by=commandgate.SystemActor`、`finding_ai_review` 审计（`server/internal/agentchat/findings.go:221`、`:232`）。
+- **三种结案口径**（`findings.ResolutionKinds`，`server/internal/findings/work.go:349`）：
   - `repaired`（默认）：证明正确服务运行、原故障消失、挂载点/资源恢复安全余量；
   - `authorized`：管理员环境记忆（`memory.source=human`）、执行决定 `operator_decision` 或总控答复 `administrator_answers` 覆盖本待办所述主机与行为；
   - `subsided`：须列 1–10 条代表现象的规则 ID，服务端按近 `recurrenceLookback=30d` 的出现间隔计算安静期 = 最长间隔 × `quietFactor=3`，限制在 `[24h, 14d]`；该主机无任何记录则不通过（`server/internal/findingreview/review.go:84`、`:103`、`:123`）。
@@ -253,7 +253,7 @@ triaged 事件
 | `incident_closure_handoff` | 结案审计转人工 | `server/internal/closurereview/stall.go:69` |
 | `incident_contained_reopened` | 已遏制结案后新证据重开 | `server/internal/closurereview/contained_evidence.go:269` |
 | `incident_attempt_verified` / `incident_attempt_reopened` | 未得手结案 / 重开 | `server/internal/attemptoutcome/rules.go:33`、`:34` |
-| `finding_status` / `finding_ai_review` | 人工改待办 / 独立复核通过 | `server/internal/findings/findings.go:68`、`server/internal/agentchat/findings.go:214` |
+| `finding_status` / `finding_ai_review` | 人工改待办 / 独立复核通过 | `server/internal/findings/findings.go:68`、`server/internal/agentchat/findings.go:232` |
 | `incident_proposal_dismissed` | 忽略 AI 结案建议 | `server/internal/api/api.go:481` |
 
 ### 7.3 准确度统计与误报统计边界
