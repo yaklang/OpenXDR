@@ -321,7 +321,7 @@ fn start_process(
                     };
                     let pending = register_exec(&registry, &graves, &ev);
                     while enrich.try_join_next().is_some() {}
-                    if enrich.len() >= MAX_ENRICH {
+                    if enrich.len() >= MAX_ENRICH + sshsession::waiting() {
                         enrich.join_next().await;
                     }
                     let (agent_id, registry, tx) = (agent_id.clone(), registry.clone(), tx.clone());
@@ -869,7 +869,7 @@ fn untruncate(kernel: String, proc_line: Option<String>) -> String {
     }
 }
 
-/// 每个 CPU 的读取任务同时在富化的 exec 事件上限：exec 风暴时读取循环在这里等，不无限堆任务
+/// 每个 CPU 的读取任务同时在富化的 exec 事件上限（等登录日志的另算）：exec 风暴时读取循环在这里等，不无限堆任务
 const MAX_ENRICH: usize = 64;
 
 /// 墓碑的有效期：exec 读取任务被富化背压卡住时可能落后几秒，留足余量

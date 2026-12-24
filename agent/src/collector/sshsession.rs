@@ -6,7 +6,8 @@
 //! （包括 setsid、nohup、sudo 拉起的）都继承它。非 root 改不了；root 重写 loginuid 也只会
 //! 拿到一个新号，挤不进已有会话。会话号与登录事实之间的桥是 sshd 特权监控进程的 pid：
 //! 认证日志由它写出（journald 记下的 _PID/_UID/_COMM 是内核凭据，客户端伪造不了），
-//! 会话打开后它的会话号就是整个会话的会话号。
+//! 会话打开后它的会话号就是整个会话的会话号。journalctl -f 收到新日志要晚约 250ms，
+//! `ssh 主机 命令` 这样的短会话那时已经结束、监控进程读不到了，所以首次见到会话时就先记下它的监控进程。
 //!
 //! 认不出就不标：没有 pam_loginuid（会话号一直未设置）、容器里的 sshd（宿主机读不到
 //! 容器的 journal，非特权容器也没有审计会话号）、日志晚于会话首个进程到达，都只是不打标，
@@ -26,9 +27,11 @@ const PENDING_TTL: Duration = Duration::from_secs(60);
 /// 确认由 sshd 拉起的新会话，从首次见到会话号起最多等这么久。会话里的进程共用这个截止时刻，不各等各的
 const JOURNAL_WAIT: Duration = Duration::from_secs(1);
 const JOURNAL_WAIT_STEP: Duration = Duration::from_millis(20);
-/// 异步采集同时等日志的进程上限。eBPF 每个 CPU 的富化名额是 64（linux.rs 的 MAX_ENRICH），等待的占满了
-/// 读取循环就会停、perf 缓冲溢出丢事件；留出一半给别的事件，超出的不等，当场按认不出处理
-const MAX_WAITERS: usize = 32;
+/// 记下的监控进程保留多久。只为等晚到的日志，留短些，免得 pid 复用后把别人的登录认到旧会话上
+const MONITOR_TTL: Duration = Duration::from_secs(5);
+/// 异步采集同时等日志的进程上限，约够三十来个 `ssh 主机 命令` 一起进来。等待的只是在睡，不占 eBPF 的富化名额
+/// （见 waiting）；超出的不等，当场按认不出处理
+const MAX_WAITERS: usize = 256;
 /// 记住的会话上限。会话号单调递增，超限时丢最早的
 const MAX_SESSIONS: usize = 4096;
 const MAX_PENDING: usize = 1024;
@@ -82,6 +85,12 @@ pub struct Proc {
     pub start: u64,
 }
 
+/// 首次见到会话时记下的监控进程，日志到时它可能已经退出
+struct Monitor {
+    proc: Proc,
+    at: Instant,
+}
+
 struct Pending {
     login: Login,
     start: u64,
@@ -99,6 +108,8 @@ struct Wait {
 struct State {
     /// 认证成功、会话号还没对上的 sshd 监控进程
     pending: HashMap<u32, Pending>,
+    /// 会话号已知、还没等到认证日志的 sshd 监控进程，按 pid 记
+    monitors: HashMap<u32, Monitor>,
     sessions: BTreeMap<u32, Bound>,
     /// 见过、还没对上登录的会话号等到什么时候
     waits: BTreeMap<u32, Wait>,
@@ -125,6 +136,42 @@ impl State {
         self.polled = None;
     }
 
+    fn bind(&mut self, session: u32, login: &Login) {
+        self.sessions
+            .insert(session, Arc::new(login.to_json(Some(session))));
+        while self.sessions.len() > MAX_SESSIONS {
+            self.sessions.pop_first();
+        }
+    }
+
+    /// 记下会话的监控进程；它的认证日志已经先到的，当场对上
+    fn monitor(&mut self, pid: u32, proc: Proc, now: Instant) {
+        if let Some(p) = self.pending.get(&pid)
+            && p.start == proc.start
+            && now.duration_since(p.at) < PENDING_TTL
+        {
+            let login = p.login.clone();
+            self.pending.remove(&pid);
+            self.bind(proc.session, &login);
+            return;
+        }
+        self.monitors
+            .retain(|_, m| now.duration_since(m.at) < MONITOR_TTL);
+        if self.monitors.len() < MAX_PENDING {
+            self.monitors.insert(pid, Monitor { proc, at: now });
+        }
+    }
+
+    /// 写下认证日志的 pid 是不是记下过的监控进程。alive 是它现在的样子，启动时刻变了说明 pid 已被复用；
+    /// 已经对上登录的会话不再改
+    fn monitored(&mut self, pid: u32, alive: Option<Proc>, now: Instant) -> Option<u32> {
+        let m = self.monitors.remove(&pid)?;
+        (now.duration_since(m.at) < MONITOR_TTL
+            && alive.is_none_or(|p| p.start == m.proc.start)
+            && !self.sessions.contains_key(&m.proc.session))
+        .then_some(m.proc.session)
+    }
+
     /// 会话号 session 对应的登录。没见过的会话号顺手把等待中的监控进程都对一遍
     fn of(
         &mut self,
@@ -139,13 +186,13 @@ impl State {
             return Some(b.clone());
         }
         let mut done = Vec::new();
+        let mut found = Vec::new();
         for (&pid, p) in &self.pending {
             let fresh = now.duration_since(p.at) < PENDING_TTL;
             match read(pid) {
                 // 同一个进程（启动时刻没变）且 PAM 会话已打开：登录与会话号对上了
                 Some(proc) if proc.start == p.start && proc.session != UNSET => {
-                    self.sessions
-                        .insert(proc.session, Arc::new(p.login.to_json(Some(proc.session))));
+                    found.push((proc.session, p.login.clone()));
                     done.push(pid);
                 }
                 // 还在等 PAM 会话打开
@@ -157,8 +204,8 @@ impl State {
         for pid in done {
             self.pending.remove(&pid);
         }
-        while self.sessions.len() > MAX_SESSIONS {
-            self.sessions.pop_first();
+        for (session, login) in found {
+            self.bind(session, &login);
         }
         self.sessions.get(&session).cloned()
     }
@@ -210,8 +257,47 @@ impl Tracker {
     }
 
     pub(super) fn accepted(&self, pid: u32, login: Login) {
-        let Some(proc) = (self.read)(pid) else { return };
-        self.lock().accepted(pid, proc.start, login, Instant::now());
+        let proc = (self.read)(pid);
+        let now = Instant::now();
+        let mut st = self.lock();
+        if let Some(session) = st.monitored(pid, proc, now) {
+            st.bind(session, &login);
+        } else if let Some(proc) = proc {
+            st.accepted(pid, proc.start, login, now);
+        }
+    }
+
+    /// 登记进程时调用：会话还没查过来历的，趁进程都在，查祖先里有没有 sshd，并记下其中会话号相同的监控进程
+    /// （监听进程的会话号不同，不会记进来）。sshd_ancestors 返回 None 表示祖先链断了，留给后面的进程再查
+    fn observe(
+        &self,
+        session: u32,
+        seen: Instant,
+        sshd_ancestors: impl FnOnce() -> Option<Vec<u32>>,
+    ) {
+        if session == UNSET {
+            return;
+        }
+        {
+            let st = self.lock();
+            if st.sessions.contains_key(&session)
+                || st.waits.get(&session).is_some_and(|w| w.sshd.is_some())
+            {
+                return;
+            }
+        }
+        let Some(sshd) = sshd_ancestors() else { return };
+        let procs: Vec<_> = sshd
+            .iter()
+            .filter_map(|&pid| Some((pid, (self.read)(pid)?)))
+            .filter(|(_, p)| p.session == session)
+            .collect();
+        let mut st = self.lock();
+        st.wait(session, seen);
+        st.set_sshd(session, !sshd.is_empty());
+        for (pid, proc) in procs {
+            st.monitor(pid, proc, seen);
+        }
     }
 
     /// 不等待地查一次。has_sshd 只在这个会话还没查出结果时调用，返回 None 表示祖先链断了、说不准：
@@ -322,6 +408,12 @@ pub fn accepted(pid: u32, login: Login) {
     tracker().accepted(pid, login);
 }
 
+/// 此刻有几个进程在等日志。富化名额要扣掉它们，否则等待的占满名额，读取循环停下，perf 缓冲溢出丢事件
+#[cfg(feature = "ebpf")]
+pub fn waiting() -> usize {
+    MAX_WAITERS - tracker().waiters.available_permits()
+}
+
 /// 进程的会话号与读到它的时刻
 #[derive(Clone, Copy)]
 pub struct Seen {
@@ -330,12 +422,17 @@ pub struct Seen {
     at: Instant,
 }
 
-/// 登记进程时先读下会话号，只读一个 /proc 小文件：短命进程等到算完哈希再读，多半已经退场
+/// 登记进程时先读下会话号，只读一个 /proc 小文件：短命进程等到算完哈希再读，多半已经退场。
+/// 会话头一次出现时顺带记下它的 sshd 监控进程，之后同会话的进程不再查
 pub fn seen(pid: u32) -> Seen {
-    Seen {
+    let seen = Seen {
         session: read_session(pid),
         at: Instant::now(),
+    };
+    if let Some(session) = seen.session {
+        tracker().observe(session, seen.at, || sshd_ancestors(pid, None));
     }
+    seen
 }
 
 /// 进程采集调用（同步版，供独立 OS 线程如 netlink / fswatch 在不持 ProcessRegistry 锁时调用）：
@@ -380,26 +477,33 @@ fn comm_and_ppid(stat: &str) -> Option<(&str, u32)> {
     Some((comm, ppid))
 }
 
-/// 向上追最多 6 层父进程，判断新会话是否由 sshd / sshd-session 拉起。
-/// 进程自己已退场时从 fallback_ppid 接着追；链上别的进程也没了就说不准，返回 None
+/// 祖先里有没有 sshd。None 表示祖先链断了，说不准
 fn has_sshd_ancestor(pid: u32, fallback_ppid: Option<u32>) -> Option<bool> {
+    sshd_ancestors(pid, fallback_ppid).map(|found| !found.is_empty())
+}
+
+/// 往上最多 6 级找 sshd 或 sshd-session，返回紧挨着的一串：普通用户的会话是用户子进程、监控进程、监听进程。
+/// 进程已退场时从 fallback_ppid 接着追；找到之前链就断了返回 None
+fn sshd_ancestors(pid: u32, fallback_ppid: Option<u32>) -> Option<Vec<u32>> {
+    let mut found = Vec::new();
     let mut cur = pid;
     let mut fallback = fallback_ppid;
     for _ in 0..6 {
         if cur <= 1 {
-            return Some(false);
+            break;
         }
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{cur}/stat")) else {
-            cur = fallback.take()?;
-            continue;
-        };
-        let (comm, next) = comm_and_ppid(&stat)?;
-        if comm == "sshd" || comm == "sshd-session" {
-            return Some(true);
+        let stat = std::fs::read_to_string(format!("/proc/{cur}/stat")).ok();
+        match stat.as_deref().and_then(comm_and_ppid) {
+            Some(("sshd" | "sshd-session", next)) => {
+                found.push(cur);
+                cur = next;
+            }
+            _ if !found.is_empty() => break,
+            Some((_, next)) => cur = next,
+            None => cur = fallback.take()?,
         }
-        cur = next;
     }
-    Some(false)
+    Some(found)
 }
 
 /// /proc/<pid>/stat 的第 22 列。第 2 列是带括号的进程名，可能含空格与括号，从最后一个 ')' 之后数
@@ -746,6 +850,77 @@ mod tests {
         assert!(st.of(8, &|_| None, t0).is_none());
         // 未设置的会话号永远不认
         assert!(st.of(UNSET, &never, t0).is_none());
+    }
+
+    /// `ssh 主机 命令`：日志到时监控进程已经退出，靠首次见到会话时的记录对上；等待中的进程不用等到截止
+    #[tokio::test]
+    async fn short_session_is_bound_after_its_monitor_exits() {
+        static ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        // 100 是监控进程，200 是监听进程
+        let t = Arc::new(Tracker::new(|pid| {
+            ALIVE.load(Ordering::SeqCst).then_some(Proc {
+                session: if pid == 100 { 7 } else { UNSET },
+                start: 1,
+            })
+        }));
+        let start = Instant::now();
+        t.observe(7, start, || Some(vec![100, 200]));
+        t.observe(7, start, || panic!("查过来历的会话不应再查"));
+        assert_eq!(t.lock().monitors.len(), 1, "监听进程不能记进来");
+        ALIVE.store(false, Ordering::SeqCst);
+        let (found, ()) = tokio::join!(t.wait_async(7, start, never), async {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            t.accepted(200, login());
+            t.accepted(100, login());
+        });
+        assert_eq!(found.expect("应对上会话 7")["uid"], "7");
+        assert!(start.elapsed() < JOURNAL_WAIT);
+        assert_eq!(t.lock().sessions.len(), 1);
+    }
+
+    /// 日志先到、会话后出现：记下监控进程时当场对上，不依赖它之后还在不在
+    #[test]
+    fn login_before_session_is_bound_on_first_sight() {
+        let t = Tracker::new(opened);
+        t.accepted(7, login());
+        t.observe(7, Instant::now(), || Some(vec![7]));
+        let st = t.lock();
+        assert!(st.sessions.contains_key(&7) && st.pending.is_empty() && st.monitors.is_empty());
+    }
+
+    /// 祖先链断了不下结论，同会话后来的进程接着查；不是 sshd 拉起的会话什么都不记
+    #[test]
+    fn observing_is_retried_until_conclusive() {
+        let t = Tracker::new(opened);
+        t.observe(7, Instant::now(), || None);
+        t.observe(7, Instant::now(), || Some(vec![7]));
+        t.observe(8, Instant::now(), || Some(vec![]));
+        t.observe(UNSET, Instant::now(), || panic!("未设置的会话号不查"));
+        let st = t.lock();
+        assert_eq!(st.monitors.len(), 1);
+        assert_eq!(st.waits[&8].sshd, Some(false));
+    }
+
+    /// 记下的监控进程只在短时间内、pid 没被复用、会话还没对上登录时才认
+    #[test]
+    fn stale_monitor_is_not_trusted() {
+        let t0 = Instant::now();
+        let m = |session, start| Proc { session, start };
+        let mut st = State::default();
+        st.monitor(100, m(7, 1), t0);
+        assert_eq!(st.monitored(100, None, t0 + MONITOR_TTL), None, "太久");
+        st.monitor(100, m(7, 1), t0);
+        assert_eq!(st.monitored(100, Some(m(9, 2)), t0), None, "pid 已复用");
+        st.monitor(100, m(7, 1), t0);
+        assert_eq!(st.monitored(100, Some(m(7, 1)), t0), Some(7));
+        assert_eq!(st.monitored(100, None, t0), None, "只认一次");
+        st.bind(7, &login());
+        st.monitor(100, m(7, 1), t0);
+        assert_eq!(st.monitored(100, None, t0), None, "已对上的会话不改");
+        for pid in 0..(MAX_PENDING as u32 + 5) {
+            st.monitor(pid, m(pid + 10, 1), t0);
+        }
+        assert_eq!(st.monitors.len(), MAX_PENDING);
     }
 
     /// 监控进程退出、pid 被复用：新进程的会话号不能被认成这次登录
