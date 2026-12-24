@@ -109,7 +109,7 @@ incident 状态机：`open`（尚无可用结论：新事件、分析师重开�
 5. `verdict = e.withExternal(withEvidenceCapability(withModel(parseVerdict(...), actualModel)))`（`server/internal/triage/engine.go:470`）。
 6. 事务落库：`lockInvestigationScope` 锁事件（`FOR UPDATE`）、既有告警与资产（`FOR SHARE`）并复核归组（`server/internal/triage/scope.go:178-203`）；条件更新 `ai_verdict`、`triaged_at=snapshot`、`triage_count+1`、`triage_failures=0`、清 `triage_retry_at`，`WHERE triage_started_at=started AND triage_count=count AND status IN (open,triaged)`（`server/internal/triage/engine.go:482-499`）；`open→triaged`（不覆盖研判期间已被人工结案的终态，`server/internal/triage/engine.go:500-504`）；`incidentwork.Refresh`、清过期结案建议、写 `incidentstate.Record(Triaged, origin system)`（`server/internal/triage/engine.go:509-519`）；`RecordVerdictRevision`（`triage` 或 `retriage`）；run 置 `succeeded`；提交（`server/internal/triage/engine.go:524-539`）。
 7. 提交后：归档 `ai_session_bindings`（stage=`triage`，状态 `archived`）、发布 SSE `incident.updated`、调用 `OnVerdict`、非阻塞触发 `MaybeLaunchEnrichment`（`server/internal/triage/engine.go:540-566`）。
-8. 结论等级比上次通知时高时清 `notified_at`，让通知重新决定推送，等级见 [重新推送](notify.md#24-启用边界与重新推送)（`server/internal/triage/engine.go:486-493`）。
+8. 结论等级比上次通知时高时清 `notified_at`，让通知重新决定推送，等级见 [重新推送](notify.md#23-启用边界与重新推送)（`server/internal/triage/engine.go:486-493`）。
 
 若推理期间另一轮已提交，更新 `WHERE` 不命中按 `context.Canceled` 收尾，不写旧结论（`server/internal/triage/engine.go:481-498`）。
 

@@ -151,7 +151,7 @@
 
 ### 6.2 控制台设置与加密
 
-`settings` 表按 key 存 JSON（`server/ent/schema/setting.go`）；通知键为 `notify`（`server/internal/notify/settings.go:16`）。读取优先级：库中保存值优先，从未保存才用环境变量默认（`server/internal/notify/settings.go:59-70`）。`Current` 在库读取失败或 JSON 损坏时沿用上次成功值，从不退回 `Default`（避免悄悄停掉通知），从没读到过则报错（`server/internal/notify/settings.go:44-57`）。`Save` 在 URL 或格式变化时清零连续失败计数（`server/internal/notify/settings.go:123-144`）。通知 URL/LinkBase 明文存库（其中可能带 token）；审计只记 `enabled/format/minSeverity`（`server/internal/api/settings.go:40-43`）。注意：AI 供应商密钥用 `HOST_CREDENTIAL_KEY` 加密，通知目标本身不走该加密（未在 `settings.go` 中封装）。
+`settings` 表按 key 存 JSON（`server/ent/schema/setting.go`）；通知键为 `notify`（`server/internal/notify/settings.go:16`）。读取优先级：库中保存值优先，从未保存才用环境变量默认（`server/internal/notify/settings.go:59-70`）。`Current` 在库读取失败或 JSON 损坏时沿用上次成功值，从不退回 `Default`（避免悄悄停掉通知），从没读到过则报错（`server/internal/notify/settings.go:44-57`）。`Save` 在 URL 或格式变化时清零连续失败计数（`server/internal/notify/settings.go:123-142`）。通知 URL/LinkBase 明文存库（其中可能带 token）；审计只记 `enabled/format/minSeverity`（`server/internal/api/settings.go:40-43`）。注意：AI 供应商密钥用 `HOST_CREDENTIAL_KEY` 加密，通知目标本身不走该加密（未在 `settings.go` 中封装）。
 
 控制台 API（`/api/settings*` 为 `admin` 门槛，`server/internal/auth/auth.go:51`；`/api/notify/health` 为 `viewer`，积压按可见范围计）：
 
