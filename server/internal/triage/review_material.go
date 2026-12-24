@@ -51,8 +51,8 @@ func (e *Engine) loginPart(ctx context.Context, alerts []*ent.Alert, total int) 
 	var logins []reviewLogin
 	unknown := 0
 	for _, a := range alerts {
-		l, ok := agentLogin(a)
-		if !ok {
+		l, ok := AgentLogin(a.Edges.Event)
+		if !ok || a.AssetID == nil {
 			unknown++
 			continue
 		}
@@ -97,13 +97,13 @@ func (e *Engine) loginPart(ctx context.Context, alerts []*ent.Alert, total int) 
 	return sb.String()
 }
 
-// agentLogin 告警事件上的登录归属。只认 agent 上报的事件：syslog、探针、连接器的事件体由外部内容拼成
-func agentLogin(a *ent.Alert) (automation.Login, bool) {
-	if a.AssetID == nil || a.Edges.Event == nil || a.Edges.Event.Source != "agent" {
+// AgentLogin 事件上的登录归属，研判与结案审计共用。只认 agent 上报的事件：syslog、探针、连接器的事件体由外部内容拼成
+func AgentLogin(ev *ent.Event) (automation.Login, bool) {
+	if ev == nil || ev.Source != "agent" {
 		return automation.Login{}, false
 	}
 	var raw map[string]any
-	if json.Unmarshal(a.Edges.Event.Raw, &raw) != nil {
+	if json.Unmarshal(ev.Raw, &raw) != nil {
 		return automation.Login{}, false
 	}
 	l, ok := automation.Session(raw)

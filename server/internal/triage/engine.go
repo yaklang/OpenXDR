@@ -1292,7 +1292,7 @@ type factScope struct {
 }
 
 // relatedFacts 自治总控的权威事实与覆盖本次登录的运维意图：这把钥匙是谁的、这次会话登记过要做什么。
-// 登录身份只认 agent 事件上的归属（agentLogin），外部来源的事件体自称的登录对不上任何钥匙、通道与意图。
+// 登录身份只认 agent 事件上的归属（AgentLogin），外部来源的事件体自称的登录对不上任何钥匙、通道与意图。
 // 没有资产或读取失败时返回 nil
 func (e *Engine) relatedFacts(ctx context.Context, alerts []*ent.Alert) (*facts.Brief, factScope) {
 	scope := factScope{hostnames: map[uuid.UUID]string{}}
@@ -1303,7 +1303,7 @@ func (e *Engine) relatedFacts(ctx context.Context, alerts []*ent.Alert) (*facts.
 		if !slices.Contains(scope.assets, *a.AssetID) {
 			scope.assets = append(scope.assets, *a.AssetID)
 		}
-		if l, ok := agentLogin(a); ok && l.KeyFP != "" {
+		if l, ok := AgentLogin(a.Edges.Event); ok && l.KeyFP != "" {
 			scope.logins = append(scope.logins, facts.Login{KeyFP: l.KeyFP, SrcIP: l.SrcIP, AssetID: *a.AssetID, At: a.Edges.Event.Ts})
 		}
 	}
