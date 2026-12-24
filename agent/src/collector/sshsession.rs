@@ -12,18 +12,23 @@
 //! 容器的 journal，非特权容器也没有审计会话号）、日志晚于会话首个进程到达，都只是不打标，
 //! 告警照常——失败方向是多告警，不是漏告警。
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+use tokio::sync::Semaphore;
 
 /// 内核表示「未设置」的会话号
 const UNSET: u32 = u32::MAX;
 /// 认证成功后等 PAM 会话打开的时限；过了还没对上，多半是这台机器没有 pam_loginuid
 const PENDING_TTL: Duration = Duration::from_secs(60);
-/// netlink/eBPF 捕获 sshd 子进程往往比 journalctl -f 收到 Accepted 日志早 150~500ms（实测冷启动/落盘合并可达 484ms）；
-/// 对确认有 sshd 祖先的新会话号最多等 1s（50 × 20ms），每个会话号只等一次
+/// netlink/eBPF 捕获 sshd 子进程往往比 journalctl -f 收到 Accepted 日志早 150~500ms（实测冷启动/落盘合并可达 700ms）；
+/// 确认由 sshd 拉起的新会话，从首次见到会话号起最多等这么久。会话里的进程共用这个截止时刻，不各等各的
+const JOURNAL_WAIT: Duration = Duration::from_secs(1);
 const JOURNAL_WAIT_STEP: Duration = Duration::from_millis(20);
-const JOURNAL_WAIT_STEPS: usize = 50;
+/// 异步采集同时等日志的进程上限。eBPF 每个 CPU 的富化名额是 64（linux.rs 的 MAX_ENRICH），等待的占满了
+/// 读取循环就会停、perf 缓冲溢出丢事件；留出一半给别的事件，超出的不等，当场按认不出处理
+const MAX_WAITERS: usize = 32;
 /// 记住的会话上限。会话号单调递增，超限时丢最早的
 const MAX_SESSIONS: usize = 4096;
 const MAX_PENDING: usize = 1024;
@@ -83,13 +88,22 @@ struct Pending {
     at: Instant,
 }
 
+#[derive(Clone, Copy)]
+struct Wait {
+    until: Instant,
+    /// 会话是不是 sshd 拉起的，查出来后同会话的进程直接用；None 是还没查出来
+    sshd: Option<bool>,
+}
+
 #[derive(Default)]
 struct State {
     /// 认证成功、会话号还没对上的 sshd 监控进程
     pending: HashMap<u32, Pending>,
     sessions: BTreeMap<u32, Bound>,
-    /// 已检查过祖先或已等待过 journal 的会话号，避免非 SSH 会话或超时会话重复读 /proc 祖先链与等待
-    checked: BTreeSet<u32>,
+    /// 见过、还没对上登录的会话号等到什么时候
+    waits: BTreeMap<u32, Wait>,
+    /// 等待中的进程上次核对监控进程的时刻：同时等的再多，每一步也只读一遍 /proc
+    polled: Option<Instant>,
 }
 
 impl State {
@@ -107,6 +121,8 @@ impl State {
                 at: now,
             },
         );
+        // 新到的登录，下一个等待的进程必须查，不受节流
+        self.polled = None;
     }
 
     /// 会话号 session 对应的登录。没见过的会话号顺手把等待中的监控进程都对一遍
@@ -147,105 +163,197 @@ impl State {
         self.sessions.get(&session).cloned()
     }
 
-    fn mark_checked(&mut self, session: u32) -> bool {
-        if !self.checked.insert(session) {
-            return false;
+    /// 会话号的等待状态，头一次见到时从 seen 起算截止时刻
+    fn wait(&mut self, session: u32, seen: Instant) -> Wait {
+        let wait = *self.waits.entry(session).or_insert(Wait {
+            until: seen + JOURNAL_WAIT,
+            sshd: None,
+        });
+        while self.waits.len() > MAX_SESSIONS {
+            self.waits.pop_first();
         }
-        while self.checked.len() > MAX_SESSIONS {
-            self.checked.pop_first();
+        wait
+    }
+
+    /// 记下祖先检查的结果。脱离了父进程的同会话进程会查成「不是」，不能盖掉已经确认的「是」
+    fn set_sshd(&mut self, session: u32, sshd: bool) {
+        if let Some(w) = self.waits.get_mut(&session) {
+            w.sshd = Some(sshd || w.sshd == Some(true));
         }
-        true
     }
 }
 
-fn state() -> &'static Mutex<State> {
-    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
-    STATE.get_or_init(Default::default)
+enum Lookup {
+    /// 已得到确定结论（命中某次登录，或确认不属于认得的登录）
+    Done(Option<Bound>),
+    /// sshd 拉起的会话，日志还没到：等到这个时刻为止
+    Wait(Instant),
+}
+
+pub(super) struct Tracker {
+    state: Mutex<State>,
+    waiters: Semaphore,
+    read: fn(u32) -> Option<Proc>,
+}
+
+impl Tracker {
+    pub(super) fn new(read: fn(u32) -> Option<Proc>) -> Self {
+        Self {
+            state: Default::default(),
+            waiters: Semaphore::new(MAX_WAITERS),
+            read,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn accepted(&self, pid: u32, login: Login) {
+        let Some(proc) = (self.read)(pid) else { return };
+        self.lock().accepted(pid, proc.start, login, Instant::now());
+    }
+
+    /// 不等待地查一次。has_sshd 只在这个会话还没查出结果时调用，返回 None 表示祖先链断了、说不准：
+    /// 本进程不等，也不替同会话的其他进程下结论
+    fn lookup(
+        &self,
+        session: u32,
+        seen: Instant,
+        has_sshd: impl FnOnce() -> Option<bool>,
+    ) -> Lookup {
+        if session == UNSET {
+            return Lookup::Done(None);
+        }
+        let wait = {
+            let mut st = self.lock();
+            let now = Instant::now();
+            if let Some(b) = st.of(session, &self.read, now) {
+                return Lookup::Done(Some(b));
+            }
+            let wait = st.wait(session, seen);
+            if now >= wait.until {
+                return Lookup::Done(None);
+            }
+            wait
+        };
+        // 释放状态锁后再遍历 /proc 祖先链，避免持锁阻塞其他线程
+        let sshd = wait.sshd.or_else(|| {
+            let found = has_sshd()?;
+            self.lock().set_sshd(session, found);
+            Some(found)
+        });
+        match sshd {
+            Some(true) => Lookup::Wait(wait.until),
+            _ => Lookup::Done(None),
+        }
+    }
+
+    /// 等待中的一步。刚有别的进程查过就只看结果；到了截止时刻是最后一次机会，总要自己查一遍
+    fn poll(&self, session: u32, until: Instant) -> Option<Bound> {
+        let mut st = self.lock();
+        let now = Instant::now();
+        if now < until
+            && st
+                .polled
+                .is_some_and(|at| now.duration_since(at) < JOURNAL_WAIT_STEP)
+        {
+            return st.sessions.get(&session).cloned();
+        }
+        st.polled = Some(now);
+        st.of(session, &self.read, now)
+    }
+
+    pub(super) fn wait(
+        &self,
+        session: u32,
+        seen: Instant,
+        has_sshd: impl FnOnce() -> Option<bool>,
+    ) -> Option<Bound> {
+        let until = match self.lookup(session, seen, has_sshd) {
+            Lookup::Done(b) => return b,
+            Lookup::Wait(until) => until,
+        };
+        while let Some(step) = next_step(until) {
+            std::thread::sleep(step);
+            if let Some(b) = self.poll(session, until) {
+                return Some(b);
+            }
+        }
+        None
+    }
+
+    async fn wait_async(
+        &self,
+        session: u32,
+        seen: Instant,
+        has_sshd: impl FnOnce() -> Option<bool>,
+    ) -> Option<Bound> {
+        let until = match self.lookup(session, seen, has_sshd) {
+            Lookup::Done(b) => return b,
+            Lookup::Wait(until) => until,
+        };
+        // 名额随 _permit 归还，任务中途被撤也一样
+        let _permit = self.waiters.try_acquire().ok()?;
+        while let Some(step) = next_step(until) {
+            tokio::time::sleep(step).await;
+            if let Some(b) = self.poll(session, until) {
+                return Some(b);
+            }
+        }
+        None
+    }
+}
+
+/// 离截止还有多久，每次最多睡一步；到点返回 None
+fn next_step(until: Instant) -> Option<Duration> {
+    let left = until.saturating_duration_since(Instant::now());
+    (!left.is_zero()).then(|| left.min(JOURNAL_WAIT_STEP))
+}
+
+fn tracker() -> &'static Tracker {
+    static TRACKER: OnceLock<Tracker> = OnceLock::new();
+    TRACKER.get_or_init(|| Tracker::new(read_proc))
 }
 
 /// 认证采集调用：sshd 监控进程 pid 写下了一条认证成功日志。
 /// 调用方须已核对日志确实出自 root 身份的 sshd（journald 的 _UID/_COMM）
 pub fn accepted(pid: u32, login: Login) {
-    let Some(proc) = read_proc(pid) else { return };
-    state().lock().unwrap_or_else(|e| e.into_inner()).accepted(
-        pid,
-        proc.start,
-        login,
-        Instant::now(),
-    );
+    tracker().accepted(pid, login);
 }
 
-enum Lookup {
-    /// 进程已退场读不到 sessionid，调用方可退回父进程继承
-    Gone,
-    /// 已得到确定结论（命中某次登录，或确认不属于认得的登录）
-    Done(Option<Bound>),
-    /// 首次见到该会话且有 sshd 祖先，值得短暂等待 journald 日志落地
-    Wait(u32),
+/// 进程的会话号与读到它的时刻
+#[derive(Clone, Copy)]
+pub struct Seen {
+    /// None 表示读的时候进程已退场
+    session: Option<u32>,
+    at: Instant,
 }
 
-fn lookup_fast(pid: u32, ppid: Option<u32>) -> Lookup {
-    let Some(session) = read_session(pid) else {
-        return Lookup::Gone;
-    };
-    if session == UNSET {
-        return Lookup::Done(None);
+/// 登记进程时先读下会话号，只读一个 /proc 小文件：短命进程等到算完哈希再读，多半已经退场
+pub fn seen(pid: u32) -> Seen {
+    Seen {
+        session: read_session(pid),
+        at: Instant::now(),
     }
-    let first_seen = {
-        let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(b) = st.of(session, &read_proc, Instant::now()) {
-            return Lookup::Done(Some(b));
-        }
-        st.mark_checked(session)
-    };
-    // 释放状态锁后再遍历 /proc 祖先链，避免持锁阻塞其他线程
-    if first_seen && has_sshd_ancestor(pid, ppid) {
-        Lookup::Wait(session)
-    } else {
-        Lookup::Done(None)
-    }
-}
-
-fn poll_session(session: u32) -> Option<Bound> {
-    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    st.of(session, &read_proc, Instant::now())
 }
 
 /// 进程采集调用（同步版，供独立 OS 线程如 netlink / fswatch 在不持 ProcessRegistry 锁时调用）：
 /// 外层 None 表示读不到这个进程（已退场），调用方可以退回父进程的归属；
 /// Some(None) 表示读到了、但不属于任何认得的登录
 pub fn of(pid: u32, ppid: Option<u32>) -> Option<Option<Bound>> {
-    match lookup_fast(pid, ppid) {
-        Lookup::Gone => None,
-        Lookup::Done(b) => Some(b),
-        Lookup::Wait(session) => {
-            for _ in 0..JOURNAL_WAIT_STEPS {
-                std::thread::sleep(JOURNAL_WAIT_STEP);
-                if let Some(b) = poll_session(session) {
-                    return Some(Some(b));
-                }
-            }
-            Some(None)
-        }
-    }
+    let seen = seen(pid);
+    Some(tracker().wait(seen.session?, seen.at, || has_sshd_ancestor(pid, ppid)))
 }
 
 /// 进程采集调用（异步版，供 Tokio 异步采集任务如 eBPF / poll 在不持 ProcessRegistry 锁时调用）：
-/// 等待 journald 日志时使用 tokio::time::sleep，绝不阻塞 Tokio worker 线程
-pub async fn of_async(pid: u32, ppid: Option<u32>) -> Option<Option<Bound>> {
-    match lookup_fast(pid, ppid) {
-        Lookup::Gone => None,
-        Lookup::Done(b) => Some(b),
-        Lookup::Wait(session) => {
-            for _ in 0..JOURNAL_WAIT_STEPS {
-                tokio::time::sleep(JOURNAL_WAIT_STEP).await;
-                if let Some(b) = poll_session(session) {
-                    return Some(Some(b));
-                }
-            }
-            Some(None)
-        }
-    }
+/// 等待 journald 日志时使用 tokio::time::sleep，绝不阻塞 Tokio worker 线程。
+/// 会话号取自 seen，进程这时已退场也照样等得到归属
+pub async fn of_async(seen: Seen, pid: u32, ppid: Option<u32>) -> Option<Option<Bound>> {
+    let found = tracker()
+        .wait_async(seen.session?, seen.at, || has_sshd_ancestor(pid, ppid))
+        .await;
+    Some(found)
 }
 
 fn read_session(pid: u32) -> Option<u32> {
@@ -272,31 +380,26 @@ fn comm_and_ppid(stat: &str) -> Option<(&str, u32)> {
     Some((comm, ppid))
 }
 
-/// 向上追最多 6 层父进程，判断新会话是否由 sshd / sshd-session 拉起
-fn has_sshd_ancestor(pid: u32, fallback_ppid: Option<u32>) -> bool {
-    let mut cur = Some(pid);
-    let mut used_fallback = false;
+/// 向上追最多 6 层父进程，判断新会话是否由 sshd / sshd-session 拉起。
+/// 进程自己已退场时从 fallback_ppid 接着追；链上别的进程也没了就说不准，返回 None
+fn has_sshd_ancestor(pid: u32, fallback_ppid: Option<u32>) -> Option<bool> {
+    let mut cur = pid;
+    let mut fallback = fallback_ppid;
     for _ in 0..6 {
-        let Some(p) = cur.filter(|&p| p > 1) else {
-            return false;
-        };
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{p}/stat")) else {
-            if !used_fallback {
-                used_fallback = true;
-                cur = fallback_ppid;
-                continue;
-            }
-            return false;
-        };
-        let Some((comm, next_ppid)) = comm_and_ppid(&stat) else {
-            return false;
-        };
-        if comm == "sshd" || comm == "sshd-session" {
-            return true;
+        if cur <= 1 {
+            return Some(false);
         }
-        cur = (next_ppid != p).then_some(next_ppid);
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{cur}/stat")) else {
+            cur = fallback.take()?;
+            continue;
+        };
+        let (comm, next) = comm_and_ppid(&stat)?;
+        if comm == "sshd" || comm == "sshd-session" {
+            return Some(true);
+        }
+        cur = next;
     }
-    false
+    Some(false)
 }
 
 /// /proc/<pid>/stat 的第 22 列。第 2 列是带括号的进程名，可能含空格与括号，从最后一个 ')' 之后数
@@ -352,6 +455,7 @@ fn valid_fp(fp: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const FP: &str = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
 
@@ -428,16 +532,186 @@ mod tests {
         assert_eq!(comm_and_ppid("garbage"), None);
     }
 
+    /// 假的 /proc：监控进程 N 打开的就是会话 N
+    fn opened(pid: u32) -> Option<Proc> {
+        Some(Proc {
+            session: pid,
+            start: 1,
+        })
+    }
+
+    fn never() -> Option<bool> {
+        panic!("已有结论的会话不应再查祖先链")
+    }
+
+    /// 等在 t 上的一个进程；checks 累计查了几次祖先链
+    fn waiting(
+        t: &Arc<Tracker>,
+        session: u32,
+        checks: &Arc<AtomicUsize>,
+    ) -> tokio::task::JoinHandle<Option<Bound>> {
+        let (t, checks, seen) = (t.clone(), checks.clone(), Instant::now());
+        tokio::spawn(async move {
+            t.wait_async(session, seen, || {
+                checks.fetch_add(1, Ordering::SeqCst);
+                Some(true)
+            })
+            .await
+        })
+    }
+
     #[test]
-    fn checked_sessions_are_bounded_and_deduplicated() {
+    fn waits_are_bounded_and_keep_the_first_deadline() {
         let mut st = State::default();
-        assert!(st.mark_checked(42));
-        assert!(!st.mark_checked(42), "同一个会话号只应等待/检查一次");
+        let t0 = Instant::now();
+        assert!(st.wait(42, t0).until == t0 + JOURNAL_WAIT);
+        let later = st.wait(42, t0 + JOURNAL_WAIT);
+        assert!(later.until == t0 + JOURNAL_WAIT, "后来的进程不能续期");
+        st.set_sshd(42, true);
+        st.set_sshd(42, false);
+        assert_eq!(st.wait(42, t0).sshd, Some(true), "确认过的不能被盖掉");
         for s in 0..(MAX_SESSIONS as u32 + 5) {
-            st.mark_checked(s);
+            st.wait(s, t0);
         }
-        assert_eq!(st.checked.len(), MAX_SESSIONS);
-        assert!(!st.checked.contains(&0));
+        assert_eq!(st.waits.len(), MAX_SESSIONS);
+        assert!(!st.waits.contains_key(&0));
+    }
+
+    /// 日志在等待中途到达：同会话先后来的进程都拿到归属，祖先链只查一次；别的会话不受影响
+    #[tokio::test]
+    async fn processes_of_a_session_wait_together() {
+        let t = Arc::new(Tracker::new(opened));
+        let checks = Arc::new(AtomicUsize::new(0));
+        let start = Instant::now();
+        let mut procs: Vec<_> = (0..12).map(|_| waiting(&t, 7, &checks)).collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        procs.push(waiting(&t, 7, &checks));
+
+        // 不是 sshd 拉起的会话、已对上的会话都不用等
+        let other = Instant::now();
+        assert!(t.wait_async(8, other, || Some(false)).await.is_none());
+        assert!(t.wait_async(8, other, never).await.is_none());
+        t.accepted(9, login());
+        assert!(t.wait_async(9, other, never).await.is_some());
+        assert!(other.elapsed() < Duration::from_millis(100));
+
+        t.accepted(7, login());
+        for p in procs {
+            assert_eq!(p.await.unwrap().expect("应等到归属")["uid"], "7");
+        }
+        assert!(start.elapsed() < JOURNAL_WAIT);
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+        assert_eq!(t.waiters.available_permits(), MAX_WAITERS);
+    }
+
+    /// 日志始终不来：后来的进程不续期，截止后来的当场返回；同步路径挨个排队也不超过同一个上限
+    #[tokio::test]
+    async fn waiting_stops_at_the_session_deadline() {
+        let slack = Duration::from_millis(400);
+        let t = Arc::new(Tracker::new(opened));
+        let checks = Arc::new(AtomicUsize::new(0));
+        let start = Instant::now();
+        let first = waiting(&t, 7, &checks);
+        tokio::time::sleep(JOURNAL_WAIT / 2).await;
+        let second = waiting(&t, 7, &checks);
+        assert!(first.await.unwrap().is_none() && second.await.unwrap().is_none());
+        assert!((JOURNAL_WAIT..JOURNAL_WAIT + slack).contains(&start.elapsed()));
+        let late = Instant::now();
+        assert!(t.wait_async(7, late, never).await.is_none());
+        assert!(late.elapsed() < Duration::from_millis(100));
+
+        let start = Instant::now();
+        for _ in 0..5 {
+            assert!(t.wait(6, Instant::now(), || Some(true)).is_none());
+        }
+        assert!(start.elapsed() < JOURNAL_WAIT + slack);
+    }
+
+    /// 节流不能漏掉刚到的日志：新登录登记后下一步必查；会话号在节流期间才打开的，截止那一步也要查到
+    #[test]
+    fn throttling_never_hides_a_new_login() {
+        static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        let t = Tracker::new(|pid| {
+            let session = if OPENED.load(Ordering::SeqCst) {
+                pid
+            } else {
+                UNSET
+            };
+            Some(Proc { session, start: 1 })
+        });
+        let far = Instant::now() + Duration::from_secs(60);
+        // 把上次核对的时刻放到将来，节流一直有效，不受机器快慢影响
+        let throttle = || t.lock().polled = Some(far);
+        throttle();
+        t.accepted(7, login());
+        assert!(t.poll(7, far).is_some(), "新登录后的一步不受节流");
+
+        OPENED.store(false, Ordering::SeqCst);
+        t.accepted(8, login());
+        assert!(t.poll(8, far).is_none(), "PAM 会话还没打开");
+        OPENED.store(true, Ordering::SeqCst);
+        throttle();
+        assert!(t.poll(8, far).is_none(), "节流期间只看已有结果");
+        assert!(t.poll(8, Instant::now()).is_some(), "最后一步不受节流");
+    }
+
+    /// 名额满了当场返回；等待的任务被撤，名额照样归还
+    #[tokio::test]
+    async fn waiters_are_capped_and_released_on_cancel() {
+        let t = Arc::new(Tracker::new(opened));
+        let checks = Arc::new(AtomicUsize::new(0));
+        let procs: Vec<_> = (0..MAX_WAITERS).map(|_| waiting(&t, 7, &checks)).collect();
+        while t.waiters.available_permits() > 0 {
+            tokio::task::yield_now().await;
+        }
+        let over = Instant::now();
+        assert!(t.wait_async(7, over, never).await.is_none());
+        assert!(t.wait_async(6, over, || Some(true)).await.is_none());
+        assert!(over.elapsed() < Duration::from_millis(100));
+        for p in procs {
+            p.abort();
+            assert!(p.await.unwrap_err().is_cancelled());
+        }
+        assert_eq!(t.waiters.available_permits(), MAX_WAITERS);
+        // 名额回来了，同一会话接着等得到
+        let again = waiting(&t, 7, &checks);
+        tokio::time::sleep(JOURNAL_WAIT_STEP).await;
+        t.accepted(7, login());
+        assert!(again.await.unwrap().is_some());
+    }
+
+    /// 进程登记后就退场：祖先从父进程追起，仍等得到归属。链断了说不准时不替同会话的进程下结论
+    #[tokio::test]
+    async fn exited_process_still_gets_its_login() {
+        let gone = 0x7fff_fff0;
+        let mut sshd = std::process::Command::new("sh")
+            .args(["-c", "printf sshd > /proc/$$/comm; read x"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let comm = format!("/proc/{}/comm", sshd.id());
+        while std::fs::read_to_string(&comm).unwrap().trim() != "sshd" {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let t = Tracker::new(opened);
+        let seen = Instant::now();
+        assert!(
+            t.wait_async(7, seen, || has_sshd_ancestor(gone, None))
+                .await
+                .is_none()
+        );
+        let (found, ()) = tokio::join!(
+            t.wait_async(7, seen, || has_sshd_ancestor(gone, Some(sshd.id()))),
+            async {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                t.accepted(7, login());
+            }
+        );
+        let _ = sshd.kill();
+        let _ = sshd.wait();
+        assert_eq!(found.expect("应等到归属")["uid"], "7");
+        assert_eq!(has_sshd_ancestor(gone, Some(gone - 1)), None);
+        assert_eq!(has_sshd_ancestor(1, None), Some(false));
     }
 
     /// 会话号在 PAM 会话打开后才设置：认证日志先到，进程事件到达时再对上

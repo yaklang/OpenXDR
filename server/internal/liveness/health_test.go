@@ -2,7 +2,11 @@ package liveness
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
+
+	"openxdr/server/internal/triage"
 )
 
 // 活性检测的降级带原因：进通知文字，也进签名——同一能力从自报降级变成静默降级要重新通知
@@ -64,5 +68,26 @@ func TestHealthProblemsClockSkew(t *testing.T) {
 	ok := healthProblems(parse(`{"receivedAt":"2026-10-31T16:48:30Z","reportedUnixMs":1793465305000}`), false, 0)
 	if len(ok) != 0 {
 		t.Fatalf("正常时钟抖动不应告警: %+v", ok)
+	}
+}
+
+func TestDisplayTimezoneInLivenessText(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := triage.DisplayLocation
+	triage.DisplayLocation = shanghai
+	t.Cleanup(func() { triage.DisplayLocation = prev })
+
+	ts := time.Date(2026, 12, 24, 2, 15, 30, 0, time.UTC)
+	s := &stopInfo{Signal: "SIGTERM", SenderPid: 1, SenderComm: "systemd", SystemState: "running", received: ts}
+	if got := s.describe(); !strings.Contains(got, "12-24 10:15:30 (UTC+08:00)") {
+		t.Fatalf("停止描述应按显示时区格式化：%q", got)
+	}
+	raw, _ := json.Marshal(map[string]any{"receivedAt": ts})
+	ps := sensorProblems(raw, ts.Add(10*time.Minute))
+	if len(ps) != 1 || !strings.Contains(ps[0].text, "12-24 10:15 (UTC+08:00)") {
+		t.Fatalf("探针失联文案应按显示时区格式化：%+v", ps)
 	}
 }

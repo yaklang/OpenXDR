@@ -32,6 +32,36 @@ func retriage(verdictJSON string, urgent bool, failures int) *ent.Incident {
 	return inc
 }
 
+func TestInstant(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		v        verdict
+		severity int16
+		core     bool
+		err      error
+		want     bool
+	}{
+		{"恶意", verdict{Verdict: "malicious"}, 1, false, nil, true},
+		{"良性", verdict{Verdict: "benign"}, 5, true, nil, false},
+		{"中危核心", verdict{Verdict: "suspicious"}, 3, true, nil, false},
+		{"高危普通", verdict{Verdict: "suspicious"}, 4, false, nil, false},
+		{"高危核心", verdict{Verdict: "suspicious"}, 4, true, nil, true},
+		{"核心查询失败", verdict{Verdict: "suspicious"}, 4, false, context.DeadlineExceeded, true},
+		{"严重", verdict{Verdict: "suspicious"}, 5, false, nil, true},
+		{"恶意降级", verdict{Verdict: "suspicious", DowngradedFrom: "malicious"}, 2, false, nil, true},
+		{"良性降级", verdict{Verdict: "suspicious", DowngradedFrom: "benign"}, 4, false, nil, false},
+		{"隔离", verdict{Verdict: "suspicious", ResponseTier: "isolate"}, 2, false, nil, true},
+		{"遏制", verdict{Verdict: "benign", ResponseTier: "contain"}, 2, false, nil, true},
+		{"仅建议", verdict{Verdict: "suspicious", ActionCodes: []string{"review_response"}}, 3, false, nil, false},
+		{"中危无结论", verdict{}, 3, false, nil, false},
+		{"高危无结论", verdict{}, 4, false, nil, true},
+	} {
+		if got := instant(tc.v, tc.severity, tc.core, tc.err); got != tc.want {
+			t.Errorf("%s: 即时=%v", tc.name, got)
+		}
+	}
+}
+
 func TestDecide(t *testing.T) {
 	n := &Notifier{start: time.Now().Add(-time.Hour), WaitTriage: func() bool { return true }}
 	fresh := time.Now()
@@ -48,26 +78,19 @@ func TestDecide(t *testing.T) {
 		{"误报跳过", incidentAt(fresh, "false_positive", ""), 3, false, "已人工处理"},
 		{"未研判等待", incidentAt(fresh, "open", ""), 3, false, "wait"},
 		{"升级重开等重新研判", incidentAt(fresh, "open", `{"verdict":"benign"}`), 4, false, "wait"},
-		{"良性静默", incidentAt(fresh, "triaged", `{"verdict":"benign"}`), 3, false, "AI 判定良性"},
-		{"高危良性同样静默", incidentAt(fresh, "triaged", `{"verdict":"benign"}`), 5, false, "AI 判定良性"},
-		{"恶意推送", incidentAt(fresh, "triaged", `{"verdict":"malicious","confidence":90}`), 3, true, ""},
-		{"中低危可疑静默", incidentAt(fresh, "triaged", `{"verdict":"suspicious","action_codes":["monitor"]}`), 3, false, "可疑事件无需人工即时介入"},
-		{"高危可疑推送", incidentAt(fresh, "triaged", `{"verdict":"suspicious"}`), 4, true, ""},
-		{"中低危可疑需响应推送", incidentAt(fresh, "triaged", `{"verdict":"suspicious","action_codes":["review_response"]}`), 3, true, ""},
-		{"中低危可疑需补取原始记录推送", incidentAt(fresh, "triaged", `{"verdict":"suspicious","action_codes":["collect_original_records"]}`), 3, true, ""},
-		{"研判无法解析也推送", incidentAt(fresh, "triaged", `{"error":"unparseable"}`), 3, true, ""},
+		{"普通可疑进日报", incidentAt(fresh, "triaged", `{"verdict":"suspicious"}`), 3, false, ""},
 		// 普通新证据冷却中：旧结论仍可用，照它决定，不卡在冷却上
 		{"冷却中恶意照推", retriage(`{"verdict":"malicious"}`, false, 0), 3, true, ""},
-		{"冷却中良性照旧静默", retriage(`{"verdict":"benign"}`, false, 0), 3, false, "AI 判定良性"},
+		{"冷却中良性照旧静默", retriage(`{"verdict":"benign"}`, false, 0), 3, false, ""},
 		// 升级类：旧结论不作数，等新结论；研判一直失败就不等了，也不拿旧良性静默
 		{"升级等新结论", retriage(`{"verdict":"benign"}`, true, 0), 3, false, "wait"},
-		{"升级研判屡败照推", retriage(`{"verdict":"benign"}`, true, giveUpAfter), 3, true, ""},
-		{"首次研判屡败照推", func() *ent.Incident { i := incidentAt(fresh, "open", ""); i.TriageFailures = giveUpAfter; return i }(), 3, true, ""},
+		{"升级研判屡败照推", retriage(`{"verdict":"benign"}`, true, giveUpAfter), 4, true, ""},
+		{"首次研判屡败照推", func() *ent.Incident { i := incidentAt(fresh, "open", ""); i.TriageFailures = giveUpAfter; return i }(), 4, true, ""},
 		// 推理慢不计失败次数：等结论最多 maxTriageWait，到点照推
-		{"推理慢等满照推", incidentAt(fresh.Add(-maxTriageWait-time.Minute), "open", ""), 3, true, ""},
+		{"推理慢等满照推", incidentAt(fresh.Add(-maxTriageWait-time.Minute), "open", ""), 4, true, ""},
 	}
 	for _, c := range cases {
-		send, why := n.decide(c.inc, c.sev)
+		send, why := n.decide(t.Context(), c.inc, c.sev)
 		if send != c.send || why != c.why {
 			t.Errorf("%s: want (%v,%q) got (%v,%q)", c.name, c.send, c.why, send, why)
 		}
@@ -76,10 +99,10 @@ func TestDecide(t *testing.T) {
 
 func TestDecideNoAI(t *testing.T) {
 	n := &Notifier{start: time.Now().Add(-time.Hour), WaitTriage: func() bool { return false }}
-	if send, _ := n.decide(incidentAt(time.Now(), "open", ""), 1); !send {
-		t.Fatal("AI 未启用时事件应立即推送")
+	if send, _ := n.decide(t.Context(), incidentAt(time.Now(), "open", ""), 1); send {
+		t.Fatal("AI 未启用时低危事件应进日报")
 	}
-	if send, _ := n.decide(retriage(`{"verdict":"benign"}`, true, 0), 3); !send {
+	if send, _ := n.decide(t.Context(), retriage(`{"verdict":"benign"}`, true, 0), 4); !send {
 		t.Fatal("AI 未启用时升级的事件不能拿旧的良性结论静默")
 	}
 }
@@ -98,7 +121,7 @@ func TestText(t *testing.T) {
 		"🤖 AI 判定: 🔴 恶意（置信度 85%）",
 		"🔥 最高级别: 高危（告警 12 条）",
 		"📌 AI 摘要（模型判断）: 存在攻击链",
-		"🔍 AI 自治取证: 已自主完成 3 轮排查（进程血缘、原始事件×2）",
+		"🔍 AI 自治取证: 已自主完成 3 轮排查\n",
 		"⚡ 建议动作: 🛑 审核隔离/阻断响应 / 🎯 按指标横向排查",
 		"🏷️ 规则作者: Florian Roth (Nextron Systems)",
 		"🔗 处置直达: http://x/?incident=abc",
@@ -109,6 +132,49 @@ func TestText(t *testing.T) {
 	}
 	if strings.Contains(got, "第二段详细取证依据") {
 		t.Errorf("IM 通知不应展开次段取证长文：\n%s", got)
+	}
+}
+
+func TestTextDowngraded(t *testing.T) {
+	got := text(Message{
+		Title: "计划任务持久化", Verdict: "suspicious", Confidence: 55, Severity: 4, AlertCount: 1,
+		DowngradedFrom: "benign", DowngradeReason: `没有变更记录支撑\n其余依据见台账`,
+		Summary: `运维例行操作，判良性。\n\n取证：C:\new\nginx.exe`,
+	})
+	want := "⚠️【OpenXDR】计划任务持久化\n" +
+		"🤖 AI 判定: 🟡 可疑（置信度 55%）｜🔥 最高级别: 高危（告警 1 条）\n" +
+		"⚖️ 原判良性，复核未通过，现按可疑处理。原因: 没有变更记录支撑\n" +
+		"📌 原判摘要（未通过复核，仅供参考）: 运维例行操作，判良性。\n"
+	if got != want {
+		t.Errorf("降级正文不符：\n%s", got)
+	}
+}
+
+func TestTextBenignSeverity(t *testing.T) {
+	for sev, high := range map[int16]bool{2: false, 3: false, 4: true, 5: true} {
+		if got := text(Message{Verdict: "benign", Severity: sev}); strings.Contains(got, "级别高") != high || !strings.Contains(got, "需人工复核") {
+			t.Errorf("级别 %d：\n%s", sev, got)
+		}
+	}
+}
+
+func TestConciseHeadlineLiteralNewline(t *testing.T) {
+	for in, want := range map[string]string{
+		`判可疑。\n取证见下`:             "判可疑。",
+		`判可疑。\r\n\r\n1. 取证`:      "判可疑。",
+		`执行 C:\tools\new\nc.exe`: `执行 C:\tools\new\nc.exe`,
+	} {
+		if got := conciseHeadline(in, 110); got != want {
+			t.Errorf("%q：得到 %q，应为 %q", in, got, want)
+		}
+	}
+}
+
+// DRL 1.1 要求保留作者：每个人都在、只写一次、不换行；自研规则不署名
+func TestFormatAuthors(t *testing.T) {
+	got := formatAuthors([]string{"OpenXDR", "Florian Roth (Nextron Systems), Nasreddine Bencherchali (Nextron Systems)", "Nasreddine Bencherchali (Nextron Systems),\n Cedric Maurugeon"})
+	if got != "Florian Roth (Nextron Systems), Nasreddine Bencherchali (Nextron Systems), Cedric Maurugeon" {
+		t.Errorf("作者不符：%q", got)
 	}
 }
 
@@ -203,5 +269,24 @@ func TestWebhookReceipt(t *testing.T) {
 				t.Fatal("回执正文泄漏")
 			}
 		})
+	}
+}
+
+func TestDailySectionLimit(t *testing.T) {
+	var b strings.Builder
+	dailySection(&b, "新增待复核", []string{"规则 @ 主机", "规则 @ 主机", "二", "三", "四", "五", "六", "七"}, nil, 1)
+	if strings.Count(b.String(), "· ") != 5 || !strings.Contains(b.String(), "规则 @ 主机 ×2") || !strings.HasSuffix(b.String(), "另有 3 条") {
+		t.Fatal(b.String())
+	}
+}
+
+func TestDailyLongRuleKeepsHostAndDetail(t *testing.T) {
+	var b strings.Builder
+	host := "app-01.example.test"
+	title := strings.Repeat("长规则", 20) + " @ " + host
+	detail := "：证据不足，待管理员核实"
+	dailySection(&b, "新增待复核", []string{title}, map[string]string{title: detail}, 0)
+	if !strings.HasSuffix(b.String(), "… @ "+host+detail) {
+		t.Fatal(b.String())
 	}
 }

@@ -10,8 +10,8 @@
 
 - **只有 `kind=exec` 走闸门**。`kill_process`、`isolate_host`、`block_network`、`quarantine_file` 等处置动作由 `hub.Issue` 直接下发（`server/internal/api/commands.go:170-184`）；exec 在 API 层转交 `gate.Issue`（`server/internal/api/commands.go:181`）。
 - 发起来源只有两种，由平台入口固定、不从客户端或模型参数读取：`human`（REST 控制台）与 `ai`（Copilot、定时任务、自治待办、端点取证、异步提议）。`server/internal/commandgate/gate.go:145-147` 拒绝其它值。
-- `server/main.go:1342` 构造唯一的 `commandgate.Gate`（挂在 `agentchat.Service` 上），并把 `ApprovalTimeout` 设为 `PI_APPROVAL_TIMEOUT_SECONDS`（默认 600 秒）。`api.Handler` 直接复用这个 `chat.Gate`（`server/internal/api/api.go:138-147`），因此 REST 人工 exec 与 AI exec 共享同一套名单、审批与审计。
-- 闸门依赖 `Hub.Enabled`（`RESPONSE_ENABLED=true`，`server/main.go:215`）：关闭时 `Issue` 直接返回「响应能力未启用」（`server/internal/commandgate/gate.go:194-196`）；AI 侧会提前在系统提示里说明 exec 不可用（`server/internal/agentchat/service.go:850-863`）。真正下发前还要求配置 `COMMAND_SIGNING_KEY_FILE`（`server/main.go:1705`）。
+- `server/main.go:1343` 构造唯一的 `commandgate.Gate`（挂在 `agentchat.Service` 上），并把 `ApprovalTimeout` 设为 `PI_APPROVAL_TIMEOUT_SECONDS`（默认 600 秒）。`api.Handler` 直接复用这个 `chat.Gate`（`server/internal/api/api.go:138-147`），因此 REST 人工 exec 与 AI exec 共享同一套名单、审批与审计。
+- 闸门依赖 `Hub.Enabled`（`RESPONSE_ENABLED=true`，`server/main.go:215`）：关闭时 `Issue` 直接返回「响应能力未启用」（`server/internal/commandgate/gate.go:194-196`）；AI 侧会提前在系统提示里说明 exec 不可用（`server/internal/agentchat/service.go:850-863`）。真正下发前还要求配置 `COMMAND_SIGNING_KEY_FILE`（`server/main.go:1707`）。
 
 ### 1.2 处理流程
 
@@ -46,7 +46,7 @@ AI exec 工具 / 定时任务 / 取证   ─┤→ Gate.Issue
 | 命令超时 | ≤ 300000 ms | `server/internal/commandgate/gate.go:151-153` |
 | 系统身份名 | `system` | `SystemActor`，`server/internal/commandgate/gate.go:52` |
 | AI 审计员名 | `ai-reviewer` | `ReviewerActor`，`server/internal/commandgate/review.go:15` |
-| 人工审批默认等待 | 10 分钟 | `server/internal/commandgate/gate.go:244-246`；环境变量默认 600 秒（`server/main.go:1342`） |
+| 人工审批默认等待 | 10 分钟 | `server/internal/commandgate/gate.go:244-246`；环境变量默认 600 秒（`server/main.go:1343`） |
 | AI 评审超时 | 2 分钟 | `server/internal/commandgate/review.go:22` |
 | 名单匹配 | 非锚定正则，长度 1–4096 | `server/internal/commandgate/gate.go:56-65` |
 | 未落定写窗口 | 24 小时 | `server/internal/commandgate/unsettled.go:14` |
@@ -134,11 +134,13 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 `ReadOnly`（`server/internal/commandgate/readonly.go:10-16`）按 Linux `sh -c` 语义判断一条命令是否只读；`ReadOnlyForOS` 仅对 `linux` 资产放行，Windows 与未知系统一律按非只读（`server/internal/commandgate/readonly.go:18-21`）。原则是「认得出就放行，认不出一律交人」：
 
-- 命令替换（`$(...)`）递归判定；`sh -c` 只认恰好一个脚本参数并递归；`pct exec <ID> --` 拆出容器内命令按同一清单判定（`server/internal/commandgate/readonly.go:24-103`）。
-- 遇到 heredoc、后台运行、子 shell、进程替换、除 `/dev/null` 外的写重定向、`eval`、`xargs`、`find -exec`、`awk system()`、不在清单里的程序，均判非只读（`server/internal/commandgate/readonly.go:483-485`、`server/internal/commandgate/readonly.go:795-796`）。
-- 只读程序清单 `readOnlyPrograms` 覆盖文件查看、进程/网络/磁盘查询、包查询、`systemctl` 查询子命令（`status/show/cat/list-*` 等）、`docker ps/images/inspect/logs`、`journalctl` 查询、`ip`、防火墙查询等（`server/internal/commandgate/readonly.go:796-865`）。`systemctl` 仅允许 `systemctlPreFlags` 中的无参全局选项，拒绝 `-H/--host/-M/--root` 等带值或远程选项（`server/internal/commandgate/readonly.go:826,868-872`）；`lvs` 仅放行固定薄池探针 `lvs --noheadings -o lv_attr,data_percent,metadata_percent -- <VG>/<LV>` 且拒绝任何环境变量前缀、管道、重定向、通配/变量及额外选项（`server/internal/commandgate/readonly.go:1717`）。
+- 命令替换（`$(...)`）递归判定；`sh -c` 只认恰好一个脚本参数并递归；`pct exec <ID> --` 拆出容器内命令按同一清单判定（`server/internal/commandgate/readonly.go:24-110`）。用命令替换拼出的文件名不确定指向哪里，与来历不明的变量一样不能交给读文件内容的程序；带输入重定向的命令（`read`、循环、`$(<文件)`）按读文件判定。
+- 遇到 heredoc、后台运行、子 shell、进程替换、除 `/dev/null` 外的写重定向、`eval`、`xargs`、`find -exec`、`awk system()`、不在清单里的程序，均判非只读（`server/internal/commandgate/readonly.go:495-498`、`server/internal/commandgate/readonly.go:940-941`）。
+- 环境变量赋值：写在命令前面的只认语言、时区与列宽这几个变量，且取值不能是路径或带变量（`harmlessEnv`，`server/internal/commandgate/readonly.go:775`），另允许 `IFS= read`；其余一律判非只读。单独一句的赋值按拒绝名单：会改变程序查找、代码加载、配置位置或连接目标的变量名判非只读，语言与时区按前一条看取值，脚本里的普通变量照常可用（`riskyEnv`，`server/internal/commandgate/readonly.go:788`）。`for`、`read`、`printf -v`、`${名字:=值}` 给变量赋值，以及 `sh -c`、`pct exec` 的内层命令同一口径。判非只读只是改走原有审批，不是禁止执行。
+- 语法核对：切分结果再用完整的 shell 语法解析器（`mvdan.cc/sh`）核对，每个词的位置一致、语法都在认得的范围里才往下判，对不上就判非只读（`syntaxAgrees`，`server/internal/commandgate/shellsyntax.go:18`）。`${...}` 只认取值当文本用的几种形态，下标与截取位置须是数字（`plainParam`，`server/internal/commandgate/shellsyntax.go:123`）；`test` 的选项或操作数认不准时不放行（`testOperandsSafe`，`server/internal/commandgate/readonly.go:802`）。`&>` 之后不能再有命令的词，因为 dash 会把它拆成后台运行加另一条命令。
+- 只读程序清单 `readOnlyPrograms` 覆盖文件查看、进程/网络/磁盘查询、包查询、`systemctl` 查询子命令（`status/show/cat/list-*` 等）、`docker ps/images/inspect/logs`、`journalctl` 查询、`ip`、防火墙查询等（`server/internal/commandgate/readonly.go:941-1010`）。`systemctl` 仅允许 `systemctlPreFlags` 中的无参全局选项，拒绝 `-H/--host/-M/--root` 等带值或远程选项（`server/internal/commandgate/readonly.go:969`、`server/internal/commandgate/readonly.go:1013-1016`）；`lvs` 仅放行固定薄池探针 `lvs --noheadings -o lv_attr,data_percent,metadata_percent -- <VG>/<LV>`（`lvsReadOnly`，`server/internal/commandgate/readonly.go:1862`）。
 - 防火墙只读有专门检查：`iptables` 仅 `-L/-S` 列表与格式参数（`server/internal/commandgate/firewall.go:5-47`），`nft` 仅 `list ruleset/tables/chains` 与表/链/集查询（`server/internal/commandgate/firewall.go:49-83`），`ufw` 仅 `status [verbose|numbered]`（`server/internal/commandgate/firewall.go:85-94`），`firewall-cmd` 仅 `--state`、`--list-all`、`--get-active-zones`（`server/internal/commandgate/firewall.go:96-110`）。
-- 密钥文件（`/etc/shadow`、`/etc/gshadow`、`.ssh`、私钥、备份）命中时只允许 `ls/stat/test/echo/printf` 等元数据命令；动态变量与通配按可能取值保守判定（`server/internal/commandgate/readonly.go:124-236`）。
+- 密钥文件（`/etc/shadow`、`/etc/gshadow`、`.ssh`、私钥、备份）命中时只允许 `ls/stat/test/echo/printf` 等元数据命令；动态变量与通配按可能取值保守判定（`server/internal/commandgate/readonly.go:132-244`）。
 
 ### 4.2 定时任务只读自动批准
 
@@ -148,8 +150,8 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 `commandgate` 本身不做服务冷却，冷却闸门位于自治待办执行前的 `agentchat` 与 `repairpolicy`：
 
-- `hostWriteGate`（`server/internal/agentchat/finding_work.go:539-589`）：本会话领取的、同一资产上的待办只要有 `manual_business_decision`、`legacy_decommission_confirm`、`permission`、`unsupported` 阻塞，或 `external_dependency` 未恢复，该资产本轮只允许只读。`maintenance_window_required` 时，目标待办自己由非模板分支与修复授权把关，但同主机其他待办里登记了 `RepairCommand` 服务单元的（`restartUnits`），在窗口开始前写命令提到该单元同样拒绝（`server/internal/agentchat/finding_work.go:566-576`）；`cooldown` 阻塞时，从 `RepairCommand` 解析被重启服务单元，命令中任何位置提到该单元即拒绝并给出冷却到期时间（`server/internal/agentchat/finding_work.go:577-585`）。识别不到重启用法的部分由 `mentionsUnit` 按 token 兜底（忽略 `.service` 后缀、按非 `[A-Za-z0-9._@-]` 切词）：冷却期与维护窗口内同主机写命令只要提到该服务就拒绝，只读命令在此之前已放行（`server/internal/agentchat/finding_work.go:591-602`）。
-- 重启单元解析 `restartUnits`（`server/internal/agentchat/finding_work.go:608-638`）：按 `;`、`&&`、`||`、`|`、换行分段，忽略前导 `sudo` 与 `-` 选项，识别 `systemctl restart/try-restart/reload-or-restart/reload-or-try-restart/condrestart/force-reload` 与 `service <unit> restart` 等写法（`restartVerbs` 见 `server/internal/agentchat/finding_work.go:605`）。
+- `hostWriteGate`（`server/internal/agentchat/finding_work.go:542-592`）：本会话领取的、同一资产上的待办只要有 `manual_business_decision`、`legacy_decommission_confirm`、`permission`、`unsupported` 阻塞，或 `external_dependency` 未恢复，该资产本轮只允许只读。`maintenance_window_required` 时，目标待办自己由非模板分支与修复授权把关，但同主机其他待办里登记了 `RepairCommand` 服务单元的（`restartUnits`），在窗口开始前写命令提到该单元同样拒绝（`server/internal/agentchat/finding_work.go:569-579`）；`cooldown` 阻塞时，从 `RepairCommand` 解析被重启服务单元，命令中任何位置提到该单元即拒绝并给出冷却到期时间（`server/internal/agentchat/finding_work.go:580-588`）。识别不到重启用法的部分由 `mentionsUnit` 按 token 兜底（忽略 `.service` 后缀、按非 `[A-Za-z0-9._@-]` 切词）：冷却期与维护窗口内同主机写命令只要提到该服务就拒绝，只读命令在此之前已放行（`server/internal/agentchat/finding_work.go:594-605`）。
+- 重启单元解析 `restartUnits`（`server/internal/agentchat/finding_work.go:611-641`）：按 `;`、`&&`、`||`、`|`、换行分段，忽略前导 `sudo` 与 `-` 选项，识别 `systemctl restart/try-restart/reload-or-restart/reload-or-try-restart/condrestart/force-reload` 与 `service <unit> restart` 等写法（`restartVerbs` 见 `server/internal/agentchat/finding_work.go:608`）。
 - 只读命令在进入上述闸门前已返回（`server/internal/agentchat/finding_work.go:88,117-119`）。
 - 常设规矩与有限修复另有持久冷却：`repairpolicy.Store.CooldownUntil`（`server/internal/repairpolicy/standing.go:101-102`），冷却 60–10080 分钟（`server/internal/repairpolicy/standing.go:153-154`），与 `ops-followup` 共用冷却键（`server/internal/repairpolicy/standing.go:136`）。
 - `UnsettledWrite`（`server/internal/commandgate/unsettled.go:14-33`）检查 24 小时内 `pending/sent/unknown` 的非只读写指令；自治待办、修复预留、人工决定与结案前都会据此阻断（`server/internal/agentchat/finding_work.go:127`、`server/internal/repairpolicy/policy.go:569`、`server/internal/findings/decision.go:127`）。
@@ -158,7 +160,7 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 ### 5.1 何时触发与身份
 
-AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当场评审，不再等组管理员（`server/internal/commandgate/gate.go:211-212`；`server/main.go:1352-1356` 注入 `chat.Gate.Reviewer`）。`PreferReviewer` 时同样走评审（`server/internal/commandgate/gate.go:204-208`）。人工发起且未设 `PreferReviewer` 的命令照旧等组管理员。
+AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当场评审，不再等组管理员（`server/internal/commandgate/gate.go:211-212`；`server/main.go:1353-1357` 注入 `chat.Gate.Reviewer`）。`PreferReviewer` 时同样走评审（`server/internal/commandgate/gate.go:204-208`）。人工发起且未设 `PreferReviewer` 的命令照旧等组管理员。
 
 ### 5.2 模型来源与调用
 
@@ -265,7 +267,7 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 ### 7.5 通知与降级
 
-- `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:19-42`）只用于命令审批通知（`server/main.go:339`、`server/main.go:1342`）：配置完整启用时返回 `nil`，由飞书队列发私聊卡片；未启用、配置不完整时直接走原 Webhook；读取配置失败或配置无效时返回错误且**不向 Webhook 发送**，避免配置故障时误发。
+- `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:19-42`）只用于命令审批通知（`server/main.go:339`、`server/main.go:1343`）：配置完整启用时返回 `nil`，由飞书队列发私聊卡片；未启用、配置不完整时直接走原 Webhook；读取配置失败或配置无效时返回错误且**不向 Webhook 发送**，避免配置故障时误发。
 - 申请创建 30 秒后仍没有任何有权审批人收到卡片（长连接/凭据故障、无人绑定、绑定人无组权限、发送失败、配置重存后未重新送达等），`fallback` 回退到原 Webhook 通知一次，占位表 `feishu_approval_fallbacks` 保证每申请只回退一次，并记警告日志（`server/internal/feishuapproval/notify.go:44-94`）。
 - 普通告警与报告继续直接使用原通知器，不受飞书审批配置影响（`server/internal/feishuapproval/notify.go:21`）。
 - 长连接或回调状态在 `GET /api/approvals/feishu` 中返回：`enabled`、`app_id`、`secret_set`、`bound`、`connection`（`disabled/connecting/connected/connection_error/reconnecting/disconnected/reconnect_wait/binding_rejected/configuration_unavailable/credential_unavailable`）、`callback_verified`；全局管理员额外得到有限诊断字段（时间戳与布尔值，`server/internal/feishuapproval/api.go:52-76`）。

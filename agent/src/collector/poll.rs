@@ -72,8 +72,9 @@ pub async fn run(agent_id: String, tx: EventSink) {
                 None => None,
             };
             #[cfg(target_os = "linux")]
-            let login =
-                super::LoginProbe::from_of(super::sshsession::of_async(pid_u32, ppid).await);
+            let login = super::LoginProbe::from_of(
+                super::sshsession::of_async(super::sshsession::seen(pid_u32), pid_u32, ppid).await,
+            );
             #[cfg(not(target_os = "linux"))]
             let login = super::LoginProbe::Unprobed;
 

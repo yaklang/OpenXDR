@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"openxdr/server/ent"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/testdb"
 )
 
@@ -161,37 +161,102 @@ func TestBatchTriagesAndPersistsVerdict(t *testing.T) {
 	}
 }
 
-// 复发并入后重判从良性翻成恶意：之前按良性静默标过推送的要清掉标记重新决定；仍是良性、或本来就非良性的不动
+// 重研判比原来严重才清推送标记重新决定；变轻、不变的不动。降级说明随旧结论一起被覆盖
 func TestBatchVerdictFlipClearsNotified(t *testing.T) {
 	ctx, client := testdb.New(t)
-	notified := time.Now().Add(-time.Hour)
-	mk := func(prev string) *ent.Incident {
-		inc, err := client.Incident.Create().SetStatus("open").SetGraph(json.RawMessage(`{"nodes":[]}`)).
-			SetAiVerdict(json.RawMessage(`{"verdict":"` + prev + `"}`)).SetNotifiedAt(notified).Save(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return inc
+	now := time.Now()
+	for _, tc := range []struct {
+		name, prev, next string        // next 可带 response_tier，如 suspicious/contain
+		urgent, notified time.Duration // 距今多久；urgent 为 0 表示没有升级类证据
+		rearm            bool
+	}{
+		{"良性→恶意", `{"verdict":"benign"}`, "malicious", 0, time.Hour, true},
+		{"良性→可疑", `{"verdict":"benign"}`, "suspicious", 0, time.Hour, true},
+		{"可疑→恶意", `{"verdict":"suspicious"}`, "malicious", 0, time.Hour, true},
+		{"恶意被降级后又确认恶意", `{"verdict":"suspicious","downgraded_from":"malicious","downgrade_reason":"证据不足"}`, "malicious", 0, time.Hour, true},
+		{"没有结论时推过→恶意", ``, "malicious", 0, time.Hour, true},
+		{"没有结论时推过→可疑", ``, "suspicious", 0, time.Hour, false},
+		{"升级后没等到结论先推了→恶意", `{"verdict":"malicious"}`, "malicious", time.Hour, time.Minute, true},
+		{"良性升级后没等到结论先推了→可疑", `{"verdict":"benign"}`, "suspicious", time.Hour, time.Minute, false},
+		{"良性升级后没等到结论先推了→恶意", `{"verdict":"benign"}`, "malicious", time.Hour, time.Minute, true},
+		{"升级前已按恶意推过→恶意", `{"verdict":"malicious"}`, "malicious", time.Minute, time.Hour, false},
+		{"可疑→要求遏制", `{"verdict":"suspicious"}`, "suspicious/contain", 0, time.Hour, true},
+		{"没有结论时推过→要求隔离", ``, "suspicious/isolate", 0, time.Hour, true},
+		{"遏制→隔离", `{"verdict":"suspicious","response_tier":"contain"}`, "suspicious/isolate", 0, time.Hour, false},
+		{"隔离→遏制", `{"verdict":"suspicious","response_tier":"isolate"}`, "suspicious/contain", 0, time.Hour, false},
+		{"恶意→可疑", `{"verdict":"malicious"}`, "suspicious", 0, time.Hour, false},
+		{"可疑→良性", `{"verdict":"suspicious"}`, "benign", 0, time.Hour, false},
+		{"仍判良性", `{"verdict":"benign"}`, "benign", 0, time.Hour, false},
+		{"仍判可疑", `{"verdict":"suspicious"}`, "suspicious", 0, time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := client.Incident.Create().SetStatus("triaged").SetGraph(json.RawMessage(`{"nodes":[]}`)).
+				SetTriagedAt(now.Add(-2 * time.Hour)).SetNotifiedAt(now.Add(-tc.notified)).SetEvidenceAt(now.Add(-90 * time.Minute))
+			if tc.prev != "" {
+				c.SetAiVerdict(json.RawMessage(tc.prev))
+			}
+			if tc.urgent > 0 {
+				c.SetUrgentAt(now.Add(-tc.urgent))
+			}
+			inc := c.SaveX(ctx)
+			next, tier, _ := strings.Cut(tc.next, "/")
+			e := &Engine{DB: client, LLM: oneShotLLM(t, `{"action_codes":["monitor"],"verdict":"`+next+`","response_tier":"`+tier+`","confidence":90,"summary":"重研判","downgraded_from":"malicious"}`)}
+			if err := e.triageOne(ctx, inc); err != nil {
+				t.Fatal(err)
+			}
+			got := client.Incident.GetX(ctx, inc.ID)
+			if verdictLabel(got.AiVerdict) != next || (got.NotifiedAt == nil) != tc.rearm {
+				t.Errorf("结论=%s 推送标记=%v，应清标记=%v", got.AiVerdict, got.NotifiedAt, tc.rearm)
+			}
+			if strings.Contains(string(got.AiVerdict), "downgrade") {
+				t.Errorf("未降级的新结论不应带降级说明：%s", got.AiVerdict)
+			}
+		})
 	}
-	flip, same := mk("benign"), mk("suspicious")
-	e := &Engine{DB: client, LLM: oneShotLLM(t, `{"action_codes":["monitor"],"verdict":"malicious","confidence":90,"summary":"复发后确认外连"}`)}
-	if err := e.batch(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := client.Incident.Get(ctx, flip.ID); got.NotifiedAt != nil {
-		t.Errorf("良性翻成恶意应清掉推送标记")
-	}
-	if got, _ := client.Incident.Get(ctx, same.ID); got.NotifiedAt == nil {
-		t.Errorf("原本就非良性的已推送过，不应重推")
-	}
+}
 
-	stay := mk("benign")
-	e.LLM = oneShotLLM(t, `{"action_codes":["monitor"],"verdict":"benign","confidence":80,"summary":"仍是例行探测"}`)
-	if err := e.batch(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := client.Incident.Get(ctx, stay.ID); got.NotifiedAt == nil {
-		t.Errorf("仍判良性不应清推送标记")
+// 人工重开后重研判：旧结论推过的不为同一结论重推，结案静默、重开或升级后才落标记的不算推过
+func TestReopenedIncidentRearm(t *testing.T) {
+	ctx, client := testdb.New(t)
+	now := time.Now()
+	ago := func(minutes int) time.Time { return now.Add(-time.Duration(minutes) * time.Minute) }
+	// 100 分钟前研判，60 分钟前结案，30 分钟前重开
+	for _, tc := range []struct {
+		name, prev, next string
+		notified, urgent int // 几分钟前；urgent 为 0 表示没有升级类证据
+		history, rearm   bool
+	}{
+		{"恶意已推过→恶意", "malicious", "malicious", 90, 0, true, false},
+		{"可疑已推过→恶意", "suspicious", "malicious", 90, 0, true, true},
+		{"恶意没推就结案→恶意", "malicious", "malicious", 59, 0, true, true},
+		{"恶意没推、重开后没等到结论先推了→恶意", "malicious", "malicious", 20, 0, true, true},
+		{"恶意没推、重开后没等到结论先推了→可疑", "malicious", "suspicious", 20, 0, true, false},
+		{"良性没推就结案→可疑", "benign", "suspicious", 59, 0, true, true},
+		{"结案前升级、没等到结论先推了→恶意", "malicious", "malicious", 70, 80, true, true},
+		{"没有状态变更记录→恶意", "malicious", "malicious", 90, 0, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := client.Incident.Create().SetStatus("open").SetGraph(json.RawMessage(`{"nodes":[]}`)).
+				SetAiVerdict(json.RawMessage(`{"verdict":"` + tc.prev + `"}`)).SetTriagedAt(ago(100)).SetNotifiedAt(ago(tc.notified)).
+				SetIntegrationRevision(2)
+			if tc.urgent > 0 {
+				c.SetUrgentAt(ago(tc.urgent))
+			}
+			inc := c.SaveX(ctx)
+			if tc.history {
+				for i, minutes := range []int{60, 30} {
+					client.IntegrationEvent.Create().SetIncidentID(inc.ID).SetRevision(int64(i + 1)).SetKind(incidentstate.StatusChanged).
+						SetOccurredAt(ago(minutes)).SetGroupIds([]string{}).SetPayload(json.RawMessage(`{}`)).ExecX(ctx)
+				}
+			}
+			e := &Engine{DB: client, LLM: oneShotLLM(t, `{"action_codes":["monitor"],"verdict":"`+tc.next+`","confidence":90,"summary":"重研判"}`)}
+			if err := e.triageOne(ctx, inc); err != nil {
+				t.Fatal(err)
+			}
+			if got := client.Incident.GetX(ctx, inc.ID); verdictLabel(got.AiVerdict) != tc.next || (got.NotifiedAt == nil) != tc.rearm {
+				t.Errorf("结论=%s 推送标记=%v，应清标记=%v", got.AiVerdict, got.NotifiedAt, tc.rearm)
+			}
+		})
 	}
 }
 

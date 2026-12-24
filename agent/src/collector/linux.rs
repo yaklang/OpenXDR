@@ -934,6 +934,8 @@ struct PendingExec {
     exe: String,
     cmd_line: Option<String>,
     username: String,
+    /// 登记时读下的审计会话号，等归属时进程可能已退场
+    seen: sshsession::Seen,
     launch: Option<super::Launch>,
     /// 退出已先一步处理过（见 Graves）：启动事件发完紧跟着补发退出，带这个退出码
     exited: Option<Option<u32>>,
@@ -946,6 +948,7 @@ fn register_exec(
     graves: &Shared<Graves>,
     ev: &ExecEvent,
 ) -> PendingExec {
+    let seen = sshsession::seen(ev.pid);
     let name = cstr(&ev.comm).into_owned();
     let exe = cstr(&ev.filename).into_owned();
     let cmd_line = match ev.cmd_line() {
@@ -980,6 +983,7 @@ fn register_exec(
         exe,
         cmd_line,
         username,
+        seen,
         launch,
         exited,
     }
@@ -994,7 +998,7 @@ async fn finish_exec(
 ) -> Vec<AgentEvent> {
     let allow_fallback = p.launch.as_ref().is_none_or(|l| l.container.is_none());
     let exe_sha256 = hash::proc_exe_sha256_async(p.pid, &p.exe, allow_fallback).await;
-    let login = LoginProbe::from_of(sshsession::of_async(p.pid, p.ppid).await);
+    let login = LoginProbe::from_of(sshsession::of_async(p.seen, p.pid, p.ppid).await);
     let guid = p.launch.as_ref().map(|l| l.guid);
     let mut reg = lock(registry);
     let mut events = emit_process(
@@ -1583,7 +1587,12 @@ format:
             assert_eq!(v["process"]["name"], "probe1");
 
             let launch = finish_exec("agent-1", &registry, pending).await;
-            assert_eq!(launch.last().unwrap().process_guid, guid);
+            let launch = launch.last().unwrap();
+            assert_eq!(launch.process_guid, guid);
+            assert!(
+                launch.ts_unix_ns <= exit.ts_unix_ns,
+                "启动不能晚于富化期间先发的退出"
+            );
             let child_launch = finish_exec("agent-1", &registry, child_pending).await;
             assert_eq!(child_launch.last().unwrap().parent_process_guid, guid);
         });
