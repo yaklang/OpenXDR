@@ -553,6 +553,7 @@ func TestReadOnlyRejectsReevaluation(t *testing.T) {
 		`echo ${b[n]}`, `echo "${b[$n]}"`, `echo ${#b[n]}`, `echo ${b[n]:-x}`, `echo ${y:n}`, `echo "${y:0:n}"`, `echo ${y: $n}`, `echo ${@:n}`,
 		`echo ${!n}`, `echo "${n@P}"`, `echo $[n]`, `echo "$[n]"`, `echo "${x:-${!n}}"`, `echo ${x:-${b[n]}}`, `echo ${y/${!n}/z}`,
 		"echo $\\\n{!n}", "echo ${\\\n!n}", "echo ${b\\\n[n]}", "echo \"$\\\n[n]\"",
+		"echo \"$\\\n(rm x)\"", `echo ${x[0]:=y}`,
 		`echo "$(echo ${!n})"`, `pct exec 100 -- sh -c 'echo ${!n}'`,
 		`test -v 'a[0]'`, `[ -v "$n" ]`, `[ -R "$n" ]`, `[ 1 -gt 2 -o -v "$n" ]`, `o=-v; [ "$o" "$n" ]`, `[ "$O" "$n" ]`, `[ "-$o" "$n" ]`,
 		`x='-v y'; test $x`, `test $(cat /tmp/x)`, `[ -{v,z} "$n" ]`, `v='x -v'; [ -f /run/$v ]`, `IFS=x; [ -f /run/$v ]`,
@@ -570,6 +571,34 @@ func TestReadOnlyRejectsReevaluation(t *testing.T) {
 		`n=$(ls /tmp | wc -l); [ "$n" -gt 5 ] && echo y`, `[ $? -eq 0 ]; [ $# -gt 0 ]`,
 		`d=$(readlink /proc/1/cwd); [ -e "$d" ]; [ -n "$d" ]; [ "$d" = "$d" ]; [ "$d" ]; [ ! -d "$d/x" ]; test -e "/proc/$d"`,
 		`for v in 153 154; do [ -f /run/qemu-server/$v.pid ] && echo $v; done`,
+	} {
+		if !ReadOnly(cmd) {
+			t.Errorf("应判为只读：%s", cmd)
+		}
+	}
+}
+
+// 切分和真正的 shell 语法对不上：引号嵌套、注释、续行，判定看到的不是真正执行的
+func TestReadOnlyRejectsSyntaxMismatch(t *testing.T) {
+	for _, cmd := range []string{
+		`echo ${x:- #}; rm x`, `echo ${x#a #}; rm x`, `echo a#b; echo ${x:- #'}'}; rm x`,
+		`echo "${x:-"'"$(rm x)"'"}"`, `echo "${x%'}'"$(rm x)"'}"`, `echo ${x:-a;ls}`,
+		`cat <(ls)`, `f() { ls; }; f`, `case x in x) ls;; esac`, `x[0]=1; ls`, `a=(1); ls`, `ls {fd}>/dev/null`, `echo $"x"`,
+		`if ls; then echo`, `echo "a`, `ls )`,
+		// 名字并在选项后面、列表里的通配，都可能让变量变成选项
+		`o=x; echo -v | while read -ao; do test "$o" "$n"; done`, `o=x; echo -o | while read -ao; do sort "$o" f; done`,
+		`for o in ?v; do test "$o" "$n"; done`, `for o in ?o; do sort "$o" f; done`, `for o in -[ov]; do sort "$o" f; done`, `printf ?v PATH /x; ls`,
+		`echo ${BASH_ENV[0]:=/x}`, `TZ=/etc/x; date`, `LANG=../x; ls`, `PS4=x; ls`,
+	} {
+		if ReadOnly(cmd) {
+			t.Errorf("不应判为只读：%s", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"ls /tmp # 看一眼 `x` $(rm x) \"\n df -h", "if ls /tmp; then\n  echo ok # 有\nelse\n  echo no\nfi",
+		"ls \\\n  -l /tmp", `! grep -q x /etc/hosts && echo "a 'b' \"c\""`, `echo "$(basename "$(readlink -f /proc/1/exe)")"`,
+		"for d in /var/log /tmp; do\n  du -sh \"$d\" 2>/dev/null\ndone | sort -h | tail -n 5", `ls /x >/dev/null 2>&1 || echo "no: $?"`,
+		`for f in /var/log/*.log; do tail -n 1 "$f"; done`, `echo "${x:-none}" "${x%/*}"`, `TZ=UTC; date`, `LANG=C; ls`,
 	} {
 		if !ReadOnly(cmd) {
 			t.Errorf("应判为只读：%s", cmd)
