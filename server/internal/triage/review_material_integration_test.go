@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/alert"
 	"openxdr/server/internal/authevents"
 	"openxdr/server/internal/facts"
 	"openxdr/server/internal/testdb"
@@ -93,7 +94,7 @@ func TestReviewMaterialLogin(t *testing.T) {
 		{"非 agent 事件自称的登录不算", func(t *testing.T, f *reviewFixture) {
 			f.alert(t, "syslog", "10.0.0.9")
 			f.sshd(t, "10.0.0.9", f.now.Add(-time.Minute))
-		}, nil, []string{"## 登录归属"}},
+		}, []string{"明细里的 1 条告警都没有平台记录的登录归属"}, []string{"来源 10.0.0.9", confirmed}},
 		{"没有归属的告警照实计数", func(t *testing.T, f *reviewFixture) {
 			f.alert(t, "agent", "10.0.0.9")
 			f.alert(t, "syslog", "10.0.0.9")
@@ -138,7 +139,7 @@ func TestReviewMaterialFacts(t *testing.T) {
 
 	ref := func(x *ent.Fact) string { return facts.Ref("F", x.ID) }
 	got := f.material(t, fmt.Sprintf("依据 %s %s %s %s F-00000000", ref(cited), ref(elsewhere), ref(hidden), ref(retired)))
-	for _, want := range []string{"KEY_FACT", "CITED_DECISION", "因篇幅未列出的有效事实", "FAR_ROLE", "资产角色 far", "F-00000000", "## 告警明细"} {
+	for _, want := range []string{"KEY_FACT", "CITED_DECISION", "因篇幅未列出的有效事实", "FAR_ROLE", "资产角色 far", "F-00000000", "条数超过读取上限", "## 告警明细"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("材料缺少 %q", want)
 		}
@@ -148,17 +149,117 @@ func TestReviewMaterialFacts(t *testing.T) {
 			t.Errorf("材料不应出现 %q", no)
 		}
 	}
-	mismatch := strings.Index(got, "与本事件的主机和登录身份对不上的事实")
+	mismatch := strings.Index(got, "## 对不上本事件的引用事实")
 	if mismatch < 0 || strings.Index(got, "FAR_ROLE") < mismatch {
 		t.Error("别的主机的事实只能列在「对不上」一节")
 	}
-	missing := got[strings.Index(got, "没有给出内容的事实编号"):]
+	missing, _, _ := strings.Cut(got[strings.Index(got, "查不到有效内容的事实编号"):], "\n")
 	for _, want := range []string{ref(hidden), ref(retired), "F-00000000"} {
-		if !strings.Contains(strings.SplitN(missing, "\n", 2)[0], want) {
+		if !strings.Contains(missing, want) {
 			t.Errorf("应写明 %s 没有内容", want)
 		}
 	}
-	if strings.Contains(missing, "CITED_DECISION") {
+	if strings.Contains(missing, ref(cited)) {
 		t.Error("引用到的事实不应算作缺失")
+	}
+}
+
+// 外部来源的事件体能带同名字段：自称的登录不能匹配任何钥匙、通道或意图，主研判与复核材料都一样
+func TestForeignLoginMatchesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   bool
+	}{{"agent", true}, {"syslog", false}, {"sensor", false}, {"connector:x", false}} {
+		t.Run(tc.source, func(t *testing.T) {
+			ctx := t.Context()
+			f := newReviewFixture(t)
+			f.db.Fact.Create().SetKind("key").SetSubject(reviewKey).SetContent("KEY_FACT").SetCreatedBy("admin").ExecX(ctx)
+			f.db.Fact.Create().SetKind("channel").SetSubject("10.0.0.0/24").SetContent("CHANNEL_FACT").SetCreatedBy("admin").ExecX(ctx)
+			f.db.Intent.Create().SetCreatedAt(f.now).SetCreatedBy("INTENT_OWNER").SetKeyFingerprint(reviewKey).SetSourceAddr("10.0.0.9").
+				SetAssetIds([]uuid.UUID{f.host.ID}).SetCategory("deploy").SetStartsAt(f.now.Add(-time.Hour)).SetExpiresAt(f.now.Add(time.Hour)).ExecX(ctx)
+			f.alert(t, tc.source, "10.0.0.9")
+			main, _, err := f.e.buildContextParts(ctx, f.inc, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, text := range map[string]string{"主研判": main.triage(), "复核": f.material(t, "s")} {
+				for _, mark := range []string{"KEY_FACT", "CHANNEL_FACT", "INTENT_OWNER"} {
+					if strings.Contains(text, mark) != tc.want {
+						t.Errorf("%s材料里 %s 出现与否应为 %v", name, mark, tc.want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// 候选引用再多，与本次登录、本主机对上的事实也有固定额度；跳过的长条不占篇幅
+func TestReviewMaterialReservesMatchingFacts(t *testing.T) {
+	ctx := t.Context()
+	f := newReviewFixture(t)
+	add := func(kind, subject, content string) *ent.FactCreate {
+		return f.db.Fact.Create().SetKind(kind).SetSubject(subject).SetContent(content).SetCreatedBy("admin")
+	}
+	var cited []string
+	for i := range 30 {
+		cited = append(cited, facts.Ref("F", add("decision", fmt.Sprint("d", i), strings.Repeat("被引用的决定", 20)).SaveX(ctx).ID))
+	}
+	add("key", reviewKey, "KEY_FACT").ExecX(ctx)
+	add("asset_role", "", strings.Repeat("长", 990)).SetAssetID(f.host.ID).SetGroupID(f.group.ID).SetCreatedAt(f.now.Add(-time.Hour)).ExecX(ctx)
+	add("asset_role", "", "HOST_ROLE").SetAssetID(f.host.ID).SetGroupID(f.group.ID).SetCreatedAt(f.now).ExecX(ctx)
+	f.alert(t, "agent", "10.0.0.9")
+	got := f.material(t, strings.Join(cited, " "))
+	for _, want := range []string{"KEY_FACT", "HOST_ROLE", "被引用的决定", "因篇幅未列出的有效事实"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("材料缺少 %q", want)
+		}
+	}
+}
+
+// 因条数上限没取到的引用，核对后按对得上算；核对个数有上限，没核对的要写明
+func TestReviewMaterialCitedBeyondLimit(t *testing.T) {
+	ctx := t.Context()
+	f := newReviewFixture(t)
+	add := func(content string, at time.Time) *ent.Fact {
+		return f.db.Fact.Create().SetKind("decision").SetSubject("d").SetContent(content).SetCreatedBy("admin").SetCreatedAt(at).SaveX(ctx)
+	}
+	for range 205 {
+		add("无关", f.now.Add(-time.Hour))
+	}
+	last := add("LATE_DECISION", f.now)
+	f.alert(t, "agent", "10.0.0.9")
+	cited := []string{facts.Ref("F", last.ID)}
+	for i := range 24 {
+		cited = append(cited, fmt.Sprintf("F-%08x", i))
+	}
+	got := f.material(t, strings.Join(cited, " "))
+	if !strings.Contains(got, "LATE_DECISION") || strings.Contains(got, "对不上的事实") {
+		t.Errorf("没赶上条数上限的引用应照常列出，不能写成对不上：%s", got)
+	}
+	if !strings.Contains(got, "另有 5 个未核对") {
+		t.Errorf("应写明没核对的编号数")
+	}
+}
+
+func TestLoginPartStatesGaps(t *testing.T) {
+	f := newReviewFixture(t)
+	for i := range 10 {
+		f.alert(t, "agent", fmt.Sprintf("10.0.1.%d", i+1))
+	}
+	f.alert(t, "agent", "10.0.1.10")
+	alerts, err := f.e.sampleAlerts(t.Context(), 50, alert.IncidentIDEQ(f.inc.ID), representatives(f.inc.ID, uuid.Nil), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 同一秒的告警先后不定，未列出的可能含有两条告警的那个身份
+	got := f.e.loginPart(t.Context(), alerts, 40)
+	head, _, _ := strings.Cut(got, "- 主机 ")
+	for _, want := range []string{"事件共 40 条告警，本节只覆盖明细中的 11 条", "共 10 个登录身份，下面只列 8 个；另有 2 个身份", "条告警未列出也未核对", "代表事件", "时钟容差"} {
+		if !strings.Contains(head, want) {
+			t.Errorf("汇总应在最前并含 %q：%s", want, got)
+		}
+	}
+	if n := strings.Count(got, "- 主机 "); n != reviewLogins {
+		t.Errorf("应列 %d 个身份：%d", reviewLogins, n)
 	}
 }

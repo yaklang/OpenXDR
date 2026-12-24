@@ -167,7 +167,7 @@ func (e *Engine) adversarialMaterial(ctx context.Context, inc *ent.Incident, can
 		return "", fmt.Errorf("读取对抗复核上下文失败: %w", err)
 	}
 	evidence := renderReferencedEvidence(ledger, referencedEvidenceIDs(cand))
-	parts.login = e.loginPart(ctx, alerts)
+	parts.login = e.loginPart(ctx, alerts, parts.total)
 	parts.facts = e.reviewFacts(ctx, alerts, facts.RefsIn(string(adversarialCandidate(cand))+evidence))
 	return evidence + "\n" + parts.review(), nil
 }
