@@ -7,7 +7,8 @@
 //! 拿到一个新号，挤不进已有会话。会话号与登录事实之间的桥是 sshd 特权监控进程的 pid：
 //! 认证日志由它写出（journald 记下的 _PID/_UID/_COMM 是内核凭据，客户端伪造不了），
 //! 会话打开后它的会话号就是整个会话的会话号。journalctl -f 收到新日志要晚约 250ms，
-//! `ssh 主机 命令` 这样的短会话那时已经结束、监控进程读不到了，所以首次见到会话时就先记下它的监控进程。
+//! `ssh 主机 命令` 这样的短会话那时已经结束、监控进程读不到了，所以首次见到会话时就先记下它的监控进程，
+//! 再按时间先后（启动、写日志、开会话）核对，pid 换过主人的不认。
 //!
 //! 认不出就不标：没有 pam_loginuid（会话号一直未设置）、容器里的 sshd（宿主机读不到
 //! 容器的 journal，非特权容器也没有审计会话号）、日志晚于会话首个进程到达，都只是不打标，
@@ -27,8 +28,8 @@ const PENDING_TTL: Duration = Duration::from_secs(60);
 /// 确认由 sshd 拉起的新会话，从首次见到会话号起最多等这么久。会话里的进程共用这个截止时刻，不各等各的
 const JOURNAL_WAIT: Duration = Duration::from_secs(1);
 const JOURNAL_WAIT_STEP: Duration = Duration::from_millis(20);
-/// 记下的监控进程保留多久。只为等晚到的日志，留短些，免得 pid 复用后把别人的登录认到旧会话上
-const MONITOR_TTL: Duration = Duration::from_secs(5);
+/// 记下的监控进程保留多久（微秒），只为等晚到的日志
+const MONITOR_TTL: u64 = 5_000_000;
 /// 异步采集同时等日志的进程上限，约够三十来个 `ssh 主机 命令` 一起进来。等待的只是在睡，不占 eBPF 的富化名额；
 /// 超出的不等，当场按认不出处理
 const MAX_WAITERS: usize = 256;
@@ -88,7 +89,8 @@ pub struct Proc {
 /// 首次见到会话时记下的监控进程，日志到时它可能已经退出
 struct Monitor {
     proc: Proc,
-    at: Instant,
+    /// 开机以来的微秒数
+    at: u64,
 }
 
 struct Pending {
@@ -144,32 +146,37 @@ impl State {
         }
     }
 
-    /// 记下会话的监控进程；它的认证日志已经先到的，当场对上
-    fn monitor(&mut self, pid: u32, proc: Proc, now: Instant) {
-        if let Some(p) = self.pending.get(&pid)
-            && p.start == proc.start
-            && now.duration_since(p.at) < PENDING_TTL
+    /// 记下会话的监控进程，at 是确认它活着之前的时刻；它的认证日志已经先到的，当场对上
+    fn monitor(&mut self, pid: u32, proc: Proc, at: u64) {
+        if self.sessions.contains_key(&proc.session) {
+            return;
+        }
+        if self
+            .pending
+            .get(&pid)
+            .is_some_and(|p| p.start == proc.start)
+            && let Some(p) = self.pending.remove(&pid)
         {
-            let login = p.login.clone();
-            self.pending.remove(&pid);
-            self.bind(proc.session, &login);
+            self.bind(proc.session, &p.login);
             return;
         }
         self.monitors
-            .retain(|_, m| now.duration_since(m.at) < MONITOR_TTL);
-        if self.monitors.len() < MAX_PENDING {
-            self.monitors.insert(pid, Monitor { proc, at: now });
+            .retain(|_, m| at.saturating_sub(m.at) < MONITOR_TTL);
+        if self.monitors.len() < MAX_PENDING || self.monitors.contains_key(&pid) {
+            self.monitors.insert(pid, Monitor { proc, at });
         }
     }
 
-    /// 写下认证日志的 pid 是不是记下过的监控进程。alive 是它现在的样子，启动时刻变了说明 pid 已被复用；
-    /// 已经对上登录的会话不再改
-    fn monitored(&mut self, pid: u32, alive: Option<Proc>, now: Instant) -> Option<u32> {
-        let m = self.monitors.remove(&pid)?;
-        (now.duration_since(m.at) < MONITOR_TTL
-            && alive.is_none_or(|p| p.start == m.proc.start)
-            && !self.sessions.contains_key(&m.proc.session))
-        .then_some(m.proc.session)
+    /// pid 在 logged 写下认证日志，是不是记下过的监控进程写的，是就返回它的会话。sshd 总是先启动、再写日志、
+    /// 后开会话：日志早于它启动的是上一个用这个 pid 的进程写的，晚于记录的是下一个写的，都不能认
+    fn monitored(&mut self, pid: u32, logged: u64) -> Option<u32> {
+        let m = self.monitors.get(&pid)?;
+        let session = m.proc.session;
+        if logged < m.proc.start || logged > m.at || self.sessions.contains_key(&session) {
+            return None;
+        }
+        self.monitors.remove(&pid);
+        Some(session)
     }
 
     /// 会话号 session 对应的登录。没见过的会话号顺手把等待中的监控进程都对一遍
@@ -256,14 +263,14 @@ impl Tracker {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(super) fn accepted(&self, pid: u32, login: Login) {
-        let proc = (self.read)(pid);
-        let now = Instant::now();
+    pub(super) fn accepted(&self, pid: u32, login: Login, logged: u64) {
+        // 日志写完才启动的，是复用了这个 pid 的别的进程
+        let proc = (self.read)(pid).filter(|p| p.start <= logged);
         let mut st = self.lock();
-        if let Some(session) = st.monitored(pid, proc, now) {
+        if let Some(session) = st.monitored(pid, logged) {
             st.bind(session, &login);
         } else if let Some(proc) = proc {
-            st.accepted(pid, proc.start, login, now);
+            st.accepted(pid, proc.start, login, Instant::now());
         }
     }
 
@@ -286,6 +293,7 @@ impl Tracker {
                 return;
             }
         }
+        let at = boot_us();
         let Some(sshd) = sshd_ancestors() else { return };
         let procs: Vec<_> = sshd
             .iter()
@@ -296,7 +304,7 @@ impl Tracker {
         st.wait(session, seen);
         st.set_sshd(session, !sshd.is_empty());
         for (pid, proc) in procs {
-            st.monitor(pid, proc, seen);
+            st.monitor(pid, proc, at);
         }
     }
 
@@ -403,9 +411,29 @@ fn tracker() -> &'static Tracker {
 }
 
 /// 认证采集调用：sshd 监控进程 pid 写下了一条认证成功日志。
-/// 调用方须已核对日志确实出自 root 身份的 sshd（journald 的 _UID/_COMM）
-pub fn accepted(pid: u32, login: Login) {
-    tracker().accepted(pid, login);
+/// 调用方须已核对日志确实出自 root 身份的 sshd（journald 的 _UID/_COMM）。logged 是写日志的时刻，开机以来的微秒数
+pub fn accepted(pid: u32, login: Login, logged: u64) {
+    tracker().accepted(pid, login, logged);
+}
+
+fn clock_us(id: libc::clockid_t) -> u64 {
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: t 是合法的可写 timespec
+    unsafe { libc::clock_gettime(id, &mut t) };
+    t.tv_sec as u64 * 1_000_000 + t.tv_nsec as u64 / 1000
+}
+
+/// 开机以来的微秒数，含休眠，与 /proc/<pid>/stat 的启动时刻同一个钟
+pub fn boot_us() -> u64 {
+    clock_us(libc::CLOCK_BOOTTIME)
+}
+
+/// journald 的单调时钟时刻换算成 boot_us 的钟
+pub fn boot_us_of(monotonic: u64) -> u64 {
+    monotonic + boot_us().saturating_sub(clock_us(libc::CLOCK_MONOTONIC))
 }
 
 /// 进程的会话号与读到它的时刻
@@ -465,12 +493,27 @@ fn read_session(pid: u32) -> Option<u32> {
         .ok()
 }
 
+/// 只认 root 进程：监控进程一直是 root，普通用户把自己的进程改名成 sshd 也混不进来
 fn read_proc(pid: u32) -> Option<Proc> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    if !is_root(&status) {
+        return None;
+    }
+    // SAFETY: sysconf 无指针参数
+    let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
     Some(Proc {
         session: read_session(pid)?,
-        start: start_time(&stat)?,
+        start: start_time(&stat)? * 1_000_000 / hz.max(1),
     })
+}
+
+/// 真实与有效用户都是 root：普通用户运行 setuid 程序时真实用户仍是自己
+fn is_root(status: &str) -> bool {
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("Uid:"))
+        .is_some_and(|l| l.split_whitespace().take(2).eq(["0", "0"]))
 }
 
 /// /proc/<pid>/stat 的进程名（括号内）与父进程号（右括号后第 2 列）
@@ -699,11 +742,11 @@ mod tests {
         let other = Instant::now();
         assert!(t.wait_async(8, other, || Some(false)).await.is_none());
         assert!(t.wait_async(8, other, never).await.is_none());
-        t.accepted(9, login());
+        t.accepted(9, login(), boot_us());
         assert!(t.wait_async(9, other, never).await.is_some());
         assert!(other.elapsed() < Duration::from_millis(100));
 
-        t.accepted(7, login());
+        t.accepted(7, login(), boot_us());
         for p in procs {
             assert_eq!(p.await.unwrap().expect("应等到归属")["uid"], "7");
         }
@@ -751,11 +794,11 @@ mod tests {
         // 把上次核对的时刻放到将来，节流一直有效，不受机器快慢影响
         let throttle = || t.lock().polled = Some(far);
         throttle();
-        t.accepted(7, login());
+        t.accepted(7, login(), boot_us());
         assert!(t.poll(7, far).is_some(), "新登录后的一步不受节流");
 
         OPENED.store(false, Ordering::SeqCst);
-        t.accepted(8, login());
+        t.accepted(8, login(), boot_us());
         assert!(t.poll(8, far).is_none(), "PAM 会话还没打开");
         OPENED.store(true, Ordering::SeqCst);
         throttle();
@@ -785,7 +828,7 @@ mod tests {
         // 名额回来了，同一会话接着等得到
         let again = waiting(&t, 7, &checks);
         tokio::time::sleep(JOURNAL_WAIT_STEP).await;
-        t.accepted(7, login());
+        t.accepted(7, login(), boot_us());
         assert!(again.await.unwrap().is_some());
     }
 
@@ -813,7 +856,7 @@ mod tests {
             t.wait_async(7, seen, || has_sshd_ancestor(gone, Some(sshd.id()))),
             async {
                 tokio::time::sleep(Duration::from_millis(60)).await;
-                t.accepted(7, login());
+                t.accepted(7, login(), boot_us());
             }
         );
         let _ = sshd.kill();
@@ -869,14 +912,15 @@ mod tests {
             })
         }));
         let start = Instant::now();
+        let logged = boot_us();
         t.observe(7, start, || Some(vec![100, 200]));
         t.observe(7, start, || panic!("查过来历的会话不应再查"));
         assert_eq!(t.lock().monitors.len(), 1, "监听进程不能记进来");
         ALIVE.store(false, Ordering::SeqCst);
         let (found, ()) = tokio::join!(t.wait_async(7, start, never), async {
             tokio::time::sleep(Duration::from_millis(60)).await;
-            t.accepted(200, login());
-            t.accepted(100, login());
+            t.accepted(200, login(), logged);
+            t.accepted(100, login(), logged);
         });
         assert_eq!(found.expect("应对上会话 7")["uid"], "7");
         assert!(start.elapsed() < JOURNAL_WAIT);
@@ -887,7 +931,7 @@ mod tests {
     #[test]
     fn login_before_session_is_bound_on_first_sight() {
         let t = Tracker::new(opened);
-        t.accepted(7, login());
+        t.accepted(7, login(), boot_us());
         t.observe(7, Instant::now(), || Some(vec![7]));
         let st = t.lock();
         assert!(st.sessions.contains_key(&7) && st.pending.is_empty() && st.monitors.is_empty());
@@ -906,26 +950,103 @@ mod tests {
         assert_eq!(st.waits[&8].sshd, Some(false));
     }
 
-    /// 记下的监控进程只在短时间内、pid 没被复用、会话还没对上登录时才认
+    /// 日志必须写在监控进程启动之后、会话出现之前；pid 前后换过主人的都不认
     #[test]
-    fn stale_monitor_is_not_trusted() {
-        let t0 = Instant::now();
-        let m = |session, start| Proc { session, start };
+    fn monitor_only_matches_its_own_login() {
+        let m = |session| Proc {
+            session,
+            start: 1_000,
+        };
         let mut st = State::default();
-        st.monitor(100, m(7, 1), t0);
-        assert_eq!(st.monitored(100, None, t0 + MONITOR_TTL), None, "太久");
-        st.monitor(100, m(7, 1), t0);
-        assert_eq!(st.monitored(100, Some(m(9, 2)), t0), None, "pid 已复用");
-        st.monitor(100, m(7, 1), t0);
-        assert_eq!(st.monitored(100, Some(m(7, 1)), t0), Some(7));
-        assert_eq!(st.monitored(100, None, t0), None, "只认一次");
+        st.monitor(100, m(7), 2_000);
+        assert_eq!(st.monitored(100, 999), None, "上一个用这个 pid 的进程写的");
+        assert_eq!(
+            st.monitored(100, 2_001),
+            None,
+            "下一个用这个 pid 的进程写的"
+        );
+        assert_eq!(st.monitored(101, 1_500), None);
+        assert_eq!(st.monitored(100, 1_500), Some(7));
+        assert_eq!(st.monitored(100, 1_500), None, "只认一次");
+        st.monitor(100, m(7), 2_000);
         st.bind(7, &login());
-        st.monitor(100, m(7, 1), t0);
-        assert_eq!(st.monitored(100, None, t0), None, "已对上的会话不改");
+        assert_eq!(st.monitored(100, 1_500), None, "已对上的会话不改");
+        st.monitors.clear();
+        st.monitor(100, m(7), 2_000);
+        assert!(st.monitors.is_empty(), "已对上的会话不再记");
+
         for pid in 0..(MAX_PENDING as u32 + 5) {
-            st.monitor(pid, m(pid + 10, 1), t0);
+            st.monitor(pid, m(pid + 10), 2_000);
         }
         assert_eq!(st.monitors.len(), MAX_PENDING);
+        st.monitor(3, m(9_999), 3_000);
+        assert_eq!(
+            st.monitored(3, 2_500),
+            Some(9_999),
+            "满了也要更新同一个 pid"
+        );
+        st.monitor(1, m(9_998), 2_000 + MONITOR_TTL);
+        assert_eq!(st.monitors.len(), 1, "过期的清掉");
+    }
+
+    /// 旧会话没等到登录就断开，它的 pid 又被另一次短登录用过：新登录不能标到旧会话上
+    #[test]
+    fn reused_monitor_pid_does_not_leak_a_login() {
+        static ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        let t = Tracker::new(|_| {
+            ALIVE.load(Ordering::SeqCst).then_some(Proc {
+                session: 7,
+                start: 1,
+            })
+        });
+        t.observe(7, Instant::now(), || Some(vec![100]));
+        ALIVE.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(2));
+        t.accepted(100, login(), boot_us());
+        assert!(t.lock().sessions.is_empty());
+    }
+
+    /// 日志到时 pid 已换了主人：新主人启动得比日志晚，不能把登录记到它头上
+    #[test]
+    fn login_is_not_given_to_a_later_process() {
+        let t = Tracker::new(|_| {
+            Some(Proc {
+                session: 9,
+                start: 5_000,
+            })
+        });
+        t.accepted(100, login(), 4_999);
+        assert!(t.lock().pending.is_empty());
+        t.accepted(100, login(), 5_000);
+        assert_eq!(t.lock().pending.len(), 1);
+    }
+
+    #[test]
+    fn only_root_processes_can_be_monitors() {
+        assert!(is_root("Name:\tsshd\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n"));
+        assert!(!is_root("Name:\tsshd\nUid:\t1000\t1000\t1000\t1000\n"));
+        assert!(
+            !is_root("Name:\tsshd\nUid:\t1000\t0\t0\t0\n"),
+            "setuid 程序"
+        );
+        assert!(!is_root("Name:\tsshd\n"));
+    }
+
+    /// 启动时刻与 boot_us 是同一个钟
+    #[test]
+    fn process_start_uses_the_boot_clock() {
+        let before = boot_us();
+        let mut child = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
+        let start = start_time(&stat).unwrap() * 1_000_000 / hz;
+        assert!(start + 1_000_000 / hz >= before && start <= boot_us());
+        assert!(boot_us_of(clock_us(libc::CLOCK_MONOTONIC)).abs_diff(boot_us()) < 1_000_000);
     }
 
     /// 监控进程退出、pid 被复用：新进程的会话号不能被认成这次登录

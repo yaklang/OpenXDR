@@ -1515,7 +1515,7 @@ mod tests {
             "Accepted publickey for root from 10.66.1.35 port 1 ssh2: ED25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
         )
         .unwrap();
-        sshsession::accepted(std::process::id(), login.clone());
+        sshsession::accepted(std::process::id(), login.clone(), sshsession::boot_us());
         let mut reg = ProcessRegistry::default();
         reg.seed(1, "sshd", None);
         reg.set_login(1, Some(Arc::new(login.to_json(Some(42)))));
