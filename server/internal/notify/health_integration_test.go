@@ -104,7 +104,7 @@ func TestHealthFailuresAndRecovery(t *testing.T) {
 		h.LastFailureAt == nil || !strings.Contains(h.LastError, "502") || h.LastSuccessAt != nil {
 		t.Fatalf("连续失败后应为 failing，got %+v", h)
 	}
-	expectGauge(t, s, "openxdr_notify_consecutive_failures", "通知连续发送失败次数，成功一次清零", FailingAfter)
+	expectGauge(t, s, "openxdr_notify_consecutive_failures", "即时与日报两档中较大的连续发送失败次数", FailingAfter)
 
 	fail = false
 	if err := n.sweep(ctx); err != nil {

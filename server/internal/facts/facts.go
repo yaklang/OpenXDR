@@ -5,16 +5,19 @@
 package facts
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -224,43 +227,63 @@ type Match struct {
 type Brief struct {
 	Facts   []*ent.Fact
 	Intents []Match
+	More    bool // 对得上的事实超过 maxLookup 条，其余没取
+}
+
+// maxLookup 一次最多取多少条对得上的事实
+const maxLookup = 200
+
+// Applies 事实是否与这些主机、登录对得上。钥匙与通道看登录，登记了适用主机的只对那台主机上的登录成立；
+// 其余看主机，没写主机的只有管理员决定算全局
+func Applies(f *ent.Fact, assets []uuid.UUID, logins []Login) bool {
+	switch f.Kind {
+	case "key", "channel":
+		return slices.ContainsFunc(logins, func(l Login) bool {
+			if f.AssetID != nil && *f.AssetID != l.AssetID {
+				return false
+			}
+			if f.Kind == "key" {
+				return l.KeyFP != "" && f.Subject == l.KeyFP
+			}
+			return Covers(f.Subject, l.SrcIP)
+		})
+	}
+	if f.AssetID == nil {
+		return f.Kind == "decision"
+	}
+	return slices.Contains(assets, *f.AssetID)
 }
 
 // Lookup 找出与这些资产、登录身份相关的有效事实，以及覆盖这些登录的意图。
 // 事实按组裁剪（全局事实对所有组可见）；意图要指纹、来源、主机、时间四项都对上
 func Lookup(ctx context.Context, db *ent.Client, groups, assets []uuid.UUID, logins []Login, now time.Time) (*Brief, error) {
-	var fps, ips []string
+	var fps []string
 	for _, l := range logins {
 		if l.KeyFP != "" && !slices.Contains(fps, l.KeyFP) {
 			fps = append(fps, l.KeyFP)
 		}
-		if l.SrcIP != "" && !slices.Contains(ips, l.SrcIP) {
-			ips = append(ips, l.SrcIP)
-		}
 	}
 	scope := fact.Or(fact.GroupIDIsNil(), fact.GroupIDIn(groups...))
-	related := []predicate.Fact{
+	b := &Brief{}
+	if len(logins) > 0 {
+		// 网段只能取出来逐条比，所以这里不限条数，匹配完再限：先限量会让对不上的通道挤掉主机事实
+		rows, err := db.Fact.Query().Where(Live(now), scope, fact.Or(fact.KindEQ("channel"), fact.And(fact.KindEQ("key"), fact.SubjectIn(fps...)))).
+			Order(ent.Desc(fact.FieldKind), ent.Asc(fact.FieldCreatedAt)).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		b.Facts = slices.DeleteFunc(rows, func(f *ent.Fact) bool { return !Applies(f, assets, logins) })
+	}
+	rows, err := db.Fact.Query().Where(Live(now), scope, fact.Or(
 		fact.And(fact.KindIn("asset_role", "change"), fact.AssetIDIn(assets...)),
 		fact.And(fact.KindEQ("decision"), fact.Or(fact.AssetIDIsNil(), fact.AssetIDIn(assets...))),
-	}
-	if len(fps) > 0 {
-		related = append(related, fact.And(fact.KindEQ("key"), fact.SubjectIn(fps...)))
-	}
-	if len(ips) > 0 {
-		related = append(related, fact.KindEQ("channel"))
-	}
-	rows, err := db.Fact.Query().Where(Live(now), scope, fact.Or(related...)).
-		Order(ent.Asc(fact.FieldKind), ent.Asc(fact.FieldCreatedAt)).Limit(200).All(ctx)
+	)).Order(hostFirst, ent.Asc(fact.FieldKind), ent.Asc(fact.FieldCreatedAt)).Limit(maxLookup + 1).All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	b := &Brief{}
-	for _, f := range rows {
-		if f.Kind == "channel" && !slices.ContainsFunc(ips, func(ip string) bool { return Covers(f.Subject, ip) }) {
-			continue
-		}
-		b.Facts = append(b.Facts, f)
-	}
+	b.Facts = append(b.Facts, rows...)
+	b.More = len(b.Facts) > maxLookup
+	b.Facts = b.Facts[:min(len(b.Facts), maxLookup)]
 	if len(fps) == 0 {
 		return b, nil
 	}
@@ -280,6 +303,40 @@ func Lookup(ctx context.Context, db *ent.Client, groups, assets []uuid.UUID, log
 		}
 	}
 	return b, nil
+}
+
+// hostFirst 写明主机的排在全局决定前面：条数与篇幅都有上限，先截掉的应是最泛的
+func hostFirst(s *sql.Selector) {
+	s.OrderExpr(sql.Expr(s.C(fact.FieldAssetID) + " IS NULL"))
+}
+
+var refPattern = regexp.MustCompile(`\bF-[0-9a-f]{8}\b`)
+
+// RefsIn 文字里出现的事实编号，按出现顺序去重
+func RefsIn(text string) []string {
+	var refs []string
+	for _, ref := range refPattern.FindAllString(text, -1) {
+		if !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
+}
+
+// ByRefs 按编号取当前有效、对这些组可见的事实；不判断它与哪台主机、哪次登录有关
+func ByRefs(ctx context.Context, db *ent.Client, groups []uuid.UUID, refs []string, now time.Time) ([]*ent.Fact, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	suffixes := make([]any, len(refs))
+	for i, ref := range refs {
+		suffixes[i] = strings.TrimPrefix(ref, "F-")
+	}
+	return db.Fact.Query().Where(Live(now), fact.Or(fact.GroupIDIsNil(), fact.GroupIDIn(groups...)), func(s *sql.Selector) {
+		s.Where(sql.P(func(b *sql.Builder) {
+			b.WriteString("right(" + s.C(fact.FieldID) + "::text, 8) IN (").Args(suffixes...).WriteString(")")
+		}))
+	}).Order(ent.Asc(fact.FieldCreatedAt)).All(ctx)
 }
 
 // covering 意图是否覆盖这次登录：指纹、来源、主机、时间（提前结束的到结束为止）
@@ -321,6 +378,28 @@ func Ref(prefix string, id uuid.UUID) string {
 
 var kindNames = map[string]string{"key": "钥匙", "channel": "通道", "asset_role": "资产角色", "decision": "管理员决定", "change": "已授权变更"}
 
+// Line 一条事实在材料里的写法
+func Line(f *ent.Fact, hostnames map[uuid.UUID]string) string {
+	subject := f.Subject
+	if f.AssetID != nil {
+		host := cmp.Or(hostnames[*f.AssetID], f.AssetID.String())
+		if subject == "" {
+			subject = host
+		} else {
+			subject += "（主机 " + host + "）"
+		}
+	}
+	holder := ""
+	if f.Holder != "" {
+		holder = "，持有人 " + f.Holder
+	}
+	shared := ""
+	if f.Kind == "key" && f.Shared {
+		shared = "（共享钥匙）"
+	}
+	return fmt.Sprintf("- [%s] %s %s%s%s：%s\n", Ref("F", f.ID), kindNames[f.Kind], subject, shared, holder, f.Content)
+}
+
 // Render 写进研判上下文的一节；没有可引用的就不写
 func Render(b *Brief, hostnames map[uuid.UUID]string) string {
 	if b == nil || len(b.Facts)+len(b.Intents) == 0 {
@@ -330,19 +409,7 @@ func Render(b *Brief, hostnames map[uuid.UUID]string) string {
 	if len(b.Facts) > 0 {
 		sb.WriteString("## 权威事实（管理员或平台录入，可作为前提引用，引用时写编号；只在事实写明的范围内成立，不外推到其他主机、身份或行为）\n")
 		for _, f := range b.Facts {
-			subject := f.Subject
-			if f.AssetID != nil {
-				subject = hostnames[*f.AssetID]
-			}
-			holder := ""
-			if f.Holder != "" {
-				holder = "，持有人 " + f.Holder
-			}
-			shared := ""
-			if f.Kind == "key" && f.Shared {
-				shared = "（共享钥匙）"
-			}
-			fmt.Fprintf(&sb, "- [%s] %s %s%s%s：%s\n", Ref("F", f.ID), kindNames[f.Kind], subject, shared, holder, f.Content)
+			sb.WriteString(Line(f, hostnames))
 		}
 	}
 	if len(b.Intents) > 0 {
@@ -376,7 +443,8 @@ type ErrInvalid struct{ error }
 var ErrForbiddenHost = errors.New("对部分主机没有分析权限")
 
 // Register 控制台与集成 Token 共用的登记：canWrite 判断登记人对主机有没有分析权限。
-// 登记、审计同一事务；提交后推送通知，被盗用的登记当场就能被看到
+// 登记、审计同一事务；提交后仅对陌生组合（近 30 天未以同一登记人、钥匙、来源、用途类别登记过这次的全部主机）、
+// 事后补登或历史查询失败即时推送通知，熟悉组合只留审计
 func Register(ctx context.Context, db *ent.Client, holder, remote string, req IntentRequest, canWrite func(uuid.UUID) bool,
 	notify func(ctx context.Context, title, body, path string) error, now time.Time) (*ent.Intent, error) {
 	slices.SortFunc(req.Assets, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
@@ -401,9 +469,19 @@ func Register(ctx context.Context, db *ent.Client, holder, remote string, req In
 	if len(hosts) != len(req.Assets) {
 		return nil, ErrInvalid{errors.New("部分主机不存在")}
 	}
-	names := make([]string, len(hosts))
-	for i, h := range hosts {
-		names[i] = h.Hostname
+	hostNames := make(map[uuid.UUID]string, len(hosts))
+	for _, h := range hosts {
+		hostNames[h.ID] = h.Hostname
+	}
+	names := make([]string, len(req.Assets))
+	for i, id := range req.Assets {
+		names[i] = hostNames[id]
+	}
+	// 在写入事务之前查询历史：既不会把「刚插入的这条自己」算作历史，也能避免并发首次登记互相吞掉通知，
+	// 且查询失败不会污染后续写入事务
+	shouldNotify, reason := false, ""
+	if notify != nil {
+		shouldNotify, reason = intentNotifyDecision(ctx, db, holder, req, hostNames, late, now)
 	}
 	tx, err := db.Tx(ctx)
 	if err != nil {
@@ -427,9 +505,10 @@ func Register(ctx context.Context, db *ent.Client, holder, remote string, req In
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	if notify != nil {
-		body := fmt.Sprintf("%s 登记运维意图 %s：用途「%s」，主机 %s，至 %s。不是你本人或你认可的操作，请立即在总控结束它并更换凭据。",
-			holder, Ref("I", in.ID), CategoryNames[in.Category], strings.Join(names, "、"), in.ExpiresAt.In(time.Local).Format("01-02 15:04"))
+	if notify != nil && shouldNotify {
+		who := holderDisplayName(ctx, db, holder)
+		body := fmt.Sprintf("%s 登记运维意图 %s（%s）：用途「%s」，来源 %s，主机 %s，至 %s。不是你认可的操作，请在总控结束它并更换凭据。",
+			who, Ref("I", in.ID), reason, CategoryNames[in.Category], in.SourceAddr, strings.Join(names, "、"), formatDisplayTime(in.ExpiresAt))
 		if late {
 			body += "（事后补登，研判只作参考）"
 		}
@@ -483,4 +562,132 @@ func ForGroup(ctx context.Context, db *ent.Client, group uuid.UUID, hostnames ma
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// DisplayLocation 写给人看的通知时间所用的时区，由 main 按 DISPLAY_TZ 设置。
+var DisplayLocation = time.UTC
+
+// intentFamiliarWindow 同一登记人、钥匙指纹、来源地址与用途类别在过去多久内登记过全部主机即视为熟悉、不推送通知
+const intentFamiliarWindow = 30 * 24 * time.Hour
+
+func displayLoc() *time.Location {
+	if DisplayLocation != nil {
+		return DisplayLocation
+	}
+	return time.UTC
+}
+
+func formatDisplayTime(t time.Time) string {
+	return t.In(displayLoc()).Format("01-02 15:04 (UTC-07:00)")
+}
+
+var queryRecentIntents = func(ctx context.Context, db *ent.Client, holder string, since time.Time) ([]*ent.Intent, error) {
+	return db.Intent.Query().
+		Where(
+			intent.CreatedByEQ(holder),
+			intent.CreatedAtGTE(since),
+			intent.EndedAtIsNil(),
+		).
+		All(ctx)
+}
+
+// intentNotifyDecision 判断本次意图登记是否需要推送通知及推送原因。
+// 查询失败时宁推勿漏；已被人工结束（ended_at 非空）的历史记录不算熟悉依据。
+func intentNotifyDecision(ctx context.Context, db *ent.Client, holder string, req IntentRequest, hostNames map[uuid.UUID]string, late bool, now time.Time) (bool, string) {
+	history, err := queryRecentIntents(ctx, db, holder, now.Add(-intentFamiliarWindow))
+	if err != nil {
+		slog.Warn("查询历史运维意图失败，按新登记推送通知", "holder", holder, "err", err)
+		if late {
+			return true, "事后补登，历史记录查询失败"
+		}
+		return true, "历史记录查询失败，按新登记提醒"
+	}
+	return classifyIntentNovelty(history, req, hostNames, late)
+}
+
+func classifyIntentNovelty(history []*ent.Intent, req IntentRequest, hostNames map[uuid.UUID]string, late bool) (bool, string) {
+	var seenKey, seenSrc, seenKeyAndSrc, seenCategory bool
+	knownHosts := map[uuid.UUID]bool{}
+	for _, h := range history {
+		sameKey := h.KeyFingerprint == req.KeyFingerprint
+		sameSrc := canonicalIP(h.SourceAddr) == req.SourceAddr
+		if sameKey {
+			seenKey = true
+		}
+		if sameSrc {
+			seenSrc = true
+		}
+		if sameKey && sameSrc {
+			seenKeyAndSrc = true
+			if h.Category == req.Category {
+				seenCategory = true
+				for _, id := range h.AssetIds {
+					knownHosts[id] = true
+				}
+			}
+		}
+	}
+	var newHosts []string
+	for _, id := range req.Assets {
+		if !knownHosts[id] {
+			name := hostNames[id]
+			if name == "" {
+				name = id.String()
+			}
+			newHosts = append(newHosts, name)
+		}
+	}
+	catName := CategoryNames[req.Category]
+	if catName == "" {
+		catName = req.Category
+	}
+	novelty := ""
+	switch {
+	case len(history) == 0:
+		novelty = "近 30 天首次登记"
+	case !seenKey && !seenSrc:
+		novelty = "首次出现该钥匙与来源地址"
+	case !seenKey:
+		novelty = "首次出现该钥匙"
+	case !seenSrc:
+		novelty = "首次出现该来源地址"
+	case !seenKeyAndSrc:
+		novelty = "首次出现该钥匙与来源地址组合"
+	case !seenCategory:
+		novelty = fmt.Sprintf("首次用于「%s」", catName)
+	case len(newHosts) > 0:
+		novelty = "首次出现主机 " + strings.Join(newHosts, "、")
+	}
+	if !late && novelty == "" {
+		return false, ""
+	}
+	if late && novelty == "" {
+		return true, "事后补登"
+	}
+	if late {
+		return true, "事后补登，" + novelty
+	}
+	return true, novelty
+}
+
+// holderDisplayName 将登记人标识（user:<用户名> / integration:<集成 ID>）换成给人看的名字，
+// 查不到或格式不符时原样返回
+func holderDisplayName(ctx context.Context, db *ent.Client, holder string) string {
+	kind, value, ok := strings.Cut(holder, ":")
+	if !ok {
+		return holder
+	}
+	switch kind {
+	case "user":
+		if value != "" {
+			return value
+		}
+	case "integration":
+		if id, err := uuid.Parse(value); err == nil {
+			if it, err := db.Integration.Get(ctx, id); err == nil && it.Name != "" {
+				return it.Name
+			}
+		}
+	}
+	return holder
 }

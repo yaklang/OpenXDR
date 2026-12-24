@@ -232,7 +232,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 ## 接口
 
-`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1514`、`server/main.go:1515`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
+`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1516`、`server/main.go:1517`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
 
 | 方法与路径 | 权限 | 说明 | 源码 |
 |---|---|---|---|

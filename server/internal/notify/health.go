@@ -7,6 +7,7 @@ package notify
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -47,13 +48,14 @@ type Health struct {
 	Status string `json:"status"`
 	// PendingIncidents 需人工处理、该推却超过 PendingAfter 还没推的事件数
 	PendingIncidents int `json:"pendingIncidents"`
+	dailyFailing     bool
 	sendState
 }
 
 // Delivering 渠道正常；不正常且有积压时才需要喊人
 func (h Health) Delivering() bool { return h.Status == "ok" }
 
-// Pending 该推却还没推的事件，与 sweep 同一口径：没落投递标记、不是纯诱饵观察、需人工处理（review.Needed）且不走每日汇总（review.SevereBenign）、
+// Pending 尚未完成通知扫描的待复核事件：没落投递标记、非纯诱饵、需人工处理且排除高危良性，
 // 最高级别达到推送门槛，且创建早于 before。没配目标期间这些事件不会落标记，配上后启用前的不补发，
 // 所以这里数到的就是"本该有人收到却没收到"的
 func Pending(t Target, before time.Time) predicate.Incident {
@@ -68,6 +70,28 @@ func Pending(t Target, before time.Time) predicate.Incident {
 func (s *Settings) Health(ctx context.Context, scope ...predicate.Incident) (Health, error) {
 	t := s.Load(ctx)
 	h := Health{Status: "ok", sendState: s.state(ctx)}
+	// 两档分别累计，展示较大的连续失败数，避免一档成功掩盖另一档故障。
+	if s.SQL != nil {
+		var raw []byte
+		err := s.SQL.QueryRowContext(ctx, `SELECT value->'Health' FROM settings WHERE id=$1`, dailyKey).Scan(&raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return h, err
+		}
+		if len(raw) > 0 {
+			var d sendState
+			if err := json.Unmarshal(raw, &d); err != nil {
+				return h, err
+			}
+			if d.LastSuccessAt != nil && (h.LastSuccessAt == nil || d.LastSuccessAt.After(*h.LastSuccessAt)) {
+				h.LastSuccessAt = d.LastSuccessAt
+			}
+			if d.LastFailureAt != nil && (d.ConsecutiveFailures > h.ConsecutiveFailures || d.ConsecutiveFailures == h.ConsecutiveFailures && (h.LastFailureAt == nil || d.LastFailureAt.After(*h.LastFailureAt))) {
+				h.LastFailureAt, h.LastError = d.LastFailureAt, "日报："+d.LastError
+			}
+			h.dailyFailing = d.ConsecutiveFailures >= FailingAfter
+			h.ConsecutiveFailures = max(h.ConsecutiveFailures, d.ConsecutiveFailures)
+		}
+	}
 	switch {
 	case t.URL == "":
 		h.Status = "unconfigured"
@@ -97,14 +121,17 @@ func (s *Settings) state(ctx context.Context) sendState {
 // Record 记一次真实推送（不含"发送测试"）的结果：成功清零连续失败，失败累加并留下原因
 func (s *Settings) Record(ctx context.Context, sendErr error) {
 	st := s.state(ctx)
-	now := time.Now()
+	st.record(time.Now(), sendErr)
+	s.saveState(ctx, st)
+}
+
+func (st *sendState) record(now time.Time, sendErr error) {
 	if sendErr == nil {
 		st.LastSuccessAt, st.ConsecutiveFailures = &now, 0
 	} else {
 		st.LastFailureAt, st.LastError = &now, reason(sendErr)
 		st.ConsecutiveFailures++
 	}
-	s.saveState(ctx, st)
 }
 
 func (s *Settings) saveState(ctx context.Context, st sendState) {
@@ -137,7 +164,7 @@ func reason(err error) string {
 	return string(r)
 }
 
-// watch 渠道异常且有积压时打 WARN，最多每 WarnEvery 一次。只在推送 leader 上跑，集群里不重复
+// watch 渠道异常且有积压或日报连续失败时打 WARN，最多每 WarnEvery 一次。只在推送 leader 上跑，集群里不重复
 func (n *Notifier) watch(ctx context.Context) {
 	if time.Since(n.warned) < WarnEvery {
 		return
@@ -147,7 +174,7 @@ func (n *Notifier) watch(ctx context.Context) {
 		slog.Error("通知健康检查失败", "err", err)
 		return
 	}
-	if h.Delivering() || h.PendingIncidents == 0 {
+	if h.Delivering() || h.PendingIncidents == 0 && !h.dailyFailing {
 		return
 	}
 	n.warned = time.Now()
@@ -155,7 +182,7 @@ func (n *Notifier) watch(ctx context.Context) {
 	if h.Status == "failing" {
 		why = h.LastError
 	}
-	slog.Warn("通知未送达：有需人工处理的事件没有推送", "pending", h.PendingIncidents, "status", h.Status,
+	slog.Warn("通知未送达：请检查推送渠道", "pending", h.PendingIncidents, "status", h.Status,
 		"consecutiveFailures", h.ConsecutiveFailures, "reason", why)
 }
 
@@ -171,7 +198,7 @@ func NewHealthCollector(s *Settings) prometheus.Collector {
 	return &healthCollector{s: s,
 		configured:  prometheus.NewDesc("openxdr_notify_configured", "通知推送目标是否已配置（1 已配置，0 未配置）", nil, nil),
 		pending:     prometheus.NewDesc("openxdr_notify_pending_incidents", "需人工处理、创建超过 15 分钟仍未推送的事件数", nil, nil),
-		failures:    prometheus.NewDesc("openxdr_notify_consecutive_failures", "通知连续发送失败次数，成功一次清零", nil, nil),
+		failures:    prometheus.NewDesc("openxdr_notify_consecutive_failures", "即时与日报两档中较大的连续发送失败次数", nil, nil),
 		lastSuccess: prometheus.NewDesc("openxdr_notify_last_success_timestamp_seconds", "最近一次推送成功的 Unix 时间（0 表示从未成功）", nil, nil),
 	}
 }

@@ -52,6 +52,29 @@ func TestCommitEnrichmentKeepsTriagedAt(t *testing.T) {
 	}
 }
 
+// 深度增强改判得更严重才清推送标记；升级证据待重研判时，没改判的增强不能把已推过的又推一遍
+func TestCommitEnrichmentRearmsNotification(t *testing.T) {
+	ctx, db := testdb.New(t)
+	rt := newTestTriageRuntime(t, airuntime.Config{BaseURL: "http://127.0.0.1:1", Model: "m", APIKey: "k", Protocol: airuntime.ProtocolChatCompletions}, nil)
+	now := time.Now()
+	for _, tc := range []struct {
+		prev, next string
+		rearm      bool
+	}{{"suspicious", "malicious", true}, {"benign", "malicious", true}, {"benign", "suspicious", false}, {"malicious", "suspicious", false}, {"malicious", "malicious", false}} {
+		inc := db.Incident.Create().SetStatus("triaged").SetGraph(json.RawMessage(`{}`)).SetAiVerdict(json.RawMessage(`{"verdict":"` + tc.prev + `"}`)).
+			SetTriagedAt(now.Add(-time.Hour)).SetUrgentAt(now.Add(-30 * time.Minute)).SetNotifiedAt(now).SaveX(ctx)
+		e := &Engine{investigationID: inc.ID, DB: db, Runtime: rt}
+		out := map[string]any{"verdict_changed": tc.prev != tc.next, "revised_verdict": tc.next}
+		if err := e.commitEnrichmentOutcome(ctx, inc.TriageCount, nil, "enrich-x", "ev", "m", out); err != nil {
+			t.Fatal(err)
+		}
+		got := db.Incident.GetX(ctx, inc.ID)
+		if verdictLabel(got.AiVerdict) != tc.next || (got.NotifiedAt == nil) != tc.rearm {
+			t.Errorf("%s→%s：结论=%s 推送标记=%v", tc.prev, tc.next, got.AiVerdict, got.NotifiedAt)
+		}
+	}
+}
+
 // 增强改判被对抗复核拦下或复核调用失败：撤销改判、不改置信度，复核结果记进增强元数据。
 func TestEnrichmentRevisionBlockedByAdversarialKeepsConfidence(t *testing.T) {
 	ctx, db := testdb.New(t)

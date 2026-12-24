@@ -48,6 +48,18 @@ func TestApplyEnrichmentVerdict(t *testing.T) {
 		}
 	})
 
+	t.Run("downgrade_note_follows_verdict", func(t *testing.T) {
+		for _, changed := range []bool{true, false} {
+			merged := downgradeHighImpactVerdict(map[string]any{"verdict": "malicious", "summary": "s"}, "测试降级", "证据不足", "")
+			applyEnrichmentVerdict(merged, map[string]any{"verdict_changed": changed, "revised_verdict": "malicious"})
+			_, from := merged["downgraded_from"]
+			_, reason := merged["downgrade_reason"]
+			if from == changed || reason == changed {
+				t.Fatalf("改判=%v：改判才清掉原判说明，未改判要保留：%v", changed, merged)
+			}
+		}
+	})
+
 	t.Run("unchanged_keeps_actions", func(t *testing.T) {
 		merged := map[string]any{"verdict": "suspicious", "action_codes": []any{"monitor"}}
 		_, next, _ := applyEnrichmentVerdict(merged, map[string]any{"verdict_changed": false, "revised_verdict": "benign", "revised_confidence": 40.0})
@@ -58,6 +70,41 @@ func TestApplyEnrichmentVerdict(t *testing.T) {
 			t.Fatalf("未改判不应动建议代码: %v", codes)
 		}
 	})
+}
+
+// 等级上升才重新通知：良性 < 可疑（没有结论同级）< 可疑且需立即知情 < 恶意
+func TestRearmFollowsVerdictRank(t *testing.T) {
+	const (
+		benign     = `{"verdict":"benign"}`
+		none       = ``
+		suspicious = `{"verdict":"suspicious"}`
+		fromBenign = `{"verdict":"suspicious","downgraded_from":"benign"}`
+		downgraded = `{"verdict":"suspicious","downgraded_from":"malicious"}`
+		contain    = `{"verdict":"suspicious","response_tier":"contain"}`
+		isolate    = `{"verdict":"suspicious","response_tier":"isolate"}`
+		malicious  = `{"verdict":"malicious"}`
+	)
+	levels := [][]string{{benign}, {none, suspicious, fromBenign}, {downgraded, contain, isolate}, {malicious}}
+	for i, olds := range levels {
+		for j, news := range levels {
+			for _, prev := range olds {
+				for _, next := range news {
+					inc := &ent.Incident{Status: "triaged", AiVerdict: []byte(prev)}
+					if got, err := rearm(t.Context(), nil, inc, []byte(next)); err != nil || got != (j > i) {
+						t.Errorf("%q → %q：重推=%v，应为 %v（%v）", prev, next, got, j > i, err)
+					}
+				}
+			}
+		}
+	}
+}
+
+// 降级说明只由服务端写：结论 schema 不收这两个字段，ledger.BindVerdict 才不用再清一遍
+func TestVerdictSchemaRejectsDowngradeNote(t *testing.T) {
+	props := triageVerdictSchema["properties"].(map[string]any)
+	if triageVerdictSchema["additionalProperties"] != false || props["downgraded_from"] != nil || props["downgrade_reason"] != nil {
+		t.Fatal("模型不应能自填降级说明；放开 schema 时须在 BindVerdict 里清掉")
+	}
 }
 
 func TestEnforceEnrichmentGate(t *testing.T) {

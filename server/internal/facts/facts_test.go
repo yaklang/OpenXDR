@@ -107,3 +107,82 @@ func TestCoveringCanonicalSource(t *testing.T) {
 		t.Fatal("不同地址不能覆盖")
 	}
 }
+
+func TestClassifyIntentNovelty(t *testing.T) {
+	h1, h2, h3 := uuid.New(), uuid.New(), uuid.New()
+	names := map[uuid.UUID]string{h1: "web1", h2: "web2", h3: "db1"}
+	baseReq := IntentRequest{KeyFingerprint: "SHA256:key1", SourceAddr: "10.0.0.1", Assets: []uuid.UUID{h1, h2}, Category: "deploy"}
+
+	// 1. 近 30 天无历史 → 首次登记
+	if ok, why := classifyIntentNovelty(nil, baseReq, names, false); !ok || !strings.Contains(why, "首次登记") {
+		t.Fatalf("无历史应判首次登记：ok=%v why=%q", ok, why)
+	}
+
+	// 2. 跨多条历史合并覆盖全部主机且用途类别一致 → 熟悉不推
+	hist := []*ent.Intent{
+		{KeyFingerprint: "SHA256:key1", SourceAddr: "10.0.0.1", AssetIds: []uuid.UUID{h1}, Category: "deploy"},
+		{KeyFingerprint: "SHA256:key1", SourceAddr: "::ffff:10.0.0.1", AssetIds: []uuid.UUID{h2}, Category: "deploy"},
+	}
+	if ok, why := classifyIntentNovelty(hist, baseReq, names, false); ok || why != "" {
+		t.Fatalf("熟悉组合不应推：ok=%v why=%q", ok, why)
+	}
+
+	// 3. 熟悉但事后补登 → 推
+	if ok, why := classifyIntentNovelty(hist, baseReq, names, true); !ok || why != "事后补登" {
+		t.Fatalf("事后补登应推：ok=%v why=%q", ok, why)
+	}
+
+	// 4. 新用途类别 → 推，原因写「首次用于「xx」」
+	reqNewCat := baseReq
+	reqNewCat.Category = "troubleshoot"
+	if ok, why := classifyIntentNovelty(hist, reqNewCat, names, false); !ok || why != "首次用于「排障」" {
+		t.Fatalf("新用途类别应推：ok=%v why=%q", ok, why)
+	}
+
+	// 5. 新主机
+	reqNewHost := baseReq
+	reqNewHost.Assets = []uuid.UUID{h1, h3}
+	if ok, why := classifyIntentNovelty(hist, reqNewHost, names, false); !ok || why != "首次出现主机 db1" {
+		t.Fatalf("新主机应推并列出新主机：ok=%v why=%q", ok, why)
+	}
+
+	// 6. 新钥匙
+	reqNewKey := baseReq
+	reqNewKey.KeyFingerprint = "SHA256:key2"
+	if ok, why := classifyIntentNovelty(hist, reqNewKey, names, false); !ok || why != "首次出现该钥匙" {
+		t.Fatalf("新钥匙应推：ok=%v why=%q", ok, why)
+	}
+
+	// 7. 新来源
+	reqNewSrc := baseReq
+	reqNewSrc.SourceAddr = "10.0.0.2"
+	if ok, why := classifyIntentNovelty(hist, reqNewSrc, names, false); !ok || why != "首次出现该来源地址" {
+		t.Fatalf("新来源应推：ok=%v why=%q", ok, why)
+	}
+
+	// 8. 旧钥匙与旧来源首次组合
+	histBoth := append(hist, &ent.Intent{KeyFingerprint: "SHA256:key2", SourceAddr: "10.0.0.2", AssetIds: []uuid.UUID{h1}, Category: "deploy"})
+	reqCombo := IntentRequest{KeyFingerprint: "SHA256:key1", SourceAddr: "10.0.0.2", Assets: []uuid.UUID{h1}, Category: "deploy"}
+	if ok, why := classifyIntentNovelty(histBoth, reqCombo, names, false); !ok || !strings.Contains(why, "组合") {
+		t.Fatalf("新组合应推：ok=%v why=%q", ok, why)
+	}
+}
+
+func TestFormatDisplayTime(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := DisplayLocation
+	t.Cleanup(func() { DisplayLocation = prev })
+
+	ts := time.Date(2026, 12, 24, 2, 30, 0, 0, time.UTC)
+	DisplayLocation = shanghai
+	if got := formatDisplayTime(ts); got != "12-24 10:30 (UTC+08:00)" {
+		t.Fatalf("北京时间格式化错误：%q", got)
+	}
+	DisplayLocation = nil
+	if got := formatDisplayTime(ts); got != "12-24 02:30 (UTC+00:00)" {
+		t.Fatalf("nil 应兜底 UTC：%q", got)
+	}
+}
