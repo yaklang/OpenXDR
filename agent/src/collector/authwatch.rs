@@ -170,7 +170,9 @@ fn spawn_sshd_journal(
                 if let Some(pid) = entry.sshd_pid()
                     && let Some(login) = sshsession::parse_accepted(&entry.message)
                 {
-                    sshsession::accepted(pid, login.clone());
+                    if let Some(t) = entry.monotonic {
+                        sshsession::accepted(pid, login.clone(), sshsession::boot_us_of(t));
+                    }
                     rec.login = Some(login);
                 }
                 remember(&seen, &rec);
@@ -195,6 +197,8 @@ struct JournalEntry {
     pid: Option<u32>,
     uid: Option<u32>,
     comm: String,
+    /// journald 收到这条日志的时刻，单调时钟的微秒数
+    monotonic: Option<u64>,
 }
 
 impl JournalEntry {
@@ -208,6 +212,7 @@ impl JournalEntry {
             pid: field("_PID").parse().ok(),
             uid: field("_UID").parse().ok(),
             comm: field("_COMM").to_string(),
+            monotonic: field("__MONOTONIC_TIMESTAMP").parse().ok(),
         })
     }
 

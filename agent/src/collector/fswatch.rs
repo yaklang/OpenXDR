@@ -2191,7 +2191,7 @@ mod tests {
             s.spawn(|| {
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 let msg = "Accepted publickey for root from 10.0.0.9 port 5 ssh2";
-                t.accepted(7, parse_accepted(msg).unwrap());
+                t.accepted(7, parse_accepted(msg).unwrap(), u64::MAX);
             });
             let path = "/root/.ssh/authorized_keys";
             file_event_with("agent-t", path, 3, std::process::id(), |_| {

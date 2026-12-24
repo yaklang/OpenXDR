@@ -9,6 +9,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tokio::sync::Semaphore;
+
 use super::dnswatch::{self, Origin};
 use super::inventory::{Owner, Proto};
 use super::inventory_linux::Scanner;
@@ -311,6 +313,7 @@ fn start_process(
             // 彼此没有先后保证：短命进程的退出可能先于它的 exec 登记被处理，由墓碑（Graves）兜住。
             // 读取任务被撤时子任务随 JoinSet 一起撤
             let mut enrich = tokio::task::JoinSet::new();
+            let slots = Arc::new(Semaphore::new(MAX_ENRICH));
             loop {
                 let Ok(batch) = buf.read_events(&mut bufs).await else {
                     return;
@@ -321,12 +324,12 @@ fn start_process(
                     };
                     let pending = register_exec(&registry, &graves, &ev);
                     while enrich.try_join_next().is_some() {}
-                    if enrich.len() >= MAX_ENRICH {
-                        enrich.join_next().await;
-                    }
+                    let Ok(slot) = slots.clone().acquire_owned().await else {
+                        return;
+                    };
                     let (agent_id, registry, tx) = (agent_id.clone(), registry.clone(), tx.clone());
                     enrich.spawn(async move {
-                        for event in finish_exec(&agent_id, &registry, pending).await {
+                        for event in finish_exec(&agent_id, &registry, pending, slot).await {
                             if !tx.send(event) {
                                 return;
                             }
@@ -869,7 +872,8 @@ fn untruncate(kernel: String, proc_line: Option<String>) -> String {
     }
 }
 
-/// 每个 CPU 的读取任务同时在富化的 exec 事件上限：exec 风暴时读取循环在这里等，不无限堆任务
+/// 每个 CPU 的读取任务同时在富化的 exec 事件上限：exec 风暴时读取循环在这里等，不无限堆任务。
+/// 等登录日志的不占名额，另有上限（sshsession 的 MAX_WAITERS）
 const MAX_ENRICH: usize = 64;
 
 /// 墓碑的有效期：exec 读取任务被富化背压卡住时可能落后几秒，留足余量
@@ -990,14 +994,17 @@ fn register_exec(
 }
 
 /// eBPF exec 事件的异步部分：sshsession 探测（可能等 journald）和 exe_sha256（可能读大文件）
-/// 全部在 ProcessRegistry 锁外完成，再组装启动事件、补写登录归属。进程这时可能已经退出，照常发
+/// 全部在 ProcessRegistry 锁外完成，再组装启动事件、补写登录归属。进程这时可能已经退出，照常发。
+/// slot 是富化名额，算完哈希就归还：等日志只是在睡，占着名额会让读取循环停下、perf 缓冲溢出丢事件
 async fn finish_exec(
     agent_id: &str,
     registry: &Shared<ProcessRegistry>,
     p: PendingExec,
+    slot: impl Send,
 ) -> Vec<AgentEvent> {
     let allow_fallback = p.launch.as_ref().is_none_or(|l| l.container.is_none());
     let exe_sha256 = hash::proc_exe_sha256_async(p.pid, &p.exe, allow_fallback).await;
+    drop(slot);
     let login = LoginProbe::from_of(sshsession::of_async(p.seen, p.pid, p.ppid).await);
     let guid = p.launch.as_ref().map(|l| l.guid);
     let mut reg = lock(registry);
@@ -1586,16 +1593,46 @@ format:
             let v: Value = serde_json::from_str(&exit.raw_json).unwrap();
             assert_eq!(v["process"]["name"], "probe1");
 
-            let launch = finish_exec("agent-1", &registry, pending).await;
+            let launch = finish_exec("agent-1", &registry, pending, ()).await;
             let launch = launch.last().unwrap();
             assert_eq!(launch.process_guid, guid);
             assert!(
                 launch.ts_unix_ns <= exit.ts_unix_ns,
                 "启动不能晚于富化期间先发的退出"
             );
-            let child_launch = finish_exec("agent-1", &registry, child_pending).await;
+            let child_launch = finish_exec("agent-1", &registry, child_pending, ()).await;
             assert_eq!(child_launch.last().unwrap().parent_process_guid, guid);
         });
+    }
+
+    /// 等登录日志的进程不占富化名额：名额只有一个，前一个还在等日志，后一个就能开始
+    #[tokio::test]
+    async fn waiting_for_login_releases_the_enrichment_slot() {
+        let mut sshd = std::process::Command::new("sh")
+            .args(["-c", "printf sshd > /proc/$$/comm; read x"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let comm = format!("/proc/{}/comm", sshd.id());
+        while std::fs::read_to_string(&comm).unwrap().trim() != "sshd" {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let registry: Shared<ProcessRegistry> = Default::default();
+        let graves: Shared<Graves> = Default::default();
+        let mut ev = exec_event(5_000_031);
+        ev.ppid = sshd.id();
+        let mut pending = register_exec(&registry, &graves, &ev);
+        pending.seen = sshsession::Seen::fake(4_000_000_031);
+        let slots = Arc::new(Semaphore::new(1));
+        let slot = slots.clone().acquire_owned().await.unwrap();
+        let mut first = std::pin::pin!(finish_exec("agent-1", &registry, pending, slot));
+        tokio::select! {
+            _ = &mut first => panic!("日志没到，应当还在等"),
+            next = slots.acquire() => drop(next.unwrap()),
+        }
+        assert_eq!(first.await.len(), 1, "等不到日志也照常上报");
+        let _ = sshd.kill();
+        let _ = sshd.wait();
     }
 
     /// exec 与 exit 分属不同读取任务：退出先被处理时立墓碑，exec 登记认领后补发退出、不留登记
@@ -1622,7 +1659,7 @@ format:
 
             let pending = register_exec(&registry, &graves, &exec_event(pid));
             let guid = lock(&registry).guid_of(pid).unwrap().to_string();
-            let events = finish_exec("agent-1", &registry, pending).await;
+            let events = finish_exec("agent-1", &registry, pending, ()).await;
             assert_eq!(events.len(), 2, "启动后紧跟补发的退出");
             assert!(events.iter().all(|e| e.process_guid == guid));
             let v: Value = serde_json::from_str(&events[1].raw_json).unwrap();
