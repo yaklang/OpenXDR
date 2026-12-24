@@ -66,7 +66,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 - `LookupAssetRecent`（`server/internal/changerecords/render.go:106`）供控制台资产详情，默认 20 条。
 - 渲染 `RenderMarkdown`（`server/internal/changerecords/render.go:188`）：固定章节头 `## 外部变更记录（外部变更记录：仅作佐证，不是权威事实；…）`，每行 `- [repo@8位sha] RFC3339 改动文件数=N 资产=… 线索=… 标题="…"`；`ToPromptItems`（`server/internal/changerecords/render.go:219`）输出结构化字段 `source/repo/short_sha/committed_at/title/file_count/assets/clues`。所有不可信文本经 `sanitizeSingleLine`（`server/internal/changerecords/render.go:263`）去换行、控制字符与行首 `#>`，防止提交标题伪造 Markdown 章节；`SourceDisclaimer` 常量见 `server/internal/changerecords/render.go:26`。
 - 注入点（均为只读上下文，不产生告警或事件）：
-  - 事件研判：`appendChangeRecords`（`server/internal/triage/engine.go:1277`）把窗口内记录渲染进研判提示；
+  - 事件研判：`appendChangeRecords`（`server/internal/triage/engine.go:1299`）把窗口内记录渲染进研判提示；
   - Copilot 事件调查：`server/internal/agentchat/subjects.go:174` 以 `corroborating_changes` 与 `corroborating_changes_note` 挂载（`server/internal/agentchat/subjects.go:176`）；
   - 独立结案审计：`corroboratingChanges`（`server/internal/closurereview/benign.go:245`）作为独立于权威事实的佐证节。
 

@@ -69,7 +69,7 @@ triaged 事件
 
 ### 2.3 四处共用
 
-- **通知**：`notify` 只推 `review.Needed()` 且非 `SevereBenign`、非 `DecoyOnly`；推送健康检查 `Pending` 同口径（`server/internal/notify/notify.go:324`、`:348`、`:359`，`server/internal/notify/health.go:60`）。
+- **通知**：`notify` 只推 `review.Needed()` 且非 `SevereBenign`、非 `DecoyOnly`；推送健康检查 `Pending` 同口径（`server/internal/notify/notify.go:331`、`:355`、`:366`，`server/internal/notify/health.go:60`）。
 - **每日汇总**：`SevereBenign()` 与 `HandedOff()` 合并进"高危良性待确认 / AI 无法自动结案的事件"每日消息（`server/internal/notify/severe_benign.go:41`、`:46`）。
 - **总览与列表**：`stats.ReviewIncidents` 用 `review.Needed()`（`server/internal/api/stats.go:87`）；`GET /api/incidents?status=review` 与分组列表同一谓词（`server/internal/api/api.go:211`，`server/internal/api/incidentbatch.go:73`）。
 - **自动结案**：`janitor.AutoClose` 用 `review.StaleBenign`（`server/internal/janitor/autoclose.go:46`）；`closurereview` 沿用 `HandoffPrefix`、`ClosedBy`、`Severity`。

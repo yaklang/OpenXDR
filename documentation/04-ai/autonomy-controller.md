@@ -51,8 +51,8 @@
 - 编号规则：`F-<UUID 末 8 位>`、`I-<UUID 末 8 位>`、`R-<UUID 末 8 位>`、`Q-<UUID 末 8 位>`，分别由 `facts.Ref`（`server/internal/facts/facts.go:317`）、`standingrules.Ref`（`server/internal/standingrules/catalog.go:194`）、`questions.Ref`（`server/internal/questions/questions.go:58`）生成。
 - `facts.Lookup`（`server/internal/facts/facts.go:231`）按组裁剪（全局事实所有组可见）并只取有效事实：`asset_role`/`change` 按 `asset_id`，`decision` 按资产或全局，`key` 按登录指纹，`channel` 用 `Covers` 匹配登录来源地址；意图要指纹、来源地址、主机、时间四项都对上（`covering`，`server/internal/facts/facts.go:286`，提前结束 `ended_at` 截断）。
 - `facts.Render`（`server/internal/facts/facts.go:325`）渲染进研判上下文：事实一节写明“只在事实写明的范围内成立，不外推到其他主机、身份或行为”；意图一节写明“只能解释与登记用途类别一致、在登记主机与时间窗内的行为”，高危行为不因意图成立而视为授权，事后补登只作参考。
-- 接入点：研判 `server/internal/triage/engine.go:1207`（`appendFacts`，引用时 `facts.Cite`）；良性结案审计 `server/internal/closurereview/benign.go:297`（`facts.Lookup`）并叠加已答问题写回的事实 `questions.FactsForIncident`（`server/internal/closurereview/benign.go:301`）；运维会话结案核验 `server/internal/closurereview/ops.go:428`（`verifyOpsBasis`）；运维巡检/对话 `facts.ForGroup`（`server/internal/facts/facts.go:465`，最多 100 条，`server/internal/agentchat/service.go:722`）。
-- 外部变更记录（GitHub 提交等）**不是**权威事实，在材料中单独成节 `corroborating_changes`，不生成 `F-` 编号、不满足主机事实兜底（详见 [外部变更记录](../06-assets/changes.md) 与 `server/internal/triage/engine.go:1277`）。
+- 接入点：研判 `server/internal/triage/engine.go:1229`（`appendFacts`，引用时 `facts.Cite`）；良性结案审计 `server/internal/closurereview/benign.go:297`（`facts.Lookup`）并叠加已答问题写回的事实 `questions.FactsForIncident`（`server/internal/closurereview/benign.go:301`）；运维会话结案核验 `server/internal/closurereview/ops.go:428`（`verifyOpsBasis`）；运维巡检/对话 `facts.ForGroup`（`server/internal/facts/facts.go:465`，最多 100 条，`server/internal/agentchat/service.go:722`）。
+- 外部变更记录（GitHub 提交等）**不是**权威事实，在材料中单独成节 `corroborating_changes`，不生成 `F-` 编号、不满足主机事实兜底（详见 [外部变更记录](../06-assets/changes.md) 与 `server/internal/triage/engine.go:1299`）。
 
 ### 2.3 主机事实兜底与单项变更边界
 
@@ -181,7 +181,7 @@ Runner 单活（`server/main.go:334`，`server/internal/standingrules/runner.go:
 - 域名问题范围：默认仅此主机名（主题 `<类型>:domain:<主机名>`），可选 `DomainScopes` 给出的某一级父域（`<类型>:domain-tree:<父域>`）；共享类域服务端同样拒绝（`subjectFor`，`server/internal/questions/answer.go:129`）。
 - 写回语义：“不认识”“不授权”写成 `decision` 事实，避免被当作资产角色/已授权变更兜底；`asset`/`change` 的 `grant` 写成 `change` 事实；其余写 `key` / `channel` / `asset_role` / `decision`（`owner`，`server/internal/questions/answer.go:194`；`grant`，`server/internal/questions/answer.go:228`）；`renew` 延长原事实到期时间并审计 `fact_renewed`（`server/internal/questions/answer.go:258`）。
 - 重新评估：`requeue`（`server/internal/questions/answer.go:331`）按问题自己的 `finding_ids` 找 `open` 待办，清阻塞、`work_owner=ai`、下次复查设为现在；事件不改状态，新事实进入结案审计“权威事实”一节使快照指纹变化，审计员自然重审；API 作答后还会把关联 `open`/`triaged` 事件的 `work_next_check_at` 提前（`server/internal/api/questions.go:398`）。已答答复也会注入待办跟进/命令评审材料（`server/internal/questions/questions.go:520`，`server/internal/findingreview/review.go:204`、`server/internal/commandreview/review.go:239`）。
-- 每日群消息：复用通知 webhook，`notify` 每轮调用 `questionDigest`（`server/internal/notify/notify.go:274`、`server/internal/notify/questions.go:24`）；距上次推送满 24 小时（`questionsEvery`）且有待答问题才推一条：问题数、每问题一行（编号、类型、对象短标签、影响事件/待办数，最多 20 行）、`/control?tab=questions` 链接；推送时刻存 `settings` 的 `notify-questions`（`questionsKey`，`server/internal/notify/questions.go:17`），重启不重推；不放提问原文、钥匙注释、命令行、审计理由，域名/主机名去点号链接化（`questions.Digest`，`server/internal/questions/digest.go:31`）。
+- 每日群消息：复用通知 webhook，`notify` 每轮调用 `questionDigest`（`server/internal/notify/notify.go:278`、`server/internal/notify/questions.go:24`）；距上次推送满 24 小时（`questionsEvery`）且有待答问题才推一条：问题数、每问题一行（编号、类型、对象短标签、影响事件/待办数，最多 20 行）、`/control?tab=questions` 链接；推送时刻存 `settings` 的 `notify-questions`（`questionsKey`，`server/internal/notify/questions.go:17`），重启不重推；不放提问原文、钥匙注释、命令行、审计理由，域名/主机名去点号链接化（`questions.Digest`，`server/internal/questions/digest.go:31`）。
 - 控制台 `/control` 页面六个标签：`overview` / `questions` / `keys` / `facts` / `intents` / `rules`（`web/src/pages/ControlPage.tsx:24`）；`?ref=F-…` / `I-…` / `R-…` 可定位并高亮对应行。权限：viewer 只读；analyst 可登记自己名下通道/钥匙的意图、在所属组写记忆；admin 才能作答、认领钥匙、增改停用事实与规矩、删除自定义规矩。所有写操作留审计，不提供批量“全部同意”。
 
 ## 5. SSH 钥匙盘点与认领
@@ -197,7 +197,7 @@ Runner 单活（`server/main.go:334`，`server/internal/standingrules/runner.go:
 - 定位：AI 与人积累的环境知识，是背景不是指令；人工写的优先，AI 只能删改自己写的（`server/internal/memories/memories.go:1`，详见 [Copilot 与长期记忆](copilot.md#长期记忆)）。
 - 表 `memories`（`server/ent/schema/memory.go:20`，表名 `server/ent/memory/memory.go:34`）：`group_id`、`asset_id`（空表示整个组）、`content`、`source`（`ai` / `human`）、`author`、`session_id`；索引 `(group_id, updated_at)`。
 - 约束：每组最多 200 条（`Max`，`server/internal/memories/memories.go:20`）、单条 1–500 字（`MaxRunes`，`server/internal/memories/memories.go:23`，`Clean` 在 `server/internal/memories/memories.go:49`）；满额返回 409 提示先删过时条目（`server/internal/api/memories.go:74`）。
-- 复核提示 `Review`（`server/internal/memories/memories.go:36`）：人工记忆不标；AI 写的否定性结论（“做不到/查不了/没有工具”正则，`server/internal/memories/memories.go:31`）总是标“可能已过时，先重试”；其余 AI 记忆超过 `ReviewAfter = 30 天`（`server/internal/memories/memories.go:26`）标“超过 30 天没复核”。`Of`（`server/internal/memories/memories.go:58`）按人工优先、再按更新时间取最多 200 条，注入对话/巡检/研判（`server/internal/agentchat/service.go:718`、`server/internal/triage/engine.go:1184`）。
+- 复核提示 `Review`（`server/internal/memories/memories.go:36`）：人工记忆不标；AI 写的否定性结论（“做不到/查不了/没有工具”正则，`server/internal/memories/memories.go:31`）总是标“可能已过时，先重试”；其余 AI 记忆超过 `ReviewAfter = 30 天`（`server/internal/memories/memories.go:26`）标“超过 30 天没复核”。`Of`（`server/internal/memories/memories.go:58`）按人工优先、再按更新时间取最多 200 条，注入对话/巡检/研判（`server/internal/agentchat/service.go:718`、`server/internal/triage/engine.go:1206`）。
 - API（`server/internal/api/memories.go:32`）：`GET /api/memories`（viewer，按组裁剪）、`POST /api/memories`（组内 analyst，写 `source=human`）、`PATCH /api/memories/{id}`（改为人工写入）、`DELETE /api/memories/{id}`；审计 `memory_create` / `memory_update` / `memory_delete`。AI 会话通过 `remember` / `forget` 工具写入，只能删自己会话写的记忆（见 [Copilot](copilot.md)）。
 
 ## 7. 数据表、状态机、权限与限制
@@ -232,7 +232,7 @@ Runner 单活（`server/main.go:334`，`server/internal/standingrules/runner.go:
 - 事实只来自权威来源；日志、事件、模型输出不能变成事实；外部仓库变更记录只作佐证（`corroborating_changes`），不生成 `F-` 编号。
 - 意图只解释行为不放行，不覆盖高危类别，不跨出主机/时间窗；事后补登只作参考。
 - 确定性查找不用模型；总控不批准提议、不替代独立审计；`decision` 主题事实不带资产时会进入该组所有事件的审计材料，一次作答可能让组内曾被拒事件重审一轮。
-- 旧研判引擎 `triage` 只有只读调查工具，未注册 `ask_controller`；对应的 Pi 会话（事件调查、运维跟进、对话）都有（`server/internal/triage/engine.go:1207`）。
+- 旧研判引擎 `triage` 只有只读调查工具，未注册 `ask_controller`；对应的 Pi 会话（事件调查、运维跟进、对话）都有（`server/internal/triage/engine.go:1229`）。
 - `ask_controller` 每会话最多新开 10 个问题；合并证据最多 20 条、关联引用各最多 200；每日群消息最多列 20 行。
 - 共享钥匙无法唯一定位操作主体，明确排除在运维会话自动结案之外；平台不自动删除任何 SSH 钥匙。
 - 单条规矩最多指定 50 台主机；维护窗口用服务器本地时区；`canExec` 要求 Hub 启用、agent 在线且最近 5 分钟内活跃。

@@ -473,7 +473,8 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := e.lockInvestigationScope(ctx, tx); err != nil {
+	locked, err := e.lockInvestigationScope(ctx, tx)
+	if err != nil {
 		return err
 	}
 	// lockInvestigationScope 已锁住事件。若推理期间另一轮已提交，按中断收尾，不再写入旧结论。
@@ -481,8 +482,8 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		Where(incident.TriageStartedAtEQ(started), incident.TriageCountEQ(inc.TriageCount), incident.StatusIn("open", "triaged")).
 		SetAiVerdict(verdict).
 		SetTriagedAt(snapshot).AddTriageCount(1).SetTriageFailures(0).ClearTriageRetryAt()
-	// 重研判从良性翻成可疑或恶意：之前按良性静默过的要重新决定推送，升级信号不能被旧结论吞掉
-	if verdictLabel(inc.AiVerdict) == "benign" && verdictLabel(verdict) != "benign" {
+	// 比对锁内的行：推理期间可能刚推过通知，或上一轮的深度增强刚改过结论
+	if rearm(locked, verdictLabel(verdict)) {
 		upd.ClearNotifiedAt()
 	}
 	if err := upd.Exec(ctx); err != nil {
@@ -568,6 +569,27 @@ func verdictLabel(raw json.RawMessage) string {
 	}
 	_ = json.Unmarshal(raw, &v)
 	return v.Verdict
+}
+
+// verdictRank 结论的严重程度。没有结论或解析不了的与可疑同级：良性变成它要重新决定推送，它变成恶意也要
+func verdictRank(label string) int {
+	switch label {
+	case "benign":
+		return 0
+	case "malicious":
+		return 2
+	}
+	return 1
+}
+
+// rearm 新结论是否比原来的更严重，是就要清掉通知标记、重新决定推送。prev 是写入前在锁内读到的事件
+func rearm(prev *ent.Incident, label string) bool {
+	old := verdictRank(verdictLabel(prev.AiVerdict))
+	// 旧结论已作废（重开、升级后等不到新结论就先推了）：那次通知没带定性，旧的恶意不能当作已经通知过
+	if prev.Status == "open" || review.IsUrgent(prev) && prev.NotifiedAt != nil && prev.NotifiedAt.After(*prev.UrgentAt) {
+		old = min(old, verdictRank(""))
+	}
+	return verdictRank(label) > old
 }
 
 // 工具调用轮数上限：防模型在调查里打转。用尽后强制收结论。

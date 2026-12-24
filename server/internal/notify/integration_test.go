@@ -148,6 +148,34 @@ func testSweepRetries(t *testing.T, format string) {
 	}
 }
 
+// 推送可疑的途中改判恶意：不能把新结论当成已通知，下一轮要按恶意再推，之后不重复
+func TestSweepVerdictChangesDuringSend(t *testing.T) {
+	ctx, client := testdb.New(t)
+	inc := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("triaged").SetTriagedAt(time.Now()).
+		SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","downgraded_from":"malicious","downgrade_reason":"证据不足","action_codes":["review_response"]}`)).SaveX(ctx)
+	var got []Message
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m Message
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		if got = append(got, m); len(got) == 1 {
+			client.Incident.UpdateOneID(inc.ID).SetAiVerdict(json.RawMessage(`{"verdict":"malicious"}`)).ClearNotifiedAt().ExecX(ctx)
+		}
+	}))
+	t.Cleanup(hook.Close)
+	n := &Notifier{
+		DB: client, Settings: &Settings{DB: client, Default: Target{URL: hook.URL, Format: "generic"}},
+		Client: hook.Client(), start: time.Now().Add(-time.Minute),
+	}
+	for range 3 {
+		if err := n.sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 2 || got[0].DowngradedFrom != "malicious" || got[0].DowngradeReason != "证据不足" || got[1].Verdict != "malicious" {
+		t.Fatalf("应先推降级的可疑、再推恶意，各一次：%+v", got)
+	}
+}
+
 // 低于 MinSeverity 的事件静默落标记，不打扰人。
 func TestSweepMinSeverity(t *testing.T) {
 	ctx, client := testdb.New(t)

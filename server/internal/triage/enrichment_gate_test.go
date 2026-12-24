@@ -48,6 +48,18 @@ func TestApplyEnrichmentVerdict(t *testing.T) {
 		}
 	})
 
+	t.Run("downgrade_note_follows_verdict", func(t *testing.T) {
+		for _, changed := range []bool{true, false} {
+			merged := downgradeHighImpactVerdict(map[string]any{"verdict": "malicious", "summary": "s"}, "测试降级", "证据不足", "")
+			applyEnrichmentVerdict(merged, map[string]any{"verdict_changed": changed, "revised_verdict": "malicious"})
+			_, from := merged["downgraded_from"]
+			_, reason := merged["downgrade_reason"]
+			if from == changed || reason == changed {
+				t.Fatalf("改判=%v：改判才清掉原判说明，未改判要保留：%v", changed, merged)
+			}
+		}
+	})
+
 	t.Run("unchanged_keeps_actions", func(t *testing.T) {
 		merged := map[string]any{"verdict": "suspicious", "action_codes": []any{"monitor"}}
 		_, next, _ := applyEnrichmentVerdict(merged, map[string]any{"verdict_changed": false, "revised_verdict": "benign", "revised_confidence": 40.0})
