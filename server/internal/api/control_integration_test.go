@@ -105,7 +105,7 @@ func TestControlAPI(t *testing.T) {
 	if code := post(asAna, "/api/intents", intent(host.ID, "10.66.1.161")); code != http.StatusCreated {
 		t.Fatalf("持有人登记：%d", code)
 	}
-	if len(notes) != 1 || !strings.Contains(notes[0], "user:ana") || !strings.Contains(notes[0], "dd") {
+	if len(notes) != 1 || !strings.Contains(notes[0], "ana 登记运维意图") || !strings.Contains(notes[0], "dd") {
 		t.Fatalf("登记应实时推送：%v", notes)
 	}
 	resp, err := http.Get(asAna.URL + "/api/intents?active=1")

@@ -335,7 +335,7 @@ func main() {
 		DB:             client,
 		Hub:            hub,
 		Repair:         repair,
-		Notify:         webhook.Send,
+		Notify:         webhook.Later,
 		NotifyApproval: feishuapproval.ApprovalNotifier(client, webhook.Send),
 	}).Run)
 	registerSQLRoutes(routes, db)
@@ -1010,7 +1010,7 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 
 // startNotify 推送目标以控制台保存的为准，环境变量只是首次部署的默认值
 func startNotify(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, waitTriage func() bool, conf func() aiconf.Config, params *runparam.Store, aiAlerts *notify.AIAlerts) (*notify.Settings, *notify.Webhook) {
-	notifySettings := &notify.Settings{DB: client, Default: notify.Target{
+	notifySettings := &notify.Settings{DB: client, SQL: db, Default: notify.Target{
 		URL:         os.Getenv("WEBHOOK_URL"),
 		Format:      getenv("WEBHOOK_FORMAT", "generic"),
 		LinkBase:    os.Getenv("WEBHOOK_LINK_BASE"),
@@ -1023,6 +1023,7 @@ func startNotify(ctx context.Context, db *sql.DB, client *ent.Client, rules sigm
 		Interval:   time.Duration(getenvInt("WEBHOOK_INTERVAL_SECONDS", 30)) * time.Second,
 		WaitTriage: waitTriage,
 		AIAlerts:   aiAlerts,
+		DisplayTZ:  triage.DisplayLocation,
 		Rules:      rules,
 		// 等研判结论的上限没设（0）就跟着模型超时走：调大模型超时的部署不用再记着改这个
 		MaxTriageWait: func() time.Duration {
@@ -1373,6 +1374,7 @@ func startScheduler(ctx context.Context, db *sql.DB, client *ent.Client, chat *a
 		Interval:     time.Duration(getenvInt("SCHEDULE_INTERVAL_SECONDS", 30)) * time.Second,
 		DefaultModel: func() string { return conf().PiModel },
 		Notify:       webhook.Send,
+		Later:        webhook.Later,
 		Timeout:      piTimeout(params),
 		MaxRunning:   func() int { return conf().EffectiveTaskMaxRunning() },
 	}

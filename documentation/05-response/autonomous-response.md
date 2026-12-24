@@ -119,14 +119,14 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 | 项 | 实现 |
 |---|---|
-| 密钥 | `COMMAND_SIGNING_KEY_FILE` 指向 PKCS#8 PEM Ed25519 私钥（`server/internal/response/sign.go:26`、`server/main.go:1701`）。`RESPONSE_ENABLED=true` 时缺失或加载失败直接退出启动；未启用响应时配了也加载并下发公钥，让 agent 提前固定 |
+| 密钥 | `COMMAND_SIGNING_KEY_FILE` 指向 PKCS#8 PEM Ed25519 私钥（`server/internal/response/sign.go:26`、`server/main.go:1703`）。`RESPONSE_ENABLED=true` 时缺失或加载失败直接退出启动；未启用响应时配了也加载并下发公钥，让 agent 提前固定 |
 | 信封 | `SignedCommand{Command, agent_id, expires_unix}`（`proto/agent.proto:61`），`seal` 序列化后附在 `Command.envelope`，签名为 `Ed25519(signContext ‖ envelope)`（`server/internal/response/sign.go:55`） |
 | 域分隔 | `openxdr-command-v1\0`，与 agent 侧一致，这把私钥签出的东西不能挪作别用（`server/internal/response/sign.go:23`、`agent/src/respond/signed.rs:12`） |
 | 有效期 | server 签发 1 小时（`server/internal/response/sign.go:20`）；agent 容忍到 24 小时上限（`MAX_TTL_SECS`，`agent/src/respond/signed.rs:16`），只容忍时钟偏差 |
 | 公钥下发 | `RegisterResponse.command_signer` 下发 32 字节公钥（`server/internal/grpcsvc/agent.go:79`、`server/internal/response/sign.go:47`）；agent 首次注册见到就持久固定（TOFU），之后 server 给别的也不换（`agent/src/spool.rs:191`、`agent/src/spool.rs:318`） |
 | 验签 | `respond::signed::open`（`agent/src/respond/signed.rs:24`）逐项检查：系统时钟 > 0、已固定公钥、Ed25519 验签、信封可解析、`agent_id` 是本机、未过期、剩余 TTL ≤ 24h、信封里有指令；**只采信信封内指令，外层明文字段不采信**（`proto/agent.proto:53`） |
 | 失败策略 | 未固定公钥、验签失败、过期、签给别机、超长 TTL 一律拒绝执行且不回执；server 侧没有回执的指令由对账/超时处理 |
-| 测试用临时密钥 | `NewHub(true)` 在 `main` 替换前先放进程内临时密钥，只够单测（`server/internal/response/hub.go:62`、`server/internal/response/sign.go:70`）；多节点必须同一把持久密钥，换钥匙等于全网指令失效（`server/main.go:1700`） |
+| 测试用临时密钥 | `NewHub(true)` 在 `main` 替换前先放进程内临时密钥，只够单测（`server/internal/response/hub.go:62`、`server/internal/response/sign.go:70`）；多节点必须同一把持久密钥，换钥匙等于全网指令失效（`server/main.go:1702`） |
 
 **与安装包发布签名的区别**：指令签名私钥在 server 节点上，用于给每条响应指令签名；安装包发布签名用离线私钥（`cmd/signrelease` 生成 `<文件名>.sig`，`server/internal/enroll/dist.go:137`），agent 编译时经 `OPENXDR_RELEASE_PUBKEY` 嵌入公钥、升级前验签（`agent/src/upgrade.rs:20`、`agent/src/upgrade.rs:106`），两把钥匙分开。
 
@@ -206,7 +206,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 ### 4.7 边界网关、SSO 停用与待审批
 
 - **边界网关**：`CONTAINMENT_EDGE_HOSTS`（逗号/空格分隔主机名，`server/main.go:1004`）。公网地址的 `block_network` 在这些在线、未退役、有 agent 的主机上以 `role=edge` 再封一份，同一租约；内网地址不上边界，原动作 `skip` 时边界也跳过（`server/internal/containment/edge.go:14`、`server/internal/containment/edge.go:37`）。批准的待审批公网封锁批准时一并上边界（`server/internal/containment/verdict.go:429`）。
-- **SSO 停用**：`AUTHENTIK_URL`（须 `https://`）与 `AUTHENTIK_RESPONSE_TOKEN` 同时配才启用（`server/main.go:1146`）。`disableSSO`（`server/internal/containment/sso.go:24`）先熔断检查并落 `pending` 再调 Authentik，成功 `executed`、失败 `failed`；`LiftSSO` 调 `Enable` 恢复。`AUTHENTIK_PROTECTED`、超级管理员、非 `internal/external` 服务账号永远不停用（`server/internal/authentik/account.go:50`）；停用后尝试作废已登录会话（`server/internal/authentik/account.go:93`）。停在 `pending` 超 5 分钟（`ssoPendingStale`，`server/internal/containment/sso.go:81`）按已停用转 `executed`，可人工恢复。SSO 登录事件由 `authentik.Poller` 每 30 秒拉取挂到 `AUTHENTIK_ASSET` 资产（`server/main.go:1166`、`server/internal/authentik/events.go:228`）。
+- **SSO 停用**：`AUTHENTIK_URL`（须 `https://`）与 `AUTHENTIK_RESPONSE_TOKEN` 同时配才启用（`server/main.go:1147`）。`disableSSO`（`server/internal/containment/sso.go:24`）先熔断检查并落 `pending` 再调 Authentik，成功 `executed`、失败 `failed`；`LiftSSO` 调 `Enable` 恢复。`AUTHENTIK_PROTECTED`、超级管理员、非 `internal/external` 服务账号永远不停用（`server/internal/authentik/account.go:50`）；停用后尝试作废已登录会话（`server/internal/authentik/account.go:93`）。停在 `pending` 超 5 分钟（`ssoPendingStale`，`server/internal/containment/sso.go:81`）按已停用转 `executed`，可人工恢复。SSO 登录事件由 `authentik.Poller` 每 30 秒拉取挂到 `AUTHENTIK_ASSET` 资产（`server/main.go:1167`、`server/internal/authentik/events.go:228`）。
 - **待审批**：`proposed` 卡片/通知，`POST /api/containments/{id}/approve|decline` 或飞书卡片；同一键已有生效处置时批准记 `declined`，熔断时记 `held`（`server/internal/containment/verdict.go:384`）。
 
 ### 4.8 状态、页面与审计
@@ -220,8 +220,8 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 | 环境变量 | 默认 | 作用 | 源码 |
 |---|---|---|---|
 | `RESPONSE_ENABLED` | `false` | 全局总闸；不开则所有指令下发失败，自主响应与夜间维护不启动 | `server/main.go:215` |
-| `COMMAND_SIGNING_KEY_FILE` | 空 | 指令签名私钥；开启响应时必填 | `server/main.go:1701` |
-| `ISOLATION_ALLOW` | 空 | 隔离主机放行地址（逗号分隔，须含 server gRPC 端点）；空则主机隔离被 agent 拒绝，且封锁不能覆盖 server 地址 | `server/main.go:1628` |
+| `COMMAND_SIGNING_KEY_FILE` | 空 | 指令签名私钥；开启响应时必填 | `server/main.go:1703` |
+| `ISOLATION_ALLOW` | 空 | 隔离主机放行地址（逗号分隔，须含 server gRPC 端点）；空则主机隔离被 agent 拒绝，且封锁不能覆盖 server 地址 | `server/main.go:1630` |
 | `CONTAINMENT_ENABLED` | 空（控制台，默认关） | 自主响应开关；设了即锁定 | `server/main.go:968` |
 | `CONTAINMENT_SCOPE` | 空（控制台，默认 `lab`） | `lab` / `all`；设了即锁定 | `server/main.go:968` |
 | `CONTAINMENT_TTL_HOURS` | `24` | 租约长度，从最后证据算起 | `server/main.go:984` |
@@ -232,19 +232,19 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 | `RESPONSE_PROPOSE_MIN_CONFIDENCE` | `70` | 提出待审批置信度门槛 | `server/main.go:994` |
 | `RESPONSE_PROPOSAL_TTL_HOURS` | `4` | 待审批有效期 | `server/main.go:995` |
 | `AUTO_RESPONSE_EXEMPT` | 空 | 逗号分隔主机名：达到自动门槛也只提出 | `server/main.go:996` |
-| `AUTHENTIK_URL` / `AUTHENTIK_RESPONSE_TOKEN` | 空 | 同时配且 HTTPS 才启用 SSO 停用 | `server/main.go:1146` |
-| `AUTHENTIK_PROTECTED` | 空 | 永不自动停用的用户名 | `server/main.go:1158` |
-| `AUTHENTIK_ASSET` | 空 | 运行 Authentik 的资产主机名，SSO 登录事件挂其名下 | `server/main.go:1163` |
-| `MAINTENANCE_WINDOW` | 空 | 夜间维护窗口 `HH:MM-HH:MM`，空不启用 | `server/main.go:1179` |
-| `MAINTENANCE_TZ` | `Asia/Shanghai` | 维护时区 | `server/main.go:1198` |
-| `MAINTENANCE_EXCLUDE` | 空 | 永不维护的主机名 | `server/main.go:1202` |
-| `PATRONI_RESTAPI_PASSWORD` | 空 | 配了才在重启平台节点前交接数据库主节点 | `server/main.go:1186` |
-| `MAINTENANCE_PATRONI_USER` | `patroni-admin` | Patroni 接口账号 | `server/main.go:1187` |
+| `AUTHENTIK_URL` / `AUTHENTIK_RESPONSE_TOKEN` | 空 | 同时配且 HTTPS 才启用 SSO 停用 | `server/main.go:1147` |
+| `AUTHENTIK_PROTECTED` | 空 | 永不自动停用的用户名 | `server/main.go:1159` |
+| `AUTHENTIK_ASSET` | 空 | 运行 Authentik 的资产主机名，SSO 登录事件挂其名下 | `server/main.go:1164` |
+| `MAINTENANCE_WINDOW` | 空 | 夜间维护窗口 `HH:MM-HH:MM`，空不启用 | `server/main.go:1180` |
+| `MAINTENANCE_TZ` | `Asia/Shanghai` | 维护时区 | `server/main.go:1199` |
+| `MAINTENANCE_EXCLUDE` | 空 | 永不维护的主机名 | `server/main.go:1203` |
+| `PATRONI_RESTAPI_PASSWORD` | 空 | 配了才在重启平台节点前交接数据库主节点 | `server/main.go:1187` |
+| `MAINTENANCE_PATRONI_USER` | `patroni-admin` | Patroni 接口账号 | `server/main.go:1188` |
 | `SELFWATCH_PATRONI_URL` | 空 | 配了才比对 Patroni 动态配置 | `server/main.go:228` |
 
 ## 6. 夜间维护（maintenance）
 
-`MAINTENANCE_WINDOW` 非空且 `RESPONSE_ENABLED=true` 才启动（`server/main.go:1176`），单活每分钟一轮（`server/internal/maintenance/maintenance.go:180`）。只下发三条写死的脚本：`upgradeScript`（`unattended-upgrade` + 读 boot_id + 记运行中容器）、`rebootCommand`（20 秒后 systemd 定时重启）、`bootIDCommand`（报 boot_id 并照名单 `docker start` 拉回容器），见 `server/internal/maintenance/maintenance.go:42`、`server/internal/maintenance/maintenance.go:50`、`server/internal/maintenance/maintenance.go:54`。因无外部输入，直接走 `Hub.IssueExec`（`server/internal/maintenance/maintenance.go:431`），不经命令闸门 AI 审计。
+`MAINTENANCE_WINDOW` 非空且 `RESPONSE_ENABLED=true` 才启动（`server/main.go:1177`），单活每分钟一轮（`server/internal/maintenance/maintenance.go:180`）。只下发三条写死的脚本：`upgradeScript`（`unattended-upgrade` + 读 boot_id + 记运行中容器）、`rebootCommand`（20 秒后 systemd 定时重启）、`bootIDCommand`（报 boot_id 并照名单 `docker start` 拉回容器），见 `server/internal/maintenance/maintenance.go:42`、`server/internal/maintenance/maintenance.go:50`、`server/internal/maintenance/maintenance.go:54`。因无外部输入，直接走 `Hub.IssueExec`（`server/internal/maintenance/maintenance.go:431`），不经命令闸门 AI 审计。
 
 | 规则 | 常量 / 实现 |
 |---|---|

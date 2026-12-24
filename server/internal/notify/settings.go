@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -17,9 +18,6 @@ const settingKey = "notify"
 // sinceKey 通知启用的时刻，见 since
 const sinceKey = "notify.since"
 
-// burstsKey 同规则节流的窗口与攒下的消息，见 Notifier.bursts
-const burstsKey = "notify.bursts"
-
 // Target 推送目标。
 type Target struct {
 	URL string `json:"url"`
@@ -34,6 +32,7 @@ type Target struct {
 // Settings 推送目标以控制台保存的为准，从没保存过时用环境变量给的 Default。
 type Settings struct {
 	DB      *ent.Client
+	SQL     *sql.DB
 	Default Target
 
 	mu   sync.Mutex
@@ -116,36 +115,7 @@ func (s *Settings) since(ctx context.Context) (time.Time, error) {
 
 // clearEnabled 通知停用：再启用时重新起算，停用前攒下的与停用期间的事件都不补发
 func (s *Settings) clearEnabled(ctx context.Context) error {
-	_, err := s.DB.Setting.Delete().Where(setting.IDIn(sinceKey, burstsKey)).Exec(ctx)
-	return err
-}
-
-// loadBursts 读出节流状态。读库失败报错，本轮不推；内容损坏只能从头算，不能让通知一直停着
-func (s *Settings) loadBursts(ctx context.Context) (map[string]*burst, error) {
-	row, err := s.DB.Setting.Get(ctx, burstsKey)
-	if ent.IsNotFound(err) {
-		return map[string]*burst{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out map[string]*burst
-	if err := json.Unmarshal(row.Value, &out); err != nil || out == nil {
-		slog.Error("通知节流状态损坏，从头算", "err", err)
-		return map[string]*burst{}, nil
-	}
-	return out, nil
-}
-
-func (s *Settings) saveBursts(ctx context.Context, bursts map[string]*burst) error {
-	value, err := json.Marshal(bursts)
-	if err != nil {
-		return err
-	}
-	n, err := s.DB.Setting.Update().Where(setting.IDEQ(burstsKey)).SetValue(value).Save(ctx)
-	if err == nil && n == 0 {
-		err = s.DB.Setting.Create().SetID(burstsKey).SetValue(value).Exec(ctx)
-	}
+	_, err := s.DB.Setting.Delete().Where(setting.IDIn(sinceKey, dailyKey, "notify-severe-benign", "notify-questions", "notify.bursts")).Exec(ctx)
 	return err
 }
 
@@ -164,6 +134,9 @@ func (s *Settings) Save(ctx context.Context, t Target) error {
 		st := s.state(ctx)
 		st.ConsecutiveFailures, st.LastError = 0, ""
 		s.saveState(ctx, st)
+		if s.SQL != nil {
+			_, err = s.SQL.ExecContext(ctx, `UPDATE settings SET value=value #- '{Health,consecutiveFailures}' #- '{Health,lastError}' WHERE id=$1`, dailyKey)
+		}
 	}
 	return err
 }

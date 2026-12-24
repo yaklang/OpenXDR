@@ -239,7 +239,7 @@ func TestRecoveredInterruptedRunUpdatesSessionIDBeforeRetry(t *testing.T) {
 			stub.mu.Unlock()
 			return errors.New("模拟失败")
 		}),
-		Notify: func(context.Context, string, string, string) error {
+		Later: func(context.Context, string, string, string) error {
 			notified++
 			return nil
 		},

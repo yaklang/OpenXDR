@@ -15,7 +15,7 @@ import (
 	"openxdr/server/internal/testdb"
 )
 
-func TestSweepUsesDurableReviewPolicyBothDirections(t *testing.T) {
+func TestReviewNeededDoesNotOverrideInstant(t *testing.T) {
 	ctx, db := testdb.New(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	var sent []string
@@ -38,12 +38,16 @@ func TestSweepUsesDurableReviewPolicyBothDirections(t *testing.T) {
 	if !db.Incident.Query().Where(incident.IDEQ(orphan.ID), review.Needed()).ExistX(ctx) || db.Incident.Query().Where(incident.IDEQ(owned.ID), review.Needed()).ExistX(ctx) {
 		t.Fatal("测试负责人状态未建立")
 	}
-	// 旧纯函数会静默 benign、推送缺证；数据库口径必须能双向覆盖，而非只减少通知。
+	// 两者均不需要即时推送，日报只列需要人工复核的前者。
 	if err := n.sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(sent) != 1 || sent[0] != orphan.ID.String() {
-		t.Fatalf("通知未遵从持久责任口径: %v", sent)
+	if len(sent) != 0 {
+		t.Fatalf("不应即时推送: %v", sent)
+	}
+	_, listed, err := n.dailyMessage(ctx, n.Settings.Default, daily{At: now.AddDate(0, 0, -1)}, now)
+	if err != nil || len(listed) != 1 || listed[0] != "i:"+orphan.ID.String() {
+		t.Fatal("日报口径不符", err, listed)
 	}
 	if db.Incident.GetX(ctx, orphan.ID).NotifiedAt == nil || db.Incident.GetX(ctx, owned.ID).NotifiedAt == nil {
 		t.Fatal("推送与静默均应完成本轮通知标记")

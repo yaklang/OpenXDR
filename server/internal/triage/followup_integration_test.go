@@ -50,6 +50,22 @@ func TestFollowupKeepsEvidenceArrivingDuringInference(t *testing.T) {
 	}
 }
 
+// 追问改判得更严重才清推送标记
+func TestFollowupRearmsNotification(t *testing.T) {
+	ctx, db := testdb.New(t)
+	for prev, rearm := range map[string]bool{"benign": true, "suspicious": false, "malicious": false} {
+		inc := db.Incident.Create().SetStatus("triaged").SetTitle("追问").SetGraph([]byte("{}")).
+			SetAiVerdict([]byte(`{"verdict":"` + prev + `"}`)).SetTriagedAt(time.Now().Add(-time.Hour)).SetNotifiedAt(time.Now()).SaveX(ctx)
+		e := &Engine{DB: db, Runtime: followupRuntime(t, func() {})}
+		if _, err := e.FollowupIncident(ctx, inc.ID, "", "请复核来源", "analyst", false); err != nil {
+			t.Fatal(err)
+		}
+		if got := db.Incident.GetX(ctx, inc.ID); (got.NotifiedAt == nil) != rearm {
+			t.Errorf("%s→suspicious：推送标记=%v，应清标记=%v", prev, got.NotifiedAt, rearm)
+		}
+	}
+}
+
 func TestConcurrentVerdictKeepsFirstCommit(t *testing.T) {
 	for _, path := range []string{"triage", "followup"} {
 		t.Run(path, func(t *testing.T) {

@@ -131,6 +131,13 @@ func TestCompletionGateBounceAndFailClosedDowngrade(t *testing.T) {
 		if verdictLabel(json.RawMessage(ans)) != "suspicious" {
 			t.Fatalf("连续两次门控不通过应 fail-closed 降级为 suspicious，实际: %s", ans)
 		}
+		var meta struct {
+			From   string `json:"downgraded_from"`
+			Reason string `json:"downgrade_reason"`
+		}
+		if json.Unmarshal([]byte(ans), &meta) != nil || meta.From != "malicious" || meta.Reason != "证据缺口严重" {
+			t.Fatalf("应写明原判与原因: %s", ans)
+		}
 		if !strings.Contains(ans, "出厂证据门控自动降级") {
 			t.Fatalf("降级摘要缺少门控说明: %s", ans)
 		}

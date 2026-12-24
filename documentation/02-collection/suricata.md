@@ -12,13 +12,13 @@ OpenXDR 接收外部 Suricata 已产生的 EVE `alert` 事件，经独立集成 
 | 认证 | `Authorization: Bearer oxi_...` 集成 Token，需 `suricata:write`（`server/internal/integration/service.go:173-239`） |
 | 报文 | 每次一个完整 JSON 对象（单条 EVE `alert`），上限 256 KiB（`server/internal/suricata/http.go:11-20`） |
 | 事件 | `source=suricata`、`class_uid=2004`；规则 ID `suricata:<gid>:<sid>`（`server/internal/ingest/suricata.go:30`、`server/internal/suricata/eve.go:120`） |
-| 平台闸门 | 控制台启用集成并签发有效 Token；未配 `HOST_CREDENTIAL_KEY` 时整个集成 API 返回 503（`server/internal/integration/service.go:169-172`、`server/main.go:1529-1536`） |
+| 平台闸门 | 控制台启用集成并签发有效 Token；未配 `HOST_CREDENTIAL_KEY` 时整个集成 API 返回 503（`server/internal/integration/service.go:169-172`、`server/main.go:1531-1538`） |
 | 异步语义 | 202 仅表示已进入持久事件队列，不表示已落库、已出告警或已完成研判（`server/internal/suricata/http.go:27-32`） |
 | 不做什么 | 不执行/同步 Suricata 规则；只收 `event_type=alert`（DNS、HTTP、flow 等独立事件不导入，避免与 sensor 重复）；不据单条签名直接阻断（`server/internal/suricata/eve.go:60-62`） |
 
 ## 2. 配置
 
-接入走[外部系统集成 API](../deployment.md#外部系统集成-api)，没有 Suricata 专属环境变量。前提是已配置 `HOST_CREDENTIAL_KEY`（base64 编码 32 字节密钥，`server/internal/hostimport/vault.go:51-57`）；`publicMux` 用它经 HKDF 派生游标密钥 `openxdr/integration-cursor/v1`，密钥格式无效则启动即退出，未配置则集成 API 返回 503（`server/main.go:1529-1559`、`server/internal/hostimport/vault.go:42-49`）。
+接入走[外部系统集成 API](../deployment.md#外部系统集成-api)，没有 Suricata 专属环境变量。前提是已配置 `HOST_CREDENTIAL_KEY`（base64 编码 32 字节密钥，`server/internal/hostimport/vault.go:51-57`）；`publicMux` 用它经 HKDF 派生游标密钥 `openxdr/integration-cursor/v1`，密钥格式无效则启动即退出，未配置则集成 API 返回 503（`server/main.go:1531-1561`、`server/internal/hostimport/vault.go:42-49`）。
 
 1. 全局管理员在控制台「系统集成」创建并启用集成（`/api/system-integrations`，仅 `admin` 可管理，`server/internal/api/integrations.go:371-380`）。
 2. scopes 勾选「Suricata 告警写入」（`suricata:write`），授权组**恰好一个**；保存时含 `suricata:write` 或 `flows:write` 而组数不为 1 直接 400（`server/internal/api/integrations.go:179-183`）。运行时授权组数不为 1 也回 403（`server/internal/integration/service.go:283-285`）。
@@ -55,7 +55,7 @@ Suricata EVE alert
                   └─ Sigma/情报 + 外部命中 → 抑制 → 去重 upsertAlert → 关联 → 研判
 ```
 
-- 回调在 `publicMux` 装配：`integrationAPI.Suricata` 直接 `events.Publish(ctx, ingest.SuricataEnvelope(origin, event))`（`server/main.go:1537-1558`），成功才回 202；队列发布失败回 503（`server/internal/suricata/http.go:27-31`）。
+- 回调在 `publicMux` 装配：`integrationAPI.Suricata` 直接 `events.Publish(ctx, ingest.SuricataEnvelope(origin, event))`（`server/main.go:1539-1560`），成功才回 202；队列发布失败回 503（`server/internal/suricata/http.go:27-31`）。
 - `Origin` 只由服务端设置（`Observer`=集成 ID、`GroupID`=唯一授权组、`Received`=Accept 时刻 UTC），EVE 报文内的同名身份字段、`asset_id`、进程 GUID、平台指令标记一律不采信（`server/internal/suricata/eve.go:18-24`、`server/internal/ingest/suricata.go:17-27`）。
 - 信封 `Envelope` 新增 `Suricata *Origin` 字段；`source=suricata` 必须携带完整来源（GroupID 非空、Observer 非空、Received 非零），非 Suricata 事件不得携带（`server/internal/ingest/envelope.go:36`、`:48-53`）。
 - `SuricataEnvelope`（`server/internal/ingest/suricata.go:19-34`）：
@@ -84,7 +84,7 @@ EVE 校验与映射集中在 `suricata.Parse`（`server/internal/suricata/eve.go
 
 - `raw.suricata` 保留完整 EVE JSON（`UseNumber` 重编码，键按 Go map 序列化排序，不承诺字节级原样；`e.Raw` 写入 `raw.suricata` 后入库为 jsonb，`server/internal/ingest/suricata.go:26`、`server/internal/ingest/processor.go:249-254`）。
 - 告警规则 ID 为 `suricata:<gid>:<signature_id>`（`server/internal/suricata/eve.go:120`）；`rev` 保留在 `raw.suricata` 与告警 `detail` 中：`<signature>（Suricata gid=.. sid=.. rev=..）`（`server/internal/ingest/suricata.go:57`）。
-- 告警标题：关联时 `alertTitle` 对 `suricata:` 规则直接取 `detail`（`server/internal/correlate/suricata.go:26-31`），incident 标题为 `detail @ 主机名` 或 `detail @ unknown`（`server/internal/correlate/engine.go:382-390`）；REST 告警列表在规则目录无标题时也回退 `detail`（`server/internal/api/api.go:358-362`）；研判上下文用规则 ID 并在明细下输出「依据：detail」（`server/internal/triage/engine.go:944-960`、`:989-996`）。
+- 告警标题：关联时 `alertTitle` 对 `suricata:` 规则直接取 `detail`（`server/internal/correlate/suricata.go:26-31`），incident 标题为 `detail @ 主机名` 或 `detail @ unknown`（`server/internal/correlate/engine.go:382-390`）；REST 告警列表在规则目录无标题时也回退 `detail`（`server/internal/api/api.go:358-362`）；研判上下文用规则 ID 并在明细下输出「依据：detail」（`server/internal/triage/engine.go:1015-1031`、`:1055-1062`）。
 
 ## 6. 资产归属与未知归属
 
@@ -120,7 +120,7 @@ EVE 校验与映射集中在 `suricata.Parse`（`server/internal/suricata/eve.go
 - **抑制**：命中 `hit.RuleID = suricata:<gid>:<sid>` 后查 `p.Suppress.SuppressedWithLineage`（`server/internal/ingest/processor.go:348-351`、`server/internal/suppress/store.go:156-158`）；命中则跳过建告警，但事件仍落库（`server/internal/ingest/suricata_integration_test.go:74-76`）。`class_uid=2004` 无进程血缘（`HasLineage` 仅 1007/1001，`server/internal/suppress/lineage.go:32-36`）；抑制条件可匹配信封 raw 字段（如 `dst_endpoint.ip`，测试 `:66`）或 `metadata.suricata_scope`。资产级抑制要求告警已归属该资产（`server/internal/suppress/store.go:194-196`），未归属告警只命中全局（asset 为空）抑制。内置良性链的闸门要求规则在 Sigma 目录中（`server/internal/suppress/builtin.go:113-131`），`suricata:` 规则不在目录中，因此**需人工/条件抑制**才能压制；撤销抑制后恢复告警并复用既有去重窗口（测试 `:77-85`）。命中计数在内存累计后 `Flush` 回写（`server/internal/suppress/store.go:214-245`）。
 - **情报**：`intel.Detections` 将基础命中与 `p.Intel.Match(raw, ts)` 合并，外部 Suricata 命中作为附加 hit 追加（`server/internal/ingest/processor.go:320-328`）。情报遍历信封 raw 中键为 `ip`、`hostname`/`sni`、哈希字段的字符串（`server/internal/intel/store.go:296-327`）：`src_endpoint.ip`、`dst_endpoint.ip`、EVE 中 `alert.source.ip`/`target.ip`、HTTP/TLS 上下文等均可能命中，产生独立 `intel:<kind>:<value>` 告警。
 - **Sigma / 时序 / 已知来源**：Sigma 按 `class_uid=2004` 与资产 OS 求值（`server/internal/ingest/processor.go:296-303`；`rules/` 当前未见到面向 2004 的规则，自定义规则可覆盖）；时序观察同样按候选规则运行（`:304-315`）。平台指令/已知自动化/容器健康检查只对 `source=agent` 事件计算（`server/internal/ingest/processor.go:335-340`），Suricata 告警 `command_id` 为空，测试 `server/internal/ingest/suricata_integration_test.go:59`。
-- **关联与研判**：`suricataHit` 产出的每条信封分别走 `store`（`server/internal/ingest/processor.go:147-163`），告警进入 `correlate`（时间窗 `CORRELATE_WINDOW_MINUTES` 默认 30 分钟，`server/main.go:567`）与 `triage`；研判上下文含规则 ID、detail（含 `rev`）、原始证据（测试 `server/internal/triage/suricata_integration_test.go:15-42`）。未知资产告警不参与自动响应（`containment` 仅取 `AssetIDNotNil`，`server/internal/containment/containment.go:574-583`），研判时跳过资产级 facts/memories（`server/internal/triage/engine.go:1162-1181`、`:1201-1209`）。
+- **关联与研判**：`suricataHit` 产出的每条信封分别走 `store`（`server/internal/ingest/processor.go:147-163`），告警进入 `correlate`（时间窗 `CORRELATE_WINDOW_MINUTES` 默认 30 分钟，`server/main.go:567`）与 `triage`；研判上下文含规则 ID、detail（含 `rev`）、原始证据（测试 `server/internal/triage/suricata_integration_test.go:15-42`）。未知资产告警不参与自动响应（`containment` 仅取 `AssetIDNotNil`，`server/internal/containment/containment.go:574-583`），研判时跳过资产级 facts/memories（`server/internal/triage/engine.go:1233-1252`、`:1300-1303`）。
 
 ## 8. 导入与转发（cmd/suricata-import）
 

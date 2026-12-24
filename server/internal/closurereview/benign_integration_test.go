@@ -381,3 +381,44 @@ func TestBenignGroupsIdenticalEvents(t *testing.T) {
 		t.Fatalf("应归并成两组：夹具原有一条 + 新增的一组，%d %d %+v", len(m.Events), len(m.Alerts), m.Benign.Groups)
 	}
 }
+
+// 事件体里自称的登录只有 agent 上报的才算：其他来源对不上任何钥匙、通道与意图，审计员拿不到依据，不能据此良性结案
+func TestBenignForeignLoginNoBasis(t *testing.T) {
+	const fp = "SHA256:mtwVQQEIr75wGTFfVAuMn6y/LsfD5ULsqChRXqfXqJY"
+	for _, tc := range []struct {
+		source string
+		want   bool
+	}{{"agent", true}, {"syslog", false}, {"sensor", false}} {
+		t.Run(tc.source, func(t *testing.T) {
+			f := setupBenign(t)
+			ts := f.db.Event.GetX(f.ctx, f.ev.ID).Ts
+			raw, _ := json.Marshal(map[string]any{"activity_id": 1, "process": map[string]any{"cmd_line": benignCmd, "pid": 42},
+				"login_session": map[string]any{"user": "ops", "src_ip": "10.0.0.9", "auth_method": "publickey", "key_fp": fp}})
+			f.db.Event.UpdateOneID(f.ev.ID).SetSource(tc.source).SetRaw(raw).ExecX(f.ctx)
+			f.db.Fact.Create().SetKind("key").SetSubject(fp).SetContent("KEY_FACT").SetCreatedBy("admin").ExecX(f.ctx)
+			f.db.Fact.Create().SetKind("channel").SetSubject("10.0.0.0/24").SetContent("CHANNEL_FACT").SetCreatedBy("admin").ExecX(f.ctx)
+			f.db.Intent.Create().SetCreatedAt(ts).SetCreatedBy("INTENT_OWNER").SetKeyFingerprint(fp).SetSourceAddr("10.0.0.9").
+				SetAssetIds([]uuid.UUID{f.asset.ID}).SetCategory("deploy").SetStartsAt(ts.Add(-time.Hour)).SetExpiresAt(ts.Add(time.Hour)).ExecX(f.ctx)
+			// 模拟只凭登录归属放行的审计员：材料里有任一依据就批准
+			f.r.Judge = func(_ context.Context, _, material string) (Decision, error) {
+				f.calls++
+				basis := false
+				for _, mark := range []string{"KEY_FACT", "CHANNEL_FACT", "INTENT_OWNER"} {
+					got := strings.Contains(material, mark)
+					if got != tc.want {
+						t.Errorf("审计材料里 %s 出现与否应为 %v", mark, tc.want)
+					}
+					basis = basis || got
+				}
+				if !basis {
+					return Decision{Reason: "没有可引用的钥匙、通道或意图"}, nil
+				}
+				return benignApproval(f.ev.ID, benignCmd), nil
+			}
+			ok, err := f.r.Review(f.ctx, f.inc.ID)
+			if err != nil || f.calls != 1 || ok != tc.want {
+				t.Fatalf("结案应为 %v：%v %v，送审 %d 次", tc.want, ok, err, f.calls)
+			}
+		})
+	}
+}
