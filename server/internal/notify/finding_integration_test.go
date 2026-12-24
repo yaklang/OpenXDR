@@ -591,8 +591,8 @@ func TestFindingNoticeThinPoolPressureNotifyAndConstraints(t *testing.T) {
 		{"below_threshold_output", func(fix findingNoticeFixture) {
 			fix.db.Command.UpdateOneID(fix.cmd.ID).SetStdout("  twi-aotz-- 84.99 6.90\n").ExecX(fix.ctx)
 		}},
-		{"health_bit_abnormal", func(fix findingNoticeFixture) {
-			fix.db.Command.UpdateOneID(fix.cmd.ID).SetStdout("  twi-aotzD- 88.00 6.90\n").ExecX(fix.ctx)
+		{"health_bit_failed_rejected", func(fix findingNoticeFixture) {
+			fix.db.Command.UpdateOneID(fix.cmd.ID).SetStdout("  twi-aotzF- 88.00 6.90\n").ExecX(fix.ctx)
 		}},
 		{"injected_pool_target", func(fix findingNoticeFixture) {
 			w := fix.work(t)

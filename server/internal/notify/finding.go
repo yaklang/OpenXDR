@@ -194,7 +194,11 @@ func (n *Notifier) findingRiskReceipt(ctx context.Context, f *ent.Finding, w *fi
 				if err != nil || !reading.Pressure {
 					return "", false, nil
 				}
-				detail = fmt.Sprintf("LVM thin 池 %s 持续容量压力（数据 %s%%，元数据 %s%%）", w.RiskTarget.Pool, reading.DataPercent, reading.MetadataPercent)
+				if note := reading.HealthNote(); note != "" {
+					detail = fmt.Sprintf("LVM thin 池 %s 持续容量压力（%s，数据 %s%%，元数据 %s%%）", w.RiskTarget.Pool, note, reading.DataPercent, reading.MetadataPercent)
+				} else {
+					detail = fmt.Sprintf("LVM thin 池 %s 持续容量压力（数据 %s%%，元数据 %s%%）", w.RiskTarget.Pool, reading.DataPercent, reading.MetadataPercent)
+				}
 			}
 			matched = true
 		}

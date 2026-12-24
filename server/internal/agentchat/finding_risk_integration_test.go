@@ -257,8 +257,14 @@ func TestFindingRiskThinPoolReceiptsAndTargetInjection(t *testing.T) {
 		{"thin_volume_rejected", func(db *ent.Client, _ *ent.AgentSession, _ *ent.Finding, c *ent.Command) {
 			db.Command.UpdateOneID(c.ID).SetStdout("  Vwi-aotz-- 95.92        \n").ExecX(t.Context())
 		}, "", true},
-		{"health_bit_abnormal_rejected", func(db *ent.Client, _ *ent.AgentSession, _ *ent.Finding, c *ent.Command) {
+		{"health_D_pressure_below_85", func(db *ent.Client, _ *ent.AgentSession, _ *ent.Finding, c *ent.Command) {
 			db.Command.UpdateOneID(c.ID).SetStdout("  twi-aotzD- 20.00 10.00\n").ExecX(t.Context())
+		}, "thin_pool_pressure", false},
+		{"health_M_pressure_below_85", func(db *ent.Client, _ *ent.AgentSession, _ *ent.Finding, c *ent.Command) {
+			db.Command.UpdateOneID(c.ID).SetStdout("  twi-aotzM- 20.00 10.00\n").ExecX(t.Context())
+		}, "thin_pool_pressure", false},
+		{"health_F_rejected", func(db *ent.Client, _ *ent.AgentSession, _ *ent.Finding, c *ent.Command) {
+			db.Command.UpdateOneID(c.ID).SetStdout("  twi-aotzF- 20.00 10.00\n").ExecX(t.Context())
 		}, "", true},
 		{"other_pool_ignored", func(db *ent.Client, _ *ent.AgentSession, _ *ent.Finding, c *ent.Command) {
 			db.Command.UpdateOneID(c.ID).SetCmd("lvs --noheadings -o lv_attr,data_percent,metadata_percent -- pve/other").ExecX(t.Context())
@@ -872,6 +878,84 @@ func TestFindingRiskTargetDuplicatePrevention(t *testing.T) {
 			}
 			if _, err := svc.track(ctx, session, dupArgs); err != nil {
 				t.Fatalf("旧待办结案后应允许新待办绑定同一目标: %v", err)
+			}
+		})
+	}
+}
+
+func TestFindingRiskThinPoolHealthBitDEscalatesAndNotifies(t *testing.T) {
+	const exactCmd = "lvs --noheadings -o lv_attr,data_percent,metadata_percent -- pve/data"
+	for _, tc := range []struct {
+		name     string
+		out      string
+		wantNote string
+		wantPct  []string
+	}{
+		{"out_of_data_D", "  twi-aotzD- 80.00 10.00\n", "数据空间已耗尽", []string{"80.00%", "10.00%"}},
+		{"metadata_ro_M", "  twi-aotzM- 50.00 60.00\n", "元数据异常", []string{"50.00%", "60.00%"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, db := testdb.New(t)
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			g := db.Group.Create().SetName("health-" + tc.name).SaveX(ctx)
+			a := db.Asset.Create().SetHostname("pve-health").SetGroupID(g.ID).SetOs("linux").SaveX(ctx)
+			session := db.AgentSession.Create().SetKind("task").SetInitiator("system").SetModel("test").SetStatus("running").SetGroupID(g.ID).SetCreatedAt(now.Add(-20 * time.Minute)).SaveX(ctx)
+			svc := &Service{
+				DB: db,
+				FindingPlanCapabilitiesTx: func(_ context.Context, _ *ent.Client, _ *ent.AgentSession, _ *ent.Finding, _, _ string, _ bool) (findings.RepairCapabilities, error) {
+					return findings.RepairCapabilities{Status: "policy_required", Reason: "no grant"}, nil
+				},
+			}
+			var sent atomic.Int64
+			captured := make(chan notify.Text, 2)
+			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent.Add(1)
+				var msg notify.Text
+				if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+					t.Error(err)
+				}
+				captured <- msg
+			}))
+			defer hook.Close()
+			settings := &notify.Settings{DB: db, Default: notify.Target{URL: hook.URL, Format: "generic"}}
+			if err := settings.Save(ctx, settings.Default); err != nil {
+				t.Fatal(err)
+			}
+			db.Setting.UpdateOneID("notify").SetUpdatedAt(now.Add(-time.Hour)).ExecX(ctx)
+			notifier := &notify.Notifier{DB: db, Settings: settings, Client: &http.Client{Timeout: time.Second}}
+
+			c1 := db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCmd(exactCmd).SetStatus("succeeded").SetExitCode(0).
+				SetCreatedAt(now.Add(-2 * time.Minute)).SetCompletedAt(now.Add(-90 * time.Second)).SetStdout(tc.out).SaveX(ctx)
+			args1 := json.RawMessage(`{"host":"` + a.ID.String() + `","key":"cap-thin-health","title":"thin 池健康异常","detail":"低于 85% 但健康位异常","severity":"high","status":"open","risk_target":{"kind":"thin_pool","pool":"pve/data"},"evidence_commands":["` + c1.ID.String() + `"]}`)
+			if _, err := svc.track(ctx, session, args1); err != nil {
+				t.Fatalf("首次登记失败: %v", err)
+			}
+			f := db.Finding.Query().OnlyX(ctx)
+			w := readFindingWork(f)
+			if w.RiskKind != "thin_pool_pressure" || w.RiskSince == nil {
+				t.Fatalf("健康位 %s 应直接判为压力: %+v", tc.name, w)
+			}
+			prior := now.Add(-11 * time.Minute)
+			w.RiskSince = &prior
+			w.RiskObservedAt = &prior
+			db.Finding.UpdateOneID(f.ID).SetWork(findings.EncodeWork(w)).ExecX(ctx)
+			c2 := db.Command.Create().SetAssetID(a.ID).SetKind("exec").SetCmd(exactCmd).SetStatus("succeeded").SetExitCode(0).
+				SetCreatedAt(now.Add(-20 * time.Second)).SetCompletedAt(now.Add(-10 * time.Second)).SetStdout(tc.out).SaveX(ctx)
+			args2 := json.RawMessage(`{"host":"` + a.ID.String() + `","key":"cap-thin-health","title":"thin 池健康异常","detail":"持续异常","severity":"high","status":"open","evidence_commands":["` + c2.ID.String() + `"]}`)
+			if _, err := svc.track(ctx, session, args2); err != nil {
+				t.Fatalf("升级登记失败: %v", err)
+			}
+			if err := notifier.SweepFindings(ctx); err != nil {
+				t.Fatalf("SweepFindings 失败: %v", err)
+			}
+			if sent.Load() != 1 {
+				t.Fatalf("应推送 1 条通知，实际 %d", sent.Load())
+			}
+			msg := <-captured
+			for _, want := range append([]string{"pve/data", tc.wantNote}, tc.wantPct...) {
+				if !strings.Contains(msg.Body, want) {
+					t.Fatalf("通知正文缺少 %q: %+v", want, msg)
+				}
 			}
 		})
 	}

@@ -105,7 +105,9 @@ func TestFindingThinPoolRiskParser(t *testing.T) {
 		{"recovered_84_99", "  twi-aotz-- 84.99 84.99\n", "thin_pool_ok", false},
 		{"thin_volume_rejected", "  Vwi-aotz-- 95.92        \n", "", true},
 		{"inactive_rejected", "  twi---tz-- 85.75 6.90\n", "", true},
-		{"health_abnormal_rejected", "  twi-aotzD- 20.00 10.00\n", "", true},
+		{"health_D_pressure_below_85", "  twi-aotzD- 20.00 10.00\n", "thin_pool_pressure", false},
+		{"health_M_pressure_below_85", "  twi-aotzM- 20.00 10.00\n", "thin_pool_pressure", false},
+		{"health_F_rejected", "  twi-aotzF- 20.00 10.00\n", "", true},
 		{"over_100_rejected", "  twi-aotz-- 100.01 6.90\n", "", true},
 		{"two_lines_rejected", "  twi-aotz-- 85.75 6.90\n  twi-aotz-- 10.00 2.00\n", "", true},
 	} {

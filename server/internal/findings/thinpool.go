@@ -18,7 +18,21 @@ const ThinPoolPressureThreshold = 85
 type ThinPoolReading struct {
 	DataPercent     string
 	MetadataPercent string
-	Pressure        bool
+	// Health 为 lvs(8) lv_attr 第 9 位健康状态：'-' 正常，'D' 数据空间已耗尽（Out of Data space），'M' 元数据只读（Metadata read only）。
+	Health   byte
+	Pressure bool
+}
+
+// HealthNote 返回 thin 池异常健康状态位的说明文案；正常（'-'）返回空串。
+func (r ThinPoolReading) HealthNote() string {
+	switch r.Health {
+	case 'D':
+		return "数据空间已耗尽"
+	case 'M':
+		return "元数据异常（只读）"
+	default:
+		return ""
+	}
 }
 
 // ValidThinPool 校验 LVM thin 池的精确 VG/LV 标识（复用 commandgate 单一实现）。
@@ -32,7 +46,9 @@ func ThinPoolProbeCommand(target string) (string, bool) {
 }
 
 // ParseThinPoolProbe 严格解析固定命令 `lvs --noheadings -o lv_attr,data_percent,metadata_percent -- <VG>/<LV>` 的完整输出：
-// 必须恰好一行三列；第一列 10 位属性首字符为 t（thin pool）、第 5 位为 a（活动）、第 9 位健康状态必须为 -（异常健康位显式报错拒绝，不当成正常）；
+// 必须恰好一行三列；第一列 10 位属性首字符为 t（thin pool）、第 5 位为 a（活动）；
+// 第 9 位健康状态（lvs(8) Volume Health）为 '-' 时按百分比判定，为 'D'（数据空间耗尽）或 'M'（元数据只读）时直接判为压力（百分比仍须合法），
+// 其余值（如 'F' 失败、'X' 未知、'p' 缺失）显式报错拒绝，不当成正常；
 // 第二、三列分别为 0–100 的十进制百分比，用精确十进制比较判定是否 ≥85%，不先取整。
 func ParseThinPoolProbe(out string) (ThinPoolReading, error) {
 	bad := errors.New("thin 池探针输出格式、对象类型或百分比无效")
@@ -62,8 +78,11 @@ func ParseThinPoolProbe(out string) (ThinPoolReading, error) {
 	if attr[0] != 't' || attr[4] != 'a' {
 		return ThinPoolReading{}, bad
 	}
-	if attr[8] != '-' {
-		return ThinPoolReading{}, fmt.Errorf("thin 池探针健康状态位异常（lv_attr=%s，第9位=%c），拒绝按正常格式解析", attr, attr[8])
+	health := attr[8]
+	switch health {
+	case '-', 'D', 'M':
+	default:
+		return ThinPoolReading{}, fmt.Errorf("thin 池探针健康状态位异常（lv_attr=%s，第9位=%c），拒绝按正常格式解析", attr, health)
 	}
 	dataWhole, ok := parseDecimalPercentWhole(fields[1])
 	if !ok {
@@ -74,10 +93,12 @@ func ParseThinPoolProbe(out string) (ThinPoolReading, error) {
 		return ThinPoolReading{}, bad
 	}
 	// 阈值为整数 85：对任意非负十进制数 whole.frac，whole.frac >= 85 当且仅当 whole >= 85，避免浮点误差与提前取整。
+	// D（数据空间已耗尽）与 M（元数据只读）直接视作压力，不要求百分比达到 85%。
 	return ThinPoolReading{
 		DataPercent:     fields[1],
 		MetadataPercent: fields[2],
-		Pressure:        dataWhole >= ThinPoolPressureThreshold || metaWhole >= ThinPoolPressureThreshold,
+		Health:          health,
+		Pressure:        health == 'D' || health == 'M' || dataWhole >= ThinPoolPressureThreshold || metaWhole >= ThinPoolPressureThreshold,
 	}, nil
 }
 
