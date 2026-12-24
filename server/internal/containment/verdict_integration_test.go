@@ -480,17 +480,17 @@ func TestProposalApprovedAfterInitialScanIsSkipped(t *testing.T) {
 	f := setup(t)
 	web := f.host(t, "web", "10.66.1.183", nil, "")
 	app := f.host(t, "app", "10.66.1.184", nil, "")
-	al1 := f.alertOn(t, web, "rule-1", 1007, "", `{"dst_endpoint":{"ip":"203.0.113.11"},"connection_info":{"direction":"outbound"}}`)
-	al2 := f.alertOn(t, app, "rule-2", 1007, "", `{"dst_endpoint":{"ip":"203.0.113.12"},"connection_info":{"direction":"outbound"}}`)
-	inc1 := f.incidentWith(t, "malicious", 80, al1)
-	inc2 := f.incidentWith(t, "malicious", 80, al2)
-	f.client.Incident.UpdateOne(inc1).SetTitle("事件一").ExecX(f.ctx)
-	f.client.Incident.UpdateOne(inc2).SetTitle("事件二").ExecX(f.ctx)
-
 	seed := f.verdictEngine()
 	seed.Notify = nil
-	if err := seed.Tick(f.ctx); err != nil {
-		t.Fatal(err)
+	// 分两轮入库：发送按创建时间排序，同一时刻的先后不固定
+	for i, host := range []*ent.Asset{web, app} {
+		al := f.alertOn(t, host, "rule-"+string(rune('1'+i)), 1007, "", `{"dst_endpoint":{"ip":"203.0.113.1`+string(rune('1'+i))+`"},"connection_info":{"direction":"outbound"}}`)
+		inc := f.incidentWith(t, "malicious", 80, al)
+		f.client.Incident.UpdateOne(inc).SetTitle([]string{"事件一", "事件二"}[i]).ExecX(f.ctx)
+		if err := seed.Tick(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(time.Second)
 	}
 	prop2 := f.client.Containment.Query().Where(entcontainment.TargetEQ("203.0.113.12")).OnlyX(f.ctx)
 
