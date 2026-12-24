@@ -206,12 +206,12 @@ TCP :8080 (HTTP_ADDR)
 
 ### 6.2 maintenance：夜间维护（server/internal/maintenance）
 
-配置 `MAINTENANCE_WINDOW`（如 `02:00-05:00`）且 `RESPONSE_ENABLED=true` 才启用（否则告警不启动）；`MAINTENANCE_TZ` 默认 `Asia/Shanghai`，`MAINTENANCE_EXCLUDE` 逗号分隔排除主机（如 PVE 宿主机）；窗口格式或时区无效直接退出启动（`server/main.go:1175-1212`）。单活任务 `maintenance`，每分钟 `Tick`（`server/internal/maintenance/maintenance.go:180-203`）。
+配置 `MAINTENANCE_WINDOW`（如 `02:00-05:00`）且 `RESPONSE_ENABLED=true` 才启用（否则告警不启动）；`MAINTENANCE_TZ` 默认 `Asia/Shanghai`，`MAINTENANCE_EXCLUDE` 逗号分隔排除主机（如 PVE 宿主机）；窗口格式或时区无效直接退出启动（`server/main.go:1176-1213`）。单活任务 `maintenance`，每分钟 `Tick`（`server/internal/maintenance/maintenance.go:180-203`）。
 
 - **流程**：一次只动一台；普通 Linux 资产按主机名依次，全部完成后再轮平台节点（一晚最多一台，且另一台平台节点必须在线，否则今晚不动平台节点）；每台两次维护至少间隔 `minInterval = 20h`；窗口剩余 < `minRemaining = 20min` 不开新主机（`server/internal/maintenance/maintenance.go:59-69`、`:231-266`）。
 - **封闭命令**：只下发本文件写死的三条脚本——`upgradeScript`（unattended-upgrade、报 `BOOT_ID`/`REBOOT_REQUIRED`/`CONTAINERS`、记录 `/var/lib/openxdr/maintenance-running`）、`rebootCommand`（`systemd-run --on-active=20 ... systemctl reboot`）、`bootIDCommand`（报启动 ID，按重启前名单拉起未运行的容器，报 `STARTED`/`CONTAINERS`）（`server/internal/maintenance/maintenance.go:32-57`）。没有外部输入，等同封闭模板，故直接走 `Hub.IssueExec` 签名下发，不经命令闸门 AI 审计（`:9-10`、`:427-434`）。
 - **重启确认**：重启后最长等 `rebootDeadline = 15min`；agent 在线（`last_seen > at+20s`）、`BOOT_ID` 变化、且重启前运行的容器都回来才算完成；超时或容器缺失当晚 `halt` 并通知（`server/internal/maintenance/maintenance.go:64`、`:330-366`、`:407-420`）。在线判定为 `last_seen` 3 分钟内且无 `silent_since`（`:68`、`:239`）。
-- **平台节点交接主库**：配置 `PATRONI_RESTAPI_PASSWORD` 才启用（`MAINTENANCE_PATRONI_USER` 默认 `patroni-admin`，端口 8008）；否则告警「重启平台节点前不会交出数据库主节点」（`server/main.go:1184-1188`）。需重启时先 `handoff`：查本机 Patroni `/patroni` 角色，主节点则找另一台 `RunsServer` 且非主、`/replica` 返回 200 的节点，POST `/switchover`（BasicAuth，显式禁用环境代理防止内网凭据经 `HTTP_PROXY` 外泄，禁止重定向），只有明确拒绝才算失败，超时按成员角色复查，最多等 `switchoverWait = 3min`；切换成功后写审计 `maintenance_switchover`，再等 agent 重连（`reconnectWait = 3min`）才落状态并下发重启（`server/internal/maintenance/patroni.go:18-177`、`server/internal/maintenance/maintenance.go:285-305`、`:311-327`）。
+- **平台节点交接主库**：配置 `PATRONI_RESTAPI_PASSWORD` 才启用（`MAINTENANCE_PATRONI_USER` 默认 `patroni-admin`，端口 8008）；否则告警「重启平台节点前不会交出数据库主节点」（`server/main.go:1185-1189`）。需重启时先 `handoff`：查本机 Patroni `/patroni` 角色，主节点则找另一台 `RunsServer` 且非主、`/replica` 返回 200 的节点，POST `/switchover`（BasicAuth，显式禁用环境代理防止内网凭据经 `HTTP_PROXY` 外泄，禁止重定向），只有明确拒绝才算失败，超时按成员角色复查，最多等 `switchoverWait = 3min`；切换成功后写审计 `maintenance_switchover`，再等 agent 重连（`reconnectWait = 3min`）才落状态并下发重启（`server/internal/maintenance/patroni.go:18-177`、`server/internal/maintenance/maintenance.go:285-305`、`:311-327`）。
 - **状态与防覆盖**：`settings` 表 `maintenance.state` 保存 `{night, halted, core_done, current, done, rev}`；每次写 `rev+1` 且 SQL `WHERE rev = 旧值`，拿着过时状态的执行者写不进去（`errStale`），单活切换或主库切换期间不会互相覆盖（`server/internal/maintenance/maintenance.go:134-158`、`:508-530`）。
 - **审计与通知**：`maintenance_done`、`maintenance_halted`、`maintenance_switchover` 用 `audit.System` 落库；停手时发通知（`server/internal/maintenance/maintenance.go:394-424`）。任务日历通过 `api.Maintenance` 把维护窗口画成底色（`server/internal/api/taskcalendar.go:21-22`、`:120-123`）。
 
@@ -221,7 +221,7 @@ TCP :8080 (HTTP_ADDR)
 
 - **核心资产**：`RunsServer(a)` 一律核心，优先级最高，压过人工指定、区域与 AI 定级（`server/internal/containment/tier.go:25-35`）；监听清单来自 agent，失陷主机可自报核心，但核心只让自己免于隔离，受害方照样封锁它（`:26`）。
 - **核心限制**：核心资产不自动隔离主机/容器/文件、不自动锁定账号、不自动结束进程（只告警或只封锁来源），平台节点互封会切断控制面故跳过（`server/internal/containment/signals.go:143`、`:199`、`:260`、`:341`、`:369`；`server/internal/containment/verdict.go:218-225`）。SSO 账号停用在 Authentik 上，与能否登主机无关，核心资产照样处置（`server/internal/containment/signals.go:192`）。
-- **隔离自保**：`ISOLATION_ALLOW`（隔离时放行地址）未配置时不做主机隔离并告警；同时用于挡住封锁 server 自己（`server/main.go:1626-1642`、`server/internal/containment/containment.go:51`、`server/internal/response/target.go:136-147`）。
+- **隔离自保**：`ISOLATION_ALLOW`（隔离时放行地址）未配置时不做主机隔离并告警；同时用于挡住封锁 server 自己（`server/main.go:1628-1644`、`server/internal/containment/containment.go:51`、`server/internal/response/target.go:136-147`）。
 - **熔断**：`CONTAINMENT_MAX_PER_HOUR`（默认 10）一小时内自动处置上限；一个组同时隔离主机数上限为纳管数的 20%（至少 1 台，`groupIsolationPercent = 20`）；计数在进程锁 + 数据库咨询锁内完成（`server/main.go:985`、`server/internal/containment/containment.go:83-92`、`:97-98`、`:839-867`）。全局默认：`CONTAINMENT_TTL_HOURS=24`、`CONTAINMENT_ENABLED`/`CONTAINMENT_SCOPE` 环境变量锁定值、`AUTO_RESPONSE_ENABLED` 非 `false` 才自动（`server/main.go:965-1006`）。
 
 ## 7. 地址还原、时钟偏斜与凭据脱敏
@@ -263,8 +263,8 @@ TCP :8080 (HTTP_ADDR)
 
 - `HOST_CREDENTIAL_KEY` 必须是 base64 编码的 32 字节密钥（`decodeKey`），否则 `NewVault` 报错；`main.go` 加载失败记录「凭据加密配置无效」并退出启动（`server/internal/hostimport/vault.go:23-39`、`:51-57`、`server/main.go:804-816`）。
 - 加密为 AES-256-GCM：随机 nonce 前置、`binding` 作为 AAD（把密文绑定到记录 ID/字段名，防止密文搬家），明文用完 `clear` 清零（`server/internal/hostimport/vault.go:59-102`）。`Seal`/`Open` 封装 `hostimport.Secret{password, privateKey, passphrase}` JSON；未配置密钥时 `Seal` 报「未配置 HOST_CREDENTIAL_KEY，不能保存凭据」，`Open` 报「凭据不可解密」（`:15-19`、`:60-61`、`:92-100`）。
-- `DeriveKey(key, purpose)` 用 HKDF-SHA256 从同一把主密钥派生 32 字节子密钥，各 HA 节点自然一致，不必另配环境变量（`:41-49`）。当前用途：集成 API 游标签名密钥 `openxdr/integration-cursor/v1`（`server/main.go:1528-1536`）。未配置主密钥时集成 API 返回 503（`server/internal/integration/service.go:168-170`）。
-- 落库加密的调用点：控制台 AI/情报密钥（`setting:ai:<field>`、`setting:ai:provider:<id>`，`server/internal/aiconf/aiconf.go:614-629`、`server/internal/aiconf/providers.go:132`）、主机导入凭据（`server/internal/hostimport/service.go:91`）、集成订阅出站密钥（`integration-subscription:<id>`，`server/internal/api/integrationsubscriptions.go:61`）、变更源只读令牌（`server/internal/changerecords/github.go:96-127`）。未配主密钥时控制台保存密钥被拒（`aiconf.ErrNoVault`，`server/internal/aiconf/aiconf.go:474`），出站投递只维护队列与保留期（`server/main.go:1682-1697`）。
+- `DeriveKey(key, purpose)` 用 HKDF-SHA256 从同一把主密钥派生 32 字节子密钥，各 HA 节点自然一致，不必另配环境变量（`:41-49`）。当前用途：集成 API 游标签名密钥 `openxdr/integration-cursor/v1`（`server/main.go:1530-1538`）。未配置主密钥时集成 API 返回 503（`server/internal/integration/service.go:168-170`）。
+- 落库加密的调用点：控制台 AI/情报密钥（`setting:ai:<field>`、`setting:ai:provider:<id>`，`server/internal/aiconf/aiconf.go:614-629`、`server/internal/aiconf/providers.go:132`）、主机导入凭据（`server/internal/hostimport/service.go:91`）、集成订阅出站密钥（`integration-subscription:<id>`，`server/internal/api/integrationsubscriptions.go:61`）、变更源只读令牌（`server/internal/changerecords/github.go:96-127`）。未配主密钥时控制台保存密钥被拒（`aiconf.ErrNoVault`，`server/internal/aiconf/aiconf.go:474`），出站投递只维护队列与保留期（`server/main.go:1684-1699`）。
 - 部署注意：HA 各节点 `HOST_CREDENTIAL_KEY` 必须一致；丢失后已加密数据无法解密；一行安装脚本自动生成（`deploy/install/install.sh:106`）。
 - **匿名遥测的同意与脱敏边界**：默认关闭，仅 admin 可改（`/api/settings/telemetry`），可随时「撤销并忘记」；开启后 `installSalt` 由 `HOST_CREDENTIAL_KEY`（AES-256-GCM，AAD 绑定 `setting:telemetry:salt`）加密存 `settings` 表（未配置时 `vaultAvailable=false`，不降级明文）；模型名原样上传；结构化字段 HMAC 假名化、文本经 22 条清洗规则 + 发送前自检（不过检整条丢弃），Webhook/密钥/主机名/IP/路径等明文不传；完整边界与载荷见 [匿名使用遥测](telemetry.md)。
 
@@ -275,7 +275,7 @@ TCP :8080 (HTTP_ADDR)
 
 ### 8.3 COMMAND_SIGNING_KEY_FILE 与发布签名
 
-- `commandSigner(enabled)`：`RESPONSE_ENABLED=true` 时必须配置 `COMMAND_SIGNING_KEY_FILE`（`gencerts` 生成的 `command-signing.key`），否则记录错误并退出；未启用响应时配了也加载，让 agent 提前固定公钥；不退回临时密钥（换钥匙等于全网指令失效）（`server/main.go:1699-1716`）。
+- `commandSigner(enabled)`：`RESPONSE_ENABLED=true` 时必须配置 `COMMAND_SIGNING_KEY_FILE`（`gencerts` 生成的 `command-signing.key`），否则记录错误并退出；未启用响应时配了也加载，让 agent 提前固定公钥；不退回临时密钥（换钥匙等于全网指令失效）（`server/main.go:1701-1718`）。
 - 指令签名采用 Ed25519，绑定指令 ID、目标 agent、签发时间与动作参数；审计链密钥也由此私钥派生（`server/internal/response/sign.go:47-66`、`server/internal/auditchain/auditchain.go:39-42`）。详见 [自主响应与响应处置](../05-response/autonomous-response.md)。
 - 安装包发布签名：安装包旁的 `<文件名>.sig` 为十六进制 64 字节 Ed25519 签名（`cmd/signrelease` 生成），server 只透传不校验，校验在 agent 侧（`server/internal/enroll/dist.go:137-153`）。详见 [主机在线接入与 SSH 纳管](../02-collection/enrollment.md)。
 
@@ -290,7 +290,7 @@ TCP :8080 (HTTP_ADDR)
 | 反向解析 PTR | `IPINFO_PTR=true`（默认开，控制台可改） | 对公网地址做 DNS PTR，每轮最多 20 个、单个超时 3s；临时失败 30 分钟后重试 | 缓存同 `IPINFO_TTL_DAYS` | `server/main.go:870`、`server/internal/assetmap/ipinfo.go:37-40`、`:293-309` |
 | 离线 IP 归属库 IPDB | `IPDB_DIR` 目录放 `dbip-asn-lite.mmdb` / `dbip-country-lite.mmdb`（DB-IP Lite，CC BY 4.0）；`cmd/ipdb` 更新校验 | 本地查 ASN/AS 组织/国家，**不向任何外部服务发送地址**；库缺失则不填字段，放入后自动加载；数据当不可信输入，解码失败当没有 | 每轮最多 1000 条写库；库文件替换后下次 `Refresh` 重开，打不开保留旧库 | `server/internal/ipdb/ipdb.go:1-168`、`server/internal/assetmap/ipinfo.go:33-35`、`:414-422`；`server/main.go:902` |
 | 情报订阅 | 内置 Feodo / ET compromised 免密钥默认开启，NetAPI 可选默认关闭；需要密钥的源（如 abuse.ch ThreatFox、URLhaus）由管理员添加自定义订阅，最多 20 个 | 单活任务按周期同步 IOC（IP/域名/哈希）；自定义源地址与认证头以 `HOST_CREDENTIAL_KEY` 加密，接口与审计只出现主机名，出站走系统集成放行清单，禁止重定向，错误信息不带地址；单源下载 ≤ 50 MiB、≤ 10 万条；条目有效期取同步周期 8 倍 | 内置源清单与 severity 见源码；`intel_feeds`/`intel_feed_status`/`intel_custom_feeds` 存设置、状态与自定义源 | `server/internal/intel/feeds.go:73-92`、`:215-260`；`server/internal/intel/feeds_custom.go:80-186`；`server/main.go:544-555` |
-| OSV 漏洞库 | `VULN_OSV_URL` 默认 `https://osv-vulnerabilities.storage.googleapis.com`；`VULN_DIR` 非空时只读离线 zip 不联网 | 按资产实际用到的 Debian/Ubuntu 生态下载 `all.zip`，每天同步一次（每小时检查到期；失败 1 小时后重试）；同一生态整批替换，失败保留旧数据；单个条目 ≤ 8 MiB | 状态存 `settings` 表 `vuln_sync` | `server/internal/vuln/sync.go:25-130`、`:472-485`；`server/main.go:1481-1486` |
+| OSV 漏洞库 | `VULN_OSV_URL` 默认 `https://osv-vulnerabilities.storage.googleapis.com`；`VULN_DIR` 非空时只读离线 zip 不联网 | 按资产实际用到的 Debian/Ubuntu 生态下载 `all.zip`，每天同步一次（每小时检查到期；失败 1 小时后重试）；同一生态整批替换，失败保留旧数据；单个条目 ≤ 8 MiB | 状态存 `settings` 表 `vuln_sync` | `server/internal/vuln/sync.go:25-130`、`:472-485`；`server/main.go:1483-1488` |
 
 ## 10. 安全边界清单
 
@@ -309,7 +309,7 @@ TCP :8080 (HTTP_ADDR)
 - 审计链异步封存：未封存窗口（约 5 秒级）内的改动无法发现；`xdr:audit-tamper` 与 `xdr:control-plane-change` 是合成告警，无端点原始事件，不能据此认定维护授权；`selfwatch` 的 Patroni 差异是两次轮询之间的快照，不代表精确修改时间与发起人（`server/internal/selfwatch/evidence.go:67`）。
 - 审计链依赖 `COMMAND_SIGNING_KEY_FILE` 不变：更换签名私钥会使旧链全量不匹配，需恢复原私钥或重置封存列（`server/internal/auditchain/auditchain.go:195`）。
 - `selfwatch` 的 Patroni 接口只读免口令，仅本机可访问；HA 部署需配置 `SELFWATCH_PATRONI_URL`（`../../docker-compose.ha-node.yml:88`）。
-- `maintenance` 只处理 Linux 资产（`os = linux`），平台节点每晚最多一台；未配 `PATRONI_RESTAPI_PASSWORD` 时不交主库、直接重启会中断数分钟（`server/main.go:1208`）。
+- `maintenance` 只处理 Linux 资产（`os = linux`），平台节点每晚最多一台；未配 `PATRONI_RESTAPI_PASSWORD` 时不交主库、直接重启会中断数分钟（`server/main.go:1209`）。
 - `redact` 只认格式明确的几类凭据，可能漏抹自定义格式口令；`selfwatch` 告警对未知配置键只保留哈希路径。
 - 外部查询：微步只支持公网 IP；VirusTotal 与 OSV 会把公网地址/资产软件生态发到外部，内网部署需确认出口与代理（`NO_PROXY`）；IPDB 为离线库需自行更新。
 - `POST /api/users/{id}/password` 为 admin 重置，无自助改密端点；改密后该用户所有会话立即失效。

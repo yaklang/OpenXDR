@@ -5,6 +5,7 @@ package facts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -102,7 +103,7 @@ func TestIntentOwnershipAndCoverage(t *testing.T) {
 	for _, f := range b.Facts {
 		kinds = append(kinds, f.Kind+":"+f.Content)
 	}
-	if got := strings.Join(kinds, ","); got != "asset_role:WAF,channel:WireGuard 出口,key:凯伊运维钥匙" {
+	if got := strings.Join(kinds, ","); got != "key:凯伊运维钥匙,channel:WireGuard 出口,asset_role:WAF" {
 		t.Fatalf("只取有效、本组、相关的事实：%s", got)
 	}
 	text := Render(b, map[uuid.UUID]string{host.ID: "dd"})
@@ -121,5 +122,86 @@ func TestIntentOwnershipAndCoverage(t *testing.T) {
 	b, _ = Lookup(ctx, db, []uuid.UUID{g.ID}, []uuid.UUID{host.ID}, logins[:1], now)
 	if len(b.Intents) != 1 || !b.Intents[0].Intent.Late {
 		t.Fatalf("提前结束的意图不再覆盖结束之后的登录：%+v", b.Intents)
+	}
+}
+
+// 事实超过条数上限时，先保住与本次登录、本主机对得上的
+func TestLookupKeepsMatchingFactsWithinLimit(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("g").SaveX(ctx)
+	host := db.Asset.Create().SetHostname("web").SetGroupID(g.ID).SaveX(ctx)
+	now := time.Now().UTC().Truncate(time.Second)
+	for range 210 {
+		db.Fact.Create().SetKind("decision").SetSubject("x").SetContent("无关").SetCreatedBy("admin").SetCreatedAt(now.Add(-time.Hour)).ExecX(ctx)
+	}
+	want := map[uuid.UUID]bool{
+		db.Fact.Create().SetKind("key").SetSubject(royal).SetContent("钥匙").SetCreatedBy("admin").SaveX(ctx).ID:                                          true,
+		db.Fact.Create().SetKind("channel").SetSubject("10.0.0.0/24").SetContent("通道").SetCreatedBy("admin").SaveX(ctx).ID:                              true,
+		db.Fact.Create().SetKind("decision").SetSubject("本机").SetAssetID(host.ID).SetGroupID(g.ID).SetContent("本机").SetCreatedBy("admin").SaveX(ctx).ID: true,
+	}
+	b, err := Lookup(ctx, db, []uuid.UUID{g.ID}, []uuid.UUID{host.ID}, []Login{{KeyFP: royal, SrcIP: "10.0.0.9", AssetID: host.ID, At: now}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range b.Facts[:3] {
+		if !want[f.ID] {
+			t.Fatalf("前三条应是对得上的事实，得到 %s %s", f.Kind, f.Subject)
+		}
+	}
+	if len(b.Facts) != 200 || !b.More {
+		t.Fatalf("条数上限应为 200 并标明还有没取的：%d %v", len(b.Facts), b.More)
+	}
+}
+
+// 对不上的通道再多，也不能把主机事实挤出条数上限
+func TestLookupUnmatchedChannelsDoNotCrowdHostFacts(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("g").SaveX(ctx)
+	host := db.Asset.Create().SetHostname("web").SetGroupID(g.ID).SaveX(ctx)
+	now := time.Now().UTC().Truncate(time.Second)
+	for i := range 210 {
+		db.Fact.Create().SetKind("channel").SetSubject(fmt.Sprintf("10.9.%d.0/24", i)).SetContent("别的网段").SetCreatedBy("admin").SetCreatedAt(now.Add(-time.Hour)).ExecX(ctx)
+	}
+	db.Fact.Create().SetKind("channel").SetSubject("10.0.0.0/24").SetContent("通道").SetCreatedBy("admin").ExecX(ctx)
+	db.Fact.Create().SetKind("asset_role").SetAssetID(host.ID).SetGroupID(g.ID).SetContent("角色").SetCreatedBy("admin").ExecX(ctx)
+	b, err := Lookup(ctx, db, []uuid.UUID{g.ID}, []uuid.UUID{host.ID}, []Login{{KeyFP: royal, SrcIP: "10.0.0.9", AssetID: host.ID, At: now}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Facts) != 2 || b.Facts[0].Content != "通道" || b.Facts[1].Content != "角色" || b.More {
+		t.Fatalf("应只有对得上的通道与主机角色：%+v", b.Facts)
+	}
+}
+
+// 登记了适用主机的钥匙与通道，只对那台主机上的登录成立；写进材料时指纹、网段与主机都要有
+func TestLookupHostBoundLoginFacts(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("g").SaveX(ctx)
+	web := db.Asset.Create().SetHostname("web").SetGroupID(g.ID).SaveX(ctx)
+	other := db.Asset.Create().SetHostname("other").SetGroupID(g.ID).SaveX(ctx)
+	now := time.Now().UTC().Truncate(time.Second)
+	db.Fact.Create().SetKind("key").SetSubject(royal).SetAssetID(web.ID).SetContent("钥匙").SetCreatedBy("admin").ExecX(ctx)
+	db.Fact.Create().SetKind("channel").SetSubject("10.0.0.0/24").SetAssetID(web.ID).SetContent("通道").SetCreatedBy("admin").ExecX(ctx)
+	// 两台主机都涉事，登录只发生在其中一台
+	for _, tc := range []struct {
+		on   uuid.UUID
+		want int
+	}{{web.ID, 2}, {other.ID, 0}} {
+		b, err := Lookup(ctx, db, []uuid.UUID{g.ID}, []uuid.UUID{web.ID, other.ID}, []Login{{KeyFP: royal, SrcIP: "10.0.0.9", AssetID: tc.on, At: now}}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b.Facts) != tc.want {
+			t.Fatalf("登录在 %s 时应有 %d 条，得到 %d", tc.on, tc.want, len(b.Facts))
+		}
+		if tc.want == 0 {
+			continue
+		}
+		text := Render(b, map[uuid.UUID]string{web.ID: "web"})
+		for _, want := range []string{"钥匙 " + royal + "（主机 web）", "通道 10.0.0.0/24（主机 web）"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("材料缺少 %q：%s", want, text)
+			}
+		}
 	}
 }

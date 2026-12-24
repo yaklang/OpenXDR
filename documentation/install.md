@@ -73,7 +73,7 @@ curl -fsS https://<地址>/ -o /dev/null -w '%{http_code}\n'   # internal 模式
 curl -fsS https://<地址>/readyz        # 返回 ready；/healthz 返回 ok
 ```
 
-- `/healthz` 恒返回 `ok`；`/readyz` 检查数据库连通与事件队列就绪，未就绪返回 503（`server/main.go:1565-1572`）。
+- `/healthz` 恒返回 `ok`；`/readyz` 检查数据库连通与事件队列就绪，未就绪返回 503（`server/main.go:1567-1574`）。
 - 用 `admin` 与安装打印的口令登录。首次登录看到欢迎页与用户协议；管理员同意后进入四步引导：推理模型、资产组、接入主机、告警通知，每步都能跳过，跳过的步骤记审计（`web/src/welcome/WelcomeFlow.tsx:20`、`web/src/welcome/WelcomeFlow.tsx:254-257`、`web/src/welcome/copy.ts:30`、`server/internal/api/setup.go:124-125`）。
 - 协议版本由 `server/internal/api/setup.go:15` 固定（当前 `2026-10-19`）；同意协议与结束引导只有全局 admin 能做（`server/internal/auth/auth.go:54`），读取对已登录用户开放（`server/internal/api/setup.go:54-76`）。协议同意前，其他账号看到等待页（`web/src/welcome/WelcomeFlow.tsx:331`、`web/src/welcome/copy.ts:53-54`）。
 - 已有资产组或资产的实例（升级上来的）只补同意协议，不再走四步引导（`server/internal/api/setup.go:60-64`、`server/internal/api/setup.go:74`）。
@@ -173,7 +173,7 @@ Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限�
 | 探针抓包状态「不可用」或一直没状态 | `journalctl -u openxdr-sensor` 看原因；常见是网卡名写错或网卡没起来，改 `/etc/systemd/system/openxdr-sensor.service` 的 `SENSOR_IFACE`（`server/internal/enroll/sensor-install.sh:92`）或重新执行安装命令；Windows 看 `openxdr-sensor` 计划任务与 `C:\ProgramData\OpenXDR\sensor.env`（`server/internal/enroll/sensor-install.ps1:68`） |
 | Windows agent 不在线或采集异常 | 看 `C:\ProgramData\OpenXDR\logs\agent.log`（UTC 与 pid，10 MiB 滚动留 5 份，需管理员，`agent/src/log.rs:5-7`）；Linux 用 `journalctl -u openxdr-agent` |
 | Windows agent 自动升级后好几分钟才回来 | 旧版安装脚本每 5 分钟才检查一次进程（`CHANGELOG.md:798-799`）；重新执行安装命令（新脚本为每分钟检查，`server/internal/enroll/install.ps1:81`），或管理员 PowerShell 执行 `$t = Get-ScheduledTask 'OpenXDR Agent'; ($t.Triggers \| ? { $_.Repetition.Interval }).Repetition.Interval = 'PT1M'; Set-ScheduledTask -InputObject $t` |
-| 报告 PDF 下载返回 503「未找到 Chromium」 | server 镜像已内置 chromium、中文字体与 poppler（`server/Dockerfile:36-40`）；自建镜像或裸机运行时安装 Chromium 或用 `CHROMIUM_PATH` 指定路径（默认 `chromium`，`server/main.go:1367`、`server/internal/api/reportrender.go:52-53`）。HTML 预览不受影响 |
+| 报告 PDF 下载返回 503「未找到 Chromium」 | server 镜像已内置 chromium、中文字体与 poppler（`server/Dockerfile:36-40`）；自建镜像或裸机运行时安装 Chromium 或用 `CHROMIUM_PATH` 指定路径（默认 `chromium`，`server/main.go:1368`、`server/internal/api/reportrender.go:52-53`）。HTML 预览不受影响 |
 | 内网推理端点被代理转发或测试连接失败 | 见「AI 模型」第 5 条：设置 `NO_PROXY` 或 `AI_USE_ENV_PROXY=true`；模型端点连通性用控制台「测试连接」核对 |
 | 拉镜像慢或失败 | 给 Docker 配镜像加速或代理；镜像在 `ghcr.io/yaklang/` 下（`deploy/install/RELEASE_NOTES.md:34`） |
 
@@ -201,7 +201,7 @@ DYGK 使用同一份 `.env` 和主启动命令：在 `.env` 设置 `COMPOSE_PROF
 docker compose -f docker-compose.yml -f docker-compose.syslog.yml up -d
 ```
 
-该编排启用 `SYSLOG_ADDR=:5514`（容器以非 root uid 10001 运行，监听不了 1024 以下端口，`server/Dockerfile:40`、`server/Dockerfile:56`），宿主机把 TCP / UDP 514 映射到容器 5514；514 被本机 rsyslog 占用时在 `.env` 设 `SYSLOG_PORT` 改宿主机端口（`deploy/install/docker-compose.syslog.yml:2-11`）。受信转发器用 `.env` 的 `SYSLOG_TRUSTED_RELAYS` 配置（逗号分隔 IP/CIDR，格式不对 server 拒绝启动，`server/main.go:1228-1230`）。升级和日常重建时保持两个 `-f` 参数。旧版默认映射宿主机 1514，升级后把转发设备改指 514，或写 `SYSLOG_PORT=1514` 保持原端口。协议、rsyslog 示例与限制见 [日志接入](deployment.md#日志接入)。
+该编排启用 `SYSLOG_ADDR=:5514`（容器以非 root uid 10001 运行，监听不了 1024 以下端口，`server/Dockerfile:40`、`server/Dockerfile:56`），宿主机把 TCP / UDP 514 映射到容器 5514；514 被本机 rsyslog 占用时在 `.env` 设 `SYSLOG_PORT` 改宿主机端口（`deploy/install/docker-compose.syslog.yml:2-11`）。受信转发器用 `.env` 的 `SYSLOG_TRUSTED_RELAYS` 配置（逗号分隔 IP/CIDR，格式不对 server 拒绝启动，`server/main.go:1229-1231`）。升级和日常重建时保持两个 `-f` 参数。旧版默认映射宿主机 1514，升级后把转发设备改指 514，或写 `SYSLOG_PORT=1514` 保持原端口。协议、rsyslog 示例与限制见 [日志接入](deployment.md#日志接入)。
 
 ## 8. 给 AI agent 的说明
 

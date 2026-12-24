@@ -5,16 +5,19 @@
 package facts
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -224,43 +227,63 @@ type Match struct {
 type Brief struct {
 	Facts   []*ent.Fact
 	Intents []Match
+	More    bool // 对得上的事实超过 maxLookup 条，其余没取
+}
+
+// maxLookup 一次最多取多少条对得上的事实
+const maxLookup = 200
+
+// Applies 事实是否与这些主机、登录对得上。钥匙与通道看登录，登记了适用主机的只对那台主机上的登录成立；
+// 其余看主机，没写主机的只有管理员决定算全局
+func Applies(f *ent.Fact, assets []uuid.UUID, logins []Login) bool {
+	switch f.Kind {
+	case "key", "channel":
+		return slices.ContainsFunc(logins, func(l Login) bool {
+			if f.AssetID != nil && *f.AssetID != l.AssetID {
+				return false
+			}
+			if f.Kind == "key" {
+				return l.KeyFP != "" && f.Subject == l.KeyFP
+			}
+			return Covers(f.Subject, l.SrcIP)
+		})
+	}
+	if f.AssetID == nil {
+		return f.Kind == "decision"
+	}
+	return slices.Contains(assets, *f.AssetID)
 }
 
 // Lookup 找出与这些资产、登录身份相关的有效事实，以及覆盖这些登录的意图。
 // 事实按组裁剪（全局事实对所有组可见）；意图要指纹、来源、主机、时间四项都对上
 func Lookup(ctx context.Context, db *ent.Client, groups, assets []uuid.UUID, logins []Login, now time.Time) (*Brief, error) {
-	var fps, ips []string
+	var fps []string
 	for _, l := range logins {
 		if l.KeyFP != "" && !slices.Contains(fps, l.KeyFP) {
 			fps = append(fps, l.KeyFP)
 		}
-		if l.SrcIP != "" && !slices.Contains(ips, l.SrcIP) {
-			ips = append(ips, l.SrcIP)
-		}
 	}
 	scope := fact.Or(fact.GroupIDIsNil(), fact.GroupIDIn(groups...))
-	related := []predicate.Fact{
+	b := &Brief{}
+	if len(logins) > 0 {
+		// 网段只能取出来逐条比，所以这里不限条数，匹配完再限：先限量会让对不上的通道挤掉主机事实
+		rows, err := db.Fact.Query().Where(Live(now), scope, fact.Or(fact.KindEQ("channel"), fact.And(fact.KindEQ("key"), fact.SubjectIn(fps...)))).
+			Order(ent.Desc(fact.FieldKind), ent.Asc(fact.FieldCreatedAt)).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		b.Facts = slices.DeleteFunc(rows, func(f *ent.Fact) bool { return !Applies(f, assets, logins) })
+	}
+	rows, err := db.Fact.Query().Where(Live(now), scope, fact.Or(
 		fact.And(fact.KindIn("asset_role", "change"), fact.AssetIDIn(assets...)),
 		fact.And(fact.KindEQ("decision"), fact.Or(fact.AssetIDIsNil(), fact.AssetIDIn(assets...))),
-	}
-	if len(fps) > 0 {
-		related = append(related, fact.And(fact.KindEQ("key"), fact.SubjectIn(fps...)))
-	}
-	if len(ips) > 0 {
-		related = append(related, fact.KindEQ("channel"))
-	}
-	rows, err := db.Fact.Query().Where(Live(now), scope, fact.Or(related...)).
-		Order(ent.Asc(fact.FieldKind), ent.Asc(fact.FieldCreatedAt)).Limit(200).All(ctx)
+	)).Order(hostFirst, ent.Asc(fact.FieldKind), ent.Asc(fact.FieldCreatedAt)).Limit(maxLookup + 1).All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	b := &Brief{}
-	for _, f := range rows {
-		if f.Kind == "channel" && !slices.ContainsFunc(ips, func(ip string) bool { return Covers(f.Subject, ip) }) {
-			continue
-		}
-		b.Facts = append(b.Facts, f)
-	}
+	b.Facts = append(b.Facts, rows...)
+	b.More = len(b.Facts) > maxLookup
+	b.Facts = b.Facts[:min(len(b.Facts), maxLookup)]
 	if len(fps) == 0 {
 		return b, nil
 	}
@@ -280,6 +303,40 @@ func Lookup(ctx context.Context, db *ent.Client, groups, assets []uuid.UUID, log
 		}
 	}
 	return b, nil
+}
+
+// hostFirst 写明主机的排在全局决定前面：条数与篇幅都有上限，先截掉的应是最泛的
+func hostFirst(s *sql.Selector) {
+	s.OrderExpr(sql.Expr(s.C(fact.FieldAssetID) + " IS NULL"))
+}
+
+var refPattern = regexp.MustCompile(`\bF-[0-9a-f]{8}\b`)
+
+// RefsIn 文字里出现的事实编号，按出现顺序去重
+func RefsIn(text string) []string {
+	var refs []string
+	for _, ref := range refPattern.FindAllString(text, -1) {
+		if !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
+}
+
+// ByRefs 按编号取当前有效、对这些组可见的事实；不判断它与哪台主机、哪次登录有关
+func ByRefs(ctx context.Context, db *ent.Client, groups []uuid.UUID, refs []string, now time.Time) ([]*ent.Fact, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	suffixes := make([]any, len(refs))
+	for i, ref := range refs {
+		suffixes[i] = strings.TrimPrefix(ref, "F-")
+	}
+	return db.Fact.Query().Where(Live(now), fact.Or(fact.GroupIDIsNil(), fact.GroupIDIn(groups...)), func(s *sql.Selector) {
+		s.Where(sql.P(func(b *sql.Builder) {
+			b.WriteString("right(" + s.C(fact.FieldID) + "::text, 8) IN (").Args(suffixes...).WriteString(")")
+		}))
+	}).Order(ent.Asc(fact.FieldCreatedAt)).All(ctx)
 }
 
 // covering 意图是否覆盖这次登录：指纹、来源、主机、时间（提前结束的到结束为止）
@@ -321,6 +378,28 @@ func Ref(prefix string, id uuid.UUID) string {
 
 var kindNames = map[string]string{"key": "钥匙", "channel": "通道", "asset_role": "资产角色", "decision": "管理员决定", "change": "已授权变更"}
 
+// Line 一条事实在材料里的写法
+func Line(f *ent.Fact, hostnames map[uuid.UUID]string) string {
+	subject := f.Subject
+	if f.AssetID != nil {
+		host := cmp.Or(hostnames[*f.AssetID], f.AssetID.String())
+		if subject == "" {
+			subject = host
+		} else {
+			subject += "（主机 " + host + "）"
+		}
+	}
+	holder := ""
+	if f.Holder != "" {
+		holder = "，持有人 " + f.Holder
+	}
+	shared := ""
+	if f.Kind == "key" && f.Shared {
+		shared = "（共享钥匙）"
+	}
+	return fmt.Sprintf("- [%s] %s %s%s%s：%s\n", Ref("F", f.ID), kindNames[f.Kind], subject, shared, holder, f.Content)
+}
+
 // Render 写进研判上下文的一节；没有可引用的就不写
 func Render(b *Brief, hostnames map[uuid.UUID]string) string {
 	if b == nil || len(b.Facts)+len(b.Intents) == 0 {
@@ -330,19 +409,7 @@ func Render(b *Brief, hostnames map[uuid.UUID]string) string {
 	if len(b.Facts) > 0 {
 		sb.WriteString("## 权威事实（管理员或平台录入，可作为前提引用，引用时写编号；只在事实写明的范围内成立，不外推到其他主机、身份或行为）\n")
 		for _, f := range b.Facts {
-			subject := f.Subject
-			if f.AssetID != nil {
-				subject = hostnames[*f.AssetID]
-			}
-			holder := ""
-			if f.Holder != "" {
-				holder = "，持有人 " + f.Holder
-			}
-			shared := ""
-			if f.Kind == "key" && f.Shared {
-				shared = "（共享钥匙）"
-			}
-			fmt.Fprintf(&sb, "- [%s] %s %s%s%s：%s\n", Ref("F", f.ID), kindNames[f.Kind], subject, shared, holder, f.Content)
+			sb.WriteString(Line(f, hostnames))
 		}
 	}
 	if len(b.Intents) > 0 {

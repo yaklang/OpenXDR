@@ -17,6 +17,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
 	"openxdr/server/internal/airuntime"
+	"openxdr/server/internal/facts"
 )
 
 const (
@@ -158,14 +159,17 @@ func (e *Engine) adversarialDue(outMap map[string]any, hasHighSeverity bool) boo
 }
 
 // adversarialMaterial 拼交给复核员的服务端材料：候选结论引用的台账条目在前，
-// 其后是按权威度排序的事件上下文（权威事实、变更记录、待办与已登记自动化在前，告警明细最后）。
+// 其后是按权威度排序的事件上下文（登录归属、权威事实、变更记录、待办与已登记自动化在前，告警明细最后）。
 // 全部取自服务端，不含主研判或交接摘要等模型产物。
 func (e *Engine) adversarialMaterial(ctx context.Context, inc *ent.Incident, cand map[string]any, ledger []queryEvidence) (string, error) {
-	parts, _, err := e.buildContextParts(ctx, inc, false)
+	parts, alerts, err := e.buildContextParts(ctx, inc, false)
 	if err != nil {
 		return "", fmt.Errorf("读取对抗复核上下文失败: %w", err)
 	}
-	return renderReferencedEvidence(ledger, referencedEvidenceIDs(cand)) + "\n" + parts.review(), nil
+	evidence := renderReferencedEvidence(ledger, referencedEvidenceIDs(cand))
+	parts.login = e.loginPart(ctx, alerts, parts.total)
+	parts.facts = e.reviewFacts(ctx, alerts, facts.RefsIn(string(adversarialCandidate(cand))+evidence))
+	return evidence + "\n" + parts.review(), nil
 }
 
 // referencedEvidenceIDs 候选结论引用的台账编号：evidence_claims、evidence_ids 与子专家摘要里的 evidence_ids，按出现顺序去重

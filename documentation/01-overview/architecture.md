@@ -85,8 +85,8 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 
 ### 2.2 队列与消费语义
 
-- NATS 未配置（`NATS_URL` 为空）时用 `eventbus.Direct` 同步直调 `Processor`，单机可用（`server/main.go:1089`、`server/internal/eventbus/bus.go:83`）。
-- 配置 NATS 时创建 stream `OPENXDR_EVENTS`（WorkQueuePolicy、FileStorage、DiscardNew），主题 `openxdr.events.*`；分片数 `QUEUE_SHARDS` 默认 32（1..256），副本 `QUEUE_REPLICAS` 默认 1（1..5），容量 `QUEUE_MAX_BYTES_GB` 默认 20，`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理的事件不能按时间过期），批大小 `QUEUE_BATCH_SIZE` 默认 1（1..64）（`server/internal/eventbus/bus.go:25`、`server/internal/eventbus/bus.go:115`、`server/main.go:1127`）。
+- NATS 未配置（`NATS_URL` 为空）时用 `eventbus.Direct` 同步直调 `Processor`，单机可用（`server/main.go:1090`、`server/internal/eventbus/bus.go:83`）。
+- 配置 NATS 时创建 stream `OPENXDR_EVENTS`（WorkQueuePolicy、FileStorage、DiscardNew），主题 `openxdr.events.*`；分片数 `QUEUE_SHARDS` 默认 32（1..256），副本 `QUEUE_REPLICAS` 默认 1（1..5），容量 `QUEUE_MAX_BYTES_GB` 默认 20，`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理的事件不能按时间过期），批大小 `QUEUE_BATCH_SIZE` 默认 1（1..64）（`server/internal/eventbus/bus.go:25`、`server/internal/eventbus/bus.go:115`、`server/main.go:1128`）。
 - 每个分片一个 durable consumer `ingest-<shard>`，`AckExplicit`、`MaxAckPending(1)`、`DeliverAll`；处理成功才 ACK，失败 `NakWithDelay(1s)`；`ingest.ErrInvalid` 和 SQLSTATE 22 类数据错误按毒丸处理，逐条重做后丢弃坏条、保留同批好条，避免卡死分片；通用连接器事件不进分片，单独走 `openxdr.events.connector` 与 `ingest-connector`，批处理超时也逐条重做，数据库故障继续重投（`server/internal/eventbus/bus.go:223-253`、`server/internal/eventbus/bus.go:177`、`server/internal/eventbus/bus.go:271`）。
 - 分片发布遇 NATS 选主瞬断由 `natsretry` 有界重试，只重试调用方能证明对端未收下的错误（`server/internal/eventbus/bus.go:312`、`server/internal/natsretry/retry.go`）。
 
@@ -96,7 +96,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 
 1. 事务开头 `lockReferenceDays` 按 UTC 日升序取共享生命周期锁，与同日分区 `swap` / 退役 / 到期清理互斥（`server/internal/ingest/processor.go:411`）。
 2. 认证事件先按 `(资产, 用户名)` 取事务级 advisory lock 串行化，避免失败与成功互不可见（`server/internal/ingest/processor.go:216`）。
-3. 冷归档判重（`EVENT_ARCHIVE_DEDUP=1` 才启用）：分区已被切走的事件在 `INSERT` 前先查归档，命中即不入库（`server/main.go:1101`）。
+3. 冷归档判重（`EVENT_ARCHIVE_DEDUP=1` 才启用）：分区已被切走的事件在 `INSERT` 前先查归档，命中即不入库（`server/main.go:1102`）。
 4. `INSERT INTO events ... ON CONFLICT DO NOTHING`；插入成功才触发后续检测与观测。图队列 `graphqueue.Capture`、认证事件 `authevents.Record`、身份 `identity.Observe*`、SSH 钥匙 `sshkeys.RecordLogin` 同事务写入。
 5. 规则求值：有时序快照时用 `snapshot.EvaluateBase` + `Overlay.EvaluateCustom`，否则 `Catalog.Evaluate`；时序候选 `snapshot.Observe`；被禁用内置规则 `DropDisabled`；情报碰撞并入命中列表（`server/internal/ingest/processor.go:294`、`server/internal/ingest/processor.go:320-325`）。
 6. 命中后识别来源：平台指令优先（`cmdorigin.Of`），其次可信自动化（`automation.Of`）与容器健康检查；非 watch 类来源的告警不参加关联与研判（`server/internal/ingest/processor.go:331`）。
@@ -158,7 +158,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 - 响应指令由 `Hub.seal` 装入 `SignedCommand`（绑定指令 ID、目标 agent、签发时间、动作参数），Ed25519 签名带域分隔前缀 `openxdr-command-v1\0`，有效期 1 小时；agent 侧 TOFU 固定公钥验签（`server/internal/response/sign.go:20`、`server/internal/response/sign.go:55`）。
 - 主机凭据（文档导入、SSH 纳管、集成 Token 等）用 `HOST_CREDENTIAL_KEY` 派生密钥 AES-GCM 加密；密钥必须是 base64 编码的 32 字节，未配置则不能保存凭据（`server/internal/hostimport/vault.go:24`、`server/internal/hostimport/vault.go:34`、`server/internal/hostimport/vault.go:52`）。
 - 外部集成 API `/api/integration/v1/` 使用独立身份与作用域（`assets:read`、`incidents:read`、`tickets:write`、`incidents:resolve`、`suricata:write`、`flows:write`、`intents:write`），Token 只存 SHA-256、可吊销并带过期时间；不使用浏览器用户上下文（`server/internal/integration/service.go:31`、`server/internal/integration/service.go:47`）。
-- 在线接入 `/api/enroll/` 免登录、靠令牌注册；`/api/decoy-runtime/`、`/api/deception-runtime/` 按诱饵开关闸门；`/metrics` 与 `/healthz`、`/readyz` 由 `publicMux` 在认证中间件之外挂载（`server/main.go:1525`）。
+- 在线接入 `/api/enroll/` 免登录、靠令牌注册；`/api/decoy-runtime/`、`/api/deception-runtime/` 按诱饵开关闸门；`/metrics` 与 `/healthz`、`/readyz` 由 `publicMux` 在认证中间件之外挂载（`server/main.go:1527`）。
 
 ## 6. 完整模块地图
 
@@ -322,7 +322,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 
 ### 6.5 启动装配与单活任务
 
-`server/main.go` 按固定顺序装配：`openStore`（schema 锁内建表与迁移，`server/main.go:448`、`server/main.go:474`）→ 目录同步 → 抑制与 AI 运行时 → 情报 → 规则加载与自定义 Overlay → 内置良性链同步 → 资产图谱 → 响应 Hub → 研判 → 通知 → 自主响应 → 审计链 → 事件总线 → syslog → Authentik → 认证引导 → HTTP 路由与 `publicMux` → gRPC → 优雅退出（`serveUntilDone`，`server/main.go:1578`）。全部 `start*` 函数、`leaderLeases = 35` 个 `cluster.RunLeader` 单活任务、连接池默认值（`leaderLeases + QUEUE_SHARDS + 32`，默认 99）与 `publicMux` 路由见 [运行时与启动装配](runtime.md)。
+`server/main.go` 按固定顺序装配：`openStore`（schema 锁内建表与迁移，`server/main.go:448`、`server/main.go:474`）→ 目录同步 → 抑制与 AI 运行时 → 情报 → 规则加载与自定义 Overlay → 内置良性链同步 → 资产图谱 → 响应 Hub → 研判 → 通知 → 自主响应 → 审计链 → 事件总线 → syslog → Authentik → 认证引导 → HTTP 路由与 `publicMux` → gRPC → 优雅退出（`serveUntilDone`，`server/main.go:1580`）。全部 `start*` 函数、`leaderLeases = 35` 个 `cluster.RunLeader` 单活任务、连接池默认值（`leaderLeases + QUEUE_SHARDS + 32`，默认 99）与 `publicMux` 路由见 [运行时与启动装配](runtime.md)。
 
 ## 7. 运行形态
 
