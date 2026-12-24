@@ -165,7 +165,7 @@ func TestBatchVerdictFlipClearsNotified(t *testing.T) {
 	ctx, client := testdb.New(t)
 	now := time.Now()
 	for _, tc := range []struct {
-		name, prev, next string
+		name, prev, next string        // next 可带 response_tier，如 suspicious/contain
 		urgent, notified time.Duration // 距今多久；urgent 为 0 表示没有升级类证据
 		rearm            bool
 	}{
@@ -177,6 +177,10 @@ func TestBatchVerdictFlipClearsNotified(t *testing.T) {
 		{"没有结论时推过→可疑", ``, "suspicious", 0, time.Hour, false},
 		{"升级后没等到结论先推了→恶意", `{"verdict":"malicious"}`, "malicious", time.Hour, time.Minute, true},
 		{"升级前已按恶意推过→恶意", `{"verdict":"malicious"}`, "malicious", time.Minute, time.Hour, false},
+		{"可疑→要求遏制", `{"verdict":"suspicious"}`, "suspicious/contain", 0, time.Hour, true},
+		{"没有结论时推过→要求隔离", ``, "suspicious/isolate", 0, time.Hour, true},
+		{"遏制→隔离", `{"verdict":"suspicious","response_tier":"contain"}`, "suspicious/isolate", 0, time.Hour, false},
+		{"隔离→遏制", `{"verdict":"suspicious","response_tier":"isolate"}`, "suspicious/contain", 0, time.Hour, false},
 		{"恶意→可疑", `{"verdict":"malicious"}`, "suspicious", 0, time.Hour, false},
 		{"可疑→良性", `{"verdict":"suspicious"}`, "benign", 0, time.Hour, false},
 		{"仍判良性", `{"verdict":"benign"}`, "benign", 0, time.Hour, false},
@@ -192,12 +196,13 @@ func TestBatchVerdictFlipClearsNotified(t *testing.T) {
 				c.SetUrgentAt(now.Add(-tc.urgent))
 			}
 			inc := c.SaveX(ctx)
-			e := &Engine{DB: client, LLM: oneShotLLM(t, `{"action_codes":["monitor"],"verdict":"`+tc.next+`","confidence":90,"summary":"重研判","downgraded_from":"malicious"}`)}
+			next, tier, _ := strings.Cut(tc.next, "/")
+			e := &Engine{DB: client, LLM: oneShotLLM(t, `{"action_codes":["monitor"],"verdict":"`+next+`","response_tier":"`+tier+`","confidence":90,"summary":"重研判","downgraded_from":"malicious"}`)}
 			if err := e.triageOne(ctx, inc); err != nil {
 				t.Fatal(err)
 			}
 			got := client.Incident.GetX(ctx, inc.ID)
-			if verdictLabel(got.AiVerdict) != tc.next || (got.NotifiedAt == nil) != tc.rearm {
+			if verdictLabel(got.AiVerdict) != next || (got.NotifiedAt == nil) != tc.rearm {
 				t.Errorf("结论=%s 推送标记=%v，应清标记=%v", got.AiVerdict, got.NotifiedAt, tc.rearm)
 			}
 			if strings.Contains(string(got.AiVerdict), "downgrade") {

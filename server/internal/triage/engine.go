@@ -483,7 +483,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		SetAiVerdict(verdict).
 		SetTriagedAt(snapshot).AddTriageCount(1).SetTriageFailures(0).ClearTriageRetryAt()
 	// 比对锁内的行：推理期间可能刚推过通知，或上一轮的深度增强刚改过结论
-	if rearm(locked, verdictLabel(verdict)) {
+	if rearm(locked, verdict) {
 		upd.ClearNotifiedAt()
 	}
 	if err := upd.Exec(ctx); err != nil {
@@ -571,25 +571,36 @@ func verdictLabel(raw json.RawMessage) string {
 	return v.Verdict
 }
 
-// verdictRank 结论的严重程度。没有结论或解析不了的与可疑同级：良性变成它要重新决定推送，它变成恶意也要
-func verdictRank(label string) int {
-	switch label {
-	case "benign":
+// verdictRank 结论要人知道的紧迫程度，等级上升才重新通知：
+// 良性 < 可疑 < 可疑且需立即知情（原判恶意被降级，或要求遏制、隔离）< 恶意。
+// 没有结论或解析不了的与可疑同级：高于良性，静默过的良性变成它要重新决定推送；
+// 低于需立即知情，那次通知没带定性，之后要求处置或判恶意都得再推，只判可疑则不必重复
+func verdictRank(raw json.RawMessage) int {
+	var v struct {
+		Verdict string `json:"verdict"`
+		From    string `json:"downgraded_from"`
+		Tier    string `json:"response_tier"`
+	}
+	_ = json.Unmarshal(raw, &v)
+	switch {
+	case v.Verdict == "benign":
 		return 0
-	case "malicious":
+	case v.Verdict == "malicious":
+		return 3
+	case v.Verdict == "suspicious" && (v.From == "malicious" || v.Tier == "contain" || v.Tier == "isolate"):
 		return 2
 	}
 	return 1
 }
 
-// rearm 新结论是否比原来的更严重，是就要清掉通知标记、重新决定推送。prev 是写入前在锁内读到的事件
-func rearm(prev *ent.Incident, label string) bool {
-	old := verdictRank(verdictLabel(prev.AiVerdict))
+// rearm 新结论的等级是否比原来的高，是就要清掉通知标记、重新决定推送。prev 是写入前在锁内读到的事件
+func rearm(prev *ent.Incident, verdict json.RawMessage) bool {
+	old := verdictRank(prev.AiVerdict)
 	// 旧结论已作废（重开、升级后等不到新结论就先推了）：那次通知没带定性，旧的恶意不能当作已经通知过
 	if prev.Status == "open" || review.IsUrgent(prev) && prev.NotifiedAt != nil && prev.NotifiedAt.After(*prev.UrgentAt) {
-		old = min(old, verdictRank(""))
+		old = min(old, verdictRank(nil))
 	}
-	return verdictRank(label) > old
+	return verdictRank(verdict) > old
 }
 
 // 工具调用轮数上限：防模型在调查里打转。用尽后强制收结论。

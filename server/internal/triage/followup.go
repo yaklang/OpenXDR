@@ -333,7 +333,7 @@ func (e *Engine) FollowupIncident(
 		SetAiVerdict(verdict).
 		SetTriagedAt(snapshot).
 		AddTriageCount(1)
-	if rearm(locked, newLabel) {
+	if rearm(locked, verdict) {
 		upd.ClearNotifiedAt()
 	}
 	if err := upd.Exec(ctx); err != nil {

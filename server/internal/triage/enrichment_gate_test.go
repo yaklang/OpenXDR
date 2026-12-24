@@ -72,6 +72,33 @@ func TestApplyEnrichmentVerdict(t *testing.T) {
 	})
 }
 
+// 等级上升才重新通知：良性 < 可疑（没有结论同级）< 可疑且需立即知情 < 恶意
+func TestRearmFollowsVerdictRank(t *testing.T) {
+	const (
+		benign     = `{"verdict":"benign"}`
+		none       = ``
+		suspicious = `{"verdict":"suspicious"}`
+		fromBenign = `{"verdict":"suspicious","downgraded_from":"benign"}`
+		downgraded = `{"verdict":"suspicious","downgraded_from":"malicious"}`
+		contain    = `{"verdict":"suspicious","response_tier":"contain"}`
+		isolate    = `{"verdict":"suspicious","response_tier":"isolate"}`
+		malicious  = `{"verdict":"malicious"}`
+	)
+	levels := [][]string{{benign}, {none, suspicious, fromBenign}, {downgraded, contain, isolate}, {malicious}}
+	for i, olds := range levels {
+		for j, news := range levels {
+			for _, prev := range olds {
+				for _, next := range news {
+					inc := &ent.Incident{Status: "triaged", AiVerdict: []byte(prev)}
+					if got := rearm(inc, []byte(next)); got != (j > i) {
+						t.Errorf("%q → %q：重推=%v，应为 %v", prev, next, got, j > i)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestEnforceEnrichmentGate(t *testing.T) {
 	changed := map[string]any{"verdict_changed": true, "revised_verdict": "benign", "revised_confidence": 95.0, "summary_addendum": "运维已确认"}
 	cases := []struct {

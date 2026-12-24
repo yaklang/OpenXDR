@@ -58,7 +58,7 @@
 ### 2.4 启用边界与重新推送
 
 - `notify.since` 持久化：首次由控制台配置的保存时间（`settings.updated_at`）或当前时间确定；通知停用时删除，重新启用重新起算（`server/internal/notify/settings.go:85-122`）。
-- 结论变得比原来更严重（良性 < 可疑 < 恶意，没有结论与可疑同级）时，研判侧清 `notified_at`，下个周期重新判定推送；变轻或不变不清。主研判、深度增强与追问共用 `rearm`（`server/internal/triage/engine.go:586`）。原判恶意被降级后又确认恶意、没有可用结论时已先推过之后判恶意，都会重推。
+- 新结论的等级高于原来时，研判侧清 `notified_at`，下个周期重新判定推送；变轻或同级不清。等级依次为：良性、可疑、可疑且需立即知情（`downgraded_from` 为 `malicious`，或 `response_tier` 为 `contain`/`isolate`）、恶意（`verdictRank`，`server/internal/triage/engine.go:578`）。没有可用结论与可疑同级，所以没等到结论就先推过的，之后要求处置或判恶意会再推。主研判、深度增强与追问共用 `rearm`（`server/internal/triage/engine.go:597`）。
 - 推送期间结论被改写的，这一次不落 `notified_at`（`sameVerdict`，`server/internal/notify/notify.go:501`），下一轮按新结论重新决定。
 
 ## 3. 待复核口径与 review 的关系
