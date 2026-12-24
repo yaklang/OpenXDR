@@ -390,7 +390,7 @@ func (n *Notifier) sweep(ctx context.Context) error {
 				continue // 等研判，先不落标记
 			}
 			if !send || msg.Severity < target.MinSeverity {
-				if err := n.markNotified(ctx, inc); err != nil {
+				if _, err := n.markNotified(ctx, inc); err != nil {
 					return err
 				}
 				continue
@@ -400,7 +400,7 @@ func (n *Notifier) sweep(ctx context.Context) error {
 				if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
 					return err
 				}
-				if err := n.markNotified(ctx, inc); err != nil {
+				if _, err := n.markNotified(ctx, inc); err != nil {
 					return err
 				}
 				continue
@@ -413,8 +413,13 @@ func (n *Notifier) sweep(ctx context.Context) error {
 				}
 				continue
 			}
-			if err := n.markNotified(ctx, inc); err != nil {
+			marked, err := n.markNotified(ctx, inc)
+			if err != nil {
 				return err
+			}
+			// 发送期间改判了：不开窗口，否则下一轮的新结论会被攒进汇总
+			if !marked {
+				continue
 			}
 			n.opened(msg, time.Now())
 			if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
@@ -497,21 +502,30 @@ func usable(inc *ent.Incident) bool {
 	return len(inc.AiVerdict) > 0 && inc.Status != "open" && !review.IsUrgent(inc)
 }
 
-// sameVerdict 结论还是读到时的那份。推送期间改判的不落标记，否则新结论会被当成已通知；下一轮按新结论重新决定
+// rankFields 决定通知档位的结论字段，与 triage.verdictRank 看的是同一组
+var rankFields = []string{"verdict", "downgraded_from", "response_tier"}
+
+// sameVerdict 结论的通知档位还是读到时的那样。推送期间改判的不落标记，否则新结论会被当成已通知；下一轮按新结论重新决定。
+// 只改了摘要、置信度的不算改判，否则同一结论会重推
 func sameVerdict(inc *ent.Incident) predicate.Incident {
 	return func(s *sql.Selector) {
 		var old any
 		if len(inc.AiVerdict) > 0 {
 			old = string(inc.AiVerdict)
 		}
-		s.Where(sql.P(func(b *sql.Builder) {
-			b.Ident(s.C(incident.FieldAiVerdict)).WriteString(" IS NOT DISTINCT FROM ").Arg(old).WriteString("::jsonb")
-		}))
+		for _, field := range rankFields {
+			s.Where(sql.P(func(b *sql.Builder) {
+				b.Ident(s.C(incident.FieldAiVerdict)).WriteString("->>'" + field + "' IS NOT DISTINCT FROM ").
+					Arg(old).WriteString("::jsonb->>'" + field + "'")
+			}))
+		}
 	}
 }
 
-func (n *Notifier) markNotified(ctx context.Context, inc *ent.Incident) error {
-	return n.DB.Incident.Update().Where(incident.IDEQ(inc.ID), sameVerdict(inc)).SetNotifiedAt(time.Now()).Exec(ctx)
+// markNotified 落通知标记；读到之后已改判的不落，返回 false
+func (n *Notifier) markNotified(ctx context.Context, inc *ent.Incident) (bool, error) {
+	changed, err := n.DB.Incident.Update().Where(incident.IDEQ(inc.ID), sameVerdict(inc)).SetNotifiedAt(time.Now()).Save(ctx)
+	return changed > 0, err
 }
 
 // Message 通知内容，也是 generic 格式的推送体。

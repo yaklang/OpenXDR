@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -246,5 +247,20 @@ func TestWebhookReceipt(t *testing.T) {
 				t.Fatal("回执正文泄漏")
 			}
 		})
+	}
+}
+
+// 没落上标记的事件下一轮会再攒一次：同一事件换成新内容，不占新位置也不计入超出数
+func TestHoldReplacesSameIncident(t *testing.T) {
+	now := time.Now()
+	n := &Notifier{bursts: map[string]*burst{"规则": {Last: now}}}
+	for i := range maxHeldMessages {
+		n.hold(Message{IncidentID: strconv.Itoa(i), Title: "规则 @ web", Summary: "旧"}, now)
+	}
+	if !n.hold(Message{IncidentID: "3", Title: "规则 @ web", Summary: "新"}, now) {
+		t.Fatal("窗口内应攒下")
+	}
+	if b := n.bursts["规则"]; len(b.Held) != maxHeldMessages || b.Overflow != 0 || b.Held[3].Summary != "新" {
+		t.Fatalf("应原位替换：%d 条，超出 %d，%+v", len(b.Held), b.Overflow, b.Held[3])
 	}
 }

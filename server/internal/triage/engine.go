@@ -32,6 +32,7 @@ import (
 	"openxdr/server/ent/aisessionbinding"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/incident"
+	"openxdr/server/ent/integrationevent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/triagerun"
@@ -483,7 +484,11 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		SetAiVerdict(verdict).
 		SetTriagedAt(snapshot).AddTriageCount(1).SetTriageFailures(0).ClearTriageRetryAt()
 	// 比对锁内的行：推理期间可能刚推过通知，或上一轮的深度增强刚改过结论
-	if rearm(locked, verdict) {
+	again, err := rearm(ctx, tx, locked, verdict)
+	if err != nil {
+		return err
+	}
+	if again {
 		upd.ClearNotifiedAt()
 	}
 	if err := upd.Exec(ctx); err != nil {
@@ -593,14 +598,42 @@ func verdictRank(raw json.RawMessage) int {
 	return 1
 }
 
-// rearm 新结论的等级是否比原来的高，是就要清掉通知标记、重新决定推送。prev 是写入前在锁内读到的事件
-func rearm(prev *ent.Incident, verdict json.RawMessage) bool {
+// rearm 新结论的等级是否比上次通知时的高，是就要清掉通知标记、重新决定推送。prev 是写入前在锁内读到的事件
+func rearm(ctx context.Context, tx *ent.Tx, prev *ent.Incident, verdict json.RawMessage) (bool, error) {
 	old := verdictRank(prev.AiVerdict)
-	// 旧结论已作废（重开、升级后等不到新结论就先推了）：那次通知没带定性，旧的恶意不能当作已经通知过
-	if prev.Status == "open" || review.IsUrgent(prev) && prev.NotifiedAt != nil && prev.NotifiedAt.After(*prev.UrgentAt) {
-		old = min(old, verdictRank(nil))
+	switch {
+	case review.IsUrgent(prev) && prev.NotifiedAt != nil && prev.NotifiedAt.After(*prev.UrgentAt):
+		// 升级后等不到新结论先推了：那次通知没带定性，旧结论不论轻重都不算数
+		old = verdictRank(nil)
+	case prev.Status == "open" && len(prev.AiVerdict) > 0 && prev.NotifiedAt != nil:
+		pushed, err := pushedBeforeReopen(ctx, tx, prev)
+		if err != nil {
+			return false, err
+		}
+		// 旧结论没推过就被结案、重开了：不能当作已经通知过
+		if !pushed {
+			old = min(old, verdictRank(nil))
+		}
 	}
-	return verdictRank(verdict) > old
+	return verdictRank(verdict) > old, nil
+}
+
+// pushedBeforeReopen 重开的事件，通知标记是不是旧结论还有效时落的。结案后落的只是静默标记，
+// 重开后、升级后落的通知没带定性。查不到状态变更记录的按没推过算，宁可多推一次
+func pushedBeforeReopen(ctx context.Context, tx *ent.Tx, inc *ent.Incident) (bool, error) {
+	if inc.TriagedAt == nil {
+		return false, nil
+	}
+	if at := inc.UrgentAt; at != nil && at.After(*inc.TriagedAt) && inc.NotifiedAt.After(*at) {
+		return false, nil
+	}
+	first, err := tx.IntegrationEvent.Query().Where(integrationevent.IncidentIDEQ(inc.ID),
+		integrationevent.KindEQ(incidentstate.StatusChanged), integrationevent.OccurredAtGT(*inc.TriagedAt)).
+		Order(ent.Asc(integrationevent.FieldOccurredAt)).First(ctx)
+	if ent.IsNotFound(err) {
+		return false, nil
+	}
+	return err == nil && inc.NotifiedAt.Before(first.OccurredAt), err
 }
 
 // 工具调用轮数上限：防模型在调查里打转。用尽后强制收结论。

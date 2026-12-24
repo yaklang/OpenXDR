@@ -6,13 +6,13 @@
 
 ## 1. 总览与组件
 
-`notify` 是集群单活后台任务（`server/main.go:1035-1041` 注册通知循环与用量检查），每个周期执行五件事（`server/internal/notify/notify.go:256`）：逐条 incident 扫描推送（`sweep`）、高危良性/转人工每日汇总（`severeBenignDigest`）、总控待答问题每日汇总（`questionDigest`）、运维紧急风险通知（`sweepFindings`）、渠道异常日志告警（`watch`）。另暴露 `Webhook.Send` 供任务报告、审批通知、失联、自动化、维护与集成回写等复用同一推送目标（`server/internal/notify/notify.go:768`）。
+`notify` 是集群单活后台任务（`server/main.go:1035-1041` 注册通知循环与用量检查），每个周期执行五件事（`server/internal/notify/notify.go:256`）：逐条 incident 扫描推送（`sweep`）、高危良性/转人工每日汇总（`severeBenignDigest`）、总控待答问题每日汇总（`questionDigest`）、运维紧急风险通知（`sweepFindings`）、渠道异常日志告警（`watch`）。另暴露 `Webhook.Send` 供任务报告、审批通知、失联、自动化、维护与集成回写等复用同一推送目标（`server/internal/notify/notify.go:782`）。
 
 | 组件 | 职责 | 关键位置 |
 |---|---|---|
 | `Notifier` | 周期扫描、判定、节流、推送、落 `notified_at` | `server/internal/notify/notify.go:38` |
 | `Settings` | 推送目标（`settings.notify`）、启用时刻、节流状态、健康状态读写 | `server/internal/notify/settings.go:35` |
-| `Webhook` | 通用文本推送（`Send`）与"发送测试"（`SendTo`） | `server/internal/notify/notify.go:761` |
+| `Webhook` | 通用文本推送（`Send`）与"发送测试"（`SendTo`） | `server/internal/notify/notify.go:775` |
 | `Health` / collector | 渠道健康 API 与 Prometheus 指标 | `server/internal/notify/health.go:46`、`server/internal/notify/health.go:170` |
 | 每日汇总 | 高危良性/转人工、总控待答问题 | `server/internal/notify/severe_benign.go:24`、`server/internal/notify/questions.go:24` |
 | 运维风险 | 持续磁盘/内存压力升级通知 | `server/internal/notify/finding.go:23` |
@@ -31,25 +31,25 @@
 3. 按 `created_at, id` 升序分页查 `notified_at IS NULL` 且非纯诱饵观察的事件（`server/internal/notify/notify.go:331`），每页 50、最多 10 页（`server/internal/notify/notify.go:322-323`）。
 4. 对每条事件组 `Message`（含最高告警级别、规则作者、AI 结论），调 `decide` 得初步结论；若结论可用且事件启用后创建、未结案，再用 `review.Needed` 校正（`server/internal/notify/notify.go:356-359`）：不需要人工处理 → 静默，原因记"AI 已接管持续跟进"；命中 `review.SevereBenign` → 不逐条推、进每日汇总（`server/internal/notify/notify.go:370-377`）。
 5. `why == "wait"` 时跳过且不落标记（`server/internal/notify/notify.go:380`）；`!send` 或最高级别 `< MinSeverity` 时落 `notified_at`（`server/internal/notify/notify.go:383-387`）；命中节流则先存 `bursts` 再落标记（`server/internal/notify/notify.go:389-396`）；推送成功才落标记（`server/internal/notify/notify.go:400-409`）。
-6. 一轮失败推送累计耗时达到 `failBudget`（30 秒，`server/internal/notify/notify.go:64`）即结束本轮，避免卡死拖住后续事件；最后 `flush` 到期节流窗口（`server/internal/notify/notify.go:420`）。
+6. 一轮失败推送累计耗时达到 `failBudget`（30 秒，`server/internal/notify/notify.go:64`）即结束本轮，避免卡死拖住后续事件；最后 `flush` 到期节流窗口（`server/internal/notify/notify.go:425`）。
 
 ### 2.2 推送判定 `decide`
 
-`server/internal/notify/notify.go:424` 的判定顺序：
+`server/internal/notify/notify.go:429` 的判定顺序：
 
 | 条件 | 结果 | 依据 |
 |---|---|---|
-| `created_at` 早于 `notify.since` | 不推（历史不补发） | `server/internal/notify/notify.go:425-427` |
-| 状态为 `closed` / `authorized` / `false_positive` | 不推（已人工处理） | `server/internal/notify/notify.go:429-432` |
-| 结论不可用（无 `ai_verdict`、`status=open`、或 `review.IsUrgent`） | 等研判（`wait`），除非 AI 未启用、平台模型断服、`triage_failures >= 3` 或等待超时 | `server/internal/notify/notify.go:436-442`、`server/internal/notify/notify.go:463-490` |
-| 需人工升级：`response_tier` 为 `contain`/`isolate`，或 `action_codes` 含 `review_response`/`collect_original_records` | 推（即使判良性） | `server/internal/notify/notify.go:455-461` |
-| `verdict=benign` | 静默（高危无事实兜底者走每日汇总） | `server/internal/notify/notify.go:446-448` |
-| `verdict=suspicious` 且最高级别 `< 4` | 静默（无需即时介入） | `server/internal/notify/notify.go:449-451` |
-| 其余（`malicious`、高危可疑、无结论超时/失败） | 推 | `server/internal/notify/notify.go:452` |
+| `created_at` 早于 `notify.since` | 不推（历史不补发） | `server/internal/notify/notify.go:430-432` |
+| 状态为 `closed` / `authorized` / `false_positive` | 不推（已人工处理） | `server/internal/notify/notify.go:434-437` |
+| 结论不可用（无 `ai_verdict`、`status=open`、或 `review.IsUrgent`） | 等研判（`wait`），除非 AI 未启用、平台模型断服、`triage_failures >= 3` 或等待超时 | `server/internal/notify/notify.go:441-447`、`server/internal/notify/notify.go:468-495` |
+| 需人工升级：`response_tier` 为 `contain`/`isolate`，或 `action_codes` 含 `review_response`/`collect_original_records` | 推（即使判良性） | `server/internal/notify/notify.go:460-466` |
+| `verdict=benign` | 静默（高危无事实兜底者走每日汇总） | `server/internal/notify/notify.go:451-453` |
+| `verdict=suspicious` 且最高级别 `< 4` | 静默（无需即时介入） | `server/internal/notify/notify.go:454-456` |
+| 其余（`malicious`、高危可疑、无结论超时/失败） | 推 | `server/internal/notify/notify.go:457` |
 
 每轮扫描按主键读一次共享的 `notify.ai` 状态（`server/internal/notify/ai.go:39`）。平台模型断服时，缺少可用结论的事件在当轮按原级别和节流规则推送，正文说明平台模型不可用。仅助手断服、平台已恢复或状态读取失败时，沿用通常的等待规则。
 
-等研判上限由 `NOTIFY_TRIAGE_WAIT_MINUTES` 决定（控制台「运行参数」可改），默认 0 即跟随模型超时：`max(30, 2 × 模型请求超时秒数 / 60)` 分钟，超时取控制台「AI 模型」的生效值（`server/main.go:1028-1033`），等待起点：升级类证据从 `urgent_at` 算，其余从 `created_at` 算（`server/internal/notify/notify.go:479-485`）。结论可用条件为 `len(ai_verdict) > 0 && status != "open" && !review.IsUrgent`（`server/internal/notify/notify.go:487`）。只含连接器告警的事件等到超时，正文注明是受每小时名额限制。等待超时或失败 3 次时正文注明"未等结论先推送"（`server/internal/notify/notify.go:567-574`）。
+等研判上限由 `NOTIFY_TRIAGE_WAIT_MINUTES` 决定（控制台「运行参数」可改），默认 0 即跟随模型超时：`max(30, 2 × 模型请求超时秒数 / 60)` 分钟，超时取控制台「AI 模型」的生效值（`server/main.go:1028-1033`），等待起点：升级类证据从 `urgent_at` 算，其余从 `created_at` 算（`server/internal/notify/notify.go:484-490`）。结论可用条件为 `len(ai_verdict) > 0 && status != "open" && !review.IsUrgent`（`server/internal/notify/notify.go:492`）。只含连接器告警的事件等到超时，正文注明是受每小时名额限制。等待超时或失败 3 次时正文注明"未等结论先推送"（`server/internal/notify/notify.go:581-588`）。
 
 ### 2.3 同规则节流（burst）
 
@@ -58,8 +58,8 @@
 ### 2.4 启用边界与重新推送
 
 - `notify.since` 持久化：首次由控制台配置的保存时间（`settings.updated_at`）或当前时间确定；通知停用时删除，重新启用重新起算（`server/internal/notify/settings.go:85-122`）。
-- 新结论的等级高于原来时，研判侧清 `notified_at`，下个周期重新判定推送；变轻或同级不清。等级依次为：良性、可疑、可疑且需立即知情（`downgraded_from` 为 `malicious`，或 `response_tier` 为 `contain`/`isolate`）、恶意（`verdictRank`，`server/internal/triage/engine.go:578`）。没有可用结论与可疑同级，所以没等到结论就先推过的，之后要求处置或判恶意会再推。主研判、深度增强与追问共用 `rearm`（`server/internal/triage/engine.go:597`）。
-- 推送期间结论被改写的，这一次不落 `notified_at`（`sameVerdict`，`server/internal/notify/notify.go:501`），下一轮按新结论重新决定。
+- 新结论的等级高于原来时，研判侧清 `notified_at`，下个周期重新判定推送；变轻或同级不清。等级依次为：良性、可疑、可疑且需立即知情（`downgraded_from` 为 `malicious`，或 `response_tier` 为 `contain`/`isolate`）、恶意（`verdictRank`，`server/internal/triage/engine.go:583`）。没有可用结论与可疑同级，所以没等到结论就先推过的，之后要求处置或判恶意会再推；升级后等不到新结论先推的同样按没有结论算。重开的事件看旧结论推没推过（`pushedBeforeReopen`）：推过的不为同等结论重推；没推就结案的（只落了静默标记）、重开后没等到结论先推的、查不到状态变更记录的，降低基线重新决定。主研判、深度增强与追问共用 `rearm`（`server/internal/triage/engine.go:602`）。
+- 推送期间改判的（定性、`downgraded_from` 或 `response_tier` 变了），这一次不落 `notified_at`、不开节流窗口（`sameVerdict`，`server/internal/notify/notify.go:510`），下一轮按新结论重新决定；只改了摘要、置信度的照常落标记，不重推。
 
 ## 3. 待复核口径与 review 的关系
 
@@ -106,17 +106,17 @@
 
 ### 5.1 推送目标与载荷
 
-`Target` 字段：`url`、`format`（`generic`/`dingtalk`/`feishu`/`wecom`）、`linkBase`、`minSeverity`（0–5，0 全推，`server/internal/notify/settings.go:24`）。`payload` 包装（`server/internal/notify/notify.go:733`）：
+`Target` 字段：`url`、`format`（`generic`/`dingtalk`/`feishu`/`wecom`）、`linkBase`、`minSeverity`（0–5，0 全推，`server/internal/notify/settings.go:24`）。`payload` 包装（`server/internal/notify/notify.go:747`）：
 
 - `generic`：直接发 `Message`（incident）或 `Text`（文本）。
 - `dingtalk`/`wecom`：`{"msgtype":"text","text":{"content":"…"}}`。
 - `feishu`：`{"msg_type":"text","content":{"text":"…"}}`。
 
-`Message` 字段（`server/internal/notify/notify.go:496`）：`incidentId`、`createdAt`、`title`、`verdict`、`confidence`、`summary`、`actionCodes`、`queryTools`、`downgradedFrom`、`downgradeReason`、`alertCount`、`maxSeverity`、`link`、`ruleAuthors`。
+`Message` 字段（`server/internal/notify/notify.go:501`）：`incidentId`、`createdAt`、`title`、`verdict`、`confidence`、`summary`、`actionCodes`、`queryTools`、`downgradedFrom`、`downgradeReason`、`alertCount`、`maxSeverity`、`link`、`ruleAuthors`。
 
 ### 5.2 IM 文本模板示例
 
-`text`（`server/internal/notify/notify.go:677`）拼出精简正文：
+`text`（`server/internal/notify/notify.go:691`）拼出精简正文：
 
 ```
 🚨【OpenXDR】Linux Webshell 特征 @ web
@@ -137,13 +137,13 @@
 
 良性结论只在最高级别 ≥4 时写“级别高”。规则作者是 DRL 1.1 对命中消息的要求，压成一行、同一人只写一次，自研规则不署名。摘要里写成两个字符的 `\n` 按换行处理，其后跟小写字母的视为路径不动。
 
-摘要经 `conciseHeadline` 压到 110 字（`server/internal/notify/notify.go:614`）；无 verdict 时首行用"🔔"、摘要标"状态说明"；级别文案为 信息/低危/中危/高危/严重（`server/internal/notify/notify.go:581-583`）。
+摘要经 `conciseHeadline` 压到 110 字（`server/internal/notify/notify.go:628`）；无 verdict 时首行用"🔔"、摘要标"状态说明"；级别文案为 信息/低危/中危/高危/严重（`server/internal/notify/notify.go:595-597`）。
 
-通用文本 `Text{Title, Body, Link}`（`server/internal/notify/notify.go:754`）正文前加图标（标题含"紧急/失败/离线"用 🚨，否则 📋），末尾拼 `linkBase + path`。
+通用文本 `Text{Title, Body, Link}`（`server/internal/notify/notify.go:768`）正文前加图标（标题含"紧急/失败/离线"用 🚨，否则 📋），末尾拼 `linkBase + path`。
 
 ### 5.3 发送与回执校验
 
-`send`（`server/internal/notify/notify.go:811`）以 10 秒超时、不跟随重定向的 HTTP 客户端 POST JSON（`server/internal/notify/notify.go:256-261`）。HTTP 非 2xx 即失败（`server/internal/notify/notify.go:830`）；`dingtalk`/`wecom` 校验 `errcode=0`，`feishu` 校验 `code=0`（兼容 `StatusCode`，两者都有时均须 0，`server/internal/notify/notify.go:833-866`）；回执上限 64 KiB（`server/internal/notify/notify.go:837`）；`generic` 只约定 HTTP 2xx。错误经 `redact` 去掉带 token 的请求地址（`server/internal/notify/health.go:123`）。
+`send`（`server/internal/notify/notify.go:825`）以 10 秒超时、不跟随重定向的 HTTP 客户端 POST JSON（`server/internal/notify/notify.go:256-261`）。HTTP 非 2xx 即失败（`server/internal/notify/notify.go:844`）；`dingtalk`/`wecom` 校验 `errcode=0`，`feishu` 校验 `code=0`（兼容 `StatusCode`，两者都有时均须 0，`server/internal/notify/notify.go:847-880`）；回执上限 64 KiB（`server/internal/notify/notify.go:851`）；`generic` 只约定 HTTP 2xx。错误经 `redact` 去掉带 token 的请求地址（`server/internal/notify/health.go:123`）。
 
 ## 6. 配置、接口与状态
 
@@ -186,7 +186,7 @@
 ## 7. 失败策略与限制
 
 - **推送失败不落标记**，下周期重试；单轮失败耗时到 30 秒即结束本轮（`server/internal/notify/notify.go:64`、`server/internal/notify/notify.go:400-405`）。
-- **紧急报告失败会补发**：任务的紧急报告先在 `settings` 记一行 `schedule.report.<报告 id>`，由单活的调度循环发送，成功才删；失败、重启或换节点后下一轮继续（`server/internal/schedule/scheduler.go:636`）。发出后、删行前崩溃会重发一次；未配置通知目标时直接删行，不补发。
+- **紧急报告失败会补发**：任务的紧急报告先在 `settings` 记一行 `schedule.report.<报告 id>`，由单活的调度循环发送，成功才删；失败、重启或换节点后下一轮继续，从新到旧发，任务调度出错也照发（`server/internal/schedule/scheduler.go:644`）。发出后、删行前崩溃会重发一次；未配置通知目标时直接删行，不补发；生成超过 24 小时仍没发出的删行并记警告，正文仍在控制台。
 - **配置读失败不静默停推**：`Current` 沿用上次目标，首次读不到返回错误；`Settings.Load` 仅用于展示（`server/internal/notify/settings.go:45-82`）。
 - **重启/换节点安全**：启用时刻、节流样本、每日汇总时刻、健康状态均落库；`notify.since` 首次写入有并发冲突重读（`server/internal/notify/settings.go:85-116`）。
 - **多节点近似计数**：任务报告、审批回退等也写 `notify.health`，并发可能丢一次计数，连续失败为近似值（`server/internal/notify/health.go:3-9`）。

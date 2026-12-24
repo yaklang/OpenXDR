@@ -176,6 +176,48 @@ func TestSweepVerdictChangesDuringSend(t *testing.T) {
 	}
 }
 
+// 推送期间只改了摘要、置信度的不算改判，不重推；真改判的不开节流窗口，新结论下一轮即时推
+func TestSweepRewriteDuringSend(t *testing.T) {
+	for _, tc := range []struct {
+		name, next string
+		want       int
+	}{
+		{"只改正文", `{"verdict":"suspicious","confidence":40,"summary":"【深度增强核查】补充说明","action_codes":["review_logs"]}`, 1},
+		{"改判", `{"verdict":"suspicious","downgraded_from":"malicious","summary":"原判恶意"}`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, client := testdb.New(t)
+			inc := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetTitle("规则 @ web").SetStatus("triaged").SetTriagedAt(time.Now()).
+				SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","confidence":70,"summary":"初判"}`)).SaveX(ctx)
+			client.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(5).SetIncidentID(inc.ID).ExecX(ctx)
+			var got []Message
+			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var m Message
+				_ = json.NewDecoder(r.Body).Decode(&m)
+				if got = append(got, m); len(got) == 1 {
+					client.Incident.UpdateOneID(inc.ID).SetAiVerdict(json.RawMessage(tc.next)).ExecX(ctx)
+				}
+			}))
+			t.Cleanup(hook.Close)
+			n := &Notifier{
+				DB: client, Settings: &Settings{DB: client, Default: Target{URL: hook.URL, Format: "generic"}},
+				Client: hook.Client(), start: time.Now().Add(-time.Minute),
+			}
+			for range 3 {
+				if err := n.sweep(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(got) != tc.want || got[len(got)-1].IncidentID != inc.ID.String() {
+				t.Fatalf("应推 %d 次：%+v", tc.want, got)
+			}
+			if client.Incident.GetX(ctx, inc.ID).NotifiedAt == nil {
+				t.Fatal("最后应落推送标记")
+			}
+		})
+	}
+}
+
 // 低于 MinSeverity 的事件静默落标记，不打扰人。
 func TestSweepMinSeverity(t *testing.T) {
 	ctx, client := testdb.New(t)

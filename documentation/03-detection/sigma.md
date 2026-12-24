@@ -117,7 +117,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 - `level` 映射 `severity`（`levelMap`，`server/internal/sigma/engine.go:140-142`）：`informational`=1、`low`=2、`medium`=3、`high`=4、`critical`=5；未写或未知级别默认 3（medium）（`server/internal/sigma/engine.go:878`、`server/internal/sigma/engine.go:894-898`）。
 - `id` 为空时用 `title` 作 ID；两者都空则拒绝加载（`server/internal/sigma/engine.go:888-893`）。
-- `author` 原样裁剪保存，社区规则（DRL 1.1）命中时告警、通知、规则页携带作者（`server/internal/sigma/engine.go:885-887`、`server/internal/notify/notify.go:543`）。
+- `author` 原样裁剪保存，社区规则（DRL 1.1）命中时告警、通知、规则页携带作者（`server/internal/sigma/engine.go:885-887`、`server/internal/notify/notify.go:557`）。
 - `openxdr_signal: true` 是 OpenXDR 自有扩展：只接受布尔 `true`，且 `level` 必须为 `informational`，否则拒绝加载；信号规则由 `EvaluateSignals` 返回，命中不单独产生告警，只供时序规则关联（`server/internal/sigma/engine.go:195-197`、`server/internal/sigma/engine.go:899-909`、`server/internal/sigma/engine.go:648-651`）。目录现有 7 条信号规则（`rules/signals/`）。
 
 ## 3. 求值

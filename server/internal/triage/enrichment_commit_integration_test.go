@@ -60,7 +60,7 @@ func TestCommitEnrichmentRearmsNotification(t *testing.T) {
 	for _, tc := range []struct {
 		prev, next string
 		rearm      bool
-	}{{"suspicious", "malicious", true}, {"benign", "suspicious", true}, {"malicious", "suspicious", false}, {"malicious", "malicious", false}} {
+	}{{"suspicious", "malicious", true}, {"benign", "malicious", true}, {"benign", "suspicious", false}, {"malicious", "suspicious", false}, {"malicious", "malicious", false}} {
 		inc := db.Incident.Create().SetStatus("triaged").SetGraph(json.RawMessage(`{}`)).SetAiVerdict(json.RawMessage(`{"verdict":"` + tc.prev + `"}`)).
 			SetTriagedAt(now.Add(-time.Hour)).SetUrgentAt(now.Add(-30 * time.Minute)).SetNotifiedAt(now).SaveX(ctx)
 		e := &Engine{investigationID: inc.ID, DB: db, Runtime: rt}

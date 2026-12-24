@@ -180,18 +180,18 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 - **错峰**：`Spread=15m`（主程序按 `SCHEDULE_SPREAD_MINUTES` 覆盖，`server/main.go:1369`）；按 `fnv64a(taskID, 0, group)`
   取偏移，窗口 `min(Spread, Period/4)`（`server/internal/schedule/spread.go:13`、`server/internal/schedule/spread.go:27`、`server/internal/schedule/spread.go:42`）。
-  手动触发 `RunRequestedAt` 立即执行、不错峰（`server/internal/schedule/scheduler.go:145`）。
+  手动触发 `RunRequestedAt` 立即执行、不错峰（`server/internal/schedule/scheduler.go:150`）。
 - **调度器并发**：`SCHEDULE_INTERVAL_SECONDS=30` 巡检（`server/main.go:1373`）；单节点在飞任务数 = 库中
-  `kind=task` `running` 与本节点 active 取大（`server/internal/schedule/scheduler.go:323`）；全局上限 `SCHEDULE_MAX_RUNNING`
+  `kind=task` `running` 与本节点 active 取大（`server/internal/schedule/scheduler.go:328`）；全局上限 `SCHEDULE_MAX_RUNNING`
   （控制台 `aiconf` 设置，0–64，默认 0 不限，`server/main.go:861`、`server/internal/aiconf/aiconf.go:40`、`server/internal/aiconf/aiconf.go:175`）。
-- **同组互斥**：同一组已有任务运行则跳过（`server/internal/schedule/scheduler.go:224`）；`runTimeout` 默认 30m
-  （`server/internal/schedule/scheduler.go:768`）。
+- **同组互斥**：同一组已有任务运行则跳过（`server/internal/schedule/scheduler.go:229`）；`runTimeout` 默认 30m
+  （`server/internal/schedule/scheduler.go:782`）。
 - **子会话并发**：chat 每会话最多 4 个并发工具（`chatMaxConcurrentTools=4`，`server/internal/agentchat/solaris.go:38`）；
   会话/任务/worker 各自独立 profile 与并发槽（`server/internal/agentchat/solaris.go:356`、`server/internal/agentchat/solaris.go:382`、`server/internal/agentchat/solaris.go:405`）。
 - **外部并发**：事件「问 AI」解释 4 槽（`server/internal/api/eventai.go:114`）；PDF 渲染 2 活跃 / 8 等待
   （`server/internal/report/report.go:28`）；沙箱 `SANDBOX_MAX_RUNS=4`（`server/cmd/sandboxd/main.go:42`）。
 - **任务会话排队**：优先级 `manual 0 > retry 1 > 定时 2`；排队超过周期则跳过并记录 `SkipReason`
-  （`server/internal/schedule/scheduler.go:284`、`server/internal/schedule/scheduler.go:359`）。
+  （`server/internal/schedule/scheduler.go:289`、`server/internal/schedule/scheduler.go:364`）。
 
 ## 运维待办与有限修复（findings）
 
@@ -314,20 +314,20 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 ### 调度器
 
-- 主循环 `Run` 每 `SCHEDULE_INTERVAL_SECONDS`（默认 30s，`server/main.go:1373`）tick（`server/internal/schedule/scheduler.go:85`、`server/internal/schedule/scheduler.go:102`）。
+- 主循环 `Run` 每 `SCHEDULE_INTERVAL_SECONDS`（默认 30s，`server/main.go:1373`）tick（`server/internal/schedule/scheduler.go:85`、`server/internal/schedule/scheduler.go:103`）。
 - 到期判断 `due`：从上次 `StartedAt` 或 `CreatedAt` 起算，错过只补一次；`manual RunRequestedAt` 立即、不错峰；
-  加 `Offset` 错峰（`server/internal/schedule/scheduler.go:145`、`server/internal/schedule/spread.go:42`）。
-- 收集 `collect`：空组/无资产跳过、同组 `running` 跳过、`interrupted` 重跑（`server/internal/schedule/scheduler.go:224`）。
+  加 `Offset` 错峰（`server/internal/schedule/scheduler.go:150`、`server/internal/schedule/spread.go:42`）。
+- 收集 `collect`：空组/无资产跳过、同组 `running` 跳过、`interrupted` 重跑（`server/internal/schedule/scheduler.go:229`）。
 - 启动 `launch`：`rank` 为 `manual 0 > retry 1 > 定时 2`；排队超过 period 跳过并记 `SkipReason`
-  （`server/internal/schedule/scheduler.go:284`、`server/internal/schedule/scheduler.go:359`）；`free` 并发检查
-  （`server/internal/schedule/scheduler.go:323`）；`spawn`（`server/internal/schedule/scheduler.go:336`）。
-- 恢复与重跑：`interruptedWithin=12h`（`server/internal/schedule/scheduler.go:375`）、`ErrNoWork`（`server/internal/schedule/scheduler.go:380`）、
-  `interrupted`（`server/internal/schedule/scheduler.go:396`）；`rerun` 复用同一 `TaskRun` 行并换新会话（`server/internal/schedule/scheduler.go:436`）。
+  （`server/internal/schedule/scheduler.go:289`、`server/internal/schedule/scheduler.go:364`）；`free` 并发检查
+  （`server/internal/schedule/scheduler.go:328`）；`spawn`（`server/internal/schedule/scheduler.go:341`）。
+- 恢复与重跑：`interruptedWithin=12h`（`server/internal/schedule/scheduler.go:380`）、`ErrNoWork`（`server/internal/schedule/scheduler.go:385`）、
+  `interrupted`（`server/internal/schedule/scheduler.go:401`）；`rerun` 复用同一 `TaskRun` 行并换新会话（`server/internal/schedule/scheduler.go:441`）。
 - 新会话：`run_expires_at=now+3m`、`run_deadline_at=now+runTimeout+1m`、`run_replay_safe=true`
-  （`server/internal/schedule/scheduler.go:474`、`server/internal/schedule/scheduler.go:43`）。
-- 失败处理：主备耗尽且余额、配额或鉴权出错时，任务记失败，不另开会话，统一发[断服通知](../03-detection/notify.md#44-ai-断服恢复与用量突增)。其他非超时的纯只读任务失败时用新会话重试一次，仍失败发 Webhook（`server/internal/schedule/scheduler.go:483`、`server/internal/schedule/scheduler.go:535`）。
-- 报告推送：仅 `urgent` 推送，链接 `/api/agent-reports/<id>/html`。先记为待推送（`server/internal/schedule/scheduler.go:614`），由调度循环发出，失败的下一轮重试（`server/internal/schedule/scheduler.go:636`）；
-  空闲会话清理 `dropIdle`（`server/internal/schedule/scheduler.go:576`）。
+  （`server/internal/schedule/scheduler.go:479`、`server/internal/schedule/scheduler.go:43`）。
+- 失败处理：主备耗尽且余额、配额或鉴权出错时，任务记失败，不另开会话，统一发[断服通知](../03-detection/notify.md#44-ai-断服恢复与用量突增)。其他非超时的纯只读任务失败时用新会话重试一次，仍失败发 Webhook（`server/internal/schedule/scheduler.go:488`、`server/internal/schedule/scheduler.go:540`）。
+- 报告推送：仅 `urgent` 推送，链接 `/api/agent-reports/<id>/html`。先记为待推送（`server/internal/schedule/scheduler.go:622`），由调度循环发出，失败的下一轮重试（`server/internal/schedule/scheduler.go:644`）；
+  空闲会话清理 `dropIdle`（`server/internal/schedule/scheduler.go:581`）。
 
 ### 任务日历与 API
 
@@ -463,7 +463,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 - **数据边界**：`eventai` 默认仅热表，冷归档需 `EVENT_ARCHIVE_READ`；`query` 禁管理权限/基表；
   模型未配置时复核保留 `open` 而非放行（`server/internal/findingreview/review.go:156`）。
 - **已知限制**：`sandbox_exec` 仅当 `SANDBOX_URL` 配置后注册；无 Chromium 时 PDF 返回 `ErrNoChromium`；
-  任务调度错峰只补一次、同组互斥；单节点并发计数与多节点不完全共享（`server/internal/schedule/scheduler.go:323`）。
+  任务调度错峰只补一次、同组互斥；单节点并发计数与多节点不完全共享（`server/internal/schedule/scheduler.go:328`）。
 
 ## 源码地图
 

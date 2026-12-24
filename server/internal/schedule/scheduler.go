@@ -99,7 +99,12 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
+// tick 一轮：调度任务，再推待发的报告；任务定义读不出来也不能挡住紧急报告
 func (s *Scheduler) tick(ctx context.Context, now time.Time) error {
+	return errors.Join(s.dispatch(ctx, now), s.sendReports(ctx, now))
+}
+
+func (s *Scheduler) dispatch(ctx context.Context, now time.Time) error {
 	if err := Sync(ctx, s.DB, LoadDir(s.Dir)); err != nil {
 		return err
 	}
@@ -108,7 +113,7 @@ func (s *Scheduler) tick(ctx context.Context, now time.Time) error {
 		return err
 	}
 	s.fire(ctx, tasks, now)
-	return s.sendReports(ctx)
+	return nil
 }
 
 // EnabledFor 任务在某个组上跑不跑：按组设置优先，没设置的组跟全局默认
@@ -609,6 +614,9 @@ const reportKeyPrefix = "schedule.report."
 // sendReportsBudget 一轮里推报告的总时间上限：渠道卡住时每份都要等到超时，不能拖住任务调度
 const sendReportsBudget = 30 * time.Second
 
+// reportMaxAge 生成超过这么久还没发出的报告不再推：渠道恢复后不拿旧报告轰炸，正文仍在控制台
+const reportMaxAge = 24 * time.Hour
+
 // pushReports 把会话提交的紧急报告记为待推送，由下一轮调度发出。
 // 发送只在单活的调度循环里做：失去租约的旧节点收尾时也走到这里，各自发会重复
 func (s *Scheduler) pushReports(ctx context.Context, session *ent.AgentSession) {
@@ -625,20 +633,20 @@ func (s *Scheduler) pushReports(ctx context.Context, session *ent.AgentSession) 
 		if r.Level != "urgent" {
 			continue
 		}
-		if err := s.DB.Setting.Create().SetID(reportKeyPrefix + r.ID.String()).SetValue(json.RawMessage("{}")).Exec(ctx); err != nil {
+		if err := s.DB.Setting.Create().SetID(reportKeyPrefix + r.ID.String()).SetValue(json.RawMessage("{}")).Exec(ctx); err != nil && !ent.IsConstraintError(err) {
 			slog.Error("记录待推送报告失败", "report", r.ID, "err", err)
 		}
 	}
 }
 
-// sendReports 推送待发的紧急报告，失败的留到下一轮；一份被拒收不挡后面的。
+// sendReports 从新到旧推送待发的紧急报告（报告 ID 按时间递增），失败的留到下一轮；一份被拒收不挡后面的。
 // 发出后、删行前崩溃会重发一次，宁重勿漏
-func (s *Scheduler) sendReports(ctx context.Context) error {
+func (s *Scheduler) sendReports(ctx context.Context, now time.Time) error {
 	if s.Notify == nil {
 		return nil
 	}
 	rows, err := s.DB.Setting.Query().Where(predicate.Setting(sql.FieldHasPrefix(setting.FieldID, reportKeyPrefix))).
-		Order(ent.Asc(setting.FieldID)).All(ctx)
+		Order(ent.Desc(setting.FieldID)).All(ctx)
 	if err != nil {
 		return err
 	}
@@ -648,7 +656,7 @@ func (s *Scheduler) sendReports(ctx context.Context) error {
 		if sendCtx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := s.sendReport(sendCtx, strings.TrimPrefix(row.ID, reportKeyPrefix)); err != nil {
+		if err := s.sendReport(sendCtx, strings.TrimPrefix(row.ID, reportKeyPrefix), now); err != nil {
 			slog.Error("报告推送失败，下一轮重试", "report", row.ID, "err", err)
 			continue
 		}
@@ -659,11 +667,13 @@ func (s *Scheduler) sendReports(ctx context.Context) error {
 	return nil
 }
 
-// sendReport 推一份报告：标题、摘要与控制台里的 HTML 链接。报告或资产组已删除的不必再推
-func (s *Scheduler) sendReport(ctx context.Context, id string) error {
+// sendReport 推一份报告：标题、摘要与控制台里的 HTML 链接。返回 nil 即不必再试：
+// 已发出、报告或资产组已删除、放太久了，或 ID 本身就不合法
+func (s *Scheduler) sendReport(ctx context.Context, id string, now time.Time) error {
 	rid, err := uuid.Parse(id)
 	if err != nil {
-		return err
+		slog.Error("待推送报告的 ID 不合法，已丢弃", "id", id, "err", err)
+		return nil
 	}
 	r, err := s.DB.Report.Get(ctx, rid)
 	if ent.IsNotFound(err) {
@@ -671,6 +681,10 @@ func (s *Scheduler) sendReport(ctx context.Context, id string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if now.Sub(r.CreatedAt) > reportMaxAge {
+		slog.Warn("紧急报告超过 24 小时仍未发出，不再推送", "report", r.ID, "title", r.Title, "created", r.CreatedAt)
+		return nil
 	}
 	g, err := s.DB.Group.Get(ctx, r.GroupID)
 	if ent.IsNotFound(err) {

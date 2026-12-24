@@ -134,7 +134,7 @@
 | 30 | `automation` | `server/main.go:1090` | 300s | 已知自动化识别/续期/停用（`server/internal/automation/sweep.go:57`） | 总是（总开关关闭仍收集登录与停用） | `AUTOMATION_AUTO_*` |
 | 31 | `authentik-events` | `server/main.go:1172` | 30s | 轮询 Authentik 登录事件并发布到事件总线（`server/internal/authentik/events.go:122`） | `AUTHENTIK_URL` 为 https、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 均配置且事件总线非 nil | `AUTHENTIK_*` |
 | 32 | `maintenance` | `server/main.go:1212` | 1m | 夜间维护窗口重启平台节点，可选 Patroni 交主（`server/internal/maintenance/maintenance.go:180`） | `MAINTENANCE_WINDOW` 非空且 `RESPONSE_ENABLED=true` | `MAINTENANCE_*`、`PATRONI_RESTAPI_PASSWORD` |
-| 33 | `schedule` | `server/main.go:1383` | 30s | 预设任务同步与到期拉起（`server/internal/schedule/scheduler.go:85`） | 常驻；`PiModel` 非空才真正调度（`server/internal/schedule/scheduler.go:213`） | `TASKS_PATH`、`SCHEDULE_*`、`PI_TIMEOUT_SECONDS` |
+| 33 | `schedule` | `server/main.go:1383` | 30s | 预设任务同步与到期拉起（`server/internal/schedule/scheduler.go:85`） | 常驻；`PiModel` 非空才真正调度（`server/internal/schedule/scheduler.go:218`） | `TASKS_PATH`、`SCHEDULE_*`、`PI_TIMEOUT_SECONDS` |
 | 34 | `vuln-sync` | `server/main.go:1488` | 24h | OSV 漏洞库同步（`server/internal/vuln/sync.go:69`） | `VULN_SYNC_HOURS>0`（默认 24） | `VULN_SYNC_HOURS`、`VULN_OSV_URL`、`VULN_DIR` |
 | 35 | `telemetry-upload` | `server/main.go:390` | 10m（`TELEMETRY_INTERVAL_SECONDS`） | 开启且昨日未成功时构建并上传匿名遥测（`upload.Service.Run`） | 总是；控制台开启才真正上传 | `TELEMETRY_ENDPOINT`、`TELEMETRY_INTERVAL_SECONDS`、`TELEMETRY_DISABLED` |
 
