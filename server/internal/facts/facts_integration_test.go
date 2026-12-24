@@ -249,7 +249,26 @@ func TestIntentNotifyFilteringAndFormatting(t *testing.T) {
 		t.Fatalf("新来源应推送：%v", got)
 	}
 
-	// 6. 事后补登（即使钥匙、来源、主机全都熟悉）：必须推
+	// 6. 新用途类别（同登记人、钥匙、来源、主机，但没用过「排障」）：推，原因写「首次用于「排障」」；再次用「排障」则熟悉不推
+	tCat1 := now.Add(5*time.Minute + 30*time.Second)
+	reqNewCat := reqAt(tCat1)
+	reqNewCat.Category = "troubleshoot"
+	if _, err := Register(ctx, db, holder, "10.66.1.3", reqNewCat, all, notify, tCat1); err != nil {
+		t.Fatal(err)
+	}
+	if got := popNotes(); len(got) != 1 || !strings.Contains(got[0], "首次用于「排障」") {
+		t.Fatalf("新用途类别应推送并注明原因：%v", got)
+	}
+	tCat2 := now.Add(5*time.Minute + 45*time.Second)
+	reqNewCat.StartsAt = tCat2
+	if _, err := Register(ctx, db, holder, "10.66.1.3", reqNewCat, all, notify, tCat2); err != nil {
+		t.Fatal(err)
+	}
+	if got := popNotes(); len(got) != 0 {
+		t.Fatalf("同一用途类别再次登记应算熟悉不推：%v", got)
+	}
+
+	// 7. 事后补登（即使钥匙、来源、主机、用途全都熟悉）：必须推
 	t7 := now.Add(6 * time.Minute)
 	reqLate := reqAt(t7.Add(-30 * time.Minute))
 	reqLate.Duration = 2 * time.Hour

@@ -440,3 +440,122 @@ func TestProposalNotifyFailureDoesNotBlockExpiry(t *testing.T) {
 		t.Fatalf("渠道恢复后应补推一次，实际 %d", len(pushed))
 	}
 }
+
+// 已结案、判误报、已授权的事件即使仍有未过期 proposed 提议也不再推送
+func TestClosedOrResolvedIncidentDoesNotNotifyProposals(t *testing.T) {
+	f := setup(t)
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	for i, status := range []string{"closed", "false_positive", "authorized"} {
+		ip := "203.0.113." + string(rune('1'+i))
+		al := f.alertOn(t, web, "rule-"+status, 1007, "", `{"dst_endpoint":{"ip":"`+ip+`"},"connection_info":{"direction":"outbound"}}`)
+		inc := f.incidentWith(t, "malicious", 80, al)
+		// 先入库 proposed（尚未推送），再把事件设为已结案/误报/授权
+		seed := f.verdictEngine()
+		seed.Notify = nil
+		if err := seed.Tick(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.client.Incident.UpdateOne(inc).SetStatus(status).ExecX(f.ctx)
+	}
+	if n := f.client.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateProposed)).CountX(f.ctx); n != 3 {
+		t.Fatalf("应有 3 条未过期 proposed 提议：%d", n)
+	}
+
+	e := f.verdictEngine()
+	var pushed []string
+	e.Notify = func(_ context.Context, title, _, _ string) error {
+		pushed = append(pushed, title)
+		return nil
+	}
+	if err := e.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(pushed) != 0 {
+		t.Fatalf("非活跃事件不应推送待审批处置：%v", pushed)
+	}
+}
+
+// 第一次查询之后、发送前被批准的提议不推，也不记入已通知集合；配置了边界网关时文案写明尝试边界网关
+func TestProposalApprovedAfterInitialScanIsSkipped(t *testing.T) {
+	f := setup(t)
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	app := f.host(t, "app", "10.66.1.184", nil, "")
+	al1 := f.alertOn(t, web, "rule-1", 1007, "", `{"dst_endpoint":{"ip":"203.0.113.11"},"connection_info":{"direction":"outbound"}}`)
+	al2 := f.alertOn(t, app, "rule-2", 1007, "", `{"dst_endpoint":{"ip":"203.0.113.12"},"connection_info":{"direction":"outbound"}}`)
+	inc1 := f.incidentWith(t, "malicious", 80, al1)
+	inc2 := f.incidentWith(t, "malicious", 80, al2)
+	f.client.Incident.UpdateOne(inc1).SetTitle("事件一").ExecX(f.ctx)
+	f.client.Incident.UpdateOne(inc2).SetTitle("事件二").ExecX(f.ctx)
+
+	seed := f.verdictEngine()
+	seed.Notify = nil
+	if err := seed.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	prop2 := f.client.Containment.Query().Where(entcontainment.TargetEQ("203.0.113.12")).OnlyX(f.ctx)
+
+	e := f.verdictEngine()
+	e.EdgeHosts = fixed([]string{"gw-edge"})
+	var pushed []string
+	e.Notify = func(ctx context.Context, title, body, _ string) error {
+		pushed = append(pushed, title+"\n"+body)
+		// 在发送事件一时批准事件二的提议（初次扫描已把两者都查出来了）
+		if strings.Contains(title, "事件一") {
+			if _, err := e.Approve(ctx, prop2, "admin"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := e.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(pushed) != 1 || !strings.Contains(pushed[0], "事件一") {
+		t.Fatalf("发前已被批准的事件二不应推送：%v", pushed)
+	}
+	if !strings.Contains(pushed[0], "阻断该主机，并按配置尝试边界网关") {
+		t.Fatalf("配置边界网关时文案不对：\n%s", pushed[0])
+	}
+	notified, err := e.loadProposalNotified(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notified[prop2.ID] {
+		t.Fatal("跳过的提议不应记入已通知集合")
+	}
+}
+
+// 每轮 Tick 最多发送 3 个事件，4 个恶意事件分两轮发完且不重复
+func TestProposalNotifyBatchLimitAcrossTicks(t *testing.T) {
+	f := setup(t)
+	for i := range 4 {
+		host := f.host(t, "host-"+string(rune('a'+i)), "10.66.1."+string(rune('1'+i)), nil, "")
+		ip := "198.51.100." + string(rune('1'+i))
+		al := f.alertOn(t, host, "rule-x", 1007, "", `{"dst_endpoint":{"ip":"`+ip+`"},"connection_info":{"direction":"outbound"}}`)
+		inc := f.incidentWith(t, "malicious", 80, al)
+		f.client.Incident.UpdateOne(inc).SetTitle("事件-" + string(rune('A'+i))).ExecX(f.ctx)
+		f.now = f.now.Add(time.Second)
+	}
+
+	e := f.verdictEngine()
+	var pushed []string
+	e.Notify = func(_ context.Context, title, _, _ string) error {
+		pushed = append(pushed, title)
+		return nil
+	}
+	if err := e.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(pushed) != 3 {
+		t.Fatalf("第一轮应最多发送 3 个事件，实际 %d：%v", len(pushed), pushed)
+	}
+	if err := e.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(pushed) != 4 {
+		t.Fatalf("第二轮应补完第 4 个事件，实际 %d：%v", len(pushed), pushed)
+	}
+	if err := e.Tick(f.ctx); err != nil || len(pushed) != 4 {
+		t.Fatalf("第三轮不应再重复推送：len=%d err=%v", len(pushed), err)
+	}
+}

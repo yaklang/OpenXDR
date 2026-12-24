@@ -65,6 +65,11 @@ type verdictOf struct {
 	held string
 }
 
+// activeVerdictIncidents 仍处于活跃态、需要响应或推送待审批处置的事件（排除已结案、误报、已授权）
+func activeVerdictIncidents() predicate.Incident {
+	return incident.StatusIn("open", "triaged")
+}
+
 // reactVerdicts 回看窗口内研判过的事件，结论新于上次处理的才看
 func (e *Engine) reactVerdicts(ctx context.Context) error {
 	p := get(e.Verdicts)
@@ -73,7 +78,7 @@ func (e *Engine) reactVerdicts(ctx context.Context) error {
 	}
 	now := e.now()
 	incidents, err := e.DB.Incident.Query().
-		Where(incident.TriagedAtGTE(now.Add(-lookback)), incident.StatusIn("open", "triaged")).
+		Where(incident.TriagedAtGTE(now.Add(-lookback)), activeVerdictIncidents()).
 		All(ctx)
 	if err != nil {
 		return err
@@ -456,11 +461,15 @@ func (e *Engine) Decline(ctx context.Context, c *ent.Containment, actor, reason 
 	return e.DB.Containment.Get(ctx, c.ID)
 }
 
-const proposalNotifiedKey = "containment.proposal_notified"
+const (
+	proposalNotifiedKey = "containment.proposal_notified"
+	// 每轮 Tick 最多发送的事件数，余下留待下一轮继续，避免单轮积压拉长处置周期
+	maxProposalNoticesPerTick = 3
+)
 
 // notifyPendingProposals 按当前状态统一处理恶意待审批提议的首发、重试与改判补发：
-// 查出所有仍为 proposed、未过期、signal=ai:verdict 且所属事件当前为恶意的提议，减去已通知集合按事件分组发送；
-// 发送成功才把 ID 记入 settings 并顺带剪掉已离开 proposed 的旧 ID，失败立即停下、下轮自然重试。
+// 初次查询仅用来确定候选事件并清理已离开 proposed 的旧记录；进入每个事件发送前重读事件与提议，
+// 仅对仍处于活跃态、结论为恶意且仍有未通知提议的事件发送，每轮至多发 3 个事件，失败即停、下轮再来。
 func (e *Engine) notifyPendingProposals(ctx context.Context) error {
 	if e.Notify == nil {
 		return nil
@@ -493,72 +502,96 @@ func (e *Engine) notifyPendingProposals(ctx context.Context) error {
 			pruned = true
 		}
 	}
-	var unsent []*ent.Containment
-	var incIDs []uuid.UUID
+	var candidateIDs []uuid.UUID
 	for _, c := range rows {
 		if notified[c.ID] {
 			continue
 		}
-		unsent = append(unsent, c)
-		if !slices.Contains(incIDs, *c.IncidentID) {
-			incIDs = append(incIDs, *c.IncidentID)
+		if !slices.Contains(candidateIDs, *c.IncidentID) {
+			candidateIDs = append(candidateIDs, *c.IncidentID)
 		}
 	}
-	if len(unsent) == 0 {
+	if len(candidateIDs) == 0 {
 		if pruned {
 			return e.saveProposalNotified(ctx, notified)
 		}
 		return nil
 	}
-	incs, err := e.DB.Incident.Query().Where(incident.IDIn(incIDs...)).All(ctx)
+	incs, err := e.DB.Incident.Query().
+		Where(incident.IDIn(candidateIDs...), activeVerdictIncidents()).
+		All(ctx)
 	if err != nil {
 		return err
 	}
-	type maliciousGroup struct {
-		inc     *ent.Incident
-		verdict verdictOf
-		rows    []*ent.Containment
-	}
-	byInc := map[uuid.UUID]*maliciousGroup{}
+	malicious := map[uuid.UUID]bool{}
 	for _, inc := range incs {
 		var v verdictOf
 		if json.Unmarshal(inc.AiVerdict, &v) == nil && v.Verdict == "malicious" {
-			byInc[inc.ID] = &maliciousGroup{inc: inc, verdict: v}
+			malicious[inc.ID] = true
 		}
 	}
-	var order []uuid.UUID
-	for _, c := range unsent {
-		g := byInc[*c.IncidentID]
-		if g == nil {
+	sent := 0
+	for _, id := range candidateIDs {
+		if !malicious[id] {
 			continue
 		}
-		if len(g.rows) == 0 {
-			order = append(order, *c.IncidentID)
+		if sent >= maxProposalNoticesPerTick {
+			break
 		}
-		g.rows = append(g.rows, c)
-	}
-	if len(order) == 0 {
-		if pruned {
-			return e.saveProposalNotified(ctx, notified)
+		// 发送前重读事件与提议，防止初次查询后事件已结案/改判或提议已被批准/驳回/过期
+		inc, err := e.DB.Incident.Query().
+			Where(incident.IDEQ(id), activeVerdictIncidents()).
+			Only(ctx)
+		if ent.IsNotFound(err) {
+			continue
 		}
-		return nil
-	}
-	for _, id := range order {
-		g := byInc[id]
+		if err != nil {
+			return err
+		}
+		var v verdictOf
+		if json.Unmarshal(inc.AiVerdict, &v) != nil || v.Verdict != "malicious" {
+			continue
+		}
+		fresh, err := e.DB.Containment.Query().
+			Where(
+				entcontainment.IncidentIDEQ(id),
+				entcontainment.StateEQ(entcontainment.StateProposed),
+				entcontainment.SignalEQ(SignalVerdict),
+				entcontainment.ExpiresAtGT(e.now()),
+			).
+			Order(ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).
+			All(ctx)
+		if err != nil {
+			return err
+		}
+		var toSend []*ent.Containment
+		for _, c := range fresh {
+			if !notified[c.ID] {
+				toSend = append(toSend, c)
+			}
+		}
+		if len(toSend) == 0 {
+			continue
+		}
 		external, err := e.DB.Incident.Query().Where(incident.IDEQ(id), review.External()).Exist(ctx)
 		if err != nil {
 			return err
 		}
-		noticeTitle, body := e.formatProposalNotice(ctx, g.inc, g.verdict, external, g.rows)
+		noticeTitle, body := e.formatProposalNotice(ctx, inc, v, external, toSend)
 		if err := e.Notify(ctx, noticeTitle, body, "/containment"); err != nil {
 			return err
 		}
-		for _, c := range g.rows {
+		for _, c := range toSend {
 			notified[c.ID] = true
 		}
 		if err := e.saveProposalNotified(ctx, notified); err != nil {
 			return err
 		}
+		pruned = false
+		sent++
+	}
+	if pruned {
+		return e.saveProposalNotified(ctx, notified)
 	}
 	return nil
 }
@@ -630,11 +663,11 @@ func (e *Engine) formatProposalLine(ctx context.Context, c *ent.Containment) str
 	case "isolate_host":
 		return fmt.Sprintf("· 隔离主机｜%s｜断主机外网，仅留控制面与放行地址（%s）｜截止 %s", hostname, lease, until)
 	case "block_network":
-		scope := "该主机"
+		impact := fmt.Sprintf("阻断该主机通信（%s）", lease)
 		if len(get(e.EdgeHosts)) > 0 {
-			scope = "该主机及边界网关"
+			impact = fmt.Sprintf("阻断该主机，并按配置尝试边界网关（%s）", lease)
 		}
-		return fmt.Sprintf("· 封锁外部地址｜%s 封锁 %s｜阻断%s通信（%s）｜截止 %s", hostname, c.Target, scope, lease, until)
+		return fmt.Sprintf("· 封锁外部地址｜%s 封锁 %s｜%s｜截止 %s", hostname, c.Target, impact, until)
 	default:
 		return fmt.Sprintf("· %s｜%s %s｜%s｜截止 %s", c.Kind, hostname, c.Target, c.Reason, until)
 	}

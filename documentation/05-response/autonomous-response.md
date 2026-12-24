@@ -9,7 +9,7 @@
 | 原则 | 在代码中的落点 |
 |---|---|
 | 确定性信号秒级遏制，不等模型 | 快路径每 5 秒一轮扫描 `containments` 信号告警（`server/internal/containment/containment.go:131`，`server/main.go:986`） |
-| 研判结论按级别处置 | 慢路径把 `malicious`/`suspicious` 结论变成自动执行或待审批处置（`server/internal/containment/verdict.go:69`） |
+| 研判结论按级别处置 | 慢路径把 `malicious`/`suspicious` 结论变成自动执行或待审批处置（`server/internal/containment/verdict.go:74`） |
 | 每个决定写理由 | 所有决定（含跳过、熔断、失败）都落 `containments` 表并带 `reason`，同时写审计（`server/ent/schema/containment.go:42`） |
 | 每次处置可撤回 | 封锁、隔离主机、隔离容器走租约到期自动解除；人工解除走 `containment.Lift`（`server/internal/containment/lift.go:30`） |
 | 多道闸门 | `RESPONSE_ENABLED`、端到端指令签名、`ISOLATION_ALLOW`、熔断、组隔离上限、`NormalizeTarget`、受保护账号（见 §5、§8） |
@@ -162,18 +162,18 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 ### 4.3 慢路径：研判结论驱动的分级处置
 
-`verdict.go` 把事件 `ai_verdict` 变成动作（`server/internal/containment/verdict.go:69`），`signal` 记为 `ai:verdict`（`server/internal/containment/verdict.go:38`）：
+`verdict.go` 把事件 `ai_verdict` 变成动作（`server/internal/containment/verdict.go:74`），`signal` 记为 `ai:verdict`（`server/internal/containment/verdict.go:38`）：
 
 | 条件 | 行为 |
 |---|---|
-| `malicious` 且置信度 ≥ `AUTO_RESPONSE_MIN_CONFIDENCE`（默认 90），`AUTO_RESPONSE_ENABLED` 非 false，且没有连接器证据 | 自动执行，受范围、`AUTO_RESPONSE_EXEMPT`、熔断约束（`server/main.go:992`、`server/internal/containment/verdict.go:107-119`） |
-| `suspicious` 或 `malicious` 但不满足上一行，置信度 ≥ `RESPONSE_PROPOSE_MIN_CONFIDENCE`（默认 70） | 提出处置 `proposed`，有效期 `RESPONSE_PROPOSAL_TTL_HOURS`（默认 4h），超时 `declined`（`server/internal/containment/verdict.go:332`）；组管理员批准或驳回，由 `Tick` 末尾 `notifyPendingProposals` 按状态扫描仅推送当前为 `malicious` 的未通知提议（`server/internal/containment/verdict.go:464`），已通知 ID 存 `settings` 键 `containment.proposal_notified` 并自动剪枝 |
+| `malicious` 且置信度 ≥ `AUTO_RESPONSE_MIN_CONFIDENCE`（默认 90），`AUTO_RESPONSE_ENABLED` 非 false，且没有连接器证据 | 自动执行，受范围、`AUTO_RESPONSE_EXEMPT`、熔断约束（`server/main.go:992`、`server/internal/containment/verdict.go:112-124`） |
+| `suspicious` 或 `malicious` 但不满足上一行，置信度 ≥ `RESPONSE_PROPOSE_MIN_CONFIDENCE`（默认 70） | 提出处置 `proposed`，有效期 `RESPONSE_PROPOSAL_TTL_HOURS`（默认 4h），超时 `declined`（`server/internal/containment/verdict.go:337`）；组管理员批准或驳回，由 `Tick` 末尾 `notifyPendingProposals` 按状态扫描仅推送活跃事件（`open`/`triaged`）中当前为 `malicious` 的未通知提议（发前重读、每轮至多 3 个事件，`server/internal/containment/verdict.go:473`），已通知 ID 存 `settings` 键 `containment.proposal_notified` 并自动剪枝 |
 | 低于门槛 | 不动 |
 
-- **连接器证据只提出、不自动执行**：结论带 `external_evidence`（模型看过连接器内容，见 [研判引擎](../03-detection/triage.md)），或事件里有任何一条连接器告警，都按提出处理，由组管理员批准；处置理由写明是因为连接器的未核实内容，处置记录与通知（按 `review.External()`）都看得到（`server/internal/containment/verdict.go:107-119`、`server/internal/containment/verdict.go:159`、`server/internal/containment/verdict.go:548`）。后一条挡住研判之后才并进来的告警和没有标记的旧结论。
-- 处置对象只从告警触发事件取（`evidenceActions`，`server/internal/containment/verdict.go:235`）：docker 容器（非核心）→ 隔离容器；否则进程事件（PID > 1 且未退出）→ 结束进程；公网目的/来源地址 → 封锁。内网地址不封（交快路径）。连接器事件里的进程与容器没有经平台核实，不作处置对象，只取公网对端，方向按 `metadata.asset_role` 判断（`server/internal/containment/verdict.go:239-258`）。每事件最多 10 个动作（`server/internal/containment/verdict.go:53`），依据告警级别 ≥ 3（`server/internal/containment/verdict.go:56`）。
-- 认不出更小对象时才隔离主机：仅实验等级自动执行；生产只提出、核心不动（`server/internal/containment/verdict.go:211`、`server/internal/containment/verdict.go:225`）。
-- `Approve`（`server/internal/containment/verdict.go:350`）按快路径同一流程下发（目标校验、熔断、租约从批准时算起）；批准公网封锁时连同边界网关一并封锁（`server/internal/containment/verdict.go:429`）。组管理员审批也可经飞书卡片（`server/internal/feishuapproval/store.go:39`）。
+- **连接器证据只提出、不自动执行**：结论带 `external_evidence`（模型看过连接器内容，见 [研判引擎](../03-detection/triage.md)），或事件里有任何一条连接器告警，都按提出处理，由组管理员批准；处置理由写明是因为连接器的未核实内容，处置记录与通知（按 `review.External()`）都看得到（`server/internal/containment/verdict.go:112-124`、`server/internal/containment/verdict.go:164`、`server/internal/containment/verdict.go:576`）。后一条挡住研判之后才并进来的告警和没有标记的旧结论。
+- 处置对象只从告警触发事件取（`evidenceActions`，`server/internal/containment/verdict.go:240`）：docker 容器（非核心）→ 隔离容器；否则进程事件（PID > 1 且未退出）→ 结束进程；公网目的/来源地址 → 封锁。内网地址不封（交快路径）。连接器事件里的进程与容器没有经平台核实，不作处置对象，只取公网对端，方向按 `metadata.asset_role` 判断（`server/internal/containment/verdict.go:244-263`）。每事件最多 10 个动作（`server/internal/containment/verdict.go:53`），依据告警级别 ≥ 3（`server/internal/containment/verdict.go:56`）。
+- 认不出更小对象时才隔离主机：仅实验等级自动执行；生产只提出、核心不动（`server/internal/containment/verdict.go:216`、`server/internal/containment/verdict.go:230`）。
+- `Approve`（`server/internal/containment/verdict.go:355`）按快路径同一流程下发（目标校验、熔断、租约从批准时算起）；批准公网封锁时连同边界网关一并封锁（`server/internal/containment/verdict.go:434`）。组管理员审批也可经飞书卡片（`server/internal/feishuapproval/store.go:39`）。
 
 ### 4.4 角色与处置等级
 
@@ -298,7 +298,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 - **核心资产自保**：核心等级不隔离主机/容器、不隔离文件、不锁账号、反弹 shell 只告警；平台节点按监听清单或容器名自动认定；监听清单由 agent 上报，失陷主机可伪造成核心，但核心只让自己免于隔离，受害方照样封锁它（`server/internal/containment/tier.go:25`）。
 - **容器隔离局限**：仅 Linux；`network_mode: host` 容器拒绝；容器重启换网络命名空间后隔离失效——当前代码只在到期复核事实里给 `containerActiveLastHour`（`server/internal/containment/review.go:179`），**没有自动重新隔离**（旧设计稿中"租约期内自动重新隔离"在代码中未见实现，agent 注释也写明复查由 server 负责，`agent/src/respond/container.rs:5`）。
 - **来源容器回放语料局限**：`validation/campaign/2026-11-02-prowl-pivot.json` 回放验收仍以隔离整机为主（`server/internal/correlate/campaign_replay_integration_test.go:70`）。
-- **事后报告通知未接**：自主响应通知目前仅用于恶意事件的待审批处置（`server/internal/containment/verdict.go:464`）与夜间维护停手（`server/internal/maintenance/maintenance.go:415`），执行结果仍以页面与审计为准。
+- **事后报告通知未接**：自主响应通知目前仅用于恶意事件的待审批处置（`server/internal/containment/verdict.go:473`）与夜间维护停手（`server/internal/maintenance/maintenance.go:415`），执行结果仍以页面与审计为准。
 - **主机隔离依赖外部工具**：Linux 需 `nft`；agent 通过完整 `nft list tables` 确认表状态，提交超时且清理未确认时保守按已生效保留自动解封租约（`agent/src/respond/isolate_linux.rs:86`）。
 - **执行拦截可选**：Linux 需 `execblock` 特性与 BPF LSM/IMA，Windows 用 WDAC 并拒绝拦截有效签名文件（`agent/src/respond/execblock.rs:9`）。
 - **卸载前置**：平台侧存在 pending/active 处置即拒绝（`server/internal/api/assetuninstall.go:42`）；agent 本机再查主机隔离、网络封锁、执行拦截、隔离文件（`agent/src/respond/uninstall.rs:18`）。

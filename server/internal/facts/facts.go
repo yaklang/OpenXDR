@@ -376,7 +376,7 @@ type ErrInvalid struct{ error }
 var ErrForbiddenHost = errors.New("对部分主机没有分析权限")
 
 // Register 控制台与集成 Token 共用的登记：canWrite 判断登记人对主机有没有分析权限。
-// 登记、审计同一事务；提交后仅对陌生组合（近 30 天未以同一登记人、钥匙、来源登记过这次的全部主机）、
+// 登记、审计同一事务；提交后仅对陌生组合（近 30 天未以同一登记人、钥匙、来源、用途类别登记过这次的全部主机）、
 // 事后补登或历史查询失败即时推送通知，熟悉组合只留审计
 func Register(ctx context.Context, db *ent.Client, holder, remote string, req IntentRequest, canWrite func(uuid.UUID) bool,
 	notify func(ctx context.Context, title, body, path string) error, now time.Time) (*ent.Intent, error) {
@@ -500,7 +500,7 @@ func ForGroup(ctx context.Context, db *ent.Client, group uuid.UUID, hostnames ma
 // DisplayLocation 写给人看的通知时间所用的时区，由 main 按 DISPLAY_TZ 设置。
 var DisplayLocation = time.UTC
 
-// intentFamiliarWindow 同一登记人、钥匙指纹与来源地址在过去多久内登记过全部主机即视为熟悉、不推送通知
+// intentFamiliarWindow 同一登记人、钥匙指纹、来源地址与用途类别在过去多久内登记过全部主机即视为熟悉、不推送通知
 const intentFamiliarWindow = 30 * 24 * time.Hour
 
 func displayLoc() *time.Location {
@@ -539,7 +539,7 @@ func intentNotifyDecision(ctx context.Context, db *ent.Client, holder string, re
 }
 
 func classifyIntentNovelty(history []*ent.Intent, req IntentRequest, hostNames map[uuid.UUID]string, late bool) (bool, string) {
-	var seenKey, seenSrc, seenKeyAndSrc bool
+	var seenKey, seenSrc, seenKeyAndSrc, seenCategory bool
 	knownHosts := map[uuid.UUID]bool{}
 	for _, h := range history {
 		sameKey := h.KeyFingerprint == req.KeyFingerprint
@@ -552,8 +552,11 @@ func classifyIntentNovelty(history []*ent.Intent, req IntentRequest, hostNames m
 		}
 		if sameKey && sameSrc {
 			seenKeyAndSrc = true
-			for _, id := range h.AssetIds {
-				knownHosts[id] = true
+			if h.Category == req.Category {
+				seenCategory = true
+				for _, id := range h.AssetIds {
+					knownHosts[id] = true
+				}
 			}
 		}
 	}
@@ -567,6 +570,10 @@ func classifyIntentNovelty(history []*ent.Intent, req IntentRequest, hostNames m
 			newHosts = append(newHosts, name)
 		}
 	}
+	catName := CategoryNames[req.Category]
+	if catName == "" {
+		catName = req.Category
+	}
 	novelty := ""
 	switch {
 	case len(history) == 0:
@@ -579,6 +586,8 @@ func classifyIntentNovelty(history []*ent.Intent, req IntentRequest, hostNames m
 		novelty = "首次出现该来源地址"
 	case !seenKeyAndSrc:
 		novelty = "首次出现该钥匙与来源地址组合"
+	case !seenCategory:
+		novelty = fmt.Sprintf("首次用于「%s」", catName)
 	case len(newHosts) > 0:
 		novelty = "首次出现主机 " + strings.Join(newHosts, "、")
 	}

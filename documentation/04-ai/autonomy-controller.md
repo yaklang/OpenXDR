@@ -74,7 +74,7 @@
 | 提前结束 | `POST /api/intents/{id}/end`；仅登记人或管理员 | `server/internal/api/control.go:419` |
 
 - 登记凭据与 SSH 钥匙分开：控制台账号（`user:<用户名>`）或集成 Token（scope `intents:write`，`server/internal/integration/service.go:32`、`server/internal/integration/service.go:222`），只偷到 SSH 钥匙的人登记不了。
-- 登记与审计同事务（`intent_registered`）；提交后仅对陌生组合（近 30 天内同一登记人、同一钥匙、同一来源未登记过本次全部主机；已被人工撤销的历史不算熟悉依据）、事后补登或历史查询失败即时推送通知，熟悉组合只留审计，见 `facts.Register`（`server/internal/facts/facts.go:381`）。
+- 登记与审计同事务（`intent_registered`）；提交后仅对陌生组合（近 30 天内同一登记人、同一钥匙、同一来源与同一用途类别未登记过本次全部主机；已被人工撤销的历史不算熟悉依据）、事后补登或历史查询失败即时推送通知，熟悉组合只留审计，见 `facts.Register`（`server/internal/facts/facts.go:381`）。
 - 表 `intents`（`server/ent/schema/intent.go:19`）：`created_by`、`key_fingerprint`、`source_addr`、`asset_ids`、`category`、`note`、`starts_at`、`expires_at`、`ended_at`、`ended_by`、`late`；索引 `(key_fingerprint, expires_at)`。
 - 运维会话结案路径：每机非共享钥匙 + 登录前登记的有效意图 + 非高危规则 + 安静窗口等确定性前置核验通过后交独立审计，按 `closed`、`resolution_source = "ops_session"` 结案（`server/internal/closurereview/ops.go:36`、`server/internal/closurereview/ops.go:75`），详见 [已遏制威胁结案](../05-response/contained-closure.md)。
 
