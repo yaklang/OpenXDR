@@ -32,6 +32,7 @@ import (
 	"openxdr/server/ent/aisessionbinding"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/incident"
+	"openxdr/server/ent/integrationevent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/triagerun"
@@ -473,7 +474,8 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := e.lockInvestigationScope(ctx, tx); err != nil {
+	locked, err := e.lockInvestigationScope(ctx, tx)
+	if err != nil {
 		return err
 	}
 	// lockInvestigationScope 已锁住事件。若推理期间另一轮已提交，按中断收尾，不再写入旧结论。
@@ -481,8 +483,12 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		Where(incident.TriageStartedAtEQ(started), incident.TriageCountEQ(inc.TriageCount), incident.StatusIn("open", "triaged")).
 		SetAiVerdict(verdict).
 		SetTriagedAt(snapshot).AddTriageCount(1).SetTriageFailures(0).ClearTriageRetryAt()
-	// 重研判从良性翻成可疑或恶意：之前按良性静默过的要重新决定推送，升级信号不能被旧结论吞掉
-	if verdictLabel(inc.AiVerdict) == "benign" && verdictLabel(verdict) != "benign" {
+	// 比对锁内的行：推理期间可能刚推过通知，或上一轮的深度增强刚改过结论
+	again, err := rearm(ctx, tx, locked, verdict)
+	if err != nil {
+		return err
+	}
+	if again {
 		upd.ClearNotifiedAt()
 	}
 	if err := upd.Exec(ctx); err != nil {
@@ -568,6 +574,66 @@ func verdictLabel(raw json.RawMessage) string {
 	}
 	_ = json.Unmarshal(raw, &v)
 	return v.Verdict
+}
+
+// verdictRank 结论要人知道的紧迫程度，等级上升才重新通知：
+// 良性 < 可疑 < 可疑且需立即知情（原判恶意被降级，或要求遏制、隔离）< 恶意。
+// 没有结论或解析不了的与可疑同级：高于良性，静默过的良性变成它要重新决定推送；
+// 低于需立即知情，那次通知没带定性，之后要求处置或判恶意都得再推，只判可疑则不必重复
+func verdictRank(raw json.RawMessage) int {
+	var v struct {
+		Verdict string `json:"verdict"`
+		From    string `json:"downgraded_from"`
+		Tier    string `json:"response_tier"`
+	}
+	_ = json.Unmarshal(raw, &v)
+	switch {
+	case v.Verdict == "benign":
+		return 0
+	case v.Verdict == "malicious":
+		return 3
+	case v.Verdict == "suspicious" && (v.From == "malicious" || v.Tier == "contain" || v.Tier == "isolate"):
+		return 2
+	}
+	return 1
+}
+
+// rearm 新结论的等级是否比上次通知时的高，是就要清掉通知标记、重新决定推送。prev 是写入前在锁内读到的事件
+func rearm(ctx context.Context, tx *ent.Tx, prev *ent.Incident, verdict json.RawMessage) (bool, error) {
+	old := verdictRank(prev.AiVerdict)
+	switch {
+	case review.IsUrgent(prev) && prev.NotifiedAt != nil && prev.NotifiedAt.After(*prev.UrgentAt):
+		// 升级后等不到新结论先推了：那次通知没带定性，旧结论不论轻重都不算数
+		old = verdictRank(nil)
+	case prev.Status == "open" && len(prev.AiVerdict) > 0 && prev.NotifiedAt != nil:
+		pushed, err := pushedBeforeReopen(ctx, tx, prev)
+		if err != nil {
+			return false, err
+		}
+		// 旧结论没推过就被结案、重开了：不能当作已经通知过
+		if !pushed {
+			old = min(old, verdictRank(nil))
+		}
+	}
+	return verdictRank(verdict) > old, nil
+}
+
+// pushedBeforeReopen 重开的事件，通知标记是不是旧结论还有效时落的。结案后落的只是静默标记，
+// 重开后、升级后落的通知没带定性。查不到状态变更记录的按没推过算，宁可多推一次
+func pushedBeforeReopen(ctx context.Context, tx *ent.Tx, inc *ent.Incident) (bool, error) {
+	if inc.TriagedAt == nil {
+		return false, nil
+	}
+	if at := inc.UrgentAt; at != nil && at.After(*inc.TriagedAt) && inc.NotifiedAt.After(*at) {
+		return false, nil
+	}
+	first, err := tx.IntegrationEvent.Query().Where(integrationevent.IncidentIDEQ(inc.ID),
+		integrationevent.KindEQ(incidentstate.StatusChanged), integrationevent.OccurredAtGT(*inc.TriagedAt)).
+		Order(ent.Asc(integrationevent.FieldOccurredAt)).First(ctx)
+	if ent.IsNotFound(err) {
+		return false, nil
+	}
+	return err == nil && inc.NotifiedAt.Before(first.OccurredAt), err
 }
 
 // 工具调用轮数上限：防模型在调查里打转。用尽后强制收结论。

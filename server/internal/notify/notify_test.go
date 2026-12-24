@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +99,7 @@ func TestText(t *testing.T) {
 		"🤖 AI 判定: 🔴 恶意（置信度 85%）",
 		"🔥 最高级别: 高危（告警 12 条）",
 		"📌 AI 摘要（模型判断）: 存在攻击链",
-		"🔍 AI 自治取证: 已自主完成 3 轮排查（进程血缘、原始事件×2）",
+		"🔍 AI 自治取证: 已自主完成 3 轮排查\n",
 		"⚡ 建议动作: 🛑 审核隔离/阻断响应 / 🎯 按指标横向排查",
 		"🏷️ 规则作者: Florian Roth (Nextron Systems)",
 		"🔗 处置直达: http://x/?incident=abc",
@@ -109,6 +110,49 @@ func TestText(t *testing.T) {
 	}
 	if strings.Contains(got, "第二段详细取证依据") {
 		t.Errorf("IM 通知不应展开次段取证长文：\n%s", got)
+	}
+}
+
+func TestTextDowngraded(t *testing.T) {
+	got := text(Message{
+		Title: "计划任务持久化", Verdict: "suspicious", Confidence: 55, Severity: 4, AlertCount: 1,
+		DowngradedFrom: "benign", DowngradeReason: `没有变更记录支撑\n其余依据见台账`,
+		Summary: `运维例行操作，判良性。\n\n取证：C:\new\nginx.exe`,
+	})
+	want := "⚠️【OpenXDR】计划任务持久化\n" +
+		"🤖 AI 判定: 🟡 可疑（置信度 55%）｜🔥 最高级别: 高危（告警 1 条）\n" +
+		"⚖️ 原判良性，复核未通过，现按可疑处理。原因: 没有变更记录支撑\n" +
+		"📌 原判摘要（未通过复核，仅供参考）: 运维例行操作，判良性。\n"
+	if got != want {
+		t.Errorf("降级正文不符：\n%s", got)
+	}
+}
+
+func TestTextBenignSeverity(t *testing.T) {
+	for sev, high := range map[int16]bool{2: false, 3: false, 4: true, 5: true} {
+		if got := text(Message{Verdict: "benign", Severity: sev}); strings.Contains(got, "级别高") != high || !strings.Contains(got, "需人工复核") {
+			t.Errorf("级别 %d：\n%s", sev, got)
+		}
+	}
+}
+
+func TestConciseHeadlineLiteralNewline(t *testing.T) {
+	for in, want := range map[string]string{
+		`判可疑。\n取证见下`:             "判可疑。",
+		`判可疑。\r\n\r\n1. 取证`:      "判可疑。",
+		`执行 C:\tools\new\nc.exe`: `执行 C:\tools\new\nc.exe`,
+	} {
+		if got := conciseHeadline(in, 110); got != want {
+			t.Errorf("%q：得到 %q，应为 %q", in, got, want)
+		}
+	}
+}
+
+// DRL 1.1 要求保留作者：每个人都在、只写一次、不换行；自研规则不署名
+func TestFormatAuthors(t *testing.T) {
+	got := formatAuthors([]string{"OpenXDR", "Florian Roth (Nextron Systems), Nasreddine Bencherchali (Nextron Systems)", "Nasreddine Bencherchali (Nextron Systems),\n Cedric Maurugeon"})
+	if got != "Florian Roth (Nextron Systems), Nasreddine Bencherchali (Nextron Systems), Cedric Maurugeon" {
+		t.Errorf("作者不符：%q", got)
 	}
 }
 
@@ -203,5 +247,20 @@ func TestWebhookReceipt(t *testing.T) {
 				t.Fatal("回执正文泄漏")
 			}
 		})
+	}
+}
+
+// 没落上标记的事件下一轮会再攒一次：同一事件换成新内容，不占新位置也不计入超出数
+func TestHoldReplacesSameIncident(t *testing.T) {
+	now := time.Now()
+	n := &Notifier{bursts: map[string]*burst{"规则": {Last: now}}}
+	for i := range maxHeldMessages {
+		n.hold(Message{IncidentID: strconv.Itoa(i), Title: "规则 @ web", Summary: "旧"}, now)
+	}
+	if !n.hold(Message{IncidentID: "3", Title: "规则 @ web", Summary: "新"}, now) {
+		t.Fatal("窗口内应攒下")
+	}
+	if b := n.bursts["规则"]; len(b.Held) != maxHeldMessages || b.Overflow != 0 || b.Held[3].Summary != "新" {
+		t.Fatalf("应原位替换：%d 条，超出 %d，%+v", len(b.Held), b.Overflow, b.Held[3])
 	}
 }

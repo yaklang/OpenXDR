@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,8 +20,10 @@ import (
 	"openxdr/server/ent/agentsession"
 	entasset "openxdr/server/ent/asset"
 	entgroup "openxdr/server/ent/group"
+	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/report"
 	"openxdr/server/ent/sessionmessage"
+	"openxdr/server/ent/setting"
 	enttask "openxdr/server/ent/task"
 	"openxdr/server/ent/taskrun"
 	"openxdr/server/internal/airuntime"
@@ -96,7 +99,12 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
+// tick 一轮：调度任务，再推待发的报告；任务定义读不出来也不能挡住紧急报告
 func (s *Scheduler) tick(ctx context.Context, now time.Time) error {
+	return errors.Join(s.dispatch(ctx, now), s.sendReports(ctx, now))
+}
+
+func (s *Scheduler) dispatch(ctx context.Context, now time.Time) error {
 	if err := Sync(ctx, s.DB, LoadDir(s.Dir)); err != nil {
 		return err
 	}
@@ -513,7 +521,7 @@ func (s *Scheduler) execute(ctx context.Context, t *ent.Task, g *ent.Group, run 
 	done, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err == nil {
-		s.pushReports(done, g, session)
+		s.pushReports(done, session)
 		return
 	}
 	if _, down := errors.AsType[airuntime.Outage](err); down {
@@ -600,9 +608,18 @@ func (s *Scheduler) dropIdle(ctx context.Context, run *ent.TaskRun, session *ent
 	return nil
 }
 
-// pushReports 把会话提交的报告推出去：标题、摘要与控制台里的 HTML 链接。
-// 推送失败只记日志，报告本身已在库里。
-func (s *Scheduler) pushReports(ctx context.Context, g *ent.Group, session *ent.AgentSession) {
+// reportKeyPrefix 待推送的紧急报告，settings 里每份一行，推送成功才删：重启、换节点后由接手的 leader 接着推
+const reportKeyPrefix = "schedule.report."
+
+// sendReportsBudget 一轮里推报告的总时间上限：渠道卡住时每份都要等到超时，不能拖住任务调度
+const sendReportsBudget = 30 * time.Second
+
+// reportMaxAge 生成超过这么久还没发出的报告不再推：渠道恢复后不拿旧报告轰炸，正文仍在控制台
+const reportMaxAge = 24 * time.Hour
+
+// pushReports 把会话提交的紧急报告记为待推送，由下一轮调度发出。
+// 发送只在单活的调度循环里做：失去租约的旧节点收尾时也走到这里，各自发会重复
+func (s *Scheduler) pushReports(ctx context.Context, session *ent.AgentSession) {
 	if s.Notify == nil {
 		return
 	}
@@ -616,13 +633,68 @@ func (s *Scheduler) pushReports(ctx context.Context, g *ent.Group, session *ent.
 		if r.Level != "urgent" {
 			continue
 		}
-		title := "【紧急】" + r.Title
-		// 一句话结论 + AI 自治摘要 + 待办要点；旧报告没有结论时退回正文摘录
-		text := formatReportPushText(g.Name, r)
-		if err := s.Notify(ctx, title, text, "/api/agent-reports/"+r.ID.String()+"/html"); err != nil {
-			slog.Error("报告推送失败", "report", r.ID, "err", err)
+		if err := s.DB.Setting.Create().SetID(reportKeyPrefix + r.ID.String()).SetValue(json.RawMessage("{}")).Exec(ctx); err != nil && !ent.IsConstraintError(err) {
+			slog.Error("记录待推送报告失败", "report", r.ID, "err", err)
 		}
 	}
+}
+
+// sendReports 从新到旧推送待发的紧急报告（报告 ID 按时间递增），失败的留到下一轮；一份被拒收不挡后面的。
+// 发出后、删行前崩溃会重发一次，宁重勿漏
+func (s *Scheduler) sendReports(ctx context.Context, now time.Time) error {
+	if s.Notify == nil {
+		return nil
+	}
+	rows, err := s.DB.Setting.Query().Where(predicate.Setting(sql.FieldHasPrefix(setting.FieldID, reportKeyPrefix))).
+		Order(ent.Desc(setting.FieldID)).All(ctx)
+	if err != nil {
+		return err
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, sendReportsBudget)
+	defer cancel()
+	for _, row := range rows {
+		if sendCtx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := s.sendReport(sendCtx, strings.TrimPrefix(row.ID, reportKeyPrefix), now); err != nil {
+			slog.Error("报告推送失败，下一轮重试", "report", row.ID, "err", err)
+			continue
+		}
+		if err := s.DB.Setting.DeleteOneID(row.ID).Exec(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sendReport 推一份报告：标题、摘要与控制台里的 HTML 链接。返回 nil 即不必再试：
+// 已发出、报告或资产组已删除、放太久了，或 ID 本身就不合法
+func (s *Scheduler) sendReport(ctx context.Context, id string, now time.Time) error {
+	rid, err := uuid.Parse(id)
+	if err != nil {
+		slog.Error("待推送报告的 ID 不合法，已丢弃", "id", id, "err", err)
+		return nil
+	}
+	r, err := s.DB.Report.Get(ctx, rid)
+	if ent.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if now.Sub(r.CreatedAt) > reportMaxAge {
+		slog.Warn("紧急报告超过 24 小时仍未发出，不再推送", "report", r.ID, "title", r.Title, "created", r.CreatedAt)
+		return nil
+	}
+	g, err := s.DB.Group.Get(ctx, r.GroupID)
+	if ent.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// 一句话结论 + AI 自治摘要 + 待办要点；旧报告没有结论时退回正文摘录
+	return s.Notify(ctx, "【紧急】"+r.Title, formatReportPushText(g.Name, r), "/api/agent-reports/"+r.ID.String()+"/html")
 }
 
 // formatReportPushText 组装定时报告的 IM 推送文本（带 Emoji、AI 自治动作与前 3 项待办）。

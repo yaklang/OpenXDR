@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -105,6 +106,9 @@ func TestSchedulerTick(t *testing.T) {
 	if status[gA.ID.String()] != "succeeded" || status[gB.ID.String()] != "failed" {
 		t.Errorf("运行终态不符：%v", status)
 	}
+	if err := s.sendReports(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	// A 推紧急报告（带摘要与链接），B 推失败
 	if len(notes) != 2 || !strings.Contains(notes["【紧急】日报"], "发现紧急风险") ||
 		!strings.Contains(notes["【紧急】日报"], "/api/agent-reports/") || notes["任务失败：巡检"] == "" {
@@ -181,8 +185,88 @@ func TestSchedulerRetriesOnce(t *testing.T) {
 	if !client.AgentSession.Query().Where(agentsession.IDEQ(runner.jobs[0].Session.ID)).ExistX(ctx) {
 		t.Error("失败那次的会话应保留")
 	}
+	if err := s.sendReports(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if len(titles) != 1 || titles[0] != "【紧急】日报" {
 		t.Errorf("重试成功只应推报告：%v", titles)
+	}
+}
+
+// 紧急报告推送失败：换了节点仍会补发，一份被拒收不挡别的，成功后不再发
+func TestUrgentReportRetriesAcrossNodes(t *testing.T) {
+	ctx, client := testdb.New(t)
+	g := client.Group.Create().SetName("A").SaveX(ctx)
+	session := client.AgentSession.Create().SetKind("task").SetGroupID(g.ID).SetInitiator(Initiator).SetModel("m").SaveX(ctx)
+	for _, title := range []string{"磁盘将满", "疑似入侵"} {
+		client.Report.Create().SetSessionID(session.ID).SetGroupID(g.ID).SetTitle(title).SetMarkdown("# x").SetLevel("urgent").ExecX(ctx)
+	}
+	client.Report.Create().SetSessionID(session.ID).SetGroupID(g.ID).SetTitle("日常").SetMarkdown("# x").SetLevel("attention").ExecX(ctx)
+
+	sent := map[string]int{}
+	node := func(reject string) *Scheduler {
+		return &Scheduler{DB: client, Notify: func(_ context.Context, title, _, _ string) error {
+			if strings.Contains(title, reject) {
+				return errors.New("webhook 返回 502")
+			}
+			sent[title]++
+			return nil
+		}}
+	}
+	old := node("磁盘将满")
+	old.pushReports(ctx, session)
+	if err := old.sendReports(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 || sent["【紧急】疑似入侵"] != 1 {
+		t.Fatalf("被拒收的一份不应挡住另一份：%v", sent)
+	}
+	next := node("无")
+	for range 3 {
+		if err := next.sendReports(ctx, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sent) != 2 || sent["【紧急】磁盘将满"] != 1 || sent["【紧急】疑似入侵"] != 1 {
+		t.Fatalf("新节点应补发失败的一份、每份只成功一次：%v", sent)
+	}
+}
+
+// 待推送队列：从新到旧发；ID 不合法或生成超过一天的丢弃；重复入队不多推；任务调度出错也照发
+func TestUrgentReportQueue(t *testing.T) {
+	ctx, client := testdb.New(t)
+	g := client.Group.Create().SetName("A").SaveX(ctx)
+	session := client.AgentSession.Create().SetKind("task").SetGroupID(g.ID).SetInitiator(Initiator).SetModel("m").SaveX(ctx)
+	for _, r := range []struct {
+		title string
+		age   time.Duration
+	}{{"过期", 25 * time.Hour}, {"较早", 23 * time.Hour}, {"最新", 0}} {
+		client.Report.Create().SetSessionID(session.ID).SetGroupID(g.ID).SetTitle(r.title).SetMarkdown("# x").SetLevel("urgent").
+			SetCreatedAt(time.Now().Add(-r.age)).ExecX(ctx)
+	}
+	client.Setting.Create().SetID(reportKeyPrefix + "坏的").SetValue([]byte("{}")).ExecX(ctx)
+	client.Task.Intercept(ent.InterceptFunc(func(ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(context.Context, ent.Query) (ent.Value, error) { return nil, errors.New("任务表读不出来") })
+	}))
+
+	var sent []string
+	s := &Scheduler{DB: client, Dir: t.TempDir(), Notify: func(_ context.Context, title, _, _ string) error {
+		sent = append(sent, title)
+		return nil
+	}}
+	s.pushReports(ctx, session)
+	s.pushReports(ctx, session)
+	if n := client.Setting.Query().CountX(ctx); n != 4 {
+		t.Fatalf("重复入队应忽略，现有 %d 行", n)
+	}
+	if err := s.tick(ctx, time.Now()); err == nil {
+		t.Fatal("调度出错应照常报告")
+	}
+	if !slices.Equal(sent, []string{"【紧急】最新", "【紧急】较早"}) {
+		t.Fatalf("应从新到旧只推未过期的：%v", sent)
+	}
+	if n := client.Setting.Query().CountX(ctx); n != 0 {
+		t.Fatalf("发出、过期与不合法的都应清掉，还剩 %d 行", n)
 	}
 }
 
@@ -430,6 +514,9 @@ func TestGroupEnabledAndQuietReports(t *testing.T) {
 	s.wg.Wait()
 	if len(runner.ran) != 2 || strings.Contains(strings.Join(runner.ran, ","), gC.ID.String()) {
 		t.Fatalf("只应在 A、B 上运行：%v", runner.ran)
+	}
+	if err := s.sendReports(ctx, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	if len(titles) != 1 || titles[0] != "【紧急】证书检查" {
 		t.Fatalf("ok 级不推送、urgent 加前缀，得到 %q", titles)

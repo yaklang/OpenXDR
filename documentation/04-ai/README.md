@@ -27,7 +27,7 @@
 | `server/internal/sandboxexec/`、`server/cmd/sandboxd/`、`deploy/sandbox/` | 离线断网沙箱：客户端 `Exec`（`server/internal/sandboxexec/client.go:74`），`SANDBOX_URL` 接入（`server/main.go:1312`）；守护进程仅 `GET /healthz`、`POST /exec`（`server/cmd/sandboxd/main.go:305`、`server/cmd/sandboxd/main.go:306`） |
 | `server/internal/commandgate/`、`commandreview/`、`feishuapproval/` | 命令闸门 `Issue` / `Decide`（`server/internal/commandgate/gate.go:144`、`server/internal/commandgate/gate.go:431`）、默认 AI 高风险名单（`server/internal/commandgate/defaults.go:38`）、硬拒绝清单（`server/internal/commandgate/review.go:26`）、只读判定（`server/internal/commandgate/readonly.go:14`）、AI 审计员（`server/internal/commandreview/review.go:73`）、飞书审批（`server/internal/feishuapproval/notify.go:22`） |
 | `server/internal/findings/`、`repairpolicy/`、`repaircmd/`、`findingreview/` | 运维待办状态与领取（`server/internal/findings/findings.go:31`、`server/internal/findings/work.go:97`）、有限修复委托（`server/internal/repairpolicy/policy.go:51`、`server/internal/repairpolicy/policy.go:380`）、封闭回收语法（`server/internal/repaircmd/reclaim.go:13`）、效果独立复核（`server/internal/findingreview/review.go:156`） |
-| `server/internal/schedule/`、`tasks/`、`server/internal/report/` | 预设任务调度 `Scheduler.Run`（`server/internal/schedule/scheduler.go:82`）、YAML 加载 `LoadDir`（`server/internal/schedule/tasks.go:98`）、`tasks/*.yml` 共 21 个；报告 HTML/PDF（`server/internal/report/report.go:63`、`server/internal/report/report.go:92`） |
+| `server/internal/schedule/`、`tasks/`、`server/internal/report/` | 预设任务调度 `Scheduler.Run`（`server/internal/schedule/scheduler.go:85`）、YAML 加载 `LoadDir`（`server/internal/schedule/tasks.go:98`）、`tasks/*.yml` 共 21 个；报告 HTML/PDF（`server/internal/report/report.go:63`、`server/internal/report/report.go:92`） |
 | `server/internal/eventai/`、`memories/`、`worklimit/` | 问 AI 事件解读（`server/internal/eventai/eventai.go:247`）；组内长期记忆上限 200（`server/internal/memories/memories.go:20`）；并发限流（`server/internal/worklimit/limit.go:13`，报告 PDF 槽位 `server/internal/report/report.go:28`） |
 | `server/internal/facts/`、`standingrules/`、`questions/` | 权威事实查询 `Lookup`（`server/internal/facts/facts.go:231`）、常设规矩循环（`server/internal/standingrules/runner.go:85`）、提问与确定性查找（`server/internal/questions/questions.go:157`、`server/internal/questions/questions.go:342`）、管理员作答（`server/internal/questions/answer.go:65`） |
 | `server/internal/triage/`、`suppressreview/`、`closurereview/`、`server/internal/api/` | 与 AI 共用运行时的相邻子系统（详见 03-detection）；AI 相关 REST 处理（`agentsessions.go`、`tasks.go`、`findings.go`、`commandpolicy.go`、`questions.go`、`eventai.go`、`memories.go`、`triageruns.go` 等） |
@@ -73,8 +73,8 @@
 | `server/internal/agentchat/service.go:200`、`server/internal/agentchat/task.go:24` | Copilot 会话 `Start`；定时任务 `RunTask` |
 | `server/internal/commandgate/gate.go:144`、`server/internal/commandgate/gate.go:431` | 命令闸门 `Issue` 与人工审批 `Decide` |
 | `server/internal/commandgate/readonly.go:14`、`server/internal/commandgate/defaults.go:38` | `ReadOnly` 只读判定；`DefaultAIDeny` 默认高风险名单 |
-| `server/internal/schedule/scheduler.go:82`、`server/internal/report/report.go:92` | 预设任务调度 `Run`；报告 `PDF` 渲染 |
+| `server/internal/schedule/scheduler.go:85`、`server/internal/report/report.go:92` | 预设任务调度 `Run`；报告 `PDF` 渲染 |
 | `server/internal/sandboxexec/client.go:74`、`server/cmd/sandboxd/main.go:297` | 离线沙箱客户端 `Exec`；沙箱守护进程入口 |
 | `server/internal/questions/questions.go:157`、`server/internal/facts/facts.go:231` | 提问协议 `Ask`；事实查询 `Lookup` |
-| `server/internal/triage/engine.go:145`、`server/internal/triage/tools.go:24` | 研判循环 `Run`；8 个只读调查工具（详见 [AI 事件研判](../03-detection/triage.md)） |
+| `server/internal/triage/engine.go:146`、`server/internal/triage/tools.go:24` | 研判循环 `Run`；8 个只读调查工具（详见 [AI 事件研判](../03-detection/triage.md)） |
 | `server/main.go:747`、`server/main.go:1334`、`server/main.go:1366` | `startAIRuntime`、`startChat`、`startScheduler` 装配 |

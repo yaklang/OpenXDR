@@ -12,21 +12,25 @@ package notify
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/incident"
+	"openxdr/server/ent/predicate"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/review"
 )
@@ -293,12 +297,15 @@ func (n *Notifier) Run(ctx context.Context) {
 
 // verdict 提取通知需要的核心结论、AI 自治取证工具与建议代码
 type verdict struct {
-	Verdict       string   `json:"verdict"`
-	Confidence    int      `json:"confidence"`
-	Summary       string   `json:"summary"`
-	ResponseTier  string   `json:"response_tier"`
-	ActionCodes   []string `json:"action_codes"`
-	QueryEvidence []struct {
+	Verdict      string   `json:"verdict"`
+	Confidence   int      `json:"confidence"`
+	Summary      string   `json:"summary"`
+	ResponseTier string   `json:"response_tier"`
+	ActionCodes  []string `json:"action_codes"`
+	// 结论未通过复核被降级时的原判与原因，见 triage 的 downgradeHighImpactVerdict
+	DowngradedFrom  string `json:"downgraded_from"`
+	DowngradeReason string `json:"downgrade_reason"`
+	QueryEvidence   []struct {
 		Tool string `json:"tool"`
 	} `json:"query_evidence"`
 }
@@ -383,7 +390,7 @@ func (n *Notifier) sweep(ctx context.Context) error {
 				continue // 等研判，先不落标记
 			}
 			if !send || msg.Severity < target.MinSeverity {
-				if err := n.markNotified(ctx, inc); err != nil {
+				if _, err := n.markNotified(ctx, inc); err != nil {
 					return err
 				}
 				continue
@@ -393,7 +400,7 @@ func (n *Notifier) sweep(ctx context.Context) error {
 				if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
 					return err
 				}
-				if err := n.markNotified(ctx, inc); err != nil {
+				if _, err := n.markNotified(ctx, inc); err != nil {
 					return err
 				}
 				continue
@@ -406,8 +413,13 @@ func (n *Notifier) sweep(ctx context.Context) error {
 				}
 				continue
 			}
-			if err := n.markNotified(ctx, inc); err != nil {
+			marked, err := n.markNotified(ctx, inc)
+			if err != nil {
 				return err
+			}
+			// 发送期间改判了：不开窗口，否则下一轮的新结论会被攒进汇总
+			if !marked {
+				continue
 			}
 			n.opened(msg, time.Now())
 			if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
@@ -490,8 +502,30 @@ func usable(inc *ent.Incident) bool {
 	return len(inc.AiVerdict) > 0 && inc.Status != "open" && !review.IsUrgent(inc)
 }
 
-func (n *Notifier) markNotified(ctx context.Context, inc *ent.Incident) error {
-	return n.DB.Incident.UpdateOneID(inc.ID).SetNotifiedAt(time.Now()).Exec(ctx)
+// rankFields 决定通知档位的结论字段，与 triage.verdictRank 看的是同一组
+var rankFields = []string{"verdict", "downgraded_from", "response_tier"}
+
+// sameVerdict 结论的通知档位还是读到时的那样。推送期间改判的不落标记，否则新结论会被当成已通知；下一轮按新结论重新决定。
+// 只改了摘要、置信度的不算改判，否则同一结论会重推
+func sameVerdict(inc *ent.Incident) predicate.Incident {
+	return func(s *sql.Selector) {
+		var old any
+		if len(inc.AiVerdict) > 0 {
+			old = string(inc.AiVerdict)
+		}
+		for _, field := range rankFields {
+			s.Where(sql.P(func(b *sql.Builder) {
+				b.Ident(s.C(incident.FieldAiVerdict)).WriteString("->>'" + field + "' IS NOT DISTINCT FROM ").
+					Arg(old).WriteString("::jsonb->>'" + field + "'")
+			}))
+		}
+	}
+}
+
+// markNotified 落通知标记；读到之后已改判的不落，返回 false
+func (n *Notifier) markNotified(ctx context.Context, inc *ent.Incident) (bool, error) {
+	changed, err := n.DB.Incident.Update().Where(incident.IDEQ(inc.ID), sameVerdict(inc)).SetNotifiedAt(time.Now()).Save(ctx)
+	return changed > 0, err
 }
 
 // Message 通知内容，也是 generic 格式的推送体。
@@ -504,9 +538,12 @@ type Message struct {
 	Summary     string    `json:"summary,omitempty"`
 	ActionCodes []string  `json:"actionCodes,omitempty"`
 	QueryTools  []string  `json:"queryTools,omitempty"`
-	AlertCount  int       `json:"alertCount"`
-	Severity    int16     `json:"maxSeverity"`
-	Link        string    `json:"link,omitempty"`
+	// 结论未通过复核被降级时的原判与原因
+	DowngradedFrom  string `json:"downgradedFrom,omitempty"`
+	DowngradeReason string `json:"downgradeReason,omitempty"`
+	AlertCount      int    `json:"alertCount"`
+	Severity        int16  `json:"maxSeverity"`
+	Link            string `json:"link,omitempty"`
 	// RuleAuthors 命中规则的作者（去重）
 	RuleAuthors []string `json:"ruleAuthors,omitempty"`
 
@@ -543,6 +580,7 @@ func (n *Notifier) message(ctx context.Context, inc *ent.Incident, linkBase stri
 		_ = json.Unmarshal(inc.AiVerdict, &v)
 		m.Verdict, m.Confidence, m.Summary = v.Verdict, v.Confidence, v.Summary
 		m.ActionCodes = v.ActionCodes
+		m.DowngradedFrom, m.DowngradeReason = v.DowngradedFrom, v.DowngradeReason
 		for _, q := range v.QueryEvidence {
 			if q.Tool != "" {
 				m.QueryTools = append(m.QueryTools, q.Tool)
@@ -570,20 +608,16 @@ var severityEmoji = []string{"⚪", "ℹ️", "🟢", "⚠️", "🔥", "🚨"}
 var verdictText = map[string]string{
 	"malicious":  "🔴 恶意",
 	"suspicious": "🟡 可疑",
-	"benign":     "🟢 良性，但级别高需人工复核",
+	"benign":     "🟢 良性，需人工复核",
 }
+
+// verdictName 不带图标的定性名称
+var verdictName = map[string]string{"malicious": "恶意", "suspicious": "可疑", "benign": "良性"}
 
 var verdictHeaderEmoji = map[string]string{
 	"malicious":  "🚨",
 	"suspicious": "⚠️",
 	"benign":     "🛡️",
-}
-
-var toolLabel = map[string]string{
-	"process_lineage":  "进程血缘",
-	"query_events":     "原始事件",
-	"host_alerts":      "历史告警",
-	"process_baseline": "UEBA 基线",
 }
 
 var actionShortLabel = map[string]string{
@@ -599,9 +633,12 @@ var actionShortLabel = map[string]string{
 	"hunt_related":             "🎯 按指标横向排查",
 }
 
+// literalNewline 模型写成两个字符的换行。后面跟小写字母的多半是路径（C:\new），不动
+var literalNewline = regexp.MustCompile(`(?:(?:\\r)?\\n)+([^a-z]|$)`)
+
 // conciseHeadline 从研判摘要中提炼首屏一句话核心结论（≤110 字），剥离长篇过程流水账与尾部免责套话。
 func conciseHeadline(summary string, maxRunes int) string {
-	s := strings.TrimSpace(summary)
+	s := strings.TrimSpace(literalNewline.ReplaceAllString(summary, "\n$1"))
 	if s == "" {
 		return ""
 	}
@@ -628,31 +665,17 @@ func conciseHeadline(summary string, maxRunes int) string {
 	return string(r[:maxRunes]) + "…"
 }
 
-func formatQueryAutonomy(tools []string) string {
-	if len(tools) == 0 {
-		return ""
-	}
-	var order []string
-	counts := map[string]int{}
-	for _, t := range tools {
-		name := toolLabel[t]
-		if name == "" {
-			name = t
-		}
-		if counts[name] == 0 {
-			order = append(order, name)
-		}
-		counts[name]++
-	}
-	parts := make([]string, 0, len(order))
-	for _, name := range order {
-		if counts[name] > 1 {
-			parts = append(parts, fmt.Sprintf("%s×%d", name, counts[name]))
-		} else {
-			parts = append(parts, name)
+// formatAuthors 规则作者压成一行：DRL 1.1 要求基于命中的消息保留作者，不能删；多条规则重复的人只写一次，自研规则不署名
+func formatAuthors(authors []string) string {
+	var out []string
+	for _, a := range authors {
+		for name := range strings.SplitSeq(strings.Join(strings.Fields(a), " "), ", ") {
+			if name != "" && name != "OpenXDR" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
 		}
 	}
-	return fmt.Sprintf("已自主完成 %d 轮排查（%s）", len(tools), strings.Join(parts, "、"))
+	return strings.Join(out, ", ")
 }
 
 func formatActionCodes(codes []string) string {
@@ -692,26 +715,36 @@ func text(m Message) string {
 		if label == "" {
 			label = m.Verdict
 		}
+		if m.Verdict == "benign" && m.Severity >= review.Severity {
+			label = "🟢 良性，但级别高需人工复核"
+		}
 		fmt.Fprintf(&b, "🤖 AI 判定: %s（置信度 %d%%）｜%s 最高级别: %s（告警 %d 条）\n", label, m.Confidence, sevIcon, sev, m.AlertCount)
 	} else {
 		fmt.Fprintf(&b, "%s 最高级别: %s（告警 %d 条）\n", sevIcon, sev, m.AlertCount)
 	}
+	downgraded := m.DowngradedFrom != ""
+	if downgraded {
+		fmt.Fprintf(&b, "⚖️ 原判%s，复核未通过，现按%s处理。原因: %s\n",
+			cmp.Or(verdictName[m.DowngradedFrom], m.DowngradedFrom), cmp.Or(verdictName[m.Verdict], m.Verdict), conciseHeadline(m.DowngradeReason, 110))
+	}
 	if m.Summary != "" {
-		if m.Verdict != "" {
+		if downgraded {
+			b.WriteString("📌 原判摘要（未通过复核，仅供参考）: ")
+		} else if m.Verdict != "" {
 			b.WriteString("📌 AI 摘要（模型判断）: ")
 		} else {
 			b.WriteString("📌 状态说明: ")
 		}
 		fmt.Fprintf(&b, "%s\n", conciseHeadline(m.Summary, 110))
 	}
-	if auto := formatQueryAutonomy(m.QueryTools); auto != "" {
-		fmt.Fprintf(&b, "🔍 AI 自治取证: %s\n", auto)
+	if len(m.QueryTools) > 0 {
+		fmt.Fprintf(&b, "🔍 AI 自治取证: 已自主完成 %d 轮排查\n", len(m.QueryTools))
 	}
 	if acts := formatActionCodes(m.ActionCodes); acts != "" {
 		fmt.Fprintf(&b, "⚡ 建议动作: %s\n", acts)
 	}
-	if len(m.RuleAuthors) > 0 {
-		fmt.Fprintf(&b, "🏷️ 规则作者: %s\n", strings.Join(m.RuleAuthors, "; "))
+	if authors := formatAuthors(m.RuleAuthors); authors != "" {
+		fmt.Fprintf(&b, "🏷️ 规则作者: %s\n", authors)
 	}
 	if m.Link != "" {
 		fmt.Fprintf(&b, "🔗 处置直达: %s\n", m.Link)

@@ -114,7 +114,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 | 2 抑制 / 良性链 | 分析师抑制（规则×资产×条件×血缘）与内置良性链；命中计数持续累加；内置链只放行 severity ≤ 3 的规则 | 已知误报源，绝不静默 | `server/internal/suppress/store.go:157`、`server/internal/suppress/builtin.go:28` |
 | 3 已知来源 | 平台指令拉起的进程挂到指令、可信自动化挂到条目、容器健康检查归并，不进关联与研判；高危例外照常研判 | 运维脚本与平台自身动作 | `server/internal/cmdorigin/cmdorigin.go:36`、`server/internal/automation/sweep.go:73` |
 | 4 关联 | 告警按实体归并成 incident；血缘 > 受害方横向 > 同资产时间窗 > 复发 > 连接横向 | 碎片告警 → 攻击故事 | `server/internal/correlate/engine.go:223` |
-| 5 研判 | LLM 只看聚合后的 incident 与只读调查工具；三档结论 + 置信度；证据门禁、对抗复核 | 噪声定性、缺证结论 | `server/internal/triage/engine.go:92` |
+| 5 研判 | LLM 只看聚合后的 incident 与只读调查工具；三档结论 + 置信度；证据门禁、对抗复核 | 噪声定性、缺证结论 | `server/internal/triage/engine.go:93` |
 | 6 复核 / 结案 | 统一"需人看"口径；良性/已遏制事件由独立 `closurereview` 审计后结案；新证据重开；AI 来源不计独立人工统计 | 挂住事件与草率结案 | `server/internal/review/review.go:19`、`server/internal/closurereview/review.go:1` |
 
 补充降噪器：`ueba`（学习期后新进程首次出现，合成低危 `xdr:new-process`）、`beacon`（规律公网外联，`xdr:beacon`）、`fpstats`（反复判误报生成抑制草案）、`suppressreview`（AI 审计员评审草案）、`suppressclose`（抑制生效后回溯结案）、`attemptoutcome`（认证失败族"真实攻击未得手"核验与结案）。
@@ -132,7 +132,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 | 事件不可变、告警可变 | 原始事件只增不改；告警 `count/last_ts` 随去重更新；incident 状态与图随关联/研判演进；清理只删无引用的过期事件（`server/internal/janitor/aisessions.go`） |
 | 采集端降级而非失败 | Linux 进程采集 eBPF → netlink proc connector → 轮询逐级回落；Windows ETW → 轮询；网络、退出码、文件监控各自独立降级；上报堵塞丢弃并计数，不反压采集（`agent/src/collector/mod.rs:3`、`agent/src/collector/linux.rs:5`） |
 | 拿不准就拒绝 | 未实现修饰符直接判规则不兼容；TLS 三变量必须同时配置，否则报错不降级明文；坏配置拒绝启动；自主响应配置损坏按关闭；容器/WSL2 中 netlink 不可用主动退轮询（`server/internal/sigma/engine.go:996`、`server/internal/grpcsvc/tls.go:25`、`server/internal/containment/config.go:49-59`） |
-| AI 边界 | 研判与 Copilot/定时任务统一走进程内 Solaris Go SDK（`airuntime`）；triage 仅只读调查工具 + 证据门禁 + `ManualLock`；exec 绑定组权限、名单、AI 审计员评审与硬拒绝清单；模型输出与工具结果视为不可信输入（`server/internal/triage/engine.go:109`、`server/internal/triage/followup.go:26`） |
+| AI 边界 | 研判与 Copilot/定时任务统一走进程内 Solaris Go SDK（`airuntime`）；triage 仅只读调查工具 + 证据门禁 + `ManualLock`；exec 绑定组权限、名单、AI 审计员评审与硬拒绝清单；模型输出与工具结果视为不可信输入（`server/internal/triage/engine.go:110`、`server/internal/triage/followup.go:26`） |
 | 危险能力默认关闭 | `RESPONSE_ENABLED` 默认 false；指令真执行无演练；`COMMAND_SIGNING_KEY_FILE` 端到端 Ed25519 签名；`ISOLATION_ALLOW` 隔离自保；自主响应 `CONTAINMENT_ENABLED` 默认关、默认仅 `lab`；一小时内处置上限熔断（`server/internal/response/hub.go:43`、`server/internal/containment/containment.go:114`、`server/internal/containment/containment.go:849`） |
 | 单活 lease | 后台循环用 PostgreSQL advisory lock（`pg_try_advisory_lock(hashtextextended("openxdr:"+name,0))`）独占连接；连接失效立即取消任务、其他节点 5s 轮询接管；`leaderLeases = 35`（`server/internal/cluster/leader.go:38`、`server/main.go:445`） |
 

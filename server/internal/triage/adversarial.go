@@ -114,12 +114,15 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 // downgradeHighImpactVerdict 将未通过证据门控或独立对抗复核的高影响结论 Fail-Closed 降级为 suspicious：
 // 先清除原 actions 与 response_tier，写入合法 []any 类型的安全建议码并重新 bindActions，
 // 彻底杜绝残留原 malicious 隔离/阻断或 benign 结案建议文案。
+// 原判与原因写进 downgraded_from、downgrade_reason：通知据此说明，原判恶意的照样即时推。
 func downgradeHighImpactVerdict(cand map[string]any, prefix, reason, flagKey string) map[string]any {
-	out := make(map[string]any, len(cand)+3)
+	out := make(map[string]any, len(cand)+5)
 	for k, v := range cand {
 		out[k] = v
 	}
 	prevVerdict, _ := out["verdict"].(string)
+	reason = cmp.Or(reason, "证据支撑不足")
+	out["downgraded_from"], out["downgrade_reason"] = prevVerdict, reason
 	out["verdict"] = "suspicious"
 	if conf, ok := out["confidence"].(float64); !ok || conf > 55 {
 		out["confidence"] = 55.0
@@ -132,7 +135,7 @@ func downgradeHighImpactVerdict(cand map[string]any, prefix, reason, flagKey str
 		out["actions"] = []string{"向相关责任人确认触发告警的操作来源与变更记录", "暂不处置，持续监测该主机后续活动"}
 	}
 	summary, _ := out["summary"].(string)
-	note := fmt.Sprintf("\n[%s：%s → suspicious，原因：%s]", prefix, cmp.Or(prevVerdict, "unknown"), cmp.Or(reason, "证据支撑不足"))
+	note := fmt.Sprintf("\n[%s：%s → suspicious，原因：%s]", prefix, cmp.Or(prevVerdict, "unknown"), reason)
 	out["summary"] = strings.TrimSpace(summary) + note
 	if flagKey != "" {
 		out[flagKey] = true
