@@ -68,6 +68,7 @@ type Scheduler struct {
 	// 任务未指定模型时使用（控制台可改，每轮取）；为空表示 Pi 未启用，任务照常同步但不运行
 	DefaultModel func() string
 	Notify       Notifier
+	Later        Notifier
 	// 单次运行上限，含模型、工具与审批等待；每次取当前值，nil 或非正数按 30 分钟
 	Timeout func() time.Duration
 	// 全集群同一时刻运行中的定时任务会话上限（控制台可改，每轮取）；nil 或 <= 0 不限，到期即拉起、不排队
@@ -527,11 +528,11 @@ func (s *Scheduler) execute(ctx context.Context, t *ent.Task, g *ent.Group, run 
 	if _, down := errors.AsType[airuntime.Outage](err); down {
 		return
 	}
-	// 巡检失败不能悄无声息：没人看控制台时，Webhook 是唯一的信号
-	if s.Notify != nil {
+	// 非停摆的任务失败汇入日报，紧急报告仍即时发送。
+	if s.Later != nil {
 		text := fmt.Sprintf("❌ 资产组：「%s」\n⚠️ 任务未完成：%v", g.Name, err)
-		if nerr := s.Notify(done, "任务失败："+t.Name, text, "/?session="+session.ID.String()); nerr != nil {
-			slog.Error("任务失败通知发送失败", "run", run.ID, "err", nerr)
+		if nerr := s.Later(done, "任务失败："+t.Name, text, "/?session="+session.ID.String()); nerr != nil {
+			slog.Error("任务失败通知写入日报失败", "run", run.ID, "err", nerr)
 		}
 	}
 }

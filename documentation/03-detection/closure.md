@@ -69,8 +69,8 @@ triaged 事件
 
 ### 2.3 四处共用
 
-- **通知**：`notify` 只推 `review.Needed()` 且非 `SevereBenign`、非 `DecoyOnly`；推送健康检查 `Pending` 同口径（`server/internal/notify/notify.go:331`、`:355`、`:366`，`server/internal/notify/health.go:60`）。
-- **每日汇总**：`SevereBenign()` 与 `HandedOff()` 合并进"高危良性待确认 / AI 无法自动结案的事件"每日消息（`server/internal/notify/severe_benign.go:41`、`:46`）。
+- **即时通知**按结论、告警级别和核心资产判定（`server/internal/notify/notify.go:237`）。
+- **日报**按 `review.Needed()` 取待复核事件，排除纯诱饵、未落通知标记和未达到最低级别的事件。已经即时推送的未处理事件首次进入日报时也会列出一次（`server/internal/notify/daily.go:136`）。
 - **总览与列表**：`stats.ReviewIncidents` 用 `review.Needed()`（`server/internal/api/stats.go:87`）；`GET /api/incidents?status=review` 与分组列表同一谓词（`server/internal/api/api.go:211`，`server/internal/api/incidentbatch.go:73`）。
 - **自动结案**：`janitor.AutoClose` 用 `review.StaleBenign`（`server/internal/janitor/autoclose.go:46`）；`closurereview` 沿用 `HandoffPrefix`、`ClosedBy`、`Severity`。
 
@@ -160,7 +160,7 @@ triaged 事件
 - **转人工 `handoff`**：仅处理 `work.owner='ai' AND stage='monitoring'` 的事件（以及此前由结案审计交出、原因已变化的事件），改为 `owner='human'`、`stage='escalated'`、`reason = HandoffPrefix + 原因（≤300 字符）`，清 `work_next_check_at`，落 `incident_closure_handoff` 审计（`server/internal/closurereview/stall.go:45`、`:69`）。研判结论与证据版本不变：补上事实后审计仍可自动结案；新证据重研判时工作计划重新交回 AI；人工接管/锁定的不改写原因。
 - **转人工原因**：`verdictStall` 覆盖"研判为可疑/非良性、要求处置（contain/isolate）、要求动作无自动执行者"（`server/internal/closurereview/review.go:514`）；`alertStall`、含第三方连接器告警、分组超限、核心资产高危、主机缺业务事实、原始事件缺失/截断超限、审计员实质拒绝、重审仍驳回（`server/internal/closurereview/benign.go:431`、`:145`、`:191`、`:199`、`:455`）。
 - **缺证提问**：`askHost` 对缺业务事实的高危主机向总控提问，同主机同主题合并、同事件只问一次（`server/internal/closurereview/stall.go:73`、`server/internal/closurereview/missing.go:19`）。
-- **每日汇总**：`review.HandedOff()` 进入每日消息，不再静默挂着（`server/internal/notify/severe_benign.go:46`）；`review.SevereBenign()` 的缺事实高危良性按天汇总（`:41`）。通知细节见 [通知与待复核汇总](notify.md)。
+- **日报**包含待复核的转人工事件和缺事实的高危良性事件。详见[通知与待复核汇总](notify.md)。
 
 ## 4. 认证未得手核验 `server/internal/attemptoutcome`
 
@@ -321,7 +321,7 @@ triaged 事件
 | `server/internal/api/accuracy.go` | AI 准确度统计接口 |
 | `server/internal/api/stats.go` | 总览 `reviewIncidents` 计数 |
 | `server/internal/fpstats/fpstats.go` | 独立人工误报统计边界 |
-| `server/internal/notify/severe_benign.go` | 高危良性与转人工每日汇总 |
+| `server/internal/notify/daily.go` | 待复核事件日报 |
 | `server/internal/correlate/engine.go` | 关联事务内触发 `ReopenContained` 与 `ReopenForPendingAlerts` |
 | `server/internal/incidentstate/events.go` | 结案状态变更联动事件落库 |
 | `server/main.go` | `closure-review`、`attempt-outcome` 单活任务装配与默认环境变量 |

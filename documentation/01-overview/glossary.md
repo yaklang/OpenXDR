@@ -50,14 +50,14 @@
 |---|---|---|---|
 | 自主响应 | containment | 快路径对确定性高危信号、慢路径按研判 `response_tier`（`observe` / `contain` / `isolate`）分级下发真实处置；默认 TTL 24 小时、每小时上限 10 次 | `server/internal/containment/containment.go:47`、`:114`、`server/main.go:984`，[autonomous-response.md](../05-response/autonomous-response.md) |
 | 响应指令 | response command | 下发到 agent 的签名指令：`kill_process`、`isolate_host`、`isolate_container`、`block_network`、`quarantine_file`、`block_execution`、`disable_account`、`exec` 等；`RESPONSE_ENABLED` 默认关闭，指令一律真执行 | `server/internal/response/hub.go:364`、`server/main.go:215`，[autonomous-response.md](../05-response/autonomous-response.md) |
-| 指令签名 | command signing | 用 `COMMAND_SIGNING_KEY_FILE` 的 Ed25519 私钥把指令 ID、目标、时间与动作参数签入信封；agent TOFU 钉住公钥验签，开启响应必须配置 | `server/internal/response/sign.go:55`、`server/main.go:1702`、`:216` |
+| 指令签名 | command signing | 用 `COMMAND_SIGNING_KEY_FILE` 的 Ed25519 私钥把指令 ID、目标、时间与动作参数签入信封；agent TOFU 钉住公钥验签，开启响应必须配置 | `server/internal/response/sign.go:55`、`server/main.go:1704`、`:216` |
 | 响应 Hub | response.Hub | 维护在线 agent 指令缓冲并签发/投递指令、回收回执；缓冲满则拒绝新指令 | `server/internal/response/hub.go:43`、`:168` |
 | 处置租约 | TTL / lease | 自动处置带到期时间，默认 24 小时；到期自动解除，AI 续期最长 7 天，人工可提前解除 | `server/main.go:984`、`server/internal/containment/review.go:19` |
 | 处置状态机 | containment state | `proposed` → `pending` → `active` / `executed` / `failed` / `declined` / `lifted` / `expired` 等 | `server/ent/containment/containment.go:141` |
 | 熔断 | fuse | 一小时内已生效与待确认处置达到 `CONTAINMENT_MAX_PER_HOUR`（默认 10）即熔断，新决定只记录不执行 | `server/internal/containment/status.go:64`、`server/main.go:985` |
 | 边界网关 | edge host | `CONTAINMENT_EDGE_HOSTS` 指定的公网入口主机；封锁公网地址时在网关上一并执行 `block_network` | `server/internal/containment/edge.go:14`、`server/main.go:1004` |
 | 处置等级 | response tier | 资产响应等级 `lab` / `production` / `core`（人工指定 > 区域 > 资产 > 默认 `production`），决定能否自动隔离主机 | `server/internal/containment/tier.go:16`、`:32` |
-| 隔离放行清单 | ISOLATION_ALLOW | agent 执行主机隔离时必须命中的放行清单；未配置时 agent 拒绝隔离 | `server/main.go:1629`、`:218` |
+| 隔离放行清单 | ISOLATION_ALLOW | agent 执行主机隔离时必须命中的放行清单；未配置时 agent 拒绝隔离 | `server/main.go:1631`、`:218` |
 | 响应效果复核 | verification | 人工/AI/系统对指令是否产生预期效果进行核验，记录 `command_verifications` | `server/internal/response/verification.go:17`，[verification.md](../05-response/verification.md) |
 
 ### 1.4 AI 运行时、闸门与自治
@@ -78,7 +78,7 @@
 | AI 审计员 | suppressreview / commandreview | 用会话自己的模型当场评审 AI 发起、命中名单的命令，或评审抑制草案；出错按拒绝 | `server/internal/commandreview/review.go:73`、`server/internal/suppressreview/review.go:43`、`:158`，[suppress.md](../03-detection/suppress.md) |
 | 修复委托 | repairpolicy / repaircmd | 管理员对精确资产/目录的有限修复授权（有效期、冷却、一次性预留）；`repaircmd` 定义封闭命令语法，不授予执行权限 | `server/internal/repairpolicy/policy.go:1`、`server/internal/repairpolicy/standing.go:137`、`server/internal/repaircmd/reclaim.go:1` |
 | 长期记忆 | memory | 组内长期记忆（`memories` 表），每组建模上限 200 条、每条 500 字符、30 天复查；人工优先、AI 只能删自己写的 | `server/internal/memories/memories.go:20`、`:23`、`:26`，[copilot.md](../04-ai/copilot.md) |
-| 离线沙箱 | sandboxd | 独立守护进程 `POST /exec`（默认 `:8090`），启动 `--network=none` 一次性只读容器执行离线数据处理；`SANDBOX_URL` 配置后启用 | `server/cmd/sandboxd/main.go:44`、`:306`、`server/internal/sandboxexec/client.go:85`、`server/main.go:1312`，[copilot.md](../04-ai/copilot.md) |
+| 离线沙箱 | sandboxd | 独立守护进程 `POST /exec`（默认 `:8090`），启动 `--network=none` 一次性只读容器执行离线数据处理；`SANDBOX_URL` 配置后启用 | `server/cmd/sandboxd/main.go:44`、`:306`、`server/internal/sandboxexec/client.go:85`、`server/main.go:1313`，[copilot.md](../04-ai/copilot.md) |
 
 ### 1.5 平台、资产与欺骗
 
@@ -86,7 +86,7 @@
 |---|---|---|---|
 | 单活任务 | cluster.RunLeader | 基于 PostgreSQL advisory lock（`pg_try_advisory_lock`）的集群任务租约，每节点每任务占一条连接；`server/main.go` 共 35 处调用 | `server/internal/cluster/leader.go:38`、`:46`、`server/main.go:445`，[runtime.md](runtime.md) |
 | 事件信封 | Envelope | 队列中的唯一事件契约，含 `id`、`partition_key`、`class_uid`、`source`、`asset_id`、`raw` 等；接入节点只归一化与归属，检测节点消费 | `server/internal/ingest/envelope.go:20`、`:63`，[runtime.md](runtime.md) |
-| 分片键 | partition_key | 按资产/来源归桶的稳定字符串，决定 JetStream 分片（默认 `QUEUE_SHARDS=32`；连接器事件走独立通道，不按它分片）与告警去重指纹前缀 | `server/internal/ingest/envelope.go:24`、`server/internal/eventbus/bus.go:516-521`、`server/main.go:1127` |
+| 分片键 | partition_key | 按资产/来源归桶的稳定字符串，决定 JetStream 分片（默认 `QUEUE_SHARDS=32`；连接器事件走独立通道，不按它分片）与告警去重指纹前缀 | `server/internal/ingest/envelope.go:24`、`server/internal/eventbus/bus.go:516-521`、`server/main.go:1128` |
 | 队列 | eventbus / JetStream | 未配 `NATS_URL` 走进程内 `Direct`；配了走 JetStream 流 `OPENXDR_EVENTS`，按 `partition_key` 分片、durable 消费者 `ingest-NN`；连接器事件独占 `ingest-connector` | `server/internal/eventbus/bus.go:83`、`:115`、`:188`，[cluster.md](../07-platform/cluster.md) |
 | 事件分区 | partition | `events` 按 `ts` 日分区，`eventpart` 负责建表、预建、退役与在线迁移 | `server/internal/eventpart/schema.go:59`、`server/internal/eventpart/maintain.go:39`，[partitioning.md](../07-platform/partitioning.md) |
 | 冷归档 | eventarchive | 将过期事件编码为自校验冷块（Magic `OXDRARC1`、FormatV1）并支持读取、切换与恢复；读/重传判重各有开关 | `server/internal/eventarchive/chunk.go:29`、`:31`，[archive.md](../07-platform/archive.md) |
@@ -98,7 +98,7 @@
 | 身份图 | identity graph | 从登录遥测、本地账号、目录同步提取可追溯身份标识并建图，不按显示名猜等价关系 | `server/internal/identity/graph.go:21`、`:43`，[identity.md](../06-assets/identity.md) |
 | 诱饵 / 载体 | decoy | 登记并运行的 SSH、HTTP/HTML、文件、模拟 Shell 等诱饵；观察按类型分级并进入复核 | `server/internal/decoy/catalog.go:20`、`:24`，[multi-carrier-decoys.md](../08-deception/multi-carrier-decoys.md) |
 | 独立欺骗引擎 | DYGK | 独立发布、按版本准入的诱饵引擎；平台通过 Unix 控制通道（`DYGK_CONTROL_SOCKET`）或 HTTPS 调度，compose profile `dygk` | `server/main.go:436`、`./docker-compose.yml:182`，[engine.md](../08-deception/engine.md) |
-| 软件漏洞 | vuln / OSV | 按 5020 软件清单与 OSV 数据匹配、比较版本并标注暴露服务 | `server/internal/vuln/sync.go:69`、`server/main.go:1486`，[vulns.md](../06-assets/vulns.md) |
+| 软件漏洞 | vuln / OSV | 按 5020 软件清单与 OSV 数据匹配、比较版本并标注暴露服务 | `server/internal/vuln/sync.go:69`、`server/main.go:1488`，[vulns.md](../06-assets/vulns.md) |
 | 变更记录 | changerecords | 从外部代码/配置仓库增量拉取变更并确定性关联纳管资产 | `server/internal/changerecords/sync.go:66`，[changes.md](../06-assets/changes.md) |
 | 审计链 | auditchain | 对 `audit_logs` 逐条编号封存（`seq`、`seal`）防篡改 | `server/ent/schema/auditlog.go:18`，[security.md](../07-platform/security.md) |
 | 匿名使用遥测 | telemetry | 可选、默认关的脱敏使用数据上传：按层勾选、整装级 + admin 同意、可撤销并忘记；HMAC 假名化 + 文本清洗 + 自检 | `server/internal/telemetry/upload/service.go:54`、`server/internal/telemetry/payload/scrub.go:11`，[telemetry.md](../07-platform/telemetry.md) |
@@ -146,15 +146,15 @@
 | 服务 | 默认端口 / 地址 | 源码位置 | 说明 |
 |---|---|---|---|
 | HTTP REST | `:8080`（`HTTP_ADDR`） | `server/main.go:252`、`./docker-compose.yml:155` | 控制台/API；HA 节点模板可覆盖 |
-| gRPC | `:8081`（`GRPC_ADDR`） | `server/main.go:1245`、`./docker-compose.yml:156` | agent / sensor 接入与指令信道 |
-| syslog | `SYSLOG_ADDR`；compose 容器 `:5514` 映射宿主机 `514`（`SYSLOG_PORT`） | `server/main.go:1235`、`./docker-compose.syslog.yml:7` | 可选接入，RFC3164 / RFC5424 |
+| gRPC | `:8081`（`GRPC_ADDR`） | `server/main.go:1246`、`./docker-compose.yml:156` | agent / sensor 接入与指令信道 |
+| syslog | `SYSLOG_ADDR`；compose 容器 `:5514` 映射宿主机 `514`（`SYSLOG_PORT`） | `server/main.go:1236`、`./docker-compose.syslog.yml:7` | 可选接入，RFC3164 / RFC5424 |
 | web | nginx `:80`，compose `5173:80` | `web/nginx.conf:10`、`./docker-compose.yml:202` | 管理控制台 |
 | NATS | 容器内 `4222`，监控 `127.0.0.1:8222` | `./docker-compose.yml:48`、`:17` | JetStream 持久队列 |
 | PostgreSQL | 容器内 `5432` | `./docker-compose.yml:47` | 全部持久状态 |
 | DYGK | 默认 `127.0.0.1:18080-18179`（`DYGK_PORT_RANGE`） | `./docker-compose.yml:182` | profile `dygk`，控制通道 `DYGK_CONTROL_SOCKET` |
 | 离线沙箱 sandboxd | `:8090`（`SANDBOXD_ADDR`） | `server/cmd/sandboxd/main.go:44` | 独立主机，`POST /exec` |
 | SSH 诱饵 | 默认 `127.0.0.1:2222` | 见 [SSH 诱饵](../08-deception/ssh-decoy.md) | 独立进程 `cmd/sshdecoy` |
-| 离线浏览器/报告 | 无监听 | `server/main.go:1367` | 依赖 `CHROMIUM_PATH` |
+| 离线浏览器/报告 | 无监听 | `server/main.go:1368` | 依赖 `CHROMIUM_PATH` |
 
 ## 5. 关键数据表速查
 
