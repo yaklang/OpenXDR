@@ -1472,7 +1472,7 @@ fn file_event(agent_id: &str, path: &str, activity: u8) -> AgentEvent {
         "activity_id": activity,
         "file": { "path": path },
     });
-    base_event(agent_id, raw, String::new(), None, None)
+    base_event(agent_id, SystemTime::now(), raw, String::new(), None, None)
 }
 
 /// fanotify 路径的事件：按元数据里的肇事者 pid 回填进程上下文。
@@ -1495,6 +1495,7 @@ fn file_event_with(
     pid: u32,
     login_of: impl FnOnce(u32) -> Option<Option<super::sshsession::Bound>>,
 ) -> (Vec<AgentEvent>, AgentEvent) {
+    let at = SystemTime::now();
     super::sshkeys::notify_if_relevant(path);
     let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
         .map(|p| p.to_string_lossy().into_owned())
@@ -1512,9 +1513,7 @@ fn file_event_with(
             "file": { "path": exe },
         },
     });
-    if let Some(Some(session)) = login_of(pid) {
-        raw["login_session"] = (*session).clone();
-    }
+    // 先认身份再等登录：等的这段时间写入者可能退场，pid 也可能换了主人
     let (released, guid, parent_guid) = match registered(pid) {
         Some((me, parent, released)) => {
             let (guid, parent_guid) = with_registered(&mut raw, &me, parent.as_ref());
@@ -1522,9 +1521,12 @@ fn file_event_with(
         }
         None => (Vec::new(), None, None),
     };
+    if let Some(Some(session)) = login_of(pid) {
+        raw["login_session"] = (*session).clone();
+    }
     (
         released,
-        base_event(agent_id, raw, username, guid, parent_guid),
+        base_event(agent_id, at, raw, username, guid, parent_guid),
     )
 }
 
@@ -1580,6 +1582,7 @@ fn with_registered(
 
 fn base_event(
     agent_id: &str,
+    at: SystemTime,
     raw: serde_json::Value,
     username: String,
     process_guid: Option<String>,
@@ -1587,10 +1590,7 @@ fn base_event(
 ) -> AgentEvent {
     AgentEvent {
         agent_id: agent_id.to_string(),
-        ts_unix_ns: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as i64,
+        ts_unix_ns: at.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as i64,
         class_uid: CLASS_FILE_ACTIVITY,
         process_guid: process_guid.unwrap_or_default(),
         parent_process_guid: parent_process_guid.unwrap_or_default(),
@@ -2202,6 +2202,54 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&ev.raw_json).unwrap();
         assert_eq!(v["login_session"]["src_ip"], "10.0.0.9");
         assert_eq!(v["file"]["path"], "/root/.ssh/authorized_keys");
+    }
+
+    /// 等日志期间写入者退场、pid 换了主人：事件仍挂在写入那一刻的进程上，时间也取写入那一刻
+    #[test]
+    fn file_event_keeps_the_writer_that_exits_while_waiting() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let ppid = u32::MAX - 8;
+        let _guard = super::super::registry::LIVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let live = std::sync::Arc::new(std::sync::Mutex::new(
+            super::super::ProcessRegistry::default(),
+        ));
+        super::super::registry::publish(&live);
+        let (parent_guid, guid) = {
+            let mut reg = live.lock().unwrap();
+            let (pg, _) = reg.register(ppid, None);
+            let (g, _) = reg.register(pid, Some(ppid));
+            reg.set_cmd_line(pid, Some("sleep 30"));
+            reg.annotate(pid, None, None, Some("01a1-cmd".into()));
+            (pg, g)
+        };
+        let mut waiting_from = None;
+        let path = "/root/.ssh/authorized_keys";
+        let (_, ev) = file_event_with("agent-t", path, 3, pid, |pid| {
+            waiting_from = Some(SystemTime::now());
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let mut reg = live.lock().unwrap();
+            reg.forget(pid);
+            reg.register(pid, None);
+            reg.set_cmd_line(pid, Some("someone else"));
+            Some(Some(std::sync::Arc::new(serde_json::json!({ "uid": "7" }))))
+        });
+        super::super::registry::clear();
+
+        assert_eq!(ev.process_guid, guid.to_string());
+        assert_eq!(ev.parent_process_guid, parent_guid.to_string());
+        let v: serde_json::Value = serde_json::from_str(&ev.raw_json).unwrap();
+        assert_eq!(v["process"]["cmd_line"], "sleep 30");
+        assert_eq!(v["platform_command"]["uid"], "01a1-cmd");
+        assert_eq!(v["login_session"]["uid"], "7");
+        let waiting_from = waiting_from.unwrap().duration_since(UNIX_EPOCH).unwrap();
+        assert!(ev.ts_unix_ns <= waiting_from.as_nanos() as i64);
     }
 
     #[test]

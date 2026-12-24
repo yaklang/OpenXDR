@@ -60,7 +60,7 @@
 | `OPENXDR_CA` / `OPENXDR_CERT` / `OPENXDR_KEY` | 无 | mTLS 三件套，须同时配置（`agent/src/tls.rs:16-32`） |
 | `OPENXDR_STATE_DIR` | Linux `/var/lib/openxdr/agent`；Windows `%ProgramData%\OpenXDR\state` | 状态目录：事件缓存、回执、隔离文件、selfcheck（`agent/src/delivery.rs:32-49`） |
 | `OPENXDR_SPOOL_MAX_BYTES` | `268435456`（256 MiB） | 本地缓存容量上限，低于单批上限 4 MiB 报错（`agent/src/delivery.rs:55-60`、`agent/src/spool.rs:73`） |
-| `OPENXDR_COMMAND_ID` | 无 | agent 拉起平台 exec 子进程时注入的环境变量，进程采集据此打 `platform_command`（`agent/src/collector/mod.rs:113`、`agent/src/collector/mod.rs:565-583`） |
+| `OPENXDR_COMMAND_ID` | 无 | agent 拉起平台 exec 子进程时注入的环境变量，进程采集据此打 `platform_command`（`agent/src/collector/mod.rs:113`、`agent/src/collector/mod.rs:564-582`） |
 | `OPENXDR_RELEASE_PUBKEY` | 编译期可选 | 构建时嵌入的 Ed25519 发布公钥（十六进制 32 字节）；不嵌则升级只校验哈希（`agent/src/upgrade.rs:22`、`agent/src/upgrade.rs:106-131`） |
 
 ## 2. 通用机制
@@ -157,10 +157,10 @@
 ### 2.10 进程血缘注册表（`agent/src/collector/registry.rs`）
 
 - pid → GUID v4，父 GUID 由 ppid 查表；表上限 65536，超限按序号淘汰最旧一半；pid 复用新登记覆盖旧条目（`agent/src/collector/registry.rs:187-229`）。
-- 退出事件优先复用启动 GUID（`agent/src/collector/mod.rs:924-941`）；启动时用 `/proc`（Linux，`agent/src/collector/mod.rs:493-516`）或 sysinfo（Windows，`agent/src/collector/windows.rs:212-223`）快照 seed 现有进程。
+- 退出事件优先复用启动 GUID（`agent/src/collector/mod.rs:922-940`）；启动时用 `/proc`（Linux，`agent/src/collector/mod.rs:492-515`）或 sysinfo（Windows，`agent/src/collector/windows.rs:212-223`）快照 seed 现有进程。
 - 跨 ETW 会话 / eBPF stdio 的短命进程：网络或 DNS 事件先到时 `placeholder` 占位（10 秒有效），随后启动事件沿用该 GUID（`agent/src/collector/registry.rs:69`、`agent/src/collector/registry.rs:231-240`）。
 - 登记同时调用 `process_identity::record`（`agent/src/collector/registry.rs:200`）。
-- 平台指令拉起的进程：`command_of` 只信 agent 自己的直接子进程读 `OPENXDR_COMMAND_ID`，其余沿父进程继承，必要时沿未登记的父进程向上追 4 层（`agent/src/collector/mod.rs:531-562`）。
+- 平台指令拉起的进程：`command_of` 只信 agent 自己的直接子进程读 `OPENXDR_COMMAND_ID`，其余沿父进程继承，必要时沿未登记的父进程向上追 4 层（`agent/src/collector/mod.rs:530-561`）。
 
 ### 2.11 exe SHA-256（`agent/src/collector/hash.rs`）
 
@@ -187,23 +187,23 @@
 - **命名空间检测**：netlink 启动前检查 `/proc/self/ns/pid` inode 是否为初始 pid 命名空间 `4026531836`，容器/WSL2 中直接拒绝启动并回落轮询（`agent/src/collector/netlink.rs:39-58`、`agent/src/collector/netlink.rs:61-65`）；eBPF 路径无此检测（需 agent 跑在初始 pid 命名空间，systemd 服务即是）。
 - **短命进程**：eBPF 在 exec 那一刻于内核里抓 argv（每进程最多 32 个参数、1–2 KiB，`ARGV_BUF=2048`，超出末尾标「…」，按线程号暂存 `ARGVS` LRU 8192；`sched_process_exec` 用 old_pid 取走，`agent/ebpf/src/main.rs:24-26`、`agent/ebpf/src/main.rs:62`）；`sched_process_fork` 在父进程上下文记「子→父」（child_pid 偏移由用户态读本机 format 填进 `FORK_LAYOUT`，`agent/src/collector/linux.rs:460-475`），父进程记最近一个 exec 过的祖先。各钩子独立降级，挂不上就回读 `/proc`（`agent/src/collector/linux.rs:452-475`）。exec 事件带命令行有 2 KiB 多，perf 缓冲每 CPU 给 32 页（`agent/src/collector/linux.rs:300-301`、`agent/src/collector/linux.rs:450`）；富化并发上限 64（`MAX_ENRICH`，`agent/src/collector/linux.rs:873`）。exec 与 exit 两组按 CPU 缓冲无先后保证，短命进程退出先到由墓碑 `Graves`（30 秒、上限 65536）兜住（`agent/src/collector/linux.rs:875-885`）。netlink 路径仍在事件路径上读 `/proc`，短命进程可能缺字段（`agent/src/collector/netlink.rs:136-185`）；轮询明确会漏 1 秒内启动又退出的进程（`agent/src/collector/poll.rs:1-2`）。
 - **退出事件**（`activity_id=2`）：netlink 解析 `PROC_EVENT_EXIT` 带 exit_code（`agent/src/collector/netlink.rs:261-268`）；eBPF 由 `sys_enter_exit_group` 记退出码（取低 8 位；被信号杀掉不走 exit_group 则为空，内核没开 syscall tracepoint 只降级这一项，`agent/ebpf/src/main.rs:303-312`、`agent/src/collector/linux.rs:292-295`）；轮询 diff 消失 pid，不带退出码。退出事件复用启动 GUID，带 `process.created_time` 与 `duration_ms`（`agent/src/collector/mod.rs:1009-1016`）。
-- **平凡退出抑制**（`suppressTrivialExit`，默认开；`agent/src/collector/registry.rs:346-365`）：退出码 `Some(0)`、启动时间已知且存活 <2 秒（`TRIVIAL_EXIT_MAX_AGE`，`agent/src/collector/registry.rs:75`）的退出事件不再单独上报；非零、退出码未知、启动时间未知、存活 ≥2 秒、未登记 pid 照常上报（`agent/src/collector/mod.rs:813-816`）。抑制只少发事件不少登记，pid 登记照删。
-- **进程名**：内核 comm 最多 15 字节，截断名是可执行文件名前缀时换回完整文件名（`agent/src/collector/mod.rs:518-529`）。
-- **命令行截断**：进程事件命令行在采集侧截到 32 KiB（`EVENT_CMD_LINE_MAX`，`agent/src/collector/mod.rs:780`、`agent/src/collector/mod.rs:798-801`）。
-- **exec 时补的事实**（`agent/src/collector/execfacts.rs`）：`process.tty`（`/proc/<pid>/stat` tty_nr）；经 fd 执行（`/dev/fd/N`）换成真实目标（memfd 载荷等）；容器进程 `process.file.upper_layer: true`（程序在根 overlay upperdir）；容器进程按容器自己的 `/proc/<pid>/root/etc/passwd` 解析用户名（`agent/src/collector/execfacts.rs:16-118`、`agent/src/collector/mod.rs:1050-1071`）。都是尽力而为，读不到就缺省。
+- **平凡退出抑制**（`suppressTrivialExit`，默认开；`agent/src/collector/registry.rs:346-365`）：退出码 `Some(0)`、启动时间已知且存活 <2 秒（`TRIVIAL_EXIT_MAX_AGE`，`agent/src/collector/registry.rs:75`）的退出事件不再单独上报；非零、退出码未知、启动时间未知、存活 ≥2 秒、未登记 pid 照常上报（`agent/src/collector/mod.rs:812-815`）。抑制只少发事件不少登记，pid 登记照删。
+- **进程名**：内核 comm 最多 15 字节，截断名是可执行文件名前缀时换回完整文件名（`agent/src/collector/mod.rs:517-528`）。
+- **命令行截断**：进程事件命令行在采集侧截到 32 KiB（`EVENT_CMD_LINE_MAX`，`agent/src/collector/mod.rs:779`、`agent/src/collector/mod.rs:797-800`）。
+- **exec 时补的事实**（`agent/src/collector/execfacts.rs`）：`process.tty`（`/proc/<pid>/stat` tty_nr）；经 fd 执行（`/dev/fd/N`）换成真实目标（memfd 载荷等）；容器进程 `process.file.upper_layer: true`（程序在根 overlay upperdir）；容器进程按容器自己的 `/proc/<pid>/root/etc/passwd` 解析用户名（`agent/src/collector/execfacts.rs:16-118`、`agent/src/collector/mod.rs:1047-1068`）。都是尽力而为，读不到就缺省。
 - **标准输入输出接到网络**（`agent/src/collector/stdiosock.rs`，仅 eBPF 构建）：`dup*` 返回 fd 0~2 时核对是否为已连接 TCP 套接字，报 `activity_id: 99` 的进程事件，带 `stdio_socket: {fd, protocol}`、`src_endpoint`、`dst_endpoint`；监听/回环/unix 套接字不报，继承自 sshd 的排除（`agent/src/collector/linux.rs:381-448`、`agent/src/collector/stdiosock.rs:1-6`）。
 - **容器归属**（`agent/src/collector/container.rs`）：按 `/proc/<pid>/cgroup` 认出 docker / podman / containerd / cri-o、Proxmox LXC（`/lxc/<VMID>`、`lxc.payload.<VMID>`）、QEMU（`qemu.slice/<VMID>.scope`）、systemd-nspawn（`agent/src/collector/container.rs:121-163`）；事件写 `container: {runtime, uid, name}`，名字读 docker 容器配置与 `/etc/pve/lxc|qemu-server/<VMID>.conf`，读不到只给 ID。agent 须在宿主机 cgroup 命名空间（容器里跑要 `--cgroupns=host`）。
-- **容器健康检查**（`agent/src/collector/mod.rs:661-696`、`agent/src/collector/container.rs:263-330`）：读 `/var/lib/docker/containers/<ID>/config.v2.json` 的 `Config.Healthcheck.Test`（`CMD` 直接执行；`CMD-SHELL` 用 `Config.Shell` 或 `/bin/sh -c`；`NONE` 关闭），缓存 60 秒；命令行逐字相同且父进程来自容器外时标 `container.healthcheck: true`，后代与原地 exec 继承；认不出就不标。
+- **容器健康检查**（`agent/src/collector/mod.rs:660-695`、`agent/src/collector/container.rs:263-330`）：读 `/var/lib/docker/containers/<ID>/config.v2.json` 的 `Config.Healthcheck.Test`（`CMD` 直接执行；`CMD-SHELL` 用 `Config.Shell` 或 `/bin/sh -c`；`NONE` 关闭），缓存 60 秒；命令行逐字相同且父进程来自容器外时标 `container.healthcheck: true`，后代与原地 exec 继承；认不出就不标。
 - **进程退出后补哈希**：容器外的可执行文件用启动登记的完整路径算（`agent/src/collector/windows.rs:107-112`、`agent/src/collector/netlink.rs:152-162`）。
-- **事件组装**：各路径共用 `emit_process` / `process_event`（`agent/src/collector/mod.rs:791-1032`），产出 OCSF 1007（启动 1 / 退出 2 / 周期汇总 99 / stdio 99）。
+- **事件组装**：各路径共用 `emit_process` / `process_event`（`agent/src/collector/mod.rs:790-1029`），产出 OCSF 1007（启动 1 / 退出 2 / 周期汇总 99 / stdio 99）。
 
 ### 3.2 周期行为折叠（`agent/src/collector/periodic.rs`）
 
-所有进程采集路径都经 `collector::emit_process` 出口在此折叠（`agent/src/collector/mod.rs:819-844`）：
+所有进程采集路径都经 `collector::emit_process` 出口在此折叠（`agent/src/collector/mod.rs:818-843`）：
 
-- **认定**：键为「父进程路径 + 父命令行 + 子进程路径 + 子命令行」；窗口 10 分钟（`WINDOW`）内出现 ≥20 次（`THRESHOLD`）即认定周期行为（`agent/src/collector/periodic.rs:21-25`）；命令行里 16 位以上十六进制串与 5 位以上数字替换为 `#`（`volatile_free`，`agent/src/collector/periodic.rs:77`）；键上限 4096。父进程不在注册表时现场读 `/proc/<ppid>` 仅用于认键（`live_parent`，`agent/src/collector/mod.rs:872-878`）。
+- **认定**：键为「父进程路径 + 父命令行 + 子进程路径 + 子命令行」；窗口 10 分钟（`WINDOW`）内出现 ≥20 次（`THRESHOLD`）即认定周期行为（`agent/src/collector/periodic.rs:21-25`）；命令行里 16 位以上十六进制串与 5 位以上数字替换为 `#`（`volatile_free`，`agent/src/collector/periodic.rs:77`）；键上限 4096。父进程不在注册表时现场读 `/proc/<ppid>` 仅用于认键（`live_parent`，`agent/src/collector/mod.rs:871-877`）。
 - **折叠**：之后该键启动/退出不再逐条上报，每 10 分钟报一条汇总（OCSF 1007，`activity_id: 99`，`periodic.count` 与首末时间，`agent/src/collector/periodic.rs:186-225`）；一小时没再出现（`IDLE`）的键忘掉，再出现重新逐条上报（`agent/src/collector/periodic.rs:25`）。
-- **从不折叠**：父进程说不清（注册表与 `/proc` 都查不到）的进程、平台指令拉起的进程树（`registry.command_of(pid).is_some()`，`agent/src/collector/mod.rs:824-830`）。
+- **从不折叠**：父进程说不清（注册表与 `/proc` 都查不到）的进程、平台指令拉起的进程树（`registry.command_of(pid).is_some()`，`agent/src/collector/mod.rs:823-829`）。
 - **血缘不丢**：被折叠进程的启动事件压在注册表；一旦拉起非周期子进程或发起网络连接/DNS 查询，压着的启动事件（含折叠祖先）先补发（`registry::reveal`，`agent/src/collector/registry.rs:367-380`）。
 - 开关 `collapsePeriodic` 关闭即逐条上报（`agent/src/collector/periodic.rs:34-38`）。
 
@@ -218,8 +218,8 @@
 ### 3.4 登录与 SSH 会话（`agent/src/collector/authwatch.rs`、`sshsession.rs`）
 
 - **wtmp/btmp**：每 5 秒轮询 `/var/log/wtmp`（成功）与 `/var/log/btmp`（失败），启动游标对齐到当前末尾（历史不重放）；每次最多读 1024 条 384 字节完整记录，残缺尾部留到下轮；记录文件设备号与 inode，替换或缩短时从头读（`agent/src/collector/authwatch.rs:28-37`、`agent/src/collector/authwatch.rs:71-77`、`agent/src/collector/authwatch.rs:344-369`）。只收 `ut_type==USER_PROCESS(7)` 且用户名非空（`agent/src/collector/authwatch.rs:380-395`）；成功/失败按文件名区分（btmp → `status_id: 2`，`agent/src/collector/authwatch.rs:402-409`）。字段：`user.name`、`src_endpoint.ip`（ut_host）、`service.name`（ut_line）。
-- **journald sshd**：`journalctl -f -n 0 -o json -t sshd -t sshd-session`（`agent/src/collector/authwatch.rs:118-134`）；只采信 `_UID == 0`（成功还要求 `_COMM` 为 `sshd` 或 `sshd-session`，`_PID` 取自内核凭据），失败只认 `_UID`（`agent/src/collector/authwatch.rs:221-233`）。解析认证方式与公钥指纹（只认 publickey，`SHA256:<43位无填充base64>`），认证事件带 `login_session` 并把 sshd 监控进程登记给会话归属（`agent/src/collector/sshsession.rs:413-444`、`agent/src/collector/authwatch.rs:169-177`）。journal 报过的 SSH 成功登录记 60 秒/256 条，wtmp 同次登录不重报（`agent/src/collector/authwatch.rs:35-37`、`agent/src/collector/authwatch.rs:321-342`）。每行最多 16 KiB，超长/非 UTF-8 整行拒绝、计数按 2 的幂打日志（`agent/src/collector/authwatch.rs:235-272`、`agent/src/collector/authwatch.rs:152-161`）。journalctl 退出后回退只靠 wtmp/btmp。
-- **SSH 会话归属**（`agent/src/collector/sshsession.rs`）：监控进程打开 PAM 会话后 `/proc/<pid>/sessionid` 即整个会话号；进程采集给新进程读 `/proc/<pid>/sessionid`，对上就在事件顶层写 `login_session`（含会话号 `uid`）；监控进程按启动时刻核对防 pid 复用；进程已退场读不到沿父进程继承；sshd 拉起的会话日志未到时要等 journald：截止时刻按会话号算，从首次见到起 1 秒，同会话的进程（含文件事件的写入者）共用，截止后不再等；是不是 sshd 拉起的查到结果后同会话复用，不是的不等。eBPF 在登记进程时就读下会话号，进程随后退场也等得到；异步采集同时等待的进程最多 32 个，超出的当场按认不出处理，不占满富化名额（`agent/src/collector/sshsession.rs:22-34`、`agent/src/collector/sshsession.rs:191-313`、`agent/src/collector/sshsession.rs:329-353`）。无 pam_loginuid、日志晚到只是不打标；Windows 不做。
+- **journald sshd**：`journalctl -f -n 0 -o json -t sshd -t sshd-session`（`agent/src/collector/authwatch.rs:118-134`）；只采信 `_UID == 0`（成功还要求 `_COMM` 为 `sshd` 或 `sshd-session`，`_PID` 取自内核凭据），失败只认 `_UID`（`agent/src/collector/authwatch.rs:221-233`）。解析认证方式与公钥指纹（只认 publickey，`SHA256:<43位无填充base64>`），认证事件带 `login_session` 并把 sshd 监控进程登记给会话归属（`agent/src/collector/sshsession.rs:417-448`、`agent/src/collector/authwatch.rs:169-177`）。journal 报过的 SSH 成功登录记 60 秒/256 条，wtmp 同次登录不重报（`agent/src/collector/authwatch.rs:35-37`、`agent/src/collector/authwatch.rs:321-342`）。每行最多 16 KiB，超长/非 UTF-8 整行拒绝、计数按 2 的幂打日志（`agent/src/collector/authwatch.rs:235-272`、`agent/src/collector/authwatch.rs:152-161`）。journalctl 退出后回退只靠 wtmp/btmp。
+- **SSH 会话归属**（`agent/src/collector/sshsession.rs`）：监控进程打开 PAM 会话后 `/proc/<pid>/sessionid` 即整个会话号；进程采集给新进程读 `/proc/<pid>/sessionid`，对上就在事件顶层写 `login_session`（含会话号 `uid`）；监控进程按启动时刻核对防 pid 复用；进程已退场读不到沿父进程继承；sshd 拉起的会话日志未到时要等 journald：截止时刻按会话号算，从首次见到起 1 秒，同会话的进程（含文件事件的写入者）共用，截止后不再等；是不是 sshd 拉起的查到结果后同会话复用，不是的不等。eBPF 在登记进程时就读下会话号，进程随后退场也等得到；异步采集同时等待的进程最多 32 个，超出的当场按认不出处理，不占满富化名额；等待不影响事件内容：eBPF 启动事件的时间取登记那一刻，不晚于期间先发的退出与子进程事件，文件事件的时间与写入者身份也在等待之前取好（`agent/src/collector/sshsession.rs:22-34`、`agent/src/collector/sshsession.rs:193-317`、`agent/src/collector/sshsession.rs:333-357`）。无 pam_loginuid、日志晚到只是不打标；Windows 不做。
 
 ### 3.5 网络采集（`agent/src/collector/netwatch.rs`、`linux.rs`，仅 eBPF 构建）
 
@@ -360,7 +360,7 @@ agent 的 `respond/` 模块执行 server 下发的指令：结束进程、主机
 | 时钟 | 健康快照采样时刻与服务端相差 >5 分钟被拒；指令验签时本机时钟早于 Unix 纪元拒绝；`status` 以 60 秒无成功健康上报判失联（`server/internal/grpcsvc/health.go:118-121`、`agent/src/main.rs:396-400`、`agent/src/status_proto.rs:16-17`） |
 | 停止 | SIGKILL、强制结束计划任务、断电不走排空流程，可能丢未落盘事件；Windows 服务管理器停止事件未接入控制台信号路径；升级后退出码 75 由服务管理器拉起（`agent/src/main.rs:239-243`） |
 | 认证追踪 | wtmp/btmp 不保留已轮转旧文件句柄，无持久化游标（重启从末尾开始）；journal 超长/非 UTF-8 行拒绝数仅在本轮 reader 日志；排空无换行流可能阻塞该 reader（`agent/src/collector/authwatch.rs:344-369`、`agent/src/collector/authwatch.rs:235-272`） |
-| 容器 | agent 须在宿主机 cgroup 命名空间（`--cgroupns=host`）且初始 pid 命名空间；容器健康检查认不出就不标（`agent/src/collector/mod.rs:661-696`） |
+| 容器 | agent 须在宿主机 cgroup 命名空间（`--cgroupns=host`）且初始 pid 命名空间；容器健康检查认不出就不标（`agent/src/collector/mod.rs:660-695`） |
 | Windows | Sysmon 需预装并明确开启；4104 依赖组策略开启；Security 日志需管理员或 Event Log Readers；UDP ≥49152 视为客户端；持久化点只覆盖已加载用户配置单元（`agent/src/collector/persistwatch.rs:1-8`） |
 | 活性检测 | 只在静默时自检；DNS 无活性检测、不重建；重建失败保持降级继续退避（`agent/src/collector/liveness.rs:13`、`agent/src/collector/dnswatch.rs:58-87`） |
 | 回执 | 重启打断的指令结果未知，只报 `INTERRUPTED` 不重执行；结果记录上限 256（`agent/src/receipts.rs:17-25`） |

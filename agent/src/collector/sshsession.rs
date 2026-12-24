@@ -121,6 +121,8 @@ impl State {
                 at: now,
             },
         );
+        // 新到的登录，下一个等待的进程必须查，不受节流
+        self.polled = None;
     }
 
     /// 会话号 session 对应的登录。没见过的会话号顺手把等待中的监控进程都对一遍
@@ -247,12 +249,14 @@ impl Tracker {
         }
     }
 
-    fn poll(&self, session: u32) -> Option<Bound> {
+    /// 等待中的一步。刚有别的进程查过就只看结果；到了截止时刻是最后一次机会，总要自己查一遍
+    fn poll(&self, session: u32, until: Instant) -> Option<Bound> {
         let mut st = self.lock();
         let now = Instant::now();
-        if st
-            .polled
-            .is_some_and(|at| now.duration_since(at) < JOURNAL_WAIT_STEP)
+        if now < until
+            && st
+                .polled
+                .is_some_and(|at| now.duration_since(at) < JOURNAL_WAIT_STEP)
         {
             return st.sessions.get(&session).cloned();
         }
@@ -272,7 +276,7 @@ impl Tracker {
         };
         while let Some(step) = next_step(until) {
             std::thread::sleep(step);
-            if let Some(b) = self.poll(session) {
+            if let Some(b) = self.poll(session, until) {
                 return Some(b);
             }
         }
@@ -293,7 +297,7 @@ impl Tracker {
         let _permit = self.waiters.try_acquire().ok()?;
         while let Some(step) = next_step(until) {
             tokio::time::sleep(step).await;
-            if let Some(b) = self.poll(session) {
+            if let Some(b) = self.poll(session, until) {
                 return Some(b);
             }
         }
@@ -621,6 +625,34 @@ mod tests {
             assert!(t.wait(6, Instant::now(), || Some(true)).is_none());
         }
         assert!(start.elapsed() < JOURNAL_WAIT + slack);
+    }
+
+    /// 节流不能漏掉刚到的日志：新登录登记后下一步必查；会话号在节流期间才打开的，截止那一步也要查到
+    #[test]
+    fn throttling_never_hides_a_new_login() {
+        static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        let t = Tracker::new(|pid| {
+            let session = if OPENED.load(Ordering::SeqCst) {
+                pid
+            } else {
+                UNSET
+            };
+            Some(Proc { session, start: 1 })
+        });
+        let far = Instant::now() + Duration::from_secs(60);
+        // 把上次核对的时刻放到将来，节流一直有效，不受机器快慢影响
+        let throttle = || t.lock().polled = Some(far);
+        throttle();
+        t.accepted(7, login());
+        assert!(t.poll(7, far).is_some(), "新登录后的一步不受节流");
+
+        OPENED.store(false, Ordering::SeqCst);
+        t.accepted(8, login());
+        assert!(t.poll(8, far).is_none(), "PAM 会话还没打开");
+        OPENED.store(true, Ordering::SeqCst);
+        throttle();
+        assert!(t.poll(8, far).is_none(), "节流期间只看已有结果");
+        assert!(t.poll(8, Instant::now()).is_some(), "最后一步不受节流");
     }
 
     /// 名额满了当场返回；等待的任务被撤，名额照样归还

@@ -1587,7 +1587,12 @@ format:
             assert_eq!(v["process"]["name"], "probe1");
 
             let launch = finish_exec("agent-1", &registry, pending).await;
-            assert_eq!(launch.last().unwrap().process_guid, guid);
+            let launch = launch.last().unwrap();
+            assert_eq!(launch.process_guid, guid);
+            assert!(
+                launch.ts_unix_ns <= exit.ts_unix_ns,
+                "启动不能晚于富化期间先发的退出"
+            );
             let child_launch = finish_exec("agent-1", &registry, child_pending).await;
             assert_eq!(child_launch.last().unwrap().parent_process_guid, guid);
         });
