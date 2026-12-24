@@ -45,7 +45,7 @@ func readOnly(cmd string, nested bool) bool {
 		if program == "" {
 			continue
 		}
-		if !builtinAssignSafe(program, args, seg.wordMetas[len(seg.words)-len(args):], vars) {
+		if !builtinSafe(program, args, seg.wordMetas[len(seg.words)-len(args):], vars) {
 			return false
 		}
 		if !metadataOnly[program] && (strict || segmentMentionsSecret(seg, false) || segmentUnsafeDynamicSecret(program, seg, vars)) {
@@ -252,6 +252,7 @@ type shellVars struct {
 
 var (
 	simpleVar   = regexp.MustCompile(`^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})$`)
+	plainVar    = regexp.MustCompile(`\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})`)
 	simpleBrace = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 	localName   = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 )
@@ -324,6 +325,17 @@ func (v shellVars) lookup(w string) ([]string, bool) {
 		return values, true
 	}
 	return []string{""}, !v.nested && localName.MatchString(name)
+}
+
+// singleWord 不加引号的词展开后还是一个词：里面的变量取值都已知，且不含空白与通配
+func (v shellVars) singleWord(w string) bool {
+	rest := plainVar.ReplaceAllStringFunc(w, func(name string) string {
+		if values, ok := v.lookup(name); ok && !slices.ContainsFunc(values, func(s string) bool { return strings.ContainsAny(s, " \t\n*?[{") }) {
+			return ""
+		}
+		return "$"
+	})
+	return !strings.Contains(rest, "$")
 }
 
 // maxExpandedCombos 变量笛卡尔展开的组合数上限，超过一律拒绝（交给人审批）。
@@ -533,6 +545,9 @@ func split(cmd string) ([]segment, bool) {
 				case '`':
 					return nil, false
 				case '$':
+					if !plainExpansion(cmd[j:]) {
+						return nil, false
+					}
 					dynamic = true
 					wordDynamic = true
 					if j+1 < len(cmd) && cmd[j+1] == '(' {
@@ -657,6 +672,9 @@ func split(cmd string) ([]segment, bool) {
 			input, redirected = true, true // 输入重定向只是读文件；文件名留在 inputs 与段原文里，提到密钥路径照样拦
 		default:
 			if c == '$' {
+				if !plainExpansion(cmd[i:]) {
+					return nil, false
+				}
 				dynamic = true
 				wordVar = true
 				wordDynamic = true
@@ -672,6 +690,24 @@ func split(cmd string) ([]segment, bool) {
 	}
 	flushSegment(len(cmd))
 	return segments, true
+}
+
+// bracePlain ${...} 只认取值不会被再次求值的形态：取长度、给默认值、去头尾、替换、改大小写，以及下标与截取位置是数字的。
+// 其余形态在 sh 是 bash 时会把变量的取值再展开一次，执行的就不只是判定看到的命令
+var bracePlain = regexp.MustCompile(`^\$\{#?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*?#$-])(?:\[(?:[0-9]+|[@*])\])?(?:\}|:?[-=?+]|[#%/^,]|: *-?[0-9]+(?: *: *-?[0-9]+)? *\})`)
+
+// plainExpansion 从 $ 开始的展开是否认得出且取值不会被再次求值；$[ 是 bash 的旧式算术，$ 后面接续行也认不准
+func plainExpansion(s string) bool {
+	if len(s) < 2 {
+		return true
+	}
+	switch s[1] {
+	case '{':
+		return bracePlain.MatchString(s)
+	case '[', '\\':
+		return len(s) > 2 && s[1] == '\\' && s[2] != '\n'
+	}
+	return true
 }
 
 // substitution 找到从 cmd[i]（'$('）开始的命令替换的右括号，里面的命令递归判定只读；$(( 算术展开不认
@@ -765,9 +801,42 @@ var riskyEnv = regexp.MustCompile(`^(?:` + strings.Join([]string{
 // expandAssign 展开时顺带赋值：${NAME:=值}、${NAME=值}
 var expandAssign = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*):?=`)
 
-// builtinAssignSafe read 与 printf -v 也会给变量赋值，变量名口径同单独一句的赋值；名字认不准的不放行
-func builtinAssignSafe(program string, args []string, metas []wordMeta, vars shellVars) bool {
+// testOperandsSafe test 的 -v、-R 在 sh 是 bash 时会对操作数求值：可能是这两个选项的词，后面只许跟不带下标的字面词
+func testOperandsSafe(args []string, metas []wordMeta, vars shellVars) bool {
+	evaluates := func(w string) bool { return w == "-v" || w == "-R" }
+	for i, a := range args {
+		m := metas[i]
+		if numericParam.MatchString(a) {
+			continue
+		}
+		if m.glob && !strings.HasPrefix(a, "/") && !strings.HasPrefix(a, "./") {
+			return false
+		}
+		option := evaluates(a)
+		if m.dynamic {
+			// 不加引号会切成多个词，选项和操作数可能都来自同一个变量
+			if m.unquotedDynamic && !vars.singleWord(a) {
+				return false
+			}
+			values, known := vars.lookup(a)
+			option = known && slices.ContainsFunc(values, evaluates) || !known && (a[0] == '$' || a[0] == '-')
+		}
+		if option && i+1 < len(args) && (metas[i+1].dynamic || strings.Contains(args[i+1], "[")) {
+			return false
+		}
+	}
+	return true
+}
+
+// numericParam 取值只会是数字的特殊参数
+var numericParam = regexp.MustCompile(`^\$(?:[?#$!]|\{[?#$!]\})$`)
+
+// builtinSafe 参数会被求值或拿去赋值的内置命令：test 见 testOperandsSafe；
+// read 与 printf -v 给变量赋值，变量名口径同单独一句的赋值，名字认不准的不放行
+func builtinSafe(program string, args []string, metas []wordMeta, vars shellVars) bool {
 	switch program {
+	case "test", "[":
+		return testOperandsSafe(args, metas, vars)
 	case "read":
 		// 名字可以并在短选项后面（-aPATH）；数组下标、通配与变量都可能另有所指
 		return !slices.ContainsFunc(args, func(a string) bool {

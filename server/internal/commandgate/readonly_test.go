@@ -546,3 +546,33 @@ func TestReadOnlyRejectsRiskyAssignments(t *testing.T) {
 		}
 	}
 }
+
+// 变量取值会被再求值一次的写法一律不放行；取值只当文本用的照常放行
+func TestReadOnlyRejectsReevaluation(t *testing.T) {
+	for _, cmd := range []string{
+		`echo ${b[n]}`, `echo "${b[$n]}"`, `echo ${#b[n]}`, `echo ${b[n]:-x}`, `echo ${y:n}`, `echo "${y:0:n}"`, `echo ${y: $n}`, `echo ${@:n}`,
+		`echo ${!n}`, `echo "${n@P}"`, `echo $[n]`, `echo "$[n]"`, `echo "${x:-${!n}}"`, `echo ${x:-${b[n]}}`, `echo ${y/${!n}/z}`,
+		"echo $\\\n{!n}", "echo ${\\\n!n}", "echo ${b\\\n[n]}", "echo \"$\\\n[n]\"",
+		`echo "$(echo ${!n})"`, `pct exec 100 -- sh -c 'echo ${!n}'`,
+		`test -v 'a[0]'`, `[ -v "$n" ]`, `[ -R "$n" ]`, `[ 1 -gt 2 -o -v "$n" ]`, `o=-v; [ "$o" "$n" ]`, `[ "$O" "$n" ]`, `[ "-$o" "$n" ]`,
+		`x='-v y'; test $x`, `test $(cat /tmp/x)`, `[ -{v,z} "$n" ]`, `v='x -v'; [ -f /run/$v ]`, `IFS=x; [ -f /run/$v ]`,
+		`pct exec 100 -- sh -c 'test -v "$n"'`,
+	} {
+		if ReadOnly(cmd) {
+			t.Errorf("不应判为只读：%s", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`echo ${x} ${#x} ${x:-1} ${x-1} ${x:+y} ${x##*/} ${x%.*} ${x//a/b} ${x^^} ${x,,}`,
+		`echo ${x:0:8} "${x: -4}" ${1} ${#} ${@} ${PIPESTATUS[0]}`,
+		`echo '${!n} $[n]'; awk '{print $1}' /etc/hosts; grep 'x$' /etc/hosts; echo "a$"`,
+		`[ -v HOME ] && echo y; test -v x`,
+		`n=$(ls /tmp | wc -l); [ "$n" -gt 5 ] && echo y`, `[ $? -eq 0 ]; [ $# -gt 0 ]`,
+		`d=$(readlink /proc/1/cwd); [ -e "$d" ]; [ -n "$d" ]; [ "$d" = "$d" ]; [ "$d" ]; [ ! -d "$d/x" ]; test -e "/proc/$d"`,
+		`for v in 153 154; do [ -f /run/qemu-server/$v.pid ] && echo $v; done`,
+	} {
+		if !ReadOnly(cmd) {
+			t.Errorf("应判为只读：%s", cmd)
+		}
+	}
+}
