@@ -325,7 +325,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
   `interrupted`（`server/internal/schedule/scheduler.go:401`）；`rerun` 复用同一 `TaskRun` 行并换新会话（`server/internal/schedule/scheduler.go:441`）。
 - 新会话：`run_expires_at=now+3m`、`run_deadline_at=now+runTimeout+1m`、`run_replay_safe=true`
   （`server/internal/schedule/scheduler.go:479`、`server/internal/schedule/scheduler.go:43`）。
-- 失败处理：主备耗尽且余额、配额或鉴权出错时，任务记失败，不另开会话，统一发[断服通知](../03-detection/notify.md#44-ai-断服恢复与用量突增)。其他非超时的纯只读任务失败时用新会话重试一次，仍失败发 Webhook（`server/internal/schedule/scheduler.go:488`、`server/internal/schedule/scheduler.go:540`）。
+- 失败处理：主备耗尽且余额、配额或鉴权出错时，任务记失败，不另开会话，统一发[断服通知](../03-detection/notify.md#44-ai-断服恢复与用量突增)。其他非超时的纯只读任务失败时用新会话重试一次，仍失败则汇入日报（`server/internal/schedule/scheduler.go:488`、`server/internal/schedule/scheduler.go:540`）。
 - 报告推送：仅 `urgent` 推送，链接 `/api/agent-reports/<id>/html`。先记为待推送（`server/internal/schedule/scheduler.go:622`），由调度循环发出，失败的下一轮重试（`server/internal/schedule/scheduler.go:644`）；
   空闲会话清理 `dropIdle`（`server/internal/schedule/scheduler.go:581`）。
 

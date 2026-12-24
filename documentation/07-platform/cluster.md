@@ -318,17 +318,17 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 | `openxdr_integration_oldest_pending_seconds` | Gauge | 无 | 最老 `pending`/`sending` 记录的等待秒数 | `server/internal/telemetry/integration.go:21`、`server/internal/telemetry/integration.go:62` |
 | `openxdr_integration_metrics_up` | Gauge | 无 | 集成队列指标查询是否成功（1/0） | `server/internal/telemetry/integration.go:22`、`server/internal/telemetry/integration.go:67-71` |
 | `openxdr_integration_rate_limited_total` | CounterVec | `kind`（`all`、`write`） | 集成 API 被限流的请求数；进程内累计，重启清零 | `server/internal/integration/service.go:28-29`、`server/internal/integration/service.go:240-253` |
-| `openxdr_notify_configured` | Gauge | 无 | 通知推送目标是否已配置（1/0） | `server/internal/notify/health.go:172`、`server/internal/notify/health.go:195-202` |
-| `openxdr_notify_pending_incidents` | Gauge | 无 | 需人工处理、创建超过 15 分钟仍未推送的事件数 | `server/internal/notify/health.go:173`、`server/internal/notify/health.go:203` |
-| `openxdr_notify_consecutive_failures` | Gauge | 无 | 通知连续发送失败次数，成功一次清零 | `server/internal/notify/health.go:174`、`server/internal/notify/health.go:204` |
-| `openxdr_notify_last_success_timestamp_seconds` | Gauge | 无 | 最近一次推送成功 Unix 时间，0 表示从未成功 | `server/internal/notify/health.go:175`、`server/internal/notify/health.go:199-205` |
+| `openxdr_notify_configured` | Gauge | 无 | 通知推送目标是否已配置（1/0） | `server/internal/notify/health.go:199`、`server/internal/notify/health.go:222-229` |
+| `openxdr_notify_pending_incidents` | Gauge | 无 | 需人工处理、创建超过 15 分钟仍未推送的事件数 | `server/internal/notify/health.go:200`、`server/internal/notify/health.go:230` |
+| `openxdr_notify_consecutive_failures` | Gauge | 无 | 即时与日报两档中较大的连续发送失败次数 | `server/internal/notify/health.go:201`、`server/internal/notify/health.go:231` |
+| `openxdr_notify_last_success_timestamp_seconds` | Gauge | 无 | 最近一次推送成功 Unix 时间，0 表示从未成功 | `server/internal/notify/health.go:202`、`server/internal/notify/health.go:226-232` |
 | `openxdr_audit_sealed_seq` | GaugeFunc | 无 | 审计链已封存最大编号；查询出错为 -1，用于发现尾部审计被删 | `server/main.go:942-949`、`deploy/ha/openxdr-ha-alerts.yml:22-30` |
 
 口径与采样细节：
 
 - 队列采样协程每 10 秒执行一轮，整轮共用 5 秒上下文（`server/internal/eventbus/bus.go:440-488`）。每轮先查 stream 副本健康，再轮转查询各分片 consumer；流查询失败按全部副本不健康计；某分片查询失败或本轮超时则保留上次待办值，不视为实时零积压；下一轮从上次位置继续，避免后面的分片长期得不到更新（`server/internal/eventbus/bus.go:455-488`、`deploy/ha/README.md:174-177`）。
 - `openxdr_queue_sample_timestamp_seconds` 用于判断指标年龄：`time() - timestamp`；0 表示从未采样成功（`deploy/ha/README.md:176-177`）。
-- `openxdr_collector_capability_problem_hosts`、`openxdr_notify_*`、集成队列指标都在抓取时现查数据库，各节点报同一份快照；聚合时通常用 `max` 而非 `sum`，单个节点查询失败不让整个 `/metrics` 失败（`server/internal/telemetry/collector_health.go:23-24`、`server/internal/telemetry/collector_health.go:44-48`、`server/internal/notify/health.go:162-163`、`server/internal/notify/health.go:189-193`、`server/internal/telemetry/integration.go:31-71`）。
+- `openxdr_collector_capability_problem_hosts`、`openxdr_notify_*`、集成队列指标都在抓取时现查数据库，各节点报同一份快照；聚合时通常用 `max` 而非 `sum`，单个节点查询失败不让整个 `/metrics` 失败（`server/internal/telemetry/collector_health.go:23-24`、`server/internal/telemetry/collector_health.go:44-48`、`server/internal/notify/health.go:189-190`、`server/internal/notify/health.go:216-220`、`server/internal/telemetry/integration.go:31-71`）。
 - HTTP `/jsz` 的本地副本视图可能不同于 Leader 状态，排障需结合 JetStream API 与实际 Leader 的监控输出，不能仅凭从节点本地视图判断整个集群失去同步（`deploy/ha/README.md:179-180`）。
 - 连接器通道超过 1000 条消息或最近 60 秒没有成功采样时，对连接器回 `429 backpressure`。启动后尚无采样时，首次请求先单独采样一次，最多等 1 秒（`server/internal/eventbus/bus.go:60-76`）。积压门槛为 1000 条（`server/internal/integration/events.go:29-30`），通常到不了 `OpenXDRQueueBacklog` 的 10000；看它是否堵住要直接看 `shard="connector"` 的待处理数和 `openxdr_integration_rate_limited_total{kind="backpressure"}`。
 - 启用 `QUEUE_BATCH_SIZE` 后（连接器通道始终如此），队列指标计数的是**消息**，一条消息可能包含多个事件，不能直接把消息消费速率当事件吞吐（`deploy/ha/README.md:192`）。

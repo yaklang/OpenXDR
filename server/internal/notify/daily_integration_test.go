@@ -241,3 +241,36 @@ func TestLaterBound(t *testing.T) {
 		t.Fatal(body)
 	}
 }
+
+// 同时堵住两个请求：无论先到的是哪一档，另一档都应在首个请求返回前到达。
+func TestDailyAndImmediateIndependent(t *testing.T) {
+	ctx, db := testdb.New(t)
+	arrivals := make(chan bool, 2)
+	release := make(chan struct{})
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrivals <- r.Header.Get("Idempotency-Key") != ""
+		<-release
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer hook.Close()
+	settings := &Settings{DB: db, SQL: alertDB(t), Default: Target{URL: hook.URL}}
+	if _, err := settings.since(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("triaged").SetAiVerdict(json.RawMessage(`{"verdict":"malicious"}`)).ExecX(ctx)
+	db.Setting.Create().SetID(dailyKey).SetValue(json.RawMessage(`{"At":"2020-01-01T09:00:00Z"}`)).ExecX(ctx)
+	n := &Notifier{DB: db, Settings: settings, Interval: 20 * time.Millisecond, Client: hook.Client()}
+	run, cancel := context.WithTimeout(ctx, 5*time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); n.Run(run) }()
+	defer func() { cancel(); close(release); <-done }()
+	seen := map[bool]bool{}
+	for len(seen) < 2 {
+		select {
+		case daily := <-arrivals:
+			seen[daily] = true
+		case <-run.Done():
+			t.Fatal("一档被另一档的请求阻塞", seen)
+		}
+	}
+}

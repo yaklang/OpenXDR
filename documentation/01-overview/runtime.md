@@ -129,7 +129,7 @@
 | 25 | `auditchain` | `server/main.go:941` | 5s（全量校验 10m） | 审计链封存与校验（`server/internal/auditchain/auditchain.go:53`） | 配了 `COMMAND_SIGNING_KEY_FILE` | `COMMAND_SIGNING_KEY_FILE` |
 | 26 | `command-verification` | `server/main.go:977` | 30s | 非 exec 处置指令效果自动核验（`server/internal/response/verification.go:478`） | `RESPONSE_ENABLED != true` 时启动 | `RESPONSE_ENABLED` |
 | 27 | `containment` | `server/main.go:1007` | 5s | 自主响应快/慢路径、租约对账（`server/internal/containment/containment.go:114`） | `RESPONSE_ENABLED=true` | `RESPONSE_ENABLED`、`CONTAINMENT_*` |
-| 28 | `notify` | `server/main.go:1035` | 30s | Webhook 推送、高危良性汇总、待答问题汇总、findings 通知（`server/internal/notify/notify.go:256`） | 总是 | `WEBHOOK_INTERVAL_SECONDS`（30） |
+| 28 | `notify` | `server/main.go:1035` | 30s | Webhook 推送、待复核与待答问题日报、findings 通知（`server/internal/notify/notify.go:265`） | 总是 | `WEBHOOK_INTERVAL_SECONDS`（30） |
 | 29 | `liveness` | `server/main.go:1053` | 1m（首次等待 `SilentAfter`） | 采集端失联、采集健康、探针状态巡视（`server/internal/liveness/liveness.go:33`） | 总是 | `AGENT_SILENT_MINUTES`（10）、`COLLECTOR_DROP_ALERT`（1000） |
 | 30 | `automation` | `server/main.go:1090` | 300s | 已知自动化识别/续期/停用（`server/internal/automation/sweep.go:57`） | 总是（总开关关闭仍收集登录与停用） | `AUTOMATION_AUTO_*` |
 | 31 | `authentik-events` | `server/main.go:1172` | 30s | 轮询 Authentik 登录事件并发布到事件总线（`server/internal/authentik/events.go:122`） | `AUTHENTIK_URL` 为 https、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 均配置且事件总线非 nil | `AUTHENTIK_*` |
@@ -228,10 +228,10 @@ JetStream 关键参数与校验（`server/internal/eventbus/bus.go:115`）：
 | `openxdr_collector_capability_problem_hosts` | Gauge，`capability`、`state`、`silent` | 在线、5 分钟内更新过快照、能力处于 `degraded`/`unavailable` 的主机数；抓取时现查库，查询失败只告警不让 `/metrics` 失败 | `server/internal/telemetry/collector_health.go:14`、`server/internal/telemetry/collector_health.go:33`、`server/internal/telemetry/collector_health.go:47` |
 | `openxdr_integration_deliveries` / `_attempts_retained` / `_oldest_pending_seconds` / `_metrics_up` | Gauge，`status`/`result` | 保留期内投递与尝试数、最老 pending/sending 等待秒数、查询是否成功；`_metrics_up=0` 时其余指标可能缺失 | `server/internal/telemetry/integration.go:19`、`server/internal/telemetry/integration.go:39`、`server/internal/telemetry/integration.go:62` |
 | `openxdr_integration_rate_limited_total` | Counter，`kind`（`all`/`write`） | 集成 API 限流拒绝数（进程内累计，重启清零）；`suricata:write`/`flows:write` 持续数据流不限流 | `server/internal/integration/service.go:29`、`server/internal/integration/service.go:243`、`server/internal/integration/service.go:249` |
-| `openxdr_notify_configured` / `_pending_incidents` / `_consecutive_failures` / `_last_success_timestamp_seconds` | Gauge | 推送目标是否配置、需人工处理且创建超 15 分钟未推送的事件数、连续失败次数、最近成功时间；抓取时现查库 | `server/internal/notify/health.go:170`、`server/internal/notify/health.go:172`–`server/internal/notify/health.go:175` |
+| `openxdr_notify_configured` / `_pending_incidents` / `_consecutive_failures` / `_last_success_timestamp_seconds` | Gauge | 推送目标是否配置、需人工处理且创建超 15 分钟未推送的事件数、两档连续失败次数的较大值、最近成功时间；抓取时现查库 | `server/internal/notify/health.go:197`、`server/internal/notify/health.go:199`–`server/internal/notify/health.go:202` |
 | `openxdr_audit_sealed_seq` | GaugeFunc | 审计链已封存最大编号（3s 超时查询）；仅启用审计链时注册 | `server/main.go:942`、`server/main.go:943` |
 
-`CollectorHealth`、`IntegrationQueue`、`notify.HealthCollector` 都在抓取时查库，因此每个节点上报的是同一份数据库快照，换 leader 后不会残留旧值（`server/internal/telemetry/collector_health.go:23`、`server/internal/notify/health.go:162`）。
+`CollectorHealth`、`IntegrationQueue`、`notify.HealthCollector` 都在抓取时查库，因此每个节点上报的是同一份数据库快照，换 leader 后不会残留旧值（`server/internal/telemetry/collector_health.go:23`、`server/internal/notify/health.go:189`）。
 
 ## 10. 基础设施小包
 
@@ -262,7 +262,7 @@ JetStream 关键参数与校验（`server/internal/eventbus/bus.go:115`）：
 - **租约切换窗口**：`RunLeader` 每 5 秒 ping 租约连接，连接失效即取消任务并等待其他节点 5 秒轮询接管；切换期间存在最多数秒的空窗，任务循环都需幂等。`WithLock` 的解锁超时 5 秒，网络半开时不会无限阻塞停机（`server/internal/cluster/leader.go:12`）。
 - **分片顺序**：JetStream 每分片 `MaxAckPending(1)`，同一分片串行消费；同资产事件按 `PartitionKey` 落入同一分片，批消息只能合并同 `PartitionKey` 的相邻事件。连接器通道同样串行，但不按资产分开。`QUEUE_BATCH_SIZE` 默认 1，开启批消息后旧节点退出前需保持 1。
 - **优雅退出时限**：HTTP 排空、会话等待、调度器收尾与 gRPC 优雅停止共享 15 秒 `shutdownCtx`（`server/main.go:1590`）；超时后强制停止 gRPC，用量落库最多等 10 秒，JetStream Drain 最多等 10 秒。调度器被打断的运行依赖 `stop_grace_period: 30s` 记成 `interrupted`。
-- **指标抓取隔离**：`collectorHealth`、`integrationQueue`、`notify.healthCollector` 查询失败只记日志、跳过本次指标，不让整个 `/metrics` 失败（`server/internal/telemetry/collector_health.go:47`、`server/internal/notify/health.go:191`）。
+- **指标抓取隔离**：`collectorHealth`、`integrationQueue`、`notify.healthCollector` 查询失败只记日志、跳过本次指标，不让整个 `/metrics` 失败（`server/internal/telemetry/collector_health.go:47`、`server/internal/notify/health.go:218`）。
 - **欺骗引擎控制通道**：`StartDeceptionHost` 仅支持 Linux，socket 权限 0600、目录 0700；已存在且非 socket 或 socket 被占用时启动失败（`server/internal/api/deception_host.go:24`、`server/internal/api/deception_host.go:30`）。
 
 ## 12. 源码地图
