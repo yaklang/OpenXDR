@@ -73,7 +73,7 @@ agent 侧统一在 `process_event` 组装（`agent/src/collector/mod.rs:889`）�
 - **退出事件复用启动 GUID**（`agent/src/collector/mod.rs:915-936` 从注册表取回），血缘不断；退出事件还带 `process.created_time`（毫秒）与顶层 `duration_ms`（`agent/src/collector/mod.rs:1009-1016`），但仅在启动时间已知时写入。
 - **容器归属**：进程在容器或 Proxmox VM 中时，顶层加 `container`（`agent/src/collector/mod.rs:996`，序列化见 `agent/src/collector/registry.rs:28-40`）：`{ "runtime": "docker|podman|containerd|cri-o|lxc|qemu|nspawn", "uid": "<容器 ID 前 12 位或 VMID>", "name": "<名字，读不到省略>", "healthcheck": true }`。健康检查进程及其后代带 `"healthcheck": true`（识别逻辑 `agent/src/collector/mod.rs:662-690`，容器配置读取 `agent/src/collector/container.rs:267-310`）。
 - **平台指令**：由平台指令拉起的进程（及后代）顶层带 `"platform_command": { "uid": "<指令 ID>" }`（`agent/src/collector/mod.rs:1003-1005`），网络、DNS 事件同样携带；识别见 [检测主链路](../03-detection/pipeline.md)。
-- **SSH 登录会话**：属于某次 SSH 登录的进程带 `"login_session": { "uid": "<审计会话号>", "user", "src_ip", "src_port"?, "auth_method", "key_type"?, "key_fp"? }`（`agent/src/collector/mod.rs:1006-1008`，对象构造 `agent/src/collector/sshsession.rs:47-66`）；认证成功事件（3002）也带同一对象但不含 `uid`。只在 sshd 认证日志核对通过（root 身份的 sshd）时标出。
+- **SSH 登录会话**：属于某次 SSH 登录的进程带 `"login_session": { "uid": "<审计会话号>", "user", "src_ip", "src_port"?, "auth_method", "key_type"?, "key_fp"? }`（`agent/src/collector/mod.rs:1006-1008`，对象构造 `agent/src/collector/sshsession.rs:52-71`）；认证成功事件（3002）也带同一对象但不含 `uid`。只在 sshd 认证日志核对通过（root 身份的 sshd）时标出。
 - **短命成功退出抑制**：`suppressTrivialExit` 默认开（`agent/src/collector/config.rs:25-26,42`）。退出码为 0、存活不到 2 秒（`agent/src/collector/registry.rs:74`）的进程不再产生 Terminate 事件，只留启动事件；开关实现 `agent/src/collector/registry.rs:352-368`，调用处 `agent/src/collector/mod.rs:813`。退出码非零/未知、启动时间读不到、存活 ≥ 2 秒均照常上报（判不准就不抑制）。
 - **字段质量随采集路径变化**：Linux eBPF/netlink 的 exe、cmdline、ppid、username 从内核与 `/proc` 现场补齐，短命进程可能留空；Linux/Windows 轮询漏 1 秒内短命进程，`username` 可能是 uid/SID 数字串；Windows ETW 现场补 cmdline 与 `DOMAIN\user`，Win7/2008R2 走 PEB 兜底。容器内可执行文件路径在宿主机上是另一文件，此时 `sha256` 可能为空。
 
@@ -100,7 +100,7 @@ agent 侧统一在 `process_event` 组装（`agent/src/collector/mod.rs:889`）�
 { "activity_id": 1, "file": { "path": "/etc/cron.d/evil" } }
 ```
 
-- **进程上下文取决于采集路径**：Linux fanotify 路径带 `process.pid/name/file.path`、`username`、`process_guid`、`parent_process_guid`，并在可用时带 `login_session`（`agent/src/collector/fswatch.rs:1480-1516`）；inotify 路径（`agent/src/collector/fswatch.rs:1469-1477`）、Windows RDCW（`agent/src/collector/fswatch_win.rs:304-321`）、persistwatch 文件事件（`agent/src/collector/persistwatch.rs:972-980`）只有路径与动作，无进程上下文。
+- **进程上下文取决于采集路径**：Linux fanotify 路径带 `process.pid/name/file.path`、`username`、`process_guid`、`parent_process_guid`，并在可用时带 `login_session`（`agent/src/collector/fswatch.rs:1480-1528`）；inotify 路径（`agent/src/collector/fswatch.rs:1469-1477`）、Windows RDCW（`agent/src/collector/fswatch_win.rs:304-321`）、persistwatch 文件事件（`agent/src/collector/persistwatch.rs:972-980`）只有路径与动作，无进程上下文。
 - **计划任务文件事件**另带 `task.actions`（任务 XML 动作，一行一个，Exec 为「命令 参数」、ComHandler 为 `com:{CLSID}`；删除事件为旧动作，任务文件读不到时省略），修改且动作变化时带 `task.prev_actions`（`agent/src/collector/persistwatch.rs:950-970,725`）。
 - **WMI 永久事件订阅**用 1001：伪路径落在 `file.path`，实例属性在 `wmi.data`（删除事件为被删实例旧属性）（`agent/src/collector/persistwatch.rs:982-990`）。
 - 文件事件告警指纹追加 `|file.path`（`server/internal/grpcsvc/agent.go:299-311`），同一规则命中不同文件不会合并。

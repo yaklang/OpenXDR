@@ -1483,6 +1483,18 @@ fn file_event_proc(
     activity: u8,
     pid: u32,
 ) -> (Vec<AgentEvent>, AgentEvent) {
+    file_event_with(agent_id, path, activity, pid, |pid| {
+        super::sshsession::of(pid, None)
+    })
+}
+
+fn file_event_with(
+    agent_id: &str,
+    path: &str,
+    activity: u8,
+    pid: u32,
+    login_of: impl FnOnce(u32) -> Option<Option<super::sshsession::Bound>>,
+) -> (Vec<AgentEvent>, AgentEvent) {
     super::sshkeys::notify_if_relevant(path);
     let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
         .map(|p| p.to_string_lossy().into_owned())
@@ -1500,7 +1512,7 @@ fn file_event_proc(
             "file": { "path": exe },
         },
     });
-    if let Some(Some(session)) = super::sshsession::of(pid, None) {
+    if let Some(Some(session)) = login_of(pid) {
         raw["login_session"] = (*session).clone();
     }
     let (released, guid, parent_guid) = match registered(pid) {
@@ -2163,6 +2175,33 @@ mod tests {
         assert_eq!(v["process"]["pid"], pid);
         assert!(!v["process"]["name"].as_str().unwrap().is_empty());
         assert!(!v["process"]["file"]["path"].as_str().unwrap().is_empty());
+    }
+
+    /// 登录后一条命令直接写 authorized_keys：写入落在日志到达之前，等到日志仍要带上归属
+    #[test]
+    fn file_event_waits_for_the_login_of_a_new_session() {
+        use super::super::sshsession::{Proc, Tracker, parse_accepted};
+        let t = Tracker::new(|pid| {
+            Some(Proc {
+                session: pid,
+                start: 1,
+            })
+        });
+        let ev = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let msg = "Accepted publickey for root from 10.0.0.9 port 5 ssh2";
+                t.accepted(7, parse_accepted(msg).unwrap());
+            });
+            let path = "/root/.ssh/authorized_keys";
+            file_event_with("agent-t", path, 3, std::process::id(), |_| {
+                Some(t.wait(7, Instant::now(), || Some(true)))
+            })
+            .1
+        });
+        let v: serde_json::Value = serde_json::from_str(&ev.raw_json).unwrap();
+        assert_eq!(v["login_session"]["src_ip"], "10.0.0.9");
+        assert_eq!(v["file"]["path"], "/root/.ssh/authorized_keys");
     }
 
     #[test]

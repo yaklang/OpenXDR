@@ -100,7 +100,7 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 
 ### 4.1 登录归属与命中条件
 
-- agent 把 sshd 认证成功日志里的用户、来源地址、公钥指纹（及 `key_type`、`auth_method`、审计会话号 `uid`）挂到该登录会话所有进程上，事件顶层写 `login_session`（`agent/src/collector/sshsession.rs:47`、`agent/src/collector/mod.rs:1007`）；进程、文件事件带登录归属（`agent/src/collector/mod.rs:1007`、`agent/src/collector/fswatch.rs:1504`），网络与 DNS 事件不带。出处按 journald 内核凭据核对，会话归属按 `/proc/<pid>/sessionid`，只支持 Linux 主机直接 SSH 登录；认不出就不标，告警照常（多告警而非漏告警）。
+- agent 把 sshd 认证成功日志里的用户、来源地址、公钥指纹（及 `key_type`、`auth_method`、审计会话号 `uid`）挂到该登录会话所有进程上，事件顶层写 `login_session`（`agent/src/collector/sshsession.rs:52`、`agent/src/collector/mod.rs:1007`）；进程、文件事件带登录归属（`agent/src/collector/mod.rs:1007`、`agent/src/collector/fswatch.rs:1516`），网络与 DNS 事件不带。出处按 journald 内核凭据核对，会话归属按 `/proc/<pid>/sessionid`，只支持 Linux 主机直接 SSH 登录；认不出就不标，告警照常（多告警而非漏告警）。
 - server 侧 `Session` 读取 `login_session.user/src_ip/key_fp/auth_method`，`src_ip` 与 `key_fp` 至少有一个（`server/internal/automation/automation.go:46`–`54`）。
 - 命中 `Source.Matches`（`server/internal/automation/automation.go:65`–`84`）：登记条件中非空项全部满足；`key_fingerprint`、`source_cidr` 至少有一个（只按用户名谁都能冒充）；来源地址解析不了（sshd 开 `UseDNS` 记成主机名）按不匹配。
 - `Of`（`server/internal/automation/automation.go:88`–`118`）：按资产所在组取未撤销且 `expires_at > 事件时间` 的条目，按 `created_at` 取最早一条命中，并累加 `matched_count`、更新 `last_matched_at`。**只对 agent 上报的事件调用**（`server/internal/ingest/processor.go` 与 UEBA 均有 `source=="agent"` 判断）；平台指令优先——`from.command != nil` 时不再查可信来源（`server/internal/ingest/processor.go:331`–`339`）。
@@ -180,7 +180,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 ### 5.1 agent 打标
 
 - 执行指令时设置环境变量 `OPENXDR_COMMAND_ID=<cmd.id>`（`agent/src/respond/exec.rs:30`，常量 `agent/src/collector/mod.rs:113`）。进程采集只认 **agent 直接子进程**上的该变量（`command_env`，`agent/src/collector/mod.rs:565`；非 Linux 返回空，`agent/src/collector/mod.rs:587`），后代沿父进程注册表继承，`sh`/`bash` 未 exec 的子 shell 顺着未登记父进程向上追最多 4 层（`command_of`，`agent/src/collector/mod.rs:534`–`562`）。Windows 读不到别的进程环境变量，暂不打标。
-- 进程、文件、网络、DNS 事件带 `platform_command.uid`（`agent/src/collector/mod.rs:1004`、`agent/src/collector/fswatch.rs:1561`、`agent/src/collector/netwatch.rs:118`、`agent/src/collector/dnswatch.rs:701`）；退出事件沿用注册表记录。周期折叠不折平台指令进程（`agent/src/collector/mod.rs:824`–`832`）。
+- 进程、文件、网络、DNS 事件带 `platform_command.uid`（`agent/src/collector/mod.rs:1004`、`agent/src/collector/fswatch.rs:1573`、`agent/src/collector/netwatch.rs:118`、`agent/src/collector/dnswatch.rs:701`）；退出事件沿用注册表记录。周期折叠不折平台指令进程（`agent/src/collector/mod.rs:824`–`832`）。
 
 ### 5.2 server 核对
 
