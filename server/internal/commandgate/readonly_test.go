@@ -460,3 +460,89 @@ func TestReadOnlyRejects(t *testing.T) {
 		t.Error("Linux 主机只读命令应放行")
 	}
 }
+
+// 环境变量赋值：不影响执行与读写位置的照常放行，脚本里的普通变量照常可用
+func TestReadOnlyAcceptsHarmlessAssignments(t *testing.T) {
+	for _, cmd := range []string{
+		`LC_ALL=C sort /etc/group`,
+		`LANG=en_US.UTF-8 LC_TIME=C date`,
+		`LC_ALL= ls`,
+		`TZ=Asia/Shanghai date`,
+		`TZ=UTC-8 date; TZ='<+08>-8' date`,
+		`COLUMNS=200 ps aux | head`,
+		`if LC_ALL=C grep -q x /etc/hosts; then echo y; fi`,
+		`pct exec 100 -- sh -c 'LC_ALL=C df -h'`,
+		`echo "$(LC_ALL=C date)"`,
+		`while IFS= read -r line; do echo "$line"; done < /etc/hosts`,
+		`while IFS=: read -r user _ uid _ _ home shell; do echo "$user $home"; done < /etc/passwd`,
+		`last=5; line=3; P=/var/log/syslog; NEW=1; tail -n 5 "$P"`,
+		`path=/var/log/syslog; tail "$path"`,
+		`LOG_PATH=/var/log/syslog; tail "$LOG_PATH"`,
+		`USER=root; TMP=1; LINES=20; CONFIG=x; HOST=y; echo "$USER"`,
+		`n=$(ls /tmp | wc -l); echo $n`,
+		`for P in a b; do echo "$P"; done; for u in x; do id $u; done`,
+		`read -r -t 5 a b; read -p 'name: ' x; read`,
+		`printf -v out '%s' x; echo "$out"`,
+		`printf '[%s]\n' x; printf "{%s}" x; printf '%s\n' "$unknown"`,
+		`f='%s\n'; printf "$f" x; printf -- '%s' x; printf`,
+		`echo ${x:=1}; echo ${PATH:-none} ${HOME}`,
+		`command -v zpool; command -V ls`,
+	} {
+		if !ReadOnly(cmd) {
+			t.Errorf("应判为只读：%s", cmd)
+		}
+	}
+}
+
+// 会改变找程序、加载代码、读写位置的变量：前缀、单独赋值、for、read、printf -v、展开赋值与内层 shell 同一口径
+func TestReadOnlyRejectsRiskyAssignments(t *testing.T) {
+	for _, name := range []string{
+		"PATH", "HOME", "ENV", "BASH_ENV", "IFS", "SHELL", "CDPATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "PAGER", "SYSTEMD_PAGER", "MANPAGER",
+		"LESSOPEN", "EDITOR", "KUBECONFIG", "DOCKER_HOST", "DOCKER_CONFIG", "PERL5LIB", "PERL5OPT", "PYTHONPATH", "XTABLES_LIBDIR", "OPENSSL_CONF",
+		"SSLKEYLOGFILE", "GCONV_PATH", "LOCPATH", "MALLOC_TRACE", "XDG_CONFIG_HOME", "DBUS_SYSTEM_BUS_ADDRESS", "TMPDIR", "https_proxy", "HTTP_PROXY", "POSIXLY_CORRECT",
+	} {
+		for _, cmd := range []string{
+			name + `=/x ls`,
+			`LC_ALL=C ` + name + `=/x ls`,
+			`echo ok | ` + name + `= ls`,
+			name + `=/x; ls`,
+			`a=1 ` + name + `=/x; ls`,
+			`ls && ` + name + `=/x && ls`,
+			`for ` + name + ` in /x; do ls; done`,
+			`read -r ` + name + `; ls`,
+			`read -a` + name + `; ls`,
+			`read -ra ` + name + `; ls`,
+			`printf -v ` + name + ` /x; ls`,
+			`printf -v` + name + ` /x; ls`,
+			`printf -v ok -v ` + name + ` /x; ls`,
+			`echo ${` + name + `:=/x}; ls`,
+			`echo ${` + name + `=/x}; ls`,
+			`pct exec 100 -- ` + name + `=/x ls`,
+			`pct exec 100 -- sh -c '` + name + `=/x ls'`,
+			`pct exec 100 -- bash -c '` + name + `=/x; ls'`,
+			`echo "$(` + name + `=/x ls)"`,
+		} {
+			if ReadOnly(cmd) {
+				t.Errorf("不应判为只读：%s", cmd)
+			}
+		}
+	}
+	for _, cmd := range []string{
+		// 前缀只认允许名单，没见过的名字也不放行
+		`FOO=1 ls`, `x=/tmp ls`, `ZZ_PLUGIN=/x date`,
+		// 允许的名字，取值是路径或认不准
+		`TZ=/etc/x date`, `TZ=:/etc/x date`, `TZ=../x date`, `LC_ALL=/x ls`, `LANG=../../x ls`, `LC_ALL=$x ls`, `TZ="$(date)" date`, `COLUMNS=$c ls`,
+		// IFS 只在 read 前放行
+		`IFS=: ls`, `PATH=/x read -r a`, `IFS= HOME=/x read -r a`,
+		// 赋给谁认不准
+		`read "$v"; ls`, `read -r $v; ls`, `read 'a[0]'; ls`, `read {a,PATH}; ls`,
+		`v=-v; printf "$v" PATH /x; ls`, `read a; printf "$a" /x; ls`, `printf $(echo -v) PATH /x; ls`, `e=; printf $e -v PATH /x; ls`,
+		`printf -v "$n" /x; ls`, `printf -"$n" PATH /x; ls`, `printf ""{-v,PATH} /x; ls`, `printf -{vx,v} PATH /x; ls`, `printf -v 'a[0]' x`,
+		// command 后面跟别的命令就是执行它
+		`command rm -v /tmp/x`, `command printf -v PATH /x; ls`, `command`,
+	} {
+		if ReadOnly(cmd) {
+			t.Errorf("不应判为只读：%s", cmd)
+		}
+	}
+}

@@ -26,6 +26,9 @@ func readOnly(cmd string, nested bool) bool {
 	if !ok || len(segments) == 0 {
 		return false
 	}
+	if slices.ContainsFunc(expandAssign.FindAllStringSubmatch(cmd, -1), func(m []string) bool { return riskyEnv.MatchString(m[1]) }) {
+		return false
+	}
 	vars := collectVars(cmd, segments, nested)
 	// 密钥路径或敏感文件名出现在 for 列表、变量赋值或输入重定向里，可能经变量或标准输入传给别的段：整条命令都只许看元数据
 	strict := false
@@ -41,6 +44,9 @@ func readOnly(cmd string, nested bool) bool {
 		}
 		if program == "" {
 			continue
+		}
+		if !builtinAssignSafe(program, args, seg.wordMetas[len(seg.words)-len(args):], vars) {
+			return false
 		}
 		if !metadataOnly[program] && (strict || segmentMentionsSecret(seg, false) || segmentUnsafeDynamicSecret(program, seg, vars)) {
 			return false
@@ -736,8 +742,85 @@ func redirect(cmd string, i int) (int, bool) {
 	return end - 1, true
 }
 
-// command 去掉段首的 shell 关键字与变量赋值，返回程序名与参数；程序名为空表示这段没有命令（for 头、done、赋值）
+// harmlessEnv 允许放在命令前面的环境变量及取值：只影响语言、时区与列宽，不改变执行什么程序、加载什么代码、读写哪里。
+// 其余一律不认：程序会读哪些环境变量列不完，只能用允许名单。取值里不许有变量，TZ 是路径时会去读那个文件，也不认
+var harmlessEnv = regexp.MustCompile(`^(?:(?:LANG|LC_[A-Z]+)=[A-Za-z0-9_.@-]*|(?:COLUMNS|LINES)=[0-9]*|TZ=(?:[A-Za-z0-9_+<>,-][A-Za-z0-9_+<>,:/-]*)?)$`)
+
+// riskyEnv 不许赋值的变量名。单独一句的赋值只影响本 shell 和已经导出的变量，脚本里的普通变量名（last、P、NEW、LOG_PATH）照常可用，
+// 所以这里用拒绝名单：shell 自己会用的，以及常见程序拿来找程序、加载代码、定位配置或改连接目标的。
+// USER、TMP、LINES 这类脚本常拿来当普通变量、又不影响上述行为的不列；没列到的冷门变量只有恰好已被 agent 导出才起作用
+var riskyEnv = regexp.MustCompile(`^(?:` + strings.Join([]string{
+	// shell 与程序查找
+	`PATH|HOME|SHELL|IFS|ENV|CDPATH|PWD|OLDPWD|SHELLOPTS|BASHOPTS|BASH_\w+|POSIXLY_CORRECT|TMPDIR`,
+	// 动态链接、C 库与解释器加载代码的位置
+	`LD_\w+|GCONV_PATH|LOCPATH|NLSPATH|TZDIR|MALLOC_\w+|GLIBC_\w+|GETCONF_DIR|HOSTALIASES|RES_OPTIONS|LOCALDOMAIN`,
+	`PERL\w*|PYTHON\w*|RUBY\w*|AWKPATH|AWKLIBPATH|OPENSSL_\w+|SSL_\w+|SSLKEYLOGFILE|XTABLES_\w+|IP6?TABLES_\w+`,
+	// 会被拉起的分页器与编辑器
+	`\w*PAGER\w*|LESS\w*|EDITOR|VISUAL|BROWSER`,
+	// 配置、数据与连接位置
+	`KUBE\w*|DOCKER_\w+|XDG_\w+|SYSTEMD_\w+|DBUS_\w+|CURL_\w+|DPKG_\w+|APT_CONFIG|RPM_\w+|ZPOOL_\w+|ZFS_\w+|GREP_OPTIONS|MAGIC|TERMINFO\w*`,
+	`LIBMOUNT_\w+|BLKID_\w+|PROC_ROOT|PROC_NET_\w+|(?i:\w+_proxy)`,
+}, "|") + `)$`)
+
+// expandAssign 展开时顺带赋值：${NAME:=值}、${NAME=值}
+var expandAssign = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*):?=`)
+
+// builtinAssignSafe read 与 printf -v 也会给变量赋值，变量名口径同单独一句的赋值；名字认不准的不放行
+func builtinAssignSafe(program string, args []string, metas []wordMeta, vars shellVars) bool {
+	switch program {
+	case "read":
+		// 名字可以并在短选项后面（-aPATH）；数组下标、通配与变量都可能另有所指
+		return !slices.ContainsFunc(args, func(a string) bool {
+			return strings.ContainsAny(a, "$[*?{") || riskyEnv.MatchString(strings.TrimLeft(a, "-")) || strings.HasPrefix(a, "-") && riskySuffix(a)
+		})
+	case "printf":
+		// 选项只在格式串之前，-v 可以重复，以最后一个为准
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			if name, ok := strings.CutPrefix(a, "-v"); ok {
+				if name == "" {
+					if i++; i >= len(args) {
+						return false
+					}
+					name = args[i]
+				}
+				if !assignable.MatchString(name) || riskyEnv.MatchString(name) {
+					return false
+				}
+				continue
+			}
+			// 格式串以变量或通配开头、或是带变量的选项，展开后可能就是 -v：取值已知且不像选项的才认
+			if !metas[i].dynamic && !metas[i].glob || a[0] != '$' && a[0] != '-' && a[0] != '{' {
+				return true
+			}
+			values, ok := vars.lookup(a)
+			return ok && !slices.ContainsFunc(values, func(v string) bool {
+				v = strings.TrimSpace(v)
+				return v == "" || v[0] == '-'
+			})
+		}
+	}
+	return true
+}
+
+func riskySuffix(a string) bool {
+	for i := range a {
+		if riskyEnv.MatchString(a[i:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// commandLookup command 只有第一个参数是 -v / -V 才是查程序在哪，否则就是执行后面的命令，-v 归那条命令
+func commandLookup(args []string) bool {
+	return len(args) > 0 && (args[0] == "-v" || args[0] == "-V") && onlyFlagPrefix("-v", "-V")(args)
+}
+
+// command 去掉段首的 shell 关键字与变量赋值，返回程序名与参数；程序名为空表示这段没有命令（for 头、done、赋值）。
+// 命令前的赋值会传给那个程序，只认 harmlessEnv；单独一句的赋值与 for 变量不许是 riskyEnv
 func command(words []string) (string, []string, bool) {
+	var assigns []string
 	for len(words) > 0 {
 		switch words[0] {
 		case "!", "if", "then", "else", "elif", "do", "while", "until", "time":
@@ -747,18 +830,28 @@ func command(words []string) (string, []string, bool) {
 			return "", nil, len(words) == 1
 		case "for":
 			// for 变量 in 列表：列表只是数据
-			return "", nil, len(words) >= 2 && assignable.MatchString(words[1]) && (len(words) == 2 || words[2] == "in")
+			return "", nil, len(words) >= 2 && assignable.MatchString(words[1]) && !riskyEnv.MatchString(words[1]) && (len(words) == 2 || words[2] == "in")
 		}
 		if assignment.MatchString(words[0]) {
+			assigns = append(assigns, words[0])
 			words = words[1:]
 			continue
 		}
 		break
 	}
 	if len(words) == 0 {
-		return "", nil, true
+		return "", nil, !slices.ContainsFunc(assigns, func(a string) bool {
+			name, _, _ := strings.Cut(a, "=")
+			return riskyEnv.MatchString(name)
+		})
 	}
 	program := words[0]
+	if slices.ContainsFunc(assigns, func(a string) bool {
+		// IFS= read 是逐行读的固定写法，只影响这一次 read 怎么切词
+		return !harmlessEnv.MatchString(a) && !(program == "read" && strings.HasPrefix(a, "IFS="))
+	}) {
+		return "", nil, false
+	}
 	for _, dir := range []string{"/usr/local/sbin/", "/usr/local/bin/", "/usr/sbin/", "/usr/bin/", "/sbin/", "/bin/"} {
 		if strings.HasPrefix(program, dir) {
 			program = strings.TrimPrefix(program, dir)
@@ -844,7 +937,7 @@ var readOnlyPrograms = map[string]func(args []string) bool{
 	"perccli64":  raidShow,
 	"arcconf":    arcconfGet,
 	"swapon":     swaponShow,
-	"command":    onlyFlagPrefix("-v", "-V"), // command 不带 -v 就是执行后面的命令
+	"command":    commandLookup,
 	"loginctl":   subcommand(true, []string{"--no-pager", "--no-legend", "--all", "-a", "--full", "-l"}, "list-sessions", "list-users", "list-seats", "show-session", "show-user", "session-status", "user-status"),
 }
 
