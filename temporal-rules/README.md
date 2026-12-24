@@ -115,7 +115,7 @@
   都在测试机：一次是实机回放（两者同父进程 `bash /tmp/linux.sh`，相隔 0.4 毫秒），一次是用平台的一行命令安装流量探针
   （`curl -fsSL …/sensor-install.sh | sh -s -- …`，同一安装的父进程 `bash -c "curl … | sh"` 已被 `lnx_download_exec` 单独告警）。
 - 已知误报：交互式或脚本里用 `curl | sh` 装软件——本平台 agent / sensor 一行安装、k3s、docker、rustup 等官方安装脚本；
-  监控脚本恰好在交互式子 shell（`bash`）、`docker exec … sh` 前后 5 秒内 curl 探活。轮询采集兜底时短命的 curl 可能采不到，会漏。
+  监控脚本恰好在交互式子 shell（`bash`）、`docker exec … sh` 前后 5 秒内 curl 探活；从 stdin 读脚本的 shell 自己调用 curl（只读巡检常见）。最后一种不按父子关系排除：shell 是 curl 的父进程不证明它没读下载内容，事件里也没有管道两端的信息。轮询采集兜底时短命的 curl 可能采不到，会漏。
 - 按父进程分组（`group_by: parent`）仍不做：信号规则解决了基础规则的告警噪声，而资产维度 5 秒窗口的命中都是真正的管道
   （安装脚本也是同一个父进程拉起的兄弟进程，按父进程分组同样命中），精度不是瓶颈；候选量也不是（见下文「候选量」），
   加一维只多出候选表列、锁顺序与清理口径的复杂度。

@@ -798,6 +798,8 @@ func (e *Engine) buildContextWithAlerts(ctx context.Context, inc *ent.Incident) 
 // contextParts 研判上下文按段拆开：主研判按阅读顺序拼，独立对抗复核按权威度拼
 type contextParts struct {
 	head, graph, tally, retriage, details, ipInfo, cases, memories, facts, changes, assetWork, attempt string
+	// login 平台记录的登录归属，只给复核员（见 adversarialMaterial）
+	login string
 }
 
 // triage 主研判的阅读顺序：图谱与汇总在前，明细居中，背景与权威段在后
@@ -805,10 +807,10 @@ func (p contextParts) triage() string {
 	return p.head + p.graph + p.tally + p.retriage + p.details + p.ipInfo + p.cases + p.memories + p.facts + p.changes + p.assetWork + p.attempt
 }
 
-// review 交给对抗复核员的顺序：权威事实、变更记录、待办与已登记自动化最先，告警明细最后。
+// review 交给对抗复核员的顺序：登录归属、权威事实、变更记录、待办与已登记自动化最先，告警明细最后。
 // 复核材料有长度上限、从尾部截断，所以最该保住的放前面，最先被截的是告警明细
 func (p contextParts) review() string {
-	return p.head + p.facts + p.changes + p.assetWork + p.attempt + p.cases + p.memories + p.retriage + p.tally + p.graph + p.ipInfo + p.details
+	return p.head + p.login + p.facts + p.changes + p.assetWork + p.attempt + p.cases + p.memories + p.retriage + p.tally + p.graph + p.ipInfo + p.details
 }
 
 // buildContextParts 取研判上下文各段；cite 为假时不累计事实引用次数（复核重取上下文不算一次新引用）
@@ -869,7 +871,7 @@ func (e *Engine) buildContextParts(ctx context.Context, inc *ent.Incident, cite 
 	p.ipInfo = part(func(b *strings.Builder) { e.appendIPInfo(ctx, b, alerts) })
 	p.cases = part(func(b *strings.Builder) { e.appendCaseHistory(ctx, b, inc, alerts) })
 	p.memories = part(func(b *strings.Builder) { e.appendMemories(ctx, b, alerts) })
-	p.facts = part(func(b *strings.Builder) { e.appendFacts(ctx, b, alerts, cite) })
+	p.facts = e.factsPart(ctx, alerts, cite)
 	p.changes = part(func(b *strings.Builder) { e.appendChangeRecords(ctx, b, inc, alerts) })
 	p.assetWork = part(func(b *strings.Builder) { e.appendAssetWork(ctx, b, alerts) })
 	p.attempt = part(func(b *strings.Builder) { e.appendAttemptOutcome(ctx, b, inc, alerts) })
@@ -1268,9 +1270,21 @@ func (e *Engine) appendMemories(ctx context.Context, sb *strings.Builder, alerts
 	}
 }
 
-// appendFacts 自治总控的权威事实与覆盖本次登录的运维意图：这把钥匙是谁的、这次会话登记过要做什么。
+// factsPart 权威事实与意图一节；cite 为真时累计引用次数
+func (e *Engine) factsPart(ctx context.Context, alerts []*ent.Alert, cite bool) string {
+	b, _, hostnames := e.relatedFacts(ctx, alerts)
+	if cite {
+		if err := facts.Cite(ctx, e.DB, b, time.Now()); err != nil {
+			slog.Warn("记录事实引用失败", "err", err)
+		}
+	}
+	return facts.Render(b, hostnames)
+}
+
+// relatedFacts 自治总控的权威事实与覆盖本次登录的运维意图：这把钥匙是谁的、这次会话登记过要做什么。
 // 登录身份取告警原始事件顶层的 login_session（agent 按 sshd 认证日志与审计会话号挂上，非 root 伪造不了）
-func (e *Engine) appendFacts(ctx context.Context, sb *strings.Builder, alerts []*ent.Alert, cite bool) {
+// 一并返回涉事主机所在的组与主机名；没有资产或读取失败时返回 nil
+func (e *Engine) relatedFacts(ctx context.Context, alerts []*ent.Alert) (*facts.Brief, []uuid.UUID, map[uuid.UUID]string) {
 	var ids []uuid.UUID
 	var logins []facts.Login
 	for _, a := range alerts {
@@ -1294,11 +1308,11 @@ func (e *Engine) appendFacts(ctx context.Context, sb *strings.Builder, alerts []
 		}
 	}
 	if len(ids) == 0 {
-		return
+		return nil, nil, nil
 	}
 	assets, err := e.DB.Asset.Query().Where(asset.IDIn(ids...)).All(ctx)
 	if err != nil {
-		return
+		return nil, nil, nil
 	}
 	var groups []uuid.UUID
 	hostnames := map[uuid.UUID]string{}
@@ -1308,11 +1322,10 @@ func (e *Engine) appendFacts(ctx context.Context, sb *strings.Builder, alerts []
 			groups = append(groups, *a.GroupID)
 		}
 	}
-	now := time.Now()
-	b, err := facts.Lookup(ctx, e.DB, groups, ids, logins, now)
+	b, err := facts.Lookup(ctx, e.DB, groups, ids, logins, time.Now())
 	if err != nil {
 		slog.Warn("读取权威事实失败", "err", err)
-		return
+		return nil, groups, hostnames
 	}
 	var more []uuid.UUID
 	for _, m := range b.Intents {
@@ -1329,13 +1342,7 @@ func (e *Engine) appendFacts(ctx context.Context, sb *strings.Builder, alerts []
 			}
 		}
 	}
-	sb.WriteString(facts.Render(b, hostnames))
-	if !cite {
-		return
-	}
-	if err := facts.Cite(ctx, e.DB, b, now); err != nil {
-		slog.Warn("记录事实引用失败", "err", err)
-	}
+	return b, groups, hostnames
 }
 
 // appendChangeRecords 注入涉事资产在事件时间窗（前 6 小时至后 2 小时）关联到的外部仓库变更记录。

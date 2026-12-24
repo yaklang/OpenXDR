@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -250,7 +252,7 @@ func Lookup(ctx context.Context, db *ent.Client, groups, assets []uuid.UUID, log
 		related = append(related, fact.KindEQ("channel"))
 	}
 	rows, err := db.Fact.Query().Where(Live(now), scope, fact.Or(related...)).
-		Order(ent.Asc(fact.FieldKind), ent.Asc(fact.FieldCreatedAt)).Limit(200).All(ctx)
+		Order(byRelevance, ent.Asc(fact.FieldKind), ent.Asc(fact.FieldCreatedAt)).Limit(200).All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -280,6 +282,41 @@ func Lookup(ctx context.Context, db *ent.Client, groups, assets []uuid.UUID, log
 		}
 	}
 	return b, nil
+}
+
+// byRelevance 与本次登录、本主机直接对上的排前面，全局决定最后：条数与篇幅都有上限，先截掉的应是最泛的
+func byRelevance(s *sql.Selector) {
+	s.OrderExpr(sql.Expr("CASE WHEN " + s.C(fact.FieldKind) + " = 'key' THEN 0 WHEN " + s.C(fact.FieldKind) + " = 'channel' THEN 1 WHEN " +
+		s.C(fact.FieldAssetID) + " IS NOT NULL THEN 2 ELSE 3 END"))
+}
+
+var refPattern = regexp.MustCompile(`\bF-[0-9a-f]{8}\b`)
+
+// RefsIn 文字里出现的事实编号，按出现顺序去重
+func RefsIn(text string) []string {
+	var refs []string
+	for _, ref := range refPattern.FindAllString(text, -1) {
+		if !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
+}
+
+// ByRefs 按编号取当前有效、对这些组可见的事实；不判断它与哪台主机、哪次登录有关
+func ByRefs(ctx context.Context, db *ent.Client, groups []uuid.UUID, refs []string, now time.Time) ([]*ent.Fact, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	suffixes := make([]any, len(refs))
+	for i, ref := range refs {
+		suffixes[i] = strings.TrimPrefix(ref, "F-")
+	}
+	return db.Fact.Query().Where(Live(now), fact.Or(fact.GroupIDIsNil(), fact.GroupIDIn(groups...)), func(s *sql.Selector) {
+		s.Where(sql.P(func(b *sql.Builder) {
+			b.WriteString("right(" + s.C(fact.FieldID) + "::text, 8) IN (").Args(suffixes...).WriteString(")")
+		}))
+	}).Order(ent.Asc(fact.FieldCreatedAt)).All(ctx)
 }
 
 // covering 意图是否覆盖这次登录：指纹、来源、主机、时间（提前结束的到结束为止）
@@ -321,6 +358,23 @@ func Ref(prefix string, id uuid.UUID) string {
 
 var kindNames = map[string]string{"key": "钥匙", "channel": "通道", "asset_role": "资产角色", "decision": "管理员决定", "change": "已授权变更"}
 
+// Line 一条事实在材料里的写法
+func Line(f *ent.Fact, hostnames map[uuid.UUID]string) string {
+	subject := f.Subject
+	if f.AssetID != nil {
+		subject = hostnames[*f.AssetID]
+	}
+	holder := ""
+	if f.Holder != "" {
+		holder = "，持有人 " + f.Holder
+	}
+	shared := ""
+	if f.Kind == "key" && f.Shared {
+		shared = "（共享钥匙）"
+	}
+	return fmt.Sprintf("- [%s] %s %s%s%s：%s\n", Ref("F", f.ID), kindNames[f.Kind], subject, shared, holder, f.Content)
+}
+
 // Render 写进研判上下文的一节；没有可引用的就不写
 func Render(b *Brief, hostnames map[uuid.UUID]string) string {
 	if b == nil || len(b.Facts)+len(b.Intents) == 0 {
@@ -330,19 +384,7 @@ func Render(b *Brief, hostnames map[uuid.UUID]string) string {
 	if len(b.Facts) > 0 {
 		sb.WriteString("## 权威事实（管理员或平台录入，可作为前提引用，引用时写编号；只在事实写明的范围内成立，不外推到其他主机、身份或行为）\n")
 		for _, f := range b.Facts {
-			subject := f.Subject
-			if f.AssetID != nil {
-				subject = hostnames[*f.AssetID]
-			}
-			holder := ""
-			if f.Holder != "" {
-				holder = "，持有人 " + f.Holder
-			}
-			shared := ""
-			if f.Kind == "key" && f.Shared {
-				shared = "（共享钥匙）"
-			}
-			fmt.Fprintf(&sb, "- [%s] %s %s%s%s：%s\n", Ref("F", f.ID), kindNames[f.Kind], subject, shared, holder, f.Content)
+			sb.WriteString(Line(f, hostnames))
 		}
 	}
 	if len(b.Intents) > 0 {

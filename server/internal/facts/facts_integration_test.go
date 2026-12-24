@@ -102,7 +102,7 @@ func TestIntentOwnershipAndCoverage(t *testing.T) {
 	for _, f := range b.Facts {
 		kinds = append(kinds, f.Kind+":"+f.Content)
 	}
-	if got := strings.Join(kinds, ","); got != "asset_role:WAF,channel:WireGuard 出口,key:凯伊运维钥匙" {
+	if got := strings.Join(kinds, ","); got != "key:凯伊运维钥匙,channel:WireGuard 出口,asset_role:WAF" {
 		t.Fatalf("只取有效、本组、相关的事实：%s", got)
 	}
 	text := Render(b, map[uuid.UUID]string{host.ID: "dd"})
@@ -121,5 +121,33 @@ func TestIntentOwnershipAndCoverage(t *testing.T) {
 	b, _ = Lookup(ctx, db, []uuid.UUID{g.ID}, []uuid.UUID{host.ID}, logins[:1], now)
 	if len(b.Intents) != 1 || !b.Intents[0].Intent.Late {
 		t.Fatalf("提前结束的意图不再覆盖结束之后的登录：%+v", b.Intents)
+	}
+}
+
+// 事实超过条数上限时，先保住与本次登录、本主机对得上的
+func TestLookupKeepsMatchingFactsWithinLimit(t *testing.T) {
+	ctx, db := testdb.New(t)
+	g := db.Group.Create().SetName("g").SaveX(ctx)
+	host := db.Asset.Create().SetHostname("web").SetGroupID(g.ID).SaveX(ctx)
+	now := time.Now().UTC().Truncate(time.Second)
+	for range 210 {
+		db.Fact.Create().SetKind("decision").SetSubject("x").SetContent("无关").SetCreatedBy("admin").SetCreatedAt(now.Add(-time.Hour)).ExecX(ctx)
+	}
+	want := map[uuid.UUID]bool{
+		db.Fact.Create().SetKind("key").SetSubject(royal).SetContent("钥匙").SetCreatedBy("admin").SaveX(ctx).ID:                                          true,
+		db.Fact.Create().SetKind("channel").SetSubject("10.0.0.0/24").SetContent("通道").SetCreatedBy("admin").SaveX(ctx).ID:                              true,
+		db.Fact.Create().SetKind("decision").SetSubject("本机").SetAssetID(host.ID).SetGroupID(g.ID).SetContent("本机").SetCreatedBy("admin").SaveX(ctx).ID: true,
+	}
+	b, err := Lookup(ctx, db, []uuid.UUID{g.ID}, []uuid.UUID{host.ID}, []Login{{KeyFP: royal, SrcIP: "10.0.0.9", AssetID: host.ID, At: now}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range b.Facts[:3] {
+		if !want[f.ID] {
+			t.Fatalf("前三条应是对得上的事实，得到 %s %s", f.Kind, f.Subject)
+		}
+	}
+	if len(b.Facts) != 200 {
+		t.Fatalf("条数上限应为 200：%d", len(b.Facts))
 	}
 }
