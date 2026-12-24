@@ -185,7 +185,7 @@ func TestVerdictSkipsExitedProcess(t *testing.T) {
 	}
 }
 
-// 恶意事件的待审批提议应推送，文案写清动作、目标、影响与显示时区截止时刻，进程文案不把短命进程写成确定在跑
+// 恶意事件的待审批提议应推送，文案按一行写清动作、目标、影响与显示时区截止时刻，并按 review.External() 标注外部证据
 func TestMaliciousProposalNotifiesWithDetailsAndTimezone(t *testing.T) {
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
@@ -202,12 +202,13 @@ func TestMaliciousProposalNotifiesWithDetailsAndTimezone(t *testing.T) {
 	prod := f.host(t, "prod", "10.66.1.185", nil, "")
 	dockerRaw := `{"process":{"pid":77,"name":"bash"},"dst_endpoint":{"ip":"10.66.1.50"},"container":{"uid":"4f173e0d45b0","name":"api","runtime":"docker"}}`
 	loginRaw := `{"src_endpoint":{"ip":"10.66.1.9"},"user":{"name":"root"}}`
-	// 恶意但置信度 80（低于 AutoConfidence=90）：全部走待审批提议
-	f.incidentWith(t, "malicious", 80,
+	inc := f.incidentWith(t, "malicious", 80,
 		f.alertOn(t, web, "rule-x", 1007, "", curlShell),
 		f.alertOn(t, app, "rule-y", 1007, "", dockerRaw),
 		f.alertOn(t, prod, "rule-z", 3002, "root", loginRaw),
 	)
+	// 带 external_evidence 标记：走 review.External() 口径，不靠文案猜
+	f.client.Incident.UpdateOne(inc).SetAiVerdict(json.RawMessage(`{"verdict":"malicious","confidence":80,"external_evidence":true}`)).ExecX(f.ctx)
 
 	e := f.verdictEngine()
 	var titles, bodies []string
@@ -226,106 +227,216 @@ func TestMaliciousProposalNotifiesWithDetailsAndTimezone(t *testing.T) {
 	}
 	body := bodies[0]
 	for _, want := range []string{
-		"研判为恶意（置信度 80%）",
-		"动作：结束进程",
-		"web 进程 sh（PID 4242）",
-		"若进程仍在运行将立即终止",
-		"动作：封锁外部地址",
-		"web 封锁 203.0.113.7",
-		"阻断该主机与该地址通信",
-		"动作：隔离容器",
-		"app 容器 api（4f173e0d45b0）",
-		"切断该容器网络",
-		"动作：隔离主机",
-		"目标：prod",
-		"切断该主机除平台控制面与放行地址外的全部网络",
-		"审批截止：12-24 14:00 (UTC+08:00)",
+		"研判为恶意（置信度 80%）；含第三方连接器未核实内容，须人工批准",
+		"· 结束进程｜web 进程 sh（PID 4242）｜若仍在运行则终止（可能已退出，按身份核对）｜截止 12-24 14:00 (UTC+08:00)",
+		"· 封锁外部地址｜web 封锁 203.0.113.7｜阻断该主机通信（租约 24 小时，到期自动解除）｜截止 12-24 14:00 (UTC+08:00)",
+		"· 隔离容器｜app 容器 api（4f173e0d45b0）｜断容器网，不影响宿主机（租约 24 小时，到期自动解除）｜截止 12-24 14:00 (UTC+08:00)",
+		"· 隔离主机｜prod｜断主机外网，仅留控制面与放行地址（租约 24 小时，到期自动解除）｜截止 12-24 14:00 (UTC+08:00)",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("恶意提议通知正文缺少 %q：\n%s", want, body)
 		}
 	}
+	// 再跑一轮不重复推
+	if err := e.Tick(f.ctx); err != nil || len(titles) != 1 {
+		t.Fatalf("已通知的提议不应重复推：len=%d err=%v", len(titles), err)
+	}
 }
 
-// 恶意提议首次推送失败不能丢：持久化到 settings 后在退避到期时补发（跨重启/换实例也生效），
-// 仅重发仍处于 proposed 的条目，且进程已退出时文案标明已退出；全部处理或过期后不再补发并清理队列
-func TestMaliciousProposalRetriesAfterNotifyFailure(t *testing.T) {
-	shanghai, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
+// 可疑提议入库时不推；后续事件改判为恶意后推送且只推一次
+func TestSuspiciousReclassifiedToMaliciousNotifiesOnce(t *testing.T) {
+	f := setup(t)
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	inc := f.incidentWith(t, "suspicious", 75, f.alertOn(t, web, "rule-x", 1007, "", curlShell))
+
+	e := f.verdictEngine()
+	var pushed []string
+	e.Notify = func(_ context.Context, title, text, _ string) error {
+		pushed = append(pushed, title+"\n"+text)
+		return nil
+	}
+	for range 2 {
+		if err := e.Tick(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(pushed) != 0 {
+		t.Fatalf("可疑事件始终不应推送：%v", pushed)
+	}
+	if n := f.client.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateProposed)).CountX(f.ctx); n != 2 {
+		t.Fatalf("可疑提议应照常入库：%d", n)
+	}
+
+	// 事件改判为恶意：同键提议已在途，按状态扫描应补推且只推一次
+	f.now = f.now.Add(2 * time.Minute)
+	f.client.Incident.UpdateOne(inc).
+		SetAiVerdict(json.RawMessage(`{"verdict":"malicious","confidence":82,"summary":"改判恶意"}`)).
+		SetTriagedAt(f.now).ExecX(f.ctx)
+	if err := e.Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	prev := triage.DisplayLocation
-	triage.DisplayLocation = shanghai
-	t.Cleanup(func() { triage.DisplayLocation = prev })
+	if len(pushed) != 1 || !strings.Contains(pushed[0], "203.0.113.7") {
+		t.Fatalf("改判恶意后应推送已有待审批提议：%v", pushed)
+	}
+	if err := e.Tick(f.ctx); err != nil || len(pushed) != 1 {
+		t.Fatalf("改判推送后不应重复推：len=%d err=%v", len(pushed), err)
+	}
+}
 
+// 提议入库后尚未通知即重启，新实例仍会推；通知失败当轮即停、下轮重试成功且不重复；
+// 已批准、已驳回、已过期的均不推，已离开 proposed 的 ID 从 settings 自动剪枝
+func TestMaliciousProposalCrashRecoveryRetryAndPrune(t *testing.T) {
 	f := setup(t)
 	f.now = time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC)
 	web := f.host(t, "web", "10.66.1.183", nil, "")
-	al := f.alertOn(t, web, "rule-x", 1007, "", curlShell)
-	f.incidentWith(t, "malicious", 80, al)
+	app := f.host(t, "app", "10.66.1.184", nil, "")
+	al1 := f.alertOn(t, web, "rule-x", 1007, "", curlShell)
+	al2 := f.alertOn(t, app, "rule-y", 1007, "", `{"dst_endpoint":{"ip":"198.51.100.9"},"connection_info":{"direction":"outbound"}}`)
+	f.incidentWith(t, "malicious", 80, al1)
+	f.incidentWith(t, "malicious", 80, al2)
 
+	// 1. 模拟提议已落库但未发送通知即进程崩溃（先仅用 Notify=nil 入库）
+	crash := f.verdictEngine()
+	crash.Notify = nil
+	if err := crash.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.client.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateProposed)).CountX(f.ctx); n != 3 {
+		t.Fatalf("应已落库 3 条提议：%d", n)
+	}
+
+	// 2. 重启后新实例首次通知失败：遇到第一个失败当轮立即停止，不逐条拖住循环
 	fail := true
+	attempts := 0
 	var bodies []string
 	notify := func(_ context.Context, _, text, _ string) error {
+		attempts++
 		if fail {
 			return errors.New("webhook down")
 		}
 		bodies = append(bodies, text)
 		return nil
 	}
-	e := f.verdictEngine()
-	e.Notify = notify
-	if err := e.Tick(f.ctx); err != nil {
-		t.Fatal(err)
+	restarted := f.verdictEngine()
+	restarted.Notify = notify
+	if err := restarted.Tick(f.ctx); err != nil {
+		t.Fatalf("通知失败不应让 Tick 返回错误：%v", err)
 	}
-	if len(bodies) != 0 {
-		t.Fatalf("首次失败不应记录成功推送：%v", bodies)
-	}
-	if _, err := f.client.Setting.Get(f.ctx, proposalNoticeKey); err != nil {
-		t.Fatalf("发送失败应把待补发队列持久化到 settings：%v", err)
+	if attempts != 1 || len(bodies) != 0 {
+		t.Fatalf("首次失败应立刻停止本轮不再尝试后续事件：attempts=%d bodies=%d", attempts, len(bodies))
 	}
 
-	// 退避未到期前即使恢复也不立刻重复打扰
-	fail = false
-	f.now = f.now.Add(30 * time.Second)
-	if err := e.Tick(f.ctx); err != nil {
+	// 期间：事件 1 的封锁被驳回、涉事进程退出；事件 2 的封锁被批准
+	block1 := f.client.Containment.Query().Where(entcontainment.TargetEQ("203.0.113.7")).OnlyX(f.ctx)
+	if _, err := restarted.Decline(f.ctx, block1, "admin", "误报"); err != nil {
 		t.Fatal(err)
 	}
-	if len(bodies) != 0 {
-		t.Fatalf("退避未到期不应补发：%v", bodies)
-	}
-
-	// 期间：封锁被人工驳回、涉事进程收到退出事件；模拟重启换一个新 Engine 实例
-	block := f.client.Containment.Query().Where(entcontainment.KindEQ("block_network")).OnlyX(f.ctx)
-	if _, err := e.Decline(f.ctx, block, "admin", "误报"); err != nil {
+	block2 := f.client.Containment.Query().Where(entcontainment.TargetEQ("198.51.100.9")).OnlyX(f.ctx)
+	if _, err := restarted.Approve(f.ctx, block2, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	ev := f.client.Event.GetX(f.ctx, *al.EventID)
+	ev := f.client.Event.GetX(f.ctx, *al1.EventID)
 	f.client.Event.Create().SetTs(ev.Ts.Add(5 * time.Second)).SetClassUID(1007).SetSource("agent").SetAssetID(web.ID).
 		SetProcessGUID(*ev.ProcessGUID).SetRaw(json.RawMessage(`{"activity_id":2,"process":{"pid":4242,"name":"sh"}}`)).SaveX(f.ctx)
 
-	restarted := f.verdictEngine()
-	restarted.Notify = notify
-	f.now = f.now.Add(time.Minute)
+	// 3. 下一轮渠道恢复：只推仍为 proposed 的进程提议，已批准/已驳回的绝不推，已退出进程注明无需终止
+	fail = false
+	f.now = f.now.Add(10 * time.Second)
 	if err := restarted.Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	if len(bodies) != 1 {
-		t.Fatalf("重启后退避到期应补发一次，实际 %d 次", len(bodies))
+		t.Fatalf("恢复后应只推送剩余 1 个事件，实际 %d：%v", len(bodies), bodies)
 	}
-	if strings.Contains(bodies[0], "203.0.113.7") {
-		t.Fatalf("已驳回的提议不应出现在补发正文里：\n%s", bodies[0])
+	if strings.Contains(bodies[0], "203.0.113.7") || strings.Contains(bodies[0], "198.51.100.9") {
+		t.Fatalf("已驳回或已批准的提议不应推送：\n%s", bodies[0])
 	}
-	if !strings.Contains(bodies[0], "涉事进程已退出，无需再终止") {
-		t.Fatalf("已退出的进程不应写得像还在跑：\n%s", bodies[0])
-	}
-	if exists, err := f.client.Setting.Query().Where(setting.IDEQ(proposalNoticeKey)).Exist(f.ctx); err != nil || exists {
-		t.Fatalf("补发成功后应清空待补发队列：exists=%v err=%v", exists, err)
+	if !strings.Contains(bodies[0], "涉事进程已退出，无需终止") {
+		t.Fatalf("已退出进程应注明无需终止：\n%s", bodies[0])
 	}
 
-	// 再跑一轮不再重复发
-	f.now = f.now.Add(10 * time.Minute)
+	// 4. 再跑一轮不重复推；审批到期后自动剪掉 settings 中的旧 ID
 	if err := restarted.Tick(f.ctx); err != nil || len(bodies) != 1 {
-		t.Fatalf("补发完成后不应重复推送：len=%d err=%v", len(bodies), err)
+		t.Fatalf("不应重复推送：len=%d err=%v", len(bodies), err)
+	}
+	f.now = f.now.Add(5 * time.Hour)
+	if err := restarted.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := f.client.Setting.Query().Where(setting.IDEQ(proposalNotifiedKey)).Exist(f.ctx); err != nil || exists {
+		t.Fatalf("全部提议离开 proposed 后应清理已通知集合：exists=%v err=%v", exists, err)
+	}
+
+	// 5. 失败后一直拖到过期：不再补推
+	al3 := f.alertOn(t, web, "rule-exp", 1007, "", `{"dst_endpoint":{"ip":"198.51.100.77"},"connection_info":{"direction":"outbound"}}`)
+	f.incidentWith(t, "malicious", 80, al3)
+	fail = true
+	if err := restarted.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	fail = false
+	f.now = f.now.Add(5 * time.Hour)
+	if err := restarted.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 1 {
+		t.Fatalf("过期的提议不应补推：len=%d", len(bodies))
+	}
+}
+
+// 通知渠道故障不影响同一轮里的到期租约解除，且渠道恢复后提议照常补推
+func TestProposalNotifyFailureDoesNotBlockExpiry(t *testing.T) {
+	f := setup(t)
+	web := f.host(t, "web", "10.66.1.183", nil, "")
+	al := f.alertOn(t, web, "rule-x", 1007, "", `{"dst_endpoint":{"ip":"203.0.113.7"},"connection_info":{"direction":"outbound"}}`)
+	f.incidentWith(t, "malicious", 80, al)
+	// 一条已到期的活跃租约
+	active := f.client.Containment.Create().
+		SetCreatedAt(f.now.Add(-25 * time.Hour)).
+		SetAssetID(web.ID).SetKind("block_network").SetTarget("198.51.100.5").
+		SetKey(web.ID.String() + "|block_network|198.51.100.5").
+		SetSignal("intel:ip:198.51.100.5").SetAlertID(al.ID).
+		SetRole(entcontainment.RoleHost).SetState(entcontainment.StateActive).
+		SetReason("到期测试").SetExpiresAt(f.now.Add(-time.Minute)).SaveX(f.ctx)
+
+	fail := true
+	var pushed []string
+	e := f.verdictEngine()
+	e.Notify = func(_ context.Context, title, _, _ string) error {
+		if fail {
+			return errors.New("webhook down")
+		}
+		pushed = append(pushed, title)
+		return nil
+	}
+	if err := e.Tick(f.ctx); err != nil {
+		t.Fatalf("通知失败不应影响 Tick 主流程：%v", err)
+	}
+	got := f.received("web")
+	if len(got) != 1 || got[0].Kind != pb.CommandKind_UNBLOCK_NETWORK {
+		t.Fatalf("应已下发解除封锁指令：%v", got)
+	}
+	if len(pushed) != 0 {
+		t.Fatalf("失败时不应计为已推送：%v", pushed)
+	}
+	// 收到解除成功回执后，即便通知仍然失败，对账也照常把租约推进为 expired
+	if err := f.hub.Complete(f.ctx, f.agents["web"], &pb.CommandResult{
+		CommandId: got[0].Id, Status: pb.CommandResult_SUCCEEDED, Detail: "unblocked",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Tick(f.ctx); err != nil {
+		t.Fatalf("通知持续失败也不应阻断对账：%v", err)
+	}
+	if st := f.client.Containment.GetX(f.ctx, active.ID).State; st != entcontainment.StateExpired {
+		t.Fatalf("到期租约应照常解除，实际状态 %s", st)
+	}
+
+	fail = false
+	if err := e.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(pushed) != 1 {
+		t.Fatalf("渠道恢复后应补推一次，实际 %d", len(pushed))
 	}
 }

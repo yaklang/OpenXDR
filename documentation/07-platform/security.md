@@ -220,7 +220,7 @@ TCP :8080 (HTTP_ADDR)
 详见 [自主响应与响应处置](../05-response/autonomous-response.md)。平台自保相关要点：
 
 - **核心资产**：`RunsServer(a)` 一律核心，优先级最高，压过人工指定、区域与 AI 定级（`server/internal/containment/tier.go:25-35`）；监听清单来自 agent，失陷主机可自报核心，但核心只让自己免于隔离，受害方照样封锁它（`:26`）。
-- **核心限制**：核心资产不自动隔离主机/容器/文件、不自动锁定账号、不自动结束进程（只告警或只封锁来源），平台节点互封会切断控制面故跳过（`server/internal/containment/signals.go:143`、`:199`、`:260`、`:341`、`:369`；`server/internal/containment/verdict.go:221-228`）。SSO 账号停用在 Authentik 上，与能否登主机无关，核心资产照样处置（`server/internal/containment/signals.go:192`）。
+- **核心限制**：核心资产不自动隔离主机/容器/文件、不自动锁定账号、不自动结束进程（只告警或只封锁来源），平台节点互封会切断控制面故跳过（`server/internal/containment/signals.go:143`、`:199`、`:260`、`:341`、`:369`；`server/internal/containment/verdict.go:210-217`）。SSO 账号停用在 Authentik 上，与能否登主机无关，核心资产照样处置（`server/internal/containment/signals.go:192`）。
 - **隔离自保**：`ISOLATION_ALLOW`（隔离时放行地址）未配置时不做主机隔离并告警；同时用于挡住封锁 server 自己（`server/main.go:1626-1642`、`server/internal/containment/containment.go:51`、`server/internal/response/target.go:136-147`）。
 - **熔断**：`CONTAINMENT_MAX_PER_HOUR`（默认 10）一小时内自动处置上限；一个组同时隔离主机数上限为纳管数的 20%（至少 1 台，`groupIsolationPercent = 20`）；计数在进程锁 + 数据库咨询锁内完成（`server/main.go:985`、`server/internal/containment/containment.go:83-92`、`:97-98`、`:839-867`）。全局默认：`CONTAINMENT_TTL_HOURS=24`、`CONTAINMENT_ENABLED`/`CONTAINMENT_SCOPE` 环境变量锁定值、`AUTO_RESPONSE_ENABLED` 非 `false` 才自动（`server/main.go:965-1006`）。
 

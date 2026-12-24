@@ -123,7 +123,6 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 	if err != nil {
 		return err
 	}
-	var proposed []*ent.Containment
 	for _, s := range steps {
 		if s.auto {
 			if err := e.decideWithEdge(ctx, s.alert, nil, s.action, s.last); err != nil {
@@ -131,17 +130,7 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 			}
 			continue
 		}
-		c, err := e.propose(ctx, s.alert, s.action, s.last)
-		if err != nil {
-			return err
-		}
-		if c != nil {
-			proposed = append(proposed, c)
-		}
-	}
-	// 只有恶意事件的处置提议才即时推送；可疑事件的提议照常入库、可审批与超时作废，不推送打扰
-	if v.Verdict == "malicious" && len(proposed) > 0 && e.Notify != nil {
-		if err := e.notifyProposals(ctx, inc, proposed); err != nil {
+		if _, err := e.propose(ctx, s.alert, s.action, s.last); err != nil {
 			return err
 		}
 	}
@@ -305,9 +294,9 @@ func title(inc *ent.Incident) string {
 }
 
 // propose 记一条待审批处置。同一个键已有在途处置、这条证据已经决定过、或人工解除晚于证据的，不再提出
-func (e *Engine) propose(ctx context.Context, al *ent.Alert, a action, last time.Time) (*ent.Containment, error) {
+func (e *Engine) propose(ctx context.Context, al *ent.Alert, a action, last time.Time) (bool, error) {
 	if a.skip != "" {
-		return nil, nil
+		return false, nil
 	}
 	key := a.key()
 	preds := []predicate.Containment{
@@ -320,23 +309,23 @@ func (e *Engine) propose(ctx context.Context, al *ent.Alert, a action, last time
 	}
 	decided, err := e.DB.Containment.Query().Where(entcontainment.KeyEQ(key), entcontainment.Or(preds...)).Exist(ctx)
 	if err != nil || decided {
-		return nil, err
+		return false, err
 	}
-	c, err := e.DB.Containment.Create().SetID(initialContainmentID(al.ID, key)).SetCreatedAt(e.now()).
+	err = e.DB.Containment.Create().SetID(initialContainmentID(al.ID, key)).SetCreatedAt(e.now()).
 		SetAssetID(a.asset.ID).SetNillableGroupID(a.asset.GroupID).
 		SetKind(a.kind).SetTarget(a.target).SetPid(a.pid).SetKey(key).
 		SetSignal(SignalVerdict).SetAlertID(al.ID).SetNillableIncidentID(al.IncidentID).
 		SetRole(entcontainment.Role(a.role)).SetState(entcontainment.StateProposed).
 		SetReason(a.why).SetExpiresAt(e.now().Add(get(e.Verdicts).ProposalTTL)).
-		Save(ctx)
+		Exec(ctx)
 	if ent.IsConstraintError(err) {
-		return nil, nil
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	audit.System(ctx, e.DB, "containment_proposed", al.ID.String(), a.asset.Hostname+" "+a.kind+" "+a.target+"："+a.why)
-	return c, nil
+	return true, nil
 }
 
 // expireProposals 过了审批期限的作废，不默认执行
@@ -467,64 +456,129 @@ func (e *Engine) Decline(ctx context.Context, c *ent.Containment, actor, reason 
 	return e.DB.Containment.Get(ctx, c.ID)
 }
 
-const (
-	proposalNoticeKey      = "containment.proposal_notices"
-	proposalNotifyRetry    = time.Minute
-	proposalNotifyMaxRetry = 5 * time.Minute
-)
+const proposalNotifiedKey = "containment.proposal_notified"
 
-type pendingProposalNotice struct {
-	IncidentID     uuid.UUID   `json:"incidentId"`
-	ContainmentIDs []uuid.UUID `json:"containmentIds"`
-	NextRetry      time.Time   `json:"nextRetry"`
-	Attempts       int         `json:"attempts"`
-}
-
-func (e *Engine) notifyProposals(ctx context.Context, inc *ent.Incident, proposed []*ent.Containment) error {
-	noticeTitle, body := e.formatProposalNotice(ctx, inc, proposed)
-	if err := e.Notify(ctx, noticeTitle, body, "/containment"); err != nil {
-		slog.Error("待审批处置推送失败，已记入重试队列", "incident", inc.ID, "err", err)
-		return e.queueProposalNotice(ctx, inc.ID, proposed)
+// notifyPendingProposals 按当前状态统一处理恶意待审批提议的首发、重试与改判补发：
+// 查出所有仍为 proposed、未过期、signal=ai:verdict 且所属事件当前为恶意的提议，减去已通知集合按事件分组发送；
+// 发送成功才把 ID 记入 settings 并顺带剪掉已离开 proposed 的旧 ID，失败立即停下、下轮自然重试。
+func (e *Engine) notifyPendingProposals(ctx context.Context) error {
+	if e.Notify == nil {
+		return nil
+	}
+	now := e.now()
+	rows, err := e.DB.Containment.Query().
+		Where(
+			entcontainment.StateEQ(entcontainment.StateProposed),
+			entcontainment.SignalEQ(SignalVerdict),
+			entcontainment.IncidentIDNotNil(),
+			entcontainment.ExpiresAtGT(now),
+		).
+		Order(ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).
+		All(ctx)
+	if err != nil {
+		return err
+	}
+	notified, err := e.loadProposalNotified(ctx)
+	if err != nil {
+		return err
+	}
+	active := make(map[uuid.UUID]bool, len(rows))
+	for _, c := range rows {
+		active[c.ID] = true
+	}
+	pruned := false
+	for id := range notified {
+		if !active[id] {
+			delete(notified, id)
+			pruned = true
+		}
+	}
+	var unsent []*ent.Containment
+	var incIDs []uuid.UUID
+	for _, c := range rows {
+		if notified[c.ID] {
+			continue
+		}
+		unsent = append(unsent, c)
+		if !slices.Contains(incIDs, *c.IncidentID) {
+			incIDs = append(incIDs, *c.IncidentID)
+		}
+	}
+	if len(unsent) == 0 {
+		if pruned {
+			return e.saveProposalNotified(ctx, notified)
+		}
+		return nil
+	}
+	incs, err := e.DB.Incident.Query().Where(incident.IDIn(incIDs...)).All(ctx)
+	if err != nil {
+		return err
+	}
+	type maliciousGroup struct {
+		inc     *ent.Incident
+		verdict verdictOf
+		rows    []*ent.Containment
+	}
+	byInc := map[uuid.UUID]*maliciousGroup{}
+	for _, inc := range incs {
+		var v verdictOf
+		if json.Unmarshal(inc.AiVerdict, &v) == nil && v.Verdict == "malicious" {
+			byInc[inc.ID] = &maliciousGroup{inc: inc, verdict: v}
+		}
+	}
+	var order []uuid.UUID
+	for _, c := range unsent {
+		g := byInc[*c.IncidentID]
+		if g == nil {
+			continue
+		}
+		if len(g.rows) == 0 {
+			order = append(order, *c.IncidentID)
+		}
+		g.rows = append(g.rows, c)
+	}
+	if len(order) == 0 {
+		if pruned {
+			return e.saveProposalNotified(ctx, notified)
+		}
+		return nil
+	}
+	for _, id := range order {
+		g := byInc[id]
+		external, err := e.DB.Incident.Query().Where(incident.IDEQ(id), review.External()).Exist(ctx)
+		if err != nil {
+			return err
+		}
+		noticeTitle, body := e.formatProposalNotice(ctx, g.inc, g.verdict, external, g.rows)
+		if err := e.Notify(ctx, noticeTitle, body, "/containment"); err != nil {
+			return err
+		}
+		for _, c := range g.rows {
+			notified[c.ID] = true
+		}
+		if err := e.saveProposalNotified(ctx, notified); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func (e *Engine) formatProposalNotice(ctx context.Context, inc *ent.Incident, proposed []*ent.Containment) (string, string) {
-	incTitle := ""
-	var v verdictOf
-	if inc != nil {
-		incTitle = title(inc)
-		_ = json.Unmarshal(inc.AiVerdict, &v)
-	}
-	if incTitle == "" && len(proposed) > 0 && proposed[0].IncidentID != nil {
-		incTitle = proposed[0].IncidentID.String()
-	}
+func (e *Engine) formatProposalNotice(ctx context.Context, inc *ent.Incident, v verdictOf, external bool, proposed []*ent.Containment) (string, string) {
+	incTitle := title(inc)
 	var head strings.Builder
 	if v.Confidence > 0 {
 		fmt.Fprintf(&head, "事件「%s」研判为恶意（置信度 %d%%）", incTitle, v.Confidence)
 	} else {
 		fmt.Fprintf(&head, "事件「%s」研判为恶意", incTitle)
 	}
-	for _, c := range proposed {
-		if strings.Contains(c.Reason, "第三方连接器") {
-			head.WriteString("；含第三方连接器未核实内容，须人工批准")
-			break
-		}
+	if external {
+		head.WriteString("；含第三方连接器未核实内容，须人工批准")
 	}
-
 	lines := make([]string, 0, len(proposed))
-	var deadline time.Time
 	for _, c := range proposed {
 		lines = append(lines, e.formatProposalLine(ctx, c))
-		if c.ExpiresAt != nil && (deadline.IsZero() || c.ExpiresAt.Before(deadline)) {
-			deadline = *c.ExpiresAt
-		}
 	}
-	if deadline.IsZero() {
-		deadline = e.now().Add(get(e.Verdicts).ProposalTTL)
-	}
-	body := head.String() + "\n\n" + strings.Join(lines, "\n") +
-		"\n\n审批截止：" + formatDisplayTime(deadline) + "，逾期自动作废，不默认执行。"
+	body := head.String() + "\n\n" + strings.Join(lines, "\n") + "\n\n逾期自动作废，不默认执行。"
 	return "处置待审批：" + incTitle, body
 }
 
@@ -542,6 +596,11 @@ func (e *Engine) formatProposalLine(ctx context.Context, c *ent.Containment) str
 			_ = json.Unmarshal(ev.Raw, &doc)
 		}
 	}
+	deadline := e.now().Add(get(e.Verdicts).ProposalTTL)
+	if c.ExpiresAt != nil {
+		deadline = *c.ExpiresAt
+	}
+	until := formatDisplayTime(deadline)
 	lease := leaseDurationText(get(e.TTL))
 	switch c.Kind {
 	case "kill_process":
@@ -557,27 +616,27 @@ func (e *Engine) formatProposalLine(ctx context.Context, c *ent.Containment) str
 				exited = e.exited(ctx, host, ev, doc)
 			}
 		}
-		impact := "若进程仍在运行将立即终止（短命进程可能已退出，下发时按进程身份核对，不会误杀其他进程）"
+		impact := "若仍在运行则终止（可能已退出，按身份核对）"
 		if exited {
-			impact = "涉事进程已退出，无需再终止（批准后不会误杀其他进程）"
+			impact = "涉事进程已退出，无需终止"
 		}
-		return fmt.Sprintf("· 动作：结束进程｜目标：%s｜影响：%s", target, impact)
+		return fmt.Sprintf("· 结束进程｜%s｜%s｜截止 %s", target, impact, until)
 	case "isolate_container":
 		label := c.Target
 		if doc.Container.UID == c.Target {
 			label = container{doc.Container.UID, doc.Container.Name}.label()
 		}
-		return fmt.Sprintf("· 动作：隔离容器｜目标：%s 容器 %s｜影响：切断该容器网络，宿主机与其他容器不受影响（%s）", hostname, label, lease)
+		return fmt.Sprintf("· 隔离容器｜%s 容器 %s｜断容器网，不影响宿主机（%s）｜截止 %s", hostname, label, lease, until)
 	case "isolate_host":
-		return fmt.Sprintf("· 动作：隔离主机｜目标：%s｜影响：切断该主机除平台控制面与放行地址外的全部网络（%s）", hostname, lease)
+		return fmt.Sprintf("· 隔离主机｜%s｜断主机外网，仅留控制面与放行地址（%s）｜截止 %s", hostname, lease, until)
 	case "block_network":
 		scope := "该主机"
 		if len(get(e.EdgeHosts)) > 0 {
 			scope = "该主机及边界网关"
 		}
-		return fmt.Sprintf("· 动作：封锁外部地址｜目标：%s 封锁 %s｜影响：阻断%s与该地址通信（%s）", hostname, c.Target, scope, lease)
+		return fmt.Sprintf("· 封锁外部地址｜%s 封锁 %s｜阻断%s通信（%s）｜截止 %s", hostname, c.Target, scope, lease, until)
 	default:
-		return fmt.Sprintf("· 动作：%s｜目标：%s %s｜影响：%s", c.Kind, hostname, c.Target, c.Reason)
+		return fmt.Sprintf("· %s｜%s %s｜%s｜截止 %s", c.Kind, hostname, c.Target, c.Reason, until)
 	}
 }
 
@@ -597,127 +656,51 @@ func leaseDurationText(d time.Duration) string {
 	case d <= 0:
 		return "到期自动解除"
 	case d >= 48*time.Hour && d%(24*time.Hour) == 0:
-		return fmt.Sprintf("批准后生效 %d 天，到期自动解除", int(d/(24*time.Hour)))
+		return fmt.Sprintf("租约 %d 天，到期自动解除", int(d/(24*time.Hour)))
 	case d >= time.Hour && d%time.Hour == 0:
-		return fmt.Sprintf("批准后生效 %d 小时，到期自动解除", int(d/time.Hour))
+		return fmt.Sprintf("租约 %d 小时，到期自动解除", int(d/time.Hour))
 	default:
-		return fmt.Sprintf("批准后生效 %d 分钟，到期自动解除", max(1, int(d.Minutes())))
+		return fmt.Sprintf("租约 %d 分钟，到期自动解除", max(1, int(d.Minutes())))
 	}
 }
 
-func proposalRetryDelay(attempts int) time.Duration {
-	delay := proposalNotifyRetry
-	for i := 1; i < attempts && delay < proposalNotifyMaxRetry; i++ {
-		delay *= 2
-	}
-	if delay > proposalNotifyMaxRetry {
-		return proposalNotifyMaxRetry
-	}
-	return delay
-}
-
-func (e *Engine) loadProposalNotices(ctx context.Context) ([]pendingProposalNotice, error) {
-	row, err := e.DB.Setting.Get(ctx, proposalNoticeKey)
+func (e *Engine) loadProposalNotified(ctx context.Context) (map[uuid.UUID]bool, error) {
+	row, err := e.DB.Setting.Get(ctx, proposalNotifiedKey)
 	if ent.IsNotFound(err) {
-		return nil, nil
+		return map[uuid.UUID]bool{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var list []pendingProposalNotice
-	if err := json.Unmarshal(row.Value, &list); err != nil {
-		slog.Warn("待审批处置重试队列损坏，已忽略", "err", err)
-		return nil, nil
+	var ids []uuid.UUID
+	if err := json.Unmarshal(row.Value, &ids); err != nil {
+		slog.Warn("待审批处置已通知记录损坏，按空集合重建", "err", err)
+		return map[uuid.UUID]bool{}, nil
 	}
-	return list, nil
+	out := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
 }
 
-func (e *Engine) saveProposalNotices(ctx context.Context, list []pendingProposalNotice) error {
-	if len(list) == 0 {
-		_, err := e.DB.Setting.Delete().Where(setting.IDEQ(proposalNoticeKey)).Exec(ctx)
+func (e *Engine) saveProposalNotified(ctx context.Context, notified map[uuid.UUID]bool) error {
+	if len(notified) == 0 {
+		_, err := e.DB.Setting.Delete().Where(setting.IDEQ(proposalNotifiedKey)).Exec(ctx)
 		return err
 	}
-	value, err := json.Marshal(list)
+	ids := make([]uuid.UUID, 0, len(notified))
+	for id := range notified {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	value, err := json.Marshal(ids)
 	if err != nil {
 		return err
 	}
-	n, err := e.DB.Setting.Update().Where(setting.IDEQ(proposalNoticeKey)).SetValue(value).Save(ctx)
+	n, err := e.DB.Setting.Update().Where(setting.IDEQ(proposalNotifiedKey)).SetValue(value).Save(ctx)
 	if err == nil && n == 0 {
-		err = e.DB.Setting.Create().SetID(proposalNoticeKey).SetValue(value).Exec(ctx)
+		err = e.DB.Setting.Create().SetID(proposalNotifiedKey).SetValue(value).Exec(ctx)
 	}
 	return err
-}
-
-func (e *Engine) queueProposalNotice(ctx context.Context, incidentID uuid.UUID, proposed []*ent.Containment) error {
-	list, err := e.loadProposalNotices(ctx)
-	if err != nil {
-		return err
-	}
-	next := e.now().Add(proposalNotifyRetry)
-	idx := slices.IndexFunc(list, func(p pendingProposalNotice) bool { return p.IncidentID == incidentID })
-	if idx < 0 {
-		ids := make([]uuid.UUID, 0, len(proposed))
-		for _, c := range proposed {
-			ids = append(ids, c.ID)
-		}
-		list = append(list, pendingProposalNotice{IncidentID: incidentID, ContainmentIDs: ids, NextRetry: next, Attempts: 1})
-	} else {
-		for _, c := range proposed {
-			if !slices.Contains(list[idx].ContainmentIDs, c.ID) {
-				list[idx].ContainmentIDs = append(list[idx].ContainmentIDs, c.ID)
-			}
-		}
-		list[idx].NextRetry = next
-		list[idx].Attempts = 1
-	}
-	return e.saveProposalNotices(ctx, list)
-}
-
-// retryProposalNotices 补发此前因 Webhook 故障未能送达的恶意事件待审批处置通知。
-// 只重发仍处于 proposed 且尚未过期的提议，已批准、驳回或过期的自动清除。
-func (e *Engine) retryProposalNotices(ctx context.Context) error {
-	if e.Notify == nil {
-		return nil
-	}
-	list, err := e.loadProposalNotices(ctx)
-	if err != nil || len(list) == 0 {
-		return err
-	}
-	now := e.now()
-	var remain []pendingProposalNotice
-	changed := false
-	for _, item := range list {
-		if item.NextRetry.After(now) {
-			remain = append(remain, item)
-			continue
-		}
-		rows, err := e.DB.Containment.Query().
-			Where(entcontainment.IDIn(item.ContainmentIDs...), entcontainment.StateEQ(entcontainment.StateProposed), entcontainment.ExpiresAtGT(now)).
-			Order(ent.Asc(entcontainment.FieldCreatedAt)).All(ctx)
-		if err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			changed = true
-			continue
-		}
-		inc, err := e.DB.Incident.Get(ctx, item.IncidentID)
-		if err != nil && !ent.IsNotFound(err) {
-			return err
-		}
-		noticeTitle, body := e.formatProposalNotice(ctx, inc, rows)
-		if err := e.Notify(ctx, noticeTitle, body, "/containment"); err != nil {
-			slog.Error("待审批处置补发失败，稍后再试", "incident", item.IncidentID, "attempts", item.Attempts+1, "err", err)
-			item.Attempts++
-			item.NextRetry = now.Add(proposalRetryDelay(item.Attempts))
-			remain = append(remain, item)
-			changed = true
-			continue
-		}
-		changed = true
-	}
-	if !changed {
-		return nil
-	}
-	return e.saveProposalNotices(ctx, remain)
 }
