@@ -119,7 +119,7 @@ curl -fsSL https://<地址>/api/enroll/install.sh | sudo sh -s -- https://<地�
 
 ### 旧 Linux 内核的采集检查
 
-Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限，不是预分配内存，`server/internal/enroll/install.sh:91`）；Agent 进程在首次加载 eBPF 前也会主动把 `RLIMIT_MEMLOCK` 抬到 128 MiB，兼容二进制热升级的存量主机（`agent/src/collector/linux.rs:228-254`）。
+Linux Agent 的 systemd 单元设置 `LimitMEMLOCK=134217728`（128 MiB 上限，不是预分配内存，`server/internal/enroll/install.sh:91`）；Agent 进程在首次加载 eBPF 前也会主动把 `RLIMIT_MEMLOCK` 抬到 128 MiB，兼容二进制热升级的存量主机（`agent/src/collector/linux.rs:230-256`）。
 旧内核（5.11 之前）的 eBPF map 计入锁定内存，默认 64 KiB 可能不足，map 创建失败会退回 netlink。
 若宿主机或容器安全策略限制了 `CAP_SYS_RESOURCE`，可在 `systemctl edit openxdr-agent` 的 `[Service]` 中设置 `LimitMEMLOCK=134217728`，执行 `systemctl daemon-reload` 与 `systemctl restart openxdr-agent`，再核对控制台采集能力、事件与缓存回执。
 不要仅凭服务 running 判断 eBPF 已启用。旧内核缺少 fanotify 名字报告时仍降级为 inotify，提高 memlock 不能消除该限制。

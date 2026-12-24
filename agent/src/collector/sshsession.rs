@@ -29,8 +29,8 @@ const JOURNAL_WAIT: Duration = Duration::from_secs(1);
 const JOURNAL_WAIT_STEP: Duration = Duration::from_millis(20);
 /// 记下的监控进程保留多久。只为等晚到的日志，留短些，免得 pid 复用后把别人的登录认到旧会话上
 const MONITOR_TTL: Duration = Duration::from_secs(5);
-/// 异步采集同时等日志的进程上限，约够三十来个 `ssh 主机 命令` 一起进来。等待的只是在睡，不占 eBPF 的富化名额
-/// （见 waiting）；超出的不等，当场按认不出处理
+/// 异步采集同时等日志的进程上限，约够三十来个 `ssh 主机 命令` 一起进来。等待的只是在睡，不占 eBPF 的富化名额；
+/// 超出的不等，当场按认不出处理
 const MAX_WAITERS: usize = 256;
 /// 记住的会话上限。会话号单调递增，超限时丢最早的
 const MAX_SESSIONS: usize = 4096;
@@ -408,18 +408,22 @@ pub fn accepted(pid: u32, login: Login) {
     tracker().accepted(pid, login);
 }
 
-/// 此刻有几个进程在等日志。富化名额要扣掉它们，否则等待的占满名额，读取循环停下，perf 缓冲溢出丢事件
-#[cfg(feature = "ebpf")]
-pub fn waiting() -> usize {
-    MAX_WAITERS - tracker().waiters.available_permits()
-}
-
 /// 进程的会话号与读到它的时刻
 #[derive(Clone, Copy)]
 pub struct Seen {
     /// None 表示读的时候进程已退场
     session: Option<u32>,
     at: Instant,
+}
+
+#[cfg(all(test, feature = "ebpf"))]
+impl Seen {
+    pub fn fake(session: u32) -> Self {
+        Self {
+            session: Some(session),
+            at: Instant::now(),
+        }
+    }
 }
 
 /// 登记进程时先读下会话号，只读一个 /proc 小文件：短命进程等到算完哈希再读，多半已经退场。
@@ -766,6 +770,7 @@ mod tests {
         let checks = Arc::new(AtomicUsize::new(0));
         let procs: Vec<_> = (0..MAX_WAITERS).map(|_| waiting(&t, 7, &checks)).collect();
         while t.waiters.available_permits() > 0 {
+            assert!(procs.iter().all(|p| !p.is_finished()), "没等占满就超时了");
             tokio::task::yield_now().await;
         }
         let over = Instant::now();
