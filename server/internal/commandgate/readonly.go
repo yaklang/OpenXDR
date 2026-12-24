@@ -40,6 +40,10 @@ func readOnly(cmd string, nested bool) bool {
 			return false
 		}
 		if program == "" {
+			// $(<文件) 与循环的输入重定向一样是在读文件内容
+			if seg.input && (segmentMentionsSecret(seg, true) || segmentUnsafeDynamicSecret("cat", seg, vars)) {
+				return false
+			}
 			continue
 		}
 		if !builtinSafe(program, args, seg.wordMetas[len(seg.words)-len(args):], vars) {
@@ -561,6 +565,7 @@ func split(cmd string) ([]segment, map[string]bool, bool) {
 							return nil, nil, false
 						}
 						subs[cmd[j+2:end]] = true
+						wordVar = true
 						word.WriteString(cmd[j : end+1])
 						j = end
 					} else {
@@ -620,6 +625,7 @@ func split(cmd string) ([]segment, map[string]bool, bool) {
 			wordDynamic = true
 			wordUnquotedDynamic = true
 			subs[cmd[i+2:end]] = true
+			wordVar = true
 			word.WriteString(cmd[i : end+1])
 			inWord = true
 			i = end
@@ -771,6 +777,11 @@ var harmlessEnv = regexp.MustCompile(`^(?:(?:LANG|LC_[A-Z]+)=[A-Za-z0-9_.@-]*|(?
 // localeEnv 多半已被导出，单独一句的赋值也按 harmlessEnv 看取值
 var localeEnv = regexp.MustCompile(`^(?:LANG|LC_[A-Z]+|TZ)$`)
 
+// riskyName 不看取值就不能放行的赋值：展开赋值、for、read、printf -v 都给不出确定的取值，语言与时区也不许
+func riskyName(name string) bool {
+	return riskyEnv.MatchString(name) || localeEnv.MatchString(name)
+}
+
 // riskyEnv 不许赋值的变量名。单独一句的赋值只影响本 shell 和已经导出的变量，脚本里的普通变量名（last、P、NEW、LOG_PATH）照常可用，
 // 所以这里用拒绝名单：shell 自己会用的，以及常见程序拿来找程序、加载代码、定位配置或改连接目标的。
 // USER、TMP、LINES 这类脚本常拿来当普通变量、又不影响上述行为的不列；没列到的冷门变量只有恰好已被 agent 导出才起作用
@@ -826,7 +837,7 @@ func builtinSafe(program string, args []string, metas []wordMeta, vars shellVars
 	case "read":
 		// 名字可以并在短选项后面（-aPATH）；数组下标、通配与变量都可能另有所指
 		return !slices.ContainsFunc(args, func(a string) bool {
-			return strings.ContainsAny(a, "$[*?{") || riskyEnv.MatchString(strings.TrimLeft(a, "-")) || strings.HasPrefix(a, "-") && riskySuffix(a)
+			return strings.ContainsAny(a, "$[*?{") || riskyName(strings.TrimLeft(a, "-")) || strings.HasPrefix(a, "-") && riskySuffix(a)
 		})
 	case "printf":
 		// 选项只在格式串之前，-v 可以重复，以最后一个为准
@@ -839,7 +850,7 @@ func builtinSafe(program string, args []string, metas []wordMeta, vars shellVars
 					}
 					name = args[i]
 				}
-				if !assignable.MatchString(name) || riskyEnv.MatchString(name) {
+				if !assignable.MatchString(name) || riskyName(name) {
 					return false
 				}
 				continue
@@ -860,7 +871,7 @@ func builtinSafe(program string, args []string, metas []wordMeta, vars shellVars
 
 func riskySuffix(a string) bool {
 	for i := range a {
-		if riskyEnv.MatchString(a[i:]) {
+		if riskyName(a[i:]) {
 			return true
 		}
 	}
@@ -886,7 +897,7 @@ func command(words []string) (string, []string, bool) {
 			return "", nil, len(words) == 1
 		case "for":
 			// for 变量 in 列表：列表只是数据
-			return "", nil, len(words) >= 2 && assignable.MatchString(words[1]) && !riskyEnv.MatchString(words[1]) && (len(words) == 2 || words[2] == "in")
+			return "", nil, len(words) >= 2 && assignable.MatchString(words[1]) && !riskyName(words[1]) && (len(words) == 2 || words[2] == "in")
 		}
 		if assignment.MatchString(words[0]) {
 			assigns = append(assigns, words[0])

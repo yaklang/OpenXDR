@@ -588,7 +588,11 @@ func TestReadOnlyRejectsSyntaxMismatch(t *testing.T) {
 		// 名字并在选项后面、列表里的通配，都可能让变量变成选项
 		`o=x; echo -v | while read -ao; do test "$o" "$n"; done`, `o=x; echo -o | while read -ao; do sort "$o" f; done`,
 		`for o in ?v; do test "$o" "$n"; done`, `for o in ?o; do sort "$o" f; done`, `for o in -[ov]; do sort "$o" f; done`, `printf ?v PATH /x; ls`,
-		`echo ${BASH_ENV[0]:=/x}`, `TZ=/etc/x; date`, `LANG=../x; ls`, `PS4=x; ls`,
+		`echo ${BASH_ENV[0]:=/x}`, `TZ=/etc/x; date`, `LANG=../x; ls`, `echo ${TZ:=/x}; date`, `for LANG in /x; do ls; done`, `read LC_ALL; ls`, `printf -v TZ /x; date`,
+		// dash 把 &> 拆成后台运行加重定向
+		`ls &>/dev/null rm x`, `ls &>>/dev/null rm x`, `&>/dev/null rm x`, `if ls &>/dev/null rm x; then ls; fi`,
+		// 命令替换与输入重定向读出密钥文件
+		`echo $(</etc/shadow)`, `x=$(</etc/shadow); echo "$x"`, `cat "$(echo /etc/sha)dow"`, `f=$(ls /x); while read -r l; do echo "$l"; done < "$f"`, `PS4=x; ls`,
 	} {
 		if ReadOnly(cmd) {
 			t.Errorf("不应判为只读：%s", cmd)
@@ -599,6 +603,7 @@ func TestReadOnlyRejectsSyntaxMismatch(t *testing.T) {
 		"ls \\\n  -l /tmp", `! grep -q x /etc/hosts && echo "a 'b' \"c\""`, `echo "$(basename "$(readlink -f /proc/1/exe)")"`,
 		"for d in /var/log /tmp; do\n  du -sh \"$d\" 2>/dev/null\ndone | sort -h | tail -n 5", `ls /x >/dev/null 2>&1 || echo "no: $?"`,
 		`for f in /var/log/*.log; do tail -n 1 "$f"; done`, `echo "${x:-none}" "${x%/*}"`, `TZ=UTC; date`, `LANG=C; ls`,
+		`command -v zpool &>/dev/null && echo yes`, `ls /x &>/dev/null; echo $?`, `if ls /x &>/dev/null 2>&1; then echo y; fi`, `echo "$(</proc/uptime)"`,
 	} {
 		if !ReadOnly(cmd) {
 			t.Errorf("应判为只读：%s", cmd)

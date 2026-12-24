@@ -35,7 +35,7 @@ func syntaxAgrees(cmd string, segments []segment, subs map[string]bool) bool {
 		case *syntax.File, *syntax.Comment, *syntax.Word, *syntax.Lit, *syntax.BinaryCmd, *syntax.IfClause, *syntax.WhileClause, *syntax.TimeClause:
 		case *syntax.UnaryArithm: // 只会出现在 plainParam 认过的截取位置里，算术展开本身不认
 		case *syntax.Stmt:
-			ok = !n.Background && !n.Coprocess && !n.Disown
+			ok = !n.Background && !n.Coprocess && !n.Disown && !wordsAfterRdrAll(n)
 		case *syntax.SglQuoted:
 			ok = !n.Dollar
 		case *syntax.DblQuoted:
@@ -60,7 +60,7 @@ func syntaxAgrees(cmd string, segments []segment, subs map[string]bool) bool {
 		case *syntax.ParamExp:
 			ok = plainParam(n)
 		case *syntax.CmdSubst:
-			ok = !n.Backquotes && subs[cmd[n.Left.Offset()+2:n.Right.Offset()]]
+			ok = !n.Backquotes && !n.TempFile && !n.ReplyVar && subs[cmd[n.Left.Offset()+2:n.Right.Offset()]]
 			return false
 		default:
 			ok = false
@@ -95,6 +95,13 @@ func (s segment) commandOffsets() []int {
 	return out
 }
 
+// wordsAfterRdrAll &> 后面还有命令的词。dash 不认 &>，把 & 当后台运行，后面的词就成了另一条命令
+func wordsAfterRdrAll(s *syntax.Stmt) bool {
+	return slices.ContainsFunc(s.Redirs, func(r *syntax.Redirect) bool {
+		return (r.Op == syntax.RdrAll || r.Op == syntax.AppAll) && (s.Cmd == nil || s.Cmd.End().Offset() > r.OpPos.Offset())
+	})
+}
+
 // plainRedirect 只认读文件、丢弃输出与合并描述符
 func plainRedirect(r *syntax.Redirect) bool {
 	if r.N != nil && !digits.MatchString(r.N.Value) {
@@ -127,7 +134,7 @@ func plainParam(p *syntax.ParamExp) bool {
 	case syntax.OtherParamOps:
 		return false
 	case syntax.AssignUnset, syntax.AssignUnsetOrNull:
-		return p.Index == nil && !riskyEnv.MatchString(p.Param.Value)
+		return p.Index == nil && !riskyName(p.Param.Value)
 	}
 	return true
 }
