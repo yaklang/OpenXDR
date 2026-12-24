@@ -25,7 +25,7 @@
 | `memories` | 组内长期记忆读取与“待复核”提示 | `server/internal/memories/memories.go:36` |
 | `sshkeys` | agent 上报的 authorized_keys 快照物化、登录交叉比对、新钥匙告警与移除提议 | `server/internal/sshkeys/sshkeys.go:176` |
 | `api` | `/api/facts`、`/api/intents`、`/api/standing-rules`、`/api/questions`、`/api/ssh-keys`、`/api/memories` | `server/internal/api/control.go:125`、`server/internal/api/standing_rules.go:101`、`server/internal/api/questions.go:204` |
-| `notify` | 每日至多一条待答问题汇总群消息（`notify-questions`） | `server/internal/notify/questions.go:24` |
+| `notify` | 日报合并待答问题 | `server/internal/notify/daily.go:136` |
 | web | `/control` 总控页（概览、待答问题、钥匙、事实、意图、常设规矩） | `web/src/pages/ControlPage.tsx:24` |
 
 ## 2. 权威事实（facts）
@@ -181,7 +181,7 @@ Runner 单活（`server/main.go:334`，`server/internal/standingrules/runner.go:
 - 域名问题范围：默认仅此主机名（主题 `<类型>:domain:<主机名>`），可选 `DomainScopes` 给出的某一级父域（`<类型>:domain-tree:<父域>`）；共享类域服务端同样拒绝（`subjectFor`，`server/internal/questions/answer.go:129`）。
 - 写回语义：“不认识”“不授权”写成 `decision` 事实，避免被当作资产角色/已授权变更兜底；`asset`/`change` 的 `grant` 写成 `change` 事实；其余写 `key` / `channel` / `asset_role` / `decision`（`owner`，`server/internal/questions/answer.go:194`；`grant`，`server/internal/questions/answer.go:228`）；`renew` 延长原事实到期时间并审计 `fact_renewed`（`server/internal/questions/answer.go:258`）。
 - 重新评估：`requeue`（`server/internal/questions/answer.go:331`）按问题自己的 `finding_ids` 找 `open` 待办，清阻塞、`work_owner=ai`、下次复查设为现在；事件不改状态，新事实进入结案审计“权威事实”一节使快照指纹变化，审计员自然重审；API 作答后还会把关联 `open`/`triaged` 事件的 `work_next_check_at` 提前（`server/internal/api/questions.go:398`）。已答答复也会注入待办跟进/命令评审材料（`server/internal/questions/questions.go:520`，`server/internal/findingreview/review.go:204`、`server/internal/commandreview/review.go:239`）。
-- 每日群消息：复用通知 webhook，`notify` 每轮调用 `questionDigest`（`server/internal/notify/notify.go:278`、`server/internal/notify/questions.go:24`）；距上次推送满 24 小时（`questionsEvery`）且有待答问题才推一条：问题数、每问题一行（编号、类型、对象短标签、影响事件/待办数，最多 20 行）、`/control?tab=questions` 链接；推送时刻存 `settings` 的 `notify-questions`（`questionsKey`，`server/internal/notify/questions.go:17`），重启不重推；不放提问原文、钥匙注释、命令行、审计理由，域名/主机名去点号链接化（`questions.Digest`，`server/internal/questions/digest.go:31`）。
+- 每日 09:00（`DISPLAY_TZ`）的[日报](../03-detection/notify.md)列出新增待答问题，最多 5 行。存量只报总数，重启后沿用 `notify.daily` 中上次成功发送的编号集合。
 - 控制台 `/control` 页面六个标签：`overview` / `questions` / `keys` / `facts` / `intents` / `rules`（`web/src/pages/ControlPage.tsx:24`）；`?ref=F-…` / `I-…` / `R-…` 可定位并高亮对应行。权限：viewer 只读；analyst 可登记自己名下通道/钥匙的意图、在所属组写记忆；admin 才能作答、认领钥匙、增改停用事实与规矩、删除自定义规矩。所有写操作留审计，不提供批量“全部同意”。
 
 ## 5. SSH 钥匙盘点与认领
@@ -254,7 +254,7 @@ P2 代码在 `server/internal/questions`（问题、确定性查找、合并、�
 
 **过时与退役收敛**：资产退役时（及单活兜底循环）把只涉已退役主机的待答问题按“资产已退役，问题作废”（`status=voided`，`choice=voided_retired`）关闭并审计 `question_voided`；关联待办与事件均已解决/关闭、悬置超过 24 小时（`StaleQuestionAge`，`server/internal/questions/digest.go:26`）仍未作答的问题由 `VoidSweep` 自动作废（`choice=voided_resolved`，不写事实）；停机保留（`asset_parked`）收敛静默待办与“是否计划停机”问题（`server/internal/assetretire/park.go:240`）。
 
-**每日群消息**：复用通知 webhook，`notify` 每轮检查，距上次推送满 24 小时且有待答问题才推一条：问题数、每问题一行（编号、类型、对象短标签、影响事件与待办数，最多 20 行）、`/control?tab=questions` 链接；推送时刻存 `settings` 的 `notify-questions`，重启不重推；无作答令牌，指纹截短，域名/主机名去点号链接化，提问原文、钥匙注释、命令行、审计理由一概不放（`server/internal/notify/questions.go:24`）。
+**每日群消息**只列问题编号、类型和受限对象标签，附 `/control?tab=questions` 链接。指纹截短、域名去链接化，不放作答令牌、提问原文、钥匙注释、命令行和审计理由（`server/internal/notify/daily.go:136`）。
 
 **作答**：控制台总控页“待答问题”标签（菜单徽标为待答数），卡片显示一句话与影响面，展开才看关联事件、待办与证据原文（标明不可信）。只有平台管理员能作答；表单按类型：归属 → 认领（持有人、用途）或不认识；授权/权限 → 授权或不授权、范围、有效期（默认 30 天，1–365）；策略 → 调整规矩档位或写入决定；续期 → 续期（在原到期时间上延长）或不续期。域名问题可选“仅此主机名”或“整个 `<父域>`”（`DomainScopes` 从主机名逐级往上取到注册域；共享托管/外带/隧道类域不给父域，服务端同样拒绝，`server/internal/questions/domain.go:42`）。“不认识”“不授权”也写成 `decision` 事实，同类问题下次由总控直接答复；它们不会被当作高危告警的业务兜底。写回、标已答、审计 `question_answered`、关联待办重新排队在同一事务里；不提供批量同意（`server/internal/questions/answer.go:65`）。
 
@@ -287,7 +287,7 @@ P2 代码在 `server/internal/questions`（问题、确定性查找、合并、�
 | `server/internal/questions/change.go`、`server/internal/agentchat/ask.go` | Pi 会话 `ask_controller` 工具执行与约束 |
 | `server/internal/memories/memories.go` | 长期记忆读取、复核提示、长度与上限常量 |
 | `server/internal/sshkeys/sshkeys.go` | SSH 钥匙快照物化、登录交叉比对、新钥匙处理与移除提议、钥匙清单 |
-| `server/internal/notify/questions.go` | 待答问题每日群消息（`notify-questions`） |
+| `server/internal/notify/daily.go` | 待答问题合入日报（`notify.daily`） |
 | `server/internal/api/control.go` | `/api/facts`、`/api/intents` 路由与权限 |
 | `server/internal/api/standing_rules.go` | `/api/standing-rules` 模板、增改删、runs 路由 |
 | `server/internal/api/questions.go` | `/api/questions` 列表、详情、作答路由与作用域裁剪 |

@@ -152,7 +152,7 @@ func TestPlatformOutageImmediateNotification(t *testing.T) {
 	defer srv.Close()
 	now := time.Now()
 	n := &Notifier{
-		DB: client, Settings: &Settings{DB: client, Default: Target{URL: srv.URL, MinSeverity: 4}},
+		DB: client, Settings: &Settings{DB: client, Default: Target{URL: srv.URL, MinSeverity: 0}},
 		WaitTriage: func() bool { return true }, AIAlerts: NewAIAlerts(db), Client: srv.Client(), start: now.Add(-time.Minute),
 	}
 	create := func(rule string) uuid.UUID {
@@ -173,8 +173,13 @@ func TestPlatformOutageImmediateNotification(t *testing.T) {
 		}
 	}
 	create("a")
+	medium := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("open").SaveX(ctx)
+	client.Alert.Create().SetTs(now).SetRuleID("medium").SetSeverity(3).SetIncidentID(medium.ID).ExecX(ctx)
 	check(airuntime.AssistantModels, airuntime.InvalidKey, 0)
 	check(airuntime.PlatformModels, airuntime.QuotaExhausted, 1)
+	if client.Incident.GetX(ctx, medium.ID).NotifiedAt == nil {
+		t.Fatal("停摆时中危应落标记进日报")
+	}
 	if !strings.Contains(received[0].Summary, "平台模型不可用") || strings.Contains(received[0].Summary, "连续失败") {
 		t.Fatal(received)
 	}

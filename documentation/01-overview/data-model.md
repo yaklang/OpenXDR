@@ -124,7 +124,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | Setting → `settings` | id（string 主键）、value（JSON）、updated_at | 主键 id | `server/ent/schema/setting.go:16-22` |
 
 `settings` 是控制台可改配置与运行状态标记的统一键值表（值均为 JSONB，`server/ent/schema/setting.go:19-21`）。
-常见键：`notify`、`notify.since`、`notify.bursts`、`notify.health`、`notify-severe-benign`、`notify-questions`（`server/internal/notify/settings.go:15-21`、`server/internal/notify/health.go:26`、`server/internal/notify/severe_benign.go:18`、`server/internal/notify/questions.go:17`）；
+常见键包括 `notify`、`notify.since`、`notify.health`、`notify.daily`（`server/internal/notify/settings.go:16-19`、`server/internal/notify/health.go:27`、`server/internal/notify/daily.go:23`）。
 `ai`（`server/internal/aiconf/aiconf.go:24`）；`containment`（`server/internal/containment/config.go:13`）；`feishu.approval`（`server/internal/feishuapproval/store.go:22`）；`runparam.<环境变量名>`（运行参数的控制台值，值为 JSON 字符串，`server/internal/runparam/store.go:23`）；
 `intel_feeds`、`intel_feed_status`、`intel_custom_feeds`（`server/internal/intel/feeds.go:85-87`）；`disabled_rules`（`server/internal/customrule/customrule.go:25`）；
 `commandgate.defaults_version`（`server/internal/commandgate/defaults.go:124`）；`auth_events.recorded_since`（`server/internal/authevents/authevents.go:22`）；
