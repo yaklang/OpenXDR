@@ -43,14 +43,14 @@ func TestQuestionDailyDigest(t *testing.T) {
 	if err := n.dailyDigest(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || !strings.Contains(got[0], "新增待答 3") || !strings.Contains(got[0], "example[.]com") ||
+	if len(got) != 1 || !strings.Contains(got[0], "今天需要你动手") || !strings.Contains(got[0], "新增待答 3") || !strings.Contains(got[0], "example[.]com") ||
 		!strings.Contains(got[0], "http://console/control?tab=questions") || strings.Contains(got[0], "curl") || strings.Contains(got[0], "token") {
 		t.Fatalf("应推一条只含主题与数量的汇总：%v", got)
 	}
 	if err := (&Notifier{DB: client, Settings: n.Settings, Client: hook.Client()}).dailyDigest(ctx, now.Add(time.Hour)); err != nil || len(got) != 1 {
 		t.Fatal("推送时刻存库，重启后一天内也不重复推", err, len(got))
 	}
-	if err := n.dailyDigest(ctx, now.AddDate(0, 0, 1)); err != nil || len(got) != 2 || !strings.Contains(got[1], "待答 3 个") || strings.Contains(got[1], "example[.]") {
+	if err := n.dailyDigest(ctx, now.AddDate(0, 0, 1)); err != nil || len(got) != 2 || !strings.Contains(got[1], "今天不用动手") || !strings.Contains(got[1], "待答 3 个") || strings.Contains(got[1], "example[.]") {
 		t.Fatal("次日待答存量只计数", err, len(got))
 	}
 }

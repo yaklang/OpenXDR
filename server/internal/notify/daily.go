@@ -8,9 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"entgo.io/ent/dialect/sql"
-
 	"openxdr/server/ent"
+	"openxdr/server/ent/alert"
 	"openxdr/server/ent/containment"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/question"
@@ -21,18 +20,20 @@ import (
 )
 
 const (
-	dailyKey   = "notify.daily"
-	dailyHour  = 9
-	maxNotes   = 200
-	dailyLines = 5
+	dailyKey      = "notify.daily"
+	dailyHour     = 9
+	maxNotes      = 200
+	dailyLines    = 5
+	autoRuleTitle = "常设规矩已自动执行"
 )
 
 type daily struct {
-	At       time.Time
-	Listed   []string
-	Notes    []Text
-	Overflow int
-	Health   sendState
+	At             time.Time
+	Listed         []string
+	Notes          []Text
+	Overflow       int
+	ActionOverflow int
+	Health         sendState
 }
 
 // Later 任意节点都可追加。只保留摘要，任务错误和执行结果原文留在控制台。
@@ -46,8 +47,9 @@ func (h *Webhook) Later(ctx context.Context, title, body, path string) error {
         VALUES($1,jsonb_build_object('Notes',jsonb_build_array($2::jsonb)),now())
         ON CONFLICT(id) DO UPDATE SET updated_at=now(),value=settings.value ||
         CASE WHEN jsonb_array_length(COALESCE(settings.value->'Notes','[]')) >= $3
-            THEN jsonb_build_object('Overflow',COALESCE((settings.value->>'Overflow')::int,0)+1)
-            ELSE jsonb_build_object('Notes',COALESCE(settings.value->'Notes','[]') || (excluded.value->'Notes')) END`, dailyKey, note, maxNotes)
+            THEN jsonb_build_object('Overflow',COALESCE((settings.value->>'Overflow')::int,0)+1,
+                'ActionOverflow',COALESCE((settings.value->>'ActionOverflow')::int,0)+$4::boolean::int)
+            ELSE jsonb_build_object('Notes',COALESCE(settings.value->'Notes','[]') || (excluded.value->'Notes')) END`, dailyKey, note, maxNotes, title != autoRuleTitle)
 	return err
 }
 
@@ -125,23 +127,19 @@ func (n *Notifier) dailyDigest(ctx context.Context, now time.Time) error {
 		_, err = db.ExecContext(ctx, `INSERT INTO settings(id,value,updated_at) VALUES($1,$2::jsonb,now())
             ON CONFLICT(id) DO UPDATE SET updated_at=now(),value=excluded.value || jsonb_build_object(
             'Notes',COALESCE((SELECT jsonb_agg(note ORDER BY pos) FROM jsonb_array_elements(settings.value->'Notes') WITH ORDINALITY AS a(note,pos) WHERE pos>$3),'[]'),
-            'Overflow',COALESCE((settings.value->>'Overflow')::int,0)-$4)`, dailyKey, ack, len(prev.Notes), prev.Overflow)
+            'Overflow',COALESCE((settings.value->>'Overflow')::int,0)-$4,
+            'ActionOverflow',COALESCE((settings.value->>'ActionOverflow')::int,0)-$5)`, dailyKey, ack, len(prev.Notes), prev.Overflow, prev.ActionOverflow)
 		return err
 	})
 }
 
 func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now time.Time) (Text, []string, error) {
-	// 在库里取最高级别，不把存量事件的每条告警都加载进内存。
-	var rows []struct {
-		ent.Incident
-		Severity int16
+	q := n.DB.Incident.Query().Where(review.Needed(), incident.Not(review.DecoyOnly()), incident.NotifiedAtNotNil())
+	if t.MinSeverity > 0 {
+		q.Where(incident.HasAlertsWith(alert.SeverityGTE(t.MinSeverity)))
 	}
-	err := n.DB.Incident.Query().Where(review.Needed(), incident.Not(review.DecoyOnly()), incident.NotifiedAtNotNil()).
-		Order(ent.Asc(incident.FieldCreatedAt, incident.FieldID)).
-		Select(incident.FieldID, incident.FieldTitle, incident.FieldStatus, incident.FieldAiVerdict, incident.FieldTriagedAt, incident.FieldUrgentAt, incident.FieldWork, incident.FieldCreatedAt).
-		Aggregate(func(s *sql.Selector) string {
-			return "COALESCE((SELECT max(a.severity) FROM alerts a WHERE a.incident_id = " + s.C(incident.FieldID) + "),0) AS severity"
-		}).Scan(ctx, &rows)
+	rows, err := q.Order(ent.Asc(incident.FieldCreatedAt, incident.FieldID)).
+		Select(incident.FieldID, incident.FieldTitle, incident.FieldWork, incident.FieldCreatedAt).All(ctx)
 	if err != nil {
 		return Text{}, nil, err
 	}
@@ -150,15 +148,22 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 	if err != nil {
 		return Text{}, nil, err
 	}
-	// 租约 expired 是已解除的处置。提议超时会转 declined，不计人工驳回。
-	proposals, err := n.DB.Containment.Query().Where(containment.Or(containment.StateEQ(containment.StateProposed),
-		containment.And(containment.StateEQ(containment.StateDeclined), containment.DecidedByIsNil(), containment.ReasonHasSuffix("；审批超时未批准，作废")))).Count(ctx)
+	pending, err := n.DB.Containment.Query().Where(containment.StateEQ(containment.StateProposed), containment.ExpiresAtGT(now)).Count(ctx)
 	if err != nil {
 		return Text{}, nil, err
 	}
-	pending, err := n.DB.Containment.Query().Where(containment.StateEQ(containment.StateProposed), containment.ExpiresAtGT(now)).Exist(ctx)
-	if err != nil {
-		return Text{}, nil, err
+	expired := 0
+	if !prev.At.IsZero() {
+		// 补发按实际成功时刻划窗。审批超时写入 ended_at，人工驳回另有 decided_by。
+		since := prev.At
+		if prev.Health.LastSuccessAt != nil {
+			since = *prev.Health.LastSuccessAt
+		}
+		expired, err = n.DB.Containment.Query().Where(containment.StateEQ(containment.StateDeclined), containment.DecidedByIsNil(),
+			containment.EndedAtGT(since), containment.EndedAtLTE(now)).Count(ctx)
+		if err != nil {
+			return Text{}, nil, err
+		}
 	}
 
 	seen := make(map[string]bool, len(prev.Listed))
@@ -168,16 +173,11 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 	listed := make([]string, 0, len(rows)+len(qs))
 	var events, asks, notes []string
 	details := map[string]string{}
-	total := 0
-	for i := range rows {
-		r := &rows[i]
-		if r.Severity < t.MinSeverity {
-			continue
-		}
-		total++
+	// 即时通知不等于处理完成。首次进入待复核集合的事件都提醒一次。
+	for _, r := range rows {
 		key := "i:" + r.ID.String()
 		listed = append(listed, key)
-		if prev.At.IsZero() || seen[key] || n.isInstant(ctx, &r.Incident, r.Severity) {
+		if prev.At.IsZero() || seen[key] {
 			continue
 		}
 		title := r.ID.String()[:8]
@@ -199,9 +199,9 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 		}
 		asks = append(asks, questions.Ref(q.ID)+" "+questions.KindNames[q.Kind]+"｜"+questions.Label(q.SubjectKind, q.Subject, nil))
 	}
-	needsAction := total+len(qs) > 0 || pending || prev.Overflow > 0
+	needsAction := len(events)+len(asks) > 0 || pending > 0 || prev.ActionOverflow > 0
 	for _, note := range prev.Notes {
-		if note.Title != "常设规矩已自动执行" {
+		if note.Title != autoRuleTitle {
 			needsAction = true
 		}
 		notes = append(notes, note.Title+" "+note.Body)
@@ -233,7 +233,10 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 		}
 		b.WriteString("\n")
 	}
-	fmt.Fprintf(&b, "待复核 %d 起，待答 %d 个，待批或已过期的处置提议 %d 个", total, len(qs), proposals)
+	fmt.Fprintf(&b, "待复核 %d 起，待答 %d 个，处置提议待批 %d 个", len(rows), len(qs), pending)
+	if !prev.At.IsZero() {
+		fmt.Fprintf(&b, "，上次日报以来过期 %d 个", expired)
+	}
 	return Text{Title: "OpenXDR 日报", Body: b.String()}, listed, nil
 }
 
@@ -253,7 +256,14 @@ func dailySection(b *strings.Builder, name string, lines []string, details map[s
 	}
 	left := len(lines) + overflow
 	for _, line := range order[:min(len(order), dailyLines)] {
-		fmt.Fprintf(b, "\n· %s", shortLine(line+details[line], 32))
+		label := shortLine(line, 32)
+		if details != nil {
+			if rule, host, ok := strings.Cut(line, " @ "); ok {
+				label = shortLine(rule, 32) + " @ " + host
+			}
+			label = strings.Join(strings.Fields(label+details[line]), " ")
+		}
+		fmt.Fprintf(b, "\n· %s", label)
 		if counts[line] > 1 {
 			fmt.Fprintf(b, " ×%d", counts[line])
 		}

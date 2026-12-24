@@ -455,7 +455,7 @@ func (n *Notifier) hasCore(ctx context.Context, id uuid.UUID) (bool, error) {
 	return false, nil
 }
 
-// instant 即时与日报共用同一档位判定。无可用结论时传零值，不看旧研判。
+// instant 判定是否即时推送。无可用结论时传零值，不看旧研判。
 func instant(v verdict, severity int16, core bool, coreErr error) bool {
 	if v.DowngradedFrom == "malicious" || v.ResponseTier == "contain" || v.ResponseTier == "isolate" {
 		return true

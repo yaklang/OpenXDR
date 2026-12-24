@@ -25,7 +25,7 @@
 | `memories` | 组内长期记忆读取与“待复核”提示 | `server/internal/memories/memories.go:36` |
 | `sshkeys` | agent 上报的 authorized_keys 快照物化、登录交叉比对、新钥匙告警与移除提议 | `server/internal/sshkeys/sshkeys.go:176` |
 | `api` | `/api/facts`、`/api/intents`、`/api/standing-rules`、`/api/questions`、`/api/ssh-keys`、`/api/memories` | `server/internal/api/control.go:125`、`server/internal/api/standing_rules.go:101`、`server/internal/api/questions.go:204` |
-| `notify` | 日报合并待答问题 | `server/internal/notify/daily.go:133` |
+| `notify` | 日报合并待答问题 | `server/internal/notify/daily.go:136` |
 | web | `/control` 总控页（概览、待答问题、钥匙、事实、意图、常设规矩） | `web/src/pages/ControlPage.tsx:24` |
 
 ## 2. 权威事实（facts）
@@ -254,7 +254,7 @@ P2 代码在 `server/internal/questions`（问题、确定性查找、合并、�
 
 **过时与退役收敛**：资产退役时（及单活兜底循环）把只涉已退役主机的待答问题按“资产已退役，问题作废”（`status=voided`，`choice=voided_retired`）关闭并审计 `question_voided`；关联待办与事件均已解决/关闭、悬置超过 24 小时（`StaleQuestionAge`，`server/internal/questions/digest.go:26`）仍未作答的问题由 `VoidSweep` 自动作废（`choice=voided_resolved`，不写事实）；停机保留（`asset_parked`）收敛静默待办与“是否计划停机”问题（`server/internal/assetretire/park.go:240`）。
 
-**每日群消息**只列问题编号、类型和受限对象标签，附 `/control?tab=questions` 链接。指纹截短、域名去链接化，不放作答令牌、提问原文、钥匙注释、命令行和审计理由（`server/internal/notify/daily.go:133`）。
+**每日群消息**只列问题编号、类型和受限对象标签，附 `/control?tab=questions` 链接。指纹截短、域名去链接化，不放作答令牌、提问原文、钥匙注释、命令行和审计理由（`server/internal/notify/daily.go:136`）。
 
 **作答**：控制台总控页“待答问题”标签（菜单徽标为待答数），卡片显示一句话与影响面，展开才看关联事件、待办与证据原文（标明不可信）。只有平台管理员能作答；表单按类型：归属 → 认领（持有人、用途）或不认识；授权/权限 → 授权或不授权、范围、有效期（默认 30 天，1–365）；策略 → 调整规矩档位或写入决定；续期 → 续期（在原到期时间上延长）或不续期。域名问题可选“仅此主机名”或“整个 `<父域>`”（`DomainScopes` 从主机名逐级往上取到注册域；共享托管/外带/隧道类域不给父域，服务端同样拒绝，`server/internal/questions/domain.go:42`）。“不认识”“不授权”也写成 `decision` 事实，同类问题下次由总控直接答复；它们不会被当作高危告警的业务兜底。写回、标已答、审计 `question_answered`、关联待办重新排队在同一事务里；不提供批量同意（`server/internal/questions/answer.go:65`）。
 

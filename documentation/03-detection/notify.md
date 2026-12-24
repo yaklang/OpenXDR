@@ -14,7 +14,7 @@
 | `Settings` | 推送目标（`settings.notify`）、启用时刻、节流状态、健康状态读写 | `server/internal/notify/settings.go:37` |
 | `Webhook` | 即时发送 `Send`、日报暂存 `Later`、发送测试 `SendTo` | `server/internal/notify/notify.go:769` |
 | `Health` / collector | 渠道健康 API 与 Prometheus 指标 | `server/internal/notify/health.go:47`、`server/internal/notify/health.go:197` |
-| 每日汇总 | 待复核事件、待答问题、运维消息和处置提议计数 | `server/internal/notify/daily.go:70` |
+| 每日汇总 | 待复核事件、待答问题、运维消息和处置提议计数 | `server/internal/notify/daily.go:72` |
 | 运维风险 | 持续磁盘/内存压力升级通知 | `server/internal/notify/finding.go:23` |
 | `review` 口径 | 待复核、静默自治、高危良性、转人工、重研判 | `server/internal/review/review.go:19`、`server/internal/review/retriage.go:28` |
 
@@ -22,7 +22,7 @@
 
 ### 2.1 周期与批次
 
-`WEBHOOK_INTERVAL_SECONDS` 默认 30 秒。即时循环依次调用 `sweep`、`sweepFindings`、`watch`（`server/internal/notify/notify.go:265`）。日报循环按同一间隔检查到期时间（`server/internal/notify/daily.go:55`）。
+`WEBHOOK_INTERVAL_SECONDS` 默认 30 秒。即时循环依次调用 `sweep`、`sweepFindings`、`watch`（`server/internal/notify/notify.go:265`）。日报循环按同一间隔检查到期时间（`server/internal/notify/daily.go:57`）。
 
 `sweep`（`server/internal/notify/notify.go:310`）按以下顺序处理事件。
 
@@ -60,7 +60,7 @@
 
 | 谓词 | 语义 | 通知中的用法 |
 |---|---|---|
-| `review.Needed` | 未结案且超出静默自治范围（未研判、升级待重研判、恶意、高危可疑、需人工响应/补证、含人工诱饵观察） | 列表 `status=review`（`server/internal/api/api.go:211`）、总览 `reviewIncidents`（`server/internal/api/stats.go:87`）、日报事件集合（`server/internal/notify/daily.go:133`） |
+| `review.Needed` | 未结案且超出静默自治范围（未研判、升级待重研判、恶意、高危可疑、需人工响应/补证、含人工诱饵观察） | 列表 `status=review`（`server/internal/api/api.go:211`）、总览 `reviewIncidents`（`server/internal/api/stats.go:87`）、日报事件集合（`server/internal/notify/daily.go:136`） |
 | `review.SevereBenign` | 未结案、AI 判良性但含无主机事实兜底的高危/严重告警 | 不逐条推，进每日汇总（`server/internal/review/review.go:82`） |
 | `review.HandedOff` | 结案审计结不掉、已转人工（`work.owner=human` 且原因带 `AI 无法自动结案：`） | 进每日汇总（`server/internal/review/review.go:68`） |
 | `review.DecoyOnly` | 仅有诱饵观察告警 | 仅站内复核，不推送（`server/internal/review/review.go:92`、`server/internal/notify/notify.go:337`） |
@@ -73,15 +73,15 @@
 
 ### 4.1 日报内容
 
-首行说明今天是否需要动手。新增待复核事件按「规则 @ 主机」合并，新增待答问题只列编号、类型和受限对象标签，不放证据、命令或作答令牌。每节最多 5 行，超出显示「另有 N 条」。末行列出待复核、待答及待批或已过期的处置提议总数。审批超时的提议计入总数，人工驳回与到期解除的处置不计。没有新增也发一行。
+只有新增待复核事件、新增待答问题、有效期内的待批提议或常设规矩自动执行以外的运维消息，才会让首行提示「今天需要你动手」。只有存量时首行写「今天不用动手」。新增待复核事件按「规则 @ 主机」合并，只截短规则名，保留主机和补充说明。新增待答问题只列编号、类型和受限对象标签，不放证据、命令或作答令牌。每节最多 5 行，超出显示「另有 N 条」。末行列出待复核、待答和有效期内的待批提议总数。从第二份日报起，另列上次成功日报以来因审批超时作废的提议数，按 `ended_at` 统计，排除人工驳回和到期解除的处置。没有新增也发一行。
 
-- 事件取 `review.Needed()` 中非纯诱饵、已落 `notified_at` 且达到最低级别的集合。包括缺事实的高危良性和转人工的事件。按当前结论、级别与资产等级重算即时档，即时事件只计入总数。
+- 事件取 `review.Needed()` 中非纯诱饵、已落 `notified_at` 且达到最低级别的集合。包括缺事实的高危良性和转人工的事件。日报不重新判断即时档位。已即时推送但仍待复核的事件也在首次进入日报时提醒一次。
 - 待答问题取状态为 `open` 的集合，按编号与上次成功发送的集合求差，算法与事件相同。结案或作答后从下一份快照移除，以后重开会再列。两次快照之间关闭又重开的同一编号仍算存量。
 - 非停摆的定时任务失败、常设规矩执行和降级通过 `Webhook.Later` 原子追加，最多保留 200 条摘要，超出只计数。审批通知继续即时发送。
 
 ### 4.2 时间与重试
 
-`settings` 的 `notify.daily` 一行保存最近成功的 09:00 时刻、事件和问题编号、暂存消息、溢出数及发送健康状态。升级后首份只报总数并记下存量。之后停机错过发送时间，恢复后补发最近一期。发送前取得集群锁并重读，发送成功才整体替换编号集合，同时只扣掉发送前读到的消息及溢出数，并发追加的留到下次（`server/internal/notify/daily.go:70`）。
+`settings` 的 `notify.daily` 一行保存最近成功的 09:00 时刻、事件和问题编号、暂存消息、溢出数及发送健康状态。升级后首份只报总数并记下存量。之后停机错过发送时间，恢复后补发最近一期。发送前取得集群锁并重读，发送成功才整体替换编号集合，同时只扣掉发送前读到的消息及溢出数，并发追加的留到下次（`server/internal/notify/daily.go:72`）。
 
 失败在下轮重试。若接收方已处理而发送方未落库，可能重复发送。接收方可按 `Idempotency-Key: daily-YYYY-MM-DD` 去重。
 

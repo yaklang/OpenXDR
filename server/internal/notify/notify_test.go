@@ -279,3 +279,14 @@ func TestDailySectionLimit(t *testing.T) {
 		t.Fatal(b.String())
 	}
 }
+
+func TestDailyLongRuleKeepsHostAndDetail(t *testing.T) {
+	var b strings.Builder
+	host := "app-01.example.test"
+	title := strings.Repeat("长规则", 20) + " @ " + host
+	detail := "：证据不足，待管理员核实"
+	dailySection(&b, "新增待复核", []string{title}, map[string]string{title: detail}, 0)
+	if !strings.HasSuffix(b.String(), "… @ "+host+detail) {
+		t.Fatal(b.String())
+	}
+}

@@ -114,7 +114,7 @@ func TestDailyUpgradeAndChanges(t *testing.T) {
 	f.sweepNow()
 	f.add("尚未完成即时扫描", "suspicious", 4)
 	second := f.send(f.now.AddDate(0, 0, 1))
-	if !strings.Contains(second, "新规则 @ web ×2") || !strings.Contains(second, "待复核 4 起") || strings.Contains(second, "即时") {
+	if !strings.Contains(second, "新规则 @ web ×2") || !strings.Contains(second, "待复核 4 起") || !strings.Contains(second, "即时恶意") || !strings.Contains(second, "即时严重") || strings.Contains(second, "尚未完成即时扫描") {
 		t.Fatal(second)
 	}
 	f.DB.Incident.UpdateOne(old).SetStatus("triaged").ExecX(f.ctx)
@@ -123,7 +123,7 @@ func TestDailyUpgradeAndChanges(t *testing.T) {
 		t.Fatal(third)
 	}
 	fourth := f.send(f.now.AddDate(0, 0, 3))
-	if !strings.Contains(fourth, "无新增") || strings.Contains(fourth, "\n") {
+	if !strings.HasPrefix(fourth, "今天不用动手") || !strings.Contains(fourth, "待复核 5 起") || !strings.Contains(fourth, "无新增") || strings.Contains(fourth, "\n") {
 		t.Fatal(fourth)
 	}
 }
@@ -140,11 +140,8 @@ func TestDailyHandedOffAndOverdue(t *testing.T) {
 	closed := f.add("忽略已结案", "suspicious", 4)
 	f.DB.Incident.UpdateOne(closed).SetStatus("closed").ExecX(f.ctx)
 	f.sweepNow()
-	for _, state := range []containment.State{containment.StateProposed, containment.StateDeclined, containment.StateExpired} {
-		f.DB.Containment.Create().SetState(state).SetAssetID(uuid.New()).SetKind("isolate_host").SetKey("k").SetSignal("s").SetAlertID(uuid.New()).SetRole("host").SetReason("提议；审批超时未批准，作废").ExecX(f.ctx)
-	}
 	body := f.send(f.now.AddDate(0, 0, 4))
-	if !strings.Contains(body, "转人工 @ db：证据不足") || !strings.Contains(body, "待复核 @ web（超过 3 天）") || strings.Contains(body, "忽略") || !strings.HasSuffix(body, "待批或已过期的处置提议 2 个") {
+	if !strings.Contains(body, "转人工 @ db：证据不足") || !strings.Contains(body, "待复核 @ web（超过 3 天）") || strings.Contains(body, "忽略") {
 		t.Fatal(body)
 	}
 }
@@ -163,7 +160,92 @@ func TestDailyCoreAndDowngrade(t *testing.T) {
 		t.Fatal(f.bursts)
 	}
 	body := f.send(f.now.AddDate(0, 0, 1))
-	if strings.Contains(body, "核心关联") || strings.Contains(body, "改判") || !strings.Contains(body, "普通") {
+	if !strings.Contains(body, "核心关联") || !strings.Contains(body, "改判") || !strings.Contains(body, "普通") {
+		t.Fatal(body)
+	}
+}
+
+func TestDailyDoesNotReclassify(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		name := "扫描后改为核心"
+		if fail {
+			name = "资产查询失败"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newDaily(t)
+			f.send(f.now)
+			host := f.DB.Asset.Create().SetHostname("app").SetResponseTier("production").SaveX(f.ctx)
+			inc := f.add("待核实 @ app", "suspicious", 4)
+			f.DB.Alert.Create().SetTs(f.now).SetIncidentID(inc.ID).SetSeverity(4).SetRuleID("other").SetAssetID(host.ID).ExecX(f.ctx)
+			f.sweepNow()
+			if f.immediate != 0 {
+				t.Fatal("普通高危可疑不应即时推送")
+			}
+			if fail {
+				f.DB.Asset.Intercept(ent.InterceptFunc(func(ent.Querier) ent.Querier {
+					return ent.QuerierFunc(func(context.Context, ent.Query) (ent.Value, error) {
+						t.Error("日报不应重查资产")
+						return nil, context.DeadlineExceeded
+					})
+				}))
+			} else {
+				f.DB.Asset.UpdateOne(host).SetResponseTier("core").ExecX(f.ctx)
+			}
+			if body := f.send(f.now.AddDate(0, 0, 1)); !strings.Contains(body, "待核实 @ app") {
+				t.Fatal(body)
+			}
+			if body := f.send(f.now.AddDate(0, 0, 2)); strings.Contains(body, "待核实 @ app") {
+				t.Fatal(body)
+			}
+		})
+	}
+}
+
+func TestDailyActionHeadline(t *testing.T) {
+	f := newDaily(t)
+	f.send(f.now)
+	f.add("新事件", "benign", 4)
+	f.sweepNow()
+	h := Webhook{Settings: f.Settings}
+	for i, tc := range []struct{ note, want string }{
+		{"", "今天需要你动手"},
+		{"", "今天不用动手"},
+		{"常设规矩已自动执行", "今天不用动手"},
+		{"常设规矩已因连续出错降级为提议", "今天需要你动手"},
+		{"任务失败", "今天需要你动手"},
+	} {
+		if tc.note != "" {
+			if err := h.Later(f.ctx, tc.note, "摘要", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if body := f.send(f.now.AddDate(0, 0, i+1)); !strings.HasPrefix(body, tc.want) || !strings.Contains(body, "待复核 1 起") {
+			t.Fatal(body)
+		}
+	}
+}
+
+func TestDailyProposalWindow(t *testing.T) {
+	f := newDaily(t)
+	proposal := func(state containment.State) *ent.ContainmentCreate {
+		return f.DB.Containment.Create().SetState(state).SetAssetID(uuid.New()).SetKind("isolate_host").SetKey("k").SetSignal("s").SetAlertID(uuid.New()).SetRole("host").SetReason("提议")
+	}
+	first := f.now.Add(3 * time.Hour)
+	next := f.now.AddDate(0, 0, 1)
+	proposal(containment.StateProposed).SetExpiresAt(next).ExecX(f.ctx)
+	proposal(containment.StateProposed).SetExpiresAt(first.Add(-time.Hour)).ExecX(f.ctx)
+	proposal(containment.StateDeclined).SetEndedAt(first.Add(-time.Hour)).ExecX(f.ctx)
+	if body := f.send(first); !strings.HasPrefix(body, "今天需要你动手") || !strings.HasSuffix(body, "待批 1 个") || strings.Contains(body, "过期") {
+		t.Fatal(body)
+	}
+	proposal(containment.StateDeclined).SetEndedAt(first).ExecX(f.ctx)
+	proposal(containment.StateDeclined).SetEndedAt(first.Add(time.Hour)).SetDecidedBy("admin").ExecX(f.ctx)
+	proposal(containment.StateExpired).SetEndedAt(first.Add(time.Hour)).ExecX(f.ctx)
+	proposal(containment.StateDeclined).SetEndedAt(next).ExecX(f.ctx)
+	if body := f.send(next); !strings.HasPrefix(body, "今天不用动手") || !strings.HasSuffix(body, "待批 0 个，上次日报以来过期 1 个") {
+		t.Fatal(body)
+	}
+	if body := f.send(next.AddDate(0, 0, 1)); !strings.HasSuffix(body, "待批 0 个，上次日报以来过期 0 个") {
 		t.Fatal(body)
 	}
 }
@@ -220,7 +302,7 @@ func TestLaterBound(t *testing.T) {
 	f.send(f.now)
 	h := Webhook{Settings: f.Settings}
 	for range maxNotes + 2 {
-		if err := h.Later(f.ctx, "任务失败", "摘要", ""); err != nil {
+		if err := h.Later(f.ctx, autoRuleTitle, "摘要", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -233,11 +315,11 @@ func TestLaterBound(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if body := f.send(f.now.AddDate(0, 0, 1)); !strings.Contains(body, "另有 2 条") {
+	if body := f.send(f.now.AddDate(0, 0, 1)); !strings.HasPrefix(body, "今天不用动手") || !strings.Contains(body, "另有 2 条") {
 		t.Fatal(body)
 	}
 	f.during = nil
-	if body := f.send(f.now.AddDate(0, 0, 2)); !strings.Contains(body, "运维消息 1") {
+	if body := f.send(f.now.AddDate(0, 0, 2)); !strings.HasPrefix(body, "今天需要你动手") || !strings.Contains(body, "运维消息 1") {
 		t.Fatal(body)
 	}
 }

@@ -117,7 +117,7 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 | 门禁不满足（`ErrIneligible`） | 不结案；等待类原因留待下轮；确定结不掉且事件处于 AI 静默自治（`owner=ai`、`stage=monitoring`）时转人工 | `server/internal/closurereview/review.go:802-804`、`server/internal/closurereview/stall.go:35-70` |
 | 事务内指纹变化/并发改状态 | 放弃本次批准，保持事件现状 | `server/internal/closurereview/review.go:857-867` |
 
-审计动作：`incident_closure_ai_reviewed`（`server/internal/closurereview/review.go:921`），操作者 `system:closure-review`（`server/internal/closurereview/review.go:46`）；转人工写 `incident_closure_handoff`（`server/internal/closurereview/stall.go:69`），原因前缀 `review.HandoffPrefix`（`server/internal/review/review.go:25`），待复核事件按通知门槛进入日报（`server/internal/notify/daily.go:133`）。
+审计动作：`incident_closure_ai_reviewed`（`server/internal/closurereview/review.go:921`），操作者 `system:closure-review`（`server/internal/closurereview/review.go:46`）；转人工写 `incident_closure_handoff`（`server/internal/closurereview/stall.go:69`），原因前缀 `review.HandoffPrefix`（`server/internal/review/review.go:25`），待复核事件按通知门槛进入日报（`server/internal/notify/daily.go:136`）。
 
 > 注意：`handoff` 只改写 `owner=ai AND stage=monitoring` 的事件（`server/internal/closurereview/stall.go:59-62`）。对恶意事件，工作计划通常已是 `owner=human`、`stage=escalated`（`server/internal/incidentwork/work.go:90-94`），因此拒绝/等待时保持 `triaged` 原样、每轮继续重审；若 `suspicious` 低危事件仍是 `owner=ai`，contained 门禁未过而回落到 `verdictStall` 时会被转人工（`server/internal/closurereview/review.go:510`、`server/internal/closurereview/review.go:513-531`）。
 
