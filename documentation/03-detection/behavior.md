@@ -100,7 +100,7 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 
 ### 4.1 登录归属与命中条件
 
-- agent 把 sshd 认证成功日志里的用户、来源地址、公钥指纹（及 `key_type`、`auth_method`、审计会话号 `uid`）挂到该登录会话所有进程上，事件顶层写 `login_session`（`agent/src/collector/sshsession.rs:47`、`agent/src/collector/mod.rs:1007`）；进程、文件事件带登录归属（`agent/src/collector/mod.rs:1007`、`agent/src/collector/fswatch.rs:1504`），网络与 DNS 事件不带。出处按 journald 内核凭据核对，会话归属按 `/proc/<pid>/sessionid`，只支持 Linux 主机直接 SSH 登录；认不出就不标，告警照常（多告警而非漏告警）。
+- agent 把 sshd 认证成功日志里的用户、来源地址、公钥指纹（及 `key_type`、`auth_method`、审计会话号 `uid`）挂到该登录会话所有进程上，事件顶层写 `login_session`（`agent/src/collector/sshsession.rs:52`、`agent/src/collector/mod.rs:1007`）；进程、文件事件带登录归属（`agent/src/collector/mod.rs:1007`、`agent/src/collector/fswatch.rs:1525`），网络与 DNS 事件不带。出处按 journald 内核凭据核对，会话归属按 `/proc/<pid>/sessionid`，只支持 Linux 主机直接 SSH 登录；认不出就不标，告警照常（多告警而非漏告警）。
 - server 侧 `Session` 读取 `login_session.user/src_ip/key_fp/auth_method`，`src_ip` 与 `key_fp` 至少有一个（`server/internal/automation/automation.go:46`–`54`）。
 - 命中 `Source.Matches`（`server/internal/automation/automation.go:65`–`84`）：登记条件中非空项全部满足；`key_fingerprint`、`source_cidr` 至少有一个（只按用户名谁都能冒充）；来源地址解析不了（sshd 开 `UseDNS` 记成主机名）按不匹配。
 - `Of`（`server/internal/automation/automation.go:88`–`118`）：按资产所在组取未撤销且 `expires_at > 事件时间` 的条目，按 `created_at` 取最早一条命中，并累加 `matched_count`、更新 `last_matched_at`。**只对 agent 上报的事件调用**（`server/internal/ingest/processor.go` 与 UEBA 均有 `source=="agent"` 判断）；平台指令优先——`from.command != nil` 时不再查可信来源（`server/internal/ingest/processor.go:331`–`339`）。
@@ -167,10 +167,10 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 
 dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `nc -z 127.0.0.1 4822`、`timeout 3 bash -c '</dev/tcp/...'`），命中端口扫描、`/dev/tcp` 探测等规则。
 
-- agent 侧（Linux，`healthcheck_of`，`agent/src/collector/mod.rs:662`–`696`，父进程是否在容器外见 `parent_outside` 698–738）：只认 `runtime=="docker"`；命令行与容器 `Healthcheck.Test` 逐字相同且父进程在容器外，或健康检查进程的后代/原地 exec。`healthcheck_cmd` 还原 `CMD` 与 `CMD-SHELL`（默认 `/bin/sh -c`），`NONE` 或读不到配置返回空（`agent/src/collector/container.rs:310`–`332`）；结果缓存 60 秒（`agent/src/collector/container.rs:263`）、最多 4096 项（`agent/src/collector/container.rs:14`、`281`），docker 数据目录按 daemon.json → dockerd 参数 → `/var/lib/docker` 识别（`agent/src/collector/container.rs:207`）。非 Linux 不打标（`agent/src/collector/mod.rs:741`）。
+- agent 侧（Linux，`healthcheck_of`，`agent/src/collector/mod.rs:661`–`696`，父进程是否在容器外见 `parent_outside` 698–738）：只认 `runtime=="docker"`；命令行与容器 `Healthcheck.Test` 逐字相同且父进程在容器外，或健康检查进程的后代/原地 exec。`healthcheck_cmd` 还原 `CMD` 与 `CMD-SHELL`（默认 `/bin/sh -c`），`NONE` 或读不到配置返回空（`agent/src/collector/container.rs:310`–`332`）；结果缓存 60 秒（`agent/src/collector/container.rs:263`）、最多 4096 项（`agent/src/collector/container.rs:14`、`281`），docker 数据目录按 daemon.json → dockerd 参数 → `/var/lib/docker` 识别（`agent/src/collector/container.rs:207`）。非 Linux 不打标（`agent/src/collector/mod.rs:740`）。
 - 事件上 `container.healthcheck=true`（`agent/src/collector/registry.rs:29`–`37`）；server `automation.Healthcheck` 要求 `container.healthcheck==true` 且 `container.runtime=="docker"`（`server/internal/automation/automation.go:225`–`229`）。
 - 处理口径与可信来源完全相同：`alerts.healthcheck=true`、去重追加 `|healthcheck`、不进关联与研判、不计态势统计；高危例外（`automation.Watch`）标 `automation_watch=true` 照常进关联、研判与推送；UEBA 首次出现同样标注（`server/internal/ueba/engine.go:225`）；平台指令优先。只信 agent 上报的事件（processor 与 UEBA 都判 `source=="agent"`）；时序、爆破得手、心跳等合成告警不走这条路径。
-- 与周期折叠的交互：agent 周期行为折叠键含 `runtime:uid:healthcheck`（`agent/src/collector/periodic.rs:56`–`68`），折叠命令行中的长十六进制串（≥16）与纯数字（≥5）归一为 `#`（`agent/src/collector/periodic.rs:77`–`98`），使 docker 健康检查每次随机 runc/exec 命令行也能攒到阈值（10 分钟 20 次，`agent/src/collector/periodic.rs:21`–`23`）；汇总事件保留 `container.healthcheck`（`agent/src/collector/periodic.rs:186`）。平台指令拉起的进程从不折叠（`agent/src/collector/mod.rs:824`–`832`），折叠开关 `collapsePeriodic` 默认开启（`agent/src/collector/config.rs:41`）。
+- 与周期折叠的交互：agent 周期行为折叠键含 `runtime:uid:healthcheck`（`agent/src/collector/periodic.rs:56`–`68`），折叠命令行中的长十六进制串（≥16）与纯数字（≥5）归一为 `#`（`agent/src/collector/periodic.rs:77`–`98`），使 docker 健康检查每次随机 runc/exec 命令行也能攒到阈值（10 分钟 20 次，`agent/src/collector/periodic.rs:21`–`23`）；汇总事件保留 `container.healthcheck`（`agent/src/collector/periodic.rs:186`）。平台指令拉起的进程从不折叠（`agent/src/collector/mod.rs:823`–`832`），折叠开关 `collapsePeriodic` 默认开启（`agent/src/collector/config.rs:41`）。
 - 限制：旧 agent 不打标，server 照常告警；命令含未配置健康检查、配置缓存尚未落盘、父进程说不清时不标（认不出就照常告警）；Windows 与 podman/containerd 等非 docker runtime 不打标。
 
 ## 5. 平台指令触发的告警（`server/internal/cmdorigin`）
@@ -179,8 +179,8 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 
 ### 5.1 agent 打标
 
-- 执行指令时设置环境变量 `OPENXDR_COMMAND_ID=<cmd.id>`（`agent/src/respond/exec.rs:30`，常量 `agent/src/collector/mod.rs:113`）。进程采集只认 **agent 直接子进程**上的该变量（`command_env`，`agent/src/collector/mod.rs:565`；非 Linux 返回空，`agent/src/collector/mod.rs:587`），后代沿父进程注册表继承，`sh`/`bash` 未 exec 的子 shell 顺着未登记父进程向上追最多 4 层（`command_of`，`agent/src/collector/mod.rs:534`–`562`）。Windows 读不到别的进程环境变量，暂不打标。
-- 进程、文件、网络、DNS 事件带 `platform_command.uid`（`agent/src/collector/mod.rs:1004`、`agent/src/collector/fswatch.rs:1561`、`agent/src/collector/netwatch.rs:118`、`agent/src/collector/dnswatch.rs:701`）；退出事件沿用注册表记录。周期折叠不折平台指令进程（`agent/src/collector/mod.rs:824`–`832`）。
+- 执行指令时设置环境变量 `OPENXDR_COMMAND_ID=<cmd.id>`（`agent/src/respond/exec.rs:30`，常量 `agent/src/collector/mod.rs:113`）。进程采集只认 **agent 直接子进程**上的该变量（`command_env`，`agent/src/collector/mod.rs:564`；非 Linux 返回空，`agent/src/collector/mod.rs:586`），后代沿父进程注册表继承，`sh`/`bash` 未 exec 的子 shell 顺着未登记父进程向上追最多 4 层（`command_of`，`agent/src/collector/mod.rs:533`–`562`）。Windows 读不到别的进程环境变量，暂不打标。
+- 进程、文件、网络、DNS 事件带 `platform_command.uid`（`agent/src/collector/mod.rs:1004`、`agent/src/collector/fswatch.rs:1575`、`agent/src/collector/netwatch.rs:118`、`agent/src/collector/dnswatch.rs:701`）；退出事件沿用注册表记录。周期折叠不折平台指令进程（`agent/src/collector/mod.rs:823`–`832`）。
 
 ### 5.2 server 核对
 
