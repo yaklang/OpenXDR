@@ -146,6 +146,10 @@ func (e *Engine) reviewFacts(ctx context.Context, alerts []*ent.Alert, cited []s
 		return fmt.Sprintf("## 权威事实核对\n- 权威事实没有读到，候选结论引用的 %d 个事实编号都未核对\n", len(cited))
 	}
 	var notes []string
+	if scope.keyless > 0 {
+		notes = append(notes, fmt.Sprintf("明细里有 %d 条告警的登录没有公钥指纹（如口令登录），这类登录没有参与钥匙、通道与意图的核对："+
+			"下面没列出或没对上，不表示钥匙、通道与它无关，也不能据此当作授权", scope.keyless))
+	}
 	unmatched := e.checkCited(ctx, b, scope, cited, &notes)
 	if b.More {
 		notes = append(notes, "对得上的有效事实条数超过读取上限，其余没有读取")
@@ -156,7 +160,7 @@ func (e *Engine) reviewFacts(ctx context.Context, alerts []*ent.Alert, cited []s
 	}
 	other, dropped := fitFacts(unmatched, scope.hostnames, reviewFactsBudget/2)
 	if len(unmatched) > 0 {
-		notes = append(notes, fmt.Sprintf("候选结论引用、但与本事件的主机和登录身份对不上的事实 %d 条：%s", len(unmatched), refList(unmatched)))
+		notes = append(notes, fmt.Sprintf("候选结论引用、但没有与本事件的主机或带公钥指纹的登录对上的事实 %d 条：%s", len(unmatched), refList(unmatched)))
 	}
 	if len(dropped) > 0 {
 		notes = append(notes, fmt.Sprintf("其中因篇幅没有给出内容的 %d 条：%s", len(dropped), refList(dropped)))
@@ -167,7 +171,7 @@ func (e *Engine) reviewFacts(ctx context.Context, alerts []*ent.Alert, cited []s
 	}
 	sb.WriteString(facts.Render(&facts.Brief{Facts: kept, Intents: b.Intents}, scope.hostnames))
 	if len(other) > 0 {
-		sb.WriteString("## 对不上本事件的引用事实（真实存在，不能直接当作本事件的授权）\n")
+		sb.WriteString("## 没有与本事件对上的引用事实（真实存在，不能直接当作本事件的授权）\n")
 		for _, f := range other {
 			sb.WriteString(facts.Line(f, scope.hostnames))
 		}
@@ -224,7 +228,8 @@ func (e *Engine) checkCited(ctx context.Context, b *facts.Brief, scope factScope
 	return unmatched
 }
 
-// pickFacts 在篇幅内挑事实：一半额度只给直接对上登录或主机的，按原有相关顺序取，候选引用多少都挤不掉；其余篇幅引用的优先
+// pickFacts 在篇幅内挑事实：一半额度只给直接对上登录或主机的，按原有相关顺序取，候选引用多少都挤不掉；其余篇幅引用的优先。
+// 最相关的那条自己就超过一半时，额度放宽到刚好容下它
 func pickFacts(rows []*ent.Fact, hostnames map[uuid.UUID]string, cited []string) (kept, omitted []*ent.Fact) {
 	var direct, rest []*ent.Fact
 	for _, f := range rows {
@@ -234,7 +239,11 @@ func pickFacts(rows []*ent.Fact, hostnames map[uuid.UUID]string, cited []string)
 			rest = append(rest, f)
 		}
 	}
-	kept, over := fitFacts(direct, hostnames, reviewFactsBudget/2)
+	reserved := reviewFactsBudget / 2
+	if len(direct) > 0 {
+		reserved = min(max(reserved, len(facts.Line(direct[0], hostnames))), reviewFactsBudget)
+	}
+	kept, over := fitFacts(direct, hostnames, reserved)
 	left := reviewFactsBudget
 	for _, f := range kept {
 		left -= len(facts.Line(f, hostnames))

@@ -149,7 +149,7 @@ func TestReviewMaterialFacts(t *testing.T) {
 			t.Errorf("材料不应出现 %q", no)
 		}
 	}
-	mismatch := strings.Index(got, "## 对不上本事件的引用事实")
+	mismatch := strings.Index(got, "## 没有与本事件对上的引用事实")
 	if mismatch < 0 || strings.Index(got, "FAR_ROLE") < mismatch {
 		t.Error("别的主机的事实只能列在「对不上」一节")
 	}
@@ -216,6 +216,62 @@ func TestReviewMaterialReservesMatchingFacts(t *testing.T) {
 	}
 }
 
+// 最相关的一条自己就超过预留额时也要留住，总篇幅不变
+func TestReviewMaterialKeepsLongestHostFact(t *testing.T) {
+	ctx := t.Context()
+	f := newReviewFixture(t)
+	role := strings.Repeat("长", 1000)
+	f.db.Fact.Create().SetKind("asset_role").SetAssetID(f.host.ID).SetGroupID(f.group.ID).SetContent(role).SetCreatedBy("admin").ExecX(ctx)
+	var cited []string
+	for i := range 30 {
+		x := f.db.Fact.Create().SetKind("decision").SetSubject(fmt.Sprint("d", i)).SetGroupID(f.group.ID).
+			SetContent(strings.Repeat("被引用的决定", 20)).SetCreatedBy("admin").SaveX(ctx)
+		cited = append(cited, facts.Ref("F", x.ID))
+	}
+	f.alert(t, "agent", "10.0.0.9")
+	if got := f.material(t, strings.Join(cited, " ")); !strings.Contains(got, role) || !strings.Contains(got, "被引用的决定") {
+		t.Errorf("主机角色与放得下的引用都应保留")
+	}
+	alerts, err := f.e.sampleAlerts(ctx, 50, alert.IncidentIDEQ(f.inc.ID), representatives(f.inc.ID, uuid.Nil), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, scope := f.e.relatedFacts(ctx, alerts)
+	kept, omitted := pickFacts(b.Facts, scope.hostnames, cited)
+	size := 0
+	for _, x := range kept {
+		size += len(facts.Line(x, scope.hostnames))
+	}
+	if size > reviewFactsBudget || len(kept)+len(omitted) != 31 {
+		t.Errorf("事实共 %d 字节，列出 %d 条、省略 %d 条", size, len(kept), len(omitted))
+	}
+}
+
+// 不带指纹的登录不参与钥匙与通道的核对：不能当依据，也不能写成通道与它无关
+func TestReviewMaterialKeylessLogin(t *testing.T) {
+	const note = "明细里有 1 条告警的登录没有公钥指纹"
+	ctx := t.Context()
+	f := newReviewFixture(t)
+	channel := f.db.Fact.Create().SetKind("channel").SetSubject("10.0.0.0/24").SetContent("CHANNEL_FACT").SetCreatedBy("admin").SaveX(ctx)
+	raw := json.RawMessage(`{"process":{"cmd_line":"id"},"login_session":{"user":"ops","src_ip":"10.0.0.9","auth_method":"password"}}`)
+	ev := f.db.Event.Create().SetTs(f.now).SetClassUID(1007).SetSource("agent").SetAssetID(f.host.ID).SetRaw(raw).SaveX(ctx)
+	f.db.Alert.Create().SetTs(f.now).SetEventID(ev.ID).SetRuleID("r").SetSeverity(4).SetAssetID(f.host.ID).SetIncidentID(f.inc.ID).ExecX(ctx)
+	got := f.material(t, facts.Ref("F", channel.ID))
+	heading := strings.Index(got, "## 没有与本事件对上的引用事实")
+	if !strings.Contains(got, note) || !strings.Contains(got, "没有参与钥匙、通道与意图的核对") {
+		t.Errorf("应写明口令登录没有参与核对：%s", got)
+	}
+	if heading < 0 || strings.Index(got, "CHANNEL_FACT") < heading || strings.Contains(got, "对不上") {
+		t.Errorf("通道只能列在没有对上的一节，也不能断言对不上：%s", got)
+	}
+
+	f = newReviewFixture(t)
+	f.alert(t, "agent", "10.0.0.9")
+	if strings.Contains(f.material(t, "s"), "没有公钥指纹") {
+		t.Error("登录都带指纹时不应出现这条说明")
+	}
+}
+
 // 因条数上限没取到的引用，核对后按对得上算；核对个数有上限，没核对的要写明
 func TestReviewMaterialCitedBeyondLimit(t *testing.T) {
 	ctx := t.Context()
@@ -233,7 +289,7 @@ func TestReviewMaterialCitedBeyondLimit(t *testing.T) {
 		cited = append(cited, fmt.Sprintf("F-%08x", i))
 	}
 	got := f.material(t, strings.Join(cited, " "))
-	if !strings.Contains(got, "LATE_DECISION") || strings.Contains(got, "对不上的事实") {
+	if !strings.Contains(got, "LATE_DECISION") || strings.Contains(got, "登录对上的事实") {
 		t.Errorf("没赶上条数上限的引用应照常列出，不能写成对不上：%s", got)
 	}
 	if !strings.Contains(got, "另有 5 个未核对") {

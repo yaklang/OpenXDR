@@ -1289,6 +1289,7 @@ type factScope struct {
 	assets, groups []uuid.UUID
 	logins         []facts.Login
 	hostnames      map[uuid.UUID]string
+	keyless        int // 登录不带公钥指纹、因此没参与核对的告警数
 }
 
 // relatedFacts 自治总控的权威事实与覆盖本次登录的运维意图：这把钥匙是谁的、这次会话登记过要做什么。
@@ -1303,7 +1304,10 @@ func (e *Engine) relatedFacts(ctx context.Context, alerts []*ent.Alert) (*facts.
 		if !slices.Contains(scope.assets, *a.AssetID) {
 			scope.assets = append(scope.assets, *a.AssetID)
 		}
-		if l, ok := AgentLogin(a.Edges.Event); ok && l.KeyFP != "" {
+		// 钥匙、通道与意图只跟带公钥指纹的登录核对：口令登录不能靠来源地址当良性依据
+		if l, ok := AgentLogin(a.Edges.Event); ok && l.KeyFP == "" {
+			scope.keyless++
+		} else if ok {
 			scope.logins = append(scope.logins, facts.Login{KeyFP: l.KeyFP, SrcIP: l.SrcIP, AssetID: *a.AssetID, At: a.Edges.Event.Ts})
 		}
 	}
