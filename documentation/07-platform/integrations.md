@@ -192,9 +192,9 @@
 
 `POST /intents`（`server/internal/integration/intents.go:19`）复用 `facts.Register`，登记人固定为 `integration:<集成 ID>`：
 
-- 请求体 `{keyFingerprint, sourceAddr, assetIds, category, note, durationMinutes, startedAt}`（`server/internal/facts/facts.go:444`），上限 16 KiB（`server/internal/integration/intents.go:22`）。
-- 主机须属于集成授权组（`server/internal/integration/intents.go:26`–`:33`）；再经 `facts.CheckIntent`：1–20 台主机、类别在固定目录（`deploy/troubleshoot/migrate/inspect/test/maintenance/backup`）、时长 ≤4 小时、说明 ≤500 字、不能预登记未来（+1 分钟）、最多补登 2 小时前开始（`server/internal/facts/facts.go:177`–`:206`）。登记的 `keyFingerprint` 与 `sourceAddr` 须为事实库中登记在 `integration:<id>` 名下的钥匙/通道，否则 403 `ErrNotOwner`（`:204`）。
-- 错误映射：`facts.ErrInvalid` → 400 `invalid_request`；`ErrNotOwner` / `ErrForbiddenHost` → 403 `forbidden`；其余 → 503（`server/internal/integration/intents.go:35`–`:41`）。成功 201 `{id, ref, startsAt, expiresAt, late}`，写审计 `intent_registered` 并通过 `Notify` 推送"运维意图登记"（`server/internal/facts/facts.go:414`–`:438`）。
+- 请求体 `{keyFingerprint, sourceAddr, assetIds, category, note, durationMinutes, startedAt}`（`server/internal/facts/facts.go:511`），上限 16 KiB（`server/internal/integration/intents.go:22`）。
+- 主机须属于集成授权组（`server/internal/integration/intents.go:26`–`:33`）；再经 `facts.CheckIntent`：1–20 台主机、类别在固定目录（`deploy/troubleshoot/migrate/inspect/test/maintenance/backup`）、时长 ≤4 小时、说明 ≤500 字、不能预登记未来（+1 分钟）、最多补登 2 小时前开始（`server/internal/facts/facts.go:180`–`:206`）。登记的 `keyFingerprint` 与 `sourceAddr` 须为事实库中登记在 `integration:<id>` 名下的钥匙/通道，否则 403 `ErrNotOwner`（`:204`）。
+- 错误映射：`facts.ErrInvalid` → 400 `invalid_request`；`ErrNotOwner` / `ErrForbiddenHost` → 403 `forbidden`；其余 → 503（`server/internal/integration/intents.go:35`–`:41`）。成功 201 `{id, ref, startsAt, expiresAt, late}`，写审计 `intent_registered` 并通过 `Notify` 推送"运维意图登记"（`server/internal/facts/facts.go:481`–`:438`）。
 
 ## 6. 出站白名单与地址校验
 

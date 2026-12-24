@@ -34,7 +34,7 @@
 | 研判结论 | Verdict | `ai_verdict` JSON 中的 `verdict` 字段，取值仅 `malicious` / `suspicious` / `benign`，另含 `confidence`（0–100）、`summary` 等；校验失败按无效处理 | `server/internal/triage/engine.go:707`、`:759` |
 | 结论修订 | VerdictRevision | 每次研判/重研判/增强/追问修订追加一条递增 `revision_no` 的不可变快照，生成与上一版的变更摘要 | `server/internal/triage/revisions.go:38`、`server/ent/schema/verdictrevision.go:20` |
 | 证据完整度门控 | evidence gate | 研判出厂前用原生 Solaris `CompletionGate` 零污染核验依据，失败按 Fail-Closed 降级为 `suspicious`；开关 `TRIAGE_COMPLETION_GATE` 默认 `true` | `server/internal/triage/settle_gate.go:53`、`server/main.go:925` |
-| 对抗复核 | adversarial check | 高影响结论在全新干净上下文中由独立复核员复核，不确认即降级为 `suspicious`；开关 `TRIAGE_ADVERSARIAL_CHECK` 默认 `true` | `server/internal/triage/adversarial.go:55`、`:114`、`server/main.go:927` |
+| 对抗复核 | adversarial check | 高影响结论在全新干净上下文中由独立复核员复核，不确认即降级为 `suspicious`；开关 `TRIAGE_ADVERSARIAL_CHECK` 默认 `true` | `server/internal/triage/adversarial.go:56`、`:114`、`server/main.go:927` |
 | 人工锁定 / 人工接管 | ManualLock / manual takeover | 人工接管或锁定的事件禁止 AI 自动结案与自动修订，Copilot 追问也只读；新证据可重开 | `server/internal/closurereview/review.go:1047`，[closure.md](../03-detection/closure.md) |
 | 复核口径 | review | "需要人看"的统一谓词：未结案 `open` / `triaged`、良性、可疑、高危（严重度 ≥4）、缺主机事实兜底、待重研判（`evidence_at > triaged_at`） | `server/internal/review/review.go:19`、`:28`、`:31`、`:59`、`server/internal/review/retriage.go:28` |
 | 自动结案 / 结案 | closure | 将 incident 置终态 `closed`（属实已处置）/ `authorized`（授权活动）/ `false_positive`（误报或良性），记录 `resolved_by`、`resolution_source` 与说明 | `server/ent/schema/incident.go:15`、`:35`、[closure.md](../03-detection/closure.md) |
@@ -68,8 +68,8 @@
 | Copilot / Orchestrator | Orchestrator Copilot | 控制台主入口的交互式助手，由 `xdr-copilot-orchestrator` / `xdr-chat-assistant` 配置运行，可调度研判/深度增强会话并执行工具 | `server/internal/agentchat/solaris.go:32`、`server/internal/airuntime/telemetry.go:723`，[copilot.md](../04-ai/copilot.md) |
 | 会话 | session | 一次持久化 AI 对话（`agent_sessions` 及消息、产物、绑定）；跨节点由 `SessionNodeRouter` 路由 | `server/internal/airuntime/session_router.go:49`、`server/ent/schema/agentsession.go:19`，[copilot.md](../04-ai/copilot.md) |
 | L1' / L2 / L3 技能 | policy / skill | L1' 是组织与组级防御策略（`ai_policies`）；L2 是领域排查 Skill、L3 为更深层 Skill（`ai_skills`），经 NATS 热同步到各节点 | `server/internal/aiskills/manager.go:28`、`server/internal/aiskills/defaults.go:4`、`:32`，[runtime.md](../04-ai/runtime.md) |
-| 权威事实 | fact | 管理员录入或平台记录的归属/授权/角色等事实（`facts` 表，`kind` 为 `key` / `channel` / `asset_role` / `decision` / `change`），模型只能引用 | `server/internal/facts/facts.go:29`、`server/ent/schema/fact.go:21`，[autonomy-controller.md](../04-ai/autonomy-controller.md) |
-| 运维意图 | intent | 解释同一登录身份在登记主机与时间窗内行为的授权说明，不放行高危类别 | `server/ent/schema/intent.go:15`、`server/internal/facts/facts.go:32` |
+| 权威事实 | fact | 管理员录入或平台记录的归属/授权/角色等事实（`facts` 表，`kind` 为 `key` / `channel` / `asset_role` / `decision` / `change`），模型只能引用 | `server/internal/facts/facts.go:32`、`server/ent/schema/fact.go:21`，[autonomy-controller.md](../04-ai/autonomy-controller.md) |
+| 运维意图 | intent | 解释同一登录身份在登记主机与时间窗内行为的授权说明，不放行高危类别 | `server/ent/schema/intent.go:15`、`server/internal/facts/facts.go:35` |
 | 常设规矩 | standing rule | 绑定待办与资产的自动化规矩，三档执行 `auto` / `propose` / `human`，连续出错自动降级为 `propose` | `server/internal/standingrules/catalog.go:36`、`:60`、`:199`、`server/internal/standingrules/runner.go:85` |
 | 提问协议 | questions | 子 Agent 与结案审计遇到归属/授权/策略问题先确定性查事实，答不了合并成待答问题交管理员，答案写回事实或规矩 | `server/internal/questions/questions.go:1`、`server/ent/schema/question.go:44`，[autonomy-controller.md](../04-ai/autonomy-controller.md) |
 | 运维待办 | finding | AI 登记与复查的运维问题（`findings` 表），人工可标记 `resolved` / `ignored`（须写原因），忽略后 AI 不再登记 | `server/internal/findings/findings.go:18`、`server/ent/schema/finding.go:29`，[copilot.md](../04-ai/copilot.md) |

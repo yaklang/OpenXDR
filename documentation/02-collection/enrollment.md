@@ -215,7 +215,7 @@ agent 侧（仅 Linux、需 root，否则上报能力 `unavailable`）覆盖：`
 
 ### 4.3 认领、登录交叉比对与移除审批
 
-- **认领**：`POST /api/ssh-keys/claim` 仅平台管理员；写 `facts` 表 `kind=key`（`subject` 为指纹、`source=human`、`holder`、`shared`、`content` 含所在机器与用途），可按资产/组/全局限定范围与 0–3650 天有效期；同范围已有生效 key 事实则 409；`ValidateFact` 要求 `subject` 以 `SHA256:` 开头（`server/internal/api/sshkeys.go:58-175`、`server/internal/facts/facts.go:52-63`）。
+- **认领**：`POST /api/ssh-keys/claim` 仅平台管理员；写 `facts` 表 `kind=key`（`subject` 为指纹、`source=human`、`holder`、`shared`、`content` 含所在机器与用途），可按资产/组/全局限定范围与 0–3650 天有效期；同范围已有生效 key 事实则 409；`ValidateFact` 要求 `subject` 以 `SHA256:` 开头（`server/internal/api/sshkeys.go:58-175`、`server/internal/facts/facts.go:55-66`）。
 - **匹配优先级**：单资产 > 资产组 > 全局；可见域内任一共享事实即按共享对待（`server/internal/sshkeys/sshkeys.go:1010-1060`）。
 - **登录交叉比对**：ingest 收到 agent 3002 登录事件且带 `login_session.key_fp` 时推进 `last_login_at/ip`（单调不倒退）；首次建基线从 `ssh_logins` 回填（`server/internal/sshkeys/sshkeys.go:102-127`、`server/internal/ingest/processor.go:273-283`）。超过 `IdleWindow = 90 天` 无登录标 `idle`，否则 `active`（`server/internal/sshkeys/sshkeys.go:43-44`、`:915-918`）。
 - **移除提议**：`POST /api/ssh-keys/{id}/propose-removal` 要求资产已归组且操作者是组 admin；`EnsureRemovalProposal` 复用仍有效（pending 且未过期）的审批，否则以 `commandgate.Gate.Propose` 创建异步提议：超时 30000 ms、`ProposalTTL = 72 小时`、不阻塞会话、**从不自动删除**（`server/internal/api/sshkeys.go:177-212`、`server/internal/sshkeys/sshkeys.go:45-46`、`:737-775`、`server/internal/commandgate/gate.go:380-427`）。
