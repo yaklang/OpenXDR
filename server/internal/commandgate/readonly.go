@@ -22,8 +22,8 @@ func ReadOnlyForOS(osName, cmd string) bool {
 
 // readOnly nested 表示 cmd 是命令替换里的命令：外层给变量赋的值看不到，没赋值的变量不能当空串
 func readOnly(cmd string, nested bool) bool {
-	segments, ok := split(cmd)
-	if !ok || len(segments) == 0 {
+	segments, subs, ok := split(cmd)
+	if !ok || len(segments) == 0 || !syntaxAgrees(cmd, segments, subs) {
 		return false
 	}
 	vars := collectVars(cmd, segments, nested)
@@ -40,7 +40,14 @@ func readOnly(cmd string, nested bool) bool {
 			return false
 		}
 		if program == "" {
+			// $(<文件) 与循环的输入重定向一样是在读文件内容
+			if seg.input && (segmentMentionsSecret(seg, true) || segmentUnsafeDynamicSecret(program, seg, vars)) {
+				return false
+			}
 			continue
+		}
+		if !builtinSafe(program, args, seg.wordMetas[len(seg.words)-len(args):], vars) {
+			return false
 		}
 		if !metadataOnly[program] && (strict || segmentMentionsSecret(seg, false) || segmentUnsafeDynamicSecret(program, seg, vars)) {
 			return false
@@ -105,6 +112,7 @@ type wordMeta struct {
 	dynamic         bool // 词内包含未转义的变量展开（$...）或命令替换（$(...)）
 	unquotedDynamic bool // 动态展开出现在双引号之外，shell 会对展开结果做分词与路径名展开
 	glob            bool // 引号外包含通配符（* / ? / [ / {），shell 会做路径名或花括号展开
+	pos             int  // 词在命令里的起始位置
 }
 
 // segment 一个命令段：去掉引号后的词、输入重定向目标、含未转义变量展开的词、引号外含通配符的词、
@@ -181,10 +189,10 @@ func looksLikeSensitiveDynamic(w string) bool {
 	return strings.HasPrefix(lower, "/*") || strings.HasPrefix(lower, "/?") || strings.HasPrefix(lower, "/[")
 }
 
-// segmentUnsafeDynamicSecret 变量与通配展开后可能读到密钥。读内容的程序按展开结果精确判定：恰好是一个变量的词
+// segmentUnsafeDynamicSecret 变量与通配展开后可能读到密钥。读内容的程序和带输入重定向的段（read、循环）按展开结果精确判定：恰好是一个变量的词
 // 按它可能的取值判定，认不出取值的变量不收，通配词按 globMayReadSecret；其余程序（du、find 只看元数据或名字）沿用按字面猜
 func segmentUnsafeDynamicSecret(program string, seg segment, vars shellVars) bool {
-	if !fileReaders[program] {
+	if !fileReaders[program] && !seg.input {
 		return slices.ContainsFunc(seg.varWords, looksLikeSensitiveDynamic) || slices.ContainsFunc(seg.globWords, looksLikeSensitiveDynamic)
 	}
 	for _, w := range seg.varWords {
@@ -246,6 +254,7 @@ type shellVars struct {
 
 var (
 	simpleVar   = regexp.MustCompile(`^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})$`)
+	plainVar    = regexp.MustCompile(`\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})`)
 	simpleBrace = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 	localName   = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 )
@@ -267,7 +276,7 @@ func collectVars(cmd string, segments []segment, nested bool) shellVars {
 func (v *shellVars) collect(words []string) {
 	for len(words) > 0 {
 		switch w := words[0]; {
-		case slices.Contains([]string{"!", "if", "then", "else", "elif", "do", "while", "until", "time"}, w):
+		case slices.Contains(leadKeywords, w):
 			words = words[1:]
 		case w == "for":
 			if len(words) >= 3 && words[2] == "in" {
@@ -284,6 +293,10 @@ func (v *shellVars) collect(words []string) {
 			v.unknown["REPLY"] = true
 			for _, a := range words[1:] {
 				v.unknown[a] = true
+				// 数组名可以并在选项后面（-ao），认不出赋给了谁
+				if o, name, ok := strings.Cut(a, "a"); ok && strings.HasPrefix(o, "-") && name != "" {
+					v.off = true
+				}
 			}
 			return
 		default:
@@ -296,7 +309,8 @@ func (v *shellVars) collect(words []string) {
 
 func (v *shellVars) assign(name string, values []string) {
 	for _, value := range values {
-		if strings.Contains(value, "$") {
+		// for 列表里以通配开头的词可能展开成 - 开头的文件名，被当成选项
+		if strings.Contains(value, "$") || value != "" && strings.ContainsRune("*?[{", rune(value[0])) || strings.HasPrefix(value, "-") && strings.ContainsAny(value, "*?[{") {
 			v.unknown[name] = true
 		}
 	}
@@ -318,6 +332,17 @@ func (v shellVars) lookup(w string) ([]string, bool) {
 		return values, true
 	}
 	return []string{""}, !v.nested && localName.MatchString(name)
+}
+
+// singleWord 不加引号的词展开后还是一个词：里面的变量取值都已知，且不含空白与通配
+func (v shellVars) singleWord(w string) bool {
+	rest := plainVar.ReplaceAllStringFunc(w, func(name string) string {
+		if values, ok := v.lookup(name); ok && !slices.ContainsFunc(values, func(s string) bool { return strings.ContainsAny(s, " \t\n*?[{") }) {
+			return ""
+		}
+		return "$"
+	})
+	return !strings.Contains(rest, "$")
 }
 
 // maxExpandedCombos 变量笛卡尔展开的组合数上限，超过一律拒绝（交给人审批）。
@@ -469,11 +494,13 @@ var metadataOnly = map[string]bool{"ls": true, "stat": true, "test": true, "[": 
 
 // split 按 shell 规则切成命令段，每段是去掉引号后的词。遇到命令替换、进程替换、heredoc、
 // 后台运行、子 shell 括号，或写到 /dev/null 以外的重定向，直接判为非只读。
-func split(cmd string) ([]segment, bool) {
+// 第二个返回值是判过只读的命令替换原文。切分结果由 syntaxAgrees 核对
+func split(cmd string) ([]segment, map[string]bool, bool) {
 	var segments []segment
+	subs := map[string]bool{}
 	var words, inputs, varWords, globWords []string
 	var wordMetas []wordMeta
-	start, redirected, dynamic := 0, false, false
+	start, wordStart, redirected, dynamic := 0, 0, false, false
 	var word strings.Builder
 	inWord, input, wordVar, wordGlob, wordDynamic, wordUnquotedDynamic := false, false, false, false, false, false
 	flushWord := func() {
@@ -484,7 +511,7 @@ func split(cmd string) ([]segment, bool) {
 				inputs = append(inputs, w)
 			} else {
 				words = append(words, w)
-				wordMetas = append(wordMetas, wordMeta{dynamic: wordDynamic, unquotedDynamic: wordUnquotedDynamic, glob: wordGlob})
+				wordMetas = append(wordMetas, wordMeta{dynamic: wordDynamic, unquotedDynamic: wordUnquotedDynamic, glob: wordGlob, pos: wordStart})
 			}
 			if wordVar {
 				varWords = append(varWords, w)
@@ -511,11 +538,14 @@ func split(cmd string) ([]segment, bool) {
 	}
 	for i := 0; i < len(cmd); i++ {
 		c := cmd[i]
+		if !inWord {
+			wordStart = i
+		}
 		switch {
 		case c == '\'':
 			end := strings.IndexByte(cmd[i+1:], '\'')
 			if end < 0 {
-				return nil, false
+				return nil, nil, false
 			}
 			word.WriteString(cmd[i+1 : i+1+end])
 			inWord = true
@@ -525,15 +555,17 @@ func split(cmd string) ([]segment, bool) {
 			for ; j < len(cmd) && cmd[j] != '"'; j++ {
 				switch cmd[j] {
 				case '`':
-					return nil, false
+					return nil, nil, false
 				case '$':
 					dynamic = true
 					wordDynamic = true
 					if j+1 < len(cmd) && cmd[j+1] == '(' {
 						end, ok := substitution(cmd, j)
 						if !ok {
-							return nil, false
+							return nil, nil, false
 						}
+						subs[cmd[j+2:end]] = true
+						wordVar = true
 						word.WriteString(cmd[j : end+1])
 						j = end
 					} else {
@@ -556,14 +588,14 @@ func split(cmd string) ([]segment, bool) {
 						}
 						j++
 					} else {
-						return nil, false
+						return nil, nil, false
 					}
 				default:
 					word.WriteByte(cmd[j])
 				}
 			}
 			if j >= len(cmd) {
-				return nil, false
+				return nil, nil, false
 			}
 			inWord = true
 			i = j
@@ -580,18 +612,20 @@ func split(cmd string) ([]segment, bool) {
 				i++
 			}
 		case c == '`', c == '(', c == ')', c == '{' && !inWord, c == '}' && !inWord:
-			return nil, false
+			return nil, nil, false
 		case c == '$' && i+1 < len(cmd) && cmd[i+1] == '\'':
-			return nil, false
+			return nil, nil, false
 		case c == '$' && i+1 < len(cmd) && cmd[i+1] == '(':
 			// 命令替换：里面的命令同样要只读，整段原样留在词里（拿它当程序名照样不认）
 			end, ok := substitution(cmd, i)
 			if !ok {
-				return nil, false
+				return nil, nil, false
 			}
 			dynamic = true
 			wordDynamic = true
 			wordUnquotedDynamic = true
+			subs[cmd[i+2:end]] = true
+			wordVar = true
 			word.WriteString(cmd[i : end+1])
 			inWord = true
 			i = end
@@ -608,7 +642,7 @@ func split(cmd string) ([]segment, bool) {
 			flushSegment(i)
 		case c == '|':
 			if i+1 < len(cmd) && cmd[i+1] == '&' {
-				return nil, false
+				return nil, nil, false
 			}
 			end := i
 			if i+1 < len(cmd) && cmd[i+1] == '|' {
@@ -625,11 +659,11 @@ func split(cmd string) ([]segment, bool) {
 				flushWord()
 				n, ok := redirect(cmd, i+1)
 				if !ok {
-					return nil, false
+					return nil, nil, false
 				}
 				i = n
 			default:
-				return nil, false // 后台运行
+				return nil, nil, false // 后台运行
 			}
 		case c == '>':
 			// 2>/dev/null 里的 2 是文件描述符，不是参数
@@ -640,12 +674,12 @@ func split(cmd string) ([]segment, bool) {
 			flushWord()
 			n, ok := redirect(cmd, i)
 			if !ok {
-				return nil, false
+				return nil, nil, false
 			}
 			i = n
 		case c == '<':
 			if i+1 < len(cmd) && (cmd[i+1] == '<' || cmd[i+1] == '(') {
-				return nil, false
+				return nil, nil, false
 			}
 			flushWord()
 			input, redirected = true, true // 输入重定向只是读文件；文件名留在 inputs 与段原文里，提到密钥路径照样拦
@@ -665,7 +699,7 @@ func split(cmd string) ([]segment, bool) {
 		}
 	}
 	flushSegment(len(cmd))
-	return segments, true
+	return segments, subs, true
 }
 
 // substitution 找到从 cmd[i]（'$('）开始的命令替换的右括号，里面的命令递归判定只读；$(( 算术展开不认
@@ -736,29 +770,155 @@ func redirect(cmd string, i int) (int, bool) {
 	return end - 1, true
 }
 
-// command 去掉段首的 shell 关键字与变量赋值，返回程序名与参数；程序名为空表示这段没有命令（for 头、done、赋值）
+// harmlessEnv 允许放在命令前面的环境变量及取值：只影响语言、时区与列宽，不改变执行什么程序、加载什么代码、读写哪里。
+// 其余一律不认：程序会读哪些环境变量列不完，只能用允许名单。取值里不许有变量，TZ 是路径时会去读那个文件，也不认
+var harmlessEnv = regexp.MustCompile(`^(?:(?:LANG|LC_[A-Z]+)=[A-Za-z0-9_.@-]*|(?:COLUMNS|LINES)=[0-9]*|TZ=(?:[A-Za-z0-9_+<>,-][A-Za-z0-9_+<>,:/-]*)?)$`)
+
+// localeEnv 多半已被导出，单独一句的赋值也按 harmlessEnv 看取值
+var localeEnv = regexp.MustCompile(`^(?:LANG|LC_[A-Z]+|TZ)$`)
+
+// riskyName 不看取值就不能放行的赋值：展开赋值、for、read、printf -v 都给不出确定的取值，语言与时区也不许
+func riskyName(name string) bool {
+	return riskyEnv.MatchString(name) || localeEnv.MatchString(name)
+}
+
+// riskyEnv 不许赋值的变量名。单独一句的赋值只影响本 shell 和已经导出的变量，脚本里的普通变量名（last、P、NEW、LOG_PATH）照常可用，
+// 所以这里用拒绝名单：shell 自己会用的，以及常见程序拿来找程序、加载代码、定位配置或改连接目标的。
+// USER、TMP、LINES 这类脚本常拿来当普通变量、又不影响上述行为的不列；没列到的冷门变量只有恰好已被 agent 导出才起作用
+var riskyEnv = regexp.MustCompile(`^(?:` + strings.Join([]string{
+	// shell 与程序查找
+	`PATH|HOME|SHELL|IFS|ENV|CDPATH|PWD|OLDPWD|SHELLOPTS|BASHOPTS|BASH_\w+|POSIXLY_CORRECT|TMPDIR|PS4|EXECIGNORE|GLOBIGNORE`,
+	// 动态链接、C 库与解释器加载代码的位置
+	`LD_\w+|GCONV_PATH|LOCPATH|NLSPATH|TZDIR|MALLOC_\w+|GLIBC_\w+|GETCONF_DIR|HOSTALIASES|RES_OPTIONS|LOCALDOMAIN`,
+	`PERL\w*|PYTHON\w*|RUBY\w*|AWKPATH|AWKLIBPATH|OPENSSL_\w+|SSL_\w+|SSLKEYLOGFILE|XTABLES_\w+|IP6?TABLES_\w+`,
+	// 会被拉起的分页器与编辑器
+	`\w*PAGER\w*|LESS\w*|EDITOR|VISUAL|BROWSER`,
+	// 配置、数据与连接位置
+	`KUBE\w*|DOCKER_\w+|XDG_\w+|SYSTEMD_\w+|DBUS_\w+|CURL_\w+|DPKG_\w+|APT_CONFIG|RPM_\w+|ZPOOL_\w+|ZFS_\w+|GREP_OPTIONS|MAGIC|TERMINFO\w*`,
+	`LIBMOUNT_\w+|BLKID_\w+|PROC_ROOT|PROC_NET_\w+|(?i:\w+_proxy)`,
+}, "|") + `)$`)
+
+// testOperandsSafe test 的 -v、-R 在 sh 是 bash 时会对操作数求值：可能是这两个选项的词，后面只许跟不带下标的字面词
+func testOperandsSafe(args []string, metas []wordMeta, vars shellVars) bool {
+	evaluates := func(w string) bool { return w == "-v" || w == "-R" }
+	for i, a := range args {
+		m := metas[i]
+		if numericParam.MatchString(a) {
+			continue
+		}
+		if m.glob && !strings.HasPrefix(a, "/") && !strings.HasPrefix(a, "./") {
+			return false
+		}
+		option := evaluates(a)
+		if m.dynamic {
+			// 不加引号会切成多个词，选项和操作数可能都来自同一个变量
+			if m.unquotedDynamic && !vars.singleWord(a) {
+				return false
+			}
+			values, known := vars.lookup(a)
+			option = known && slices.ContainsFunc(values, evaluates) || !known && (a[0] == '$' || a[0] == '-')
+		}
+		if option && i+1 < len(args) && (metas[i+1].dynamic || strings.Contains(args[i+1], "[")) {
+			return false
+		}
+	}
+	return true
+}
+
+// numericParam 取值只会是数字的特殊参数
+var numericParam = regexp.MustCompile(`^\$(?:[?#$!]|\{[?#$!]\})$`)
+
+// builtinSafe 参数会被求值或拿去赋值的内置命令：test 见 testOperandsSafe；
+// read 与 printf -v 给变量赋值，变量名口径同单独一句的赋值，名字认不准的不放行
+func builtinSafe(program string, args []string, metas []wordMeta, vars shellVars) bool {
+	switch program {
+	case "test", "[":
+		return testOperandsSafe(args, metas, vars)
+	case "read":
+		// 名字可以并在短选项后面（-aPATH）；数组下标、通配与变量都可能另有所指
+		return !slices.ContainsFunc(args, func(a string) bool {
+			return strings.ContainsAny(a, "$[*?{") || riskyName(strings.TrimLeft(a, "-")) || strings.HasPrefix(a, "-") && riskySuffix(a)
+		})
+	case "printf":
+		// 选项只在格式串之前，-v 可以重复，以最后一个为准
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			if name, ok := strings.CutPrefix(a, "-v"); ok {
+				if name == "" {
+					if i++; i >= len(args) {
+						return false
+					}
+					name = args[i]
+				}
+				if !assignable.MatchString(name) || riskyName(name) {
+					return false
+				}
+				continue
+			}
+			// 格式串以变量或通配开头、或是带变量的选项，展开后可能就是 -v：取值已知且不像选项的才认
+			if !metas[i].dynamic && !metas[i].glob || !strings.ContainsRune("$-*?[{", rune(a[0])) {
+				return true
+			}
+			values, ok := vars.lookup(a)
+			return ok && !slices.ContainsFunc(values, func(v string) bool {
+				v = strings.TrimSpace(v)
+				return v == "" || v[0] == '-'
+			})
+		}
+	}
+	return true
+}
+
+func riskySuffix(a string) bool {
+	for i := range a {
+		if riskyName(a[i:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// commandLookup command 只有第一个参数是 -v / -V 才是查程序在哪，否则就是执行后面的命令，-v 归那条命令
+func commandLookup(args []string) bool {
+	return len(args) > 0 && (args[0] == "-v" || args[0] == "-V") && onlyFlagPrefix("-v", "-V")(args)
+}
+
+// command 去掉段首的 shell 关键字与变量赋值，返回程序名与参数；程序名为空表示这段没有命令（for 头、done、赋值）。
+// 命令前的赋值会传给那个程序，只认 harmlessEnv；单独一句的赋值与 for 变量不许是 riskyEnv
 func command(words []string) (string, []string, bool) {
+	var assigns []string
 	for len(words) > 0 {
-		switch words[0] {
-		case "!", "if", "then", "else", "elif", "do", "while", "until", "time":
+		if slices.Contains(leadKeywords, words[0]) {
 			words = words[1:]
 			continue
+		}
+		switch words[0] {
 		case "done", "fi":
 			return "", nil, len(words) == 1
 		case "for":
 			// for 变量 in 列表：列表只是数据
-			return "", nil, len(words) >= 2 && assignable.MatchString(words[1]) && (len(words) == 2 || words[2] == "in")
+			return "", nil, len(words) >= 2 && assignable.MatchString(words[1]) && !riskyName(words[1]) && (len(words) == 2 || words[2] == "in")
 		}
 		if assignment.MatchString(words[0]) {
+			assigns = append(assigns, words[0])
 			words = words[1:]
 			continue
 		}
 		break
 	}
 	if len(words) == 0 {
-		return "", nil, true
+		return "", nil, !slices.ContainsFunc(assigns, func(a string) bool {
+			name, _, _ := strings.Cut(a, "=")
+			return riskyEnv.MatchString(name) || localeEnv.MatchString(name) && !harmlessEnv.MatchString(a)
+		})
 	}
 	program := words[0]
+	if slices.ContainsFunc(assigns, func(a string) bool {
+		// IFS= read 是逐行读的固定写法，只影响这一次 read 怎么切词
+		return !harmlessEnv.MatchString(a) && !(program == "read" && strings.HasPrefix(a, "IFS="))
+	}) {
+		return "", nil, false
+	}
 	for _, dir := range []string{"/usr/local/sbin/", "/usr/local/bin/", "/usr/sbin/", "/usr/bin/", "/sbin/", "/bin/"} {
 		if strings.HasPrefix(program, dir) {
 			program = strings.TrimPrefix(program, dir)
@@ -783,7 +943,7 @@ var readOnlyPrograms = map[string]func(args []string) bool{
 	"cat": nil, "tac": nil, "head": nil, "tail": nil, "grep": grepRead, "egrep": grepRead, "fgrep": grepRead, "zgrep": grepRead, "zcat": nil,
 	"wc": nil, "cut": nil, "tr": nil, "column": nil, "nl": nil, "comm": nil, "paste": nil, "rev": nil, "strings": nil,
 	"cmp": nil, "diff": diffRead, "md5sum": nil, "sha1sum": nil, "sha256sum": nil, "jq": nil, "basename": nil, "dirname": nil,
-	"readlink": nil, "realpath": nil, "ls": nil, "stat": nil, "file": noArgPrefix("-C", "--compile"), "du": nil, "df": nil, "free": nil,
+	"readlink": nil, "realpath": nil, "ls": nil, "stat": nil, "file": noArgPrefix("-C", "--compile"), "du": noArgPrefix("--files0-from"), "df": nil, "free": nil,
 	"uptime": nil, "uname": nil, "nproc": nil, "id": nil, "whoami": nil, "who": nil, "w": nil, "groups": nil,
 	"last": nil, "lastb": nil, "lastlog": noArgPrefix("-C", "-S", "--clear", "--set"), "getent": getentRead, "ps": nil, "pgrep": nil, "pidof": nil, "pstree": nil,
 	"ss": ssRead, "netstat": nil, "lsof": lsofRead, "lsblk": nil, "findmnt": nil, "lscpu": nil, "lspci": nil, "lsusb": nil,
@@ -844,7 +1004,7 @@ var readOnlyPrograms = map[string]func(args []string) bool{
 	"perccli64":  raidShow,
 	"arcconf":    arcconfGet,
 	"swapon":     swaponShow,
-	"command":    onlyFlagPrefix("-v", "-V"), // command 不带 -v 就是执行后面的命令
+	"command":    commandLookup,
 	"loginctl":   subcommand(true, []string{"--no-pager", "--no-legend", "--all", "-a", "--full", "-l"}, "list-sessions", "list-users", "list-seats", "show-session", "show-user", "session-status", "user-status"),
 }
 
