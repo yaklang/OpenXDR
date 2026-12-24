@@ -592,7 +592,8 @@ func TestReadOnlyRejectsSyntaxMismatch(t *testing.T) {
 		// dash 把 &> 拆成后台运行加重定向
 		`ls &>/dev/null rm x`, `ls &>>/dev/null rm x`, `&>/dev/null rm x`, `if ls &>/dev/null rm x; then ls; fi`,
 		// 命令替换与输入重定向读出密钥文件
-		`echo $(</etc/shadow)`, `x=$(</etc/shadow); echo "$x"`, `cat "$(echo /etc/sha)dow"`, `f=$(ls /x); while read -r l; do echo "$l"; done < "$f"`, `PS4=x; ls`,
+		`echo $(</etc/shadow)`, `x=$(</etc/shadow); echo "$x"`, `cat "$(echo /etc/sha)dow"`, `a=/etc/sha; b=dow; read -r l < "$a$b"; echo "$l"`, `f=$(ls /x); read -r l < "$f"; echo "$l"`,
+		`a=/etc/sha; b=dow; du --files0-from="$a$b"`, `du --files0 /x`, `f=$(ls /x); while read -r l; do echo "$l"; done < "$f"`, `PS4=x; ls`,
 	} {
 		if ReadOnly(cmd) {
 			t.Errorf("不应判为只读：%s", cmd)
@@ -603,7 +604,7 @@ func TestReadOnlyRejectsSyntaxMismatch(t *testing.T) {
 		"ls \\\n  -l /tmp", `! grep -q x /etc/hosts && echo "a 'b' \"c\""`, `echo "$(basename "$(readlink -f /proc/1/exe)")"`,
 		"for d in /var/log /tmp; do\n  du -sh \"$d\" 2>/dev/null\ndone | sort -h | tail -n 5", `ls /x >/dev/null 2>&1 || echo "no: $?"`,
 		`for f in /var/log/*.log; do tail -n 1 "$f"; done`, `echo "${x:-none}" "${x%/*}"`, `TZ=UTC; date`, `LANG=C; ls`,
-		`command -v zpool &>/dev/null && echo yes`, `ls /x &>/dev/null; echo $?`, `if ls /x &>/dev/null 2>&1; then echo y; fi`, `echo "$(</proc/uptime)"`,
+		`command -v zpool &>/dev/null && echo yes`, `ls /x &>/dev/null; echo $?`, `if ls /x &>/dev/null 2>&1; then echo y; fi`, `echo "$(</proc/uptime)"`, `read -r l < /proc/uptime; echo "$l"`, `f=/proc/uptime; read -r l < "$f"; echo "$l"`,
 	} {
 		if !ReadOnly(cmd) {
 			t.Errorf("应判为只读：%s", cmd)

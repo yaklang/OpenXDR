@@ -41,7 +41,7 @@ func readOnly(cmd string, nested bool) bool {
 		}
 		if program == "" {
 			// $(<文件) 与循环的输入重定向一样是在读文件内容
-			if seg.input && (segmentMentionsSecret(seg, true) || segmentUnsafeDynamicSecret("cat", seg, vars)) {
+			if seg.input && (segmentMentionsSecret(seg, true) || segmentUnsafeDynamicSecret(program, seg, vars)) {
 				return false
 			}
 			continue
@@ -189,10 +189,10 @@ func looksLikeSensitiveDynamic(w string) bool {
 	return strings.HasPrefix(lower, "/*") || strings.HasPrefix(lower, "/?") || strings.HasPrefix(lower, "/[")
 }
 
-// segmentUnsafeDynamicSecret 变量与通配展开后可能读到密钥。读内容的程序按展开结果精确判定：恰好是一个变量的词
+// segmentUnsafeDynamicSecret 变量与通配展开后可能读到密钥。读内容的程序和带输入重定向的段（read、循环）按展开结果精确判定：恰好是一个变量的词
 // 按它可能的取值判定，认不出取值的变量不收，通配词按 globMayReadSecret；其余程序（du、find 只看元数据或名字）沿用按字面猜
 func segmentUnsafeDynamicSecret(program string, seg segment, vars shellVars) bool {
-	if !fileReaders[program] {
+	if !fileReaders[program] && !seg.input {
 		return slices.ContainsFunc(seg.varWords, looksLikeSensitiveDynamic) || slices.ContainsFunc(seg.globWords, looksLikeSensitiveDynamic)
 	}
 	for _, w := range seg.varWords {
@@ -943,7 +943,7 @@ var readOnlyPrograms = map[string]func(args []string) bool{
 	"cat": nil, "tac": nil, "head": nil, "tail": nil, "grep": grepRead, "egrep": grepRead, "fgrep": grepRead, "zgrep": grepRead, "zcat": nil,
 	"wc": nil, "cut": nil, "tr": nil, "column": nil, "nl": nil, "comm": nil, "paste": nil, "rev": nil, "strings": nil,
 	"cmp": nil, "diff": diffRead, "md5sum": nil, "sha1sum": nil, "sha256sum": nil, "jq": nil, "basename": nil, "dirname": nil,
-	"readlink": nil, "realpath": nil, "ls": nil, "stat": nil, "file": noArgPrefix("-C", "--compile"), "du": nil, "df": nil, "free": nil,
+	"readlink": nil, "realpath": nil, "ls": nil, "stat": nil, "file": noArgPrefix("-C", "--compile"), "du": noArgPrefix("--files0-from"), "df": nil, "free": nil,
 	"uptime": nil, "uname": nil, "nproc": nil, "id": nil, "whoami": nil, "who": nil, "w": nil, "groups": nil,
 	"last": nil, "lastb": nil, "lastlog": noArgPrefix("-C", "-S", "--clear", "--set"), "getent": getentRead, "ps": nil, "pgrep": nil, "pidof": nil, "pstree": nil,
 	"ss": ssRead, "netstat": nil, "lsof": lsofRead, "lsblk": nil, "findmnt": nil, "lscpu": nil, "lspci": nil, "lsusb": nil,

@@ -134,7 +134,7 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 `ReadOnly`（`server/internal/commandgate/readonly.go:10-16`）按 Linux `sh -c` 语义判断一条命令是否只读；`ReadOnlyForOS` 仅对 `linux` 资产放行，Windows 与未知系统一律按非只读（`server/internal/commandgate/readonly.go:18-21`）。原则是「认得出就放行，认不出一律交人」：
 
-- 命令替换（`$(...)`）递归判定；`sh -c` 只认恰好一个脚本参数并递归；`pct exec <ID> --` 拆出容器内命令按同一清单判定（`server/internal/commandgate/readonly.go:24-110`）。用命令替换拼出的文件名不确定指向哪里，与来历不明的变量一样不能交给读文件内容的程序；`$(<文件)` 按读文件判定。
+- 命令替换（`$(...)`）递归判定；`sh -c` 只认恰好一个脚本参数并递归；`pct exec <ID> --` 拆出容器内命令按同一清单判定（`server/internal/commandgate/readonly.go:24-110`）。用命令替换拼出的文件名不确定指向哪里，与来历不明的变量一样不能交给读文件内容的程序；带输入重定向的命令（`read`、循环、`$(<文件)`）按读文件判定。
 - 遇到 heredoc、后台运行、子 shell、进程替换、除 `/dev/null` 外的写重定向、`eval`、`xargs`、`find -exec`、`awk system()`、不在清单里的程序，均判非只读（`server/internal/commandgate/readonly.go:495-497`、`server/internal/commandgate/readonly.go:939-940`）。
 - 环境变量赋值：写在命令前面的只认语言、时区与列宽这几个变量，且取值不能是路径或带变量（`harmlessEnv`，`server/internal/commandgate/readonly.go:775`），另允许 `IFS= read`；其余一律判非只读。单独一句的赋值按拒绝名单：会改变程序查找、代码加载、配置位置或连接目标的变量名判非只读，语言与时区按前一条看取值，脚本里的普通变量照常可用（`riskyEnv`，`server/internal/commandgate/readonly.go:788`）。`for`、`read`、`printf -v`、`${名字:=值}` 给变量赋值，以及 `sh -c`、`pct exec` 的内层命令同一口径。判非只读只是改走原有审批，不是禁止执行。
 - 语法核对：切分结果再用完整的 shell 语法解析器（`mvdan.cc/sh`）核对，每个词的位置一致、语法都在认得的范围里才往下判，对不上就判非只读（`syntaxAgrees`，`server/internal/commandgate/shellsyntax.go:18`）。`${...}` 只认取值当文本用的几种形态，下标与截取位置须是数字（`plainParam`，`server/internal/commandgate/shellsyntax.go:123`）；`test` 的选项或操作数认不准时不放行（`testOperandsSafe`，`server/internal/commandgate/readonly.go:802`）。`&>` 之后不能再有命令的词，因为 dash 会把它拆成后台运行加另一条命令。
