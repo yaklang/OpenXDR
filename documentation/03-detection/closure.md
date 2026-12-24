@@ -69,7 +69,7 @@ triaged 事件
 
 ### 2.3 四处共用
 
-- **即时通知**按结论、告警级别和核心资产判定（`server/internal/notify/notify.go:454`）。
+- **即时通知**按结论、告警级别和核心资产判定（`server/internal/notify/notify.go:237`）。
 - **日报**按 `review.Needed()` 取待复核事件，排除纯诱饵、未落通知标记和未达到最低级别的事件。已经即时推送的未处理事件首次进入日报时也会列出一次（`server/internal/notify/daily.go:136`）。
 - **总览与列表**：`stats.ReviewIncidents` 用 `review.Needed()`（`server/internal/api/stats.go:87`）；`GET /api/incidents?status=review` 与分组列表同一谓词（`server/internal/api/api.go:211`，`server/internal/api/incidentbatch.go:73`）。
 - **自动结案**：`janitor.AutoClose` 用 `review.StaleBenign`（`server/internal/janitor/autoclose.go:46`）；`closurereview` 沿用 `HandoffPrefix`、`ClosedBy`、`Severity`。

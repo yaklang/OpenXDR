@@ -195,7 +195,7 @@
 | 去重 | 被抑制命中不进入告警去重；抑制本身不参与 `alert_dedup_state` 指纹 | `server/internal/ingest/processor.go:343` |
 | 研判 | 被抑制命中不产生事件，不送研判；回溯结案只收 AI 已研判 `benign` 的事件，可疑/恶意留给人 | `server/internal/suppressclose/close.go:127` |
 | 自动结案审计 | `closurereview` 的 sifter 用当前规则与生效抑制回看告警，被覆盖的视为噪声；全部告警为噪声且良性时按抑制口径结案 | `server/internal/closurereview/noise.go:71`、`server/internal/closurereview/noise.go:74`、`server/internal/closurereview/noise.go:87`、`server/internal/closurereview/noise.go:119` |
-| 通知 | `notify` 不直接读抑制；被压命中不产生告警/事件，故不触发通知；回溯结案走常规事件状态更新 | `server/internal/notify/notify.go:362` |
+| 通知 | `notify` 不直接读抑制；被压命中不产生告警/事件，故不触发通知；回溯结案走常规事件状态更新 | `server/internal/notify/notify.go:158` |
 | 误报统计 | 回溯结案与自动结案不计入独立人工误报，避免「抑制 → 结案 → 更多抑制」自我强化 | `server/internal/fpstats/fpstats.go:149` |
 | AI 会话 | `suppress` 工具仅能提议单主机 1–3 条件草案；校验主机在本组、规则近 30 天真实命中、条件对得上至少一次命中；拒绝后同条件 30 天冷却（`rejectedCooldown`，`server/internal/agentchat/suppress.go:47`）；工具描述见 `server/internal/agentchat/suppress.go:23` | `server/internal/agentchat/suppress.go:50`、`server/internal/agentchat/service.go:1088` |
 | 结案审计 | `closurereview` 把 `resolution_source` 非人工的结案排除在独立人工统计外 | `server/internal/closurereview/ops.go:34` |

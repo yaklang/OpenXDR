@@ -81,7 +81,7 @@ func (f *dailyFixture) sweepNow() {
 
 func TestDailyUpgradeAndChanges(t *testing.T) {
 	f := newDaily(t)
-	for _, key := range []string{"notify-severe-benign", "notify-questions"} {
+	for _, key := range []string{"notify-severe-benign", "notify-questions", "notify.bursts"} {
 		f.DB.Setting.Create().SetID(key).SetValue(json.RawMessage(`{}`)).ExecX(f.ctx)
 	}
 	old := f.add("原有事件", "benign", 4)
@@ -100,7 +100,7 @@ func TestDailyUpgradeAndChanges(t *testing.T) {
 	if !strings.Contains(first, "运维消息 1 条") || strings.Contains(first, "原有事件") || !strings.Contains(first, "待复核 1 起") || strings.Contains(first, "\n") {
 		t.Fatal(first)
 	}
-	for _, key := range []string{"notify-severe-benign", "notify-questions"} {
+	for _, key := range []string{"notify-severe-benign", "notify-questions", "notify.bursts"} {
 		if _, err := f.DB.Setting.Get(f.ctx, key); !ent.IsNotFound(err) {
 			t.Fatal("旧状态未清理", err)
 		}
@@ -156,8 +156,8 @@ func TestDailyCoreAndDowngrade(t *testing.T) {
 	f.DB.Incident.UpdateOne(d).SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","downgraded_from":"malicious"}`)).ExecX(f.ctx)
 	f.add("普通", "suspicious", 4)
 	f.sweepNow()
-	if f.immediate != 2 || len(f.bursts) != 2 || f.bursts["核心关联"] == nil || f.bursts["改判"] == nil {
-		t.Fatal(f.bursts)
+	if f.immediate != 2 {
+		t.Fatalf("应即时推送核心关联和改判事件，实际 %d 条", f.immediate)
 	}
 	body := f.send(f.now.AddDate(0, 0, 1))
 	if !strings.Contains(body, "核心关联") || !strings.Contains(body, "改判") || !strings.Contains(body, "普通") {
@@ -354,5 +354,46 @@ func TestDailyAndImmediateIndependent(t *testing.T) {
 		case <-run.Done():
 			t.Fatal("一档被另一档的请求阻塞", seen)
 		}
+	}
+}
+
+func TestDailyVerdictChangesBeforeMark(t *testing.T) {
+	f := newDaily(t)
+	f.send(f.now)
+	inc := f.add("待核实 @ web", "suspicious", 3)
+	changed := false
+	f.DB.Incident.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if _, mark := m.(*ent.IncidentMutation).NotifiedAt(); mark && !changed {
+				changed = true
+				f.DB.Incident.UpdateOne(inc).SetAiVerdict(json.RawMessage(`{"verdict":"malicious"}`)).ClearNotifiedAt().ExecX(ctx)
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+	f.sweepNow()
+	if !changed || f.immediate != 0 || f.DB.Incident.GetX(f.ctx, inc.ID).NotifiedAt != nil {
+		t.Fatal("旧判定不应落标")
+	}
+	if body := f.send(f.now.AddDate(0, 0, 1)); !strings.Contains(body, "待复核 0 起") {
+		t.Fatal(body)
+	}
+	f.sweepNow()
+	f.sweepNow()
+	if f.immediate != 1 || f.DB.Incident.GetX(f.ctx, inc.ID).NotifiedAt == nil {
+		t.Fatal("改判为恶意后应即时推送一次")
+	}
+	if body := f.send(f.now.AddDate(0, 0, 2)); !strings.Contains(body, "待核实 @ web") {
+		t.Fatal(body)
+	}
+}
+
+func TestImmediateSameRuleDeliveredIndividually(t *testing.T) {
+	f := newDaily(t)
+	f.add("同一规则 @ host-a", "suspicious", 5)
+	f.add("同一规则 @ host-b", "suspicious", 5)
+	f.sweepNow()
+	if f.immediate != 2 {
+		t.Fatalf("同规则的两个严重事件都应即时送达，实际 %d 条", f.immediate)
 	}
 }

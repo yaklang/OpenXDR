@@ -129,7 +129,7 @@
 | 25 | `auditchain` | `server/main.go:941` | 5s（全量校验 10m） | 审计链封存与校验（`server/internal/auditchain/auditchain.go:53`） | 配了 `COMMAND_SIGNING_KEY_FILE` | `COMMAND_SIGNING_KEY_FILE` |
 | 26 | `command-verification` | `server/main.go:977` | 30s | 非 exec 处置指令效果自动核验（`server/internal/response/verification.go:478`） | `RESPONSE_ENABLED != true` 时启动 | `RESPONSE_ENABLED` |
 | 27 | `containment` | `server/main.go:1007` | 5s | 自主响应快/慢路径、租约对账（`server/internal/containment/containment.go:114`） | `RESPONSE_ENABLED=true` | `RESPONSE_ENABLED`、`CONTAINMENT_*` |
-| 28 | `notify` | `server/main.go:1035` | 30s | Webhook 推送、待复核与待答问题日报、findings 通知（`server/internal/notify/notify.go:265`） | 总是 | `WEBHOOK_INTERVAL_SECONDS`（30） |
+| 28 | `notify` | `server/main.go:1035` | 30s | Webhook 推送、待复核与待答问题日报、findings 通知（`server/internal/notify/notify.go:64`） | 总是 | `WEBHOOK_INTERVAL_SECONDS`（30） |
 | 29 | `liveness` | `server/main.go:1053` | 1m（首次等待 `SilentAfter`） | 采集端失联、采集健康、探针状态巡视（`server/internal/liveness/liveness.go:33`） | 总是 | `AGENT_SILENT_MINUTES`（10）、`COLLECTOR_DROP_ALERT`（1000） |
 | 30 | `automation` | `server/main.go:1090` | 300s | 已知自动化识别/续期/停用（`server/internal/automation/sweep.go:57`） | 总是（总开关关闭仍收集登录与停用） | `AUTOMATION_AUTO_*` |
 | 31 | `authentik-events` | `server/main.go:1172` | 30s | 轮询 Authentik 登录事件并发布到事件总线（`server/internal/authentik/events.go:122`） | `AUTHENTIK_URL` 为 https、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 均配置且事件总线非 nil | `AUTHENTIK_*` |

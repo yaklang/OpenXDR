@@ -177,7 +177,7 @@ func TestSweepVerdictChangesDuringSend(t *testing.T) {
 	}
 }
 
-// 推送期间只改了摘要、置信度的不算改判，不重推；真改判的不开节流窗口，新结论下一轮即时推
+// 推送期间只改了摘要、置信度的不算改判，不重推；真改判的下一轮按新结论即时推
 func TestSweepRewriteDuringSend(t *testing.T) {
 	for _, tc := range []struct {
 		name, next string
@@ -361,5 +361,42 @@ func TestSweepDuringRetriage(t *testing.T) {
 	if len(received) != 2 || received[1].IncidentID != escalated.String() || received[1].Verdict != "" ||
 		received[1].Summary == "" || client.Incident.GetX(ctx, escalated).NotifiedAt == nil {
 		t.Fatalf("研判屡败后应不带旧结论照推并落标记：%+v", received)
+	}
+}
+
+// webhook 卡住：失败时间用完就结束本轮，不把几百条挨个等到超时；被立刻拒收的很快，不挡后面的
+func TestSweepStopsWhenFailuresUseUpBudget(t *testing.T) {
+	saved := failBudget
+	t.Cleanup(func() { failBudget = saved })
+	for name, c := range map[string]struct {
+		budget time.Duration
+		want   int
+	}{"时间用完就停": {time.Nanosecond, 1}, "很快失败的不挡后面": {time.Minute, 5}} {
+		t.Run(name, func(t *testing.T) {
+			failBudget = c.budget
+			ctx, db := testdb.New(t)
+			tried := 0
+			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				tried++
+				http.Error(w, "rejected", http.StatusBadRequest)
+			}))
+			t.Cleanup(hook.Close)
+			n := restarted(db, Target{URL: hook.URL, Format: "generic"}, hook.Client())
+			n.WaitTriage = nil
+			if err := n.sweep(ctx); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+			for range 5 {
+				inc := db.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetTitle("规则 @ h").SetStatus("open").SaveX(ctx)
+				db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(5).SetIncidentID(inc.ID).ExecX(ctx)
+			}
+			if err := n.sweep(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if tried != c.want {
+				t.Fatalf("incident 推送应试 %d 条，实际 %d", c.want, tried)
+			}
+		})
 	}
 }

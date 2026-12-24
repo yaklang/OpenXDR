@@ -104,7 +104,7 @@ func (n *Notifier) dailyDigest(ctx context.Context, now time.Time) error {
 			return nil
 		}
 		if prev.At.IsZero() {
-			if _, err = n.DB.Setting.Delete().Where(setting.IDIn("notify-severe-benign", "notify-questions")).Exec(ctx); err != nil {
+			if _, err = n.DB.Setting.Delete().Where(setting.IDIn("notify-severe-benign", "notify-questions", "notify.bursts")).Exec(ctx); err != nil {
 				return err
 			}
 		}

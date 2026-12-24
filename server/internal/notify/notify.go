@@ -29,7 +29,6 @@ import (
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/predicate"
-	"openxdr/server/internal/connector"
 	"openxdr/server/internal/containment"
 	"openxdr/server/internal/review"
 )
@@ -43,9 +42,8 @@ type Notifier struct {
 	AIAlerts   *AIAlerts
 	DisplayTZ  *time.Location
 	Client     *http.Client
-	// Rules 查规则标题与作者：社区规则（DRL 1.1）要求基于命中的消息保留作者
+	// Rules 查规则作者：社区规则（DRL 1.1）要求基于命中的消息保留作者
 	Rules interface {
-		TitleOf(id string) string
 		AuthorOf(id string) string
 	}
 	// MaxTriageWait 等研判结论最多这么久，每次取当前值；nil 或非正数按 maxTriageWait
@@ -57,210 +55,11 @@ type Notifier struct {
 	platformDown bool
 	// 上次打"通知未送达"日志的时刻
 	warned time.Time
-	// 同一规则的推送节流：窗口内只推第一条，其余攒成一条汇总。每轮从库里读（见 loadBursts）：
-	// 攒下的事件已落通知标记，只留在进程内的话一重启就没了
-	bursts map[string]*burst
 }
 
 // failBudget 一轮里花在失败推送上的总时间上限，用完就结束本轮。按时间而不是次数：webhook 卡住时每条要等到超时，
 // 一轮几百条会堵上一个多小时；个别消息被立刻拒收很快，不该挡住后面的
 var failBudget = 30 * time.Second
-
-// burstWindow 同一规则在这段时间内只即时推第一条。2026-11-12 一次批量换钥匙让「SSH authorized_keys 持久化」
-// 等规则在 30 多台主机上各推一条，群里被刷屏；每个事件照常进复核列表，只是推送合并
-const burstWindow = 15 * time.Minute
-
-// maxHeldMessages 单条规则在 burst.Held 中最多保留的样本数（digest 本身只展前 20 条），
-// 超出仅累计 Overflow，防止 Webhook 故障期间 JSONB 无限膨胀拖垮整个通知循环。
-const maxHeldMessages = 20
-
-// maxBursts 同时保留的窗口数上限，整张表存在一行设置里，不能随标题种类无限增长
-const maxBursts = 200
-
-// burst 一条规则的节流状态：上次推送时刻与窗口内攒下的消息
-type burst struct {
-	Last     time.Time `json:"last"`
-	Held     []Message `json:"held,omitempty"`
-	Overflow int       `json:"overflow,omitempty"`
-}
-
-// burstKey 事件标题是「规则 @ 主机」，按规则合并
-func burstKey(title string) string {
-	if i := strings.LastIndex(title, " @ "); i > 0 {
-		return title[:i]
-	}
-	return title
-}
-
-// key 合并键。标题是第三方连接器给的时不能拿来合并（见 connectorKey），由 message 另行指定
-func (m Message) key() string {
-	if m.burst != "" {
-		return m.burst
-	}
-	return burstKey(m.Title)
-}
-
-// connectorKey 含连接器告警的事件用什么合并，空串表示照常按标题。这时的标题可能是外部任意给的，
-// 也可能是连接器碰上的内置规则：每条换一个就绕过合并，凑出一条内置规则的名字就能压住第一方的通知。
-//   - 只含连接器告警：按集成加规则前缀，一个集成一个窗口
-//   - 并入第一方事件：按其中最高级的第一方规则，不进连接器的窗口
-func (n *Notifier) connectorKey(ctx context.Context, alerts []*ent.Alert) (string, error) {
-	var own, external *ent.Alert
-	for _, a := range alerts {
-		top := &own
-		if a.IntegrationID != nil {
-			top = &external
-		}
-		if *top == nil || a.Severity > (*top).Severity || a.Severity == (*top).Severity && a.ID.String() < (*top).ID.String() {
-			*top = a
-		}
-	}
-	if external == nil {
-		return "", nil
-	}
-	if own != nil {
-		// 合并键也是汇总的标题，给人看的是规则名
-		if n.Rules != nil {
-			if t := n.Rules.TitleOf(own.RuleID); t != "" {
-				return t, nil
-			}
-		}
-		return own.RuleID, nil
-	}
-	name := "已删除"
-	in, err := n.DB.Integration.Get(ctx, *external.IntegrationID)
-	if err != nil && !ent.IsNotFound(err) {
-		return "", err
-	}
-	if in != nil {
-		name = in.Name
-	}
-	return fmt.Sprintf("第三方连接器「%s」（%s%s）", name, connector.RulePrefix, external.IntegrationID), nil
-}
-
-// urgent 恶意或要求人审批遏制的事件从不节流
-func urgent(m Message) bool {
-	return m.Verdict == "malicious" || slices.Contains(m.ActionCodes, "review_response")
-}
-
-// hold 窗口内同规则已推过的，攒起来不即时推；返回 true 表示已攒下。
-// 窗口到期但汇总还没推出去的也继续攒，不能另开窗口把它们丢掉
-func (n *Notifier) hold(m Message, now time.Time) bool {
-	b := n.bursts[m.key()]
-	if urgent(m) || b == nil || (len(b.Held) == 0 && now.Sub(b.Last) >= burstWindow) {
-		return false
-	}
-	// 上一轮攒下后没来得及落通知标记的会再来一次，换成最新内容
-	if i := slices.IndexFunc(b.Held, func(h Message) bool { return h.IncidentID == m.IncidentID }); i >= 0 {
-		b.Held[i] = m
-	} else if len(b.Held) < maxHeldMessages {
-		b.Held = append(b.Held, m)
-	} else {
-		b.Overflow++
-	}
-	return true
-}
-
-// opened 即时推送成功后开窗口；紧急事件不参与节流。
-// 表满时淘汰最早的空窗口；全都攒着消息就不开新窗口，宁可多推也不丢
-func (n *Notifier) opened(m Message, now time.Time) {
-	if urgent(m) {
-		return
-	}
-	if n.bursts[m.key()] == nil && len(n.bursts) >= maxBursts {
-		oldest := ""
-		for key, b := range n.bursts {
-			if len(b.Held) == 0 && b.Overflow == 0 && (oldest == "" || b.Last.Before(n.bursts[oldest].Last)) {
-				oldest = key
-			}
-		}
-		if oldest == "" {
-			return
-		}
-		delete(n.bursts, oldest)
-	}
-	n.bursts[m.key()] = &burst{Last: now}
-}
-
-// flush 窗口到期的规则把攒下的合成一条汇总推出去；推不出去的留到下一轮
-func (n *Notifier) flush(ctx context.Context, t Target, now time.Time) error {
-	var failed time.Duration
-	for key, b := range n.bursts {
-		if now.Sub(b.Last) < burstWindow {
-			continue
-		}
-		if len(b.Held) == 0 && b.Overflow == 0 {
-			delete(n.bursts, key)
-		} else {
-			body := digest(key, b.Held, b.Overflow, t.LinkBase)
-			began := time.Now()
-			if err := send(ctx, n.Client, t.URL, t.Format, payload(t.Format, Text{Title: key, Body: body}, body)); err != nil {
-				n.Settings.Record(ctx, err)
-				slog.Error("webhook 汇总推送失败，下周期重试", "rule", key, "err", err)
-				if failed += time.Since(began); failed >= failBudget {
-					return nil
-				}
-				continue
-			}
-			n.Settings.Record(ctx, nil)
-			b.Last, b.Held, b.Overflow = now, nil, 0
-		}
-		if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// digest 汇总正文：每个事件一行（主机、AI 判定、级别），最多列 20 行
-func digest(key string, held []Message, overflow int, linkBase string) string {
-	var b strings.Builder
-	counts := map[string]int{}
-	var top int16
-	for _, m := range held {
-		counts[m.Verdict]++
-		top = max(top, m.Severity)
-	}
-	total := len(held) + overflow
-	fmt.Fprintf(&b, "📦【OpenXDR】%s：%d 分钟内又有 %d 个事件（已合并，不逐条推送）\n", key, int(burstWindow.Minutes()), total)
-	var parts []string
-	for _, v := range []string{"malicious", "suspicious", "benign", ""} {
-		if counts[v] > 0 {
-			label := map[string]string{"malicious": "恶意", "suspicious": "可疑", "benign": "良性", "": "未研判"}[v]
-			parts = append(parts, fmt.Sprintf("%s %d", label, counts[v]))
-		}
-	}
-	sev := fmt.Sprint(top)
-	if int(top) < len(severityText) && top > 0 {
-		sev = severityText[top]
-	}
-	fmt.Fprintf(&b, "🤖 AI 判定：%s｜最高级别：%s\n", strings.Join(parts, "，"), sev)
-	for i, m := range held {
-		if i == 20 {
-			break
-		}
-		host := m.Title
-		if j := strings.LastIndex(host, " @ "); j > 0 {
-			host = host[j+3:]
-		}
-		label := map[string]string{"malicious": "恶意", "suspicious": "可疑", "benign": "良性"}[m.Verdict]
-		if label == "" {
-			label = "未研判"
-		}
-		fmt.Fprintf(&b, "· %s｜%s", host, label)
-		if m.Link != "" {
-			fmt.Fprintf(&b, "｜%s", m.Link)
-		}
-		b.WriteString("\n")
-	}
-	if more := total - min(len(held), 20); more > 0 {
-		fmt.Fprintf(&b, "…另有 %d 个\n", more)
-	}
-	if linkBase != "" {
-		fmt.Fprintf(&b, "🔗 待复核列表：%s/incidents?status=review\n", linkBase)
-	}
-	return b.String()
-}
 
 func (n *Notifier) Run(ctx context.Context) {
 	if n.Client == nil {
@@ -316,9 +115,6 @@ func (n *Notifier) sweep(ctx context.Context) error {
 		n.start = time.Time{}
 		return n.Settings.clearEnabled(ctx)
 	}
-	if n.bursts, err = n.Settings.loadBursts(ctx); err != nil {
-		return err
-	}
 	if n.start.IsZero() {
 		if n.start, err = n.Settings.since(ctx); err != nil {
 			return err
@@ -363,49 +159,31 @@ func (n *Notifier) sweep(ctx context.Context) error {
 			if why == "wait" {
 				continue // 等研判，先不落标记
 			}
-			if !send || msg.Severity < target.MinSeverity {
-				if _, err := n.markNotified(ctx, inc); err != nil {
-					return err
+			immediate := send && msg.Severity >= target.MinSeverity
+			if immediate {
+				began := time.Now()
+				if err := n.post(ctx, target, msg); err != nil {
+					slog.Error("webhook 推送失败，下周期重试", "incident", inc.ID, "err", err)
+					if failed += time.Since(began); failed >= failBudget {
+						return nil
+					}
+					continue
 				}
-				continue
 			}
-			if n.hold(msg, time.Now()) {
-				// 先存下再落标记：中途出错最多重来一次，不会丢
-				if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
-					return err
-				}
-				if _, err := n.markNotified(ctx, inc); err != nil {
-					return err
-				}
-				continue
-			}
-			began := time.Now()
-			if err := n.post(ctx, target, msg); err != nil {
-				slog.Error("webhook 推送失败，下周期重试", "incident", inc.ID, "err", err)
-				if failed += time.Since(began); failed >= failBudget {
-					return nil
-				}
-				continue
-			}
+			// 日报只查已落标的事件。两档共用一次条件更新，改判后留到下一轮重新分档。
 			marked, err := n.markNotified(ctx, inc)
 			if err != nil {
 				return err
 			}
-			// 发送期间改判了：不开窗口，否则下一轮的新结论会被攒进汇总
-			if !marked {
-				continue
+			if marked && immediate {
+				slog.Info("incident 已推送", "id", inc.ID)
 			}
-			n.opened(msg, time.Now())
-			if err := n.Settings.saveBursts(ctx, n.bursts); err != nil {
-				return err
-			}
-			slog.Info("incident 已推送", "id", inc.ID)
 		}
 		if len(incidents) < pageSize {
 			break
 		}
 	}
-	return n.flush(ctx, target, time.Now())
+	return nil
 }
 
 // decide 是否推送。返回 (false, "wait") 表示暂缓，(false, 其他) 表示静默跳过。
@@ -545,8 +323,6 @@ type Message struct {
 	Link            string `json:"link,omitempty"`
 	// RuleAuthors 命中规则的作者（去重）
 	RuleAuthors []string `json:"ruleAuthors,omitempty"`
-
-	burst string // 合并键，空串按标题
 }
 
 func (n *Notifier) message(ctx context.Context, inc *ent.Incident, linkBase string) (Message, error) {
@@ -569,9 +345,6 @@ func (n *Notifier) message(ctx context.Context, inc *ent.Incident, linkBase stri
 	}
 	if inc.Title != nil {
 		m.Title = *inc.Title
-	}
-	if m.burst, err = n.connectorKey(ctx, alerts); err != nil {
-		return Message{}, err
 	}
 	externalOnly := len(alerts) > 0 && !slices.ContainsFunc(alerts, func(a *ent.Alert) bool { return a.IntegrationID == nil })
 	if usable(inc) {
