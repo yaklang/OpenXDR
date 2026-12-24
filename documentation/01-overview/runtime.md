@@ -130,7 +130,7 @@
 | 26 | `command-verification` | `server/main.go:977` | 30s | 非 exec 处置指令效果自动核验（`server/internal/response/verification.go:478`） | `RESPONSE_ENABLED != true` 时启动 | `RESPONSE_ENABLED` |
 | 27 | `containment` | `server/main.go:1007` | 5s | 自主响应快/慢路径、租约对账（`server/internal/containment/containment.go:114`） | `RESPONSE_ENABLED=true` | `RESPONSE_ENABLED`、`CONTAINMENT_*` |
 | 28 | `notify` | `server/main.go:1035` | 30s | Webhook 推送、待复核与待答问题日报、findings 通知（`server/internal/notify/notify.go:64`） | 总是 | `WEBHOOK_INTERVAL_SECONDS`（30） |
-| 29 | `liveness` | `server/main.go:1054` | 1m（首次等待 `SilentAfter`） | 采集端失联、采集健康、探针状态巡视（`server/internal/liveness/liveness.go:33`） | 总是 | `AGENT_SILENT_MINUTES`（10）、`COLLECTOR_DROP_ALERT`（1000） |
+| 29 | `liveness` | `server/main.go:1054` | 1m（首次等待 `SilentAfter`） | 采集端失联、采集健康、探针状态巡视（`server/internal/liveness/liveness.go:34`） | 总是 | `AGENT_SILENT_MINUTES`（10）、`COLLECTOR_DROP_ALERT`（1000） |
 | 30 | `automation` | `server/main.go:1091` | 300s | 已知自动化识别/续期/停用（`server/internal/automation/sweep.go:57`） | 总是（总开关关闭仍收集登录与停用） | `AUTOMATION_AUTO_*` |
 | 31 | `authentik-events` | `server/main.go:1173` | 30s | 轮询 Authentik 登录事件并发布到事件总线（`server/internal/authentik/events.go:122`） | `AUTHENTIK_URL` 为 https、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 均配置且事件总线非 nil | `AUTHENTIK_*` |
 | 32 | `maintenance` | `server/main.go:1213` | 1m | 夜间维护窗口重启平台节点，可选 Patroni 交主（`server/internal/maintenance/maintenance.go:180`） | `MAINTENANCE_WINDOW` 非空且 `RESPONSE_ENABLED=true` | `MAINTENANCE_*`、`PATRONI_RESTAPI_PASSWORD` |

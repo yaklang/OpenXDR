@@ -16,6 +16,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/asset"
+	"openxdr/server/internal/triage"
 )
 
 // Notify 推送一条通知；path 是控制台内的相对链接。
@@ -87,7 +88,7 @@ func (w *Watcher) sweep(ctx context.Context, now time.Time) error {
 		lines := make([]string, len(gone))
 		for i, a := range gone {
 			lines[i] = fmt.Sprintf("%s：最后心跳 %s（%s 前）", a.Hostname,
-				a.LastSeen.Local().Format("01-02 15:04"), since(now, a.LastSeen))
+				formatDisplayTime(a.LastSeen, "01-02 15:04 (UTC-07:00)"), since(now, a.LastSeen))
 			// 停止前 agent 报了主机关机：是关机或重启没回来，不是 agent 被单独停掉，不出告警
 			if s := stoppingOf(a); s != nil {
 				lines[i] += "，主机关机或重启（" + s.describe() + "）"
@@ -140,4 +141,12 @@ func since(now, t time.Time) string {
 	default:
 		return fmt.Sprintf("%d 分钟", int(d.Minutes()))
 	}
+}
+
+func formatDisplayTime(t time.Time, layout string) string {
+	loc := triage.DisplayLocation
+	if loc == nil {
+		loc = time.UTC
+	}
+	return t.In(loc).Format(layout)
 }

@@ -114,7 +114,7 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
   - 战术 `credential-access`、`defense-impairment`、`impact`；技术前缀 `T1003`、`T1070`、`T1562`、`T1485`、`T1486`、`T1490`、`T1098.004`（`server/internal/automation/automation.go:124`–`133`）。
   - 低/中危（severity ≤ 3）且规则声明的全部技术都在窄列表 `T1222`、`T1553`、`T1565`、`T1070.006` 内时豁免，避免常规 chmod、更新根证书、改通用配置被当高危（`server/internal/automation/automation.go:134`–`139`、`server/internal/automation/automation.go:179`–`206`）。
   - 在规则目录里找不到的规则 `Watch` 兜底为高危（拿不准不放过），`KnownCritical` 不算（供关联判断复发归并，`server/internal/automation/automation.go:159`–`164`）。
-- 挂接与排除：`Counted()` 定义"进关联与态势统计"的告警为 `(automation_id IS NULL AND NOT healthcheck) OR automation_watch`（`server/internal/automation/automation.go:218`）。关联只取 `incident_id IS NULL`、`command_id IS NULL`、`Counted()`（`server/internal/correlate/engine.go:124`）；总览统计同样排除（`server/internal/api/stats.go:96`、`server/internal/api/stats.go:123`）；自主响应快路径排除 `command_id`、`healthcheck` 与非 `noTrustSignals` 的 `automation_id`（`server/internal/containment/containment.go:568`），研判结论驱动的处置排除三者（`server/internal/containment/verdict.go:159`）。关联还以 `KnownCritical` 判断"高危不被吸收"（`server/internal/correlate/engine.go:148`）。
+- 挂接与排除：`Counted()` 定义"进关联与态势统计"的告警为 `(automation_id IS NULL AND NOT healthcheck) OR automation_watch`（`server/internal/automation/automation.go:218`）。关联只取 `incident_id IS NULL`、`command_id IS NULL`、`Counted()`（`server/internal/correlate/engine.go:124`）；总览统计同样排除（`server/internal/api/stats.go:96`、`server/internal/api/stats.go:123`）；自主响应快路径排除 `command_id`、`healthcheck` 与非 `noTrustSignals` 的 `automation_id`（`server/internal/containment/containment.go:579`），研判结论驱动的处置排除三者（`server/internal/containment/verdict.go:156`）。关联还以 `KnownCritical` 判断"高危不被吸收"（`server/internal/correlate/engine.go:148`）。
 - 高危例外标 `automation_watch=true`，照常进关联、研判与推送；研判明细注明来源（`server/internal/triage/engine.go:1034`–`1037`），控制台 `AutomationTag` / `HealthcheckTag` 以橙色标注（`web/src/components/AutomationTag.tsx:7`、`web/src/components/AutomationTag.tsx:22`）。
 
 ### 4.3 自动识别
@@ -196,7 +196,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 
 ### 5.4 告警处理与边界
 
-- 主处理路径 `server/internal/ingest/processor.go:331` 核对后写 `alerts.command_id`，去重指纹追加 `|cmd:<ID>`（`server/internal/ingest/processor.go:536`–`538`），不进关联（`server/internal/correlate/engine.go:124`）、不计态势统计（`server/internal/api/stats.go:96`）、不进自主响应快路径（`server/internal/containment/containment.go:568`）与研判结论处置（`server/internal/containment/verdict.go:159`）。
+- 主处理路径 `server/internal/ingest/processor.go:331` 核对后写 `alerts.command_id`，去重指纹追加 `|cmd:<ID>`（`server/internal/ingest/processor.go:536`–`538`），不进关联（`server/internal/correlate/engine.go:124`）、不计态势统计（`server/internal/api/stats.go:96`）、不进自主响应快路径（`server/internal/containment/containment.go:579`）与研判结论处置（`server/internal/containment/verdict.go:156`）。
 - 其它告警路径：时序告警（`server/internal/ingest/temporal_alert.go:62`）、爆破得手（`server/internal/ingest/auth_sequence.go:73`）核对 `command_id`；内部横向喷洒用 `knownOrigin` 把平台指令/已知自动化/健康检查的入站事件排除在"被告警命中的入站"之外（`server/internal/ingest/lateral_spray.go:142`–`147`）。
 - UEBA 与心跳用 `cmdorigin.Of` 排除指令拉起的进程与连接（`server/internal/ueba/engine.go:259`、`server/internal/beacon/engine.go:222`）。
 - 查询视图 `alerts` / `alert_events` 暴露 `command_id`（`server/internal/queryrole/queryrole.go:230`–`241`），AI 组只读视图可排除；资产详情的指令列表按规则汇总（见 [REST API](../07-platform/api.md)）。
@@ -208,12 +208,12 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 
 ### 6.1 失联巡视
 
-`Watcher.Run`（`server/internal/liveness/liveness.go:33`–`57`）启动先等满 `SilentAfter`（`AGENT_SILENT_MINUTES`，默认 10 分钟，`server/main.go:1051`），避免 server 重启期间把整片主机误报失联；之后每 `Interval`（1 分钟，`server/main.go:1047`–`1054`）依次执行 `sweep`、`sweepHealth`、`sweepSensorHealth`。
+`Watcher.Run`（`server/internal/liveness/liveness.go:34`–`57`）启动先等满 `SilentAfter`（`AGENT_SILENT_MINUTES`，默认 10 分钟，`server/main.go:1051`），避免 server 重启期间把整片主机误报失联；之后每 `Interval`（1 分钟，`server/main.go:1047`–`1054`）依次执行 `sweep`、`sweepHealth`、`sweepSensorHealth`。
 
-- `sweep`（`server/internal/liveness/liveness.go:59`–`122`）：失联 = 有 `agent_id`、未下线/未停机保留、`silent_since` 为空、`last_seen < now − SilentAfter`；恢复 = `silent_since` 非空且 `last_seen ≥ deadline`。
+- `sweep`（`server/internal/liveness/liveness.go:60`–`122`）：失联 = 有 `agent_id`、未下线/未停机保留、`silent_since` 为空、`last_seen < now − SilentAfter`；恢复 = `silent_since` 非空且 `last_seen ≥ deadline`。
 - 失联主机按最后一份 `collector_health` 的 `stopping` 区分：`stopping` 非空、`shutdown=false` 且 `last_seen − receivedAt ≤ 1 分钟`（`stopFresh`，`server/internal/liveness/stopped.go:24`、`server/internal/liveness/stopped.go:39`–`49`）判"agent 被单独停止"；`shutdown=true` 归入普通失联并在通知中注明关机；没有 `stopping` 或告知之后指令通道又刷过 1 分钟以上心跳的，按普通失联（`server/internal/liveness/stopped.go:39`–`45`）。
 - 被停止（`stopped`，`server/internal/liveness/stopped.go:72`–`93`）：先落告警再推送，最后设 `silent_since`。告警 `xdr:agent-stopped`（`server/internal/sigma/engine.go:770`），severity=4，`ts`/`last_ts` 取服务端收到告知时刻 `receivedAt`（防主机调表，`server/internal/liveness/stopped.go:33`–`35`、`server/internal/liveness/stopped.go:51`），正文写发送方、信号、系统状态并提示核对运维意图、维护窗口或平台指令（`server/internal/liveness/stopped.go:103`–`108`）。同一次停止（停止时刻之后已有该规则告警）不重复落，推送失败重试也不重复（`server/internal/liveness/stopped.go:97`–`101`）。推送标题「N 台主机 agent 被停止」。
-- 普通失联：推送「N 台主机失联」（关机行注明），推送成功后才写 `silent_since`；推送失败下轮重试（`server/internal/liveness/liveness.go:86`–`105`）。恢复：推送「N 台主机恢复」后清 `silent_since`，中断时长按 `silent_since − SilentAfter` 起算（`server/internal/liveness/liveness.go:107`–`120`）。
+- 普通失联：推送「N 台主机失联」（关机行注明），推送成功后才写 `silent_since`；推送失败下轮重试（`server/internal/liveness/liveness.go:87`–`105`）。恢复：推送「N 台主机恢复」后清 `silent_since`，中断时长按 `silent_since − SilentAfter` 起算（`server/internal/liveness/liveness.go:108`–`120`）。
 - 平台发起的卸载（控制台「卸载 agent」）：平台先把主机下线，之后 agent 停止上报与卸载事件被拒收，不触发 `xdr:agent-stopped`；本机直接卸载仍照常告警（见 [自主响应](../05-response/autonomous-response.md)）。
 - `xdr:agent-stopped` 与 `xdr:core-agent-silent` 均列入已知自动化高危例外 `syntheticWatch`（`server/internal/automation/automation.go:142`–`150`），从运维自动化来源来的也照常研判。
 

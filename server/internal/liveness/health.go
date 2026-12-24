@@ -225,7 +225,7 @@ func sensorProblems(raw []byte, now time.Time) []problem {
 		return nil
 	}
 	if now.Sub(h.ReceivedAt) > healthStale {
-		return []problem{{"sensor:silent", "流量探针失联（最后上报 " + h.ReceivedAt.Local().Format("01-02 15:04") + "）"}}
+		return []problem{{"sensor:silent", "流量探针失联（最后上报 " + formatDisplayTime(h.ReceivedAt, "01-02 15:04 (UTC-07:00)") + "）"}}
 	}
 	c := h.Capabilities["capture"]
 	where := ""

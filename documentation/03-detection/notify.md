@@ -93,6 +93,12 @@
 
 两类提醒均在 `settings` 的 `notify.ai` 行内同时记录状态和待发消息。各节点收到本地变化即尝试投递，集群锁串行发送，启动时及每分钟补发，成功回执后移除。未配置 Webhook 时直接出队，读取配置或投递失败时保留重试（`server/internal/notify/ai.go:145`）。用量提醒过期不跨日补发。断服与恢复保持顺序，Webhook 接收方可按 `Idempotency-Key` 去重。若接收方已处理、发送方尚未落库就崩溃或丢失回执，不支持幂等键的渠道可能重复收到同一条。
 
+### 4.5 处置待审批与运维意图通知
+
+- **处置待审批**：自主响应单活 `Tick` 末尾独立调用 `notifyPendingProposals`（`server/internal/containment/containment.go:131-139`、`server/internal/containment/verdict.go:473`），按当前状态扫描仍为 `proposed`、未过期、`signal=ai:verdict` 且所属事件仍处于活跃态（`open`/`triaged`，与 `reactVerdicts` 共用 `activeVerdictIncidents`，`server/internal/containment/verdict.go:69`）、当前结论为 `malicious` 的提议，减去 `settings` 键 `containment.proposal_notified` 中的已通知 ID 集合后按事件分组推送。进入每个事件发送前会重读最新事件与提议状态（已结案、改判或已被批准/驳回/过期的直接跳过不记账）；每轮至多发送 3 个事件（`maxProposalNoticesPerTick`，`server/internal/containment/verdict.go:467`），余下留待下轮继续。`suspicious` 事件的提议照常入库、可审批与超时作废，不推送群消息；后续若改判为恶意或进程在入库后尚未通知即重启，均由状态扫描自动补推。推送成功才写入已通知 ID 并顺带清理已离开 `proposed` 的旧 ID；发送失败本轮即停、下轮自动重试，且不阻塞对账与到期解除。推送正文每条一行写清动作、目标、影响与 `DISPLAY_TZ` 审批截止时刻（`server/internal/containment/verdict.go:599-685`），已退出的进程不写成仍在运行，外部连接器证据按 `review.External()` 判定。
+- **运维意图登记**：`facts.Register` 在写入事务前查询同一登记人过去 30 天内未被人工结束（`ended_at IS NULL`）的历史登记（`server/internal/facts/facts.go:482-485`、`server/internal/facts/facts.go:596`）。同一登记人、同一钥匙指纹、同一来源地址与同一用途类别在 30 天内登记过本次全部主机且非事后补登时，只留审计不推送；首次登记、新钥匙、新来源、新组合、新用途类别、新主机、事后补登或历史查询失败均即时推送，正文说明推送原因、按 `DISPLAY_TZ` 展示截止时刻，集成身份显示集成名称而非 `integration:<id>`（`server/internal/facts/facts.go:508-519`、`server/internal/facts/facts.go:675`）。
+- **通知正文时区**：处置待审批、运维意图、主机失联、agent 被停止与流量探针失联等通知正文均按 `DISPLAY_TZ`（`server/main.go:142` `triage.SetDisplayLocation`）格式化并附带时区偏移，避免容器默认 UTC 引起误读。
+
 ## 5. 内容格式与示例
 
 ### 5.1 推送目标与载荷

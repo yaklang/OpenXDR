@@ -24,7 +24,7 @@
 | 平台指令归属 | cmdorigin | 核对 `platform_command` 标记的包；核对不上当没有标记照常告警，对上的告警记 `alerts.command_id`，不进关联与研判 | `server/internal/cmdorigin/cmdorigin.go:36`、`server/ent/schema/alert.go:28` |
 | 行为基线 | UEBA | 只做"新进程首次出现"：基线为（资产，可执行文件路径），学习期 `UEBA_LEARNING_DAYS` 默认 7 天 | `server/internal/ueba/engine.go:55`、`server/main.go:581` |
 | 外联心跳 | beacon | 同一进程近似固定间隔反复连同一公网目的地；默认启用（`BEACON_ENABLED=1`），晚到事件回看 30 秒 | `server/internal/beacon/engine.go:100`、`server/main.go:589` |
-| 主机失联 | liveness | agent 心跳超过静默阈值后记录失联、恢复后记录恢复，同一次失联只通知一次 | `server/internal/liveness/liveness.go:24`、`:33` |
+| 主机失联 | liveness | agent 心跳超过静默阈值后记录失联、恢复后记录恢复，同一次失联只通知一次 | `server/internal/liveness/liveness.go:25`、`:33` |
 
 ### 1.2 研判、结案与闭环
 

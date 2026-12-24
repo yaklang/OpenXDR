@@ -51,7 +51,7 @@
 - 编号规则：`F-<UUID 末 8 位>`、`I-<UUID 末 8 位>`、`R-<UUID 末 8 位>`、`Q-<UUID 末 8 位>`，分别由 `facts.Ref`（`server/internal/facts/facts.go:374`）、`standingrules.Ref`（`server/internal/standingrules/catalog.go:194`）、`questions.Ref`（`server/internal/questions/questions.go:58`）生成。
 - `facts.Lookup`（`server/internal/facts/facts.go:259`）按组裁剪（全局事实所有组可见）并只取有效事实：`asset_role`/`change` 按 `asset_id`，`decision` 按资产或全局，`key` 按登录指纹，`channel` 用 `Covers` 匹配登录来源地址，这两类登记了 `asset_id` 的只对那台主机上的登录成立（`Applies`，`server/internal/facts/facts.go:238`）；意图要指纹、来源地址、主机、时间四项都对上（`covering`，`server/internal/facts/facts.go:343`，提前结束 `ended_at` 截断）。最多取 200 条，依次为钥匙、通道、主机事实、全局决定；钥匙与通道匹配完才计数，超限时先丢全局决定并标明（`Brief.More`）。
 - `facts.Render`（`server/internal/facts/facts.go:404`）渲染进研判上下文：事实一节写明“只在事实写明的范围内成立，不外推到其他主机、身份或行为”，绑定主机的钥匙与通道同时写出指纹或网段与主机名；意图一节写明“只能解释与登记用途类别一致、在登记主机与时间窗内的行为”，高危行为不因意图成立而视为授权，事后补登只作参考。
-- 接入点：研判 `server/internal/triage/engine.go:1277`（`factsPart`，引用时 `facts.Cite`）、对抗复核材料 `server/internal/triage/review_material.go`（`reviewFacts`）；良性结案审计 `server/internal/closurereview/benign.go:291`（`facts.Lookup`）并叠加已答问题写回的事实 `questions.FactsForIncident`（`server/internal/closurereview/benign.go:295`）；运维会话结案核验 `server/internal/closurereview/ops.go:428`（`verifyOpsBasis`）；运维巡检/对话 `facts.ForGroup`（`server/internal/facts/facts.go:532`，最多 100 条，`server/internal/agentchat/service.go:722`）。
+- 接入点：研判 `server/internal/triage/engine.go:1277`（`factsPart`，引用时 `facts.Cite`）、对抗复核材料 `server/internal/triage/review_material.go`（`reviewFacts`）；良性结案审计 `server/internal/closurereview/benign.go:291`（`facts.Lookup`）并叠加已答问题写回的事实 `questions.FactsForIncident`（`server/internal/closurereview/benign.go:295`）；运维会话结案核验 `server/internal/closurereview/ops.go:428`（`verifyOpsBasis`）；运维巡检/对话 `facts.ForGroup`（`server/internal/facts/facts.go:544`，最多 100 条，`server/internal/agentchat/service.go:722`）。
 - 外部变更记录（GitHub 提交等）**不是**权威事实，在材料中单独成节 `corroborating_changes`，不生成 `F-` 编号、不满足主机事实兜底（详见 [外部变更记录](../06-assets/changes.md) 与 `server/internal/triage/engine.go:1353`）。
 
 ### 2.3 主机事实兜底与单项变更边界
@@ -74,7 +74,7 @@
 | 提前结束 | `POST /api/intents/{id}/end`；仅登记人或管理员 | `server/internal/api/control.go:419` |
 
 - 登记凭据与 SSH 钥匙分开：控制台账号（`user:<用户名>`）或集成 Token（scope `intents:write`，`server/internal/integration/service.go:32`、`server/internal/integration/service.go:222`），只偷到 SSH 钥匙的人登记不了。
-- 登记与审计同事务（`intent_registered`），提交后推送通知（被盗用登记当场可见），见 `facts.Register`（`server/internal/facts/facts.go:447`）。
+- 登记与审计同事务（`intent_registered`）；提交后仅对陌生组合（近 30 天内同一登记人、同一钥匙、同一来源与同一用途类别未登记过本次全部主机；已被人工撤销的历史不算熟悉依据）、事后补登或历史查询失败即时推送通知，熟悉组合只留审计，见 `facts.Register`（`server/internal/facts/facts.go:448`）。
 - 表 `intents`（`server/ent/schema/intent.go:19`）：`created_by`、`key_fingerprint`、`source_addr`、`asset_ids`、`category`、`note`、`starts_at`、`expires_at`、`ended_at`、`ended_by`、`late`；索引 `(key_fingerprint, expires_at)`。
 - 运维会话结案路径：每机非共享钥匙 + 登录前登记的有效意图 + 非高危规则 + 安静窗口等确定性前置核验通过后交独立审计，按 `closed`、`resolution_source = "ops_session"` 结案（`server/internal/closurereview/ops.go:36`、`server/internal/closurereview/ops.go:75`），详见 [已遏制威胁结案](../05-response/contained-closure.md)。
 

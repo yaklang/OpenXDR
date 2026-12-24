@@ -133,7 +133,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 | 采集端降级而非失败 | Linux 进程采集 eBPF → netlink proc connector → 轮询逐级回落；Windows ETW → 轮询；网络、退出码、文件监控各自独立降级；上报堵塞丢弃并计数，不反压采集（`agent/src/collector/mod.rs:3`、`agent/src/collector/linux.rs:5`） |
 | 拿不准就拒绝 | 未实现修饰符直接判规则不兼容；TLS 三变量必须同时配置，否则报错不降级明文；坏配置拒绝启动；自主响应配置损坏按关闭；容器/WSL2 中 netlink 不可用主动退轮询（`server/internal/sigma/engine.go:996`、`server/internal/grpcsvc/tls.go:25`、`server/internal/containment/config.go:49-59`） |
 | AI 边界 | 研判与 Copilot/定时任务统一走进程内 Solaris Go SDK（`airuntime`）；triage 仅只读调查工具 + 证据门禁 + `ManualLock`；exec 绑定组权限、名单、AI 审计员评审与硬拒绝清单；模型输出与工具结果视为不可信输入（`server/internal/triage/engine.go:110`、`server/internal/triage/followup.go:26`） |
-| 危险能力默认关闭 | `RESPONSE_ENABLED` 默认 false；指令真执行无演练；`COMMAND_SIGNING_KEY_FILE` 端到端 Ed25519 签名；`ISOLATION_ALLOW` 隔离自保；自主响应 `CONTAINMENT_ENABLED` 默认关、默认仅 `lab`；一小时内处置上限熔断（`server/internal/response/hub.go:43`、`server/internal/containment/containment.go:114`、`server/internal/containment/containment.go:849`） |
+| 危险能力默认关闭 | `RESPONSE_ENABLED` 默认 false；指令真执行无演练；`COMMAND_SIGNING_KEY_FILE` 端到端 Ed25519 签名；`ISOLATION_ALLOW` 隔离自保；自主响应 `CONTAINMENT_ENABLED` 默认关、默认仅 `lab`；一小时内处置上限熔断（`server/internal/response/hub.go:43`、`server/internal/containment/containment.go:114`、`server/internal/containment/containment.go:860`） |
 | 单活 lease | 后台循环用 PostgreSQL advisory lock（`pg_try_advisory_lock(hashtextextended("openxdr:"+name,0))`）独占连接；连接失效立即取消任务、其他节点 5s 轮询接管；`leaderLeases = 35`（`server/internal/cluster/leader.go:38`、`server/main.go:445`） |
 
 ## 5. 身份与安全边界

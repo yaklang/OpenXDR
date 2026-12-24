@@ -127,7 +127,18 @@ func (e *Engine) Run(ctx context.Context) {
 }
 
 // Tick 关闭时只停新的处置；已生效的照常对账、到期复核或解除。
+// 恶意待审批提议的通知放在末尾独立执行：它出错不能影响对账与到期解除，前面步骤出错也不能让它永远轮不到。
 func (e *Engine) Tick(ctx context.Context) error {
+	err := e.tickCore(ctx)
+	if ctx.Err() == nil {
+		if nerr := e.notifyPendingProposals(ctx); nerr != nil {
+			slog.Error("待审批处置通知失败", "err", nerr)
+		}
+	}
+	return err
+}
+
+func (e *Engine) tickCore(ctx context.Context) error {
 	if err := e.reconcile(ctx); err != nil {
 		return err
 	}

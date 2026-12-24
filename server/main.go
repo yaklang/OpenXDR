@@ -133,13 +133,13 @@ func buildInfo() (ver, build, commit string) {
 
 func main() {
 	configureLogging()
-	// AI 写给人看的时间按这个时区换算；证据本身一律是 UTC
+	// AI 与通知正文写给人看的时间按这个时区换算；证据本身一律是 UTC
 	displayTZ, err := time.LoadLocation(getenv("DISPLAY_TZ", "Asia/Shanghai"))
 	if err != nil {
 		slog.Error("DISPLAY_TZ 不是有效时区", "err", err)
 		os.Exit(1)
 	}
-	triage.DisplayLocation = displayTZ
+	triage.SetDisplayLocation(displayTZ)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
