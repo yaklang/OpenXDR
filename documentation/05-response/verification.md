@@ -50,7 +50,7 @@ AI：会话工具 verify_command
 
 ### 2.2 系统自动核验
 
-`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:500`）。启动时在 `migrateSchema` 中建表（`server/main.go:492`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:977`、`server/main.go:978`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:986`、`server/main.go:1007`、`server/internal/containment/containment.go:151`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
+`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:500`）。启动时在 `migrateSchema` 中建表（`server/main.go:492`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:977`、`server/main.go:978`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:986`、`server/main.go:1007`、`server/internal/containment/containment.go:154`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
 
 ### 2.3 AI 会话核验
 

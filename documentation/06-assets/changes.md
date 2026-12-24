@@ -92,7 +92,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 `Retire`（`server/internal/assetretire/retire.go:56`）：`reason` 必填（空返回 `ErrNoReason`）→ 事务内条件更新 `retired_at IS NULL` 的行：写 `retired_at/by/reason`，清 `agent_id`、`silent_since`、`health_problem`、`sensor_problem`、`parked_*`；影响 0 行返回 `ErrRetired`。同时把该资产上 `proposed/pending/active` 的处置统一结束（`ended_at=now`，清 `expires_at`，`reason` 追加说明）：`proposed` 置 `declined` 并记 `decided_by=actor`，`pending/active` 置 `lifted` 并记 `lifted_by=actor`（主机已不在，解除指令送不到，不再重试，`server/internal/assetretire/retire.go:78`）。提交后调用 `sweepAsset` 收敛未结项；收敛失败只记日志，仍返回成功。`Restore`（`server/internal/assetretire/retire.go:107`）仅清 `retired_at/by/reason`，影响 0 行返回 `ErrNotRetired`；不恢复 `agent_id`，agent 重新注册会拿新 `agent_id`，已结事件不重开。
 
 退役后的接入与监控效果：
-- agent `Register` 拒绝已退役主机（`PermissionDenied`，需接入令牌重新接入，`server/internal/grpcsvc/agent.go:56`）；探针上报同样拒绝（`server/internal/grpcsvc/sensor.go:84`）；健康上报不再更新（`server/internal/grpcsvc/health.go:209`），失联检查只认 `retired_at IS NULL`（`server/internal/liveness/liveness.go:62`、`server/internal/selfwatch/selfwatch.go:156`）。
+- agent `Register` 拒绝已退役主机（`PermissionDenied`，需接入令牌重新接入，`server/internal/grpcsvc/agent.go:56`）；探针上报同样拒绝（`server/internal/grpcsvc/sensor.go:84`）；健康上报不再更新（`server/internal/grpcsvc/health.go:209`），失联检查只认 `retired_at IS NULL`（`server/internal/liveness/liveness.go:63`、`server/internal/selfwatch/selfwatch.go:156`）。
 - 用接入令牌重新接入会清掉 `retired_at/by/reason`（`server/internal/enroll/enroll.go:199`），效果等同恢复。
 - 资产列表默认隐藏已退役主机，`?retired=1` 一起列出（`server/internal/api/api.go:496`）；历史事件、告警照常可查。
 
@@ -105,7 +105,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 `Unpark`（`server/internal/assetretire/park.go:82`）条件清空 `parked_*`，影响 0 行返回 `ErrNotParked`；把该主机上 `open` 且 `work_owner=ai` 的待办 `work_next_check_at` 设为当前时刻，恢复跟进。
 
-停机保留期间：失联与采集健康检查跳过该主机（`server/internal/liveness/liveness.go:62`、`server/internal/liveness/health.go:110`、`server/internal/liveness/health.go:248`、`server/internal/selfwatch/selfwatch.go:156`）；待办领取/唤醒排除（`server/internal/findings/work.go:118`、`server/internal/findings/wake.go:222`）；定时巡检跳过（`server/internal/standingrules/runner.go:148`）；Copilot 资产清单标 `parked=true` 并要求跳过（`server/internal/agentchat/service.go:668`、`server/internal/agentchat/service.go:916`）；资源样本不再更新（`server/internal/grpcsvc/health.go:238`）；总控查找直接给出 `asset_parked` 背景记录（`server/internal/questions/questions.go:382`）。与退役不同，停机保留不摘 `agent_id`、不拒接入、列表照常可见。
+停机保留期间：失联与采集健康检查跳过该主机（`server/internal/liveness/liveness.go:63`、`server/internal/liveness/health.go:110`、`server/internal/liveness/health.go:248`、`server/internal/selfwatch/selfwatch.go:156`）；待办领取/唤醒排除（`server/internal/findings/work.go:118`、`server/internal/findings/wake.go:222`）；定时巡检跳过（`server/internal/standingrules/runner.go:148`）；Copilot 资产清单标 `parked=true` 并要求跳过（`server/internal/agentchat/service.go:668`、`server/internal/agentchat/service.go:916`）；资源样本不再更新（`server/internal/grpcsvc/health.go:238`）；总控查找直接给出 `asset_parked` 背景记录（`server/internal/questions/questions.go:382`）。与退役不同，停机保留不摘 `agent_id`、不拒接入、列表照常可见。
 
 ### 3.3 卸载 agent 与自动退役
 

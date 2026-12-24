@@ -25,7 +25,7 @@ AI 事件研判（`server/internal/triage`）对关联引擎产出的 incident �
 | 兼容 LLM 客户端 | `server/internal/triage/llm.go:32`、`server/internal/triage/fallback.go:48` | OpenAI 兼容客户端、模型/端点容灾（旧路径与测试） |
 | 评测与回归 | `server/internal/triage/evaluation.go`、`triageeval/`、`cmd/triagecheck` | 离线快照评测、评分校准、JSONL 报告 |
 
-装配要点：`llmFor` 按用途（`triage` / `annotate` / `containment` / `explain`）创建指向同一控制台配置的 `triage.LLM`（`server/main.go:210-211`、`875-886`）；`triageEngine.EndpointEvidence = chat.CollectEndpointEvidence`（`server/main.go:260`），`chat.Triage = triageEngine`（`server/main.go:261`）；`triageEngine.GroupPolicy = skillMgr.GroupPolicy`（`server/main.go:221`）；启动期 `triage.EnsureSolarisSurface(rt)` 注册画像与工具（`server/main.go:784`）。`OnVerdict` 字段存在（`server/internal/triage/engine.go:128`），当前 `main.go` 未赋值，自主响应由 `containment` 循环消费 `ai_verdict`（`server/internal/containment/verdict.go:65-96`）。
+装配要点：`llmFor` 按用途（`triage` / `annotate` / `containment` / `explain`）创建指向同一控制台配置的 `triage.LLM`（`server/main.go:210-211`、`875-886`）；`triageEngine.EndpointEvidence = chat.CollectEndpointEvidence`（`server/main.go:260`），`chat.Triage = triageEngine`（`server/main.go:261`）；`triageEngine.GroupPolicy = skillMgr.GroupPolicy`（`server/main.go:221`）；启动期 `triage.EnsureSolarisSurface(rt)` 注册画像与工具（`server/main.go:784`）。`OnVerdict` 字段存在（`server/internal/triage/engine.go:128`），当前 `main.go` 未赋值，自主响应由 `containment` 循环消费 `ai_verdict`（`server/internal/containment/verdict.go:68-99`）。
 
 ## 2. 两阶段研判总览
 
@@ -260,7 +260,7 @@ Solaris `CompletionGate`（`SettlePreset=evidence_gate`）在结论出厂前用 
 | `SOLARIS_SESSION_TTL_DAYS` | `14`（最小 1） | 归档研判会话保留期 | `server/main.go:924` |
 | `AI_TIMEOUT_SECONDS` | `300`（10–3600） | 模型请求超时 | `server/main.go:857-858`、`server/internal/aiconf/aiconf.go:33-35` |
 | `NOTIFY_TRIAGE_WAIT_MINUTES` | `max(30, 2×AI_TIMEOUT_SECONDS/60)` | 通知等研判结论上限 | `server/main.go:857-1027` |
-| `DISPLAY_TZ` | `Asia/Shanghai` | 提示词里写给人看的时间时区 | `server/main.go:137-142`、`server/internal/triage/timenote.go:10-16` |
+| `DISPLAY_TZ` | `Asia/Shanghai` | 提示词里写给人看的时间时区 | `server/main.go:137-142`、`server/internal/triage/timenote.go:12-18` |
 | `AI_TEMPLATE_NO_THINKING` | 未设 | 仅旧 LLM 路径：未知模型关思考的模板参数（Solaris 路径用 `AI_REASONING_EFFORT`） | `server/internal/triage/llm.go:27-29`、`:243-245` |
 | `TRIAGE_EVAL_JUDGE_MODEL` | 同 `AI_MODEL` | triagecheck 评分模型 | `server/cmd/triagecheck/main.go:53-56` |
 
