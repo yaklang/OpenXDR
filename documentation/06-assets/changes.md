@@ -105,7 +105,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 `Unpark`（`server/internal/assetretire/park.go:82`）条件清空 `parked_*`，影响 0 行返回 `ErrNotParked`；把该主机上 `open` 且 `work_owner=ai` 的待办 `work_next_check_at` 设为当前时刻，恢复跟进。
 
-停机保留期间：失联与采集健康检查跳过该主机（`server/internal/liveness/liveness.go:62`、`server/internal/liveness/health.go:110`、`server/internal/liveness/health.go:248`、`server/internal/selfwatch/selfwatch.go:156`）；待办领取/唤醒排除（`server/internal/findings/work.go:118`、`server/internal/findings/wake.go:222`）；定时巡检跳过（`server/internal/standingrules/runner.go:148`）；Copilot 资产清单标 `parked=true` 并要求跳过（`server/internal/agentchat/service.go:668`、`server/internal/agentchat/service.go:916`）；资源样本不再更新（`server/internal/grpcsvc/health.go:238`）；总控查找直接给出 `asset_parked` 背景记录（`server/internal/questions/questions.go:382`）。与退役不同，停机保留不摘 `agent_id`、不拒接入、列表照常可见。
+停机保留期间：失联与采集健康检查跳过该主机（`server/internal/liveness/liveness.go:62`、`server/internal/liveness/health.go:110`、`server/internal/liveness/health.go:248`、`server/internal/selfwatch/selfwatch.go:156`）；待办领取/唤醒排除（`server/internal/findings/work.go:154`、`server/internal/findings/wake.go:222`）；定时巡检跳过（`server/internal/standingrules/runner.go:148`）；Copilot 资产清单标 `parked=true` 并要求跳过（`server/internal/agentchat/service.go:668`、`server/internal/agentchat/service.go:916`）；资源样本不再更新（`server/internal/grpcsvc/health.go:238`）；总控查找直接给出 `asset_parked` 背景记录（`server/internal/questions/questions.go:382`）。与退役不同，停机保留不摘 `agent_id`、不拒接入、列表照常可见。
 
 ### 3.3 卸载 agent 与自动退役
 

@@ -12,12 +12,14 @@ targets: { group: "*" }
 approval_timeout: 10m
 prompt: |
   预测本组主机的容量风险：
-  1. 每台主机用只读命令取磁盘与 inode 使用率（`df -hPT`、`df -iP`）、内存与 swap（`free -m`），Windows 用 `Get-PSDrive -PSProvider FileSystem`。
+  1. 每台主机用只读命令取磁盘与 inode 使用率（`df -hPT`、`df -iP`）、内存与 swap（`free -m`），Windows 用 `Get-PSDrive -PSProvider FileSystem`；
+     对存在 LVM thin 池的 Linux/虚拟化主机（经 `lsblk`、`ls /dev/mapper/` 或 `/etc/pve/storage.cfg` 确认精确 VG/LV），
+     逐池单独执行 `lvs --noheadings -o lv_attr,data_percent,metadata_percent -- <VG>/<LV>`（不加管道、重定向、额外选项或环境变量前缀）查数据与元数据使用率。
   2. 与上一轮本任务的报告（reports 视图里标题含「容量」的最近一份）比较，算出各分区一周的增长量，按当前速度估算写满日期。
   3. 增长最快的分区，用 `du -xh --max-depth=2 <挂载点> 2>/dev/null | sort -h | tail` 找出主要增长目录（日志、备份、容器镜像等）。
-  4. 30 天内会写满或使用率已超过 85% 的登记待办，写清增长来源与建议（清理、扩容、调日志轮转）。
+  4. 30 天内会写满或使用率已超过 85% 的登记待办，写清增长来源与建议（清理、扩容、调日志轮转）；LVM thin 池数据或元数据 ≥85% 时同时附固定探针的 `evidence_commands` 并绑定 `risk_target: {"kind":"thin_pool","pool":"<VG>/<LV>"}`。
   报告里放一张「主机 / 分区 / 当前使用率 / 周增长 / 预计写满」的表格，供下一轮对比。
-  待办 key 用 capacity: 前缀（capacity:<主机>:<挂载点>）。没有 30 天内的风险时 level 写 ok；7 天内会写满写 urgent。
+  待办 key 只能用小写字母、数字与 . _ -、不超过 64 位（禁止冒号、斜杠与大写），用 capacity- 前缀，例如 capacity-<主机>-root、capacity-<主机>-<vg>-<lv>。没有 30 天内的风险时 level 写 ok；7 天内会写满写 urgent。
   约束：
   - 只用只读命令；命令被审计员拒绝或执行失败时，在报告里如实注明，不要换一种写法绕过。
   - 先用 memories 看本组已知的环境知识（哪些是正常的、各类东西在哪），用得上就用；查明的、以后用得上的环境事实用 remember 记下。

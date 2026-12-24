@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
@@ -24,6 +26,37 @@ const RepairBudget = 3
 // RepairBudgetWindow 修复预算的恢复期：距最后一次真实预留超过它，之前的次数不再计入。
 // 构建缓存这类会长回来的问题要周期性回收，终身 3 次用完就只能看着；频率仍由授权冷却限制。
 const RepairBudgetWindow = 7 * 24 * time.Hour
+
+// RiskNotifyCooldown 同一未恢复风险在已通知后的冷却期：24 小时内不因观测断档重推；读到恢复后清零。
+const RiskNotifyCooldown = 24 * time.Hour
+
+// SupportedWorkVersions 允许触发持续资源风险通知的计划版本（v2 为基础计划，v3 为带能力快照的计划）。
+// SQL 查询与内存校验共用此定义，避免漂移。
+var SupportedWorkVersions = []int{2, 3}
+
+// ValidWorkVersion 判断计划版本是否支持持续资源风险通知。
+func ValidWorkVersion(version int) bool {
+	return slices.Contains(SupportedWorkVersions, version)
+}
+
+// WorkVersionPredicate 生成与 ValidWorkVersion 同源的 JSONB version 过滤条件。
+func WorkVersionPredicate(col string) func(*sql.Builder) {
+	return func(b *sql.Builder) {
+		b.WriteString(col + "->>'version' IN (")
+		for i, v := range SupportedWorkVersions {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.Arg(strconv.Itoa(v))
+		}
+		b.WriteByte(')')
+	}
+}
+
+// RiskAwaitingEscalation 判断当前是否处于等待升级确认的压力观察期（未升级且不在 24 小时已通知冷却期内）。
+func (w Work) RiskAwaitingEscalation(now time.Time) bool {
+	return w.RiskSince != nil && w.EscalatedAt == nil && (w.RiskNotifiedAt == nil || now.Sub(*w.RiskNotifiedAt) >= RiskNotifyCooldown)
+}
 
 // RepairSpent 当前仍计入预算的修复次数。没记预留时间的旧计数早于恢复期功能上线，按已恢复算
 func (w Work) RepairSpent(now time.Time) int {
@@ -69,11 +102,13 @@ type Work struct {
 	RiskTarget           *RiskTarget `json:"risk_target,omitempty"`
 	EscalatedAt          *time.Time  `json:"escalated_at,omitempty"`
 	EscalationNotifiedAt *time.Time  `json:"escalation_notified_at,omitempty"`
+	RiskNotifiedAt       *time.Time  `json:"risk_notified_at,omitempty"`
 }
 
 type RiskTarget struct {
 	Kind    string    `json:"kind"`
 	Mount   string    `json:"mount,omitempty"`
+	Pool    string    `json:"pool,omitempty"`
 	AssetID uuid.UUID `json:"asset_id"`
 }
 
@@ -219,7 +254,7 @@ func Release(ctx context.Context, db *ent.Client, session uuid.UUID, now time.Ti
 		if blocked := BlockedDelay(&w, true); blocked > 0 {
 			delay = blocked
 		}
-		if w.RiskSince != nil && w.EscalatedAt == nil {
+		if w.RiskAwaitingEscalation(now) {
 			delay = 15 * time.Minute
 		}
 		next := EarlierWake(&w, now, now.Add(delay))

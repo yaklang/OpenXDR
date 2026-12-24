@@ -504,3 +504,135 @@ func TestFindingNoticeReenableResetsActivation(t *testing.T) {
 		t.Fatal("重新启用后补发了停用前的升级")
 	}
 }
+
+func TestFindingNoticeThinPoolPressureNotifyAndConstraints(t *testing.T) {
+	const exactCmd = "lvs --noheadings -o lv_attr,data_percent,metadata_percent -- pve/data"
+	f := newFindingNotice(t)
+	var sent atomic.Int64
+	captured := make(chan Text, 2)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		var body Text
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		captured <- body
+	}))
+	defer hook.Close()
+
+	work := f.w
+	work.RiskKind = "thin_pool_pressure"
+	work.RiskTarget = &findings.RiskTarget{Kind: "thin_pool", Pool: "pve/data", AssetID: f.f.AssetID}
+	f.db.Command.UpdateOneID(f.cmd.ID).SetCmd(exactCmd).SetStdout("  twi-aotz-- 85.75 6.90\n").ExecX(f.ctx)
+	f.db.Finding.UpdateOneID(f.f.ID).SetWork(findings.EncodeWork(work)).ExecX(f.ctx)
+
+	if err := f.notifier(hook.URL).sweepFindings(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.notifier(hook.URL).sweepFindings(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := f.db.Finding.GetX(f.ctx, f.f.ID)
+	if sent.Load() != 1 || got.WorkOwner != "ai" || got.Status != "open" || f.work(t).EscalationNotifiedAt == nil {
+		t.Fatalf("thin 池紧急通知状态错误: sent=%d owner=%s status=%s work=%+v", sent.Load(), got.WorkOwner, got.Status, f.work(t))
+	}
+	msg := <-captured
+	for _, want := range []string{"pve/data", "85.75%", "6.90%", "risk-host", f.cmd.ID.String()} {
+		if !strings.Contains(msg.Body, want) {
+			t.Fatalf("通知正文缺少 %q: %+v", want, msg)
+		}
+	}
+	if !strings.Contains(msg.Title, "pve/data") {
+		t.Fatalf("通知标题缺少资源名: %+v", msg)
+	}
+
+	// 恢复清零后不再通知；下一轮新压力再次升级可重新通知并携带最新实测百分比
+	recovered := f.work(t)
+	recovered.RiskKind = ""
+	recovered.RiskSince = nil
+	recovered.EscalatedAt = nil
+	recovered.EscalationNotifiedAt = nil
+	recovered.RiskNotifiedAt = nil
+	f.db.Finding.UpdateOneID(f.f.ID).SetWork(findings.EncodeWork(recovered)).ExecX(f.ctx)
+	if err := f.notifier(hook.URL).sweepFindings(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Load() != 1 {
+		t.Fatalf("恢复后不应再推送: sent=%d", sent.Load())
+	}
+	obs2 := f.now.Add(-20 * time.Second)
+	since2 := obs2.Add(-11 * time.Minute)
+	ev2 := f.now.Add(-10 * time.Second)
+	cmd2 := f.db.Command.Create().SetAssetID(f.f.AssetID).SetKind("exec").SetStatus("succeeded").SetCmd(exactCmd).
+		SetCreatedAt(f.now.Add(-25 * time.Second)).SetCompletedAt(obs2).SetExitCode(0).SetStdout("  twi-aotz-- 30.00 88.50\n").SaveX(f.ctx)
+	recovered.RiskKind = "thin_pool_pressure"
+	recovered.RiskSince = &since2
+	recovered.RiskObservedAt = &obs2
+	recovered.EscalatedAt = &obs2
+	recovered.EvidenceCommands = []uuid.UUID{cmd2.ID}
+	recovered.EvidenceAt = &ev2
+	f.db.Finding.UpdateOneID(f.f.ID).SetWork(findings.EncodeWork(recovered)).ExecX(f.ctx)
+	if err := f.notifier(hook.URL).sweepFindings(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Load() != 2 {
+		t.Fatalf("新一轮持续压力应重新通知: sent=%d", sent.Load())
+	}
+	msg2 := <-captured
+	if !strings.Contains(msg2.Body, "30.00%") || !strings.Contains(msg2.Body, "88.50%") {
+		t.Fatalf("新一轮通知缺少最新实测百分比: %+v", msg2)
+	}
+
+	// 反例：低于阈值、健康位异常、非法目标名、或存在更新的同池探针均不得通知
+	for _, tc := range []struct {
+		name  string
+		setup func(fix findingNoticeFixture)
+	}{
+		{"below_threshold_output", func(fix findingNoticeFixture) {
+			fix.db.Command.UpdateOneID(fix.cmd.ID).SetStdout("  twi-aotz-- 84.99 6.90\n").ExecX(fix.ctx)
+		}},
+		{"health_bit_abnormal", func(fix findingNoticeFixture) {
+			fix.db.Command.UpdateOneID(fix.cmd.ID).SetStdout("  twi-aotzD- 88.00 6.90\n").ExecX(fix.ctx)
+		}},
+		{"injected_pool_target", func(fix findingNoticeFixture) {
+			w := fix.work(t)
+			w.RiskTarget.Pool = "pve/data;id"
+			fix.db.Finding.UpdateOneID(fix.f.ID).SetWork(findings.EncodeWork(w)).ExecX(fix.ctx)
+		}},
+		{"newer_probe_blocks_old_sample", func(fix findingNoticeFixture) {
+			fix.db.Command.Create().SetAssetID(fix.f.AssetID).SetKind("exec").SetCmd(exactCmd).SetStatus("succeeded").
+				SetCreatedAt(fix.now.Add(-40 * time.Second)).SetCompletedAt(fix.now.Add(-30 * time.Second)).
+				SetExitCode(0).SetStdout("  twi-aotz-- 50.00 5.00\n").ExecX(fix.ctx)
+		}},
+		{"within_24h_risk_notified_cooldown", func(fix findingNoticeFixture) {
+			w := fix.work(t)
+			recent := fix.now.Add(-2 * time.Hour)
+			w.RiskNotifiedAt = &recent
+			fix.db.Finding.UpdateOneID(fix.f.ID).SetWork(findings.EncodeWork(w)).ExecX(fix.ctx)
+		}},
+		{"unsupported_version_4", func(fix findingNoticeFixture) {
+			w := fix.work(t)
+			w.Version = 4
+			fix.db.Finding.UpdateOneID(fix.f.ID).SetWork(findings.EncodeWork(w)).ExecX(fix.ctx)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fix := newFindingNotice(t)
+			var count atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { count.Add(1) }))
+			defer srv.Close()
+			w := fix.w
+			w.RiskKind = "thin_pool_pressure"
+			w.RiskTarget = &findings.RiskTarget{Kind: "thin_pool", Pool: "pve/data", AssetID: fix.f.AssetID}
+			fix.db.Command.UpdateOneID(fix.cmd.ID).SetCmd(exactCmd).SetStdout("  twi-aotz-- 85.75 6.90\n").ExecX(fix.ctx)
+			fix.db.Finding.UpdateOneID(fix.f.ID).SetWork(findings.EncodeWork(w)).ExecX(fix.ctx)
+			tc.setup(fix)
+			if err := fix.notifier(srv.URL).sweepFindings(fix.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if count.Load() != 0 || fix.work(t).EscalationNotifiedAt != nil {
+				t.Fatalf("不符合条件的 thin 池探针不应推送：%s", tc.name)
+			}
+		})
+	}
+}

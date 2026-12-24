@@ -50,6 +50,15 @@ func readOnly(cmd string, nested bool) bool {
 			if seg.dynamic || len(seg.globWords) > 0 || !argvReadOnly(inner) {
 				return false
 			}
+			if isLVSInvocation(inner) && (nested || len(segments) != 1 || seg.input || seg.output || len(seg.words) != 1+len(args)) {
+				return false
+			}
+			continue
+		}
+		if program == "lvs" {
+			if nested || len(segments) != 1 || seg.input || seg.output || seg.dynamic || len(seg.globWords) > 0 || len(seg.words) != 1+len(args) || !lvsReadOnly(args) {
+				return false
+			}
 			continue
 		}
 		check, known := readOnlyPrograms[program]
@@ -96,6 +105,9 @@ func argvReadOnly(words []string) bool {
 	if inner, ok := containerExec(program, args); ok {
 		return argvReadOnly(inner)
 	}
+	if program == "lvs" {
+		return len(words) == 1+len(args) && lvsReadOnly(args)
+	}
 	check, known := readOnlyPrograms[program]
 	return known && (check == nil || check(args))
 }
@@ -118,6 +130,7 @@ type segment struct {
 	globWords []string
 	raw       string
 	input     bool
+	output    bool
 	dynamic   bool
 }
 
@@ -473,7 +486,7 @@ func split(cmd string) ([]segment, bool) {
 	var segments []segment
 	var words, inputs, varWords, globWords []string
 	var wordMetas []wordMeta
-	start, redirected, dynamic := 0, false, false
+	start, redirected, outputRedirected, dynamic := 0, false, false, false
 	var word strings.Builder
 	inWord, input, wordVar, wordGlob, wordDynamic, wordUnquotedDynamic := false, false, false, false, false, false
 	flushWord := func() {
@@ -502,11 +515,11 @@ func split(cmd string) ([]segment, bool) {
 		if len(words) > 0 || len(inputs) > 0 {
 			segments = append(segments, segment{
 				words: words, wordMetas: wordMetas, inputs: inputs, varWords: varWords, globWords: globWords,
-				raw: cmd[start:end], input: redirected, dynamic: dynamic,
+				raw: cmd[start:end], input: redirected, output: outputRedirected, dynamic: dynamic,
 			})
 		}
 		words, wordMetas, inputs, varWords, globWords = nil, nil, nil, nil, nil
-		redirected, dynamic = false, false
+		redirected, outputRedirected, dynamic = false, false, false
 		start = end + 1
 	}
 	for i := 0; i < len(cmd); i++ {
@@ -627,6 +640,7 @@ func split(cmd string) ([]segment, bool) {
 				if !ok {
 					return nil, false
 				}
+				outputRedirected = true
 				i = n
 			default:
 				return nil, false // 后台运行
@@ -642,6 +656,7 @@ func split(cmd string) ([]segment, bool) {
 			if !ok {
 				return nil, false
 			}
+			outputRedirected = true
 			i = n
 		case c == '<':
 			if i+1 < len(cmd) && (cmd[i+1] == '<' || cmd[i+1] == '(') {
@@ -827,6 +842,7 @@ var readOnlyPrograms = map[string]func(args []string) bool{
 	"qm":               subcommand(false, nil, "list", "status", "config", "pending", "listsnapshot"),
 	"pct":              subcommand(false, nil, "list", "status", "config", "pending", "listsnapshot"),
 	"pvecm":            subcommand(false, nil, "status", "nodes"),
+	"lvs":              lvsReadOnly,
 	"zpool":            subcommand(false, nil, "status", "list", "iostat"),
 	"zfs":              subcommand(false, nil, "list", "get"),
 	"chronyc":          subcommand(false, nil, "tracking", "sources", "sourcestats", "activity"),
@@ -1674,4 +1690,62 @@ func dockerReadOnly(args []string) bool {
 	default:
 		return false
 	}
+}
+
+var (
+	// lvmNameRe 校验单个 VG 或 LV 名称：首字符仅允许字母、数字或下划线（拒绝 '.'、'..' 与前导 '-'），
+	// 其余仅允许 LVM 合法字符 [A-Za-z0-9+_.-]，总长不超过 LVM 127 字符上限。
+	lvmNameRe           = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9+_.-]{0,126}$`)
+	thinPoolProbePrefix = []string{"--noheadings", "-o", "lv_attr,data_percent,metadata_percent", "--"}
+)
+
+// ValidThinPool 校验 LVM thin 池的精确 VG/LV 标识，供只读闸门与容量探针共用。
+func ValidThinPool(target string) bool {
+	vg, lv, ok := strings.Cut(target, "/")
+	return ok && lvmNameRe.MatchString(vg) && lvmNameRe.MatchString(lv)
+}
+
+// ThinPoolProbeCommand 构造固定的 LVM thin 池只读探针命令。
+func ThinPoolProbeCommand(target string) (string, bool) {
+	if !ValidThinPool(target) {
+		return "", false
+	}
+	return "lvs --noheadings -o lv_attr,data_percent,metadata_percent -- " + target, true
+}
+
+// lvsReadOnly 仅放行固定探针写法，不做通用选项白名单，避免 --config/--profile/--devicesfile 等改配置参数扩大执行面。
+func lvsReadOnly(args []string) bool {
+	if len(args) != len(thinPoolProbePrefix)+1 {
+		return false
+	}
+	for i, want := range thinPoolProbePrefix {
+		if args[i] != want {
+			return false
+		}
+	}
+	return ValidThinPool(args[len(thinPoolProbePrefix)])
+}
+
+// isLVSInvocation 判断容器内参数表是否包含 lvs 调用（含经 sh -c 包装），用于在外层同样拦截管道、重定向与环境变量前缀。
+func isLVSInvocation(words []string) bool {
+	if len(words) == 3 && (words[0] == "sh" || words[0] == "bash" || words[0] == "/bin/sh" || words[0] == "/bin/bash") && words[1] == "-c" {
+		segs, ok := split(words[2])
+		if !ok {
+			return false
+		}
+		for _, seg := range segs {
+			if p, _, ok := command(seg.words); ok && p == "lvs" {
+				return true
+			}
+		}
+		return false
+	}
+	program, args, ok := command(words)
+	if !ok {
+		return false
+	}
+	if inner, ok := containerExec(program, args); ok {
+		return isLVSInvocation(inner)
+	}
+	return program == "lvs"
 }

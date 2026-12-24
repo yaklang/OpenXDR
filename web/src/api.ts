@@ -345,6 +345,7 @@ export interface FindingWork {
   evidence_at?: string
   evidence_stale?: boolean
   risk_kind?: string
+  risk_target?: { kind: string; mount?: string; pool?: string }
   risk_since?: string
   escalated_at?: string
   stage?: string

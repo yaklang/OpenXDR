@@ -113,7 +113,7 @@ description: 受控执行只读主机诊断、磁盘/服务修复前后验证与
 # 运维待办与主机健康排查手册
 
 ## 操作纪律
-1. **只读探针先行**：优先使用只读命令定位根因（df -P、systemctl status、journalctl -n），不盲目重启服务或清理业务目录。
+1. **只读探针先行**：优先使用只读命令定位根因（df -P、free -b、LVM thin 池用固定命令 lvs --noheadings -o lv_attr,data_percent,metadata_percent -- <VG>/<LV>、systemctl status、journalctl -n），不盲目重启服务或清理业务目录。
 2. **尊重主机生命周期**：跳过已退役（retired）与停机保留（parked）主机，不对它们下发巡检或修复命令。
 3. **独立效果验证**：指令回执 succeeded 不等于故障已消除；磁盘回收必须留存操作前后 df -P 独立对比证据，服务恢复须二次复查运行状态。
 `,
