@@ -452,6 +452,9 @@ func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSes
 		prior.WakeOn = "condition_or_next_check"
 	}
 
+	if err := applyFindingRiskTargetWithDB(ctx, txDB, f, &prior, opts.RiskTarget); err != nil {
+		return err
+	}
 	complete, err := s.findingReferencesWithDB(ctx, txDB, session, f, ids)
 	if err != nil {
 		return err
@@ -466,7 +469,7 @@ func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSes
 	if delay := findings.BlockedDelay(&prior, false); delay > 0 {
 		next = now.Add(delay)
 	}
-	if prior.RiskSince != nil && prior.EscalatedAt == nil {
+	if prior.RiskAwaitingEscalation(now) {
 		next = now.Add(15 * time.Minute)
 	}
 	next = findings.EarlierWake(&prior, now, next)
@@ -491,7 +494,7 @@ func (s *Service) saveFindingPlanWith(ctx context.Context, session *ent.AgentSes
 			return err
 		}
 	}
-	if oldWork.EscalatedAt != nil && prior.EscalatedAt == nil {
+	if oldWork.EscalatedAt != nil && prior.EscalatedAt == nil && prior.RiskKind == "" {
 		if err := audit.Checked(ctx, tx.AuditLog.Create(), "system", "server", "finding_risk_recovered", f.ID.String(), "独立只读探针确认当前资源风险恢复，session="+session.ID.String()+" evidence="+fmt.Sprint(ids)); err != nil {
 			return err
 		}

@@ -14,7 +14,7 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 | [install.md](install.md) | 一行安装：准备、安装、核对、接上 AI 与主机、升级备份、常见问题；同时写给人和 AI agent | 第一次安装、升级 |
 | [deployment.md](deployment.md) | 部署与使用手册：启动、接入主机、日志与情报、抑制与处置、mTLS、配置项全表、外部系统集成 API | 部署、接入主机、查配置项 |
 | [AGENTS.md](../AGENTS.md) | AI 编码代理工作指南：架构与运行时、构建与测试命令、CI 关卡、代码组织、开发约定、安全注意事项 | 用 AI 改代码前；新成员查构建与约定 |
-| [CHANGELOG.md](../CHANGELOG.md) | 版本变更与升级前注意事项（v0.7.0 条目见 `CHANGELOG.md:48`） | 升级前、查某版本变化 |
+| [CHANGELOG.md](../CHANGELOG.md) | 版本变更与升级前注意事项（v0.8.0 条目见 `CHANGELOG.md:8`） | 升级前、查某版本变化 |
 | [ARCH.md](../ARCH.md) | 目标架构讨论稿（`ARCH.md:1`）：Redis/MQ、多网关等演进方向，**不代表当前实现** | 了解演进方向；不要当现状引用 |
 
 ## 2. 写作约定
@@ -31,12 +31,12 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 | 组件 | 技术栈与规模 | 源码 |
 |---|---|---|
 | server | Go 1.26.0（`server/go.mod:3`）、Ent ORM 0.14.6（`server/go.mod:7`）、Solaris Go SDK v2.0.1（`server/go.mod:8`）；91 个 `internal` 包（`documentation/01-overview/architecture.md:165`）、35 个单活任务（`server/main.go:491`） | `server/` |
-| 接入端口 | HTTP `:8080`（`HTTP_ADDR`，`server/main.go:291`）、gRPC `:8081`（`GRPC_ADDR`，`server/main.go:1297`）、syslog 需配 `SYSLOG_ADDR`（`server/main.go:1287`，未配则告警不启用，`server/internal/syslog/server.go:74`） | `server/main.go` |
+| 接入端口 | HTTP `:8080`（`HTTP_ADDR`，`server/main.go:291`）、gRPC `:8081`（`GRPC_ADDR`，`server/main.go:1298`）、syslog 需配 `SYSLOG_ADDR`（`server/main.go:1288`，未配则告警不启用，`server/internal/syslog/server.go:74`） | `server/main.go` |
 | agent / sensor | Rust edition 2024（`agent/Cargo.toml:4`、`sensor/Cargo.toml:4`）；eBPF/AF_XDP 为可选特性 | `agent/`、`sensor/` |
 | web | React 19.2 + antd 6.6 + react-router 8.4 + TypeScript 6 + Vite 8（`web/package.json:19`、`web/package.json:16`、`web/package.json:22`、`web/package.json:34`、`web/package.json:35`） | `web/` |
 | 数据 | 52 个 Ent schema 文件、69 个 Ent 实体（`documentation/01-overview/data-model.md:43`）；UUID 主键默认 v7（`server/ent/schema/asset.go:13`）；events 按天分区由 `eventpart` 维护（`server/internal/eventpart/schema.go:40`） | `server/ent/schema/`、`server/internal/eventpart/` |
 | 规则与工具 | `rules/`（内置 + `sigmahq/`、`falco/`、`signals/`、`benign-chains/`）、`temporal-rules/`、`validation/`；`server/cmd/` 22 个工具（`sigmacheck`、`detectcheck`、`backtest`、`eventpartition`、`eventarchive`、`sandboxd`、`avscanner`、`telemetryd` 等） | `rules/`、`server/cmd/` |
-| 默认值 | `RETENTION_DAYS` 默认 30（`deploy/install/docker-compose.yml:100`）；当前版本 v0.7.0（`README.md:80`） | `deploy/install/` |
+| 默认值 | `RETENTION_DAYS` 默认 30（`deploy/install/docker-compose.yml:100`）；当前版本 v0.8.0（`README.md:80`） | `deploy/install/` |
 
 ## 4. 文档地图
 
@@ -213,11 +213,11 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 
 | 路径 | 职责 | 关键入口 |
 |---|---|---|
-| `server/main.go` | 启动装配：`DATABASE_URL`（`server/main.go:148`）、HTTP `:8080`（`server/main.go:291`）、gRPC `:8081`（`server/main.go:1297`）、syslog（`server/main.go:1287`）、`publicMux` 外层路由（`server/main.go:474`）、35 个单活任务（`server/main.go:491`） | `main()` |
+| `server/main.go` | 启动装配：`DATABASE_URL`（`server/main.go:148`）、HTTP `:8080`（`server/main.go:291`）、gRPC `:8081`（`server/main.go:1298`）、syslog（`server/main.go:1288`）、`publicMux` 外层路由（`server/main.go:474`）、35 个单活任务（`server/main.go:491`） | `main()` |
 | `server/internal/{grpcsvc,syslog,suricata,flowinput,ingest}` | 接入与归一化、幂等处理器、去重（`alert_dedup_state` 建表 `server/internal/ingest/processor.go:54`、查表 `server/internal/ingest/processor.go:458`） | `server/internal/grpcsvc/agent.go:149`、`server/internal/syslog/server.go:72` |
 | `server/internal/{eventbus,eventpart,eventarchive,eventsearch,cluster,natsretry}` | JetStream 分片队列（`server/internal/eventbus/bus.go:115`）、advisory lock 单活（`server/internal/cluster/leader.go:38`）、events 分区（`server/internal/eventpart/schema.go:40`）、冷归档与检索 | `server/internal/eventarchive/backfill.go`、`server/internal/eventsearch/eventsearch.go` |
 | `server/internal/{sigma,customrule,intel,suppress,fpstats,suppressreview,suppressclose,correlate,temporal,ueba,beacon,automation,cmdorigin,av,vtlookup}` | 规则求值（`server/internal/sigma/engine.go:644`）、自定义规则、情报、抑制与审计、关联、时序与行为基线 | `server/internal/suppress/store.go`、`server/internal/correlate/engine.go` |
-| `server/internal/{triage,review,closurereview,attemptoutcome,notify}` | AI 研判（`server/internal/triage/engine.go:145`）、统一复核口径、自动结案、通知 | `server/internal/closurereview/review.go`、`server/internal/attemptoutcome/closer.go` |
+| `server/internal/{triage,review,closurereview,attemptoutcome,notify}` | AI 研判（`server/internal/triage/engine.go:146`）、统一复核口径、自动结案、通知 | `server/internal/closurereview/review.go`、`server/internal/attemptoutcome/closer.go` |
 | `server/internal/{airuntime,aiskills,aiconf,modelroute,agentchat,eventai,sandboxexec,schedule,report,findings,memories,facts,standingrules,questions,commandgate,commandreview,feishuapproval,repairpolicy,repaircmd}` | 进程内 AI 运行时与模型容灾、Copilot 会话与工具、自治总控、命令闸门与审批、预设任务与报告 | `server/internal/airuntime/runtime.go`、`server/internal/agentchat/ask.go` |
 | `server/internal/{response,containment}` | 响应指令与 Ed25519 签名、Hub 投递、自主响应引擎（`server/internal/containment/containment.go:116`）、效果核验 | `server/internal/response/sign.go`、`server/internal/response/hub.go` |
 | `server/internal/{assetmap,graphqueue,vuln,changerecords,assetretire,hostres,identity,authentik,sshkeys}` | 资产图谱与攻击面、漏洞、变更记录、资产生命周期、身份图与目录同步 | `server/internal/assetmap/engine.go`、`server/internal/identity/graph.go` |

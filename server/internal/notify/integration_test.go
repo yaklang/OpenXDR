@@ -130,6 +130,7 @@ func testSweepRetries(t *testing.T, format string) {
 		t.Fatal(err)
 	}
 
+	client.Alert.Create().SetTs(time.Now()).SetRuleID("retry").SetSeverity(4).SetIncidentID(inc.ID).ExecX(ctx)
 	if err := n.sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +146,76 @@ func testSweepRetries(t *testing.T, format string) {
 	got, _ = client.Incident.Query().Where(incident.IDEQ(inc.ID)).Only(ctx)
 	if got.NotifiedAt == nil {
 		t.Fatal("恢复后重试应成功落标记")
+	}
+}
+
+// 推送可疑的途中改判恶意：不能把新结论当成已通知，下一轮要按恶意再推，之后不重复
+func TestSweepVerdictChangesDuringSend(t *testing.T) {
+	ctx, client := testdb.New(t)
+	inc := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("triaged").SetTriagedAt(time.Now()).
+		SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","downgraded_from":"malicious","downgrade_reason":"证据不足","action_codes":["review_response"]}`)).SaveX(ctx)
+	var got []Message
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m Message
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		if got = append(got, m); len(got) == 1 {
+			client.Incident.UpdateOneID(inc.ID).SetAiVerdict(json.RawMessage(`{"verdict":"malicious"}`)).ClearNotifiedAt().ExecX(ctx)
+		}
+	}))
+	t.Cleanup(hook.Close)
+	n := &Notifier{
+		DB: client, Settings: &Settings{DB: client, Default: Target{URL: hook.URL, Format: "generic"}},
+		Client: hook.Client(), start: time.Now().Add(-time.Minute),
+	}
+	for range 3 {
+		if err := n.sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 2 || got[0].DowngradedFrom != "malicious" || got[0].DowngradeReason != "证据不足" || got[1].Verdict != "malicious" {
+		t.Fatalf("应先推降级的可疑、再推恶意，各一次：%+v", got)
+	}
+}
+
+// 推送期间只改了摘要、置信度的不算改判，不重推；真改判的下一轮按新结论即时推
+func TestSweepRewriteDuringSend(t *testing.T) {
+	for _, tc := range []struct {
+		name, next string
+		want       int
+	}{
+		{"只改正文", `{"verdict":"suspicious","confidence":40,"summary":"【深度增强核查】补充说明","action_codes":["review_logs"]}`, 1},
+		{"改判", `{"verdict":"suspicious","downgraded_from":"malicious","summary":"原判恶意"}`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, client := testdb.New(t)
+			inc := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetTitle("规则 @ web").SetStatus("triaged").SetTriagedAt(time.Now()).
+				SetAiVerdict(json.RawMessage(`{"verdict":"suspicious","confidence":70,"summary":"初判"}`)).SaveX(ctx)
+			client.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(5).SetIncidentID(inc.ID).ExecX(ctx)
+			var got []Message
+			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var m Message
+				_ = json.NewDecoder(r.Body).Decode(&m)
+				if got = append(got, m); len(got) == 1 {
+					client.Incident.UpdateOneID(inc.ID).SetAiVerdict(json.RawMessage(tc.next)).ExecX(ctx)
+				}
+			}))
+			t.Cleanup(hook.Close)
+			n := &Notifier{
+				DB: client, Settings: &Settings{DB: client, Default: Target{URL: hook.URL, Format: "generic"}},
+				Client: hook.Client(), start: time.Now().Add(-time.Minute),
+			}
+			for range 3 {
+				if err := n.sweep(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(got) != tc.want || got[len(got)-1].IncidentID != inc.ID.String() {
+				t.Fatalf("应推 %d 次：%+v", tc.want, got)
+			}
+			if client.Incident.GetX(ctx, inc.ID).NotifiedAt == nil {
+				t.Fatal("最后应落推送标记")
+			}
+		})
 	}
 }
 
@@ -238,9 +309,8 @@ func TestSettingsOverrideAndLateEnable(t *testing.T) {
 		t.Fatal("启用前的历史事件不应补发")
 	}
 	time.Sleep(10 * time.Millisecond)
-	if _, err := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("open").Save(ctx); err != nil {
-		t.Fatal(err)
-	}
+	after := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("open").SaveX(ctx)
+	client.Alert.Create().SetTs(time.Now()).SetRuleID("after").SetSeverity(4).SetIncidentID(after.ID).ExecX(ctx)
 	if err := n.sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +337,7 @@ func TestSweepDuringRetriage(t *testing.T) {
 	mk := func(verdict string) uuid.UUID {
 		inc := client.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetStatus("triaged").
 			SetAiVerdict(json.RawMessage(verdict)).SetTriagedAt(triaged).SetEvidenceAt(later).SaveX(ctx)
-		client.Alert.Create().SetTs(later).SetRuleID("r").SetSeverity(3).SetIncidentID(inc.ID).ExecX(ctx)
+		client.Alert.Create().SetTs(later).SetRuleID("r").SetSeverity(4).SetIncidentID(inc.ID).ExecX(ctx)
 		return inc.ID
 	}
 	cooling := mk(`{"verdict":"malicious","confidence":90,"summary":"外连"}`)
@@ -291,5 +361,42 @@ func TestSweepDuringRetriage(t *testing.T) {
 	if len(received) != 2 || received[1].IncidentID != escalated.String() || received[1].Verdict != "" ||
 		received[1].Summary == "" || client.Incident.GetX(ctx, escalated).NotifiedAt == nil {
 		t.Fatalf("研判屡败后应不带旧结论照推并落标记：%+v", received)
+	}
+}
+
+// webhook 卡住：失败时间用完就结束本轮，不把几百条挨个等到超时；被立刻拒收的很快，不挡后面的
+func TestSweepStopsWhenFailuresUseUpBudget(t *testing.T) {
+	saved := failBudget
+	t.Cleanup(func() { failBudget = saved })
+	for name, c := range map[string]struct {
+		budget time.Duration
+		want   int
+	}{"时间用完就停": {time.Nanosecond, 1}, "很快失败的不挡后面": {time.Minute, 5}} {
+		t.Run(name, func(t *testing.T) {
+			failBudget = c.budget
+			ctx, db := testdb.New(t)
+			tried := 0
+			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				tried++
+				http.Error(w, "rejected", http.StatusBadRequest)
+			}))
+			t.Cleanup(hook.Close)
+			n := restarted(db, Target{URL: hook.URL, Format: "generic"}, hook.Client())
+			n.WaitTriage = nil
+			if err := n.sweep(ctx); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+			for range 5 {
+				inc := db.Incident.Create().SetGraph(json.RawMessage(`{}`)).SetTitle("规则 @ h").SetStatus("open").SaveX(ctx)
+				db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(5).SetIncidentID(inc.ID).ExecX(ctx)
+			}
+			if err := n.sweep(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if tried != c.want {
+				t.Fatalf("incident 推送应试 %d 条，实际 %d", c.want, tried)
+			}
+		})
 	}
 }

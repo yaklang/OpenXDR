@@ -69,8 +69,8 @@ triaged 事件
 
 ### 2.3 四处共用
 
-- **通知**：`notify` 只推 `review.Needed()` 且非 `SevereBenign`、非 `DecoyOnly`；推送健康检查 `Pending` 同口径（`server/internal/notify/notify.go:333`、:348、:361，`server/internal/notify/health.go:60`）。
-- **每日汇总**：`SevereBenign()` 与 `HandedOff()` 合并进"高危良性待确认 / AI 无法自动结案的事件"每日消息（`server/internal/notify/severe_benign.go:41`、:46）。
+- **即时通知**按结论、告警级别和核心资产判定（`server/internal/notify/notify.go:237`）。
+- **日报**按 `review.Needed()` 取待复核事件，排除纯诱饵、未落通知标记和未达到最低级别的事件。已经即时推送的未处理事件首次进入日报时也会列出一次（`server/internal/notify/daily.go:136`）。
 - **总览与列表**：`stats.ReviewIncidents` 用 `review.Needed()`（`server/internal/api/stats.go:87`）；`GET /api/incidents?status=review` 与分组列表同一谓词（`server/internal/api/api.go:211`，`server/internal/api/incidentbatch.go:74`）。
 - **自动结案**：`janitor.AutoClose` 用 `review.StaleBenign`（`server/internal/janitor/autoclose.go:46`）；`closurereview` 沿用 `HandoffPrefix`、`ClosedBy`、`Severity`。
 
@@ -105,15 +105,15 @@ triaged 事件
 门禁与材料见 `server/internal/closurereview/benign.go`：
 
 - **入口 `benignEligible`**：`systemReviewable`、`verdict=benign`、`response_tier` 为空或 `observe`、`action_codes` 非空且全部属于 `benignCodes`（`monitor`、`preserve_evidence`、`review_closure`、`trace_process`、`inspect_history`、`inspect_baseline`、`verify_source`）（`server/internal/closurereview/benign.go:73`、:76）。
-- **噪声先剔除**：按当前规则与生效抑制/内置良性链判为噪声的告警不计条数、不送审，只在材料 `benign.noise_alerts` 列明；全部为噪声时走 `closeNoise`（`server/internal/closurereview/benign.go:109`、`server/internal/closurereview/noise.go:54`、:89）。
-- **逐条门禁**（`alertStall`，`server/internal/closurereview/benign.go:437`）：告警须有资产与原始事件；`severity <= 0` 或 `> 4` 含严重级 → 转人工；`intel:` 情报命中、诱饵观察、`xdr:` 平台合成检测（`sigma.RuleNewProcess` 除外）均转人工。
+- **噪声先剔除**：按当前规则与生效抑制/内置良性链判为噪声的告警不计条数、不送审，只在材料 `benign.noise_alerts` 列明；全部为噪声时走 `closeNoise`（`server/internal/closurereview/benign.go:109`、`server/internal/closurereview/noise.go:54`、:90）。
+- **逐条门禁**（`alertStall`，`server/internal/closurereview/benign.go:431`）：告警须有资产与原始事件；`severity <= 0` 或 `> 4` 含严重级 → 转人工；`intel:` 情报命中、诱饵观察、`xdr:` 平台合成检测（`sigma.RuleNewProcess` 除外）均转人工。
 - **核心资产**：只挡高危告警；低于 `review.Severity` 的例行告警照常送审（`server/internal/closurereview/benign.go:191`）。
 - **高危主机事实**：`severity >= 4` 的主机须有 `facts.HostRefs` 资产角色或授权变更事实，写入 `benign.severe_hosts`；没有则 `stall` 并带 `ask` 主机 ID 转人工 + 向总控提问（`server/internal/closurereview/benign.go:199`、`server/internal/closurereview/stall.go:73`）。
 - **研判后新告警**：研判之后才关联、且研判时同规则同主机未出现过的告警 → 等待重研判；同规则同主机的放行（关联引擎同口径不当新证据）（`server/internal/closurereview/benign.go:133`、:139）。
 - **分组与分批**：同规则、同主机、原文去掉进程号/`uid`/`*guid`/源端口/时间等易变字段后完全相同的告警归一组，只把代表事件交审计员（`server/internal/closurereview/group.go:19`、:63）；每组条数记 `benign.groups`。每批最多 `maxBenignAlerts = 20` 组，批数上限 `maxBenignBatches = 25`，即 500 组；超限转人工（`server/internal/closurereview/truncate.go:12`、`server/internal/closurereview/benign.go:174`、:145）。逐批审，任一批不过即停；全部批准才结案。
 - **安静期**：最后一条告警后至少安静 `benignSettle = 1h`，只决定复核时机，不是良性证据（`server/internal/closurereview/benign.go:29`、:158）。
-- **材料额度**：整份材料上限 `materialBytes = 64000` 字节；祖先进程沿同资产父进程链逐级上溯最多 `lineageDepth = 6` 级，缺级标 `missing`、额度用完 `complete=false`，均非拒绝理由（`server/internal/closurereview/benign.go:314`、:317、:393）。容器启动命令只在同主机近 2 小时内查（`launchWindow = 2 * time.Hour`，`server/internal/closurereview/benign.go:347`）。
-- **截断**：原始事件字符串字段超过 `fieldKeep = 2048` 字节时保留首 `1536` 与尾 `512`，中间换为 `[服务端截断：原长 N 字节，sha256 …]`；截断后原文仍须 ≤ 8192 字节（`server/internal/closurereview/truncate.go:19`、:49、`server/internal/closurereview/benign.go:461`）。交审计员的研判结论去掉 `query_evidence`（`server/internal/closurereview/truncate.go:73`）。
+- **材料额度**：整份材料上限 `materialBytes = 64000` 字节；祖先进程沿同资产父进程链逐级上溯最多 `lineageDepth = 6` 级，缺级标 `missing`、额度用完 `complete=false`，均非拒绝理由（`server/internal/closurereview/benign.go:308`、:311、:387）。容器启动命令只在同主机近 2 小时内查（`launchWindow = 2 * time.Hour`，`server/internal/closurereview/benign.go:341`）。
+- **截断**：原始事件字符串字段超过 `fieldKeep = 2048` 字节时保留首 `1536` 与尾 `512`，中间换为 `[服务端截断：原长 N 字节，sha256 …]`；截断后原文仍须 ≤ 8192 字节（`server/internal/closurereview/truncate.go:19`、:49、`server/internal/closurereview/benign.go:455`）。交审计员的研判结论去掉 `query_evidence`（`server/internal/closurereview/truncate.go:73`）。
 - **权威材料**：`authoritative` 为管理员/平台录入的权威事实与运维意图，`corroborating_changes` 为外部变更记录（仅佐证）；`lineage` 为祖先原文。批准理由引用事实编号由服务端复核（`server/internal/closurereview/benign.go:229`、:244）。
 - **缺证提问**：审计员拒绝并给出 `missing_facts`（最多 3 条，`kind` 为 authorization/owner/policy，`subject_kind` 为 domain/ip/key/asset）时，服务端核对对象在材料中出现后向总控 `questions.Ask`（`server/internal/closurereview/missing.go:19`）。
 
@@ -158,9 +158,9 @@ triaged 事件
 `Review` 对 `ErrIneligible` 调 `settle`：仅 `stallError`（确定结不掉）转人工，等待类原因（安静期不足、研判后新告警、研判在跑）什么都不做（`server/internal/closurereview/stall.go:35`）。
 
 - **转人工 `handoff`**：仅处理 `work.owner='ai' AND stage='monitoring'` 的事件（以及此前由结案审计交出、原因已变化的事件），改为 `owner='human'`、`stage='escalated'`、`reason = HandoffPrefix + 原因（≤300 字符）`，清 `work_next_check_at`，落 `incident_closure_handoff` 审计（`server/internal/closurereview/stall.go:45`、:69）。研判结论与证据版本不变：补上事实后审计仍可自动结案；新证据重研判时工作计划重新交回 AI；人工接管/锁定的不改写原因。
-- **转人工原因**：`verdictStall` 覆盖"研判为可疑/非良性、要求处置（contain/isolate）、要求动作无自动执行者"（`server/internal/closurereview/review.go:517`）；`alertStall`、含第三方连接器告警、分组超限、核心资产高危、主机缺业务事实、原始事件缺失/截断超限、审计员实质拒绝、重审仍驳回（`server/internal/closurereview/benign.go:437`、:145、:191、:199、:461）。
+- **转人工原因**：`verdictStall` 覆盖"研判为可疑/非良性、要求处置（contain/isolate）、要求动作无自动执行者"（`server/internal/closurereview/review.go:517`）；`alertStall`、含第三方连接器告警、分组超限、核心资产高危、主机缺业务事实、原始事件缺失/截断超限、审计员实质拒绝、重审仍驳回（`server/internal/closurereview/benign.go:431`、:145、:191、:199、:455）。
 - **缺证提问**：`askHost` 对缺业务事实的高危主机向总控提问，同主机同主题合并、同事件只问一次（`server/internal/closurereview/stall.go:73`、`server/internal/closurereview/missing.go:19`）。
-- **每日汇总**：`review.HandedOff()` 进入每日消息，不再静默挂着（`server/internal/notify/severe_benign.go:46`）；`review.SevereBenign()` 的缺事实高危良性按天汇总（:41）。通知细节见 [通知与待复核汇总](notify.md)。
+- **日报**包含待复核的转人工事件和缺事实的高危良性事件。详见[通知与待复核汇总](notify.md)。
 
 ## 4. 认证未得手核验 `server/internal/attemptoutcome`
 
@@ -208,8 +208,8 @@ triaged 事件
 详见 [copilot](../04-ai/copilot.md) 与 [有限运维修复委托](../../server/internal/repairpolicy/README.md)。
 
 - **人工状态**：`findings.Clean` / `Set` / `SetTx` 只接受 `open`/`resolved`/`ignored`，非 `open` 必须写 1–2000 字原因；`open` 会重置 AI 工作计划并刷新 `first_seen`；写 `finding_status` 审计（`server/internal/findings/findings.go:18`、:31、:44）。接口 `GET /api/findings`、`POST /api/findings/{id}/status`、`POST /api/findings/batch-status`。
-- **AI 结案须独立复核**：`agentchat` `track` 标 `resolved` 时必须附 1–5 条本轮只读复查回执（`evidence_commands`），由 `findingreview.Reviewer.Review` 复核；未配置复核或证据不足保持 `open`（`server/internal/agentchat/findings.go:169`、:184、`server/internal/findingreview/review.go:156`）。通过后写 `status=resolved`、`resolved_by=commandgate.SystemActor`、`finding_ai_review` 审计（`server/internal/agentchat/findings.go:208`、:214）。
-- **三种结案口径**（`findings.ResolutionKinds`，`server/internal/findings/work.go:314`）：
+- **AI 结案须独立复核**：`agentchat` `track` 标 `resolved` 时必须附 1–5 条本轮只读复查回执（`evidence_commands`），由 `findingreview.Reviewer.Review` 复核；未配置复核或证据不足保持 `open`（`server/internal/agentchat/findings.go:180`、:193、`server/internal/findingreview/review.go:156`）。通过后写 `status=resolved`、`resolved_by=commandgate.SystemActor`、`finding_ai_review` 审计（`server/internal/agentchat/findings.go:221`、:232）。
+- **三种结案口径**（`findings.ResolutionKinds`，`server/internal/findings/work.go:349`）：
   - `repaired`（默认）：证明正确服务运行、原故障消失、挂载点/资源恢复安全余量；
   - `authorized`：管理员环境记忆（`memory.source=human`）、执行决定 `operator_decision` 或总控答复 `administrator_answers` 覆盖本待办所述主机与行为；
   - `subsided`：须列 1–10 条代表现象的规则 ID，服务端按近 `recurrenceLookback=30d` 的出现间隔计算安静期 = 最长间隔 × `quietFactor=3`，限制在 `[24h, 14d]`；该主机无任何记录则不通过（`server/internal/findingreview/review.go:84`、:103、:123）。
@@ -253,7 +253,7 @@ triaged 事件
 | `incident_closure_handoff` | 结案审计转人工 | `server/internal/closurereview/stall.go:69` |
 | `incident_contained_reopened` | 已遏制结案后新证据重开 | `server/internal/closurereview/contained_evidence.go:273` |
 | `incident_attempt_verified` / `incident_attempt_reopened` | 未得手结案 / 重开 | `server/internal/attemptoutcome/rules.go:33`、:34 |
-| `finding_status` / `finding_ai_review` | 人工改待办 / 独立复核通过 | `server/internal/findings/findings.go:68`、`server/internal/agentchat/findings.go:214` |
+| `finding_status` / `finding_ai_review` | 人工改待办 / 独立复核通过 | `server/internal/findings/findings.go:68`、`server/internal/agentchat/findings.go:232` |
 | `incident_proposal_dismissed` | 忽略 AI 结案建议 | `server/internal/api/api.go:491` |
 
 ### 7.3 准确度统计与误报统计边界
@@ -321,7 +321,7 @@ triaged 事件
 | `server/internal/api/accuracy.go` | AI 准确度统计接口 |
 | `server/internal/api/stats.go` | 总览 `reviewIncidents` 计数 |
 | `server/internal/fpstats/fpstats.go` | 独立人工误报统计边界 |
-| `server/internal/notify/severe_benign.go` | 高危良性与转人工每日汇总 |
+| `server/internal/notify/daily.go` | 待复核事件日报 |
 | `server/internal/correlate/engine.go` | 关联事务内触发 `ReopenContained` 与 `ReopenForPendingAlerts` |
 | `server/internal/incidentstate/events.go` | 结案状态变更联动事件落库 |
 | `server/main.go` | `closure-review`、`attempt-outcome` 单活任务装配与默认环境变量 |

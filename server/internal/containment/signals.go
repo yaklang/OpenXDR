@@ -556,7 +556,8 @@ func (e *Engine) ownerOf(ctx context.Context, ip string, except *ent.Asset) (*en
 
 // eventDoc 处置用到的事件字段（OCSF 风格，agent 上报的原文）
 type eventDoc struct {
-	Process struct {
+	ActivityID int `json:"activity_id"`
+	Process    struct {
 		PID    uint32   `json:"pid"`
 		Name   string   `json:"name"`
 		File   fileInfo `json:"file"`

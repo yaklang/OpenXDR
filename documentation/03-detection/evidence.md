@@ -166,7 +166,7 @@
 | `validation/*.yml` | 15 个文件、280 个用例；真实命令行归一化成事件，按 `expect`（默认 `detected` / `undetected` / `signal`）与可选 `level` 断言 | `cd server && go run ./cmd/detectcheck --strict`（`validation/README.md:7-8`） |
 | `validation/detection_evidence.yml` | 58 个用例，本页补充规则的正反例、良性对照与 `signal` 用例 | `cmd/detectcheck` |
 | `validation/exact-rule-cases.json` | 219 条、覆盖 47 条规则（66 条命中、19 条信号，4 条信号正例同时记 `hit` 与 `signal`）按规则 ID 对拍，避免宽泛规则掩盖漏报 | `go test ./internal/sigma -run TestExactRuleCorpus`（`server/internal/sigma/exact_rule_corpus_test.go:11`） |
-| `validation/temporal/cases.json` | 87 个确定性时序回放用例，覆盖阈值/窗口边界、乱序、重投、跨组、良性对照 | `go test ./internal/temporal -run TestRepositoryTemporalCorpus`（`server/internal/temporal/corpus_test.go:18`） |
+| `validation/temporal/cases.json` | 88 个确定性时序回放用例，覆盖阈值/窗口边界、乱序、重投、跨组、良性对照 | `go test ./internal/temporal -run TestRepositoryTemporalCorpus`（`server/internal/temporal/corpus_test.go:18`） |
 | `validation/temporal/auth-burst-cases.json` | `wazuh-gap-*` 六条认证规则：阈值、窗口、乱序、重投、跨主机/组、来源维度（分来源、缺来源、非法来源、IPv6 规范化） | `TestAuthBurstPersistentReplay`（`server/internal/ingest/auth_burst_integration_test.go:18`） |
 | 数据库持久回放 | 终点先到、处理器重建、前序补到、全部重投后只命中一条；不模拟 OS 崩溃或电源故障 | `TestRepositoryTemporalRulesPersistLateReplay`（`server/internal/ingest/repository_temporal_integration_test.go:18`） |
 

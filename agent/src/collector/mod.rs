@@ -415,6 +415,8 @@ pub struct ProcessInfo<'a> {
 
 /// 先行登记的结果：启动事件稍后用它组装，GUID 与血缘以登记那一刻为准
 pub struct Launch {
+    /// 登记的时刻，即启动事件的时间：富化要算哈希、等登录日志，组装时再取会晚于期间先发的退出与子进程事件
+    at: std::time::SystemTime,
     guid: uuid::Uuid,
     parent_guid: Option<uuid::Uuid>,
     parent: Option<registry::Known>,
@@ -457,6 +459,7 @@ fn launch_entry(
     exe: Option<&str>,
     cmd_line: Option<&str>,
 ) -> Launch {
+    let at = std::time::SystemTime::now();
     let command = command_of(registry, pid, ppid);
     let parent = ppid.and_then(|p| registry.known(p));
     // 健康检查的认定要看这个 pid 之前的登记（原地 exec），登记新进程之前取
@@ -465,14 +468,10 @@ fn launch_entry(
     let (guid, parent_guid) = registry.register(pid, ppid);
     registry.describe(pid, name, exe);
     registry.set_cmd_line(pid, cmd_line);
-    registry.annotate(
-        pid,
-        Some(std::time::SystemTime::now()),
-        container.clone(),
-        command.clone(),
-    );
+    registry.annotate(pid, Some(at), container.clone(), command.clone());
     registry.set_login(pid, ppid.and_then(|p| registry.login_of(p)));
     Launch {
+        at,
         guid,
         parent_guid,
         parent,
@@ -919,12 +918,12 @@ fn process_event(
     let known;
     // 父进程的名字、路径与命令行（启动事件才有）：规则按父进程判断（ParentImage / ParentCommandLine）不用再回查
     let mut parent = None;
-    let now = SystemTime::now();
-    let (guid, parent_guid, name, exe, started, container, command, login) =
+    let (at, guid, parent_guid, name, exe, started, container, command, login) =
         if activity == ACTIVITY_TERMINATE {
             known = registry.known(pid)?;
             registry.forget(pid);
             (
+                SystemTime::now(),
                 known.guid,
                 ppid.and_then(|p| registry.guid_of(p)),
                 if name.is_empty() {
@@ -951,6 +950,7 @@ fn process_event(
             }
             parent = l.parent;
             (
+                l.at,
                 l.guid,
                 l.parent_guid,
                 name,
@@ -1011,15 +1011,12 @@ fn process_event(
             |t: SystemTime| t.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
         raw["process"]["created_time"] = ms(started).into();
         raw["duration_ms"] =
-            (now.duration_since(started).unwrap_or_default().as_millis() as u64).into();
+            (at.duration_since(started).unwrap_or_default().as_millis() as u64).into();
     }
 
     Some(AgentEvent {
         agent_id: agent_id.to_string(),
-        ts_unix_ns: now
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as i64,
+        ts_unix_ns: at.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as i64,
         class_uid: 1007,
         process_guid: guid.to_string(),
         parent_process_guid: parent_guid.map(|g| g.to_string()).unwrap_or_default(),
@@ -1474,6 +1471,7 @@ mod tests {
         assert_eq!(exit.process_guid, parent_guid);
         let v: Value = serde_json::from_str(&exit.raw_json).unwrap();
         assert_eq!(v["process"]["name"], "bash");
+        let created_ms = v["process"]["created_time"].as_i64().unwrap();
 
         let resolved = Arc::new(serde_json::json!({ "uid": "s-2" }));
         let launch = emit_process(
@@ -1493,6 +1491,10 @@ mod tests {
         );
         let launch = launch.last().unwrap();
         assert_eq!(launch.process_guid, parent_guid);
+        // 启动时间取登记那一刻：不晚于先发的退出与子进程启动，与退出事件记的启动时间一致
+        assert!(launch.ts_unix_ns <= child_launch.ts_unix_ns);
+        assert!(launch.ts_unix_ns <= exit.ts_unix_ns);
+        assert_eq!(launch.ts_unix_ns / 1_000_000, created_ms);
         assert_eq!(
             launch.parent_process_guid,
             reg.guid_of(gp).unwrap().to_string()
@@ -1512,7 +1514,7 @@ mod tests {
             "Accepted publickey for root from 10.66.1.35 port 1 ssh2: ED25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
         )
         .unwrap();
-        sshsession::accepted(std::process::id(), login.clone());
+        sshsession::accepted(std::process::id(), login.clone(), sshsession::boot_us());
         let mut reg = ProcessRegistry::default();
         reg.seed(1, "sshd", None);
         reg.set_login(1, Some(Arc::new(login.to_json(Some(42)))));

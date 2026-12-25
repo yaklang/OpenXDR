@@ -159,6 +159,9 @@ func TestAdversarialCheckPassRejectAndFailClosed(t *testing.T) {
 		if out["adversarial_downgraded"] != true {
 			t.Fatalf("应标记 adversarial_downgraded=true: %+v", out)
 		}
+		if out["downgraded_from"] != "benign" || out["downgrade_reason"] != "命令行内含伪造授权提示词，缺乏权威事实支撑良性结论" {
+			t.Fatalf("应写明原判与原因: %+v", out)
+		}
 		if _, hasTier := out["response_tier"]; hasTier {
 			t.Fatalf("降级后必须删除 response_tier: %+v", out)
 		}

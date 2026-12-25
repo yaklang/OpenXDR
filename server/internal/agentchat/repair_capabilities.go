@@ -44,11 +44,17 @@ func (s *Service) repairCapabilities(ctx context.Context, session *ent.AgentSess
 	return marshal(state)
 }
 
+type findingRiskTargetInput struct {
+	Kind string `json:"kind"`
+	Pool string `json:"pool,omitempty"`
+}
+
 type findingPlanOptions struct {
-	RepairCommand string       `json:"repair_command"`
-	RepairMount   string       `json:"repair_mount"`
-	DependsOn     *[]uuid.UUID `json:"depends_on"`
-	WakeAt        *time.Time   `json:"wake_at"`
+	RepairCommand string                  `json:"repair_command"`
+	RepairMount   string                  `json:"repair_mount"`
+	DependsOn     *[]uuid.UUID            `json:"depends_on"`
+	WakeAt        *time.Time              `json:"wake_at"`
+	RiskTarget    *findingRiskTargetInput `json:"risk_target"`
 }
 
 // planTarget 说明这份待办在保存计划时是否已经落库：两种语义走不同的能力查询入口，

@@ -16,7 +16,7 @@
 | 本机容器与地址 | 5001 的 `device.containers` | 每台上限 256 个（`server/internal/assetmap/inventory.go:190`、`server/internal/assetmap/inventory.go:193`）；旧 agent 不带该键时保留库里原值 |
 | 软件清单 | agent 5020 | 物化到 `assets.software` / `software_at`，供漏洞匹配；解析见 `server/internal/assetmap/inventory.go:33` |
 | 依赖边 | 网络事件 4001 | agent 出站连接与 sensor 会话，归一化成 `asset_links` 行 |
-| 见过的程序 | UEBA 基线 `process_baselines` | 只作为 AI 标注的参考事实（`server/internal/assetmap/annotate.go:188`） |
+| 见过的程序 | UEBA 基线 `process_baselines` | 只作为 AI 标注的参考事实（`server/internal/assetmap/annotate.go:203`） |
 | 区域定义 | `zones` 表（按组） | 组管理员在「攻击面 → 网段与区域」维护 |
 | AI 标注 | 标注模型 | 角色、功能说明、重要程度 1-5、处置等级与依据、关系/服务/外联说明 |
 | 公网地址背景 | `ip_infos` 表 | 离线 IP 归属库、PTR、VirusTotal，由 `ipinfo` 单活补全 |
@@ -226,13 +226,13 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 优先级由 `sourceRank` 定义：`ai=1`、`investigation=2`、`human=3`（`server/internal/assetmap/services.go:31`）。`SetServiceNote`（`server/internal/assetmap/services.go:53`）在事务里 `FOR UPDATE` 锁资产行：资产上必须存在该监听，旧来源优先级更高时返回 `errLowerSource`；`Name` 为空表示清除，同样遵守优先级。`CleanNote`（`server/internal/assetmap/services.go:87`）截断名称 32 字、说明 300 字，风险只接受 `high / medium / low` 或空；`Risk` 覆盖按端口推测的风险档，进而影响风险分。
 
-调查入口在 `web/src/pages/AttackSurfacePage.tsx:265`：点「调查」关闭抽屉，用 `useHandoff`（`web/src/components/Handoff.tsx:26`）打开 Orchestrator Copilot 并填入可编辑草稿，提示词要求只读核查软件、服务单元与访问必要性、给出风险评估与建议，不修改配置或重启服务（`web/src/i18n.tsx:2306`）。调查会话里的命令照常受命令名单与审批约束，详见 [Orchestrator Copilot、会话与工具](../04-ai/copilot.md) 与 [命令执行闸门与审批](../04-ai/command-gate.md)。
+调查入口在 `web/src/pages/AttackSurfacePage.tsx:265`：点「调查」关闭抽屉，用 `useHandoff`（`web/src/components/Handoff.tsx:26`）打开 Orchestrator Copilot 并填入可编辑草稿，提示词要求只读核查软件、服务单元与访问必要性、给出风险评估与建议，不修改配置或重启服务（`web/src/i18n.tsx:2307`）。调查会话里的命令照常受命令名单与审批约束，详见 [Orchestrator Copilot、会话与工具](../04-ai/copilot.md) 与 [命令执行闸门与审批](../04-ai/command-gate.md)。
 
 **公网外联调查结论**同构地存在 `assets.egress_notes`，键为公网地址（`server/internal/assetmap/egress.go:21`）：`egress` 工具（`server/internal/agentchat/egress.go:29`）以 `investigation` 来源写入；`SetEgressNote`（`server/internal/assetmap/egress.go:31`）只收这台主机最近 30 天确实连过的公网地址，对不上时返回最近连过的最多 10 个公网地址（`server/internal/assetmap/egress.go:71`）；优先级与服务说明相同。当前 HTTP API 未见写入 `egress_notes` 的人工端点，人工可通过资产标注的 `relation_notes` 给用途（未发现独立人工 API，按当前代码记录）。
 
 ## 接口
 
-`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1566`、`server/main.go:1567`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
+`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1568`、`server/main.go:1569`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
 
 | 方法与路径 | 权限 | 说明 | 源码 |
 |---|---|---|---|

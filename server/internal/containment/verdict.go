@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,10 +26,12 @@ import (
 	entcontainment "openxdr/server/ent/containment"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/predicate"
+	"openxdr/server/ent/setting"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/decoy"
 	"openxdr/server/internal/review"
+	"openxdr/server/internal/triage"
 )
 
 // SignalVerdict 研判结论驱动的处置在 containments.signal 里的标记
@@ -62,6 +65,11 @@ type verdictOf struct {
 	held string
 }
 
+// activeVerdictIncidents 仍处于活跃态、需要响应或推送待审批处置的事件（排除已结案、误报、已授权）
+func activeVerdictIncidents() predicate.Incident {
+	return incident.StatusIn("open", "triaged")
+}
+
 // reactVerdicts 回看窗口内研判过的事件，结论新于上次处理的才看
 func (e *Engine) reactVerdicts(ctx context.Context) error {
 	p := get(e.Verdicts)
@@ -70,7 +78,7 @@ func (e *Engine) reactVerdicts(ctx context.Context) error {
 	}
 	now := e.now()
 	incidents, err := e.DB.Incident.Query().
-		Where(incident.TriagedAtGTE(now.Add(-lookback)), incident.StatusIn("open", "triaged")).
+		Where(incident.TriagedAtGTE(now.Add(-lookback)), activeVerdictIncidents()).
 		All(ctx)
 	if err != nil {
 		return err
@@ -120,7 +128,6 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 	if err != nil {
 		return err
 	}
-	var proposed []string
 	for _, s := range steps {
 		if s.auto {
 			if err := e.decideWithEdge(ctx, s.alert, nil, s.action, s.last); err != nil {
@@ -128,18 +135,8 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 			}
 			continue
 		}
-		ok, err := e.propose(ctx, s.alert, s.action, s.last)
-		if err != nil {
+		if _, err := e.propose(ctx, s.alert, s.action, s.last); err != nil {
 			return err
-		}
-		if ok {
-			proposed = append(proposed, s.action.asset.Hostname+"："+s.action.why)
-		}
-	}
-	if len(proposed) > 0 && e.Notify != nil {
-		text := strings.Join(proposed, "\n") + fmt.Sprintf("\n\n%d 小时内未批准自动作废。", int(p.ProposalTTL.Hours()))
-		if err := e.Notify(ctx, "处置待审批："+title(inc), text, "/containment"); err != nil {
-			slog.Error("待审批处置推送失败", "incident", inc.ID, "err", err)
 		}
 	}
 	return nil
@@ -462,4 +459,281 @@ func (e *Engine) Decline(ctx context.Context, c *ent.Containment, actor, reason 
 		return nil, ErrNotProposed
 	}
 	return e.DB.Containment.Get(ctx, c.ID)
+}
+
+const (
+	proposalNotifiedKey = "containment.proposal_notified"
+	// 每轮 Tick 最多发送的事件数，余下留待下一轮继续，避免单轮积压拉长处置周期
+	maxProposalNoticesPerTick = 3
+)
+
+// notifyPendingProposals 按当前状态统一处理恶意待审批提议的首发、重试与改判补发：
+// 初次查询仅用来确定候选事件并清理已离开 proposed 的旧记录；进入每个事件发送前重读事件与提议，
+// 仅对仍处于活跃态、结论为恶意且仍有未通知提议的事件发送，每轮至多发 3 个事件，失败即停、下轮再来。
+func (e *Engine) notifyPendingProposals(ctx context.Context) error {
+	if e.Notify == nil {
+		return nil
+	}
+	now := e.now()
+	rows, err := e.DB.Containment.Query().
+		Where(
+			entcontainment.StateEQ(entcontainment.StateProposed),
+			entcontainment.SignalEQ(SignalVerdict),
+			entcontainment.IncidentIDNotNil(),
+			entcontainment.ExpiresAtGT(now),
+		).
+		Order(ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).
+		All(ctx)
+	if err != nil {
+		return err
+	}
+	notified, err := e.loadProposalNotified(ctx)
+	if err != nil {
+		return err
+	}
+	active := make(map[uuid.UUID]bool, len(rows))
+	for _, c := range rows {
+		active[c.ID] = true
+	}
+	pruned := false
+	for id := range notified {
+		if !active[id] {
+			delete(notified, id)
+			pruned = true
+		}
+	}
+	var candidateIDs []uuid.UUID
+	for _, c := range rows {
+		if notified[c.ID] {
+			continue
+		}
+		if !slices.Contains(candidateIDs, *c.IncidentID) {
+			candidateIDs = append(candidateIDs, *c.IncidentID)
+		}
+	}
+	if len(candidateIDs) == 0 {
+		if pruned {
+			return e.saveProposalNotified(ctx, notified)
+		}
+		return nil
+	}
+	incs, err := e.DB.Incident.Query().
+		Where(incident.IDIn(candidateIDs...), activeVerdictIncidents()).
+		All(ctx)
+	if err != nil {
+		return err
+	}
+	malicious := map[uuid.UUID]bool{}
+	for _, inc := range incs {
+		var v verdictOf
+		if json.Unmarshal(inc.AiVerdict, &v) == nil && v.Verdict == "malicious" {
+			malicious[inc.ID] = true
+		}
+	}
+	sent := 0
+	for _, id := range candidateIDs {
+		if !malicious[id] {
+			continue
+		}
+		if sent >= maxProposalNoticesPerTick {
+			break
+		}
+		// 发送前重读事件与提议，防止初次查询后事件已结案/改判或提议已被批准/驳回/过期
+		inc, err := e.DB.Incident.Query().
+			Where(incident.IDEQ(id), activeVerdictIncidents()).
+			Only(ctx)
+		if ent.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var v verdictOf
+		if json.Unmarshal(inc.AiVerdict, &v) != nil || v.Verdict != "malicious" {
+			continue
+		}
+		fresh, err := e.DB.Containment.Query().
+			Where(
+				entcontainment.IncidentIDEQ(id),
+				entcontainment.StateEQ(entcontainment.StateProposed),
+				entcontainment.SignalEQ(SignalVerdict),
+				entcontainment.ExpiresAtGT(e.now()),
+			).
+			Order(ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).
+			All(ctx)
+		if err != nil {
+			return err
+		}
+		var toSend []*ent.Containment
+		for _, c := range fresh {
+			if !notified[c.ID] {
+				toSend = append(toSend, c)
+			}
+		}
+		if len(toSend) == 0 {
+			continue
+		}
+		external, err := e.DB.Incident.Query().Where(incident.IDEQ(id), review.External()).Exist(ctx)
+		if err != nil {
+			return err
+		}
+		noticeTitle, body := e.formatProposalNotice(ctx, inc, v, external, toSend)
+		if err := e.Notify(ctx, noticeTitle, body, "/containment"); err != nil {
+			return err
+		}
+		for _, c := range toSend {
+			notified[c.ID] = true
+		}
+		if err := e.saveProposalNotified(ctx, notified); err != nil {
+			return err
+		}
+		pruned = false
+		sent++
+	}
+	if pruned {
+		return e.saveProposalNotified(ctx, notified)
+	}
+	return nil
+}
+
+func (e *Engine) formatProposalNotice(ctx context.Context, inc *ent.Incident, v verdictOf, external bool, proposed []*ent.Containment) (string, string) {
+	incTitle := title(inc)
+	var head strings.Builder
+	if v.Confidence > 0 {
+		fmt.Fprintf(&head, "事件「%s」研判为恶意（置信度 %d%%）", incTitle, v.Confidence)
+	} else {
+		fmt.Fprintf(&head, "事件「%s」研判为恶意", incTitle)
+	}
+	if external {
+		head.WriteString("；含第三方连接器未核实内容，须人工批准")
+	}
+	lines := make([]string, 0, len(proposed))
+	for _, c := range proposed {
+		lines = append(lines, e.formatProposalLine(ctx, c))
+	}
+	body := head.String() + "\n\n" + strings.Join(lines, "\n") + "\n\n逾期自动作废，不默认执行。"
+	return "处置待审批：" + incTitle, body
+}
+
+func (e *Engine) formatProposalLine(ctx context.Context, c *ent.Containment) string {
+	host, hostErr := e.DB.Asset.Get(ctx, c.AssetID)
+	hostname := c.AssetID.String()
+	if hostErr == nil {
+		hostname = host.Hostname
+	}
+	var ev *ent.Event
+	var doc eventDoc
+	if al, err := e.DB.Alert.Get(ctx, c.AlertID); err == nil {
+		if got, err := e.eventOf(ctx, al); err == nil && got != nil {
+			ev = got
+			_ = json.Unmarshal(ev.Raw, &doc)
+		}
+	}
+	deadline := e.now().Add(get(e.Verdicts).ProposalTTL)
+	if c.ExpiresAt != nil {
+		deadline = *c.ExpiresAt
+	}
+	until := formatDisplayTime(deadline)
+	lease := leaseDurationText(get(e.TTL))
+	switch c.Kind {
+	case "kill_process":
+		target := fmt.Sprintf("%s PID %d", hostname, c.Pid)
+		if doc.Process.Name != "" {
+			target = fmt.Sprintf("%s 进程 %s（PID %d）", hostname, doc.Process.Name, c.Pid)
+		}
+		exited := false
+		if ev != nil && ev.ClassUID == 1007 {
+			if doc.ActivityID == 2 {
+				exited = true
+			} else if hostErr == nil && ev.ProcessGUID != nil && e.SQL != nil {
+				exited = e.exited(ctx, host, ev, doc)
+			}
+		}
+		impact := "若仍在运行则终止（可能已退出，按身份核对）"
+		if exited {
+			impact = "涉事进程已退出，无需终止"
+		}
+		return fmt.Sprintf("· 结束进程｜%s｜%s｜截止 %s", target, impact, until)
+	case "isolate_container":
+		label := c.Target
+		if doc.Container.UID == c.Target {
+			label = container{doc.Container.UID, doc.Container.Name}.label()
+		}
+		return fmt.Sprintf("· 隔离容器｜%s 容器 %s｜断容器网，不影响宿主机（%s）｜截止 %s", hostname, label, lease, until)
+	case "isolate_host":
+		return fmt.Sprintf("· 隔离主机｜%s｜断主机外网，仅留控制面与放行地址（%s）｜截止 %s", hostname, lease, until)
+	case "block_network":
+		impact := fmt.Sprintf("阻断该主机通信（%s）", lease)
+		if len(get(e.EdgeHosts)) > 0 {
+			impact = fmt.Sprintf("阻断该主机，并按配置尝试边界网关（%s）", lease)
+		}
+		return fmt.Sprintf("· 封锁外部地址｜%s 封锁 %s｜%s｜截止 %s", hostname, c.Target, impact, until)
+	default:
+		return fmt.Sprintf("· %s｜%s %s｜%s｜截止 %s", c.Kind, hostname, c.Target, c.Reason, until)
+	}
+}
+
+func displayLoc() *time.Location {
+	if triage.DisplayLocation != nil {
+		return triage.DisplayLocation
+	}
+	return time.UTC
+}
+
+func formatDisplayTime(t time.Time) string {
+	return t.In(displayLoc()).Format("01-02 15:04 (UTC-07:00)")
+}
+
+func leaseDurationText(d time.Duration) string {
+	switch {
+	case d <= 0:
+		return "到期自动解除"
+	case d >= 48*time.Hour && d%(24*time.Hour) == 0:
+		return fmt.Sprintf("租约 %d 天，到期自动解除", int(d/(24*time.Hour)))
+	case d >= time.Hour && d%time.Hour == 0:
+		return fmt.Sprintf("租约 %d 小时，到期自动解除", int(d/time.Hour))
+	default:
+		return fmt.Sprintf("租约 %d 分钟，到期自动解除", max(1, int(d.Minutes())))
+	}
+}
+
+func (e *Engine) loadProposalNotified(ctx context.Context) (map[uuid.UUID]bool, error) {
+	row, err := e.DB.Setting.Get(ctx, proposalNotifiedKey)
+	if ent.IsNotFound(err) {
+		return map[uuid.UUID]bool{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []uuid.UUID
+	if err := json.Unmarshal(row.Value, &ids); err != nil {
+		slog.Warn("待审批处置已通知记录损坏，按空集合重建", "err", err)
+		return map[uuid.UUID]bool{}, nil
+	}
+	out := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
+func (e *Engine) saveProposalNotified(ctx context.Context, notified map[uuid.UUID]bool) error {
+	if len(notified) == 0 {
+		_, err := e.DB.Setting.Delete().Where(setting.IDEQ(proposalNotifiedKey)).Exec(ctx)
+		return err
+	}
+	ids := make([]uuid.UUID, 0, len(notified))
+	for id := range notified {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	value, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	n, err := e.DB.Setting.Update().Where(setting.IDEQ(proposalNotifiedKey)).SetValue(value).Save(ctx)
+	if err == nil && n == 0 {
+		err = e.DB.Setting.Create().SetID(proposalNotifiedKey).SetValue(value).Exec(ctx)
+	}
+	return err
 }

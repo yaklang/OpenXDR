@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"slices"
@@ -28,6 +29,7 @@ const trackDescription = "登记或复查一条运维待办。登记需要持续
 	"正常项、正向确认、改进建议、对平台或对自己登记的说明、一次性的观察与「本轮未复发」都不登记，写进报告即可。" +
 	"同一主机同一问题每轮用同一个 key（小写字母、数字、. _ -），如 backup-service-failed。" +
 	"status=open 写具体 next_step；resolved 须附 evidence_commands 的本轮独立只读复查回执，不能仅凭修复回执或空日志关单；resolution 说明结案理由：repaired 修好了（默认）、authorized 人工环境记忆或管理员决定确认属授权或良性、subsided 现象不再出现（须 recurrence_rules 列出代表该现象的规则 ID，平台按过去出现间隔自适应判断安静期）；withdrawn 撤回本轮登记错的条目。blocker 区分缺策略、维护窗口、业务决定、退役确认、上游依赖、权限拒绝与能力不支持。policy_required由服务端查询真实授权；manual_business_decision 须先用 ask_controller 带 finding_id 提问总控，排进待答问题后才能标；其他阻塞须引用本轮真实只读证据，不能猜测。" +
+	"risk_target 可选（仅 status=open 且一经绑定不可变更），由平台绑定到当前主机并驱动确定性容量压力判定：disk_root（探针 df -P /，≥95%）、memory（探针 free -b）、thin_pool（须同时填 pool 为精确 VG/LV，探针 lvs --noheadings -o lv_attr,data_percent,metadata_percent -- <VG>/<LV>，数据或元数据 ≥85%）。" +
 	"人工忽略的待办会返回 ignored，不要再登记，也不要列进报告的待处理事项。每轮最多新登记 10 条。"
 
 // maxNewFindings 一轮会话最多新登记的待办数：超出说明在把报告内容往待办里倒
@@ -42,6 +44,7 @@ var trackParameters = json.RawMessage(`{"type":"object","properties":{` +
 	`"status":{"type":"string","enum":["open","resolved","withdrawn"]},` +
 	`"next_step":{"type":"string","maxLength":1000},"blocker":{"type":"string","enum":["policy_required","maintenance_window_required","manual_business_decision","legacy_decommission_confirm","external_dependency","permission","unsupported","cooldown","probe_invalid","action_unsupported","budget_exhausted","none"]},` +
 	`"repair_command":{"type":"string","maxLength":512},"repair_mount":{"type":"string","maxLength":256},"depends_on":{"type":"array","maxItems":5,"items":{"type":"string","format":"uuid"}},"wake_at":{"type":"string","format":"date-time"},` +
+	`"risk_target":{"type":"object","properties":{"kind":{"type":"string","enum":["disk_root","memory","thin_pool"]},"pool":{"type":"string","pattern":"^[A-Za-z0-9_][A-Za-z0-9+_.-]{0,126}/[A-Za-z0-9_][A-Za-z0-9+_.-]{0,126}$"}},"required":["kind"],"additionalProperties":false},` +
 	`"evidence_commands":{"type":"array","maxItems":5,"items":{"type":"string","format":"uuid"}},` +
 	`"resolution":{"type":"string","enum":["repaired","authorized","subsided"]},"recurrence_rules":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string","maxLength":128}}},` +
 	`"required":["host","key","title","detail","severity","status"],"additionalProperties":false}`)
@@ -88,6 +91,8 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 		return "", errors.New("resolution=subsided 须用 recurrence_rules 列出 1–10 条代表该现象的规则 ID")
 	case body.Resolution != "subsided" && len(body.RecurrenceRules) > 0:
 		return "", errors.New("recurrence_rules 只用于 resolution=subsided")
+	case body.RiskTarget != nil && body.Status != "open":
+		return "", errors.New("risk_target 仅在 status=open 时设置")
 	}
 	host, err := s.DB.Asset.Query().Where(asset.IDEQ(body.Host), asset.GroupIDEQ(session.GroupID)).Only(ctx)
 	if ent.IsNotFound(err) {
@@ -166,12 +171,16 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 			if err := s.findingEvidence(ctx, session, f, body.EvidenceCommands, true, ""); err != nil {
 				return "", err
 			}
+			var work findings.Work
+			_ = json.Unmarshal(f.Work, &work)
+			checkWork := work
+			if err := s.verifyFindingRiskResolvedWithDB(ctx, s.DB, session, f, &checkWork, body.EvidenceCommands); err != nil {
+				return "", err
+			}
 			if s.ReviewFinding == nil {
 				return "", errors.New("未配置独立运维效果复核，待办保持 open")
 			}
-			var work findings.Work
-			_ = json.Unmarshal(f.Work, &work)
-			work.Version = 2
+			work.Version = max(work.Version, 2)
 			work.VerificationAttempts++
 			f, err = s.DB.Finding.UpdateOneID(f.ID).Where(finding.StatusEQ("open"), findings.Snapshot(f)).SetWork(findings.EncodeWork(work)).Save(ctx)
 			if err != nil {
@@ -202,6 +211,10 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 				return "", err
 			}
 			defer tx.Rollback()
+			hadEscalated := work.EscalatedAt != nil
+			if err := s.verifyFindingRiskResolvedWithDB(ctx, tx.Client(), session, f, &work, body.EvidenceCommands); err != nil {
+				return "", err
+			}
 			work.Stage, work.Plan, work.WakeOn = "resolved", "独立复核通过："+reviewReason, "recurrence"
 			work.Blocker = ""
 			work.EvidenceCommands, work.EvidenceAt, work.EvidenceStale = body.EvidenceCommands, &now, false
@@ -210,6 +223,11 @@ func (s *Service) track(ctx context.Context, session *ent.AgentSession, args jso
 				SetLastSeen(now).SetSessionID(session.ID).ClearWorkSessionID().ClearWorkLeaseUntil().ClearWorkNextCheckAt().SetWork(findings.EncodeWork(work)).Exec(ctx)
 			if err != nil {
 				return "", err
+			}
+			if hadEscalated && work.EscalatedAt == nil {
+				if err := audit.Checked(ctx, tx.AuditLog.Create(), commandgate.SystemActor, "server", "finding_risk_recovered", f.ID.String(), "独立只读探针确认当前资源风险恢复，session="+session.ID.String()+" evidence="+fmt.Sprint(body.EvidenceCommands)); err != nil {
+					return "", err
+				}
 			}
 			if err := audit.Checked(ctx, tx.AuditLog.Create(), commandgate.SystemActor, "server", "finding_ai_review", f.ID.String(), "独立复核通过，session="+session.ID.String()+" "+reviewReason); err != nil {
 				return "", err

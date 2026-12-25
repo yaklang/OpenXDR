@@ -14,7 +14,7 @@
 | B 集成 API | 集成身份、Token、按组授权、`/api/integration/v1` 只读接口、OpenAPI | 已实现：`server/internal/integration/service.go:158`、`server/internal/api/integrations.go:114`、`documentation/openapi/integration-v1.yaml` | 另含 `flows:write`、`suricata:write`、`av:write`、`events:write`、`intents:write`（超出设计稿 B 的首期范围，已随 v0.7.0 实现） |
 | C 事件工单联动 | 事务发件箱、多目标订阅、重试/租约、外部工单、受控回写、重放 | 已实现：`server/internal/integration/worker.go:37`、`server/internal/integration/tickets.go:193`、`server/internal/api/integrationsubscriptions.go:87` | 只提供通用契约，无厂商内置连接器、无可视化工作流；未连接真实厂商生产工单系统（未验证） |
 
-与设计稿相比，当前实现新增了 `flows:write`（ntopng / nProbe 流量）与 `intents:write`（运维意图登记），并把 Suricata EVE 接入并入同一身份体系；`incident` 状态新增 `authorized` 枚举（见 `CHANGELOG.md:115`、`CHANGELOG.md:128-132`）。阶段 C 的"集成 API 默认关闭"闸门已简化为：控制台里全局管理员启用集成并签发有效 Token，无额外全局开关（`server/main.go:1580`）；但 `HOST_CREDENTIAL_KEY` 未配置时整个集成 API 返回 503、不能签发 Token 或建订阅。
+与设计稿相比，当前实现新增了 `flows:write`（ntopng / nProbe 流量）与 `intents:write`（运维意图登记），并把 Suricata EVE 接入并入同一身份体系；`incident` 状态新增 `authorized` 枚举（见 `CHANGELOG.md:93`、`CHANGELOG.md:110`）。阶段 C 的"集成 API 默认关闭"闸门已简化为：控制台里全局管理员启用集成并签发有效 Token，无额外全局开关（`server/main.go:1582`）；但 `HOST_CREDENTIAL_KEY` 未配置时整个集成 API 返回 503、不能签发 Token 或建订阅。
 
 ## 2. 集成身份与 Token
 
@@ -74,7 +74,7 @@
 
 ## 3. `/api/integration/v1` 全端点
 
-挂载于 `publicMux`（`server/main.go:1614`），不走 cookie 中间件，也不接受 cookie（`server/internal/integration/service.go:158`）。认证链：`HOST_CREDENTIAL_KEY` 存在 → `CursorKey` ≥32 字节 → `Bearer oxi_` → Token/集成/负责人 → 路由所需 scope → 限流 → 组授权。每次请求 15 秒超时（:186）；响应带 `X-Request-ID`、`Cache-Control: no-store`。
+挂载于 `publicMux`（`server/main.go:1616`），不走 cookie 中间件，也不接受 cookie（`server/internal/integration/service.go:158`）。认证链：`HOST_CREDENTIAL_KEY` 存在 → `CursorKey` ≥32 字节 → `Bearer oxi_` → Token/集成/负责人 → 路由所需 scope → 限流 → 组授权。每次请求 15 秒超时（:186）；响应带 `X-Request-ID`、`Cache-Control: no-store`。
 
 ### 3.1 端点表
 
@@ -106,7 +106,7 @@
 
 - 查询参数白名单严格：未知参数或重复参数 400（`server/internal/integration/read.go:70`）。`limit` 默认 100、范围 1–500。
 - 响应固定 `{items, hasMore, nextCursor, observedAt}`（`:99`）；`nextCursor` 在无下一页时为 `null`。按不可变 UUID 升序 `ID > after` 翻页（`server/internal/integration/read.go:148`、:234）。
-- 游标是 HMAC-SHA256 签名的 `base64url(json).base64url(mac)`，内容 `{after, binding, expires}`，有效期 1 小时（`server/internal/integration/read.go:26`、:102），长度 ≤2048（:39）。`binding` 绑定路径、除 `cursor` 外的全部查询参数、集成 ID、Token ID、`permission_version`、集成与 Token 的 scopes、排序后的授权组（:62）；任一变化即 `invalid_cursor`，要求重新分页。密钥由 `HOST_CREDENTIAL_KEY` 经 HKDF-SHA256 派生，用途 `"openxdr/integration-cursor/v1"`（`server/main.go:1584`）；更换主密钥只使 1 小时内旧游标失效。
+- 游标是 HMAC-SHA256 签名的 `base64url(json).base64url(mac)`，内容 `{after, binding, expires}`，有效期 1 小时（`server/internal/integration/read.go:26`、:102），长度 ≤2048（:39）。`binding` 绑定路径、除 `cursor` 外的全部查询参数、集成 ID、Token ID、`permission_version`、集成与 Token 的 scopes、排序后的授权组（:62）；任一变化即 `invalid_cursor`，要求重新分页。密钥由 `HOST_CREDENTIAL_KEY` 经 HKDF-SHA256 派生，用途 `"openxdr/integration-cursor/v1"`（`server/main.go:1586`）；更换主密钥只使 1 小时内旧游标失效。
 - 列表读取的是每页当时状态，不是跨页一致性快照；无删除 tombstone，严格增量同步需调用方二次核对。
 
 ### 3.4 数据范围与 DTO
@@ -148,7 +148,7 @@
 
 ### 4.3 投递 Worker
 
-`Worker` 由 `startIntegrationDelivery` 启动（`server/main.go:1739`）：有 `Vault` 时 `Run` 每秒 `Tick` 并每分钟 `Cleanup`；无 `HOST_CREDENTIAL_KEY` 时只 `RunMaintenance`（只分发本地记录与清理，不发 HTTP）。`run` 见 `server/internal/integration/worker.go:41`。所有节点可跑 worker，靠数据库租约协调。
+`Worker` 由 `startIntegrationDelivery` 启动（`server/main.go:1741`）：有 `Vault` 时 `Run` 每秒 `Tick` 并每分钟 `Cleanup`；无 `HOST_CREDENTIAL_KEY` 时只 `RunMaintenance`（只分发本地记录与清理，不发 HTTP）。`run` 见 `server/internal/integration/worker.go:41`。所有节点可跑 worker，靠数据库租约协调。
 
 1. **分发** `dispatch`（`:116`）：单事务 `FOR UPDATE SKIP LOCKED` 取最多 100 条 `dispatched=false` 事件（按 `occurred_at`），查启用中的集成及其订阅；按事件**发生时刻**的启用区间 `activeAt` 与 `configAt` 判断资格（类型、组覆盖、目标版本/密钥），满足则创建 `integration_deliveries`（`(subscription_id, event_id)` 唯一）并置事件 `dispatched=true`。暂停订阅的待发投递原地保留。
 2. **领取** `claim`（`:156`）：跳过未删除且 `enabled=false` 的暂停订阅；取 `pending` 且 `next_at<=now` 或 `sending` 且租约过期的投递，置 `sending`、租约 30 秒、`lease_generation+1`、`attempts+1`。
@@ -195,13 +195,13 @@
 
 `POST /intents`（`server/internal/integration/intents.go:19`）复用 `facts.Register`，登记人固定为 `integration:<集成 ID>`：
 
-- 请求体 `{keyFingerprint, sourceAddr, assetIds, category, note, durationMinutes, startedAt}`（`server/internal/facts/facts.go:444`），上限 16 KiB（`server/internal/integration/intents.go:22`）。
-- 主机须属于集成授权组（`server/internal/integration/intents.go:26`–`:33`）；再经 `facts.CheckIntent`：1–20 台主机、类别在固定目录（`deploy/troubleshoot/migrate/inspect/test/maintenance/backup`）、时长 ≤4 小时、说明 ≤500 字、不能预登记未来（+1 分钟）、最多补登 2 小时前开始（`server/internal/facts/facts.go:177`–`:206`）。登记的 `keyFingerprint` 与 `sourceAddr` 须为事实库中登记在 `integration:<id>` 名下的钥匙/通道，否则 403 `ErrNotOwner`（:204）。
-- 错误映射：`facts.ErrInvalid` → 400 `invalid_request`；`ErrNotOwner` / `ErrForbiddenHost` → 403 `forbidden`；其余 → 503（`server/internal/integration/intents.go:35`–`:41`）。成功 201 `{id, ref, startsAt, expiresAt, late}`，写审计 `intent_registered` 并通过 `Notify` 推送"运维意图登记"（`server/internal/facts/facts.go:414`–`:438`）。
+- 请求体 `{keyFingerprint, sourceAddr, assetIds, category, note, durationMinutes, startedAt}`（`server/internal/facts/facts.go:523`），上限 16 KiB（`server/internal/integration/intents.go:22`）。
+- 主机须属于集成授权组（`server/internal/integration/intents.go:26`–`:33`）；再经 `facts.CheckIntent`：1–20 台主机、类别在固定目录（`deploy/troubleshoot/migrate/inspect/test/maintenance/backup`）、时长 ≤4 小时、说明 ≤500 字、不能预登记未来（+1 分钟）、最多补登 2 小时前开始（`server/internal/facts/facts.go:180`–`:209`）。登记的 `keyFingerprint` 与 `sourceAddr` 须为事实库中登记在 `integration:<id>` 名下的钥匙/通道，否则 403 `ErrNotOwner`（:207）。
+- 错误映射：`facts.ErrInvalid` → 400 `invalid_request`；`ErrNotOwner` / `ErrForbiddenHost` → 403 `forbidden`；其余 → 503（`server/internal/integration/intents.go:35`–`:41`）。成功 201 `{id, ref, startsAt, expiresAt, late}`，写审计 `intent_registered`；仅陌生组合（近 30 天未以同一集成、钥匙、来源与用途类别登记过本次全部主机，撤销历史不算）、事后补登或历史查询失败通过 `Notify` 推送"运维意图登记"（显示集成名称与 `DISPLAY_TZ` 截止时刻，`server/internal/facts/facts.go:508`–`:519`）。
 
 ## 6. 出站白名单与地址校验
 
-- 内网目标默认拒绝，须显式放行。生效清单来源：`INTEGRATION_WEBHOOK_ALLOW`（逗号分隔）非空时作为锁定值、控制台只读；否则读 `settings` 表键 `integration.outbound_allow`（JSON 字符串数组），控制台保存即生效、各节点一致（`server/internal/integration/outbound.go:119`、:127、`server/main.go:446`）。锁定值启动时经 `CleanAllow` 校验，无效则 `os.Exit(1)`（`server/main.go:1746`）。
+- 内网目标默认拒绝，须显式放行。生效清单来源：`INTEGRATION_WEBHOOK_ALLOW`（逗号分隔）非空时作为锁定值、控制台只读；否则读 `settings` 表键 `integration.outbound_allow`（JSON 字符串数组），控制台保存即生效、各节点一致（`server/internal/integration/outbound.go:119`、:127、`server/main.go:446`）。锁定值启动时经 `CleanAllow` 校验，无效则 `os.Exit(1)`（`server/main.go:1748`）。
 - `CleanAllow`（`server/internal/integration/outbound.go:160`）：每项须是精确域名（≤253 字符）或 CIDR，小写去重，最多 200 项；保存时审计 `integration_outbound_allow`（`server/internal/api/integrations.go:421`）。锁定状态 `PUT` 返回 409 `locked`（:415）。
 - `ParseOutboundPolicy`（`server/internal/integration/outbound.go:30`）：域名与 CIDR 混排，域名不得含 `/ : * ? # @` 或空格。解析失败时报错而不是放宽：`Policy` 错误使本次投递按暂时失败重试（:146–`:155`）。
 - 地址判定 `permits`（`:61`）：非全局单播、环回、链路本地单播一律拒绝；始终拒绝 `0.0.0.0/8`、`240.0.0.0/4`、`100.100.100.200/32`（云元数据）、`64:ff9b::/96`、`64:ff9b:1::/48`；私有地址与 `100.64.0.0/10` 仅在精确域名或 CIDR 命中时放行；其余公网地址默认放行。

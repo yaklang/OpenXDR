@@ -631,7 +631,11 @@ func (e *Engine) commitEnrichmentOutcome(
 		Where(incident.StatusIn("open", "triaged")).
 		SetAiVerdict(encoded)
 	// triaged_at 保留主研判取上下文的时刻：增强期间新到的证据仍晚于它，照常触发重研判，冷却也不被重置
-	if prevVerdict == "benign" && newVerdict != "benign" {
+	again, err := rearm(ctx, tx, inc, encoded)
+	if err != nil {
+		return err
+	}
+	if again && newVerdict != prevVerdict {
 		upd.ClearNotifiedAt()
 	}
 	if err := upd.Exec(ctx); err != nil {
@@ -707,6 +711,9 @@ func applyEnrichmentVerdict(merged, enrichOut map[string]any) (prevVerdict, newV
 	}
 	newVerdict = rv
 	merged["verdict"] = rv
+	// 改判后不再是当初被降级的那个结论
+	delete(merged, "downgraded_from")
+	delete(merged, "downgrade_reason")
 	merged["action_codes"] = slices.Clone(enrichmentDefaultActions[rv])
 	delete(merged, "actions")
 	delete(merged, "response_tier")

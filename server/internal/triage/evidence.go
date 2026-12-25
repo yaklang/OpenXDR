@@ -183,6 +183,9 @@ func bindEvidence(msg Message, messages []Message) (string, error) {
 	if err := bindActions(verdict); err != nil {
 		return "", err
 	}
+	// 降级说明只由平台写，模型照抄历史结论里的不算数
+	delete(verdict, "downgraded_from")
+	delete(verdict, "downgrade_reason")
 	verdict["query_evidence"] = evidence
 	verdict["evidence_observations"] = evidenceObservations(claims)
 	out, err := json.Marshal(verdict)

@@ -70,7 +70,7 @@ function FindingWorkDetails({ finding: f, onCommand }: { finding: FindingRow; on
     legacy_decommission_confirm: t('findingWorkDecommission'),
     external_dependency: t('findingWorkExternalDependency'),
   }
-  const risks: Record<string, string> = { disk_pressure: t('findingWorkDiskPressure'), memory_pressure: t('findingWorkMemoryPressure') }
+  const risks: Record<string, string> = { disk_pressure: t('findingWorkDiskPressure'), memory_pressure: t('findingWorkMemoryPressure'), thin_pool_pressure: t('findingWorkThinPoolPressure') }
   // 新版 JSON 省略零值；旧数据缺少独立计数时保留未知，不把调查轮次冒充修复次数。
   const count = (value: number | undefined) => value ?? (w.version != null && w.version >= 2 ? 0 : t('findingWorkNotRecorded'))
   const wake: Record<string, string> = { new_observation_or_next_check: t('findingWorkObservation'), recurrence: t('findingWorkRecurrence'), condition_or_next_check: t('findingWorkCondition') }
@@ -88,7 +88,7 @@ function FindingWorkDetails({ finding: f, onCommand }: { finding: FindingRow; on
       <Descriptions.Item label={t('findingWorkTransportFailures')}>{count(w.transport_failures)}</Descriptions.Item>
       {w.evidence_at && <Descriptions.Item label={t('findingWorkEvidenceAt')}>{fmtTime(w.evidence_at)}</Descriptions.Item>}
       {w.evidence_stale && <Descriptions.Item label={t('findingWorkEvidenceStatus')}><Typography.Text type="warning">{t('findingWorkEvidenceStale')}</Typography.Text></Descriptions.Item>}
-      {w.risk_kind && <Descriptions.Item label={t('findingWorkRisk')}>{risks[w.risk_kind] ?? w.risk_kind}</Descriptions.Item>}
+      {w.risk_kind && <Descriptions.Item label={t('findingWorkRisk')}>{risks[w.risk_kind] ?? w.risk_kind}{w.risk_target?.pool && <> · <Typography.Text code>{w.risk_target.pool}</Typography.Text></>}</Descriptions.Item>}
       {w.risk_since && <Descriptions.Item label={t('findingWorkRiskSince')}>{fmtTime(w.risk_since)}</Descriptions.Item>}
       {w.escalated_at && <Descriptions.Item label={t('findingWorkEscalatedAt')}>{fmtTime(w.escalated_at)}</Descriptions.Item>}
       {w.blocker && <Descriptions.Item label={t('findingWorkBlocker')}>{blockers[w.blocker] ?? w.blocker}{w.question && <> · {t('findingWorkAskedController')} <RefTag value={w.question} /></>}{w.blocker_detail && <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>{w.blocker_detail}</Typography.Paragraph>}</Descriptions.Item>}

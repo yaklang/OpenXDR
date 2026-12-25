@@ -26,8 +26,8 @@ func TestAuditRequiredEscalationsNotify(t *testing.T) {
 				inc.ClosureProposal = &schema.ClosureProposal{Status: "false_positive"}
 			}
 			n := &Notifier{start: now.Add(-time.Hour)}
-			if send, why := n.decide(inc, tc.severity); !send {
-				t.Fatalf("human escalation suppressed: %s", why)
+			if send, why := n.decide(t.Context(), inc, tc.severity); send != (tc.severity == 5) {
+				t.Fatalf("即时档位错误: %s", why)
 			}
 		})
 	}
@@ -39,7 +39,7 @@ func TestAuditBenignHumanEscalationNotify(t *testing.T) {
 		name, action string
 		send         bool
 	}{
-		{"manual_original_records", "collect_original_records", true},
+		{"manual_original_records", "collect_original_records", false},
 		{"routine_monitor", "monitor", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,7 +48,7 @@ func TestAuditBenignHumanEscalationNotify(t *testing.T) {
 				t.Fatal(err)
 			}
 			n := &Notifier{start: now.Add(-time.Hour)}
-			got, why := n.decide(&ent.Incident{Status: "triaged", CreatedAt: now, AiVerdict: raw}, 3)
+			got, why := n.decide(t.Context(), &ent.Incident{Status: "triaged", CreatedAt: now, AiVerdict: raw}, 3)
 			if got != tc.send {
 				t.Errorf("send=%v want %v: %s", got, tc.send, why)
 			}

@@ -65,7 +65,7 @@ func (s *stopInfo) describe() string {
 	if state == "" {
 		state = "未知"
 	}
-	return fmt.Sprintf("%s 收到 %s，%s，系统状态 %s", s.at().Local().Format("01-02 15:04:05"), s.Signal, sender, state)
+	return fmt.Sprintf("%s 收到 %s，%s，系统状态 %s", formatDisplayTime(s.at(), "01-02 15:04:05 (UTC-07:00)"), s.Signal, sender, state)
 }
 
 // stopped 单独被停的 agent：先落告警（同一次停止只落一条，推送失败重试时不重复），再推送，最后落失联标记

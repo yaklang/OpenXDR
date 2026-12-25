@@ -20,7 +20,7 @@
 
 ## 2. 文件活动与进程哈希（agent）
 
-- **文件活动（1001）**：Linux `fswatch.rs` 的 inotify 路径（`agent/src/collector/fswatch.rs:1475`）、fanotify 路径（`agent/src/collector/fswatch.rs:1504`）与 Windows RDCW（`agent/src/collector/fswatch_win.rs:309`）在组装 `file` 对象后调用 `attach_file_hashes`（`agent/src/collector/hash.rs:51`）。只有 Create(1)/Update(3) 计算，Delete(4) 时文件可能已不存在，不算也不填 null。
+- **文件活动（1001）**：Linux `fswatch.rs` 的 inotify 路径（`agent/src/collector/fswatch.rs:1475`）、fanotify 路径（`agent/src/collector/fswatch.rs:1517`）与 Windows RDCW（`agent/src/collector/fswatch_win.rs:309`）在组装 `file` 对象后调用 `attach_file_hashes`（`agent/src/collector/hash.rs:51`）。只有 Create(1)/Update(3) 计算，Delete(4) 时文件可能已不存在，不算也不填 null。
 - **SHA-256 与 TLSH 同一次读取**：`file_hashes`（`agent/src/collector/hash.rs:38`）按「路径 + 设备号/inode/ctime + mtime + 大小」缓存（上限 4096 条），文件变化即重算；`file_hashes_uncached`（`agent/src/collector/hash.rs:44`）供按需扫描用，不挤占采集缓存。文件 >128 MiB 不算（`MAX_FILE_SIZE`，`agent/src/collector/hash.rs:17`）；TLSH 对 <50 字节或分布过于单一的文件可能失败，此时只填 SHA-256。
 - **进程 exe**：进程事件继续带 `process.file.sha256`（`exe_sha256`，`agent/src/collector/hash.rs:68`），供精确哈希情报与 `scan_file` 之外的哈希碰撞使用；进程 exe 不填 TLSH。
 - 哈希字段在事件 raw 中位于 `file` 对象（`file.sha256` / `file.tlsh`）或 `process.file` 对象；服务端情报收集器按字段名识别（`server/internal/intel/store.go:418-447`），**不信任任意字段名**，只认 `sha256/sha1/md5/hashes/hash/ja3_hash/ja3s_hash` 与 `tlsh`。
@@ -35,7 +35,7 @@
 - **本机扫描器**：环境变量 `OPENXDR_CLAMDSCAN`（默认 `clamdscan`）、`OPENXDR_YARA`（默认 `yara`）、`OPENXDR_YARA_RULES`（默认 `/var/lib/openxdr/yara/rules`，文件或非空目录，`agent/src/respond/scan.rs:25`、:186`）。`clamdscan --no-summary` 退出码 0 clean / 1 malicious / 2 错误，取 `... FOUND` 行签名；`yara -w <rules> <path>` 退出码 0 命中（规则名逗号连接）/ 1 clean / 2 错误（`agent/src/respond/scan.rs:201`、:232`）。扫描器不存在视为未安装；启动失败、超时或出错只记入 `detail`，不让整条指令失败（`agent/src/respond/scan.rs:342`）。超时沿用 `exec::timeout_of(cmd.timeout_ms)`。
 - **判定**：`aggregate_verdict`（`agent/src/respond/scan.rs:298`）有 `malicious` → `malicious`，有 `suspicious` → `suspicious`，全部 clean → `clean`，无可用扫描器 → `unknown`。
 - **回执**：stdout 为 `ScanReport` JSON（`agent/src/respond/scan.rs:56`）：`path`、`size`、`sha256`、`tlsh`、`hashSkipped`、`verdict`、`engines[{engine,verdict,signature}]`、`detail`；`detail` 是一行摘要（`sha256=... verdict=...（...）`，`agent/src/respond/scan.rs:314`）。`scan_file` **不上报 AV 事件、不自动写 IOC**，结果供人/AI 查看；需要入库时由人或外部流程处理。
-- **控制台**：事件详情页 `ResponsePanel` 的带目标动作含 `scan_file`（`web/src/components/ResponsePanel.tsx:20`、:54`），二次确认文案与结果提示见 `web/src/i18n.tsx:1264`、:1277`；指令详情 `CommandDetailDrawer` 显示 JSON stdout。
+- **控制台**：事件详情页 `ResponsePanel` 的带目标动作含 `scan_file`（`web/src/components/ResponsePanel.tsx:20`、:54`），二次确认文案与结果提示见 `web/src/i18n.tsx:1265`、:1277`；指令详情 `CommandDetailDrawer` 显示 JSON stdout。
 
 ## 4. 集中扫描节点 `avscanner`（`server/cmd/avscanner`）
 
@@ -79,7 +79,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 ### 5.1 `POST /api/integration/v1/av/events`
 
 - 路由与鉴权：`POST /api/integration/v1/av/events` 需 `av:write`（`server/internal/integration/service.go:167`、:226-231），集成须恰好授权一个组，否则 403（`server/internal/integration/service.go:315-316`）。来源组与观察者由服务端设为集成授权组与集成 ID（`av.Origin`，`server/internal/av/eve.go:18`），报文内身份字段一律不采信。
-- 接收：`av.Accept`（`server/internal/av/http.go:15`）读单条 JSON ≤256 KiB（`MaxEventBytes`，`server/internal/av/http.go:11`），解析校验成功后 `events.Publish(ctx, ingest.AVEnvelope(origin, event))`（`server/main.go:1611-1612`）；**队列确认持久接收**才返回 202。失败返回 400（事件无效，修正后再发）/ 403（缺 scope 或授权组不是恰好一个）/ 413（超 256 KiB）/ 503（暂时不可用，保留原事件重传）；统一错误体 `{error:{code,message,requestId}}`。`av:write` 属持续数据流，不受人工调用限流（`server/internal/integration/service.go:254-255`）。
+- 接收：`av.Accept`（`server/internal/av/http.go:15`）读单条 JSON ≤256 KiB（`MaxEventBytes`，`server/internal/av/http.go:11`），解析校验成功后 `events.Publish(ctx, ingest.AVEnvelope(origin, event))`（`server/main.go:1613-1614`）；**队列确认持久接收**才返回 202。失败返回 400（事件无效，修正后再发）/ 403（缺 scope 或授权组不是恰好一个）/ 413（超 256 KiB）/ 503（暂时不可用，保留原事件重传）；统一错误体 `{error:{code,message,requestId}}`。`av:write` 属持续数据流，不受人工调用限流（`server/internal/integration/service.go:254-255`）。
 - 事件 JSON（`server/internal/av/eve.go:41`）：
   - `eventId`（可选，≤256，无 NUL/换行；缺省由字段确定性拼出，`CanonicalID`，`server/internal/av/eve.go:232`）
   - `timestamp` 带时区 RFC3339（UTC 化）
@@ -114,7 +114,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
   - 资产退役自动结案按 `closed` 确认（`server/internal/assetretire/retire.go`，经 main 注入 `IntelStatus` / `OnIntelChanged`）；
   - 尝试验证自动结案按 `closed` 确认、静默成功登录重开按 `open` 撤销（`server/internal/attemptoutcome/closer.go`，经回调注入；关联引擎重开待归并告警经 `attemptoutcome.ReopenForPendingAlertsWithIntel`，`server/internal/correlate/engine.go:142`）。
   - 各后台循环在事务提交后重载内存情报索引（`server/main.go:692-693` 等）。
-- **AI 研判**：`triage.Engine.OnVerdict` 钩子（`server/internal/triage/engine.go:127-128`、:555-556；异步深度增强与重研判、沿用结果、跟进重判同样触发，`server/internal/triage/enrichment.go:668`、`server/internal/triage/enrichment_reuse.go:223`、`server/internal/triage/followup.go:378`）在 `main.go` 挂为 `triageEngine.OnVerdict`（`server/main.go:228`）：结论 `malicious` 且 `INTEL_CONFIRM_AI_ENABLED=true` 时以 `Actor="ai"` 调用 `ConfirmIncident`；结论 `benign` 调用 `RevokeIncident` 撤销确认；有变化才重载情报库；`INTEL_CONFIRM_AI_ENABLED=false` 关闭恶意自动写入（良性撤销仍执行）。
+- **AI 研判**：`triage.Engine.OnVerdict` 钩子（`server/internal/triage/engine.go:128-129`、:555-556；异步深度增强与重研判、沿用结果、跟进重判同样触发，`server/internal/triage/enrichment.go:672`、`server/internal/triage/enrichment_reuse.go:223`、`server/internal/triage/followup.go:382`）在 `main.go` 挂为 `triageEngine.OnVerdict`（`server/main.go:228`）：结论 `malicious` 且 `INTEL_CONFIRM_AI_ENABLED=true` 时以 `Actor="ai"` 调用 `ConfirmIncident`；结论 `benign` 调用 `RevokeIncident` 撤销确认；有变化才重载情报库；`INTEL_CONFIRM_AI_ENABLED=false` 关闭恶意自动写入（良性撤销仍执行）。
 - **收集哪些值**：`incidentIOCValues`（`server/internal/intel/confirm.go:177`）读取该 incident 告警引用事件的 `raw`，收 `file.sha256` / `process.file.sha256`（精确 64 位）与 `file.tlsh` / `process.file.tlsh`（70 位归一）；**只写 SHA-256 与 TLSH，不收 MD5/SHA-1**；同一事件可确认多个哈希，同一哈希可被多个事件确认。事件按天分区，查询带告警时间 ±1 小时裁剪。
 - **写入语义**：`ConfirmIncident` 对不存在值创建 `intels`（`source=confirmed`、`severity=4`、`note="incident=<id>; by=<actor>"`、到期 = 现在 + `INTEL_CONFIRM_TTL_DAYS`，默认 90 天）；已存在且 `source=confirmed` 时延长到期（已有长期不缩短，取较晚到期；不足 1 分钟的微小顺延不写库，保证幂等重跑安静，`server/internal/intel/confirm.go:99`）并刷新备注；已存在 `manual` / `feed:` 等其它来源**不覆盖**，只记录确认。每次确认写 `intel_confirmations`（`incident_id + intel_id` 唯一，重复幂等）；只有 IOC 或确认记录确有变化才写系统审计 `intel_confirmed`（`server/internal/intel/confirm.go:131`）。
 - **撤销语义**：`RevokeIncident` 删除该 incident 的全部确认行；某 `confirmed` IOC 若不再被任何事件确认即删除该 IOC；每删一条确认记录写系统审计 `intel_confirmation_revoked`（detail 带 `confirmation=<id>` 与 `iocDeleted=true/false`，`server/internal/intel/confirm.go:172`、:186`）；`manual` / `feed` 等来源保留。只删 `source=confirmed`。
@@ -143,7 +143,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 ### 8.3 控制台
 
-- 路由 `/av-rules`（`web/src/App.tsx:116`，admin-only）与导航「检测配置 → AV 规则」（`web/src/app/nav.tsx:60`）；页面 `AVRulesPage`（`web/src/pages/AVRulesPage.tsx:15`）列出规则、按引擎筛选、新建（引擎/名称/内容）、编辑内容（引擎与名称不可改）、启停与删除。API 封装见 `web/src/api.ts:2688`（`fetchAVRules`）、:2692`（`createAVRule`）、:2694`（`updateAVRule`）、:2696`（`deleteAVRule`）。文案中英同步见 `web/src/i18n.tsx:775`、:2013`、:4098`、:5315`。
+- 路由 `/av-rules`（`web/src/App.tsx:116`，admin-only）与导航「检测配置 → AV 规则」（`web/src/app/nav.tsx:60`）；页面 `AVRulesPage`（`web/src/pages/AVRulesPage.tsx:15`）列出规则、按引擎筛选、新建（引擎/名称/内容）、编辑内容（引擎与名称不可改）、启停与删除。API 封装见 `web/src/api.ts:2689`（`fetchAVRules`）、:2692`（`createAVRule`）、:2694`（`updateAVRule`）、:2696`（`deleteAVRule`）。文案中英同步见 `web/src/i18n.tsx:776`、:2013`、:4098`、:5315`。
 
 ## 9. VirusTotal 文件报告查询
 
@@ -152,13 +152,13 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 - **上游边界**：GET `https://www.virustotal.com/api/v3/files/<hash>`（`x-apikey` 头，默认 `DefaultBaseURL`，`server/internal/vtlookup/client.go:23`），禁止重定向（避免把密钥带去别的域名），响应 ≤256 KiB（`maxResponseBytes`，`server/internal/vtlookup/client.go:177`）。401/403 视为 Key 被拒；429 视为额度耗尽；其它非 200 为上游错误。
 - **缓存与额度（跨节点）**：`Service.Lookup`（`server/internal/vtlookup/service.go:46`）对同一哈希加 PostgreSQL advisory lock `openxdr:vtfile-query:<hash>`（`server/internal/vtlookup/service.go:65`），跨节点串行同一哈希的查询并贯穿 HTTP 调用；额度锁 `openxdr:vtfile-quota` 只在读/预留/保存额度时短暂持有，不覆盖 HTTP 调用（`server/internal/vtlookup/service.go:82-91`、`unlockAdvisory` 在 `:128`）；不同哈希可并发、共享额度不超发。缓存存 `settings` 表 `vtfile:cache:<hash>`，有效期 48 小时（`CacheTTL`，`server/internal/vtlookup/client.go:180`），命中返回 `cached:true` 且不扣额度；每次成功查询顺带清理 2 天前的缓存行（`server/internal/vtlookup/service.go:111`）。额度存 `settings` 表 `vtfile:quota`，按 UTC 分钟 / 日重置（`reserve`，`server/internal/vtlookup/service.go:29`），**先预留后查询**，响应不确定也计费；额度上限取运行参数 `VT_PER_MINUTE`（默认 4）/ `VT_PER_DAY`（默认 500），与地址背景补全的 `ipinfo` 任务共用同一组参数（`server/main.go:386-389`）。额度记录损坏拒绝查询（不静默清零）。缓存只保留 2 天，避免过期查询记录长期占用 `settings`。
 - **不自动写 IOC**：查询结果只作研判参考；控制台提供「人工确认加入 IOC 库」按钮，把该哈希以 `source=virustotal`、severity 4、30 天有效期录入（`web/src/components/VTFileLookup.tsx:94`，已存在 409 时提示）。查询与失败分别记审计 `intel.vt_file.lookup` / `intel.vt_file.lookup_failed`（`server/internal/api/vtlookup.go:53`、:59`）。
-- **控制台**：`VTFileLookup`（`web/src/components/VTFileLookup.tsx:12`）挂在「威胁情报」页（`web/src/pages/IntelPage.tsx:306`）；输入哈希后显示统计、文件元信息、TLSH、引擎表（前 10 条，列 `verdict` / `result`）与缓存标记；未配置、额度用尽、无效哈希分别提示（`web/src/i18n.tsx:709`）。「加入 IOC 库」按钮仅 admin 可点（`web/src/components/VTFileLookup.tsx:102`）；威胁情报页的导入、按来源撤销与单条撤销同样仅 admin 可操作（`web/src/pages/IntelPage.tsx:302`、:322`、:346`）。API 封装 `lookupVTFile`（`web/src/api.ts:2659`）。
+- **控制台**：`VTFileLookup`（`web/src/components/VTFileLookup.tsx:12`）挂在「威胁情报」页（`web/src/pages/IntelPage.tsx:306`）；输入哈希后显示统计、文件元信息、TLSH、引擎表（前 10 条，列 `verdict` / `result`）与缓存标记；未配置、额度用尽、无效哈希分别提示（`web/src/i18n.tsx:710`）。「加入 IOC 库」按钮仅 admin 可点（`web/src/components/VTFileLookup.tsx:102`）；威胁情报页的导入、按来源撤销与单条撤销同样仅 admin 可操作（`web/src/pages/IntelPage.tsx:302`、:322`、:346`）。API 封装 `lookupVTFile`（`web/src/api.ts:2660`）。
 - **与后台 ipinfo 的区分**：`ipinfo` 单活任务按地址查 `ip_addresses/{ip}`、自动把达阈值的结果写 IOC（`server/internal/assetmap/ipinfo.go`）；文件查询按需、人工发起、不自动写库，两者共用 `VT_PER_MINUTE` / `VT_PER_DAY` 但缓存分开。
 
 ## 10. 响应与处置联动
 
 - **AV 恶意文件快路径**：`signalAlerts` 把 `av:` 前缀且级别 ≥4（`malicious`）的告警纳入快路径（`server/internal/containment/signals.go:54-61`）；`planAV`（`server/internal/containment/signals.go:297-330`）核对事件原文 `av.verdict=="malicious"` 且 `file.path` 非空，下发 `quarantine_file` 隔离该文件（核心资产只记跳过，范围外资产跳过）；`suspicious`（级别 3）不进快路径。AV 结论不含进程归属，不结束进程。
-- **模糊哈希快路径**：`containment` 的 `planIntel`（`server/internal/containment/signals.go:214`）对 `intel:fuzzy:<tlsh>` 命中：事件文件（1007 取 `process.file`，其余取 `file`）有路径且 TLSH 与 IOC 距离 ≤ 阈值（`hasFuzzy`，`server/internal/containment/signals.go:605`；阈值取 `FUZZY_MATCH_THRESHOLD`，默认 30）才处置。1007 进程事件且带 TLSH 时结束进程；随后隔离该文件（核心资产不自动隔离文件，`server/internal/containment/signals.go:267-290`）。精确哈希 `intel:hash:` 分支行为不变（结束进程 + 隔离文件；核心不隔离）。
+- **模糊哈希快路径**：`containment` 的 `planIntel`（`server/internal/containment/signals.go:214`）对 `intel:fuzzy:<tlsh>` 命中：事件文件（1007 取 `process.file`，其余取 `file`）有路径且 TLSH 与 IOC 距离 ≤ 阈值（`hasFuzzy`，`server/internal/containment/signals.go:606`；阈值取 `FUZZY_MATCH_THRESHOLD`，默认 30）才处置。1007 进程事件且带 TLSH 时结束进程；随后隔离该文件（核心资产不自动隔离文件，`server/internal/containment/signals.go:267-290`）。精确哈希 `intel:hash:` 分支行为不变（结束进程 + 隔离文件；核心不隔离）。
 - **与 `scan_file` 的区别**：`scan_file` 只在终端本机扫描并回执，不触发平台告警；要让结论进入平台，用集中扫描节点（`avscanner`）或把文件哈希作为 IOC / 走情报确认。`scan_file` 回执里的哈希可由人/AI 查看后手工加入 IOC，或对文件所在主机下发 `quarantine_file` 等处置。
 - **处置闸门**：模糊哈希命中触发的自动结束进程 / 隔离文件与其它情报命中一样受 `RESPONSE_ENABLED`、隔离放行、处置等级、熔断与 TTL 租约约束，详见 [自主响应与响应处置](../05-response/autonomous-response.md)。
 

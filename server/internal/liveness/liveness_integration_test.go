@@ -16,12 +16,21 @@ import (
 	"openxdr/server/ent/asset"
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/testdb"
+	"openxdr/server/internal/triage"
 )
 
 // 失联只报一次，恢复报一次；没有 agent 的资产（syslog 来源）不参与；推送失败下轮重试。
 func TestSilentAndRecovered(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevTZ := triage.DisplayLocation
+	triage.DisplayLocation = shanghai
+	t.Cleanup(func() { triage.DisplayLocation = prevTZ })
+
 	ctx, client := testdb.New(t)
-	now := time.Now()
+	now := time.Date(2026, 12, 24, 2, 20, 0, 0, time.UTC)
 	stale := now.Add(-20 * time.Minute)
 	pve1, _ := client.Asset.Create().SetHostname("pve1").SetAgentID(uuid.New()).SetLastSeen(stale).Save(ctx)
 	client.Asset.Create().SetHostname("pve2").SetAgentID(uuid.New()).SetLastSeen(now).SaveX(ctx)
@@ -50,8 +59,8 @@ func TestSilentAndRecovered(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(titles) != 1 || titles[0] != "1 台主机失联" || !strings.Contains(bodies[0], "pve1") {
-		t.Fatalf("应只报一次 pve1 失联，实际 %v %v", titles, bodies)
+	if len(titles) != 1 || titles[0] != "1 台主机失联" || !strings.Contains(bodies[0], "pve1") || !strings.Contains(bodies[0], "12-24 10:00 (UTC+08:00)") {
+		t.Fatalf("应只报一次 pve1 失联并按显示时区展示最后心跳，实际 %v %v", titles, bodies)
 	}
 
 	client.Asset.UpdateOneID(pve1.ID).SetLastSeen(now.Add(time.Minute)).ExecX(ctx)

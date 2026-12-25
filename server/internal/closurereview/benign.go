@@ -259,7 +259,7 @@ func corroboratingChanges(ctx context.Context, db *ent.Client, alerts []*ent.Ale
 	return changerecords.RenderMarkdown(records, hostnames), nil
 }
 
-// authoritative 与告警资产、登录身份相关的权威事实、覆盖这些登录的运维意图，以及总控问题为本事件写回的事实，渲染成审计员能读的一节
+// authoritative 与告警资产、登录身份（只认 agent 事件上的归属）相关的权威事实、覆盖这些登录的运维意图，以及总控问题为本事件写回的事实，渲染成审计员能读的一节
 func authoritative(ctx context.Context, db *ent.Client, incident uuid.UUID, alerts []*ent.Alert, events []*ent.Event) (string, error) {
 	return authoritativeWithLogins(ctx, db, incident, alerts, events, nil)
 }
@@ -281,14 +281,8 @@ func authoritativeWithLogins(ctx context.Context, db *ent.Client, incident uuid.
 	}
 	logins := slices.Clone(extra)
 	for _, ev := range events {
-		var raw struct {
-			Login struct {
-				KeyFP string `json:"key_fp"`
-				SrcIP string `json:"src_ip"`
-			} `json:"login_session"`
-		}
-		if ev.AssetID != nil && json.Unmarshal(ev.Raw, &raw) == nil && raw.Login.KeyFP != "" {
-			l := facts.Login{KeyFP: raw.Login.KeyFP, SrcIP: raw.Login.SrcIP, AssetID: *ev.AssetID, At: ev.Ts}
+		if login, ok := triage.AgentLogin(ev); ok && ev.AssetID != nil && login.KeyFP != "" {
+			l := facts.Login{KeyFP: login.KeyFP, SrcIP: login.SrcIP, AssetID: *ev.AssetID, At: ev.Ts}
 			if !slices.Contains(logins, l) {
 				logins = append(logins, l)
 			}

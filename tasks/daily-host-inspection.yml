@@ -16,7 +16,10 @@ approval_timeout: 10m
 # 命令一律真执行：名单外的直接下发，命中高风险名单的经 AI 审计员批准后下发，硬拒绝的操作不执行；RESPONSE_ENABLED=true 时才会下发
 prompt: |
   对本组每台主机做一次运维与安全巡检，覆盖：
-  1. 运维：磁盘与 inode 使用率、内存与负载、异常退出或频繁重启的服务、时间同步。
+  1. 运维：磁盘与 inode 使用率、内存与负载、异常退出或频繁重启的服务、时间同步；
+     对使用 LVM thin 池的 Linux/虚拟化主机（可先用 lsblk、ls /dev/mapper/ 或 cat /etc/pve/storage.cfg 识别精确 VG/LV），
+     逐池单独执行固定只读探针 `lvs --noheadings -o lv_attr,data_percent,metadata_percent -- <VG>/<LV>`（不得附加管道、重定向、额外选项或环境变量前缀），
+     数据或元数据 ≥85% 时立即用 track 登记待办，附该探针的 evidence_commands 并绑定 risk_target `{"kind":"thin_pool","pool":"<VG>/<LV>"}`。
   2. 安全：新增或可疑的账户与 sudo 权限、监听端口与对外连接、计划任务与自启动项、
      近 24 小时的登录失败与异地登录、平台已有的未处理告警与 incident。
   3. 平台告警用 query 按主机拆开：近 24 小时每台主机命中了哪些规则、级别与次数，

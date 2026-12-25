@@ -17,6 +17,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
 	"openxdr/server/internal/airuntime"
+	"openxdr/server/internal/facts"
 )
 
 const (
@@ -114,12 +115,15 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 // downgradeHighImpactVerdict 将未通过证据门控或独立对抗复核的高影响结论 Fail-Closed 降级为 suspicious：
 // 先清除原 actions 与 response_tier，写入合法 []any 类型的安全建议码并重新 bindActions，
 // 彻底杜绝残留原 malicious 隔离/阻断或 benign 结案建议文案。
+// 原判与原因写进 downgraded_from、downgrade_reason：通知据此说明，原判恶意的照样即时推。
 func downgradeHighImpactVerdict(cand map[string]any, prefix, reason, flagKey string) map[string]any {
-	out := make(map[string]any, len(cand)+3)
+	out := make(map[string]any, len(cand)+5)
 	for k, v := range cand {
 		out[k] = v
 	}
 	prevVerdict, _ := out["verdict"].(string)
+	reason = cmp.Or(reason, "证据支撑不足")
+	out["downgraded_from"], out["downgrade_reason"] = prevVerdict, reason
 	out["verdict"] = "suspicious"
 	if conf, ok := out["confidence"].(float64); !ok || conf > 55 {
 		out["confidence"] = 55.0
@@ -132,7 +136,7 @@ func downgradeHighImpactVerdict(cand map[string]any, prefix, reason, flagKey str
 		out["actions"] = []string{"向相关责任人确认触发告警的操作来源与变更记录", "暂不处置，持续监测该主机后续活动"}
 	}
 	summary, _ := out["summary"].(string)
-	note := fmt.Sprintf("\n[%s：%s → suspicious，原因：%s]", prefix, cmp.Or(prevVerdict, "unknown"), cmp.Or(reason, "证据支撑不足"))
+	note := fmt.Sprintf("\n[%s：%s → suspicious，原因：%s]", prefix, cmp.Or(prevVerdict, "unknown"), reason)
 	out["summary"] = strings.TrimSpace(summary) + note
 	if flagKey != "" {
 		out[flagKey] = true
@@ -155,14 +159,17 @@ func (e *Engine) adversarialDue(outMap map[string]any, hasHighSeverity bool) boo
 }
 
 // adversarialMaterial 拼交给复核员的服务端材料：候选结论引用的台账条目在前，
-// 其后是按权威度排序的事件上下文（权威事实、变更记录、待办与已登记自动化在前，告警明细最后）。
+// 其后是按权威度排序的事件上下文（登录归属、权威事实、变更记录、待办与已登记自动化在前，告警明细最后）。
 // 全部取自服务端，不含主研判或交接摘要等模型产物。
 func (e *Engine) adversarialMaterial(ctx context.Context, inc *ent.Incident, cand map[string]any, ledger []queryEvidence) (string, error) {
-	parts, _, err := e.buildContextParts(ctx, inc, false)
+	parts, alerts, err := e.buildContextParts(ctx, inc, false)
 	if err != nil {
 		return "", fmt.Errorf("读取对抗复核上下文失败: %w", err)
 	}
-	return renderReferencedEvidence(ledger, referencedEvidenceIDs(cand)) + "\n" + parts.review(), nil
+	evidence := renderReferencedEvidence(ledger, referencedEvidenceIDs(cand))
+	parts.login = e.loginPart(ctx, alerts, parts.total)
+	parts.facts = e.reviewFacts(ctx, alerts, facts.RefsIn(string(adversarialCandidate(cand))+evidence))
+	return evidence + "\n" + parts.review(), nil
 }
 
 // referencedEvidenceIDs 候选结论引用的台账编号：evidence_claims、evidence_ids 与子专家摘要里的 evidence_ids，按出现顺序去重

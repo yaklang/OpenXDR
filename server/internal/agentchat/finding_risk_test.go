@@ -93,3 +93,29 @@ func TestFindingRiskNoTargetNeverTrustsModelTitle(t *testing.T) {
 		t.Fatal("损坏计划未拒绝")
 	}
 }
+
+func TestFindingThinPoolRiskParser(t *testing.T) {
+	for _, tc := range []struct {
+		name, out, want string
+		bad             bool
+	}{
+		{"data_pressure", "  twi-aotz-- 85.75 6.90\n", "thin_pool_pressure", false},
+		{"data_exact_85", "  twi-aotz-- 85.00 1.00\n", "thin_pool_pressure", false},
+		{"meta_exact_85", "  twi-aotz-- 20.00 85.00\n", "thin_pool_pressure", false},
+		{"recovered_84_99", "  twi-aotz-- 84.99 84.99\n", "thin_pool_ok", false},
+		{"thin_volume_rejected", "  Vwi-aotz-- 95.92        \n", "", true},
+		{"inactive_rejected", "  twi---tz-- 85.75 6.90\n", "", true},
+		{"health_D_pressure_below_85", "  twi-aotzD- 20.00 10.00\n", "thin_pool_pressure", false},
+		{"health_M_pressure_below_85", "  twi-aotzM- 20.00 10.00\n", "thin_pool_pressure", false},
+		{"health_F_rejected", "  twi-aotzF- 20.00 10.00\n", "", true},
+		{"over_100_rejected", "  twi-aotz-- 100.01 6.90\n", "", true},
+		{"two_lines_rejected", "  twi-aotz-- 85.75 6.90\n  twi-aotz-- 10.00 2.00\n", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseFindingThinPoolRisk(tc.out)
+			if (err != nil) != tc.bad || got != tc.want {
+				t.Fatalf("got=%q err=%v want=%q bad=%t", got, err, tc.want, tc.bad)
+			}
+		})
+	}
+}

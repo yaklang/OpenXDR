@@ -5,13 +5,17 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
 ### 升级前请注意
 
 - **集群要全部节点升级后才能开连接器接入**：`CONNECTOR_INGEST_ENABLED` 默认关闭。旧版本节点不处理连接器事件，消息会留在队列里等新节点，滚动升级期间不要开；回退前先停连接器、关开关，等 `openxdr_queue_pending_messages{shard="connector"}` 归零。步骤见 [安全边界清单](documentation/07-platform/security.md#10-安全边界清单)。
 - **ThreatFox、URLhaus 不再内置**：这两个源需要 abuse.ch Auth-Key，改为在「威胁情报 → 添加订阅」自行接入，地址写法见 [部署文档](documentation/deployment.md)。升级后旧的内置订阅视为关闭、残留条目清掉；`ABUSE_CH_AUTH_KEY` 与控制台「外部情报查询」里的 abuse.ch Auth-Key 已移除，不再使用。
 - **Solaris 本地会话目录格式升至 Schema v8**：从 0.7.0 升级后，`SOLARIS_DATA_DIR` 下遗留的旧版 Schema v7 会话目录会在续聊重建或到期清理时自动回收并从数据库历史衔接；旧研判会话的只读追问与轨迹视图自动降级返回数据库最新结论快照（不影响已落库的消息、研判结论与修订链）。
-- **运行参数可在控制台改，环境变量变为锁定值**：去重、关联、UEBA、误报抑制、良性自动结案、已知自动化识别、失联判定、夜间维护、自动升级、数据保留、AI 研判开关与冷却、会话超时与额度、定时任务错峰、自动处置门槛与熔断、外部情报限额等 62 项移到「系统设置 → 运行参数」（#140 新增 AI 用量突增提醒 2 项，文件检测新增确认 IOC 有效期、AI 确认开关与 TLSH 模糊哈希阈值 3 项）。`.env` 里设了的项照旧生效，但在控制台只读；想在控制台改，先从 `.env` 删掉再重建 server。这些项的环境变量写错（不是整数、越界、时区不存在、维护窗口格式不对）现在 server **拒绝启动**，之前多数是悄悄退回默认。编排文件里 `RETENTION_DAYS`、`IDENTITY_RUN_RETENTION_DAYS`、`TASK_DELEGATION_MIN_ASSETS`、`PI_GROUP_DAILY_TOKENS`、`TRIAGE_COMPLETION_GATE`、`TRIAGE_ASYNC_ENRICHMENT`、`SOLARIS_SESSION_TTL_DAYS`、`SOLARIS_SESSION_MAX_MB`、`THREATBOOK_PER_MINUTE`、`THREATBOOK_PER_DAY` 的默认值改为空（默认值不变，由 server 提供），否则这些项会永远被锁定。`NOTIFY_TRIAGE_WAIT_MINUTES` 显式设 0 现在表示跟随模型超时（两倍，至少 30 分钟），并改按控制台「AI 模型」里的超时计算。仓库根目录编排仍把 `AUTO_RESPONSE_ENABLED` 写死为 `false`（server 自身默认开），所以该项在这种部署下显示锁定，行为不变。
-- **确认风险会写入长期 IOC，误报/重开/授权会撤销**：结案为 `closed`（人工、批量、外部工单回写、资产退役、尝试验证自动结案、独立复核已遏制结案）以及 AI 研判结论为 `malicious` 时，平台把该事件告警里文件的 SHA-256 与 TLSH 写入 `intels`（`source=confirmed`，默认有效期 `INTEL_CONFIRM_TTL_DAYS=90` 天）；改判 `false_positive`（人工、批量、外部回写、独立复核/噪声结案、抑制回头结案）、`open`（重开、静默成功登录重开、已遏制事件新证据重开）或 `authorized`（运维会话结案）撤销对应确认，AI 判 `benign` 同样撤销，无其它确认的 `confirmed` IOC 一并删除；`manual` / `feed` 来源不被覆盖。幂等重跑不重复落审计。不想让 AI 自动写入，设 `INTEL_CONFIRM_AI_ENABLED=false`。新增 3 项运行参数：`INTEL_CONFIRM_TTL_DAYS`（90）、`INTEL_CONFIRM_AI_ENABLED`（true）、`FUZZY_MATCH_THRESHOLD`（30），运行参数总数 62 项。
+- **运行参数可在控制台改，环境变量变为锁定值**：去重、关联、UEBA、误报抑制、良性自动结案、已知自动化识别、失联判定、夜间维护、自动升级、数据保留、AI 研判开关与冷却、会话超时与额度、定时任务错峰、自动处置门槛与熔断、外部情报限额等 65 项移到「系统设置 → 运行参数」（#140 新增 AI 用量突增提醒 2 项，通用连接器接入新增 3 项，文件检测新增确认 IOC 有效期、AI 确认开关与 TLSH 模糊哈希阈值 3 项）。`.env` 里设了的项照旧生效，但在控制台只读；想在控制台改，先从 `.env` 删掉再重建 server。这些项的环境变量写错（不是整数、越界、时区不存在、维护窗口格式不对）现在 server **拒绝启动**，之前多数是悄悄退回默认。编排文件里 `RETENTION_DAYS`、`IDENTITY_RUN_RETENTION_DAYS`、`TASK_DELEGATION_MIN_ASSETS`、`PI_GROUP_DAILY_TOKENS`、`TRIAGE_COMPLETION_GATE`、`TRIAGE_ASYNC_ENRICHMENT`、`SOLARIS_SESSION_TTL_DAYS`、`SOLARIS_SESSION_MAX_MB`、`THREATBOOK_PER_MINUTE`、`THREATBOOK_PER_DAY` 的默认值改为空（默认值不变，由 server 提供），否则这些项会永远被锁定。`NOTIFY_TRIAGE_WAIT_MINUTES` 显式设 0 现在表示跟随模型超时（两倍，至少 30 分钟），并改按控制台「AI 模型」里的超时计算。仓库根目录编排仍把 `AUTO_RESPONSE_ENABLED` 写死为 `false`（server 自身默认开），所以该项在这种部署下显示锁定，行为不变。
+- **Webhook 通知分成「立即」和「每天一条」两档**：升级后只有这几类事件立即推送：判为恶意，或原判恶意被复核降级的；研判建议遏制或隔离的；严重级 5 的可疑，以及核心资产上严重级 4 以上的可疑；严重级 4 以上却没有可用结论的。其余需要人看的事件不再逐条推送，改在每天 09:00（`DISPLAY_TZ`）的日报里汇总。失联与恢复、AI 断服、资源压力、紧急报告和命令审批照旧立即推送。用 `generic` 格式逐条对接事件的系统会明显少收到消息，需要完整数据请改用集成 API。详见[通知说明](documentation/03-detection/notify.md)。
+- **部分命令不再自动放行**：只读判定收紧后，少数以前直接执行的命令现在要走名单与审批，例如把命令替换的结果当文件路径去读（`cat "/proc/$(pgrep -x sshd)/cmdline"`）。命令没有被禁止，改成分两步写即可照常直接执行。
+- **确认风险会写入长期 IOC，误报/重开/授权会撤销**：结案为 `closed`（人工、批量、外部工单回写、资产退役、尝试验证自动结案、独立复核已遏制结案）以及 AI 研判结论为 `malicious` 时，平台把该事件告警里文件的 SHA-256 与 TLSH 写入 `intels`（`source=confirmed`，默认有效期 `INTEL_CONFIRM_TTL_DAYS=90` 天）；改判 `false_positive`（人工、批量、外部回写、独立复核/噪声结案、抑制回头结案）、`open`（重开、静默成功登录重开、已遏制事件新证据重开）或 `authorized`（运维会话结案）撤销对应确认，AI 判 `benign` 同样撤销，无其它确认的 `confirmed` IOC 一并删除；`manual` / `feed` 来源不被覆盖。幂等重跑不重复落审计。不想让 AI 自动写入，设 `INTEL_CONFIRM_AI_ENABLED=false`。新增 3 项运行参数：`INTEL_CONFIRM_TTL_DAYS`（90）、`INTEL_CONFIRM_AI_ENABLED`（true）、`FUZZY_MATCH_THRESHOLD`（30），运行参数总数 65 项。
 - **AV 接入需要新 scope 与恰好一个组**：`av:write` 集成恰好授权一个组，扫描节点经 `POST /api/integration/v1/av/events` 写入（单条 ≤256 KiB）、经 `GET /api/integration/v1/av/rules` 拉取启用规则。新增 `av_rules`、`intel_confirmations` 表与 `intels.kind` / `intel_allows.kind` 的 `fuzzy` 枚举，启动自动建表。集中扫描节点 `deploy/av/` 是独立可选编排（不并入安装编排），`OPENXDR_TOKEN` 与 `AV_KEY` 放 `.env`、不要提交仓库。
 
 ### 新增
@@ -24,6 +28,8 @@
 - **匿名使用遥测（可选，默认关闭）**：管理员可在控制台「系统设置 → 匿名遥测」按层勾选（安装画像、检测与研判、响应与自治、采集健康、AI 用量、结构化样本、脱敏文本样本）后开启，整装级生效、随时可「撤销并忘记」（重新生成安装 ID 并轮换假名盐，旧令牌全部失效）。结构化字段 HMAC 假名化、文本经 22 条清洗规则与发送前自检（不过检整条丢弃），模型名原样、样本每类每日封顶 20 条；支持保存前预览确切载荷 JSON 与字节数、「立即上传」及最近上传记录。上传由单活任务 `telemetry-upload` 按 `TELEMETRY_INTERVAL_SECONDS`（默认 600）循环执行；不内置接收地址，需在控制台或 `TELEMETRY_ENDPOINT` 指定（仓库内 `server/cmd/telemetryd` 可自建），未指定时不能开启；`TELEMETRY_DISABLED=true` 硬关闭；开启需 `HOST_CREDENTIAL_KEY` 加密假名盐（未配置时控制台禁用并提示）。server 镜像构建参数 `OPENXDR_VERSION` 以 `-ldflags -X main.version` 注入版本号。详见[匿名使用遥测](documentation/07-platform/telemetry.md)。
 - **自定义情报订阅**：管理员可添加任意 HTTPS 情报源（一行一条清单、hosts 文件或 ThreatFox CSV 压缩包），和内置源一样定时同步、开关、看命中；地址与认证头加密保存、只显示主机名，出站经系统集成放行清单校验。
 - **AI 运行时升级至 `solaris-agent/go/v2` v2.0.1**：手动停止流式回复后在对话页保留中止前已输出的部分内容（仅用于回看，不进入后续轮次模型上下文）；长对话与长调查压缩启用 `<unit_spine>` 目录索引与纯本地三模态 `recall_context` 历史召回；接入统一 `ModelErrorPolicy`（HTTP 5xx/408 `api_error` 步内重试、配额耗尽或存在健康备模时超长 `Retry-After` 快速切备模，并在日志记录脱敏 `request_id` 排障元数据）。
+- **LVM 存储池容量告警**：运维待办可绑定一个存储池，由固定的只读探针核对数据与元数据占用，任一达到 85% 或池子报告空间耗尽就升级并推送；两项都回落到 85% 以下才能结案。
+- **每日待复核日报**：先说今天要不要处理，再列新增事件与待答问题，历史积压只给总数。发送失败会重试，持续失败在健康检查里可见。
 - **文件检测与 AV 接入**：新增 `POST /api/integration/v1/av/events`（`av:write`，ClamAV / YARA 扫描结论，单条 ≤256 KiB，202 表示队列已接收）与 `GET /api/integration/v1/av/rules`（只下发启用规则，启用规则总内容 ≤4 MiB，超出 503）；非 clean 结论产出 `av:<engine>:<signature>` 告警（4 / 3 级），`malicious` 级别 4 进自主响应快路径隔离该文件（核心资产跳过），clean 只落事件且跳过 Sigma/情报检测；`class_uid=2004`、`source=av`，组内主机名优先、IP 其次匹配资产。控制台新增「检测配置 → AV 规则」（`/av-rules`，admin）维护 ClamAV / YARA 规则，`GET/POST/PUT/DELETE /api/av/rules` 与审计 `av_rule_created/updated/deleted`。详见[文件检测与 AV](documentation/03-detection/av.md)。
 - **集中 AV 扫描节点**：`server/cmd/avscanner` + `deploy/av/` 独立 Docker 编排（ClamAV + YARA + 适配器，默认 `127.0.0.1:8095`），轮询平台规则、可选拉取上游 YARA（平台与上游规则写前均编译校验），`POST /scan` 流式算哈希、并发受 `AV_MAX_CONCURRENT_SCANS`（默认 2）限制、扫描并上报平台（`eventId` 含结论、签名摘要与时间戳），不保存样本；`GET /healthz` 报告引擎、`syncError` 与同步状态。一键命令 `docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d --build`。详见[deploy/av/README.md](deploy/av/README.md)。
 - **TLSH 模糊哈希、确认 IOC 与白名单**：agent 文件活动事件（1001 的 Create/Update）附 `file.sha256` 与 `file.tlsh`；`intels` 与 `intel_allows` 新增 `kind=fuzzy`（70 位十六进制 TLSH，可带 `T1` 前缀），`POST /api/intel` 与批量导入自动识别 70 位 TLSH 并归一，按 TLSH 距离 ≤ `FUZZY_MATCH_THRESHOLD`（默认 30）命中 `intel:fuzzy:<tlsh>`；情报白名单支持精确哈希（32/40/64 位十六进制）与 TLSH 模糊哈希；自主响应快路径对模糊命中结束进程并隔离文件（核心资产不隔离文件）。详见[文件检测与 AV](documentation/03-detection/av.md)。
@@ -38,12 +44,21 @@
 - **资产标注指纹移除高频内网对端抖动**：`assetmap` 事实指纹升级为 `v2:` 前缀，不再对频繁变化的内网出/入向对端列表哈希，避免连接边波动导致每小时重复调用 AI 标注；连接关系仍照常喂给模型并随默认 24 小时刷新周期更新。升级后存量资产的旧格式指纹在下次检查时静默就地更新，不触发全网重标。
 - **AI 用量**：深度增强的用量从「事件研判」分出，单列为「深度增强」（`feature=enrichment`，含交接摘要 `enrichment_seed`）；历史用量不回改，升级前后的「事件研判」不能直接比。
 - **深度增强不再重复跑**：重研判时，证据和定性相对上次成功的深度增强都没有实质变化，就沿用那次的核查结果并在摘要注明；换了规则、主机、容器，高危告警换了命令或来源，或隔了一天以上，照常重跑。
+- **处置提议只在判为恶意时推送**：可疑事件的处置提议仍可在控制台审批，到期自动失效，不再发消息。
+- **熟悉的运维意图登记不再推送**：同一登记人、钥匙、来源地址和类别在 30 天内登记过同一批资产的，只记审计；新的组合、补登记照常推送。
+- **独立复核能看到平台记录的登录与相关事实**：复核高危良性结论时，材料里列出告警背后的登录（用户、来源、钥匙指纹）与匹配的事实，不再因为材料被截断而误降级。登录只采信 agent 上报的记录；良性结案审计也改用同一口径，第三方来源自称的登录不能作为结案依据。
+- **通知里的时间统一用 `DISPLAY_TZ`** 并标出时区。
 
 ### 修复
 
 - **节点正常退出不再让队列停摆**：事件队列的消费者若由某个节点首次创建，该节点正常停止或重启时会把消费者一并删掉，其他节点随即收不到事件，健康检查却仍显示正常；事件留在队列里不丢，等它回来才继续处理。现在消费者不随节点退出删除，意外丢失时各节点 10 秒左右自动重建。全新安装的多节点集群最容易遇到。
 - **内部横向喷洒不再采信 syslog**：syslog 不认证发送方，其登录失败日志照常出告警，但不再作为喷洒证据，也就不会经喷洒告警引出自动处置。只靠 syslog 接入、没装 agent 的主机不再计入受害主机。
 - **深度增强撞配额作废**：以前查询次数或模型调用次数一超限，整轮核查作废、查到的全丢。现在每次查询都告诉模型还剩多少预算，用完即停止查询并要求提交；没查完的由平台在摘要里注明，且不能据此把结论改轻。
+- **结论变重会再次通知**：以前事件通知过一次后，从可疑改判为恶意不会再推。现在结论变重就再推一次，并写明是否被复核降级、为什么降级。
+- **紧急报告不再因重启丢失**：定时任务的紧急报告先落库再发送，发送失败或切主后自动重试，24 小时内有效。
+- **磁盘与内存压力告警发不出去**：按新格式写的运维待办升级后，通知环节认不出来，一直没有推送。
+- **只读命令判定（安全）**：部分含变量展开、重定向或命令替换的命令，判定看到的内容与 shell 实际执行的不一致，可能被误判为只读。现在切分结果再由完整的 shell 语法解析器核对，对不上就按非只读处理。建议尽快升级。
+- **SSH 登录归属漏标**：会话刚建立时，除第一个进程外，其余进程和文件改动可能标不上登录信息；`ssh 主机 命令` 这类一两秒内结束的会话漏得最多。现在同一会话的进程共用一次最长 1 秒的等待，会话先结束、登录日志后到也能对上。大量极短会话同时进来时仍可能漏标少数进程，但不会标成别人的登录。需升级 agent。
 
 ## [0.7.0] - 2026-12-16
 
@@ -1062,6 +1077,7 @@
 - 跨宿主机高可用部署（Patroni + 三节点 JetStream + Keepalived VIP）与滚动发布脚本。
 - Web 控制台：中英双语，AI 助手为主入口，命令面板。
 
+[0.8.0]: https://github.com/yaklang/OpenXDR/releases/tag/v0.8.0
 [0.7.0]: https://github.com/yaklang/OpenXDR/releases/tag/v0.7.0
 [0.6.0]: https://github.com/yaklang/OpenXDR/releases/tag/v0.6.0
 [0.5.4]: https://github.com/yaklang/OpenXDR/releases/tag/v0.5.4

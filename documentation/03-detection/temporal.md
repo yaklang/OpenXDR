@@ -13,11 +13,11 @@
 | 规则目录 | 仓库带 `temporal-rules/` 共 **28 条**（7 `event_count` / 20 `sequence` / 1 `temporal`），随镜像拷贝但不默认启用 | `temporal-rules/`、`server/Dockerfile:51` |
 | 信号输入 | `rules/signals/` 共 **7 条** `openxdr_signal: true` 规则，不单独告警 | `rules/signals/`、`server/internal/sigma/engine.go:195` |
 | 持久状态 | PostgreSQL 表 `temporal_rule_snapshots` / `temporal_candidates` / `temporal_detections` / `temporal_evidence` / `temporal_evaluation_gaps` | `server/internal/temporal/postgres.go:21` |
-| 清理 | 候选由单活任务清理；缺口由 janitor 按 `TEMPORAL_GAP_RETENTION_DAYS`；无引用归档随 `RETENTION_DAYS` | `server/main.go:206`、`server/main.go:655`、`server/internal/janitor/janitor.go:81` |
-| 接口 | `GET /api/temporal-gaps`、`GET /api/temporal-rule-snapshots[/{revision}]` | `server/main.go:1504` |
+| 清理 | 候选由单活任务清理；缺口由 janitor 按 `TEMPORAL_GAP_RETENTION_DAYS`；无引用归档随 `RETENTION_DAYS` | `server/main.go:204`、`server/main.go:655`、`server/internal/janitor/janitor.go:81` |
+| 接口 | `GET /api/temporal-gaps`、`GET /api/temporal-rule-snapshots[/{revision}]` | `server/main.go:1506` |
 | 可观测 | `openxdr_temporal_skipped_total{reason}` 指标 | `server/internal/telemetry/metrics.go:39` |
 
-> 文档漂移提示：`temporal-rules/README.md:167` 仍写「22 条规则」，实际目录 28 条；`validation/temporal/README.md:21` 写「81 个回放用例」，实际 `cases.json` 87 例 + `auth-burst-cases.json` 54 例（共 141 例）。`server/Dockerfile:51` 注释仍写「开发中」，按代码已接线可用。
+> 文档漂移提示：`temporal-rules/README.md:167` 仍写「22 条规则」，实际目录 28 条；`validation/temporal/README.md:21` 写「81 个回放用例」，实际 `cases.json` 88 例 + `auth-burst-cases.json` 54 例（共 142 例）。`server/Dockerfile:51` 注释仍写「开发中」，按代码已接线可用。
 
 数据流：
 
@@ -212,7 +212,7 @@ DATABASE_URL=<只读副本> TEMPORAL_RULES_PATH=../temporal-rules \
 - **读取口径**：只读事务，按小时分段（每段 `READ ONLY`），按 `(ts,id)` 排序读取；只查时序引用基础规则涉及的 `class_uid`（引用规则不限类别则全量）；副本冲突（SQLSTATE `40001`）每段最多重试 5 次，整段成功后才喂入回放状态（`server/cmd/backtest/temporal.go:249`、:268、:274）。
 - **回放口径**：纯内存按事件时间顺序匹配基础规则（含信号）→ 候选 → 同一 `Snapshot.Evaluate` 与实体口径；平台指令拉起的事件不计；归组取资产**当前**组；不模拟到达顺序、迟到余量与候选清理，因此不会出现 `late`；候选上限按到达终点时已见窗口判断（`server/cmd/backtest/temporal.go:87`、:101）。
 - **输出**：版本哈希、每条时序规则的命中数/级别/维度/前 10 分布/样例证据事件 ID；覆盖缺口计数（`unscoped` / `no_account` / `no_source_ip` / `candidate_limit`）；每条被引用基础规则（信号单独标「信号」）的候选数与每天均值；各维度单实体窗口候选峰值（线上 Observe 回查前后各一个最大窗口，最坏约为峰值两倍，用于对照 10000 上限）（`server/cmd/backtest/temporal.go:290`、:343）。
-- **回放语料**：`validation/temporal/cases.json`（87 例）与 `auth-burst-cases.json`（54 例）由 `TestRepositoryTemporalCorpus` 回放，每例先经基础规则原文匹配再转换候选，中途用 `RestoreArchive` 重建快照核对规则 ID、终点与完整证据（`server/internal/temporal/corpus_test.go:18`、`validation/temporal/README.md`）。数据库专项见 `server/internal/ingest/temporal*_integration_test.go`。
+- **回放语料**：`validation/temporal/cases.json`（88 例）与 `auth-burst-cases.json`（54 例）由 `TestRepositoryTemporalCorpus` 回放，每例先经基础规则原文匹配再转换候选，中途用 `RestoreArchive` 重建快照核对规则 ID、终点与完整证据（`server/internal/temporal/corpus_test.go:18`、`validation/temporal/README.md`）。数据库专项见 `server/internal/ingest/temporal*_integration_test.go`。
 
 ## 9. 覆盖缺口
 
@@ -242,7 +242,7 @@ DATABASE_URL=<只读副本> TEMPORAL_RULES_PATH=../temporal-rules \
 - 需登录；权限单条 SQL 判定：全局 `admin`，或用户同时是缺口历史 `group_id` 与资产当前 `group_id` 的 `viewer/analyst/admin` 成员；未分组资产仅全局管理员可读（`server/internal/api/temporal_gaps.go:63`）。
 - 排序 `created_at DESC, revision DESC, event_id DESC`；每条含 `revision`、`eventId`、`assetId`、`groupId`、`reason`、`candidateCountLowerBound`、`windowFrom`、`windowTo`、`createdAt`。
 - 只读、无副作用，不触发补检；空列表不代表覆盖完整。
-- 前端「资产详情 → 检测缺口」标签页调用该接口（`web/src/components/TemporalGaps.tsx:10`、`web/src/api.ts:639`）：时间范围 1/6/24/72/168 小时（默认 24）、每 15 秒刷新、`limit=200`、前端分页 10 条、`gcTime: 0`；迟到缺口数量显示「—」，其余显示「≥ 下限」；有缺口时展示警示条。
+- 前端「资产详情 → 检测缺口」标签页调用该接口（`web/src/components/TemporalGaps.tsx:10`、`web/src/api.ts:640`）：时间范围 1/6/24/72/168 小时（默认 24）、每 15 秒刷新、`limit=200`、前端分页 10 条、`gcTime: 0`；迟到缺口数量显示「—」，其余显示「≥ 下限」；有缺口时展示警示条。
 
 ### 历史规则版本接口
 

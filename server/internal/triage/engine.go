@@ -32,6 +32,7 @@ import (
 	"openxdr/server/ent/aisessionbinding"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/incident"
+	"openxdr/server/ent/integrationevent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/triagerun"
@@ -473,7 +474,8 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := e.lockInvestigationScope(ctx, tx); err != nil {
+	locked, err := e.lockInvestigationScope(ctx, tx)
+	if err != nil {
 		return err
 	}
 	// lockInvestigationScope 已锁住事件。若推理期间另一轮已提交，按中断收尾，不再写入旧结论。
@@ -481,8 +483,12 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 		Where(incident.TriageStartedAtEQ(started), incident.TriageCountEQ(inc.TriageCount), incident.StatusIn("open", "triaged")).
 		SetAiVerdict(verdict).
 		SetTriagedAt(snapshot).AddTriageCount(1).SetTriageFailures(0).ClearTriageRetryAt()
-	// 重研判从良性翻成可疑或恶意：之前按良性静默过的要重新决定推送，升级信号不能被旧结论吞掉
-	if verdictLabel(inc.AiVerdict) == "benign" && verdictLabel(verdict) != "benign" {
+	// 比对锁内的行：推理期间可能刚推过通知，或上一轮的深度增强刚改过结论
+	again, err := rearm(ctx, tx, locked, verdict)
+	if err != nil {
+		return err
+	}
+	if again {
 		upd.ClearNotifiedAt()
 	}
 	if err := upd.Exec(ctx); err != nil {
@@ -568,6 +574,66 @@ func verdictLabel(raw json.RawMessage) string {
 	}
 	_ = json.Unmarshal(raw, &v)
 	return v.Verdict
+}
+
+// verdictRank 结论要人知道的紧迫程度，等级上升才重新通知：
+// 良性 < 可疑 < 可疑且需立即知情（原判恶意被降级，或要求遏制、隔离）< 恶意。
+// 没有结论或解析不了的与可疑同级：高于良性，静默过的良性变成它要重新决定推送；
+// 低于需立即知情，那次通知没带定性，之后要求处置或判恶意都得再推，只判可疑则不必重复
+func verdictRank(raw json.RawMessage) int {
+	var v struct {
+		Verdict string `json:"verdict"`
+		From    string `json:"downgraded_from"`
+		Tier    string `json:"response_tier"`
+	}
+	_ = json.Unmarshal(raw, &v)
+	switch {
+	case v.Verdict == "benign":
+		return 0
+	case v.Verdict == "malicious":
+		return 3
+	case v.Verdict == "suspicious" && (v.From == "malicious" || v.Tier == "contain" || v.Tier == "isolate"):
+		return 2
+	}
+	return 1
+}
+
+// rearm 新结论的等级是否比上次通知时的高，是就要清掉通知标记、重新决定推送。prev 是写入前在锁内读到的事件
+func rearm(ctx context.Context, tx *ent.Tx, prev *ent.Incident, verdict json.RawMessage) (bool, error) {
+	old := verdictRank(prev.AiVerdict)
+	switch {
+	case review.IsUrgent(prev) && prev.NotifiedAt != nil && prev.NotifiedAt.After(*prev.UrgentAt):
+		// 升级后等不到新结论先推了：那次通知没带定性，旧结论不论轻重都不算数
+		old = verdictRank(nil)
+	case prev.Status == "open" && len(prev.AiVerdict) > 0 && prev.NotifiedAt != nil:
+		pushed, err := pushedBeforeReopen(ctx, tx, prev)
+		if err != nil {
+			return false, err
+		}
+		// 旧结论没推过就被结案、重开了：不能当作已经通知过
+		if !pushed {
+			old = min(old, verdictRank(nil))
+		}
+	}
+	return verdictRank(verdict) > old, nil
+}
+
+// pushedBeforeReopen 重开的事件，通知标记是不是旧结论还有效时落的。结案后落的只是静默标记，
+// 重开后、升级后落的通知没带定性。查不到状态变更记录的按没推过算，宁可多推一次
+func pushedBeforeReopen(ctx context.Context, tx *ent.Tx, inc *ent.Incident) (bool, error) {
+	if inc.TriagedAt == nil {
+		return false, nil
+	}
+	if at := inc.UrgentAt; at != nil && at.After(*inc.TriagedAt) && inc.NotifiedAt.After(*at) {
+		return false, nil
+	}
+	first, err := tx.IntegrationEvent.Query().Where(integrationevent.IncidentIDEQ(inc.ID),
+		integrationevent.KindEQ(incidentstate.StatusChanged), integrationevent.OccurredAtGT(*inc.TriagedAt)).
+		Order(ent.Asc(integrationevent.FieldOccurredAt)).First(ctx)
+	if ent.IsNotFound(err) {
+		return false, nil
+	}
+	return err == nil && inc.NotifiedAt.Before(first.OccurredAt), err
 }
 
 // 工具调用轮数上限：防模型在调查里打转。用尽后强制收结论。
@@ -732,6 +798,10 @@ func (e *Engine) buildContextWithAlerts(ctx context.Context, inc *ent.Incident) 
 // contextParts 研判上下文按段拆开：主研判按阅读顺序拼，独立对抗复核按权威度拼
 type contextParts struct {
 	head, graph, tally, retriage, details, ipInfo, cases, memories, facts, changes, assetWork, attempt string
+	// login 平台记录的登录归属，只给复核员（见 adversarialMaterial）
+	login string
+	// total 事件的告警总数，明细抽样时大于明细条数
+	total int
 }
 
 // triage 主研判的阅读顺序：图谱与汇总在前，明细居中，背景与权威段在后
@@ -739,10 +809,10 @@ func (p contextParts) triage() string {
 	return p.head + p.graph + p.tally + p.retriage + p.details + p.ipInfo + p.cases + p.memories + p.facts + p.changes + p.assetWork + p.attempt
 }
 
-// review 交给对抗复核员的顺序：权威事实、变更记录、待办与已登记自动化最先，告警明细最后。
+// review 交给对抗复核员的顺序：登录归属、权威事实、变更记录、待办与已登记自动化最先，告警明细最后。
 // 复核材料有长度上限、从尾部截断，所以最该保住的放前面，最先被截的是告警明细
 func (p contextParts) review() string {
-	return p.head + p.facts + p.changes + p.assetWork + p.attempt + p.cases + p.memories + p.retriage + p.tally + p.graph + p.ipInfo + p.details
+	return p.head + p.login + p.facts + p.changes + p.assetWork + p.attempt + p.cases + p.memories + p.retriage + p.tally + p.graph + p.ipInfo + p.details
 }
 
 // buildContextParts 取研判上下文各段；cite 为假时不累计事实引用次数（复核重取上下文不算一次新引用）
@@ -756,6 +826,7 @@ func (e *Engine) buildContextParts(ctx context.Context, inc *ent.Incident, cite 
 	if err != nil {
 		return p, nil, err
 	}
+	p.total = total
 	alerts, err := e.sampleAlerts(ctx, limit, scope, representatives(inc.ID, uuid.Nil), true)
 	if err != nil {
 		return p, nil, err
@@ -803,7 +874,7 @@ func (e *Engine) buildContextParts(ctx context.Context, inc *ent.Incident, cite 
 	p.ipInfo = part(func(b *strings.Builder) { e.appendIPInfo(ctx, b, alerts) })
 	p.cases = part(func(b *strings.Builder) { e.appendCaseHistory(ctx, b, inc, alerts) })
 	p.memories = part(func(b *strings.Builder) { e.appendMemories(ctx, b, alerts) })
-	p.facts = part(func(b *strings.Builder) { e.appendFacts(ctx, b, alerts, cite) })
+	p.facts = e.factsPart(ctx, alerts, cite)
 	p.changes = part(func(b *strings.Builder) { e.appendChangeRecords(ctx, b, inc, alerts) })
 	p.assetWork = part(func(b *strings.Builder) { e.appendAssetWork(ctx, b, alerts) })
 	p.attempt = part(func(b *strings.Builder) { e.appendAttemptOutcome(ctx, b, inc, alerts) })
@@ -1202,56 +1273,67 @@ func (e *Engine) appendMemories(ctx context.Context, sb *strings.Builder, alerts
 	}
 }
 
-// appendFacts 自治总控的权威事实与覆盖本次登录的运维意图：这把钥匙是谁的、这次会话登记过要做什么。
-// 登录身份取告警原始事件顶层的 login_session（agent 按 sshd 认证日志与审计会话号挂上，非 root 伪造不了）
-func (e *Engine) appendFacts(ctx context.Context, sb *strings.Builder, alerts []*ent.Alert, cite bool) {
-	var ids []uuid.UUID
-	var logins []facts.Login
+// factsPart 权威事实与意图一节；cite 为真时累计引用次数
+func (e *Engine) factsPart(ctx context.Context, alerts []*ent.Alert, cite bool) string {
+	b, scope := e.relatedFacts(ctx, alerts)
+	if cite {
+		if err := facts.Cite(ctx, e.DB, b, time.Now()); err != nil {
+			slog.Warn("记录事实引用失败", "err", err)
+		}
+	}
+	return facts.Render(b, scope.hostnames)
+}
+
+// factScope 查权威事实用的范围：涉事主机、主机所在的组、主机上的登录
+type factScope struct {
+	assets, groups []uuid.UUID
+	logins         []facts.Login
+	hostnames      map[uuid.UUID]string
+	keyless        int // 登录不带公钥指纹、因此没参与核对的告警数
+}
+
+// relatedFacts 自治总控的权威事实与覆盖本次登录的运维意图：这把钥匙是谁的、这次会话登记过要做什么。
+// 登录身份只认 agent 事件上的归属（AgentLogin），外部来源的事件体自称的登录对不上任何钥匙、通道与意图。
+// 没有资产或读取失败时返回 nil
+func (e *Engine) relatedFacts(ctx context.Context, alerts []*ent.Alert) (*facts.Brief, factScope) {
+	scope := factScope{hostnames: map[uuid.UUID]string{}}
 	for _, a := range alerts {
 		if a.AssetID == nil {
 			continue
 		}
-		if !slices.Contains(ids, *a.AssetID) {
-			ids = append(ids, *a.AssetID)
+		if !slices.Contains(scope.assets, *a.AssetID) {
+			scope.assets = append(scope.assets, *a.AssetID)
 		}
-		if a.Edges.Event == nil {
-			continue
-		}
-		var raw struct {
-			Login struct {
-				KeyFP string `json:"key_fp"`
-				SrcIP string `json:"src_ip"`
-			} `json:"login_session"`
-		}
-		if json.Unmarshal(a.Edges.Event.Raw, &raw) == nil && raw.Login.KeyFP != "" {
-			logins = append(logins, facts.Login{KeyFP: raw.Login.KeyFP, SrcIP: raw.Login.SrcIP, AssetID: *a.AssetID, At: a.Edges.Event.Ts})
+		// 钥匙、通道与意图只跟带公钥指纹的登录核对：口令登录不能靠来源地址当良性依据
+		if l, ok := AgentLogin(a.Edges.Event); ok && l.KeyFP == "" {
+			scope.keyless++
+		} else if ok {
+			scope.logins = append(scope.logins, facts.Login{KeyFP: l.KeyFP, SrcIP: l.SrcIP, AssetID: *a.AssetID, At: a.Edges.Event.Ts})
 		}
 	}
-	if len(ids) == 0 {
-		return
+	if len(scope.assets) == 0 {
+		return nil, scope
 	}
-	assets, err := e.DB.Asset.Query().Where(asset.IDIn(ids...)).All(ctx)
+	assets, err := e.DB.Asset.Query().Where(asset.IDIn(scope.assets...)).All(ctx)
 	if err != nil {
-		return
+		slog.Warn("读取涉事主机失败", "err", err)
+		return nil, scope
 	}
-	var groups []uuid.UUID
-	hostnames := map[uuid.UUID]string{}
 	for _, a := range assets {
-		hostnames[a.ID] = a.Hostname
-		if a.GroupID != nil && !slices.Contains(groups, *a.GroupID) {
-			groups = append(groups, *a.GroupID)
+		scope.hostnames[a.ID] = a.Hostname
+		if a.GroupID != nil && !slices.Contains(scope.groups, *a.GroupID) {
+			scope.groups = append(scope.groups, *a.GroupID)
 		}
 	}
-	now := time.Now()
-	b, err := facts.Lookup(ctx, e.DB, groups, ids, logins, now)
+	b, err := facts.Lookup(ctx, e.DB, scope.groups, scope.assets, scope.logins, time.Now())
 	if err != nil {
 		slog.Warn("读取权威事实失败", "err", err)
-		return
+		return nil, scope
 	}
 	var more []uuid.UUID
 	for _, m := range b.Intents {
 		for _, id := range m.Intent.AssetIds {
-			if hostnames[id] == "" && !slices.Contains(more, id) {
+			if scope.hostnames[id] == "" && !slices.Contains(more, id) {
 				more = append(more, id)
 			}
 		}
@@ -1259,17 +1341,11 @@ func (e *Engine) appendFacts(ctx context.Context, sb *strings.Builder, alerts []
 	if len(more) > 0 {
 		if rows, err := e.DB.Asset.Query().Where(asset.IDIn(more...)).Select(asset.FieldID, asset.FieldHostname).All(ctx); err == nil {
 			for _, a := range rows {
-				hostnames[a.ID] = a.Hostname
+				scope.hostnames[a.ID] = a.Hostname
 			}
 		}
 	}
-	sb.WriteString(facts.Render(b, hostnames))
-	if !cite {
-		return
-	}
-	if err := facts.Cite(ctx, e.DB, b, now); err != nil {
-		slog.Warn("记录事实引用失败", "err", err)
-	}
+	return b, scope
 }
 
 // appendChangeRecords 注入涉事资产在事件时间窗（前 6 小时至后 2 小时）关联到的外部仓库变更记录。
