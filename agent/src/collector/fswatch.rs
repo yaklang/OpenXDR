@@ -1468,10 +1468,11 @@ fn backfill(dirs: &[String], agent_id: &str, sink: &EventSink) -> bool {
 /// inotify 路径的事件：只有路径与动作，没有进程上下文。
 fn file_event(agent_id: &str, path: &str, activity: u8) -> AgentEvent {
     super::sshkeys::notify_if_relevant(path);
-    let raw = serde_json::json!({
+    let mut raw = serde_json::json!({
         "activity_id": activity,
         "file": { "path": path },
     });
+    super::hash::attach_file_hashes(&mut raw["file"], path, activity);
     base_event(agent_id, raw, String::new(), None, None)
 }
 
@@ -1500,6 +1501,7 @@ fn file_event_proc(
             "file": { "path": exe },
         },
     });
+    super::hash::attach_file_hashes(&mut raw["file"], path, activity);
     if let Some(Some(session)) = super::sshsession::of(pid, None) {
         raw["login_session"] = (*session).clone();
     }
@@ -1644,6 +1646,64 @@ mod tests {
         assert_eq!(v["activity_id"], 1);
         assert!(v.get("process").is_none());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_event_attaches_sha256_and_tlsh_for_create_and_update() {
+        let dir = temp_root("hashes");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("payload.bin");
+        let content: Vec<u8> = (0..4096u32)
+            .map(|i| (i.wrapping_mul(31) % 251) as u8)
+            .collect();
+        std::fs::write(&path, &content).unwrap();
+        let p = path.to_str().unwrap();
+
+        let create: serde_json::Value =
+            serde_json::from_str(&file_event("agent-t", p, 1).raw_json).unwrap();
+        assert_eq!(create["file"]["sha256"].as_str().map(str::len), Some(64));
+        assert_eq!(create["file"]["tlsh"].as_str().map(str::len), Some(70));
+
+        let update: serde_json::Value =
+            serde_json::from_str(&file_event("agent-t", p, 3).raw_json).unwrap();
+        assert_eq!(update["file"]["sha256"], create["file"]["sha256"]);
+        assert_eq!(update["file"]["tlsh"], create["file"]["tlsh"]);
+
+        // 删除时文件可能已不存在：不算哈希、不填字段
+        std::fs::remove_file(&path).unwrap();
+        let delete: serde_json::Value =
+            serde_json::from_str(&file_event("agent-t", p, 4).raw_json).unwrap();
+        assert!(delete["file"].get("sha256").is_none());
+        assert!(delete["file"].get("tlsh").is_none());
+
+        // fanotify 路径同样补哈希
+        let pid = std::process::id();
+        let (_, ev) = file_event_proc("agent-t", p, 1, pid);
+        let v: serde_json::Value = serde_json::from_str(&ev.raw_json).unwrap();
+        assert!(
+            v["file"].get("sha256").is_none(),
+            "文件已删，进程路径也算不出哈希"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_event_proc_attaches_hashes_of_existing_file() {
+        let dir = temp_root("proc-hashes");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("payload.bin");
+        let content: Vec<u8> = (0..4096u32)
+            .map(|i| (i.wrapping_mul(31) % 251) as u8)
+            .collect();
+        std::fs::write(&path, &content).unwrap();
+        let p = path.to_str().unwrap();
+        let (_, ev) = file_event_proc("agent-t", p, 3, std::process::id());
+        let v: serde_json::Value = serde_json::from_str(&ev.raw_json).unwrap();
+        assert_eq!(v["file"]["sha256"].as_str().map(str::len), Some(64));
+        assert_eq!(v["file"]["tlsh"].as_str().map(str::len), Some(70));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,6 +1,6 @@
 # 数据模型与存储
 
-OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体（49 个 schema 文件、66 个实体、66 张表），
+OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体（52 个 schema 文件、69 个实体、69 张表），
 `events` 及其分区、派生状态、时序检测、身份图、冷归档、认证物化等由各包自带的原生 SQL DDL 维护。
 本文逐个列出实体与原生表、索引、生命周期与迁移方式，供改表结构、写查询与排查数据生命周期时查用。
 
@@ -15,16 +15,16 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 
 | 层 | 维护者 | 表 |
 |---|---|---|
-| Ent 实体表 | `server/ent/schema/*.go`（49 个文件）经 Ent 代码生成到 `server/ent/` | 66 张业务表（资产、告警、incident、研判、AI 会话、集成、身份审计等） |
+| Ent 实体表 | `server/ent/schema/*.go`（52 个文件）经 Ent 代码生成到 `server/ent/` | 69 张业务表（资产、告警、incident、研判、AI 会话、集成、身份审计等） |
 | 原生 SQL 表 | 各业务包 `EnsureSchema` / `migrateSchema` 中的 DDL 常量 | `events` 分区表、`alert_dedup_state`、`temporal_*`、`lateral_evidence`、`event_archive_*`、`identity_*`、`feishu_approval_*`、`command_verifications`、`auth_*`、`assetmap_*`、`event_partition_migration` 等 |
 
 没有独立的手动迁移框架：服务启动时在集群 schema 锁内自动建表并幂等补列
-（`server/main.go:466` → `migrateSchema`，`server/main.go:474-503`）。`schema/001_init.sql` 只是最初的设计参考 DDL，
+（`server/main.go:512` → `migrateSchema`，`server/main.go:520-549`）。`schema/001_init.sql` 只是最初的设计参考 DDL，
 实际表结构以 Ent schema 与各包 DDL 为准。
 
 ### 1.2 启动建表顺序
 
-`server/main.go:474-503` 在持有 `cluster.WithLock(ctx, db, "schema", ...)` 时依次执行：
+`server/main.go:520-549` 在持有 `cluster.WithLock(ctx, db, "schema", ...)` 时依次执行：
 
 1. `eventpart.Migrate(ctx, client, db)`（`server/internal/eventpart/schema.go:59`）：先 `client.Schema.Create(ctx, SchemaOption)` 跑 Ent 迁移，
    再判断 `events` 的 `relkind`：不存在就建分区父表、默认分区与索引；已是 `r`（普通表）原样保留等 `cmd/eventpartition` 在线迁移；
@@ -36,11 +36,11 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
    `upload.EnsureSchema`（`telemetry_uploads`，`server/internal/telemetry/upload/schema.go:15`）。
 5. `authevents.EnsureRecordedSince`：把首次启用时间写入 `settings[auth_events.recorded_since]`。
 
-其他包在各自启动点用独立锁或幂等 DDL 建表：`cluster.WithLock("feishu-schema")` 建飞书审批表（`server/main.go:328`）；
+其他包在各自启动点用独立锁或幂等 DDL 建表：`cluster.WithLock("feishu-schema")` 建飞书审批表（`server/main.go:367`）；
 `graphqueue.EnsureSchema` 建 `assetmap_queue` 并写 `settings[assetmap.delivery]`（`server/internal/graphqueue/queue.go:22-45`）；
-`EVENT_ARCHIVE_READ=1` 时 `archiveConn` 才调 `eventarchive.EnsureSchema`，失败只告警降级（`server/main.go:1416-1436`）。
+`EVENT_ARCHIVE_READ=1` 时 `archiveConn` 才调 `eventarchive.EnsureSchema`，失败只告警降级（`server/main.go:1468-1488`）。
 
-## 2. Ent 实体（66 个，按域分组）
+## 2. Ent 实体（69 个，按域分组）
 
 约定：所有 UUID 主键默认 `newV7`（`server/ent/schema/asset.go:13`）；未注明均为可空/默认值见来源；
 “部分唯一”指带 `entsql.IndexWhere` 的条件索引。表中只列关键字段与全部非默认索引。
@@ -77,9 +77,11 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | Alert → `alerts` | ts、rule_id、severity（int16）、event_id、asset_id、incident_id、count（默认 1）、last_ts、command_id、automation_id、automation_watch、healthcheck、detail、integration_id（连接器告警的来源集成，空即第一方）、group_id（连接器告警的归属组） | 索引 incident_id、(asset_id,ts)、command_id、automation_id、(group_id,ts)；边 event/asset/incident | `server/ent/schema/alert.go:16-61` |
 | Incident → `incidents` | created_at、status（默认 open）、integration_revision、graph、ai_verdict、title、notified_at、resolution/resolved_by/resolved_at/resolution_source、triaged_at、triage_started_at/triage_heartbeat_at/triage_count、evidence_at、urgent_at、triage_failures/triage_retry_at、closure_proposal、work、work_next_check_at | 索引 (status, work_next_check_at)；边 alerts | `server/ent/schema/incident.go:22-100` |
 | Suppression → `suppressions` | rule_id、asset_id（空=全部资产）、reason、created_by（默认 api）、expires_at（空=长期）、matched_count、last_matched_at、status（默认 active）、builtin_key（唯一）、builtin_title、conditions、session_id、reviewed_by/at、evidence | rule_id；builtin_key 唯一 | `server/ent/schema/suppression.go:21-96` |
-| IntelAllow → `intel_allows` | kind（ip/domain；ip 存网段）、value、reason、created_by、expires_at、matched_count（挡掉的情报命中）、last_matched_at | 唯一 (kind,value) | `server/ent/schema/intelallow.go:19-32` |
-| Intel → `intels` | kind（ip/domain/hash）、value、source（默认 manual）、severity（int16，默认 4）、note、expires_at、matched_count、last_matched_at | 唯一 (kind,value) | `server/ent/schema/intel.go:19-37` |
+| IntelAllow → `intel_allows` | kind（ip/domain/hash/fuzzy；ip 存网段，hash 为 32/40/64 位精确哈希，fuzzy 为 TLSH）、value、reason、created_by、expires_at、matched_count（挡掉的情报命中）、last_matched_at | 唯一 (kind,value) | `server/ent/schema/intelallow.go:19-32` |
+| Intel → `intels` | kind（ip/domain/hash/fuzzy）、value、source（默认 manual；`confirmed` 来自结案 / AI 研判确认）、severity（int16，默认 4）、note、expires_at、matched_count、last_matched_at | 唯一 (kind,value) | `server/ent/schema/intel.go:19-37` |
+| IntelConfirmation → `intel_confirmations` | incident_id、intel_id、actor（用户名或 `ai`）、created_at | 唯一 (incident_id,intel_id)；索引 intel_id | `server/ent/schema/intelconfirmation.go:14-34` |
 | CustomRule → `custom_rules` | id（string 主键，不可变）、content、enabled、created_by、updated_by、created_at、updated_at | 无额外索引 | `server/ent/schema/customrule.go:16-25` |
+| AVRule → `av_rules` | engine（clamav/yara）、name、version（默认 1）、content、sha256、enabled（默认 true）、updated_by | 唯一 (engine,name) | `server/ent/schema/avrule.go:14-37` |
 | TrustedSource → `trusted_sources` | group_id、name、reason、created_by、expires_at、key_fingerprint、source_cidr、login_user、matched_count、last_matched_at、revoked_at/by、origin（默认 manual）、pinned、evidence、notice、revoke_cause、revoke_incident_id、confirmed_at、deleted_at/by | group_id；部分唯一 (group_id,key_fingerprint,login_user) WHERE origin='auto' | `server/ent/schema/trustedsource.go:24-85` |
 | BeaconBaseline → `beacon_baselines` | asset_id、flow、first_seen | 唯一 (asset_id,flow) | `server/ent/schema/beaconbaseline.go:17-28` |
 | ProcessBaseline → `process_baselines` | asset_id、exe_path、first_seen | 唯一 (asset_id,exe_path) | `server/ent/schema/processbaseline.go:16-27` |
@@ -129,7 +131,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 `intel_feeds`、`intel_feed_status`、`intel_custom_feeds`（`server/internal/intel/feeds.go:85-87`）；`disabled_rules`（`server/internal/customrule/customrule.go:25`）；
 `commandgate.defaults_version`（`server/internal/commandgate/defaults.go:124`）；`auth_events.recorded_since`（`server/internal/authevents/authevents.go:22`）；
 `assetmap.delivery`（`server/internal/graphqueue/queue.go:15`）；`archive.locator.complete`（`server/internal/eventarchive/backfill.go:44`）；
-`archive.beacon.scan`（`server/internal/eventarchive/progress.go:27`）；`selfwatch.patroni_config`（`server/internal/selfwatch/selfwatch.go:35`）。
+`archive.beacon.scan`（`server/internal/eventarchive/progress.go:27`）；`selfwatch.patroni_config`（`server/internal/selfwatch/selfwatch.go:35`）；`vtfile:cache:<hash>` 与 `vtfile:quota`（VirusTotal 文件查询缓存与跨节点额度，`server/internal/vtlookup/service.go:63-74`、:86）。
 
 ### 2.5 集成与诱饵
 
@@ -178,7 +180,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
   `event_parent_process_guid (parent_process_guid)`、`event_conn_tuple_ts (conn_tuple, ts) WHERE conn_tuple IS NOT NULL`。
   与 `server/ent/schema/event.go:43-48` 同名同列；日分区建表时用 `LIKE parent INCLUDING DEFAULTS` 并克隆索引（`server/internal/eventpart/partitions.go:127`、`server/internal/eventpart/partitions.go:295-326`）。
 - 预建：`PremakeDays = 7`（`server/internal/eventpart/partitions.go:19`）；`EnsureDays` 用“建独立表 → 搬走默认分区该日行 → ATTACH”避免 `PARTITION OF` 长锁（`server/internal/eventpart/partitions.go:97-145`）；
-  `eventpart.Maintainer` 每小时单活预建（`server/main.go:618-619`、`server/internal/eventpart/maintain.go:39`）。
+  `eventpart.Maintainer` 每小时单活预建（`server/main.go:665-666`、`server/internal/eventpart/maintain.go:39`）。
 - 删除触发器替代指向 `events` 的外键（分区唯一约束须含 ts，单列外键建不起来，`server/internal/eventpart/schema.go:155-214`）：
   `openxdr_events_release`（AFTER DELETE，清理 `temporal_matches`/`temporal_candidates`/`temporal_detections`/`identity_observations`/`identity_local_snapshots`/`assetmap_queue` 中对应行；
   `assetmap_queue` 仅 class_uid 4001/5001/5020）；
@@ -265,7 +267,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | 告警聚合与研判 | `alerts(incident_id)`、`alerts(asset_id,ts)`；`incidents(status, work_next_check_at)`；`findings(group_id,asset_id,key)` | `server/ent/schema/alert.go:55-58`、`server/ent/schema/incident.go:99`、`server/ent/schema/finding.go:51-53` |
 | 单活任务/单跑互斥 | `ai_jobs_one_running (kind,subject,variant,owner) WHERE status='running'`；`task_runs(task_id,group_id,scheduled_at)` 唯一 | 建索引前把卡死与重复 running 记失败（`server/internal/aijob/aijob.go:75-84`） |
 | 待批/到期扫描 | `approvals(group_id,status)`、`approvals(expires_at)`；`containments(state,expires_at)` | janitor 收口过期审批（`server/internal/janitor/janitor.go:125-131`） |
-| 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:448-493`） |
+| 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:458-503`） |
 | 组隔离视图 | `xdr_g_*` schema + `security_barrier` 视图 | Pi query 工具只读身份（`server/internal/queryrole/queryrole.go:183-309`） |
 
 部分索引清单：`event_process_creation_guid`、`event_process_guid_ts`、`event_conn_tuple_ts`、`trusted_sources` 自动来源唯一、
@@ -277,8 +279,8 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 
 ### 5.1 保留与退役（janitor + eventpart）
 
-`janitor.Janitor` 为单活任务（`server/main.go:600-610`），默认 `RETENTION_DAYS=30`、`RETENTION_INTERVAL_MINUTES=60`、
-`TEMPORAL_GAP_RETENTION_DAYS=30`（`server/main.go:608`）；`RETENTION_DAYS=0` 关闭事件清理并告警（`server/internal/janitor/janitor.go:56-58`）。
+`janitor.Janitor` 为单活任务（`server/main.go:647-657`），默认 `RETENTION_DAYS=30`、`RETENTION_INTERVAL_MINUTES=60`、
+`TEMPORAL_GAP_RETENTION_DAYS=30`（`server/main.go:655`）；`RETENTION_DAYS=0` 关闭事件清理并告警（`server/internal/janitor/janitor.go:56-58`）。
 
 - 分区退役：`retireCutoff = now - max(retention, retireGuard)`，`retireGuard = 24h + temporal.LateGrace + 1h`（`server/internal/janitor/janitor.go:151-153`），
   保证只退役不会再被新时序证据引用的日子。`retireExpired` 按 UTC 日升序逐日取排他生命周期锁 `openxdr:lifecycle:<YYYY-MM-DD>`（`server/internal/janitor/janitor.go:330-371`、`server/internal/eventpart/rewrite.go:22-27`）。
@@ -290,8 +292,8 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 - 其他清理：`temporal.PruneArchives`、`authevents.Prune`（按 `RETENTION_DAYS`）；`temporal.PruneGaps` 按 `GapRetention` 独立清理
   （`TEMPORAL_GAP_RETENTION_DAYS=0` 关闭，`server/internal/janitor/janitor.go:430-436`）；诱饵观察至少保留 48 小时且不删被 incident 复核引用的行（`server/internal/janitor/janitor.go:439-458`）；
   过期审批置 `expired`、超过 `commandgate.UnsettledWindow`（24 小时）无回执的指令置 `unknown`、删除过期 `sessions`（`server/internal/janitor/janitor.go:55-135`、`server/internal/janitor/janitor.go:135-150`）。
-- AI 会话目录回收在各节点本地执行（`RunLocalAISessionSweeper`，`SOLARIS_SESSION_TTL_DAYS` / `SOLARIS_SESSION_MAX_MB`，默认 2048 MB，`server/main.go:612-614`）。
-- 冷归档（`EVENT_ARCHIVE_READ=1` 才接读、`EVENT_ARCHIVE_DEDUP=1` 才接重传判重，两者独立，`server/main.go:397`、`server/main.go:1097-1113`、`server/main.go:1416-1436`）：
+- AI 会话目录回收在各节点本地执行（`RunLocalAISessionSweeper`，`SOLARIS_SESSION_TTL_DAYS` / `SOLARIS_SESSION_MAX_MB`，默认 2048 MB，`server/main.go:659-661`）。
+- 冷归档（`EVENT_ARCHIVE_READ=1` 才接读、`EVENT_ARCHIVE_DEDUP=1` 才接重传判重，两者独立，`server/main.go:443`、`server/main.go:1149-1165`、`server/main.go:1468-1488`）：
   块由 `cmd/eventarchive` 的 `shadow` 写入、`verify` 置 `verified`、`swap` 重建日分区移走已归档且未钉住的行、`restore` 物化回 `events`；
   `EVENT_ARCHIVE_MIN_AGE_DAYS` 默认 14 天为切换运营下限（`server/internal/eventarchive/guard.go:33`、`server/internal/eventarchive/guard.go:89`）。
   详见 [冷归档](../07-platform/archive.md) 与 [按天分区](../07-platform/partitioning.md)。
@@ -321,8 +323,8 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 
 ## 7. 失败策略、边界与限制
 
-- 拿不准就拒绝或降级：Ent 迁移与各 `EnsureSchema` 失败会使启动失败（`server/main.go:466-471`）；但 `eventsearch.Ensure` 建索引失败只告警、检索退化全表扫
-  （`server/internal/eventsearch/eventsearch.go:50-56`）；`archiveConn` 建表失败只告警并按无冷层运行（`server/main.go:1428-1435`）；
+- 拿不准就拒绝或降级：Ent 迁移与各 `EnsureSchema` 失败会使启动失败（`server/main.go:512-517`）；但 `eventsearch.Ensure` 建索引失败只告警、检索退化全表扫
+  （`server/internal/eventsearch/eventsearch.go:50-56`）；`archiveConn` 建表失败只告警并按无冷层运行（`server/main.go:1471-1486`）；
   `eventpart.Migrate` 在已有分区表上预建失败只告警交后台重试（`server/internal/eventpart/schema.go:77-84`）。
 - 分区表限制：主键必须含 `ts`，故所有指向 `events` 的引用不建单列外键；查询不带 `ts` 无法裁剪分区。
 - 索引限制：`events_search_trgm` 是有损索引，命中后需重算函数（`server/internal/eventsearch/eventsearch.go:24-27`）；大表上建 GIN 需按文档在线建（`server/internal/eventsearch/eventsearch.go:48-50`）。
@@ -333,10 +335,10 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 
 | 路径 | 职责 |
 |---|---|
-| `server/ent/schema/`（49 个文件） | 66 个 Ent 实体定义（字段、边、索引、部分索引） |
+| `server/ent/schema/`（52 个文件） | 69 个 Ent 实体定义（字段、边、索引、部分索引） |
 | `server/ent/`（生成物） | Ent 客户端、查询、迁移（`migrate`）、各表名常量 |
 | `server/ent/hook/hook.go` | Ent 钩子 |
-| `server/main.go:466-503` | schema 锁与启动迁移入口 `migrateSchema` |
+| `server/main.go:512-549` | schema 锁与启动迁移入口 `migrateSchema` |
 | `server/internal/eventpart/schema.go` | `events` 父表 DDL、索引、`SchemaOption`、`Migrate`、触发器、`PinnedIDs` |
 | `server/internal/eventpart/partitions.go` | 日/月分区命名、`EnsureDays`、`Retire`/`retireDay`、预建与锁 |
 | `server/internal/eventpart/rewrite.go` | 日分区重写暂存表与同日生命周期 advisory 锁 |

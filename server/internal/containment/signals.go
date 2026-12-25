@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glaslos/tlsh"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -48,13 +49,14 @@ func SignalRules() []string {
 	return []string{RuleDatabaseShell, RuleContainerEscape, RuleReleaseAgent, RuleShellStdio}
 }
 
-// signalAlerts 快路径的信号：只认确定性的合成检测与高级别情报命中，不认 Sigma 规则与 AI 结论，
+// signalAlerts 快路径的信号：只认确定性的合成检测、高级别情报命中与 AV 引擎判恶意，不认 Sigma 规则与 AI 结论，
 // 也不认第三方连接器提交的事件触发的告警
 func signalAlerts() predicate.Alert {
 	return alert.And(alert.IntegrationIDIsNil(), alert.Or(
 		alert.RuleIDIn(sigma.RuleLateralSpray, sigma.RuleBruteforceSuccess, RuleDatabaseShell,
 			RuleContainerEscape, RuleReleaseAgent, RuleShellStdio),
 		alert.And(alert.RuleIDHasPrefix("intel:"), alert.SeverityGTE(intelMinSeverity)),
+		alert.And(alert.RuleIDHasPrefix("av:"), alert.SeverityGTE(4)),
 	))
 }
 
@@ -70,6 +72,8 @@ func (e *Engine) planFor(ctx context.Context, al *ent.Alert) (plan, error) {
 		return e.planContainerEscape(ctx, al)
 	case al.RuleID == RuleShellStdio:
 		return e.planReverseShell(ctx, al)
+	case strings.HasPrefix(al.RuleID, "av:"):
+		return e.planAV(ctx, al)
 	default:
 		return e.planIntel(ctx, al)
 	}
@@ -260,8 +264,68 @@ func (e *Engine) planIntel(ctx context.Context, al *ent.Alert) (plan, error) {
 			a.skip = "核心资产不自动隔离文件，隔离错了可能停掉关键服务"
 		}
 		p.actions = append(p.actions, a)
+	case "fuzzy":
+		if ev == nil {
+			return p, nil
+		}
+		file := doc.Process.File
+		if ev.ClassUID != 1007 {
+			file = doc.File
+		}
+		threshold := 30
+		if e.FuzzyThreshold != nil {
+			threshold = e.FuzzyThreshold()
+		}
+		if !file.hasFuzzy(value, threshold) {
+			return p, nil
+		}
+		if ev.ClassUID == 1007 && file.TLSH != "" {
+			p.actions = append(p.actions, e.killProcess(host, ev, doc, outOfScope, "进程 "+doc.Process.Name+" 的文件模糊哈希命中威胁情报，结束该进程"))
+		}
+		a := action{asset: host, kind: "quarantine_file", target: file.Path, role: "host", skip: outOfScope,
+			why: "文件 " + file.Path + " 的模糊哈希命中威胁情报，移入隔离区（需人工恢复）"}
+		if a.skip == "" && t == TierCore {
+			a.skip = "核心资产不自动隔离文件，隔离错了可能停掉关键服务"
+		}
+		p.actions = append(p.actions, a)
 	}
 	return p, nil
+}
+
+// planAV 集中扫描节点判恶意（av: 告警）：隔离被判定恶意的文件，核心资产只记跳过。
+// 与情报文件哈希同一口径：不结束进程（AV 结论不含进程归属），只隔离文件。
+func (e *Engine) planAV(ctx context.Context, al *ent.Alert) (plan, error) {
+	host, err := e.DB.Asset.Get(ctx, *al.AssetID)
+	if err != nil {
+		return plan{}, err
+	}
+	ev, err := e.eventOf(ctx, al)
+	if err != nil || ev == nil {
+		return plan{}, err
+	}
+	var doc eventDoc
+	_ = json.Unmarshal(ev.Raw, &doc)
+	if doc.AV.Verdict != "malicious" || doc.File.Path == "" {
+		return plan{}, nil
+	}
+	outOfScope, err := e.scoped(ctx, host)
+	if err != nil {
+		return plan{}, err
+	}
+	t, _, err := e.tier(ctx, host)
+	if err != nil {
+		return plan{}, err
+	}
+	sig := doc.AV.Signature
+	if sig == "" {
+		sig = "unknown"
+	}
+	a := action{asset: host, kind: "quarantine_file", target: doc.File.Path, role: "host", skip: outOfScope,
+		why: "AV 引擎判定文件 " + doc.File.Path + " 为恶意（" + sig + "），移入隔离区（需人工恢复）"}
+	if a.skip == "" && t == TierCore {
+		a.skip = "核心资产不自动隔离文件，隔离错了可能停掉关键服务"
+	}
+	return plan{actions: []action{a}}, nil
 }
 
 // planDatabaseShell 数据库拉起 shell：数据库主机就是被打的一方。结束这个 shell；PostgreSQL 的进程标题里有发起
@@ -518,6 +582,10 @@ type eventDoc struct {
 	Metadata struct {
 		AssetRole string `json:"asset_role"`
 	} `json:"metadata"`
+	AV struct {
+		Verdict   string `json:"verdict"`
+		Signature string `json:"signature"`
+	} `json:"av"`
 }
 
 type fileInfo struct {
@@ -525,9 +593,26 @@ type fileInfo struct {
 	SHA256 string `json:"sha256"`
 	SHA1   string `json:"sha1"`
 	MD5    string `json:"md5"`
+	TLSH   string `json:"tlsh"`
 }
 
 // has 情报命中的哈希就是这个文件的哈希，而不是事件里别的字段（父进程、关联文件）碰上的
 func (f fileInfo) has(hash string) bool {
 	return f.Path != "" && hash != "" && (strings.EqualFold(f.SHA256, hash) || strings.EqualFold(f.SHA1, hash) || strings.EqualFold(f.MD5, hash))
+}
+
+// hasFuzzy 事件的 TLSH 与情报 TLSH 的距离不超过阈值（模糊哈希匹配需同时有路径，便于隔离）
+func (f fileInfo) hasFuzzy(value string, threshold int) bool {
+	if f.Path == "" || value == "" || f.TLSH == "" {
+		return false
+	}
+	eventHash, err := tlsh.ParseStringToTlsh(strings.ToLower(f.TLSH))
+	if err != nil {
+		return false
+	}
+	iocHash, err := tlsh.ParseStringToTlsh(strings.ToLower(value))
+	if err != nil {
+		return false
+	}
+	return eventHash.Diff(iocHash) <= threshold
 }

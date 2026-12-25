@@ -220,6 +220,9 @@ func (e *Engine) carryEnrichment(ctx context.Context, base *ent.Incident, last *
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if e.OnVerdict != nil {
+		e.OnVerdict(ctx, inc.ID, encoded)
+	}
 	e.Runtime.Telemetry().Publish(airuntime.TelemetryEvent{
 		Type:    "incident.updated",
 		GroupID: groupID,

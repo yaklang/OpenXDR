@@ -72,6 +72,8 @@ type Engine struct {
 	SSO SSOAccounts
 	// 边界网关的主机名（CONTAINMENT_EDGE_HOSTS）：公网地址的封锁在这些主机上一并执行，见 edge.go
 	EdgeHosts func() []string
+	// 模糊哈希（TLSH）匹配阈值；nil 用 30
+	FuzzyThreshold func() int
 	// 已处理过的结论：事件 → 研判时刻，只在单活循环里读写
 	verdictSeen map[uuid.UUID]time.Time
 	// 误报自动解除失败后的退避时刻：处置 ID → 下次可重试时刻，只在单活循环里读写

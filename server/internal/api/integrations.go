@@ -186,9 +186,9 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		}
 		slices.SortFunc(body.GroupIDs, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 		body.GroupIDs = slices.Compact(body.GroupIDs)
-		// Suricata、流量与通用事件写入按集成的唯一授权组归属，多组时无从判断写入哪个组
-		if (slices.Contains(body.Scopes, "suricata:write") || slices.Contains(body.Scopes, "flows:write") || slices.Contains(body.Scopes, "events:write")) && len(body.GroupIDs) != 1 {
-			integrationapi.Error(w, 400, "invalid_argument", "事件、告警与流量写入须恰好授权一个组")
+		// Suricata 告警、流量、通用事件与 AV 扫描结论按集成的唯一授权组归属，多组时无从判断写入哪个组
+		if (slices.Contains(body.Scopes, "suricata:write") || slices.Contains(body.Scopes, "flows:write") || slices.Contains(body.Scopes, "events:write") || slices.Contains(body.Scopes, "av:write")) && len(body.GroupIDs) != 1 {
+			integrationapi.Error(w, 400, "invalid_argument", "事件、告警、流量与 AV 写入须恰好授权一个组")
 			return
 		}
 		tx, err := db.Tx(r.Context())

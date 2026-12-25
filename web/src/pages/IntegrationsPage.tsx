@@ -34,7 +34,7 @@ export function IntegrationsPage() {
   const users = useQuery({ queryKey: ['users'], queryFn: fetchUsers })
   const outbound = useQuery({ queryKey: ['outboundAllow'], queryFn: fetchOutboundAllow, enabled: allowOpen })
   const tokens = useQuery({ queryKey: ['integrationTokens', tokensFor?.id], queryFn: () => fetchIntegrationTokens(tokensFor!.id), enabled: !!tokensFor })
-  const scopeOptions = [{ value: 'assets:read', label: t('integrationAssetsRead') }, { value: 'incidents:read', label: t('integrationIncidentsRead') }, { value: 'tickets:write', label: t('integrationTicketsWrite') }, { value: 'incidents:resolve', label: t('integrationResolve') }, { value: 'suricata:write', label: t('integrationSuricataWrite') }, { value: 'flows:write', label: t('integrationFlowsWrite') }, { value: 'events:write', label: t('integrationEventsWrite') }, { value: 'intents:write', label: t('integrationIntentsWrite') }]
+  const scopeOptions = [{ value: 'assets:read', label: t('integrationAssetsRead') }, { value: 'incidents:read', label: t('integrationIncidentsRead') }, { value: 'tickets:write', label: t('integrationTicketsWrite') }, { value: 'incidents:resolve', label: t('integrationResolve') }, { value: 'suricata:write', label: t('integrationSuricataWrite') }, { value: 'flows:write', label: t('integrationFlowsWrite') }, { value: 'events:write', label: t('integrationEventsWrite') }, { value: 'av:write', label: t('integrationAVWrite') }, { value: 'intents:write', label: t('integrationIntentsWrite') }]
   const run = async (fn: () => Promise<void>) => {
     if (lock.current) return
     lock.current = true; setBusy(true)
@@ -53,6 +53,7 @@ export function IntegrationsPage() {
     <SyslogIngestionCard />
     <ChangeSourcesCard />
     <Alert type="info" showIcon title={t('integrationFlowsWrite')} description={t('integrationFlowsHint')} style={{ marginBottom: 16 }} />
+    <Alert type="info" showIcon title={t('integrationAVWrite')} description={t('integrationAVHint')} style={{ marginBottom: 16 }} />
     <TableCard>
       {query.isError ? <LoadError error={query.error} onRetry={() => query.refetch()} /> : <Table<IntegrationRow> rowKey="id" dataSource={query.data} loading={query.isPending} scroll={{ x: 800 }} pagination={false} columns={[
         { title: t('integrationName'), dataIndex: 'name' },

@@ -1,6 +1,6 @@
 # 总览
 
-`01-overview` 是新文档系统的入口分部，回答"OpenXDR 由什么组成、数据怎么流动、事件长什么样、状态存在哪里、服务端如何启动"。第一次接触项目、或改动前需要建立全局图景时从这里开始；各子系统的实现细节由 02–08 分部展开。源码入口为 `server/main.go:134`、`agent/src/main.rs:36`、`sensor/src/main.rs:67`。
+`01-overview` 是新文档系统的入口分部，回答"OpenXDR 由什么组成、数据怎么流动、事件长什么样、状态存在哪里、服务端如何启动"。第一次接触项目、或改动前需要建立全局图景时从这里开始；各子系统的实现细节由 02–08 分部展开。源码入口为 `server/main.go:136`、`agent/src/main.rs:36`、`sensor/src/main.rs:67`。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。返回 [文档总索引](../README.md)。相关：[安装](../install.md)、[部署与使用手册](../deployment.md)、[AGENTS.md](../../AGENTS.md)。
 
@@ -8,26 +8,26 @@
 
 | 文档 | 讲什么 | 什么时候读 |
 |---|---|---|
-| [architecture.md](architecture.md) | 系统架构总览：组件与端口、端到端数据流、降噪链路、关键设计决策、身份与安全边界、全部 88 个 `server/internal` 包与 agent / sensor / web / `server/deception` / `server/cmd` 模块地图、运行形态与技术栈 | 第一次了解系统；跨模块改动或评估新能力前 |
+| [architecture.md](architecture.md) | 系统架构总览：组件与端口、端到端数据流、降噪链路、关键设计决策、身份与安全边界、全部 91 个 `server/internal` 包与 agent / sensor / web / `server/deception` / `server/cmd` 模块地图、运行形态与技术栈 | 第一次了解系统；跨模块改动或评估新能力前 |
 | [runtime.md](runtime.md) | 服务端运行时与启动装配：`server/main.go` 启动顺序、全部 `start*` 装配函数、35 个 `cluster.RunLeader` 单活任务（含匿名遥测 `telemetry-upload`）、HTTP / gRPC / syslog 路由装配（含 `/api/settings/telemetry`）、`/metrics` 与健康、优雅退出、`eventbus` 单机直连与 JetStream | 改 server 启动、后台任务或接入层；排查启动失败与退出排空 |
 | [events.md](events.md) | 事件模型参考：`events` 公共列、class_uid 总表与各类事件 raw JSON schema、实体标识（`process_guid` / `conn_tuple`）、gRPC 契约、flow / syslog / Suricata 事件、生命周期字段 | 写或改检测规则；改 agent / sensor 事件字段；写查询或对拍语料 |
-| [data-model.md](data-model.md) | 数据模型与存储：49 个 Ent schema 文件对应的 66 个实体、原生 SQL 表（`events` 分区表、`alert_dedup_state`、`temporal_*` 等）、索引、保留与级联策略、启动建表顺序 | 改表结构、写 SQL、理解数据生命周期或排查数据缺失 |
+| [data-model.md](data-model.md) | 数据模型与存储：52 个 Ent schema 文件对应的 69 个实体、原生 SQL 表（`events` 分区表、`alert_dedup_state`、`temporal_*` 等）、索引、保留与级联策略、启动建表顺序 | 改表结构、写 SQL、理解数据生命周期或排查数据缺失 |
 | [glossary.md](glossary.md) | 术语与速查：核心概念（事件 / 告警 / incident / 研判 / 抑制 / 结案等）、缩写、class_uid 与端口 / 数据表速查、按问题找文档 | 第一次读文档；对齐术语或快速查常量 |
 
 ## 本域源码地图
 
 | 路径 | 职责 |
 |---|---|
-| `server/main.go` | 唯一进程入口：`main()`（`server/main.go:134`）、HTTP `HTTP_ADDR` 默认 `:8080`（`server/main.go:252`）、gRPC `GRPC_ADDR` 默认 `:8081`（`server/main.go:1245`）、35 个单活任务（`server/main.go:445`） |
-| `server/internal/` | 88 个业务包，按处理链排列；逐包职责见 [architecture.md](architecture.md) 第 6 节 |
+| `server/main.go` | 唯一进程入口：`main()`（`server/main.go:136`）、HTTP `HTTP_ADDR` 默认 `:8080`（`server/main.go:291`）、gRPC `GRPC_ADDR` 默认 `:8081`（`server/main.go:1297`）、35 个单活任务（`server/main.go:491`） |
+| `server/internal/` | 91 个业务包，按处理链排列；逐包职责见 [architecture.md](architecture.md) 第 6 节 |
 | `server/internal/ingest/` | 事件信封与主处理链：`ProcessBatch`（`server/internal/ingest/processor.go:105`）在同一事务提交事件与派生状态 |
 | `server/internal/eventbus/` | 队列抽象：未配 `NATS_URL` 走 `NewDirect`（`server/internal/eventbus/bus.go:83`），否则 JetStream 分片（`server/internal/eventbus/bus.go:115`） |
 | `server/internal/cluster/` | 基于 PostgreSQL advisory lock 的单活租约 `RunLeader`（`server/internal/cluster/leader.go:38`） |
 | `server/internal/eventpart/` | `events` 按天分区：建表、预建、退役与在线迁移 `Migrate`（`server/internal/eventpart/schema.go:59`） |
 | `server/internal/grpcsvc/`、`server/pb/`、`proto/` | gRPC 接入服务（`server/internal/grpcsvc/agent.go:30`）与契约 `AgentService`（`proto/agent.proto:9`）、`SensorService`（`proto/sensor.proto:10`） |
 | `server/internal/api/` | REST 路由装配 `Handler`（`server/internal/api/api.go:136`）与按域拆分的处理文件 |
-| `server/ent/schema/`、`schema/` | 49 个 Ent schema 文件（66 个实体，生成物在 `server/ent/`）；`schema/001_init.sql` 仅为设计参考 DDL |
-| `server/cmd/` | 21 个命令行工具（规则检查、检测对拍、分区迁移、冷归档、沙箱等），全表见 [工具与发版](../07-platform/tooling.md) |
+| `server/ent/schema/`、`schema/` | 52 个 Ent schema 文件（69 个实体，生成物在 `server/ent/`）；`schema/001_init.sql` 仅为设计参考 DDL |
+| `server/cmd/` | 22 个命令行工具（规则检查、检测对拍、分区迁移、冷归档、沙箱等），全表见 [工具与发版](../07-platform/tooling.md) |
 | `agent/`、`sensor/` | Rust 采集端与流量探针（`agent/src/main.rs:36`、`sensor/src/main.rs:67`） |
 | `web/` | React 管理控制台源码（入口 `web/src/main.tsx`、`web/src/App.tsx`） |
 | `rules/`、`temporal-rules/`、`validation/` | 内置 Sigma 规则、时序规则与检测验证语料 |
@@ -67,16 +67,16 @@
 
 | 入口 | 职责与行号 |
 |---|---|
-| `server/main.go:134`、`server/main.go:252`、`server/main.go:1245` | `main()` 启动装配、HTTP `:8080`、gRPC `:8081` |
-| `server/main.go:445` | `leaderLeases = 35`（单活任务数） |
+| `server/main.go:136`、`server/main.go:291`、`server/main.go:1297` | `main()` 启动装配、HTTP `:8080`、gRPC `:8081` |
+| `server/main.go:491` | `leaderLeases = 35`（单活任务数） |
 | `server/internal/ingest/processor.go:105` | `ProcessBatch` 单事务事件处理 |
 | `server/internal/eventbus/bus.go:83`、`server/internal/eventbus/bus.go:115` | 单机直连 `NewDirect` 与 JetStream `NewJetStream` |
 | `server/internal/cluster/leader.go:38` | `RunLeader` 单活租约 |
 | `server/internal/eventpart/schema.go:59` | `Migrate` 分区表迁移 |
 | `server/internal/sigma/engine.go:468` | `LoadDir` 加载 Sigma 规则目录 |
 | `server/internal/triage/engine.go:145`、`server/internal/triage/engine.go:384` | 研判循环 `Run` 与单 incident 研判 `triageOne` |
-| `server/internal/correlate/engine.go:54` | 关联引擎循环 `Engine.Run` |
-| `server/internal/containment/containment.go:114` | 自主响应循环 `Engine.Run` |
+| `server/internal/correlate/engine.go:57` | 关联引擎循环 `Engine.Run` |
+| `server/internal/containment/containment.go:116` | 自主响应循环 `Engine.Run` |
 | `server/internal/response/hub.go:62`、`server/internal/response/sign.go:55` | 响应 Hub 与指令签名 `seal` |
 | `server/internal/airuntime/runtime.go:195` | `New` 构造进程内 AI 运行时 |
 | `server/internal/assetmap/engine.go:57` | 资产图谱循环 `Engine.Run` |

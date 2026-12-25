@@ -13,7 +13,7 @@ use crate::pb::AgentEvent;
 pub use resources::Resources;
 
 mod config;
-mod hash;
+pub(crate) mod hash;
 mod liveness;
 mod periodic;
 mod poll;
@@ -355,7 +355,6 @@ impl EventSink {
     }
 
     /// 上报侧已关闭（断线重连后旧的一轮采集）。没有事件可发的采集循环靠它及时退出
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub fn is_closed(&self) -> bool {
         self.tx.is_closed()
     }

@@ -38,15 +38,15 @@
 
 | 单活名 | 入口 | 周期与默认值 | 源码 |
 |---|---|---|---|
-| `assetmap` | `assetmap.Engine.Run` | 每 1 分钟；AI 标注刷新 `ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时 | `server/main.go:895`、`server/main.go:899`、`server/internal/assetmap/engine.go:57` |
-| `ipinfo` | `assetmap.Enricher.Run` | 每 1 分钟；缓存 `IPINFO_TTL_DAYS` 默认 7 天；VT 限速 `VT_PER_MINUTE` 默认 4、`VT_PER_DAY` 默认 500 | `server/main.go:907`、`server/main.go:912` |
-| `change-records` | `changerecords.Syncer.Run` | `CHANGE_SYNC_INTERVAL_SECONDS` 默认 300，下限 30 秒 | `server/main.go:408`、`server/main.go:410` |
-| `identity-directories` | `directory.RunWorker` | 按来源配置调度；`IDENTITY_SOURCES_JSON` 为空则不启动 | `server/main.go:521`、`server/main.go:531` |
-| `identity-maintenance` | `directory.RunMaintenance` | 保留 `IDENTITY_RUN_RETENTION_DAYS` 默认 30 天 | `server/main.go:536`、`server/main.go:540` |
-| `identity-graph` | `identity.RunGraph` | 每 1 分钟一轮，单轮超时 5 分钟，失败下轮重试 | `server/main.go:540`、`server/internal/identity/graph.go:21` |
-| `asset-retire-close` | `assetretire.Closer.Run` | 每 1 分钟兜底结案纯退役资产遗留事件 | `server/main.go:645`、`server/internal/assetretire/retire.go:126` |
-| `vuln-sync` | `vuln.Syncer.Run` | `VULN_SYNC_HOURS` 默认 24（0 关闭）；OSV 基址 `VULN_OSV_URL`，默认 `https://osv-vulnerabilities.storage.googleapis.com`；`VULN_DIR` 指向离线目录时不联网 | `server/main.go:1485-1488`、`server/internal/vuln/sync.go:26` |
-| `authentik-events` | `authentik.Poller.Run` | 每 30 秒；需 `AUTHENTIK_URL`、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 与事件总线 | `server/main.go:1171-1172` |
+| `assetmap` | `assetmap.Engine.Run` | 每 1 分钟；AI 标注刷新 `ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时 | `server/main.go:946`、`server/main.go:950`、`server/internal/assetmap/engine.go:57` |
+| `ipinfo` | `assetmap.Enricher.Run` | 每 1 分钟；缓存 `IPINFO_TTL_DAYS` 默认 7 天；VT 限速 `VT_PER_MINUTE` 默认 4、`VT_PER_DAY` 默认 500 | `server/main.go:958`、`server/main.go:963` |
+| `change-records` | `changerecords.Syncer.Run` | `CHANGE_SYNC_INTERVAL_SECONDS` 默认 300，下限 30 秒 | `server/main.go:454`、`server/main.go:456` |
+| `identity-directories` | `directory.RunWorker` | 按来源配置调度；`IDENTITY_SOURCES_JSON` 为空则不启动 | `server/main.go:567`、`server/main.go:577` |
+| `identity-maintenance` | `directory.RunMaintenance` | 保留 `IDENTITY_RUN_RETENTION_DAYS` 默认 30 天 | `server/main.go:582`、`server/main.go:581` |
+| `identity-graph` | `identity.RunGraph` | 每 1 分钟一轮，单轮超时 5 分钟，失败下轮重试 | `server/main.go:586`、`server/internal/identity/graph.go:21` |
+| `asset-retire-close` | `assetretire.Closer.Run` | 每 1 分钟兜底结案纯退役资产遗留事件 | `server/main.go:694`、`server/internal/assetretire/retire.go:136` |
+| `vuln-sync` | `vuln.Syncer.Run` | `VULN_SYNC_HOURS` 默认 24（0 关闭）；OSV 基址 `VULN_OSV_URL`，默认 `https://osv-vulnerabilities.storage.googleapis.com`；`VULN_DIR` 指向离线目录时不联网 | `server/main.go:1537-1540`、`server/internal/vuln/sync.go:26` |
+| `authentik-events` | `authentik.Poller.Run` | 每 30 秒；需 `AUTHENTIK_URL`、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 与事件总线 | `server/main.go:1223-1224` |
 
 ## 边界与相邻分部
 
@@ -69,7 +69,7 @@
 
 | 入口 | 职责与行号 |
 |---|---|
-| `server/main.go:888` | `startAssetMap` 装配 `assetmap.Engine`（`server/main.go:899`）与 `assetmap.Enricher`（`server/main.go:912`） |
+| `server/main.go:939` | `startAssetMap` 装配 `assetmap.Engine`（`server/main.go:950`）与 `assetmap.Enricher`（`server/main.go:963`） |
 | `server/internal/assetmap/engine.go:57` | 图谱主循环 `Engine.Run`；重建 `server/internal/assetmap/rebuild.go:27` |
 | `server/internal/assetmap/surface.go:86`、`server/internal/assetmap/surface.go:95` | 风险分 `Score` 与暴露面 `Group.Surface` |
 | `server/internal/assetmap/ipinfo.go:55`、`server/internal/assetmap/ipinfo.go:82` | 公网地址背景 `Enricher` 与 `Run` |
@@ -79,7 +79,7 @@
 | `server/internal/vuln/sync.go:26`、`server/internal/vuln/match.go:46` | OSV 默认基址与查询时匹配 `Match` |
 | `server/internal/vuln/version.go:10`、`server/internal/vuln/cvss.go:10` | dpkg 版本比较 `CompareDeb` 与 `CVSSv3` |
 | `server/internal/changerecords/sync.go:66`、`server/internal/changerecords/match.go:238` | 同步循环 `Syncer.Run` 与匹配 `Snapshot.Match` |
-| `server/internal/assetretire/retire.go:56`、`server/internal/assetretire/park.go:37`、`server/internal/assetretire/uninstall.go:15` | 退役 `Retire`、停机保留 `Park`、卸载回执 `Uninstalled` |
+| `server/internal/assetretire/retire.go:62`、`server/internal/assetretire/park.go:37`、`server/internal/assetretire/uninstall.go:15` | 退役 `Retire`、停机保留 `Park`、卸载回执 `Uninstalled` |
 | `server/internal/hostres/hostres.go:24`、`server/internal/hostres/hostres.go:52` | 过期阈值 `StaleAfter = 5 * time.Minute` 与样本解析 `Parse` |
 | `server/internal/sshkeys/sshkeys.go:103`、`server/internal/sshkeys/sshkeys.go:176`、`server/internal/sshkeys/sshkeys.go:823` | 登录刷新 `RecordLogin`、快照入库 `IngestSnapshot`、列表 `List` |
 | `server/internal/ipdb/ipdb.go:156`、`server/cmd/ipdb/main.go:1` | 离线库校验 `Validate` 与 DB-IP Lite 下载工具 |

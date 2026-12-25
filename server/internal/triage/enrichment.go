@@ -261,6 +261,7 @@ func (e *Engine) runAsyncEnrichment(
 		EvidenceGateEnabled:     e.EvidenceGateEnabled,
 		AdversarialCheckEnabled: e.AdversarialCheckEnabled,
 		GroupPolicy:             e.GroupPolicy,
+		OnVerdict:               e.OnVerdict,
 	}
 	worker.investigationMembers, err = worker.investigationMembership(ctx)
 	if err != nil {
@@ -663,6 +664,9 @@ func (e *Engine) commitEnrichmentOutcome(
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if newVerdict != prevVerdict && e.OnVerdict != nil {
+		e.OnVerdict(ctx, inc.ID, encoded)
 	}
 
 	e.Runtime.Telemetry().Publish(airuntime.TelemetryEvent{

@@ -1,0 +1,64 @@
+# OpenXDR 集中扫描节点（独立编排，可放在仓库外单独启动）。
+# 启动：cp deploy/av/.env.example deploy/av/.env && 编辑 deploy/av/.env && \
+#       docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d --build
+# 构建上下文为仓库根目录（../..），Dockerfile 位于 deploy/av/Dockerfile。
+name: openxdr-av
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  avscanner:
+    build:
+      context: ../..
+      dockerfile: deploy/av/Dockerfile
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      OPENXDR_URL: ${OPENXDR_URL:-http://127.0.0.1:8080}
+      OPENXDR_TOKEN: ${OPENXDR_TOKEN:?缺少 OPENXDR_TOKEN，先复制 .env.example 为 .env}
+      AV_KEY: ${AV_KEY:-}
+      AV_LISTEN: ${AV_LISTEN:-:8095}
+      AV_RULES_DIR: ${AV_RULES_DIR:-/var/lib/openxdr/av-platform}
+      AV_CACHE_DIR: ${AV_CACHE_DIR:-/var/lib/openxdr/av-cache}
+      CLAMAV_DB_DIR: ${CLAMAV_DB_DIR:-/var/lib/openxdr/av-platform/clamav}
+      AV_EVENT_ID_PREFIX: ${AV_EVENT_ID_PREFIX:-}
+      AV_MAX_CONCURRENT_SCANS: ${AV_MAX_CONCURRENT_SCANS:-2}
+      CLAMDSCAN: ${CLAMDSCAN:-clamdscan}
+      YARA: ${YARA:-yara}
+      YARA_RULES_DIR: ${YARA_RULES_DIR:-/var/lib/openxdr/yara/rules}
+      YARA_UPSTREAM_URLS: ${YARA_UPSTREAM_URLS:-}
+      AV_AUTO_UPDATE_CLAMAV: ${AV_AUTO_UPDATE_CLAMAV:-true}
+      FRESHCLAM_INTERVAL_SECONDS: ${FRESHCLAM_INTERVAL_SECONDS:-21600}
+      YARA_UPSTREAM_INTERVAL_SECONDS: ${YARA_UPSTREAM_INTERVAL_SECONDS:-21600}
+      RULES_POLL_SECONDS: ${RULES_POLL_SECONDS:-60}
+      SCAN_TIMEOUT_SECONDS: ${SCAN_TIMEOUT_SECONDS:-60}
+      CLAMAV_MIRROR: ${CLAMAV_MIRROR:-database.clamav.net}
+      CLAMD_CONF: ${CLAMD_CONF:-/etc/clamav/clamd.conf}
+      FRESHCLAM_CONF: ${FRESHCLAM_CONF:-/etc/clamav/freshclam.conf}
+      CLAMD_SOCKET: ${CLAMD_SOCKET:-/run/clamav/clamd.ctl}
+    ports:
+      # 默认仅绑定本机回环；需要让内网其他机器调用时改 AV_BIND=0.0.0.0 或配合反向代理
+      - "${AV_BIND:-127.0.0.1}:${AV_PORT:-8095}:8095"
+    volumes:
+      - av-rules:/var/lib/openxdr/av-platform
+      - av-cache:/var/lib/openxdr/av-cache
+      - yara-upstream:/var/lib/openxdr/yara/rules
+      - clamav-db:/var/lib/openxdr/av-platform/clamav
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8095/healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    # ClamAV 内存较大（官方库全量加载通常 1–1.5 GiB），按库体积与并发调整
+    mem_limit: 2g
+
+volumes:
+  av-rules:
+  av-cache:
+  yara-upstream:
+  clamav-db:

@@ -12,6 +12,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/schema"
 	"openxdr/server/internal/fpstats"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/suppress"
 	"openxdr/server/internal/testdb"
 )
@@ -49,13 +50,26 @@ func TestSweepClosesFullyCoveredBenign(t *testing.T) {
 	db.Suppression.Create().SetRuleID("tmp-exec").SetAssetID(other.ID).SetStatus("proposed").SetCreatedBy(fpstats.CreatedByAI).SaveX(ctx)
 	store := suppress.New(db, time.Minute)
 	store.Reload(ctx)
-	c := &Closer{DB: db, Store: store}
+	intelStore := intel.New(db, time.Minute)
+	intelStore.Reload(ctx)
+	// 已确认 IOC 的事件：按 false_positive 结案后确认与 IOC 一并撤销
+	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	ioc := db.Intel.Create().SetKind("hash").SetValue(sha).SetSource("confirmed").SaveX(ctx)
+	db.IntelConfirmation.Create().SetIncidentID(covered.ID).SetIntelID(ioc.ID).SetActor("analyst").SaveX(ctx)
+	intelStore.Reload(ctx)
+	c := &Closer{DB: db, Store: store, Intel: intelStore}
 	if n, err := c.Sweep(ctx, now); err != nil || n != 1 {
 		t.Fatalf("只应结案全部告警被覆盖的良性事件：%d %v", n, err)
 	}
 	got := db.Incident.GetX(ctx, covered.ID)
 	if got.Status != "false_positive" || got.ResolutionSource == nil || *got.ResolutionSource != Source || got.ResolvedBy == nil || *got.ResolvedBy != "system" {
 		t.Fatalf("%+v", got)
+	}
+	if n := db.Intel.Query().CountX(ctx); n != 0 {
+		t.Fatalf("抑制结案后确认 IOC 应撤销，仍有 %d 条", n)
+	}
+	if hits := intelStore.Match(map[string]any{"file": map[string]any{"sha256": sha}}, now); len(hits) != 0 {
+		t.Fatalf("抑制结案后内存情报索引应已刷新: %+v", hits)
 	}
 	for _, id := range []uuid.UUID{partial.ID, elsewhere.ID, doubtful.ID, locked.ID} {
 		if s := db.Incident.GetX(ctx, id).Status; s != "triaged" {

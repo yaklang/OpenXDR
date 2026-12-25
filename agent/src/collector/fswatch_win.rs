@@ -302,10 +302,11 @@ fn rdcw_activity(action: u32) -> Option<u8> {
 
 /// RDCW 不提供进程上下文，事件只有路径与动作（与 Linux inotify 路径一致）。
 fn file_event(agent_id: &str, path: &str, activity: u8) -> AgentEvent {
-    let raw = serde_json::json!({
+    let mut raw = serde_json::json!({
         "activity_id": activity,
         "file": { "path": path },
     });
+    super::hash::attach_file_hashes(&mut raw["file"], path, activity);
     AgentEvent {
         agent_id: agent_id.to_string(),
         ts_unix_ns: SystemTime::now()
@@ -451,6 +452,35 @@ mod tests {
             .expect("关闭后采集线程应退出");
         worker.join().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn file_event_attaches_hashes_for_create_and_update() {
+        let dir = temp_root("hashes");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("payload.bin");
+        let content: Vec<u8> = (0..4096u32)
+            .map(|i| (i.wrapping_mul(31) % 251) as u8)
+            .collect();
+        std::fs::write(&path, &content).unwrap();
+        let p = path.to_str().unwrap();
+
+        let create: serde_json::Value =
+            serde_json::from_str(&file_event("agent-t", p, 1).raw_json).unwrap();
+        assert_eq!(create["file"]["sha256"].as_str().map(str::len), Some(64));
+        assert_eq!(create["file"]["tlsh"].as_str().map(str::len), Some(70));
+
+        let update: serde_json::Value =
+            serde_json::from_str(&file_event("agent-t", p, 3).raw_json).unwrap();
+        assert_eq!(update["file"]["sha256"], create["file"]["sha256"]);
+
+        std::fs::remove_file(&path).unwrap();
+        let delete: serde_json::Value =
+            serde_json::from_str(&file_event("agent-t", p, 4).raw_json).unwrap();
+        assert!(delete["file"].get("sha256").is_none());
+        assert!(delete["file"].get("tlsh").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

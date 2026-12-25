@@ -67,6 +67,12 @@ func minRole(method, path string) string {
 	// 微步在线外部情报查询允许 analyst 发起
 	case path == "/api/intel/threatbook/lookup" && method == http.MethodPost:
 		return "analyst"
+	// VirusTotal 文件报告查询允许 analyst 发起
+	case path == "/api/intel/vt/lookup" && method == http.MethodPost:
+		return "analyst"
+	// AV 规则：读开放给已登录用户，写删只有 admin
+	case strings.HasPrefix(path, "/api/av/rules") && method != http.MethodGet:
+		return "admin"
 	// 全局情报与情报订阅的写删影响全局检测与自主封禁，只有 admin 能动
 	case (path == "/api/intel" || strings.HasPrefix(path, "/api/intel/")) && method != http.MethodGet:
 		return "admin"

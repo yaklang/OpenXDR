@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"openxdr/server/internal/av"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/flowinput"
 	"openxdr/server/internal/suricata"
@@ -35,6 +36,8 @@ type Envelope struct {
 	Raw               json.RawMessage   `json:"raw"`
 	Suricata          *suricata.Origin  `json:"suricata,omitempty"`
 	Connector         *connector.Origin `json:"connector,omitempty"`
+	AV                *av.Origin        `json:"av,omitempty"`
+	AVEvent           json.RawMessage   `json:"av_event,omitempty"`
 }
 
 func (e Envelope) Validate() error {
@@ -56,6 +59,12 @@ func (e Envelope) Validate() error {
 	}
 	if e.Source != connector.Source && e.Connector != nil {
 		return fmt.Errorf("非连接器事件不得携带其接入来源")
+	}
+	if e.Source == "av" && (e.AV == nil || e.AV.GroupID == uuid.Nil || e.AV.Observer == "" || e.AV.Received.IsZero()) {
+		return fmt.Errorf("AV 信封缺少可信接入来源")
+	}
+	if e.Source != "av" && e.AV != nil {
+		return fmt.Errorf("非 AV 事件不得携带其接入来源")
 	}
 	if e.Version != EnvelopeVersion {
 		return fmt.Errorf("不支持的事件信封版本 %d", e.Version)

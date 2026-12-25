@@ -20,8 +20,10 @@ import (
 	"openxdr/server/ent/integrationgroup"
 	"openxdr/server/ent/integrationtoken"
 	"openxdr/server/internal/audit"
+	"openxdr/server/internal/av"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/flowinput"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/suricata"
 )
 
@@ -29,7 +31,7 @@ import (
 var RateLimitedRequests = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "openxdr_integration_rate_limited_total", Help: "集成 API 被限流的请求数"}, []string{"kind"})
 
 var ReadScopes = []string{"assets:read", "incidents:read"}
-var AllowedScopes = []string{"assets:read", "incidents:read", "tickets:write", "incidents:resolve", "suricata:write", "flows:write", "intents:write", "events:write"}
+var AllowedScopes = []string{"assets:read", "incidents:read", "tickets:write", "incidents:resolve", "suricata:write", "flows:write", "av:write", "intents:write", "events:write"}
 
 func ValidScopes(scopes []string) bool {
 	if len(scopes) == 0 || len(scopes) > len(AllowedScopes) {
@@ -77,8 +79,12 @@ type Service struct {
 	ConnectorBacklog func() (uint64, bool)
 	// ConnectorBacklogLimit 连接器通道积压超过该值时 429 拒收连接器事件；为 0 时取 DefaultConnectorBacklogLimit
 	ConnectorBacklogLimit uint64
+	// AV 把通过认证的扫描结论写入持久事件队列；为空时该接口不可用
+	AV func(context.Context, av.Origin, av.Event) error
 	// Notify 运维意图登记的实时推送；为空时不推
-	Notify       func(ctx context.Context, title, body, path string) error
+	Notify func(ctx context.Context, title, body, path string) error
+	// Intel 外部工单回写事件状态时确认/撤销 IOC；为空时只改状态
+	Intel        *intel.Store
 	mu           sync.Mutex
 	buckets      map[uuid.UUID]bucket
 	writeBuckets map[uuid.UUID]bucket
@@ -158,6 +164,8 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/integration/v1/incidents/{id}/tickets/{externalId}", s.putTicket)
 	mux.HandleFunc("POST /api/integration/v1/incidents/{id}/resolution", s.resolve)
 	mux.HandleFunc("POST /api/integration/v1/suricata/events", s.suricataEvents)
+	mux.HandleFunc("POST /api/integration/v1/av/events", s.avEvents)
+	mux.HandleFunc("GET /api/integration/v1/av/rules", s.avRules)
 	mux.HandleFunc("POST /api/integration/v1/flows/{source}/events", s.flowEvents)
 	mux.HandleFunc("POST /api/integration/v1/intents", s.intents)
 	mux.HandleFunc("POST /api/integration/v1/events", s.postEvents)
@@ -215,6 +223,12 @@ func (s *Service) Handler() http.Handler {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/integration/v1/suricata/events" {
 			needed = "suricata:write"
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/integration/v1/av/events" {
+			needed = "av:write"
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/api/integration/v1/av/rules" {
+			needed = "av:write"
+		}
 		if r.Method == http.MethodPost && (r.URL.Path == "/api/integration/v1/flows/ntopng/events" || r.URL.Path == "/api/integration/v1/flows/nprobe/events") {
 			needed = "flows:write"
 		}
@@ -237,8 +251,8 @@ func (s *Service) Handler() http.Handler {
 			Error(w, 403, "forbidden", "the token lacks the scope for this endpoint")
 			return
 		}
-		// 告警与通用事件写入是持续数据流：suricata/flows 由队列背压约束，POST /events 单独按行数和字节数限流与背压，不走面向人工调用的请求数限流
-		ingest := needed == "suricata:write" || needed == "flows:write" || (needed == "events:write" && r.Method == http.MethodPost)
+		// 告警、流量、通用事件与 AV 写入是持续数据流：suricata/flows 由队列背压约束，POST /events 单独按行数和字节数限流与背压，不走面向人工调用的请求数限流
+		ingest := needed == "suricata:write" || needed == "flows:write" || (needed == "events:write" && r.Method == http.MethodPost) || needed == "av:write"
 		if !ingest && !s.allow(i.ID) {
 			RateLimitedRequests.WithLabelValues("all").Inc()
 			w.Header().Set("Retry-After", "1")
@@ -290,6 +304,24 @@ func (s *Service) suricataEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	origin := suricata.Origin{Observer: p.Integration.ID.String(), GroupID: p.Groups[0]}
 	suricata.Accept(w, r, origin, s.Suricata, func(status int, message string) {
+		code := map[int]string{400: "invalid_argument", 413: "payload_too_large"}[status]
+		Error(w, status, cmp.Or(code, "unavailable"), message)
+	})
+}
+
+// avEvents 接收一条扫描结论。来源组只能来自集成授权，且须恰好一个组，报文内的身份字段一律不采信。
+func (s *Service) avEvents(w http.ResponseWriter, r *http.Request) {
+	p := r.Context().Value(principalKey{}).(principal)
+	if len(p.Groups) != 1 {
+		Error(w, 403, "forbidden", "AV 写入须恰好授权一个组")
+		return
+	}
+	if s.AV == nil {
+		Error(w, 503, "unavailable", "扫描结论接入暂不可用")
+		return
+	}
+	origin := av.Origin{Observer: p.Integration.ID.String(), GroupID: p.Groups[0]}
+	av.Accept(w, r, origin, s.AV, func(status int, message string) {
 		code := map[int]string{400: "invalid_argument", 413: "payload_too_large"}[status]
 		Error(w, status, cmp.Or(code, "unavailable"), message)
 	})

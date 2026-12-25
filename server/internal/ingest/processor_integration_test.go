@@ -90,7 +90,7 @@ func testProcessor(t *testing.T) (*Processor, *ent.Client, *sql.DB) {
 			"assetmap_queue", "alert_dedup_state", "temporal_matches", "lateral_evidence",
 			"temporal_candidates", "temporal_evaluation_gaps", "temporal_detections",
 			"identity_observations", "identity_local_snapshots", "auth_attempt_closures", "auth_events",
-			"alerts", "events", "commands", "suppressions", "process_baselines", "assets",
+			"alerts", "events", "commands", "suppressions", "process_baselines", "assets", "intels", "intel_confirmations",
 		} {
 			if _, err := db.ExecContext(ctx, `DELETE FROM `+table); err != nil {
 				t.Fatalf("清空 %s: %v", table, err)

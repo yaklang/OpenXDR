@@ -26,6 +26,7 @@ import (
 	"openxdr/server/internal/closurereview"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/incidentstate"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/sigma"
 )
 
@@ -49,6 +50,8 @@ type Engine struct {
 	RecurSpan time.Duration
 	// RecurCoarse 进程类告警再按粗键（映像+用户+父进程映像，命令行不入键）归并复发；解释器类仍按完整命令行
 	RecurCoarse bool
+	// Intel 本批重开已结案事件（撤销其 IOC 确认）后重载情报库；为空时只改状态
+	Intel *intel.Store
 }
 
 func (e *Engine) Run(ctx context.Context) {
@@ -107,7 +110,13 @@ func (e *Engine) runBatch(ctx context.Context, in intake) error {
 	if err := worker.batchTx(ctx, tx, in); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if e.Intel != nil {
+		e.Intel.Reload(ctx)
+	}
+	return nil
 }
 
 func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
@@ -130,7 +139,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 	if err != nil || len(pending) == 0 {
 		return err
 	}
-	if err := attemptoutcome.ReopenForPendingAlerts(ctx, tx, e.SQL, pending, time.Now()); err != nil {
+	if err := attemptoutcome.ReopenForPendingAlertsWithIntel(ctx, tx, e.SQL, pending, time.Now(), intel.ApplyStatus); err != nil {
 		return err
 	}
 

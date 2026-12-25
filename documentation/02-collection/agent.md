@@ -36,7 +36,7 @@
 
 命令行子命令（`agent/src/main.rs:37-52`）：`version`、`status [--brief]`、`uninstall-check`、`enroll-request <目录>`、`enroll-apply <目录>`。
 
-注册请求字段：hostname、os（仅 family，如 `linux`/`windows`）、非回环 IP 列表、agent_version、arch、自身二进制 SHA-256（`agent/src/main.rs:381-390`、`proto/agent.proto:118-125`）。server 在 `RegisterResponse` 返回 `agent_id`（UUID）、`config_json`、可选升级三元组（`upgrade_sha256` / `upgrade_platform` / `upgrade_signature`）与 `command_signer` 公钥（`proto/agent.proto:127-142`；server 侧 `server/internal/grpcsvc/agent.go:46-90`）。
+注册请求字段：hostname、os（仅 family，如 `linux`/`windows`）、非回环 IP 列表、agent_version、arch、自身二进制 SHA-256（`agent/src/main.rs:381-390`、`proto/agent.proto:122-129`）。server 在 `RegisterResponse` 返回 `agent_id`（UUID）、`config_json`、可选升级三元组（`upgrade_sha256` / `upgrade_platform` / `upgrade_signature`）与 `command_signer` 公钥（`proto/agent.proto:131-146`；server 侧 `server/internal/grpcsvc/agent.go:46-90`）。
 
 ### 1.3 gRPC 接口（`proto/agent.proto:9-24`）
 
@@ -60,7 +60,7 @@
 | `OPENXDR_CA` / `OPENXDR_CERT` / `OPENXDR_KEY` | 无 | mTLS 三件套，须同时配置（`agent/src/tls.rs:16-32`） |
 | `OPENXDR_STATE_DIR` | Linux `/var/lib/openxdr/agent`；Windows `%ProgramData%\OpenXDR\state` | 状态目录：事件缓存、回执、隔离文件、selfcheck（`agent/src/delivery.rs:32-49`） |
 | `OPENXDR_SPOOL_MAX_BYTES` | `268435456`（256 MiB） | 本地缓存容量上限，低于单批上限 4 MiB 报错（`agent/src/delivery.rs:55-60`、`agent/src/spool.rs:73`） |
-| `OPENXDR_COMMAND_ID` | 无 | agent 拉起平台 exec 子进程时注入的环境变量，进程采集据此打 `platform_command`（`agent/src/collector/mod.rs:113`、`agent/src/collector/mod.rs:565-583`） |
+| `OPENXDR_COMMAND_ID` | 无 | agent 拉起平台 exec 子进程时注入的环境变量，进程采集据此打 `platform_command`（`agent/src/collector/mod.rs:113`、`agent/src/collector/mod.rs:564-582`） |
 | `OPENXDR_RELEASE_PUBKEY` | 编译期可选 | 构建时嵌入的 Ed25519 发布公钥（十六进制 32 字节）；不嵌则升级只校验哈希（`agent/src/upgrade.rs:22`、`agent/src/upgrade.rs:106-131`） |
 
 ## 2. 通用机制
@@ -157,14 +157,14 @@
 ### 2.10 进程血缘注册表（`agent/src/collector/registry.rs`）
 
 - pid → GUID v4，父 GUID 由 ppid 查表；表上限 65536，超限按序号淘汰最旧一半；pid 复用新登记覆盖旧条目（`agent/src/collector/registry.rs:187-229`）。
-- 退出事件优先复用启动 GUID（`agent/src/collector/mod.rs:924-941`）；启动时用 `/proc`（Linux，`agent/src/collector/mod.rs:493-516`）或 sysinfo（Windows，`agent/src/collector/windows.rs:212-223`）快照 seed 现有进程。
+- 退出事件优先复用启动 GUID（`agent/src/collector/mod.rs:923-940`）；启动时用 `/proc`（Linux，`agent/src/collector/mod.rs:492-515`）或 sysinfo（Windows，`agent/src/collector/windows.rs:212-223`）快照 seed 现有进程。
 - 跨 ETW 会话 / eBPF stdio 的短命进程：网络或 DNS 事件先到时 `placeholder` 占位（10 秒有效），随后启动事件沿用该 GUID（`agent/src/collector/registry.rs:69`、`agent/src/collector/registry.rs:231-240`）。
 - 登记同时调用 `process_identity::record`（`agent/src/collector/registry.rs:200`）。
-- 平台指令拉起的进程：`command_of` 只信 agent 自己的直接子进程读 `OPENXDR_COMMAND_ID`，其余沿父进程继承，必要时沿未登记的父进程向上追 4 层（`agent/src/collector/mod.rs:531-562`）。
+- 平台指令拉起的进程：`command_of` 只信 agent 自己的直接子进程读 `OPENXDR_COMMAND_ID`，其余沿父进程继承，必要时沿未登记的父进程向上追 4 层（`agent/src/collector/mod.rs:530-561`）。
 
-### 2.11 exe SHA-256（`agent/src/collector/hash.rs`）
+### 2.11 exe 与文件活动哈希（`agent/src/collector/hash.rs`）
 
-文件可读且 ≤128 MB 才计算；缓存键含路径/设备/inode/mtime/ctime/大小，上限 4096 条（`agent/src/collector/hash.rs:15-17`）。容器内进程的路径在宿主机上是另一文件，默认不算（`agent/src/collector/mod.rs:965-971`）；Windows 设备路径先经 `QueryDosDeviceW` 映射翻成 Win32 路径（`agent/src/collector/windows.rs:141-176`）。
+文件可读且 ≤128 MiB 才计算；缓存键含路径/设备/inode/mtime/ctime/大小，上限 4096 条（`agent/src/collector/hash.rs:17-20`）。进程事件带 `process.file.sha256`（`exe_sha256`，`agent/src/collector/hash.rs:68`）；文件活动事件（1001）在 Create(1)/Update(3) 时由 `attach_file_hashes`（`agent/src/collector/hash.rs:51`）在同一读取中附 `file.sha256` 与 `file.tlsh`（TLSH 对 <50 字节或低熵文件可能缺省），Delete(4) 不带（`agent/src/collector/fswatch.rs:1475`、`agent/src/collector/fswatch.rs:1504`、`agent/src/collector/fswatch_win.rs:309`）。容器内进程的路径在宿主机上是另一文件，默认不算（`agent/src/collector/mod.rs:965-971`）；Windows 设备路径先经 `QueryDosDeviceW` 映射翻成 Win32 路径（`agent/src/collector/windows.rs:141-176`）。
 
 ## 3. Linux 采集路径与降级链
 
@@ -186,24 +186,24 @@
 - **逐级降级不跳档**：eBPF 启动失败先试 netlink，netlink 不可用才退轮询（`agent/src/collector/linux.rs:142-160`），与默认构建同一条链（`agent/src/collector/mod.rs:270-280`）。
 - **命名空间检测**：netlink 启动前检查 `/proc/self/ns/pid` inode 是否为初始 pid 命名空间 `4026531836`，容器/WSL2 中直接拒绝启动并回落轮询（`agent/src/collector/netlink.rs:39-58`、`agent/src/collector/netlink.rs:61-65`）；eBPF 路径无此检测（需 agent 跑在初始 pid 命名空间，systemd 服务即是）。
 - **短命进程**：eBPF 在 exec 那一刻于内核里抓 argv（每进程最多 32 个参数、1–2 KiB，`ARGV_BUF=2048`，超出末尾标「…」，按线程号暂存 `ARGVS` LRU 8192；`sched_process_exec` 用 old_pid 取走，`agent/ebpf/src/main.rs:24-26`、`agent/ebpf/src/main.rs:62`）；`sched_process_fork` 在父进程上下文记「子→父」（child_pid 偏移由用户态读本机 format 填进 `FORK_LAYOUT`，`agent/src/collector/linux.rs:460-475`），父进程记最近一个 exec 过的祖先。各钩子独立降级，挂不上就回读 `/proc`（`agent/src/collector/linux.rs:452-475`）。exec 事件带命令行有 2 KiB 多，perf 缓冲每 CPU 给 32 页（`agent/src/collector/linux.rs:300-301`、`agent/src/collector/linux.rs:450`）；富化并发上限 64（`MAX_ENRICH`，`agent/src/collector/linux.rs:873`）。exec 与 exit 两组按 CPU 缓冲无先后保证，短命进程退出先到由墓碑 `Graves`（30 秒、上限 65536）兜住（`agent/src/collector/linux.rs:875-885`）。netlink 路径仍在事件路径上读 `/proc`，短命进程可能缺字段（`agent/src/collector/netlink.rs:136-185`）；轮询明确会漏 1 秒内启动又退出的进程（`agent/src/collector/poll.rs:1-2`）。
-- **退出事件**（`activity_id=2`）：netlink 解析 `PROC_EVENT_EXIT` 带 exit_code（`agent/src/collector/netlink.rs:261-268`）；eBPF 由 `sys_enter_exit_group` 记退出码（取低 8 位；被信号杀掉不走 exit_group 则为空，内核没开 syscall tracepoint 只降级这一项，`agent/ebpf/src/main.rs:303-312`、`agent/src/collector/linux.rs:292-295`）；轮询 diff 消失 pid，不带退出码。退出事件复用启动 GUID，带 `process.created_time` 与 `duration_ms`（`agent/src/collector/mod.rs:1009-1016`）。
-- **平凡退出抑制**（`suppressTrivialExit`，默认开；`agent/src/collector/registry.rs:346-365`）：退出码 `Some(0)`、启动时间已知且存活 <2 秒（`TRIVIAL_EXIT_MAX_AGE`，`agent/src/collector/registry.rs:75`）的退出事件不再单独上报；非零、退出码未知、启动时间未知、存活 ≥2 秒、未登记 pid 照常上报（`agent/src/collector/mod.rs:813-816`）。抑制只少发事件不少登记，pid 登记照删。
-- **进程名**：内核 comm 最多 15 字节，截断名是可执行文件名前缀时换回完整文件名（`agent/src/collector/mod.rs:518-529`）。
-- **命令行截断**：进程事件命令行在采集侧截到 32 KiB（`EVENT_CMD_LINE_MAX`，`agent/src/collector/mod.rs:780`、`agent/src/collector/mod.rs:798-801`）。
-- **exec 时补的事实**（`agent/src/collector/execfacts.rs`）：`process.tty`（`/proc/<pid>/stat` tty_nr）；经 fd 执行（`/dev/fd/N`）换成真实目标（memfd 载荷等）；容器进程 `process.file.upper_layer: true`（程序在根 overlay upperdir）；容器进程按容器自己的 `/proc/<pid>/root/etc/passwd` 解析用户名（`agent/src/collector/execfacts.rs:16-118`、`agent/src/collector/mod.rs:1050-1071`）。都是尽力而为，读不到就缺省。
+- **退出事件**（`activity_id=2`）：netlink 解析 `PROC_EVENT_EXIT` 带 exit_code（`agent/src/collector/netlink.rs:261-268`）；eBPF 由 `sys_enter_exit_group` 记退出码（取低 8 位；被信号杀掉不走 exit_group 则为空，内核没开 syscall tracepoint 只降级这一项，`agent/ebpf/src/main.rs:303-312`、`agent/src/collector/linux.rs:292-295`）；轮询 diff 消失 pid，不带退出码。退出事件复用启动 GUID，带 `process.created_time` 与 `duration_ms`（`agent/src/collector/mod.rs:1008-1015`）。
+- **平凡退出抑制**（`suppressTrivialExit`，默认开；`agent/src/collector/registry.rs:346-365`）：退出码 `Some(0)`、启动时间已知且存活 <2 秒（`TRIVIAL_EXIT_MAX_AGE`，`agent/src/collector/registry.rs:75`）的退出事件不再单独上报；非零、退出码未知、启动时间未知、存活 ≥2 秒、未登记 pid 照常上报（`agent/src/collector/mod.rs:812-815`）。抑制只少发事件不少登记，pid 登记照删。
+- **进程名**：内核 comm 最多 15 字节，截断名是可执行文件名前缀时换回完整文件名（`agent/src/collector/mod.rs:517-528`）。
+- **命令行截断**：进程事件命令行在采集侧截到 32 KiB（`EVENT_CMD_LINE_MAX`，`agent/src/collector/mod.rs:779`、`agent/src/collector/mod.rs:797-800`）。
+- **exec 时补的事实**（`agent/src/collector/execfacts.rs`）：`process.tty`（`/proc/<pid>/stat` tty_nr）；经 fd 执行（`/dev/fd/N`）换成真实目标（memfd 载荷等）；容器进程 `process.file.upper_layer: true`（程序在根 overlay upperdir）；容器进程按容器自己的 `/proc/<pid>/root/etc/passwd` 解析用户名（`agent/src/collector/execfacts.rs:16-118`、`agent/src/collector/mod.rs:1049-1070`）。都是尽力而为，读不到就缺省。
 - **标准输入输出接到网络**（`agent/src/collector/stdiosock.rs`，仅 eBPF 构建）：`dup*` 返回 fd 0~2 时核对是否为已连接 TCP 套接字，报 `activity_id: 99` 的进程事件，带 `stdio_socket: {fd, protocol}`、`src_endpoint`、`dst_endpoint`；监听/回环/unix 套接字不报，继承自 sshd 的排除（`agent/src/collector/linux.rs:381-448`、`agent/src/collector/stdiosock.rs:1-6`）。
 - **容器归属**（`agent/src/collector/container.rs`）：按 `/proc/<pid>/cgroup` 认出 docker / podman / containerd / cri-o、Proxmox LXC（`/lxc/<VMID>`、`lxc.payload.<VMID>`）、QEMU（`qemu.slice/<VMID>.scope`）、systemd-nspawn（`agent/src/collector/container.rs:121-163`）；事件写 `container: {runtime, uid, name}`，名字读 docker 容器配置与 `/etc/pve/lxc|qemu-server/<VMID>.conf`，读不到只给 ID。agent 须在宿主机 cgroup 命名空间（容器里跑要 `--cgroupns=host`）。
-- **容器健康检查**（`agent/src/collector/mod.rs:661-696`、`agent/src/collector/container.rs:263-330`）：读 `/var/lib/docker/containers/<ID>/config.v2.json` 的 `Config.Healthcheck.Test`（`CMD` 直接执行；`CMD-SHELL` 用 `Config.Shell` 或 `/bin/sh -c`；`NONE` 关闭），缓存 60 秒；命令行逐字相同且父进程来自容器外时标 `container.healthcheck: true`，后代与原地 exec 继承；认不出就不标。
+- **容器健康检查**（`agent/src/collector/mod.rs:660-695`、`agent/src/collector/container.rs:263-330`）：读 `/var/lib/docker/containers/<ID>/config.v2.json` 的 `Config.Healthcheck.Test`（`CMD` 直接执行；`CMD-SHELL` 用 `Config.Shell` 或 `/bin/sh -c`；`NONE` 关闭），缓存 60 秒；命令行逐字相同且父进程来自容器外时标 `container.healthcheck: true`，后代与原地 exec 继承；认不出就不标。
 - **进程退出后补哈希**：容器外的可执行文件用启动登记的完整路径算（`agent/src/collector/windows.rs:107-112`、`agent/src/collector/netlink.rs:152-162`）。
-- **事件组装**：各路径共用 `emit_process` / `process_event`（`agent/src/collector/mod.rs:791-1032`），产出 OCSF 1007（启动 1 / 退出 2 / 周期汇总 99 / stdio 99）。
+- **事件组装**：各路径共用 `emit_process` / `process_event`（`agent/src/collector/mod.rs:790-1031`），产出 OCSF 1007（启动 1 / 退出 2 / 周期汇总 99 / stdio 99）。
 
 ### 3.2 周期行为折叠（`agent/src/collector/periodic.rs`）
 
-所有进程采集路径都经 `collector::emit_process` 出口在此折叠（`agent/src/collector/mod.rs:819-844`）：
+所有进程采集路径都经 `collector::emit_process` 出口在此折叠（`agent/src/collector/mod.rs:818-843`）：
 
-- **认定**：键为「父进程路径 + 父命令行 + 子进程路径 + 子命令行」；窗口 10 分钟（`WINDOW`）内出现 ≥20 次（`THRESHOLD`）即认定周期行为（`agent/src/collector/periodic.rs:21-25`）；命令行里 16 位以上十六进制串与 5 位以上数字替换为 `#`（`volatile_free`，`agent/src/collector/periodic.rs:77`）；键上限 4096。父进程不在注册表时现场读 `/proc/<ppid>` 仅用于认键（`live_parent`，`agent/src/collector/mod.rs:872-878`）。
+- **认定**：键为「父进程路径 + 父命令行 + 子进程路径 + 子命令行」；窗口 10 分钟（`WINDOW`）内出现 ≥20 次（`THRESHOLD`）即认定周期行为（`agent/src/collector/periodic.rs:21-25`）；命令行里 16 位以上十六进制串与 5 位以上数字替换为 `#`（`volatile_free`，`agent/src/collector/periodic.rs:77`）；键上限 4096。父进程不在注册表时现场读 `/proc/<ppid>` 仅用于认键（`live_parent`，`agent/src/collector/mod.rs:871-877`）。
 - **折叠**：之后该键启动/退出不再逐条上报，每 10 分钟报一条汇总（OCSF 1007，`activity_id: 99`，`periodic.count` 与首末时间，`agent/src/collector/periodic.rs:186-225`）；一小时没再出现（`IDLE`）的键忘掉，再出现重新逐条上报（`agent/src/collector/periodic.rs:25`）。
-- **从不折叠**：父进程说不清（注册表与 `/proc` 都查不到）的进程、平台指令拉起的进程树（`registry.command_of(pid).is_some()`，`agent/src/collector/mod.rs:824-830`）。
+- **从不折叠**：父进程说不清（注册表与 `/proc` 都查不到）的进程、平台指令拉起的进程树（`registry.command_of(pid).is_some()`，`agent/src/collector/mod.rs:823-829`）。
 - **血缘不丢**：被折叠进程的启动事件压在注册表；一旦拉起非周期子进程或发起网络连接/DNS 查询，压着的启动事件（含折叠祖先）先补发（`registry::reveal`，`agent/src/collector/registry.rs:367-380`）。
 - 开关 `collapsePeriodic` 关闭即逐条上报（`agent/src/collector/periodic.rs:34-38`）。
 
@@ -259,7 +259,7 @@
 
 **失明后自动重建**：降级只是报出来；`liveness::spawn` 的巡检线程兼做监工，降级后按退避重建——距降级 1 分钟试第一次，再隔 5 分钟、15 分钟各试一次，之后每小时一次（`agent/src/collector/liveness.rs:100-110`）。重建**先停旧的再起新的**（实例 drop 时停干净：线程 join、会话停、程序卸下），跨实例状态（进程注册表、连接采样表、监听表、DNS 源端口归属）在实例之外持有（`agent/src/collector/liveness.rs:206-242`、`agent/src/collector/linux.rs:132-135`）。Linux fanotify 连续第二次静默重建自动回落 inotify（`agent/src/collector/fswatch.rs:135-185`）。重建失败保持降级按退避继续试；DNS 采集（AF_PACKET、ETW DNS-Client）没有活性检测、不重建（`agent/src/collector/dnswatch.rs:58-87`）。降级期间 `capabilities.<name>` 带 `reason` 与 `rebuilds`；恢复后带 `recoveries`（`agent/src/health.rs:24-51`、`agent/src/health.rs:255-272`）。
 
-**server 端主动通知与指标**（`server/internal/liveness/health.go`，与失联巡视同一个单活循环，每分钟一轮）：在线主机快照里有采集器 `degraded` / `unavailable`、`writeBlocked`、或一轮内丢弃事件超过 `COLLECTOR_DROP_ALERT`（默认 1000，0 不看，`server/main.go:1052`）时，按 Webhook 推「N 台主机采集异常」；问题集合（签名）变了才再推，恢复推一次恢复正常；丢事件超过阈值后持续一小时（`dropSticky`）才算恢复；快照超过 5 分钟（`healthStale`）不评估；上报时刻与服务端相差 ≥1 分钟另报时钟偏差（`server/internal/liveness/health.go:16-98`、`server/internal/liveness/health.go:108-165`）。Prometheus 指标 `openxdr_collector_capability_problem_hosts{capability,state,silent}`（`server/internal/telemetry/collector_health.go:30-63`）；`deploy/cluster/openxdr-alerts.yml:34-35` 的 `OpenXDRCollectorSilent` 在静默持续 5 分钟后告警。
+**server 端主动通知与指标**（`server/internal/liveness/health.go`，与失联巡视同一个单活循环，每分钟一轮）：在线主机快照里有采集器 `degraded` / `unavailable`、`writeBlocked`、或一轮内丢弃事件超过 `COLLECTOR_DROP_ALERT`（默认 1000，0 不看，`server/main.go:1104`）时，按 Webhook 推「N 台主机采集异常」；问题集合（签名）变了才再推，恢复推一次恢复正常；丢事件超过阈值后持续一小时（`dropSticky`）才算恢复；快照超过 5 分钟（`healthStale`）不评估；上报时刻与服务端相差 ≥1 分钟另报时钟偏差（`server/internal/liveness/health.go:16-98`、`server/internal/liveness/health.go:108-165`）。Prometheus 指标 `openxdr_collector_capability_problem_hosts{capability,state,silent}`（`server/internal/telemetry/collector_health.go:30-63`）；`deploy/cluster/openxdr-alerts.yml:34-35` 的 `OpenXDRCollectorSilent` 在静默持续 5 分钟后告警。
 
 ## 4. Windows 采集路径
 
@@ -336,15 +336,16 @@
 - **字段**（camelCase，整数单位为字节或秒，`agent/src/collector/resources.rs:21-48`）：`sampledUnixMs`、`cpuPercent`、`load1` / `load5` / `load15`、`memTotalBytes` / `memAvailableBytes`、`swapTotalBytes` / `swapUsedBytes`、`uptimeSecs`、`disks[]`（`mount`、`fs`、`totalBytes`、`availableBytes`）。
 - **磁盘**：只报本地真实文件系统，排除 tmpfs、devtmpfs、overlay、squashfs、proc、sysfs、cgroup、nsfs、fuse 与 nfs/cifs/smb 等（`EXCLUDED` 与前缀表，`agent/src/collector/resources.rs:136-180`）；同一设备多个挂载点留最短挂载点；最多 64 项；挂载点 ≤512 字节、文件系统名 ≤32 字节、控制字符替换为 `?`（`agent/src/collector/resources.rs:11-13`、`agent/src/collector/resources.rs:182-208`）。Windows 报盘符（如 `C:\`）。
 - **server 校验**（`server/internal/hostres/hostres.go:15-101`）：不认识的字段、负数/类型不符、可用大于总量、`cpuPercent` 不在 0–100、负载为负、磁盘超过 64 项、挂载点/文件系统名超长或含控制字符、`sampledUnixMs` 与健康快照 `reportedUnixMs` 相差超过 10 分钟（`maxSkew`）——任一条不过就整份丢弃样本并记 WARN，健康状态照常保存（`server/internal/grpcsvc/health.go:195-200`）。
-- **存储与读取**：资产表 `resources` 只存最新一份（不写 events、无历史曲线），只收比库里更新的样本；停机保留/下线/采集配置关闭的不更新，关开关清掉已存样本（`server/internal/grpcsvc/health.go:232-260`、`server/internal/api/agentconfig.go:82-86`）。浏览器 `GET /api/assets`（`server/internal/api/api.go:544`、`server/internal/api/api.go:573`）与集成接口 `/api/integration/v1/assets`、`/assets/{id}`（`server/internal/integration/read.go:122-126`）带 `resources`（没有为 null）与 server 计算的 `stale`（样本超过 5 分钟，`server/internal/hostres/hostres.go:23-24`、`server/internal/hostres/hostres.go:120-133`）。结构见 `documentation/openapi/integration-v1.yaml` 的 `HostResources`。
+- **存储与读取**：资产表 `resources` 只存最新一份（不写 events、无历史曲线），只收比库里更新的样本；停机保留/下线/采集配置关闭的不更新，关开关清掉已存样本（`server/internal/grpcsvc/health.go:232-260`、`server/internal/api/agentconfig.go:82-86`）。浏览器 `GET /api/assets`（`server/internal/api/api.go:554`、`server/internal/api/api.go:583`）与集成接口 `/api/integration/v1/assets`、`/assets/{id}`（`server/internal/integration/read.go:122-126`）带 `resources`（没有为 null）与 server 计算的 `stale`（样本超过 5 分钟，`server/internal/hostres/hostres.go:23-24`、`server/internal/hostres/hostres.go:120-133`）。结构见 `documentation/openapi/integration-v1.yaml` 的 `HostResources`。
 - **升级顺序**：旧 server 解析健康快照严格拒收未知字段，带 `resources` 的整条健康上报都会被拒，采集状态随之停在旧快照——开启前先把 server（多节点全部）升到支持版本（`server/internal/grpcsvc/health.go:100-111`、`agent/src/collector/config.rs:27-28`）。
 
 ## 7. 响应面概览（与采集同进程）
 
-agent 的 `respond/` 模块执行 server 下发的指令：结束进程、主机隔离（Linux nftables 独立表 / Windows WFP 子层）、封锁网络（nftables `openxdr_block` / Windows 防火墙规则组）、隔离与恢复文件、锁定与解锁本机账号、容器隔离、exec、执行拦截（Linux BPF LSM / Windows WDAC）、卸载（`agent/src/respond/mod.rs:107-152`）。指令一律真执行，闸门在平台侧（`RESPONSE_ENABLED`、指令签名、`ISOLATION_ALLOW` 等）；agent 侧强制验签并固定公钥（§2.8）。细节见 [自主响应与响应处置](../05-response/autonomous-response.md) 与 [响应效果复核](../05-response/verification.md)。
+agent 的 `respond/` 模块执行 server 下发的指令：结束进程、主机隔离（Linux nftables 独立表 / Windows WFP 子层）、封锁网络（nftables `openxdr_block` / Windows 防火墙规则组）、隔离与恢复文件、锁定与解锁本机账号、容器隔离、exec、本机文件扫描 `scan_file`、执行拦截（Linux BPF LSM / Windows WDAC）、卸载（`agent/src/respond/mod.rs:107-152`）。指令一律真执行，闸门在平台侧（`RESPONSE_ENABLED`、指令签名、`ISOLATION_ALLOW` 等）；agent 侧强制验签并固定公钥（§2.8）。细节见 [自主响应与响应处置](../05-response/autonomous-response.md) 与 [响应效果复核](../05-response/verification.md)。
 
 - `exec`：Linux `sh -c`、Windows PowerShell，默认超时 60 秒、上限 1 小时（`MAX_TIMEOUT`），输出截断 64 KiB，超时杀进程组（`agent/src/respond/exec.rs:16-20`、`agent/src/respond/exec.rs:71-120`）。
-- 隔离/网络封锁自保：封锁不封 server 地址、回环、未指定地址，网段前缀下限 v4 /16、v6 /48（`agent/src/respond/netblock.rs:1-16`、`agent/src/respond/netblock.rs:217-244`）；隔离状态重启后从内核/落盘副本恢复（`agent/src/main.rs:81-82`、`agent/src/respond/mod.rs:94-105`）。
+- 隔离/网络封锁自保：封锁不封 server 地址、回环、未指定地址，网段前缀下限 v4 /16、v6 /48（`agent/src/respond/netblock.rs:1-16`、`agent/src/respond/netblock.rs:217-244`）；隔离状态重启后从内核/落盘副本恢复（`agent/src/main.rs:81-82`、`agent/src/respond/mod.rs:95-106`）。
+- `scan_file`：`respond::execute` 分派到 `scan::run`（`agent/src/respond/mod.rs:134`、`agent/src/respond/scan.rs:81`）。要求绝对路径、无 `..`、非伪文件系统、存在且是普通文件（`validate_target`，`agent/src/respond/scan.rs:158`）；文件 ≤128 MiB 算 SHA-256 与 TLSH（`hashSkipped` 标记超限），可选调用本机 `clamdscan`（`OPENXDR_CLAMDSCAN`，默认 `clamdscan`）与 `yara`（`OPENXDR_YARA`，默认 `yara`；规则目录 `OPENXDR_YARA_RULES`，默认 `/var/lib/openxdr/yara/rules`，`agent/src/respond/scan.rs:25`、:31），扫描器缺失或出错只记入 `detail`，不使整条指令失败。stdout 为 `ScanReport` JSON（`path`、`size`、`sha256`、`tlsh`、`hashSkipped`、`verdict`、`engines[{engine,verdict,signature}]`、`detail`，`agent/src/respond/scan.rs:56`）；无可用扫描器时 `verdict=unknown`（`aggregate_verdict`，`agent/src/respond/scan.rs:298`）。只读，不改文件、不自动上报 AV 事件。详见 [文件检测与 AV](../03-detection/av.md)。
 - 卸载前检查：`uninstall-check` 在本机仍有生效中的隔离/网络封锁/执行拦截/隔离文件时列出并返回非零（`agent/src/respond/uninstall.rs:18-45`）。
 
 ## 8. 失败策略、边界与已知限制
@@ -355,12 +356,12 @@ agent 的 `respond/` 模块执行 server 下发的指令：结束进程、主机
 | 缓冲 | 上报侧堵住时丢弃并计数，绝不反压采集（`agent/src/collector/mod.rs:304-349`） |
 | 缓存 | 满时保留旧证据、置 `write_blocked`、每 5 秒重试；损坏/身份变化批次移入隔离区不卡补传（`agent/src/spool.rs:238-243`、`agent/src/spool.rs:273-287`） |
 | 降级 | 逐级降级不跳档；容器/WSL2 中 netlink 拒绝启动退轮询，轮询会漏 1 秒内短命进程、cmdline 常为空（`agent/src/collector/netlink.rs:61-65`、`agent/src/collector/poll.rs:1-2`） |
-| 缺失字段 | execfacts、哈希、cmdline、用户名、DNS 进程归属等都是尽力而为，读不到就缺省，不拿别的进程顶替（`agent/src/collector/execfacts.rs:1-3`、`agent/src/collector/mod.rs:965-971`） |
+| 缺失字段 | execfacts、哈希、cmdline、用户名、DNS 进程归属等都是尽力而为，读不到就缺省，不拿别的进程顶替（`agent/src/collector/execfacts.rs:1-3`、`agent/src/collector/mod.rs:964-970`） |
 | 停用/旧 server | `ReportHealth` 返回 `Unimplemented` 停止上报；`ReportSSHKeys` 返回 `Unimplemented` 停止上报（`agent/src/health.rs:310-313`、`agent/src/collector/sshkeys.rs:213-216`）；`resources`/`reason`/`rebuilds`/`recoveries` 字段需新版 server |
 | 时钟 | 健康快照采样时刻与服务端相差 >5 分钟被拒；指令验签时本机时钟早于 Unix 纪元拒绝；`status` 以 60 秒无成功健康上报判失联（`server/internal/grpcsvc/health.go:118-121`、`agent/src/main.rs:396-400`、`agent/src/status_proto.rs:16-17`） |
 | 停止 | SIGKILL、强制结束计划任务、断电不走排空流程，可能丢未落盘事件；Windows 服务管理器停止事件未接入控制台信号路径；升级后退出码 75 由服务管理器拉起（`agent/src/main.rs:239-243`） |
 | 认证追踪 | wtmp/btmp 不保留已轮转旧文件句柄，无持久化游标（重启从末尾开始）；journal 超长/非 UTF-8 行拒绝数仅在本轮 reader 日志；排空无换行流可能阻塞该 reader（`agent/src/collector/authwatch.rs:344-369`、`agent/src/collector/authwatch.rs:235-272`） |
-| 容器 | agent 须在宿主机 cgroup 命名空间（`--cgroupns=host`）且初始 pid 命名空间；容器健康检查认不出就不标（`agent/src/collector/mod.rs:661-696`） |
+| 容器 | agent 须在宿主机 cgroup 命名空间（`--cgroupns=host`）且初始 pid 命名空间；容器健康检查认不出就不标（`agent/src/collector/mod.rs:660-695`） |
 | Windows | Sysmon 需预装并明确开启；4104 依赖组策略开启；Security 日志需管理员或 Event Log Readers；UDP ≥49152 视为客户端；持久化点只覆盖已加载用户配置单元（`agent/src/collector/persistwatch.rs:1-8`） |
 | 活性检测 | 只在静默时自检；DNS 无活性检测、不重建；重建失败保持降级继续退避（`agent/src/collector/liveness.rs:13`、`agent/src/collector/dnswatch.rs:58-87`） |
 | 回执 | 重启打断的指令结果未知，只报 `INTERRUPTED` 不重执行；结果记录上限 256（`agent/src/receipts.rs:17-25`） |
@@ -386,7 +387,7 @@ agent 的 `respond/` 模块执行 server 下发的指令：结束进程、主机
 | `agent/src/collector/netwatch.rs` / `netwatch_win.rs` | 网络事件采样与组装（eBPF / ETW） |
 | `agent/src/collector/dnswatch.rs` / `dnswatch_win.rs` / `dnsnames.rs` | DNS 采集（AF_PACKET / ETW DNS-Client）、应答缓存 |
 | `agent/src/collector/container.rs` / `hosted.rs` | 容器归属、健康检查命令、LXC 地址、本机容器地址 |
-| `agent/src/collector/execfacts.rs` / `hash.rs` / `stdiosock.rs` | exec 事实、exe SHA-256、dup 到网络套接字 |
+| `agent/src/collector/execfacts.rs` / `hash.rs` / `stdiosock.rs` | exec 事实、exe 与文件活动哈希（SHA-256/TLSH）、dup 到网络套接字 |
 | `agent/src/collector/kmodwatch.rs` / `software.rs` | 内核模块 diff、dpkg/RPM 软件清单 |
 | `agent/src/collector/inventory.rs` / `inventory_linux.rs` / `inventory_win.rs` / `cloud.rs` / `osinfo.rs` / `local_accounts.rs` | 设备清单、监听表、云探测、OS 显示名、本地账号 |
 | `agent/src/collector/sshkeys.rs` | SSH 授权钥匙盘点与 `ReportSSHKeys` |
@@ -400,7 +401,7 @@ agent 的 `respond/` 模块执行 server 下发的指令：结束进程、主机
 | `agent/src/receipts.rs` | 指令回执占位与重传 |
 | `agent/src/upgrade.rs` / `enroll.rs` / `tls.rs` / `log.rs` / `stop.rs` | 自动升级、接入、mTLS、日志、停止信号 |
 | `agent/src/process_identity.rs` | pid+GUID+创建时间绑定与处置校验 |
-| `agent/src/respond/` | 响应动作实现与指令验签 |
+| `agent/src/respond/` | 响应动作实现与指令验签（含 `scan.rs` 本机 `scan_file`） |
 | `agent/src/tray/` | `openxdr-tray` 托盘（Linux D-Bus / Windows Shell_NotifyIcon） |
 | `agent/ebpf/src/main.rs`、`agent/lsm/execblock.bpf.c` | 内核侧 eBPF 程序（采集 / 执行拦截） |
 | `server/internal/grpcsvc/health.go`、`server/internal/hostres/hostres.go`、`server/internal/liveness/health.go` | server 端健康快照校验、资源样本校验/过期、采集异常通知 |

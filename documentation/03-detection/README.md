@@ -1,6 +1,6 @@
 # 检测、降噪与研判
 
-本分部覆盖事件入库之后到形成可读结论的整条检测链路：单事件 Sigma 与威胁情报求值、时序与行为基线检测、误报抑制与持久去重、告警关联成 incident、AI 两阶段研判、复核口径与自动结案、通知推送，以及检测证据的验证边界。入口集中在 `server/internal/ingest/processor.go:105`（`ProcessBatch`）、`server/main.go:560`（`startAnalytics` 装配的关联/基线单活任务）与 `server/main.go:318`（`triage` 单活任务）。
+本分部覆盖事件入库之后到形成可读结论的整条检测链路：单事件 Sigma 与威胁情报求值、时序与行为基线检测、误报抑制与持久去重、告警关联成 incident、AI 两阶段研判、复核口径与自动结案、通知推送，以及检测证据的验证边界。入口集中在 `server/internal/ingest/processor.go:105`（`ProcessBatch`）、`server/main.go:607`（`startAnalytics` 装配的关联/基线单活任务）与 `server/main.go:357`（`triage` 单活任务）。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。返回 [文档总索引](../README.md)。相关：[安装](../install.md)、[部署与使用手册](../deployment.md)。
 
@@ -18,25 +18,28 @@
 | [复核口径与自动结案](closure.md) | `review` 统一口径、良性结案与 `closurereview`、认证未得手 `attemptoutcome`、已遏制威胁结案、运维待办复核、人工接管/新证据重开、结案来源与准确度 | 改自动结案或复核口径；排查事件为何未结案、为何转人工 |
 | [通知与待复核汇总](notify.md) | `notify` Webhook 格式（generic/钉钉/飞书/企微）、待复核口径消费、高危良性每日汇总、通知健康与严重度阈值 | 配 Webhook 或排查通知未发出/过多；核对待复核计数 |
 | [检测证据与验证边界](evidence.md) | 规则清单与依赖事件、同源 IP 关联、Sysmon/NTLM/auditd 采集前提、信号与时序规则、合成对拍 vs 实机回放 vs 生产验收、已知缺口 | 核对新增检测的输入前提；判断某技术是真覆盖还是纸面覆盖 |
+| [av.md](av.md) | 文件检测与 AV 接入：文件活动 SHA-256/TLSH、`scan_file` 本机扫描、集中扫描节点 `avscanner`、AV 集成 API（`av:write`）与告警、TLSH 模糊哈希与白名单、确认写入 IOC 与撤销、AV 规则下发、VirusTotal 文件查询 | 接入 ClamAV/YARA 扫描节点；查文件哈希情报；改 AV 规则或文件检测链路 |
 
 ## 本域源码地图
 
 | 路径 | 职责 |
 |---|---|
-| `server/internal/ingest/` | 主处理链：`processor.go`（`ProcessBatch` `server/internal/ingest/processor.go:105`、`store` `server/internal/ingest/processor.go:216`、`upsertAlert` `server/internal/ingest/processor.go:424`）、`lateral_spray.go` 横向喷洒、`auth_sequence.go` 爆破得手、`temporal_alert.go` 时序告警落库、`archive.go` 冷归档判重 |
+| `server/internal/ingest/` | 主处理链：`processor.go`（`ProcessBatch` `server/internal/ingest/processor.go:105`、`store` `server/internal/ingest/processor.go:223`、`upsertAlert` `server/internal/ingest/processor.go:434`）、`lateral_spray.go` 横向喷洒、`auth_sequence.go` 爆破得手、`temporal_alert.go` 时序告警落库、`archive.go` 冷归档判重 |
 | `server/internal/eventbus/` | 队列抽象：`NATS_URL` 为空走 Direct，否则 JetStream 分片（`server/internal/eventbus/bus.go:83`、`server/internal/eventbus/bus.go:115`） |
 | `server/internal/sigma/` | 单事件 Sigma 引擎、Overlay、ATT&CK 标签解析、合成规则 ID 登记（`server/internal/sigma/engine.go:748`） |
 | `server/internal/customrule/` | 控制台自定义规则（`custom_rules`）与内置规则启停（`settings.disabled_rules`）热加载 |
 | `server/internal/temporal/` | 时序规则编译/求值/快照与 PostgreSQL 存储（`server/internal/temporal/evaluate.go:55`） |
-| `server/internal/intel/` | 威胁情报碰撞（IP/域名/文件哈希）与订阅源拉取（`server/internal/intel/store.go:26`、`server/internal/intel/store.go:137`） |
+| `server/internal/intel/` | 威胁情报碰撞（IP/域名/文件哈希、TLSH 模糊哈希与哈希/模糊白名单）、确认写入 IOC 与撤销、订阅源拉取（`server/internal/intel/store.go:27`、`server/internal/intel/store.go:183`、`server/internal/intel/confirm.go:39`） |
+| `server/internal/av/`、`vtlookup/`、`server/cmd/avscanner/` | AV 结论解析与接入（`server/internal/av/eve.go:69`）、VirusTotal 文件查询缓存与额度（`server/internal/vtlookup/service.go:46`）、集中扫描节点（`server/cmd/avscanner/main.go:131`） |
 | `server/internal/suppress/`、`fpstats/`、`suppressreview/`、`suppressclose/` | 抑制匹配与良性链、误报统计草案、AI 审计员评审、抑制回溯结案 |
-| `server/internal/correlate/` | 告警关联、复发并回、事件图（`server/internal/correlate/engine.go:54`） |
+| `server/internal/correlate/` | 告警关联、复发并回、事件图（`server/internal/correlate/engine.go:57`） |
 | `server/internal/ueba/`、`beacon/`、`automation/`、`cmdorigin/`、`liveness/` | 首次出现基线、外联心跳、已知自动化识别、平台指令归属、采集端静默与停止 |
 | `server/internal/triage/`、`triageeval/` | 两阶段研判、只读调查工具（`server/internal/triage/tools.go:24`）、修订链、评测 |
+| `agent/src/collector/hash.rs`、`agent/src/respond/scan.rs` | 文件活动与进程 exe 哈希（SHA-256/TLSH）、本机 `scan_file`（`agent/src/respond/scan.rs:81`） |
 | `server/internal/review/`、`closurereview/`、`attemptoutcome/`、`findingreview/`、`janitor/autoclose.go` | 复核统一口径、良性/已遏制/未得手自动结案、运维待办复核 |
 | `server/internal/incidentstate/`、`incidentwork/` | incident 状态变更事件与自治计划刷新 |
-| `server/internal/notify/` | Webhook 推送、每日汇总、通知健康（`server/internal/notify/notify.go:252`） |
-| `server/main.go`、`server/detection_rules.go` | 规则装载（`RULES_PATH`，`server/main.go:178`）与检测域单活任务装配（`server/main.go:560`、`server/main.go:318`、`server/main.go:1035`） |
+| `server/internal/notify/` | Webhook 推送、每日汇总、通知健康（`server/internal/notify/notify.go:261`） |
+| `server/main.go`、`server/detection_rules.go` | 规则装载（`RULES_PATH`，`server/main.go:184`）与检测域单活任务装配（`server/main.go:607`、`server/main.go:357`、`server/main.go:1088`） |
 | `rules/`、`temporal-rules/` | 规则目录：自研 87 条；`sigmahq/` 128、`falco/` 13、`signals/` 7、`benign-chains/` 11；`temporal-rules/` 28 条（默认不启用） |
 | `validation/`、`server/cmd/{sigmacheck,detectcheck,backtest,triagecheck}/` | 验证语料与规则检查、回放对拍、真实事件回测、研判回归工具 |
 

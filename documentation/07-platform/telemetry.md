@@ -52,7 +52,7 @@ server/internal/telemetry/upload
    GET    /healthz
 ```
 
-单活上传：`cluster.RunLeader(ctx, db, "telemetry-upload", svc.Run)`（`server/internal/cluster/leader.go:38`），`leaderLeases` 由 34 增为 35（`server/main.go:445`、`server/pool_test.go:10-17` 会核对）。任一节点保存同意后，持有租约的节点在下一轮（≤10 分钟）或用户点「立即上传」时发出。
+单活上传：`cluster.RunLeader(ctx, db, "telemetry-upload", svc.Run)`（`server/internal/cluster/leader.go:38`），`leaderLeases` 由 34 增为 35（`server/main.go:491`、`server/pool_test.go:10-17` 会核对）。任一节点保存同意后，持有租约的节点在下一轮（≤10 分钟）或用户点「立即上传」时发出。
 
 ## 3. 同意与设置
 
@@ -78,7 +78,7 @@ server/internal/telemetry/upload
 | 方法与路径 | 请求 | 响应 |
 |---|---|---|
 | `GET /api/settings/telemetry` | — | `View`：state 全部字段（不含盐）、`vaultAvailable`、`tiers` 定义（key/中文名/说明/样本封顶）、`defaultEndpoint`、`lastUpload` |
-| `PUT /api/settings/telemetry` | `{enabled, tiers, endpoint}` | 校验层集合与 endpoint（http/https，禁云元数据地址，同 `decodeTarget` 口径）→ 保存 → 审计 `telemetry_consent_granted`（从关到开）/ `telemetry_consent_updated`（开着改层）/ `telemetry_consent_revoked`（开到关）；返回新 `View` |
+| `PUT /api/settings/telemetry` | `{enabled, tiers, endpoint}` | 校验层集合与 endpoint（http/https；用 `upload.IsMetadataHost` 禁云元数据地址：链路本地段含 `169.254.169.254` 与 `fe80::/10`、`100.100.100.200`、`fd00:ec2::254`、`metadata.google.internal`，`server/internal/telemetry/upload/store.go:226-238`）→ 保存 → 审计 `telemetry_consent_granted`（从关到开）/ `telemetry_consent_updated`（开着改层）/ `telemetry_consent_revoked`（开到关）；返回新 `View` |
 | `POST /api/settings/telemetry/preview` | `{tiers}`（空用已保存层；不读 endpoint） | 构建**不落库、不上传**的载荷：`{payload, bytes, stats}`；用于保存前核对确切内容 |
 | `POST /api/settings/telemetry/upload-now` | — | 立即上传最近一个完整 UTC 日（昨日）；返回 `{batchId, status, httpStatus, bytes, error}`；未开启返回 400 |
 | `POST /api/settings/telemetry/forget` | — | 撤销 + 轮换盐 + 换 `installId` + 清 `telemetry_uploads` + 尽力 `DELETE <endpoint 去掉 /v1/batches>/install/<旧installId>`；审计 `telemetry_consent_revoked`（detail 标 `forget=true`）；返回新 `View` |
@@ -116,7 +116,7 @@ server/internal/telemetry/upload
 | `server.build` | `release` \| `dev` | version 非空且非 `dev` 即 `release` |
 | `server.commit` | string | `debug.ReadBuildInfo()` 的 `vcs.revision` 短提交；无则 `""` |
 | `server.goVersion` / `os` / `arch` | string | `runtime.Version()` / `GOOS` / `GOARCH` |
-| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:366`） |
+| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:412`） |
 | `server.deployment.queueShards` | int | `QUEUE_SHARDS`（默认 32） |
 | `consent.version` | int | `consentVersion` |
 | `consent.tiers` | string[] | 本次载荷包含的层（按七层固定顺序） |
@@ -163,7 +163,7 @@ server/internal/telemetry/upload
 |---|---|---|
 | `day` | date | |
 | `events` | `B_count` | 昨日 `events` 估算/计数 |
-| `eventsByClass` | map[class_uid]`B_count` | 11 类：`1001,1005,1007,2004,3002,4001,4003,5001,5020,201002,100001`（`documentation/01-overview/events.md:28-43`） |
+| `eventsByClass` | map[class_uid]`B_count` | 11 类：`1001,1005,1007,2004,3002,4001,4003,5001,5020,201002,100001`（`documentation/01-overview/events.md:28-44`） |
 | `eventsBySource` | map[source]`B_count` | `agent,sensor,syslog,suricata,ntopng,nprobe,connector` |
 | `alertsRaw` / `alertsDedup` | `B_count` | `alerts` 行数 / `sum(count)`（按 `ts` 落昨日） |
 | `incidentsCreated` | `B_count` | `incidents.created_at` 在昨日 |
@@ -211,7 +211,7 @@ server/internal/telemetry/upload
 
 | 块 | 字段与枚举 |
 |---|---|
-| `commands[]` | `day, kind, status, issuedByKind, count, exitZero, truncated`；`kind`：`kill_process,isolate_host,unisolate_host,exec,block_network,unblock_network,quarantine_file,restore_file,disable_account,enable_account,isolate_container,unisolate_container,block_execution,unblock_execution,uninstall_agent,disable_sso_account,other`（`server/internal/response/hub.go:364-384`、`server/internal/containment/sso.go:14`）；`status`：`pending,sent,succeeded,failed,unsupported,unknown`（`server/internal/response/hub.go:391-400`）；`issuedByKind`：`auto,system,maintenance,human,unknown`；`exitZero`：`true,false,none`；计数 `B_count` |
+| `commands[]` | `day, kind, status, issuedByKind, count, exitZero, truncated`；`kind`：`kill_process,isolate_host,unisolate_host,exec,block_network,unblock_network,quarantine_file,restore_file,disable_account,enable_account,isolate_container,unisolate_container,block_execution,unblock_execution,uninstall_agent,disable_sso_account,other`（`server/internal/response/hub.go:364-387`、`server/internal/containment/sso.go:14`）；`status`：`pending,sent,succeeded,failed,unsupported,unknown`（`server/internal/response/hub.go:394-403`）；`issuedByKind`：`auto,system,maintenance,human,unknown`；`exitZero`：`true,false,none`；计数 `B_count` |
 | `approvals[]` | `day, origin`（`ai|human`）, `status`（`pending,approved,rejected,expired,cancelled,consumed`）, `decidedByKind`（`human,ai-reviewer,system,""`）, `async`（bool）, `count` |
 | `aiReviews[]` | `day, verdict`（`approved|rejected`）, `failed`（bool，评审出错按拒绝）, `count`；来源审计 `approval_ai_reviewed`（`server/internal/commandgate/review.go:161-190`） |
 | `hardDeny[]` | `day, rule, count`；稳定码：`delete_system_data,stop_agent,shutdown,clear_logs,flush_firewall,format_disk,other`（实现时在 `hardDenied` 旁加稳定 code，见 `server/internal/commandgate/review.go:26-57`） |
@@ -413,7 +413,7 @@ CREATE TABLE IF NOT EXISTS telemetry_uploads (
 CREATE INDEX IF NOT EXISTS telemetry_uploads_sent_at ON telemetry_uploads(sent_at);
 ```
 
-- 上传：`POST <endpoint>`，`Content-Type: application/json`，`Content-Encoding: gzip`，`X-OpenXDR-Install: <installId>`，`X-OpenXDR-Schema: 1`，超时 30 秒；2xx 记 `sent`，非 2xx/网络错误记 `failed` 并保留 `error`（截 500 字节，不含响应体全文）。`Run` 每 10 分钟：若 `enabled` 且昨日在 `telemetry_uploads` 无 `sent` 记录则构建上传；同一天失败不反复狂刷（间隔 ≥10 分钟由循环自然保证）。
+- 上传：`POST <endpoint>`，`Content-Type: application/json`，`Content-Encoding: gzip`，`X-OpenXDR-Install: <installId>`，`X-OpenXDR-Schema: 1`，超时 30 秒，**不跟随重定向**（`server/internal/telemetry/upload/service.go:79`，避免 307/308 把整包与安装 ID 重发到别的主机）；2xx 记 `sent`，非 2xx/网络错误记 `failed` 并保留 `error`（截 500 字节，不含响应体全文）。`Run` 每 10 分钟：若 `enabled` 且昨日在 `telemetry_uploads` 无 `sent` 记录则构建上传；同一天失败不反复狂刷（间隔 ≥10 分钟由循环自然保证）。
 - 环境变量：`TELEMETRY_ENDPOINT`（默认空；不内置接收地址，控制台也没填时不能开启）、`TELEMETRY_INTERVAL_SECONDS`（默认 600）、`TELEMETRY_DISABLED=true`（硬关闭：即使控制台开启也不上传，`GET` 显示 `lockedByEnv=true`）。`OPENXDR_VERSION` 作为版本兜底。
 
 ## 8. 接收端 `server/cmd/telemetryd`

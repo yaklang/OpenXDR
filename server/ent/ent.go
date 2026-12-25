@@ -17,6 +17,7 @@ import (
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/assetlink"
 	"openxdr/server/ent/auditlog"
+	"openxdr/server/ent/avrule"
 	"openxdr/server/ent/beaconbaseline"
 	"openxdr/server/ent/changerecord"
 	"openxdr/server/ent/changerecordasset"
@@ -49,6 +50,7 @@ import (
 	"openxdr/server/ent/integrationtoken"
 	"openxdr/server/ent/intel"
 	"openxdr/server/ent/intelallow"
+	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
@@ -144,6 +146,7 @@ func checkColumn(t, c string) error {
 			aisessionbinding.Table:        aisessionbinding.ValidColumn,
 			aiskill.Table:                 aiskill.ValidColumn,
 			aiusage.Table:                 aiusage.ValidColumn,
+			avrule.Table:                  avrule.ValidColumn,
 			agentsession.Table:            agentsession.ValidColumn,
 			alert.Table:                   alert.ValidColumn,
 			approval.Table:                approval.ValidColumn,
@@ -183,6 +186,7 @@ func checkColumn(t, c string) error {
 			integrationtoken.Table:        integrationtoken.ValidColumn,
 			intel.Table:                   intel.ValidColumn,
 			intelallow.Table:              intelallow.ValidColumn,
+			intelconfirmation.Table:       intelconfirmation.ValidColumn,
 			intent.Table:                  intent.ValidColumn,
 			memory.Table:                  memory.ValidColumn,
 			processbaseline.Table:         processbaseline.ValidColumn,

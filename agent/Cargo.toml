@@ -35,6 +35,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.10"
+# TLSH 模糊哈希：纯 Rust、无 C 工具链，Windows 交叉编译可用
+fast-tlsh = { version = "0.1.10", default-features = false, features = ["std", "easy-functions"] }
 sysinfo = "0.39.6"
 tokio = { version = "1.53.1", features = ["full"] }
 tokio-stream = "0.1.19"

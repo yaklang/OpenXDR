@@ -150,9 +150,16 @@ func (p *Processor) ProcessBatch(ctx context.Context, events []Envelope) (err er
 		if err != nil {
 			return err
 		}
+		skipDetection := false
+		if e.Source == "av" {
+			envelopes, external, skipDetection, err = avHit(ctx, tx, e)
+			if err != nil {
+				return err
+			}
+		}
 		results[i].duplicate = true
 		for _, item := range envelopes {
-			stored, n, skipped, err := p.store(ctx, tx, item, snapshot, external, &results[i].omittedIntel)
+			stored, n, skipped, err := p.store(ctx, tx, item, snapshot, external, &results[i].omittedIntel, skipDetection)
 			if err != nil {
 				return err
 			}
@@ -213,7 +220,7 @@ func (p *Processor) prepareEvents(ctx context.Context, tx *sql.Tx, e Envelope, b
 }
 
 // store 在调用方事务内落一条事件并产出告警；事件已存在（重传）时返回 stored=false。
-func (p *Processor) store(ctx context.Context, tx *sql.Tx, e Envelope, snapshot *temporal.Snapshot, external *intel.Hit, omittedIntel *int) (stored bool, alerts int, temporalSkipped []string, err error) {
+func (p *Processor) store(ctx context.Context, tx *sql.Tx, e Envelope, snapshot *temporal.Snapshot, external *intel.Hit, omittedIntel *int, skipDetection bool) (stored bool, alerts int, temporalSkipped []string, err error) {
 	// 同一身份的认证写入先串行，避免并发失败和成功都看不到对方未提交的事件。
 	if authEntity(e) {
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`,
@@ -292,6 +299,9 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 	}
 	delete(raw, "unmapped")
 	sigma.WithActor(raw, e.Username)
+	if skipDetection {
+		return true, 0, nil, nil
+	}
 	var baseHits []*sigma.Rule
 	if snapshot != nil {
 		baseHits = snapshot.EvaluateBase(e.ClassUID, e.AssetOS, raw)

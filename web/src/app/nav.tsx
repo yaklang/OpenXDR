@@ -57,6 +57,7 @@ export const NAV: (NavItem | NavGroup)[] = [
     key: 'navGroupDetect',
     items: [
       { path: '/rules', key: 'navRules', icon: <FileSearchOutlined />, hotkey: 'd' },
+      { path: '/av-rules', key: 'navAVRules', icon: <SafetyCertificateOutlined /> },
       { path: '/suppressions', key: 'navSuppressions', icon: <StopOutlined /> },
       { path: '/trusted-sources', key: 'navTrustedSources', icon: <SafetyCertificateOutlined /> },
       { path: '/intel', key: 'navIntel', icon: <SafetyOutlined /> },

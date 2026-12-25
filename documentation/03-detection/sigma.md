@@ -106,7 +106,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 取值对齐（`server/internal/sigma/engine.go:1042-1045`）：
 
 - `Initiated`：Sigma 写 `true`（本机发起）/ `false`，事件里是 `outbound` / `inbound`；`valueMap` 在编译期把规则值换成事件值，字段名仍按 `fieldMap` 映射到 `connection_info.direction`。
-- `User`：事件信封上的用户名（`events.username` 列）在求值前由 `sigma.WithActor(raw, e.Username)` 补到 `actor.user.name`；事件体已有 `actor` 不覆盖，入库原始事件不改（`server/internal/sigma/engine.go:1047-1056`，调用点 `server/internal/ingest/processor.go:294`、`server/internal/ingest/temporal_alert.go:58`、`server/internal/ingest/auth_sequence.go:68`）。
+- `User`：事件信封上的用户名（`events.username` 列）在求值前由 `sigma.WithActor(raw, e.Username)` 补到 `actor.user.name`；事件体已有 `actor` 不覆盖，入库原始事件不改（`server/internal/sigma/engine.go:1047-1056`，调用点 `server/internal/ingest/processor.go:301`、`server/internal/ingest/temporal_alert.go:58`、`server/internal/ingest/auth_sequence.go:68`）。
 - `ParentImage` / `ParentCommandLine`：取 `process.parent_process.*`；进程退出事件 `activity_id=2` 不匹配规则（见 2.3）。
 
 ### 2.6 windash 语义
@@ -117,7 +117,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 - `level` 映射 `severity`（`levelMap`，`server/internal/sigma/engine.go:140-142`）：`informational`=1、`low`=2、`medium`=3、`high`=4、`critical`=5；未写或未知级别默认 3（medium）（`server/internal/sigma/engine.go:878`、`server/internal/sigma/engine.go:894-898`）。
 - `id` 为空时用 `title` 作 ID；两者都空则拒绝加载（`server/internal/sigma/engine.go:888-893`）。
-- `author` 原样裁剪保存，社区规则（DRL 1.1）命中时告警、通知、规则页携带作者（`server/internal/sigma/engine.go:885-887`、`server/internal/notify/notify.go:520`）。
+- `author` 原样裁剪保存，社区规则（DRL 1.1）命中时告警、通知、规则页携带作者（`server/internal/sigma/engine.go:885-887`、`server/internal/notify/notify.go:528-532`）。
 - `openxdr_signal: true` 是 OpenXDR 自有扩展：只接受布尔 `true`，且 `level` 必须为 `informational`，否则拒绝加载；信号规则由 `EvaluateSignals` 返回，命中不单独产生告警，只供时序规则关联（`server/internal/sigma/engine.go:195-197`、`server/internal/sigma/engine.go:899-909`、`server/internal/sigma/engine.go:648-651`）。目录现有 7 条信号规则（`rules/signals/`）。
 
 ## 3. 求值
@@ -151,7 +151,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 | 项 | 行为 | 源码 |
 |---|---|---|
-| 默认目录 / 周期 | `RULES_PATH` 默认 `../rules`；`RULES_RELOAD_SECONDS` 默认 30 秒，0 关闭 | `server/main.go:178-179` |
+| 默认目录 / 周期 | `RULES_PATH` 默认 `../rules`；`RULES_RELOAD_SECONDS` 默认 30 秒，0 关闭 | `server/main.go:184-185` |
 | 指纹 | 所有 `.yml`/`.yaml` 的路径 + 内容 + `titles.zh.json` 内容做 SHA-256；只看 mtime/大小会漏掉等长同时间覆盖写 | `server/internal/sigma/engine.go:584-616` |
 | 触发 | `Watch` 周期算指纹，不同则 `loadState` 重建并原子替换；日志"Sigma 规则已热重载" + 跳过规则汇总 | `server/internal/sigma/engine.go:552-582` |
 | 失败隔离 | 编译失败的规则跳过并记日志，旧规则集不被破坏；改坏一条只损失那一条 | `server/internal/sigma/engine.go:553-554` |
@@ -185,7 +185,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 ### 4.3 内置良性链同步（SyncBuiltins）
 
-`server/main.go:187-195` 在 `cluster.WithLock("builtin-suppressions")` 单活锁下调用 `suppress.SyncBuiltins(ctx, client, rules, filepath.Join(rulesPath, "benign-chains"))`；失败直接 `os.Exit(1)`：
+`server/main.go:193-201` 在 `cluster.WithLock("builtin-suppressions")` 单活锁下调用 `suppress.SyncBuiltins(ctx, client, rules, filepath.Join(rulesPath, "benign-chains"))`；失败直接 `os.Exit(1)`：
 
 - `LoadBuiltinDir` 递归读 `.yml`/`.yaml`，`KnownFields(true)` 严格解码，校验 `id`（`^[a-z0-9][a-z0-9-]{2,63}$`）、`title`、`description`、`sample`、`rules`（`*` 或显式 ID 列表，不能混写）、`conditions`（2–12 条，须含可执行路径与血缘条件，同组 `group` 祖先匹配）；按 ID 排序，重复 ID 拒绝（`server/internal/suppress/builtin.go:156-256`、`server/internal/suppress/conditions.go:212-240`）。
 - 硬性闸门（`BuiltinAllowedRule`，`server/internal/suppress/builtin.go:101-154`）：只放行 `severity <= 3`；`intel:*` / `decoy:*` 不放行；`xdr:*` 中只放行 `RuleNewProcess`；禁止战术 `credential-access`、`persistence`（通配还禁 `defense-impairment`、`impact`）；禁止技术前缀（凭据窃取、清痕、削弱防御、破坏、容器逃逸、持久化等）。
@@ -212,7 +212,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 `Overlay`（`server/internal/sigma/overlay.go:13-19`）在基础 `Catalog` 之上叠加自定义规则层与禁用集合，三者各自 `atomic.Pointer` 原子替换：
 
 - `Evaluate` = `Base.Evaluate` 去掉禁用 ID + 自定义层 `Evaluate`（`server/internal/sigma/overlay.go:65-67`）。
-- `DropDisabled` 从命中里去掉被禁用的内置规则；启用时序快照时，`ingest` 先拿 `EvaluateBase` + `EvaluateCustom` 喂时序候选，再 `DropDisabled`，保证禁用只影响单独告警、不影响给时序规则当输入（`server/internal/sigma/overlay.go:69-83`、`server/internal/ingest/processor.go:296-327`）。
+- `DropDisabled` 从命中里去掉被禁用的内置规则；启用时序快照时，`ingest` 先拿 `EvaluateBase` + `EvaluateCustom` 喂时序候选，再 `DropDisabled`，保证禁用只影响单独告警、不影响给时序规则当输入（`server/internal/sigma/overlay.go:69-83`、`server/internal/ingest/processor.go:306-337`）。
 - `CheckCustom` 准入（`server/internal/sigma/overlay.go:109-145`）：能编译、显式写 `id`（建议 UUID）、不是信号规则、不与规则目录重名、新写入 ID 格式校验（非 `.`/`..`、无路径分隔符、无控制字符、无首尾空白）；库里已有的老规则加载时不卡 ID 格式（`SetCustom`）。
 - `SetCustom`（`server/internal/sigma/overlay.go:147-168`）：整批原文 `id → YAML` 整体替换自定义层；单条失败记入 `failed` 不影响其他条；原文 `id` 与记录键不符判失败。
 
@@ -220,8 +220,8 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 `customrule.Loader`（`server/internal/customrule/customrule.go:93-176`）：
 
-- `Reload` 读 `custom_rules`（`enabled=true`）与 `disabled_rules`，按 ID 排序 + 原文 + 禁用列表算 SHA-256 指纹；指纹不变直接返回；变化时 `SetDisabled` + `SetCustom`，失败条目记入 `failed` 并日志，`Failed()` 供 API 展示本节点加载失败原因；读库失败保留当前已加载状态（`server/main.go:953-961` 启动时先 `Reload`，失败只记"先只用规则目录"）。
-- `Run` 每 `RULES_RELOAD_SECONDS`（与规则目录共用周期）重读，各节点都跑（`server/internal/customrule/customrule.go:152-165`、`server/main.go:185`）。
+- `Reload` 读 `custom_rules`（`enabled=true`）与 `disabled_rules`，按 ID 排序 + 原文 + 禁用列表算 SHA-256 指纹；指纹不变直接返回；变化时 `SetDisabled` + `SetCustom`，失败条目记入 `failed` 并日志，`Failed()` 供 API 展示本节点加载失败原因；读库失败保留当前已加载状态（`server/main.go:1004-1012` 启动时先 `Reload`，失败只记"先只用规则目录"）。
+- `Run` 每 `RULES_RELOAD_SECONDS`（与规则目录共用周期）重读，各节点都跑（`server/internal/customrule/customrule.go:152-165`、`server/main.go:191`）。
 - 控制台写操作后本节点立即 `loader.Reload`，其他节点在下一个周期生效（`server/internal/api/customrules.go:150-154`）。
 
 ### 5.4 API 与控制台
@@ -238,11 +238,11 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 | POST | `/api/custom-rules/import` | admin | 批量导入 `.zip` / `.yml` / `.yaml`（multipart `file` 或 `files`，`enabled` 表单值）；支持多文档 `---` 拆分；整批一个事务；返回 `imported`、`skipped`、`unsupported`、`failed`、`unsupportedReasons`、`errors`；审计 `custom_rule_imported` | `server/internal/api/customrules_import.go:67-255` |
 | POST | `/api/custom-rules/batch` | admin | `action` = `enable` / `disable` / `delete`，`ids` 1–2000；一次写库一次重载；审计 `custom_rule_batch` | `server/internal/api/customrules_import.go:334-377` |
 
-权限来源：`auth.minRole` 对 `/api/custom-rules` 非 GET 与 `/api/rules/` PUT 要求 `admin`，GET 默认 `viewer`（`server/internal/auth/auth.go:47-113`）。导入上限（`server/internal/api/customrules_import.go:26-34`）：上传 32 MiB、解压总计 64 MiB、单文件 64 KiB、单次 5000 条、zip 条目 20000、失败明细 200 条、原因组示例 20 个、批量插入每批 200。
+权限来源：`auth.minRole` 对 `/api/custom-rules` 非 GET 与 `/api/rules/` PUT 要求 `admin`，GET 默认 `viewer`（`server/internal/auth/auth.go:47-119`）。导入上限（`server/internal/api/customrules_import.go:26-34`）：上传 32 MiB、解压总计 64 MiB、单文件 64 KiB、单次 5000 条、zip 条目 20000、失败明细 200 条、原因组示例 20 个、批量插入每批 200。
 
-锁定规则（`ruleLocked`，`server/internal/api/customrules_import.go:388-399`）：信号规则 / 跨事件时序规则、自主响应快路径依赖的 4 条 Sigma 规则（`containment.SignalRules()`：`lnx_database_spawns_shell`、`lnx_container_namespace_escape`、`falco/release_agent_container_escape`、`lnx_shell_stdio_to_network`，`server/internal/containment/signals.go:47-49`）、agent 防篡改规则（`agentTamperRules`，`server/internal/api/customrules_import.go:379-386`）不能禁用。
+锁定规则（`ruleLocked`，`server/internal/api/customrules_import.go:388-399`）：信号规则 / 跨事件时序规则、自主响应快路径依赖的 4 条 Sigma 规则（`containment.SignalRules()`：`lnx_database_spawns_shell`、`lnx_container_namespace_escape`、`falco/release_agent_container_escape`、`lnx_shell_stdio_to_network`，`server/internal/containment/signals.go:48-50`）、agent 防篡改规则（`agentTamperRules`，`server/internal/api/customrules_import.go:379-386`）不能禁用。
 
-控制台：`/rules` 页三个标签 `list`（规则列表）、`custom`（自定义规则）、`attack`（ATT&CK 矩阵）；老路径 `/attack` 跳转到 `/rules?tab=attack`（`web/src/App.tsx:115-117`、`web/src/pages/RulesPage.tsx:171-181`）。自定义规则页支持筛选（关键字、严重度、分类、平台含「未标平台」、启停/加载失败状态）、筛选后全选、批量启停/删除与导入结果按不支持原因分组展示；导入含任意 `.zip` 时「导入后启用」默认关闭、仅 YAML 时默认开启（`web/src/components/CustomRules.tsx:160-167`、`web/src/components/CustomRules.tsx:230-248`、`web/src/components/CustomRules.tsx:337-396`；详见 [管理控制台](../07-platform/console.md) §8.2）。
+控制台：`/rules` 页三个标签 `list`（规则列表）、`custom`（自定义规则）、`attack`（ATT&CK 矩阵）；老路径 `/attack` 跳转到 `/rules?tab=attack`（`web/src/App.tsx:115-118`、`web/src/pages/RulesPage.tsx:171-181`）。自定义规则页支持筛选（关键字、严重度、分类、平台含「未标平台」、启停/加载失败状态）、筛选后全选、批量启停/删除与导入结果按不支持原因分组展示；导入含任意 `.zip` 时「导入后启用」默认关闭、仅 YAML 时默认开启（`web/src/components/CustomRules.tsx:160-167`、`web/src/components/CustomRules.tsx:230-248`、`web/src/components/CustomRules.tsx:337-396`；详见 [管理控制台](../07-platform/console.md) §8.2）。
 
 ## 6. ATT&CK 映射
 
@@ -300,7 +300,7 @@ CI 关卡（`.github/workflows/ci.yml:143-149`）：`go run ./cmd/sigmacheck --s
 | `server/internal/api/customrules_import.go` | 批量导入、批量启停/删除、`PUT /api/rules/{id}/enabled`、`ruleLocked` |
 | `server/internal/api/api.go:159-160` | `mapRules`、`mapAttack` 注册 |
 | `server/internal/suppress/builtin.go` | 内置良性链加载校验（`LoadBuiltinDir`）、闸门（`BuiltinAllowedRule`）、启动同步（`SyncBuiltins`） |
-| `server/internal/containment/signals.go:47-49` | 自主响应快路径依赖的 Sigma 规则清单（不可禁用） |
+| `server/internal/containment/signals.go:48-50` | 自主响应快路径依赖的 Sigma 规则清单（不可禁用） |
 | `server/cmd/sigmacheck/main.go` | 规则兼容率、按 class 分布、失败原因、吞吐、良性链校验 |
 | `server/cmd/detectcheck/main.go` | 检测验证对拍（ATT&CK 标注、`level`、`expect`、良性链） |
 | `server/cmd/backtest/main.go`、`server/cmd/backtest/temporal.go` | 生产事件回测（规则 + 良性链 + 时序规则） |

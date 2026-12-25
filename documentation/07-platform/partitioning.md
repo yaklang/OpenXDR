@@ -67,8 +67,8 @@ events (PARTITION BY RANGE (ts))
 
 ## 3. ent 自动迁移与分区表共存
 
-server 每次启动在 schema 单活锁内跑 `migrateSchema`（`server/main.go:466`、`server/main.go:474`），
-第一项就是 `eventpart.Migrate(ctx, client, db)`（`server/main.go:475`）。测试库 `testdb` 也走同一入口
+server 每次启动在 schema 单活锁内跑 `migrateSchema`（`server/main.go:512`、`server/main.go:520`），
+第一项就是 `eventpart.Migrate(ctx, client, db)`（`server/main.go:521`）。测试库 `testdb` 也走同一入口
 （`server/internal/testdb/testdb.go:72`）。
 
 **问题**：ent 的 `client.Schema.Create` 会按单列主键对 `events` 做 diff，Atlas 会报分区键不能删，
@@ -129,7 +129,7 @@ server 每次启动在 schema 单活锁内跑 `migrateSchema`（`server/main.go:
 ## 5. 预建分区与默认分区
 
 - 单活后台任务 `event-partitions`：`&eventpart.Maintainer{DB: db, Interval: time.Hour}` 经
-  `cluster.RunLeader` 启动（`server/main.go:618`、`server/main.go:619`）。`Maintainer.Run` 启动即跑一轮，
+  `cluster.RunLeader` 启动（`server/main.go:665`、`server/main.go:666`）。`Maintainer.Run` 启动即跑一轮，
   之后每小时一次（`server/internal/eventpart/maintain.go:17`、`server/internal/eventpart/maintain.go:30`）；
   `events` 还不是分区表时什么都不做，迁移切换后下一轮自动接手，无需重启。
 - `EnsureDays(ctx, db, parent, from, days)`（`server/internal/eventpart/partitions.go:99`）确保
@@ -146,21 +146,21 @@ server 每次启动在 schema 单活锁内跑 `migrateSchema`（`server/main.go:
 
 ## 6. 保留期：退役分区
 
-janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:603`）执行
+janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:650`）执行
 `retireExpired(ctx, retireCutoff(now, Retention))`（`server/internal/janitor/janitor.go:67`）。
 
 - 截止点 = `now - max(RETENTION_DAYS, 27h)`：`retireGuard = 24h + temporal.LateGrace + 1h`，
   `LateGrace = 2h`（`server/internal/janitor/janitor.go:149`、`server/internal/janitor/janitor.go:151`、
   `server/internal/temporal/postgres.go:323`）。时序证据只引用最大窗口 24h + 迟到余量 2h 内的事件，
   再留 1 小时处理耗时；`RETENTION_DAYS` 配得再短也不会退役仍可能被新证据引用的日子。
-- `RETENTION_DAYS=0` 时 janitor 的退役与逐行清理都不跑（`server/internal/janitor/janitor.go:56`、`:66`），
-  但 `event-partitions` 仍按天预建分区（`server/main.go:617` 注释）。
+- `RETENTION_DAYS=0` 时 janitor 的退役与逐行清理都不跑（`server/internal/janitor/janitor.go:56`、:66），
+  但 `event-partitions` 仍按天预建分区（`server/main.go:664` 注释）。
 - `eventpart.Retire(ctx, db, cutoff)`（`server/internal/eventpart/partitions.go:157`）按日升序退役
   **上界不晚于 cutoff** 的日分区；`janitor.retireExpired` 先按同一判定列出日子（`retireWindowDays`，`server/internal/janitor/janitor.go:376`），
   逐日取同日生命周期排他锁（`retireOneDay`，`:351`）后只退役该日（以次日零点为上界）。
-- 生命周期锁：key 为 `openxdr:lifecycle:<UTC 日>`（`server/internal/eventpart/rewrite.go:22`、`:25`），
-  引用写入者（入库/时序）取事务级共享锁（`server/internal/ingest/processor.go:421`、`server/internal/temporal/postgres.go:275`），
-  退役/重写/到期清理取排他锁（`server/internal/eventpart/rewrite.go:73`、`:81`）；多日操作按 UTC 日升序取锁防死锁。
+- 生命周期锁：key 为 `openxdr:lifecycle:<UTC 日>`（`server/internal/eventpart/rewrite.go:22`、:25），
+  引用写入者（入库/时序）取事务级共享锁（`server/internal/ingest/processor.go:431`、`server/internal/temporal/postgres.go:275`），
+  退役/重写/到期清理取排他锁（`server/internal/eventpart/rewrite.go:73`、:81）；多日操作按 UTC 日升序取锁防死锁。
 
 **`retireDay` 一个事务**（`server/internal/eventpart/partitions.go:184`）：
 
@@ -181,11 +181,11 @@ janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:603`
 （归档、默认分区里的迟到事件/引用已解除证据），日分区内过期行留给整体退役；生产路径按 UTC 日取生命周期排他锁后分批删
 （`sweepDayLocked`，`:182`；`batchSize = 10000`，`server/internal/janitor/janitor.go:36`）。
 归档分区的最早热日边界也被 `attemptoutcome` 用于判断核验窗口是否已超出保留期
-（`server/internal/attemptoutcome/verify.go:1393`、`:1405`）。
+（`server/internal/attemptoutcome/verify.go:1393`、:1405）。
 
 ## 7. 分区重建（冷归档 swap 复用）
 
-`eventpart.RewriteDay` / `RewriteDayGuarded`（`server/internal/eventpart/rewrite.go:153`、`:175`）把某个日分区重建为
+`eventpart.RewriteDay` / `RewriteDayGuarded`（`server/internal/eventpart/rewrite.go:153`、:175）把某个日分区重建为
 只保留 `keepSelect` 选出的行，供冷归档 swap 使用（`server/internal/eventarchive/swap.go:208`）。要点：
 
 - 只认独立日分区；行在 `events_default` 时直接报错，要求先 `EnsureDays`（`server/internal/eventpart/rewrite.go:190`）；
@@ -209,21 +209,21 @@ janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:603`
 ## 9. 关键词检索索引
 
 控制台事件检索与研判工具 `query_events` 的关键词走 `events_search_trgm`：
-`gin (openxdr_event_search_text(raw) gin_trgm_ops)`（`server/internal/eventsearch/eventsearch.go:26`、`:68`）。
+`gin (openxdr_event_search_text(raw) gin_trgm_ops)`（`server/internal/eventsearch/eventsearch.go:26`、:68）。
 
 - **索引表达式**：`openxdr_event_search_text(raw)` 把 JSON 里的标量值（string/number/boolean）拼成一串，
   并排除长度 ≥ 32 的 UUID 与 32 位以上十六进制串（进程 uid、文件哈希）。旧索引 `events_raw_trgm` 对整个
   `raw::text` 切三元组，字段名、JSON 标点与高熵串都进索引；新索引只索引字段值。
 - **口径**：字段名与 JSON 结构不再能搜到；关键词只由十六进制字符与连字符组成且含字母或连字符时（UUID、哈希片段），
-  `Keyword` 回退 `raw::text` 匹配（`hexish`，`server/internal/eventsearch/eventsearch.go:85`、`:94`），结果不漏、不走索引；
+  `Keyword` 回退 `raw::text` 匹配（`hexish`，`server/internal/eventsearch/eventsearch.go:85`、:94），结果不漏、不走索引；
   纯数字按值匹配。`ValuesKeyword`（`:97`）显式按值匹配、`RawKeyword`（`:100`）显式搜原文。
   匹配谓词与索引表达式同一处定义（`Predicate`，`:103`）；`scan`（`:107`）故意不匹配索引表达式，用于已按时间收窄的小范围逐行过滤。
-- **三档检索**（`server/internal/eventsearch/search.go:20`、`:29`）：最近 `recentRows=10000` 行逐行过滤 →
+- **三档检索**（`server/internal/eventsearch/search.go:20`、:29）：最近 `recentRows=10000` 行逐行过滤 →
   trgm 索引限时 `indexBudget=5s`（且不超过总时限 1/4）→ 最近 `wideRows=200000` 行逐行过滤；总时限
   `budget=20s`（调用方有期限时最多用剩余时间 2/3）。只有覆盖整个时间窗口才返回 `complete=true`，否则标记不完整。
   调用方：控制台 `server/internal/api/events.go:186`（`Keyword`）；研判 `server/internal/triage/tools.go:192`（`ValuesKeyword`/`RawKeyword`）、
   `server/internal/triage/eventcontext.go:71`（`RawKeyword`）。
-- **启动行为**（`eventsearch.Ensure`，`server/internal/eventsearch/eventsearch.go:45`，在 `server/main.go:478` 调用）：
+- **启动行为**（`eventsearch.Ensure`，`server/internal/eventsearch/eventsearch.go:45`，在 `server/main.go:524` 调用）：
   1. 执行 `CREATE EXTENSION IF NOT EXISTS pg_trgm` 与 `CREATE OR REPLACE FUNCTION openxdr_event_search_text`；
      权限不足只告警降级（检索仍可用，只是慢）。
   2. 若**已存在旧索引** `events_raw_trgm`，启动时**不现建**新索引（大表上建 GIN 要数小时且挡写入），
@@ -291,7 +291,7 @@ DATABASE_URL=... eventpartition [-pgdata 数据目录] [-confirm] <步骤>
 | `finish` | 否 | 删 `events_old`、镜像函数，阶段 `finished`，不可再回滚 | — |
 | `abort` | 否 | 切换前放弃：摘镜像、删 `events_next`、镜像函数与状态表 | — |
 
-**状态与阶段**（`server/internal/eventpart/migration.go:27`、`:37`）：状态表 `event_partition_migration` 单行（`id=1`），
+**状态与阶段**（`server/internal/eventpart/migration.go:27`、:37）：状态表 `event_partition_migration` 单行（`id=1`），
 记录 `phase`、`retention_days`、`copy_from`、`copy_to`、`cursor`、`copied`、`verified_trigger`、`foreign_keys`、`updated_at`。
 阶段：`copying → copied → indexed → verified → switched → finished`；`repair` 在 `verified` 时把阶段退回 `indexed`；
 `rollback` 回到 `indexed` 并清空 `verified_trigger`；`abort` 删状态表。
@@ -304,7 +304,7 @@ DATABASE_URL=... eventpartition [-pgdata 数据目录] [-confirm] <步骤>
 
 **空间**：迁移期间新旧两份并存，需求 = 老表（含索引与 TOAST）× `SpaceFactor=1.2`（新表一份 + 两成 WAL/临时文件），
 减去 `events_next` 已占空间；`prepare`/`copy`/`index` 开始前用 `-pgdata` 核对，不足或未给 `-pgdata` 直接拒绝
-（`ensureSpace`，`server/internal/eventpart/migration.go:196`；`space`，`:210`）。主备两台都要留出同样余量。
+（`ensureSpace`，`server/internal/eventpart/migration.go:196`；`space`，:210）。主备两台都要留出同样余量。
 
 **追平新写入**：`prepare` 在老表上挂 `openxdr_events_mirror` 行级触发器（`mirrorFunction`，`server/internal/eventpart/migration.go:48`；
 `server/internal/eventpart/migration.go:422`），老表增删改在同一事务内同步到 `events_next`（`ON CONFLICT DO NOTHING` 去重）；

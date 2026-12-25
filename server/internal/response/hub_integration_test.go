@@ -119,6 +119,23 @@ func TestExecRoundTrip(t *testing.T) {
 		t.Fatalf("exec 结果未完整回写: %+v", got)
 	}
 
+	// scan_file 与 exec 一样保存 stdout/stderr/exit/truncated 回执
+	scan, err := hub.Issue(ctx, Request{AssetID: asset.ID, Kind: "scan_file", Target: "/tmp/a.bin", IssuedBy: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent := <-ch; sent.Kind != pb.CommandKind_SCAN_FILE || sent.Target != "/tmp/a.bin" {
+		t.Fatalf("scan_file 下发内容不符: %+v", sent)
+	}
+	hub.Complete(ctx, agentID, &pb.CommandResult{
+		CommandId: scan.ID.String(), Status: pb.CommandResult_SUCCEEDED, Detail: "命中 EICAR",
+		ExitCode: 0, Stdout: "infected", Stderr: "eicar", Truncated: true,
+	})
+	if got := client.Command.GetX(ctx, scan.ID); got.Status != "succeeded" || got.ExitCode == nil || *got.ExitCode != 0 ||
+		*got.Stdout != "infected" || *got.Stderr != "eicar" || !got.Truncated {
+		t.Fatalf("scan_file 结果未完整回写: %+v", got)
+	}
+
 	kill, err := hub.Issue(ctx, Request{AssetID: asset.ID, Kind: "kill_process", PID: 1, ProcessGUID: new(uuid.New()), IssuedBy: "admin"})
 	if err != nil {
 		t.Fatal(err)

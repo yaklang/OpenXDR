@@ -174,6 +174,32 @@ var (
 			},
 		},
 	}
+	// AvRulesColumns holds the columns for the "av_rules" table.
+	AvRulesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+		{Name: "engine", Type: field.TypeEnum, Enums: []string{"clamav", "yara"}},
+		{Name: "name", Type: field.TypeString},
+		{Name: "version", Type: field.TypeInt, Default: 1},
+		{Name: "content", Type: field.TypeString, Size: 2147483647},
+		{Name: "sha256", Type: field.TypeString},
+		{Name: "enabled", Type: field.TypeBool, Default: true},
+		{Name: "updated_by", Type: field.TypeString, Default: ""},
+	}
+	// AvRulesTable holds the schema information for the "av_rules" table.
+	AvRulesTable = &schema.Table{
+		Name:       "av_rules",
+		Columns:    AvRulesColumns,
+		PrimaryKey: []*schema.Column{AvRulesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "avrule_engine_name",
+				Unique:  true,
+				Columns: []*schema.Column{AvRulesColumns[3], AvRulesColumns[4]},
+			},
+		},
+	}
 	// AgentSessionsColumns holds the columns for the "agent_sessions" table.
 	AgentSessionsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -1462,7 +1488,7 @@ var (
 	IntelsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
 		{Name: "created_at", Type: field.TypeTime},
-		{Name: "kind", Type: field.TypeEnum, Enums: []string{"ip", "domain", "hash"}},
+		{Name: "kind", Type: field.TypeEnum, Enums: []string{"ip", "domain", "hash", "fuzzy"}},
 		{Name: "value", Type: field.TypeString},
 		{Name: "source", Type: field.TypeString, Default: "manual"},
 		{Name: "severity", Type: field.TypeInt16, Default: 4},
@@ -1489,7 +1515,7 @@ var (
 		{Name: "id", Type: field.TypeUUID},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "created_by", Type: field.TypeString, Default: ""},
-		{Name: "kind", Type: field.TypeEnum, Enums: []string{"ip", "domain"}},
+		{Name: "kind", Type: field.TypeEnum, Enums: []string{"ip", "domain", "hash", "fuzzy"}},
 		{Name: "value", Type: field.TypeString},
 		{Name: "reason", Type: field.TypeString, Size: 2147483647},
 		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
@@ -1506,6 +1532,32 @@ var (
 				Name:    "intelallow_kind_value",
 				Unique:  true,
 				Columns: []*schema.Column{IntelAllowsColumns[3], IntelAllowsColumns[4]},
+			},
+		},
+	}
+	// IntelConfirmationsColumns holds the columns for the "intel_confirmations" table.
+	IntelConfirmationsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "incident_id", Type: field.TypeUUID},
+		{Name: "intel_id", Type: field.TypeUUID},
+		{Name: "actor", Type: field.TypeString},
+	}
+	// IntelConfirmationsTable holds the schema information for the "intel_confirmations" table.
+	IntelConfirmationsTable = &schema.Table{
+		Name:       "intel_confirmations",
+		Columns:    IntelConfirmationsColumns,
+		PrimaryKey: []*schema.Column{IntelConfirmationsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "intelconfirmation_incident_id_intel_id",
+				Unique:  true,
+				Columns: []*schema.Column{IntelConfirmationsColumns[2], IntelConfirmationsColumns[3]},
+			},
+			{
+				Name:    "intelconfirmation_intel_id",
+				Unique:  false,
+				Columns: []*schema.Column{IntelConfirmationsColumns[3]},
 			},
 		},
 	}
@@ -2225,6 +2277,7 @@ var (
 		AiSessionBindingsTable,
 		AiSkillsTable,
 		AiUsagesTable,
+		AvRulesTable,
 		AgentSessionsTable,
 		AlertsTable,
 		ApprovalsTable,
@@ -2264,6 +2317,7 @@ var (
 		IntegrationTokensTable,
 		IntelsTable,
 		IntelAllowsTable,
+		IntelConfirmationsTable,
 		IntentsTable,
 		MemoriesTable,
 		ProcessBaselinesTable,

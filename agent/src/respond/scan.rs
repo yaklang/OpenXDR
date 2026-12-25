@@ -1,0 +1,678 @@
+//! 按需扫描文件：计算 SHA-256 与 TLSH 模糊哈希，并在本机装了 ClamAV / YARA 时执行扫描。
+//!
+//! 扫描结果以 JSON 写入 stdout，detail 给出一行摘要。扫描器不可用或出错只降级记录，
+//! 不让整条指令失败——哈希能算出来就仍有价值。target 是文件绝对路径（server 已校验），
+//! agent 侧仍按 quarantine 的口径拒绝相对路径、`..`、伪文件系统与符号链接。
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::process::{Child, Command as Proc};
+
+use super::{Outcome, Output, exec};
+use crate::collector::hash::{self, FileHashes};
+use crate::pb::{Command, command_result::Status};
+
+const DEFAULT_CLAMDSCAN: &str = "clamdscan";
+const DEFAULT_YARA: &str = "yara";
+const DEFAULT_YARA_RULES: &str = "/var/lib/openxdr/yara/rules";
+
+/// 本机扫描器配置（环境变量可覆盖，默认指向常见安装路径）
+#[derive(Debug, Clone)]
+struct ScanConfig {
+    clamdscan: String,
+    yara: String,
+    yara_rules: PathBuf,
+}
+
+impl ScanConfig {
+    fn from_env() -> Self {
+        let env_or = |key: &str, default: &str| {
+            std::env::var(key)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| default.to_string())
+        };
+        Self {
+            clamdscan: env_or("OPENXDR_CLAMDSCAN", DEFAULT_CLAMDSCAN),
+            yara: env_or("OPENXDR_YARA", DEFAULT_YARA),
+            yara_rules: PathBuf::from(env_or("OPENXDR_YARA_RULES", DEFAULT_YARA_RULES)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct EngineResult {
+    engine: &'static str,
+    verdict: &'static str,
+    signature: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ScanReport {
+    path: String,
+    size: u64,
+    sha256: String,
+    tlsh: String,
+    #[serde(rename = "hashSkipped")]
+    hash_skipped: bool,
+    verdict: &'static str,
+    engines: Vec<EngineResult>,
+    detail: String,
+}
+
+enum ToolResult {
+    /// 扫描器执行完成，带退出码与输出
+    Done {
+        exit_code: i32,
+        stdout: String,
+        stderr: String,
+    },
+    /// 可执行文件不存在（视为本机未安装）
+    Missing,
+    /// 启动失败、超时或等待失败
+    Failed(String),
+}
+
+pub async fn run(cmd: &Command) -> Outcome {
+    let cfg = ScanConfig::from_env();
+    run_with(cmd, &cfg).await
+}
+
+async fn run_with(cmd: &Command, cfg: &ScanConfig) -> Outcome {
+    let target = cmd.target.trim();
+    if target.is_empty() {
+        return Outcome::failed("未指定扫描目标");
+    }
+    let path = Path::new(target);
+    let meta = match validate_target(path) {
+        Ok(meta) => meta,
+        Err(e) => return Outcome::failed(e),
+    };
+    // 先确认可读，读不了就明确失败，不拿空哈希冒充结果
+    if let Err(e) = fs::File::open(path) {
+        return Outcome::failed(format!("读取目标文件失败：{e}"));
+    }
+    let size = meta.len();
+
+    let (hashes, hash_skipped) = if size > hash::MAX_FILE_SIZE {
+        (None, true)
+    } else {
+        (hash::file_hashes_uncached(target), false)
+    };
+
+    let limit = exec::timeout_of(cmd.timeout_ms);
+    let mut engines = Vec::new();
+    let mut notes = Vec::new();
+
+    match run_clamav(&cfg.clamdscan, target, limit).await {
+        Ok(Some(engine)) => engines.push(engine),
+        Ok(None) => {}
+        Err(note) => notes.push(note),
+    }
+    if yara_rules_ready(&cfg.yara_rules) {
+        let rules = cfg.yara_rules.to_string_lossy().into_owned();
+        match run_yara(&cfg.yara, &rules, target, limit).await {
+            Ok(Some(engine)) => engines.push(engine),
+            Ok(None) => {}
+            Err(note) => notes.push(note),
+        }
+    }
+
+    let verdict = aggregate_verdict(&engines);
+    let detail = build_detail(hashes.as_ref(), hash_skipped, verdict, &engines, &notes);
+    let report = ScanReport {
+        path: target.to_string(),
+        size,
+        sha256: hashes
+            .as_ref()
+            .map(|h| h.sha256.clone())
+            .unwrap_or_default(),
+        tlsh: hashes
+            .as_ref()
+            .and_then(|h| h.tlsh.clone())
+            .unwrap_or_default(),
+        hash_skipped,
+        verdict,
+        engines,
+        detail: detail.clone(),
+    };
+    let stdout = serde_json::to_string(&report).unwrap_or_default();
+    Outcome {
+        status: Status::Succeeded,
+        detail,
+        output: Output {
+            exit_code: 0,
+            stdout,
+            stderr: String::new(),
+            truncated: false,
+        },
+    }
+}
+
+/// 校验路径：绝对路径、无 `..`、非伪文件系统、存在且是普通文件（拒绝符号链接）
+fn validate_target(path: &Path) -> Result<fs::Metadata, String> {
+    if !path.is_absolute() {
+        return Err(format!("扫描目标必须是绝对路径：{}", path.display()));
+    }
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err("扫描目标路径不允许包含 .. 路径段".into());
+    }
+    #[cfg(unix)]
+    {
+        let resolved = fs::canonicalize(path).ok();
+        for root in ["/proc", "/sys", "/dev", "/run"] {
+            if path.starts_with(root) || resolved.as_deref().is_some_and(|p| p.starts_with(root)) {
+                return Err(format!("{root} 下的文件不能扫描"));
+            }
+        }
+    }
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| format!("目标文件不存在或无法访问：{}（{e}）", path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!(
+            "目标不是普通文件（符号链接、目录、设备不处理）：{}",
+            path.display()
+        ));
+    }
+    Ok(meta)
+}
+
+/// YARA 规则源就绪：规则文件存在，或规则目录存在且非空
+fn yara_rules_ready(rules: &Path) -> bool {
+    let Ok(meta) = fs::metadata(rules) else {
+        return false;
+    };
+    if meta.is_file() {
+        return true;
+    }
+    meta.is_dir()
+        && fs::read_dir(rules)
+            .ok()
+            .is_some_and(|mut rd| rd.next().is_some())
+}
+
+/// 运行 ClamAV。返回 Ok(Some(engine)) 表示实际运行并得出结论；Ok(None) 表示未安装；
+/// Err(note) 表示运行失败（降级记录，不影响整条指令）
+async fn run_clamav(
+    program: &str,
+    target: &str,
+    limit: Duration,
+) -> Result<Option<EngineResult>, String> {
+    let out = match run_tool(program, &["--no-summary", target], limit).await {
+        ToolResult::Done {
+            exit_code,
+            stdout,
+            stderr,
+        } => (exit_code, stdout, stderr),
+        ToolResult::Missing => return Ok(None),
+        ToolResult::Failed(e) => return Err(format!("clamav: {e}")),
+    };
+    let (code, stdout, stderr) = out;
+    match code {
+        0 => Ok(Some(EngineResult {
+            engine: "clamav",
+            verdict: "clean",
+            signature: String::new(),
+        })),
+        1 => Ok(Some(EngineResult {
+            engine: "clamav",
+            verdict: "malicious",
+            signature: parse_clamav_signature(&stdout).unwrap_or_default(),
+        })),
+        other => Err(format!("clamav: 退出码 {other}{}", stderr_note(&stderr))),
+    }
+}
+
+/// 运行 YARA。返回语义同 run_clamav
+async fn run_yara(
+    program: &str,
+    rules: &str,
+    target: &str,
+    limit: Duration,
+) -> Result<Option<EngineResult>, String> {
+    let out = match run_tool(program, &["-w", rules, target], limit).await {
+        ToolResult::Done {
+            exit_code,
+            stdout,
+            stderr,
+        } => (exit_code, stdout, stderr),
+        ToolResult::Missing => return Ok(None),
+        ToolResult::Failed(e) => return Err(format!("yara: {e}")),
+    };
+    let (code, stdout, stderr) = out;
+    match code {
+        0 => Ok(Some(EngineResult {
+            engine: "yara",
+            verdict: "malicious",
+            signature: parse_yara_rules(&stdout),
+        })),
+        1 => Ok(Some(EngineResult {
+            engine: "yara",
+            verdict: "clean",
+            signature: String::new(),
+        })),
+        other => Err(format!("yara: 退出码 {other}{}", stderr_note(&stderr))),
+    }
+}
+
+/// 解析 ClamAV stdout：找 `... FOUND` 行，取最后一个冒号后的文本、去掉尾部 ` FOUND`
+fn parse_clamav_signature(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let body = line.trim_end().strip_suffix(" FOUND")?;
+            let sig = body.rsplit(':').next()?.trim();
+            (!sig.is_empty()).then(|| sig.to_string())
+        })
+        .next_back()
+}
+
+/// 解析 YARA stdout：每行 `<rule> <file>`，取规则名；多条命中用逗号连接
+fn parse_yara_rules(stdout: &str) -> String {
+    let mut rules: Vec<String> = Vec::new();
+    for line in stdout.lines() {
+        let Some(rule) = line.split_whitespace().next() else {
+            continue;
+        };
+        if !rules.iter().any(|r| r == rule) {
+            rules.push(rule.to_string());
+        }
+    }
+    rules.join(",")
+}
+
+fn stderr_note(stderr: &str) -> String {
+    let msg = stderr.trim();
+    if msg.is_empty() {
+        return String::new();
+    }
+    let short: String = msg.chars().take(120).collect();
+    format!("（{short}）")
+}
+
+fn aggregate_verdict(engines: &[EngineResult]) -> &'static str {
+    if engines.is_empty() {
+        return "unknown";
+    }
+    if engines.iter().any(|e| e.verdict == "malicious") {
+        return "malicious";
+    }
+    if engines.iter().any(|e| e.verdict == "suspicious") {
+        return "suspicious";
+    }
+    if engines.iter().all(|e| e.verdict == "clean") {
+        return "clean";
+    }
+    "unknown"
+}
+
+fn build_detail(
+    hashes: Option<&FileHashes>,
+    hash_skipped: bool,
+    verdict: &str,
+    engines: &[EngineResult],
+    notes: &[String],
+) -> String {
+    let hash_part = match hashes {
+        Some(h) => format!("sha256={}", h.sha256),
+        None if hash_skipped => "sha256=skipped".to_string(),
+        None => "sha256=unavailable".to_string(),
+    };
+    let mut summary = Vec::new();
+    for e in engines {
+        if !e.signature.is_empty() {
+            summary.push(format!("{}: {}", e.engine, e.signature));
+        } else {
+            summary.push(format!("{}: {}", e.engine, e.verdict));
+        }
+    }
+    if engines.is_empty() {
+        summary.push("未配置本机扫描器，仅计算哈希".to_string());
+    }
+    summary.extend(notes.iter().cloned());
+    format!("{hash_part} verdict={verdict}（{}）", summary.join("；"))
+}
+
+/// 执行一个扫描器命令，带超时并回收子进程
+async fn run_tool(program: &str, args: &[&str], limit: Duration) -> ToolResult {
+    let mut proc = Proc::new(program);
+    proc.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    proc.process_group(0);
+    let mut child = match proc.spawn() {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ToolResult::Missing,
+        Err(e) => return ToolResult::Failed(format!("启动失败：{e}")),
+    };
+    let pgid = child.id();
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let collected = tokio::time::timeout(limit, async {
+        tokio::join!(exec::read_capped(out), exec::read_capped(err), child.wait())
+    })
+    .await;
+    let Ok(((stdout, _), (stderr, _), waited)) = collected else {
+        kill_scanner(&mut child, pgid).await;
+        return ToolResult::Failed(format!("超过 {limit:?} 未结束，已终止"));
+    };
+    match waited {
+        Ok(status) => ToolResult::Done {
+            exit_code: status.code().unwrap_or(-1),
+            stdout,
+            stderr,
+        },
+        Err(e) => ToolResult::Failed(format!("等待进程失败：{e}")),
+    }
+}
+
+async fn kill_scanner(child: &mut Child, pgid: Option<u32>) {
+    exec::kill_tree(child, pgid).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pb::Command;
+    use sha2::Digest;
+    use std::io::Write;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("openxdr_scan_{tag}_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn sample_file(dir: &Path) -> (PathBuf, Vec<u8>) {
+        let path = dir.join("sample.bin");
+        let content: Vec<u8> = (0..4096u32)
+            .map(|i| (i.wrapping_mul(31) % 251) as u8)
+            .collect();
+        fs::write(&path, &content).unwrap();
+        (path, content)
+    }
+
+    fn scan_cmd(target: &str) -> Command {
+        Command {
+            id: "scan-1".to_string(),
+            kind: crate::pb::CommandKind::ScanFile as i32,
+            target: target.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn no_scanners() -> ScanConfig {
+        ScanConfig {
+            clamdscan: "/nonexistent/openxdr-clamdscan".to_string(),
+            yara: "/nonexistent/openxdr-yara".to_string(),
+            yara_rules: PathBuf::from("/nonexistent/openxdr-yara-rules"),
+        }
+    }
+
+    fn report(outcome: &Outcome) -> serde_json::Value {
+        serde_json::from_str(&outcome.output.stdout).unwrap()
+    }
+
+    #[test]
+    fn parses_clamav_signature_after_last_colon() {
+        let out = "/tmp/eicar.com: Eicar-Test-Signature FOUND\n";
+        assert_eq!(
+            parse_clamav_signature(out).as_deref(),
+            Some("Eicar-Test-Signature")
+        );
+        let win = "C:\\Windows\\x.exe: Win.Test.EICAR_HDB-1 FOUND\n";
+        assert_eq!(
+            parse_clamav_signature(win).as_deref(),
+            Some("Win.Test.EICAR_HDB-1")
+        );
+        assert_eq!(parse_clamav_signature("clean\n"), None);
+    }
+
+    #[test]
+    fn parses_yara_rule_names() {
+        let out = "Eicar_Test /tmp/eicar.com\nSecond_Rule /tmp/eicar.com\n";
+        assert_eq!(parse_yara_rules(out), "Eicar_Test,Second_Rule");
+        assert_eq!(parse_yara_rules(""), "");
+    }
+
+    #[cfg(unix)]
+    fn fake_scanner(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        let mut f = fs::File::create(&path).unwrap();
+        f.write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+            .unwrap();
+        drop(f);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fake_scanners_report_malicious_and_parse_signature() {
+        let dir = temp_dir("fake");
+        let (file, content) = sample_file(&dir);
+        let clam = fake_scanner(
+            &dir,
+            "clamdscan",
+            r#"for a in "$@"; do p="$a"; done
+echo "$p: Eicar-Test-Signature FOUND"
+exit 1"#,
+        );
+        let yara = fake_scanner(
+            &dir,
+            "yara",
+            r#"echo "Eicar_Test $3"
+exit 0"#,
+        );
+        let rules = dir.join("rules");
+        fs::create_dir_all(&rules).unwrap();
+        fs::write(
+            rules.join("test.yar"),
+            "rule Eicar_Test { condition: true }",
+        )
+        .unwrap();
+        let cfg = ScanConfig {
+            clamdscan: clam.to_string_lossy().into_owned(),
+            yara: yara.to_string_lossy().into_owned(),
+            yara_rules: rules,
+        };
+        let outcome = run_with(&scan_cmd(file.to_str().unwrap()), &cfg).await;
+        assert_eq!(outcome.status, Status::Succeeded);
+        let v = report(&outcome);
+        assert_eq!(v["verdict"], "malicious");
+        assert_eq!(v["hashSkipped"], false);
+        assert_eq!(v["size"], content.len());
+        assert_eq!(v["sha256"].as_str().map(str::len), Some(64));
+        assert_eq!(v["tlsh"].as_str().map(str::len), Some(70));
+        assert_eq!(v["engines"][0]["engine"], "clamav");
+        assert_eq!(v["engines"][0]["verdict"], "malicious");
+        assert_eq!(v["engines"][0]["signature"], "Eicar-Test-Signature");
+        assert_eq!(v["engines"][1]["engine"], "yara");
+        assert_eq!(v["engines"][1]["verdict"], "malicious");
+        assert_eq!(v["engines"][1]["signature"], "Eicar_Test");
+        assert!(outcome.detail.contains("verdict=malicious"));
+        assert!(outcome.detail.contains("Eicar-Test-Signature"));
+        assert_eq!(v["detail"], outcome.detail);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn clean_scanners_yield_clean() {
+        let dir = temp_dir("clean");
+        let (file, _) = sample_file(&dir);
+        let clam = fake_scanner(&dir, "clamdscan", "exit 0");
+        let yara = fake_scanner(&dir, "yara", "exit 1");
+        let rules = dir.join("rules.yar");
+        fs::write(&rules, "rule X { condition: false }").unwrap();
+        let cfg = ScanConfig {
+            clamdscan: clam.to_string_lossy().into_owned(),
+            yara: yara.to_string_lossy().into_owned(),
+            yara_rules: rules,
+        };
+        let outcome = run_with(&scan_cmd(file.to_str().unwrap()), &cfg).await;
+        assert_eq!(outcome.status, Status::Succeeded);
+        let v = report(&outcome);
+        assert_eq!(v["verdict"], "clean");
+        assert_eq!(v["engines"].as_array().unwrap().len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_scanners_returns_hashes_and_unknown_verdict() {
+        let dir = temp_dir("none");
+        let (file, content) = sample_file(&dir);
+        let outcome = run_with(&scan_cmd(file.to_str().unwrap()), &no_scanners()).await;
+        assert_eq!(outcome.status, Status::Succeeded);
+        let v = report(&outcome);
+        assert_eq!(v["verdict"], "unknown");
+        assert_eq!(v["engines"].as_array().unwrap().len(), 0);
+        assert_eq!(v["sha256"], format!("{:x}", sha2::Sha256::digest(&content)));
+        assert_eq!(v["tlsh"].as_str().map(str::len), Some(70));
+        assert!(outcome.detail.contains("未配置本机扫描器，仅计算哈希"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failing_scanner_degrades_but_command_succeeds() {
+        let dir = temp_dir("fail");
+        let (file, _) = sample_file(&dir);
+        let bad = fake_scanner(&dir, "bad", "echo boom >&2; exit 2");
+        let cfg = ScanConfig {
+            clamdscan: bad.to_string_lossy().into_owned(),
+            yara: "/nonexistent/openxdr-yara".to_string(),
+            yara_rules: PathBuf::from("/nonexistent/rules"),
+        };
+        let outcome = run_with(&scan_cmd(file.to_str().unwrap()), &cfg).await;
+        assert_eq!(outcome.status, Status::Succeeded);
+        let v = report(&outcome);
+        assert_eq!(v["verdict"], "unknown");
+        assert_eq!(v["engines"].as_array().unwrap().len(), 0);
+        assert!(outcome.detail.contains("clamav"));
+        assert!(outcome.detail.contains("退出码 2"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_kills_scanner_and_degrades() {
+        let dir = temp_dir("timeout");
+        let (file, _) = sample_file(&dir);
+        let slow = fake_scanner(&dir, "slow", "sleep 30");
+        let cfg = ScanConfig {
+            clamdscan: slow.to_string_lossy().into_owned(),
+            yara: "/nonexistent/openxdr-yara".to_string(),
+            yara_rules: PathBuf::from("/nonexistent/rules"),
+        };
+        let mut cmd = scan_cmd(file.to_str().unwrap());
+        cmd.timeout_ms = 200;
+        let started = std::time::Instant::now();
+        let outcome = run_with(&cmd, &cfg).await;
+        assert_eq!(outcome.status, Status::Succeeded);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let v = report(&outcome);
+        assert_eq!(v["verdict"], "unknown");
+        assert!(outcome.detail.contains("已终止"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn missing_or_invalid_target_fails() {
+        let dir = temp_dir("target");
+        let (file, _) = sample_file(&dir);
+
+        let empty = run_with(&scan_cmd("   "), &no_scanners()).await;
+        assert_eq!(empty.status, Status::Failed);
+        assert!(empty.detail.contains("未指定扫描目标"));
+
+        let relative = run_with(&scan_cmd("relative.bin"), &no_scanners()).await;
+        assert_eq!(relative.status, Status::Failed);
+        assert!(relative.detail.contains("绝对路径"));
+
+        let missing = run_with(
+            &scan_cmd(dir.join("nope").to_str().unwrap()),
+            &no_scanners(),
+        )
+        .await;
+        assert_eq!(missing.status, Status::Failed);
+        assert!(missing.detail.contains("不存在"));
+
+        let directory = run_with(&scan_cmd(dir.to_str().unwrap()), &no_scanners()).await;
+        assert_eq!(directory.status, Status::Failed);
+        assert!(directory.detail.contains("不是普通文件"));
+
+        let traversal = run_with(
+            &scan_cmd(
+                file.parent()
+                    .unwrap()
+                    .join("..")
+                    .join("x")
+                    .to_str()
+                    .unwrap(),
+            ),
+            &no_scanners(),
+        )
+        .await;
+        assert_eq!(traversal.status, Status::Failed);
+        assert!(traversal.detail.contains(".."));
+
+        #[cfg(unix)]
+        {
+            let link = dir.join("link");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            let sym = run_with(&scan_cmd(link.to_str().unwrap()), &no_scanners()).await;
+            assert_eq!(sym.status, Status::Failed);
+            assert!(sym.detail.contains("不是普通文件"));
+
+            let proc = run_with(&scan_cmd("/proc/self/status"), &no_scanners()).await;
+            assert_eq!(proc.status, Status::Failed);
+            assert!(proc.detail.contains("/proc"));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn execute_routes_scan_file() {
+        let dir = temp_dir("route");
+        let (file, _) = sample_file(&dir);
+        // 走 mod.rs 的 dispatch；本机可能装了扫描器，只断言成功与 JSON 结构
+        let r = super::super::execute("agent-1", &scan_cmd(file.to_str().unwrap())).await;
+        assert_eq!(r.status, Status::Succeeded as i32);
+        let v: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
+        assert_eq!(v["path"], file.to_str().unwrap());
+        assert_eq!(v["sha256"].as_str().map(str::len), Some(64));
+        assert!(v.get("verdict").is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 大文件超过上限时跳过哈希但仍返回 JSON；用小上限逻辑单独验证由 hash 模块覆盖，
+    /// 这里确认 hash_skipped 字段形态
+    #[test]
+    fn report_serializes_hash_skipped() {
+        let r = ScanReport {
+            path: "/x".into(),
+            size: hash::MAX_FILE_SIZE + 1,
+            sha256: String::new(),
+            tlsh: String::new(),
+            hash_skipped: true,
+            verdict: "unknown",
+            engines: Vec::new(),
+            detail: "d".into(),
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(v["hashSkipped"], true);
+        assert_eq!(v["sha256"], "");
+        assert_eq!(v["tlsh"], "");
+    }
+}

@@ -3,6 +3,7 @@
 package assetretire
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -21,6 +22,18 @@ import (
 
 func TestRetireAutoClosesIncidentsAndSweepCatchesStragglers(t *testing.T) {
 	ctx, db := testdb.New(t)
+	// 包内测试不能 import intel（intel -> hostimport -> triage -> questions -> assetretire 成环），用回调桩验证接线
+	statusCalls := 0
+	reloaded := false
+	IntelStatus = func(c context.Context, d *ent.Client, id uuid.UUID, status, actor string) (bool, error) {
+		statusCalls++
+		if status != "closed" || actor != review.ClosedBy {
+			t.Errorf("退役结案 IOC 回调参数错误: status=%s actor=%s", status, actor)
+		}
+		return true, nil
+	}
+	OnIntelChanged = func(c context.Context) { reloaded = true }
+	t.Cleanup(func() { IntelStatus, OnIntelChanged = nil, nil })
 	g := db.Group.Create().SetName("ops").SaveX(ctx)
 	gym := db.Asset.Create().SetHostname("gym").SetGroupID(g.ID).SaveX(ctx)
 	testLinux := db.Asset.Create().SetHostname("openxdr-test-linux").SetGroupID(g.ID).SaveX(ctx)
@@ -50,6 +63,7 @@ func TestRetireAutoClosesIncidentsAndSweepCatchesStragglers(t *testing.T) {
 	}
 
 	openGym := newInc("open", &gym.ID)
+
 	triagedGym := newInc("triaged", &gym.ID)
 	mixedActive := newInc("triaged", &gym.ID, &activeHost.ID)
 	mixedTwoRetiring := newInc("open", &gym.ID, &testLinux.ID)
@@ -63,6 +77,9 @@ func TestRetireAutoClosesIncidentsAndSweepCatchesStragglers(t *testing.T) {
 	retiredGym, err := Retire(ctx, db, gym, "admin", "靶机实验结束销毁", now)
 	if err != nil {
 		t.Fatalf("Retire gym 失败：%v", err)
+	}
+	if statusCalls != 2 || !reloaded {
+		t.Fatalf("退役结案应按 closed 确认 IOC 并重载索引: calls=%d reloaded=%v", statusCalls, reloaded)
 	}
 	for _, id := range []uuid.UUID{openGym.ID, triagedGym.ID} {
 		got := db.Incident.GetX(ctx, id)

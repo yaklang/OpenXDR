@@ -16,6 +16,7 @@ pub(crate) mod execblock_linux;
 pub mod netblock;
 mod process;
 mod quarantine;
+mod scan;
 pub mod signed;
 pub mod uninstall;
 
@@ -130,6 +131,7 @@ pub async fn execute(agent_id: &str, cmd: &Command) -> CommandResult {
         CommandKind::UnisolateContainer => container::unisolate(cmd),
         CommandKind::BlockExecution => execblock::block(cmd),
         CommandKind::UnblockExecution => execblock::unblock(cmd),
+        CommandKind::ScanFile => scan::run(cmd).await,
         CommandKind::UninstallAgent => {
             let c = cmd.clone();
             tokio::task::spawn_blocking(move || uninstall::uninstall(&c))

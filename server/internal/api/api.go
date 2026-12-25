@@ -175,7 +175,7 @@ func Handler(db *ent.Client, conn *stdsql.DB, rules sigma.Catalog, hub *response
 	mapReportRender(mux, db)
 	mapReportReads(mux, db)
 
-	mapIncidents(mux, db, rules)
+	mapIncidents(mux, db, rules, intelStore)
 	mux.HandleFunc("GET /api/assets", listAssets(db))
 	mux.HandleFunc("POST /api/assets/{id}/retire", retireAsset(db, true))
 	mux.HandleFunc("POST /api/assets/{id}/restore", retireAsset(db, false))
@@ -187,14 +187,14 @@ func Handler(db *ent.Client, conn *stdsql.DB, rules sigma.Catalog, hub *response
 }
 
 // mapIncidents 事件列表、按规则归并、详情、单个与批量结案、忽略结案建议。
-func mapIncidents(mux *http.ServeMux, db *ent.Client, rules sigma.Catalog) {
+func mapIncidents(mux *http.ServeMux, db *ent.Client, rules sigma.Catalog, intelStore *intel.Store) {
 	mux.HandleFunc("GET /api/incidents", listIncidents(db))
 	mux.HandleFunc("GET /api/incidents/groups", listIncidentGroups(db, rules))
-	mux.HandleFunc("POST /api/incidents/batch-status", resolveIncidents(db))
+	mux.HandleFunc("POST /api/incidents/batch-status", resolveIncidents(db, intelStore))
 	mux.HandleFunc("GET /api/incidents/{id}", getIncident(db, rules))
 	mux.HandleFunc("GET /api/incidents/{id}/process-tree", getIncidentProcessTree(db, rules))
 	mux.HandleFunc("GET /api/incidents/{id}/triage-runs", incidentTriageRuns(db))
-	mux.HandleFunc("POST /api/incidents/{id}/status", setIncidentStatus(db))
+	mux.HandleFunc("POST /api/incidents/{id}/status", setIncidentStatus(db, intelStore))
 	mux.HandleFunc("GET /api/incidents/{id}/tickets", incidentTickets(db))
 	mux.HandleFunc("DELETE /api/incidents/{id}/closure-proposal", dismissClosureProposal(db))
 }
@@ -387,7 +387,7 @@ func getIncident(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 }
 
 // setIncidentStatus 结案必须写结论备注：closed 属实已处置，false_positive 误报或良性；备注会作为案例喂回研判
-func setIncidentStatus(db *ent.Client) http.HandlerFunc {
+func setIncidentStatus(db *ent.Client, intelStore *intel.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(r.PathValue("id"))
 		if err != nil {
@@ -455,9 +455,19 @@ func setIncidentStatus(db *ent.Client) http.HandlerFunc {
 			http.Error(w, "保存结案消息失败", 500)
 			return
 		}
+		// 确认风险（closed）写入 IOC；误报、重开或授权活动撤销确认；与状态变更同事务，失败回滚
+		if intelStore != nil {
+			if _, err := intel.ApplyStatus(r.Context(), tx.Client(), id, body.Status, auth.From(r.Context()).Username); err != nil {
+				http.Error(w, "写入威胁情报失败", 500)
+				return
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			http.Error(w, "结案提交失败", 500)
 			return
+		}
+		if intelStore != nil {
+			intelStore.Reload(r.Context())
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}

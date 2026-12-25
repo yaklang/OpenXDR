@@ -17,6 +17,7 @@ import (
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/incidentwork"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/review"
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/suppress"
@@ -121,6 +122,9 @@ func (r *Reviewer) closeNoise(ctx context.Context, id uuid.UUID, rules []*sigma.
 	if err != nil || n != 1 {
 		return false, err
 	}
+	if _, err = intel.ApplyStatus(ctx, tx.Client(), id, "false_positive", Actor); err != nil {
+		return false, err
+	}
 	done, err := tx.Incident.Get(ctx, id)
 	if err == nil {
 		err = incidentwork.Refresh(ctx, tx.Client(), done, now)
@@ -134,5 +138,11 @@ func (r *Reviewer) closeNoise(ctx context.Context, id uuid.UUID, rules []*sigma.
 	if err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	if r.Intel != nil {
+		r.Intel.Reload(ctx)
+	}
+	return true, nil
 }

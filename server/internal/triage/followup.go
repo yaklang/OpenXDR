@@ -375,6 +375,9 @@ func (e *Engine) FollowupIncident(
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	if worker.OnVerdict != nil {
+		worker.OnVerdict(ctx, inc.ID, verdict)
+	}
 
 	groupID := worker.incidentSingleGroupID(ctx, inc.ID)
 	worker.upsertSessionBinding(ctx, inc.ID, groupID, "triage", sid, IncidentEvidenceKey(inc), profileID, actualModel, aisessionbinding.StatusArchived)

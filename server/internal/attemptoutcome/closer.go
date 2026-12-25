@@ -54,6 +54,10 @@ type Closer struct {
 	MinHardeningFailures int
 	MinHardeningSources  int
 	ReopenLookback       time.Duration
+	// IntelStatus 与事件状态变更同事务更新 IOC 确认（closed 写入、open 撤销）；为空时只改状态
+	IntelStatus func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error)
+	// OnIntelChanged 事务提交后重载情报库；为空时不重载
+	OnIntelChanged func(ctx context.Context)
 
 	mu                 sync.Mutex
 	reopenCheckedUntil map[uuid.UUID]time.Time
@@ -289,6 +293,11 @@ func (c *Closer) evaluateOne(ctx context.Context, inc *ent.Incident, now time.Ti
 	if err := audit.Checked(ctx, tx.AuditLog.Create(), Actor, "server", AuditActionVerified, inc.ID.String(), "closed "+resolution); err != nil {
 		return v, false, err
 	}
+	if c.IntelStatus != nil {
+		if _, err := c.IntelStatus(ctx, tx.Client(), inc.ID, "closed", Actor); err != nil {
+			return v, false, err
+		}
+	}
 
 	// 先登记已结案来源索引再提交结案事务：确保事件进入 closed 瞬间重开索引已就位；若提交失败则回滚清理
 	if err := RecordClosure(ctx, c.SQL, inc.ID, v.Targets, v.SourceIPs, v.FirstFailure, now); err != nil {
@@ -297,6 +306,9 @@ func (c *Closer) evaluateOne(ctx context.Context, inc *ent.Incident, now time.Ti
 	if err := tx.Commit(); err != nil {
 		_ = DeleteClosures(context.WithoutCancel(ctx), c.SQL, inc.ID)
 		return v, false, err
+	}
+	if c.OnIntelChanged != nil {
+		c.OnIntelChanged(ctx)
 	}
 	return v, true, nil
 }
@@ -610,7 +622,7 @@ WHERE c.resolved_at >= $1
 		if err != nil {
 			return reopened, err
 		}
-		ok, err := reopenIncidentInTx(ctx, tx, &ent.Incident{ID: incID, ResolvedAt: &resolvedAt}, now, p.reason)
+		ok, err := reopenIncidentInTxWithIntel(ctx, tx, &ent.Incident{ID: incID, ResolvedAt: &resolvedAt}, now, p.reason, c.IntelStatus)
 		if err != nil {
 			_ = tx.Rollback()
 			return reopened, err
@@ -621,6 +633,9 @@ WHERE c.resolved_at >= $1
 		}
 		if err := tx.Commit(); err != nil {
 			return reopened, err
+		}
+		if c.OnIntelChanged != nil {
+			c.OnIntelChanged(ctx)
 		}
 		reopened++
 		reopenedIDs = append(reopenedIDs, incID)
@@ -713,6 +728,11 @@ LIMIT $4`, srcIPs, from, to, limit+1)
 // ReopenForPendingAlerts 供关联引擎在待归并告警入队时调用：
 // 只对 auth_attempt_closures (src_ip, resolved_at) 索引做单次点查；批内无来源 IP 时零查询返回，无命中时零额外开销返回。
 func ReopenForPendingAlerts(ctx context.Context, tx *ent.Tx, sqlDB *sql.DB, pending []*ent.Alert, now time.Time) error {
+	return ReopenForPendingAlertsWithIntel(ctx, tx, sqlDB, pending, now, nil)
+}
+
+// ReopenForPendingAlertsWithIntel 同 ReopenForPendingAlerts，并在重开事务里撤销 IOC 确认。
+func ReopenForPendingAlertsWithIntel(ctx context.Context, tx *ent.Tx, sqlDB *sql.DB, pending []*ent.Alert, now time.Time, intelStatus func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error)) error {
 	if len(pending) == 0 {
 		return nil
 	}
@@ -768,7 +788,7 @@ func ReopenForPendingAlerts(ctx context.Context, tx *ent.Tx, sqlDB *sql.DB, pend
 	cutoff := now.Add(-7 * 24 * time.Hour)
 
 	if sqlDB == nil {
-		return reopenPendingViaEntFallback(ctx, tx, allIPs, cutoff, pendingIPByAsset, pendingIPByGroup, now)
+		return reopenPendingViaEntFallback(ctx, tx, allIPs, cutoff, pendingIPByAsset, pendingIPByGroup, now, intelStatus)
 	}
 
 	rows, err := sqlDB.QueryContext(ctx, `
@@ -835,7 +855,7 @@ WHERE src_ip = ANY($1)
 			continue
 		}
 		reason := fmt.Sprintf("未得手结案后到达同来源 %s 的新告警 %s，自动重开并归并调查", m.ip, m.ruleID)
-		ok, err := reopenIncidentInTx(ctx, tx, inc, now, reason)
+		ok, err := reopenIncidentInTxWithIntel(ctx, tx, inc, now, reason, intelStatus)
 		if err != nil {
 			return err
 		}
@@ -867,6 +887,7 @@ func reopenPendingViaEntFallback(
 	pendingIPByAsset map[uuid.UUID]map[string]string,
 	pendingIPByGroup map[uuid.UUID]map[string]string,
 	now time.Time,
+	intelStatus func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error),
 ) error {
 	db := tx.Client()
 	anyIPs := make([]any, len(allIPs))
@@ -918,7 +939,7 @@ func reopenPendingViaEntFallback(
 			continue
 		}
 		reason := fmt.Sprintf("未得手结案后到达同来源 %s 的新告警 %s，自动重开并归并调查", matchedIP, matchedRule)
-		if _, err := reopenIncidentInTx(ctx, tx, inc, now, reason); err != nil {
+		if _, err := reopenIncidentInTxWithIntel(ctx, tx, inc, now, reason, intelStatus); err != nil {
 			return err
 		}
 	}
@@ -926,6 +947,10 @@ func reopenPendingViaEntFallback(
 }
 
 func reopenIncidentInTx(ctx context.Context, tx *ent.Tx, inc *ent.Incident, now time.Time, reason string) (bool, error) {
+	return reopenIncidentInTxWithIntel(ctx, tx, inc, now, reason, nil)
+}
+
+func reopenIncidentInTxWithIntel(ctx context.Context, tx *ent.Tx, inc *ent.Incident, now time.Time, reason string, intelStatus func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error)) (bool, error) {
 	if inc.ResolvedAt == nil {
 		return false, nil
 	}
@@ -953,6 +978,11 @@ func reopenIncidentInTx(ctx context.Context, tx *ent.Tx, inc *ent.Incident, now 
 	}
 	if err := audit.Checked(ctx, tx.AuditLog.Create(), Actor, "server", AuditActionReopened, inc.ID.String(), reason); err != nil {
 		return false, err
+	}
+	if intelStatus != nil {
+		if _, err := intelStatus(ctx, tx.Client(), inc.ID, "open", Actor); err != nil {
+			return false, err
+		}
 	}
 	if err := incidentstate.Record(ctx, tx, inc.ID, incidentstate.StatusChanged, incidentstate.Origin{Kind: ResolutionSource, ID: Actor}, "closed"); err != nil {
 		return false, err

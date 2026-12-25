@@ -44,6 +44,7 @@ import (
 	"openxdr/server/internal/authentik"
 	"openxdr/server/internal/authevents"
 	"openxdr/server/internal/automation"
+	"openxdr/server/internal/av"
 	"openxdr/server/internal/beacon"
 	"openxdr/server/internal/changerecords"
 	"openxdr/server/internal/closurereview"
@@ -103,6 +104,7 @@ import (
 	"openxdr/server/internal/threatbook"
 	"openxdr/server/internal/triage"
 	"openxdr/server/internal/ueba"
+	"openxdr/server/internal/vtlookup"
 	"openxdr/server/internal/vuln"
 	"openxdr/server/pb"
 )
@@ -174,6 +176,10 @@ func main() {
 	}
 	outboundAllow := &integration.OutboundAllow{DB: client, Locked: os.Getenv("INTEGRATION_WEBHOOK_ALLOW")}
 	intelStore, intelFeeds := startIntel(ctx, db, client, credentialVault, outboundAllow)
+	// 确认风险后写 IOC 的策略与模糊哈希阈值：运行参数在控制台可调
+	intel.ConfirmTTL = func() time.Duration { return params.Days("INTEL_CONFIRM_TTL_DAYS") }
+	intel.ConfirmAIEnabled = func() bool { return params.Bool("INTEL_CONFIRM_AI_ENABLED") }
+	intelStore.FuzzyThreshold = func() int { return params.Int("FUZZY_MATCH_THRESHOLD") }
 
 	rulesPath := getenv("RULES_PATH", "../rules")
 	rulesReload := time.Duration(getenvInt("RULES_RELOAD_SECONDS", 30)) * time.Second
@@ -205,7 +211,8 @@ func main() {
 	closureReviewer := closurereview.NewWithRuntime(client, aiRT, func() string { return conf().Model })
 	closureReviewer.Rules = rules.Rules
 	closureReviewer.Suppress = suppressions
-	startAnalytics(ctx, db, client, rules, suppressions, suppressionReviewer, aiRT, params)
+	closureReviewer.Intel = intelStore
+	startAnalytics(ctx, db, client, rules, suppressions, suppressionReviewer, aiRT, params, intelStore)
 
 	// 研判与资产标注共用一个端点与模型，每次调用按当时的配置，用量按用途分开记
 	llmFor := func(feature string) *triage.LLM { return newLLM(client, conf, feature) }
@@ -217,6 +224,38 @@ func main() {
 	hub.Uninstalled = func(ctx context.Context, cmd *ent.Command) { assetretire.Uninstalled(ctx, client, cmd, time.Now()) }
 	allowlist := isolationAllowlist()
 	triageEngine := startTriage(ctx, db, client, rules, llmFor, aiRT, params)
+	// AI 判恶意后自动写入 IOC（受运行参数开关与 TTL 控制）；改判良性时撤销该事件先前的确认；有变化立即重载情报库
+	triageEngine.OnVerdict = func(vctx context.Context, incidentID uuid.UUID, verdict json.RawMessage) {
+		switch intel.VerdictOf(verdict) {
+		case "malicious":
+			if !intel.ConfirmAIEnabled() {
+				return
+			}
+		case "benign":
+		default:
+			return
+		}
+		cbCtx, cancel := context.WithTimeout(context.WithoutCancel(vctx), 10*time.Second)
+		defer cancel()
+		var changed bool
+		var err error
+		if intel.VerdictOf(verdict) == "malicious" {
+			var n int
+			n, err = intel.ConfirmIncident(cbCtx, client, incidentID, intel.ConfirmOptions{Actor: "ai"})
+			changed = n > 0
+		} else {
+			var n int
+			n, err = intel.RevokeIncident(cbCtx, client, incidentID)
+			changed = n > 0
+		}
+		if err != nil {
+			slog.Warn("AI 结论更新威胁情报失败", "incident", incidentID, "verdict", intel.VerdictOf(verdict), "err", err)
+			return
+		}
+		if changed {
+			intelStore.Reload(cbCtx)
+		}
+	}
 	if skillMgr != nil {
 		triageEngine.GroupPolicy = skillMgr.GroupPolicy
 	}
@@ -344,6 +383,13 @@ func main() {
 		DB: db, Key: func(ctx context.Context) string { return aiConf.Get(ctx).ThreatBookKey },
 		Quota: func() (int, int) { return params.Int("THREATBOOK_PER_MINUTE"), params.Int("THREATBOOK_PER_DAY") },
 	}))
+	routes.Handle("POST /api/intel/vt/lookup", api.VTFileLookup(client, &vtlookup.Service{
+		DB: db, Key: func(ctx context.Context) string { return aiConf.Get(ctx).VTKey },
+		Quota: func() (int, int) { return params.Int("VT_PER_MINUTE"), params.Int("VT_PER_DAY") },
+	}))
+	avRulesAPI := api.AVRules(client)
+	routes.Handle("/api/av/rules", avRulesAPI)
+	routes.Handle("/api/av/rules/", avRulesAPI)
 	routes.Handle("GET /api/ingestion/syslog", api.SyslogStatus(syslogServer))
 	routes.Handle("GET /api/notify/health", api.NotifyHealth(client, notifySettings))
 	routes.Handle("GET /api/audit/chain", api.AuditChain(db, chainKey))
@@ -425,7 +471,7 @@ func main() {
 		routes.Handle(p, api.GateDeception(deceptionStore, http.StatusNotFound, coreHandler))
 	}
 	routes.Handle("/", coreHandler)
-	mux := publicMux(auth.Middleware(client, routes), db, client, registry, enrollSvc, dists, events, webhook.Send, deceptionStore, params)
+	mux := publicMux(auth.Middleware(client, routes), db, client, registry, enrollSvc, dists, events, webhook.Send, deceptionStore, params, intelStore)
 	// 经反向代理时还原客户端地址，登录退避与审计才按真人计
 	trustedProxies, err := realip.Parse(os.Getenv("TRUSTED_PROXIES"))
 	if err != nil {
@@ -558,7 +604,7 @@ func startIntel(ctx context.Context, db *sql.DB, client *ent.Client, vault *host
 
 // startAnalytics 关联、UEBA、外联心跳、保留期清理与自动结案等单活后台任务。
 // 运营参数（窗口、阈值、开关）经 params 读取，控制台改了按新值重建对应的单活任务
-func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, suppressions *suppress.Store, reviewer *suppressreview.Reviewer, aiRT *airuntime.Runtime, params *runparam.Store) {
+func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, suppressions *suppress.Store, reviewer *suppressreview.Reviewer, aiRT *airuntime.Runtime, params *runparam.Store, intelStore *intel.Store) {
 	go cluster.RunLeader(ctx, db, "correlate", params.Reloading([]string{"CORRELATE_WINDOW_MINUTES", "CORRELATE_MAX_GRAPH_NODES", "CORRELATE_RECUR_HOURS", "CORRELATE_RECUR_COARSE"}, func() func(context.Context) {
 		return (&correlate.Engine{
 			DB:            client,
@@ -569,6 +615,7 @@ func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules s
 			MaxGraphNodes: params.Int("CORRELATE_MAX_GRAPH_NODES"),
 			RecurSpan:     params.Hours("CORRELATE_RECUR_HOURS"),
 			RecurCoarse:   params.Bool("CORRELATE_RECUR_COARSE"),
+			Intel:         intelStore,
 		}).Run
 	}))
 
@@ -639,10 +686,13 @@ func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules s
 		if minutes <= 0 {
 			return nil
 		}
-		return (&suppressclose.Closer{DB: client, Store: suppressions, Interval: time.Duration(minutes) * time.Minute}).Run
+		return (&suppressclose.Closer{DB: client, Store: suppressions, Intel: intelStore, Interval: time.Duration(minutes) * time.Minute}).Run
 	}))
 	// 退役资产未结事件兜底结案：补收历史遗留或退役与关联竞态窗口内产生的纯退役资产事件
-	go cluster.RunLeader(ctx, db, "asset-retire-close", (&assetretire.Closer{DB: client, Interval: time.Minute}).Run)
+	assetretire.IntelStatus = intel.ApplyStatus
+	assetretire.OnIntelChanged = func(ctx context.Context) { intelStore.Reload(ctx) }
+	go cluster.RunLeader(ctx, db, "asset-retire-close", (&assetretire.Closer{DB: client, Interval: time.Minute,
+		IntelStatus: intel.ApplyStatus, OnIntelChanged: func(ctx context.Context) { intelStore.Reload(ctx) }}).Run)
 	// 认证失败族事件确定性未得手核验：静默满 ATTEMPT_QUIET_HOURS（默认 6 小时，0 关闭）无同源成功且全属公网来源则按 closed 结案，并归并公网入口加固待办
 	attemptInterval := time.Duration(max(getenvInt("ATTEMPT_CHECK_SECONDS", 120), 10)) * time.Second
 	go cluster.RunLeader(ctx, db, "attempt-outcome", params.Reloading([]string{"ATTEMPT_QUIET_HOURS"}, func() func(context.Context) {
@@ -650,7 +700,8 @@ func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules s
 		if quiet <= 0 {
 			return nil
 		}
-		return (&attemptoutcome.Closer{DB: client, SQL: db, QuietWindow: quiet, Interval: attemptInterval}).Run
+		return (&attemptoutcome.Closer{DB: client, SQL: db, QuietWindow: quiet, Interval: attemptInterval,
+			IntelStatus: intel.ApplyStatus, OnIntelChanged: func(ctx context.Context) { intelStore.Reload(ctx) }}).Run
 	}))
 }
 
@@ -1003,6 +1054,7 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 		EdgeHosts: func() []string {
 			return strings.FieldsFunc(params.Get("CONTAINMENT_EDGE_HOSTS"), func(r rune) bool { return r == ',' || r == ' ' })
 		},
+		FuzzyThreshold: func() int { return params.Int("FUZZY_MATCH_THRESHOLD") },
 	}
 	go cluster.RunLeader(ctx, db, "containment", engine.Run)
 	return engine, store
@@ -1522,7 +1574,7 @@ func registerAIRoutes(ctx context.Context, routes *http.ServeMux, client *ent.Cl
 }
 
 // publicMux 外层路由：指标、健康检查与免登录的接入端点，其余交给需登录的 app。
-func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prometheus.Registry, enrollSvc *enroll.Service, dists enroll.Dists, events eventbus.Bus, notify func(ctx context.Context, title, body, path string) error, deceptionStore *decoy.Store, params *runparam.Store) *http.ServeMux {
+func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prometheus.Registry, enrollSvc *enroll.Service, dists enroll.Dists, events eventbus.Bus, notify func(ctx context.Context, title, body, path string) error, deceptionStore *decoy.Store, params *runparam.Store, intelStore *intel.Store) *http.ServeMux {
 	mux := http.NewServeMux()
 	// 集成 API 的闸门是控制台里由全局管理员启用的集成与签发的 Token，不再另设全局开关；
 	// 游标密钥由 HOST_CREDENTIAL_KEY 派生，没配主密钥时集成 API 返回 503
@@ -1534,7 +1586,7 @@ func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prome
 			os.Exit(1)
 		}
 	}
-	integrationAPI := &integration.Service{DB: client, CursorKey: cursorKey, Notify: notify,
+	integrationAPI := &integration.Service{DB: client, CursorKey: cursorKey, Notify: notify, Intel: intelStore,
 		Flows: func(ctx context.Context, origin flowinput.Origin, event flowinput.Event) error {
 			return events.Publish(ctx, ingest.FlowEnvelope(origin, event))
 		},
@@ -1555,6 +1607,9 @@ func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prome
 		},
 		ConnectorBacklog: func() (uint64, bool) {
 			return eventbus.ConnectorPending(events)
+		},
+		AV: func(ctx context.Context, origin av.Origin, event av.Event) error {
+			return events.Publish(ctx, ingest.AVEnvelope(origin, event))
 		}}
 	mux.Handle("/api/integration/v1/", integrationAPI.Handler())
 	mux.Handle("/metrics", telemetry.Handler(registry))

@@ -23,6 +23,7 @@ import (
 	"openxdr/server/ent/integrationtoken"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/incidentstate"
+	"openxdr/server/internal/intel"
 )
 
 type ticketInput struct {
@@ -184,6 +185,9 @@ func (s *Service) writeTransaction(w http.ResponseWriter, r *http.Request, body 
 	if err = tx.Commit(); readError(w, err) {
 		return
 	}
+	if s.Intel != nil {
+		s.Intel.Reload(r.Context())
+	}
 	JSON(w, status, result)
 }
 func (s *Service) putTicket(w http.ResponseWriter, r *http.Request) {
@@ -272,6 +276,9 @@ func (s *Service) resolve(w http.ResponseWriter, r *http.Request) {
 		}
 		if err = update.Exec(r.Context()); err != nil {
 			return nil, 503, "could not save the status"
+		}
+		if _, err = intel.ApplyStatus(r.Context(), tx.Client(), inc.ID, body.Status, actor); err != nil {
+			return nil, 503, "更新威胁情报失败"
 		}
 		detail, _ := json.Marshal(map[string]string{"externalId": body.ExternalID, "status": body.Status, "note": body.Note, "claimedOperator": body.Operator})
 		if err = audit.Checked(r.Context(), tx.AuditLog.Create(), actor, audit.RemoteAddr(r), "integration_incident_resolved", inc.ID.String(), string(detail)); err != nil {

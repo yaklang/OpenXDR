@@ -59,7 +59,7 @@
 | 延迟沙箱断网执行：`--network none`、`POST /exec` | `server/cmd/sandboxd/main.go:77`、`server/cmd/sandboxd/main.go:306`、`deploy/sandbox/README.md:3` |
 | 归档会话按 TTL 与磁盘软上限 LRU 回收 | `server/internal/janitor/aisessions.go:26` |
 | 研判版本链 `VerdictRevision` 与失败尝试 `TriageRun` 留存 | `server/ent/schema/verdictrevision.go:13`、`server/ent/schema/triagerun.go:11` |
-| 大组任务委派阈值 `TASK_DELEGATION_MIN_ASSETS` 默认 10 | `server/main.go:1188` |
+| 大组任务委派阈值 `TASK_DELEGATION_MIN_ASSETS` 默认 10 | `server/main.go:1240` |
 | agent systemd `LimitMEMLOCK=134217728`（对应生产修复） | `server/internal/enroll/install.sh:91` |
 | `ingestload`：合成标记、速率 1–1000/时长 1–60 秒、截止 +10 秒、ticker 限速 | `server/cmd/ingestload/main.go:163`、`server/cmd/ingestload/main.go:56`、`server/cmd/ingestload/main.go:100`、`server/cmd/ingestload/main.go:121` |
 | SSH 诱饵实验预算与冻结指纹保护 | `validation/ssh-decoy/README.md:43`、`validation/ssh-decoy/README.md:118` |

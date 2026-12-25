@@ -86,7 +86,7 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 
 ### 4.1 接线与调度
 
-- `server/main.go:1481-1489`：注册 `/api/assets/{id}/vulns` 与 `/api/vulns/summary`；当 `VULN_SYNC_HOURS`（默认 24，`getenvInt`）> 0 时构造 `vuln.Syncer{DB, SQL, BaseURL: getenv("VULN_OSV_URL", vuln.DefaultBaseURL), Dir: os.Getenv("VULN_DIR"), Interval: VULN_SYNC_HOURS*time.Hour}`，并以 `cluster.RunLeader(ctx, db, "vuln-sync", syncer.Run)` 单活运行（`server/internal/cluster/leader.go:38`）。
+- `server/main.go:1533-1541`：注册 `/api/assets/{id}/vulns` 与 `/api/vulns/summary`；当 `VULN_SYNC_HOURS`（默认 24，`getenvInt`）> 0 时构造 `vuln.Syncer{DB, SQL, BaseURL: getenv("VULN_OSV_URL", vuln.DefaultBaseURL), Dir: os.Getenv("VULN_DIR"), Interval: VULN_SYNC_HOURS*time.Hour}`，并以 `cluster.RunLeader(ctx, db, "vuln-sync", syncer.Run)` 单活运行（`server/internal/cluster/leader.go:38`）。
 - 环境变量（与 `documentation/deployment.md` 一致）：`VULN_SYNC_HOURS`（默认 `24`，0 关闭）、`VULN_OSV_URL`（默认 `https://osv-vulnerabilities.storage.googleapis.com`，`server/internal/vuln/sync.go:26`）、`VULN_DIR`（空；非空时只读离线目录 `<Debian|Ubuntu>.zip`，不联网）。
 - `Syncer.Run`（`server/internal/vuln/sync.go:69`）启动即同步一次，之后每小时 ticker 检查；`Sync`（`server/internal/vuln/sync.go:106`）用 `needed()`（`server/internal/vuln/sync.go:142`）从 `assets.software` 取 DISTINCT os/version，只同步资产实际用到的生态。`Ecosystem`（`server/internal/vuln/sync.go:29`）只认 `debian→Debian:<version>`、`ubuntu→Ubuntu:<version>`，其余返回空。到期判定 `due`（`server/internal/vuln/sync.go:94`）：从未同步过→是；上次失败→距失败 ≥ 1 小时重试；成功→距上次 ≥ `Interval`。状态存 settings 表键 `vuln_sync`（`server/internal/vuln/sync.go:91`，`LoadStatus`/`saveStatus`，`server/internal/vuln/sync.go:544`），按生态存 `Status{at, records, error}`（`server/internal/vuln/sync.go:85`）。
 - 下载地址 `<BaseURL 去尾斜杠>/<Debian|Ubuntu>/all.zip`（`open`，`server/internal/vuln/sync.go:160`），离线模式读 `<Dir>/<name>.zip`。
@@ -107,7 +107,7 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 
 ### 4.3 解析、拆行与整批替换
 
-- `syncArchive`（`server/internal/vuln/sync.go:457`）：zip 中只读 `.json` 条目；声明体积超过 8 MiB 的条目直接跳过（`maxOSVEntryBytes`，`server/internal/vuln/sync.go:472`、`:475-477`），解压后超过 8 MiB 或内容不是合法 JSON 视为压缩包损坏并失败；字段格式与预期不符（`json.Unmarshal` 失败）的单条公告跳过，不影响整批（`server/internal/vuln/sync.go:495`）。
+- `syncArchive`（`server/internal/vuln/sync.go:457`）：zip 中只读 `.json` 条目；声明体积超过 8 MiB 的条目直接跳过（`maxOSVEntryBytes`，`server/internal/vuln/sync.go:472`、:475-477），解压后超过 8 MiB 或内容不是合法 JSON 视为压缩包损坏并失败；字段格式与预期不符（`json.Unmarshal` 失败）的单条公告跳过，不影响整批（`server/internal/vuln/sync.go:495`）。
 - `rows`（`server/internal/vuln/sync.go:398`）：跳过 `withdrawn` 非空的撤回公告；从 `severity` 中取合法 CVSS v3 向量中最高分（`CVSSv3`）；摘要取 `summary` 否则 `details`，截 500 rune；遍历 `affected`，经 `osvEcosystem`（`server/internal/vuln/sync.go:47`）归类：`Debian:<ver>` 原样，`Ubuntu:<ver>[:LTS…]` 归为 `Ubuntu:<ver>` 且 `parts[1] != "Pro"`（Pro/FIPS 是另一套包）；只取 `ranges[].type == "ECOSYSTEM"`，按 `introduced`/`fixed` 事件成对切成 `VulnRange`；每行只引用独立复制的 `published`，避免整条公告常驻内存（`server/internal/vuln/sync.go:416`）。
 - `replace`（`server/internal/vuln/sync.go:508`）：单事务内 `DELETE FROM vuln_records WHERE ecosystem=$1` 后按每批 500 条多值 INSERT 写入（`server/internal/vuln/sync.go:519`）；失败回滚、保留旧数据，`Status` 记 `Error` 与旧 `Records`（`server/internal/vuln/sync.go:128`），界面据此提示，一小时后重试。
 
@@ -144,7 +144,7 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 
 - `vulnReportOf`（`server/internal/api/vulns.go:33`）读 `assets.software` 与 `assets.listening`，调 `vuln.Match`，并附上 `vuln.LoadStatus(...)[ecosystem]`。
 - summary 的 `high` 统计 `fixable` 中 `MaxScore >= 7` 的包数（`server/internal/api/vulns.go:127`）；`exposedPackages` 把同一源码包在 fixable/unfixed 两边的暴露命中合并成一条（`server/internal/api/vulns.go:110-124`），`FixedIn` 取非空优先；`exposed` 为合并后条数。前端 `AttackSurfacePage` 用 `exposedPackages[].binaries.includes(e.package)` 把暴露服务行对上漏洞数与最高分（`web/src/pages/AttackSurfacePage.tsx:63`、`web/src/pages/AttackSurfacePage.tsx:160`）。
-- Web：`AssetDetailPage` 的 `vulns` 标签渲染 `AssetVulns`（`web/src/pages/AssetDetailPage.tsx:617`、`web/src/components/AssetVulns.tsx:16`）：`ScoreTag` 9/7/4 分档着色（`web/src/components/AssetVulns.tsx:9`），分「可升级修复」与折叠的「官方待发布补丁」两表，源码包行可展开看每条公告（ID 链 `https://osv.dev/vulnerability/<id>`、别名、分数、修复版本、摘要）；顶部显示生态/包数/清单时间/同步时间，未同步或同步异常给出提示（`web/src/components/AssetVulns.tsx:58-61`）。API 类型见 `web/src/api.ts:2341`。
+- Web：`AssetDetailPage` 的 `vulns` 标签渲染 `AssetVulns`（`web/src/pages/AssetDetailPage.tsx:617`、`web/src/components/AssetVulns.tsx:16`）：`ScoreTag` 9/7/4 分档着色（`web/src/components/AssetVulns.tsx:9`），分「可升级修复」与折叠的「官方待发布补丁」两表，源码包行可展开看每条公告（ID 链 `https://osv.dev/vulnerability/<id>`、别名、分数、修复版本、摘要）；顶部显示生态/包数/清单时间/同步时间，未同步或同步异常给出提示（`web/src/components/AssetVulns.tsx:58-61`）。API 类型见 `web/src/api.ts:2347`。
 
 ## 7. 已知限制与边界
 
@@ -175,6 +175,6 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 | `server/internal/assetmap/engine.go` | 事件游标消费与 `assets.software`/`software_at` 物化（`server/internal/assetmap/engine.go:260`） |
 | `server/internal/assetmap/surface.go` | 攻击面 `ExposedService.Package` 与暴露服务装配（`server/internal/assetmap/surface.go:199`） |
 | `server/internal/api/vulns.go` | REST 接口 `Vulns`、`vulnReportOf`、summary 合并逻辑 |
-| `server/main.go` | 路由注册与 `vuln.Syncer` + `RunLeader("vuln-sync")` 接线（`server/main.go:1481-1489`） |
+| `server/main.go` | 路由注册与 `vuln.Syncer` + `RunLeader("vuln-sync")` 接线（`server/main.go:1533-1541`） |
 | `server/ent/schema/asset.go` | `software`、`software_at`、`listening` 字段 |
 | `web/src/components/AssetVulns.tsx`、`web/src/pages/AssetDetailPage.tsx`、`web/src/pages/AttackSurfacePage.tsx`、`web/src/api.ts` | 资产漏洞标签、攻击面漏洞列与 API 类型 |

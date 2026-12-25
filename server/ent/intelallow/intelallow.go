@@ -76,6 +76,8 @@ type Kind string
 const (
 	KindIP     Kind = "ip"
 	KindDomain Kind = "domain"
+	KindHash   Kind = "hash"
+	KindFuzzy  Kind = "fuzzy"
 )
 
 func (k Kind) String() string {
@@ -85,7 +87,7 @@ func (k Kind) String() string {
 // KindValidator is a validator for the "kind" field enum values. It is called by the builders before save.
 func KindValidator(k Kind) error {
 	switch k {
-	case KindIP, KindDomain:
+	case KindIP, KindDomain, KindHash, KindFuzzy:
 		return nil
 	default:
 		return fmt.Errorf("intelallow: invalid enum value for kind field: %q", k)

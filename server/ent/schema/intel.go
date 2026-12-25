@@ -20,7 +20,7 @@ func (Intel) Fields() []ent.Field {
 	return []ent.Field{
 		field.UUID("id", uuid.UUID{}).Default(newV7),
 		field.Time("created_at").Default(time.Now),
-		field.Enum("kind").Values("ip", "domain", "hash"),
+		field.Enum("kind").Values("ip", "domain", "hash", "fuzzy"),
 		field.String("value"),
 		field.String("source").Default("manual"),
 		field.Int16("severity").Default(4),

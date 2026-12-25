@@ -32,8 +32,8 @@ func toIntelAllowRow(r *ent.IntelAllow) intelAllowRow {
 	}
 }
 
-// mapIntelAllow 情报白名单：不论哪个情报源列了这些 IP、网段、域名都不出情报告警。
-// 写删与情报同为全局 admin（auth 按 /api/intel/ 前缀），每条必须写原因，增删落审计
+// mapIntelAllow 情报白名单：不论哪个情报源列了这些 IP、网段、域名、文件哈希或 TLSH 模糊哈希都不出情报告警。
+// 精确哈希与 TLSH 模糊哈希（按相似度阈值）同样放行；写删与情报同为全局 admin（auth 按 /api/intel/ 前缀），每条必须写原因，增删落审计
 func mapIntelAllow(api *http.ServeMux, db *ent.Client, store *intel.Store) {
 	api.HandleFunc("GET /api/intel/allowlist", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := db.IntelAllow.Query().Order(ent.Desc(intelallow.FieldCreatedAt)).All(r.Context())

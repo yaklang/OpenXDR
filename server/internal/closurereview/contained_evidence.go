@@ -18,6 +18,7 @@ import (
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/incidentstate"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/suppress"
 )
 
@@ -265,6 +266,9 @@ func reopenContainedAt(ctx context.Context, tx *ent.Tx, now time.Time) error {
 		}
 		if n != 1 {
 			continue
+		}
+		if _, err = intel.ApplyStatus(ctx, tx.Client(), inc.ID, "open", Actor); err != nil {
+			return err
 		}
 		if err = audit.Checked(ctx, tx.AuditLog.Create(), Actor, "server", "incident_contained_reopened", inc.ID.String(), "遏制结案后出现新增告警或实体证据，重新调查"); err != nil {
 			return err

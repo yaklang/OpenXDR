@@ -25,6 +25,7 @@ import (
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/incidentstate"
 	"openxdr/server/internal/incidentwork"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/review"
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/suppress"
@@ -37,8 +38,10 @@ const Source = "suppression"
 const perSuppression = 200
 
 type Closer struct {
-	DB       *ent.Client
-	Store    *suppress.Store
+	DB    *ent.Client
+	Store *suppress.Store
+	// Intel 抑制回头结案按 false_positive 撤销该事件的 IOC 确认；为空时只改状态
+	Intel    *intel.Store
 	Interval time.Duration
 }
 
@@ -168,6 +171,9 @@ func (c *Closer) close(ctx context.Context, inc *ent.Incident, now time.Time) (b
 	if err != nil || n != 1 {
 		return false, err
 	}
+	if _, err = intel.ApplyStatus(ctx, tx.Client(), inc.ID, "false_positive", review.ClosedBy); err != nil {
+		return false, err
+	}
 	done, err := tx.Incident.Get(ctx, inc.ID)
 	if err == nil {
 		err = incidentwork.Refresh(ctx, tx.Client(), done, now)
@@ -181,5 +187,11 @@ func (c *Closer) close(ctx context.Context, inc *ent.Incident, now time.Time) (b
 	if err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	if c.Intel != nil {
+		c.Intel.Reload(ctx)
+	}
+	return true, nil
 }

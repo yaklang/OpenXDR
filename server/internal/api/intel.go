@@ -209,9 +209,17 @@ func mapIntel(api *http.ServeMux, db *ent.Client, store *intel.Store) {
 				continue
 			}
 			kind, value := detectKind(rawVal)
-			if kind == "ip" {
+			switch kind {
+			case "ip":
 				norm, ok := validIntelIP(value)
 				if !ok {
+					skipped++
+					continue
+				}
+				value = norm
+			case "fuzzy":
+				norm, err := intel.NormalizeTLSH(value)
+				if err != nil {
 					skipped++
 					continue
 				}
@@ -369,14 +377,22 @@ func mapIntel(api *http.ServeMux, db *ent.Client, store *intel.Store) {
 		if body.Kind != "" {
 			kind = body.Kind
 		}
-		if kind != "ip" && kind != "domain" && kind != "hash" {
-			http.Error(w, "kind 只能是 ip / domain / hash", http.StatusBadRequest)
+		if kind != "ip" && kind != "domain" && kind != "hash" && kind != "fuzzy" {
+			http.Error(w, "kind 只能是 ip / domain / hash / fuzzy", http.StatusBadRequest)
 			return
 		}
 		if kind == "ip" {
 			norm, ok := validIntelIP(value)
 			if !ok {
 				http.Error(w, "IP 地址无效或属于私网/保留地址", http.StatusBadRequest)
+				return
+			}
+			value = norm
+		}
+		if kind == "fuzzy" {
+			norm, err := intel.NormalizeTLSH(value)
+			if err != nil {
+				http.Error(w, "fuzzy 必须是 70 位十六进制 TLSH（可带 T1 前缀）", http.StatusBadRequest)
 				return
 			}
 			value = norm
@@ -433,15 +449,19 @@ func mapIntel(api *http.ServeMux, db *ent.Client, store *intel.Store) {
 	})
 }
 
-// detectKind 按取值形态识别 IOC 类型：IP 字面量 / 十六进制哈希（MD5、SHA-1、SHA-256）/
-// 其余当域名。域名与哈希统一小写，与匹配侧的归一化保持一致。
+// detectKind 按取值形态识别 IOC 类型：IP 字面量 / 十六进制精确哈希（MD5、SHA-1、SHA-256）/
+// 70 位 TLSH 模糊哈希（可带 T1 前缀，归一化为 70 位小写）/ 其余当域名。
+// 域名与哈希统一小写，与匹配侧的归一化保持一致。
 func detectKind(v string) (string, string) {
 	if _, err := netip.ParseAddr(v); err == nil {
 		return "ip", v
 	}
-	lower := strings.ToLower(v)
+	lower := strings.ToLower(strings.TrimSpace(v))
 	if l := len(lower); (l == 32 || l == 40 || l == 64) && isHex(lower) {
 		return "hash", lower
+	}
+	if norm, err := intel.NormalizeTLSH(lower); err == nil {
+		return "fuzzy", norm
 	}
 	return "domain", strings.TrimSuffix(lower, ".")
 }

@@ -16,6 +16,9 @@ func TestDetectKind(t *testing.T) {
 		{"DA39A3EE5E6B4B0D3255BFEF95601890AFD80709", "hash", "da39a3ee5e6b4b0d3255bfef95601890afd80709"},
 		{"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "hash",
 			"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+		// TLSH 70 位十六进制（可带 T1 前缀）自动识别为 fuzzy，统一小写去前缀
+		{"T1" + strings.Repeat("AB", 35), "fuzzy", strings.Repeat("ab", 35)},
+		{strings.Repeat("CD", 35), "fuzzy", strings.Repeat("cd", 35)},
 		// 长度对但含非十六进制字符，是域名不是哈希
 		{"this-is-a-32-char-long-hostname!", "domain", "this-is-a-32-char-long-hostname!"},
 	}

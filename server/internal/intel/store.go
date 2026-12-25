@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/glaslos/tlsh"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -51,16 +52,37 @@ type allowNet struct {
 	entry
 }
 
+// fuzzyAllow 白名单里的 TLSH 模糊哈希：与事件 TLSH 距离在阈值内即放行
+type fuzzyAllow struct {
+	hash *tlsh.TLSH
+	entry
+}
+
+// fuzzyEntry IOC 库里的 TLSH 模糊哈希，与事件 TLSH 比相似度
+type fuzzyEntry struct {
+	value string
+	hash  *tlsh.TLSH
+	entry
+}
+
+// DefaultFuzzyThreshold TLSH 距离阈值默认值（越小越相似）
+const DefaultFuzzyThreshold = 30
+
 type Store struct {
 	db       *ent.Client
 	reload   time.Duration
 	mu       sync.RWMutex
 	byKey    map[string]entry // kind + ":" + value
 	counters map[uuid.UUID]*counter
-	// 情报白名单：网段与域名（含子域）；挡掉的命中单独计数，回写到白名单条目上
+	// 情报白名单：网段、域名（含子域）、精确哈希与 TLSH 模糊哈希；挡掉的命中单独计数，回写到白名单条目上
 	allowNets     []allowNet
 	allowDomains  map[string]entry
+	allowHashes   map[string]entry
+	allowFuzzy    []fuzzyAllow
 	allowCounters map[uuid.UUID]*counter
+	// 模糊哈希 IOC 与相似度阈值；FuzzyThreshold 为 nil 时用 DefaultFuzzyThreshold
+	fuzzy          []fuzzyEntry
+	FuzzyThreshold func() int
 }
 
 type counter struct {
@@ -75,6 +97,7 @@ func New(db *ent.Client, reload time.Duration) *Store {
 		byKey:         map[string]entry{},
 		counters:      map[uuid.UUID]*counter{},
 		allowDomains:  map[string]entry{},
+		allowHashes:   map[string]entry{},
 		allowCounters: map[uuid.UUID]*counter{},
 	}
 }
@@ -111,32 +134,55 @@ func (s *Store) Reload(ctx context.Context) {
 	}
 	var nets []allowNet
 	domains := map[string]entry{}
+	hashes := map[string]entry{}
+	var fuzzyAllows []fuzzyAllow
 	for _, a := range allows {
 		e := entry{id: a.ID, expires: a.ExpiresAt}
-		if a.Kind == intelallow.KindDomain {
+		switch a.Kind {
+		case intelallow.KindDomain:
 			domains[a.Value] = e
-		} else if p, err := netip.ParsePrefix(a.Value); err == nil {
-			nets = append(nets, allowNet{p, e})
+		case intelallow.KindHash:
+			hashes[strings.ToLower(a.Value)] = e
+		case intelallow.KindFuzzy:
+			if h, err := tlsh.ParseStringToTlsh(a.Value); err == nil {
+				fuzzyAllows = append(fuzzyAllows, fuzzyAllow{h, e})
+			} else {
+				slog.Warn("忽略无法解析的模糊哈希白名单", "id", a.ID, "err", err)
+			}
+		default:
+			if p, err := netip.ParsePrefix(a.Value); err == nil {
+				nets = append(nets, allowNet{p, e})
+			}
 		}
 	}
 	index := make(map[string]entry, len(rows))
+	var fuzzies []fuzzyEntry
 	for _, r := range rows {
-		index[string(r.Kind)+":"+strings.ToLower(r.Value)] = entry{
+		key := string(r.Kind) + ":" + strings.ToLower(r.Value)
+		index[key] = entry{
 			id:       r.ID,
 			severity: r.Severity,
 			expires:  r.ExpiresAt,
 		}
+		if r.Kind == "fuzzy" {
+			if h, err := tlsh.ParseStringToTlsh(strings.ToLower(r.Value)); err == nil {
+				fuzzies = append(fuzzies, fuzzyEntry{value: r.Value, hash: h, entry: index[key]})
+			} else {
+				slog.Warn("忽略无法解析的模糊哈希情报", "id", r.ID, "err", err)
+			}
+		}
 	}
 	s.mu.Lock()
 	s.byKey = index
-	s.allowNets, s.allowDomains = nets, domains
+	s.allowNets, s.allowDomains, s.allowHashes, s.allowFuzzy = nets, domains, hashes, fuzzyAllows
+	s.fuzzy = fuzzies
 	s.mu.Unlock()
 }
 
 // Match 把事件体里的候选值与情报库碰撞。同一事件里重复出现的值只算一次命中。
 func (s *Store) Match(raw map[string]any, now time.Time) []Hit {
 	s.mu.RLock()
-	empty := len(s.byKey) == 0
+	empty := len(s.byKey) == 0 && len(s.fuzzy) == 0
 	s.mu.RUnlock()
 	if empty {
 		return nil
@@ -181,9 +227,69 @@ func (s *Store) Match(raw map[string]any, now time.Time) []Hit {
 		}
 	}
 	for _, v := range c.hashes {
-		try("hash", v, uuid.Nil)
+		try("hash", v, s.allowedHash(v, now))
+	}
+	// 模糊哈希：同一事件同一 IOC 只报一次；白名单阈值内放行同样计数不出告警
+	threshold := s.fuzzyThreshold()
+	seenFuzzy := map[uuid.UUID]bool{}
+	for _, v := range c.fuzzies {
+		ev, err := tlsh.ParseStringToTlsh(v)
+		if err != nil {
+			continue
+		}
+		s.mu.RLock()
+		var matched []fuzzyEntry
+		for _, f := range s.fuzzy {
+			if f.expired(now) {
+				continue
+			}
+			if ev.Diff(f.hash) <= threshold {
+				matched = append(matched, f)
+			}
+		}
+		allow := uuid.Nil
+		for _, f := range s.allowFuzzy {
+			if !f.expired(now) && ev.Diff(f.hash) <= threshold {
+				allow = f.id
+				break
+			}
+		}
+		s.mu.RUnlock()
+		if len(matched) == 0 {
+			continue
+		}
+		if allow != uuid.Nil {
+			// 只有确实撞上未过期 fuzzy IOC 才计白名单命中
+			s.bump(s.allowCounters, allow, now)
+			continue
+		}
+		for _, f := range matched {
+			if seenFuzzy[f.id] {
+				continue
+			}
+			seenFuzzy[f.id] = true
+			s.bump(s.counters, f.id, now)
+			hits = append(hits, Hit{RuleID: "intel:fuzzy:" + f.value, Severity: f.severity})
+		}
 	}
 	return hits
+}
+
+func (s *Store) fuzzyThreshold() int {
+	if s.FuzzyThreshold != nil {
+		return s.FuzzyThreshold()
+	}
+	return DefaultFuzzyThreshold
+}
+
+// allowedHash 精确哈希是否在白名单里（未到期）
+func (s *Store) allowedHash(v string, now time.Time) uuid.UUID {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if e, ok := s.allowHashes[strings.ToLower(v)]; ok && !e.expired(now) {
+		return e.id
+	}
+	return uuid.Nil
 }
 
 func (e entry) expired(now time.Time) bool { return e.expires != nil && now.After(*e.expires) }
@@ -267,10 +373,19 @@ func (s *Store) flush(ctx context.Context) {
 	}
 }
 
-// ParseAllow 规范化白名单取值：IP 与网段存成网段（单个地址 /32、/128），域名小写、去尾点和开头的 *.。
+// ParseAllow 规范化白名单取值：IP 与网段存成网段（单个地址 /32、/128），域名小写、去尾点和开头的 *.，
+// 文件哈希统一小写，TLSH 模糊哈希统一 70 位小写不带 T1。
 // 放得太宽等于关掉整类情报，拒绝：IPv4 网段短于 /8、IPv6 短于 /16、只有一级的域名。
 func ParseAllow(raw string) (kind, value string, err error) {
 	v := strings.TrimSpace(raw)
+	// 先认精确哈希与 TLSH，再走 IP / 域名
+	lower := strings.ToLower(v)
+	if isHexString(lower) && (len(lower) == 32 || len(lower) == 40 || len(lower) == 64) {
+		return "hash", lower, nil
+	}
+	if t, terr := NormalizeTLSH(v); terr == nil {
+		return "fuzzy", t, nil
+	}
 	if p, perr := netip.ParsePrefix(v); perr == nil {
 		least := 16
 		if p.Addr().Is4() {
@@ -287,7 +402,7 @@ func ParseAllow(raw string) (kind, value string, err error) {
 	}
 	d := strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(v), "."), "*.")
 	if len(d) > 253 || !strings.Contains(d, ".") || strings.Trim(d, "abcdefghijklmnopqrstuvwxyz0123456789-.") != "" || strings.Contains(d, "..") || strings.HasPrefix(d, ".") {
-		return "", "", errors.New("只接受 IP、网段（CIDR）或至少两级的域名")
+		return "", "", errors.New("只接受 IP、网段（CIDR）、域名、文件哈希或 TLSH 模糊哈希")
 	}
 	return "domain", d, nil
 }
@@ -297,6 +412,7 @@ type collector struct {
 	ips     []string
 	domains []string
 	hashes  []string
+	fuzzies []string
 }
 
 func (c *collector) walk(key string, v any) {
@@ -322,6 +438,10 @@ func (c *collector) walk(key string, v any) {
 			c.domains = append(c.domains, strings.ToLower(strings.TrimSuffix(val, ".")))
 		case "sha256", "sha1", "md5", "hashes", "hash", "ja3_hash", "ja3s_hash":
 			c.hashes = append(c.hashes, strings.ToLower(val))
+		case "tlsh":
+			if t, err := NormalizeTLSH(val); err == nil {
+				c.fuzzies = append(c.fuzzies, t)
+			}
 		}
 	}
 }
@@ -334,4 +454,28 @@ func canonicalIP(v string) string {
 		return v
 	}
 	return addr.Unmap().String()
+}
+
+// NormalizeTLSH 接受 70 位十六进制或带 T1 前缀的 TLSH，统一为 70 位小写、不带 T1。
+func NormalizeTLSH(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(v, "t1") && len(v) == 72 {
+		v = v[2:]
+	}
+	if len(v) != 70 || !isHexString(v) {
+		return "", errors.New("TLSH 必须是 70 位十六进制")
+	}
+	return v, nil
+}
+
+func isHexString(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
