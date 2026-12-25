@@ -381,7 +381,9 @@ async fn kill_scanner(child: &mut Child, pgid: Option<u32>) {
 mod tests {
     use super::*;
     use crate::pb::Command;
+    #[cfg(unix)]
     use sha2::Digest;
+    #[cfg(unix)]
     use std::io::Write;
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -416,6 +418,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn report(outcome: &Outcome) -> serde_json::Value {
         serde_json::from_str(&outcome.output.stdout).unwrap()
     }
