@@ -1054,7 +1054,6 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 		EdgeHosts: func() []string {
 			return strings.FieldsFunc(params.Get("CONTAINMENT_EDGE_HOSTS"), func(r rune) bool { return r == ',' || r == ' ' })
 		},
-		FuzzyThreshold: func() int { return params.Int("FUZZY_MATCH_THRESHOLD") },
 	}
 	go cluster.RunLeader(ctx, db, "containment", engine.Run)
 	return engine, store

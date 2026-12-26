@@ -63,7 +63,7 @@ func verdictOf(raw json.RawMessage) string {
 
 // externalRule 外部产品自己的检测：规则目录里没有标题，用告警带来的
 func externalRule(id string) bool {
-	return strings.HasPrefix(id, "suricata:") || strings.HasPrefix(id, connector.RulePrefix)
+	return strings.HasPrefix(id, "suricata:") || strings.HasPrefix(id, connector.RulePrefix) || strings.HasPrefix(id, "av:")
 }
 
 // listIncidentGroups 待复核 / 未结案事件按规则 + 主机归并

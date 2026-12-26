@@ -320,7 +320,7 @@ func (s *Service) avEvents(w http.ResponseWriter, r *http.Request) {
 		Error(w, 503, "unavailable", "扫描结论接入暂不可用")
 		return
 	}
-	origin := av.Origin{Observer: p.Integration.ID.String(), GroupID: p.Groups[0]}
+	origin := av.Origin{IntegrationID: p.Integration.ID, Observer: p.Integration.ID.String(), GroupID: p.Groups[0]}
 	av.Accept(w, r, origin, s.AV, func(status int, message string) {
 		code := map[int]string{400: "invalid_argument", 413: "payload_too_large"}[status]
 		Error(w, status, cmp.Or(code, "unavailable"), message)

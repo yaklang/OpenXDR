@@ -52,7 +52,7 @@ func TestAVEventsEndpoint(t *testing.T) {
 			t.Fatalf("第 %d 条写入失败: %d", n, code)
 		}
 	}
-	if len(got) != 50 || got[0].GroupID != g.ID || got[0].Observer != i.ID.String() || got[0].Received.IsZero() {
+	if len(got) != 50 || got[0].GroupID != g.ID || got[0].Observer != i.ID.String() || got[0].IntegrationID != i.ID || got[0].Received.IsZero() {
 		t.Fatalf("来源不是集成本身: %+v", got[0])
 	}
 	if gotEvents[0].RuleID() != "av:clamav:eicar" || gotEvents[0].File.SHA256 != strings.Repeat("a", 64) {

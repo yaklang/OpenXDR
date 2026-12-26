@@ -12,13 +12,13 @@ OpenXDR 接收外部 Suricata 已产生的 EVE `alert` 事件，经独立集成 
 | 认证 | `Authorization: Bearer oxi_...` 集成 Token，需 `suricata:write`（`server/internal/integration/service.go:181-253`） |
 | 报文 | 每次一个完整 JSON 对象（单条 EVE `alert`），上限 256 KiB（`server/internal/suricata/http.go:11-20`） |
 | 事件 | `source=suricata`、`class_uid=2004`；规则 ID `suricata:<gid>:<sid>`（`server/internal/ingest/suricata.go:30`、`server/internal/suricata/eve.go:120`） |
-| 平台闸门 | 控制台启用集成并签发有效 Token；未配 `HOST_CREDENTIAL_KEY` 时整个集成 API 返回 503（`server/internal/integration/service.go:177-180`、`server/main.go:1583-1590`） |
+| 平台闸门 | 控制台启用集成并签发有效 Token；未配 `HOST_CREDENTIAL_KEY` 时整个集成 API 返回 503（`server/internal/integration/service.go:177-180`、`server/main.go:1582-1589`） |
 | 异步语义 | 202 仅表示已进入持久事件队列，不表示已落库、已出告警或已完成研判（`server/internal/suricata/http.go:27-32`） |
 | 不做什么 | 不执行/同步 Suricata 规则；只收 `event_type=alert`（DNS、HTTP、flow 等独立事件不导入，避免与 sensor 重复）；不据单条签名直接阻断（`server/internal/suricata/eve.go:60-62`） |
 
 ## 2. 配置
 
-接入走[外部系统集成 API](../deployment.md#外部系统集成-api)，没有 Suricata 专属环境变量。前提是已配置 `HOST_CREDENTIAL_KEY`（base64 编码 32 字节密钥，`server/internal/hostimport/vault.go:51-57`）；`publicMux` 用它经 HKDF 派生游标密钥 `openxdr/integration-cursor/v1`，密钥格式无效则启动即退出，未配置则集成 API 返回 503（`server/main.go:1583-1616`、`server/internal/hostimport/vault.go:42-49`）。
+接入走[外部系统集成 API](../deployment.md#外部系统集成-api)，没有 Suricata 专属环境变量。前提是已配置 `HOST_CREDENTIAL_KEY`（base64 编码 32 字节密钥，`server/internal/hostimport/vault.go:51-57`）；`publicMux` 用它经 HKDF 派生游标密钥 `openxdr/integration-cursor/v1`，密钥格式无效则启动即退出，未配置则集成 API 返回 503（`server/main.go:1582-1615`、`server/internal/hostimport/vault.go:42-49`）。
 
 1. 全局管理员在控制台「系统集成」创建并启用集成（`/api/system-integrations`，仅 `admin` 可管理，`server/internal/api/integrations.go:385-395`）。
 2. scopes 勾选「Suricata 告警写入」（`suricata:write`），授权组**恰好一个**；保存时含 `suricata:write`、`flows:write`、`events:write` 或 `av:write` 而组数不为 1 直接 400（`server/internal/api/integrations.go:190-193`）。运行时授权组数不为 1 也回 403（`server/internal/integration/service.go:297-299`）。
@@ -55,7 +55,7 @@ Suricata EVE alert
                   └─ Sigma/情报 + 外部命中 → 抑制 → 去重 upsertAlert → 关联 → 研判
 ```
 
-- 回调在 `publicMux` 装配：`integrationAPI.Suricata` 直接 `events.Publish(ctx, ingest.SuricataEnvelope(origin, event))`（`server/main.go:1591-1615`），成功才回 202；队列发布失败回 503（`server/internal/suricata/http.go:27-31`）。
+- 回调在 `publicMux` 装配：`integrationAPI.Suricata` 直接 `events.Publish(ctx, ingest.SuricataEnvelope(origin, event))`（`server/main.go:1590-1614`），成功才回 202；队列发布失败回 503（`server/internal/suricata/http.go:27-31`）。
 - `Origin` 只由服务端设置（`Observer`=集成 ID、`GroupID`=唯一授权组、`Received`=Accept 时刻 UTC），EVE 报文内的同名身份字段、`asset_id`、进程 GUID、平台指令标记一律不采信（`server/internal/suricata/eve.go:18-24`、`server/internal/ingest/suricata.go:17-27`）。
 - 信封 `Envelope` 新增 `Suricata *Origin` 字段；`source=suricata` 必须携带完整来源（GroupID 非空、Observer 非空、Received 非零），非 Suricata 事件不得携带（`server/internal/ingest/envelope.go:37`、:51-56）。
 - `SuricataEnvelope`（`server/internal/ingest/suricata.go:19-34`）：
@@ -111,7 +111,7 @@ EVE 校验与映射集中在 `suricata.Parse`（`server/internal/suricata/eve.go
 
 - **事件幂等**：`INSERT INTO events ... ON CONFLICT DO NOTHING`，主键 `(id, ts)`（`server/internal/ingest/processor.go:256-267`）；已存在则 `stored=false`、不出告警。事件 ID 来自来源组、集成 ID 与规范化 EVE（键序/空白不影响）；不同集成或不同组 ID 不同。冷归档后迟到重传先由 `archivedBefore` 判重（`server/internal/ingest/processor.go:251-253`）。
 - **队列重试**：JetStream 发布只对能证明未入队的错误重试（`server/internal/eventbus/bus.go:312-408`）；超时等「可能已入队」错误交给来源重传，由稳定 ID 与 `Nats-Msg-Id` 兜底（`server/internal/eventbus/bus.go:315-317`）。连接超时可能已接收，客户端原样重传即可。
-- **告警去重**：指纹 `ruleID|PartitionKey|FingerprintSuffix`（`server/internal/ingest/processor.go:531-555`）：
+- **告警去重**：指纹 `ruleID|PartitionKey|FingerprintSuffix`（`server/internal/ingest/processor.go:534-558`）：
   - 已归属：`suricata:<gid>:<sid>|<assetID>|<group>|<observer>|<src>><dst>`；东西向两端 `PartitionKey` 不同，各一条告警。
   - 未归属：`suricata:<gid>:<sid>|suricata|<group>|<observer>|<attacker>|<group>|<observer>|<src>><dst>`。
   - 端口不参与指纹：同一签名在同一地址对上的重复命中（换源端口）在窗口内累计到一条告警的 `count/last_ts`（测试 `server/internal/ingest/suricata_integration_test.go:152-178`）；不同目的地址产生不同告警，由关联按 scope 合并。

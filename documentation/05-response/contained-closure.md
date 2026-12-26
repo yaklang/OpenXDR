@@ -58,7 +58,7 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 |---|---|---|
 | 告警数量 | 1–20 条；0 条或 >20 条拒绝 | `server/internal/closurereview/contained.go:87` |
 | 告警时间 | 每条告警 `ts` 与 `last_ts` 都不晚于 `triaged_at`；否则视为研判后新告警 | `server/internal/closurereview/contained.go:93` |
-| 外部内容 | 事件含第三方连接器告警、或结论带 `external_evidence` 时，在进入本分支之前就转人工 | `server/internal/closurereview/review.go:475-486` |
+| 外部内容 | 事件含带 `integration_id` 的告警（第三方连接器或 AV 扫描集成）、或结论带 `external_evidence` 时，在进入本分支之前就转人工 | `server/internal/closurereview/review.go:475-486` |
 | 告警归属 | 每条告警须有资产与原始事件 ID；告警资产不得为 core | `server/internal/closurereview/contained.go:93-98` |
 | 处置覆盖 | 查询 `incident_id=inc.ID` 或 `alert_id IN 本事件告警` 的全部 `containments`；每条告警都必须被至少一条处置覆盖；处置若带 `incident_id` 必须等于本事件 | `server/internal/closurereview/contained.go:102`、`server/internal/closurereview/contained.go:109-111`、`server/internal/closurereview/contained.go:153-163` |
 | 处置状态 | 只接受 `active` / `executed` / `expired` / `lifted`；`active` 还须 `expires_at > now` | `server/internal/closurereview/contained.go:112-117`、`server/ent/schema/containment.go:38-42` |
@@ -124,7 +124,7 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 ## 3. 已遏制威胁结案：处置租约独立与"只遏制不恢复"
 
 - **不解除、不续期租约**：结案只更新事件，不改 `containments`；`active` 处置须在结案时仍有效（`expires_at > now`），`executed` / `expired` / `lifted` 均可接受（`server/internal/closurereview/contained.go:112-117`）。集成测试断言四种成功状态结案前后不变（`server/internal/closurereview/contained_integration_test.go:150-165`）。
-- **租约自身由自主响应引擎维护**：到期由 `containment.Engine` 复核续期或解除（`server/internal/containment/review.go:93`、`server/internal/containment/containment.go:946-952`），与结案互不依赖。
+- **租约自身由自主响应引擎维护**：到期由 `containment.Engine` 复核续期或解除（`server/internal/containment/review.go:93`、`server/internal/containment/containment.go:976-982`），与结案互不依赖。
 - **不宣称整体恢复**：`containedPrompt` 明确只判断"威胁是否已被完整遏制"，不得宣称整体恢复或清除持久化（`server/internal/closurereview/contained.go:20`）。整体恢复 `closed` 路径（`verified_remediation_recovered`）仍保持保守，见 `server/internal/closurereview/README.md:42-51`。
 - **原有安全闸门不变**：响应开关、指令签名、隔离放行清单、命令审批均未因结案路径改变（`server/internal/closurereview/README.md:53-61` 所列边界；响应侧细节见 [自主响应与响应处置](autonomous-response.md)）。
 
@@ -197,7 +197,7 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 - **重开窗口 7 天**：`ReopenContained` 只扫描最近 7 天内 `ai_review` 结案的事件（`server/internal/closurereview/contained_evidence.go:26`、`server/internal/closurereview/contained_evidence.go:201-206`）；超过窗口的历史事件不再由该扫描重开。
 - **实体无法识别即拒绝**：锚点事件缺少 GUID/连接/原文实体字段时 `quietEvidence` 返回 false（`server/internal/closurereview/contained_evidence.go:181-184`），宁可保留事件。
 - **系统自动升级不算人工接管**：`owner=human`、`stage=escalated`、无 `manual_owner`/`manual_lock` 仍可被 contained 结案（`server/internal/closurereview/contained.go:55-57`、`server/internal/closurereview/contained_test.go:25-40`）；人工接管须靠 `manual_owner` 或 `manual_lock` 明确标记。
-- **不解除租约**：结案后处置继续按自身 TTL/复核周期运行（`server/internal/closurereview/review.go:872-902`、`server/internal/containment/containment.go:946-952`）。
+- **不解除租约**：结案后处置继续按自身 TTL/复核周期运行（`server/internal/closurereview/review.go:872-902`、`server/internal/containment/containment.go:976-982`）。
 - **未验证项**：`manual_lock` 在生产 API 中未见独立写入端点（仅见测试与字段读取），若后续新增需同步本文第 4.1 节。
 
 ## 8. 配置与可调参数

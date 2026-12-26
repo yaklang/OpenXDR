@@ -54,12 +54,13 @@ func AVEnvelope(origin av.Origin, event av.Event) Envelope {
 	}
 	raw, _ := json.Marshal(map[string]any{
 		"metadata": map[string]any{
-			"product":      map[string]any{"name": "AV"},
-			"observer":     origin.Observer,
-			"group_id":     origin.GroupID,
-			"av_engine":    event.Engine,
-			"av_verdict":   event.Verdict(),
-			"av_signature": event.Signature,
+			"product":           map[string]any{"name": "AV"},
+			"observer":          origin.Observer,
+			"group_id":          origin.GroupID,
+			"correlation_scope": origin.GroupID.String() + "|" + origin.Observer + "|" + event.AssetKey(),
+			"av_engine":         event.Engine,
+			"av_verdict":        event.Verdict(),
+			"av_signature":      event.Signature,
 		},
 		"file":      file,
 		"av":        avDoc,

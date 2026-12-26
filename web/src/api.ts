@@ -42,7 +42,7 @@ export interface Verdict {
   actions?: string[]
   error?: string
   raw?: string
-  // 平台标记：得出结论时模型看过第三方连接器提交的内容
+  // 平台标记：得出结论时模型看过第三方连接器或 AV 扫描集成提交的内容
   external_evidence?: boolean
 }
 
@@ -132,7 +132,7 @@ export interface AlertRow {
   automation?: AutomationRef
   // 来自容器健康检查（同上，只有高危例外）
   healthcheck?: boolean
-  // 由第三方连接器提交，内容未经平台核实
+  // 由第三方连接器或 AV 扫描集成提交，内容未经平台核实
   integration?: IntegrationRef
   assetId?: string
   hostname?: string

@@ -86,7 +86,7 @@ triaged 事件
 - **快照与指纹**：`material` 含研判、告警、原始事件、事实、血缘等，`fingerprint(m)` 覆盖全部批次与提示词；同一快照的审计记录按 `snapshot=<hash>` 前缀查 `audit_logs`（`server/internal/closurereview/review.go:667`、:813）。同一快照默认只审一次；只有服务端驳回审计员批准或回复不合格时，带 `server_feedback` 再审一次，第二次仍不过才转人工（`server/internal/closurereview/review.go:817`、`server/internal/closurereview/stall.go:97`）。
 - **事务 CAS**：批准后开 `Serializable` 事务重新加载材料并比对指纹，再以 `status='triaged' AND triaged_at=...` 条件更新，防人工终态或并发新提案被覆盖（`server/internal/closurereview/review.go:855`、:868、:886）。
 - **分支优先级**：`loadWithRules` 依次尝试 `containedEligible` → `eligible`（平台只读提案）→ `opsEligible` → `benignEligible` → 若均不匹配且不可系统复核则 `verdictStall`（`server/internal/closurereview/review.go:470-514`、:517）。
-- **第三方连接器内容**：含连接器告警、或结论带 `external_evidence` 的事件，在剔除噪声与各分支之前就转人工，任何分支都不自动结案（`server/internal/closurereview/review.go:475-486`）。内容是外部产品自报的，服务端没有可核验的来源链。抑制回溯结案与认证未得手结案用同一谓词 `review.External()` 排除（`server/internal/review/external.go:19-23`）。
+- **第三方连接器或 AV 集成内容**：含带 `integration_id` 的告警（连接器或 AV 扫描集成）、或结论带 `external_evidence` 的事件，在剔除噪声与各分支之前就转人工，任何分支都不自动结案（`server/internal/closurereview/review.go:475-486`）。内容是外部产品/扫描集成自报的，服务端没有可核验的来源链。抑制回溯结案与认证未得手结案用同一谓词 `review.External()` 排除（`server/internal/review/external.go:19-23`）。
 - **共同前提 `systemReviewable`**：`status=triaged`、`triaged_at` 非空且不早于创建时间、无人工接管/锁定、`evidence_at`/`urgent_at` 不晚于 `triaged_at`、研判心跳不在近 2 分钟内（`server/internal/closurereview/contained.go:60`）。
 - **结果写入**：批准时按分支写 `false_positive`/`closed`/`authorized`、`resolved_by='system'`、`resolution_source='ai_review'` 或 `ops_session`，清空 `closure_proposal`，`incidentwork.Refresh`，`incidentstate.Record(StatusChanged)`，落 `incident_closure_ai_reviewed` 审计（`server/internal/closurereview/review.go:869`、:886、:927）。批准理由与正面证据拼入 `resolution`。
 
@@ -158,7 +158,7 @@ triaged 事件
 `Review` 对 `ErrIneligible` 调 `settle`：仅 `stallError`（确定结不掉）转人工，等待类原因（安静期不足、研判后新告警、研判在跑）什么都不做（`server/internal/closurereview/stall.go:35`）。
 
 - **转人工 `handoff`**：仅处理 `work.owner='ai' AND stage='monitoring'` 的事件（以及此前由结案审计交出、原因已变化的事件），改为 `owner='human'`、`stage='escalated'`、`reason = HandoffPrefix + 原因（≤300 字符）`，清 `work_next_check_at`，落 `incident_closure_handoff` 审计（`server/internal/closurereview/stall.go:45`、:69）。研判结论与证据版本不变：补上事实后审计仍可自动结案；新证据重研判时工作计划重新交回 AI；人工接管/锁定的不改写原因。
-- **转人工原因**：`verdictStall` 覆盖"研判为可疑/非良性、要求处置（contain/isolate）、要求动作无自动执行者"（`server/internal/closurereview/review.go:517`）；`alertStall`、含第三方连接器告警、分组超限、核心资产高危、主机缺业务事实、原始事件缺失/截断超限、审计员实质拒绝、重审仍驳回（`server/internal/closurereview/benign.go:431`、:145、:191、:199、:455）。
+- **转人工原因**：`verdictStall` 覆盖"研判为可疑/非良性、要求处置（contain/isolate）、要求动作无自动执行者"（`server/internal/closurereview/review.go:517`）；`alertStall`、含第三方连接器或 AV 集成告警、分组超限、核心资产高危、主机缺业务事实、原始事件缺失/截断超限、审计员实质拒绝、重审仍驳回（`server/internal/closurereview/benign.go:431`、:145、:191、:199、:455）。
 - **缺证提问**：`askHost` 对缺业务事实的高危主机向总控提问，同主机同主题合并、同事件只问一次（`server/internal/closurereview/stall.go:73`、`server/internal/closurereview/missing.go:19`）。
 - **日报**包含待复核的转人工事件和缺事实的高危良性事件。详见[通知与待复核汇总](notify.md)。
 

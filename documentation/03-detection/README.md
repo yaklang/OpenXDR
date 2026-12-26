@@ -29,8 +29,8 @@
 | `server/internal/sigma/` | 单事件 Sigma 引擎、Overlay、ATT&CK 标签解析、合成规则 ID 登记（`server/internal/sigma/engine.go:748`） |
 | `server/internal/customrule/` | 控制台自定义规则（`custom_rules`）与内置规则启停（`settings.disabled_rules`）热加载 |
 | `server/internal/temporal/` | 时序规则编译/求值/快照与 PostgreSQL 存储（`server/internal/temporal/evaluate.go:55`） |
-| `server/internal/intel/` | 威胁情报碰撞（IP/域名/文件哈希、TLSH 模糊哈希与哈希/模糊白名单）、确认写入 IOC 与撤销、订阅源拉取（`server/internal/intel/store.go:27`、`server/internal/intel/store.go:183`、`server/internal/intel/confirm.go:39`） |
-| `server/internal/av/`、`vtlookup/`、`server/cmd/avscanner/` | AV 结论解析与接入（`server/internal/av/eve.go:69`）、VirusTotal 文件查询缓存与额度（`server/internal/vtlookup/service.go:46`）、集中扫描节点（`server/cmd/avscanner/main.go:131`） |
+| `server/internal/intel/` | 威胁情报碰撞（IP/域名/文件哈希、TLSH 模糊哈希与哈希/模糊白名单）、确认写入 IOC 与撤销、订阅源拉取（`server/internal/intel/store.go:27`、`server/internal/intel/store.go:183`、`server/internal/intel/confirm.go:40`） |
+| `server/internal/av/`、`vtlookup/`、`server/cmd/avscanner/` | AV 结论解析与接入（`server/internal/av/eve.go:76`）、VirusTotal 文件查询缓存与额度（`server/internal/vtlookup/service.go:46`）、集中扫描节点（`server/cmd/avscanner/main.go:131`） |
 | `server/internal/suppress/`、`fpstats/`、`suppressreview/`、`suppressclose/` | 抑制匹配与良性链、误报统计草案、AI 审计员评审、抑制回溯结案 |
 | `server/internal/correlate/` | 告警关联、复发并回、事件图（`server/internal/correlate/engine.go:57`） |
 | `server/internal/ueba/`、`beacon/`、`automation/`、`cmdorigin/`、`liveness/` | 首次出现基线、外联心跳、已知自动化识别、平台指令归属、采集端静默与停止 |
@@ -39,7 +39,7 @@
 | `server/internal/review/`、`closurereview/`、`attemptoutcome/`、`findingreview/`、`janitor/autoclose.go` | 复核统一口径、良性/已遏制/未得手自动结案、运维待办复核 |
 | `server/internal/incidentstate/`、`incidentwork/` | incident 状态变更事件与自治计划刷新 |
 | `server/internal/notify/` | Webhook 推送、每日汇总、通知健康（`server/internal/notify/notify.go:64`） |
-| `server/main.go`、`server/detection_rules.go` | 规则装载（`RULES_PATH`，`server/main.go:184`）与检测域单活任务装配（`server/main.go:606`、`server/main.go:357`、`server/main.go:1088`） |
+| `server/main.go`、`server/detection_rules.go` | 规则装载（`RULES_PATH`，`server/main.go:184`）与检测域单活任务装配（`server/main.go:606`、`server/main.go:357`、`server/main.go:1087`） |
 | `rules/`、`temporal-rules/` | 规则目录：自研 87 条；`sigmahq/` 128、`falco/` 13、`signals/` 7、`benign-chains/` 11；`temporal-rules/` 28 条（默认不启用） |
 | `validation/`、`server/cmd/{sigmacheck,detectcheck,backtest,triagecheck}/` | 验证语料与规则检查、回放对拍、真实事件回测、研判回归工具 |
 

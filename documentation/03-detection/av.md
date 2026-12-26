@@ -12,9 +12,9 @@
 | 本机文件扫描 `scan_file` | `agent/src/respond/scan.rs`、`server/internal/response/hub.go`、`server/internal/response/target.go` | 响应指令 | 绝对规范路径；算 SHA-256 / TLSH，可选调用本机 `clamdscan` / `yara`；回执 stdout 为 JSON；只读 |
 | 集中扫描节点 `avscanner` | `server/cmd/avscanner/`、`deploy/av/` | 独立 Docker 编排 | 轮询平台规则、可选拉取上游 YARA（写前编译校验）；`POST /scan` 调 `clamdscan` / `yara` 后上报平台，并发受 `AV_MAX_CONCURRENT_SCANS` 限制；不存样本 |
 | AV 结论接入 | `server/internal/av/`、`server/internal/ingest/av.go`、`server/internal/integration/service.go` | 集成 API `av:write` | `POST /api/integration/v1/av/events`，单条 ≤256 KiB，202 表示队列已接收；组来自集成授权 |
-| AV 告警 | `server/internal/ingest/av.go`、`server/internal/av/eve.go` | 消费事务内 | clean 只落事件且跳过 Sigma/情报检测；非 clean 产出 `av:<engine>:<signature>` 命中，级别 4 / 3，级别 4 进自主响应快路径 |
-| TLSH 模糊哈希 | `server/internal/intel/store.go`、`server/internal/intel/confirm.go` | 情报匹配 | `kind=fuzzy`，TLSH 距离 ≤ `FUZZY_MATCH_THRESHOLD`（默认 30）；命中 `intel:fuzzy:<tlsh>` |
-| 确认写入 IOC | `server/internal/intel/confirm.go`、`server/main.go` | 结案 / AI 研判 | 统一 `intel.ApplyStatus`：`closed` 写 sha256 与 TLSH（`source=confirmed`），`false_positive` / `open` / `authorized` 撤销；AI 判恶意按开关写、判良性撤销；覆盖人工、批量、集成回写、独立复核、抑制结案、资产退役与尝试验证结案 |
+| AV 告警 | `server/internal/ingest/av.go`、`server/internal/av/eve.go` | 消费事务内 | clean 只落事件且跳过 Sigma/情报检测；非 clean 产出 `av:<engine>:<signature>` 命中，级别 4 / 3；告警带集成 `integration_id` 与组，按第三方证据只提出隔离（不自动执行） |
+| TLSH 模糊哈希 | `server/internal/intel/store.go`、`server/internal/intel/confirm.go` | 情报匹配 | `kind=fuzzy`，TLSH 距离 ≤ `FUZZY_MATCH_THRESHOLD`（默认 30）；命中 `intel:fuzzy:<tlsh>`，仅告警，不进自主响应快路径 |
+| 确认写入 IOC | `server/internal/intel/confirm.go`、`server/main.go` | 结案 / AI 研判 | 统一 `intel.ApplyStatus`：`closed` 写顶层 `file` 的 sha256 与 TLSH（`source=confirmed`；只收 1001 Create/Update 或 AV 判恶意，排除系统/包管理器路径），`false_positive` / `open` / `authorized` 撤销；AI 判恶意按开关写（默认关）、判良性撤销；`confirmed` IOC 命中只提出处置等人工批准 |
 | AV 规则 | `server/internal/api/avrules.go`、`server/internal/integration/avrules.go` | 管理 API + 下发 | `GET/POST/PUT/DELETE /api/av/rules`；`GET /api/integration/v1/av/rules` 只给启用规则，启用规则总内容 ≤4 MiB |
 | VT 文件查询 | `server/internal/vtlookup/`、`server/internal/api/vtlookup.go` | analyst 按需 | `POST /api/intel/vt/lookup`；跨节点缓存 48h 与额度；不自动写 IOC |
 
@@ -78,24 +78,25 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 ### 5.1 `POST /api/integration/v1/av/events`
 
-- 路由与鉴权：`POST /api/integration/v1/av/events` 需 `av:write`（`server/internal/integration/service.go:167`、:226-231），集成须恰好授权一个组，否则 403（`server/internal/integration/service.go:315-316`）。来源组与观察者由服务端设为集成授权组与集成 ID（`av.Origin`，`server/internal/av/eve.go:18`），报文内身份字段一律不采信。
-- 接收：`av.Accept`（`server/internal/av/http.go:15`）读单条 JSON ≤256 KiB（`MaxEventBytes`，`server/internal/av/http.go:11`），解析校验成功后 `events.Publish(ctx, ingest.AVEnvelope(origin, event))`（`server/main.go:1613-1614`）；**队列确认持久接收**才返回 202。失败返回 400（事件无效，修正后再发）/ 403（缺 scope 或授权组不是恰好一个）/ 413（超 256 KiB）/ 503（暂时不可用，保留原事件重传）；统一错误体 `{error:{code,message,requestId}}`。`av:write` 属持续数据流，不受人工调用限流（`server/internal/integration/service.go:254-255`）。
-- 事件 JSON（`server/internal/av/eve.go:41`）：
-  - `eventId`（可选，≤256，无 NUL/换行；缺省由字段确定性拼出，`CanonicalID`，`server/internal/av/eve.go:232`）
+- 路由与鉴权：`POST /api/integration/v1/av/events` 需 `av:write`（`server/internal/integration/service.go:167`、:226-231），集成须恰好授权一个组，否则 403（`server/internal/integration/service.go:315-316`）。来源组、集成与观察者由服务端设为集成授权组与集成 ID（`av.Origin`，`server/internal/av/eve.go:19`；`IntegrationID` 必须非空，`Valid`，`server/internal/av/eve.go:34`），报文内身份字段一律不采信。
+- 接收：`av.Accept`（`server/internal/av/http.go:15`）读单条 JSON ≤256 KiB（`MaxEventBytes`，`server/internal/av/http.go:11`），解析校验成功后 `events.Publish(ctx, ingest.AVEnvelope(origin, event))`（`server/main.go:1612-1613`）；**队列确认持久接收**才返回 202。失败返回 400（事件无效，修正后再发）/ 403（缺 scope 或授权组不是恰好一个）/ 413（超 256 KiB）/ 503（暂时不可用，保留原事件重传）；统一错误体 `{error:{code,message,requestId}}`。`av:write` 属持续数据流，不受人工调用限流（`server/internal/integration/service.go:254-255`）。
+- 事件 JSON（`server/internal/av/eve.go:48`）：
+  - `eventId`（可选，≤256，无 NUL/换行；缺省由字段确定性拼出，`CanonicalID`，`server/internal/av/eve.go:239`）
   - `timestamp` 带时区 RFC3339（UTC 化）
   - `engine` 小写字母数字 `_ -`，≤32（`clamav` / `yara` 等）
   - `verdict` 只能 `malicious` / `suspicious` / `clean`；`signature` ≤256 字
-  - `file`：`path` ≤4096、`sha256` 64 位、`sha1` 40 位、`md5` 32 位十六进制（统一小写）、`tlsh` 70 位小写十六进制（接受带 `T1` 前缀，`NormalizeTLSH`，`server/internal/av/eve.go:157`）、`size`
+  - `file`：`path` ≤4096、`sha256` 64 位、`sha1` 40 位、`md5` 32 位十六进制（统一小写）、`tlsh` 70 位小写十六进制（接受带 `T1` 前缀，`NormalizeTLSH`，`server/internal/av/eve.go:164`）、`size`
   - `asset`：`{hostname, ip}`（仅组内匹配线索）
   - `scanner` ≤128、`detail` ≤4000
-  - 未知字段不保留；规范化 JSON 存 `raw`（`Parse`，`server/internal/av/eve.go:69`）。
-- **信封**（`AVEnvelope`，`server/internal/ingest/av.go:17`）：`Source="av"`、`ClassUID=2004`、`AV *av.Origin`、`AVEvent` 为规范化原文；`ID = StableID("av", group, observer, CanonicalID)`；`partition_key = av|<group>|<observer>|<AssetKey>`（主机名优先、IP 其次、再哈希或路径）；`FingerprintSuffix = |av|<observer>|<engine>|<signature>|<sha256 或 path>`。`Validate` 要求 AV 信封带可信来源、非 AV 信封不得携带（`server/internal/ingest/envelope.go:63-65`）。
+  - 未知字段不保留；规范化 JSON 存 `raw`（`Parse`，`server/internal/av/eve.go:76`）。
+- **信封**（`AVEnvelope`，`server/internal/ingest/av.go:17`）：`Source="av"`、`ClassUID=2004`、`AV *av.Origin`、`AVEvent` 为规范化原文；`ID = StableID("av", group, observer, CanonicalID)`；`partition_key = av|<group>|<observer>|<AssetKey>`（主机名优先、IP 其次、再哈希或路径）；`FingerprintSuffix = |av|<observer>|<engine>|<signature>|<sha256 或 path>`。`Validate` 要求 AV 信封带可信来源（含 `integration_id`）、非 AV 信封不得携带（`server/internal/ingest/envelope.go:63-65`）。`raw.metadata.correlation_scope = group|observer|AssetKey`，供未归属 AV 告警关联归并（`server/internal/ingest/av.go:60`、`server/internal/correlate/connector.go:13-28`）。
 
 ### 5.2 消费时归属与告警
 
-- 消费事务内 `avHit`（`server/internal/ingest/av.go:90`）重新解析 `AVEvent`，核对时间与 `class_uid=2004` 一致（不一致即报错整批回滚）；按 `avAsset`（`server/internal/ingest/av.go:121`）在授权组内匹配未退役资产：**主机名优先**（恰好一台即归属；命中多台不猜、不再看 IP）；主机名未命中（或未填）再看 IP，恰好一台才归属；否则保持未归属。归属后 `partition_key` 改为资产 ID。
-- **clean 只落事件且跳过 Sigma 与情报检测**（`Event.Clean`，`server/internal/av/eve.go:249`；`avHit` 返回 `skipDetection=true`，`server/internal/ingest/av.go:91`；`store` 在 `server/internal/ingest/processor.go:302` 提前返回）——避免原文里的 `asset.hostname` / `file.sha256` 再被规则或情报命中产生重复告警；`malicious` 产出 `intel.Hit{RuleID: av:<engine>:<小写签名>（空签名 unknown，签名里冒号保留）, Severity: 4}`，`suspicious` 为 3（`RuleID`，`server/internal/av/eve.go:192`；`Severity`，:204`）；`detail` 为「判定 签名（引擎，路径）」。非 clean 命中随后照常走 Sigma、情报、统一抑制、去重、关联、研判与通知链路（`server/internal/ingest/processor.go:154`）。
-- 告警指纹 = `RuleID|partition_key|FingerprintSuffix`（`server/internal/ingest/processor.go:532`）；同一主机、同一引擎、同一签名、同一文件在去重窗口内合并，不同文件不合并。AV 事件与告警可与同主机其它事件一起关联成 incident。
+- 消费事务内 `avHit`（`server/internal/ingest/av.go:91`）重新解析 `AVEvent`，核对时间与 `class_uid=2004` 一致（不一致即报错整批回滚）；按 `avAsset`（`server/internal/ingest/av.go:122`）在授权组内匹配未退役资产：**主机名优先**（恰好一台即归属；命中多台不猜、不再看 IP）；主机名未命中（或未填）再看 IP，恰好一台才归属；否则保持未归属。归属后 `partition_key` 改为资产 ID。
+- **clean 只落事件且跳过 Sigma 与情报检测**（`Event.Clean`，`server/internal/av/eve.go:256`；`avHit` 返回 `skipDetection=true`，`server/internal/ingest/av.go:92`；`store` 在 `server/internal/ingest/processor.go:302` 提前返回）——避免原文里的 `asset.hostname` / `file.sha256` 再被规则或情报命中产生重复告警；`malicious` 产出 `intel.Hit{RuleID: av:<engine>:<小写签名>（空签名 unknown，签名里冒号保留）, Severity: 4}`，`suspicious` 为 3（`RuleID`，`server/internal/av/eve.go:199`；`Severity`，:204`）；`detail` 为「判定 签名（引擎，路径）」。非 clean 命中随后照常走 Sigma、情报、统一抑制、去重、关联、研判与通知链路（`server/internal/ingest/processor.go:154`）。
+- 告警指纹 = `RuleID|partition_key|FingerprintSuffix`（`server/internal/ingest/processor.go:535`）；同一主机、同一引擎、同一签名、同一文件在去重窗口内合并，不同文件不合并。AV 事件与告警可与同主机其它事件一起关联成 incident。
+- **告警带集成身份**：AV 告警写 `integration_id` 与 `group_id`（取自 `av.Origin`，`server/internal/ingest/processor.go:498-501`），按第三方证据处理：`review.External()` 命中、研判标 `external_evidence`、只提出处置不自动执行、不自动结案；未归属 AV 告警按 `correlation_scope` 归并（`server/internal/correlate/connector.go:74` 对 `av:` 告警取原文标题）。
 
 ## 6. TLSH 模糊哈希情报与白名单
 
@@ -106,7 +107,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 ## 7. 确认风险写入 IOC 与撤销
 
-- **统一入口 `intel.ApplyStatus`**（`server/internal/intel/confirm.go:196`）：`closed` 调 `confirmIncident`（`server/internal/intel/confirm.go:44`），`false_positive` / `open` / `authorized` 调 `revokeIncident`（`server/internal/intel/confirm.go:146`），返回是否产生变化；与状态变更同事务调用，调用方在事务提交后 `intelStore.Reload`。覆盖全部状态写入方：
+- **统一入口 `intel.ApplyStatus`**（`server/internal/intel/confirm.go:197`）：`closed` 调 `confirmIncident`（`server/internal/intel/confirm.go:45`），`false_positive` / `open` / `authorized` 调 `revokeIncident`（`server/internal/intel/confirm.go:147`），返回是否产生变化；与状态变更同事务调用，调用方在事务提交后 `intelStore.Reload`。覆盖全部状态写入方：
   - 人工 `PUT /api/incidents/{id}`（`server/internal/api/api.go:460`、提交后重载 `:461`）与批量结案（`server/internal/api/incidentbatch.go:319`、:330`）；
   - 外部工单回写 `POST /api/integration/v1/incidents/{id}/resolution`（`server/internal/integration/tickets.go:280`，写事务提交后重载）；
   - 独立复核 `closurereview`：通过结案 `false_positive` / `closed`（已遏制）/ `authorized`（运维会话）按状态确认或撤销（`server/internal/closurereview/review.go:890`、提交后重载 `:918`）；规则回看噪声结案按 `false_positive` 撤销（`server/internal/closurereview/noise.go:125`、:145`）；已遏制事件新证据重开按 `open` 撤销（`server/internal/closurereview/contained_evidence.go:270`）；
@@ -114,12 +115,12 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
   - 资产退役自动结案按 `closed` 确认（`server/internal/assetretire/retire.go`，经 main 注入 `IntelStatus` / `OnIntelChanged`）；
   - 尝试验证自动结案按 `closed` 确认、静默成功登录重开按 `open` 撤销（`server/internal/attemptoutcome/closer.go`，经回调注入；关联引擎重开待归并告警经 `attemptoutcome.ReopenForPendingAlertsWithIntel`，`server/internal/correlate/engine.go:142`）。
   - 各后台循环在事务提交后重载内存情报索引（`server/main.go:692-693` 等）。
-- **AI 研判**：`triage.Engine.OnVerdict` 钩子（`server/internal/triage/engine.go:128-129`、:555-556；异步深度增强与重研判、沿用结果、跟进重判同样触发，`server/internal/triage/enrichment.go:672`、`server/internal/triage/enrichment_reuse.go:223`、`server/internal/triage/followup.go:382`）在 `main.go` 挂为 `triageEngine.OnVerdict`（`server/main.go:228`）：结论 `malicious` 且 `INTEL_CONFIRM_AI_ENABLED=true` 时以 `Actor="ai"` 调用 `ConfirmIncident`；结论 `benign` 调用 `RevokeIncident` 撤销确认；有变化才重载情报库；`INTEL_CONFIRM_AI_ENABLED=false` 关闭恶意自动写入（良性撤销仍执行）。
-- **收集哪些值**：`incidentIOCValues`（`server/internal/intel/confirm.go:177`）读取该 incident 告警引用事件的 `raw`，收 `file.sha256` / `process.file.sha256`（精确 64 位）与 `file.tlsh` / `process.file.tlsh`（70 位归一）；**只写 SHA-256 与 TLSH，不收 MD5/SHA-1**；同一事件可确认多个哈希，同一哈希可被多个事件确认。事件按天分区，查询带告警时间 ±1 小时裁剪。
-- **写入语义**：`ConfirmIncident` 对不存在值创建 `intels`（`source=confirmed`、`severity=4`、`note="incident=<id>; by=<actor>"`、到期 = 现在 + `INTEL_CONFIRM_TTL_DAYS`，默认 90 天）；已存在且 `source=confirmed` 时延长到期（已有长期不缩短，取较晚到期；不足 1 分钟的微小顺延不写库，保证幂等重跑安静，`server/internal/intel/confirm.go:99`）并刷新备注；已存在 `manual` / `feed:` 等其它来源**不覆盖**，只记录确认。每次确认写 `intel_confirmations`（`incident_id + intel_id` 唯一，重复幂等）；只有 IOC 或确认记录确有变化才写系统审计 `intel_confirmed`（`server/internal/intel/confirm.go:131`）。
-- **撤销语义**：`RevokeIncident` 删除该 incident 的全部确认行；某 `confirmed` IOC 若不再被任何事件确认即删除该 IOC；每删一条确认记录写系统审计 `intel_confirmation_revoked`（detail 带 `confirmation=<id>` 与 `iocDeleted=true/false`，`server/internal/intel/confirm.go:172`、:186`）；`manual` / `feed` 等来源保留。只删 `source=confirmed`。
-- **运行参数**：`INTEL_CONFIRM_TTL_DAYS`（默认 90，1–3650）、`INTEL_CONFIRM_AI_ENABLED`（默认 true）、`FUZZY_MATCH_THRESHOLD`（默认 30，0–200），均属「情报与外部查询」组（`server/internal/runparam/registry.go:126-128`），控制台可改、环境变量设了锁定（`server/main.go:180-182`）。
-- **与研判/结案的关系**：确认写入只是把文件哈希沉淀成长期可复用 IOC（供后续事件碰撞、阻断与处置）；不改变本次 incident 的结论。误报改判会撤销确认，但被别的事件或手工/订阅仍在用的 IOC 保留。
+- **AI 研判**：`triage.Engine.OnVerdict` 钩子（`server/internal/triage/engine.go:128-129`、:555-556；异步深度增强与重研判、沿用结果、跟进重判同样触发，`server/internal/triage/enrichment.go:672`、`server/internal/triage/enrichment_reuse.go:223`、`server/internal/triage/followup.go:382`）在 `main.go` 挂为 `triageEngine.OnVerdict`（`server/main.go:228`）：结论 `malicious` 且 `INTEL_CONFIRM_AI_ENABLED=true` 时以 `Actor="ai"` 调用 `ConfirmIncident`；结论 `benign` 调用 `RevokeIncident` 撤销确认；有变化才重载情报库；`INTEL_CONFIRM_AI_ENABLED` 默认 `false`（`server/internal/intel/confirm.go:29`、`server/internal/runparam/registry.go:127`），关闭时恶意自动写入不执行（良性撤销仍执行）。
+- **收集哪些值**：`incidentIOCValues`（`server/internal/intel/confirm.go:238`）读取该 incident 告警引用事件的 `raw`，**只取顶层 `file` 对象**（`file.sha256` 精确 64 位与 `file.tlsh` 70 位归一），不取 `process.file`——进程映像多是 bash / curl / systemctl 等系统工具，按事件确认会把它们变成全网高危 IOC；**只写 SHA-256 与 TLSH，不收 MD5/SHA-1**。只收可确认的文件（`confirmableFile`，`server/internal/intel/confirm.go:345`）：文件活动（`class_uid=1001`）的 Create(1)/Update(3)，或 AV 判恶意（`source=av` 且 `av.verdict=malicious`）；`file.path` 必须非空且不在系统/包管理器目录（`systemOwnedPath`，`server/internal/intel/confirm.go:327`：`/bin/`、`/sbin/`、`/usr/`、`/lib*`、`/etc/`、`/boot/`、`/opt/`、`/snap/`、`/nix/store/`、`/var/lib/dpkg|rpm|apt`、`/var/cache/apt|dnf|yum|apk`、`C:/Windows/`、`C:/Program Files*`，`systemPathPrefixes`，`:318`）。同一事件可确认多个哈希，同一哈希可被多个事件确认。事件按天分区，查询带告警时间 ±1 小时裁剪。
+- **写入语义**：`ConfirmIncident` 对不存在值创建 `intels`（`source=confirmed`、`severity=4`、`note="incident=<id>; by=<actor>"`、到期 = 现在 + `INTEL_CONFIRM_TTL_DAYS`，默认 90 天）；已存在且 `source=confirmed` 时延长到期（已有长期不缩短，取较晚到期；不足 1 分钟的微小顺延不写库，保证幂等重跑安静，`server/internal/intel/confirm.go:100`）并刷新备注；已存在 `manual` / `feed:` 等其它来源**不覆盖**，只记录确认。每次确认写 `intel_confirmations`（`incident_id + intel_id` 唯一，重复幂等）；只有 IOC 或确认记录确有变化才写系统审计 `intel_confirmed`（`server/internal/intel/confirm.go:132`）。
+- **撤销语义**：`RevokeIncident` 删除该 incident 的全部确认行；某 `confirmed` IOC 若不再被任何事件确认即删除该 IOC；每删一条确认记录写系统审计 `intel_confirmation_revoked`（detail 带 `confirmation=<id>` 与 `iocDeleted=true/false`，`server/internal/intel/confirm.go:173`、:186`）；`manual` / `feed` 等来源保留。只删 `source=confirmed`。
+- **运行参数**：`INTEL_CONFIRM_TTL_DAYS`（默认 90，1–3650）、`INTEL_CONFIRM_AI_ENABLED`（默认 false）、`FUZZY_MATCH_THRESHOLD`（默认 30，0–200），均属「情报与外部查询」组（`server/internal/runparam/registry.go:126-128`），控制台可改、环境变量设了锁定（`server/main.go:180-182`）。
+- **与研判/结案的关系**：确认写入只是把文件哈希沉淀成长期可复用 IOC（供后续事件碰撞与处置）；不改变本次 incident 的结论。误报改判会撤销确认，但被别的事件或手工/订阅仍在用的 IOC 保留。`source=confirmed` 的 IOC 命中在自主响应里只**提出**处置（`planIntel` 置 `propose`，`server/internal/containment/signals.go:253-255`、`server/internal/containment/verdict.go:315-342`），由组管理员批准，不自动执行；精确哈希 `manual` / `feed` 来源仍按快路径自动处置。
 
 ## 8. AV 规则（平台下发）
 
@@ -157,18 +158,18 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 ## 10. 响应与处置联动
 
-- **AV 恶意文件快路径**：`signalAlerts` 把 `av:` 前缀且级别 ≥4（`malicious`）的告警纳入快路径（`server/internal/containment/signals.go:54-61`）；`planAV`（`server/internal/containment/signals.go:297-330`）核对事件原文 `av.verdict=="malicious"` 且 `file.path` 非空，下发 `quarantine_file` 隔离该文件（核心资产只记跳过，范围外资产跳过）；`suspicious`（级别 3）不进快路径。AV 结论不含进程归属，不结束进程。
-- **模糊哈希快路径**：`containment` 的 `planIntel`（`server/internal/containment/signals.go:214`）对 `intel:fuzzy:<tlsh>` 命中：事件文件（1007 取 `process.file`，其余取 `file`）有路径且 TLSH 与 IOC 距离 ≤ 阈值（`hasFuzzy`，`server/internal/containment/signals.go:606`；阈值取 `FUZZY_MATCH_THRESHOLD`，默认 30）才处置。1007 进程事件且带 TLSH 时结束进程；随后隔离该文件（核心资产不自动隔离文件，`server/internal/containment/signals.go:267-290`）。精确哈希 `intel:hash:` 分支行为不变（结束进程 + 隔离文件；核心不隔离）。
+- **AV 恶意文件只提出隔离**：AV 告警带 `integration_id`，不进快路径自动执行（`signalAlerts` 排除 `integration_id` 非空的告警，`server/internal/containment/signals.go:55-61`）；`react` 另查 `avProposalAlerts`（`integration_id` 非空、`av:` 前缀、级别 ≥ 4，`server/internal/containment/signals.go:69-71`、`server/internal/containment/containment.go:641-663`），`planAV`（`server/internal/containment/signals.go:296-328`）核对事件原文 `av.verdict=="malicious"` 且 `file.path` 非空，提出 `quarantine_file` 等组管理员批准（`propose`，`server/internal/containment/verdict.go:328`；有效期取 `RESPONSE_PROPOSAL_TTL_HOURS`，未注入时默认 4 小时，`server/internal/containment/verdict.go:59`、`:332-335`）；核心资产只记跳过，范围外资产跳过；`suspicious`（级别 3）不提出。AV 结论不含进程归属，不结束进程。
+- **模糊哈希只告警**：`intel:fuzzy:<tlsh>` 命中不进快路径（`signalAlerts` 排除 `intel:fuzzy:` 前缀，`server/internal/containment/signals.go:59`），也不产生任何自动处置动作——TLSH 距离 ≤ 阈值只表示相似，不等于同一文件；`planIntel` 只处理 `ip` / `domain` / `hash`，`confirmed` IOC 命中只提出。精确哈希 `intel:hash:` 分支行为不变（`manual` / `feed` 来源自动结束进程 + 隔离文件，核心不隔离；`confirmed` 来源只提出）。
 - **与 `scan_file` 的区别**：`scan_file` 只在终端本机扫描并回执，不触发平台告警；要让结论进入平台，用集中扫描节点（`avscanner`）或把文件哈希作为 IOC / 走情报确认。`scan_file` 回执里的哈希可由人/AI 查看后手工加入 IOC，或对文件所在主机下发 `quarantine_file` 等处置。
-- **处置闸门**：模糊哈希命中触发的自动结束进程 / 隔离文件与其它情报命中一样受 `RESPONSE_ENABLED`、隔离放行、处置等级、熔断与 TTL 租约约束，详见 [自主响应与响应处置](../05-response/autonomous-response.md)。
+- **处置闸门**：AV 提出隔离与 `confirmed` IOC 提出的处置同样受 `RESPONSE_ENABLED`、指令签名、隔离放行、处置等级、熔断与 TTL 租约约束，批准后按快路径同一流程下发（`Approve`，`server/internal/containment/verdict.go:389`）；详见 [自主响应与响应处置](../05-response/autonomous-response.md)。
 
 ## 11. 失败策略、边界与已知限制
 
-- **AV 接入**：报文内身份不采信（组与观察者来自集成）；组内主机名/ IP 匹配到多台或 0 台资产不归属；`clean` 只落事件不出告警；无效 verdict/哈希/TLSH/时间直接 400，不静默修正（哈希与 TLSH 仅做大小写与 `T1` 前缀归一）；202 只表示队列已接收，不表示已落库或已研判，失败 503 需原样重传（稳定 ID 幂等）。
+- **AV 接入**：报文内身份不采信（组、集成与观察者来自集成）；组内主机名/ IP 匹配到多台或 0 台资产不归属；`clean` 只落事件不出告警；无效 verdict/哈希/TLSH/时间直接 400，不静默修正（哈希与 TLSH 仅做大小写与 `T1` 前缀归一）；202 只表示队列已接收，不表示已落库或已研判，失败 503 需原样重传（稳定 ID 幂等）。AV 告警按第三方证据处理：只提出处置等人工批准，不自动执行、不自动结案。
 - **`avscanner`**：两个扫描器都不可用时 verdict 为 `unknown`（主引擎 `none`）而不是伪造 clean（`combine`，`server/cmd/avscanner/scan.go:381`），且 `unknown` 结论不上报平台（避免伪造结论被 400 或误记）；ClamAV / YARA 不存在时降级并在 `detail` 注明；并发超过 `AV_MAX_CONCURRENT_SCANS`（默认 2）返回 503；`eventId` 含 verdict、签名摘要与扫描时间戳，重扫产生新 ID、同一事件重传幂等；上报失败仍返回 200，由调用方重试；YARA 编译失败保留旧规则；freshclam / clamd / 上游拉取失败只告警并继续启动；不保存样本，事件只带路径、哈希与判定。
 - **`scan_file`**：只读，不改文件；本机未装扫描器时只算哈希（verdict `unknown`）；>128 MiB 跳过哈希（`hashSkipped`）；拒绝相对路径、`..`（含 Windows 反斜杠路径归一后检查）、伪文件系统与符号链接；`exec` 的审批闸门不覆盖 `scan_file`（仅资产组 analyst 权限 + 审计）。回执 stdout 可能较长（引擎输出截断）。
-- **TLSH 模糊匹配**：阈值越大误报越多，默认 30 经生产样本调；TLSH 对 <50 字节或低熵文件不可用（字段缺省，不匹配）；只匹配事件里的 `tlsh` 字段（文件与进程 exe 哈希）；模糊命中告警按 `intel:fuzzy:<tlsh>` 去重，不同 IOC 命中同一事件各出一条。
-- **确认写入 IOC**：只收 SHA-256 与 TLSH（不收 MD5/SHA-1）；不覆盖 `manual` / `feed` 来源；AI 自动写入受 `INTEL_CONFIRM_AI_ENABLED` 控制、AI 判良性自动撤销；TTL 默认 90 天，到期自动失效；`false_positive` / `open` / `authorized` 撤销，只删 `source=confirmed` 且无其它确认的条目；重跑幂等不重复落审计。
+- **TLSH 模糊匹配**：阈值越大误报越多，默认 30 经生产样本调；TLSH 对 <50 字节或低熵文件不可用（字段缺省，不匹配）；只匹配事件里的 `tlsh` 字段（文件与进程 exe 哈希）；模糊命中告警按 `intel:fuzzy:<tlsh>` 去重，不同 IOC 命中同一事件各出一条；**模糊命中只告警，不触发任何自动处置**（相似不等于同一文件）。
+- **确认写入 IOC**：只收顶层 `file` 的 SHA-256 与 TLSH（不收 MD5/SHA-1，不取 `process.file` 进程映像）；只收 1001 Create/Update 或 AV 判恶意且 `file.path` 非空、不在系统/包管理器目录的文件；不覆盖 `manual` / `feed` 来源；AI 自动写入受 `INTEL_CONFIRM_AI_ENABLED` 控制（默认关）、AI 判良性自动撤销；TTL 默认 90 天，到期自动失效；`false_positive` / `open` / `authorized` 撤销，只删 `source=confirmed` 且无其它确认的条目；重跑幂等不重复落审计。`confirmed` IOC 命中只提出处置，不自动执行。
 - **AV 规则**：全局规则（不按组），所有启用规则下发给所有扫描节点，启用规则总内容 ≤4 MiB（超出 503）；YARA 编译校验在节点完成（平台规则与上游规则都校验），失败保留旧版且上游不更新 ETag；ClamAV 逻辑签名（`.ldb`）与字节签名（`.ndb`）按文件名后缀落盘；`PUT` 改内容才升版本，只改开关不升版本，节点会通过启用集合变化感知增删。
 - **VT 查询**：缓存与额度在 `settings` 表，跨节点共享但依赖数据库；查询会把文件哈希发给 VirusTotal（数据外发边界，见 [安全](../07-platform/security.md#9-外部查询边界)）；免费额度紧，默认每分钟 4 次、每天 500 次；结果不自动写 IOC；404 也缓存 48 小时，新样本可能需要等缓存过期后再查。
 - **集中扫描节点是独立可选编排**：不默认加入安装编排；扫描节点需能访问 server 的 `/api/integration/v1/av/*`；容器内以 root 启动 `avscanner` / `clamd`（clamd 降权 `clamav`），读取被扫描文件依赖容器挂载，不要把宿主机敏感目录整体挂给扫描节点。
@@ -179,23 +180,24 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 |---|---|
 | `server/internal/av/eve.go` | 扫描结论结构、`Parse` 校验与规范化、`NormalizeTLSH`、`RuleID` / `Severity` / `AssetKey` / `CanonicalID` / `Clean` |
 | `server/internal/av/http.go` | `Accept` 读单条 ≤256 KiB 并交给发布函数，202 / 400 / 413 / 503 |
-| `server/internal/ingest/av.go` | `AVEnvelope` 稳定信封、`avHit` 消费事务内归属与命中、`avAsset` / `lookupAsset` 组内资产匹配 |
-| `server/internal/ingest/processor.go` | 消费入口调用 `avHit`（`:140`）、clean 跳过检测（`:256`）、告警指纹（`:463`） |
+| `server/internal/ingest/av.go` | `AVEnvelope` 稳定信封（含 `correlation_scope`）、`avHit` 消费事务内归属与命中、`avAsset` / `lookupAsset` 组内资产匹配 |
+| `server/internal/ingest/processor.go` | 消费入口调用 `avHit`（`:140`）、clean 跳过检测（`:256`）、告警指纹（`:463`）、AV 告警写 `integration_id`/`group_id`（`:495-498`） |
 | `server/internal/integration/service.go` | `av:write` scope、`/av/events` 与 `/av/rules` 路由、scope 检查、限流豁免、`avEvents` |
 | `server/internal/integration/avrules.go` | `avRules` 下发全局启用规则 |
 | `server/internal/api/avrules.go` | 平台 AV 规则 CRUD、校验、审计 |
 | `server/internal/intel/store.go` | `fuzzy` IOC 匹配、阈值、哈希/模糊白名单、`ParseAllow`、`NormalizeTLSH` |
-| `server/internal/intel/confirm.go` | `ConfirmIncident` / `RevokeIncident` / `ApplyStatus`、事件 IOC 收集、幂等审计、AI 开关与 TTL |
+| `server/internal/intel/confirm.go` | `ConfirmIncident` / `RevokeIncident` / `ApplyStatus`、事件 IOC 收集（`incidentIOCValues` / `confirmableFile` / `systemOwnedPath`）、幂等审计、AI 开关与 TTL |
 | `server/internal/api/api.go`、`incidentbatch.go`、`server/internal/integration/tickets.go`、`closurereview`、`suppressclose`、`assetretire`、`attemptoutcome` | 各状态写入方同事务调用 `intel.ApplyStatus` 并在提交后重载 |
 | `server/internal/vtlookup/client.go`、`service.go` | VT 文件查询客户端（`EngineHit.verdict`）、缓存与跨节点额度、按哈希与额度 advisory lock |
 | `server/internal/api/vtlookup.go` | `POST /api/intel/vt/lookup` handler 与审计 |
-| `server/internal/containment/signals.go` | `signalAlerts` 纳 AV 恶意告警、`planAV` 隔离恶意文件、`planIntel` 模糊哈希分支、`hasFuzzy` |
+| `server/internal/containment/signals.go` | `signalAlerts`（排除 AV 与模糊命中）、`avProposalAlerts`、`planAV` 提出隔离、`planIntel`（`confirmedIOC` 只提出）、`fileInfo.has` |
+| `server/internal/containment/containment.go`、`verdict.go` | `react` 的 AV 告警另查并 `propose`（`:611-633`）、`plan.propose`、`evidenceActions` 的 AV 文件隔离 |
 | `server/internal/response/hub.go`、`target.go`、`api/commands.go` | `scan_file` 指令映射、目标校验、回执 stdout 保存 |
 | `agent/src/respond/scan.rs` | agent `scan_file`：路径校验、哈希、本机 clamdscan / yara、判定与 JSON 回执 |
 | `agent/src/collector/hash.rs`、`fswatch.rs`、`fswatch_win.rs` | 文件活动 SHA-256 / TLSH 补字段与缓存、进程 exe SHA-256 |
 | `server/cmd/avscanner/` | 集中扫描节点：配置、HTTP、平台规则同步、上游 YARA、扫描与上报 |
 | `deploy/av/` | 扫描节点镜像、入口脚本、clamd / freshclam 配置、编排与说明 |
 | `server/ent/schema/avrule.go`、`intelconfirmation.go`、`intel.go`、`intelallow.go` | `av_rules`、`intel_confirmations`、`intels.kind` / `intel_allows.kind` 新增 `fuzzy` |
-| `server/internal/runparam/registry.go` | `INTEL_CONFIRM_TTL_DAYS` / `INTEL_CONFIRM_AI_ENABLED` / `FUZZY_MATCH_THRESHOLD` |
+| `server/internal/runparam/registry.go` | `INTEL_CONFIRM_TTL_DAYS`（90）/ `INTEL_CONFIRM_AI_ENABLED`（false）/ `FUZZY_MATCH_THRESHOLD`（30） |
 | `server/main.go` | 情报确认钩子、VT 与 AV 规则路由、AV 集成发布、containment 阈值注入 |
 | `web/src/pages/AVRulesPage.tsx`、`web/src/components/VTFileLookup.tsx`、`web/src/components/ResponsePanel.tsx` | AV 规则页、VT 文件查询卡片、`scan_file` 下发入口 |

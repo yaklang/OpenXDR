@@ -279,7 +279,7 @@ func ddl(group uuid.UUID, password string, fresh bool) []string {
   WHERE m.group_id = ` + gid + ` AND m.` + inGroup,
 		`COMMENT ON SCHEMA ` + schema + ` IS 'OpenXDR 单组只读视图，供 Pi query 工具使用'`,
 		`COMMENT ON VIEW ` + schema + `.events IS '本组原始事件（OCSF 风格，raw 为 JSON）；查询务必带 ts 范围'`,
-		`COMMENT ON VIEW ` + schema + `.alerts IS '本组告警（去重后，count 为累计次数）；integration_id 不为空的由第三方连接器提交，内容未经平台核实'`,
+		`COMMENT ON VIEW ` + schema + `.alerts IS '本组告警（去重后，count 为累计次数）；integration_id 不为空的由第三方连接器或 AV 扫描集成提交，内容未经平台核实'`,
 		`COMMENT ON VIEW ` + schema + `.alert_events IS '本组告警连同触发它的原始事件（event_ts、class_uid、raw）；按 incident_id、rule_id、alert_id 过滤'`,
 		`COMMENT ON VIEW ` + schema + `.incidents IS '本组 incident（全部告警都在本组）；status=triaged 时 retriage 为 pending 表示研判之后又并入了新证据、待冷却到期重研判，urgent 表示升级类证据、立即重研判，ai_verdict 尚未看过这些证据'`,
 		`COMMENT ON VIEW ` + schema + `.findings IS '本组运维待办（track 登记的问题，status 为 open / resolved / ignored）'`,

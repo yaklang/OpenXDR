@@ -36,7 +36,7 @@ func avEvent(t *testing.T, verdict string, mutate func(map[string]any)) av.Event
 }
 
 func TestAVStableEnvelope(t *testing.T) {
-	origin := av.Origin{Observer: "integ-1", GroupID: uuid.New(), Received: time.Now().UTC()}
+	origin := av.Origin{IntegrationID: uuid.New(), Observer: "integ-1", GroupID: uuid.New(), Received: time.Now().UTC()}
 	event := avEvent(t, "malicious", nil)
 	a := AVEnvelope(origin, event)
 	if err := a.Validate(); err != nil {
@@ -75,6 +75,13 @@ func TestAVStableEnvelope(t *testing.T) {
 	if bad.Validate() == nil {
 		t.Fatal("AV 事件缺来源应拒绝")
 	}
+	noInteg := a.AV
+	noInteg = &av.Origin{Observer: a.AV.Observer, GroupID: a.AV.GroupID, Received: a.AV.Received}
+	bad = a
+	bad.AV = noInteg
+	if bad.Validate() == nil {
+		t.Fatal("AV 信封缺集成 ID 应拒绝")
+	}
 	// raw 是规范化 JSON，且带 metadata 与 file 字段
 	var obj struct {
 		Metadata map[string]any `json:"metadata"`
@@ -91,7 +98,7 @@ func TestAVStableEnvelope(t *testing.T) {
 }
 
 func TestAVEnvelopeRoundTrip(t *testing.T) {
-	origin := av.Origin{Observer: "obs", GroupID: uuid.New(), Received: time.Now().UTC()}
+	origin := av.Origin{IntegrationID: uuid.New(), Observer: "obs", GroupID: uuid.New(), Received: time.Now().UTC()}
 	event := avEvent(t, "clean", func(doc map[string]any) {
 		doc["asset"] = map[string]any{}
 	})

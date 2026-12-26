@@ -14,7 +14,7 @@
 | 信号输入 | `rules/signals/` 共 **7 条** `openxdr_signal: true` 规则，不单独告警 | `rules/signals/`、`server/internal/sigma/engine.go:195` |
 | 持久状态 | PostgreSQL 表 `temporal_rule_snapshots` / `temporal_candidates` / `temporal_detections` / `temporal_evidence` / `temporal_evaluation_gaps` | `server/internal/temporal/postgres.go:21` |
 | 清理 | 候选由单活任务清理；缺口由 janitor 按 `TEMPORAL_GAP_RETENTION_DAYS`；无引用归档随 `RETENTION_DAYS` | `server/main.go:204`、`server/main.go:655`、`server/internal/janitor/janitor.go:81` |
-| 接口 | `GET /api/temporal-gaps`、`GET /api/temporal-rule-snapshots[/{revision}]` | `server/main.go:1506` |
+| 接口 | `GET /api/temporal-gaps`、`GET /api/temporal-rule-snapshots[/{revision}]` | `server/main.go:1505` |
 | 可观测 | `openxdr_temporal_skipped_total{reason}` 指标 | `server/internal/telemetry/metrics.go:39` |
 
 > 文档漂移提示：`temporal-rules/README.md:167` 仍写「22 条规则」，实际目录 28 条；`validation/temporal/README.md:21` 写「81 个回放用例」，实际 `cases.json` 88 例 + `auth-burst-cases.json` 54 例（共 142 例）。`server/Dockerfile:51` 注释仍写「开发中」，按代码已接线可用。
@@ -170,7 +170,7 @@ level: high
 - **绑定终点**：告警绑定终点事件及其资产；先取终点日共享锁并 `EnsureHotEvents` 物化冷事件，再读 `events` 原文与 `username`（`:29`、`:39`）。
 - **实体校验**：`asset` 维度实体必须等于终点资产 UUID；`account` 维度允许跨资产；`asset_source_ip` 校验来源实体与终点原文一致，告警分区键取资产 ID、说明记「首个来源 IP `<ip>`」（`:44`、`:50`）。
 - **抑制与归属**：用终点原文与资产调用 `Suppress.Suppressed(ruleID, asset, raw, ts)`，命中则不出告警；`cmdorigin.Of` 归属平台指令（`:59`、`:62`）。
-- **去重指纹**：`Envelope.FingerprintSuffix = "|temporal:<revision>|group:<groupID>"`（`:37`）；`alertFingerprint` 拼成 `ruleID|PartitionKey|temporal:...`（`server/internal/ingest/processor.go:531`）。因此同版本同组内：`account` 维度按账号实体合并跨主机命中，`asset_source_ip` 维度按资产合并多个来源（计数累加、说明记首个来源），`asset` 维度按资产合并。
+- **去重指纹**：`Envelope.FingerprintSuffix = "|temporal:<revision>|group:<groupID>"`（`:37`）；`alertFingerprint` 拼成 `ruleID|PartitionKey|temporal:...`（`server/internal/ingest/processor.go:534`）。因此同版本同组内：`account` 维度按账号实体合并跨主机命中，`asset_source_ip` 维度按资产合并多个来源（计数累加、说明记首个来源），`asset` 维度按资产合并。
 - **等级与标题**：告警等级取自规则 `level` 映射；`rule_id` 即时序规则 ID（仓库规则统一 `temporal:<name>`，`xdr:` 前缀保留给合成规则，编译时禁止时序规则使用）。规则页与标题查询经 `temporal.Store.TitleOf/AuthorOf`（`server/internal/temporal/catalog.go:37`、:49）。
 - **回填版本关联**：`UPDATE temporal_detections SET alert_id = <去重后告警 ID>`（`server/internal/ingest/temporal_alert.go:71`），供「查看命中时规则」与按告警查版本；一条告警只对应一个版本（指纹含 revision）。
 - **进入统一链路**：时序告警与单事件告警同表，之后照常参与去重计数、关联、研判与通知；不自动触发额外处置（`temporal-rules/README.md`）。`p.temporalAlert` 返回 `created` 计入告警数（`server/internal/ingest/processor.go:388`）。

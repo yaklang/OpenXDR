@@ -38,7 +38,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 
 其他包在各自启动点用独立锁或幂等 DDL 建表：`cluster.WithLock("feishu-schema")` 建飞书审批表（`server/main.go:367`）；
 `graphqueue.EnsureSchema` 建 `assetmap_queue` 并写 `settings[assetmap.delivery]`（`server/internal/graphqueue/queue.go:22-45`）；
-`EVENT_ARCHIVE_READ=1` 时 `archiveConn` 才调 `eventarchive.EnsureSchema`，失败只告警降级（`server/main.go:1470-1490`）。
+`EVENT_ARCHIVE_READ=1` 时 `archiveConn` 才调 `eventarchive.EnsureSchema`，失败只告警降级（`server/main.go:1469-1489`）。
 
 ## 2. Ent 实体（69 个，按域分组）
 
@@ -267,7 +267,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | 告警聚合与研判 | `alerts(incident_id)`、`alerts(asset_id,ts)`；`incidents(status, work_next_check_at)`；`findings(group_id,asset_id,key)` | `server/ent/schema/alert.go:55-58`、`server/ent/schema/incident.go:99`、`server/ent/schema/finding.go:51-53` |
 | 单活任务/单跑互斥 | `ai_jobs_one_running (kind,subject,variant,owner) WHERE status='running'`；`task_runs(task_id,group_id,scheduled_at)` 唯一 | 建索引前把卡死与重复 running 记失败（`server/internal/aijob/aijob.go:75-84`） |
 | 待批/到期扫描 | `approvals(group_id,status)`、`approvals(expires_at)`；`containments(state,expires_at)` | janitor 收口过期审批（`server/internal/janitor/janitor.go:125-131`） |
-| 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:458-503`） |
+| 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:458-506`） |
 | 组隔离视图 | `xdr_g_*` schema + `security_barrier` 视图 | Pi query 工具只读身份（`server/internal/queryrole/queryrole.go:183-309`） |
 
 部分索引清单：`event_process_creation_guid`、`event_process_guid_ts`、`event_conn_tuple_ts`、`trusted_sources` 自动来源唯一、
@@ -293,7 +293,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
   （`TEMPORAL_GAP_RETENTION_DAYS=0` 关闭，`server/internal/janitor/janitor.go:430-436`）；诱饵观察至少保留 48 小时且不删被 incident 复核引用的行（`server/internal/janitor/janitor.go:439-458`）；
   过期审批置 `expired`、超过 `commandgate.UnsettledWindow`（24 小时）无回执的指令置 `unknown`、删除过期 `sessions`（`server/internal/janitor/janitor.go:55-135`、`server/internal/janitor/janitor.go:135-150`）。
 - AI 会话目录回收在各节点本地执行（`RunLocalAISessionSweeper`，`SOLARIS_SESSION_TTL_DAYS` / `SOLARIS_SESSION_MAX_MB`，默认 2048 MB，`server/main.go:659-661`）。
-- 冷归档（`EVENT_ARCHIVE_READ=1` 才接读、`EVENT_ARCHIVE_DEDUP=1` 才接重传判重，两者独立，`server/main.go:443`、`server/main.go:1150-1166`、`server/main.go:1470-1490`）：
+- 冷归档（`EVENT_ARCHIVE_READ=1` 才接读、`EVENT_ARCHIVE_DEDUP=1` 才接重传判重，两者独立，`server/main.go:443`、`server/main.go:1149-1165`、`server/main.go:1469-1489`）：
   块由 `cmd/eventarchive` 的 `shadow` 写入、`verify` 置 `verified`、`swap` 重建日分区移走已归档且未钉住的行、`restore` 物化回 `events`；
   `EVENT_ARCHIVE_MIN_AGE_DAYS` 默认 14 天为切换运营下限（`server/internal/eventarchive/guard.go:33`、`server/internal/eventarchive/guard.go:89`）。
   详见 [冷归档](../07-platform/archive.md) 与 [按天分区](../07-platform/partitioning.md)。
@@ -324,7 +324,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 ## 7. 失败策略、边界与限制
 
 - 拿不准就拒绝或降级：Ent 迁移与各 `EnsureSchema` 失败会使启动失败（`server/main.go:512-517`）；但 `eventsearch.Ensure` 建索引失败只告警、检索退化全表扫
-  （`server/internal/eventsearch/eventsearch.go:50-56`）；`archiveConn` 建表失败只告警并按无冷层运行（`server/main.go:1482-1489`）；
+  （`server/internal/eventsearch/eventsearch.go:50-56`）；`archiveConn` 建表失败只告警并按无冷层运行（`server/main.go:1481-1488`）；
   `eventpart.Migrate` 在已有分区表上预建失败只告警交后台重试（`server/internal/eventpart/schema.go:77-84`）。
 - 分区表限制：主键必须含 `ts`，故所有指向 `events` 的引用不建单列外键；查询不带 `ts` 无法裁剪分区。
 - 索引限制：`events_search_trgm` 是有损索引，命中后需重算函数（`server/internal/eventsearch/eventsearch.go:24-27`）；大表上建 GIN 需按文档在线建（`server/internal/eventsearch/eventsearch.go:48-50`）。

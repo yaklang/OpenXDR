@@ -23,8 +23,8 @@ func TestIncidentStatusConfirmsAndRevokesIOC(t *testing.T) {
 	store := intel.New(db, time.Hour)
 	hash := strings.Repeat("a", 64)
 	inc := db.Incident.Create().SetStatus("triaged").SetTitle("evil").SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
-	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1007).SetSource("agent").
-		SetRaw(json.RawMessage(`{"file":{"sha256":"` + hash + `"}}`)).SaveX(ctx)
+	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1001).SetSource("agent").
+		SetRaw(json.RawMessage(`{"activity_id":1,"file":{"path":"/tmp/evil.bin","sha256":"` + hash + `"}}`)).SaveX(ctx)
 	db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(4).SetIncidentID(inc.ID).SetEventID(ev.ID).SaveX(ctx)
 	ts := httptest.NewServer(asAdmin(Handler(db, nil, sigma.LoadDir(t.TempDir()), response.NewHub(db, false), suppress.New(db, time.Hour), store, nil)))
 	t.Cleanup(ts.Close)
@@ -118,8 +118,8 @@ func TestBatchStatusConfirmsIOC(t *testing.T) {
 	store := intel.New(db, time.Hour)
 	hash := strings.Repeat("b", 64)
 	inc := db.Incident.Create().SetStatus("triaged").SetTitle("evil").SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
-	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1007).SetSource("agent").
-		SetRaw(json.RawMessage(`{"file":{"sha256":"` + hash + `"}}`)).SaveX(ctx)
+	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1001).SetSource("agent").
+		SetRaw(json.RawMessage(`{"activity_id":1,"file":{"path":"/tmp/evil.bin","sha256":"` + hash + `"}}`)).SaveX(ctx)
 	db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(4).SetIncidentID(inc.ID).SetEventID(ev.ID).SaveX(ctx)
 	ts := httptest.NewServer(asAdmin(Handler(db, nil, sigma.LoadDir(t.TempDir()), response.NewHub(db, false), suppress.New(db, time.Hour), store, nil)))
 	t.Cleanup(ts.Close)

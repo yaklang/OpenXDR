@@ -42,7 +42,7 @@ main.tsx
 | `/login` | `<Navigate to="/">` | 否 | 已登录再访问直接回首页（`web/src/App.tsx:94`）；未登录时由 `App` 渲染 `LoginPage` |
 | `/chat`、`/chat/:sessionId` | `ChatLegacyRedirect` | 否 | 取消独立对话页：回 `/overview` 并派发 `openxdr:open-copilot` 打开目标会话/预填 prompt（`web/src/App.tsx:22-36`） |
 | `/overview` | `OverviewPage` | 是 | 态势总览，默认首页 |
-| `/incidents`、`/incidents/:id` | `IncidentsPage`、`IncidentDetailPage` | 是 | 安全事件列表与详情（详情含图谱、进程树/证据图切换、AI 研判、处置；进程链见 §8.1）。第三方连接器提交的告警标「第三方 · 集成名」，含第三方内容的事件在研判结论上方说明其未经平台核实、处置须审批且不自动结案（`web/src/components/ExternalEvidence.tsx:8`、:19`） |
+| `/incidents`、`/incidents/:id` | `IncidentsPage`、`IncidentDetailPage` | 是 | 安全事件列表与详情（详情含图谱、进程树/证据图切换、AI 研判、处置；进程链见 §8.1）。第三方连接器或 AV 扫描集成提交的告警标「第三方 · 集成名」，含第三方内容的事件在研判结论上方说明其未经平台核实、处置须审批且不自动结案（`web/src/components/ExternalEvidence.tsx:8`、:19`） |
 | `/events` | `EventsPage` | 是 | 日志检索 |
 | `/decoys` | `DecoysPage` | 是 | 诱饵；仅 `deceptionConfig.enabled === true` 时出现在导航与命令面板（`web/src/app/Layout.tsx:228-234`） |
 | `/assets`、`/assets/:id` | `AssetsPage`、`AssetDetailPage` | 是 | 资产列表与详情（可选列、批量归组/交接 AI，见 §8.2） |
@@ -89,7 +89,7 @@ main.tsx
 | 检测配置 | `navGroupDetect` | `/rules`（`d`）、`/av-rules`、`/suppressions`、`/trusted-sources`、`/intel` | 全部用户（`/av-rules` 页面本身 admin-only；导航见 `web/src/app/nav.tsx:60`） |
 | 系统管理 | `navGroupSystem` | `/settings`、`/integrations`、`/users`、`/groups`、`/audit` | 仅全局 `admin`（`web/src/app/nav.tsx:67-76`） |
 
-分组中文名见 `web/src/i18n.tsx:765-774`、`web/src/i18n.tsx:932`、`web/src/i18n.tsx:2090`（英文对应 `web/src/i18n.tsx:4090` 起：`navGroupOps`/`navGroupAuto`/`navGroupDetect`；`navGroupSystem` 在 `web/src/i18n.tsx:4256`，`navGroupAssets` 在 `web/src/i18n.tsx:5393`）。`crumbsOf()` 用路径第一段反查分组与页面，供顶栏面包屑、页面面包屑和文档标题共用（`web/src/app/nav.tsx:80-89`）。
+分组中文名见 `web/src/i18n.tsx:765-774`、`web/src/i18n.tsx:932`、`web/src/i18n.tsx:2090`（英文对应 `web/src/i18n.tsx:4096` 起：`navGroupOps`/`navGroupAuto`/`navGroupDetect`；`navGroupSystem` 在 `web/src/i18n.tsx:4262`，`navGroupAssets` 在 `web/src/i18n.tsx:5399`）。`crumbsOf()` 用路径第一段反查分组与页面，供顶栏面包屑、页面面包屑和文档标题共用（`web/src/app/nav.tsx:80-89`）。
 
 侧栏还承载三块运行信息：菜单待办计数、检测态势卡、账号菜单。计数与总览共用同一份查询缓存（`web/src/app/Layout.tsx:28-51`）：`/incidents` 用 `stats.reviewIncidents`（30s 轮询）、`/findings` 用 open 总数（60s）、`/approvals` 用 pending 数（仅组 admin，10s）、`/suppressions` 用 `status === 'proposed'`（60s）、`/control` 用 open 问题数（60s）、`/reports` 用未读且 `level !== 'ok'` 的报告数（30s）。检测态势卡展示待复核数与 `assetsOnline/assetsTotal`、24 小时告警数（`web/src/app/Layout.tsx:448-465`）。浏览器标签页标题带待复核数：`(n) 页面 · OpenXDR`（`web/src/app/Layout.tsx:220-226`）。
 
@@ -189,9 +189,9 @@ main.tsx
 
 `web/src/i18n.tsx` 是自制轻量字典（6170 行）：
 
-- 中文词典 `zh`（`web/src/i18n.tsx:4`）与英文词典 `en`（`web/src/i18n.tsx:3331`）；`MsgKey = keyof typeof zh`（`web/src/i18n.tsx:3329`），英文以 `satisfies Record<MsgKey, string>` 约束（`web/src/i18n.tsx:6626`），**缺键或多余键编译不过**。新增可见文案必须中英文同时维护（`web/README.md:23`）。
-- `I18nProvider` 默认 `zh`，仅当 `localStorage['locale'] === 'en'` 用 `en`（`web/src/i18n.tsx:6639-6645`）；切换同步写 `localStorage['locale']` 与 `document.documentElement.lang`（`zh-CN` / `en`，`web/src/i18n.tsx:6641-6644`）。
-- `t(key, vars?)` 取当前词典，`{name}` 占位符按 `vars` 顺序替换（`web/src/i18n.tsx:6646-6650`）；页面通过 `useI18n()` 获取 `locale/setLocale/t`（`web/src/i18n.tsx:6654`）。键名按功能前缀分组（`nav*`、`incident*`、`finding*`、`copilot*`、`shell*`、`iso*` 等）。
+- 中文词典 `zh`（`web/src/i18n.tsx:4`）与英文词典 `en`（`web/src/i18n.tsx:3337`）；`MsgKey = keyof typeof zh`（`web/src/i18n.tsx:3335`），英文以 `satisfies Record<MsgKey, string>` 约束（`web/src/i18n.tsx:6638`），**缺键或多余键编译不过**。新增可见文案必须中英文同时维护（`web/README.md:23`）。
+- `I18nProvider` 默认 `zh`，仅当 `localStorage['locale'] === 'en'` 用 `en`（`web/src/i18n.tsx:6651-6657`）；切换同步写 `localStorage['locale']` 与 `document.documentElement.lang`（`zh-CN` / `en`，`web/src/i18n.tsx:6653-6656`）。
+- `t(key, vars?)` 取当前词典，`{name}` 占位符按 `vars` 顺序替换（`web/src/i18n.tsx:6658-6662`）；页面通过 `useI18n()` 获取 `locale/setLocale/t`（`web/src/i18n.tsx:6666`）。键名按功能前缀分组（`nav*`、`incident*`、`finding*`、`copilot*`、`shell*`、`iso*` 等）。
 - 语言切换入口在顶栏、账号菜单、命令面板、登录页与欢迎页；欢迎页文案另在 `web/src/welcome/copy.ts` 中按 locale 维护，协议正文在 `AGREEMENT`（`web/src/welcome/copy.ts:109-113`）。少数服务端原始文本（如数据源括号中的采集端）在英文界面可能保留中文，见 `web/src/pages/RulesPage.tsx:21`。
 
 ## 7. 首次引导与欢迎流程

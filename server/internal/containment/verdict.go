@@ -52,6 +52,9 @@ type VerdictPolicy struct {
 // 一条结论最多生成这么多个处置：证据再多也只动最直接的几处，多出来的交给人
 const maxVerdictActions = 10
 
+// defaultProposalTTL 未配置处置策略（测试或未注入）时待审批处置的默认有效期
+const defaultProposalTTL = 4 * time.Hour
+
 // 作为处置依据的告警至少这个级别；首次出现这类低危观察不足以动手
 const verdictMinSeverity = 3
 
@@ -118,7 +121,7 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 			return err
 		}
 		if external {
-			auto, v.held = false, "，结论含第三方连接器提交的未核实内容，不自动执行，须人工批准"
+			auto, v.held = false, "，结论含第三方连接器或 AV 扫描集成提交的未核实内容，不自动执行，须人工批准"
 		}
 	}
 	if !auto && (p.ProposeConfidence <= 0 || v.Confidence < p.ProposeConfidence) {
@@ -236,14 +239,24 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 
 // evidenceActions 一条告警触发事件里能单独处置的对象：容器里的就隔离容器（不再结束其中的进程），
 // 否则结束触发的进程；事件里的外部地址（出站的目的、入站与认证的来源）在本机封锁。内网地址不封：
-// 纳管主机之间的处置交给快路径的确定性信号
+// 纳管主机之间的处置交给快路径的确定性信号。
+// 第三方连接器报的进程与容器没有平台核实过的身份，不作为处置对象；AV 扫描集成判恶意的文件隔离该文件
+// （核心资产不隔离文件）。AV 告警带 integration_id，结论按外部证据只提出、等人工批准。
 func (e *Engine) evidenceActions(ctx context.Context, host *ent.Asset, tier string, ev *ent.Event, because string) []action {
 	var doc eventDoc
 	_ = json.Unmarshal(ev.Raw, &doc)
 	var out []action
-	external := ev.Source == connector.Source
+	external := ev.Source == connector.Source || ev.Source == "av"
 	switch {
 	case external:
+		if ev.Source == "av" && doc.AV.Verdict == "malicious" && doc.File.Path != "" {
+			a := action{asset: host, kind: "quarantine_file", target: doc.File.Path, role: "host",
+				why: because + "，隔离 AV 判定恶意的文件 " + doc.File.Path}
+			if tier == TierCore {
+				a.skip = "核心资产不自动隔离文件，隔离错了可能停掉关键服务"
+			}
+			out = append(out, a)
+		}
 		// 连接器报的进程与容器没有平台核实过的身份，不作为处置对象
 	case doc.Container.UID != "" && doc.Container.Runtime == "docker":
 		if tier != TierCore {
@@ -316,12 +329,16 @@ func (e *Engine) propose(ctx context.Context, al *ent.Alert, a action, last time
 	if err != nil || decided {
 		return false, err
 	}
+	ttl := get(e.Verdicts).ProposalTTL
+	if ttl <= 0 {
+		ttl = defaultProposalTTL
+	}
 	err = e.DB.Containment.Create().SetID(initialContainmentID(al.ID, key)).SetCreatedAt(e.now()).
 		SetAssetID(a.asset.ID).SetNillableGroupID(a.asset.GroupID).
 		SetKind(a.kind).SetTarget(a.target).SetPid(a.pid).SetKey(key).
 		SetSignal(SignalVerdict).SetAlertID(al.ID).SetNillableIncidentID(al.IncidentID).
 		SetRole(entcontainment.Role(a.role)).SetState(entcontainment.StateProposed).
-		SetReason(a.why).SetExpiresAt(e.now().Add(get(e.Verdicts).ProposalTTL)).
+		SetReason(a.why).SetExpiresAt(e.now().Add(ttl)).
 		Exec(ctx)
 	if ent.IsConstraintError(err) {
 		return false, nil
@@ -605,7 +622,7 @@ func (e *Engine) formatProposalNotice(ctx context.Context, inc *ent.Incident, v 
 		fmt.Fprintf(&head, "事件「%s」研判为恶意", incTitle)
 	}
 	if external {
-		head.WriteString("；含第三方连接器未核实内容，须人工批准")
+		head.WriteString("；含第三方连接器或 AV 扫描集成未核实内容，须人工批准")
 	}
 	lines := make([]string, 0, len(proposed))
 	for _, c := range proposed {
@@ -660,6 +677,8 @@ func (e *Engine) formatProposalLine(ctx context.Context, c *ent.Containment) str
 			label = container{doc.Container.UID, doc.Container.Name}.label()
 		}
 		return fmt.Sprintf("· 隔离容器｜%s 容器 %s｜断容器网，不影响宿主机（%s）｜截止 %s", hostname, label, lease, until)
+	case "quarantine_file":
+		return fmt.Sprintf("· 隔离文件｜%s 文件 %s｜移入隔离区，需人工恢复｜截止 %s", hostname, c.Target, until)
 	case "isolate_host":
 		return fmt.Sprintf("· 隔离主机｜%s｜断主机外网，仅留控制面与放行地址（%s）｜截止 %s", hostname, lease, until)
 	case "block_network":

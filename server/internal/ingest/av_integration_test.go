@@ -19,6 +19,8 @@ import (
 	"openxdr/server/internal/suppress"
 )
 
+var avIntegrationID = uuid.MustParse("11111111-1111-4111-8111-111111111111")
+
 func avEnvelopeFor(t *testing.T, group uuid.UUID, ts time.Time, verdict, hostname, ip string, mutate func(map[string]any)) Envelope {
 	t.Helper()
 	doc := map[string]any{
@@ -47,7 +49,7 @@ func avEnvelopeFor(t *testing.T, group uuid.UUID, ts time.Time, verdict, hostnam
 	if err != nil {
 		t.Fatal(err)
 	}
-	return AVEnvelope(av.Origin{Observer: "integ-av", GroupID: group, Received: time.Now().UTC()}, event)
+	return AVEnvelope(av.Origin{IntegrationID: avIntegrationID, Observer: "integ-av", GroupID: group, Received: time.Now().UTC()}, event)
 }
 
 func TestAVIngestAttributionAndVerdict(t *testing.T) {
@@ -86,6 +88,9 @@ func TestAVIngestAttributionAndVerdict(t *testing.T) {
 	got := client.Alert.Query().OnlyX(ctx)
 	if got.Severity != 4 || got.AssetID == nil || *got.AssetID != byName.ID || got.RuleID != "av:clamav:win.test.eicar_hdb-1" || got.Detail == nil {
 		t.Fatalf("malicious 告警错误: %+v", got)
+	}
+	if got.IntegrationID == nil || *got.IntegrationID != avIntegrationID || got.GroupID == nil || *got.GroupID != group {
+		t.Fatalf("AV 告警应记下来源集成与组: %+v", got)
 	}
 
 	// 2) 主机名匹配不到时按 ip 归属

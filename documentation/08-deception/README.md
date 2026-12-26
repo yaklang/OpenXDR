@@ -31,7 +31,7 @@
 | `validation/ssh-decoy/` | 靶场实验脚本、证据与十轮评估索引（`validation/ssh-decoy/README.md:3`） |
 | `web/src/pages/DecoysPage.tsx`、`web/src/components/DeceptionEngine.tsx`、`web/src/api.ts` | 控制台「资产 → 诱饵管理」与引擎配置/升级界面（`web/src/pages/DecoysPage.tsx:17`、`web/src/components/DeceptionEngine.tsx:39`、`web/src/api.ts:2447`）；路由与导航见 `web/src/App.tsx:102`、`web/src/app/nav.tsx:42` |
 | `docker-compose.yml`、`deploy/install/docker-compose.yml`、`.github/workflows/ci.yml` | `dygk` profile（默认关闭）与 `deception-control` / `deception-data` 卷（`./docker-compose.yml:160`、`./docker-compose.yml:182`）、安装编排（`deploy/install/docker-compose.yml:116`）、CI `deception-runtime` 作业（`.github/workflows/ci.yml:200`） |
-| `server/main.go`、`server/internal/janitor/janitor.go` | 启动接线：开关存储（`server/main.go:401`）、控制 socket（`server/main.go:482`）、远程安装与运行端路由（`server/main.go:1548`、`server/main.go:1620`）；过期未开单观察清理（`server/internal/janitor/janitor.go:439`） |
+| `server/main.go`、`server/internal/janitor/janitor.go` | 启动接线：开关存储（`server/main.go:401`）、控制 socket（`server/main.go:482`）、远程安装与运行端路由（`server/main.go:1547`、`server/main.go:1619`）；过期未开单观察清理（`server/internal/janitor/janitor.go:439`） |
 
 ## 边界与相邻分部
 

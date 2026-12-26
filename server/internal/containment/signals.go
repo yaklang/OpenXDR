@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/glaslos/tlsh"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
+	entintel "openxdr/server/ent/intel"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/internal/authfields"
 	"openxdr/server/internal/ingest"
@@ -49,15 +49,20 @@ func SignalRules() []string {
 	return []string{RuleDatabaseShell, RuleContainerEscape, RuleReleaseAgent, RuleShellStdio}
 }
 
-// signalAlerts 快路径的信号：只认确定性的合成检测、高级别情报命中与 AV 引擎判恶意，不认 Sigma 规则与 AI 结论，
-// 也不认第三方连接器提交的事件触发的告警
+// signalAlerts 快路径的信号：只认确定性的合成检测与高级别精确情报命中，不认 Sigma 规则与 AI 结论，
+// 也不认第三方连接器或 AV 扫描集成提交的事件触发的告警（它们的告警带 integration_id，只提出处置等人工批准）。
+// 模糊哈希（intel:fuzzy:）只是相似，不等于同一文件，命中只告警，不进快路径。
 func signalAlerts() predicate.Alert {
 	return alert.And(alert.IntegrationIDIsNil(), alert.Or(
 		alert.RuleIDIn(sigma.RuleLateralSpray, sigma.RuleBruteforceSuccess, RuleDatabaseShell,
 			RuleContainerEscape, RuleReleaseAgent, RuleShellStdio),
-		alert.And(alert.RuleIDHasPrefix("intel:"), alert.SeverityGTE(intelMinSeverity)),
-		alert.And(alert.RuleIDHasPrefix("av:"), alert.SeverityGTE(4)),
+		alert.And(alert.RuleIDHasPrefix("intel:"), alert.SeverityGTE(intelMinSeverity), alert.Not(alert.RuleIDHasPrefix("intel:fuzzy:"))),
 	))
+}
+
+// avProposalAlerts AV 扫描集成提交的恶意告警：不走快路径自动执行，只提出隔离等人工批准
+func avProposalAlerts() predicate.Alert {
+	return alert.And(alert.IntegrationIDNotNil(), alert.RuleIDHasPrefix("av:"), alert.SeverityGTE(4))
 }
 
 func (e *Engine) planFor(ctx context.Context, al *ent.Alert) (plan, error) {
@@ -237,6 +242,9 @@ func (e *Engine) planIntel(ctx context.Context, al *ent.Alert) (plan, error) {
 		_ = json.Unmarshal(ev.Raw, &doc)
 	}
 	p := plan{}
+	if e.confirmedIOC(ctx, kind, value) {
+		p.propose = true
+	}
 	switch kind {
 	case "ip", "domain":
 		p.actions = append(p.actions, action{asset: host, kind: "block_network", target: value, role: "host", skip: outOfScope,
@@ -264,36 +272,27 @@ func (e *Engine) planIntel(ctx context.Context, al *ent.Alert) (plan, error) {
 			a.skip = "核心资产不自动隔离文件，隔离错了可能停掉关键服务"
 		}
 		p.actions = append(p.actions, a)
-	case "fuzzy":
-		if ev == nil {
-			return p, nil
-		}
-		file := doc.Process.File
-		if ev.ClassUID != 1007 {
-			file = doc.File
-		}
-		threshold := 30
-		if e.FuzzyThreshold != nil {
-			threshold = e.FuzzyThreshold()
-		}
-		if !file.hasFuzzy(value, threshold) {
-			return p, nil
-		}
-		if ev.ClassUID == 1007 && file.TLSH != "" {
-			p.actions = append(p.actions, e.killProcess(host, ev, doc, outOfScope, "进程 "+doc.Process.Name+" 的文件模糊哈希命中威胁情报，结束该进程"))
-		}
-		a := action{asset: host, kind: "quarantine_file", target: file.Path, role: "host", skip: outOfScope,
-			why: "文件 " + file.Path + " 的模糊哈希命中威胁情报，移入隔离区（需人工恢复）"}
-		if a.skip == "" && t == TierCore {
-			a.skip = "核心资产不自动隔离文件，隔离错了可能停掉关键服务"
-		}
-		p.actions = append(p.actions, a)
 	}
 	return p, nil
 }
 
-// planAV 集中扫描节点判恶意（av: 告警）：隔离被判定恶意的文件，核心资产只记跳过。
-// 与情报文件哈希同一口径：不结束进程（AV 结论不含进程归属），只隔离文件。
+// confirmedIOC 这条情报命中来自 source=confirmed（结案 / AI 研判确认写入）的 IOC：
+// 由事件反推出来的 IOC 可能误伤，只提出处置等人工批准，不自动执行
+func (e *Engine) confirmedIOC(ctx context.Context, kind, value string) bool {
+	if e.DB == nil || kind == "" || value == "" {
+		return false
+	}
+	row, err := e.DB.Intel.Query().
+		Where(entintel.KindEQ(entintel.Kind(kind)), entintel.ValueEqualFold(value)).
+		Only(ctx)
+	if err != nil {
+		return false
+	}
+	return row.Source == "confirmed"
+}
+
+// planAV AV 扫描集成判恶意（av: 告警）：提出隔离被判定恶意的文件，由组管理员批准后执行；核心资产只记跳过。
+// AV 结论不含进程归属，不结束进程，只隔离文件；AV 告警带 integration_id，只走提出、不自动执行。
 func (e *Engine) planAV(ctx context.Context, al *ent.Alert) (plan, error) {
 	host, err := e.DB.Asset.Get(ctx, *al.AssetID)
 	if err != nil {
@@ -600,20 +599,4 @@ type fileInfo struct {
 // has 情报命中的哈希就是这个文件的哈希，而不是事件里别的字段（父进程、关联文件）碰上的
 func (f fileInfo) has(hash string) bool {
 	return f.Path != "" && hash != "" && (strings.EqualFold(f.SHA256, hash) || strings.EqualFold(f.SHA1, hash) || strings.EqualFold(f.MD5, hash))
-}
-
-// hasFuzzy 事件的 TLSH 与情报 TLSH 的距离不超过阈值（模糊哈希匹配需同时有路径，便于隔离）
-func (f fileInfo) hasFuzzy(value string, threshold int) bool {
-	if f.Path == "" || value == "" || f.TLSH == "" {
-		return false
-	}
-	eventHash, err := tlsh.ParseStringToTlsh(strings.ToLower(f.TLSH))
-	if err != nil {
-		return false
-	}
-	iocHash, err := tlsh.ParseStringToTlsh(strings.ToLower(value))
-	if err != nil {
-		return false
-	}
-	return eventHash.Diff(iocHash) <= threshold
 }

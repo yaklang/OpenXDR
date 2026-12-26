@@ -1086,51 +1086,90 @@ func TestServerContainerIsCore(t *testing.T) {
 	}
 }
 
-// 情报命中模糊哈希（TLSH）：进程文件命中就结束进程并隔离文件；核心资产只结束进程；父进程上的不处置
-func TestIntelFuzzyKillsAndQuarantines(t *testing.T) {
+// 情报命中模糊哈希（TLSH）：相似不等于同一文件，命中只告警，不结束进程、不隔离文件
+func TestIntelFuzzyOnlyAlerts(t *testing.T) {
 	f := setup(t)
 	app := f.host(t, "app", "10.66.1.60", nil, "")
 	core := f.host(t, "db", "10.66.1.61", tierPtr(entasset.ResponseTierCore), "")
-	other := f.host(t, "dev", "10.66.1.62", nil, "")
 	const ioc = "85612457711447441447344c33ccdc7fdfdcc73011110011107051034404110dcccdc0"
 	const near = "4a611257712447441447384c33ccdc7fdfdcc73011110011107051034414110dcccdc0"
 	proc := `{"process":{"pid":778,"name":"x","file":{"path":"/tmp/x","tlsh":"` + near + `"}}}`
 	f.alertOn(t, app, "intel:fuzzy:"+ioc, 1007, "", proc)
 	f.alertOn(t, core, "intel:fuzzy:"+ioc, 1007, "", proc)
-	f.alertOn(t, other, "intel:fuzzy:"+ioc, 1007, "", `{"process":{"pid":9,"name":"bash","file":{"path":"/bin/bash"},"parent_process":{"file":{"tlsh":"`+near+`"}}}}`)
 	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.received("app"); len(got) != 2 || got[0].Kind != pb.CommandKind_KILL_PROCESS || got[1].Kind != pb.CommandKind_QUARANTINE_FILE || got[1].Target != "/tmp/x" {
-		t.Fatalf("模糊哈希命中应结束进程并隔离文件：%v", got)
+	if got := f.received("app"); len(got) != 0 {
+		t.Fatalf("模糊哈希命中不应自动处置：%v", got)
 	}
-	if got := f.received("db"); len(got) != 1 || got[0].Kind != pb.CommandKind_KILL_PROCESS {
-		t.Fatalf("核心资产只结束进程：%v", got)
+	if got := f.received("db"); len(got) != 0 {
+		t.Fatalf("模糊哈希命中不应自动处置：%v", got)
 	}
-	if got := f.received("dev"); len(got) != 0 {
-		t.Fatalf("模糊哈希不是这个进程自己的，不处置：%v", got)
+	if n := f.client.Containment.Query().CountX(f.ctx); n != 0 {
+		t.Fatalf("模糊哈希命中不应产生处置或提议：%d", n)
 	}
 }
 
-// AV 引擎判恶意：快路径隔离文件；核心资产跳过；suspicious（severity 3）不进快路径。
-func TestAVMaliciousQuarantinesFile(t *testing.T) {
+// AV 引擎判恶意（带 integration_id）：只提出隔离文件等组管理员批准，不自动执行；核心资产跳过；suspicious（severity 3）不提。
+func TestAVMaliciousProposesQuarantine(t *testing.T) {
 	f := setup(t)
 	app := f.host(t, "app", "10.66.1.60", nil, "")
 	core := f.host(t, "db", "10.66.1.61", tierPtr(entasset.ResponseTierCore), "")
 	raw := `{"file":{"path":"/tmp/eicar.com","sha256":"` + strings.Repeat("a", 64) + `"},"av":{"verdict":"malicious","signature":"Eicar"},"asset":{"hostname":"app"}}`
-	f.alertOn(t, app, "av:clamav:eicar", 2004, "", raw)
-	f.alertOn(t, core, "av:clamav:eicar", 2004, "", raw)
-	// suspicious 告警 severity 3，不应进快路径
+	integ := uuid.New()
+	appAlert := f.alertOn(t, app, "av:clamav:eicar", 2004, "", raw)
+	f.client.Alert.UpdateOne(appAlert).SetIntegrationID(integ).ExecX(f.ctx)
+	coreAlert := f.alertOn(t, core, "av:clamav:eicar", 2004, "", raw)
+	f.client.Alert.UpdateOne(coreAlert).SetIntegrationID(integ).ExecX(f.ctx)
+	// suspicious 告警 severity 3，不应提出处置
 	susp := f.client.Event.Create().SetTs(f.now.Add(-2 * time.Minute)).SetClassUID(2004).SetSource("av").SetAssetID(app.ID).
 		SetRaw(json.RawMessage(`{"file":{"path":"/tmp/susp.bin"},"av":{"verdict":"suspicious","signature":"Susp"}}`)).SaveX(f.ctx)
-	f.client.Alert.Create().SetRuleID("av:clamav:susp").SetSeverity(3).SetAssetID(app.ID).SetEventID(susp.ID).SetTs(susp.Ts).SaveX(f.ctx)
+	f.client.Alert.Create().SetRuleID("av:clamav:susp").SetSeverity(3).SetAssetID(app.ID).SetEventID(susp.ID).SetTs(susp.Ts).SetIntegrationID(integ).SaveX(f.ctx)
 	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.received("app"); len(got) != 1 || got[0].Kind != pb.CommandKind_QUARANTINE_FILE || got[0].Target != "/tmp/eicar.com" {
-		t.Fatalf("AV 恶意应隔离文件：%v", got)
+	if got := f.received("app"); len(got) != 0 {
+		t.Fatalf("AV 恶意不应自动隔离文件：%v", got)
 	}
 	if got := f.received("db"); len(got) != 0 {
-		t.Fatalf("核心资产应跳过隔离：%v", got)
+		t.Fatalf("AV 恶意不应自动隔离文件：%v", got)
+	}
+	rows := f.client.Containment.Query().AllX(f.ctx)
+	if len(rows) != 1 || rows[0].State != entcontainment.StateProposed || rows[0].Kind != "quarantine_file" ||
+		rows[0].Target != "/tmp/eicar.com" || rows[0].AssetID != app.ID || rows[0].Signal != SignalVerdict {
+		t.Fatalf("应只为 app 提出一条隔离文件：%+v", rows)
+	}
+	// 批准后才真正下发
+	approved, err := f.engine(ScopeAll).Approve(f.ctx, rows[0], "admin")
+	if err != nil || approved.State == entcontainment.StateProposed {
+		t.Fatalf("批准后应下发：%v %v", approved, err)
+	}
+	if got := f.received("app"); len(got) != 1 || got[0].Kind != pb.CommandKind_QUARANTINE_FILE || got[0].Target != "/tmp/eicar.com" {
+		t.Fatalf("批准后应隔离文件：%v", got)
+	}
+}
+
+// confirmed 来源的 IOC 命中（结案 / AI 研判确认写入）只提出处置等人工批准，不自动执行
+func TestConfirmedIOCHitOnlyProposes(t *testing.T) {
+	f := setup(t)
+	app := f.host(t, "app", "10.66.1.60", nil, "")
+	const evil = "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12"
+	f.client.Intel.Create().SetKind("hash").SetValue(evil).SetSource("confirmed").SetSeverity(4).SaveX(f.ctx)
+	proc := `{"process":{"pid":777,"name":"x","file":{"path":"/tmp/x","sha256":"` + evil + `"}}}`
+	f.alertOn(t, app, "intel:hash:"+evil, 1007, "", proc)
+	if err := f.engine(ScopeAll).Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.received("app"); len(got) != 0 {
+		t.Fatalf("confirmed IOC 命中不应自动执行：%v", got)
+	}
+	rows := f.client.Containment.Query().AllX(f.ctx)
+	if len(rows) != 2 {
+		t.Fatalf("应提出结束进程与隔离文件两条处置：%+v", rows)
+	}
+	for _, c := range rows {
+		if c.State != entcontainment.StateProposed || c.Signal != SignalVerdict {
+			t.Fatalf("confirmed IOC 命中只应提出：%+v", c)
+		}
 	}
 }

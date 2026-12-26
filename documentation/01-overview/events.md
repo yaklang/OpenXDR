@@ -17,7 +17,7 @@ OpenXDR 采用 OCSF 风格的事件模型：采集端把系统活动组装成 JS
 | `asset_id` | UUID 可空 | 归属资产；agent 按 `agent_id` 查，sensor 按源/目的 IP，syslog 按源 IP/主机名，suricata、flowinput 与 connector 在消费事务内按组与地址复核 |
 | `process_guid` | UUID 可空 | agent 生成的进程全局标识；server 仅在可解析为合法 UUID 时写入（`server/internal/grpcsvc/agent.go:323-328`） |
 | `parent_process_guid` | UUID 可空 | 父进程 GUID，进程血缘唯一来源；空表示父进程未被观察到 |
-| `username` | text 可空 | 事件主体用户名（进程、认证等）；空串在落库时转为 NULL（`server/internal/ingest/processor.go:524-529`） |
+| `username` | text 可空 | 事件主体用户名（进程、认证等）；空串在落库时转为 NULL（`server/internal/ingest/processor.go:527-532`） |
 | `conn_tuple` | text 可空 | 统一五元组 `proto:src:sport>dst:dport`，网络类关联与规则的统一键 |
 | `raw` | jsonb | 完整事件体（OCSF 风格 JSON），检测、情报、关联、研判共用 |
 
@@ -349,7 +349,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 ### 2004 AV 扫描结论（`source=av`）
 
-集中扫描节点（`server/cmd/avscanner`）经 `POST /api/integration/v1/av/events` 上报，单条 JSON ≤256 KiB；`AVEnvelope`（`server/internal/ingest/av.go:17`）把规范化原文放 `av_event`，来源组与观察者由集成授权决定（`av.Origin`，`server/internal/av/eve.go:18`）。
+集中扫描节点（`server/cmd/avscanner`）经 `POST /api/integration/v1/av/events` 上报，单条 JSON ≤256 KiB；`AVEnvelope`（`server/internal/ingest/av.go:17`）把规范化原文放 `av_event`，来源组、集成与观察者由集成授权决定（`av.Origin`，`server/internal/av/eve.go:19`；`IntegrationID` 必须非空，`Valid`，`:27`）。
 
 ```json
 {
@@ -365,9 +365,9 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 }
 ```
 
-- `verdict` 只能 `malicious` / `suspicious` / `clean`；`engine` 小写字母数字 `_ -`；`file.sha256/sha1/md5` 与 `file.tlsh`（70 位小写十六进制，接受 `T1` 前缀）均归一化（`server/internal/av/eve.go:69`、:157）。
-- 信封 `source=av`、`class_uid=2004`、`ID=StableID("av", group, observer, CanonicalID)`、`partition_key=av|<group>|<observer>|<AssetKey>`、`fingerprint_suffix=|av|<observer>|<engine>|<signature>|<sha256 或 path>`（`server/internal/av/eve.go:218`、:232）。
-- 消费事务内按组匹配未退役资产（主机名优先、IP 其次，恰好一台才归属，`server/internal/ingest/av.go:121`、:146）；`clean` 只落事件，`malicious` / `suspicious` 产出 `av:<engine>:<signature>` 命中（级别 4 / 3，`server/internal/av/eve.go:192`、:204）。
+- `verdict` 只能 `malicious` / `suspicious` / `clean`；`engine` 小写字母数字 `_ -`；`file.sha256/sha1/md5` 与 `file.tlsh`（70 位小写十六进制，接受 `T1` 前缀）均归一化（`server/internal/av/eve.go:76`、:157）。
+- 信封 `source=av`、`class_uid=2004`、`ID=StableID("av", group, observer, CanonicalID)`、`partition_key=av|<group>|<observer>|<AssetKey>`、`fingerprint_suffix=|av|<observer>|<engine>|<signature>|<sha256 或 path>`（`server/internal/av/eve.go:225`、:232）。
+- 消费事务内按组匹配未退役资产（主机名优先、IP 其次，恰好一台才归属，`server/internal/ingest/av.go:122`、:146）；`clean` 只落事件，`malicious` / `suspicious` 产出 `av:<engine>:<signature>` 命中（级别 4 / 3，`server/internal/av/eve.go:199`、:211）。AV 告警写 `integration_id` 与 `group_id`（`server/internal/ingest/processor.go:495-498`），按第三方证据只提出处置、不自动执行。
 - 与 Suricata 的 2004 同 class_uid 但互不混用：`suricata` 来源与 `av` 来源各自校验信封（`server/internal/ingest/envelope.go:63-65`）。
 
 
@@ -395,7 +395,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 | `container.uid` | docker 系前 12 位容器 ID、LXC/QEMU 为 VMID；`runtime` 为 docker/podman/containerd/cri-o/lxc/qemu/nspawn | `agent/src/collector/registry.rs:28-40`、`agent/src/collector/container.rs:130-182` |
 | `username` | agent 进程/认证事件带；Linux 由 uid 查 passwd（查不到退化为数字串），Windows 为 `DOMAIN\user`；留空表示未解析 | `agent/src/collector/mod.rs:994` 附近、`agent/src/collector/authwatch_win.rs:490-524` |
 | 事件 ID | `StableID`：各来源稳定字段以 NUL 分隔做 SHA-256，取前 16 字节并置 UUID version 8 位型；重传/重放得到同一 ID | `server/internal/ingest/envelope.go:79-96` |
-| 告警指纹 | `RuleID + "|" + PartitionKey + FingerprintSuffix`，再追加爆破用户名、`|cmd:`、`|auto:`、`|healthcheck`；文件事件后缀 `|file.path`，Suricata `|group|observer|src>dst`，flowinput `|group|observer`，时序 `|temporal:<rev>|group:<group>`；连接器事件一律加 `|connector:<集成 ID>`，自报检测再加 `|src>dst`，不与第一方告警互相去重 | `server/internal/ingest/processor.go:531-556`、`server/internal/grpcsvc/agent.go:299-311`、`server/internal/ingest/suricata.go:32`、`server/internal/ingest/flow.go:23`、`server/internal/ingest/temporal_alert.go:37` |
+| 告警指纹 | `RuleID + "|" + PartitionKey + FingerprintSuffix`，再追加爆破用户名、`|cmd:`、`|auto:`、`|healthcheck`；文件事件后缀 `|file.path`，Suricata `|group|observer|src>dst`，flowinput `|group|observer`，时序 `|temporal:<rev>|group:<group>`；连接器事件一律加 `|connector:<集成 ID>`，自报检测再加 `|src>dst`，不与第一方告警互相去重 | `server/internal/ingest/processor.go:534-559`、`server/internal/grpcsvc/agent.go:299-311`、`server/internal/ingest/suricata.go:32`、`server/internal/ingest/flow.go:23`、`server/internal/ingest/temporal_alert.go:37` |
 
 ## 5. 事件入库路径与归一化差异
 
@@ -441,7 +441,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 ## 7. 时序与合成告警的事件依据
 
 - **进程退出事件不参与规则匹配**：`class_uid=1007` 且 `activity_id=2` 只用于血缘与耗时留痕，Sigma 求值直接跳过（`server/internal/sigma/engine.go:653-665,682-685`）。
-- **爆破得手（`xdr:bruteforce-success`）**：认证失败（3002，`status_id=2`）后同资产同用户 10 分钟内登录成功（`status_id=1`），由消费端 `authSequence` 写 `temporal_matches` 并生成合成告警（`server/internal/ingest/auth_sequence.go:22-78`、`server/internal/sigma/engine.go:746-748`）；告警指纹追加 `|username`（`server/internal/ingest/processor.go:541-543`）。
+- **爆破得手（`xdr:bruteforce-success`）**：认证失败（3002，`status_id=2`）后同资产同用户 10 分钟内登录成功（`status_id=1`），由消费端 `authSequence` 写 `temporal_matches` 并生成合成告警（`server/internal/ingest/auth_sequence.go:22-78`、`server/internal/sigma/engine.go:746-748`）；告警指纹追加 `|username`（`server/internal/ingest/processor.go:544-546`）。
 - **内部横向喷洒（`xdr:internal-lateral-spray`）**：同一台纳管主机地址 60 分钟内在 ≥ 3 台其他纳管主机上出现登录失败，生成合成告警（syslog 来源不计，`server/internal/ingest/lateral_spray.go:20`、`server/internal/sigma/engine.go:756-759`）；无事件锚点，指纹按地址对累计。
 - **时序检测**：由 `temporal` 引擎按资产/账号/资产+来源 IP 分组（`GroupByAsset`/`GroupByAccount`/`GroupByAssetSourceIP`，`server/internal/temporal/rule.go:33`），命中后 `temporalAlert` 绑定锚点事件并生成告警，指纹后缀 `|temporal:<revision>|group:<group>`（`server/internal/ingest/temporal_alert.go:22-72`）；详见 [时序检测](../03-detection/temporal.md)。
 - **告警合成与抑制依据**：消费端还读取 raw 中的 `platform_command`、`login_session`、`container` 与进程血缘（`parent_process_guid`）判定平台指令、已知自动化、容器健康检查与抑制血缘（`server/internal/ingest/processor.go:341-359`）。相关规则见 [检测与降噪主链路](../03-detection/pipeline.md)、[关联引擎](../03-detection/correlation.md)。

@@ -107,7 +107,7 @@ func TestRuleIDAndKeys(t *testing.T) {
 
 func TestAccept(t *testing.T) {
 	ok := false
-	origin := Origin{Observer: "integ", GroupID: [16]byte{1}}
+	origin := Origin{IntegrationID: [16]byte{2}, Observer: "integ", GroupID: [16]byte{1}}
 	req := validRaw(t, "")
 	w := httptest.NewRecorder()
 	Accept(w, httptest.NewRequest("POST", "/", strings.NewReader(string(req))), origin, func(_ context.Context, o Origin, e Event) error {

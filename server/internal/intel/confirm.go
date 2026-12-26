@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,8 +24,8 @@ const DefaultConfirmTTL = 90 * 24 * time.Hour
 // ConfirmTTL 可被 main 按运行参数覆盖；返回 0 表示长期有效。
 var ConfirmTTL = func() time.Duration { return DefaultConfirmTTL }
 
-// ConfirmAIEnabled 控制 AI 判恶意后是否自动写入 IOC；main 按运行参数覆盖。
-var ConfirmAIEnabled = func() bool { return true }
+// ConfirmAIEnabled 控制 AI 判恶意后是否自动写入 IOC；默认关闭，main 按运行参数覆盖。
+var ConfirmAIEnabled = func() bool { return false }
 
 // ConfirmOptions 确认风险的写入选项。TTL 为 0 时取 ConfirmTTL()；Severity 为 0 时取 4。
 type ConfirmOptions struct {
@@ -33,7 +34,7 @@ type ConfirmOptions struct {
 	Severity int16
 }
 
-// ConfirmIncident 把事件里可用的文件哈希（sha256 与 TLSH 模糊哈希）写入 IOC 库，并记录确认来源。
+// ConfirmIncident 把事件里可确认的文件哈希（sha256 与 TLSH 模糊哈希）写入 IOC 库，并记录确认来源。
 // 已存在的 IOC：source=="confirmed" 时延长到期并刷新备注；其它来源（manual / feed）不覆盖，只记录确认。
 // 调用方负责事务提交后 Reload。
 func ConfirmIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID, opts ConfirmOptions) (int, error) {
@@ -224,7 +225,11 @@ func VerdictMalicious(raw json.RawMessage) bool { return VerdictOf(raw) == "mali
 
 type iocValue struct{ kind, value string }
 
-// incidentIOCValues 从事件告警所引用事件里收集 file.sha256、process.file.sha256 与 file.tlsh / process.file.tlsh。
+// incidentIOCValues 从事件告警所引用事件里收集可写入 IOC 的文件哈希（SHA-256 与 TLSH）：
+//   - 只取顶层 file 对象，不取 process.file：进程映像多是 bash / curl / systemctl 等系统工具，
+//     按事件确认会把它们变成全网高危 IOC；
+//   - 只收新建/修改的文件活动事件（1001，activity 1/3）与 AV 引擎明确判恶意的文件（source=av、av.verdict=malicious）；
+//   - 排除系统目录与包管理器拥有的路径；没有路径的哈希无从判断归属，也不收。
 func incidentIOCValues(ctx context.Context, db *ent.Client, incidentID uuid.UUID) ([]iocValue, error) {
 	alerts, err := db.Alert.Query().
 		Where(alert.IncidentIDEQ(incidentID), alert.EventIDNotNil()).
@@ -270,32 +275,63 @@ func incidentIOCValues(ctx context.Context, db *ent.Client, incidentID uuid.UUID
 	}
 	for _, ev := range events {
 		var doc struct {
-			File struct {
+			ActivityID int `json:"activity_id"`
+			File       struct {
+				Path   string `json:"path"`
 				SHA256 string `json:"sha256"`
 				TLSH   string `json:"tlsh"`
 			} `json:"file"`
-			Process struct {
-				File struct {
-					SHA256 string `json:"sha256"`
-					TLSH   string `json:"tlsh"`
-				} `json:"file"`
-			} `json:"process"`
+			AV struct {
+				Verdict string `json:"verdict"`
+			} `json:"av"`
 		}
 		if json.Unmarshal(ev.Raw, &doc) != nil {
 			continue
 		}
-		for _, h := range []string{doc.File.SHA256, doc.Process.File.SHA256} {
-			if h = normalizeHash(h); h != "" {
-				add("hash", h)
-			}
+		if !confirmableFile(ev.Source, ev.ClassUID, doc.ActivityID, doc.AV.Verdict) {
+			continue
 		}
-		for _, t := range []string{doc.File.TLSH, doc.Process.File.TLSH} {
-			if t, err := NormalizeTLSH(t); err == nil {
-				add("fuzzy", t)
-			}
+		if doc.File.Path == "" || systemOwnedPath(doc.File.Path) {
+			continue
+		}
+		if h := normalizeHash(doc.File.SHA256); h != "" {
+			add("hash", h)
+		}
+		if t, err := NormalizeTLSH(doc.File.TLSH); err == nil {
+			add("fuzzy", t)
 		}
 	}
 	return out, nil
+}
+
+// confirmableFile 事件里的文件是否属于「投放/修改的文件」或「明确判恶意的文件」：
+// 文件活动（1001）只认 Create(1)/Update(3)；AV 只认 malicious；进程事件等其它事件不确认其文件。
+func confirmableFile(source string, classUID, activityID int, avVerdict string) bool {
+	if source == "av" {
+		return avVerdict == "malicious"
+	}
+	return classUID == 1001 && (activityID == 1 || activityID == 3)
+}
+
+// systemPathPrefixes 系统或包管理器拥有的路径前缀（统一小写、/ 分隔）。这些路径下的文件
+// 被确认成 IOC 后一旦命中，会在全网所有运行同一程序的主机上被隔离，误伤面太大。
+var systemPathPrefixes = []string{
+	"/bin/", "/sbin/", "/usr/", "/lib/", "/lib32/", "/lib64/", "/libx32/",
+	"/etc/", "/boot/", "/opt/", "/snap/", "/nix/store/",
+	"/var/lib/dpkg/", "/var/lib/rpm/", "/var/lib/apt/", "/var/cache/apt/",
+	"/var/cache/dnf/", "/var/cache/yum/", "/var/cache/apk/",
+	"c:/windows/", "c:/program files/", "c:/program files (x86)/",
+}
+
+// systemOwnedPath 路径是否落在系统或包管理器目录下；路径为空按不属于处理（调用方已要求非空）。
+func systemOwnedPath(path string) bool {
+	p := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(path), "\\", "/"))
+	for _, prefix := range systemPathPrefixes {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeHash(raw string) string {

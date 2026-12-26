@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"openxdr/server/ent"
 	"openxdr/server/ent/auditlog"
 	entintel "openxdr/server/ent/intel"
 	"openxdr/server/ent/intelconfirmation"
@@ -21,27 +22,30 @@ func TestConfirmAndRevokeIncident(t *testing.T) {
 	store := New(db, time.Hour)
 	hash := strings.Repeat("a", 64)
 	incident := db.Incident.Create().SetStatus("triaged").SetTitle("evil").SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
-	event := db.Event.Create().SetTs(time.Now()).SetClassUID(1007).SetSource("agent").
-		SetRaw(json.RawMessage(`{"file":{"sha256":"` + hash + `","tlsh":"T1` + strings.ToUpper(fuzzyBase) + `"},"process":{"file":{"sha256":"` + strings.Repeat("d", 64) + `"}}}`)).SaveX(ctx)
+	event := db.Event.Create().SetTs(time.Now()).SetClassUID(1001).SetSource("agent").
+		SetRaw(json.RawMessage(`{"activity_id":1,"file":{"path":"/tmp/dropped.bin","sha256":"` + hash + `","tlsh":"T1` + strings.ToUpper(fuzzyBase) + `"},"process":{"file":{"path":"/usr/bin/bash","sha256":"` + strings.Repeat("d", 64) + `"}}}`)).SaveX(ctx)
 	db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(4).SetIncidentID(incident.ID).SetEventID(event.ID).SaveX(ctx)
 
 	n, err := ConfirmIncident(ctx, db, incident.ID, ConfirmOptions{Actor: "alice", TTL: 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 3 {
-		t.Fatalf("应确认 3 条 IOC（sha256 x2 + tlsh），得到 %d", n)
+	if n != 2 {
+		t.Fatalf("应确认 2 条 IOC（投放文件 sha256 + tlsh，进程映像 process.file 不算），得到 %d", n)
 	}
 	store.Reload(ctx)
-	if len(store.byKey) != 3 || len(store.fuzzy) != 1 {
-		t.Fatalf("确认后情报库应有 2 hash + 1 fuzzy: %d %d", len(store.byKey), len(store.fuzzy))
+	if len(store.byKey) != 2 || len(store.fuzzy) != 1 {
+		t.Fatalf("确认后情报库应有 1 hash + 1 fuzzy: %d %d", len(store.byKey), len(store.fuzzy))
+	}
+	if c, _ := db.Intel.Query().Where(entintel.ValueEQ(strings.Repeat("d", 64))).Count(ctx); c != 0 {
+		t.Fatal("进程映像 process.file.sha256 不应写入 IOC")
 	}
 	row, err := db.Intel.Query().Where(entintel.KindEQ(entintel.KindHash), entintel.ValueEQ(hash)).Only(ctx)
 	if err != nil || row.Source != "confirmed" || row.Severity != 4 || row.ExpiresAt == nil || !strings.Contains(*row.Note, "incident="+incident.ID.String()) || !strings.Contains(*row.Note, "by=alice") {
 		t.Fatalf("确认 IOC 内容错误: %+v %v", row, err)
 	}
-	if c, err := db.IntelConfirmation.Query().Where(intelconfirmation.IncidentIDEQ(incident.ID)).Count(ctx); err != nil || c != 3 {
-		t.Fatalf("应写 3 条确认记录: %d %v", c, err)
+	if c, err := db.IntelConfirmation.Query().Where(intelconfirmation.IncidentIDEQ(incident.ID)).Count(ctx); err != nil || c != 2 {
+		t.Fatalf("应写 2 条确认记录: %d %v", c, err)
 	}
 	// 幂等重跑不重复建确认，也不重复落审计
 	confirmedAudits := func() int {
@@ -57,13 +61,13 @@ func TestConfirmAndRevokeIncident(t *testing.T) {
 	if after := confirmedAudits(); after != beforeAudits {
 		t.Fatalf("幂等重跑不应重复落审计: %d -> %d", beforeAudits, after)
 	}
-	if c, _ := db.IntelConfirmation.Query().Where(intelconfirmation.IncidentIDEQ(incident.ID)).Count(ctx); c != 3 {
-		t.Fatalf("重跑确认记录应仍为 3: %d", c)
+	if c, _ := db.IntelConfirmation.Query().Where(intelconfirmation.IncidentIDEQ(incident.ID)).Count(ctx); c != 2 {
+		t.Fatalf("重跑确认记录应仍为 2: %d", c)
 	}
 	// 已存在的 manual IOC 不覆盖来源/severity/note，只记录确认
 	manual := db.Intel.Create().SetKind("hash").SetValue(strings.Repeat("b", 64)).SetSource("manual").SetSeverity(5).SetNote("手工").SaveX(ctx)
 	other := db.Incident.Create().SetStatus("triaged").SetTitle("other").SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
-	ev2 := db.Event.Create().SetTs(time.Now()).SetClassUID(1007).SetSource("agent").SetRaw(json.RawMessage(`{"file":{"sha256":"` + strings.Repeat("b", 64) + `"}}`)).SaveX(ctx)
+	ev2 := db.Event.Create().SetTs(time.Now()).SetClassUID(1001).SetSource("agent").SetRaw(json.RawMessage(`{"activity_id":3,"file":{"path":"/srv/app/b.bin","sha256":"` + strings.Repeat("b", 64) + `"}}`)).SaveX(ctx)
 	db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(4).SetIncidentID(other.ID).SetEventID(ev2.ID).SaveX(ctx)
 	if _, err := ConfirmIncident(ctx, db, other.ID, ConfirmOptions{Actor: "bob"}); err != nil {
 		t.Fatal(err)
@@ -83,10 +87,10 @@ func TestConfirmAndRevokeIncident(t *testing.T) {
 	if c, _ := db.IntelConfirmation.Query().Where(intelconfirmation.IncidentIDEQ(other.ID)).Count(ctx); c != 0 {
 		t.Fatal("确认记录应删除")
 	}
-	// 撤销主事件：3 条 confirmed IOC 全删
+	// 撤销主事件：2 条 confirmed IOC 全删
 	revoked, err = RevokeIncident(ctx, db, incident.ID)
-	if err != nil || revoked != 3 {
-		t.Fatalf("应撤销 3 条: %d %v", revoked, err)
+	if err != nil || revoked != 2 {
+		t.Fatalf("应撤销 2 条: %d %v", revoked, err)
 	}
 	if c, _ := db.Intel.Query().Where(entintel.SourceEQ("confirmed")).Count(ctx); c != 0 {
 		t.Fatalf("confirmed IOC 应删光: %d", c)
@@ -98,7 +102,7 @@ func TestConfirmAndRevokeIncident(t *testing.T) {
 	incA := db.Incident.Create().SetStatus("triaged").SetTitle("a").SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
 	incB := db.Incident.Create().SetStatus("triaged").SetTitle("b").SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
 	for _, inc := range []uuid.UUID{incA.ID, incB.ID} {
-		ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1007).SetSource("agent").SetRaw(json.RawMessage(`{"file":{"sha256":"` + strings.Repeat("c", 64) + `"}}`)).SaveX(ctx)
+		ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1001).SetSource("agent").SetRaw(json.RawMessage(`{"activity_id":1,"file":{"path":"/tmp/c.bin","sha256":"` + strings.Repeat("c", 64) + `"}}`)).SaveX(ctx)
 		db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(4).SetIncidentID(inc).SetEventID(ev.ID).SaveX(ctx)
 		if _, err := ConfirmIncident(ctx, db, inc, ConfirmOptions{Actor: "x"}); err != nil {
 			t.Fatal(err)
@@ -134,5 +138,75 @@ func TestConfirmAndRevokeIncident(t *testing.T) {
 	row = db.Intel.Query().Where(entintel.KindEQ(entintel.KindHash), entintel.ValueEQ(strings.Repeat("c", 64))).OnlyX(ctx)
 	if row.ExpiresAt == nil || row.ExpiresAt.Before(time.Now()) {
 		// incB 确认时 default 24h 已在；这里仅验证不报错
+	}
+}
+
+// 关闭一个涉事进程是 /usr/bin/bash 的事件：不把系统二进制当 IOC；新建/修改的文件才收；
+// 系统目录、包管理器路径与 AV 非恶意结论都不收；AV 判恶意且带路径的才收
+func TestConfirmIgnoresSystemBinariesAndFiltersPaths(t *testing.T) {
+	ctx, db := testdb.New(t)
+	oldAI := ConfirmAIEnabled
+	ConfirmAIEnabled = func() bool { return false }
+	defer func() { ConfirmAIEnabled = oldAI }()
+	if ConfirmAIEnabled() {
+		t.Fatal("AI 自动确认默认应为关闭")
+	}
+	incident := db.Incident.Create().SetStatus("open").SetTitle("bash").SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
+	bashHash := strings.Repeat("e", 64)
+	proc := db.Event.Create().SetTs(time.Now()).SetClassUID(1007).SetSource("agent").
+		SetRaw(json.RawMessage(`{"activity_id":1,"process":{"pid":42,"name":"bash","file":{"path":"/usr/bin/bash","sha256":"` + bashHash + `"}}}`)).SaveX(ctx)
+	db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(4).SetIncidentID(incident.ID).SetEventID(proc.ID).SaveX(ctx)
+	// 把事件按 closed 走统一入口：没有可确认的文件哈希
+	if _, err := ApplyStatus(ctx, db, incident.ID, "closed", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if n := db.Intel.Query().Where(entintel.SourceEQ("confirmed")).CountX(ctx); n != 0 {
+		t.Fatalf("进程为 /usr/bin/bash 的事件关闭不应写 IOC，实际 %d", n)
+	}
+	// 系统目录 / 包管理器路径、Delete 事件、AV suspicious 与无路径文件都不收
+	drop := func(class int, source string, raw string) *ent.Event {
+		ev := db.Event.Create().SetTs(time.Now()).SetClassUID(class).SetSource(source).SetRaw(json.RawMessage(raw)).SaveX(ctx)
+		db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(4).SetIncidentID(incident.ID).SetEventID(ev.ID).SaveX(ctx)
+		return ev
+	}
+	drop(1001, "agent", `{"activity_id":1,"file":{"path":"/usr/share/doc/x","sha256":"`+strings.Repeat("1", 64)+`"}}`)
+	drop(1001, "agent", `{"activity_id":1,"file":{"path":"/var/lib/dpkg/info/x.list","sha256":"`+strings.Repeat("2", 64)+`"}}`)
+	drop(1001, "agent", `{"activity_id":1,"file":{"path":"C:\\Windows\\System32\\evil.dll","sha256":"`+strings.Repeat("3", 64)+`"}}`)
+	drop(1001, "agent", `{"activity_id":4,"file":{"path":"/tmp/deleted.bin","sha256":"`+strings.Repeat("4", 64)+`"}}`)
+	drop(1001, "agent", `{"activity_id":1,"file":{"path":"/tmp/nohash.bin"}}`)
+	drop(2004, "av", `{"file":{"path":"/tmp/susp.bin","sha256":"`+strings.Repeat("5", 64)+`"},"av":{"verdict":"suspicious","signature":"S"}}`)
+	drop(2004, "av", `{"file":{"path":"/tmp/clean.bin","sha256":"`+strings.Repeat("6", 64)+`"},"av":{"verdict":"clean","signature":"C"}}`)
+	if _, err := ApplyStatus(ctx, db, incident.ID, "closed", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if n := db.Intel.Query().Where(entintel.SourceEQ("confirmed")).CountX(ctx); n != 0 {
+		t.Fatalf("系统路径 / Delete / 非恶意 AV 不应写 IOC，实际 %d", n)
+	}
+	// 真正投放的普通文件与 AV 判恶意的文件照常确认
+	goodHash, avHash := strings.Repeat("7", 64), strings.Repeat("8", 64)
+	drop(1001, "agent", `{"activity_id":1,"file":{"path":"/tmp/payload.bin","sha256":"`+goodHash+`"}}`)
+	drop(2004, "av", `{"file":{"path":"/home/u/eicar.com","sha256":"`+avHash+`"},"av":{"verdict":"malicious","signature":"Eicar"}}`)
+	n, err := ConfirmIncident(ctx, db, incident.ID, ConfirmOptions{Actor: "alice"})
+	if err != nil || n != 2 {
+		t.Fatalf("应确认 2 条（投放文件与 AV 恶意文件），得到 %d %v", n, err)
+	}
+	if c, _ := db.Intel.Query().Where(entintel.ValueEQ(goodHash)).Count(ctx); c != 1 {
+		t.Fatal("投放文件应写入 IOC")
+	}
+	if c, _ := db.Intel.Query().Where(entintel.ValueEQ(avHash)).Count(ctx); c != 1 {
+		t.Fatal("AV 恶意文件应写入 IOC")
+	}
+}
+
+func TestSystemOwnedPath(t *testing.T) {
+	for _, p := range []string{"/usr/bin/bash", "/bin/sh", "/etc/passwd", "/var/lib/dpkg/x", "C:\\Windows\\System32\\a.exe", "c:/program files/x/a.exe"} {
+		if !systemOwnedPath(p) {
+			t.Errorf("%s 应视为系统路径", p)
+		}
+	}
+	for _, p := range []string{"/tmp/payload", "/home/u/.cache/x", "/srv/app/a.bin", "C:\\Users\\u\\evil.exe"} {
+		if systemOwnedPath(p) {
+			t.Errorf("%s 不应视为系统路径", p)
+		}
 	}
 }

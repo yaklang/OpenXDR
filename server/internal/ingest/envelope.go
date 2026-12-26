@@ -60,7 +60,7 @@ func (e Envelope) Validate() error {
 	if e.Source != connector.Source && e.Connector != nil {
 		return fmt.Errorf("非连接器事件不得携带其接入来源")
 	}
-	if e.Source == "av" && (e.AV == nil || e.AV.GroupID == uuid.Nil || e.AV.Observer == "" || e.AV.Received.IsZero()) {
+	if e.Source == "av" && (e.AV == nil || !e.AV.Valid()) {
 		return fmt.Errorf("AV 信封缺少可信接入来源")
 	}
 	if e.Source != "av" && e.AV != nil {

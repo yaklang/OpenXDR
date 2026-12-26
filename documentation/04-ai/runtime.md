@@ -76,7 +76,7 @@ airuntime.Runtime
 
 - 助手/任务会话画像默认限额：`MaxTurnSteps=520`、`MaxTurnModelCalls=500`、`MaxTurnToolCalls=1000`（`server/internal/agentchat/solaris.go:375-379`）；`PI_MAX_TURNS`（默认 500）经 `Service.maxTurns` 上限夹到 1000（`server/internal/agentchat/service.go:950-953`）。根对话跨故障切换累计调用数，每次派发前用 `UpdateLimits` 重设剩余额度（`server/internal/agentchat/solaris.go:1021-1044`）。
 - 交互对话、定时任务与研判/深度增强画像都启用 `RecallConfig`（`server/internal/agentchat/solaris.go:350`、`server/internal/triage/solaris.go:237`）：压缩后的视图带 `<unit_spine>` 目录索引，模型可调用 `recall_context` 在本地按关键词、单元范围或消息切片召回被压缩的原文，不额外调用模型。
-- 上下文压缩使用 Solaris 原生 `CompactionOptions`（`server/internal/agentchat/solaris.go:347-353`），前端在压缩开始/结束时收到事件；`PI_HISTORY_FOLD_KB`（默认 64）仅用于旧会话历史回读折叠兜底（`server/main.go:1403`）。
+- 上下文压缩使用 Solaris 原生 `CompactionOptions`（`server/internal/agentchat/solaris.go:347-353`），前端在压缩开始/结束时收到事件；`PI_HISTORY_FOLD_KB`（默认 64）仅用于旧会话历史回读折叠兜底（`server/main.go:1402`）。
 - 时间预算临近时，助手会话通过 `Steer` 原地收窄工具集并注入收尾指令，保留前缀 KV 缓存（`server/internal/agentchat/solaris.go:1047-1084`）。
 - `runTimeout` 级差异（研判/会话/审计）与具体工具面见 [Copilot 与会话](copilot.md) 与 [AI 事件研判](../03-detection/triage.md)。
 - 独立审计与结构化任务走 `RunStructured`（`server/internal/airuntime/structured.go:85`）：全新无历史、零业务工具会话，严格 JSON Schema（`CompletionModeStrict`），单轮默认最多 3 次模型调用（`defaultMaxTurnModelCalls`）、默认输出 8000 token（`server/internal/airuntime/structured.go:17-20`），校验失败可同轮自修正；可回退错误切换下一候选，超时按 `FailureUpstream` 冷却 60s 后切备（`server/internal/airuntime/structured.go:204-224`）。
@@ -191,7 +191,7 @@ airuntime.Runtime
 - **编辑 API**（均写审计并触发热重载，`server/internal/api/ai_knowledge.go`）：
   - `GET /api/ai/policies`（viewer，按可见组裁剪）、`PUT /api/ai/policies/{scopeKey}`（`global` 限平台 admin，`group:<uuid>` 限该组 admin；正文 ≤128 KiB）。
   - `GET /api/ai/skills`（viewer；返回 `items`、`loadedCount`、`diagnostics`）、`POST /api/ai/skills`（平台 admin，201）、`PUT /api/ai/skills/{id}`（平台 admin）、`DELETE /api/ai/skills/{id}`（平台 admin，内置不可删）、`POST /api/ai/skills/{id}/reset`（恢复内置默认并启用）。
-- **组模型额度**：`PI_GROUP_DAILY_TOKENS`（默认 0 不限，`server/main.go:1400`）。`checkBudget`（`server/internal/agentchat/budget.go:33`）统计本组近 24 小时 `session_messages` 中 assistant 消息 `usage.input + usage.output`，到顶后新一轮拒绝发起，运行中的在下次模型调用前停下（错误 `errOverBudget`，会话回到 idle）。助手对话轮次、定时任务运行，以及「追问 / 重新研判 / 分叉探索」旁路模型调用（`dispatchEntitySession`，`server/internal/agentchat/copilot_dispatch.go:313-316`，其用量不进本会话消息）在调用模型前都先过同一额度检查。
+- **组模型额度**：`PI_GROUP_DAILY_TOKENS`（默认 0 不限，`server/main.go:1399`）。`checkBudget`（`server/internal/agentchat/budget.go:33`）统计本组近 24 小时 `session_messages` 中 assistant 消息 `usage.input + usage.output`，到顶后新一轮拒绝发起，运行中的在下次模型调用前停下（错误 `errOverBudget`，会话回到 idle）。助手对话轮次、定时任务运行，以及「追问 / 重新研判 / 分叉探索」旁路模型调用（`dispatchEntitySession`，`server/internal/agentchat/copilot_dispatch.go:313-316`，其用量不进本会话消息）在调用模型前都先过同一额度检查。
 
 ## 6. queryrole：组专属只读数据库身份
 
@@ -200,13 +200,13 @@ airuntime.Runtime
 | 项 | 实现 | 源码 |
 |---|---|---|
 | 命名 | schema `xdr_g_<组 UUID 末 12 位>`，角色 `<schema>_ro` | `server/internal/queryrole/queryrole.go:40-45` |
-| 手工覆盖 | `PI_QUERY_DATABASE_URLS`（JSON：组 UUID → 只读 DSN）始终优先 | `server/main.go:1346-1350`, `server/internal/queryrole/queryrole.go:48-50` |
+| 手工覆盖 | `PI_QUERY_DATABASE_URLS`（JSON：组 UUID → 只读 DSN）始终优先 | `server/main.go:1345-1349`, `server/internal/queryrole/queryrole.go:48-50` |
 | 自动开通条件 | 平台账号有 `rolsuper OR rolcreaterole`；否则记日志，退回 [group-views.sql](../../deploy/pi-query/group-views.sql) 手工流程 | `server/internal/queryrole/queryrole.go:65-82` |
 | 并发与密码 | 事务级 advisory lock `openxdr:queryrole` 串行开通；首次生成 24 字节 URL-safe 随机密码存入 `groups.query_password` | `server/internal/queryrole/queryrole.go:112-143` |
 | 角色约束 | `LOGIN NOCREATEROLE CONNECTION LIMIT 5`、`search_path=<schema>`、`default_transaction_read_only=on`、`statement_timeout='5s'`、`jit=off`、仅 `GRANT SELECT` 组内视图 | `server/internal/queryrole/queryrole.go:298-309` |
 | 视图 | 18 个 `security_barrier` 视图：`assets` `findings` `suppressions` `trusted_sources` `memories` `asset_links` `ip_infos` `managed_addresses` `reports` `events` `alerts` `alert_events` `incidents` `commands` `identity_accounts` `identities` `identity_links` `identity_linux_logins`；`alerts` 与 `alert_events` 含没有资产但 `group_id` 属于本组的连接器告警，末列 `integration_id` 标明来源集成（`server/internal/queryrole/queryrole.go:176-181`、`server/internal/queryrole/queryrole.go:230-241`），`events` 仍只含本组资产的事件 | `server/internal/queryrole/queryrole.go:183-310` |
 | 组过滤 | 写死在视图定义中（模型 SQL 改不了会话变量）；`managed_addresses` 仅暴露「是否本组」不泄露别组主机名 | `server/internal/queryrole/queryrole.go:219-224` |
-| 生命周期 | 启动 `Reconcile` 补齐/刷新所有组（`server/main.go:1354-1358`）；`POST /api/groups` 调 `Ensure`、`DELETE /api/groups/{id}` 调 `Drop`（`server/internal/api/groups.go:131,191`） | `server/internal/queryrole/queryrole.go:72-96`, `:145-171` |
+| 生命周期 | 启动 `Reconcile` 补齐/刷新所有组（`server/main.go:1353-1357`）；`POST /api/groups` 调 `Ensure`、`DELETE /api/groups/{id}` 调 `Drop`（`server/internal/api/groups.go:131,191`） | `server/internal/queryrole/queryrole.go:72-96`, `:145-171` |
 | 兼容清理 | 启动后 `DropDryRun` 删除 `commands` / `agent_sessions` / `approvals` / `tasks` 的遗留 `dry_run` 列（5s 锁等待，失败下次重试） | `server/internal/queryrole/queryrole.go:421-451` |
 
 `ViewColumns`（`server/internal/queryrole/queryrole.go:321`）由 `ddl()` 反推视图列清单，仅用于核对模型可见列与定义是否漂移；视图定义仍是唯一口径。`agentchat/query.go` 每次查询前还会复核角色属性。
@@ -266,18 +266,18 @@ airuntime.Runtime
 | `SOLARIS_SESSION_TTL_DAYS` | `14` | 归档会话保留天数（最少 1），janitor 清理 | `server/main.go:975` |
 | `SOLARIS_SESSION_MAX_MB` | `2048` | 单节点会话存储软上限（MiB），超出按 LRU 回收已结束会话 | `server/main.go:661` |
 | `NATS_URL` | 空 | 配置后启用跨节点会话路由与 Skill 热同步广播 | `server/main.go:167`, `:263` |
-| `TASK_DELEGATION_MIN_ASSETS` | `10` | 大组定时任务启用并行只读子巡检员门槛；`0` 显式关闭（内部置 -1） | `server/main.go:1390-1394` |
-| `PI_TIMEOUT_SECONDS` | `14400` | 一轮对话/任务总超时（秒），含模型与工具 | `server/main.go:1395`, `:1330-1332` |
-| `PI_MAX_TURNS` | `500` | 一轮最多模型调用次数，服务端夹到 1000 | `server/main.go:1400`, `server/internal/agentchat/service.go:950-953` |
-| `PI_GROUP_DAILY_TOKENS` | `0`（不限） | 每组近 24 小时 chat/task 输入+输出 token 上限 | `server/main.go:1400`, `server/internal/agentchat/budget.go:33-46` |
-| `PI_HISTORY_FOLD_KB` | `64` | 旧会话历史折叠兜底阈值（KiB） | `server/main.go:1403` |
-| `PI_APPROVAL_TIMEOUT_SECONDS` | `600` | 人工发起 exec 等组管理员审批的上限（AI 发起由审计员当场评审） | `server/main.go:1395` |
-| `PI_QUERY_DATABASE_URLS` | 空 | JSON：组 UUID → 只读 DSN；格式错误启动退出 | `server/main.go:1346-1350` |
-| `SANDBOX_URL` | 空 | 配置后暴露延迟工具 `sandbox_exec`；未配不注册 | `server/main.go:1364-1379` |
-| `SANDBOX_KEY` | 空 | 与 `sandboxd` 的共享密钥 | `server/main.go:1369` |
-| `SANDBOX_CA_FILE` | 空 | 校验 `sandboxd` 证书的 CA；空用系统根证书 | `server/main.go:1369` |
-| `SCHEDULE_SPREAD_MINUTES` | `15`（0 关闭） | 定时任务按组错峰窗口，见下节 | `server/main.go:1422` |
-| `SCHEDULE_INTERVAL_SECONDS` | `30` | 调度器检查周期 | `server/main.go:1426` |
+| `TASK_DELEGATION_MIN_ASSETS` | `10` | 大组定时任务启用并行只读子巡检员门槛；`0` 显式关闭（内部置 -1） | `server/main.go:1389-1393` |
+| `PI_TIMEOUT_SECONDS` | `14400` | 一轮对话/任务总超时（秒），含模型与工具 | `server/main.go:1394`, `:1330-1332` |
+| `PI_MAX_TURNS` | `500` | 一轮最多模型调用次数，服务端夹到 1000 | `server/main.go:1399`, `server/internal/agentchat/service.go:950-953` |
+| `PI_GROUP_DAILY_TOKENS` | `0`（不限） | 每组近 24 小时 chat/task 输入+输出 token 上限 | `server/main.go:1399`, `server/internal/agentchat/budget.go:33-46` |
+| `PI_HISTORY_FOLD_KB` | `64` | 旧会话历史折叠兜底阈值（KiB） | `server/main.go:1402` |
+| `PI_APPROVAL_TIMEOUT_SECONDS` | `600` | 人工发起 exec 等组管理员审批的上限（AI 发起由审计员当场评审） | `server/main.go:1394` |
+| `PI_QUERY_DATABASE_URLS` | 空 | JSON：组 UUID → 只读 DSN；格式错误启动退出 | `server/main.go:1345-1349` |
+| `SANDBOX_URL` | 空 | 配置后暴露延迟工具 `sandbox_exec`；未配不注册 | `server/main.go:1363-1378` |
+| `SANDBOX_KEY` | 空 | 与 `sandboxd` 的共享密钥 | `server/main.go:1368` |
+| `SANDBOX_CA_FILE` | 空 | 校验 `sandboxd` 证书的 CA；空用系统根证书 | `server/main.go:1368` |
+| `SCHEDULE_SPREAD_MINUTES` | `15`（0 关闭） | 定时任务按组错峰窗口，见下节 | `server/main.go:1421` |
+| `SCHEDULE_INTERVAL_SECONDS` | `30` | 调度器检查周期 | `server/main.go:1425` |
 | `SCHEDULE_MAX_RUNNING`（控制台） | `0`（不限） | 全集群同时运行定时任务会话上限，0–64；见下节 | `server/main.go:912-913`, `server/internal/aiconf/aiconf.go:40-42` |
 
 > 说明：`PI_MODEL` / `PI_TIMEOUT_SECONDS` / `PI_MAX_TURNS` / `PI_GROUP_DAILY_TOKENS` / `PI_HISTORY_FOLD_KB` / `PI_APPROVAL_TIMEOUT_SECONDS` / `PI_QUERY_DATABASE_URLS` 为历史命名，当前仍在用；`PI_CONTEXT_WINDOW` / `PI_MAX_OUTPUT_TOKENS` 作为兼容回退读取。`SCHEDULE_MAX_RUNNING` 经 `aiconf.Config.TaskMaxRunning` 可在控制台热更新（`server/internal/aiconf/aiconf.go:163-176`）。
@@ -310,7 +310,7 @@ airuntime.Runtime
 
 所有定时任务会话共用同一个模型端点，两个组的每日巡检曾同一分钟开跑把每轮推理从 5–17 秒拖到平均 98 秒并双双超时。现有两道闸门：
 
-- **错峰** `SCHEDULE_SPREAD_MINUTES`（默认 15，0 关闭；`server/main.go:1422`）：每个组在计划时间后固定偏移 `fnv64a(任务 ID, 组 ID) mod 窗口` 秒开跑，窗口 = `min(SCHEDULE_SPREAD_MINUTES, 这一轮到下一轮间隔的 1/4)`（`server/internal/schedule/spread.go`）。偏移只取决于任务与组；周期短的任务窗口随之缩小，不越过下一次计划时间；不同任务在同一组上也各自错开。任务页「下次上班」按偏移后时间显示；立即运行与停机打断的重跑不错峰。
+- **错峰** `SCHEDULE_SPREAD_MINUTES`（默认 15，0 关闭；`server/main.go:1421`）：每个组在计划时间后固定偏移 `fnv64a(任务 ID, 组 ID) mod 窗口` 秒开跑，窗口 = `min(SCHEDULE_SPREAD_MINUTES, 这一轮到下一轮间隔的 1/4)`（`server/internal/schedule/spread.go`）。偏移只取决于任务与组；周期短的任务窗口随之缩小，不越过下一次计划时间；不同任务在同一组上也各自错开。任务页「下次上班」按偏移后时间显示；立即运行与停机打断的重跑不错峰。
 - **并发上限** `SCHEDULE_MAX_RUNNING` / 控制台 `taskMaxRunning`（默认 0 不限，上限 64；`server/main.go:912-913`）：全集群同时运行的定时任务会话不超过上限。计数以库里 `kind=task`、`status=running` 的会话为准，再与本节点在跑数取大，覆盖失败重试换会话间隙；leader 切换后上一任未收尾会话仍占额度，进程被强杀留下的会话要等执行期限清理后才释放。人发起的 `kind=chat` 不计入也不受限。
 - **排队与跳过**：拉不起的到期项排队，每次检查按「立即运行 > 被打断的重跑 > 定时触发、同类按开跑时刻先后」拉起；排队满这一轮的周期仍未轮到就跳过并记 `skipped` 运行，下一轮从跳过时刻起算；排队起点只在 leader 内存，leader 切换后重新起算；被打断的重跑超过 12 小时自然不再重跑。
 - **立即运行** `POST /api/tasks/{id}/run` 是人触发的：不错峰，受并发上限但排在最前，不抢占已在跑的会话，同样排满一个周期未轮到会跳过。

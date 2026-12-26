@@ -29,7 +29,7 @@ func TestContainedCloseAndReopen(t *testing.T) {
 	f, c := setupContained(t)
 	// 已遏制结案（closed）确认 IOC；新证据重开（open）撤销确认
 	const sha = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-	f.db.Event.UpdateOneID(f.ev.ID).SetRaw(json.RawMessage(`{"activity_id":1,"process":{"cmd_line":"uname -a","pid":12},"file":{"path":"/tmp/evil","sha256":"` + sha + `"}}`)).ExecX(f.ctx)
+	f.db.Event.UpdateOneID(f.ev.ID).SetClassUID(1001).SetRaw(json.RawMessage(`{"activity_id":1,"process":{"cmd_line":"uname -a","pid":12},"file":{"path":"/tmp/evil","sha256":"` + sha + `"}}`)).ExecX(f.ctx)
 	intelStore := intel.New(f.db, time.Minute)
 	intelStore.Reload(f.ctx)
 	f.r.Intel = intelStore

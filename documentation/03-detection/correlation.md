@@ -25,7 +25,7 @@
 ### 1.2 周期、批处理与事务
 
 - `Run` 用 `time.NewTicker(e.Interval)` 驱动，每轮调用 `batch(ctx)`；批次失败只记日志 `关联批次失败`，下一轮继续（`server/internal/correlate/engine.go:57-70`）。
-- 每轮分两批、各自一个事务：先归并第一方告警（最多 500 条），再归并第三方连接器告警（最多 200 条）。两批名额分开，连接器积压再多也不推迟第一方（`server/internal/correlate/engine.go:72-89`）。
+- 每轮分两批、各自一个事务：先归并第一方告警（最多 500 条），再归并带 `integration_id` 的告警（第三方连接器或 AV 扫描集成，最多 200 条）。两批名额分开，连接器积压再多也不推迟第一方（`server/internal/correlate/engine.go:72-89`）。
 - 每批对 `errIncidentClosed` 最多重试一次：该批事务回滚后重跑（`server/internal/correlate/engine.go:91-100`）。`errIncidentClosed` 表示更新 incident 时 `WHERE status IN ('open','triaged')` 命中 0 行，即并发被结案或改状态（`server/internal/correlate/engine.go:353-375`）。
 - 每批在一个 ent 事务内完成：第一方批开头执行 `closurereview.ReopenContained`（连接器批不执行），查询待归属告警，执行 `attemptoutcome.ReopenForPendingAlerts`，逐条归属、建图、更新 incident，最后写 `incidentstate` 联动事件并提交（`server/internal/correlate/engine.go:102-144`、`server/internal/correlate/engine.go:344-385`）。
 - 待归属告警查询：`incident_id IS NULL`、`command_id IS NULL`、`automation.Counted()`，再按 `integration_id` 是否为空分批，按 `ts ASC, id ASC` 排序（`server/internal/correlate/engine.go:132-138`）。`automation.Counted` 的语义是"不是可信自动化、不是容器健康检查，或属于高危例外 `automation_watch`"（`server/internal/automation/automation.go:217-220`）；因此平台指令告警与普通可信自动化/健康检查告警不进关联，高危例外照常进。

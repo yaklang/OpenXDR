@@ -14,11 +14,18 @@ import (
 )
 
 // Origin 只能由持有接入配置的服务端设置，不能从上报报文取值。
+// IntegrationID 是提交结论的集成；Observer 保留其字符串形式（与连接器同一口径）。
 // Received 是接入节点确认收到的时刻。
 type Origin struct {
-	Observer string    `json:"observer"`
-	GroupID  uuid.UUID `json:"group_id"`
-	Received time.Time `json:"received_at"`
+	IntegrationID uuid.UUID `json:"integration_id"`
+	Observer      string    `json:"observer"`
+	GroupID       uuid.UUID `json:"group_id"`
+	Received      time.Time `json:"received_at"`
+}
+
+// Valid 来源是否完整：集成、组与收到时刻都来自接入凭据
+func (o Origin) Valid() bool {
+	return o.IntegrationID != uuid.Nil && o.GroupID != uuid.Nil && o.Observer != "" && !o.Received.IsZero()
 }
 
 // File 被扫描文件的元数据。哈希统一存小写；TLSH 统一存 70 位小写、不带 T1 前缀。

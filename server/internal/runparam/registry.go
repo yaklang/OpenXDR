@@ -124,7 +124,7 @@ var Registry = []Param{
 	{Key: "VT_PER_DAY", Group: GroupIntel, Type: Int, Default: "500", Min: 0, Max: 10000000, Unit: "count"},
 	{Key: "IPINFO_TTL_DAYS", Group: GroupIntel, Type: Int, Default: "7", Min: 1, Max: 365, Unit: "days"},
 	{Key: "INTEL_CONFIRM_TTL_DAYS", Group: GroupIntel, Type: Int, Default: "90", Min: 1, Max: 3650, Unit: "days"},
-	{Key: "INTEL_CONFIRM_AI_ENABLED", Group: GroupIntel, Type: Bool, Default: "true"},
+	{Key: "INTEL_CONFIRM_AI_ENABLED", Group: GroupIntel, Type: Bool, Default: "false"},
 	{Key: "FUZZY_MATCH_THRESHOLD", Group: GroupIntel, Type: Int, Default: "30", Min: 0, Max: 200, Unit: "count"},
 }
 

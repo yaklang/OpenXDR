@@ -23,11 +23,11 @@ func TestTicketWritebackIdempotencyAndRevision(t *testing.T) {
 	g := db.Group.Create().SetName("A").SaveX(ctx)
 	a := db.Asset.Create().SetHostname("host").SetGroupID(g.ID).SaveX(ctx)
 	inc := db.Incident.Create().SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
-	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1007).SetSource("agent").SetAssetID(a.ID).SetRaw(json.RawMessage(`{}`)).SaveX(ctx)
+	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1001).SetSource("agent").SetAssetID(a.ID).SetRaw(json.RawMessage(`{}`)).SaveX(ctx)
 	db.Alert.Create().SetTs(time.Now()).SetSeverity(3).SetRuleID("rule").SetEventID(ev.ID).SetAssetID(a.ID).SetIncidentID(inc.ID).SaveX(ctx)
 	// 事件原文含文件哈希：外部回写 closed 确认 IOC，随后回写 open 撤销
 	const sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	evRaw := `{"file":{"path":"/tmp/x","sha256":"` + sha + `"}}`
+	evRaw := `{"activity_id":1,"file":{"path":"/tmp/x","sha256":"` + sha + `"}}`
 	db.Event.UpdateOneID(ev.ID).SetRaw(json.RawMessage(evRaw)).ExecX(ctx)
 	i := db.Integration.Create().SetName("tickets").SetPurpose("test").SetOwnerID(owner.ID).SetEnabled(true).SetScopes(AllowedScopes).SetResolutionEnabled(true).SetAllowedResolutions([]string{"closed", "false_positive"}).SaveX(ctx)
 	db.IntegrationGroup.Create().SetIntegrationID(i.ID).SetGroupID(g.ID).SaveX(ctx)

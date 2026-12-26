@@ -492,6 +492,9 @@ WHERE a.id=$1 AND i.id=a.incident_id AND (
 	var integration, group *uuid.UUID
 	if e.Connector != nil {
 		integration, group = &e.Connector.IntegrationID, &e.Connector.GroupID
+	} else if e.AV != nil {
+		// AV 结论由集成提交：告警记下集成与组，按第三方证据只提出处置、不自动执行
+		integration, group = &e.AV.IntegrationID, &e.AV.GroupID
 	}
 	alertID = uuid.Must(uuid.NewV7())
 	if _, err := tx.ExecContext(ctx, `INSERT INTO alerts
