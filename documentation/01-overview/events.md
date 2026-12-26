@@ -110,7 +110,7 @@ agent 侧统一在 `process_event` 组装（`agent/src/collector/mod.rs:887`）�
 
 ### 3002 认证
 
-Linux `authwatch.rs` 与 Windows `authwatch_win.rs` 同构。Linux 侧（`agent/src/collector/authwatch.rs:409-415`）读 wtmp/btmp 与 journald sshd 日志；Windows 侧（`agent/src/collector/authwatch_win.rs:490-524`）：
+Linux `authwatch.rs` 与 Windows `authwatch_win.rs` 同构。Linux 侧（`agent/src/collector/authwatch.rs:411-417`）读 wtmp/btmp 与 journald sshd 日志；Windows 侧（`agent/src/collector/authwatch_win.rs:490-524`）：
 
 ```json
 {
