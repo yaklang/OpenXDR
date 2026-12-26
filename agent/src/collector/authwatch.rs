@@ -32,6 +32,8 @@ const RECORD_SIZE: usize = 384;
 const MAX_RECORDS_PER_READ: usize = 1024;
 const MAX_JOURNAL_LINE: usize = 16 * 1024;
 const USER_PROCESS: i16 = 7;
+/// sshd 与 login 往 btmp 记失败登录用这个类型；wtmp 里它是 getty 在等登录，不算
+const LOGIN_PROCESS: i16 = 6;
 /// journal 报过的 SSH 成功登录留多久等 wtmp 里同一次登录的记录来对（wtmp 每 5 秒读一次）
 const JOURNAL_SEEN_TTL: Duration = Duration::from_secs(60);
 const MAX_JOURNAL_SEEN: usize = 256;
@@ -369,7 +371,7 @@ fn read_new(t: &mut Tail) -> std::io::Result<Vec<LoginRecord>> {
         .as_chunks::<RECORD_SIZE>()
         .0
         .iter()
-        .filter_map(|r| parse_record(r))
+        .filter_map(|r| parse_record(r, t.failure))
         .collect())
 }
 
@@ -382,9 +384,9 @@ fn auth_state(readable: usize, journal: bool) -> &'static str {
 }
 
 /// 解析一条 utmp 记录，非登录类型或空用户名返回 None。
-fn parse_record(rec: &[u8]) -> Option<LoginRecord> {
+fn parse_record(rec: &[u8], failure: bool) -> Option<LoginRecord> {
     let ut_type = i16::from_le_bytes([rec[0], rec[1]]);
-    if ut_type != USER_PROCESS {
+    if ut_type != USER_PROCESS && !(failure && ut_type == LOGIN_PROCESS) {
         return None;
     }
     let user = cstr(&rec[44..76]);
@@ -562,7 +564,7 @@ mod tests {
     #[test]
     fn parses_login_record() {
         let rec = record(USER_PROCESS, "root", "10.0.0.99");
-        let parsed = parse_record(&rec).expect("应解析出登录记录");
+        let parsed = parse_record(&rec, false).expect("应解析出登录记录");
         assert_eq!(parsed.user, "root");
         assert_eq!(parsed.host, "10.0.0.99");
         assert_eq!(parsed.line, "pts/0");
@@ -571,13 +573,24 @@ mod tests {
     #[test]
     fn skips_non_login_records() {
         assert!(
-            parse_record(&record(8, "root", "")).is_none(),
+            parse_record(&record(8, "root", ""), false).is_none(),
             "登出记录应跳过"
         );
         assert!(
-            parse_record(&record(USER_PROCESS, "", "")).is_none(),
+            parse_record(&record(USER_PROCESS, "", ""), false).is_none(),
             "空用户应跳过"
         );
+        let waiting = record(LOGIN_PROCESS, "LOGIN", "");
+        assert!(
+            parse_record(&waiting, false).is_none(),
+            "getty 等待登录应跳过"
+        );
+    }
+
+    #[test]
+    fn reads_failures_as_sshd_writes_them() {
+        let rec = record(LOGIN_PROCESS, "root", "10.0.0.99");
+        assert_eq!(parse_record(&rec, true).unwrap().host, "10.0.0.99");
     }
 
     #[test]

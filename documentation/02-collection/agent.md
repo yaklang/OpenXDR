@@ -101,7 +101,7 @@
 
 - 状态覆盖进程、文件、网络、DNS、登录认证、监听端口清单、Linux 内核模块、软件清单、SSH 钥匙、Windows 持久化点与 PowerShell/Sysmon 订阅；尚未反馈的路径保持 `unknown`。Windows 日志订阅启动成功不代表对应审计或 Script Block Logging 策略已启用。
 - 监听端口或内核模块清单读取失败时上报 `unavailable`，保留上次有效基线、跳过本次差异事件；恢复后与有效基线比较（`agent/src/collector/kmodwatch.rs:49-53`、`agent/src/collector/inventory.rs:110-122`）。
-- Linux 登录认证按 wtmp/btmp 可读性与 journalctl 存活状态报 `active` / `degraded` / `unavailable`（`agent/src/collector/authwatch.rs:376-382`）。
+- Linux 登录认证按 wtmp/btmp 可读性与 journalctl 存活状态报 `active` / `degraded` / `unavailable`（`agent/src/collector/authwatch.rs:378-384`）。
 - `dropped_events` 只覆盖本次进程运行期间的内存出口溢出（及 netlink `ENOBUFS`），跨配置切换累计；不统计内核缓冲丢失与尚未刷盘数据。
 - 服务端资产页每 15 秒刷新；超过 90 秒未收到状态显示历史快照（前端口径，未在本次源码核验——见 `documentation/deployment.md`）。旧 agent 没有快照时显示未知。
 
@@ -217,8 +217,8 @@
 
 ### 3.4 登录与 SSH 会话（`agent/src/collector/authwatch.rs`、`sshsession.rs`）
 
-- **wtmp/btmp**：每 5 秒轮询 `/var/log/wtmp`（成功）与 `/var/log/btmp`（失败），启动游标对齐到当前末尾（历史不重放）；每次最多读 1024 条 384 字节完整记录，残缺尾部留到下轮；记录文件设备号与 inode，替换或缩短时从头读（`agent/src/collector/authwatch.rs:28-37`、`agent/src/collector/authwatch.rs:71-77`、`agent/src/collector/authwatch.rs:349-374`）。只收 `ut_type==USER_PROCESS(7)` 且用户名非空（`agent/src/collector/authwatch.rs:385-400`）；成功/失败按文件名区分（btmp → `status_id: 2`，`agent/src/collector/authwatch.rs:407-414`）。字段：`user.name`、`src_endpoint.ip`（ut_host）、`service.name`（ut_line）。
-- **journald sshd**：`journalctl -f -n 0 -o json -t sshd -t sshd-session`（`agent/src/collector/authwatch.rs:118-134`）；只采信 `_UID == 0`（成功还要求 `_COMM` 为 `sshd` 或 `sshd-session`，`_PID` 取自内核凭据），失败只认 `_UID`（`agent/src/collector/authwatch.rs:226-238`）。解析认证方式与公钥指纹（只认 publickey，`SHA256:<43位无填充base64>`），认证事件带 `login_session` 并把 sshd 监控进程登记给会话归属（`agent/src/collector/sshsession.rs:567-598`、`agent/src/collector/authwatch.rs:169-179`）。journal 报过的 SSH 成功登录记 60 秒/256 条，wtmp 同次登录不重报（`agent/src/collector/authwatch.rs:35-37`、`agent/src/collector/authwatch.rs:326-347`）。每行最多 16 KiB，超长/非 UTF-8 整行拒绝、计数按 2 的幂打日志（`agent/src/collector/authwatch.rs:240-277`、`agent/src/collector/authwatch.rs:152-161`）。journalctl 退出后回退只靠 wtmp/btmp。
+- **wtmp/btmp**：每 5 秒轮询 `/var/log/wtmp`（成功）与 `/var/log/btmp`（失败），启动游标对齐到当前末尾（历史不重放）；每次最多读 1024 条 384 字节完整记录，残缺尾部留到下轮；记录文件设备号与 inode，替换或缩短时从头读（`agent/src/collector/authwatch.rs:28-39`、`agent/src/collector/authwatch.rs:73-79`、`agent/src/collector/authwatch.rs:351-376`）。只收 `ut_type==USER_PROCESS(7)` 且用户名非空（`agent/src/collector/authwatch.rs:387-402`）；成功/失败按文件名区分（btmp → `status_id: 2`，`agent/src/collector/authwatch.rs:409-416`）。字段：`user.name`、`src_endpoint.ip`（ut_host）、`service.name`（ut_line）。
+- **journald sshd**：`journalctl -f -n 0 -o json -t sshd -t sshd-session`（`agent/src/collector/authwatch.rs:120-136`）；只采信 `_UID == 0`（成功还要求 `_COMM` 为 `sshd` 或 `sshd-session`，`_PID` 取自内核凭据），失败只认 `_UID`（`agent/src/collector/authwatch.rs:228-240`）。解析认证方式与公钥指纹（只认 publickey，`SHA256:<43位无填充base64>`），认证事件带 `login_session` 并把 sshd 监控进程登记给会话归属（`agent/src/collector/sshsession.rs:567-598`、`agent/src/collector/authwatch.rs:171-181`）。journal 报过的 SSH 成功登录记 60 秒/256 条，wtmp 同次登录不重报（`agent/src/collector/authwatch.rs:37-39`、`agent/src/collector/authwatch.rs:328-349`）。每行最多 16 KiB，超长/非 UTF-8 整行拒绝、计数按 2 的幂打日志（`agent/src/collector/authwatch.rs:242-279`、`agent/src/collector/authwatch.rs:154-163`）。journalctl 退出后回退只靠 wtmp/btmp。
 - **SSH 会话归属**（`agent/src/collector/sshsession.rs`）：监控进程打开 PAM 会话后 `/proc/<pid>/sessionid` 即整个会话号；进程采集给新进程读 `/proc/<pid>/sessionid`，对上就在事件顶层写 `login_session`（含会话号 `uid`）；监控进程按启动时刻核对防 pid 复用；进程已退场读不到沿父进程继承；sshd 拉起的会话日志未到时要等 journald：截止时刻按会话号算，从首次见到起 1 秒，同会话的进程（含文件事件的写入者）共用，截止后不再等；是不是 sshd 拉起的查到结果后同会话复用，不是的不等。eBPF 在登记进程时就读下会话号，进程随后退场也等得到；异步采集同时等待的进程最多 256 个，开始等之前先归还 eBPF 的富化名额，超出的当场按认不出处理；journalctl 收到新日志约晚 250 毫秒，`ssh 主机 命令` 这样的短会话那时监控进程已经退出，所以首次见到会话时就记下会话号相同、以 root 运行的 sshd 监控进程（保留 5 秒），日志到了按记录对上，且日志须写在它启动之后、会话出现之前，pid 换过主人的不认；等待不影响事件内容：eBPF 启动事件的时间取登记那一刻，不晚于期间先发的退出与子进程事件，文件事件的时间与写入者身份也在等待之前取好（`agent/src/collector/sshsession.rs:25-38`、`agent/src/collector/sshsession.rs:220-406`、`agent/src/collector/sshsession.rs:527-554`）。无 pam_loginuid、日志晚到只是不打标；Windows 不做。
 
 ### 3.5 网络采集（`agent/src/collector/netwatch.rs`、`linux.rs`，仅 eBPF 构建）
@@ -360,7 +360,7 @@ agent 的 `respond/` 模块执行 server 下发的指令：结束进程、主机
 | 停用/旧 server | `ReportHealth` 返回 `Unimplemented` 停止上报；`ReportSSHKeys` 返回 `Unimplemented` 停止上报（`agent/src/health.rs:310-313`、`agent/src/collector/sshkeys.rs:213-216`）；`resources`/`reason`/`rebuilds`/`recoveries` 字段需新版 server |
 | 时钟 | 健康快照采样时刻与服务端相差 >5 分钟被拒；指令验签时本机时钟早于 Unix 纪元拒绝；`status` 以 60 秒无成功健康上报判失联（`server/internal/grpcsvc/health.go:118-121`、`agent/src/main.rs:396-400`、`agent/src/status_proto.rs:16-17`） |
 | 停止 | SIGKILL、强制结束计划任务、断电不走排空流程，可能丢未落盘事件；Windows 服务管理器停止事件未接入控制台信号路径；升级后退出码 75 由服务管理器拉起（`agent/src/main.rs:239-243`） |
-| 认证追踪 | wtmp/btmp 不保留已轮转旧文件句柄，无持久化游标（重启从末尾开始）；journal 超长/非 UTF-8 行拒绝数仅在本轮 reader 日志；排空无换行流可能阻塞该 reader（`agent/src/collector/authwatch.rs:349-374`、`agent/src/collector/authwatch.rs:240-277`） |
+| 认证追踪 | wtmp/btmp 不保留已轮转旧文件句柄，无持久化游标（重启从末尾开始）；journal 超长/非 UTF-8 行拒绝数仅在本轮 reader 日志；排空无换行流可能阻塞该 reader（`agent/src/collector/authwatch.rs:351-376`、`agent/src/collector/authwatch.rs:242-279`） |
 | 容器 | agent 须在宿主机 cgroup 命名空间（`--cgroupns=host`）且初始 pid 命名空间；容器健康检查认不出就不标（`agent/src/collector/mod.rs:659-694`） |
 | Windows | Sysmon 需预装并明确开启；4104 依赖组策略开启；Security 日志需管理员或 Event Log Readers；UDP ≥49152 视为客户端；持久化点只覆盖已加载用户配置单元（`agent/src/collector/persistwatch.rs:1-8`） |
 | 活性检测 | 只在静默时自检；DNS 无活性检测、不重建；重建失败保持降级继续退避（`agent/src/collector/liveness.rs:13`、`agent/src/collector/dnswatch.rs:58-87`） |
