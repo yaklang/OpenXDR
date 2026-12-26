@@ -38,15 +38,15 @@
 
 | 单活名 | 入口 | 周期与默认值 | 源码 |
 |---|---|---|---|
-| `assetmap` | `assetmap.Engine.Run` | 每 1 分钟；AI 标注刷新 `ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时 | `server/main.go:924`、`server/main.go:928`、`server/internal/assetmap/engine.go:57` |
-| `ipinfo` | `assetmap.Enricher.Run` | 每 1 分钟；缓存 `IPINFO_TTL_DAYS` 默认 7 天；VT 限速 `VT_PER_MINUTE` 默认 4、`VT_PER_DAY` 默认 500 | `server/main.go:936`、`server/main.go:941` |
-| `change-records` | `changerecords.Syncer.Run` | `CHANGE_SYNC_INTERVAL_SECONDS` 默认 300，下限 30 秒 | `server/main.go:435`、`server/main.go:437` |
-| `identity-directories` | `directory.RunWorker` | 按来源配置调度；`IDENTITY_SOURCES_JSON` 为空则不启动 | `server/main.go:548`、`server/main.go:558` |
-| `identity-maintenance` | `directory.RunMaintenance` | 保留 `IDENTITY_RUN_RETENTION_DAYS` 默认 30 天 | `server/main.go:563`、`server/main.go:567` |
-| `identity-graph` | `identity.RunGraph` | 每 1 分钟一轮，单轮超时 5 分钟，失败下轮重试 | `server/main.go:567`、`server/internal/identity/graph.go:21` |
-| `asset-retire-close` | `assetretire.Closer.Run` | 每 1 分钟兜底结案纯退役资产遗留事件 | `server/main.go:673`、`server/internal/assetretire/retire.go:126` |
-| `vuln-sync` | `vuln.Syncer.Run` | `VULN_SYNC_HOURS` 默认 24（0 关闭）；OSV 基址 `VULN_OSV_URL`，默认 `https://osv-vulnerabilities.storage.googleapis.com`；`VULN_DIR` 指向离线目录时不联网 | `server/main.go:1516-1519`、`server/internal/vuln/sync.go:26` |
-| `authentik-events` | `authentik.Poller.Run` | 每 30 秒；需 `AUTHENTIK_URL`、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 与事件总线 | `server/main.go:1201-1202` |
+| `assetmap` | `assetmap.Engine.Run` | 每 1 分钟；AI 标注刷新 `ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时 | `server/main.go:925`、`server/main.go:929`、`server/internal/assetmap/engine.go:57` |
+| `ipinfo` | `assetmap.Enricher.Run` | 每 1 分钟；缓存 `IPINFO_TTL_DAYS` 默认 7 天；VT 限速 `VT_PER_MINUTE` 默认 4、`VT_PER_DAY` 默认 500 | `server/main.go:937`、`server/main.go:942` |
+| `change-records` | `changerecords.Syncer.Run` | `CHANGE_SYNC_INTERVAL_SECONDS` 默认 300，下限 30 秒 | `server/main.go:436`、`server/main.go:438` |
+| `identity-directories` | `directory.RunWorker` | 按来源配置调度；`IDENTITY_SOURCES_JSON` 为空则不启动 | `server/main.go:549`、`server/main.go:559` |
+| `identity-maintenance` | `directory.RunMaintenance` | 保留 `IDENTITY_RUN_RETENTION_DAYS` 默认 30 天 | `server/main.go:564`、`server/main.go:568` |
+| `identity-graph` | `identity.RunGraph` | 每 1 分钟一轮，单轮超时 5 分钟，失败下轮重试 | `server/main.go:568`、`server/internal/identity/graph.go:21` |
+| `asset-retire-close` | `assetretire.Closer.Run` | 每 1 分钟兜底结案纯退役资产遗留事件 | `server/main.go:674`、`server/internal/assetretire/retire.go:126` |
+| `vuln-sync` | `vuln.Syncer.Run` | `VULN_SYNC_HOURS` 默认 24（0 关闭）；OSV 基址 `VULN_OSV_URL`，默认 `https://osv-vulnerabilities.storage.googleapis.com`；`VULN_DIR` 指向离线目录时不联网 | `server/main.go:1518-1521`、`server/internal/vuln/sync.go:26` |
+| `authentik-events` | `authentik.Poller.Run` | 每 30 秒；需 `AUTHENTIK_URL`、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 与事件总线 | `server/main.go:1203-1204` |
 
 ## 边界与相邻分部
 
@@ -69,7 +69,7 @@
 
 | 入口 | 职责与行号 |
 |---|---|
-| `server/main.go:917` | `startAssetMap` 装配 `assetmap.Engine`（`server/main.go:928`）与 `assetmap.Enricher`（`server/main.go:941`） |
+| `server/main.go:918` | `startAssetMap` 装配 `assetmap.Engine`（`server/main.go:929`）与 `assetmap.Enricher`（`server/main.go:942`） |
 | `server/internal/assetmap/engine.go:57` | 图谱主循环 `Engine.Run`；重建 `server/internal/assetmap/rebuild.go:27` |
 | `server/internal/assetmap/surface.go:86`、`server/internal/assetmap/surface.go:95` | 风险分 `Score` 与暴露面 `Group.Surface` |
 | `server/internal/assetmap/ipinfo.go:55`、`server/internal/assetmap/ipinfo.go:82` | 公网地址背景 `Enricher` 与 `Run` |

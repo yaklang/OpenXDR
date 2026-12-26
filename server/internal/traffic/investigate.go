@@ -60,10 +60,9 @@ type Investigator struct {
 	Enabled func() bool
 }
 
+func (i *Investigator) TrafficEnabled() bool { return i.Enabled() }
+
 func (i *Investigator) QueryableTraffic(ctx context.Context, incident uuid.UUID, alerts []*ent.Alert) (map[uuid.UUID]triage.TrafficWindow, error) {
-	if !i.Enabled() {
-		return nil, nil
-	}
 	windows, err := i.Queryable(ctx, incident, alerts)
 	out := make(map[uuid.UUID]triage.TrafficWindow, len(windows))
 	for id, w := range windows {

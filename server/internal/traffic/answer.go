@@ -38,15 +38,31 @@ func clean(s, token string) string {
 	if token != "" {
 		s = strings.ReplaceAll(s, token, redact.Mask)
 	}
-	s = redact.String(s)
-	if len(s) > 300 {
+	return redact.String(s)
+}
+
+// Shorten 把给人看的文本截到 300 字节。研判侧还要再脱敏一遍，先截断会把口令截得认不出来，所以不放进 clean
+func Shorten(v any) any {
+	switch val := v.(type) {
+	case string:
+		if len(val) <= 300 {
+			return val
+		}
 		i := 300
-		for !utf8.RuneStart(s[i]) {
+		for !utf8.RuneStart(val[i]) {
 			i--
 		}
-		s = s[:i]
+		return val[:i]
+	case []any:
+		for i := range val {
+			val[i] = Shorten(val[i])
+		}
+	case map[string]any:
+		for k := range val {
+			val[k] = Shorten(val[k])
+		}
 	}
-	return s
+	return v
 }
 
 func integer(v any) (int64, bool) {

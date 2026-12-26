@@ -2550,7 +2550,7 @@ export interface TriageRun {
   model_calls?: number
   tool_calls?: number
   tool_errors?: number
-  tool_details?: { tool: string; duration_ms: number; failed: boolean; returned?: number; truncated?: boolean; parallel?: boolean; conversation_id?: string }[]
+  tool_details?: { tool: string; duration_ms: number; failed: boolean; returned?: number; truncated?: boolean; parallel?: boolean; conversation_id?: string; alert_id?: string; view?: string; result?: string; reason?: string }[]
   input_tokens?: number
   output_tokens?: number
   cache_read_tokens?: number

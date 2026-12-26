@@ -6,13 +6,13 @@ AI 事件研判（`server/internal/triage`）对关联引擎产出的 incident �
 
 ## 1. 总览与组件
 
-`triage.Engine` 是整个子系统的装配体（`server/internal/triage/engine.go:93-136`）。`main.go` 的 `startTriage` 构造它（`server/main.go:946-961`），`triageEngine.Run` 以 `cluster.RunLeader` 单活任务启动（`server/main.go:338`）。
+`triage.Engine` 是整个子系统的装配体（`server/internal/triage/engine.go:93-136`）。`main.go` 的 `startTriage` 构造它（`server/main.go:947-963`），`triageEngine.Run` 以 `cluster.RunLeader` 单活任务启动（`server/main.go:339`）。
 
 | 组件 | 文件 / 入口 | 职责 |
 |---|---|---|
 | 调度循环 `Run` / `batch` / `queue` | `server/internal/triage/engine.go:150`、`192`、`237` | 周期轮询、选批、失败退避、能力升级补查、自治跟进 |
 | 单事件研判 `triageOne` | `server/internal/triage/engine.go:389` | 取上下文、调查、对抗复核、事务落库、修订与回调 |
-| Solaris 研判会话 | `server/internal/triage/solaris.go:557`、`788` | 画像、会话复用、子专家委派、输出校验、模型容灾 |
+| Solaris 研判会话 | `server/internal/triage/solaris.go:565`、`788` | 画像、会话复用、子专家委派、输出校验、模型容灾 |
 | 上下文构建 | `server/internal/triage/engine.go:825`（`buildContextParts`） | 图谱、汇总、抽样明细、权威事实、记忆、变更、历史案例、运维待办 |
 | 只读调查工具 | `server/internal/triage/tools.go:24`、`68` | 8 个受控工具、超时、错误语义、证据台账注入 |
 | 服务端证据台账 | `server/internal/triage/ledger.go:40`、`server/internal/triage/evidence.go:118` | `query-N` 编号、字段值引用校验、观测项生成 |
@@ -25,7 +25,7 @@ AI 事件研判（`server/internal/triage`）对关联引擎产出的 incident �
 | 兼容 LLM 客户端 | `server/internal/triage/llm.go:32`、`server/internal/triage/fallback.go:48` | OpenAI 兼容客户端、模型/端点容灾（旧路径与测试） |
 | 评测与回归 | `server/internal/triage/evaluation.go`、`triageeval/`、`cmd/triagecheck` | 离线快照评测、评分校准、JSONL 报告 |
 
-装配要点：`llmFor` 按用途（`triage` / `annotate` / `containment` / `explain`）创建指向同一控制台配置的 `triage.LLM`（`server/main.go:217-218`、`924-936`）；`triageEngine.EndpointEvidence = chat.CollectEndpointEvidence`（`server/main.go:280`），`chat.Triage = triageEngine`（`server/main.go:281`）；`triageEngine.GroupPolicy = skillMgr.GroupPolicy`（`server/main.go:241`）；启动期 `triage.EnsureSolarisSurface(rt)` 注册画像与工具（`server/main.go:813`）。`OnVerdict` 字段存在（`server/internal/triage/engine.go:133`），当前 `main.go` 未赋值，自主响应由 `containment` 循环消费 `ai_verdict`（`server/internal/containment/verdict.go:76-107`）。
+装配要点：`llmFor` 按用途（`triage` / `annotate` / `containment` / `explain`）创建指向同一控制台配置的 `triage.LLM`（`server/main.go:217-218`、`924-936`）；`triageEngine.EndpointEvidence = chat.CollectEndpointEvidence`（`server/main.go:281`），`chat.Triage = triageEngine`（`server/main.go:282`）；`triageEngine.GroupPolicy = skillMgr.GroupPolicy`（`server/main.go:242`）；启动期 `triage.EnsureSolarisSurface(rt)` 注册画像与工具（`server/main.go:814`）。`OnVerdict` 字段存在（`server/internal/triage/engine.go:133`），当前 `main.go` 未赋值，自主响应由 `containment` 循环消费 `ai_verdict`（`server/internal/containment/verdict.go:76-107`）。
 
 ## 2. 两阶段研判总览
 
@@ -47,7 +47,7 @@ incident(open/新证据)
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-- 两阶段开关默认全开：`TRIAGE_COMPLETION_GATE`、`TRIAGE_ASYNC_ENRICHMENT`、`TRIAGE_ADVERSARIAL_CHECK` 均按 `getenv(..., "true") == "true"` 读取（`server/main.go:954-956`）。
+- 两阶段开关默认全开：`TRIAGE_COMPLETION_GATE`、`TRIAGE_ASYNC_ENRICHMENT`、`TRIAGE_ADVERSARIAL_CHECK` 均按 `getenv(..., "true") == "true"` 读取（`server/main.go:956-958`）。
 - `Enabled` 以 Solaris 运行时 `Runtime.Configured(ctx, false)` 或兼容 `LLM.Enabled()` 为准；模型可在控制台随时配置/撤掉，未配置的轮次直接跳过（`server/internal/triage/engine.go:139-147`、`149`）。
 - 未启用 Solaris 时回退到旧 `toolLoop`（最多 6 轮，一次格式修正），该路径不跑门控与对抗复核（`server/internal/triage/engine.go:464-478`、`651-712`）。
 
@@ -74,7 +74,7 @@ incident 状态机：`open`（尚无可用结论：新事件、分析师重开�
 拼批逻辑（`server/internal/triage/engine.go:291-321`）：`again = urgent + due`，截到 `max(retriageSlots, batchSize-len(fresh))`；`queued = fresh[:min(len(fresh), batchSize-len(again))] + again`。即新事件占多数，重研判每轮至少 1 个名额，新事件不足 4 个时重研判补满；仍不满 5 个才追加能力升级（每批最多 1 条）与自治跟进（去重）。优先级 SQL 的 `agingStep` 为 600 秒，低危积压每等 10 分钟加 1 分、封顶 55（严重告警 50 + 核心资产 5），可追平新到高危。
 
 - **只含连接器告警的事件**：每轮在上面 5 个名额之外至多再取 1 个，不占第一方名额；最近一小时这类事件的研判次数（含失败的尝试）达到 `CONNECTOR_TRIAGE_PER_HOUR`（默认 30，0 为不自动研判）就不再取。没取到的留在原状态等下一小时，不记失败（`server/internal/triage/engine.go:324-353`）。并入了第一方告警的事件按第一方排队。
-- **冷却**：普通新证据距上次研判满 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 30，`server/main.go:958`）才重研判，期间告警只累积；升级类不等冷却。
+- **冷却**：普通新证据距上次研判满 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 30，`server/main.go:960`）才重研判，期间告警只累积；升级类不等冷却。
 - **防饿死**：新事件每轮多数名额，重研判每轮保底 1 个并按上次研判先后轮转；升级类受关联引擎上限约束（级别最多升 4 次 + 不同高危规则各一次，见关联引擎）。
 - **每批 5 个、依次处理**：轮询周期不是完成时间，单个事件可能经过多轮模型调用与调查（`server/internal/triage/engine.go:198-228`）。
 
@@ -136,12 +136,12 @@ incident 状态机：`open`（尚无可用结论：新事件、分析师重开�
 ### 4.3 Solaris 会话、画像与委派
 
 - 三个画像：`xdr-triage-investigator`（8 个工具，含 `collect_endpoint_evidence` 与 `ask_controller`；`MaxConcurrentTools=4`，后两者串行；限额 10 步 / 9 次模型调用 / 24 次工具调用；最大输出 8000；`MaxSettleBounces=1`）、`xdr-triage-composite`（限额 12 / 11 / 32；可委派 `xdr-triage-specialist`，`MaxDepth=1`、`MaxOpenChildren=3`、`AllowCommunication/AllowConfigure= false`）、`xdr-triage-specialist`（只读 6 个工具，限额 6 / 5 / 12，输出 4000，输出契约 `specialistFindingSchema`）（`server/internal/triage/solaris.go:25-33`、`267-334`）。
-- 事件里有可回查流量的连接器告警时，主研判改用 `xdr-triage-investigator-traffic` / `xdr-triage-composite-traffic`：在原画像上只多一个串行工具 `query_traffic`、一段说明，步数、模型调用与工具调用上限各加 6（`server/internal/triage/traffic.go:211`）。其他事件的画像、工具与提示词不变，见 [5.2](#52-流量回查query_traffic)。
-- **复合事件**判定：`incidents.graph` 有 `lateral` 边、或告警规则为 `xdr:internal-lateral-spray`、或告警涉及 ≥2 台资产 / ≥2 个容器（`server/internal/triage/composite.go:32-74`）；复合事件启用子专家并行排查，`conversation_spawn` 只允许 `xdr-triage-specialist` 且强制继承元数据与同一模型（`server/internal/triage/solaris.go:887-896`）。子专家完成结果经事件流采集并补录，共享同一 `evidenceLedger`（`server/internal/triage/solaris.go:1052-1144`）。
-- 会话 ID：`triage-<incident>-<sha256(evidenceKey)[:6] hex>`（`server/internal/triage/composite.go:17-27`）；`evidenceKey` 取 `created_at` / `evidence_at` / `urgent_at` 最新时刻的纳秒（`server/internal/triage/endpoint_evidence.go:87-99`）。新证据换新会话，消除旧结论锚定；同一证据版本的 `autonomy_followup` 可原地复用（要求 `trigger=autonomy_followup`、`triage_failures=0`、已有 `ai_verdict`，并核对画像与资产组归属一致）（`server/internal/triage/solaris.go:581`、`887-938`）。
-- 单组 L1' 策略仅在事件严格属于单一资产组时注入（跨组、未分组、含未归属告警均不注入；没有资产的连接器告警按自带的 `group_id` 算，`server/internal/triage/session_binding.go:30-48`、`server/internal/triage/solaris.go:684-704`）。按告警证据确定性钉选最多 2 个 L2 Skill（`domains/container-escape`、`domains/web-rce`、`domains/windows-ad`、`domains/linux-intrusion`）（`server/internal/triage/solaris.go:708-810`）。
-- 单次候选模型超时 `max(目录请求超时, 180s)`（`server/internal/triage/solaris.go:538-549`）。候选模型按运行时顺序逐个尝试，失败或超时记冷却并切换下一个；全部超时返回 `LLMTransportError{Timeout}`，上游超时/断流也按推理慢处理（`server/internal/triage/solaris.go:588-682`）。模型路由、冷却与备用端点细节见 [AI 运行时](../04-ai/runtime.md)。
-- 会话持久化绑定写入 `ai_session_bindings`（stage `triage`，状态 `active`/`archived`/`pruned`，过期按 `SOLARIS_SESSION_TTL_DAYS` 默认 14 天），供 Copilot Probe/Followup/Fork 与无锁 Trace 复用（`server/internal/triage/session_binding.go:51-108`、`server/main.go:953`）。
+- 事件里有可回查流量的连接器告警时，主研判改用 `xdr-triage-investigator-traffic` / `xdr-triage-composite-traffic`：在原画像上只多一个串行工具 `query_traffic`、一段说明，步数、模型调用与工具调用上限各加 6（`server/internal/triage/traffic.go:206`）。其他事件的画像、工具与提示词不变，见 [5.2](#52-流量回查query_traffic)。
+- **复合事件**判定：`incidents.graph` 有 `lateral` 边、或告警规则为 `xdr:internal-lateral-spray`、或告警涉及 ≥2 台资产 / ≥2 个容器（`server/internal/triage/composite.go:32-74`）；复合事件启用子专家并行排查，`conversation_spawn` 只允许 `xdr-triage-specialist` 且强制继承元数据与同一模型（`server/internal/triage/solaris.go:895-904`）。子专家完成结果经事件流采集并补录，共享同一 `evidenceLedger`（`server/internal/triage/solaris.go:1060-1152`）。
+- 会话 ID：`triage-<incident>-<sha256(evidenceKey)[:6] hex>`（`server/internal/triage/composite.go:17-27`）；`evidenceKey` 取 `created_at` / `evidence_at` / `urgent_at` 最新时刻的纳秒（`server/internal/triage/endpoint_evidence.go:87-99`）。新证据换新会话，消除旧结论锚定；同一证据版本的 `autonomy_followup` 可原地复用（要求 `trigger=autonomy_followup`、`triage_failures=0`、已有 `ai_verdict`，并核对画像与资产组归属一致）（`server/internal/triage/solaris.go:589`、`887-938`）。
+- 单组 L1' 策略仅在事件严格属于单一资产组时注入（跨组、未分组、含未归属告警均不注入；没有资产的连接器告警按自带的 `group_id` 算，`server/internal/triage/session_binding.go:30-48`、`server/internal/triage/solaris.go:692-712`）。按告警证据确定性钉选最多 2 个 L2 Skill（`domains/container-escape`、`domains/web-rce`、`domains/windows-ad`、`domains/linux-intrusion`）（`server/internal/triage/solaris.go:716-818`）。
+- 单次候选模型超时 `max(目录请求超时, 180s)`（`server/internal/triage/solaris.go:546-557`）。候选模型按运行时顺序逐个尝试，失败或超时记冷却并切换下一个；全部超时返回 `LLMTransportError{Timeout}`，上游超时/断流也按推理慢处理（`server/internal/triage/solaris.go:596-690`）。模型路由、冷却与备用端点细节见 [AI 运行时](../04-ai/runtime.md)。
+- 会话持久化绑定写入 `ai_session_bindings`（stage `triage`，状态 `active`/`archived`/`pruned`，过期按 `SOLARIS_SESSION_TTL_DAYS` 默认 14 天），供 Copilot Probe/Followup/Fork 与无锁 Trace 复用（`server/internal/triage/session_binding.go:51-108`、`server/main.go:955`）。
 
 ### 4.4 结论结构与校验
 
@@ -153,7 +153,7 @@ Solaris 输出契约 `triageVerdictSchema`：必填 `verdict`（`malicious|suspi
 - **结论元数据**：`model`（本次实际模型，`server/internal/triage/engine.go:752-763`）、`evidence_capability_version=5`、`query_evidence`、`evidence_observations`、`controller_questions`、`specialist_findings`、`external_evidence`（见下）；降级时带 `gate_downgraded` 或 `adversarial_downgraded` 标记，以及 `downgraded_from`、`downgrade_reason`（`server/internal/triage/adversarial.go:119-145`）。
 - **`external_evidence`**：得出结论时模型看过第三方连接器或 AV 扫描集成提交的内容（`source=connector` 或 `source=av`），平台就写 `true`；没看过不写。只由平台写，模型输出里的同名字段（不分大小写）一律丢弃（`server/internal/triage/external.go:16-18`、`server/internal/triage/external.go:21-23`、`server/internal/triage/external.go:56-71`）。[自主响应](../05-response/autonomous-response.md)见到它只提出处置，不自动执行。
   - 记录点：事件原文交给模型的唯一出口 `brief`（`server/internal/triage/external.go:20-24`）；本事件与历史案例里有连接器告警（`server/internal/triage/external.go:46-54`、`server/internal/triage/engine.go:841`、`server/internal/triage/engine.go:1439-1441`）；工具返回的告警（`server/internal/triage/tools.go:342`）。一旦记下，本轮不再清除。
-  - 标记随结论传递：重研判与追问会读到上次结论，继承它的标记（`server/internal/triage/engine.go:1100-1101`、`server/internal/triage/followup.go:302`）；深度增强期间看到的在合入时补上，沿用旧增强结果时一并带上（`server/internal/triage/enrichment.go:621-624`、`server/internal/triage/enrichment_reuse.go:202-204`）。
+  - 标记随结论传递：重研判与追问会读到上次结论，继承它的标记（`server/internal/triage/engine.go:1100-1101`、`server/internal/triage/followup.go:302`）；深度增强期间看到的在合入时补上，沿用旧增强结果时一并带上（`server/internal/triage/enrichment.go:621-624`、`server/internal/triage/enrichment_reuse.go:204-206`）。
   - 事件含连接器告警时，提示词抬头注明标题与关系图标签可能是第三方自报的文字，未经平台核实（`server/internal/triage/engine.go:849-853`）；历史案例同样注明（`server/internal/triage/engine.go:1446-1448`）。
   - 没有这个字段的旧结论按没有处理；自主响应另查一遍事件里有没有连接器告警，不只看标记。
 
@@ -186,17 +186,19 @@ Solaris 输出契约 `triageVerdictSchema`：必填 `verdict`（`malicious|suspi
 
 只在主研判里、且事件有可回查的外部流量告警时提供，是上面 8 个工具之外的第九个。地址、时间窗、组内流量源、并发、熔断与人工「查看流量」共用一套实现，见[从事件回查流量](../07-platform/integrations.md#12-从事件回查流量)。
 
-- **什么时候给**：`TRAFFIC_LOOKUP_ENABLED` 打开、走 Solaris 路径，且事件里至少有一条连接器告警能定出地址与时间窗、组内有启用的流量源（`offerTraffic`，`server/internal/triage/traffic.go:152`）。可回查的告警连同地址与时间窗列进上下文，最多 20 条。首次研判与新证据、重开、加急、能力升级引起的重研判都给；`autonomy_followup`、Copilot 追问、深度增强、子专家和旧 LLM 路径都不给，只能看台账里已有的流量证据。
+- **什么时候给**：`TRAFFIC_LOOKUP_ENABLED` 打开、走 Solaris 路径，且事件里至少有一条连接器告警能定出地址与时间窗、组内有启用的流量源（`offerTraffic`，`server/internal/triage/traffic.go:147`）。可回查的告警连同地址与时间窗列进上下文，最多 20 条。首次研判与新证据、重开、加急、能力升级引起的重研判都给；`autonomy_followup`、Copilot 追问、深度增强、子专家和旧 LLM 路径都不给，只能看台账里已有的流量证据。
 - **参数**：`alert_id`、`view`（`sessions` / `records`）必填，`peer`、`protocol`、`community_id` 可选。没有地址和时间参数，多传任何字段都会被拒绝。
-- **次数**：一次研判合计 6 次，换备用模型接着算，查失败也算（`takeTraffic`，`server/internal/triage/traffic.go:136`）。用完、或没有给工具的会话硬调时，只得到明确的拒绝，不查询、不进台账，研判照常继续。续用初判会话时先收起工具（`server/internal/triage/solaris.go:948`）。
-- **给模型看什么**：按协议取白名单字段（`trafficFields`，`server/internal/triage/traffic.go:96`），没列的协议只给条数；SQL、请求参数、正文、Cookie 和流量源自带的摘要都不给。路径去掉参数、片段与分号参数，主机名去掉用户信息，全部过脱敏。单次回执不超过 8 KiB，只丢整条并写明 `not_shown`。
-- **进台账什么**：每次查询留一条状态（`result`、原因、流量源、地址、时间窗、筛选条件、返回条数、是否截断），每条记录留两端地址端口、协议、时间、字节与包数，以及定性要用的短字段：dns 名字 / 类型 / 结果，http 方法 / 主机 / 状态，tls SNI / 版本，ssh 主机指纹，smb 操作，kerberos 错误。单字段不超过 253 字节，整次研判合计不超过 16 KiB；超出的整条丢弃，条数记在 `ledger_dropped`（`recordTraffic`，`server/internal/triage/traffic.go:456`）。
+- **次数**：每个模型的研判会话 6 次，查询前先扣，查失败也算（`takeTraffic`，`server/internal/triage/traffic.go:132`）。用完、或没有给工具的会话硬调时，只得到明确的拒绝，不查询、不进台账，研判照常继续。
+  - 最初的设计是换模型重试不另给次数。但每个模型用新会话、新台账，看不到上一个模型查过的内容：主模型查满后失败，备用模型既没有证据也没有次数。因此改为次数跟着台账走。研判失败后由队列重跑，算新的一次，同样重新计。
+  - 续用初判会话时先收起工具（`server/internal/triage/solaris.go:956`）：不能再查，但仍看得到初判时查过的内容，包括没进台账的明细。那些内容已经脱敏，留着对跟进有用；明细不进台账是为了控制体积，不是保密。
+- **给模型看什么**：按协议取白名单字段（`trafficFields`，`server/internal/triage/traffic.go:98`），没列的协议只给条数；SQL、请求参数、正文、Cookie 和流量源自带的摘要都不给。路径去掉参数、片段与分号参数，主机名去掉用户信息，全部过脱敏。流量源名称同样过脱敏。单次回执约 8 KiB 封顶，只丢整条，条数记在 `not_shown`。`returned` 是数据源返回的总条数，没列协议的条数在 `unlisted_protocols`，观测项与结论卡都会写明。
+- **进台账什么**：每次查询留一条状态（`result`、原因、流量源、地址、时间窗、筛选条件、返回条数、是否截断），每条记录留两端地址端口、协议、时间、字节与包数，以及定性要用的短字段：dns 名字 / 类型 / 结果，http 方法 / 主机 / 状态，tls SNI / 版本，ssh 主机指纹，smb 操作，kerberos 错误。单字段不超过 253 字节，整份台账约 16 KiB 封顶；超出的整条丢弃，条数记在 `ledger_dropped`（`recordTraffic`，`server/internal/triage/traffic.go:455`）。
   - 最初的设计是台账只存有限统计。只有统计时，「解析了哪个域名、访问了哪台主机」这类结论无从引用，对抗复核也核对不了，因此加了这组短字段。域名和主机名同样由对方控制，子域名里可能藏着口令或外传数据，所以限长、脱敏并标明外部自报。
   - 路径、User-Agent、DNS 应答、JA3 / JA4、ssh 版本、文件名与用户名只给当次研判看，不进台账、不能引用。结论若依赖路径，要引用告警自己的证据。
-- **没查到不等于没有**：`result` 分四种，`found` 有返回；`empty` 只说明该数据源这段时间没有返回；`incomplete` 是没查完就返回空；`error` 是没查成。服务端生成的观测项会带上这句限定和「第三方流量源自报，未经平台核实」（`server/internal/triage/traffic.go:514`），对抗复核材料同样标注。
-- **`external_evidence`**：查到内容即标记。续用旧会话或深度增强恢复的台账里有流量证据时继续标记，不因为这一轮没调工具而丢掉（`server/internal/triage/solaris.go:936`、`server/internal/triage/enrichment.go:368`）。
+- **没查到不等于没有**：`result` 分四种，`found` 有返回；`empty` 只说明该数据源这段时间没有返回；`incomplete` 是没查完就返回空；`error` 是没查成。流量源入库也有延迟：会话要等断开，没等到应答的请求可能要等探针超时（约一分钟），攻击刚发生就研判时可能还查不到。服务端生成的观测项会带上这句限定和「第三方流量源自报，未经平台核实」（`server/internal/triage/traffic.go:534`），对抗复核材料同样标注。
+- **`external_evidence`**：查到内容即标记。续用旧会话或深度增强恢复的台账里有流量证据时继续标记，不因为这一轮没调工具而丢掉（`server/internal/triage/solaris.go:944`、`server/internal/triage/enrichment.go:368`）。
 - **耗时**：单次最多等 10 秒，连续失败 5 次后熔断，全部超时时一轮研判最多多花约 50 秒。流量源停机、繁忙或熔断都不影响研判完成。
-- **审计**：研判的回查只记在 `triage_runs.tool_details`（工具名、耗时、条数、是否失败）与会话轨迹里，不写审计日志；人工查询照旧写审计。
+- **审计**：研判的回查只记在 `triage_runs.tool_details`与会话轨迹里，不写审计日志；人工查询照旧写审计。`tool_details` 除耗时、条数、是否失败外，还记 `alert_id`、`view`、`result` 与原因代码（`server/internal/triage/solaris.go:523`），不记筛选值和返回内容；匿名遥测只取工具名与成败，不带这几项。
 
 ## 6. 证据完整度门控与对抗复核
 
@@ -206,7 +208,7 @@ Solaris `CompletionGate`（`SettlePreset=evidence_gate`）在结论出厂前用 
 
 - **触发**：`verdict=malicious`，或 `verdict=benign` 且（置信度 ≥75 或事件含 severity ≥4 告警），或 `kill_chain` 非空；其余跳过并记 `skipped`（`server/internal/triage/settle_gate.go:79-88`）。子专家对话不走此门控（`server/internal/triage/settle_gate.go:67-70`）。
 - **探针**：3 条硬红线——恶意/攻击链依据真实性、良性依据权威性（不得把外部变更记录或 `source=ai` 记忆当唯一依据、不得「需确认来源」仍判 benign）、建议与定性一致（`server/internal/triage/settle_gate.go:125-131`）。输出 schema：`pass`、`severity`（`none|minor|blocking`）、`findings`、`reason`（`server/internal/triage/settle_gate.go:19-44`）。`pass=true` 且 `severity=blocking` 视为解析失败（`server/internal/triage/settle_gate.go:349-351`）。`minor` 按通过（`server/internal/triage/settle_gate.go:145-156`）。
-- **回弹与降级**：第 1 次 `blocking` 发 `SettleActionContinue` 定向回弹（`BounceCount=0`，`MaxSettleBounces=1`）；第 2 次仍 `blocking`、探针不可用/报错/非结构化，均 Fail-Closed 降级为 `suspicious`（`server/internal/triage/settle_gate.go:90-113`、`158-197`）。降级由 `downgradeHighImpactVerdict` 执行：`confidence` 封顶 55，清 `actions` 与 `response_tier`，`action_codes` 改 `verify_source`+`monitor` 并重生成文案，摘要追加说明，写 `gate_downgraded=true`，并写 `downgraded_from`（原判）与 `downgrade_reason`（原因）供通知使用；两者只由平台写入，新结论没有降级就不带（`server/internal/triage/adversarial.go:119-145`）。`gate_audit` 记入会话元数据（`server/internal/triage/solaris.go:1182-1196`）。
+- **回弹与降级**：第 1 次 `blocking` 发 `SettleActionContinue` 定向回弹（`BounceCount=0`，`MaxSettleBounces=1`）；第 2 次仍 `blocking`、探针不可用/报错/非结构化，均 Fail-Closed 降级为 `suspicious`（`server/internal/triage/settle_gate.go:90-113`、`158-197`）。降级由 `downgradeHighImpactVerdict` 执行：`confidence` 封顶 55，清 `actions` 与 `response_tier`，`action_codes` 改 `verify_source`+`monitor` 并重生成文案，摘要追加说明，写 `gate_downgraded=true`，并写 `downgraded_from`（原判）与 `downgrade_reason`（原因）供通知使用；两者只由平台写入，新结论没有降级就不带（`server/internal/triage/adversarial.go:119-145`）。`gate_audit` 记入会话元数据（`server/internal/triage/solaris.go:1190-1204`）。
 - **深度增强门控**：仅对 `verdict_changed=true` 的改判执行；未改判放行；第 1 次 blocking 回弹、第 2 次或失败记 `rejected`，由 `enforceEnrichmentGate` 撤销改判保留原结论（`server/internal/triage/settle_gate.go:203-275`、`server/internal/triage/enrichment.go:502-504`、`727-745`）。
 
 ### 6.2 高影响结论独立对抗复核（`TRIAGE_ADVERSARIAL_CHECK`）
@@ -215,14 +217,14 @@ Solaris `CompletionGate`（`SettlePreset=evidence_gate`）在结论出厂前用 
 - **干净上下文**：画像 `xdr-triage-adversarial`，全新会话、零业务工具；只给候选结论（去掉整份台账与观测项）与服务端材料：被引用的台账条目（≤8000 字节，单值 ≤400 字符）+ 按权威度排序的 `contextParts.review()`（总材料 ≤24000 字节，尾部截断）（`server/internal/triage/adversarial.go:147-154`、`161-173`、`278-288`、`307-314`）。超时 60 秒、最多 2 次模型调用；输出 `confirmed` / `risk_flags` / `reason`（`server/internal/triage/adversarial.go:23-48`、`317-333`）。
 - **登录归属**：复核材料单列触发告警的登录会话（用户、来源、公钥指纹、方式），只取 `source=agent` 事件的 `login_session`（agent 按 sshd 认证日志与审计会话号打标），并写明平台有没有另外收到同一主机、同一身份的 sshd 登录成功事件：每个身份用一条代表事件核对，查它之前 24 小时，另放宽 1 分钟时钟容差。命令行、日志正文和其他来源事件体里自称的登录一律不算。最多列 8 个身份；明细只是抽样、没有归属的告警、没列出的身份及其告警数都写在本节最前，全部没有归属时也明写。这一节只说明是谁登录的，不证明获授权（`server/internal/triage/review_material.go` 的 `loginPart`）。
 - **权威事实**：一节最多 6000 字节，其中一半先留给与本次登录、本主机直接对上的事实（最相关的那条自己超过一半时放宽到容下它），不受候选引用影响；其余篇幅候选结论引用的 `F-` 编号优先，放不下的写明编号且不占篇幅。引用按编号独立核对（不在已取事实里的最多核对 20 个，没核对的写明个数）：因 200 条上限没取到但对得上的照常列入，没有与本事件主机或带公钥指纹的登录对上的单独列出，不存在、已失效或别的组的写明查不到。钥匙、通道与意图只跟带公钥指纹的登录核对，有不带指纹的登录时写明它没有参与核对。这些核对说明放在本节最前。模型只能影响排序，事实内容与是否相关都由服务端给（`reviewFacts`）。复核标准与降级规则不变。
-- **结果**：`confirmed=false` 降级 `suspicious`（同上降级函数，标 `adversarial_downgraded`，写 `adversarial_audit` status `downgraded`）；`confirmed=true` 记 `passed`；**调用失败**返回错误，本次结论不落库，按失败退避重试，不当成永久降级（`server/internal/triage/adversarial.go:334-359`、`server/internal/triage/solaris.go:1166-1177`）。复核只用于 Solaris 路径。
+- **结果**：`confirmed=false` 降级 `suspicious`（同上降级函数，标 `adversarial_downgraded`，写 `adversarial_audit` status `downgraded`）；`confirmed=true` 记 `passed`；**调用失败**返回错误，本次结论不落库，按失败退避重试，不当成永久降级（`server/internal/triage/adversarial.go:334-359`、`server/internal/triage/solaris.go:1174-1185`）。复核只用于 Solaris 路径。
 
 ## 7. 异步深度增强（`TRIAGE_ASYNC_ENRICHMENT`）
 
 - **触发条件**：`canEnrich`（状态 `open/triaged` 且未 `ManualLock`），结论 `malicious`，或 `suspicious` 且事件为复合事件 / 含 severity ≥4 告警（`server/internal/triage/enrichment.go:138-164`）。Fast Verdict 提交后非阻塞 `go` 触发，并发信号量 `maxConcurrentEnrichments=2`；只含连接器告警的事件单独一路、并发 1，次数随研判名额受限（`server/internal/triage/enrichment.go:168-169`、`server/internal/triage/enrichment.go:205-208`），按 `enrich-<incident>-r<triage_count>` 去重（`server/internal/triage/enrichment.go:26-31`、`175-221`、`753-755`）；总超时 `max(3min, Runtime.RequestTimeout)`（`server/internal/triage/enrichment.go:215`）。
 - **ForkSession**：复制初判会话为独立 enrichment 会话，先核对源会话元数据 `group_id` 与当前一致才对 root 对话提取 12 行交接摘要（`RunSafeProbe`，输出预算 4096），再创建 `enrichment` 对话（画像 `xdr-triage-enrichment`，输出上限 6000，硬上限 16 步 / 14 次模型调用 / 48 次工具调用，可委派子专家最多 2 路）（`server/internal/triage/enrichment.go:96-136`、`280-327`）。台账从初判 `ai_verdict` 恢复（`ledger.RestoreFromVerdict`，`server/internal/triage/ledger.go:61-104`）。
 - **核查预算**：最多 20 次查询、8 轮带查询的模型调用（`server/internal/triage/enrichment_budget.go:13-14`），只约束主对话，子专家用自己的限额。每次工具回执的 `budget` 带余量（`server/internal/triage/enrichment_budget.go:32`）；用完后工具不再查询，只返回 `not_executed`（不进台账、不给 `evidence_id`）并要求立即提交，也不再接受新委派（`server/internal/triage/enrichment_budget.go:65`）。硬上限只兜底，撞上仍整轮作废（`server/internal/triage/enrichment.go:131-133`）。预算用完的结果由服务端写入 `enrichment.budget`、在摘要注明未查完，往轻里改的改判一律撤销（`server/internal/triage/enrichment_budget.go:77`）。
-- **不重复跑**：取上下文前算证据指纹（`server/internal/triage/enrichment_reuse.go:39`）：普通规则看规则、主机、容器与级别；级别 ≥4、高危例外或资产不明的告警还要看事件内容（去掉进程号、临时端口等每次都变的字段）与折叠次数，另含 `urgent_at`（`server/internal/triage/enrichment_reuse.go:96`）。上次成功的增强指纹相同、定性相同、预算没用完且不超过 24 小时，就把那次的核查元数据与说明带进新结论（标 `reused`，不写修订记录），不再调用模型（`server/internal/triage/enrichment_reuse.go:156`、`server/internal/triage/enrichment_reuse.go:180`）。失败的不算跑过；查询失败、原始事件已清理或告警达到 2000 条时算不出指纹，照常重跑。
+- **不重复跑**：取上下文前算证据指纹（`server/internal/triage/enrichment_reuse.go:39`）：普通规则看规则、主机、容器与级别；级别 ≥4、高危例外或资产不明的告警还要看事件内容（去掉进程号、临时端口等每次都变的字段）与折叠次数，另含 `urgent_at`（`server/internal/triage/enrichment_reuse.go:96`）。指纹看不出外部流量变没变，所以前后任一版结论用过流量证据就重跑（`server/internal/triage/enrichment_reuse.go:170`）。其余情况下，上次成功的增强指纹相同、定性相同、预算没用完且不超过 24 小时，就把那次的核查元数据与说明带进新结论（标 `reused`，不写修订记录），不再调用模型（`server/internal/triage/enrichment_reuse.go:157`、`server/internal/triage/enrichment_reuse.go:182`）。失败的不算跑过；查询失败、原始事件已清理或告警达到 2000 条时算不出指纹，照常重跑。
 - **任务**：跨主机同源扩散狩猎（同组资产近 7 天）、事发窗后二阶段/持久化检查、对抗式反证；输出 schema 含 `verdict_changed`、`revised_verdict`、`revised_confidence`、`blast_radius`、`persistence_findings`、`counter_evidence`、`summary_addendum`、`evidence_ids`（`server/internal/triage/enrichment.go:33-94`）。校验器要求 `summary_addendum` 非空；改判时 `evidence_ids` 非空且都在台账中（`server/internal/triage/enrichment.go:390-430`）。
 - **合入规则**：改判需过证据门控（`enforceEnrichmentGate`）与高影响改判的对抗复核（`reviewEnrichmentRevision`：复核不确认或失败则撤销改判、保留原结论，只追加说明）（`server/internal/triage/enrichment.go:512-567`）。提交事务要求 `triage_count == baseRound` 且仍 `canEnrich`（`server/internal/triage/enrichment.go:569-591`）。合并时：摘要追加 `【深度增强核查】`；改判按 `enrichmentDefaultActions` 重算 `action_codes`（benign→`review_closure`，suspicious→`verify_source,monitor`，malicious→`review_response,preserve_evidence`），删旧 `actions`/`response_tier`，suspicious/malicious→benign 记 `downgrade_source=enrichment`；改判时清掉 `downgraded_from`、`downgrade_reason`，未改判保留；`triaged_at` 不变，不重置冷却；改判后等级上升清 `notified_at`（`server/internal/triage/enrichment.go:631-641`、`698-723`）。写 `enrichment` 元数据与 `verdict_revisions`（source `enrichment`，note 说明扩散条数，带 `downgrade_source`），发 `verdict.revised` 遥测（`server/internal/triage/enrichment.go:599-689`）。
 
@@ -245,7 +247,7 @@ Solaris `CompletionGate`（`SettlePreset=evidence_gate`）在结论出厂前用 
 
 ## 9. triage_runs 与可观测性
 
-`triage_runs` 每次尝试一行，失败不会被后续成功覆盖，不存提示词、工具原文或凭据（`server/ent/schema/triagerun.go:11-43`）：`incident_id`、`started_at`、`ready_at`、`finished_at`、`trigger`、`status`（`running|succeeded|failed|interrupted`）、`model`、`error_code`、`duration_ms`、`model_ms`、`tool_ms`、`model_calls`、`tool_calls`、`tool_errors`、`tool_details`（每工具 `tool/duration_ms/failed/returned/truncated`，并行/子专家加 `parallel`、`conversation_id`）、`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_tokens`、`validation_bounces`、`delegation_count`（`server/internal/triage/runs.go:22-141`、`244-252`、`server/internal/triage/solaris.go:516-534`）。索引 `(incident_id, started_at)`、`(status, started_at)`。
+`triage_runs` 每次尝试一行，失败不会被后续成功覆盖，不存提示词、工具原文或凭据（`server/ent/schema/triagerun.go:11-43`）：`incident_id`、`started_at`、`ready_at`、`finished_at`、`trigger`、`status`（`running|succeeded|failed|interrupted`）、`model`、`error_code`、`duration_ms`、`model_ms`、`tool_ms`、`model_calls`、`tool_calls`、`tool_errors`、`tool_details`（每工具 `tool/duration_ms/failed/returned/truncated`，并行/子专家加 `parallel`、`conversation_id`，`query_traffic` 加 `alert_id`、`view`、`result`、`reason`）、`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_tokens`、`validation_bounces`、`delegation_count`（`server/internal/triage/runs.go:22-141`、`244-252`、`server/internal/triage/solaris.go:516-542`）。索引 `(incident_id, started_at)`、`(status, started_at)`。
 
 | `error_code` | 含义 | 来源 |
 |---|---|---|
@@ -257,28 +259,28 @@ Solaris `CompletionGate`（`SettlePreset=evidence_gate`）在结论出厂前用 
 | `context` / `model_or_verdict` / `persist` | 失败阶段（未归类错误），状态 `failed` | `server/internal/triage/engine.go:432`、`466`、`485`、`server/internal/triage/runs.go:257-282` |
 
 - API：`GET /api/incidents/{id}/triage-runs`（viewer，分页 20，附 `heartbeat_valid`）（`server/internal/api/triageruns.go:14-62`）。事件详情/列表返回 `triagedAt`、`triageCount`、`triageStartedAt`、`retriage`（`pending`/`urgent`）、`triageFailures`、`triageRetryAt`（`server/internal/api/api.go:92-99`、`572-595`）。
-- 遥测：`incident.updated`、`verdict.revised` 经 `airuntime.Telemetry().Publish` 推送；会话元数据保存 `gate_audit`、`adversarial_audit`；用量记在 `feature=triage` / `enrichment` / `enrichment_seed` / `triage_adversarial` 等（`server/internal/triage/engine.go:555-564`、`server/internal/triage/enrichment.go:677-688`、`server/internal/triage/adversarial.go:320-333`、`server/main.go:912`）。
-- 研判准确度：`GET /api/settings/ai/accuracy`（admin，`days` 默认 90、1–365）拿已结案事件对照 `ai_verdict`；只有人写了理由的结案（`reviewed`）算独立复核，`adopted`（采纳 AI）与 `auto`（`resolved_by=system`）只计数；漏判率 = AI 良性中人判 `closed`，误判率 = AI 可疑/恶意中人判 `false_positive`，`authorized` 单列；按模型、按规则分组（`server/internal/api/accuracy.go:12-27`、`45-65`、`server/main.go:1511`）。
+- 遥测：`incident.updated`、`verdict.revised` 经 `airuntime.Telemetry().Publish` 推送；会话元数据保存 `gate_audit`、`adversarial_audit`；用量记在 `feature=triage` / `enrichment` / `enrichment_seed` / `triage_adversarial` 等（`server/internal/triage/engine.go:555-564`、`server/internal/triage/enrichment.go:677-688`、`server/internal/triage/adversarial.go:320-333`、`server/main.go:913`）。
+- 研判准确度：`GET /api/settings/ai/accuracy`（admin，`days` 默认 90、1–365）拿已结案事件对照 `ai_verdict`；只有人写了理由的结案（`reviewed`）算独立复核，`adopted`（采纳 AI）与 `auto`（`resolved_by=system`）只计数；漏判率 = AI 良性中人判 `closed`，误判率 = AI 可疑/恶意中人判 `false_positive`，`authorized` 单列；按模型、按规则分组（`server/internal/api/accuracy.go:12-27`、`45-65`、`server/main.go:1513`）。
 
 ## 10. 模型客户端、共用标注与配置
 
-- **LLM 客户端**：OpenAI 兼容 `POST {base}/chat/completions`，`temperature=0.1`，`max_tokens` 仅设了上限才发；`NoThinking` 按模型发 GLM/DeepSeek 思考关闭参数，`AI_TEMPLATE_NO_THINKING=true` 对未知模型发两种模板参数（仅旧 LLM 路径；Solaris 运行时用 `AI_REASONING_EFFORT=none`，见 [AI 运行时](../04-ai/runtime.md)）；超时取动态 `RequestTimeout` 或 `http.Client.Timeout`，默认 120 秒；瞬时故障（传输、429/5xx）重试上限 9 次、指数退避 0.5s–5s（`server/internal/triage/llm.go:23-29`、`81-116`、`197-322`）。控制台配置经 `aiconf` 默认值：上下文 128000、最大输出 32768、请求超时 300s、重试 2 次（`server/internal/aiconf/aiconf.go:27-36`、`server/main.go:871-914`）。
-- **模型容灾**：旧 LLM 路径 `chatFallback` 依次尝试备用模型（含主模型总候选最多 9 个）与备用端点（总候选最多 25 个），节点内存冷却按 `(base,key,model)` / 端点组隔离：传输失败 1 分钟、401/403 5 分钟、402 15 分钟、429 5 分钟、5xx 1 分钟（`server/internal/triage/fallback.go:15-23`、`48-155`）。Solaris 路径由 `ResolveOrderedCandidates` + `Cooldown` 切换候选模型（`server/internal/triage/solaris.go:588-682`）。详见 [AI 运行时](../04-ai/runtime.md)。
-- **资产标注共用模型**：`assetmap` 的 `LLM` 来自 `llmFor("annotate")`，`NoThinking=true`、`MaxTokens=ShortReplyTokens(8000)`（`server/main.go:917-928`、`server/internal/triage/llm.go:25`）；标注优先走 Solaris `RunStructured`（画像 `xdr-worker-annotate`，`MaxOutputTokens=ShortReplyTokens`），否则 `LLM.Chat`（`server/internal/assetmap/annotate.go:415-451`）。标注产物 `criticality` 与 `responseTier` 又反过来进入队列优先级与自主响应定级（`server/internal/triage/engine.go:251-260`、`server/internal/containment/tier.go:36-57`）。详见 [资产图谱与攻击面](../06-assets/asset-map.md)。
+- **LLM 客户端**：OpenAI 兼容 `POST {base}/chat/completions`，`temperature=0.1`，`max_tokens` 仅设了上限才发；`NoThinking` 按模型发 GLM/DeepSeek 思考关闭参数，`AI_TEMPLATE_NO_THINKING=true` 对未知模型发两种模板参数（仅旧 LLM 路径；Solaris 运行时用 `AI_REASONING_EFFORT=none`，见 [AI 运行时](../04-ai/runtime.md)）；超时取动态 `RequestTimeout` 或 `http.Client.Timeout`，默认 120 秒；瞬时故障（传输、429/5xx）重试上限 9 次、指数退避 0.5s–5s（`server/internal/triage/llm.go:23-29`、`81-116`、`197-322`）。控制台配置经 `aiconf` 默认值：上下文 128000、最大输出 32768、请求超时 300s、重试 2 次（`server/internal/aiconf/aiconf.go:27-36`、`server/main.go:872-915`）。
+- **模型容灾**：旧 LLM 路径 `chatFallback` 依次尝试备用模型（含主模型总候选最多 9 个）与备用端点（总候选最多 25 个），节点内存冷却按 `(base,key,model)` / 端点组隔离：传输失败 1 分钟、401/403 5 分钟、402 15 分钟、429 5 分钟、5xx 1 分钟（`server/internal/triage/fallback.go:15-23`、`48-155`）。Solaris 路径由 `ResolveOrderedCandidates` + `Cooldown` 切换候选模型（`server/internal/triage/solaris.go:596-690`）。详见 [AI 运行时](../04-ai/runtime.md)。
+- **资产标注共用模型**：`assetmap` 的 `LLM` 来自 `llmFor("annotate")`，`NoThinking=true`、`MaxTokens=ShortReplyTokens(8000)`（`server/main.go:918-929`、`server/internal/triage/llm.go:25`）；标注优先走 Solaris `RunStructured`（画像 `xdr-worker-annotate`，`MaxOutputTokens=ShortReplyTokens`），否则 `LLM.Chat`（`server/internal/assetmap/annotate.go:415-451`）。标注产物 `criticality` 与 `responseTier` 又反过来进入队列优先级与自主响应定级（`server/internal/triage/engine.go:251-260`、`server/internal/containment/tier.go:36-57`）。详见 [资产图谱与攻击面](../06-assets/asset-map.md)。
 
 **环境变量（研判相关）**
 
 | 变量 | 默认值 | 作用 | 源码 |
 |---|---|---|---|
-| `AI_INTERVAL_SECONDS` | `30` | 研判批次周期 | `server/main.go:957` |
-| `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` | 普通新证据重研判冷却 | `server/main.go:958` |
-| `CONNECTOR_TRIAGE_PER_HOUR` | `30` | 只含连接器告警的事件每小时研判次数，0 不自动研判 | `server/main.go:959` |
-| `TRIAGE_COMPLETION_GATE` | `true` | 出厂证据门控 | `server/main.go:954` |
-| `TRIAGE_ASYNC_ENRICHMENT` | `true` | 异步深度增强 | `server/main.go:955` |
-| `TRIAGE_ADVERSARIAL_CHECK` | `true` | 独立对抗复核 | `server/main.go:956` |
-| `SOLARIS_SESSION_TTL_DAYS` | `14`（最小 1） | 归档研判会话保留期 | `server/main.go:953` |
-| `AI_TIMEOUT_SECONDS` | `300`（10–3600） | 模型请求超时 | `server/main.go:886-887`、`server/internal/aiconf/aiconf.go:33-35` |
-| `NOTIFY_TRIAGE_WAIT_MINUTES` | `max(30, 2×AI_TIMEOUT_SECONDS/60)` | 通知等研判结论上限 | `server/main.go:886-1057` |
+| `AI_INTERVAL_SECONDS` | `30` | 研判批次周期 | `server/main.go:959` |
+| `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` | 普通新证据重研判冷却 | `server/main.go:960` |
+| `CONNECTOR_TRIAGE_PER_HOUR` | `30` | 只含连接器告警的事件每小时研判次数，0 不自动研判 | `server/main.go:961` |
+| `TRIAGE_COMPLETION_GATE` | `true` | 出厂证据门控 | `server/main.go:956` |
+| `TRIAGE_ASYNC_ENRICHMENT` | `true` | 异步深度增强 | `server/main.go:957` |
+| `TRIAGE_ADVERSARIAL_CHECK` | `true` | 独立对抗复核 | `server/main.go:958` |
+| `SOLARIS_SESSION_TTL_DAYS` | `14`（最小 1） | 归档研判会话保留期 | `server/main.go:955` |
+| `AI_TIMEOUT_SECONDS` | `300`（10–3600） | 模型请求超时 | `server/main.go:887-888`、`server/internal/aiconf/aiconf.go:33-35` |
+| `NOTIFY_TRIAGE_WAIT_MINUTES` | `max(30, 2×AI_TIMEOUT_SECONDS/60)` | 通知等研判结论上限 | `server/main.go:887-1059` |
 | `DISPLAY_TZ` | `Asia/Shanghai` | 提示词里写给人看的时间时区 | `server/main.go:139-144`、`server/internal/triage/timenote.go:12-18` |
 | `AI_TEMPLATE_NO_THINKING` | 未设 | 仅旧 LLM 路径：未知模型关思考的模板参数（Solaris 路径用 `AI_REASONING_EFFORT`） | `server/internal/triage/llm.go:27-29`、:243-245 |
 | `TRIAGE_EVAL_JUDGE_MODEL` | 同 `AI_MODEL` | triagecheck 评分模型 | `server/cmd/triagecheck/main.go:53-56` |

@@ -338,21 +338,24 @@ function TrafficEvidence({ query }: { query: QueryEvidence }) {
   const str = (v: unknown) => v == null ? '' : String(v)
   const results: Record<string, MsgKey> = { empty: 'trafficEvidenceEmpty', incomplete: 'trafficEvidenceIncomplete', error: 'trafficEvidenceError' }
   const result = results[str(f.result)]
+  const unlisted = Object.entries((f.unlisted_protocols ?? {}) as Record<string, number>)
   const shown = new Set(['time', 'start', 'end', 'source_ip', 'source_port', 'destination_ip', 'destination_port', 'protocol', 'transport', 'record_id', 'session_id'])
   const end = (r: Record<string, unknown>, side: string) => str(r[`${side}_ip`]) + (r[`${side}_port`] == null ? '' : ` : ${str(r[`${side}_port`])}`)
   return <div style={{ marginBlock: 8, overflowWrap: 'anywhere' }}>
     <Typography.Text type="secondary">{t('trafficEvidenceSource')}</Typography.Text>
     {!!f.address && <div>{str(f.source)} · {str(f.address)} · {fmtTime(str(f.from))} – {fmtTime(str(f.to))}</div>}
     {result && <div>{t(result)}{!!f.reason && <> <Typography.Text code>{str(f.reason)}</Typography.Text></>}</div>}
+    {unlisted.length > 0 && <div>{t('trafficEvidenceUnlisted', { n: unlisted.reduce((sum, [, n]) => sum + n, 0), list: unlisted.map(([k, n]) => `${k} ${n}`).join(' · ') })}</div>}
+    {!!f.not_shown && <div>{t('trafficEvidenceNotShown', { n: str(f.not_shown) })}</div>}
     {!!f.ledger_dropped && <div>{t('trafficEvidenceDropped', { n: str(f.ledger_dropped) })}</div>}
     {!!query.records?.length && <details>
-      <summary style={{ cursor: 'pointer' }}>{t('triageRecordDetails', { n: query.records.length })}</summary>
-      <Table size="small" rowKey="id" pagination={false} dataSource={query.records as { id: string; facts: Record<string, unknown> }[]} scroll={{ x: 900 }} columns={[
-        { title: t('triageRecordReference'), width: 150, render: (_, r) => r.id },
-        { title: t('trafficTime'), width: 170, render: (_, r) => fmtTime(str(r.facts.time ?? r.facts.start)) },
-        { title: t('trafficEndpoints'), width: 260, render: (_, r) => <>{end(r.facts, 'source')} → {end(r.facts, 'destination')}</> },
-        { title: t('trafficProtocolCol'), width: 90, render: (_, r) => str(r.facts.protocol ?? r.facts.transport) },
-        { title: t('trafficContent'), render: (_, r) => Object.entries(r.facts).filter(([k]) => !shown.has(k)).map(([k, v]) => <div key={k}><Typography.Text code>{k}</Typography.Text> {str(v)}</div>) },
+      <summary style={{ cursor: 'pointer' }}>{t('trafficEvidenceRecords', { n: query.records.length })}</summary>
+      <Table size="small" rowKey="id" pagination={false} dataSource={query.records as { id: string; facts: Record<string, unknown> }[]} columns={[
+        { title: t('triageRecordReference'), width: 180, render: (_, r) => <>{r.id}<br /><Typography.Text type="secondary">{fmtTime(str(r.facts.time ?? r.facts.start))}</Typography.Text></> },
+        { title: t('trafficContent'), render: (_, r) => <>
+          {str(r.facts.protocol ?? r.facts.transport)} · {end(r.facts, 'source')} → {end(r.facts, 'destination')}
+          <br /><Typography.Text type="secondary">{Object.entries(r.facts).filter(([k]) => !shown.has(k)).map(([k, v]) => `${k}=${str(v)}`).join(' · ')}</Typography.Text>
+        </> },
       ]} />
     </details>}
   </div>

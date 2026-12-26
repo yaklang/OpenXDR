@@ -14,13 +14,13 @@
 |---|---|---|
 | `DB` / `SQL` | ent 客户端与原始 `*sql.DB`（后者传给认证未得手重开逻辑） | 代码注入 |
 | `Rules` | `sigma.Catalog`，用于规则标题、`automation.KnownCritical` / `automation.Watch` 判定 | 代码注入 |
-| `Window` | 同桶时间窗、横向回看窗 | `CORRELATE_WINDOW_MINUTES`，默认 `30` 分钟（`server/main.go:594`） |
-| `Interval` | 批次周期 | `CORRELATE_INTERVAL_SECONDS`，默认 `10` 秒（`server/main.go:595`） |
-| `MaxGraphNodes` | 单个事件图节点上限 | `CORRELATE_MAX_GRAPH_NODES`，默认 `500`（`server/main.go:596`） |
-| `RecurSpan` | 复发并回的最长跨度（从 incident 创建起算），`0` 关闭 | `CORRELATE_RECUR_HOURS`，默认 `24` 小时（`server/main.go:597`） |
-| `RecurCoarse` | 进程类告警是否允许粗键复发 | `CORRELATE_RECUR_COARSE`，默认 `1`（开启）（`server/main.go:598`） |
+| `Window` | 同桶时间窗、横向回看窗 | `CORRELATE_WINDOW_MINUTES`，默认 `30` 分钟（`server/main.go:595`） |
+| `Interval` | 批次周期 | `CORRELATE_INTERVAL_SECONDS`，默认 `10` 秒（`server/main.go:596`） |
+| `MaxGraphNodes` | 单个事件图节点上限 | `CORRELATE_MAX_GRAPH_NODES`，默认 `500`（`server/main.go:597`） |
+| `RecurSpan` | 复发并回的最长跨度（从 incident 创建起算），`0` 关闭 | `CORRELATE_RECUR_HOURS`，默认 `24` 小时（`server/main.go:598`） |
+| `RecurCoarse` | 进程类告警是否允许粗键复发 | `CORRELATE_RECUR_COARSE`，默认 `1`（开启）（`server/main.go:599`） |
 
-装配代码在 `server/main.go:589-601`：`go cluster.RunLeader(ctx, db, "correlate", correlator.Run)`，即集群中同一时刻只有一个节点执行关联批次；多节点并发由 PostgreSQL 事务与单活租约保证。
+装配代码在 `server/main.go:590-602`：`go cluster.RunLeader(ctx, db, "correlate", correlator.Run)`，即集群中同一时刻只有一个节点执行关联批次；多节点并发由 PostgreSQL 事务与单活租约保证。
 
 ### 1.2 周期、批处理与事务
 
@@ -235,7 +235,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件，仅第一方
 - 高危例外规则（`crit = automation.Watch`）按实体认：`seen[seenKey]` 与 `seenIn` 只认精确键；换了实体（新命令行、新域名）要重新定性（`server/internal/correlate/engine.go:306-322`、`server/internal/correlate/recur.go:193-212`）。
 - 「规则已经见过」按来源区分：`originRule` 把集成 ID 拼进规则键，`sameRule` 是同口径的库内条件（`server/internal/correlate/connector.go:30-45`）。连接器先报过的规则，第一方随后命中时仍算新证据；复发归并也只在同一来源内进行（`server/internal/correlate/engine.go:213-215`、`server/internal/correlate/recur.go:171`）。
 - `evidence_at`：当 `inc.Status != "triaged"` 或 `novel()` 为真时置为 `now`，同时清空 `closure_proposal`（`server/internal/correlate/engine.go:323-325`、`server/internal/correlate/engine.go:365-367`）。新证据不改 `status`；研判引擎按 `evidence_at > triaged_at` 识别待重研判（`server/internal/review/retriage.go:19-30`）。
-- `urgent_at`：当级别升高（`escalated`），或该 incident 头一回出现一条高危例外规则（`crit(al.RuleID)` 且批内 `ruleIn`/库内 `ruleIn` 均无）时置为 `now`；连接器告警只记普通新证据，不置 `urgent_at`，规则名和级别都由对方说了算，不能靠它绕过冷却（`server/internal/correlate/engine.go:308-311`、`server/internal/correlate/engine.go:368-370`、`server/internal/correlate/engine.go:429-433`）。`urgent_at > triaged_at` 的 incident 立即重研判、不等冷却；普通新证据要等 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 `30` 分钟）（`server/internal/review/retriage.go:32-45`、`server/main.go:958`、`server/internal/triage/engine.go:232-293`）。
+- `urgent_at`：当级别升高（`escalated`），或该 incident 头一回出现一条高危例外规则（`crit(al.RuleID)` 且批内 `ruleIn`/库内 `ruleIn` 均无）时置为 `now`；连接器告警只记普通新证据，不置 `urgent_at`，规则名和级别都由对方说了算，不能靠它绕过冷却（`server/internal/correlate/engine.go:308-311`、`server/internal/correlate/engine.go:368-370`、`server/internal/correlate/engine.go:429-433`）。`urgent_at > triaged_at` 的 incident 立即重研判、不等冷却；普通新证据要等 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 `30` 分钟）（`server/internal/review/retriage.go:32-45`、`server/main.go:960`、`server/internal/triage/engine.go:232-293`）。
 - 联动事件：新建 incident 记 `incident.created`；收到新证据记 `incident.evidence_updated`；两者均以 `Origin{Kind:"system"}` 在同一事务写 `incidentstate.Record`，递增 `integration_revision` 并写 `integration_events`（`server/internal/correlate/engine.go:385-392`、`server/internal/incidentstate/events.go:17-22`、`server/internal/incidentstate/events.go:40-70`）。
 
 ## 5. 跨主机攻击设计要点（Prowl 复盘）
@@ -257,7 +257,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件，仅第一方
 3. **只由有意义的告警续期**：锚点由 `renews` 或 incident 首条告警推进；内部横向喷洒没有事件、不当锚点（`server/internal/correlate/engine.go:155-166`、`server/internal/correlate/engine.go:282-292`、`server/internal/correlate/window.go:114`）。
 4. **受害方横向**：用 `authfields.PeerIP` 取登录来源/入站对端，唯一属主的纳管地址即认定横向，允许跨组，排在本机时间窗之前；源主机 incident 取窗内最高级别未结案、非良性者（`server/internal/correlate/window.go:160-216`、`server/internal/correlate/engine.go:240-248`）。
 5. **内网喷洒合成告警**：60 分钟 ≥3 台受害主机 → `xdr:internal-lateral-spray`（5 级、源主机、无事件、detail 列地址与次数），走现有升级、立即重研判与推送通路（`server/internal/ingest/lateral_spray.go:19-117`）。
-6. **研判明细抽样**：`detailLimit=50`、`minDetailLimit=5`、`graphNodeLimit=60`、`minGraphNodes=10`；失败次数每增 1 减半（`shift = min(TriageFailures, 10)`），最少保留 5/10。代表告警覆盖"每条规则、每台主机、每个容器"各取级别最高中最新的一条，再按"一半级别最高、一半最新"补齐，按时间正序呈现；汇总段按规则给出全部条数，避免只看明细误判（`server/internal/triage/engine.go:783-789`、`server/internal/triage/engine.go:824-888`、`server/internal/triage/engine.go:920-975`）。图给模型看时用 `compactGraph` 裁剪：优先保留全部 `lateral` 端点与 `asset` 节点，其次保留最新非 `alert` 节点，最后保留 `alert` 叶子；截断时标记 `truncated`/`dropped_nodes`/`dropped_edges`（`server/internal/triage/engine.go:1493-1580`）。复合事件（含 `lateral` 边、≥2 资产、≥2 容器、或含喷洒规则）切换 `xdr-triage-composite` 配置，可按需派生最多 3 个只读子专家（`server/internal/triage/composite.go:29-74`、`server/internal/triage/solaris.go:27-28`、`server/internal/triage/solaris.go:221-224`、`server/internal/triage/solaris.go:554-578`）。
+6. **研判明细抽样**：`detailLimit=50`、`minDetailLimit=5`、`graphNodeLimit=60`、`minGraphNodes=10`；失败次数每增 1 减半（`shift = min(TriageFailures, 10)`），最少保留 5/10。代表告警覆盖"每条规则、每台主机、每个容器"各取级别最高中最新的一条，再按"一半级别最高、一半最新"补齐，按时间正序呈现；汇总段按规则给出全部条数，避免只看明细误判（`server/internal/triage/engine.go:783-789`、`server/internal/triage/engine.go:824-888`、`server/internal/triage/engine.go:920-975`）。图给模型看时用 `compactGraph` 裁剪：优先保留全部 `lateral` 端点与 `asset` 节点，其次保留最新非 `alert` 节点，最后保留 `alert` 叶子；截断时标记 `truncated`/`dropped_nodes`/`dropped_edges`（`server/internal/triage/engine.go:1493-1580`）。复合事件（含 `lateral` 边、≥2 资产、≥2 容器、或含喷洒规则）切换 `xdr-triage-composite` 配置，可按需派生最多 3 个只读子专家（`server/internal/triage/composite.go:29-74`、`server/internal/triage/solaris.go:27-28`、`server/internal/triage/solaris.go:221-224`、`server/internal/triage/solaris.go:562-586`）。
 7. **通知渠道看门狗**：推送目标为空或连续失败时持续暴露状态，避免"积着没人知道"。`Health` 状态为 `ok` / `unconfigured` / `failing`；`PendingAfter=15` 分钟、`FailingAfter=3` 次、`WarnEvery=10` 分钟；`Pending` 口径为未落投递标记、非纯诱饵观察、`review.Needed`、非 `review.SevereBenign`、创建早于 `now-15m`、且最高告警达到 `minSeverity`（`server/internal/notify/health.go:27-104`、`server/internal/review/review.go:18-19`、`server/internal/review/review.go:81-84`、`server/internal/review/review.go:119-122`）。Prometheus 指标：`openxdr_notify_configured`、`openxdr_notify_pending_incidents`、`openxdr_notify_consecutive_failures`、`openxdr_notify_last_success_timestamp_seconds`（`server/internal/notify/health.go:195-202`）；控制台接口见 `server/internal/api/notifyhealth.go:11-18`，细节见 [通知与待复核汇总](notify.md)。
 
 ### 5.3 回放验收（`TestCampaignReplayProwlPivot`）

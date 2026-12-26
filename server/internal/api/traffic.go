@@ -97,5 +97,5 @@ func (t *Traffic) query(w http.ResponseWriter, r *http.Request) {
 		unavailable(reason)
 		return
 	}
-	writeJSON(w, map[string]any{"status": "ok", "source": res.Source, "address": res.Address, "from": res.From, "to": res.To, "clipped": res.Clipped, "truncated": res.Truncated, filters.View: res.Items})
+	writeJSON(w, map[string]any{"status": "ok", "source": res.Source, "address": res.Address, "from": res.From, "to": res.To, "clipped": res.Clipped, "truncated": res.Truncated, filters.View: traffic.Shorten(res.Items)})
 }

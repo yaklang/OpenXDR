@@ -402,7 +402,7 @@ func executeSolarisTriageTool(ctx context.Context, name string, args any, toolCt
 	}
 	trafficLeft := 0
 	if name == toolQueryTraffic {
-		left, refusal := e.takeTraffic(toolCtx.ConversationID)
+		left, refusal := e.takeTraffic(sess.ledger, toolCtx.ConversationID)
 		if refusal != "" {
 			return map[string]any{"status": "not_executed", "coverage": "unknown", "error": refusal}, nil
 		}
@@ -517,6 +517,14 @@ func executeSolarisTriageTool(ctx context.Context, name string, args any, toolCt
 		"tool":        toolLabel,
 		"duration_ms": elapsed,
 		"failed":      failed,
+	}
+	if name == toolQueryTraffic {
+		// 只记查了哪条告警、哪种视图、结果如何；筛选值与返回内容不记
+		for _, key := range []string{"alert_id", "view", "result", "reason"} {
+			if v, ok := resultMap[key]; ok {
+				detail[key] = v
+			}
+		}
 	}
 	if n, ok := resultMap["returned"].(float64); ok {
 		detail["returned"] = int(n)

@@ -134,7 +134,8 @@ func seedYesterday(t *testing.T, ctx context.Context, client *ent.Client, day ti
 	client.TriageRun.Create().SetIncidentID(incClosed.ID).SetStartedAt(at(3, 10)).SetFinishedAt(at(3, 11)).
 		SetTrigger("initial").SetStatus("succeeded").SetModel("m-triage").SetDurationMs(1500).SetModelMs(1200).SetToolMs(300).
 		SetModelCalls(2).SetToolCalls(1).SetToolErrors(0).SetInputTokens(12000).SetOutputTokens(2000).
-		SetToolDetails([]map[string]any{{"tool": "query_events", "failed": false, "truncated": true}, {"tool": "bogus", "failed": true}}).SaveX(ctx)
+		SetToolDetails([]map[string]any{{"tool": "query_events", "failed": false, "truncated": true}, {"tool": "bogus", "failed": true},
+			{"tool": "query_traffic", "failed": true, "alert_id": "leak-alert", "view": "leak-view", "result": "leak-result", "reason": "leak-reason"}}).SaveX(ctx)
 	client.TriageRun.Create().SetIncidentID(incFP.ID).SetStartedAt(at(5, 10)).SetFinishedAt(at(5, 11)).
 		SetTrigger("evidence").SetStatus("failed").SetModel("m-triage").SetErrorCode("inference_timeout").SetDurationMs(500).SaveX(ctx)
 	client.VerdictRevision.Create().SetIncidentID(incClosed.ID).SetRevisionNo(1).SetSource("triage").SetActor("m-triage").
@@ -222,6 +223,10 @@ func TestCollectAllTiers(t *testing.T) {
 	}
 	if errs := payload.Validate(p, nil); len(errs) > 0 {
 		t.Fatalf("载荷校验失败: %v", errs)
+	}
+	// 研判的工具明细只上报名称与成败，查了哪条告警、结果如何都不带
+	if strings.Contains(mustJSON(t, p), "leak-") {
+		t.Error("载荷带出了 query_traffic 的执行明细")
 	}
 	// 盐确实参与假名：解开的盐非空
 	salt, err := store.Salt(ctx)

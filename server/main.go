@@ -222,7 +222,8 @@ func main() {
 	hub := response.NewHub(client, os.Getenv("RESPONSE_ENABLED") == "true")
 	hub.Signer = commandSigner(hub.Enabled)
 	hub.Uninstalled = func(ctx context.Context, cmd *ent.Command) { assetretire.Uninstalled(ctx, client, cmd, time.Now()) }
-	allowlist, trafficLookup := isolationAllowlist(), api.NewTraffic(client, credentialVault, outboundAllow, params)
+	allowlist := isolationAllowlist()
+	trafficLookup := api.NewTraffic(client, credentialVault, outboundAllow, params)
 	triageEngine := startTriage(ctx, db, client, rules, llmFor, aiRT, params, trafficLookup)
 	// AI 判恶意后自动写入 IOC（受运行参数开关与 TTL 控制），改判良性时撤销；有变化立即重载情报库
 	triageEngine.OnVerdict = func(vctx context.Context, incidentID uuid.UUID, _ json.RawMessage) {
@@ -945,7 +946,8 @@ func startAssetMap(ctx context.Context, db *sql.DB, client *ent.Client, llmFor f
 // startTriage 研判引擎：AI 带只读调查工具逐个研判 incident。结论驱动的处置在自主响应引擎里（containment/verdict.go）
 func startTriage(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, llmFor func(string) *triage.LLM, aiRT *airuntime.Runtime, params *runparam.Store, lookup triage.TrafficReader) *triage.Engine {
 	return &triage.Engine{
-		DB: client, SQL: db,
+		DB:                      client,
+		SQL:                     db,
 		Traffic:                 lookup,
 		Rules:                   rules,
 		LLM:                     llmFor("triage"),

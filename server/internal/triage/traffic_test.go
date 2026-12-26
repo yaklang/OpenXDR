@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
 
 func trafficRecord(protocol string, fields map[string]any) map[string]any {
@@ -29,7 +33,8 @@ func TestTrafficFieldWhitelist(t *testing.T) {
 		trafficRecord("dns", map[string]any{"query": "a.example", "type": "A", "rcode": "NOERROR", "answers": []any{"192.0.2.9"}}),
 		trafficRecord("tls", map[string]any{"serverName": strings.Repeat("字", 100), "version": "1.3", "ja3": "j3"}),
 		trafficRecord("mysql", map[string]any{"query": "leak-sql"}),
-		trafficRecord("bad\nname leak-proto", nil))
+		trafficRecord("bad\nname leak-proto", nil),
+		trafficRecord("http", map[string]any{"path": []any{"/list;jsessionid=leak-list"}}))
 	l := newEvidenceLedger()
 	qe := l.Record(toolQueryTraffic, out)
 	reply, _ := json.Marshal(trafficReply(out, qe, 5))
@@ -37,7 +42,7 @@ func TestTrafficFieldWhitelist(t *testing.T) {
 	if strings.Contains(string(reply), "leak-") || strings.Contains(string(ledger), "leak-") {
 		t.Fatalf("泄露：\n%s\n%s", reply, ledger)
 	}
-	for _, only := range []string{"/a/b", "/login", "curl/8", "192.0.2.9", "j3"} {
+	for _, only := range []string{"/a/b", "/login", "/list", "curl/8", "192.0.2.9", "j3"} {
 		if !strings.Contains(string(reply), only) || strings.Contains(string(ledger), only) {
 			t.Errorf("%s 应只给模型看：\n%s\n%s", only, reply, ledger)
 		}
@@ -126,19 +131,54 @@ func TestTrafficLimits(t *testing.T) {
 }
 
 func TestTrafficQuota(t *testing.T) {
-	if _, refusal := (&Engine{}).takeTraffic(""); refusal == "" {
+	l := newEvidenceLedger()
+	if _, refusal := (&Engine{}).takeTraffic(l, ""); refusal == "" {
 		t.Fatal("没开放工具时必须拒绝")
 	}
-	e := &Engine{trafficQuota: &trafficQuota{}}
-	if _, refusal := e.takeTraffic("child-1"); refusal == "" {
+	e := &Engine{trafficOffered: true}
+	if _, refusal := e.takeTraffic(l, "child-1"); refusal == "" {
 		t.Fatal("子专家不能回查")
 	}
-	for i := range trafficQueries {
-		if left, refusal := e.takeTraffic(""); refusal != "" || left != trafficQueries-1-i {
-			t.Fatal(left, refusal)
-		}
+	var wg sync.WaitGroup
+	var passed, lefts atomic.Int32
+	for range 50 {
+		wg.Go(func() {
+			if left, refusal := e.takeTraffic(l, ""); refusal == "" {
+				passed.Add(1)
+				lefts.Add(int32(left))
+			}
+		})
 	}
-	if _, refusal := e.takeTraffic(""); refusal == "" {
-		t.Fatal("用完必须拒绝")
+	wg.Wait()
+	if passed.Load() != trafficQueries || lefts.Load() != 5+4+3+2+1 {
+		t.Fatalf("并发时放行 %d 次，余量合计 %d", passed.Load(), lefts.Load())
+	}
+	if _, refusal := e.takeTraffic(newEvidenceLedger(), ""); refusal != "" {
+		t.Fatal("新会话有自己的次数")
+	}
+}
+
+// 只有平台不列内容的协议时，返回条数照实写，不能看成没有流量
+func TestTrafficUnlistedCounts(t *testing.T) {
+	l := newEvidenceLedger()
+	qe := l.Record(toolQueryTraffic, filled("records", false, trafficRecord("mysql", nil), trafficRecord("mysql", nil), trafficRecord("redis", nil)))
+	if qe.Facts["result"] != "found" || qe.Facts["returned"] != 3.0 || len(qe.Records) != 0 {
+		t.Fatal(qe.Facts)
+	}
+	text := trafficObservations([]evidenceObservation{{EvidenceID: qe.ID, Field: "returned"}}, l.Snapshot())[0].Text
+	if !strings.Contains(text, "3 条属于平台不列内容的协议") {
+		t.Fatal(text)
+	}
+}
+
+type trafficOff struct{ TrafficReader }
+
+func (trafficOff) TrafficEnabled() bool { return false }
+
+func TestTrafficOffReadsNothing(t *testing.T) {
+	// DB 为空，读库就会崩
+	e := &Engine{Traffic: trafficOff{}}
+	if e.offerTraffic(t.Context(), uuid.New()) != "" || e.trafficOffered {
+		t.Fatal("开关关着不该提供")
 	}
 }

@@ -88,6 +88,8 @@ export function TriageHistory({ id }: { id: string }) {
                   {index + 1}. {TOOL_LABEL_KEYS[tool.tool] ? t(TOOL_LABEL_KEYS[tool.tool]) : tool.tool} ({tool.tool}) · {seconds(tool.duration_ms)} · {t(tool.failed ? 'triageRunFailed' : 'triageRunSucceeded')}
                   {tool.returned != null && ` · ${t('triageToolReturned')}: ${tool.returned}`}
                   {tool.truncated && ` · ${t('triageToolTruncated')}`}
+                  {tool.result && ` · ${[tool.view, tool.result, tool.reason].filter(Boolean).join(' / ')}`}
+                  {tool.alert_id && ` · ${t('trafficEvidenceAlert')} ${tool.alert_id}`}
                 </Typography.Text>
                 {tool.parallel && <Tag color="cyan" style={{ margin: 0, fontSize: 11 }}>{t('triageToolParallel')}</Tag>}
                 {tool.conversation_id && <Tag color="purple" style={{ margin: 0, fontSize: 11 }}>{t('triageToolSpecialist')}</Tag>}

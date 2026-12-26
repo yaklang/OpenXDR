@@ -137,7 +137,7 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
 - `closurereview`：独立复核良性误报与严格门禁的已遏制威胁结案；人工接管或锁定禁止自动结案，新证据重开，处置租约独立运行；确定结不掉的（可疑、超限、缺事实、审计不过等）带原因转人工并进每日汇总，不静默挂着
 - `review`：需人工复核的统一口径（通知、总览计数、列表筛选与自动结案共用）
 - `questions`：自治总控提问协议（P2）——子代理、常设规矩人工档与结案审计的归属 / 授权 / 策略 / 权限问题先确定性查找（事实、平台指令），答不了按主题合并成待答问题，管理员在控制台作答写回事实或规矩、关联待办重新排队，授权到期前 3 天提问续期，待答问题每天至多一条群消息
-- `traffic`：按连接器告警的原始资产端点和时间窗回查组内流量，校验适配器响应并按协议过滤、脱敏；人工查询与研判工具 `query_traffic`（`triage/traffic.go`，只给主研判、每次最多 6 次）共用。
+- `traffic`：按连接器告警的原始资产端点和时间窗回查组内流量，校验适配器响应并按协议过滤、脱敏；人工查询与研判工具 `query_traffic`（`triage/traffic.go`，只给主研判、每个模型会话最多 6 次）共用。
 - `testdb`：集成测试共享的 Postgres 连接与清表（仅 `integration` tag 编译）
 - `telemetry`（含 `payload/`、`upload/` 与 `cmd/telemetryd`）：匿名使用遥测——默认关闭、按层勾选、整装级 + admin 同意、可撤销；脱敏载荷（假名化 + 文本清洗 + 发送前自检）、`telemetry_uploads` 与单活上传循环、自建接收端，见 `documentation/07-platform/telemetry.md`
 - `cmd/`：`detectcheck`（检测对拍）、`sigmacheck`（规则兼容检查）、`backtest`（用真实事件回测规则命中量）、`gencerts`（签发 mTLS 与指令签名密钥）、`sandboxd`（离线断网数据处理沙箱守护进程，仅暴露 `POST /exec`，见 `deploy/sandbox`）、`eventpartition`（老库 events 在线迁移成分区表，见 `documentation/07-platform/partitioning.md`）、`eventarchive`（冷归档与恢复，见 `documentation/07-platform/archive.md`）、`integrationexec`（集成测试按包独立库并行执行器）、`ipdb`（离线 IP 归属库拉取校验）、`suricata-import`（Suricata EVE 导入）、`triagecheck`（研判回归核验）、`decoyhost` / `decoyunit` / `sshdecoy`（欺骗诱饵运行与测试工具）等

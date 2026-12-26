@@ -31,7 +31,7 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
-	"openxdr/server/ent/incident"
+	"openxdr/server/ent/verdictrevision"
 	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/hostimport"
 	"openxdr/server/internal/incidentwork"
@@ -197,7 +197,7 @@ func (b *trafficBench) serve(w http.ResponseWriter, r *http.Request) {
 		submit(`{"confirmed":true,"risk_flags":[],"reason":"证据充分"}`)
 	case strings.Contains(system, "异步深度增强狩猎员"):
 		b.enrich = append(b.enrich, req)
-		submit(`{"verdict_changed":false,"blast_radius":[],"persistence_findings":[],"counter_evidence":[],"summary_addendum":"未见扩散","evidence_ids":["query-1"]}`)
+		submit(`{"verdict_changed":false,"blast_radius":[],"persistence_findings":[],"revised_verdict":"suspicious","revised_confidence":80,"counter_evidence":[],"summary_addendum":"未见扩散","evidence_ids":[]}`)
 	case strings.Contains(req.last(), "研判出厂证据质检员"):
 		b.gates = append(b.gates, string(raw))
 		triage.WriteText(w, `{"pass":true,"severity":"none","findings":[],"reason":"一致"}`)
@@ -281,6 +281,10 @@ func sessions(q traffic.Query, n int) string {
 	return fmt.Sprintf(`{"version":1,"truncated":false,%q:[%s]}`, q.View, strings.Join(rows, ","))
 }
 
+func lastRun(b *trafficBench) *ent.TriageRun {
+	return b.db.TriageRun.Query().Order(ent.Desc("started_at")).FirstX(b.ctx)
+}
+
 // evidence 台账里第 n 次流量回查的状态
 func evidence(b *trafficBench, v map[string]any, n int) map[string]any {
 	b.Helper()
@@ -295,14 +299,18 @@ func evidence(b *trafficBench, v map[string]any, n int) map[string]any {
 func TestTrafficToolEndToEnd(t *testing.T) {
 	b := newTrafficBench(t)
 	a := b.alert(b.inc, "connector", 4, b.host)
+	b.db.TrafficSource.UpdateOne(b.src).SetName("源一 password=leak-name").ExecX(b.ctx)
 	b.adapter = func(w http.ResponseWriter, q traffic.Query) {
 		if q.View == "sessions" {
 			fmt.Fprint(w, sessions(q, 3))
 			return
 		}
 		fmt.Fprintf(w, `{"version":1,"truncated":false,"records":[{"id":"r1","time":%q,"source":{"ip":%q},"destination":{"ip":"198.51.100.5"},"protocol":"http","fields":{"method":"POST","host":"u:leak-pw@c2.example","path":"/gate?leak-q=1","status":200,"userAgent":"x token=%s","sql":"leak-sql","cookie":"leak-cookie"}},`+
-			`{"id":"r2","time":%q,"source":{"ip":%q},"destination":{"ip":"198.51.100.5"},"protocol":"mysql","fields":{"query":"leak-sql","summary":"leak-sql"}}]}`,
-			q.From.Format(time.RFC3339Nano), q.Address, trafficToken, q.From.Format(time.RFC3339Nano), q.Address)
+			`{"id":"r2","time":%q,"source":{"ip":%q},"destination":{"ip":"198.51.100.5"},"protocol":"mysql","fields":{"query":"leak-sql","summary":"leak-sql"}},`+
+			`{"id":"r3","time":%q,"source":{"ip":%q},"destination":{"ip":"198.51.100.5"},"protocol":"http","fields":{"userAgent":%q}}]}`,
+			q.From.Format(time.RFC3339Nano), q.Address, trafficToken, q.From.Format(time.RFC3339Nano), q.Address,
+			// 口令跨过 300 字节：先截断就认不出来了
+			q.From.Format(time.RFC3339Nano), q.Address, strings.Repeat("x", 285)+" Bearer leak-bearer-0123456789")
 	}
 	b.reset(func(n int, body string) []triage.ScriptedCall {
 		switch n {
@@ -326,6 +334,9 @@ func TestTrafficToolEndToEnd(t *testing.T) {
 	if first := b.main[0]; !strings.Contains(first.raw, a.ID.String()) || !slices.Contains(first.tools(), "query_traffic") {
 		t.Fatal("应给出工具与可回查的告警")
 	}
+	if d := lastRun(b).ToolDetails[1]; d["alert_id"] != a.ID.String() || d["view"] != "records" || d["result"] != "found" || d["reason"] != nil || strings.Contains(fmt.Sprint(d), "198.51.100.5") {
+		t.Errorf("执行记录应写明查了什么、不带筛选值：%v", d)
+	}
 	dump := func(rows any) string { s, _ := json.Marshal(rows); return string(s) }
 	for name, text := range map[string]string{
 		"模型输入": b.everything.String(), "日志": b.logs.String(), "结论": dump(v),
@@ -337,24 +348,41 @@ func TestTrafficToolEndToEnd(t *testing.T) {
 	}
 }
 
-// 一次研判合计 6 次，换备用模型接着算；用完给出明确拒绝，研判照常完成
-func TestTrafficQuotaSpansModels(t *testing.T) {
+// 每个模型的会话各 6 次：主模型查满后失败，备用模型看不到那些结果，要能重新查并引用；用完给出明确拒绝，研判照常完成
+func TestTrafficQuotaPerModel(t *testing.T) {
 	b := newTrafficBench(t)
 	a := b.alert(b.inc, "connector", 3, b.host)
 	b.reset(func(n int, body string) []triage.ScriptedCall {
 		if strings.Contains(body, "次数已用完") {
-			return conclude("suspicious", claim("query-1", "result", `"found"`))
+			return conclude("suspicious", claim("query-6/items-1", "destination_ip", `"198.51.100.5"`))
 		}
 		return ask(n, a, "")
 	})
-	b.deny = map[string]int{"m": 5}
-	b.run(b.inc)
+	b.deny = map[string]int{"m": 7}
+	v := b.run(b.inc)
 	models := map[string]int{}
 	for _, r := range b.main {
 		models[r.Model]++
 	}
-	if len(b.queries) != 6 || models["m"] != 4 || models["backup"] == 0 {
+	if len(b.queries) != 12 || models["m"] != 6 || models["backup"] != 8 {
 		t.Fatalf("查询 %d 次，模型调用 %v", len(b.queries), models)
+	}
+	if list, _ := v["query_evidence"].([]any); len(list) != 6 || !strings.Contains(fmt.Sprint(v["evidence_claims"]), "query-6/items-1") {
+		t.Fatalf("结论应引用备用模型自己查到的证据：%v", v)
+	}
+}
+
+// 候选告警再多，没认出资产的也不能把可回查的挤掉
+func TestTrafficOfferSkipsAlertsWithoutAsset(t *testing.T) {
+	b := newTrafficBench(t)
+	for range 100 {
+		b.alert(b.inc, "connector", 5, nil)
+	}
+	a := b.alert(b.inc, "connector", 2, b.host)
+	b.reset(func(int, string) []triage.ScriptedCall { return conclude("suspicious", "") })
+	b.run(b.inc)
+	if !slices.Contains(b.main[0].tools(), "query_traffic") || !strings.Contains(b.main[0].raw, "alert_id="+a.ID.String()) {
+		t.Fatal("可回查的告警被没有资产的挤掉了")
 	}
 }
 
@@ -499,7 +527,7 @@ func TestTrafficSourceFailures(t *testing.T) {
 	}
 	b.adapter = healthy
 	b.reset(times(1, "error"))
-	if got := reasons(timed("熔断中")); got[0] != "circuit_open" || len(b.queries) != 0 {
+	if got := reasons(timed("熔断中")); got[0] != "circuit_open" || len(b.queries) != 0 || lastRun(b).ToolDetails[0]["reason"] != "circuit_open" || lastRun(b).ToolDetails[0]["result"] != "error" {
 		t.Fatalf("熔断期内不该再发请求：%v", got)
 	}
 	b.db.TrafficSource.UpdateOne(b.src).SetUpdatedAt(time.Now()).ExecX(b.ctx)
@@ -571,7 +599,7 @@ func TestTrafficSwitchLeavesOtherIncidentsAlone(t *testing.T) {
 		b.reset(func(int, string) []triage.ScriptedCall { return conclude("benign", "") })
 		b.run(inc)
 		got := b.db.Incident.GetX(b.ctx, inc.ID)
-		runRow := b.db.TriageRun.Query().Order(ent.Desc("started_at")).FirstX(b.ctx)
+		runRow := lastRun(b)
 		s, _ := json.Marshal([]any{got.Status, got.AiVerdict, got.ResolvedBy, got.Resolution, got.ClosureProposal, got.NotifiedAt, got.Work, got.TriageCount, runRow.Trigger, runRow.ToolDetails})
 		out.stored = volatile.ReplaceAllString(string(s), "·")
 		out.hook = volatile.ReplaceAllString(out.hook, "·")
@@ -682,37 +710,62 @@ func TestTrafficFollowupsKeepMarkWithoutTool(t *testing.T) {
 	}
 	b.reset(again)
 	b.run(b.inc)
-	if r := b.db.TriageRun.Query().Order(ent.Desc("started_at")).FirstX(b.ctx); r.Trigger != "autonomy_followup" {
+	if r := lastRun(b); r.Trigger != "autonomy_followup" {
 		t.Fatalf("触发原因 %s", r.Trigger)
 	}
 	check("自治跟进")
 }
 
-// 深度增强没有工具，用的是同一份台账，标记也续上
-func TestTrafficEnrichmentHasNoTool(t *testing.T) {
+// 深度增强没有工具，用的是同一份台账，标记也续上。前后任一版用过流量证据就重跑，都没有才沿用
+func TestTrafficEnrichment(t *testing.T) {
 	b := newTrafficBench(t)
 	b.engine.EnrichmentEnabled = yes
 	a := b.alert(b.inc, "connector", 5, b.host)
-	b.reset(func(n int, _ string) []triage.ScriptedCall {
+	peer := "198.51.100.5"
+	b.adapter = func(w http.ResponseWriter, q traffic.Query) {
+		fmt.Fprint(w, strings.ReplaceAll(sessions(q, 1), "198.51.100.5", peer))
+	}
+	look := func(n int, _ string) []triage.ScriptedCall {
 		if n == 1 {
 			return ask(n, a, "")
 		}
 		return conclude("suspicious", claim("query-1", "result", `"found"`))
-	})
-	b.run(b.inc)
-	sid := triage.EnrichmentSession(b.db.Incident.GetX(b.ctx, b.inc.ID))
-	for deadline := time.Now().Add(20 * time.Second); !triage.EnrichmentFinished(sid) && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if len(b.enrich) == 0 {
-		t.Fatal("深度增强没有跑")
+	skip := func(int, string) []triage.ScriptedCall { return conclude("suspicious", "") }
+	round := func(name string, model func(int, string) []triage.ScriptedCall, rerun bool, revisions int) {
+		t.Helper()
+		b.reset(model)
+		b.run(b.inc)
+		sid := triage.EnrichmentSession(b.db.Incident.GetX(b.ctx, b.inc.ID))
+		for deadline := time.Now().Add(20 * time.Second); !triage.EnrichmentFinished(sid); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s：深度增强没有结束", name)
+			}
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if (len(b.enrich) > 0) != rerun {
+			t.Fatalf("%s：重跑应为 %v，增强调用 %d 次", name, rerun, len(b.enrich))
+		}
+		v := b.verdict(b.inc)
+		meta, _ := v["enrichment"].(map[string]any)
+		if meta["summary_addendum"] != "未见扩散" || (meta["reused"] == true) == rerun || v["external_evidence"] != true {
+			t.Fatalf("%s：增强没有落库或标记丢失：%v", name, v)
+		}
+		if n := b.db.VerdictRevision.Query().Where(verdictrevision.SourceEQ(verdictrevision.SourceEnrichment)).CountX(b.ctx); n != revisions {
+			t.Fatalf("%s：增强修订 %d 条，应为 %d", name, n, revisions)
+		}
 	}
-	if slices.Contains(b.enrich[0].tools(), "query_traffic") || !strings.Contains(b.enrich[0].raw, "198.51.100.5") {
+	round("首轮", look, true, 1)
+	if slices.Contains(b.enrich[0].tools(), "query_traffic") || !strings.Contains(b.enrich[0].raw, peer) {
 		t.Fatal("深度增强应没有工具、但看得到台账里的流量证据")
 	}
-	if !b.db.Incident.Query().Where(incident.IDEQ(b.inc.ID)).ExistX(b.ctx) || !review.ExternalVerdict(b.db.Incident.GetX(b.ctx, b.inc.ID).AiVerdict) {
-		t.Fatal("标记丢失")
+	peer = "198.51.100.6"
+	round("对端变了", look, true, 2)
+	if !strings.Contains(b.enrich[0].raw, peer) {
+		t.Fatal("新对端没有交给深度增强")
 	}
+	round("上一版有、这一版没有", skip, true, 3)
+	round("两版都没有", skip, false, 3)
+	round("这一版才有", look, true, 4)
 }

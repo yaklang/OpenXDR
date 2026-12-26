@@ -45,7 +45,7 @@ type evidenceLedger struct {
 	questionSeen map[string]struct{}
 	specialists  []SpecialistFinding
 	trafficBytes int // 流量证据已占用的字节，见 traffic.go
-	trafficCalls int
+	trafficCalls int // 已扣的回查次数，查询前就扣，并发也不会超
 }
 
 func newEvidenceLedger() *evidenceLedger {

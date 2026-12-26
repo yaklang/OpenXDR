@@ -125,8 +125,8 @@ type Engine struct {
 	EndpointEvidence EndpointEvidenceReader
 	// Traffic 流量回查，nil 表示没有 query_traffic 工具
 	Traffic TrafficReader
-	// trafficQuota 本次研判的回查次数，只由 offerTraffic 设置
-	trafficQuota *trafficQuota
+	// trafficOffered 本次研判提供流量回查，只由 offerTraffic 设置
+	trafficOffered bool
 	// GroupPolicy 可选的组级 L1' 防御策略读取函数；仅当事件严格属于单一资产组时生效，跨组事件绝不注入。
 	GroupPolicy func(groupID uuid.UUID) string
 	// OnVerdict 结论落库后的钩子（自动响应挂在这里），nil 表示无人关心
@@ -427,7 +427,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 	localEngine.investigationID = inc.ID
 	localEngine.investigationReferences = nil
 	localEngine.externalSeen = false
-	localEngine.trafficQuota = nil
+	localEngine.trafficOffered = false
 	e = &localEngine
 	stage := "context"
 	defer func() {
