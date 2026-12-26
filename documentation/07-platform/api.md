@@ -88,7 +88,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 - 失败响应统一用 `http.Error`：**纯文本**错误信息 + 状态码（不是 JSON）。常见状态码：`400` 参数/请求体无效、`401 未登录`、`403 当前角色无此权限` / `无组内权限` / `请求来源不受信任`、`404` 不存在或作用域外、`409` 状态冲突（已撤销、重复、审批过期等）、`422` 导出超限、`429` 文档解析繁忙或登录限速、`500` 服务端错误、`502` 下游失败、`503` AI/SSH 纳管未启用。
 - 例外：集成管理端点（`/api/system-integrations*`）复用 `integration.Error`，返回 JSON `{"error":{"code","message","requestId"}}`（`server/internal/integration/service.go:155`）；`/api/integration/v1/*` 同样使用该 JSON 错误体。
 - 报告与导出：`GET /api/incidents/{id}/report` 返回 `text/markdown` 附件；`GET /api/agent-reports/{id}/html` 返回 `text/html` 并带 CSP；`/pdf` 返回 `application/pdf`；`POST /api/assets/export` 返回 CSV 或 JSON 文件流并带 `X-Request-ID`；SSE 端点返回 `text/event-stream`。
-- 401 在前端会触发 `SESSION_EXPIRED` 事件（`web/src/api.ts:170-175`）。
+- 401 在前端会触发 `SESSION_EXPIRED` 事件（`web/src/api.ts:172-177`）。
 
 ### 1.5 分页、批量、请求体与字段约定
 
@@ -106,7 +106,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | 未知字段 | 部分接口 `DisallowUnknownFields` 且拒绝尾随数据（集成管理、导出、复核、决策、诱饵安装/租约、deception 等）；其余 `json.Decode` 宽松 | `server/internal/api/integrations.go:65-66`、`server/internal/api/assetexport.go:111-116`、`server/internal/api/command_verification.go:51-58` |
 | 方法不支持 | 405 + `Allow`（显式见命令复核；其余由 `ServeMux` 返回） | `server/internal/api/command_verification.go:20-24` |
 | 缓存 | 多处敏感/实时接口设置 `Cache-Control: no-store`（报告渲染、AI trace、host-import、诱饵运行时等） | `server/internal/api/reportrender.go:39`、`server/internal/api/ai_observability.go:28` |
-| 前端客户端 | `web/src/api.ts` 封装 `get/list/post/send`；`list` 读取 `X-Total-Count`/`X-Truncated` 返回 `{items,total,truncated}`；`fetch` 默认同源 cookie | `web/src/api.ts:167-217` |
+| 前端客户端 | `web/src/api.ts` 封装 `get/list/post/send`；`list` 读取 `X-Total-Count`/`X-Truncated` 返回 `{items,total,truncated}`；`fetch` 默认同源 cookie | `web/src/api.ts:169-219` |
 | 对齐说明 | 本表覆盖源码中抽取的约 424 条注册语句（含前缀/重复注册；`api` 包 311、`main.go` 67，其余在 auth/feishuapproval/integration/enroll 等包）并与 `web/src/api.ts` 引用路径对照；前端还引用飞书审批与集成订阅等由独立包注册的路由，一并列出 | `web/src/api.ts`、`server/main.go:361-455` |
 
 ## 概览与统计

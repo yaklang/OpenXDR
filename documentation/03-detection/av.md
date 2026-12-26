@@ -36,7 +36,7 @@
 - **本机扫描器**：环境变量 `OPENXDR_CLAMDSCAN`（默认 `clamdscan`）、`OPENXDR_YARA`（默认 `yara`）、`OPENXDR_YARA_RULES`（默认 `/var/lib/openxdr/yara/rules`，规则文件，或目录里的 `.yar` / `.yara` 文件，`agent/src/respond/scan.rs:34`、`agent/src/respond/scan.rs:277`）。`clamdscan --no-summary` 退出码 0 clean / 1 malicious / 2 错误，取 `... FOUND` 行签名；`yara -w r0:<规则文件> r1:<规则文件>… <path>`（yara 不接受目录，逐个传文件并各给命名空间，同名规则不冲突）的退出码只表示扫描有没有跑成：非 0 记为错误，0 时看 stdout，有命中行才是 malicious（规则名逗号连接），没有输出是 clean（`run_yara`，`agent/src/respond/scan.rs:331`）。扫描器不存在视为未安装；启动失败、超时或出错只记入 `detail`，不让整条指令失败（`agent/src/respond/scan.rs:445`）。超时沿用 `exec::timeout_of(cmd.timeout_ms)`。
 - **判定**：`aggregate_verdict`（`agent/src/respond/scan.rs:404`）有 `malicious` → `malicious`，有 `suspicious` → `suspicious`，全部 clean → `clean`，无可用扫描器 → `unknown`。
 - **回执**：stdout 为 `ScanReport` JSON（`agent/src/respond/scan.rs:65`）：`path`、`size`、`sha256`、`tlsh`、`hashSkipped`、`verdict`、`engines[{engine,verdict,signature}]`、`detail`；`detail` 是一行摘要（`sha256=... verdict=...（...）`，`agent/src/respond/scan.rs:417`）。`scan_file` **不上报 AV 事件、不自动写 IOC**，结果供人/AI 查看；需要入库时由人或外部流程处理。
-- **控制台**：事件详情页 `ResponsePanel` 的带目标动作含 `scan_file`（`web/src/components/ResponsePanel.tsx:20`、:54`），二次确认文案与结果提示见 `web/src/i18n.tsx:1265`、:1277`；指令详情 `CommandDetailDrawer` 显示 JSON stdout。
+- **控制台**：事件详情页 `ResponsePanel` 的带目标动作含 `scan_file`（`web/src/components/ResponsePanel.tsx:20`、:54`），二次确认文案与结果提示见 `web/src/i18n.tsx:1269`、:1277`；指令详情 `CommandDetailDrawer` 显示 JSON stdout。
 
 ## 4. 集中扫描节点 `avscanner`（`server/cmd/avscanner`）
 
@@ -146,7 +146,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 ### 8.3 控制台
 
-- 路由 `/av-rules`（`web/src/App.tsx:116`，admin-only）与导航「检测配置 → AV 规则」（`web/src/app/nav.tsx:60`）；页面 `AVRulesPage`（`web/src/pages/AVRulesPage.tsx:15`）列出规则、按引擎筛选、新建（引擎/名称/内容）、编辑内容（引擎与名称不可改）、启停与删除。API 封装见 `web/src/api.ts:2689`（`fetchAVRules`）、:2692`（`createAVRule`）、:2694`（`updateAVRule`）、:2696`（`deleteAVRule`）。文案中英同步见 `web/src/i18n.tsx:776`、:2013`、:4098`、:5315`。
+- 路由 `/av-rules`（`web/src/App.tsx:116`，admin-only）与导航「检测配置 → AV 规则」（`web/src/app/nav.tsx:60`）；页面 `AVRulesPage`（`web/src/pages/AVRulesPage.tsx:15`）列出规则、按引擎筛选、新建（引擎/名称/内容）、编辑内容（引擎与名称不可改）、启停与删除。API 封装见 `web/src/api.ts:2691`（`fetchAVRules`）、:2692`（`createAVRule`）、:2694`（`updateAVRule`）、:2696`（`deleteAVRule`）。文案中英同步见 `web/src/i18n.tsx:780`、:2013`、:4098`、:5315`。
 
 ## 9. VirusTotal 文件报告查询
 
@@ -155,7 +155,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 - **上游边界**：GET `https://www.virustotal.com/api/v3/files/<hash>`（`x-apikey` 头，默认 `DefaultBaseURL`，`server/internal/vtlookup/client.go:23`），禁止重定向（避免把密钥带去别的域名），响应 ≤256 KiB（`maxResponseBytes`，`server/internal/vtlookup/client.go:177`）。401/403 视为 Key 被拒；429 视为额度耗尽；其它非 200 为上游错误。
 - **缓存与额度（跨节点）**：`Service.Lookup`（`server/internal/vtlookup/service.go:46`）对同一哈希加 PostgreSQL advisory lock `openxdr:vtfile-query:<hash>`（`server/internal/vtlookup/service.go:65`），跨节点串行同一哈希的查询并贯穿 HTTP 调用；额度锁 `openxdr:vtfile-quota` 只在读/预留/保存额度时短暂持有，不覆盖 HTTP 调用（`server/internal/vtlookup/service.go:82-91`、`unlockAdvisory` 在 `:128`）；不同哈希可并发、共享额度不超发。缓存存 `settings` 表 `vtfile:cache:<hash>`，有效期 48 小时（`CacheTTL`，`server/internal/vtlookup/client.go:180`），命中返回 `cached:true` 且不扣额度；每次成功查询顺带清理 2 天前的缓存行（`server/internal/vtlookup/service.go:111`）。额度存 `settings` 表 `vtfile:quota`，按 UTC 分钟 / 日重置（`reserve`，`server/internal/vtlookup/service.go:29`），**先预留后查询**，响应不确定也计费；额度上限取运行参数 `VT_PER_MINUTE`（默认 4）/ `VT_PER_DAY`（默认 500），与地址背景补全的 `ipinfo` 任务共用同一组参数（`server/main.go:367-370`）。额度记录损坏拒绝查询（不静默清零）。缓存只保留 2 天，避免过期查询记录长期占用 `settings`。
 - **不自动写 IOC**：查询结果只作研判参考；控制台提供「人工确认加入 IOC 库」按钮，把该哈希以 `source=virustotal`、severity 4、30 天有效期录入（`web/src/components/VTFileLookup.tsx:94`，已存在 409 时提示）。查询与失败分别记审计 `intel.vt_file.lookup` / `intel.vt_file.lookup_failed`（`server/internal/api/vtlookup.go:53`、:59`）。
-- **控制台**：`VTFileLookup`（`web/src/components/VTFileLookup.tsx:12`）挂在「威胁情报」页（`web/src/pages/IntelPage.tsx:306`）；输入哈希后显示统计、文件元信息、TLSH、引擎表（前 10 条，列 `verdict` / `result`）与缓存标记；未配置、额度用尽、无效哈希分别提示（`web/src/i18n.tsx:710`）。「加入 IOC 库」按钮仅 admin 可点（`web/src/components/VTFileLookup.tsx:102`）；威胁情报页的导入、按来源撤销与单条撤销同样仅 admin 可操作（`web/src/pages/IntelPage.tsx:302`、:322`、:346`）。API 封装 `lookupVTFile`（`web/src/api.ts:2660`）。
+- **控制台**：`VTFileLookup`（`web/src/components/VTFileLookup.tsx:12`）挂在「威胁情报」页（`web/src/pages/IntelPage.tsx:306`）；输入哈希后显示统计、文件元信息、TLSH、引擎表（前 10 条，列 `verdict` / `result`）与缓存标记；未配置、额度用尽、无效哈希分别提示（`web/src/i18n.tsx:714`）。「加入 IOC 库」按钮仅 admin 可点（`web/src/components/VTFileLookup.tsx:102`）；威胁情报页的导入、按来源撤销与单条撤销同样仅 admin 可操作（`web/src/pages/IntelPage.tsx:302`、:322`、:346`）。API 封装 `lookupVTFile`（`web/src/api.ts:2662`）。
 - **与后台 ipinfo 的区分**：`ipinfo` 单活任务按地址查 `ip_addresses/{ip}`、自动把达阈值的结果写 IOC（`server/internal/assetmap/ipinfo.go`）；文件查询按需、人工发起、不自动写库，两者共用 `VT_PER_MINUTE` / `VT_PER_DAY` 但缓存分开。
 
 ## 10. 响应与处置联动

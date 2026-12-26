@@ -144,7 +144,7 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 
 - `vulnReportOf`（`server/internal/api/vulns.go:33`）读 `assets.software` 与 `assets.listening`，调 `vuln.Match`，并附上 `vuln.LoadStatus(...)[ecosystem]`。
 - summary 的 `high` 统计 `fixable` 中 `MaxScore >= 7` 的包数（`server/internal/api/vulns.go:127`）；`exposedPackages` 把同一源码包在 fixable/unfixed 两边的暴露命中合并成一条（`server/internal/api/vulns.go:110-124`），`FixedIn` 取非空优先；`exposed` 为合并后条数。前端 `AttackSurfacePage` 用 `exposedPackages[].binaries.includes(e.package)` 把暴露服务行对上漏洞数与最高分（`web/src/pages/AttackSurfacePage.tsx:63`、`web/src/pages/AttackSurfacePage.tsx:160`）。
-- Web：`AssetDetailPage` 的 `vulns` 标签渲染 `AssetVulns`（`web/src/pages/AssetDetailPage.tsx:617`、`web/src/components/AssetVulns.tsx:16`）：`ScoreTag` 9/7/4 分档着色（`web/src/components/AssetVulns.tsx:9`），分「可升级修复」与折叠的「官方待发布补丁」两表，源码包行可展开看每条公告（ID 链 `https://osv.dev/vulnerability/<id>`、别名、分数、修复版本、摘要）；顶部显示生态/包数/清单时间/同步时间，未同步或同步异常给出提示（`web/src/components/AssetVulns.tsx:58-61`）。API 类型见 `web/src/api.ts:2348`。
+- Web：`AssetDetailPage` 的 `vulns` 标签渲染 `AssetVulns`（`web/src/pages/AssetDetailPage.tsx:617`、`web/src/components/AssetVulns.tsx:16`）：`ScoreTag` 9/7/4 分档着色（`web/src/components/AssetVulns.tsx:9`），分「可升级修复」与折叠的「官方待发布补丁」两表，源码包行可展开看每条公告（ID 链 `https://osv.dev/vulnerability/<id>`、别名、分数、修复版本、摘要）；顶部显示生态/包数/清单时间/同步时间，未同步或同步异常给出提示（`web/src/components/AssetVulns.tsx:58-61`）。API 类型见 `web/src/api.ts:2350`。
 
 ## 7. 已知限制与边界
 

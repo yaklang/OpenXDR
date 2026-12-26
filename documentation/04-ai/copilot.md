@@ -27,7 +27,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
   `GET /api/copilot/active` 取回最近活跃会话（`server/internal/api/ai_revisions.go:146`），SSE 先发快照再推增量
   （`server/internal/agentchat/solaris_live.go:327`）。
 - **SSE/轮询降级**：SSE 不可用或终态事件丢失时，抽屉的 3–6s 轮询自动补齐状态；`LiveAgentBar` 同样靠 SSE 驱动
-  （`web/src/api.ts:3077`）。多节点下，会话所属节点活跃时 SSE `active=true` 并转发实时快照，否则返回静态快照
+  （`web/src/api.ts:3150`）。多节点下，会话所属节点活跃时 SSE `active=true` 并转发实时快照，否则返回静态快照
   `active=false`（`server/internal/agentchat/solaris_live.go:327`）。
 
 ### agentchat 文件归类（29 个非测试文件）
@@ -424,9 +424,9 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 | `/api/events/{id}/related`、`/explain` | 问 AI | `server/internal/api/eventai.go:59` |
 | `/api/settings/repair-policy` | 有限修复范围（仅 admin） | `server/main.go:342`、`server/internal/repairpolicy/policy.go:214` |
 
-前端调用封装见 `web/src/api.ts:1905`（agent-sessions）、`web/src/api.ts:2054`（agent-reports）、`web/src/api.ts:2124`（tasks）、
-`web/src/api.ts:1330`（事件 explain）、`web/src/api.ts:1695`（memories）、`web/src/api.ts:384`（findings）、
-`web/src/api.ts:2965`（live-agents/trace/artifacts）、`web/src/api.ts:3041`（AI 策略/技能）。
+前端调用封装见 `web/src/api.ts:1907`（agent-sessions）、`web/src/api.ts:2056`（agent-reports）、`web/src/api.ts:2126`（tasks）、
+`web/src/api.ts:1332`（事件 explain）、`web/src/api.ts:1697`（memories）、`web/src/api.ts:386`（findings）、
+`web/src/api.ts:3038`（live-agents/trace/artifacts）、`web/src/api.ts:3114`（AI 策略/技能）。
 完整路由与认证见 [REST API](../07-platform/api.md)。
 
 ## 配置

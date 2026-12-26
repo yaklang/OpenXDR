@@ -81,7 +81,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 | POST | `/api/system-integrations/change-sources/{id}/sync` | 全局 admin | 立即单源同步并重关联近 30 天；同步器未就绪 503，缺密钥 503，其他失败 502 `sync_failed`；成功 `{added, source}`（`server/internal/api/changerecords.go:324`） |
 | GET | `/api/assets/{id}/change-records?limit=` | viewer（组作用域） | 单台资产最近关联记录，默认 20、上限 100，越界值回退默认（`server/internal/api/changerecords.go:394`） |
 
-管理路由由 `adminGuard` 限定全局 admin（非 admin 403，`server/internal/api/changerecords.go:362`）；保存、删除、手动同步分别审计 `change_source_saved`、`change_source_deleted`、`change_source_synced`（`server/internal/api/changerecords.go:273`、`server/internal/api/changerecords.go:315`、`server/internal/api/changerecords.go:342`）。控制台入口：系统集成页的 `ChangeSourcesCard`（`web/src/pages/IntegrationsPage.tsx:54`），资产详情「关联变更记录」标签页（`web/src/pages/AssetDetailPage.tsx:618`，组件 `web/src/components/AssetChangeRecords.tsx:8`，拉 30 条）。限制：仅 GitHub；不存 diff/文件内容；不校验提交签名（任何有仓库写权限者可伪造提交说明）；匹配宁漏勿串；删除来源会连同已入库记录与关联一起删除。
+管理路由由 `adminGuard` 限定全局 admin（非 admin 403，`server/internal/api/changerecords.go:362`）；保存、删除、手动同步分别审计 `change_source_saved`、`change_source_deleted`、`change_source_synced`（`server/internal/api/changerecords.go:273`、`server/internal/api/changerecords.go:315`、`server/internal/api/changerecords.go:342`）。控制台入口：系统集成页的 `ChangeSourcesCard`（`web/src/pages/IntegrationsPage.tsx:55`），资产详情「关联变更记录」标签页（`web/src/pages/AssetDetailPage.tsx:618`，组件 `web/src/components/AssetChangeRecords.tsx:8`，拉 30 条）。限制：仅 GitHub；不存 diff/文件内容；不校验提交签名（任何有仓库写权限者可伪造提交说明）；匹配宁漏勿串；删除来源会连同已入库记录与关联一起删除。
 
 ## 3. 资产生命周期（assetretire）
 
