@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -295,9 +296,10 @@ func parseClamSignatureLine(line string) string {
 	return parseClamSignature(line)
 }
 
-// yaraDirs 返回存在的非空规则目录（平台自定义优先，其次上游目录）。
-func (a *app) yaraDirs() []string {
-	var dirs []string
+// yaraRuleFiles 列出两个规则目录里的 .yar 文件（平台自定义优先，其次上游）。
+// yara 只接受规则文件、不接受目录；各文件给独立命名空间，不同来源的同名规则才不会互相冲突。
+func (a *app) yaraRuleFiles() []string {
+	var files []string
 	for _, d := range []string{filepath.Join(a.cfg.rulesDir, "yara"), a.cfg.yaraRulesDir} {
 		entries, err := os.ReadDir(d)
 		if err != nil {
@@ -305,15 +307,15 @@ func (a *app) yaraDirs() []string {
 		}
 		for _, e := range entries {
 			if !e.IsDir() && strings.HasSuffix(e.Name(), ".yar") {
-				dirs = append(dirs, d)
-				break
+				files = append(files, fmt.Sprintf("r%d:%s", len(files), filepath.Join(d, e.Name())))
 			}
 		}
 	}
-	return dirs
+	return files
 }
 
-// runYara 执行 yara -w <dirs...> <path>，退出码 0 命中（malicious）、1 clean、2 error。
+// runYara 执行 yara -w <规则文件...> <path>。退出码只表示扫描有没有跑成：0 跑完，非 0 是规则或文件出错；
+// 命中与否看 stdout，每条命中一行「规则名 路径」，没有输出才是 clean。
 func (a *app) runYara(ctx context.Context, p string) engineResult {
 	res := engineResult{engine: "yara"}
 	bin, err := exec.LookPath(a.cfg.yara)
@@ -325,13 +327,13 @@ func (a *app) runYara(ctx context.Context, p string) engineResult {
 		res.detail = "定位 yara 失败: " + err.Error()
 		return res
 	}
-	dirs := a.yaraDirs()
-	if len(dirs) == 0 {
+	files := a.yaraRuleFiles()
+	if len(files) == 0 {
 		res.detail = "YARA 规则目录为空，已跳过 YARA"
 		return res
 	}
 	res.ran = true
-	args := append([]string{"-w"}, dirs...)
+	args := append([]string{"-w"}, files...)
 	args = append(args, p)
 	stdout, stderr, code, err := runWithTimeout(ctx, a.cfg.scanTimeout, bin, args...)
 	if err != nil {
@@ -339,41 +341,24 @@ func (a *app) runYara(ctx context.Context, p string) engineResult {
 		res.detail = "yara 执行失败: " + err.Error()
 		return res
 	}
-	switch code {
-	case 0:
-		var names []string
-		seen := map[string]bool{}
-		for _, line := range strings.Split(stdout, "\n") {
-			fields := strings.Fields(line)
-			if len(fields) == 0 {
-				continue
-			}
-			name := fields[0]
-			if !seen[name] {
-				seen[name] = true
-				names = append(names, name)
-			}
-		}
-		if len(names) == 0 {
-			names = []string{"yara-match"}
-		}
-		res.verdict = "malicious"
-		res.signature = truncate(strings.Join(names, ","), maxSignatureLen)
-		res.detail = "命中 " + truncate(strings.Join(names, ","), 300)
-	case 1:
-		res.verdict = "clean"
-		res.detail = "clean"
-	case 2:
+	if code != 0 {
 		res.verdict = "error"
-		msg := strings.TrimSpace(stderr)
-		if msg == "" {
-			msg = strings.TrimSpace(stdout)
-		}
-		res.detail = "yara 错误: " + truncate(msg, 300)
-	default:
-		res.verdict = "error"
-		res.detail = fmt.Sprintf("yara 退出码 %d", code)
+		res.detail = fmt.Sprintf("yara 退出码 %d: %s", code, truncate(strings.TrimSpace(stderr), 300))
+		return res
 	}
+	var names []string
+	for _, line := range strings.Split(stdout, "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 && !slices.Contains(names, fields[0]) {
+			names = append(names, fields[0])
+		}
+	}
+	if len(names) == 0 {
+		res.verdict, res.detail = "clean", "clean"
+		return res
+	}
+	res.verdict = "malicious"
+	res.signature = truncate(strings.Join(names, ","), maxSignatureLen)
+	res.detail = "命中 " + truncate(strings.Join(names, ","), 300)
 	return res
 }
 

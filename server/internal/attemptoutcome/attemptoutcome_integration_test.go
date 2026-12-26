@@ -487,8 +487,8 @@ func TestSameSourceSuccessBlocksAutoCloseAndSilentLoginReopensClosedIncident(t *
 	if db.Incident.GetX(ctx, incB.ID).Status != "closed" {
 		t.Fatal("incB 应已按 attempt_verified 结案")
 	}
-	if len(iocEvents) != 1 || iocEvents[0] != incB.ID.String()+":closed" {
-		t.Fatalf("自动结案应按 closed 确认 IOC: %v", iocEvents)
+	if len(iocEvents) != 0 {
+		t.Fatalf("自动结案不应更新 IOC: %v", iocEvents)
 	}
 
 	// 结案 10 分钟后，198.51.100.71 静默成功登录（只产生 3002 成功事件，不产生任何新 Alert）
@@ -513,7 +513,7 @@ func TestSameSourceSuccessBlocksAutoCloseAndSilentLoginReopensClosedIncident(t *
 	if reopenedB.Status != "open" || reopenedB.ResolutionSource != nil || reopenedB.ResolvedAt != nil || reopenedB.UrgentAt == nil {
 		t.Fatalf("重开后的事件状态或字段清理不完整: %+v", reopenedB)
 	}
-	if len(iocEvents) != 2 || iocEvents[1] != incB.ID.String()+":open" {
+	if len(iocEvents) != 1 || iocEvents[0] != incB.ID.String()+":open" {
 		t.Fatalf("静默登录重开应按 open 撤销 IOC: %v", iocEvents)
 	}
 	if !db.AuditLog.Query().Where(

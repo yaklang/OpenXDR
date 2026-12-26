@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,26 +108,75 @@ func TestLoadValidates(t *testing.T) {
 	}
 }
 
-// fakeYara 脚本：兼容编译校验 `yara -w <file> /dev/null` 与扫描 `yara -w <dirs...> <path>`。
-// 规则文件含 "BROKEN_RULE" 时编译校验退出 2；含 "MATCH_RULE" 时扫描命中并输出规则名。
+// fakeYara 脚本：退出码与真实 yara 一致——跑成了恒为 0，规则或文件出错才非 0；命中只体现在 stdout。
+// 规则文件含 "BROKEN_RULE" 时编译失败；被扫描文件含 "MATCH_RULE" 时输出一行命中。
 func fakeYara(t *testing.T, dir string) string {
 	return writeScript(t, dir, "yara", `
-if [ "$1" = "-w" ] && [ "$3" = "/dev/null" ]; then
-  if grep -q "BROKEN_RULE" "$2" 2>/dev/null; then
-    echo "syntax error in $2" >&2
-    exit 2
+shift # -w
+while [ $# -gt 1 ]; do
+  rule="${1#r[0-9]*:}"
+  if [ ! -f "$rule" ]; then
+    echo "$rule(1): error: input in flex scanner failed" >&2
+    exit 1
   fi
-  exit 0
+  if grep -q "BROKEN_RULE" "$rule"; then
+    echo "$rule(1): error: undefined identifier" >&2
+    exit 1
+  fi
+  shift
+done
+if [ -f "$1" ] && grep -q "MATCH_RULE" "$1"; then
+  echo "TestRule $1"
 fi
-# 扫描调用：yara -w <dirs...> <path>
-path=""
-for a in "$@"; do path="$a"; done
-if [ -f "$path" ] && grep -q "MATCH_RULE" "$path"; then
-  echo "TestRule $path"
-  exit 0
-fi
-exit 1
+exit 0
 `)
+}
+
+// 用真实 yara 核对退出码与规则文件传法；本机没装就跳过，CI 装了
+func TestRealYara(t *testing.T) {
+	bin, err := exec.LookPath("yara")
+	if err != nil {
+		t.Skip("未安装 yara")
+	}
+	dir := t.TempDir()
+	cfg := testConfig(t, "http://platform.invalid")
+	cfg.yara = bin
+	a, err := newApp(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(p, body string) string {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// 平台与上游各有一条同名规则，命名空间隔开后不冲突
+	rule := `rule Evil { strings: $a = "EVILMARK" condition: $a }`
+	write(filepath.Join(cfg.rulesDir, "yara", "a.yar"), rule)
+	write(filepath.Join(cfg.yaraRulesDir, "b.yar"), rule)
+	ctx := context.Background()
+	if r := a.runYara(ctx, write(filepath.Join(dir, "evil"), "xxEVILMARKxx")); r.verdict != "malicious" || r.signature != "Evil" {
+		t.Fatalf("命中应判恶意：%+v", r)
+	}
+	if r := a.runYara(ctx, write(filepath.Join(dir, "clean"), "hello")); r.verdict != "clean" || r.signature != "" {
+		t.Fatalf("未命中应判干净：%+v", r)
+	}
+	if r := a.runYara(ctx, filepath.Join(dir, "missing")); r.verdict != "error" {
+		t.Fatalf("文件读不了应报错，不能判干净：%+v", r)
+	}
+	if err := a.validateYaraFile(ctx, write(filepath.Join(dir, "ok.yar"), rule)); err != nil {
+		t.Fatalf("正常规则应通过校验：%v", err)
+	}
+	broken := write(filepath.Join(dir, "bad.yar"), `rule Bad { condition: $nope }`)
+	if err := a.validateYaraFile(ctx, broken); err == nil {
+		t.Fatal("坏规则不应通过校验")
+	}
+	write(filepath.Join(cfg.yaraRulesDir, "bad.yar"), `rule Bad { condition: $nope }`)
+	if r := a.runYara(ctx, filepath.Join(dir, "clean")); r.verdict != "error" {
+		t.Fatalf("规则编译失败应报错，不能判干净：%+v", r)
+	}
 }
 
 // fakeClamdscan 脚本：--reload 记一行日志并成功；扫描时路径含 "MALWARE" 输出签名并退出 1，否则退出 0。
@@ -605,7 +655,7 @@ func TestCombineUnknownEngineAndHostnameCap(t *testing.T) {
 	}
 }
 
-// 验证 runYara 传入多个规则目录且 fake yara 能看到全部目录。
+// 两个规则目录里的规则文件都要传给 yara。
 func TestYaraMultiDir(t *testing.T) {
 	dir := t.TempDir()
 	cfg := testConfig(t, "http://platform.invalid")
@@ -621,9 +671,8 @@ func TestYaraMultiDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfg.yaraRulesDir, "u.yar"), []byte("rule U { condition: true }"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dirs := a.yaraDirs()
-	if len(dirs) != 2 {
-		t.Fatalf("应识别两个 YARA 规则目录: %v", dirs)
+	if files := a.yaraRuleFiles(); len(files) != 2 {
+		t.Fatalf("应列出两个目录里的规则文件: %v", files)
 	}
 	target := filepath.Join(dir, "match.bin")
 	if err := os.WriteFile(target, []byte("MATCH_RULE data"), 0o644); err != nil {

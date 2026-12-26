@@ -6,7 +6,7 @@
 
 ## 1. 总览与组件
 
-`notify` 是集群单活任务（`server/main.go:1087-1093`）。即时扫描和日报各有独立的定时循环，任一档重试都不会阻塞另一档。失联与恢复、采集异常与恢复、审批、维护停止、自动化停用、AI 停摆与恢复、用量突增、资源压力、紧急报告仍即时推送。
+`notify` 是集群单活任务（`server/main.go:1084-1090`）。即时扫描和日报各有独立的定时循环，任一档重试都不会阻塞另一档。失联与恢复、采集异常与恢复、审批、维护停止、自动化停用、AI 停摆与恢复、用量突增、资源压力、紧急报告仍即时推送。
 
 | 组件 | 职责 | 关键位置 |
 |---|---|---|
@@ -148,12 +148,12 @@
 
 | 变量 | 默认 | 说明 | 位置 |
 |---|---|---|---|
-| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:1065` |
-| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:1066` |
-| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:1067` |
-| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:1068` |
-| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:1074` |
-| `NOTIFY_TRIAGE_WAIT_MINUTES` | `0`（跟随模型超时） | 等研判结论上限 | `server/main.go:1080-1085` |
+| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:1062` |
+| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:1063` |
+| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:1064` |
+| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:1065` |
+| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:1071` |
+| `NOTIFY_TRIAGE_WAIT_MINUTES` | `0`（跟随模型超时） | 等研判结论上限 | `server/main.go:1077-1082` |
 
 ### 6.2 控制台设置与加密
 

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -134,27 +133,15 @@ func writeFileAtomic(dst string, data []byte) error {
 	return nil
 }
 
-// validateYaraFile 用 `yara -w <tmp> /dev/null` 做编译校验：退出码 0 或 1 表示编译通过，2 失败。
+// validateYaraFile 用 `yara -w <tmp> /dev/null` 做编译校验：退出码 0 才算编译通过。
 func (a *app) validateYaraFile(ctx context.Context, file string) error {
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, a.cfg.yara, "-w", file, os.DevNull)
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		return nil
+	out, err := exec.CommandContext(runCtx, a.cfg.yara, "-w", file, os.DevNull).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("yara 编译校验失败: %w: %s", err, truncate(strings.TrimSpace(string(out)), 300))
 	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && (ee.ExitCode() == 0 || ee.ExitCode() == 1) {
-		return nil
-	}
-	if errors.As(err, &ee) && ee.ExitCode() == 2 {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = "yara 编译校验失败"
-		}
-		return errors.New(msg)
-	}
-	return fmt.Errorf("执行 yara 编译校验失败: %w", err)
+	return nil
 }
 
 // reloadClamd 通知 clamd 重新加载签名；失败只记录，不删除已写入的规则文件。

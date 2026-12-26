@@ -84,7 +84,7 @@ type Reviewer struct {
 	// Timeout 单次推理请求超时；非正值默认使用运行时配置或 60 秒
 	Timeout time.Duration
 	Runtime *airuntime.Runtime
-	// Intel 结案确认风险后写入 IOC、误报/授权活动撤销确认；为空时只改状态
+	// Intel 误报、授权活动与重开撤销 IOC 确认后重载；为空时只改状态
 	Intel    *intel.Store
 	Judge    Judge
 	Interval time.Duration
@@ -887,8 +887,11 @@ func (r *Reviewer) Review(ctx context.Context, id uuid.UUID) (bool, error) {
 		if err != nil || n != 1 {
 			return false, err
 		}
-		if _, err = intel.ApplyStatus(ctx, tx.Client(), id, status, Actor); err != nil {
-			return false, err
+		// 自动结案不写 IOC（AI 判恶意是否写入只由 INTEL_CONFIRM_AI_ENABLED 决定），只在不算风险时撤销先前的确认
+		if status != "closed" {
+			if _, err = intel.RevokeIncident(ctx, tx.Client(), id); err != nil {
+				return false, err
+			}
 		}
 		if fresh.OpsSession != nil && len(fresh.OpsSession.factIDs) > 0 {
 			if err = tx.Fact.Update().Where(fact.IDIn(fresh.OpsSession.factIDs...)).AddCitedCount(1).SetLastCitedAt(now).Exec(ctx); err != nil {

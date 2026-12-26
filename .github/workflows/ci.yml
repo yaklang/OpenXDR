@@ -137,6 +137,9 @@ jobs:
       - name: 静态检查
         working-directory: server
         run: go vet ./...
+      # 扫描结果的判定要用真实 yara 核对，没装时这几个测试会跳过
+      - name: 安装 yara
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends yara
       - name: 测试
         working-directory: server
         run: go test -race ./...
@@ -306,6 +309,10 @@ jobs:
       - name: 静态检查
         working-directory: ${{ matrix.crate }}
         run: cargo clippy --all-targets -- -D warnings
+      # 扫描结果的判定要用真实 yara 核对，没装时这几个测试会跳过
+      - name: 安装 yara
+        if: matrix.crate == 'agent'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends yara
       - name: 测试
         working-directory: ${{ matrix.crate }}
         run: cargo test

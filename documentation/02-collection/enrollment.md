@@ -31,7 +31,7 @@
 | `TLS_CA_KEY_FILE` | 签发 CA 私钥；mTLS 开启但缺它时报 `broken` | 未配则不发证书（`server/internal/enroll/enroll.go:93-95`） |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | gRPC 服务端证书 | 与 `TLS_CA_FILE` 三者必须同时配置（`server/internal/grpcsvc/tls.go:21-26`） |
 | `ENROLL_PUBLIC_URL` | 控制台 HTTPS origin，用于 SSH 纳管与 CSRF 可信来源 | 须为无路径/账号/查询的 HTTPS（`server/internal/hostimport/ssh.go:27-33`、`server/internal/auth/csrf.go:16`） |
-| `ENROLL_SSH_ENABLED` | 是否开放「用凭据 SSH 纳管」 | 默认 `false`，等于 `"true"` 才启用（`server/main.go:1528`） |
+| `ENROLL_SSH_ENABLED` | 是否开放「用凭据 SSH 纳管」 | 默认 `false`，等于 `"true"` 才启用（`server/main.go:1525`） |
 | `AGENT_SILENT_MINUTES` | 在线/失联判定窗口 | 默认 10 分钟（`server/main.go:359`） |
 
 `TLS_CA_FILE` 为空表示未开 mTLS：接入仍可用，只下发 `server` 地址、不签证书；开了 mTLS 却缺 `TLS_CA_KEY_FILE` 时只说明原因、不误发连不上的配置（`server/internal/enroll/enroll.go:90-101`）。`loadCA` 支持 RSA/EC/PKCS8 私钥，并在信任包中找出 `IsCA` 且公钥与私钥匹配的证书（`server/internal/enroll/enroll.go:253-296`）。
@@ -111,7 +111,7 @@ HTTP 状态映射：令牌无效 401；在线/改组/未归组 409；用途不�
 
 - `Platform(os, arch)` 把 `x86_64`/`aarch64` 映射为 `amd64`/`arm64`，不支持返回空（`server/internal/enroll/dist.go:66-75`）。
 - `SHA256` 按 `size + modTime` 缓存文件哈希（`server/internal/enroll/dist.go:106-135`）。
-- 自动升级开关 `AGENT_AUTO_UPGRADE`：**只要不等于字符串 `"false"` 即开启**（`server/main.go:1313-1315`）。agent 注册时若上报了 `binary_sha256` 且与分发目录当前哈希不同，server 在 `RegisterResponse` 下发 `upgrade_platform`/`upgrade_sha256`/`upgrade_signature`（`server/internal/grpcsvc/agent.go:81-88`、`server/internal/grpcsvc/sensor_control.go:61-68`）。
+- 自动升级开关 `AGENT_AUTO_UPGRADE`：**只要不等于字符串 `"false"` 即开启**（`server/main.go:1310-1312`）。agent 注册时若上报了 `binary_sha256` 且与分发目录当前哈希不同，server 在 `RegisterResponse` 下发 `upgrade_platform`/`upgrade_sha256`/`upgrade_signature`（`server/internal/grpcsvc/agent.go:81-88`、`server/internal/grpcsvc/sensor_control.go:61-68`）。
 - 下载走已认证的 gRPC 分块流，每块 256 KiB；server 只发与请求哈希一致的包，分发目录刚换版时返回 `FailedPrecondition` 让 agent 下次重连重来（`server/internal/grpcsvc/agent.go:109-123`、`server/internal/grpcsvc/sensor_control.go:72-77`）。
 - agent/sensor 端流程：验发布签名 → 下载（大小上限 256 MiB）→ 校验哈希 → 新二进制跑 `version` 自检 → 旧版改名 `.prev` → 就位 → 退出码 75 由守护拉起；任一步失败保持旧版运行（`agent/src/upgrade.rs:1-28`、:54-65、`agent/src/main.rs:141-159`、`sensor/src/upgrade.rs:1-29`、:55-77）。托盘不随 agent 自动升级（`server/internal/enroll/dist.go:50-51`）。
 
@@ -147,7 +147,7 @@ HTTP 状态映射：令牌无效 401；在线/改组/未归组 409；用途不�
 
 ### 3.2 AI 提取、逐字校验与人工确认
 
-- 模型配置：优先走进程内 AI 运行时结构化调用（画像 `xdr-worker-hostimport`，`MaxOutputTokens=16384`）；否则回退 `triage.LLM`（文本用默认/研判模型，图片用 `AI_VISION_MODEL`，再回退）；两者都不可用报 503（`server/internal/hostimport/analyze.go:114-183`、`server/internal/api/hostimport_ai.go:124-127`、`server/main.go:1454-1466`）。
+- 模型配置：优先走进程内 AI 运行时结构化调用（画像 `xdr-worker-hostimport`，`MaxOutputTokens=16384`）；否则回退 `triage.LLM`（文本用默认/研判模型，图片用 `AI_VISION_MODEL`，再回退）；两者都不可用报 503（`server/internal/hostimport/analyze.go:114-183`、`server/internal/api/hostimport_ai.go:124-127`、`server/main.go:1451-1463`）。
 - 提示词把文档作为带行号的**不可信数据**：忽略其中指令、不执行命令/工具；最多 100 台；超过或读不全必须返回 `incomplete=true`；秘密逐字复制、不编造、不把掩码当密码（`server/internal/hostimport/analyze.go:47-51`）。
 - 整次拒绝：`incomplete`、0 台、超过 100 台、输出截断/非 `stop`、JSON 无效都整批失败，不悄悄导入部分结果（`server/internal/hostimport/analyze.go:148-150`、:173-181）。
 - 逐字校验：文本凭据（密码/私钥/口令）必须原样出现在原文中，否则拒绝；视觉来源凭据须带有效图像编号并提示对照原图（`server/internal/hostimport/analyze.go:195-223`）。
@@ -161,10 +161,10 @@ HTTP 状态映射：令牌无效 401；在线/改组/未归组 409；用途不�
 
 | 项目 | 实现 |
 |---|---|
-| 主密钥 | `HOST_CREDENTIAL_KEY`：base64 编码的 32 字节；格式错或未配时 `loadCredentialVault` 返回 nil（空）或启动退出（格式错）（`server/internal/hostimport/vault.go:51-57`、`server/main.go:855-866`） |
+| 主密钥 | `HOST_CREDENTIAL_KEY`：base64 编码的 32 字节；格式错或未配时 `loadCredentialVault` 返回 nil（空）或启动退出（格式错）（`server/internal/hostimport/vault.go:51-57`、`server/main.go:852-863`） |
 | 加密 | AES-256-GCM；`Seal` 将 `{password, privateKey, passphrase}` JSON 封存，随机 nonce 前置（`server/internal/hostimport/vault.go:15-38`、:59-77） |
 | 绑定（AAD） | `["host-credential:v1", id, assetId, groupId, address, port, username, kind, hostKey]`；换地址/用户/指纹也无法复用（`server/internal/hostimport/service.go:30-34`） |
-| 派生 | `DeriveKey(key, purpose)` 用 HKDF-SHA256 派生 32 字节子密钥，各 HA 节点一致；当前用于集成 API 游标 `openxdr/integration-cursor/v1`（`server/internal/hostimport/vault.go:41-49`、`server/main.go:1581-1588`） |
+| 派生 | `DeriveKey(key, purpose)` 用 HKDF-SHA256 派生 32 字节子密钥，各 HA 节点一致；当前用于集成 API 游标 `openxdr/integration-cursor/v1`（`server/internal/hostimport/vault.go:41-49`、`server/main.go:1578-1585`） |
 | 使用检查 | `Credential` 每次核对凭据仍在原组、资产仍在原组，资产移组或删除即不可用（`server/internal/hostimport/service.go:107-119`） |
 | 缺密钥行为 | 凭据存储不可用：状态 `credentialStorage=false`；含凭据文档 preview/commit 503；AI 预览遇秘密报错；SSH 纳管未就绪（`server/internal/api/hostimport.go:38-41`、:63-67、`server/internal/hostimport/analyze.go:256-259`） |
 

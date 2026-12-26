@@ -172,7 +172,7 @@ Runner 单活（`server/main.go:373`，`server/internal/standingrules/runner.go:
 
 - 答得出：返回依据编号，记事实引用 `facts.Cite`，落审计 `controller_answered`（`server/internal/questions/questions.go:157`）。自由文本到结构化主题的映射由提问方在工具调用里完成，合并靠规范化主题键，总控本身不用模型。
 - 单活循环 `questions.Run`（`server/internal/questions/digest.go:361`，5 分钟 ticker，`server/main.go:356`）依次：`ReopenCrossChangeAnswers`（变更跨问题作答存量回滚，`server/internal/questions/change.go:82`）、`VoidSweep`（关联待办与事件全结且悬置 > 24h 作废为 `voided`、`choice=voided_resolved`，`server/internal/questions/digest.go:146`）、`BackfillSweep`（确定性收敛：能答的自动答 `choice=auto_lookup`，`answered_by=system`；否则把 `Context` 证据固定挂上，`server/internal/questions/digest.go:235`）、`BlockedSweep`、`RenewalSweep`。
-- 资产退役时同步把只涉已退役主机的待答问题置 `voided`（`choice=voided_retired`，`server/internal/assetretire/retire.go:504`），把未结待办按“资产已退役”关闭；停机保留应答问题（`server/internal/assetretire/park.go:240`）。
+- 资产退役时同步把只涉已退役主机的待答问题置 `voided`（`choice=voided_retired`，`server/internal/assetretire/retire.go:483`），把未结待办按“资产已退役”关闭；停机保留应答问题（`server/internal/assetretire/park.go:240`）。
 
 ### 4.4 管理员作答与重新评估
 

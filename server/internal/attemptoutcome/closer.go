@@ -54,7 +54,7 @@ type Closer struct {
 	MinHardeningFailures int
 	MinHardeningSources  int
 	ReopenLookback       time.Duration
-	// IntelStatus 与事件状态变更同事务更新 IOC 确认（closed 写入、open 撤销）；为空时只改状态
+	// IntelStatus 重开事件时同事务撤销 IOC 确认；为空时只改状态。自动结案不写 IOC：没有人确认过文件是恶意的
 	IntelStatus func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error)
 	// OnIntelChanged 事务提交后重载情报库；为空时不重载
 	OnIntelChanged func(ctx context.Context)
@@ -293,11 +293,6 @@ func (c *Closer) evaluateOne(ctx context.Context, inc *ent.Incident, now time.Ti
 	if err := audit.Checked(ctx, tx.AuditLog.Create(), Actor, "server", AuditActionVerified, inc.ID.String(), "closed "+resolution); err != nil {
 		return v, false, err
 	}
-	if c.IntelStatus != nil {
-		if _, err := c.IntelStatus(ctx, tx.Client(), inc.ID, "closed", Actor); err != nil {
-			return v, false, err
-		}
-	}
 
 	// 先登记已结案来源索引再提交结案事务：确保事件进入 closed 瞬间重开索引已就位；若提交失败则回滚清理
 	if err := RecordClosure(ctx, c.SQL, inc.ID, v.Targets, v.SourceIPs, v.FirstFailure, now); err != nil {
@@ -306,9 +301,6 @@ func (c *Closer) evaluateOne(ctx context.Context, inc *ent.Incident, now time.Ti
 	if err := tx.Commit(); err != nil {
 		_ = DeleteClosures(context.WithoutCancel(ctx), c.SQL, inc.ID)
 		return v, false, err
-	}
-	if c.OnIntelChanged != nil {
-		c.OnIntelChanged(ctx)
 	}
 	return v, true, nil
 }

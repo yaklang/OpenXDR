@@ -132,7 +132,7 @@
 
 ## 5. AI 审计员评审（suppressreview）
 
-`Reviewer`（`server/internal/suppressreview/review.go:43`）由 `startSuppressionReview` 装配（`server/main.go:710`）：经 `NewWithRuntime`（`server/internal/suppressreview/review.go:108`）调用 `airuntime.RunStructured`（Profile `xdr-audit-suppress`、Feature `review`、`UsePiModels: true`、`MaxOutputTokens: triage.ShortReplyTokens`），要求严格 JSON `{"approve": bool, "reason": string}`（`reviewOutputSchema`，`server/internal/suppressreview/review.go:97`）；模型选择函数为 `cmp.Or(c.PiModel, c.Model)`（`server/main.go:712`），即平台 Pi 模型优先、回退到研判模型。旧入口 `New`（`server/internal/suppressreview/review.go:62`）仍支持直连推理端点与 `FallbackModels`/`FallbackEndpoints`。
+`Reviewer`（`server/internal/suppressreview/review.go:43`）由 `startSuppressionReview` 装配（`server/main.go:707`）：经 `NewWithRuntime`（`server/internal/suppressreview/review.go:108`）调用 `airuntime.RunStructured`（Profile `xdr-audit-suppress`、Feature `review`、`UsePiModels: true`、`MaxOutputTokens: triage.ShortReplyTokens`），要求严格 JSON `{"approve": bool, "reason": string}`（`reviewOutputSchema`，`server/internal/suppressreview/review.go:97`）；模型选择函数为 `cmp.Or(c.PiModel, c.Model)`（`server/main.go:709`），即平台 Pi 模型优先、回退到研判模型。旧入口 `New`（`server/internal/suppressreview/review.go:62`）仍支持直连推理端点与 `FallbackModels`/`FallbackEndpoints`。
 
 **评审流程**（`Review`，`server/internal/suppressreview/review.go:158`）：同一节点串行（`mu`），重读库中状态，仅 `proposed` 且 `asset_id` 非空才继续。
 
@@ -145,7 +145,7 @@
 
 **失败策略**：`Judge` 返回的错误包了 `ErrUnavailable`（模型调不通、回复被截断）时草案不动、留待下一轮（`server/internal/suppressreview/review.go:199`）；`ctx` 取消返回错误；其余错误（收到回复但不合格，如 JSON 不合规）按拒绝记下 `审计员评审失败：...`；`commandreview.Verdict` 解析回复（`server/internal/suppressreview/review.go:87`）。
 
-**当场评审 + 兜底循环**：`Submit`（`server/internal/suppressreview/review.go:298`）起 goroutine 评审单条，不阻塞生成方；`Run`（`server/internal/suppressreview/review.go:257`）按 `Interval = 5 分钟` 周期执行 `Sweep`，经 `cluster.RunLeader(..., "suppression-review")` 单活（`server/main.go:713`）。`Sweep`（`server/internal/suppressreview/review.go:274`）只扫 `status=proposed`、`asset_id` 非空、`created_at < now - settle`（`settle = 5 分钟`，`server/internal/suppressreview/review.go:254`，给生成时那次评审留时间）的草案，按 `(created_at, id)` 游标分页（每页 50）扫完，留人工的草案不挡后面的可评审草案；模型调不通即结束本轮，不对坏端点逐条重试。AI 会话提议时由 `agentchat` 当场调用 `ReviewSuppression`（`server/main.go:1410`、`server/internal/agentchat/suppress.go:134`），批准/拒绝结果直接返回给会话，调不通时提示草案待评审、后台自动重试、不要重复提交。
+**当场评审 + 兜底循环**：`Submit`（`server/internal/suppressreview/review.go:298`）起 goroutine 评审单条，不阻塞生成方；`Run`（`server/internal/suppressreview/review.go:257`）按 `Interval = 5 分钟` 周期执行 `Sweep`，经 `cluster.RunLeader(..., "suppression-review")` 单活（`server/main.go:710`）。`Sweep`（`server/internal/suppressreview/review.go:274`）只扫 `status=proposed`、`asset_id` 非空、`created_at < now - settle`（`settle = 5 分钟`，`server/internal/suppressreview/review.go:254`，给生成时那次评审留时间）的草案，按 `(created_at, id)` 游标分页（每页 50）扫完，留人工的草案不挡后面的可评审草案；模型调不通即结束本轮，不对坏端点逐条重试。AI 会话提议时由 `agentchat` 当场调用 `ReviewSuppression`（`server/main.go:1407`、`server/internal/agentchat/suppress.go:134`），批准/拒绝结果直接返回给会话，调不通时提示草案待评审、后台自动重试、不要重复提交。
 
 ## 6. 抑制回溯结案（suppressclose）
 

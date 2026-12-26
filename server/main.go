@@ -689,10 +689,7 @@ func startAnalytics(ctx context.Context, db *sql.DB, client *ent.Client, rules s
 		return (&suppressclose.Closer{DB: client, Store: suppressions, Intel: intelStore, Interval: time.Duration(minutes) * time.Minute}).Run
 	}))
 	// 退役资产未结事件兜底结案：补收历史遗留或退役与关联竞态窗口内产生的纯退役资产事件
-	assetretire.IntelStatus = intel.ApplyStatus
-	assetretire.OnIntelChanged = func(ctx context.Context) { intelStore.Reload(ctx) }
-	go cluster.RunLeader(ctx, db, "asset-retire-close", (&assetretire.Closer{DB: client, Interval: time.Minute,
-		IntelStatus: intel.ApplyStatus, OnIntelChanged: func(ctx context.Context) { intelStore.Reload(ctx) }}).Run)
+	go cluster.RunLeader(ctx, db, "asset-retire-close", (&assetretire.Closer{DB: client, Interval: time.Minute}).Run)
 	// 认证失败族事件确定性未得手核验：静默满 ATTEMPT_QUIET_HOURS（默认 6 小时，0 关闭）无同源成功且全属公网来源则按 closed 结案，并归并公网入口加固待办
 	attemptInterval := time.Duration(max(getenvInt("ATTEMPT_CHECK_SECONDS", 120), 10)) * time.Second
 	go cluster.RunLeader(ctx, db, "attempt-outcome", params.Reloading([]string{"ATTEMPT_QUIET_HOURS"}, func() func(context.Context) {

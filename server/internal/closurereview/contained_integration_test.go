@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,12 +28,12 @@ func setupContained(t *testing.T) (*fixture, *ent.Containment) {
 }
 func TestContainedCloseAndReopen(t *testing.T) {
 	f, c := setupContained(t)
-	// 已遏制结案（closed）确认 IOC；新证据重开（open）撤销确认
+	// 已遏制的自动结案不写 IOC，也不动先前的确认；新证据重开（open）撤销确认
 	const sha = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 	f.db.Event.UpdateOneID(f.ev.ID).SetClassUID(1001).SetRaw(json.RawMessage(`{"activity_id":1,"process":{"cmd_line":"uname -a","pid":12},"file":{"path":"/tmp/evil","sha256":"` + sha + `"}}`)).ExecX(f.ctx)
-	intelStore := intel.New(f.db, time.Minute)
-	intelStore.Reload(f.ctx)
-	f.r.Intel = intelStore
+	prior := f.db.Intel.Create().SetKind("hash").SetValue(strings.Repeat("e", 64)).SetSource("confirmed").SaveX(f.ctx)
+	f.db.IntelConfirmation.Create().SetIncidentID(f.inc.ID).SetIntelID(prior.ID).SetActor("ai").SaveX(f.ctx)
+	f.r.Intel = intel.New(f.db, time.Minute)
 	ok, err := f.r.Review(f.ctx, f.inc.ID)
 	if err != nil || !ok {
 		t.Fatal(ok, err)
@@ -41,11 +42,8 @@ func TestContainedCloseAndReopen(t *testing.T) {
 	if inc.Status != "closed" || inc.ResolutionSource == nil || *inc.ResolutionSource != "ai_review" {
 		t.Fatal(inc)
 	}
-	if n := f.db.Intel.Query().CountX(f.ctx); n != 1 {
-		t.Fatalf("已遏制结案应确认 IOC，实际 %d 条", n)
-	}
-	if hits := intelStore.Match(map[string]any{"file": map[string]any{"sha256": sha}}, time.Now()); len(hits) == 0 {
-		t.Fatal("已遏制结案后内存情报索引应已刷新")
+	if rows := f.db.Intel.Query().AllX(f.ctx); len(rows) != 1 || rows[0].ID != prior.ID {
+		t.Fatalf("自动结案不应写入或撤销 IOC：%v", rows)
 	}
 	if f.db.Containment.GetX(f.ctx, c.ID).State != containment.StateExecuted {
 		t.Fatal("结案修改了处置")

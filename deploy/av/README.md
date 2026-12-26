@@ -35,7 +35,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 | YARA | `YARA_UPSTREAM_URLS` 列出的 URL 定时 GET（HTTPS/HTTP，单文件 ≤1 MiB，支持 ETag），写前用 `yara -w <tmpfile> /dev/null` 编译校验（坏规则保留旧文件、不更新 ETag，下一轮重试），按 sha256 变化原子写入 `YARA_RULES_DIR/<name>.yar` | 平台规则写入 `AV_RULES_DIR/yara/<name>.yar`（`name` 已以 `.yar` 结尾保持原名）；写前同样编译校验，失败保留旧版本 |
 
 - 平台规则由控制台「系统设置 → AV 规则」（或管理员 API `/api/av/rules`）维护；节点按 `RULES_POLL_SECONDS` 轮询 `GET /api/integration/v1/av/rules`（响应上限 8 MiB，与服务端启用规则总内容 ≤4 MiB 上限对齐；服务端超限返回 503），比较 `engine+name+version+sha256`，只下发有变化的规则。
-- `clamd.conf` 与 `freshclam.conf` 的 `DatabaseDirectory` 都指向 `CLAMAV_DB_DIR`（默认 `AV_RULES_DIR/clamav`，entrypoint 替换占位符）：ClamAV 只有一个签名目录，所以官方库与平台自定义 `.ndb`/`.ldb` 同放一处；YARA 扫描时同时传入 `AV_RULES_DIR/yara` 与 `YARA_RULES_DIR` 两个存在的非空目录。
+- `clamd.conf` 与 `freshclam.conf` 的 `DatabaseDirectory` 都指向 `CLAMAV_DB_DIR`（默认 `AV_RULES_DIR/clamav`，entrypoint 替换占位符）：ClamAV 只有一个签名目录，所以官方库与平台自定义 `.ndb`/`.ldb` 同放一处；YARA 扫描时传入 `AV_RULES_DIR/yara` 与 `YARA_RULES_DIR` 里的全部 `.yar` 文件（yara 不接受目录），同名规则由命名空间隔开。
 - 所有写入先写同目录 `.tmp` 再 rename；每个引擎在 `/healthz` 记录 `{version, sha256, updatedAt, error}`，平台同步失败另记 `syncError`。
 - `YARA_UPSTREAM_URLS` 为空时只使用平台 YARA 规则；上游规则名按 URL 末段推导并净化（同名不同源追加摘要避免覆盖）。
 
@@ -59,7 +59,7 @@ curl -X POST "http://127.0.0.1:8095/scan" \
 执行与返回：
 
 - 计算 SHA-256 与 TLSH（64 KiB 缓冲流式读取，不整文件读入内存；`<50` 字节或 TLSH 退化时 `tlsh` 为空；文件 >128 MiB 跳过哈希并标 `hashSkipped: true`，仍扫描）。
-- 运行 `clamdscan --no-summary <path>`（退出码 0 clean / 1 malicious / 2 error，命中行 `...: <Signature> FOUND` 取签名）与 `yara -w <dirs...> <path>`（目录存在且非空才跑，退出码 0 命中 / 1 clean / 2 error）。超时 `SCAN_TIMEOUT_SECONDS`。
+- 运行 `clamdscan --no-summary <path>`（退出码 0 clean / 1 malicious / 2 error，命中行 `...: <Signature> FOUND` 取签名）与 `yara -w <规则文件...> <path>`（有 `.yar` 规则才跑；退出码非 0 是规则或文件出错，记 error；0 时有命中行为 malicious，没有输出为 clean）。超时 `SCAN_TIMEOUT_SECONDS`。
 - 判定优先级：有 `malicious` → `malicious`，有 `suspicious` → `suspicious`，全部 clean → `clean`，没有可用扫描器 → `unknown`（主引擎 `none`）；`detail` 列出各引擎结果，`clamdscan`/`yara` 不存在时降级并注明。
 - 构建事件：`eventId=<AV_EVENT_ID_PREFIX 或主机名>:<sha256 或 nohash>:<verdict>:<签名摘要 8 字节 hex 或 nosig>:<RFC3339Nano 时间戳>:<path>`（超过平台 256 字节上限时路径改用 16 位 SHA-256 摘要，仍保持确定性）——同一文件重扫、结论/签名变化或扫描时间不同得到新 ID，与平台 `events` 主键 `(id, ts)` 语义一致；重传同一事件（ID 不变）幂等。`timestamp` 为 UTC RFC3339Nano，`engine` 取最高优先级命中的引擎（全 clean 时有 ClamAV 用 `clamav`），`scanner="avscanner/1.0"`。
 - `report: true` 时 POST 到 `/api/integration/v1/av/events`（15 秒超时），**202** 视为成功。返回 200 JSON `{event, reported, reportStatus, reportError, hashSkipped}`；`verdict: unknown`（无可用扫描器）时不上报（`reportStatus: "skipped"` 并在 `reportError` 说明），因为平台只接受 `malicious` / `suspicious` / `clean`；上报失败仍返回 200，`reported: false` 且 `reportError` 给出原因，调用方可原样重试（`eventId` 稳定，服务端按幂等处理）。

@@ -164,7 +164,7 @@
 
 ### 2.11 exe 与文件活动哈希（`agent/src/collector/hash.rs`）
 
-文件可读且 ≤128 MiB 才计算；缓存键含路径/设备/inode/mtime/ctime/大小，上限 4096 条（`agent/src/collector/hash.rs:17-20`）。进程事件带 `process.file.sha256`（`exe_sha256`，`agent/src/collector/hash.rs:68`）；文件活动事件（1001）在 Create(1)/Update(3) 时由 `attach_file_hashes`（`agent/src/collector/hash.rs:51`）在同一读取中附 `file.sha256` 与 `file.tlsh`（TLSH 对 <50 字节或低熵文件可能缺省），Delete(4) 不带（`agent/src/collector/fswatch.rs:1475`、`agent/src/collector/fswatch.rs:1517`、`agent/src/collector/fswatch_win.rs:309`）。容器内进程的路径在宿主机上是另一文件，默认不算（`agent/src/collector/mod.rs:965-971`）；Windows 设备路径先经 `QueryDosDeviceW` 映射翻成 Win32 路径（`agent/src/collector/windows.rs:141-176`）。
+文件可读且 ≤128 MiB（文件活动事件 ≤32 MiB）才计算；缓存键含路径/设备/inode/mtime/ctime/大小，上限 4096 条（`agent/src/collector/hash.rs:21-28`）。进程事件带 `process.file.sha256`（`exe_sha256`，`agent/src/collector/hash.rs:122`）；文件活动事件（1001）在 Create(1)/Update(3) 时由单独的哈希线程（`send_file_event`，`agent/src/collector/hash.rs:84`）在同一读取中附 `file.sha256` 与 `file.tlsh`（TLSH 对 <50 字节或低熵文件可能缺省），Delete(4) 不带；排队超过 64 条时不带哈希直接上报，不拖慢文件监控（`agent/src/collector/fswatch.rs:759`、`agent/src/collector/fswatch.rs:1416`、`agent/src/collector/fswatch_win.rs:185`）。容器内进程的路径在宿主机上是另一文件，默认不算（`agent/src/collector/mod.rs:965-971`）；Windows 设备路径先经 `QueryDosDeviceW` 映射翻成 Win32 路径（`agent/src/collector/windows.rs:141-176`）。
 
 ## 3. Linux 采集路径与降级链
 
@@ -209,11 +209,11 @@
 
 ### 3.3 敏感文件监控（`agent/src/collector/fswatch.rs`）
 
-- **fanotify 优先**（需 CAP_SYS_ADMIN；`FAN_CLASS_NOTIF | FAN_CLOEXEC | FAN_NONBLOCK | FAN_REPORT_FID | FAN_REPORT_DIR_FID | FAN_REPORT_NAME`，`agent/src/collector/fswatch.rs:95-101`）：建/删/改/属性/移动（`FA_MARK_MASK`），事件自带肇事 pid——读 `/proc/<pid>/exe`、`/proc/<pid>/comm`、`username_of` 补进程上下文；写入者进程采集成功登记时再补 `process_uid`、命令行、平台指令与父进程（经 `registry::live` 与 `process_identity::current` 核对，`agent/src/collector/fswatch.rs:14-19`、`agent/src/collector/registry.rs:89-137`）。路径经 mountinfo + `open_by_handle_at` 解析。初始化/打标失败干净回落 inotify（`agent/src/collector/fswatch.rs:195-221`）。
-- **inotify 兜底**（无进程上下文）：启动时递归 `add_watch`（限深 `MAX_DEPTH=4`，总 watch 预算 4096，`agent/src/collector/fswatch.rs:41-42`、`agent/src/collector/fswatch.rs:325-326`）；运行中 `IN_CREATE|IN_ISDIR` 动态补挂新子目录；家目录轻量 watch 发现新建 `.ssh`（`agent/src/collector/fswatch.rs:90-93`、`agent/src/collector/fswatch.rs:276-298`）。
-- 两条路径产出同构：class_uid 1001，activity_id 增 1 / 改 3 / 删 4，`file.path`（`agent/src/collector/fswatch.rs:801-809`）。
-- **默认目录**（`WATCH_DIRS`，`agent/src/collector/fswatch.rs:55-67`）：`/etc`、`/etc/cron.d`、`/etc/cron.daily`、`/etc/sudoers.d`、`/etc/ssh`、`/etc/systemd/system`、`/var/spool/cron`、`/var/spool/at`、`/root/.ssh`；另枚举 `/home` 一层补各用户 `.ssh`、SSH 钥匙额外目录（`sshkeys::extra_watch_dirs`）与 shell rc 单文件（`/etc/profile`、`/etc/bash.bashrc`、`/root` 与 `/home/*` 下存在的 `.bashrc`/`.bash_profile`/`.profile`，`agent/src/collector/fswatch.rs:69-74`、`agent/src/collector/fswatch.rs:240-274`）。server 下发 `fileWatchDirs` 非空时**整体覆盖**默认清单（`agent/src/collector/fswatch.rs:126-130`）。启动时尚不存在的目标根每 5 秒补扫（`TARGET_RESCAN_INTERVAL`，`agent/src/collector/fswatch.rs:44-47`）。
-- 日志标明实际路径：`fanotify 递归盯 N 个目录（含进程上下文）` 或 `fanotify 不可用（原因），回落 inotify 递归监控`（`agent/src/collector/fswatch.rs:198`、`agent/src/collector/fswatch.rs:214`）。
+- **fanotify 优先**（需 CAP_SYS_ADMIN；`FAN_CLASS_NOTIF | FAN_CLOEXEC | FAN_NONBLOCK | FAN_REPORT_FID | FAN_REPORT_DIR_FID | FAN_REPORT_NAME`，`agent/src/collector/fswatch.rs:96-102`）：建/删/改/属性/移动（`FA_MARK_MASK`），事件自带肇事 pid——读 `/proc/<pid>/exe`、`/proc/<pid>/comm`、`username_of` 补进程上下文；写入者进程采集成功登记时再补 `process_uid`、命令行、平台指令与父进程（经 `registry::live` 与 `process_identity::current` 核对，`agent/src/collector/fswatch.rs:14-19`、`agent/src/collector/registry.rs:89-137`）。路径经 mountinfo + `open_by_handle_at` 解析。初始化/打标失败干净回落 inotify（`agent/src/collector/fswatch.rs:196-222`）。
+- **inotify 兜底**（无进程上下文）：启动时递归 `add_watch`（限深 `MAX_DEPTH=4`，总 watch 预算 4096，`agent/src/collector/fswatch.rs:42-43`、`agent/src/collector/fswatch.rs:326-327`）；运行中 `IN_CREATE|IN_ISDIR` 动态补挂新子目录；家目录轻量 watch 发现新建 `.ssh`（`agent/src/collector/fswatch.rs:91-94`、`agent/src/collector/fswatch.rs:277-299`）。
+- 两条路径产出同构：class_uid 1001，activity_id 增 1 / 改 3 / 删 4，`file.path`（`agent/src/collector/fswatch.rs:805-813`）。
+- **默认目录**（`WATCH_DIRS`，`agent/src/collector/fswatch.rs:56-68`）：`/etc`、`/etc/cron.d`、`/etc/cron.daily`、`/etc/sudoers.d`、`/etc/ssh`、`/etc/systemd/system`、`/var/spool/cron`、`/var/spool/at`、`/root/.ssh`；另枚举 `/home` 一层补各用户 `.ssh`、SSH 钥匙额外目录（`sshkeys::extra_watch_dirs`）与 shell rc 单文件（`/etc/profile`、`/etc/bash.bashrc`、`/root` 与 `/home/*` 下存在的 `.bashrc`/`.bash_profile`/`.profile`，`agent/src/collector/fswatch.rs:70-75`、`agent/src/collector/fswatch.rs:241-275`）。server 下发 `fileWatchDirs` 非空时**整体覆盖**默认清单（`agent/src/collector/fswatch.rs:127-131`）。启动时尚不存在的目标根每 5 秒补扫（`TARGET_RESCAN_INTERVAL`，`agent/src/collector/fswatch.rs:45-48`）。
+- 日志标明实际路径：`fanotify 递归盯 N 个目录（含进程上下文）` 或 `fanotify 不可用（原因），回落 inotify 递归监控`（`agent/src/collector/fswatch.rs:199`、`agent/src/collector/fswatch.rs:215`）。
 
 ### 3.4 登录与 SSH 会话（`agent/src/collector/authwatch.rs`、`sshsession.rs`）
 
@@ -257,9 +257,9 @@
 
 （常量见 `agent/src/collector/liveness.rs:55-81`；巡检间隔 30 秒 `TICK`，`agent/src/collector/liveness.rs:84`。）自检只制造 agent 自己认得出的动静并在 agent 内丢弃：自检进程持注册表锁拉起并登记 pid（`agent/src/collector/liveness.rs:290-306`）；回环连接本就不报；自检文件按路径认出（`agent/src/collector/liveness.rs:382-392`）。
 
-**失明后自动重建**：降级只是报出来；`liveness::spawn` 的巡检线程兼做监工，降级后按退避重建——距降级 1 分钟试第一次，再隔 5 分钟、15 分钟各试一次，之后每小时一次（`agent/src/collector/liveness.rs:100-110`）。重建**先停旧的再起新的**（实例 drop 时停干净：线程 join、会话停、程序卸下），跨实例状态（进程注册表、连接采样表、监听表、DNS 源端口归属）在实例之外持有（`agent/src/collector/liveness.rs:206-242`、`agent/src/collector/linux.rs:134-137`）。Linux fanotify 连续第二次静默重建自动回落 inotify（`agent/src/collector/fswatch.rs:135-185`）。重建失败保持降级按退避继续试；DNS 采集（AF_PACKET、ETW DNS-Client）没有活性检测、不重建（`agent/src/collector/dnswatch.rs:58-87`）。降级期间 `capabilities.<name>` 带 `reason` 与 `rebuilds`；恢复后带 `recoveries`（`agent/src/health.rs:24-51`、`agent/src/health.rs:255-272`）。
+**失明后自动重建**：降级只是报出来；`liveness::spawn` 的巡检线程兼做监工，降级后按退避重建——距降级 1 分钟试第一次，再隔 5 分钟、15 分钟各试一次，之后每小时一次（`agent/src/collector/liveness.rs:100-110`）。重建**先停旧的再起新的**（实例 drop 时停干净：线程 join、会话停、程序卸下），跨实例状态（进程注册表、连接采样表、监听表、DNS 源端口归属）在实例之外持有（`agent/src/collector/liveness.rs:206-242`、`agent/src/collector/linux.rs:134-137`）。Linux fanotify 连续第二次静默重建自动回落 inotify（`agent/src/collector/fswatch.rs:136-186`）。重建失败保持降级按退避继续试；DNS 采集（AF_PACKET、ETW DNS-Client）没有活性检测、不重建（`agent/src/collector/dnswatch.rs:58-87`）。降级期间 `capabilities.<name>` 带 `reason` 与 `rebuilds`；恢复后带 `recoveries`（`agent/src/health.rs:24-51`、`agent/src/health.rs:255-272`）。
 
-**server 端主动通知与指标**（`server/internal/liveness/health.go`，与失联巡视同一个单活循环，每分钟一轮）：在线主机快照里有采集器 `degraded` / `unavailable`、`writeBlocked`、或一轮内丢弃事件超过 `COLLECTOR_DROP_ALERT`（默认 1000，0 不看，`server/main.go:1104`）时，按 Webhook 推「N 台主机采集异常」；问题集合（签名）变了才再推，恢复推一次恢复正常；丢事件超过阈值后持续一小时（`dropSticky`）才算恢复；快照超过 5 分钟（`healthStale`）不评估；上报时刻与服务端相差 ≥1 分钟另报时钟偏差（`server/internal/liveness/health.go:16-98`、`server/internal/liveness/health.go:108-165`）。Prometheus 指标 `openxdr_collector_capability_problem_hosts{capability,state,silent}`（`server/internal/telemetry/collector_health.go:30-63`）；`deploy/cluster/openxdr-alerts.yml:34-35` 的 `OpenXDRCollectorSilent` 在静默持续 5 分钟后告警。
+**server 端主动通知与指标**（`server/internal/liveness/health.go`，与失联巡视同一个单活循环，每分钟一轮）：在线主机快照里有采集器 `degraded` / `unavailable`、`writeBlocked`、或一轮内丢弃事件超过 `COLLECTOR_DROP_ALERT`（默认 1000，0 不看，`server/main.go:1101`）时，按 Webhook 推「N 台主机采集异常」；问题集合（签名）变了才再推，恢复推一次恢复正常；丢事件超过阈值后持续一小时（`dropSticky`）才算恢复；快照超过 5 分钟（`healthStale`）不评估；上报时刻与服务端相差 ≥1 分钟另报时钟偏差（`server/internal/liveness/health.go:16-98`、`server/internal/liveness/health.go:108-165`）。Prometheus 指标 `openxdr_collector_capability_problem_hosts{capability,state,silent}`（`server/internal/telemetry/collector_health.go:30-63`）；`deploy/cluster/openxdr-alerts.yml:34-35` 的 `OpenXDRCollectorSilent` 在静默持续 5 分钟后告警。
 
 ## 4. Windows 采集路径
 
@@ -294,7 +294,7 @@
 
 ### 4.4 文件监控（`agent/src/collector/fswatch_win.rs`）
 
-每个监控目录一个线程，`CreateFileW(FILE_FLAG_BACKUP_SEMANTICS)` + 循环阻塞 `ReadDirectoryChangesW`，不递归（`agent/src/collector/fswatch_win.rs:1-8`）；事件映射 Added/RenamedNew → 1、Removed/RenamedOld → 4、Modified → 3（`agent/src/collector/fswatch_win.rs:292-301`）。默认目录 `C:\Windows\System32\drivers\etc`、`C:\Windows\System32\config`（`agent/src/collector/fswatch_win.rs:36-41`）；`fileWatchDirs` 非空时覆盖；打不开的目录静默跳过，一个都盯不上才报错；缓冲溢出打日志继续；事件仅路径与动作（1001，无进程上下文）。能力 `files/rdcw` active（n>0）/degraded（n=0）/unavailable（`agent/src/collector/mod.rs:239-250`）。
+每个监控目录一个线程，`CreateFileW(FILE_FLAG_BACKUP_SEMANTICS)` + 循环阻塞 `ReadDirectoryChangesW`，不递归（`agent/src/collector/fswatch_win.rs:1-8`）；事件映射 Added/RenamedNew → 1、Removed/RenamedOld → 4、Modified → 3（`agent/src/collector/fswatch_win.rs:293-302`）。默认目录 `C:\Windows\System32\drivers\etc`、`C:\Windows\System32\config`（`agent/src/collector/fswatch_win.rs:36-41`）；`fileWatchDirs` 非空时覆盖；打不开的目录静默跳过，一个都盯不上才报错；缓冲溢出打日志继续；事件仅路径与动作（1001，无进程上下文）。能力 `files/rdcw` active（n>0）/degraded（n=0）/unavailable（`agent/src/collector/mod.rs:239-250`）。
 
 ### 4.5 登录与安全日志（`agent/src/collector/authwatch_win.rs`）
 
@@ -345,7 +345,7 @@ agent 的 `respond/` 模块执行 server 下发的指令：结束进程、主机
 
 - `exec`：Linux `sh -c`、Windows PowerShell，默认超时 60 秒、上限 1 小时（`MAX_TIMEOUT`），输出截断 64 KiB，超时杀进程组（`agent/src/respond/exec.rs:16-20`、`agent/src/respond/exec.rs:71-120`）。
 - 隔离/网络封锁自保：封锁不封 server 地址、回环、未指定地址，网段前缀下限 v4 /16、v6 /48（`agent/src/respond/netblock.rs:1-16`、`agent/src/respond/netblock.rs:217-244`）；隔离状态重启后从内核/落盘副本恢复（`agent/src/main.rs:81-82`、`agent/src/respond/mod.rs:95-106`）。
-- `scan_file`：`respond::execute` 分派到 `scan::run`（`agent/src/respond/mod.rs:134`、`agent/src/respond/scan.rs:81`）。要求绝对路径、无 `..`、非伪文件系统、存在且是普通文件（`validate_target`，`agent/src/respond/scan.rs:158`）；文件 ≤128 MiB 算 SHA-256 与 TLSH（`hashSkipped` 标记超限），可选调用本机 `clamdscan`（`OPENXDR_CLAMDSCAN`，默认 `clamdscan`）与 `yara`（`OPENXDR_YARA`，默认 `yara`；规则目录 `OPENXDR_YARA_RULES`，默认 `/var/lib/openxdr/yara/rules`，`agent/src/respond/scan.rs:25`、:31），扫描器缺失或出错只记入 `detail`，不使整条指令失败。stdout 为 `ScanReport` JSON（`path`、`size`、`sha256`、`tlsh`、`hashSkipped`、`verdict`、`engines[{engine,verdict,signature}]`、`detail`，`agent/src/respond/scan.rs:56`）；无可用扫描器时 `verdict=unknown`（`aggregate_verdict`，`agent/src/respond/scan.rs:298`）。只读，不改文件、不自动上报 AV 事件。详见 [文件检测与 AV](../03-detection/av.md)。
+- `scan_file`：`respond::execute` 分派到 `scan::run`（`agent/src/respond/mod.rs:134`、`agent/src/respond/scan.rs:81`）。要求绝对路径、无 `..`、非伪文件系统、存在且是普通文件（`validate_target`，`agent/src/respond/scan.rs:158`）；文件 ≤128 MiB 算 SHA-256 与 TLSH（`hashSkipped` 标记超限），可选调用本机 `clamdscan`（`OPENXDR_CLAMDSCAN`，默认 `clamdscan`）与 `yara`（`OPENXDR_YARA`，默认 `yara`；规则文件或目录 `OPENXDR_YARA_RULES`，默认 `/var/lib/openxdr/yara/rules`，`agent/src/respond/scan.rs:25`、:31），扫描器缺失或出错只记入 `detail`，不使整条指令失败。stdout 为 `ScanReport` JSON（`path`、`size`、`sha256`、`tlsh`、`hashSkipped`、`verdict`、`engines[{engine,verdict,signature}]`、`detail`，`agent/src/respond/scan.rs:56`）；无可用扫描器时 `verdict=unknown`（`aggregate_verdict`，`agent/src/respond/scan.rs:310`）。只读，不改文件、不自动上报 AV 事件。详见 [文件检测与 AV](../03-detection/av.md)。
 - 卸载前检查：`uninstall-check` 在本机仍有生效中的隔离/网络封锁/执行拦截/隔离文件时列出并返回非零（`agent/src/respond/uninstall.rs:18-45`）。
 
 ## 8. 失败策略、边界与已知限制

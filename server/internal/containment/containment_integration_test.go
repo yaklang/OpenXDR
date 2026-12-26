@@ -444,6 +444,7 @@ func TestIntelHashKillsAndQuarantines(t *testing.T) {
 	core := f.host(t, "db", "10.66.1.51", tierPtr(entasset.ResponseTierCore), "")
 	other := f.host(t, "dev", "10.66.1.52", nil, "")
 	const evil = "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12"
+	f.client.Intel.Create().SetKind("hash").SetValue(evil).SetSource("manual").SetSeverity(4).SaveX(f.ctx)
 	proc := `{"process":{"pid":777,"name":"x","file":{"path":"/tmp/x","sha256":"` + evil + `"}}}`
 	f.alertOn(t, app, "intel:hash:"+evil, 1007, "", proc)
 	f.alertOn(t, core, "intel:hash:"+evil, 1007, "", proc)
@@ -1171,5 +1172,28 @@ func TestConfirmedIOCHitOnlyProposes(t *testing.T) {
 		if c.State != entcontainment.StateProposed || c.Signal != SignalVerdict {
 			t.Fatalf("confirmed IOC 命中只应提出：%+v", c)
 		}
+	}
+}
+
+// 认不出哈希情报的来源时不自动执行：确认刚被撤销、条目已删的只提出；查库出错返回错误，不当成可自动处置
+func TestIntelHashUnknownSourceNeverExecutes(t *testing.T) {
+	f := setup(t)
+	app := f.host(t, "app", "10.66.1.70", nil, "")
+	evil := strings.Repeat("9", 64)
+	f.alertOn(t, app, "intel:hash:"+evil, 1007, "", `{"process":{"pid":777,"name":"x","file":{"path":"/tmp/x","sha256":"`+evil+`"}}}`)
+	e := f.engine(ScopeAll)
+	if err := e.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.received("app"); len(got) != 0 {
+		t.Fatalf("情报条目已删除时不应自动执行：%v", got)
+	}
+	if n := f.client.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateProposed)).CountX(f.ctx); n != 2 {
+		t.Fatalf("应提出 2 条处置，实际 %d", n)
+	}
+	ctx, cancel := context.WithCancel(f.ctx)
+	cancel()
+	if _, err := e.proposeOnly(ctx, "hash", evil); err == nil {
+		t.Fatal("查库出错必须返回错误")
 	}
 }

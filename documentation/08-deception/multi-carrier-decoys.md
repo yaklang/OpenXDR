@@ -6,7 +6,7 @@
 
 ## 1. 总览与支持范围
 
-诱饵与欺骗防御默认关闭：全局开关存 `settings` 表键 `deception`，环境变量 `DECEPTION_ENABLED`（`true`/`false`）非空即锁定并优先于控制台（`server/internal/decoy/config.go:29`、`server/internal/decoy/config.go:32`）；非法值拒绝启动（`server/internal/decoy/config.go:36`），读库失败按关闭处理（`server/internal/decoy/config.go:44`）。关闭时 `GateDeception` 拦截全部管理面路径（`server/internal/api/deception_config.go:15`、`server/internal/api/deception_config.go:26`），运行端入口 `/api/decoy-runtime/` 与 `/api/deception-runtime/` 返回 403（`server/main.go:1619`、`server/main.go:1620`）。
+诱饵与欺骗防御默认关闭：全局开关存 `settings` 表键 `deception`，环境变量 `DECEPTION_ENABLED`（`true`/`false`）非空即锁定并优先于控制台（`server/internal/decoy/config.go:29`、`server/internal/decoy/config.go:32`）；非法值拒绝启动（`server/internal/decoy/config.go:36`），读库失败按关闭处理（`server/internal/decoy/config.go:44`）。关闭时 `GateDeception` 拦截全部管理面路径（`server/internal/api/deception_config.go:15`、`server/internal/api/deception_config.go:26`），运行端入口 `/api/decoy-runtime/` 与 `/api/deception-runtime/` 返回 403（`server/main.go:1616`、`server/main.go:1617`）。
 
 | 载体 | 运行方式 | 已实现 | 未覆盖 / 限制 |
 | --- | --- | --- | --- |
@@ -107,7 +107,7 @@ Linux 下 `WatchFile` 用 inotify 监视 `IN_OPEN|IN_DELETE_SELF|IN_MOVE_SELF|IN
 
 ## 9. 控制台远程安装
 
-适用全新登记（`status=registered`、`install_state=idle`、无运行实例、无令牌、无引擎修订），组管理员（全局至少 analyst）可在控制台「资产 → 诱饵管理」点击「远程安装」。开关与前置条件：全局诱饵已启用、`HOST_CREDENTIAL_KEY` 配置了凭据库、`ENROLL_PUBLIC_URL` 为合法 HTTPS origin、`DECOY_DIST_DIR` 指向安装包目录（`server/internal/api/decoyinstall.go:30`、`server/main.go:1547`）。
+适用全新登记（`status=registered`、`install_state=idle`、无运行实例、无令牌、无引擎修订），组管理员（全局至少 analyst）可在控制台「资产 → 诱饵管理」点击「远程安装」。开关与前置条件：全局诱饵已启用、`HOST_CREDENTIAL_KEY` 配置了凭据库、`ENROLL_PUBLIC_URL` 为合法 HTTPS origin、`DECOY_DIST_DIR` 指向安装包目录（`server/internal/api/decoyinstall.go:30`、`server/main.go:1544`）。
 
 | 接口 | 说明 |
 | --- | --- |
@@ -136,7 +136,7 @@ Linux 下 `WatchFile` 用 inotify 监视 `IN_OPEN|IN_DELETE_SELF|IN_MOVE_SELF|IN
 
 ## 11. API 速查与权限
 
-管理面路由受 `GateDeception` 管控（关闭时返回 404；`server/main.go:470`），运行端路由关闭时返回 403（`server/main.go:1619`）。权限：查询需 viewer 及组范围，登记/令牌/撤销/远程安装/修订需组管理员且全局至少 analyst（`server/internal/api/decoys.go:217`、`server/internal/api/decoys.go:218`），引擎版本准入/停用仅全局 admin（`server/internal/api/deception.go:102`）。
+管理面路由受 `GateDeception` 管控（关闭时返回 404；`server/main.go:470`），运行端路由关闭时返回 403（`server/main.go:1616`）。权限：查询需 viewer 及组范围，登记/令牌/撤销/远程安装/修订需组管理员且全局至少 analyst（`server/internal/api/decoys.go:217`、`server/internal/api/decoys.go:218`），引擎版本准入/停用仅全局 admin（`server/internal/api/deception.go:102`）。
 
 | 方法与路径 | 作用 | 主要实现 |
 | --- | --- | --- |

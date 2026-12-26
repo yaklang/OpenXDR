@@ -8,15 +8,15 @@ OpenXDR 的事件处理有单机直连与 NATS JetStream 集群两种形态；�
 
 ### 1.1 单机直连 vs JetStream
 
-`server/main.go` 的 `startEventBus` 根据 `NATS_URL` 决定事件传输形态（`server/main.go:1139-1194`）：
+`server/main.go` 的 `startEventBus` 根据 `NATS_URL` 决定事件传输形态（`server/main.go:1136-1191`）：
 
 | 形态 | 触发条件 | 传输实现 | 跨节点能力 |
 |---|---|---|---|
-| 单机直连 | `NATS_URL` 为空（默认） | `eventbus.NewDirect` 在进程内同步调用 `ingest.Processor`（`server/internal/eventbus/bus.go:78-96`、`server/main.go:1170-1176`） | 无事件队列；无指令/会话路由器（`hub.Router == nil`） |
-| JetStream 集群 | 配置 `NATS_URL`（多个地址逗号分隔） | `eventbus.NewJetStream` 发布到持久流，多个 server 以 durable consumer 消费；同时创建 `response.NATSRouter`（`server/main.go:1178-1193`） | 跨节点消费、指令路由、AI 会话路由 |
+| 单机直连 | `NATS_URL` 为空（默认） | `eventbus.NewDirect` 在进程内同步调用 `ingest.Processor`（`server/internal/eventbus/bus.go:78-96`、`server/main.go:1167-1173`） | 无事件队列；无指令/会话路由器（`hub.Router == nil`） |
+| JetStream 集群 | 配置 `NATS_URL`（多个地址逗号分隔） | `eventbus.NewJetStream` 发布到持久流，多个 server 以 durable consumer 消费；同时创建 `response.NATSRouter`（`server/main.go:1175-1190`） | 跨节点消费、指令路由、AI 会话路由 |
 
-- 两种形态共用同一个 `ingest.Processor`，规则、情报、抑制、去重与落库语义不因部署形态改变（`server/main.go:1145-1148`）。
-- 配置了 `NATS_URL` 但 `NewJetStream` 或 `NewNATSRouter` 初始化失败时，server 直接退出（`server/main.go:1182-1190`），不会悄悄退回单机直连。
+- 两种形态共用同一个 `ingest.Processor`，规则、情报、抑制、去重与落库语义不因部署形态改变（`server/main.go:1142-1145`）。
+- 配置了 `NATS_URL` 但 `NewJetStream` 或 `NewNATSRouter` 初始化失败时，server 直接退出（`server/main.go:1179-1187`），不会悄悄退回单机直连。
 - `NATS_URL` 还被 `aiskills`（热同步技能/策略）与 `airuntime.NewSessionNodeRouter` 读取（`server/main.go:167`、`server/main.go:302`）。会话路由器初始化失败只告警并降级为本地直调（`server/main.go:302-310`）；技能管理器初始化失败也只告警跳过（`server/main.go:167-176`）。
 - 单机直连下 `Direct.Publish` 的 `Ready()` 恒为 `true`（`server/internal/eventbus/bus.go:95`），`/readyz` 只看数据库；JetStream 下还要求 NATS 已连接且全部分片消费者有效（`server/internal/eventbus/bus.go:410-422`）。
 
@@ -52,7 +52,7 @@ PostgreSQL：events（稳定 ID 主键幂等）→ 规则/情报/时序 → 告�
 
 ### 2.1 环境变量与校验
 
-默认值与参数校验（`server/main.go:1178-1181`、`server/internal/eventbus/bus.go:115-130`）：
+默认值与参数校验（`server/main.go:1175-1178`、`server/internal/eventbus/bus.go:115-130`）：
 
 | 变量 | 默认 | 合法范围 / 约束 | 含义 |
 |---|---|---|---|
@@ -171,13 +171,13 @@ Stream 配置见 `server/internal/eventbus/bus.go:146-173`：
 | `beacon` | `server/main.go:645` | `janitor` | `server/main.go:653` |
 | `event-partitions` | `server/main.go:666` | `fp-stats` | `server/main.go:669` |
 | `suppression-retro-close` | `server/main.go:684` | `asset-retire-close` | `server/main.go:692` |
-| `attempt-outcome` | `server/main.go:698` | `suppression-review` | `server/main.go:713` |
-| `assetmap` | `server/main.go:950` | `ipinfo` | `server/main.go:963` |
-| `auditchain` | `server/main.go:992` | `command-verification` | `server/main.go:1028` |
-| `containment` | `server/main.go:1058` | `notify` | `server/main.go:1088` |
-| `liveness` | `server/main.go:1105` | `automation` | `server/main.go:1142` |
-| `authentik-events` | `server/main.go:1224` | `maintenance` | `server/main.go:1264` |
-| `schedule` | `server/main.go:1436` | `vuln-sync` | `server/main.go:1541` |
+| `attempt-outcome` | `server/main.go:695` | `suppression-review` | `server/main.go:710` |
+| `assetmap` | `server/main.go:947` | `ipinfo` | `server/main.go:960` |
+| `auditchain` | `server/main.go:989` | `command-verification` | `server/main.go:1025` |
+| `containment` | `server/main.go:1055` | `notify` | `server/main.go:1085` |
+| `liveness` | `server/main.go:1102` | `automation` | `server/main.go:1139` |
+| `authentik-events` | `server/main.go:1221` | `maintenance` | `server/main.go:1261` |
+| `schedule` | `server/main.go:1433` | `vuln-sync` | `server/main.go:1538` |
 | `telemetry-upload` | `server/main.go:436` | | |
 
 另有匿名遥测上传单活任务 `telemetry-upload`（`cluster.RunLeader`，`leaderLeases` 相应由 34 增为 35）：仅当控制台开启遥测且昨日在 `telemetry_uploads` 无 `sent` 记录时，按 `TELEMETRY_INTERVAL_SECONDS`（默认 600 秒）周期检查并补传，详见 [匿名使用遥测](telemetry.md)。
@@ -221,7 +221,7 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 
 ### 4.2 跨节点响应指令路由
 
-配置 `NATS_URL` 后，`response.NATSRouter` 挂到 `Hub.Router`（`server/main.go:1186-1191`）：
+配置 `NATS_URL` 后，`response.NATSRouter` 挂到 `Hub.Router`（`server/main.go:1183-1188`）：
 
 - agent 在某个 server 建立 gRPC 指令流时，`Attach` 注册队列订阅 `openxdr.commands.<agentID>`（队列组 `agent-<agentID>`）与在线探测订阅 `openxdr.presence.<agentID>`（队列组 `presence-<agentID>`），并广播 `openxdr.evict.<agentID>` 让同 agent 在其他节点的残留订阅退订、关闭旧通道（`server/internal/response/router.go:48-97`）。
 - 投递 `Deliver` 用 NATS request/reply 发到 `openxdr.commands.<agentID>`；单次请求超时 10 秒（`natsRequestTimeout`），注册后 flush 超时 5 秒（`natsFlushTimeout`）（`server/internal/response/router.go:39-44`、`server/internal/response/router.go:106-132`）。
@@ -248,7 +248,7 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 
 ### 4.5 优雅停机
 
-- 收到 SIGINT/SIGTERM 后 `serveUntilDone` 用 15 秒上下文依次排空 HTTP、等待 AI 会话收尾、等定时任务收尾（超时告警）、`GracefulStop` gRPC（超时则 `Stop`）（`server/main.go:1634-1662`）。
+- 收到 SIGINT/SIGTERM 后 `serveUntilDone` 用 15 秒上下文依次排空 HTTP、等待 AI 会话收尾、等定时任务收尾（超时告警）、`GracefulStop` gRPC（超时则 `Stop`）（`server/main.go:1631-1659`）。
 - `eventbus.JetStream.Close` 停止采样，`Drain` 各分片订阅与 NATS 连接，最多等 10 秒让在途回调与 ACK 排空，避免数据库先于消费者关闭（`server/internal/eventbus/bus.go:424-438`）。
 - `main` 中 `defer events.Close()`、`router.Close()` 在 `client.Close()` 之后注册（后进先出），因此事件队列先于数据库关闭（`server/main.go:150`、`server/main.go:278-282`）。
 - 集群 Compose 与 HA Compose 都给 server 设 `stop_grace_period: 30s`，让进行中的定时任务把运行记成 interrupted 交给接手节点重跑（`./docker-compose.cluster.yml:1-2`、`./docker-compose.ha-node.yml:46-47`）。
@@ -282,13 +282,13 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 
 ### 6.1 健康检查端点
 
-`publicMux` 在登录中间件之外暴露 `/metrics`、`/healthz`、`/readyz` 与免登录接入端点（`server/main.go:1578-1631`）：
+`publicMux` 在登录中间件之外暴露 `/metrics`、`/healthz`、`/readyz` 与免登录接入端点（`server/main.go:1575-1628`）：
 
 | 端点 | 语义 | 源码 |
 |---|---|---|
-| `GET /healthz` | 进程存活，固定返回 `ok` | `server/main.go:1621` |
-| `GET /readyz` | `db.PingContext` 成功且 `events.Ready()` 为真返回 200 `ready`；否则 503 `not ready` | `server/main.go:1622-1628` |
-| `GET /metrics` | 自定义 Prometheus registry 的文本指标 | `server/main.go:1616`、`server/internal/telemetry/metrics.go:112-113` |
+| `GET /healthz` | 进程存活，固定返回 `ok` | `server/main.go:1618` |
+| `GET /readyz` | `db.PingContext` 成功且 `events.Ready()` 为真返回 200 `ready`；否则 503 `not ready` | `server/main.go:1619-1625` |
+| `GET /metrics` | 自定义 Prometheus registry 的文本指标 | `server/main.go:1613`、`server/internal/telemetry/metrics.go:112-113` |
 
 - `events.Ready()`：单机直连恒为 true；JetStream 要求 NATS 已连接、订阅数等于分片数且每个订阅有效（`server/internal/eventbus/bus.go:410-422`）。
 - `/metrics` 在 `publicMux` 中不要求登录；集群与 HA 的 HAProxy 都用 `http-request deny if { path_beg /metrics }` 拒绝外部经代理访问，Prometheus 直接抓各 server（`deploy/cluster/haproxy.cfg:14`、`deploy/ha/haproxy.cfg:28`、`deploy/cluster/prometheus.yml:8-13`、`deploy/ha/prometheus.yml:9-11`）。因此直接暴露 server 端口时需自行用网络策略保护 `/metrics`。
@@ -322,7 +322,7 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 | `openxdr_notify_pending_incidents` | Gauge | 无 | 需人工处理、创建超过 15 分钟仍未推送的事件数 | `server/internal/notify/health.go:200`、`server/internal/notify/health.go:230` |
 | `openxdr_notify_consecutive_failures` | Gauge | 无 | 即时与日报两档中较大的连续发送失败次数 | `server/internal/notify/health.go:201`、`server/internal/notify/health.go:231` |
 | `openxdr_notify_last_success_timestamp_seconds` | Gauge | 无 | 最近一次推送成功 Unix 时间，0 表示从未成功 | `server/internal/notify/health.go:202`、`server/internal/notify/health.go:226-232` |
-| `openxdr_audit_sealed_seq` | GaugeFunc | 无 | 审计链已封存最大编号；查询出错为 -1，用于发现尾部审计被删 | `server/main.go:993-1000`、`deploy/ha/openxdr-ha-alerts.yml:22-30` |
+| `openxdr_audit_sealed_seq` | GaugeFunc | 无 | 审计链已封存最大编号；查询出错为 -1，用于发现尾部审计被删 | `server/main.go:990-997`、`deploy/ha/openxdr-ha-alerts.yml:22-30` |
 
 口径与采样细节：
 
@@ -356,8 +356,8 @@ HA 追加告警（`deploy/ha/openxdr-ha-alerts.yml:4-30`）：`OpenXDRHostLost`�
 
 ### 6.4 日志
 
-- 日志使用 Go `log/slog` 输出到 stdout；`LOG_LEVEL` 支持 `debug`、`info`、`warn`、`error`，默认 `info`；未识别的值落回 `info`（`server/main.go:1664-1673`）。
-- `LOG_FORMAT=json` 时使用 JSON handler，否则使用 text handler；比较是精确匹配 `json`（`server/main.go:1674-1679`）。集群 Compose 与 HA Compose 均设 `LOG_FORMAT: json`（`./docker-compose.cluster.yml:24`、`./docker-compose.ha-node.yml:73`）。
+- 日志使用 Go `log/slog` 输出到 stdout；`LOG_LEVEL` 支持 `debug`、`info`、`warn`、`error`，默认 `info`；未识别的值落回 `info`（`server/main.go:1661-1670`）。
+- `LOG_FORMAT=json` 时使用 JSON handler，否则使用 text handler；比较是精确匹配 `json`（`server/main.go:1671-1676`）。集群 Compose 与 HA Compose 均设 `LOG_FORMAT: json`（`./docker-compose.cluster.yml:24`、`./docker-compose.ha-node.yml:73`）。
 - HA 节点把 server/web 日志驱动设为 `journald`，容器重建后旧日志仍可查询（`deploy/ha/docker-compose.logs.yml:1-9`）。集中归档见 [业务日志跨发布留存](../../deploy/ha/logs/README.md)：通过受限 SSH 拉取两节点 journal，SQLite 按 `(host, cursor)` 去重，默认保留 7 天且限制约 2 GiB 活跃页，先到先退役；归档前 journal 已丢或游标失效时服务报错，不声称日志完整（`deploy/ha/logs/README.md:1-11`）。
 
 ## 7. 部署模板要点
@@ -404,9 +404,9 @@ HA 追加告警（`deploy/ha/openxdr-ha-alerts.yml:4-30`）：`OpenXDRHostLost`�
 9. **告警规则不自带通知**：Compose 无 Alertmanager；HA 的 Keepalived 恢复窗口约 30 秒，不是零中断（`./docker-compose.cluster.yml:144-165`、`deploy/ha/README.md:141-144`）。
 10. **HA 容错边界**：两 PVE + 独立 witness 的架构容忍一个 PVE 故障，不容忍 PVE 与 witness 同时故障；witness 异地时可能拖慢 JetStream Leader，需要人工回迁（`deploy/ha/README.md:146-154`）。
 11. **连接池默认值**：代码 `leaderLeases = 35`、默认 `DB_MAX_OPEN_CONNS = 35 + QUEUE_SHARDS + 32`（默认 99），`server/main.go:501` 注释同写 99；多节点上限之和必须不超过数据库 `max_connections`（`server/main.go:491-503`、`deploy/ha/README.md:213-221`）。
-12. **跨节点路由依赖同一 NATS**：指令、会话、技能同步与事件队列共用 `NATS_URL`；NATS 启动不可用时事件队列与指令路由初始化失败即退出，会话路由器则告警降级本地（`server/main.go:1182-1190`、`server/main.go:302-310`、`server/main.go:167-176`）。
+12. **跨节点路由依赖同一 NATS**：指令、会话、技能同步与事件队列共用 `NATS_URL`；NATS 启动不可用时事件队列与指令路由初始化失败即退出，会话路由器则告警降级本地（`server/main.go:1179-1187`、`server/main.go:302-310`、`server/main.go:167-176`）。
 13. **AI 会话有属主**：会话归属创建它的节点，跨节点调用失败降级数据库快照；HAProxy 用粘性 cookie 固定浏览器，节点下线后需要重连或降级（`deploy/ha/haproxy.cfg:36-38`、`server/internal/airuntime/session_router.go:17-18`）。
-14. **`/metrics` 自身无认证**：依赖 HAProxy 拒绝外部访问或网络隔离；直接暴露 server 端口时 `/metrics` 可被任意读取（`server/main.go:1616`、`deploy/ha/haproxy.cfg:28`）。
+14. **`/metrics` 自身无认证**：依赖 HAProxy 拒绝外部访问或网络隔离；直接暴露 server 端口时 `/metrics` 可被任意读取（`server/main.go:1613`、`deploy/ha/haproxy.cfg:28`）。
 
 ## 源码地图
 

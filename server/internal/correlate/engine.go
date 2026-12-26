@@ -52,6 +52,8 @@ type Engine struct {
 	RecurCoarse bool
 	// Intel 本批重开已结案事件（撤销其 IOC 确认）后重载情报库；为空时只改状态
 	Intel *intel.Store
+	// intelStatus 本批重开事件时撤销 IOC 确认，由 runBatch 设置
+	intelStatus func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error)
 }
 
 func (e *Engine) Run(ctx context.Context) {
@@ -107,13 +109,19 @@ func (e *Engine) runBatch(ctx context.Context, in intake) error {
 	defer tx.Rollback()
 	worker := *e
 	worker.DB = tx.Client()
+	revoked := false
+	worker.intelStatus = func(ctx context.Context, db *ent.Client, id uuid.UUID, status, actor string) (bool, error) {
+		changed, err := intel.ApplyStatus(ctx, db, id, status, actor)
+		revoked = revoked || changed
+		return changed, err
+	}
 	if err := worker.batchTx(ctx, tx, in); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if e.Intel != nil {
+	if revoked && e.Intel != nil {
 		e.Intel.Reload(ctx)
 	}
 	return nil
@@ -139,7 +147,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 	if err != nil || len(pending) == 0 {
 		return err
 	}
-	if err := attemptoutcome.ReopenForPendingAlertsWithIntel(ctx, tx, e.SQL, pending, time.Now(), intel.ApplyStatus); err != nil {
+	if err := attemptoutcome.ReopenForPendingAlertsWithIntel(ctx, tx, e.SQL, pending, time.Now(), e.intelStatus); err != nil {
 		return err
 	}
 

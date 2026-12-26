@@ -114,8 +114,8 @@ async fn run_with(cmd: &Command, cfg: &ScanConfig) -> Outcome {
         Ok(None) => {}
         Err(note) => notes.push(note),
     }
-    if yara_rules_ready(&cfg.yara_rules) {
-        let rules = cfg.yara_rules.to_string_lossy().into_owned();
+    let rules = yara_rule_files(&cfg.yara_rules);
+    if !rules.is_empty() {
         match run_yara(&cfg.yara, &rules, target, limit).await {
             Ok(Some(engine)) => engines.push(engine),
             Ok(None) => {}
@@ -182,18 +182,26 @@ fn validate_target(path: &Path) -> Result<fs::Metadata, String> {
     Ok(meta)
 }
 
-/// YARA 规则源就绪：规则文件存在，或规则目录存在且非空
-fn yara_rules_ready(rules: &Path) -> bool {
-    let Ok(meta) = fs::metadata(rules) else {
-        return false;
+/// 规则参数：配置的规则文件，或规则目录里的 .yar / .yara 文件。
+/// yara 只接受规则文件、不接受目录；各文件给独立命名空间，不同文件里的同名规则才不会冲突
+fn yara_rule_files(rules: &Path) -> Vec<String> {
+    let mut files = if rules.is_file() {
+        vec![rules.to_path_buf()]
+    } else {
+        fs::read_dir(rules)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "yar" || x == "yara"))
+            .collect()
     };
-    if meta.is_file() {
-        return true;
-    }
-    meta.is_dir()
-        && fs::read_dir(rules)
-            .ok()
-            .is_some_and(|mut rd| rd.next().is_some())
+    files.sort();
+    files
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!("r{i}:{}", p.display()))
+        .collect()
 }
 
 /// 运行 ClamAV。返回 Ok(Some(engine)) 表示实际运行并得出结论；Ok(None) 表示未安装；
@@ -228,14 +236,18 @@ async fn run_clamav(
     }
 }
 
-/// 运行 YARA。返回语义同 run_clamav
+/// 运行 YARA，返回语义同 run_clamav。退出码只表示扫描有没有跑成（0 跑完，非 0 是规则或文件出错），
+/// 命中与否看 stdout：每条命中一行，没有输出才是干净
 async fn run_yara(
     program: &str,
-    rules: &str,
+    rules: &[String],
     target: &str,
     limit: Duration,
 ) -> Result<Option<EngineResult>, String> {
-    let out = match run_tool(program, &["-w", rules, target], limit).await {
+    let mut args = vec!["-w"];
+    args.extend(rules.iter().map(String::as_str));
+    args.push(target);
+    let out = match run_tool(program, &args, limit).await {
         ToolResult::Done {
             exit_code,
             stdout,
@@ -245,19 +257,19 @@ async fn run_yara(
         ToolResult::Failed(e) => return Err(format!("yara: {e}")),
     };
     let (code, stdout, stderr) = out;
-    match code {
-        0 => Ok(Some(EngineResult {
-            engine: "yara",
-            verdict: "malicious",
-            signature: parse_yara_rules(&stdout),
-        })),
-        1 => Ok(Some(EngineResult {
-            engine: "yara",
-            verdict: "clean",
-            signature: String::new(),
-        })),
-        other => Err(format!("yara: 退出码 {other}{}", stderr_note(&stderr))),
+    if code != 0 {
+        return Err(format!("yara: 退出码 {code}{}", stderr_note(&stderr)));
     }
+    let signature = parse_yara_rules(&stdout);
+    Ok(Some(EngineResult {
+        engine: "yara",
+        verdict: if signature.is_empty() {
+            "clean"
+        } else {
+            "malicious"
+        },
+        signature,
+    }))
 }
 
 /// 解析 ClamAV stdout：找 `... FOUND` 行，取最后一个冒号后的文本、去掉尾部 ` FOUND`
@@ -513,7 +525,7 @@ exit 0"#,
         let dir = temp_dir("clean");
         let (file, _) = sample_file(&dir);
         let clam = fake_scanner(&dir, "clamdscan", "exit 0");
-        let yara = fake_scanner(&dir, "yara", "exit 1");
+        let yara = fake_scanner(&dir, "yara", "exit 0");
         let rules = dir.join("rules.yar");
         fs::write(&rules, "rule X { condition: false }").unwrap();
         let cfg = ScanConfig {
@@ -526,6 +538,50 @@ exit 0"#,
         let v = report(&outcome);
         assert_eq!(v["verdict"], "clean");
         assert_eq!(v["engines"].as_array().unwrap().len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 用真实 yara 核对退出码与规则文件传法；本机没装就跳过，CI 装了
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn real_yara_verdicts() {
+        if std::process::Command::new("yara")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("未安装 yara，跳过");
+            return;
+        }
+        let dir = temp_dir("real-yara");
+        let rules = dir.join("rules");
+        fs::create_dir_all(&rules).unwrap();
+        let rule = r#"rule Evil { strings: $a = "EVILMARK" condition: $a }"#;
+        fs::write(rules.join("a.yar"), rule).unwrap();
+        fs::write(rules.join("b.yara"), rule).unwrap();
+        let (evil, clean) = (dir.join("evil"), dir.join("clean"));
+        fs::write(&evil, b"xxEVILMARKxx").unwrap();
+        fs::write(&clean, b"hello").unwrap();
+        let scan = async |rules: &Path, file: &Path| {
+            let files = yara_rule_files(rules);
+            run_yara(
+                "yara",
+                &files,
+                file.to_str().unwrap(),
+                Duration::from_secs(20),
+            )
+            .await
+        };
+        for source in [rules.clone(), rules.join("a.yar")] {
+            let hit = scan(&source, &evil).await.unwrap().unwrap();
+            assert_eq!((hit.verdict, hit.signature.as_str()), ("malicious", "Evil"));
+            let miss = scan(&source, &clean).await.unwrap().unwrap();
+            assert_eq!((miss.verdict, miss.signature.as_str()), ("clean", ""));
+        }
+        // 规则编译失败、文件读不了都报错，不能当成干净
+        assert!(scan(&rules, &dir.join("missing")).await.is_err());
+        fs::write(rules.join("c.yar"), "rule Bad { condition: $nope }").unwrap();
+        assert!(scan(&rules, &clean).await.is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

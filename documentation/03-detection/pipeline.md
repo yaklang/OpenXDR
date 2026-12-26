@@ -46,7 +46,7 @@
 4. **检测**：Sigma 基础规则（+ 控制台自定义 Overlay）求值，再与情报命中合并成统一的 `intel.Hit` 序列（`server/internal/ingest/processor.go:305-338`）。
 5. **抑制**：命中被抑制规则时直接 `continue`，不进入告警去重（`server/internal/ingest/processor.go:358-361`）。
 6. **告警与去重**：`upsertAlert` 按指纹在事务内串行，窗口内累加 `count`/`last_ts`，窗口外新建 `alerts` 行并更新 `alert_dedup_state`（`server/internal/ingest/processor.go:434-513`）。
-7. **异步循环**：关联、研判、通知、行为基线、清理、审计与自动结案各自以 `cluster.RunLeader` 单活运行（`server/main.go:607-706`、`server/main.go:350-357` 等）。
+7. **异步循环**：关联、研判、通知、行为基线、清理、审计与自动结案各自以 `cluster.RunLeader` 单活运行（`server/main.go:607-703`、`server/main.go:350-357` 等）。
 
 ## 各接入路径差异
 
@@ -84,8 +84,8 @@
 
 - `ClassApplicationActivity = 100001`（`server/internal/syslog/server.go:27`）；UDP+TCP 同收，RFC5424 与 RFC3164 按 PRI 后是否 `1 ` 区分（`server/internal/syslog/parse.go:37-57`）；缺失字段留空不猜，RFC3164 年份按当前年补、超前 24 小时回退去年（`server/internal/syslog/parse.go:86-101`）。
 - 正文经 `redact.String` 脱敏后构造 OCSF 事件体；`withAuditFields` 解析 auditd 的独立 SYSCALL/CONFIG_CHANGE 记录，`withAuthSource` 归一 SSH 日志来源，保留认证/审计证据（`server/internal/syslog/server.go:232-245`）。
-- 归属优先级（`server/internal/syslog/server.go:310-331`）：源 IP 是资产且不是受信转发器 → 归源 IP；否则按报文 hostname 匹配；两者都对不上留空并计 `unassigned`。`SYSLOG_TRUSTED_RELAYS` 为逗号分隔 IP/CIDR，单个 IP 按 /32 或 /128（`server/internal/syslog/server.go:338-361`）；配置无效直接启动失败（`server/main.go:1280-1284`）。
-- 未配 `SYSLOG_ADDR` 时不监听（`server/main.go:1285-1291`）；状态经 `GET /api/ingestion/syslog` 暴露（`server/main.go:393`）。
+- 归属优先级（`server/internal/syslog/server.go:310-331`）：源 IP 是资产且不是受信转发器 → 归源 IP；否则按报文 hostname 匹配；两者都对不上留空并计 `unassigned`。`SYSLOG_TRUSTED_RELAYS` 为逗号分隔 IP/CIDR，单个 IP 按 /32 或 /128（`server/internal/syslog/server.go:338-361`）；配置无效直接启动失败（`server/main.go:1277-1281`）。
+- 未配 `SYSLOG_ADDR` 时不监听（`server/main.go:1282-1288`）；状态经 `GET /api/ingestion/syslog` 暴露（`server/main.go:393`）。
 
 ### Suricata EVE 接入
 
@@ -115,8 +115,8 @@
 
 ### Authentik 登录事件
 
-- 需 `AUTHENTIK_URL`（https）与 `AUTHENTIK_RESPONSE_TOKEN`，并指定 `AUTHENTIK_ASSET`；总线为 nil 时跳过（`server/main.go:1214-1222`、`server/main.go:1197-1203`）。单机直连模式 `NewDirect` 也返回非 nil 总线，因此直连下同样轮询并直接发布。
-- `envelope` 把 Authentik 事件映射为 `ClassUID=3002`、`Source="authentik"`，ID 为 `StableID("authentik", ev.PK)`（`server/internal/authentik/events.go:228-261`）。单活循环 `authentik-events` 定时拉取（`server/main.go:1224`）。
+- 需 `AUTHENTIK_URL`（https）与 `AUTHENTIK_RESPONSE_TOKEN`，并指定 `AUTHENTIK_ASSET`；总线为 nil 时跳过（`server/main.go:1211-1219`、`server/main.go:1194-1200`）。单机直连模式 `NewDirect` 也返回非 nil 总线，因此直连下同样轮询并直接发布。
+- `envelope` 把 Authentik 事件映射为 `ClassUID=3002`、`Source="authentik"`，ID 为 `StableID("authentik", ev.PK)`（`server/internal/authentik/events.go:228-261`）。单活循环 `authentik-events` 定时拉取（`server/main.go:1221`）。
 
 ### events.Publish 与信封
 
@@ -128,7 +128,7 @@
 
 ### JetStream 与直连
 
-- `NATS_URL` 为空时使用 `eventbus.NewDirect` 单机直连（`server/main.go:1170-1177`）；配置后建 JetStream stream `OPENXDR_EVENTS`（WorkQueuePolicy、FileStorage、`DiscardNew`），按 `QUEUE_SHARDS` 建队列消费者 `ingest-<shard>`（`server/internal/eventbus/bus.go:24-33`、`server/internal/eventbus/bus.go:146-181`）。
+- `NATS_URL` 为空时使用 `eventbus.NewDirect` 单机直连（`server/main.go:1167-1174`）；配置后建 JetStream stream `OPENXDR_EVENTS`（WorkQueuePolicy、FileStorage、`DiscardNew`），按 `QUEUE_SHARDS` 建队列消费者 `ingest-<shard>`（`server/internal/eventbus/bus.go:24-33`、`server/internal/eventbus/bus.go:146-181`）。
 - 参数约束：`QUEUE_BATCH_SIZE` 1..64，`QUEUE_SHARDS` 1..256，`QUEUE_REPLICAS` 1..5，`QUEUE_MAX_BYTES_GB` > 0，`QUEUE_MAX_AGE_HOURS` 必须为 0（已确认未处理事件不能按时间过期）；分片数与既有 stream 描述不一致、或试图在线缩小容量时拒绝启动（`server/internal/eventbus/bus.go:115-173`）。
 - 分片映射为 FNV-32a 取模（`server/internal/eventbus/bus.go:523-527`）；消费者 `MaxAckPending(1)`，每分片串行处理（`server/internal/eventbus/bus.go:188-213`）。消费者上下文 30 秒超时（`server/internal/eventbus/bus.go:236`）。
 - 通用连接器事件不进分片，单独走主题 `openxdr.events.connector` 与消费者 `ingest-connector`，全集群串行（`server/internal/eventbus/bus.go:507-521`）。批处理超时后按原顺序逐条重做，每条有独立的 30 秒时限。单条超时或数据库故障仍按整批重投，不设投递次数上限（`server/internal/eventbus/bus.go:230-252`、`server/internal/eventbus/bus.go:278-298`）。
@@ -142,7 +142,7 @@
 
 ### 幂等、毒消息与重试
 
-- **幂等**：`events` 主键（分区表为 `(id, ts)`）由稳定 ID 保证；`INSERT ... ON CONFLICT DO NOTHING` 命中即跳过后续检测（`server/internal/ingest/processor.go:255-267`）。冷归档切走分区后，`EVENT_ARCHIVE_DEDUP=1` 启用 `archivedBefore` 先查后插判重（`server/internal/ingest/processor.go:231-253`、`server/main.go:1149-1169`），详见 [冷归档](../07-platform/archive.md)。
+- **幂等**：`events` 主键（分区表为 `(id, ts)`）由稳定 ID 保证；`INSERT ... ON CONFLICT DO NOTHING` 命中即跳过后续检测（`server/internal/ingest/processor.go:255-267`）。冷归档切走分区后，`EVENT_ARCHIVE_DEDUP=1` 启用 `archivedBefore` 先查后插判重（`server/internal/ingest/processor.go:231-253`、`server/main.go:1146-1166`），详见 [冷归档](../07-platform/archive.md)。
 - **毒消息**：`ingest.ErrInvalid` 和 SQLSTATE 22 类（如 jsonb 拒收 NUL 的 22P05）视为数据本身非法；整批失败时 `dropPoison` 逐条重做，好的照常入库、坏的丢弃并记 `poison` 指标，避免无限 Nak 卡死 `MaxAckPending(1)` 的分片（`server/internal/eventbus/bus.go:269-298`）。sensor 在入队前清洗 NUL 与凭据，StableID 也基于清洗后的 raw（`server/internal/grpcsvc/sensor.go:123-131`）；agent 的 `Raw` 经 `sanitizeRawJSON` 清洗，但 StableID 用清洗前的 raw（`server/internal/grpcsvc/agent.go:330-338`）；syslog 只对 `Content` 做凭据脱敏，StableID 基于脱敏后的 `Content`（`server/internal/syslog/server.go:232-260`）。
 - **重试**：`natsretry.Default` 为首次 100ms、上限 1s、总预算 5s（`server/internal/natsretry/retry.go:17`）；只重试能证明「流未收下」的错误（无响应、raft not leader、集群非 leader 10009），超时等不确定错误交来源重投（`server/internal/eventbus/bus.go:312-408`、`server/internal/natsretry/retry.go:21`）。消费失败按 `NakWithDelay(1s)` 重投（`server/internal/eventbus/bus.go:247-250`）。详见 [队列与集群](../07-platform/cluster.md)。
 - **关闭**：`Close` 排空订阅与 NATS，最多等待 10 秒，避免 DB 先于消费者关闭（`server/internal/eventbus/bus.go:424-437`）。
@@ -159,7 +159,7 @@
 - 情报：`intel.Detections(baseHits, iocs)` 把 Sigma 命中（`Hit{RuleID, Severity}`）与情报命中合并为有序命中序列（`server/internal/ingest/processor.go:330-335`、`server/internal/intel/store.go:27-38`）。情报命中的规则 ID 为 `intel:<kind>:<value>`（kind 为 `ip` / `domain` / `hash` / `fuzzy`）（`server/internal/intel/store.go:216`）；`sigma.TitleOf` 对无规则文件的情报 ID 生成可读标题（`server/internal/sigma/engine.go:798-816`）。 落在情报白名单（IP 网段、域名及其子域、精确哈希或 TLSH 模糊哈希，`server/internal/intel/store.go:314`）里的值撞上情报不出命中，只累加白名单条目的计数，见 [部署与使用手册](../deployment.md#33-内置-ioc-与订阅源)。
 - Suricata 与连接器派生的 `external *intel.Hit` 直接追加到命中序列（`server/internal/ingest/processor.go:336-338`）。
 - 连接器事件只做单事件检测。情报命中按级别降序、规则 ID 升序取前 8，提交后记录超限日志，按省略的命中数累计 `openxdr_pipeline_failures_total{stage="connector_intel_truncated"}`（`server/internal/ingest/processor.go:180-191`、`server/internal/ingest/connector.go:20-28`）。求值前删掉 `unmapped`（`server/internal/ingest/processor.go:300`），不写时序候选（`server/internal/ingest/processor.go:315-325`），不认平台指令与已知自动化标记（`server/internal/ingest/processor.go:339-351`），也不进爆破得手与横向喷洒（`server/internal/ingest/processor.go:373-375`）。
-- 自定义规则：`startCustomRules` 构造 `sigma.Overlay{Base: base}` 与 `customrule.Loader`，读库失败先只用规则目录，按 `RULES_RELOAD_SECONDS` 周期热加载（`server/main.go:1004-1013`）。详见 [Sigma 规则引擎](sigma.md)。
+- 自定义规则：`startCustomRules` 构造 `sigma.Overlay{Base: base}` 与 `customrule.Loader`，读库失败先只用规则目录，按 `RULES_RELOAD_SECONDS` 周期热加载（`server/main.go:1001-1010`）。详见 [Sigma 规则引擎](sigma.md)。
 
 ### 合成检测与时序告警
 
@@ -233,7 +233,7 @@
 - 平台指令优先于已知自动化：只有 `from.command == nil` 且来源为 `agent` 时才判定自动化（`server/internal/ingest/processor.go:344-350`）。
 - `Watch(ruleID, rules)`：情报命中、`syntheticWatch` 列名合成规则、规则库中标为高危战术/技术的规则仍进关联与研判；低中级（severity 1–3）且仅常规低危技术的规则不算高危；查不到的规则按「拿不准就放过」算高危（`server/internal/automation/automation.go:152-215`）。`KnownCritical` 只认确知高危（`server/internal/automation/automation.go:159-164`）。
 - 告警写 `automation_id`、`automation_watch`，指纹附 `|auto:<id>`；`Counted()` 谓词用于筛选进关联与态势统计的告警（`server/internal/automation/automation.go:217-220`、`server/internal/ingest/processor.go:551-554`）。
-- 后台 `Auto.Run` 单活循环按登录规律与告警结论自动识别、续期、停用；`MaxDays = 365` 为有效期上限（`server/internal/automation/automation.go:233-234`、`server/main.go:1111-1137`）。配置默认值见 `automation.DefaultConfig()`，取值范围由运行参数注册表校验（有效期 1–365，其余从 1 起，环境变量越界拒绝启动），`MinDays > WindowDays` 时按 `WindowDays` 算（`server/main.go:1123`）。详见 [行为基线检测](behavior.md)。
+- 后台 `Auto.Run` 单活循环按登录规律与告警结论自动识别、续期、停用；`MaxDays = 365` 为有效期上限（`server/internal/automation/automation.go:233-234`、`server/main.go:1108-1134`）。配置默认值见 `automation.DefaultConfig()`，取值范围由运行参数注册表校验（有效期 1–365，其余从 1 起，环境变量越界拒绝启动），`MinDays > WindowDays` 时按 `WindowDays` 算（`server/main.go:1120`）。详见 [行为基线检测](behavior.md)。
 
 ## 容器健康检查
 
@@ -261,14 +261,14 @@
 ```
 
 - 状态语义见 `server/ent/schema/incident.go:15-17`：`open` 无可用结论（新建、分析师重开）→ `triaged`；`closed` / `authorized` / `false_positive` 为终态。
-- 关联引擎新建 incident 时默认 `open`（`server/internal/correlate/engine.go:253-256`）；窗口只并入未结案的 `open`/`triaged` incident（`server/internal/correlate/window.go:117`）。
+- 关联引擎新建 incident 时默认 `open`（`server/internal/correlate/engine.go:261-264`）；窗口只并入未结案的 `open`/`triaged` incident（`server/internal/correlate/window.go:117`）。
 - `resolution_source` 取值：空=人工填写；`ai_verdict`=采纳 AI 研判理由；`ai_proposal`=原样采纳 AI 结案建议；自动复核结案记 `ai_review`（`server/ent/schema/incident.go:37-39`、`server/internal/closurereview/review.go:874-886`）；另有 `suppression`（`server/internal/suppressclose/close.go:35`）、`attempt_verified`（`server/internal/attemptoutcome/rules.go:25`）、`asset_retired`（`server/internal/assetretire/retire.go:47`）、`external_integration`（`server/internal/integration/tickets.go:275`）、`ops_session`（`server/internal/closurereview/ops.go:36`）。
-- `closed` 且 `resolution_source=ai_review` 的已遏制结案，出现新证据时可由 `contained_evidence` 重开为 `open` 并清空结案字段（`server/internal/closurereview/contained_evidence.go:263-280`）；`closed` 且 `resolution_source=attempt_verified` 的认证未得手结案，出现同源新告警时由 `attemptoutcome` 重开为 `open` 并记 `evidence_at`/`urgent_at`（`server/internal/attemptoutcome/closer.go:949-991`）。
+- `closed` 且 `resolution_source=ai_review` 的已遏制结案，出现新证据时可由 `contained_evidence` 重开为 `open` 并清空结案字段（`server/internal/closurereview/contained_evidence.go:263-280`）；`closed` 且 `resolution_source=attempt_verified` 的认证未得手结案，出现同源新告警时由 `attemptoutcome` 重开为 `open` 并记 `evidence_at`/`urgent_at`（`server/internal/attemptoutcome/closer.go:941-983`）。
 
 ### 重研判与 urgent
 
 - 统一口径在 `server/internal/review/retriage.go`：`Retriage()` 谓词为 `status=triaged` 且 `evidence_at > triaged_at`；`Urgent()` 为 `status=triaged` 且 `urgent_at > triaged_at`（`server/internal/review/retriage.go:28-44`）。
-- 关联引擎对升级类证据（级别高于 incident 已有最高级别，或该 incident 首次出现的高危例外规则）记 `urgent_at`；普通新证据只记 `evidence_at`（`server/internal/correlate/engine.go:268-316`）。
+- 关联引擎对升级类证据（级别高于 incident 已有最高级别，或该 incident 首次出现的高危例外规则）记 `urgent_at`；普通新证据只记 `evidence_at`（`server/internal/correlate/engine.go:276-324`）。
 - 研判队列：`urgent` 不等冷却、排最前；普通 `Retriage` 需距上次研判满 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 30 分钟）；至少留 `retriageSlots=1` 个名额给重研判；只含连接器告警的事件另占至多 1 个名额，受 `CONNECTOR_TRIAGE_PER_HOUR` 限额（`server/internal/triage/engine.go:172-174`、`server/internal/triage/engine.go:230-288`）。详见 [AI 研判](triage.md)。
 
 ### ManualLock 与人工接管
@@ -289,30 +289,30 @@
 |---|---|---|---|
 | `correlate` | 10s | 告警关联成 incident，写 evidence_at/urgent_at | `server/main.go:617` |
 | `triage` | 30s | 两阶段 AI 研判、重研判与失败退避 | `server/main.go:357` |
-| `notify` | 30s | Webhook 通知，等研判结论上限 | `server/main.go:1088` |
+| `notify` | 30s | Webhook 通知，等研判结论上限 | `server/main.go:1085` |
 | `ueba` | 30s | 首次出现检测（先学习后告警） | `server/main.go:630` |
 | `beacon` | 300s | 外联心跳检测 | `server/main.go:645` |
 | `janitor` | 60m | 原始事件保留期清理、低危良性自动结案辅助、AI 会话目录清理 | `server/main.go:653`、`server/main.go:659` |
 | `event-partitions` | 1h | events 按天分区预建与退役 | `server/main.go:666` |
 | `fp-stats` | 6h | 误报统计与抑制草案生成 | `server/main.go:669` |
-| `suppression-review` | 单活循环 | AI 审计员评审抑制草案 | `server/main.go:713` |
+| `suppression-review` | 单活循环 | AI 审计员评审抑制草案 | `server/main.go:710` |
 | `suppression-retro-close` | 10m | 抑制生效后回溯结案 | `server/main.go:684` |
 | `closure-review` | 单活循环 | 良性/已遏制自动结案独立复核 | `server/main.go:350` |
-| `attempt-outcome` | 120s | 认证失败族未得手确定性核验与结案 | `server/main.go:698` |
+| `attempt-outcome` | 120s | 认证失败族未得手确定性核验与结案 | `server/main.go:695` |
 | `asset-retire-close` | 1m | 退役资产未结事件兜底结案 | `server/main.go:692` |
-| `liveness` | 1m | agent 静默/丢事件告警 | `server/main.go:1105` |
-| `automation` | 300s | 已知自动化自动识别、续期、停用 | `server/main.go:1142` |
+| `liveness` | 1m | agent 静默/丢事件告警 | `server/main.go:1102` |
+| `automation` | 300s | 已知自动化自动识别、续期、停用 | `server/main.go:1139` |
 | `selfwatch` | 1m | 平台控制面与核心节点 agent 监控 | `server/main.go:266` |
-| `containment` | 5s | 自主响应（需 `RESPONSE_ENABLED=true`） | `server/main.go:1058` |
-| `auditchain` | 5s | 审计链封存（需签名私钥） | `server/main.go:992` |
+| `containment` | 5s | 自主响应（需 `RESPONSE_ENABLED=true`） | `server/main.go:1055` |
+| `auditchain` | 5s | 审计链封存（需签名私钥） | `server/main.go:989` |
 | `intel-feeds` | 6h | 情报订阅拉取 | `server/main.go:601` |
 | `temporal-candidates` | 5m | 过期时序候选清理 | `server/main.go:206` |
 
-其他单活：`identity-directories`、`identity-maintenance`、`identity-graph`（`server/main.go:577-586`）、`assetmap`、`ipinfo`（`server/main.go:950`、`server/main.go:963`）、`authentik-events`（`server/main.go:1224`）、`change-records`（`server/main.go:456`）、`questions-renewal`（`server/main.go:356`）、`standing-rules`（`server/main.go:373`）、`feishu-approval`（`server/main.go:372`）、`maintenance`（`server/main.go:1264`）、`schedule`（`server/main.go:1436`）、`vuln-sync`（`server/main.go:1541`）、`command-verification`（仅 `RESPONSE_ENABLED` 未启用时，每 30s 跑 `response.RunAutoVerification`，`server/main.go:1026-1030`）。
+其他单活：`identity-directories`、`identity-maintenance`、`identity-graph`（`server/main.go:577-586`）、`assetmap`、`ipinfo`（`server/main.go:947`、`server/main.go:960`）、`authentik-events`（`server/main.go:1221`）、`change-records`（`server/main.go:456`）、`questions-renewal`（`server/main.go:356`）、`standing-rules`（`server/main.go:373`）、`feishu-approval`（`server/main.go:372`）、`maintenance`（`server/main.go:1261`）、`schedule`（`server/main.go:1433`）、`vuln-sync`（`server/main.go:1538`）、`command-verification`（仅 `RESPONSE_ENABLED` 未启用时，每 30s 跑 `response.RunAutoVerification`，`server/main.go:1023-1027`）。
 
 ## server 环境变量全清单（server/main.go）
 
-以下以 `server/main.go` 的 `getenv`/`getenvInt`/`parseAIEnvInt` 及各包 `os.Getenv` 实际读取为准；标 ★ 的行是运行参数注册表（`server/internal/runparam/registry.go:52`）里的项，控制台「系统设置 → 运行参数」可改，环境变量设了即锁定（见 [deployment.md](../deployment.md#运行参数控制台可改)）。`getenv(key, def)` 空值取默认（`server/main.go:1711-1716`）；`getenvInt` 解析失败取默认（`server/main.go:1718-1723`）；`parseAIEnvInt` 格式错误或越界直接退出启动（`server/main.go:869-891`）。
+以下以 `server/main.go` 的 `getenv`/`getenvInt`/`parseAIEnvInt` 及各包 `os.Getenv` 实际读取为准；标 ★ 的行是运行参数注册表（`server/internal/runparam/registry.go:52`）里的项，控制台「系统设置 → 运行参数」可改，环境变量设了即锁定（见 [deployment.md](../deployment.md#运行参数控制台可改)）。`getenv(key, def)` 空值取默认（`server/main.go:1708-1713`）；`getenvInt` 解析失败取默认（`server/main.go:1715-1720`）；`parseAIEnvInt` 格式错误或越界直接退出启动（`server/main.go:866-888`）。
 
 ### 数据库、队列与日志
 
@@ -322,14 +322,14 @@
 | `DB_MAX_OPEN_CONNS` | `leaderLeases(35) + QUEUE_SHARDS(32) + 32 = 99`（实际按租约与分片计算） | 连接池上限（`server/main.go:503`） |
 | `DB_MAX_IDLE_CONNS` | `40` | 空闲连接上限，不大于 maxOpen（`server/main.go:504-507`） |
 | `DB_CONN_MAX_LIFETIME` | `30m` | 连接最长存活，非法值回退默认（`server/main.go:510`） |
-| `NATS_URL` | 空（单机直连） | NATS 集群地址，配置后启用 JetStream（`server/main.go:1173-1177`） |
-| `QUEUE_SHARDS` | `32` | 分片数 1..256（`server/main.go:1179`） |
-| `QUEUE_REPLICAS` | `1` | stream 副本数 1..5（`server/main.go:1179`） |
-| `QUEUE_MAX_BYTES_GB` | `20` | 流容量上限（`server/main.go:1180`） |
-| `QUEUE_MAX_AGE_HOURS` | `0` | 必须为 0（`server/main.go:1181`） |
-| `QUEUE_BATCH_SIZE` | `1` | 批大小 1..64（`server/main.go:1181`） |
-| `LOG_LEVEL` | `info` | `debug`/`warn`/`error`（`server/main.go:1666-1673`） |
-| `LOG_FORMAT` | `text` | `json` 输出 JSON 日志（`server/main.go:1675-1679`） |
+| `NATS_URL` | 空（单机直连） | NATS 集群地址，配置后启用 JetStream（`server/main.go:1170-1174`） |
+| `QUEUE_SHARDS` | `32` | 分片数 1..256（`server/main.go:1176`） |
+| `QUEUE_REPLICAS` | `1` | stream 副本数 1..5（`server/main.go:1176`） |
+| `QUEUE_MAX_BYTES_GB` | `20` | 流容量上限（`server/main.go:1177`） |
+| `QUEUE_MAX_AGE_HOURS` | `0` | 必须为 0（`server/main.go:1178`） |
+| `QUEUE_BATCH_SIZE` | `1` | 批大小 1..64（`server/main.go:1178`） |
+| `LOG_LEVEL` | `info` | `debug`/`warn`/`error`（`server/main.go:1663-1670`） |
+| `LOG_FORMAT` | `text` | `json` 输出 JSON 日志（`server/main.go:1672-1676`） |
 | `DISPLAY_TZ` | `Asia/Shanghai` | AI 展示时区，证据仍为 UTC（`server/main.go:139`） |
 
 ### HTTP、gRPC、TLS 与接入
@@ -337,18 +337,18 @@
 | 变量 | 默认值 | 用途 |
 |---|---|---|
 | `HTTP_ADDR` | `:8080` | REST 监听（`server/main.go:291`） |
-| `GRPC_ADDR` | `:8081` | agent/sensor gRPC 监听（`server/main.go:1297`） |
+| `GRPC_ADDR` | `:8081` | agent/sensor gRPC 监听（`server/main.go:1294`） |
 | `TLS_CA_FILE` / `TLS_CERT_FILE` / `TLS_KEY_FILE` | 空 | gRPC mTLS，三者须同配；全空为明文（`server/internal/grpcsvc/tls.go:17-19`） |
 | `TLS_CA_KEY_FILE` | 空 | 签发主机证书用的 CA 私钥（`server/internal/enroll/enroll.go:89`） |
 | `TRUSTED_PROXIES` | 空 | 反代可信地址，用于还原客户端 IP；非法则退出（`server/main.go:476-480`） |
 | `TRUSTED_ORIGINS` | 空 | CSRF 允许的源（`server/internal/auth/csrf.go:16`） |
-| `SYSLOG_ADDR` | 空（不启用） | syslog UDP+TCP 监听（`server/main.go:1287`） |
-| `SYSLOG_TRUSTED_RELAYS` | 空 | 受信转发器 IP/CIDR，逗号分隔；非法则退出（`server/main.go:1280-1284`） |
-| `AGENT_SILENT_MINUTES` | `10` | agent 静默判定分钟数（`server/main.go:1102`） |
-| `COLLECTOR_DROP_ALERT` | `1000` | 采集端丢事件告警阈值（`server/main.go:1104`） |
-| `AGENT_DIST_DIR` | 空 | agent 安装包目录（`server/main.go:1314`） |
-| `AGENT_AUTO_UPGRADE` | 默认开启（`"false"` 关闭） | 自动升级开关（`server/main.go:1315`） |
-| `ENROLL_PUBLIC_URL` / `ENROLL_GRPC_URL` / `ENROLL_SSH_ENABLED` | 空 / 空 / `false` | 主机在线接入与 SSH 纳管（`server/main.go:1528`、`server/internal/enroll/enroll.go:88`） |
+| `SYSLOG_ADDR` | 空（不启用） | syslog UDP+TCP 监听（`server/main.go:1284`） |
+| `SYSLOG_TRUSTED_RELAYS` | 空 | 受信转发器 IP/CIDR，逗号分隔；非法则退出（`server/main.go:1277-1281`） |
+| `AGENT_SILENT_MINUTES` | `10` | agent 静默判定分钟数（`server/main.go:1099`） |
+| `COLLECTOR_DROP_ALERT` | `1000` | 采集端丢事件告警阈值（`server/main.go:1101`） |
+| `AGENT_DIST_DIR` | 空 | agent 安装包目录（`server/main.go:1311`） |
+| `AGENT_AUTO_UPGRADE` | 默认开启（`"false"` 关闭） | 自动升级开关（`server/main.go:1312`） |
+| `ENROLL_PUBLIC_URL` / `ENROLL_GRPC_URL` / `ENROLL_SSH_ENABLED` | 空 / 空 / `false` | 主机在线接入与 SSH 纳管（`server/main.go:1525`、`server/internal/enroll/enroll.go:88`） |
 
 ### 规则、检测与抑制
 
@@ -368,13 +368,13 @@
 | `FP_SUPPRESS_COOLDOWN_DAYS` | `30` | 被拒后冷却期（`server/main.go:678`） |
 | `FP_SUPPRESS_INTERVAL_HOURS` | `6` | 误报统计周期（`server/main.go:679`） |
 | `SUPPRESSION_RETRO_CLOSE_MINUTES` | `10`（0 关闭） | 抑制回溯结案周期（`server/main.go:685`） |
-| `EVENT_ARCHIVE_DEDUP` | 空（`1` 开启） | 冷归档重传判重（`server/main.go:1153`） |
-| `EVENT_ARCHIVE_READ` | 空（`1` 开启） | 冷归档读接口开关（`server/main.go:1473`） |
+| `EVENT_ARCHIVE_DEDUP` | 空（`1` 开启） | 冷归档重传判重（`server/main.go:1150`） |
+| `EVENT_ARCHIVE_READ` | 空（`1` 开启） | 冷归档读接口开关（`server/main.go:1470`） |
 | `RETENTION_DAYS` | `30`（0 不清） | 原始事件保留期（`server/main.go:655`） |
 | `RETENTION_INTERVAL_MINUTES` | `60` | 保留期清理周期（`server/main.go:650`） |
 | `TEMPORAL_GAP_RETENTION_DAYS` | `30` | 时序缺口保留期（`server/main.go:655`） |
-| `ATTEMPT_QUIET_HOURS` | `6`（0 关闭） | 认证未得手结案静默期（`server/main.go:699`） |
-| `ATTEMPT_CHECK_SECONDS` | `120` | 认证结果核验周期（`server/main.go:697`） |
+| `ATTEMPT_QUIET_HOURS` | `6`（0 关闭） | 认证未得手结案静默期（`server/main.go:696`） |
+| `ATTEMPT_CHECK_SECONDS` | `120` | 认证结果核验周期（`server/main.go:694`） |
 | `AUTO_CLOSE_BENIGN_DAYS` | `7`（0 关闭） | 良性事件到期复核天数（`server/main.go:344`） |
 
 ### 关联、行为基线与通知
@@ -392,101 +392,101 @@
 | `BEACON_LEARNING_DAYS` | `7` | 外联心跳学习期（`server/main.go:641`） |
 | `BEACON_WINDOW_HOURS` | `12` | 规律判定窗口（`server/main.go:642`） |
 | `BEACON_INTERVAL_SECONDS` | `300` | 外联心跳批次周期（`server/main.go:643`） |
-| ★ `AUTOMATION_AUTO_ENABLED` | `true`（`"false"` 关闭） | 已知自动化自动识别总开关（`server/main.go:1116`） |
-| ★ `AUTOMATION_AUTO_WINDOW_DAYS` / `_MIN_DAYS` / `_MIN_LOGINS` / `_AI_BENIGN` / `_TTL_DAYS` | 取 `automation.DefaultConfig()` | 自动识别参数，控制台「运行参数」可改；从 1 起，TTL 上限 365（`server/main.go:1114-1125`） |
-| `AUTOMATION_AUTO_INTERVAL_SECONDS` | `300` | 自动识别周期（`server/main.go:1127`） |
-| `WEBHOOK_URL` | 空（不启用） | 通知地址（`server/main.go:1065`） |
-| `WEBHOOK_FORMAT` | `generic` | `generic` / `dingtalk` / `feishu` / `wecom`（`server/main.go:1066`） |
-| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀（`server/main.go:1067`） |
-| `WEBHOOK_MIN_SEVERITY` | `0`（全推） | 通知最低严重度（`server/main.go:1068`） |
-| `WEBHOOK_INTERVAL_SECONDS` | `30` | 通知扫描周期（`server/main.go:1074`） |
-| ★ `NOTIFY_TRIAGE_WAIT_MINUTES` | `max(30, 2*AI_TIMEOUT_SECONDS/60)` | 通知等研判结论上限（`server/main.go:908-1081`） |
-| ★ `AI_USAGE_SPIKE_MULTIPLE` / `AI_USAGE_SPIKE_MIN_TOKENS` | `3` / `50000000` | AI 用量突增提醒的倍数与绝对下限（`server/main.go:1090`） |
+| ★ `AUTOMATION_AUTO_ENABLED` | `true`（`"false"` 关闭） | 已知自动化自动识别总开关（`server/main.go:1113`） |
+| ★ `AUTOMATION_AUTO_WINDOW_DAYS` / `_MIN_DAYS` / `_MIN_LOGINS` / `_AI_BENIGN` / `_TTL_DAYS` | 取 `automation.DefaultConfig()` | 自动识别参数，控制台「运行参数」可改；从 1 起，TTL 上限 365（`server/main.go:1111-1122`） |
+| `AUTOMATION_AUTO_INTERVAL_SECONDS` | `300` | 自动识别周期（`server/main.go:1124`） |
+| `WEBHOOK_URL` | 空（不启用） | 通知地址（`server/main.go:1062`） |
+| `WEBHOOK_FORMAT` | `generic` | `generic` / `dingtalk` / `feishu` / `wecom`（`server/main.go:1063`） |
+| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀（`server/main.go:1064`） |
+| `WEBHOOK_MIN_SEVERITY` | `0`（全推） | 通知最低严重度（`server/main.go:1065`） |
+| `WEBHOOK_INTERVAL_SECONDS` | `30` | 通知扫描周期（`server/main.go:1071`） |
+| ★ `NOTIFY_TRIAGE_WAIT_MINUTES` | `max(30, 2*AI_TIMEOUT_SECONDS/60)` | 通知等研判结论上限（`server/main.go:905-1078`） |
+| ★ `AI_USAGE_SPIKE_MULTIPLE` / `AI_USAGE_SPIKE_MIN_TOKENS` | `3` / `50000000` | AI 用量突增提醒的倍数与绝对下限（`server/main.go:1087`） |
 
 ### AI、研判与外部查询
 
 | 变量 | 默认值 | 用途 |
 |---|---|---|
-| `AI_BASE_URL` | `http://localhost:11434/v1` | OpenAI 兼容端点（`server/main.go:916`） |
-| `AI_PROTOCOL` / `AI_API_KEY` | 空 | 协议与 Bearer key（`server/main.go:916`） |
-| `AI_MODEL` / `PI_MODEL` / `AI_REASONING_EFFORT` | 空 | 研判模型、Pi 会话模型、推理强度（`server/main.go:917`） |
-| `AI_CONTEXT_WINDOW`（兼容 `PI_CONTEXT_WINDOW`） | `aiconf.DefaultContextWindow` | 上下文窗口，0 视为默认（`server/main.go:895-896`） |
-| `AI_MAX_OUTPUT_TOKENS`（兼容 `PI_MAX_OUTPUT_TOKENS`） | `aiconf.DefaultMaxOutputTokens` | 最大输出，低于下限夹紧（`server/main.go:897-903`） |
-| `AI_TIMEOUT_SECONDS` | `aiconf.DefaultRequestTimeoutSeconds` | 单次请求超时（`server/main.go:908-909`） |
-| `AI_MAX_RETRIES` | `aiconf.DefaultMaxRetries` | 请求重试次数（`server/main.go:910-911`） |
-| `AI_OUTPUT_LIMIT_FIELD` | `max_tokens` | 输出上限字段名（`server/main.go:811`） |
-| `AI_USE_ENV_PROXY` | 关闭（`true`/`1` 开启） | 是否读取环境代理（`server/main.go:812`） |
-| `AI_VISION_MODEL` | 空 | 文档导入视觉模型（`server/main.go:800`） |
-| `AI_INTERVAL_SECONDS` | `30` | 研判批次周期（`server/main.go:979`） |
-| `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` | 普通重研判冷却（`server/main.go:980`） |
-| `CONNECTOR_TRIAGE_PER_HOUR` | `30` | 只含连接器告警的事件每小时研判次数，0 不自动研判（`server/main.go:981`） |
-| `TRIAGE_COMPLETION_GATE` | `true` | 证据完整度门禁（`server/main.go:976`） |
-| `TRIAGE_ASYNC_ENRICHMENT` | `true` | 异步深度增强（`server/main.go:977`） |
-| `TRIAGE_ADVERSARIAL_CHECK` | `true` | 高影响结论对抗复核（`server/main.go:978`） |
-| `SOLARIS_DATA_DIR` | `./data/solaris` | 进程内 AI 会话目录（`server/main.go:799`） |
-| `NODE_ID` | 空（首次生成并持久化） | 会话节点标识，多节点路由与遥测用（`server/main.go:809`） |
+| `AI_BASE_URL` | `http://localhost:11434/v1` | OpenAI 兼容端点（`server/main.go:913`） |
+| `AI_PROTOCOL` / `AI_API_KEY` | 空 | 协议与 Bearer key（`server/main.go:913`） |
+| `AI_MODEL` / `PI_MODEL` / `AI_REASONING_EFFORT` | 空 | 研判模型、Pi 会话模型、推理强度（`server/main.go:914`） |
+| `AI_CONTEXT_WINDOW`（兼容 `PI_CONTEXT_WINDOW`） | `aiconf.DefaultContextWindow` | 上下文窗口，0 视为默认（`server/main.go:892-893`） |
+| `AI_MAX_OUTPUT_TOKENS`（兼容 `PI_MAX_OUTPUT_TOKENS`） | `aiconf.DefaultMaxOutputTokens` | 最大输出，低于下限夹紧（`server/main.go:894-900`） |
+| `AI_TIMEOUT_SECONDS` | `aiconf.DefaultRequestTimeoutSeconds` | 单次请求超时（`server/main.go:905-906`） |
+| `AI_MAX_RETRIES` | `aiconf.DefaultMaxRetries` | 请求重试次数（`server/main.go:907-908`） |
+| `AI_OUTPUT_LIMIT_FIELD` | `max_tokens` | 输出上限字段名（`server/main.go:808`） |
+| `AI_USE_ENV_PROXY` | 关闭（`true`/`1` 开启） | 是否读取环境代理（`server/main.go:809`） |
+| `AI_VISION_MODEL` | 空 | 文档导入视觉模型（`server/main.go:797`） |
+| `AI_INTERVAL_SECONDS` | `30` | 研判批次周期（`server/main.go:976`） |
+| `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` | 普通重研判冷却（`server/main.go:977`） |
+| `CONNECTOR_TRIAGE_PER_HOUR` | `30` | 只含连接器告警的事件每小时研判次数，0 不自动研判（`server/main.go:978`） |
+| `TRIAGE_COMPLETION_GATE` | `true` | 证据完整度门禁（`server/main.go:973`） |
+| `TRIAGE_ASYNC_ENRICHMENT` | `true` | 异步深度增强（`server/main.go:974`） |
+| `TRIAGE_ADVERSARIAL_CHECK` | `true` | 高影响结论对抗复核（`server/main.go:975`） |
+| `SOLARIS_DATA_DIR` | `./data/solaris` | 进程内 AI 会话目录（`server/main.go:796`） |
+| `NODE_ID` | 空（首次生成并持久化） | 会话节点标识，多节点路由与遥测用（`server/main.go:806`） |
 | `AI_TEMPLATE_NO_THINKING` | 空（`"true"` 开启） | 仅旧 LLM 路径（Solaris 运行时未配置时的回退、测试连接等）：对不认识的模型名关闭思考时同时下发 DeepSeek 与 GLM/Qwen 模板参数；Solaris 路径用 `AI_REASONING_EFFORT=none`（`server/internal/triage/llm.go:27-29`、`server/internal/triage/llm.go:243-245`） |
-| ★ `SOLARIS_SESSION_TTL_DAYS` | `14`（最小 1） | 已结束会话保留天数（`server/main.go:975`） |
+| ★ `SOLARIS_SESSION_TTL_DAYS` | `14`（最小 1） | 已结束会话保留天数（`server/main.go:972`） |
 | ★ `SOLARIS_SESSION_MAX_MB` | `2048` | 会话目录软上限（MiB）（`server/main.go:661`） |
-| `SCHEDULE_MAX_RUNNING` | `aiconf.DefaultTaskMaxRunning` | 定时任务并发上限（`server/main.go:912-913`） |
-| ★ `PI_TIMEOUT_SECONDS` | `14400` | 会话与定时任务超时（`server/main.go:1394`） |
-| ★ `PI_APPROVAL_TIMEOUT_SECONDS` | `600` | 命令审批等待超时（`server/main.go:1394`） |
-| ★ `PI_GROUP_DAILY_TOKENS` | `0` | 组每日 token 上限（`server/main.go:1399`） |
-| ★ `PI_MAX_TURNS` | `500` | 会话最大轮数（`server/main.go:1399`） |
-| `PI_HISTORY_FOLD_KB` | `64` | 旧会话历史回读折叠阈值（`server/main.go:1402`） |
-| `PI_QUERY_DATABASE_URLS` | 空 | 组 UUID → 只读 DSN 的 JSON（`server/main.go:1345-1350`） |
-| ★ `TASK_DELEGATION_MIN_ASSETS` | `10`（`0` 表示关闭） | 定时任务委派子巡检员的最少资产数（`server/main.go:1389-1393`） |
-| `THREATBOOK_API_KEY` / `VT_API_KEY` | 空 | 外部情报查询密钥（`server/main.go:920-921`） |
-| `VT_ALERT_MIN_ENGINES` | `3` | VT 告警最少引擎数（`server/main.go:921`） |
+| `SCHEDULE_MAX_RUNNING` | `aiconf.DefaultTaskMaxRunning` | 定时任务并发上限（`server/main.go:909-910`） |
+| ★ `PI_TIMEOUT_SECONDS` | `14400` | 会话与定时任务超时（`server/main.go:1391`） |
+| ★ `PI_APPROVAL_TIMEOUT_SECONDS` | `600` | 命令审批等待超时（`server/main.go:1391`） |
+| ★ `PI_GROUP_DAILY_TOKENS` | `0` | 组每日 token 上限（`server/main.go:1396`） |
+| ★ `PI_MAX_TURNS` | `500` | 会话最大轮数（`server/main.go:1396`） |
+| `PI_HISTORY_FOLD_KB` | `64` | 旧会话历史回读折叠阈值（`server/main.go:1399`） |
+| `PI_QUERY_DATABASE_URLS` | 空 | 组 UUID → 只读 DSN 的 JSON（`server/main.go:1342-1347`） |
+| ★ `TASK_DELEGATION_MIN_ASSETS` | `10`（`0` 表示关闭） | 定时任务委派子巡检员的最少资产数（`server/main.go:1386-1390`） |
+| `THREATBOOK_API_KEY` / `VT_API_KEY` | 空 | 外部情报查询密钥（`server/main.go:917-918`） |
+| `VT_ALERT_MIN_ENGINES` | `3` | VT 告警最少引擎数（`server/main.go:918`） |
 | ★ `THREATBOOK_PER_MINUTE` / `THREATBOOK_PER_DAY` | `5` / `100` | ThreatBook 查询限速（`server/main.go:384`） |
-| `IPINFO_PTR` | `true` | 公网地址反向解析（`server/main.go:921`） |
-| ★ `VT_PER_MINUTE` / `VT_PER_DAY` / `IPINFO_TTL_DAYS` | `4` / `500` / `7` | 地址背景补全限速与缓存 TTL；`VT_PER_MINUTE` / `VT_PER_DAY` 同时约束 `POST /api/intel/vt/lookup` 文件查询（`server/main.go:386-389`、`server/main.go:958`） |
+| `IPINFO_PTR` | `true` | 公网地址反向解析（`server/main.go:918`） |
+| ★ `VT_PER_MINUTE` / `VT_PER_DAY` / `IPINFO_TTL_DAYS` | `4` / `500` / `7` | 地址背景补全限速与缓存 TTL；`VT_PER_MINUTE` / `VT_PER_DAY` 同时约束 `POST /api/intel/vt/lookup` 文件查询（`server/main.go:386-389`、`server/main.go:955`） |
 | ★ `INTEL_CONFIRM_TTL_DAYS` | `90`（1–3650） | 结案 / AI 研判确认写入 IOC 的有效期（`server/internal/runparam/registry.go:126`） |
 | ★ `INTEL_CONFIRM_AI_ENABLED` | `false` | AI 判恶意时自动确认写入 IOC（默认关，`server/internal/runparam/registry.go:127`） |
 | ★ `FUZZY_MATCH_THRESHOLD` | `30`（0–200） | TLSH 模糊哈希匹配与模糊白名单距离阈值（`server/internal/runparam/registry.go:128`） |
-| `IPDB_DIR` | 空 | 离线 IP 归属库目录（`server/main.go:953`） |
-| ★ `ASSET_ANNOTATE_REFRESH_HOURS` | `24` | 资产图谱 AI 标注刷新周期（`server/main.go:946`） |
+| `IPDB_DIR` | 空 | 离线 IP 归属库目录（`server/main.go:950`） |
+| ★ `ASSET_ANNOTATE_REFRESH_HOURS` | `24` | 资产图谱 AI 标注刷新周期（`server/main.go:943`） |
 
 ### 响应、自主响应与外部集成
 
 | 变量 | 默认值 | 用途 |
 |---|---|---|
 | `RESPONSE_ENABLED` | `false`（`"true"` 开启） | 响应处置总开关（`server/main.go:222`） |
-| `ISOLATION_ALLOW` | 空（未配则隔离被 agent 拒绝） | 隔离放行地址，逗号分隔（`server/main.go:1684-1698`） |
-| `COMMAND_SIGNING_KEY_FILE` | 空 | 指令签名私钥，同时决定审计链是否启用（`server/main.go:1758`、`server/main.go:986-990`） |
-| `CONTAINMENT_ENABLED` / `CONTAINMENT_SCOPE` | 空（控制台配置） | 自主响应开关与范围锁定值（`server/main.go:1019`） |
-| `CONTAINMENT_TTL_HOURS` | `24` | 自动处置租约 TTL（`server/main.go:1035`） |
-| `CONTAINMENT_MAX_PER_HOUR` | `10` | 每小时自动处置上限（`server/main.go:1036`） |
-| `CONTAINMENT_EDGE_HOSTS` | 空 | 边界网关主机名，逗号或空格分隔（`server/main.go:1055`） |
-| `AUTO_RESPONSE_ENABLED` | `true`（`"false"` 全等批准） | 高置信恶意结论自动处置（`server/main.go:1043`） |
-| `AUTO_RESPONSE_MIN_CONFIDENCE` | `90` | 自动处置置信度门槛（`server/main.go:1044`） |
-| `RESPONSE_PROPOSE_MIN_CONFIDENCE` | `70` | 提出处置等批准的置信度门槛（`server/main.go:1045`） |
-| `RESPONSE_PROPOSAL_TTL_HOURS` | `4` | 待审批处置有效期（`server/main.go:1046`） |
-| `AUTO_RESPONSE_EXEMPT` | 空 | 只提出不自动处置的主机名（`server/main.go:1047`） |
-| `AUTHENTIK_URL` / `AUTHENTIK_RESPONSE_TOKEN` | 空 | Authentik 处置客户端，URL 须 https（`server/main.go:1197-1203`） |
-| `AUTHENTIK_PROTECTED` / `AUTHENTIK_ASSET` | 空 | 永不停用账号清单、SSO 事件挂载资产（`server/main.go:1210-1215`） |
-| `HOST_CREDENTIAL_KEY` | 空 | 主机凭据加密主密钥（`server/main.go:857`、`server/main.go:1583`） |
+| `ISOLATION_ALLOW` | 空（未配则隔离被 agent 拒绝） | 隔离放行地址，逗号分隔（`server/main.go:1681-1695`） |
+| `COMMAND_SIGNING_KEY_FILE` | 空 | 指令签名私钥，同时决定审计链是否启用（`server/main.go:1755`、`server/main.go:983-987`） |
+| `CONTAINMENT_ENABLED` / `CONTAINMENT_SCOPE` | 空（控制台配置） | 自主响应开关与范围锁定值（`server/main.go:1016`） |
+| `CONTAINMENT_TTL_HOURS` | `24` | 自动处置租约 TTL（`server/main.go:1032`） |
+| `CONTAINMENT_MAX_PER_HOUR` | `10` | 每小时自动处置上限（`server/main.go:1033`） |
+| `CONTAINMENT_EDGE_HOSTS` | 空 | 边界网关主机名，逗号或空格分隔（`server/main.go:1052`） |
+| `AUTO_RESPONSE_ENABLED` | `true`（`"false"` 全等批准） | 高置信恶意结论自动处置（`server/main.go:1040`） |
+| `AUTO_RESPONSE_MIN_CONFIDENCE` | `90` | 自动处置置信度门槛（`server/main.go:1041`） |
+| `RESPONSE_PROPOSE_MIN_CONFIDENCE` | `70` | 提出处置等批准的置信度门槛（`server/main.go:1042`） |
+| `RESPONSE_PROPOSAL_TTL_HOURS` | `4` | 待审批处置有效期（`server/main.go:1043`） |
+| `AUTO_RESPONSE_EXEMPT` | 空 | 只提出不自动处置的主机名（`server/main.go:1044`） |
+| `AUTHENTIK_URL` / `AUTHENTIK_RESPONSE_TOKEN` | 空 | Authentik 处置客户端，URL 须 https（`server/main.go:1194-1200`） |
+| `AUTHENTIK_PROTECTED` / `AUTHENTIK_ASSET` | 空 | 永不停用账号清单、SSO 事件挂载资产（`server/main.go:1207-1212`） |
+| `HOST_CREDENTIAL_KEY` | 空 | 主机凭据加密主密钥（`server/main.go:854`、`server/main.go:1580`） |
 | `INTEGRATION_WEBHOOK_ALLOW` | 空 | 集成出站白名单锁定值（`server/main.go:446`） |
 | `DECEPTION_ENABLED` | 空（控制台配置） | 诱饵开关（`server/main.go:401`） |
-| `DECOY_DIST_DIR` | 空 | 诱饵安装包目录（`server/main.go:1547`） |
+| `DECOY_DIST_DIR` | 空 | 诱饵安装包目录（`server/main.go:1544`） |
 | `DYGK_CONTROL_SOCKET` | 空 | 欺骗引擎控制通道（`server/main.go:482`） |
 
 ### 调度、维护、身份与目录
 
 | 变量 | 默认值 | 用途 |
 |---|---|---|
-| `TASKS_PATH` | `../tasks` | 预设任务目录（`server/main.go:1424`） |
-| `SCHEDULE_INTERVAL_SECONDS` | `30` | 定时任务扫描周期（`server/main.go:1425`） |
-| `SCHEDULE_SPREAD_MINUTES` | `15` | 错峰窗口（`server/main.go:1421`） |
-| `CHROMIUM_PATH` | `chromium` | 报告 PDF 渲染浏览器（`server/main.go:1419`） |
-| `SANDBOX_URL` / `SANDBOX_KEY` / `SANDBOX_CA_FILE` | 空 | 离线断网沙箱客户端；URL 为空不启用（`server/main.go:1363-1378`） |
-| `MAINTENANCE_WINDOW` / `MAINTENANCE_TZ` / `MAINTENANCE_EXCLUDE` | 空 / `Asia/Shanghai` / 空 | 维护窗口配置（`server/main.go:1231-1254`） |
-| `PATRONI_RESTAPI_PASSWORD` / `MAINTENANCE_PATRONI_USER` | 空 / `patroni-admin` | Patroni 维护切换（`server/main.go:1238-1239`） |
+| `TASKS_PATH` | `../tasks` | 预设任务目录（`server/main.go:1421`） |
+| `SCHEDULE_INTERVAL_SECONDS` | `30` | 定时任务扫描周期（`server/main.go:1422`） |
+| `SCHEDULE_SPREAD_MINUTES` | `15` | 错峰窗口（`server/main.go:1418`） |
+| `CHROMIUM_PATH` | `chromium` | 报告 PDF 渲染浏览器（`server/main.go:1416`） |
+| `SANDBOX_URL` / `SANDBOX_KEY` / `SANDBOX_CA_FILE` | 空 | 离线断网沙箱客户端；URL 为空不启用（`server/main.go:1360-1375`） |
+| `MAINTENANCE_WINDOW` / `MAINTENANCE_TZ` / `MAINTENANCE_EXCLUDE` | 空 / `Asia/Shanghai` / 空 | 维护窗口配置（`server/main.go:1228-1251`） |
+| `PATRONI_RESTAPI_PASSWORD` / `MAINTENANCE_PATRONI_USER` | 空 / `patroni-admin` | Patroni 维护切换（`server/main.go:1235-1236`） |
 | `SELFWATCH_PATRONI_URL` | 空 | 配置后 selfwatch 监控 Patroni DCS（`server/main.go:267`） |
 | `IDENTITY_SOURCES_JSON` | 空 | 目录同步来源配置（`server/main.go:567`） |
 | `IDENTITY_RUN_RETENTION_DAYS` | `30`（0..3650） | 目录同步运行记录保留（`server/main.go:582-585`） |
 | `CHANGE_SYNC_INTERVAL_SECONDS` | `300`（最小 30） | 外部变更源同步周期（`server/main.go:454`） |
-| `VULN_SYNC_HOURS` / `VULN_OSV_URL` / `VULN_DIR` | `24` / `vuln.DefaultBaseURL` / 空 | 软件漏洞 OSV 同步（`server/main.go:1538-1540`） |
+| `VULN_SYNC_HOURS` / `VULN_OSV_URL` / `VULN_DIR` | `24` / `vuln.DefaultBaseURL` / 空 | 软件漏洞 OSV 同步（`server/main.go:1535-1537`） |
 | `ADMIN_PASSWORD` | 空（随机生成打印一次） | 初始 admin 密码（`server/internal/auth/auth.go:159`） |
 | `TELEMETRY_ENDPOINT` / `TELEMETRY_INTERVAL_SECONDS` / `TELEMETRY_DISABLED` | 空 / `600` / 空（仅 `"true"` 锁定） | 匿名遥测接收地址（控制台可覆盖；不内置，都为空时不能开启）、leader 上传循环间隔、`true` 时硬关闭（`server/main.go:408`、`server/internal/telemetry/upload/service.go:67`、`server/internal/telemetry/upload/store.go:115`）；详见 [匿名使用遥测](../07-platform/telemetry.md) |
 
@@ -499,8 +499,8 @@
 - **时序规则配置但无有效快照**时 `ProcessBatch` 返回错误，事件不落库（`server/internal/ingest/processor.go:119-125`）。
 - **告警窗口**：指纹粒度到规则+主机（+文件路径等后缀），同主机同规则窗口内换命令行仍合并；高危规则靠 `evidence_at` 触发重研判，而非新告警（`server/internal/ingest/processor.go:473-481`）。
 - **无事件的合成告警**（横向喷洒）不绑定 `event_id`；受害主机 detail 只列地址不列主机名，避免跨组泄露（`server/internal/ingest/lateral_spray.go:75-87`）。
-- **单机直连**没有持久队列与跨节点重放能力；`NATS_URL` 未配时跨节点指令路由为 nil（`server/main.go:1174-1177`）。
-- **Authentik 事件**：`startAuthentik` 仅在总线为 nil 时不接入；单机直连总线非 nil，照常轮询发布（`server/main.go:1219-1222`）。
+- **单机直连**没有持久队列与跨节点重放能力；`NATS_URL` 未配时跨节点指令路由为 nil（`server/main.go:1171-1174`）。
+- **Authentik 事件**：`startAuthentik` 仅在总线为 nil 时不接入；单机直连总线非 nil，照常轮询发布（`server/main.go:1216-1219`）。
 
 ## 源码地图
 

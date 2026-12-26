@@ -13,7 +13,7 @@
 | 主机资源指标 | `server/internal/hostres` + `server/internal/grpcsvc/health.go` | 校验 agent 随健康上报带来的资源样本，计算过期标记 | `assets.resources`（仅最新一份） |
 | 资产元数据/分组 | `server/internal/api`（`contacts.go` / `assetmap.go` / `groups.go` / `agentconfig.go`） | 负责人、位置、备注、标注、区域、分组与采集配置 | `assets`、`contacts`、`zones`、`groups`、`group_members` |
 
-启动装配：`change-records` 与 `asset-retire-close` 都是经 `cluster.RunLeader` 的单活任务（`server/main.go:456`、`server/main.go:694`）；卸载回执回调接在 `hub.Uninstalled`（`server/main.go:224`）。运行形态与单活机制见 [服务端运行时与启动装配](../01-overview/runtime.md)。
+启动装配：`change-records` 与 `asset-retire-close` 都是经 `cluster.RunLeader` 的单活任务（`server/main.go:456`、`server/main.go:692`）；卸载回执回调接在 `hub.Uninstalled`（`server/main.go:224`）。运行形态与单活机制见 [服务端运行时与启动装配](../01-overview/runtime.md)。
 
 ## 2. 外部变更记录（changerecords）
 
@@ -89,7 +89,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 ### 3.1 退役（retire）与恢复（restore）
 
-`Retire`（`server/internal/assetretire/retire.go:62`）：`reason` 必填（空返回 `ErrNoReason`）→ 事务内条件更新 `retired_at IS NULL` 的行：写 `retired_at/by/reason`，清 `agent_id`、`silent_since`、`health_problem`、`sensor_problem`、`parked_*`；影响 0 行返回 `ErrRetired`。同时把该资产上 `proposed/pending/active` 的处置统一结束（`ended_at=now`，清 `expires_at`，`reason` 追加说明）：`proposed` 置 `declined` 并记 `decided_by=actor`，`pending/active` 置 `lifted` 并记 `lifted_by=actor`（主机已不在，解除指令送不到，不再重试，`server/internal/assetretire/retire.go:84`）。提交后调用 `sweepAsset` 收敛未结项；收敛失败只记日志，仍返回成功。`Restore`（`server/internal/assetretire/retire.go:113`）仅清 `retired_at/by/reason`，影响 0 行返回 `ErrNotRetired`；不恢复 `agent_id`，agent 重新注册会拿新 `agent_id`，已结事件不重开。
+`Retire`（`server/internal/assetretire/retire.go:56`）：`reason` 必填（空返回 `ErrNoReason`）→ 事务内条件更新 `retired_at IS NULL` 的行：写 `retired_at/by/reason`，清 `agent_id`、`silent_since`、`health_problem`、`sensor_problem`、`parked_*`；影响 0 行返回 `ErrRetired`。同时把该资产上 `proposed/pending/active` 的处置统一结束（`ended_at=now`，清 `expires_at`，`reason` 追加说明）：`proposed` 置 `declined` 并记 `decided_by=actor`，`pending/active` 置 `lifted` 并记 `lifted_by=actor`（主机已不在，解除指令送不到，不再重试，`server/internal/assetretire/retire.go:78`）。提交后调用 `sweepAsset` 收敛未结项；收敛失败只记日志，仍返回成功。`Restore`（`server/internal/assetretire/retire.go:107`）仅清 `retired_at/by/reason`，影响 0 行返回 `ErrNotRetired`；不恢复 `agent_id`，agent 重新注册会拿新 `agent_id`，已结事件不重开。
 
 退役后的接入与监控效果：
 - agent `Register` 拒绝已退役主机（`PermissionDenied`，需接入令牌重新接入，`server/internal/grpcsvc/agent.go:56`）；探针上报同样拒绝（`server/internal/grpcsvc/sensor.go:84`）；健康上报不再更新（`server/internal/grpcsvc/health.go:209`），失联检查只认 `retired_at IS NULL`（`server/internal/liveness/liveness.go:63`、`server/internal/selfwatch/selfwatch.go:156`）。
@@ -115,13 +115,13 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 ### 3.4 退役资产未结项兜底（`assetretire.Closer`）
 
-`Closer`（`server/internal/assetretire/retire.go:126`）经 `cluster.RunLeader` 单活运行，间隔默认 1 分钟（`server/main.go:694`），批大小 200（`server/internal/assetretire/retire.go:49`）；`Sweep` 供测试或按需触发（`server/internal/assetretire/retire.go:158`）。每轮三件事（`sweepAll`，`server/internal/assetretire/retire.go:163`）：
+`Closer`（`server/internal/assetretire/retire.go:120`）经 `cluster.RunLeader` 单活运行，间隔默认 1 分钟（`server/main.go:692`），批大小 200（`server/internal/assetretire/retire.go:49`）；`Sweep` 供测试或按需触发（`server/internal/assetretire/retire.go:148`）。每轮三件事（`sweepAll`，`server/internal/assetretire/retire.go:153`）：
 
 | 对象 | 条件 | 动作 | 审计/记录 |
 |---|---|---|---|
-| 未结事件（`open`/`triaged`） | 全部告警都挂在已退役资产上（无空资产告警、无非退役资产告警），且 `Work` 无 `ManualLock`、`ManualOwner` 为空（`server/internal/assetretire/retire.go:248`） | 置 `closed`、`resolved_by=system`（`review.ClosedBy`）、`resolution_source=asset_retired`（`server/internal/assetretire/retire.go:47`）、`resolved_at=now`、`resolution` 说明、清 `closure_proposal`；刷新 `incidentwork` 并记状态流转（origin `asset_retired`） | `incident_status` 审计，actor `system`（`server/internal/assetretire/retire.go:291`） |
-| 未结运维待办（`open`） | 所属资产已退役（单资产立即扫，或全局子查询） | 置 `resolved`、`resolved_by=system`、`wake_on=human_reopen`、备注「资产已退役：…」，清租约 | `finding_status` 审计（`server/internal/assetretire/retire.go:441`） |
-| 未答总控问题（`open`，`subject_kind` 非 `rule`/`fact`） | 主题为 `asset`/`change` 时资产已退役，或至少关联一条待办/事件，且关联待办与事件的告警全部落在已退役资产上（`retiredAssetsForQuestion`，`server/internal/assetretire/retire.go:513`） | 置 `voided`、`answered_by=system`、`answer.choice=voided_retired`，**不写事实** | `question_voided` 审计（`server/internal/assetretire/retire.go:504`） |
+| 未结事件（`open`/`triaged`） | 全部告警都挂在已退役资产上（无空资产告警、无非退役资产告警），且 `Work` 无 `ManualLock`、`ManualOwner` 为空（`server/internal/assetretire/retire.go:238`） | 置 `closed`、`resolved_by=system`（`review.ClosedBy`）、`resolution_source=asset_retired`（`server/internal/assetretire/retire.go:47`）、`resolved_at=now`、`resolution` 说明、清 `closure_proposal`；刷新 `incidentwork` 并记状态流转（origin `asset_retired`） | `incident_status` 审计，actor `system`（`server/internal/assetretire/retire.go:276`） |
+| 未结运维待办（`open`） | 所属资产已退役（单资产立即扫，或全局子查询） | 置 `resolved`、`resolved_by=system`、`wake_on=human_reopen`、备注「资产已退役：…」，清租约 | `finding_status` 审计（`server/internal/assetretire/retire.go:420`） |
+| 未答总控问题（`open`，`subject_kind` 非 `rule`/`fact`） | 主题为 `asset`/`change` 时资产已退役，或至少关联一条待办/事件，且关联待办与事件的告警全部落在已退役资产上（`retiredAssetsForQuestion`，`server/internal/assetretire/retire.go:492`） | 置 `voided`、`answered_by=system`、`answer.choice=voided_retired`，**不写事实** | `question_voided` 审计（`server/internal/assetretire/retire.go:483`） |
 
 事件与问题按 UUID 游标分页扫完；待办每轮只取 200 条，靠周期循环补齐。`Retire` 当次用 `sweepAsset` 只扫该资产告警；兜底循环用 `sweepAll` 扫全部退役资产。总控问题日汇总遇到只靠退役资产命中的问题会跳过自动作答，统一交给 `assetretire` 标 `voided_retired`，保持口径一致（`server/internal/questions/digest.go:247`）。
 

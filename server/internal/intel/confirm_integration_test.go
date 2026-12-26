@@ -174,6 +174,8 @@ func TestConfirmIgnoresSystemBinariesAndFiltersPaths(t *testing.T) {
 	drop(1001, "agent", `{"activity_id":1,"file":{"path":"C:\\Windows\\System32\\evil.dll","sha256":"`+strings.Repeat("3", 64)+`"}}`)
 	drop(1001, "agent", `{"activity_id":4,"file":{"path":"/tmp/deleted.bin","sha256":"`+strings.Repeat("4", 64)+`"}}`)
 	drop(1001, "agent", `{"activity_id":1,"file":{"path":"/tmp/nohash.bin"}}`)
+	drop(1001, "agent", `{"activity_id":1,"file":{"path":"/home/u/.bashrc","sha256":"`+strings.Repeat("9", 64)+`"}}`)
+	drop(1001, "agent", `{"activity_id":3,"file":{"path":"/root/.ssh/authorized_keys","sha256":"`+strings.Repeat("0", 64)+`"}}`)
 	drop(2004, "av", `{"file":{"path":"/tmp/susp.bin","sha256":"`+strings.Repeat("5", 64)+`"},"av":{"verdict":"suspicious","signature":"S"}}`)
 	drop(2004, "av", `{"file":{"path":"/tmp/clean.bin","sha256":"`+strings.Repeat("6", 64)+`"},"av":{"verdict":"clean","signature":"C"}}`)
 	if _, err := ApplyStatus(ctx, db, incident.ID, "closed", "alice"); err != nil {

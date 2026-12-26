@@ -48,12 +48,6 @@ const ResolutionSource = "asset_retired"
 
 const sweepBatch = 200
 
-// IntelStatus / OnIntelChanged 由 main 注入：同步下线路径（Retire / Uninstalled）结案时确认 IOC 并在提交后重载。
-var (
-	IntelStatus    func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error)
-	OnIntelChanged func(ctx context.Context)
-)
-
 var ErrRetired = errors.New("主机已下线")
 var ErrNotRetired = errors.New("主机没有下线")
 var ErrNoReason = errors.New("请填写下线原因")
@@ -124,12 +118,8 @@ func Restore(ctx context.Context, db *ent.Client, a *ent.Asset) (*ent.Asset, err
 
 // Closer 单活兜底循环：把历史遗留或退役竞态窗口内产生的只涉及已退役资产的未结事件、运维待办与待答问题收敛关闭。
 type Closer struct {
-	DB *ent.Client
-	// IntelStatus 与结案同事务确认 IOC；为空时只改状态
-	IntelStatus func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error)
-	// OnIntelChanged 事务提交后重载情报库
-	OnIntelChanged func(ctx context.Context)
-	Interval       time.Duration
+	DB       *ent.Client
+	Interval time.Duration
 }
 
 // Run 经 cluster.RunLeader 单活运行
@@ -161,7 +151,7 @@ func (c *Closer) Sweep(ctx context.Context, now time.Time) (int, error) {
 }
 
 func (c *Closer) sweepAll(ctx context.Context, now time.Time) (int, int, int, error) {
-	incN, err := sweepWhere(ctx, c.DB, now, alert.HasAssetWith(asset.RetiredAtNotNil()), c.IntelStatus, c.OnIntelChanged)
+	incN, err := sweepWhere(ctx, c.DB, now, alert.HasAssetWith(asset.RetiredAtNotNil()))
 	if err != nil {
 		return incN, 0, 0, err
 	}
@@ -174,7 +164,7 @@ func (c *Closer) sweepAll(ctx context.Context, now time.Time) (int, int, int, er
 }
 
 func sweepAsset(ctx context.Context, db *ent.Client, assetID uuid.UUID, now time.Time) (int, int, int, error) {
-	incN, err := sweepWhere(ctx, db, now, alert.AssetIDEQ(assetID), IntelStatus, OnIntelChanged)
+	incN, err := sweepWhere(ctx, db, now, alert.AssetIDEQ(assetID))
 	if err != nil {
 		return incN, 0, 0, err
 	}
@@ -186,7 +176,7 @@ func sweepAsset(ctx context.Context, db *ent.Client, assetID uuid.UUID, now time
 	return incN, findN, qN, err
 }
 
-func sweepWhere(ctx context.Context, db *ent.Client, now time.Time, seed predicate.Alert, intelStatus func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error), onChanged func(context.Context)) (int, error) {
+func sweepWhere(ctx context.Context, db *ent.Client, now time.Time, seed predicate.Alert) (int, error) {
 	var cursor uuid.UUID
 	closed := 0
 	for {
@@ -210,7 +200,7 @@ func sweepWhere(ctx context.Context, db *ent.Client, now time.Time, seed predica
 		}
 		for _, id := range ids {
 			cursor = id
-			ok, err := closeIncident(ctx, db, id, now, intelStatus, onChanged)
+			ok, err := closeIncident(ctx, db, id, now)
 			if err != nil {
 				return closed, err
 			}
@@ -224,7 +214,7 @@ func sweepWhere(ctx context.Context, db *ent.Client, now time.Time, seed predica
 	}
 }
 
-func closeIncident(ctx context.Context, db *ent.Client, id uuid.UUID, now time.Time, intelStatus func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error), onChanged func(context.Context)) (bool, error) {
+func closeIncident(ctx context.Context, db *ent.Client, id uuid.UUID, now time.Time) (bool, error) {
 	tx, err := db.Tx(ctx)
 	if err != nil {
 		return false, err
@@ -274,11 +264,6 @@ func closeIncident(ctx context.Context, db *ent.Client, id uuid.UUID, now time.T
 		Exec(ctx); err != nil {
 		return false, err
 	}
-	if intelStatus != nil {
-		if _, err = intelStatus(ctx, tx.Client(), inc.ID, "closed", review.ClosedBy); err != nil {
-			return false, err
-		}
-	}
 	done, err := tx.Incident.Get(ctx, inc.ID)
 	if err == nil {
 		err = incidentwork.Refresh(ctx, tx.Client(), done, now)
@@ -293,13 +278,7 @@ func closeIncident(ctx context.Context, db *ent.Client, id uuid.UUID, now time.T
 	if err != nil {
 		return false, err
 	}
-	if err = tx.Commit(); err != nil {
-		return false, err
-	}
-	if onChanged != nil {
-		onChanged(ctx)
-	}
-	return true, nil
+	return true, tx.Commit()
 }
 
 // retiredAssetsOnly 校验全部告警均挂在已退役资产上，并按首次出现顺序返回去重后的资产列表

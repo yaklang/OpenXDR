@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -242,8 +243,8 @@ func (e *Engine) planIntel(ctx context.Context, al *ent.Alert) (plan, error) {
 		_ = json.Unmarshal(ev.Raw, &doc)
 	}
 	p := plan{}
-	if e.confirmedIOC(ctx, kind, value) {
-		p.propose = true
+	if p.propose, err = e.proposeOnly(ctx, kind, value); err != nil {
+		return plan{}, err
 	}
 	switch kind {
 	case "ip", "domain":
@@ -276,19 +277,20 @@ func (e *Engine) planIntel(ctx context.Context, al *ent.Alert) (plan, error) {
 	return p, nil
 }
 
-// confirmedIOC 这条情报命中来自 source=confirmed（结案 / AI 研判确认写入）的 IOC：
-// 由事件反推出来的 IOC 可能误伤，只提出处置等人工批准，不自动执行
-func (e *Engine) confirmedIOC(ctx context.Context, kind, value string) bool {
-	if e.DB == nil || kind == "" || value == "" {
-		return false
+// proposeOnly 哈希命中是否只提出处置等人工批准：IOC 由事件反推写入（source=confirmed）时可能误伤，不自动执行；
+// 条目已不在库里（确认刚被撤销）时认不出来源，同样只提出。查询出错返回错误，本轮不处置、下一轮重试
+func (e *Engine) proposeOnly(ctx context.Context, kind, value string) (bool, error) {
+	if kind != "hash" {
+		return false, nil
 	}
-	row, err := e.DB.Intel.Query().
-		Where(entintel.KindEQ(entintel.Kind(kind)), entintel.ValueEqualFold(value)).
-		Only(ctx)
+	rows, err := e.DB.Intel.Query().
+		Where(entintel.KindEQ(entintel.KindHash), entintel.ValueEqualFold(value)).
+		All(ctx)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return row.Source == "confirmed"
+	confirmed := slices.ContainsFunc(rows, func(r *ent.Intel) bool { return r.Source == "confirmed" })
+	return len(rows) == 0 || confirmed, nil
 }
 
 // planAV AV 扫描集成判恶意（av: 告警）：提出隔离被判定恶意的文件，由组管理员批准后执行；核心资产只记跳过。

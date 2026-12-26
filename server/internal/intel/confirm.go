@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -190,7 +191,8 @@ func revokeIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (
 }
 
 // ApplyStatus 按事件状态确认或撤销 IOC：
-//   - closed：确认风险，把事件中的文件哈希写入 IOC；
+//   - closed：确认风险，把事件中的文件哈希写入 IOC。只给人工结案（控制台、外部工单）用，
+//     资产下线、尝试失败、已遏制等自动结案没有人确认过文件恶意，不得传 closed；
 //   - false_positive / open / authorized：撤销该事件的确认记录。
 //
 // 与状态变更同事务调用；返回是否产生了变化，调用方事务提交后负责 Reload。
@@ -229,7 +231,7 @@ type iocValue struct{ kind, value string }
 //   - 只取顶层 file 对象，不取 process.file：进程映像多是 bash / curl / systemctl 等系统工具，
 //     按事件确认会把它们变成全网高危 IOC；
 //   - 只收新建/修改的文件活动事件（1001，activity 1/3）与 AV 引擎明确判恶意的文件（source=av、av.verdict=malicious）；
-//   - 排除系统目录与包管理器拥有的路径；没有路径的哈希无从判断归属，也不收。
+//   - 排除系统目录与包管理器拥有的路径，以及各主机内容相同的用户配置；没有路径的哈希无从判断归属，也不收。
 func incidentIOCValues(ctx context.Context, db *ent.Client, incidentID uuid.UUID) ([]iocValue, error) {
 	alerts, err := db.Alert.Query().
 		Where(alert.IncidentIDEQ(incidentID), alert.EventIDNotNil()).
@@ -291,7 +293,7 @@ func incidentIOCValues(ctx context.Context, db *ent.Client, incidentID uuid.UUID
 		if !confirmableFile(ev.Source, ev.ClassUID, doc.ActivityID, doc.AV.Verdict) {
 			continue
 		}
-		if doc.File.Path == "" || systemOwnedPath(doc.File.Path) {
+		if doc.File.Path == "" || systemOwnedPath(doc.File.Path) || sharedUserConfig(doc.File.Path) {
 			continue
 		}
 		if h := normalizeHash(doc.File.SHA256); h != "" {
@@ -332,6 +334,19 @@ func systemOwnedPath(path string) bool {
 		}
 	}
 	return false
+}
+
+// sharedUserConfigs 家目录里由系统模板生成或统一下发的配置：默认内容各主机、各用户都一样，
+// 稍改几行 TLSH 仍在阈值内，写成 IOC 会让正常账号到处命中
+var sharedUserConfigs = []string{
+	".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile",
+	".zshrc", ".zprofile", ".zshenv", ".zlogin", ".cshrc", ".tcshrc", ".kshrc",
+	"authorized_keys", "authorized_keys2", "known_hosts",
+}
+
+func sharedUserConfig(path string) bool {
+	p := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(path), "\\", "/"))
+	return slices.Contains(sharedUserConfigs, p[strings.LastIndex(p, "/")+1:])
 }
 
 func normalizeHash(raw string) string {
