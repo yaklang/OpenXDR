@@ -139,6 +139,7 @@
             "properties": {
               "protocol_name": {"type": "string", "minLength": 1, "pattern": "\\S"},
               "uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
+              "community_uid": {"type": "string", "minLength": 1, "pattern": "\\S"},
               "protocol_num": {"type": "integer", "minimum": 0, "maximum": 255},
               "direction_id": {"enum": [0, 1, 2, 3, 4, 99]}
             },

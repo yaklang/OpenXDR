@@ -7,7 +7,7 @@ type fields map[string]any
 type array fields
 
 var endpoint = fields{"ip": "ip", "hostname": "string", "name": "string", "port": "port", "uid": "string"}
-var connection = fields{"direction_id": "direction", "protocol_name": "string", "protocol_num": "protocol", "uid": "string"}
+var connection = fields{"direction_id": "direction", "protocol_name": "string", "protocol_num": "protocol", "uid": "string", "community_uid": "string"}
 var file = fields{"name": "string", "path": "string", "uid": "string", "type_id": "int"}
 var user = fields{"name": "string", "uid": "string", "domain": "string"}
 var process = fields{"name": "string", "pid": "int", "cmd_line": "string", "uid": "string", "file": file, "user": user, "working_directory": "string"}

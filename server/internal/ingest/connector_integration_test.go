@@ -58,7 +58,7 @@ func TestConnectorDirectAndReplay(t *testing.T) {
 	now := o.Received
 	asset := client.Asset.Create().SetHostname("host").SetGroupID(o.GroupID).SetFirstSeen(now.Add(-time.Hour)).SetLastSeen(time.Unix(0, 0)).SaveX(ctx)
 	row := func(port int, dst string) Envelope {
-		return connectorRow(t, o, 2004, now, fmt.Sprintf(`%s,"device":{"hostname":"host"},"evidences":[{"process":{"name":"p"},"file":{"path":"a"},"container":{"uid":"c"}},{"src_endpoint":{"ip":"192.0.2.1","port":%d},"dst_endpoint":{"ip":"%s"}}],"rule_id":"fake","src_endpoint":{"ip":"192.0.2.77"},"process":{"name":"fake"},"command_id":"fake"`, findingFields, port, dst))
+		return connectorRow(t, o, 2004, now, fmt.Sprintf(`%s,"device":{"hostname":"host"},"evidences":[{"process":{"name":"p"},"file":{"path":"a"},"container":{"uid":"c"}},{"src_endpoint":{"ip":"192.0.2.1","port":%d},"dst_endpoint":{"ip":"%s"},"connection_info":{"direction_id":1,"uid":"local","community_uid":"1:example"}}],"rule_id":"fake","src_endpoint":{"ip":"192.0.2.77"},"process":{"name":"fake"},"command_id":"fake"`, findingFields, port, dst))
 	}
 	a, b, c := row(10, "192.0.2.2"), row(11, "192.0.2.2"), row(12, "192.0.2.3")
 	if err := p.ProcessBatch(ctx, []Envelope{a, a, b, c}); err != nil {
@@ -79,6 +79,7 @@ func TestConnectorDirectAndReplay(t *testing.T) {
  WHERE a.rule_id=$1 AND a.integration_id=$2 AND a.group_id=$3 AND a.severity=5 AND a.detail='示例'
  AND a.count=2 AND e.source='connector' AND e.asset_id=$4 AND e.raw#>>'{metadata,asset_role}'='device'
  AND e.raw#>>'{metadata,observer}'=$5 AND e.raw#>>'{metadata,group_id}'=$6 AND e.raw#>>'{src_endpoint,ip}'='192.0.2.1'
+ AND e.raw#>>'{evidences,1,connection_info,uid}'='local' AND e.raw#>>'{evidences,1,connection_info,community_uid}'='1:example'
  AND e.raw#>>'{evidences,0,process,name}'='p' AND NOT e.raw ?| array['process','file','container','command_id','rule_id']`,
 		connector.RuleID(o.IntegrationID, "xdr:internal-lateral-spray"), o.IntegrationID, o.GroupID, asset.ID, o.IntegrationID.String(), o.GroupID.String()).Scan(&count)
 	if err != nil || count != 2 {
