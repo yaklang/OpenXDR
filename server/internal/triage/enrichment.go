@@ -365,6 +365,7 @@ func (e *Engine) runAsyncEnrichment(
 	defer cancelRun()
 	ledger := newEvidenceLedger()
 	ledger.RestoreFromVerdict(baseVerdict)
+	worker.noteExternal(ledger.hasTraffic())
 	timing := &runTiming{}
 	active := &activeTriageSession{
 		engine:      worker,

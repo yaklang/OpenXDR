@@ -269,7 +269,7 @@
 
 - 统一口径在 `server/internal/review/retriage.go`：`Retriage()` 谓词为 `status=triaged` 且 `evidence_at > triaged_at`；`Urgent()` 为 `status=triaged` 且 `urgent_at > triaged_at`（`server/internal/review/retriage.go:28-44`）。
 - 关联引擎对升级类证据（级别高于 incident 已有最高级别，或该 incident 首次出现的高危例外规则）记 `urgent_at`；普通新证据只记 `evidence_at`（`server/internal/correlate/engine.go:276-324`）。
-- 研判队列：`urgent` 不等冷却、排最前；普通 `Retriage` 需距上次研判满 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 30 分钟）；至少留 `retriageSlots=1` 个名额给重研判；只含连接器告警的事件另占至多 1 个名额，受 `CONNECTOR_TRIAGE_PER_HOUR` 限额（`server/internal/triage/engine.go:172-174`、`server/internal/triage/engine.go:230-288`）。详见 [AI 研判](triage.md)。
+- 研判队列：`urgent` 不等冷却、排最前；普通 `Retriage` 需距上次研判满 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 30 分钟）；至少留 `retriageSlots=1` 个名额给重研判；只含连接器告警的事件另占至多 1 个名额，受 `CONNECTOR_TRIAGE_PER_HOUR` 限额（`server/internal/triage/engine.go:176-178`、`server/internal/triage/engine.go:234-292`）。详见 [AI 研判](triage.md)。
 
 ### ManualLock 与人工接管
 

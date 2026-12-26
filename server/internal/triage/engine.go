@@ -123,6 +123,10 @@ type Engine struct {
 	Rules interface{ TitleOf(id string) string }
 	// EndpointEvidence 受控端点只读模板补证回调（由 agentchat/commandgate 注入），nil 表示未启用
 	EndpointEvidence EndpointEvidenceReader
+	// Traffic 流量回查，nil 表示没有 query_traffic 工具
+	Traffic TrafficReader
+	// trafficQuota 本次研判的回查次数，只由 offerTraffic 设置
+	trafficQuota *trafficQuota
 	// GroupPolicy 可选的组级 L1' 防御策略读取函数；仅当事件严格属于单一资产组时生效，跨组事件绝不注入。
 	GroupPolicy func(groupID uuid.UUID) string
 	// OnVerdict 结论落库后的钩子（自动响应挂在这里），nil 表示无人关心
@@ -423,6 +427,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 	localEngine.investigationID = inc.ID
 	localEngine.investigationReferences = nil
 	localEngine.externalSeen = false
+	localEngine.trafficQuota = nil
 	e = &localEngine
 	stage := "context"
 	defer func() {
@@ -447,6 +452,10 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 	context_, sampledAlerts, err := e.buildContextWithAlerts(ctx, inc)
 	if err != nil {
 		return err
+	}
+	// 自治跟进续用旧会话，算追加研判，只看台账里已有的流量证据
+	if useSolaris && row.Trigger != "autonomy_followup" {
+		context_ += e.offerTraffic(ctx, inc.ID)
 	}
 	// 模型可以在控制台随时换，结论里记下这一次实际用的，准确度才能按模型对比
 	stage = "model_or_verdict"
@@ -540,10 +549,7 @@ func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error
 	if useSolaris && keepSessionID != "" {
 		persistCtx, persistCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		groupID := e.incidentSingleGroupID(persistCtx, inc.ID)
-		profileID := profileTriageInvestigator
-		if isCompositeIncident(inc, sampledAlerts) {
-			profileID = profileTriageComposite
-		}
+		profileID := e.triageProfile(isCompositeIncident(inc, sampledAlerts))
 		e.upsertSessionBinding(persistCtx, inc.ID, groupID, "triage", keepSessionID, IncidentEvidenceKey(inc), profileID, actualModel, aisessionbinding.StatusArchived)
 		persistCancel()
 		e.Runtime.Telemetry().Publish(airuntime.TelemetryEvent{

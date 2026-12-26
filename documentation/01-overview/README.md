@@ -74,7 +74,7 @@
 | `server/internal/cluster/leader.go:38` | `RunLeader` 单活租约 |
 | `server/internal/eventpart/schema.go:59` | `Migrate` 分区表迁移 |
 | `server/internal/sigma/engine.go:468` | `LoadDir` 加载 Sigma 规则目录 |
-| `server/internal/triage/engine.go:146`、`server/internal/triage/engine.go:385` | 研判循环 `Run` 与单 incident 研判 `triageOne` |
+| `server/internal/triage/engine.go:150`、`server/internal/triage/engine.go:389` | 研判循环 `Run` 与单 incident 研判 `triageOne` |
 | `server/internal/correlate/engine.go:59` | 关联引擎循环 `Engine.Run` |
 | `server/internal/containment/containment.go:114` | 自主响应循环 `Engine.Run` |
 | `server/internal/response/hub.go:62`、`server/internal/response/sign.go:55` | 响应 Hub 与指令签名 `seal` |

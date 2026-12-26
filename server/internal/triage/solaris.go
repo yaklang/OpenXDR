@@ -256,7 +256,7 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 	if rt == nil {
 		return errors.New("triage: airuntime.Runtime 为空")
 	}
-	if rt.HasProfile(profileTriageInvestigator) && rt.HasProfile(profileTriageComposite) && rt.HasProfile(profileTriageSpecialist) && rt.HasProfile(profileTriageEnrichment) {
+	if rt.HasProfile(profileTriageInvestigator) && rt.HasProfile(profileTriageComposite) && rt.HasProfile(profileTriageSpecialist) && rt.HasProfile(profileTriageEnrichment) && rt.HasProfile(profileTriageComposite+trafficSuffix) {
 		return nil
 	}
 
@@ -350,7 +350,7 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 		},
 	}
 
-	for _, spec := range []airuntime.ProfileSpec{investigatorSpec, compositeSpec, specialistSpec, buildEnrichmentProfileSpec()} {
+	for _, spec := range []airuntime.ProfileSpec{investigatorSpec, compositeSpec, specialistSpec, buildEnrichmentProfileSpec(), withTraffic(investigatorSpec), withTraffic(compositeSpec)} {
 		if err := rt.RegisterProfile(spec); err != nil {
 			return err
 		}
@@ -359,8 +359,9 @@ func ensureSolarisSurface(rt *airuntime.Runtime) error {
 }
 
 func buildSolarisTriageTools() ([]*solarisagent.ToolDefinition, error) {
-	defs := make([]*solarisagent.ToolDefinition, 0, len(investigationTools))
-	for _, t := range investigationTools {
+	tools := append(slices.Clone(investigationTools), trafficTool)
+	defs := make([]*solarisagent.ToolDefinition, 0, len(tools))
+	for _, t := range tools {
 		var params map[string]any
 		if err := json.Unmarshal(t.Function.Parameters, &params); err != nil {
 			return nil, fmt.Errorf("triage: 解析工具 %s 参数契约失败: %w", t.Function.Name, err)
@@ -398,6 +399,14 @@ func executeSolarisTriageTool(ctx context.Context, name string, args any, toolCt
 	budgetNote, ok := sess.budget.take(toolCtx.ConversationID)
 	if !ok {
 		return refusedQueryResult(budgetNote), nil
+	}
+	trafficLeft := 0
+	if name == toolQueryTraffic {
+		left, refusal := e.takeTraffic(toolCtx.ConversationID)
+		if refusal != "" {
+			return map[string]any{"status": "not_executed", "coverage": "unknown", "error": refusal}, nil
+		}
+		trafficLeft = left
 	}
 
 	started := time.Now()
@@ -447,6 +456,8 @@ func executeSolarisTriageTool(ctx context.Context, name string, args any, toolCt
 			out, err = e.toolHostAlerts(tctx, argsStr)
 		case "ask_controller":
 			out, err = e.toolAskController(tctx, argsStr)
+		case toolQueryTraffic:
+			out, err = e.toolTraffic(tctx, argsStr)
 		default:
 			err = fmt.Errorf("未知工具 %s", name)
 		}
@@ -490,12 +501,16 @@ func executeSolarisTriageTool(ctx context.Context, name string, args any, toolCt
 
 	qe := sess.ledger.Record(name, resultMap)
 	enriched := EmbedIntoToolResult(resultMap, qe)
+	if name == toolQueryTraffic {
+		failed = resultMap["status"] != "ok"
+		enriched = trafficReply(resultMap, qe, trafficLeft)
+	}
 	if budgetNote != nil {
 		enriched["budget"] = budgetNote
 	}
 
 	toolLabel := name
-	if !isKnownInvestigationTool(toolLabel) {
+	if toolLabel != toolQueryTraffic && !isKnownInvestigationTool(toolLabel) {
 		toolLabel = "unknown"
 	}
 	detail := map[string]any{
@@ -560,10 +575,7 @@ func (e *Engine) investigateWithSolaris(
 	evidenceKey := IncidentEvidenceKey(inc)
 	sid := triageSessionID(inc.ID, evidenceKey)
 	composite := isCompositeIncident(inc, sampledAlerts)
-	profileID := profileTriageInvestigator
-	if composite {
-		profileID = profileTriageComposite
-	}
+	profileID := e.triageProfile(composite)
 	effort := strings.TrimSpace(cat.ReasoningEffort)
 	timeout := e.triageAttemptTimeout(cat)
 	tryReuse := trigger == "autonomy_followup" && inc.TriageFailures == 0 && len(inc.AiVerdict) > 0
@@ -678,8 +690,12 @@ func (e *Engine) groupPolicyFor(groupID *uuid.UUID) string {
 
 func solarisInstructionsForProfile(profileID, groupPolicy string) string {
 	base := solarisBaseInstructions()
+	profileID, withTraffic := strings.CutSuffix(profileID, trafficSuffix)
 	if profileID == profileTriageComposite {
 		base = solarisCompositeInstructions()
+	}
+	if withTraffic {
+		base += trafficInstructions
 	}
 	if strings.TrimSpace(groupPolicy) == "" {
 		return base
@@ -912,10 +928,12 @@ func (e *Engine) runOneSolarisTriageAttempt(
 					groupMatch = groupPolicy == ""
 				}
 			}
-			if cErr == nil && snapProfile == profileID && groupMatch {
+			// 初判带过流量回查的会话照样续用，只是这一轮不再给工具
+			if cErr == nil && strings.TrimSuffix(snapProfile, trafficSuffix) == profileID && groupMatch {
 				sess = existing
 				reused = true
 				ledger.RestoreFromVerdict(inc.AiVerdict)
+				e.noteExternal(ledger.hasTraffic())
 				// 若模型、输出上限或推理力度已变更，先同步到根对话。
 				airuntime.SyncConversationBinding(runCtx, rootConv, snap, modelKey, maxOut, effort)
 				// 检查既有绑定中的指令（如组 L1' 策略热更新）或门控开关是否已变化；若有漂移则改用 Directive 原子刷新。
@@ -924,6 +942,14 @@ func (e *Engine) runOneSolarisTriageAttempt(
 				wantInst := solarisInstructionsForProfile(profileID, groupPolicy)
 				if (groupPolicy != "" && boundInst != wantInst) || (groupPolicy == "" && boundInst != "" && boundInst != wantInst) {
 					reusedNeedsDirective = true
+				}
+				if snapProfile != profileID {
+					reusedNeedsDirective = reusedNeedsDirective || boundInst != wantInst
+					if _, oErr := sess.SetOverrides(runCtx, solarisagent.SessionOverridesPatch{Tools: map[string]solarisagent.ToolOverrideState{
+						toolQueryTraffic: solarisagent.ToolOverrideDisabled,
+					}}); oErr != nil {
+						slog.Warn("续用会话未能收起流量回查工具，调用时会被拒绝", "session", sid, "err", oErr)
+					}
 				}
 				boundSettle, _ := ab["settlePreset"].(string)
 				wantSettle := ""
@@ -966,7 +992,7 @@ func (e *Engine) runOneSolarisTriageAttempt(
 			createOpts.Skills = pinned
 			createOpts.HasSkills = true
 		}
-		if profileID == profileTriageComposite {
+		if strings.TrimSuffix(profileID, trafficSuffix) == profileTriageComposite {
 			createOpts.InitialTasks = []map[string]any{
 				{"id": "t1", "title": "梳理事件图谱、高危告警与受影响资产/容器边界", "status": "pending"},
 				{"id": "t2", "title": "按主机/容器分片取证进程血缘、命令原文与上下文", "status": "pending"},

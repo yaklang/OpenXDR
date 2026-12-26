@@ -19,19 +19,12 @@ func (t *Traffic) mark(ctx context.Context, id uuid.UUID, alerts []*ent.Alert, r
 	if !t.enabled() {
 		return nil
 	}
-	var src *ent.TrafficSource
+	windows, err := t.Queryable(ctx, id, alerts)
+	if err != nil {
+		return err
+	}
 	for i, a := range alerts {
-		if _, reason := traffic.Resolve(id, a); reason != "" {
-			continue
-		}
-		if src == nil {
-			var err error
-			src, _, err = t.Source(ctx, id, *a.GroupID)
-			if err != nil || src == nil {
-				return err
-			}
-		}
-		rows[i].Traffic = src.GroupID == *a.GroupID
+		_, rows[i].Traffic = windows[a.ID]
 	}
 	return nil
 }
@@ -92,20 +85,10 @@ func (t *Traffic) query(w http.ResponseWriter, r *http.Request) {
 		unavailable("disabled")
 		return
 	}
-	win, reason := traffic.Resolve(id, a)
-	if reason != "" {
-		unavailable(reason)
-		return
-	}
-	src, reason, err := t.Source(ctx, id, *a.GroupID)
+	res, reason, err := t.Query(ctx, id, a, filters)
 	if integrationFailure(w, err) {
 		return
 	}
-	if reason != "" {
-		unavailable(reason)
-		return
-	}
-	answer, reason := t.Lookup(ctx, src, traffic.Query{Window: win, Filters: filters, Limit: 50})
 	if reason == "invalid_argument" {
 		http.Error(w, "流量查询参数无效", 400)
 		return
@@ -114,5 +97,5 @@ func (t *Traffic) query(w http.ResponseWriter, r *http.Request) {
 		unavailable(reason)
 		return
 	}
-	writeJSON(w, map[string]any{"status": "ok", "source": src.Name, "address": win.Address, "from": win.From, "to": win.To, "clipped": win.Clipped, "truncated": answer.Truncated, filters.View: answer.Items})
+	writeJSON(w, map[string]any{"status": "ok", "source": res.Source, "address": res.Address, "from": res.From, "to": res.To, "clipped": res.Clipped, "truncated": res.Truncated, filters.View: res.Items})
 }

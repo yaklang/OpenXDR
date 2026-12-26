@@ -76,5 +76,5 @@
 | `server/internal/schedule/scheduler.go:86`、`server/internal/report/report.go:92` | 预设任务调度 `Run`；报告 `PDF` 渲染 |
 | `server/internal/sandboxexec/client.go:74`、`server/cmd/sandboxd/main.go:297` | 离线沙箱客户端 `Exec`；沙箱守护进程入口 |
 | `server/internal/questions/questions.go:157`、`server/internal/facts/facts.go:259` | 提问协议 `Ask`；事实查询 `Lookup` |
-| `server/internal/triage/engine.go:146`、`server/internal/triage/tools.go:24` | 研判循环 `Run`；8 个只读调查工具（详见 [AI 事件研判](../03-detection/triage.md)） |
+| `server/internal/triage/engine.go:150`、`server/internal/triage/tools.go:24` | 研判循环 `Run`；8 个只读调查工具，另有按事件提供的 `query_traffic`（详见 [AI 事件研判](../03-detection/triage.md)） |
 | `server/main.go:776`、`server/main.go:1364`、`server/main.go:1396` | `startAIRuntime`、`startChat`、`startScheduler` 装配 |

@@ -15,6 +15,7 @@ const TOOL_LABEL_KEYS: Record<string, MsgKey> = {
   host_alerts: 'toolHostAlerts',
   collect_endpoint_evidence: 'toolEndpointEvidence',
   ask_controller: 'toolAskController',
+  query_traffic: 'toolQueryTraffic',
 }
 
 function cacheHitPercent(input = 0, cacheRead = 0): number {

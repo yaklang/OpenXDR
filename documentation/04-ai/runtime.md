@@ -171,7 +171,7 @@ airuntime.Runtime
 - 错误摘要带脱敏上游原文：`FailureInfo.Error()`（`server/internal/airuntime/cooldown.go:51-61`）在摘要中附上 `details["upstream"]["message"]`（先经 `RedactSecretText` 脱敏，`server/internal/airuntime/cooldown.go:64-74`），形如「模型调用失败（`code`，HTTP 402：`上游原文`）」，供测试连接、研判与助手错误提示直接展示，不丢上游的配额/限流/模型名线索。
 - 持久会话（助手/任务）：`agentchat` 观察到可回退 `turn_failed` 后调用 `Runtime.SwitchModelOnFailure`（`server/internal/airuntime/structured.go:357`），经 Solaris 原生 `conv.Configure({Model: next})` 原地切换并写 `route_handoff`，累计切换次数不超过候选数 − 1（`server/internal/agentchat/solaris.go:1341`, `:1515-1541`）；切换后下一条提示要求基于已有进度继续。成功消息与用量记实际命中的模型，会话设置仍显示主模型。
 - 独立审计/结构化任务：`RunStructured` 按 `OrderCandidates` 逐个候选尝试，可回退错误或单次超时冷却后切下一个（`server/internal/airuntime/structured.go:142-223`）。
-- 平台研判：`triage` 在失败时 `RecordFailure`、成功 `RecordSuccess`，并按候选列表逐个尝试（`server/internal/triage/solaris.go:555-646`）。
+- 平台研判：`triage` 在失败时 `RecordFailure`、成功 `RecordSuccess`，并按候选列表逐个尝试（`server/internal/triage/solaris.go:570-658`）。
 
 当主备全部失败且存在余额、配额或鉴权问题时，运行时向通知模块报告固定原因，实际调用成功时按模型所属用途报告恢复。详情见 [断服与用量提醒](../03-detection/notify.md#44-ai-断服恢复与用量突增)。
 

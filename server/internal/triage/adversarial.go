@@ -224,6 +224,9 @@ func renderReferencedEvidence(ledger []queryEvidence, ids []string) string {
 	}
 	byID := map[string]found{}
 	for _, q := range ledger {
+		if q.Tool == toolQueryTraffic {
+			q.Tool += "，第三方流量源自报，未经平台核实"
+		}
 		byID[q.ID] = found{q.Tool, q.Facts}
 		for _, r := range q.Records {
 			byID[r.ID] = found{q.Tool, r.Facts}

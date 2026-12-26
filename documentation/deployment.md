@@ -363,7 +363,7 @@ server 全部通过环境变量配置，均有默认值；通知、AI 模型、�
 | `SYSLOG_ADDR` / `SYSLOG_TRUSTED_RELAYS` | 空 | syslog 监听地址与受信转发器 | `server/main.go:1258-1265` |
 | `INTEGRATION_WEBHOOK_ALLOW` | 空（用控制台） | 内网推送放行清单锁定值 | `server/main.go:427` |
 | ★ `CONNECTOR_INGEST_ENABLED` | `false` | 通用连接器事件接入 `POST /api/integration/v1/events` 的总开关。集群须**全部节点升级后**再开；还需 `HOST_CREDENTIAL_KEY`，见 [编写连接器](07-platform/connector-guide.md) | `server/internal/runparam/registry.go:85`、`server/main.go:1578-1580` |
-| ★ `TRAFFIC_LOOKUP_ENABLED` | `false` | 允许组内分析师从事件回查流量。需先配置 `HOST_CREDENTIAL_KEY` 和[组内流量源](07-platform/integrations.md#12-从事件回查流量)，关闭时仍允许管理员测试连接 | `server/internal/runparam/registry.go:87` |
+| ★ `TRAFFIC_LOOKUP_ENABLED` | `false` | 允许组内分析师从事件回查流量，研判 AI 也会在含可回查告警的事件里[按需回查](03-detection/triage.md#52-流量回查query_traffic)。需先配置 `HOST_CREDENTIAL_KEY` 和[组内流量源](07-platform/integrations.md#12-从事件回查流量)，关闭时仍允许管理员测试连接 | `server/internal/runparam/registry.go:87` |
 | ★ `CONNECTOR_EVENTS_PER_MINUTE` | `30000`（512–10000000） | 每节点每集成每分钟的额度。解析前按行数与向上取整的每 2048 字节份数中的较大值扣除，单批最多 512，无效批次也扣。超额、队列积压超过 1000 条消息或 60 秒内无成功采样时回 429。升级前请把旧值 500–511 调到至少 512，越界环境变量会阻止启动，越界控制台值会回退到默认值 | `server/internal/runparam/registry.go:86`、`server/main.go:1581-1586` |
 | `DYGK_CONTROL_SOCKET` | 编排注入 `/run/openxdr/deception/control.sock` | 独立欺骗引擎控制通道 socket | `server/main.go:463` |
 

@@ -187,7 +187,7 @@ server/internal/telemetry/upload
 |---|---|---|
 | `day`, `model`（原样）, `trigger` | `initial,reopened,urgent,evidence,capability_upgrade_v5,autonomy_followup` | `triage_runs.trigger`（`server/internal/triage/runs.go:162-190`） |
 | `status` | `succeeded`\|`failed`\|`interrupted`（`running` 不计） | `triage_runs.status` |
-| `errorCode` | `""` 或 `lease_replaced,inference_timeout,inference_unreachable,canceled,timeout,context,model_or_verdict,persist` 或 `other` | `triage_runs.error_code`（`server/internal/triage/runs.go:257-280`、`server/internal/triage/engine.go:427-471`） |
+| `errorCode` | `""` 或 `lease_replaced,inference_timeout,inference_unreachable,canceled,timeout,context,model_or_verdict,persist` 或 `other` | `triage_runs.error_code`（`server/internal/triage/runs.go:257-280`、`server/internal/triage/engine.go:432-480`） |
 | `runs` | `B_count` | 组内行数 |
 | `durationMsP50` / `durationMsP95` / `modelMsP95` / `toolMsP95` | `B_ms` | 组内 `duration_ms`/`model_ms`/`tool_ms` 分位（`percentile_cont`） |
 | `modelCalls` / `toolCalls` / `toolErrors` / `validationBounces` / `delegationCount` | `B_count`（组内均值） | |

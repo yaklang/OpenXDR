@@ -4,7 +4,7 @@ export interface RecordEvidence {
 }
 
 export interface QueryEvidence {
-  records?: RecordEvidence[]
+  records?: (RecordEvidence | { id: string; facts: Record<string, unknown> })[]
   id: string
   tool: string
   facts: { status?: string; returned?: number; truncated?: boolean; missing_ancestor?: boolean; raw_truncated_records?: number; dns_omitted_records?: number; baseline_status?: string; baseline_id?: string; baseline_path?: string; exe_path?: string; baseline_first_recorded_at?: string; collection_status?: string; collection_received_at?: string; collection_states?: Record<string, string> }

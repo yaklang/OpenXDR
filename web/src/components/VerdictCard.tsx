@@ -1,9 +1,10 @@
 import { CheckCircleFilled, ExclamationCircleFilled, WarningFilled } from '@ant-design/icons'
 import { Alert, Card, Collapse, Empty, Flex, Space, Table, Tag, Timeline, Typography, theme } from 'antd'
 import type { ReactNode } from 'react'
-import type { RecordEvidence, SpecialistFinding, Verdict } from '../api'
+import type { QueryEvidence, RecordEvidence, SpecialistFinding, Verdict } from '../api'
 import { useI18n, type MsgKey } from '../i18n'
 import { RefTag, RefText } from './ControlRefs'
+import { fmtTime } from './format'
 import { GeminiSparkle } from './Logo'
 import wsStyles from './AIWorkspaces.module.css'
 
@@ -68,6 +69,7 @@ const TOOL_LABELS: Record<string, MsgKey> = {
   host_alerts: 'toolHostAlerts',
   collect_endpoint_evidence: 'toolEndpointEvidence',
   ask_controller: 'toolAskController',
+  query_traffic: 'toolQueryTraffic',
 }
 
 export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
@@ -243,7 +245,9 @@ export function VerdictCard({ verdict }: { verdict: Verdict | null }) {
                           <Typography.Text code>{name}</Typography.Text>: {state}
                         </div>)}
                       </div>}
-                      {!!e.records?.length && <EvidenceRecords records={e.records} />}
+                      {e.tool === 'query_traffic'
+                        ? <TrafficEvidence query={e} />
+                        : !!e.records?.length && <EvidenceRecords records={e.records as RecordEvidence[]} />}
                     </li>)}</ul>
                   </div>
                 )}
@@ -325,6 +329,33 @@ function EvidenceRecords({ records }: { records: RecordEvidence[] }) {
       { title: 'Parent GUID', width: 220, render: (_, r) => text(r.facts.parent_process_guid) },
     ]} />
   </details>
+}
+
+// 流量源自报的内容：先说查了哪里、结果算什么，再列进了台账的记录
+function TrafficEvidence({ query }: { query: QueryEvidence }) {
+  const { t } = useI18n()
+  const f = query.facts as Record<string, unknown>
+  const str = (v: unknown) => v == null ? '' : String(v)
+  const results: Record<string, MsgKey> = { empty: 'trafficEvidenceEmpty', incomplete: 'trafficEvidenceIncomplete', error: 'trafficEvidenceError' }
+  const result = results[str(f.result)]
+  const shown = new Set(['time', 'start', 'end', 'source_ip', 'source_port', 'destination_ip', 'destination_port', 'protocol', 'transport', 'record_id', 'session_id'])
+  const end = (r: Record<string, unknown>, side: string) => str(r[`${side}_ip`]) + (r[`${side}_port`] == null ? '' : ` : ${str(r[`${side}_port`])}`)
+  return <div style={{ marginBlock: 8, overflowWrap: 'anywhere' }}>
+    <Typography.Text type="secondary">{t('trafficEvidenceSource')}</Typography.Text>
+    {!!f.address && <div>{str(f.source)} · {str(f.address)} · {fmtTime(str(f.from))} – {fmtTime(str(f.to))}</div>}
+    {result && <div>{t(result)}{!!f.reason && <> <Typography.Text code>{str(f.reason)}</Typography.Text></>}</div>}
+    {!!f.ledger_dropped && <div>{t('trafficEvidenceDropped', { n: str(f.ledger_dropped) })}</div>}
+    {!!query.records?.length && <details>
+      <summary style={{ cursor: 'pointer' }}>{t('triageRecordDetails', { n: query.records.length })}</summary>
+      <Table size="small" rowKey="id" pagination={false} dataSource={query.records as { id: string; facts: Record<string, unknown> }[]} scroll={{ x: 900 }} columns={[
+        { title: t('triageRecordReference'), width: 150, render: (_, r) => r.id },
+        { title: t('trafficTime'), width: 170, render: (_, r) => fmtTime(str(r.facts.time ?? r.facts.start)) },
+        { title: t('trafficEndpoints'), width: 260, render: (_, r) => <>{end(r.facts, 'source')} → {end(r.facts, 'destination')}</> },
+        { title: t('trafficProtocolCol'), width: 90, render: (_, r) => str(r.facts.protocol ?? r.facts.transport) },
+        { title: t('trafficContent'), render: (_, r) => Object.entries(r.facts).filter(([k]) => !shown.has(k)).map(([k, v]) => <div key={k}><Typography.Text code>{k}</Typography.Text> {str(v)}</div>) },
+      ]} />
+    </details>}
+  </div>
 }
 
 function EvidenceObservations({ observations }: { observations: NonNullable<Verdict['evidence_observations']> }) {

@@ -108,7 +108,7 @@ func TestTrafficLookup(t *testing.T) {
 	}))
 	mux := http.NewServeMux()
 	allow := &integrationapi.OutboundAllow{DB: db}
-	lookup := MapTraffic(mux, db, vault, allow, params)
+	lookup := MapTraffic(mux, NewTraffic(db, vault, allow, params))
 	mux.Handle("/api/system-integrations/", Integrations(db, vault, allow))
 	mux.Handle("/", HandlerWithTraffic(db, nil, loadRules(t), nil, nil, nil, nil, lookup))
 	g := db.Group.Create().SetName("one").SaveX(ctx)
