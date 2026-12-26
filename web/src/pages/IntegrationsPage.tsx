@@ -1,6 +1,7 @@
 import { ChangeSourcesCard } from '../components/ChangeSourcesCard'
 import { ConnectorCard } from '../components/ConnectorCard'
 import { SyslogIngestionCard } from '../components/SyslogIngestionCard'
+import { TrafficSourcesCard } from '../components/TrafficSourcesCard'
 import { TableActions } from '../components/TableActions'
 import { PlusOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -52,6 +53,7 @@ export function IntegrationsPage() {
     <ConnectorCard rows={query.data ?? []} />
     <SyslogIngestionCard />
     <ChangeSourcesCard />
+    <TrafficSourcesCard />
     <Alert type="info" showIcon title={t('integrationFlowsWrite')} description={t('integrationFlowsHint')} style={{ marginBottom: 16 }} />
     <Alert type="info" showIcon title={t('integrationAVWrite')} description={t('integrationAVHint')} style={{ marginBottom: 16 }} />
     <TableCard>

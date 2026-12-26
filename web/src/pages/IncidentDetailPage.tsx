@@ -28,6 +28,8 @@ import { SuppressModal } from '../components/SuppressModal'
 import { TemporalRuleAtAlert } from '../components/TemporalRuleAtAlert'
 import { VerdictCard } from '../components/VerdictCard'
 import { IncidentStatusTag, ResolutionSourceTag, SeverityTag, fmtTime, errText } from '../components/format'
+import { TrafficDrawer } from '../components/TrafficDrawer'
+import { TableActions } from '../components/TableActions'
 import { ExternalTickets } from '../components/ExternalTickets'
 import { useI18n } from '../i18n'
 
@@ -45,7 +47,7 @@ function RuleLink({ alert: a, strong }: { alert: AlertRow; strong?: boolean }) {
 }
 
 // 告警按时间排开：每条带级别、规则与关键证据，读起来就是一条攻击经过
-function AlertTimeline({ alerts }: { alerts: AlertRow[] }) {
+function AlertTimeline({ alerts, onTraffic }: { alerts: AlertRow[]; onTraffic?: (alertId: string) => void }) {
   const { t } = useI18n()
   const sevColor = ['', 'gray', 'blue', 'gold', 'orange', 'red']
   return (
@@ -67,6 +69,7 @@ function AlertTimeline({ alerts }: { alerts: AlertRow[] }) {
               {a.ruleAuthor && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('ruleBy', { author: a.ruleAuthor })}</Typography.Text>}
               <AutomationTag value={a.automation} />
               <HealthcheckTag value={a.healthcheck} />
+              {a.traffic && onTraffic && <Button type="link" size="small" onClick={() => onTraffic(a.id)}>{t('trafficView')}</Button>}
             </Space>
             {a.detail && <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0', fontSize: 13 }}>{a.detail}</Typography.Paragraph>}
             {evidence(a.event) && <div className="mono timeline-evidence">{evidence(a.event)}</div>}
@@ -110,6 +113,7 @@ export function IncidentDetailPage() {
   // 采纳 AI 结案建议：带着它的说明打开结案弹窗，人确认后才结案
   const [adopting, setAdopting] = useState(false)
   const [alertView, setAlertView] = useState<'table' | 'timeline'>('timeline')
+  const [trafficFor, setTrafficFor] = useState<string | null>(null)
   const [graphView, setGraphView] = useState<'auto' | 'tree' | 'entity'>('auto')
   const { data: inc, isPending, error, refetch } = useQuery({ queryKey: ['incident', id], queryFn: () => fetchIncident(id!), refetchInterval: 5_000 })
   const treeQuery = useQuery({
@@ -119,6 +123,9 @@ export function IncidentDetailPage() {
     staleTime: 30_000,
   })
   const canAct = useCanActIn(inc?.groupId)
+  // 查流量只看组内角色，与后端一致
+  const groupRole = groups.find(g => g.id === inc?.groupId)?.role
+  const canTraffic = groupRole === 'admin' || groupRole === 'analyst'
   const queue = neighbors(id)
   const wide = useWideTable()
   const step = (to: string | undefined) => to && navigate(`/incidents/${to}`)
@@ -254,7 +261,7 @@ export function IncidentDetailPage() {
             <Card title={t('alertsTitle', { n: inc.alerts.length })} styles={{ body: { padding: alertView === 'timeline' ? '14px 16px 2px' : 0 } }}
               extra={<Segmented size="small" value={alertView} onChange={v => setAlertView(v as 'table' | 'timeline')}
                 options={[{ value: 'timeline', label: t('viewTimeline') }, { value: 'table', label: t('viewTable') }]} />}>
-              {alertView === 'timeline' ? <AlertTimeline alerts={inc.alerts} /> : (
+              {alertView === 'timeline' ? <AlertTimeline alerts={inc.alerts} onTraffic={canTraffic ? setTrafficFor : undefined} /> : (
               <div className="table-card-content">
               <Table<AlertRow>
                 size="small"
@@ -280,13 +287,14 @@ export function IncidentDetailPage() {
                   {
                     // 前后各 10 分钟的原始日志：判断告警之前发生了什么、之后有没有后续
                     title: '', width: 90,
-                    render: (_, a) => inc.assetId && (
-                      <Link className="row-actions" to={`/events?${new URLSearchParams({
+                    render: (_, a) => <TableActions>
+                      {inc.assetId && <Link className="row-actions" to={`/events?${new URLSearchParams({
                         assetId: inc.assetId,
                         from: new Date(Date.parse(a.ts) - 600_000).toISOString(),
                         to: new Date(Date.parse(a.lastTs ?? a.ts) + 600_000).toISOString(),
-                      })}`}>{t('logContext')}</Link>
-                    ),
+                      })}`}>{t('logContext')}</Link>}
+                      {a.traffic && canTraffic && <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => setTrafficFor(a.id)}>{t('trafficView')}</Button>}
+                    </TableActions>,
                   },
                 ]}
               />
@@ -372,6 +380,7 @@ export function IncidentDetailPage() {
         onCancel={() => { setResolving(null); setAdopting(false) }}
         onSubmit={async note => { if (!await changeStatus(resolving!, note)) throw new Error() }}
       />
+      <TrafficDrawer incidentId={inc.id} alert={inc.alerts.find(a => a.id === trafficFor)} onClose={() => setTrafficFor(null)} />
       <SuppressModal open={suppressing} alerts={inc.alerts} assetId={inc.assetId} onClose={() => setSuppressing(false)} />
     </Page>
   )
