@@ -301,6 +301,26 @@ func TestBatchesShareIOCsWithoutDeadlock(t *testing.T) {
 	}
 }
 
+// 几个事件共用一个哈希时，重复确认不改备注，也不多记审计
+func TestRepeatedConfirmationsOfSharedIOC(t *testing.T) {
+	ctx, db := testdb.New(t)
+	hash := strings.Repeat("a", 64)
+	a, b := fileIncident(ctx, db, "open", hash), fileIncident(ctx, db, "open", hash)
+	for range 3 {
+		for _, id := range []uuid.UUID{a.ID, b.ID} {
+			if err := applyInTx(ctx, db, []uuid.UUID{id}, "closed"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if n := db.AuditLog.Query().Where(auditlog.ActionEQ("intel_confirmed")).CountX(ctx); n != 2 {
+		t.Fatalf("两个事件各确认一次，审计应有 2 条，实际 %d", n)
+	}
+	if note := *db.Intel.Query().OnlyX(ctx).Note; !strings.Contains(note, b.ID.String()) {
+		t.Fatalf("备注应是最近新确认的事件：%s", note)
+	}
+}
+
 // 手工删除、订阅停用都会直接删 IOC：确认记录要跟着没，不能指向不存在的条目
 func TestDeletingIntelDropsConfirmations(t *testing.T) {
 	ctx, db := testdb.New(t)

@@ -27,7 +27,7 @@
 | 主机失联 | liveness | agent 心跳超过静默阈值后记录失联、恢复后记录恢复，同一次失联只通知一次 | `server/internal/liveness/liveness.go:25`、:34|
 | AV 扫描结论 | av event | 集中扫描节点（ClamAV/YARA）经集成 API 上报的 2004 结论；clean 只落事件，非 clean 出 `av:<engine>:<signature>` 告警 | `server/internal/av/eve.go:48`、`server/internal/ingest/av.go:91`，[av.md](../03-detection/av.md) |
 | TLSH 模糊哈希 | fuzzy | 70 位十六进制局部敏感哈希；与 `kind=fuzzy` IOC 距离 ≤ `FUZZY_MATCH_THRESHOLD`（默认 30）命中 `intel:fuzzy:<tlsh>`，只告警不进自主响应快路径；也用于哈希/模糊白名单 | `server/internal/intel/store.go:183`、:278|
-| 确认写入 IOC | confirmed IOC | incident 由人工或外部工单按 `closed` 结案，或 AI 研判恶意（默认关）时把告警事件顶层 `file` 的 SHA-256 与 TLSH（1001 Create/Update 或 AV 判恶意、排除系统路径与共用用户配置）写入 `intels`（`source=confirmed`，默认 TTL 90 天）；改判 `false_positive` 撤销；命中只提出处置 | `server/internal/intel/confirm.go:48`、:147|
+| 确认写入 IOC | confirmed IOC | incident 由人工或外部工单按 `closed` 结案，或 AI 研判恶意（默认关）时把告警事件顶层 `file` 的 SHA-256 与 TLSH（1001 Create/Update 或 AV 判恶意、排除系统路径与共用用户配置）写入 `intels`（`source=confirmed`，默认 TTL 90 天）；改判 `false_positive` 撤销；命中只提出处置 | `server/internal/intel/confirm.go:48`、:148|
 | 本机文件扫描 | `scan_file` | 响应指令，agent 在目标主机算文件 SHA-256/TLSH 并可选调本机 clamdscan/yara，JSON 回执；只读、不自动写 IOC | `agent/src/respond/scan.rs:90`、`server/internal/response/target.go:33`，[av.md](../03-detection/av.md) |
 | AV 扫描节点 | `avscanner` | 独立 Go 服务（默认 `:8095`），同步平台 AV 规则与上游 YARA，`POST /scan` 扫描并上报平台；部署在 `deploy/av/` | `server/cmd/avscanner/main.go:133`、`deploy/av/README.md:18`，[av.md](../03-detection/av.md) |
 

@@ -103,6 +103,11 @@ func confirmOne(ctx context.Context, db *ent.Client, c iocClaim, opts ConfirmOpt
 	if err != nil {
 		return false, err
 	}
+	exists, err := db.IntelConfirmation.Query().
+		Where(intelconfirmation.IncidentIDEQ(c.incident), intelconfirmation.IntelIDEQ(row.ID)).Exist(ctx)
+	if err != nil {
+		return false, err
+	}
 	created := rowID == id
 	changed := created
 	upd := db.Intel.UpdateOneID(row.ID)
@@ -117,7 +122,8 @@ func confirmOne(ctx context.Context, db *ent.Client, c iocClaim, opts ConfirmOpt
 		}
 		changed = true
 	case row.Source == "confirmed":
-		if row.Note == nil || *row.Note != note {
+		// 备注记最近一个新确认它的事件；几个事件共用一个值时，重复确认不来回改
+		if !exists {
 			upd.SetNote(note)
 			changed = true
 		}
@@ -131,11 +137,6 @@ func confirmOne(ctx context.Context, db *ent.Client, c iocClaim, opts ConfirmOpt
 		if err := upd.Exec(ctx); err != nil {
 			return false, err
 		}
-	}
-	exists, err := db.IntelConfirmation.Query().
-		Where(intelconfirmation.IncidentIDEQ(c.incident), intelconfirmation.IntelIDEQ(row.ID)).Exist(ctx)
-	if err != nil {
-		return false, err
 	}
 	if !exists {
 		if err := db.IntelConfirmation.Create().SetIncidentID(c.incident).SetIntelID(row.ID).SetActor(opts.Actor).Exec(ctx); err != nil {
