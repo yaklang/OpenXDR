@@ -1,0 +1,220 @@
+openapi: 3.0.3
+info:
+  title: OpenXDR Traffic Query
+  version: 1.0.0
+  description: >-
+    What a traffic source implements so that OpenXDR can look up the network traffic around an alert.
+    OpenXDR is the client. The source is a small adapter in front of a network sensor or flow store.
+    Everything is read-only. OpenXDR decides which address and which time range are asked for, stores no
+    raw answer and treats every answer as untrusted.
+servers:
+- url: https://traffic-source.example
+  description: The base URL configured in OpenXDR. HTTPS only, redirects are not followed.
+security:
+- BearerToken: []
+paths:
+  /v1/query:
+    post:
+      summary: Sessions or protocol records of one address in a bounded time range
+      description: >-
+        Newest first. All conditions apply together. A source must never return an item outside them:
+        OpenXDR rejects the whole answer if a single item does not contain the address or is out of range.
+        Nothing found is 200 with an empty list, not an error. It does not mean that nothing happened.
+        Unknown request fields must be refused with 400, so that a condition is never silently ignored.
+        Answer within 8 seconds and 1 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Query'
+      responses:
+        '200':
+          description: Matching items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Answer'
+        '400':
+          description: invalid_argument, the query is not acceptable
+          content: &error
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: unauthorized
+          content: *error
+        '429':
+          description: busy, too many queries at once. May carry Retry-After
+          content: *error
+        '503':
+          description: unavailable, the sensor or its store cannot be reached
+          content: *error
+        '504':
+          description: timeout, the store did not answer in time
+          content: *error
+components:
+  securitySchemes:
+    BearerToken:
+      type: http
+      scheme: bearer
+  schemas:
+    Query:
+      type: object
+      additionalProperties: false
+      required: [version, view, address, from, to]
+      properties:
+        version:
+          type: integer
+          enum: [1]
+        view:
+          type: string
+          enum: [sessions, records]
+        address:
+          type: string
+          description: IPv4 or IPv6 address that must be the source or the destination of every item
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+          description: Not before from, at most one hour later. Both bounds are inclusive.
+        peer:
+          type: string
+          description: IPv4 or IPv6 address of the other endpoint
+        protocol:
+          type: string
+          pattern: '^[a-z0-9_-]{1,32}$'
+          description: Application protocol, for example dns, http, tls
+        communityId:
+          type: string
+          maxLength: 64
+          description: Community ID v1. Ports are reused, so it only identifies a session together with the time range.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 50
+    Answer:
+      type: object
+      required: [version, truncated]
+      description: Contains sessions or records, whichever view was asked for.
+      properties:
+        version:
+          type: integer
+          enum: [1]
+        truncated:
+          type: boolean
+          description: More items matched than were returned
+        sessions:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Session'
+        records:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Record'
+    Endpoint:
+      type: object
+      required: [ip]
+      properties:
+        ip:
+          type: string
+        port:
+          type: integer
+          minimum: 0
+          maximum: 65535
+    Session:
+      type: object
+      description: >-
+        A session that overlaps the time range. Its counters cover the whole session, not only the range.
+        The source is the side that opened it, if the sensor knows.
+      required: [id, transport, source, destination, start, end]
+      properties:
+        id:
+          type: string
+          maxLength: 128
+          description: Stable, and unique within the source also when a Community ID repeats
+        communityId:
+          type: string
+        transport:
+          type: string
+        protocol:
+          type: string
+        source:
+          $ref: '#/components/schemas/Endpoint'
+        destination:
+          $ref: '#/components/schemas/Endpoint'
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        bytesToDestination:
+          type: integer
+          format: int64
+        bytesToSource:
+          type: integer
+          format: int64
+        packetsToDestination:
+          type: integer
+          format: int64
+        packetsToSource:
+          type: integer
+          format: int64
+        closeReason:
+          type: string
+    Record:
+      type: object
+      description: One decoded protocol transaction whose time is within the range.
+      required: [id, time, protocol, source, destination]
+      properties:
+        id:
+          type: string
+          maxLength: 128
+        time:
+          type: string
+          format: date-time
+        communityId:
+          type: string
+        protocol:
+          type: string
+        transport:
+          type: string
+        source:
+          $ref: '#/components/schemas/Endpoint'
+        destination:
+          $ref: '#/components/schemas/Endpoint'
+        fields:
+          type: object
+          description: >-
+            Only these keys are used, everything else is dropped by OpenXDR. Values are strings, integers,
+            booleans or arrays of strings. Never send request or response bodies, credentials, cookies,
+            query strings or database statements.
+            dns: query, type, answers, rcode.
+            http: method, host, path (without query string), status, userAgent, requestBytes, responseBytes.
+            tls: serverName, version, ja3, ja4, ja3s, certificateSubject, certificateIssuer.
+            ssh: clientVersion, serverVersion, hostKeyFingerprint.
+            smb: operation, share, fileName, status.
+            kerberos: messageType, client, service, error.
+            ntlm: user, domain, workstation, targetName.
+            Records of other protocols are sent without fields.
+          additionalProperties: true
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [invalid_argument, unauthorized, busy, unavailable, timeout]
+            message:
+              type: string
+              description: For the administrator. Must not contain credentials.
