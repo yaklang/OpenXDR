@@ -712,9 +712,9 @@ func deleteChild(r *activeRunState, convID string) {
 // ProfileDisplayName 将内部 Solaris 画像 ID 转为中文可读显示名。
 func ProfileDisplayName(profile string) string {
 	switch profile {
-	case "xdr-triage-investigator":
+	case "xdr-triage-investigator", "xdr-triage-investigator-traffic":
 		return "安全研判员"
-	case "xdr-triage-composite":
+	case "xdr-triage-composite", "xdr-triage-composite-traffic":
 		return "复合事件协调者"
 	case "xdr-triage-specialist":
 		return "专项取证子专家"
@@ -817,6 +817,8 @@ func HumanizeToolSummary(name string, rawArgs, prepared any) string {
 			return "终端取证：" + tpl
 		}
 		return "采集终端证据"
+	case "query_traffic":
+		return "回查告警前后的流量"
 	case "ask_controller":
 		if subj := stringField(args, "subject"); subj != "" {
 			return "核询自治总控：" + truncateRune(subj, 28)

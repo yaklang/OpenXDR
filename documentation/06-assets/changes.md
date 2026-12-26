@@ -13,7 +13,7 @@
 | 主机资源指标 | `server/internal/hostres` + `server/internal/grpcsvc/health.go` | 校验 agent 随健康上报带来的资源样本，计算过期标记 | `assets.resources`（仅最新一份） |
 | 资产元数据/分组 | `server/internal/api`（`contacts.go` / `assetmap.go` / `groups.go` / `agentconfig.go`） | 负责人、位置、备注、标注、区域、分组与采集配置 | `assets`、`contacts`、`zones`、`groups`、`group_members` |
 
-启动装配：`change-records` 与 `asset-retire-close` 都是经 `cluster.RunLeader` 的单活任务（`server/main.go:437`、`server/main.go:673`）；卸载回执回调接在 `hub.Uninstalled`（`server/main.go:224`）。运行形态与单活机制见 [服务端运行时与启动装配](../01-overview/runtime.md)。
+启动装配：`change-records` 与 `asset-retire-close` 都是经 `cluster.RunLeader` 的单活任务（`server/main.go:438`、`server/main.go:674`）；卸载回执回调接在 `hub.Uninstalled`（`server/main.go:224`）。运行形态与单活机制见 [服务端运行时与启动装配](../01-overview/runtime.md)。
 
 ## 2. 外部变更记录（changerecords）
 
@@ -29,7 +29,7 @@
 
 ### 2.2 增量同步（`Syncer`）
 
-常量（`server/internal/changerecords/sync.go:23`）：默认周期 5 分钟（`CHANGE_SYNC_INTERVAL_SECONDS` 可覆盖，下限 30 秒、默认 300 秒，`server/main.go:435`）、首次回溯 14 天、重关联窗口 30 天、游标重叠 1 分钟、每页 100 条、单轮最多 10 页（`server/internal/changerecords/sync.go:25-30`）。
+常量（`server/internal/changerecords/sync.go:23`）：默认周期 5 分钟（`CHANGE_SYNC_INTERVAL_SECONDS` 可覆盖，下限 30 秒、默认 300 秒，`server/main.go:436`）、首次回溯 14 天、重关联窗口 30 天、游标重叠 1 分钟、每页 100 条、单轮最多 10 页（`server/internal/changerecords/sync.go:25-30`）。
 
 流程（`syncSourceLocked`，`server/internal/changerecords/sync.go:122`）：
 
@@ -66,7 +66,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 - `LookupAssetRecent`（`server/internal/changerecords/render.go:106`）供控制台资产详情，默认 20 条。
 - 渲染 `RenderMarkdown`（`server/internal/changerecords/render.go:188`）：固定章节头 `## 外部变更记录（外部变更记录：仅作佐证，不是权威事实；…）`，每行 `- [repo@8位sha] RFC3339 改动文件数=N 资产=… 线索=… 标题="…"`；`ToPromptItems`（`server/internal/changerecords/render.go:219`）输出结构化字段 `source/repo/short_sha/committed_at/title/file_count/assets/clues`。所有不可信文本经 `sanitizeSingleLine`（`server/internal/changerecords/render.go:263`）去换行、控制字符与行首 `#>`，防止提交标题伪造 Markdown 章节；`SourceDisclaimer` 常量见 `server/internal/changerecords/render.go:26`。
 - 注入点（均为只读上下文，不产生告警或事件）：
-  - 事件研判：`appendChangeRecords`（`server/internal/triage/engine.go:1353`）把窗口内记录渲染进研判提示；
+  - 事件研判：`appendChangeRecords`（`server/internal/triage/engine.go:1359`）把窗口内记录渲染进研判提示；
   - Copilot 事件调查：`server/internal/agentchat/subjects.go:174` 以 `corroborating_changes` 与 `corroborating_changes_note` 挂载（`server/internal/agentchat/subjects.go:176`）；
   - 独立结案审计：`corroboratingChanges`（`server/internal/closurereview/benign.go:245`）作为独立于权威事实的佐证节。
 
@@ -115,7 +115,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 ### 3.4 退役资产未结项兜底（`assetretire.Closer`）
 
-`Closer`（`server/internal/assetretire/retire.go:120`）经 `cluster.RunLeader` 单活运行，间隔默认 1 分钟（`server/main.go:673`），批大小 200（`server/internal/assetretire/retire.go:49`）；`Sweep` 供测试或按需触发（`server/internal/assetretire/retire.go:148`）。每轮三件事（`sweepAll`，`server/internal/assetretire/retire.go:153`）：
+`Closer`（`server/internal/assetretire/retire.go:120`）经 `cluster.RunLeader` 单活运行，间隔默认 1 分钟（`server/main.go:674`），批大小 200（`server/internal/assetretire/retire.go:49`）；`Sweep` 供测试或按需触发（`server/internal/assetretire/retire.go:148`）。每轮三件事（`sweepAll`，`server/internal/assetretire/retire.go:153`）：
 
 | 对象 | 条件 | 动作 | 审计/记录 |
 |---|---|---|---|

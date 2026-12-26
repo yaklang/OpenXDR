@@ -44,6 +44,8 @@ type evidenceLedger struct {
 	questions    []ControllerQuestionRef
 	questionSeen map[string]struct{}
 	specialists  []SpecialistFinding
+	trafficBytes int // 流量证据已占用的字节，见 traffic.go
+	trafficCalls int // 已扣的回查次数，查询前就扣，并发也不会超
 }
 
 func newEvidenceLedger() *evidenceLedger {
@@ -105,6 +107,9 @@ func (l *evidenceLedger) RestoreFromVerdict(raw json.RawMessage) {
 // 内部经 JSON 往返归一化，确保数值类型为 float64、切片为 []any，与模型提交的 JSON 字段值逐字精确可比。
 func (l *evidenceLedger) Record(toolName string, raw map[string]any) queryEvidence {
 	norm := normalizeJSONMap(raw)
+	if toolName == toolQueryTraffic {
+		return l.recordTraffic(norm)
+	}
 	facts := make(map[string]any)
 	for _, field := range evidenceFields {
 		if value, ok := norm[field]; ok {
@@ -357,7 +362,7 @@ func (l *evidenceLedger) BindVerdict(rawOutput any) (map[string]any, error) {
 		evidence = []queryEvidence{}
 	}
 	verdict["query_evidence"] = evidence
-	verdict["evidence_observations"] = evidenceObservations(claims)
+	verdict["evidence_observations"] = trafficObservations(evidenceObservations(claims), evidence)
 	if len(questions) > 0 {
 		verdict["controller_questions"] = questions
 	}

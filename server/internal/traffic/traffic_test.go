@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"openxdr/server/ent"
@@ -91,8 +90,11 @@ func TestFields(t *testing.T) {
 	if v, _ := cleanField(slices.Repeat([]any{"a"}, 1000), false, ""); len(v.([]any)) != 50 {
 		t.Fatal("数组未截断")
 	}
-	if s := clean("ab"+strings.Repeat("字", 110), ""); len(s) > 300 || !utf8.ValidString(s) {
-		t.Fatal(s)
+	long := "ab" + strings.Repeat("字", 110)
+	for _, s := range Shorten(map[string]any{"fields": []any{long}}).(map[string]any)["fields"].([]any) {
+		if s != long[:299] {
+			t.Fatal(s)
+		}
 	}
 	if v, _ := cleanField("/p#q?x", true, ""); v != "/p" {
 		t.Fatal(v)

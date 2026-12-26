@@ -13,8 +13,8 @@
 | 规则目录 | 仓库带 `temporal-rules/` 共 **28 条**（7 `event_count` / 20 `sequence` / 1 `temporal`），随镜像拷贝但不默认启用 | `temporal-rules/`、`server/Dockerfile:51` |
 | 信号输入 | `rules/signals/` 共 **7 条** `openxdr_signal: true` 规则，不单独告警 | `rules/signals/`、`server/internal/sigma/engine.go:195` |
 | 持久状态 | PostgreSQL 表 `temporal_rule_snapshots` / `temporal_candidates` / `temporal_detections` / `temporal_evidence` / `temporal_evaluation_gaps` | `server/internal/temporal/postgres.go:21` |
-| 清理 | 候选由单活任务清理；缺口由 janitor 按 `TEMPORAL_GAP_RETENTION_DAYS`；无引用归档随 `RETENTION_DAYS` | `server/main.go:204`、`server/main.go:636`、`server/internal/janitor/janitor.go:81` |
-| 接口 | `GET /api/temporal-gaps`、`GET /api/temporal-rule-snapshots[/{revision}]` | `server/main.go:1483` |
+| 清理 | 候选由单活任务清理；缺口由 janitor 按 `TEMPORAL_GAP_RETENTION_DAYS`；无引用归档随 `RETENTION_DAYS` | `server/main.go:204`、`server/main.go:637`、`server/internal/janitor/janitor.go:81` |
+| 接口 | `GET /api/temporal-gaps`、`GET /api/temporal-rule-snapshots[/{revision}]` | `server/main.go:1485` |
 | 可观测 | `openxdr_temporal_skipped_total{reason}` 指标 | `server/internal/telemetry/metrics.go:39` |
 
 > 文档漂移提示：`temporal-rules/README.md:167` 仍写「22 条规则」，实际目录 28 条；`validation/temporal/README.md:21` 写「81 个回放用例」，实际 `cases.json` 88 例 + `auth-burst-cases.json` 54 例（共 142 例）。`server/Dockerfile:51` 注释仍写「开发中」，按代码已接线可用。
@@ -88,7 +88,7 @@ level: high
 | `RULES_PATH` | `../rules` | 基础 Sigma 规则目录 | `server/main.go:184` |
 | `TEMPORAL_RULES_PATH` | 空（关闭） | 时序规则目录或符号链接；设置后进入严格快照模式 | `server/main.go:186` |
 | `RULES_RELOAD_SECONDS` | 30 | 整批重载周期（秒），≤0 不重载 | `server/main.go:185`、`server/internal/temporal/catalog.go:64` |
-| `TEMPORAL_GAP_RETENTION_DAYS` | 30 | 缺口诊断保留天数，0 关闭；与 `RETENTION_DAYS` 独立 | `server/main.go:636`、`server/internal/janitor/janitor.go:45` |
+| `TEMPORAL_GAP_RETENTION_DAYS` | 30 | 缺口诊断保留天数，0 关闭；与 `RETENTION_DAYS` 独立 | `server/main.go:637`、`server/internal/janitor/janitor.go:45` |
 
 - **两种模式**：`TEMPORAL_RULES_PATH` 为空时 `loadDetectionRules` 用宽松的 `sigma.LoadDir`（坏规则跳过），返回 `nil` 时序 Store；非空时构造 `temporal.Store` 并 `Reload`，使用 `sigma.LoadDirStrict` 整批拒绝任何加载失败或重复 ID（`server/detection_rules.go:11`、`server/internal/sigma/snapshot.go:12`）。
 - **原子快照**：`Snapshot` 私有持有基础 `*sigma.Engine`、时序 `[]*Rule`、引用集合、最大窗口、归档与版本哈希，调用者无法只热更一半（`server/internal/temporal/snapshot.go:22`）。`Store` 以 `atomic.Pointer[Snapshot]` 发布；`Reload` 失败不覆盖旧快照，版本相同不切换（`server/internal/temporal/snapshot.go:188`、:193）。`Watch` 周期重载并记录版本变更（`server/internal/temporal/catalog.go:63`）。

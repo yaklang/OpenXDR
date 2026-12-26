@@ -28,7 +28,7 @@
 | `agent/src/respond/` | 各动作执行：`mod.rs` 分发（`agent/src/respond/mod.rs:109-139`）、`process.rs`、`isolate_linux.rs`/`isolate_windows.rs`、`container.rs`、`netblock.rs`、`quarantine.rs`、`account.rs`、`exec.rs`（输出上限 64 KiB `agent/src/respond/exec.rs:20`）、`scan.rs`（本机 `scan_file`，`agent/src/respond/scan.rs:90`）、`execblock*.rs`、`uninstall.rs`、`signed.rs`（验签 `agent/src/respond/signed.rs:24`） |
 | `agent/src/main.rs`、`receipts.rs` | 指令流与断线 5 秒重连（`agent/src/main.rs:230-233`）、持久回执队列与防重放（`agent/src/receipts.rs:34`） |
 | `web/src/pages/ContainmentPage.tsx`、`AssetDetailPage.tsx`、`web/src/components/ResponsePanel.tsx`、`CommandVerificationDrawer.tsx`、`CommandDetailDrawer.tsx` | 自主响应页（路由 `web/src/App.tsx:119`）、事件页处置面板、资产详情指令与效果复核抽屉（`web/src/pages/AssetDetailPage.tsx:407-408`） |
-| `server/main.go`、`server/cmd/gencerts/main.go` | `Hub` 与 `startContainment` 装配及默认值（`server/main.go:222`、`server/main.go:995`、`server/main.go:1013-1033`）、`ISOLATION_ALLOW`（`server/main.go:1662`）、`commandSigner`（`server/main.go:1735`）、`closureReviewer`（`server/main.go:211`）、签名密钥生成（`server/cmd/gencerts/main.go:198`） |
+| `server/main.go`、`server/cmd/gencerts/main.go` | `Hub` 与 `startContainment` 装配及默认值（`server/main.go:222`、`server/main.go:997`、`server/main.go:1015-1035`）、`ISOLATION_ALLOW`（`server/main.go:1664`）、`commandSigner`（`server/main.go:1737`）、`closureReviewer`（`server/main.go:211`）、签名密钥生成（`server/cmd/gencerts/main.go:198`） |
 | `deploy/pilot/verify-response.py`、`response-verification.md` | Windows 处置后只读状态复核探针与实测边界说明（见 [deploy/pilot/response-verification.md](../../deploy/pilot/response-verification.md)） |
 
 ## 边界与相邻分部

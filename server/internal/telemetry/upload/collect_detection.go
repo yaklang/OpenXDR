@@ -526,7 +526,7 @@ GROUP BY 1`, []any{c.from, c.to}, func(rows *sql.Rows) error {
 func normalizeToolName(t string) string {
 	switch t {
 	case "query_events", "query_event_raw", "query_event_context", "collect_endpoint_evidence",
-		"host_alerts", "process_lineage", "process_baseline", "ask_controller":
+		"host_alerts", "process_lineage", "process_baseline", "ask_controller", "query_traffic":
 		return t
 	default:
 		return "unknown"

@@ -52,7 +52,7 @@ server/internal/telemetry/upload
    GET    /healthz
 ```
 
-单活上传：`cluster.RunLeader(ctx, db, "telemetry-upload", svc.Run)`（`server/internal/cluster/leader.go:38`），`leaderLeases` 由 34 增为 35（`server/main.go:472`、`server/pool_test.go:10-17` 会核对）。任一节点保存同意后，持有租约的节点在下一轮（≤10 分钟）或用户点「立即上传」时发出。
+单活上传：`cluster.RunLeader(ctx, db, "telemetry-upload", svc.Run)`（`server/internal/cluster/leader.go:38`），`leaderLeases` 由 34 增为 35（`server/main.go:473`、`server/pool_test.go:10-17` 会核对）。任一节点保存同意后，持有租约的节点在下一轮（≤10 分钟）或用户点「立即上传」时发出。
 
 ## 3. 同意与设置
 
@@ -116,7 +116,7 @@ server/internal/telemetry/upload
 | `server.build` | `release` \| `dev` | version 非空且非 `dev` 即 `release` |
 | `server.commit` | string | `debug.ReadBuildInfo()` 的 `vcs.revision` 短提交；无则 `""` |
 | `server.goVersion` / `os` / `arch` | string | `runtime.Version()` / `GOOS` / `GOARCH` |
-| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:393`） |
+| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:394`） |
 | `server.deployment.queueShards` | int | `QUEUE_SHARDS`（默认 32） |
 | `consent.version` | int | `consentVersion` |
 | `consent.tiers` | string[] | 本次载荷包含的层（按七层固定顺序） |
@@ -187,7 +187,7 @@ server/internal/telemetry/upload
 |---|---|---|
 | `day`, `model`（原样）, `trigger` | `initial,reopened,urgent,evidence,capability_upgrade_v5,autonomy_followup` | `triage_runs.trigger`（`server/internal/triage/runs.go:162-190`） |
 | `status` | `succeeded`\|`failed`\|`interrupted`（`running` 不计） | `triage_runs.status` |
-| `errorCode` | `""` 或 `lease_replaced,inference_timeout,inference_unreachable,canceled,timeout,context,model_or_verdict,persist` 或 `other` | `triage_runs.error_code`（`server/internal/triage/runs.go:257-280`、`server/internal/triage/engine.go:427-471`） |
+| `errorCode` | `""` 或 `lease_replaced,inference_timeout,inference_unreachable,canceled,timeout,context,model_or_verdict,persist` 或 `other` | `triage_runs.error_code`（`server/internal/triage/runs.go:257-280`、`server/internal/triage/engine.go:432-480`） |
 | `runs` | `B_count` | 组内行数 |
 | `durationMsP50` / `durationMsP95` / `modelMsP95` / `toolMsP95` | `B_ms` | 组内 `duration_ms`/`model_ms`/`tool_ms` 分位（`percentile_cont`） |
 | `modelCalls` / `toolCalls` / `toolErrors` / `validationBounces` / `delegationCount` | `B_count`（组内均值） | |

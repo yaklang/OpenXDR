@@ -14,7 +14,7 @@
 | B 集成 API | 集成身份、Token、按组授权、`/api/integration/v1` 只读接口、OpenAPI | 已实现：`server/internal/integration/service.go:158`、`server/internal/api/integrations.go:114`、`documentation/openapi/integration-v1.yaml` | 另含 `flows:write`、`suricata:write`、`av:write`、`events:write`、`intents:write`（超出设计稿 B 的首期范围，已随 v0.7.0 实现） |
 | C 事件工单联动 | 事务发件箱、多目标订阅、重试/租约、外部工单、受控回写、重放 | 已实现：`server/internal/integration/worker.go:37`、`server/internal/integration/tickets.go:193`、`server/internal/api/integrationsubscriptions.go:87` | 只提供通用契约，无厂商内置连接器、无可视化工作流；未连接真实厂商生产工单系统（未验证） |
 
-与设计稿相比，当前实现新增了 `flows:write`（ntopng / nProbe 流量）与 `intents:write`（运维意图登记），并把 Suricata EVE 接入并入同一身份体系；`incident` 状态新增 `authorized` 枚举（见 `CHANGELOG.md:94`、`CHANGELOG.md:111`）。阶段 C 的"集成 API 默认关闭"闸门已简化为：控制台里全局管理员启用集成并签发有效 Token，无额外全局开关（`server/main.go:1559`）；但 `HOST_CREDENTIAL_KEY` 未配置时整个集成 API 返回 503、不能签发 Token 或建订阅。
+与设计稿相比，当前实现新增了 `flows:write`（ntopng / nProbe 流量）与 `intents:write`（运维意图登记），并把 Suricata EVE 接入并入同一身份体系；`incident` 状态新增 `authorized` 枚举（见 `CHANGELOG.md:94`、`CHANGELOG.md:111`）。阶段 C 的"集成 API 默认关闭"闸门已简化为：控制台里全局管理员启用集成并签发有效 Token，无额外全局开关（`server/main.go:1561`）；但 `HOST_CREDENTIAL_KEY` 未配置时整个集成 API 返回 503、不能签发 Token 或建订阅。
 
 ## 2. 集成身份与 Token
 
@@ -53,7 +53,7 @@
 
 ### 2.4 管理端 API（仅全局 admin）
 
-`server/internal/api/integrations.go:385-395` 的中间件要求 cookie 会话角色为 `admin`；`/api/system-integrations*` 也在 `server/internal/auth/auth.go:51` 要求 admin。路由挂在 `server/main.go:428`。
+`server/internal/api/integrations.go:385-395` 的中间件要求 cookie 会话角色为 `admin`；`/api/system-integrations*` 也在 `server/internal/auth/auth.go:51` 要求 admin。路由挂在 `server/main.go:429`。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -74,7 +74,7 @@
 
 ## 3. `/api/integration/v1` 全端点
 
-挂载于 `publicMux`（`server/main.go:1593`），不走 cookie 中间件，也不接受 cookie（`server/internal/integration/service.go:158`）。认证链：`HOST_CREDENTIAL_KEY` 存在 → `CursorKey` ≥32 字节 → `Bearer oxi_` → Token/集成/负责人 → 路由所需 scope → 限流 → 组授权。每次请求 15 秒超时（:186）；响应带 `X-Request-ID`、`Cache-Control: no-store`。
+挂载于 `publicMux`（`server/main.go:1595`），不走 cookie 中间件，也不接受 cookie（`server/internal/integration/service.go:158`）。认证链：`HOST_CREDENTIAL_KEY` 存在 → `CursorKey` ≥32 字节 → `Bearer oxi_` → Token/集成/负责人 → 路由所需 scope → 限流 → 组授权。每次请求 15 秒超时（:186）；响应带 `X-Request-ID`、`Cache-Control: no-store`。
 
 ### 3.1 端点表
 
@@ -106,7 +106,7 @@
 
 - 查询参数白名单严格：未知参数或重复参数 400（`server/internal/integration/read.go:70`）。`limit` 默认 100、范围 1–500。
 - 响应固定 `{items, hasMore, nextCursor, observedAt}`（`:99`）；`nextCursor` 在无下一页时为 `null`。按不可变 UUID 升序 `ID > after` 翻页（`server/internal/integration/read.go:148`、:234）。
-- 游标是 HMAC-SHA256 签名的 `base64url(json).base64url(mac)`，内容 `{after, binding, expires}`，有效期 1 小时（`server/internal/integration/read.go:26`、:102），长度 ≤2048（:39）。`binding` 绑定路径、除 `cursor` 外的全部查询参数、集成 ID、Token ID、`permission_version`、集成与 Token 的 scopes、排序后的授权组（:62）；任一变化即 `invalid_cursor`，要求重新分页。密钥由 `HOST_CREDENTIAL_KEY` 经 HKDF-SHA256 派生，用途 `"openxdr/integration-cursor/v1"`（`server/main.go:1563`）；更换主密钥只使 1 小时内旧游标失效。
+- 游标是 HMAC-SHA256 签名的 `base64url(json).base64url(mac)`，内容 `{after, binding, expires}`，有效期 1 小时（`server/internal/integration/read.go:26`、:102），长度 ≤2048（:39）。`binding` 绑定路径、除 `cursor` 外的全部查询参数、集成 ID、Token ID、`permission_version`、集成与 Token 的 scopes、排序后的授权组（:62）；任一变化即 `invalid_cursor`，要求重新分页。密钥由 `HOST_CREDENTIAL_KEY` 经 HKDF-SHA256 派生，用途 `"openxdr/integration-cursor/v1"`（`server/main.go:1565`）；更换主密钥只使 1 小时内旧游标失效。
 - 列表读取的是每页当时状态，不是跨页一致性快照；无删除 tombstone，严格增量同步需调用方二次核对。
 
 ### 3.4 数据范围与 DTO
@@ -148,7 +148,7 @@
 
 ### 4.3 投递 Worker
 
-`Worker` 由 `startIntegrationDelivery` 启动（`server/main.go:1718`）：有 `Vault` 时 `Run` 每秒 `Tick` 并每分钟 `Cleanup`；无 `HOST_CREDENTIAL_KEY` 时只 `RunMaintenance`（只分发本地记录与清理，不发 HTTP）。`run` 见 `server/internal/integration/worker.go:41`。所有节点可跑 worker，靠数据库租约协调。
+`Worker` 由 `startIntegrationDelivery` 启动（`server/main.go:1720`）：有 `Vault` 时 `Run` 每秒 `Tick` 并每分钟 `Cleanup`；无 `HOST_CREDENTIAL_KEY` 时只 `RunMaintenance`（只分发本地记录与清理，不发 HTTP）。`run` 见 `server/internal/integration/worker.go:41`。所有节点可跑 worker，靠数据库租约协调。
 
 1. **分发** `dispatch`（`:116`）：单事务 `FOR UPDATE SKIP LOCKED` 取最多 100 条 `dispatched=false` 事件（按 `occurred_at`），查启用中的集成及其订阅；按事件**发生时刻**的启用区间 `activeAt` 与 `configAt` 判断资格（类型、组覆盖、目标版本/密钥），满足则创建 `integration_deliveries`（`(subscription_id, event_id)` 唯一）并置事件 `dispatched=true`。暂停订阅的待发投递原地保留。
 2. **领取** `claim`（`:156`）：跳过未删除且 `enabled=false` 的暂停订阅；取 `pending` 且 `next_at<=now` 或 `sending` 且租约过期的投递，置 `sending`、租约 30 秒、`lease_generation+1`、`attempts+1`。
@@ -201,7 +201,7 @@
 
 ## 6. 出站白名单与地址校验
 
-- 内网目标默认拒绝，须显式放行。生效清单来源：`INTEGRATION_WEBHOOK_ALLOW`（逗号分隔）非空时作为锁定值、控制台只读；否则读 `settings` 表键 `integration.outbound_allow`（JSON 字符串数组），控制台保存即生效、各节点一致（`server/internal/integration/outbound.go:119`、:127、`server/main.go:427`）。锁定值启动时经 `CleanAllow` 校验，无效则 `os.Exit(1)`（`server/main.go:1725`）。
+- 内网目标默认拒绝，须显式放行。生效清单来源：`INTEGRATION_WEBHOOK_ALLOW`（逗号分隔）非空时作为锁定值、控制台只读；否则读 `settings` 表键 `integration.outbound_allow`（JSON 字符串数组），控制台保存即生效、各节点一致（`server/internal/integration/outbound.go:119`、:127、`server/main.go:428`）。锁定值启动时经 `CleanAllow` 校验，无效则 `os.Exit(1)`（`server/main.go:1727`）。
 - `CleanAllow`（`server/internal/integration/outbound.go:160`）：每项须是精确域名（≤253 字符）或 CIDR，小写去重，最多 200 项；保存时审计 `integration_outbound_allow`（`server/internal/api/integrations.go:421`）。锁定状态 `PUT` 返回 409 `locked`（:415）。
 - `ParseOutboundPolicy`（`server/internal/integration/outbound.go:30`）：域名与 CIDR 混排，域名不得含 `/ : * ? # @` 或空格。解析失败时报错而不是放宽：`Policy` 错误使本次投递按暂时失败重试（:146–`:155`）。
 - 地址判定 `permits`（`:61`）：非全局单播、环回、链路本地单播一律拒绝；始终拒绝 `0.0.0.0/8`、`240.0.0.0/4`、`100.100.100.200/32`（云元数据）、`64:ff9b::/96`、`64:ff9b:1::/48`；私有地址与 `100.64.0.0/10` 仅在精确域名或 CIDR 命中时放行；其余公网地址默认放行。
@@ -297,7 +297,7 @@
 3. 测试连接会查文档示例地址 `192.0.2.1` 最近一分钟的会话，最多一条。空数组也表示测试成功。即使总开关或流量源关闭，管理员仍可测试。测试通过后在运行参数中打开 `TRAFFIC_LOOKUP_ENABLED`（默认关闭）。
 4. 在事件详情点告警旁的「查看流量」，查看会话或协议记录。告警带 Community ID 时先只列告警那条会话，去掉标签后列出这段时间最近 50 条，可再按对端 IP 或应用协议收窄；没有识别出应用协议的会话按传输协议算。会话计数覆盖整个会话。空列表仅表示本次无匹配，数据可能已过期或未被探针采集。
 
-每组至多一条源，重复创建返回 409。`/api/system-integrations/traffic-sources` 支持 GET 列表与 POST 创建，`/{id}` 支持 PUT 更新与 DELETE 删除，`/{id}/test` 支持 POST 测试（`server/internal/api/traffic_sources.go:35`）。令牌绑定记录 ID 加密，接口只显示尾号。更新时省略 `token` 或 `ca` 保留原值，`ca` 传空串清除。更换地址须重填令牌。组不可修改，删除组时一并删除流量源。
+每组至多一条源，重复创建返回 409。`/api/system-integrations/traffic-sources` 支持 GET 列表与 POST 创建，`/{id}` 支持 PUT 更新与 DELETE 删除，`/{id}/test` 支持 POST 测试（`server/internal/api/traffic_sources.go:34`）。令牌绑定记录 ID 加密，接口只显示尾号。更新时省略 `token` 或 `ca` 保留原值，`ca` 传空串清除。更换地址须重填令牌。组不可修改，删除组时一并删除流量源。
 
 ### 查询边界与错误
 
@@ -318,7 +318,11 @@
 | `timeout` / `source_error` | 超时或请求失败。检查放行清单、证书、令牌和适配器可用性 |
 | `invalid_answer` | 响应过大、格式错误或有条目越界。整批拒绝，按合同核对适配器 |
 
-单次请求限 10 秒、响应限 1 MiB，最多 50 条。平台按协议白名单过滤 `fields`，丢弃 HTTP 路径中的查询串和片段，清除控制字符、脱敏并将单个字符串限制在 300 字节。返回内容来自外部，需自行核实。源配置变更、连接测试和人工查询均记审计，查询只记事件、告警、视图及筛选条件。原始响应不落库。适配器的过滤、排序和错误格式见[连接器指南](connector-guide.md#community-id-and-traffic-lookup)。
+单次请求限 10 秒、响应限 1 MiB，最多 50 条。平台按协议白名单过滤 `fields`，丢弃 HTTP 路径中的查询串和片段，清除控制字符、脱敏并将单个字符串限制在 300 字节。返回内容来自外部，需自行核实。源配置变更、连接测试和人工查询均记审计，查询只记事件、告警、视图及筛选条件。原始响应不落库；研判 AI 查到的只把白名单短字段存进结论的证据台账。适配器的过滤、排序和错误格式见[连接器指南](connector-guide.md#community-id-and-traffic-lookup)。
+
+### 研判 AI 回查
+
+总开关打开后，主研判遇到含可回查告警的事件，会多一个工具 `query_traffic`，每个模型会话最多查 6 次。它与人工查询共用上面的地址与时间窗、组隔离、并发和熔断，并发额度也合在一起算，所以研判进行时人工查询可能短暂返回 `busy`。看过流量内容的结论带 `external_evidence`，不自动结案，处置只提建议。没有这类告警的事件和开关关闭时，研判与原来完全一样。字段范围、证据台账与限制见 [AI 事件研判](../03-detection/triage.md#52-流量回查query_traffic)。
 
 ## 源码地图
 

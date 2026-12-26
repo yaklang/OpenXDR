@@ -153,6 +153,7 @@ func stableEvent(raw map[string]any) map[string]any {
 
 // reuseEnrichment 证据与定性相对上次成功的深度增强都没有实质变化时，把那次的核查结果带进新结论，不再重跑。
 // 返回 false 表示要照常跑：没有成功过、上次没查完、隔得太久，或者任何一步说不清。
+// 指纹只看平台自己的告警与事件，看不出外部流量变没变，前后任一版结论用过流量证据就重跑。
 func (e *Engine) reuseEnrichment(ctx context.Context, base *ent.Incident, baseVerdict json.RawMessage, fingerprint string) bool {
 	if fingerprint == "" {
 		return false
@@ -165,7 +166,8 @@ func (e *Engine) reuseEnrichment(ctx context.Context, base *ent.Incident, baseVe
 	}
 	meta, _ := normalizeJSONMap(last.VerdictJSON)["enrichment"].(map[string]any)
 	if strVal(meta["evidence_fingerprint"]) != fingerprint || meta["budget"] != nil ||
-		last.Verdict != verdictLabel(baseVerdict) || time.Since(last.CreatedAt) > enrichmentReuseMaxAge {
+		last.Verdict != verdictLabel(baseVerdict) || time.Since(last.CreatedAt) > enrichmentReuseMaxAge ||
+		verdictHasTraffic(last.VerdictJSON) || verdictHasTraffic(baseVerdict) {
 		return false
 	}
 	if err := e.carryEnrichment(ctx, base, last, meta); err != nil {

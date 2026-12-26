@@ -21,19 +21,18 @@ import (
 	"openxdr/server/internal/traffic"
 )
 
-type Traffic struct {
-	*traffic.Client
-	params *runparam.Store
-}
+type Traffic struct{ traffic.Investigator }
 
-func (t *Traffic) enabled() bool {
-	return t != nil && t.params != nil && t.params.Bool("TRAFFIC_LOOKUP_ENABLED")
-}
+func (t *Traffic) enabled() bool { return t != nil && t.Enabled() }
 
 const trafficSources = "/api/system-integrations/traffic-sources"
 
-func MapTraffic(routes *http.ServeMux, db *ent.Client, vault *hostimport.Vault, allow *integrationapi.OutboundAllow, params *runparam.Store) *Traffic {
-	t := &Traffic{&traffic.Client{DB: db, Vault: vault, Allow: allow}, params}
+// NewTraffic 人工查询与研判引擎共用这一个：并发额度与熔断按节点、按源合计
+func NewTraffic(db *ent.Client, vault *hostimport.Vault, allow *integrationapi.OutboundAllow, params *runparam.Store) *Traffic {
+	return &Traffic{traffic.Investigator{Client: &traffic.Client{DB: db, Vault: vault, Allow: allow}, Enabled: func() bool { return params.Bool("TRAFFIC_LOOKUP_ENABLED") }}}
+}
+
+func MapTraffic(routes *http.ServeMux, t *Traffic) *Traffic {
 	admin := http.NewServeMux()
 	admin.HandleFunc("GET "+trafficSources, t.list)
 	admin.HandleFunc("POST "+trafficSources, t.save)
