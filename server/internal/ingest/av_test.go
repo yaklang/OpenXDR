@@ -45,19 +45,33 @@ func TestAVStableEnvelope(t *testing.T) {
 	if a.Source != "av" || a.ClassUID != 2004 || !a.Timestamp.Equal(event.Time) || a.AV == nil || a.AV.Observer != "integ-1" {
 		t.Fatalf("信封基础字段错误: %+v", a)
 	}
-	if a.ID != StableID("av", origin.GroupID.String(), origin.Observer, event.CanonicalID()) {
+	if a.ID != StableID("av", origin.GroupID.String(), origin.Observer, event.CanonicalID(), event.Time.UTC().Format(time.RFC3339Nano)) {
 		t.Fatal("稳定 ID 不对")
 	}
 	if a.PartitionKey != "av|"+origin.GroupID.String()+"|integ-1|host-1" {
 		t.Fatalf("分片键不对: %q", a.PartitionKey)
 	}
-	if a.FingerprintSuffix != "|av|integ-1|clamav|"+event.Signature+"|"+avSHA {
+	if a.FingerprintSuffix != "|av|integ-1|clamav|malicious|"+event.Signature+"|"+StableID(avSHA, event.File.Path).String() {
 		t.Fatalf("指纹后缀不对: %q", a.FingerprintSuffix)
 	}
 	// 相同规范化事件重传得到同一 ID
 	b := AVEnvelope(origin, avEvent(t, "malicious", nil))
 	if a.ID != b.ID {
 		t.Fatal("重传应幂等")
+	}
+	// 复用 eventId 却换了时间的是另一条事件
+	later := event
+	later.Time = event.Time.Add(time.Second)
+	if a.ID == AVEnvelope(origin, later).ID {
+		t.Fatal("同 eventId 不同时间不应共用事件 ID")
+	}
+	// 可疑升级成恶意、同一样本换了路径都要单独出告警；路径再长指纹也有上限
+	suspicious, moved := avEvent(t, "suspicious", nil), event
+	moved.File.Path = "/srv/" + strings.Repeat("x", 4000)
+	for _, other := range []av.Event{suspicious, moved} {
+		if s := AVEnvelope(origin, other).FingerprintSuffix; s == a.FingerprintSuffix || len(s) > 1000 {
+			t.Fatalf("判定或路径不同应各自出告警: %q", s)
+		}
 	}
 	// 不同组不能共用事件身份
 	origin.GroupID = uuid.New()

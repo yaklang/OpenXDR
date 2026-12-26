@@ -41,10 +41,10 @@ type CacheKey = (String, (u64, u64, i64, i64), SystemTime, u64);
 static CACHE: LazyLock<Mutex<HashMap<CacheKey, FileHashes>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// 计算文件 SHA-256 与 TLSH，但既不读也不写缓存：按需扫描用，不挤占采集缓存，
+/// 从已打开的文件算 SHA-256 与 TLSH，既不读也不写缓存：按需扫描用，不挤占采集缓存，
 /// 也总能反映当前磁盘内容。文件不可读、非普通文件或过大时返回 None。
-pub fn file_hashes_uncached(path: &str) -> Option<FileHashes> {
-    compute_file_hashes(open_nonblock(path)?, MAX_FILE_SIZE)
+pub fn file_hashes_uncached(file: File) -> Option<FileHashes> {
+    compute_file_hashes(file, MAX_FILE_SIZE)
 }
 
 /// 只读打开，不等待：路径可能刚被换成命名管道，阻塞式打开会一直等写端
@@ -71,6 +71,9 @@ static HASHER: LazyLock<SyncSender<HashJob>> = LazyLock::new(|| {
     let (tx, rx) = sync_channel::<HashJob>(HASH_QUEUE);
     std::thread::spawn(move || {
         for mut job in rx {
+            if job.sink.is_closed() {
+                continue;
+            }
             attach_file_hashes(&mut job.event, &job.path, job.activity);
             job.sink.send(job.event);
         }
@@ -79,7 +82,8 @@ static HASHER: LazyLock<SyncSender<HashJob>> = LazyLock::new(|| {
 });
 
 /// 上报一条文件活动事件，哈希在单独线程里补：文件监控线程只管收事件，不读文件内容。
-/// 不需要哈希的事件也走同一队列，保持先后次序。返回 false 表示上报侧已关闭。
+/// 不需要哈希的事件也走同一队列，保持先后次序；队列满时不等，直接不带哈希上报，这时会排到队列里的事件前面，
+/// 先后以事件时间为准。返回 false 表示上报侧已关闭。
 #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(crate) fn send_file_event(
     sink: &EventSink,
@@ -103,6 +107,10 @@ pub(crate) fn send_file_event(
 /// 算不出的字段不插入，不填 null。
 fn attach_file_hashes(event: &mut AgentEvent, path: &str, activity: u8) {
     if activity != 1 && activity != 3 {
+        return;
+    }
+    // 不跟随符号链接：普通用户能把监控目录里的链接指到别处，算出来的不是这个路径上的文件
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
         return;
     }
     let Some(hashes) = hashes_of(path.to_string(), path, MAX_EVENT_FILE_SIZE) else {
@@ -197,14 +205,14 @@ fn cache_key(path: String, meta: &fs::Metadata, limit: u64) -> Option<CacheKey> 
 }
 
 #[cfg(unix)]
-fn identity(meta: &fs::Metadata) -> (u64, u64, i64, i64) {
+pub(crate) fn identity(meta: &fs::Metadata) -> (u64, u64, i64, i64) {
     use std::os::unix::fs::MetadataExt;
     (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
 }
 
 /// Windows 的 std 拿不到文件号与变更时间，仍只按路径、mtime、大小认
 #[cfg(not(unix))]
-fn identity(_: &fs::Metadata) -> (u64, u64, i64, i64) {
+pub(crate) fn identity(_: &fs::Metadata) -> (u64, u64, i64, i64) {
     (0, 0, 0, 0)
 }
 
@@ -374,7 +382,7 @@ mod tests {
         );
         // 缓存命中与无缓存重算结果一致且稳定
         assert_eq!(cached(p).unwrap(), got);
-        assert_eq!(file_hashes_uncached(p).unwrap(), got);
+        assert_eq!(file_hashes_uncached(File::open(p).unwrap()).unwrap(), got);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -430,7 +438,7 @@ mod tests {
         assert!(compute_file_hashes(File::open(&path).unwrap(), 64).is_none());
         assert!(compute_file_hashes(File::open(&path).unwrap(), 128).is_some());
         // 目录不是普通文件
-        assert!(file_hashes_uncached(dir.to_str().unwrap()).is_none());
+        assert!(file_hashes_uncached(File::open(&dir).unwrap()).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -506,6 +514,28 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    /// 监控目录里的符号链接不跟随：算出来的不是这个路径上的文件
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn file_event_does_not_follow_symlink() {
+        let dir = std::env::temp_dir().join(format!("openxdr_hash_link_{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let (file, link) = (dir.join("f"), dir.join("l"));
+        fs::write(&file, "abc").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let hashed = |p: &std::path::Path| {
+            let mut event = AgentEvent {
+                raw_json: r#"{"file":{}}"#.into(),
+                ..Default::default()
+            };
+            attach_file_hashes(&mut event, p.to_str().unwrap(), 1);
+            event.raw_json.contains("sha256")
+        };
+        assert!(hashed(&file));
+        assert!(!hashed(&link));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// 路径刚被换成命名管道时打开不能等写端，否则哈希线程就此卡死
     #[cfg(target_os = "linux")]
     #[test]
@@ -520,7 +550,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let direct = compute_and_cache(p.clone(), &p, MAX_FILE_SIZE).is_none();
-            tx.send(direct && file_hashes_uncached(&p).is_none())
+            tx.send(direct && open_nonblock(&p).and_then(file_hashes_uncached).is_none())
         });
         assert_eq!(
             rx.recv_timeout(std::time::Duration::from_secs(5)),

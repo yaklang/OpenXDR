@@ -6,7 +6,7 @@
 
 ## 1. 总览与组件
 
-`notify` 是集群单活任务（`server/main.go:1084-1090`）。即时扫描和日报各有独立的定时循环，任一档重试都不会阻塞另一档。失联与恢复、采集异常与恢复、审批、维护停止、自动化停用、AI 停摆与恢复、用量突增、资源压力、紧急报告仍即时推送。
+`notify` 是集群单活任务（`server/main.go:1065-1071`）。即时扫描和日报各有独立的定时循环，任一档重试都不会阻塞另一档。失联与恢复、采集异常与恢复、审批、维护停止、自动化停用、AI 停摆与恢复、用量突增、资源压力、紧急报告仍即时推送。
 
 | 组件 | 职责 | 关键位置 |
 |---|---|---|
@@ -148,12 +148,12 @@
 
 | 变量 | 默认 | 说明 | 位置 |
 |---|---|---|---|
-| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:1062` |
-| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:1063` |
-| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:1064` |
-| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:1065` |
-| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:1071` |
-| `NOTIFY_TRIAGE_WAIT_MINUTES` | `0`（跟随模型超时） | 等研判结论上限 | `server/main.go:1077-1082` |
+| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:1043` |
+| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:1044` |
+| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:1045` |
+| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:1046` |
+| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:1052` |
+| `NOTIFY_TRIAGE_WAIT_MINUTES` | `0`（跟随模型超时） | 等研判结论上限 | `server/main.go:1058-1063` |
 
 ### 6.2 控制台设置与加密
 
@@ -173,7 +173,7 @@
 - 即时结果存 `notify.health`，日报结果存 `notify.daily` 的 `Health` 字段。两档分别累计连续失败数，健康接口和指标取较大值，成功时间取最近一次（`server/internal/notify/health.go:27`）：`lastSuccessAt`、`lastFailureAt`、`lastError`（去地址并截断 200 字）、`consecutiveFailures`（`server/internal/notify/health.go:39-45`、`server/internal/notify/health.go:122-165`）。
 - `Health` 状态：`ok` / `unconfigured`（未配 URL）/ `failing`（连续失败 ≥ `FailingAfter=3`，`server/internal/notify/health.go:33`、`server/internal/notify/health.go:70-104`）；`pendingIncidents` 按 `Pending` 谓词计（未落 `notified_at`、非纯诱饵、`Needed`、非 `SevereBenign`、超过 `PendingAfter=15` 分钟、达到 `MinSeverity`，`server/internal/notify/health.go:30`、`server/internal/notify/health.go:61-68`）。
 - `watch` 在渠道异常且有积压或日报连续失败时打 WARN，最多每 `WarnEvery=10` 分钟一次（`server/internal/notify/health.go:36`、`server/internal/notify/health.go:168`）。
-- Prometheus 指标：`openxdr_notify_configured`、`openxdr_notify_pending_incidents`、`openxdr_notify_consecutive_failures`、`openxdr_notify_last_success_timestamp_seconds`，抓取时现查库（`server/internal/notify/health.go:197-233`），在 `server/main.go:276` 注册。
+- Prometheus 指标：`openxdr_notify_configured`、`openxdr_notify_pending_incidents`、`openxdr_notify_consecutive_failures`、`openxdr_notify_last_success_timestamp_seconds`，抓取时现查库（`server/internal/notify/health.go:197-233`），在 `server/main.go:257` 注册。
 - 前端 `NotifyBanner` 每 60 秒轮询健康接口，`status != ok` 且有积压时全局横幅提示，区分未配置与投递异常（`web/src/components/NotifyBanner.tsx:14-45`）。
 
 ### 6.4 事件字段

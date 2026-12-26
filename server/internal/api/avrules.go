@@ -152,7 +152,8 @@ func AVRules(db *ent.Client) http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		upd := db.AVRule.UpdateOneID(id)
+		// 两个人同时改时后提交的按版本冲突拒绝：版本号是扫描节点判断规则变没变的依据，不能两份内容同一个版本
+		upd := db.AVRule.UpdateOneID(id).Where(avrule.VersionEQ(row.Version))
 		changed := false
 		if body.Content != nil && *body.Content != row.Content {
 			upd.SetContent(*body.Content).
@@ -166,7 +167,12 @@ func AVRules(db *ent.Client) http.Handler {
 			changed = true
 		}
 		if changed {
-			if err := upd.Exec(r.Context()); err != nil {
+			err := upd.Exec(r.Context())
+			if ent.IsNotFound(err) {
+				http.Error(w, "规则刚被其他人修改或删除，请刷新后重试", http.StatusConflict)
+				return
+			}
+			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -20,6 +21,7 @@ import (
 func testConfig(t *testing.T, platformURL string) config {
 	t.Helper()
 	dir := t.TempDir()
+	bin := t.TempDir()
 	return config{
 		openxdrURL:           strings.TrimRight(platformURL, "/"),
 		token:                "oxi_test_token",
@@ -30,6 +32,7 @@ func testConfig(t *testing.T, platformURL string) config {
 		clamavDBDir:          filepath.Join(dir, "av-platform", "clamav"),
 		maxConcurrentScans:   2,
 		clamdscan:            "clamdscan",
+		clamscan:             writeScript(t, bin, "clamscan", "grep -q BROKEN_RULE \"$3\" && exit 2; exit 0"),
 		yara:                 "yara",
 		yaraRulesDir:         filepath.Join(dir, "yara-upstream"),
 		scanTimeout:          5 * time.Second,
@@ -157,14 +160,12 @@ func TestRealYara(t *testing.T) {
 	write(filepath.Join(cfg.rulesDir, "yara", "a.yar"), rule)
 	write(filepath.Join(cfg.yaraRulesDir, "b.yar"), rule)
 	ctx := context.Background()
-	if r := a.runYara(ctx, write(filepath.Join(dir, "evil"), "xxEVILMARKxx")); r.verdict != "malicious" || r.signature != "Evil" {
+	scan := func(p string) engineResult { return a.runYara(ctx, openTest(t, p)) }
+	if r := scan(write(filepath.Join(dir, "evil"), "xxEVILMARKxx")); r.verdict != "malicious" || r.signature != "Evil" {
 		t.Fatalf("命中应判恶意：%+v", r)
 	}
-	if r := a.runYara(ctx, write(filepath.Join(dir, "clean"), "hello")); r.verdict != "clean" || r.signature != "" {
+	if r := scan(write(filepath.Join(dir, "clean"), "hello")); r.verdict != "clean" || r.signature != "" {
 		t.Fatalf("未命中应判干净：%+v", r)
-	}
-	if r := a.runYara(ctx, filepath.Join(dir, "missing")); r.verdict != "error" {
-		t.Fatalf("文件读不了应报错，不能判干净：%+v", r)
 	}
 	if err := a.validateYaraFile(ctx, write(filepath.Join(dir, "ok.yar"), rule)); err != nil {
 		t.Fatalf("正常规则应通过校验：%v", err)
@@ -174,26 +175,34 @@ func TestRealYara(t *testing.T) {
 		t.Fatal("坏规则不应通过校验")
 	}
 	write(filepath.Join(cfg.yaraRulesDir, "bad.yar"), `rule Bad { condition: $nope }`)
-	if r := a.runYara(ctx, filepath.Join(dir, "clean")); r.verdict != "error" {
+	if r := scan(filepath.Join(dir, "clean")); r.verdict != "error" {
 		t.Fatalf("规则编译失败应报错，不能判干净：%+v", r)
 	}
 }
 
-// fakeClamdscan 脚本：--reload 记一行日志并成功；扫描时路径含 "MALWARE" 输出签名并退出 1，否则退出 0。
+func openTest(t *testing.T, p string) *os.File {
+	t.Helper()
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// fakeClamdscan 脚本：--reload 记一行日志并成功；标准输入里的文件含 "MALWARE" 输出签名并退出 1，否则退出 0。
 func fakeClamdscan(t *testing.T, dir string) string {
 	return writeScript(t, dir, "clamdscan", `
 if [ "$1" = "--reload" ]; then
   echo "reload" >> "`+dir+`/reload.log"
   exit 0
 fi
-# clamdscan --no-summary <path>
-path=""
-for a in "$@"; do path="$a"; done
-if [ -f "$path" ] && grep -q "MALWARE" "$path"; then
-  echo "$path: Eicar-Test-Signature FOUND"
+# clamdscan --no-summary --fdpass -
+if grep -q "MALWARE"; then
+  echo "fd[9]: Eicar-Test-Signature FOUND"
   exit 1
 fi
-echo "$path: OK"
+echo "fd[9]: OK"
 exit 0
 `)
 }
@@ -395,6 +404,8 @@ func TestScanHandlerAndReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now()
+	a.lastSyncAt = &now
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/scan" && r.Method == http.MethodPost:
@@ -678,8 +689,139 @@ func TestYaraMultiDir(t *testing.T) {
 	if err := os.WriteFile(target, []byte("MATCH_RULE data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res := a.runYara(context.Background(), target)
+	res := a.runYara(context.Background(), openTest(t, target))
 	if res.verdict != "malicious" || res.signature != "TestRule" {
 		t.Fatalf("多目录 yara 扫描结果不符: %+v", res)
+	}
+}
+
+// 用真实 clamscan 核对规则校验；本机没装就跳过
+func TestRealClamavRuleValidation(t *testing.T) {
+	bin, err := exec.LookPath("clamscan")
+	if err != nil {
+		t.Skip("未安装 clamscan")
+	}
+	cfg := testConfig(t, "http://platform.invalid")
+	cfg.clamscan = bin
+	a, err := newApp(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		dst, content string
+		ok           bool
+	}{
+		{"a.ndb", "Kei.Evil:0:*:4556494c", true},
+		{"a.ldb", "Kei.Logic;Target:0;0&1;4556494c;4d41524b", true},
+		{"a.ndb", "Bad.Rule:0:*:ZZNOTHEX", false},
+		{"a.ldb", "Kei.L;Target:0;(0;41", false},
+	} {
+		if err := a.validateClamavRule(context.Background(), c.dst, []byte(c.content)); (err == nil) != c.ok {
+			t.Errorf("%s %q 校验结果不符：%v", c.dst, c.content, err)
+		}
+	}
+}
+
+// 坏的 ClamAV 规则不落盘、旧版本保留；别人的临时文件不碰；同名冲突只下发一条；YARA 规则删光后状态跟着清空。
+func TestPlatformRulesKeepClamavLoadable(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testConfig(t, "http://platform.invalid")
+	cfg.yara, cfg.clamdscan = fakeYara(t, dir), fakeClamdscan(t, dir)
+	a, err := newApp(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := func(engine, name string, version int, content string) platformRule {
+		return platformRule{Engine: engine, Name: name, Version: version, SHA256: sha256Hex(content), Content: content}
+	}
+	freshclam := filepath.Join(cfg.clamavDBDir, "daily.cvd.tmp")
+	if err := os.WriteFile(freshclam, []byte("downloading"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(rules ...platformRule) { a.applyPlatformRules(context.Background(), rules, time.Now()) }
+	read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
+	custom, foo := filepath.Join(cfg.clamavDBDir, "custom.ndb"), filepath.Join(cfg.rulesDir, "yara", "foo.yar")
+
+	apply(rule("clamav", "custom.ndb", 1, "good"), rule("yara", "foo.yar", 1, "second"), rule("yara", "foo", 1, "first"))
+	if read(custom) != "good" || read(foo) != "first" || !strings.Contains(a.yaraState.Error, "foo.yar") {
+		t.Fatalf("首次下发不符：%q %q %+v", read(custom), read(foo), a.yaraState)
+	}
+	apply(rule("clamav", "custom.ndb", 2, "BROKEN_RULE"))
+	if read(custom) != "good" || !strings.Contains(a.clamavState.Error, "custom.ndb") {
+		t.Fatalf("坏规则应保留旧版本并报错：%q %+v", read(custom), a.clamavState)
+	}
+	if read(freshclam) != "downloading" {
+		t.Fatal("不应删除 freshclam 的临时文件")
+	}
+	if a.yaraState.Version != 0 || a.yaraState.Error != "" || read(foo) != "" {
+		t.Fatalf("YARA 规则删光后状态应清空：%+v", a.yaraState)
+	}
+}
+
+// 没扫完整就不能说干净，也不上报。
+func TestScanIncompleteIsNotClean(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "f.bin")
+	scan := func(clam, yara string, prepare func(*app)) (scanResponse, int) {
+		t.Helper()
+		if err := os.WriteFile(target, []byte("hello"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg := testConfig(t, "http://platform.invalid")
+		cfg.clamdscan, cfg.yara = writeScript(t, dir, "clam", clam), writeScript(t, dir, "yara", yara)
+		cfg.scanTimeout = time.Second
+		a, err := newApp(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		a.lastSyncAt = &now
+		if err := os.WriteFile(filepath.Join(cfg.rulesDir, "yara", "r.yar"), []byte("rule T { condition: true }"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if prepare != nil {
+			prepare(a)
+		}
+		body, _ := json.Marshal(map[string]any{"path": target, "report": false})
+		req := httptest.NewRequest(http.MethodPost, "/scan", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+cfg.key)
+		w := httptest.NewRecorder()
+		a.scanHandler(w, req)
+		var resp scanResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		return resp, w.Code
+	}
+	for _, c := range []struct {
+		name, clam, yara, verdict, detail string
+		prepare                           func(*app)
+	}{
+		{"都干净", "exit 0", "exit 0", "clean", "", nil},
+		{"ClamAV 出错", "exit 2", "exit 0", "unknown", "", nil},
+		{"YARA 出错", "exit 0", "exit 1", "unknown", "", nil},
+		{"出错但另一个命中", "exit 2", "echo Evil x", "malicious", "", nil},
+		{"超时", "exec sleep 20", "exit 0", "unknown", "超时", nil},
+		{"平台规则没同步过", "exit 0", "exit 0", "unknown", "尚未同步", func(a *app) { a.lastSyncAt = nil }},
+		{"扫描期间被替换", "echo x > '" + target + ".n'; mv '" + target + ".n' '" + target + "'", "exit 0", "unknown", "替换", nil},
+	} {
+		if resp, code := scan(c.clam, c.yara, c.prepare); code != 200 || resp.Event.Verdict != c.verdict || !strings.Contains(resp.Event.Detail, c.detail) {
+			t.Errorf("%s：code=%d %+v", c.name, code, resp.Event)
+		}
+	}
+}
+
+// 上层目录是指向伪文件系统的符号链接、命名管道都拒绝，且不会卡住。
+func TestOpenTargetRejectsIndirectPaths(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("/proc/self", filepath.Join(dir, "p")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"p/environ", "p", "fifo", "missing", "."} {
+		if f, _, err := openTarget(filepath.Join(dir, name)); err == nil {
+			f.Close()
+			t.Errorf("%s 应被拒绝", name)
+		}
 	}
 }

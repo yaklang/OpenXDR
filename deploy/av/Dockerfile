@@ -19,7 +19,7 @@ FROM debian:bookworm-slim
 ARG APT_MIRROR=""
 RUN if [ -n "$APT_MIRROR" ]; then sed -i -E "s#https?://deb.debian.org#$APT_MIRROR#g" /etc/apt/sources.list.d/debian.sources; fi \
  && apt-get update \
- && apt-get install -y --no-install-recommends clamav clamav-daemon yara ca-certificates curl \
+ && apt-get install -y --no-install-recommends clamav clamav-daemon clamdscan yara ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /var/lib/openxdr/av-platform/clamav /var/lib/openxdr/av-platform/yara \
              /var/lib/openxdr/av-cache /var/lib/openxdr/yara/rules \

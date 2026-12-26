@@ -66,11 +66,19 @@ if [ "$AV_AUTO_UPDATE_CLAMAV" = "true" ]; then
   ) &
 fi
 
-# 5. 启动 clamd（后台 daemon），等待 socket 就绪
+# 5. 启动 clamd 并等待 socket 就绪。签名目录为空时 clamd 会直接退出，等官方库或平台规则到位后由循环重新拉起
 if command -v clamd >/dev/null 2>&1; then
   log "启动 clamd"
-  clamd --config-file "$CLAMD_CONF" || log "clamd 启动命令返回非 0，继续尝试等待 socket"
+  (
+    while true; do
+      clamd --foreground --config-file "$CLAMD_CONF" || true
+      log "clamd 已退出，30 秒后重新启动"
+      sleep 30
+    done
+  ) &
   waited=0
+  # 目录还空着就不等：平台规则要靠下面的 avscanner 去拉
+  [ -n "$(ls -A "$CLAMAV_DB_DIR" 2>/dev/null)" ] || waited=60
   while [ "$waited" -lt 60 ]; do
     if [ -S "$CLAMD_SOCKET" ]; then
       log "clamd socket 就绪：$CLAMD_SOCKET"
@@ -80,7 +88,7 @@ if command -v clamd >/dev/null 2>&1; then
     waited=$((waited + 1))
   done
   if [ ! -S "$CLAMD_SOCKET" ]; then
-    log "警告：等待 clamd socket 超过 60 秒，avscanner 将把 ClamAV 标为不可用并继续运行"
+    log "警告：clamd 尚未就绪，就绪前的扫描不会给出干净结论"
   fi
 else
   log "警告：未找到 clamd，avscanner 将把 ClamAV 标为不可用并继续运行"

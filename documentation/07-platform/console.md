@@ -286,7 +286,7 @@ main.tsx
 
 ## 10. 验证与测试
 
-1. **基础关卡**：`npm --prefix web run lint`（oxlint）与 `npm --prefix web run build`（`tsc -b && vite build`）。CI 的 `web` 任务在 `web/**` 变更时执行 `npm ci`、`lint`、`build`（`.github/workflows/ci.yml:243-261`）；`pages` 任务独立执行 `pages/` 构建（`.github/workflows/ci.yml:263-279`）。Web 镜像 CI 只验证可构建（`.github/workflows/ci.yml:433-441`）。
+1. **基础关卡**：`npm --prefix web run lint`（oxlint）与 `npm --prefix web run build`（`tsc -b && vite build`）。CI 的 `web` 任务在 `web/**` 变更时执行 `npm ci`、`lint`、`build`（`.github/workflows/ci.yml:250-268`）；`pages` 任务独立执行 `pages/` 构建（`.github/workflows/ci.yml:270-286`）。Web 镜像 CI 只验证可构建（`.github/workflows/ci.yml:440-448`）。
 2. **离线浏览器回归**：`validation/web/` 用 Playwright Chromium 打开 `web/dist`，以固定数据替代全部 API，不连真实后端、不调模型、不下发指令。每个场景在 1440 与 390 像素宽度分别运行；未知 API、未定义写操作、外部资源请求与未捕获页面异常均判失败。覆盖资产标签/分页/查询失败、事件与待办列表、总览错误态、Copilot 关联对象与交接、规则列表、待办操作栏、页面恢复、情报密钥与订阅异常等（`validation/web/README.md:24-47`、`validation/web/smoke.py:1-40`）。可用 `--scenario` 选场景、`--theme dark` 验证暗色、`--dist` 指定构建目录；失败保存截图。**需单独运行，CI 未自动跑**（`web/README.md:30-32`）。
 3. **前端单元测试**：`web/test/sessionHistory.test.mjs` 用 Node 内置 `node:test` 验证长会话跨页读取与中止（`web/test/sessionHistory.test.mjs:1-47`）；`web/package.json` 未定义 `test` 脚本（是否纳入 CI 未验证）。
 4. **约定检查**：

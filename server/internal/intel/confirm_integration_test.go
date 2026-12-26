@@ -3,7 +3,10 @@
 package intel
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +179,7 @@ func TestConfirmIgnoresSystemBinariesAndFiltersPaths(t *testing.T) {
 	drop(1001, "agent", `{"activity_id":1,"file":{"path":"/tmp/nohash.bin"}}`)
 	drop(1001, "agent", `{"activity_id":1,"file":{"path":"/home/u/.bashrc","sha256":"`+strings.Repeat("9", 64)+`"}}`)
 	drop(1001, "agent", `{"activity_id":3,"file":{"path":"/root/.ssh/authorized_keys","sha256":"`+strings.Repeat("0", 64)+`"}}`)
+	drop(1001, "agent", `{"activity_id":1,"file":{"path":"/tmp/empty","sha256":"`+emptyFileSHA256+`"}}`)
 	drop(2004, "av", `{"file":{"path":"/tmp/susp.bin","sha256":"`+strings.Repeat("5", 64)+`"},"av":{"verdict":"suspicious","signature":"S"}}`)
 	drop(2004, "av", `{"file":{"path":"/tmp/clean.bin","sha256":"`+strings.Repeat("6", 64)+`"},"av":{"verdict":"clean","signature":"C"}}`)
 	if _, err := ApplyStatus(ctx, db, incident.ID, "closed", "alice"); err != nil {
@@ -210,5 +214,135 @@ func TestSystemOwnedPath(t *testing.T) {
 		if systemOwnedPath(p) {
 			t.Errorf("%s 不应视为系统路径", p)
 		}
+	}
+}
+
+// fileIncident 建一个引用了指定哈希文件的事件
+func fileIncident(ctx context.Context, db *ent.Client, status, hash string) *ent.Incident {
+	inc := db.Incident.Create().SetStatus(status).SetTitle("t").SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
+	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1001).SetSource("agent").
+		SetRaw(json.RawMessage(`{"activity_id":1,"file":{"path":"/tmp/x.bin","sha256":"` + hash + `"}}`)).SaveX(ctx)
+	db.Alert.Create().SetTs(time.Now()).SetRuleID("r").SetSeverity(4).SetIncidentID(inc.ID).SetEventID(ev.ID).SaveX(ctx)
+	return inc
+}
+
+// 两个事件共用一个 IOC，一个撤销的同时另一个确认或撤销：不留没有确认的 IOC，也不留指向已删 IOC 的确认
+func TestConcurrentConfirmAndRevoke(t *testing.T) {
+	ctx, db := testdb.New(t)
+	hash := strings.Repeat("a", 64)
+	a, b := fileIncident(ctx, db, "open", hash), fileIncident(ctx, db, "open", hash)
+	apply := func(id uuid.UUID, status string) error {
+		tx, err := db.Tx(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := ApplyStatus(ctx, tx.Client(), id, status, "x"); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	both := func(first, second string) {
+		t.Helper()
+		errs := make(chan error, 2)
+		go func() { errs <- apply(a.ID, first) }()
+		go func() { errs <- apply(b.ID, second) }()
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for round := range 40 {
+		if err := apply(a.ID, "closed"); err != nil {
+			t.Fatal(err)
+		}
+		both("open", "closed")
+		row, err := db.Intel.Query().Only(ctx)
+		if err != nil {
+			t.Fatalf("第 %d 轮：b 已确认，IOC 应在：%v", round, err)
+		}
+		if c := db.IntelConfirmation.Query().OnlyX(ctx); c.IncidentID != b.ID || c.IntelID != row.ID {
+			t.Fatalf("第 %d 轮：确认记录应指向现有 IOC：%+v", round, c)
+		}
+		if err := apply(a.ID, "closed"); err != nil {
+			t.Fatal(err)
+		}
+		both("open", "open")
+		if n, c := db.Intel.Query().CountX(ctx), db.IntelConfirmation.Query().CountX(ctx); n != 0 || c != 0 {
+			t.Fatalf("第 %d 轮：全部撤销后不应留下 IOC 或确认：%d %d", round, n, c)
+		}
+	}
+}
+
+// 研判结论的回调晚于人工结案、或晚于下一轮改判时，以库里现在的状态与结论为准
+func TestApplyVerdictFollowsCurrentState(t *testing.T) {
+	ctx, db := testdb.New(t)
+	old := ConfirmAIEnabled
+	defer func() { ConfirmAIEnabled = old }()
+	inc := fileIncident(ctx, db, "triaged", strings.Repeat("a", 64))
+	step := func(ai bool, status, verdict string, want int) {
+		t.Helper()
+		ConfirmAIEnabled = func() bool { return ai }
+		db.Incident.UpdateOneID(inc.ID).SetStatus(status).SetAiVerdict(json.RawMessage(`{"verdict":"` + verdict + `"}`)).ExecX(ctx)
+		if _, err := ApplyVerdict(ctx, db, inc.ID); err != nil {
+			t.Fatal(err)
+		}
+		if n := db.Intel.Query().CountX(ctx); n != want {
+			t.Fatalf("ai=%v %s/%s 应有 %d 条 IOC，实际 %d", ai, status, verdict, want, n)
+		}
+	}
+	step(false, "triaged", "malicious", 0)
+	step(true, "false_positive", "malicious", 0)
+	step(true, "authorized", "malicious", 0)
+	step(true, "triaged", "suspicious", 0)
+	step(true, "triaged", "malicious", 1)
+	step(true, "closed", "benign", 1)
+	step(false, "triaged", "benign", 0)
+	if changed, err := ApplyVerdict(ctx, db, uuid.New()); changed || err != nil {
+		t.Fatalf("事件已不存在应忽略：%v %v", changed, err)
+	}
+}
+
+// 已过期的条目不参与匹配，不能占着唯一键：人工确认接管过期订阅，订阅接管过期确认；没过期的互不覆盖
+func TestExpiredIntelIsTakenOver(t *testing.T) {
+	ctx, db := testdb.New(t)
+	hash := strings.Repeat("a", 64)
+	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	row := db.Intel.Create().SetKind(entintel.KindHash).SetValue(hash).SetSource("feed:x").SetSeverity(2).SetExpiresAt(future).SaveX(ctx)
+	confirm := func(id uuid.UUID) *ent.Intel {
+		t.Helper()
+		if _, err := ConfirmIncident(ctx, db, id, ConfirmOptions{Actor: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+		return db.Intel.GetX(ctx, row.ID)
+	}
+	if got := confirm(fileIncident(ctx, db, "closed", hash).ID); got.Source != "feed:x" || got.Severity != 2 {
+		t.Fatalf("未过期的订阅条目不应被覆盖：%+v", got)
+	}
+	db.Intel.UpdateOneID(row.ID).SetExpiresAt(past).ExecX(ctx)
+	if got := confirm(fileIncident(ctx, db, "closed", hash).ID); got.Source != "confirmed" || got.Severity != 4 || !got.ExpiresAt.After(future) {
+		t.Fatalf("过期的订阅条目应由确认接管：%+v", got)
+	}
+
+	conn, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	feeds := &Feeds{DB: conn, Client: db}
+	store := func() *ent.Intel {
+		t.Helper()
+		if err := feeds.store(ctx, Feed{ID: "y", Severity: 5}, []Entry{{Kind: "hash", Value: hash}}, future); err != nil {
+			t.Fatal(err)
+		}
+		return db.Intel.GetX(ctx, row.ID)
+	}
+	if got := store(); got.Source != "confirmed" {
+		t.Fatalf("未过期的确认条目不应被订阅覆盖：%+v", got)
+	}
+	db.Intel.UpdateOneID(row.ID).SetExpiresAt(past).ExecX(ctx)
+	if got := store(); got.Source != "feed:y" || got.Severity != 5 || !got.ExpiresAt.After(time.Now()) {
+		t.Fatalf("过期的确认条目应由订阅接管：%+v", got)
 	}
 }

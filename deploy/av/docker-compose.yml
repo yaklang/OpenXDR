@@ -28,6 +28,7 @@ services:
       AV_EVENT_ID_PREFIX: ${AV_EVENT_ID_PREFIX:-}
       AV_MAX_CONCURRENT_SCANS: ${AV_MAX_CONCURRENT_SCANS:-2}
       CLAMDSCAN: ${CLAMDSCAN:-clamdscan}
+      CLAMSCAN: ${CLAMSCAN:-clamscan}
       YARA: ${YARA:-yara}
       YARA_RULES_DIR: ${YARA_RULES_DIR:-/var/lib/openxdr/yara/rules}
       YARA_UPSTREAM_URLS: ${YARA_UPSTREAM_URLS:-}

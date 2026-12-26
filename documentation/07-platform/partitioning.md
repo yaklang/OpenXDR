@@ -67,8 +67,8 @@ events (PARTITION BY RANGE (ts))
 
 ## 3. ent 自动迁移与分区表共存
 
-server 每次启动在 schema 单活锁内跑 `migrateSchema`（`server/main.go:512`、`server/main.go:520`），
-第一项就是 `eventpart.Migrate(ctx, client, db)`（`server/main.go:521`）。测试库 `testdb` 也走同一入口
+server 每次启动在 schema 单活锁内跑 `migrateSchema`（`server/main.go:493`、`server/main.go:501`），
+第一项就是 `eventpart.Migrate(ctx, client, db)`（`server/main.go:502`）。测试库 `testdb` 也走同一入口
 （`server/internal/testdb/testdb.go:72`）。
 
 **问题**：ent 的 `client.Schema.Create` 会按单列主键对 `events` 做 diff，Atlas 会报分区键不能删，
@@ -129,7 +129,7 @@ server 每次启动在 schema 单活锁内跑 `migrateSchema`（`server/main.go:
 ## 5. 预建分区与默认分区
 
 - 单活后台任务 `event-partitions`：`&eventpart.Maintainer{DB: db, Interval: time.Hour}` 经
-  `cluster.RunLeader` 启动（`server/main.go:665`、`server/main.go:666`）。`Maintainer.Run` 启动即跑一轮，
+  `cluster.RunLeader` 启动（`server/main.go:646`、`server/main.go:647`）。`Maintainer.Run` 启动即跑一轮，
   之后每小时一次（`server/internal/eventpart/maintain.go:17`、`server/internal/eventpart/maintain.go:30`）；
   `events` 还不是分区表时什么都不做，迁移切换后下一轮自动接手，无需重启。
 - `EnsureDays(ctx, db, parent, from, days)`（`server/internal/eventpart/partitions.go:99`）确保
@@ -146,7 +146,7 @@ server 每次启动在 schema 单活锁内跑 `migrateSchema`（`server/main.go:
 
 ## 6. 保留期：退役分区
 
-janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:650`）执行
+janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:631`）执行
 `retireExpired(ctx, retireCutoff(now, Retention))`（`server/internal/janitor/janitor.go:67`）。
 
 - 截止点 = `now - max(RETENTION_DAYS, 27h)`：`retireGuard = 24h + temporal.LateGrace + 1h`，
@@ -154,7 +154,7 @@ janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:650`
   `server/internal/temporal/postgres.go:323`）。时序证据只引用最大窗口 24h + 迟到余量 2h 内的事件，
   再留 1 小时处理耗时；`RETENTION_DAYS` 配得再短也不会退役仍可能被新证据引用的日子。
 - `RETENTION_DAYS=0` 时 janitor 的退役与逐行清理都不跑（`server/internal/janitor/janitor.go:56`、:66），
-  但 `event-partitions` 仍按天预建分区（`server/main.go:664` 注释）。
+  但 `event-partitions` 仍按天预建分区（`server/main.go:645` 注释）。
 - `eventpart.Retire(ctx, db, cutoff)`（`server/internal/eventpart/partitions.go:157`）按日升序退役
   **上界不晚于 cutoff** 的日分区；`janitor.retireExpired` 先按同一判定列出日子（`retireWindowDays`，`server/internal/janitor/janitor.go:376`），
   逐日取同日生命周期排他锁（`retireOneDay`，`:351`）后只退役该日（以次日零点为上界）。
@@ -223,7 +223,7 @@ janitor 每轮（`RETENTION_INTERVAL_MINUTES`，默认 60，`server/main.go:650`
   `budget=20s`（调用方有期限时最多用剩余时间 2/3）。只有覆盖整个时间窗口才返回 `complete=true`，否则标记不完整。
   调用方：控制台 `server/internal/api/events.go:186`（`Keyword`）；研判 `server/internal/triage/tools.go:192`（`ValuesKeyword`/`RawKeyword`）、
   `server/internal/triage/eventcontext.go:71`（`RawKeyword`）。
-- **启动行为**（`eventsearch.Ensure`，`server/internal/eventsearch/eventsearch.go:45`，在 `server/main.go:524` 调用）：
+- **启动行为**（`eventsearch.Ensure`，`server/internal/eventsearch/eventsearch.go:45`，在 `server/main.go:505` 调用）：
   1. 执行 `CREATE EXTENSION IF NOT EXISTS pg_trgm` 与 `CREATE OR REPLACE FUNCTION openxdr_event_search_text`；
      权限不足只告警降级（检索仍可用，只是慢）。
   2. 若**已存在旧索引** `events_raw_trgm`，启动时**不现建**新索引（大表上建 GIN 要数小时且挡写入），

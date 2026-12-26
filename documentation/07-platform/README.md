@@ -24,7 +24,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `server/main.go` | 进程入口与装配：`main()`（`server/main.go:136`）、`HTTP_ADDR` 默认 `:8080`（`server/main.go:291`）、`GRPC_ADDR` 默认 `:8081`（`server/main.go:1294`）、路由与中间件挂接（`server/main.go:474`）、`publicMux` 免登录前缀与 `/metrics` `/healthz` `/readyz`（`server/main.go:1575`、`server/main.go:1613-1619`）、`startEventBus` 与 `NATS_URL`（`server/main.go:1136`、`server/main.go:1170`）、`EVENT_ARCHIVE_DEDUP`（`server/main.go:1150`） |
+| `server/main.go` | 进程入口与装配：`main()`（`server/main.go:136`）、`HTTP_ADDR` 默认 `:8080`（`server/main.go:272`）、`GRPC_ADDR` 默认 `:8081`（`server/main.go:1275`）、路由与中间件挂接（`server/main.go:455`）、`publicMux` 免登录前缀与 `/metrics` `/healthz` `/readyz`（`server/main.go:1556`、`server/main.go:1594-1600`）、`startEventBus` 与 `NATS_URL`（`server/main.go:1117`、`server/main.go:1151`）、`EVENT_ARCHIVE_DEDUP`（`server/main.go:1131`） |
 | `server/internal/api/` | REST 路由装配 `Handler`（`server/internal/api/api.go:136`）与 81 个非测试 Go 源文件按域拆分（另有 `api.go` 路由装配） |
 | `server/internal/auth/` | 会话认证、CSRF、登录限速、RBAC：`Middleware`（`server/internal/auth/auth.go:182`）、`Allowed`（`server/internal/auth/auth.go:123`）、`Bootstrap`（`server/internal/auth/auth.go:154`） |
 | `server/internal/audit/`、`auditchain/` | 操作审计 `Log`（`server/internal/audit/audit.go:30`）；审计哈希链封存与 `Verify`（`server/internal/auditchain/auditchain.go:168`） |
@@ -36,7 +36,7 @@
 | `server/internal/feishuapproval/` | 飞书审批通知接线 `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:22`） |
 | `server/cmd/eventpartition/`、`eventarchive/`、`signrelease/`、`telemetryd/` 等 | 命令行：分区迁移 `main`（`server/cmd/eventpartition/main.go:31`）、冷归档 `main`（`server/cmd/eventarchive/main.go:44`）、安装包签名 `main`（`server/cmd/signrelease/main.go:32`）、遥测接收端 `telemetryd`；全部工具见 [工具与发版](tooling.md) |
 | `web/` | 管理控制台：入口 `web/src/main.tsx`、路由 `createBrowserRouter`（`web/src/App.tsx:84`）、`App`（`web/src/App.tsx:134`）、接口封装 `web/src/api.ts`（`fetch` 示例 `web/src/api.ts:182`）、`web/src/pages/`（29 个页面 `.tsx` 文件，另有 `TasksPage.module.css`）、`web/Dockerfile` |
-| `documentation/openapi/integration-v1.yaml`、`.github/workflows/`、`deploy/` | 集成 OpenAPI 契约；CI（`.github/workflows/ci.yml:115` 起 server 等 job）与 Release（`.github/workflows/release.yml:1`）；HA 与编排脚本（[deploy/ha/README.md](../../deploy/ha/README.md)） |
+| `documentation/openapi/integration-v1.yaml`、`.github/workflows/`、`deploy/` | 集成 OpenAPI 契约；CI（`.github/workflows/ci.yml:122` 起 server 等 job）与 Release（`.github/workflows/release.yml:1`）；HA 与编排脚本（[deploy/ha/README.md](../../deploy/ha/README.md)） |
 
 ## 边界与相邻分部
 

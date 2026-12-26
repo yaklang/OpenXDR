@@ -119,7 +119,7 @@ DATABASE_URL=... eventarchive report -run <uuid>
 
 ## 7. 冷热读取（阶段 B1 / P5）
 
-**开关**：`EVENT_ARCHIVE_READ=1` 才把 `*sql.DB` 交给 `/api/events` 与 related/explain 调查入口，默认关闭（`server/main.go:1470` `archiveConn`）。开启时启动阶段先跑 `EnsureSchema`，失败只告警并降级为「没有冷层」；关闭但库里有冷块时启动日志告警。**swap 之前必须在全部节点开启 `EVENT_ARCHIVE_READ=1`**。
+**开关**：`EVENT_ARCHIVE_READ=1` 才把 `*sql.DB` 交给 `/api/events` 与 related/explain 调查入口，默认关闭（`server/main.go:1451` `archiveConn`）。开启时启动阶段先跑 `EnsureSchema`，失败只告警并降级为「没有冷层」；关闭但库里有冷块时启动日志告警。**swap 之前必须在全部节点开启 `EVENT_ARCHIVE_READ=1`**。
 
 ### 7.1 `eventarchive.Query`
 
@@ -270,7 +270,7 @@ assetmap   7 天无游标回填常量（assetmap.backfill），仅口径含 4001
 | ueba | `process_baselines` 的 `max(first_seen)` | 1007 至少被读到该时间 | 精确游标（批次无新组合时落后，按它拒绝是保守方向） |
 | automation | `ssh_logins` 的 `max(ts)` | 近窗口内有登录被收进过 `ssh_logins` | 非登录的 3002 事件；窗口外行已删 |
 
-**unknown 的方向是拒绝**：任一相关消费者没有持久进度可读（或 beacon 标记损坏、`rev` 与当前环境变量不一致）就拒绝切换。`EVENT_ARCHIVE_MIN_AGE_DAYS` 默认 14（`server/internal/eventarchive/guard.go:35`）；`BEACON_LEARNING_DAYS` / `BEACON_WINDOW_HOURS` 默认 7 / 12（`server/main.go:641`、:642）。
+**unknown 的方向是拒绝**：任一相关消费者没有持久进度可读（或 beacon 标记损坏、`rev` 与当前环境变量不一致）就拒绝切换。`EVENT_ARCHIVE_MIN_AGE_DAYS` 默认 14（`server/internal/eventarchive/guard.go:35`）；`BEACON_LEARNING_DAYS` / `BEACON_WINDOW_HOURS` 默认 7 / 12（`server/main.go:622`、:642）。
 
 ### 10.4 事务边界与并发
 
@@ -293,7 +293,7 @@ PostgreSQL DDL 事务性保证任何一步失败都整体回滚；终检把并�
 |---|---|---|
 | `temporal_matches` | 清 | 默认口径 4001/4003 不产生行（no-op）；扩到 3002 前重新评审 |
 | `temporal_candidates` | 清 | Guard 的 temporal 项保证被删候选已超出所有在线版本的求值范围（安全条件是「已失效」，不依赖异步 Prune 已执行） |
-| `temporal_evaluation_gaps` | **不清** | 诊断记录，有真实读者 `GET /api/temporal-gaps`；swap 顺带删会让缺口清单在保留期前静默缩水。R6：这类 gap 由 janitor 按 gap 自身 `created_at` 的诊断保留期（`TEMPORAL_GAP_RETENTION_DAYS`，默认 30 天，0 关闭；`server/main.go:655`、`server/internal/janitor/janitor.go:430`）清理，不 JOIN `events`；仍留在日分区里的事件的 gap 照旧随 retire 差集清理 |
+| `temporal_evaluation_gaps` | **不清** | 诊断记录，有真实读者 `GET /api/temporal-gaps`；swap 顺带删会让缺口清单在保留期前静默缩水。R6：这类 gap 由 janitor 按 gap 自身 `created_at` 的诊断保留期（`TEMPORAL_GAP_RETENTION_DAYS`，默认 30 天，0 关闭；`server/main.go:636`、`server/internal/janitor/janitor.go:430`）清理，不 JOIN `events`；仍留在日分区里的事件的 gap 照旧随 retire 差集清理 |
 | `temporal_detections` | 清 | 已出告警的检测锚点在 `PinnedIDs` 里被保留；能删的只有被抑制（`alert_id NULL`）的检测，与 retire 同口径 |
 | `identity_observations` / `identity_local_snapshots` | 清 | 默认口径下 no-op；读者 JOIN `events`，扩口径前重新评审 |
 
@@ -350,7 +350,7 @@ PostgreSQL DDL 事务性保证任何一步失败都整体回滚；终检把并�
 
 ## 10.10 重传判重接线（EVENT_ARCHIVE_DEDUP）
 
-`swap` 把行移出热表后，`INSERT ... ON CONFLICT DO NOTHING` 看不到它们：迟到或重传的老事件会被当成新事件重新入库、重新检测。第一方通过 `EVENT_ARCHIVE_DEDUP=1` 开启冷层判重（`server/main.go:1150`；`Processor.Archive` 默认 `nil`，`server/internal/ingest/processor.go:46`）。
+`swap` 把行移出热表后，`INSERT ... ON CONFLICT DO NOTHING` 看不到它们：迟到或重传的老事件会被当成新事件重新入库、重新检测。第一方通过 `EVENT_ARCHIVE_DEDUP=1` 开启冷层判重（`server/main.go:1131`；`Processor.Archive` 默认 `nil`，`server/internal/ingest/processor.go:46`）。
 
 连接器独立于此开关，事务内按归档边界查询 `LocateTx`。命中冷层时跳过，`ErrLocatorIncomplete` 记警告并累计 `openxdr_archive_dedup_failopen_total{stage="lookup"}` 后照常入库，其他错误回滚重试（`server/internal/ingest/processor.go:202-213`、`server/internal/ingest/connector.go:127-138`）。
 
@@ -365,7 +365,7 @@ PostgreSQL DDL 事务性保证任何一步失败都整体回滚；终检把并�
 **运营不变式**：
 
 1. **一旦开始用 `eventarchive swap` 切走分区，server 的 `EVENT_ARCHIVE_DEDUP` 必须为 `1`**，否则重放会重复入库、重复告警。
-2. **`EVENT_ARCHIVE_READ` 同样必须有效**（`server/main.go:1470`）：已有切走数据的部署不能靠关闭读取悄悄变成「查询完整」。CLI 的 swap 成功输出会提醒（`server/cmd/eventarchive/main.go:352`），但 CLI 读不到 server 的环境变量。
+2. **`EVENT_ARCHIVE_READ` 同样必须有效**（`server/main.go:1451`）：已有切走数据的部署不能靠关闭读取悄悄变成「查询完整」。CLI 的 swap 成功输出会提醒（`server/cmd/eventarchive/main.go:352`），但 CLI 读不到 server 的环境变量。
 3. 两者相互独立：一个管 `/api/events` 与调查入口的冷读，一个管接入判重，各开各的。
 
 ## 11. 命令行速查
@@ -398,12 +398,12 @@ DATABASE_URL=... eventarchive <子命令>
 
 | 变量 | 默认 | 作用 | 位置 |
 |---|---|---|---|
-| `EVENT_ARCHIVE_READ` | 关（非 `1` 即关） | 开启冷热读取与调查入口按 ID 查冷层；启动先 `EnsureSchema`，失败降级为无冷层 | `server/main.go:1470` |
-| `EVENT_ARCHIVE_DEDUP` | 关（非 `1` 即关） | 开启接入路径冷层重传判重；启动时探一次边界写日志 | `server/main.go:1150` |
+| `EVENT_ARCHIVE_READ` | 关（非 `1` 即关） | 开启冷热读取与调查入口按 ID 查冷层；启动先 `EnsureSchema`，失败降级为无冷层 | `server/main.go:1451` |
+| `EVENT_ARCHIVE_DEDUP` | 关（非 `1` 即关） | 开启接入路径冷层重传判重；启动时探一次边界写日志 | `server/main.go:1131` |
 | `EVENT_ARCHIVE_MIN_AGE_DAYS` | 14 | P4 切换年龄项运营下限；非法非负天数直接报错 | `server/internal/eventarchive/guard.go:33` |
-| `BEACON_LEARNING_DAYS` | 7 | beacon 有效下限与扫描完成标记指纹 | `server/main.go:641`、`server/internal/eventarchive/guard.go:49` |
-| `BEACON_WINDOW_HOURS` | 12 | 同上 | `server/main.go:642`、`server/internal/eventarchive/guard.go:50` |
-| `TEMPORAL_GAP_RETENTION_DAYS` | 30（0 关闭） | R6：janitor 按 `created_at` 清理 swap 移出事件的 gap | `server/main.go:655`、`server/internal/janitor/janitor.go:430` |
+| `BEACON_LEARNING_DAYS` | 7 | beacon 有效下限与扫描完成标记指纹 | `server/main.go:622`、`server/internal/eventarchive/guard.go:49` |
+| `BEACON_WINDOW_HOURS` | 12 | 同上 | `server/main.go:623`、`server/internal/eventarchive/guard.go:50` |
+| `TEMPORAL_GAP_RETENTION_DAYS` | 30（0 关闭） | R6：janitor 按 `created_at` 清理 swap 移出事件的 gap | `server/main.go:636`、`server/internal/janitor/janitor.go:430` |
 | `RULES_PATH` / `TEMPORAL_RULES_PATH` | `../rules` / 空 | Guard 读取时序规则最大窗口；读不到退保守常量 | `server/internal/eventarchive/guard.go:176` |
 | `DATABASE_URL` | 必填 | CLI 连接主库 | `server/cmd/eventarchive/main.go:48` 附近（`main`） |
 

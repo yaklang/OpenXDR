@@ -131,7 +131,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 	source := alert.IntegrationIDNotNil()
 	if !in.external {
 		source = alert.IntegrationIDIsNil()
-		if err := closurereview.ReopenContained(ctx, tx); err != nil {
+		if err := closurereview.ReopenContained(ctx, tx, e.intelStatus); err != nil {
 			return err
 		}
 	}

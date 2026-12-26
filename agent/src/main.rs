@@ -521,8 +521,12 @@ async fn command_stream(
             command: cmd,
             expires_unix,
         } = opened;
-        // exec 可能跑很久，并发执行（受并发上限保护）；结束进程与隔离保持顺序，先隔离后解除不能颠倒
-        if cmd.kind() == pb::CommandKind::Exec {
+        // exec 与文件扫描可能跑很久，并发执行（受并发上限保护），不挡住后面的隔离与结束进程；
+        // 结束进程与隔离保持顺序，先隔离后解除不能颠倒
+        if matches!(
+            cmd.kind(),
+            pb::CommandKind::Exec | pb::CommandKind::ScanFile
+        ) {
             match exec_slots.clone().try_acquire_owned() {
                 Ok(permit) => {
                     let agent_id = agent_id.clone();

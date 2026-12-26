@@ -101,7 +101,7 @@ agent 侧统一在 `process_event` 组装（`agent/src/collector/mod.rs:887`）�
 { "activity_id": 1, "file": { "path": "/etc/cron.d/evil", "sha256": "<64 位小写十六进制>", "tlsh": "<70 位大写/小写十六进制，可带 T1>" } }
 ```
 
-- **文件哈希**：Create(1) / Update(3) 时 agent 给 `file` 附 `sha256` 与 `tlsh`（同一次读取，≤32 MiB；TLSH 对 <50 字节或低熵文件可能缺省）；Delete(4) 时文件可能已不在，不带哈希。Linux inotify / fanotify 与 Windows RDCW 都经 `send_file_event`（`agent/src/collector/hash.rs:84`）在单独线程里补哈希，排队过多时事件照发、不带哈希。服务端情报收集器按字段名 `file.tlsh` 参与 TLSH 模糊碰撞（`server/internal/intel/store.go:418`）。
+- **文件哈希**：Create(1) / Update(3) 时 agent 给 `file` 附 `sha256` 与 `tlsh`（同一次读取，≤32 MiB；TLSH 对 <50 字节或低熵文件可能缺省）；Delete(4) 时文件可能已不在，不带哈希。Linux inotify / fanotify 与 Windows RDCW 都经 `send_file_event`（`agent/src/collector/hash.rs:88`）在单独线程里补哈希，排队过多时事件照发、不带哈希。服务端情报收集器按字段名 `file.tlsh` 参与 TLSH 模糊碰撞（`server/internal/intel/store.go:421`）。
 
 - **进程上下文取决于采集路径**：Linux fanotify 路径带 `process.pid/name/file.path`、`username`、`process_guid`、`parent_process_guid`，并在可用时带 `login_session`（`agent/src/collector/fswatch.rs:1486-1536`）；inotify 路径（`agent/src/collector/fswatch.rs:1475-1483`）、Windows RDCW（`agent/src/collector/fswatch_win.rs:305-322`）、persistwatch 文件事件（`agent/src/collector/persistwatch.rs:972-980`）只有路径与动作，无进程上下文。
 - **计划任务文件事件**另带 `task.actions`（任务 XML 动作，一行一个，Exec 为「命令 参数」、ComHandler 为 `com:{CLSID}`；删除事件为旧动作，任务文件读不到时省略），修改且动作变化时带 `task.prev_actions`（`agent/src/collector/persistwatch.rs:950-970,725`）。
@@ -349,7 +349,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 ### 2004 AV 扫描结论（`source=av`）
 
-集中扫描节点（`server/cmd/avscanner`）经 `POST /api/integration/v1/av/events` 上报，单条 JSON ≤256 KiB；`AVEnvelope`（`server/internal/ingest/av.go:17`）把规范化原文放 `av_event`，来源组、集成与观察者由集成授权决定（`av.Origin`，`server/internal/av/eve.go:19`；`IntegrationID` 必须非空，`Valid`，`:27`）。
+集中扫描节点（`server/cmd/avscanner`）经 `POST /api/integration/v1/av/events` 上报，单条 JSON ≤256 KiB；`AVEnvelope`（`server/internal/ingest/av.go:18`）把规范化原文放 `av_event`，来源组、集成与观察者由集成授权决定（`av.Origin`，`server/internal/av/eve.go:19`；`IntegrationID` 必须非空，`Valid`，`:27`）。
 
 ```json
 {
@@ -367,7 +367,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 - `verdict` 只能 `malicious` / `suspicious` / `clean`；`engine` 小写字母数字 `_ -`；`file.sha256/sha1/md5` 与 `file.tlsh`（70 位小写十六进制，接受 `T1` 前缀）均归一化（`server/internal/av/eve.go:76`、:157）。
 - 信封 `source=av`、`class_uid=2004`、`ID=StableID("av", group, observer, CanonicalID)`、`partition_key=av|<group>|<observer>|<AssetKey>`、`fingerprint_suffix=|av|<observer>|<engine>|<signature>|<sha256 或 path>`（`server/internal/av/eve.go:225`、:232）。
-- 消费事务内按组匹配未退役资产（主机名优先、IP 其次，恰好一台才归属，`server/internal/ingest/av.go:122`、:146）；`clean` 只落事件，`malicious` / `suspicious` 产出 `av:<engine>:<signature>` 命中（级别 4 / 3，`server/internal/av/eve.go:199`、:211）。AV 告警写 `integration_id` 与 `group_id`（`server/internal/ingest/processor.go:495-498`），按第三方证据只提出处置、不自动执行。
+- 消费事务内按组匹配未退役资产（主机名优先、IP 其次，恰好一台才归属，`server/internal/ingest/av.go:123`、:146）；`clean` 只落事件，`malicious` / `suspicious` 产出 `av:<engine>:<signature>` 命中（级别 4 / 3，`server/internal/av/eve.go:199`、:211）。AV 告警写 `integration_id` 与 `group_id`（`server/internal/ingest/processor.go:495-498`），按第三方证据只提出处置、不自动执行。
 - 与 Suricata 的 2004 同 class_uid 但互不混用：`suricata` 来源与 `av` 来源各自校验信封（`server/internal/ingest/envelope.go:63-65`）。
 
 
@@ -432,7 +432,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 `AgentEvent` 字段（`proto/agent.proto:148-160`）：`agent_id`、`ts_unix_ns`、`class_uid`、`process_guid`、`username`、`conn_tuple`、`raw_json`、`parent_process_guid`、`dropped_events`（采集队列溢出累计数，只在增长时告警）。
 
-`Command` 字段（`proto/agent.proto:36-65`）：`id`、`kind`（16 种 `CommandKind`，含 `KILL_PROCESS`、`ISOLATE_HOST`、`EXEC`、`BLOCK_NETWORK`、`QUARANTINE_FILE`、`DISABLE_ACCOUNT`、`ISOLATE_CONTAINER`、`BLOCK_EXECUTION`、`UNINSTALL_AGENT`、`SCAN_FILE` 等；`SCAN_FILE=16` 见 `proto/agent.proto:96`）、`process_guid`/`pid`、`allow_endpoints`、`cmd`/`timeout_ms`、`target`、`envelope` + `signature`（序列化 `SignedCommand` 及 Ed25519 签名，绑定 `agent_id` 与 `expires_unix`；`dry_run` 已废弃恒 false）。EXEC 输出上限 64 KiB（`agent/src/respond/exec.rs:20`），并发执行上限 8（`agent/src/main.rs:393`），`CommandResult` 带 `exit_code/stdout/stderr/truncated`；`SCAN_FILE` 的 stdout 为扫描报告 JSON（`agent/src/respond/scan.rs:56`），`target` 是文件绝对路径（`proto/agent.proto:52-53`）。详见 [自主响应与响应处置](../05-response/autonomous-response.md)、[文件检测与 AV](../03-detection/av.md)。
+`Command` 字段（`proto/agent.proto:36-65`）：`id`、`kind`（16 种 `CommandKind`，含 `KILL_PROCESS`、`ISOLATE_HOST`、`EXEC`、`BLOCK_NETWORK`、`QUARANTINE_FILE`、`DISABLE_ACCOUNT`、`ISOLATE_CONTAINER`、`BLOCK_EXECUTION`、`UNINSTALL_AGENT`、`SCAN_FILE` 等；`SCAN_FILE=16` 见 `proto/agent.proto:96`）、`process_guid`/`pid`、`allow_endpoints`、`cmd`/`timeout_ms`、`target`、`envelope` + `signature`（序列化 `SignedCommand` 及 Ed25519 签名，绑定 `agent_id` 与 `expires_unix`；`dry_run` 已废弃恒 false）。EXEC 输出上限 64 KiB（`agent/src/respond/exec.rs:20`），并发执行上限 8（`agent/src/main.rs:393`），`CommandResult` 带 `exit_code/stdout/stderr/truncated`；`SCAN_FILE` 的 stdout 为扫描报告 JSON（`agent/src/respond/scan.rs:65`），`target` 是文件绝对路径（`proto/agent.proto:52-53`）。详见 [自主响应与响应处置](../05-response/autonomous-response.md)、[文件检测与 AV](../03-detection/av.md)。
 
 **SensorService**（`proto/sensor.proto:10-18`）：`Register`（登记探针主机、回升级信息；`SensorRegisterRequest.os` 缺省按 linux，`server/internal/grpcsvc/sensor_control.go:32-70`）、`ReportHealth`（抓包状态快照）、`ReportFlows`（客户端流 `FlowBatch` → `FlowAck`；核对证书绑定主机、拒绝退役主机、累计 `dropped_packets` 告警，`server/internal/grpcsvc/sensor.go:67-106`）、`DownloadSensor`（与 agent 共用 `sendDist`，`server/internal/grpcsvc/sensor_control.go:73-78`）。
 

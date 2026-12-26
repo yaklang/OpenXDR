@@ -31,6 +31,7 @@ type config struct {
 	cacheDir             string
 	clamavDBDir          string
 	clamdscan            string
+	clamscan             string
 	yara                 string
 	yaraRulesDir         string
 	scanTimeout          time.Duration
@@ -71,6 +72,7 @@ func load() (config, error) {
 		cacheDir:     getenv("AV_CACHE_DIR", "/var/lib/openxdr/av-cache"),
 		clamavDBDir:  strings.TrimSpace(os.Getenv("CLAMAV_DB_DIR")),
 		clamdscan:    getenv("CLAMDSCAN", "clamdscan"),
+		clamscan:     getenv("CLAMSCAN", "clamscan"),
 		yara:         getenv("YARA", "yara"),
 		yaraRulesDir: getenv("YARA_RULES_DIR", "/var/lib/openxdr/yara/rules"),
 	}

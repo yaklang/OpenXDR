@@ -224,36 +224,17 @@ func main() {
 	hub.Uninstalled = func(ctx context.Context, cmd *ent.Command) { assetretire.Uninstalled(ctx, client, cmd, time.Now()) }
 	allowlist := isolationAllowlist()
 	triageEngine := startTriage(ctx, db, client, rules, llmFor, aiRT, params)
-	// AI 判恶意后自动写入 IOC（受运行参数开关与 TTL 控制）；改判良性时撤销该事件先前的确认；有变化立即重载情报库
-	triageEngine.OnVerdict = func(vctx context.Context, incidentID uuid.UUID, verdict json.RawMessage) {
-		switch intel.VerdictOf(verdict) {
-		case "malicious":
-			if !intel.ConfirmAIEnabled() {
-				return
-			}
-		case "benign":
-		default:
-			return
-		}
-		cbCtx, cancel := context.WithTimeout(context.WithoutCancel(vctx), 10*time.Second)
+	// AI 判恶意后自动写入 IOC（受运行参数开关与 TTL 控制），改判良性时撤销；有变化立即重载情报库
+	triageEngine.OnVerdict = func(vctx context.Context, incidentID uuid.UUID, _ json.RawMessage) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(vctx), 10*time.Second)
 		defer cancel()
-		var changed bool
-		var err error
-		if intel.VerdictOf(verdict) == "malicious" {
-			var n int
-			n, err = intel.ConfirmIncident(cbCtx, client, incidentID, intel.ConfirmOptions{Actor: "ai"})
-			changed = n > 0
-		} else {
-			var n int
-			n, err = intel.RevokeIncident(cbCtx, client, incidentID)
-			changed = n > 0
-		}
+		changed, err := intel.ApplyVerdict(ctx, client, incidentID)
 		if err != nil {
-			slog.Warn("AI 结论更新威胁情报失败", "incident", incidentID, "verdict", intel.VerdictOf(verdict), "err", err)
+			slog.Warn("AI 结论更新威胁情报失败", "incident", incidentID, "err", err)
 			return
 		}
 		if changed {
-			intelStore.Reload(cbCtx)
+			intelStore.Reload(ctx)
 		}
 	}
 	if skillMgr != nil {

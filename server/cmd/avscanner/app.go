@@ -119,6 +119,13 @@ func (a *app) platformLoop(ctx context.Context) {
 	}
 }
 
+// synced 是否至少成功同步过一次平台规则；之前扫不出平台自定义规则能认出的文件。
+func (a *app) synced() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastSyncAt != nil
+}
+
 // upstreamLoop 按 YARA_UPSTREAM_INTERVAL_SECONDS 拉取上游 YARA 规则；未配置时直接返回。
 func (a *app) upstreamLoop(ctx context.Context) {
 	if len(a.cfg.yaraUpstreamURLs) == 0 {

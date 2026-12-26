@@ -31,7 +31,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 | 引擎 | 自动/上游通道 | 平台自定义通道（`/api/av/rules`） |
 |---|---|---|
-| ClamAV | `freshclam` 定时拉官方库到 `CLAMAV_DB_DIR`（默认 `AV_RULES_DIR/clamav`；`AV_AUTO_UPDATE_CLAMAV`、`FRESHCLAM_INTERVAL_SECONDS`、`CLAMAV_MIRROR`） | 平台规则写入同一 `CLAMAV_DB_DIR/<name>.ndb` 或 `.ldb`（`name` 以 `.ldb` 结尾保持逻辑签名，否则 `.ndb`）；写完后执行 `clamdscan --reload`，删除平台已移除的旧文件（只清 `.ndb`/`.ldb`/`.tmp`，不碰官方库） |
+| ClamAV | `freshclam` 定时拉官方库到 `CLAMAV_DB_DIR`（默认 `AV_RULES_DIR/clamav`；`AV_AUTO_UPDATE_CLAMAV`、`FRESHCLAM_INTERVAL_SECONDS`、`CLAMAV_MIRROR`） | 平台规则写入同一 `CLAMAV_DB_DIR/<name>.ndb` 或 `.ldb`（`name` 以 `.ldb` 结尾保持逻辑签名，否则 `.ndb`）；写前用 `clamscan` 只加载这一个文件校验，坏规则保留旧版本；写完后执行 `clamdscan --reload`，删除平台已移除的旧文件（只清 `.ndb`/`.ldb` 与自己的 `.openxdr.tmp`，不碰官方库与 freshclam 下载中的文件） |
 | YARA | `YARA_UPSTREAM_URLS` 列出的 URL 定时 GET（HTTPS/HTTP，单文件 ≤1 MiB，支持 ETag），写前用 `yara -w <tmpfile> /dev/null` 编译校验（坏规则保留旧文件、不更新 ETag，下一轮重试），按 sha256 变化原子写入 `YARA_RULES_DIR/<name>.yar` | 平台规则写入 `AV_RULES_DIR/yara/<name>.yar`（`name` 已以 `.yar` 结尾保持原名）；写前同样编译校验，失败保留旧版本 |
 
 - 平台规则由控制台「系统设置 → AV 规则」（或管理员 API `/api/av/rules`）维护；节点按 `RULES_POLL_SECONDS` 轮询 `GET /api/integration/v1/av/rules`（响应上限 8 MiB，与服务端启用规则总内容 ≤4 MiB 上限对齐；服务端超限返回 503），比较 `engine+name+version+sha256`，只下发有变化的规则。
@@ -59,10 +59,10 @@ curl -X POST "http://127.0.0.1:8095/scan" \
 执行与返回：
 
 - 计算 SHA-256 与 TLSH（64 KiB 缓冲流式读取，不整文件读入内存；`<50` 字节或 TLSH 退化时 `tlsh` 为空；文件 >128 MiB 跳过哈希并标 `hashSkipped: true`，仍扫描）。
-- 运行 `clamdscan --no-summary <path>`（退出码 0 clean / 1 malicious / 2 error，命中行 `...: <Signature> FOUND` 取签名）与 `yara -w <规则文件...> <path>`（有 `.yar` 规则才跑；退出码非 0 是规则或文件出错，记 error；0 时有命中行为 malicious，没有输出为 clean）。超时 `SCAN_TIMEOUT_SECONDS`。
-- 判定优先级：有 `malicious` → `malicious`，有 `suspicious` → `suspicious`，全部 clean → `clean`，没有可用扫描器 → `unknown`（主引擎 `none`）；`detail` 列出各引擎结果，`clamdscan`/`yara` 不存在时降级并注明。
+- 文件只打开一次，哈希与两个扫描器都读这个句柄。运行 `clamdscan --no-summary --fdpass -`（把打开的文件交给 clamd，`clamav` 用户读不了的文件也能扫；退出码 0 clean / 1 malicious / 2 error，命中行 `...: <Signature> FOUND` 取签名）与 `yara -w <规则文件...> <文件>`（有 `.yar` 规则才跑；退出码非 0 是规则或文件出错，记 error；0 时有命中行为 malicious，没有输出为 clean）。超时 `SCAN_TIMEOUT_SECONDS`。
+- 判定优先级：有 `malicious` → `malicious`，有 `suspicious` → `suspicious`，全部 clean → `clean`，没有可用扫描器 → `unknown`（主引擎 `none`）；没有命中但扫描不完整也是 `unknown`：有扫描器出错或超时、扫描期间文件被修改或替换、文件超过 128 MiB（clamd 不扫描也回 OK）、平台规则一次都没同步成功；`detail` 列出各引擎结果，`clamdscan`/`yara` 不存在时降级并注明。
 - 构建事件：`eventId=<AV_EVENT_ID_PREFIX 或主机名>:<sha256 或 nohash>:<verdict>:<签名摘要 8 字节 hex 或 nosig>:<RFC3339Nano 时间戳>:<path>`（超过平台 256 字节上限时路径改用 16 位 SHA-256 摘要，仍保持确定性）——同一文件重扫、结论/签名变化或扫描时间不同得到新 ID，与平台 `events` 主键 `(id, ts)` 语义一致；重传同一事件（ID 不变）幂等。`timestamp` 为 UTC RFC3339Nano，`engine` 取最高优先级命中的引擎（全 clean 时有 ClamAV 用 `clamav`），`scanner="avscanner/1.0"`。
-- `report: true` 时 POST 到 `/api/integration/v1/av/events`（15 秒超时），**202** 视为成功。返回 200 JSON `{event, reported, reportStatus, reportError, hashSkipped}`；`verdict: unknown`（无可用扫描器）时不上报（`reportStatus: "skipped"` 并在 `reportError` 说明），因为平台只接受 `malicious` / `suspicious` / `clean`；上报失败仍返回 200，`reported: false` 且 `reportError` 给出原因，调用方可原样重试（`eventId` 稳定，服务端按幂等处理）。
+- `report: true` 时 POST 到 `/api/integration/v1/av/events`（15 秒超时），**202** 视为成功。返回 200 JSON `{event, reported, reportStatus, reportError, hashSkipped}`；`verdict: unknown`（无可用扫描器或没扫完整）时不上报（`reportStatus: "skipped"` 并在 `reportError` 说明），因为平台只接受 `malicious` / `suspicious` / `clean`；上报失败仍返回 200，`reported: false` 且 `reportError` 给出原因，调用方可原样重试（`eventId` 稳定，服务端按幂等处理）。
 - 并发：同时最多 `AV_MAX_CONCURRENT_SCANS`（默认 2）个扫描，超出返回 503「扫描并发已满，请稍后重试」。
 - 状态码：认证失败 401；`AV_KEY` 未配置 503；并发已满 503；路径/请求/文件错误 400；未知路由或方法 404/405。
 
@@ -86,6 +86,7 @@ curl -s http://127.0.0.1:8095/healthz
 | `CLAMAV_DB_DIR` | `AV_RULES_DIR/clamav` | ClamAV 签名目录（官方库 + 平台 `.ndb`/`.ldb`），entrypoint 写入 clamd/freshclam 配置 |
 | `AV_CACHE_DIR` | `/var/lib/openxdr/av-cache` | 缓存目录（预留） |
 | `CLAMDSCAN` | `clamdscan` | clamdscan 可执行路径 |
+| `CLAMSCAN` | `clamscan` | 写入前校验平台 ClamAV 规则用的 clamscan 路径 |
 | `YARA` | `yara` | yara 可执行路径 |
 | `YARA_RULES_DIR` | `/var/lib/openxdr/yara/rules` | 上游 YARA 规则目录 |
 | `SCAN_TIMEOUT_SECONDS` | `60` | 单引擎扫描超时（秒） |
@@ -105,5 +106,5 @@ curl -s http://127.0.0.1:8095/healthz
 - **内存**：ClamAV 全量官方库加载通常占用 1–1.5 GiB，compose 设 `mem_limit: 2g`；库更大或并发更高时按实际调整。`MaxThreads 4`、`MaxQueue 100` 限制并发。
 - **容器权限**：`avscanner` 与 `clamd` 在容器内以 root 启动（clamd 降权为 `clamav`），读取被扫描文件需要容器内可见的挂载；不要把宿主机敏感目录整体挂载给扫描节点。
 - **网络**：默认仅内网/本机暴露 8095；`/scan` 只接受 `AV_KEY` Bearer；`OPENXDR_TOKEN` 与 `AV_KEY` 放 `.env`（已被 `.gitignore` 忽略或由运维自行忽略），不要提交进仓库。
-- **失败策略**：freshclam/clamd/上游规则失败只告警并继续启动，保留旧规则；平台规则 YARA 编译失败保留旧版；两者扫描器都不可用时返回 `verdict: unknown` 而非伪造 clean，且不上报平台。
-- **路径**：拒绝目录、符号链接与 `/proc` `/sys` `/dev` `/run`，避免扫描伪文件系统阻塞；`path` 必须规范，避免同一文件产生不同 `eventId`。
+- **失败策略**：freshclam/clamd/上游规则失败只告警并继续启动，保留旧规则；平台规则校验失败保留旧版；clamd 退出后每 30 秒重新拉起；没有可用扫描器或扫描不完整时返回 `verdict: unknown` 而非伪造 clean，且不上报平台。
+- **路径**：拒绝目录、符号链接与 `/proc` `/sys` `/dev` `/run`（含经上层目录符号链接绕过去的），避免扫描伪文件系统阻塞；`path` 必须规范，避免同一文件产生不同 `eventId`。

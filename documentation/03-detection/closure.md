@@ -80,7 +80,7 @@ triaged 事件
 
 ### 3.1 调度、快照与一致性
 
-- **单活循环**：`cluster.RunLeader(ctx, db, "closure-review", ...)` 同时承载 `janitor.AutoClose`（若 `AUTO_CLOSE_BENIGN_DAYS > 0`）与 `closureReviewer.Run`，两条路共用同一租约，不会在不同节点为同一事件各调一次模型（`server/main.go:350`、:348、:353）。`Interval` 默认 5 分钟（`server/internal/closurereview/review.go:231`、:1056）。
+- **单活循环**：`cluster.RunLeader(ctx, db, "closure-review", ...)` 同时承载 `janitor.AutoClose`（若 `AUTO_CLOSE_BENIGN_DAYS > 0`）与 `closureReviewer.Run`，两条路共用同一租约，不会在不同节点为同一事件各调一次模型（`server/main.go:331`、:348、:353）。`Interval` 默认 5 分钟（`server/internal/closurereview/review.go:231`、:1056）。
 - **分页轮转**：`Sweep` 每轮按 `id > cursor` 取 `status=triaged` 至多 100 条，扫完回绕，避免被拒绝的旧事件长期占住队首（`server/internal/closurereview/review.go:969`）。
 - **单事件退避**：单个事件推理超时/报错记退避（首次 15 分钟，逐次翻倍，上限 6 小时 `maxSweepBackoff`），连续模型失败达到 `modelDownAfter = 3` 视为服务整体不可用，结束本轮但游标照走（`server/internal/closurereview/review.go:998`、:1019、:1033）。
 - **快照与指纹**：`material` 含研判、告警、原始事件、事实、血缘等，`fingerprint(m)` 覆盖全部批次与提示词；同一快照的审计记录按 `snapshot=<hash>` 前缀查 `audit_logs`（`server/internal/closurereview/review.go:667`、:813）。同一快照默认只审一次；只有服务端驳回审计员批准或回复不合格时，带 `server_feedback` 再审一次，第二次仍不过才转人工（`server/internal/closurereview/review.go:817`、`server/internal/closurereview/stall.go:97`）。
@@ -144,9 +144,9 @@ triaged 事件
 - **入口**：`containedEligible` 要求 `systemReviewable` 且最新研判为 `suspicious`/`malicious`（`server/internal/closurereview/contained.go:72`）。
 - **告警与处置覆盖**：告警数 1–20（`server/internal/closurereview/contained.go:87`）；每条告警 `ts` 与 `last_ts` 均不晚于 `triaged_at`，且须有关联资产与原始事件（`server/internal/closurereview/contained.go:93`）；事件或告警关联的所有 `containment` 必须 `active`/`executed`/`expired`/`lifted`（`active` 须未过期），关联原始指令 `command.status='succeeded'`、`completed_at` 非空且资产与动作类型一致；每条告警至少被一条处置覆盖（`server/internal/closurereview/contained.go:96`、:132、:153）。
 - **非核心**：告警资产、处置目标资产与来源资产均经 `containment.EffectiveTier` 判定不得为 `TierCore`；等级查询失败即拒绝（`server/internal/closurereview/contained.go:214`）。`pending`/`held`/`skipped`/`failed` 或缺回执一律拒绝。
-- **六小时安静窗口**：`QuietSince` 取处置创建、成功回执与结束时间中最晚者，须已满 6 小时（`server/internal/closurereview/contained.go:106`、:165）；相关资产上任意新增第一方告警（含去重告警 `last_ts`）阻止结案；连接器的告警与事件既不阻止结案也不触发重开；原始事件按锚点实体（进程 GUID、父进程 GUID、连接五元组、命令行、文件路径、域名、源/目的 IP）定向检索，实体无法识别或查询超限即拒绝（`server/internal/closurereview/contained_evidence.go:33`、:179；超限 1000 条见 `server/internal/closurereview/README.md:57`）。该窗口只说明未观察到相关新增证据，不宣称采集完整或系统恢复。
+- **六小时安静窗口**：`QuietSince` 取处置创建、成功回执与结束时间中最晚者，须已满 6 小时（`server/internal/closurereview/contained.go:106`、:165）；相关资产上任意新增第一方告警（含去重告警 `last_ts`）阻止结案；连接器的告警与事件既不阻止结案也不触发重开；原始事件按锚点实体（进程 GUID、父进程 GUID、连接五元组、命令行、文件路径、域名、源/目的 IP）定向检索，实体无法识别或查询超限即拒绝（`server/internal/closurereview/contained_evidence.go:32`、:179；超限 1000 条见 `server/internal/closurereview/README.md:57`）。该窗口只说明未观察到相关新增证据，不宣称采集完整或系统恢复。
 - **独立审计**：使用 `containedPrompt`（`server/internal/closurereview/contained.go:20`），材料上限 64KB；批准引用全部原始事件与字段级 `claims`。通过写 `status=closed`、`resolution_source=ai_review`、`resolved_by=system`，写明处置摘要，**不解除也不续期处置租约**（`server/internal/closurereview/review.go:878-886`、:902-905）。
-- **新证据重开 `ReopenContained`**：在关联引擎 `batchTx` 开头调用（`server/internal/correlate/engine.go:134`），只扫最近 `reopenWindow = 7d` 内 `status=closed AND resolution_source=ai_review` 的事件（`server/internal/closurereview/contained_evidence.go:26`、:194）。相关资产出现新的第一方告警或匹配实体的新原始事件时，CAS 改回 `open`、写 `evidence_at`、清空结案与工作计划，落 `incident_contained_reopened` 审计（`server/internal/closurereview/contained_evidence.go:263`、:273）。
+- **新证据重开 `ReopenContained`**：在关联引擎 `batchTx` 开头调用（`server/internal/correlate/engine.go:134`），只扫最近 `reopenWindow = 7d` 内 `status=closed AND resolution_source=ai_review` 的事件（`server/internal/closurereview/contained_evidence.go:25`、:194）。相关资产出现新的第一方告警或匹配实体的新原始事件时，CAS 改回 `open`、写 `evidence_at`、清空结案与工作计划，落 `incident_contained_reopened` 审计（`server/internal/closurereview/contained_evidence.go:266`、:273）。
 - **人工重开**：`POST /api/incidents/{id}/status` 设 `status=open` 时写入 `work={owner:'human', manual_owner:用户名}`，后续研判保持该标记，禁止再次自动结案（`server/internal/api/api.go:431`）；系统自动升级（`owner=human, stage=escalated` 且无 `ManualOwner`/`ManualLock`）不算人工接管（`server/internal/closurereview/contained.go:55`）。
 
 ### 3.8 处置成功与整体恢复边界
@@ -196,7 +196,7 @@ triaged 事件
 
 ### 4.4 调度、结案与重开
 
-- **配置**：`ATTEMPT_QUIET_HOURS` 默认 6，`<=0` 关闭整个机制；`ATTEMPT_CHECK_SECONDS` 默认 120，最小 10 秒（`server/main.go:696`、:697）。单活租约 `attempt-outcome`（:698）。
+- **配置**：`ATTEMPT_QUIET_HOURS` 默认 6，`<=0` 关闭整个机制；`ATTEMPT_CHECK_SECONDS` 默认 120，最小 10 秒（`server/main.go:677`、:697）。单活租约 `attempt-outcome`（:698）。
 - **连接器内容**：核验只读第一方告警，同来源的连接器告警不改变结论；事件含连接器内容时记为证据不完整，转人工确认（`server/internal/attemptoutcome/verify.go:349`、`server/internal/attemptoutcome/verify.go:370-376`）。
 - **结案前守卫**（`evaluateOne`，`server/internal/attemptoutcome/closer.go:204`）：人工接管/锁定（`ManuallyHeld`，`server/internal/attemptoutcome/rules.go:88`）、研判心跳近 2 分钟、已有 `containment`、正在运行绑定该事件的 AI 对话、告警水位（条数与最大结束时间）变化，均不结案。事务内重新加载并 CAS 后写 `closed`、`FormatResolution()`（含时间窗、目标、来源、账号、失败次数、安静时长）、`incident_attempt_verified` 审计（`server/internal/attemptoutcome/rules.go:33`）；先写 `auth_attempt_closures` 再提交，提交失败则回滚清理（`server/internal/attemptoutcome/closer.go:298`、:317）。
 - **批量重开 `reopenVerified`**：每轮先清理超过 7 天观察期或已非 `closed+attempt_verified` 的索引行，再用 `auth_events (src_ip, ts)` 查同来源成功登录；命中则 CAS 改回 `open`，写 `evidence_at` 与 `urgent_at`（立即重研判），清结案与工作计划，落 `incident_attempt_reopened` 审计（`server/internal/attemptoutcome/closer.go:461`、:949、`server/internal/attemptoutcome/rules.go:34`）。
@@ -225,7 +225,7 @@ triaged 事件
 | 批量结案 | 锁行 `FOR UPDATE`；`ai_proposal` 备注同步给整批；AI 判恶意按误报/授权结案须 `confirm_malicious` | `server/internal/api/incidentbatch.go:251`、:298、:303 |
 | 人工锁定/接管 | `work.manual_lock`、`work.manual_owner` 非空，或 `owner=human` 且 `stage!=escalated`：禁止一切自动结案 | `server/internal/closurereview/contained.go:55`、`server/internal/attemptoutcome/rules.go:88` |
 | 新证据并入 | 关联引擎推进 `evidence_at`（升级类另推进 `urgent_at`），并清 `closure_proposal` | `server/internal/correlate/engine.go:366`、:361 |
-| 已遏制结案重开 | 近 7 天 `closed+ai_review` 出现相关新告警/实体证据 → `open`，`evidence_at=now`，清 `work` | `server/internal/closurereview/contained_evidence.go:263` |
+| 已遏制结案重开 | 近 7 天 `closed+ai_review` 出现相关新告警/实体证据 → `open`，`evidence_at=now`，清 `work` | `server/internal/closurereview/contained_evidence.go:266` |
 | 未得手结案重开 | 同来源成功登录（批量 7 天）或新告警命中来源 IP（热路径）→ `open`，`evidence_at`/`urgent_at=now` | `server/internal/attemptoutcome/closer.go:461`、:730 |
 | AI 结案建议 | `propose_close` 绑定会话与组，写 `closure_proposal`（含 `evidence_key`/`verdict_hash`）；`DELETE /api/incidents/{id}/closure-proposal` 忽略 | `server/internal/agentchat/closure.go:35`、:74、`server/internal/api/api.go:477` |
 
@@ -251,7 +251,7 @@ triaged 事件
 | `incident_status` | 人工结案/重开、批量结案、全部噪声结案、`suppressclose`/`assetretire` | `server/internal/api/api.go:450`、`server/internal/closurereview/noise.go:136` |
 | `incident_closure_ai_reviewed` | 结案审计每次模型结论（含 `snapshot=`、`approved=`、`mechanism=`、`decision=`、`rejected=`） | `server/internal/closurereview/review.go:930` |
 | `incident_closure_handoff` | 结案审计转人工 | `server/internal/closurereview/stall.go:69` |
-| `incident_contained_reopened` | 已遏制结案后新证据重开 | `server/internal/closurereview/contained_evidence.go:273` |
+| `incident_contained_reopened` | 已遏制结案后新证据重开 | `server/internal/closurereview/contained_evidence.go:276` |
 | `incident_attempt_verified` / `incident_attempt_reopened` | 未得手结案 / 重开 | `server/internal/attemptoutcome/rules.go:33`、:34 |
 | `finding_status` / `finding_ai_review` | 人工改待办 / 独立复核通过 | `server/internal/findings/findings.go:68`、`server/internal/agentchat/findings.go:232` |
 | `incident_proposal_dismissed` | 忽略 AI 结案建议 | `server/internal/api/api.go:491` |

@@ -50,7 +50,7 @@ AI：会话工具 verify_command
 
 ### 2.2 系统自动核验
 
-`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:500`）。启动时在 `migrateSchema` 中建表（`server/main.go:538`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:1025`、`server/main.go:1026`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:1034`、`server/main.go:1055`、`server/internal/containment/containment.go:162`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
+`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:500`）。启动时在 `migrateSchema` 中建表（`server/main.go:519`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:1006`、`server/main.go:1007`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:1015`、`server/main.go:1036`、`server/internal/containment/containment.go:162`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
 
 ### 2.3 AI 会话核验
 
@@ -87,7 +87,7 @@ OCSF 1007 的 `activity_id=1` 为进程启动、`2` 为进程退出（`agent/src
 
 ### 3.3 会话核验的身份与校验
 
-`RecordMachineVerification` 对 `source=ai` 额外校验：会话存在、`group_id` 与输入组一致、`status=running`、未 `cancel_requested_at`、`run_expires_at`/`run_deadline_at` 未过期；指令当前资产组必须存在且等于输入组（`server/internal/response/verification.go:278`、`server/internal/response/verification.go:313`）。`verify_command` 参数上限 16 KiB，未知字段与尾随 JSON 拒绝；返回 `verificationId`、`commandId`、`source`、`method`、`reviewer`、`commandStatus`、`outcome`（`server/internal/agentchat/command_status.go:79`、`server/internal/agentchat/command_status.go:107`）。数据库句柄优先用 `Service.SQL`（主程序传入 `db`，`server/main.go:1391`），否则按 `DATABASE_URL` 或 `INTEGRATION_DATABASE_URL` 临时打开 pgx（`server/internal/agentchat/command_status.go:118`）。
+`RecordMachineVerification` 对 `source=ai` 额外校验：会话存在、`group_id` 与输入组一致、`status=running`、未 `cancel_requested_at`、`run_expires_at`/`run_deadline_at` 未过期；指令当前资产组必须存在且等于输入组（`server/internal/response/verification.go:278`、`server/internal/response/verification.go:313`）。`verify_command` 参数上限 16 KiB，未知字段与尾随 JSON 拒绝；返回 `verificationId`、`commandId`、`source`、`method`、`reviewer`、`commandStatus`、`outcome`（`server/internal/agentchat/command_status.go:79`、`server/internal/agentchat/command_status.go:107`）。数据库句柄优先用 `Service.SQL`（主程序传入 `db`，`server/main.go:1372`），否则按 `DATABASE_URL` 或 `INTEGRATION_DATABASE_URL` 临时打开 pgx（`server/internal/agentchat/command_status.go:118`）。
 
 ### 3.4 证据快照
 
@@ -109,7 +109,7 @@ OCSF 1007 的 `activity_id=1` 为进程启动、`2` 为进程退出（`agent/src
 
 ### 3.6 Agent 持久回执队列与独立 ACK
 
-agent 在执行前先持久预留，执行后先落盘再上报，重启只补传回执、不恢复执行（`agent/src/main.rs:567`）。
+agent 在执行前先持久预留，执行后先落盘再上报，重启只补传回执、不恢复执行（`agent/src/main.rs:571`）。
 
 | 项目 | 实现与限制 |
 |---|---|
@@ -117,10 +117,10 @@ agent 在执行前先持久预留，执行后先落盘再上报，重启只补�
 | 容量与校验 | 最多 256 条、每条 protobuf 正文最多 1 MiB、前置 32 字节 SHA-256（`agent/src/receipts.rs:17`、`agent/src/receipts.rs:18`）；防重放表 `seen` 最多 4096 条，满时仅淘汰信封 `expires_unix` 最早的一条（`agent/src/receipts.rs:22`） |
 | 权限与损坏处理 | Unix 目录 0700、文件 0600，拒绝符号链接；损坏或认不出的文件移入 `receipts/quarantine/`（文件名前加毫秒时间戳）后照常启动（`agent/src/spool.rs:316`、`agent/src/spool.rs:350`、`agent/src/spool.rs:359`） |
 | 预留 | `reserve` 写入状态为 `UNSPECIFIED` 的占位和 `seen`；已有记录或 `seen` 命中返回 `false`（不重执行）；记录满或写盘失败拒绝执行新指令（`agent/src/receipts.rs:219`） |
-| 完成落盘 | `finish` 写临时文件、同步、原子替换并同步目录；写盘失败保留内存结果每 5 秒重试，不重执行；进程此时退出，下次启动把占位按“执行被打断、结果未知、未重执行”上报（`agent/src/receipts.rs:137`、`agent/src/main.rs:593`） |
+| 完成落盘 | `finish` 写临时文件、同步、原子替换并同步目录；写盘失败保留内存结果每 5 秒重试，不重执行；进程此时退出，下次启动把占位按“执行被打断、结果未知、未重执行”上报（`agent/src/receipts.rs:137`、`agent/src/main.rs:597`） |
 | 上报循环 | 每 5 秒一轮，逐条调用 `ReportCommandResult`，单条超时 15 秒；`command_id` 匹配的 ACK 才删除；旧 server 返回 `Unimplemented` 视为已走指令流送达并删除；`NotFound`/`PermissionDenied`/`InvalidArgument` 移入隔离区；身份变更后的旧回执也移入隔离区（`agent/src/receipts.rs:295`、`agent/src/receipts.rs:336`、`agent/src/receipts.rs:385`、`agent/src/receipts.rs:392`） |
 | 服务端 ACK | `ReportCommandResult` 校验 UUID、状态枚举与 agent 身份；`Hub.Complete` 持久化成功或指令已有合法终态才 ACK；`ErrReceiptRejected` 返回 `NotFound`，其他失败返回 `Unavailable` 保留重传（`server/internal/grpcsvc/command_receipts.go:17`、`server/internal/response/hub.go:501`） |
-| 流兼容 | agent 完成落盘后仍顺着 `Commands` 双向流回一份供旧 server 使用；新 server 重复收到按终态幂等。`Commands` 的 `Complete` 失败会结束流并解除在线通道（`agent/src/main.rs:597`、`server/internal/grpcsvc/commands.go:62`） |
+| 流兼容 | agent 完成落盘后仍顺着 `Commands` 双向流回一份供旧 server 使用；新 server 重复收到按终态幂等。`Commands` 的 `Complete` 失败会结束流并解除在线通道（`agent/src/main.rs:601`、`server/internal/grpcsvc/commands.go:62`） |
 | 健康快照 | 上报可选 `receipts: {pending, incomplete}`：`pending` 是已落盘待确认的终态，`incomplete` 含执行中及中断占位；服务端校验两者各自及合计不超过 256（`agent/src/health.rs:65`、`server/internal/grpcsvc/health.go:152`、`web/src/components/CollectorHealth.tsx:38`） |
 
 `unknown` 表示状态未知，旧 agent 的流回执不具备断线补传保证；已 ACK 删除的记录不是永久防重账本，仍依赖服务端禁止重放旧指令与 `seen` 的过期前保护，不能宣称 exactly-once。建议先升级 server 再升级 agent（旧 server 收不到执行中被中断的未知回执）。
@@ -129,7 +129,7 @@ agent 在执行前先持久预留，执行后先落盘再上报，重启只补�
 
 ### 4.1 HTTP API
 
-路由在 `registerSQLRoutes` 注册并包在 `auth.Middleware` 内（`server/main.go:1505`、`server/main.go:1506`、`server/main.go:1507`、`server/main.go:474`），受会话认证与来源保护约束（`server/internal/auth/auth.go:182`、`server/internal/auth/csrf.go:14`）。
+路由在 `registerSQLRoutes` 注册并包在 `auth.Middleware` 内（`server/main.go:1486`、`server/main.go:1487`、`server/main.go:1488`、`server/main.go:455`），受会话认证与来源保护约束（`server/internal/auth/auth.go:182`、`server/internal/auth/csrf.go:14`）。
 
 | 方法与路径 | 行为 | 权限 | 主要响应/错误 |
 |---|---|---|---|
@@ -170,7 +170,7 @@ POST 请求体（`server/internal/api/command_verification.go:50`、`server/inte
 
 ## 5. 数据模型与存储
 
-`command_verifications` 由原生 SQL 创建，不在 `server/ent/schema/` 中；`EnsureVerificationSchema` 使用 `CREATE TABLE IF NOT EXISTS` 与 `ADD COLUMN IF NOT EXISTS` 幂等升级（`server/internal/response/verification.go:69`），并在启动迁移的 schema 锁内调用（`server/main.go:538`）。
+`command_verifications` 由原生 SQL 创建，不在 `server/ent/schema/` 中；`EnsureVerificationSchema` 使用 `CREATE TABLE IF NOT EXISTS` 与 `ADD COLUMN IF NOT EXISTS` 幂等升级（`server/internal/response/verification.go:69`），并在启动迁移的 schema 锁内调用（`server/main.go:519`）。
 
 | 字段 | 类型/约束 | 说明 |
 |---|---|---|

@@ -1,6 +1,7 @@
 package intel
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,11 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
 	"openxdr/server/ent/event"
+	"openxdr/server/ent/incident"
 	entintel "openxdr/server/ent/intel"
 	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/internal/audit"
@@ -36,8 +39,11 @@ type ConfirmOptions struct {
 }
 
 // ConfirmIncident 把事件里可确认的文件哈希（sha256 与 TLSH 模糊哈希）写入 IOC 库，并记录确认来源。
-// 已存在的 IOC：source=="confirmed" 时延长到期并刷新备注；其它来源（manual / feed）不覆盖，只记录确认。
-// 调用方负责事务提交后 Reload。
+// 已存在的 IOC：source=="confirmed" 时延长到期并刷新备注；其它来源（manual / feed）未过期不覆盖，只记录确认，
+// 已过期的早就不参与匹配，由这次确认接管。
+//
+// 必须在事务里调用：先锁 IOC 行再记确认，与 revokeIncident 同一顺序，两个事件同时确认、撤销同一个 IOC
+// 才不会留下没有确认记录的 IOC 或指向已删 IOC 的确认。调用方负责事务提交后 Reload。
 func ConfirmIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID, opts ConfirmOptions) (int, error) {
 	n, _, err := confirmIncident(ctx, db, incidentID, opts)
 	return n, err
@@ -76,7 +82,8 @@ func confirmIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID, 
 	count := 0
 	changed := false
 	for _, v := range values {
-		row, err := db.Intel.Query().Where(entintel.KindEQ(entintel.Kind(v.kind)), entintel.ValueEQ(v.value)).Only(ctx)
+		row, err := db.Intel.Query().Where(entintel.KindEQ(entintel.Kind(v.kind)), entintel.ValueEQ(v.value)).
+			Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 		note := fmt.Sprintf("incident=%s; by=%s", incidentID, actor)
 		itemChanged := false
 		switch {
@@ -91,6 +98,17 @@ func confirmIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID, 
 			itemChanged = true
 		case err != nil:
 			return count, changed, err
+		case row.Source != "confirmed" && row.ExpiresAt != nil && row.ExpiresAt.Before(time.Now()):
+			upd := db.Intel.UpdateOneID(row.ID).SetSource("confirmed").SetSeverity(severity).SetNote(note)
+			if expires == nil {
+				upd.ClearExpiresAt()
+			} else {
+				upd.SetExpiresAt(*expires)
+			}
+			if err := upd.Exec(ctx); err != nil {
+				return count, changed, err
+			}
+			itemChanged = true
 		case row.Source == "confirmed":
 			upd := db.Intel.UpdateOneID(row.ID)
 			needUpdate := row.Note == nil || *row.Note != note
@@ -145,6 +163,7 @@ func RevokeIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (
 }
 
 // revokeIncident 返回被删除的 confirmed IOC 数与是否真的删掉了确认记录（调用方据此决定 Reload）。
+// 必须在事务里调用，加锁顺序见 confirmIncident。
 func revokeIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (int, bool, error) {
 	if db == nil || incidentID == uuid.Nil {
 		return 0, false, nil
@@ -155,6 +174,14 @@ func revokeIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (
 	}
 	if len(rows) == 0 {
 		return 0, false, nil
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, c := range rows {
+		ids[i] = c.IntelID
+	}
+	if _, err := db.Intel.Query().Where(entintel.IDIn(ids...)).Order(ent.Asc(entintel.FieldKind, entintel.FieldValue)).
+		Where(func(s *sql.Selector) { s.ForUpdate() }).All(ctx); err != nil {
+		return 0, false, err
 	}
 	revoked := 0
 	changed := false
@@ -211,6 +238,35 @@ func ApplyStatus(ctx context.Context, db *ent.Client, incidentID uuid.UUID, stat
 	return false, nil
 }
 
+// ApplyVerdict 按 AI 当前的研判结论更新 IOC：判恶意且开了 INTEL_CONFIRM_AI_ENABLED 时确认，判良性时撤销。
+// 结论落库之后才回调，中间人可能已经结案、别的轮次可能已改判：锁住事件后按当时的状态与结论决定，不用回调带来的旧结论。
+// 人已按误报或授权活动结案的不再确认，人已确认风险（closed）的不因 AI 判良性撤销。返回是否需要 Reload。
+func ApplyVerdict(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (bool, error) {
+	tx, err := db.Tx(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	inc, err := tx.Incident.Query().Where(incident.IDEQ(incidentID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
+	if ent.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	switch verdict := VerdictOf(inc.AiVerdict); {
+	case verdict == "malicious" && ConfirmAIEnabled() && inc.Status != "false_positive" && inc.Status != "authorized":
+		_, changed, err = confirmIncident(ctx, tx.Client(), incidentID, ConfirmOptions{Actor: "ai"})
+	case verdict == "benign" && inc.Status != "closed":
+		_, changed, err = revokeIncident(ctx, tx.Client(), incidentID)
+	}
+	if err != nil {
+		return false, err
+	}
+	return changed, tx.Commit()
+}
+
 // VerdictOf 解析研判结论里的 verdict 字段，解析不了返回空串。
 func VerdictOf(raw json.RawMessage) string {
 	var v struct {
@@ -231,7 +287,10 @@ type iocValue struct{ kind, value string }
 //   - 只取顶层 file 对象，不取 process.file：进程映像多是 bash / curl / systemctl 等系统工具，
 //     按事件确认会把它们变成全网高危 IOC；
 //   - 只收新建/修改的文件活动事件（1001，activity 1/3）与 AV 引擎明确判恶意的文件（source=av、av.verdict=malicious）；
-//   - 排除系统目录与包管理器拥有的路径，以及各主机内容相同的用户配置；没有路径的哈希无从判断归属，也不收。
+//   - 排除系统目录与包管理器拥有的路径，以及各主机内容相同的用户配置；没有路径的哈希无从判断归属，也不收；
+//   - 排除空文件：到处都有，内容也说明不了什么。
+//
+// 结果按类型与值排序，各处加锁顺序一致。
 func incidentIOCValues(ctx context.Context, db *ent.Client, incidentID uuid.UUID) ([]iocValue, error) {
 	alerts, err := db.Alert.Query().
 		Where(alert.IncidentIDEQ(incidentID), alert.EventIDNotNil()).
@@ -296,15 +355,20 @@ func incidentIOCValues(ctx context.Context, db *ent.Client, incidentID uuid.UUID
 		if doc.File.Path == "" || systemOwnedPath(doc.File.Path) || sharedUserConfig(doc.File.Path) {
 			continue
 		}
-		if h := normalizeHash(doc.File.SHA256); h != "" {
+		if h := normalizeHash(doc.File.SHA256); h != "" && h != emptyFileSHA256 {
 			add("hash", h)
 		}
 		if t, err := NormalizeTLSH(doc.File.TLSH); err == nil {
 			add("fuzzy", t)
 		}
 	}
+	slices.SortFunc(out, func(a, b iocValue) int {
+		return cmp.Or(strings.Compare(a.kind, b.kind), strings.Compare(a.value, b.value))
+	})
 	return out, nil
 }
+
+const emptyFileSHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 // confirmableFile 事件里的文件是否属于「投放/修改的文件」或「明确判恶意的文件」：
 // 文件活动（1001）只认 Create(1)/Update(3)；AV 只认 malicious；进程事件等其它事件不确认其文件。

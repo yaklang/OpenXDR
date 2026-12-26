@@ -139,16 +139,16 @@
 - 指令执行前在缓存 `receipts/` 落占位（`reserve`），执行后落结果（`finish`）；**只重传回执，绝不恢复执行**（`agent/src/receipts.rs:1-5`）。
 - 上限：结果记录 256 条、`seen` 已处理指令 4096 条、单文件 1 MiB，摘要校验，损坏保留隔离（`agent/src/receipts.rs:17-25`、`agent/src/receipts.rs:34-74`）。
 - 重启时未完成的占位生成 `INTERRUPTED` 结果「执行被 agent 停止或重启打断，结果未知；未重执行，请核实主机状态」（`agent/src/receipts.rs:25`）。
-- 结果同时顺指令流回一份（兼容旧 server），并由 `receipts::upload` 每 5 秒经 `ReportCommandResult` 重传直到确认（`agent/src/main.rs:565-604`、`agent/src/receipts.rs:392-402`）。
-- 缓存队列满或不可写时拒绝预留、拒绝执行（`agent/src/main.rs:576-589`）。
+- 结果同时顺指令流回一份（兼容旧 server），并由 `receipts::upload` 每 5 秒经 `ReportCommandResult` 重传直到确认（`agent/src/main.rs:569-608`、`agent/src/receipts.rs:392-402`）。
+- 缓存队列满或不可写时拒绝预留、拒绝执行（`agent/src/main.rs:580-593`）。
 
-### 2.8 指令通道与签名（`agent/src/main.rs:407-604`、`agent/src/respond/signed.rs`）
+### 2.8 指令通道与签名（`agent/src/main.rs:407-608`、`agent/src/respond/signed.rs`）
 
 - 首条消息带 `agent_id` 认领连接；通道断开 5 秒重连，重连前重报注册，分发版本、采集配置或身份变了就结束本次会话由主循环重新注册（`agent/src/main.rs:402-454`）。
 - 指令验签（`agent/src/respond/signed.rs:24-62`）：验签对象是 `envelope` 原始字节，外层字段不采信；域前缀 `openxdr-command-v1\0`；须 `envelope.agent_id` 等于本机、`now <= expires_unix`、剩余 TTL ≤24 小时（`MAX_TTL_SECS`，`agent/src/respond/signed.rs:16`）；本机时钟早于 Unix 纪元拒绝验签（`agent/src/main.rs:396-400`）。
 - 公钥 TOFU：`command-signer` 首次注册时固定 32 字节，之后只认这把；损坏拒绝一切指令；确认换 server 签名私钥时需删掉它再重启（`agent/src/spool.rs:189-205`、`agent/src/main.rs:456-475`）。公钥不随身份退役清除。
 - 未通过验签的指令只记日志**不回执**（外层 id 未经认证，防伪造信封抢先把真指令记成终态，由 server janitor 超时收尾，`agent/src/main.rs:511-518`）。
-- Exec 并发上限 8（`MAX_CONCURRENT_EXEC`），超限回 `Failed`；结束进程、隔离等保持顺序执行（`agent/src/main.rs:392-393`、`agent/src/main.rs:524-562`）。
+- Exec 并发上限 8（`MAX_CONCURRENT_EXEC`），超限回 `Failed`；结束进程、隔离等保持顺序执行（`agent/src/main.rs:392-393`、`agent/src/main.rs:524-566`）。
 
 ### 2.9 进程身份（`agent/src/process_identity.rs`）
 
@@ -164,7 +164,7 @@
 
 ### 2.11 exe 与文件活动哈希（`agent/src/collector/hash.rs`）
 
-文件可读且 ≤128 MiB（文件活动事件 ≤32 MiB）才计算；缓存键含路径/设备/inode/mtime/ctime/大小，上限 4096 条（`agent/src/collector/hash.rs:21-28`）。进程事件带 `process.file.sha256`（`exe_sha256`，`agent/src/collector/hash.rs:122`）；文件活动事件（1001）在 Create(1)/Update(3) 时由单独的哈希线程（`send_file_event`，`agent/src/collector/hash.rs:84`）在同一读取中附 `file.sha256` 与 `file.tlsh`（TLSH 对 <50 字节或低熵文件可能缺省），Delete(4) 不带；排队超过 64 条时不带哈希直接上报，不拖慢文件监控（`agent/src/collector/fswatch.rs:759`、`agent/src/collector/fswatch.rs:1416`、`agent/src/collector/fswatch_win.rs:185`）。容器内进程的路径在宿主机上是另一文件，默认不算（`agent/src/collector/mod.rs:965-971`）；Windows 设备路径先经 `QueryDosDeviceW` 映射翻成 Win32 路径（`agent/src/collector/windows.rs:141-176`）。
+文件可读且 ≤128 MiB（文件活动事件 ≤32 MiB）才计算；缓存键含路径/设备/inode/mtime/ctime/大小，上限 4096 条（`agent/src/collector/hash.rs:21-28`）。进程事件带 `process.file.sha256`（`exe_sha256`，`agent/src/collector/hash.rs:130`）；文件活动事件（1001）在 Create(1)/Update(3) 时由单独的哈希线程（`send_file_event`，`agent/src/collector/hash.rs:88`）在同一读取中附 `file.sha256` 与 `file.tlsh`（TLSH 对 <50 字节或低熵文件可能缺省），Delete(4) 不带；排队超过 64 条时不带哈希直接上报，不拖慢文件监控（`agent/src/collector/fswatch.rs:759`、`agent/src/collector/fswatch.rs:1416`、`agent/src/collector/fswatch_win.rs:185`）。容器内进程的路径在宿主机上是另一文件，默认不算（`agent/src/collector/mod.rs:965-971`）；Windows 设备路径先经 `QueryDosDeviceW` 映射翻成 Win32 路径（`agent/src/collector/windows.rs:141-176`）。
 
 ## 3. Linux 采集路径与降级链
 
@@ -259,7 +259,7 @@
 
 **失明后自动重建**：降级只是报出来；`liveness::spawn` 的巡检线程兼做监工，降级后按退避重建——距降级 1 分钟试第一次，再隔 5 分钟、15 分钟各试一次，之后每小时一次（`agent/src/collector/liveness.rs:100-110`）。重建**先停旧的再起新的**（实例 drop 时停干净：线程 join、会话停、程序卸下），跨实例状态（进程注册表、连接采样表、监听表、DNS 源端口归属）在实例之外持有（`agent/src/collector/liveness.rs:206-242`、`agent/src/collector/linux.rs:134-137`）。Linux fanotify 连续第二次静默重建自动回落 inotify（`agent/src/collector/fswatch.rs:136-186`）。重建失败保持降级按退避继续试；DNS 采集（AF_PACKET、ETW DNS-Client）没有活性检测、不重建（`agent/src/collector/dnswatch.rs:58-87`）。降级期间 `capabilities.<name>` 带 `reason` 与 `rebuilds`；恢复后带 `recoveries`（`agent/src/health.rs:24-51`、`agent/src/health.rs:255-272`）。
 
-**server 端主动通知与指标**（`server/internal/liveness/health.go`，与失联巡视同一个单活循环，每分钟一轮）：在线主机快照里有采集器 `degraded` / `unavailable`、`writeBlocked`、或一轮内丢弃事件超过 `COLLECTOR_DROP_ALERT`（默认 1000，0 不看，`server/main.go:1101`）时，按 Webhook 推「N 台主机采集异常」；问题集合（签名）变了才再推，恢复推一次恢复正常；丢事件超过阈值后持续一小时（`dropSticky`）才算恢复；快照超过 5 分钟（`healthStale`）不评估；上报时刻与服务端相差 ≥1 分钟另报时钟偏差（`server/internal/liveness/health.go:16-98`、`server/internal/liveness/health.go:108-165`）。Prometheus 指标 `openxdr_collector_capability_problem_hosts{capability,state,silent}`（`server/internal/telemetry/collector_health.go:30-63`）；`deploy/cluster/openxdr-alerts.yml:34-35` 的 `OpenXDRCollectorSilent` 在静默持续 5 分钟后告警。
+**server 端主动通知与指标**（`server/internal/liveness/health.go`，与失联巡视同一个单活循环，每分钟一轮）：在线主机快照里有采集器 `degraded` / `unavailable`、`writeBlocked`、或一轮内丢弃事件超过 `COLLECTOR_DROP_ALERT`（默认 1000，0 不看，`server/main.go:1082`）时，按 Webhook 推「N 台主机采集异常」；问题集合（签名）变了才再推，恢复推一次恢复正常；丢事件超过阈值后持续一小时（`dropSticky`）才算恢复；快照超过 5 分钟（`healthStale`）不评估；上报时刻与服务端相差 ≥1 分钟另报时钟偏差（`server/internal/liveness/health.go:16-98`、`server/internal/liveness/health.go:108-165`）。Prometheus 指标 `openxdr_collector_capability_problem_hosts{capability,state,silent}`（`server/internal/telemetry/collector_health.go:30-63`）；`deploy/cluster/openxdr-alerts.yml:34-35` 的 `OpenXDRCollectorSilent` 在静默持续 5 分钟后告警。
 
 ## 4. Windows 采集路径
 
@@ -345,7 +345,7 @@ agent 的 `respond/` 模块执行 server 下发的指令：结束进程、主机
 
 - `exec`：Linux `sh -c`、Windows PowerShell，默认超时 60 秒、上限 1 小时（`MAX_TIMEOUT`），输出截断 64 KiB，超时杀进程组（`agent/src/respond/exec.rs:16-20`、`agent/src/respond/exec.rs:71-120`）。
 - 隔离/网络封锁自保：封锁不封 server 地址、回环、未指定地址，网段前缀下限 v4 /16、v6 /48（`agent/src/respond/netblock.rs:1-16`、`agent/src/respond/netblock.rs:217-244`）；隔离状态重启后从内核/落盘副本恢复（`agent/src/main.rs:81-82`、`agent/src/respond/mod.rs:95-106`）。
-- `scan_file`：`respond::execute` 分派到 `scan::run`（`agent/src/respond/mod.rs:134`、`agent/src/respond/scan.rs:81`）。要求绝对路径、无 `..`、非伪文件系统、存在且是普通文件（`validate_target`，`agent/src/respond/scan.rs:158`）；文件 ≤128 MiB 算 SHA-256 与 TLSH（`hashSkipped` 标记超限），可选调用本机 `clamdscan`（`OPENXDR_CLAMDSCAN`，默认 `clamdscan`）与 `yara`（`OPENXDR_YARA`，默认 `yara`；规则文件或目录 `OPENXDR_YARA_RULES`，默认 `/var/lib/openxdr/yara/rules`，`agent/src/respond/scan.rs:25`、:31），扫描器缺失或出错只记入 `detail`，不使整条指令失败。stdout 为 `ScanReport` JSON（`path`、`size`、`sha256`、`tlsh`、`hashSkipped`、`verdict`、`engines[{engine,verdict,signature}]`、`detail`，`agent/src/respond/scan.rs:56`）；无可用扫描器时 `verdict=unknown`（`aggregate_verdict`，`agent/src/respond/scan.rs:310`）。只读，不改文件、不自动上报 AV 事件。详见 [文件检测与 AV](../03-detection/av.md)。
+- `scan_file`：`respond::execute` 分派到 `scan::run`（`agent/src/respond/mod.rs:134`、`agent/src/respond/scan.rs:90`）。要求绝对路径、无 `..`、非伪文件系统、存在且是普通文件（`validate_target`，`agent/src/respond/scan.rs:237`）；文件 ≤128 MiB 算 SHA-256 与 TLSH（`hashSkipped` 标记超限），可选调用本机 `clamdscan`（`OPENXDR_CLAMDSCAN`，默认 `clamdscan`）与 `yara`（`OPENXDR_YARA`，默认 `yara`；规则文件或目录 `OPENXDR_YARA_RULES`，默认 `/var/lib/openxdr/yara/rules`，`agent/src/respond/scan.rs:34`、:31），扫描器缺失或出错只记入 `detail`，不使整条指令失败。stdout 为 `ScanReport` JSON（`path`、`size`、`sha256`、`tlsh`、`hashSkipped`、`verdict`、`engines[{engine,verdict,signature}]`、`detail`，`agent/src/respond/scan.rs:65`）；无可用扫描器时 `verdict=unknown`（`aggregate_verdict`，`agent/src/respond/scan.rs:399`）。只读，不改文件、不自动上报 AV 事件。详见 [文件检测与 AV](../03-detection/av.md)。
 - 卸载前检查：`uninstall-check` 在本机仍有生效中的隔离/网络封锁/执行拦截/隔离文件时列出并返回非零（`agent/src/respond/uninstall.rs:18-45`）。
 
 ## 8. 失败策略、边界与已知限制

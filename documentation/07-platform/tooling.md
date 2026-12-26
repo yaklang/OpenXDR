@@ -132,22 +132,22 @@
 
 ### 5.1 `ci.yml`
 
-触发：push 到 `main`/`master`、pull_request、workflow_dispatch；同分支新推送取消旧运行（`.github/workflows/ci.yml:6` 起）。`changes` job 用 `dorny/paths-filter@v3` 按改动路径决定跑哪些子系统，改 `ci.yml` 或手动触发时全量跑（`.github/workflows/ci.yml:19`）。主要路径过滤：`server`（`server/**`、`proto/**`、`rules/**`、`tasks/**`、`temporal-rules/**`、`validation/**`、`deploy/ha/logs/**`、`deploy/sandbox/**`、`deploy/pilot/**`、`integrations/dygk/**`，:44`）、`deception`（:56`）、`web`（:64`）、`pages`（:67`）、`agent`（:70`）、`sensor`（:74`）、`images_server`（:78`）、`images_web`（:85`）、`images_sandbox`（:88`）。矩阵脚本在 `:91` 起生成（`docs` job 不走路径过滤，每次 CI 都跑）：agent → `{crate: agent, feature: ebpf,execblock}`，sensor → `{crate: sensor, feature: xdp}`。
+触发：push 到 `main`/`master`、pull_request、workflow_dispatch；同分支新推送取消旧运行（`.github/workflows/ci.yml:6` 起）。`changes` job 用 `dorny/paths-filter@v3` 按改动路径决定跑哪些子系统，改 `ci.yml` 或手动触发时全量跑（`.github/workflows/ci.yml:19`）。主要路径过滤：`server`（`server/**`、`proto/**`、`rules/**`、`tasks/**`、`temporal-rules/**`、`validation/**`、`deploy/ha/logs/**`、`deploy/sandbox/**`、`deploy/pilot/**`、`integrations/dygk/**`，:44`）、`deception`（:56`）、`web`（:64`）、`pages`（:67`）、`agent`（:70`）、`sensor`（:74`）、`images_server`（:78`）、`images_web`（:85`）、`images_sandbox`（:88`）。矩阵脚本在 `:98` 起生成（`docs` job 不走路径过滤，每次 CI 都跑）：agent → `{crate: agent, feature: ebpf,execblock}`，sensor → `{crate: sensor, feature: xdp}`。
 
 | Job | 运行器 | 步骤要点 | 源码 |
 |---|---|---|---|
 | `changes` | ubuntu-latest | 路径过滤 + 采集端矩阵 | `.github/workflows/ci.yml:19` |
-| `server` | ubuntu-latest | gofmt、两个 Python unittest、build、vet、`go test -race ./...`、`sigmacheck --strict ../rules`、`detectcheck --strict` | `.github/workflows/ci.yml:115`、:127`、:143`、:147` |
-| `server-integration` | ubuntu-latest + postgres:16 service | 按配置准备 DYGK 依赖；`ALTER SYSTEM SET fsync/synchronous_commit/full_page_writes = off`；`sh integration-test.sh`；透传 `DECEPTION_NODE` | `.github/workflows/ci.yml:151`、:179`、:188`、:193` |
-| `deception-runtime` | ubuntu-latest | `integrations/dygk` 的 npm 测试、上游准备与测试、staging；`go test -race ./deception/... ./internal/decoy`；校验 `docker compose --profile dygk config` 与独立镜像 `--print-release` | `.github/workflows/ci.yml:200`、:233`、:235` |
-| `web` | ubuntu-latest | Node 22：`npm ci`、`npm run lint`、`npm run build` | `.github/workflows/ci.yml:243` |
-| `pages` | ubuntu-latest | Node 22：`npm ci`、`npm run build` | `.github/workflows/ci.yml:263` |
-| `collectors` | ubuntu-latest | stable + rustfmt/clippy：`cargo fmt --check`、`build --locked`、`clippy --all-targets -- -D warnings`、`test` | `.github/workflows/ci.yml:282` |
-| `collectors-arm64` | ubuntu-24.04-arm | 原生 arm64：build、clippy、test（无 fmt） | `.github/workflows/ci.yml:314` |
-| `kernel-collectors` | ubuntu-latest | nightly + rust-src；agent 装 clang；缓存/安装 `bpf-linker 0.10.4`；`cargo build --features ...`；agent 跑 `cargo test --locked --features execblock execblock_linux` | `.github/workflows/ci.yml:343`、:376`、:379` |
-| `windows-target` | ubuntu-latest | mingw；`x86_64-pc-windows-gnu` 下 agent/sensor `cargo clippy --all-targets -- -D warnings` | `.github/workflows/ci.yml:385`、:406`、:410` |
-| `images` | ubuntu-latest | 构建但不推送：server（context `.`，`server/Dockerfile`）、web（context `web`）、sandbox（context `deploy/sandbox`） | `.github/workflows/ci.yml:414`、:423`、:433`、:442` |
-| `docs` | ubuntu-latest | 每次 CI 都运行 `python3 documentation/tools/check_docs.py`（行号引用与链接校验，见 [文档维护](doc-maintenance.md)） | `.github/workflows/ci.yml:452`、:462` |
+| `server` | ubuntu-latest | gofmt、两个 Python unittest、build、vet、`go test -race ./...`、`sigmacheck --strict ../rules`、`detectcheck --strict` | `.github/workflows/ci.yml:122`、:127`、:143`、:147` |
+| `server-integration` | ubuntu-latest + postgres:16 service | 按配置准备 DYGK 依赖；`ALTER SYSTEM SET fsync/synchronous_commit/full_page_writes = off`；`sh integration-test.sh`；透传 `DECEPTION_NODE` | `.github/workflows/ci.yml:158`、:179`、:188`、:193` |
+| `deception-runtime` | ubuntu-latest | `integrations/dygk` 的 npm 测试、上游准备与测试、staging；`go test -race ./deception/... ./internal/decoy`；校验 `docker compose --profile dygk config` 与独立镜像 `--print-release` | `.github/workflows/ci.yml:207`、:233`、:235` |
+| `web` | ubuntu-latest | Node 22：`npm ci`、`npm run lint`、`npm run build` | `.github/workflows/ci.yml:250` |
+| `pages` | ubuntu-latest | Node 22：`npm ci`、`npm run build` | `.github/workflows/ci.yml:270` |
+| `collectors` | ubuntu-latest | stable + rustfmt/clippy：`cargo fmt --check`、`build --locked`、`clippy --all-targets -- -D warnings`、`test` | `.github/workflows/ci.yml:289` |
+| `collectors-arm64` | ubuntu-24.04-arm | 原生 arm64：build、clippy、test（无 fmt） | `.github/workflows/ci.yml:321` |
+| `kernel-collectors` | ubuntu-latest | nightly + rust-src；agent 装 clang；缓存/安装 `bpf-linker 0.10.4`；`cargo build --features ...`；agent 跑 `cargo test --locked --features execblock execblock_linux` | `.github/workflows/ci.yml:350`、:376`、:379` |
+| `windows-target` | ubuntu-latest | mingw；`x86_64-pc-windows-gnu` 下 agent/sensor `cargo clippy --all-targets -- -D warnings` | `.github/workflows/ci.yml:392`、:406`、:410` |
+| `images` | ubuntu-latest | 构建但不推送：server（context `.`，`server/Dockerfile`）、web（context `web`）、sandbox（context `deploy/sandbox`） | `.github/workflows/ci.yml:421`、:423`、:433`、:442` |
+| `docs` | ubuntu-latest | 每次 CI 都运行 `python3 documentation/tools/check_docs.py`（行号引用与链接校验，见 [文档维护](doc-maintenance.md)） | `.github/workflows/ci.yml:459`、:462` |
 
 ### 5.2 `release.yml`
 
@@ -235,7 +235,7 @@
 - **Web / Pages**：无单测，靠 `tsc` 类型检查 + oxlint + 构建把关；另有 `validation/web/` 离线浏览器回归验证列表、分页、错误状态、交接链接、规则开关与待办操作。
 - **检测能力回归**：`detectcheck --strict` 用 `validation/` 语料验证规则匹配真实命令且 ATT&CK 标注正确；`validation/replay/` 的实机回放矩阵覆盖 Windows 11、WSL2、Win7/2008R2、真 Linux 的采集可见性（`validation/replay/README.md:33`）；`validation/temporal/` 覆盖时序规则（`cases.json` 87 例 + `auth-burst-cases.json` 54 例）；`validation/campaign/` 覆盖关联与升级；`validation/triage/` 覆盖研判证据与建议；`validation/ssh-decoy/` 覆盖诱饵实验。
 - **Python 脚本回归**：`deploy/ha/logs/test_archive.py`（重复启动、保留期、检索、失败保留游标）与 `deploy/pilot/test_verify_response.py`（字面量转义、探测目标边界、IPv6、未知动作）在 CI `server` job 运行。
-- **DYGK 运行时**：`integrations/dygk` 的 npm 测试、上游测试、staging，以及 Go 侧 `go test -race ./deception/... ./internal/decoy` 与独立镜像 `--print-release` 校验（`.github/workflows/ci.yml:200`）。
+- **DYGK 运行时**：`integrations/dygk` 的 npm 测试、上游测试、staging，以及 Go 侧 `go test -race ./deception/... ./internal/decoy` 与独立镜像 `--print-release` 校验（`.github/workflows/ci.yml:207`）。
 
 ## 8. 开发约定
 

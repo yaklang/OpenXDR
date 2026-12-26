@@ -271,6 +271,14 @@ func TestMatchFuzzy(t *testing.T) {
 	if s.allowCounters[allow.id] == nil || s.allowCounters[allow.id].hits != 1 {
 		t.Fatal("放行的 fuzzy 应计白名单命中")
 	}
+	// 文件与进程两处都放行，同一事件只计一次
+	s.Match(map[string]any{
+		"file":    map[string]any{"tlsh": fuzzyNear},
+		"process": map[string]any{"file": map[string]any{"tlsh": fuzzyNear2}},
+	}, time.Now())
+	if got := s.allowCounters[allow.id].hits; got != 2 {
+		t.Fatalf("同一事件白名单命中只应计一次，累计 %d", got)
+	}
 	// 白名单到期不再放行
 	allow.expires = &past
 	s.allowFuzzy[0].entry = allow

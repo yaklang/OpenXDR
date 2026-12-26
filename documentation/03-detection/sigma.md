@@ -220,7 +220,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 
 `customrule.Loader`（`server/internal/customrule/customrule.go:93-176`）：
 
-- `Reload` 读 `custom_rules`（`enabled=true`）与 `disabled_rules`，按 ID 排序 + 原文 + 禁用列表算 SHA-256 指纹；指纹不变直接返回；变化时 `SetDisabled` + `SetCustom`，失败条目记入 `failed` 并日志，`Failed()` 供 API 展示本节点加载失败原因；读库失败保留当前已加载状态（`server/main.go:1001-1009` 启动时先 `Reload`，失败只记"先只用规则目录"）。
+- `Reload` 读 `custom_rules`（`enabled=true`）与 `disabled_rules`，按 ID 排序 + 原文 + 禁用列表算 SHA-256 指纹；指纹不变直接返回；变化时 `SetDisabled` + `SetCustom`，失败条目记入 `failed` 并日志，`Failed()` 供 API 展示本节点加载失败原因；读库失败保留当前已加载状态（`server/main.go:982-990` 启动时先 `Reload`，失败只记"先只用规则目录"）。
 - `Run` 每 `RULES_RELOAD_SECONDS`（与规则目录共用周期）重读，各节点都跑（`server/internal/customrule/customrule.go:152-165`、`server/main.go:191`）。
 - 控制台写操作后本节点立即 `loader.Reload`，其他节点在下一个周期生效（`server/internal/api/customrules.go:150-154`）。
 
@@ -261,7 +261,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 | 控制台回测 | `POST /api/rules/{id}/backtest`、`POST /api/custom-rules/check` | 单条规则在组可见近期热表事件上快速回测，最多 5000 条 | `server/internal/api/rules.go:164-249` |
 | 规则单测 | `go test ./internal/sigma` | 正反例按规则 ID 对拍 `validation/exact-rule-cases.json`（219 用例，其中 19 signal、66 hit）；仓库规则全部加载、全部打标、译名表一致、并发切换、热重载 | `server/internal/sigma/exact_rule_corpus_test.go:11-58`、`server/internal/sigma/reload_test.go:145-245` |
 
-CI 关卡（`.github/workflows/ci.yml:143-149`）：`go run ./cmd/sigmacheck --strict ../rules` 与 `go run ./cmd/detectcheck --strict`，改动 `rules/**` 触发 server 任务。`validation/` 语料格式与验证边界（验证"规则能否匹配真实命令"，不验证采集端可见性）见 `validation/README.md:1-60` 与 [检测证据与验证边界](evidence.md)；`validation/benign_chains.yml` 覆盖良性链放行与仿冒血缘告警；`validation/exact-rule-cases.json` 按规则 ID 精确对拍。工具全景见 [规则、验证、工具与发版](../07-platform/tooling.md)。
+CI 关卡（`.github/workflows/ci.yml:150-156`）：`go run ./cmd/sigmacheck --strict ../rules` 与 `go run ./cmd/detectcheck --strict`，改动 `rules/**` 触发 server 任务。`validation/` 语料格式与验证边界（验证"规则能否匹配真实命令"，不验证采集端可见性）见 `validation/README.md:1-60` 与 [检测证据与验证边界](evidence.md)；`validation/benign_chains.yml` 覆盖良性链放行与仿冒血缘告警；`validation/exact-rule-cases.json` 按规则 ID 精确对拍。工具全景见 [规则、验证、工具与发版](../07-platform/tooling.md)。
 
 ## 8. 规则编写边界与已知缺口
 

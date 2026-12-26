@@ -231,7 +231,7 @@ func (s *Store) Match(raw map[string]any, now time.Time) []Hit {
 	}
 	// 模糊哈希：同一事件同一 IOC 只报一次；白名单阈值内放行同样计数不出告警
 	threshold := s.fuzzyThreshold()
-	seenFuzzy := map[uuid.UUID]bool{}
+	seenFuzzy, allowedFuzzy := map[uuid.UUID]bool{}, map[uuid.UUID]bool{}
 	for _, v := range c.fuzzies {
 		ev, err := tlsh.ParseStringToTlsh(v)
 		if err != nil {
@@ -259,8 +259,11 @@ func (s *Store) Match(raw map[string]any, now time.Time) []Hit {
 			continue
 		}
 		if allow != uuid.Nil {
-			// 只有确实撞上未过期 fuzzy IOC 才计白名单命中
-			s.bump(s.allowCounters, allow, now)
+			// 只有确实撞上未过期 fuzzy IOC 才计白名单命中，同一事件同一条目只计一次
+			if !allowedFuzzy[allow] {
+				allowedFuzzy[allow] = true
+				s.bump(s.allowCounters, allow, now)
+			}
 			continue
 		}
 		for _, f := range matched {

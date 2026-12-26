@@ -1,16 +1,19 @@
 //! 按需扫描文件：计算 SHA-256 与 TLSH 模糊哈希，并在本机装了 ClamAV / YARA 时执行扫描。
 //!
 //! 扫描结果以 JSON 写入 stdout，detail 给出一行摘要。扫描器不可用或出错只降级记录，
-//! 不让整条指令失败——哈希能算出来就仍有价值。target 是文件绝对路径（server 已校验），
-//! agent 侧仍按 quarantine 的口径拒绝相对路径、`..`、伪文件系统与符号链接。
+//! 不让整条指令失败——哈希能算出来就仍有价值；但有扫描器没跑成就不下「干净」的结论。
+//! target 是文件绝对路径（server 已校验），agent 侧仍按 quarantine 的口径拒绝相对路径、`..`、伪文件系统与符号链接。
+//! 文件只打开一次，哈希与两个扫描器用的都是这个句柄：路径中途被换掉也不会各看各的文件。
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::SystemTime;
 
 use serde::Serialize;
 use tokio::process::{Child, Command as Proc};
+use tokio::time::Instant;
 
 use super::{Outcome, Output, exec};
 use crate::collector::hash::{self, FileHashes};
@@ -19,6 +22,12 @@ use crate::pb::{Command, command_result::Status};
 const DEFAULT_CLAMDSCAN: &str = "clamdscan";
 const DEFAULT_YARA: &str = "yara";
 const DEFAULT_YARA_RULES: &str = "/var/lib/openxdr/yara/rules";
+/// clamd 对超过 MaxFileSize 的文件不扫描、直接回 OK，clamdscan 分不出来。发行版自带配置常见的是 25 MiB，
+/// 超过它的 OK 不算干净
+const CLAMAV_TRUSTED_SIZE: u64 = 25 * 1024 * 1024;
+/// 扫描器从标准输入拿文件：clamdscan 把描述符交给 clamd（clamd 自己常没有权限按路径读），yara 重新打开同一个 inode
+#[cfg(target_os = "linux")]
+const STDIN_PATH: &str = "/proc/self/fd/0";
 
 /// 本机扫描器配置（环境变量可覆盖，默认指向常见安装路径）
 #[derive(Debug, Clone)]
@@ -89,41 +98,53 @@ async fn run_with(cmd: &Command, cfg: &ScanConfig) -> Outcome {
         return Outcome::failed("未指定扫描目标");
     }
     let path = Path::new(target);
-    let meta = match validate_target(path) {
-        Ok(meta) => meta,
+    // 读不了就明确失败，不拿空哈希冒充结果
+    let (file, before) = match validate_target(path).and_then(|()| open_target(path)) {
+        Ok(opened) => opened,
         Err(e) => return Outcome::failed(e),
     };
-    // 先确认可读，读不了就明确失败，不拿空哈希冒充结果
-    if let Err(e) = fs::File::open(path) {
-        return Outcome::failed(format!("读取目标文件失败：{e}"));
-    }
-    let size = meta.len();
-
-    let (hashes, hash_skipped) = if size > hash::MAX_FILE_SIZE {
-        (None, true)
-    } else {
-        (hash::file_hashes_uncached(target), false)
-    };
-
-    let limit = exec::timeout_of(cmd.timeout_ms);
+    let size = before.1;
+    // 哈希与两个扫描器共用一个期限
+    let deadline = Instant::now() + exec::timeout_of(cmd.timeout_ms);
     let mut engines = Vec::new();
     let mut notes = Vec::new();
 
-    match run_clamav(&cfg.clamdscan, target, limit).await {
+    let hash_skipped = size > hash::MAX_FILE_SIZE;
+    let hashes = if hash_skipped {
+        None
+    } else {
+        hash_file(&file, deadline).await
+    };
+
+    let subject = Subject {
+        path: target,
+        file: &file,
+        deadline,
+    };
+    match run_clamav(&cfg.clamdscan, &subject).await {
+        Ok(Some(engine)) if engine.verdict == "clean" && size > CLAMAV_TRUSTED_SIZE => {
+            notes.push("clamav: 文件超过 25 MiB，可能超出 clamd 的扫描上限，未命中不算干净".into())
+        }
         Ok(Some(engine)) => engines.push(engine),
         Ok(None) => {}
         Err(note) => notes.push(note),
     }
     let rules = yara_rule_files(&cfg.yara_rules);
     if !rules.is_empty() {
-        match run_yara(&cfg.yara, &rules, target, limit).await {
+        match run_yara(&cfg.yara, &rules, &subject).await {
             Ok(Some(engine)) => engines.push(engine),
             Ok(None) => {}
             Err(note) => notes.push(note),
         }
     }
+    if !file
+        .metadata()
+        .is_ok_and(|after| file_version(&after) == before)
+    {
+        notes.push("扫描期间文件被修改或替换，结论可能不适用于现在的文件".into());
+    }
 
-    let verdict = aggregate_verdict(&engines);
+    let verdict = aggregate_verdict(&engines, !notes.is_empty());
     let detail = build_detail(hashes.as_ref(), hash_skipped, verdict, &engines, &notes);
     let report = ScanReport {
         path: target.to_string(),
@@ -154,8 +175,66 @@ async fn run_with(cmd: &Command, cfg: &ScanConfig) -> Outcome {
     }
 }
 
+/// 文件内容有没有变的依据：设备号、inode、ctime 与大小、mtime
+type FileVersion = ((u64, u64, i64, i64), u64, Option<SystemTime>);
+
+fn file_version(meta: &fs::Metadata) -> FileVersion {
+    (hash::identity(meta), meta.len(), meta.modified().ok())
+}
+
+/// 打开目标：不跟随符号链接、不等命名管道的写端，再按句柄核对一遍，校验之后路径被换掉也拦得住
+fn open_target(path: &Path) -> Result<(File, FileVersion), String> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
+        .map_err(|e| format!("读取目标文件失败：{e}"))?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let real = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+            .map_err(|e| format!("读取目标文件失败：{e}"))?;
+        reject_pseudo(&real)?;
+    }
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("读取目标文件失败：{e}"))?;
+    if !meta.is_file() {
+        return Err(format!("目标不是普通文件：{}", path.display()));
+    }
+    let version = file_version(&meta);
+    Ok((file, version))
+}
+
+/// 在阻塞线程里算哈希，超过期限按算不出处理
+async fn hash_file(file: &File, deadline: Instant) -> Option<FileHashes> {
+    let file = file.try_clone().ok()?;
+    let task = tokio::task::spawn_blocking(move || hash::file_hashes_uncached(file));
+    tokio::time::timeout_at(deadline, task)
+        .await
+        .ok()?
+        .ok()
+        .flatten()
+}
+
+#[cfg(unix)]
+fn reject_pseudo(path: &Path) -> Result<(), String> {
+    match ["/proc", "/sys", "/dev", "/run"]
+        .iter()
+        .find(|root| path.starts_with(root))
+    {
+        Some(root) => Err(format!("{root} 下的文件不能扫描")),
+        None => Ok(()),
+    }
+}
+
 /// 校验路径：绝对路径、无 `..`、非伪文件系统、存在且是普通文件（拒绝符号链接）
-fn validate_target(path: &Path) -> Result<fs::Metadata, String> {
+fn validate_target(path: &Path) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("扫描目标必须是绝对路径：{}", path.display()));
     }
@@ -164,11 +243,9 @@ fn validate_target(path: &Path) -> Result<fs::Metadata, String> {
     }
     #[cfg(unix)]
     {
-        let resolved = fs::canonicalize(path).ok();
-        for root in ["/proc", "/sys", "/dev", "/run"] {
-            if path.starts_with(root) || resolved.as_deref().is_some_and(|p| p.starts_with(root)) {
-                return Err(format!("{root} 下的文件不能扫描"));
-            }
+        reject_pseudo(path)?;
+        if let Ok(resolved) = fs::canonicalize(path) {
+            reject_pseudo(&resolved)?;
         }
     }
     let meta = fs::symlink_metadata(path)
@@ -179,7 +256,15 @@ fn validate_target(path: &Path) -> Result<fs::Metadata, String> {
             path.display()
         ));
     }
-    Ok(meta)
+    Ok(())
+}
+
+/// 一次扫描的对象：已打开的文件与总期限
+struct Subject<'a> {
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    path: &'a str,
+    file: &'a File,
+    deadline: Instant,
 }
 
 /// 规则参数：配置的规则文件，或规则目录里的 .yar / .yara 文件。
@@ -206,12 +291,12 @@ fn yara_rule_files(rules: &Path) -> Vec<String> {
 
 /// 运行 ClamAV。返回 Ok(Some(engine)) 表示实际运行并得出结论；Ok(None) 表示未安装；
 /// Err(note) 表示运行失败（降级记录，不影响整条指令）
-async fn run_clamav(
-    program: &str,
-    target: &str,
-    limit: Duration,
-) -> Result<Option<EngineResult>, String> {
-    let out = match run_tool(program, &["--no-summary", target], limit).await {
+async fn run_clamav(program: &str, subject: &Subject<'_>) -> Result<Option<EngineResult>, String> {
+    #[cfg(target_os = "linux")]
+    let args = ["--no-summary", "--fdpass", "-"];
+    #[cfg(not(target_os = "linux"))]
+    let args = ["--no-summary", subject.path];
+    let out = match run_tool(program, &args, subject).await {
         ToolResult::Done {
             exit_code,
             stdout,
@@ -241,13 +326,16 @@ async fn run_clamav(
 async fn run_yara(
     program: &str,
     rules: &[String],
-    target: &str,
-    limit: Duration,
+    subject: &Subject<'_>,
 ) -> Result<Option<EngineResult>, String> {
+    #[cfg(target_os = "linux")]
+    let target = STDIN_PATH;
+    #[cfg(not(target_os = "linux"))]
+    let target = subject.path;
     let mut args = vec!["-w"];
     args.extend(rules.iter().map(String::as_str));
     args.push(target);
-    let out = match run_tool(program, &args, limit).await {
+    let out = match run_tool(program, &args, subject).await {
         ToolResult::Done {
             exit_code,
             stdout,
@@ -307,17 +395,15 @@ fn stderr_note(stderr: &str) -> String {
     format!("（{short}）")
 }
 
-fn aggregate_verdict(engines: &[EngineResult]) -> &'static str {
-    if engines.is_empty() {
-        return "unknown";
-    }
+/// 命中以任一扫描器为准；没有命中时，只要有扫描器没跑成（incomplete）就不能说干净
+fn aggregate_verdict(engines: &[EngineResult], incomplete: bool) -> &'static str {
     if engines.iter().any(|e| e.verdict == "malicious") {
         return "malicious";
     }
     if engines.iter().any(|e| e.verdict == "suspicious") {
         return "suspicious";
     }
-    if engines.iter().all(|e| e.verdict == "clean") {
+    if !incomplete && !engines.is_empty() && engines.iter().all(|e| e.verdict == "clean") {
         return "clean";
     }
     "unknown"
@@ -343,18 +429,27 @@ fn build_detail(
             summary.push(format!("{}: {}", e.engine, e.verdict));
         }
     }
-    if engines.is_empty() {
+    if engines.is_empty() && notes.is_empty() {
         summary.push("未配置本机扫描器，仅计算哈希".to_string());
     }
     summary.extend(notes.iter().cloned());
     format!("{hash_part} verdict={verdict}（{}）", summary.join("；"))
 }
 
-/// 执行一个扫描器命令，带超时并回收子进程
-async fn run_tool(program: &str, args: &[&str], limit: Duration) -> ToolResult {
+/// 执行一个扫描器命令，标准输入是被扫描的文件；到期限仍未结束就终止并回收子进程
+async fn run_tool(program: &str, args: &[&str], subject: &Subject<'_>) -> ToolResult {
+    // 复制出来的句柄共用读位置，前面算哈希已经读到末尾
+    let mut stdin = subject.file;
+    let stdin = match stdin
+        .seek(SeekFrom::Start(0))
+        .and_then(|_| subject.file.try_clone())
+    {
+        Ok(f) => f,
+        Err(e) => return ToolResult::Failed(format!("读取目标文件失败：{e}")),
+    };
     let mut proc = Proc::new(program);
     proc.args(args)
-        .stdin(Stdio::null())
+        .stdin(Stdio::from(stdin))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -367,13 +462,13 @@ async fn run_tool(program: &str, args: &[&str], limit: Duration) -> ToolResult {
     };
     let pgid = child.id();
     let (out, err) = (child.stdout.take(), child.stderr.take());
-    let collected = tokio::time::timeout(limit, async {
+    let collected = tokio::time::timeout_at(subject.deadline, async {
         tokio::join!(exec::read_capped(out), exec::read_capped(err), child.wait())
     })
     .await;
     let Ok(((stdout, _), (stderr, _), waited)) = collected else {
         kill_scanner(&mut child, pgid).await;
-        return ToolResult::Failed(format!("超过 {limit:?} 未结束，已终止"));
+        return ToolResult::Failed("到扫描期限仍未结束，已终止".into());
     };
     match waited {
         Ok(status) => ToolResult::Done {
@@ -397,6 +492,8 @@ mod tests {
     use sha2::Digest;
     #[cfg(unix)]
     use std::io::Write;
+    #[cfg(unix)]
+    use std::time::Duration;
 
     fn temp_dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("openxdr_scan_{tag}_{}", uuid::Uuid::new_v4()));
@@ -484,7 +581,8 @@ exit 1"#,
         let yara = fake_scanner(
             &dir,
             "yara",
-            r#"echo "Eicar_Test $3"
+            r#"for a in "$@"; do p="$a"; done
+echo "Eicar_Test $p"
 exit 0"#,
         );
         let rules = dir.join("rules");
@@ -564,13 +662,13 @@ exit 0"#,
         fs::write(&clean, b"hello").unwrap();
         let scan = async |rules: &Path, file: &Path| {
             let files = yara_rule_files(rules);
-            run_yara(
-                "yara",
-                &files,
-                file.to_str().unwrap(),
-                Duration::from_secs(20),
-            )
-            .await
+            let opened = File::open(file).unwrap();
+            let subject = Subject {
+                path: file.to_str().unwrap(),
+                file: &opened,
+                deadline: Instant::now() + Duration::from_secs(20),
+            };
+            run_yara("yara", &files, &subject).await
         };
         for source in [rules.clone(), rules.join("a.yar")] {
             let hit = scan(&source, &evil).await.unwrap().unwrap();
@@ -578,8 +676,7 @@ exit 0"#,
             let miss = scan(&source, &clean).await.unwrap().unwrap();
             assert_eq!((miss.verdict, miss.signature.as_str()), ("clean", ""));
         }
-        // 规则编译失败、文件读不了都报错，不能当成干净
-        assert!(scan(&rules, &dir.join("missing")).await.is_err());
+        // 规则编译失败要报错，不能当成干净
         fs::write(rules.join("c.yar"), "rule Bad { condition: $nope }").unwrap();
         assert!(scan(&rules, &clean).await.is_err());
         let _ = fs::remove_dir_all(&dir);
@@ -619,6 +716,89 @@ exit 0"#,
         assert_eq!(v["engines"].as_array().unwrap().len(), 0);
         assert!(outcome.detail.contains("clamav"));
         assert!(outcome.detail.contains("退出码 2"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 一个扫描器没跑成，另一个没命中：不能说干净；有命中仍以命中为准
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failed_scanner_never_yields_clean() {
+        let dir = temp_dir("partial");
+        let (file, _) = sample_file(&dir);
+        let rules = dir.join("rules.yar");
+        fs::write(&rules, "rule X { condition: false }").unwrap();
+        let verdict = async |clam: &str, yara: &str| {
+            let cfg = ScanConfig {
+                clamdscan: fake_scanner(&dir, "clam", clam)
+                    .to_string_lossy()
+                    .into_owned(),
+                yara: fake_scanner(&dir, "yara", yara)
+                    .to_string_lossy()
+                    .into_owned(),
+                yara_rules: rules.clone(),
+            };
+            let outcome = run_with(&scan_cmd(file.to_str().unwrap()), &cfg).await;
+            report(&outcome)["verdict"].as_str().unwrap().to_string()
+        };
+        assert_eq!(verdict("exit 2", "exit 0").await, "unknown");
+        assert_eq!(verdict("exit 0", "exit 1").await, "unknown");
+        assert_eq!(verdict("exit 2", "echo Evil x").await, "malicious");
+        // 扫描期间改了文件：干净的结论对不上现在的内容
+        let touch = format!("echo more >> '{}'", file.display());
+        assert_eq!(verdict(&touch, "exit 0").await, "unknown");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 扫描器读到的是打开时的那个文件，路径中途换掉也不影响
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn scanners_read_the_opened_file() {
+        let dir = temp_dir("swap");
+        let file = dir.join("target");
+        fs::write(&file, "EVIL").unwrap();
+        // 第一个扫描器运行时把路径换成别的内容，第二个仍应读到原文件
+        let clam = fake_scanner(
+            &dir,
+            "clam",
+            &format!(
+                "echo good > '{0}.new'; mv '{0}.new' '{0}'; grep -q EVIL && echo 'fd[9]: A FOUND' && exit 1; exit 0",
+                file.display()
+            ),
+        );
+        let yara = fake_scanner(
+            &dir,
+            "yara",
+            r#"for a in "$@"; do p="$a"; done
+grep -q EVIL "$p" && echo "B $p"; exit 0"#,
+        );
+        let rules = dir.join("rules.yar");
+        fs::write(&rules, "rule X { condition: false }").unwrap();
+        let cfg = ScanConfig {
+            clamdscan: clam.to_string_lossy().into_owned(),
+            yara: yara.to_string_lossy().into_owned(),
+            yara_rules: rules,
+        };
+        let v = report(&run_with(&scan_cmd(file.to_str().unwrap()), &cfg).await);
+        assert_eq!(v["engines"][0]["signature"], "A");
+        assert_eq!(v["engines"][1]["signature"], "B");
+        assert_eq!(v["size"], 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn open_target_refuses_pipes_and_links() {
+        let dir = temp_dir("open");
+        let (file, _) = sample_file(&dir);
+        assert!(open_target(&file).is_ok());
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(open_target(&link).is_err());
+        let fifo = dir.join("fifo");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(open_target(&fifo).is_err());
+        assert!(open_target(Path::new("/proc/self/environ")).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -97,6 +98,21 @@ func TestAVRulesLifecycleAndAudit(t *testing.T) {
 	_ = json.Unmarshal(body, &updated)
 	if updated.Version != 2 {
 		t.Fatalf("内容未变不应升版本: %+v", updated)
+	}
+	// 两人同时改同一条：只有一个成功，版本号对应唯一的内容
+	db.AVRule.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if content, ok := m.Field("content"); ok && content == "mine" {
+				db.AVRule.UpdateOneID(created.ID).SetContent("theirs").SetVersion(3).ExecX(ctx)
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+	if resp, body := do(admin, "PUT", "/api/av/rules/"+created.ID.String(), `{"content":"mine"}`); resp.StatusCode != 409 {
+		t.Fatalf("版本冲突应 409: %d %s", resp.StatusCode, body)
+	}
+	if got := db.AVRule.GetX(ctx, created.ID); got.Content != "theirs" || got.Version != 3 {
+		t.Fatalf("冲突的修改不应生效: %+v", got)
 	}
 	// 审计动作
 	for _, action := range []string{"av_rule_created", "av_rule_updated"} {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -67,13 +68,10 @@ func AVEnvelope(origin av.Origin, event av.Event) Envelope {
 		"asset":     assetDoc,
 		"timestamp": event.Time.UTC().Format("2006-01-02T15:04:05.999999999Z07:00"),
 	})
-	fileKey := event.File.SHA256
-	if fileKey == "" {
-		fileKey = event.File.Path
-	}
 	return Envelope{
-		Version:      EnvelopeVersion,
-		ID:           StableID("av", origin.GroupID.String(), origin.Observer, event.CanonicalID()),
+		Version: EnvelopeVersion,
+		// 事件表主键是 (id, ts)：调用方复用 eventId 却换了时间的是另一条事件，ID 也要不同
+		ID:           StableID("av", origin.GroupID.String(), origin.Observer, event.CanonicalID(), event.Time.UTC().Format(time.RFC3339Nano)),
 		PartitionKey: "av|" + origin.GroupID.String() + "|" + origin.Observer + "|" + event.AssetKey(),
 		Timestamp:    event.Time,
 		ClassUID:     2004,
@@ -81,8 +79,11 @@ func AVEnvelope(origin av.Origin, event av.Event) Envelope {
 		Raw:          raw,
 		AV:           &origin,
 		// 消费侧按规范化原文反解，不信任信封里额外拼出的字段
-		AVEvent:           event.Raw,
-		FingerprintSuffix: "|av|" + origin.Observer + "|" + event.Engine + "|" + event.Signature + "|" + fileKey,
+		AVEvent: event.Raw,
+		// 判定要进指纹：可疑升级成恶意是新的结论，不能并进先前的可疑告警；同一样本落在两个路径要各自处置。
+		// 路径最长 4096 字节，直接拼进去会超过去重表主键的索引上限，取摘要
+		FingerprintSuffix: "|av|" + origin.Observer + "|" + event.Engine + "|" + event.Verdict() + "|" + event.Signature +
+			"|" + StableID(event.File.SHA256, event.File.Path).String(),
 	}
 }
 

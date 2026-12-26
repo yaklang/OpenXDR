@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"openxdr/server/ent"
 	"openxdr/server/ent/containment"
 	"openxdr/server/ent/schema"
@@ -53,9 +55,18 @@ func TestContainedCloseAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ReopenContained(f.ctx, tx); err != nil {
+	revoked := false
+	status := func(ctx context.Context, db *ent.Client, id uuid.UUID, status, actor string) (bool, error) {
+		changed, err := intel.ApplyStatus(ctx, db, id, status, actor)
+		revoked = revoked || changed
+		return changed, err
+	}
+	if err := ReopenContained(f.ctx, tx, status); err != nil {
 		tx.Rollback()
 		t.Fatal(err)
+	}
+	if !revoked {
+		t.Fatal("撤销了 IOC 应告知调用方，提交后立即重载")
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
@@ -221,7 +232,7 @@ func TestReopenContainedIgnoresUnrelatedFloodAndWindow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := reopenContainedAt(f.ctx, tx, at); err != nil {
+		if err := reopenContainedAt(f.ctx, tx, intel.ApplyStatus, at); err != nil {
 			tx.Rollback()
 			t.Fatal(err)
 		}

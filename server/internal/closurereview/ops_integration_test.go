@@ -17,6 +17,7 @@ import (
 	"openxdr/server/ent/schema"
 	"openxdr/server/internal/decoy"
 	"openxdr/server/internal/facts"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/testdb"
 )
@@ -307,7 +308,7 @@ func TestOpsSessionCloseWithLineageAndTmpScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ReopenContained(f.ctx, tx); err != nil {
+	if err := ReopenContained(f.ctx, tx, intel.ApplyStatus); err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("ReopenContained 执行失败: %v", err)
 	}

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -27,7 +28,8 @@ import (
 const (
 	maxScanBodyBytes = 16 << 10
 	maxPathBytes     = 4096
-	maxHashBytes     = 128 << 20 // 超过 128 MiB 跳过哈希，仍扫描
+	maxHashBytes     = 128 << 20 // 超过 128 MiB 跳过哈希，仍扫描；与 clamd.conf 的 MaxFileSize 一致
+	stdinPath        = "/dev/fd/0"
 	maxSignatureLen  = 256
 	maxDetailLen     = 2000
 	scannerVersion   = "avscanner/1.0"
@@ -101,6 +103,10 @@ func validateScanPath(p string) error {
 	if path.Clean(p) != p {
 		return errors.New("path 必须是规范路径（无 ..、重复斜杠或末尾斜杠）")
 	}
+	return rejectPseudo(p)
+}
+
+func rejectPseudo(p string) error {
 	for _, prefix := range []string{"/proc", "/sys", "/dev", "/run"} {
 		if p == prefix || strings.HasPrefix(p, prefix+"/") {
 			return fmt.Errorf("path 不能位于 %s 下", prefix)
@@ -109,17 +115,39 @@ func validateScanPath(p string) error {
 	return nil
 }
 
-// inspectPath 检查路径指向普通文件（lstat，拒绝目录与符号链接）。
-func inspectPath(p string) (os.FileInfo, error) {
-	info, err := os.Lstat(p)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, errors.New("文件不存在")
-		}
-		return nil, fmt.Errorf("读取文件信息失败: %w", err)
+// openTarget 打开被扫描文件：不跟随符号链接、不等命名管道的写端，再按打开的句柄核对真实位置与类型。
+// 路径上层目录是符号链接、或检查之后被换掉，都按句柄指向的文件判断；哈希与两个扫描器共用这个句柄。
+func openTarget(p string) (*os.File, os.FileInfo, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, nil, errors.New("文件不存在")
+	case errors.Is(err, syscall.ELOOP):
+		return nil, nil, errors.New("路径是符号链接，请给出目标文件的规范路径")
+	case err != nil:
+		return nil, nil, fmt.Errorf("读取文件失败: %w", err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("路径是符号链接，请给出目标文件的规范路径")
+	info, err := checkTarget(f, p)
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+func checkTarget(f *os.File, p string) (os.FileInfo, error) {
+	real, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	if err != nil {
+		if real, err = filepath.EvalSymlinks(p); err != nil {
+			return nil, fmt.Errorf("读取文件信息失败: %w", err)
+		}
+	}
+	if err := rejectPseudo(real); err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("读取文件信息失败: %w", err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("路径不是普通文件")
@@ -127,16 +155,21 @@ func inspectPath(p string) (os.FileInfo, error) {
 	return info, nil
 }
 
+// unchanged 扫描结束时路径上还是打开时的那个文件，内容也没动过。
+func unchanged(f *os.File, before os.FileInfo, p string) bool {
+	after, err := f.Stat()
+	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return false
+	}
+	now, err := os.Lstat(p)
+	return err == nil && os.SameFile(before, now)
+}
+
 // hashFile 流式计算 SHA-256 与 TLSH（不整文件读入内存）；文件大于 128 MiB 时跳过并返回 skipped=true。
-func hashFile(p string, size int64) (sum, fuzzy string, skipped bool, err error) {
+func hashFile(f *os.File, size int64) (sum, fuzzy string, skipped bool, err error) {
 	if size > maxHashBytes {
 		return "", "", true, nil
 	}
-	f, err := os.Open(p)
-	if err != nil {
-		return "", "", false, err
-	}
-	defer f.Close()
 	sh := sha256.New()
 	th := tlsh.New()
 	buf := make([]byte, 64<<10)
@@ -170,26 +203,32 @@ func hashFile(p string, size int64) (sum, fuzzy string, skipped bool, err error)
 	return sum, fuzzy, false, nil
 }
 
-// runWithTimeout 在限定时间内运行子命令，超时或取消时由 CommandContext 杀掉子进程。
-func runWithTimeout(ctx context.Context, timeout time.Duration, bin string, args ...string) (stdout, stderr string, exitCode int, err error) {
+// runScanner 在限定时间内运行扫描器，标准输入是被扫描的文件；超时或取消时由 CommandContext 杀掉子进程。
+func runScanner(ctx context.Context, timeout time.Duration, f *os.File, bin string, args ...string) (stdout, stderr string, exitCode int, err error) {
+	// 子进程与这里共用读位置，前面算哈希已经读到末尾
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", "", -1, err
+	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, bin, args...)
 	var outBuf, errBuf bytes.Buffer
 	outLim := &limitedBuf{b: &outBuf, n: 1 << 20}
 	errLim := &limitedBuf{b: &errBuf, n: 64 << 10}
+	cmd.Stdin = f
 	cmd.Stdout = outLim
 	cmd.Stderr = errLim
 	waitErr := cmd.Run()
 	if waitErr == nil {
 		return outBuf.String(), errBuf.String(), 0, nil
 	}
+	// 被期限或取消杀掉的也是 ExitError，要先认出来
+	if runCtx.Err() != nil {
+		return outBuf.String(), errBuf.String(), -1, errors.New("执行超时或请求已取消")
+	}
 	var ee *exec.ExitError
 	if errors.As(waitErr, &ee) {
 		return outBuf.String(), errBuf.String(), ee.ExitCode(), nil
-	}
-	if runCtx.Err() == context.DeadlineExceeded {
-		return outBuf.String(), errBuf.String(), -1, errors.New("执行超时")
 	}
 	return outBuf.String(), errBuf.String(), -1, waitErr
 }
@@ -236,8 +275,9 @@ func truncate(s string, max int) string {
 	return cut
 }
 
-// runClamd 执行 clamdscan --no-summary <path>，退出码 0 clean / 1 malicious / 2 error。
-func (a *app) runClamd(ctx context.Context, p string) engineResult {
+// runClamd 执行 clamdscan，退出码 0 clean / 1 malicious / 2 error。
+// clamd 以低权限用户运行，按路径读不了受限文件，由这里打开后把描述符交过去（--fdpass，走本机套接字时）。
+func (a *app) runClamd(ctx context.Context, f *os.File, size int64) engineResult {
 	res := engineResult{engine: "clamav"}
 	bin, err := exec.LookPath(a.cfg.clamdscan)
 	if err != nil {
@@ -249,7 +289,7 @@ func (a *app) runClamd(ctx context.Context, p string) engineResult {
 		return res
 	}
 	res.ran = true
-	stdout, stderr, code, err := runWithTimeout(ctx, a.cfg.scanTimeout, bin, "--no-summary", p)
+	stdout, stderr, code, err := runScanner(ctx, a.cfg.scanTimeout, f, bin, "--no-summary", "--fdpass", "-")
 	if err != nil {
 		res.verdict = "error"
 		res.detail = "clamdscan 执行失败: " + err.Error()
@@ -257,6 +297,12 @@ func (a *app) runClamd(ctx context.Context, p string) engineResult {
 	}
 	switch code {
 	case 0:
+		if size > maxHashBytes {
+			// clamd 对超过上限的文件不扫描，同样回 OK
+			res.verdict = "error"
+			res.detail = "文件超过 128 MiB，超出 ClamAV 扫描上限"
+			return res
+		}
 		res.verdict = "clean"
 		res.detail = "clean"
 	case 1:
@@ -314,9 +360,9 @@ func (a *app) yaraRuleFiles() []string {
 	return files
 }
 
-// runYara 执行 yara -w <规则文件...> <path>。退出码只表示扫描有没有跑成：0 跑完，非 0 是规则或文件出错；
+// runYara 执行 yara -w <规则文件...> <文件>。退出码只表示扫描有没有跑成：0 跑完，非 0 是规则或文件出错；
 // 命中与否看 stdout，每条命中一行「规则名 路径」，没有输出才是 clean。
-func (a *app) runYara(ctx context.Context, p string) engineResult {
+func (a *app) runYara(ctx context.Context, f *os.File) engineResult {
 	res := engineResult{engine: "yara"}
 	bin, err := exec.LookPath(a.cfg.yara)
 	if err != nil {
@@ -334,8 +380,8 @@ func (a *app) runYara(ctx context.Context, p string) engineResult {
 	}
 	res.ran = true
 	args := append([]string{"-w"}, files...)
-	args = append(args, p)
-	stdout, stderr, code, err := runWithTimeout(ctx, a.cfg.scanTimeout, bin, args...)
+	args = append(args, stdinPath)
+	stdout, stderr, code, err := runScanner(ctx, a.cfg.scanTimeout, f, bin, args...)
 	if err != nil {
 		res.verdict = "error"
 		res.detail = "yara 执行失败: " + err.Error()
@@ -363,9 +409,10 @@ func (a *app) runYara(ctx context.Context, p string) engineResult {
 }
 
 // combine 汇总扫描结果：verdict 优先级 malicious > suspicious > clean；没有可用扫描器为 unknown。
+// 没有命中时，只要有扫描器出错就是 unknown：没扫成的那个可能正是认得出它的那个。
 func combine(results []engineResult) (engine, verdict, signature, detail string) {
 	parts := make([]string, 0, len(results))
-	hasClean, hasAny := false, false
+	hasClean, hasAny, failed := false, false, false
 	chosenEngine, chosenVerdict, chosenSig := "", "", ""
 	priority := map[string]int{"malicious": 3, "suspicious": 2, "clean": 1}
 	best := 0
@@ -373,6 +420,7 @@ func combine(results []engineResult) (engine, verdict, signature, detail string)
 		if r.ran && r.verdict != "error" {
 			hasAny = true
 		}
+		failed = failed || r.verdict == "error"
 		if r.detail != "" {
 			parts = append(parts, r.engine+": "+r.detail)
 		}
@@ -416,6 +464,9 @@ func combine(results []engineResult) (engine, verdict, signature, detail string)
 	if !hasAny {
 		verdict = "unknown"
 	}
+	if failed && verdict == "clean" {
+		chosenEngine, verdict = "none", "unknown"
+	}
 	detail = truncate(strings.Join(parts, "; "), maxDetailLen)
 	return chosenEngine, verdict, chosenSig, detail
 }
@@ -441,11 +492,12 @@ func (a *app) scanHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	info, err := inspectPath(req.Path)
+	f, info, err := openTarget(req.Path)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	defer f.Close()
 	select {
 	case a.scanSem <- struct{}{}:
 		defer func() { <-a.scanSem }()
@@ -458,14 +510,26 @@ func (a *app) scanHandler(w http.ResponseWriter, r *http.Request) {
 		report = *req.Report
 	}
 
-	sum, fuzzy, skipped, err := hashFile(req.Path, info.Size())
+	sum, fuzzy, skipped, err := hashFile(f, info.Size())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "读取文件计算哈希失败: "+err.Error())
 		return
 	}
 
-	results := []engineResult{a.runClamd(r.Context(), req.Path), a.runYara(r.Context(), req.Path)}
+	results := []engineResult{a.runClamd(r.Context(), f, info.Size()), a.runYara(r.Context(), f)}
 	engine, verdict, signature, detail := combine(results)
+	if verdict == "clean" {
+		reason := ""
+		switch {
+		case !unchanged(f, info, req.Path):
+			reason = "扫描期间文件被修改或替换"
+		case !a.synced():
+			reason = "平台规则尚未同步成功"
+		}
+		if reason != "" {
+			engine, verdict, detail = "none", "unknown", truncate(reason+"，不能判为干净; "+detail, maxDetailLen)
+		}
+	}
 	if skipped {
 		detail = truncate("文件超过 128 MiB，已跳过哈希; "+detail, maxDetailLen)
 	}
@@ -497,9 +561,9 @@ func (a *app) scanHandler(w http.ResponseWriter, r *http.Request) {
 	case !report:
 		resp.ReportStatus = "skipped"
 	case verdict == "unknown":
-		// 平台只接受 malicious / suspicious / clean；unknown 表示没有可用扫描器，不上报以免伪造结论
+		// 平台只接受 malicious / suspicious / clean；unknown 表示没有可用扫描器或没扫完整，不上报以免伪造结论
 		resp.ReportStatus = "skipped"
-		resp.ReportError = "无可用扫描器，unknown 结论不上报"
+		resp.ReportError = "没有可用扫描器或扫描不完整，unknown 结论不上报"
 	default:
 		status, rerr := a.reportEvent(r.Context(), ev)
 		resp.ReportStatus = status
