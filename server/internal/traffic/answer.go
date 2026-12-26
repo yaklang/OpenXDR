@@ -30,7 +30,7 @@ var fieldNames = map[string][]string{
 
 func clean(s, token string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
@@ -70,6 +70,7 @@ func cleanField(v any, path bool, token string) (any, bool) {
 	case bool:
 		return val, true
 	case []any:
+		val = val[:min(len(val), 50)]
 		for i, item := range val {
 			s, ok := item.(string)
 			if !ok {
@@ -127,7 +128,7 @@ func (q Query) item(m map[string]any, token string) (map[string]any, bool) {
 			continue
 		}
 		s, valid := v.(string)
-		if !valid || k == "id" && utf8.RuneCountInString(s) > 128 {
+		if !valid || k == "id" && utf8.RuneCountInString(s) > 128 || k == "communityId" && utf8.RuneCountInString(s) > 64 {
 			return nil, false
 		}
 		out[k] = clean(s, token)
@@ -181,7 +182,7 @@ func (q Query) record(m, out map[string]any, token string) bool {
 	if !ok {
 		return false
 	}
-	protocol := m["protocol"].(string)
+	protocol := out["protocol"].(string)
 	filtered := map[string]any{}
 	for k, v := range fields {
 		if !slices.Contains(fieldNames[protocol], k) {

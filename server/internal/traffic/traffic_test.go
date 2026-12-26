@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,7 @@ func TestAnswer(t *testing.T) {
 		strings.Replace(records, `"port":80`, `"port":65536`, 1),
 		strings.Replace(records, `"port":80`, `"port":null`, 1),
 		strings.Replace(records, `"id":"s"`, `"id":1`, 1),
+		strings.Replace(records, `"communityId":"1:abc"`, `"communityId":"`+strings.Repeat("x", 65)+`"`, 1),
 		strings.Replace(records, record, strings.Repeat(record+",", 50)+record, 1),
 		records + `{}`,
 		`{"version":1,"truncated":false,"records":null}`,
@@ -83,6 +85,12 @@ func TestFields(t *testing.T) {
 			t.Fatal(string(b))
 		}
 	}
+	if s := clean("a\u202eb\u200bc", ""); s != "abc" {
+		t.Fatal("方向与零宽控制符未去掉", s)
+	}
+	if v, _ := cleanField(slices.Repeat([]any{"a"}, 1000), false, ""); len(v.([]any)) != 50 {
+		t.Fatal("数组未截断")
+	}
 	if s := clean("ab"+strings.Repeat("字", 110), ""); len(s) > 300 || !utf8.ValidString(s) {
 		t.Fatal(s)
 	}
@@ -106,11 +114,15 @@ func TestResolve(t *testing.T) {
 	if r != "" || win.To.After(time.Now()) || win.To.Before(event.Ts) || win.Address != "2001:db8::a" {
 		t.Fatal(win, r)
 	}
+	event.Raw = json.RawMessage(`{"metadata":{"asset_role":"device","asset_by":"hostname"},"device":{"ip":"192.0.2.9","hostname":"h"}}`)
+	if _, r = Resolve(id, a); r != "no_address" {
+		t.Fatal("按主机名认出的资产不能用未核实的 IP", r)
+	}
 }
 
 func TestLimits(t *testing.T) {
 	c := new(Client)
-	id := uuid.New()
+	id := version{id: uuid.New(), updated: 1}
 	now := time.Now()
 	if c.enter(id, now) != "" || c.enter(id, now) != "" || c.enter(id, now) != "busy" {
 		t.Fatal("并发限额")
@@ -123,7 +135,7 @@ func TestLimits(t *testing.T) {
 		}
 		c.leave(id, reason, now)
 	}
-	if c.enter(id, now.Add(299*time.Second)) != "circuit_open" || c.enter(uuid.New(), now) != "" || c.enter(id, now.Add(5*time.Minute)) != "" {
+	if c.enter(id, now.Add(299*time.Second)) != "circuit_open" || c.enter(version{id.id, 2}, now) != "" || c.enter(id, now.Add(5*time.Minute)) != "" {
 		t.Fatal("熔断或恢复时间错误")
 	}
 }

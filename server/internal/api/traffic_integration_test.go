@@ -218,7 +218,7 @@ func TestTrafficLookup(t *testing.T) {
 	}
 	logs := db.AuditLog.Query().AllX(ctx)
 	data, _ := json.Marshal(logs)
-	if bytes.Contains(data, []byte(token)) || bytes.Contains(data, []byte("row-secret")) || !bytes.Contains(data, []byte("1:abc")) || db.AuditLog.Query().Where(auditlog.ActionEQ("traffic_query")).CountX(ctx) != 13 {
+	if bytes.Contains(data, []byte(token)) || bytes.Contains(data, []byte("row-secret")) || !bytes.Contains(data, []byte("1:abc")) || db.AuditLog.Query().Where(auditlog.ActionEQ("traffic_query")).CountX(ctx) != 8 {
 		t.Fatal("审计缺失或含返回内容")
 	}
 }

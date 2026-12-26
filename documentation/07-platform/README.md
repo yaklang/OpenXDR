@@ -35,7 +35,7 @@
 | `server/internal/integration/`、`flowinput/`、`incidentstate/`、`threatbook/`、`ipdb/`、`hostimport/` | 集成服务 `Handler`（`server/internal/integration/service.go:158`）与 `/api/integration/v1` 路由（`server/internal/integration/service.go:160-172`，含 `/av/events` 与 `/av/rules`，`server/internal/integration/service.go:167-168`）；流量归一化 `Parse`（`server/internal/flowinput/flow.go:35`）；incident 状态事件 `Record`（`server/internal/incidentstate/events.go:40`）；微步查询 `Query`（`server/internal/threatbook/client.go:49`）；离线 IP 库；主机文档导入与凭据加密 `Vault`（`server/internal/hostimport/vault.go:21`） |
 | `server/internal/feishuapproval/` | 飞书审批通知接线 `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:22`） |
 | `server/cmd/eventpartition/`、`eventarchive/`、`signrelease/`、`telemetryd/` 等 | 命令行：分区迁移 `main`（`server/cmd/eventpartition/main.go:31`）、冷归档 `main`（`server/cmd/eventarchive/main.go:44`）、安装包签名 `main`（`server/cmd/signrelease/main.go:32`）、遥测接收端 `telemetryd`；全部工具见 [工具与发版](tooling.md) |
-| `web/` | 管理控制台：入口 `web/src/main.tsx`、路由 `createBrowserRouter`（`web/src/App.tsx:84`）、`App`（`web/src/App.tsx:134`）、接口封装 `web/src/api.ts`（`fetch` 示例 `web/src/api.ts:184`）、`web/src/pages/`（29 个页面 `.tsx` 文件，另有 `TasksPage.module.css`）、`web/Dockerfile` |
+| `web/` | 管理控制台：入口 `web/src/main.tsx`、路由 `createBrowserRouter`（`web/src/App.tsx:84`）、`App`（`web/src/App.tsx:134`）、接口封装 `web/src/api.ts`（`fetch` 示例 `web/src/api.ts:198`）、`web/src/pages/`（29 个页面 `.tsx` 文件，另有 `TasksPage.module.css`）、`web/Dockerfile` |
 | `documentation/openapi/integration-v1.yaml`、`.github/workflows/`、`deploy/` | 集成 OpenAPI 契约；CI（`.github/workflows/ci.yml:122` 起 server 等 job）与 Release（`.github/workflows/release.yml:1`）；HA 与编排脚本（[deploy/ha/README.md](../../deploy/ha/README.md)） |
 
 ## 边界与相邻分部

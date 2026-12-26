@@ -9,6 +9,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -33,7 +35,13 @@ type Client struct {
 	Vault  *hostimport.Vault
 	Allow  *integration.OutboundAllow
 	mu     sync.Mutex
-	states map[uuid.UUID]state
+	states map[version]state
+}
+
+// version 配置一改就是新的一版，不受旧配置的失败与在途请求牵连。
+type version struct {
+	id      uuid.UUID
+	updated int64
 }
 
 type state struct {
@@ -41,11 +49,11 @@ type state struct {
 	until            time.Time
 }
 
-func (c *Client) enter(id uuid.UUID, now time.Time) string {
+func (c *Client) enter(id version, now time.Time) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.states == nil {
-		c.states = make(map[uuid.UUID]state)
+		c.states = make(map[version]state)
 	}
 	s := c.states[id]
 	if now.Before(s.until) {
@@ -59,7 +67,7 @@ func (c *Client) enter(id uuid.UUID, now time.Time) string {
 	return ""
 }
 
-func (c *Client) leave(id uuid.UUID, reason string, now time.Time) {
+func (c *Client) leave(id version, reason string, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.states[id]
@@ -112,7 +120,8 @@ func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (A
 	if !q.Filters.Valid() || !address(q.Address).IsValid() || q.From.After(q.To) || q.To.Sub(q.From) > time.Hour || q.Limit < 1 || q.Limit > 50 {
 		return Answer{}, "invalid_argument"
 	}
-	if reason := c.enter(src.ID, time.Now()); reason != "" {
+	key := version{src.ID, src.UpdatedAt.UnixNano()}
+	if reason := c.enter(key, time.Now()); reason != "" {
 		return Answer{}, reason
 	}
 	q.Version = 1
@@ -120,7 +129,7 @@ func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (A
 	defer cancel()
 	answer, reason := c.fetch(ctx, src, q)
 	now := time.Now()
-	c.leave(src.ID, reason, now)
+	c.leave(key, reason, now)
 	if reason != "invalid_argument" && reason != "canceled" {
 		// 旧配置在途请求不覆盖新配置的状态，状态写入本身不改变配置版本。
 		upd := c.DB.TrafficSource.Update().Where(trafficsource.IDEQ(src.ID), trafficsource.UpdatedAtEQ(src.UpdatedAt)).SetUpdatedAt(src.UpdatedAt)
@@ -132,7 +141,7 @@ func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (A
 		saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer stop()
 		if err := upd.Exec(saveCtx); err != nil {
-			return Answer{}, "source_error"
+			slog.Warn("流量源状态未能保存", "source", src.ID, "err", err)
 		}
 	}
 	return answer, reason
@@ -155,7 +164,8 @@ func requestFailure(ctx context.Context, err error) string {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return "canceled"
 	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+	var timeout net.Error
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
 		return "timeout"
 	}
 	return "source_error"

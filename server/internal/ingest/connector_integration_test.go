@@ -127,6 +127,11 @@ func TestConnectorAttribution(t *testing.T) {
 	}
 	check(connectorRow(t, o, 4001, now, ends+`,"connection_info":{"direction_id":1}`), src, "source")
 	check(connectorRow(t, o, 2004, now, findingFields+`,"device":{"ip":"192.0.2.2","hostname":"192.0.2.1"}`), dst, "device")
+	named := connectorRow(t, o, 2004, now, findingFields+`,"device":{"ip":"192.0.2.99","hostname":"192.0.2.2"}`)
+	check(named, dst, "device")
+	if !strings.Contains(string(client.Event.GetX(ctx, named.ID).Raw), `"asset_by": "hostname"`) {
+		t.Fatal("按主机名归属须注明，端点上的 IP 没有核实")
+	}
 	check(connectorRow(t, o, 4001, now.Add(-10*time.Minute), ends), src, "source")
 	check(connectorRow(t, o, 4001, now.Add(-10*time.Minute-time.Millisecond), ends), uuid.Nil, "")
 	check(connectorRow(t, o, 4001, now.Add(-time.Hour/2), ends+fmt.Sprintf(`,"end_time":%d`, now.UnixMilli())), src, "source")

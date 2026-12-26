@@ -57,19 +57,6 @@ func (t *Traffic) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filters, valid := trafficFilters(r.URL.RawQuery)
-	detail := map[string]any{"alertId": aid}
-	if valid {
-		detail["view"] = filters.View
-		detail["peer"] = filters.Peer
-		detail["protocol"] = filters.Protocol
-		detail["communityId"] = redacttext.String(filters.CommunityID)
-	} else {
-		detail["invalidArgument"] = true
-	}
-	data, _ := json.Marshal(detail)
-	if integrationFailure(w, audit.Checked(ctx, t.DB.AuditLog.Create(), audit.Actor(ctx), audit.RemoteAddr(r), "traffic_query", id.String(), string(data))) {
-		return
-	}
 	s, ok := requireScope(w, r, t.DB, "analyst")
 	if !ok {
 		return
@@ -81,6 +68,19 @@ func (t *Traffic) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if integrationFailure(w, err) {
+		return
+	}
+	detail := map[string]any{"alertId": aid}
+	if valid {
+		detail["view"] = filters.View
+		detail["peer"] = filters.Peer
+		detail["protocol"] = filters.Protocol
+		detail["communityId"] = redacttext.String(filters.CommunityID)
+	} else {
+		detail["invalidArgument"] = true
+	}
+	data, _ := json.Marshal(detail)
+	if integrationFailure(w, audit.Checked(ctx, t.DB.AuditLog.Create(), audit.Actor(ctx), audit.RemoteAddr(r), "traffic_query", id.String(), string(data))) {
 		return
 	}
 	if !valid {

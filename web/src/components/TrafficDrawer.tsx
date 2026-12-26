@@ -35,9 +35,10 @@ const FIELDS = [
 const endpoint = (e: TrafficEndpoint) => e.port === undefined ? e.ip : `${e.ip.includes(':') ? `[${e.ip}]` : e.ip}:${e.port}`
 const protocols = (r: { transport?: string; protocol?: string }) => [...new Set([r.transport, r.protocol].filter(Boolean))].join(' / ')
 
-// 告警自己那条会话的 Community ID，探测类产品多半会带；WAF 之类没有
+// 告警自己那条会话的 Community ID，探测类产品多半会带；WAF 之类没有。超过 64 字符的接口不收
 const alertSession = (a: AlertRow) =>
-  (a.event as { evidences?: { connection_info?: { community_uid?: string } }[] } | null)?.evidences?.[0]?.connection_info?.community_uid
+  (a.event as { evidences?: { connection_info?: { community_uid?: string } }[] } | null)?.evidences
+    ?.map(e => e.connection_info?.community_uid).find(id => id && id.length <= 64)
 
 export function TrafficDrawer({ incidentId, alert, onClose }: { incidentId: string; alert?: AlertRow; onClose: () => void }) {
   const { t } = useI18n()
@@ -59,7 +60,7 @@ function AlertTraffic({ incidentId, alert }: { incidentId: string; alert: AlertR
   // 每次查询都打到外部产品并记审计：查到的不自动重取，失败也不自动重试
   const query = useQuery({
     queryKey: ['alertTraffic', incidentId, alert.id, params],
-    queryFn: () => fetchAlertTraffic(incidentId, alert.id, params),
+    queryFn: ({ signal }) => fetchAlertTraffic(incidentId, alert.id, params, signal),
     staleTime: q => q.state.data?.status === 'ok' ? Infinity : 0,
     placeholderData: keepPreviousData,
     retry: false,

@@ -180,8 +180,8 @@ async function fail(r: Response): Promise<never> {
   throw new HttpError(r.status, (await r.text()).trim() || r.statusText)
 }
 
-async function get<T>(url: string): Promise<T> {
-  const r = await fetch(url)
+async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(url, { signal })
   check(r)
   if (!r.ok) await fail(r)
   return r.json()
@@ -2822,8 +2822,8 @@ export type TrafficAnswer =
   | { status: 'ok'; source: string; address: string; from: string; to: string; clipped: boolean; truncated: boolean; sessions?: TrafficSession[]; records?: TrafficRecord[] }
   | { status: 'unavailable'; reason: string }
 
-export const fetchAlertTraffic = (incidentId: string, alertId: string, query: TrafficQuery) =>
-  get<TrafficAnswer>(`/api/incidents/${incidentId}/alerts/${alertId}/traffic?${new URLSearchParams(Object.entries(query).filter(([, v]) => v))}`)
+export const fetchAlertTraffic = (incidentId: string, alertId: string, query: TrafficQuery, signal: AbortSignal) =>
+  get<TrafficAnswer>(`/api/incidents/${incidentId}/alerts/${alertId}/traffic?${new URLSearchParams(Object.entries(query).filter(([, v]) => v))}`, signal)
 
 export const fetchAssetChangeRecords = (assetId: string, limit = 20) =>
   get<AssetChangeRecordRow[]>(`/api/assets/${assetId}/change-records?limit=${limit}`)

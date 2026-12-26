@@ -66,13 +66,14 @@ func Resolve(incident uuid.UUID, a *ent.Alert) (Window, string) {
 	var raw struct {
 		Metadata struct {
 			Role string `json:"asset_role"`
+			By   string `json:"asset_by"`
 		}
 		Device endpoint
 		Src    endpoint `json:"src_endpoint"`
 		Dst    endpoint `json:"dst_endpoint"`
 		End    *int64   `json:"end_time"`
 	}
-	if json.Unmarshal(e.Raw, &raw) != nil {
+	if json.Unmarshal(e.Raw, &raw) != nil || raw.Metadata.By == "hostname" {
 		return Window{}, "no_address"
 	}
 	ip := address(map[string]string{"device": raw.Device.IP, "source": raw.Src.IP, "destination": raw.Dst.IP}[raw.Metadata.Role])

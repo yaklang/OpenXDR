@@ -106,7 +106,9 @@ components:
           enum: [1]
         truncated:
           type: boolean
-          description: More items matched than were returned
+          description: >-
+            More items matched than were returned, or the source stopped before it had looked at everything.
+            It can be true with an empty list.
         sessions:
           type: array
           maxItems: 50
