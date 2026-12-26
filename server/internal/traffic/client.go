@@ -65,7 +65,7 @@ func (c *Client) leave(id uuid.UUID, reason string, now time.Time) {
 	s := c.states[id]
 	s.active--
 	switch reason {
-	case "invalid_argument":
+	case "invalid_argument", "canceled":
 	case "":
 		s.failures = 0
 	default:
@@ -121,7 +121,7 @@ func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (A
 	answer, reason := c.fetch(ctx, src, q)
 	now := time.Now()
 	c.leave(src.ID, reason, now)
-	if reason != "invalid_argument" {
+	if reason != "invalid_argument" && reason != "canceled" {
 		// 旧配置在途请求不覆盖新配置的状态，状态写入本身不改变配置版本。
 		upd := c.DB.TrafficSource.Update().Where(trafficsource.IDEQ(src.ID), trafficsource.UpdatedAtEQ(src.UpdatedAt)).SetUpdatedAt(src.UpdatedAt)
 		if reason == "" {
@@ -141,7 +141,7 @@ func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (A
 func (c *Client) fetch(ctx context.Context, src *ent.TrafficSource, q Query) (Answer, string) {
 	policy, err := c.Allow.Policy(ctx)
 	if err != nil {
-		return Answer{}, "source_error"
+		return Answer{}, requestFailure(ctx, err)
 	}
 	secret, err := c.Vault.Open(src.Secret, Binding(src.ID))
 	if err != nil || secret.Password == "" {
@@ -150,7 +150,11 @@ func (c *Client) fetch(ctx context.Context, src *ent.TrafficSource, q Query) (An
 	return q.send(ctx, policy.Transport(), src.URL, src.Ca, secret.Password)
 }
 
+// 查询者自己断开（关抽屉、换条件）不是流量源的故障，不记状态也不计入熔断。
 func requestFailure(ctx context.Context, err error) string {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return "canceled"
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 		return "timeout"
 	}

@@ -117,7 +117,7 @@ func TestLimits(t *testing.T) {
 	}
 	c.leave(id, "timeout", now)
 	c.leave(id, "", now)
-	for _, reason := range []string{"timeout", "invalid_argument", "source_error", "timeout", "invalid_answer", "timeout"} {
+	for _, reason := range []string{"timeout", "invalid_argument", "canceled", "source_error", "timeout", "invalid_answer", "timeout"} {
 		if c.enter(id, now) != "" {
 			t.Fatal("提前熔断")
 		}
@@ -153,6 +153,11 @@ func TestClientFailures(t *testing.T) {
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
 	if _, r := testQuery().send(ctx, new(http.Transport), "https://example.invalid", "", token); r != "timeout" {
+		t.Fatal(r)
+	}
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	if _, r := testQuery().send(gone, new(http.Transport), "https://example.invalid", "", token); r != "canceled" {
 		t.Fatal(r)
 	}
 }
