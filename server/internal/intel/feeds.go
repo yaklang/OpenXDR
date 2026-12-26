@@ -229,7 +229,7 @@ func (f *Feeds) Sync(ctx context.Context) error {
 		for i, id := range enabled {
 			sources[i] = "feed:" + id
 		}
-		if _, err := f.DB.ExecContext(ctx, `DELETE FROM intels WHERE source LIKE 'feed:%' AND NOT (source = ANY($1))`, sources); err != nil {
+		if err := f.purge(ctx, `NOT (source = ANY($1))`, sources); err != nil {
 			return err
 		}
 		maps.DeleteFunc(status, func(id string, _ FeedStatus) bool { return !slices.Contains(enabled, id) })
@@ -254,11 +254,21 @@ func (f *Feeds) Sync(ctx context.Context) error {
 			}
 			status[feed.ID] = st
 		}
-		if _, err := f.DB.ExecContext(ctx, `DELETE FROM intels WHERE source LIKE 'feed:%' AND expires_at < now()`); err != nil {
+		if err := f.purge(ctx, `expires_at < now()`); err != nil {
 			return err
 		}
 		return f.putSetting(ctx, feedStatusKey, status)
 	})
+}
+
+// purge 删除符合条件的订阅条目。先按类型、值的顺序锁住再删，与 store 和事件确认、撤销同一加锁顺序，否则会互相死锁。
+func (f *Feeds) purge(ctx context.Context, where string, args ...any) error {
+	_, err := f.DB.ExecContext(ctx, `
+WITH doomed AS (
+	SELECT id FROM intels WHERE source LIKE 'feed:%' AND `+where+` ORDER BY kind, value FOR UPDATE
+)
+DELETE FROM intels USING doomed WHERE intels.id = doomed.id`, args...)
+	return err
 }
 
 func (f *Feeds) fetch(ctx context.Context, feed Feed) ([]Entry, error) {

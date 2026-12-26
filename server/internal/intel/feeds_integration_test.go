@@ -428,3 +428,55 @@ func TestCustomFeedLifecycle(t *testing.T) {
 		t.Error("已删除的源不能再打开")
 	}
 }
+
+// 清理订阅时有人正按顺序锁 IOC（事件确认、撤销）：清理要等在第一条上，不能先占住后面的，否则互相死锁
+func TestFeedPurgeLocksInOrder(t *testing.T) {
+	ctx, client := testdb.New(t)
+	db, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	first, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, value := range []string{second, first} { // 物理顺序与加锁顺序相反
+		client.Intel.Create().SetKind("hash").SetValue(value).SetSource("feed:gone").SaveX(ctx)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	lock := func(value string) error {
+		_, err := tx.ExecContext(ctx, `SELECT 1 FROM intels WHERE value = $1 FOR UPDATE`, value)
+		return err
+	}
+	if err := lock(first); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- (&Feeds{DB: db, Client: client}).purge(ctx, `source = $1`, "feed:gone") }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("清理没有等锁")
+		}
+	}
+	if err := lock(second); err != nil {
+		t.Fatalf("清理先占住了后面的条目：%v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := client.Intel.Query().CountX(ctx); n != 0 {
+		t.Fatalf("应删光停用的订阅，还剩 %d", n)
+	}
+}
