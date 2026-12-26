@@ -35,6 +35,10 @@ const FIELDS = [
 const endpoint = (e: TrafficEndpoint) => e.port === undefined ? e.ip : `${e.ip.includes(':') ? `[${e.ip}]` : e.ip}:${e.port}`
 const protocols = (r: { transport?: string; protocol?: string }) => [...new Set([r.transport, r.protocol].filter(Boolean))].join(' / ')
 
+// 告警自己那条会话的 Community ID，探测类产品多半会带；WAF 之类没有
+const alertSession = (a: AlertRow) =>
+  (a.event as { evidences?: { connection_info?: { community_uid?: string } }[] } | null)?.evidences?.[0]?.connection_info?.community_uid
+
 export function TrafficDrawer({ incidentId, alert, onClose }: { incidentId: string; alert?: AlertRow; onClose: () => void }) {
   const { t } = useI18n()
   return (
@@ -48,9 +52,10 @@ function AlertTraffic({ incidentId, alert }: { incidentId: string; alert: AlertR
   const { t } = useI18n()
   const [view, setView] = useState<TrafficQuery['view']>('sessions')
   const [filter, setFilter] = useState({ peer: '', protocol: '' })
-  // 从某条会话点过来时只按它的 Community ID 查，不再叠加对端与协议
-  const [communityId, setCommunityId] = useState<string>()
-  const params: TrafficQuery = view === 'records' && communityId ? { view, communityId } : { view, ...filter }
+  // 默认只看告警那条会话：忙的主机上最近 50 条早把它淹了。按 Community ID 查时不再叠加对端与协议
+  const own = alertSession(alert)
+  const [communityId, setCommunityId] = useState(own)
+  const params: TrafficQuery = communityId ? { view, communityId } : { view, ...filter }
   // 每次查询都打到外部产品并记审计：查到的不自动重取，失败也不自动重试
   const query = useQuery({
     queryKey: ['alertTraffic', incidentId, alert.id, params],
@@ -75,8 +80,8 @@ function AlertTraffic({ incidentId, alert }: { incidentId: string; alert: AlertR
           tabBarExtraContent={<Refreshed at={query.dataUpdatedAt} fetching={query.isFetching} onRefresh={() => query.refetch()} />}
           items={[{ key: 'sessions', label: t('trafficSessions') }, { key: 'records', label: t('trafficRecords') }]} />
         {params.communityId
-          ? <div><Tag closable color="blue" className="mono" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }} onClose={() => setCommunityId(undefined)}>{t('trafficOneSession', { id: params.communityId })}</Tag></div>
-          : <TrafficFilter value={filter} busy={query.isFetching} onApply={setFilter} />}
+          ? <div><Tag closable color="blue" className="mono" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }} onClose={() => setCommunityId(undefined)}>{params.communityId === own ? t('trafficAlertSession') : t('trafficOneSession', { id: params.communityId })}</Tag></div>
+          : <TrafficFilter value={filter} busy={query.isFetching} onApply={setFilter} onOwn={own ? () => setCommunityId(own) : undefined} />}
         {query.isError ? <LoadError error={query.error} onRetry={() => query.refetch()} />
           : answer?.status === 'unavailable' ? <Unavailable reason={answer.reason} busy={query.isFetching} onRetry={() => query.refetch()} />
             : <>
@@ -99,7 +104,7 @@ function Unavailable({ reason, busy, onRetry }: { reason: string; busy?: boolean
   )
 }
 
-function TrafficFilter({ value, busy, onApply }: { value: { peer: string; protocol: string }; busy: boolean; onApply: (v: { peer: string; protocol: string }) => void }) {
+function TrafficFilter({ value, busy, onApply, onOwn }: { value: { peer: string; protocol: string }; busy: boolean; onApply: (v: { peer: string; protocol: string }) => void; onOwn?: () => void }) {
   const { t } = useI18n()
   const [draft, setDraft] = useState(value)
   const apply = (v: typeof draft) => {
@@ -115,6 +120,7 @@ function TrafficFilter({ value, busy, onApply }: { value: { peer: string; protoc
         value={draft.protocol} onChange={e => setDraft({ ...draft, protocol: e.target.value })} onPressEnter={() => apply(draft)} />
       <Button loading={busy} onClick={() => apply(draft)}>{t('trafficApply')}</Button>
       {(value.peer || value.protocol) && <Button type="text" onClick={() => apply({ peer: '', protocol: '' })}>{t('resetFilters')}</Button>}
+      {onOwn && <Button type="link" onClick={onOwn}>{t('trafficAlertSession')}</Button>}
     </Flex>
   )
 }
