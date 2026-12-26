@@ -9,7 +9,7 @@ import { errText, fmtTime } from './format'
 export function ThreatBookLookup() {
   const { t } = useI18n()
   const { message } = App.useApp()
-  const { canWrite } = useSession()
+  const { canWrite, isAdmin } = useSession()
   const client = useQueryClient()
   const lock = useRef(false)
   const [busy, setBusy] = useState(false)
@@ -44,7 +44,7 @@ export function ThreatBookLookup() {
         message.success(t('intelImported', { n: r.imported, skipped: r.skipped }))
         await client.invalidateQueries({ queryKey: ['intel'] })
       })}>
-        <Button disabled={!canWrite || busy}>{t('threatBookImport')}</Button>
+        <Button disabled={!isAdmin || busy}>{t('threatBookImport')}</Button>
       </Popconfirm>
       <details className="ev-raw"><summary>{t('threatBookEvidence')}</summary>
         <pre className="json-block">{JSON.stringify(result.data, null, 2)}</pre>

@@ -113,6 +113,7 @@ const router = createBrowserRouter([
       { path: 'memories', ...page(() => import('./pages/MemoriesPage'), 'MemoriesPage') },
       { path: 'approvals', ...page(() => import('./pages/ApprovalsPage'), 'ApprovalsPage') },
       { path: 'rules', ...page(() => import('./pages/RulesPage'), 'RulesPage') },
+      { path: 'av-rules', ...page(() => import('./pages/AVRulesPage'), 'AVRulesPage', true) },
       // ATT&CK 矩阵并入检测规则页，老链接跳到对应标签
       { path: 'attack', element: <Navigate to="/rules?tab=attack" replace /> },
       { path: 'containment', ...page(() => import('./pages/ContainmentPage'), 'ContainmentPage') },

@@ -72,7 +72,7 @@ func connectorNode(evt *ent.Event) (typ, label string) {
 
 // externalTitle 外部产品自己的检测用它报来的标题；内置规则命中连接器事件的仍用规则标题
 func externalTitle(ruleID string) bool {
-	return strings.HasPrefix(ruleID, "suricata:") || strings.HasPrefix(ruleID, connector.RulePrefix)
+	return strings.HasPrefix(ruleID, "suricata:") || strings.HasPrefix(ruleID, connector.RulePrefix) || strings.HasPrefix(ruleID, "av:")
 }
 
 // oneLine 外部文本压成一行：标题会进通知与研判上下文，换行能伪造出别的段落

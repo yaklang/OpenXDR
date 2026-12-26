@@ -1,6 +1,6 @@
 # 采集与接入
 
-`02-collection` 讲“数据怎么进入 OpenXDR”：受管主机上的端点采集 agent、旁路流量探针 sensor、主机在线接入与 SSH 纳管、外部 Suricata 告警的接入，以及它们与 server gRPC / HTTP 入口之间的契约。采集端在本地归一化为 OCSF 风格 JSON 后经 gRPC（默认 `:8081`，`server/main.go:1246`）上报，server 侧入口从 `server/internal/grpcsvc/` 进入检测主链路（`server/internal/ingest/processor.go:100`）；事件字段与 class_uid 见 [事件模型参考](../01-overview/events.md)，接入后的处理见 [检测与降噪主链路](../03-detection/pipeline.md)。
+`02-collection` 讲“数据怎么进入 OpenXDR”：受管主机上的端点采集 agent、旁路流量探针 sensor、主机在线接入与 SSH 纳管、外部 Suricata 告警的接入，以及它们与 server gRPC / HTTP 入口之间的契约。采集端在本地归一化为 OCSF 风格 JSON 后经 gRPC（默认 `:8081`，`server/main.go:1275`）上报，server 侧入口从 `server/internal/grpcsvc/` 进入检测主链路（`server/internal/ingest/processor.go:102`）；事件字段与 class_uid 见 [事件模型参考](../01-overview/events.md)，接入后的处理见 [检测与降噪主链路](../03-detection/pipeline.md)。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。返回 [文档总索引](../README.md)。
 
@@ -55,8 +55,8 @@
 | `server/internal/enroll/` | 接入令牌、CSR 签发 mTLS 证书（`server/internal/enroll/enroll.go:177`）、免登录 `/api/enroll/`（`server/internal/enroll/http.go:36`）、内嵌安装/卸载脚本与安装包分发（`server/internal/enroll/dist.go:63`） |
 | `server/internal/hostimport/` | 运维文档解析与预览/提交、凭据加密 Vault（HKDF-SHA256 派生与封装，`server/internal/hostimport/vault.go:41`）、SSH 纳管 |
 | `server/internal/sshkeys/` | SSH 授权钥匙快照物化、认领、移除提议与审批、登录记录交叉比对（`server/internal/sshkeys/sshkeys.go:176`） |
-| `server/internal/suricata/`、`server/internal/integration/` | EVE alert 解析与映射（`server/internal/suricata/eve.go:120`）、256 KiB 限流与 202 语义（`server/internal/suricata/http.go:11`）；集成 Token 鉴权与 `POST /api/integration/v1/suricata/events`（`server/internal/integration/service.go:280`） |
-| `server/internal/ingest/` | 事件信封、流/Suricata 归一化与检测主链路入口（`server/internal/ingest/processor.go:100`） |
+| `server/internal/suricata/`、`server/internal/integration/` | EVE alert 解析与映射（`server/internal/suricata/eve.go:120`）、256 KiB 限流与 202 语义（`server/internal/suricata/http.go:11`）；集成 Token 鉴权与 `POST /api/integration/v1/suricata/events`（`server/internal/integration/service.go:294`） |
+| `server/internal/ingest/` | 事件信封、流/Suricata 归一化与检测主链路入口（`server/internal/ingest/processor.go:102`） |
 | `server/internal/syslog/`、`server/internal/flowinput/` | syslog（UDP+TCP）接入与受信转发器解析（`server/internal/syslog/server.go:58`）；ntopng/nProbe flow 输入归一化 |
 | `server/cmd/suricata-import/`、`server/cmd/gencerts/`、`server/cmd/signrelease/` | Suricata 批量导入、mTLS/指令签名密钥签发、发布包签名 |
 | `deploy/install/` | 一键安装脚本 `install.sh`、编排文件与 `docker-compose.syslog.yml`、`RELEASE_NOTES.md` |

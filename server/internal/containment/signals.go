@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
+	entintel "openxdr/server/ent/intel"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/internal/authfields"
 	"openxdr/server/internal/ingest"
@@ -48,14 +50,20 @@ func SignalRules() []string {
 	return []string{RuleDatabaseShell, RuleContainerEscape, RuleReleaseAgent, RuleShellStdio}
 }
 
-// signalAlerts 快路径的信号：只认确定性的合成检测与高级别情报命中，不认 Sigma 规则与 AI 结论，
-// 也不认第三方连接器提交的事件触发的告警
+// signalAlerts 快路径的信号：只认确定性的合成检测与高级别精确情报命中，不认 Sigma 规则与 AI 结论，
+// 也不认第三方连接器或 AV 扫描集成提交的事件触发的告警（它们的告警带 integration_id，只提出处置等人工批准）。
+// 模糊哈希（intel:fuzzy:）只是相似，不等于同一文件，命中只告警，不进快路径。
 func signalAlerts() predicate.Alert {
 	return alert.And(alert.IntegrationIDIsNil(), alert.Or(
 		alert.RuleIDIn(sigma.RuleLateralSpray, sigma.RuleBruteforceSuccess, RuleDatabaseShell,
 			RuleContainerEscape, RuleReleaseAgent, RuleShellStdio),
-		alert.And(alert.RuleIDHasPrefix("intel:"), alert.SeverityGTE(intelMinSeverity)),
+		alert.And(alert.RuleIDHasPrefix("intel:"), alert.SeverityGTE(intelMinSeverity), alert.Not(alert.RuleIDHasPrefix("intel:fuzzy:"))),
 	))
+}
+
+// avProposalAlerts AV 扫描集成提交的恶意告警：不走快路径自动执行，只提出隔离等人工批准
+func avProposalAlerts() predicate.Alert {
+	return alert.And(alert.IntegrationIDNotNil(), alert.RuleIDHasPrefix("av:"), alert.SeverityGTE(4))
 }
 
 func (e *Engine) planFor(ctx context.Context, al *ent.Alert) (plan, error) {
@@ -70,6 +78,8 @@ func (e *Engine) planFor(ctx context.Context, al *ent.Alert) (plan, error) {
 		return e.planContainerEscape(ctx, al)
 	case al.RuleID == RuleShellStdio:
 		return e.planReverseShell(ctx, al)
+	case strings.HasPrefix(al.RuleID, "av:"):
+		return e.planAV(ctx, al)
 	default:
 		return e.planIntel(ctx, al)
 	}
@@ -233,6 +243,9 @@ func (e *Engine) planIntel(ctx context.Context, al *ent.Alert) (plan, error) {
 		_ = json.Unmarshal(ev.Raw, &doc)
 	}
 	p := plan{}
+	if p.propose, err = e.proposeOnly(ctx, kind, value); err != nil {
+		return plan{}, err
+	}
 	switch kind {
 	case "ip", "domain":
 		p.actions = append(p.actions, action{asset: host, kind: "block_network", target: value, role: "host", skip: outOfScope,
@@ -262,6 +275,58 @@ func (e *Engine) planIntel(ctx context.Context, al *ent.Alert) (plan, error) {
 		p.actions = append(p.actions, a)
 	}
 	return p, nil
+}
+
+// proposeOnly 哈希命中是否只提出处置等人工批准：IOC 由事件反推写入（source=confirmed）时可能误伤，不自动执行；
+// 条目已不在库里（确认刚被撤销）时认不出来源，同样只提出。查询出错返回错误，本轮不处置、下一轮重试
+func (e *Engine) proposeOnly(ctx context.Context, kind, value string) (bool, error) {
+	if kind != "hash" {
+		return false, nil
+	}
+	rows, err := e.DB.Intel.Query().
+		Where(entintel.KindEQ(entintel.KindHash), entintel.ValueEqualFold(value)).
+		All(ctx)
+	if err != nil {
+		return false, err
+	}
+	confirmed := slices.ContainsFunc(rows, func(r *ent.Intel) bool { return r.Source == "confirmed" })
+	return len(rows) == 0 || confirmed, nil
+}
+
+// planAV AV 扫描集成判恶意（av: 告警）：提出隔离被判定恶意的文件，由组管理员批准后执行；核心资产只记跳过。
+// AV 结论不含进程归属，不结束进程，只隔离文件；AV 告警带 integration_id，只走提出、不自动执行。
+func (e *Engine) planAV(ctx context.Context, al *ent.Alert) (plan, error) {
+	host, err := e.DB.Asset.Get(ctx, *al.AssetID)
+	if err != nil {
+		return plan{}, err
+	}
+	ev, err := e.eventOf(ctx, al)
+	if err != nil || ev == nil {
+		return plan{}, err
+	}
+	var doc eventDoc
+	_ = json.Unmarshal(ev.Raw, &doc)
+	if doc.AV.Verdict != "malicious" || doc.File.Path == "" {
+		return plan{}, nil
+	}
+	outOfScope, err := e.scoped(ctx, host)
+	if err != nil {
+		return plan{}, err
+	}
+	t, _, err := e.tier(ctx, host)
+	if err != nil {
+		return plan{}, err
+	}
+	sig := doc.AV.Signature
+	if sig == "" {
+		sig = "unknown"
+	}
+	a := action{asset: host, kind: "quarantine_file", target: doc.File.Path, role: "host", skip: outOfScope,
+		why: "AV 引擎判定文件 " + doc.File.Path + " 为恶意（" + sig + "），移入隔离区（需人工恢复）"}
+	if a.skip == "" && t == TierCore {
+		a.skip = "核心资产不自动隔离文件，隔离错了可能停掉关键服务"
+	}
+	return plan{actions: []action{a}}, nil
 }
 
 // planDatabaseShell 数据库拉起 shell：数据库主机就是被打的一方。结束这个 shell；PostgreSQL 的进程标题里有发起
@@ -519,6 +584,10 @@ type eventDoc struct {
 	Metadata struct {
 		AssetRole string `json:"asset_role"`
 	} `json:"metadata"`
+	AV struct {
+		Verdict   string `json:"verdict"`
+		Signature string `json:"signature"`
+	} `json:"av"`
 }
 
 type fileInfo struct {
@@ -526,6 +595,7 @@ type fileInfo struct {
 	SHA256 string `json:"sha256"`
 	SHA1   string `json:"sha1"`
 	MD5    string `json:"md5"`
+	TLSH   string `json:"tlsh"`
 }
 
 // has 情报命中的哈希就是这个文件的哈希，而不是事件里别的字段（父进程、关联文件）碰上的

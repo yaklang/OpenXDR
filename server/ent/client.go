@@ -22,6 +22,7 @@ import (
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/assetlink"
 	"openxdr/server/ent/auditlog"
+	"openxdr/server/ent/avrule"
 	"openxdr/server/ent/beaconbaseline"
 	"openxdr/server/ent/changerecord"
 	"openxdr/server/ent/changerecordasset"
@@ -54,6 +55,7 @@ import (
 	"openxdr/server/ent/integrationtoken"
 	"openxdr/server/ent/intel"
 	"openxdr/server/ent/intelallow"
+	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
@@ -84,6 +86,8 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/google/uuid"
+
+	stdsql "database/sql"
 )
 
 // Client is the client that holds all ent builders.
@@ -101,6 +105,8 @@ type Client struct {
 	AISkill *AISkillClient
 	// AIUsage is the client for interacting with the AIUsage builders.
 	AIUsage *AIUsageClient
+	// AVRule is the client for interacting with the AVRule builders.
+	AVRule *AVRuleClient
 	// AgentSession is the client for interacting with the AgentSession builders.
 	AgentSession *AgentSessionClient
 	// Alert is the client for interacting with the Alert builders.
@@ -179,6 +185,8 @@ type Client struct {
 	Intel *IntelClient
 	// IntelAllow is the client for interacting with the IntelAllow builders.
 	IntelAllow *IntelAllowClient
+	// IntelConfirmation is the client for interacting with the IntelConfirmation builders.
+	IntelConfirmation *IntelConfirmationClient
 	// Intent is the client for interacting with the Intent builders.
 	Intent *IntentClient
 	// Memory is the client for interacting with the Memory builders.
@@ -241,6 +249,7 @@ func (c *Client) init() {
 	c.AISessionBinding = NewAISessionBindingClient(c.config)
 	c.AISkill = NewAISkillClient(c.config)
 	c.AIUsage = NewAIUsageClient(c.config)
+	c.AVRule = NewAVRuleClient(c.config)
 	c.AgentSession = NewAgentSessionClient(c.config)
 	c.Alert = NewAlertClient(c.config)
 	c.Approval = NewApprovalClient(c.config)
@@ -280,6 +289,7 @@ func (c *Client) init() {
 	c.IntegrationToken = NewIntegrationTokenClient(c.config)
 	c.Intel = NewIntelClient(c.config)
 	c.IntelAllow = NewIntelAllowClient(c.config)
+	c.IntelConfirmation = NewIntelConfirmationClient(c.config)
 	c.Intent = NewIntentClient(c.config)
 	c.Memory = NewMemoryClient(c.config)
 	c.ProcessBaseline = NewProcessBaselineClient(c.config)
@@ -400,6 +410,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		AISessionBinding:        NewAISessionBindingClient(cfg),
 		AISkill:                 NewAISkillClient(cfg),
 		AIUsage:                 NewAIUsageClient(cfg),
+		AVRule:                  NewAVRuleClient(cfg),
 		AgentSession:            NewAgentSessionClient(cfg),
 		Alert:                   NewAlertClient(cfg),
 		Approval:                NewApprovalClient(cfg),
@@ -439,6 +450,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		IntegrationToken:        NewIntegrationTokenClient(cfg),
 		Intel:                   NewIntelClient(cfg),
 		IntelAllow:              NewIntelAllowClient(cfg),
+		IntelConfirmation:       NewIntelConfirmationClient(cfg),
 		Intent:                  NewIntentClient(cfg),
 		Memory:                  NewMemoryClient(cfg),
 		ProcessBaseline:         NewProcessBaselineClient(cfg),
@@ -486,6 +498,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		AISessionBinding:        NewAISessionBindingClient(cfg),
 		AISkill:                 NewAISkillClient(cfg),
 		AIUsage:                 NewAIUsageClient(cfg),
+		AVRule:                  NewAVRuleClient(cfg),
 		AgentSession:            NewAgentSessionClient(cfg),
 		Alert:                   NewAlertClient(cfg),
 		Approval:                NewApprovalClient(cfg),
@@ -525,6 +538,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		IntegrationToken:        NewIntegrationTokenClient(cfg),
 		Intel:                   NewIntelClient(cfg),
 		IntelAllow:              NewIntelAllowClient(cfg),
+		IntelConfirmation:       NewIntelConfirmationClient(cfg),
 		Intent:                  NewIntentClient(cfg),
 		Memory:                  NewMemoryClient(cfg),
 		ProcessBaseline:         NewProcessBaselineClient(cfg),
@@ -577,20 +591,20 @@ func (c *Client) Close() error {
 // In order to add hooks to a specific client, call: `client.Node.Use(...)`.
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
-		c.AIJob, c.AIPolicy, c.AISessionBinding, c.AISkill, c.AIUsage, c.AgentSession,
-		c.Alert, c.Approval, c.Asset, c.AssetLink, c.AuditLog, c.BeaconBaseline,
-		c.ChangeRecord, c.ChangeRecordAsset, c.ChangeSource, c.Command,
-		c.CommandPolicy, c.Contact, c.Containment, c.CustomRule, c.DecoyDeployment,
-		c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision, c.EnrollToken,
-		c.Event, c.ExternalTicket, c.Fact, c.Finding, c.Group, c.GroupMember,
-		c.HostCredential, c.IPInfo, c.Incident, c.Integration, c.IntegrationAttempt,
-		c.IntegrationDelivery, c.IntegrationEvent, c.IntegrationGroup,
-		c.IntegrationIdempotency, c.IntegrationSubscription, c.IntegrationToken,
-		c.Intel, c.IntelAllow, c.Intent, c.Memory, c.ProcessBaseline, c.Question,
-		c.Report, c.ReportRead, c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin,
-		c.Session, c.SessionMessage, c.Setting, c.StandingRule, c.StandingRuleRun,
-		c.Suppression, c.Task, c.TaskRun, c.TriageRun, c.TrustedSource, c.User,
-		c.VerdictRevision, c.VulnRecord, c.Zone,
+		c.AIJob, c.AIPolicy, c.AISessionBinding, c.AISkill, c.AIUsage, c.AVRule,
+		c.AgentSession, c.Alert, c.Approval, c.Asset, c.AssetLink, c.AuditLog,
+		c.BeaconBaseline, c.ChangeRecord, c.ChangeRecordAsset, c.ChangeSource,
+		c.Command, c.CommandPolicy, c.Contact, c.Containment, c.CustomRule,
+		c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision,
+		c.EnrollToken, c.Event, c.ExternalTicket, c.Fact, c.Finding, c.Group,
+		c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
+		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
+		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
+		c.IntegrationToken, c.Intel, c.IntelAllow, c.IntelConfirmation, c.Intent,
+		c.Memory, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
+		c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session, c.SessionMessage,
+		c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression, c.Task, c.TaskRun,
+		c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision, c.VulnRecord, c.Zone,
 	} {
 		n.Use(hooks...)
 	}
@@ -600,20 +614,20 @@ func (c *Client) Use(hooks ...Hook) {
 // In order to add interceptors to a specific client, call: `client.Node.Intercept(...)`.
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
-		c.AIJob, c.AIPolicy, c.AISessionBinding, c.AISkill, c.AIUsage, c.AgentSession,
-		c.Alert, c.Approval, c.Asset, c.AssetLink, c.AuditLog, c.BeaconBaseline,
-		c.ChangeRecord, c.ChangeRecordAsset, c.ChangeSource, c.Command,
-		c.CommandPolicy, c.Contact, c.Containment, c.CustomRule, c.DecoyDeployment,
-		c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision, c.EnrollToken,
-		c.Event, c.ExternalTicket, c.Fact, c.Finding, c.Group, c.GroupMember,
-		c.HostCredential, c.IPInfo, c.Incident, c.Integration, c.IntegrationAttempt,
-		c.IntegrationDelivery, c.IntegrationEvent, c.IntegrationGroup,
-		c.IntegrationIdempotency, c.IntegrationSubscription, c.IntegrationToken,
-		c.Intel, c.IntelAllow, c.Intent, c.Memory, c.ProcessBaseline, c.Question,
-		c.Report, c.ReportRead, c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin,
-		c.Session, c.SessionMessage, c.Setting, c.StandingRule, c.StandingRuleRun,
-		c.Suppression, c.Task, c.TaskRun, c.TriageRun, c.TrustedSource, c.User,
-		c.VerdictRevision, c.VulnRecord, c.Zone,
+		c.AIJob, c.AIPolicy, c.AISessionBinding, c.AISkill, c.AIUsage, c.AVRule,
+		c.AgentSession, c.Alert, c.Approval, c.Asset, c.AssetLink, c.AuditLog,
+		c.BeaconBaseline, c.ChangeRecord, c.ChangeRecordAsset, c.ChangeSource,
+		c.Command, c.CommandPolicy, c.Contact, c.Containment, c.CustomRule,
+		c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision,
+		c.EnrollToken, c.Event, c.ExternalTicket, c.Fact, c.Finding, c.Group,
+		c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
+		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
+		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
+		c.IntegrationToken, c.Intel, c.IntelAllow, c.IntelConfirmation, c.Intent,
+		c.Memory, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
+		c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session, c.SessionMessage,
+		c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression, c.Task, c.TaskRun,
+		c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision, c.VulnRecord, c.Zone,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -632,6 +646,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.AISkill.mutate(ctx, m)
 	case *AIUsageMutation:
 		return c.AIUsage.mutate(ctx, m)
+	case *AVRuleMutation:
+		return c.AVRule.mutate(ctx, m)
 	case *AgentSessionMutation:
 		return c.AgentSession.mutate(ctx, m)
 	case *AlertMutation:
@@ -710,6 +726,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Intel.mutate(ctx, m)
 	case *IntelAllowMutation:
 		return c.IntelAllow.mutate(ctx, m)
+	case *IntelConfirmationMutation:
+		return c.IntelConfirmation.mutate(ctx, m)
 	case *IntentMutation:
 		return c.Intent.mutate(ctx, m)
 	case *MemoryMutation:
@@ -1423,6 +1441,139 @@ func (c *AIUsageClient) mutate(ctx context.Context, m *AIUsageMutation) (Value, 
 		return (&AIUsageDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown AIUsage mutation op: %q", m.Op())
+	}
+}
+
+// AVRuleClient is a client for the AVRule schema.
+type AVRuleClient struct {
+	config
+}
+
+// NewAVRuleClient returns a client for the AVRule from the given config.
+func NewAVRuleClient(c config) *AVRuleClient {
+	return &AVRuleClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `avrule.Hooks(f(g(h())))`.
+func (c *AVRuleClient) Use(hooks ...Hook) {
+	c.hooks.AVRule = append(c.hooks.AVRule, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `avrule.Intercept(f(g(h())))`.
+func (c *AVRuleClient) Intercept(interceptors ...Interceptor) {
+	c.inters.AVRule = append(c.inters.AVRule, interceptors...)
+}
+
+// Create returns a builder for creating a AVRule entity.
+func (c *AVRuleClient) Create() *AVRuleCreate {
+	mutation := newAVRuleMutation(c.config, OpCreate)
+	return &AVRuleCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of AVRule entities.
+func (c *AVRuleClient) CreateBulk(builders ...*AVRuleCreate) *AVRuleCreateBulk {
+	return &AVRuleCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *AVRuleClient) MapCreateBulk(slice any, setFunc func(*AVRuleCreate, int)) *AVRuleCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &AVRuleCreateBulk{err: fmt.Errorf("calling to AVRuleClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*AVRuleCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &AVRuleCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for AVRule.
+func (c *AVRuleClient) Update() *AVRuleUpdate {
+	mutation := newAVRuleMutation(c.config, OpUpdate)
+	return &AVRuleUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *AVRuleClient) UpdateOne(_m *AVRule) *AVRuleUpdateOne {
+	mutation := newAVRuleMutation(c.config, OpUpdateOne, withAVRule(_m))
+	return &AVRuleUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *AVRuleClient) UpdateOneID(id uuid.UUID) *AVRuleUpdateOne {
+	mutation := newAVRuleMutation(c.config, OpUpdateOne, withAVRuleID(id))
+	return &AVRuleUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for AVRule.
+func (c *AVRuleClient) Delete() *AVRuleDelete {
+	mutation := newAVRuleMutation(c.config, OpDelete)
+	return &AVRuleDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *AVRuleClient) DeleteOne(_m *AVRule) *AVRuleDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *AVRuleClient) DeleteOneID(id uuid.UUID) *AVRuleDeleteOne {
+	builder := c.Delete().Where(avrule.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &AVRuleDeleteOne{builder}
+}
+
+// Query returns a query builder for AVRule.
+func (c *AVRuleClient) Query() *AVRuleQuery {
+	return &AVRuleQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeAVRule},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a AVRule entity by its id.
+func (c *AVRuleClient) Get(ctx context.Context, id uuid.UUID) (*AVRule, error) {
+	return c.Query().Where(avrule.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *AVRuleClient) GetX(ctx context.Context, id uuid.UUID) *AVRule {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *AVRuleClient) Hooks() []Hook {
+	return c.hooks.AVRule
+}
+
+// Interceptors returns the client interceptors.
+func (c *AVRuleClient) Interceptors() []Interceptor {
+	return c.inters.AVRule
+}
+
+func (c *AVRuleClient) mutate(ctx context.Context, m *AVRuleMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&AVRuleCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&AVRuleUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&AVRuleUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&AVRuleDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown AVRule mutation op: %q", m.Op())
 	}
 }
 
@@ -6647,6 +6798,22 @@ func (c *IntelClient) GetX(ctx context.Context, id uuid.UUID) *Intel {
 	return obj
 }
 
+// QueryConfirmations queries the confirmations edge of a Intel.
+func (c *IntelClient) QueryConfirmations(_m *Intel) *IntelConfirmationQuery {
+	query := (&IntelConfirmationClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(intel.Table, intel.FieldID, id),
+			sqlgraph.To(intelconfirmation.Table, intelconfirmation.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, intel.ConfirmationsTable, intel.ConfirmationsColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
 // Hooks returns the client hooks.
 func (c *IntelClient) Hooks() []Hook {
 	return c.hooks.Intel
@@ -6802,6 +6969,155 @@ func (c *IntelAllowClient) mutate(ctx context.Context, m *IntelAllowMutation) (V
 		return (&IntelAllowDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown IntelAllow mutation op: %q", m.Op())
+	}
+}
+
+// IntelConfirmationClient is a client for the IntelConfirmation schema.
+type IntelConfirmationClient struct {
+	config
+}
+
+// NewIntelConfirmationClient returns a client for the IntelConfirmation from the given config.
+func NewIntelConfirmationClient(c config) *IntelConfirmationClient {
+	return &IntelConfirmationClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `intelconfirmation.Hooks(f(g(h())))`.
+func (c *IntelConfirmationClient) Use(hooks ...Hook) {
+	c.hooks.IntelConfirmation = append(c.hooks.IntelConfirmation, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `intelconfirmation.Intercept(f(g(h())))`.
+func (c *IntelConfirmationClient) Intercept(interceptors ...Interceptor) {
+	c.inters.IntelConfirmation = append(c.inters.IntelConfirmation, interceptors...)
+}
+
+// Create returns a builder for creating a IntelConfirmation entity.
+func (c *IntelConfirmationClient) Create() *IntelConfirmationCreate {
+	mutation := newIntelConfirmationMutation(c.config, OpCreate)
+	return &IntelConfirmationCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of IntelConfirmation entities.
+func (c *IntelConfirmationClient) CreateBulk(builders ...*IntelConfirmationCreate) *IntelConfirmationCreateBulk {
+	return &IntelConfirmationCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *IntelConfirmationClient) MapCreateBulk(slice any, setFunc func(*IntelConfirmationCreate, int)) *IntelConfirmationCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &IntelConfirmationCreateBulk{err: fmt.Errorf("calling to IntelConfirmationClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*IntelConfirmationCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &IntelConfirmationCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for IntelConfirmation.
+func (c *IntelConfirmationClient) Update() *IntelConfirmationUpdate {
+	mutation := newIntelConfirmationMutation(c.config, OpUpdate)
+	return &IntelConfirmationUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *IntelConfirmationClient) UpdateOne(_m *IntelConfirmation) *IntelConfirmationUpdateOne {
+	mutation := newIntelConfirmationMutation(c.config, OpUpdateOne, withIntelConfirmation(_m))
+	return &IntelConfirmationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *IntelConfirmationClient) UpdateOneID(id uuid.UUID) *IntelConfirmationUpdateOne {
+	mutation := newIntelConfirmationMutation(c.config, OpUpdateOne, withIntelConfirmationID(id))
+	return &IntelConfirmationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for IntelConfirmation.
+func (c *IntelConfirmationClient) Delete() *IntelConfirmationDelete {
+	mutation := newIntelConfirmationMutation(c.config, OpDelete)
+	return &IntelConfirmationDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *IntelConfirmationClient) DeleteOne(_m *IntelConfirmation) *IntelConfirmationDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *IntelConfirmationClient) DeleteOneID(id uuid.UUID) *IntelConfirmationDeleteOne {
+	builder := c.Delete().Where(intelconfirmation.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &IntelConfirmationDeleteOne{builder}
+}
+
+// Query returns a query builder for IntelConfirmation.
+func (c *IntelConfirmationClient) Query() *IntelConfirmationQuery {
+	return &IntelConfirmationQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeIntelConfirmation},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a IntelConfirmation entity by its id.
+func (c *IntelConfirmationClient) Get(ctx context.Context, id uuid.UUID) (*IntelConfirmation, error) {
+	return c.Query().Where(intelconfirmation.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *IntelConfirmationClient) GetX(ctx context.Context, id uuid.UUID) *IntelConfirmation {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryIntel queries the intel edge of a IntelConfirmation.
+func (c *IntelConfirmationClient) QueryIntel(_m *IntelConfirmation) *IntelQuery {
+	query := (&IntelClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(intelconfirmation.Table, intelconfirmation.FieldID, id),
+			sqlgraph.To(intel.Table, intel.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, intelconfirmation.IntelTable, intelconfirmation.IntelColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *IntelConfirmationClient) Hooks() []Hook {
+	return c.hooks.IntelConfirmation
+}
+
+// Interceptors returns the client interceptors.
+func (c *IntelConfirmationClient) Interceptors() []Interceptor {
+	return c.inters.IntelConfirmation
+}
+
+func (c *IntelConfirmationClient) mutate(ctx context.Context, m *IntelConfirmationMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&IntelConfirmationCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&IntelConfirmationUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&IntelConfirmationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&IntelConfirmationDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown IntelConfirmation mutation op: %q", m.Op())
 	}
 }
 
@@ -9867,31 +10183,57 @@ func (c *ZoneClient) mutate(ctx context.Context, m *ZoneMutation) (Value, error)
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		AIJob, AIPolicy, AISessionBinding, AISkill, AIUsage, AgentSession, Alert,
-		Approval, Asset, AssetLink, AuditLog, BeaconBaseline, ChangeRecord,
+		AIJob, AIPolicy, AISessionBinding, AISkill, AIUsage, AVRule, AgentSession,
+		Alert, Approval, Asset, AssetLink, AuditLog, BeaconBaseline, ChangeRecord,
 		ChangeRecordAsset, ChangeSource, Command, CommandPolicy, Contact, Containment,
 		CustomRule, DecoyDeployment, DecoyEngineRelease, DecoyObservation,
 		DecoyRevision, EnrollToken, Event, ExternalTicket, Fact, Finding, Group,
 		GroupMember, HostCredential, IPInfo, Incident, Integration, IntegrationAttempt,
 		IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
-		IntelAllow, Intent, Memory, ProcessBaseline, Question, Report, ReportRead,
-		SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting,
-		StandingRule, StandingRuleRun, Suppression, Task, TaskRun, TriageRun,
-		TrustedSource, User, VerdictRevision, VulnRecord, Zone []ent.Hook
+		IntelAllow, IntelConfirmation, Intent, Memory, ProcessBaseline, Question,
+		Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session,
+		SessionMessage, Setting, StandingRule, StandingRuleRun, Suppression, Task,
+		TaskRun, TriageRun, TrustedSource, User, VerdictRevision, VulnRecord,
+		Zone []ent.Hook
 	}
 	inters struct {
-		AIJob, AIPolicy, AISessionBinding, AISkill, AIUsage, AgentSession, Alert,
-		Approval, Asset, AssetLink, AuditLog, BeaconBaseline, ChangeRecord,
+		AIJob, AIPolicy, AISessionBinding, AISkill, AIUsage, AVRule, AgentSession,
+		Alert, Approval, Asset, AssetLink, AuditLog, BeaconBaseline, ChangeRecord,
 		ChangeRecordAsset, ChangeSource, Command, CommandPolicy, Contact, Containment,
 		CustomRule, DecoyDeployment, DecoyEngineRelease, DecoyObservation,
 		DecoyRevision, EnrollToken, Event, ExternalTicket, Fact, Finding, Group,
 		GroupMember, HostCredential, IPInfo, Incident, Integration, IntegrationAttempt,
 		IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
-		IntelAllow, Intent, Memory, ProcessBaseline, Question, Report, ReportRead,
-		SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting,
-		StandingRule, StandingRuleRun, Suppression, Task, TaskRun, TriageRun,
-		TrustedSource, User, VerdictRevision, VulnRecord, Zone []ent.Interceptor
+		IntelAllow, IntelConfirmation, Intent, Memory, ProcessBaseline, Question,
+		Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session,
+		SessionMessage, Setting, StandingRule, StandingRuleRun, Suppression, Task,
+		TaskRun, TriageRun, TrustedSource, User, VerdictRevision, VulnRecord,
+		Zone []ent.Interceptor
 	}
 )
+
+// ExecContext allows calling the underlying ExecContext method of the driver if it is supported by it.
+// See, database/sql#DB.ExecContext for more information.
+func (c *config) ExecContext(ctx context.Context, query string, args ...any) (stdsql.Result, error) {
+	ex, ok := c.driver.(interface {
+		ExecContext(context.Context, string, ...any) (stdsql.Result, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("Driver.ExecContext is not supported")
+	}
+	return ex.ExecContext(ctx, query, args...)
+}
+
+// QueryContext allows calling the underlying QueryContext method of the driver if it is supported by it.
+// See, database/sql#DB.QueryContext for more information.
+func (c *config) QueryContext(ctx context.Context, query string, args ...any) (*stdsql.Rows, error) {
+	q, ok := c.driver.(interface {
+		QueryContext(context.Context, string, ...any) (*stdsql.Rows, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("Driver.QueryContext is not supported")
+	}
+	return q.QueryContext(ctx, query, args...)
+}

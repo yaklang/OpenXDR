@@ -190,11 +190,15 @@ func quietEvidence(ctx context.Context, db *ent.Client, assets []uuid.UUID, anch
 
 // ReopenContained 在关联事务中检查最近 7 天内自动遏制结案后的新增告警或匹配实体的新证据；人工终态不受影响。
 // 连接器自报的告警与事件不算：它们另建事件，不能把已结案的第一方事件翻出来。
-func ReopenContained(ctx context.Context, tx *ent.Tx) error {
-	return reopenContainedAt(ctx, tx, time.Now())
+// 重开时经 intelStatus（同 intel.ApplyStatus）撤销 IOC 确认，调用方据它的返回值决定提交后要不要重载情报库。
+func ReopenContained(ctx context.Context, tx *ent.Tx, intelStatus IntelStatus) error {
+	return reopenContainedAt(ctx, tx, intelStatus, time.Now())
 }
 
-func reopenContainedAt(ctx context.Context, tx *ent.Tx, now time.Time) error {
+// IntelStatus 按事件的新状态确认或撤销 IOC，返回是否有变化。
+type IntelStatus = func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error)
+
+func reopenContainedAt(ctx context.Context, tx *ent.Tx, intelStatus IntelStatus, now time.Time) error {
 	db := tx.Client()
 	cutoff := now.Add(-reopenWindow)
 	incidents, err := db.Incident.Query().Where(
@@ -265,6 +269,9 @@ func reopenContainedAt(ctx context.Context, tx *ent.Tx, now time.Time) error {
 		}
 		if n != 1 {
 			continue
+		}
+		if _, err = intelStatus(ctx, tx.Client(), inc.ID, "open", Actor); err != nil {
+			return err
 		}
 		if err = audit.Checked(ctx, tx.AuditLog.Create(), Actor, "server", "incident_contained_reopened", inc.ID.String(), "遏制结案后出现新增告警或实体证据，重新调查"); err != nil {
 			return err

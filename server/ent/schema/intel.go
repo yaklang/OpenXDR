@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"entgo.io/ent"
+	"entgo.io/ent/dialect/entsql"
+	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
 	"github.com/google/uuid"
@@ -20,7 +22,7 @@ func (Intel) Fields() []ent.Field {
 	return []ent.Field{
 		field.UUID("id", uuid.UUID{}).Default(newV7),
 		field.Time("created_at").Default(time.Now),
-		field.Enum("kind").Values("ip", "domain", "hash"),
+		field.Enum("kind").Values("ip", "domain", "hash", "fuzzy"),
 		field.String("value"),
 		field.String("source").Default("manual"),
 		field.Int16("severity").Default(4),
@@ -29,6 +31,12 @@ func (Intel) Fields() []ent.Field {
 		field.Time("expires_at").Optional().Nillable(),
 		field.Int("matched_count").Default(0),
 		field.Time("last_matched_at").Optional().Nillable(),
+	}
+}
+
+func (Intel) Edges() []ent.Edge {
+	return []ent.Edge{
+		edge.To("confirmations", IntelConfirmation.Type).Annotations(entsql.OnDelete(entsql.Cascade)),
 	}
 }
 

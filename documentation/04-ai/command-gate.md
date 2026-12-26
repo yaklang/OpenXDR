@@ -10,8 +10,8 @@
 
 - **只有 `kind=exec` 走闸门**。`kill_process`、`isolate_host`、`block_network`、`quarantine_file` 等处置动作由 `hub.Issue` 直接下发（`server/internal/api/commands.go:170-184`）；exec 在 API 层转交 `gate.Issue`（`server/internal/api/commands.go:181`）。
 - 发起来源只有两种，由平台入口固定、不从客户端或模型参数读取：`human`（REST 控制台）与 `ai`（Copilot、定时任务、自治待办、端点取证、异步提议）。`server/internal/commandgate/gate.go:145-147` 拒绝其它值。
-- `server/main.go:1343` 构造唯一的 `commandgate.Gate`（挂在 `agentchat.Service` 上），并把 `ApprovalTimeout` 设为 `PI_APPROVAL_TIMEOUT_SECONDS`（默认 600 秒）。`api.Handler` 直接复用这个 `chat.Gate`（`server/internal/api/api.go:138-147`），因此 REST 人工 exec 与 AI exec 共享同一套名单、审批与审计。
-- 闸门依赖 `Hub.Enabled`（`RESPONSE_ENABLED=true`，`server/main.go:215`）：关闭时 `Issue` 直接返回「响应能力未启用」（`server/internal/commandgate/gate.go:194-196`）；AI 侧会提前在系统提示里说明 exec 不可用（`server/internal/agentchat/service.go:850-863`）。真正下发前还要求配置 `COMMAND_SIGNING_KEY_FILE`（`server/main.go:1707`）。
+- `server/main.go:1372` 构造唯一的 `commandgate.Gate`（挂在 `agentchat.Service` 上），并把 `ApprovalTimeout` 设为 `PI_APPROVAL_TIMEOUT_SECONDS`（默认 600 秒）。`api.Handler` 直接复用这个 `chat.Gate`（`server/internal/api/api.go:138-147`），因此 REST 人工 exec 与 AI exec 共享同一套名单、审批与审计。
+- 闸门依赖 `Hub.Enabled`（`RESPONSE_ENABLED=true`，`server/main.go:222`）：关闭时 `Issue` 直接返回「响应能力未启用」（`server/internal/commandgate/gate.go:194-196`）；AI 侧会提前在系统提示里说明 exec 不可用（`server/internal/agentchat/service.go:850-863`）。真正下发前还要求配置 `COMMAND_SIGNING_KEY_FILE`（`server/main.go:1739`）。
 
 ### 1.2 处理流程
 
@@ -46,7 +46,7 @@ AI exec 工具 / 定时任务 / 取证   ─┤→ Gate.Issue
 | 命令超时 | ≤ 300000 ms | `server/internal/commandgate/gate.go:151-153` |
 | 系统身份名 | `system` | `SystemActor`，`server/internal/commandgate/gate.go:52` |
 | AI 审计员名 | `ai-reviewer` | `ReviewerActor`，`server/internal/commandgate/review.go:15` |
-| 人工审批默认等待 | 10 分钟 | `server/internal/commandgate/gate.go:244-246`；环境变量默认 600 秒（`server/main.go:1343`） |
+| 人工审批默认等待 | 10 分钟 | `server/internal/commandgate/gate.go:244-246`；环境变量默认 600 秒（`server/main.go:1372`） |
 | AI 评审超时 | 2 分钟 | `server/internal/commandgate/review.go:22` |
 | 名单匹配 | 非锚定正则，长度 1–4096 | `server/internal/commandgate/gate.go:56-65` |
 | 未落定写窗口 | 24 小时 | `server/internal/commandgate/unsettled.go:14` |
@@ -60,7 +60,7 @@ AI exec 工具 / 定时任务 / 取证   ─┤→ Gate.Issue
 
 | 检查 | 规则 |
 |---|---|
-| 用户发起 | 用户存在；`auth.Allowed(auth.GroupRole(...), "analyst")`，即组内 analyst / admin（`server/internal/commandgate/gate.go:76-83`；角色判定见 `server/internal/auth/auth.go:117-131`） |
+| 用户发起 | 用户存在；`auth.Allowed(auth.GroupRole(...), "analyst")`，即组内 analyst / admin（`server/internal/commandgate/gate.go:76-83`；角色判定见 `server/internal/auth/auth.go:123-137`） |
 | 系统身份 | `System=true` 时必须绑定 `SessionID`（`server/internal/commandgate/gate.go:71-74`）；用户名不允许取 `system` |
 | 资产归属 | 资产必须存在且 `asset.GroupID == req.GroupID`（`server/internal/commandgate/gate.go:85-88`） |
 | 会话一致性 | 指定会话时：会话同组、`Initiator == actor`、`req.System == (session.Kind == "task")`（`server/internal/commandgate/gate.go:89-93`） |
@@ -94,7 +94,7 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 默认名单的写入与升级：
 
 - 新建组时在事务中 `SeedDefaults`（`server/internal/commandgate/defaults.go:127-134`；调用点 `server/internal/api/groups.go:118`）。
-- 启动时在 schema 锁内依次执行 `MigrateAllowToDeny`（删除旧 `ai/allow` 行并只给删到行的组补默认名单，`server/internal/commandgate/defaults.go:227-255`）与 `UpgradeDefaults`（把旧版 `cmdPos` 写法的默认条目替换为新写法，只动与旧默认逐字相同的行；再按版本补新增条目，`server/internal/commandgate/defaults.go:138-157`）。调用点 `server/main.go:480-485`。
+- 启动时在 schema 锁内依次执行 `MigrateAllowToDeny`（删除旧 `ai/allow` 行并只给删到行的组补默认名单，`server/internal/commandgate/defaults.go:227-255`）与 `UpgradeDefaults`（把旧版 `cmdPos` 写法的默认条目替换为新写法，只动与旧默认逐字相同的行；再按版本补新增条目，`server/internal/commandgate/defaults.go:138-157`）。调用点 `server/main.go:507-512`。
 - 默认名单版本记在 `settings` 的 `commandgate.defaults_version`（`server/internal/commandgate/defaults.go:124`）；`defaultsAdded` 共 4 版，版本号只许追加（`server/internal/commandgate/defaults.go:119-121`）。管理员删掉的新条目不会被反复补回；整个清空 AI 名单的组不再补（`server/internal/commandgate/defaults.go:159-222`）。
 
 ### 2.4 名单 API
@@ -160,7 +160,7 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 ### 5.1 何时触发与身份
 
-AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当场评审，不再等组管理员（`server/internal/commandgate/gate.go:211-212`；`server/main.go:1353-1357` 注入 `chat.Gate.Reviewer`）。`PreferReviewer` 时同样走评审（`server/internal/commandgate/gate.go:204-208`）。人工发起且未设 `PreferReviewer` 的命令照旧等组管理员。
+AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当场评审，不再等组管理员（`server/internal/commandgate/gate.go:211-212`；`server/main.go:1382-1386` 注入 `chat.Gate.Reviewer`）。`PreferReviewer` 时同样走评审（`server/internal/commandgate/gate.go:204-208`）。人工发起且未设 `PreferReviewer` 的命令照旧等组管理员。
 
 ### 5.2 模型来源与调用
 
@@ -207,7 +207,7 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 `Gate.Decide`（`server/internal/commandgate/gate.go:431-507`）：
 
-1. 只有组内 admin 可审批（`server/internal/commandgate/gate.go:436-438`；全局 admin 自动视为组 admin，`server/internal/auth/auth.go:120-123`）。
+1. 只有组内 admin 可审批（`server/internal/commandgate/gate.go:436-438`；全局 admin 自动视为组 admin，`server/internal/auth/auth.go:126-129`）。
 2. 在事务中执行 CAS：`status=pending` 且 `expires_at > now` 才可改为 `approved`（普通）或 `rejected`；异步提议批准时直接置 `consumed`（`server/internal/commandgate/gate.go:448-468`）。并发决定只有一个成功，否则返回「审批已结束或已过期」。
 3. 审计 `approval_decided`，detail 为最终状态；来源取 `ViaChannel` 标记，默认 `server`（`server/internal/commandgate/gate.go:469-475`、`server/internal/commandgate/gate.go:373-378`）。
 4. 异步提议（`async=true`）批准后当场校验 `Hub.Enabled` 与资产归组，并调用 `Hub.IssueExec` 下发，再写 `exec_issued/exec_denied/exec_unknown` 审计（`server/internal/commandgate/gate.go:439-447,475-502`）。
@@ -249,7 +249,7 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 ### 7.3 长连接与投递循环
 
-`Service.Run` 由集群租约 `feishu-approval` 单活运行（`server/main.go:333`），每 3 秒检查配置（`server/internal/feishuapproval/events.go:558-641`）：
+`Service.Run` 由集群租约 `feishu-approval` 单活运行（`server/main.go:353`），每 3 秒检查配置（`server/internal/feishuapproval/events.go:558-641`）：
 
 - 配置完整且密钥可解时用官方 SDK 建立 WebSocket 长连接；事件处理 `im.message.receive_v1` 与 `card.action.trigger`，回调处理上下文 2500ms（`server/internal/feishuapproval/events.go:598-606`）。官方 SDK 日志经 `quietLogger` 过滤，不输出事件内容、长连接 URL、密钥或命令（`server/internal/feishuapproval/events.go:31-56`）。
 - 长连接退出后按 3 秒起、逐次翻倍、最长 5 分钟退避重连；连上过则从 3 秒重新计；保存新配置立即重连（`server/internal/feishuapproval/events.go:552-555,621-631`）。
@@ -267,7 +267,7 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 ### 7.5 通知与降级
 
-- `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:19-42`）只用于命令审批通知（`server/main.go:339`、`server/main.go:1343`）：配置完整启用时返回 `nil`，由飞书队列发私聊卡片；未启用、配置不完整时直接走原 Webhook；读取配置失败或配置无效时返回错误且**不向 Webhook 发送**，避免配置故障时误发。
+- `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:19-42`）只用于命令审批通知（`server/main.go:359`、`server/main.go:1372`）：配置完整启用时返回 `nil`，由飞书队列发私聊卡片；未启用、配置不完整时直接走原 Webhook；读取配置失败或配置无效时返回错误且**不向 Webhook 发送**，避免配置故障时误发。
 - 申请创建 30 秒后仍没有任何有权审批人收到卡片（长连接/凭据故障、无人绑定、绑定人无组权限、发送失败、配置重存后未重新送达等），`fallback` 回退到原 Webhook 通知一次，占位表 `feishu_approval_fallbacks` 保证每申请只回退一次，并记警告日志（`server/internal/feishuapproval/notify.go:44-94`）。
 - 普通告警与报告继续直接使用原通知器，不受飞书审批配置影响（`server/internal/feishuapproval/notify.go:21`）。
 - 长连接或回调状态在 `GET /api/approvals/feishu` 中返回：`enabled`、`app_id`、`secret_set`、`bound`、`connection`（`disabled/connecting/connected/connection_error/reconnecting/disconnected/reconnect_wait/binding_rejected/configuration_unavailable/credential_unavailable`）、`callback_verified`；全局管理员额外得到有限诊断字段（时间戳与布尔值，`server/internal/feishuapproval/api.go:52-76`）。

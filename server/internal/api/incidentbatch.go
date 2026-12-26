@@ -23,6 +23,7 @@ import (
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/incidentstate"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/sigma"
 )
 
@@ -62,7 +63,7 @@ func verdictOf(raw json.RawMessage) string {
 
 // externalRule 外部产品自己的检测：规则目录里没有标题，用告警带来的
 func externalRule(id string) bool {
-	return strings.HasPrefix(id, "suricata:") || strings.HasPrefix(id, connector.RulePrefix)
+	return strings.HasPrefix(id, "suricata:") || strings.HasPrefix(id, connector.RulePrefix) || strings.HasPrefix(id, "av:")
 }
 
 // listIncidentGroups 待复核 / 未结案事件按规则 + 主机归并
@@ -215,7 +216,7 @@ func listIncidentGroups(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 // resolveIncidents 批量结案：一个事务内全部成功或全部不动，逐条写审计。
 // 口径与单个结案一致（resolutionOf）；任一事件不可见、已结案、需要理由却没写，整批拒绝，不做部分结案。
 // AI 判恶意的事件按误报关必须显式 confirmMalicious，免得被一批良性顺手带走
-func resolveIncidents(db *ent.Client) http.HandlerFunc {
+func resolveIncidents(db *ent.Client, intelStore *intel.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			IDs              []uuid.UUID `json:"ids"`
@@ -315,9 +316,18 @@ func resolveIncidents(db *ent.Client) http.HandlerFunc {
 				return
 			}
 		}
+		if intelStore != nil {
+			if _, err := intel.ApplyStatusAll(ctx, tx.Client(), ids, body.Status, user); err != nil {
+				http.Error(w, "写入威胁情报失败", http.StatusInternalServerError)
+				return
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if intelStore != nil {
+			intelStore.Reload(ctx)
 		}
 		writeJSON(w, map[string]int{"resolved": len(incs)})
 	}

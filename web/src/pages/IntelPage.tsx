@@ -1,4 +1,5 @@
 import { ThreatBookLookup } from '../components/ThreatBookLookup'
+import { VTFileLookup } from '../components/VTFileLookup'
 import { DeleteOutlined, ImportOutlined, PlusOutlined, SyncOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { App, Button, Card, Checkbox, Empty, Flex, Form, Input, InputNumber, List, Modal, Popconfirm, Select, Space, Spin, Switch, Table, Tag, Typography } from 'antd'
@@ -235,14 +236,14 @@ function AllowlistCard() {
   )
 }
 
-const KIND_KEY: Record<string, MsgKey> = { ip: 'intelKindIP', domain: 'intelKindDomain', hash: 'intelKindHash' }
+const KIND_KEY: Record<string, MsgKey> = { ip: 'intelKindIP', domain: 'intelKindDomain', hash: 'intelKindHash', fuzzy: 'intelKindFuzzy' }
 const kindLabel = (k: string, t: (key: MsgKey) => string) => (KIND_KEY[k] ? t(KIND_KEY[k]) : k)
 
 export function IntelPage() {
   const { t } = useI18n()
   const { message } = App.useApp()
   const client = useQueryClient()
-  const { canWrite } = useSession()
+  const { isAdmin } = useSession()
   const [importing, setImporting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [q, setQ] = useState('')
@@ -298,10 +299,11 @@ export function IntelPage() {
     <Page
       title={t('navIntel')}
       subtitle={t('intelSubtitle', { n: data?.length ?? 0 })}
-      extra={canWrite && <Button type="primary" icon={<ImportOutlined />} onClick={() => setImporting(true)}>{t('intelImport')}</Button>}
+      extra={isAdmin && <Button type="primary" icon={<ImportOutlined />} onClick={() => setImporting(true)}>{t('intelImport')}</Button>}
     >
       <Flex vertical gap={20}>
       <ThreatBookLookup />
+      <VTFileLookup />
       <FeedsCard />
       <AllowlistCard />
       <TableCard
@@ -317,7 +319,7 @@ export function IntelPage() {
             <Select aria-label={t('thSeverity')} style={{ width: 130 }} value={sevFilter} onChange={setSevFilter}
               options={[{ value: 0, label: t('allSeverities') }, ...[5, 4, 3, 2, 1].map(n => ({ value: n, label: t(`sev${n}` as 'sev1') }))]} />
             {hasFilters && <Button type="link" onClick={() => { setQ(''); setKindFilter(''); setSevFilter(0); setSourceFilter('') }}>{t('resetFilters')}</Button>}
-            {canWrite && sourceFilter && sourceCount > 0 && (
+            {isAdmin && sourceFilter && sourceCount > 0 && (
               <Popconfirm title={t('intelRevokeSourceConfirm', { source: sourceFilter, n: sourceCount })} okButtonProps={{ danger: true }} onConfirm={() => revokeSource(sourceFilter)}>
                 <Button danger>{t('intelRevokeSource', { n: sourceCount })}</Button>
               </Popconfirm>
@@ -341,7 +343,7 @@ export function IntelPage() {
             { title: t('thHits'), dataIndex: 'matchedCount', width: 95, align: 'right', sorter: (a, b) => a.matchedCount - b.matchedCount },
             { title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 170, sorter: (a, b) => (a.lastMatchedAt ?? '').localeCompare(b.lastMatchedAt ?? ''), render: fmtTime },
             { title: t('thExpires'), dataIndex: 'expiresAt', width: 170, sorter: (a, b) => (a.expiresAt ?? '9999').localeCompare(b.expiresAt ?? '9999'), render: v => (v ? fmtTime(v) : t('longTerm')) },
-            ...(canWrite
+            ...(isAdmin
               ? [{
                   title: t('actions'), width: 90,
                   render: (_: unknown, r: IntelRow) => (

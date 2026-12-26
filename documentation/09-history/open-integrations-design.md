@@ -9,11 +9,11 @@
 | 现有能力 | 源码依据 | 对设计的影响 |
 |---|---|---|
 | 资产列表按可见组裁剪，前端本地搜索和筛选 | `server/internal/api/api.go:418`；`web/src/pages/AssetsPage.tsx:21` | 导出必须在服务端重新筛选和授权，不能信任前端传来的列表 |
-| cookie 会话绑定 `ent.User`，按 HTTP 路径与方法授权 | `server/internal/auth/auth.go:132` | 不把 Bearer Token 直接接到全部管理接口 |
+| cookie 会话绑定 `ent.User`，按 HTTP 路径与方法授权 | `server/internal/auth/auth.go:138` | 不把 Bearer Token 直接接到全部管理接口 |
 | incident 全部告警均在可见资产内才可见 | `server/internal/api/scope.go:88` | 不用列表中的单个 `groupId` 判断跨组事件权限 |
 | incident 有单个 `notified_at` 标记 | `server/ent/schema/incident.go:29` | 不能承载多个订阅目标各自的重试进度 |
 | 人工单条、批量结案，AI 研判和自动结案分别修改事件 | `server/internal/api/api.go:337`；`server/internal/api/incidentbatch.go`；`server/internal/triage/engine.go:178`；`server/internal/janitor/autoclose.go:41` | 新事件流必须覆盖全部变更入口 |
-| IM 和 generic Webhook 共用一个目标 | `server/internal/notify/settings.go:14`；`server/main.go:372` | 现有通知保留，新机器订阅单独管理 |
+| IM 和 generic Webhook 共用一个目标 | `server/internal/notify/settings.go:14`；`server/main.go:418` | 现有通知保留，新机器订阅单独管理 |
 | 有事务内强审计写入方法 | `server/internal/audit/audit.go:45` | 对接写操作、状态变更和审计放在同一事务 |
 
 现有 Markdown incident 报告及 HTML/PDF 巡检报告继续使用。PDF 依赖可用的 Chromium，不能把代码存在视为所有部署均可下载。

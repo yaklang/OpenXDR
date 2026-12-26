@@ -36,7 +36,28 @@ type Intel struct {
 	MatchedCount int `json:"matched_count,omitempty"`
 	// LastMatchedAt holds the value of the "last_matched_at" field.
 	LastMatchedAt *time.Time `json:"last_matched_at,omitempty"`
-	selectValues  sql.SelectValues
+	// Edges holds the relations/edges for other nodes in the graph.
+	// The values are being populated by the IntelQuery when eager-loading is set.
+	Edges        IntelEdges `json:"edges"`
+	selectValues sql.SelectValues
+}
+
+// IntelEdges holds the relations/edges for other nodes in the graph.
+type IntelEdges struct {
+	// Confirmations holds the value of the confirmations edge.
+	Confirmations []*IntelConfirmation `json:"confirmations,omitempty"`
+	// loadedTypes holds the information for reporting if a
+	// type was loaded (or requested) in eager-loading or not.
+	loadedTypes [1]bool
+}
+
+// ConfirmationsOrErr returns the Confirmations value or an error if the edge
+// was not loaded in eager-loading.
+func (e IntelEdges) ConfirmationsOrErr() ([]*IntelConfirmation, error) {
+	if e.loadedTypes[0] {
+		return e.Confirmations, nil
+	}
+	return nil, &NotLoadedError{edge: "confirmations"}
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -141,6 +162,11 @@ func (_m *Intel) assignValues(columns []string, values []any) error {
 // This includes values selected through modifiers, order, etc.
 func (_m *Intel) GetValue(name string) (ent.Value, error) {
 	return _m.selectValues.Get(name)
+}
+
+// QueryConfirmations queries the "confirmations" edge of the Intel entity.
+func (_m *Intel) QueryConfirmations() *IntelConfirmationQuery {
+	return NewIntelClient(_m.config).QueryConfirmations(_m)
 }
 
 // Update returns a builder for updating this Intel.

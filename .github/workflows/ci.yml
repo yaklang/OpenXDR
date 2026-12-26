@@ -33,6 +33,7 @@ jobs:
       images_server: ${{ steps.filter.outputs.images_server }}
       images_web: ${{ steps.filter.outputs.images_web }}
       images_sandbox: ${{ steps.filter.outputs.images_sandbox }}
+      images_av: ${{ steps.filter.outputs.images_av }}
       crates: ${{ steps.matrix.outputs.crates }}
       kernel_matrix: ${{ steps.matrix.outputs.kernel_matrix }}
     steps:
@@ -84,6 +85,12 @@ jobs:
               - '.github/workflows/ci.yml'
             images_web:
               - 'web/**'
+              - '.github/workflows/ci.yml'
+            images_av:
+              - 'deploy/av/**'
+              - 'server/cmd/avscanner/**'
+              - 'server/go.mod'
+              - '.dockerignore'
               - '.github/workflows/ci.yml'
             images_sandbox:
               - 'deploy/sandbox/**'
@@ -137,6 +144,9 @@ jobs:
       - name: 静态检查
         working-directory: server
         run: go vet ./...
+      # 扫描结果的判定要用真实 yara 核对，没装时这几个测试会跳过
+      - name: 安装 yara
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends yara
       - name: 测试
         working-directory: server
         run: go test -race ./...
@@ -306,6 +316,10 @@ jobs:
       - name: 静态检查
         working-directory: ${{ matrix.crate }}
         run: cargo clippy --all-targets -- -D warnings
+      # 扫描结果的判定要用真实 yara 核对，没装时这几个测试会跳过
+      - name: 安装 yara
+        if: matrix.crate == 'agent'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends yara
       - name: 测试
         working-directory: ${{ matrix.crate }}
         run: cargo test
@@ -414,7 +428,7 @@ jobs:
   images:
     name: 容器镜像
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.images_server == 'true' || needs.changes.outputs.images_web == 'true' || needs.changes.outputs.images_sandbox == 'true'
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.images_server == 'true' || needs.changes.outputs.images_web == 'true' || needs.changes.outputs.images_sandbox == 'true' || needs.changes.outputs.images_av == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -448,6 +462,19 @@ jobs:
           tags: openxdr-sandbox:ci
           cache-from: type=gha,scope=ci-sandbox
           cache-to: type=gha,mode=max,scope=ci-sandbox
+      - name: 构建集中扫描节点镜像
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.images_av == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/av/Dockerfile
+          load: true
+          tags: openxdr-av:ci
+          cache-from: type=gha,scope=ci-av
+          cache-to: type=gha,mode=max,scope=ci-av
+      - name: 核对扫描节点镜像里的扫描器
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.images_av == 'true'
+        run: docker run --rm --entrypoint sh openxdr-av:ci -c 'for t in clamd clamdscan clamscan freshclam yara avscanner; do command -v "$t" || exit 1; done'
 
   docs:
     name: 文档校验

@@ -181,7 +181,8 @@ fn watch_loop(handle: HANDLE, dir: &str, agent_id: &str, sink: &EventSink, stop:
             if super::liveness::files_pulse(&path) {
                 continue;
             }
-            if !sink.send(file_event(agent_id, &path, activity)) {
+            let event = file_event(agent_id, &path, activity);
+            if !super::hash::send_file_event(sink, event, &path, activity) {
                 return;
             }
         }
@@ -451,6 +452,33 @@ mod tests {
             .expect("关闭后采集线程应退出");
         worker.join().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn sent_file_events_carry_hashes() {
+        let dir = temp_root("hashes");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("payload.bin");
+        let content: Vec<u8> = (0..4096u32)
+            .map(|i| (i.wrapping_mul(31) % 251) as u8)
+            .collect();
+        std::fs::write(&path, &content).unwrap();
+        let p = path.to_str().unwrap();
+        let (sink, mut rx) = test_sink();
+        for activity in [3, 4] {
+            let event = file_event("agent-t", p, activity);
+            assert!(super::super::hash::send_file_event(
+                &sink, event, p, activity
+            ));
+        }
+        let mut next =
+            || serde_json::from_str::<serde_json::Value>(&rx.blocking_recv().unwrap().raw_json);
+        let update = next().unwrap();
+        assert_eq!(update["file"]["sha256"].as_str().map(str::len), Some(64));
+        assert_eq!(update["file"]["tlsh"].as_str().map(str::len), Some(70));
+        assert!(next().unwrap()["file"].get("sha256").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

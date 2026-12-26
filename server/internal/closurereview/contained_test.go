@@ -18,6 +18,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/event"
 	"openxdr/server/ent/schema"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/modelroute"
 	"openxdr/server/internal/triage"
 )
@@ -391,7 +392,7 @@ func TestReopenContainedUsesWindowAndTargetedEntityExists(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := reopenContainedAt(context.Background(), tx, now); err != nil {
+		if err := reopenContainedAt(context.Background(), tx, intel.ApplyStatus, now); err != nil {
 			_ = tx.Rollback()
 			t.Fatal(err)
 		}

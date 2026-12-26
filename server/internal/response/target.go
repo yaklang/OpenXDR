@@ -30,6 +30,7 @@ var TargetKinds = map[string]bool{
 	"disable_account": true, "enable_account": true,
 	"isolate_container": true, "unisolate_container": true,
 	"block_execution": true, "unblock_execution": true,
+	"scan_file": true,
 }
 
 // NormalizeTarget 校验并规范化动作目标。protected 是 server 自己的地址：封锁不能覆盖它们，
@@ -72,9 +73,14 @@ func NormalizeTarget(kind, target string, protected []netip.Addr) (string, error
 			}
 		}
 		return target, nil
-	case "quarantine_file", "restore_file":
+	case "quarantine_file", "restore_file", "scan_file":
 		windows := len(target) > 2 && target[1] == ':' && (target[2] == '\\' || target[2] == '/')
-		if !windows && (!strings.HasPrefix(target, "/") || path.Clean(target) != target) {
+		if windows {
+			// Windows 路径按 / 归一后检查 .. 与规范形态，避免 C:/a/../b 与 C:\a\..\b 绕过
+			if path.Clean(strings.ReplaceAll(target, "\\", "/")) != strings.ReplaceAll(target, "\\", "/") {
+				return "", errors.New("文件路径必须是规范的绝对路径")
+			}
+		} else if !strings.HasPrefix(target, "/") || path.Clean(target) != target {
 			return "", errors.New("文件路径必须是规范的绝对路径")
 		}
 		if len(target) > 4096 || strings.ContainsAny(target, "\x00\n\r") {

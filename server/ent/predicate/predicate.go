@@ -21,6 +21,9 @@ type AISkill func(*sql.Selector)
 // AIUsage is the predicate function for aiusage builders.
 type AIUsage func(*sql.Selector)
 
+// AVRule is the predicate function for avrule builders.
+type AVRule func(*sql.Selector)
+
 // AgentSession is the predicate function for agentsession builders.
 type AgentSession func(*sql.Selector)
 
@@ -137,6 +140,9 @@ type Intel func(*sql.Selector)
 
 // IntelAllow is the predicate function for intelallow builders.
 type IntelAllow func(*sql.Selector)
+
+// IntelConfirmation is the predicate function for intelconfirmation builders.
+type IntelConfirmation func(*sql.Selector)
 
 // Intent is the predicate function for intent builders.
 type Intent func(*sql.Selector)

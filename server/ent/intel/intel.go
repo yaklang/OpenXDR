@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/google/uuid"
 )
 
@@ -33,8 +34,17 @@ const (
 	FieldMatchedCount = "matched_count"
 	// FieldLastMatchedAt holds the string denoting the last_matched_at field in the database.
 	FieldLastMatchedAt = "last_matched_at"
+	// EdgeConfirmations holds the string denoting the confirmations edge name in mutations.
+	EdgeConfirmations = "confirmations"
 	// Table holds the table name of the intel in the database.
 	Table = "intels"
+	// ConfirmationsTable is the table that holds the confirmations relation/edge.
+	ConfirmationsTable = "intel_confirmations"
+	// ConfirmationsInverseTable is the table name for the IntelConfirmation entity.
+	// It exists in this package in order to avoid circular dependency with the "intelconfirmation" package.
+	ConfirmationsInverseTable = "intel_confirmations"
+	// ConfirmationsColumn is the table column denoting the confirmations relation/edge.
+	ConfirmationsColumn = "intel_id"
 )
 
 // Columns holds all SQL columns for intel fields.
@@ -82,6 +92,7 @@ const (
 	KindIP     Kind = "ip"
 	KindDomain Kind = "domain"
 	KindHash   Kind = "hash"
+	KindFuzzy  Kind = "fuzzy"
 )
 
 func (k Kind) String() string {
@@ -91,7 +102,7 @@ func (k Kind) String() string {
 // KindValidator is a validator for the "kind" field enum values. It is called by the builders before save.
 func KindValidator(k Kind) error {
 	switch k {
-	case KindIP, KindDomain, KindHash:
+	case KindIP, KindDomain, KindHash, KindFuzzy:
 		return nil
 	default:
 		return fmt.Errorf("intel: invalid enum value for kind field: %q", k)
@@ -149,4 +160,25 @@ func ByMatchedCount(opts ...sql.OrderTermOption) OrderOption {
 // ByLastMatchedAt orders the results by the last_matched_at field.
 func ByLastMatchedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLastMatchedAt, opts...).ToFunc()
+}
+
+// ByConfirmationsCount orders the results by confirmations count.
+func ByConfirmationsCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newConfirmationsStep(), opts...)
+	}
+}
+
+// ByConfirmations orders the results by confirmations terms.
+func ByConfirmations(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newConfirmationsStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
+func newConfirmationsStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(ConfirmationsInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.O2M, false, ConfirmationsTable, ConfirmationsColumn),
+	)
 }

@@ -2,7 +2,9 @@ package ingest
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -150,9 +152,16 @@ func (p *Processor) ProcessBatch(ctx context.Context, events []Envelope) (err er
 		if err != nil {
 			return err
 		}
+		skipDetection := false
+		if e.Source == "av" {
+			envelopes, external, skipDetection, err = avHit(ctx, tx, e)
+			if err != nil {
+				return err
+			}
+		}
 		results[i].duplicate = true
 		for _, item := range envelopes {
-			stored, n, skipped, err := p.store(ctx, tx, item, snapshot, external, &results[i].omittedIntel)
+			stored, n, skipped, err := p.store(ctx, tx, item, snapshot, external, &results[i].omittedIntel, skipDetection)
 			if err != nil {
 				return err
 			}
@@ -213,7 +222,7 @@ func (p *Processor) prepareEvents(ctx context.Context, tx *sql.Tx, e Envelope, b
 }
 
 // store 在调用方事务内落一条事件并产出告警；事件已存在（重传）时返回 stored=false。
-func (p *Processor) store(ctx context.Context, tx *sql.Tx, e Envelope, snapshot *temporal.Snapshot, external *intel.Hit, omittedIntel *int) (stored bool, alerts int, temporalSkipped []string, err error) {
+func (p *Processor) store(ctx context.Context, tx *sql.Tx, e Envelope, snapshot *temporal.Snapshot, external *intel.Hit, omittedIntel *int, skipDetection bool) (stored bool, alerts int, temporalSkipped []string, err error) {
 	// 同一身份的认证写入先串行，避免并发失败和成功都看不到对方未提交的事件。
 	if authEntity(e) {
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`,
@@ -292,6 +301,9 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 	}
 	delete(raw, "unmapped")
 	sigma.WithActor(raw, e.Username)
+	if skipDetection {
+		return true, 0, nil, nil
+	}
 	var baseHits []*sigma.Rule
 	if snapshot != nil {
 		baseHits = snapshot.EvaluateBase(e.ClassUID, e.AssetOS, raw)
@@ -482,6 +494,9 @@ WHERE a.id=$1 AND i.id=a.incident_id AND (
 	var integration, group *uuid.UUID
 	if e.Connector != nil {
 		integration, group = &e.Connector.IntegrationID, &e.Connector.GroupID
+	} else if e.AV != nil {
+		// AV 结论由集成提交：告警记下集成与组，按第三方证据只提出处置、不自动执行
+		integration, group = &e.AV.IntegrationID, &e.AV.GroupID
 	}
 	alertID = uuid.Must(uuid.NewV7())
 	if _, err := tx.ExecContext(ctx, `INSERT INTO alerts
@@ -518,7 +533,20 @@ func nullString(v string) any {
 	return v
 }
 
+// maxFingerprint 去重表以指纹为主键，PostgreSQL 单个索引项上限约 2700 字节；文件路径最长 4096 字节，
+// 直接当主键会让整个落库事务失败，事件反复重投也过不去。超长的保留开头便于排查，其余取摘要
+const maxFingerprint = 1024
+
 func alertFingerprint(e Envelope, hit intel.Hit, from origin) string {
+	fingerprint := rawFingerprint(e, hit, from)
+	if len(fingerprint) <= maxFingerprint {
+		return fingerprint
+	}
+	sum := sha256.Sum256([]byte(fingerprint))
+	return strings.ToValidUTF8(fingerprint[:maxFingerprint/2], "") + "|sha256:" + hex.EncodeToString(sum[:])
+}
+
+func rawFingerprint(e Envelope, hit intel.Hit, from origin) string {
 	fingerprint := hit.RuleID + "|" + e.PartitionKey
 	if e.Connector != nil {
 		fingerprint += "|connector:" + e.Connector.IntegrationID.String()

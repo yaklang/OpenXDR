@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+### 升级前请注意
+
+- **确认风险会写入长期 IOC，误报/重开/授权会撤销**：人工（单个、批量）或外部工单回写按 `closed` 结案时，平台把该事件告警里顶层 `file`（`file.path` / `file.sha256` / `file.tlsh`）写入 `intels`（`source=confirmed`，默认有效期 `INTEL_CONFIRM_TTL_DAYS=90` 天），只认 1001 Create/Update 事件或 `av.verdict=malicious` 的 AV 事件，并排除 `/usr/`、`/bin/`、`/etc/`、`C:/Windows/` 等系统与包管理器路径，以及 `.bashrc`、`authorized_keys` 等各主机内容相同的用户配置（`process.file.*` 不采信）；资产退役、尝试验证与已遏制等自动结案不写入；AI 研判结论为 `malicious` 时默认不再自动写入（`INTEL_CONFIRM_AI_ENABLED` 默认 `false`，打开后同样只认顶层 `file` 与上述条件）。确认 IOC 命中只提出处置、不自动执行；改判 `false_positive`（人工、批量、外部回写、独立复核/噪声结案、抑制回头结案）、`open`（重开、静默成功登录重开、已遏制事件新证据重开）或 `authorized`（运维会话结案）撤销对应确认，AI 判 `benign` 同样撤销，无其它确认的 `confirmed` IOC 一并删除；`manual` / `feed` 来源不被覆盖。幂等重跑不重复落审计。新增 3 项运行参数：`INTEL_CONFIRM_TTL_DAYS`（90）、`INTEL_CONFIRM_AI_ENABLED`（false）、`FUZZY_MATCH_THRESHOLD`（30），运行参数总数 65 项。
+- **AV 接入需要新 scope 与恰好一个组**：`av:write` 集成恰好授权一个组，扫描节点经 `POST /api/integration/v1/av/events` 写入（单条 ≤256 KiB）、经 `GET /api/integration/v1/av/rules` 拉取启用规则。新增 `av_rules`、`intel_confirmations` 表与 `intels.kind` / `intel_allows.kind` 的 `fuzzy` 枚举，启动自动建表。集中扫描节点 `deploy/av/` 是独立可选编排（不并入安装编排），`OPENXDR_TOKEN` 与 `AV_KEY` 放 `.env`、不要提交仓库。
+
+### 新增
+
+- **文件检测与 AV 接入**：新增 `POST /api/integration/v1/av/events`（`av:write`，ClamAV / YARA 扫描结论，单条 ≤256 KiB，202 表示队列已接收）与 `GET /api/integration/v1/av/rules`（只下发启用规则，启用规则总内容 ≤4 MiB，超出 503）；非 clean 结论产出 `av:<engine>:<signature>` 告警（4 / 3 级），告警带 `integration_id` 与 `group_id`，按第三方证据只提出隔离文件（由人批准，不自动执行），clean 只落事件且跳过 Sigma/情报检测；`class_uid=2004`、`source=av`，组内主机名优先、IP 其次匹配资产。控制台新增「检测配置 → AV 规则」（`/av-rules`，admin）维护 ClamAV / YARA 规则，`GET/POST/PUT/DELETE /api/av/rules` 与审计 `av_rule_created/updated/deleted`。详见[文件检测与 AV](documentation/03-detection/av.md)。
+- **集中 AV 扫描节点**：`server/cmd/avscanner` + `deploy/av/` 独立 Docker 编排（ClamAV + YARA + 适配器，默认 `127.0.0.1:8095`），轮询平台规则、可选拉取上游 YARA（平台与上游规则写前均校验，坏规则不影响已在用的规则与官方库），`POST /scan` 流式算哈希、并发受 `AV_MAX_CONCURRENT_SCANS`（默认 2）限制、扫描并上报平台（`eventId` 含结论、签名摘要与时间戳），不保存样本；扫描器出错、文件中途变化、超过 ClamAV 上限或平台规则没有全部生效时结论为 `unknown`、不上报，不冒充干净；多节点部署须先升级全部 server 再启用；`GET /healthz` 报告引擎、`syncError` 与同步状态。一键命令 `docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d --build`。详见[deploy/av/README.md](deploy/av/README.md)。
+- **TLSH 模糊哈希、确认 IOC 与白名单**：agent 文件活动事件（1001 的 Create/Update，≤32 MiB）附 `file.sha256` 与 `file.tlsh`，在单独线程里计算，不拖慢文件监控；`intels` 与 `intel_allows` 新增 `kind=fuzzy`（70 位十六进制 TLSH，可带 `T1` 前缀），`POST /api/intel` 与批量导入自动识别 70 位 TLSH 并归一，按 TLSH 距离 ≤ `FUZZY_MATCH_THRESHOLD`（默认 30）命中 `intel:fuzzy:<tlsh>`；情报白名单支持精确哈希（32/40/64 位十六进制）与 TLSH 模糊哈希；模糊命中只告警（`intel:fuzzy:<tlsh>`，级别 4），不进自主响应快路径、不自动结束进程或隔离文件。详见[文件检测与 AV](documentation/03-detection/av.md)。
+- **本机文件扫描 `scan_file`**：新增指令（`POST /api/commands`，`kind:"scan_file"`，`target` 为文件绝对路径），agent 计算 SHA-256 / TLSH，本机配置了 `clamdscan` / `yara` 时执行扫描，stdout 返回 JSON 报告；扫描器出错或文件中途变化时结论为 `unknown`；与 `exec` 一样并发执行，不挡住隔离等指令；只读、不改文件、不自动写 IOC；控制台事件处置面板可下发。详见[文件检测与 AV](documentation/03-detection/av.md#3-本机文件扫描-scan_file)。
+- **VirusTotal 文件报告查询**：`POST /api/intel/vt/lookup`（analyst）按哈希查询文件报告，返回统计、TLSH 与前 10 个恶意/可疑引擎（`engines[].verdict` / `result`）；同一哈希跨节点串行、缓存 48 小时、额度共用 `VT_PER_MINUTE` / `VT_PER_DAY`，404 视为未收录；结果不自动写 IOC，控制台「加入 IOC 库」仅 admin 可点；审计 `intel.vt_file.lookup` / `_failed`。详见[文件检测与 AV](documentation/03-detection/av.md#9-virustotal-文件报告查询)。
+
+### 修复
+
+- **超长文件路径的告警不再写不进库**：去重指纹含完整路径，超过约 2700 字节时数据库拒收，整条事件反复重投也落不了库。指纹超过 1024 字节时改为保留开头加摘要，去重效果不变。
+
 ## [0.8.0] - 2026-12-25
 
 ### 升级前请注意

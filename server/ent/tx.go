@@ -4,6 +4,8 @@ package ent
 
 import (
 	"context"
+	stdsql "database/sql"
+	"fmt"
 	"sync"
 
 	"entgo.io/ent/dialect"
@@ -22,6 +24,8 @@ type Tx struct {
 	AISkill *AISkillClient
 	// AIUsage is the client for interacting with the AIUsage builders.
 	AIUsage *AIUsageClient
+	// AVRule is the client for interacting with the AVRule builders.
+	AVRule *AVRuleClient
 	// AgentSession is the client for interacting with the AgentSession builders.
 	AgentSession *AgentSessionClient
 	// Alert is the client for interacting with the Alert builders.
@@ -100,6 +104,8 @@ type Tx struct {
 	Intel *IntelClient
 	// IntelAllow is the client for interacting with the IntelAllow builders.
 	IntelAllow *IntelAllowClient
+	// IntelConfirmation is the client for interacting with the IntelConfirmation builders.
+	IntelConfirmation *IntelConfirmationClient
 	// Intent is the client for interacting with the Intent builders.
 	Intent *IntentClient
 	// Memory is the client for interacting with the Memory builders.
@@ -282,6 +288,7 @@ func (tx *Tx) init() {
 	tx.AISessionBinding = NewAISessionBindingClient(tx.config)
 	tx.AISkill = NewAISkillClient(tx.config)
 	tx.AIUsage = NewAIUsageClient(tx.config)
+	tx.AVRule = NewAVRuleClient(tx.config)
 	tx.AgentSession = NewAgentSessionClient(tx.config)
 	tx.Alert = NewAlertClient(tx.config)
 	tx.Approval = NewApprovalClient(tx.config)
@@ -321,6 +328,7 @@ func (tx *Tx) init() {
 	tx.IntegrationToken = NewIntegrationTokenClient(tx.config)
 	tx.Intel = NewIntelClient(tx.config)
 	tx.IntelAllow = NewIntelAllowClient(tx.config)
+	tx.IntelConfirmation = NewIntelConfirmationClient(tx.config)
 	tx.Intent = NewIntentClient(tx.config)
 	tx.Memory = NewMemoryClient(tx.config)
 	tx.ProcessBaseline = NewProcessBaselineClient(tx.config)
@@ -406,3 +414,27 @@ func (tx *txDriver) Query(ctx context.Context, query string, args, v any) error 
 }
 
 var _ dialect.Driver = (*txDriver)(nil)
+
+// ExecContext allows calling the underlying ExecContext method of the transaction if it is supported by it.
+// See, database/sql#Tx.ExecContext for more information.
+func (tx *txDriver) ExecContext(ctx context.Context, query string, args ...any) (stdsql.Result, error) {
+	ex, ok := tx.tx.(interface {
+		ExecContext(context.Context, string, ...any) (stdsql.Result, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("Tx.ExecContext is not supported")
+	}
+	return ex.ExecContext(ctx, query, args...)
+}
+
+// QueryContext allows calling the underlying QueryContext method of the transaction if it is supported by it.
+// See, database/sql#Tx.QueryContext for more information.
+func (tx *txDriver) QueryContext(ctx context.Context, query string, args ...any) (*stdsql.Rows, error) {
+	q, ok := tx.tx.(interface {
+		QueryContext(context.Context, string, ...any) (*stdsql.Rows, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("Tx.QueryContext is not supported")
+	}
+	return q.QueryContext(ctx, query, args...)
+}

@@ -68,6 +68,18 @@ func (f AIUsageFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, err
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AIUsageMutation", m)
 }
 
+// The AVRuleFunc type is an adapter to allow the use of ordinary
+// function as AVRule mutator.
+type AVRuleFunc func(context.Context, *ent.AVRuleMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f AVRuleFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.AVRuleMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AVRuleMutation", m)
+}
+
 // The AgentSessionFunc type is an adapter to allow the use of ordinary
 // function as AgentSession mutator.
 type AgentSessionFunc func(context.Context, *ent.AgentSessionMutation) (ent.Value, error)
@@ -534,6 +546,18 @@ func (f IntelAllowFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, 
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.IntelAllowMutation", m)
+}
+
+// The IntelConfirmationFunc type is an adapter to allow the use of ordinary
+// function as IntelConfirmation mutator.
+type IntelConfirmationFunc func(context.Context, *ent.IntelConfirmationMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f IntelConfirmationFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.IntelConfirmationMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.IntelConfirmationMutation", m)
 }
 
 // The IntentFunc type is an adapter to allow the use of ordinary

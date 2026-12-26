@@ -17,6 +17,7 @@ const TARGETED: { kind: string; placeholder: MsgKey; hint: MsgKey }[] = [
   { kind: 'enable_account', placeholder: 'targetAccount', hint: 'actionAccountHint' },
   { kind: 'block_execution', placeholder: 'targetFile', hint: 'actionBlockExecHint' },
   { kind: 'unblock_execution', placeholder: 'targetFile', hint: 'actionBlockExecHint' },
+  { kind: 'scan_file', placeholder: 'targetFile', hint: 'scanFileHint' },
 ]
 
 // 响应处置：每个动作都在主机上真实生效，下发前必须二次确认，避免手滑隔离生产主机
@@ -50,7 +51,7 @@ export function ResponsePanel({ incidentId, assetId, canAct }: { incidentId: str
         client.invalidateQueries({ queryKey: ['commands', incidentId] })
       }
     }
-    const title = target ? t('confirmTargeted', { kind: commandKind(kind, t), target }) : t('confirmLive', { kind: commandKind(kind, t) })
+    const title = kind === 'scan_file' && target ? t('scanFileConfirm', { target }) : target ? t('confirmTargeted', { kind: commandKind(kind, t), target }) : t('confirmLive', { kind: commandKind(kind, t) })
     modal.confirm({ title, okButtonProps: { danger: true }, onOk: go })
   }
 

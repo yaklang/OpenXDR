@@ -17,9 +17,9 @@ import (
 // 只由平台写入，模型输出里的同名字段一律丢弃；没有这个字段的旧结论按没有处理
 const externalField = "external_evidence"
 
-// brief 事件交给模型的唯一出口：上下文与各查询工具都经过这里，连接器事件在这里记下
+// brief 事件交给模型的唯一出口：上下文与各查询工具都经过这里，连接器与 AV 集成事件在这里记下
 func (e *Engine) brief(ev *ent.Event, limit int) eventBrief {
-	e.noteExternal(ev.Source == connector.Source)
+	e.noteExternal(ev.Source == connector.Source || ev.Source == "av")
 	return briefLimit(ev, limit)
 }
 

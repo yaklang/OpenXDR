@@ -222,7 +222,7 @@ func (e *Engine) briefs(ctx context.Context, c *ent.Containment, asset uuid.UUID
 }
 
 // harmless 这条告警已经判定无害，不能当作攻击仍在继续的迹象：所在事件按误报结案，或最近一次研判覆盖了它并判为良性。
-// 研判会被诱导，所以严重级告警不认 AI 的良性结论，看过第三方连接器内容得出的良性也不认；触发这条处置的信号规则两种都不排除。
+// 研判会被诱导，所以严重级告警不认 AI 的良性结论，看过第三方连接器或 AV 集成内容得出的良性也不认；触发这条处置的信号规则两种都不排除。
 // 按已关闭结案的不算无害：已遏制的真实攻击也是这样结案的
 func harmless(a *ent.Alert, signal string) bool {
 	inc := a.Edges.Incident

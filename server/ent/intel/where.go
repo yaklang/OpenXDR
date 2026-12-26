@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/google/uuid"
 )
 
@@ -538,6 +539,29 @@ func LastMatchedAtIsNil() predicate.Intel {
 // LastMatchedAtNotNil applies the NotNil predicate on the "last_matched_at" field.
 func LastMatchedAtNotNil() predicate.Intel {
 	return predicate.Intel(sql.FieldNotNull(FieldLastMatchedAt))
+}
+
+// HasConfirmations applies the HasEdge predicate on the "confirmations" edge.
+func HasConfirmations() predicate.Intel {
+	return predicate.Intel(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, ConfirmationsTable, ConfirmationsColumn),
+		)
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasConfirmationsWith applies the HasEdge predicate on the "confirmations" edge with a given conditions (other predicates).
+func HasConfirmationsWith(preds ...predicate.IntelConfirmation) predicate.Intel {
+	return predicate.Intel(func(s *sql.Selector) {
+		step := newConfirmationsStep()
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
 }
 
 // And groups predicates with the AND operator between them.

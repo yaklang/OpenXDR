@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/sigma"
 )
 
@@ -65,7 +66,7 @@ func TestContainedIgnoresConnectorActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := ReopenContained(f.ctx, tx); err != nil {
+	if err := ReopenContained(f.ctx, tx, intel.ApplyStatus); err != nil {
 		t.Fatal(err)
 	}
 	if s := tx.Incident.GetX(f.ctx, f.inc.ID).Status; s != "closed" {

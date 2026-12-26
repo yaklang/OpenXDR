@@ -21,8 +21,8 @@ func (IntelAllow) Fields() []ent.Field {
 		field.UUID("id", uuid.UUID{}).Default(newV7),
 		field.Time("created_at").Default(time.Now),
 		field.String("created_by").Default(""),
-		// ip 的 value 是网段（单个地址存成 /32、/128）；domain 连同子域一起放行
-		field.Enum("kind").Values("ip", "domain"),
+		// ip 的 value 是网段（单个地址存成 /32、/128）；domain 连同子域一起放行；hash 精确哈希；fuzzy 为 TLSH 模糊哈希（按相似度放行）
+		field.Enum("kind").Values("ip", "domain", "hash", "fuzzy"),
 		field.String("value"),
 		field.Text("reason"),
 		field.Time("expires_at").Optional().Nillable(),

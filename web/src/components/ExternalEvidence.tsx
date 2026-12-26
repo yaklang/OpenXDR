@@ -4,7 +4,7 @@ import { useI18n } from '../i18n'
 
 const nameOf = (ref: IntegrationRef) => ref.name || ref.id.slice(-8)
 
-// 告警由第三方连接器提交，不是平台自己看到的
+// 告警由第三方连接器或 AV 扫描集成提交，不是平台自己看到的
 export function IntegrationTag({ value }: { value?: IntegrationRef }) {
   const { t } = useI18n()
   if (!value) return null

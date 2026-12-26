@@ -379,6 +379,9 @@ var Kinds = map[string]pb.CommandKind{
 	"block_execution":   pb.CommandKind_BLOCK_EXECUTION,
 	"unblock_execution": pb.CommandKind_UNBLOCK_EXECUTION,
 
+	// 扫描单个文件（agent 调本地 AV 引擎，回执 stdout 为扫描结论 JSON）
+	"scan_file": pb.CommandKind_SCAN_FILE,
+
 	// 只经资产卸载接口下发（POST /api/assets/{id}/uninstall），通用指令接口拒绝
 	"uninstall_agent": pb.CommandKind_UNINSTALL_AGENT,
 }
@@ -524,7 +527,7 @@ func (h *Hub) Complete(ctx context.Context, agentID uuid.UUID, res *pb.CommandRe
 		}
 		upd.SetCompletedAt(completedAt)
 	}
-	if cmd.Kind == "exec" && status != "unknown" {
+	if (cmd.Kind == "exec" || cmd.Kind == "scan_file") && status != "unknown" {
 		upd.SetExitCode(res.ExitCode).SetStdout(storable(res.Stdout)).SetStderr(storable(res.Stderr)).SetTruncated(res.Truncated)
 	}
 	changed, err := upd.Save(ctx)

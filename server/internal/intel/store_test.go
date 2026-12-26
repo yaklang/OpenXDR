@@ -2,9 +2,11 @@ package intel
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/glaslos/tlsh"
 	"github.com/google/uuid"
 
 	"openxdr/server/internal/sigma"
@@ -44,6 +46,8 @@ func TestMatchIPAndDomainAndHash(t *testing.T) {
 		}
 	}
 }
+
+const tlshBase = fuzzyBase
 
 const sha256of = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
@@ -197,5 +201,124 @@ func TestParseAllow(t *testing.T) {
 		if _, _, err := ParseAllow(bad); err == nil {
 			t.Errorf("ParseAllow(%q) 应拒绝", bad)
 		}
+	}
+}
+
+const (
+	fuzzyBase  = "85612457711447441447344c33ccdc7fdfdcc73011110011107051034404110dcccdc0"
+	fuzzyNear  = "4a611257712447441447384c33ccdc7fdfdcc73011110011107051034414110dcccdc0" // 与 fuzzyBase 差 17
+	fuzzyNear2 = "22612457711447d41447344c73ccdc7fdfdcc77011110011107051034444110dccddc0" // 差 8
+	fuzzyFar   = "64e0000cb033cc08c000003000abc0c832333c0cc23083330c000cff80000c2030000c" // 差 452
+)
+
+func fuzzyStore(keys map[string]entry, fuzzy map[string]entry, threshold int) *Store {
+	s := storeWith(keys)
+	s.allowHashes = map[string]entry{}
+	for v, en := range fuzzy {
+		h, _ := tlsh.ParseStringToTlsh(v)
+		s.fuzzy = append(s.fuzzy, fuzzyEntry{value: v, hash: h, entry: en})
+	}
+	s.FuzzyThreshold = func() int { return threshold }
+	return s
+}
+
+func TestMatchFuzzy(t *testing.T) {
+	ioc := e(4, nil)
+	s := fuzzyStore(map[string]entry{}, map[string]entry{fuzzyBase: ioc}, 30)
+	hits := s.Match(map[string]any{"file": map[string]any{"tlsh": "T1" + strings.ToUpper(fuzzyNear)}}, time.Now())
+	if len(hits) != 1 || hits[0].RuleID != "intel:fuzzy:"+fuzzyBase || hits[0].Severity != 4 {
+		t.Fatalf("相似 TLSH 应命中（带 T1 前缀大写也要归一）: %v", hits)
+	}
+	if s.counters[ioc.id] == nil || s.counters[ioc.id].hits != 1 {
+		t.Fatal("模糊命中应计数")
+	}
+	// 同一事件同一 IOC 只报一次（文件与进程各带一次）
+	hits = s.Match(map[string]any{
+		"file":    map[string]any{"tlsh": fuzzyNear},
+		"process": map[string]any{"file": map[string]any{"tlsh": fuzzyNear2}},
+	}, time.Now())
+	if len(hits) != 1 {
+		t.Fatalf("同一事件同一 IOC 应只报一次: %v", hits)
+	}
+	// 阈值边界：差 17，阈值 16 不命中，17 命中
+	if hits := fuzzyStore(map[string]entry{}, map[string]entry{fuzzyBase: e(4, nil)}, 16).
+		Match(map[string]any{"file": map[string]any{"tlsh": fuzzyNear}}, time.Now()); len(hits) != 0 {
+		t.Fatalf("超过阈值不应命中: %v", hits)
+	}
+	if hits := fuzzyStore(map[string]entry{}, map[string]entry{fuzzyBase: e(4, nil)}, 17).
+		Match(map[string]any{"file": map[string]any{"tlsh": fuzzyNear}}, time.Now()); len(hits) != 1 {
+		t.Fatalf("阈值边界应命中: %v", hits)
+	}
+	// 不相似不命中
+	if hits := fuzzyStore(map[string]entry{}, map[string]entry{fuzzyBase: e(4, nil)}, 30).
+		Match(map[string]any{"file": map[string]any{"tlsh": fuzzyFar}}, time.Now()); len(hits) != 0 {
+		t.Fatalf("不相似不应命中: %v", hits)
+	}
+	// 过期不命中
+	past := time.Now().Add(-time.Hour)
+	if hits := fuzzyStore(map[string]entry{}, map[string]entry{fuzzyBase: e(4, &past)}, 30).
+		Match(map[string]any{"file": map[string]any{"tlsh": fuzzyNear}}, time.Now()); len(hits) != 0 {
+		t.Fatalf("过期 fuzzy IOC 不应命中: %v", hits)
+	}
+	// 白名单放行：不出告警但计白名单命中
+	allow := e(0, nil)
+	s = fuzzyStore(map[string]entry{}, map[string]entry{fuzzyBase: e(4, nil)}, 30)
+	h, _ := tlsh.ParseStringToTlsh(fuzzyNear2)
+	s.allowFuzzy = []fuzzyAllow{{hash: h, entry: allow}}
+	if hits := s.Match(map[string]any{"file": map[string]any{"tlsh": fuzzyNear}}, time.Now()); len(hits) != 0 {
+		t.Fatalf("白名单内 fuzzy 应放行: %v", hits)
+	}
+	if s.allowCounters[allow.id] == nil || s.allowCounters[allow.id].hits != 1 {
+		t.Fatal("放行的 fuzzy 应计白名单命中")
+	}
+	// 文件与进程两处都放行，同一事件只计一次
+	s.Match(map[string]any{
+		"file":    map[string]any{"tlsh": fuzzyNear},
+		"process": map[string]any{"file": map[string]any{"tlsh": fuzzyNear2}},
+	}, time.Now())
+	if got := s.allowCounters[allow.id].hits; got != 2 {
+		t.Fatalf("同一事件白名单命中只应计一次，累计 %d", got)
+	}
+	// 白名单到期不再放行
+	allow.expires = &past
+	s.allowFuzzy[0].entry = allow
+	if hits := s.Match(map[string]any{"file": map[string]any{"tlsh": fuzzyNear}}, time.Now()); len(hits) != 1 {
+		t.Fatalf("过期白名单不应放行: %v", hits)
+	}
+	// 白名单里有但没撞上 IOC 的值不计数
+	before := s.allowCounters[allow.id].hits
+	s.Match(map[string]any{"file": map[string]any{"tlsh": fuzzyFar}}, time.Now())
+	if s.allowCounters[allow.id].hits != before {
+		t.Fatal("没撞上 IOC 的不应计入白名单命中")
+	}
+}
+
+func TestMatchHashAllowlist(t *testing.T) {
+	s := storeWith(map[string]entry{"hash:" + sha256of: e(5, nil)})
+	allow := e(0, nil)
+	s.allowHashes = map[string]entry{sha256of: allow}
+	if hits := s.Match(map[string]any{"file": map[string]any{"sha256": sha256of}}, time.Now()); len(hits) != 0 {
+		t.Fatalf("精确哈希白名单应放行: %v", hits)
+	}
+	if s.allowCounters[allow.id] == nil || s.allowCounters[allow.id].hits != 1 {
+		t.Fatal("放行的哈希应计白名单命中")
+	}
+}
+
+func TestParseAllowHashAndFuzzy(t *testing.T) {
+	for _, c := range []struct{ in, kind, value string }{
+		{strings.Repeat("A", 32), "hash", strings.Repeat("a", 32)},
+		{strings.Repeat("B", 40), "hash", strings.Repeat("b", 40)},
+		{strings.Repeat("C", 64), "hash", strings.Repeat("c", 64)},
+		{tlshBase, "fuzzy", tlshBase},
+		{"T1" + strings.ToUpper(tlshBase), "fuzzy", tlshBase},
+	} {
+		kind, value, err := ParseAllow(c.in)
+		if err != nil || kind != c.kind || value != c.value {
+			t.Errorf("ParseAllow(%q) = %s %s %v，期望 %s %s", c.in, kind, value, err, c.kind, c.value)
+		}
+	}
+	if _, _, err := ParseAllow(strings.Repeat("z", 64)); err == nil || !strings.Contains(err.Error(), "文件哈希") {
+		t.Errorf("错误文案应包含新类型: %v", err)
 	}
 }

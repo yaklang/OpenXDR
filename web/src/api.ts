@@ -42,7 +42,7 @@ export interface Verdict {
   actions?: string[]
   error?: string
   raw?: string
-  // 平台标记：得出结论时模型看过第三方连接器提交的内容
+  // 平台标记：得出结论时模型看过第三方连接器或 AV 扫描集成提交的内容
   external_evidence?: boolean
 }
 
@@ -132,7 +132,7 @@ export interface AlertRow {
   automation?: AutomationRef
   // 来自容器健康检查（同上，只有高危例外）
   healthcheck?: boolean
-  // 由第三方连接器提交，内容未经平台核实
+  // 由第三方连接器或 AV 扫描集成提交，内容未经平台核实
   integration?: IntegrationRef
   assetId?: string
   hostname?: string
@@ -1490,7 +1490,7 @@ export const backtestRule = async (id: string, hours = 24): Promise<BacktestResu
 export interface IntelRow {
   id: string
   createdAt: string
-  kind: 'ip' | 'domain' | 'hash'
+  kind: 'ip' | 'domain' | 'hash' | 'fuzzy'
   value: string
   source: string
   severity: number
@@ -1554,6 +1554,12 @@ export async function importIntel(body: {
   return r.json()
 }
 
+// 单条情报写入：kind 可为 ip / domain / hash / fuzzy；已存在返回 409
+export async function addIntel(body: { kind: 'ip' | 'domain' | 'hash' | 'fuzzy'; value: string; source?: string; severity?: number; note?: string; expiresInDays?: number }): Promise<IntelRow> {
+  const r = await send('POST', '/api/intel', body)
+  return r.json()
+}
+
 // 自定义与导入情报按来源分组的条数（以库为准，不含订阅）
 export const fetchIntelSources = () => get<{ source: string; count: number }[]>('/api/intel/sources')
 
@@ -1571,7 +1577,7 @@ export interface IntelAllowRow {
   id: string
   createdAt: string
   createdBy: string
-  kind: 'ip' | 'domain'
+  kind: 'ip' | 'domain' | 'hash' | 'fuzzy'
   value: string
   reason: string
   expiresAt: string | null
@@ -2630,6 +2636,67 @@ export interface ThreatBookResult {
 }
 export const lookupThreatBook = async (ip: string): Promise<ThreatBookResult> =>
   (await send('POST', '/api/intel/threatbook/lookup', { ip })).json()
+
+// VirusTotal 文件查询：按哈希查，不自动写 IOC；404 表示未找到（found=false），503 未配置 Key，429 额度用尽
+export interface VTEngine {
+  engine: string
+  verdict: string
+  result: string | null
+}
+export interface VTFileResult {
+  provider: 'virustotal'
+  hash: string
+  found: boolean
+  queriedAt: string
+  expiresAt: string
+  cached: boolean
+  stats: { malicious: number; suspicious: number; undetected: number; harmless: number }
+  name?: string | null
+  type?: string | null
+  size?: number | null
+  tlsh?: string | null
+  engines?: VTEngine[]
+}
+export async function lookupVTFile(hash: string): Promise<VTFileResult> {
+  const r = await post('/api/intel/vt/lookup', { hash })
+  if (r.status === 404) {
+    const body = await r.json().catch(() => null) as Partial<VTFileResult> | null
+    return {
+      provider: 'virustotal', hash, found: false,
+      queriedAt: body?.queriedAt ?? new Date().toISOString(), expiresAt: body?.expiresAt ?? new Date().toISOString(),
+      cached: !!body?.cached,
+      stats: body?.stats ?? { malicious: 0, suspicious: 0, undetected: 0, harmless: 0 },
+      engines: body?.engines ?? [],
+    }
+  }
+  if (!r.ok) await fail(r)
+  return r.json()
+}
+
+// AV 规则：ClamAV / YARA 自定义规则，扫描节点按版本轮询拉取
+export interface AVRuleRow {
+  id: string
+  engine: 'clamav' | 'yara'
+  name: string
+  version: number
+  sha256: string
+  content: string
+  enabled: boolean
+  updatedBy: string | null
+  createdAt: string
+  updatedAt: string
+}
+export async function fetchAVRules(): Promise<AVRuleRow[]> {
+  const data = await get<AVRuleRow[] | { rules: AVRuleRow[] }>('/api/av/rules')
+  return Array.isArray(data) ? data : data.rules ?? []
+}
+export const createAVRule = async (body: { engine: 'clamav' | 'yara'; name: string; content: string }): Promise<AVRuleRow> =>
+  (await send('POST', '/api/av/rules', body)).json()
+export const updateAVRule = async (id: string, body: { content?: string; enabled?: boolean }): Promise<AVRuleRow> =>
+  (await send('PUT', `/api/av/rules/${encodeURIComponent(id)}`, body)).json()
+export const deleteAVRule = async (id: string): Promise<void> => {
+  await send('DELETE', `/api/av/rules/${encodeURIComponent(id)}`)
+}
 
 export interface ChangeSourceRow {
   id: string

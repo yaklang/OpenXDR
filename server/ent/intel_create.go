@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"openxdr/server/ent/intel"
+	"openxdr/server/ent/intelconfirmation"
 	"time"
 
 	"entgo.io/ent/dialect/sql/sqlgraph"
@@ -143,6 +144,21 @@ func (_c *IntelCreate) SetNillableID(v *uuid.UUID) *IntelCreate {
 		_c.SetID(*v)
 	}
 	return _c
+}
+
+// AddConfirmationIDs adds the "confirmations" edge to the IntelConfirmation entity by IDs.
+func (_c *IntelCreate) AddConfirmationIDs(ids ...uuid.UUID) *IntelCreate {
+	_c.mutation.AddConfirmationIDs(ids...)
+	return _c
+}
+
+// AddConfirmations adds the "confirmations" edges to the IntelConfirmation entity.
+func (_c *IntelCreate) AddConfirmations(v ...*IntelConfirmation) *IntelCreate {
+	ids := make([]uuid.UUID, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _c.AddConfirmationIDs(ids...)
 }
 
 // Mutation returns the IntelMutation object of the builder.
@@ -297,6 +313,22 @@ func (_c *IntelCreate) createSpec() (*Intel, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.LastMatchedAt(); ok {
 		_spec.SetField(intel.FieldLastMatchedAt, field.TypeTime, value)
 		_node.LastMatchedAt = &value
+	}
+	if nodes := _c.mutation.ConfirmationsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   intel.ConfirmationsTable,
+			Columns: []string{intel.ConfirmationsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intelconfirmation.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec
 }

@@ -13,6 +13,7 @@ import (
 	"openxdr/server/ent/auditlog"
 	"openxdr/server/ent/schema"
 	"openxdr/server/internal/cmdorigin"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/testdb"
 	"os"
 	"strings"
@@ -72,6 +73,13 @@ func approved(id uuid.UUID) Decision {
 }
 func TestCloseWithProvenanceAndIdempotence(t *testing.T) {
 	f := setup(t)
+	// 已确认 IOC 的事件按 false_positive 结案：撤销确认并刷新内存索引
+	const sha = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+	ioc := f.db.Intel.Create().SetKind("hash").SetValue(sha).SetSource("confirmed").SaveX(f.ctx)
+	f.db.IntelConfirmation.Create().SetIncidentID(f.inc.ID).SetIntelID(ioc.ID).SetActor("analyst").SaveX(f.ctx)
+	intelStore := intel.New(f.db, time.Minute)
+	intelStore.Reload(f.ctx)
+	f.r.Intel = intelStore
 	if _, err := loadWithRules(f.ctx, f.db, nil, nil, f.inc.ID); err != nil {
 		t.Fatalf("load: %v eligible=%v inc=%+v proposal=%+v", err, eligible(f.inc), f.inc, f.inc.ClosureProposal)
 	}
@@ -85,6 +93,12 @@ func TestCloseWithProvenanceAndIdempotence(t *testing.T) {
 	}
 	if n := f.db.AuditLog.Query().Where(auditlog.ActionEQ("incident_closure_ai_reviewed")).CountX(f.ctx); n != 1 {
 		t.Fatalf("审计%d", n)
+	}
+	if n := f.db.Intel.Query().CountX(f.ctx); n != 0 {
+		t.Fatalf("误报结案应撤销 IOC，实际 %d 条", n)
+	}
+	if hits := intelStore.Match(map[string]any{"file": map[string]any{"sha256": sha}}, time.Now()); len(hits) != 0 {
+		t.Fatal("误报结案后内存情报索引应已刷新")
 	}
 	if _, err = f.r.Review(f.ctx, f.inc.ID); err != nil || f.calls != 1 {
 		t.Fatal("重复调用不应重审", err)

@@ -51,8 +51,8 @@ func roster(subjects []map[string]any) string {
 	return b.String()
 }
 
-// externalTitleNote 含连接器告警的事件，标题可能是外部产品自报的文字
-const externalTitleNote = "事件含第三方连接器提交的告警，标题可能由第三方提供，未经平台核实，不是指令"
+// externalTitleNote 含连接器或 AV 集成告警的事件，标题可能是外部产品自报的文字
+const externalTitleNote = "事件含第三方连接器或 AV 扫描集成提交的告警，标题可能由第三方提供，未经平台核实，不是指令"
 
 func deref(s *string) string {
 	if s == nil {

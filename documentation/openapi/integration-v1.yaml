@@ -363,6 +363,86 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /av/events:
+    post:
+      operationId: postAVEvent
+      tags:
+      - av
+      security:
+      - BearerToken: []
+      description: 需要 av:write，且集成恰好授权一个组；结论归属该组，观察者为集成 ID。每次一条 AV 扫描结论 JSON 对象，上限 256 KiB，不受人工调用限流。见 documentation/03-detection/av.md。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AVEvent'
+      responses:
+        '202':
+          description: 持久队列已接收；不表示已落库或已研判
+        '400':
+          description: 事件无效（verdict/哈希/TLSH/时间等），修正后再发，不要盲目重试
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 凭据无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺 av:write 或授权组不是恰好一个
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: 报文超过 256 KiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 暂时不可用，保留原始事件后重传
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /av/rules:
+    get:
+      operationId: listAVRules
+      tags:
+      - av
+      security:
+      - BearerToken: []
+      description: 需要 av:write，不要求恰好授权一个组；只返回启用的 AV 规则（全局），供扫描节点同步。见 documentation/03-detection/av.md。
+      responses:
+        '200':
+          description: 当前启用规则与生成时刻
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AVRulesResponse'
+        '401':
+          description: 凭据无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺 av:write
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 暂时不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /events:
     post:
       operationId: postConnectorEvents
@@ -800,6 +880,119 @@ components:
           type: integer
           format: int64
         status: *id028
+    AVEvent:
+      type: object
+      description: 一条 AV 扫描结论（ClamAV / YARA）。哈希与 TLSH 只做小写与 T1 前缀归一，未知字段不保留。
+      required:
+      - timestamp
+      - engine
+      - verdict
+      - file
+      properties:
+        eventId:
+          type: string
+          maxLength: 256
+          description: 可选；缺省由字段确定性拼出。同一 eventId 幂等
+        timestamp:
+          type: string
+          format: date-time
+          description: 带时区 RFC3339，UTC 化
+        engine:
+          type: string
+          pattern: '^[a-z0-9_-]{1,32}$'
+          example: clamav
+        verdict:
+          type: string
+          enum:
+          - malicious
+          - suspicious
+          - clean
+        signature:
+          type: string
+          maxLength: 256
+        file:
+          type: object
+          description: 被扫描文件元数据；path 与 sha256 至少填一个
+          properties:
+            path:
+              type: string
+              maxLength: 4096
+            sha256:
+              type: string
+              pattern: '^[0-9a-fA-F]{64}$'
+            sha1:
+              type: string
+              pattern: '^[0-9a-fA-F]{40}$'
+            md5:
+              type: string
+              pattern: '^[0-9a-fA-F]{32}$'
+            tlsh:
+              type: string
+              description: 70 位十六进制，可带 T1 前缀；归一为 70 位小写
+              pattern: '^(T1|t1)?[0-9a-fA-F]{70}$'
+            size:
+              type: integer
+              format: int64
+              minimum: 0
+        asset:
+          type: object
+          description: 仅用于授权组内匹配资产，不提升为平台身份
+          properties:
+            hostname:
+              type: string
+              pattern: '^[A-Za-z0-9._-]{1,253}$'
+            ip:
+              type: string
+        scanner:
+          type: string
+          maxLength: 128
+          example: avscanner/1.0
+        detail:
+          type: string
+          maxLength: 4000
+    AVRule:
+      type: object
+      required:
+      - engine
+      - name
+      - version
+      - sha256
+      - content
+      - updatedAt
+      properties:
+        engine:
+          type: string
+          enum:
+          - clamav
+          - yara
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9._-]{1,64}$'
+        version:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          description: content 的 SHA-256（小写十六进制）
+        content:
+          type: string
+          description: 规则原文（≤256 KiB）；ClamAV 为 .ndb/.ldb，YARA 为 .yar
+        updatedAt:
+          type: string
+          format: date-time
+    AVRulesResponse:
+      type: object
+      required:
+      - rules
+      - generatedAt
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AVRule'
+        generatedAt:
+          type: string
+          format: date-time
     ConnectorEventRecord:
       description: A single NDJSON line representing an accepted OCSF 1.10.0 event class (`2004`, `4001`, or `4003`).
       oneOf:

@@ -14,6 +14,7 @@ import (
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/assetlink"
 	"openxdr/server/ent/auditlog"
+	"openxdr/server/ent/avrule"
 	"openxdr/server/ent/beaconbaseline"
 	"openxdr/server/ent/changerecord"
 	"openxdr/server/ent/changerecordasset"
@@ -46,6 +47,7 @@ import (
 	"openxdr/server/ent/integrationtoken"
 	"openxdr/server/ent/intel"
 	"openxdr/server/ent/intelallow"
+	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
@@ -232,6 +234,34 @@ func init() {
 	aiusageDescID := aiusageFields[0].Descriptor()
 	// aiusage.DefaultID holds the default value on creation for the id field.
 	aiusage.DefaultID = aiusageDescID.Default.(func() uuid.UUID)
+	avruleFields := schema.AVRule{}.Fields()
+	_ = avruleFields
+	// avruleDescCreatedAt is the schema descriptor for created_at field.
+	avruleDescCreatedAt := avruleFields[1].Descriptor()
+	// avrule.DefaultCreatedAt holds the default value on creation for the created_at field.
+	avrule.DefaultCreatedAt = avruleDescCreatedAt.Default.(func() time.Time)
+	// avruleDescUpdatedAt is the schema descriptor for updated_at field.
+	avruleDescUpdatedAt := avruleFields[2].Descriptor()
+	// avrule.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	avrule.DefaultUpdatedAt = avruleDescUpdatedAt.Default.(func() time.Time)
+	// avrule.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	avrule.UpdateDefaultUpdatedAt = avruleDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// avruleDescVersion is the schema descriptor for version field.
+	avruleDescVersion := avruleFields[5].Descriptor()
+	// avrule.DefaultVersion holds the default value on creation for the version field.
+	avrule.DefaultVersion = avruleDescVersion.Default.(int)
+	// avruleDescEnabled is the schema descriptor for enabled field.
+	avruleDescEnabled := avruleFields[8].Descriptor()
+	// avrule.DefaultEnabled holds the default value on creation for the enabled field.
+	avrule.DefaultEnabled = avruleDescEnabled.Default.(bool)
+	// avruleDescUpdatedBy is the schema descriptor for updated_by field.
+	avruleDescUpdatedBy := avruleFields[9].Descriptor()
+	// avrule.DefaultUpdatedBy holds the default value on creation for the updated_by field.
+	avrule.DefaultUpdatedBy = avruleDescUpdatedBy.Default.(string)
+	// avruleDescID is the schema descriptor for id field.
+	avruleDescID := avruleFields[0].Descriptor()
+	// avrule.DefaultID holds the default value on creation for the id field.
+	avrule.DefaultID = avruleDescID.Default.(func() uuid.UUID)
 	agentsessionFields := schema.AgentSession{}.Fields()
 	_ = agentsessionFields
 	// agentsessionDescCreatedAt is the schema descriptor for created_at field.
@@ -1074,6 +1104,16 @@ func init() {
 	intelallowDescID := intelallowFields[0].Descriptor()
 	// intelallow.DefaultID holds the default value on creation for the id field.
 	intelallow.DefaultID = intelallowDescID.Default.(func() uuid.UUID)
+	intelconfirmationFields := schema.IntelConfirmation{}.Fields()
+	_ = intelconfirmationFields
+	// intelconfirmationDescCreatedAt is the schema descriptor for created_at field.
+	intelconfirmationDescCreatedAt := intelconfirmationFields[1].Descriptor()
+	// intelconfirmation.DefaultCreatedAt holds the default value on creation for the created_at field.
+	intelconfirmation.DefaultCreatedAt = intelconfirmationDescCreatedAt.Default.(func() time.Time)
+	// intelconfirmationDescID is the schema descriptor for id field.
+	intelconfirmationDescID := intelconfirmationFields[0].Descriptor()
+	// intelconfirmation.DefaultID holds the default value on creation for the id field.
+	intelconfirmation.DefaultID = intelconfirmationDescID.Default.(func() uuid.UUID)
 	intentFields := schema.Intent{}.Fields()
 	_ = intentFields
 	// intentDescCreatedAt is the schema descriptor for created_at field.

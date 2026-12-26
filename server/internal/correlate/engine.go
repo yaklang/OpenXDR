@@ -26,6 +26,7 @@ import (
 	"openxdr/server/internal/closurereview"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/incidentstate"
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/sigma"
 )
 
@@ -49,6 +50,10 @@ type Engine struct {
 	RecurSpan time.Duration
 	// RecurCoarse 进程类告警再按粗键（映像+用户+父进程映像，命令行不入键）归并复发；解释器类仍按完整命令行
 	RecurCoarse bool
+	// Intel 本批重开已结案事件（撤销其 IOC 确认）后重载情报库；为空时只改状态
+	Intel *intel.Store
+	// intelStatus 本批重开事件时撤销 IOC 确认，由 runBatch 设置
+	intelStatus func(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error)
 }
 
 func (e *Engine) Run(ctx context.Context) {
@@ -104,17 +109,29 @@ func (e *Engine) runBatch(ctx context.Context, in intake) error {
 	defer tx.Rollback()
 	worker := *e
 	worker.DB = tx.Client()
+	revoked := false
+	worker.intelStatus = func(ctx context.Context, db *ent.Client, id uuid.UUID, status, actor string) (bool, error) {
+		changed, err := intel.ApplyStatus(ctx, db, id, status, actor)
+		revoked = revoked || changed
+		return changed, err
+	}
 	if err := worker.batchTx(ctx, tx, in); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if revoked && e.Intel != nil {
+		e.Intel.Reload(ctx)
+	}
+	return nil
 }
 
 func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 	source := alert.IntegrationIDNotNil()
 	if !in.external {
 		source = alert.IntegrationIDIsNil()
-		if err := closurereview.ReopenContained(ctx, tx); err != nil {
+		if err := closurereview.ReopenContained(ctx, tx, e.intelStatus); err != nil {
 			return err
 		}
 	}
@@ -130,7 +147,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 	if err != nil || len(pending) == 0 {
 		return err
 	}
-	if err := attemptoutcome.ReopenForPendingAlerts(ctx, tx, e.SQL, pending, time.Now()); err != nil {
+	if err := attemptoutcome.ReopenForPendingAlertsWithIntel(ctx, tx, e.SQL, pending, time.Now(), e.intelStatus); err != nil {
 		return err
 	}
 

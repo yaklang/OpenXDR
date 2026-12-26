@@ -565,10 +565,12 @@ type action struct {
 
 func (a action) key() string { return a.asset.ID.String() + "|" + a.kind + "|" + a.target }
 
-// plan 一条告警的处置计划。source 是发起攻击的纳管主机（没有就是 nil）
+// plan 一条告警的处置计划。source 是发起攻击的纳管主机（没有就是 nil）；
+// propose 为真时动作只提出等人工批准，不自动执行（confirmed IOC）
 type plan struct {
 	source  *ent.Asset
 	actions []action
+	propose bool
 }
 
 // react 对回看窗口内有新证据的信号告警逐条做决定。平台指令、已知自动化与容器健康检查引起的告警不处置，
@@ -594,8 +596,38 @@ func (e *Engine) react(ctx context.Context) error {
 			last = *al.LastTs
 		}
 		for _, a := range p.actions {
+			if p.propose {
+				if _, err := e.propose(ctx, al, a, last); err != nil {
+					return fmt.Errorf("告警 %s 提出处置 %s: %w", al.ID, a.key(), err)
+				}
+				continue
+			}
 			if err := e.decideWithEdge(ctx, al, p.source, a, last); err != nil {
 				return fmt.Errorf("告警 %s 处置 %s: %w", al.ID, a.key(), err)
+			}
+		}
+	}
+	// AV 扫描集成提交的恶意告警带 integration_id，不进快路径，只提出隔离等人工批准
+	avAlerts, err := e.DB.Alert.Query().
+		Where(avProposalAlerts(), alert.AssetIDNotNil(), alert.CommandIDIsNil(), alert.HealthcheckEQ(false),
+			alert.Or(alert.LastTsGTE(now.Add(-lookback)), alert.And(alert.LastTsIsNil(), alert.TsGTE(now.Add(-lookback)))),
+			alert.TsLTE(now)).
+		All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, al := range avAlerts {
+		p, err := e.planFor(ctx, al)
+		if err != nil {
+			return fmt.Errorf("告警 %s: %w", al.ID, err)
+		}
+		last := al.Ts
+		if al.LastTs != nil {
+			last = *al.LastTs
+		}
+		for _, a := range p.actions {
+			if _, err := e.propose(ctx, al, a, last); err != nil {
+				return fmt.Errorf("告警 %s 提出处置 %s: %w", al.ID, a.key(), err)
 			}
 		}
 	}

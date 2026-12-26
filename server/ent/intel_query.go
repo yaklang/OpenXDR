@@ -4,9 +4,11 @@ package ent
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
 	"math"
 	"openxdr/server/ent/intel"
+	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/ent/predicate"
 
 	"entgo.io/ent"
@@ -19,10 +21,11 @@ import (
 // IntelQuery is the builder for querying Intel entities.
 type IntelQuery struct {
 	config
-	ctx        *QueryContext
-	order      []intel.OrderOption
-	inters     []Interceptor
-	predicates []predicate.Intel
+	ctx               *QueryContext
+	order             []intel.OrderOption
+	inters            []Interceptor
+	predicates        []predicate.Intel
+	withConfirmations *IntelConfirmationQuery
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
 	path func(context.Context) (*sql.Selector, error)
@@ -57,6 +60,28 @@ func (_q *IntelQuery) Unique(unique bool) *IntelQuery {
 func (_q *IntelQuery) Order(o ...intel.OrderOption) *IntelQuery {
 	_q.order = append(_q.order, o...)
 	return _q
+}
+
+// QueryConfirmations chains the current query on the "confirmations" edge.
+func (_q *IntelQuery) QueryConfirmations() *IntelConfirmationQuery {
+	query := (&IntelConfirmationClient{config: _q.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := _q.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := _q.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(intel.Table, intel.FieldID, selector),
+			sqlgraph.To(intelconfirmation.Table, intelconfirmation.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, intel.ConfirmationsTable, intel.ConfirmationsColumn),
+		)
+		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
 }
 
 // First returns the first Intel entity from the query.
@@ -246,15 +271,27 @@ func (_q *IntelQuery) Clone() *IntelQuery {
 		return nil
 	}
 	return &IntelQuery{
-		config:     _q.config,
-		ctx:        _q.ctx.Clone(),
-		order:      append([]intel.OrderOption{}, _q.order...),
-		inters:     append([]Interceptor{}, _q.inters...),
-		predicates: append([]predicate.Intel{}, _q.predicates...),
+		config:            _q.config,
+		ctx:               _q.ctx.Clone(),
+		order:             append([]intel.OrderOption{}, _q.order...),
+		inters:            append([]Interceptor{}, _q.inters...),
+		predicates:        append([]predicate.Intel{}, _q.predicates...),
+		withConfirmations: _q.withConfirmations.Clone(),
 		// clone intermediate query.
 		sql:  _q.sql.Clone(),
 		path: _q.path,
 	}
+}
+
+// WithConfirmations tells the query-builder to eager-load the nodes that are connected to
+// the "confirmations" edge. The optional arguments are used to configure the query builder of the edge.
+func (_q *IntelQuery) WithConfirmations(opts ...func(*IntelConfirmationQuery)) *IntelQuery {
+	query := (&IntelConfirmationClient{config: _q.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	_q.withConfirmations = query
+	return _q
 }
 
 // GroupBy is used to group vertices by one or more fields/columns.
@@ -333,8 +370,11 @@ func (_q *IntelQuery) prepareQuery(ctx context.Context) error {
 
 func (_q *IntelQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Intel, error) {
 	var (
-		nodes = []*Intel{}
-		_spec = _q.querySpec()
+		nodes       = []*Intel{}
+		_spec       = _q.querySpec()
+		loadedTypes = [1]bool{
+			_q.withConfirmations != nil,
+		}
 	)
 	_spec.ScanValues = func(columns []string) ([]any, error) {
 		return (*Intel).scanValues(nil, columns)
@@ -342,6 +382,7 @@ func (_q *IntelQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Intel,
 	_spec.Assign = func(columns []string, values []any) error {
 		node := &Intel{config: _q.config}
 		nodes = append(nodes, node)
+		node.Edges.loadedTypes = loadedTypes
 		return node.assignValues(columns, values)
 	}
 	for i := range hooks {
@@ -353,7 +394,45 @@ func (_q *IntelQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Intel,
 	if len(nodes) == 0 {
 		return nodes, nil
 	}
+	if query := _q.withConfirmations; query != nil {
+		if err := _q.loadConfirmations(ctx, query, nodes,
+			func(n *Intel) { n.Edges.Confirmations = []*IntelConfirmation{} },
+			func(n *Intel, e *IntelConfirmation) { n.Edges.Confirmations = append(n.Edges.Confirmations, e) }); err != nil {
+			return nil, err
+		}
+	}
 	return nodes, nil
+}
+
+func (_q *IntelQuery) loadConfirmations(ctx context.Context, query *IntelConfirmationQuery, nodes []*Intel, init func(*Intel), assign func(*Intel, *IntelConfirmation)) error {
+	fks := make([]driver.Value, 0, len(nodes))
+	nodeids := make(map[uuid.UUID]*Intel)
+	for i := range nodes {
+		fks = append(fks, nodes[i].ID)
+		nodeids[nodes[i].ID] = nodes[i]
+		if init != nil {
+			init(nodes[i])
+		}
+	}
+	if len(query.ctx.Fields) > 0 {
+		query.ctx.AppendFieldOnce(intelconfirmation.FieldIntelID)
+	}
+	query.Where(predicate.IntelConfirmation(func(s *sql.Selector) {
+		s.Where(sql.InValues(s.C(intel.ConfirmationsColumn), fks...))
+	}))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		fk := n.IntelID
+		node, ok := nodeids[fk]
+		if !ok {
+			return fmt.Errorf(`unexpected referenced foreign-key "intel_id" returned %v for node %v`, fk, n.ID)
+		}
+		assign(node, n)
+	}
+	return nil
 }
 
 func (_q *IntelQuery) sqlCount(ctx context.Context) (int, error) {

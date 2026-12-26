@@ -48,7 +48,8 @@ message Command {
   uint32 timeout_ms = 8;
   // BLOCK_NETWORK / UNBLOCK_NETWORK：IP、网段（CIDR）或域名；QUARANTINE_FILE / RESTORE_FILE：文件绝对路径；
   // DISABLE_ACCOUNT / ENABLE_ACCOUNT：本机账号名；ISOLATE_CONTAINER / UNISOLATE_CONTAINER：容器 ID；
-  // BLOCK_EXECUTION / UNBLOCK_EXECUTION：与目标系统匹配的 Linux / Windows 文件绝对路径
+  // BLOCK_EXECUTION / UNBLOCK_EXECUTION：与目标系统匹配的 Linux / Windows 文件绝对路径；
+  // SCAN_FILE：待扫描文件的绝对路径
   string target = 9;
   // 签名信封：序列化的 SignedCommand 与 server 指令签名私钥对它的 Ed25519 签名。
   // agent 只执行验签通过的信封里的指令，上面的明文字段仅供 server 内部投递与回写，agent 不采信。
@@ -90,6 +91,9 @@ enum CommandKind {
   // 卸载 agent：本机还有生效中的处置（主机隔离、网络封锁、执行拦截、隔离文件）就拒绝；
   // 否则先回执，再由系统在几秒后执行卸载脚本（与本机卸载脚本同一份），停止并删除 agent 自己的文件
   UNINSTALL_AGENT = 15;
+  // 按需扫描文件：计算 SHA-256 / SHA-1 / MD5 / TLSH，并在本机配置了 clamdscan / yara 时执行扫描；
+  // 结果以 JSON 写入 stdout，detail 给出一行摘要。target 是文件绝对路径
+  SCAN_FILE = 16;
 }
 
 message CommandResult {

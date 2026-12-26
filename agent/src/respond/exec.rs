@@ -69,7 +69,7 @@ pub async fn run(cmd: &Command) -> Outcome {
 }
 
 /// 平台给 0 表示没指定，用默认超时；非零值封顶 MAX_TIMEOUT（1 小时）
-fn timeout_of(ms: u32) -> Duration {
+pub(super) fn timeout_of(ms: u32) -> Duration {
     match ms {
         0 => DEFAULT_TIMEOUT,
         ms => Duration::from_millis(ms.into()).min(MAX_TIMEOUT),
@@ -77,7 +77,7 @@ fn timeout_of(ms: u32) -> Duration {
 }
 
 /// 读完整个流，只保留前 OUTPUT_LIMIT 字节。
-async fn read_capped(stream: Option<impl AsyncRead + Unpin>) -> (String, bool) {
+pub(super) async fn read_capped(stream: Option<impl AsyncRead + Unpin>) -> (String, bool) {
     let Some(mut stream) = stream else {
         return (String::new(), false);
     };
@@ -109,7 +109,7 @@ fn shell(line: &str) -> Proc {
 
 /// Windows 上只杀 PowerShell 本身，它拉起的子进程不随之结束（原型阶段可接受）。
 /// pgid 是 spawn 时记下的 pid：sh 已被回收时组里可能还有后台进程，照样要杀
-async fn kill_tree(child: &mut Child, pgid: Option<u32>) {
+pub(super) async fn kill_tree(child: &mut Child, pgid: Option<u32>) {
     #[cfg(unix)]
     if let Some(pid) = pgid {
         // SAFETY: kill 只读取参数；负 pid 表示整个进程组

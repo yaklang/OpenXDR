@@ -363,7 +363,7 @@ func (n *Notifier) message(ctx context.Context, inc *ent.Incident, linkBase stri
 	} else if inc.TriageFailures > 0 {
 		m.Summary = fmt.Sprintf("AI 研判连续失败 %d 次，未等结论先推送", inc.TriageFailures)
 	} else if wait := n.triageWait(); time.Since(waitingSince(inc)) >= wait && externalOnly {
-		m.Summary = "只含第三方连接器告警，自动研判受每小时名额限制，未等结论先推送"
+		m.Summary = "只含第三方连接器或 AV 集成告警，自动研判受每小时名额限制，未等结论先推送"
 	} else if time.Since(waitingSince(inc)) >= wait {
 		m.Summary = fmt.Sprintf("AI 研判 %d 分钟内还没出结论（推理较慢），未等结论先推送", int(wait.Minutes()))
 	}

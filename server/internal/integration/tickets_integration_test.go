@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"openxdr/server/internal/intel"
 	"openxdr/server/internal/testdb"
 )
 
@@ -22,13 +23,19 @@ func TestTicketWritebackIdempotencyAndRevision(t *testing.T) {
 	g := db.Group.Create().SetName("A").SaveX(ctx)
 	a := db.Asset.Create().SetHostname("host").SetGroupID(g.ID).SaveX(ctx)
 	inc := db.Incident.Create().SetGraph(json.RawMessage(`{}`)).SaveX(ctx)
-	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1007).SetSource("agent").SetAssetID(a.ID).SetRaw(json.RawMessage(`{}`)).SaveX(ctx)
+	ev := db.Event.Create().SetTs(time.Now()).SetClassUID(1001).SetSource("agent").SetAssetID(a.ID).SetRaw(json.RawMessage(`{}`)).SaveX(ctx)
 	db.Alert.Create().SetTs(time.Now()).SetSeverity(3).SetRuleID("rule").SetEventID(ev.ID).SetAssetID(a.ID).SetIncidentID(inc.ID).SaveX(ctx)
+	// 事件原文含文件哈希：外部回写 closed 确认 IOC，随后回写 open 撤销
+	const sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	evRaw := `{"activity_id":1,"file":{"path":"/tmp/x","sha256":"` + sha + `"}}`
+	db.Event.UpdateOneID(ev.ID).SetRaw(json.RawMessage(evRaw)).ExecX(ctx)
 	i := db.Integration.Create().SetName("tickets").SetPurpose("test").SetOwnerID(owner.ID).SetEnabled(true).SetScopes(AllowedScopes).SetResolutionEnabled(true).SetAllowedResolutions([]string{"closed", "false_positive"}).SaveX(ctx)
 	db.IntegrationGroup.Create().SetIntegrationID(i.ID).SetGroupID(g.ID).SaveX(ctx)
 	plain := "oxi_" + strings.Repeat("x", 43)
 	db.IntegrationToken.Create().SetIntegrationID(i.ID).SetPrefix("oxi_xxx").SetTokenHash(TokenHash(plain)).SetScopes(AllowedScopes).SetExpiresAt(time.Now().Add(time.Hour)).SaveX(ctx)
-	service := &Service{DB: db, CursorKey: []byte(strings.Repeat("s", 32))}
+	intelStore := intel.New(db, time.Minute)
+	intelStore.Reload(ctx)
+	service := &Service{DB: db, CursorKey: []byte(strings.Repeat("s", 32)), Intel: intelStore}
 	h := service.Handler()
 	call := func(method, path, key string, body any) *httptest.ResponseRecorder {
 		raw, _ := json.Marshal(body)
@@ -63,6 +70,12 @@ func TestTicketWritebackIdempotencyAndRevision(t *testing.T) {
 	if row.Status != "closed" || row.IntegrationRevision != 1 || row.ResolutionSource == nil || *row.ResolutionSource != "external_integration" || *row.ResolvedBy != "integration:"+i.ID.String() {
 		t.Fatal("回写来源或版本错误")
 	}
+	if n := db.Intel.Query().CountX(ctx); n != 1 {
+		t.Fatalf("外部回写 closed 应确认写入 IOC，实际 %d 条", n)
+	}
+	if hits := intelStore.Match(map[string]any{"file": map[string]any{"sha256": sha}}, time.Now()); len(hits) == 0 {
+		t.Fatal("回写 closed 后内存情报索引应已刷新")
+	}
 	repeated := call("POST", base+"/resolution", "resolve", request)
 	if repeated.Code != 200 || !sameJSON(repeated.Body.Bytes(), w.Body.Bytes()) || db.IntegrationEvent.Query().CountX(ctx) != 1 {
 		t.Fatal("重复回写再次执行")
@@ -75,7 +88,30 @@ func TestTicketWritebackIdempotencyAndRevision(t *testing.T) {
 	if w = call("POST", base+"/resolution", "reopen", request); w.Code != 403 {
 		t.Fatal("越权重开", w.Code)
 	}
+	// 允许的 open 回写撤销该事件的 IOC 确认
+	db.Integration.UpdateOneID(i.ID).SetAllowedResolutions([]string{"closed", "false_positive", "open"}).ExecX(ctx)
+	request.Status = "open"
+	if w = call("POST", base+"/resolution", "reopen-ok", request); w.Code != 200 {
+		t.Fatal("允许的 open 回写失败", w.Code, w.Body.String())
+	}
+	if n := db.Intel.Query().CountX(ctx); n != 0 {
+		t.Fatalf("回写 open 应撤销 IOC，实际 %d 条", n)
+	}
+	if hits := intelStore.Match(map[string]any{"file": map[string]any{"sha256": sha}}, time.Now()); len(hits) != 0 {
+		t.Fatal("回写 open 后内存情报索引应已刷新")
+	}
+	revision = 2
+	request.Status = "closed"
+	if w = call("POST", base+"/resolution", "resolve-again", request); w.Code != 200 {
+		t.Fatal("再次回写 closed 失败", w.Code, w.Body.String())
+	}
+	if n := db.Intel.Query().CountX(ctx); n != 1 {
+		t.Fatalf("再次回写 closed 应重新确认 IOC，实际 %d 条", n)
+	}
+	// 换实例重置写限流，避免新增的 IOC 往返请求把测试用额度打满
+	h = (&Service{DB: db, CursorKey: []byte(strings.Repeat("s", 32)), Intel: intelStore}).Handler()
 	db.Incident.UpdateOneID(inc.ID).SetAiVerdict(json.RawMessage(`{"verdict":"malicious"}`)).ExecX(ctx)
+	revision = 3
 	request.Status = "false_positive"
 	if w = call("POST", base+"/resolution", "malicious", request); w.Code != 403 {
 		t.Fatal("恶意误报缺确认仍关闭", w.Code)

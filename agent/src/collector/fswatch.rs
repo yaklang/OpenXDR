@@ -31,6 +31,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::pb::AgentEvent;
 
+use super::hash::send_file_event;
 use super::liveness::{Stop, Worker};
 use super::registry::Known;
 use super::{EventSink, username_of};
@@ -710,7 +711,9 @@ fn ino_run(
                 if super::liveness::files_pulse(&entry.path) {
                     continue;
                 }
-                if !sink.send(file_event(agent_id, &entry.path, ino_activity(ev.mask))) {
+                let activity = ino_activity(ev.mask);
+                let event = file_event(agent_id, &entry.path, activity);
+                if !send_file_event(sink, event, &entry.path, activity) {
                     // SAFETY: 同上：关闭独占的 fd 后立即 return。
                     unsafe { libc::close(fd) };
                     return;
@@ -752,7 +755,8 @@ fn ino_run(
             if super::liveness::files_pulse(&path) {
                 continue;
             }
-            if !sink.send(file_event(agent_id, &path, ino_activity(ev.mask))) {
+            let activity = ino_activity(ev.mask);
+            if !send_file_event(sink, file_event(agent_id, &path, activity), &path, activity) {
                 // SAFETY: 同上：关闭独占的 fd 后立即 return。
                 unsafe { libc::close(fd) };
                 return;
@@ -1409,7 +1413,7 @@ fn fa_run(mut st: FaState, agent_id: &str, sink: &EventSink, stop: &Stop) {
                     return;
                 }
             }
-            if !sink.send(event) {
+            if !send_file_event(sink, event, &path, activity) {
                 fa_close(st);
                 return;
             }
@@ -1455,9 +1459,11 @@ fn backfill(dirs: &[String], agent_id: &str, sink: &EventSink) -> bool {
             continue;
         };
         for e in rd.flatten() {
-            if e.file_type().is_ok_and(|t| t.is_file())
-                && !sink.send(file_event(agent_id, &e.path().to_string_lossy(), 1))
-            {
+            if !e.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let path = e.path().to_string_lossy().into_owned();
+            if !send_file_event(sink, file_event(agent_id, &path, 1), &path, 1) {
                 return false;
             }
         }
@@ -1656,6 +1662,37 @@ mod tests {
         assert_eq!(v["activity_id"], 1);
         assert!(v.get("process").is_none());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 上报时补哈希，不丢事件里原有的进程上下文；删除事件不带哈希，先后次序不变
+    #[test]
+    fn sent_file_events_carry_hashes_and_process() {
+        let dir = temp_root("hashes");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("payload.bin");
+        let content: Vec<u8> = (0..4096u32)
+            .map(|i| (i.wrapping_mul(31) % 251) as u8)
+            .collect();
+        std::fs::write(&path, &content).unwrap();
+        let p = path.to_str().unwrap();
+        let (sink, mut rx) = test_sink();
+        let pid = std::process::id();
+        let (_, update) = file_event_proc("agent-t", p, 3, pid);
+        assert!(send_file_event(&sink, update, p, 3));
+        assert!(send_file_event(&sink, file_event("agent-t", p, 4), p, 4));
+
+        let mut next =
+            || serde_json::from_str::<serde_json::Value>(&rx.blocking_recv().unwrap().raw_json);
+        let update = next().unwrap();
+        assert_eq!(update["file"]["path"], p);
+        assert_eq!(update["file"]["sha256"].as_str().map(str::len), Some(64));
+        assert_eq!(update["file"]["tlsh"].as_str().map(str::len), Some(70));
+        assert_eq!(update["process"]["pid"], pid);
+        let delete = next().unwrap();
+        assert_eq!(delete["activity_id"], 4);
+        assert!(delete["file"].get("sha256").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
