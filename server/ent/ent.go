@@ -69,6 +69,7 @@ import (
 	"openxdr/server/ent/suppression"
 	"openxdr/server/ent/task"
 	"openxdr/server/ent/taskrun"
+	"openxdr/server/ent/trafficsource"
 	"openxdr/server/ent/triagerun"
 	"openxdr/server/ent/trustedsource"
 	"openxdr/server/ent/user"
@@ -204,6 +205,7 @@ func checkColumn(t, c string) error {
 			suppression.Table:             suppression.ValidColumn,
 			task.Table:                    task.ValidColumn,
 			taskrun.Table:                 taskrun.ValidColumn,
+			trafficsource.Table:           trafficsource.ValidColumn,
 			triagerun.Table:               triagerun.ValidColumn,
 			trustedsource.Table:           trustedsource.ValidColumn,
 			user.Table:                    user.ValidColumn,

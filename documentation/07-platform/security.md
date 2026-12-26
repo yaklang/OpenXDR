@@ -103,7 +103,7 @@ TCP :8080 (HTTP_ADDR)
 ### 3.2 组角色与作用域
 
 - `auth.GroupRole(ctx, db, u, groupID)`：全局 `admin` 天然是任意组的 `admin`；其他用户查 `group_members`（`group_id, user_id` 唯一索引）返回组内角色，非成员返回空（`server/internal/auth/auth.go:126-137`；`server/ent/schema/group.go:27-46`）。
-- 组内角色与全局角色同一套取值 `admin / analyst / viewer`（`server/ent/schema/group.go:37-38`）；组成员增改由 `PUT /api/groups/{id}/members/{userId}` 写入，删成员走 `DELETE`（`server/internal/api/groups.go:229-282`）。成员名单仅组 admin 可读（`server/internal/api/groups.go:200-226`）。
+- 组内角色与全局角色同一套取值 `admin / analyst / viewer`（`server/ent/schema/group.go:37-38`）；组成员增改由 `PUT /api/groups/{id}/members/{userId}` 写入，删成员走 `DELETE`（`server/internal/api/groups.go:232-285`）。成员名单仅组 admin 可读（`server/internal/api/groups.go:203-229`）。
 - handler 层以 `auth.Allowed(GroupRole(...), "admin")` 或 `requireGroup` 做组级门槛，再用 `scopeOf` 把列表/详情收窄到用户在组内达到 `min` 角色的那些组；越界读按 404 隐藏存在性、写按 403 拒绝（详见 [REST API 参考](api.md) 与 `server/internal/api/scope.go`）。
 - 组还保存 `query_password`（组查询身份密码，`internal/queryrole` 自动开通，服务端使用，不经接口返回，`server/ent/schema/group.go:22-23`）。
 

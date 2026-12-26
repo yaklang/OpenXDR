@@ -273,7 +273,7 @@
 
 ### ManualLock 与人工接管
 
-- `IncidentWork`（`server/ent/schema/incident.go:82-96`）含 `ManualOwner`、`ManualLock`、`Owner`、`Stage` 等；人工接管时 API 设 `Owner="human"`、`ManualOwner=用户名` 并清空结案与重试字段（`server/internal/api/api.go:431`）。
+- `IncidentWork`（`server/ent/schema/incident.go:82-96`）含 `ManualOwner`、`ManualLock`、`Owner`、`Stage` 等；人工接管时 API 设 `Owner="human"`、`ManualOwner=用户名` 并清空结案与重试字段（`server/internal/api/api.go:440`）。
 - `ManualLock` 为真时，Copilot 自动覆写研判结论返回 `ErrManualLocked`（`server/internal/triage/followup.go:26-27`、`server/internal/triage/followup.go:228-229`）；异步增强跳过锁定事件（`server/internal/triage/enrichment.go:140`）。
 - 自动结案复核 `manuallyHeld`：`ManualLock`、`ManualOwner` 非空、或 `Owner=="human" && Stage!="escalated"` 均视为人工接管，禁止自动结案（`server/internal/closurereview/contained.go:55-57`）。详见 [复核与自动结案](closure.md)。
 
@@ -441,9 +441,9 @@
 | ★ `THREATBOOK_PER_MINUTE` / `THREATBOOK_PER_DAY` | `5` / `100` | ThreatBook 查询限速（`server/main.go:365`） |
 | `IPINFO_PTR` | `true` | 公网地址反向解析（`server/main.go:899`） |
 | ★ `VT_PER_MINUTE` / `VT_PER_DAY` / `IPINFO_TTL_DAYS` | `4` / `500` / `7` | 地址背景补全限速与缓存 TTL；`VT_PER_MINUTE` / `VT_PER_DAY` 同时约束 `POST /api/intel/vt/lookup` 文件查询（`server/main.go:367-370`、`server/main.go:936`） |
-| ★ `INTEL_CONFIRM_TTL_DAYS` | `90`（1–3650） | 结案 / AI 研判确认写入 IOC 的有效期（`server/internal/runparam/registry.go:126`） |
-| ★ `INTEL_CONFIRM_AI_ENABLED` | `false` | AI 判恶意时自动确认写入 IOC（默认关，`server/internal/runparam/registry.go:127`） |
-| ★ `FUZZY_MATCH_THRESHOLD` | `30`（0–200） | TLSH 模糊哈希匹配与模糊白名单距离阈值（`server/internal/runparam/registry.go:128`） |
+| ★ `INTEL_CONFIRM_TTL_DAYS` | `90`（1–3650） | 结案 / AI 研判确认写入 IOC 的有效期（`server/internal/runparam/registry.go:127`） |
+| ★ `INTEL_CONFIRM_AI_ENABLED` | `false` | AI 判恶意时自动确认写入 IOC（默认关，`server/internal/runparam/registry.go:128`） |
+| ★ `FUZZY_MATCH_THRESHOLD` | `30`（0–200） | TLSH 模糊哈希匹配与模糊白名单距离阈值（`server/internal/runparam/registry.go:129`） |
 | `IPDB_DIR` | 空 | 离线 IP 归属库目录（`server/main.go:931`） |
 | ★ `ASSET_ANNOTATE_REFRESH_HOURS` | `24` | 资产图谱 AI 标注刷新周期（`server/main.go:924`） |
 

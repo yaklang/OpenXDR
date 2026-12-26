@@ -202,7 +202,7 @@
 
 ## 8. 接口、权限与审计
 
-端点定义在 `server/internal/api/suppressions.go`（挂载见 `server/internal/api/api.go:152`）：
+端点定义在 `server/internal/api/suppressions.go`（挂载见 `server/internal/api/api.go:157`）：
 
 | 方法与路径 | 权限 | 行为 | 源码 |
 |---|---|---|---|

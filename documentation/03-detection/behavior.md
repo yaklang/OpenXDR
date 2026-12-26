@@ -221,7 +221,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 
 - agent 收到 SIGTERM/SIGINT（Windows 为 CTRL_C/CTRL_BREAK）时记下发信号方（`agent/src/stop.rs:19`–`64`）；`describe` 读发送方 comm（≤256 字节，控制字符替换为 `?`），发送方是 systemd（pid 1）时查询 `systemctl is-system-running` 与 `is-active shutdown.target`（每条至多 500ms）；`stopping` 为 `stopping` 或 `shutdown.target` 为 `active/activating` 才判 `shutdown=true`，`degraded` 不算关机（`agent/src/stop.rs:67`–`116`、`agent/src/stop.rs:98`、`agent/src/stop.rs:113`）。
 - 停止前最后一次健康快照带 `stopping` 字段（`agent/src/main.rs:253`–`262`、`agent/src/health.rs:73`–`82`），平时快照不带；agent 健康上报每 15 秒一次、单次超时 5 秒（`agent/src/health.rs:303`–`316`）。
-- server `grpcsvc` 严格校验（`server/internal/grpcsvc/health.go:67`–`83`）：信号只认 `SIGTERM`、`SIGINT`、`CTRL_C`、`CTRL_BREAK`；`atUnixMs` 与 `reportedUnixMs` 相差 ≤ 5 分钟；`senderComm` ≤ 256、`systemState` ≤ 64 且可打印；不合格整份拒绝（`server/internal/grpcsvc/health.go:144`–`158`）。快照另校验 `reportedUnixMs` 与服务端相差 ≤ 5 分钟、组件名与状态枚举、`reason` ≤ 256 且仅 `degraded` 可带、`rebuilds>0` 须有 `reason`（`server/internal/grpcsvc/health.go:114`–`142`）。通过后随 `collector_health` 落 `assets.collector_health`，资产列表接口带 `collectorHealth` 与 `silentSince`（`server/internal/api/api.go:529`–`521`）。
+- server `grpcsvc` 严格校验（`server/internal/grpcsvc/health.go:67`–`83`）：信号只认 `SIGTERM`、`SIGINT`、`CTRL_C`、`CTRL_BREAK`；`atUnixMs` 与 `reportedUnixMs` 相差 ≤ 5 分钟；`senderComm` ≤ 256、`systemState` ≤ 64 且可打印；不合格整份拒绝（`server/internal/grpcsvc/health.go:144`–`158`）。快照另校验 `reportedUnixMs` 与服务端相差 ≤ 5 分钟、组件名与状态枚举、`reason` ≤ 256 且仅 `degraded` 可带、`rebuilds>0` 须有 `reason`（`server/internal/grpcsvc/health.go:114`–`142`）。通过后随 `collector_health` 落 `assets.collector_health`，资产列表接口带 `collectorHealth` 与 `silentSince`（`server/internal/api/api.go:538`–`530`）。
 
 ### 6.3 规则联动与平台节点自检
 
@@ -278,8 +278,8 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 ### 7.3 查询视图与前端标注
 
 - AI 组只读视图 `alerts` / `alert_events` 带 `command_id`、`automation_id`、`automation_watch`、`healthcheck`（`server/internal/queryrole/queryrole.go:230`–`241`）；`trusted_sources` 视图只含本组条目（`server/internal/queryrole/queryrole.go:199`–`202`）。威胁统计口径排除非例外的已知来源（`(automation_id IS NULL AND NOT healthcheck) OR automation_watch`，见 `Counted()`）。
-- 事件列表与事件页标注来源（`server/internal/api/events.go:225`、`web/src/pages/EventsPage.tsx:232`），事件详情告警行带 `automation` / `healthcheck`（`server/internal/api/api.go:102`–`121`），控制台以青色「已知自动化」或橙色「高危例外」标签展示（`web/src/components/AutomationTag.tsx:7`–`34`）。
-- 资产列表带 `silentSince`、`collectorHealth`、`sensorHealth`（`server/internal/api/api.go:518`–`570`），前端离线徽标与采集健康组件据此展示。
+- 事件列表与事件页标注来源（`server/internal/api/events.go:225`、`web/src/pages/EventsPage.tsx:232`），事件详情告警行带 `automation` / `healthcheck`（`server/internal/api/api.go:102`–`122`），控制台以青色「已知自动化」或橙色「高危例外」标签展示（`web/src/components/AutomationTag.tsx:7`–`34`）。
+- 资产列表带 `silentSince`、`collectorHealth`、`sensorHealth`（`server/internal/api/api.go:527`–`579`），前端离线徽标与采集健康组件据此展示。
 
 ## 8. 失败策略、边界与已知限制
 

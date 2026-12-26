@@ -764,6 +764,18 @@ func (f TaskRunFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, err
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.TaskRunMutation", m)
 }
 
+// The TrafficSourceFunc type is an adapter to allow the use of ordinary
+// function as TrafficSource mutator.
+type TrafficSourceFunc func(context.Context, *ent.TrafficSourceMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f TrafficSourceFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.TrafficSourceMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.TrafficSourceMutation", m)
+}
+
 // The TriageRunFunc type is an adapter to allow the use of ordinary
 // function as TriageRun mutator.
 type TriageRunFunc func(context.Context, *ent.TriageRunMutation) (ent.Value, error)

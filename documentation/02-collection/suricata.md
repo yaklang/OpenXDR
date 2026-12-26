@@ -84,7 +84,7 @@ EVE 校验与映射集中在 `suricata.Parse`（`server/internal/suricata/eve.go
 
 - `raw.suricata` 保留完整 EVE JSON（`UseNumber` 重编码，键按 Go map 序列化排序，不承诺字节级原样；`e.Raw` 写入 `raw.suricata` 后入库为 jsonb，`server/internal/ingest/suricata.go:26`、`server/internal/ingest/processor.go:258-263`）。
 - 告警规则 ID 为 `suricata:<gid>:<signature_id>`（`server/internal/suricata/eve.go:120`）；`rev` 保留在 `raw.suricata` 与告警 `detail` 中：`<signature>（Suricata gid=.. sid=.. rev=..）`（`server/internal/ingest/suricata.go:57`）。
-- 告警标题：关联时 `alertTitle` 对 `suricata:` 规则直接取 `detail`（`server/internal/correlate/suricata.go:26-31`），incident 标题为 `detail @ 主机名` 或 `detail @ unknown`（`server/internal/correlate/engine.go:399-407`）；REST 告警列表在规则目录无标题时也回退 `detail`（`server/internal/api/api.go:358-362`）；研判上下文用规则 ID 并在明细下输出「依据：detail」（`server/internal/triage/engine.go:1015-1031`、:1060-1067）。
+- 告警标题：关联时 `alertTitle` 对 `suricata:` 规则直接取 `detail`（`server/internal/correlate/suricata.go:26-31`），incident 标题为 `detail @ 主机名` 或 `detail @ unknown`（`server/internal/correlate/engine.go:399-407`）；REST 告警列表在规则目录无标题时也回退 `detail`（`server/internal/api/api.go:363-367`）；研判上下文用规则 ID 并在明细下输出「依据：detail」（`server/internal/triage/engine.go:1015-1031`、:1060-1067）。
 
 ## 6. 资产归属与未知归属
 

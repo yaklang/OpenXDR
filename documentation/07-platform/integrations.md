@@ -10,11 +10,11 @@
 
 | 阶段 | 能力 | 代码状态（已核实） | 部署/验证边界 |
 |---|---|---|---|
-| A 资产导出 | `POST /api/assets/export`，CSV / JSON，筛选或勾选，服务端重新授权与审计 | 已实现：`server/internal/api/assetexport.go:100`、`server/internal/api/api.go:185`、`server/internal/auth/auth.go:49`、`web/src/components/ExportAssetsModal.tsx:7` | 同步上限 10,000 条、32 MiB、30 秒；无异步任务（未部署到厂商生产验证） |
+| A 资产导出 | `POST /api/assets/export`，CSV / JSON，筛选或勾选，服务端重新授权与审计 | 已实现：`server/internal/api/assetexport.go:100`、`server/internal/api/api.go:190`、`server/internal/auth/auth.go:49`、`web/src/components/ExportAssetsModal.tsx:7` | 同步上限 10,000 条、32 MiB、30 秒；无异步任务（未部署到厂商生产验证） |
 | B 集成 API | 集成身份、Token、按组授权、`/api/integration/v1` 只读接口、OpenAPI | 已实现：`server/internal/integration/service.go:158`、`server/internal/api/integrations.go:114`、`documentation/openapi/integration-v1.yaml` | 另含 `flows:write`、`suricata:write`、`av:write`、`events:write`、`intents:write`（超出设计稿 B 的首期范围，已随 v0.7.0 实现） |
 | C 事件工单联动 | 事务发件箱、多目标订阅、重试/租约、外部工单、受控回写、重放 | 已实现：`server/internal/integration/worker.go:37`、`server/internal/integration/tickets.go:193`、`server/internal/api/integrationsubscriptions.go:87` | 只提供通用契约，无厂商内置连接器、无可视化工作流；未连接真实厂商生产工单系统（未验证） |
 
-与设计稿相比，当前实现新增了 `flows:write`（ntopng / nProbe 流量）与 `intents:write`（运维意图登记），并把 Suricata EVE 接入并入同一身份体系；`incident` 状态新增 `authorized` 枚举（见 `CHANGELOG.md:93`、`CHANGELOG.md:110`）。阶段 C 的"集成 API 默认关闭"闸门已简化为：控制台里全局管理员启用集成并签发有效 Token，无额外全局开关（`server/main.go:1559`）；但 `HOST_CREDENTIAL_KEY` 未配置时整个集成 API 返回 503、不能签发 Token 或建订阅。
+与设计稿相比，当前实现新增了 `flows:write`（ntopng / nProbe 流量）与 `intents:write`（运维意图登记），并把 Suricata EVE 接入并入同一身份体系；`incident` 状态新增 `authorized` 枚举（见 `CHANGELOG.md:94`、`CHANGELOG.md:111`）。阶段 C 的"集成 API 默认关闭"闸门已简化为：控制台里全局管理员启用集成并签发有效 Token，无额外全局开关（`server/main.go:1559`）；但 `HOST_CREDENTIAL_KEY` 未配置时整个集成 API 返回 503、不能签发 Token 或建订阅。
 
 ## 2. 集成身份与 Token
 
@@ -287,6 +287,38 @@
 - **流量/Suricata**：单条报文 ≤256 KiB；`flows:write` / `suricata:write` / `av:write` 集成只能授权一个组；仅接收时距事件 ≤5 分钟才按当前在线资产归属，历史/延迟数据可能无资产归属；Suricata 只收 `alert`；nProbe 无原生样本验证。
 - **集成管理**：仅全局 admin 可管理；无 OAuth、无通用 SQL 查询、无厂商连接器、无主机响应动作；一个事件可关联多系统工单但每个集成只见自己的；`integration.test` 不模拟真实安全事件。
 - **资产导出**：同步上限 10,000 条 / 32 MiB；CSV 有公式转义，不保证逐字往返；无异步导出；未分组资产仅 admin 可见（`server/internal/api/scope.go:31`）。
+
+## 12. 从事件回查流量
+
+### 配置与测试
+
+1. 部署实现[流量查询 v1 合同](../openapi/traffic-query-v1.yaml)的单探针适配器。给它单独签发只读访问令牌，探针凭据只放在适配器端。私网目标须先按[出站白名单](#6-出站白名单与地址校验)放行。
+2. 所有 server 节点配置相同的 `HOST_CREDENTIAL_KEY`。全局管理员在系统集成中为资产组新建流量源，填写名称、HTTPS 基址（不含 `/v1/query`）、适配器令牌和启用状态。使用私有证书时附加 PEM 格式的 CA 证书。平台校验证书链和主机名，拒绝重定向。
+3. 测试连接会查文档示例地址 `192.0.2.1` 最近一分钟的会话，最多一条。空数组也表示测试成功。即使总开关或流量源关闭，管理员仍可测试。测试通过后在运行参数中打开 `TRAFFIC_LOOKUP_ENABLED`（默认关闭）。
+4. 在事件详情选择标记为可查的告警，查看会话或协议记录。根据需要按对端 IP、应用协议或 Community ID 收窄。会话计数覆盖整个会话。空列表仅表示本次无匹配，数据可能已过期或未被探针采集。
+
+每组至多一条源，重复创建返回 409。`/api/system-integrations/traffic-sources` 支持 GET 列表与 POST 创建，`/{id}` 支持 PUT 更新与 DELETE 删除，`/{id}/test` 支持 POST 测试（`server/internal/api/traffic_sources.go:35`）。令牌绑定记录 ID 加密，接口只显示尾号。更新时省略 `token` 或 `ca` 保留原值，`ca` 传空串清除。更换地址须重填令牌。组不可修改，删除组时一并删除流量源。
+
+### 查询边界与错误
+
+`GET /api/incidents/{id}/alerts/{alertId}/traffic` 要求组内 analyst 或以上角色。全局 admin 拥有各组权限。`view` 必填，取 `sessions` 或 `records`，可选 `peer`、`protocol`、`communityId`。参数错误返回 400，无权或告警不属于该事件返回 404。成功时 `status=ok`，返回流量源名称、地址、起止时间、`clipped`、`truncated` 和所选列表。
+
+平台从已归属资产的连接器原始事件读取 `metadata.asset_role` 对应的 `device.ip`、`src_endpoint.ip` 或 `dst_endpoint.ip`。资产必须仍属告警原组。窗口从 `time` 前 15 分钟到 `end_time` 后 15 分钟，缺少结束时间时取 `time`。超过一小时只保留首小时并标记 `clipped`，终点不晚于当前时间（`server/internal/traffic/resolve.go:54`）。
+
+不可查时返回 200、`status=unavailable` 和 `reason`。
+
+| 原因 | 含义和处理 |
+|---|---|
+| `disabled` / `no_source` | 总开关关闭，或该组没有启用的流量源 |
+| `multi_group` | 事件内告警未归属同一个组，整起事件不可查 |
+| `not_connector` | 缺少有效的连接器原始事件，AV 告警也不可查 |
+| `no_asset` / `asset_moved` | 未认出资产，或当前组与告警记录的组不一致 |
+| `no_address` | 归属端点没有有效 IP。仅凭主机名认出的设备不借用别的端点地址 |
+| `busy` / `circuit_open` | 适配器繁忙或本节点该源已有两个请求在途。每节点每源连续失败五次后暂停五分钟，参数错误不计，空结果算成功 |
+| `timeout` / `source_error` | 超时或请求失败。检查放行清单、证书、令牌和适配器可用性 |
+| `invalid_answer` | 响应过大、格式错误或有条目越界。整批拒绝，按合同核对适配器 |
+
+单次请求限 10 秒、响应限 1 MiB，最多 50 条。平台按协议白名单过滤 `fields`，丢弃 HTTP 路径中的查询串和片段，清除控制字符、脱敏并将单个字符串限制在 300 字节。返回内容来自外部，需自行核实。源配置变更、连接测试和人工查询均记审计，查询只记事件、告警、视图及筛选条件。原始响应不落库。适配器的过滤、排序和错误格式见[连接器指南](connector-guide.md#community-id-and-traffic-lookup)。
 
 ## 源码地图
 

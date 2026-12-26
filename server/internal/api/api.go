@@ -116,6 +116,7 @@ type alertRow struct {
 	Automation *automationRef `json:"automation,omitempty"`
 	// 来自容器健康检查（能出现在 incident 里的只有高危例外）
 	Healthcheck bool `json:"healthcheck,omitempty"`
+	Traffic     bool `json:"traffic"`
 	// 第三方连接器提交的告警来自哪个集成，第一方告警为空
 	Integration *integrationRef `json:"integration,omitempty"`
 	// 告警所在主机：跨主机的事件要看得出每条落在哪台上
@@ -134,6 +135,10 @@ type incidentDetail struct {
 // Handler 组装控制台的 REST 路由。conn 是冷归档读取用的原始连接（与 ent 共用同一个池），
 // 为 nil 时冷层整体不参与：没有冷库连接的部署（比如绝大多数集成测试）行为与没有冷归档时一致。
 func Handler(db *ent.Client, conn *stdsql.DB, rules sigma.Catalog, hub *response.Hub, suppressions *suppress.Store, intelStore *intel.Store, selfEndpoints []string, chats ...*agentchat.Service) http.Handler {
+	return HandlerWithTraffic(db, conn, rules, hub, suppressions, intelStore, selfEndpoints, nil, chats...)
+}
+
+func HandlerWithTraffic(db *ent.Client, conn *stdsql.DB, rules sigma.Catalog, hub *response.Hub, suppressions *suppress.Store, intelStore *intel.Store, selfEndpoints []string, lookup *Traffic, chats ...*agentchat.Service) http.Handler {
 	mux := http.NewServeMux()
 	gate := &commandgate.Gate{DB: db, Hub: hub}
 	var chat *agentchat.Service
@@ -175,7 +180,7 @@ func Handler(db *ent.Client, conn *stdsql.DB, rules sigma.Catalog, hub *response
 	mapReportRender(mux, db)
 	mapReportReads(mux, db)
 
-	mapIncidents(mux, db, rules, intelStore)
+	mapIncidents(mux, db, rules, intelStore, lookup)
 	mux.HandleFunc("GET /api/assets", listAssets(db))
 	mux.HandleFunc("POST /api/assets/{id}/retire", retireAsset(db, true))
 	mux.HandleFunc("POST /api/assets/{id}/restore", retireAsset(db, false))
@@ -187,11 +192,11 @@ func Handler(db *ent.Client, conn *stdsql.DB, rules sigma.Catalog, hub *response
 }
 
 // mapIncidents 事件列表、按规则归并、详情、单个与批量结案、忽略结案建议。
-func mapIncidents(mux *http.ServeMux, db *ent.Client, rules sigma.Catalog, intelStore *intel.Store) {
+func mapIncidents(mux *http.ServeMux, db *ent.Client, rules sigma.Catalog, intelStore *intel.Store, lookup *Traffic) {
 	mux.HandleFunc("GET /api/incidents", listIncidents(db))
 	mux.HandleFunc("GET /api/incidents/groups", listIncidentGroups(db, rules))
 	mux.HandleFunc("POST /api/incidents/batch-status", resolveIncidents(db, intelStore))
-	mux.HandleFunc("GET /api/incidents/{id}", getIncident(db, rules))
+	mux.HandleFunc("GET /api/incidents/{id}", getIncident(db, rules, lookup))
 	mux.HandleFunc("GET /api/incidents/{id}/process-tree", getIncidentProcessTree(db, rules))
 	mux.HandleFunc("GET /api/incidents/{id}/triage-runs", incidentTriageRuns(db))
 	mux.HandleFunc("POST /api/incidents/{id}/status", setIncidentStatus(db, intelStore))
@@ -292,7 +297,7 @@ func listIncidents(db *ent.Client) http.HandlerFunc {
 }
 
 // getIncident 事件详情：事件图与按时间排列的告警。
-func getIncident(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
+func getIncident(db *ent.Client, rules sigma.Catalog, lookup *Traffic) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(r.PathValue("id"))
 		if err != nil {
@@ -317,7 +322,7 @@ func getIncident(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 			Order(ent.Asc(alert.FieldTs)).
 			Limit(500).
 			WithEvent().
-			WithAsset(func(q *ent.AssetQuery) { q.Select(entasset.FieldID, entasset.FieldHostname) }).
+			WithAsset(func(q *ent.AssetQuery) { q.Select(entasset.FieldID, entasset.FieldHostname, entasset.FieldGroupID) }).
 			All(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -369,6 +374,10 @@ func getIncident(db *ent.Client, rules sigma.Catalog) http.HandlerFunc {
 				row.Event = a.Edges.Event.Raw
 			}
 			rows[i] = row
+		}
+		if err := lookup.mark(r.Context(), id, alerts, rows); err != nil {
+			http.Error(w, "流量源查询失败", 500)
+			return
 		}
 		groupBy, err := incidentGroups(r.Context(), db, []uuid.UUID{id})
 		if err != nil {

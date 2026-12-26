@@ -163,6 +163,9 @@ func deleteGroup(db *ent.Client, queries queryProvisioner) http.HandlerFunc {
 				return err
 			}
 
+			if err := deleteGroupTrafficSource(r, tx, g.ID); err != nil {
+				return err
+			}
 			if _, err := tx.HostCredential.Delete().Where(hostcredential.GroupIDEQ(g.ID)).Exec(r.Context()); err != nil {
 				return err
 			}

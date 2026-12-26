@@ -1,0 +1,207 @@
+package traffic
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"openxdr/server/ent"
+	"openxdr/server/ent/trafficsource"
+	"openxdr/server/internal/hostimport"
+	"openxdr/server/internal/integration"
+)
+
+type Query struct {
+	Version int `json:"version"`
+	Window
+	Filters
+	Limit int `json:"limit"`
+}
+
+type Client struct {
+	DB     *ent.Client
+	Vault  *hostimport.Vault
+	Allow  *integration.OutboundAllow
+	mu     sync.Mutex
+	states map[uuid.UUID]state
+}
+
+type state struct {
+	active, failures int
+	until            time.Time
+}
+
+func (c *Client) enter(id uuid.UUID, now time.Time) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.states == nil {
+		c.states = make(map[uuid.UUID]state)
+	}
+	s := c.states[id]
+	if now.Before(s.until) {
+		return "circuit_open"
+	}
+	if s.active >= 2 {
+		return "busy"
+	}
+	s.active++
+	c.states[id] = s
+	return ""
+}
+
+func (c *Client) leave(id uuid.UUID, reason string, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.states[id]
+	s.active--
+	switch reason {
+	case "invalid_argument":
+	case "":
+		s.failures = 0
+	default:
+		s.failures++
+		if s.failures >= 5 {
+			s.until = now.Add(5 * time.Minute)
+			s.failures = 0
+		}
+	}
+	if s.active == 0 && s.failures == 0 && !now.Before(s.until) {
+		delete(c.states, id)
+		return
+	}
+	c.states[id] = s
+}
+
+func Binding(id uuid.UUID) string { return "traffic-source:" + id.String() }
+
+func Roots(ca string) (*x509.CertPool, error) {
+	if ca == "" {
+		return nil, nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, err
+	}
+	for rest := []byte(ca); len(rest) > 0; {
+		block, tail := pem.Decode(rest)
+		if block == nil || block.Type != "CERTIFICATE" || !bytes.HasPrefix(rest, []byte("-----BEGIN CERTIFICATE-----")) {
+			return nil, errors.New("无效的 CA 证书")
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		pool.AddCert(cert)
+		rest = bytes.TrimSpace(tail)
+	}
+	return pool, nil
+}
+
+// Lookup 测试和人工查询共用并发额度、熔断与状态记录。
+func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (Answer, string) {
+	if !q.Filters.Valid() || !address(q.Address).IsValid() || q.From.After(q.To) || q.To.Sub(q.From) > time.Hour || q.Limit < 1 || q.Limit > 50 {
+		return Answer{}, "invalid_argument"
+	}
+	if reason := c.enter(src.ID, time.Now()); reason != "" {
+		return Answer{}, reason
+	}
+	q.Version = 1
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	answer, reason := c.fetch(ctx, src, q)
+	now := time.Now()
+	c.leave(src.ID, reason, now)
+	if reason != "invalid_argument" {
+		// 旧配置在途请求不覆盖新配置的状态，状态写入本身不改变配置版本。
+		upd := c.DB.TrafficSource.Update().Where(trafficsource.IDEQ(src.ID), trafficsource.UpdatedAtEQ(src.UpdatedAt)).SetUpdatedAt(src.UpdatedAt)
+		if reason == "" {
+			upd.SetLastSuccessAt(now)
+		} else {
+			upd.SetLastErrorAt(now).SetLastError(reason)
+		}
+		saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer stop()
+		if err := upd.Exec(saveCtx); err != nil {
+			return Answer{}, "source_error"
+		}
+	}
+	return answer, reason
+}
+
+func (c *Client) fetch(ctx context.Context, src *ent.TrafficSource, q Query) (Answer, string) {
+	policy, err := c.Allow.Policy(ctx)
+	if err != nil {
+		return Answer{}, "source_error"
+	}
+	secret, err := c.Vault.Open(src.Secret, Binding(src.ID))
+	if err != nil || secret.Password == "" {
+		return Answer{}, "source_error"
+	}
+	return q.send(ctx, policy.Transport(), src.URL, src.Ca, secret.Password)
+}
+
+func requestFailure(ctx context.Context, err error) string {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	return "source_error"
+}
+
+func (q Query) send(ctx context.Context, tr *http.Transport, base, ca, token string) (Answer, string) {
+	u, err := integration.ValidateTarget(base)
+	if err != nil || u.ForceQuery {
+		return Answer{}, "source_error"
+	}
+	roots, err := Roots(ca)
+	if err != nil {
+		return Answer{}, "source_error"
+	}
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	defer tr.CloseIdleConnections()
+	client := http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	data, err := json.Marshal(q)
+	if err != nil {
+		return Answer{}, "invalid_argument"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/query", bytes.NewReader(data))
+	if err != nil {
+		return Answer{}, "source_error"
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return Answer{}, requestFailure(ctx, err)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case 400:
+		return Answer{}, "invalid_argument"
+	case 429:
+		return Answer{}, "busy"
+	case 504:
+		return Answer{}, "timeout"
+	case 200:
+	default:
+		return Answer{}, "source_error"
+	}
+	const maxBytes = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return Answer{}, requestFailure(ctx, err)
+	}
+	if len(body) > maxBytes {
+		return Answer{}, "invalid_answer"
+	}
+	return q.decode(body, token)
+}

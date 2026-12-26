@@ -67,6 +67,7 @@ import (
 	"openxdr/server/ent/suppression"
 	"openxdr/server/ent/task"
 	"openxdr/server/ent/taskrun"
+	"openxdr/server/ent/trafficsource"
 	"openxdr/server/ent/triagerun"
 	"openxdr/server/ent/trustedsource"
 	"openxdr/server/ent/user"
@@ -1466,6 +1467,42 @@ func init() {
 	taskrunDescID := taskrunFields[0].Descriptor()
 	// taskrun.DefaultID holds the default value on creation for the id field.
 	taskrun.DefaultID = taskrunDescID.Default.(func() uuid.UUID)
+	trafficsourceFields := schema.TrafficSource{}.Fields()
+	_ = trafficsourceFields
+	// trafficsourceDescCreatedAt is the schema descriptor for created_at field.
+	trafficsourceDescCreatedAt := trafficsourceFields[1].Descriptor()
+	// trafficsource.DefaultCreatedAt holds the default value on creation for the created_at field.
+	trafficsource.DefaultCreatedAt = trafficsourceDescCreatedAt.Default.(func() time.Time)
+	// trafficsourceDescUpdatedAt is the schema descriptor for updated_at field.
+	trafficsourceDescUpdatedAt := trafficsourceFields[2].Descriptor()
+	// trafficsource.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	trafficsource.DefaultUpdatedAt = trafficsourceDescUpdatedAt.Default.(func() time.Time)
+	// trafficsource.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	trafficsource.UpdateDefaultUpdatedAt = trafficsourceDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// trafficsourceDescName is the schema descriptor for name field.
+	trafficsourceDescName := trafficsourceFields[3].Descriptor()
+	// trafficsource.NameValidator is a validator for the "name" field. It is called by the builders before save.
+	trafficsource.NameValidator = trafficsourceDescName.Validators[0].(func(string) error)
+	// trafficsourceDescURL is the schema descriptor for url field.
+	trafficsourceDescURL := trafficsourceFields[5].Descriptor()
+	// trafficsource.URLValidator is a validator for the "url" field. It is called by the builders before save.
+	trafficsource.URLValidator = trafficsourceDescURL.Validators[0].(func(string) error)
+	// trafficsourceDescCa is the schema descriptor for ca field.
+	trafficsourceDescCa := trafficsourceFields[8].Descriptor()
+	// trafficsource.DefaultCa holds the default value on creation for the ca field.
+	trafficsource.DefaultCa = trafficsourceDescCa.Default.(string)
+	// trafficsourceDescEnabled is the schema descriptor for enabled field.
+	trafficsourceDescEnabled := trafficsourceFields[9].Descriptor()
+	// trafficsource.DefaultEnabled holds the default value on creation for the enabled field.
+	trafficsource.DefaultEnabled = trafficsourceDescEnabled.Default.(bool)
+	// trafficsourceDescLastError is the schema descriptor for last_error field.
+	trafficsourceDescLastError := trafficsourceFields[12].Descriptor()
+	// trafficsource.DefaultLastError holds the default value on creation for the last_error field.
+	trafficsource.DefaultLastError = trafficsourceDescLastError.Default.(string)
+	// trafficsourceDescID is the schema descriptor for id field.
+	trafficsourceDescID := trafficsourceFields[0].Descriptor()
+	// trafficsource.DefaultID holds the default value on creation for the id field.
+	trafficsource.DefaultID = trafficsourceDescID.Default.(func() uuid.UUID)
 	triagerunFields := schema.TriageRun{}.Fields()
 	_ = triagerunFields
 	// triagerunDescStartedAt is the schema descriptor for started_at field.

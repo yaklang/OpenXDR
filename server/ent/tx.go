@@ -140,6 +140,8 @@ type Tx struct {
 	Task *TaskClient
 	// TaskRun is the client for interacting with the TaskRun builders.
 	TaskRun *TaskRunClient
+	// TrafficSource is the client for interacting with the TrafficSource builders.
+	TrafficSource *TrafficSourceClient
 	// TriageRun is the client for interacting with the TriageRun builders.
 	TriageRun *TriageRunClient
 	// TrustedSource is the client for interacting with the TrustedSource builders.
@@ -346,6 +348,7 @@ func (tx *Tx) init() {
 	tx.Suppression = NewSuppressionClient(tx.config)
 	tx.Task = NewTaskClient(tx.config)
 	tx.TaskRun = NewTaskRunClient(tx.config)
+	tx.TrafficSource = NewTrafficSourceClient(tx.config)
 	tx.TriageRun = NewTriageRunClient(tx.config)
 	tx.TrustedSource = NewTrustedSourceClient(tx.config)
 	tx.User = NewUserClient(tx.config)

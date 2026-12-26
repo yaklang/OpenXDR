@@ -25,7 +25,7 @@
 | 路径 | 职责 |
 |---|---|
 | `server/main.go` | 进程入口与装配：`main()`（`server/main.go:136`）、`HTTP_ADDR` 默认 `:8080`（`server/main.go:272`）、`GRPC_ADDR` 默认 `:8081`（`server/main.go:1275`）、路由与中间件挂接（`server/main.go:455`）、`publicMux` 免登录前缀与 `/metrics` `/healthz` `/readyz`（`server/main.go:1556`、`server/main.go:1594-1600`）、`startEventBus` 与 `NATS_URL`（`server/main.go:1117`、`server/main.go:1151`）、`EVENT_ARCHIVE_DEDUP`（`server/main.go:1131`） |
-| `server/internal/api/` | REST 路由装配 `Handler`（`server/internal/api/api.go:136`）与 81 个非测试 Go 源文件按域拆分（另有 `api.go` 路由装配） |
+| `server/internal/api/` | REST 路由装配 `Handler`（`server/internal/api/api.go:137`）与 81 个非测试 Go 源文件按域拆分（另有 `api.go` 路由装配） |
 | `server/internal/auth/` | 会话认证、CSRF、登录限速、RBAC：`Middleware`（`server/internal/auth/auth.go:182`）、`Allowed`（`server/internal/auth/auth.go:123`）、`Bootstrap`（`server/internal/auth/auth.go:154`） |
 | `server/internal/audit/`、`auditchain/` | 操作审计 `Log`（`server/internal/audit/audit.go:30`）；审计哈希链封存与 `Verify`（`server/internal/auditchain/auditchain.go:168`） |
 | `server/internal/selfwatch/`、`maintenance/`、`realip/`、`clockskew/`、`redact/` | 平台自监控 `Watch.Run`（`server/internal/selfwatch/selfwatch.go:56`）；夜间维护 `Runner.Run`（`server/internal/maintenance/maintenance.go:180`）；客户端地址还原 `Middleware`（`server/internal/realip/realip.go:42`）；数据库时钟 `DBNow`（`server/internal/clockskew/clockskew.go:28`）；凭据脱敏 `String`（`server/internal/redact/redact.go:31`） |
