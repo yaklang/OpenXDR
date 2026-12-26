@@ -81,7 +81,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 | POST | `/api/system-integrations/change-sources/{id}/sync` | 全局 admin | 立即单源同步并重关联近 30 天；同步器未就绪 503，缺密钥 503，其他失败 502 `sync_failed`；成功 `{added, source}`（`server/internal/api/changerecords.go:324`） |
 | GET | `/api/assets/{id}/change-records?limit=` | viewer（组作用域） | 单台资产最近关联记录，默认 20、上限 100，越界值回退默认（`server/internal/api/changerecords.go:394`） |
 
-管理路由由 `adminGuard` 限定全局 admin（非 admin 403，`server/internal/api/changerecords.go:362`）；保存、删除、手动同步分别审计 `change_source_saved`、`change_source_deleted`、`change_source_synced`（`server/internal/api/changerecords.go:273`、`server/internal/api/changerecords.go:315`、`server/internal/api/changerecords.go:342`）。控制台入口：系统集成页的 `ChangeSourcesCard`（`web/src/pages/IntegrationsPage.tsx:54`），资产详情「关联变更记录」标签页（`web/src/pages/AssetDetailPage.tsx:618`，组件 `web/src/components/AssetChangeRecords.tsx:8`，拉 30 条）。限制：仅 GitHub；不存 diff/文件内容；不校验提交签名（任何有仓库写权限者可伪造提交说明）；匹配宁漏勿串；删除来源会连同已入库记录与关联一起删除。
+管理路由由 `adminGuard` 限定全局 admin（非 admin 403，`server/internal/api/changerecords.go:362`）；保存、删除、手动同步分别审计 `change_source_saved`、`change_source_deleted`、`change_source_synced`（`server/internal/api/changerecords.go:273`、`server/internal/api/changerecords.go:315`、`server/internal/api/changerecords.go:342`）。控制台入口：系统集成页的 `ChangeSourcesCard`（`web/src/pages/IntegrationsPage.tsx:55`），资产详情「关联变更记录」标签页（`web/src/pages/AssetDetailPage.tsx:618`，组件 `web/src/components/AssetChangeRecords.tsx:8`，拉 30 条）。限制：仅 GitHub；不存 diff/文件内容；不校验提交签名（任何有仓库写权限者可伪造提交说明）；匹配宁漏勿串；删除来源会连同已入库记录与关联一起删除。
 
 ## 3. 资产生命周期（assetretire）
 
@@ -94,7 +94,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 退役后的接入与监控效果：
 - agent `Register` 拒绝已退役主机（`PermissionDenied`，需接入令牌重新接入，`server/internal/grpcsvc/agent.go:56`）；探针上报同样拒绝（`server/internal/grpcsvc/sensor.go:84`）；健康上报不再更新（`server/internal/grpcsvc/health.go:209`），失联检查只认 `retired_at IS NULL`（`server/internal/liveness/liveness.go:63`、`server/internal/selfwatch/selfwatch.go:156`）。
 - 用接入令牌重新接入会清掉 `retired_at/by/reason`（`server/internal/enroll/enroll.go:199`），效果等同恢复。
-- 资产列表默认隐藏已退役主机，`?retired=1` 一起列出（`server/internal/api/api.go:506`）；历史事件、告警照常可查。
+- 资产列表默认隐藏已退役主机，`?retired=1` 一起列出（`server/internal/api/api.go:515`）；历史事件、告警照常可查。
 
 ### 3.2 停机保留（park / unpark）
 
@@ -111,7 +111,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 - `POST /api/assets/{id}/uninstall`（`server/internal/api/assetuninstall.go:20`）：组 admin；`reason` 必填 ≤500 字符；已退役或无 agent 返回 409，存在 `pending/active` 处置也返回 409；经 `hub.Issue` 下发 `uninstall_agent`（下发人记为登录用户名），立即返回 202 `{commandId, status}`，审计 `agent_uninstall_requested`（`server/internal/api/assetuninstall.go:58`）。`hub.Issue` 要求 `RESPONSE_ENABLED=true`，否则失败（`server/internal/response/hub.go:186`）。
 - agent 侧 `uninstall`（`agent/src/respond/uninstall.rs:49`）先查本机残留处置（主机隔离/隔离表副本、网络封锁、执行拦截、隔离文件，`agent/src/respond/uninstall.rs:18`），有残留回执失败；否则安排卸载脚本几秒后停止并删除自身，先回执成功。
-- 回执成功时 `hub` 调用 `Uninstalled`（`server/internal/response/hub.go:553`，回调接在 `server/main.go:224`）→ `assetretire.Uninstalled`（`server/internal/assetretire/uninstall.go:15`）以 `cmd.IssuedBy` 为操作人、原因「已卸载 agent（指令 …）」调用 `Retire`，再记系统审计 `asset_retired`（`server/internal/assetretire/uninstall.go:28`）。先下线再停自身，最后上报的停止动作不会变成篡改告警；失败只记日志，管理员仍可手动下线。旧版 agent 收到该指令回执失败，需先升级（`CHANGELOG.md:156`）。
+- 回执成功时 `hub` 调用 `Uninstalled`（`server/internal/response/hub.go:553`，回调接在 `server/main.go:224`）→ `assetretire.Uninstalled`（`server/internal/assetretire/uninstall.go:15`）以 `cmd.IssuedBy` 为操作人、原因「已卸载 agent（指令 …）」调用 `Retire`，再记系统审计 `asset_retired`（`server/internal/assetretire/uninstall.go:28`）。先下线再停自身，最后上报的停止动作不会变成篡改告警；失败只记日志，管理员仍可手动下线。旧版 agent 收到该指令回执失败，需先升级（`CHANGELOG.md:157`）。
 
 ### 3.4 退役资产未结项兜底（`assetretire.Closer`）
 
@@ -135,7 +135,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 | POST | `/api/assets/{id}/unpark` | 资产所在组 admin | 未保留 409 | `asset_unparked`（`server/internal/api/assetretire.go:77`） |
 | POST | `/api/assets/{id}/uninstall` | 资产所在组 admin | 见 3.3 | `agent_uninstall_requested`；回执后 `asset_retired` |
 
-路由注册在 `server/internal/api/api.go:180`；权限走 `assetInScope(..., "admin")`（`server/internal/api/scope.go:116`）。控制台：资产列表状态筛选含 `parked`/`retired`（`web/src/pages/AssetsPage.tsx:244`），`hostState` 判定顺序 `retired` 优先于 `parked`（`web/src/components/format.tsx:141`）；资产详情顶部有退役/保留横幅与对应按钮（`web/src/pages/AssetDetailPage.tsx:393`）。
+路由注册在 `server/internal/api/api.go:185`；权限走 `assetInScope(..., "admin")`（`server/internal/api/scope.go:116`）。控制台：资产列表状态筛选含 `parked`/`retired`（`web/src/pages/AssetsPage.tsx:244`），`hostState` 判定顺序 `retired` 优先于 `parked`（`web/src/components/format.tsx:141`）；资产详情顶部有退役/保留横幅与对应按钮（`web/src/pages/AssetDetailPage.tsx:393`）。
 
 ## 4. 主机资源指标（hostres）
 
@@ -158,13 +158,13 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 | 入口 | 位置 | 内容 |
 |---|---|---|
-| `GET /api/assets` | `server/internal/api/api.go:554`、`server/internal/api/api.go:583` | 每行带 `resources`（`hostres.View`，含 `stale`），没开或没上报过为 `null` |
+| `GET /api/assets` | `server/internal/api/api.go:563`、`server/internal/api/api.go:592` | 每行带 `resources`（`hostres.View`，含 `stale`），没开或没上报过为 `null` |
 | `GET /api/integration/v1/assets`、`/assets/{id}` | `server/internal/integration/read.go:122`、`server/internal/integration/service.go:160` | 资产 DTO 带 `resources`，供北塔等运维大屏按 JSON 拉取；见 [外部系统集成](../07-platform/integrations.md) |
 | 资产详情资源卡片 | `web/src/pages/AssetDetailPage.tsx:474`、`web/src/components/HostResources.tsx:27` | CPU/负载/内存/交换区/开机时长/磁盘用量；过期整体标灰并显示 `stale` 标签，用量 ≥90% 标红 |
 
 ### 4.4 版本顺序与边界
 
-- **先升 server 再开开关**：旧 server 的 `decodeHealth` 用 `DisallowUnknownFields`（`server/internal/grpcsvc/health.go:106`），带 `resources` 的整条健康上报都会被拒，采集状态停在旧快照；多节点部署须全部节点升级后再开启 `collectResources`。agent 侧需使用支持该采集的版本（v0.7.0 新增，`CHANGELOG.md:92`）。
+- **先升 server 再开开关**：旧 server 的 `decodeHealth` 用 `DisallowUnknownFields`（`server/internal/grpcsvc/health.go:106`），带 `resources` 的整条健康上报都会被拒，采集状态停在旧快照；多节点部署须全部节点升级后再开启 `collectResources`。agent 侧需使用支持该采集的版本（v0.7.0 新增，`CHANGELOG.md:93`）。
 - 边界：只存最新样本、无历史与趋势；不做 SNMP/IPMI；容器内 agent 如实报容器视角；阈值告警与告警联动由接入方负责；停机保留与已退役主机不再更新；关闭开关会清空旧样本。
 
 ## 5. 资产元数据、分类与分组（概览）
@@ -173,11 +173,11 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 | 类别 | 字段 | 写入接口与权限 | 说明 |
 |---|---|---|---|
-| 归属与分组 | `group_id` | `PUT /api/groups/{id}/assets/{assetId}`、`DELETE /api/groups/{id}/assets/{assetId}`（`server/internal/api/groups.go:62`） | 一台主机至多属一个组；未分组资产仅全局 admin 可见可管（`server/internal/api/scope.go:21`）；迁组/退组/删组自动清负责人（`server/internal/api/groups.go:169`、`server/internal/api/groups.go:337`） |
+| 归属与分组 | `group_id` | `PUT /api/groups/{id}/assets/{assetId}`、`DELETE /api/groups/{id}/assets/{assetId}`（`server/internal/api/groups.go:62`） | 一台主机至多属一个组；未分组资产仅全局 admin 可见可管（`server/internal/api/scope.go:21`）；迁组/退组/删组自动清负责人（`server/internal/api/groups.go:172`、`server/internal/api/groups.go:340`） |
 | 元数据 | `owner_contact_id`、`location`、`notes` | `PUT /api/assets/{id}/metadata`（组 analyst，`server/internal/api/contacts.go:278`） | 负责人须同组联系人，未分组资产不能指定；位置 ≤128 字、备注 ≤2000 字；空串清空；审计 `asset_metadata_updated`（`server/internal/api/contacts.go:358`）；资产列表不返回联系人邮箱与手机 |
 | 画像标注 | `role`、`summary`、`criticality`（1–5）、`annotation_reason`、`relation_notes`、`locked_fields`、`annotated_at`、`annotated_facts`、`annotate_requested_at` | `PUT /api/assets/{id}/profile`（组 analyst，`server/internal/api/assetmap.go:224`）、`POST /api/assets/{id}/annotate` | 人工改 `role`/`summary`/`criticality`/`response_tier` 即写入 `locked_fields`，AI 不再覆盖；`unlock` 可解锁并触发重新标注（`server/internal/assetmap/annotate.go:45`、`server/internal/api/assetmap.go:259`）；审计 `asset_profile_updated`（`server/internal/api/assetmap.go:246`） |
 | 区域与响应等级 | `zone_id`、`response_tier`、`response_tier_reason` | `PUT /api/assets/{id}/zone`、`PUT /api/assets/{id}/response-tier`（组 admin，`server/internal/api/assetmap.go:301`、`server/internal/api/assetmap.go:341`） | 区域定义按组（`zones` 表，`server/ent/schema/zone.go:14`）；区域指派审计 `asset_zone_assigned`（`server/internal/api/assetmap.go:334`）；详细判定见 [资产图谱与攻击面](asset-map.md) |
-| 生命周期 | `retired_*`、`parked_*` | 见第 3 节 | 列表默认隐藏退役；`?retired=1` 一并列出（`server/internal/api/api.go:506`） |
+| 生命周期 | `retired_*`、`parked_*` | 见第 3 节 | 列表默认隐藏退役；`?retired=1` 一并列出（`server/internal/api/api.go:515`） |
 | 只读查询视图 | `queryrole` 组视图暴露 `retired_at/reason`、`parked_at/reason` 等 | 组只读数据库身份 | `server/internal/queryrole/queryrole.go:189` |
 | 资产导出 | `POST /api/assets/export` | 组作用域（`server/internal/api/assetexport.go:100`） | 上限 10000 条 / 32 MiB；`hostState` 只区分 `imported/silent/online/stale`，未单列 `parked/retired`（`server/internal/api/assetexport.go:57`） |
 

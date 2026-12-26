@@ -242,14 +242,14 @@ DATABASE_URL=<只读副本> TEMPORAL_RULES_PATH=../temporal-rules \
 - 需登录；权限单条 SQL 判定：全局 `admin`，或用户同时是缺口历史 `group_id` 与资产当前 `group_id` 的 `viewer/analyst/admin` 成员；未分组资产仅全局管理员可读（`server/internal/api/temporal_gaps.go:63`）。
 - 排序 `created_at DESC, revision DESC, event_id DESC`；每条含 `revision`、`eventId`、`assetId`、`groupId`、`reason`、`candidateCountLowerBound`、`windowFrom`、`windowTo`、`createdAt`。
 - 只读、无副作用，不触发补检；空列表不代表覆盖完整。
-- 前端「资产详情 → 检测缺口」标签页调用该接口（`web/src/components/TemporalGaps.tsx:10`、`web/src/api.ts:640`）：时间范围 1/6/24/72/168 小时（默认 24）、每 15 秒刷新、`limit=200`、前端分页 10 条、`gcTime: 0`；迟到缺口数量显示「—」，其余显示「≥ 下限」；有缺口时展示警示条。
+- 前端「资产详情 → 检测缺口」标签页调用该接口（`web/src/components/TemporalGaps.tsx:10`、`web/src/api.ts:642`）：时间范围 1/6/24/72/168 小时（默认 24）、每 15 秒刷新、`limit=200`、前端分页 10 条、`gcTime: 0`；迟到缺口数量显示「—」，其余显示「≥ 下限」；有缺口时展示警示条。
 
 ### 历史规则版本接口
 
 - `GET /api/temporal-rule-snapshots?limit=&alertId=`：列出最近版本（`limit` 默认 20，1–100），返回 `revision`、`createdAt`、`format`、`baseRuleCount`、`temporalRules`（`server/internal/api/temporal_rules.go:27`、:35）。带 `alertId` 时只返回调用者可见告警所绑定的版本（全局 admin 或告警资产所在组成员），看不到的按不存在处理（:57）。
 - `GET /api/temporal-rule-snapshots/{revision}?rule=<ID>`：经 `temporal.ViewArchive` 校验哈希后返回当时时序规则原文、元数据及引用的基础规则原文；`rule` 过滤无匹配 404，版本不存在 404，归档被改动/格式不支持 500（`server/internal/api/temporal_rules.go:88`、:104、:110）。
 - 只有全局 `admin` / `analyst` 可读，角色每次从库里取，降权立即生效（`server/internal/api/temporal_rules.go:133`）。
-- 告警详情中的「查看命中时规则」入口：`TemporalRuleAtAlert` 先按 `alertId` 查版本，再取该版本规则原文（`web/src/components/TemporalRuleAtAlert.tsx:11`、`web/src/pages/IncidentDetailPage.tsx:265`）；单事件告警、旧版本（无 `alert_id`）或 viewer 不显示入口。
+- 告警详情中的「查看命中时规则」入口：`TemporalRuleAtAlert` 先按 `alertId` 查版本，再取该版本规则原文（`web/src/components/TemporalRuleAtAlert.tsx:11`、`web/src/pages/IncidentDetailPage.tsx:272`）；单事件告警、旧版本（无 `alert_id`）或 viewer 不显示入口。
 
 ## 10. 清理与生命周期
 

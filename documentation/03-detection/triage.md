@@ -96,7 +96,7 @@ incident 状态机：`open`（尚无可用结论：新事件、分析师重开�
 
 ### 3.5 执行心跳与租约
 
-`keepRunning` 每 15 秒刷新 `triage_heartbeat_at`，只更新 `triage_started_at = started` 的那次执行；`RunningTTL = 1m`（`server/internal/triage/running.go:13`、`27-61`）。领取新执行在 `beginRun` 事务内按 `triage_count`、状态 `open/triaged`、心跳为空或超过 1 分钟抢占，并先把该事件仍 `running` 的旧 run 标为 `interrupted` + `error_code=lease_replaced`（`server/internal/triage/runs.go:193-239`）。列表/详情 API 的 `triageStartedAt` 仅在心跳有效时返回（`server/internal/triage/running.go:16-24`、`server/internal/api/api.go:599`）。
+`keepRunning` 每 15 秒刷新 `triage_heartbeat_at`，只更新 `triage_started_at = started` 的那次执行；`RunningTTL = 1m`（`server/internal/triage/running.go:13`、`27-61`）。领取新执行在 `beginRun` 事务内按 `triage_count`、状态 `open/triaged`、心跳为空或超过 1 分钟抢占，并先把该事件仍 `running` 的旧 run 标为 `interrupted` + `error_code=lease_replaced`（`server/internal/triage/runs.go:193-239`）。列表/详情 API 的 `triageStartedAt` 仅在心跳有效时返回（`server/internal/triage/running.go:16-24`、`server/internal/api/api.go:608`）。
 
 ## 4. 快研判执行流程
 
@@ -217,7 +217,7 @@ Solaris `CompletionGate`（`SettlePreset=evidence_gate`）在结论出厂前用 
 
 ### 8.2 ManualLock 与并发保护
 
-- `IncidentWork.ManualLock` / `ManualOwner` 表示明确人工接管，与系统自动 `escalated` 区分（`server/ent/schema/incident.go:81-96`）。`FollowupIncident` 在 `ManualLock` 且 `allowManualLocked=false` 时返回 `ErrManualLocked`（`server/internal/triage/followup.go:27`、`228-230`、`323-325`）；`canEnrich` 在 `ManualLock` 时跳过增强（`server/internal/triage/enrichment.go:138-141`）；Copilot `dispatch_entity_session` 的 followup 固定 `allowLocked=false`（`server/internal/agentchat/copilot_dispatch.go:384-399`）。人工将事件改回 `open` 时写入 `ManualOwner`（`server/internal/api/api.go:431`）；当前 `server/` 内未找到写 `ManualLock=true` 的代码路径（未验证是否有外部写入）。
+- `IncidentWork.ManualLock` / `ManualOwner` 表示明确人工接管，与系统自动 `escalated` 区分（`server/ent/schema/incident.go:81-96`）。`FollowupIncident` 在 `ManualLock` 且 `allowManualLocked=false` 时返回 `ErrManualLocked`（`server/internal/triage/followup.go:27`、`228-230`、`323-325`）；`canEnrich` 在 `ManualLock` 时跳过增强（`server/internal/triage/enrichment.go:138-141`）；Copilot `dispatch_entity_session` 的 followup 固定 `allowLocked=false`（`server/internal/agentchat/copilot_dispatch.go:384-399`）。人工将事件改回 `open` 时写入 `ManualOwner`（`server/internal/api/api.go:440`）；当前 `server/` 内未找到写 `ManualLock=true` 的代码路径（未验证是否有外部写入）。
 - 并发与旧上下文：落库用 `lockInvestigationScope`（事件 `FOR UPDATE`、告警/资产 `FOR SHARE`）并在事务内复核归组；`beginRun` 心跳租约防多节点重复执行；`triageOne` 更新条件绑定 `triage_started_at` 与 `triage_count`；`commitEnrichmentOutcome` 绑定 `triage_count == baseRound`；`FollowupIncident` 在锁内复核状态、ManualLock 与 `triage_count` 未变（`server/internal/triage/followup.go:315-328`）。
 
 ### 8.3 Probe / Followup / ForkSeed
@@ -283,7 +283,7 @@ Solaris `CompletionGate`（`SettlePreset=evidence_gate`）在结论出厂前用 
   - 范围守卫不覆盖两次检查间转组后又转回、历史案例读出后新增/改挂告警、提交后的历史结论撤销；快照引用资产之外的最终事务锁集合只含既有告警资产（`server/internal/triage/scope.go:147-289`）。
   - 端点取证仅受管 Linux、需 `RESPONSE_ENABLED`（Hub 启用）、agent 在线且配置模型；同一证据版本幂等，pending/unknown 不重放（`server/internal/agentchat/endpoint_evidence.go:96-111`、`55-94`）。
   - `response_tier` 不在当前研判输出 schema 中；下游仍兼容读取旧结论里的该字段（`server/internal/triage/solaris.go:60-107`、`server/internal/notify/notify.go:237-242`）。
-  - 人工锁定字段 `ManualLock` 在 `server/` 内未见写入点，当前人工重开写入 `ManualOwner`（`server/internal/api/api.go:431`；见 §8.2）。
+  - 人工锁定字段 `ManualLock` 在 `server/` 内未见写入点，当前人工重开写入 `ManualOwner`（`server/internal/api/api.go:440`；见 §8.2）。
   - 评测语料与工具契约是两套独立防线：`go test` / 离线检查不调模型，不代表研判质量通过（`validation/triage/README.md:41-51`、`79-120`）。
 
 ## 13. 源码地图（`server/internal/triage` 79 文件）

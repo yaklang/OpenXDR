@@ -74,6 +74,7 @@ import (
 	"openxdr/server/ent/suppression"
 	"openxdr/server/ent/task"
 	"openxdr/server/ent/taskrun"
+	"openxdr/server/ent/trafficsource"
 	"openxdr/server/ent/triagerun"
 	"openxdr/server/ent/trustedsource"
 	"openxdr/server/ent/user"
@@ -221,6 +222,8 @@ type Client struct {
 	Task *TaskClient
 	// TaskRun is the client for interacting with the TaskRun builders.
 	TaskRun *TaskRunClient
+	// TrafficSource is the client for interacting with the TrafficSource builders.
+	TrafficSource *TrafficSourceClient
 	// TriageRun is the client for interacting with the TriageRun builders.
 	TriageRun *TriageRunClient
 	// TrustedSource is the client for interacting with the TrustedSource builders.
@@ -307,6 +310,7 @@ func (c *Client) init() {
 	c.Suppression = NewSuppressionClient(c.config)
 	c.Task = NewTaskClient(c.config)
 	c.TaskRun = NewTaskRunClient(c.config)
+	c.TrafficSource = NewTrafficSourceClient(c.config)
 	c.TriageRun = NewTriageRunClient(c.config)
 	c.TrustedSource = NewTrustedSourceClient(c.config)
 	c.User = NewUserClient(c.config)
@@ -468,6 +472,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		Suppression:             NewSuppressionClient(cfg),
 		Task:                    NewTaskClient(cfg),
 		TaskRun:                 NewTaskRunClient(cfg),
+		TrafficSource:           NewTrafficSourceClient(cfg),
 		TriageRun:               NewTriageRunClient(cfg),
 		TrustedSource:           NewTrustedSourceClient(cfg),
 		User:                    NewUserClient(cfg),
@@ -556,6 +561,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		Suppression:             NewSuppressionClient(cfg),
 		Task:                    NewTaskClient(cfg),
 		TaskRun:                 NewTaskRunClient(cfg),
+		TrafficSource:           NewTrafficSourceClient(cfg),
 		TriageRun:               NewTriageRunClient(cfg),
 		TrustedSource:           NewTrustedSourceClient(cfg),
 		User:                    NewUserClient(cfg),
@@ -604,7 +610,8 @@ func (c *Client) Use(hooks ...Hook) {
 		c.Memory, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
 		c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session, c.SessionMessage,
 		c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression, c.Task, c.TaskRun,
-		c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision, c.VulnRecord, c.Zone,
+		c.TrafficSource, c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision,
+		c.VulnRecord, c.Zone,
 	} {
 		n.Use(hooks...)
 	}
@@ -627,7 +634,8 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.Memory, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
 		c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session, c.SessionMessage,
 		c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression, c.Task, c.TaskRun,
-		c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision, c.VulnRecord, c.Zone,
+		c.TrafficSource, c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision,
+		c.VulnRecord, c.Zone,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -762,6 +770,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Task.mutate(ctx, m)
 	case *TaskRunMutation:
 		return c.TaskRun.mutate(ctx, m)
+	case *TrafficSourceMutation:
+		return c.TrafficSource.mutate(ctx, m)
 	case *TriageRunMutation:
 		return c.TriageRun.mutate(ctx, m)
 	case *TrustedSourceMutation:
@@ -9382,6 +9392,139 @@ func (c *TaskRunClient) mutate(ctx context.Context, m *TaskRunMutation) (Value, 
 	}
 }
 
+// TrafficSourceClient is a client for the TrafficSource schema.
+type TrafficSourceClient struct {
+	config
+}
+
+// NewTrafficSourceClient returns a client for the TrafficSource from the given config.
+func NewTrafficSourceClient(c config) *TrafficSourceClient {
+	return &TrafficSourceClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `trafficsource.Hooks(f(g(h())))`.
+func (c *TrafficSourceClient) Use(hooks ...Hook) {
+	c.hooks.TrafficSource = append(c.hooks.TrafficSource, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `trafficsource.Intercept(f(g(h())))`.
+func (c *TrafficSourceClient) Intercept(interceptors ...Interceptor) {
+	c.inters.TrafficSource = append(c.inters.TrafficSource, interceptors...)
+}
+
+// Create returns a builder for creating a TrafficSource entity.
+func (c *TrafficSourceClient) Create() *TrafficSourceCreate {
+	mutation := newTrafficSourceMutation(c.config, OpCreate)
+	return &TrafficSourceCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of TrafficSource entities.
+func (c *TrafficSourceClient) CreateBulk(builders ...*TrafficSourceCreate) *TrafficSourceCreateBulk {
+	return &TrafficSourceCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *TrafficSourceClient) MapCreateBulk(slice any, setFunc func(*TrafficSourceCreate, int)) *TrafficSourceCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &TrafficSourceCreateBulk{err: fmt.Errorf("calling to TrafficSourceClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*TrafficSourceCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &TrafficSourceCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for TrafficSource.
+func (c *TrafficSourceClient) Update() *TrafficSourceUpdate {
+	mutation := newTrafficSourceMutation(c.config, OpUpdate)
+	return &TrafficSourceUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *TrafficSourceClient) UpdateOne(_m *TrafficSource) *TrafficSourceUpdateOne {
+	mutation := newTrafficSourceMutation(c.config, OpUpdateOne, withTrafficSource(_m))
+	return &TrafficSourceUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *TrafficSourceClient) UpdateOneID(id uuid.UUID) *TrafficSourceUpdateOne {
+	mutation := newTrafficSourceMutation(c.config, OpUpdateOne, withTrafficSourceID(id))
+	return &TrafficSourceUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for TrafficSource.
+func (c *TrafficSourceClient) Delete() *TrafficSourceDelete {
+	mutation := newTrafficSourceMutation(c.config, OpDelete)
+	return &TrafficSourceDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *TrafficSourceClient) DeleteOne(_m *TrafficSource) *TrafficSourceDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *TrafficSourceClient) DeleteOneID(id uuid.UUID) *TrafficSourceDeleteOne {
+	builder := c.Delete().Where(trafficsource.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &TrafficSourceDeleteOne{builder}
+}
+
+// Query returns a query builder for TrafficSource.
+func (c *TrafficSourceClient) Query() *TrafficSourceQuery {
+	return &TrafficSourceQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeTrafficSource},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a TrafficSource entity by its id.
+func (c *TrafficSourceClient) Get(ctx context.Context, id uuid.UUID) (*TrafficSource, error) {
+	return c.Query().Where(trafficsource.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *TrafficSourceClient) GetX(ctx context.Context, id uuid.UUID) *TrafficSource {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *TrafficSourceClient) Hooks() []Hook {
+	return c.hooks.TrafficSource
+}
+
+// Interceptors returns the client interceptors.
+func (c *TrafficSourceClient) Interceptors() []Interceptor {
+	return c.inters.TrafficSource
+}
+
+func (c *TrafficSourceClient) mutate(ctx context.Context, m *TrafficSourceMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&TrafficSourceCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&TrafficSourceUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&TrafficSourceUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&TrafficSourceDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown TrafficSource mutation op: %q", m.Op())
+	}
+}
+
 // TriageRunClient is a client for the TriageRun schema.
 type TriageRunClient struct {
 	config
@@ -10194,8 +10337,8 @@ type (
 		IntelAllow, IntelConfirmation, Intent, Memory, ProcessBaseline, Question,
 		Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session,
 		SessionMessage, Setting, StandingRule, StandingRuleRun, Suppression, Task,
-		TaskRun, TriageRun, TrustedSource, User, VerdictRevision, VulnRecord,
-		Zone []ent.Hook
+		TaskRun, TrafficSource, TriageRun, TrustedSource, User, VerdictRevision,
+		VulnRecord, Zone []ent.Hook
 	}
 	inters struct {
 		AIJob, AIPolicy, AISessionBinding, AISkill, AIUsage, AVRule, AgentSession,
@@ -10209,8 +10352,8 @@ type (
 		IntelAllow, IntelConfirmation, Intent, Memory, ProcessBaseline, Question,
 		Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session,
 		SessionMessage, Setting, StandingRule, StandingRuleRun, Suppression, Task,
-		TaskRun, TriageRun, TrustedSource, User, VerdictRevision, VulnRecord,
-		Zone []ent.Interceptor
+		TaskRun, TrafficSource, TriageRun, TrustedSource, User, VerdictRevision,
+		VulnRecord, Zone []ent.Interceptor
 	}
 )
 

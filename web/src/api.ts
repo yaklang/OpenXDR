@@ -136,6 +136,8 @@ export interface AlertRow {
   integration?: IntegrationRef
   assetId?: string
   hostname?: string
+  // 能从流量源回查这条告警前后的流量
+  traffic?: boolean
 }
 
 // 提交告警的第三方集成；集成已不在时 name 为空
@@ -178,8 +180,8 @@ async function fail(r: Response): Promise<never> {
   throw new HttpError(r.status, (await r.text()).trim() || r.statusText)
 }
 
-async function get<T>(url: string): Promise<T> {
-  const r = await fetch(url)
+async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(url, { signal })
   check(r)
   if (!r.ok) await fail(r)
   return r.json()
@@ -2752,6 +2754,77 @@ export const saveChangeSource = async (body: ChangeSourceInput, id?: string): Pr
 export const deleteChangeSource = (id: string) => send('DELETE', `/api/system-integrations/change-sources/${id}`)
 export const syncChangeSource = async (id: string): Promise<{ added: number; source: ChangeSourceRow }> =>
   (await send('POST', `/api/system-integrations/change-sources/${id}/sync`)).json()
+// 流量源：每组最多一条，令牌只写不读
+export interface TrafficSourceRow {
+  id: string
+  name: string
+  groupId: string
+  groupName: string
+  url: string
+  tokenHint: string
+  hasCa: boolean
+  enabled: boolean
+  lastSuccessAt: string | null
+  lastErrorAt: string | null
+  lastError: string
+}
+
+// token、ca 省略表示不变，ca 传空串表示清除；所属组建好后不能改
+export interface TrafficSourceInput {
+  name: string
+  groupId?: string
+  url: string
+  token?: string
+  ca?: string
+  enabled: boolean
+}
+
+export const fetchTrafficSources = () =>
+  get<{ vaultConfigured: boolean; lookupEnabled: boolean; items: TrafficSourceRow[] }>('/api/system-integrations/traffic-sources')
+export const saveTrafficSource = (body: TrafficSourceInput, id?: string) =>
+  send(id ? 'PUT' : 'POST', id ? `/api/system-integrations/traffic-sources/${id}` : '/api/system-integrations/traffic-sources', body)
+export const deleteTrafficSource = (id: string) => send('DELETE', `/api/system-integrations/traffic-sources/${id}`)
+export const testTrafficSource = async (id: string): Promise<{ ok: boolean; error?: string }> =>
+  (await send('POST', `/api/system-integrations/traffic-sources/${id}/test`)).json()
+
+export interface TrafficEndpoint { ip: string; port?: number }
+
+export interface TrafficSession {
+  id: string
+  communityId?: string
+  transport: string
+  protocol?: string
+  source: TrafficEndpoint
+  destination: TrafficEndpoint
+  start: string
+  end: string
+  bytesToDestination?: number
+  bytesToSource?: number
+  packetsToDestination?: number
+  packetsToSource?: number
+  closeReason?: string
+}
+
+export interface TrafficRecord {
+  id: string
+  time: string
+  communityId?: string
+  protocol: string
+  transport?: string
+  source: TrafficEndpoint
+  destination: TrafficEndpoint
+  fields?: Record<string, string | number | boolean | string[]>
+}
+
+export interface TrafficQuery { view: 'sessions' | 'records'; peer?: string; protocol?: string; communityId?: string }
+
+export type TrafficAnswer =
+  | { status: 'ok'; source: string; address: string; from: string; to: string; clipped: boolean; truncated: boolean; sessions?: TrafficSession[]; records?: TrafficRecord[] }
+  | { status: 'unavailable'; reason: string }
+
+export const fetchAlertTraffic = (incidentId: string, alertId: string, query: TrafficQuery, signal: AbortSignal) =>
+  get<TrafficAnswer>(`/api/incidents/${incidentId}/alerts/${alertId}/traffic?${new URLSearchParams(Object.entries(query).filter(([, v]) => v))}`, signal)
+
 export const fetchAssetChangeRecords = (assetId: string, limit = 20) =>
   get<AssetChangeRecordRow[]>(`/api/assets/${assetId}/change-records?limit=${limit}`)
 

@@ -195,6 +195,9 @@ type Task func(*sql.Selector)
 // TaskRun is the predicate function for taskrun builders.
 type TaskRun func(*sql.Selector)
 
+// TrafficSource is the predicate function for trafficsource builders.
+type TrafficSource func(*sql.Selector)
+
 // TriageRun is the predicate function for triagerun builders.
 type TriageRun func(*sql.Selector)
 

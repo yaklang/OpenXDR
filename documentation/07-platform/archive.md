@@ -352,7 +352,7 @@ PostgreSQL DDL 事务性保证任何一步失败都整体回滚；终检把并�
 
 `swap` 把行移出热表后，`INSERT ... ON CONFLICT DO NOTHING` 看不到它们：迟到或重传的老事件会被当成新事件重新入库、重新检测。第一方通过 `EVENT_ARCHIVE_DEDUP=1` 开启冷层判重（`server/main.go:1131`；`Processor.Archive` 默认 `nil`，`server/internal/ingest/processor.go:48`）。
 
-连接器独立于此开关，事务内按归档边界查询 `LocateTx`。命中冷层时跳过，`ErrLocatorIncomplete` 记警告并累计 `openxdr_archive_dedup_failopen_total{stage="lookup"}` 后照常入库，其他错误回滚重试（`server/internal/ingest/processor.go:204-215`、`server/internal/ingest/connector.go:127-138`）。
+连接器独立于此开关，事务内按归档边界查询 `LocateTx`。命中冷层时跳过，`ErrLocatorIncomplete` 记警告并累计 `openxdr_archive_dedup_failopen_total{stage="lookup"}` 后照常入库，其他错误回滚重试（`server/internal/ingest/processor.go:204-215`、`server/internal/ingest/connector.go:130-141`）。
 
 第一方判重遵循以下规则。
 

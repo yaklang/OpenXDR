@@ -6,7 +6,7 @@ import { fmtTime } from './format'
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
 
-function fmtBytes(n: number) {
+export function fmtBytes(n: number) {
   let i = 0
   while (n >= 1024 && i < UNITS.length - 1) { n /= 1024; i++ }
   return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${UNITS[i]}`

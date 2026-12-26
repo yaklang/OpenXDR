@@ -446,7 +446,7 @@ func main() {
 	sshKeysHandler := api.SSHKeys(client, sshKeysSvc)
 	routes.Handle("/api/ssh-keys", sshKeysHandler)
 	routes.Handle("/api/ssh-keys/", sshKeysHandler)
-	coreHandler := api.Handler(client, archiveRead, rules, hub, suppressions, intelStore, allowlist, chat)
+	coreHandler := api.HandlerWithTraffic(client, archiveRead, rules, hub, suppressions, intelStore, allowlist, api.MapTraffic(routes, client, credentialVault, outboundAllow, params), chat)
 	routes.Handle("/api/deception/config", api.DeceptionConfig(client, deceptionStore))
 	for _, p := range api.DeceptionManagementPaths {
 		routes.Handle(p, api.GateDeception(deceptionStore, http.StatusNotFound, coreHandler))

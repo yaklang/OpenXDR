@@ -128,6 +128,24 @@ At least one of `src_endpoint` and `dst_endpoint` needs a valid `ip`. The source
 `direction_id`; use 0 if you do not know. ICMP has no ports, so leave them out.
 For 4003, `query.hostname` is required when `query` is present, and `rdata` in every answer.
 
+### Community ID and traffic lookup
+
+Use `connection_info.community_uid` for a Community ID v1 string. Keep the source-specific connection ID in
+`connection_info.uid`. For 2004 both belong under `evidences[].connection_info`. For 4001 and 4003 use the
+top-level `connection_info`. Include `direction_id` in either case.
+
+To serve traffic lookups, implement [Traffic Query v1](../openapi/traffic-query-v1.yaml) separately from
+event ingestion. Accept authenticated HTTPS `POST /v1/query` requests for a single sensor. Reject unknown
+request keys with 400. Apply all filters together, including both the original address and the inclusive
+time window even when `communityId` is present. Match either direction and compare `peer` to the opposite
+endpoint. Use interval overlap for sessions and the transaction timestamp for records. Return whole-session
+counters and a stable unique session ID. A Community ID can recur.
+
+Read the newest `limit + 1` matches, return up to `limit` (default 50) and set `truncated` if there was
+another match. Return 200 with an empty array for no matches. Answer within 8 seconds and 1 MiB. Send only
+the protocol fields listed in the contract. Omit bodies, queries, credentials, cookies and raw summaries.
+Use a dedicated read-only adapter token and keep sensor credentials on the adapter.
+
 ### Unknown fields
 
 Fields outside the subset are not an error. They are stored under `unmapped`, listed in the response, and no

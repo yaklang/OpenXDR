@@ -25,7 +25,7 @@
 | 路径 | 职责 |
 |---|---|
 | `server/main.go` | 进程入口与装配：`main()`（`server/main.go:136`）、`HTTP_ADDR` 默认 `:8080`（`server/main.go:272`）、`GRPC_ADDR` 默认 `:8081`（`server/main.go:1275`）、路由与中间件挂接（`server/main.go:455`）、`publicMux` 免登录前缀与 `/metrics` `/healthz` `/readyz`（`server/main.go:1556`、`server/main.go:1594-1600`）、`startEventBus` 与 `NATS_URL`（`server/main.go:1117`、`server/main.go:1151`）、`EVENT_ARCHIVE_DEDUP`（`server/main.go:1131`） |
-| `server/internal/api/` | REST 路由装配 `Handler`（`server/internal/api/api.go:136`）与 81 个非测试 Go 源文件按域拆分（另有 `api.go` 路由装配） |
+| `server/internal/api/` | REST 路由装配 `Handler`（`server/internal/api/api.go:137`）与 81 个非测试 Go 源文件按域拆分（另有 `api.go` 路由装配） |
 | `server/internal/auth/` | 会话认证、CSRF、登录限速、RBAC：`Middleware`（`server/internal/auth/auth.go:182`）、`Allowed`（`server/internal/auth/auth.go:123`）、`Bootstrap`（`server/internal/auth/auth.go:154`） |
 | `server/internal/audit/`、`auditchain/` | 操作审计 `Log`（`server/internal/audit/audit.go:30`）；审计哈希链封存与 `Verify`（`server/internal/auditchain/auditchain.go:168`） |
 | `server/internal/selfwatch/`、`maintenance/`、`realip/`、`clockskew/`、`redact/` | 平台自监控 `Watch.Run`（`server/internal/selfwatch/selfwatch.go:56`）；夜间维护 `Runner.Run`（`server/internal/maintenance/maintenance.go:180`）；客户端地址还原 `Middleware`（`server/internal/realip/realip.go:42`）；数据库时钟 `DBNow`（`server/internal/clockskew/clockskew.go:28`）；凭据脱敏 `String`（`server/internal/redact/redact.go:31`） |
@@ -35,7 +35,7 @@
 | `server/internal/integration/`、`flowinput/`、`incidentstate/`、`threatbook/`、`ipdb/`、`hostimport/` | 集成服务 `Handler`（`server/internal/integration/service.go:158`）与 `/api/integration/v1` 路由（`server/internal/integration/service.go:160-172`，含 `/av/events` 与 `/av/rules`，`server/internal/integration/service.go:167-168`）；流量归一化 `Parse`（`server/internal/flowinput/flow.go:35`）；incident 状态事件 `Record`（`server/internal/incidentstate/events.go:40`）；微步查询 `Query`（`server/internal/threatbook/client.go:49`）；离线 IP 库；主机文档导入与凭据加密 `Vault`（`server/internal/hostimport/vault.go:21`） |
 | `server/internal/feishuapproval/` | 飞书审批通知接线 `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:22`） |
 | `server/cmd/eventpartition/`、`eventarchive/`、`signrelease/`、`telemetryd/` 等 | 命令行：分区迁移 `main`（`server/cmd/eventpartition/main.go:31`）、冷归档 `main`（`server/cmd/eventarchive/main.go:44`）、安装包签名 `main`（`server/cmd/signrelease/main.go:32`）、遥测接收端 `telemetryd`；全部工具见 [工具与发版](tooling.md) |
-| `web/` | 管理控制台：入口 `web/src/main.tsx`、路由 `createBrowserRouter`（`web/src/App.tsx:84`）、`App`（`web/src/App.tsx:134`）、接口封装 `web/src/api.ts`（`fetch` 示例 `web/src/api.ts:182`）、`web/src/pages/`（29 个页面 `.tsx` 文件，另有 `TasksPage.module.css`）、`web/Dockerfile` |
+| `web/` | 管理控制台：入口 `web/src/main.tsx`、路由 `createBrowserRouter`（`web/src/App.tsx:84`）、`App`（`web/src/App.tsx:134`）、接口封装 `web/src/api.ts`（`fetch` 示例 `web/src/api.ts:198`）、`web/src/pages/`（29 个页面 `.tsx` 文件，另有 `TasksPage.module.css`）、`web/Dockerfile` |
 | `documentation/openapi/integration-v1.yaml`、`.github/workflows/`、`deploy/` | 集成 OpenAPI 契约；CI（`.github/workflows/ci.yml:122` 起 server 等 job）与 Release（`.github/workflows/release.yml:1`）；HA 与编排脚本（[deploy/ha/README.md](../../deploy/ha/README.md)） |
 
 ## 边界与相邻分部

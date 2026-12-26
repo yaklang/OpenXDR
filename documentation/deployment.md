@@ -298,9 +298,9 @@ server 全部通过环境变量配置，均有默认值；通知、AI 模型、�
 | `AI_OUTPUT_LIMIT_FIELD` / `AI_USE_ENV_PROXY` | `max_tokens` / `false` | 输出上限字段名；是否走 `HTTP_PROXY` | `server/main.go:789-790` |
 | `AI_VISION_MODEL` | 空（回退 `AI_MODEL`） | 文档导入截图/扫描件视觉模型 | `server/main.go:778` |
 | `AI_TEMPLATE_NO_THINKING` | 空（false） | 仅旧 LLM 路径（Solaris 运行时未配置时的回退、测试连接、资产标注回退、无运行时的审计员等）：设为 `true` 时对认不出的模型同时发 DeepSeek 与 GLM/Qwen 关思考模板参数；v0.7.0 起编排与一行安装不再透传，Solaris 路径关思考改用 `AI_REASONING_EFFORT=none`（控制台「默认推理强度」） | `server/internal/triage/llm.go:27-29`、`server/internal/triage/llm.go:243-245` |
-| ★ `AI_USAGE_SPIKE_MULTIPLE` / `AI_USAGE_SPIKE_MIN_TOKENS` | `3` / `50000000` | [AI 用量突增提醒](03-detection/notify.md#44-ai-断服恢复与用量突增)的倍数与绝对下限，倍数为 0 时关闭，只提醒，不影响调用 | `server/internal/runparam/registry.go:96-97` |
+| ★ `AI_USAGE_SPIKE_MULTIPLE` / `AI_USAGE_SPIKE_MIN_TOKENS` | `3` / `50000000` | [AI 用量突增提醒](03-detection/notify.md#44-ai-断服恢复与用量突增)的倍数与绝对下限，倍数为 0 时关闭，只提醒，不影响调用 | `server/internal/runparam/registry.go:97-98` |
 | ★ `AI_INTERVAL_SECONDS` / `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` / `30`（0 不等） | 研判轮询周期与重研判冷却 | `server/main.go:957-958` |
-| ★ `CONNECTOR_TRIAGE_PER_HOUR` | `30`（0–10000，0 不自动研判） | 只含第三方连接器告警的事件每小时最多自动研判次数，含失败的尝试；每轮至多一个，不占第一方名额，超出的留到下一小时 | `server/internal/runparam/registry.go:92`、`server/main.go:959` |
+| ★ `CONNECTOR_TRIAGE_PER_HOUR` | `30`（0–10000，0 不自动研判） | 只含第三方连接器告警的事件每小时最多自动研判次数，含失败的尝试；每轮至多一个，不占第一方名额，超出的留到下一小时 | `server/internal/runparam/registry.go:93`、`server/main.go:959` |
 | ★ `TRIAGE_COMPLETION_GATE` / `TRIAGE_ASYNC_ENRICHMENT` / `TRIAGE_ADVERSARIAL_CHECK` | `true` / `true` / `true` | 证据门禁、异步增强、高影响结论对抗复核 | `server/main.go:954-956` |
 | ★ `SCHEDULE_SPREAD_MINUTES` / `SCHEDULE_MAX_RUNNING` | `15`（0 关闭）/ `0`（0–64 不限） | 错峰窗口与全集群定时任务并发上限 | `server/main.go:1399`、`server/main.go:890` |
 | ★ `TASK_DELEGATION_MIN_ASSETS` | `10`（`0` 关闭） | 大组并行只读子巡检员门槛 | `server/main.go:1367` |
@@ -319,7 +319,7 @@ server 全部通过环境变量配置，均有默认值；通知、AI 模型、�
 | ★ `THREATBOOK_PER_MINUTE` / `THREATBOOK_PER_DAY` | `5` / `100` | 微步本地额度（UTC 重置，0 或负拒绝） | `server/main.go:365` |
 | `VT_API_KEY` / `VT_ALERT_MIN_ENGINES` | 空 / `3`（0 关闭） | VirusTotal 查询与判恶意入库门槛 | `server/main.go:899` |
 | ★ `VT_PER_MINUTE` / `VT_PER_DAY` / `IPINFO_TTL_DAYS` | `4` / `500` / `7` | VT 限额（`ipinfo` 与 `POST /api/intel/vt/lookup` 文件查询共用）与公网地址信息缓存期 | `server/main.go:936` |
-| ★ `INTEL_CONFIRM_TTL_DAYS` / `INTEL_CONFIRM_AI_ENABLED` / `FUZZY_MATCH_THRESHOLD` | `90`（1–3650）/ `false` / `30`（0–200） | 结案 / AI 研判确认写入 IOC 的有效期与 AI 开关（默认关）；TLSH 模糊哈希匹配与模糊白名单距离阈值 | `server/internal/runparam/registry.go:126-128`、`server/main.go:180-182` |
+| ★ `INTEL_CONFIRM_TTL_DAYS` / `INTEL_CONFIRM_AI_ENABLED` / `FUZZY_MATCH_THRESHOLD` | `90`（1–3650）/ `false` / `30`（0–200） | 结案 / AI 研判确认写入 IOC 的有效期与 AI 开关（默认关）；TLSH 模糊哈希匹配与模糊白名单距离阈值 | `server/internal/runparam/registry.go:127-129`、`server/main.go:180-182` |
 | `IPINFO_PTR` / `IPDB_DIR` | `true` / 空（镜像 `/opt/openxdr/ipdb`） | 反向解析开关；离线归属库目录 | `server/main.go:899`、`server/main.go:931`、`server/Dockerfile:48` 与 `server/Dockerfile:55` |
 | ★ `ASSET_ANNOTATE_REFRESH_HOURS` | `24`（0 仅按需） | 资产 AI 标注刷新周期 | `server/main.go:924` |
 | `IDENTITY_SOURCES_JSON` | 空（关闭） | 多目录只读账号同步，严格 JSON，凭据用环境变量名引用 | `server/main.go:548-552` |
@@ -363,6 +363,7 @@ server 全部通过环境变量配置，均有默认值；通知、AI 模型、�
 | `SYSLOG_ADDR` / `SYSLOG_TRUSTED_RELAYS` | 空 | syslog 监听地址与受信转发器 | `server/main.go:1258-1265` |
 | `INTEGRATION_WEBHOOK_ALLOW` | 空（用控制台） | 内网推送放行清单锁定值 | `server/main.go:427` |
 | ★ `CONNECTOR_INGEST_ENABLED` | `false` | 通用连接器事件接入 `POST /api/integration/v1/events` 的总开关。集群须**全部节点升级后**再开；还需 `HOST_CREDENTIAL_KEY`，见 [编写连接器](07-platform/connector-guide.md) | `server/internal/runparam/registry.go:85`、`server/main.go:1578-1580` |
+| ★ `TRAFFIC_LOOKUP_ENABLED` | `false` | 允许组内分析师从事件回查流量。需先配置 `HOST_CREDENTIAL_KEY` 和[组内流量源](07-platform/integrations.md#12-从事件回查流量)，关闭时仍允许管理员测试连接 | `server/internal/runparam/registry.go:87` |
 | ★ `CONNECTOR_EVENTS_PER_MINUTE` | `30000`（512–10000000） | 每节点每集成每分钟的额度。解析前按行数与向上取整的每 2048 字节份数中的较大值扣除，单批最多 512，无效批次也扣。超额、队列积压超过 1000 条消息或 60 秒内无成功采样时回 429。升级前请把旧值 500–511 调到至少 512，越界环境变量会阻止启动，越界控制台值会回退到默认值 | `server/internal/runparam/registry.go:86`、`server/main.go:1581-1586` |
 | `DYGK_CONTROL_SOCKET` | 编排注入 `/run/openxdr/deception/control.sock` | 独立欺骗引擎控制通道 socket | `server/main.go:463` |
 

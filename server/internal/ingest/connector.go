@@ -69,12 +69,15 @@ func connectorHit(ctx context.Context, tx *sql.Tx, in Envelope) (Envelope, *inte
 	meta["correlation_scope"] = o.GroupID.String() + "|" + o.IntegrationID.String() + "|" + key
 	// 连接日志可在空闲超时后才发送，归属宽限与未来时钟偏差分开处理。
 	if o.Received.Sub(event.EndTime) <= 10*time.Minute {
-		role, err := attribute(ctx, tx, &e, event)
+		role, named, err := attribute(ctx, tx, &e, event)
 		if err != nil {
 			return e, nil, err
 		}
 		if role != "" {
 			meta["asset_role"] = role
+			if named {
+				meta["asset_by"] = "hostname" // 同一端点上的 IP 没有核实过，不能当成这台资产的地址
+			}
 		}
 	}
 	e.Raw, err = json.Marshal(raw)
@@ -91,7 +94,7 @@ func connectorHit(ctx context.Context, tx *sql.Tx, in Envelope) (Envelope, *inte
 }
 
 // 同一候选有多台资产时继续下一候选；锁住匹配行直至提交，避免归属期间资产转组。
-func attribute(ctx context.Context, tx *sql.Tx, e *Envelope, event connector.Event) (string, error) {
+func attribute(ctx context.Context, tx *sql.Tx, e *Envelope, event connector.Event) (role string, named bool, err error) {
 	for _, c := range []struct {
 		role, value string
 		hostname    bool
@@ -115,12 +118,12 @@ func attribute(ctx context.Context, tx *sql.Tx, e *Envelope, event connector.Eve
 			continue
 		}
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		e.AssetID, e.AssetOS, e.PartitionKey = &id, os, id.String()
-		return c.role, nil
+		return c.role, c.hostname, nil
 	}
-	return "", nil
+	return "", false, nil
 }
 
 // 连接器重投不能依赖可关闭、有缓存的归档边界。在批次持有日锁后读一次真实边界。

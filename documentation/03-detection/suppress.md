@@ -202,7 +202,7 @@
 
 ## 8. 接口、权限与审计
 
-端点定义在 `server/internal/api/suppressions.go`（挂载见 `server/internal/api/api.go:152`）：
+端点定义在 `server/internal/api/suppressions.go`（挂载见 `server/internal/api/api.go:157`）：
 
 | 方法与路径 | 权限 | 行为 | 源码 |
 |---|---|---|---|
@@ -212,7 +212,7 @@
 | `POST /api/suppressions/{id}/review` | admin 且资产在范围内 | 仅 `proposed` 且单资产；`decision` 为 `approve`/`reject`；批准时拒绝 `AnyBypassable` 条件；`suppress.Decide` + `Reload`；审计 `suppression_approved` / `suppression_rejected` | `server/internal/api/suppressions.go:200` |
 | `DELETE /api/suppressions/{id}` | 同 `POST` 权限 | 内置良性链不可删；删除后 `Reload`；审计 `suppression_deleted` | `server/internal/api/suppressions.go:243` |
 
-说明：任务书提到的「review/enabled」在当前代码中没有独立端点，对应能力由 `POST /api/suppressions/{id}/review`（审批）与 `PATCH /api/suppressions/{id}` 的 `enabled`（内置链启停）承担；前端调用见 `web/src/api.ts:542`、`web/src/api.ts:546`、`web/src/api.ts:837`、`web/src/api.ts:1231`、`web/src/api.ts:1243`。
+说明：任务书提到的「review/enabled」在当前代码中没有独立端点，对应能力由 `POST /api/suppressions/{id}/review`（审批）与 `PATCH /api/suppressions/{id}` 的 `enabled`（内置链启停）承担；前端调用见 `web/src/api.ts:544`、`web/src/api.ts:548`、`web/src/api.ts:839`、`web/src/api.ts:1233`、`web/src/api.ts:1245`。
 
 审计动作汇总：`suppression_created`、`suppression_enabled`、`suppression_disabled`、`suppression_approved`、`suppression_rejected`、`suppression_deleted`（API 层），`suppression_proposed`（`fpstats`，`server/internal/fpstats/fpstats.go:619`），`suppression_ai_reviewed`（`suppressreview`，`server/internal/suppressreview/review.go:240`），`incident_status`（回溯结案，`server/internal/suppressclose/close.go:185`）。
 
@@ -226,7 +226,7 @@
 - **fpstats 只认独立人工结论**：系统自动结案、`ai_proposal`、`ai_review`、`external_integration`、`suppression`、viewer/已删账号/`system`/`ai-reviewer` 均不计入；`authorized` 既不算误报也不算属实；高危及以上规则不靠统计出草案；`xdr:*` 规则（除 AI 一路按实体）不出整条规则草案。
 - **统计窗口与样本边界**：`fpstats` 只统计 `command_id IS NULL` 的告警；事件体过保留期的命中按「读不到」从严处理；`suppressreview` 材料最多看最近 200 次命中、样本截断（理由 1000、依据 2000、值 300 字）；tokens 匹配对截断命令行（末尾 `…`）或含换行的命令行一律不命中。
 - **回溯结案范围**：仅 `open`/`triaged`、已研判 `benign`、无人工接管/锁定、全部告警均有可读事件且被生效抑制覆盖的事件；每轮每条抑制最多 200×10 条，积压分多轮收；人工或系统已处理的事件不覆盖。
-- **控制台可见性**：`matched_count` 仅在 `Run` 周期或停机时回写，短时间内的增量在内存中；重载失败只记日志、保留旧索引（`server/internal/suppress/store.go:106`）。抑制列表对命令行 `contains`/`endswith` 条件显示红色「可被绕过」标签与迁移提示（新建已不允许，旧数据仍加载生效，`web/src/pages/SuppressionsPage.tsx:28-31`、`web/src/pages/SuppressionsPage.tsx:159`、`web/src/i18n.tsx:1964-1965`）。
+- **控制台可见性**：`matched_count` 仅在 `Run` 周期或停机时回写，短时间内的增量在内存中；重载失败只记日志、保留旧索引（`server/internal/suppress/store.go:106`）。抑制列表对命令行 `contains`/`endswith` 条件显示红色「可被绕过」标签与迁移提示（新建已不允许，旧数据仍加载生效，`web/src/pages/SuppressionsPage.tsx:28-31`、`web/src/pages/SuppressionsPage.tsx:159`、`web/src/i18n.tsx:1968-1969`）。
 - **未验证点**：`deploy/ha/release.sh` 对 `local/` 的保留行为沿用 `rules/benign-chains/README.md` 描述，未逐行核对脚本。
 
 ## 10. 改动检查清单

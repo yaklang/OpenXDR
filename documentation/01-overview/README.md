@@ -25,7 +25,7 @@
 | `server/internal/cluster/` | 基于 PostgreSQL advisory lock 的单活租约 `RunLeader`（`server/internal/cluster/leader.go:38`） |
 | `server/internal/eventpart/` | `events` 按天分区：建表、预建、退役与在线迁移 `Migrate`（`server/internal/eventpart/schema.go:59`） |
 | `server/internal/grpcsvc/`、`server/pb/`、`proto/` | gRPC 接入服务（`server/internal/grpcsvc/agent.go:30`）与契约 `AgentService`（`proto/agent.proto:9`）、`SensorService`（`proto/sensor.proto:10`） |
-| `server/internal/api/` | REST 路由装配 `Handler`（`server/internal/api/api.go:136`）与按域拆分的处理文件 |
+| `server/internal/api/` | REST 路由装配 `Handler`（`server/internal/api/api.go:137`）与按域拆分的处理文件 |
 | `server/ent/schema/`、`schema/` | 52 个 Ent schema 文件（69 个实体，生成物在 `server/ent/`）；`schema/001_init.sql` 仅为设计参考 DDL |
 | `server/cmd/` | 22 个命令行工具（规则检查、检测对拍、分区迁移、冷归档、沙箱等），全表见 [工具与发版](../07-platform/tooling.md) |
 | `agent/`、`sensor/` | Rust 采集端与流量探针（`agent/src/main.rs:36`、`sensor/src/main.rs:67`） |
@@ -80,7 +80,7 @@
 | `server/internal/response/hub.go:62`、`server/internal/response/sign.go:55` | 响应 Hub 与指令签名 `seal` |
 | `server/internal/airuntime/runtime.go:195` | `New` 构造进程内 AI 运行时 |
 | `server/internal/assetmap/engine.go:57` | 资产图谱循环 `Engine.Run` |
-| `server/internal/api/api.go:136` | `Handler` REST 路由装配 |
+| `server/internal/api/api.go:137` | `Handler` REST 路由装配 |
 | `server/internal/grpcsvc/agent.go:30` | gRPC 接入 `Server` |
 | `proto/agent.proto:9`、`proto/sensor.proto:10` | `AgentService`、`SensorService` 契约 |
 | `agent/src/main.rs:36`、`sensor/src/main.rs:67` | agent / sensor 进程入口 |

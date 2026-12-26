@@ -20,7 +20,7 @@
 | 退役资产未结事件兜底 | `assetretire.Closer` | 见实现 | `asset_retired` | `system` | 否 |
 | 运维待办（finding） | `agentchat` `track` + `findingreview` | finding `resolved` | — | `system` 审计员身份 | 是 |
 
-`review.ClosedBy = "system"`（`server/internal/review/review.go:22`）用来区分系统自动结案与分析师人工结论。AI 提案（`closure_proposal`）本身不是结案，人采纳或忽略后才生效（`server/internal/agentchat/closure.go:35`、:74、`server/internal/api/api.go:199`）。
+`review.ClosedBy = "system"`（`server/internal/review/review.go:22`）用来区分系统自动结案与分析师人工结论。AI 提案（`closure_proposal`）本身不是结案，人采纳或忽略后才生效（`server/internal/agentchat/closure.go:35`、:74、`server/internal/api/api.go:204`）。
 
 ```text
 triaged 事件
@@ -71,7 +71,7 @@ triaged 事件
 
 - **即时通知**按结论、告警级别和核心资产判定（`server/internal/notify/notify.go:237`）。
 - **日报**按 `review.Needed()` 取待复核事件，排除纯诱饵、未落通知标记和未达到最低级别的事件。已经即时推送的未处理事件首次进入日报时也会列出一次（`server/internal/notify/daily.go:136`）。
-- **总览与列表**：`stats.ReviewIncidents` 用 `review.Needed()`（`server/internal/api/stats.go:87`）；`GET /api/incidents?status=review` 与分组列表同一谓词（`server/internal/api/api.go:211`，`server/internal/api/incidentbatch.go:74`）。
+- **总览与列表**：`stats.ReviewIncidents` 用 `review.Needed()`（`server/internal/api/stats.go:87`）；`GET /api/incidents?status=review` 与分组列表同一谓词（`server/internal/api/api.go:216`，`server/internal/api/incidentbatch.go:74`）。
 - **自动结案**：`janitor.AutoClose` 用 `review.StaleBenign`（`server/internal/janitor/autoclose.go:46`）；`closurereview` 沿用 `HandoffPrefix`、`ClosedBy`、`Severity`。
 
 ## 3. 独立结案审计引擎 `server/internal/closurereview`
@@ -147,7 +147,7 @@ triaged 事件
 - **六小时安静窗口**：`QuietSince` 取处置创建、成功回执与结束时间中最晚者，须已满 6 小时（`server/internal/closurereview/contained.go:106`、:165）；相关资产上任意新增第一方告警（含去重告警 `last_ts`）阻止结案；连接器的告警与事件既不阻止结案也不触发重开；原始事件按锚点实体（进程 GUID、父进程 GUID、连接五元组、命令行、文件路径、域名、源/目的 IP）定向检索，实体无法识别或查询超限即拒绝（`server/internal/closurereview/contained_evidence.go:32`、:179；超限 1000 条见 `server/internal/closurereview/README.md:57`）。该窗口只说明未观察到相关新增证据，不宣称采集完整或系统恢复。
 - **独立审计**：使用 `containedPrompt`（`server/internal/closurereview/contained.go:20`），材料上限 64KB；批准引用全部原始事件与字段级 `claims`。通过写 `status=closed`、`resolution_source=ai_review`、`resolved_by=system`，写明处置摘要，**不解除也不续期处置租约**（`server/internal/closurereview/review.go:878-886`、:902-905）。
 - **新证据重开 `ReopenContained`**：在关联引擎 `batchTx` 开头调用（`server/internal/correlate/engine.go:134`），只扫最近 `reopenWindow = 7d` 内 `status=closed AND resolution_source=ai_review` 的事件（`server/internal/closurereview/contained_evidence.go:25`、:194）。相关资产出现新的第一方告警或匹配实体的新原始事件时，CAS 改回 `open`、写 `evidence_at`、清空结案与工作计划，落 `incident_contained_reopened` 审计（`server/internal/closurereview/contained_evidence.go:266`、:273）。
-- **人工重开**：`POST /api/incidents/{id}/status` 设 `status=open` 时写入 `work={owner:'human', manual_owner:用户名}`，后续研判保持该标记，禁止再次自动结案（`server/internal/api/api.go:431`）；系统自动升级（`owner=human, stage=escalated` 且无 `ManualOwner`/`ManualLock`）不算人工接管（`server/internal/closurereview/contained.go:55`）。
+- **人工重开**：`POST /api/incidents/{id}/status` 设 `status=open` 时写入 `work={owner:'human', manual_owner:用户名}`，后续研判保持该标记，禁止再次自动结案（`server/internal/api/api.go:440`）；系统自动升级（`owner=human, stage=escalated` 且无 `ManualOwner`/`ManualLock`）不算人工接管（`server/internal/closurereview/contained.go:55`）。
 
 ### 3.8 处置成功与整体恢复边界
 
@@ -220,14 +220,14 @@ triaged 事件
 
 | 场景 | 行为 | 源码 |
 |---|---|---|
-| 人工结案（任意终态） | 写 `resolution`、`resolved_by`、`resolved_at`、`resolution_source`；清 `closure_proposal`；`incident_status` 审计 | `server/internal/api/api.go:390`、:450 |
-| 人工重开 | `status=open`，清结案字段，写 `work.manual_owner=用户名`，清研判心跳与重试计数 | `server/internal/api/api.go:431` |
+| 人工结案（任意终态） | 写 `resolution`、`resolved_by`、`resolved_at`、`resolution_source`；清 `closure_proposal`；`incident_status` 审计 | `server/internal/api/api.go:399`、:459 |
+| 人工重开 | `status=open`，清结案字段，写 `work.manual_owner=用户名`，清研判心跳与重试计数 | `server/internal/api/api.go:440` |
 | 批量结案 | 锁行 `FOR UPDATE`；`ai_proposal` 备注同步给整批；AI 判恶意按误报/授权结案须 `confirm_malicious` | `server/internal/api/incidentbatch.go:251`、:298、:303 |
 | 人工锁定/接管 | `work.manual_lock`、`work.manual_owner` 非空，或 `owner=human` 且 `stage!=escalated`：禁止一切自动结案 | `server/internal/closurereview/contained.go:55`、`server/internal/attemptoutcome/rules.go:88` |
 | 新证据并入 | 关联引擎推进 `evidence_at`（升级类另推进 `urgent_at`），并清 `closure_proposal` | `server/internal/correlate/engine.go:366`、:361 |
 | 已遏制结案重开 | 近 7 天 `closed+ai_review` 出现相关新告警/实体证据 → `open`，`evidence_at=now`，清 `work` | `server/internal/closurereview/contained_evidence.go:266` |
 | 未得手结案重开 | 同来源成功登录（批量 7 天）或新告警命中来源 IP（热路径）→ `open`，`evidence_at`/`urgent_at=now` | `server/internal/attemptoutcome/closer.go:461`、:730 |
-| AI 结案建议 | `propose_close` 绑定会话与组，写 `closure_proposal`（含 `evidence_key`/`verdict_hash`）；`DELETE /api/incidents/{id}/closure-proposal` 忽略 | `server/internal/agentchat/closure.go:35`、:74、`server/internal/api/api.go:477` |
+| AI 结案建议 | `propose_close` 绑定会话与组，写 `closure_proposal`（含 `evidence_key`/`verdict_hash`）；`DELETE /api/incidents/{id}/closure-proposal` 忽略 | `server/internal/agentchat/closure.go:35`、:74、`server/internal/api/api.go:486` |
 
 ## 7. 接口、审计与准确度统计
 
@@ -235,10 +235,10 @@ triaged 事件
 
 | 方法与路径 | 说明 | 源码 |
 |---|---|---|
-| `POST /api/incidents/{id}/status` | 人工结案/重开（`open`/`closed`/`authorized`/`false_positive`）；`note` 最多 2000 字 | `server/internal/api/api.go:197`、:390 |
+| `POST /api/incidents/{id}/status` | 人工结案/重开（`open`/`closed`/`authorized`/`false_positive`）；`note` 最多 2000 字 | `server/internal/api/api.go:202`、:399 |
 | `POST /api/incidents/batch-status` | 批量结案（同组权限校验） | `server/internal/api/incidentbatch.go:217` |
-| `DELETE /api/incidents/{id}/closure-proposal` | 忽略 AI 结案建议 | `server/internal/api/api.go:199`、:477 |
-| `GET /api/incidents?status=review` | 待复核列表，`review.Needed()` 口径 | `server/internal/api/api.go:211` |
+| `DELETE /api/incidents/{id}/closure-proposal` | 忽略 AI 结案建议 | `server/internal/api/api.go:204`、:486 |
+| `GET /api/incidents?status=review` | 待复核列表，`review.Needed()` 口径 | `server/internal/api/api.go:216` |
 | `GET /api/stats`（含 `reviewIncidents`） | 总览待复核计数 | `server/internal/api/stats.go:87` |
 | `GET /api/settings/ai/accuracy?days=90` | AI 准确度对照（admin；`days` 1–365，默认 90） | `server/internal/api/accuracy.go:66`、:68 |
 | `GET /api/findings`、`POST /api/findings/{id}/status`、`POST /api/findings/batch-status` | 运维待办列表与人工状态 | `server/internal/api/findings.go:47`、:134、:173 |
@@ -248,13 +248,13 @@ triaged 事件
 
 | 审计 action | 触发 | 来源 |
 |---|---|---|
-| `incident_status` | 人工结案/重开、批量结案、全部噪声结案、`suppressclose`/`assetretire` | `server/internal/api/api.go:450`、`server/internal/closurereview/noise.go:136` |
+| `incident_status` | 人工结案/重开、批量结案、全部噪声结案、`suppressclose`/`assetretire` | `server/internal/api/api.go:459`、`server/internal/closurereview/noise.go:136` |
 | `incident_closure_ai_reviewed` | 结案审计每次模型结论（含 `snapshot=`、`approved=`、`mechanism=`、`decision=`、`rejected=`） | `server/internal/closurereview/review.go:930` |
 | `incident_closure_handoff` | 结案审计转人工 | `server/internal/closurereview/stall.go:69` |
 | `incident_contained_reopened` | 已遏制结案后新证据重开 | `server/internal/closurereview/contained_evidence.go:276` |
 | `incident_attempt_verified` / `incident_attempt_reopened` | 未得手结案 / 重开 | `server/internal/attemptoutcome/rules.go:33`、:34 |
 | `finding_status` / `finding_ai_review` | 人工改待办 / 独立复核通过 | `server/internal/findings/findings.go:68`、`server/internal/agentchat/findings.go:232` |
-| `incident_proposal_dismissed` | 忽略 AI 结案建议 | `server/internal/api/api.go:491` |
+| `incident_proposal_dismissed` | 忽略 AI 结案建议 | `server/internal/api/api.go:500` |
 
 ### 7.3 准确度统计与误报统计边界
 

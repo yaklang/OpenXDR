@@ -141,7 +141,7 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 
 `incidentwork.Refresh` 会保留 `ManualOwner` / `ManualLock` 并在后续重算时把 `owner=human`、`stage=escalated`、原因写为"人工接管或锁定，保留人工决定权"（`server/internal/incidentwork/work.go:72-81`）。`ManualLock` 还会阻止 Copilot 修订研判结论，除非显式允许（`server/internal/triage/followup.go:26-27`、`server/internal/triage/followup.go:228-229`）。
 
-当前生产代码中，`POST /api/incidents/{id}/status` 传 `open` 时写入 `manual_owner=当前用户名`（`server/internal/api/api.go:429-431`）；`manual_lock` 的独立 UI/写入端点尚未提供（`server/internal/closurereview/README.md:61` 亦注明"当前不增加独立锁定 UI"），当前主要由测试夹具与直接字段设置覆盖。
+当前生产代码中，`POST /api/incidents/{id}/status` 传 `open` 时写入 `manual_owner=当前用户名`（`server/internal/api/api.go:438-440`）；`manual_lock` 的独立 UI/写入端点尚未提供（`server/internal/closurereview/README.md:61` 亦注明"当前不增加独立锁定 UI"），当前主要由测试夹具与直接字段设置覆盖。
 
 ### 4.2 自动重开 `ReopenContained`
 
@@ -160,7 +160,7 @@ ReopenContained（关联批次开头）持续 7 天盯新增告警/匹配实体�
 
 ### 4.3 人工重开
 
-分析师在控制台对事件调用 `POST /api/incidents/{id}/status`（`server/internal/api/api.go:197`），状态置 `open` 时写入 `work={version:1, owner:"human", manual_owner:<用户名>}` 并清理结案字段与研判重试状态（`server/internal/api/api.go:429-431`）。此后 `manuallyHeld` 为真，`systemReviewable` 直接返回 false，禁止再次自动结案（`server/internal/closurereview/contained.go:55-63`）。人也可以随时把事件改回终态；批量结案走 `POST /api/incidents/batch-status`（`server/internal/api/api.go:193`、`server/internal/api/incidentbatch.go:217`）。
+分析师在控制台对事件调用 `POST /api/incidents/{id}/status`（`server/internal/api/api.go:202`），状态置 `open` 时写入 `work={version:1, owner:"human", manual_owner:<用户名>}` 并清理结案字段与研判重试状态（`server/internal/api/api.go:438-440`）。此后 `manuallyHeld` 为真，`systemReviewable` 直接返回 false，禁止再次自动结案（`server/internal/closurereview/contained.go:55-63`）。人也可以随时把事件改回终态；批量结案走 `POST /api/incidents/batch-status`（`server/internal/api/api.go:198`、`server/internal/api/incidentbatch.go:217`）。
 
 ## 5. 来源标记与统计口径
 
