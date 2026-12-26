@@ -15,7 +15,7 @@
 | 安全事件 | incident | 关联引擎把同源告警聚合成的事件图（`incidents` 表），AI 研判、响应、结案的对象。**歧义提示**：代码里 `event` 是原始遥测，`incident` 才是"安全事件"；中文"事件"两者都有人用，本文一律写"事件（event）"与"安全事件（incident）" | `server/ent/schema/incident.go:22`，[correlation.md](../03-detection/correlation.md) |
 | 关联 | correlate | 周期性把未归属告警按进程血缘、横向源头、资产+容器时间窗、复发与连接记录聚成 incident 的引擎；默认窗 30 分钟、间隔 10 秒 | `server/internal/correlate/engine.go:59`、`server/main.go:594`，[correlation.md](../03-detection/correlation.md) |
 | 事件图 | incident graph | 存于 `incidents.graph` 的 JSON 图：节点 `asset` / `process` / `alert`，边 `hosts` / `triggered`；节点上限 `CORRELATE_MAX_GRAPH_NODES` 默认 500 | `server/internal/correlate/graph.go:8`、`server/main.go:596` |
-| 去重 | dedup | 接入事务内按 `rule_id + partition_key + 指纹后缀` 算 `fingerprint`，在 `alert_dedup_state` 查窗口内已有告警并合并，窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 | `server/internal/ingest/processor.go:449`、:531、`server/main.go:253` |
+| 去重 | dedup | 接入事务内按 `rule_id + partition_key + 指纹后缀` 算 `fingerprint`，在 `alert_dedup_state` 查窗口内已有告警并合并，窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 | `server/internal/ingest/processor.go:451`、:531、`server/main.go:253` |
 | 抑制 | suppress | 检测前闸门：按规则/资产/条件/进程血缘判定命中是否被已生效抑制覆盖；批准、停用、撤销均留审计 | `server/internal/suppress/store.go:30`、:157，[suppress.md](../03-detection/suppress.md) |
 | 良性链 | benign chain | `rules/benign-chains/*.yml` 定义的内置已知良性模式，加载成抑制条目，由 `suppress` 统一生效 | `server/internal/suppress/builtin.go:59`、:156 |
 | 误报统计 | fpstats | 统计同规则同主机被独立人工反复判误报，达到阈值自动生成抑制草案；阈值 `FP_SUPPRESS_MIN_COUNT` 默认 5 | `server/internal/fpstats/fpstats.go:6`、:114、`server/main.go:651` |
@@ -25,9 +25,9 @@
 | 行为基线 | UEBA | 只做"新进程首次出现"：基线为（资产，可执行文件路径），学习期 `UEBA_LEARNING_DAYS` 默认 7 天 | `server/internal/ueba/engine.go:55`、`server/main.go:609` |
 | 外联心跳 | beacon | 同一进程近似固定间隔反复连同一公网目的地；默认启用（`BEACON_ENABLED=1`），晚到事件回看 30 秒 | `server/internal/beacon/engine.go:100`、`server/main.go:617` |
 | 主机失联 | liveness | agent 心跳超过静默阈值后记录失联、恢复后记录恢复，同一次失联只通知一次 | `server/internal/liveness/liveness.go:25`、:34|
-| AV 扫描结论 | av event | 集中扫描节点（ClamAV/YARA）经集成 API 上报的 2004 结论；clean 只落事件，非 clean 出 `av:<engine>:<signature>` 告警 | `server/internal/av/eve.go:48`、`server/internal/ingest/av.go:92`，[av.md](../03-detection/av.md) |
+| AV 扫描结论 | av event | 集中扫描节点（ClamAV/YARA）经集成 API 上报的 2004 结论；clean 只落事件，非 clean 出 `av:<engine>:<signature>` 告警 | `server/internal/av/eve.go:48`、`server/internal/ingest/av.go:91`，[av.md](../03-detection/av.md) |
 | TLSH 模糊哈希 | fuzzy | 70 位十六进制局部敏感哈希；与 `kind=fuzzy` IOC 距离 ≤ `FUZZY_MATCH_THRESHOLD`（默认 30）命中 `intel:fuzzy:<tlsh>`，只告警不进自主响应快路径；也用于哈希/模糊白名单 | `server/internal/intel/store.go:183`、:278|
-| 确认写入 IOC | confirmed IOC | incident 由人工或外部工单按 `closed` 结案，或 AI 研判恶意（默认关）时把告警事件顶层 `file` 的 SHA-256 与 TLSH（1001 Create/Update 或 AV 判恶意、排除系统路径与共用用户配置）写入 `intels`（`source=confirmed`，默认 TTL 90 天）；改判 `false_positive` 撤销；命中只提出处置 | `server/internal/intel/confirm.go:47`、:147|
+| 确认写入 IOC | confirmed IOC | incident 由人工或外部工单按 `closed` 结案，或 AI 研判恶意（默认关）时把告警事件顶层 `file` 的 SHA-256 与 TLSH（1001 Create/Update 或 AV 判恶意、排除系统路径与共用用户配置）写入 `intels`（`source=confirmed`，默认 TTL 90 天）；改判 `false_positive` 撤销；命中只提出处置 | `server/internal/intel/confirm.go:48`、:147|
 | 本机文件扫描 | `scan_file` | 响应指令，agent 在目标主机算文件 SHA-256/TLSH 并可选调本机 clamdscan/yara，JSON 回执；只读、不自动写 IOC | `agent/src/respond/scan.rs:90`、`server/internal/response/target.go:33`，[av.md](../03-detection/av.md) |
 | AV 扫描节点 | `avscanner` | 独立 Go 服务（默认 `:8095`），同步平台 AV 规则与上游 YARA，`POST /scan` 扫描并上报平台；部署在 `deploy/av/` | `server/cmd/avscanner/main.go:133`、`deploy/av/README.md:18`，[av.md](../03-detection/av.md) |
 
@@ -168,7 +168,7 @@
 | `events` | 原生分区表 | 归一化事件，按 `ts` 日分区，主键 `(id, ts)`，事件幂等 | `server/ent/schema/event.go:19`、`server/internal/eventpart/schema.go:59` |
 | `alerts` | Ent | 规则/情报/合成检测告警；去重累加 `count`，记 `command_id` / `automation_id` / `healthcheck` | `server/ent/schema/alert.go:16` |
 | `incidents` | Ent | 安全事件：状态、事件图、`ai_verdict`、结案字段、证据/重研判时间 | `server/ent/schema/incident.go:22` |
-| `alert_dedup_state` | 原生 SQL | 去重指纹 → 告警 ID 与首末时间，窗口内合并告警 | `server/internal/ingest/processor.go:54` |
+| `alert_dedup_state` | 原生 SQL | 去重指纹 → 告警 ID 与首末时间，窗口内合并告警 | `server/internal/ingest/processor.go:56` |
 | `triage_runs` | Ent | 每次研判执行的耗时、模型、工具调用、token 与状态 | `server/ent/schema/triagerun.go:14` |
 | `verdict_revisions` | Ent | 结论修订链：`revision_no`、来源、结论 JSON、变更摘要 | `server/ent/schema/verdictrevision.go:20` |
 | `audit_logs` | Ent | 操作审计：谁、何时、何地、做了什么；含防篡改 `seq` / `seal` | `server/ent/schema/auditlog.go:18` |

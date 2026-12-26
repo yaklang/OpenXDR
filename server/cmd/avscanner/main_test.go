@@ -753,8 +753,46 @@ func TestPlatformRulesKeepClamavLoadable(t *testing.T) {
 	if read(freshclam) != "downloading" {
 		t.Fatal("不应删除 freshclam 的临时文件")
 	}
+	if reason := a.rulesPending(); reason == "" {
+		t.Fatal("没同步过或规则没生效时应给出原因")
+	}
 	if a.yaraState.Version != 0 || a.yaraState.Error != "" || read(foo) != "" {
 		t.Fatalf("YARA 规则删光后状态应清空：%+v", a.yaraState)
+	}
+}
+
+// clamd 重载失败时错误一直保留、每轮重试，成功后才算规则生效。
+func TestClamdReloadIsRetried(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testConfig(t, "http://platform.invalid")
+	cfg.rulesDir += "/"
+	up := filepath.Join(dir, "up")
+	cfg.clamdscan, cfg.yara = writeScript(t, dir, "clamdscan", "[ -f '"+up+"' ]"), fakeYara(t, dir)
+	a, err := newApp(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	a.lastSyncAt = &now
+	rules := []platformRule{
+		{Engine: "clamav", Name: "a.ndb", Version: 1, SHA256: "x", Content: "good"},
+		{Engine: "yara", Name: "y", Version: 1, SHA256: "y", Content: "rule Y { condition: true }"},
+	}
+	for range 2 {
+		a.applyPlatformRules(context.Background(), rules, now)
+		if reason := a.rulesPending(); !strings.Contains(reason, "--reload") {
+			t.Fatalf("重载没成功前应一直报错：%q", reason)
+		}
+	}
+	if len(a.applied) != 2 {
+		t.Fatalf("规则目录带末尾斜杠时不应反复清掉已下发记录：%v", a.applied)
+	}
+	if err := os.WriteFile(up, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.applyPlatformRules(context.Background(), rules, now)
+	if reason := a.rulesPending(); reason != "" {
+		t.Fatalf("重载成功后应恢复：%q", reason)
 	}
 }
 
@@ -801,6 +839,7 @@ func TestScanIncompleteIsNotClean(t *testing.T) {
 		{"出错但另一个命中", "exit 2", "echo Evil x", "malicious", "", nil},
 		{"超时", "exec sleep 20", "exit 0", "unknown", "超时", nil},
 		{"平台规则没同步过", "exit 0", "exit 0", "unknown", "尚未同步", func(a *app) { a.lastSyncAt = nil }},
+		{"有规则没生效", "exit 0", "exit 0", "unknown", "没有全部生效", func(a *app) { a.yaraState.Error = "规则 x 编译校验失败" }},
 		{"扫描期间被替换", "echo x > '" + target + ".n'; mv '" + target + ".n' '" + target + "'", "exit 0", "unknown", "替换", nil},
 	} {
 		if resp, code := scan(c.clam, c.yara, c.prepare); code != 200 || resp.Event.Verdict != c.verdict || !strings.Contains(resp.Event.Detail, c.detail) {

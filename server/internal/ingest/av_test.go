@@ -5,10 +5,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"openxdr/server/internal/av"
+	"openxdr/server/internal/intel"
 )
 
 const avSHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -51,7 +53,7 @@ func TestAVStableEnvelope(t *testing.T) {
 	if a.PartitionKey != "av|"+origin.GroupID.String()+"|integ-1|host-1" {
 		t.Fatalf("分片键不对: %q", a.PartitionKey)
 	}
-	if a.FingerprintSuffix != "|av|integ-1|clamav|malicious|"+event.Signature+"|"+StableID(avSHA, event.File.Path).String() {
+	if a.FingerprintSuffix != "|av|integ-1|clamav|malicious|"+event.Signature+"|"+avSHA+"|"+event.File.Path {
 		t.Fatalf("指纹后缀不对: %q", a.FingerprintSuffix)
 	}
 	// 相同规范化事件重传得到同一 ID
@@ -65,11 +67,11 @@ func TestAVStableEnvelope(t *testing.T) {
 	if a.ID == AVEnvelope(origin, later).ID {
 		t.Fatal("同 eventId 不同时间不应共用事件 ID")
 	}
-	// 可疑升级成恶意、同一样本换了路径都要单独出告警；路径再长指纹也有上限
+	// 可疑升级成恶意、同一样本换了路径都要单独出告警
 	suspicious, moved := avEvent(t, "suspicious", nil), event
-	moved.File.Path = "/srv/" + strings.Repeat("x", 4000)
+	moved.File.Path = "/srv/eicar.com"
 	for _, other := range []av.Event{suspicious, moved} {
-		if s := AVEnvelope(origin, other).FingerprintSuffix; s == a.FingerprintSuffix || len(s) > 1000 {
+		if s := AVEnvelope(origin, other).FingerprintSuffix; s == a.FingerprintSuffix {
 			t.Fatalf("判定或路径不同应各自出告警: %q", s)
 		}
 	}
@@ -138,5 +140,24 @@ func TestAVEnvelopeRoundTrip(t *testing.T) {
 	// 缺路径与 sha256 的 raw 在 Parse 已拒绝
 	if strings.TrimSpace(string(e.Raw)) == "" {
 		t.Fatal("raw 为空")
+	}
+}
+
+// 指纹是去重表主键：短的原样保留，超长的有上限，且仍按完整内容区分
+func TestAlertFingerprintIsBounded(t *testing.T) {
+	hit := intel.Hit{RuleID: "r"}
+	of := func(path string) string {
+		return alertFingerprint(Envelope{PartitionKey: "p", FingerprintSuffix: "|" + path}, hit, origin{})
+	}
+	if got := of("/tmp/a"); got != "r|p|/tmp/a" {
+		t.Fatalf("短指纹应保持原样：%q", got)
+	}
+	long := strings.Repeat("深", 1300)
+	a, b := of(long+"a"), of(long+"b")
+	if len(a) > maxFingerprint || !utf8.ValidString(a) {
+		t.Fatalf("超长指纹应截短成合法文本：%d 字节", len(a))
+	}
+	if a == b || a != of(long+"a") {
+		t.Fatal("超长指纹应稳定，且只在末尾不同的也要区分")
 	}
 }

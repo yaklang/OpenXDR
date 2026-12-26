@@ -350,15 +350,15 @@ PostgreSQL DDL 事务性保证任何一步失败都整体回滚；终检把并�
 
 ## 10.10 重传判重接线（EVENT_ARCHIVE_DEDUP）
 
-`swap` 把行移出热表后，`INSERT ... ON CONFLICT DO NOTHING` 看不到它们：迟到或重传的老事件会被当成新事件重新入库、重新检测。第一方通过 `EVENT_ARCHIVE_DEDUP=1` 开启冷层判重（`server/main.go:1131`；`Processor.Archive` 默认 `nil`，`server/internal/ingest/processor.go:46`）。
+`swap` 把行移出热表后，`INSERT ... ON CONFLICT DO NOTHING` 看不到它们：迟到或重传的老事件会被当成新事件重新入库、重新检测。第一方通过 `EVENT_ARCHIVE_DEDUP=1` 开启冷层判重（`server/main.go:1131`；`Processor.Archive` 默认 `nil`，`server/internal/ingest/processor.go:48`）。
 
-连接器独立于此开关，事务内按归档边界查询 `LocateTx`。命中冷层时跳过，`ErrLocatorIncomplete` 记警告并累计 `openxdr_archive_dedup_failopen_total{stage="lookup"}` 后照常入库，其他错误回滚重试（`server/internal/ingest/processor.go:202-213`、`server/internal/ingest/connector.go:127-138`）。
+连接器独立于此开关，事务内按归档边界查询 `LocateTx`。命中冷层时跳过，`ErrLocatorIncomplete` 记警告并累计 `openxdr_archive_dedup_failopen_total{stage="lookup"}` 后照常入库，其他错误回滚重试（`server/internal/ingest/processor.go:204-215`、`server/internal/ingest/connector.go:127-138`）。
 
 第一方判重遵循以下规则。
 
 - **依赖方向**：`ingest` 定义最小接口 `ingest.ArchiveDedup`（`Archived` + `ArchiveBoundary`，`server/internal/ingest/archive.go:25`），适配器在 `main.go`；`eventarchive` 不知道自己在被谁调用。
 - **时间闸门 + 60 秒缓存**：只有 `envelope.Timestamp <= 归档中最晚的 last_ts` 才查冷层；边界走 `CachedArchive` 的 60 秒 TTL（`DefaultArchiveBoundaryTTL`，`server/internal/ingest/archive.go:34`；`NewCachedArchive`，:59）。`Archived` 不缓存（单条存在性正是要判定的结果）。边界缓存放在 `ingest` 侧，冷读、覆盖度统计、证据物化不复用会过期的边界。
-- **插入点：先查后插，紧接在 `INSERT ... ON CONFLICT` 之前**（`server/internal/ingest/processor.go:251`、:256；`archivedBefore` 见 `server/internal/ingest/archive.go:115`）。命中冷层按重复处理（`stored=false`，不入库、不检测、不产告警）。不选「插入后再删」：检测副作用已发生，删行回滚不了它们。
+- **插入点：先查后插，紧接在 `INSERT ... ON CONFLICT` 之前**（`server/internal/ingest/processor.go:253`、:256；`archivedBefore` 见 `server/internal/ingest/archive.go:115`）。命中冷层按重复处理（`stored=false`，不入库、不检测、不产告警）。不选「插入后再删」：检测副作用已发生，删行回滚不了它们。
 - **失败策略：fail-open**。`Archived` 报错（块损坏、`ErrLocatorIncomplete`、库不可用）或边界读不到时照常入库并继续检测——把「无法确认」当「已归档」会永久丢掉真实事件；重复告警最多由告警去重窗口吸收。每次 fail-open 计入 `openxdr_archive_dedup_failopen_total{stage}`（`stage` 为 `boundary` 或 `lookup`，`server/internal/telemetry/metrics.go:50`、:51），日志按同原因每分钟一条限流（`server/internal/ingest/archive.go:144`、:161 `archiveWarn`）。冷归档表不存在同样 fail-open。多节点各自缓存边界，切换后最多 60 秒内重放刚切走的事件可能重新入库（不丢事件）。
 - **这条判重实际覆盖哪些事件**：被 `alerts` / 时序证据钉住的事件不进冷块、也不被 swap 移走，其重放仍由 `ON CONFLICT` 挡住；真正依赖冷层判重的是「归档时没有告警」的旧事件。
 

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"entgo.io/ent"
+	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
 	"github.com/google/uuid"
@@ -23,6 +24,13 @@ func (IntelConfirmation) Fields() []ent.Field {
 		field.UUID("intel_id", uuid.UUID{}),
 		// 确认来源：用户名或 ai
 		field.String("actor"),
+	}
+}
+
+// Edges 情报无论从哪条路删掉（撤销、订阅过期、手工删除），指向它的确认记录都跟着删
+func (IntelConfirmation) Edges() []ent.Edge {
+	return []ent.Edge{
+		edge.From("intel", Intel.Type).Ref("confirmations").Field("intel_id").Unique().Required(),
 	}
 }
 

@@ -243,12 +243,15 @@ func (a *app) applyPlatformRules(ctx context.Context, rules []platformRule, now 
 	if a.removeStale(a.cfg.clamavDBDir, "clamav", desired) {
 		clamavChanged = true
 	}
-	if clamavChanged {
+	a.clamavReload = a.clamavReload || clamavChanged
+	if a.clamavReload {
 		if err := a.reloadClamd(ctx); err != nil {
 			if clamavErr == "" {
 				clamavErr = "clamdscan --reload 失败: " + err.Error()
 			}
-			slog.Error("通知 clamd 重载失败（规则文件已保留）", "err", err)
+			slog.Error("通知 clamd 重载失败（规则文件已保留，下一轮重试）", "err", err)
+		} else {
+			a.clamavReload = false
 		}
 	}
 
@@ -284,7 +287,7 @@ func (a *app) applyPlatformRules(ctx context.Context, rules []platformRule, now 
 		a.applied[key] = appliedRule{version: r.Version, sha256: r.SHA256, file: dst}
 		yaraChanged = true
 	}
-	if a.removeStale(a.cfg.rulesDir+"/yara", "yara", desired) {
+	if a.removeStale(filepath.Join(a.cfg.rulesDir, "yara"), "yara", desired) {
 		yaraChanged = true
 	}
 
@@ -307,6 +310,7 @@ func (a *app) applyPlatformRules(ctx context.Context, rules []platformRule, now 
 // 不碰官方库（.cvd/.cld/.dat 等）。
 func (a *app) removeStale(dir, engine string, desired map[string]platformRule) bool {
 	removed := false
+	dir = filepath.Clean(dir)
 	want := map[string]bool{}
 	for _, r := range desired {
 		if r.Engine == engine {

@@ -45022,24 +45022,27 @@ func (m *IntegrationTokenMutation) ResetEdge(name string) error {
 // IntelMutation represents an operation that mutates the Intel nodes in the graph.
 type IntelMutation struct {
 	config
-	op               Op
-	typ              string
-	id               *uuid.UUID
-	created_at       *time.Time
-	kind             *intel.Kind
-	value            *string
-	source           *string
-	severity         *int16
-	addseverity      *int16
-	note             *string
-	expires_at       *time.Time
-	matched_count    *int
-	addmatched_count *int
-	last_matched_at  *time.Time
-	clearedFields    map[string]struct{}
-	done             bool
-	oldValue         func(context.Context) (*Intel, error)
-	predicates       []predicate.Intel
+	op                   Op
+	typ                  string
+	id                   *uuid.UUID
+	created_at           *time.Time
+	kind                 *intel.Kind
+	value                *string
+	source               *string
+	severity             *int16
+	addseverity          *int16
+	note                 *string
+	expires_at           *time.Time
+	matched_count        *int
+	addmatched_count     *int
+	last_matched_at      *time.Time
+	clearedFields        map[string]struct{}
+	confirmations        map[uuid.UUID]struct{}
+	removedconfirmations map[uuid.UUID]struct{}
+	clearedconfirmations bool
+	done                 bool
+	oldValue             func(context.Context) (*Intel, error)
+	predicates           []predicate.Intel
 }
 
 var _ ent.Mutation = (*IntelMutation)(nil)
@@ -45549,6 +45552,60 @@ func (m *IntelMutation) ResetLastMatchedAt() {
 	delete(m.clearedFields, intel.FieldLastMatchedAt)
 }
 
+// AddConfirmationIDs adds the "confirmations" edge to the IntelConfirmation entity by ids.
+func (m *IntelMutation) AddConfirmationIDs(ids ...uuid.UUID) {
+	if m.confirmations == nil {
+		m.confirmations = make(map[uuid.UUID]struct{})
+	}
+	for i := range ids {
+		m.confirmations[ids[i]] = struct{}{}
+	}
+}
+
+// ClearConfirmations clears the "confirmations" edge to the IntelConfirmation entity.
+func (m *IntelMutation) ClearConfirmations() {
+	m.clearedconfirmations = true
+}
+
+// ConfirmationsCleared reports if the "confirmations" edge to the IntelConfirmation entity was cleared.
+func (m *IntelMutation) ConfirmationsCleared() bool {
+	return m.clearedconfirmations
+}
+
+// RemoveConfirmationIDs removes the "confirmations" edge to the IntelConfirmation entity by IDs.
+func (m *IntelMutation) RemoveConfirmationIDs(ids ...uuid.UUID) {
+	if m.removedconfirmations == nil {
+		m.removedconfirmations = make(map[uuid.UUID]struct{})
+	}
+	for i := range ids {
+		delete(m.confirmations, ids[i])
+		m.removedconfirmations[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedConfirmations returns the removed IDs of the "confirmations" edge to the IntelConfirmation entity.
+func (m *IntelMutation) RemovedConfirmationsIDs() (ids []uuid.UUID) {
+	for id := range m.removedconfirmations {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ConfirmationsIDs returns the "confirmations" edge IDs in the mutation.
+func (m *IntelMutation) ConfirmationsIDs() (ids []uuid.UUID) {
+	for id := range m.confirmations {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetConfirmations resets all changes to the "confirmations" edge.
+func (m *IntelMutation) ResetConfirmations() {
+	m.confirmations = nil
+	m.clearedconfirmations = false
+	m.removedconfirmations = nil
+}
+
 // Where appends a list predicates to the IntelMutation builder.
 func (m *IntelMutation) Where(ps ...predicate.Intel) {
 	m.predicates = append(m.predicates, ps...)
@@ -45866,49 +45923,85 @@ func (m *IntelMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *IntelMutation) AddedEdges() []string {
-	edges := make([]string, 0, 0)
+	edges := make([]string, 0, 1)
+	if m.confirmations != nil {
+		edges = append(edges, intel.EdgeConfirmations)
+	}
 	return edges
 }
 
 // AddedIDs returns all IDs (to other nodes) that were added for the given edge
 // name in this mutation.
 func (m *IntelMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case intel.EdgeConfirmations:
+		ids := make([]ent.Value, 0, len(m.confirmations))
+		for id := range m.confirmations {
+			ids = append(ids, id)
+		}
+		return ids
+	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *IntelMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 0)
+	edges := make([]string, 0, 1)
+	if m.removedconfirmations != nil {
+		edges = append(edges, intel.EdgeConfirmations)
+	}
 	return edges
 }
 
 // RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
 // the given name in this mutation.
 func (m *IntelMutation) RemovedIDs(name string) []ent.Value {
+	switch name {
+	case intel.EdgeConfirmations:
+		ids := make([]ent.Value, 0, len(m.removedconfirmations))
+		for id := range m.removedconfirmations {
+			ids = append(ids, id)
+		}
+		return ids
+	}
 	return nil
 }
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *IntelMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 0)
+	edges := make([]string, 0, 1)
+	if m.clearedconfirmations {
+		edges = append(edges, intel.EdgeConfirmations)
+	}
 	return edges
 }
 
 // EdgeCleared returns a boolean which indicates if the edge with the given name
 // was cleared in this mutation.
 func (m *IntelMutation) EdgeCleared(name string) bool {
+	switch name {
+	case intel.EdgeConfirmations:
+		return m.clearedconfirmations
+	}
 	return false
 }
 
 // ClearEdge clears the value of the edge with the given name. It returns an error
 // if that edge is not defined in the schema.
 func (m *IntelMutation) ClearEdge(name string) error {
+	switch name {
+	}
 	return fmt.Errorf("unknown Intel unique edge %s", name)
 }
 
 // ResetEdge resets all changes to the edge with the given name in this mutation.
 // It returns an error if the edge is not defined in the schema.
 func (m *IntelMutation) ResetEdge(name string) error {
+	switch name {
+	case intel.EdgeConfirmations:
+		m.ResetConfirmations()
+		return nil
+	}
 	return fmt.Errorf("unknown Intel edge %s", name)
 }
 
@@ -46707,9 +46800,10 @@ type IntelConfirmationMutation struct {
 	id            *uuid.UUID
 	created_at    *time.Time
 	incident_id   *uuid.UUID
-	intel_id      *uuid.UUID
 	actor         *string
 	clearedFields map[string]struct{}
+	intel         *uuid.UUID
+	clearedintel  bool
 	done          bool
 	oldValue      func(context.Context) (*IntelConfirmation, error)
 	predicates    []predicate.IntelConfirmation
@@ -46893,12 +46987,12 @@ func (m *IntelConfirmationMutation) ResetIncidentID() {
 
 // SetIntelID sets the "intel_id" field.
 func (m *IntelConfirmationMutation) SetIntelID(u uuid.UUID) {
-	m.intel_id = &u
+	m.intel = &u
 }
 
 // IntelID returns the value of the "intel_id" field in the mutation.
 func (m *IntelConfirmationMutation) IntelID() (r uuid.UUID, exists bool) {
-	v := m.intel_id
+	v := m.intel
 	if v == nil {
 		return
 	}
@@ -46924,7 +47018,7 @@ func (m *IntelConfirmationMutation) OldIntelID(ctx context.Context) (v uuid.UUID
 
 // ResetIntelID resets all changes to the "intel_id" field.
 func (m *IntelConfirmationMutation) ResetIntelID() {
-	m.intel_id = nil
+	m.intel = nil
 }
 
 // SetActor sets the "actor" field.
@@ -46961,6 +47055,33 @@ func (m *IntelConfirmationMutation) OldActor(ctx context.Context) (v string, err
 // ResetActor resets all changes to the "actor" field.
 func (m *IntelConfirmationMutation) ResetActor() {
 	m.actor = nil
+}
+
+// ClearIntel clears the "intel" edge to the Intel entity.
+func (m *IntelConfirmationMutation) ClearIntel() {
+	m.clearedintel = true
+	m.clearedFields[intelconfirmation.FieldIntelID] = struct{}{}
+}
+
+// IntelCleared reports if the "intel" edge to the Intel entity was cleared.
+func (m *IntelConfirmationMutation) IntelCleared() bool {
+	return m.clearedintel
+}
+
+// IntelIDs returns the "intel" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// IntelID instead. It exists only for internal usage by the builders.
+func (m *IntelConfirmationMutation) IntelIDs() (ids []uuid.UUID) {
+	if id := m.intel; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetIntel resets all changes to the "intel" edge.
+func (m *IntelConfirmationMutation) ResetIntel() {
+	m.intel = nil
+	m.clearedintel = false
 }
 
 // Where appends a list predicates to the IntelConfirmationMutation builder.
@@ -47004,7 +47125,7 @@ func (m *IntelConfirmationMutation) Fields() []string {
 	if m.incident_id != nil {
 		fields = append(fields, intelconfirmation.FieldIncidentID)
 	}
-	if m.intel_id != nil {
+	if m.intel != nil {
 		fields = append(fields, intelconfirmation.FieldIntelID)
 	}
 	if m.actor != nil {
@@ -47147,19 +47268,28 @@ func (m *IntelConfirmationMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *IntelConfirmationMutation) AddedEdges() []string {
-	edges := make([]string, 0, 0)
+	edges := make([]string, 0, 1)
+	if m.intel != nil {
+		edges = append(edges, intelconfirmation.EdgeIntel)
+	}
 	return edges
 }
 
 // AddedIDs returns all IDs (to other nodes) that were added for the given edge
 // name in this mutation.
 func (m *IntelConfirmationMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case intelconfirmation.EdgeIntel:
+		if id := m.intel; id != nil {
+			return []ent.Value{*id}
+		}
+	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *IntelConfirmationMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 0)
+	edges := make([]string, 0, 1)
 	return edges
 }
 
@@ -47171,25 +47301,42 @@ func (m *IntelConfirmationMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *IntelConfirmationMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 0)
+	edges := make([]string, 0, 1)
+	if m.clearedintel {
+		edges = append(edges, intelconfirmation.EdgeIntel)
+	}
 	return edges
 }
 
 // EdgeCleared returns a boolean which indicates if the edge with the given name
 // was cleared in this mutation.
 func (m *IntelConfirmationMutation) EdgeCleared(name string) bool {
+	switch name {
+	case intelconfirmation.EdgeIntel:
+		return m.clearedintel
+	}
 	return false
 }
 
 // ClearEdge clears the value of the edge with the given name. It returns an error
 // if that edge is not defined in the schema.
 func (m *IntelConfirmationMutation) ClearEdge(name string) error {
+	switch name {
+	case intelconfirmation.EdgeIntel:
+		m.ClearIntel()
+		return nil
+	}
 	return fmt.Errorf("unknown IntelConfirmation unique edge %s", name)
 }
 
 // ResetEdge resets all changes to the edge with the given name in this mutation.
 // It returns an error if the edge is not defined in the schema.
 func (m *IntelConfirmationMutation) ResetEdge(name string) error {
+	switch name {
+	case intelconfirmation.EdgeIntel:
+		m.ResetIntel()
+		return nil
+	}
 	return fmt.Errorf("unknown IntelConfirmation edge %s", name)
 }
 

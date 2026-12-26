@@ -2,6 +2,7 @@ package intel
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/csv"
@@ -322,6 +323,10 @@ func (f *Feeds) fetch(ctx context.Context, feed Feed) ([]Entry, error) {
 // 本源自己刷新、级别更高、或原条目已过期才覆盖，来源、级别、备注、有效期一起换——低级别源既不能把高级别源的条目降级，
 // 也不能借着刷新把它的高级别和有效期一直续下去（级别达到自主响应门槛就会自动封锁）。事件确认的条目过期后也由订阅接管
 func (f *Feeds) store(ctx context.Context, feed Feed, entries []Entry, expires time.Time) error {
+	// 与事件确认、撤销同一加锁顺序（类型、值），否则两边会互相死锁
+	slices.SortFunc(entries, func(a, b Entry) int {
+		return cmp.Or(strings.Compare(a.Kind, b.Kind), strings.Compare(a.Value, b.Value))
+	})
 	ids, kinds, values, notes := make([]string, len(entries)), make([]string, len(entries)), make([]string, len(entries)), make([]string, len(entries))
 	for i, e := range entries {
 		ids[i], kinds[i], values[i], notes[i] = uuid.Must(uuid.NewV7()).String(), e.Kind, e.Value, e.Note

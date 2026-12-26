@@ -523,8 +523,8 @@ func (a *app) scanHandler(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case !unchanged(f, info, req.Path):
 			reason = "扫描期间文件被修改或替换"
-		case !a.synced():
-			reason = "平台规则尚未同步成功"
+		default:
+			reason = a.rulesPending()
 		}
 		if reason != "" {
 			engine, verdict, detail = "none", "unknown", truncate(reason+"，不能判为干净; "+detail, maxDetailLen)

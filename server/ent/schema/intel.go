@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"entgo.io/ent"
+	"entgo.io/ent/dialect/entsql"
+	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
 	"github.com/google/uuid"
@@ -29,6 +31,12 @@ func (Intel) Fields() []ent.Field {
 		field.Time("expires_at").Optional().Nillable(),
 		field.Int("matched_count").Default(0),
 		field.Time("last_matched_at").Optional().Nillable(),
+	}
+}
+
+func (Intel) Edges() []ent.Edge {
+	return []ent.Edge{
+		edge.To("confirmations", IntelConfirmation.Type).Annotations(entsql.OnDelete(entsql.Cascade)),
 	}
 }
 

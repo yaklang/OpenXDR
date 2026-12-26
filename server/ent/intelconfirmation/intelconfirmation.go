@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/google/uuid"
 )
 
@@ -22,8 +23,17 @@ const (
 	FieldIntelID = "intel_id"
 	// FieldActor holds the string denoting the actor field in the database.
 	FieldActor = "actor"
+	// EdgeIntel holds the string denoting the intel edge name in mutations.
+	EdgeIntel = "intel"
 	// Table holds the table name of the intelconfirmation in the database.
 	Table = "intel_confirmations"
+	// IntelTable is the table that holds the intel relation/edge.
+	IntelTable = "intel_confirmations"
+	// IntelInverseTable is the table name for the Intel entity.
+	// It exists in this package in order to avoid circular dependency with the "intel" package.
+	IntelInverseTable = "intels"
+	// IntelColumn is the table column denoting the intel relation/edge.
+	IntelColumn = "intel_id"
 )
 
 // Columns holds all SQL columns for intelconfirmation fields.
@@ -78,4 +88,18 @@ func ByIntelID(opts ...sql.OrderTermOption) OrderOption {
 // ByActor orders the results by the actor field.
 func ByActor(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldActor, opts...).ToFunc()
+}
+
+// ByIntelField orders the results by intel field.
+func ByIntelField(field string, opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newIntelStep(), sql.OrderByField(field, opts...))
+	}
+}
+func newIntelStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(IntelInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2O, true, IntelTable, IntelColumn),
+	)
 }

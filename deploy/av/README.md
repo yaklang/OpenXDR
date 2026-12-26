@@ -60,7 +60,7 @@ curl -X POST "http://127.0.0.1:8095/scan" \
 
 - 计算 SHA-256 与 TLSH（64 KiB 缓冲流式读取，不整文件读入内存；`<50` 字节或 TLSH 退化时 `tlsh` 为空；文件 >128 MiB 跳过哈希并标 `hashSkipped: true`，仍扫描）。
 - 文件只打开一次，哈希与两个扫描器都读这个句柄。运行 `clamdscan --no-summary --fdpass -`（把打开的文件交给 clamd，`clamav` 用户读不了的文件也能扫；退出码 0 clean / 1 malicious / 2 error，命中行 `...: <Signature> FOUND` 取签名）与 `yara -w <规则文件...> <文件>`（有 `.yar` 规则才跑；退出码非 0 是规则或文件出错，记 error；0 时有命中行为 malicious，没有输出为 clean）。超时 `SCAN_TIMEOUT_SECONDS`。
-- 判定优先级：有 `malicious` → `malicious`，有 `suspicious` → `suspicious`，全部 clean → `clean`，没有可用扫描器 → `unknown`（主引擎 `none`）；没有命中但扫描不完整也是 `unknown`：有扫描器出错或超时、扫描期间文件被修改或替换、文件超过 128 MiB（clamd 不扫描也回 OK）、平台规则一次都没同步成功；`detail` 列出各引擎结果，`clamdscan`/`yara` 不存在时降级并注明。
+- 判定优先级：有 `malicious` → `malicious`，有 `suspicious` → `suspicious`，全部 clean → `clean`，没有可用扫描器 → `unknown`（主引擎 `none`）；没有命中但扫描不完整也是 `unknown`：有扫描器出错或超时、扫描期间文件被修改或替换、文件超过 128 MiB（clamd 不扫描也回 OK）、平台规则没有全部生效（没同步过、有规则没通过校验、clamd 没重载成功；重载失败每轮重试）；`detail` 列出各引擎结果，`clamdscan`/`yara` 不存在时降级并注明。
 - 构建事件：`eventId=<AV_EVENT_ID_PREFIX 或主机名>:<sha256 或 nohash>:<verdict>:<签名摘要 8 字节 hex 或 nosig>:<RFC3339Nano 时间戳>:<path>`（超过平台 256 字节上限时路径改用 16 位 SHA-256 摘要，仍保持确定性）——同一文件重扫、结论/签名变化或扫描时间不同得到新 ID，与平台 `events` 主键 `(id, ts)` 语义一致；重传同一事件（ID 不变）幂等。`timestamp` 为 UTC RFC3339Nano，`engine` 取最高优先级命中的引擎（全 clean 时有 ClamAV 用 `clamav`），`scanner="avscanner/1.0"`。
 - `report: true` 时 POST 到 `/api/integration/v1/av/events`（15 秒超时），**202** 视为成功。返回 200 JSON `{event, reported, reportStatus, reportError, hashSkipped}`；`verdict: unknown`（无可用扫描器或没扫完整）时不上报（`reportStatus: "skipped"` 并在 `reportError` 说明），因为平台只接受 `malicious` / `suspicious` / `clean`；上报失败仍返回 200，`reported: false` 且 `reportError` 给出原因，调用方可原样重试（`eventId` 稳定，服务端按幂等处理）。
 - 并发：同时最多 `AV_MAX_CONCURRENT_SCANS`（默认 2）个扫描，超出返回 503「扫描并发已满，请稍后重试」。

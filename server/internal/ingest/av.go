@@ -80,10 +80,9 @@ func AVEnvelope(origin av.Origin, event av.Event) Envelope {
 		AV:           &origin,
 		// 消费侧按规范化原文反解，不信任信封里额外拼出的字段
 		AVEvent: event.Raw,
-		// 判定要进指纹：可疑升级成恶意是新的结论，不能并进先前的可疑告警；同一样本落在两个路径要各自处置。
-		// 路径最长 4096 字节，直接拼进去会超过去重表主键的索引上限，取摘要
+		// 判定要进指纹：可疑升级成恶意是新的结论，不能并进先前的可疑告警；同一样本落在两个路径要各自处置
 		FingerprintSuffix: "|av|" + origin.Observer + "|" + event.Engine + "|" + event.Verdict() + "|" + event.Signature +
-			"|" + StableID(event.File.SHA256, event.File.Path).String(),
+			"|" + event.File.SHA256 + "|" + event.File.Path,
 	}
 }
 

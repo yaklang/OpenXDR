@@ -6,7 +6,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -231,27 +233,12 @@ func TestConcurrentConfirmAndRevoke(t *testing.T) {
 	ctx, db := testdb.New(t)
 	hash := strings.Repeat("a", 64)
 	a, b := fileIncident(ctx, db, "open", hash), fileIncident(ctx, db, "open", hash)
-	apply := func(id uuid.UUID, status string) error {
-		tx, err := db.Tx(ctx)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		if _, err := ApplyStatus(ctx, tx.Client(), id, status, "x"); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
+	apply := func(id uuid.UUID, status string) error { return applyInTx(ctx, db, []uuid.UUID{id}, status) }
 	both := func(first, second string) {
 		t.Helper()
-		errs := make(chan error, 2)
-		go func() { errs <- apply(a.ID, first) }()
-		go func() { errs <- apply(b.ID, second) }()
-		for range 2 {
-			if err := <-errs; err != nil {
-				t.Fatal(err)
-			}
-		}
+		runBoth(t, func(i int) error {
+			return apply([]uuid.UUID{a.ID, b.ID}[i], []string{first, second}[i])
+		})
 	}
 	for round := range 40 {
 		if err := apply(a.ID, "closed"); err != nil {
@@ -271,6 +258,86 @@ func TestConcurrentConfirmAndRevoke(t *testing.T) {
 		both("open", "open")
 		if n, c := db.Intel.Query().CountX(ctx), db.IntelConfirmation.Query().CountX(ctx); n != 0 || c != 0 {
 			t.Fatalf("第 %d 轮：全部撤销后不应留下 IOC 或确认：%d %d", round, n, c)
+		}
+	}
+}
+
+// 两个事件第一次确认同一个哈希：后写的要等前一个提交再用它那行，不能撞唯一键让结案失败
+func TestConcurrentFirstConfirmation(t *testing.T) {
+	ctx, db := testdb.New(t)
+	for round := range 40 {
+		hash := fmt.Sprintf("%064x", round+1)
+		pair := []uuid.UUID{fileIncident(ctx, db, "open", hash).ID, fileIncident(ctx, db, "open", hash).ID}
+		runBoth(t, func(i int) error { return applyInTx(ctx, db, pair[i:i+1], "closed") })
+		row := db.Intel.Query().Where(entintel.ValueEQ(hash)).OnlyX(ctx)
+		if n := db.IntelConfirmation.Query().Where(intelconfirmation.IntelIDEQ(row.ID)).CountX(ctx); n != 2 {
+			t.Fatalf("第 %d 轮：应有两个事件的确认，实际 %d", round, n)
+		}
+	}
+}
+
+// 两批事件涉及同一组 IOC、事件顺序相反：整批一起排序加锁，不能互相死锁
+func TestBatchesShareIOCsWithoutDeadlock(t *testing.T) {
+	ctx, db := testdb.New(t)
+	const n = 6
+	batches := [2][]uuid.UUID{}
+	for i := range n {
+		hash := fmt.Sprintf("%064x", i+1)
+		batches[0] = append(batches[0], fileIncident(ctx, db, "open", hash).ID)
+		batches[1] = append(batches[1], fileIncident(ctx, db, "open", hash).ID)
+	}
+	slices.Reverse(batches[1])
+	for range 20 {
+		for _, status := range []string{"closed", "false_positive"} {
+			runBoth(t, func(i int) error { return applyInTx(ctx, db, batches[i], status) })
+			want := n
+			if status == "false_positive" {
+				want = 0
+			}
+			if iocs, c := db.Intel.Query().CountX(ctx), db.IntelConfirmation.Query().CountX(ctx); iocs != want || c != 2*want {
+				t.Fatalf("%s 后应有 %d 条 IOC、%d 条确认，实际 %d、%d", status, want, 2*want, iocs, c)
+			}
+		}
+	}
+}
+
+// 手工删除、订阅停用都会直接删 IOC：确认记录要跟着没，不能指向不存在的条目
+func TestDeletingIntelDropsConfirmations(t *testing.T) {
+	ctx, db := testdb.New(t)
+	inc := fileIncident(ctx, db, "closed", strings.Repeat("a", 64))
+	if err := applyInTx(ctx, db, []uuid.UUID{inc.ID}, "closed"); err != nil {
+		t.Fatal(err)
+	}
+	db.Intel.Delete().ExecX(ctx)
+	if n := db.IntelConfirmation.Query().CountX(ctx); n != 0 {
+		t.Fatalf("IOC 已删，确认记录还剩 %d 条", n)
+	}
+	if err := applyInTx(ctx, db, []uuid.UUID{inc.ID}, "open"); err != nil {
+		t.Fatalf("IOC 已删后撤销应正常：%v", err)
+	}
+}
+
+func applyInTx(ctx context.Context, db *ent.Client, ids []uuid.UUID, status string) error {
+	tx, err := db.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := ApplyStatusAll(ctx, tx.Client(), ids, status, "x"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func runBoth(t *testing.T, f func(i int) error) {
+	t.Helper()
+	errs := make(chan error, 2)
+	for i := range 2 {
+		go func() { errs <- f(i) }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -296,6 +363,8 @@ func TestApplyVerdictFollowsCurrentState(t *testing.T) {
 	step(true, "false_positive", "malicious", 0)
 	step(true, "authorized", "malicious", 0)
 	step(true, "triaged", "suspicious", 0)
+	step(true, "open", "malicious", 0)
+	step(true, "closed", "malicious", 0)
 	step(true, "triaged", "malicious", 1)
 	step(true, "closed", "benign", 1)
 	step(false, "triaged", "benign", 0)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"openxdr/server/ent/intel"
 	"openxdr/server/ent/intelconfirmation"
 	"time"
 
@@ -67,6 +68,11 @@ func (_c *IntelConfirmationCreate) SetNillableID(v *uuid.UUID) *IntelConfirmatio
 	return _c
 }
 
+// SetIntel sets the "intel" edge to the Intel entity.
+func (_c *IntelConfirmationCreate) SetIntel(v *Intel) *IntelConfirmationCreate {
+	return _c.SetIntelID(v.ID)
+}
+
 // Mutation returns the IntelConfirmationMutation object of the builder.
 func (_c *IntelConfirmationCreate) Mutation() *IntelConfirmationMutation {
 	return _c.mutation
@@ -126,6 +132,9 @@ func (_c *IntelConfirmationCreate) check() error {
 	if _, ok := _c.mutation.Actor(); !ok {
 		return &ValidationError{Name: "actor", err: errors.New(`ent: missing required field "IntelConfirmation.actor"`)}
 	}
+	if len(_c.mutation.IntelIDs()) == 0 {
+		return &ValidationError{Name: "intel", err: errors.New(`ent: missing required edge "IntelConfirmation.intel"`)}
+	}
 	return nil
 }
 
@@ -169,13 +178,26 @@ func (_c *IntelConfirmationCreate) createSpec() (*IntelConfirmation, *sqlgraph.C
 		_spec.SetField(intelconfirmation.FieldIncidentID, field.TypeUUID, value)
 		_node.IncidentID = value
 	}
-	if value, ok := _c.mutation.IntelID(); ok {
-		_spec.SetField(intelconfirmation.FieldIntelID, field.TypeUUID, value)
-		_node.IntelID = value
-	}
 	if value, ok := _c.mutation.Actor(); ok {
 		_spec.SetField(intelconfirmation.FieldActor, field.TypeString, value)
 		_node.Actor = value
+	}
+	if nodes := _c.mutation.IntelIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   intelconfirmation.IntelTable,
+			Columns: []string{intelconfirmation.IntelColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intel.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_node.IntelID = nodes[0]
+		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec
 }

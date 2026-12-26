@@ -137,10 +137,7 @@ async fn run_with(cmd: &Command, cfg: &ScanConfig) -> Outcome {
             Err(note) => notes.push(note),
         }
     }
-    if !file
-        .metadata()
-        .is_ok_and(|after| file_version(&after) == before)
-    {
+    if !unchanged(&file, before, path) {
         notes.push("扫描期间文件被修改或替换，结论可能不适用于现在的文件".into());
     }
 
@@ -180,6 +177,14 @@ type FileVersion = ((u64, u64, i64, i64), u64, Option<SystemTime>);
 
 fn file_version(meta: &fs::Metadata) -> FileVersion {
     (hash::identity(meta), meta.len(), meta.modified().ok())
+}
+
+/// 扫描结束时内容没动过，路径上也还是打开时的那个文件（改名替换可能与打开落在同一个时钟刻度，只看时间认不出）
+fn unchanged(file: &File, before: FileVersion, path: &Path) -> bool {
+    let inode = |v: &FileVersion| (v.0.0, v.0.1);
+    file.metadata()
+        .is_ok_and(|after| file_version(&after) == before)
+        && fs::symlink_metadata(path).is_ok_and(|now| inode(&file_version(&now)) == inode(&before))
 }
 
 /// 打开目标：不跟随符号链接、不等命名管道的写端，再按句柄核对一遍，校验之后路径被换掉也拦得住
@@ -782,6 +787,20 @@ grep -q EVIL "$p" && echo "B $p"; exit 0"#,
         assert_eq!(v["engines"][0]["signature"], "A");
         assert_eq!(v["engines"][1]["signature"], "B");
         assert_eq!(v["size"], 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn replaced_path_counts_as_changed() {
+        let dir = temp_dir("replaced");
+        let (file, _) = sample_file(&dir);
+        let (opened, before) = open_target(&file).unwrap();
+        assert!(unchanged(&opened, before, &file));
+        let new = dir.join("new");
+        fs::write(&new, "x").unwrap();
+        fs::rename(&new, &file).unwrap();
+        assert!(!unchanged(&opened, before, &file));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"openxdr/server/ent/intel"
 	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/ent/predicate"
 	"time"
@@ -85,9 +86,20 @@ func (_u *IntelConfirmationUpdate) SetNillableActor(v *string) *IntelConfirmatio
 	return _u
 }
 
+// SetIntel sets the "intel" edge to the Intel entity.
+func (_u *IntelConfirmationUpdate) SetIntel(v *Intel) *IntelConfirmationUpdate {
+	return _u.SetIntelID(v.ID)
+}
+
 // Mutation returns the IntelConfirmationMutation object of the builder.
 func (_u *IntelConfirmationUpdate) Mutation() *IntelConfirmationMutation {
 	return _u.mutation
+}
+
+// ClearIntel clears the "intel" edge to the Intel entity.
+func (_u *IntelConfirmationUpdate) ClearIntel() *IntelConfirmationUpdate {
+	_u.mutation.ClearIntel()
+	return _u
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -117,7 +129,18 @@ func (_u *IntelConfirmationUpdate) ExecX(ctx context.Context) {
 	}
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *IntelConfirmationUpdate) check() error {
+	if _u.mutation.IntelCleared() && len(_u.mutation.IntelIDs()) > 0 {
+		return errors.New(`ent: clearing a required unique edge "IntelConfirmation.intel"`)
+	}
+	return nil
+}
+
 func (_u *IntelConfirmationUpdate) sqlSave(ctx context.Context) (_node int, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(intelconfirmation.Table, intelconfirmation.Columns, sqlgraph.NewFieldSpec(intelconfirmation.FieldID, field.TypeUUID))
 	if ps := _u.mutation.predicates; len(ps) > 0 {
 		_spec.Predicate = func(selector *sql.Selector) {
@@ -132,11 +155,37 @@ func (_u *IntelConfirmationUpdate) sqlSave(ctx context.Context) (_node int, err 
 	if value, ok := _u.mutation.IncidentID(); ok {
 		_spec.SetField(intelconfirmation.FieldIncidentID, field.TypeUUID, value)
 	}
-	if value, ok := _u.mutation.IntelID(); ok {
-		_spec.SetField(intelconfirmation.FieldIntelID, field.TypeUUID, value)
-	}
 	if value, ok := _u.mutation.Actor(); ok {
 		_spec.SetField(intelconfirmation.FieldActor, field.TypeString, value)
+	}
+	if _u.mutation.IntelCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   intelconfirmation.IntelTable,
+			Columns: []string{intelconfirmation.IntelColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intel.FieldID, field.TypeUUID),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.IntelIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   intelconfirmation.IntelTable,
+			Columns: []string{intelconfirmation.IntelColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intel.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -214,9 +263,20 @@ func (_u *IntelConfirmationUpdateOne) SetNillableActor(v *string) *IntelConfirma
 	return _u
 }
 
+// SetIntel sets the "intel" edge to the Intel entity.
+func (_u *IntelConfirmationUpdateOne) SetIntel(v *Intel) *IntelConfirmationUpdateOne {
+	return _u.SetIntelID(v.ID)
+}
+
 // Mutation returns the IntelConfirmationMutation object of the builder.
 func (_u *IntelConfirmationUpdateOne) Mutation() *IntelConfirmationMutation {
 	return _u.mutation
+}
+
+// ClearIntel clears the "intel" edge to the Intel entity.
+func (_u *IntelConfirmationUpdateOne) ClearIntel() *IntelConfirmationUpdateOne {
+	_u.mutation.ClearIntel()
+	return _u
 }
 
 // Where appends a list predicates to the IntelConfirmationUpdate builder.
@@ -259,7 +319,18 @@ func (_u *IntelConfirmationUpdateOne) ExecX(ctx context.Context) {
 	}
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *IntelConfirmationUpdateOne) check() error {
+	if _u.mutation.IntelCleared() && len(_u.mutation.IntelIDs()) > 0 {
+		return errors.New(`ent: clearing a required unique edge "IntelConfirmation.intel"`)
+	}
+	return nil
+}
+
 func (_u *IntelConfirmationUpdateOne) sqlSave(ctx context.Context) (_node *IntelConfirmation, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(intelconfirmation.Table, intelconfirmation.Columns, sqlgraph.NewFieldSpec(intelconfirmation.FieldID, field.TypeUUID))
 	id, ok := _u.mutation.ID()
 	if !ok {
@@ -291,11 +362,37 @@ func (_u *IntelConfirmationUpdateOne) sqlSave(ctx context.Context) (_node *Intel
 	if value, ok := _u.mutation.IncidentID(); ok {
 		_spec.SetField(intelconfirmation.FieldIncidentID, field.TypeUUID, value)
 	}
-	if value, ok := _u.mutation.IntelID(); ok {
-		_spec.SetField(intelconfirmation.FieldIntelID, field.TypeUUID, value)
-	}
 	if value, ok := _u.mutation.Actor(); ok {
 		_spec.SetField(intelconfirmation.FieldActor, field.TypeString, value)
+	}
+	if _u.mutation.IntelCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   intelconfirmation.IntelTable,
+			Columns: []string{intelconfirmation.IntelColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intel.FieldID, field.TypeUUID),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.IntelIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   intelconfirmation.IntelTable,
+			Columns: []string{intelconfirmation.IntelColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intel.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	_node = &IntelConfirmation{config: _u.config}
 	_spec.Assign = _node.assignValues

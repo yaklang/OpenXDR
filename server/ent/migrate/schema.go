@@ -1540,24 +1540,32 @@ var (
 		{Name: "id", Type: field.TypeUUID},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "incident_id", Type: field.TypeUUID},
-		{Name: "intel_id", Type: field.TypeUUID},
 		{Name: "actor", Type: field.TypeString},
+		{Name: "intel_id", Type: field.TypeUUID},
 	}
 	// IntelConfirmationsTable holds the schema information for the "intel_confirmations" table.
 	IntelConfirmationsTable = &schema.Table{
 		Name:       "intel_confirmations",
 		Columns:    IntelConfirmationsColumns,
 		PrimaryKey: []*schema.Column{IntelConfirmationsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "intel_confirmations_intels_confirmations",
+				Columns:    []*schema.Column{IntelConfirmationsColumns[4]},
+				RefColumns: []*schema.Column{IntelsColumns[0]},
+				OnDelete:   schema.Cascade,
+			},
+		},
 		Indexes: []*schema.Index{
 			{
 				Name:    "intelconfirmation_incident_id_intel_id",
 				Unique:  true,
-				Columns: []*schema.Column{IntelConfirmationsColumns[2], IntelConfirmationsColumns[3]},
+				Columns: []*schema.Column{IntelConfirmationsColumns[2], IntelConfirmationsColumns[4]},
 			},
 			{
 				Name:    "intelconfirmation_intel_id",
 				Unique:  false,
-				Columns: []*schema.Column{IntelConfirmationsColumns[3]},
+				Columns: []*schema.Column{IntelConfirmationsColumns[4]},
 			},
 		},
 	}
@@ -2351,4 +2359,5 @@ func init() {
 	AssetsTable.ForeignKeys[0].RefTable = ContactsTable
 	CommandsTable.ForeignKeys[0].RefTable = AssetsTable
 	EventsTable.ForeignKeys[0].RefTable = AssetsTable
+	IntelConfirmationsTable.ForeignKeys[0].RefTable = IntelsTable
 }

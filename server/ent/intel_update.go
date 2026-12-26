@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"openxdr/server/ent/intel"
+	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/ent/predicate"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
+	"github.com/google/uuid"
 )
 
 // IntelUpdate is the builder for updating Intel entities.
@@ -186,9 +188,45 @@ func (_u *IntelUpdate) ClearLastMatchedAt() *IntelUpdate {
 	return _u
 }
 
+// AddConfirmationIDs adds the "confirmations" edge to the IntelConfirmation entity by IDs.
+func (_u *IntelUpdate) AddConfirmationIDs(ids ...uuid.UUID) *IntelUpdate {
+	_u.mutation.AddConfirmationIDs(ids...)
+	return _u
+}
+
+// AddConfirmations adds the "confirmations" edges to the IntelConfirmation entity.
+func (_u *IntelUpdate) AddConfirmations(v ...*IntelConfirmation) *IntelUpdate {
+	ids := make([]uuid.UUID, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.AddConfirmationIDs(ids...)
+}
+
 // Mutation returns the IntelMutation object of the builder.
 func (_u *IntelUpdate) Mutation() *IntelMutation {
 	return _u.mutation
+}
+
+// ClearConfirmations clears all "confirmations" edges to the IntelConfirmation entity.
+func (_u *IntelUpdate) ClearConfirmations() *IntelUpdate {
+	_u.mutation.ClearConfirmations()
+	return _u
+}
+
+// RemoveConfirmationIDs removes the "confirmations" edge to IntelConfirmation entities by IDs.
+func (_u *IntelUpdate) RemoveConfirmationIDs(ids ...uuid.UUID) *IntelUpdate {
+	_u.mutation.RemoveConfirmationIDs(ids...)
+	return _u
+}
+
+// RemoveConfirmations removes "confirmations" edges to IntelConfirmation entities.
+func (_u *IntelUpdate) RemoveConfirmations(v ...*IntelConfirmation) *IntelUpdate {
+	ids := make([]uuid.UUID, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.RemoveConfirmationIDs(ids...)
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -281,6 +319,51 @@ func (_u *IntelUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.LastMatchedAtCleared() {
 		_spec.ClearField(intel.FieldLastMatchedAt, field.TypeTime)
+	}
+	if _u.mutation.ConfirmationsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   intel.ConfirmationsTable,
+			Columns: []string{intel.ConfirmationsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intelconfirmation.FieldID, field.TypeUUID),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.RemovedConfirmationsIDs(); len(nodes) > 0 && !_u.mutation.ConfirmationsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   intel.ConfirmationsTable,
+			Columns: []string{intel.ConfirmationsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intelconfirmation.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.ConfirmationsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   intel.ConfirmationsTable,
+			Columns: []string{intel.ConfirmationsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intelconfirmation.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -460,9 +543,45 @@ func (_u *IntelUpdateOne) ClearLastMatchedAt() *IntelUpdateOne {
 	return _u
 }
 
+// AddConfirmationIDs adds the "confirmations" edge to the IntelConfirmation entity by IDs.
+func (_u *IntelUpdateOne) AddConfirmationIDs(ids ...uuid.UUID) *IntelUpdateOne {
+	_u.mutation.AddConfirmationIDs(ids...)
+	return _u
+}
+
+// AddConfirmations adds the "confirmations" edges to the IntelConfirmation entity.
+func (_u *IntelUpdateOne) AddConfirmations(v ...*IntelConfirmation) *IntelUpdateOne {
+	ids := make([]uuid.UUID, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.AddConfirmationIDs(ids...)
+}
+
 // Mutation returns the IntelMutation object of the builder.
 func (_u *IntelUpdateOne) Mutation() *IntelMutation {
 	return _u.mutation
+}
+
+// ClearConfirmations clears all "confirmations" edges to the IntelConfirmation entity.
+func (_u *IntelUpdateOne) ClearConfirmations() *IntelUpdateOne {
+	_u.mutation.ClearConfirmations()
+	return _u
+}
+
+// RemoveConfirmationIDs removes the "confirmations" edge to IntelConfirmation entities by IDs.
+func (_u *IntelUpdateOne) RemoveConfirmationIDs(ids ...uuid.UUID) *IntelUpdateOne {
+	_u.mutation.RemoveConfirmationIDs(ids...)
+	return _u
+}
+
+// RemoveConfirmations removes "confirmations" edges to IntelConfirmation entities.
+func (_u *IntelUpdateOne) RemoveConfirmations(v ...*IntelConfirmation) *IntelUpdateOne {
+	ids := make([]uuid.UUID, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.RemoveConfirmationIDs(ids...)
 }
 
 // Where appends a list predicates to the IntelUpdate builder.
@@ -585,6 +704,51 @@ func (_u *IntelUpdateOne) sqlSave(ctx context.Context) (_node *Intel, err error)
 	}
 	if _u.mutation.LastMatchedAtCleared() {
 		_spec.ClearField(intel.FieldLastMatchedAt, field.TypeTime)
+	}
+	if _u.mutation.ConfirmationsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   intel.ConfirmationsTable,
+			Columns: []string{intel.ConfirmationsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intelconfirmation.FieldID, field.TypeUUID),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.RemovedConfirmationsIDs(); len(nodes) > 0 && !_u.mutation.ConfirmationsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   intel.ConfirmationsTable,
+			Columns: []string{intel.ConfirmationsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intelconfirmation.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.ConfirmationsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   intel.ConfirmationsTable,
+			Columns: []string{intel.ConfirmationsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(intelconfirmation.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	_node = &Intel{config: _u.config}
 	_spec.Assign = _node.assignValues

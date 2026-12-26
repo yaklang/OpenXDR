@@ -78,8 +78,8 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | Incident → `incidents` | created_at、status（默认 open）、integration_revision、graph、ai_verdict、title、notified_at、resolution/resolved_by/resolved_at/resolution_source、triaged_at、triage_started_at/triage_heartbeat_at/triage_count、evidence_at、urgent_at、triage_failures/triage_retry_at、closure_proposal、work、work_next_check_at | 索引 (status, work_next_check_at)；边 alerts | `server/ent/schema/incident.go:22-100` |
 | Suppression → `suppressions` | rule_id、asset_id（空=全部资产）、reason、created_by（默认 api）、expires_at（空=长期）、matched_count、last_matched_at、status（默认 active）、builtin_key（唯一）、builtin_title、conditions、session_id、reviewed_by/at、evidence | rule_id；builtin_key 唯一 | `server/ent/schema/suppression.go:21-96` |
 | IntelAllow → `intel_allows` | kind（ip/domain/hash/fuzzy；ip 存网段，hash 为 32/40/64 位精确哈希，fuzzy 为 TLSH）、value、reason、created_by、expires_at、matched_count（挡掉的情报命中）、last_matched_at | 唯一 (kind,value) | `server/ent/schema/intelallow.go:19-32` |
-| Intel → `intels` | kind（ip/domain/hash/fuzzy）、value、source（默认 manual；`confirmed` 来自结案 / AI 研判确认）、severity（int16，默认 4）、note、expires_at、matched_count、last_matched_at | 唯一 (kind,value) | `server/ent/schema/intel.go:19-37` |
-| IntelConfirmation → `intel_confirmations` | incident_id、intel_id、actor（用户名或 `ai`）、created_at | 唯一 (incident_id,intel_id)；索引 intel_id | `server/ent/schema/intelconfirmation.go:14-34` |
+| Intel → `intels` | kind（ip/domain/hash/fuzzy）、value、source（默认 manual；`confirmed` 来自结案 / AI 研判确认）、severity（int16，默认 4）、note、expires_at、matched_count、last_matched_at | 唯一 (kind,value) | `server/ent/schema/intel.go:21-45` |
+| IntelConfirmation → `intel_confirmations` | incident_id、intel_id、actor（用户名或 `ai`）、created_at | 唯一 (incident_id,intel_id)；索引 intel_id；`intel_id` 外键级联删除，删 IOC 时确认记录一起没 | `server/ent/schema/intelconfirmation.go:15-42` |
 | CustomRule → `custom_rules` | id（string 主键，不可变）、content、enabled、created_by、updated_by、created_at、updated_at | 无额外索引 | `server/ent/schema/customrule.go:16-25` |
 | AVRule → `av_rules` | engine（clamav/yara）、name、version（默认 1）、content、sha256、enabled（默认 true）、updated_by | 唯一 (engine,name) | `server/ent/schema/avrule.go:14-37` |
 | TrustedSource → `trusted_sources` | group_id、name、reason、created_by、expires_at、key_fingerprint、source_cidr、login_user、matched_count、last_matched_at、revoked_at/by、origin（默认 manual）、pinned、evidence、notice、revoke_cause、revoke_incident_id、confirmed_at、deleted_at/by | group_id；部分唯一 (group_id,key_fingerprint,login_user) WHERE origin='auto' | `server/ent/schema/trustedsource.go:24-85` |
@@ -128,7 +128,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 `settings` 是控制台可改配置与运行状态标记的统一键值表（值均为 JSONB，`server/ent/schema/setting.go:19-21`）。
 常见键包括 `notify`、`notify.since`、`notify.health`、`notify.daily`（`server/internal/notify/settings.go:16-19`、`server/internal/notify/health.go:27`、`server/internal/notify/daily.go:23`）。
 `ai`（`server/internal/aiconf/aiconf.go:24`）；`containment`（`server/internal/containment/config.go:13`）；`feishu.approval`（`server/internal/feishuapproval/store.go:22`）；`runparam.<环境变量名>`（运行参数的控制台值，值为 JSON 字符串，`server/internal/runparam/store.go:23`）；
-`intel_feeds`、`intel_feed_status`、`intel_custom_feeds`（`server/internal/intel/feeds.go:85-87`）；`disabled_rules`（`server/internal/customrule/customrule.go:25`）；
+`intel_feeds`、`intel_feed_status`、`intel_custom_feeds`（`server/internal/intel/feeds.go:86-88`）；`disabled_rules`（`server/internal/customrule/customrule.go:25`）；
 `commandgate.defaults_version`（`server/internal/commandgate/defaults.go:124`）；`auth_events.recorded_since`（`server/internal/authevents/authevents.go:22`）；
 `assetmap.delivery`（`server/internal/graphqueue/queue.go:15`）；`archive.locator.complete`（`server/internal/eventarchive/backfill.go:44`）；
 `archive.beacon.scan`（`server/internal/eventarchive/progress.go:27`）；`selfwatch.patroni_config`（`server/internal/selfwatch/selfwatch.go:35`）；`vtfile:cache:<hash>` 与 `vtfile:quota`（VirusTotal 文件查询缓存与跨节点额度，`server/internal/vtlookup/service.go:63-74`、:86）。
@@ -195,10 +195,10 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 
 | 表 | 列/约束 | 索引 | 源码 |
 |---|---|---|---|
-| `alert_dedup_state` | `fingerprint` text PK、`alert_id` uuid、`first_ts`、`last_ts` | `alert_dedup_last_ts(last_ts)` | `server/internal/ingest/processor.go:54-60` |
-| `temporal_matches` | `rule_id`、`event_id`，PK(rule_id,event_id) | `temporal_matches_event(event_id)` | `server/internal/ingest/processor.go:61-65` |
-| `lateral_evidence` | `event_id` PK、`src_asset`、`victim_asset`、`ts`、`src_ip`（`ADD COLUMN IF NOT EXISTS`） | `lateral_evidence_src_ts(src_asset, ts)` | `server/internal/ingest/processor.go:67-75` |
-| `connector_event_alerts` | `event_id`、`alert_id`（FK alerts ON DELETE CASCADE）、`ts`，PK(event_id,alert_id) | `connector_event_alerts_alert(alert_id)`、`connector_event_alerts_ts(ts)` | `server/internal/ingest/processor.go:77-85` |
+| `alert_dedup_state` | `fingerprint` text PK、`alert_id` uuid、`first_ts`、`last_ts` | `alert_dedup_last_ts(last_ts)` | `server/internal/ingest/processor.go:56-62` |
+| `temporal_matches` | `rule_id`、`event_id`，PK(rule_id,event_id) | `temporal_matches_event(event_id)` | `server/internal/ingest/processor.go:63-67` |
+| `lateral_evidence` | `event_id` PK、`src_asset`、`victim_asset`、`ts`、`src_ip`（`ADD COLUMN IF NOT EXISTS`） | `lateral_evidence_src_ts(src_asset, ts)` | `server/internal/ingest/processor.go:69-77` |
+| `connector_event_alerts` | `event_id`、`alert_id`（FK alerts ON DELETE CASCADE）、`ts`，PK(event_id,alert_id) | `connector_event_alerts_alert(alert_id)`、`connector_event_alerts_ts(ts)` | `server/internal/ingest/processor.go:79-87` |
 | `temporal_rule_snapshots` | `revision` text PK、`document` jsonb、`created_at` | 主键 | `server/internal/temporal/postgres.go:22-23` |
 | `temporal_candidates` | `revision`、`event_id`、`asset_id`（FK assets ON DELETE CASCADE）、`group_id`、`ts`、`rules`、`account`、`source_entity`；PK(revision,event_id) | `temporal_candidates_window`、`_source`（部分）、`_ts`、`_account`（部分）、`_event` | `server/internal/temporal/postgres.go:24-33` |
 | `temporal_evaluation_gaps` | `revision`、`event_id`、`asset_id`（FK assets）、`group_id`、`reason`、`candidate_count_lower_bound`、`window_from/to`、`created_at`；PK(revision,event_id) | `_scope`、`_asset`、`_created`、`_event` | `server/internal/temporal/postgres.go:35-41` |
@@ -212,7 +212,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | `telemetry_uploads` | `batch_id` uuid PK、`window_from`/`window_to` date、`tiers` text[]、`payload_sha256`、`bytes`、`status`、`http_status`、`error`、`sent_at`；无外键 | `telemetry_uploads_sent_at(sent_at)` | `server/internal/telemetry/upload/schema.go:15-29` |
 
 指向 `events` 的列（`alert_dedup_state` 无 event 列；`temporal_*` 的 `event_id`/`anchor_id`、`lateral_evidence.event_id`、`auth_events.event_id`）
-不建外键，删除级联由 `eventpart` 触发器与分区退役显式清理（`server/internal/ingest/processor.go:49-52`、`server/internal/authevents/authevents.go:44-45`）。
+不建外键，删除级联由 `eventpart` 触发器与分区退役显式清理（`server/internal/ingest/processor.go:51-54`、`server/internal/authevents/authevents.go:44-45`）。
 
 ### 3.3 冷归档、检索与审计封存
 
@@ -267,7 +267,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | 告警聚合与研判 | `alerts(incident_id)`、`alerts(asset_id,ts)`；`incidents(status, work_next_check_at)`；`findings(group_id,asset_id,key)` | `server/ent/schema/alert.go:55-58`、`server/ent/schema/incident.go:99`、`server/ent/schema/finding.go:51-53` |
 | 单活任务/单跑互斥 | `ai_jobs_one_running (kind,subject,variant,owner) WHERE status='running'`；`task_runs(task_id,group_id,scheduled_at)` 唯一 | 建索引前把卡死与重复 running 记失败（`server/internal/aijob/aijob.go:75-84`） |
 | 待批/到期扫描 | `approvals(group_id,status)`、`approvals(expires_at)`；`containments(state,expires_at)` | janitor 收口过期审批（`server/internal/janitor/janitor.go:125-131`） |
-| 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:458-506`） |
+| 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:460-508`） |
 | 组隔离视图 | `xdr_g_*` schema + `security_barrier` 视图 | Pi query 工具只读身份（`server/internal/queryrole/queryrole.go:183-309`） |
 
 部分索引清单：`event_process_creation_guid`、`event_process_guid_ts`、`event_conn_tuple_ts`、`trusted_sources` 自动来源唯一、

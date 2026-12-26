@@ -4,6 +4,8 @@ package ingest
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -215,5 +217,26 @@ level: high
 	}
 	if !foundAV || !foundIntel || !foundSigma {
 		t.Fatalf("malicious 检测组合不完整: av=%v intel=%v sigma=%v", foundAV, foundIntel, foundSigma)
+	}
+}
+
+// 路径可长达 4096 字节，且没有主机名时分片键也用它：告警照常落库，不能因去重表主键超长让事件反复重投
+func TestAVLongPathIsStored(t *testing.T) {
+	p, client, db := testProcessor(t)
+	defer client.Close()
+	defer db.Close()
+	ctx := context.Background()
+	raw := make([]byte, 2000)
+	rand.Read(raw) // 随机内容压缩不掉，才会真正碰到索引上限
+	env := avEnvelopeFor(t, uuid.New(), time.Now().UTC().Truncate(time.Second), "malicious", "", "", func(doc map[string]any) {
+		doc["file"] = map[string]any{"path": "/srv/" + hex.EncodeToString(raw)}
+	})
+	for range 2 {
+		if err := p.Process(ctx, env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := client.Alert.Query().CountX(ctx); n != 1 {
+		t.Fatalf("应有 1 条告警，实际 %d", n)
 	}
 }

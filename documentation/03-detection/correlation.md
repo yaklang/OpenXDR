@@ -177,7 +177,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件，仅第一方
 
 | 规则 ID | 产生位置 | 级别 | 关联行为 |
 |---|---|---|---|
-| `xdr:internal-lateral-spray` | `server/internal/ingest/lateral_spray.go`（入库处理器调用点 `server/internal/ingest/processor.go:381-387`） | `5`（`server/internal/ingest/lateral_spray.go:77`） | 落在源主机、不挂事件；`lateralSource` 把源头视为源主机自身，经 `findPeer`/时间窗并进源主机 incident；不作时间窗锚点（`server/internal/correlate/engine.go:284`、`server/internal/correlate/window.go:114`） |
+| `xdr:internal-lateral-spray` | `server/internal/ingest/lateral_spray.go`（入库处理器调用点 `server/internal/ingest/processor.go:383-389`） | `5`（`server/internal/ingest/lateral_spray.go:77`） | 落在源主机、不挂事件；`lateralSource` 把源头视为源主机自身，经 `findPeer`/时间窗并进源主机 incident；不作时间窗锚点（`server/internal/correlate/engine.go:284`、`server/internal/correlate/window.go:114`） |
 | `xdr:bruteforce-success` | 入库处理器（爆破得手回查） | `5`（见 [检测主链路](pipeline.md)） | 列入 `syntheticWatch`，按高危处理 |
 | `xdr:new-process` | `server/internal/ueba` | 规则定义见 `server/internal/sigma/engine.go:750-751` | 低危合成告警，粗键特殊（`server/internal/correlate/recur.go:107-120`） |
 | `xdr:control-plane-change` / `xdr:core-agent-silent` / `xdr:audit-tamper` | 平台自身监控 | 见各包 | `platformSelfRule` 独立桶（`server/internal/correlate/window.go:39-43`） |
@@ -300,7 +300,7 @@ ReopenContained（最近 7 天 ai_review 结案的已遏制事件，仅第一方
 | `server/internal/correlate/*_test.go` | 集成与单测：批次边界、容器分桶、低危不续期、高危跳过良性、受害方横向、Suricata 东西向、Prowl 回放、重研判等 |
 | `server/internal/ingest/lateral_spray.go` | 内部横向喷洒证据表、60 分钟/3 台阈值、合成告警与 detail |
 | `server/internal/ingest/suricata.go` | Suricata 信封 `suricata_scope`、资产归属与标题 detail |
-| `server/internal/ingest/processor.go` | 入库处理器调用 `lateralSpray`（`server/internal/ingest/processor.go:381-387`）及告警来源排除 |
+| `server/internal/ingest/processor.go` | 入库处理器调用 `lateralSpray`（`server/internal/ingest/processor.go:383-389`）及告警来源排除 |
 | `server/internal/authfields/source_ip.go` | 对端 IP 提取 `PeerIP` 与地址归一 `CanonicalIP` |
 | `server/internal/automation/automation.go` | 高危例外 `Watch`/`KnownCritical`、`syntheticWatch`、`Counted` |
 | `server/internal/sigma/engine.go` | 平台合成规则常量（`RuleLateralSpray`、`RuleNewProcess` 等）与标题 |

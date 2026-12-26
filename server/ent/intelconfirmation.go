@@ -4,6 +4,7 @@ package ent
 
 import (
 	"fmt"
+	"openxdr/server/ent/intel"
 	"openxdr/server/ent/intelconfirmation"
 	"strings"
 	"time"
@@ -25,8 +26,31 @@ type IntelConfirmation struct {
 	// IntelID holds the value of the "intel_id" field.
 	IntelID uuid.UUID `json:"intel_id,omitempty"`
 	// Actor holds the value of the "actor" field.
-	Actor        string `json:"actor,omitempty"`
+	Actor string `json:"actor,omitempty"`
+	// Edges holds the relations/edges for other nodes in the graph.
+	// The values are being populated by the IntelConfirmationQuery when eager-loading is set.
+	Edges        IntelConfirmationEdges `json:"edges"`
 	selectValues sql.SelectValues
+}
+
+// IntelConfirmationEdges holds the relations/edges for other nodes in the graph.
+type IntelConfirmationEdges struct {
+	// Intel holds the value of the intel edge.
+	Intel *Intel `json:"intel,omitempty"`
+	// loadedTypes holds the information for reporting if a
+	// type was loaded (or requested) in eager-loading or not.
+	loadedTypes [1]bool
+}
+
+// IntelOrErr returns the Intel value or an error if the edge
+// was not loaded in eager-loading, or loaded but was not found.
+func (e IntelConfirmationEdges) IntelOrErr() (*Intel, error) {
+	if e.Intel != nil {
+		return e.Intel, nil
+	} else if e.loadedTypes[0] {
+		return nil, &NotFoundError{label: intel.Label}
+	}
+	return nil, &NotLoadedError{edge: "intel"}
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -96,6 +120,11 @@ func (_m *IntelConfirmation) assignValues(columns []string, values []any) error 
 // This includes values selected through modifiers, order, etc.
 func (_m *IntelConfirmation) Value(name string) (ent.Value, error) {
 	return _m.selectValues.Get(name)
+}
+
+// QueryIntel queries the "intel" edge of the IntelConfirmation entity.
+func (_m *IntelConfirmation) QueryIntel() *IntelQuery {
+	return NewIntelConfirmationClient(_m.config).QueryIntel(_m)
 }
 
 // Update returns a builder for updating this IntelConfirmation.

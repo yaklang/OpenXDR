@@ -103,7 +103,7 @@ Stream 配置见 `server/internal/eventbus/bus.go:146-173`：
 - 连接器事件不受 `QUEUE_BATCH_SIZE` 约束，不分资产，固定最多 64 条一批（`server/internal/eventbus/batch.go:100-114`）：消费这条通道的节点都认得批消息。
 - 只有一条时仍按单事件发布；多条时以 JSON 数组发布，消息 ID 为 `StableID("queue-batch-v1", body)`（`server/internal/eventbus/batch.go:78-90`）。
 - 消费端 `decodeMessage` 兼容单事件与数组；数组必须 1..64 条、全部通过 `Validate()`、且 `PartitionKey` 相同（连接器事件除外，但不能与第一方混批），否则解码失败并 Term（`server/internal/eventbus/batch.go:116-141`）。
-- 多条批消息由 `Processor.ProcessBatch` 在**同一事务**内处理并提交整批事件与派生状态（`server/internal/eventbus/batch.go:143-152`、`server/internal/ingest/processor.go:104-199`）。
+- 多条批消息由 `Processor.ProcessBatch` 在**同一事务**内处理并提交整批事件与派生状态（`server/internal/eventbus/batch.go:143-152`、`server/internal/ingest/processor.go:106-201`）。
 - agent 上报流在满批、2 秒定时刷新或流结束时发布；sensor 按 `BatchSize` 或 256 KiB 阈值调用 `PublishBatch`（`server/internal/grpcsvc/agent.go:226-234`、`server/internal/grpcsvc/agent.go:342-343`、`server/internal/grpcsvc/sensor.go:138-146`、`deploy/ha/README.md:188`）。
 - 两阶段启用：先保持 `QUEUE_BATCH_SIZE=1` 升级所有节点，确认旧消费者退出后再统一设为 `64`。回退到不认识批消息的旧版本前，必须把所有发布节点恢复为 `1` 并等各分片 `num_pending=0`、`num_ack_pending=0`；否则旧消费者会把批消息当非法信封终止处理（`deploy/ha/README.md:183-198`）。
 - 通用连接器接入：全部节点升级后才能开 `CONNECTOR_INGEST_ENABLED`。旧节点不消费连接器通道，消息留在队列里等新节点；回退前先关掉开关并等 `shard="connector"` 归零，见 [安全边界清单](security.md#10-安全边界清单)。
@@ -111,17 +111,17 @@ Stream 配置见 `server/internal/eventbus/bus.go:146-173`：
 ### 2.4 幂等与告警去重
 
 - 投递语义是 **at-least-once**，不是 exactly-once。接入端用来源稳定字段经 SHA-256 派生确定性 UUID v8（`ingest.StableID`，`server/internal/ingest/envelope.go:81-95`）；agent/sensor/syslog 的 ID 组成见 `server/internal/grpcsvc/agent.go:330-332`、`server/internal/grpcsvc/sensor.go:130-131`、`server/internal/syslog/server.go:254`。
-- 落库用 `INSERT INTO events ... ON CONFLICT DO NOTHING`；`RowsAffected()==0` 视为重复事件，不再执行检测派生（`server/internal/ingest/processor.go:255-267`）。分区表主键为 `(id, ts)`，老表为 `id`（`server/internal/ingest/processor.go:256`）。
-- 同一认证身份（资产 + 用户名）在事务内用 `pg_advisory_xact_lock("auth-sequence|...")` 串行（`server/internal/ingest/processor.go:223-230`）；内部横向喷洒按来源 IP 另加事务锁（`server/internal/ingest/lateral_spray.go:57`）。
-- 告警去重状态在 `alert_dedup_state` 表（建表见 `server/internal/ingest/processor.go:54-60`）。同一告警指纹在事务内取 `pg_advisory_xact_lock(fingerprint)` 串行，窗口判断与计数更新不会跨节点竞争（`server/internal/ingest/processor.go:449-487`）。
-- 指纹默认由「规则 ID + PartitionKey + 指纹后缀」组成；爆破得手再拼用户名，平台指令/已知自动化/健康检查各有后缀（`server/internal/ingest/processor.go:534-556`）。去重窗口由 `ALERT_DEDUP_WINDOW_MINUTES` 控制，默认 5 分钟（`server/main.go:253`、`server/internal/ingest/processor.go:464-469`）；原 incident 已 `closed` / `authorized` / `false_positive` 时打破窗口新建告警（`server/internal/ingest/processor.go:468-469`）。
-- 已启用冷归档重传判重时，`archivedBefore` 在插入前检查（`server/internal/ingest/processor.go:231-253`）；详见 [冷归档](archive.md)。
+- 落库用 `INSERT INTO events ... ON CONFLICT DO NOTHING`；`RowsAffected()==0` 视为重复事件，不再执行检测派生（`server/internal/ingest/processor.go:257-269`）。分区表主键为 `(id, ts)`，老表为 `id`（`server/internal/ingest/processor.go:258`）。
+- 同一认证身份（资产 + 用户名）在事务内用 `pg_advisory_xact_lock("auth-sequence|...")` 串行（`server/internal/ingest/processor.go:225-232`）；内部横向喷洒按来源 IP 另加事务锁（`server/internal/ingest/lateral_spray.go:57`）。
+- 告警去重状态在 `alert_dedup_state` 表（建表见 `server/internal/ingest/processor.go:56-62`）。同一告警指纹在事务内取 `pg_advisory_xact_lock(fingerprint)` 串行，窗口判断与计数更新不会跨节点竞争（`server/internal/ingest/processor.go:451-489`）。
+- 指纹默认由「规则 ID + PartitionKey + 指纹后缀」组成；爆破得手再拼用户名，平台指令/已知自动化/健康检查各有后缀（`server/internal/ingest/processor.go:540-571`）。去重窗口由 `ALERT_DEDUP_WINDOW_MINUTES` 控制，默认 5 分钟（`server/main.go:253`、`server/internal/ingest/processor.go:466-471`）；原 incident 已 `closed` / `authorized` / `false_positive` 时打破窗口新建告警（`server/internal/ingest/processor.go:470-471`）。
+- 已启用冷归档重传判重时，`archivedBefore` 在插入前检查（`server/internal/ingest/processor.go:233-255`）；详见 [冷归档](archive.md)。
 
 ### 2.5 失败与重投策略
 
 | 场景 | 行为 | 源码 |
 |---|---|---|
-| 单条消息处理返回错误 | 记 `stage="process"` 失败，`NakWithDelay(1s)` 重投；已提交的事件按 ID 去重 | `server/internal/eventbus/bus.go:236-250`、`server/internal/ingest/processor.go:109-113` |
+| 单条消息处理返回错误 | 记 `stage="process"` 失败，`NakWithDelay(1s)` 重投；已提交的事件按 ID 去重 | `server/internal/eventbus/bus.go:236-250`、`server/internal/ingest/processor.go:111-115` |
 | 连接器多事件批处理超时 | 逐条重做，每条独立限时 30 秒，处理期间每 10 秒发送 `InProgress`。单条超时或数据库故障仍整批重投，不按投递次数丢弃 | `server/internal/eventbus/bus.go:230-252`、`server/internal/eventbus/bus.go:256-298` |
 | 数据本身不合法（`ingest.ErrInvalid` 或 SQLSTATE 22 类，如 jsonb 拒收 NUL 的 22P05） | 批消息逐条重做：好事件照常入库（按 ID 幂等），仍报数据错误的丢弃并记 `stage="poison"`，避免无限 NAK 卡死 `MaxAckPending=1` 的分片 | `server/internal/eventbus/bus.go:269-298` |
 | 解码失败 | `Failed("decode")` + `Term()`，不重投 | `server/internal/eventbus/bus.go:224-229` |
@@ -190,7 +190,7 @@ Stream 配置见 `server/internal/eventbus/bus.go:146-173`：
 |---|---|---|
 | server 节点宕机或重启 | HAProxy `/readyz` 健康检查摘除节点；HTTP 轮询/粘性会话重投，gRPC `leastconn` 重连；JetStream 其余节点继续消费分片；租约连接断开后其他节点接管单活任务 | 入口恢复不是零中断；Keepalived 实测恢复窗口约 30 秒，客户端需重连（`deploy/ha/README.md:141-144`） |
 | 事务提交前进程被杀 | 消息未 ACK，重投后重做；稳定 ID 使 `events` 最多一条，告警去重由 `alert_dedup_state` 吸收重复 | 投递 at-least-once；指标 `duplicate="true"` 记录幂等丢弃（`server/internal/telemetry/metrics.go:75-99`） |
-| 告警已提交但 ACK 丢失 | 重投同事件时 `ON CONFLICT DO NOTHING` 返回 duplicate，不再触发检测派生 | 见 `server/internal/ingest/processor.go:256-267` |
+| 告警已提交但 ACK 丢失 | 重投同事件时 `ON CONFLICT DO NOTHING` 返回 duplicate，不再触发检测派生 | 见 `server/internal/ingest/processor.go:258-269` |
 | PostgreSQL 主库切换 | Patroni 晋升同步副本；HAProxy 断开旧主会话；`cluster.OpenDB` 拒绝新连到只读备库的连接；advisory lock 在新主上重新获取 | 旧主网络半开时，`unlockTimeout` 5 秒、ping 每 5 秒避免长期阻塞；生产曾出现连接打满与同步提交等待，记录见 `deploy/ha/README.md:213-221` |
 | NATS 单节点宕机（3 副本） | 2/3 仍保有 quorum，可继续发布与消费；恢复后副本追平 | 连续 5 分钟 `openxdr_queue_replicas_unhealthy > 0` 告警（`deploy/cluster/openxdr-alerts.yml:22-27`） |
 | NATS 选主瞬断 | 事件发布与指令投递对「肯定未收下」的错误做有界重试；其余按原错误处理 | 见下节「选主瞬断」 |
@@ -305,7 +305,7 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 | `openxdr_events_processed_total` | CounterVec | `source`、`duplicate` | 处理完成事件数；`duplicate=true` 为幂等丢弃 | `server/internal/telemetry/metrics.go:41`、`server/internal/telemetry/metrics.go:75-99` |
 | `openxdr_pipeline_failures_total` | CounterVec | `stage` | 管线失败数；stage 含 `publish`、`process`、`decode`、`poison` 等。`connector_intel_truncated` 按提交后省略的情报命中条数计 | `server/internal/telemetry/metrics.go:42`、`server/internal/telemetry/metrics.go:63-64`、`server/internal/eventbus/bus.go:226`、`server/internal/eventbus/bus.go:289` |
 | `openxdr_alerts_created_total` | CounterVec | `source` | 新建告警数 | `server/internal/telemetry/metrics.go:43`、`server/internal/telemetry/metrics.go:81` |
-| `openxdr_event_processing_seconds` | HistogramVec | `source` | 单事件处理耗时（不含等待同批其他事件与提交），默认桶 | `server/internal/telemetry/metrics.go:44`、`server/internal/telemetry/metrics.go:82`、`server/internal/ingest/processor.go:175-179` |
+| `openxdr_event_processing_seconds` | HistogramVec | `source` | 单事件处理耗时（不含等待同批其他事件与提交），默认桶 | `server/internal/telemetry/metrics.go:44`、`server/internal/telemetry/metrics.go:82`、`server/internal/ingest/processor.go:177-181` |
 | `openxdr_event_batch_seconds` | Histogram | 无 | 整批入库事务耗时（含取锁与提交），默认桶 | `server/internal/telemetry/metrics.go:45`、`server/internal/telemetry/metrics.go:100-102` |
 | `openxdr_event_batch_size` | Histogram | 无 | 每批入库事件数；桶 `1,2,4,8,16,32,64,128` | `server/internal/telemetry/metrics.go:46`、`server/internal/telemetry/metrics.go:101` |
 | `openxdr_queue_pending_messages` | GaugeVec | `shard` | JetStream 各通道待处理消息数 = `NumPending + NumAckPending`；`shard` 为两位十六进制分片号，另有 `connector` | `server/internal/telemetry/metrics.go:47`、`server/internal/eventbus/bus.go:472-487` |
@@ -393,7 +393,7 @@ HA 追加告警（`deploy/ha/openxdr-ha-alerts.yml:4-30`）：`OpenXDRHostLost`�
 
 ## 8. 已知限制
 
-1. **at-least-once，不是 exactly-once**：重投与来源重试可能多次到达；靠稳定 ID 主键、`ON CONFLICT DO NOTHING` 与 `alert_dedup_state` 事务锁保证结果幂等（`server/internal/ingest/processor.go:255-267`、`server/internal/ingest/processor.go:449-487`）。
+1. **at-least-once，不是 exactly-once**：重投与来源重试可能多次到达；靠稳定 ID 主键、`ON CONFLICT DO NOTHING` 与 `alert_dedup_state` 事务锁保证结果幂等（`server/internal/ingest/processor.go:257-269`、`server/internal/ingest/processor.go:451-489`）。
 2. **分片并行度等于 `QUEUE_SHARDS`**：每分片 `MaxAckPending=1`，同分片严格串行；默认 32 个分片。通用连接器另占一条串行通道，不计入分片数。提高 `MaxAckPending` 会破坏同资产顺序（`deploy/ha/README.md:154`、`server/internal/eventbus/bus.go:193-197`）。
 3. **非数据类的持久错误会卡分片**：`dropPoison` 只丢弃已确认的数据错误（`ingest.ErrInvalid` 或 SQLSTATE 22 类）；其它永久性错误会无限 NAK 重投并阻塞该分片，需要修复代码或人工处理（`server/internal/eventbus/bus.go:238-274`）。
 4. **解码失败的坏消息直接 Term 丢弃**：不重投，只留日志与 `stage="decode"` 指标（`server/internal/eventbus/bus.go:224-229`）。

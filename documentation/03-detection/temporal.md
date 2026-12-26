@@ -1,6 +1,6 @@
 # 时序检测
 
-时序检测（`server/internal/temporal`）在单事件 Sigma 命中之上做跨事件计数、严格序列与窗口共现，补出「先失败爆破再侦察」「下载执行后写持久化」这类链路告警。它由 `TEMPORAL_RULES_PATH` 显式开启、默认关闭，**已实现并接入 `ingest.Processor`**（不是旧文档标注的「开发中」）。入口为 `server/internal/temporal/`，接入点在 `server/internal/ingest/processor.go:314` 与 `server/internal/ingest/temporal_alert.go:22`。
+时序检测（`server/internal/temporal`）在单事件 Sigma 命中之上做跨事件计数、严格序列与窗口共现，补出「先失败爆破再侦察」「下载执行后写持久化」这类链路告警。它由 `TEMPORAL_RULES_PATH` 显式开启、默认关闭，**已实现并接入 `ingest.Processor`**（不是旧文档标注的「开发中」）。入口为 `server/internal/temporal/`，接入点在 `server/internal/ingest/processor.go:316` 与 `server/internal/ingest/temporal_alert.go:22`。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。相关文档：[检测链路](pipeline.md)、[Sigma 规则引擎](sigma.md)、[事件模型](../01-overview/events.md)、[数据模型](../01-overview/data-model.md)、[REST API](../07-platform/api.md)、[冷归档](../07-platform/archive.md)、[分区表](../07-platform/partitioning.md)、[部署](../deployment.md)。
 
@@ -92,7 +92,7 @@ level: high
 
 - **两种模式**：`TEMPORAL_RULES_PATH` 为空时 `loadDetectionRules` 用宽松的 `sigma.LoadDir`（坏规则跳过），返回 `nil` 时序 Store；非空时构造 `temporal.Store` 并 `Reload`，使用 `sigma.LoadDirStrict` 整批拒绝任何加载失败或重复 ID（`server/detection_rules.go:11`、`server/internal/sigma/snapshot.go:12`）。
 - **原子快照**：`Snapshot` 私有持有基础 `*sigma.Engine`、时序 `[]*Rule`、引用集合、最大窗口、归档与版本哈希，调用者无法只热更一半（`server/internal/temporal/snapshot.go:22`）。`Store` 以 `atomic.Pointer[Snapshot]` 发布；`Reload` 失败不覆盖旧快照，版本相同不切换（`server/internal/temporal/snapshot.go:188`、:193）。`Watch` 周期重载并记录版本变更（`server/internal/temporal/catalog.go:63`）。
-- **一次事件一个快照**：`ProcessBatch` 在整批事务开始时取一次 `Temporal.Current()`，若配置了时序但无有效快照直接报错，不退回空规则（`server/internal/ingest/processor.go:119`）。
+- **一次事件一个快照**：`ProcessBatch` 在整批事务开始时取一次 `Temporal.Current()`，若配置了时序但无有效快照直接报错，不退回空规则（`server/internal/ingest/processor.go:121`）。
 - **版本哈希**：`sha256(base.Revision() + 按 ID 排序的 len:id:digest)`，只取内容，不含目录名；回滚到内容相同的目录得到同一 revision（`server/internal/temporal/snapshot.go:175`、`server/internal/sigma/snapshot.go:37`）。
 - **最大窗口**：快照内所有规则 `within` 的最大值 `MaxWindow()`，决定候选回查与清理范围（`server/internal/temporal/snapshot.go:163`、:34）。
 - **归档**：快照序列化成格式 1 文档 `{format, revision, base, temporal}`（规则原文），`RestoreArchive` 可重编译并校验哈希；`ViewArchive` 只校验与解析时序规则、不编译基础规则（`server/internal/temporal/archive.go:18`、:29、:101）。
@@ -139,12 +139,12 @@ level: high
 - 候选写入 `temporal_candidates`，`ON CONFLICT (revision,event_id) DO UPDATE SET rules=existing.rules WHERE ... RETURNING`：同版本同事件重投内容不一致即报错（`:198`）。
 - 回查查询 `[e.Time - 快照最大窗口, e.Time + 快照最大窗口]` 的**全部**候选，按 `(ts, event_id)` 排序 `LIMIT 10001`；超 10000 记 `candidate_limit` 缺口（`candidate_count_lower_bound=10001`），不求值且不阻塞队列（`:231`、`:258`）。
 - 求值后只记录 `match.Time >= e.Time` 的命中（更早终点到达时已求值落库），`temporal_detections` 以 `(revision,rule_id,anchor_id)` 幂等插入，返回实际新增的命中（`:283`、`:292`）。
-- 每个新命中先确认锚点与证据事件仍在热表（`assertHotReferences`），写 `temporal_evidence` 外键关系（`:305`、`:308`）。引用写入前取事件 UTC 日的共享生命周期锁（`eventpart.LifecycleLockShared`）；处理批入口 `lockReferenceDays` 按 `±max(10min, MaxWindow)` 一次取齐（`server/internal/ingest/processor.go:421`、`server/internal/temporal/postgres.go:275`）。
-- 求值发生在 Overlay `DropDisabled` 之前：被禁用的内置基础规则命中仍参与时序候选与命中，只是不再单独出告警（`server/internal/ingest/processor.go:306`、:326）。
+- 每个新命中先确认锚点与证据事件仍在热表（`assertHotReferences`），写 `temporal_evidence` 外键关系（`:305`、`:308`）。引用写入前取事件 UTC 日的共享生命周期锁（`eventpart.LifecycleLockShared`）；处理批入口 `lockReferenceDays` 按 `±max(10min, MaxWindow)` 一次取齐（`server/internal/ingest/processor.go:423`、`server/internal/temporal/postgres.go:275`）。
+- 求值发生在 Overlay `DropDisabled` 之前：被禁用的内置基础规则命中仍参与时序候选与命中，只是不再单独出告警（`server/internal/ingest/processor.go:308`、:326）。
 
 ## 5. 存储表与约束
 
-`EnsureSchema` 由 `ingest.EnsureSchema` 调用（`server/internal/ingest/processor.go:88`、`server/internal/temporal/postgres.go:21`）：
+`EnsureSchema` 由 `ingest.EnsureSchema` 调用（`server/internal/ingest/processor.go:90`、`server/internal/temporal/postgres.go:21`）：
 
 | 表 | 主键 | 关键列 | 说明 |
 |---|---|---|---|
@@ -161,7 +161,7 @@ level: high
 - 事件保留保护 `PinnedIDs`：`alerts.event_id`、`temporal_evidence.event_id`、已出告警的 `temporal_detections.anchor_id` 不随保留期清理（`server/internal/eventpart/schema.go:192`）。
 - 冷归档切换闸门的时序下限：`max(实际最大窗口, 24h) + LateGrace(2h) + pruneSlack(10m)`；规则目录读不到退回保守 `24h + LateGrace + 1h`（`server/internal/eventarchive/guard.go:41`、:148、:176）。
 
-> 注意区分：`temporal_matches(rule_id, event_id)` 由 `ingest.EnsureSchema` 建表（`server/internal/ingest/processor.go:61`），但**不是** `temporal` 包写入的，它用于内置认证序列 `xdr:bruteforce-success` 的持久幂等（`server/internal/ingest/auth_sequence.go:29`、:53）。
+> 注意区分：`temporal_matches(rule_id, event_id)` 由 `ingest.EnsureSchema` 建表（`server/internal/ingest/processor.go:63`），但**不是** `temporal` 包写入的，它用于内置认证序列 `xdr:bruteforce-success` 的持久幂等（`server/internal/ingest/auth_sequence.go:29`、:53）。
 
 ## 6. 告警合成与 rule_id
 
@@ -170,10 +170,10 @@ level: high
 - **绑定终点**：告警绑定终点事件及其资产；先取终点日共享锁并 `EnsureHotEvents` 物化冷事件，再读 `events` 原文与 `username`（`:29`、`:39`）。
 - **实体校验**：`asset` 维度实体必须等于终点资产 UUID；`account` 维度允许跨资产；`asset_source_ip` 校验来源实体与终点原文一致，告警分区键取资产 ID、说明记「首个来源 IP `<ip>`」（`:44`、`:50`）。
 - **抑制与归属**：用终点原文与资产调用 `Suppress.Suppressed(ruleID, asset, raw, ts)`，命中则不出告警；`cmdorigin.Of` 归属平台指令（`:59`、`:62`）。
-- **去重指纹**：`Envelope.FingerprintSuffix = "|temporal:<revision>|group:<groupID>"`（`:37`）；`alertFingerprint` 拼成 `ruleID|PartitionKey|temporal:...`（`server/internal/ingest/processor.go:534`）。因此同版本同组内：`account` 维度按账号实体合并跨主机命中，`asset_source_ip` 维度按资产合并多个来源（计数累加、说明记首个来源），`asset` 维度按资产合并。
+- **去重指纹**：`Envelope.FingerprintSuffix = "|temporal:<revision>|group:<groupID>"`（`:37`）；`alertFingerprint` 拼成 `ruleID|PartitionKey|temporal:...`（`server/internal/ingest/processor.go:540`）。因此同版本同组内：`account` 维度按账号实体合并跨主机命中，`asset_source_ip` 维度按资产合并多个来源（计数累加、说明记首个来源），`asset` 维度按资产合并。
 - **等级与标题**：告警等级取自规则 `level` 映射；`rule_id` 即时序规则 ID（仓库规则统一 `temporal:<name>`，`xdr:` 前缀保留给合成规则，编译时禁止时序规则使用）。规则页与标题查询经 `temporal.Store.TitleOf/AuthorOf`（`server/internal/temporal/catalog.go:37`、:49）。
 - **回填版本关联**：`UPDATE temporal_detections SET alert_id = <去重后告警 ID>`（`server/internal/ingest/temporal_alert.go:71`），供「查看命中时规则」与按告警查版本；一条告警只对应一个版本（指纹含 revision）。
-- **进入统一链路**：时序告警与单事件告警同表，之后照常参与去重计数、关联、研判与通知；不自动触发额外处置（`temporal-rules/README.md`）。`p.temporalAlert` 返回 `created` 计入告警数（`server/internal/ingest/processor.go:388`）。
+- **进入统一链路**：时序告警与单事件告警同表，之后照常参与去重计数、关联、研判与通知；不自动触发额外处置（`temporal-rules/README.md`）。`p.temporalAlert` 返回 `created` 计入告警数（`server/internal/ingest/processor.go:390`）。
 
 ## 7. 信号规则
 
@@ -216,7 +216,7 @@ DATABASE_URL=<只读副本> TEMPORAL_RULES_PATH=../temporal-rules \
 
 ## 9. 覆盖缺口
 
-`Observation.Skipped` 去重记录本事件未完成时序求值的原因，提交后逐项计入 `openxdr_temporal_skipped_total{reason}`（`server/internal/temporal/postgres.go:94`、`server/internal/ingest/processor.go:188`、`server/internal/telemetry/metrics.go:56`）：
+`Observation.Skipped` 去重记录本事件未完成时序求值的原因，提交后逐项计入 `openxdr_temporal_skipped_total{reason}`（`server/internal/temporal/postgres.go:94`、`server/internal/ingest/processor.go:190`、`server/internal/telemetry/metrics.go:56`）：
 
 | reason | 触发条件 | 是否写 `temporal_evaluation_gaps` | 源码 |
 |---|---|---|---|

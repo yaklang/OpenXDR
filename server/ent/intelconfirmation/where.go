@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/google/uuid"
 )
 
@@ -175,26 +176,6 @@ func IntelIDNotIn(vs ...uuid.UUID) predicate.IntelConfirmation {
 	return predicate.IntelConfirmation(sql.FieldNotIn(FieldIntelID, vs...))
 }
 
-// IntelIDGT applies the GT predicate on the "intel_id" field.
-func IntelIDGT(v uuid.UUID) predicate.IntelConfirmation {
-	return predicate.IntelConfirmation(sql.FieldGT(FieldIntelID, v))
-}
-
-// IntelIDGTE applies the GTE predicate on the "intel_id" field.
-func IntelIDGTE(v uuid.UUID) predicate.IntelConfirmation {
-	return predicate.IntelConfirmation(sql.FieldGTE(FieldIntelID, v))
-}
-
-// IntelIDLT applies the LT predicate on the "intel_id" field.
-func IntelIDLT(v uuid.UUID) predicate.IntelConfirmation {
-	return predicate.IntelConfirmation(sql.FieldLT(FieldIntelID, v))
-}
-
-// IntelIDLTE applies the LTE predicate on the "intel_id" field.
-func IntelIDLTE(v uuid.UUID) predicate.IntelConfirmation {
-	return predicate.IntelConfirmation(sql.FieldLTE(FieldIntelID, v))
-}
-
 // ActorEQ applies the EQ predicate on the "actor" field.
 func ActorEQ(v string) predicate.IntelConfirmation {
 	return predicate.IntelConfirmation(sql.FieldEQ(FieldActor, v))
@@ -258,6 +239,29 @@ func ActorEqualFold(v string) predicate.IntelConfirmation {
 // ActorContainsFold applies the ContainsFold predicate on the "actor" field.
 func ActorContainsFold(v string) predicate.IntelConfirmation {
 	return predicate.IntelConfirmation(sql.FieldContainsFold(FieldActor, v))
+}
+
+// HasIntel applies the HasEdge predicate on the "intel" edge.
+func HasIntel() predicate.IntelConfirmation {
+	return predicate.IntelConfirmation(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, IntelTable, IntelColumn),
+		)
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasIntelWith applies the HasEdge predicate on the "intel" edge with a given conditions (other predicates).
+func HasIntelWith(preds ...predicate.Intel) predicate.IntelConfirmation {
+	return predicate.IntelConfirmation(func(s *sql.Selector) {
+		step := newIntelStep()
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
 }
 
 // And groups predicates with the AND operator between them.

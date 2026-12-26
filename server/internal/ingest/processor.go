@@ -2,7 +2,9 @@ package ingest
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -531,7 +533,20 @@ func nullString(v string) any {
 	return v
 }
 
+// maxFingerprint 去重表以指纹为主键，PostgreSQL 单个索引项上限约 2700 字节；文件路径最长 4096 字节，
+// 直接当主键会让整个落库事务失败，事件反复重投也过不去。超长的保留开头便于排查，其余取摘要
+const maxFingerprint = 1024
+
 func alertFingerprint(e Envelope, hit intel.Hit, from origin) string {
+	fingerprint := rawFingerprint(e, hit, from)
+	if len(fingerprint) <= maxFingerprint {
+		return fingerprint
+	}
+	sum := sha256.Sum256([]byte(fingerprint))
+	return strings.ToValidUTF8(fingerprint[:maxFingerprint/2], "") + "|sha256:" + hex.EncodeToString(sum[:])
+}
+
+func rawFingerprint(e Envelope, hit intel.Hit, from origin) string {
 	fingerprint := hit.RuleID + "|" + e.PartitionKey
 	if e.Connector != nil {
 		fingerprint += "|connector:" + e.Connector.IntegrationID.String()

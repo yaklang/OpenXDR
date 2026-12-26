@@ -92,16 +92,16 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 
 ### 2.3 单事务检测与落库（ingest）
 
-`Processor.ProcessBatch` 对整批事件在同一个 `READ COMMITTED` 事务内提交事件与全部派生状态（`server/internal/ingest/processor.go:105`、`server/internal/ingest/processor.go:223`）：
+`Processor.ProcessBatch` 对整批事件在同一个 `READ COMMITTED` 事务内提交事件与全部派生状态（`server/internal/ingest/processor.go:107`、`server/internal/ingest/processor.go:225`）：
 
-1. 事务开头 `lockReferenceDays` 按 UTC 日升序取共享生命周期锁，与同日分区 `swap` / 退役 / 到期清理互斥（`server/internal/ingest/processor.go:421`）。
-2. 认证事件先按 `(资产, 用户名)` 取事务级 advisory lock 串行化，避免失败与成功互不可见（`server/internal/ingest/processor.go:223`）。
+1. 事务开头 `lockReferenceDays` 按 UTC 日升序取共享生命周期锁，与同日分区 `swap` / 退役 / 到期清理互斥（`server/internal/ingest/processor.go:423`）。
+2. 认证事件先按 `(资产, 用户名)` 取事务级 advisory lock 串行化，避免失败与成功互不可见（`server/internal/ingest/processor.go:225`）。
 3. 冷归档判重（`EVENT_ARCHIVE_DEDUP=1` 才启用）：分区已被切走的事件在 `INSERT` 前先查归档，命中即不入库（`server/main.go:1131`）。
 4. `INSERT INTO events ... ON CONFLICT DO NOTHING`；插入成功才触发后续检测与观测。图队列 `graphqueue.Capture`、认证事件 `authevents.Record`、身份 `identity.Observe*`、SSH 钥匙 `sshkeys.RecordLogin` 同事务写入。
-5. 规则求值：有时序快照时用 `snapshot.EvaluateBase` + `Overlay.EvaluateCustom`，否则 `Catalog.Evaluate`；时序候选 `snapshot.Observe`；被禁用内置规则 `DropDisabled`；情报碰撞并入命中列表（`server/internal/ingest/processor.go:301`、`server/internal/ingest/processor.go:330-335`）。
-6. 命中后识别来源：平台指令优先（`cmdorigin.Of`），其次可信自动化（`automation.Of`）与容器健康检查；非 watch 类来源的告警不参加关联与研判（`server/internal/ingest/processor.go:341`）。
-7. 抑制：`suppress.SuppressedWithLineage`（需要时解析多跳进程血缘）；未抑制的命中进入 `upsertAlert`（`server/internal/ingest/processor.go:353`、`server/internal/ingest/processor.go:434`）。
-8. 去重：表 `alert_dedup_state(fingerprint PK, alert_id, first_ts, last_ts)`；窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 分钟内同指纹告警合并，更新 `last_ts` 与 `count`，不新建告警（`server/internal/ingest/processor.go:52`、`server/internal/ingest/processor.go:534`、`server/main.go:253`）。
+5. 规则求值：有时序快照时用 `snapshot.EvaluateBase` + `Overlay.EvaluateCustom`，否则 `Catalog.Evaluate`；时序候选 `snapshot.Observe`；被禁用内置规则 `DropDisabled`；情报碰撞并入命中列表（`server/internal/ingest/processor.go:303`、`server/internal/ingest/processor.go:332-337`）。
+6. 命中后识别来源：平台指令优先（`cmdorigin.Of`），其次可信自动化（`automation.Of`）与容器健康检查；非 watch 类来源的告警不参加关联与研判（`server/internal/ingest/processor.go:343`）。
+7. 抑制：`suppress.SuppressedWithLineage`（需要时解析多跳进程血缘）；未抑制的命中进入 `upsertAlert`（`server/internal/ingest/processor.go:355`、`server/internal/ingest/processor.go:436`）。
+8. 去重：表 `alert_dedup_state(fingerprint PK, alert_id, first_ts, last_ts)`；窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 分钟内同指纹告警合并，更新 `last_ts` 与 `count`，不新建告警（`server/internal/ingest/processor.go:54`、`server/internal/ingest/processor.go:540`、`server/main.go:253`）。
 9. 同事务追加合成告警：`authSequence`（爆破得手 `xdr:bruteforce-success`）、`lateralSpray`（内部横向喷洒 `xdr:internal-lateral-spray`）、时序命中 `temporalAlert`（`server/internal/ingest/auth_sequence.go:22`、`server/internal/ingest/lateral_spray.go:39`、`server/internal/ingest/temporal_alert.go:22`）。
 
 ## 3. 降噪链路
@@ -110,7 +110,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 
 | 层级 | 机制 | 消掉什么 | 关键实现 |
 |---|---|---|---|
-| 1 去重 | 窗口内同指纹告警合并计数（默认 5 分钟） | 扫描、爆破造成的重复风暴 | `server/internal/ingest/processor.go:434` |
+| 1 去重 | 窗口内同指纹告警合并计数（默认 5 分钟） | 扫描、爆破造成的重复风暴 | `server/internal/ingest/processor.go:436` |
 | 2 抑制 / 良性链 | 分析师抑制（规则×资产×条件×血缘）与内置良性链；命中计数持续累加；内置链只放行 severity ≤ 3 的规则 | 已知误报源，绝不静默 | `server/internal/suppress/store.go:157`、`server/internal/suppress/builtin.go:28` |
 | 3 已知来源 | 平台指令拉起的进程挂到指令、可信自动化挂到条目、容器健康检查归并，不进关联与研判；高危例外照常研判 | 运维脚本与平台自身动作 | `server/internal/cmdorigin/cmdorigin.go:36`、`server/internal/automation/sweep.go:73` |
 | 4 关联 | 告警按实体归并成 incident；血缘 > 受害方横向 > 同资产时间窗 > 复发 > 连接横向 | 碎片告警 → 攻击故事 | `server/internal/correlate/engine.go:240` |
@@ -126,7 +126,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 | 决策 | 做法与依据 |
 |---|---|
 | 规则命中与情报命中同管线 | IOC 碰撞产出 `intel:<kind>:<value>` 形式的 rule_id，与 Sigma 命中共享抑制、去重、关联、研判；没有第二套告警逻辑（`server/internal/intel/store.go:27`、`server/internal/intel/store.go:216`） |
-| 匹配热路径在内存，幂等与去重在 DB 事务 | 规则、抑制、情报在各节点内存原子快照求值并周期热加载；事件主键、去重状态、租约必须经过共享 PostgreSQL（`server/internal/sigma/engine.go:644`、`server/internal/ingest/processor.go:105`） |
+| 匹配热路径在内存，幂等与去重在 DB 事务 | 规则、抑制、情报在各节点内存原子快照求值并周期热加载；事件主键、去重状态、租约必须经过共享 PostgreSQL（`server/internal/sigma/engine.go:644`、`server/internal/ingest/processor.go:107`） |
 | 最终一致 vs 强一致 | 规则（默认 30s）、抑制（默认 30s）、情报（默认 30s）允许节点间短暂不一致；事件 ID、告警去重、单活任务租约用共享强一致状态（`server/main.go:184`、`server/main.go:571`） |
 | 关联优先级 | 进程血缘（跨时间窗，`findByLineage`）> 受害方横向证据（`findPeer`）> 同归属桶时间窗（`findWindow`）> 同实体复发（`findRecurrence`）> 源主机连接横向（`findByLateral`）；高危告警不被已判良性的旧 incident 吸收（`server/internal/correlate/engine.go:240`） |
 | 事件不可变、告警可变 | 原始事件只增不改；告警 `count/last_ts` 随去重更新；incident 状态与图随关联/研判演进；清理只删无引用的过期事件（`server/internal/janitor/aisessions.go`） |
@@ -353,7 +353,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 ## 9. 失败策略、边界与已知限制
 
 - **队列积压与毒丸**：分片 `MaxAckPending(1)` 保证分片内顺序，但坏消息不丢弃会卡死分片，因此逐条重做后只丢弃返回 `ingest.ErrInvalid` 或 SQLSTATE 22 类错误的记录；`QUEUE_MAX_AGE_HOURS` 必须为 0，积压事件不按时间过期。
-- **事件与引用**：events 为按天分区表，指向事件的列不建外键，删除级联由 `eventpart` 触发器与分区退役负责；引用生命周期锁 `lockReferenceDays` 防止与 swap/退役竞争（`server/internal/ingest/processor.go:421`）。
+- **事件与引用**：events 为按天分区表，指向事件的列不建外键，删除级联由 `eventpart` 触发器与分区退役负责；引用生命周期锁 `lockReferenceDays` 防止与 swap/退役竞争（`server/internal/ingest/processor.go:423`）。
 - **最终一致窗口**：规则、抑制、情报默认 30s 热加载；多节点在窗口内可能用不同版本求值；`EVENT_ARCHIVE_DEDUP` 与 `EVENT_ARCHIVE_READ` 默认关闭且相互独立。
 - **AI 未配置**：`triage` 每轮检查 `Enabled`，模型未配则跳过；研判结论受证据完整度门禁、对抗复核（Fail-Closed）与 `ManualLock` 约束，缺证或审计失败不得结案。
 - **单活接管**：租约连接失效后任务立即取消、其他节点 5s 轮询接管；同一任务可能经历一次中断重跑，依赖任务自身幂等。

@@ -315,11 +315,11 @@ func resolveIncidents(db *ent.Client, intelStore *intel.Store) http.HandlerFunc 
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			if intelStore != nil {
-				if _, err := intel.ApplyStatus(ctx, tx.Client(), inc.ID, body.Status, user); err != nil {
-					http.Error(w, "写入威胁情报失败", http.StatusInternalServerError)
-					return
-				}
+		}
+		if intelStore != nil {
+			if _, err := intel.ApplyStatusAll(ctx, tx.Client(), ids, body.Status, user); err != nil {
+				http.Error(w, "写入威胁情报失败", http.StatusInternalServerError)
+				return
 			}
 		}
 		if err := tx.Commit(); err != nil {

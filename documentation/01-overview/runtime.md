@@ -112,7 +112,7 @@
 | 9 | `identity-directories` | `server/main.go:558` | 按来源配置 | 目录来源周期同步（`server/internal/identity/directory/worker.go:23`） | `IDENTITY_SOURCES_JSON` 解析出任务 | `IDENTITY_SOURCES_JSON` |
 | 10 | `identity-maintenance` | `server/main.go:567` | 1m | 目录运行记录清理（`server/internal/identity/directory/maintenance.go:39`） | 总是 | `IDENTITY_RUN_RETENTION_DAYS`（30） |
 | 11 | `identity-graph` | `server/main.go:567` | 1m | 身份图增量构建（`server/internal/identity/graph.go:21`） | 总是 | — |
-| 12 | `intel-feeds` | `server/main.go:582` | 6h | 内置公开源与自定义订阅拉取（`server/internal/intel/feeds.go:215`） | 总是 | `INTEL_FEED_INTERVAL_HOURS`（6） |
+| 12 | `intel-feeds` | `server/main.go:582` | 6h | 内置公开源与自定义订阅拉取（`server/internal/intel/feeds.go:216`） | 总是 | `INTEL_FEED_INTERVAL_HOURS`（6） |
 | 13 | `correlate` | `server/main.go:598` | 10s | 告警关联成 incident（`server/internal/correlate/engine.go:59`） | 总是 | `CORRELATE_WINDOW_MINUTES`（30）、`CORRELATE_INTERVAL_SECONDS`（10）、`CORRELATE_MAX_GRAPH_NODES`（500）、`CORRELATE_RECUR_HOURS`（24）、`CORRELATE_RECUR_COARSE`（1） |
 | 14 | `ueba` | `server/main.go:611` | 30s | 首次出现检测（`server/internal/ueba/engine.go:55`） | 总是 | `UEBA_LEARNING_DAYS`（7）、`UEBA_INTERVAL_SECONDS`（30） |
 | 15 | `beacon` | `server/main.go:626` | 300s | 外联心跳检测（`server/internal/beacon/engine.go:100`） | `BEACON_ENABLED=1`（默认 1） | `BEACON_ENABLED`、`BEACON_LEARNING_DAYS`（7）、`BEACON_WINDOW_HOURS`（12）、`BEACON_INTERVAL_SECONDS`（300） |
@@ -187,7 +187,7 @@
 
 ## 8. eventbus：单机直连与 JetStream
 
-`startEventBus`（`server/main.go:1119`）构造 `ingest.Processor`（`server/main.go:1123`，`server/internal/ingest/processor.go:36`），并默认创建 `eventbus.NewDirect`（`server/main.go:1148`）：
+`startEventBus`（`server/main.go:1119`）构造 `ingest.Processor`（`server/main.go:1123`，`server/internal/ingest/processor.go:38`），并默认创建 `eventbus.NewDirect`（`server/main.go:1148`）：
 
 | 模式 | 触发条件 | 行为 | Ready/Close |
 |---|---|---|---|
@@ -246,7 +246,7 @@ JetStream 关键参数与校验（`server/internal/eventbus/bus.go:115`）：
 | `realip` | `server/internal/realip/realip.go:18`、`server/internal/realip/realip.go:42` | 可信代理 CIDR 解析；从右向左取第一个不可信 XFF 跳，非地址即放弃 | `main.go` HTTP 外层中间件 |
 | `incidentstate` | `server/internal/incidentstate/events.go:18`–`server/internal/incidentstate/events.go:21`、`server/internal/incidentstate/events.go:40` | 与 incident 修改同事务记录对外联动事件（`incident.created`/`triaged`/`evidence_updated`/`status_changed`），递增 `integration_revision` 并写 `integration_events`（`server/internal/incidentstate/events.go:70`）；无归属证据以空 UUID 标记 | `correlate`、`triage`、`api`、`integration`、`closurereview`、`attemptoutcome` 等 |
 | `incidentwork` | `server/internal/incidentwork/work.go:33`、`server/internal/incidentwork/work.go:112`、`server/internal/incidentwork/predicates.go:26` | 服务端自治责任与跟进预算：`MaxAttempts=3`、`FollowupDelay=6h`（`server/internal/incidentwork/work.go:19`、`server/internal/incidentwork/work.go:20`）；`EvidenceKey` 取创建/证据/加急时间最大值；`Due` 只匹配仍对应已研判快照、未超预算的 AI 跟进；人工接管/锁定转为 human | `triage`、`closurereview`、`attemptoutcome`、`suppressclose`、`assetretire` |
-| `graphqueue` | `server/internal/graphqueue/queue.go:20`、`server/internal/graphqueue/queue.go:48`、`server/internal/graphqueue/queue.go:98`、`server/internal/graphqueue/queue.go:151` | 已入库待物化的 4001/5001/5020 事件队列 `assetmap_queue`；投递模式存 `settings`（`assetmap.delivery`：`legacy`/`requested`/`queue`）；`Activate` 用 `LOCK TABLE events IN SHARE ROW EXCLUSIVE`（`server/internal/graphqueue/queue.go:123`）衔接旧游标；`Ack` 删除已物化条目；events 删除触发器自动释放 | `ingest.Processor` 接入事务内 `Capture`（`server/internal/ingest/processor.go:270`）、`assetmap.Engine` |
+| `graphqueue` | `server/internal/graphqueue/queue.go:20`、`server/internal/graphqueue/queue.go:48`、`server/internal/graphqueue/queue.go:98`、`server/internal/graphqueue/queue.go:151` | 已入库待物化的 4001/5001/5020 事件队列 `assetmap_queue`；投递模式存 `settings`（`assetmap.delivery`：`legacy`/`requested`/`queue`）；`Activate` 用 `LOCK TABLE events IN SHARE ROW EXCLUSIVE`（`server/internal/graphqueue/queue.go:123`）衔接旧游标；`Ack` 删除已物化条目；events 删除触发器自动释放 | `ingest.Processor` 接入事务内 `Capture`（`server/internal/ingest/processor.go:272`）、`assetmap.Engine` |
 | `flowinput` | `server/internal/flowinput/flow.go:35` | ntopng/nProbe 标签 JSON 归一化：校验源地址/协议/端口/epoch 时间（`server/internal/flowinput/flow.go:75`、`server/internal/flowinput/flow.go:98`），`IN_*`→`bytes_out`、`OUT_*`→`bytes_in` 等映射（`server/internal/flowinput/flow.go:103`），Raw 重编码按键排序保证重传幂等（`server/internal/flowinput/flow.go:113`） | `integration` flows 接口 → `ingest.FlowEnvelope`（`server/main.go:1569`） |
 | `authevents` | `server/internal/authevents/authevents.go:46`、`server/internal/authevents/authevents.go:77` | 认证失败族（3002、syslog sshd 100001）在接入事务内物化到 `auth_events`（`server/internal/authevents/authevents.go:48`）与 `auth_attempt_closures`（`server/internal/authevents/authevents.go:62`）；`settings` 记录 `auth_events.recorded_since`（`server/internal/authevents/authevents.go:22`）；`janitor` 按保留期 `Prune`（`server/internal/authevents/authevents.go:130`） | `ingest.Processor`、`attemptoutcome`、`janitor` |
 | `authfields` | `server/internal/authfields/source_ip.go:13`、`server/internal/authfields/source_ip.go:42`、`server/internal/authfields/source_ip.go:72` | 只从已知认证字段或严格 sshd 格式（`server/internal/authfields/source_ip.go:25`）提取来源 IP；`PeerIP` 对 3002/100001/4001 inbound 取受害方对端；取不到返回空串，不归并到“未知来源” | `authevents`、`attemptoutcome`、`correlate`、`ingest`、`containment` |

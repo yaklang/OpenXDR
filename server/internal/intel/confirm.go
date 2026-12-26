@@ -3,6 +3,7 @@ package intel
 import (
 	"cmp"
 	"context"
+	stdsql "database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,177 +43,179 @@ type ConfirmOptions struct {
 // 已存在的 IOC：source=="confirmed" 时延长到期并刷新备注；其它来源（manual / feed）未过期不覆盖，只记录确认，
 // 已过期的早就不参与匹配，由这次确认接管。
 //
-// 必须在事务里调用：先锁 IOC 行再记确认，与 revokeIncident 同一顺序，两个事件同时确认、撤销同一个 IOC
-// 才不会留下没有确认记录的 IOC 或指向已删 IOC 的确认。调用方负责事务提交后 Reload。
+// 必须在事务里调用：先按「类型、值」的顺序锁 IOC 行再记确认，与 revokeIncidents 同一顺序，两个事件同时确认、
+// 撤销同一个 IOC 才不会留下没有确认记录的 IOC，也不会互相死锁。调用方负责事务提交后 Reload。
 func ConfirmIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID, opts ConfirmOptions) (int, error) {
-	n, _, err := confirmIncident(ctx, db, incidentID, opts)
+	n, _, err := confirmIncidents(ctx, db, []uuid.UUID{incidentID}, opts)
 	return n, err
 }
 
-func confirmIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID, opts ConfirmOptions) (int, bool, error) {
-	if db == nil || incidentID == uuid.Nil {
-		return 0, false, nil
-	}
-	actor := opts.Actor
-	if actor == "" {
-		actor = "api"
-	}
-	severity := opts.Severity
-	if severity == 0 {
-		severity = 4
-	}
-	ttl := opts.TTL
-	if ttl == 0 {
-		if ConfirmTTL != nil {
-			ttl = ConfirmTTL()
-		}
+// iocClaim 一个事件认定的一个 IOC
+type iocClaim struct {
+	iocValue
+	incident uuid.UUID
+}
+
+func confirmIncidents(ctx context.Context, db *ent.Client, incidents []uuid.UUID, opts ConfirmOptions) (int, bool, error) {
+	opts.Actor = cmp.Or(opts.Actor, "api")
+	opts.Severity = cmp.Or(opts.Severity, 4)
+	if opts.TTL == 0 {
+		opts.TTL = ConfirmTTL()
 	}
 	var expires *time.Time
-	if ttl > 0 {
-		t := time.Now().UTC().Add(ttl)
+	if opts.TTL > 0 {
+		t := time.Now().UTC().Add(opts.TTL)
 		expires = &t
 	}
-	values, err := incidentIOCValues(ctx, db, incidentID)
-	if err != nil {
-		return 0, false, err
-	}
-	if len(values) == 0 {
-		return 0, false, nil
-	}
-	count := 0
-	changed := false
-	for _, v := range values {
-		row, err := db.Intel.Query().Where(entintel.KindEQ(entintel.Kind(v.kind)), entintel.ValueEQ(v.value)).
-			Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
-		note := fmt.Sprintf("incident=%s; by=%s", incidentID, actor)
-		itemChanged := false
-		switch {
-		case ent.IsNotFound(err):
-			row, err = db.Intel.Create().
-				SetKind(entintel.Kind(v.kind)).SetValue(v.value).
-				SetSource("confirmed").SetSeverity(severity).SetNote(note).
-				SetNillableExpiresAt(expires).Save(ctx)
-			if err != nil {
-				return count, changed, err
-			}
-			itemChanged = true
-		case err != nil:
-			return count, changed, err
-		case row.Source != "confirmed" && row.ExpiresAt != nil && row.ExpiresAt.Before(time.Now()):
-			upd := db.Intel.UpdateOneID(row.ID).SetSource("confirmed").SetSeverity(severity).SetNote(note)
-			if expires == nil {
-				upd.ClearExpiresAt()
-			} else {
-				upd.SetExpiresAt(*expires)
-			}
-			if err := upd.Exec(ctx); err != nil {
-				return count, changed, err
-			}
-			itemChanged = true
-		case row.Source == "confirmed":
-			upd := db.Intel.UpdateOneID(row.ID)
-			needUpdate := row.Note == nil || *row.Note != note
-			if needUpdate {
-				upd.SetNote(note)
-			}
-			// 已有长期（nil）不缩短期；其余取较晚到期，不足一分钟的微小顺延不更新（幂等重跑不反复写库/落审计）
-			if expires != nil && row.ExpiresAt != nil && expires.After(row.ExpiresAt.Add(time.Minute)) {
-				upd.SetExpiresAt(*expires)
-				needUpdate = true
-			}
-			if needUpdate {
-				if err := upd.Exec(ctx); err != nil {
-					return count, changed, err
-				}
-				itemChanged = true
-			}
-		}
-		// 已存在（唯一索引 incident_id+intel_id）忽略，重复确认幂等
-		exists, err := db.IntelConfirmation.Query().
-			Where(intelconfirmation.IncidentIDEQ(incidentID), intelconfirmation.IntelIDEQ(row.ID)).Exist(ctx)
+	var claims []iocClaim
+	for _, id := range incidents {
+		values, err := incidentIOCValues(ctx, db, id)
 		if err != nil {
-			return count, changed, err
+			return 0, false, err
 		}
-		if !exists {
-			if _, err := db.IntelConfirmation.Create().
-				SetIncidentID(incidentID).SetIntelID(row.ID).SetActor(actor).Save(ctx); err != nil {
-				if ent.IsConstraintError(err) {
-					exists = true
-				} else {
-					return count, changed, err
-				}
-			} else {
-				itemChanged = true
-			}
+		for _, v := range values {
+			claims = append(claims, iocClaim{v, id})
 		}
-		// 幂等重跑不重复落审计：只有 IOC 或确认记录确有变化才记一条
-		if itemChanged {
-			changed = true
-			audit.System(ctx, db, "intel_confirmed", row.ID.String(), fmt.Sprintf("incident=%s; by=%s; %s:%s", incidentID, actor, v.kind, v.value))
-		}
-		count++
 	}
-	return count, changed, nil
+	slices.SortStableFunc(claims, func(a, b iocClaim) int {
+		return cmp.Or(strings.Compare(a.kind, b.kind), strings.Compare(a.value, b.value))
+	})
+	changed := false
+	for i, c := range claims {
+		ok, err := confirmOne(ctx, db, c, opts, expires)
+		if err != nil {
+			return i, changed, err
+		}
+		changed = changed || ok
+	}
+	return len(claims), changed, nil
+}
+
+// confirmOne 返回 IOC 或确认记录是否有变化；幂等重跑没有变化，也不重复落审计。
+func confirmOne(ctx context.Context, db *ent.Client, c iocClaim, opts ConfirmOptions, expires *time.Time) (bool, error) {
+	note := fmt.Sprintf("incident=%s; by=%s", c.incident, opts.Actor)
+	id := uuid.Must(uuid.NewV7())
+	rowID, err := lockIOC(ctx, db, id, c.iocValue, opts.Severity, note, expires)
+	if err != nil {
+		return false, err
+	}
+	row, err := db.Intel.Get(ctx, rowID)
+	if err != nil {
+		return false, err
+	}
+	created := rowID == id
+	changed := created
+	upd := db.Intel.UpdateOneID(row.ID)
+	switch {
+	case changed:
+	case row.Source != "confirmed" && row.ExpiresAt != nil && row.ExpiresAt.Before(time.Now()):
+		upd.SetSource("confirmed").SetSeverity(opts.Severity).SetNote(note)
+		if expires == nil {
+			upd.ClearExpiresAt()
+		} else {
+			upd.SetExpiresAt(*expires)
+		}
+		changed = true
+	case row.Source == "confirmed":
+		if row.Note == nil || *row.Note != note {
+			upd.SetNote(note)
+			changed = true
+		}
+		// 已有长期（nil）不缩短期；其余取较晚到期，不足一分钟的微小顺延不更新（幂等重跑不反复写库/落审计）
+		if expires != nil && row.ExpiresAt != nil && expires.After(row.ExpiresAt.Add(time.Minute)) {
+			upd.SetExpiresAt(*expires)
+			changed = true
+		}
+	}
+	if changed && !created {
+		if err := upd.Exec(ctx); err != nil {
+			return false, err
+		}
+	}
+	exists, err := db.IntelConfirmation.Query().
+		Where(intelconfirmation.IncidentIDEQ(c.incident), intelconfirmation.IntelIDEQ(row.ID)).Exist(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !exists {
+		if err := db.IntelConfirmation.Create().SetIncidentID(c.incident).SetIntelID(row.ID).SetActor(opts.Actor).Exec(ctx); err != nil {
+			return false, err
+		}
+		changed = true
+	}
+	if changed {
+		audit.System(ctx, db, "intel_confirmed", row.ID.String(), fmt.Sprintf("%s; %s:%s", note, c.kind, c.value))
+	}
+	return changed, nil
+}
+
+// lockIOC 锁住这个值的 IOC 行并返回它的 ID，没有就以 id 新建。别的事件、订阅或人正在写同一个值时等它提交，
+// 用它那行（DO UPDATE 不改内容，只为原子地拿到行锁）；先查再建会撞唯一键，让结案失败。
+func lockIOC(ctx context.Context, db *ent.Client, id uuid.UUID, v iocValue, severity int16, note string, expires *time.Time) (uuid.UUID, error) {
+	rows, err := db.QueryContext(ctx, `
+INSERT INTO intels (id, created_at, kind, value, source, severity, note, expires_at, matched_count)
+VALUES ($1, now(), $2, $3, 'confirmed', $4, $5, $6, 0)
+ON CONFLICT (kind, value) DO UPDATE SET value = EXCLUDED.value
+RETURNING id`, id, v.kind, v.value, severity, note, expires)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return uuid.Nil, cmp.Or(rows.Err(), stdsql.ErrNoRows)
+	}
+	var got uuid.UUID
+	if err := rows.Scan(&got); err != nil {
+		return uuid.Nil, err
+	}
+	return got, rows.Close()
 }
 
 // RevokeIncident 撤销某事件的确认记录；若某个 confirmed IOC 不再被任何事件确认，则删除该 IOC。
 // 只删 source=="confirmed" 的，manual / feed 等保留。
 func RevokeIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (int, error) {
-	revoked, _, err := revokeIncident(ctx, db, incidentID)
+	revoked, _, err := revokeIncidents(ctx, db, []uuid.UUID{incidentID})
 	return revoked, err
 }
 
-// revokeIncident 返回被删除的 confirmed IOC 数与是否真的删掉了确认记录（调用方据此决定 Reload）。
-// 必须在事务里调用，加锁顺序见 confirmIncident。
-func revokeIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (int, bool, error) {
-	if db == nil || incidentID == uuid.Nil {
-		return 0, false, nil
-	}
-	rows, err := db.IntelConfirmation.Query().Where(intelconfirmation.IncidentIDEQ(incidentID)).All(ctx)
+// revokeIncidents 返回被删除的 confirmed IOC 数与是否真的删掉了确认记录（调用方据此决定 Reload）。
+// 必须在事务里调用，加锁顺序见 ConfirmIncident。
+func revokeIncidents(ctx context.Context, db *ent.Client, incidents []uuid.UUID) (int, bool, error) {
+	mine := intelconfirmation.IncidentIDIn(incidents...)
+	// 先锁 IOC 再读确认记录：等锁期间 IOC 可能已被别人删掉，确认记录跟着没了
+	rows, err := db.Intel.Query().Where(entintel.HasConfirmationsWith(mine)).
+		Order(ent.Asc(entintel.FieldKind, entintel.FieldValue)).
+		Where(func(s *sql.Selector) { s.ForUpdate() }).All(ctx)
 	if err != nil {
-		return 0, false, err
-	}
-	if len(rows) == 0 {
-		return 0, false, nil
-	}
-	ids := make([]uuid.UUID, len(rows))
-	for i, c := range rows {
-		ids[i] = c.IntelID
-	}
-	if _, err := db.Intel.Query().Where(entintel.IDIn(ids...)).Order(ent.Asc(entintel.FieldKind, entintel.FieldValue)).
-		Where(func(s *sql.Selector) { s.ForUpdate() }).All(ctx); err != nil {
 		return 0, false, err
 	}
 	revoked := 0
 	changed := false
-	for _, c := range rows {
-		if err := db.IntelConfirmation.DeleteOneID(c.ID).Exec(ctx); err != nil && !ent.IsNotFound(err) {
-			return revoked, changed, err
-		}
-		changed = true
-		remaining, err := db.IntelConfirmation.Query().Where(intelconfirmation.IntelIDEQ(c.IntelID)).Count(ctx)
+	for _, row := range rows {
+		confirmations, err := db.IntelConfirmation.Query().Where(intelconfirmation.IntelIDEQ(row.ID)).All(ctx)
 		if err != nil {
 			return revoked, changed, err
 		}
-		detail := fmt.Sprintf("incident=%s; confirmation=%s; iocDeleted=false", incidentID, c.ID)
-		if remaining == 0 {
-			row, err := db.Intel.Get(ctx, c.IntelID)
-			if ent.IsNotFound(err) {
-				audit.System(ctx, db, "intel_confirmation_revoked", c.IntelID.String(), detail)
+		remaining := len(confirmations)
+		for _, c := range confirmations {
+			if !slices.Contains(incidents, c.IncidentID) {
 				continue
 			}
-			if err != nil {
+			if err := db.IntelConfirmation.DeleteOneID(c.ID).Exec(ctx); err != nil {
 				return revoked, changed, err
 			}
-			if row.Source == "confirmed" {
-				if err := db.Intel.DeleteOneID(row.ID).Exec(ctx); err != nil && !ent.IsNotFound(err) {
+			changed = true
+			remaining--
+			deleted := remaining == 0 && row.Source == "confirmed"
+			if deleted {
+				if err := db.Intel.DeleteOneID(row.ID).Exec(ctx); err != nil {
 					return revoked, changed, err
 				}
-				detail = fmt.Sprintf("incident=%s; confirmation=%s; %s:%s; iocDeleted=true", incidentID, c.ID, row.Kind, row.Value)
 				revoked++
 			}
+			audit.System(ctx, db, "intel_confirmation_revoked", row.ID.String(),
+				fmt.Sprintf("incident=%s; confirmation=%s; %s:%s; iocDeleted=%t", c.IncidentID, c.ID, row.Kind, row.Value, deleted))
 		}
-		audit.System(ctx, db, "intel_confirmation_revoked", c.IntelID.String(), detail)
 	}
 	return revoked, changed, nil
 }
@@ -224,15 +227,17 @@ func revokeIncident(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (
 //
 // 与状态变更同事务调用；返回是否产生了变化，调用方事务提交后负责 Reload。
 func ApplyStatus(ctx context.Context, db *ent.Client, incidentID uuid.UUID, status, actor string) (bool, error) {
-	if db == nil || incidentID == uuid.Nil {
-		return false, nil
-	}
+	return ApplyStatusAll(ctx, db, []uuid.UUID{incidentID}, status, actor)
+}
+
+// ApplyStatusAll 对一批同时改成 status 的事件做 ApplyStatus。整批的 IOC 一起排序加锁，逐个事件调用会让两批互相死锁。
+func ApplyStatusAll(ctx context.Context, db *ent.Client, incidents []uuid.UUID, status, actor string) (bool, error) {
 	switch status {
 	case "closed":
-		_, changed, err := confirmIncident(ctx, db, incidentID, ConfirmOptions{Actor: actor})
+		_, changed, err := confirmIncidents(ctx, db, incidents, ConfirmOptions{Actor: actor})
 		return changed, err
 	case "false_positive", "open", "authorized":
-		_, changed, err := revokeIncident(ctx, db, incidentID)
+		_, changed, err := revokeIncidents(ctx, db, incidents)
 		return changed, err
 	}
 	return false, nil
@@ -240,7 +245,8 @@ func ApplyStatus(ctx context.Context, db *ent.Client, incidentID uuid.UUID, stat
 
 // ApplyVerdict 按 AI 当前的研判结论更新 IOC：判恶意且开了 INTEL_CONFIRM_AI_ENABLED 时确认，判良性时撤销。
 // 结论落库之后才回调，中间人可能已经结案、别的轮次可能已改判：锁住事件后按当时的状态与结论决定，不用回调带来的旧结论。
-// 人已按误报或授权活动结案的不再确认，人已确认风险（closed）的不因 AI 判良性撤销。返回是否需要 Reload。
+// 只在「已研判」（triaged）时确认：人结案或重开后，留在事件上的还是旧结论，不能把人撤掉的又写回来。
+// 人已确认风险（closed）的不因 AI 判良性撤销。返回是否需要 Reload。
 func ApplyVerdict(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (bool, error) {
 	tx, err := db.Tx(ctx)
 	if err != nil {
@@ -256,10 +262,10 @@ func ApplyVerdict(ctx context.Context, db *ent.Client, incidentID uuid.UUID) (bo
 	}
 	changed := false
 	switch verdict := VerdictOf(inc.AiVerdict); {
-	case verdict == "malicious" && ConfirmAIEnabled() && inc.Status != "false_positive" && inc.Status != "authorized":
-		_, changed, err = confirmIncident(ctx, tx.Client(), incidentID, ConfirmOptions{Actor: "ai"})
+	case verdict == "malicious" && ConfirmAIEnabled() && inc.Status == "triaged":
+		_, changed, err = confirmIncidents(ctx, tx.Client(), []uuid.UUID{incidentID}, ConfirmOptions{Actor: "ai"})
 	case verdict == "benign" && inc.Status != "closed":
-		_, changed, err = revokeIncident(ctx, tx.Client(), incidentID)
+		_, changed, err = revokeIncidents(ctx, tx.Client(), []uuid.UUID{incidentID})
 	}
 	if err != nil {
 		return false, err
@@ -289,8 +295,6 @@ type iocValue struct{ kind, value string }
 //   - 只收新建/修改的文件活动事件（1001，activity 1/3）与 AV 引擎明确判恶意的文件（source=av、av.verdict=malicious）；
 //   - 排除系统目录与包管理器拥有的路径，以及各主机内容相同的用户配置；没有路径的哈希无从判断归属，也不收；
 //   - 排除空文件：到处都有，内容也说明不了什么。
-//
-// 结果按类型与值排序，各处加锁顺序一致。
 func incidentIOCValues(ctx context.Context, db *ent.Client, incidentID uuid.UUID) ([]iocValue, error) {
 	alerts, err := db.Alert.Query().
 		Where(alert.IncidentIDEQ(incidentID), alert.EventIDNotNil()).
@@ -362,9 +366,6 @@ func incidentIOCValues(ctx context.Context, db *ent.Client, incidentID uuid.UUID
 			add("fuzzy", t)
 		}
 	}
-	slices.SortFunc(out, func(a, b iocValue) int {
-		return cmp.Or(strings.Compare(a.kind, b.kind), strings.Compare(a.value, b.value))
-	})
 	return out, nil
 }
 

@@ -190,9 +190,9 @@
 
 | 交互点 | 行为 | 源码 |
 |---|---|---|
-| 事件接入 | 规则/情报命中后、`upsertAlert` 前逐条问抑制；命中则不建告警，因而不进去重、关联、研判与通知 | `server/internal/ingest/processor.go:353`、`server/internal/ingest/processor.go:359` |
+| 事件接入 | 规则/情报命中后、`upsertAlert` 前逐条问抑制；命中则不建告警，因而不进去重、关联、研判与通知 | `server/internal/ingest/processor.go:355`、`server/internal/ingest/processor.go:361` |
 | 时序/合成告警 | 时序告警、横向喷洒、爆破得手、UEBA 首次出现、beacon、新 SSH 密钥均在产告警前问抑制 | `server/internal/ingest/temporal_alert.go:59`、`server/internal/ingest/lateral_spray.go:72`、`server/internal/ingest/auth_sequence.go:70`、`server/internal/ueba/engine.go:209`、`server/internal/beacon/engine.go:348`、`server/internal/sshkeys/sshkeys.go:609` |
-| 去重 | 被抑制命中不进入告警去重；抑制本身不参与 `alert_dedup_state` 指纹 | `server/internal/ingest/processor.go:353` |
+| 去重 | 被抑制命中不进入告警去重；抑制本身不参与 `alert_dedup_state` 指纹 | `server/internal/ingest/processor.go:355` |
 | 研判 | 被抑制命中不产生事件，不送研判；回溯结案只收 AI 已研判 `benign` 的事件，可疑/恶意留给人 | `server/internal/suppressclose/close.go:130` |
 | 自动结案审计 | `closurereview` 的 sifter 用当前规则与生效抑制回看告警，被覆盖的视为噪声；全部告警为噪声且良性时按抑制口径结案 | `server/internal/closurereview/noise.go:72`、`server/internal/closurereview/noise.go:75`、`server/internal/closurereview/noise.go:88`、`server/internal/closurereview/noise.go:120` |
 | 通知 | `notify` 不直接读抑制；被压命中不产生告警/事件，故不触发通知；回溯结案走常规事件状态更新 | `server/internal/notify/notify.go:149` |

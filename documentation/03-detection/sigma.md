@@ -106,7 +106,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 取值对齐（`server/internal/sigma/engine.go:1042-1045`）：
 
 - `Initiated`：Sigma 写 `true`（本机发起）/ `false`，事件里是 `outbound` / `inbound`；`valueMap` 在编译期把规则值换成事件值，字段名仍按 `fieldMap` 映射到 `connection_info.direction`。
-- `User`：事件信封上的用户名（`events.username` 列）在求值前由 `sigma.WithActor(raw, e.Username)` 补到 `actor.user.name`；事件体已有 `actor` 不覆盖，入库原始事件不改（`server/internal/sigma/engine.go:1047-1056`，调用点 `server/internal/ingest/processor.go:301`、`server/internal/ingest/temporal_alert.go:58`、`server/internal/ingest/auth_sequence.go:68`）。
+- `User`：事件信封上的用户名（`events.username` 列）在求值前由 `sigma.WithActor(raw, e.Username)` 补到 `actor.user.name`；事件体已有 `actor` 不覆盖，入库原始事件不改（`server/internal/sigma/engine.go:1047-1056`，调用点 `server/internal/ingest/processor.go:303`、`server/internal/ingest/temporal_alert.go:58`、`server/internal/ingest/auth_sequence.go:68`）。
 - `ParentImage` / `ParentCommandLine`：取 `process.parent_process.*`；进程退出事件 `activity_id=2` 不匹配规则（见 2.3）。
 
 ### 2.6 windash 语义
@@ -212,7 +212,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 `Overlay`（`server/internal/sigma/overlay.go:13-19`）在基础 `Catalog` 之上叠加自定义规则层与禁用集合，三者各自 `atomic.Pointer` 原子替换：
 
 - `Evaluate` = `Base.Evaluate` 去掉禁用 ID + 自定义层 `Evaluate`（`server/internal/sigma/overlay.go:65-67`）。
-- `DropDisabled` 从命中里去掉被禁用的内置规则；启用时序快照时，`ingest` 先拿 `EvaluateBase` + `EvaluateCustom` 喂时序候选，再 `DropDisabled`，保证禁用只影响单独告警、不影响给时序规则当输入（`server/internal/sigma/overlay.go:69-83`、`server/internal/ingest/processor.go:306-337`）。
+- `DropDisabled` 从命中里去掉被禁用的内置规则；启用时序快照时，`ingest` 先拿 `EvaluateBase` + `EvaluateCustom` 喂时序候选，再 `DropDisabled`，保证禁用只影响单独告警、不影响给时序规则当输入（`server/internal/sigma/overlay.go:69-83`、`server/internal/ingest/processor.go:308-339`）。
 - `CheckCustom` 准入（`server/internal/sigma/overlay.go:109-145`）：能编译、显式写 `id`（建议 UUID）、不是信号规则、不与规则目录重名、新写入 ID 格式校验（非 `.`/`..`、无路径分隔符、无控制字符、无首尾空白）；库里已有的老规则加载时不卡 ID 格式（`SetCustom`）。
 - `SetCustom`（`server/internal/sigma/overlay.go:147-168`）：整批原文 `id → YAML` 整体替换自定义层；单条失败记入 `failed` 不影响其他条；原文 `id` 与记录键不符判失败。
 

@@ -141,7 +141,7 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
 - `telemetry`（含 `payload/`、`upload/` 与 `cmd/telemetryd`）：匿名使用遥测——默认关闭、按层勾选、整装级 + admin 同意、可撤销；脱敏载荷（假名化 + 文本清洗 + 发送前自检）、`telemetry_uploads` 与单活上传循环、自建接收端，见 `documentation/07-platform/telemetry.md`
 - `cmd/`：`detectcheck`（检测对拍）、`sigmacheck`（规则兼容检查）、`backtest`（用真实事件回测规则命中量）、`gencerts`（签发 mTLS 与指令签名密钥）、`sandboxd`（离线断网数据处理沙箱守护进程，仅暴露 `POST /exec`，见 `deploy/sandbox`）、`eventpartition`（老库 events 在线迁移成分区表，见 `documentation/07-platform/partitioning.md`）、`eventarchive`（冷归档与恢复，见 `documentation/07-platform/archive.md`）、`integrationexec`（集成测试按包独立库并行执行器）、`ipdb`（离线 IP 归属库拉取校验）、`suricata-import`（Suricata EVE 导入）、`triagecheck`（研判回归核验）、`decoyhost` / `decoyunit` / `sshdecoy`（欺骗诱饵运行与测试工具）等
 
-数据库实体定义在 `server/ent/schema/`（ent 代码生成，生成物已提交在 `server/ent/` 下）。
+数据库实体定义在 `server/ent/schema/`（ent 代码生成，生成物已提交在 `server/ent/` 下；改 schema 后在 `server/` 跑 `go generate ./ent`）。
 
 ## 开发约定
 

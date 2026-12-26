@@ -86,6 +86,8 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"github.com/google/uuid"
+
+	stdsql "database/sql"
 )
 
 // Client is the client that holds all ent builders.
@@ -6796,6 +6798,22 @@ func (c *IntelClient) GetX(ctx context.Context, id uuid.UUID) *Intel {
 	return obj
 }
 
+// QueryConfirmations queries the confirmations edge of a Intel.
+func (c *IntelClient) QueryConfirmations(_m *Intel) *IntelConfirmationQuery {
+	query := (&IntelConfirmationClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(intel.Table, intel.FieldID, id),
+			sqlgraph.To(intelconfirmation.Table, intelconfirmation.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, intel.ConfirmationsTable, intel.ConfirmationsColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
 // Hooks returns the client hooks.
 func (c *IntelClient) Hooks() []Hook {
 	return c.hooks.Intel
@@ -7060,6 +7078,22 @@ func (c *IntelConfirmationClient) GetX(ctx context.Context, id uuid.UUID) *Intel
 		panic(err)
 	}
 	return obj
+}
+
+// QueryIntel queries the intel edge of a IntelConfirmation.
+func (c *IntelConfirmationClient) QueryIntel(_m *IntelConfirmation) *IntelQuery {
+	query := (&IntelClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(intelconfirmation.Table, intelconfirmation.FieldID, id),
+			sqlgraph.To(intel.Table, intel.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, intelconfirmation.IntelTable, intelconfirmation.IntelColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
 }
 
 // Hooks returns the client hooks.
@@ -10179,3 +10213,27 @@ type (
 		Zone []ent.Interceptor
 	}
 )
+
+// ExecContext allows calling the underlying ExecContext method of the driver if it is supported by it.
+// See, database/sql#DB.ExecContext for more information.
+func (c *config) ExecContext(ctx context.Context, query string, args ...any) (stdsql.Result, error) {
+	ex, ok := c.driver.(interface {
+		ExecContext(context.Context, string, ...any) (stdsql.Result, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("Driver.ExecContext is not supported")
+	}
+	return ex.ExecContext(ctx, query, args...)
+}
+
+// QueryContext allows calling the underlying QueryContext method of the driver if it is supported by it.
+// See, database/sql#DB.QueryContext for more information.
+func (c *config) QueryContext(ctx context.Context, query string, args ...any) (*stdsql.Rows, error) {
+	q, ok := c.driver.(interface {
+		QueryContext(context.Context, string, ...any) (*stdsql.Rows, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("Driver.QueryContext is not supported")
+	}
+	return q.QueryContext(ctx, query, args...)
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net/http"
@@ -67,6 +68,8 @@ type app struct {
 
 	// 以下仅由 platformLoop 访问
 	applied map[string]appliedRule
+	// clamd 还没加载到目录里的最新规则，重载成功前每轮重试
+	clamavReload bool
 	// 上游 ETag 仅由 upstreamLoop 访问
 	upstreamETags map[string]string
 
@@ -119,11 +122,18 @@ func (a *app) platformLoop(ctx context.Context) {
 	}
 }
 
-// synced 是否至少成功同步过一次平台规则；之前扫不出平台自定义规则能认出的文件。
-func (a *app) synced() bool {
+// rulesPending 平台规则还没全部生效的原因，空串表示都已生效：没同步过、有规则没通过校验或没写进去、
+// clamd 没重载成功。这时扫不出这些规则能认出的文件，不能说干净。
+func (a *app) rulesPending() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.lastSyncAt != nil
+	if a.lastSyncAt == nil {
+		return "平台规则尚未同步成功"
+	}
+	if err := cmp.Or(a.clamavState.Error, a.yaraState.Error); err != "" {
+		return "平台规则没有全部生效（" + truncate(err, 300) + "）"
+	}
+	return ""
 }
 
 // upstreamLoop 按 YARA_UPSTREAM_INTERVAL_SECONDS 拉取上游 YARA 规则；未配置时直接返回。

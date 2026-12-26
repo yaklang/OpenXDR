@@ -62,7 +62,7 @@ Agent 侧（`agent/src/collector/authwatch.rs`）：增量读 `/var/log/wtmp`（
 
 `EnsureSchema` 建 `identity_observations`（`server/internal/identity/postgres.go:13-20`）：`event_id` 主键（不建外键，分区表不可单列引用；删除级联由 `server/internal/eventpart/schema.go:164` 的触发器完成）、`asset_id`（级联）、`group_id`、`account_key`、`account_sid`、`account_name`、`account_domain`、`logon_id`、`success`、`state`、`detail`。索引 `(group_id, account_key)`、`asset_id`，后续 `recorded_at` 与 `recorded_at` 索引由 `ensureGraphSchema` 补建（`server/internal/identity/graph_schema.go:13`、`server/internal/identity/graph_schema.go:29`）。
 
-生产 `Processor` 在事件首次插入后、同一事务内按来源与类型调用观察（`server/internal/ingest/processor.go:280-295`）：`agent+3002` 调 `ObserveWindows` 与 `ObserveLinuxLogin`、`sshkeys.RecordLogin`；`agent+5001` 调 `ObserveLinuxAccounts`。OS 与组从数据库资产行 `FOR SHARE` 读取（`server/internal/identity/postgres.go:48`），不采纳 raw 自报；重复事件 `ON CONFLICT(event_id) DO NOTHING`，不改写归组（`server/internal/identity/postgres.go:78-80`）。身份解析错误记 `invalid` 并保留原文，数据库写入失败使整笔事件事务回滚。
+生产 `Processor` 在事件首次插入后、同一事务内按来源与类型调用观察（`server/internal/ingest/processor.go:282-297`）：`agent+3002` 调 `ObserveWindows` 与 `ObserveLinuxLogin`、`sshkeys.RecordLogin`；`agent+5001` 调 `ObserveLinuxAccounts`。OS 与组从数据库资产行 `FOR SHARE` 读取（`server/internal/identity/postgres.go:48`），不采纳 raw 自报；重复事件 `ON CONFLICT(event_id) DO NOTHING`，不改写归组（`server/internal/identity/postgres.go:78-80`）。身份解析错误记 `invalid` 并保留原文，数据库写入失败使整笔事件事务回滚。
 
 | state | 含义 |
 |---|---|
