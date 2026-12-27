@@ -100,10 +100,24 @@ func Export(ctx context.Context, db *ent.Client, q ExportQuery, now time.Time) (
 			out = append(out, Indicator{key[0], key[1], "openxdr:" + SourceBlocked, nil, wholeSecond(expires)})
 		}
 	}
-	slices.SortFunc(out, func(a, b Indicator) int {
-		return cmp.Or(strings.Compare(a.Type, b.Type), strings.Compare(a.Value, b.Value), strings.Compare(a.Source, b.Source))
-	})
-	return out, nil
+	return inOrder(out), nil
+}
+
+// inOrder 排成固定顺序并去掉完全重复的。同一个值在库里可能有两种写法，规范化后比到最后一个字段才分得出先后。
+func inOrder(list []Indicator) []Indicator {
+	compare := func(a, b Indicator) int {
+		return cmp.Or(strings.Compare(a.Type, b.Type), strings.Compare(a.Value, b.Value), strings.Compare(a.Source, b.Source),
+			cmp.Compare(orZero(a.Severity), orZero(b.Severity)), orZero(a.Expires).Compare(orZero(b.Expires)))
+	}
+	slices.SortFunc(list, compare)
+	return slices.CompactFunc(list, func(a, b Indicator) bool { return compare(a, b) == 0 })
+}
+
+func orZero[T any](p *T) T {
+	if p == nil {
+		return *new(T)
+	}
+	return *p
 }
 
 // onAssetsOf 处置落在这些组现有的资产上；资产移走后原来的组就看不到了，与控制台的处置列表同一口径
@@ -169,8 +183,23 @@ func parseNetwork(value string) (netip.Prefix, error) {
 		a = a.Unmap()
 		return a.Prefix(a.BitLen())
 	}
+	return parsePrefix(value)
+}
+
+// parsePrefix 解析网段。::ffff:a.b.c.0/120 就是那个 IPv4 网段，还原后才能与 IPv4 地址比较；
+// 不足 96 位的映射写法对应不上任何 IPv4 网段，不收。
+func parsePrefix(value string) (netip.Prefix, error) {
 	p, err := netip.ParsePrefix(value)
-	return p.Masked(), err
+	if err != nil {
+		return p, err
+	}
+	if p.Addr().Is4In6() {
+		if p.Bits() < 96 {
+			return netip.Prefix{}, errors.New("IPv4 映射网段不足 96 位")
+		}
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+	}
+	return p.Masked(), nil
 }
 
 var (

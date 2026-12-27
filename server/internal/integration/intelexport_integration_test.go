@@ -50,6 +50,8 @@ func TestIntelExport(t *testing.T) {
 	}
 	add("ip", "203.0.113.7", "manual", 4, nil)
 	add("ip", "2001:db8::7", "manual", 5, &future)
+	add("ip", "2001:DB8::7", "manual", 5, &future) // 同一地址的另一种写法
+	add("ip", "203.0.113.61", "manual", 4, nil)
 	add("domain", "c2.example", "manual", 3, nil)
 	add("domain", "=cmd|' /c calc'!a1", "manual", 4, nil)
 	add("domain", "bad.example\nip,192.0.2.99", "manual", 4, nil)
@@ -62,6 +64,8 @@ func TestIntelExport(t *testing.T) {
 	add("ip", "203.0.113.51", "feed:x", 4, &future)
 	add("ip", "203.0.113.52", "my \"list\"\n=x", 4, nil)
 	db.IntelAllow.Create().SetKind(intelallow.KindDomain).SetValue("trusted.example").SetReason("test").SaveX(ctx)
+	// 旧版本存下的映射写法，盖住 203.0.113.61
+	db.IntelAllow.Create().SetKind(intelallow.KindIP).SetValue("::ffff:203.0.113.60/126").SetReason("test").SaveX(ctx)
 
 	block := func(host *ent.Asset, kind, target string, state containment.State, expires time.Time) *ent.Containment {
 		return db.Containment.Create().SetAssetID(host.ID).SetNillableGroupID(host.GroupID).SetKind(kind).SetTarget(target).
@@ -72,6 +76,7 @@ func TestIntelExport(t *testing.T) {
 	block(hostA, "block_network", "203.0.113.20", "active", future.Add(-time.Hour))
 	block(hostA2, "block_network", "203.0.113.20", "active", future)
 	block(hostA, "block_network", "198.51.100.9/24", "active", future)
+	block(hostA2, "block_network", "::ffff:198.51.100.0/120", "active", future)
 	block(hostA, "block_network", "203.0.113.21", "active", past)
 	block(hostA, "block_network", "203.0.113.22", "pending", future)
 	block(hostA, "block_network", "203.0.113.23", "lifted", future)

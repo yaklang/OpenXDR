@@ -177,7 +177,7 @@ func loadAllows(ctx context.Context, db *ent.Client) (*Store, error) {
 				slog.Warn("忽略无法解析的模糊哈希白名单", "id", a.ID, "err", err)
 			}
 		default:
-			if p, err := netip.ParsePrefix(a.Value); err == nil {
+			if p, err := parsePrefix(a.Value); err == nil {
 				s.allowNets = append(s.allowNets, allowNet{p, e})
 			}
 		}
@@ -395,7 +395,7 @@ func ParseAllow(raw string) (kind, value string, err error) {
 	if t, terr := NormalizeTLSH(v); terr == nil {
 		return "fuzzy", t, nil
 	}
-	if p, perr := netip.ParsePrefix(v); perr == nil {
+	if p, perr := parsePrefix(v); perr == nil {
 		least := 16
 		if p.Addr().Is4() {
 			least = 8

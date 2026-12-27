@@ -96,7 +96,7 @@
 | `POST /intents` | `intents:write` | `facts.IntentBody`（≤16 KiB） | 201 `{id,ref,startsAt,expiresAt,late}` |
 | `GET /intel` | `intel:read` | `format`（`json` 默认 / `csv`）、`kinds`、`sources`、`If-None-Match`（见 [§13](#13-情报导出)） | 200 JSON 或 CSV / 304 |
 
-路由注册见 `server/internal/integration/service.go:160-172`（`av/events` 与 `av/rules` 在 `:167-168`），兜底 404 在 `:174`。未知路径或方法返回 404 `not_found`（`:250-253`）。
+路由注册见 `server/internal/integration/service.go:160-173`（`av/events` 与 `av/rules` 在 `:167-168`），兜底 404 在 `:174`。未知路径或方法返回 404 `not_found`（`:250-253`）。
 
 ### 3.2 认证、限流与错误
 
@@ -259,7 +259,7 @@
 
 ## 10. OpenAPI 契约与差异
 
-`documentation/openapi/integration-v1.yaml`（1288 行，原与旧 `docs/openapi/integration-v1.yaml` 一致，仅第 324 行 Suricata 说明链接为 `documentation/02-collection/suricata.md`；本次补入 `/av/events`、`/av/rules` 及 `AVEvent` / `AVRule` / `AVRulesResponse` schema，另含 `/events`、`/events/{id}` 与 `Connector*` schema，以及 `/intel` 与 `IntelExport`）为 `/api/integration/v1` 的机器契约，servers 为 `/api/integration/v1`，Bearer 方案 `oxi_`。当前差异（按代码核实，契约未覆盖或表述偏差）：
+`documentation/openapi/integration-v1.yaml`（1293 行，原与旧 `docs/openapi/integration-v1.yaml` 一致，仅第 324 行 Suricata 说明链接为 `documentation/02-collection/suricata.md`；本次补入 `/av/events`、`/av/rules` 及 `AVEvent` / `AVRule` / `AVRulesResponse` schema，另含 `/events`、`/events/{id}` 与 `Connector*` schema，以及 `/intel` 与 `IntelExport`）为 `/api/integration/v1` 的机器契约，servers 为 `/api/integration/v1`，Bearer 方案 `oxi_`。当前差异（按代码核实，契约未覆盖或表述偏差）：
 
 | 项 | 契约 | 代码事实 |
 |---|---|---|
@@ -346,6 +346,8 @@
 CSV 列为 `type,value,source,confidence,tags,expires`，没有条目时仍有表头。`type` 是 `ip` / `cidr` / `domain` / `md5` / `sha1` / `sha256`，`source` 带 `openxdr:` 前缀，`confidence` 留空，`tags` 是 `severity:1` 到 `severity:5`，`expires` 是 RFC 3339 或空。JSON 为 `{generatedAt, indicators:[{type,value,source,severity,expires}]}`。`blocked` 没有级别，CSV 里 `tags` 为空、JSON 里 `severity` 为 `null`。
 
 接收方命中 `openxdr:blocked` 只宜当佐证：被封的扫描器会一直来，逐次告警就是刷屏。
+
+`source` 只是文件里的一列，别的情报源也能写 `openxdr:manual` 抬高级别，或写 `openxdr:blocked` 把告警压掉。接收方要按自己配置的情报源名认，不能只看这一列。omniel 在告警 `detail` 的 `feed` 里给出配置名，连接器只信名为 `openxdr`（`--openxdr-feed` 可改）的源；没有 `feed` 的旧版 omniel 按普通情报源处理。
 
 ## 源码地图
 

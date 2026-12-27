@@ -649,6 +649,11 @@ paths:
                 cidr,198.51.100.0/24,openxdr:blocked,,,2026-01-02T03:04:05Z
         '304':
           description: Unchanged since the ETag in `If-None-Match`.
+          headers:
+            ETag:
+              description: The current ETag.
+              schema:
+                type: string
         '400':
           description: Unknown or repeated parameter, or an unknown value.
           content:
