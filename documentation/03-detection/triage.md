@@ -186,7 +186,7 @@ Solaris 输出契约 `triageVerdictSchema`：必填 `verdict`（`malicious|suspi
 
 只在主研判里、且事件有可回查的外部流量告警时提供，是上面 8 个工具之外的第九个。地址、时间窗、组内流量源、并发、熔断与人工「查看流量」共用一套实现，见[从事件回查流量](../07-platform/integrations.md#12-从事件回查流量)。
 
-- **什么时候给**：`TRAFFIC_LOOKUP_ENABLED` 打开、走 Solaris 路径，且事件里至少有一条连接器告警能定出地址与时间窗、组内有启用的流量源（`offerTraffic`，`server/internal/triage/traffic.go:147`）。可回查的告警连同地址与时间窗列进上下文，最多 20 条。首次研判与新证据、重开、加急、能力升级引起的重研判都给；`autonomy_followup`、Copilot 追问、深度增强、子专家和旧 LLM 路径都不给，只能看台账里已有的流量证据。
+- **什么时候给**：`TRAFFIC_LOOKUP_ENABLED` 打开、走 Solaris 路径，且事件里至少有一条连接器告警能定出地址与时间窗、组内有启用的流量源（`offerTraffic`，`server/internal/triage/traffic.go:147`）。可回查的告警连同地址与时间窗列进上下文，最多 20 条；告警带合格的 Community ID 时一并列出，提示模型先按它查记录。不收窄只返回窗口里最近 50 条，网关这类繁忙主机上基本是无关流量。首次研判与新证据、重开、加急、能力升级引起的重研判都给；`autonomy_followup`、Copilot 追问、深度增强、子专家和旧 LLM 路径都不给，只能看台账里已有的流量证据。
 - **参数**：`alert_id`、`view`（`sessions` / `records`）必填，`peer`、`protocol`、`community_id` 可选。没有地址和时间参数，多传任何字段都会被拒绝。
 - **次数**：每个模型的研判会话 6 次，查询前先扣，查失败也算（`takeTraffic`，`server/internal/triage/traffic.go:132`）。用完、或没有给工具的会话硬调时，只得到明确的拒绝，不查询、不进台账，研判照常继续。
   - 最初的设计是换模型重试不另给次数。但每个模型用新会话、新台账，看不到上一个模型查过的内容：主模型查满后失败，备用模型既没有证据也没有次数。因此改为次数跟着台账走。研判失败后由队列重跑，算新的一次，同样重新计。
