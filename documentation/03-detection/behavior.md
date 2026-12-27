@@ -115,7 +115,7 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
   - 低/中危（severity ≤ 3）且规则声明的全部技术都在窄列表 `T1222`、`T1553`、`T1565`、`T1070.006` 内时豁免，避免常规 chmod、更新根证书、改通用配置被当高危（`server/internal/automation/automation.go:134`–`139`、`server/internal/automation/automation.go:179`–`206`）。
   - 在规则目录里找不到的规则 `Watch` 兜底为高危（拿不准不放过），`KnownCritical` 不算（供关联判断复发归并，`server/internal/automation/automation.go:159`–`164`）。
 - 挂接与排除：`Counted()` 定义"进关联与态势统计"的告警为 `(automation_id IS NULL AND NOT healthcheck) OR automation_watch`（`server/internal/automation/automation.go:218`）。关联只取 `incident_id IS NULL`、`command_id IS NULL`、`Counted()`（`server/internal/correlate/engine.go:141`）；总览统计同样排除（`server/internal/api/stats.go:96`、`server/internal/api/stats.go:123`）；自主响应快路径排除 `command_id`、`healthcheck` 与非 `noTrustSignals` 的 `automation_id`（`server/internal/containment/containment.go:581`），研判结论驱动的处置排除三者（`server/internal/containment/verdict.go:159`）。关联还以 `KnownCritical` 判断"高危不被吸收"（`server/internal/correlate/engine.go:165`）。
-- 高危例外标 `automation_watch=true`，照常进关联、研判与推送；研判明细注明来源（`server/internal/triage/engine.go:1040`–`1037`），控制台 `AutomationTag` / `HealthcheckTag` 以橙色标注（`web/src/components/AutomationTag.tsx:7`、`web/src/components/AutomationTag.tsx:22`）。
+- 高危例外标 `automation_watch=true`，照常进关联、研判与推送；研判明细注明来源（`server/internal/triage/engine.go:1045`–`1042`），控制台 `AutomationTag` / `HealthcheckTag` 以橙色标注（`web/src/components/AutomationTag.tsx:7`、`web/src/components/AutomationTag.tsx:22`）。
 
 ### 4.3 自动识别
 
@@ -199,7 +199,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 - 主处理路径 `server/internal/ingest/processor.go:343` 核对后写 `alerts.command_id`，去重指纹追加 `|cmd:<ID>`（`server/internal/ingest/processor.go:564`–`553`），不进关联（`server/internal/correlate/engine.go:141`）、不计态势统计（`server/internal/api/stats.go:96`）、不进自主响应快路径（`server/internal/containment/containment.go:581`）与研判结论处置（`server/internal/containment/verdict.go:159`）。
 - 其它告警路径：时序告警（`server/internal/ingest/temporal_alert.go:62`）、爆破得手（`server/internal/ingest/auth_sequence.go:73`）核对 `command_id`；内部横向喷洒用 `knownOrigin` 把平台指令/已知自动化/健康检查的入站事件排除在"被告警命中的入站"之外（`server/internal/ingest/lateral_spray.go:142`–`147`）。
 - UEBA 与心跳用 `cmdorigin.Of` 排除指令拉起的进程与连接（`server/internal/ueba/engine.go:259`、`server/internal/beacon/engine.go:222`）。
-- 查询视图 `alerts` / `alert_events` 暴露 `command_id`（`server/internal/queryrole/queryrole.go:230`–`241`），AI 组只读视图可排除；资产详情的指令列表按规则汇总（见 [REST API](../07-platform/api.md)）。
+- 查询视图 `alerts` / `alert_events` 暴露 `command_id`（`server/internal/queryrole/queryrole.go:231`–`242`），AI 组只读视图可排除；资产详情的指令列表按规则汇总（见 [REST API](../07-platform/api.md)）。
 - 限制：直接 `kill <pid>` 等看不到环境变量的场景靠规则与失联兜底；核对窗口外（指令结束超过 1 小时的后代）的进程不归属；`sh -c` 原文匹配只适用于宿主机观测的 LXC 形态。
 
 ## 6. agent 被停止与失联（`server/internal/liveness`、`rules/*openxdr_agent*`）
@@ -277,7 +277,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 
 ### 7.3 查询视图与前端标注
 
-- AI 组只读视图 `alerts` / `alert_events` 带 `command_id`、`automation_id`、`automation_watch`、`healthcheck`（`server/internal/queryrole/queryrole.go:230`–`241`）；`trusted_sources` 视图只含本组条目（`server/internal/queryrole/queryrole.go:199`–`202`）。威胁统计口径排除非例外的已知来源（`(automation_id IS NULL AND NOT healthcheck) OR automation_watch`，见 `Counted()`）。
+- AI 组只读视图 `alerts` / `alert_events` 带 `command_id`、`automation_id`、`automation_watch`、`healthcheck`（`server/internal/queryrole/queryrole.go:231`–`242`）；`trusted_sources` 视图只含本组条目（`server/internal/queryrole/queryrole.go:199`–`202`）。威胁统计口径排除非例外的已知来源（`(automation_id IS NULL AND NOT healthcheck) OR automation_watch`，见 `Counted()`）。
 - 事件列表与事件页标注来源（`server/internal/api/events.go:225`、`web/src/pages/EventsPage.tsx:232`），事件详情告警行带 `automation` / `healthcheck`（`server/internal/api/api.go:102`–`122`），控制台以青色「已知自动化」或橙色「高危例外」标签展示（`web/src/components/AutomationTag.tsx:7`–`34`）。
 - 资产列表带 `silentSince`、`collectorHealth`、`sensorHealth`（`server/internal/api/api.go:527`–`579`），前端离线徽标与采集健康组件据此展示。
 

@@ -63,6 +63,12 @@ func checkFields(t *testing.T, node schemaNode, f fields, path string) {
 			}
 			checkFields(t, *child.Items, fields(k), path+key+"[].")
 		default:
+			if kind == "ips" {
+				if child.Items == nil || child.Items.Items != nil || child.Items.Properties != nil {
+					t.Fatalf("%s%s 应为地址数组", path, key)
+				}
+				continue
+			}
 			if child.Items != nil || child.Properties != nil {
 				t.Fatalf("%s%s 应为标量", path, key)
 			}

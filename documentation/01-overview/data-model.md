@@ -251,8 +251,8 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
   `feishu_approval_fallbacks`（`approval_id` PK FK approvals）。
 - 每组只读查询身份（`server/internal/queryrole/queryrole.go`）：为每个组建 schema `xdr_g_<UUID 末 12 位>` 与角色 `xdr_g_<...>_ro`（`server/internal/queryrole/queryrole.go:39-43`），
   内含 `security_barrier` 视图 `assets`、`findings`、`suppressions`、`trusted_sources`、`memories`、`asset_links`、`ip_infos`、`managed_addresses`、`reports`、
-  `events`、`alerts`、`alert_events`、`incidents`、`commands`、`identity_accounts`、`identities`、`identity_links`、`identity_linux_logins`（`server/internal/queryrole/queryrole.go:183-310`）；
-  角色限制 `NOCREATEROLE CONNECTION LIMIT 5`、`default_transaction_read_only=on`、`statement_timeout='5s'`、`jit=off`（`server/internal/queryrole/queryrole.go:297-309`）。
+  `events`、`alerts`、`alert_events`、`incidents`、`commands`、`identity_accounts`、`identities`、`identity_links`、`identity_linux_logins`（`server/internal/queryrole/queryrole.go:183-311`）；
+  角色限制 `NOCREATEROLE CONNECTION LIMIT 5`、`default_transaction_read_only=on`、`statement_timeout='5s'`、`jit=off`（`server/internal/queryrole/queryrole.go:298-310`）。
   视图定义与 `deploy/pi-query/group-views.sql` 同口径（`server/internal/queryrole/queryrole.go:172`）。
 - `event_partition_migration`：在线迁移阶段状态（`server/internal/eventpart/migration.go:30`）。
 
@@ -260,7 +260,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 
 | 模式 | 支撑索引/机制 | 说明 |
 |---|---|---|
-| 事件按时间/资产扫 | `event_ts`、`event_asset_id_ts`（每分区克隆） | 查询务必带 `ts` 范围，便于分区裁剪（`queryrole` 视图注释同样要求，`server/internal/queryrole/queryrole.go:281`） |
+| 事件按时间/资产扫 | `event_ts`、`event_asset_id_ts`（每分区克隆） | 查询务必带 `ts` 范围，便于分区裁剪（`queryrole` 视图注释同样要求，`server/internal/queryrole/queryrole.go:282`） |
 | 进程血缘 | `event_process_creation_guid`（1007 且非空）、`event_process_guid_ts`（非空）、`event_parent_process_guid` | 部分索引显著减小体积（`server/ent/schema/event.go:45-47`） |
 | 五元组关联 | `event_conn_tuple_ts (conn_tuple, ts) WHERE conn_tuple IS NOT NULL` | 网络事件与流归属（`server/ent/schema/event.go:48`） |
 | 事件关键词 | `events_search_trgm` GIN trgm；UUID/长哈希回退 `raw::text` | `Keyword`/`ValuesKeyword`/`RawKeyword` 与 `Predicate`/`scan` 共用同一口径（`server/internal/eventsearch/eventsearch.go:83-114`） |
@@ -268,7 +268,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | 单活任务/单跑互斥 | `ai_jobs_one_running (kind,subject,variant,owner) WHERE status='running'`；`task_runs(task_id,group_id,scheduled_at)` 唯一 | 建索引前把卡死与重复 running 记失败（`server/internal/aijob/aijob.go:75-84`） |
 | 待批/到期扫描 | `approvals(group_id,status)`、`approvals(expires_at)`；`containments(state,expires_at)` | janitor 收口过期审批（`server/internal/janitor/janitor.go:125-131`） |
 | 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:460-508`） |
-| 组隔离视图 | `xdr_g_*` schema + `security_barrier` 视图 | Pi query 工具只读身份（`server/internal/queryrole/queryrole.go:183-309`） |
+| 组隔离视图 | `xdr_g_*` schema + `security_barrier` 视图 | Pi query 工具只读身份（`server/internal/queryrole/queryrole.go:183-310`） |
 
 部分索引清单：`event_process_creation_guid`、`event_process_guid_ts`、`event_conn_tuple_ts`、`trusted_sources` 自动来源唯一、
 `questions` 开放问题唯一、`decoy_deployments` 两条注册态唯一、`decoy_observations` 两条、`identity_links_active`、`identity_candidate_rejections_active`、
@@ -317,7 +317,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
   所需额外空间 = 老表（含索引与 TOAST）× 1.2（`SpaceFactor`，`server/internal/eventpart/migration.go:33`）。保留期外证据在 `prepare` 时按月建归档分区（`server/internal/eventpart/migration.go:435-450`）。
 - 幂等补列：`temporal_candidates.account/source_entity`、`temporal_detections.alert_id`、`lateral_evidence.src_ip`、`command_verifications.source/method/session_id/context`、
   `event_archive_chunks.id_bloom`、`identity_directory_accounts.windows_sid`、`feishu_approval_deliveries.containment_id` 均用 `ADD COLUMN IF NOT EXISTS` 或 `DO $$ ... END $$` 补齐；
-  `queryrole` 启动时清理旧列 `dry_run`（`server/internal/queryrole/queryrole.go:424-451`）。
+  `queryrole` 启动时清理旧列 `dry_run`（`server/internal/queryrole/queryrole.go:425-452`）。
 - `schema/001_init.sql`（52 行）是最初设计参考 DDL，只含 `assets`、`events` 等少数表且列类型与现表已有差异（如 `ip_addrs INET[]` vs Ent 的 JSON 数组）；
   实际结构以 `server/ent/schema/` 与各包 DDL 为准（`schema/001_init.sql:1-52`）。
 

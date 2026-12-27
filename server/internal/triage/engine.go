@@ -1032,6 +1032,11 @@ func (e *Engine) writeAlert(ctx context.Context, sb *strings.Builder, a *ent.Ale
 		if a.Detail != nil {
 			fmt.Fprintf(sb, "  外部标题：%q\n", *a.Detail)
 		}
+		if a.Edges.Event != nil {
+			if ips := connector.ForwardedFor(a.Edges.Event.Raw); len(ips) > 0 {
+				fmt.Fprintf(sb, "  代理转发前的来源：%s（取自 HTTP 请求头，由外部产品自报。源地址是反向代理时，请求多半由它发出，说明来源时写它而不是代理；请求头可以伪造，不能单独证明是谁。要拦它须在代理上拦，拦代理地址会断掉所有访客）\n", strings.Join(ips, "、"))
+			}
+		}
 	} else if a.Detail != nil {
 		fmt.Fprintf(sb, "  依据：%s\n", *a.Detail)
 	}
@@ -1167,7 +1172,7 @@ func (e *Engine) appendRuleTally(ctx context.Context, sb *strings.Builder, headi
 	return nil
 }
 
-// appendIPInfo 告警里出现的公网地址（情报命中的、事件两端的）在平台缓存里的背景：归属、反查、VirusTotal。
+// appendIPInfo 告警里出现的公网地址（情报命中的、事件两端的、代理转发前的）在平台缓存里的背景：归属、反查、VirusTotal。
 // 后台补全过的才有，没有就不写，让模型知道「未验证」而不是去猜
 func (e *Engine) appendIPInfo(ctx context.Context, sb *strings.Builder, alerts []*ent.Alert) {
 	var ips []string
@@ -1177,6 +1182,7 @@ func (e *Engine) appendIPInfo(ctx context.Context, sb *strings.Builder, alerts [
 		}
 		if a.Edges.Event != nil {
 			ips = append(ips, endpointIPs(a.Edges.Event.Raw)...)
+			ips = append(ips, connector.ForwardedFor(a.Edges.Event.Raw)...)
 		}
 	}
 	if len(ips) == 0 {

@@ -48,6 +48,8 @@ type Event struct {
 	EndTime  time.Time // 没报就等于 Time；判断迟到用它
 	SrcIP    string    // 规范形式；2004 取自 evidences 里第一组端点
 	DstIP    string
+	// Forwarded 2004 的代理请求头所报的来源，见 ForwardedFor
+	Forwarded []string
 	// ConnTuple 与 sensor 同构，端点或端口不全时为空
 	ConnTuple string
 	Device    Device   // 2004 的 device，其余为空

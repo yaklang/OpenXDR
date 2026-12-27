@@ -203,13 +203,13 @@ airuntime.Runtime
 | 手工覆盖 | `PI_QUERY_DATABASE_URLS`（JSON：组 UUID → 只读 DSN）始终优先 | `server/main.go:1325-1329`, `server/internal/queryrole/queryrole.go:48-50` |
 | 自动开通条件 | 平台账号有 `rolsuper OR rolcreaterole`；否则记日志，退回 [group-views.sql](../../deploy/pi-query/group-views.sql) 手工流程 | `server/internal/queryrole/queryrole.go:65-82` |
 | 并发与密码 | 事务级 advisory lock `openxdr:queryrole` 串行开通；首次生成 24 字节 URL-safe 随机密码存入 `groups.query_password` | `server/internal/queryrole/queryrole.go:112-143` |
-| 角色约束 | `LOGIN NOCREATEROLE CONNECTION LIMIT 5`、`search_path=<schema>`、`default_transaction_read_only=on`、`statement_timeout='5s'`、`jit=off`、仅 `GRANT SELECT` 组内视图 | `server/internal/queryrole/queryrole.go:298-309` |
-| 视图 | 18 个 `security_barrier` 视图：`assets` `findings` `suppressions` `trusted_sources` `memories` `asset_links` `ip_infos` `managed_addresses` `reports` `events` `alerts` `alert_events` `incidents` `commands` `identity_accounts` `identities` `identity_links` `identity_linux_logins`；`alerts` 与 `alert_events` 含没有资产但 `group_id` 属于本组的连接器告警，末列 `integration_id` 标明来源集成（`server/internal/queryrole/queryrole.go:176-181`、`server/internal/queryrole/queryrole.go:230-241`），`events` 仍只含本组资产的事件 | `server/internal/queryrole/queryrole.go:183-310` |
-| 组过滤 | 写死在视图定义中（模型 SQL 改不了会话变量）；`managed_addresses` 仅暴露「是否本组」不泄露别组主机名 | `server/internal/queryrole/queryrole.go:219-224` |
+| 角色约束 | `LOGIN NOCREATEROLE CONNECTION LIMIT 5`、`search_path=<schema>`、`default_transaction_read_only=on`、`statement_timeout='5s'`、`jit=off`、仅 `GRANT SELECT` 组内视图 | `server/internal/queryrole/queryrole.go:299-310` |
+| 视图 | 18 个 `security_barrier` 视图：`assets` `findings` `suppressions` `trusted_sources` `memories` `asset_links` `ip_infos` `managed_addresses` `reports` `events` `alerts` `alert_events` `incidents` `commands` `identity_accounts` `identities` `identity_links` `identity_linux_logins`；`alerts` 与 `alert_events` 含没有资产但 `group_id` 属于本组的连接器告警，末列 `integration_id` 标明来源集成（`server/internal/queryrole/queryrole.go:176-181`、`server/internal/queryrole/queryrole.go:231-242`），`events` 仍只含本组资产的事件 | `server/internal/queryrole/queryrole.go:183-311` |
+| 组过滤 | 写死在视图定义中（模型 SQL 改不了会话变量）；`managed_addresses` 仅暴露「是否本组」不泄露别组主机名 | `server/internal/queryrole/queryrole.go:220-225` |
 | 生命周期 | 启动 `Reconcile` 补齐/刷新所有组（`server/main.go:1333-1337`）；`POST /api/groups` 调 `Ensure`、`DELETE /api/groups/{id}` 调 `Drop`（`server/internal/api/groups.go:131,191`） | `server/internal/queryrole/queryrole.go:72-96`, `:145-171` |
-| 兼容清理 | 启动后 `DropDryRun` 删除 `commands` / `agent_sessions` / `approvals` / `tasks` 的遗留 `dry_run` 列（5s 锁等待，失败下次重试） | `server/internal/queryrole/queryrole.go:421-451` |
+| 兼容清理 | 启动后 `DropDryRun` 删除 `commands` / `agent_sessions` / `approvals` / `tasks` 的遗留 `dry_run` 列（5s 锁等待，失败下次重试） | `server/internal/queryrole/queryrole.go:422-452` |
 
-`ViewColumns`（`server/internal/queryrole/queryrole.go:321`）由 `ddl()` 反推视图列清单，仅用于核对模型可见列与定义是否漂移；视图定义仍是唯一口径。`agentchat/query.go` 每次查询前还会复核角色属性。
+`ViewColumns`（`server/internal/queryrole/queryrole.go:322`）由 `ddl()` 反推视图列清单，仅用于核对模型可见列与定义是否漂移；视图定义仍是唯一口径。`agentchat/query.go` 每次查询前还会复核角色属性。
 
 ## 7. aijob 与 piruntime
 

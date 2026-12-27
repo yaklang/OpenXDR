@@ -312,6 +312,25 @@ func TestConnectorContainersAreNotFolded(t *testing.T) {
 	}
 }
 
+// 反向代理后面两端地址都一样：不同的请求方各成一条告警，同一请求方的重复命中照常合并
+func TestConnectorForwardedClientsAreNotFolded(t *testing.T) {
+	p, client, db := testProcessor(t)
+	defer client.Close()
+	defer db.Close()
+	ctx := context.Background()
+	o := connectorOrigin()
+	in := func(uid, from string) Envelope {
+		fields := findingFields + `,"evidences":[{"src_endpoint":{"ip":"192.0.2.1"},"dst_endpoint":{"ip":"192.0.2.2"},"http_request":{"x_forwarded_for":["` + from + `"]}}]`
+		return connectorRowFrom(t, o, strings.Replace(connectorBody(2004, o.Received, fields), `"uid":"row"`, `"uid":"`+uid+`"`, 1))
+	}
+	if err := p.ProcessBatch(ctx, []Envelope{in("1", "203.0.113.1"), in("2", "203.0.113.1"), in("3", "203.0.113.2")}); err != nil {
+		t.Fatal(err)
+	}
+	if n := client.Alert.Query().CountX(ctx); n != 2 {
+		t.Fatalf("应按请求方分成两条告警，实际 %d", n)
+	}
+}
+
 func TestConnectorIncompleteLocator(t *testing.T) {
 	f := newSwappedFixture(t)
 	ctx := context.Background()

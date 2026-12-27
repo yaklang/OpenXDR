@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -88,6 +89,10 @@ func connectorHit(ctx context.Context, tx *sql.Tx, in Envelope) (Envelope, *inte
 	pair := key
 	if event.SrcIP != "" || event.DstIP != "" {
 		pair = event.SrcIP + ">" + event.DstIP
+	}
+	// 代理后面两端地址都一样，不同的请求方不能合成一条告警，否则只看得到第一个
+	if len(event.Forwarded) > 0 {
+		pair += "<" + strings.Join(event.Forwarded, ",")
 	}
 	e.FingerprintSuffix = "|" + pair + "|" + event.ContainerUID
 	return e, &intel.Hit{RuleID: connector.RuleID(o.IntegrationID, f.AnalyticUID), Severity: int16(f.Severity), Detail: f.Title}, nil

@@ -25,6 +25,7 @@ import (
 	"openxdr/server/ent/event"
 	"openxdr/server/ent/intel"
 	"openxdr/server/ent/ipinfo"
+	"openxdr/server/internal/connector"
 	"openxdr/server/internal/ipdb"
 )
 
@@ -106,7 +107,7 @@ func (e *Enricher) round(ctx context.Context, now time.Time) error {
 	if !e.PTR && e.VTKey == "" && !e.IPDB.Ready() {
 		return nil
 	}
-	ips, err := e.candidates(ctx, now)
+	ips, local, err := e.candidates(ctx, now)
 	if err != nil || len(ips) == 0 {
 		return err
 	}
@@ -128,8 +129,8 @@ func (e *Enricher) round(ctx context.Context, now time.Time) error {
 		}
 		info := known[ip]
 		doGeo := geoLeft > 0 && (info == nil || stale(info.IpdbAt))
-		doPTR := ptrLeft > 0 && (info == nil || stale(info.PtrAt)) && !now.Before(e.ptrRetry[ip])
-		doVT := vtLeft > 0 && (info == nil || stale(info.VtAt))
+		doPTR := ptrLeft > 0 && !local[ip] && (info == nil || stale(info.PtrAt)) && !now.Before(e.ptrRetry[ip])
+		doVT := vtLeft > 0 && !local[ip] && (info == nil || stale(info.VtAt))
 		if !doGeo && !doPTR && !doVT {
 			continue
 		}
@@ -189,36 +190,72 @@ type ipSum struct {
 }
 
 // candidates 待补信息的公网地址（不含已纳管资产的地址）：先是最近一周告警里出现的对端，最近的在前——
-// 情报命中与入站对端不在依赖边里，只按外联挑永远轮不到；再是最近一周连过的地址，按连接量从多到少
-func (e *Enricher) candidates(ctx context.Context, now time.Time) ([]string, error) {
+// 情报命中与入站对端不在依赖边里，只按外联挑永远轮不到；再是最近一周连过的地址，按连接量从多到少；
+// 最后是只有第三方连接器报过的地址，它们在 local 里，只查本地离线库
+func (e *Enricher) candidates(ctx context.Context, now time.Time) (ips []string, local map[string]bool, err error) {
 	peers, err := e.alertPeers(ctx, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var sums []ipSum
 	err = e.DB.AssetLink.Query().Where(assetlink.LastSeenGT(now.Add(-enrichWindow)), assetlink.ExternalEQ(false)).
 		GroupBy(assetlink.FieldDstIP).Aggregate(ent.Sum(assetlink.FieldCount)).Scan(ctx, &sums)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	w, err := LoadWorld(ctx, e.DB)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	slices.SortFunc(sums, func(a, b ipSum) int { return cmp.Or(cmp.Compare(b.Sum, a.Sum), cmp.Compare(a.DstIP, b.DstIP)) })
 	for _, s := range sums {
 		peers = append(peers, s.DstIP)
 	}
-	var out []string
-	seen := map[string]bool{}
-	for _, ip := range peers {
+	var external []string
+	if e.IPDB.Ready() {
+		if external, err = e.externalPeers(ctx, now); err != nil {
+			return nil, nil, err
+		}
+	}
+	seen, local := map[string]bool{}, map[string]bool{}
+	for i, ip := range slices.Concat(peers, external) {
 		if addr, err := netip.ParseAddr(ip); err == nil && Public(addr) && w.ByIP[addr] == nil && !seen[ip] {
 			seen[ip] = true
-			out = append(out, ip)
+			local[ip] = i >= len(peers)
+			ips = append(ips, ip)
 		}
+	}
+	return ips, local, nil
+}
+
+// externalPeers 最近一周第三方连接器告警里的地址：事件两端与代理转发前的来源，最近的在前。
+// 外部报多少都不能花掉情报额度、也不能让平台替它发 DNS 查询，只给本地离线库用
+func (e *Enricher) externalPeers(ctx context.Context, now time.Time) ([]string, error) {
+	since := now.Add(-enrichWindow)
+	alerts, err := e.DB.Alert.Query().Where(alert.TsGT(since), alert.IntegrationIDNotNil(), alert.EventIDNotNil()).
+		Order(ent.Desc(alert.FieldTs)).Limit(externalPeerLimit).All(ctx)
+	if err != nil || len(alerts) == 0 {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, len(alerts))
+	for i, a := range alerts {
+		ids[i] = *a.EventID
+	}
+	events, err := e.DB.Event.Query().Where(event.IDIn(ids...), event.TsGT(since.Add(-24*time.Hour))).
+		Order(ent.Desc(event.FieldTs)).Select(event.FieldRaw).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, ev := range events {
+		out = append(out, endpointIPs(ev.Raw)...)
+		out = append(out, connector.ForwardedFor(ev.Raw)...)
 	}
 	return out, nil
 }
+
+// externalPeerLimit 每轮最多看多少条第三方连接器告警
+const externalPeerLimit = 500
 
 // alertPeers 最近一周告警里出现的地址，最近的在前：情报命中的地址取自规则 ID，其余取告警对应事件的两端。
 // 平台自己下发的指令触发的、第三方连接器提交的告警都不算（外部报多少地址都不能花掉情报额度）；只取最近 alertPeerLimit 条告警，公网与否由调用方筛

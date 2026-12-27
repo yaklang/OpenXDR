@@ -46,7 +46,7 @@ PostgreSQL：events（稳定 ID 主键幂等）→ 规则/情报/时序 → 告�
 | syslog | 归属到资产时用 `asset_id`，否则用主机名或来源 IP | `server/internal/syslog/server.go:250-253` |
 | ntopng/nProbe flow | 来源 + 接入组 + observer（无资产时） | `server/internal/ingest/flow.go:21-22` |
 | Suricata EVE | `suricata` 前缀 + 归属范围 | `server/internal/ingest/suricata.go:29-30` |
-| 通用连接器 | 归属到资产后用 `asset_id`；入队时用 `connector` 前缀 + 集成 ID + 源 IP（没有则设备，再没有用事件 ID）；不决定分片，连接器走独立通道 | `server/internal/ingest/connector.go:41-50` |
+| 通用连接器 | 归属到资产后用 `asset_id`；入队时用 `connector` 前缀 + 集成 ID + 源 IP（没有则设备，再没有用事件 ID）；不决定分片，连接器走独立通道 | `server/internal/ingest/connector.go:42-51` |
 
 ## 2. JetStream 队列配置与一致性
 
