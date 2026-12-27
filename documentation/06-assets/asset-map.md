@@ -118,7 +118,7 @@ ipinfo.Enricher(leader, 1m)
 
 ### 4.3 资产图谱视图
 
-`Group.Graph`（`server/internal/assetmap/view.go:206`）生成前端图：节点类型为 `asset` / `discovered` / `managed` / `internet`；同一对节点的连接合并为一条边，端口与进程去重，计数相加、`last_seen` 取最大。未纳管与别组节点按连接量保留前 300 个（`maxDiscovered`，`server/internal/assetmap/view.go:203`）。连公网的边附带 `Targets`：按地址列出连接量最多的 20 个公网目的（`maxTargets`，`server/internal/assetmap/view.go:304`），带背景信息与 AI 推断的用途/调查结论（`WithNotes`，`server/internal/assetmap/ipinfo.go:491`）。边上的 `Note` 先取发起方 `relation_notes`，再取反方向（`server/internal/assetmap/view.go:321`）。`LoadGroup`（`server/internal/assetmap/view.go:32`）只取最近 30 天内出现、且源资产/源 IP/目的 IP 触及本组资产的边；`LoadAll`（`server/internal/assetmap/view.go:38`）只给全局管理员，把全平台当一个组，跨组连接连成主机到主机。
+`Group.Graph`（`server/internal/assetmap/view.go:206`）生成前端图：节点类型为 `asset` / `discovered` / `managed` / `internet`；同一对节点的连接合并为一条边，端口与进程去重，计数相加、`last_seen` 取最大。未纳管与别组节点按连接量保留前 300 个（`maxDiscovered`，`server/internal/assetmap/view.go:203`）。连公网的边附带 `Targets`：按地址列出连接量最多的 20 个公网目的（`maxTargets`，`server/internal/assetmap/view.go:304`），带背景信息与 AI 推断的用途/调查结论（`WithNotes`，`server/internal/assetmap/ipinfo.go:528`）。边上的 `Note` 先取发起方 `relation_notes`，再取反方向（`server/internal/assetmap/view.go:321`）。`LoadGroup`（`server/internal/assetmap/view.go:32`）只取最近 30 天内出现、且源资产/源 IP/目的 IP 触及本组资产的边；`LoadAll`（`server/internal/assetmap/view.go:38`）只给全局管理员，把全平台当一个组，跨组连接连成主机到主机。
 
 ## 5. AI 标注
 
@@ -181,18 +181,18 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 ## 7. 公网地址背景信息
 
-`Enricher`（`server/internal/assetmap/ipinfo.go:55`）为公网目的地址补背景，缓存表 `ip_infos`（字段见 `server/internal/assetmap/ipinfo.go:467` 的 `PublicDest` 与 schema）。每轮（1 分钟）先取配置、刷新离线库，若 PTR 关、VT 无 key 且离线库未就绪则直接返回（`server/internal/assetmap/ipinfo.go:98`）。
+`Enricher`（`server/internal/assetmap/ipinfo.go:56`）为公网目的地址补背景，缓存表 `ip_infos`（字段见 `server/internal/assetmap/ipinfo.go:504` 的 `PublicDest` 与 schema）。每轮（1 分钟）先取配置、刷新离线库，若 PTR 关、VT 无 key 且离线库未就绪则直接返回（`server/internal/assetmap/ipinfo.go:99`）。
 
-- **候选地址**（`candidates`，`server/internal/assetmap/ipinfo.go:193`）：只补最近 7 天（`enrichWindow`）内还在连的公网地址，排除已纳管资产地址。顺序是先最近一周告警里出现的对端（`alertPeers`，`server/internal/assetmap/ipinfo.go:225`：最近 2000 条非指令触发、非连接器的告警，情报命中取 `intel:ip:` 规则 ID 中的地址，其余取告警事件的源/目的地址，最近的在前），再按 `asset_links` 最近一周连接量从多到少。
-- **PTR**：默认开启（`IPINFO_PTR=true`，`server/main.go:900`），每轮最多 20 个（`ptrPerRound`），单个超时 3 秒（`ptrTimeout`）；查无记录记为空，超时/DNS 出错等临时失败不落库，30 分钟后重试（退避只在内存，换节点或重启从头来）。实现见 `server/internal/assetmap/ipinfo.go:299`。
-- **VirusTotal**：配置 `VT_API_KEY` 才查（每轮取控制台/环境配置）；请求 `GET /api/v3/ip_addresses/{ip}?relationships=resolutions`（`server/internal/assetmap/ipinfo.go:326`），取 AS 归属、ASN、国家、判恶意/可疑引擎数、历史解析域名（最多 5 个）。按 `VT_PER_MINUTE`（默认 4）与 `VT_PER_DAY`（默认 500）限额，`vtBudget`（`server/internal/assetmap/ipinfo.go:288`）按 UTC 日重置；429 停到下一轮，401/403 停一小时；404 视为查过但没有信息。**配置后资产连过的、告警里出现的公网 IP 会发给 VirusTotal**。
-- **同步情报**：`syncIntel`（`server/internal/assetmap/ipinfo.go:390`）在 `VT_ALERT_MIN_ENGINES`（默认 3，`server/main.go:900`）大于 0 且 `malicious` 达到阈值时，写入 `intel`（`kind=ip`、`source=virustotal`、`severity=4`，到期 `TTL+24h`）；重查后不再达阈值则立即失效；人工或其他来源已有的同一地址不动。来源常量为 `virustotal`（`server/internal/assetmap/ipinfo.go:417`）。
-- **离线归属库**：见下一节，与 VT 同类字段分开存、各自按到期重查（`server/internal/assetmap/ipinfo.go:435`）。
-- **归属合并**：`publicDests`（`server/internal/assetmap/ipinfo.go:517`）里组织名、ASN、国家优先用 VirusTotal，缺的用离线库补；任一字段来自离线库就置 `IPDB=true`，控制台据此显示 DB-IP 署名链接。私网、保留与 CGNAT 地址不查离线库（`geoOf`，`server/internal/assetmap/ipinfo.go:420`）。
-- **用途与调查结论**：`WithNotes`（`server/internal/assetmap/ipinfo.go:491`）给明细填 `Purpose`（资产标注写在 `relation_notes` 的公网用途）与 `Note`（`egress_notes` 里的调查结论）；只在接口层填，不回灌给模型。
+- **候选地址**（`candidates`，`server/internal/assetmap/ipinfo.go:194`）：只补最近 7 天（`enrichWindow`）内还在连的公网地址，排除已纳管资产地址。顺序是先最近一周告警里出现的对端（`alertPeers`，`server/internal/assetmap/ipinfo.go:262`：最近 2000 条非指令触发、非连接器的告警，情报命中取 `intel:ip:` 规则 ID 中的地址，其余取告警事件的源/目的地址，最近的在前），再按 `asset_links` 最近一周连接量从多到少。最后是只有第三方连接器报过的地址（`externalPeers`，`server/internal/assetmap/ipinfo.go:233`：最近 500 条连接器告警的两端与代理转发前的来源），它们只查本地离线库，不做反向解析、不发给 VirusTotal。
+- **PTR**：默认开启（`IPINFO_PTR=true`，`server/main.go:900`），每轮最多 20 个（`ptrPerRound`），单个超时 3 秒（`ptrTimeout`）；查无记录记为空，超时/DNS 出错等临时失败不落库，30 分钟后重试（退避只在内存，换节点或重启从头来）。实现见 `server/internal/assetmap/ipinfo.go:336`。
+- **VirusTotal**：配置 `VT_API_KEY` 才查（每轮取控制台/环境配置）；请求 `GET /api/v3/ip_addresses/{ip}?relationships=resolutions`（`server/internal/assetmap/ipinfo.go:363`），取 AS 归属、ASN、国家、判恶意/可疑引擎数、历史解析域名（最多 5 个）。按 `VT_PER_MINUTE`（默认 4）与 `VT_PER_DAY`（默认 500）限额，`vtBudget`（`server/internal/assetmap/ipinfo.go:325`）按 UTC 日重置；429 停到下一轮，401/403 停一小时；404 视为查过但没有信息。**配置后资产连过的、告警里出现的公网 IP 会发给 VirusTotal**。
+- **同步情报**：`syncIntel`（`server/internal/assetmap/ipinfo.go:427`）在 `VT_ALERT_MIN_ENGINES`（默认 3，`server/main.go:900`）大于 0 且 `malicious` 达到阈值时，写入 `intel`（`kind=ip`、`source=virustotal`、`severity=4`，到期 `TTL+24h`）；重查后不再达阈值则立即失效；人工或其他来源已有的同一地址不动。来源常量为 `virustotal`（`server/internal/assetmap/ipinfo.go:454`）。
+- **离线归属库**：见下一节，与 VT 同类字段分开存、各自按到期重查（`server/internal/assetmap/ipinfo.go:472`）。
+- **归属合并**：`publicDests`（`server/internal/assetmap/ipinfo.go:554`）里组织名、ASN、国家优先用 VirusTotal，缺的用离线库补；任一字段来自离线库就置 `IPDB=true`，控制台据此显示 DB-IP 署名链接。私网、保留与 CGNAT 地址不查离线库（`geoOf`，`server/internal/assetmap/ipinfo.go:457`）。
+- **用途与调查结论**：`WithNotes`（`server/internal/assetmap/ipinfo.go:528`）给明细填 `Purpose`（资产标注写在 `relation_notes` 的公网用途）与 `Note`（`egress_notes` 里的调查结论）；只在接口层填，不回灌给模型。
 - **缓存 TTL**：`IPINFO_TTL_DAYS` 默认 7 天（`server/main.go:937`）；每个来源各用各的 `ptr_at` / `vt_at` / `ipdb_at` 判断过期。
 
-只读查询视图 `ip_infos` 对组开放：本组主机连过的公网地址、本组告警里 `intel:ip:` 命中的地址、本组告警对应事件的两端地址（`deploy/pi-query/group-views.sql:56`；自动开通的 DDL 见 `server/internal/queryrole/queryrole.go:210`）。字段与说明见 `deploy/pi-query/group-views.sql:156`，Copilot 的 `xdr sql` 视图说明在 `server/internal/agentchat/service.go:1042`。
+只读查询视图 `ip_infos` 对组开放：本组主机连过的公网地址、本组告警里 `intel:ip:` 命中的地址、本组告警对应事件的两端地址与代理转发前的来源（`deploy/pi-query/group-views.sql:56`；自动开通的 DDL 见 `server/internal/queryrole/queryrole.go:210`）。字段与说明见 `deploy/pi-query/group-views.sql:157`，Copilot 的 `xdr sql` 视图说明在 `server/internal/agentchat/service.go:1042`。
 
 ## 离线归属库
 
@@ -206,7 +206,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 | 加载 | `Refresh` 比较修改时间与大小，文件被替换后下一次刷新重新打开，不用重启；打不开时保留原库继续查；库缺失日志只说明一次；类型不符（metadata `database_type` 不含 `ASN`/`Country`）拒绝打开（`server/internal/ipdb/ipdb.go:109`、`server/internal/ipdb/ipdb.go:140`） |
 | 查询 | `Lookup` 取 `autonomous_system_number`、`autonomous_system_organization`、`country.iso_code`；解码失败按没有；只对公网地址查（`server/internal/ipdb/ipdb.go:74`） |
 | 物化字段 | `ip_infos.ipdb_asn / ipdb_org / ipdb_country / ipdb_at`，与 VirusTotal 的 `asn / as_owner / country / vt_at` 分开存、各自到期重查 |
-| 额度与缺失 | 每轮最多 1000 个地址（`ipdbPerRound`，`server/internal/assetmap/ipinfo.go:35`）；库缺失时字段留空；已加载的库文件被删除仍可用旧映射 |
+| 额度与缺失 | 每轮最多 1000 个地址（`ipdbPerRound`，`server/internal/assetmap/ipinfo.go:36`）；库缺失时字段留空；已加载的库文件被删除仍可用旧映射 |
 | 更新命令 | `openxdr-ipdb [-dir <目录>] [-month YYYY-MM]`（`server/cmd/ipdb/main.go:38`）；`-dir` 默认 `IPDB_DIR`；默认取当月，未发布退回上月（DB-IP 只保留最近两个月） |
 | 下载与校验 | 从 `https://download.db-ip.com/free` 下载 `dbip-{asn,country}-lite-YYYY-MM.mmdb.gz`（`server/cmd/ipdb/main.go:52`）；gzip 解压上限 512 MiB，`ipdb.Validate` 做结构校验、库类型校验并用 `8.8.8.8` 探测有记录（`server/internal/ipdb/ipdb.go:156`）；打印 sha256；两份都通过后原子改名替换，并写 `NOTICE` |
 | 离线环境 | 在能联网的机器上跑完，把两个 `.mmdb` 拷入目标目录（先拷临时名再改名） |
@@ -226,7 +226,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 优先级由 `sourceRank` 定义：`ai=1`、`investigation=2`、`human=3`（`server/internal/assetmap/services.go:31`）。`SetServiceNote`（`server/internal/assetmap/services.go:53`）在事务里 `FOR UPDATE` 锁资产行：资产上必须存在该监听，旧来源优先级更高时返回 `errLowerSource`；`Name` 为空表示清除，同样遵守优先级。`CleanNote`（`server/internal/assetmap/services.go:87`）截断名称 32 字、说明 300 字，风险只接受 `high / medium / low` 或空；`Risk` 覆盖按端口推测的风险档，进而影响风险分。
 
-调查入口在 `web/src/pages/AttackSurfacePage.tsx:265`：点「调查」关闭抽屉，用 `useHandoff`（`web/src/components/Handoff.tsx:26`）打开 Orchestrator Copilot 并填入可编辑草稿，提示词要求只读核查软件、服务单元与访问必要性、给出风险评估与建议，不修改配置或重启服务（`web/src/i18n.tsx:2312`）。调查会话里的命令照常受命令名单与审批约束，详见 [Orchestrator Copilot、会话与工具](../04-ai/copilot.md) 与 [命令执行闸门与审批](../04-ai/command-gate.md)。
+调查入口在 `web/src/pages/AttackSurfacePage.tsx:265`：点「调查」关闭抽屉，用 `useHandoff`（`web/src/components/Handoff.tsx:26`）打开 Orchestrator Copilot 并填入可编辑草稿，提示词要求只读核查软件、服务单元与访问必要性、给出风险评估与建议，不修改配置或重启服务（`web/src/i18n.tsx:2315`）。调查会话里的命令照常受命令名单与审批约束，详见 [Orchestrator Copilot、会话与工具](../04-ai/copilot.md) 与 [命令执行闸门与审批](../04-ai/command-gate.md)。
 
 **公网外联调查结论**同构地存在 `assets.egress_notes`，键为公网地址（`server/internal/assetmap/egress.go:21`）：`egress` 工具（`server/internal/agentchat/egress.go:29`）以 `investigation` 来源写入；`SetEgressNote`（`server/internal/assetmap/egress.go:31`）只收这台主机最近 30 天确实连过的公网地址，对不上时返回最近连过的最多 10 个公网地址（`server/internal/assetmap/egress.go:71`）；优先级与服务说明相同。当前 HTTP API 未见写入 `egress_notes` 的人工端点，人工可通过资产标注的 `relation_notes` 给用途（未发现独立人工 API，按当前代码记录）。
 

@@ -112,6 +112,18 @@
       "items": {
         "type": "object",
         "properties": {
+          "http_request": {
+            "type": "object",
+            "properties": {
+              "x_forwarded_for": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {"type": "string", "anyOf": [{"format": "ipv4"}, {"format": "ipv6"}]},
+                "description": "Who a reverse proxy says sent the request, when src_endpoint is the proxy. A lead only: never used for attribution or automatic response."
+              }
+            }
+          },
           "src_endpoint": {
             "type": "object",
             "properties": {

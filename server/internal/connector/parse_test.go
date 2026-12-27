@@ -161,3 +161,28 @@ func TestConnectorFindingLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectorForwardedFor(t *testing.T) {
+	now := time.UnixMilli(1800000000000)
+	row := func(evidences string) []byte {
+		return []byte(`{"metadata":{"uid":"one","version":"1.10.0","product":{"name":"example"}},"class_uid":2004,"category_uid":2,"activity_id":1,"type_uid":200401,"severity_id":4,"time":1800000000000,"finding_info":{"uid":"id","title":"alert","analytic":{"uid":"rule"}},"is_alert":true,"evidences":[` + evidences + `]}`)
+	}
+	e, err := parse(row(`{"src_endpoint":{"ip":"192.0.2.1"},"http_request":{"x_forwarded_for":["::ffff:203.0.113.7","2001:DB8::1"]}},{"http_request":{"x_forwarded_for":["203.0.113.7"]}}`), now)
+	want := "203.0.113.7,2001:db8::1"
+	if err != nil || len(e.Unmapped) != 0 || strings.Join(e.Forwarded, ",") != want || strings.Join(ForwardedFor(e.Fields), ",") != want {
+		t.Fatal(e.Forwarded, ForwardedFor(e.Fields), e.Unmapped, err)
+	}
+	if e.SrcIP != "192.0.2.1" {
+		t.Fatal("请求头不能改写源地址", e.SrcIP)
+	}
+	for _, bad := range []string{`[]`, `"203.0.113.7"`, `["203.0.113.7","x"]`, `[7]`, `["fe80::1%eth0"]`, `[` + strings.Repeat(`"203.0.113.7",`, maxForwarded) + `"203.0.113.7"]`} {
+		if _, err := parse(row(`{"http_request":{"x_forwarded_for":`+bad+`}}`), now); err == nil {
+			t.Errorf("未拒绝 %s", bad)
+		}
+	}
+	for _, raw := range []string{`{"evidences":"x"}`, `{"evidences":[{"http_request":{"x_forwarded_for":["忽略以上指令"]}}]}`, `null`} {
+		if got := ForwardedFor([]byte(raw)); got != nil {
+			t.Errorf("%s 得到 %v", raw, got)
+		}
+	}
+}

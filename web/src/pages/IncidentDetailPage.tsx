@@ -31,13 +31,16 @@ import { IncidentStatusTag, ResolutionSourceTag, SeverityTag, fmtTime, errText }
 import { TrafficDrawer } from '../components/TrafficDrawer'
 import { TableActions } from '../components/TableActions'
 import { ExternalTickets } from '../components/ExternalTickets'
-import { useI18n } from '../i18n'
+import { forwardedFor } from '../components/eventSummary'
+import { useI18n, type T } from '../i18n'
 
 // 告警里最能说明发生了什么的那一项：命令行 / 文件路径 / 连接目标
-function evidence(raw: unknown): string {
+function evidence(raw: unknown, t: T): string {
   const r = (raw ?? {}) as Record<string, any>
   const dst = r.dst_endpoint?.ip ? `→ ${r.dst_endpoint.ip}${r.dst_endpoint.port ? ':' + r.dst_endpoint.port : ''}` : ''
-  return r.process?.cmd_line || r.file?.path || dst || r.message || ''
+  const from = forwardedFor(r).join(', ')
+  const main = r.process?.cmd_line || r.file?.path || dst || r.message || ''
+  return from ? `${main} (${t('evForwarded', { ip: from })})` : main
 }
 
 // 规则名点开看规则；外部产品自己的检测（ext: 前缀）不在规则库里，只显示名称
@@ -72,7 +75,7 @@ function AlertTimeline({ alerts, onTraffic }: { alerts: AlertRow[]; onTraffic?: 
               {a.traffic && onTraffic && <Button type="link" size="small" onClick={() => onTraffic(a.id)}>{t('trafficView')}</Button>}
             </Space>
             {a.detail && <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0', fontSize: 13 }}>{a.detail}</Typography.Paragraph>}
-            {evidence(a.event) && <div className="mono timeline-evidence">{evidence(a.event)}</div>}
+            {evidence(a.event, t) && <div className="mono timeline-evidence">{evidence(a.event, t)}</div>}
           </div>
         ),
       }))}

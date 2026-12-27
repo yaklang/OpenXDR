@@ -72,7 +72,7 @@
 | `server/main.go:918` | `startAssetMap` 装配 `assetmap.Engine`（`server/main.go:929`）与 `assetmap.Enricher`（`server/main.go:942`） |
 | `server/internal/assetmap/engine.go:57` | 图谱主循环 `Engine.Run`；重建 `server/internal/assetmap/rebuild.go:27` |
 | `server/internal/assetmap/surface.go:86`、`server/internal/assetmap/surface.go:95` | 风险分 `Score` 与暴露面 `Group.Surface` |
-| `server/internal/assetmap/ipinfo.go:55`、`server/internal/assetmap/ipinfo.go:82` | 公网地址背景 `Enricher` 与 `Run` |
+| `server/internal/assetmap/ipinfo.go:56`、`server/internal/assetmap/ipinfo.go:83` | 公网地址背景 `Enricher` 与 `Run` |
 | `server/internal/graphqueue/queue.go:15`、`server/internal/graphqueue/queue.go:22` | 模式键 `assetmap.delivery` 与待办表 `assetmap_queue` |
 | `server/internal/identity/graph.go:21`、`server/internal/identity/graph.go:43` | 身份图循环 `RunGraph` 与单轮 `SyncGraph` |
 | `server/internal/identity/directory/config.go:46`、`server/internal/identity/directory/sync.go:28`、`server/internal/identity/directory/worker.go:23`、`server/internal/identity/directory/maintenance.go:39` | 目录配置 `LoadConfig`、单来源同步 `SyncOnce`、调度 `RunWorker` 与清理 `RunMaintenance` |

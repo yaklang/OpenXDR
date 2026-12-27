@@ -257,7 +257,7 @@ AD/LDAP 使用 `kind:"ad"` 或 `"ldap"`、`url`、`baseDN`、`bindUserEnv`、`bi
 - 身份列表 `web/src/pages/IdentitiesPage.tsx`（路由 `/identities`，`web/src/App.tsx:105`）：按当前组、可搜索、按类型过滤、翻页、系统账号开关（`web/src/pages/IdentitiesPage.tsx:41-46`）。
 - 身份详情 `web/src/pages/IdentityDetailPage.tsx`（`/identities/:id`，`web/src/App.tsx:106`）：链接账号与依据、证据、登录统计、人工链接撤销；合并候选确认/拒绝/撤销拒绝；撤销历史（`web/src/pages/IdentityDetailPage.tsx:31-152`）。
 - 资产详情：`IdentityObservations` 标签（`web/src/pages/AssetDetailPage.tsx:620`）与 `LocalAccounts` 标签（`web/src/pages/AssetDetailPage.tsx:619`）；后者顶部 `AssetIdentityAccounts`（`web/src/components/LocalAccounts.tsx:33`、`web/src/components/AssetIdentityAccounts.tsx:17`）列出账号与近期登录、跳转身份、未关联登录与待处理数。
-- AI 只读视图：`queryrole` 在组 schema 建 `identity_accounts`、`identities`、`identity_links`、`identity_linux_logins` 四个 `security_barrier` 视图（`server/internal/queryrole/queryrole.go:260-279`；手工版 `deploy/pi-query/group-views.sql:115-138`），账号与资产须仍在组内；`identity_linux_logins` 按账号键左连 `identity_accounts`（`server/internal/queryrole/queryrole.go:277-278`）。
+- AI 只读视图：`queryrole` 在组 schema 建 `identity_accounts`、`identities`、`identity_links`、`identity_linux_logins` 四个 `security_barrier` 视图（`server/internal/queryrole/queryrole.go:261-280`；手工版 `deploy/pi-query/group-views.sql:116-139`），账号与资产须仍在组内；`identity_linux_logins` 按账号键左连 `identity_accounts`（`server/internal/queryrole/queryrole.go:278-279`）。
 
 ## 6. Authentik SSO 登录事件与账号停用
 

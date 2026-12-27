@@ -1,7 +1,7 @@
 import { Descriptions, Tag, Typography } from 'antd'
 import type { ReactNode } from 'react'
 import { useI18n } from '../i18n'
-import { RCODE, containerLabel, fmtDuration, isInbound, protocolOf, rcodeOf } from './eventSummary'
+import { RCODE, containerLabel, fmtDuration, forwardedFor, isInbound, protocolOf, rcodeOf } from './eventSummary'
 
 type Raw = Record<string, any>
 
@@ -48,6 +48,12 @@ export function EventFacts({ classUid, raw, username }: { classUid: number; raw:
   if (classUid === 1007 && r.activity_id === 2 && typeof r.duration_ms === 'number') {
     const duration = fmtDuration(r.duration_ms)
     add('exit', t('factExit'), p.exit_code != null ? t('factExitValue', { code: p.exit_code, duration }) : t('factExitUnknown', { duration }))
+  }
+
+  if (classUid === 2004) {
+    if (r.src_endpoint || r.dst_endpoint) add('conn', t('factConnection'), <span className="mono">{endpoint(r.src_endpoint) || '?'} → {endpoint(r.dst_endpoint) || '?'}</span>)
+    const from = forwardedFor(r)
+    add('forwarded', t('factForwarded'), from.length > 0 && <>{mono(from.join(', '))}<Typography.Text type="secondary"> · {t('factForwardedHint')}</Typography.Text></>)
   }
 
   if (classUid === 4001 && (r.src_endpoint || r.dst_endpoint)) {

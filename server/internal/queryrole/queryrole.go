@@ -213,7 +213,8 @@ func ddl(group uuid.UUID, password string, fresh bool) []string {
   FROM public.ip_infos WHERE ip IN (SELECT dst_ip FROM public.asset_links
     WHERE src_asset_id IN (SELECT id FROM public.assets WHERE group_id = ` + gid + `))
   OR ip IN (SELECT substring(rule_id from 10) FROM public.alerts WHERE rule_id LIKE 'intel:ip:%' AND ` + alertInGroup + `)
-  OR ip IN (SELECT unnest(ARRAY[e.raw->'src_endpoint'->>'ip', e.raw->'dst_endpoint'->>'ip'])
+  OR ip IN (SELECT unnest(ARRAY[e.raw->'src_endpoint'->>'ip', e.raw->'dst_endpoint'->>'ip']
+      || ARRAY(SELECT x #>> '{}' FROM jsonb_path_query(e.raw, '$.evidences[*].http_request.x_forwarded_for[*]') x))
     FROM public.alerts a JOIN public.events e ON e.id = a.event_id AND e.ts = a.ts AND ` + sameOwner + ` WHERE ` + aInGroup + `)`,
 		// 全平台已纳管主机的地址，只说是不是本组的，不给主机名与组名：AI 看不到别组资产，
 		// 会把别组纳管的主机报成「未纳管」；只透露「已纳管」，组隔离基本不破

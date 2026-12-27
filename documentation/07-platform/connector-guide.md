@@ -117,9 +117,15 @@ The schemas are authoritative. This is the part that needs explaining.
 | `finding_info.title` | Required for alerts. The server trims the title and replaces runs of whitespace and control characters, including line breaks, with one space. Include visible text |
 | `finding_info.analytic.uid` | Required for alerts. Use a stable rule identifier without control characters. The alert's rule ID is `ext:<integration ID>:<analytic uid>` |
 | `device` | The affected host, if you know it. Not the sensor that saw the traffic. `hostname` must equal the asset's hostname |
-| `evidences[]` | Up to 32 entries with `src_endpoint`, `dst_endpoint`, `connection_info`, `process`, `container`, `file`, `user`. The endpoints are read from the first entry that has any. All of it is optional |
+| `evidences[]` | Up to 32 entries with `src_endpoint`, `dst_endpoint`, `connection_info`, `process`, `container`, `file`, `user`, `http_request`. The endpoints are read from the first entry that has any. All of it is optional |
 
 Put process, container, file and user inside `evidences[]`. At the top level they are treated as unknown fields.
+
+If `src_endpoint` is a reverse proxy, put the client it names in `evidences[].http_request.x_forwarded_for`, an array
+of 1 to 16 IP addresses. An empty array or anything that is not an address rejects the line. Alerts from different
+clients are kept apart, and triage and the console show the address as a claim that has not been verified. It is never
+used to find the asset, to correlate, to match threat intelligence or to respond. Send it only when the proxy sets the
+header itself: a header that clients can write lets an attacker name anyone.
 
 ### 4001 and 4003
 

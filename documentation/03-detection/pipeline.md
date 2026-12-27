@@ -64,7 +64,7 @@
 | Suricata EVE（HTTP） | `suricata` | `2004` | `suricata`、group、observer、raw | `suricata\|<group>\|<observer>\|<attacker>`，归属后改资产 ID | 消费时按组内 IP 唯一匹配，±5 分钟闸门 | `server/internal/ingest/suricata.go:19` |
 | AV 扫描结论（HTTP） | `av` | `2004` | `av`、group、observer、`CanonicalID`（eventId 或字段确定性拼出） | `av\|<group>\|<observer>\|<AssetKey>`，归属后改资产 ID | 消费时组内主机名优先、IP 其次，恰好一台才归属 | `server/internal/av/eve.go:239`、`server/internal/ingest/av.go:18` |
 | flowinput（ntopng/nProbe） | `ntopng` / `nprobe` | `4001` | source、group、observer、raw | `source\|group\|observer`，归属后改资产 ID | 消费时 `flowAsset` 再核对 | `server/internal/ingest/flow.go:12` |
-| 通用连接器（HTTP） | `connector` | `2004` / `4001` / `4003` | `connector`、集成 ID、`metadata.uid`、时间、原始行摘要 | `connector\|<集成 ID>\|<源 IP、设备或事件 ID>`，归属后改资产 ID | 消费时在授权组内按设备、源、目的依次匹配，迟到超过 10 分钟不归属 | `server/internal/ingest/connector.go:36` |
+| 通用连接器（HTTP） | `connector` | `2004` / `4001` / `4003` | `connector`、集成 ID、`metadata.uid`、时间、原始行摘要 | `connector\|<集成 ID>\|<源 IP、设备或事件 ID>`，归属后改资产 ID | 消费时在授权组内按设备、源、目的依次匹配，迟到超过 10 分钟不归属 | `server/internal/ingest/connector.go:37` |
 | Authentik 登录 | `authentik` | `3002` | `authentik`、事件 PK | 资产 ID | 挂到 `AUTHENTIK_ASSET` 主机 | `server/internal/authentik/events.go:228` |
 
 ### agent：`grpcsvc` → 发布
@@ -109,8 +109,8 @@
 ### 通用连接器事件
 
 - 入口 `POST /api/integration/v1/events`（`events:write`、恰好授权一个组），默认关闭，由 `CONNECTOR_INGEST_ENABLED` 开启（`server/internal/integration/events.go:169-256`）。先查连接器通道积压（超过 1000 条消息或近 60 秒无成功采样回 429 `backpressure`）。读完正文、解析前扣 `max(行数, ceil(字节数/2048))`，最多 512，无效批次也扣（`server/internal/integration/events.go:183-231`）。
-- 接入节点只解析、投影和发布；消费端 `prepareEvents` 按来源分发，连接器走 `connectorHit`（`server/internal/ingest/processor.go:203-222`、`server/internal/ingest/connector.go:55-94`）。
-- 迟到重传不依赖 `EVENT_ARCHIVE_DEDUP`：事件时间落在归档边界内时直接查归档定位，已归档的不再落库、不再产出告警。仅 `ErrLocatorIncomplete` 记日志和指标后放行，其他定位错误回滚重试（`server/internal/ingest/processor.go:204-213`、`server/internal/ingest/connector.go:130-141`）。
+- 接入节点只解析、投影和发布；消费端 `prepareEvents` 按来源分发，连接器走 `connectorHit`（`server/internal/ingest/processor.go:203-222`、`server/internal/ingest/connector.go:56-99`）。
+- 迟到重传不依赖 `EVENT_ARCHIVE_DEDUP`：事件时间落在归档边界内时直接查归档定位，已归档的不再落库、不再产出告警。仅 `ErrLocatorIncomplete` 记日志和指标后放行，其他定位错误回滚重试（`server/internal/ingest/processor.go:204-213`、`server/internal/ingest/connector.go:135-146`）。
 - 事件模型见 [事件模型](../01-overview/events.md#通用连接器事件200440014003)，对接方法见 [编写连接器](../07-platform/connector-guide.md)。
 
 ### Authentik 登录事件
@@ -158,7 +158,7 @@
 - 未配置时序规则时直接调用 `p.Rules.Evaluate`（`server/internal/ingest/processor.go:313-315`）。
 - 情报：`intel.Detections(baseHits, iocs)` 把 Sigma 命中（`Hit{RuleID, Severity}`）与情报命中合并为有序命中序列（`server/internal/ingest/processor.go:332-337`、`server/internal/intel/store.go:27-38`）。情报命中的规则 ID 为 `intel:<kind>:<value>`（kind 为 `ip` / `domain` / `hash` / `fuzzy`）（`server/internal/intel/store.go:216`）；`sigma.TitleOf` 对无规则文件的情报 ID 生成可读标题（`server/internal/sigma/engine.go:798-816`）。 落在情报白名单（IP 网段、域名及其子域、精确哈希或 TLSH 模糊哈希，`server/internal/intel/store.go:317`）里的值撞上情报不出命中，只累加白名单条目的计数，见 [部署与使用手册](../deployment.md#33-内置-ioc-与订阅源)。
 - Suricata 与连接器派生的 `external *intel.Hit` 直接追加到命中序列（`server/internal/ingest/processor.go:338-340`）。
-- 连接器事件只做单事件检测。情报命中按级别降序、规则 ID 升序取前 8，提交后记录超限日志，按省略的命中数累计 `openxdr_pipeline_failures_total{stage="connector_intel_truncated"}`（`server/internal/ingest/processor.go:182-193`、`server/internal/ingest/connector.go:20-28`）。求值前删掉 `unmapped`（`server/internal/ingest/processor.go:302`），不写时序候选（`server/internal/ingest/processor.go:317-327`），不认平台指令与已知自动化标记（`server/internal/ingest/processor.go:341-353`），也不进爆破得手与横向喷洒（`server/internal/ingest/processor.go:375-377`）。
+- 连接器事件只做单事件检测。情报命中按级别降序、规则 ID 升序取前 8，提交后记录超限日志，按省略的命中数累计 `openxdr_pipeline_failures_total{stage="connector_intel_truncated"}`（`server/internal/ingest/processor.go:182-193`、`server/internal/ingest/connector.go:21-29`）。求值前删掉 `unmapped`（`server/internal/ingest/processor.go:302`），不写时序候选（`server/internal/ingest/processor.go:317-327`），不认平台指令与已知自动化标记（`server/internal/ingest/processor.go:341-353`），也不进爆破得手与横向喷洒（`server/internal/ingest/processor.go:375-377`）。
 - 自定义规则：`startCustomRules` 构造 `sigma.Overlay{Base: base}` 与 `customrule.Loader`，读库失败先只用规则目录，按 `RULES_RELOAD_SECONDS` 周期热加载（`server/main.go:984-993`）。详见 [Sigma 规则引擎](sigma.md)。
 
 ### 合成检测与时序告警

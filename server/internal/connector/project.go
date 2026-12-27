@@ -135,6 +135,12 @@ func (e *Event) finding(m map[string]any) error {
 	evidence, _ := m["evidences"].([]any)
 	for _, item := range evidence {
 		e.ContainerUID = cmp.Or(e.ContainerUID, str(object(object(item)["container"])["uid"]))
+		ips, _ := object(object(item)["http_request"])["x_forwarded_for"].([]any)
+		for _, ip := range ips {
+			if !slices.Contains(e.Forwarded, str(ip)) {
+				e.Forwarded = append(e.Forwarded, str(ip))
+			}
+		}
 	}
 	for _, item := range evidence {
 		ev := object(item)
@@ -265,6 +271,18 @@ func scalar(m map[string]any, k, typ string) error {
 			return invalid(k)
 		}
 		m[k] = ip.Unmap().String()
+	case "ips":
+		items, _ := v.([]any)
+		if len(items) == 0 || len(items) > maxForwarded {
+			return invalid(k)
+		}
+		for i, item := range items {
+			ip, err := netip.ParseAddr(str(item))
+			if err != nil || ip.Zone() != "" {
+				return invalid(k)
+			}
+			items[i] = ip.Unmap().String()
+		}
 	default:
 		if strings.TrimSpace(str(v)) == "" || typ == "uid" && len(str(v)) > 256 {
 			return invalid(k)

@@ -35,6 +35,7 @@ var classes = map[int]fields{
 			"process":   process,
 			"container": fields{"name": "string", "uid": "string", "runtime": "string", "image": fields{"name": "string", "uid": "string", "tag": "string"}},
 			"file":      file, "user": user,
+			"http_request": fields{"x_forwarded_for": "ips"},
 		},
 	},
 	ClassNetworkActivity: {

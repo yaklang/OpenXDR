@@ -3,9 +3,12 @@
 package assetmap
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +17,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"openxdr/server/ent/ipinfo"
+	"openxdr/server/internal/ipdb"
 	"openxdr/server/internal/testdb"
 )
 
@@ -66,5 +71,27 @@ func TestConnectorTrafficStaysInItsGroup(t *testing.T) {
 	}
 	if len(asked) != 1 || asked[0] != "/api/v3/ip_addresses/203.0.113.20" {
 		t.Errorf("只应查第一方看到的对端：%v", asked)
+	}
+
+	// 有离线库时，外部报的两端与转发来源也有归属，但仍不发给 VirusTotal、不做反向解析
+	fwd := client.Event.Create().SetTs(now).SetClassUID(2004).SetSource("connector").SetAssetID(web.ID).
+		SetRaw(json.RawMessage(`{"src_endpoint":{"ip":"10.0.0.9"},"evidences":[{"http_request":{"x_forwarded_for":["203.0.113.11","10.0.0.2"]}}]}`)).SaveX(ctx).ID
+	client.Alert.Create().SetTs(now).SetRuleID("ext:x:y").SetSeverity(4).SetAssetID(web.ID).SetEventID(fwd).SetIntegrationID(uuid.New()).ExecX(ctx)
+	ipdbDB := &ipdb.DB{Dir: "../ipdb/testdata"}
+	defer ipdbDB.Close()
+	asked = nil
+	enricher.IPDB, enricher.PTR = ipdbDB, true
+	enricher.Resolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("offline") }}
+	if err := enricher.round(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, ip := range []string{"203.0.113.10", "203.0.113.11"} {
+		if r, err := client.IPInfo.Query().Where(ipinfo.IP(ip)).Only(ctx); err != nil || r.IpdbOrg == "" || r.VtAt != nil || r.PtrAt != nil {
+			t.Errorf("%s 只该有离线归属：%+v %v", ip, r, err)
+		}
+	}
+	_, first := enricher.ptrRetry["203.0.113.20"]
+	if len(asked) != 0 || !first || len(enricher.ptrRetry) != 1 {
+		t.Errorf("外部报的地址不该发出去查：%v %v", asked, enricher.ptrRetry)
 	}
 }

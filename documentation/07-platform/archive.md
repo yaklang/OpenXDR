@@ -160,7 +160,7 @@ Query(ctx context.Context, db *sql.DB, f Filter) ([]Event, Coverage, error)
 ### 7.3 调查入口的冷层口径（阶段 P5）
 
 - **related / explain（`/api/events/{id}/related|explain`）**：`loadEventHotOrCold` 先查热表，查不到按 id 经 `Locate` 读冷事件（`server/internal/api/eventai.go:205`、:223），**只读**——不自动物化、不自动 pin；权限同 `/api/events`，越权与不存在同报 `404`；`ErrNoSchema` / `ErrLocatorIncomplete` 时 `404` 并在响应体说明「冷层状态未知」，块损坏如实 `500`。响应 `archive.target_from_archive`（目标是否来自冷层）与 `archive.candidates_hot_only=true`（关联候选恒只查热表，`server/internal/eventai/eventai.go:173`）；发给模型的输入固定追加 `CandidatesHotOnlyNote`（`server/internal/eventai/eventai.go:177`）；解读缓存键带覆盖契约版本 `cov1`（`server/internal/api/eventai.go:118`）。
-- **Pi 的 SQL query 工具**：每次结果带静态范围声明 `coverage{tables:["events","alert_events"], hot_only:true, note}`（`server/internal/agentchat/query.go:147`）；queryrole 的组视图同样只覆盖热表（`server/internal/queryrole/queryrole.go:227`、:236）。
+- **Pi 的 SQL query 工具**：每次结果带静态范围声明 `coverage{tables:["events","alert_events"], hot_only:true, note}`（`server/internal/agentchat/query.go:147`）；queryrole 的组视图同样只覆盖热表（`server/internal/queryrole/queryrole.go:228`、:236）。
 - **triage 调查工具**：`query_events` 等工具的 `coverage` 文本明示只覆盖热表与保留范围（`server/internal/triage/tools.go:225`、`server/internal/triage/eventcontext.go:88`、`server/internal/triage/eventraw.go:58`）。
 - **前端**：事件页零结果且 `coverage.reason` 非空时展示 warning 级提示（关键词缺口附恢复指引），有结果但覆盖不完整时展示 info 级提示（`web/src/pages/EventsPage.tsx:158`）；AI 抽屉显示目标冷层来源与候选边界（`web/src/components/EventAIDrawer.tsx:138`）。
 
@@ -352,7 +352,7 @@ PostgreSQL DDL 事务性保证任何一步失败都整体回滚；终检把并�
 
 `swap` 把行移出热表后，`INSERT ... ON CONFLICT DO NOTHING` 看不到它们：迟到或重传的老事件会被当成新事件重新入库、重新检测。第一方通过 `EVENT_ARCHIVE_DEDUP=1` 开启冷层判重（`server/main.go:1133`；`Processor.Archive` 默认 `nil`，`server/internal/ingest/processor.go:48`）。
 
-连接器独立于此开关，事务内按归档边界查询 `LocateTx`。命中冷层时跳过，`ErrLocatorIncomplete` 记警告并累计 `openxdr_archive_dedup_failopen_total{stage="lookup"}` 后照常入库，其他错误回滚重试（`server/internal/ingest/processor.go:204-215`、`server/internal/ingest/connector.go:130-141`）。
+连接器独立于此开关，事务内按归档边界查询 `LocateTx`。命中冷层时跳过，`ErrLocatorIncomplete` 记警告并累计 `openxdr_archive_dedup_failopen_total{stage="lookup"}` 后照常入库，其他错误回滚重试（`server/internal/ingest/processor.go:204-215`、`server/internal/ingest/connector.go:135-146`）。
 
 第一方判重遵循以下规则。
 

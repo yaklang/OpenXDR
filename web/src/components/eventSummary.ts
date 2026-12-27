@@ -19,6 +19,9 @@ const endpoint = (e: Raw | undefined) => (e?.ip ? (e.port ? `${e.ip}:${e.port}` 
 
 // 容器或虚拟机：有名字用名字，没有用 运行时 + ID
 export const containerLabel = (c: Raw | undefined) => (c?.uid ? c.name || `${c.runtime} ${c.uid}` : undefined)
+// 代理请求头所报的来源：两端地址只到反向代理时，靠它看是谁发的请求
+export const forwardedFor = (r: Raw): string[] =>
+  [...new Set((Array.isArray(r.evidences) ? r.evidences : []).flatMap((e: Raw) => e?.http_request?.x_forwarded_for ?? []))].filter((ip): ip is string => typeof ip === 'string')
 const inContainer = (r: Raw) => {
   const label = containerLabel(r.container)
   return label ? `[${label}]` : undefined
@@ -107,7 +110,8 @@ export function eventSummary(classUid: number, raw: unknown, t: T, withAction = 
       const src = endpoint(r.src_endpoint)
       const dst = endpoint(r.dst_endpoint)
       const target = src && dst ? `${src} → ${dst}` : src || dst || r.device?.hostname || r.device?.ip
-      return join(product ? `[${product}]` : undefined, title, target)
+      const from = forwardedFor(r).join(', ')
+      return join(product ? `[${product}]` : undefined, title, target, from && `(${t('evForwarded', { ip: from })})`)
     }
     case 4001: {
       const host = r.tls?.sni || r.http_request?.hostname || r.dst_endpoint?.hostname
