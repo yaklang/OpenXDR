@@ -101,7 +101,7 @@ agent 侧统一在 `process_event` 组装（`agent/src/collector/mod.rs:887`）�
 { "activity_id": 1, "file": { "path": "/etc/cron.d/evil", "sha256": "<64 位小写十六进制>", "tlsh": "<70 位大写/小写十六进制，可带 T1>" } }
 ```
 
-- **文件哈希**：Create(1) / Update(3) 时 agent 给 `file` 附 `sha256` 与 `tlsh`（同一次读取，≤32 MiB；TLSH 对 <50 字节或低熵文件可能缺省）；Delete(4) 时文件可能已不在，不带哈希。Linux inotify / fanotify 与 Windows RDCW 都经 `send_file_event`（`agent/src/collector/hash.rs:88`）在单独线程里补哈希，排队过多时事件照发、不带哈希。服务端情报收集器按字段名 `file.tlsh` 参与 TLSH 模糊碰撞（`server/internal/intel/store.go:421`）。
+- **文件哈希**：Create(1) / Update(3) 时 agent 给 `file` 附 `sha256` 与 `tlsh`（同一次读取，≤32 MiB；TLSH 对 <50 字节或低熵文件可能缺省）；Delete(4) 时文件可能已不在，不带哈希。Linux inotify / fanotify 与 Windows RDCW 都经 `send_file_event`（`agent/src/collector/hash.rs:88`）在单独线程里补哈希，排队过多时事件照发、不带哈希。服务端情报收集器按字段名 `file.tlsh` 参与 TLSH 模糊碰撞（`server/internal/intel/store.go:427`）。
 
 - **进程上下文取决于采集路径**：Linux fanotify 路径带 `process.pid/name/file.path`、`username`、`process_guid`、`parent_process_guid`，并在可用时带 `login_session`（`agent/src/collector/fswatch.rs:1486-1536`）；inotify 路径（`agent/src/collector/fswatch.rs:1475-1483`）、Windows RDCW（`agent/src/collector/fswatch_win.rs:305-322`）、persistwatch 文件事件（`agent/src/collector/persistwatch.rs:972-980`）只有路径与动作，无进程上下文。
 - **计划任务文件事件**另带 `task.actions`（任务 XML 动作，一行一个，Exec 为「命令 参数」、ComHandler 为 `com:{CLSID}`；删除事件为旧动作，任务文件读不到时省略），修改且动作变化时带 `task.prev_actions`（`agent/src/collector/persistwatch.rs:950-970,725`）。

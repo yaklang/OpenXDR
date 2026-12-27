@@ -127,33 +127,10 @@ func (s *Store) Reload(ctx context.Context) {
 		slog.Error("加载威胁情报失败", "err", err)
 		return
 	}
-	allows, err := s.db.IntelAllow.Query().All(ctx)
+	allow, err := loadAllows(ctx, s.db)
 	if err != nil {
 		slog.Error("加载情报白名单失败", "err", err)
 		return
-	}
-	var nets []allowNet
-	domains := map[string]entry{}
-	hashes := map[string]entry{}
-	var fuzzyAllows []fuzzyAllow
-	for _, a := range allows {
-		e := entry{id: a.ID, expires: a.ExpiresAt}
-		switch a.Kind {
-		case intelallow.KindDomain:
-			domains[a.Value] = e
-		case intelallow.KindHash:
-			hashes[strings.ToLower(a.Value)] = e
-		case intelallow.KindFuzzy:
-			if h, err := tlsh.ParseStringToTlsh(a.Value); err == nil {
-				fuzzyAllows = append(fuzzyAllows, fuzzyAllow{h, e})
-			} else {
-				slog.Warn("忽略无法解析的模糊哈希白名单", "id", a.ID, "err", err)
-			}
-		default:
-			if p, err := netip.ParsePrefix(a.Value); err == nil {
-				nets = append(nets, allowNet{p, e})
-			}
-		}
 	}
 	index := make(map[string]entry, len(rows))
 	var fuzzies []fuzzyEntry
@@ -174,9 +151,38 @@ func (s *Store) Reload(ctx context.Context) {
 	}
 	s.mu.Lock()
 	s.byKey = index
-	s.allowNets, s.allowDomains, s.allowHashes, s.allowFuzzy = nets, domains, hashes, fuzzyAllows
+	s.allowNets, s.allowDomains, s.allowHashes, s.allowFuzzy = allow.allowNets, allow.allowDomains, allow.allowHashes, allow.allowFuzzy
 	s.fuzzy = fuzzies
 	s.mu.Unlock()
+}
+
+// loadAllows 读情报白名单，返回只带白名单索引的 Store。
+func loadAllows(ctx context.Context, db *ent.Client) (*Store, error) {
+	rows, err := db.IntelAllow.Query().All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{allowDomains: map[string]entry{}, allowHashes: map[string]entry{}}
+	for _, a := range rows {
+		e := entry{id: a.ID, expires: a.ExpiresAt}
+		switch a.Kind {
+		case intelallow.KindDomain:
+			s.allowDomains[a.Value] = e
+		case intelallow.KindHash:
+			s.allowHashes[strings.ToLower(a.Value)] = e
+		case intelallow.KindFuzzy:
+			if h, err := tlsh.ParseStringToTlsh(a.Value); err == nil {
+				s.allowFuzzy = append(s.allowFuzzy, fuzzyAllow{h, e})
+			} else {
+				slog.Warn("忽略无法解析的模糊哈希白名单", "id", a.ID, "err", err)
+			}
+		default:
+			if p, err := netip.ParsePrefix(a.Value); err == nil {
+				s.allowNets = append(s.allowNets, allowNet{p, e})
+			}
+		}
+	}
+	return s, nil
 }
 
 // Match 把事件体里的候选值与情报库碰撞。同一事件里重复出现的值只算一次命中。

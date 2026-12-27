@@ -1,0 +1,9 @@
+type,value,source,confidence,tags,expires
+cidr,198.51.100.0/24,openxdr:blocked,,,2099-01-02T03:04:05Z
+domain,c2.example,openxdr:manual,,severity:3,
+ip,2001:db8::7,openxdr:manual,,severity:5,2099-01-02T03:04:05Z
+ip,203.0.113.20,openxdr:blocked,,,2099-01-02T03:04:05Z
+ip,203.0.113.7,openxdr:blocked,,,2099-01-02T03:04:05Z
+ip,203.0.113.7,openxdr:manual,,severity:4,
+md5,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,openxdr:manual,,severity:4,
+sha256,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,openxdr:confirmed,,severity:4,2099-01-02T03:04:05Z

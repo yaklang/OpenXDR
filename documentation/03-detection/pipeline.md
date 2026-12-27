@@ -89,20 +89,20 @@
 
 ### Suricata EVE 接入
 
-- 仅经集成 API `POST /api/integration/v1/suricata/events`（需 `suricata:write`、恰好授权一个组），来源组来自授权、报文内身份字段不采信（`server/internal/integration/service.go:166`、`server/internal/integration/service.go:294-309`）。
+- 仅经集成 API `POST /api/integration/v1/suricata/events`（需 `suricata:write`、恰好授权一个组），来源组来自授权、报文内身份字段不采信（`server/internal/integration/service.go:166`、`server/internal/integration/service.go:298-313`）。
 - `Accept` 限 256 KiB，解析成功且队列确认持久接收才回 202，失败回 503 让来源重传（`server/internal/suricata/http.go:11-33`）。详见 [Suricata 接入](../02-collection/suricata.md)。
 - 告警规则 ID 为 `suricata:<gid>:<sid>`，严重度 `5 - min(signature severity, 4)`（`server/internal/suricata/eve.go:120-124`）。
 - 消费时 `suricataHit` 重新核对：信封与原始 EVE 的时间/conn_tuple/class_uid 不一致即报错；接收距事件超过 5 分钟不归属；标了 `target` 只归属该端，否则两端各自唯一匹配资产时拆成两份证据（目的端用派生稳定 ID）（`server/internal/ingest/suricata.go:40-87`）。组内某 IP 在事件时刻恰好对应一台在线资产才归属，重复 IP 不猜（`server/internal/ingest/suricata.go:90-100`）。
 
 ### AV 扫描结论接入（`av:write`）
 
-- 仅经集成 API `POST /api/integration/v1/av/events`（需 `av:write`、恰好授权一个组），单条 JSON ≤256 KiB，202 表示队列已接收（`server/internal/integration/service.go:167`、:315-316、`server/internal/av/http.go:15`）。
+- 仅经集成 API `POST /api/integration/v1/av/events`（需 `av:write`、恰好授权一个组），单条 JSON ≤256 KiB，202 表示队列已接收（`server/internal/integration/service.go:167`、:319-320、`server/internal/av/http.go:15`）。
 - `av.Parse` 校验并规范化：`verdict` 仅 `malicious`/`suspicious`/`clean`，哈希与 TLSH（70 位十六进制，可带 `T1`）归一（`server/internal/av/eve.go:76`、:157）；`AVEnvelope` 生成稳定 ID 与指纹后缀（`server/internal/ingest/av.go:18`）。
 - 消费事务内 `avHit` 核对时间与 `class_uid`，按组匹配资产；`clean` 只落事件，`malicious` / `suspicious` 产出 `av:<engine>:<signature>` 命中（级别 4 / 3，`server/internal/av/eve.go:199`、:211）；告警带 `integration_id` 与 `group_id`（取自集成凭据，`server/internal/ingest/processor.go:497-500`），按第三方证据只提出处置。详见 [文件检测与 AV](av.md)。
 
 ### flowinput（ntopng / nProbe）
 
-- 入口 `POST /api/integration/v1/flows/ntopng/events` 与 `.../flows/nprobe/events`（`flows:write`）（`server/internal/integration/service.go:169`、`server/internal/integration/service.go:232`）。
+- 入口 `POST /api/integration/v1/flows/ntopng/events` 与 `.../flows/nprobe/events`（`flows:write`）（`server/internal/integration/service.go:169`、`server/internal/integration/service.go:233`）。
 - `flowinput.Parse` 归一化标签式 JSON：IP 取 `IPV4_*`/`IPV6_*`（排除 unspecified/multicast），协议号转名，时间支持 `FLOW_START_MILLISECONDS`/`FLOW_START_SEC` 及 ntopng 的 `FIRST_SWITCHED`，保留原始 JSON 并按键排序保证重传幂等（`server/internal/flowinput/flow.go:35-115`）。
 - 消费时 `flowAsset` 重新解析并核对时间/conn_tuple/class_uid 一致，接收偏差超过 ±5 分钟不归属，按发起端优先、再目的端归属（`server/internal/ingest/flow.go:27-57`）。详见 [外部系统集成](../07-platform/integrations.md)。
 
@@ -156,7 +156,7 @@
 - 事件先落库，再对 `Raw` 解析为 map 并注入 actor（`sigma.WithActor(raw, e.Username)`）（`server/internal/ingest/processor.go:298-303`）。
 - 配置了时序规则时，`snapshot.EvaluateBase` 求值基础规则，再叠加 `sigma.Overlay.EvaluateCustom`；时序候选由 `snapshot.CandidateRules` + `snapshot.Observe` 在同一事务内记录（`server/internal/ingest/processor.go:307-327`）。被禁用的内置规则在时序拿到完整命中后才由 `DropDisabled` 去掉（`server/internal/ingest/processor.go:328-331`）。
 - 未配置时序规则时直接调用 `p.Rules.Evaluate`（`server/internal/ingest/processor.go:313-315`）。
-- 情报：`intel.Detections(baseHits, iocs)` 把 Sigma 命中（`Hit{RuleID, Severity}`）与情报命中合并为有序命中序列（`server/internal/ingest/processor.go:332-337`、`server/internal/intel/store.go:27-38`）。情报命中的规则 ID 为 `intel:<kind>:<value>`（kind 为 `ip` / `domain` / `hash` / `fuzzy`）（`server/internal/intel/store.go:216`）；`sigma.TitleOf` 对无规则文件的情报 ID 生成可读标题（`server/internal/sigma/engine.go:798-816`）。 落在情报白名单（IP 网段、域名及其子域、精确哈希或 TLSH 模糊哈希，`server/internal/intel/store.go:317`）里的值撞上情报不出命中，只累加白名单条目的计数，见 [部署与使用手册](../deployment.md#33-内置-ioc-与订阅源)。
+- 情报：`intel.Detections(baseHits, iocs)` 把 Sigma 命中（`Hit{RuleID, Severity}`）与情报命中合并为有序命中序列（`server/internal/ingest/processor.go:332-337`、`server/internal/intel/store.go:27-38`）。情报命中的规则 ID 为 `intel:<kind>:<value>`（kind 为 `ip` / `domain` / `hash` / `fuzzy`）（`server/internal/intel/store.go:222`）；`sigma.TitleOf` 对无规则文件的情报 ID 生成可读标题（`server/internal/sigma/engine.go:798-816`）。 落在情报白名单（IP 网段、域名及其子域、精确哈希或 TLSH 模糊哈希，`server/internal/intel/store.go:323`）里的值撞上情报不出命中，只累加白名单条目的计数，见 [部署与使用手册](../deployment.md#33-内置-ioc-与订阅源)。
 - Suricata 与连接器派生的 `external *intel.Hit` 直接追加到命中序列（`server/internal/ingest/processor.go:338-340`）。
 - 连接器事件只做单事件检测。情报命中按级别降序、规则 ID 升序取前 8，提交后记录超限日志，按省略的命中数累计 `openxdr_pipeline_failures_total{stage="connector_intel_truncated"}`（`server/internal/ingest/processor.go:182-193`、`server/internal/ingest/connector.go:21-29`）。求值前删掉 `unmapped`（`server/internal/ingest/processor.go:302`），不写时序候选（`server/internal/ingest/processor.go:317-327`），不认平台指令与已知自动化标记（`server/internal/ingest/processor.go:341-353`），也不进爆破得手与横向喷洒（`server/internal/ingest/processor.go:375-377`）。
 - 自定义规则：`startCustomRules` 构造 `sigma.Overlay{Base: base}` 与 `customrule.Loader`，读库失败先只用规则目录，按 `RULES_RELOAD_SECONDS` 周期热加载（`server/main.go:984-993`）。详见 [Sigma 规则引擎](sigma.md)。
@@ -216,7 +216,7 @@
 | `xdr:new-ssh-key` | 4 | `server/internal/sshkeys/sshkeys.go:624` | sshkeys | 已有盘点基线的资产新增 SSH 授权钥匙 |
 | `temporal:<rule-id>` | 规则 YAML `level` | `server/internal/ingest/temporal_alert.go:22` | 时序规则（event_count / sequence）命中 |
 | `suricata:<gid>:<sid>` | `5-min(sev,4)` | `server/internal/ingest/suricata.go:57` | Suricata EVE 告警 |
-| `intel:<kind>:<value>` | 情报条目级别 | `server/internal/intel/store.go:216` | IP / 域名 / 文件哈希情报碰撞；TLSH 模糊命中为 `intel:fuzzy:<tlsh>`（`server/internal/intel/store.go:275`） |
+| `intel:<kind>:<value>` | 情报条目级别 | `server/internal/intel/store.go:222` | IP / 域名 / 文件哈希情报碰撞；TLSH 模糊命中为 `intel:fuzzy:<tlsh>`（`server/internal/intel/store.go:281`） |
 | `av:<engine>:<signature>` | 4（malicious）/ 3（suspicious） | `server/internal/ingest/av.go:91` | AV 扫描结论非 clean（`server/internal/av/eve.go:199`）；告警带 `integration_id`，只提出隔离 |
 
 `sigma.syntheticTitles` 为上述无规则文件的合成规则登记中文标题（`server/internal/sigma/engine.go:778-788`）；`automation.syntheticWatch` 把它们列入高危例外（`server/internal/automation/automation.go:142-150`）。

@@ -265,7 +265,7 @@ TCP :8080 (HTTP_ADDR)
 
 - `HOST_CREDENTIAL_KEY` 必须是 base64 编码的 32 字节密钥（`decodeKey`），否则 `NewVault` 报错；`main.go` 加载失败记录「凭据加密配置无效」并退出启动（`server/internal/hostimport/vault.go:23-39`、:51-57、`server/main.go:834-846`）。
 - 加密为 AES-256-GCM：随机 nonce 前置、`binding` 作为 AAD（把密文绑定到记录 ID/字段名，防止密文搬家），明文用完 `clear` 清零（`server/internal/hostimport/vault.go:59-102`）。`Seal`/`Open` 封装 `hostimport.Secret{password, privateKey, passphrase}` JSON；未配置密钥时 `Seal` 报「未配置 HOST_CREDENTIAL_KEY，不能保存凭据」，`Open` 报「凭据不可解密」（:15-19、:60-61、:92-100）。
-- `DeriveKey(key, purpose)` 用 HKDF-SHA256 从同一把主密钥派生 32 字节子密钥，各 HA 节点自然一致，不必另配环境变量（`:41-49`）。当前用途：集成 API 游标签名密钥 `openxdr/integration-cursor/v1`（`server/main.go:1561-1569`）。未配置主密钥时集成 API 返回 503（`server/internal/integration/service.go:176-178`）。
+- `DeriveKey(key, purpose)` 用 HKDF-SHA256 从同一把主密钥派生 32 字节子密钥，各 HA 节点自然一致，不必另配环境变量（`:41-49`）。当前用途：集成 API 游标签名密钥 `openxdr/integration-cursor/v1`（`server/main.go:1561-1569`）。未配置主密钥时集成 API 返回 503（`server/internal/integration/service.go:177-179`）。
 - 落库加密的调用点：控制台 AI/情报密钥（`setting:ai:<field>`、`setting:ai:provider:<id>`，`server/internal/aiconf/aiconf.go:614-629`、`server/internal/aiconf/providers.go:132`）、主机导入凭据（`server/internal/hostimport/service.go:91`）、集成订阅出站密钥（`integration-subscription:<id>`，`server/internal/api/integrationsubscriptions.go:61`）、变更源只读令牌（`server/internal/changerecords/github.go:96-127`）。未配主密钥时控制台保存密钥被拒（`aiconf.ErrNoVault`，`server/internal/aiconf/aiconf.go:474`），出站投递只维护队列与保留期（`server/main.go:1718-1733`）。
 - 部署注意：HA 各节点 `HOST_CREDENTIAL_KEY` 必须一致；丢失后已加密数据无法解密；一行安装脚本自动生成（`deploy/install/install.sh:106`）。
 - **匿名遥测的同意与脱敏边界**：默认关闭，仅 admin 可改（`/api/settings/telemetry`），可随时「撤销并忘记」；开启后 `installSalt` 由 `HOST_CREDENTIAL_KEY`（AES-256-GCM，AAD 绑定 `setting:telemetry:salt`）加密存 `settings` 表（未配置时 `vaultAvailable=false`，不降级明文）；模型名原样上传；结构化字段 HMAC 假名化、文本经 22 条清洗规则 + 发送前自检（不过检整条丢弃），Webhook/密钥/主机名/IP/路径等明文不传；完整边界与载荷见 [匿名使用遥测](telemetry.md)。
@@ -283,7 +283,7 @@ TCP :8080 (HTTP_ADDR)
 
 ## 9. 外部查询边界
 
-原则：外部查询默认关闭或按需启用，只发必要数据；结果缓存/限流；供应商标签不直接触发自动处置（`server/internal/threatbook/client.go:1`）。本地情报同样可撤销、有有效期、可加白名单：精确哈希（32/40/64 位十六进制）与 TLSH 模糊哈希（70 位，距离阈值 `FUZZY_MATCH_THRESHOLD` 默认 30）均可写入白名单（`server/internal/intel/store.go:382`）；人工或外部工单按 `closed` 结案与 AI 研判恶意（`INTEL_CONFIRM_AI_ENABLED` 默认关）可把告警事件的顶层 `file` SHA-256 与 TLSH（仅 1001 Create/Update 或 AV 判恶意，排除系统/包管理器路径与共用用户配置）写入 `source=confirmed` IOC（默认 TTL 90 天，`INTEL_CONFIRM_TTL_DAYS`），`false_positive` / `open` / `authorized` 与 AI 判良性撤销，均落审计（`server/internal/intel/confirm.go:230`）；`confirmed` IOC 命中只提出处置，不自动执行（`server/internal/containment/signals.go:246-248`）。
+原则：外部查询默认关闭或按需启用，只发必要数据；结果缓存/限流；供应商标签不直接触发自动处置（`server/internal/threatbook/client.go:1`）。本地情报同样可撤销、有有效期、可加白名单：精确哈希（32/40/64 位十六进制）与 TLSH 模糊哈希（70 位，距离阈值 `FUZZY_MATCH_THRESHOLD` 默认 30）均可写入白名单（`server/internal/intel/store.go:388`）；人工或外部工单按 `closed` 结案与 AI 研判恶意（`INTEL_CONFIRM_AI_ENABLED` 默认关）可把告警事件的顶层 `file` SHA-256 与 TLSH（仅 1001 Create/Update 或 AV 判恶意，排除系统/包管理器路径与共用用户配置）写入 `source=confirmed` IOC（默认 TTL 90 天，`INTEL_CONFIRM_TTL_DAYS`），`false_positive` / `open` / `authorized` 与 AI 判良性撤销，均落审计（`server/internal/intel/confirm.go:230`）；`confirmed` IOC 命中只提出处置，不自动执行（`server/internal/containment/signals.go:246-248`）。
 
 | 外部服务 | 开关 / 密钥 | 发送内容与限制 | 缓存与额度 | 源码 |
 |---|---|---|---|---|

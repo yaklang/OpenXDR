@@ -31,7 +31,7 @@ import (
 var RateLimitedRequests = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "openxdr_integration_rate_limited_total", Help: "集成 API 被限流的请求数"}, []string{"kind"})
 
 var ReadScopes = []string{"assets:read", "incidents:read"}
-var AllowedScopes = []string{"assets:read", "incidents:read", "tickets:write", "incidents:resolve", "suricata:write", "flows:write", "av:write", "intents:write", "events:write"}
+var AllowedScopes = []string{"assets:read", "incidents:read", "tickets:write", "incidents:resolve", "suricata:write", "flows:write", "av:write", "intents:write", "events:write", "intel:read"}
 
 func ValidScopes(scopes []string) bool {
 	if len(scopes) == 0 || len(scopes) > len(AllowedScopes) {
@@ -170,6 +170,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /api/integration/v1/intents", s.intents)
 	mux.HandleFunc("POST /api/integration/v1/events", s.postEvents)
 	mux.HandleFunc("GET /api/integration/v1/events/{id}", s.getEvent)
+	mux.HandleFunc("GET /api/integration/v1/intel", s.exportIntel)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { Error(w, 404, "not_found", "no such endpoint") })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-ID", uuid.NewString())
@@ -242,6 +243,9 @@ func (s *Service) Handler() http.Handler {
 			if rest := strings.TrimPrefix(r.URL.Path, "/api/integration/v1/events/"); rest != "" && !strings.Contains(rest, "/") {
 				needed = "events:write"
 			}
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/api/integration/v1/intel" {
+			needed = "intel:read"
 		}
 		if needed == "" {
 			Error(w, 404, "not_found", "no such endpoint")
