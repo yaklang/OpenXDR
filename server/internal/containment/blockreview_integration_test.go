@@ -21,6 +21,7 @@ import (
 	"openxdr/server/ent/schema"
 	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/connector"
+	"openxdr/server/internal/ipdb"
 )
 
 // aiWAF 开了 AI 审批、自己报告警的 WAF；judge 记下每次送审的材料
@@ -804,10 +805,57 @@ func TestAIBlockAddressFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Network == nil || f.Network.Org != "Example Telecom" || f.Network.PTR != "nat.example.net" || f.Logins != 1 {
+	if f.Network == nil || f.Network.Org != "Example Telecom" || f.Network.PTR != "nat.example.net" || f.Logins != 1 || f.FailedLogins != 1 {
 		t.Fatalf("地址信息不对：%+v 登录 %d", f.Network, f.Logins)
 	}
 	if len(f.WAFAlerts) != 1 || f.WAFAlerts[0].Forwarded != 50 || f.WAFAlerts[0].ForwardedAddresses != 1 || len(f.OtherAlerts) != 1 {
 		t.Fatalf("告警材料不对：%+v %+v", f.WAFAlerts, f.OtherAlerts)
+	}
+}
+
+// 别的组、已下线主机上的登录不算；归属还没查到时直接用离线库；什么都没有时不给空壳
+func TestAIBlockAddressScope(t *testing.T) {
+	a := aiSetup(t)
+	stranger := a.client.Asset.Create().SetHostname("lab").SetFirstSeen(a.now).SetLastSeen(a.now).SaveX(a.ctx)
+	if _, err := a.db.ExecContext(a.ctx, `INSERT INTO auth_events(event_id,asset_id,ts,src_ip,service,source_kind,account,success)
+ VALUES ($1,$2,$3,'`+attacker+`','sshd','agent','ops',true)`, uuid.New(), stranger.ID, a.now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	f := blockFacts{Address: attacker, Now: a.now}
+	if err := a.e.blockAddress(a.ctx, a.group, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Logins != 0 || f.Network != nil {
+		t.Fatalf("不该有登录与归属：%+v", f)
+	}
+	a.e.IPDB = &ipdb.DB{Dir: "../ipdb/testdata"}
+	a.e.IPDB.Refresh()
+	defer a.e.IPDB.Close()
+	f = blockFacts{Address: "8.8.8.8", Now: a.now}
+	if err := a.e.blockAddress(a.ctx, a.group, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Network == nil || f.Network.ASN == 0 {
+		t.Fatalf("应从离线库查到归属：%+v", f.Network)
+	}
+}
+
+// 领取时不在事务里再要一条连接：只剩一条连接也领得到
+func TestAIBlockClaimOneConnection(t *testing.T) {
+	a := aiSetup(t)
+	a.e.Config = &Store{DB: a.client}
+	if err := a.e.Config.Save(a.ctx, Config{Enabled: true, Scope: ScopeAll}); err != nil {
+		t.Fatal(err)
+	}
+	a.e.Verdicts = fixed(VerdictPolicy{Auto: true, ProposeConfidence: 70, Exempt: map[string]bool{"other": true}})
+	a.incidentWith(t, "suspicious", 80, a.report(attacker))
+	a.review()
+	a.db.SetMaxOpenConns(1)
+	defer a.db.SetMaxOpenConns(0)
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+	defer cancel()
+	got, err := a.e.claimOnce(ctx, a.x.IntegrationID, a.group)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("领到 %d 条：%v", len(got), err)
 	}
 }

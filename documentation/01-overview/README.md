@@ -18,7 +18,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `server/main.go` | 唯一进程入口：`main()`（`server/main.go:137`）、HTTP `HTTP_ADDR` 默认 `:8080`（`server/main.go:274`）、gRPC `GRPC_ADDR` 默认 `:8081`（`server/main.go:1299`）、36 个单活任务（`server/main.go:476`） |
+| `server/main.go` | 唯一进程入口：`main()`（`server/main.go:137`）、HTTP `HTTP_ADDR` 默认 `:8080`（`server/main.go:274`）、gRPC `GRPC_ADDR` 默认 `:8081`（`server/main.go:1300`）、36 个单活任务（`server/main.go:476`） |
 | `server/internal/` | 91 个业务包，按处理链排列；逐包职责见 [architecture.md](architecture.md) 第 6 节 |
 | `server/internal/ingest/` | 事件信封与主处理链：`ProcessBatch`（`server/internal/ingest/processor.go:107`）在同一事务提交事件与派生状态 |
 | `server/internal/eventbus/` | 队列抽象：未配 `NATS_URL` 走 `NewDirect`（`server/internal/eventbus/bus.go:83`），否则 JetStream 分片（`server/internal/eventbus/bus.go:115`） |
@@ -67,7 +67,7 @@
 
 | 入口 | 职责与行号 |
 |---|---|
-| `server/main.go:137`、`server/main.go:274`、`server/main.go:1299` | `main()` 启动装配、HTTP `:8080`、gRPC `:8081` |
+| `server/main.go:137`、`server/main.go:274`、`server/main.go:1300` | `main()` 启动装配、HTTP `:8080`、gRPC `:8081` |
 | `server/main.go:476` | `leaderLeases = 36`（单活任务数） |
 | `server/internal/ingest/processor.go:107` | `ProcessBatch` 单事务事件处理 |
 | `server/internal/eventbus/bus.go:83`、`server/internal/eventbus/bus.go:115` | 单机直连 `NewDirect` 与 JetStream `NewJetStream` |
@@ -76,7 +76,7 @@
 | `server/internal/sigma/engine.go:468` | `LoadDir` 加载 Sigma 规则目录 |
 | `server/internal/triage/engine.go:154`、`server/internal/triage/engine.go:393` | 研判循环 `Run` 与单 incident 研判 `triageOne` |
 | `server/internal/correlate/engine.go:59` | 关联引擎循环 `Engine.Run` |
-| `server/internal/containment/containment.go:119` | 自主响应循环 `Engine.Run` |
+| `server/internal/containment/containment.go:122` | 自主响应循环 `Engine.Run` |
 | `server/internal/response/hub.go:62`、`server/internal/response/sign.go:55` | 响应 Hub 与指令签名 `seal` |
 | `server/internal/airuntime/runtime.go:195` | `New` 构造进程内 AI 运行时 |
 | `server/internal/assetmap/engine.go:58` | 资产图谱循环 `Engine.Run` |

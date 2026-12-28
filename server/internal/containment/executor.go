@@ -760,14 +760,22 @@ func (e *Engine) ClaimActions(ctx context.Context, integration, group uuid.UUID,
 }
 
 func (e *Engine) claimOnce(ctx context.Context, integration, group uuid.UUID) ([]SignedAction, error) {
+	// 开关要另外查库，放在事务前面：拿着一条连接再等一条，连接池紧张时会互相等死
+	x, err := e.executorFor(ctx, e.DB, integration, group)
+	if err != nil {
+		return nil, err
+	}
+	ai, err := e.AIBlocks(ctx, x)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := e.DB.Tx(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 	db := tx.Client()
-	x, err := e.executorFor(ctx, db, integration, group)
-	if err != nil {
+	if x, err = e.executorFor(ctx, db, integration, group); err != nil {
 		return nil, err
 	}
 	now, err := clockskew.DBNow(ctx, db)
@@ -791,7 +799,7 @@ func (e *Engine) claimOnce(ctx context.Context, integration, group uuid.UUID) ([
 	}
 	out := []SignedAction{}
 	for _, cmd := range cmds {
-		p, refused, err := e.actionFor(ctx, db, x, cmd, now)
+		p, refused, err := e.actionFor(ctx, db, x, cmd, ai && x.AiApprove, now)
 		if err != nil {
 			return nil, err
 		}
@@ -813,8 +821,8 @@ func (e *Engine) claimOnce(ctx context.Context, integration, group uuid.UUID) ([
 	return out, tx.Commit()
 }
 
-// actionFor 组装任务内容；封锁在这里再查一遍保护，refused 非空表示不能下发
-func (e *Engine) actionFor(ctx context.Context, db *ent.Client, x *ent.Executor, cmd *ent.Command, now time.Time) (p actionPayload, refused string, err error) {
+// actionFor 组装任务内容；封锁在这里再查一遍保护，refused 非空表示不能下发。ai 表示现在还允许 AI 审批
+func (e *Engine) actionFor(ctx context.Context, db *ent.Client, x *ent.Executor, cmd *ent.Command, ai bool, now time.Time) (p actionPayload, refused string, err error) {
 	if cmd.Target == nil {
 		return p, "指令没有目标地址", nil
 	}
@@ -844,11 +852,7 @@ func (e *Engine) actionFor(ctx context.Context, db *ent.Client, x *ent.Executor,
 	}
 	// AI 批准之后、WAF 来取之前，开关可能关了，事件也可能结案、改判或由人接管
 	if *c.DecidedBy == commandgate.ReviewerActor {
-		on, err := e.AIBlocks(ctx, x)
-		if err != nil {
-			return p, "", err
-		}
-		if !on {
+		if !ai {
 			return p, "AI 审批已关闭", nil
 		}
 		inc, err := blockIncident(ctx, db, c)

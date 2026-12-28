@@ -34,6 +34,7 @@ import (
 	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/cluster"
+	"openxdr/server/internal/ipdb"
 	"openxdr/server/internal/response"
 	"openxdr/server/internal/triage"
 )
@@ -76,6 +77,8 @@ type Engine struct {
 	ExecutorsEnabled bool
 	// BlockJudge 判断一条 WAF 封锁批不批，空则用 Runtime 问模型，见 blockreview.go
 	BlockJudge BlockJudge
+	// IPDB 离线 IP 归属库，给 AI 认地址用；空或库缺失就不给
+	IPDB *ipdb.DB
 	// 已处理过的结论：事件 → 研判时刻，只在单活循环里读写
 	verdictSeen map[uuid.UUID]time.Time
 	// 误报自动解除失败后的退避时刻：处置 ID → 下次可重试时刻，只在单活循环里读写
