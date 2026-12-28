@@ -89,7 +89,7 @@ main.tsx
 | 检测配置 | `navGroupDetect` | `/rules`（`d`）、`/av-rules`、`/suppressions`、`/trusted-sources`、`/intel` | 全部用户（`/av-rules` 页面本身 admin-only；导航见 `web/src/app/nav.tsx:60`） |
 | 系统管理 | `navGroupSystem` | `/settings`、`/integrations`、`/users`、`/groups`、`/audit` | 仅全局 `admin`（`web/src/app/nav.tsx:67-76`） |
 
-分组中文名见 `web/src/i18n.tsx:808-817`、`web/src/i18n.tsx:995`、`web/src/i18n.tsx:2159`（英文对应 `web/src/i18n.tsx:4332` 起：`navGroupOps`/`navGroupAuto`/`navGroupDetect`；`navGroupSystem` 在 `web/src/i18n.tsx:4518`，`navGroupAssets` 在 `web/src/i18n.tsx:5661`）。`crumbsOf()` 用路径第一段反查分组与页面，供顶栏面包屑、页面面包屑和文档标题共用（`web/src/app/nav.tsx:80-89`）。
+分组中文名见 `web/src/i18n.tsx:808-817`、`web/src/i18n.tsx:995`、`web/src/i18n.tsx:2159`（英文对应 `web/src/i18n.tsx:4334` 起：`navGroupOps`/`navGroupAuto`/`navGroupDetect`；`navGroupSystem` 在 `web/src/i18n.tsx:4520`，`navGroupAssets` 在 `web/src/i18n.tsx:5663`）。`crumbsOf()` 用路径第一段反查分组与页面，供顶栏面包屑、页面面包屑和文档标题共用（`web/src/app/nav.tsx:80-89`）。
 
 侧栏还承载三块运行信息：菜单待办计数、检测态势卡、账号菜单。计数与总览共用同一份查询缓存（`web/src/app/Layout.tsx:28-51`）：`/incidents` 用 `stats.reviewIncidents`（30s 轮询）、`/findings` 用 open 总数（60s）、`/approvals` 用 pending 数（仅组 admin，10s）、`/suppressions` 用 `status === 'proposed'`（60s）、`/control` 用 open 问题数（60s）、`/reports` 用未读且 `level !== 'ok'` 的报告数（30s）。检测态势卡展示待复核数与 `assetsOnline/assetsTotal`、24 小时告警数（`web/src/app/Layout.tsx:448-465`）。浏览器标签页标题带待复核数：`(n) 页面 · OpenXDR`（`web/src/app/Layout.tsx:220-226`）。
 
@@ -189,9 +189,9 @@ main.tsx
 
 `web/src/i18n.tsx` 是自制轻量字典（6170 行）：
 
-- 中文词典 `zh`（`web/src/i18n.tsx:4`）与英文词典 `en`（`web/src/i18n.tsx:3530`）；`MsgKey = keyof typeof zh`（`web/src/i18n.tsx:3528`），英文以 `satisfies Record<MsgKey, string>` 约束（`web/src/i18n.tsx:7024`），**缺键或多余键编译不过**。新增可见文案必须中英文同时维护（`web/README.md:23`）。
-- `I18nProvider` 默认 `zh`，仅当 `localStorage['locale'] === 'en'` 用 `en`（`web/src/i18n.tsx:7037-7043`）；切换同步写 `localStorage['locale']` 与 `document.documentElement.lang`（`zh-CN` / `en`，`web/src/i18n.tsx:7039-7042`）。
-- `t(key, vars?)` 取当前词典，`{name}` 占位符按 `vars` 顺序替换（`web/src/i18n.tsx:7044-7048`）；页面通过 `useI18n()` 获取 `locale/setLocale/t`（`web/src/i18n.tsx:7052`）。键名按功能前缀分组（`nav*`、`incident*`、`finding*`、`copilot*`、`shell*`、`iso*` 等）。
+- 中文词典 `zh`（`web/src/i18n.tsx:4`）与英文词典 `en`（`web/src/i18n.tsx:3532`）；`MsgKey = keyof typeof zh`（`web/src/i18n.tsx:3530`），英文以 `satisfies Record<MsgKey, string>` 约束（`web/src/i18n.tsx:7028`），**缺键或多余键编译不过**。新增可见文案必须中英文同时维护（`web/README.md:23`）。
+- `I18nProvider` 默认 `zh`，仅当 `localStorage['locale'] === 'en'` 用 `en`（`web/src/i18n.tsx:7041-7047`）；切换同步写 `localStorage['locale']` 与 `document.documentElement.lang`（`zh-CN` / `en`，`web/src/i18n.tsx:7043-7046`）。
+- `t(key, vars?)` 取当前词典，`{name}` 占位符按 `vars` 顺序替换（`web/src/i18n.tsx:7048-7052`）；页面通过 `useI18n()` 获取 `locale/setLocale/t`（`web/src/i18n.tsx:7056`）。键名按功能前缀分组（`nav*`、`incident*`、`finding*`、`copilot*`、`shell*`、`iso*` 等）。
 - 语言切换入口在顶栏、账号菜单、命令面板、登录页与欢迎页；欢迎页文案另在 `web/src/welcome/copy.ts` 中按 locale 维护，协议正文在 `AGREEMENT`（`web/src/welcome/copy.ts:109-113`）。少数服务端原始文本（如数据源括号中的采集端）在英文界面可能保留中文，见 `web/src/pages/RulesPage.tsx:21`。
 
 ## 7. 首次引导与欢迎流程

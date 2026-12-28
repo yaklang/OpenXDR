@@ -24,11 +24,12 @@ var AssetMapPaths = []string{"/api/asset-map", "/api/attack-surface", "/api/zone
 
 // AssetMap 资产图谱、攻击面、区域定义与资产画像。读按组 viewer；
 // 改标注要组 analyst；区域定义与资产的区域指派影响攻击面判定，要组 admin。
+// sharedNames 返回 true 时，组成员也能看到未纳管地址对应的别组主机与虚拟机名称；全局管理员总能看到。
 // aiEnabled 返回 false 时不接受标注请求，图谱与攻击面照常可用。模型可在控制台随时改，每次请求时判断
-func AssetMap(db *ent.Client, aiEnabled func() bool) http.Handler {
+func AssetMap(db *ent.Client, aiEnabled, sharedNames func() bool) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/asset-map", assetMapGraph(db))
-	mux.HandleFunc("GET /api/attack-surface", attackSurface(db))
+	mux.HandleFunc("GET /api/asset-map", assetMapGraph(db, sharedNames))
+	mux.HandleFunc("GET /api/attack-surface", attackSurface(db, sharedNames))
 	mux.HandleFunc("GET /api/zones", listZones(db))
 	mux.HandleFunc("POST /api/zones", createZone(db))
 	mux.HandleFunc("PUT /api/zones/{id}", updateZone(db))
@@ -42,13 +43,18 @@ func AssetMap(db *ent.Client, aiEnabled func() bool) http.Handler {
 	return mux
 }
 
+func globalAdmin(r *http.Request) bool {
+	u := auth.From(r.Context())
+	return u != nil && u.Role == "admin"
+}
+
 // assetMapGraph 组内资产图谱；groupId=all 是全部组视图，只给全局 admin。
-func assetMapGraph(db *ent.Client) http.HandlerFunc {
+func assetMapGraph(db *ent.Client, sharedNames func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var g *assetmap.Group
 		var err error
 		if r.URL.Query().Get("groupId") == "all" {
-			if u := auth.From(r.Context()); u == nil || u.Role != "admin" {
+			if !globalAdmin(r) {
 				http.Error(w, "全部组视图只对全局管理员开放", http.StatusForbidden)
 				return
 			}
@@ -58,7 +64,7 @@ func assetMapGraph(db *ent.Client) http.HandlerFunc {
 			if !ok {
 				return
 			}
-			g, err = assetmap.LoadGroup(r.Context(), db, id)
+			g, err = assetmap.LoadGroup(r.Context(), db, id, globalAdmin(r) || sharedNames())
 		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -69,13 +75,13 @@ func assetMapGraph(db *ent.Client) http.HandlerFunc {
 }
 
 // attackSurface 组内攻击面。
-func attackSurface(db *ent.Client) http.HandlerFunc {
+func attackSurface(db *ent.Client, sharedNames func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := assetMapGroup(w, r, db)
 		if !ok {
 			return
 		}
-		g, err := assetmap.LoadGroup(r.Context(), db, id)
+		g, err := assetmap.LoadGroup(r.Context(), db, id, globalAdmin(r) || sharedNames())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

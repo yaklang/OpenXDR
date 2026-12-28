@@ -125,6 +125,8 @@ type Engine struct {
 	Rules interface{ TitleOf(id string) string }
 	// EndpointEvidence 受控端点只读模板补证回调（由 agentchat/commandgate 注入），nil 表示未启用
 	EndpointEvidence EndpointEvidenceReader
+	// SharedDeviceNames 返回 true 时，研判里能写出未纳管地址对应的别组主机与虚拟机名称；nil 表示不写
+	SharedDeviceNames func() bool
 	// Traffic 流量回查，nil 表示没有 query_traffic 工具
 	Traffic TrafficReader
 	// trafficOffered 本次研判提供流量回查，只由 offerTraffic 设置
@@ -1263,7 +1265,7 @@ func (e *Engine) appendDevices(ctx context.Context, sb *strings.Builder, alerts 
 		var found []*devices.Device
 		for _, g := range groups[ip] {
 			if sets[g] == nil {
-				set, err := devices.Load(ctx, e.DB, g)
+				set, err := devices.Load(ctx, e.DB, g, e.SharedDeviceNames != nil && e.SharedDeviceNames())
 				if err != nil {
 					slog.Warn("读取邻居设备失败", "err", err)
 					return

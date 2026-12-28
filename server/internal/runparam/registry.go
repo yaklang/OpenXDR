@@ -85,6 +85,8 @@ var Registry = []Param{
 	{Key: "CONNECTOR_INGEST_ENABLED", Group: GroupOperations, Type: Bool, Default: "false"},
 	{Key: "CONNECTOR_EVENTS_PER_MINUTE", Group: GroupOperations, Type: Int, Default: "30000", Min: 512, Max: 10000000, Unit: "count"},
 	{Key: "TRAFFIC_LOOKUP_ENABLED", Group: GroupOperations, Type: Bool, Default: "false"},
+	// 组成员与研判也能看到未纳管地址对应的别组主机、虚拟机名称
+	{Key: "DEVICE_NAMES_ACROSS_GROUPS", Group: GroupOperations, Type: Bool, Default: "false"},
 
 	{Key: "TRIAGE_COMPLETION_GATE", Group: GroupAI, Type: Bool, Default: "true"},
 	{Key: "TRIAGE_ASYNC_ENRICHMENT", Group: GroupAI, Type: Bool, Default: "true"},

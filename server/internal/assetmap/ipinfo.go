@@ -553,16 +553,17 @@ func hitOf(l *ent.AssetLink, ip string) hit {
 // publicDests 按地址合并，端口与进程去重，连接量从多到少取前 n 个
 func publicDests(hits []hit, info map[string]*ent.IPInfo, n int) []PublicDest {
 	by := map[string]*PublicDest{}
+	ports, processes := seenValues{}, seenValues{}
 	for _, h := range hits {
 		d := by[h.ip]
 		if d == nil {
 			d = &PublicDest{IP: h.ip}
 			by[h.ip] = d
 		}
-		if !slices.Contains(d.Ports, h.port) {
+		if ports.first(d, h.port) {
 			d.Ports = append(d.Ports, h.port)
 		}
-		if h.process != "" && !slices.Contains(d.Processes, h.process) {
+		if h.process != "" && processes.first(d, h.process) {
 			d.Processes = append(d.Processes, h.process)
 		}
 		d.Count += h.count

@@ -85,7 +85,7 @@ func TestAt(t *testing.T) {
 	for i := range maxAddrsPerMAC + 1 {
 		rows = append(rows, seen(netip.AddrFrom4([4]byte{10, 66, 2, byte(i + 1)}).String(), "bc:24:11:00:00:99", 0))
 	}
-	d := Build([]*ent.Asset{pve, web, clone}, rows)
+	d := Build([]*ent.Asset{pve, web, clone}, nil, rows)
 	for ip, want := range map[string]Device{
 		"10.66.1.42":  {Kind: "guest", Name: "probe", Host: "pve1", Runtime: "qemu", UID: "177"},
 		"10.66.1.70":  {Kind: "guest", Name: "probe", Host: "pve1", Runtime: "qemu", UID: "177"},
@@ -127,5 +127,25 @@ func TestDescribeCapsConflict(t *testing.T) {
 	}
 	if s := d.Describe(); !strings.Contains(s, "100 个 MAC") || len(s) > 200 {
 		t.Fatalf("MAC 再多也只举几个：%s", s)
+	}
+}
+
+// 别组主机的清单只在允许时拿来认 MAC，它们的地址、网段不算本组的
+func TestOwnersFromOtherGroups(t *testing.T) {
+	now := time.Now()
+	web := host("web", `{"interfaces":[{"name":"eth0","mac":"bc:24:11:00:00:10","addrs":["10.66.1.10/24"]}]}`)
+	pve := host("pve1", `{"interfaces":[{"name":"docker0","addrs":["172.17.0.1/16"],"container":true}],"guests":[{"runtime":"qemu","uid":"177","name":"probe","macs":["bc:24:11:00:00:77"]}]}`)
+	pve.IPAddrs = []string{"10.66.1.5"}
+	rows := []*ent.Neighbor{{AssetID: web.ID, IP: "10.66.1.42", MAC: "bc:24:11:00:00:77", LastSeen: now}}
+	ip := netip.MustParseAddr("10.66.1.42")
+	if d := Build([]*ent.Asset{web}, nil, rows).At(ip); d == nil || d.Kind != "" || d.Name != "" || d.Host != "" || d.Vendor == "" {
+		t.Fatalf("不允许时只给厂商：%+v", d)
+	}
+	set := Build([]*ent.Asset{web}, []*ent.Asset{pve}, rows)
+	if d := set.At(ip); d == nil || d.Name != "probe" || d.Host != "pve1" {
+		t.Fatalf("允许时应认出虚拟机：%+v", d)
+	}
+	if set.Managed(netip.MustParseAddr("10.66.1.5")) || set.At(netip.MustParseAddr("172.17.0.9")) != nil {
+		t.Fatal("别组的地址与容器网段不算本组的")
 	}
 }
