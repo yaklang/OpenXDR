@@ -10,7 +10,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const HEADER: &str = "# openxdr elements v1 ";
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -18,37 +18,41 @@ static READY: AtomicBool = AtomicBool::new(false);
 
 struct Clock {
     wall: i64,
-    boot: String,
-    uptime: i64,
+    boot: Option<String>,
+    uptime: Option<i64>,
 }
 
 impl Clock {
-    fn now() -> Result<Self, String> {
-        // /proc/uptime 使用 CLOCK_BOOTTIME，包含休眠且跨 agent 进程可比。
-        let uptime = fs::read_to_string("/proc/uptime").map_err(|e| e.to_string())?;
-        let uptime = uptime
-            .split('.')
-            .next()
-            .and_then(|v| v.parse().ok())
-            .ok_or("读不到开机时长")?;
-        Ok(Self {
+    fn now() -> Self {
+        // 直接读取内核时钟，包含休眠时间，不依赖容器里的 lxcfs。
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: ts 是可写的 timespec，只有调用成功才取值。
+        let ok = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts) } == 0;
+        Self {
             wall: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs() as i64,
             boot: fs::read_to_string("/proc/sys/kernel/random/boot_id")
-                .map_err(|e| e.to_string())?
-                .trim()
-                .into(),
-            uptime,
-        })
+                .ok()
+                .map(|id| id.trim().to_owned())
+                .filter(|id| !id.is_empty()),
+            uptime: ok.then_some(ts.tv_sec),
+        }
+    }
+
+    fn can_start_lease(&self) -> bool {
+        self.boot.is_some() && self.uptime.is_some()
     }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Deadline {
     until: i64,
-    boot: String,
+    boot: Option<String>,
     stop: i64,
     budget: i64,
 }
@@ -59,22 +63,45 @@ impl Deadline {
         if !(1..=7 * 86400).contains(&budget) {
             return Err("封锁已到期或剩余时间超过 7 天".into());
         }
+        let (Some(boot), Some(uptime)) = (&now.boot, now.uptime) else {
+            return Err("读不到本次启动标识或开机时长，拒绝新租约".into());
+        };
         Ok(Self {
             until,
-            boot: now.boot.clone(),
-            stop: now.uptime + budget,
+            boot: Some(boot.clone()),
+            stop: uptime + budget,
             budget,
         })
     }
 
+    fn needs_update(&self, now: &Clock) -> bool {
+        now.wall >= self.until
+            || now.uptime.is_some_and(|uptime| {
+                uptime >= self.stop
+                    || uptime < self.stop.saturating_sub(self.budget)
+                    || (now.boot.is_some() && self.boot != now.boot)
+            })
+    }
+
     fn expired(&mut self, now: &Clock) -> bool {
-        if self.boot != now.boot {
-            // 主机重启后单调时钟归零，按墙钟剩余时间收紧上限，绝不放大原预算。
+        if now.wall >= self.until {
+            return true;
+        }
+        let Some(uptime) = now.uptime else {
+            return false; // 单调时钟暂时不可用，仍按墙钟到期。
+        };
+        // stop - budget 是上次观察到的开机时长。容器重启可能只重置时钟。
+        let reset = uptime < self.stop.saturating_sub(self.budget);
+        let reboot = self.boot.is_some() && now.boot.is_some() && self.boot != now.boot;
+        if reset || reboot {
             self.budget = self.budget.min(self.until.saturating_sub(now.wall));
-            self.stop = now.uptime.saturating_add(self.budget);
+            self.stop = uptime.saturating_add(self.budget);
+            self.boot.clone_from(&now.boot);
+        } else if self.boot.is_none() {
+            // 发现时钟回退时没读到启动标识，恢复后只补标识，不能再重算一次。
             self.boot.clone_from(&now.boot);
         }
-        now.wall >= self.until || now.uptime >= self.stop
+        uptime >= self.stop
     }
 }
 
@@ -120,7 +147,7 @@ impl Rules {
         self.0
             .values()
             .filter_map(|b| b.deadline.as_ref())
-            .any(|d| d.boot != now.boot || now.wall >= d.until || now.uptime >= d.stop)
+            .any(|d| d.needs_update(now))
     }
 
     fn expire(&mut self, now: &Clock) -> bool {
@@ -129,12 +156,19 @@ impl Rules {
             let Some(d) = &mut block.deadline else {
                 return true;
             };
-            changed |= d.boot != now.boot;
-            let expired = d.expired(now);
-            changed |= expired;
-            !expired
+            changed |= d.needs_update(now);
+            !d.expired(now)
         });
         changed
+    }
+
+    fn observe_elapsed(&mut self, now: &Clock) {
+        // 每次采样收紧剩余预算，随下一次副本更新落盘，避免每秒写盘。
+        if let Some(uptime) = now.uptime {
+            for d in self.0.values_mut().filter_map(|b| b.deadline.as_mut()) {
+                d.budget = d.stop.saturating_sub(uptime);
+            }
+        }
     }
 
     fn elements(&self, permanent_only: bool) -> Result<String, String> {
@@ -214,7 +248,7 @@ impl State {
             .and_then(|s| s.strip_prefix(HEADER))
         {
             let mut rules: Rules = serde_json::from_str(json).map_err(|e| e.to_string())?;
-            let dirty = rules.expire(&Clock::now()?);
+            let dirty = rules.expire(&Clock::now());
             // 即使内核表还在（只重启了 agent），也必须清理停机期间到期的封锁。
             platform::install(&rules.elements(false)?)?;
             return Ok(Self { rules, dirty });
@@ -240,16 +274,17 @@ impl State {
     }
 
     fn expire(&mut self, now: &Clock) -> Result<(), String> {
-        if !self.rules.needs_expiry_check(now) {
-            return Ok(());
-        }
-        let mut next = self.rules.clone();
-        if next.expire(now) {
+        if self.rules.needs_expiry_check(now) {
+            let mut next = self.rules.clone();
+            next.expire(now);
             // 先解除，再清记录。nft 失败保留原记录，磁盘失败则保留待写标记。
-            platform::install(&next.elements(false)?)?;
+            if next.0.len() != self.rules.0.len() {
+                platform::install(&next.elements(false)?)?;
+            }
             self.rules = next;
             self.dirty = true;
         }
+        self.rules.observe_elapsed(now);
         Ok(())
     }
 }
@@ -262,7 +297,7 @@ fn with_state<T>(
         *guard = Some(State::load()?);
     }
     let state = guard.as_mut().unwrap();
-    let now = Clock::now()?;
+    let now = Clock::now();
     state.expire(&now)?;
     action(state, &now)
 }
@@ -286,7 +321,7 @@ pub(super) fn block(target: &str, nets: &[Net], until: i64) -> Result<String, St
                 return Err(e);
             }
             let install = || {
-                if next.needs_expiry_check(&Clock::now()?) {
+                if next.needs_expiry_check(&Clock::now()) {
                     return Err("落盘期间有封锁到期，取消本次封锁".to_string());
                 }
                 platform::install(&elements)
@@ -348,18 +383,32 @@ fn tick(probe: bool) -> Result<(), String> {
     }
     if probe {
         READY.store(
-            platform::available() && storage_available() && Clock::now().is_ok(),
+            platform::available() && storage_available() && Clock::now().can_start_lease(),
             Ordering::Relaxed,
         );
     }
     Ok(())
 }
 
+fn should_log(last: &mut Option<(String, Instant)>, error: &str, now: Instant) -> bool {
+    if let Some((previous, at)) = last
+        && previous == error
+        && now.duration_since(*at) < Duration::from_secs(600)
+    {
+        return false;
+    }
+    *last = Some((error.to_owned(), now));
+    true
+}
+
 pub(super) fn start() {
-    let run = |probe| {
+    let mut last = None;
+    let mut run = move |probe| {
         if let Err(e) = tick(probe) {
             READY.store(false, Ordering::Relaxed);
-            eprintln!("维护网络封锁失败，将重试：{e}");
+            if should_log(&mut last, &e, Instant::now()) {
+                eprintln!("维护网络封锁失败，将重试：{e}");
+            }
         }
     };
     run(true);
@@ -381,8 +430,8 @@ mod tests {
     fn clock(wall: i64, uptime: i64) -> Clock {
         Clock {
             wall,
-            uptime,
-            boot: "boot-1".into(),
+            uptime: Some(uptime),
+            boot: Some("boot-1".into()),
         }
     }
 
@@ -396,14 +445,78 @@ mod tests {
         assert!(!d.expired(&clock(15, 69)));
         assert!(d.expired(&clock(15, 70)));
         let reboot = Clock {
-            boot: "boot-2".into(),
+            boot: Some("boot-2".into()),
             ..clock(10, 1)
         };
         assert!(!d.expired(&reboot));
         assert!(d.expired(&Clock {
-            uptime: 21,
+            uptime: Some(21),
             ..reboot
         }));
+    }
+
+    #[test]
+    fn missing_boot_id_does_not_stop_expiry() {
+        let mut rules = Rules::default();
+        let (target, nets) = parse_target("192.0.2.1").unwrap();
+        rules.add(&target, &nets, 120, &clock(100, 50)).unwrap();
+        let missing = Clock {
+            boot: None,
+            ..clock(101, 51)
+        };
+        assert!(Deadline::new(121, &missing).is_err());
+        assert!(!rules.needs_expiry_check(&missing));
+        assert!(!rules.expire(&missing));
+        for now in [
+            Clock {
+                wall: 120,
+                boot: None,
+                uptime: None,
+            },
+            Clock {
+                boot: None,
+                ..clock(80, 70)
+            },
+        ] {
+            let mut restored = rules.clone();
+            assert!(restored.needs_expiry_check(&now));
+            assert!(restored.expire(&now));
+            assert!(restored.0.is_empty());
+        }
+    }
+
+    #[test]
+    fn smaller_boot_clock_rebases_without_extending_remaining_time() {
+        let mut rules = Rules::default();
+        let (target, nets) = parse_target("192.0.2.1").unwrap();
+        rules.add(&target, &nets, 120, &clock(100, 50)).unwrap();
+        rules.observe_elapsed(&clock(110, 60));
+        // 仍大于开始时的 50 秒，但已比上次读数小，两种时钟同时回退。
+        let reset = clock(90, 55);
+        assert!(rules.needs_expiry_check(&reset));
+        assert!(rules.expire(&reset));
+        assert!(!rules.expire(&clock(91, 64)));
+        assert!(rules.expire(&clock(92, 65)));
+        assert!(rules.0.is_empty());
+    }
+
+    #[test]
+    fn repeated_errors_are_logged_at_most_every_ten_minutes() {
+        let mut last = None;
+        let start = Instant::now();
+        assert!(should_log(&mut last, "a", start));
+        assert!(!should_log(
+            &mut last,
+            "a",
+            start + Duration::from_secs(599)
+        ));
+        assert!(should_log(&mut last, "a", start + Duration::from_secs(600)));
+        assert!(should_log(&mut last, "b", start + Duration::from_secs(601)));
+        assert!(!should_log(
+            &mut last,
+            "b",
+            start + Duration::from_secs(602)
+        ));
     }
 
     #[test]

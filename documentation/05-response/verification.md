@@ -96,7 +96,7 @@ OCSF 1007 的 `activity_id=1` 为进程启动、`2` 为进程退出（`agent/src
 
 ### 3.5 执行回执的语义边界
 
-带期限的 `block_network` 成功回执仅确认下发时的封锁。agent 离线到期解除不会改写原回执，复核当前效果仍需独立证据（`agent/src/respond/netblock/lease.rs:242-255`）。
+带期限的 `block_network` 成功回执仅确认下发时的封锁。agent 离线到期解除不会改写原回执，复核当前效果仍需独立证据（`agent/src/respond/netblock/lease.rs:276-290`）。
 
 `command_status` 只读查询当前会话组内资产的指令最新回执，不依赖该组是否配置 SQL 查询身份；参数仅 `{"command": UUID}`，输出带 `effect=not_assessed_by_this_tool`、`retry=not_authorized_by_this_tool`（`server/internal/agentchat/command_status.go:20`、`server/internal/agentchat/command_status.go:46`、`server/internal/agentchat/command_status.go:56`）。资产换组后旧会话查不到；不存在与组外返回相同错误；不重新执行、不修改状态。
 

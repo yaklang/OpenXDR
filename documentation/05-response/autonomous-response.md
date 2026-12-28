@@ -78,9 +78,10 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 内部调用方可为 `block_network` 设置 `response.Request.LeaseUntil`。Hub 按数据库时间校验，期限必须在未来且不超过 7 天，按 Unix 秒写入签名信封内的 `Command.lease_expires_unix`。省略或线上字段为 0 时保持原有行为。签名信封自身的有效期独立计算。同一 `CommandID` 重试只回查原记录，续期需用新 ID（`server/internal/response/hub.go:220-228`、`server/internal/response/hub.go:323-360`）。
 
 - 下发前须确认最新健康快照中 `capabilities.netblock` 为 `active` 且路径为 `nft-lease`。旧 agent 会忽略新字段，Windows 对带期限的封锁返回 `unsupported`，仍支持永久封锁（`agent/src/respond/netblock.rs:255-260`）。
-- Linux 在 `/etc/openxdr/netblock.nft` 首行注释中保存完整目标、已解析的网段、到期时间和单调时钟上限。临时文件权限为 0600，同步后原子改名。带期限的封锁落盘失败即拒绝执行。文件里的 nft 脚本只含永久封锁。启动时先过滤过期目标，再合并剩余归属并更新内核表，兼容旧版副本（`agent/src/respond/netblock/lease.rs:160-185`、`agent/src/respond/netblock/lease.rs:205-228`）。
-- agent 每秒检查一次，离线时照常运行。墙钟到期或开机时长达到上限即解除，失败后重试。同次开机重启 agent 沿用原上限，主机重启后用墙钟剩余时间与原预算的较小值重新计时。agent 停止期间由下次启动清理（`agent/src/respond/netblock/lease.rs:57-79`、`agent/src/respond/netblock/lease.rs:242-255`、`agent/src/respond/netblock/lease.rs:358`）。
-- 同目标取较晚的期限。已有永久封锁时，临时封锁失败且详情以 `already_blocked:` 开头。改为永久或主动解封会清除期限。不同目标共用地址或网段重叠时，只移除到期目标，其他归属继续生效（`agent/src/respond/netblock/lease.rs:91-137`、`agent/src/respond/netblock/lease.rs:270-325`）。
+- Linux 在 `/etc/openxdr/netblock.nft` 首行注释中保存完整目标、已解析的网段、到期时间和单调时钟上限。临时文件权限为 0600，同步后原子改名。带期限的封锁落盘失败即拒绝执行。文件里的 nft 脚本只含永久封锁。启动时先过滤过期目标，再合并剩余归属并更新内核表，兼容旧版副本（`agent/src/respond/netblock/lease.rs:194-226`、`agent/src/respond/netblock/lease.rs:239-261`）。
+- agent 每秒检查一次，离线时照常运行。墙钟到期或内核 `CLOCK_BOOTTIME` 达到上限即解除。读不到 `boot_id` 时拒绝新租约，已有租约仍按两个时钟判断。若内核时钟也暂不可读，墙钟到期仍会解除（`agent/src/respond/netblock/lease.rs:26-49`、`agent/src/respond/netblock/lease.rs:61-106`）。
+- 同次开机重启 agent 沿用原上限。启动标识变化或开机时长回退时，取墙钟剩余时间和上次记录的剩余预算中的较小值重新计时。agent 停止期间到期的目标在启动时清理。解除失败每秒重试，错误内容变化时立即记录，相同错误每 10 分钟最多记录一次（`agent/src/respond/netblock/lease.rs:165-172`、`agent/src/respond/netblock/lease.rs:276-290`、`agent/src/respond/netblock/lease.rs:393-422`）。
+- 同目标取较晚的期限。已有永久封锁时，临时封锁失败且详情以 `already_blocked:` 开头。改为永久或主动解封会清除期限。不同目标共用地址或网段重叠时，只移除到期目标，其他归属继续生效（`agent/src/respond/netblock/lease.rs:118-163`、`agent/src/respond/netblock/lease.rs:305-361`）。
 
 ### 2.3 response.Hub 与 NATS 路由
 
