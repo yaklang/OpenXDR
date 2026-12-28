@@ -1,7 +1,7 @@
 import { Descriptions, Tag, Typography } from 'antd'
 import type { ReactNode } from 'react'
 import { useI18n } from '../i18n'
-import { RCODE, containerLabel, fmtDuration, forwardedFor, isInbound, protocolOf, rcodeOf } from './eventSummary'
+import { RCODE, containerLabel, fmtDuration, forwardedFor, isInbound, protocolOf, rcodeOf, sitesOf } from './eventSummary'
 
 type Raw = Record<string, any>
 
@@ -54,6 +54,8 @@ export function EventFacts({ classUid, raw, username }: { classUid: number; raw:
     if (r.src_endpoint || r.dst_endpoint) add('conn', t('factConnection'), <span className="mono">{endpoint(r.src_endpoint) || '?'} → {endpoint(r.dst_endpoint) || '?'}</span>)
     const from = forwardedFor(r)
     add('forwarded', t('factForwarded'), from.length > 0 && <>{mono(from.join(', '))}<Typography.Text type="secondary"> · {t('factForwardedHint')}</Typography.Text></>)
+    const sites = sitesOf(r)
+    add('site', t('factSite'), sites.length > 0 && mono(sites.join(', ')))
   }
 
   if (classUid === 4001 && (r.src_endpoint || r.dst_endpoint)) {

@@ -127,6 +127,11 @@ clients are kept apart, and triage and the console show the address as a claim t
 used to find the asset, to correlate, to match threat intelligence or to respond. Send it only when the proxy sets the
 header itself: a header that clients can write lets an attacker name anyone.
 
+If the product protects several websites, put the one the request was for in `evidences[].http_request.url.hostname`,
+without a port and at most 256 bytes. Alerts for different sites are kept apart, and triage and the console show the
+name. It is never used to find the asset, to match threat intelligence or to respond. Prefer the name of the configured
+site over the raw `Host` header, and leave the field out if there is none: an empty name rejects the line.
+
 ### 4001 and 4003
 
 At least one of `src_endpoint` and `dst_endpoint` needs a valid `ip`. The source is the side that

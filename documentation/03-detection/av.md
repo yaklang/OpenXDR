@@ -23,7 +23,7 @@
 - **文件活动（1001）**：Linux `fswatch.rs` 的 inotify 路径（`agent/src/collector/fswatch.rs:759`）、fanotify 路径（`agent/src/collector/fswatch.rs:1416`）与 Windows RDCW（`agent/src/collector/fswatch_win.rs:185`）把事件交给 `send_file_event`（`agent/src/collector/hash.rs:88`），由全进程唯一的哈希线程补上哈希（`attach_file_hashes`，`agent/src/collector/hash.rs:108`）再上报；文件监控线程只收事件、不读文件内容。等待队列 64 条（`HASH_QUEUE`，`agent/src/collector/hash.rs:25`），满了就不带哈希直接上报，不丢事件。只有 Create(1)/Update(3) 计算，Delete(4) 时文件可能已不存在，不算也不填 null。文件 >32 MiB 不算（`MAX_EVENT_FILE_SIZE`，`agent/src/collector/hash.rs:23`）：被监控目录里普通用户也能反复改写文件，每次改动都要整个重读。
 - **SHA-256 与 TLSH 同一次读取**：`hashes_of` 按「路径 + 设备号/inode/ctime + mtime + 大小」缓存（上限 4096 条），文件变化即重算；`file_hashes_uncached`（`agent/src/collector/hash.rs:46`）供按需扫描用，不挤占采集缓存。打开一律用 `O_NONBLOCK`（`open_nonblock`，`agent/src/collector/hash.rs:51`），路径被换成命名管道时立即放弃、不等写端；文件事件不跟随符号链接。进程 exe 与按需扫描的文件 >128 MiB 不算（`MAX_FILE_SIZE`，`agent/src/collector/hash.rs:21`）；TLSH 对 <50 字节或分布过于单一的文件可能失败，此时只填 SHA-256。
 - **进程 exe**：进程事件继续带 `process.file.sha256`（`exe_sha256`，`agent/src/collector/hash.rs:130`），供精确哈希情报与 `scan_file` 之外的哈希碰撞使用；进程 exe 不填 TLSH。
-- 哈希字段在事件 raw 中位于 `file` 对象（`file.sha256` / `file.tlsh`）或 `process.file` 对象；服务端情报收集器按字段名识别（`server/internal/intel/store.go:428-457`），**不信任任意字段名**，只认 `sha256/sha1/md5/hashes/hash/ja3_hash/ja3s_hash` 与 `tlsh`。
+- 哈希字段在事件 raw 中位于 `file` 对象（`file.sha256` / `file.tlsh`）或 `process.file` 对象；服务端情报收集器按字段名识别（`server/internal/intel/store.go:428-459`），**不信任任意字段名**，只认 `sha256/sha1/md5/hashes/hash/ja3_hash/ja3s_hash` 与 `tlsh`。
 - 采集侧失败即缺省：文件读不到、不是普通文件或过大就不填字段，不拿旧缓存顶替；事件仍照常上报。
 
 ## 3. 本机文件扫描 `scan_file`
@@ -104,7 +104,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 - **IOC 类型**：`intels.kind` 与 `intel_allows.kind` 新增 `fuzzy`（`server/ent/schema/intel.go:25`、`server/ent/schema/intelallow.go:25`）。`POST /api/intel` 可显式 `kind:"fuzzy"` + 70 位十六进制 TLSH（可带 `T1` 前缀，`server/internal/api/intel.go:392-395`）；`detectKind` 自动识别 IP、32/40/64 位精确哈希、70 位 TLSH（含 `T1` 前缀，归一为 70 位）与域名（`server/internal/api/intel.go:455-467`）；批量导入 `POST /api/intel/import` 同样按 `detectKind` 识别并归一 `fuzzy` 值（`server/internal/api/intel.go:220-221`）。
 - **匹配**：`Store.Match`（`server/internal/intel/store.go:190`）收集事件中所有 `tlsh` 字段（`collector`，`server/internal/intel/store.go:428`），与每个未过期 `fuzzy` IOC 计算 TLSH 距离；`Diff <= FUZZY_MATCH_THRESHOLD`（默认 30，`DefaultFuzzyThreshold`，`server/internal/intel/store.go:70`；可被运行参数覆盖，`server/internal/intel/store.go:288`）即命中，规则 ID `intel:fuzzy:<tlsh>`（`server/internal/intel/store.go:282`）、级别取 IOC 级别。同一事件同一 IOC 只命中一次。阈值越小越严格；0 只匹配完全相同。
-- **白名单**：`ParseAllow`（`server/internal/intel/store.go:389`）在 IP / 网段 / 域名之前先认 32/40/64 位精确哈希（`kind=hash`）与 70 位 TLSH（`kind=fuzzy`，`NormalizeTLSH`，`server/internal/intel/store.go:470`）；`POST /api/intel/allowlist` 接受这几种值（`server/internal/api/intelallow.go:71`）。精确哈希放行按小写精确比对（`allowedHash`，`server/internal/intel/store.go:296`）；模糊白名单同样按 TLSH 距离阈值放行，**只有确实撞上未过期 fuzzy IOC 才计白名单命中数，同一事件同一条目只计一次**（`server/internal/intel/store.go:265-275`）。
+- **白名单**：`ParseAllow`（`server/internal/intel/store.go:389`）在 IP / 网段 / 域名之前先认 32/40/64 位精确哈希（`kind=hash`）与 70 位 TLSH（`kind=fuzzy`，`NormalizeTLSH`，`server/internal/intel/store.go:472`）；`POST /api/intel/allowlist` 接受这几种值（`server/internal/api/intelallow.go:71`）。精确哈希放行按小写精确比对（`allowedHash`，`server/internal/intel/store.go:296`）；模糊白名单同样按 TLSH 距离阈值放行，**只有确实撞上未过期 fuzzy IOC 才计白名单命中数，同一事件同一条目只计一次**（`server/internal/intel/store.go:265-275`）。
 - 订阅、导入、手工条目与 `confirmed` 来源都受白名单约束；阈值对所有模糊匹配（含白名单）同一口径。
 
 ## 7. 确认风险写入 IOC 与撤销

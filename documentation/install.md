@@ -84,10 +84,10 @@ curl -fsS https://<地址>/readyz        # 返回 ready；/healthz 返回 ok
 
 ### AI 模型
 
-1. 控制台「系统设置 → AI 模型」填任意 OpenAI 兼容端点、模型名与密钥（`web/src/i18n.tsx:2463`）。不填也能用检测与降噪，只是没有 AI 研判与 AI 助手。
+1. 控制台「系统设置 → AI 模型」填任意 OpenAI 兼容端点、模型名与密钥（`web/src/i18n.tsx:2464`）。不填也能用检测与降噪，只是没有 AI 研判与 AI 助手。
 2. 控制台保存过的项优先于环境变量，各节点读库并缓存约 15 秒，十几秒内生效、无需重启（`server/internal/aiconf/aiconf.go:2-3`、`server/internal/aiconf/aiconf.go:25`）。密钥用 `HOST_CREDENTIAL_KEY` 加密落库，缺这把钥匙时控制台不能保存密钥，只能用环境变量（`server/internal/aiconf/aiconf.go:474`）；一行安装脚本会自动生成。
 3. 一行安装的编排把 `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY`、`PI_MODEL`、`PI_MAX_OUTPUT_TOKENS`、`PI_CONTEXT_WINDOW`、`AI_CONTEXT_WINDOW`、`AI_MAX_OUTPUT_TOKENS`、`AI_TIMEOUT_SECONDS`、`AI_MAX_RETRIES`、`SCHEDULE_MAX_RUNNING`、`DISPLAY_TZ`、`PI_GROUP_DAILY_TOKENS` 作为环境变量默认值透传给 server（`deploy/install/docker-compose.yml:75-93`）；`AI_MODEL` 用于研判与资产标注，`PI_MODEL` 用于 AI 助手与定时任务。
-4. 自部署推理服务出现测试连接空内容、思考耗尽预算或回复截断时，在控制台「系统设置 → AI 模型 → 默认推理强度」设为 `none`（字段对应 `AI_REASONING_EFFORT`，`web/src/i18n.tsx:2686`、`server/main.go:899`）。一行安装编排未透传 `AI_REASONING_EFFORT`，在控制台设置即可；从源码 `docker compose` 可用该变量（`./docker-compose.yml:64`）。推理服务模板不认这个参数时关不掉思考，需在服务侧关闭。
+4. 自部署推理服务出现测试连接空内容、思考耗尽预算或回复截断时，在控制台「系统设置 → AI 模型 → 默认推理强度」设为 `none`（字段对应 `AI_REASONING_EFFORT`，`web/src/i18n.tsx:2687`、`server/main.go:899`）。一行安装编排未透传 `AI_REASONING_EFFORT`，在控制台设置即可；从源码 `docker compose` 可用该变量（`./docker-compose.yml:64`）。推理服务模板不认这个参数时关不掉思考，需在服务侧关闭。
 5. 代理：server 默认不走环境代理（`AI_USE_ENV_PROXY=false`，`server/main.go:794`）。若自维护编排向容器注入 `HTTP_PROXY` 访问内网模型端点，设置 `NO_PROXY` 覆盖该端点，或设 `AI_USE_ENV_PROXY=true`；一行安装编排不向 server 注入代理变量（`deploy/install/docker-compose.yml:48-106`）。
 
 ### 信任 CA（仅自建 CA 模式）

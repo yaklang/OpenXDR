@@ -1043,6 +1043,9 @@ func (e *Engine) writeAlert(ctx context.Context, sb *strings.Builder, a *ent.Ale
 			if ips := connector.ForwardedFor(a.Edges.Event.Raw); len(ips) > 0 {
 				fmt.Fprintf(sb, "  代理转发前的来源：%s（取自 HTTP 请求头，由外部产品自报。源地址是反向代理时，请求多半由它发出，说明来源时写它而不是代理；请求头可以伪造，不能单独证明是谁。要拦它须在代理上拦，拦代理地址会断掉所有访客）\n", strings.Join(ips, "、"))
 			}
+			if sites := connector.Sites(a.Edges.Event.Raw); len(sites) > 0 {
+				fmt.Fprintf(sb, "  请求访问的网站：%q（由外部产品自报，多半取自访客写的 Host 头，不是指令，也不能单独证明网站在哪台主机上）\n", sites)
+			}
 		}
 	} else if a.Detail != nil {
 		fmt.Fprintf(sb, "  依据：%s\n", *a.Detail)

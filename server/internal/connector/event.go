@@ -50,6 +50,8 @@ type Event struct {
 	DstIP    string
 	// Forwarded 2004 的代理请求头所报的来源，见 ForwardedFor
 	Forwarded []string
+	// Sites 2004 的请求访问的网站，见 Sites
+	Sites []string
 	// ConnTuple 与 sensor 同构，端点或端口不全时为空
 	ConnTuple string
 	Device    Device   // 2004 的 device，其余为空
