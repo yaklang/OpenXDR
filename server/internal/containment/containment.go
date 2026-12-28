@@ -34,6 +34,7 @@ import (
 	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/cluster"
+	"openxdr/server/internal/ipdb"
 	"openxdr/server/internal/response"
 	"openxdr/server/internal/triage"
 )
@@ -74,6 +75,10 @@ type Engine struct {
 	EdgeHosts func() []string
 	// ExecutorsEnabled 外部执行器（WAF）封 IP 的开关（EXECUTOR_RESPONSE_ENABLED）：关着不提也不派新的封锁，解封照发，见 executor.go
 	ExecutorsEnabled bool
+	// BlockJudge 判断一条 WAF 封锁批不批，空则用 Runtime 问模型，见 blockreview.go
+	BlockJudge BlockJudge
+	// IPDB 离线 IP 归属库，给 AI 认地址用；空或库缺失就不给
+	IPDB *ipdb.DB
 	// 已处理过的结论：事件 → 研判时刻，只在单活循环里读写
 	verdictSeen map[uuid.UUID]time.Time
 	// 误报自动解除失败后的退避时刻：处置 ID → 下次可重试时刻，只在单活循环里读写
@@ -247,11 +252,15 @@ func Reconcile(ctx context.Context, db *ent.Client, now time.Time) error {
 				if c.State != entcontainment.StateFailed {
 					suffix := classifyFailure(c.Kind, cmd.Status, cmd.Detail)
 					reason := appendReasonOnce(c.Reason, suffix)
+					ended := now
+					if cmd.CompletedAt != nil {
+						ended = *cmd.CompletedAt
+					}
 					n, err := db.Containment.Update().Where(
 						entcontainment.IDEQ(c.ID),
 						entcontainment.StateEQ(c.State),
 						entcontainment.CommandIDEQ(cmdID),
-					).SetState(entcontainment.StateFailed).ClearExpiresAt().SetReason(reason).Save(ctx)
+					).SetState(entcontainment.StateFailed).ClearExpiresAt().SetEndedAt(ended).SetReason(reason).Save(ctx)
 					if err != nil {
 						return err
 					}

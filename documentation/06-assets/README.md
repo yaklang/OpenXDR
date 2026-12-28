@@ -45,8 +45,8 @@
 | `identity-maintenance` | `directory.RunMaintenance` | 保留 `IDENTITY_RUN_RETENTION_DAYS` 默认 30 天 | `server/main.go:567`、`server/main.go:571` |
 | `identity-graph` | `identity.RunGraph` | 每 1 分钟一轮，单轮超时 5 分钟，失败下轮重试 | `server/main.go:571`、`server/internal/identity/graph.go:21` |
 | `asset-retire-close` | `assetretire.Closer.Run` | 每 1 分钟兜底结案纯退役资产遗留事件 | `server/main.go:677`、`server/internal/assetretire/retire.go:128` |
-| `vuln-sync` | `vuln.Syncer.Run` | `VULN_SYNC_HOURS` 默认 24（0 关闭）；OSV 基址 `VULN_OSV_URL`，默认 `https://osv-vulnerabilities.storage.googleapis.com`；`VULN_DIR` 指向离线目录时不联网 | `server/main.go:1534-1537`、`server/internal/vuln/sync.go:26` |
-| `authentik-events` | `authentik.Poller.Run` | 每 30 秒；需 `AUTHENTIK_URL`、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 与事件总线 | `server/main.go:1219-1220` |
+| `vuln-sync` | `vuln.Syncer.Run` | `VULN_SYNC_HOURS` 默认 24（0 关闭）；OSV 基址 `VULN_OSV_URL`，默认 `https://osv-vulnerabilities.storage.googleapis.com`；`VULN_DIR` 指向离线目录时不联网 | `server/main.go:1541-1544`、`server/internal/vuln/sync.go:26` |
+| `authentik-events` | `authentik.Poller.Run` | 每 30 秒；需 `AUTHENTIK_URL`、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 与事件总线 | `server/main.go:1226-1227` |
 
 ## 边界与相邻分部
 
@@ -82,7 +82,7 @@
 | `server/internal/assetretire/retire.go:56`、`server/internal/assetretire/park.go:37`、`server/internal/assetretire/uninstall.go:15` | 退役 `Retire`、停机保留 `Park`、卸载回执 `Uninstalled` |
 | `server/internal/hostres/hostres.go:24`、`server/internal/hostres/hostres.go:52` | 过期阈值 `StaleAfter = 5 * time.Minute` 与样本解析 `Parse` |
 | `server/internal/sshkeys/sshkeys.go:103`、`server/internal/sshkeys/sshkeys.go:176`、`server/internal/sshkeys/sshkeys.go:823` | 登录刷新 `RecordLogin`、快照入库 `IngestSnapshot`、列表 `List` |
-| `server/internal/ipdb/ipdb.go:156`、`server/cmd/ipdb/main.go:1` | 离线库校验 `Validate` 与 DB-IP Lite 下载工具 |
+| `server/internal/ipdb/ipdb.go:173`、`server/cmd/ipdb/main.go:1` | 离线库校验 `Validate` 与 DB-IP Lite 下载工具 |
 | `server/cmd/graphaudit/main.go:1`、`server/cmd/graphrebuild/main.go:1` | 只读核对工具与图谱重建工具 |
 | `server/internal/api/assetmap.go:22`、`server/internal/api/api.go:184-190` | `AssetMapPaths` 与图谱/攻击面/区域/画像路由；资产列表、retire/restore/uninstall/park/unpark、导出路由 |
 | `server/internal/api/vulns.go:57`、`server/internal/api/vulns.go:78` | `GET /api/assets/{id}/vulns` 与 `GET /api/vulns/summary` |

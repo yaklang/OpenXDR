@@ -21735,6 +21735,9 @@ type ContainmentMutation struct {
 	executor_id     *uuid.UUID
 	block_hours     *int
 	addblock_hours  *int
+	ai_asks         *int
+	addai_asks      *int
+	ai_asked_at     *time.Time
 	clearedFields   map[string]struct{}
 	done            bool
 	oldValue        func(context.Context) (*Containment, error)
@@ -22876,6 +22879,111 @@ func (m *ContainmentMutation) ResetBlockHours() {
 	m.addblock_hours = nil
 }
 
+// SetAiAsks sets the "ai_asks" field.
+func (m *ContainmentMutation) SetAiAsks(i int) {
+	m.ai_asks = &i
+	m.addai_asks = nil
+}
+
+// AiAsks returns the value of the "ai_asks" field in the mutation.
+func (m *ContainmentMutation) AiAsks() (r int, exists bool) {
+	v := m.ai_asks
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAiAsks returns the old "ai_asks" field's value of the Containment entity.
+// If the Containment object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ContainmentMutation) OldAiAsks(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAiAsks is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAiAsks requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAiAsks: %w", err)
+	}
+	return oldValue.AiAsks, nil
+}
+
+// AddAiAsks adds i to the "ai_asks" field.
+func (m *ContainmentMutation) AddAiAsks(i int) {
+	if m.addai_asks != nil {
+		*m.addai_asks += i
+	} else {
+		m.addai_asks = &i
+	}
+}
+
+// AddedAiAsks returns the value that was added to the "ai_asks" field in this mutation.
+func (m *ContainmentMutation) AddedAiAsks() (r int, exists bool) {
+	v := m.addai_asks
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetAiAsks resets all changes to the "ai_asks" field.
+func (m *ContainmentMutation) ResetAiAsks() {
+	m.ai_asks = nil
+	m.addai_asks = nil
+}
+
+// SetAiAskedAt sets the "ai_asked_at" field.
+func (m *ContainmentMutation) SetAiAskedAt(t time.Time) {
+	m.ai_asked_at = &t
+}
+
+// AiAskedAt returns the value of the "ai_asked_at" field in the mutation.
+func (m *ContainmentMutation) AiAskedAt() (r time.Time, exists bool) {
+	v := m.ai_asked_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAiAskedAt returns the old "ai_asked_at" field's value of the Containment entity.
+// If the Containment object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ContainmentMutation) OldAiAskedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAiAskedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAiAskedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAiAskedAt: %w", err)
+	}
+	return oldValue.AiAskedAt, nil
+}
+
+// ClearAiAskedAt clears the value of the "ai_asked_at" field.
+func (m *ContainmentMutation) ClearAiAskedAt() {
+	m.ai_asked_at = nil
+	m.clearedFields[containment.FieldAiAskedAt] = struct{}{}
+}
+
+// AiAskedAtCleared returns if the "ai_asked_at" field was cleared in this mutation.
+func (m *ContainmentMutation) AiAskedAtCleared() bool {
+	_, ok := m.clearedFields[containment.FieldAiAskedAt]
+	return ok
+}
+
+// ResetAiAskedAt resets all changes to the "ai_asked_at" field.
+func (m *ContainmentMutation) ResetAiAskedAt() {
+	m.ai_asked_at = nil
+	delete(m.clearedFields, containment.FieldAiAskedAt)
+}
+
 // Where appends a list predicates to the ContainmentMutation builder.
 func (m *ContainmentMutation) Where(ps ...predicate.Containment) {
 	m.predicates = append(m.predicates, ps...)
@@ -22910,7 +23018,7 @@ func (m *ContainmentMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ContainmentMutation) Fields() []string {
-	fields := make([]string, 0, 23)
+	fields := make([]string, 0, 25)
 	if m.created_at != nil {
 		fields = append(fields, containment.FieldCreatedAt)
 	}
@@ -22980,6 +23088,12 @@ func (m *ContainmentMutation) Fields() []string {
 	if m.block_hours != nil {
 		fields = append(fields, containment.FieldBlockHours)
 	}
+	if m.ai_asks != nil {
+		fields = append(fields, containment.FieldAiAsks)
+	}
+	if m.ai_asked_at != nil {
+		fields = append(fields, containment.FieldAiAskedAt)
+	}
 	return fields
 }
 
@@ -23034,6 +23148,10 @@ func (m *ContainmentMutation) Field(name string) (ent.Value, bool) {
 		return m.ExecutorID()
 	case containment.FieldBlockHours:
 		return m.BlockHours()
+	case containment.FieldAiAsks:
+		return m.AiAsks()
+	case containment.FieldAiAskedAt:
+		return m.AiAskedAt()
 	}
 	return nil, false
 }
@@ -23089,6 +23207,10 @@ func (m *ContainmentMutation) OldField(ctx context.Context, name string) (ent.Va
 		return m.OldExecutorID(ctx)
 	case containment.FieldBlockHours:
 		return m.OldBlockHours(ctx)
+	case containment.FieldAiAsks:
+		return m.OldAiAsks(ctx)
+	case containment.FieldAiAskedAt:
+		return m.OldAiAskedAt(ctx)
 	}
 	return nil, fmt.Errorf("unknown Containment field %s", name)
 }
@@ -23259,6 +23381,20 @@ func (m *ContainmentMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetBlockHours(v)
 		return nil
+	case containment.FieldAiAsks:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAiAsks(v)
+		return nil
+	case containment.FieldAiAskedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAiAskedAt(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Containment field %s", name)
 }
@@ -23276,6 +23412,9 @@ func (m *ContainmentMutation) AddedFields() []string {
 	if m.addblock_hours != nil {
 		fields = append(fields, containment.FieldBlockHours)
 	}
+	if m.addai_asks != nil {
+		fields = append(fields, containment.FieldAiAsks)
+	}
 	return fields
 }
 
@@ -23290,6 +23429,8 @@ func (m *ContainmentMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedReviews()
 	case containment.FieldBlockHours:
 		return m.AddedBlockHours()
+	case containment.FieldAiAsks:
+		return m.AddedAiAsks()
 	}
 	return nil, false
 }
@@ -23319,6 +23460,13 @@ func (m *ContainmentMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddBlockHours(v)
+		return nil
+	case containment.FieldAiAsks:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddAiAsks(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Containment numeric field %s", name)
@@ -23360,6 +23508,9 @@ func (m *ContainmentMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(containment.FieldExecutorID) {
 		fields = append(fields, containment.FieldExecutorID)
+	}
+	if m.FieldCleared(containment.FieldAiAskedAt) {
+		fields = append(fields, containment.FieldAiAskedAt)
 	}
 	return fields
 }
@@ -23407,6 +23558,9 @@ func (m *ContainmentMutation) ClearField(name string) error {
 		return nil
 	case containment.FieldExecutorID:
 		m.ClearExecutorID()
+		return nil
+	case containment.FieldAiAskedAt:
+		m.ClearAiAskedAt()
 		return nil
 	}
 	return fmt.Errorf("unknown Containment nullable field %s", name)
@@ -23484,6 +23638,12 @@ func (m *ContainmentMutation) ResetField(name string) error {
 		return nil
 	case containment.FieldBlockHours:
 		m.ResetBlockHours()
+		return nil
+	case containment.FieldAiAsks:
+		m.ResetAiAsks()
+		return nil
+	case containment.FieldAiAskedAt:
+		m.ResetAiAskedAt()
 		return nil
 	}
 	return fmt.Errorf("unknown Containment field %s", name)
@@ -30288,6 +30448,7 @@ type ExecutorMutation struct {
 	alert_integration_id *uuid.UUID
 	label                *string
 	enabled              *bool
+	ai_approve           *bool
 	last_seen_at         *time.Time
 	clearedFields        map[string]struct{}
 	done                 bool
@@ -30664,6 +30825,42 @@ func (m *ExecutorMutation) ResetEnabled() {
 	m.enabled = nil
 }
 
+// SetAiApprove sets the "ai_approve" field.
+func (m *ExecutorMutation) SetAiApprove(b bool) {
+	m.ai_approve = &b
+}
+
+// AiApprove returns the value of the "ai_approve" field in the mutation.
+func (m *ExecutorMutation) AiApprove() (r bool, exists bool) {
+	v := m.ai_approve
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAiApprove returns the old "ai_approve" field's value of the Executor entity.
+// If the Executor object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExecutorMutation) OldAiApprove(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAiApprove is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAiApprove requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAiApprove: %w", err)
+	}
+	return oldValue.AiApprove, nil
+}
+
+// ResetAiApprove resets all changes to the "ai_approve" field.
+func (m *ExecutorMutation) ResetAiApprove() {
+	m.ai_approve = nil
+}
+
 // SetLastSeenAt sets the "last_seen_at" field.
 func (m *ExecutorMutation) SetLastSeenAt(t time.Time) {
 	m.last_seen_at = &t
@@ -30747,7 +30944,7 @@ func (m *ExecutorMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ExecutorMutation) Fields() []string {
-	fields := make([]string, 0, 8)
+	fields := make([]string, 0, 9)
 	if m.created_at != nil {
 		fields = append(fields, executor.FieldCreatedAt)
 	}
@@ -30768,6 +30965,9 @@ func (m *ExecutorMutation) Fields() []string {
 	}
 	if m.enabled != nil {
 		fields = append(fields, executor.FieldEnabled)
+	}
+	if m.ai_approve != nil {
+		fields = append(fields, executor.FieldAiApprove)
 	}
 	if m.last_seen_at != nil {
 		fields = append(fields, executor.FieldLastSeenAt)
@@ -30794,6 +30994,8 @@ func (m *ExecutorMutation) Field(name string) (ent.Value, bool) {
 		return m.Label()
 	case executor.FieldEnabled:
 		return m.Enabled()
+	case executor.FieldAiApprove:
+		return m.AiApprove()
 	case executor.FieldLastSeenAt:
 		return m.LastSeenAt()
 	}
@@ -30819,6 +31021,8 @@ func (m *ExecutorMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldLabel(ctx)
 	case executor.FieldEnabled:
 		return m.OldEnabled(ctx)
+	case executor.FieldAiApprove:
+		return m.OldAiApprove(ctx)
 	case executor.FieldLastSeenAt:
 		return m.OldLastSeenAt(ctx)
 	}
@@ -30878,6 +31082,13 @@ func (m *ExecutorMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetEnabled(v)
+		return nil
+	case executor.FieldAiApprove:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAiApprove(v)
 		return nil
 	case executor.FieldLastSeenAt:
 		v, ok := value.(time.Time)
@@ -30970,6 +31181,9 @@ func (m *ExecutorMutation) ResetField(name string) error {
 		return nil
 	case executor.FieldEnabled:
 		m.ResetEnabled()
+		return nil
+	case executor.FieldAiApprove:
+		m.ResetAiApprove()
 		return nil
 	case executor.FieldLastSeenAt:
 		m.ResetLastSeenAt()

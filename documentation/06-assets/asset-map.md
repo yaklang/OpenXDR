@@ -221,14 +221,14 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 | 项 | 说明 |
 |---|---|
 | 数据源 | DB-IP Lite（CC BY 4.0），每月更新；同结构的 GeoLite2-ASN / GeoLite2-Country 改成相同文件名也能用，许可由使用者遵守（`server/internal/ipdb/ipdb.go:1`） |
-| 文件名 | `dbip-asn-lite.mmdb` 与 `dbip-country-lite.mmdb`（`server/internal/ipdb/ipdb.go:19`），各自可缺 |
-| 目录 | `IPDB_DIR`；server 镜像默认 `/opt/openxdr/ipdb`（`server/Dockerfile:55`）；未配置时启动日志说明一次，不填离线字段（`server/internal/ipdb/ipdb.go:46`） |
-| 加载 | `Refresh` 比较修改时间与大小，文件被替换后下一次刷新重新打开，不用重启；打不开时保留原库继续查；库缺失日志只说明一次；类型不符（metadata `database_type` 不含 `ASN`/`Country`）拒绝打开（`server/internal/ipdb/ipdb.go:109`、`server/internal/ipdb/ipdb.go:140`） |
-| 查询 | `Lookup` 取 `autonomous_system_number`、`autonomous_system_organization`、`country.iso_code`；解码失败按没有；只对公网地址查（`server/internal/ipdb/ipdb.go:74`） |
+| 文件名 | `dbip-asn-lite.mmdb` 与 `dbip-country-lite.mmdb`（`server/internal/ipdb/ipdb.go:20`），各自可缺 |
+| 目录 | `IPDB_DIR`；server 镜像默认 `/opt/openxdr/ipdb`（`server/Dockerfile:55`）；未配置时启动日志说明一次，不填离线字段（`server/internal/ipdb/ipdb.go:48`） |
+| 加载 | `Refresh` 比较修改时间与大小，文件被替换后下一次刷新重新打开，不用重启；打不开时保留原库继续查；库缺失日志只说明一次；类型不符（metadata `database_type` 不含 `ASN`/`Country`）拒绝打开（`server/internal/ipdb/ipdb.go:126`、`server/internal/ipdb/ipdb.go:157`） |
+| 查询 | `Lookup` 取 `autonomous_system_number`、`autonomous_system_organization`、`country.iso_code`；解码失败按没有；只对公网地址查（`server/internal/ipdb/ipdb.go:87`） |
 | 物化字段 | `ip_infos.ipdb_asn / ipdb_org / ipdb_country / ipdb_at`，与 VirusTotal 的 `asn / as_owner / country / vt_at` 分开存、各自到期重查 |
 | 额度与缺失 | 每轮最多 1000 个地址（`ipdbPerRound`，`server/internal/assetmap/ipinfo.go:36`）；库缺失时字段留空；已加载的库文件被删除仍可用旧映射 |
 | 更新命令 | `openxdr-ipdb [-dir <目录>] [-month YYYY-MM]`（`server/cmd/ipdb/main.go:38`）；`-dir` 默认 `IPDB_DIR`；默认取当月，未发布退回上月（DB-IP 只保留最近两个月） |
-| 下载与校验 | 从 `https://download.db-ip.com/free` 下载 `dbip-{asn,country}-lite-YYYY-MM.mmdb.gz`（`server/cmd/ipdb/main.go:52`）；gzip 解压上限 512 MiB，`ipdb.Validate` 做结构校验、库类型校验并用 `8.8.8.8` 探测有记录（`server/internal/ipdb/ipdb.go:156`）；打印 sha256；两份都通过后原子改名替换，并写 `NOTICE` |
+| 下载与校验 | 从 `https://download.db-ip.com/free` 下载 `dbip-{asn,country}-lite-YYYY-MM.mmdb.gz`（`server/cmd/ipdb/main.go:52`）；gzip 解压上限 512 MiB，`ipdb.Validate` 做结构校验、库类型校验并用 `8.8.8.8` 探测有记录（`server/internal/ipdb/ipdb.go:173`）；打印 sha256；两份都通过后原子改名替换，并写 `NOTICE` |
 | 离线环境 | 在能联网的机器上跑完，把两个 `.mmdb` 拷入目标目录（先拷临时名再改名） |
 | 署名 | 控制台用到离线库数据时明细带 DB-IP 署名链接；`README.md` 与 `README.en.md` 也指向本节。再分发库文件须附许可与署名（`server/cmd/ipdb/main.go:86`） |
 
@@ -246,13 +246,13 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 优先级由 `sourceRank` 定义：`ai=1`、`investigation=2`、`human=3`（`server/internal/assetmap/services.go:31`）。`SetServiceNote`（`server/internal/assetmap/services.go:53`）在事务里 `FOR UPDATE` 锁资产行：资产上必须存在该监听，旧来源优先级更高时返回 `errLowerSource`；`Name` 为空表示清除，同样遵守优先级。`CleanNote`（`server/internal/assetmap/services.go:87`）截断名称 32 字、说明 300 字，风险只接受 `high / medium / low` 或空；`Risk` 覆盖按端口推测的风险档，进而影响风险分。
 
-调查入口在 `web/src/pages/AttackSurfacePage.tsx:272`：点「调查」关闭抽屉，用 `useHandoff`（`web/src/components/Handoff.tsx:26`）打开 Orchestrator Copilot 并填入可编辑草稿，提示词要求只读核查软件、服务单元与访问必要性、给出风险评估与建议，不修改配置或重启服务（`web/src/i18n.tsx:2391`）。调查会话里的命令照常受命令名单与审批约束，详见 [Orchestrator Copilot、会话与工具](../04-ai/copilot.md) 与 [命令执行闸门与审批](../04-ai/command-gate.md)。
+调查入口在 `web/src/pages/AttackSurfacePage.tsx:272`：点「调查」关闭抽屉，用 `useHandoff`（`web/src/components/Handoff.tsx:26`）打开 Orchestrator Copilot 并填入可编辑草稿，提示词要求只读核查软件、服务单元与访问必要性、给出风险评估与建议，不修改配置或重启服务（`web/src/i18n.tsx:2396`）。调查会话里的命令照常受命令名单与审批约束，详见 [Orchestrator Copilot、会话与工具](../04-ai/copilot.md) 与 [命令执行闸门与审批](../04-ai/command-gate.md)。
 
 **公网外联调查结论**同构地存在 `assets.egress_notes`，键为公网地址（`server/internal/assetmap/egress.go:21`）：`egress` 工具（`server/internal/agentchat/egress.go:29`）以 `investigation` 来源写入；`SetEgressNote`（`server/internal/assetmap/egress.go:31`）只收这台主机最近 30 天确实连过的公网地址，对不上时返回最近连过的最多 10 个公网地址（`server/internal/assetmap/egress.go:71`）；优先级与服务说明相同。当前 HTTP API 未见写入 `egress_notes` 的人工端点，人工可通过资产标注的 `relation_notes` 给用途（未发现独立人工 API，按当前代码记录）。
 
 ## 接口
 
-`api.AssetMap`（`server/internal/api/assetmap.go:29`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1563`、`server/main.go:1564`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
+`api.AssetMap`（`server/internal/api/assetmap.go:29`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1570`、`server/main.go:1571`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
 
 | 方法与路径 | 权限 | 说明 | 源码 |
 |---|---|---|---|

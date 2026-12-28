@@ -6,7 +6,7 @@
 
 ## 1. 总览与组件
 
-`notify` 是集群单活任务（`server/main.go:1083-1089`）。即时扫描和日报各有独立的定时循环，任一档重试都不会阻塞另一档。失联与恢复、采集异常与恢复、审批、维护停止、自动化停用、AI 停摆与恢复、用量突增、资源压力、紧急报告仍即时推送。
+`notify` 是集群单活任务（`server/main.go:1090-1096`）。即时扫描和日报各有独立的定时循环，任一档重试都不会阻塞另一档。失联与恢复、采集异常与恢复、审批、维护停止、自动化停用、AI 停摆与恢复、用量突增、资源压力、紧急报告仍即时推送。
 
 | 组件 | 职责 | 关键位置 |
 |---|---|---|
@@ -14,7 +14,7 @@
 | `Settings` | 推送目标（`settings.notify`）、启用时刻、日报与健康状态读写 | `server/internal/notify/settings.go:33` |
 | `Webhook` | 即时发送 `Send`、日报暂存 `Later`、发送测试 `SendTo` | `server/internal/notify/notify.go:556` |
 | `Health` / collector | 渠道健康 API 与 Prometheus 指标 | `server/internal/notify/health.go:47`、`server/internal/notify/health.go:197` |
-| 每日汇总 | 待复核事件、待答问题、运维消息和处置提议计数 | `server/internal/notify/daily.go:72` |
+| 每日汇总 | 待复核事件、待答问题、运维消息和处置提议计数 | `server/internal/notify/daily.go:75` |
 | 运维风险 | 持续磁盘/内存/thin 池压力升级通知 | `server/internal/notify/finding.go:28` |
 | `review` 口径 | 待复核、静默自治、高危良性、转人工、重研判 | `server/internal/review/review.go:19`、`server/internal/review/retriage.go:28` |
 
@@ -22,7 +22,7 @@
 
 ### 2.1 周期与批次
 
-`WEBHOOK_INTERVAL_SECONDS` 默认 30 秒。即时循环依次调用 `sweep`、`sweepFindings`、`watch`（`server/internal/notify/notify.go:64`）。日报循环按同一间隔检查到期时间（`server/internal/notify/daily.go:57`）。
+`WEBHOOK_INTERVAL_SECONDS` 默认 30 秒。即时循环依次调用 `sweep`、`sweepFindings`、`watch`（`server/internal/notify/notify.go:64`）。日报循环按同一间隔检查到期时间（`server/internal/notify/daily.go:60`）。
 
 `sweep`（`server/internal/notify/notify.go:109`）按以下顺序处理事件。
 
@@ -56,7 +56,7 @@
 
 | 谓词 | 语义 | 通知中的用法 |
 |---|---|---|
-| `review.Needed` | 未结案且超出静默自治范围（未研判、升级待重研判、恶意、高危可疑、需人工响应/补证、含人工诱饵观察） | 列表 `status=review`（`server/internal/api/api.go:216`）、总览 `reviewIncidents`（`server/internal/api/stats.go:87`）、日报事件集合（`server/internal/notify/daily.go:136`） |
+| `review.Needed` | 未结案且超出静默自治范围（未研判、升级待重研判、恶意、高危可疑、需人工响应/补证、含人工诱饵观察） | 列表 `status=review`（`server/internal/api/api.go:216`）、总览 `reviewIncidents`（`server/internal/api/stats.go:87`）、日报事件集合（`server/internal/notify/daily.go:139`） |
 | `review.SevereBenign` | 未结案、AI 判良性但含无主机事实兜底的高危/严重告警 | 不逐条推，进每日汇总（`server/internal/review/review.go:82`） |
 | `review.HandedOff` | 结案审计结不掉、已转人工（`work.owner=human` 且原因带 `AI 无法自动结案：`） | 进每日汇总（`server/internal/review/review.go:68`） |
 | `review.DecoyOnly` | 仅有诱饵观察告警 | 仅站内复核，不推送（`server/internal/review/review.go:92`、`server/internal/notify/notify.go:124`） |
@@ -69,7 +69,7 @@
 
 ### 4.1 日报内容
 
-只有新增待复核事件、新增待答问题、有效期内的待批提议或常设规矩自动执行以外的运维消息，才会让首行提示「今天需要你动手」。只有存量时首行写「今天不用动手」。新增待复核事件按「规则 @ 主机」合并，只截短规则名，保留主机和补充说明。新增待答问题只列编号、类型和受限对象标签，不放证据、命令或作答令牌。每节最多 5 行，超出显示「另有 N 条」。末行列出待复核、待答和有效期内的待批提议总数。从第二份日报起，另列上次成功日报以来因审批超时作废的提议数，按 `ended_at` 统计，排除人工驳回和到期解除的处置。没有新增也发一行。
+只有新增待复核事件、新增待答问题、有效期内的待批提议或常设规矩自动执行以外的运维消息，才会让首行提示「今天需要你动手」。只有存量时首行写「今天不用动手」。新增待复核事件按「规则 @ 主机」合并，只截短规则名，保留主机和补充说明。新增待答问题只列编号、类型和受限对象标签，不放证据、命令或作答令牌。每节最多 5 行，超出显示「另有 N 条」。末行列出待复核、待答和有效期内的待批提议总数。从第二份日报起，另列上次成功日报以来因审批超时作废的提议数，按 `ended_at` 统计，排除人工驳回和到期解除的处置。没有新增也发一行。交 AI 审批的 WAF 封锁不算待批提议，也不逐条通知，日报末尾报上次日报以来 WAF 回报封成了几个地址。
 
 - 事件取 `review.Needed()` 中非纯诱饵、已落 `notified_at` 且达到最低级别的集合。包括缺事实的高危良性和转人工的事件。日报不重新判断即时档位。已即时推送但仍待复核的事件也在首次进入日报时提醒一次。
 - 待答问题取状态为 `open` 的集合，按编号与上次成功发送的集合求差，算法与事件相同。结案或作答后从下一份快照移除，以后重开会再列。两次快照之间关闭又重开的同一编号仍算存量。
@@ -77,7 +77,7 @@
 
 ### 4.2 时间与重试
 
-`settings` 的 `notify.daily` 一行保存最近成功的 09:00 时刻、事件和问题编号、暂存消息、溢出数及发送健康状态。升级后首份只报总数并记下存量。之后停机错过发送时间，恢复后补发最近一期。发送前取得集群锁并重读，发送成功才整体替换编号集合，同时只扣掉发送前读到的消息及溢出数，并发追加的留到下次（`server/internal/notify/daily.go:72`）。
+`settings` 的 `notify.daily` 一行保存最近成功的 09:00 时刻、事件和问题编号、暂存消息、溢出数及发送健康状态。升级后首份只报总数并记下存量。之后停机错过发送时间，恢复后补发最近一期。发送前取得集群锁并重读，发送成功才整体替换编号集合，同时只扣掉发送前读到的消息及溢出数，并发追加的留到下次（`server/internal/notify/daily.go:75`）。
 
 失败在下轮重试。若接收方已处理而发送方未落库，可能重复发送。接收方可按 `Idempotency-Key: daily-YYYY-MM-DD` 去重。
 
@@ -95,7 +95,7 @@
 
 ### 4.5 处置待审批与运维意图通知
 
-- **处置待审批**：自主响应单活 `Tick` 末尾独立调用 `notifyPendingProposals`（`server/internal/containment/containment.go:134-142`、`server/internal/containment/verdict.go:536`），按当前状态扫描仍为 `proposed`、未过期、`signal=ai:verdict` 且所属事件仍处于活跃态（`open`/`triaged`，与 `reactVerdicts` 共用 `activeVerdictIncidents`，`server/internal/containment/verdict.go:72`）、当前结论为 `malicious` 的提议，减去 `settings` 键 `containment.proposal_notified` 中的已通知 ID 集合后按事件分组推送。进入每个事件发送前会重读最新事件与提议状态（已结案、改判或已被批准/驳回/过期的直接跳过不记账）；每轮至多发送 3 个事件（`maxProposalNoticesPerTick`，`server/internal/containment/verdict.go:530`），余下留待下轮继续。`suspicious` 事件的提议照常入库、可审批与超时作废，不推送群消息；后续若改判为恶意或进程在入库后尚未通知即重启，均由状态扫描自动补推。推送成功才写入已通知 ID 并顺带清理已离开 `proposed` 的旧 ID；发送失败本轮即停、下轮自动重试，且不阻塞对账与到期解除。推送正文每条一行写清动作、目标、影响与 `DISPLAY_TZ` 审批截止时刻（`server/internal/containment/verdict.go:662-756`），已退出的进程不写成仍在运行，外部连接器证据按 `review.External()` 判定。
+- **处置待审批**：自主响应单活 `Tick` 末尾独立调用 `notifyPendingProposals`（`server/internal/containment/containment.go:139-147`、`server/internal/containment/verdict.go:536`），按当前状态扫描仍为 `proposed`、未过期、`signal=ai:verdict` 且所属事件仍处于活跃态（`open`/`triaged`，与 `reactVerdicts` 共用 `activeVerdictIncidents`，`server/internal/containment/verdict.go:72`）、当前结论为 `malicious` 的提议，减去 `settings` 键 `containment.proposal_notified` 中的已通知 ID 集合后按事件分组推送。进入每个事件发送前会重读最新事件与提议状态（已结案、改判或已被批准/驳回/过期的直接跳过不记账）；每轮至多发送 3 个事件（`maxProposalNoticesPerTick`，`server/internal/containment/verdict.go:530`），余下留待下轮继续。`suspicious` 事件的提议照常入库、可审批与超时作废，不推送群消息；后续若改判为恶意或进程在入库后尚未通知即重启，均由状态扫描自动补推。推送成功才写入已通知 ID 并顺带清理已离开 `proposed` 的旧 ID；发送失败本轮即停、下轮自动重试，且不阻塞对账与到期解除。推送正文每条一行写清动作、目标、影响与 `DISPLAY_TZ` 审批截止时刻（`server/internal/containment/verdict.go:662-756`），已退出的进程不写成仍在运行，外部连接器证据按 `review.External()` 判定。
 - **运维意图登记**：`facts.Register` 在写入事务前查询同一登记人过去 30 天内未被人工结束（`ended_at IS NULL`）的历史登记（`server/internal/facts/facts.go:493-496`、`server/internal/facts/facts.go:607`）。同一登记人、同一钥匙指纹、同一来源地址与同一用途类别在 30 天内登记过本次全部主机且非事后补登时，只留审计不推送；首次登记、新钥匙、新来源、新组合、新用途类别、新主机、事后补登或历史查询失败均即时推送，正文说明推送原因、按 `DISPLAY_TZ` 展示截止时刻，集成身份显示集成名称而非 `integration:<id>`（`server/internal/facts/facts.go:519-530`、`server/internal/facts/facts.go:686`）。
 - **通知正文时区**：处置待审批、运维意图、主机失联、agent 被停止与流量探针失联等通知正文均按 `DISPLAY_TZ`（`server/main.go:145` `triage.SetDisplayLocation`）格式化并附带时区偏移，避免容器默认 UTC 引起误读。
 
@@ -148,12 +148,12 @@
 
 | 变量 | 默认 | 说明 | 位置 |
 |---|---|---|---|
-| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:1061` |
-| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:1062` |
-| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:1063` |
-| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:1064` |
-| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:1070` |
-| `NOTIFY_TRIAGE_WAIT_MINUTES` | `0`（跟随模型超时） | 等研判结论上限 | `server/main.go:1076-1081` |
+| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:1068` |
+| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:1069` |
+| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:1070` |
+| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:1071` |
+| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:1077` |
+| `NOTIFY_TRIAGE_WAIT_MINUTES` | `0`（跟随模型超时） | 等研判结论上限 | `server/main.go:1083-1088` |
 
 ### 6.2 控制台设置与加密
 

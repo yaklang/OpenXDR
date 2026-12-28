@@ -545,6 +545,10 @@ func init() {
 	containmentDescBlockHours := containmentFields[23].Descriptor()
 	// containment.DefaultBlockHours holds the default value on creation for the block_hours field.
 	containment.DefaultBlockHours = containmentDescBlockHours.Default.(int)
+	// containmentDescAiAsks is the schema descriptor for ai_asks field.
+	containmentDescAiAsks := containmentFields[24].Descriptor()
+	// containment.DefaultAiAsks holds the default value on creation for the ai_asks field.
+	containment.DefaultAiAsks = containmentDescAiAsks.Default.(int)
 	// containmentDescID is the schema descriptor for id field.
 	containmentDescID := containmentFields[0].Descriptor()
 	// containment.DefaultID holds the default value on creation for the id field.
@@ -729,6 +733,10 @@ func init() {
 	executorDescEnabled := executorFields[7].Descriptor()
 	// executor.DefaultEnabled holds the default value on creation for the enabled field.
 	executor.DefaultEnabled = executorDescEnabled.Default.(bool)
+	// executorDescAiApprove is the schema descriptor for ai_approve field.
+	executorDescAiApprove := executorFields[8].Descriptor()
+	// executor.DefaultAiApprove holds the default value on creation for the ai_approve field.
+	executor.DefaultAiApprove = executorDescAiApprove.Default.(bool)
 	// executorDescID is the schema descriptor for id field.
 	executorDescID := executorFields[0].Descriptor()
 	// executor.DefaultID holds the default value on creation for the id field.

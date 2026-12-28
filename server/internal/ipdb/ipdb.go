@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oschwald/maxminddb-golang/v2"
@@ -29,9 +30,10 @@ type Info struct {
 }
 
 // DB 目录里的两份库，各自可缺。文件被替换（更新命令原子改名）后下一次 Refresh 重新打开，不用重启。
-// 只给一个 goroutine 用（地址信息补全的后台轮），不加锁
+// 后台补全地址信息时会换库，别的协程同时在查，所以加锁
 type DB struct {
 	Dir          string
+	mu           sync.RWMutex
 	asn, country handle
 	logged       bool
 }
@@ -47,6 +49,8 @@ func (d *DB) Refresh() {
 	if d == nil {
 		return
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.Dir == "" {
 		if !d.logged {
 			d.logged = true
@@ -60,7 +64,7 @@ func (d *DB) Refresh() {
 		return
 	}
 	d.logged = true
-	if !d.Ready() {
+	if !d.ready() {
 		slog.Info("离线 IP 归属库缺失：公网地址不填 AS / 国家，放入库文件后自动加载（更新方法见 documentation/06-assets/asset-map.md）", "dir", d.Dir)
 		return
 	}
@@ -68,7 +72,16 @@ func (d *DB) Refresh() {
 }
 
 // Ready 至少有一份库可查
-func (d *DB) Ready() bool { return d != nil && (d.asn.r != nil || d.country.r != nil) }
+func (d *DB) Ready() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.ready()
+}
+
+func (d *DB) ready() bool { return d.asn.r != nil || d.country.r != nil }
 
 // Lookup 查一个地址；是不是公网由调用方判断。库里的数据也当不可信输入，解码不了就当没有
 func (d *DB) Lookup(a netip.Addr) Info {
@@ -76,6 +89,8 @@ func (d *DB) Lookup(a netip.Addr) Info {
 	if d == nil {
 		return out
 	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
 	a = a.Unmap()
 	if d.asn.r != nil {
 		var v struct {
@@ -100,6 +115,8 @@ func (d *DB) Lookup(a netip.Addr) Info {
 }
 
 func (d *DB) Close() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.asn.close()
 	d.country.close()
 }

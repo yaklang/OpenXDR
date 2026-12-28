@@ -160,6 +160,16 @@ func BlockHours(v int) predicate.Containment {
 	return predicate.Containment(sql.FieldEQ(FieldBlockHours, v))
 }
 
+// AiAsks applies equality check predicate on the "ai_asks" field. It's identical to AiAsksEQ.
+func AiAsks(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldEQ(FieldAiAsks, v))
+}
+
+// AiAskedAt applies equality check predicate on the "ai_asked_at" field. It's identical to AiAskedAtEQ.
+func AiAskedAt(v time.Time) predicate.Containment {
+	return predicate.Containment(sql.FieldEQ(FieldAiAskedAt, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Containment {
 	return predicate.Containment(sql.FieldEQ(FieldCreatedAt, v))
@@ -1323,6 +1333,96 @@ func BlockHoursLT(v int) predicate.Containment {
 // BlockHoursLTE applies the LTE predicate on the "block_hours" field.
 func BlockHoursLTE(v int) predicate.Containment {
 	return predicate.Containment(sql.FieldLTE(FieldBlockHours, v))
+}
+
+// AiAsksEQ applies the EQ predicate on the "ai_asks" field.
+func AiAsksEQ(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldEQ(FieldAiAsks, v))
+}
+
+// AiAsksNEQ applies the NEQ predicate on the "ai_asks" field.
+func AiAsksNEQ(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldNEQ(FieldAiAsks, v))
+}
+
+// AiAsksIn applies the In predicate on the "ai_asks" field.
+func AiAsksIn(vs ...int) predicate.Containment {
+	return predicate.Containment(sql.FieldIn(FieldAiAsks, vs...))
+}
+
+// AiAsksNotIn applies the NotIn predicate on the "ai_asks" field.
+func AiAsksNotIn(vs ...int) predicate.Containment {
+	return predicate.Containment(sql.FieldNotIn(FieldAiAsks, vs...))
+}
+
+// AiAsksGT applies the GT predicate on the "ai_asks" field.
+func AiAsksGT(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldGT(FieldAiAsks, v))
+}
+
+// AiAsksGTE applies the GTE predicate on the "ai_asks" field.
+func AiAsksGTE(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldGTE(FieldAiAsks, v))
+}
+
+// AiAsksLT applies the LT predicate on the "ai_asks" field.
+func AiAsksLT(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldLT(FieldAiAsks, v))
+}
+
+// AiAsksLTE applies the LTE predicate on the "ai_asks" field.
+func AiAsksLTE(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldLTE(FieldAiAsks, v))
+}
+
+// AiAskedAtEQ applies the EQ predicate on the "ai_asked_at" field.
+func AiAskedAtEQ(v time.Time) predicate.Containment {
+	return predicate.Containment(sql.FieldEQ(FieldAiAskedAt, v))
+}
+
+// AiAskedAtNEQ applies the NEQ predicate on the "ai_asked_at" field.
+func AiAskedAtNEQ(v time.Time) predicate.Containment {
+	return predicate.Containment(sql.FieldNEQ(FieldAiAskedAt, v))
+}
+
+// AiAskedAtIn applies the In predicate on the "ai_asked_at" field.
+func AiAskedAtIn(vs ...time.Time) predicate.Containment {
+	return predicate.Containment(sql.FieldIn(FieldAiAskedAt, vs...))
+}
+
+// AiAskedAtNotIn applies the NotIn predicate on the "ai_asked_at" field.
+func AiAskedAtNotIn(vs ...time.Time) predicate.Containment {
+	return predicate.Containment(sql.FieldNotIn(FieldAiAskedAt, vs...))
+}
+
+// AiAskedAtGT applies the GT predicate on the "ai_asked_at" field.
+func AiAskedAtGT(v time.Time) predicate.Containment {
+	return predicate.Containment(sql.FieldGT(FieldAiAskedAt, v))
+}
+
+// AiAskedAtGTE applies the GTE predicate on the "ai_asked_at" field.
+func AiAskedAtGTE(v time.Time) predicate.Containment {
+	return predicate.Containment(sql.FieldGTE(FieldAiAskedAt, v))
+}
+
+// AiAskedAtLT applies the LT predicate on the "ai_asked_at" field.
+func AiAskedAtLT(v time.Time) predicate.Containment {
+	return predicate.Containment(sql.FieldLT(FieldAiAskedAt, v))
+}
+
+// AiAskedAtLTE applies the LTE predicate on the "ai_asked_at" field.
+func AiAskedAtLTE(v time.Time) predicate.Containment {
+	return predicate.Containment(sql.FieldLTE(FieldAiAskedAt, v))
+}
+
+// AiAskedAtIsNil applies the IsNil predicate on the "ai_asked_at" field.
+func AiAskedAtIsNil() predicate.Containment {
+	return predicate.Containment(sql.FieldIsNull(FieldAiAskedAt))
+}
+
+// AiAskedAtNotNil applies the NotNil predicate on the "ai_asked_at" field.
+func AiAskedAtNotNil() predicate.Containment {
+	return predicate.Containment(sql.FieldNotNull(FieldAiAskedAt))
 }
 
 // And groups predicates with the AND operator between them.

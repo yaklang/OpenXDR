@@ -32,6 +32,8 @@ type Executor struct {
 	Label string `json:"label,omitempty"`
 	// Enabled holds the value of the "enabled" field.
 	Enabled bool `json:"enabled,omitempty"`
+	// AiApprove holds the value of the "ai_approve" field.
+	AiApprove bool `json:"ai_approve,omitempty"`
 	// LastSeenAt holds the value of the "last_seen_at" field.
 	LastSeenAt   *time.Time `json:"last_seen_at,omitempty"`
 	selectValues sql.SelectValues
@@ -44,7 +46,7 @@ func (*Executor) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case executor.FieldAlertIntegrationID:
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
-		case executor.FieldEnabled:
+		case executor.FieldEnabled, executor.FieldAiApprove:
 			values[i] = new(sql.NullBool)
 		case executor.FieldLabel:
 			values[i] = new(sql.NullString)
@@ -116,6 +118,12 @@ func (_m *Executor) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.Enabled = value.Bool
 			}
+		case executor.FieldAiApprove:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field ai_approve", values[i])
+			} else if value.Valid {
+				_m.AiApprove = value.Bool
+			}
 		case executor.FieldLastSeenAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
 				return fmt.Errorf("unexpected type %T for field last_seen_at", values[i])
@@ -181,6 +189,9 @@ func (_m *Executor) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("enabled=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Enabled))
+	builder.WriteString(", ")
+	builder.WriteString("ai_approve=")
+	builder.WriteString(fmt.Sprintf("%v", _m.AiApprove))
 	builder.WriteString(", ")
 	if v := _m.LastSeenAt; v != nil {
 		builder.WriteString("last_seen_at=")

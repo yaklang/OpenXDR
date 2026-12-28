@@ -25,6 +25,8 @@ func (Executor) Fields() []ent.Field {
 		// 网站名，只用于显示
 		field.String("label").NotEmpty().MaxLen(100),
 		field.Bool("enabled").Default(false),
+		// 封锁由 AI 审计员逐条审批，不等人；默认由组管理员批准
+		field.Bool("ai_approve").Default(false),
 		field.Time("last_seen_at").Optional().Nillable(),
 	}
 }

@@ -72,6 +72,7 @@ const ACTION: Record<string, { key: MsgKey; color?: string }> = {
   auto_response_skipped: { key: 'actAutoResponseSkipped' },
   command_verification_recorded: { key: 'actCommandVerificationRecorded' },
   containment: { key: 'actContainment', color: 'orange' },
+  containment_ai_reviewed: { key: 'actContainmentAiReviewed', color: 'purple' },
   containment_block_requested: { key: 'actContainmentBlockRequested', color: 'orange' },
   containment_config_updated: { key: 'actContainmentConfigUpdated', color: 'cyan' },
   containment_expired: { key: 'actContainmentExpired' },

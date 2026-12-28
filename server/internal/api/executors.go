@@ -34,6 +34,7 @@ type executorRow struct {
 	AlertIntegrationID *uuid.UUID `json:"alertIntegrationId"`
 	Label              string     `json:"label"`
 	Enabled            bool       `json:"enabled"`
+	AIApprove          bool       `json:"aiApprove"`
 	Online             bool       `json:"online"`
 	LastSeenAt         *time.Time `json:"lastSeenAt"`
 }
@@ -43,7 +44,7 @@ func Executors(db *ent.Client, hub *response.Hub, engine *containment.Engine) ht
 	mux := http.NewServeMux()
 	row := func(r *http.Request, x *ent.Executor) (executorRow, error) {
 		out := executorRow{ID: x.ID, IntegrationID: x.IntegrationID, GroupID: x.GroupID, AssetID: x.AssetID, AlertIntegrationID: x.AlertIntegrationID, Label: x.Label,
-			Enabled: x.Enabled, Online: containment.ExecutorOnline(x), LastSeenAt: x.LastSeenAt}
+			Enabled: x.Enabled, AIApprove: x.AiApprove, Online: containment.ExecutorOnline(x), LastSeenAt: x.LastSeenAt}
 		a, err := db.Asset.Query().Where(entasset.IDEQ(x.AssetID)).Only(r.Context())
 		if err != nil && !ent.IsNotFound(err) {
 			return out, err
@@ -80,6 +81,7 @@ func Executors(db *ent.Client, hub *response.Hub, engine *containment.Engine) ht
 			AlertIntegrationID *uuid.UUID `json:"alertIntegrationId"`
 			Label              string     `json:"label"`
 			Enabled            bool       `json:"enabled"`
+			AIApprove          bool       `json:"aiApprove"`
 		}
 		if !integrationDecode(w, r, &body) {
 			return
@@ -107,7 +109,7 @@ func Executors(db *ent.Client, hub *response.Hub, engine *containment.Engine) ht
 			integrationapi.Error(w, 400, "invalid_argument", "集成须授权 actions:execute 且恰好一个组")
 			return
 		}
-		x, err := containment.SaveExecutor(r.Context(), tx, id, grants[0].GroupID, body.AssetID, body.AlertIntegrationID, body.Label, body.Enabled)
+		x, err := containment.SaveExecutor(r.Context(), tx, id, grants[0].GroupID, body.AssetID, body.AlertIntegrationID, body.Label, body.Enabled, body.AIApprove)
 		switch {
 		case errors.Is(err, containment.ErrExecutorBusy):
 			integrationapi.Error(w, 409, "conflict", err.Error())

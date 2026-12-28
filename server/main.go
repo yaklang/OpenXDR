@@ -244,7 +244,7 @@ func main() {
 	}
 	notifySettings, webhook := startNotify(ctx, db, client, rules, func() bool { return triageEngine.Enabled(ctx) }, conf, params, aiAlerts)
 	startMaintenance(ctx, db, client, hub, webhook.Send, params)
-	containmentEngine, containmentConfig := startContainment(ctx, db, client, hub, allowlist, llmFor("containment"), aiRT, webhook.Send, params)
+	containmentEngine, containmentConfig := startContainment(ctx, db, client, hub, allowlist, llmFor("containment"), aiRT, ipDB, webhook.Send, params)
 	// 自身监控：平台节点的 agent 掉线；配了 SELFWATCH_PATRONI_URL（HA 部署）再盯 Patroni 动态配置
 	go cluster.RunLeader(ctx, db, "selfwatch", (&selfwatch.Watch{
 		DB: client, PatroniURL: os.Getenv("SELFWATCH_PATRONI_URL"), Interval: time.Minute,
@@ -473,7 +473,7 @@ func main() {
 
 // leaderLeases 本文件里 cluster.RunLeader 的调用数（含按配置才启动的）：拿到租约的节点每个任务长期占一条连接。
 // 增删单活任务时同步改，TestLeaderLeasesMatchMain 核对
-const leaderLeases = 35
+const leaderLeases = 36
 
 // openStore 连接数据库，在 schema 锁里建表并完成各模块的库结构迁移。
 func openStore(ctx context.Context, dsn string) (*sql.DB, *ent.Client) {
@@ -998,7 +998,7 @@ func startCustomRules(ctx context.Context, client *ent.Client, base sigma.Catalo
 
 // startContainment 自主响应：确定性信号命中后按角色与处置等级直接遏制。开关与范围在控制台改，
 // CONTAINMENT_ENABLED / CONTAINMENT_SCOPE 设了就是锁定值；仍受 RESPONSE_ENABLED 约束
-func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *response.Hub, allowlist []string, llm *triage.LLM, aiRT *airuntime.Runtime,
+func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *response.Hub, allowlist []string, llm *triage.LLM, aiRT *airuntime.Runtime, ipDB *ipdb.DB,
 	notify func(ctx context.Context, title, text, path string) error, params *runparam.Store) (*containment.Engine, *containment.Store) {
 	store := &containment.Store{DB: client, EnvOn: os.Getenv("CONTAINMENT_ENABLED"), EnvScope: os.Getenv("CONTAINMENT_SCOPE")}
 	if err := store.Validate(); err != nil {
@@ -1023,7 +1023,8 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 		return nil, store
 	}
 	engine := &containment.Engine{
-		DB: client, SQL: db, Hub: hub, AllowEndpoints: allowlist, Config: store,
+		IPDB: ipDB,
+		DB:   client, SQL: db, Hub: hub, AllowEndpoints: allowlist, Config: store,
 		TTL:        func() time.Duration { return params.Hours("CONTAINMENT_TTL_HOURS") },
 		MaxPerHour: func() int { return params.Int("CONTAINMENT_MAX_PER_HOUR") },
 		Interval:   5 * time.Second,
@@ -1051,7 +1052,13 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 	if skipped := unprotected(allowlist); engine.ExecutorsEnabled && len(skipped) > 0 {
 		slog.Warn("ISOLATION_ALLOW 里不是数字 IP 的条目不能防止平台自身地址在 WAF 上被封，请补上对应的数字 IP", "entries", skipped)
 	}
+	if engine.ExecutorsEnabled && os.Getenv("TRUSTED_PROXIES") == "" {
+		slog.Warn("未配置 TRUSTED_PROXIES：控制台前面若有反向代理，登录地址记的是代理的，平台用户自己的公网地址就不能自动避免在 WAF 上被封")
+	}
 	go cluster.RunLeader(ctx, db, "containment", engine.Run)
+	if engine.ExecutorsEnabled {
+		go cluster.RunLeader(ctx, db, "waf-block-review", engine.RunBlockReviews)
+	}
 	return engine, store
 }
 

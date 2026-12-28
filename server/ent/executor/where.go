@@ -85,6 +85,11 @@ func Enabled(v bool) predicate.Executor {
 	return predicate.Executor(sql.FieldEQ(FieldEnabled, v))
 }
 
+// AiApprove applies equality check predicate on the "ai_approve" field. It's identical to AiApproveEQ.
+func AiApprove(v bool) predicate.Executor {
+	return predicate.Executor(sql.FieldEQ(FieldAiApprove, v))
+}
+
 // LastSeenAt applies equality check predicate on the "last_seen_at" field. It's identical to LastSeenAtEQ.
 func LastSeenAt(v time.Time) predicate.Executor {
 	return predicate.Executor(sql.FieldEQ(FieldLastSeenAt, v))
@@ -373,6 +378,16 @@ func EnabledEQ(v bool) predicate.Executor {
 // EnabledNEQ applies the NEQ predicate on the "enabled" field.
 func EnabledNEQ(v bool) predicate.Executor {
 	return predicate.Executor(sql.FieldNEQ(FieldEnabled, v))
+}
+
+// AiApproveEQ applies the EQ predicate on the "ai_approve" field.
+func AiApproveEQ(v bool) predicate.Executor {
+	return predicate.Executor(sql.FieldEQ(FieldAiApprove, v))
+}
+
+// AiApproveNEQ applies the NEQ predicate on the "ai_approve" field.
+func AiApproveNEQ(v bool) predicate.Executor {
+	return predicate.Executor(sql.FieldNEQ(FieldAiApprove, v))
 }
 
 // LastSeenAtEQ applies the EQ predicate on the "last_seen_at" field.

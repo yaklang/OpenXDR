@@ -913,7 +913,7 @@ func TestSaveAndDeleteExecutor(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if _, err := SaveExecutor(w.ctx, tx, w.integration, w.group, asset, nil, label, true); err != nil {
+		if _, err := SaveExecutor(w.ctx, tx, w.integration, w.group, asset, nil, label, true, false); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -930,7 +930,7 @@ func TestSaveAndDeleteExecutor(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if _, err := SaveExecutor(w.ctx, tx, w.integration, w.group, w.host.ID, source, "x", true); err != nil {
+		if _, err := SaveExecutor(w.ctx, tx, w.integration, w.group, w.host.ID, source, "x", true, false); err != nil {
 			return err
 		}
 		return tx.Commit()
