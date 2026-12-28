@@ -187,6 +187,10 @@ func (h *Hub) issue(ctx context.Context, req Request) (*ent.Command, error) {
 	if !h.Enabled {
 		return nil, errors.New("响应能力未启用：在部署配置（一行安装为 .env）里设置 RESPONSE_ENABLED=true 后重建 server")
 	}
+	// 外部执行器的动作（block_address 等）不在 Kinds 里：绝不能进 agent 的指令通道
+	if _, ok := Kinds[req.Kind]; !ok {
+		return nil, fmt.Errorf("agent 没有 %q 这个动作", req.Kind)
+	}
 	// agent 按 GUID + 启动时间核对进程身份，缺了一律拒绝；在这里拦下，别等指令落库下发后才失败
 	if req.Kind == "kill_process" && (req.PID == 0 || req.ProcessGUID == nil || *req.ProcessGUID == uuid.Nil) {
 		return nil, errors.New("kill_process 必须带 pid 与进程 GUID")
@@ -461,7 +465,7 @@ func (h *Hub) settle(ctx context.Context, id, status, detail string) {
 	if err != nil {
 		return
 	}
-	upd := h.DB.Command.Update().Where(entcommand.IDEQ(uid), entcommand.StatusIn("pending", "sent")).SetStatus(status).SetDetail(detail)
+	upd := h.DB.Command.Update().Where(entcommand.IDEQ(uid), entcommand.ExecutorIDIsNil(), entcommand.StatusIn("pending", "sent")).SetStatus(status).SetDetail(detail)
 	if status != "unknown" {
 		completedAt, err := clockskew.DBNow(ctx, h.DB)
 		if err != nil {
@@ -509,7 +513,8 @@ func (h *Hub) Complete(ctx context.Context, agentID uuid.UUID, res *pb.CommandRe
 	if err != nil || id == uuid.Nil {
 		return errors.New("指令回执 ID 无效")
 	}
-	scope := entcommand.HasAssetWith(asset.AgentIDEQ(agentID))
+	// 外部执行器的任务也挂在这台主机上，但 agent 的回执不能动它
+	scope := entcommand.And(entcommand.ExecutorIDIsNil(), entcommand.HasAssetWith(asset.AgentIDEQ(agentID)))
 	cmd, err := h.DB.Command.Query().Where(entcommand.IDEQ(id), scope).Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -519,7 +524,7 @@ func (h *Hub) Complete(ctx context.Context, agentID uuid.UUID, res *pb.CommandRe
 	}
 	status := resultStatus(res.Status)
 	// 并发/重复回执只能完成非终态；终态保持首次记录。
-	upd := h.DB.Command.Update().Where(entcommand.IDEQ(id), scope, entcommand.StatusIn("pending", "sent", "unknown")).SetStatus(status).SetDetail(storable(res.Detail))
+	upd := h.DB.Command.Update().Where(entcommand.IDEQ(id), scope, entcommand.StatusIn("pending", "sent", "unknown")).SetStatus(status).SetDetail(Storable(res.Detail))
 	if status != "unknown" {
 		completedAt, err := clockskew.DBNow(ctx, h.DB)
 		if err != nil {
@@ -528,7 +533,7 @@ func (h *Hub) Complete(ctx context.Context, agentID uuid.UUID, res *pb.CommandRe
 		upd.SetCompletedAt(completedAt)
 	}
 	if (cmd.Kind == "exec" || cmd.Kind == "scan_file") && status != "unknown" {
-		upd.SetExitCode(res.ExitCode).SetStdout(storable(res.Stdout)).SetStderr(storable(res.Stderr)).SetTruncated(res.Truncated)
+		upd.SetExitCode(res.ExitCode).SetStdout(Storable(res.Stdout)).SetStderr(Storable(res.Stderr)).SetTruncated(res.Truncated)
 	}
 	changed, err := upd.Save(ctx)
 	if err != nil {
@@ -556,8 +561,8 @@ func (h *Hub) Complete(ctx context.Context, agentID uuid.UUID, res *pb.CommandRe
 	return nil
 }
 
-// storable 命令输出入库前的整理：Postgres 文本列不收 NUL 字节和非法 UTF-8，读 /proc/*/cmdline 之类的输出常带这些，
+// Storable 命令输出入库前的整理：Postgres 文本列不收 NUL 字节和非法 UTF-8，读 /proc/*/cmdline 之类的输出常带这些，
 // 原样写会整条回执失败、命令一直卡在已下发。NUL 换成可见的 ␀，非法字节换成替换字符，内容仍可读、不丢
-func storable(s string) string {
+func Storable(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "␀")
 }

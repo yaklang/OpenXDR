@@ -57,6 +57,10 @@ const (
 	FieldDecidedBy = "decided_by"
 	// FieldReviews holds the string denoting the reviews field in the database.
 	FieldReviews = "reviews"
+	// FieldExecutorID holds the string denoting the executor_id field in the database.
+	FieldExecutorID = "executor_id"
+	// FieldBlockHours holds the string denoting the block_hours field in the database.
+	FieldBlockHours = "block_hours"
 	// Table holds the table name of the containment in the database.
 	Table = "containments"
 )
@@ -85,6 +89,8 @@ var Columns = []string{
 	FieldLiftedBy,
 	FieldDecidedBy,
 	FieldReviews,
+	FieldExecutorID,
+	FieldBlockHours,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -104,6 +110,8 @@ var (
 	DefaultPid uint32
 	// DefaultReviews holds the default value on creation for the "reviews" field.
 	DefaultReviews int
+	// DefaultBlockHours holds the default value on creation for the "block_hours" field.
+	DefaultBlockHours int
 	// DefaultID holds the default value on creation for the "id" field.
 	DefaultID func() uuid.UUID
 )
@@ -275,4 +283,14 @@ func ByDecidedBy(opts ...sql.OrderTermOption) OrderOption {
 // ByReviews orders the results by the reviews field.
 func ByReviews(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldReviews, opts...).ToFunc()
+}
+
+// ByExecutorID orders the results by the executor_id field.
+func ByExecutorID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldExecutorID, opts...).ToFunc()
+}
+
+// ByBlockHours orders the results by the block_hours field.
+func ByBlockHours(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldBlockHours, opts...).ToFunc()
 }

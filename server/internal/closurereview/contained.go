@@ -103,7 +103,7 @@ func loadContained(ctx context.Context, db *ent.Client, inc *ent.Incident) (*mat
 	if err != nil {
 		return nil, err
 	}
-	ce := &containedEvidence{Rows: rows, QuietHours: 6}
+	ce := &containedEvidence{QuietHours: 6}
 	covered := map[uuid.UUID]bool{}
 	for _, c := range rows {
 		if c.IncidentID != nil && *c.IncidentID != inc.ID {
@@ -115,6 +115,14 @@ func loadContained(ctx context.Context, db *ent.Client, inc *ent.Incident) (*mat
 		if !slices.Contains([]containment.State{containment.StateActive, containment.StateExecuted, containment.StateExpired, containment.StateLifted}, c.State) || c.CommandID == nil {
 			return nil, ErrIneligible
 		}
+		// 外部执行器的回执只是对方的说法，不算处置成功的证据：这条不覆盖告警、不进审计材料，只把安静窗口推到它结束之后
+		if responsecontainment.External(c.Kind) {
+			if c.EndedAt != nil {
+				ce.QuietSince = maxTime(ce.QuietSince, *c.EndedAt)
+			}
+			continue
+		}
+		ce.Rows = append(ce.Rows, c)
 		cmd, err := db.Command.Get(ctx, *c.CommandID)
 		if ent.IsNotFound(err) {
 			return nil, ErrIneligible

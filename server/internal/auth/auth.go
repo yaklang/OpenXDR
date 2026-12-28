@@ -61,6 +61,9 @@ func minRole(method, path string) string {
 	// 自主响应开关影响全部主机
 	case path == "/api/containments/config":
 		return "admin"
+	// 外部执行器能在 WAF 上封地址，配置只有 admin 能看能改
+	case strings.HasPrefix(path, "/api/executors"):
+		return "admin"
 	// 诱饵功能全局开关：读取开放给已登录用户（前端据此隐藏导航），修改仅全局 admin
 	case path == "/api/deception/config" && method != http.MethodGet:
 		return "admin"
@@ -102,6 +105,8 @@ func minRole(method, path string) string {
 		return "viewer" // 已读标记由 handler 按报告归组校验 viewer
 	case strings.HasPrefix(path, "/api/containments/") && (strings.HasSuffix(path, "/approve") || strings.HasSuffix(path, "/decline")) && method == http.MethodPost:
 		return "viewer" // 自主响应审批由 handler 按资产归组校验 admin
+	case path == "/api/containments/block" && method == http.MethodPost:
+		return "viewer" // 手动提出 WAF 封锁由 handler 按事件归组校验 admin
 	case strings.HasPrefix(path, "/api/ssh-keys/") && strings.HasSuffix(path, "/propose-removal") && method == http.MethodPost:
 		return "viewer" // SSH 密钥移除提议由 handler 按资产归组校验 admin
 	case strings.HasPrefix(path, "/api/contacts") && method != http.MethodGet:

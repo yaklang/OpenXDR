@@ -52,7 +52,7 @@ server/internal/telemetry/upload
    GET    /healthz
 ```
 
-单活上传：`cluster.RunLeader(ctx, db, "telemetry-upload", svc.Run)`（`server/internal/cluster/leader.go:38`），`leaderLeases` 由 34 增为 35（`server/main.go:473`、`server/pool_test.go:10-17` 会核对）。任一节点保存同意后，持有租约的节点在下一轮（≤10 分钟）或用户点「立即上传」时发出。
+单活上传：`cluster.RunLeader(ctx, db, "telemetry-upload", svc.Run)`（`server/internal/cluster/leader.go:38`），`leaderLeases` 由 34 增为 35（`server/main.go:476`、`server/pool_test.go:10-17` 会核对）。任一节点保存同意后，持有租约的节点在下一轮（≤10 分钟）或用户点「立即上传」时发出。
 
 ## 3. 同意与设置
 
@@ -116,7 +116,7 @@ server/internal/telemetry/upload
 | `server.build` | `release` \| `dev` | version 非空且非 `dev` 即 `release` |
 | `server.commit` | string | `debug.ReadBuildInfo()` 的 `vcs.revision` 短提交；无则 `""` |
 | `server.goVersion` / `os` / `arch` | string | `runtime.Version()` / `GOOS` / `GOARCH` |
-| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:394`） |
+| `server.deployment.mode` | `standalone` \| `cluster` | `NATS_URL` 非空即 `cluster`（`server/main.go:397`） |
 | `server.deployment.queueShards` | int | `QUEUE_SHARDS`（默认 32） |
 | `consent.version` | int | `consentVersion` |
 | `consent.tiers` | string[] | 本次载荷包含的层（按七层固定顺序） |
@@ -211,7 +211,7 @@ server/internal/telemetry/upload
 
 | 块 | 字段与枚举 |
 |---|---|
-| `commands[]` | `day, kind, status, issuedByKind, count, exitZero, truncated`；`kind`：`kill_process,isolate_host,unisolate_host,exec,block_network,unblock_network,quarantine_file,restore_file,disable_account,enable_account,isolate_container,unisolate_container,block_execution,unblock_execution,uninstall_agent,disable_sso_account,other`（`server/internal/response/hub.go:364-387`、`server/internal/containment/sso.go:14`）；`status`：`pending,sent,succeeded,failed,unsupported,unknown`（`server/internal/response/hub.go:394-403`）；`issuedByKind`：`auto,system,maintenance,human,unknown`；`exitZero`：`true,false,none`；计数 `B_count` |
+| `commands[]` | `day, kind, status, issuedByKind, count, exitZero, truncated`；`kind`：`kill_process,isolate_host,unisolate_host,exec,block_network,unblock_network,quarantine_file,restore_file,disable_account,enable_account,isolate_container,unisolate_container,block_execution,unblock_execution,uninstall_agent,disable_sso_account,block_address,unblock_address,other`（`server/internal/response/hub.go:368-391`、`server/internal/containment/sso.go:14`）；`status`：`pending,sent,succeeded,failed,unsupported,unknown`（`server/internal/response/hub.go:398-407`）；`issuedByKind`：`auto,system,maintenance,human,unknown`；`exitZero`：`true,false,none`；计数 `B_count` |
 | `approvals[]` | `day, origin`（`ai|human`）, `status`（`pending,approved,rejected,expired,cancelled,consumed`）, `decidedByKind`（`human,ai-reviewer,system,""`）, `async`（bool）, `count` |
 | `aiReviews[]` | `day, verdict`（`approved|rejected`）, `failed`（bool，评审出错按拒绝）, `count`；来源审计 `approval_ai_reviewed`（`server/internal/commandgate/review.go:161-190`） |
 | `hardDeny[]` | `day, rule, count`；稳定码：`delete_system_data,stop_agent,shutdown,clear_logs,flush_firewall,format_disk,other`（实现时在 `hardDenied` 旁加稳定 code，见 `server/internal/commandgate/review.go:26-57`） |

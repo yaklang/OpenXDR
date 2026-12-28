@@ -21,6 +21,7 @@ import { ProcessTreeGraph } from '../components/ProcessTreeGraph'
 import { neighbors, type QueueItem } from '../components/incidentQueue'
 import { LoadError } from '../components/LoadError'
 import { Page, useWideTable } from '../components/Page'
+import { BlockAddressCard } from '../components/BlockAddressCard'
 import { ResponsePanel } from '../components/ResponsePanel'
 import { ResolveModal } from '../components/ResolveModal'
 import { agreesWithAI, verdictStatus } from '../components/verdict'
@@ -342,6 +343,7 @@ export function IncidentDetailPage() {
             {queue.total > 1 && queue.index >= 0 && <QueueCard items={queue.items} index={queue.index} />}
             {!done && inc.work && <IncidentWorkCard work={inc.work} nextCheckAt={inc.workNextCheckAt} />}
             <ResponsePanel incidentId={inc.id} assetId={inc.assetId} canAct={canAct} />
+            <BlockAddressCard incidentId={inc.id} />
             <ExternalTickets incidentId={inc.id} />
             <Card title={t('basicInfo')}>
               <Descriptions column={1} size="small">

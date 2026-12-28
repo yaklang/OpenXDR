@@ -623,6 +623,8 @@ var (
 		{Name: "stderr", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "truncated", Type: field.TypeBool, Default: false},
 		{Name: "completed_at", Type: field.TypeTime, Nullable: true},
+		{Name: "executor_id", Type: field.TypeUUID, Nullable: true},
+		{Name: "claimed_at", Type: field.TypeTime, Nullable: true},
 		{Name: "asset_id", Type: field.TypeUUID},
 	}
 	// CommandsTable holds the schema information for the "commands" table.
@@ -633,7 +635,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "commands_assets_commands",
-				Columns:    []*schema.Column{CommandsColumns[18]},
+				Columns:    []*schema.Column{CommandsColumns[20]},
 				RefColumns: []*schema.Column{AssetsColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -642,12 +644,17 @@ var (
 			{
 				Name:    "command_asset_id_status",
 				Unique:  false,
-				Columns: []*schema.Column{CommandsColumns[18], CommandsColumns[3]},
+				Columns: []*schema.Column{CommandsColumns[20], CommandsColumns[3]},
 			},
 			{
 				Name:    "command_created_at",
 				Unique:  false,
 				Columns: []*schema.Column{CommandsColumns[1]},
+			},
+			{
+				Name:    "command_executor_id_status",
+				Unique:  false,
+				Columns: []*schema.Column{CommandsColumns[18], CommandsColumns[3]},
 			},
 		},
 	}
@@ -722,6 +729,8 @@ var (
 		{Name: "lifted_by", Type: field.TypeString, Nullable: true},
 		{Name: "decided_by", Type: field.TypeString, Nullable: true},
 		{Name: "reviews", Type: field.TypeInt, Default: 0},
+		{Name: "executor_id", Type: field.TypeUUID, Nullable: true},
+		{Name: "block_hours", Type: field.TypeInt, Default: 0},
 	}
 	// ContainmentsTable holds the schema information for the "containments" table.
 	ContainmentsTable = &schema.Table{
@@ -1020,6 +1029,23 @@ var (
 				},
 			},
 		},
+	}
+	// ExecutorsColumns holds the columns for the "executors" table.
+	ExecutorsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "integration_id", Type: field.TypeUUID, Unique: true},
+		{Name: "group_id", Type: field.TypeUUID, Unique: true},
+		{Name: "asset_id", Type: field.TypeUUID},
+		{Name: "label", Type: field.TypeString, Size: 100},
+		{Name: "enabled", Type: field.TypeBool, Default: false},
+		{Name: "last_seen_at", Type: field.TypeTime, Nullable: true},
+	}
+	// ExecutorsTable holds the schema information for the "executors" table.
+	ExecutorsTable = &schema.Table{
+		Name:       "executors",
+		Columns:    ExecutorsColumns,
+		PrimaryKey: []*schema.Column{ExecutorsColumns[0]},
 	}
 	// ExternalTicketsColumns holds the columns for the "external_tickets" table.
 	ExternalTicketsColumns = []*schema.Column{
@@ -2330,6 +2356,7 @@ var (
 		DecoyRevisionsTable,
 		EnrollTokensTable,
 		EventsTable,
+		ExecutorsTable,
 		ExternalTicketsTable,
 		FactsTable,
 		FindingsTable,

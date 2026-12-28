@@ -8,8 +8,8 @@
 
 | 概念 | 含义 | 源码依据 |
 |---|---|---|
-| `succeeded` | agent 动作回执成功，只说明执行器报告完成，不等于预期安全效果成立 | `server/internal/response/hub.go:394`、`server/ent/schema/command.go:25` |
-| `unknown` | 投递或执行结果未知（断线、超时、agent 中断等）；不能据此认定动作没有执行 | `server/internal/response/hub.go:501`、`agent/src/receipts.rs:137` |
+| `succeeded` | agent 动作回执成功，只说明执行器报告完成，不等于预期安全效果成立 | `server/internal/response/hub.go:398`、`server/ent/schema/command.go:25` |
+| `unknown` | 投递或执行结果未知（断线、超时、agent 中断等）；不能据此认定动作没有执行 | `server/internal/response/hub.go:505`、`agent/src/receipts.rs:137` |
 | `effective` / `ineffective` / `inconclusive` | 复核结论，是判断标签而非动作回执；只有机器结论通过确定性证据校验时才能写前两者 | `server/internal/response/verification.go:421` |
 
 复核记录按 `source` 分开存储，来源之间互不覆盖：
@@ -50,7 +50,7 @@ AI：会话工具 verify_command
 
 ### 2.2 系统自动核验
 
-`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:500`）。启动时在 `migrateSchema` 中建表（`server/main.go:520`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:1008`、`server/main.go:1009`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:1017`、`server/main.go:1038`、`server/internal/containment/containment.go:162`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
+`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:501`）。启动时在 `migrateSchema` 中建表（`server/main.go:523`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:1019`、`server/main.go:1020`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:1028`、`server/main.go:1053`、`server/internal/containment/containment.go:165`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
 
 ### 2.3 AI 会话核验
 
@@ -74,24 +74,25 @@ OCSF 1007 的 `activity_id=1` 为进程启动、`2` 为进程退出（`agent/src
 
 ### 3.2 自动核验巡检
 
-候选查询限定 `kind <> 'exec'`、资产已归组、状态属于 `succeeded`/`failed`/`unsupported`/`unknown`、`created_at` 在 `[now-24h, now]`，按 `created_at, id` 升序最多 500 条（`server/internal/response/verification.go:510`）。入选条件为“尚无同回执状态的 system 记录”，或“`kill_process` 已 `succeeded`、有 `process_guid`、尚无 system `effective` 记录且已出现同资产下发后的 1007 事件”（`server/internal/response/verification.go:517`）。每次调用先执行 `EnsureVerificationSchema`（`server/internal/response/verification.go:504`）。
+候选查询限定 `kind <> 'exec'`、资产已归组、状态属于 `succeeded`/`failed`/`unsupported`/`unknown`、`created_at` 在 `[now-24h, now]`，按 `created_at, id` 升序最多 500 条（`server/internal/response/verification.go:511`）。入选条件为“尚无同回执状态的 system 记录”，或“`kill_process` 已 `succeeded`、有 `process_guid`、尚无 system `effective` 记录且已出现同资产下发后的 1007 事件”（`server/internal/response/verification.go:518`）。每次调用先执行 `EnsureVerificationSchema`（`server/internal/response/verification.go:505`）。
 
-逐条处理（`server/internal/response/verification.go:564`）：
+逐条处理（`server/internal/response/verification.go:565`）：
 
 1. 读取最新一条 `source='system'` 记录的 `outcome` 与 `command_status`；已 `effective` 且回执状态相同则跳过。
-2. 对 `kill_process` 且 GUID 非空、`status=succeeded` 的指令，用 `findStructuredProcessExit` 在下发后 1007 事件中按 `process_guid` 与 `activity_id=2`、`pid` 精确匹配（`server/internal/response/verification.go:644`）；找到则写 `effective`（`method=telemetry_post_action`，`component=containment`）并结束。
+   外部执行器的任务（`executor_id` 非空）不参与自动核验：平台看不到 WAF 上的状态。
+2. 对 `kill_process` 且 GUID 非空、`status=succeeded` 的指令，用 `findStructuredProcessExit` 在下发后 1007 事件中按 `process_guid` 与 `activity_id=2`、`pid` 精确匹配（`server/internal/response/verification.go:645`）；找到则写 `effective`（`method=telemetry_post_action`，`component=containment`）并结束。
 3. 否则若尚无同状态 system 记录，再查下发前退出事件；找到则写 `inconclusive`（`method=context_only`，事件放入 `context`）。
-4. 其余情况写 `inconclusive`：`succeeded` 用 `method=telemetry_post_action`，非 `succeeded` 用 `method=receipt_correlation`；说明由 `describeInconclusiveReceipt` 生成，区分 `ESRCH/No such process`、身份闸门拒绝等（`server/internal/response/verification.go:672`）。
+4. 其余情况写 `inconclusive`：`succeeded` 用 `method=telemetry_post_action`，非 `succeeded` 用 `method=receipt_correlation`；说明由 `describeInconclusiveReceipt` 生成，区分 `ESRCH/No such process`、身份闸门拒绝等（`server/internal/response/verification.go:673`）。
 
 后续到达的匹配退出事件会让下轮巡检补记一条 `effective`，不会重发原处置；系统记录 ID 为 `uuid.NewSHA1(NameSpaceOID, "openxdr:sys-verify|"+commandID+"|"+status+"|"+outcome)`，重复或跨节点并发由 `ON CONFLICT (id) DO NOTHING` 吸收（`server/internal/response/verification.go:322`、`server/internal/response/verification.go:388`）。同一指令/状态/结论只留一条 system 记录，但状态变化（如 `unknown` → `succeeded`）会形成新 ID 的新记录。
 
 ### 3.3 会话核验的身份与校验
 
-`RecordMachineVerification` 对 `source=ai` 额外校验：会话存在、`group_id` 与输入组一致、`status=running`、未 `cancel_requested_at`、`run_expires_at`/`run_deadline_at` 未过期；指令当前资产组必须存在且等于输入组（`server/internal/response/verification.go:278`、`server/internal/response/verification.go:313`）。`verify_command` 参数上限 16 KiB，未知字段与尾随 JSON 拒绝；返回 `verificationId`、`commandId`、`source`、`method`、`reviewer`、`commandStatus`、`outcome`（`server/internal/agentchat/command_status.go:79`、`server/internal/agentchat/command_status.go:107`）。数据库句柄优先用 `Service.SQL`（主程序传入 `db`，`server/main.go:1374`），否则按 `DATABASE_URL` 或 `INTEGRATION_DATABASE_URL` 临时打开 pgx（`server/internal/agentchat/command_status.go:118`）。
+`RecordMachineVerification` 对 `source=ai` 额外校验：会话存在、`group_id` 与输入组一致、`status=running`、未 `cancel_requested_at`、`run_expires_at`/`run_deadline_at` 未过期；指令当前资产组必须存在且等于输入组（`server/internal/response/verification.go:278`、`server/internal/response/verification.go:313`）。`verify_command` 参数上限 16 KiB，未知字段与尾随 JSON 拒绝；返回 `verificationId`、`commandId`、`source`、`method`、`reviewer`、`commandStatus`、`outcome`（`server/internal/agentchat/command_status.go:79`、`server/internal/agentchat/command_status.go:107`）。数据库句柄优先用 `Service.SQL`（主程序传入 `db`，`server/main.go:1389`），否则按 `DATABASE_URL` 或 `INTEGRATION_DATABASE_URL` 临时打开 pgx（`server/internal/agentchat/command_status.go:118`）。
 
 ### 3.4 证据快照
 
-证据在写入时从 `events` 复制为 JSONB 快照，字段为 `id`、`ts`、`source`、`classUid`、`processGuid`、`raw`（`server/internal/response/verification.go:27`）。人工复核只序列化 `evidence`；机器核验序列化 `evidence` 与 `context`，两者合计超过 1 MiB 拒绝（`server/internal/response/verification.go:243`、`server/internal/response/verification.go:384`）。列表查询用 `jsonb_agg(e - 'raw')` 去掉原文，详情接口才返回原文（`server/internal/response/verification.go:701`、`server/internal/response/verification.go:731`）。原始事件被清理不影响已保存的快照；复核结论只证明事件来源与时序合规，不自动证明事件足以支持结论。
+证据在写入时从 `events` 复制为 JSONB 快照，字段为 `id`、`ts`、`source`、`classUid`、`processGuid`、`raw`（`server/internal/response/verification.go:27`）。人工复核只序列化 `evidence`；机器核验序列化 `evidence` 与 `context`，两者合计超过 1 MiB 拒绝（`server/internal/response/verification.go:243`、`server/internal/response/verification.go:384`）。列表查询用 `jsonb_agg(e - 'raw')` 去掉原文，详情接口才返回原文（`server/internal/response/verification.go:702`、`server/internal/response/verification.go:732`）。原始事件被清理不影响已保存的快照；复核结论只证明事件来源与时序合规，不自动证明事件足以支持结论。
 
 ### 3.5 执行回执的语义边界
 
@@ -119,7 +120,7 @@ agent 在执行前先持久预留，执行后先落盘再上报，重启只补�
 | 预留 | `reserve` 写入状态为 `UNSPECIFIED` 的占位和 `seen`；已有记录或 `seen` 命中返回 `false`（不重执行）；记录满或写盘失败拒绝执行新指令（`agent/src/receipts.rs:219`） |
 | 完成落盘 | `finish` 写临时文件、同步、原子替换并同步目录；写盘失败保留内存结果每 5 秒重试，不重执行；进程此时退出，下次启动把占位按“执行被打断、结果未知、未重执行”上报（`agent/src/receipts.rs:137`、`agent/src/main.rs:597`） |
 | 上报循环 | 每 5 秒一轮，逐条调用 `ReportCommandResult`，单条超时 15 秒；`command_id` 匹配的 ACK 才删除；旧 server 返回 `Unimplemented` 视为已走指令流送达并删除；`NotFound`/`PermissionDenied`/`InvalidArgument` 移入隔离区；身份变更后的旧回执也移入隔离区（`agent/src/receipts.rs:295`、`agent/src/receipts.rs:336`、`agent/src/receipts.rs:385`、`agent/src/receipts.rs:392`） |
-| 服务端 ACK | `ReportCommandResult` 校验 UUID、状态枚举与 agent 身份；`Hub.Complete` 持久化成功或指令已有合法终态才 ACK；`ErrReceiptRejected` 返回 `NotFound`，其他失败返回 `Unavailable` 保留重传（`server/internal/grpcsvc/command_receipts.go:17`、`server/internal/response/hub.go:501`） |
+| 服务端 ACK | `ReportCommandResult` 校验 UUID、状态枚举与 agent 身份；`Hub.Complete` 持久化成功或指令已有合法终态才 ACK；`ErrReceiptRejected` 返回 `NotFound`，其他失败返回 `Unavailable` 保留重传（`server/internal/grpcsvc/command_receipts.go:17`、`server/internal/response/hub.go:505`） |
 | 流兼容 | agent 完成落盘后仍顺着 `Commands` 双向流回一份供旧 server 使用；新 server 重复收到按终态幂等。`Commands` 的 `Complete` 失败会结束流并解除在线通道（`agent/src/main.rs:601`、`server/internal/grpcsvc/commands.go:62`） |
 | 健康快照 | 上报可选 `receipts: {pending, incomplete}`：`pending` 是已落盘待确认的终态，`incomplete` 含执行中及中断占位；服务端校验两者各自及合计不超过 256（`agent/src/health.rs:65`、`server/internal/grpcsvc/health.go:152`、`web/src/components/CollectorHealth.tsx:38`） |
 
@@ -129,7 +130,7 @@ agent 在执行前先持久预留，执行后先落盘再上报，重启只补�
 
 ### 4.1 HTTP API
 
-路由在 `registerSQLRoutes` 注册并包在 `auth.Middleware` 内（`server/main.go:1488`、`server/main.go:1489`、`server/main.go:1490`、`server/main.go:456`），受会话认证与来源保护约束（`server/internal/auth/auth.go:182`、`server/internal/auth/csrf.go:14`）。
+路由在 `registerSQLRoutes` 注册并包在 `auth.Middleware` 内（`server/main.go:1503`、`server/main.go:1504`、`server/main.go:1505`、`server/main.go:459`），受会话认证与来源保护约束（`server/internal/auth/auth.go:187`、`server/internal/auth/csrf.go:14`）。
 
 | 方法与路径 | 行为 | 权限 | 主要响应/错误 |
 |---|---|---|---|
@@ -150,12 +151,12 @@ POST 请求体（`server/internal/api/command_verification.go:50`、`server/inte
 
 - `outcome` 为 `effective`、`ineffective` 或 `inconclusive`；`expected` 与 `observed` 去空白后非空、各不超过 4000 字节、不含 NUL；`eventIds` 最多 20 个、非零且不重复；非 `inconclusive` 需 1–20 个事件（`server/internal/response/verification.go:87`）。
 - 请求体上限 16 KiB，`DisallowUnknownFields` 拒绝 `reviewer`/角色/归组等未知字段，并拒绝尾随 JSON（`server/internal/api/command_verification.go:52`、`server/internal/api/command_verification.go:57`）。超限返回 `400` 而非 `413`。
-- 证据必须同资产、发生在指令创建之后且不晚于复核时刻；快照总量最多 1 MiB（`server/internal/response/verification.go:227`、`server/internal/response/verification.go:243`）。列表截断标志由多取一条（`LIMIT 101`）判断（`server/internal/response/verification.go:704`、`server/internal/api/command_verification.go:40`）。
+- 证据必须同资产、发生在指令创建之后且不晚于复核时刻；快照总量最多 1 MiB（`server/internal/response/verification.go:227`、`server/internal/response/verification.go:243`）。列表截断标志由多取一条（`LIMIT 101`）判断（`server/internal/response/verification.go:705`、`server/internal/api/command_verification.go:40`）。
 
 ### 4.2 权限与归组
 
-- 中间件门槛：`GET` 为 `viewer`，其他方法默认 `analyst`（`server/internal/auth/auth.go:115`、`server/internal/auth/auth.go:117`）。人工写入还需事务内检查：全局 `admin` 放行；非全局 admin 必须属于资产当前组且组内角色为 `analyst` 或 `admin`；未分组资产只有全局 admin 可写（`server/internal/response/verification.go:203`）。
-- 读取条件 `verificationScope` 同时要求用户是复核时 `v.group_id` 的 `viewer`/`analyst`/`admin` 成员，以及资产当前 `a.group_id` 的 `viewer`/`analyst`/`admin` 成员；全局 admin 不受组限制（`server/internal/response/verification.go:693`）。资产换组后，仅属于旧组或仅属于新组的非 admin 用户都看不到该复核；组外与不存在在详情接口统一 `404`。
+- 中间件门槛：`GET` 为 `viewer`，其他方法默认 `analyst`（`server/internal/auth/auth.go:120`、`server/internal/auth/auth.go:122`）。人工写入还需事务内检查：全局 `admin` 放行；非全局 admin 必须属于资产当前组且组内角色为 `analyst` 或 `admin`；未分组资产只有全局 admin 可写（`server/internal/response/verification.go:203`）。
+- 读取条件 `verificationScope` 同时要求用户是复核时 `v.group_id` 的 `viewer`/`analyst`/`admin` 成员，以及资产当前 `a.group_id` 的 `viewer`/`analyst`/`admin` 成员；全局 admin 不受组限制（`server/internal/response/verification.go:694`）。资产换组后，仅属于旧组或仅属于新组的非 admin 用户都看不到该复核；组外与不存在在详情接口统一 `404`。
 - 写入记录的 `group_id` 是复核时资产归组，不是指令下发时归组；不能据此声称已追溯旧版指令的历史授权。
 
 ### 4.3 管理控制台入口
@@ -166,11 +167,11 @@ POST 请求体（`server/internal/api/command_verification.go:50`、`server/inte
 - 保存时禁用表单并显示进度；失败保留输入并提示刷新历史确认是否已保存（`web/src/components/CommandVerificationDrawer.tsx:58`、`web/src/components/CommandVerificationDrawer.tsx:81`）。
 - 历史按页展示（每页 10 条，前端分页），截断时显示提示；证据原文仅在展开时请求详情，分别展示下发后证据与下发前上下文；来源、方法、会话 ID、记录者与复核时指令状态分列显示（`web/src/components/CommandVerificationDrawer.tsx:99`、`web/src/components/CommandVerificationDrawer.tsx:101`、`web/src/components/CommandVerificationDrawer.tsx:113`）。
 - 查询 key 含用户/角色/组信息 `scope`，`gcTime: 0`，抽屉关闭即移除缓存；抽屉 key 含 `command.id:asset.groupId`，资产换组重建抽屉（`web/src/components/CommandVerificationDrawer.tsx:50`、`web/src/components/CommandVerificationDrawer.tsx:56`、`web/src/pages/AssetDetailPage.tsx:408`）。
-- 中文与英文文案成对维护（`web/src/i18n.tsx:244`、`web/src/i18n.tsx:3699`）；API 类型见 `web/src/api.ts:460`。
+- 中文与英文文案成对维护（`web/src/i18n.tsx:244`、`web/src/i18n.tsx:3759`）；API 类型见 `web/src/api.ts:460`。
 
 ## 5. 数据模型与存储
 
-`command_verifications` 由原生 SQL 创建，不在 `server/ent/schema/` 中；`EnsureVerificationSchema` 使用 `CREATE TABLE IF NOT EXISTS` 与 `ADD COLUMN IF NOT EXISTS` 幂等升级（`server/internal/response/verification.go:69`），并在启动迁移的 schema 锁内调用（`server/main.go:520`）。
+`command_verifications` 由原生 SQL 创建，不在 `server/ent/schema/` 中；`EnsureVerificationSchema` 使用 `CREATE TABLE IF NOT EXISTS` 与 `ADD COLUMN IF NOT EXISTS` 幂等升级（`server/internal/response/verification.go:69`），并在启动迁移的 schema 锁内调用（`server/main.go:523`）。
 
 | 字段 | 类型/约束 | 说明 |
 |---|---|---|
@@ -193,7 +194,7 @@ POST 请求体（`server/internal/api/command_verification.go:50`、`server/inte
 ## 6. 失败策略、边界与已知限制
 
 - **确定性探针范围**：目前只有 `kill_process` 的 `process_guid` + `pid` 精确匹配进程退出/启动事件能支撑机器 `effective`/`ineffective`；网络封锁、主机/容器隔离、文件隔离、账号禁用、执行拦截等尚无确定性后置状态探针，保留 `inconclusive`。`server/internal/closurereview/README.md:47` 明确提醒：机器 `effective` 不能证明服务已恢复、持久化被清除、凭据已轮换、文件完整性已恢复或既有影响已消除。
-- **“无新告警”不是证明**：`describeInconclusiveReceipt` 明确写入“仅无新告警不证明处置持续有效”（`server/internal/response/verification.go:675`）；AI 工具说明也禁止用无后续活动判有效（`server/internal/agentchat/command_status.go:29`）。
+- **“无新告警”不是证明**：`describeInconclusiveReceipt` 明确写入“仅无新告警不证明处置持续有效”（`server/internal/response/verification.go:676`）；AI 工具说明也禁止用无后续活动判有效（`server/internal/agentchat/command_status.go:29`）。
 - **来源与身份边界**：人工 POST 不能伪造来源；AI 只能经会话工具写入且绑定运行中会话；system 由服务端派生组件名；三类意见并存，不互相覆盖。AI 模型对工具语义的遵守不是实测保证，也未新增自动重试策略。
 - **审计与回滚**：人工/AI/系统的复核行与审计同一事务，审计失败全部回滚；机器记录在写入已存在幂等 ID 时提前返回且不新增审计（`server/internal/response/verification.go:324`、`server/internal/response/verification.go:390`）。
 - **保留期与修改**：无复核自动保留策略、无修改/删除 API；删除指令级联删除复核；事件原文被清理不影响快照。`group_id` 为复核时归组。

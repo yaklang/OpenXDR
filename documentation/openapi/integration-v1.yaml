@@ -579,6 +579,141 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /actions/claim:
+    post:
+      operationId: claimActions
+      tags:
+      - actions
+      security:
+      - BearerToken: []
+      summary: 外部执行器取任务
+      description: 需要 actions:execute，集成恰好授权一个组，且已配置执行器。每条任务只发一次。平台关闭封锁功能时仍返回 200，只给解封任务。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                wait:
+                  type: integer
+                  minimum: 0
+                  maximum: 10
+                  default: 0
+                  description: 没有任务时最多等待的秒数
+      responses:
+        '200':
+          description: 取到的任务，可能为空
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - actions
+                properties:
+                  actions:
+                    type: array
+                    maxItems: 10
+                    items:
+                      $ref: '#/components/schemas/SignedAction'
+        '400':
+          description: 请求体或 wait 无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 凭据无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺 actions:execute、授权组不是恰好一个，或与写入 scope、incidents:resolve 同时授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 节点级限流，Retry-After 为秒
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: not_enabled 表示执行器未配置；unavailable 表示暂时不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /actions/{id}/receipt:
+    post:
+      operationId: reportAction
+      tags:
+      - actions
+      security:
+      - BearerToken: []
+      summary: 外部执行器回报任务结果
+      description: 需要 actions:execute。相同结果可重复提交；领取后超时记为未知的任务仍接受晚到的结果。
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 任务 id
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActionReceipt'
+      responses:
+        '200':
+          description: 已记录
+        '400':
+          description: 回执无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 凭据无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺 actions:execute、授权组不是恰好一个，或与写入 scope、incidents:resolve 同时授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 任务不存在或不属于这个执行器
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 已有不同的结果，或任务从未被领取
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 节点级限流，Retry-After 为秒
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 执行器未启用或暂时不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /intel:
     get:
       operationId: exportIntel
@@ -1291,3 +1426,105 @@ components:
           description: Alerts produced by or deduplicated from this event.
           items:
             $ref: '#/components/schemas/ConnectorEventAlert'
+    SignedAction:
+      type: object
+      required:
+      - payload
+      - signature
+      properties:
+        payload:
+          type: string
+          format: byte
+          description: Action 的 JSON 原文。先对解码后的原文验签，再解析
+        signature:
+          type: string
+          format: byte
+          description: Ed25519 签名，被签内容是 "openxdr-action-v1" 加一个零字节，再接 payload 原文；公钥由管理员从控制台抄录
+    Action:
+      type: object
+      description: SignedAction.payload 解码后的内容
+      required:
+      - v
+      - id
+      - executor
+      - group
+      - action
+      - address
+      - reason
+      - issuedAt
+      - claimBy
+      properties:
+        v:
+          type: integer
+          enum:
+          - 1
+        id:
+          type: string
+          format: uuid
+        executor:
+          type: string
+          format: uuid
+          description: 集成 ID
+        group:
+          type: string
+          format: uuid
+        action:
+          type: string
+          enum:
+          - block_address
+          - unblock_address
+        address:
+          type: string
+          description: 单个公网 IPv4 或 IPv6 地址
+        reason:
+          type: string
+          maxLength: 120
+        issuedAt:
+          type: string
+          format: date-time
+        claimBy:
+          type: string
+          format: date-time
+          description: 过了这个时刻不要再执行
+        expiresAt:
+          type: string
+          format: date-time
+          description: 仅 block_address；到点由执行器自行解封
+        blocks:
+          type: string
+          format: uuid
+          description: 仅 unblock_address；要解除的封锁任务 id
+    ActionReceipt:
+      type: object
+      required:
+      - outcome
+      properties:
+        outcome:
+          type: string
+          enum:
+          - succeeded
+          - failed
+          - unsupported
+        code:
+          type: string
+          description: 封锁成功为 applied 或 already_blocked；解封成功为 removed 或 already_absent；失败为其余各项；unsupported 填 unsupported 或不填
+          enum:
+          - applied
+          - already_blocked
+          - removed
+          - already_absent
+          - allowlisted
+          - proxy_not_confirmed
+          - no_site
+          - capacity
+          - expired
+          - wrong_executor
+          - internal
+          - unsupported
+        detail:
+          type: string
+          maxLength: 500
+        expiresAt:
+          type: string
+          format: date-time
+          description: 仅 already_blocked；现有封锁的到期时间，永久封锁不填

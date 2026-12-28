@@ -362,6 +362,46 @@ func (_u *CommandUpdate) ClearCompletedAt() *CommandUpdate {
 	return _u
 }
 
+// SetExecutorID sets the "executor_id" field.
+func (_u *CommandUpdate) SetExecutorID(v uuid.UUID) *CommandUpdate {
+	_u.mutation.SetExecutorID(v)
+	return _u
+}
+
+// SetNillableExecutorID sets the "executor_id" field if the given value is not nil.
+func (_u *CommandUpdate) SetNillableExecutorID(v *uuid.UUID) *CommandUpdate {
+	if v != nil {
+		_u.SetExecutorID(*v)
+	}
+	return _u
+}
+
+// ClearExecutorID clears the value of the "executor_id" field.
+func (_u *CommandUpdate) ClearExecutorID() *CommandUpdate {
+	_u.mutation.ClearExecutorID()
+	return _u
+}
+
+// SetClaimedAt sets the "claimed_at" field.
+func (_u *CommandUpdate) SetClaimedAt(v time.Time) *CommandUpdate {
+	_u.mutation.SetClaimedAt(v)
+	return _u
+}
+
+// SetNillableClaimedAt sets the "claimed_at" field if the given value is not nil.
+func (_u *CommandUpdate) SetNillableClaimedAt(v *time.Time) *CommandUpdate {
+	if v != nil {
+		_u.SetClaimedAt(*v)
+	}
+	return _u
+}
+
+// ClearClaimedAt clears the value of the "claimed_at" field.
+func (_u *CommandUpdate) ClearClaimedAt() *CommandUpdate {
+	_u.mutation.ClearClaimedAt()
+	return _u
+}
+
 // SetAsset sets the "asset" edge to the Asset entity.
 func (_u *CommandUpdate) SetAsset(v *Asset) *CommandUpdate {
 	return _u.SetAssetID(v.ID)
@@ -519,6 +559,18 @@ func (_u *CommandUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.CompletedAtCleared() {
 		_spec.ClearField(command.FieldCompletedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.ExecutorID(); ok {
+		_spec.SetField(command.FieldExecutorID, field.TypeUUID, value)
+	}
+	if _u.mutation.ExecutorIDCleared() {
+		_spec.ClearField(command.FieldExecutorID, field.TypeUUID)
+	}
+	if value, ok := _u.mutation.ClaimedAt(); ok {
+		_spec.SetField(command.FieldClaimedAt, field.TypeTime, value)
+	}
+	if _u.mutation.ClaimedAtCleared() {
+		_spec.ClearField(command.FieldClaimedAt, field.TypeTime)
 	}
 	if _u.mutation.AssetCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -900,6 +952,46 @@ func (_u *CommandUpdateOne) ClearCompletedAt() *CommandUpdateOne {
 	return _u
 }
 
+// SetExecutorID sets the "executor_id" field.
+func (_u *CommandUpdateOne) SetExecutorID(v uuid.UUID) *CommandUpdateOne {
+	_u.mutation.SetExecutorID(v)
+	return _u
+}
+
+// SetNillableExecutorID sets the "executor_id" field if the given value is not nil.
+func (_u *CommandUpdateOne) SetNillableExecutorID(v *uuid.UUID) *CommandUpdateOne {
+	if v != nil {
+		_u.SetExecutorID(*v)
+	}
+	return _u
+}
+
+// ClearExecutorID clears the value of the "executor_id" field.
+func (_u *CommandUpdateOne) ClearExecutorID() *CommandUpdateOne {
+	_u.mutation.ClearExecutorID()
+	return _u
+}
+
+// SetClaimedAt sets the "claimed_at" field.
+func (_u *CommandUpdateOne) SetClaimedAt(v time.Time) *CommandUpdateOne {
+	_u.mutation.SetClaimedAt(v)
+	return _u
+}
+
+// SetNillableClaimedAt sets the "claimed_at" field if the given value is not nil.
+func (_u *CommandUpdateOne) SetNillableClaimedAt(v *time.Time) *CommandUpdateOne {
+	if v != nil {
+		_u.SetClaimedAt(*v)
+	}
+	return _u
+}
+
+// ClearClaimedAt clears the value of the "claimed_at" field.
+func (_u *CommandUpdateOne) ClearClaimedAt() *CommandUpdateOne {
+	_u.mutation.ClearClaimedAt()
+	return _u
+}
+
 // SetAsset sets the "asset" edge to the Asset entity.
 func (_u *CommandUpdateOne) SetAsset(v *Asset) *CommandUpdateOne {
 	return _u.SetAssetID(v.ID)
@@ -1087,6 +1179,18 @@ func (_u *CommandUpdateOne) sqlSave(ctx context.Context) (_node *Command, err er
 	}
 	if _u.mutation.CompletedAtCleared() {
 		_spec.ClearField(command.FieldCompletedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.ExecutorID(); ok {
+		_spec.SetField(command.FieldExecutorID, field.TypeUUID, value)
+	}
+	if _u.mutation.ExecutorIDCleared() {
+		_spec.ClearField(command.FieldExecutorID, field.TypeUUID)
+	}
+	if value, ok := _u.mutation.ClaimedAt(); ok {
+		_spec.SetField(command.FieldClaimedAt, field.TypeTime, value)
+	}
+	if _u.mutation.ClaimedAtCleared() {
+		_spec.ClearField(command.FieldClaimedAt, field.TypeTime)
 	}
 	if _u.mutation.AssetCleared() {
 		edge := &sqlgraph.EdgeSpec{

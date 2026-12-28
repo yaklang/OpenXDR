@@ -39,7 +39,7 @@ func uninstallAgent(db *ent.Client, hub *response.Hub) http.HandlerFunc {
 			http.Error(w, "这台主机已下线或没有 agent", http.StatusConflict)
 			return
 		}
-		inEffect, err := db.Containment.Query().Where(entcontainment.AssetIDEQ(a.ID),
+		inEffect, err := db.Containment.Query().Where(entcontainment.AssetIDEQ(a.ID), entcontainment.ExecutorIDIsNil(), // WAF 上的封锁不靠这台主机的 agent 解除
 			entcontainment.StateIn(entcontainment.StatePending, entcontainment.StateActive)).Exist(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)

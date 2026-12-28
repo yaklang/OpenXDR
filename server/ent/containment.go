@@ -59,7 +59,11 @@ type Containment struct {
 	// DecidedBy holds the value of the "decided_by" field.
 	DecidedBy *string `json:"decided_by,omitempty"`
 	// Reviews holds the value of the "reviews" field.
-	Reviews      int `json:"reviews,omitempty"`
+	Reviews int `json:"reviews,omitempty"`
+	// ExecutorID holds the value of the "executor_id" field.
+	ExecutorID *uuid.UUID `json:"executor_id,omitempty"`
+	// BlockHours holds the value of the "block_hours" field.
+	BlockHours   int `json:"block_hours,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -68,9 +72,9 @@ func (*Containment) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case containment.FieldGroupID, containment.FieldIncidentID, containment.FieldSourceAssetID, containment.FieldCommandID, containment.FieldLiftCommandID:
+		case containment.FieldGroupID, containment.FieldIncidentID, containment.FieldSourceAssetID, containment.FieldCommandID, containment.FieldLiftCommandID, containment.FieldExecutorID:
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
-		case containment.FieldPid, containment.FieldReviews:
+		case containment.FieldPid, containment.FieldReviews, containment.FieldBlockHours:
 			values[i] = new(sql.NullInt64)
 		case containment.FieldKind, containment.FieldTarget, containment.FieldKey, containment.FieldSignal, containment.FieldRole, containment.FieldState, containment.FieldReason, containment.FieldLiftedBy, containment.FieldDecidedBy:
 			values[i] = new(sql.NullString)
@@ -234,6 +238,19 @@ func (_m *Containment) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.Reviews = int(value.Int64)
 			}
+		case containment.FieldExecutorID:
+			if value, ok := values[i].(*sql.NullScanner); !ok {
+				return fmt.Errorf("unexpected type %T for field executor_id", values[i])
+			} else if value.Valid {
+				_m.ExecutorID = new(uuid.UUID)
+				*_m.ExecutorID = *value.S.(*uuid.UUID)
+			}
+		case containment.FieldBlockHours:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field block_hours", values[i])
+			} else if value.Valid {
+				_m.BlockHours = int(value.Int64)
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -350,6 +367,14 @@ func (_m *Containment) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("reviews=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Reviews))
+	builder.WriteString(", ")
+	if v := _m.ExecutorID; v != nil {
+		builder.WriteString("executor_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("block_hours=")
+	builder.WriteString(fmt.Sprintf("%v", _m.BlockHours))
 	builder.WriteByte(')')
 	return builder.String()
 }

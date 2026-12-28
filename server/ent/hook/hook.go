@@ -332,6 +332,18 @@ func (f EventFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EventMutation", m)
 }
 
+// The ExecutorFunc type is an adapter to allow the use of ordinary
+// function as Executor mutator.
+type ExecutorFunc func(context.Context, *ent.ExecutorMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f ExecutorFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.ExecutorMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ExecutorMutation", m)
+}
+
 // The ExternalTicketFunc type is an adapter to allow the use of ordinary
 // function as ExternalTicket mutator.
 type ExternalTicketFunc func(context.Context, *ent.ExternalTicketMutation) (ent.Value, error)

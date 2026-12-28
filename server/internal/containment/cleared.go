@@ -17,6 +17,13 @@ import (
 // ClearedActor 事件按误报结案后解除处置时记的操作者
 const ClearedActor = "system:false_positive"
 
+// clearablePending 外部执行器上还没落定、但现在就能处理的封锁：没被取走的作废，结果未知的发解封。
+// 已取走还在等回执的不动，等它有结果或超时
+var clearablePending = entcontainment.And(entcontainment.StateEQ(entcontainment.StatePending), entcontainment.KindEQ(KindBlockAddress),
+	func(s *sql.Selector) {
+		s.Where(sql.ExprP(`EXISTS (SELECT 1 FROM commands b WHERE b.id = ` + s.C(entcontainment.FieldCommandID) + ` AND b.status IN ('pending', 'unknown'))`))
+	})
+
 // liftCleared 自动处置常在告警进事件之前就下发了，处置上不一定有事件号：按触发告警现在所在的事件判断，
 // 事件在处置之后被按误报结案（false_positive），说明触发它的信号本身是误报，处置随之解除，不等租约到期。
 // 按 closed 结案的（已遏制的威胁、授权运维）不解除：那里的处置可能正是结案的前提。
@@ -24,7 +31,7 @@ const ClearedActor = "system:false_positive"
 func (e *Engine) liftCleared(ctx context.Context) error {
 	now := e.now()
 	rows, err := e.DB.Containment.Query().
-		Where(entcontainment.StateIn(entcontainment.StateActive, entcontainment.StateExecuted),
+		Where(entcontainment.Or(entcontainment.StateIn(entcontainment.StateActive, entcontainment.StateExecuted), clearablePending),
 			func(s *sql.Selector) {
 				liftCol := s.C(entcontainment.FieldLiftCommandID)
 				// 解除指令失败过，或预留了 ID 却没建成单（下发在建单前失败），都可以重新解除
@@ -37,7 +44,8 @@ WHERE a.id = ` + s.C(entcontainment.FieldAlertID) + ` AND i.status = 'false_posi
 		return err
 	}
 	for _, c := range rows {
-		if !Liftable(c, "") {
+		// pending 的已按指令状态筛过，Lift 里还会再查
+		if c.State != entcontainment.StatePending && !Liftable(c, "") {
 			continue
 		}
 		if e.inClearedBackoff(c.ID, now) {

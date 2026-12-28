@@ -40,6 +40,10 @@ func (Command) Fields() []ent.Field {
 		field.Text("stderr").Optional().Nillable(),
 		field.Bool("truncated").Default(false),
 		field.Time("completed_at").Optional().Nillable(),
+		// 外部执行器（WAF）的任务：为空走 agent，有值由执行器经集成 API 来取，绝不进 agent 的指令通道
+		field.UUID("executor_id", uuid.UUID{}).Optional().Nillable(),
+		// 执行器取走的时刻：之后 2 分钟没有回执记 unknown
+		field.Time("claimed_at").Optional().Nillable(),
 	}
 }
 
@@ -53,5 +57,6 @@ func (Command) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("asset_id", "status"),
 		index.Fields("created_at"),
+		index.Fields("executor_id", "status"),
 	}
 }

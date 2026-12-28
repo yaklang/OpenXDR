@@ -16,6 +16,7 @@ import (
 	entasset "openxdr/server/ent/asset"
 	"openxdr/server/ent/commandpolicy"
 	"openxdr/server/ent/contact"
+	"openxdr/server/ent/executor"
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
 	entgroup "openxdr/server/ent/group"
@@ -23,6 +24,7 @@ import (
 	"openxdr/server/ent/hostcredential"
 	"openxdr/server/ent/integration"
 	"openxdr/server/ent/integrationgroup"
+	"openxdr/server/ent/predicate"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/commandgate"
@@ -36,6 +38,27 @@ type groupRow struct {
 	Name       string    `json:"name"`
 	Role       string    `json:"role"` // 当前用户在组内的有效角色
 	AssetCount int       `json:"assetCount"`
+}
+
+// errExecutorBound 执行器的封锁按主机所在的组查看和解除：主机换了组，原来的组就管不到自己 WAF 上的封锁了
+var errExecutorBound = errors.New("还绑着外部执行器，请先在「系统集成」里删除执行器再操作")
+
+// executorFree 主机或组没有绑着执行器；调用前先锁住主机或集成行，保存执行器配置与此互斥
+func executorFree(ctx context.Context, tx *ent.Tx, bound predicate.Executor) error {
+	exists, err := tx.Executor.Query().Where(bound).Exist(ctx)
+	if err == nil && exists {
+		return errExecutorBound
+	}
+	return err
+}
+
+// groupChangeFailure 绑着执行器回 409，其余按内部错误
+func groupChangeFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, errExecutorBound) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	http.Error(w, err.Error(), http.StatusInternalServerError)
 }
 
 type memberRow struct {
@@ -159,6 +182,9 @@ func deleteGroup(db *ent.Client, queries queryProvisioner) http.HandlerFunc {
 			if _, err := tx.Integration.Update().Where(integration.IDIn(ids...)).AddPermissionVersion(1).Save(r.Context()); err != nil {
 				return err
 			}
+			if err := executorFree(r.Context(), tx, executor.GroupIDEQ(g.ID)); err != nil {
+				return err
+			}
 			if _, err := tx.IntegrationGroup.Delete().Where(integrationgroup.GroupIDEQ(g.ID)).Exec(r.Context()); err != nil {
 				return err
 			}
@@ -187,7 +213,7 @@ func deleteGroup(db *ent.Client, queries queryProvisioner) http.HandlerFunc {
 			return tx.Group.DeleteOneID(g.ID).Exec(r.Context())
 		})
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			groupChangeFailure(w, err)
 			return
 		}
 		if queries != nil {
@@ -296,8 +322,15 @@ func groupAsset(db *ent.Client) http.HandlerFunc {
 			return
 		}
 		if err := withTx(r, db, func(tx *ent.Tx) error {
+			a, err := tx.Asset.Query().Where(entasset.IDEQ(a.ID)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(r.Context())
+			if err != nil {
+				return err
+			}
 			upd := tx.Asset.UpdateOneID(a.ID).SetGroupID(g.ID)
 			if a.GroupID == nil || *a.GroupID != g.ID {
+				if err := executorFree(r.Context(), tx, executor.AssetIDEQ(a.ID)); err != nil {
+					return err
+				}
 				if _, err := tx.HostCredential.Delete().Where(hostcredential.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
 					return err
 				}
@@ -314,7 +347,7 @@ func groupAsset(db *ent.Client) http.HandlerFunc {
 			}
 			return upd.Exec(r.Context())
 		}); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			groupChangeFailure(w, err)
 			return
 		}
 		audit.Log(r.Context(), db, r, "asset_grouped", a.Hostname, g.Name)
@@ -341,6 +374,9 @@ func ungroupAsset(db *ent.Client) http.HandlerFunc {
 			if err != nil || n == 0 {
 				return err
 			}
+			if err = executorFree(r.Context(), tx, executor.AssetIDEQ(a.ID)); err != nil {
+				return err
+			}
 			if _, err = tx.HostCredential.Delete().Where(hostcredential.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
 				return err
 			}
@@ -351,7 +387,7 @@ func ungroupAsset(db *ent.Client) http.HandlerFunc {
 			return err
 		})
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			groupChangeFailure(w, err)
 			return
 		}
 		if n == 0 {

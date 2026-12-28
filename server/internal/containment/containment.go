@@ -72,6 +72,8 @@ type Engine struct {
 	SSO SSOAccounts
 	// 边界网关的主机名（CONTAINMENT_EDGE_HOSTS）：公网地址的封锁在这些主机上一并执行，见 edge.go
 	EdgeHosts func() []string
+	// ExecutorsEnabled 外部执行器（WAF）封 IP 的开关（EXECUTOR_RESPONSE_ENABLED）：关着不提也不派新的封锁，解封照发，见 executor.go
+	ExecutorsEnabled bool
 	// 已处理过的结论：事件 → 研判时刻，只在单活循环里读写
 	verdictSeen map[uuid.UUID]time.Time
 	// 误报自动解除失败后的退避时刻：处置 ID → 下次可重试时刻，只在单活循环里读写
@@ -101,7 +103,8 @@ const groupIsolationPercent = 20
 const liftRetry = 5 * time.Minute
 
 // leases 可逆、按租约到期自动解除的动作与对应的解除动作；其余动作一次性执行
-var leases = map[string]string{"isolate_host": "unisolate_host", "block_network": "unblock_network", "isolate_container": "unisolate_container"}
+var leases = map[string]string{"isolate_host": "unisolate_host", "block_network": "unblock_network", "isolate_container": "unisolate_container",
+	KindBlockAddress: KindUnblockAddress}
 
 func (e *Engine) now() time.Time {
 	if e.Now != nil {
@@ -178,6 +181,9 @@ func (e *Engine) on(ctx context.Context) bool {
 
 func (e *Engine) reconcile(ctx context.Context) error {
 	if err := e.settleStaleSSO(ctx); err != nil {
+		return err
+	}
+	if err := sweepExecutorCommands(ctx, e.DB); err != nil {
 		return err
 	}
 	return Reconcile(ctx, e.DB, e.now())
@@ -340,7 +346,7 @@ func Reconcile(ctx context.Context, db *ent.Client, now time.Time) error {
 			case "failed":
 				restored := restoreInEffectState(c)
 				reason := appendReasonOnce(c.Reason, "解除失败，保持生效")
-				needExpiryBump := (restored == entcontainment.StateActive || restored == entcontainment.StatePending) && c.ExpiresAt != nil && !c.ExpiresAt.After(now)
+				needExpiryBump := (restored == entcontainment.StateActive || restored == entcontainment.StatePending) && c.ExpiresAt != nil && !c.ExpiresAt.After(now) && !External(c.Kind)
 				// 清除已失败的 LiftCommandID，确保本次退避到期后由 expire() 接手重发新指令，
 				// 不再被下一轮 Reconcile 重复命中并无限推后 ExpiresAt 形成活锁。
 				upd := db.Containment.Update().Where(
@@ -501,6 +507,14 @@ func classifyFailure(kind, status string, detailPtr *string) string {
 	if detailPtr != nil {
 		detail = strings.TrimSpace(*detailPtr)
 	}
+	if External(kind) {
+		if status == "unsupported" {
+			return "执行器不支持该动作：" + detail
+		}
+		if text := receiptText[receiptCodeOf(detail)]; text != "" {
+			return "执行失败：" + text + "（" + detail + "）"
+		}
+	}
 	if status == "unsupported" {
 		if detail != "" {
 			return "agent 不支持该动作：" + detail
@@ -656,6 +670,9 @@ func (e *Engine) scoped(ctx context.Context, involved ...*ent.Asset) (string, er
 // decide 一条计划处置落表：已有生效或待确认租约就续期；人工在最后一条证据之后解除过、或这条告警已经为它做过决定，
 // 就不再动；否则新决定，能执行就下发。last 是告警最后一条证据的时间
 func (e *Engine) decide(ctx context.Context, al *ent.Alert, source *ent.Asset, a action, last time.Time) error {
+	if External(a.kind) {
+		return errors.New(a.kind + " 必须由人批准，不能自动执行")
+	}
 	key, expires := a.key(), last.Add(get(e.TTL))
 	// 同键在途的通常只有一条；历史并发留下多条时逐条续期，不能因为不止一条让整轮 Tick 中止
 	inFlight, err := e.DB.Containment.Query().
@@ -689,7 +706,7 @@ func (e *Engine) decide(ctx context.Context, al *ent.Alert, source *ent.Asset, a
 	}
 
 	if a.kind == "block_network" && a.skip == "" {
-		ref, err := e.managedChannel(ctx, a.asset, a.target)
+		ref, err := managedChannel(ctx, e.DB, a.asset, a.target)
 		if err != nil {
 			return err
 		}
@@ -883,7 +900,7 @@ ORDER BY e.ts DESC LIMIT 1`, asset, guid, since.Add(-time.Minute), e.now(), strc
 // 否则几台没装 agent 的受害主机就能把熔断顶满
 func (e *Engine) fuse(ctx context.Context, a action) (string, error) {
 	executed, err := e.DB.Containment.Query().
-		Where(entcontainment.CreatedAtGTE(e.now().Add(-time.Hour)),
+		Where(entcontainment.CreatedAtGTE(e.now().Add(-time.Hour)), entcontainment.KindNEQ(KindBlockAddress),
 			entcontainment.StateIn(entcontainment.StatePending, entcontainment.StateActive, entcontainment.StateExpired, entcontainment.StateExecuted, entcontainment.StateLifted)).
 		Count(ctx)
 	if err != nil {
@@ -927,6 +944,12 @@ func (e *Engine) expire(ctx context.Context) error {
 		return err
 	}
 	for _, c := range due {
+		if External(c.Kind) {
+			if err := e.expireBlock(ctx, c); err != nil {
+				return err
+			}
+			continue
+		}
 		existingCmd, cmdID, prevFailedID, err := resolveLiftCommand(ctx, e.DB, c)
 		if err != nil {
 			return err

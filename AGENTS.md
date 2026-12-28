@@ -125,6 +125,7 @@ Web（工作目录 `web/`）：`npm ci && npm run build`（`tsc -b && vite build
 - `schedule` / `report`：`tasks/*.yml` 预设任务按组定时拉起 Solaris 任务会话（系统身份，大组支持并行只读子巡检员委派），报告 HTML/PDF 渲染
 - `response`：响应处置（结束进程 / 隔离与解封主机或容器 / 封禁与解封 IP / 隔离与恢复文件），含自动响应钩子；`response/sign.go` 实现响应指令端到端 Ed25519 签名（私钥来自 `COMMAND_SIGNING_KEY_FILE`，绑定指令 ID、目标 agent、签发时间与动作参数，agent 侧 TOFU 钉住公钥验签）
 - `containment`：自主响应引擎（见 `documentation/05-response/autonomous-response.md`）——快路径对确定性高危告警（横向喷洒、数据库进程拉起 shell、反弹 shell、高置信情报外联、爆破等）秒级下发容器/主机隔离、结束进程、封禁 IP 或文件隔离；慢路径按 AI 研判 `response_tier`（`observe` / `contain` / `isolate`）分级处置；所有自动处置带 TTL 租约到期自动解除、支持人工提前解除与全局熔断保护
+  `containment/executor.go` 是外部执行器（WAF）封锁：`block_address` 只能由组管理员批准产生，由 WAF 经集成 API 来取，不进 agent 的 Hub，回执不能让事件结案；`EXECUTOR_RESPONSE_ENABLED` 默认关
 - `natsretry`：NATS 选主瞬断的有界重试，只用于调用方能证明对端没收下的错误（事件发布、跨节点指令投递）
 - `notify`：Webhook 通知（generic / dingtalk / feishu / wecom）
 - `syslog`：syslog 接入（UDP+TCP，RFC3164/RFC5424）

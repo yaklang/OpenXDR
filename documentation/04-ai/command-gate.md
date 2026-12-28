@@ -10,8 +10,8 @@
 
 - **只有 `kind=exec` 走闸门**。`kill_process`、`isolate_host`、`block_network`、`quarantine_file` 等处置动作由 `hub.Issue` 直接下发（`server/internal/api/commands.go:170-184`）；exec 在 API 层转交 `gate.Issue`（`server/internal/api/commands.go:181`）。
 - 发起来源只有两种，由平台入口固定、不从客户端或模型参数读取：`human`（REST 控制台）与 `ai`（Copilot、定时任务、自治待办、端点取证、异步提议）。`server/internal/commandgate/gate.go:145-147` 拒绝其它值。
-- `server/main.go:1374` 构造唯一的 `commandgate.Gate`（挂在 `agentchat.Service` 上），并把 `ApprovalTimeout` 设为 `PI_APPROVAL_TIMEOUT_SECONDS`（默认 600 秒）。`api.Handler` 直接复用这个 `chat.Gate`（`server/internal/api/api.go:143-152`），因此 REST 人工 exec 与 AI exec 共享同一套名单、审批与审计。
-- 闸门依赖 `Hub.Enabled`（`RESPONSE_ENABLED=true`，`server/main.go:222`）：关闭时 `Issue` 直接返回「响应能力未启用」（`server/internal/commandgate/gate.go:194-196`）；AI 侧会提前在系统提示里说明 exec 不可用（`server/internal/agentchat/service.go:850-863`）。真正下发前还要求配置 `COMMAND_SIGNING_KEY_FILE`（`server/main.go:1741`）。
+- `server/main.go:1389` 构造唯一的 `commandgate.Gate`（挂在 `agentchat.Service` 上），并把 `ApprovalTimeout` 设为 `PI_APPROVAL_TIMEOUT_SECONDS`（默认 600 秒）。`api.Handler` 直接复用这个 `chat.Gate`（`server/internal/api/api.go:143-152`），因此 REST 人工 exec 与 AI exec 共享同一套名单、审批与审计。
+- 闸门依赖 `Hub.Enabled`（`RESPONSE_ENABLED=true`，`server/main.go:223`）：关闭时 `Issue` 直接返回「响应能力未启用」（`server/internal/commandgate/gate.go:194-196`）；AI 侧会提前在系统提示里说明 exec 不可用（`server/internal/agentchat/service.go:850-863`）。真正下发前还要求配置 `COMMAND_SIGNING_KEY_FILE`（`server/main.go:1764`）。
 
 ### 1.2 处理流程
 
@@ -46,7 +46,7 @@ AI exec 工具 / 定时任务 / 取证   ─┤→ Gate.Issue
 | 命令超时 | ≤ 300000 ms | `server/internal/commandgate/gate.go:151-153` |
 | 系统身份名 | `system` | `SystemActor`，`server/internal/commandgate/gate.go:52` |
 | AI 审计员名 | `ai-reviewer` | `ReviewerActor`，`server/internal/commandgate/review.go:15` |
-| 人工审批默认等待 | 10 分钟 | `server/internal/commandgate/gate.go:244-246`；环境变量默认 600 秒（`server/main.go:1374`） |
+| 人工审批默认等待 | 10 分钟 | `server/internal/commandgate/gate.go:244-246`；环境变量默认 600 秒（`server/main.go:1389`） |
 | AI 评审超时 | 2 分钟 | `server/internal/commandgate/review.go:22` |
 | 名单匹配 | 非锚定正则，长度 1–4096 | `server/internal/commandgate/gate.go:56-65` |
 | 未落定写窗口 | 24 小时 | `server/internal/commandgate/unsettled.go:14` |
@@ -60,7 +60,7 @@ AI exec 工具 / 定时任务 / 取证   ─┤→ Gate.Issue
 
 | 检查 | 规则 |
 |---|---|
-| 用户发起 | 用户存在；`auth.Allowed(auth.GroupRole(...), "analyst")`，即组内 analyst / admin（`server/internal/commandgate/gate.go:76-83`；角色判定见 `server/internal/auth/auth.go:123-137`） |
+| 用户发起 | 用户存在；`auth.Allowed(auth.GroupRole(...), "analyst")`，即组内 analyst / admin（`server/internal/commandgate/gate.go:76-83`；角色判定见 `server/internal/auth/auth.go:128-142`） |
 | 系统身份 | `System=true` 时必须绑定 `SessionID`（`server/internal/commandgate/gate.go:71-74`）；用户名不允许取 `system` |
 | 资产归属 | 资产必须存在且 `asset.GroupID == req.GroupID`（`server/internal/commandgate/gate.go:85-88`） |
 | 会话一致性 | 指定会话时：会话同组、`Initiator == actor`、`req.System == (session.Kind == "task")`（`server/internal/commandgate/gate.go:89-93`） |
@@ -93,8 +93,8 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 默认名单的写入与升级：
 
-- 新建组时在事务中 `SeedDefaults`（`server/internal/commandgate/defaults.go:127-134`；调用点 `server/internal/api/groups.go:118`）。
-- 启动时在 schema 锁内依次执行 `MigrateAllowToDeny`（删除旧 `ai/allow` 行并只给删到行的组补默认名单，`server/internal/commandgate/defaults.go:227-255`）与 `UpgradeDefaults`（把旧版 `cmdPos` 写法的默认条目替换为新写法，只动与旧默认逐字相同的行；再按版本补新增条目，`server/internal/commandgate/defaults.go:138-157`）。调用点 `server/main.go:508-513`。
+- 新建组时在事务中 `SeedDefaults`（`server/internal/commandgate/defaults.go:127-134`；调用点 `server/internal/api/groups.go:141`）。
+- 启动时在 schema 锁内依次执行 `MigrateAllowToDeny`（删除旧 `ai/allow` 行并只给删到行的组补默认名单，`server/internal/commandgate/defaults.go:227-255`）与 `UpgradeDefaults`（把旧版 `cmdPos` 写法的默认条目替换为新写法，只动与旧默认逐字相同的行；再按版本补新增条目，`server/internal/commandgate/defaults.go:138-157`）。调用点 `server/main.go:511-516`。
 - 默认名单版本记在 `settings` 的 `commandgate.defaults_version`（`server/internal/commandgate/defaults.go:124`）；`defaultsAdded` 共 4 版，版本号只许追加（`server/internal/commandgate/defaults.go:119-121`）。管理员删掉的新条目不会被反复补回；整个清空 AI 名单的组不再补（`server/internal/commandgate/defaults.go:159-222`）。
 
 ### 2.4 名单 API
@@ -160,7 +160,7 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 ### 5.1 何时触发与身份
 
-AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当场评审，不再等组管理员（`server/internal/commandgate/gate.go:211-212`；`server/main.go:1384-1388` 注入 `chat.Gate.Reviewer`）。`PreferReviewer` 时同样走评审（`server/internal/commandgate/gate.go:204-208`）。人工发起且未设 `PreferReviewer` 的命令照旧等组管理员。
+AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当场评审，不再等组管理员（`server/internal/commandgate/gate.go:211-212`；`server/main.go:1399-1403` 注入 `chat.Gate.Reviewer`）。`PreferReviewer` 时同样走评审（`server/internal/commandgate/gate.go:204-208`）。人工发起且未设 `PreferReviewer` 的命令照旧等组管理员。
 
 ### 5.2 模型来源与调用
 
@@ -207,7 +207,7 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 `Gate.Decide`（`server/internal/commandgate/gate.go:431-507`）：
 
-1. 只有组内 admin 可审批（`server/internal/commandgate/gate.go:436-438`；全局 admin 自动视为组 admin，`server/internal/auth/auth.go:126-129`）。
+1. 只有组内 admin 可审批（`server/internal/commandgate/gate.go:436-438`；全局 admin 自动视为组 admin，`server/internal/auth/auth.go:131-134`）。
 2. 在事务中执行 CAS：`status=pending` 且 `expires_at > now` 才可改为 `approved`（普通）或 `rejected`；异步提议批准时直接置 `consumed`（`server/internal/commandgate/gate.go:448-468`）。并发决定只有一个成功，否则返回「审批已结束或已过期」。
 3. 审计 `approval_decided`，detail 为最终状态；来源取 `ViaChannel` 标记，默认 `server`（`server/internal/commandgate/gate.go:469-475`、`server/internal/commandgate/gate.go:373-378`）。
 4. 异步提议（`async=true`）批准后当场校验 `Hub.Enabled` 与资产归组，并调用 `Hub.IssueExec` 下发，再写 `exec_issued/exec_denied/exec_unknown` 审计（`server/internal/commandgate/gate.go:439-447,475-502`）。
@@ -230,14 +230,14 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 ## 7. 飞书私聊审批
 
-飞书私聊审批只是把已进入人工审批队列的申请发成私聊卡片，**不改变名单、AI 审计员、硬拒绝清单与响应开关**；卡片上的决定最终调用 `Gate.Decide`，执行结果以平台命令回执为准（`server/internal/feishuapproval/store.go:1-2`、`server/internal/feishuapproval/events.go:241`）。控制台入口为「审批 → 飞书私聊审批」。
+飞书私聊审批只是把已进入人工审批队列的申请发成私聊卡片，**不改变名单、AI 审计员、硬拒绝清单与响应开关**；卡片上的决定最终调用 `Gate.Decide`，执行结果以平台命令回执为准（`server/internal/feishuapproval/store.go:1-2`、`server/internal/feishuapproval/events.go:242`）。控制台入口为「审批 → 飞书私聊审批」。
 
 ### 7.1 配置与账号绑定
 
 - 配置存于 `settings` 的 `feishu.approval` 键（`server/internal/feishuapproval/store.go:22-29`）：`enabled`、`app_id`、`sealed`（App Secret 经 `hostimport.Vault` 以 `HOST_CREDENTIAL_KEY` 加密）、`revision`。保存时校验 `app_id` 匹配 `^cli_[a-zA-Z0-9]{8,80}$`、Secret ≤512 字符，并用 advisory lock 串行化编辑；`revision` 每次保存重新生成（`server/internal/feishuapproval/api.go:78-137`）。启用时必须有密钥；未配置 `HOST_CREDENTIAL_KEY` 时报「凭据加密不可用」。
-- 绑定流程：登录用户在控制台生成一次性绑定码（`OXB-` + `rand.Text()`，SHA-256 存库，10 分钟过期，每人仅一条码；`server/internal/feishuapproval/store.go:129,136-155`），私聊机器人发送完整码；机器人只接受 `p2p` 文本消息且以 `OXB-` 开头，校验应用/租户/时间窗后消费绑定码，写入 `(app_id, user_id, tenant, open_id)`，审计 `feishu_bound`（`server/internal/feishuapproval/events.go:91-116`、`server/internal/feishuapproval/store.go:157-188`）。解绑删除本人绑定、码与投递记录并审计 `feishu_unbound`（`server/internal/feishuapproval/store.go:190-209`）。
+- 绑定流程：登录用户在控制台生成一次性绑定码（`OXB-` + `rand.Text()`，SHA-256 存库，10 分钟过期，每人仅一条码；`server/internal/feishuapproval/store.go:129,136-155`），私聊机器人发送完整码；机器人只接受 `p2p` 文本消息且以 `OXB-` 开头，校验应用/租户/时间窗后消费绑定码，写入 `(app_id, user_id, tenant, open_id)`，审计 `feishu_bound`（`server/internal/feishuapproval/events.go:92-117`、`server/internal/feishuapproval/store.go:157-188`）。解绑删除本人绑定、码与投递记录并审计 `feishu_unbound`（`server/internal/feishuapproval/store.go:190-209`）。
 - 绑定不额外校验租户：企业自建应用只属于创建它的企业，长连接经密钥认证且事件头校验 App ID；点击卡片时仍要求租户与绑定一致。
-- 测试卡片：`POST /api/approvals/feishu/test` 每人每分钟最多一次，投递一条无 `approval_id` 的卡片，点击「验证私聊回调」只验证身份与回调，不执行主机命令，并写审计 `feishu_private_test_verified`（`server/internal/feishuapproval/api.go:139-180`、`server/internal/feishuapproval/events.go:221-231`）。
+- 测试卡片：`POST /api/approvals/feishu/test` 每人每分钟最多一次，投递一条无 `approval_id` 的卡片，点击「验证私聊回调」只验证身份与回调，不执行主机命令，并写审计 `feishu_private_test_verified`（`server/internal/feishuapproval/api.go:139-180`、`server/internal/feishuapproval/events.go:222-232`）。
 
 ### 7.2 飞书应用与部署配置
 
@@ -249,25 +249,25 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 ### 7.3 长连接与投递循环
 
-`Service.Run` 由集群租约 `feishu-approval` 单活运行（`server/main.go:354`），每 3 秒检查配置（`server/internal/feishuapproval/events.go:558-641`）：
+`Service.Run` 由集群租约 `feishu-approval` 单活运行（`server/main.go:355`），每 3 秒检查配置（`server/internal/feishuapproval/events.go:546-629`）：
 
-- 配置完整且密钥可解时用官方 SDK 建立 WebSocket 长连接；事件处理 `im.message.receive_v1` 与 `card.action.trigger`，回调处理上下文 2500ms（`server/internal/feishuapproval/events.go:598-606`）。官方 SDK 日志经 `quietLogger` 过滤，不输出事件内容、长连接 URL、密钥或命令（`server/internal/feishuapproval/events.go:31-56`）。
-- 长连接退出后按 3 秒起、逐次翻倍、最长 5 分钟退避重连；连上过则从 3 秒重新计；保存新配置立即重连（`server/internal/feishuapproval/events.go:552-555,621-631`）。
-- 每个 20 秒周期依次执行 `enqueue`（把待审批申请与已绑定且有对应组 admin 权限的用户配对，写投递队列；待审批处置 `containments.state=proposed` 同样入队）、`deliver`（每批最多 20 条，失败 30 秒后重试，最多 3 次，发送成功记 `message_id`）、`fallback`（`server/internal/feishuapproval/events.go:609-618`、`server/internal/feishuapproval/delivery.go:215-419`）。
-- 投递记录写 `feishu_approval_deliveries`（`nonce`、`approval_id`/`containment_id`、`user_id`、`app_id`、`revision`、`tenant`、`open_id`、`message_id`、`attempts`、`next_attempt`、`expires_at`、`outcome`）；投递前核对绑定仍存在、审批仍 `pending` 且未过期、用户仍有组 admin 权限，否则标 `skipped`（`server/internal/feishuapproval/delivery.go:324-419`、`server/internal/feishuapproval/store.go:68-93`）。
-- 清理：每轮删除过期绑定码、过期 30 天以上的投递记录与回退记录（`server/internal/feishuapproval/events.go:620`）。
+- 配置完整且密钥可解时用官方 SDK 建立 WebSocket 长连接；事件处理 `im.message.receive_v1` 与 `card.action.trigger`，回调处理上下文 2500ms（`server/internal/feishuapproval/events.go:586-594`）。官方 SDK 日志经 `quietLogger` 过滤，不输出事件内容、长连接 URL、密钥或命令（`server/internal/feishuapproval/events.go:32-57`）。
+- 长连接退出后按 3 秒起、逐次翻倍、最长 5 分钟退避重连；连上过则从 3 秒重新计；保存新配置立即重连（`server/internal/feishuapproval/events.go:540-543,621-631`）。
+- 每个 20 秒周期依次执行 `enqueue`（把待审批申请与已绑定且有对应组 admin 权限的用户配对，写投递队列；待审批处置 `containments.state=proposed` 同样入队）、`deliver`（每批最多 20 条，失败 30 秒后重试，最多 3 次，发送成功记 `message_id`）、`fallback`（`server/internal/feishuapproval/events.go:597-606`、`server/internal/feishuapproval/delivery.go:242-446`）。
+- 投递记录写 `feishu_approval_deliveries`（`nonce`、`approval_id`/`containment_id`、`user_id`、`app_id`、`revision`、`tenant`、`open_id`、`message_id`、`attempts`、`next_attempt`、`expires_at`、`outcome`）；投递前核对绑定仍存在、审批仍 `pending` 且未过期、用户仍有组 admin 权限，否则标 `skipped`（`server/internal/feishuapproval/delivery.go:351-446`、`server/internal/feishuapproval/store.go:68-93`）。
+- 清理：每轮删除过期绑定码、过期 30 天以上的投递记录与回退记录（`server/internal/feishuapproval/events.go:608`）。
 
 ### 7.4 卡片安全与回调校验
 
-- 卡片命令、主机名、组名、发起人单行显示（换行显示 `⏎`、制表符显示 `⇥`），防止伪造字段（`server/internal/feishuapproval/delivery.go:148-161,174-180`）。
-- 命令超过 4000 字符、非法 UTF-8 或含控制字符/格式字符（`Cf`）时不提供批准按钮，须回平台核对完整命令（`server/internal/feishuapproval/delivery.go:136-146,176-178`；回调时再次用 `directCommand` 校验，`server/internal/feishuapproval/events.go:236-239`）。
-- 回调校验：`freshHeader` 校验 App ID、租户、事件类型与时间戳（毫秒 13 位或微秒 16 位，窗口 `[-1m, 10m)`）；`action` 校验 `host=im_message`、操作人 OpenID、租户、消息 ID、`nonce`（36 位）与动作（`approve`/`reject`/`test`）（`server/internal/feishuapproval/events.go:58-83,126-183`）。
-- `decideCard` 在事务内以 `FOR UPDATE` 锁投递记录，核对配置版本、绑定、有效期后调用 `Gate.Decide(ViaChannel(ctx,"feishu"))`；审计 `approval_decided` 的来源记为 `feishu`（`server/internal/feishuapproval/events.go:185-268`）。
-- 处置卡片（`proposed` containment）：批准可能超过飞书回调 3 秒时限，先写 `outcome=approving` 并在后台执行 `Containment.Approve`，终态后异步 PATCH 卡片为无按钮状态卡；失败且仍在 `proposed` 时释放锁允许重试（`server/internal/feishuapproval/events.go:393-549`）。
+- 卡片命令、主机名、组名、发起人单行显示（换行显示 `⏎`、制表符显示 `⇥`），防止伪造字段（`server/internal/feishuapproval/delivery.go:149-162,174-180`）。
+- 命令超过 4000 字符、非法 UTF-8 或含控制字符/格式字符（`Cf`）时不提供批准按钮，须回平台核对完整命令（`server/internal/feishuapproval/delivery.go:137-147,176-178`；回调时再次用 `directCommand` 校验，`server/internal/feishuapproval/events.go:237-240`）。
+- 回调校验：`freshHeader` 校验 App ID、租户、事件类型与时间戳（毫秒 13 位或微秒 16 位，窗口 `[-1m, 10m)`）；`action` 校验 `host=im_message`、操作人 OpenID、租户、消息 ID、`nonce`（36 位）与动作（`approve`/`reject`/`test`）（`server/internal/feishuapproval/events.go:59-84,126-183`）。
+- `decideCard` 在事务内以 `FOR UPDATE` 锁投递记录，核对配置版本、绑定、有效期后调用 `Gate.Decide(ViaChannel(ctx,"feishu"))`；审计 `approval_decided` 的来源记为 `feishu`（`server/internal/feishuapproval/events.go:186-269`）。
+- 处置卡片（`proposed` containment）：批准可能超过飞书回调 3 秒时限，先写 `outcome=approving` 并在后台执行 `Containment.Approve`，终态后异步 PATCH 卡片为无按钮状态卡；失败且仍在 `proposed` 时释放锁允许重试（`server/internal/feishuapproval/events.go:381-537`）。
 
 ### 7.5 通知与降级
 
-- `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:19-42`）只用于命令审批通知（`server/main.go:360`、`server/main.go:1374`）：配置完整启用时返回 `nil`，由飞书队列发私聊卡片；未启用、配置不完整时直接走原 Webhook；读取配置失败或配置无效时返回错误且**不向 Webhook 发送**，避免配置故障时误发。
+- `ApprovalNotifier`（`server/internal/feishuapproval/notify.go:19-42`）只用于命令审批通知（`server/main.go:361`、`server/main.go:1389`）：配置完整启用时返回 `nil`，由飞书队列发私聊卡片；未启用、配置不完整时直接走原 Webhook；读取配置失败或配置无效时返回错误且**不向 Webhook 发送**，避免配置故障时误发。
 - 申请创建 30 秒后仍没有任何有权审批人收到卡片（长连接/凭据故障、无人绑定、绑定人无组权限、发送失败、配置重存后未重新送达等），`fallback` 回退到原 Webhook 通知一次，占位表 `feishu_approval_fallbacks` 保证每申请只回退一次，并记警告日志（`server/internal/feishuapproval/notify.go:44-94`）。
 - 普通告警与报告继续直接使用原通知器，不受飞书审批配置影响（`server/internal/feishuapproval/notify.go:21`）。
 - 长连接或回调状态在 `GET /api/approvals/feishu` 中返回：`enabled`、`app_id`、`secret_set`、`bound`、`connection`（`disabled/connecting/connected/connection_error/reconnecting/disconnected/reconnect_wait/binding_rejected/configuration_unavailable/credential_unavailable`）、`callback_verified`；全局管理员额外得到有限诊断字段（时间戳与布尔值，`server/internal/feishuapproval/api.go:52-76`）。
@@ -282,7 +282,7 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 | `DELETE /api/approvals/feishu/bind` | 登录用户 | 仅解绑本人（`server/internal/feishuapproval/api.go:37-48`） |
 | `POST /api/approvals/feishu/test` | 登录用户 | 发送私聊测试卡片；每分钟一次（`server/internal/feishuapproval/api.go:49,139-180`） |
 
-限制：同一集群只有一个节点持有长连接，非主节点页面显示的是本进程状态；飞书调用固定官方域名 `https://open.feishu.cn/open-apis`、禁止重定向（`server/internal/feishuapproval/delivery.go:32-62`）；token 缓存按配置版本隔离，提前 120 秒刷新（`server/internal/feishuapproval/delivery.go:64-96`）；超过 4000 字符的命令卡片无按钮，须回平台处理；飞书不可用时人工审批仍可通过控制台完成。
+限制：同一集群只有一个节点持有长连接，非主节点页面显示的是本进程状态；飞书调用固定官方域名 `https://open.feishu.cn/open-apis`、禁止重定向（`server/internal/feishuapproval/delivery.go:33-63`）；token 缓存按配置版本隔离，提前 120 秒刷新（`server/internal/feishuapproval/delivery.go:65-97`）；超过 4000 字符的命令卡片无按钮，须回平台处理；飞书不可用时人工审批仍可通过控制台完成。
 
 ## 8. 与 repairpolicy 的关系、审计与接口
 
@@ -309,8 +309,8 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 | `approval_proposed` | 异步提议创建 | 资产 ID（`server/internal/commandgate/gate.go:415`） |
 | `command_policy_created` / `command_policy_deleted` | 名单 API | `origin: pattern` 或 pattern（`server/internal/api/commandpolicy.go:75,99`） |
 | `command_issued` | `POST /api/commands` 成功下发 | `kind` / `kind: cmd` / `kind: target`（`server/internal/api/commands.go:189-195`） |
-| `feishu_configured`、`feishu_binding_requested`、`feishu_bound`、`feishu_unbound`、`feishu_private_test_requested`、`feishu_private_test_verified` | 飞书配置、绑定与测试 | 飞书专属动作（`server/internal/feishuapproval/api.go:127,170`、`server/internal/feishuapproval/store.go:149,182,205`、`server/internal/feishuapproval/events.go:229`） |
-| `containment_approved` / `containment_declined` / `containment_approve_failed` | 飞书处置卡片 | 处置 ID（`server/internal/feishuapproval/events.go:416-425,512,533`） |
+| `feishu_configured`、`feishu_binding_requested`、`feishu_bound`、`feishu_unbound`、`feishu_private_test_requested`、`feishu_private_test_verified` | 飞书配置、绑定与测试 | 飞书专属动作（`server/internal/feishuapproval/api.go:127,170`、`server/internal/feishuapproval/store.go:149,182,205`、`server/internal/feishuapproval/events.go:230`） |
+| `containment_approved` / `containment_declined` / `containment_approve_failed` | 飞书处置卡片 | 处置 ID（`server/internal/feishuapproval/events.go:404-413,512,533`） |
 
 ## 9. 失败策略与已知限制
 

@@ -33,6 +33,7 @@ import (
 	"openxdr/server/ent/decoyrevision"
 	"openxdr/server/ent/enrolltoken"
 	"openxdr/server/ent/event"
+	"openxdr/server/ent/executor"
 	"openxdr/server/ent/externalticket"
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
@@ -169,6 +170,7 @@ func checkColumn(t, c string) error {
 			decoyrevision.Table:           decoyrevision.ValidColumn,
 			enrolltoken.Table:             enrolltoken.ValidColumn,
 			event.Table:                   event.ValidColumn,
+			executor.Table:                executor.ValidColumn,
 			externalticket.Table:          externalticket.ValidColumn,
 			fact.Table:                    fact.ValidColumn,
 			finding.Table:                 finding.ValidColumn,

@@ -6,6 +6,7 @@ import { Link } from 'react-router'
 import { approveContainment, declineContainment, fetchAssets, fetchContainments, fetchContainmentStatus, liftContainment, saveContainmentConfig, type Containment, type ContainmentState, type ContainmentStatus } from '../api'
 import { useCanAct, useSession } from '../app/session'
 import { EmptyHint } from '../components/Ago'
+import { ExecutorTags } from '../components/ExecutorTags'
 import { HostLink } from '../components/HostLink'
 import { LoadError } from '../components/LoadError'
 import { FilterCard, Page, STICKY_HEADER, useWideTable } from '../components/Page'
@@ -37,7 +38,38 @@ const POLICY: { signal: MsgKey; action: MsgKey }[] = [
   { signal: 'cmtSigIntelDomain', action: 'cmtActIntelDomain' },
   { signal: 'cmtSigIntelHash', action: 'cmtActIntelHash' },
   { signal: 'cmtSigVerdict', action: 'cmtActVerdict' },
+  { signal: 'cmtSigWAF', action: 'cmtActWAF' },
 ]
+
+// WAF 还没取走的封锁，解除就是直接取消
+const cancellable = (c: Containment) => !!c.executor && c.state === 'pending' && c.commandStatus === 'pending'
+
+const LIFT_PROGRESS: Record<string, MsgKey> = { pending: 'cmtLiftWaiting', sent: 'cmtLiftTaken', unknown: 'cmtLiftNoReceipt' }
+
+// WAF 上的封锁与解封都要等对方来取，按指令状态细分；其余处置照旧
+const stateKey = (c: Containment): MsgKey => {
+  if (!c.executor || (c.state !== 'pending' && c.state !== 'active')) return STATE[c.state].key
+  if (c.liftStatus && LIFT_PROGRESS[c.liftStatus]) return LIFT_PROGRESS[c.liftStatus]
+  if (c.state === 'active') return STATE.active.key
+  return c.commandStatus === 'sent' ? 'cmtTaken' : c.commandStatus === 'unknown' ? 'cmtNoReceipt' : c.commandStatus === 'pending' ? 'cmtWaiting' : STATE.pending.key
+}
+
+// 解除之后按服务端返回的最新状态说话：任务作废了才算取消
+const liftResult = (c: Containment): MsgKey => {
+  if (!c.executor) return 'cmtLiftDone'
+  if (c.state === 'lifted') return c.commandStatus === 'failed' ? 'cmtCancelDone' : 'cmtLiftConfirmed'
+  return LIFT_PROGRESS[c.liftStatus ?? ''] ?? 'cmtLiftDone'
+}
+
+const UNAVAILABLE: Record<'off' | 'disabled' | 'offline' | 'removed', MsgKey> = {
+  off: 'cmtExecutorOff', disabled: 'cmtExecutorDisabled', offline: 'cmtExecutorOffline', removed: 'cmtExecutorRemoved',
+}
+
+// 离当前还剩多久，页面 15 秒刷新一次
+function remaining(expiresAt: string, t: ReturnType<typeof useI18n>['t']) {
+  const minutes = Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 60_000))
+  return t('cmtRemaining', { h: Math.floor(minutes / 60), m: minutes % 60 })
+}
 
 // 自主响应：平台自己做了什么、什么还在生效、为什么动或没动；人在这里事后审计、一键撤回
 export function ContainmentPage() {
@@ -76,10 +108,11 @@ export function ContainmentPage() {
     actingRef.current = true
     setActingId(id)
     try {
-      await liftContainment(id, why.trim())
+      const result = await liftContainment(id, why.trim())
       setWhy('')
       await Promise.all([client.invalidateQueries({ queryKey: ['containments'] }), client.invalidateQueries({ queryKey: ['containment-status'] })])
-      message.success(t('cmtLiftDone'))
+      if (result.executor && result.liftStatus === 'unknown') message.warning(t('cmtLiftNoReceipt'))
+      else message.success(t(liftResult(result)))
     } catch (e) {
       message.error(errText(e, t))
     } finally {
@@ -93,10 +126,12 @@ export function ContainmentPage() {
     actingRef.current = true
     setActingId(id)
     try {
-      await (approve ? approveContainment(id) : declineContainment(id, why.trim()))
+      const result = approve ? await approveContainment(id) : (await declineContainment(id, why.trim()), null)
       setWhy('')
       await Promise.all([client.invalidateQueries({ queryKey: ['containments'] }), client.invalidateQueries({ queryKey: ['containment-status'] })])
-      message.success(t(approve ? 'cmtApproveDone' : 'cmtDeclineDone'))
+      // 批准时还会再查一次保护与限额，没下发的要说清楚
+      if (result && ['skipped', 'held', 'failed'].includes(result.state)) message.warning(`${t(STATE[result.state].key)}：${result.reason}`)
+      else message.success(t(!approve ? 'cmtDeclineDone' : result?.executor ? 'cmtApproveQueued' : 'cmtApproveDone'))
     } catch (e) {
       message.error(errText(e, t))
     } finally {
@@ -171,7 +206,7 @@ export function ContainmentPage() {
             locale={{ emptyText: <EmptyHint title={t('cmtEmpty')} hint={t('cmtEmptyHint')} /> }}
             columns={[
               { title: t('thTime'), dataIndex: 'createdAt', width: 165, render: fmtTime },
-              { title: t('thHostname'), dataIndex: 'assetId', width: 150, render: (v, c) => <HostLink id={v} fallback={c.assetHostname} /> },
+              { title: t('thHostname'), dataIndex: 'assetId', width: 150, render: (v, c) => <><HostLink id={v} fallback={c.assetHostname} />{c.executor && <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.executor.label} </Typography.Text>{c.executor.unavailable !== 'removed' && <ExecutorTags enabled={c.executor.enabled} online={c.executor.online} />}</div>}</> },
               {
                 title: t('cmtAction'), dataIndex: 'kind', width: 200,
                 render: (v: string, c) => {
@@ -182,7 +217,7 @@ export function ContainmentPage() {
               { title: t('cmtRole'), dataIndex: 'role', width: 90, render: (v: Containment['role'], c) => <Tooltip title={c.sourceHostname ? t('cmtSourceIs', { host: c.sourceHostname }) : undefined}>{t(ROLE[v])}</Tooltip> },
               {
                 title: t('thStatus'), dataIndex: 'state', width: 110,
-                render: (v: ContainmentState, c) => <Tooltip title={c.decidedBy ? t('cmtDecidedBy', { who: c.decidedBy }) : undefined}><Tag color={STATE[v].color}>{t(STATE[v].key)}</Tag></Tooltip>,
+                render: (v: ContainmentState, c) => <Tooltip title={c.decidedBy ? t('cmtDecidedBy', { who: c.decidedBy }) : undefined}><Tag color={STATE[v].color}>{t(stateKey(c))}</Tag></Tooltip>,
               },
               { title: t('reason'), dataIndex: 'reason', render: v => <Clamp text={v} /> },
               {
@@ -191,7 +226,7 @@ export function ContainmentPage() {
               },
               {
                 title: t('cmtUntil'), dataIndex: 'expiresAt', width: 165,
-                render: (v: string | null, c) => (c.endedAt ? <Tooltip title={c.liftedBy ? t('cmtLiftedBy', { who: c.liftedBy }) : undefined}>{fmtTime(c.endedAt)}</Tooltip> : v ? fmtTime(v) : '-'),
+                render: (v: string | null, c) => (c.endedAt ? <Tooltip title={c.liftedBy ? t('cmtLiftedBy', { who: c.liftedBy }) : undefined}>{fmtTime(c.endedAt)}</Tooltip> : v ? <>{fmtTime(v)}{c.executor && c.state === 'active' && <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{remaining(v, t)}</Typography.Text></div>}</> : '-'),
               },
               {
                 title: t('cmtSignal'), dataIndex: 'signal', width: 180,
@@ -203,12 +238,23 @@ export function ContainmentPage() {
                     fixed: wideTable ? 'right' as const : undefined,
                     render: (_: unknown, c: Containment) => {
                       const groupId = assetGroups[c.assetId]
+                      const blocked = c.executor?.unavailable && t(UNAVAILABLE[c.executor.unavailable])
                       if (c.state === 'proposed') {
                         return canAdmin(groupId) ? (
                           <TableActions>
-                            <Popconfirm title={t('cmtApproveConfirm')} disabled={actingId !== null} onConfirm={() => decide(c.id, true)}>
-                              <Button type="link" size="small" loading={actingId === c.id} disabled={actingId !== null}>{t('cmtApprove')}</Button>
-                            </Popconfirm>
+                            <Tooltip title={blocked}>
+                              <Popconfirm title={t('cmtApproveConfirm')} disabled={actingId !== null || !!blocked} onConfirm={() => decide(c.id, true)}
+                                description={c.executor && (
+                                  <div style={{ maxWidth: 360 }}>
+                                    {t('cmtApproveBlock', { address: c.target, site: c.executor.label, hours: c.blockHours ?? 0 })}
+                                    <Typography.Paragraph type="secondary" style={{ margin: '8px 0 0', maxHeight: 160, overflow: 'auto' }}>{c.reason}</Typography.Paragraph>
+                                    {c.addressOwner && <Alert type="warning" showIcon style={{ marginTop: 8 }} title={t('cmtAddressOwner', { owner: c.addressOwner })} />}
+                                  </div>
+                                )}
+                              >
+                                <Button type="link" size="small" loading={actingId === c.id} disabled={actingId !== null || !!blocked}>{t('cmtApprove')}</Button>
+                              </Popconfirm>
+                            </Tooltip>
                             <Popconfirm
                               title={t('cmtDeclineConfirm')}
                               disabled={actingId !== null}
@@ -223,12 +269,12 @@ export function ContainmentPage() {
                       return c.liftable && canAct(groupId) ? (
                         <TableActions>
                           <Popconfirm
-                            title={t(c.state === 'active' ? 'cmtLiftConfirm' : 'cmtRestoreConfirm')}
+                            title={t(cancellable(c) ? 'cmtCancelConfirm' : c.executor || c.state === 'active' ? 'cmtLiftConfirm' : 'cmtRestoreConfirm')}
                             disabled={actingId !== null}
                             description={<Input size="small" placeholder={t('cmtLiftReason')} value={why} onChange={e => setWhy(e.target.value)} />}
                             onConfirm={() => lift(c.id)}
                           >
-                            <Button type="link" danger size="small" loading={actingId === c.id} disabled={actingId !== null}>{t(c.state === 'active' ? 'cmtLift' : 'cmtRestore')}</Button>
+                            <Button type="link" danger size="small" loading={actingId === c.id} disabled={actingId !== null}>{t(cancellable(c) ? 'cmtCancelBlock' : c.executor || c.state === 'active' ? 'cmtLift' : 'cmtRestore')}</Button>
                           </Popconfirm>
                         </TableActions>
                       ) : null

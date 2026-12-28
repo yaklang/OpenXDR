@@ -30,6 +30,7 @@ import (
 	"openxdr/server/ent/decoyrevision"
 	"openxdr/server/ent/enrolltoken"
 	"openxdr/server/ent/event"
+	"openxdr/server/ent/executor"
 	"openxdr/server/ent/externalticket"
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
@@ -539,6 +540,10 @@ func init() {
 	containmentDescReviews := containmentFields[21].Descriptor()
 	// containment.DefaultReviews holds the default value on creation for the reviews field.
 	containment.DefaultReviews = containmentDescReviews.Default.(int)
+	// containmentDescBlockHours is the schema descriptor for block_hours field.
+	containmentDescBlockHours := containmentFields[23].Descriptor()
+	// containment.DefaultBlockHours holds the default value on creation for the block_hours field.
+	containment.DefaultBlockHours = containmentDescBlockHours.Default.(int)
 	// containmentDescID is the schema descriptor for id field.
 	containmentDescID := containmentFields[0].Descriptor()
 	// containment.DefaultID holds the default value on creation for the id field.
@@ -695,6 +700,38 @@ func init() {
 	eventDescID := eventFields[0].Descriptor()
 	// event.DefaultID holds the default value on creation for the id field.
 	event.DefaultID = eventDescID.Default.(func() uuid.UUID)
+	executorFields := schema.Executor{}.Fields()
+	_ = executorFields
+	// executorDescCreatedAt is the schema descriptor for created_at field.
+	executorDescCreatedAt := executorFields[1].Descriptor()
+	// executor.DefaultCreatedAt holds the default value on creation for the created_at field.
+	executor.DefaultCreatedAt = executorDescCreatedAt.Default.(func() time.Time)
+	// executorDescLabel is the schema descriptor for label field.
+	executorDescLabel := executorFields[5].Descriptor()
+	// executor.LabelValidator is a validator for the "label" field. It is called by the builders before save.
+	executor.LabelValidator = func() func(string) error {
+		validators := executorDescLabel.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(label string) error {
+			for _, fn := range fns {
+				if err := fn(label); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// executorDescEnabled is the schema descriptor for enabled field.
+	executorDescEnabled := executorFields[6].Descriptor()
+	// executor.DefaultEnabled holds the default value on creation for the enabled field.
+	executor.DefaultEnabled = executorDescEnabled.Default.(bool)
+	// executorDescID is the schema descriptor for id field.
+	executorDescID := executorFields[0].Descriptor()
+	// executor.DefaultID holds the default value on creation for the id field.
+	executor.DefaultID = executorDescID.Default.(func() uuid.UUID)
 	externalticketFields := schema.ExternalTicket{}.Fields()
 	_ = externalticketFields
 	// externalticketDescExternalID is the schema descriptor for external_id field.

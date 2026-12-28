@@ -150,6 +150,16 @@ func Reviews(v int) predicate.Containment {
 	return predicate.Containment(sql.FieldEQ(FieldReviews, v))
 }
 
+// ExecutorID applies equality check predicate on the "executor_id" field. It's identical to ExecutorIDEQ.
+func ExecutorID(v uuid.UUID) predicate.Containment {
+	return predicate.Containment(sql.FieldEQ(FieldExecutorID, v))
+}
+
+// BlockHours applies equality check predicate on the "block_hours" field. It's identical to BlockHoursEQ.
+func BlockHours(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldEQ(FieldBlockHours, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Containment {
 	return predicate.Containment(sql.FieldEQ(FieldCreatedAt, v))
@@ -1223,6 +1233,96 @@ func ReviewsLT(v int) predicate.Containment {
 // ReviewsLTE applies the LTE predicate on the "reviews" field.
 func ReviewsLTE(v int) predicate.Containment {
 	return predicate.Containment(sql.FieldLTE(FieldReviews, v))
+}
+
+// ExecutorIDEQ applies the EQ predicate on the "executor_id" field.
+func ExecutorIDEQ(v uuid.UUID) predicate.Containment {
+	return predicate.Containment(sql.FieldEQ(FieldExecutorID, v))
+}
+
+// ExecutorIDNEQ applies the NEQ predicate on the "executor_id" field.
+func ExecutorIDNEQ(v uuid.UUID) predicate.Containment {
+	return predicate.Containment(sql.FieldNEQ(FieldExecutorID, v))
+}
+
+// ExecutorIDIn applies the In predicate on the "executor_id" field.
+func ExecutorIDIn(vs ...uuid.UUID) predicate.Containment {
+	return predicate.Containment(sql.FieldIn(FieldExecutorID, vs...))
+}
+
+// ExecutorIDNotIn applies the NotIn predicate on the "executor_id" field.
+func ExecutorIDNotIn(vs ...uuid.UUID) predicate.Containment {
+	return predicate.Containment(sql.FieldNotIn(FieldExecutorID, vs...))
+}
+
+// ExecutorIDGT applies the GT predicate on the "executor_id" field.
+func ExecutorIDGT(v uuid.UUID) predicate.Containment {
+	return predicate.Containment(sql.FieldGT(FieldExecutorID, v))
+}
+
+// ExecutorIDGTE applies the GTE predicate on the "executor_id" field.
+func ExecutorIDGTE(v uuid.UUID) predicate.Containment {
+	return predicate.Containment(sql.FieldGTE(FieldExecutorID, v))
+}
+
+// ExecutorIDLT applies the LT predicate on the "executor_id" field.
+func ExecutorIDLT(v uuid.UUID) predicate.Containment {
+	return predicate.Containment(sql.FieldLT(FieldExecutorID, v))
+}
+
+// ExecutorIDLTE applies the LTE predicate on the "executor_id" field.
+func ExecutorIDLTE(v uuid.UUID) predicate.Containment {
+	return predicate.Containment(sql.FieldLTE(FieldExecutorID, v))
+}
+
+// ExecutorIDIsNil applies the IsNil predicate on the "executor_id" field.
+func ExecutorIDIsNil() predicate.Containment {
+	return predicate.Containment(sql.FieldIsNull(FieldExecutorID))
+}
+
+// ExecutorIDNotNil applies the NotNil predicate on the "executor_id" field.
+func ExecutorIDNotNil() predicate.Containment {
+	return predicate.Containment(sql.FieldNotNull(FieldExecutorID))
+}
+
+// BlockHoursEQ applies the EQ predicate on the "block_hours" field.
+func BlockHoursEQ(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldEQ(FieldBlockHours, v))
+}
+
+// BlockHoursNEQ applies the NEQ predicate on the "block_hours" field.
+func BlockHoursNEQ(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldNEQ(FieldBlockHours, v))
+}
+
+// BlockHoursIn applies the In predicate on the "block_hours" field.
+func BlockHoursIn(vs ...int) predicate.Containment {
+	return predicate.Containment(sql.FieldIn(FieldBlockHours, vs...))
+}
+
+// BlockHoursNotIn applies the NotIn predicate on the "block_hours" field.
+func BlockHoursNotIn(vs ...int) predicate.Containment {
+	return predicate.Containment(sql.FieldNotIn(FieldBlockHours, vs...))
+}
+
+// BlockHoursGT applies the GT predicate on the "block_hours" field.
+func BlockHoursGT(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldGT(FieldBlockHours, v))
+}
+
+// BlockHoursGTE applies the GTE predicate on the "block_hours" field.
+func BlockHoursGTE(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldGTE(FieldBlockHours, v))
+}
+
+// BlockHoursLT applies the LT predicate on the "block_hours" field.
+func BlockHoursLT(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldLT(FieldBlockHours, v))
+}
+
+// BlockHoursLTE applies the LTE predicate on the "block_hours" field.
+func BlockHoursLTE(v int) predicate.Containment {
+	return predicate.Containment(sql.FieldLTE(FieldBlockHours, v))
 }
 
 // And groups predicates with the AND operator between them.

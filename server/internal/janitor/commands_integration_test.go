@@ -37,6 +37,9 @@ func TestSettleCommands(t *testing.T) {
 			late = cmd.ID
 		}
 	}
+	// 外部执行器的任务有自己的超时，不归这里收口
+	external := client.Command.Create().SetKind("unblock_address").SetAssetID(host.ID).SetExecutorID(uuid.New()).SetStatus("sent").SetCreatedAt(old).SaveX(ctx)
+	ids[external.ID] = "sent"
 	if n, err := (&Janitor{DB: client}).settleCommands(ctx, now); err != nil || n != 2 {
 		t.Fatalf("应收口 2 条：n=%d err=%v", n, err)
 	}

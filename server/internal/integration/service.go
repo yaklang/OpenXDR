@@ -31,7 +31,16 @@ import (
 var RateLimitedRequests = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "openxdr_integration_rate_limited_total", Help: "集成 API 被限流的请求数"}, []string{"kind"})
 
 var ReadScopes = []string{"assets:read", "incidents:read"}
-var AllowedScopes = []string{"assets:read", "incidents:read", "tickets:write", "incidents:resolve", "suricata:write", "flows:write", "av:write", "intents:write", "events:write", "intel:read"}
+var AllowedScopes = []string{"assets:read", "incidents:read", "tickets:write", "incidents:resolve", "suricata:write", "flows:write", "av:write", "intents:write", "events:write", "intel:read", ScopeActions}
+
+// ScopeActions 外部执行器来取封锁任务、回报结果
+const ScopeActions = "actions:execute"
+
+// ActionsConflict 执行任务的身份不能同时写数据：上报告警的一方不能执行处置，执行处置的一方不能给自己造证据，
+// 也不能改事件结论：按误报结案会解除封锁
+func ActionsConflict(scopes []string) bool {
+	return slices.Contains(scopes, ScopeActions) && slices.ContainsFunc(scopes, func(s string) bool { return strings.HasSuffix(s, ":write") || s == "incidents:resolve" })
+}
 
 func ValidScopes(scopes []string) bool {
 	if len(scopes) == 0 || len(scopes) > len(AllowedScopes) {
@@ -81,6 +90,8 @@ type Service struct {
 	ConnectorBacklogLimit uint64
 	// AV 把通过认证的扫描结论写入持久事件队列；为空时该接口不可用
 	AV func(context.Context, av.Origin, av.Event) error
+	// Actions 外部执行器取任务与回执；为空表示没开 RESPONSE_ENABLED，接口回 503
+	Actions ActionBroker
 	// Notify 运维意图登记的实时推送；为空时不推
 	Notify func(ctx context.Context, title, body, path string) error
 	// Intel 外部工单回写事件状态时确认/撤销 IOC；为空时只改状态
@@ -170,6 +181,8 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /api/integration/v1/intents", s.intents)
 	mux.HandleFunc("POST /api/integration/v1/events", s.postEvents)
 	mux.HandleFunc("GET /api/integration/v1/events/{id}", s.getEvent)
+	mux.HandleFunc("POST /api/integration/v1/actions/claim", s.claimActions)
+	mux.HandleFunc("POST /api/integration/v1/actions/{id}/receipt", s.actionReceipt)
 	mux.HandleFunc("GET /api/integration/v1/intel", s.exportIntel)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { Error(w, 404, "not_found", "no such endpoint") })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -244,6 +257,9 @@ func (s *Service) Handler() http.Handler {
 				needed = "events:write"
 			}
 		}
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/integration/v1/actions/") {
+			needed = ScopeActions
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/api/integration/v1/intel" {
 			needed = "intel:read"
 		}
@@ -263,7 +279,8 @@ func (s *Service) Handler() http.Handler {
 			Error(w, 429, "rate_limited", "too many requests")
 			return
 		}
-		if !ingest && r.Method != http.MethodGet && !s.allowWrite(i.ID) {
+		// 执行器一直在长轮询，一批任务会连着回最多 10 条回执，只受总请求数限流
+		if !ingest && needed != ScopeActions && r.Method != http.MethodGet && !s.allowWrite(i.ID) {
 			RateLimitedRequests.WithLabelValues("write").Inc()
 			w.Header().Set("Retry-After", "6")
 			Error(w, 429, "rate_limited", "too many write requests")

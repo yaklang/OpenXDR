@@ -250,6 +250,34 @@ func (_c *CommandCreate) SetNillableCompletedAt(v *time.Time) *CommandCreate {
 	return _c
 }
 
+// SetExecutorID sets the "executor_id" field.
+func (_c *CommandCreate) SetExecutorID(v uuid.UUID) *CommandCreate {
+	_c.mutation.SetExecutorID(v)
+	return _c
+}
+
+// SetNillableExecutorID sets the "executor_id" field if the given value is not nil.
+func (_c *CommandCreate) SetNillableExecutorID(v *uuid.UUID) *CommandCreate {
+	if v != nil {
+		_c.SetExecutorID(*v)
+	}
+	return _c
+}
+
+// SetClaimedAt sets the "claimed_at" field.
+func (_c *CommandCreate) SetClaimedAt(v time.Time) *CommandCreate {
+	_c.mutation.SetClaimedAt(v)
+	return _c
+}
+
+// SetNillableClaimedAt sets the "claimed_at" field if the given value is not nil.
+func (_c *CommandCreate) SetNillableClaimedAt(v *time.Time) *CommandCreate {
+	if v != nil {
+		_c.SetClaimedAt(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *CommandCreate) SetID(v uuid.UUID) *CommandCreate {
 	_c.mutation.SetID(v)
@@ -465,6 +493,14 @@ func (_c *CommandCreate) createSpec() (*Command, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.CompletedAt(); ok {
 		_spec.SetField(command.FieldCompletedAt, field.TypeTime, value)
 		_node.CompletedAt = &value
+	}
+	if value, ok := _c.mutation.ExecutorID(); ok {
+		_spec.SetField(command.FieldExecutorID, field.TypeUUID, value)
+		_node.ExecutorID = &value
+	}
+	if value, ok := _c.mutation.ClaimedAt(); ok {
+		_spec.SetField(command.FieldClaimedAt, field.TypeTime, value)
+		_node.ClaimedAt = &value
 	}
 	if nodes := _c.mutation.AssetIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{

@@ -38,6 +38,7 @@ import (
 	"openxdr/server/ent/decoyrevision"
 	"openxdr/server/ent/enrolltoken"
 	"openxdr/server/ent/event"
+	"openxdr/server/ent/executor"
 	"openxdr/server/ent/externalticket"
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
@@ -150,6 +151,8 @@ type Client struct {
 	EnrollToken *EnrollTokenClient
 	// Event is the client for interacting with the Event builders.
 	Event *EventClient
+	// Executor is the client for interacting with the Executor builders.
+	Executor *ExecutorClient
 	// ExternalTicket is the client for interacting with the ExternalTicket builders.
 	ExternalTicket *ExternalTicketClient
 	// Fact is the client for interacting with the Fact builders.
@@ -274,6 +277,7 @@ func (c *Client) init() {
 	c.DecoyRevision = NewDecoyRevisionClient(c.config)
 	c.EnrollToken = NewEnrollTokenClient(c.config)
 	c.Event = NewEventClient(c.config)
+	c.Executor = NewExecutorClient(c.config)
 	c.ExternalTicket = NewExternalTicketClient(c.config)
 	c.Fact = NewFactClient(c.config)
 	c.Finding = NewFindingClient(c.config)
@@ -436,6 +440,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		DecoyRevision:           NewDecoyRevisionClient(cfg),
 		EnrollToken:             NewEnrollTokenClient(cfg),
 		Event:                   NewEventClient(cfg),
+		Executor:                NewExecutorClient(cfg),
 		ExternalTicket:          NewExternalTicketClient(cfg),
 		Fact:                    NewFactClient(cfg),
 		Finding:                 NewFindingClient(cfg),
@@ -525,6 +530,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		DecoyRevision:           NewDecoyRevisionClient(cfg),
 		EnrollToken:             NewEnrollTokenClient(cfg),
 		Event:                   NewEventClient(cfg),
+		Executor:                NewExecutorClient(cfg),
 		ExternalTicket:          NewExternalTicketClient(cfg),
 		Fact:                    NewFactClient(cfg),
 		Finding:                 NewFindingClient(cfg),
@@ -602,8 +608,8 @@ func (c *Client) Use(hooks ...Hook) {
 		c.BeaconBaseline, c.ChangeRecord, c.ChangeRecordAsset, c.ChangeSource,
 		c.Command, c.CommandPolicy, c.Contact, c.Containment, c.CustomRule,
 		c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision,
-		c.EnrollToken, c.Event, c.ExternalTicket, c.Fact, c.Finding, c.Group,
-		c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
+		c.EnrollToken, c.Event, c.Executor, c.ExternalTicket, c.Fact, c.Finding,
+		c.Group, c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
 		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
 		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
 		c.IntegrationToken, c.Intel, c.IntelAllow, c.IntelConfirmation, c.Intent,
@@ -626,8 +632,8 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.BeaconBaseline, c.ChangeRecord, c.ChangeRecordAsset, c.ChangeSource,
 		c.Command, c.CommandPolicy, c.Contact, c.Containment, c.CustomRule,
 		c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision,
-		c.EnrollToken, c.Event, c.ExternalTicket, c.Fact, c.Finding, c.Group,
-		c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
+		c.EnrollToken, c.Event, c.Executor, c.ExternalTicket, c.Fact, c.Finding,
+		c.Group, c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
 		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
 		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
 		c.IntegrationToken, c.Intel, c.IntelAllow, c.IntelConfirmation, c.Intent,
@@ -698,6 +704,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.EnrollToken.mutate(ctx, m)
 	case *EventMutation:
 		return c.Event.mutate(ctx, m)
+	case *ExecutorMutation:
+		return c.Executor.mutate(ctx, m)
 	case *ExternalTicketMutation:
 		return c.ExternalTicket.mutate(ctx, m)
 	case *FactMutation:
@@ -4553,6 +4561,139 @@ func (c *EventClient) mutate(ctx context.Context, m *EventMutation) (Value, erro
 		return (&EventDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown Event mutation op: %q", m.Op())
+	}
+}
+
+// ExecutorClient is a client for the Executor schema.
+type ExecutorClient struct {
+	config
+}
+
+// NewExecutorClient returns a client for the Executor from the given config.
+func NewExecutorClient(c config) *ExecutorClient {
+	return &ExecutorClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `executor.Hooks(f(g(h())))`.
+func (c *ExecutorClient) Use(hooks ...Hook) {
+	c.hooks.Executor = append(c.hooks.Executor, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `executor.Intercept(f(g(h())))`.
+func (c *ExecutorClient) Intercept(interceptors ...Interceptor) {
+	c.inters.Executor = append(c.inters.Executor, interceptors...)
+}
+
+// Create returns a builder for creating a Executor entity.
+func (c *ExecutorClient) Create() *ExecutorCreate {
+	mutation := newExecutorMutation(c.config, OpCreate)
+	return &ExecutorCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of Executor entities.
+func (c *ExecutorClient) CreateBulk(builders ...*ExecutorCreate) *ExecutorCreateBulk {
+	return &ExecutorCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ExecutorClient) MapCreateBulk(slice any, setFunc func(*ExecutorCreate, int)) *ExecutorCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ExecutorCreateBulk{err: fmt.Errorf("calling to ExecutorClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ExecutorCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ExecutorCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for Executor.
+func (c *ExecutorClient) Update() *ExecutorUpdate {
+	mutation := newExecutorMutation(c.config, OpUpdate)
+	return &ExecutorUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ExecutorClient) UpdateOne(_m *Executor) *ExecutorUpdateOne {
+	mutation := newExecutorMutation(c.config, OpUpdateOne, withExecutor(_m))
+	return &ExecutorUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ExecutorClient) UpdateOneID(id uuid.UUID) *ExecutorUpdateOne {
+	mutation := newExecutorMutation(c.config, OpUpdateOne, withExecutorID(id))
+	return &ExecutorUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for Executor.
+func (c *ExecutorClient) Delete() *ExecutorDelete {
+	mutation := newExecutorMutation(c.config, OpDelete)
+	return &ExecutorDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ExecutorClient) DeleteOne(_m *Executor) *ExecutorDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ExecutorClient) DeleteOneID(id uuid.UUID) *ExecutorDeleteOne {
+	builder := c.Delete().Where(executor.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ExecutorDeleteOne{builder}
+}
+
+// Query returns a query builder for Executor.
+func (c *ExecutorClient) Query() *ExecutorQuery {
+	return &ExecutorQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeExecutor},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a Executor entity by its id.
+func (c *ExecutorClient) Get(ctx context.Context, id uuid.UUID) (*Executor, error) {
+	return c.Query().Where(executor.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ExecutorClient) GetX(ctx context.Context, id uuid.UUID) *Executor {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *ExecutorClient) Hooks() []Hook {
+	return c.hooks.Executor
+}
+
+// Interceptors returns the client interceptors.
+func (c *ExecutorClient) Interceptors() []Interceptor {
+	return c.inters.Executor
+}
+
+func (c *ExecutorClient) mutate(ctx context.Context, m *ExecutorMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ExecutorCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ExecutorUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ExecutorUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ExecutorDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown Executor mutation op: %q", m.Op())
 	}
 }
 
@@ -10330,9 +10471,9 @@ type (
 		Alert, Approval, Asset, AssetLink, AuditLog, BeaconBaseline, ChangeRecord,
 		ChangeRecordAsset, ChangeSource, Command, CommandPolicy, Contact, Containment,
 		CustomRule, DecoyDeployment, DecoyEngineRelease, DecoyObservation,
-		DecoyRevision, EnrollToken, Event, ExternalTicket, Fact, Finding, Group,
-		GroupMember, HostCredential, IPInfo, Incident, Integration, IntegrationAttempt,
-		IntegrationDelivery, IntegrationEvent, IntegrationGroup,
+		DecoyRevision, EnrollToken, Event, Executor, ExternalTicket, Fact, Finding,
+		Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
+		IntegrationAttempt, IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
 		IntelAllow, IntelConfirmation, Intent, Memory, ProcessBaseline, Question,
 		Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session,
@@ -10345,9 +10486,9 @@ type (
 		Alert, Approval, Asset, AssetLink, AuditLog, BeaconBaseline, ChangeRecord,
 		ChangeRecordAsset, ChangeSource, Command, CommandPolicy, Contact, Containment,
 		CustomRule, DecoyDeployment, DecoyEngineRelease, DecoyObservation,
-		DecoyRevision, EnrollToken, Event, ExternalTicket, Fact, Finding, Group,
-		GroupMember, HostCredential, IPInfo, Incident, Integration, IntegrationAttempt,
-		IntegrationDelivery, IntegrationEvent, IntegrationGroup,
+		DecoyRevision, EnrollToken, Event, Executor, ExternalTicket, Fact, Finding,
+		Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
+		IntegrationAttempt, IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
 		IntelAllow, IntelConfirmation, Intent, Memory, ProcessBaseline, Question,
 		Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session,

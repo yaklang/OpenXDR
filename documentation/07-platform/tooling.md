@@ -175,11 +175,11 @@
 
 | 文件 | 服务 | 用途与要点 | 源码 |
 |---|---|---|---|
-| `docker-compose.yml` | nats、postgres、server、deception（profile `dygk`）、web | 本地开发/单机自建：server 以仓库根为上下文构建，挂载 `./rules`、`./tasks`、`./certs`、`./dist`；暴露 8080/8081；web 5173→80；NATS 监控只绑 `127.0.0.1:8222`；server `stop_grace_period: 30s` | `./docker-compose.yml:7`、:8`、:19`、:33`、:159`、:189` |
-| `docker-compose.cluster.yml` | postgres、nats1–3、server1–3、haproxy、web、nats-exporter、prometheus、grafana | 三节点 NATS 集群（`QUEUE_REPLICAS: 3`）、HAProxy 前置 8080/8081、Prometheus + Grafana 可观测 | `./docker-compose.cluster.yml:75`、:88`、:101`、:114`、:137`、:143`、:153` |
-| `docker-compose.ha-node.yml` | patroni、nats、haproxy、server、keepalived、web、nats-exporter、prometheus、grafana | 每应用节点：Patroni 管 PostgreSQL 16、Keepalived 持 VIP、HAProxy 仅转 primary；`network_mode: host`；详见 [高可用](../../deploy/ha/README.md) | `./docker-compose.ha-node.yml:2`、:29`、:39`、:46`、:174`、:185` |
+| `docker-compose.yml` | nats、postgres、server、deception（profile `dygk`）、web | 本地开发/单机自建：server 以仓库根为上下文构建，挂载 `./rules`、`./tasks`、`./certs`、`./dist`；暴露 8080/8081；web 5173→80；NATS 监控只绑 `127.0.0.1:8222`；server `stop_grace_period: 30s` | `./docker-compose.yml:7`、:8`、:19`、:33`、:161`、:191` |
+| `docker-compose.cluster.yml` | postgres、nats1–3、server1–3、haproxy、web、nats-exporter、prometheus、grafana | 三节点 NATS 集群（`QUEUE_REPLICAS: 3`）、HAProxy 前置 8080/8081、Prometheus + Grafana 可观测 | `./docker-compose.cluster.yml:76`、:89`、:102`、:115`、:138`、:144`、:154` |
+| `docker-compose.ha-node.yml` | patroni、nats、haproxy、server、keepalived、web、nats-exporter、prometheus、grafana | 每应用节点：Patroni 管 PostgreSQL 16、Keepalived 持 VIP、HAProxy 仅转 primary；`network_mode: host`；详见 [高可用](../../deploy/ha/README.md) | `./docker-compose.ha-node.yml:2`、:29`、:39`、:46`、:176`、:187` |
 | `docker-compose.syslog.yml` | 覆盖 server | 追加 `SYSLOG_ADDR: ":5514"` 并映射宿主 `${SYSLOG_PORT:-514}` tcp/udp | `./docker-compose.syslog.yml:3` |
-| `deploy/install/docker-compose.yml` | nats、postgres、server、deception（profile `dygk`）、web、caddy | 一行安装所用：server 用 GHCR 镜像，固定网段 `172.31.250.0/24`，Caddy 对外 80/443；server 只暴露 8081；deception 只读根、drop ALL caps、`mem_limit 512m`、`pids_limit 64` | `deploy/install/docker-compose.yml:13`、:22`、:37`、:115`、:138`、:148`、:162` |
+| `deploy/install/docker-compose.yml` | nats、postgres、server、deception（profile `dygk`）、web、caddy | 一行安装所用：server 用 GHCR 镜像，固定网段 `172.31.250.0/24`，Caddy 对外 80/443；server 只暴露 8081；deception 只读根、drop ALL caps、`mem_limit 512m`、`pids_limit 64` | `deploy/install/docker-compose.yml:13`、:22`、:37`、:117`、:140`、:150`、:164` |
 | `deploy/install/docker-compose.syslog.yml` | 覆盖 server | 同可选 syslog 接入 | `deploy/install/docker-compose.syslog.yml:3` |
 | `deploy/ha/docker-compose.logs.yml` | 覆盖 server/web | 容器日志改 journald，供跨发布留存 | `deploy/ha/docker-compose.logs.yml:2` |
 | `deploy/ha/docker-compose.dygk.yml` | 补充 server/deception | HA 节点启用独立欺骗引擎的覆盖文件 | `deploy/ha/docker-compose.dygk.yml:3` |
@@ -193,7 +193,7 @@
 | `deploy/av/Dockerfile` | 仓库根 | 构建阶段 `golang:1.26.9-alpine3.24` 交叉编译 `./cmd/avscanner`；运行阶段 `debian:bookworm-slim` 装 `clamav`、`clamav-daemon`、`yara`、`ca-certificates`、`curl`；`EXPOSE 8095`；入口 `entrypoint.sh` 先 freshclam/clamd 再 `exec avscanner`；独立编排 `deploy/av/docker-compose.yml`（不默认并入安装编排） | `deploy/av/Dockerfile:5`、`:15`、`:22`、`:36`、`deploy/av/docker-compose.yml:16`、:37` |
 | `deploy/sandbox/Dockerfile` | `deploy/sandbox/` | `debian:bookworm-slim` + `bash`、`jq`、`python3`、`bsdextrautils`、`procps`；非 root 用户 `agent`（uid 10010）；`jq` 薄包装对误写 SQL `->` 给提示；不含 Node、凭据或模型密钥 | `deploy/sandbox/Dockerfile`、`deploy/sandbox/README.md:1` |
 | `integrations/dygk/Dockerfile` | 仓库根 | `native` 阶段编 `decoyhost`；`prepare` 阶段按 `DYGK_SOURCE`（local/remote）准备运行时并注入 secret `dygk_upstream_token`；运行阶段 `node:24.22.1-bookworm-slim`，`USER 10001:10001`，`CMD node web/manager.mjs` | `integrations/dygk/Dockerfile:3`、`:13`、`:22`、`:29` |
-| `deploy/ha/patroni/Dockerfile`、`deploy/ha/keepalived/Dockerfile` | 各自目录 | HA 节点数据库与 VIP 组件（版本见 `docker-compose.ha-node.yml`） | `./docker-compose.ha-node.yml:2`、:174` |
+| `deploy/ha/patroni/Dockerfile`、`deploy/ha/keepalived/Dockerfile` | 各自目录 | HA 节点数据库与 VIP 组件（版本见 `docker-compose.ha-node.yml`） | `./docker-compose.ha-node.yml:2`、:176` |
 | `validation/ssh-decoy/Dockerfile` | `validation/ssh-decoy/` | SSH 诱饵受限实验的攻击方/靶场镜像 | `validation/ssh-decoy/README.md:10` |
 
 `server/Dockerfile` 镜像本地构建时不注入 `agents`/`ipdb` 上下文，二者为空目录：启动日志说明库缺失、归属字段留空，不影响其余功能（`server/Dockerfile:26` 起）。构建参数 `GOPROXY`、`NPM_REGISTRY`、`ALPINE_MIRROR`、`APT_MIRROR` 便于受限网络；构建参数 `OPENXDR_VERSION` 以 `-ldflags -X main.version` 注入版本号，`release.yml` 构建 server 镜像时传 `OPENXDR_VERSION=${{ github.ref_name }}`，用于匿名遥测的版本标识（见 [匿名使用遥测](telemetry.md)）。
@@ -205,7 +205,7 @@
 | `deploy/install/` | `install.sh`、单机 compose（含 syslog）、`RELEASE_NOTES.md` | `deploy/install/install.sh:5`、`deploy/install/RELEASE_NOTES.md:1` |
 | `deploy/ha/` | Patroni/HAProxy/Keepalived/NATS 配置、witness 编排、证书与运行时准备脚本、`release.sh` 滚动发布、`backup.py`/`verify-backup.py`、`guard.sh`、Prometheus 告警、日志留存 `logs/`、`systemd/` 单元、`dygk.md` | `deploy/ha/README.md:1`、:17`、:97`、:128`；`deploy/ha/release.sh:2` |
 | `deploy/ha/logs/` | 业务日志跨发布留存：`archive.py`、`export.py`、journald 配置、systemd timer 与测试 | `deploy/ha/logs/README.md:1`、:13` |
-| `deploy/cluster/` | 集群 compose 用的 `haproxy.cfg`、`prometheus.yml`、`openxdr-alerts.yml`、`grafana/provisioning` | `./docker-compose.cluster.yml:115`、:143` |
+| `deploy/cluster/` | 集群 compose 用的 `haproxy.cfg`、`prometheus.yml`、`openxdr-alerts.yml`、`grafana/provisioning` | `./docker-compose.cluster.yml:116`、:144` |
 | `deploy/operations/` | `registry-access.nft` + `registry-access.service`，限制镜像仓库入口仅接受已核实消费者 | `deploy/operations/registry-access.nft:1` |
 | `deploy/sandbox/` | 沙箱镜像 `Dockerfile`、`jq` 包装、`sandboxd.service`、`README.md` | `deploy/sandbox/README.md:11` |
 | `deploy/av/` | 集中扫描节点：`Dockerfile`、`entrypoint.sh`、`clamd.conf`、`freshclam.conf`、`docker-compose.yml`、`.env.example`、`README.md`（一键命令 `deploy/av/README.md:18`） | `deploy/av/README.md:18`、`deploy/av/docker-compose.yml:21` |

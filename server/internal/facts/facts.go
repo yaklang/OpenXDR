@@ -88,17 +88,36 @@ func ValidateShared(kind string, shared bool) error {
 	return nil
 }
 
-// Prefix 地址或 CIDR 统一成网段
+// ParseCIDR 解析网段。::ffff:a.b.c.0/120 就是那个 IPv4 网段，还原后才能与 IPv4 地址比较；
+// 不足 96 位的映射写法对应不上任何 IPv4 网段，不收
+func ParseCIDR(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		return p, err
+	}
+	if p.Addr().Is4In6() {
+		if p.Bits() < 96 {
+			return netip.Prefix{}, errors.New("IPv4 映射网段不足 96 位")
+		}
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+	}
+	return p.Masked(), nil
+}
+
+// Prefix 地址或 CIDR 统一成网段，IPv4 映射地址还原成 IPv4；带区域的地址不收
 func Prefix(s string) (netip.Prefix, error) {
 	s = strings.TrimSpace(s)
 	if strings.Contains(s, "/") {
-		p, err := netip.ParsePrefix(s)
-		return p.Masked(), err
+		return ParseCIDR(s)
 	}
 	a, err := netip.ParseAddr(s)
 	if err != nil {
 		return netip.Prefix{}, err
 	}
+	if a.Zone() != "" {
+		return netip.Prefix{}, errors.New("地址不能带区域")
+	}
+	a = a.Unmap()
 	return netip.PrefixFrom(a, a.BitLen()), nil
 }
 
@@ -108,16 +127,8 @@ func Covers(cidr, target string) bool {
 	if err != nil {
 		return false
 	}
-	target = strings.TrimSpace(target)
-	if a, err := netip.ParseAddr(target); err == nil {
-		return p.Contains(a.Unmap())
-	}
-	tp, err := netip.ParsePrefix(target)
-	if err != nil {
-		return false
-	}
-	tp = tp.Masked()
-	return p.Bits() <= tp.Bits() && p.Contains(tp.Addr().Unmap())
+	tp, err := Prefix(target)
+	return err == nil && p.Bits() <= tp.Bits() && p.Contains(tp.Addr())
 }
 
 // Live 当前有效：没停用、没过期

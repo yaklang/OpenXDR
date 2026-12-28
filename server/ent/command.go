@@ -56,6 +56,10 @@ type Command struct {
 	Truncated bool `json:"truncated,omitempty"`
 	// CompletedAt holds the value of the "completed_at" field.
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	// ExecutorID holds the value of the "executor_id" field.
+	ExecutorID *uuid.UUID `json:"executor_id,omitempty"`
+	// ClaimedAt holds the value of the "claimed_at" field.
+	ClaimedAt *time.Time `json:"claimed_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the CommandQuery when eager-loading is set.
 	Edges        CommandEdges `json:"edges"`
@@ -87,7 +91,7 @@ func (*Command) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case command.FieldIncidentID, command.FieldProcessGUID:
+		case command.FieldIncidentID, command.FieldProcessGUID, command.FieldExecutorID:
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
 		case command.FieldAllowEndpoints:
 			values[i] = new([]byte)
@@ -97,7 +101,7 @@ func (*Command) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullInt64)
 		case command.FieldKind, command.FieldStatus, command.FieldIssuedBy, command.FieldDetail, command.FieldCmd, command.FieldTarget, command.FieldStdout, command.FieldStderr:
 			values[i] = new(sql.NullString)
-		case command.FieldCreatedAt, command.FieldCompletedAt:
+		case command.FieldCreatedAt, command.FieldCompletedAt, command.FieldClaimedAt:
 			values[i] = new(sql.NullTime)
 		case command.FieldID, command.FieldAssetID:
 			values[i] = new(uuid.UUID)
@@ -241,6 +245,20 @@ func (_m *Command) assignValues(columns []string, values []any) error {
 				_m.CompletedAt = new(time.Time)
 				*_m.CompletedAt = value.Time
 			}
+		case command.FieldExecutorID:
+			if value, ok := values[i].(*sql.NullScanner); !ok {
+				return fmt.Errorf("unexpected type %T for field executor_id", values[i])
+			} else if value.Valid {
+				_m.ExecutorID = new(uuid.UUID)
+				*_m.ExecutorID = *value.S.(*uuid.UUID)
+			}
+		case command.FieldClaimedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field claimed_at", values[i])
+			} else if value.Valid {
+				_m.ClaimedAt = new(time.Time)
+				*_m.ClaimedAt = value.Time
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -351,6 +369,16 @@ func (_m *Command) String() string {
 	builder.WriteString(", ")
 	if v := _m.CompletedAt; v != nil {
 		builder.WriteString("completed_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := _m.ExecutorID; v != nil {
+		builder.WriteString("executor_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.ClaimedAt; v != nil {
+		builder.WriteString("claimed_at=")
 		builder.WriteString(v.Format(time.ANSIC))
 	}
 	builder.WriteByte(')')

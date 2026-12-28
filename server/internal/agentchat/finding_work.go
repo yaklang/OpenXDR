@@ -211,7 +211,7 @@ func (s *Service) findingEvidenceWithDB(ctx context.Context, db *ent.Client, ses
 			if c.Status != "succeeded" || c.ExitCode == nil || *c.ExitCode != 0 || c.CompletedAt == nil || c.CompletedAt.Before(now.Add(-10*time.Minute)) || c.CompletedAt.After(now.Add(clockskew.Max)) || c.CreatedAt.After(*c.CompletedAt) || c.Truncated || c.Stdout == nil || strings.TrimSpace(*c.Stdout) == "" {
 				return errors.New("复查须成功返回非空且未截断的证据；空日志或未知回执不能证明已修复")
 			}
-			later, err := db.Command.Query().Where(command.AssetIDEQ(f.AssetID), command.CreatedAtGTE(*c.CompletedAt)).All(ctx)
+			later, err := db.Command.Query().Where(command.AssetIDEQ(f.AssetID), command.ExecutorIDIsNil(), command.CreatedAtGTE(*c.CompletedAt)).All(ctx)
 			if err != nil {
 				return err
 			}
