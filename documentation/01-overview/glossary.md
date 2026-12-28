@@ -12,7 +12,7 @@
 |---|---|---|---|
 | 事件 | event | 采集端或接入源上报、归一化后落入 `events` 表的一条 OCSF 风格 JSON 遥测；只增不改，按 `ts` 日分区 | `server/ent/schema/event.go:19`，[events.md](events.md) |
 | 告警 | alert | Sigma/时序/情报/UEBA/beacon 等检测命中后在 `alerts` 表落下的记录；去重窗口内复用同一行并累加 `count` | `server/ent/schema/alert.go:16`，[pipeline.md](../03-detection/pipeline.md) |
-| 安全事件 | incident | 关联引擎把同源告警聚合成的事件图（`incidents` 表），AI 研判、响应、结案的对象。**歧义提示**：代码里 `event` 是原始遥测，`incident` 才是"安全事件"；中文"事件"两者都有人用，本文一律写"事件（event）"与"安全事件（incident）" | `server/ent/schema/incident.go:22`，[correlation.md](../03-detection/correlation.md) |
+| 安全事件 | incident | 关联引擎把同源告警聚合成的事件图（`incidents` 表），AI 研判、响应、结案的对象。**歧义提示**：代码里 `event` 是原始遥测，`incident` 才是"安全事件"；中文"事件"两者都有人用，本文一律写"事件（event）"与"安全事件（incident）" | `server/ent/schema/incident.go:23`，[correlation.md](../03-detection/correlation.md) |
 | 关联 | correlate | 周期性把未归属告警按进程血缘、横向源头、资产+容器时间窗、复发与连接记录聚成 incident 的引擎；默认窗 30 分钟、间隔 10 秒 | `server/internal/correlate/engine.go:59`、`server/main.go:598`，[correlation.md](../03-detection/correlation.md) |
 | 事件图 | incident graph | 存于 `incidents.graph` 的 JSON 图：节点 `asset` / `process` / `alert`，边 `hosts` / `triggered`；节点上限 `CORRELATE_MAX_GRAPH_NODES` 默认 500 | `server/internal/correlate/graph.go:8`、`server/main.go:600` |
 | 去重 | dedup | 接入事务内按 `rule_id + partition_key + 指纹后缀` 算 `fingerprint`，在 `alert_dedup_state` 查窗口内已有告警并合并，窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 | `server/internal/ingest/processor.go:456`、:531、`server/main.go:255` |
@@ -42,7 +42,7 @@
 | 对抗复核 | adversarial check | 高影响结论在全新干净上下文中由独立复核员复核，不确认即降级为 `suspicious`；开关 `TRIAGE_ADVERSARIAL_CHECK` 默认 `true` | `server/internal/triage/adversarial.go:56`、:115、`server/main.go:961` |
 | 人工锁定 / 人工接管 | ManualLock / manual takeover | 人工接管或锁定的事件禁止 AI 自动结案与自动修订，Copilot 追问也只读；新证据可重开 | `server/internal/closurereview/review.go:1059`，[closure.md](../03-detection/closure.md) |
 | 复核口径 | review | "需要人看"的统一谓词：未结案 `open` / `triaged`、良性、可疑、高危（严重度 ≥4）、缺主机事实兜底、待重研判（`evidence_at > triaged_at`） | `server/internal/review/review.go:19`、:28、:31、:59、`server/internal/review/retriage.go:28` |
-| 自动结案 / 结案 | closure | 将 incident 置终态 `closed`（属实已处置）/ `authorized`（授权活动）/ `false_positive`（误报或良性），记录 `resolved_by`、`resolution_source` 与说明 | `server/ent/schema/incident.go:15`、:35、[closure.md](../03-detection/closure.md) |
+| 自动结案 / 结案 | closure | 将 incident 置终态 `closed`（属实已处置）/ `authorized`（授权活动）/ `false_positive`（误报或良性），记录 `resolved_by`、`resolution_source` 与说明 | `server/ent/schema/incident.go:16`、:35、[closure.md](../03-detection/closure.md) |
 | 结案独立复核 | closurereview | 独立审计良性建议与已遏制威胁结案；缺证或审计失败保留事件，结不掉带原因转人工 | `server/internal/closurereview/review.go:225`、:1056，[closure.md](../03-detection/closure.md) |
 | 认证未得手核验 | attemptoutcome | 对认证失败族告警确定性核验"真实攻击、但未得手"，满足门禁可自动结案，新证据可重开 | `server/internal/attemptoutcome/verify.go:321`、`server/internal/attemptoutcome/closer.go:67`，[closure.md](../03-detection/closure.md) |
 | 抑制回溯结案 | suppressclose | 生效抑制覆盖全部告警且研判为良性的未结案事件按抑制口径结案，来源 `suppression` | `server/internal/suppressclose/close.go:35`、:49 |
@@ -167,7 +167,7 @@
 |---|---|---|---|
 | `events` | 原生分区表 | 归一化事件，按 `ts` 日分区，主键 `(id, ts)`，事件幂等 | `server/ent/schema/event.go:19`、`server/internal/eventpart/schema.go:59` |
 | `alerts` | Ent | 规则/情报/合成检测告警；去重累加 `count`，记 `command_id` / `automation_id` / `healthcheck` | `server/ent/schema/alert.go:16` |
-| `incidents` | Ent | 安全事件：状态、事件图、`ai_verdict`、结案字段、证据/重研判时间 | `server/ent/schema/incident.go:22` |
+| `incidents` | Ent | 安全事件：状态、事件图、`ai_verdict`、结案字段、证据/重研判时间 | `server/ent/schema/incident.go:23` |
 | `alert_dedup_state` | 原生 SQL | 去重指纹 → 告警 ID 与首末时间，窗口内合并告警 | `server/internal/ingest/processor.go:56` |
 | `triage_runs` | Ent | 每次研判执行的耗时、模型、工具调用、token 与状态 | `server/ent/schema/triagerun.go:14` |
 | `verdict_revisions` | Ent | 结论修订链：`revision_no`、来源、结论 JSON、变更摘要 | `server/ent/schema/verdictrevision.go:20` |

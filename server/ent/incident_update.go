@@ -438,6 +438,46 @@ func (_u *IncidentUpdate) ClearWorkNextCheckAt() *IncidentUpdate {
 	return _u
 }
 
+// SetSiteKey sets the "site_key" field.
+func (_u *IncidentUpdate) SetSiteKey(v string) *IncidentUpdate {
+	_u.mutation.SetSiteKey(v)
+	return _u
+}
+
+// SetNillableSiteKey sets the "site_key" field if the given value is not nil.
+func (_u *IncidentUpdate) SetNillableSiteKey(v *string) *IncidentUpdate {
+	if v != nil {
+		_u.SetSiteKey(*v)
+	}
+	return _u
+}
+
+// ClearSiteKey clears the value of the "site_key" field.
+func (_u *IncidentUpdate) ClearSiteKey() *IncidentUpdate {
+	_u.mutation.ClearSiteKey()
+	return _u
+}
+
+// SetSiteTs sets the "site_ts" field.
+func (_u *IncidentUpdate) SetSiteTs(v time.Time) *IncidentUpdate {
+	_u.mutation.SetSiteTs(v)
+	return _u
+}
+
+// SetNillableSiteTs sets the "site_ts" field if the given value is not nil.
+func (_u *IncidentUpdate) SetNillableSiteTs(v *time.Time) *IncidentUpdate {
+	if v != nil {
+		_u.SetSiteTs(*v)
+	}
+	return _u
+}
+
+// ClearSiteTs clears the value of the "site_ts" field.
+func (_u *IncidentUpdate) ClearSiteTs() *IncidentUpdate {
+	_u.mutation.ClearSiteTs()
+	return _u
+}
+
 // AddAlertIDs adds the "alerts" edge to the Alert entity by IDs.
 func (_u *IncidentUpdate) AddAlertIDs(ids ...uuid.UUID) *IncidentUpdate {
 	_u.mutation.AddAlertIDs(ids...)
@@ -647,6 +687,18 @@ func (_u *IncidentUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.WorkNextCheckAtCleared() {
 		_spec.ClearField(incident.FieldWorkNextCheckAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.SiteKey(); ok {
+		_spec.SetField(incident.FieldSiteKey, field.TypeString, value)
+	}
+	if _u.mutation.SiteKeyCleared() {
+		_spec.ClearField(incident.FieldSiteKey, field.TypeString)
+	}
+	if value, ok := _u.mutation.SiteTs(); ok {
+		_spec.SetField(incident.FieldSiteTs, field.TypeTime, value)
+	}
+	if _u.mutation.SiteTsCleared() {
+		_spec.ClearField(incident.FieldSiteTs, field.TypeTime)
 	}
 	if _u.mutation.AlertsCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -1118,6 +1170,46 @@ func (_u *IncidentUpdateOne) ClearWorkNextCheckAt() *IncidentUpdateOne {
 	return _u
 }
 
+// SetSiteKey sets the "site_key" field.
+func (_u *IncidentUpdateOne) SetSiteKey(v string) *IncidentUpdateOne {
+	_u.mutation.SetSiteKey(v)
+	return _u
+}
+
+// SetNillableSiteKey sets the "site_key" field if the given value is not nil.
+func (_u *IncidentUpdateOne) SetNillableSiteKey(v *string) *IncidentUpdateOne {
+	if v != nil {
+		_u.SetSiteKey(*v)
+	}
+	return _u
+}
+
+// ClearSiteKey clears the value of the "site_key" field.
+func (_u *IncidentUpdateOne) ClearSiteKey() *IncidentUpdateOne {
+	_u.mutation.ClearSiteKey()
+	return _u
+}
+
+// SetSiteTs sets the "site_ts" field.
+func (_u *IncidentUpdateOne) SetSiteTs(v time.Time) *IncidentUpdateOne {
+	_u.mutation.SetSiteTs(v)
+	return _u
+}
+
+// SetNillableSiteTs sets the "site_ts" field if the given value is not nil.
+func (_u *IncidentUpdateOne) SetNillableSiteTs(v *time.Time) *IncidentUpdateOne {
+	if v != nil {
+		_u.SetSiteTs(*v)
+	}
+	return _u
+}
+
+// ClearSiteTs clears the value of the "site_ts" field.
+func (_u *IncidentUpdateOne) ClearSiteTs() *IncidentUpdateOne {
+	_u.mutation.ClearSiteTs()
+	return _u
+}
+
 // AddAlertIDs adds the "alerts" edge to the Alert entity by IDs.
 func (_u *IncidentUpdateOne) AddAlertIDs(ids ...uuid.UUID) *IncidentUpdateOne {
 	_u.mutation.AddAlertIDs(ids...)
@@ -1357,6 +1449,18 @@ func (_u *IncidentUpdateOne) sqlSave(ctx context.Context) (_node *Incident, err 
 	}
 	if _u.mutation.WorkNextCheckAtCleared() {
 		_spec.ClearField(incident.FieldWorkNextCheckAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.SiteKey(); ok {
+		_spec.SetField(incident.FieldSiteKey, field.TypeString, value)
+	}
+	if _u.mutation.SiteKeyCleared() {
+		_spec.ClearField(incident.FieldSiteKey, field.TypeString)
+	}
+	if value, ok := _u.mutation.SiteTs(); ok {
+		_spec.SetField(incident.FieldSiteTs, field.TypeTime, value)
+	}
+	if _u.mutation.SiteTsCleared() {
+		_spec.ClearField(incident.FieldSiteTs, field.TypeTime)
 	}
 	if _u.mutation.AlertsCleared() {
 		edge := &sqlgraph.EdgeSpec{

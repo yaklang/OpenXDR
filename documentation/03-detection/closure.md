@@ -224,7 +224,7 @@ triaged 事件
 | 人工重开 | `status=open`，清结案字段，写 `work.manual_owner=用户名`，清研判心跳与重试计数 | `server/internal/api/api.go:440` |
 | 批量结案 | 锁行 `FOR UPDATE`；`ai_proposal` 备注同步给整批；AI 判恶意按误报/授权结案须 `confirm_malicious` | `server/internal/api/incidentbatch.go:251`、:298、:303 |
 | 人工锁定/接管 | `work.manual_lock`、`work.manual_owner` 非空，或 `owner=human` 且 `stage!=escalated`：禁止一切自动结案 | `server/internal/closurereview/contained.go:55`、`server/internal/attemptoutcome/rules.go:88` |
-| 新证据并入 | 关联引擎推进 `evidence_at`（升级类另推进 `urgent_at`），并清 `closure_proposal` | `server/internal/correlate/engine.go:378`、:361 |
+| 新证据并入 | 关联引擎推进 `evidence_at`（升级类另推进 `urgent_at`），并清 `closure_proposal` | `server/internal/correlate/engine.go:391`、:361 |
 | 已遏制结案重开 | 近 7 天 `closed+ai_review` 出现相关新告警/实体证据 → `open`，`evidence_at=now`，清 `work` | `server/internal/closurereview/contained_evidence.go:266` |
 | 未得手结案重开 | 同来源成功登录（批量 7 天）或新告警命中来源 IP（热路径）→ `open`，`evidence_at`/`urgent_at=now` | `server/internal/attemptoutcome/closer.go:461`、:730 |
 | AI 结案建议 | `propose_close` 绑定会话与组，写 `closure_proposal`（含 `evidence_key`/`verdict_hash`）；`DELETE /api/incidents/{id}/closure-proposal` 忽略 | `server/internal/agentchat/closure.go:35`、:74、`server/internal/api/api.go:486` |
@@ -271,11 +271,11 @@ triaged 事件
 
 ### 7.4 数据字段（`server/ent/schema/incident.go`）
 
-- `status`：`open`/`triaged`/`closed`/`authorized`/`false_positive`；`resolution`、`resolved_by`、`resolved_at`、`resolution_source`（`server/ent/schema/incident.go:26`、:34、:39）。
-- 研判与证据版本：`triaged_at`、`triage_started_at`、`triage_heartbeat_at`、`evidence_at`、`urgent_at`、`triage_failures`、`triage_retry_at`（`server/ent/schema/incident.go:41`、:47、:49）。
-- `closure_proposal` JSON：`status`、`note`、`session_id`、`report_id`、`at`、`evidence_key`、`verdict_hash`、`group_id`、`asset_ids`（`server/ent/schema/incident.go:55`、:62）。
-- `work` JSON：`version`、`manual_owner`、`manual_lock`、`owner`、`stage`、`evidence_key`、`verdict_at`、`reason`、`wake_on` 等（`server/ent/schema/incident.go:82`）。
-- 索引 `(status, work_next_check_at)`（`server/ent/schema/incident.go:98`）；事件联动消息由 `incidentstate.Record` 与状态修改同事务写入 `integration_events`（`server/internal/incidentstate/events.go:40`）。
+- `status`：`open`/`triaged`/`closed`/`authorized`/`false_positive`；`resolution`、`resolved_by`、`resolved_at`、`resolution_source`（`server/ent/schema/incident.go:27`、:34、:39）。
+- 研判与证据版本：`triaged_at`、`triage_started_at`、`triage_heartbeat_at`、`evidence_at`、`urgent_at`、`triage_failures`、`triage_retry_at`（`server/ent/schema/incident.go:42`、:47、:49）。
+- `closure_proposal` JSON：`status`、`note`、`session_id`、`report_id`、`at`、`evidence_key`、`verdict_hash`、`group_id`、`asset_ids`（`server/ent/schema/incident.go:56`、:62）。
+- `work` JSON：`version`、`manual_owner`、`manual_lock`、`owner`、`stage`、`evidence_key`、`verdict_at`、`reason`、`wake_on` 等（`server/ent/schema/incident.go:86`）。
+- 索引 `(status, work_next_check_at)`（`server/ent/schema/incident.go:102`）；事件联动消息由 `incidentstate.Record` 与状态修改同事务写入 `integration_events`（`server/internal/incidentstate/events.go:40`）。
 
 ## 8. 失败策略、边界与已知限制
 

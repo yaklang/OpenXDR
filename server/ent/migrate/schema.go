@@ -1284,6 +1284,8 @@ var (
 		{Name: "closure_proposal", Type: field.TypeJSON, Nullable: true},
 		{Name: "work", Type: field.TypeJSON, Nullable: true},
 		{Name: "work_next_check_at", Type: field.TypeTime, Nullable: true},
+		{Name: "site_key", Type: field.TypeString, Nullable: true},
+		{Name: "site_ts", Type: field.TypeTime, Nullable: true},
 	}
 	// IncidentsTable holds the schema information for the "incidents" table.
 	IncidentsTable = &schema.Table{
@@ -1295,6 +1297,14 @@ var (
 				Name:    "incident_status_work_next_check_at",
 				Unique:  false,
 				Columns: []*schema.Column{IncidentsColumns[2], IncidentsColumns[22]},
+			},
+			{
+				Name:    "incident_site_key_site_ts",
+				Unique:  false,
+				Columns: []*schema.Column{IncidentsColumns[23], IncidentsColumns[24]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "site_key IS NOT NULL",
+				},
 			},
 		},
 	}

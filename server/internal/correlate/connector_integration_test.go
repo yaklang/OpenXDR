@@ -336,3 +336,70 @@ func TestConnectorSiteSpan(t *testing.T) {
 		}
 	}
 }
+
+// 切批在哪里、补报早晚都不改变归属。每例的告警按到达顺序给出，cut 是拆批的位置，want 相同的应在同一起
+func TestConnectorSiteBatchBoundary(t *testing.T) {
+	type in struct {
+		client, site, rule string
+		sev                int16
+		ago                time.Duration
+		want               int
+	}
+	const m = time.Minute
+	for name, c := range map[string]struct {
+		ins []in
+		cut int
+	}{
+		"补报不改变事件是谁开的":    {[]in{{"c1", "a", "ext:a:x", 3, 60 * m, 1}, {"c1", "b", "ext:a:y", 3, 62 * m, 1}, {"c2", "a", "ext:a:x", 3, 10 * m, 1}, {"c3", "b", "ext:a:y", 3, 5 * m, 2}}, 2},
+		"补报另开的不抢在新的前面":   {[]in{{"c1", "a", "ext:a:x", 3, 10 * m, 1}, {"c2", "a", "ext:a:x", 3, 40 * m, 2}, {"c3", "a", "ext:a:x", 3, 2 * m, 1}}, 2},
+		"低危并回后同来源照开头算窗口": {[]in{{"c1", "a", "ext:a:x", 3, 15 * m, 1}, {"c2", "a", "ext:a:x", 2, 10 * m, 1}, {"c2", "b", "ext:a:y", 3, 8 * m, 1}}, 2},
+	} {
+		for _, split := range []bool{false, true} {
+			f := newSiteFixture(t)
+			f.e.Window = 30 * m
+			i, g := uuid.New(), uuid.New()
+			var als []*ent.Alert
+			for n, a := range c.ins {
+				if n == 1 || split && n == c.cut {
+					f.run()
+				}
+				als = append(als, f.siteAlert(i, g, a.client, a.site, a.rule, a.sev, a.ago))
+			}
+			f.run()
+			for x := range als {
+				for y := range x {
+					if same := f.incident(als[x]).ID == f.incident(als[y]).ID; same != (c.ins[x].want == c.ins[y].want) {
+						t.Errorf("%s split=%v：第 %d、%d 条同一起=%v", name, split, y+1, x+1, same)
+					}
+				}
+			}
+		}
+	}
+}
+
+// 选定事件之后、写回之前被并发改判良性：高危告警不能留在里面，回滚重来后另开
+func TestConnectorSiteBenignRace(t *testing.T) {
+	for _, client := range []string{"c1", "c2"} { // 同一来源走时间窗，别的来源走网站
+		f := newSiteFixture(t)
+		i, g := uuid.New(), uuid.New()
+		first := f.siteAlert(i, g, "c1", "a.test", "ext:a:x", 4, 3*time.Minute)
+		f.run()
+		inc := f.incident(first)
+		f.triaged(inc, "suspicious")
+		next := f.siteAlert(i, g, client, "a.test", "ext:a:x", 4, 2*time.Minute)
+		fired := false
+		f.db.Alert.Use(func(n ent.Mutator) ent.Mutator {
+			return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+				if !fired && m.Op().Is(ent.OpUpdate) {
+					fired = true
+					f.db.Incident.UpdateOneID(inc.ID).SetAiVerdict(json.RawMessage(`{"verdict":"benign"}`)).ExecX(context.Background())
+				}
+				return n.Mutate(ctx, m)
+			})
+		})
+		f.run()
+		if !fired || f.incident(next).ID == inc.ID {
+			t.Fatalf("来源 %s：高危告警留在了并发改判良性的事件里（触发=%v）", client, fired)
+		}
+	}
+}

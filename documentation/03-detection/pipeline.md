@@ -245,7 +245,7 @@
 
 ### 字段要点
 
-`incidents`（`server/ent/schema/incident.go:24-58`）：`status`（默认 `open`）、`graph`、`ai_verdict`、`title`、`notified_at`、`resolution` / `resolved_by` / `resolved_at` / `resolution_source`、`triaged_at`、`triage_started_at` / `triage_heartbeat_at`、`triage_count`、`evidence_at`、`urgent_at`、`triage_failures` / `triage_retry_at`、`closure_proposal`、`work` / `work_next_check_at`；索引 `(status, work_next_check_at)`。
+`incidents`（`server/ent/schema/incident.go:25-62`）：`status`（默认 `open`）、`graph`、`ai_verdict`、`title`、`notified_at`、`resolution` / `resolved_by` / `resolved_at` / `resolution_source`、`triaged_at`、`triage_started_at` / `triage_heartbeat_at`、`triage_count`、`evidence_at`、`urgent_at`、`triage_failures` / `triage_retry_at`、`closure_proposal`、`work` / `work_next_check_at`；索引 `(status, work_next_check_at)`。
 
 ### 状态机
 
@@ -260,20 +260,20 @@
   └──新证据重开（closed 且来源为 ai_review 或 attempt_verified 的结案可由新证据重开）
 ```
 
-- 状态语义见 `server/ent/schema/incident.go:15-17`：`open` 无可用结论（新建、分析师重开）→ `triaged`；`closed` / `authorized` / `false_positive` 为终态。
-- 关联引擎新建 incident 时默认 `open`（`server/internal/correlate/engine.go:267-270`）；窗口只并入未结案的 `open`/`triaged` incident（`server/internal/correlate/window.go:120`）。
-- `resolution_source` 取值：空=人工填写；`ai_verdict`=采纳 AI 研判理由；`ai_proposal`=原样采纳 AI 结案建议；自动复核结案记 `ai_review`（`server/ent/schema/incident.go:37-39`、`server/internal/closurereview/review.go:874-886`）；另有 `suppression`（`server/internal/suppressclose/close.go:35`）、`attempt_verified`（`server/internal/attemptoutcome/rules.go:25`）、`asset_retired`（`server/internal/assetretire/retire.go:47`）、`external_integration`（`server/internal/integration/tickets.go:275`）、`ops_session`（`server/internal/closurereview/ops.go:36`）。
+- 状态语义见 `server/ent/schema/incident.go:16-18`：`open` 无可用结论（新建、分析师重开）→ `triaged`；`closed` / `authorized` / `false_positive` 为终态。
+- 关联引擎新建 incident 时默认 `open`（`server/internal/correlate/engine.go:270-273`）；窗口只并入未结案的 `open`/`triaged` incident（`server/internal/correlate/window.go:117`）。
+- `resolution_source` 取值：空=人工填写；`ai_verdict`=采纳 AI 研判理由；`ai_proposal`=原样采纳 AI 结案建议；自动复核结案记 `ai_review`（`server/ent/schema/incident.go:38-40`、`server/internal/closurereview/review.go:874-886`）；另有 `suppression`（`server/internal/suppressclose/close.go:35`）、`attempt_verified`（`server/internal/attemptoutcome/rules.go:25`）、`asset_retired`（`server/internal/assetretire/retire.go:47`）、`external_integration`（`server/internal/integration/tickets.go:275`）、`ops_session`（`server/internal/closurereview/ops.go:36`）。
 - `closed` 且 `resolution_source=ai_review` 的已遏制结案，出现新证据时可由 `contained_evidence` 重开为 `open` 并清空结案字段（`server/internal/closurereview/contained_evidence.go:266-283`）；`closed` 且 `resolution_source=attempt_verified` 的认证未得手结案，出现同源新告警时由 `attemptoutcome` 重开为 `open` 并记 `evidence_at`/`urgent_at`（`server/internal/attemptoutcome/closer.go:941-983`）。
 
 ### 重研判与 urgent
 
 - 统一口径在 `server/internal/review/retriage.go`：`Retriage()` 谓词为 `status=triaged` 且 `evidence_at > triaged_at`；`Urgent()` 为 `status=triaged` 且 `urgent_at > triaged_at`（`server/internal/review/retriage.go:28-44`）。
-- 关联引擎对升级类证据（级别高于 incident 已有最高级别，或该 incident 首次出现的高危例外规则）记 `urgent_at`；普通新证据只记 `evidence_at`（`server/internal/correlate/engine.go:285-336`）。
+- 关联引擎对升级类证据（级别高于 incident 已有最高级别，或该 incident 首次出现的高危例外规则）记 `urgent_at`；普通新证据只记 `evidence_at`（`server/internal/correlate/engine.go:291-346`）。
 - 研判队列：`urgent` 不等冷却、排最前；普通 `Retriage` 需距上次研判满 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 30 分钟）；至少留 `retriageSlots=1` 个名额给重研判；只含连接器告警的事件另占至多 1 个名额，受 `CONNECTOR_TRIAGE_PER_HOUR` 限额（`server/internal/triage/engine.go:180-182`、`server/internal/triage/engine.go:238-296`）。详见 [AI 研判](triage.md)。
 
 ### ManualLock 与人工接管
 
-- `IncidentWork`（`server/ent/schema/incident.go:82-96`）含 `ManualOwner`、`ManualLock`、`Owner`、`Stage` 等；人工接管时 API 设 `Owner="human"`、`ManualOwner=用户名` 并清空结案与重试字段（`server/internal/api/api.go:440`）。
+- `IncidentWork`（`server/ent/schema/incident.go:86-100`）含 `ManualOwner`、`ManualLock`、`Owner`、`Stage` 等；人工接管时 API 设 `Owner="human"`、`ManualOwner=用户名` 并清空结案与重试字段（`server/internal/api/api.go:440`）。
 - `ManualLock` 为真时，Copilot 自动覆写研判结论返回 `ErrManualLocked`（`server/internal/triage/followup.go:26-27`、`server/internal/triage/followup.go:228-229`）；异步增强跳过锁定事件（`server/internal/triage/enrichment.go:140`）。
 - 自动结案复核 `manuallyHeld`：`ManualLock`、`ManualOwner` 非空、或 `Owner=="human" && Stage!="escalated"` 均视为人工接管，禁止自动结案（`server/internal/closurereview/contained.go:55-57`）。详见 [复核与自动结案](closure.md)。
 

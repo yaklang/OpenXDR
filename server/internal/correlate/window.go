@@ -97,14 +97,11 @@ func inContainer(uid string) predicate.Alert { return eventText("'container'->>'
 func eventText(path, value string) predicate.Alert {
 	return func(s *sql.Selector) {
 		s.Where(sql.P(func(b *sql.Builder) {
-			b.WriteString(eventTextExpr(s, path)).WriteOp(sql.OpEQ).Arg(value)
+			b.WriteString(fmt.Sprintf("COALESCE((SELECT e.raw->%s FROM events e WHERE e.id = %s AND e.ts = %s), '')",
+				path, s.C(alert.FieldEventID), s.C(alert.FieldTs))).
+				WriteOp(sql.OpEQ).Arg(value)
 		}))
 	}
-}
-
-func eventTextExpr(s *sql.Selector, path string) string {
-	return fmt.Sprintf("COALESCE((SELECT e.raw->%s FROM events e WHERE e.id = %s AND e.ts = %s), '')",
-		path, s.C(alert.FieldEventID), s.C(alert.FieldTs))
 }
 
 // findWindow 同一归属桶时间窗内的 open/triaged incident。窗口锚点是有意义的告警（renews）或 incident 的第一条告警，
