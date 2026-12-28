@@ -89,6 +89,7 @@ func TestExecutorConsole(t *testing.T) {
 	call(groupAdmin, "PUT", path, map[string]any{}, 403, nil)
 	call(admin, "PUT", path, map[string]any{"assetId": web.ID, "label": " ", "enabled": true}, 400, nil)
 	call(admin, "PUT", path, map[string]any{"assetId": uuid.New(), "label": "shop", "enabled": true}, 400, nil)
+	call(admin, "PUT", path, map[string]any{"assetId": web.ID, "alertIntegrationId": row.ID, "label": "shop", "enabled": true}, 400, nil)
 	var x executorRow
 	call(admin, "PUT", path, map[string]any{"assetId": web.ID, "label": "sh\u202eop\n", "enabled": true}, 200, &x)
 	if x.Label != "shop" || x.Online || x.AssetHostname != "web" || x.GroupID != g.ID {

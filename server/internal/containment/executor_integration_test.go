@@ -468,6 +468,109 @@ func TestExecutorProposesFromFirebreakAlert(t *testing.T) {
 	}
 }
 
+// WAF 用另一个集成报告警：来源都在它上面封，告警归到哪台主机、有没有归属都一样；主机侧不封也不隔离
+func TestExecutorProposesFromOwnAlerts(t *testing.T) {
+	const attack, own = `{"src_endpoint":{"ip":"203.0.113.7"}}`, `{"src_endpoint":{"ip":"203.0.113.50"}}`
+	for _, tc := range []struct {
+		name, evidence, role string
+		host, foreign, moved bool
+		want                 bool
+	}{
+		{name: "没有归属", evidence: attack, want: true},
+		{name: "归到别的主机", evidence: attack, role: "destination", host: true, want: true},
+		{name: "别的集成报的", evidence: attack, foreign: true},
+		{name: "别的组的告警", evidence: attack, moved: true},
+		{name: "来源是自己的主机", evidence: own, role: "source", host: true},
+		{name: "来源是自己的主机但按 device 归属", evidence: own, role: "device", host: true},
+		{name: "来源是自己的主机但迟到没归属", evidence: own},
+		{name: "来源是内网代理", evidence: `{"src_endpoint":{"ip":"10.1.1.1"},"http_request":{"x_forwarded_for":["203.0.113.7"]}}`, role: "destination", host: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := wafSetup(t)
+			source := uuid.New()
+			w.x = w.x.Update().SetAlertIntegrationID(source).SaveX(w.ctx)
+			w.e.Verdicts = fixed(VerdictPolicy{Auto: true, AutoConfidence: 90, ProposeConfidence: 70})
+			var ev map[string]any
+			if err := json.Unmarshal([]byte(tc.evidence), &ev); err != nil {
+				t.Fatal(err)
+			}
+			body, _ := json.Marshal(map[string]any{"metadata": map[string]any{"asset_role": tc.role}, "src_endpoint": ev["src_endpoint"], "evidences": []any{ev}})
+			behind := w.fixture.host(t, "app", "10.66.1.190", nil, "")
+			w.fixture.host(t, "edge", "10.66.1.191", nil, "").Update().SetIPAddrs([]string{"10.66.1.191", "203.0.113.50"}).ExecX(w.ctx)
+			al := w.alertOn(t, behind, "ext:waf:sqli", 2004, "", string(body))
+			group := w.group
+			if tc.moved {
+				group = w.client.Group.Create().SetName("other").SaveX(w.ctx).ID
+			}
+			set := w.client.Alert.UpdateOne(al).SetGroupID(group).SetIntegrationID(source)
+			if tc.foreign {
+				set.SetIntegrationID(uuid.New())
+			}
+			if !tc.host {
+				set.ClearAssetID()
+			}
+			al = set.SaveX(w.ctx)
+			w.client.Event.UpdateOneID(*al.EventID).SetSource(connector.Source).ExecX(w.ctx)
+			w.incidentWith(t, "malicious", 99, al)
+			w.tick()
+			rows := w.client.Containment.Query().AllX(w.ctx)
+			if !tc.want {
+				if len(rows) != 0 {
+					t.Fatalf("不应提出：%+v", rows)
+				}
+				return
+			}
+			if len(rows) != 1 || rows[0].Kind != KindBlockAddress || rows[0].State != entcontainment.StateProposed || rows[0].Target != attacker || rows[0].AssetID != w.host.ID {
+				t.Fatalf("应只在 WAF 上提出一条封锁：%+v", rows)
+			}
+			w.activate(rows[0])
+		})
+	}
+}
+
+// 同一事件里 WAF 的告警再多，也不能挤掉主机自己的证据；同一个集成交的 AV 结论照常隔离文件
+func TestExecutorOwnAlertsKeepHostActions(t *testing.T) {
+	w := wafSetup(t)
+	source := uuid.New()
+	w.x = w.x.Update().SetAlertIntegrationID(source).SaveX(w.ctx)
+	w.e.Verdicts = fixed(VerdictPolicy{ProposeConfidence: 70})
+	behind := w.fixture.host(t, "app", "10.66.1.190", nil, "")
+	var alerts []*ent.Alert
+	external := func(from, body string) {
+		al := w.alertOn(t, behind, "ext:x", 2004, "", body)
+		w.client.Alert.UpdateOne(al).SetSeverity(5).SetGroupID(w.group).SetIntegrationID(source).ExecX(w.ctx)
+		w.client.Event.UpdateOneID(*al.EventID).SetSource(from).ExecX(w.ctx)
+		alerts = append(alerts, al)
+	}
+	for range 55 {
+		external(connector.Source, `{"metadata":{"asset_role":"destination"},"src_endpoint":{"ip":"203.0.113.7"}}`)
+	}
+	// 认不出更小处置对象的主机证据：兜底提出隔离整机，依据是它而不是 WAF 告警
+	first := w.alertOn(t, behind, "host:x", 1001, "", `{}`)
+	alerts = append(alerts, first)
+	w.incidentWith(t, "malicious", 99, alerts...)
+	w.tick()
+	kinds := func() map[string]*ent.Containment {
+		out := map[string]*ent.Containment{}
+		for _, c := range w.client.Containment.Query().AllX(w.ctx) {
+			out[c.Kind] = c
+		}
+		return out
+	}
+	got := kinds()
+	if len(got) != 2 || got[KindBlockAddress] == nil || got["isolate_host"] == nil || got["isolate_host"].AlertID != first.ID {
+		t.Fatalf("主机处置应以主机自己的证据提出：%+v", got)
+	}
+
+	alerts = nil
+	external("av", `{"av":{"verdict":"malicious"},"file":{"path":"/srv/www/shell.php"}}`)
+	w.incidentWith(t, "malicious", 99, alerts...)
+	w.tick()
+	if got := kinds(); len(got) != 3 || got["quarantine_file"] == nil || got["quarantine_file"].Target != "/srv/www/shell.php" {
+		t.Fatalf("AV 文件应照常提出隔离：%+v", got)
+	}
+}
+
 func (w *waf) channel(subject string) *ent.Fact {
 	return w.client.Fact.Create().SetKind("channel").SetSubject(subject).SetContent("办公网出口").SetCreatedBy("ada").SaveX(w.ctx)
 }
@@ -810,7 +913,7 @@ func TestSaveAndDeleteExecutor(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if _, err := SaveExecutor(w.ctx, tx, w.integration, w.group, asset, label, true); err != nil {
+		if _, err := SaveExecutor(w.ctx, tx, w.integration, w.group, asset, nil, label, true); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -820,6 +923,44 @@ func TestSaveAndDeleteExecutor(t *testing.T) {
 	}
 	if err := save(other.ID, "x"); !errors.Is(err, ErrExecutorBusy) {
 		t.Fatalf("有生效封锁不能换主机：%v", err)
+	}
+	saveSource := func(source *uuid.UUID) error {
+		tx, err := w.client.Tx(w.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err := SaveExecutor(w.ctx, tx, w.integration, w.group, w.host.ID, source, "x", true); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	owner := w.client.User.Create().SetUsername("owner").SetPasswordHash("x").SetRole("admin").SaveX(w.ctx).ID
+	source := func(scope string, group uuid.UUID) *uuid.UUID {
+		i := w.client.Integration.Create().SetName(uuid.NewString()).SetPurpose("x").SetOwnerID(owner).SetScopes([]string{scope}).SaveX(w.ctx)
+		w.client.IntegrationGroup.Create().SetIntegrationID(i.ID).SetGroupID(group).ExecX(w.ctx)
+		return &i.ID
+	}
+	missing := uuid.New()
+	for name, id := range map[string]*uuid.UUID{"不存在": &missing, "没有写事件的权限": source("intel:read", w.group),
+		"别的组": source("events:write", w.client.Group.Create().SetName("other").SaveX(w.ctx).ID)} {
+		if err := saveSource(id); !errors.Is(err, ErrExecutorSource) {
+			t.Fatalf("告警集成%s应拒绝：%v", name, err)
+		}
+	}
+	good := source("events:write", w.group)
+	if err := saveSource(good); err != nil { // 只换告警集成，不受生效中的封锁影响
+		t.Fatal(err)
+	}
+	if got := w.client.Executor.GetX(w.ctx, w.x.ID).AlertIntegrationID; got == nil || *got != *good {
+		t.Fatalf("告警集成没存上：%v", got)
+	}
+	w.client.Integration.UpdateOneID(*good).SetScopes([]string{"assets:read"}).ExecX(w.ctx)
+	if err := saveSource(good); err != nil {
+		t.Fatalf("告警集成被收回权限后，执行器的其他项仍应能保存：%v", err)
+	}
+	if err := saveSource(nil); err != nil || w.client.Executor.GetX(w.ctx, w.x.ID).AlertIntegrationID != nil {
+		t.Fatalf("应能清空告警集成：%v", err)
 	}
 	if err := save(uuid.New(), "x"); !errors.Is(err, ErrExecutorAsset) {
 		t.Fatalf("主机须在组里：%v", err)

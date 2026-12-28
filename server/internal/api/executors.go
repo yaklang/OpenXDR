@@ -25,22 +25,24 @@ import (
 )
 
 type executorRow struct {
-	ID            uuid.UUID  `json:"id"`
-	IntegrationID uuid.UUID  `json:"integrationId"`
-	GroupID       uuid.UUID  `json:"groupId"`
-	AssetID       uuid.UUID  `json:"assetId"`
-	AssetHostname string     `json:"assetHostname"`
-	Label         string     `json:"label"`
-	Enabled       bool       `json:"enabled"`
-	Online        bool       `json:"online"`
-	LastSeenAt    *time.Time `json:"lastSeenAt"`
+	ID            uuid.UUID `json:"id"`
+	IntegrationID uuid.UUID `json:"integrationId"`
+	GroupID       uuid.UUID `json:"groupId"`
+	AssetID       uuid.UUID `json:"assetId"`
+	AssetHostname string    `json:"assetHostname"`
+	// AlertIntegrationID 同一台 WAF 用来报告警的集成
+	AlertIntegrationID *uuid.UUID `json:"alertIntegrationId"`
+	Label              string     `json:"label"`
+	Enabled            bool       `json:"enabled"`
+	Online             bool       `json:"online"`
+	LastSeenAt         *time.Time `json:"lastSeenAt"`
 }
 
 // Executors 外部执行器（WAF）配置：每个集成至多一个，保护一台主机。只有全局管理员能看能改
 func Executors(db *ent.Client, hub *response.Hub, engine *containment.Engine) http.Handler {
 	mux := http.NewServeMux()
 	row := func(r *http.Request, x *ent.Executor) (executorRow, error) {
-		out := executorRow{ID: x.ID, IntegrationID: x.IntegrationID, GroupID: x.GroupID, AssetID: x.AssetID, Label: x.Label,
+		out := executorRow{ID: x.ID, IntegrationID: x.IntegrationID, GroupID: x.GroupID, AssetID: x.AssetID, AlertIntegrationID: x.AlertIntegrationID, Label: x.Label,
 			Enabled: x.Enabled, Online: containment.ExecutorOnline(x), LastSeenAt: x.LastSeenAt}
 		a, err := db.Asset.Query().Where(entasset.IDEQ(x.AssetID)).Only(r.Context())
 		if err != nil && !ent.IsNotFound(err) {
@@ -74,9 +76,10 @@ func Executors(db *ent.Client, hub *response.Hub, engine *containment.Engine) ht
 			return
 		}
 		var body struct {
-			AssetID uuid.UUID `json:"assetId"`
-			Label   string    `json:"label"`
-			Enabled bool      `json:"enabled"`
+			AssetID            uuid.UUID  `json:"assetId"`
+			AlertIntegrationID *uuid.UUID `json:"alertIntegrationId"`
+			Label              string     `json:"label"`
+			Enabled            bool       `json:"enabled"`
 		}
 		if !integrationDecode(w, r, &body) {
 			return
@@ -104,12 +107,12 @@ func Executors(db *ent.Client, hub *response.Hub, engine *containment.Engine) ht
 			integrationapi.Error(w, 400, "invalid_argument", "集成须授权 actions:execute 且恰好一个组")
 			return
 		}
-		x, err := containment.SaveExecutor(r.Context(), tx, id, grants[0].GroupID, body.AssetID, body.Label, body.Enabled)
+		x, err := containment.SaveExecutor(r.Context(), tx, id, grants[0].GroupID, body.AssetID, body.AlertIntegrationID, body.Label, body.Enabled)
 		switch {
 		case errors.Is(err, containment.ErrExecutorBusy):
 			integrationapi.Error(w, 409, "conflict", err.Error())
 			return
-		case errors.Is(err, containment.ErrExecutorAsset):
+		case errors.Is(err, containment.ErrExecutorAsset), errors.Is(err, containment.ErrExecutorSource):
 			integrationapi.Error(w, 400, "invalid_argument", err.Error())
 			return
 		case ent.IsConstraintError(err):

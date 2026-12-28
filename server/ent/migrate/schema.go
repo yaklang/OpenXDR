@@ -1038,6 +1038,7 @@ var (
 		{Name: "integration_id", Type: field.TypeUUID, Unique: true},
 		{Name: "group_id", Type: field.TypeUUID, Unique: true},
 		{Name: "asset_id", Type: field.TypeUUID},
+		{Name: "alert_integration_id", Type: field.TypeUUID, Nullable: true},
 		{Name: "label", Type: field.TypeString, Size: 100},
 		{Name: "enabled", Type: field.TypeBool, Default: false},
 		{Name: "last_seen_at", Type: field.TypeTime, Nullable: true},

@@ -161,8 +161,12 @@ type verdictStep struct {
 
 // verdictPlan 从事件的告警证据里找处置对象，每台主机先取最小的动作
 func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf, auto bool) ([]verdictStep, error) {
+	host, err := e.notAtWAF(ctx)
+	if err != nil {
+		return nil, err
+	}
 	alerts, err := e.DB.Alert.Query().
-		Where(alert.IncidentIDEQ(inc.ID), alert.AssetIDNotNil(), alert.SeverityGTE(verdictMinSeverity),
+		Where(alert.IncidentIDEQ(inc.ID), alert.AssetIDNotNil(), host, alert.SeverityGTE(verdictMinSeverity),
 			alert.CommandIDIsNil(), alert.AutomationIDIsNil(), alert.HealthcheckEQ(false),
 			alert.Not(alert.RuleIDHasPrefix(decoy.ObservationRulePrefix))).
 		Order(ent.Desc(alert.FieldSeverity), ent.Desc(alert.FieldTs)).

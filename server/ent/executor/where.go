@@ -75,6 +75,11 @@ func AssetID(v uuid.UUID) predicate.Executor {
 	return predicate.Executor(sql.FieldEQ(FieldAssetID, v))
 }
 
+// AlertIntegrationID applies equality check predicate on the "alert_integration_id" field. It's identical to AlertIntegrationIDEQ.
+func AlertIntegrationID(v uuid.UUID) predicate.Executor {
+	return predicate.Executor(sql.FieldEQ(FieldAlertIntegrationID, v))
+}
+
 // Enabled applies equality check predicate on the "enabled" field. It's identical to EnabledEQ.
 func Enabled(v bool) predicate.Executor {
 	return predicate.Executor(sql.FieldEQ(FieldEnabled, v))
@@ -243,6 +248,56 @@ func AssetIDLT(v uuid.UUID) predicate.Executor {
 // AssetIDLTE applies the LTE predicate on the "asset_id" field.
 func AssetIDLTE(v uuid.UUID) predicate.Executor {
 	return predicate.Executor(sql.FieldLTE(FieldAssetID, v))
+}
+
+// AlertIntegrationIDEQ applies the EQ predicate on the "alert_integration_id" field.
+func AlertIntegrationIDEQ(v uuid.UUID) predicate.Executor {
+	return predicate.Executor(sql.FieldEQ(FieldAlertIntegrationID, v))
+}
+
+// AlertIntegrationIDNEQ applies the NEQ predicate on the "alert_integration_id" field.
+func AlertIntegrationIDNEQ(v uuid.UUID) predicate.Executor {
+	return predicate.Executor(sql.FieldNEQ(FieldAlertIntegrationID, v))
+}
+
+// AlertIntegrationIDIn applies the In predicate on the "alert_integration_id" field.
+func AlertIntegrationIDIn(vs ...uuid.UUID) predicate.Executor {
+	return predicate.Executor(sql.FieldIn(FieldAlertIntegrationID, vs...))
+}
+
+// AlertIntegrationIDNotIn applies the NotIn predicate on the "alert_integration_id" field.
+func AlertIntegrationIDNotIn(vs ...uuid.UUID) predicate.Executor {
+	return predicate.Executor(sql.FieldNotIn(FieldAlertIntegrationID, vs...))
+}
+
+// AlertIntegrationIDGT applies the GT predicate on the "alert_integration_id" field.
+func AlertIntegrationIDGT(v uuid.UUID) predicate.Executor {
+	return predicate.Executor(sql.FieldGT(FieldAlertIntegrationID, v))
+}
+
+// AlertIntegrationIDGTE applies the GTE predicate on the "alert_integration_id" field.
+func AlertIntegrationIDGTE(v uuid.UUID) predicate.Executor {
+	return predicate.Executor(sql.FieldGTE(FieldAlertIntegrationID, v))
+}
+
+// AlertIntegrationIDLT applies the LT predicate on the "alert_integration_id" field.
+func AlertIntegrationIDLT(v uuid.UUID) predicate.Executor {
+	return predicate.Executor(sql.FieldLT(FieldAlertIntegrationID, v))
+}
+
+// AlertIntegrationIDLTE applies the LTE predicate on the "alert_integration_id" field.
+func AlertIntegrationIDLTE(v uuid.UUID) predicate.Executor {
+	return predicate.Executor(sql.FieldLTE(FieldAlertIntegrationID, v))
+}
+
+// AlertIntegrationIDIsNil applies the IsNil predicate on the "alert_integration_id" field.
+func AlertIntegrationIDIsNil() predicate.Executor {
+	return predicate.Executor(sql.FieldIsNull(FieldAlertIntegrationID))
+}
+
+// AlertIntegrationIDNotNil applies the NotNil predicate on the "alert_integration_id" field.
+func AlertIntegrationIDNotNil() predicate.Executor {
+	return predicate.Executor(sql.FieldNotNull(FieldAlertIntegrationID))
 }
 
 // LabelEQ applies the EQ predicate on the "label" field.

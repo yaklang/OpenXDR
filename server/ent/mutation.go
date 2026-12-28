@@ -30278,20 +30278,21 @@ func (m *EventMutation) ResetEdge(name string) error {
 // ExecutorMutation represents an operation that mutates the Executor nodes in the graph.
 type ExecutorMutation struct {
 	config
-	op             Op
-	typ            string
-	id             *uuid.UUID
-	created_at     *time.Time
-	integration_id *uuid.UUID
-	group_id       *uuid.UUID
-	asset_id       *uuid.UUID
-	label          *string
-	enabled        *bool
-	last_seen_at   *time.Time
-	clearedFields  map[string]struct{}
-	done           bool
-	oldValue       func(context.Context) (*Executor, error)
-	predicates     []predicate.Executor
+	op                   Op
+	typ                  string
+	id                   *uuid.UUID
+	created_at           *time.Time
+	integration_id       *uuid.UUID
+	group_id             *uuid.UUID
+	asset_id             *uuid.UUID
+	alert_integration_id *uuid.UUID
+	label                *string
+	enabled              *bool
+	last_seen_at         *time.Time
+	clearedFields        map[string]struct{}
+	done                 bool
+	oldValue             func(context.Context) (*Executor, error)
+	predicates           []predicate.Executor
 }
 
 var _ ent.Mutation = (*ExecutorMutation)(nil)
@@ -30542,6 +30543,55 @@ func (m *ExecutorMutation) ResetAssetID() {
 	m.asset_id = nil
 }
 
+// SetAlertIntegrationID sets the "alert_integration_id" field.
+func (m *ExecutorMutation) SetAlertIntegrationID(u uuid.UUID) {
+	m.alert_integration_id = &u
+}
+
+// AlertIntegrationID returns the value of the "alert_integration_id" field in the mutation.
+func (m *ExecutorMutation) AlertIntegrationID() (r uuid.UUID, exists bool) {
+	v := m.alert_integration_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAlertIntegrationID returns the old "alert_integration_id" field's value of the Executor entity.
+// If the Executor object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExecutorMutation) OldAlertIntegrationID(ctx context.Context) (v *uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAlertIntegrationID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAlertIntegrationID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAlertIntegrationID: %w", err)
+	}
+	return oldValue.AlertIntegrationID, nil
+}
+
+// ClearAlertIntegrationID clears the value of the "alert_integration_id" field.
+func (m *ExecutorMutation) ClearAlertIntegrationID() {
+	m.alert_integration_id = nil
+	m.clearedFields[executor.FieldAlertIntegrationID] = struct{}{}
+}
+
+// AlertIntegrationIDCleared returns if the "alert_integration_id" field was cleared in this mutation.
+func (m *ExecutorMutation) AlertIntegrationIDCleared() bool {
+	_, ok := m.clearedFields[executor.FieldAlertIntegrationID]
+	return ok
+}
+
+// ResetAlertIntegrationID resets all changes to the "alert_integration_id" field.
+func (m *ExecutorMutation) ResetAlertIntegrationID() {
+	m.alert_integration_id = nil
+	delete(m.clearedFields, executor.FieldAlertIntegrationID)
+}
+
 // SetLabel sets the "label" field.
 func (m *ExecutorMutation) SetLabel(s string) {
 	m.label = &s
@@ -30697,7 +30747,7 @@ func (m *ExecutorMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ExecutorMutation) Fields() []string {
-	fields := make([]string, 0, 7)
+	fields := make([]string, 0, 8)
 	if m.created_at != nil {
 		fields = append(fields, executor.FieldCreatedAt)
 	}
@@ -30709,6 +30759,9 @@ func (m *ExecutorMutation) Fields() []string {
 	}
 	if m.asset_id != nil {
 		fields = append(fields, executor.FieldAssetID)
+	}
+	if m.alert_integration_id != nil {
+		fields = append(fields, executor.FieldAlertIntegrationID)
 	}
 	if m.label != nil {
 		fields = append(fields, executor.FieldLabel)
@@ -30735,6 +30788,8 @@ func (m *ExecutorMutation) Field(name string) (ent.Value, bool) {
 		return m.GroupID()
 	case executor.FieldAssetID:
 		return m.AssetID()
+	case executor.FieldAlertIntegrationID:
+		return m.AlertIntegrationID()
 	case executor.FieldLabel:
 		return m.Label()
 	case executor.FieldEnabled:
@@ -30758,6 +30813,8 @@ func (m *ExecutorMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldGroupID(ctx)
 	case executor.FieldAssetID:
 		return m.OldAssetID(ctx)
+	case executor.FieldAlertIntegrationID:
+		return m.OldAlertIntegrationID(ctx)
 	case executor.FieldLabel:
 		return m.OldLabel(ctx)
 	case executor.FieldEnabled:
@@ -30800,6 +30857,13 @@ func (m *ExecutorMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetAssetID(v)
+		return nil
+	case executor.FieldAlertIntegrationID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAlertIntegrationID(v)
 		return nil
 	case executor.FieldLabel:
 		v, ok := value.(string)
@@ -30852,6 +30916,9 @@ func (m *ExecutorMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *ExecutorMutation) ClearedFields() []string {
 	var fields []string
+	if m.FieldCleared(executor.FieldAlertIntegrationID) {
+		fields = append(fields, executor.FieldAlertIntegrationID)
+	}
 	if m.FieldCleared(executor.FieldLastSeenAt) {
 		fields = append(fields, executor.FieldLastSeenAt)
 	}
@@ -30869,6 +30936,9 @@ func (m *ExecutorMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *ExecutorMutation) ClearField(name string) error {
 	switch name {
+	case executor.FieldAlertIntegrationID:
+		m.ClearAlertIntegrationID()
+		return nil
 	case executor.FieldLastSeenAt:
 		m.ClearLastSeenAt()
 		return nil
@@ -30891,6 +30961,9 @@ func (m *ExecutorMutation) ResetField(name string) error {
 		return nil
 	case executor.FieldAssetID:
 		m.ResetAssetID()
+		return nil
+	case executor.FieldAlertIntegrationID:
+		m.ResetAlertIntegrationID()
 		return nil
 	case executor.FieldLabel:
 		m.ResetLabel()
