@@ -409,9 +409,13 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 		// 正在研判的看不到这条高危，不能让它跟着旧快照的结论走：记成新证据，研判完再看一遍。
 		// 上面已锁住这一行，研判要么已经开始、这里看得到，要么等提交后才开始、读得到这条告警
 		if strict[incID] {
-			if err := e.DB.Incident.Update().Where(incident.IDEQ(incID), incident.TriageStartedAtNotNil()).SetEvidenceAt(now).Exec(ctx); err != nil {
+			// 锁住之后重新取时：等锁期间才开始的研判，快照可能比前面取的时刻还晚
+			n, err := e.DB.Incident.Update().Where(incident.IDEQ(incID), incident.TriageStartedAtNotNil()).
+				SetEvidenceAt(time.Now()).ClearClosureProposal().Save(ctx)
+			if err != nil {
 				return err
 			}
+			evidence[incID] = evidence[incID] || n > 0
 		}
 		kind := incidentstate.EvidenceUpdated
 		if created[incID] {

@@ -405,22 +405,43 @@ func TestConnectorSiteBenignRace(t *testing.T) {
 	}
 }
 
-// 正在研判时并进来的同级高危：模型没看到，研判完要再看一遍；没在研判的照常只计数
+// 正在研判时并进来的同级高危：模型没看到，研判完要再看一遍，联动事件照发；没在研判的照常只计数。
+// late 是写回前才开始的研判，证据时刻不能早于它
 func TestConnectorSiteHighDuringTriage(t *testing.T) {
-	for _, running := range []bool{true, false} {
+	for _, mode := range []string{"idle", "running", "late"} {
 		f := newSiteFixture(t)
 		i, g := uuid.New(), uuid.New()
 		first := f.siteAlert(i, g, "c1", "a.test", "ext:a:x", 4, 3*time.Hour)
 		f.run()
 		inc := f.incident(first)
 		f.triaged(inc, "suspicious")
-		if running {
-			f.db.Incident.UpdateOne(inc).SetTriageStartedAt(f.now).ExecX(f.ctx)
+		var started time.Time
+		start := func() {
+			started = time.Now()
+			f.db.Incident.UpdateOneID(inc.ID).SetTriageStartedAt(started).ExecX(f.ctx)
+		}
+		if mode == "running" {
+			start()
 		}
 		next := f.siteAlert(i, g, "c2", "a.test", "ext:a:x", 4, time.Minute)
+		f.db.Incident.Use(func(n ent.Mutator) ent.Mutator {
+			return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+				if mode == "late" && started.IsZero() {
+					started = time.Now() // 先占住，免得 start 自己的写入又触发
+					time.Sleep(20 * time.Millisecond)
+					start()
+				}
+				return n.Mutate(ctx, m)
+			})
+		})
 		f.run()
-		if got := f.incident(next); got.ID != inc.ID || (got.EvidenceAt != nil) != running {
-			t.Fatalf("研判中=%v：同一事件=%v evidence=%v", running, got.ID == inc.ID, got.EvidenceAt)
+		got := f.incident(next)
+		want := mode != "idle"
+		if got.ID != inc.ID || (got.EvidenceAt != nil) != want || got.IntegrationRevision > inc.IntegrationRevision != want {
+			t.Fatalf("%s：同一事件=%v evidence=%v revision=%d→%d", mode, got.ID == inc.ID, got.EvidenceAt, inc.IntegrationRevision, got.IntegrationRevision)
+		}
+		if want && got.EvidenceAt.Before(started.Truncate(time.Microsecond)) {
+			t.Fatalf("%s：证据时刻 %v 早于研判开始 %v", mode, got.EvidenceAt, started)
 		}
 	}
 }

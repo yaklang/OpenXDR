@@ -84,7 +84,7 @@ EVE 校验与映射集中在 `suricata.Parse`（`server/internal/suricata/eve.go
 
 - `raw.suricata` 保留完整 EVE JSON（`UseNumber` 重编码，键按 Go map 序列化排序，不承诺字节级原样；`e.Raw` 写入 `raw.suricata` 后入库为 jsonb，`server/internal/ingest/suricata.go:26`、`server/internal/ingest/processor.go:258-263`）。
 - 告警规则 ID 为 `suricata:<gid>:<signature_id>`（`server/internal/suricata/eve.go:120`）；`rev` 保留在 `raw.suricata` 与告警 `detail` 中：`<signature>（Suricata gid=.. sid=.. rev=..）`（`server/internal/ingest/suricata.go:57`）。
-- 告警标题：关联时 `alertTitle` 对 `suricata:` 规则直接取 `detail`（`server/internal/correlate/suricata.go:26-31`），incident 标题为 `detail @ 主机名` 或 `detail @ unknown`（`server/internal/correlate/engine.go:431-439`）；REST 告警列表在规则目录无标题时也回退 `detail`（`server/internal/api/api.go:363-367`）；研判上下文用规则 ID 并在明细下输出「依据：detail」（`server/internal/triage/engine.go:1028-1052`、:1060-1067）。
+- 告警标题：关联时 `alertTitle` 对 `suricata:` 规则直接取 `detail`（`server/internal/correlate/suricata.go:26-31`），incident 标题为 `detail @ 主机名` 或 `detail @ unknown`（`server/internal/correlate/engine.go:435-443`）；REST 告警列表在规则目录无标题时也回退 `detail`（`server/internal/api/api.go:363-367`）；研判上下文用规则 ID 并在明细下输出「依据：detail」（`server/internal/triage/engine.go:1028-1052`、:1060-1067）。
 
 ## 6. 资产归属与未知归属
 
@@ -105,7 +105,7 @@ EVE 校验与映射集中在 `suricata.Parse`（`server/internal/suricata/eve.go
 
 - `metadata.suricata_scope = groupID|observer|attacker`（`server/internal/ingest/suricata.go:21-23`）；关联时 `externalScope` 读回它（`server/internal/correlate/suricata.go:9-24`），无资产 Suricata 告警按 `suricata|<scope>` 分桶（`server/internal/correlate/window.go:45-65`、:84-87），不进入全局 unknown 桶；同来源扫描多台主机/多个端口（指纹按地址对、端口不参与）归入同一 incident，跨组、跨探针、跨来源隔离（测试 `server/internal/correlate/suricata_integration_test.go:125-151`）。有资产告警按 `资产|容器` 分桶（`server/internal/correlate/window.go:55-57`）。
 - 权限：告警按资产当前的组授权，没有资产时看告警自带的 `group_id`（`server/internal/alertscope/scope.go:16-33`）。Suricata 告警不写 `group_id`，所以无资产的 Suricata 告警和含它的 incident 对非 admin 均不可见（`server/internal/api/scope.go:21-48`、:75-80、:89-96；测试 `server/internal/api/suricata_integration_test.go:20-62` 验证未知 incident 返回 404）；因此未知资产事件/告警**仅全局管理员可见**。研判会话的组绑定遇到这类告警返回 nil（`server/internal/triage/session_binding.go:28-48`），同样 fail-closed 为仅 admin。
-- 横向移动关联只在同组资产间寻找（`server/internal/correlate/engine.go:527-565`；测试 `server/internal/correlate/suricata_integration_test.go:153-171`），东西向两端各一条告警可经横向关联并入同一 incident（`server/internal/correlate/suricata_integration_test.go:86-123`）；网络类事件在图上是 `conn:<conn_tuple>` 连接节点（`server/internal/correlate/engine.go:636-651`、:639-669）。
+- 横向移动关联只在同组资产间寻找（`server/internal/correlate/engine.go:531-569`；测试 `server/internal/correlate/suricata_integration_test.go:153-171`），东西向两端各一条告警可经横向关联并入同一 incident（`server/internal/correlate/suricata_integration_test.go:86-123`）；网络类事件在图上是 `conn:<conn_tuple>` 连接节点（`server/internal/correlate/engine.go:640-655`、:639-669）。
 
 ## 7. 幂等、去重、抑制与检测管线
 
