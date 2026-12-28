@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/event"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/sigma"
 	"openxdr/server/internal/testdb"
@@ -184,5 +185,67 @@ func TestConnectorCannotRushOrHoldOwnIncident(t *testing.T) {
 	f.run()
 	if f.incident(next).ID != f.incident(late).ID {
 		t.Fatal("只含连接器告警的事件应照常续期")
+	}
+}
+
+// 没认出主机时，不同访客打同一网站的同一条规则，隔多久都并进同一起未结案事件；换网站、规则、集成或组都另开
+func TestConnectorSiteRecurrence(t *testing.T) {
+	f := newConnectorFixture(t)
+	f.e.RecurSpan = 24 * time.Hour
+	i1, i2, g := uuid.New(), uuid.New(), uuid.New()
+	add := func(integration uuid.UUID, client, site, rule string, ago time.Duration) *ent.Alert {
+		al := f.add(integration, g, nil, client, rule, "", ago)
+		f.db.Event.Update().Where(event.IDEQ(*al.EventID)).
+			SetRaw(json.RawMessage(`{"metadata":{"correlation_scope":"` + client + `","site_scope":"` + site + `"}}`)).ExecX(f.ctx)
+		return al
+	}
+	// 同批
+	first := add(i1, "c1", "g|i1|a.test", "ext:a:decoy", 20*time.Hour)
+	second := add(i1, "c2", "g|i1|a.test", "ext:a:decoy", 18*time.Hour)
+	f.run()
+	inc := f.incident(first)
+	if f.incident(second).ID != inc.ID {
+		t.Fatal("同批里同一网站同一规则应并成一起")
+	}
+	f.db.Incident.UpdateOne(inc).SetCreatedAt(first.Ts).SetStatus("triaged").SetAiVerdict(json.RawMessage(`{"verdict":"suspicious"}`)).
+		ClearEvidenceAt().ExecX(f.ctx)
+	// 跨批查库，且同一规则不算新证据，不反复重研判
+	third := add(i1, "c3", "g|i1|a.test", "ext:a:decoy", 10*time.Hour)
+	f.run()
+	if got := f.incident(third); got.ID != inc.ID || got.EvidenceAt != nil {
+		t.Fatalf("应并回且不重研判：%+v", got)
+	}
+	for name, al := range map[string]*ent.Alert{
+		"别的网站": add(i1, "c4", "g|i1|b.test", "ext:a:decoy", 8*time.Hour),
+		"别的规则": add(i1, "c5", "g|i1|a.test", "ext:a:canary", 6*time.Hour),
+		"别的集成": add(i2, "c6", "g|i2|a.test", "ext:b:decoy", 4*time.Hour),
+		"别的组":  add(i1, "c7", "g2|i1|a.test", "ext:a:decoy", 3*time.Hour),
+		"没有网站": add(i1, "c8", "", "ext:a:decoy", 2*time.Hour),
+	} {
+		f.run()
+		if f.incident(al).ID == inc.ID {
+			t.Fatalf("%s不应并入", name)
+		}
+	}
+	// 高危不并进已判良性的，中危照并；结案后另开
+	f.db.Incident.UpdateOne(inc).SetAiVerdict(json.RawMessage(`{"verdict":"benign"}`)).ExecX(f.ctx)
+	high := add(i1, "c9", "g|i1|a.test", "ext:a:decoy", 90*time.Minute)
+	f.db.Alert.UpdateOne(high).SetSeverity(4).ExecX(f.ctx)
+	f.run()
+	if f.incident(high).ID == inc.ID {
+		t.Fatal("高危告警不应被已判良性的事件吸收")
+	}
+	f.db.Incident.Update().SetStatus("closed").ExecX(f.ctx)
+	after := add(i1, "c10", "g|i1|a.test", "ext:a:decoy", time.Hour)
+	f.run()
+	if got := f.incident(after).ID; got == inc.ID || got == f.incident(high).ID {
+		t.Fatal("已结案的不应再并入")
+	}
+	// 超过跨度另开
+	f.db.Incident.UpdateOne(f.incident(after)).SetCreatedAt(f.now.Add(-25 * time.Hour)).ExecX(f.ctx)
+	fresh := add(i1, "c11", "g|i1|a.test", "ext:a:decoy", time.Minute)
+	f.run()
+	if f.incident(fresh).ID == f.incident(after).ID {
+		t.Fatal("起始超过跨度的不应再并入")
 	}
 }

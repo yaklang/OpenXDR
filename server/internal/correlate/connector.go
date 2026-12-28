@@ -1,11 +1,13 @@
 package correlate
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
+	"openxdr/server/ent/incident"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/internal/connector"
 )
@@ -70,6 +72,12 @@ func connectorNode(evt *ent.Event) (typ, label string) {
 	}
 }
 
+// externalUnplaced 外部产品自己的检测、又没认出资产。这类规则不在规则库里，高危例外会把它兜底算高危，
+// 而它没有实体可比，按实体认就成了每来一条都是新证据
+func externalUnplaced(al *ent.Alert) bool {
+	return al.AssetID == nil && al.IntegrationID != nil && strings.HasPrefix(al.RuleID, connector.RulePrefix)
+}
+
 // externalTitle 外部产品自己的检测用它报来的标题；内置规则命中连接器事件的仍用规则标题
 func externalTitle(ruleID string) bool {
 	return strings.HasPrefix(ruleID, "suricata:") || strings.HasPrefix(ruleID, connector.RulePrefix) || strings.HasPrefix(ruleID, "av:")
@@ -77,3 +85,51 @@ func externalTitle(ruleID string) bool {
 
 // oneLine 外部文本压成一行：标题会进通知与研判上下文，换行能伪造出别的段落
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// siteScope 没认出资产的连接器告警打的是哪个网站，由平台入库时写进事件；认出了资产或没有网站名返回空串。
+// 公网扫描一个访客一两次，来源各不相同，按来源归并会让同一网站上的同一条规则每来一个访客就开一起事件，
+// 而这类事件没有主机可查，研判也说不出更多
+func siteScope(al *ent.Alert) string {
+	if al.AssetID != nil || al.IntegrationID == nil || al.Edges.Event == nil {
+		return ""
+	}
+	var raw struct {
+		Metadata struct {
+			Scope string `json:"site_scope"`
+		} `json:"metadata"`
+	}
+	_ = json.Unmarshal(al.Edges.Event.Raw, &raw)
+	return raw.Metadata.Scope
+}
+
+// findSiteRecurrence 同一集成、同一规则、同一网站的告警已在未结案 incident 里，且它起始不早于 RecurSpan 就并回去。
+// 来源可能是另一个人，所以高危告警不并进 AI 已判良性的 incident；网站名可伪造，乱写的只会各开各的，和不归并时一样
+func (e *Engine) findSiteRecurrence(ctx context.Context, al *ent.Alert, high bool) (*ent.Incident, error) {
+	scope := siteScope(al)
+	if e.RecurSpan <= 0 || scope == "" {
+		return nil, errNoRecurrence
+	}
+	prior, err := e.DB.Alert.Query().
+		Where(
+			alert.AssetIDIsNil(),
+			sameRule(al),
+			alert.HasIncidentWith(
+				incident.StatusIn("open", "triaged"),
+				incident.CreatedAtGTE(al.Ts.Add(-e.RecurSpan)),
+			),
+			eventText("'metadata'->>'site_scope'", scope),
+		).
+		Order(ent.Desc(alert.FieldTs)).
+		Limit(recurCandidates).
+		WithIncident().
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range prior {
+		if inc := p.Edges.Incident; !(high && benign(inc)) {
+			return inc, nil
+		}
+	}
+	return nil, errNoRecurrence
+}

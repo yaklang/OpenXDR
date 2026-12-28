@@ -68,6 +68,9 @@ func connectorHit(ctx context.Context, tx *sql.Tx, in Envelope) (Envelope, *inte
 	meta := raw["metadata"].(map[string]any)
 	meta["observer"], meta["group_id"] = o.IntegrationID, o.GroupID
 	meta["correlation_scope"] = o.GroupID.String() + "|" + o.IntegrationID.String() + "|" + key
+	if len(event.Sites) > 0 {
+		meta["site_scope"] = o.GroupID.String() + "|" + o.IntegrationID.String() + "|" + strings.Join(event.Sites, ",")
+	}
 	// 连接日志可在空闲超时后才发送，归属宽限与未来时钟偏差分开处理。
 	if o.Received.Sub(event.EndTime) <= 10*time.Minute {
 		role, named, err := attribute(ctx, tx, &e, event)

@@ -216,6 +216,12 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 			}
 		}
 
+		// 没认出资产的连接器告警按网站认复发，见 siteScope
+		site := ""
+		if scope := siteScope(al); scope != "" {
+			site = "site|" + originRule(al) + "|" + scope
+		}
+
 		// 高危不按粗键复发：粗键置空，批内缓存与库里回查都只认精确键
 		recurCoarse, recurCoarseKey := coarseEntity, coarse
 		if high {
@@ -251,6 +257,10 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 		} else if cached := cmp.Or(byEntity[entity], byEntity[recurCoarse]); cached != nil && al.Ts.Sub(cached.CreatedAt) <= e.RecurSpan {
 			inc = cached
 		} else if found, err := e.findRecurrence(ctx, al, key, recurCoarseKey); err == nil {
+			inc = found
+		} else if cached := byEntity[site]; cached != nil && al.Ts.Sub(cached.CreatedAt) <= e.RecurSpan && !(high && benign(cached)) {
+			inc = cached
+		} else if found, err := e.findSiteRecurrence(ctx, al, high); err == nil {
 			inc = found
 		} else if found, peer, err := e.findByLateral(ctx, al, byPeer); err == nil {
 			inc = found
@@ -315,7 +325,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 			pairKey += al.AssetID.String()
 		}
 		novel := func() bool {
-			if !crit(al.RuleID) {
+			if !crit(al.RuleID) || externalUnplaced(al) {
 				return al.AssetID == nil && al.IntegrationID == nil || !pairs[pairKey] && !e.pairIn(ctx, inc.ID, al)
 			}
 			return entity == "" || !seen[seenKey] && !e.seenIn(ctx, inc.ID, al, key)
@@ -324,6 +334,9 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 			evidence[inc.ID] = true
 		}
 		pairs[pairKey] = true
+		if site != "" && e.RecurSpan > 0 {
+			byEntity[site] = inc
+		}
 		if entity != "" {
 			seen[seenKey] = true
 			if e.RecurSpan > 0 {

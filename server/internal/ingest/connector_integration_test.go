@@ -26,7 +26,7 @@ func connectorRow(t *testing.T, o connector.Origin, class int, ts time.Time, ext
 }
 
 func connectorBody(class int, ts time.Time, extra string) string {
-	return fmt.Sprintf(`{"metadata":{"uid":"row","version":"1.10.0","product":{"name":"example"},"observer":"fake","group_id":"fake","asset_role":"fake"},"time":%d,"class_uid":%d,"category_uid":%d,"activity_id":1,"type_uid":%d,"severity_id":6,%s}`, ts.UnixMilli(), class, class/1000, class*100+1, extra)
+	return fmt.Sprintf(`{"metadata":{"uid":"row","version":"1.10.0","product":{"name":"example"},"observer":"fake","group_id":"fake","asset_role":"fake","site_scope":"fake"},"time":%d,"class_uid":%d,"category_uid":%d,"activity_id":1,"type_uid":%d,"severity_id":6,%s}`, ts.UnixMilli(), class, class/1000, class*100+1, extra)
 }
 
 func connectorRowFrom(t *testing.T, o connector.Origin, body string) Envelope {
@@ -347,6 +347,12 @@ func TestConnectorSitesAreNotFolded(t *testing.T) {
 	}
 	if n := client.Alert.Query().CountX(ctx); n != 2 {
 		t.Fatalf("应按网站分成两条告警，实际 %d", n)
+	}
+	// 归并范围由平台写：组、集成与规整后的网站名，报文里自带的不算
+	want := o.GroupID.String() + "|" + o.IntegrationID.String() + "|a.example.com"
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM events WHERE raw#>>'{metadata,site_scope}'=$1`, want).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("网站归并范围不对: %d %v", n, err)
 	}
 }
 

@@ -109,8 +109,8 @@
 ### 通用连接器事件
 
 - 入口 `POST /api/integration/v1/events`（`events:write`、恰好授权一个组），默认关闭，由 `CONNECTOR_INGEST_ENABLED` 开启（`server/internal/integration/events.go:169-256`）。先查连接器通道积压（超过 1000 条消息或近 60 秒无成功采样回 429 `backpressure`）。读完正文、解析前扣 `max(行数, ceil(字节数/2048))`，最多 512，无效批次也扣（`server/internal/integration/events.go:183-231`）。
-- 接入节点只解析、投影和发布；消费端 `prepareEvents` 按来源分发，连接器走 `connectorHit`（`server/internal/ingest/processor.go:203-222`、`server/internal/ingest/connector.go:56-103`）。
-- 迟到重传不依赖 `EVENT_ARCHIVE_DEDUP`：事件时间落在归档边界内时直接查归档定位，已归档的不再落库、不再产出告警。仅 `ErrLocatorIncomplete` 记日志和指标后放行，其他定位错误回滚重试（`server/internal/ingest/processor.go:204-213`、`server/internal/ingest/connector.go:139-150`）。
+- 接入节点只解析、投影和发布；消费端 `prepareEvents` 按来源分发，连接器走 `connectorHit`（`server/internal/ingest/processor.go:203-222`、`server/internal/ingest/connector.go:56-106`）。
+- 迟到重传不依赖 `EVENT_ARCHIVE_DEDUP`：事件时间落在归档边界内时直接查归档定位，已归档的不再落库、不再产出告警。仅 `ErrLocatorIncomplete` 记日志和指标后放行，其他定位错误回滚重试（`server/internal/ingest/processor.go:204-213`、`server/internal/ingest/connector.go:142-153`）。
 - 事件模型见 [事件模型](../01-overview/events.md#通用连接器事件200440014003)，对接方法见 [编写连接器](../07-platform/connector-guide.md)。
 
 ### Authentik 登录事件
@@ -261,14 +261,14 @@
 ```
 
 - 状态语义见 `server/ent/schema/incident.go:15-17`：`open` 无可用结论（新建、分析师重开）→ `triaged`；`closed` / `authorized` / `false_positive` 为终态。
-- 关联引擎新建 incident 时默认 `open`（`server/internal/correlate/engine.go:261-264`）；窗口只并入未结案的 `open`/`triaged` incident（`server/internal/correlate/window.go:117`）。
+- 关联引擎新建 incident 时默认 `open`（`server/internal/correlate/engine.go:271-274`）；窗口只并入未结案的 `open`/`triaged` incident（`server/internal/correlate/window.go:117`）。
 - `resolution_source` 取值：空=人工填写；`ai_verdict`=采纳 AI 研判理由；`ai_proposal`=原样采纳 AI 结案建议；自动复核结案记 `ai_review`（`server/ent/schema/incident.go:37-39`、`server/internal/closurereview/review.go:874-886`）；另有 `suppression`（`server/internal/suppressclose/close.go:35`）、`attempt_verified`（`server/internal/attemptoutcome/rules.go:25`）、`asset_retired`（`server/internal/assetretire/retire.go:47`）、`external_integration`（`server/internal/integration/tickets.go:275`）、`ops_session`（`server/internal/closurereview/ops.go:36`）。
 - `closed` 且 `resolution_source=ai_review` 的已遏制结案，出现新证据时可由 `contained_evidence` 重开为 `open` 并清空结案字段（`server/internal/closurereview/contained_evidence.go:266-283`）；`closed` 且 `resolution_source=attempt_verified` 的认证未得手结案，出现同源新告警时由 `attemptoutcome` 重开为 `open` 并记 `evidence_at`/`urgent_at`（`server/internal/attemptoutcome/closer.go:941-983`）。
 
 ### 重研判与 urgent
 
 - 统一口径在 `server/internal/review/retriage.go`：`Retriage()` 谓词为 `status=triaged` 且 `evidence_at > triaged_at`；`Urgent()` 为 `status=triaged` 且 `urgent_at > triaged_at`（`server/internal/review/retriage.go:28-44`）。
-- 关联引擎对升级类证据（级别高于 incident 已有最高级别，或该 incident 首次出现的高危例外规则）记 `urgent_at`；普通新证据只记 `evidence_at`（`server/internal/correlate/engine.go:276-324`）。
+- 关联引擎对升级类证据（级别高于 incident 已有最高级别，或该 incident 首次出现的高危例外规则）记 `urgent_at`；普通新证据只记 `evidence_at`（`server/internal/correlate/engine.go:286-334`）。
 - 研判队列：`urgent` 不等冷却、排最前；普通 `Retriage` 需距上次研判满 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 30 分钟）；至少留 `retriageSlots=1` 个名额给重研判；只含连接器告警的事件另占至多 1 个名额，受 `CONNECTOR_TRIAGE_PER_HOUR` 限额（`server/internal/triage/engine.go:180-182`、`server/internal/triage/engine.go:238-296`）。详见 [AI 研判](triage.md)。
 
 ### ManualLock 与人工接管
