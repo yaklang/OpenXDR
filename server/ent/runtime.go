@@ -52,6 +52,7 @@ import (
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
+	"openxdr/server/ent/neighbor"
 	"openxdr/server/ent/processbaseline"
 	"openxdr/server/ent/question"
 	"openxdr/server/ent/report"
@@ -325,7 +326,7 @@ func init() {
 	// asset.DefaultLastSeen holds the default value on creation for the last_seen field.
 	asset.DefaultLastSeen = assetDescLastSeen.Default.(func() time.Time)
 	// assetDescLocation is the schema descriptor for location field.
-	assetDescLocation := assetFields[48].Descriptor()
+	assetDescLocation := assetFields[49].Descriptor()
 	// asset.LocationValidator is a validator for the "location" field. It is called by the builders before save.
 	asset.LocationValidator = assetDescLocation.Validators[0].(func(string) error)
 	// assetDescID is the schema descriptor for id field.
@@ -1186,6 +1187,12 @@ func init() {
 	memoryDescID := memoryFields[0].Descriptor()
 	// memory.DefaultID holds the default value on creation for the id field.
 	memory.DefaultID = memoryDescID.Default.(func() uuid.UUID)
+	neighborFields := schema.Neighbor{}.Fields()
+	_ = neighborFields
+	// neighborDescID is the schema descriptor for id field.
+	neighborDescID := neighborFields[0].Descriptor()
+	// neighbor.DefaultID holds the default value on creation for the id field.
+	neighbor.DefaultID = neighborDescID.Default.(func() uuid.UUID)
 	processbaselineFields := schema.ProcessBaseline{}.Fields()
 	_ = processbaselineFields
 	// processbaselineDescID is the schema descriptor for id field.

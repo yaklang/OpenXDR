@@ -2224,6 +2224,13 @@ export type ExposureLevel = 'internet' | 'dmz' | 'internal'
 export interface ZoneRef { id?: string; name: string; kind: ZoneKind; source: 'manual' | 'cidr' | 'cloud' | 'auto' }
 export interface ZoneRow { id: string; group_id: string; name: string; kind: ZoneKind; cidrs?: string[] }
 
+// 未纳管地址背后的设备：asset 与某台纳管主机同一块网卡，guest 虚拟机或 LXC，virtual VRRP 虚拟地址，container 容器网段
+export interface NetDevice {
+  kind?: 'asset' | 'guest' | 'virtual' | 'container'
+  name?: string; host?: string; runtime?: 'qemu' | 'lxc'; uid?: string; mac?: string; vendor?: string
+  // 同一地址同时有几个 MAC 应答，说不清是哪台
+  conflict?: string[]
+}
 export interface MapNode {
   id: string
   kind: 'asset' | 'discovered' | 'managed' | 'internet'
@@ -2236,6 +2243,7 @@ export interface MapNode {
   online?: boolean
   listening?: number
   ports?: string[]
+  device?: NetDevice
   // 资产所在的组：全部组视图里点开详情按资产自己的组取
   groupId?: string
 }
@@ -2268,11 +2276,15 @@ export interface ExposedService {
 }
 // 服务说明：端口表认不出时靠它命名；来源优先级 human > investigation > ai
 export interface ServiceNote { name: string; note?: string; risk?: 'high' | 'medium' | 'low'; source: 'ai' | 'investigation' | 'human'; by?: string; at: string }
-export interface SurfacePeer { id: string; label: string; kind: 'asset' | 'discovered' | 'managed' | 'internet'; zone: ZoneRef }
+export interface SurfacePeer { id: string; label: string; kind: 'asset' | 'discovered' | 'managed' | 'internet'; zone: ZoneRef; device?: NetDevice }
 export interface SurfacePath { from: string; assetId: string; service: string; count: number }
-export interface BlindSpot { ip: string; zone: ZoneRef; ports: string[]; accessed: string[]; seenBy: string[]; count: number; lastSeen: string }
+export interface BlindSpot {
+  ip: string; zone: ZoneRef; ports: string[]; accessed: string[]; seenBy: string[]; count: number; lastSeen: string; device?: NetDevice
+  // false 多半是扫描扫过的空地址
+  confirmed?: boolean
+}
 export interface AttackSurface {
-  summary: { internet: number; dmz: number; internal: number; high: number; blind: number; noInventory: string[] }
+  summary: { internet: number; dmz: number; internal: number; high: number; blind: number; unconfirmed?: number; noInventory: string[] }
   exposures: ExposedService[]
   blind: BlindSpot[]
   peers: SurfacePeer[]

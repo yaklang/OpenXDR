@@ -12,6 +12,7 @@
 
 ### 新增
 
+- **能认出未纳管的内网地址是哪台设备**。Linux agent 上报本机网卡、邻居表和 Proxmox 虚拟机清单，平台按 MAC 对出虚拟机名称、所在宿主机或网卡厂商，显示在资产图谱、攻击面和 AI 研判里；证据冲突时写无法确定。不扫描，也不影响归属、关联与处置。扫描扫过的空地址和容器网段地址不再算进攻击面的未纳管数量，可用开关显示。需要先升级服务端再升级 agent。
 - **从事件回查流量**。组内分析师可在连接器告警上查询附近的会话和协议记录。全局管理员按资产组配置 HTTPS 流量源，运行参数 `TRAFFIC_LOOKUP_ENABLED` 默认关闭。新增 `connection_info.community_uid`，保留 `uid` 原义。详见[流量回查](documentation/07-platform/integrations.md#12-从事件回查流量)。
 - **研判 AI 能回查流量**。`TRAFFIC_LOOKUP_ENABLED` 打开后，主研判遇到含可回查告警的事件时多一个工具 `query_traffic`，每个模型会话最多 6 次，地址与时间窗由平台按告警定。查到的会话与协议短字段进证据台账，可被结论引用、供对抗复核核对；没查到、没查完和查询失败分开写明。看过流量内容的结论不自动结案，处置只提建议。其他事件与开关关闭时不变。详见[流量回查](documentation/03-detection/triage.md#52-流量回查query_traffic)。告警清单带上 Community ID，AI 先按触发告警的那条连接查，繁忙主机上不再被无关流量挤掉。
 - **可以在 WAF 上封锁攻击来源**。主机前面有对接的 WAF 时，研判为恶意的公网来源会提出封锁，组管理员也可以在事件页手动提出；每次都要批准，从不自动执行，默认封 4 小时、到期自行解封，可提前解除。`EXECUTOR_RESPONSE_ENABLED` 默认关闭，还需要 `RESPONSE_ENABLED` 与指令签名私钥；集群要全部节点升级后再打开。详见[外部执行器](documentation/07-platform/integrations.md#14-外部执行器取封锁任务)。

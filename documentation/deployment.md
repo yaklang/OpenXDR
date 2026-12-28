@@ -375,7 +375,7 @@ server 全部通过环境变量配置，均有默认值；通知、AI 模型、�
 | `OPENXDR_SERVER` | `http://127.0.0.1:8081` | agent/sensor 连接 server | `agent/src/main.rs:76`、`sensor/src/main.rs:107` |
 | `OPENXDR_CA` / `OPENXDR_CERT` / `OPENXDR_KEY` | 空 | mTLS 三件套，须同时配置 | `agent/src/tls.rs:16-32`、`sensor/src/tls.rs:16-18` |
 | `OPENXDR_STATE_DIR` / `OPENXDR_SPOOL_MAX_BYTES` | `/var/lib/openxdr/agent`（Windows `%ProgramData%\OpenXDR\state`）/ 256 MiB | agent 状态目录与 spool 上限 | `agent/src/delivery.rs:32-62` |
-| `OPENXDR_COMMAND_ID` | 由平台指令注入 | agent 给指令拉起的进程树打标 | `agent/src/collector/mod.rs:113` |
+| `OPENXDR_COMMAND_ID` | 由平台指令注入 | agent 给指令拉起的进程树打标 | `agent/src/collector/mod.rs:115` |
 | `SENSOR_IFACE` / `SENSOR_WORKERS` / `SENSOR_BACKEND` | `eth0`（Windows `all`）/ CPU 数夹 1–8 / `afpacket`（Windows `pktmon`） | 探针网卡、并行度、后端 | `sensor/src/main.rs:40-65`、`sensor/src/main.rs:106-126` |
 | `SENSOR_GRPC_COMPRESSION` | 空（关闭），仅认 `gzip` | 探针上行压缩 | `sensor/src/report.rs:17-22` |
 | `SANDBOXD_ADDR` / `SANDBOXD_KEY` / `SANDBOXD_TLS_CERT` / `SANDBOXD_TLS_KEY` | `:8090` / 必填 ≥32 字符 / 空 / 空 | 沙箱守护进程监听、共享密钥、TLS（证书与私钥同配） | `server/cmd/sandboxd/main.go:41-59` |

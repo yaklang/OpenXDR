@@ -15,6 +15,7 @@ import (
 	"openxdr/server/ent/event"
 	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/connector"
+	"openxdr/server/internal/devices"
 	"openxdr/server/internal/graphqueue"
 	"openxdr/server/internal/triage"
 )
@@ -79,6 +80,9 @@ func (e *Engine) Run(ctx context.Context) {
 			e.lastPrune = time.Now()
 			if _, err := e.deleteLinks(ctx, `DELETE FROM asset_links WHERE last_seen < $1`, time.Now().Add(-linkTTL)); err != nil {
 				slog.Error("清理过期依赖边失败", "err", err)
+			}
+			if _, err := e.SQL.ExecContext(ctx, `DELETE FROM neighbors WHERE last_seen < $1`, time.Now().Add(-devices.TTL)); err != nil {
+				slog.Error("清理过期邻居失败", "err", err)
 			}
 		}
 		if e.AIEnabled(ctx) {
@@ -201,7 +205,20 @@ func (e *Engine) batch(ctx context.Context) (int, error) {
 		// 本机容器清单；旧 agent 不报这个键时为 nil，库里原有的保留
 		containers json.RawMessage
 	}
+	type timed struct {
+		ts  time.Time
+		raw json.RawMessage
+	}
 	inventories := map[uuid.UUID]snapshot{}
+	// 本机网卡与虚拟机取本批最新的一份；旧 agent 不报这个键，库里原有的保留
+	networks := map[uuid.UUID]timed{}
+	// 邻居每一份都算：同一地址先后是两台设备，正是冲突的证据
+	type seenKey struct {
+		asset uuid.UUID
+		devices.Neighbor
+	}
+	neighbors := map[seenKey]*[2]time.Time{}
+	now := time.Now()
 	type softwareSnap struct {
 		ts time.Time
 		sw *Software
@@ -221,6 +238,28 @@ func (e *Engine) batch(ctx context.Context) (int, error) {
 				l, c, os := inventory(ev.Raw)
 				if previous, ok := inventories[*ev.AssetID]; !ok || ev.Ts.After(previous.ts) {
 					inventories[*ev.AssetID] = snapshot{ev.Ts, l, c, os, hostedContainers(ev.Raw)}
+				}
+				network, list := devices.Parse(ev.Raw)
+				if network != nil && !ev.Ts.Before(networks[*ev.AssetID].ts) {
+					networks[*ev.AssetID] = timed{ev.Ts, network}
+				}
+				// 主机时钟快了也不能把看到的时间记到将来，那会压过别的主机的说法
+				at := ev.Ts
+				if at.After(now) {
+					at = now
+				}
+				for _, n := range list {
+					span := neighbors[seenKey{*ev.AssetID, n}]
+					if span == nil {
+						neighbors[seenKey{*ev.AssetID, n}] = &[2]time.Time{at, at}
+						continue
+					}
+					if at.Before(span[0]) {
+						span[0] = at
+					}
+					if at.After(span[1]) {
+						span[1] = at
+					}
 				}
 			}
 			continue
@@ -275,9 +314,21 @@ WHERE id=$1 AND (software_at IS NULL OR software_at < $3)`, id, string(sw), s.ts
 		if s.containers != nil {
 			containers = string(s.containers)
 		}
+		var network any
+		if n := networks[id].raw; n != nil {
+			network = string(n)
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE assets SET listening=$2::jsonb, cloud=$3::jsonb, inventory_at=$4,
-os_display=COALESCE(NULLIF($5::text, ''), os_display), containers=COALESCE($6::jsonb, containers)
-WHERE id=$1 AND (inventory_at IS NULL OR inventory_at < $4)`, id, string(listening), cloud, s.ts, s.os, containers); err != nil {
+os_display=COALESCE(NULLIF($5::text, ''), os_display), containers=COALESCE($6::jsonb, containers), network=COALESCE($7::jsonb, network)
+WHERE id=$1 AND (inventory_at IS NULL OR inventory_at < $4)`, id, string(listening), cloud, s.ts, s.os, containers, network); err != nil {
+			return 0, err
+		}
+	}
+	for k, span := range neighbors {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO neighbors (id, asset_id, ip, mac, first_seen, last_seen)
+VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (asset_id, ip, mac) DO UPDATE SET
+  first_seen=LEAST(neighbors.first_seen, EXCLUDED.first_seen), last_seen=GREATEST(neighbors.last_seen, EXCLUDED.last_seen)`,
+			uuid.Must(uuid.NewV7()), k.asset, k.IP, k.MAC, span[0], span[1]); err != nil {
 			return 0, err
 		}
 	}

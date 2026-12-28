@@ -14,6 +14,7 @@
 | 云环境 | agent 设备清单，5001 的 `device.cloud` | 启动时探测 AWS / Azure / GCP / 阿里云 / 腾讯云元数据服务（`agent/src/collector/cloud.rs:40`）；拿不准就不报 |
 | 系统显示名 | 5001 的 `device.os` | 发行版+版本，物化到 `assets.os_display`，覆盖文档导入时声明的值；`assets.os` 仍只存 `linux` / `windows` |
 | 本机容器与地址 | 5001 的 `device.containers` | 每台上限 256 个（`server/internal/assetmap/inventory.go:190`、`server/internal/assetmap/inventory.go:193`）；旧 agent 不带该键时保留库里原值 |
+| 网卡、邻居表与 Proxmox 虚拟机 | 5001 的 `device.network`（仅 Linux） | 只读本机已有的数据，不发探测包（`agent/src/collector/neighbors.rs`）；网卡与虚拟机物化到 `assets.network`，邻居写 `neighbors` 表，用来认出未纳管地址，见 [未纳管地址是哪台设备](#34-未纳管地址是哪台设备) |
 | 软件清单 | agent 5020 | 物化到 `assets.software` / `software_at`，供漏洞匹配；解析见 `server/internal/assetmap/inventory.go:33` |
 | 依赖边 | 网络事件 4001 | agent 出站连接与 sensor 会话，归一化成 `asset_links` 行 |
 | 见过的程序 | UEBA 基线 `process_baselines` | 只作为 AI 标注的参考事实（`server/internal/assetmap/annotate.go:203`） |
@@ -32,9 +33,9 @@ assetmap.Engine(leader, 1m) ◀────────────────�
   ├─ lockGraphBatch：advisory xact 锁（暂停维护/重建）
   ├─ queue 模式：queuedEvents（FOR UPDATE SKIP LOCKED）
   │  legacy 模式：(ts,id) 游标查询 events
-  ├─ 物化：asset_links upsert、assets.inventory/software 更新
+  ├─ 物化：asset_links / neighbors upsert、assets.inventory/network/software 更新
   ├─ 游标 (ts,id) 水位推进（仅严格前进）+ graphqueue.Ack
-  ├─ 每小时：清理 last_seen 早于 30 天的边
+  ├─ 每小时：清理 last_seen 早于 30 天的边与邻居
   └─ AI 已配置：annotateDue → FactsOf → 模型 → 写 assets（行锁 + 锁定字段）
 ipinfo.Enricher(leader, 1m)
   ├─ candidates：最近一周告警对端 → 最近一周外联按连接量
@@ -55,7 +56,7 @@ ipinfo.Enricher(leader, 1m)
 - 系统显示名清洗截断 128 字符；旧 agent 不带该键返回空串。
 - 本机容器 `hostedContainers`（`server/internal/assetmap/inventory.go:193`）要求 `uid` 非空且不超过 64，每个容器最多 16 个非回环地址，总上限 256。
 
-物化写入在 `Engine.batch`（`server/internal/assetmap/engine.go:143`）内完成，同一批取每台资产最新的 5001/5020 快照，并且只接受比已物化更新的快照（`inventory_at IS NULL OR inventory_at < $4`、`software_at` 同理），乱序到达的旧快照不回滚状态。`os_display` 用 `COALESCE(NULLIF($5,''), os_display)` 只在新事件带值时覆盖；`containers` 用 `COALESCE($6::jsonb, containers)`，旧 agent 不带该键时保留原值。软件清单 `software`（`server/internal/assetmap/inventory.go:33`）只接受 `dpkg` / `rpm`，包数 1–20000，每项必须 4 列；RPM 允许源码包两列为空，但不允许只缺一列。
+物化写入在 `Engine.batch`（`server/internal/assetmap/engine.go:147`）内完成，同一批取每台资产最新的 5001/5020 快照，并且只接受比已物化更新的快照（`inventory_at IS NULL OR inventory_at < $4`、`software_at` 同理），乱序到达的旧快照不回滚状态。`os_display` 用 `COALESCE(NULLIF($5,''), os_display)` 只在新事件带值时覆盖；`containers` 用 `COALESCE($6::jsonb, containers)`，旧 agent 不带该键时保留原值。软件清单 `software`（`server/internal/assetmap/inventory.go:33`）只接受 `dpkg` / `rpm`，包数 1–20000，每项必须 4 列；RPM 允许源码包两列为空，但不允许只缺一列。
 
 ### 3.2 依赖边归一化
 
@@ -66,19 +67,36 @@ ipinfo.Enricher(leader, 1m)
 3. 出站源地址缺省或为未指定地址时，由 `sourceOf`（`server/internal/assetmap/links.go:80`）取资产登记的与目的同族地址，私网优先；没有可用地址就不记。
 4. `dependency`（`server/internal/assetmap/links.go:110`）剔除回环、组播、链路本地、未指定、自连、云厂商实例元数据服务（`100.100.100.200`、`fd00:ec2::254`，见 `server/internal/assetmap/links.go:102`；`169.254.169.254`、`169.254.0.23` 已按链路本地剔除），以及源地址不是本机登记地址且与目的同处私网段的连接（宿主机内 docker 网桥等容器间通信）。私网同网段按 IPv4 /16、IPv6 /64 判断。
 5. 连接器事件的任一端是别的组的资产地址时不建边：连接器只对自己的授权组负责（`foreign`，`server/internal/assetmap/links.go:152-155`、`server/internal/assetmap/links.go:172-178`）。
-6. 旧版 agent 出站事件只有 `process_guid` 没有进程名时，`processNamesFrom`（`server/internal/assetmap/engine.go:351`）回查同一进程的 1007 启动事件补名字。
+6. 旧版 agent 出站事件只有 `process_guid` 没有进程名时，`processNamesFrom`（`server/internal/assetmap/engine.go:402`）回查同一进程的 1007 启动事件补名字。
 
-`asset_links` 以（`src_ip`, `dst_ip`, `dst_port`, `proto`, `process`）为唯一键（`server/internal/assetmap/engine.go:119` 的 `upsertLink`）：计数相加，`first_seen` 取最小、`last_seen` 取最大，`src_asset_id` 用 `COALESCE` 保留已有归属；`external` 标明这条边只由第三方连接器的流量得出，第一方也看到同一条连接后变为 `false`。对端是哪台资产在**读取时**按 IP 解析，发现的机器后来纳管后图谱自动连上。引擎启动时 `dropNonDependencies`（`server/internal/assetmap/engine.go:392`）删掉源地址为 `0.0.0.0` / `::` 或目的为实例元数据地址的旧边；每满一小时清理 `last_seen` 早于 30 天的边（`linkTTL`，`server/internal/assetmap/engine.go:28`）。
+`asset_links` 以（`src_ip`, `dst_ip`, `dst_port`, `proto`, `process`）为唯一键（`server/internal/assetmap/engine.go:123` 的 `upsertLink`）：计数相加，`first_seen` 取最小、`last_seen` 取最大，`src_asset_id` 用 `COALESCE` 保留已有归属；`external` 标明这条边只由第三方连接器的流量得出，第一方也看到同一条连接后变为 `false`。对端是哪台资产在**读取时**按 IP 解析，发现的机器后来纳管后图谱自动连上。引擎启动时 `dropNonDependencies`（`server/internal/assetmap/engine.go:443`）删掉源地址为 `0.0.0.0` / `::` 或目的为实例元数据地址的旧边；每满一小时清理 `last_seen` 早于 30 天的边（`linkTTL`，`server/internal/assetmap/engine.go:29`）。
 
-游标是 `(ts,id)` 元组：`batchWatermark`（`server/internal/assetmap/engine.go:317`）只在本批最大 `(ts,id)` 严格大于当前游标时推进，空批次不推进；旧格式裸时间游标按 `(ts, uuid.Max)` 读入（`server/internal/assetmap/engine.go:98`）。依赖边/清单更新、游标 upsert 与待办删除在同一事务提交，整批失败全部回滚。冷归档切换闸门把 `settings[assetmap.cursor]` 当作物化进度证明，空区间不推进会按「未追平」保守拒绝（`server/internal/eventarchive/guard.go:267`、`server/internal/eventarchive/guard.go:329`）。
+游标是 `(ts,id)` 元组：`batchWatermark`（`server/internal/assetmap/engine.go:368`）只在本批最大 `(ts,id)` 严格大于当前游标时推进，空批次不推进；旧格式裸时间游标按 `(ts, uuid.Max)` 读入（`server/internal/assetmap/engine.go:102`）。依赖边/清单更新、游标 upsert 与待办删除在同一事务提交，整批失败全部回滚。冷归档切换闸门把 `settings[assetmap.cursor]` 当作物化进度证明，空区间不推进会按「未追平」保守拒绝（`server/internal/eventarchive/guard.go:267`、`server/internal/eventarchive/guard.go:329`）。
 
 ### 3.3 容器地址归属
 
-`hostedAddrs`（`server/internal/assetmap/view.go:91`）把纳管主机上容器（或别的网络命名空间）的地址归到那台主机，避免图谱上多出「未纳管主机」：
+`hostedAddrs`（`server/internal/assetmap/view.go:115`）把纳管主机上容器（或别的网络命名空间）的地址归到那台主机，避免图谱上多出「未纳管主机」：
 
 - 优先采用 agent 清单 `device.containers` 上报的地址（只被动接收连接的容器也认得出）；
 - 其次从 `asset_links` 推断：`src_asset_id` 对应主机、源地址是私网、又不是任何资产登记地址的，归到该主机；
 - 同一地址出现在多台主机上（各自的 `docker0` 都是 `172.17.0.0/16`）无法判断归属时，两边都删除并记为歧义。
+
+### 3.4 未纳管地址是哪台设备
+
+`server/internal/devices` 用 MAC 把未纳管的内网地址对到一台设备，图谱、攻击面与研判上下文共用。数据全部来自 agent 已有的清单，不扫描。**结果只供展示与研判参考**：不建资产，不参与归属、关联与处置；清单里的 `device.network` 在规则与情报匹配前就拿掉（`server/internal/ingest/processor.go:306`），邻居表里有个恶意地址不等于主机连过它。
+
+写入时每份清单的邻居都算，按（资产, 地址, MAC）合并首次与最近时间（`server/internal/assetmap/engine.go:328`），主机时钟超前的按平台当前时间记；30 天没再看到的每小时清理。读取时按组判断（`At`，`server/internal/devices/devices.go:263`），依次为：
+
+| 情况 | 结论 |
+|---|---|
+| 同一地址在 7 小时内有几个 MAC 应答 | 地址冲突、代答或欺骗，标「无法确定」，不给名称 |
+| `00:00:5e:00:01:*` | VRRP 虚拟地址 |
+| MAC 是某台纳管主机的网卡 | 那台纳管主机 |
+| MAC 是某台 Proxmox 虚拟机或 LXC 容器的网卡 | 虚拟机名称、编号与宿主机 |
+| MAC 出现在几台机器上（克隆），或应答了 8 个以上的地址 | 不给名称，只给网卡厂商 |
+| 没有邻居记录，但在本组主机的容器网段里、又不在局域网段里 | 容器网段地址 |
+
+厂商取自随程序内置的 IEEE 前缀表（`server/internal/devices/oui.go`），随机 MAC 查不到。不同组的内网常是两个地方的同一段地址，所以不跨组合并；「全部组」视图只问和这个地址有往来的组，几个组各有说法时不给设备（`server/internal/assetmap/view.go:188`）。
 
 ## 4. 区域、暴露级别与攻击面
 
@@ -97,14 +115,14 @@ ipinfo.Enricher(leader, 1m)
 
 ### 4.2 攻击面与风险分
 
-`Group.Surface`（`server/internal/assetmap/surface.go:95`）把每台资产的每个（协议, 端口）算作一条暴露面：回环监听跳过，绑在 `0.0.0.0` 与 `::` 的双栈监听合成一条，`addrs` 并列；绑在具体公网地址上的服务直接升为 `internet`。`ExposedService`（`server/internal/assetmap/surface.go:16`）带进程、所属包、重要程度、观测访问来源与 `fromPublic` 标记。
+`Group.Surface`（`server/internal/assetmap/surface.go:103`）把每台资产的每个（协议, 端口）算作一条暴露面：回环监听跳过，绑在 `0.0.0.0` 与 `::` 的双栈监听合成一条，`addrs` 并列；绑在具体公网地址上的服务直接升为 `internet`。`ExposedService`（`server/internal/assetmap/surface.go:17`）带进程、所属包、重要程度、观测访问来源与 `fromPublic` 标记。
 
-风险分 `Score`（`server/internal/assetmap/surface.go:86`）= 暴露级别权重 × 端口风险权重 × 重要程度（未标注按 3）：
+风险分 `Score`（`server/internal/assetmap/surface.go:94`）= 暴露级别权重 × 端口风险权重 × 重要程度（未标注按 3）：
 
 | 因子 | 取值 |
 |---|---|
-| 暴露级别 | `internet` 20 / `dmz` 6 / `internal` 2（`server/internal/assetmap/surface.go:82`） |
-| 端口风险 | `high` 3 / `medium` 2 / `low` 1（`server/internal/assetmap/surface.go:83`） |
+| 暴露级别 | `internet` 20 / `dmz` 6 / `internal` 2（`server/internal/assetmap/surface.go:90`） |
+| 端口风险 | `high` 3 / `medium` 2 / `low` 1（`server/internal/assetmap/surface.go:91`） |
 | 重要程度 | AI 标注或人工指定的 1–5，未标注按 3 |
 
 端口表 `services`（`server/internal/assetmap/ports.go:13`）把常见端口映射为名称、类别与风险档：`high` 覆盖 FTP、Telnet、MS-RPC、NetBIOS、SNMP、SMB、rsync、NFS、Docker API、etcd、SQL Server、Oracle、MySQL、RDP、PostgreSQL、VNC、WinRM、Redis、Kubernetes API、Proxmox VE、Elasticsearch、kubelet、Memcached、MongoDB 等；`medium` 覆盖 SSH、DNS、LDAP/LDAPS、Grafana、Kibana、NATS、HTTP-alt、HTTPS-alt、Prometheus、Docker API (TLS) 等；其余 `low`。未登记端口返回空名、`other`、`low`（`server/internal/assetmap/ports.go:60`），不夸大。
@@ -113,12 +131,12 @@ ipinfo.Enricher(leader, 1m)
 
 - **访问来源**：按地址列出并排序，最多 10 个（`Peers`）；`PeerCount` 为去重后的来源数；来源里出现 `internet` 节点时 `FromPublic=true`，这是实际被外部访问的证据而非推测。通配地址上的服务，资产任一登记地址收到的连接都算它的来源。
 - **汇总**：`Summary.Internet / DMZ / Internal` 按暴露级别计数；`High` 统计风险 `high` 且非 `internal` 的暴露面；`Blind` 为盲区数量；`NoInventory` 列出 `inventory_at` 为空（旧版 agent 或刚接入）的资产主机名。
-- **盲区 `Blind`**（`server/internal/assetmap/surface.go:56`）：与本组资产有往来、未纳管的内网地址，分 `Ports`（本组连过它的端口）与 `Accessed`（它访问过的本组服务）两个方向；公网、别组已纳管资产不算盲区；别组资产只露 IP、不露主机名。
-- **图上的访问方**（`server/internal/assetmap/surface.go:39`）：`asset` 本组资产、`discovered` 未纳管地址、`managed` 别组资产、`internet` 公网；`SurfacePath` 按（来源、资产、服务）聚合连接数。
+- **盲区 `Blind`**（`server/internal/assetmap/surface.go:59`）：与本组资产有往来、未纳管的内网地址，分 `Ports`（本组连过它的端口）与 `Accessed`（它访问过的本组服务）两个方向；公网、别组已纳管资产不算盲区；别组资产只露 IP、不露主机名。带上认出来的设备。`Confirmed` 表示那里确实有一台设备（`server/internal/assetmap/view.go:205`）：在有往来的组的邻居表里、主动连过主机，或同一个服务被连过至少 4 次（`minContacts`，`server/internal/assetmap/view.go:36`，次数只是推断，反复连一台已下线的机器也会算进来）。其余多半是扫描扫过的空地址，与容器网段地址一样计入 `Summary.Unconfirmed`、不计入 `Blind`，页面默认收起，可用开关显示。
+- **图上的访问方**（`server/internal/assetmap/surface.go:40`）：`asset` 本组资产、`discovered` 未纳管地址、`managed` 别组资产、`internet` 公网；`SurfacePath` 按（来源、资产、服务）聚合连接数。
 
 ### 4.3 资产图谱视图
 
-`Group.Graph`（`server/internal/assetmap/view.go:206`）生成前端图：节点类型为 `asset` / `discovered` / `managed` / `internet`；同一对节点的连接合并为一条边，端口与进程去重，计数相加、`last_seen` 取最大。未纳管与别组节点按连接量保留前 300 个（`maxDiscovered`，`server/internal/assetmap/view.go:203`）。连公网的边附带 `Targets`：按地址列出连接量最多的 20 个公网目的（`maxTargets`，`server/internal/assetmap/view.go:304`），带背景信息与 AI 推断的用途/调查结论（`WithNotes`，`server/internal/assetmap/ipinfo.go:528`）。边上的 `Note` 先取发起方 `relation_notes`，再取反方向（`server/internal/assetmap/view.go:321`）。`LoadGroup`（`server/internal/assetmap/view.go:32`）只取最近 30 天内出现、且源资产/源 IP/目的 IP 触及本组资产的边；`LoadAll`（`server/internal/assetmap/view.go:38`）只给全局管理员，把全平台当一个组，跨组连接连成主机到主机。
+`Group.Graph`（`server/internal/assetmap/view.go:296`）生成前端图：节点类型为 `asset` / `discovered` / `managed` / `internet`；同一对节点的连接合并为一条边，端口与进程去重，计数相加、`last_seen` 取最大。未确认有设备的未纳管地址不画；其余未纳管与别组节点按连接量保留前 300 个（`maxDiscovered`，`server/internal/assetmap/view.go:293`）。连公网的边附带 `Targets`：按地址列出连接量最多的 20 个公网目的（`maxTargets`，`server/internal/assetmap/view.go:402`），带背景信息与 AI 推断的用途/调查结论（`WithNotes`，`server/internal/assetmap/ipinfo.go:528`）。边上的 `Note` 先取发起方 `relation_notes`，再取反方向（`server/internal/assetmap/view.go:419`）。`LoadGroup`（`server/internal/assetmap/view.go:46`）只取最近 30 天内出现、且源资产/源 IP/目的 IP 触及本组资产的边；`LoadAll`（`server/internal/assetmap/view.go:52`）只给全局管理员，把全平台当一个组，跨组连接连成主机到主机。
 
 ## 5. AI 标注
 
@@ -131,7 +149,7 @@ ipinfo.Enricher(leader, 1m)
 `annotateDue`（`server/internal/assetmap/annotate.go:112`）每轮最多标 3 台（`annotatePerRound`，`server/internal/assetmap/annotate.go:31`），已退役（`retired_at` 非空）的资产不再标注：
 
 - 人工点了「重新标注」的（`annotate_requested_at` 非空）优先；
-- 从未标过的新资产，等 `inventory_at` 到了或接入超过 10 分钟（`checkEvery`，`server/internal/assetmap/engine.go:30`）才开始，避免只凭主机名猜；
+- 从未标过的新资产，等 `inventory_at` 到了或接入超过 10 分钟（`checkEvery`，`server/internal/assetmap/engine.go:31`）才开始，避免只凭主机名猜；
 - 每 10 分钟做一次全量指纹核对（`checkEvery`）；指纹变化且距上次标注超过 1 小时（`annotateDebounce`，`server/internal/assetmap/annotate.go:33`）才重标；
 - 达到 `Refresh` 周期强制重标，`ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时（`server/main.go:928`），为 0 表示只在事实变化或人工要求时标注；
 - 标注失败的资产隔一个 10 分钟周期再试，失败时刻只记在单活进程内存里；人工请求失败后清掉 `annotate_requested_at`。
@@ -167,9 +185,9 @@ UPDATE settings SET value='"requested"'::jsonb, updated_at=now()
 WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 ```
 
-不要手工跳过 `requested` 直接写 `queue`。`Engine.Run` 在 `legacy` 模式打印告警（`server/internal/assetmap/engine.go:57`）。切换前已被旧游标漏掉的历史事件不会自动修复；切换后不要直接回滚到不支持待办的旧版本，也不要手工改回 `legacy`。
+不要手工跳过 `requested` 直接写 `queue`。`Engine.Run` 在 `legacy` 模式打印告警（`server/internal/assetmap/engine.go:58`）。切换前已被旧游标漏掉的历史事件不会自动修复；切换后不要直接回滚到不支持待办的旧版本，也不要手工改回 `legacy`。
 
-`Engine.batch`（`server/internal/assetmap/engine.go:143`）在 `queue` 模式下用 `queuedEvents`（`server/internal/assetmap/queue.go:12`）领取待办：`ORDER BY enqueued_at, event_id LIMIT 1000 FOR UPDATE SKIP LOCKED`，再按 `event_id + event_ts` 回查事件；消费按入库待办顺序推进，不以事件时间过滤，补传的旧事件也能进入图谱。提交事务时 `graphqueue.Ack`（`server/internal/graphqueue/queue.go:151`）删除已领取待办；回滚则待办保留可重试。`settings.assetmap.cursor` 仍随批推进以记录进度，但 `queue` 模式下不再决定消费范围。
+`Engine.batch`（`server/internal/assetmap/engine.go:147`）在 `queue` 模式下用 `queuedEvents`（`server/internal/assetmap/queue.go:12`）领取待办：`ORDER BY enqueued_at, event_id LIMIT 1000 FOR UPDATE SKIP LOCKED`，再按 `event_id + event_ts` 回查事件；消费按入库待办顺序推进，不以事件时间过滤，补传的旧事件也能进入图谱。提交事务时 `graphqueue.Ack`（`server/internal/graphqueue/queue.go:151`）删除已领取待办；回滚则待办保留可重试。`settings.assetmap.cursor` 仍随批推进以记录进度，但 `queue` 模式下不再决定消费范围。
 
 ### 6.2 维护锁、只读核对与重建
 
@@ -226,7 +244,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 优先级由 `sourceRank` 定义：`ai=1`、`investigation=2`、`human=3`（`server/internal/assetmap/services.go:31`）。`SetServiceNote`（`server/internal/assetmap/services.go:53`）在事务里 `FOR UPDATE` 锁资产行：资产上必须存在该监听，旧来源优先级更高时返回 `errLowerSource`；`Name` 为空表示清除，同样遵守优先级。`CleanNote`（`server/internal/assetmap/services.go:87`）截断名称 32 字、说明 300 字，风险只接受 `high / medium / low` 或空；`Risk` 覆盖按端口推测的风险档，进而影响风险分。
 
-调查入口在 `web/src/pages/AttackSurfacePage.tsx:265`：点「调查」关闭抽屉，用 `useHandoff`（`web/src/components/Handoff.tsx:26`）打开 Orchestrator Copilot 并填入可编辑草稿，提示词要求只读核查软件、服务单元与访问必要性、给出风险评估与建议，不修改配置或重启服务（`web/src/i18n.tsx:2376`）。调查会话里的命令照常受命令名单与审批约束，详见 [Orchestrator Copilot、会话与工具](../04-ai/copilot.md) 与 [命令执行闸门与审批](../04-ai/command-gate.md)。
+调查入口在 `web/src/pages/AttackSurfacePage.tsx:272`：点「调查」关闭抽屉，用 `useHandoff`（`web/src/components/Handoff.tsx:26`）打开 Orchestrator Copilot 并填入可编辑草稿，提示词要求只读核查软件、服务单元与访问必要性、给出风险评估与建议，不修改配置或重启服务（`web/src/i18n.tsx:2387`）。调查会话里的命令照常受命令名单与审批约束，详见 [Orchestrator Copilot、会话与工具](../04-ai/copilot.md) 与 [命令执行闸门与审批](../04-ai/command-gate.md)。
 
 **公网外联调查结论**同构地存在 `assets.egress_notes`，键为公网地址（`server/internal/assetmap/egress.go:21`）：`egress` 工具（`server/internal/agentchat/egress.go:29`）以 `investigation` 来源写入；`SetEgressNote`（`server/internal/assetmap/egress.go:31`）只收这台主机最近 30 天确实连过的公网地址，对不上时返回最近连过的最多 10 个公网地址（`server/internal/assetmap/egress.go:71`）；优先级与服务说明相同。当前 HTTP API 未见写入 `egress_notes` 的人工端点，人工可通过资产标注的 `relation_notes` 给用途（未发现独立人工 API，按当前代码记录）。
 
@@ -251,7 +269,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 区域请求校验（`server/internal/api/assetmap.go:447`）：名称 1–64 字、`kind` 为 `internal / dmz / external / cloud`、`cidrs` 最多 64 个且规范成网络地址写法、`responseTier` 为 `lab / production / core` 或 null；同名区域返回 409。`profile` 更新中角色 1–32 字、说明不超过 300 字、重要程度 1–5；`unlock` 校验 `assetmap.Lockable`，但错误文案写的是 `role / summary / criticality`（`server/internal/api/assetmap.go:288`）。
 
-前端页面：`/asset-map` → `AssetMapPage`（`web/src/App.tsx:107`、`web/src/pages/AssetMapPage.tsx:132`），支持搜索、隐藏/显示未纳管与互联网节点、全局 admin 的「全部组」开关；点击节点显示资产画像或未纳管/别组/互联网说明，点击边显示关系说明、端口、进程、计数、最近活动与公网目的明细。`/attack-surface` → `AttackSurfacePage`（`web/src/App.tsx:108`、`web/src/pages/AttackSurfacePage.tsx:48`），默认图视图（互联网与各区域 → 资产卡片与对外服务行 → 观测访问路径），可切列表按风险分排序；「隐藏低危」默认开启，但有公网访问的低危服务仍显示；顶部汇总卡、无清单资产提示、盲区、网段与区域抽屉（`web/src/pages/AttackSurfacePage.tsx:339`）、服务详情抽屉（`web/src/pages/AttackSurfacePage.tsx:249`）。资产画像组件 `AssetProfileView`（`web/src/components/AssetProfile.tsx:138`）同时用于资产图谱节点、资产详情页与资产详情侧栏。
+前端页面：`/asset-map` → `AssetMapPage`（`web/src/App.tsx:107`、`web/src/pages/AssetMapPage.tsx:133`），支持搜索、隐藏/显示未纳管与互联网节点、全局 admin 的「全部组」开关；点击节点显示资产画像或未纳管/别组/互联网说明，点击边显示关系说明、端口、进程、计数、最近活动与公网目的明细。`/attack-surface` → `AttackSurfacePage`（`web/src/App.tsx:108`、`web/src/pages/AttackSurfacePage.tsx:49`），默认图视图（互联网与各区域 → 资产卡片与对外服务行 → 观测访问路径），可切列表按风险分排序；「隐藏低危」默认开启，但有公网访问的低危服务仍显示；顶部汇总卡、无清单资产提示、盲区、网段与区域抽屉（`web/src/pages/AttackSurfacePage.tsx:346`）、服务详情抽屉（`web/src/pages/AttackSurfacePage.tsx:256`）。资产画像组件 `AssetProfileView`（`web/src/components/AssetProfile.tsx:138`）同时用于资产图谱节点、资产详情页与资产详情侧栏。
 
 ## 配置与环境变量
 
@@ -277,7 +295,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 - **图谱粒度**：依赖边唯一键不含资产，靠 `src_asset_id` 与读取时 IP 解析；`/proc/net/*` 只反映 agent 所在网络命名空间（agent 跑在容器里看到的是容器自己的监听）；UDP 只收端口低于系统临时端口范围的未连接套接字（Linux 读 `ip_local_port_range`，Windows 按 49152，agent 侧规则，见 [端点采集 agent](../02-collection/agent.md)）。
 - **范围隔离**：按组加载时别组资产与未纳管地址只露 IP、不露主机名；`LoadAll` 与 `groupId=all` 仅全局 admin；`ip_infos` 视图只给本组外联与告警里出现的地址。
 - **外部依赖降级**：离线库缺失时 AS/国家留空且只记一次日志；PTR 临时失败不落库、30 分钟后重试；VT 429 停到下一轮、401/403 停一小时；VT 故障不影响图谱与标注。`VT_API_KEY` 一旦配置，公网地址（资产连过的、告警里出现的）会发给 VirusTotal；离线库不外发地址。
-- **已知缺口**：未上报 5001 清单的资产在攻击面上暴露面为空，顶部点名提示；`egress_notes` 暂无人工 HTTP 写入端点；端口风险仅按端口号推测，不看协议内容，页面如实标注；资产标注每轮最多 3 台，大批新资产需多轮完成。
+- **已知缺口**：邻居表只有 IPv4、只有 Linux agent 上报，也只看得到同一网段里打过交道的设备，跨路由的地址认不出来；两次上报之间出现又消失的邻居可能看不到；未上报 5001 清单的资产在攻击面上暴露面为空，顶部点名提示；`egress_notes` 暂无人工 HTTP 写入端点；端口风险仅按端口号推测，不看协议内容，页面如实标注；资产标注每轮最多 3 台，大批新资产需多轮完成。
 
 ## 源码地图
 
@@ -291,6 +309,8 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 | `server/internal/assetmap/surface.go` | 暴露面、风险分、访问来源、盲区与汇总 |
 | `server/internal/assetmap/view.go` | 按组加载图谱原料、容器地址归属、图谱节点/边、公网目的明细 |
 | `server/internal/assetmap/annotate.go` | 事实汇总、指纹、标注调度、模型调用、输出校验、锁定写入 |
+| `server/internal/devices/devices.go` | 清单里网卡、邻居、虚拟机的校验，按 MAC 认设备 |
+| `server/internal/devices/oui.go` | IEEE 厂商前缀表 |
 | `server/internal/assetmap/services.go` | 服务说明结构、来源优先级、写入/清除、字段校验 |
 | `server/internal/assetmap/egress.go` | 外联调查结论读取/写入与最近外联回查 |
 | `server/internal/assetmap/ipinfo.go` | 公网地址候选、PTR/VT/离线库补全、情报同步、缓存与明细合并 |
@@ -312,8 +332,10 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 | `server/internal/queryrole/queryrole.go` | 组查询视图 `ip_infos` 等 DDL |
 | `deploy/pi-query/group-views.sql` | 手工开通组只读视图（含 `ip_infos`） |
 | `agent/src/collector/inventory.rs` | 5001 设备清单事件产出 |
+| `agent/src/collector/neighbors.rs` | 网卡、邻居表与 Proxmox 虚拟机清单，重报节流 |
 | `agent/src/collector/cloud.rs` | 云厂商元数据探测 |
 | `web/src/pages/AssetMapPage.tsx` | 资产图谱页面 |
 | `web/src/pages/AttackSurfacePage.tsx` | 攻击面页面、服务详情与区域抽屉、调查入口 |
+| `web/src/components/DeviceInfo.tsx` | 未纳管地址的设备说明 |
 | `web/src/components/AssetProfile.tsx` | 资产画像组件（图谱/详情页共用） |
 | `web/src/components/Handoff.tsx` | 唤起 Copilot 并填调查草稿 |

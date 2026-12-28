@@ -153,6 +153,9 @@ type Intent func(*sql.Selector)
 // Memory is the predicate function for memory builders.
 type Memory func(*sql.Selector)
 
+// Neighbor is the predicate function for neighbor builders.
+type Neighbor func(*sql.Selector)
+
 // ProcessBaseline is the predicate function for processbaseline builders.
 type ProcessBaseline func(*sql.Selector)
 

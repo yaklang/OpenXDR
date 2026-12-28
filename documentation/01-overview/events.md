@@ -17,7 +17,7 @@ OpenXDR 采用 OCSF 风格的事件模型：采集端把系统活动组装成 JS
 | `asset_id` | UUID 可空 | 归属资产；agent 按 `agent_id` 查，sensor 按源/目的 IP，syslog 按源 IP/主机名，suricata、flowinput 与 connector 在消费事务内按组与地址复核 |
 | `process_guid` | UUID 可空 | agent 生成的进程全局标识；server 仅在可解析为合法 UUID 时写入（`server/internal/grpcsvc/agent.go:323-328`） |
 | `parent_process_guid` | UUID 可空 | 父进程 GUID，进程血缘唯一来源；空表示父进程未被观察到 |
-| `username` | text 可空 | 事件主体用户名（进程、认证等）；空串在落库时转为 NULL（`server/internal/ingest/processor.go:529-534`） |
+| `username` | text 可空 | 事件主体用户名（进程、认证等）；空串在落库时转为 NULL（`server/internal/ingest/processor.go:534-539`） |
 | `conn_tuple` | text 可空 | 统一五元组 `proto:src:sport>dst:dport`，网络类关联与规则的统一键 |
 | `raw` | jsonb | 完整事件体（OCSF 风格 JSON），检测、情报、关联、研判共用 |
 
@@ -47,7 +47,7 @@ OpenXDR 采用 OCSF 风格的事件模型：采集端把系统活动组装成 JS
 
 ### 1007 进程活动
 
-agent 侧统一在 `process_event` 组装（`agent/src/collector/mod.rs:887`），`activity_id` 1=Launch、2=Terminate（常量 `agent/src/collector/mod.rs:364-366`）。顶层 protobuf 另带 `process_guid`、`parent_process_guid`、`username`。
+agent 侧统一在 `process_event` 组装（`agent/src/collector/mod.rs:889`），`activity_id` 1=Launch、2=Terminate（常量 `agent/src/collector/mod.rs:366-368`）。顶层 protobuf 另带 `process_guid`、`parent_process_guid`、`username`。
 
 ```json
 {
@@ -70,12 +70,12 @@ agent 侧统一在 `process_event` 组装（`agent/src/collector/mod.rs:887`）�
 }
 ```
 
-- 父进程详情（`name` / `file.path` / `cmd_line`）在启动事件里随事件补齐（`agent/src/collector/mod.rs:1028` 附近 `set_parent`），规则可直接写 `ParentImage` / `ParentCommandLine`；退出事件只带启动时登记的信息。
-- **退出事件复用启动 GUID**（`agent/src/collector/mod.rs:913-934` 从注册表取回），血缘不断；退出事件还带 `process.created_time`（毫秒）与顶层 `duration_ms`（`agent/src/collector/mod.rs:1008-1015`），但仅在启动时间已知时写入。
-- **容器归属**：进程在容器或 Proxmox VM 中时，顶层加 `container`（`agent/src/collector/mod.rs:995`，序列化见 `agent/src/collector/registry.rs:28-40`）：`{ "runtime": "docker|podman|containerd|cri-o|lxc|qemu|nspawn", "uid": "<容器 ID 前 12 位或 VMID>", "name": "<名字，读不到省略>", "healthcheck": true }`。健康检查进程及其后代带 `"healthcheck": true`（识别逻辑 `agent/src/collector/mod.rs:660-688`，容器配置读取 `agent/src/collector/container.rs:267-310`）。
-- **平台指令**：由平台指令拉起的进程（及后代）顶层带 `"platform_command": { "uid": "<指令 ID>" }`（`agent/src/collector/mod.rs:1002-1004`），网络、DNS 事件同样携带；识别见 [检测主链路](../03-detection/pipeline.md)。
-- **SSH 登录会话**：属于某次 SSH 登录的进程带 `"login_session": { "uid": "<审计会话号>", "user", "src_ip", "src_port"?, "auth_method", "key_type"?, "key_fp"? }`（`agent/src/collector/mod.rs:1005-1007`，对象构造 `agent/src/collector/sshsession.rs:56-75`）；认证成功事件（3002）也带同一对象但不含 `uid`。只在 sshd 认证日志核对通过（root 身份的 sshd）时标出。
-- **短命成功退出抑制**：`suppressTrivialExit` 默认开（`agent/src/collector/config.rs:25-26,42`）。退出码为 0、存活不到 2 秒（`agent/src/collector/registry.rs:74`）的进程不再产生 Terminate 事件，只留启动事件；开关实现 `agent/src/collector/registry.rs:352-368`，调用处 `agent/src/collector/mod.rs:811`。退出码非零/未知、启动时间读不到、存活 ≥ 2 秒均照常上报（判不准就不抑制）。
+- 父进程详情（`name` / `file.path` / `cmd_line`）在启动事件里随事件补齐（`agent/src/collector/mod.rs:1030` 附近 `set_parent`），规则可直接写 `ParentImage` / `ParentCommandLine`；退出事件只带启动时登记的信息。
+- **退出事件复用启动 GUID**（`agent/src/collector/mod.rs:915-936` 从注册表取回），血缘不断；退出事件还带 `process.created_time`（毫秒）与顶层 `duration_ms`（`agent/src/collector/mod.rs:1010-1017`），但仅在启动时间已知时写入。
+- **容器归属**：进程在容器或 Proxmox VM 中时，顶层加 `container`（`agent/src/collector/mod.rs:997`，序列化见 `agent/src/collector/registry.rs:28-40`）：`{ "runtime": "docker|podman|containerd|cri-o|lxc|qemu|nspawn", "uid": "<容器 ID 前 12 位或 VMID>", "name": "<名字，读不到省略>", "healthcheck": true }`。健康检查进程及其后代带 `"healthcheck": true`（识别逻辑 `agent/src/collector/mod.rs:662-690`，容器配置读取 `agent/src/collector/container.rs:267-310`）。
+- **平台指令**：由平台指令拉起的进程（及后代）顶层带 `"platform_command": { "uid": "<指令 ID>" }`（`agent/src/collector/mod.rs:1004-1006`），网络、DNS 事件同样携带；识别见 [检测主链路](../03-detection/pipeline.md)。
+- **SSH 登录会话**：属于某次 SSH 登录的进程带 `"login_session": { "uid": "<审计会话号>", "user", "src_ip", "src_port"?, "auth_method", "key_type"?, "key_fp"? }`（`agent/src/collector/mod.rs:1007-1009`，对象构造 `agent/src/collector/sshsession.rs:56-75`）；认证成功事件（3002）也带同一对象但不含 `uid`。只在 sshd 认证日志核对通过（root 身份的 sshd）时标出。
+- **短命成功退出抑制**：`suppressTrivialExit` 默认开（`agent/src/collector/config.rs:25-26,42`）。退出码为 0、存活不到 2 秒（`agent/src/collector/registry.rs:74`）的进程不再产生 Terminate 事件，只留启动事件；开关实现 `agent/src/collector/registry.rs:352-368`，调用处 `agent/src/collector/mod.rs:813`。退出码非零/未知、启动时间读不到、存活 ≥ 2 秒均照常上报（判不准就不抑制）。
 - **字段质量随采集路径变化**：Linux eBPF/netlink 的 exe、cmdline、ppid、username 从内核与 `/proc` 现场补齐，短命进程可能留空；Linux/Windows 轮询漏 1 秒内短命进程，`username` 可能是 uid/SID 数字串；Windows ETW 现场补 cmdline 与 `DOMAIN\user`，Win7/2008R2 走 PEB 兜底。容器内可执行文件路径在宿主机上是另一文件，此时 `sha256` 可能为空。
 
 **周期行为折叠（activity_id=99）**：`agent/src/collector/periodic.rs` 对「父进程路径 + 父命令行 + 子进程路径 + 子命令行」相同、窗口内出现 ≥ 20 次的进程折叠为一条汇总。常量：窗口 `WINDOW` 600s、阈值 `THRESHOLD` 20、遗忘 `IDLE` 3600s、键上限 `MAX_KEYS` 4096（`agent/src/collector/periodic.rs:21-29`）；汇总事件 `activity_id` 为 99（`agent/src/collector/periodic.rs:29,197`），`class_uid` 仍为 1007，`process_guid`/`parent_process_guid` 为空（`agent/src/collector/periodic.rs:186-224`）：
@@ -257,7 +257,7 @@ Linux kmodwatch（`agent/src/collector/kmodwatch.rs`）每 30 秒读 `/proc/modu
 
 ### 5001 设备清单
 
-agent inventory（`agent/src/collector/inventory.rs`）产出 OCSF Device Inventory Info（`class_uid=5001`、`activity_id=2`，`agent/src/collector/inventory.rs:27-30`）：启动时报一次全量，之后每 60 秒比对监听表（`POLL_INTERVAL`，`agent/src/collector/inventory.rs:33`），（协议、地址、端口、进程名）有变化或满 6 小时才再报（`HEARTBEAT`，`agent/src/collector/inventory.rs:36`）。不产告警，由 server `assetmap` 物化到资产上（`server/internal/assetmap/inventory.go:97-160`、`server/internal/assetmap/engine.go:211-280`），见 [资产图谱与攻击面](../06-assets/asset-map.md)：
+agent inventory（`agent/src/collector/inventory.rs`）产出 OCSF Device Inventory Info（`class_uid=5001`、`activity_id=2`，`agent/src/collector/inventory.rs:27-30`）：启动时报一次全量，之后每 60 秒比对监听表（`POLL_INTERVAL`，`agent/src/collector/inventory.rs:33`），（协议、地址、端口、进程名）有变化或满 6 小时才再报（`HEARTBEAT`，`agent/src/collector/inventory.rs:36`）。不产告警，由 server `assetmap` 物化到资产上（`server/internal/assetmap/inventory.go:97-160`、`server/internal/assetmap/engine.go:228-323`），见 [资产图谱与攻击面](../06-assets/asset-map.md)：
 
 ```json
 {
@@ -270,15 +270,21 @@ agent inventory（`agent/src/collector/inventory.rs`）产出 OCSF Device Invent
     ],
     "cloud": { "provider": "aliyun", "instance_id": "i-bp1...", "region": "cn-hangzhou", "public_ip": "203.0.113.10" },
     "local_accounts": { "version": 1, "source": "etc-passwd", "state": "observed", "items": [ { "name": "root", "uid": 0, "gid": 0, "shell": "/bin/sh" } ] },
-    "containers": [ { "runtime": "docker", "uid": "4f1c2a3b5d6e", "name": "termix" } ]
+    "containers": [ { "runtime": "docker", "uid": "4f1c2a3b5d6e", "name": "termix" } ],
+    "network": {
+      "interfaces": [ { "name": "eth0", "mac": "bc:24:11:00:00:10", "addrs": ["10.0.0.10/24"] }, { "name": "docker0", "addrs": ["172.17.0.1/16"], "container": true } ],
+      "neighbors": [ { "ip": "10.0.0.1", "mac": "00:d0:b4:00:00:01" } ],
+      "guests": [ { "runtime": "qemu", "uid": "177", "name": "build", "macs": ["bc:24:11:00:00:77"] } ]
+    }
   }
 }
 ```
 
-- `listening` 按 (proto, addr, port) 去重排序，最多 512 条（`MAX_LISTENERS`，`agent/src/collector/inventory.rs:39,200`）；属主进程拿不到时省略整个 `process`；`file.package` 在能归属到已装包时出现（`agent/src/collector/inventory.rs:234-252`）。
+- `listening` 按 (proto, addr, port) 去重排序，最多 512 条（`MAX_LISTENERS`，`agent/src/collector/inventory.rs:39,200`）；属主进程拿不到时省略整个 `process`；`file.package` 在能归属到已装包时出现（`agent/src/collector/inventory.rs:254-272`）。
 - `cloud` 不在云上时省略；server 只认 `aws/azure/gcp/aliyun/tencent` 且 `instance_id` 非空（`server/internal/assetmap/inventory.go:95,152-160`）。
-- `os` 为系统显示名：Linux 读 os-release 的 `PRETTY_NAME`，Windows 读注册表 ProductName/DisplayVersion/build；识别不到时省略，server 侧 `os_display` 仅在带值时覆盖（`server/internal/assetmap/engine.go:273-280`）。注册请求仍只报 linux/windows family。
-- Linux 另带 `device.local_accounts`（`agent/src/collector/inventory.rs:172-188`，`source=etc-passwd`，`state=observed|unavailable`）与 `device.containers`（本机容器与地址，`agent/src/collector/inventory.rs:190-196`、`agent/src/collector/hosted.rs:105`）；旧 agent 无这两个键时 server 保留原值（`server/internal/assetmap/engine.go:274-280`）。
+- `os` 为系统显示名：Linux 读 os-release 的 `PRETTY_NAME`，Windows 读注册表 ProductName/DisplayVersion/build；识别不到时省略，server 侧 `os_display` 仅在带值时覆盖（`server/internal/assetmap/engine.go:321-323`）。注册请求仍只报 linux/windows family。
+- Linux 另带 `device.local_accounts`（`agent/src/collector/inventory.rs:183-199`，`source=etc-passwd`，`state=observed|unavailable`）与 `device.containers`（本机容器与地址，`agent/src/collector/inventory.rs:201-216`、`agent/src/collector/hosted.rs:105`）；旧 agent 无这两个键时 server 保留原值（`server/internal/assetmap/engine.go:321-323`）。
+- Linux 另带 `device.network`：本机网卡、邻居表与 Proxmox 虚拟机清单（`agent/src/collector/neighbors.rs`），逐个校验后用来认出未纳管地址（`server/internal/devices/devices.go:73`）。这些是主机知道的别人，不是它的行为，规则与情报匹配前会拿掉（`server/internal/ingest/processor.go:306`）。
 - server 侧对 agent 数据逐字段清洗（去不可打印字符并截断，`server/internal/assetmap/inventory.go:164-177`）。
 
 ### 5020 软件清单
@@ -367,7 +373,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 - `verdict` 只能 `malicious` / `suspicious` / `clean`；`engine` 小写字母数字 `_ -`；`file.sha256/sha1/md5` 与 `file.tlsh`（70 位小写十六进制，接受 `T1` 前缀）均归一化（`server/internal/av/eve.go:76`、:157）。
 - 信封 `source=av`、`class_uid=2004`、`ID=StableID("av", group, observer, CanonicalID)`、`partition_key=av|<group>|<observer>|<AssetKey>`、`fingerprint_suffix=|av|<observer>|<engine>|<signature>|<sha256 或 path>`（`server/internal/av/eve.go:225`、:232）。
-- 消费事务内按组匹配未退役资产（主机名优先、IP 其次，恰好一台才归属，`server/internal/ingest/av.go:122`、:146）；`clean` 只落事件，`malicious` / `suspicious` 产出 `av:<engine>:<signature>` 命中（级别 4 / 3，`server/internal/av/eve.go:199`、:211）。AV 告警写 `integration_id` 与 `group_id`（`server/internal/ingest/processor.go:497-500`），按第三方证据只提出处置、不自动执行。
+- 消费事务内按组匹配未退役资产（主机名优先、IP 其次，恰好一台才归属，`server/internal/ingest/av.go:122`、:146）；`clean` 只落事件，`malicious` / `suspicious` 产出 `av:<engine>:<signature>` 命中（级别 4 / 3，`server/internal/av/eve.go:199`、:211）。AV 告警写 `integration_id` 与 `group_id`（`server/internal/ingest/processor.go:502-505`），按第三方证据只提出处置、不自动执行。
 - 与 Suricata 的 2004 同 class_uid 但互不混用：`suricata` 来源与 `av` 来源各自校验信封（`server/internal/ingest/envelope.go:63-65`）。
 
 
@@ -381,7 +387,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 - **按类分发**：
   - 2004 只有 `activity_id=1` 且 `is_alert=true` 才成告警，规则 ID `ext:<集成 ID>:<analytic uid>`，`evidences` 最多 32 组，`finding_info.analytic.uid` 含控制字符时按行拒绝（`server/internal/connector/parse.go:69-78`）。标题去除首尾空白，连续空白与控制字符压成一个空格后写进 `alerts.detail`，`severity_id` 6 按 5 记（`server/internal/connector/project.go:114-134`、`server/internal/ingest/connector.go:89-98`）；其余只作为证据留存。端点取 `evidences[]` 里第一组有端点的，提到顶层 `src_endpoint` / `dst_endpoint`。`evidences[].http_request.x_forwarded_for` 是反向代理所报的请求方，只作线索（`server/internal/connector/forwarded.go:15`）：不同请求方的告警不合并（`server/internal/ingest/connector.go:93-97`），研判上下文与控制台单独写出，不用于归属、关联、检测或自动处置（`server/internal/connector/project.go:135-156`）。
   - 4001 / 4003 至少要有一端 IP（`server/internal/connector/project.go:102-104`），五元组与 sensor 同构，端口或协议不全时留空（`server/internal/connector/project.go:161-188`）。
-  - 三类都过 Sigma 与情报匹配。每条取级别最高的 8 条情报命中，同级按规则 ID 升序。直接告警与 Sigma 告警另计（`server/internal/ingest/processor.go:332-340`、`server/internal/ingest/connector.go:21-29`）。不参与时序检测、爆破得手和横向喷洒（`server/internal/ingest/processor.go:317-327`、`server/internal/ingest/processor.go:375-377`）。
+  - 三类都过 Sigma 与情报匹配。每条取级别最高的 8 条情报命中，同级按规则 ID 升序。直接告警与 Sigma 告警另计（`server/internal/ingest/processor.go:337-345`、`server/internal/ingest/connector.go:21-29`）。不参与时序检测、爆破得手和横向喷洒（`server/internal/ingest/processor.go:322-332`、`server/internal/ingest/processor.go:380-382`）。
 - **资产归属**：只在集成的授权组内找，2004 先 `device`（IP，再主机名），再发起端、目的端；某一候选恰好匹配一台未退役资产才归属，匹配到多台就看下一候选。接收时刻距 `end_time`（没有则 `time`）超过 10 分钟不归属（`server/internal/ingest/connector.go:72-84`、`server/internal/ingest/connector.go:102-132`）。没认出资产的事件与告警仍属于该组。
 
 
@@ -389,13 +395,13 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 | 标识 | 规则 | 来源 |
 |---|---|---|
-| 进程 GUID | agent 侧 UUID v4（`agent/src/collector/registry.rs:190-200`），pid 复用即覆盖；父 GUID 查不到为空；退出事件复用启动 GUID；server 只接受合法 UUID | `agent/src/collector/mod.rs:887-1024`、`server/internal/grpcsvc/agent.go:323-328` |
+| 进程 GUID | agent 侧 UUID v4（`agent/src/collector/registry.rs:190-200`），pid 复用即覆盖；父 GUID 查不到为空；退出事件复用启动 GUID；server 只接受合法 UUID | `agent/src/collector/mod.rs:889-1026`、`server/internal/grpcsvc/agent.go:323-328` |
 | `conn_tuple` | `proto:src:sport>dst:dport`；源地址未知时留空（仅 agent UDP 出站）；IPv6 用 `net.JoinHostPort` 带方括号 | `agent/src/collector/netwatch.rs:138-145`、`server/internal/grpcsvc/sensor.go:211-217`、`server/internal/flowinput/flow.go:25-27` |
 | `asset_id` | agent 按 `agent_id` 查在线资产；sensor 源 IP 优先、未纳管时目的 IP；syslog 源 IP/受信转发器/hostname；suricata 与 flowinput 消费时按组与 IP 租约复核；connector 消费时按组与设备、源、目的依次匹配 | `server/internal/grpcsvc/agent.go:284-297`、`server/internal/grpcsvc/sensor.go:204-209`、`server/internal/syslog/server.go:310-335` |
 | `container.uid` | docker 系前 12 位容器 ID、LXC/QEMU 为 VMID；`runtime` 为 docker/podman/containerd/cri-o/lxc/qemu/nspawn | `agent/src/collector/registry.rs:28-40`、`agent/src/collector/container.rs:130-182` |
-| `username` | agent 进程/认证事件带；Linux 由 uid 查 passwd（查不到退化为数字串），Windows 为 `DOMAIN\user`；留空表示未解析 | `agent/src/collector/mod.rs:994` 附近、`agent/src/collector/authwatch_win.rs:490-524` |
+| `username` | agent 进程/认证事件带；Linux 由 uid 查 passwd（查不到退化为数字串），Windows 为 `DOMAIN\user`；留空表示未解析 | `agent/src/collector/mod.rs:996` 附近、`agent/src/collector/authwatch_win.rs:490-524` |
 | 事件 ID | `StableID`：各来源稳定字段以 NUL 分隔做 SHA-256，取前 16 字节并置 UUID version 8 位型；重传/重放得到同一 ID | `server/internal/ingest/envelope.go:79-96` |
-| 告警指纹 | `RuleID + "|" + PartitionKey + FingerprintSuffix`，再追加爆破用户名、`|cmd:`、`|auto:`、`|healthcheck`；文件事件后缀 `|file.path`，Suricata `|group|observer|src>dst`，flowinput `|group|observer`，时序 `|temporal:<rev>|group:<group>`；连接器事件一律加 `|connector:<集成 ID>`，自报检测再加 `|src>dst`，不与第一方告警互相去重 | `server/internal/ingest/processor.go:540-574`、`server/internal/grpcsvc/agent.go:299-311`、`server/internal/ingest/suricata.go:32`、`server/internal/ingest/flow.go:23`、`server/internal/ingest/temporal_alert.go:37` |
+| 告警指纹 | `RuleID + "|" + PartitionKey + FingerprintSuffix`，再追加爆破用户名、`|cmd:`、`|auto:`、`|healthcheck`；文件事件后缀 `|file.path`，Suricata `|group|observer|src>dst`，flowinput `|group|observer`，时序 `|temporal:<rev>|group:<group>`；连接器事件一律加 `|connector:<集成 ID>`，自报检测再加 `|src>dst`，不与第一方告警互相去重 | `server/internal/ingest/processor.go:545-579`、`server/internal/grpcsvc/agent.go:299-311`、`server/internal/ingest/suricata.go:32`、`server/internal/ingest/flow.go:23`、`server/internal/ingest/temporal_alert.go:37` |
 
 ## 5. 事件入库路径与归一化差异
 
@@ -412,7 +418,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 `sanitizeRawJSON` 的作用（`server/internal/grpcsvc/sanitize.go:9-24`、`server/internal/redact/json.go:6-23`）：① 剥掉字符串中的 NUL，避免 jsonb `22P05` 导致整批插入失败并反复重投卡死分片；② 经 `redact.String` 抹掉格式明确的凭据（URL userinfo、`gh*_`/`github_pat_`/`glpat-`/`xox*-`、`AKIA*`、`sk-*`、`oxe_*`、`--password=...` 等长选项），替换为 `***`（`server/internal/redact/redact.go:11-36`）。入库、检测与送模型共用这一份。
 
-消费端额外钩子（`server/internal/ingest/processor.go:258-400`）：写入 events 后 `graphqueue.Capture` 记图队列（`server/internal/graphqueue/queue.go:48`）；3002/100001 且归属资产时写 `authevents`（`server/internal/ingest/processor.go:277-281`）；agent 3002 写 `sshkeys.RecordLogin`（`server/internal/ingest/processor.go:282-291`、`server/internal/sshkeys/sshkeys.go:103`）；5001 触发资产清单处理（`server/internal/ingest/processor.go:293-297`）；随后 Sigma/Overlay、情报、`cmdorigin`、`automation`、健康检查识别、抑制、去重、关联与研判。
+消费端额外钩子（`server/internal/ingest/processor.go:258-405`）：写入 events 后 `graphqueue.Capture` 记图队列（`server/internal/graphqueue/queue.go:48`）；3002/100001 且归属资产时写 `authevents`（`server/internal/ingest/processor.go:277-281`）；agent 3002 写 `sshkeys.RecordLogin`（`server/internal/ingest/processor.go:282-291`、`server/internal/sshkeys/sshkeys.go:103`）；5001 触发资产清单处理（`server/internal/ingest/processor.go:293-297`）；随后 Sigma/Overlay、情报、`cmdorigin`、`automation`、健康检查识别、抑制、去重、关联与研判。
 
 ## 6. gRPC 契约
 
@@ -441,10 +447,10 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 ## 7. 时序与合成告警的事件依据
 
 - **进程退出事件不参与规则匹配**：`class_uid=1007` 且 `activity_id=2` 只用于血缘与耗时留痕，Sigma 求值直接跳过（`server/internal/sigma/engine.go:653-665,682-685`）。
-- **爆破得手（`xdr:bruteforce-success`）**：认证失败（3002，`status_id=2`）后同资产同用户 10 分钟内登录成功（`status_id=1`），由消费端 `authSequence` 写 `temporal_matches` 并生成合成告警（`server/internal/ingest/auth_sequence.go:22-78`、`server/internal/sigma/engine.go:746-748`）；告警指纹追加 `|username`（`server/internal/ingest/processor.go:559-561`）。
+- **爆破得手（`xdr:bruteforce-success`）**：认证失败（3002，`status_id=2`）后同资产同用户 10 分钟内登录成功（`status_id=1`），由消费端 `authSequence` 写 `temporal_matches` 并生成合成告警（`server/internal/ingest/auth_sequence.go:22-78`、`server/internal/sigma/engine.go:746-748`）；告警指纹追加 `|username`（`server/internal/ingest/processor.go:564-566`）。
 - **内部横向喷洒（`xdr:internal-lateral-spray`）**：同一台纳管主机地址 60 分钟内在 ≥ 3 台其他纳管主机上出现登录失败，生成合成告警（syslog 来源不计，`server/internal/ingest/lateral_spray.go:20`、`server/internal/sigma/engine.go:756-759`）；无事件锚点，指纹按地址对累计。
 - **时序检测**：由 `temporal` 引擎按资产/账号/资产+来源 IP 分组（`GroupByAsset`/`GroupByAccount`/`GroupByAssetSourceIP`，`server/internal/temporal/rule.go:33`），命中后 `temporalAlert` 绑定锚点事件并生成告警，指纹后缀 `|temporal:<revision>|group:<group>`（`server/internal/ingest/temporal_alert.go:22-72`）；详见 [时序检测](../03-detection/temporal.md)。
-- **告警合成与抑制依据**：消费端还读取 raw 中的 `platform_command`、`login_session`、`container` 与进程血缘（`parent_process_guid`）判定平台指令、已知自动化、容器健康检查与抑制血缘（`server/internal/ingest/processor.go:343-361`）。相关规则见 [检测与降噪主链路](../03-detection/pipeline.md)、[关联引擎](../03-detection/correlation.md)。
+- **告警合成与抑制依据**：消费端还读取 raw 中的 `platform_command`、`login_session`、`container` 与进程血缘（`parent_process_guid`）判定平台指令、已知自动化、容器健康检查与抑制血缘（`server/internal/ingest/processor.go:348-366`）。相关规则见 [检测与降噪主链路](../03-detection/pipeline.md)、[关联引擎](../03-detection/correlation.md)。
 
 ## 8. 与 Sigma 规则字段路径的对应
 

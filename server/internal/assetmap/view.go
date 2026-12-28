@@ -14,6 +14,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/assetlink"
 	"openxdr/server/ent/zone"
+	"openxdr/server/internal/devices"
 )
 
 // Group 一个组的图谱原料：本组资产、区域定义、触及本组资产的依赖边
@@ -26,6 +27,19 @@ type Group struct {
 	Info map[string]*ent.IPInfo
 	// 纳管主机上容器（或别的网络命名空间）的地址 → 那台主机，见 hostedAddrs
 	Hosted map[netip.Addr]*ent.Asset
+	// 主机邻居表里的设备，每个组一份：全部组视图里，不同组的同一段内网地址常是两个地方的机器
+	Devices  map[uuid.UUID]*devices.Set
+	contacts map[netip.Addr]*contact
+}
+
+// 哪个服务都没被连够这么多次、也从没主动出现过的地址，多半是扫描扫过的空地址
+const minContacts = 4
+
+// contact 未纳管地址的往来：同一个服务最多被连过几次、它有没有主动连过主机，以及是哪些组的主机在和它往来
+type contact struct {
+	most      int64
+	initiated bool
+	groups    map[uuid.UUID]bool
 }
 
 // LoadGroup 只取最近 linkTTL 内还出现过的边
@@ -68,6 +82,16 @@ func load(ctx context.Context, db *ent.Client, keep func(*ent.Asset) bool, zones
 		return nil, err
 	}
 	g.Hosted = hostedAddrs(w, g.Links)
+	byGroup := map[uuid.UUID][]*ent.Asset{}
+	for _, a := range g.Assets {
+		byGroup[ptr(a.GroupID)] = append(byGroup[ptr(a.GroupID)], a)
+	}
+	g.Devices = map[uuid.UUID]*devices.Set{}
+	for id, list := range byGroup {
+		if g.Devices[id], err = devices.Of(ctx, db, list); err != nil {
+			return nil, err
+		}
+	}
 	var public []string
 	seen := map[string]bool{}
 	for _, l := range g.Links {
@@ -131,6 +155,66 @@ func hostedAddrs(w *World, links []*ent.AssetLink) map[netip.Addr]*ent.Asset {
 	return out
 }
 
+// contact 某个地址的往来，头一次用时一起算好
+func (g *Group) contact(ip netip.Addr) contact {
+	if g.contacts == nil {
+		g.contacts = map[netip.Addr]*contact{}
+		for _, l := range g.Links {
+			ends := [2]endpoint{g.resolve(l.SrcIP, l.SrcAssetID), g.resolve(l.DstIP, nil)}
+			for i, ep := range ends {
+				if !g.unmanaged(ep) {
+					continue
+				}
+				c := g.contacts[ep.ip]
+				if c == nil {
+					c = &contact{groups: map[uuid.UUID]bool{}}
+					g.contacts[ep.ip] = c
+				}
+				c.most = max(c.most, l.Count)
+				c.initiated = c.initiated || i == 0
+				if a := ends[1-i].asset; a != nil {
+					c.groups[ptr(a.GroupID)] = true
+				}
+			}
+		}
+	}
+	if c := g.contacts[ip]; c != nil {
+		return *c
+	}
+	return contact{}
+}
+
+// device 未纳管地址背后的设备，只问和它有往来的组；几个组各有说法时不知道指的是哪一台，不给
+func (g *Group) device(ip netip.Addr) *devices.Device {
+	var found *devices.Device
+	for id := range g.contact(ip).groups {
+		if d := g.Devices[id]; d == nil {
+			continue
+		} else if dev := d.At(ip); dev != nil {
+			if found != nil {
+				return nil
+			}
+			found = dev
+		}
+	}
+	return found
+}
+
+// real 未纳管地址上确实有一台设备：在主机的邻居表里、主动连过主机，或同一个服务有多次往来。
+// 其余多半是扫描扫过的空地址；落在主机容器网段里的多半是容器，也不算设备
+func (g *Group) real(ip netip.Addr) bool {
+	if d := g.device(ip); d != nil && d.Kind == "container" {
+		return false
+	}
+	c := g.contact(ip)
+	for id := range c.groups {
+		if d := g.Devices[id]; d != nil && d.Seen(ip) {
+			return true
+		}
+	}
+	return c.initiated || c.most >= minContacts
+}
+
 func (g *Group) inGroup(a *ent.Asset) bool {
 	return a != nil && slices.Contains(g.Assets, a)
 }
@@ -165,19 +249,25 @@ func (g *Group) resolve(ip string, assetID *uuid.UUID) endpoint {
 	}
 }
 
+// unmanaged 未纳管的内网地址：公网、别组资产都不算
+func (g *Group) unmanaged(ep endpoint) bool {
+	return ep.asset == nil && ep.id != "internet" && !ep.managed
+}
+
 // Node 图谱节点
 type Node struct {
-	ID          string   `json:"id"`
-	Kind        string   `json:"kind"` // asset / discovered 未纳管 / managed 别组资产 / internet
-	Label       string   `json:"label"`
-	Zone        Zone     `json:"zone"`
-	Exposure    string   `json:"exposure,omitempty"`
-	Role        *string  `json:"role,omitempty"`
-	Criticality *int     `json:"criticality,omitempty"`
-	OS          *string  `json:"os,omitempty"`
-	Online      bool     `json:"online,omitempty"`
-	Listening   int      `json:"listening,omitempty"`
-	Ports       []string `json:"ports,omitempty"` // 未纳管地址上被连过的端口
+	ID          string          `json:"id"`
+	Kind        string          `json:"kind"` // asset / discovered 未纳管 / managed 别组资产 / internet
+	Label       string          `json:"label"`
+	Zone        Zone            `json:"zone"`
+	Exposure    string          `json:"exposure,omitempty"`
+	Role        *string         `json:"role,omitempty"`
+	Criticality *int            `json:"criticality,omitempty"`
+	OS          *string         `json:"os,omitempty"`
+	Online      bool            `json:"online,omitempty"`
+	Listening   int             `json:"listening,omitempty"`
+	Ports       []string        `json:"ports,omitempty"`  // 未纳管地址上被连过的端口
+	Device      *devices.Device `json:"device,omitempty"` // 未纳管地址背后的设备
 	// 资产所在的组：全部组视图里点开详情要按资产自己的组取区域等
 	GroupID *uuid.UUID `json:"groupId,omitempty"`
 }
@@ -224,6 +314,10 @@ func (g *Group) Graph(now time.Time) Graph {
 		if src.id == dst.id || (src.asset == nil && dst.asset == nil) {
 			continue
 		}
+		// 空地址与容器地址不是一台设备，不画；攻击面的列表里仍看得到
+		if (g.unmanaged(src) && !g.real(src.ip)) || (g.unmanaged(dst) && !g.real(dst.ip)) {
+			continue
+		}
 		port := l.Proto + "/" + strconv.Itoa(l.DstPort)
 		for _, ep := range []endpoint{src, dst} {
 			if nodes[ep.id] != nil {
@@ -237,8 +331,12 @@ func (g *Group) Graph(now time.Time) Graph {
 			if ep.managed {
 				kind = "managed"
 			}
-			nodes[ep.id] = &Node{ID: ep.id, Kind: kind, Label: ep.ip.String(),
+			n := &Node{ID: ep.id, Kind: kind, Label: ep.ip.String(),
 				Zone: Classify([]netip.Addr{ep.ip}, nil, nil, g.Zones)}
+			if !ep.managed {
+				n.Device = g.device(ep.ip)
+			}
+			nodes[ep.id] = n
 		}
 		if n := nodes[dst.id]; n.Kind == "discovered" || n.Kind == "managed" {
 			if !slices.Contains(n.Ports, port) {

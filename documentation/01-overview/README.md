@@ -74,12 +74,12 @@
 | `server/internal/cluster/leader.go:38` | `RunLeader` 单活租约 |
 | `server/internal/eventpart/schema.go:59` | `Migrate` 分区表迁移 |
 | `server/internal/sigma/engine.go:468` | `LoadDir` 加载 Sigma 规则目录 |
-| `server/internal/triage/engine.go:150`、`server/internal/triage/engine.go:389` | 研判循环 `Run` 与单 incident 研判 `triageOne` |
+| `server/internal/triage/engine.go:152`、`server/internal/triage/engine.go:391` | 研判循环 `Run` 与单 incident 研判 `triageOne` |
 | `server/internal/correlate/engine.go:59` | 关联引擎循环 `Engine.Run` |
 | `server/internal/containment/containment.go:117` | 自主响应循环 `Engine.Run` |
 | `server/internal/response/hub.go:62`、`server/internal/response/sign.go:55` | 响应 Hub 与指令签名 `seal` |
 | `server/internal/airuntime/runtime.go:195` | `New` 构造进程内 AI 运行时 |
-| `server/internal/assetmap/engine.go:57` | 资产图谱循环 `Engine.Run` |
+| `server/internal/assetmap/engine.go:58` | 资产图谱循环 `Engine.Run` |
 | `server/internal/api/api.go:137` | `Handler` REST 路由装配 |
 | `server/internal/grpcsvc/agent.go:30` | gRPC 接入 `Server` |
 | `proto/agent.proto:9`、`proto/sensor.proto:10` | `AgentService`、`SensorService` 契约 |

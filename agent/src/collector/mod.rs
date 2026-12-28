@@ -41,6 +41,8 @@ mod container;
 mod execfacts;
 #[cfg(target_os = "linux")]
 mod hosted;
+#[cfg(target_os = "linux")]
+mod neighbors;
 #[cfg(all(target_os = "linux", any(feature = "ebpf", test)))]
 pub(crate) mod stdiosock;
 

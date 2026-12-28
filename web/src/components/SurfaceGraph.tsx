@@ -1,3 +1,4 @@
+import { deviceText } from './DeviceInfo'
 import { QuestionCircleOutlined } from '@ant-design/icons'
 import { Tag, Tooltip, Typography, theme } from 'antd'
 import { useMemo, useState } from 'react'
@@ -374,9 +375,9 @@ export function SurfaceGraph({ surface, hideLow, onPick }: { surface: AttackSurf
                 <span
                   className={c.peer?.kind === 'asset' || internet ? undefined : 'mono'}
                   style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: internet ? 600 : 500 }}
-                  title={internet ? t('mapLegendInternet') : c.label}
+                  title={internet ? t('mapLegendInternet') : c.peer?.device ? `${c.label}\n${deviceText(c.peer.device, t)}` : c.label}
                 >
-                  {internet ? t('mapLegendInternet') : c.label}
+                  {internet ? t('mapLegendInternet') : c.peer?.device?.name ? `${c.label} · ${c.peer.device.name}` : c.label}
                 </span>
               </div>
             )

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/zone"
+	"openxdr/server/internal/devices"
 )
 
 func TestInventoryValidatesAgentData(t *testing.T) {
@@ -489,5 +491,73 @@ func TestFactsForModelCapsScannedPorts(t *testing.T) {
 	}
 	if b, _ := json.Marshal(m); len(b) > 64<<10 {
 		t.Fatalf("给模型的事实仍有 %d 字节", len(b))
+	}
+}
+
+func TestScannedAddressesAreNotBlindSpots(t *testing.T) {
+	g := testGroup(t)
+	db := g.Assets[1]
+	link := func(dst string, port int, n int64) {
+		g.Links = append(g.Links, &ent.AssetLink{SrcIP: "10.0.0.2", SrcAssetID: &db.ID, DstIP: dst, DstPort: port, Proto: "tcp", Process: "bash", Count: n, LastSeen: time.Now()})
+	}
+	// 扫了好几个端口，每个一次：空地址
+	for port := range 6 {
+		link("10.0.0.200", 1000+port, 1)
+	}
+	s := g.Surface()
+	if s.Summary.Blind != 2 || s.Summary.Unconfirmed != 1 || len(s.Blind) != 3 {
+		t.Fatalf("空地址不算盲区，但要列出来：%+v %+v", s.Summary, s.Blind)
+	}
+	for _, b := range s.Blind {
+		if b.Confirmed == (b.IP == "10.0.0.200") {
+			t.Fatalf("确认状态不对：%+v", b)
+		}
+	}
+	for _, n := range g.Graph(time.Now()).Nodes {
+		if n.Label == "10.0.0.200" {
+			t.Fatal("扫过的空地址不画进图谱")
+		}
+	}
+}
+
+// 主机容器网段里的地址不算盲区，但主动连过来的仍要列出：别处的局域网可能用着同一段
+func TestContainerAddressesAreListedButNotCounted(t *testing.T) {
+	g := testGroup(t)
+	web := g.Assets[0]
+	web.Network = json.RawMessage(`{"interfaces":[{"name":"docker0","addrs":["172.17.0.1/16"],"container":true}],"guests":[]}`)
+	g.Links = append(g.Links, &ent.AssetLink{SrcIP: "172.17.5.9", DstIP: "10.0.0.2", DstPort: 5432, Proto: "tcp", Count: 9, LastSeen: time.Now()})
+	before := g.Surface().Summary
+	g.Devices = map[uuid.UUID]*devices.Set{*web.GroupID: devices.Build([]*ent.Asset{web}, nil)}
+	s := g.Surface()
+	if s.Summary.Blind != before.Blind-1 || s.Summary.Unconfirmed != before.Unconfirmed+1 {
+		t.Fatalf("容器地址不算盲区：%+v → %+v", before, s.Summary)
+	}
+	if !slices.ContainsFunc(s.Blind, func(b Blind) bool {
+		return b.IP == "172.17.5.9" && !b.Confirmed && b.Device != nil && b.Device.Kind == "container"
+	}) {
+		t.Fatalf("容器地址仍要列出：%+v", s.Blind)
+	}
+}
+
+// 全部组视图里只问和这个地址有往来的组：别处同号的机器不是这条连接的对端
+func TestDevicesComeFromTheGroupInContact(t *testing.T) {
+	g := testGroup(t)
+	other := g.World.Assets[3]
+	g.Assets = g.World.Assets
+	now := time.Now()
+	g.Devices = map[uuid.UUID]*devices.Set{
+		*other.GroupID: devices.Build([]*ent.Asset{other}, []*ent.Neighbor{{AssetID: other.ID, IP: "10.0.0.60", MAC: "bc:24:11:00:00:01", LastSeen: now}}),
+	}
+	db := g.Assets[1]
+	g.Links = append(g.Links, &ent.AssetLink{SrcIP: "10.0.0.2", SrcAssetID: &db.ID, DstIP: "10.0.0.60", DstPort: 22, Proto: "tcp", Count: 1, LastSeen: now})
+	for _, b := range g.Surface().Blind {
+		if b.IP == "10.0.0.60" && (b.Confirmed || b.Device != nil) {
+			t.Fatalf("另一个组的邻居不能证明这里有设备：%+v", b)
+		}
+	}
+	for _, n := range g.Graph(now).Nodes {
+		if n.Label == "10.0.0.60" {
+			t.Fatal("不该画出来")
+		}
 	}
 }

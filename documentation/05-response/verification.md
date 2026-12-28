@@ -68,7 +68,7 @@ AI：会话工具 verify_command
 | `ineffective` | 同上，但指令 `status=succeeded`；`raw.activity_id=1`（进程启动/存续）；事件 `ts >= completed_at`（`completed_at` 为空时不限制） |
 | `inconclusive` | 其他情况：其他动作类型、非 `succeeded` 指令、下发前事件、仅 PID/GUID/IP 字面提及、父进程、普通文件或网络事件等 |
 
-OCSF 1007 的 `activity_id=1` 为进程启动、`2` 为进程退出（`agent/src/collector/mod.rs:363`）。非 `inconclusive` 的机器结论强制要求指令 `status=succeeded`（`server/internal/response/verification.go:316`）；自动核验只写 `effective` 与 `inconclusive`，`ineffective` 目前只能由 AI 核验经该规则写入。测试覆盖了 PID 子串、父进程、备注中的 GUID、文件/网络提及、Syslog 来源、下发前事件等负例（`server/internal/response/audit_machine_verification_integration_test.go:18`）。
+OCSF 1007 的 `activity_id=1` 为进程启动、`2` 为进程退出（`agent/src/collector/mod.rs:365`）。非 `inconclusive` 的机器结论强制要求指令 `status=succeeded`（`server/internal/response/verification.go:316`）；自动核验只写 `effective` 与 `inconclusive`，`ineffective` 目前只能由 AI 核验经该规则写入。测试覆盖了 PID 子串、父进程、备注中的 GUID、文件/网络提及、Syslog 来源、下发前事件等负例（`server/internal/response/audit_machine_verification_integration_test.go:18`）。
 
 证据时序：下发后证据必须属于同一资产且 `ts >= 指令 created_at`、`ts <= 复核 createdAt`；下发前上下文只能放在 `context_event_ids`（`ts < 指令 created_at`），且不得与 `event_ids` 重叠（`server/internal/response/verification.go:340`、`server/internal/response/verification.go:356`、`server/internal/response/verification.go:166`）。下发前事件只归档在 `context`，不作为确定性判定的正向证据；仅用 `context_only` 时结论必须为 `inconclusive`（`server/internal/response/verification.go:155`）。
 
@@ -167,7 +167,7 @@ POST 请求体（`server/internal/api/command_verification.go:50`、`server/inte
 - 保存时禁用表单并显示进度；失败保留输入并提示刷新历史确认是否已保存（`web/src/components/CommandVerificationDrawer.tsx:58`、`web/src/components/CommandVerificationDrawer.tsx:81`）。
 - 历史按页展示（每页 10 条，前端分页），截断时显示提示；证据原文仅在展开时请求详情，分别展示下发后证据与下发前上下文；来源、方法、会话 ID、记录者与复核时指令状态分列显示（`web/src/components/CommandVerificationDrawer.tsx:99`、`web/src/components/CommandVerificationDrawer.tsx:101`、`web/src/components/CommandVerificationDrawer.tsx:113`）。
 - 查询 key 含用户/角色/组信息 `scope`，`gcTime: 0`，抽屉关闭即移除缓存；抽屉 key 含 `command.id:asset.groupId`，资产换组重建抽屉（`web/src/components/CommandVerificationDrawer.tsx:50`、`web/src/components/CommandVerificationDrawer.tsx:56`、`web/src/pages/AssetDetailPage.tsx:408`）。
-- 中文与英文文案成对维护（`web/src/i18n.tsx:244`、`web/src/i18n.tsx:3759`）；API 类型见 `web/src/api.ts:460`。
+- 中文与英文文案成对维护（`web/src/i18n.tsx:244`、`web/src/i18n.tsx:3770`）；API 类型见 `web/src/api.ts:460`。
 
 ## 5. 数据模型与存储
 

@@ -42,7 +42,7 @@
 | 路径 | 职责 |
 |---|---|
 | `agent/src/main.rs` | agent 入口：子命令、注册/重连主循环、采集任务生命周期、指令通道（`agent/src/main.rs:36`） |
-| `agent/src/collector/` | Linux/Windows 采集器与降级链（进程、文件、认证、网络、DNS、持久化点、清单、容器、活性）；对外单一事件 channel（`agent/src/collector/mod.rs:119`） |
+| `agent/src/collector/` | Linux/Windows 采集器与降级链（进程、文件、认证、网络、DNS、持久化点、清单、容器、活性）；对外单一事件 channel（`agent/src/collector/mod.rs:121`） |
 | `agent/src/delivery.rs`、`agent/src/spool.rs` | 内存队列、本地落盘批次、分段上报与确认删除 |
 | `agent/src/respond/` | 响应指令执行（结束进程/隔离/封禁/文件隔离/账号/exec/执行拦截/卸载）与 Ed25519 验签 |
 | `agent/src/enroll.rs`、`tls.rs`、`upgrade.rs`、`health.rs`、`status.rs` | CSR 接入与 `agent.env`、mTLS、自动升级、健康快照、本机只读状态端点 |

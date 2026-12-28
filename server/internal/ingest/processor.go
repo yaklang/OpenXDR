@@ -300,6 +300,11 @@ ON CONFLICT DO NOTHING`, e.ID, e.Timestamp, e.ClassUID, e.Source,
 		raw = map[string]any{}
 	}
 	delete(raw, "unmapped")
+	// 清单里的邻居与虚拟机是主机知道的别人，不是它的行为：不拿去匹配规则和情报，
+	// 否则邻居表里有个地址就等于连过它
+	if device, ok := raw["device"].(map[string]any); ok && e.ClassUID == 5001 {
+		delete(device, "network")
+	}
 	sigma.WithActor(raw, e.Username)
 	if skipDetection {
 		return true, 0, nil, nil

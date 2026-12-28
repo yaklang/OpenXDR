@@ -76,6 +76,8 @@ const (
 	FieldInventoryAt = "inventory_at"
 	// FieldContainers holds the string denoting the containers field in the database.
 	FieldContainers = "containers"
+	// FieldNetwork holds the string denoting the network field in the database.
+	FieldNetwork = "network"
 	// FieldSoftware holds the string denoting the software field in the database.
 	FieldSoftware = "software"
 	// FieldSoftwareAt holds the string denoting the software_at field in the database.
@@ -187,6 +189,7 @@ var Columns = []string{
 	FieldCloud,
 	FieldInventoryAt,
 	FieldContainers,
+	FieldNetwork,
 	FieldSoftware,
 	FieldSoftwareAt,
 	FieldServiceNotes,

@@ -38,7 +38,7 @@
 
 | 单活名 | 入口 | 周期与默认值 | 源码 |
 |---|---|---|---|
-| `assetmap` | `assetmap.Engine.Run` | 每 1 分钟；AI 标注刷新 `ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时 | `server/main.go:928`、`server/main.go:932`、`server/internal/assetmap/engine.go:57` |
+| `assetmap` | `assetmap.Engine.Run` | 每 1 分钟；AI 标注刷新 `ASSET_ANNOTATE_REFRESH_HOURS` 默认 24 小时 | `server/main.go:928`、`server/main.go:932`、`server/internal/assetmap/engine.go:58` |
 | `ipinfo` | `assetmap.Enricher.Run` | 每 1 分钟；缓存 `IPINFO_TTL_DAYS` 默认 7 天；VT 限速 `VT_PER_MINUTE` 默认 4、`VT_PER_DAY` 默认 500 | `server/main.go:940`、`server/main.go:945` |
 | `change-records` | `changerecords.Syncer.Run` | `CHANGE_SYNC_INTERVAL_SECONDS` 默认 300，下限 30 秒 | `server/main.go:439`、`server/main.go:441` |
 | `identity-directories` | `directory.RunWorker` | 按来源配置调度；`IDENTITY_SOURCES_JSON` 为空则不启动 | `server/main.go:552`、`server/main.go:562` |
@@ -70,8 +70,8 @@
 | 入口 | 职责与行号 |
 |---|---|
 | `server/main.go:921` | `startAssetMap` 装配 `assetmap.Engine`（`server/main.go:932`）与 `assetmap.Enricher`（`server/main.go:945`） |
-| `server/internal/assetmap/engine.go:57` | 图谱主循环 `Engine.Run`；重建 `server/internal/assetmap/rebuild.go:27` |
-| `server/internal/assetmap/surface.go:86`、`server/internal/assetmap/surface.go:95` | 风险分 `Score` 与暴露面 `Group.Surface` |
+| `server/internal/assetmap/engine.go:58` | 图谱主循环 `Engine.Run`；重建 `server/internal/assetmap/rebuild.go:27` |
+| `server/internal/assetmap/surface.go:94`、`server/internal/assetmap/surface.go:103` | 风险分 `Score` 与暴露面 `Group.Surface` |
 | `server/internal/assetmap/ipinfo.go:56`、`server/internal/assetmap/ipinfo.go:83` | 公网地址背景 `Enricher` 与 `Run` |
 | `server/internal/graphqueue/queue.go:15`、`server/internal/graphqueue/queue.go:22` | 模式键 `assetmap.delivery` 与待办表 `assetmap_queue` |
 | `server/internal/identity/graph.go:21`、`server/internal/identity/graph.go:43` | 身份图循环 `RunGraph` 与单轮 `SyncGraph` |

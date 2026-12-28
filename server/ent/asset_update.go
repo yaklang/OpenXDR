@@ -608,6 +608,24 @@ func (_u *AssetUpdate) ClearContainers() *AssetUpdate {
 	return _u
 }
 
+// SetNetwork sets the "network" field.
+func (_u *AssetUpdate) SetNetwork(v json.RawMessage) *AssetUpdate {
+	_u.mutation.SetNetwork(v)
+	return _u
+}
+
+// AppendNetwork appends value to the "network" field.
+func (_u *AssetUpdate) AppendNetwork(v json.RawMessage) *AssetUpdate {
+	_u.mutation.AppendNetwork(v)
+	return _u
+}
+
+// ClearNetwork clears the value of the "network" field.
+func (_u *AssetUpdate) ClearNetwork() *AssetUpdate {
+	_u.mutation.ClearNetwork()
+	return _u
+}
+
 // SetSoftware sets the "software" field.
 func (_u *AssetUpdate) SetSoftware(v json.RawMessage) *AssetUpdate {
 	_u.mutation.SetSoftware(v)
@@ -1370,6 +1388,17 @@ func (_u *AssetUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.ContainersCleared() {
 		_spec.ClearField(asset.FieldContainers, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.Network(); ok {
+		_spec.SetField(asset.FieldNetwork, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedNetwork(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, asset.FieldNetwork, value)
+		})
+	}
+	if _u.mutation.NetworkCleared() {
+		_spec.ClearField(asset.FieldNetwork, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.Software(); ok {
 		_spec.SetField(asset.FieldSoftware, field.TypeJSON, value)
@@ -2259,6 +2288,24 @@ func (_u *AssetUpdateOne) ClearContainers() *AssetUpdateOne {
 	return _u
 }
 
+// SetNetwork sets the "network" field.
+func (_u *AssetUpdateOne) SetNetwork(v json.RawMessage) *AssetUpdateOne {
+	_u.mutation.SetNetwork(v)
+	return _u
+}
+
+// AppendNetwork appends value to the "network" field.
+func (_u *AssetUpdateOne) AppendNetwork(v json.RawMessage) *AssetUpdateOne {
+	_u.mutation.AppendNetwork(v)
+	return _u
+}
+
+// ClearNetwork clears the value of the "network" field.
+func (_u *AssetUpdateOne) ClearNetwork() *AssetUpdateOne {
+	_u.mutation.ClearNetwork()
+	return _u
+}
+
 // SetSoftware sets the "software" field.
 func (_u *AssetUpdateOne) SetSoftware(v json.RawMessage) *AssetUpdateOne {
 	_u.mutation.SetSoftware(v)
@@ -3051,6 +3098,17 @@ func (_u *AssetUpdateOne) sqlSave(ctx context.Context) (_node *Asset, err error)
 	}
 	if _u.mutation.ContainersCleared() {
 		_spec.ClearField(asset.FieldContainers, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.Network(); ok {
+		_spec.SetField(asset.FieldNetwork, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedNetwork(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, asset.FieldNetwork, value)
+		})
+	}
+	if _u.mutation.NetworkCleared() {
+		_spec.ClearField(asset.FieldNetwork, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.Software(); ok {
 		_spec.SetField(asset.FieldSoftware, field.TypeJSON, value)

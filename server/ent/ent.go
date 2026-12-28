@@ -55,6 +55,7 @@ import (
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
+	"openxdr/server/ent/neighbor"
 	"openxdr/server/ent/processbaseline"
 	"openxdr/server/ent/question"
 	"openxdr/server/ent/report"
@@ -192,6 +193,7 @@ func checkColumn(t, c string) error {
 			intelconfirmation.Table:       intelconfirmation.ValidColumn,
 			intent.Table:                  intent.ValidColumn,
 			memory.Table:                  memory.ValidColumn,
+			neighbor.Table:                neighbor.ValidColumn,
 			processbaseline.Table:         processbaseline.ValidColumn,
 			question.Table:                question.ValidColumn,
 			report.Table:                  report.ValidColumn,

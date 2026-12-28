@@ -10,12 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/event"
 	"openxdr/server/internal/airuntime"
 	"openxdr/server/internal/attemptoutcome"
 	"openxdr/server/internal/changerecords"
 	"openxdr/server/internal/connector"
+	"openxdr/server/internal/devices"
 	"openxdr/server/internal/facts"
 	"openxdr/server/internal/memories"
 	"slices"
@@ -877,7 +879,10 @@ func (e *Engine) buildContextParts(ctx context.Context, inc *ent.Incident, cite 
 		fn(&b)
 		return b.String()
 	}
-	p.ipInfo = part(func(b *strings.Builder) { e.appendIPInfo(ctx, b, alerts) })
+	p.ipInfo = part(func(b *strings.Builder) {
+		e.appendIPInfo(ctx, b, alerts)
+		e.appendDevices(ctx, b, alerts)
+	})
 	p.cases = part(func(b *strings.Builder) { e.appendCaseHistory(ctx, b, inc, alerts) })
 	p.memories = part(func(b *strings.Builder) { e.appendMemories(ctx, b, alerts) })
 	p.facts = e.factsPart(ctx, alerts, cite)
@@ -1195,6 +1200,91 @@ func (e *Engine) appendIPInfo(ctx context.Context, sb *strings.Builder, alerts [
 	sb.WriteString("## 公网地址背景（平台缓存，可能过期；归属只说明是谁的网络，不说明善恶）\n")
 	for _, r := range rows {
 		fmt.Fprintf(sb, "- %s：%s\n", r.IP, ipFacts(r))
+	}
+}
+
+const maxDeviceLines = 20
+
+// appendDevices 告警里出现的未纳管内网地址是哪台设备：主机邻居表里的 MAC 对上虚拟化平台的清单或厂商前缀。
+// 只在那条告警所在的组里查：不同组的内网常是两个地方的同一段地址
+func (e *Engine) appendDevices(ctx context.Context, sb *strings.Builder, alerts []*ent.Alert) {
+	var assets []uuid.UUID
+	for _, a := range alerts {
+		if a.GroupID == nil && a.AssetID != nil && !slices.Contains(assets, *a.AssetID) {
+			assets = append(assets, *a.AssetID)
+		}
+	}
+	groupOf := map[uuid.UUID]uuid.UUID{}
+	if len(assets) > 0 {
+		rows, err := e.DB.Asset.Query().Where(asset.IDIn(assets...), asset.GroupIDNotNil()).Select(asset.FieldID, asset.FieldGroupID).All(ctx)
+		if err != nil {
+			slog.Warn("读取涉事主机的组失败", "err", err)
+			return
+		}
+		for _, a := range rows {
+			groupOf[a.ID] = *a.GroupID
+		}
+	}
+	var ips []netip.Addr
+	groups := map[netip.Addr][]uuid.UUID{}
+	for _, a := range alerts {
+		if a.Edges.Event == nil {
+			continue
+		}
+		var group uuid.UUID
+		if a.GroupID != nil {
+			group = *a.GroupID
+		} else if a.AssetID != nil {
+			group = groupOf[*a.AssetID]
+		}
+		if group == uuid.Nil {
+			continue
+		}
+		for _, s := range endpointIPs(a.Edges.Event.Raw) {
+			ip, err := netip.ParseAddr(s)
+			if err != nil {
+				continue
+			}
+			ip = ip.Unmap()
+			if groups[ip] == nil {
+				ips = append(ips, ip)
+			}
+			if !slices.Contains(groups[ip], group) {
+				groups[ip] = append(groups[ip], group)
+			}
+		}
+	}
+	sets := map[uuid.UUID]*devices.Set{}
+	var lines []string
+	for _, ip := range ips {
+		if len(lines) == maxDeviceLines {
+			break
+		}
+		var found []*devices.Device
+		for _, g := range groups[ip] {
+			if sets[g] == nil {
+				set, err := devices.Load(ctx, e.DB, g)
+				if err != nil {
+					slog.Warn("读取邻居设备失败", "err", err)
+					return
+				}
+				sets[g] = set
+			}
+			if dev := sets[g].At(ip); dev != nil && !sets[g].Managed(ip) {
+				found = append(found, dev)
+			}
+		}
+		// 几个组各有说法时不知道指的是哪一台
+		if len(found) == 1 {
+			lines = append(lines, fmt.Sprintf("- %s：%s\n", ip, found[0].Describe()))
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	sb.WriteString("## 未纳管地址是哪台设备（主机邻居表的 MAC 对出来的；名称由设备管理者自己起，只作线索，不说明善恶，也不代表已授权）\n")
+	for _, l := range lines {
+		sb.WriteString(l)
 	}
 }
 

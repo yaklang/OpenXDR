@@ -33,7 +33,7 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 
 ## 2. 软件清单采集（agent 5020）
 
-源码：`agent/src/collector/software.rs`（`spawn` 见 `agent/src/collector/software.rs:43`，由 `agent/src/collector/mod.rs:203` 在 `collect_inventory` 为真且 Linux 时启动；`collect_inventory` 默认 `true`，见 `agent/src/collector/config.rs:40`，Windows 下不采集）。
+源码：`agent/src/collector/software.rs`（`spawn` 见 `agent/src/collector/software.rs:43`，由 `agent/src/collector/mod.rs:205` 在 `collect_inventory` 为真且 Linux 时启动；`collect_inventory` 默认 `true`，见 `agent/src/collector/config.rs:40`，Windows 下不采集）。
 
 ### 2.1 周期与上报策略
 
@@ -58,12 +58,12 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 
 ### 2.3 监听服务的包归属
 
-`package_of(path)`（`agent/src/collector/software.rs:397`）在 Linux 上查可执行文件属于哪个包：`dpkg-query -S -- <path>`（`owner_package` 取首行、取第一个包并去架构后缀，`agent/src/collector/software.rs:432`），找不到 dpkg 时回退 `rpm -qf --qf '%{NAME}\n' -- <path>`；每个路径只查一次（`MAX_PACKAGE_CACHE` 缓存，查不到也缓存空值）。`agent/src/collector/inventory.rs:245` 在监听条目 `process.file.package` 写入包名（`listener_json`，`agent/src/collector/inventory.rs:234`），供漏洞匹配标注暴露面与攻击面页面对接。
+`package_of(path)`（`agent/src/collector/software.rs:397`）在 Linux 上查可执行文件属于哪个包：`dpkg-query -S -- <path>`（`owner_package` 取首行、取第一个包并去架构后缀，`agent/src/collector/software.rs:432`），找不到 dpkg 时回退 `rpm -qf --qf '%{NAME}\n' -- <path>`；每个路径只查一次（`MAX_PACKAGE_CACHE` 缓存，查不到也缓存空值）。`agent/src/collector/inventory.rs:265` 在监听条目 `process.file.package` 写入包名（`listener_json`，`agent/src/collector/inventory.rs:254`），供漏洞匹配标注暴露面与攻击面页面对接。
 
 ## 3. 资产物化与数据模型
 
-- **物化**：`assetmap.Engine` 消费 4001/5001/5020 事件（`server/internal/assetmap/engine.go:175`）。对 5020，`software()`（`server/internal/assetmap/inventory.go:33`）校验 `manager` 为 `dpkg`/`rpm`、`packages` 1–20000 条、每行 4 个字段（`clean` 去不可打印字符并截断 128 字符）；dpkg 行前两项必填，rpm 行后两项可同时为空，且后两项必须同空或同非空（`server/internal/assetmap/inventory.go:42-58`）。同一批取每资产最新 ts 的快照，`UPDATE assets SET software, software_at` 只在 `software_at` 更旧时覆盖（`server/internal/assetmap/engine.go:260`）。
-- **资产字段**（`server/ent/schema/asset.go:77`）：`software`（jsonb，原样存 `Software{os, version, manager, packages}`）、`software_at`（时间）；`listening`（jsonb）里 `Listener.Package` 对应监听服务进程所属包（`server/internal/assetmap/inventory.go:78`）。
+- **物化**：`assetmap.Engine` 消费 4001/5001/5020 事件（`server/internal/assetmap/engine.go:179`）。对 5020，`software()`（`server/internal/assetmap/inventory.go:33`）校验 `manager` 为 `dpkg`/`rpm`、`packages` 1–20000 条、每行 4 个字段（`clean` 去不可打印字符并截断 128 字符）；dpkg 行前两项必填，rpm 行后两项可同时为空，且后两项必须同空或同非空（`server/internal/assetmap/inventory.go:42-58`）。同一批取每资产最新 ts 的快照，`UPDATE assets SET software, software_at` 只在 `software_at` 更旧时覆盖（`server/internal/assetmap/engine.go:299`）。
+- **资产字段**（`server/ent/schema/asset.go:79`）：`software`（jsonb，原样存 `Software{os, version, manager, packages}`）、`software_at`（时间）；`listening`（jsonb）里 `Listener.Package` 对应监听服务进程所属包（`server/internal/assetmap/inventory.go:78`）。
 - **漏洞库表 `vuln_records`**（ent `VulnRecord`，`server/ent/schema/vulnrecord.go:13`）：
 
 | 字段 | 类型 | 说明 |
@@ -143,13 +143,13 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 | `GET /api/vulns/summary` | `server/internal/api/vulns.go:78` | `requireScope(..., "viewer")`（`server/internal/api/vulns.go:79`） | 资产数组（最多 500 台有软件清单的资产，`server/internal/api/vulns.go:83`）：`assetId, fixable, high, exposed, unfixed, maxScore, exposedPackages[]` |
 
 - `vulnReportOf`（`server/internal/api/vulns.go:33`）读 `assets.software` 与 `assets.listening`，调 `vuln.Match`，并附上 `vuln.LoadStatus(...)[ecosystem]`。
-- summary 的 `high` 统计 `fixable` 中 `MaxScore >= 7` 的包数（`server/internal/api/vulns.go:127`）；`exposedPackages` 把同一源码包在 fixable/unfixed 两边的暴露命中合并成一条（`server/internal/api/vulns.go:110-124`），`FixedIn` 取非空优先；`exposed` 为合并后条数。前端 `AttackSurfacePage` 用 `exposedPackages[].binaries.includes(e.package)` 把暴露服务行对上漏洞数与最高分（`web/src/pages/AttackSurfacePage.tsx:63`、`web/src/pages/AttackSurfacePage.tsx:160`）。
-- Web：`AssetDetailPage` 的 `vulns` 标签渲染 `AssetVulns`（`web/src/pages/AssetDetailPage.tsx:617`、`web/src/components/AssetVulns.tsx:16`）：`ScoreTag` 9/7/4 分档着色（`web/src/components/AssetVulns.tsx:9`），分「可升级修复」与折叠的「官方待发布补丁」两表，源码包行可展开看每条公告（ID 链 `https://osv.dev/vulnerability/<id>`、别名、分数、修复版本、摘要）；顶部显示生态/包数/清单时间/同步时间，未同步或同步异常给出提示（`web/src/components/AssetVulns.tsx:58-61`）。API 类型见 `web/src/api.ts:2350`。
+- summary 的 `high` 统计 `fixable` 中 `MaxScore >= 7` 的包数（`server/internal/api/vulns.go:127`）；`exposedPackages` 把同一源码包在 fixable/unfixed 两边的暴露命中合并成一条（`server/internal/api/vulns.go:110-124`），`FixedIn` 取非空优先；`exposed` 为合并后条数。前端 `AttackSurfacePage` 用 `exposedPackages[].binaries.includes(e.package)` 把暴露服务行对上漏洞数与最高分（`web/src/pages/AttackSurfacePage.tsx:65`、`web/src/pages/AttackSurfacePage.tsx:162`）。
+- Web：`AssetDetailPage` 的 `vulns` 标签渲染 `AssetVulns`（`web/src/pages/AssetDetailPage.tsx:617`、`web/src/components/AssetVulns.tsx:16`）：`ScoreTag` 9/7/4 分档着色（`web/src/components/AssetVulns.tsx:9`），分「可升级修复」与折叠的「官方待发布补丁」两表，源码包行可展开看每条公告（ID 链 `https://osv.dev/vulnerability/<id>`、别名、分数、修复版本、摘要）；顶部显示生态/包数/清单时间/同步时间，未同步或同步异常给出提示（`web/src/components/AssetVulns.tsx:58-61`）。API 类型见 `web/src/api.ts:2362`。
 
 ## 7. 已知限制与边界
 
 - **只支持 dpkg 系（Debian、Ubuntu）漏洞匹配**：RPM 支持软件清单采集与监听服务包归属，但 `Manager != "dpkg"` 时 `Ecosystem` 置空，不参与比较；Alpine 等无 dpkg/RPM 的主机标软件采集不可用（`agent/src/collector/software.rs:4`、`server/internal/vuln/version.go:4`）。
-- **看宿主机自己的包**：容器、LXC 内软件不在清单中（`agent/src/collector/software.rs:1` 注明采集本机已装包；容器归属另见 5001 清单）；Windows 不采集软件清单（`agent/src/collector/mod.rs:203` 仅 Linux）。
+- **看宿主机自己的包**：容器、LXC 内软件不在清单中（`agent/src/collector/software.rs:1` 注明采集本机已装包；容器归属另见 5001 清单）；Windows 不采集软件清单（`agent/src/collector/mod.rs:205` 仅 Linux）。
 - **Proxmox 等衍生发行版**：同名自带包版本带 `-pve` 后缀，与 Debian 公告版本比较只作参考（旧文档说明，未在代码中特殊处理）。
 - **源码版本缺失时**：dpkg 行 source 空回退包名/版本；RPM 无 SOURCERPM 时源码两项空，不参与匹配；RPM 版本比较无对应公告支持。
 - **版本比较边界**：`CompareDeb` 只实现上述规则（`~` 最小、字母按 ASCII、其他符号 `+256`）；与 `dpkg --compare-versions` 的一致性由单测样例覆盖（`server/internal/vuln/vuln_test.go:11`），未内置全量对拍。
@@ -172,8 +172,8 @@ API：GET /api/assets/{id}/vulns（单机详情）、GET /api/vulns/summary（�
 | `server/internal/vuln/manager_test.go`、`vuln_test.go`、`download_test.go`、`vuln_integration_test.go` | 版本/CVSS/due/内存/下载/同步集成测试 |
 | `server/ent/schema/vulnrecord.go` | `vuln_records` 表结构与 `VulnRange` |
 | `server/internal/assetmap/inventory.go` | 5020 清单清洗校验 `software()`、`Software`/`Listener` 结构、`Loopback` |
-| `server/internal/assetmap/engine.go` | 事件游标消费与 `assets.software`/`software_at` 物化（`server/internal/assetmap/engine.go:260`） |
-| `server/internal/assetmap/surface.go` | 攻击面 `ExposedService.Package` 与暴露服务装配（`server/internal/assetmap/surface.go:199`） |
+| `server/internal/assetmap/engine.go` | 事件游标消费与 `assets.software`/`software_at` 物化（`server/internal/assetmap/engine.go:299`） |
+| `server/internal/assetmap/surface.go` | 攻击面 `ExposedService.Package` 与暴露服务装配（`server/internal/assetmap/surface.go:206`） |
 | `server/internal/api/vulns.go` | REST 接口 `Vulns`、`vulnReportOf`、summary 合并逻辑 |
 | `server/main.go` | 路由注册与 `vuln.Syncer` + `RunLeader("vuln-sync")` 接线（`server/main.go:1529-1537`） |
 | `server/ent/schema/asset.go` | `software`、`software_at`、`listening` 字段 |
