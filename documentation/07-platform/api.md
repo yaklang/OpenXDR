@@ -377,8 +377,8 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `POST /api/containments/{id}/lift` | analyst（资产作用域） | `{reason?}`；SSO 账号走 Authentik 恢复；不可解除 409；返回行（`server/internal/api/containments.go:32`、:275-319） |
 | `POST /api/containments/{id}/approve` | viewer（handler 组 admin） | `{reason?}`；仅待批准处置；引擎未开 409（`server/internal/api/containments.go:33`、:321-361） |
 | `POST /api/containments/{id}/decline` | viewer（handler 组 admin） | 同上，驳回（`server/internal/api/containments.go:34`） |
-| `GET /api/containments/block-options` | viewer（handler 组 admin） | `incidentId` 必填；本事件里可在 WAF 上封锁的地址（`from` 为 `source` / `destination` / `forwarded`）、执行器与可选时长（`server/internal/api/executors.go:165`） |
-| `POST /api/containments/block` | viewer（handler 组 admin） | `{incidentId,executorId,address,hours}`；只提出，仍需批准；不能封的地址或未启用 409（`server/internal/api/executors.go:217`） |
+| `GET /api/containments/block-options` | viewer（handler 组 admin） | `incidentId` 必填；本事件里可在 WAF 上封锁的地址（`from` 为 `source` / `destination` / `forwarded`）、执行器与可选时长（`server/internal/api/executors.go:168`） |
+| `POST /api/containments/block` | viewer（handler 组 admin） | `{incidentId,executorId,address,hours}`；只提出，仍需批准；不能封的地址或未启用 409（`server/internal/api/executors.go:220`） |
 
 ## 命令审批与策略
 
@@ -550,7 +550,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `GET/POST/PUT/DELETE /api/system-integrations/{id}/subscriptions` | admin | 事件订阅配置（前端引用；实现见 `server/internal/api/integrationsubscriptions.go`） |
 | `GET/POST /api/system-integrations/traffic-sources`、`PUT/DELETE /{id}`、`POST /{id}/test` | admin | [流量源管理与测试](integrations.md#12-从事件回查流量)（`server/internal/api/traffic_sources.go:34`） |
 | `GET/POST /api/system-integrations/change-sources`、`PUT/DELETE /{id}`、`POST /{id}/sync` | admin | 见“变更记录” |
-| `GET /api/executors`、`PUT/DELETE /api/executors/{集成 ID}` | admin | 外部执行器配置 `{assetId,label,enabled}`；列表另返回开关状态与平台公钥；有未结束的封锁时换主机、删除返回 409（`server/internal/api/executors.go:40`） |
+| `GET /api/executors`、`PUT/DELETE /api/executors/{集成 ID}` | admin | 外部执行器配置 `{assetId,alertIntegrationId,label,enabled}`，`alertIntegrationId` 省略即清空；列表另返回开关状态与平台公钥；有未结束的封锁时换主机、删除返回 409（`server/internal/api/executors.go:42`） |
 
 ## 外部系统只读 API
 

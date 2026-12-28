@@ -22,6 +22,8 @@ const (
 	FieldGroupID = "group_id"
 	// FieldAssetID holds the string denoting the asset_id field in the database.
 	FieldAssetID = "asset_id"
+	// FieldAlertIntegrationID holds the string denoting the alert_integration_id field in the database.
+	FieldAlertIntegrationID = "alert_integration_id"
 	// FieldLabel holds the string denoting the label field in the database.
 	FieldLabel = "label"
 	// FieldEnabled holds the string denoting the enabled field in the database.
@@ -39,6 +41,7 @@ var Columns = []string{
 	FieldIntegrationID,
 	FieldGroupID,
 	FieldAssetID,
+	FieldAlertIntegrationID,
 	FieldLabel,
 	FieldEnabled,
 	FieldLastSeenAt,
@@ -91,6 +94,11 @@ func ByGroupID(opts ...sql.OrderTermOption) OrderOption {
 // ByAssetID orders the results by the asset_id field.
 func ByAssetID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAssetID, opts...).ToFunc()
+}
+
+// ByAlertIntegrationID orders the results by the alert_integration_id field.
+func ByAlertIntegrationID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAlertIntegrationID, opts...).ToFunc()
 }
 
 // ByLabel orders the results by the label field.

@@ -53,6 +53,20 @@ func (_c *ExecutorCreate) SetAssetID(v uuid.UUID) *ExecutorCreate {
 	return _c
 }
 
+// SetAlertIntegrationID sets the "alert_integration_id" field.
+func (_c *ExecutorCreate) SetAlertIntegrationID(v uuid.UUID) *ExecutorCreate {
+	_c.mutation.SetAlertIntegrationID(v)
+	return _c
+}
+
+// SetNillableAlertIntegrationID sets the "alert_integration_id" field if the given value is not nil.
+func (_c *ExecutorCreate) SetNillableAlertIntegrationID(v *uuid.UUID) *ExecutorCreate {
+	if v != nil {
+		_c.SetAlertIntegrationID(*v)
+	}
+	return _c
+}
+
 // SetLabel sets the "label" field.
 func (_c *ExecutorCreate) SetLabel(v string) *ExecutorCreate {
 	_c.mutation.SetLabel(v)
@@ -225,6 +239,10 @@ func (_c *ExecutorCreate) createSpec() (*Executor, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.AssetID(); ok {
 		_spec.SetField(executor.FieldAssetID, field.TypeUUID, value)
 		_node.AssetID = value
+	}
+	if value, ok := _c.mutation.AlertIntegrationID(); ok {
+		_spec.SetField(executor.FieldAlertIntegrationID, field.TypeUUID, value)
+		_node.AlertIntegrationID = &value
 	}
 	if value, ok := _c.mutation.Label(); ok {
 		_spec.SetField(executor.FieldLabel, field.TypeString, value)

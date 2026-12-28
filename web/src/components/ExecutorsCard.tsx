@@ -12,7 +12,7 @@ import { TableCard } from './Page'
 import { TableActions } from './TableActions'
 import { errText } from './format'
 
-interface FormValues { assetId: string; label: string; enabled: boolean }
+interface FormValues { assetId: string; alertIntegrationId?: string; label: string; enabled: boolean }
 interface Row { integration: IntegrationRow; executor?: ExecutorRow }
 
 // 外部执行器：把一个授权了 actions:execute 的集成对应到它保护的主机
@@ -46,7 +46,7 @@ export function ExecutorsCard({ integrations }: { integrations: IntegrationRow[]
   }
   const openEdit = (row: Row) => {
     form.resetFields()
-    form.setFieldsValue({ assetId: row.executor?.assetId, label: row.executor?.label ?? '', enabled: row.executor?.enabled ?? true })
+    form.setFieldsValue({ assetId: row.executor?.assetId, alertIntegrationId: row.executor?.alertIntegrationId ?? undefined, label: row.executor?.label ?? '', enabled: row.executor?.enabled ?? true })
     setEditing(row)
   }
 
@@ -80,6 +80,7 @@ export function ExecutorsCard({ integrations }: { integrations: IntegrationRow[]
             { title: t('group'), render: (_, r) => r.integration.groupIds.map(id => groups.find(g => g.id === id)?.name ?? id).join(', ') || '—' },
             { title: t('executorLabel'), render: (_, r) => r.executor?.label ?? '—' },
             { title: t('executorHost'), render: (_, r) => r.executor ? r.executor.assetHostname || r.executor.assetId : '—' },
+            { title: t('executorAlertSource'), render: (_, r) => integrations.find(i => i.id === r.executor?.alertIntegrationId)?.name ?? '—' },
             {
               title: t('executorState'), render: (_, { executor: x }) =>
                 x ? <ExecutorTags enabled={x.enabled} online={x.online} /> : <Tag>{t('executorUnset')}</Tag>,
@@ -100,9 +101,12 @@ export function ExecutorsCard({ integrations }: { integrations: IntegrationRow[]
           ]} />
       </>}
       <Modal title={`${editing?.integration.name ?? ''} · ${t('executorsTitle')}`} open={!!editing} onCancel={() => setEditing(null)} confirmLoading={busy} okText={t('save')} onOk={() => form.submit()}>
-        <Form form={form} layout="vertical" onFinish={v => run(() => saveExecutor(editing!.integration.id, { ...v, label: v.label.trim() }))}>
+        <Form form={form} layout="vertical" onFinish={v => run(() => saveExecutor(editing!.integration.id, { ...v, alertIntegrationId: v.alertIntegrationId ?? null, label: v.label.trim() }))}>
           <Form.Item name="assetId" label={t('executorHost')} rules={[{ required: true }]}>
             <Select showSearch={{ optionFilterProp: 'label' }} loading={assets.isPending} options={(assets.data ?? []).filter(a => a.groupId === groupId).map(a => ({ value: a.id, label: a.hostname }))} />
+          </Form.Item>
+          <Form.Item name="alertIntegrationId" label={t('executorAlertSource')} extra={t('executorAlertSourceHint')}>
+            <Select allowClear showSearch={{ optionFilterProp: 'label' }} options={integrations.filter(i => i.scopes.includes('events:write') && i.groupIds[0] === groupId).map(i => ({ value: i.id, label: i.name }))} />
           </Form.Item>
           {assets.isError && <LoadError error={assets.error} onRetry={() => assets.refetch()} />}
           <Form.Item name="label" label={t('executorLabel')} extra={t('executorLabelHint')} rules={[{ required: true, whitespace: true, max: 100 }]}><Input maxLength={100} /></Form.Item>

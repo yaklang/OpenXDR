@@ -708,7 +708,7 @@ func init() {
 	// executor.DefaultCreatedAt holds the default value on creation for the created_at field.
 	executor.DefaultCreatedAt = executorDescCreatedAt.Default.(func() time.Time)
 	// executorDescLabel is the schema descriptor for label field.
-	executorDescLabel := executorFields[5].Descriptor()
+	executorDescLabel := executorFields[6].Descriptor()
 	// executor.LabelValidator is a validator for the "label" field. It is called by the builders before save.
 	executor.LabelValidator = func() func(string) error {
 		validators := executorDescLabel.Validators
@@ -726,7 +726,7 @@ func init() {
 		}
 	}()
 	// executorDescEnabled is the schema descriptor for enabled field.
-	executorDescEnabled := executorFields[6].Descriptor()
+	executorDescEnabled := executorFields[7].Descriptor()
 	// executor.DefaultEnabled holds the default value on creation for the enabled field.
 	executor.DefaultEnabled = executorDescEnabled.Default.(bool)
 	// executorDescID is the schema descriptor for id field.

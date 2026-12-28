@@ -34,6 +34,8 @@ import (
 	"openxdr/server/ent/event"
 	"openxdr/server/ent/executor"
 	"openxdr/server/ent/fact"
+	entintegration "openxdr/server/ent/integration"
+	"openxdr/server/ent/integrationgroup"
 	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/clockskew"
@@ -69,6 +71,9 @@ const (
 
 // executorSignContext 与 agent 指令签名用同一把私钥，前缀不同，两种签名不能互相冒用
 const executorSignContext = "openxdr-action-v1\x00"
+
+// scopeEvents 与 integration.ScopeEvents 相同；那个包引用本包，不能反过来引
+const scopeEvents = "events:write"
 
 // BlockHours 可选的封锁时长（小时）
 var BlockHours = []int{1, 4, 12, 24}
@@ -244,6 +249,20 @@ func (e *Engine) hasExecutor(ctx context.Context, asset uuid.UUID) (bool, error)
 	return e.DB.Executor.Query().Where(executor.EnabledEQ(true), executor.AssetIDEQ(asset)).Exist(ctx)
 }
 
+// seenBy 告警是不是执行器所在的那台 WAF 自己报的
+func seenBy(x *ent.Executor, al *ent.Alert) bool {
+	return x.AlertIntegrationID != nil && al.IntegrationID != nil && *al.IntegrationID == *x.AlertIntegrationID &&
+		al.GroupID != nil && *al.GroupID == x.GroupID
+}
+
+// reporters 登记了告警集成的启用执行器
+func (e *Engine) reporters(ctx context.Context) ([]*ent.Executor, error) {
+	if !e.ExecutorsEnabled {
+		return nil, nil
+	}
+	return e.DB.Executor.Query().Where(executor.EnabledEQ(true), executor.AlertIntegrationIDNotNil()).All(ctx)
+}
+
 func ownAddress(host *ent.Asset, ip string) bool {
 	a, err := netip.ParseAddr(ip)
 	return err == nil && slices.ContainsFunc(host.IPAddrs, func(s string) bool {
@@ -258,12 +277,17 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 	if !e.ExecutorsEnabled {
 		return nil
 	}
-	var hosts []uuid.UUID
+	var hosts, sources []uuid.UUID
 	if err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(inc.ID), alert.AssetIDNotNil()).
-		Unique(true).Select(alert.FieldAssetID).Scan(ctx, &hosts); err != nil || len(hosts) == 0 {
+		Unique(true).Select(alert.FieldAssetID).Scan(ctx, &hosts); err != nil {
 		return err
 	}
-	executors, err := e.DB.Executor.Query().Where(executor.EnabledEQ(true), executor.AssetIDIn(hosts...)).All(ctx)
+	if err := e.DB.Alert.Query().Where(alert.IncidentIDEQ(inc.ID), alert.IntegrationIDNotNil()).
+		Unique(true).Select(alert.FieldIntegrationID).Scan(ctx, &sources); err != nil {
+		return err
+	}
+	executors, err := e.DB.Executor.Query().Where(executor.EnabledEQ(true),
+		executor.Or(executor.AssetIDIn(hosts...), executor.AlertIntegrationIDIn(sources...))).All(ctx)
 	if err != nil {
 		return err
 	}
@@ -272,8 +296,12 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 		if err != nil {
 			return err
 		}
+		scope := alert.AssetIDEQ(x.AssetID)
+		if x.AlertIntegrationID != nil {
+			scope = alert.Or(scope, alert.And(alert.IntegrationIDEQ(*x.AlertIntegrationID), alert.GroupIDEQ(x.GroupID)))
+		}
 		alerts, err := e.DB.Alert.Query().
-			Where(alert.IncidentIDEQ(inc.ID), alert.AssetIDEQ(x.AssetID), alert.SeverityGTE(verdictMinSeverity),
+			Where(alert.IncidentIDEQ(inc.ID), scope, alert.SeverityGTE(verdictMinSeverity),
 				alert.CommandIDIsNil(), alert.AutomationIDIsNil(), alert.HealthcheckEQ(false),
 				alert.Not(alert.RuleIDHasPrefix(decoy.ObservationRulePrefix))).
 			Order(ent.Desc(alert.FieldSeverity), ent.Desc(alert.FieldTs)).
@@ -297,7 +325,11 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 			var doc eventDoc
 			_ = json.Unmarshal(ev.Raw, &doc)
 			address, err := ParseBlockAddress(doc.Src.IP)
-			if err != nil || !fromSource(host, ev, doc) || seen[address] {
+			if err != nil || seen[address] {
+				continue
+			}
+			// 来源对上了自己的主机，是自己人往外打，不是访客
+			if seenBy(x, al) && doc.Metadata.AssetRole == "source" || !seenBy(x, al) && !fromSource(host, ev, doc) {
 				continue
 			}
 			seen[address] = true
@@ -1001,11 +1033,14 @@ func ptr(id *uuid.UUID) uuid.UUID {
 // ErrExecutorAsset 被保护的主机不合适
 var ErrExecutorAsset = errors.New("被保护的主机不存在、已下线或不在集成授权的组里")
 
+// ErrExecutorSource 告警集成不合适
+var ErrExecutorSource = errors.New("告警集成须授权 events:write，且与执行器授权同一个组")
+
 // ErrExecutorBusy 还有没结束的封锁，不能换主机或删除
 var ErrExecutorBusy = errors.New("还有待审批或生效中的封锁，先处理完再改被保护的主机或删除")
 
 // SaveExecutor 新建或修改集成的执行器配置。换主机要等手上的封锁都结束，免得解封找不到原来的位置
-func SaveExecutor(ctx context.Context, tx *ent.Tx, integration, group, asset uuid.UUID, label string, enabled bool) (*ent.Executor, error) {
+func SaveExecutor(ctx context.Context, tx *ent.Tx, integration, group, asset uuid.UUID, source *uuid.UUID, label string, enabled bool) (*ent.Executor, error) {
 	// 锁住主机行：与主机换组互斥，绑定之后它不会再离开这个组
 	host, err := tx.Asset.Query().Where(entasset.IDEQ(asset), entasset.GroupIDEQ(group), entasset.RetiredAtIsNil()).
 		Where(func(s *entsql.Selector) { s.ForUpdate() }).Exist(ctx)
@@ -1015,9 +1050,22 @@ func SaveExecutor(ctx context.Context, tx *ent.Tx, integration, group, asset uui
 	if !host {
 		return nil, ErrExecutorAsset
 	}
+	if source != nil {
+		i, err := tx.Integration.Query().Where(entintegration.IDEQ(*source)).Only(ctx)
+		if err != nil && !ent.IsNotFound(err) {
+			return nil, err
+		}
+		granted, err := tx.IntegrationGroup.Query().Where(integrationgroup.IntegrationIDEQ(*source), integrationgroup.GroupIDEQ(group)).Exist(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if i == nil || !granted || !slices.Contains(i.Scopes, scopeEvents) {
+			return nil, ErrExecutorSource
+		}
+	}
 	x, err := tx.Executor.Query().Where(executor.IntegrationIDEQ(integration)).Where(func(s *entsql.Selector) { s.ForUpdate() }).Only(ctx)
 	if ent.IsNotFound(err) {
-		return tx.Executor.Create().SetIntegrationID(integration).SetGroupID(group).SetAssetID(asset).SetLabel(label).SetEnabled(enabled).Save(ctx)
+		return tx.Executor.Create().SetIntegrationID(integration).SetGroupID(group).SetAssetID(asset).SetNillableAlertIntegrationID(source).SetLabel(label).SetEnabled(enabled).Save(ctx)
 	}
 	if err != nil {
 		return nil, err
@@ -1027,7 +1075,11 @@ func SaveExecutor(ctx context.Context, tx *ent.Tx, integration, group, asset uui
 			return nil, err
 		}
 	}
-	return tx.Executor.UpdateOne(x).SetGroupID(group).SetAssetID(asset).SetLabel(label).SetEnabled(enabled).Save(ctx)
+	update := tx.Executor.UpdateOne(x).SetGroupID(group).SetAssetID(asset).SetLabel(label).SetEnabled(enabled)
+	if source == nil {
+		return update.ClearAlertIntegrationID().Save(ctx)
+	}
+	return update.SetAlertIntegrationID(*source).Save(ctx)
 }
 
 // DeleteExecutor 删除执行器配置，历史指令与处置记录保留

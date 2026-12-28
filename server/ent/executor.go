@@ -26,6 +26,8 @@ type Executor struct {
 	GroupID uuid.UUID `json:"group_id,omitempty"`
 	// AssetID holds the value of the "asset_id" field.
 	AssetID uuid.UUID `json:"asset_id,omitempty"`
+	// AlertIntegrationID holds the value of the "alert_integration_id" field.
+	AlertIntegrationID *uuid.UUID `json:"alert_integration_id,omitempty"`
 	// Label holds the value of the "label" field.
 	Label string `json:"label,omitempty"`
 	// Enabled holds the value of the "enabled" field.
@@ -40,6 +42,8 @@ func (*Executor) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
+		case executor.FieldAlertIntegrationID:
+			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
 		case executor.FieldEnabled:
 			values[i] = new(sql.NullBool)
 		case executor.FieldLabel:
@@ -92,6 +96,13 @@ func (_m *Executor) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field asset_id", values[i])
 			} else if value != nil {
 				_m.AssetID = *value
+			}
+		case executor.FieldAlertIntegrationID:
+			if value, ok := values[i].(*sql.NullScanner); !ok {
+				return fmt.Errorf("unexpected type %T for field alert_integration_id", values[i])
+			} else if value.Valid {
+				_m.AlertIntegrationID = new(uuid.UUID)
+				*_m.AlertIntegrationID = *value.S.(*uuid.UUID)
 			}
 		case executor.FieldLabel:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -159,6 +170,11 @@ func (_m *Executor) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("asset_id=")
 	builder.WriteString(fmt.Sprintf("%v", _m.AssetID))
+	builder.WriteString(", ")
+	if v := _m.AlertIntegrationID; v != nil {
+		builder.WriteString("alert_integration_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
 	builder.WriteString(", ")
 	builder.WriteString("label=")
 	builder.WriteString(_m.Label)

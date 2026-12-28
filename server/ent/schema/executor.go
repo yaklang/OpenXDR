@@ -20,6 +20,8 @@ func (Executor) Fields() []ent.Field {
 		field.UUID("group_id", uuid.UUID{}).Unique(),
 		// 被保护的主机：落在它上面的告警才会自动提出封锁
 		field.UUID("asset_id", uuid.UUID{}),
+		// 同一台 WAF 用来报告警的集成。它报的攻击都经过这台 WAF，来源在它上面封，不管告警归到哪台主机
+		field.UUID("alert_integration_id", uuid.UUID{}).Optional().Nillable(),
 		// 网站名，只用于显示
 		field.String("label").NotEmpty().MaxLen(100),
 		field.Bool("enabled").Default(false),

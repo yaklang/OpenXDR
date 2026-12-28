@@ -362,11 +362,11 @@ WAF 等外部执行器用集成令牌来取「封锁 / 解封单个公网 IP」�
 
 1. 先把全部 server 节点升级到同一版本，再在部署配置设 `EXECUTOR_RESPONSE_ENABLED=true`（还需要 `RESPONSE_ENABLED=true` 与指令签名私钥），重启所有 server 节点。
 2. 新建集成：只授权 `actions:execute`（可加只读 scope），恰好一个组，签发令牌。配了执行器之后，要去掉这个 scope 或换组得先删执行器。
-3. 在「系统集成 → 外部执行器」指定保护的主机与网站名，并把页面上的平台公钥抄进执行器配置。执行器不要用首次连接时拿到的公钥。
+3. 在「系统集成 → 外部执行器」指定保护的主机与网站名；WAF 自己也往平台报告警时，再选它的告警集成，后面有多台主机或多个网站都能覆盖；并把页面上的平台公钥抄进执行器配置。执行器不要用首次连接时拿到的公钥。
 
 **取任务**：`POST /actions/claim`，`wait` 是没有任务时最多等几秒。集成没配执行器或组不对时返回 503 `not_enabled`。平台开关关着或执行器停用时仍返回 200，只给解封任务。每次调用都会更新在线时间。
 
-`payload` 是 base64 的 JSON 原文，`signature` 是 base64 的 `Ed25519("openxdr-action-v1\0" + 原文)`（`server/internal/containment/executor.go:608`）。**先对收到的原文验签，再解析**，不要重新序列化。执行器还应核对 `executor`、`group` 是自己，`claimBy` 没过，并按任务 `id` 去重。
+`payload` 是 base64 的 JSON 原文，`signature` 是 base64 的 `Ed25519("openxdr-action-v1\0" + 原文)`（`server/internal/containment/executor.go:640`）。**先对收到的原文验签，再解析**，不要重新序列化。执行器还应核对 `executor`、`group` 是自己，`claimBy` 没过，并按任务 `id` 去重。
 
 ```json
 {"v":1,"id":"…","executor":"<集成 UUID>","group":"<组 UUID>","action":"block_address",

@@ -71,6 +71,26 @@ func (_u *ExecutorUpdate) SetNillableAssetID(v *uuid.UUID) *ExecutorUpdate {
 	return _u
 }
 
+// SetAlertIntegrationID sets the "alert_integration_id" field.
+func (_u *ExecutorUpdate) SetAlertIntegrationID(v uuid.UUID) *ExecutorUpdate {
+	_u.mutation.SetAlertIntegrationID(v)
+	return _u
+}
+
+// SetNillableAlertIntegrationID sets the "alert_integration_id" field if the given value is not nil.
+func (_u *ExecutorUpdate) SetNillableAlertIntegrationID(v *uuid.UUID) *ExecutorUpdate {
+	if v != nil {
+		_u.SetAlertIntegrationID(*v)
+	}
+	return _u
+}
+
+// ClearAlertIntegrationID clears the value of the "alert_integration_id" field.
+func (_u *ExecutorUpdate) ClearAlertIntegrationID() *ExecutorUpdate {
+	_u.mutation.ClearAlertIntegrationID()
+	return _u
+}
+
 // SetLabel sets the "label" field.
 func (_u *ExecutorUpdate) SetLabel(v string) *ExecutorUpdate {
 	_u.mutation.SetLabel(v)
@@ -182,6 +202,12 @@ func (_u *ExecutorUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.AssetID(); ok {
 		_spec.SetField(executor.FieldAssetID, field.TypeUUID, value)
 	}
+	if value, ok := _u.mutation.AlertIntegrationID(); ok {
+		_spec.SetField(executor.FieldAlertIntegrationID, field.TypeUUID, value)
+	}
+	if _u.mutation.AlertIntegrationIDCleared() {
+		_spec.ClearField(executor.FieldAlertIntegrationID, field.TypeUUID)
+	}
 	if value, ok := _u.mutation.Label(); ok {
 		_spec.SetField(executor.FieldLabel, field.TypeString, value)
 	}
@@ -253,6 +279,26 @@ func (_u *ExecutorUpdateOne) SetNillableAssetID(v *uuid.UUID) *ExecutorUpdateOne
 	if v != nil {
 		_u.SetAssetID(*v)
 	}
+	return _u
+}
+
+// SetAlertIntegrationID sets the "alert_integration_id" field.
+func (_u *ExecutorUpdateOne) SetAlertIntegrationID(v uuid.UUID) *ExecutorUpdateOne {
+	_u.mutation.SetAlertIntegrationID(v)
+	return _u
+}
+
+// SetNillableAlertIntegrationID sets the "alert_integration_id" field if the given value is not nil.
+func (_u *ExecutorUpdateOne) SetNillableAlertIntegrationID(v *uuid.UUID) *ExecutorUpdateOne {
+	if v != nil {
+		_u.SetAlertIntegrationID(*v)
+	}
+	return _u
+}
+
+// ClearAlertIntegrationID clears the value of the "alert_integration_id" field.
+func (_u *ExecutorUpdateOne) ClearAlertIntegrationID() *ExecutorUpdateOne {
+	_u.mutation.ClearAlertIntegrationID()
 	return _u
 }
 
@@ -396,6 +442,12 @@ func (_u *ExecutorUpdateOne) sqlSave(ctx context.Context) (_node *Executor, err 
 	}
 	if value, ok := _u.mutation.AssetID(); ok {
 		_spec.SetField(executor.FieldAssetID, field.TypeUUID, value)
+	}
+	if value, ok := _u.mutation.AlertIntegrationID(); ok {
+		_spec.SetField(executor.FieldAlertIntegrationID, field.TypeUUID, value)
+	}
+	if _u.mutation.AlertIntegrationIDCleared() {
+		_spec.ClearField(executor.FieldAlertIntegrationID, field.TypeUUID)
 	}
 	if value, ok := _u.mutation.Label(); ok {
 		_spec.SetField(executor.FieldLabel, field.TypeString, value)

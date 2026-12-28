@@ -181,6 +181,12 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 		actions []action
 		// other 有不是「前面的设备看到公网来源」的证据；全是这种证据时，来源在设备上封，与主机本身无关
 		other bool
+		// front 有 WAF 自己报的告警（执行器登记了它的告警集成）
+		front bool
+	}
+	reporters, err := e.reporters(ctx)
+	if err != nil {
+		return nil, err
 	}
 	hosts := map[uuid.UUID]*hostPlan{}
 	var order []uuid.UUID
@@ -203,6 +209,11 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 			hp = &hostPlan{host: host, tier: t, auto: auto && outOfScope == "" && !get(e.Verdicts).Exempt[host.Hostname], alert: al, last: lastOf(al)}
 			hosts[host.ID] = hp
 			order = append(order, host.ID)
+		}
+		// WAF 报的攻击止步于 WAF 或经它转来：来源在 WAF 上封，主机上看到的是 WAF 自己
+		if slices.ContainsFunc(reporters, func(x *ent.Executor) bool { return seenBy(x, al) }) {
+			hp.front = true
+			continue
 		}
 		ev, err := e.eventOf(ctx, al)
 		if err != nil {
@@ -231,6 +242,9 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 				continue
 			}
 			if !hp.other {
+				if hp.front {
+					continue
+				}
 				if guarded, err := e.hasExecutor(ctx, hp.host.ID); err != nil {
 					return nil, err
 				} else if guarded {
