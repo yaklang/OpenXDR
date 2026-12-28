@@ -17,6 +17,7 @@ func TestHealthValidation(t *testing.T) {
 	if _, err := parseHealth(string(raw), now); err != nil {
 		t.Fatal(err)
 	}
+	h.Capabilities["netblock"] = capability{Path: "nft-lease", State: "active"}
 	h.Capabilities["local-accounts"] = capability{Path: "etc-passwd", State: "unavailable"}
 	raw, _ = json.Marshal(h)
 	if _, err := parseHealth(string(raw), now); err != nil {

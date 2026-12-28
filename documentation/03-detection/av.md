@@ -28,8 +28,8 @@
 
 ## 3. 本机文件扫描 `scan_file`
 
-- **指令**：`POST /api/commands` `{kind:"scan_file", assetId, target:"/abs/path"}`（`server/internal/api/commands.go:102`、`server/internal/response/hub.go:387`）。`scan_file` 需要 `target`（`server/internal/response/target.go:27`、:33`），按文件路径规则校验：规范绝对路径、≤4096 字节、不含 NUL/换行（`server/internal/response/target.go:76`）；Windows 盘符路径接受，但 `..` 段按 `/` 归一后拒绝（`server/internal/response/target.go:79-81`）。
-- **权限与审计**：与其它非 exec 指令相同，资产所在组 analyst 可下发；`exec` 的名单 / 审批闸门不适用于 `scan_file`（它只读、不改主机）。`scan_file` 回执与 `exec` 一样保存 `exit_code/stdout/stderr/truncated`（`server/internal/response/hub.go:535`）。
+- **指令**：`POST /api/commands` `{kind:"scan_file", assetId, target:"/abs/path"}`（`server/internal/api/commands.go:102`、`server/internal/response/hub.go:414`）。`scan_file` 需要 `target`（`server/internal/response/target.go:27`、:33`），按文件路径规则校验：规范绝对路径、≤4096 字节、不含 NUL/换行（`server/internal/response/target.go:76`）；Windows 盘符路径接受，但 `..` 段按 `/` 归一后拒绝（`server/internal/response/target.go:79-81`）。
+- **权限与审计**：与其它非 exec 指令相同，资产所在组 analyst 可下发；`exec` 的名单 / 审批闸门不适用于 `scan_file`（它只读、不改主机）。`scan_file` 回执与 `exec` 一样保存 `exit_code/stdout/stderr/truncated`（`server/internal/response/hub.go:562`）。
 - **agent 执行**：`respond::execute` 分派到 `scan::run`（`agent/src/respond/mod.rs:134`、`agent/src/respond/scan.rs:90`）。`validate_target`（`agent/src/respond/scan.rs:242`）要求绝对路径、无 `..`、非 `/proc` `/sys` `/dev` `/run`（含解析后路径）、存在且是普通文件（拒绝符号链接与目录）。`open_target` 用 `O_NOFOLLOW | O_NONBLOCK` 只打开一次并按句柄复核位置与类型，哈希、ClamAV 与 YARA 都读这个句柄（子进程从标准输入拿），中途换掉路径也不会各看各的文件；读取失败明确失败，不拿空哈希冒充结果。指令与 `exec` 一样并发执行（共用 8 个名额，`agent/src/main.rs`），不挡住后面的隔离与结束进程；哈希与两个扫描器共用一个期限。
 - **什么时候能说干净**：有命中就是 `malicious`；没有命中时，任一扫描器出错或超时、扫描期间文件被修改或替换、或文件超过 25 MiB（clamd 对超过 `MaxFileSize` 的文件不扫描也回 OK，发行版自带配置常见的是 25 MiB）而 ClamAV 未命中，都是 `unknown`，原因写在 `detail`。
 - **哈希**：文件 ≤128 MiB 时用 `file_hashes_uncached` 算 SHA-256 与 TLSH（`agent/src/respond/scan.rs:116`）；超过则 `hashSkipped: true`，仍执行扫描器。

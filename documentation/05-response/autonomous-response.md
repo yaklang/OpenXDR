@@ -38,7 +38,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 ### 2.1 CommandKind 全集
 
-`proto/agent.proto:67` 定义 16 种动作，`response.Kinds`（`server/internal/response/hub.go:368`）是字符串到枚举的唯一映射，也用于 API 参数校验。
+`proto/agent.proto:70` 定义 16 种动作，`response.Kinds`（`server/internal/response/hub.go:395`）是字符串到枚举的唯一映射，也用于 API 参数校验。
 
 | Kind（RPC 枚举） | 字符串 / API | target / 参数 | agent 实现与平台差异 | 可逆 |
 |---|---|---|---|---|
@@ -73,6 +73,15 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 - `block_execution`/`unblock_execution` 在下发前按资产 OS 再校验路径（`server/internal/response/target.go:156`、`server/internal/response/hub.go:205`）。
 - agent 侧二次自保：隔离时 `allow_endpoints` 为空直接拒绝（`agent/src/respond/isolate_linux.rs:70`）；封锁时 `netblock::check` 拒绝过宽网段、回环与包含本机地址或 server 地址（`OPENXDR_SERVER` 解析）的网段（`agent/src/respond/netblock.rs:190`、`agent/src/respond/netblock.rs:218`）。两端任一边放过都不会误伤。
 
+#### 网络封锁的本地到期
+
+内部调用方可为 `block_network` 设置 `response.Request.LeaseUntil`。Hub 按数据库时间校验，期限必须在未来且不超过 7 天，按 Unix 秒写入签名信封内的 `Command.lease_expires_unix`。省略或线上字段为 0 时保持原有行为。签名信封自身的有效期独立计算。同一 `CommandID` 重试只回查原记录，续期需用新 ID（`server/internal/response/hub.go:220-228`、`server/internal/response/hub.go:323-360`）。
+
+- 下发前须确认最新健康快照中 `capabilities.netblock` 为 `active` 且路径为 `nft-lease`。旧 agent 会忽略新字段，Windows 对带期限的封锁返回 `unsupported`，仍支持永久封锁（`agent/src/respond/netblock.rs:255-260`）。
+- Linux 在 `/etc/openxdr/netblock.nft` 首行注释中保存完整目标、已解析的网段、到期时间和单调时钟上限。临时文件权限为 0600，同步后原子改名。带期限的封锁落盘失败即拒绝执行。文件里的 nft 脚本只含永久封锁。启动时先过滤过期目标，再合并剩余归属并更新内核表，兼容旧版副本（`agent/src/respond/netblock/lease.rs:160-185`、`agent/src/respond/netblock/lease.rs:205-228`）。
+- agent 每秒检查一次，离线时照常运行。墙钟到期或开机时长达到上限即解除，失败后重试。同次开机重启 agent 沿用原上限，主机重启后用墙钟剩余时间与原预算的较小值重新计时。agent 停止期间由下次启动清理（`agent/src/respond/netblock/lease.rs:57-79`、`agent/src/respond/netblock/lease.rs:242-255`、`agent/src/respond/netblock/lease.rs:358`）。
+- 同目标取较晚的期限。已有永久封锁时，临时封锁失败且详情以 `already_blocked:` 开头。改为永久或主动解封会清除期限。不同目标共用地址或网段重叠时，只移除到期目标，其他归属继续生效（`agent/src/respond/netblock/lease.rs:91-137`、`agent/src/respond/netblock/lease.rs:270-325`）。
+
 ### 2.3 response.Hub 与 NATS 路由
 
 `response.Hub`（`server/internal/response/hub.go:43`）维护每 agent 一条 32 槽指令通道（`pendingPerAgent`，`server/internal/response/hub.go:31`），同一 agent 重连时关闭旧通道、摘除路由并挤掉其他节点的半开旧通道（`server/internal/response/hub.go:87`、`server/internal/response/router.go:48`）。
@@ -80,9 +89,9 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 `Hub.issue`（`server/internal/response/hub.go:186`）流程：
 
 1. 未启用 `RESPONSE_ENABLED` 直接失败；`kill_process` 必须带 PID 与 GUID（`server/internal/response/hub.go:195`）；资产必须有 agent。
-2. 用 `clockskew.DBNow` 取库时间建 `commands` 行；若调用方预留给定了 `CommandID` 且主键冲突、动作身份完全一致（`sameCommandIntent`，`server/internal/response/hub.go:333`），返回已有记录而不重复签名或投递——`containment` 与 `Lift` 靠它做到幂等（`server/internal/response/hub.go:238`）。
-3. 封进签名信封（§3），先尝试本节点通道 `enqueue`；本节点没有通道且配置了 `Router` 时经 NATS 投递（`server/internal/response/hub.go:261`）。
-4. 结果落状态：`sent` / `failed` / `unknown`。**能证明没进任何 agent 通道**的失败（离线、远端明确拒收）记 `failed`；其余可能已下发但响应丢失的记 `unknown`，并返回 `ErrDeliveryUnknown`，禁止自动重试（`server/internal/response/hub.go:264`、`server/internal/response/router.go:145`）。
+2. 用 `clockskew.DBNow` 取库时间建 `commands` 行；若调用方预留给定了 `CommandID` 且主键冲突、动作身份完全一致（`sameCommandIntent`，`server/internal/response/hub.go:360`），返回已有记录而不重复签名或投递——`containment` 与 `Lift` 靠它做到幂等（`server/internal/response/hub.go:247`）。
+3. 封进签名信封（§3），先尝试本节点通道 `enqueue`；本节点没有通道且配置了 `Router` 时经 NATS 投递（`server/internal/response/hub.go:270`）。
+4. 结果落状态：`sent` / `failed` / `unknown`。**能证明没进任何 agent 通道**的失败（离线、远端明确拒收）记 `failed`；其余可能已下发但响应丢失的记 `unknown`，并返回 `ErrDeliveryUnknown`，禁止自动重试（`server/internal/response/hub.go:273`、`server/internal/response/router.go:145`）。
 
 `NATSRouter`（`server/internal/response/router.go:26`）约定：
 
@@ -94,16 +103,16 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 | 超时 | 注册后 flush 5s；单次跨节点请求 10s（`server/internal/response/router.go:42`） |
 | 重试 | 只对 `nats.ErrNoResponders` 与 `errConnGone` 这两类能证明未下发的错误做有界重试（`natsretry`，`server/internal/response/router.go:139`）；超时/断连立即返回，由 Hub 记 `unknown` |
 
-单机模式没有 `Router`，agent 不在线直接记 `failed`（"agent 未连接指令通道"）。连接断开时，`Commands` 流退出后 `Detach` + `Abandon`：通道里尚未写进流的指令确定未送达，记 `failed`；`stream.Send` 出错则 `SendFailed` 记 `unknown`（`server/internal/grpcsvc/commands.go:85`、`server/internal/response/hub.go:439`、`server/internal/response/hub.go:456`）。
+单机模式没有 `Router`，agent 不在线直接记 `failed`（"agent 未连接指令通道"）。连接断开时，`Commands` 流退出后 `Detach` + `Abandon`：通道里尚未写进流的指令确定未送达，记 `failed`；`stream.Send` 出错则 `SendFailed` 记 `unknown`（`server/internal/grpcsvc/commands.go:85`、`server/internal/response/hub.go:466`、`server/internal/response/hub.go:483`）。
 
 ### 2.4 指令状态与回执
 
 `commands` 表（`server/ent/schema/command.go:24`）状态：`pending` → `sent` → `succeeded` / `failed` / `unsupported`，另有 `unknown`（投递或执行结果未知）。
 
-- 回执入口：`Commands` 双向流内收到的 `CommandResult`（`server/internal/grpcsvc/commands.go:62`）与独立 RPC `ReportCommandResult`（`server/internal/grpcsvc/command_receipts.go:17`，返回 `CommandResultAck`）。首条 `command_id` 为空的消息用于认领连接（`server/internal/response/hub.go:510`）。
-- `Hub.Complete`（`server/internal/response/hub.go:505`）校验回执属于该 agent 名下资产；状态只允许从 `pending/sent/unknown` 转终态，**终态保持首次记录**；`exec` 回执附带 exit_code/stdout/stderr/truncated（`server/internal/response/hub.go:535`），`scan_file` 回执的 stdout 为扫描报告 JSON（`server/internal/response/hub.go:535`）；入库前把 NUL 换成可见字符、非法 UTF-8 替换（`server/internal/response/hub.go:566`）。`uninstall_agent` 成功回执触发 `Hub.Uninstalled` 自动下线（`server/internal/response/hub.go:558`、`server/internal/assetretire/uninstall.go:15`）。
+- 回执入口：`Commands` 双向流内收到的 `CommandResult`（`server/internal/grpcsvc/commands.go:62`）与独立 RPC `ReportCommandResult`（`server/internal/grpcsvc/command_receipts.go:17`，返回 `CommandResultAck`）。首条 `command_id` 为空的消息用于认领连接（`server/internal/response/hub.go:537`）。
+- `Hub.Complete`（`server/internal/response/hub.go:532`）校验回执属于该 agent 名下资产；状态只允许从 `pending/sent/unknown` 转终态，**终态保持首次记录**；`exec` 回执附带 exit_code/stdout/stderr/truncated（`server/internal/response/hub.go:562`），`scan_file` 回执的 stdout 为扫描报告 JSON（`server/internal/response/hub.go:562`）；入库前把 NUL 换成可见字符、非法 UTF-8 替换（`server/internal/response/hub.go:593`）。`uninstall_agent` 成功回执触发 `Hub.Uninstalled` 自动下线（`server/internal/response/hub.go:585`、`server/internal/assetretire/uninstall.go:15`）。
 - 回执对不上本 agent 名下指令返回 `ErrReceiptRejected`（gRPC NotFound），agent 将本地回执移入隔离区不再重传（`agent/src/receipts.rs:385`）。
-- 结果状态映射不把未知枚举解释成已知失败：未识别值记 `unknown`（`server/internal/response/hub.go:398`）；`UNSPECIFIED` 表示执行被停机打断、结果未知（`proto/agent.proto:106`、`server/internal/grpcsvc/command_receipts.go:29`）。
+- 结果状态映射不把未知枚举解释成已知失败：未识别值记 `unknown`（`server/internal/response/hub.go:425`）；`UNSPECIFIED` 表示执行被停机打断、结果未知（`proto/agent.proto:108`、`server/internal/grpcsvc/command_receipts.go:29`）。
 - 重连不重放旧指令：新连接只收新指令，迟到回执仍可入库（`server/internal/grpcsvc/commands.go:51`）。
 
 ### 2.5 agent respond 执行与幂等
@@ -123,7 +132,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 | 项 | 实现 |
 |---|---|
 | 密钥 | `COMMAND_SIGNING_KEY_FILE` 指向 PKCS#8 PEM Ed25519 私钥（`server/internal/response/sign.go:26`、`server/main.go:1768`）。`RESPONSE_ENABLED=true` 时缺失或加载失败直接退出启动；未启用响应时配了也加载并下发公钥，让 agent 提前固定 |
-| 信封 | `SignedCommand{Command, agent_id, expires_unix}`（`proto/agent.proto:62`），`seal` 序列化后附在 `Command.envelope`，签名为 `Ed25519(signContext ‖ envelope)`（`server/internal/response/sign.go:55`） |
+| 信封 | `SignedCommand{Command, agent_id, expires_unix}`（`proto/agent.proto:64`），`seal` 序列化后附在 `Command.envelope`，签名为 `Ed25519(signContext ‖ envelope)`（`server/internal/response/sign.go:55`） |
 | 域分隔 | `openxdr-command-v1\0`，与 agent 侧一致，这把私钥签出的东西不能挪作别用（`server/internal/response/sign.go:23`、`agent/src/respond/signed.rs:12`） |
 | 有效期 | server 签发 1 小时（`server/internal/response/sign.go:20`）；agent 容忍到 24 小时上限（`MAX_TTL_SECS`，`agent/src/respond/signed.rs:16`），只容忍时钟偏差 |
 | 公钥下发 | `RegisterResponse.command_signer` 下发 32 字节公钥（`server/internal/grpcsvc/agent.go:79`、`server/internal/response/sign.go:47`）；agent 首次注册见到就持久固定（TOFU），之后 server 给别的也不换（`agent/src/spool.rs:191`、`agent/src/spool.rs:318`） |

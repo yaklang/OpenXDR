@@ -26,7 +26,7 @@ export function CollectorHealth({ asset }: { asset: Asset }) {
   const received = Date.parse(health.receivedAt)
   const stale = !Number.isFinite(received) || now - received > 90000 || received > now + 300000
   const skewSec = Number.isFinite(received) && health.reportedUnixMs > 0 ? Math.round(Math.abs(received - health.reportedUnixMs) / 1000) : 0
-  const rows = Object.entries(health.capabilities ?? {}).map(([name, value]) => ({ name, ...value }))
+  const rows = Object.entries(health.capabilities ?? {}).filter(([name]) => name !== 'netblock').map(([name, value]) => ({ name, ...value }))
   return <Card title={t('collectorTitle')} size="small">
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       {stale && <Alert type="warning" showIcon title={t('collectorStale')} />}

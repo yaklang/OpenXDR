@@ -186,7 +186,7 @@ Runner 单活（`server/main.go:356`，`server/internal/standingrules/runner.go:
 
 ## 5. SSH 钥匙盘点与认领
 
-- 采集：agent 以 root 上报 `AuthorizedKeysFile` / `AuthorizedKeysCommand` 覆盖的授权钥匙，只报指纹（`SHA256:<43 位 base64>`，`server/internal/sshkeys/sshkeys.go:53`）、注释、账号与选项，不报公钥原文；快照通过 gRPC `ReportSSHKeys` 上报（`proto/agent.proto:15`、`proto/agent.proto:181`），由 `sshkeys.Service.IngestSnapshot` 物化（`server/internal/sshkeys/sshkeys.go:176`，在 `server/main.go:278` 注入 gRPC）。详见 [主机接入与 SSH 纳管](../02-collection/enrollment.md)。
+- 采集：agent 以 root 上报 `AuthorizedKeysFile` / `AuthorizedKeysCommand` 覆盖的授权钥匙，只报指纹（`SHA256:<43 位 base64>`，`server/internal/sshkeys/sshkeys.go:53`）、注释、账号与选项，不报公钥原文；快照通过 gRPC `ReportSSHKeys` 上报（`proto/agent.proto:15`、`proto/agent.proto:183`），由 `sshkeys.Service.IngestSnapshot` 物化（`server/internal/sshkeys/sshkeys.go:176`，在 `server/main.go:278` 注入 gRPC）。详见 [主机接入与 SSH 纳管](../02-collection/enrollment.md)。
 - 观测不是事实：`List`（`server/internal/sshkeys/sshkeys.go:823`）把钥匙观测与 `ssh_logins` 交叉比对，得到 `usageStatus`（`active` 在用 / `idle` 90 天无登录，`IdleWindow`，`server/internal/sshkeys/sshkeys.go:43`）与 `claimStatus`（`claimed` / `unclaimed`，`server/internal/sshkeys/sshkeys.go:793`）；在用的排前面（`compareKeyRows`，`server/internal/sshkeys/sshkeys.go:975`）。
 - 认领：仅管理员通过 `POST /api/ssh-keys/claim` 确认持有人、所在机器、用途（可标 `shared`、设有效期 0–3650 天），写回一条 `source=human` 的 `key` 事实并审计 `fact_created`（`server/internal/api/sshkeys.go:59`）；重复认领返回 409。公钥注释只作提示。
 - 新钥匙：`handleNewKey`（`server/internal/sshkeys/sshkeys.go:578`）查写入它的登录会话、照常告警（`xdr:new-ssh-key`），并可生成待批移除提议（`EnsureRemovalProposal`，`server/internal/sshkeys/sshkeys.go:738`；`POST /api/ssh-keys/{id}/propose-removal`，`server/internal/api/sshkeys.go:178`），**从不自动删除**。

@@ -8,8 +8,8 @@
 
 | 概念 | 含义 | 源码依据 |
 |---|---|---|
-| `succeeded` | agent 动作回执成功，只说明执行器报告完成，不等于预期安全效果成立 | `server/internal/response/hub.go:398`、`server/ent/schema/command.go:25` |
-| `unknown` | 投递或执行结果未知（断线、超时、agent 中断等）；不能据此认定动作没有执行 | `server/internal/response/hub.go:505`、`agent/src/receipts.rs:137` |
+| `succeeded` | agent 动作回执成功，只说明执行器报告完成，不等于预期安全效果成立 | `server/internal/response/hub.go:425`、`server/ent/schema/command.go:25` |
+| `unknown` | 投递或执行结果未知（断线、超时、agent 中断等）；不能据此认定动作没有执行 | `server/internal/response/hub.go:532`、`agent/src/receipts.rs:137` |
 | `effective` / `ineffective` / `inconclusive` | 复核结论，是判断标签而非动作回执；只有机器结论通过确定性证据校验时才能写前两者 | `server/internal/response/verification.go:421` |
 
 复核记录按 `source` 分开存储，来源之间互不覆盖：
@@ -96,6 +96,8 @@ OCSF 1007 的 `activity_id=1` 为进程启动、`2` 为进程退出（`agent/src
 
 ### 3.5 执行回执的语义边界
 
+带期限的 `block_network` 成功回执仅确认下发时的封锁。agent 离线到期解除不会改写原回执，复核当前效果仍需独立证据（`agent/src/respond/netblock/lease.rs:242-255`）。
+
 `command_status` 只读查询当前会话组内资产的指令最新回执，不依赖该组是否配置 SQL 查询身份；参数仅 `{"command": UUID}`，输出带 `effect=not_assessed_by_this_tool`、`retry=not_authorized_by_this_tool`（`server/internal/agentchat/command_status.go:20`、`server/internal/agentchat/command_status.go:46`、`server/internal/agentchat/command_status.go:56`）。资产换组后旧会话查不到；不存在与组外返回相同错误；不重新执行、不修改状态。
 
 | 情形 | 行为 |
@@ -120,7 +122,7 @@ agent 在执行前先持久预留，执行后先落盘再上报，重启只补�
 | 预留 | `reserve` 写入状态为 `UNSPECIFIED` 的占位和 `seen`；已有记录或 `seen` 命中返回 `false`（不重执行）；记录满或写盘失败拒绝执行新指令（`agent/src/receipts.rs:219`） |
 | 完成落盘 | `finish` 写临时文件、同步、原子替换并同步目录；写盘失败保留内存结果每 5 秒重试，不重执行；进程此时退出，下次启动把占位按“执行被打断、结果未知、未重执行”上报（`agent/src/receipts.rs:137`、`agent/src/main.rs:597`） |
 | 上报循环 | 每 5 秒一轮，逐条调用 `ReportCommandResult`，单条超时 15 秒；`command_id` 匹配的 ACK 才删除；旧 server 返回 `Unimplemented` 视为已走指令流送达并删除；`NotFound`/`PermissionDenied`/`InvalidArgument` 移入隔离区；身份变更后的旧回执也移入隔离区（`agent/src/receipts.rs:295`、`agent/src/receipts.rs:336`、`agent/src/receipts.rs:385`、`agent/src/receipts.rs:392`） |
-| 服务端 ACK | `ReportCommandResult` 校验 UUID、状态枚举与 agent 身份；`Hub.Complete` 持久化成功或指令已有合法终态才 ACK；`ErrReceiptRejected` 返回 `NotFound`，其他失败返回 `Unavailable` 保留重传（`server/internal/grpcsvc/command_receipts.go:17`、`server/internal/response/hub.go:505`） |
+| 服务端 ACK | `ReportCommandResult` 校验 UUID、状态枚举与 agent 身份；`Hub.Complete` 持久化成功或指令已有合法终态才 ACK；`ErrReceiptRejected` 返回 `NotFound`，其他失败返回 `Unavailable` 保留重传（`server/internal/grpcsvc/command_receipts.go:17`、`server/internal/response/hub.go:532`） |
 | 流兼容 | agent 完成落盘后仍顺着 `Commands` 双向流回一份供旧 server 使用；新 server 重复收到按终态幂等。`Commands` 的 `Complete` 失败会结束流并解除在线通道（`agent/src/main.rs:601`、`server/internal/grpcsvc/commands.go:62`） |
 | 健康快照 | 上报可选 `receipts: {pending, incomplete}`：`pending` 是已落盘待确认的终态，`incomplete` 含执行中及中断占位；服务端校验两者各自及合计不超过 256（`agent/src/health.rs:65`、`server/internal/grpcsvc/health.go:152`、`web/src/components/CollectorHealth.tsx:38`） |
 

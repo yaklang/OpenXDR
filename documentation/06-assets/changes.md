@@ -111,7 +111,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 - `POST /api/assets/{id}/uninstall`（`server/internal/api/assetuninstall.go:20`）：组 admin；`reason` 必填 ≤500 字符；已退役或无 agent 返回 409，存在 `pending/active` 处置也返回 409；经 `hub.Issue` 下发 `uninstall_agent`（下发人记为登录用户名），立即返回 202 `{commandId, status}`，审计 `agent_uninstall_requested`（`server/internal/api/assetuninstall.go:58`）。`hub.Issue` 要求 `RESPONSE_ENABLED=true`，否则失败（`server/internal/response/hub.go:186`）。
 - agent 侧 `uninstall`（`agent/src/respond/uninstall.rs:49`）先查本机残留处置（主机隔离/隔离表副本、网络封锁、执行拦截、隔离文件，`agent/src/respond/uninstall.rs:18`），有残留回执失败；否则安排卸载脚本几秒后停止并删除自身，先回执成功。
-- 回执成功时 `hub` 调用 `Uninstalled`（`server/internal/response/hub.go:558`，回调接在 `server/main.go:225`）→ `assetretire.Uninstalled`（`server/internal/assetretire/uninstall.go:15`）以 `cmd.IssuedBy` 为操作人、原因「已卸载 agent（指令 …）」调用 `Retire`，再记系统审计 `asset_retired`（`server/internal/assetretire/uninstall.go:28`）。先下线再停自身，最后上报的停止动作不会变成篡改告警；失败只记日志，管理员仍可手动下线。旧版 agent 收到该指令回执失败，需先升级（`CHANGELOG.md:157`）。
+- 回执成功时 `hub` 调用 `Uninstalled`（`server/internal/response/hub.go:585`，回调接在 `server/main.go:225`）→ `assetretire.Uninstalled`（`server/internal/assetretire/uninstall.go:15`）以 `cmd.IssuedBy` 为操作人、原因「已卸载 agent（指令 …）」调用 `Retire`，再记系统审计 `asset_retired`（`server/internal/assetretire/uninstall.go:28`）。先下线再停自身，最后上报的停止动作不会变成篡改告警；失败只记日志，管理员仍可手动下线。旧版 agent 收到该指令回执失败，需先升级（`CHANGELOG.md:157`）。
 
 ### 3.4 退役资产未结项兜底（`assetretire.Closer`）
 
@@ -145,7 +145,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 - 开关：采集配置 `collectResources`（`server/internal/api/agentconfig.go:30`），缺省 `false`（`agent/src/collector/config.rs:43`）；控制台资产详情「采集配置」中默认关闭（`web/src/pages/AssetDetailPage.tsx:71`）。`GET/PUT /api/assets/{id}/config`（analyst 可写，`server/internal/api/agentconfig.go:33`、`server/internal/api/agentconfig.go:60`），配置随 agent 下次注册（重连或重启）生效；关闭开关时 server 立即清空已存样本（`server/internal/api/agentconfig.go:84`），并拒绝 agent 重连前按旧配置上报的样本（见 4.2）。PUT 记 `agent_config_set` 审计（`server/internal/api/agentconfig.go:96`）。
 - 采样（`agent/src/collector/resources.rs:1`）：Linux/Windows 下开启后启动即采一次，之后每 60 秒一次（`INTERVAL`，`agent/src/collector/resources.rs:17`；启动点 `agent/src/collector/mod.rs:189`）。`cpuPercent` 取相邻两次采样差值（0–100），首个样本省略；负载 `load1/load5/load15` 仅 Linux 有；内存/交换区可用量夹到总量以内；磁盘只留本地真实文件系统（排除 tmpfs、overlay、proc/sysfs、fuse、nfs/cifs/smb 等，`agent/src/collector/resources.rs:136`），同一设备只留最短挂载点，最多 64 项，挂载点/文件系统名清控制字符并截 512/32 字节（`agent/src/collector/resources.rs:183`）。
-- 上报：样本放在 `ReportHealth` 的 `health_json` 顶层 `resources` 字段（`server/internal/grpcsvc/health.go:51`），不改 proto。agent 仅在当前一轮采集有样本且未超过 5 分钟时附带（`RESOURCES_MAX_AGE`，`agent/src/health.rs:20`、`agent/src/health.rs:297`）；关闭开关时字段不出现。
+- 上报：样本放在 `ReportHealth` 的 `health_json` 顶层 `resources` 字段（`server/internal/grpcsvc/health.go:51`），不改 proto。agent 仅在当前一轮采集有样本且未超过 5 分钟时附带（`RESOURCES_MAX_AGE`，`agent/src/health.rs:20`、`agent/src/health.rs:308`）；关闭开关时字段不出现。
 
 ### 4.2 服务端校验、存储与过期
 

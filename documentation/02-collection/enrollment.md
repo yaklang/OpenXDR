@@ -191,7 +191,7 @@ HTTP 状态映射：令牌无效 401；在线/改组/未归组 409；用途不�
 
 agent 侧（仅 Linux、需 root，否则上报能力 `unavailable`）覆盖：`sshd -T` 的 `AuthorizedKeysFile`（展开 `%h/%u/%U/%%`）、`/etc/passwd` 中所有用户家目录的 `.ssh/authorized_keys`（及 `authorized_keys2`）、`/etc/ssh/authorized_keys.d/`（`agent/src/collector/sshkeys.rs:1-14`、:243-249、:393-421）。
 
-- **只报指纹不报公钥原文**：字段为账号、绝对路径、密钥类型、`SHA256:<43 位 base64>` 指纹、选项、尾部注释；注释攻击者可伪造，仅作提示（`agent/src/collector/sshkeys.rs:9-11`、`proto/agent.proto:172-188`）。
+- **只报指纹不报公钥原文**：字段为账号、绝对路径、密钥类型、`SHA256:<43 位 base64>` 指纹、选项、尾部注释；注释攻击者可伪造，仅作提示（`agent/src/collector/sshkeys.rs:9-11`、`proto/agent.proto:174-190`）。
 - 边界：文件以 `O_RDONLY|O_NONBLOCK|O_NOFOLLOW` 打开，单文件 ≤1 MiB、总条数 ≤4096、单帧 ≤3 MiB；启动盘点一次，之后由 fswatch 变更信号 300 ms 防抖重扫（`agent/src/collector/sshkeys.rs:34-51`、:282、:854-900）。
 - 截断即暂缓上报，避免服务端把缺失尾部误标 `present=false`；上报 RPC 10 秒超时，失败指数退避 15 秒起、翻倍封顶 10 分钟；服务端 `Unimplemented` 则停止（`agent/src/collector/sshkeys.rs:53-65`、:183-240、:963-1002）。
 - 服务端 gRPC `ReportSSHKeys` 校验 agent 身份、资产未下线、刷新 `last_seen` 后调用 `IngestAssetSnapshot`（`server/internal/grpcsvc/sshkeys.go:19-62`）。

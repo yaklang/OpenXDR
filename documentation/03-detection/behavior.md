@@ -220,7 +220,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 ### 6.2 停止告知
 
 - agent 收到 SIGTERM/SIGINT（Windows 为 CTRL_C/CTRL_BREAK）时记下发信号方（`agent/src/stop.rs:19`–`64`）；`describe` 读发送方 comm（≤256 字节，控制字符替换为 `?`），发送方是 systemd（pid 1）时查询 `systemctl is-system-running` 与 `is-active shutdown.target`（每条至多 500ms）；`stopping` 为 `stopping` 或 `shutdown.target` 为 `active/activating` 才判 `shutdown=true`，`degraded` 不算关机（`agent/src/stop.rs:67`–`116`、`agent/src/stop.rs:98`、`agent/src/stop.rs:113`）。
-- 停止前最后一次健康快照带 `stopping` 字段（`agent/src/main.rs:253`–`262`、`agent/src/health.rs:73`–`82`），平时快照不带；agent 健康上报每 15 秒一次、单次超时 5 秒（`agent/src/health.rs:303`–`316`）。
+- 停止前最后一次健康快照带 `stopping` 字段（`agent/src/main.rs:253`–`262`、`agent/src/health.rs:73`–`82`），平时快照不带；agent 健康上报每 15 秒一次、单次超时 5 秒（`agent/src/health.rs:314`–`316`）。
 - server `grpcsvc` 严格校验（`server/internal/grpcsvc/health.go:67`–`83`）：信号只认 `SIGTERM`、`SIGINT`、`CTRL_C`、`CTRL_BREAK`；`atUnixMs` 与 `reportedUnixMs` 相差 ≤ 5 分钟；`senderComm` ≤ 256、`systemState` ≤ 64 且可打印；不合格整份拒绝（`server/internal/grpcsvc/health.go:144`–`158`）。快照另校验 `reportedUnixMs` 与服务端相差 ≤ 5 分钟、组件名与状态枚举、`reason` ≤ 256 且仅 `degraded` 可带、`rebuilds>0` 须有 `reason`（`server/internal/grpcsvc/health.go:114`–`142`）。通过后随 `collector_health` 落 `assets.collector_health`，资产列表接口带 `collectorHealth` 与 `silentSince`（`server/internal/api/api.go:538`–`530`）。
 
 ### 6.3 规则联动与平台节点自检

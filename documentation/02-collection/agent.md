@@ -36,7 +36,7 @@
 
 命令行子命令（`agent/src/main.rs:37-52`）：`version`、`status [--brief]`、`uninstall-check`、`enroll-request <目录>`、`enroll-apply <目录>`。
 
-注册请求字段：hostname、os（仅 family，如 `linux`/`windows`）、非回环 IP 列表、agent_version、arch、自身二进制 SHA-256（`agent/src/main.rs:381-390`、`proto/agent.proto:122-129`）。server 在 `RegisterResponse` 返回 `agent_id`（UUID）、`config_json`、可选升级三元组（`upgrade_sha256` / `upgrade_platform` / `upgrade_signature`）与 `command_signer` 公钥（`proto/agent.proto:131-146`；server 侧 `server/internal/grpcsvc/agent.go:46-90`）。
+注册请求字段：hostname、os（仅 family，如 `linux`/`windows`）、非回环 IP 列表、agent_version、arch、自身二进制 SHA-256（`agent/src/main.rs:381-390`、`proto/agent.proto:124-131`）。server 在 `RegisterResponse` 返回 `agent_id`（UUID）、`config_json`、可选升级三元组（`upgrade_sha256` / `upgrade_platform` / `upgrade_signature`）与 `command_signer` 公钥（`proto/agent.proto:133-148`；server 侧 `server/internal/grpcsvc/agent.go:46-90`）。
 
 ### 1.3 gRPC 接口（`proto/agent.proto:9-24`）
 
@@ -44,7 +44,7 @@
 |---|---|---|
 | `Register` | 一元 | 注册、取采集配置、升级信息、指令签名公钥 |
 | `ReportEvents` | 客户端流 | 事件上报（每批分 64 条一段，服务端回 `received`） |
-| `ReportHealth` | 一元 | 健康/采集状态快照，默认每 15 秒一次（`agent/src/health.rs:303-318`） |
+| `ReportHealth` | 一元 | 健康/采集状态快照，默认每 15 秒一次（`agent/src/health.rs:314-329`） |
 | `ReportSSHKeys` | 一元 | Linux SSH 授权钥匙观测快照（`agent/src/collector/sshkeys.rs:185-240`） |
 | `Commands` | 双向流 | 首条 `CommandResult` 仅带 `agent_id` 认领连接，之后收签名指令、回流结果 |
 | `ReportCommandResult` | 一元 | 独立回执重传（断线不取消执行，结果落盘后重试） |
@@ -90,7 +90,9 @@
 
 ### 2.3 健康与状态（health / status / status_proto）
 
-**健康快照**（`agent/src/health.rs:99-117`）经 `ReportHealth` 每 15 秒上报；服务端不支持（`Unimplemented`）则停止上报（`agent/src/health.rs:303-318`）。字段：`bootId`（每次启动 UUID）、`sequence`（每次自增）、`reportedUnixMs`、`queueBytes` / `queueBatches` / `queueLimitBytes`、`droppedEvents`、`writeBlocked`、`capabilities`、`receipts`（`pending` / `incomplete`）、可选 `stopping`、可选 `resources`。
+**健康快照**（`agent/src/health.rs:99-117`）经 `ReportHealth` 每 15 秒上报；服务端不支持（`Unimplemented`）则停止上报（`agent/src/health.rs:314-329`）。字段：`bootId`（每次启动 UUID）、`sequence`（每次自增）、`reportedUnixMs`、`queueBytes` / `queueBatches` / `queueLimitBytes`、`droppedEvents`、`writeBlocked`、`capabilities`、`receipts`（`pending` / `incomplete`）、可选 `stopping`、可选 `resources`。
+
+`capabilities.netblock` 单独标记网络封锁能否在本机到期。Linux 能访问 nft、系统时钟和持久化目录时上报 `state=active`、`path=nft-lease`，其余情况上报 `unavailable`。它只随快照发送，不计入采集降级、采集异常通知或指标（`agent/src/health.rs:274-284`、`server/internal/liveness/health.go:54`、`server/internal/telemetry/collector_health.go:20`）。先升级 server，再升级 agent，旧 server 会拒收未知的能力名。
 
 - **能力集合**（`agent/src/collector/mod.rs:127-146`、`agent/src/health.rs:169-188`）：`process`、`files`、`network`、`dns`、`auth`、`inventory`、`local-accounts`（Linux）、`software`（Linux）、`ssh-keys`（Linux）；Windows 另报 `powershell`、`persist`（`agent/src/collector/mod.rs:164-184`）、`sysmon`（`agent/src/collector/authwatch_win.rs:685`）；Linux 另报 `kmod`（`agent/src/collector/kmodwatch.rs:46`）。每次新一轮采集 `begin` 推进 `generation`，旧代际的异步回调不覆盖新状态（`agent/src/health.rs:226-238`）。
 - **状态值**：`active`（路径启动成功）、`degraded`（已知降级）、`unavailable`（当前不可用）、`disabled`（配置关闭）、`unknown`（尚无反馈）。未反馈路径保持 `unknown`，不能据此宣称整机采集完整（`agent/src/health.rs:179`）。`degraded` 可带 `reason`（控制字符/双向控制符替换为 `?`，按字符边界截到 256 字节，`agent/src/health.rs:200-225`）。
@@ -357,7 +359,7 @@ agent 的 `respond/` 模块执行 server 下发的指令：结束进程、主机
 | 缓存 | 满时保留旧证据、置 `write_blocked`、每 5 秒重试；损坏/身份变化批次移入隔离区不卡补传（`agent/src/spool.rs:238-243`、`agent/src/spool.rs:273-287`） |
 | 降级 | 逐级降级不跳档；容器/WSL2 中 netlink 拒绝启动退轮询，轮询会漏 1 秒内短命进程、cmdline 常为空（`agent/src/collector/netlink.rs:61-65`、`agent/src/collector/poll.rs:1-2`） |
 | 缺失字段 | execfacts、哈希、cmdline、用户名、DNS 进程归属等都是尽力而为，读不到就缺省，不拿别的进程顶替（`agent/src/collector/execfacts.rs:1-3`、`agent/src/collector/mod.rs:966-972`） |
-| 停用/旧 server | `ReportHealth` 返回 `Unimplemented` 停止上报；`ReportSSHKeys` 返回 `Unimplemented` 停止上报（`agent/src/health.rs:310-313`、`agent/src/collector/sshkeys.rs:213-216`）；`resources`/`reason`/`rebuilds`/`recoveries` 字段需新版 server |
+| 停用/旧 server | `ReportHealth` 返回 `Unimplemented` 停止上报；`ReportSSHKeys` 返回 `Unimplemented` 停止上报（`agent/src/health.rs:321-324`、`agent/src/collector/sshkeys.rs:213-216`）；`resources`/`reason`/`rebuilds`/`recoveries` 字段需新版 server |
 | 时钟 | 健康快照采样时刻与服务端相差 >5 分钟被拒；指令验签时本机时钟早于 Unix 纪元拒绝；`status` 以 60 秒无成功健康上报判失联（`server/internal/grpcsvc/health.go:118-121`、`agent/src/main.rs:396-400`、`agent/src/status_proto.rs:16-17`） |
 | 停止 | SIGKILL、强制结束计划任务、断电不走排空流程，可能丢未落盘事件；Windows 服务管理器停止事件未接入控制台信号路径；升级后退出码 75 由服务管理器拉起（`agent/src/main.rs:239-243`） |
 | 认证追踪 | wtmp/btmp 不保留已轮转旧文件句柄，无持久化游标（重启从末尾开始）；journal 超长/非 UTF-8 行拒绝数仅在本轮 reader 日志；排空无换行流可能阻塞该 reader（`agent/src/collector/authwatch.rs:351-376`、`agent/src/collector/authwatch.rs:242-279`） |

@@ -19,7 +19,7 @@ func TestHealthProblemsSilentReason(t *testing.T) {
 		}
 		return h
 	}
-	plain := healthProblems(parse(`{"capabilities":{"process":{"path":"etw","state":"degraded"}}}`), false, 0)
+	plain := healthProblems(parse(`{"capabilities":{"netblock":{"state":"unavailable"},"process":{"path":"etw","state":"degraded"}}}`), false, 0)
 	silent := healthProblems(parse(`{"capabilities":{"process":{"path":"etw","state":"degraded","reason":"持续 5 分钟收不到进程事件，自检进程也没被看到"}}}`), false, 0)
 	if len(plain) != 1 || len(silent) != 1 {
 		t.Fatalf("应各有一项问题: %v %v", plain, silent)

@@ -252,7 +252,7 @@ function AssetDetail() {
   const eventCount = !events.isError && events.data ? `${events.data.items.length}${events.data.truncated ? '+' : ''}` : '-'
   const collectorDegraded = Boolean(
     asset.collectorHealth?.writeBlocked ||
-    Object.values(asset.collectorHealth?.capabilities ?? {}).some(c => c.state === 'degraded' || c.state === 'unavailable') ||
+    Object.entries(asset.collectorHealth?.capabilities ?? {}).some(([name, c]) => name !== 'netblock' && (c.state === 'degraded' || c.state === 'unavailable')) ||
     asset.sensorHealth?.capabilities?.capture?.state === 'degraded' ||
     asset.sensorHealth?.capabilities?.capture?.state === 'unavailable'
   )
