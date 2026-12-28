@@ -140,7 +140,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 |---|---|---|---|
 | Integration → `integrations` | name、purpose、owner_id、enabled（默认 false）、scopes、permission_version（默认 1）、resolution_enabled、allowed_resolutions、allow_malicious_false_positive | 无额外索引 | `server/ent/schema/integration.go:14-24` |
 | IntegrationGroup → `integration_groups` | integration_id、group_id | 唯一 (integration_id,group_id) | `server/ent/schema/integration.go:29-35` |
-| Executor → `executors` | integration_id（唯一，不可改）、group_id（唯一）、asset_id、alert_integration_id（可空，同一台 WAF 报告警的集成）、label、enabled、last_seen_at | 每个集成、每个组至多一个外部执行器 | `server/ent/schema/executor.go` |
+| Executor → `executors` | integration_id（唯一，不可改）、group_id（唯一）、asset_id、alert_integration_id（可空，同一台 WAF 报告警的集成）、label、enabled、ai_approve（封锁由 AI 审批，默认否）、last_seen_at | 每个集成、每个组至多一个外部执行器 | `server/ent/schema/executor.go` |
 | IntegrationToken → `integration_tokens` | integration_id、token_hash（唯一、Sensitive）、prefix、scopes、expires_at、revoked、last_used_at、last_remote_addr | integration_id | `server/ent/schema/integration.go:41-49` |
 | IntegrationEvent → `integration_events` | incident_id、revision、kind、occurred_at、group_ids、payload、dispatched | 唯一 (incident_id,revision)；索引 (dispatched,occurred_at) | `server/ent/schema/integrationevent.go:15-25` |
 | IntegrationSubscription → `integration_subscriptions` | integration_id、name、url、version、group_ids、kinds、enabled（默认 false）、periods、secret（Sensitive）、key_id、configurations（Sensitive）、deleted | integration_id | `server/ent/schema/integrationsubscription.go:31-43` |
