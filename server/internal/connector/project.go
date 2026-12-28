@@ -141,6 +141,9 @@ func (e *Event) finding(m map[string]any) error {
 				e.Forwarded = append(e.Forwarded, str(ip))
 			}
 		}
+		if site := siteName(str(object(object(object(item)["http_request"])["url"])["hostname"])); site != "" && !slices.Contains(e.Sites, site) {
+			e.Sites = append(e.Sites, site)
+		}
 	}
 	for _, item := range evidence {
 		ev := object(item)

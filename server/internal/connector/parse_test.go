@@ -186,3 +186,31 @@ func TestConnectorForwardedFor(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectorSites(t *testing.T) {
+	now := time.UnixMilli(1800000000000)
+	row := func(evidences string) []byte {
+		return []byte(`{"metadata":{"uid":"one","version":"1.10.0","product":{"name":"example"}},"class_uid":2004,"category_uid":2,"activity_id":1,"type_uid":200401,"severity_id":4,"time":1800000000000,"finding_info":{"uid":"id","title":"alert","analytic":{"uid":"rule"}},"is_alert":true,"evidences":[` + evidences + `]}`)
+	}
+	e, err := parse(row(`{"http_request":{"url":{"hostname":"WWW.example.com."}}},{"http_request":{"url":{"hostname":"www.example.com","path":"/a?token=x"}}},{"http_request":{"url":{"hostname":"b.example.com"}}}`), now)
+	want := "www.example.com,b.example.com"
+	if err != nil || strings.Join(e.Sites, ",") != want || strings.Join(Sites(e.Fields), ",") != want {
+		t.Fatal(e.Sites, Sites(e.Fields), err)
+	}
+	if len(e.Unmapped) != 1 || !strings.Contains(e.Unmapped[0], "url.path") {
+		t.Fatal("网站名以外的网址内容不该被认下", e.Unmapped)
+	}
+	if e.Device.Hostname != "" || e.SrcIP != "" || e.DstIP != "" {
+		t.Fatal("网站名不能当成主机", e.Device, e.SrcIP, e.DstIP)
+	}
+	for _, bad := range []string{`""`, `7`, `"` + strings.Repeat("a", 257) + `"`} {
+		if _, err := parse(row(`{"http_request":{"url":{"hostname":`+bad+`}}}`), now); err == nil {
+			t.Errorf("未拒绝 %.20s", bad)
+		}
+	}
+	for _, raw := range []string{`{"evidences":"x"}`, `{"evidences":[{"http_request":{"url":"x"}}]}`, `null`} {
+		if got := Sites([]byte(raw)); got != nil {
+			t.Errorf("%s 得到 %v", raw, got)
+		}
+	}
+}

@@ -94,6 +94,10 @@ func connectorHit(ctx context.Context, tx *sql.Tx, in Envelope) (Envelope, *inte
 	if len(event.Forwarded) > 0 {
 		pair += "<" + strings.Join(event.Forwarded, ",")
 	}
+	// 一台 WAF 护着很多网站，同一来源打的是哪个也要分开
+	if len(event.Sites) > 0 {
+		pair += "@" + strings.Join(event.Sites, ",")
+	}
 	e.FingerprintSuffix = "|" + pair + "|" + event.ContainerUID
 	return e, &intel.Hit{RuleID: connector.RuleID(o.IntegrationID, f.AnalyticUID), Severity: int16(f.Severity), Detail: f.Title}, nil
 }

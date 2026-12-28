@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"slices"
+	"strings"
 )
 
 // maxForwarded 一条证据里转发链最长多少跳
@@ -36,4 +37,32 @@ func ForwardedFor(raw json.RawMessage) []string {
 		}
 	}
 	return out
+}
+
+// Sites 告警事件里请求访问的网站（evidences[].http_request.url.hostname）。一台 WAF 或反向代理后面有很多网站，
+// 靠它看出打的是哪个。名字多半取自访客写的 Host 头，只作线索，不用于归属、情报匹配或自动处置。
+func Sites(raw json.RawMessage) []string {
+	var ev struct {
+		Evidences []struct {
+			HTTP struct {
+				URL struct {
+					Hostname string `json:"hostname"`
+				} `json:"url"`
+			} `json:"http_request"`
+		} `json:"evidences"`
+	}
+	if json.Unmarshal(raw, &ev) != nil {
+		return nil
+	}
+	var out []string
+	for _, item := range ev.Evidences {
+		if s := siteName(item.HTTP.URL.Hostname); s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func siteName(s string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "."))
 }

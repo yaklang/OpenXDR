@@ -331,6 +331,25 @@ func TestConnectorForwardedClientsAreNotFolded(t *testing.T) {
 	}
 }
 
+// 同一来源打同一台 WAF 后面的不同网站，各成一条告警
+func TestConnectorSitesAreNotFolded(t *testing.T) {
+	p, client, db := testProcessor(t)
+	defer client.Close()
+	defer db.Close()
+	ctx := context.Background()
+	o := connectorOrigin()
+	in := func(uid, site string) Envelope {
+		fields := findingFields + `,"evidences":[{"src_endpoint":{"ip":"192.0.2.1"},"http_request":{"url":{"hostname":"` + site + `"}}}]`
+		return connectorRowFrom(t, o, strings.Replace(connectorBody(2004, o.Received, fields), `"uid":"row"`, `"uid":"`+uid+`"`, 1))
+	}
+	if err := p.ProcessBatch(ctx, []Envelope{in("1", "a.example.com"), in("2", "A.example.com."), in("3", "b.example.com")}); err != nil {
+		t.Fatal(err)
+	}
+	if n := client.Alert.Query().CountX(ctx); n != 2 {
+		t.Fatalf("应按网站分成两条告警，实际 %d", n)
+	}
+}
+
 func TestConnectorIncompleteLocator(t *testing.T) {
 	f := newSwappedFixture(t)
 	ctx := context.Background()

@@ -47,6 +47,18 @@ func TestMatchIPAndDomainAndHash(t *testing.T) {
 	}
 }
 
+// WAF 告警里的网站名取自访客写的 Host 头，不能碰情报；探针看到的外联主机名照常匹配
+func TestMatchSkipsVisitedSite(t *testing.T) {
+	s := storeWith(map[string]entry{"domain:evil.com": e(4, nil)})
+	site := map[string]any{"evidences": []any{map[string]any{"http_request": map[string]any{"url": map[string]any{"hostname": "evil.com"}}}}}
+	if hits := s.Match(site, time.Now()); len(hits) != 0 {
+		t.Fatalf("网站名不该命中情报：%v", hits)
+	}
+	if hits := s.Match(map[string]any{"http_request": map[string]any{"hostname": "evil.com"}}, time.Now()); len(hits) != 1 {
+		t.Fatalf("外联主机名应命中情报：%v", hits)
+	}
+}
+
 const tlshBase = fuzzyBase
 
 const sha256of = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

@@ -429,9 +429,11 @@ func (c *collector) walk(key string, v any) {
 	switch val := v.(type) {
 	case map[string]any:
 		for k, child := range val {
-			if k != "unmapped" {
-				c.walk(k, child)
+			// http_request.url.hostname 是被访问的网站，取自访客写的 Host 头：拿它匹配，攻击者写个恶意域名就能造出情报告警
+			if k == "unmapped" || key == "http_request" && k == "url" {
+				continue
 			}
+			c.walk(k, child)
 		}
 	case []any:
 		for _, child := range val {

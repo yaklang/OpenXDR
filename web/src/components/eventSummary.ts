@@ -22,6 +22,9 @@ export const containerLabel = (c: Raw | undefined) => (c?.uid ? c.name || `${c.r
 // 代理请求头所报的来源：两端地址只到反向代理时，靠它看是谁发的请求
 export const forwardedFor = (r: Raw): string[] =>
   [...new Set((Array.isArray(r.evidences) ? r.evidences : []).flatMap((e: Raw) => e?.http_request?.x_forwarded_for ?? []))].filter((ip): ip is string => typeof ip === 'string')
+// 请求访问的网站：一台 WAF 后面有很多网站
+export const sitesOf = (r: Raw): string[] =>
+  [...new Set((Array.isArray(r.evidences) ? r.evidences : []).map((e: Raw) => e?.http_request?.url?.hostname))].filter((s): s is string => typeof s === 'string' && s !== '')
 const inContainer = (r: Raw) => {
   const label = containerLabel(r.container)
   return label ? `[${label}]` : undefined
@@ -111,7 +114,8 @@ export function eventSummary(classUid: number, raw: unknown, t: T, withAction = 
       const dst = endpoint(r.dst_endpoint)
       const target = src && dst ? `${src} → ${dst}` : src || dst || r.device?.hostname || r.device?.ip
       const from = forwardedFor(r).join(', ')
-      return join(product ? `[${product}]` : undefined, title, target, from && `(${t('evForwarded', { ip: from })})`)
+      const site = sitesOf(r).filter(s => !String(title ?? '').includes(s)).join(', ')
+      return join(product ? `[${product}]` : undefined, title, site, target, from && `(${t('evForwarded', { ip: from })})`)
     }
     case 4001: {
       const host = r.tls?.sni || r.http_request?.hostname || r.dst_endpoint?.hostname

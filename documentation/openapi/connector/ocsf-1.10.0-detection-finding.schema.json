@@ -121,6 +121,18 @@
                 "maxItems": 16,
                 "items": {"type": "string", "anyOf": [{"format": "ipv4"}, {"format": "ipv6"}]},
                 "description": "Who a reverse proxy says sent the request, when src_endpoint is the proxy. A lead only: never used for attribution or automatic response."
+              },
+              "url": {
+                "type": "object",
+                "properties": {
+                  "hostname": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S",
+                    "maxLength": 256,
+                    "description": "The website the request was for, without a port. Limited to 256 UTF-8 bytes. A lead only: never used for attribution, threat intelligence or automatic response."
+                  }
+                }
               }
             }
           },
