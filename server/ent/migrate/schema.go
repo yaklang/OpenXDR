@@ -1166,6 +1166,23 @@ var (
 			},
 		},
 	}
+	// GatewaysColumns holds the columns for the "gateways" table.
+	GatewaysColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "group_id", Type: field.TypeUUID},
+		{Name: "asset_id", Type: field.TypeUUID, Unique: true},
+		{Name: "label", Type: field.TypeString, Size: 100},
+		{Name: "alert_integration_ids", Type: field.TypeJSON},
+		{Name: "enabled", Type: field.TypeBool, Default: false},
+		{Name: "ai_approve", Type: field.TypeBool, Default: false},
+	}
+	// GatewaysTable holds the schema information for the "gateways" table.
+	GatewaysTable = &schema.Table{
+		Name:       "gateways",
+		Columns:    GatewaysColumns,
+		PrimaryKey: []*schema.Column{GatewaysColumns[0]},
+	}
 	// GroupsColumns holds the columns for the "groups" table.
 	GroupsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -2402,6 +2419,7 @@ var (
 		ExternalTicketsTable,
 		FactsTable,
 		FindingsTable,
+		GatewaysTable,
 		GroupsTable,
 		GroupMembersTable,
 		HostCredentialsTable,

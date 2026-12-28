@@ -51,7 +51,8 @@ func (Containment) Fields() []ent.Field {
 		field.String("decided_by").Optional().Nillable(),
 		// 到期时 AI 复核后续期的次数（见 containment.review）
 		field.Int("reviews").Default(0),
-		// 仅 block_address：由哪个外部执行器执行、批准后封多少小时
+		// executor_id 仅 block_address：由哪个外部执行器执行。block_hours 是批准后封多少小时，block_address 与网关上由 AI 审批的
+		// block_network 有值；大于 0 的到期就解除，新证据不续期，也不请 AI 复核
 		field.UUID("executor_id", uuid.UUID{}).Optional().Nillable(),
 		field.Int("block_hours").Default(0),
 		// 仅 AI 审批的封锁：问过模型几次、最近一次什么时候问的。问之前就记下，出错和换节点都不会漏记

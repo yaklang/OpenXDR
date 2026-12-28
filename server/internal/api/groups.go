@@ -19,6 +19,7 @@ import (
 	"openxdr/server/ent/executor"
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
+	entgateway "openxdr/server/ent/gateway"
 	entgroup "openxdr/server/ent/group"
 	"openxdr/server/ent/groupmember"
 	"openxdr/server/ent/hostcredential"
@@ -40,12 +41,15 @@ type groupRow struct {
 	AssetCount int       `json:"assetCount"`
 }
 
-// errExecutorBound 执行器的封锁按主机所在的组查看和解除：主机换了组，原来的组就管不到自己 WAF 上的封锁了
-var errExecutorBound = errors.New("还绑着外部执行器，请先在「系统集成」里删除执行器再操作")
+// errExecutorBound 封锁按主机所在的组查看和解除：主机换了组，原来的组就管不到自己 WAF 和网关上的封锁了
+var errExecutorBound = errors.New("还绑着外部执行器或网关封锁点，请先在「系统集成」里删除再操作")
 
-// executorFree 主机或组没有绑着执行器；调用前先锁住主机或集成行，保存执行器配置与此互斥
-func executorFree(ctx context.Context, tx *ent.Tx, bound predicate.Executor) error {
-	exists, err := tx.Executor.Query().Where(bound).Exist(ctx)
+// blockPointFree 主机或组没有绑着执行器和网关封锁点；调用前先锁住主机或集成行，保存这两种配置与此互斥
+func blockPointFree(ctx context.Context, tx *ent.Tx, waf predicate.Executor, gateway predicate.Gateway) error {
+	exists, err := tx.Executor.Query().Where(waf).Exist(ctx)
+	if err == nil && !exists {
+		exists, err = tx.Gateway.Query().Where(gateway).Exist(ctx)
+	}
 	if err == nil && exists {
 		return errExecutorBound
 	}
@@ -182,7 +186,7 @@ func deleteGroup(db *ent.Client, queries queryProvisioner) http.HandlerFunc {
 			if _, err := tx.Integration.Update().Where(integration.IDIn(ids...)).AddPermissionVersion(1).Save(r.Context()); err != nil {
 				return err
 			}
-			if err := executorFree(r.Context(), tx, executor.GroupIDEQ(g.ID)); err != nil {
+			if err := blockPointFree(r.Context(), tx, executor.GroupIDEQ(g.ID), entgateway.GroupIDEQ(g.ID)); err != nil {
 				return err
 			}
 			if _, err := tx.IntegrationGroup.Delete().Where(integrationgroup.GroupIDEQ(g.ID)).Exec(r.Context()); err != nil {
@@ -328,7 +332,7 @@ func groupAsset(db *ent.Client) http.HandlerFunc {
 			}
 			upd := tx.Asset.UpdateOneID(a.ID).SetGroupID(g.ID)
 			if a.GroupID == nil || *a.GroupID != g.ID {
-				if err := executorFree(r.Context(), tx, executor.AssetIDEQ(a.ID)); err != nil {
+				if err := blockPointFree(r.Context(), tx, executor.AssetIDEQ(a.ID), entgateway.AssetIDEQ(a.ID)); err != nil {
 					return err
 				}
 				if _, err := tx.HostCredential.Delete().Where(hostcredential.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {
@@ -374,7 +378,7 @@ func ungroupAsset(db *ent.Client) http.HandlerFunc {
 			if err != nil || n == 0 {
 				return err
 			}
-			if err = executorFree(r.Context(), tx, executor.AssetIDEQ(a.ID)); err != nil {
+			if err = blockPointFree(r.Context(), tx, executor.AssetIDEQ(a.ID), entgateway.AssetIDEQ(a.ID)); err != nil {
 				return err
 			}
 			if _, err = tx.HostCredential.Delete().Where(hostcredential.AssetIDEQ(a.ID)).Exec(r.Context()); err != nil {

@@ -82,7 +82,7 @@
 
 ### 3.1 动作模板目录
 
-模板定义在 `server/internal/standingrules/catalog.go:55`（共 10 个，`Templates()` 返回副本 `server/internal/standingrules/catalog.go:177`；`LookupTemplate` 在 `server/internal/standingrules/catalog.go:184`）。前 8 条 `Builtin: true`，由 `SeedBuiltins` 幂等写入、默认 `enabled=false`（`server/internal/standingrules/catalog.go:199`，在 `server/main.go:517` 启动时调用）；后 2 条为按主机长期授权模板（`RequiresHostScope`），需管理员建规矩时显式指定组与主机。
+模板定义在 `server/internal/standingrules/catalog.go:55`（共 10 个，`Templates()` 返回副本 `server/internal/standingrules/catalog.go:177`；`LookupTemplate` 在 `server/internal/standingrules/catalog.go:184`）。前 8 条 `Builtin: true`，由 `SeedBuiltins` 幂等写入、默认 `enabled=false`（`server/internal/standingrules/catalog.go:199`，在 `server/main.go:519` 启动时调用）；后 2 条为按主机长期授权模板（`RequiresHostScope`），需管理员建规矩时显式指定组与主机。
 
 | 模板 key | 名称 | 默认档位 | 允许档位 | 默认窗口 | 默认冷却（分钟） | 关键参数 |
 |---|---|---|---|---|---|---|

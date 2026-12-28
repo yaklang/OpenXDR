@@ -328,7 +328,7 @@ func TestAIBlockQueueHourlyCalls(t *testing.T) {
 	a.approve = false
 	a.now = a.now.Add(-70 * time.Minute)
 	reviewBatch(t, a, 1, 5, "suspicious")
-	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+	if err := a.e.sweepBlocks(a.ctx, wafPoint(a.x)); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.blocks()) != 5 {
@@ -350,7 +350,7 @@ func TestAIBlockQueueDecisionClock(t *testing.T) {
 	a.approve = false
 	a.now = a.now.Add(-70 * time.Minute)
 	reviewBatch(t, a, 1, 1, "suspicious")
-	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+	if err := a.e.sweepBlocks(a.ctx, wafPoint(a.x)); err != nil {
 		t.Fatal(err)
 	}
 	a.now = a.now.Add(70 * time.Minute)
@@ -370,7 +370,7 @@ func TestAIBlockQueueQueueCapacity(t *testing.T) {
 	a := aiSetup(t)
 	a.approve = false
 	reviewBatch(t, a, 1, 30, "suspicious")
-	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+	if err := a.e.sweepBlocks(a.ctx, wafPoint(a.x)); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.blocks()) != 30 {
@@ -403,7 +403,7 @@ func TestAIBlockQueueWindowProgress(t *testing.T) {
 	if len(a.asked) != 2 {
 		t.Errorf("连续 3 轮评审了 %d 个地址，预期 2", len(a.asked))
 	}
-	f, err := a.e.blockFacts(a.ctx, a.x, &ent.Containment{Target: "203.0.113.1"}, inc)
+	f, err := a.e.blockFacts(a.ctx, wafPoint(a.x), &ent.Containment{Target: "203.0.113.1"}, inc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestAIBlockQueueManualHandoff(t *testing.T) {
 	a := aiSetup(t)
 	a.approve = false
 	reviewBatch(t, a, 1, 1, "suspicious")
-	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+	if err := a.e.sweepBlocks(a.ctx, wafPoint(a.x)); err != nil {
 		t.Fatal(err)
 	}
 	a.x.Update().SetEnabled(false).SetAiApprove(false).ExecX(a.ctx)
@@ -456,7 +456,7 @@ func TestAIBlockQueueConcurrentQueue(t *testing.T) {
 	start := make(chan struct{})
 	done := make(chan error, 2)
 	go func() { <-start; done <- a.e.proposeBlocks(a.ctx, inc, "测试") }()
-	go func() { <-start; done <- next.sweepBlocks(a.ctx, a.x) }()
+	go func() { <-start; done <- next.sweepBlocks(a.ctx, wafPoint(a.x)) }()
 	close(start)
 	first, second := <-done, <-done
 	if first != nil || second != nil {
@@ -473,7 +473,7 @@ func TestAIBlockQueueRetryFairness(t *testing.T) {
 	a.approve = false
 	for i := 1; i <= 4; i++ {
 		reviewBatch(t, a, i, 1, "suspicious")
-		if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+		if err := a.e.sweepBlocks(a.ctx, wafPoint(a.x)); err != nil {
 			t.Fatal(err)
 		}
 		a.now = a.now.Add(time.Second)
@@ -518,7 +518,7 @@ func TestAIBlockEdgeExpiryGap(t *testing.T) {
 	if err := a.e.expireBlock(a.ctx, prior); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := a.e.blockSources(a.ctx, a.x, a.now)
+	rows, err := a.e.blockSources(a.ctx, wafPoint(a.x), a.now)
 	if err != nil || len(rows) != 1 || !rows[0].last.After(until) {
 		t.Fatal(rows, err)
 	}
@@ -533,7 +533,7 @@ func TestAIBlockEdgeRefill(t *testing.T) {
 	a.approve = false
 	a.now = a.now.Add(-58 * time.Minute)
 	reviewBatch(t, a, 1, 30, "suspicious")
-	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+	if err := a.e.sweepBlocks(a.ctx, wafPoint(a.x)); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.blocks()) != 30 {
@@ -567,7 +567,7 @@ func TestAIBlockEdgePartial(t *testing.T) {
 		als = append(als, al.Update().SetRuleID(fmt.Sprintf("ext:waf:%d", i)).SaveX(a.ctx))
 	}
 	inc := a.incidentWith(t, "suspicious", 95, als...)
-	f, err := a.e.blockFacts(a.ctx, a.x, &ent.Containment{Target: "203.0.113.1"}, inc)
+	f, err := a.e.blockFacts(a.ctx, wafPoint(a.x), &ent.Containment{Target: "203.0.113.1"}, inc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +579,7 @@ func TestAIBlockEdgePartial(t *testing.T) {
 func TestAIBlockEdgeDecisionStates(t *testing.T) {
 	a := aiSetup(t)
 	reviewBatch(t, a, 1, 2, "suspicious")
-	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+	if err := a.e.sweepBlocks(a.ctx, wafPoint(a.x)); err != nil {
 		t.Fatal(err)
 	}
 	a.now = a.now.Add(70 * time.Minute)
@@ -606,7 +606,7 @@ func TestAIBlockEdgeExpiredBudget(t *testing.T) {
 	a := aiSetup(t)
 	a.approve = false
 	reviewBatch(t, a, 1, 2, "suspicious")
-	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+	if err := a.e.sweepBlocks(a.ctx, wafPoint(a.x)); err != nil {
 		t.Fatal(err)
 	}
 	rows := a.blocks()
@@ -627,7 +627,7 @@ func TestAIBlockEdgeFailureClock(t *testing.T) {
 	a.approve = false
 	a.now = a.now.Add(-70 * time.Minute)
 	reviewBatch(t, a, 1, 1, "suspicious")
-	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+	if err := a.e.sweepBlocks(a.ctx, wafPoint(a.x)); err != nil {
 		t.Fatal(err)
 	}
 	c := a.blocks()[0]
@@ -780,7 +780,7 @@ func TestAIBlockFloodKeepsPayload(t *testing.T) {
 	for i := range maxFactRules + 2 {
 		add(fmt.Sprintf("ext:waf:low-%d", i), 3, "probe", time.Minute)
 	}
-	f, err := a.e.blockFacts(a.ctx, a.x, &ent.Containment{Target: attacker}, a.incidentWith(t, "suspicious", 70, rows...))
+	f, err := a.e.blockFacts(a.ctx, wafPoint(a.x), &ent.Containment{Target: attacker}, a.incidentWith(t, "suspicious", 70, rows...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -801,7 +801,7 @@ func TestAIBlockAddressFacts(t *testing.T) {
 	al := a.report(attacker).Update().SetCount(50).SaveX(a.ctx)
 	mapped := a.from(attacker, "agent-rule", "agent", nil, 4)
 	a.client.Event.UpdateOneID(*mapped.EventID).SetRaw(json.RawMessage(`{"src_endpoint":{"ip":"::ffff:` + attacker + `"}}`)).ExecX(a.ctx)
-	f, err := a.e.blockFacts(a.ctx, a.x, &ent.Containment{Target: attacker}, a.incidentWith(t, "suspicious", 70, al, mapped))
+	f, err := a.e.blockFacts(a.ctx, wafPoint(a.x), &ent.Containment{Target: attacker}, a.incidentWith(t, "suspicious", 70, al, mapped))
 	if err != nil {
 		t.Fatal(err)
 	}

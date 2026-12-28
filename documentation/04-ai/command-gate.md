@@ -94,8 +94,8 @@ API 层还要求 exec 资产已归组（否则 409）且用户已认证（`serve
 
 默认名单的写入与升级：
 
-- 新建组时在事务中 `SeedDefaults`（`server/internal/commandgate/defaults.go:127-134`；调用点 `server/internal/api/groups.go:141`）。
-- 启动时在 schema 锁内依次执行 `MigrateAllowToDeny`（删除旧 `ai/allow` 行并只给删到行的组补默认名单，`server/internal/commandgate/defaults.go:227-255`）与 `UpgradeDefaults`（把旧版 `cmdPos` 写法的默认条目替换为新写法，只动与旧默认逐字相同的行；再按版本补新增条目，`server/internal/commandgate/defaults.go:138-157`）。调用点 `server/main.go:511-516`。
+- 新建组时在事务中 `SeedDefaults`（`server/internal/commandgate/defaults.go:127-134`；调用点 `server/internal/api/groups.go:145`）。
+- 启动时在 schema 锁内依次执行 `MigrateAllowToDeny`（删除旧 `ai/allow` 行并只给删到行的组补默认名单，`server/internal/commandgate/defaults.go:227-255`）与 `UpgradeDefaults`（把旧版 `cmdPos` 写法的默认条目替换为新写法，只动与旧默认逐字相同的行；再按版本补新增条目，`server/internal/commandgate/defaults.go:138-157`）。调用点 `server/main.go:513-518`。
 - 默认名单版本记在 `settings` 的 `commandgate.defaults_version`（`server/internal/commandgate/defaults.go:124`）；`defaultsAdded` 共 4 版，版本号只许追加（`server/internal/commandgate/defaults.go:119-121`）。管理员删掉的新条目不会被反复补回；整个清空 AI 名单的组不再补（`server/internal/commandgate/defaults.go:159-222`）。
 
 ### 2.4 名单 API
@@ -254,8 +254,8 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 
 - 配置完整且密钥可解时用官方 SDK 建立 WebSocket 长连接；事件处理 `im.message.receive_v1` 与 `card.action.trigger`，回调处理上下文 2500ms（`server/internal/feishuapproval/events.go:586-594`）。官方 SDK 日志经 `quietLogger` 过滤，不输出事件内容、长连接 URL、密钥或命令（`server/internal/feishuapproval/events.go:32-57`）。
 - 长连接退出后按 3 秒起、逐次翻倍、最长 5 分钟退避重连；连上过则从 3 秒重新计；保存新配置立即重连（`server/internal/feishuapproval/events.go:540-543,621-631`）。
-- 每个 20 秒周期依次执行 `enqueue`（把待审批申请与已绑定且有对应组 admin 权限的用户配对，写投递队列；待审批处置 `containments.state=proposed` 同样入队）、`deliver`（每批最多 20 条，失败 30 秒后重试，最多 3 次，发送成功记 `message_id`）、`fallback`（`server/internal/feishuapproval/events.go:597-606`、`server/internal/feishuapproval/delivery.go:242-446`）。
-- 投递记录写 `feishu_approval_deliveries`（`nonce`、`approval_id`/`containment_id`、`user_id`、`app_id`、`revision`、`tenant`、`open_id`、`message_id`、`attempts`、`next_attempt`、`expires_at`、`outcome`）；投递前核对绑定仍存在、审批仍 `pending` 且未过期、用户仍有组 admin 权限，否则标 `skipped`（`server/internal/feishuapproval/delivery.go:351-446`、`server/internal/feishuapproval/store.go:68-93`）。
+- 每个 20 秒周期依次执行 `enqueue`（把待审批申请与已绑定且有对应组 admin 权限的用户配对，写投递队列；待审批处置 `containments.state=proposed` 同样入队）、`deliver`（每批最多 20 条，失败 30 秒后重试，最多 3 次，发送成功记 `message_id`）、`fallback`（`server/internal/feishuapproval/events.go:597-606`、`server/internal/feishuapproval/delivery.go:245-449`）。
+- 投递记录写 `feishu_approval_deliveries`（`nonce`、`approval_id`/`containment_id`、`user_id`、`app_id`、`revision`、`tenant`、`open_id`、`message_id`、`attempts`、`next_attempt`、`expires_at`、`outcome`）；投递前核对绑定仍存在、审批仍 `pending` 且未过期、用户仍有组 admin 权限，否则标 `skipped`（`server/internal/feishuapproval/delivery.go:354-449`、`server/internal/feishuapproval/store.go:68-93`）。
 - 清理：每轮删除过期绑定码、过期 30 天以上的投递记录与回退记录（`server/internal/feishuapproval/events.go:608`）。
 
 ### 7.4 卡片安全与回调校验

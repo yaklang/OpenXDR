@@ -417,6 +417,9 @@ func (e *Engine) ApproveFrom(ctx context.Context, c *ent.Containment, actor, rem
 	if External(c.Kind) {
 		return e.approveBlock(ctx, c, actor, remote)
 	}
+	if timedBlock(c) {
+		return e.approveGateway(ctx, c, actor, remote)
+	}
 	host, err := e.DB.Asset.Get(ctx, c.AssetID)
 	if err != nil {
 		return nil, err
@@ -728,6 +731,9 @@ func (e *Engine) formatProposalLine(ctx context.Context, c *ent.Containment) str
 	case "isolate_host":
 		return fmt.Sprintf("· 隔离主机｜%s｜断主机外网，仅留控制面与放行地址（%s）｜截止 %s", hostname, lease, until)
 	case "block_network":
+		if timedBlock(c) {
+			return fmt.Sprintf("· 在网关封锁｜%s 封锁 %s｜全部网站都会挡住，批准后封 %d 小时，到期自行解封｜截止 %s", hostname, c.Target, c.BlockHours, until)
+		}
 		impact := fmt.Sprintf("阻断该主机通信（%s）", lease)
 		if len(get(e.EdgeHosts)) > 0 {
 			impact = fmt.Sprintf("阻断该主机，并按配置尝试边界网关（%s）", lease)

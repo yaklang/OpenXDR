@@ -141,7 +141,7 @@ CLI 入口 `server/deception/runner/ssh.go:19`：`-listen` 默认 `127.0.0.1:222
 
 ### 6.3 全局开关
 
-`DECEPTION_ENABLED` 环境变量非空即锁定值，只能是 `true` 或 `false`，写错拒绝启动（`server/internal/decoy/config.go:35-41`、`server/main.go:386-390`）；未配置时读 `settings` 表 `deception` 键，默认关闭，读库失败按关闭处理（`server/internal/decoy/config.go:44-71`）。控制台 `GET/PUT /api/deception/config` 管理开关，PUT 写审计 `deception_config_updated`（`server/internal/api/deception_config.go:37-79`）。关闭时管理面路由返回 404、`/api/decoy-runtime/` 与 `/api/deception-runtime/` 返回 403（`server/main.go:454-457`、`server/main.go:1625-1626`）。
+`DECEPTION_ENABLED` 环境变量非空即锁定值，只能是 `true` 或 `false`，写错拒绝启动（`server/internal/decoy/config.go:35-41`、`server/main.go:388-392`）；未配置时读 `settings` 表 `deception` 键，默认关闭，读库失败按关闭处理（`server/internal/decoy/config.go:44-71`）。控制台 `GET/PUT /api/deception/config` 管理开关，PUT 写审计 `deception_config_updated`（`server/internal/api/deception_config.go:37-79`）。关闭时管理面路由返回 404、`/api/decoy-runtime/` 与 `/api/deception-runtime/` 返回 403（`server/main.go:456-459`、`server/main.go:1625-1626`）。
 
 ## 控制台登记
 

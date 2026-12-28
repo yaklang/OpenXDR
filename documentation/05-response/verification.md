@@ -50,7 +50,7 @@ AI：会话工具 verify_command
 
 ### 2.2 系统自动核验
 
-`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:501`）。启动时在 `migrateSchema` 中建表（`server/main.go:523`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:1020`、`server/main.go:1021`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:1030`、`server/main.go:1058`、`server/internal/containment/containment.go:170`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
+`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:501`）。启动时在 `migrateSchema` 中建表（`server/main.go:525`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:1022`、`server/main.go:1023`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:1032`、`server/main.go:1060`、`server/internal/containment/containment.go:170`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
 
 ### 2.3 AI 会话核验
 
@@ -132,7 +132,7 @@ agent 在执行前先持久预留，执行后先落盘再上报，重启只补�
 
 ### 4.1 HTTP API
 
-路由在 `registerSQLRoutes` 注册并包在 `auth.Middleware` 内（`server/main.go:1511`、`server/main.go:1512`、`server/main.go:1513`、`server/main.go:459`），受会话认证与来源保护约束（`server/internal/auth/auth.go:187`、`server/internal/auth/csrf.go:14`）。
+路由在 `registerSQLRoutes` 注册并包在 `auth.Middleware` 内（`server/main.go:1511`、`server/main.go:1512`、`server/main.go:1513`、`server/main.go:461`），受会话认证与来源保护约束（`server/internal/auth/auth.go:187`、`server/internal/auth/csrf.go:14`）。
 
 | 方法与路径 | 行为 | 权限 | 主要响应/错误 |
 |---|---|---|---|
@@ -169,11 +169,11 @@ POST 请求体（`server/internal/api/command_verification.go:50`、`server/inte
 - 保存时禁用表单并显示进度；失败保留输入并提示刷新历史确认是否已保存（`web/src/components/CommandVerificationDrawer.tsx:58`、`web/src/components/CommandVerificationDrawer.tsx:81`）。
 - 历史按页展示（每页 10 条，前端分页），截断时显示提示；证据原文仅在展开时请求详情，分别展示下发后证据与下发前上下文；来源、方法、会话 ID、记录者与复核时指令状态分列显示（`web/src/components/CommandVerificationDrawer.tsx:99`、`web/src/components/CommandVerificationDrawer.tsx:101`、`web/src/components/CommandVerificationDrawer.tsx:113`）。
 - 查询 key 含用户/角色/组信息 `scope`，`gcTime: 0`，抽屉关闭即移除缓存；抽屉 key 含 `command.id:asset.groupId`，资产换组重建抽屉（`web/src/components/CommandVerificationDrawer.tsx:50`、`web/src/components/CommandVerificationDrawer.tsx:56`、`web/src/pages/AssetDetailPage.tsx:408`）。
-- 中文与英文文案成对维护（`web/src/i18n.tsx:244`、`web/src/i18n.tsx:3781`）；API 类型见 `web/src/api.ts:460`。
+- 中文与英文文案成对维护（`web/src/i18n.tsx:244`、`web/src/i18n.tsx:3796`）；API 类型见 `web/src/api.ts:460`。
 
 ## 5. 数据模型与存储
 
-`command_verifications` 由原生 SQL 创建，不在 `server/ent/schema/` 中；`EnsureVerificationSchema` 使用 `CREATE TABLE IF NOT EXISTS` 与 `ADD COLUMN IF NOT EXISTS` 幂等升级（`server/internal/response/verification.go:69`），并在启动迁移的 schema 锁内调用（`server/main.go:523`）。
+`command_verifications` 由原生 SQL 创建，不在 `server/ent/schema/` 中；`EnsureVerificationSchema` 使用 `CREATE TABLE IF NOT EXISTS` 与 `ADD COLUMN IF NOT EXISTS` 幂等升级（`server/internal/response/verification.go:69`），并在启动迁移的 schema 锁内调用（`server/main.go:525`）。
 
 | 字段 | 类型/约束 | 说明 |
 |---|---|---|

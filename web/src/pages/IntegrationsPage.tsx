@@ -1,6 +1,7 @@
 import { ChangeSourcesCard } from '../components/ChangeSourcesCard'
 import { ConnectorCard } from '../components/ConnectorCard'
 import { ExecutorsCard } from '../components/ExecutorsCard'
+import { GatewaysCard } from '../components/GatewaysCard'
 import { SyslogIngestionCard } from '../components/SyslogIngestionCard'
 import { TrafficSourcesCard } from '../components/TrafficSourcesCard'
 import { TableActions } from '../components/TableActions'
@@ -56,6 +57,7 @@ export function IntegrationsPage() {
     <ChangeSourcesCard />
     <TrafficSourcesCard />
     <ExecutorsCard integrations={query.data ?? []} />
+    <GatewaysCard integrations={query.data ?? []} />
     <Alert type="info" showIcon title={t('integrationFlowsWrite')} description={t('integrationFlowsHint')} style={{ marginBottom: 16 }} />
     <Alert type="info" showIcon title={t('integrationAVWrite')} description={t('integrationAVHint')} style={{ marginBottom: 16 }} />
     <TableCard>

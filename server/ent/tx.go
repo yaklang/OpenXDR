@@ -76,6 +76,8 @@ type Tx struct {
 	Fact *FactClient
 	// Finding is the client for interacting with the Finding builders.
 	Finding *FindingClient
+	// Gateway is the client for interacting with the Gateway builders.
+	Gateway *GatewayClient
 	// Group is the client for interacting with the Group builders.
 	Group *GroupClient
 	// GroupMember is the client for interacting with the GroupMember builders.
@@ -320,6 +322,7 @@ func (tx *Tx) init() {
 	tx.ExternalTicket = NewExternalTicketClient(tx.config)
 	tx.Fact = NewFactClient(tx.config)
 	tx.Finding = NewFindingClient(tx.config)
+	tx.Gateway = NewGatewayClient(tx.config)
 	tx.Group = NewGroupClient(tx.config)
 	tx.GroupMember = NewGroupMemberClient(tx.config)
 	tx.HostCredential = NewHostCredentialClient(tx.config)

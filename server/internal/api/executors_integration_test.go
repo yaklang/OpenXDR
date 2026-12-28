@@ -115,7 +115,7 @@ func TestExecutorConsole(t *testing.T) {
 	}
 	idle := db.Asset.Create().SetHostname("idle").SetGroupID(g.ID).SaveX(ctx)
 	for _, req := range [][2]string{{"PUT", hostIn(g2, web)}, {"DELETE", hostIn(g, web)}, {"DELETE", "/api/groups/" + g.ID.String()}} {
-		if body := call(admin, req[0], req[1], nil, 409, nil); !strings.Contains(body, "删除执行器") {
+		if body := call(admin, req[0], req[1], nil, 409, nil); !strings.Contains(body, "外部执行器") {
 			t.Fatalf("应提示先删执行器：%s", body)
 		}
 	}

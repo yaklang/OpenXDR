@@ -2600,11 +2600,12 @@ export interface Containment {
   liftedBy: string | null
   decidedBy: string | null
   liftable: boolean
-  // 以下仅 WAF 上的封锁有值；unavailable 是不能批准的原因
-  executor?: { label: string; enabled: boolean; online: boolean; unavailable?: 'off' | 'disabled' | 'offline' | 'removed' }
+  // 以下仅 WAF 与网关上定时的封锁有值；unavailable 是不能批准的原因
+  executor?: { label: string; enabled: boolean; online: boolean; unavailable?: BlockUnavailable }
   blockHours?: number
   addressOwner?: string
 }
+export type BlockUnavailable = 'off' | 'disabled' | 'offline' | 'removed' | 'no_lease'
 export interface ContainmentStatus {
   enabled: boolean
   scope?: 'lab' | 'all'
@@ -2655,6 +2656,26 @@ export interface ExecutorRow {
 export const fetchExecutors = () => get<{ enabled: boolean; publicKey: string; items: ExecutorRow[] }>('/api/executors')
 export const saveExecutor = (integrationId: string, body: { assetId: string; alertIntegrationId: string | null; label: string; enabled: boolean; aiApprove: boolean }) => send('PUT', `/api/executors/${integrationId}`, body)
 export const deleteExecutor = (integrationId: string) => send('DELETE', `/api/executors/${integrationId}`)
+
+// 网关封锁点：装了 agent 的公网入口主机，AI 可以在它上面封锁来源地址
+export interface GatewayInput {
+  assetId: string
+  label: string
+  // 流量探针用来报告警的集成
+  alertIntegrationIds: string[]
+  enabled: boolean
+  aiApprove: boolean
+}
+export interface GatewayRow extends GatewayInput {
+  id: string
+  groupId: string
+  assetHostname: string
+  online: boolean
+  unavailable?: BlockUnavailable
+}
+export const fetchGateways = async () => (await get<{ items: GatewayRow[] }>('/api/gateways')).items
+export const saveGateway = (id: string | undefined, body: GatewayInput) => id ? send('PUT', `/api/gateways/${id}`, body) : send('POST', '/api/gateways', body)
+export const deleteGateway = (id: string) => send('DELETE', `/api/gateways/${id}`)
 
 export interface SyslogStatus {
   address: string

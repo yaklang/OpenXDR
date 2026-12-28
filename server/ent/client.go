@@ -42,6 +42,7 @@ import (
 	"openxdr/server/ent/externalticket"
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
+	"openxdr/server/ent/gateway"
 	"openxdr/server/ent/group"
 	"openxdr/server/ent/groupmember"
 	"openxdr/server/ent/hostcredential"
@@ -160,6 +161,8 @@ type Client struct {
 	Fact *FactClient
 	// Finding is the client for interacting with the Finding builders.
 	Finding *FindingClient
+	// Gateway is the client for interacting with the Gateway builders.
+	Gateway *GatewayClient
 	// Group is the client for interacting with the Group builders.
 	Group *GroupClient
 	// GroupMember is the client for interacting with the GroupMember builders.
@@ -284,6 +287,7 @@ func (c *Client) init() {
 	c.ExternalTicket = NewExternalTicketClient(c.config)
 	c.Fact = NewFactClient(c.config)
 	c.Finding = NewFindingClient(c.config)
+	c.Gateway = NewGatewayClient(c.config)
 	c.Group = NewGroupClient(c.config)
 	c.GroupMember = NewGroupMemberClient(c.config)
 	c.HostCredential = NewHostCredentialClient(c.config)
@@ -448,6 +452,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		ExternalTicket:          NewExternalTicketClient(cfg),
 		Fact:                    NewFactClient(cfg),
 		Finding:                 NewFindingClient(cfg),
+		Gateway:                 NewGatewayClient(cfg),
 		Group:                   NewGroupClient(cfg),
 		GroupMember:             NewGroupMemberClient(cfg),
 		HostCredential:          NewHostCredentialClient(cfg),
@@ -539,6 +544,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		ExternalTicket:          NewExternalTicketClient(cfg),
 		Fact:                    NewFactClient(cfg),
 		Finding:                 NewFindingClient(cfg),
+		Gateway:                 NewGatewayClient(cfg),
 		Group:                   NewGroupClient(cfg),
 		GroupMember:             NewGroupMemberClient(cfg),
 		HostCredential:          NewHostCredentialClient(cfg),
@@ -615,8 +621,8 @@ func (c *Client) Use(hooks ...Hook) {
 		c.Command, c.CommandPolicy, c.Contact, c.Containment, c.CustomRule,
 		c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision,
 		c.EnrollToken, c.Event, c.Executor, c.ExternalTicket, c.Fact, c.Finding,
-		c.Group, c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
-		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
+		c.Gateway, c.Group, c.GroupMember, c.HostCredential, c.IPInfo, c.Incident,
+		c.Integration, c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
 		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
 		c.IntegrationToken, c.Intel, c.IntelAllow, c.IntelConfirmation, c.Intent,
 		c.Memory, c.Neighbor, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
@@ -639,8 +645,8 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.Command, c.CommandPolicy, c.Contact, c.Containment, c.CustomRule,
 		c.DecoyDeployment, c.DecoyEngineRelease, c.DecoyObservation, c.DecoyRevision,
 		c.EnrollToken, c.Event, c.Executor, c.ExternalTicket, c.Fact, c.Finding,
-		c.Group, c.GroupMember, c.HostCredential, c.IPInfo, c.Incident, c.Integration,
-		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
+		c.Gateway, c.Group, c.GroupMember, c.HostCredential, c.IPInfo, c.Incident,
+		c.Integration, c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
 		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
 		c.IntegrationToken, c.Intel, c.IntelAllow, c.IntelConfirmation, c.Intent,
 		c.Memory, c.Neighbor, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
@@ -718,6 +724,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Fact.mutate(ctx, m)
 	case *FindingMutation:
 		return c.Finding.mutate(ctx, m)
+	case *GatewayMutation:
+		return c.Gateway.mutate(ctx, m)
 	case *GroupMutation:
 		return c.Group.mutate(ctx, m)
 	case *GroupMemberMutation:
@@ -5101,6 +5109,139 @@ func (c *FindingClient) mutate(ctx context.Context, m *FindingMutation) (Value, 
 		return (&FindingDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown Finding mutation op: %q", m.Op())
+	}
+}
+
+// GatewayClient is a client for the Gateway schema.
+type GatewayClient struct {
+	config
+}
+
+// NewGatewayClient returns a client for the Gateway from the given config.
+func NewGatewayClient(c config) *GatewayClient {
+	return &GatewayClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `gateway.Hooks(f(g(h())))`.
+func (c *GatewayClient) Use(hooks ...Hook) {
+	c.hooks.Gateway = append(c.hooks.Gateway, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `gateway.Intercept(f(g(h())))`.
+func (c *GatewayClient) Intercept(interceptors ...Interceptor) {
+	c.inters.Gateway = append(c.inters.Gateway, interceptors...)
+}
+
+// Create returns a builder for creating a Gateway entity.
+func (c *GatewayClient) Create() *GatewayCreate {
+	mutation := newGatewayMutation(c.config, OpCreate)
+	return &GatewayCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of Gateway entities.
+func (c *GatewayClient) CreateBulk(builders ...*GatewayCreate) *GatewayCreateBulk {
+	return &GatewayCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *GatewayClient) MapCreateBulk(slice any, setFunc func(*GatewayCreate, int)) *GatewayCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &GatewayCreateBulk{err: fmt.Errorf("calling to GatewayClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*GatewayCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &GatewayCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for Gateway.
+func (c *GatewayClient) Update() *GatewayUpdate {
+	mutation := newGatewayMutation(c.config, OpUpdate)
+	return &GatewayUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *GatewayClient) UpdateOne(_m *Gateway) *GatewayUpdateOne {
+	mutation := newGatewayMutation(c.config, OpUpdateOne, withGateway(_m))
+	return &GatewayUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *GatewayClient) UpdateOneID(id uuid.UUID) *GatewayUpdateOne {
+	mutation := newGatewayMutation(c.config, OpUpdateOne, withGatewayID(id))
+	return &GatewayUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for Gateway.
+func (c *GatewayClient) Delete() *GatewayDelete {
+	mutation := newGatewayMutation(c.config, OpDelete)
+	return &GatewayDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *GatewayClient) DeleteOne(_m *Gateway) *GatewayDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *GatewayClient) DeleteOneID(id uuid.UUID) *GatewayDeleteOne {
+	builder := c.Delete().Where(gateway.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &GatewayDeleteOne{builder}
+}
+
+// Query returns a query builder for Gateway.
+func (c *GatewayClient) Query() *GatewayQuery {
+	return &GatewayQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeGateway},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a Gateway entity by its id.
+func (c *GatewayClient) Get(ctx context.Context, id uuid.UUID) (*Gateway, error) {
+	return c.Query().Where(gateway.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *GatewayClient) GetX(ctx context.Context, id uuid.UUID) *Gateway {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *GatewayClient) Hooks() []Hook {
+	return c.hooks.Gateway
+}
+
+// Interceptors returns the client interceptors.
+func (c *GatewayClient) Interceptors() []Interceptor {
+	return c.inters.Gateway
+}
+
+func (c *GatewayClient) mutate(ctx context.Context, m *GatewayMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&GatewayCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&GatewayUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&GatewayUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&GatewayDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown Gateway mutation op: %q", m.Op())
 	}
 }
 
@@ -10613,7 +10754,7 @@ type (
 		ChangeRecordAsset, ChangeSource, Command, CommandPolicy, Contact, Containment,
 		CustomRule, DecoyDeployment, DecoyEngineRelease, DecoyObservation,
 		DecoyRevision, EnrollToken, Event, Executor, ExternalTicket, Fact, Finding,
-		Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
+		Gateway, Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
 		IntegrationAttempt, IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
 		IntelAllow, IntelConfirmation, Intent, Memory, Neighbor, ProcessBaseline,
@@ -10628,7 +10769,7 @@ type (
 		ChangeRecordAsset, ChangeSource, Command, CommandPolicy, Contact, Containment,
 		CustomRule, DecoyDeployment, DecoyEngineRelease, DecoyObservation,
 		DecoyRevision, EnrollToken, Event, Executor, ExternalTicket, Fact, Finding,
-		Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
+		Gateway, Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
 		IntegrationAttempt, IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
 		IntelAllow, IntelConfirmation, Intent, Memory, Neighbor, ProcessBaseline,

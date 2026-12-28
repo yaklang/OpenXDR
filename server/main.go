@@ -382,6 +382,8 @@ func main() {
 	routes.Handle("/api/containments", api.Containments(client, hub, containmentEngine, containmentConfig))
 	routes.Handle("/api/executors", api.Executors(client, hub, containmentEngine))
 	routes.Handle("/api/executors/", api.Executors(client, hub, containmentEngine))
+	routes.Handle("/api/gateways", api.Gateways(client, containmentEngine))
+	routes.Handle("/api/gateways/", api.Gateways(client, containmentEngine))
 	routes.Handle("/api/containments/", api.Containments(client, hub, containmentEngine, containmentConfig))
 	deceptionStore := &decoy.Store{DB: client, EnvOn: os.Getenv("DECEPTION_ENABLED")}
 	if err := deceptionStore.Validate(); err != nil {
@@ -1056,9 +1058,7 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 		slog.Warn("未配置 TRUSTED_PROXIES：控制台前面若有反向代理，登录地址记的是代理的，平台用户自己的公网地址就不能自动避免在 WAF 上被封")
 	}
 	go cluster.RunLeader(ctx, db, "containment", engine.Run)
-	if engine.ExecutorsEnabled {
-		go cluster.RunLeader(ctx, db, "waf-block-review", engine.RunBlockReviews)
-	}
+	go cluster.RunLeader(ctx, db, "waf-block-review", engine.RunBlockReviews)
 	return engine, store
 }
 

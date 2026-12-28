@@ -399,7 +399,7 @@ func TestImmediateSameRuleDeliveredIndividually(t *testing.T) {
 	}
 }
 
-// AI 在 WAF 上封锁的地址按 WAF 报成功的时刻计：还没领取的不算，跨过上次日报才成功的要算，同一地址只算一次
+// AI 封锁的地址按报成功的时刻计：还没领取的不算，跨过上次日报才成功的要算，同一地址只算一次
 func TestDailyReportsAIBlocks(t *testing.T) {
 	f := newDaily(t)
 	host := f.DB.Asset.Create().SetHostname("web").SaveX(f.ctx)
@@ -410,7 +410,7 @@ func TestDailyReportsAIBlocks(t *testing.T) {
 	f.send(f.now)
 	next := f.now.Add(24 * time.Hour)
 	block("203.0.113.1", "pending", commandgate.ReviewerActor, nil)
-	if body := f.send(next); strings.Contains(body, "AI 在 WAF 上封锁") {
+	if body := f.send(next); strings.Contains(body, "AI 封锁") {
 		t.Fatalf("还没封成不应计入：%s", body)
 	}
 	done, last := next.Add(time.Hour), next.Add(24*time.Hour)
@@ -418,7 +418,7 @@ func TestDailyReportsAIBlocks(t *testing.T) {
 	block("203.0.113.1", "succeeded", commandgate.ReviewerActor, &done)
 	block("203.0.113.2", "failed", commandgate.ReviewerActor, &done)
 	block("203.0.113.3", "succeeded", "boss", &done)
-	if body := f.send(last); !strings.Contains(body, "AI 在 WAF 上封锁了 1 个地址") {
+	if body := f.send(last); !strings.Contains(body, "AI 封锁了 1 个地址") {
 		t.Fatalf("应计 1 个：%s", body)
 	}
 }

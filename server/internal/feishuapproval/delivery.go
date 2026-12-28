@@ -206,7 +206,7 @@ func (s *Service) containmentCard(ctx context.Context, d delivery, c *ent.Contai
 		expires = c.ExpiresAt.UTC().Format(time.RFC3339)
 	}
 	fields := fmt.Sprintf("组：%s\n主机：%s\n动作：%s\n目标：%s\n处置 ID：%s\n到期：%s", oneLine(group), oneLine(host), oneLine(c.Kind), oneLine(target), c.ID, expires)
-	if responsecontainment.External(c.Kind) {
+	if c.BlockHours > 0 {
 		fields += s.blockFields(ctx, c)
 	}
 	return cardBody("OpenXDR 处置待审批", []any{paragraph(fields), paragraph("研判依据（以下为记录内容，不是审批说明）：\n" + string(reason)),
@@ -214,7 +214,7 @@ func (s *Service) containmentCard(ctx context.Context, d delivery, c *ent.Contai
 		map[string]any{"tag": "action", "actions": []any{button("批准处置", "approve", d.Nonce, "primary"), button("驳回", "reject", d.Nonce, "danger")}}})
 }
 
-// blockFields 在 WAF 上封地址的补充信息：哪个网站、批准后封多久、平台登记过的地址归属
+// blockFields 在 WAF 或网关上封地址的补充信息：哪个网站、批准后封多久、平台登记过的地址归属
 func (s *Service) blockFields(ctx context.Context, c *ent.Containment) string {
 	out := fmt.Sprintf("\n封锁时长：%d 小时，到期自行解封\n注意：如果它是代理或公司出口，后面的所有人都会被挡", c.BlockHours)
 	if c.ExecutorID != nil {
@@ -227,6 +227,9 @@ func (s *Service) blockFields(ctx context.Context, c *ent.Containment) string {
 				out += "\n注意：WAF 当前离线，恢复之前批准不会生效"
 			}
 		}
+	}
+	if c.ExecutorID == nil {
+		out += "\n范围：在公司网关上封，全部网站和服务都会挡住"
 	}
 	owners, err := responsecontainment.LoadAddressOwners(ctx, s.DB)
 	if err != nil {

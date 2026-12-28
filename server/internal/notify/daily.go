@@ -167,8 +167,8 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 		if err != nil {
 			return Text{}, nil, err
 		}
-		// AI 审批的 WAF 封锁不逐条通知，在这里报个数：按 WAF 报成功的时刻算，后来解除的也算
-		addresses, err := n.DB.Command.Query().Where(command.KindEQ(responsecontainment.KindBlockAddress), command.IssuedByEQ(commandgate.ReviewerActor),
+		// AI 审批的封锁不逐条通知，在这里报个数：按 WAF 或网关报成功的时刻算，后来解除的也算
+		addresses, err := n.DB.Command.Query().Where(command.KindIn(responsecontainment.KindBlockAddress, "block_network"), command.IssuedByEQ(commandgate.ReviewerActor),
 			command.StatusEQ("succeeded"), command.CompletedAtGT(since), command.CompletedAtLTE(now)).Unique(true).Select(command.FieldTarget).Strings(ctx)
 		if err != nil {
 			return Text{}, nil, err
@@ -248,7 +248,7 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 		fmt.Fprintf(&b, "，上次日报以来过期 %d 个", expired)
 	}
 	if blocked > 0 {
-		fmt.Fprintf(&b, "；AI 在 WAF 上封锁了 %d 个地址", blocked)
+		fmt.Fprintf(&b, "；AI 封锁了 %d 个地址", blocked)
 	}
 	return Text{Title: "OpenXDR 日报", Body: b.String()}, listed, nil
 }

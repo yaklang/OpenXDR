@@ -27,7 +27,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
   `GET /api/copilot/active` 取回最近活跃会话（`server/internal/api/ai_revisions.go:146`），SSE 先发快照再推增量
   （`server/internal/agentchat/solaris_live.go:327`）。
 - **SSE/轮询降级**：SSE 不可用或终态事件丢失时，抽屉的 3–6s 轮询自动补齐状态；`LiveAgentBar` 同样靠 SSE 驱动
-  （`web/src/api.ts:3194`）。多节点下，会话所属节点活跃时 SSE `active=true` 并转发实时快照，否则返回静态快照
+  （`web/src/api.ts:3215`）。多节点下，会话所属节点活跃时 SSE `active=true` 并转发实时快照，否则返回静态快照
   `active=false`（`server/internal/agentchat/solaris_live.go:327`）。
 
 ### agentchat 文件归类（29 个非测试文件）
@@ -183,7 +183,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
   手动触发 `RunRequestedAt` 立即执行、不错峰（`server/internal/schedule/scheduler.go:151`）。
 - **调度器并发**：`SCHEDULE_INTERVAL_SECONDS=30` 巡检（`server/main.go:1428`）；单节点在飞任务数 = 库中
   `kind=task` `running` 与本节点 active 取大（`server/internal/schedule/scheduler.go:329`）；全局上限 `SCHEDULE_MAX_RUNNING`
-  （控制台 `aiconf` 设置，0–64，默认 0 不限，`server/main.go:894`、`server/internal/aiconf/aiconf.go:40`、`server/internal/aiconf/aiconf.go:175`）。
+  （控制台 `aiconf` 设置，0–64，默认 0 不限，`server/main.go:896`、`server/internal/aiconf/aiconf.go:40`、`server/internal/aiconf/aiconf.go:175`）。
 - **同组互斥**：同一组已有任务运行则跳过（`server/internal/schedule/scheduler.go:230`）；`runTimeout` 默认 30m
   （`server/internal/schedule/scheduler.go:783`）。
 - **子会话并发**：chat 每会话最多 4 个并发工具（`chatMaxConcurrentTools=4`，`server/internal/agentchat/solaris.go:38`）；
@@ -426,7 +426,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 
 前端调用封装见 `web/src/api.ts:1907`（agent-sessions）、`web/src/api.ts:2056`（agent-reports）、`web/src/api.ts:2126`（tasks）、
 `web/src/api.ts:1332`（事件 explain）、`web/src/api.ts:1697`（memories）、`web/src/api.ts:386`（findings）、
-`web/src/api.ts:3082`（live-agents/trace/artifacts）、`web/src/api.ts:3158`（AI 策略/技能）。
+`web/src/api.ts:3103`（live-agents/trace/artifacts）、`web/src/api.ts:3179`（AI 策略/技能）。
 完整路由与认证见 [REST API](../07-platform/api.md)。
 
 ## 配置

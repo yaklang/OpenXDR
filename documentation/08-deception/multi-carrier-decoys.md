@@ -136,7 +136,7 @@ Linux 下 `WatchFile` 用 inotify 监视 `IN_OPEN|IN_DELETE_SELF|IN_MOVE_SELF|IN
 
 ## 11. API 速查与权限
 
-管理面路由受 `GateDeception` 管控（关闭时返回 404；`server/main.go:455`），运行端路由关闭时返回 403（`server/main.go:1625`）。权限：查询需 viewer 及组范围，登记/令牌/撤销/远程安装/修订需组管理员且全局至少 analyst（`server/internal/api/decoys.go:217`、`server/internal/api/decoys.go:218`），引擎版本准入/停用仅全局 admin（`server/internal/api/deception.go:102`）。
+管理面路由受 `GateDeception` 管控（关闭时返回 404；`server/main.go:457`），运行端路由关闭时返回 403（`server/main.go:1625`）。权限：查询需 viewer 及组范围，登记/令牌/撤销/远程安装/修订需组管理员且全局至少 analyst（`server/internal/api/decoys.go:217`、`server/internal/api/decoys.go:218`），引擎版本准入/停用仅全局 admin（`server/internal/api/deception.go:102`）。
 
 | 方法与路径 | 作用 | 主要实现 |
 | --- | --- | --- |

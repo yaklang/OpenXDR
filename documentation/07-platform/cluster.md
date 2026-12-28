@@ -145,13 +145,13 @@ Stream 配置见 `server/internal/eventbus/bus.go:146-173`：
 - 锁名统一加前缀 `openxdr:`，用 `hashtextextended` 映射为 64 位锁键（`server/internal/cluster/leader.go:17`、`server/internal/cluster/leader.go:29`、`server/internal/cluster/leader.go:46`）。
 - `unlockTimeout = 5s`：释放锁设超时，避免数据库网络半开时无限阻塞停机或切主（`server/internal/cluster/leader.go:11-20`）。
 - `RunLeader` 只在任务退出、上下文取消或 ping 失败时取消 worker 并释放锁；节点宕机时连接断开，PostgreSQL 自动释放会话锁，其他节点随后接管。
-- 连接池中的 `leaderLeases = 36` 是本文件 `cluster.RunLeader` 调用数（含按配置才启动的任务），每个拿到租约的节点每个任务长期占一条连接；`TestLeaderLeasesMatchMain` 核对常量与调用数一致（`server/main.go:474-476`、`server/pool_test.go:9-16`）。
-- `WithLock` 用于：`schema` 建表与模块迁移（`server/main.go:497`）、`bootstrap` 管理员初始化（`server/main.go:269`）、`builtin-suppressions` 内置良性链同步（`server/main.go:194`）、`feishu-schema` 飞书表结构（`server/main.go:350`）。`openStore` 先 `cluster.OpenDB` 再取 `schema` 锁执行 `migrateSchema`（`server/main.go:478-502`）。
+- 连接池中的 `leaderLeases = 36` 是本文件 `cluster.RunLeader` 调用数（含按配置才启动的任务），每个拿到租约的节点每个任务长期占一条连接；`TestLeaderLeasesMatchMain` 核对常量与调用数一致（`server/main.go:476-478`、`server/pool_test.go:9-16`）。
+- `WithLock` 用于：`schema` 建表与模块迁移（`server/main.go:499`）、`bootstrap` 管理员初始化（`server/main.go:269`）、`builtin-suppressions` 内置良性链同步（`server/main.go:194`）、`feishu-schema` 飞书表结构（`server/main.go:350`）。`openStore` 先 `cluster.OpenDB` 再取 `schema` 锁执行 `migrateSchema`（`server/main.go:480-504`）。
 
 ### 3.2 数据库连接池与只读实例防护
 
-- 默认连接池上限 `DB_MAX_OPEN_CONNS = leaderLeases + QUEUE_SHARDS + 32`：36 条任务租约 + 每分片一个并发写入 + 32 条给 API 与各任务查询（`server/main.go:485-488`）。按默认 `QUEUE_SHARDS=32` 计算为 **99**；`server/main.go:486` 的行内注释同写「默认 99」，与 `leaderLeases=35` 一致。多节点部署时，各节点上限之和不得超过 PostgreSQL `max_connections`（`server/main.go:487`、`deploy/ha/README.md:220-221`）。
-- `DB_MAX_IDLE_CONNS` 默认 40，超过 `DB_MAX_OPEN_CONNS` 时被截到上限；`DB_CONN_MAX_LIFETIME` 默认 30 分钟（`server/main.go:489-495`）。
+- 默认连接池上限 `DB_MAX_OPEN_CONNS = leaderLeases + QUEUE_SHARDS + 32`：36 条任务租约 + 每分片一个并发写入 + 32 条给 API 与各任务查询（`server/main.go:487-490`）。按默认 `QUEUE_SHARDS=32` 计算为 **99**；`server/main.go:488` 的行内注释同写「默认 99」，与 `leaderLeases=35` 一致。多节点部署时，各节点上限之和不得超过 PostgreSQL `max_connections`（`server/main.go:489`、`deploy/ha/README.md:220-221`）。
+- `DB_MAX_IDLE_CONNS` 默认 40，超过 `DB_MAX_OPEN_CONNS` 时被截到上限；`DB_CONN_MAX_LIFETIME` 默认 30 分钟（`server/main.go:491-497`）。
 - `cluster.OpenDB` 用 `pgx` 建池并设 `ValidateConnect = pgconn.ValidateConnectTargetSessionAttrsReadWrite`：新建连接查 `transaction_read_only`，只读备库当场拒绝，由调用方重试（`server/internal/cluster/open.go:11-24`）。这防止切主时代理尚未摘除旧主、旧主已降级为备库时仍连上只读实例；advisory lock 在备库上也能拿到，因此仅靠锁不能防双主（`server/internal/cluster/open.go:11-16`）。
 - HA 中每个应用节点的 HAProxy 在 `127.0.0.1:15432` 只转发 Patroni primary，并在节点被摘除时用 `on-marked-down shutdown-sessions` 断开旧连接（`deploy/ha/haproxy.cfg:10-22`、`deploy/ha/README.md:11-12`）。
 
@@ -164,21 +164,21 @@ Stream 配置见 `server/internal/eventbus/bus.go:146-173`：
 | `temporal-candidates` | `server/main.go:207` | `selfwatch` | `server/main.go:249` |
 | `closure-review` | `server/main.go:333` | `questions-renewal` | `server/main.go:339` |
 | `triage` | `server/main.go:340` | `feishu-approval` | `server/main.go:355` |
-| `standing-rules` | `server/main.go:356` | `change-records` | `server/main.go:441` |
-| `identity-directories` | `server/main.go:562` | `identity-maintenance` | `server/main.go:571` |
-| `identity-graph` | `server/main.go:571` | `intel-feeds` | `server/main.go:586` |
-| `correlate` | `server/main.go:602` | `ueba` | `server/main.go:615` |
-| `beacon` | `server/main.go:630` | `janitor` | `server/main.go:638` |
-| `event-partitions` | `server/main.go:651` | `fp-stats` | `server/main.go:654` |
-| `suppression-retro-close` | `server/main.go:669` | `asset-retire-close` | `server/main.go:677` |
-| `attempt-outcome` | `server/main.go:680` | `suppression-review` | `server/main.go:695` |
-| `assetmap` | `server/main.go:932` | `ipinfo` | `server/main.go:945` |
-| `auditchain` | `server/main.go:976` | `command-verification` | `server/main.go:1020` |
-| `containment` | `server/main.go:1058` | `notify` | `server/main.go:1091` |
+| `standing-rules` | `server/main.go:356` | `change-records` | `server/main.go:443` |
+| `identity-directories` | `server/main.go:564` | `identity-maintenance` | `server/main.go:573` |
+| `identity-graph` | `server/main.go:573` | `intel-feeds` | `server/main.go:588` |
+| `correlate` | `server/main.go:604` | `ueba` | `server/main.go:617` |
+| `beacon` | `server/main.go:632` | `janitor` | `server/main.go:640` |
+| `event-partitions` | `server/main.go:653` | `fp-stats` | `server/main.go:656` |
+| `suppression-retro-close` | `server/main.go:671` | `asset-retire-close` | `server/main.go:679` |
+| `attempt-outcome` | `server/main.go:682` | `suppression-review` | `server/main.go:697` |
+| `assetmap` | `server/main.go:934` | `ipinfo` | `server/main.go:947` |
+| `auditchain` | `server/main.go:978` | `command-verification` | `server/main.go:1022` |
+| `containment` | `server/main.go:1060` | `notify` | `server/main.go:1091` |
 | `liveness` | `server/main.go:1108` | `automation` | `server/main.go:1145` |
 | `authentik-events` | `server/main.go:1227` | `maintenance` | `server/main.go:1267` |
 | `schedule` | `server/main.go:1439` | `vuln-sync` | `server/main.go:1544` |
-| `telemetry-upload` | `server/main.go:421` | | |
+| `telemetry-upload` | `server/main.go:423` | | |
 
 另有匿名遥测上传单活任务 `telemetry-upload`（`cluster.RunLeader`，`leaderLeases` 相应由 34 增为 35）：仅当控制台开启遥测且昨日在 `telemetry_uploads` 无 `sent` 记录时，按 `TELEMETRY_INTERVAL_SECONDS`（默认 600 秒）周期检查并补传，详见 [匿名使用遥测](telemetry.md)。
 
@@ -322,7 +322,7 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 | `openxdr_notify_pending_incidents` | Gauge | 无 | 需人工处理、创建超过 15 分钟仍未推送的事件数 | `server/internal/notify/health.go:200`、`server/internal/notify/health.go:230` |
 | `openxdr_notify_consecutive_failures` | Gauge | 无 | 即时与日报两档中较大的连续发送失败次数 | `server/internal/notify/health.go:201`、`server/internal/notify/health.go:231` |
 | `openxdr_notify_last_success_timestamp_seconds` | Gauge | 无 | 最近一次推送成功 Unix 时间，0 表示从未成功 | `server/internal/notify/health.go:202`、`server/internal/notify/health.go:226-232` |
-| `openxdr_audit_sealed_seq` | GaugeFunc | 无 | 审计链已封存最大编号；查询出错为 -1，用于发现尾部审计被删 | `server/main.go:977-984`、`deploy/ha/openxdr-ha-alerts.yml:22-30` |
+| `openxdr_audit_sealed_seq` | GaugeFunc | 无 | 审计链已封存最大编号；查询出错为 -1，用于发现尾部审计被删 | `server/main.go:979-986`、`deploy/ha/openxdr-ha-alerts.yml:22-30` |
 
 口径与采样细节：
 
@@ -403,7 +403,7 @@ HA 追加告警（`deploy/ha/openxdr-ha-alerts.yml:4-30`）：`OpenXDRHostLost`�
 8. **指标有采样延迟与陈旧值**：队列指标每 10 秒一轮、整轮 5 秒超时；查询失败保留上次值；`openxdr_queue_sample_timestamp_seconds` 用于识别陈旧（`server/internal/eventbus/bus.go:440-488`、`deploy/ha/README.md:174-177`）。
 9. **告警规则不自带通知**：Compose 无 Alertmanager；HA 的 Keepalived 恢复窗口约 30 秒，不是零中断（`./docker-compose.cluster.yml:145-166`、`deploy/ha/README.md:141-144`）。
 10. **HA 容错边界**：两 PVE + 独立 witness 的架构容忍一个 PVE 故障，不容忍 PVE 与 witness 同时故障；witness 异地时可能拖慢 JetStream Leader，需要人工回迁（`deploy/ha/README.md:146-154`）。
-11. **连接池默认值**：代码 `leaderLeases = 36`、默认 `DB_MAX_OPEN_CONNS = 36 + QUEUE_SHARDS + 32`（默认 100），`server/main.go:486` 注释同写 99；多节点上限之和必须不超过数据库 `max_connections`（`server/main.go:476-488`、`deploy/ha/README.md:213-221`）。
+11. **连接池默认值**：代码 `leaderLeases = 36`、默认 `DB_MAX_OPEN_CONNS = 36 + QUEUE_SHARDS + 32`（默认 100），`server/main.go:488` 注释同写 99；多节点上限之和必须不超过数据库 `max_connections`（`server/main.go:478-490`、`deploy/ha/README.md:213-221`）。
 12. **跨节点路由依赖同一 NATS**：指令、会话、技能同步与事件队列共用 `NATS_URL`；NATS 启动不可用时事件队列与指令路由初始化失败即退出，会话路由器则告警降级本地（`server/main.go:1185-1193`、`server/main.go:285-293`、`server/main.go:168-177`）。
 13. **AI 会话有属主**：会话归属创建它的节点，跨节点调用失败降级数据库快照；HAProxy 用粘性 cookie 固定浏览器，节点下线后需要重连或降级（`deploy/ha/haproxy.cfg:36-38`、`server/internal/airuntime/session_router.go:17-18`）。
 14. **`/metrics` 自身无认证**：依赖 HAProxy 拒绝外部访问或网络隔离；直接暴露 server 端口时 `/metrics` 可被任意读取（`server/main.go:1622`、`deploy/ha/haproxy.cfg:28`）。

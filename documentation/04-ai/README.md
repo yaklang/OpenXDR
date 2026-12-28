@@ -31,7 +31,7 @@
 | `server/internal/eventai/`、`memories/`、`worklimit/` | 问 AI 事件解读（`server/internal/eventai/eventai.go:247`）；组内长期记忆上限 200（`server/internal/memories/memories.go:20`）；并发限流（`server/internal/worklimit/limit.go:13`，报告 PDF 槽位 `server/internal/report/report.go:28`） |
 | `server/internal/facts/`、`standingrules/`、`questions/` | 权威事实查询 `Lookup`（`server/internal/facts/facts.go:270`）、常设规矩循环（`server/internal/standingrules/runner.go:85`）、提问与确定性查找（`server/internal/questions/questions.go:157`、`server/internal/questions/questions.go:342`）、管理员作答（`server/internal/questions/answer.go:65`） |
 | `server/internal/triage/`、`suppressreview/`、`closurereview/`、`server/internal/api/` | 与 AI 共用运行时的相邻子系统（详见 03-detection）；AI 相关 REST 处理（`agentsessions.go`、`tasks.go`、`findings.go`、`commandpolicy.go`、`questions.go`、`eventai.go`、`memories.go`、`triageruns.go` 等） |
-| `server/main.go` | 装配与单活任务：`startAIRuntime`（`server/main.go:780`）、`startChat`（`server/main.go:1389`）、`startScheduler`（`server/main.go:1421`）、`closure-review` / `questions-renewal` / `triage` / `standing-rules` / `suppression-review` / `feishu-approval` / `schedule` 单活（`server/main.go:333`、`server/main.go:339`、`server/main.go:340`、`server/main.go:356`、`server/main.go:695`、`server/main.go:355`、`server/main.go:1439`） |
+| `server/main.go` | 装配与单活任务：`startAIRuntime`（`server/main.go:782`）、`startChat`（`server/main.go:1389`）、`startScheduler`（`server/main.go:1421`）、`closure-review` / `questions-renewal` / `triage` / `standing-rules` / `suppression-review` / `feishu-approval` / `schedule` 单活（`server/main.go:333`、`server/main.go:339`、`server/main.go:340`、`server/main.go:356`、`server/main.go:697`、`server/main.go:355`、`server/main.go:1439`） |
 
 ## 边界与相邻分部
 
@@ -77,4 +77,4 @@
 | `server/internal/sandboxexec/client.go:74`、`server/cmd/sandboxd/main.go:297` | 离线沙箱客户端 `Exec`；沙箱守护进程入口 |
 | `server/internal/questions/questions.go:157`、`server/internal/facts/facts.go:270` | 提问协议 `Ask`；事实查询 `Lookup` |
 | `server/internal/triage/engine.go:154`、`server/internal/triage/tools.go:24` | 研判循环 `Run`；8 个只读调查工具，另有按事件提供的 `query_traffic`（详见 [AI 事件研判](../03-detection/triage.md)） |
-| `server/main.go:780`、`server/main.go:1389`、`server/main.go:1421` | `startAIRuntime`、`startChat`、`startScheduler` 装配 |
+| `server/main.go:782`、`server/main.go:1389`、`server/main.go:1421` | `startAIRuntime`、`startChat`、`startScheduler` 装配 |

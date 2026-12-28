@@ -161,7 +161,7 @@ HTTP 状态映射：令牌无效 401；在线/改组/未归组 409；用途不�
 
 | 项目 | 实现 |
 |---|---|
-| 主密钥 | `HOST_CREDENTIAL_KEY`：base64 编码的 32 字节；格式错或未配时 `loadCredentialVault` 返回 nil（空）或启动退出（格式错）（`server/internal/hostimport/vault.go:51-57`、`server/main.go:837-848`） |
+| 主密钥 | `HOST_CREDENTIAL_KEY`：base64 编码的 32 字节；格式错或未配时 `loadCredentialVault` 返回 nil（空）或启动退出（格式错）（`server/internal/hostimport/vault.go:51-57`、`server/main.go:839-850`） |
 | 加密 | AES-256-GCM；`Seal` 将 `{password, privateKey, passphrase}` JSON 封存，随机 nonce 前置（`server/internal/hostimport/vault.go:15-38`、:59-77） |
 | 绑定（AAD） | `["host-credential:v1", id, assetId, groupId, address, port, username, kind, hostKey]`；换地址/用户/指纹也无法复用（`server/internal/hostimport/service.go:30-34`） |
 | 派生 | `DeriveKey(key, purpose)` 用 HKDF-SHA256 派生 32 字节子密钥，各 HA 节点一致；当前用于集成 API 游标 `openxdr/integration-cursor/v1`（`server/internal/hostimport/vault.go:41-49`、`server/main.go:1584-1591`） |

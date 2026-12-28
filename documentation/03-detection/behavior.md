@@ -1,6 +1,6 @@
 # 行为基线检测
 
-行为基线检测是一组"先学习正常、再发现新变化"的合成检测与来源归属机制：UEBA 首次出现（新进程）、外联心跳（新的规律公网外联）、已知自动化（运维 SSH 自动化与容器健康检查）、平台指令归属（cmdorigin），以及围绕采集端存活与失联的 liveness。它们大多以单活后台任务（`cluster.RunLeader`）扫描事件表，命中后直接写 `alerts` 表并复用同一套关联、研判、抑制与通知通路；已知自动化与平台指令则给告警打归属标记，让来源已知的告警不进关联与研判。入口在 `server/main.go:591`（`startAnalytics`）、`server/main.go:1101`（`startLiveness`）、`server/main.go:1114`（`startAutomation`）与 `server/internal/ingest/processor.go:348`。
+行为基线检测是一组"先学习正常、再发现新变化"的合成检测与来源归属机制：UEBA 首次出现（新进程）、外联心跳（新的规律公网外联）、已知自动化（运维 SSH 自动化与容器健康检查）、平台指令归属（cmdorigin），以及围绕采集端存活与失联的 liveness。它们大多以单活后台任务（`cluster.RunLeader`）扫描事件表，命中后直接写 `alerts` 表并复用同一套关联、研判、抑制与通知通路；已知自动化与平台指令则给告警打归属标记，让来源已知的告警不进关联与研判。入口在 `server/main.go:593`（`startAnalytics`）、`server/main.go:1101`（`startLiveness`）、`server/main.go:1114`（`startAutomation`）与 `server/internal/ingest/processor.go:348`。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。相关文档：[检测与降噪主链路](pipeline.md)、[误报抑制与良性链](suppress.md)、[关联引擎](correlation.md)、[AI 事件研判](triage.md)、[事件模型](../01-overview/events.md)、[端点采集 agent](../02-collection/agent.md)、[冷归档](../07-platform/archive.md)。
 
@@ -31,7 +31,7 @@
 
 ### 2.2 扫描、游标与事务
 
-- 单活任务名 `ueba`，间隔 `UEBA_INTERVAL_SECONDS`（默认 30 秒），学习期 `UEBA_LEARNING_DAYS`（默认 7 天）（`server/main.go:608`–`566`）。
+- 单活任务名 `ueba`，间隔 `UEBA_INTERVAL_SECONDS`（默认 30 秒），学习期 `UEBA_LEARNING_DAYS`（默认 7 天）（`server/main.go:610`–`566`）。
 - 只扫 `class_uid=1007` 且有资产的事件（`server/internal/ueba/engine.go:106`–`117`），按 `(ts, id)` 升序翻页，每批 1000 条（`server/internal/ueba/engine.go:30`）；同 ts 跨批不跳过。
 - 每轮从上一轮上界往回看 `lateWindow` 10 分钟（`server/internal/ueba/engine.go:35`、`server/internal/ueba/engine.go:84`），迟到入库的事件仍会被看到；回看重读的组合已在基线里，不重复告警。events 没有入库序列，**晚到超过 10 分钟的仍会漏看**（方向是少报首次出现）。
 - 启动游标从基线表最晚 `first_seen` 恢复；空表视为首次启用，从当前时刻开始，不回放历史（`server/internal/ueba/engine.go:55`–`65`）。
@@ -77,7 +77,7 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 - 表 `beacon_baselines`：`id`、`asset_id`、`flow`、`first_seen`，唯一索引 `(asset_id, flow)`（`server/ent/schema/beaconbaseline.go:19`–`29`）。
 - 学习期 `BEACON_LEARNING_DAYS`（默认 7 天）按**资产接入时间** `assets.first_seen` 计算（`server/internal/beacon/engine.go:148`–`157`、`server/internal/beacon/engine.go:333`–`341`），不按基线最早一条——平时没有规律外联的干净主机进不了基线，它冒出的第一条心跳恰恰最可疑。
 - 首次启用（基线为空）：从 `now − LearningPeriod` 回放库中历史，`quietUntil=now`，只学不报（`server/internal/beacon/engine.go:132`–`146`、`server/internal/beacon/engine.go:329`–`332`）；有历史数据的资产上线即过学习期。之后重启从 `now − Window` 接着看，重复由基线唯一索引挡住。
-- 单活任务名 `beacon`（`server/main.go:620`–`580`）；`BEACON_ENABLED` 默认 1，为 0 时不启动引擎。窗口 `BEACON_WINDOW_HOURS` 默认 12，间隔 `BEACON_INTERVAL_SECONDS` 默认 300。
+- 单活任务名 `beacon`（`server/main.go:622`–`580`）；`BEACON_ENABLED` 默认 1，为 0 时不启动引擎。窗口 `BEACON_WINDOW_HOURS` 默认 12，间隔 `BEACON_INTERVAL_SECONDS` 默认 300。
 
 ### 3.3 扫描、失败回滚与归档闸门
 
@@ -257,12 +257,12 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 
 | 变量 | 默认 | 含义与源码 |
 |---|---|---|
-| `UEBA_LEARNING_DAYS` | 7 | 首次出现按资产学习期（`server/main.go:613`） |
-| `UEBA_INTERVAL_SECONDS` | 30 | UEBA 扫描间隔（`server/main.go:614`） |
-| `BEACON_ENABLED` | 1 | 1 启用外联心跳引擎，0 关闭（`server/main.go:621`） |
-| `BEACON_LEARNING_DAYS` | 7 | 心跳学习期，按资产 `first_seen`（`server/main.go:626`） |
-| `BEACON_WINDOW_HOURS` | 12 | 心跳统计窗口（`server/main.go:627`） |
-| `BEACON_INTERVAL_SECONDS` | 300 | 心跳扫描间隔（`server/main.go:628`） |
+| `UEBA_LEARNING_DAYS` | 7 | 首次出现按资产学习期（`server/main.go:615`） |
+| `UEBA_INTERVAL_SECONDS` | 30 | UEBA 扫描间隔（`server/main.go:616`） |
+| `BEACON_ENABLED` | 1 | 1 启用外联心跳引擎，0 关闭（`server/main.go:623`） |
+| `BEACON_LEARNING_DAYS` | 7 | 心跳学习期，按资产 `first_seen`（`server/main.go:628`） |
+| `BEACON_WINDOW_HOURS` | 12 | 心跳统计窗口（`server/main.go:629`） |
+| `BEACON_INTERVAL_SECONDS` | 300 | 心跳扫描间隔（`server/main.go:630`） |
 | `AGENT_SILENT_MINUTES` | 10 | agent 失联阈值（`server/main.go:1105`） |
 | `COLLECTOR_DROP_ALERT` | 1000 | 单轮丢弃事件达到该数判采集异常；0 不看丢事件（`server/main.go:1107`） |
 | `SELFWATCH_PATRONI_URL` | 空 | 配置后 selfwatch 比对 Patroni 动态配置（`server/main.go:250`） |
@@ -273,7 +273,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 | `AUTOMATION_AUTO_TTL_DAYS` | 30 | 自动识别有效期，1–365（`server/main.go:1124`） |
 | `AUTOMATION_AUTO_INTERVAL_SECONDS` | 300 | 识别、续期、停用周期（`server/main.go:1130`） |
 
-除轮询周期外的取值范围由运行参数注册表校验，环境变量越界拒绝启动；轮询周期非正数退回默认（`server/main.go:1130-1133`）。归档闸门读取 `BEACON_LEARNING_DAYS` / `BEACON_WINDOW_HOURS` 按"数值+单位"解析（默认 7d/12h，`server/internal/eventarchive/guard.go:152`–`164`、`server/internal/eventarchive/guard.go:205`）；`BEACON_ENABLED` 目前只在 `server/main.go:621` 判断是否启动引擎，闸门不看它。旧版全量配置表见 [部署手册](../deployment.md)。
+除轮询周期外的取值范围由运行参数注册表校验，环境变量越界拒绝启动；轮询周期非正数退回默认（`server/main.go:1130-1133`）。归档闸门读取 `BEACON_LEARNING_DAYS` / `BEACON_WINDOW_HOURS` 按"数值+单位"解析（默认 7d/12h，`server/internal/eventarchive/guard.go:152`–`164`、`server/internal/eventarchive/guard.go:205`）；`BEACON_ENABLED` 目前只在 `server/main.go:623` 判断是否启动引擎，闸门不看它。旧版全量配置表见 [部署手册](../deployment.md)。
 
 ### 7.3 查询视图与前端标注
 

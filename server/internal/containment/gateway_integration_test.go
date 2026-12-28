@@ -1,0 +1,298 @@
+//go:build integration
+
+package containment
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"openxdr/server/ent"
+	entcontainment "openxdr/server/ent/containment"
+	"openxdr/server/internal/commandgate"
+	"openxdr/server/internal/connector"
+	"openxdr/server/pb"
+)
+
+const leaseHealth = `{"capabilities":{"netblock":{"path":"nft-lease","state":"active"}}}`
+
+// aiGateway WAF 与网关是同一台主机，都开了 AI 审批；probe 是全流量探针的集成
+type aiGateway struct {
+	*aiWAF
+	g     *ent.Gateway
+	probe uuid.UUID
+}
+
+func gatewaySetup(t *testing.T) *aiGateway {
+	a := &aiGateway{aiWAF: aiSetup(t), probe: uuid.New()}
+	a.host = a.client.Asset.UpdateOne(a.host).SetCollectorHealth(json.RawMessage(leaseHealth)).SaveX(a.ctx)
+	a.g = a.client.Gateway.Create().SetGroupID(a.group).SetAssetID(a.host.ID).SetLabel("公司网关").
+		SetAlertIntegrationIds([]uuid.UUID{a.probe}).SetEnabled(true).SetAiApprove(true).SaveX(a.ctx)
+	return a
+}
+
+// flow 探针报一条告警；edit 改原文，默认是外面主动连进来的 TCP
+func (a *aiGateway) flow(src, site string, edit func(raw map[string]any)) *ent.Alert {
+	a.t.Helper()
+	evidence := map[string]any{"connection_info": map[string]any{"protocol_name": "tcp", "direction_id": 1}}
+	if site != "" {
+		evidence["http_request"] = map[string]any{"url": map[string]any{"hostname": site}}
+	}
+	raw := map[string]any{"src_endpoint": map[string]any{"ip": src}, "message": "Web Application Attack | http",
+		"metadata":     map[string]any{"asset_role": "destination"},
+		"finding_info": map[string]any{"title": "IIS path traversal"}, "evidences": []any{evidence}}
+	if edit != nil {
+		edit(raw)
+	}
+	body, _ := json.Marshal(raw)
+	al := a.alertOn(a.t, a.host, "ext:ndr:iis", 2004, "", string(body))
+	al = a.client.Alert.UpdateOne(al).SetGroupID(a.group).SetIntegrationID(a.probe).SaveX(a.ctx)
+	a.client.Event.UpdateOneID(*al.EventID).SetSource(connector.Source).ExecX(a.ctx)
+	return al
+}
+
+func (a *aiGateway) onGateway() []*ent.Containment {
+	return a.client.Containment.Query().Where(entcontainment.KindEQ(kindBlockNetwork)).Order(ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).AllX(a.ctx)
+}
+
+func (a *aiGateway) succeed(id string) {
+	a.t.Helper()
+	if err := a.hub.Complete(a.ctx, *a.host.AgentID, &pb.CommandResult{CommandId: id, Status: pb.CommandResult_SUCCEEDED}); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+// 只有探针看到的来源：AI 批准后在网关上封，带到期时间；到期下发解除，不续期也不请 AI 复核
+func TestAIGatewayBlock(t *testing.T) {
+	a := gatewaySetup(t)
+	a.incidentWith(t, "suspicious", 60, a.flow(attacker, "console.example", nil))
+	a.review()
+	rows := a.onGateway()
+	if len(rows) != 1 || rows[0].State != entcontainment.StatePending || rows[0].Target != attacker || rows[0].Role != entcontainment.RoleEdge ||
+		rows[0].BlockHours != DefaultBlockHours || rows[0].DecidedBy == nil || *rows[0].DecidedBy != commandgate.ReviewerActor || len(a.blocks()) != 0 {
+		t.Fatalf("应由 AI 批准在网关上封：%+v", rows)
+	}
+	f := a.asked[0]
+	if f.Point != "gateway" || f.Label != "公司网关" || len(f.TrafficAlerts) != 1 || f.TrafficAlerts[0].Sites[0] != "console.example" || len(f.WAFAlerts) != 0 {
+		t.Fatalf("材料不对：%+v", f)
+	}
+	sent := a.received("web")
+	if len(sent) != 1 || sent[0].Kind != pb.CommandKind_BLOCK_NETWORK || sent[0].Target != attacker || sent[0].LeaseExpiresUnix != rows[0].ExpiresAt.Unix() {
+		t.Fatalf("指令应带到期时间：%+v", sent)
+	}
+	a.succeed(sent[0].Id)
+	a.tick()
+	if got := a.onGateway()[0]; got.State != entcontainment.StateActive {
+		t.Fatalf("回执成功应生效：%+v", got)
+	}
+	if st, err := StatusOf(a.ctx, a.client, nil); err != nil || st.ExecutedLastHour != 0 {
+		t.Fatalf("不占自主响应的熔断：%+v %v", st, err)
+	}
+	// 生效期间又有新告警：不重复提，也不延长
+	until := *a.onGateway()[0].ExpiresAt
+	a.flow(attacker, "console.example", nil)
+	a.review()
+	if got := a.onGateway(); len(got) != 1 || !got[0].ExpiresAt.Equal(until) {
+		t.Fatalf("不该重复提或延长：%+v", got)
+	}
+	a.client.Containment.UpdateOne(rows[0]).SetExpiresAt(a.e.now().Add(-time.Second)).ExecX(a.ctx)
+	a.tick()
+	sent = a.received("web")
+	if len(sent) != 1 || sent[0].Kind != pb.CommandKind_UNBLOCK_NETWORK {
+		t.Fatalf("到期应下发解除：%+v", sent)
+	}
+	a.succeed(sent[0].Id)
+	a.tick()
+	if got := a.onGateway()[0]; got.State != entcontainment.StateExpired || got.Reviews != 0 {
+		t.Fatalf("应按到期结束：%+v", got)
+	}
+}
+
+// 探针报的这些都不能拿来封
+func TestAIGatewayEvidence(t *testing.T) {
+	connection := func(key string, value any) func(map[string]any) {
+		return func(raw map[string]any) {
+			raw["evidences"].([]any)[0].(map[string]any)["connection_info"].(map[string]any)[key] = value
+		}
+	}
+	for name, edit := range map[string]func(map[string]any){
+		"UDP 来源可以伪造":   connection("protocol_name", "udp"),
+		"方向没说明":        connection("direction_id", 0),
+		"往外的连接，来源是服务器": connection("direction_id", 2),
+		"来源那边才是我们的主机":  func(raw map[string]any) { raw["metadata"] = map[string]any{"asset_role": "source"} },
+		"真实来源只在转发头里": func(raw map[string]any) {
+			raw["src_endpoint"] = map[string]any{"ip": "10.66.1.183"}
+			raw["evidences"].([]any)[0].(map[string]any)["http_request"] = map[string]any{"x_forwarded_for": []string{attacker}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := gatewaySetup(t)
+			a.incidentWith(t, "malicious", 99, a.flow(attacker, "", edit))
+			a.review()
+			if rows := a.onGateway(); len(rows) != 0 || len(a.asked) != 0 {
+				t.Fatalf("不该提出：%+v", rows)
+			}
+		})
+	}
+}
+
+// 受保护的地址、停用、离线、agent 太旧、有人已手动封着，都不封
+func TestAIGatewayRefused(t *testing.T) {
+	for name, setup := range map[string]func(a *aiGateway){
+		"没开 AI 审批": func(a *aiGateway) { a.g.Update().SetAiApprove(false).ExecX(a.ctx) },
+		"停用":       func(a *aiGateway) { a.g.Update().SetEnabled(false).ExecX(a.ctx) },
+		"agent 离线": func(a *aiGateway) { a.hub.Detach(*a.host.AgentID, a.inbox["web"]) },
+		"agent 不能本地到期": func(a *aiGateway) {
+			a.client.Asset.UpdateOne(a.host).SetCollectorHealth(json.RawMessage(`{"capabilities":{"netblock":{"path":"","state":"unavailable"}}}`)).ExecX(a.ctx)
+		},
+		"登记的管理通道": func(a *aiGateway) {
+			a.client.Fact.Create().SetKind("channel").SetSubject(attacker).SetContent("VPN 出口").SetCreatedBy("ada").ExecX(a.ctx)
+		},
+		"平台用户最近从这里登录": func(a *aiGateway) {
+			a.client.AuditLog.Create().SetUsername("ada").SetAction("login").SetTarget("").SetRemoteAddr(attacker).ExecX(a.ctx)
+		},
+		"有人从这里正常登录过": func(a *aiGateway) {
+			if _, err := a.db.Exec(`INSERT INTO auth_events(event_id,asset_id,ts,src_ip,service,source_kind,account,success) VALUES($1,$2,$3,$4,'sshd','agent','ada',true)`,
+				uuid.New(), a.host.ID, time.Now().Add(-time.Hour), attacker); err != nil {
+				a.t.Fatal(err)
+			}
+		},
+		"别组主机的公网地址": func(a *aiGateway) {
+			other := a.client.Group.Create().SetName("other").SaveX(a.ctx).ID
+			a.client.Asset.Create().SetHostname("vps").SetGroupID(other).SetIPAddrs([]string{attacker}).ExecX(a.ctx)
+		},
+		"有人已手动封着": func(a *aiGateway) {
+			a.client.Command.Create().SetKind("block_network").SetTarget(attacker).SetAssetID(a.host.ID).SetStatus("succeeded").SetIssuedBy("boss").ExecX(a.ctx)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := gatewaySetup(t)
+			setup(a)
+			a.incidentWith(t, "malicious", 99, a.flow(attacker, "console.example", nil))
+			a.review()
+			for _, c := range a.onGateway() {
+				if c.CommandID != nil {
+					t.Fatalf("不该下发：%+v", c)
+				}
+			}
+			if name != "agent 离线" && len(a.received("web")) != 0 {
+				t.Fatal("不该有指令")
+			}
+		})
+	}
+}
+
+// 封在哪里：WAF 报过的归 WAF；探针看到它还打 WAF 之外的网站，再加网关。两边的材料合在一起
+func TestAIGatewayWhere(t *testing.T) {
+	a := gatewaySetup(t)
+	a.incidentWith(t, "suspicious", 60, a.report(attacker), a.flow(attacker, "shop.example", nil))
+	a.review()
+	if len(a.blocks()) != 1 || len(a.onGateway()) != 0 {
+		t.Fatalf("只打 WAF 保护的网站，应只在 WAF 封：%+v %+v", a.blocks(), a.onGateway())
+	}
+	if f := a.asked[0]; f.Point != "waf" || len(f.WAFAlerts) != 1 || len(f.TrafficAlerts) != 1 {
+		t.Fatalf("两边的证据应合在一起：%+v", f)
+	}
+	a.incidentWith(t, "suspicious", 60, a.flow(attacker, "console.example", nil))
+	a.review()
+	if rows := a.onGateway(); len(rows) != 1 || rows[0].Target != attacker {
+		t.Fatalf("还在打别的网站，应在网关再封：%+v", rows)
+	}
+}
+
+// 封着的时候有人又手动封了同一个地址：平台这条到期不能把人封的解掉
+func TestAIGatewayKeepsManualBlock(t *testing.T) {
+	a := gatewaySetup(t)
+	a.incidentWith(t, "suspicious", 60, a.flow(attacker, "", nil))
+	a.review()
+	a.succeed(a.received("web")[0].Id)
+	a.tick()
+	a.client.Command.Create().SetCreatedAt(time.Now().Add(time.Minute)).SetKind("block_network").SetTarget(attacker).SetAssetID(a.host.ID).
+		SetStatus("succeeded").SetIssuedBy("boss").ExecX(a.ctx)
+	a.client.Containment.UpdateOne(a.onGateway()[0]).SetExpiresAt(a.e.now().Add(-time.Second)).ExecX(a.ctx)
+	a.tick()
+	if got := a.onGateway()[0]; got.State != entcontainment.StateExpired || !strings.Contains(got.Reason, "手动封锁") || len(a.received("web")) != 0 {
+		t.Fatalf("应只收记录：%+v", got)
+	}
+}
+
+// 网关影响所有网站，限额更低
+func TestAIGatewayQuota(t *testing.T) {
+	a := gatewaySetup(t)
+	var alerts []*ent.Alert
+	for i := range maxGatewayBlocksPerHour + 2 {
+		alerts = append(alerts, a.flow(fmt.Sprintf("203.0.113.%d", 20+i), "", nil))
+	}
+	a.incidentWith(t, "malicious", 99, alerts...)
+	a.review()
+	a.review()
+	sent := 0
+	for _, c := range a.onGateway() {
+		if c.CommandID != nil {
+			sent++
+		}
+	}
+	if sent != maxGatewayBlocksPerHour || len(a.asked) != maxGatewayBlocksPerHour {
+		t.Fatalf("下发 %d 条、问了 %d 次", sent, len(a.asked))
+	}
+}
+
+// 关掉开关：没审完的退回给人；人批准的照样定时、照样下发
+func TestAIGatewayHandoff(t *testing.T) {
+	a := gatewaySetup(t)
+	a.fail = errors.New("模型不通")
+	a.incidentWith(t, "malicious", 99, a.flow(attacker, "", nil))
+	_ = a.e.ReviewBlocks(a.ctx)
+	a.g.Update().SetAiApprove(false).ExecX(a.ctx)
+	a.review()
+	c := a.onGateway()[0]
+	if c.Signal != SignalVerdict || c.State != entcontainment.StateProposed {
+		t.Fatalf("应退回给人：%+v", c)
+	}
+	if out := a.waf.approve(c); out.State != entcontainment.StatePending || out.ExpiresAt == nil || len(a.received("web")) != 1 {
+		t.Fatalf("人批准应下发：%+v", out)
+	}
+}
+
+// 配置：须是本组装了 agent 的主机与授权了的集成；有封锁没结束不能删
+func TestGatewayConfig(t *testing.T) {
+	a := gatewaySetup(t)
+	save := func(id *uuid.UUID, in GatewayInput) (g *ent.Gateway, err error) {
+		tx, err := a.client.Tx(a.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if g, err = SaveGateway(a.ctx, tx, id, in); err == nil {
+			err = tx.Commit()
+		}
+		return g, err
+	}
+	in := GatewayInput{AssetID: a.host.ID, Label: "网关", AlertIntegrationIDs: []uuid.UUID{a.probe}}
+	if _, err := save(&a.g.ID, in); err != nil {
+		t.Fatalf("没换的来源不再查：%v", err)
+	}
+	for _, source := range []uuid.UUID{uuid.New(), a.source} {
+		in.AlertIntegrationIDs = []uuid.UUID{source}
+		if _, err := save(&a.g.ID, in); !errors.Is(err, ErrGatewaySource) {
+			t.Fatalf("没授权的集成、WAF 的告警来源都不行：%v", err)
+		}
+	}
+	bare := a.client.Asset.Create().SetHostname("bare").SetGroupID(a.group).SaveX(a.ctx)
+	if _, err := save(nil, GatewayInput{AssetID: bare.ID, Label: "x"}); !errors.Is(err, ErrGatewayAsset) {
+		t.Fatalf("没装 agent 的不行：%v", err)
+	}
+	a.g.Update().SetEnabled(true).SetAiApprove(true).SetAlertIntegrationIds([]uuid.UUID{a.probe}).ExecX(a.ctx)
+	a.incidentWith(t, "malicious", 99, a.flow(attacker, "", nil))
+	a.review()
+	tx, _ := a.client.Tx(a.ctx)
+	defer tx.Rollback()
+	if err := DeleteGateway(a.ctx, tx, a.g.ID); !errors.Is(err, ErrGatewayBusy) {
+		t.Fatalf("还有封锁不能删：%v", err)
+	}
+}

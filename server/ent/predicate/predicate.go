@@ -99,6 +99,9 @@ type Fact func(*sql.Selector)
 // Finding is the predicate function for finding builders.
 type Finding func(*sql.Selector)
 
+// Gateway is the predicate function for gateway builders.
+type Gateway func(*sql.Selector)
+
 // Group is the predicate function for group builders.
 type Group func(*sql.Selector)
 
