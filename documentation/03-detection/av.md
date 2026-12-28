@@ -91,14 +91,14 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
   - `asset`：`{hostname, ip}`（仅组内匹配线索）
   - `scanner` ≤128、`detail` ≤4000
   - 未知字段不保留；规范化 JSON 存 `raw`（`Parse`，`server/internal/av/eve.go:76`）。
-- **信封**（`AVEnvelope`，`server/internal/ingest/av.go:18`）：`Source="av"`、`ClassUID=2004`、`AV *av.Origin`、`AVEvent` 为规范化原文；`ID = StableID("av", group, observer, CanonicalID, 时间)`（复用 `eventId` 却换了时间的是另一条事件）；`partition_key = av|<group>|<observer>|<AssetKey>`（主机名优先、IP 其次、再哈希或路径）；`FingerprintSuffix = |av|<observer>|<engine>|<verdict>|<signature>|<sha256 与 path 的摘要>`。`Validate` 要求 AV 信封带可信来源（含 `integration_id`）、非 AV 信封不得携带（`server/internal/ingest/envelope.go:63-65`）。`raw.metadata.correlation_scope = group|observer|AssetKey`，供未归属 AV 告警关联归并（`server/internal/ingest/av.go:61`、`server/internal/correlate/connector.go:15-30`）。
+- **信封**（`AVEnvelope`，`server/internal/ingest/av.go:18`）：`Source="av"`、`ClassUID=2004`、`AV *av.Origin`、`AVEvent` 为规范化原文；`ID = StableID("av", group, observer, CanonicalID, 时间)`（复用 `eventId` 却换了时间的是另一条事件）；`partition_key = av|<group>|<observer>|<AssetKey>`（主机名优先、IP 其次、再哈希或路径）；`FingerprintSuffix = |av|<observer>|<engine>|<verdict>|<signature>|<sha256 与 path 的摘要>`。`Validate` 要求 AV 信封带可信来源（含 `integration_id`）、非 AV 信封不得携带（`server/internal/ingest/envelope.go:63-65`）。`raw.metadata.correlation_scope = group|observer|AssetKey`，供未归属 AV 告警关联归并（`server/internal/ingest/av.go:61`、`server/internal/correlate/connector.go:13-28`）。
 
 ### 5.2 消费时归属与告警
 
 - 消费事务内 `avHit`（`server/internal/ingest/av.go:92`）重新解析 `AVEvent`，核对时间与 `class_uid=2004` 一致（不一致即报错整批回滚）；按 `avAsset`（`server/internal/ingest/av.go:122`）在授权组内匹配未退役资产：**主机名优先**（恰好一台即归属；命中多台不猜、不再看 IP）；主机名未命中（或未填）再看 IP，恰好一台才归属；否则保持未归属。归属后 `partition_key` 改为资产 ID。
 - **clean 只落事件且跳过 Sigma 与情报检测**（`Event.Clean`，`server/internal/av/eve.go:256`；`avHit` 返回 `skipDetection=true`，`server/internal/ingest/av.go:92`；`store` 在 `server/internal/ingest/processor.go:309` 提前返回）——避免原文里的 `asset.hostname` / `file.sha256` 再被规则或情报命中产生重复告警；`malicious` 产出 `intel.Hit{RuleID: av:<engine>:<小写签名>（空签名 unknown，签名里冒号保留）, Severity: 4}`，`suspicious` 为 3（`RuleID`，`server/internal/av/eve.go:199`；`Severity`，:204`）；`detail` 为「判定 签名（引擎，路径）」。非 clean 命中随后照常走 Sigma、情报、统一抑制、去重、关联、研判与通知链路（`server/internal/ingest/processor.go:156`）。
 - 告警指纹 = `RuleID|partition_key|FingerprintSuffix`（`server/internal/ingest/processor.go:555`）；同一主机、同一引擎、同一判定与签名、同一路径的同一内容在去重窗口内合并；可疑升级成恶意、同一样本落在另一个路径都单独出告警。AV 事件与告警可与同主机其它事件一起关联成 incident。
-- **告警带集成身份**：AV 告警写 `integration_id` 与 `group_id`（取自 `av.Origin`，`server/internal/ingest/processor.go:505-508`），按第三方证据处理：`review.External()` 命中、研判标 `external_evidence`、只提出处置不自动执行、不自动结案；未归属 AV 告警按 `correlation_scope` 归并（`server/internal/correlate/connector.go:82` 对 `av:` 告警取原文标题）。
+- **告警带集成身份**：AV 告警写 `integration_id` 与 `group_id`（取自 `av.Origin`，`server/internal/ingest/processor.go:505-508`），按第三方证据处理：`review.External()` 命中、研判标 `external_evidence`、只提出处置不自动执行、不自动结案；未归属 AV 告警按 `correlation_scope` 归并（`server/internal/correlate/connector.go:74` 对 `av:` 告警取原文标题）。
 
 ## 6. TLSH 模糊哈希情报与白名单
 

@@ -188,64 +188,151 @@ func TestConnectorCannotRushOrHoldOwnIncident(t *testing.T) {
 	}
 }
 
-// 没认出主机时，不同访客打同一网站的同一条规则，隔多久都并进同一起未结案事件；换网站、规则、集成或组都另开
-func TestConnectorSiteRecurrence(t *testing.T) {
+// siteAlert 没认出主机、带网站名的连接器告警
+func (f *connectorFixture) siteAlert(integration, group uuid.UUID, client, site, rule string, sev int16, ago time.Duration) *ent.Alert {
+	al := f.add(integration, group, nil, client, rule, "", ago)
+	f.db.Event.Update().Where(event.IDEQ(*al.EventID)).
+		SetRaw(json.RawMessage(`{"metadata":{"correlation_scope":"` + client + `","site_scope":"` + site + `"}}`)).ExecX(f.ctx)
+	return f.db.Alert.UpdateOne(al).SetSeverity(sev).SaveX(f.ctx)
+}
+
+func newSiteFixture(t *testing.T) *connectorFixture {
 	f := newConnectorFixture(t)
 	f.e.RecurSpan = 24 * time.Hour
-	i1, i2, g := uuid.New(), uuid.New(), uuid.New()
-	add := func(integration uuid.UUID, client, site, rule string, ago time.Duration) *ent.Alert {
-		al := f.add(integration, g, nil, client, rule, "", ago)
-		f.db.Event.Update().Where(event.IDEQ(*al.EventID)).
-			SetRaw(json.RawMessage(`{"metadata":{"correlation_scope":"` + client + `","site_scope":"` + site + `"}}`)).ExecX(f.ctx)
-		return al
-	}
-	// 同批
-	first := add(i1, "c1", "g|i1|a.test", "ext:a:decoy", 20*time.Hour)
-	second := add(i1, "c2", "g|i1|a.test", "ext:a:decoy", 18*time.Hour)
-	f.run()
-	inc := f.incident(first)
-	if f.incident(second).ID != inc.ID {
-		t.Fatal("同批里同一网站同一规则应并成一起")
-	}
-	f.db.Incident.UpdateOne(inc).SetCreatedAt(first.Ts).SetStatus("triaged").SetAiVerdict(json.RawMessage(`{"verdict":"suspicious"}`)).
-		ClearEvidenceAt().ExecX(f.ctx)
-	// 跨批查库，且同一规则不算新证据，不反复重研判
-	third := add(i1, "c3", "g|i1|a.test", "ext:a:decoy", 10*time.Hour)
-	f.run()
-	if got := f.incident(third); got.ID != inc.ID || got.EvidenceAt != nil {
-		t.Fatalf("应并回且不重研判：%+v", got)
-	}
-	for name, al := range map[string]*ent.Alert{
-		"别的网站": add(i1, "c4", "g|i1|b.test", "ext:a:decoy", 8*time.Hour),
-		"别的规则": add(i1, "c5", "g|i1|a.test", "ext:a:canary", 6*time.Hour),
-		"别的集成": add(i2, "c6", "g|i2|a.test", "ext:b:decoy", 4*time.Hour),
-		"别的组":  add(i1, "c7", "g2|i1|a.test", "ext:a:decoy", 3*time.Hour),
-		"没有网站": add(i1, "c8", "", "ext:a:decoy", 2*time.Hour),
-	} {
+	return f
+}
+
+func (f *connectorFixture) triaged(inc *ent.Incident, verdict string) {
+	f.db.Incident.UpdateOne(inc).SetStatus("triaged").SetAiVerdict(json.RawMessage(`{"verdict":"` + verdict + `"}`)).
+		ClearEvidenceAt().SetNotifiedAt(f.now).ExecX(f.ctx)
+}
+
+// 不同访客打同一网站的同一条规则并进同一起未结案事件，不算新证据；换网站、规则、集成或组都另开。
+// 同批与跨批两条路径结果一样
+func TestConnectorSiteRecurrence(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		f := newSiteFixture(t)
+		i1, i2, g1, g2 := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		step := func() {
+			if split {
+				f.run()
+			}
+		}
+		first := f.siteAlert(i1, g1, "c1", "a.test", "ext:a:decoy", 3, 20*time.Hour)
+		step()
+		others := map[string]*ent.Alert{}
+		for i, o := range []struct {
+			name             string
+			integration, grp uuid.UUID
+			site, rule       string
+		}{
+			{"别的网站", i1, g1, "b.test", "ext:a:decoy"},
+			{"别的规则", i1, g1, "a.test", "ext:a:canary"},
+			{"别的集成", i2, g1, "a.test", "ext:a:decoy"},
+			{"别的组", i1, g2, "a.test", "ext:a:decoy"},
+			{"没有网站", i1, g1, "", "ext:a:decoy"},
+		} {
+			others[o.name] = f.siteAlert(o.integration, o.grp, "o"+o.name, o.site, o.rule, 3, time.Duration(19-i)*time.Hour)
+			step()
+		}
+		second := f.siteAlert(i1, g1, "c2", "a.test", "ext:a:decoy", 3, 10*time.Hour)
 		f.run()
-		if f.incident(al).ID == inc.ID {
-			t.Fatalf("%s不应并入", name)
+		inc := f.incident(first)
+		if f.incident(second).ID != inc.ID {
+			t.Fatalf("split=%v 同一网站同一规则应并成一起", split)
+		}
+		for name, al := range others {
+			if f.incident(al).ID == inc.ID {
+				t.Fatalf("split=%v %s不应并入", split, name)
+			}
+		}
+		f.triaged(inc, "suspicious")
+		third := f.siteAlert(i1, g1, "c3", "a.test", "ext:a:decoy", 3, 9*time.Hour)
+		f.run()
+		if got := f.incident(third); got.ID != inc.ID || got.EvidenceAt != nil || got.NotifiedAt == nil {
+			t.Fatalf("split=%v 应并回且不算新证据：同一事件=%v evidence=%v", split, got.ID == inc.ID, got.EvidenceAt)
+		}
+		f.db.Incident.Update().SetStatus("closed").ExecX(f.ctx)
+		after := f.siteAlert(i1, g1, "c4", "a.test", "ext:a:decoy", 3, time.Hour)
+		f.run()
+		if f.incident(after).ID == inc.ID {
+			t.Fatalf("split=%v 已结案的不应再并入", split)
 		}
 	}
-	// 高危不并进已判良性的，中危照并；结案后另开
-	f.db.Incident.UpdateOne(inc).SetAiVerdict(json.RawMessage(`{"verdict":"benign"}`)).ExecX(f.ctx)
-	high := add(i1, "c9", "g|i1|a.test", "ext:a:decoy", 90*time.Minute)
-	f.db.Alert.UpdateOne(high).SetSeverity(4).ExecX(f.ctx)
+}
+
+// 同一规则级别升高算新证据，哪怕事件里别的规则级别更高；高危不并进已判良性的，中危照并
+func TestConnectorSiteSeverity(t *testing.T) {
+	f := newSiteFixture(t)
+	i, g := uuid.New(), uuid.New()
+	low := f.siteAlert(i, g, "c1", "a.test", "ext:a:x", 2, 10*time.Hour)
+	f.siteAlert(i, g, "c1", "a.test", "ext:a:y", 5, 10*time.Hour-time.Minute)
+	f.run()
+	inc := f.incident(low)
+	f.triaged(inc, "suspicious")
+	up := f.siteAlert(i, g, "c2", "a.test", "ext:a:x", 4, 8*time.Hour)
+	f.run()
+	if got := f.incident(up); got.ID != inc.ID || got.EvidenceAt == nil {
+		t.Fatalf("级别升高应并入并算新证据：同一事件=%v evidence=%v", got.ID == inc.ID, got.EvidenceAt)
+	}
+	f.triaged(inc, "benign")
+	high := f.siteAlert(i, g, "c3", "a.test", "ext:a:x", 4, 6*time.Hour)
+	mid := f.siteAlert(i, g, "c4", "a.test", "ext:a:x", 3, 12*time.Hour)
 	f.run()
 	if f.incident(high).ID == inc.ID {
 		t.Fatal("高危告警不应被已判良性的事件吸收")
 	}
-	f.db.Incident.Update().SetStatus("closed").ExecX(f.ctx)
-	after := add(i1, "c10", "g|i1|a.test", "ext:a:decoy", time.Hour)
-	f.run()
-	if got := f.incident(after).ID; got == inc.ID || got == f.incident(high).ID {
-		t.Fatal("已结案的不应再并入")
+	if f.incident(mid).ID == inc.ID {
+		t.Fatal("早于事件第一条告警的不应并入")
 	}
-	// 超过跨度另开
-	f.db.Incident.UpdateOne(f.incident(after)).SetCreatedAt(f.now.Add(-25 * time.Hour)).ExecX(f.ctx)
-	fresh := add(i1, "c11", "g|i1|a.test", "ext:a:decoy", time.Minute)
+	f.db.Incident.UpdateOne(f.incident(high)).SetStatus("closed").ExecX(f.ctx)
+	f.db.Incident.UpdateOne(f.incident(mid)).SetStatus("closed").ExecX(f.ctx)
+	late := f.siteAlert(i, g, "c5", "a.test", "ext:a:x", 3, 4*time.Hour)
 	f.run()
-	if f.incident(fresh).ID == f.incident(after).ID {
-		t.Fatal("起始超过跨度的不应再并入")
+	if f.incident(late).ID != inc.ID {
+		t.Fatal("中危告警应照常并回已判良性的事件")
+	}
+}
+
+// 一个来源扫过两个网站，时间窗把两条放进同一起；后来的访客不能顺着它把别的网站并进来
+func TestConnectorSiteDoesNotChain(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		f := newSiteFixture(t)
+		i, g := uuid.New(), uuid.New()
+		a := f.siteAlert(i, g, "c1", "a.test", "ext:a:x", 3, 3*time.Hour)
+		f.run()
+		inc := f.incident(a)
+		f.triaged(inc, "benign")
+		b := f.siteAlert(i, g, "c1", "b.test", "ext:a:x", 3, 3*time.Hour-2*time.Minute)
+		if split {
+			f.run()
+		}
+		other := f.siteAlert(i, g, "c2", "b.test", "ext:a:x", 3, 2*time.Hour)
+		f.run()
+		if got := f.incident(b); got.ID != inc.ID || got.EvidenceAt == nil {
+			t.Fatalf("split=%v 同一来源换了网站应并入并算新证据：%v %v", split, got.ID == inc.ID, got.EvidenceAt)
+		}
+		if f.incident(other).ID == inc.ID {
+			t.Fatalf("split=%v 别的来源打 b.test 不应并进 a.test 开的事件", split)
+		}
+	}
+}
+
+// 跨度按告警时间算：补报的旧告警与今天的不并，不论先后还是同批
+func TestConnectorSiteSpan(t *testing.T) {
+	for _, order := range [][]time.Duration{{48 * time.Hour, time.Minute}, {time.Minute, 48 * time.Hour}} {
+		for _, split := range []bool{false, true} {
+			f := newSiteFixture(t)
+			i, g := uuid.New(), uuid.New()
+			x := f.siteAlert(i, g, "c1", "a.test", "ext:a:x", 3, order[0])
+			if split {
+				f.run()
+			}
+			y := f.siteAlert(i, g, "c2", "a.test", "ext:a:x", 3, order[1])
+			f.run()
+			if f.incident(x).ID == f.incident(y).ID {
+				t.Fatalf("order=%v split=%v 相隔两天的不应并成一起", order, split)
+			}
+		}
 	}
 }

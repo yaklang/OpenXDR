@@ -349,7 +349,7 @@ func TestConnectorSitesAreNotFolded(t *testing.T) {
 		t.Fatalf("应按网站分成两条告警，实际 %d", n)
 	}
 	// 归并范围由平台写：组、集成与规整后的网站名，报文里自带的不算
-	want := o.GroupID.String() + "|" + o.IntegrationID.String() + "|a.example.com"
+	want := o.GroupID.String() + "|" + o.IntegrationID.String() + `|["a.example.com"]`
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM events WHERE raw#>>'{metadata,site_scope}'=$1`, want).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("网站归并范围不对: %d %v", n, err)

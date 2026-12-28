@@ -69,7 +69,9 @@ func connectorHit(ctx context.Context, tx *sql.Tx, in Envelope) (Envelope, *inte
 	meta["observer"], meta["group_id"] = o.IntegrationID, o.GroupID
 	meta["correlation_scope"] = o.GroupID.String() + "|" + o.IntegrationID.String() + "|" + key
 	if len(event.Sites) > 0 {
-		meta["site_scope"] = o.GroupID.String() + "|" + o.IntegrationID.String() + "|" + strings.Join(event.Sites, ",")
+		// 网站名里可以有逗号，按 JSON 数组写才分得开；同一组网站换个顺序仍算一样
+		names, _ := json.Marshal(slices.Sorted(slices.Values(event.Sites)))
+		meta["site_scope"] = o.GroupID.String() + "|" + o.IntegrationID.String() + "|" + string(names)
 	}
 	// 连接日志可在空闲超时后才发送，归属宽限与未来时钟偏差分开处理。
 	if o.Received.Sub(event.EndTime) <= 10*time.Minute {

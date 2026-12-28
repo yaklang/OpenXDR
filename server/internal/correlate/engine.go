@@ -193,6 +193,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 	// 复发：byEntity 是批内同资产同规则同实体（精确键与粗键各一份）最近归属的 incident，seen 记各 incident 批内已有的实体
 	byEntity := map[string]*ent.Incident{}
 	seen := map[string]bool{}
+	bySite := e.newSites()
 	// 级别升高的已有 incident：清掉推送标记，研判后按新级别重新决定是否推送
 	escalate := map[uuid.UUID]bool{}
 
@@ -217,10 +218,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 		}
 
 		// 没认出资产的连接器告警按网站认复发，见 siteScope
-		site := ""
-		if scope := siteScope(al); scope != "" {
-			site = "site|" + originRule(al) + "|" + scope
-		}
+		site := siteScope(al)
 
 		// 高危不按粗键复发：粗键置空，批内缓存与库里回查都只认精确键
 		recurCoarse, recurCoarseKey := coarseEntity, coarse
@@ -258,9 +256,7 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 			inc = cached
 		} else if found, err := e.findRecurrence(ctx, al, key, recurCoarseKey); err == nil {
 			inc = found
-		} else if cached := byEntity[site]; cached != nil && al.Ts.Sub(cached.CreatedAt) <= e.RecurSpan && !(high && benign(cached)) {
-			inc = cached
-		} else if found, err := e.findSiteRecurrence(ctx, al, high); err == nil {
+		} else if found, err := bySite.find(ctx, al, site, high); err == nil {
 			inc = found
 		} else if found, peer, err := e.findByLateral(ctx, al, byPeer); err == nil {
 			inc = found
@@ -277,6 +273,9 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 			}
 			created[inc.ID] = true
 			maxSev[inc.ID] = al.Severity
+			if site != "" {
+				bySite.opened(al, site, inc)
+			}
 		}
 		if _, ok := maxSev[inc.ID]; !ok {
 			if maxSev[inc.ID], err = e.maxSeverity(ctx, inc.ID); err != nil {
@@ -325,7 +324,10 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 			pairKey += al.AssetID.String()
 		}
 		novel := func() bool {
-			if !crit(al.RuleID) || externalUnplaced(al) {
+			if site != "" {
+				return bySite.novel(ctx, al, site, inc.ID)
+			}
+			if !crit(al.RuleID) {
 				return al.AssetID == nil && al.IntegrationID == nil || !pairs[pairKey] && !e.pairIn(ctx, inc.ID, al)
 			}
 			return entity == "" || !seen[seenKey] && !e.seenIn(ctx, inc.ID, al, key)
@@ -334,9 +336,6 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 			evidence[inc.ID] = true
 		}
 		pairs[pairKey] = true
-		if site != "" && e.RecurSpan > 0 {
-			byEntity[site] = inc
-		}
 		if entity != "" {
 			seen[seenKey] = true
 			if e.RecurSpan > 0 {
