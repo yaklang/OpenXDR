@@ -73,6 +73,8 @@ func (Asset) Fields() []ent.Field {
 		field.Time("inventory_at").Optional().Nillable(),
 		// 本机容器（docker、LXC 等有独立网络的）与它们的地址，agent 随清单上报；图谱据此把容器地址归到这台主机
 		field.JSON("containers", json.RawMessage{}).Optional(),
+		// 本机网卡（MAC、网段）与 Proxmox 上的虚拟机，agent 随清单上报；用来认未纳管地址是哪台设备
+		field.JSON("network", json.RawMessage{}).Optional(),
 		// 软件清单：agent 上报的发行版与已装包（OCSF 5020），由 assetmap 物化，漏洞匹配读它
 		field.JSON("software", json.RawMessage{}).Optional(),
 		field.Time("software_at").Optional().Nillable(),

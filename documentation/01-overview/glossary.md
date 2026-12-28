@@ -15,7 +15,7 @@
 | 安全事件 | incident | 关联引擎把同源告警聚合成的事件图（`incidents` 表），AI 研判、响应、结案的对象。**歧义提示**：代码里 `event` 是原始遥测，`incident` 才是"安全事件"；中文"事件"两者都有人用，本文一律写"事件（event）"与"安全事件（incident）" | `server/ent/schema/incident.go:22`，[correlation.md](../03-detection/correlation.md) |
 | 关联 | correlate | 周期性把未归属告警按进程血缘、横向源头、资产+容器时间窗、复发与连接记录聚成 incident 的引擎；默认窗 30 分钟、间隔 10 秒 | `server/internal/correlate/engine.go:59`、`server/main.go:598`，[correlation.md](../03-detection/correlation.md) |
 | 事件图 | incident graph | 存于 `incidents.graph` 的 JSON 图：节点 `asset` / `process` / `alert`，边 `hosts` / `triggered`；节点上限 `CORRELATE_MAX_GRAPH_NODES` 默认 500 | `server/internal/correlate/graph.go:8`、`server/main.go:600` |
-| 去重 | dedup | 接入事务内按 `rule_id + partition_key + 指纹后缀` 算 `fingerprint`，在 `alert_dedup_state` 查窗口内已有告警并合并，窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 | `server/internal/ingest/processor.go:451`、:531、`server/main.go:255` |
+| 去重 | dedup | 接入事务内按 `rule_id + partition_key + 指纹后缀` 算 `fingerprint`，在 `alert_dedup_state` 查窗口内已有告警并合并，窗口 `ALERT_DEDUP_WINDOW_MINUTES` 默认 5 | `server/internal/ingest/processor.go:456`、:531、`server/main.go:255` |
 | 抑制 | suppress | 检测前闸门：按规则/资产/条件/进程血缘判定命中是否被已生效抑制覆盖；批准、停用、撤销均留审计 | `server/internal/suppress/store.go:30`、:157，[suppress.md](../03-detection/suppress.md) |
 | 良性链 | benign chain | `rules/benign-chains/*.yml` 定义的内置已知良性模式，加载成抑制条目，由 `suppress` 统一生效 | `server/internal/suppress/builtin.go:59`、:156 |
 | 误报统计 | fpstats | 统计同规则同主机被独立人工反复判误报，达到阈值自动生成抑制草案；阈值 `FP_SUPPRESS_MIN_COUNT` 默认 5 | `server/internal/fpstats/fpstats.go:6`、:114、`server/main.go:655` |
@@ -35,8 +35,8 @@
 
 | 术语 | 英文 / 代码标识 | 一句话定义 | 源码与详情 |
 |---|---|---|---|
-| 研判 | triage | 对 incident 做两阶段 AI 定性：快研判落盘并通知，高危/恶意可选异步深度增强；产出 `incidents.ai_verdict` 并推进状态到 `triaged` | `server/internal/triage/engine.go:150`、:385，[triage.md](../03-detection/triage.md) |
-| 研判结论 | Verdict | `ai_verdict` JSON 中的 `verdict` 字段，取值仅 `malicious` / `suspicious` / `benign`，另含 `confidence`（0–100）、`summary` 等；校验失败按无效处理 | `server/internal/triage/engine.go:713`、:759 |
+| 研判 | triage | 对 incident 做两阶段 AI 定性：快研判落盘并通知，高危/恶意可选异步深度增强；产出 `incidents.ai_verdict` 并推进状态到 `triaged` | `server/internal/triage/engine.go:152`、:385，[triage.md](../03-detection/triage.md) |
+| 研判结论 | Verdict | `ai_verdict` JSON 中的 `verdict` 字段，取值仅 `malicious` / `suspicious` / `benign`，另含 `confidence`（0–100）、`summary` 等；校验失败按无效处理 | `server/internal/triage/engine.go:715`、:759 |
 | 结论修订 | VerdictRevision | 每次研判/重研判/增强/追问修订追加一条递增 `revision_no` 的不可变快照，生成与上一版的变更摘要 | `server/internal/triage/revisions.go:38`、`server/ent/schema/verdictrevision.go:20` |
 | 证据完整度门控 | evidence gate | 研判出厂前用原生 Solaris `CompletionGate` 零污染核验依据，失败按 Fail-Closed 降级为 `suspicious`；开关 `TRIAGE_COMPLETION_GATE` 默认 `true` | `server/internal/triage/settle_gate.go:53`、`server/main.go:959` |
 | 对抗复核 | adversarial check | 高影响结论在全新干净上下文中由独立复核员复核，不确认即降级为 `suspicious`；开关 `TRIAGE_ADVERSARIAL_CHECK` 默认 `true` | `server/internal/triage/adversarial.go:56`、:115、`server/main.go:961` |
@@ -98,7 +98,7 @@
 | trgm 检索 | eventsearch | 关键词检索统一口径：`pg_trgm` 索引 `events_search_trgm` 只索引标量值并排除 UUID/长十六进制串，控制台与研判工具共用 | `server/internal/eventsearch/eventsearch.go:45`，[partitioning.md](../07-platform/partitioning.md) |
 | 集成 Token | integration token | 外部系统独立身份的有界令牌（`integration_tokens` 只存摘要），绑定 scopes 与有效期，Bearer 鉴权 | `server/internal/integration/service.go:58`、:201、`server/ent/schema/integration.go:44`，[integrations.md](../07-platform/integrations.md) |
 | 订阅游标 | subscription cursor | 外部事件订阅分页游标，HMAC 签名并绑定授权，默认 1 小时有效；订阅保存启用区间与目标 | `server/internal/integration/read.go:26`、:32、:105、`server/ent/schema/integrationsubscription.go:11`，[integrations.md](../07-platform/integrations.md) |
-| 资产图谱 | asset map | 物化设备清单、聚合依赖边、判定区域与暴露、AI 标注，输出攻击面视图 | `server/internal/assetmap/engine.go:57`，[asset-map.md](../06-assets/asset-map.md) |
+| 资产图谱 | asset map | 物化设备清单、聚合依赖边、判定区域与暴露、AI 标注，输出攻击面视图 | `server/internal/assetmap/engine.go:58`，[asset-map.md](../06-assets/asset-map.md) |
 | 攻击面 | attack surface | 资产图谱中对外暴露的服务、端口、公网属性与依赖关系汇总 | `server/internal/assetmap/zone.go:27`、:32，[asset-map.md](../06-assets/asset-map.md) |
 | 身份图 | identity graph | 从登录遥测、本地账号、目录同步提取可追溯身份标识并建图，不按显示名猜等价关系 | `server/internal/identity/graph.go:21`、:43，[identity.md](../06-assets/identity.md) |
 | 诱饵 / 载体 | decoy | 登记并运行的 SSH、HTTP/HTML、文件、模拟 Shell 等诱饵；观察按类型分级并进入复核 | `server/internal/decoy/catalog.go:20`、:24，[multi-carrier-decoys.md](../08-deception/multi-carrier-decoys.md) |
@@ -134,7 +134,7 @@
 |---|---|---|---|
 | 1001 | 文件活动 | agent | `agent/src/collector/fswatch.rs:40`、`agent/src/collector/persistwatch.rs:25` |
 | 1005 | 模块活动（内核模块） | agent（Linux） | `agent/src/collector/kmodwatch.rs:23` |
-| 1007 | 进程活动 | agent | `agent/src/collector/mod.rs:1020`、`agent/src/collector/periodic.rs:220` |
+| 1007 | 进程活动 | agent | `agent/src/collector/mod.rs:1022`、`agent/src/collector/periodic.rs:220` |
 | 2004 | 检测告警（Suricata EVE / AV 扫描结论） | suricata / av | `server/internal/ingest/suricata.go:30`、`server/internal/ingest/av.go:18` |
 | 3002 | 认证 | agent | `agent/src/collector/authwatch.rs:26` |
 | 4001 | 网络活动 | agent / sensor / ntopng / nprobe | `agent/src/collector/netwatch.rs:17`、`server/internal/ingest/flow.go:22` |

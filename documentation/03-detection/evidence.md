@@ -116,7 +116,7 @@
 
 ### 4.1 Windows Sysmon：显式开启
 
-`collectSysmon` 缺省 `false`（`agent/src/collector/config.rs:18`、:37），经 `GET/PUT /api/assets/{id}/config` 下发（`server/internal/api/agentconfig.go:22`、:34、:60），在 agent 下次注册 / 重连时生效（`agent/src/collector/config.rs:1-5`）；配置解析失败退回内置默认。开启后 `spawn_sysmon` 订阅 `Microsoft-Windows-Sysmon/Operational` 的 8/10/25（`agent/src/collector/mod.rs:233-234`、`agent/src/collector/authwatch_win.rs:670-685`、:679）。该开关只订阅日志，不安装 Sysmon、不改其策略；目标主机须预先安装可信 Sysmon 并配置相应事件。
+`collectSysmon` 缺省 `false`（`agent/src/collector/config.rs:18`、:37），经 `GET/PUT /api/assets/{id}/config` 下发（`server/internal/api/agentconfig.go:22`、:34、:60），在 agent 下次注册 / 重连时生效（`agent/src/collector/config.rs:1-5`）；配置解析失败退回内置默认。开启后 `spawn_sysmon` 订阅 `Microsoft-Windows-Sysmon/Operational` 的 8/10/25（`agent/src/collector/mod.rs:235-236`、`agent/src/collector/authwatch_win.rs:670-685`、:679）。该开关只订阅日志，不安装 Sysmon、不改其策略；目标主机须预先安装可信 Sysmon 并配置相应事件。
 
 | 事件 | 证据字段（`raw.sysmon`） | 检测边界 |
 |---|---|---|

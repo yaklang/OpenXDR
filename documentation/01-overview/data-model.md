@@ -49,8 +49,9 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 
 | 实体 → 表 | 关键字段 | 索引/约束 | 源码 |
 |---|---|---|---|
-| Asset → `assets` | hostname、os/os_display、ip_addrs、agent_id（唯一）、first/last_seen、collector_health、sensor_version/sensor_seen/sensor_health/sensor_problem、config、group_id、agent_version、silent_since、retired_at/by/reason、parked_at/by/reason、health_problem/health_dropped(_at)、resources、listening、cloud、inventory_at、containers、software(_at)、service_notes、egress_notes、zone_id、response_tier（lab/production/core）、response_tier_reason、role、summary、criticality、annotation_reason、relation_notes、locked_fields、annotated_at/facts、annotate_requested_at、owner_contact_id、location、notes | `agent_id` 唯一；无额外索引函数 | `server/ent/schema/asset.go:20-121` |
+| Asset → `assets` | hostname、os/os_display、ip_addrs、agent_id（唯一）、first/last_seen、collector_health、sensor_version/sensor_seen/sensor_health/sensor_problem、config、group_id、agent_version、silent_since、retired_at/by/reason、parked_at/by/reason、health_problem/health_dropped(_at)、resources、listening、cloud、inventory_at、containers、network（网卡与 Proxmox 虚拟机）、software(_at)、service_notes、egress_notes、zone_id、response_tier（lab/production/core）、response_tier_reason、role、summary、criticality、annotation_reason、relation_notes、locked_fields、annotated_at/facts、annotate_requested_at、owner_contact_id、location、notes | `agent_id` 唯一；无额外索引函数 | `server/ent/schema/asset.go:20-123` |
 | AssetLink → `asset_links` | src_ip、src_asset_id、dst_ip、dst_port、proto、process、count、first_seen、last_seen、external（只由连接器流量得出） | 唯一 (src_ip,dst_ip,dst_port,proto,process)；索引 src_asset_id、dst_ip、last_seen | `server/ent/schema/assetlink.go:14-38` |
+| Neighbor → `neighbors` | asset_id、ip、mac、first_seen、last_seen（主机邻居表里看到的设备，保留 30 天） | 唯一 (asset_id,ip,mac)；索引 last_seen | `server/ent/schema/neighbor.go:14-31` |
 | Group → `groups` | name（唯一）、query_password（Sensitive） | name 唯一 | `server/ent/schema/group.go:17-29` |
 | GroupMember → `group_members` | group_id、user_id、role | 唯一 (group_id,user_id)；user_id | `server/ent/schema/group.go:32-46` |
 | Zone → `zones` | group_id、name、kind（internal/dmz/external/cloud）、cidrs、response_tier | 唯一 (group_id,name) | `server/ent/schema/zone.go:16-33` |
@@ -66,7 +67,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | IPInfo → `ip_infos` | ip（唯一）、ptr、ptr_at、as_owner、asn、country、malicious、suspicious、domains、vt_at、ipdb_asn、ipdb_org、ipdb_country、ipdb_at | ip 唯一 | `server/ent/schema/ipinfo.go:14-42` |
 | Contact → `contacts` | group_id、name、email、phone、org、note | 索引 (group_id,name) | `server/ent/schema/contact.go:18-41` |
 
-关系边：`Asset` 有 `events`/`alerts`/`commands` 与 `owner_contact`（`server/ent/schema/asset.go:114-121`）；
+关系边：`Asset` 有 `events`/`alerts`/`commands` 与 `owner_contact`（`server/ent/schema/asset.go:116-123`）；
 `Contact.assets` 外键 `ON DELETE SET NULL`（`server/ent/schema/contact.go:32-36`）。
 
 ### 2.2 事件与检测
@@ -268,7 +269,7 @@ OpenXDR 的全部持久状态都在 PostgreSQL 中：Ent ORM 管理业务实体�
 | 告警聚合与研判 | `alerts(incident_id)`、`alerts(asset_id,ts)`；`incidents(status, work_next_check_at)`；`findings(group_id,asset_id,key)` | `server/ent/schema/alert.go:55-58`、`server/ent/schema/incident.go:99`、`server/ent/schema/finding.go:51-53` |
 | 单活任务/单跑互斥 | `ai_jobs_one_running (kind,subject,variant,owner) WHERE status='running'`；`task_runs(task_id,group_id,scheduled_at)` 唯一 | 建索引前把卡死与重复 running 记失败（`server/internal/aijob/aijob.go:75-84`） |
 | 待批/到期扫描 | `approvals(group_id,status)`、`approvals(expires_at)`；`containments(state,expires_at)` | janitor 收口过期审批（`server/internal/janitor/janitor.go:125-131`） |
-| 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:460-508`） |
+| 去重状态 | `alert_dedup_state` 主键 `fingerprint`、`alert_dedup_last_ts` | 接入事务内查/更新，窗口内复用告警（`server/internal/ingest/processor.go:465-513`） |
 | 组隔离视图 | `xdr_g_*` schema + `security_barrier` 视图 | Pi query 工具只读身份（`server/internal/queryrole/queryrole.go:183-310`） |
 
 部分索引清单：`event_process_creation_guid`、`event_process_guid_ts`、`event_conn_tuple_ts`、`trusted_sources` 自动来源唯一、

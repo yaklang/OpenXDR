@@ -383,6 +383,7 @@ var (
 		{Name: "cloud", Type: field.TypeJSON, Nullable: true},
 		{Name: "inventory_at", Type: field.TypeTime, Nullable: true},
 		{Name: "containers", Type: field.TypeJSON, Nullable: true},
+		{Name: "network", Type: field.TypeJSON, Nullable: true},
 		{Name: "software", Type: field.TypeJSON, Nullable: true},
 		{Name: "software_at", Type: field.TypeTime, Nullable: true},
 		{Name: "service_notes", Type: field.TypeJSON, Nullable: true},
@@ -411,7 +412,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "assets_contacts_assets",
-				Columns:    []*schema.Column{AssetsColumns[49]},
+				Columns:    []*schema.Column{AssetsColumns[50]},
 				RefColumns: []*schema.Column{ContactsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
@@ -1649,6 +1650,33 @@ var (
 			},
 		},
 	}
+	// NeighborsColumns holds the columns for the "neighbors" table.
+	NeighborsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "asset_id", Type: field.TypeUUID},
+		{Name: "ip", Type: field.TypeString},
+		{Name: "mac", Type: field.TypeString},
+		{Name: "first_seen", Type: field.TypeTime},
+		{Name: "last_seen", Type: field.TypeTime},
+	}
+	// NeighborsTable holds the schema information for the "neighbors" table.
+	NeighborsTable = &schema.Table{
+		Name:       "neighbors",
+		Columns:    NeighborsColumns,
+		PrimaryKey: []*schema.Column{NeighborsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "neighbor_asset_id_ip_mac",
+				Unique:  true,
+				Columns: []*schema.Column{NeighborsColumns[1], NeighborsColumns[2], NeighborsColumns[3]},
+			},
+			{
+				Name:    "neighbor_last_seen",
+				Unique:  false,
+				Columns: []*schema.Column{NeighborsColumns[5]},
+			},
+		},
+	}
 	// ProcessBaselinesColumns holds the columns for the "process_baselines" table.
 	ProcessBaselinesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -2378,6 +2406,7 @@ var (
 		IntelConfirmationsTable,
 		IntentsTable,
 		MemoriesTable,
+		NeighborsTable,
 		ProcessBaselinesTable,
 		QuestionsTable,
 		ReportsTable,

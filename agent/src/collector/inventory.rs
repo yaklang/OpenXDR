@@ -93,6 +93,8 @@ fn run(agent_id: &str, sink: &EventSink, mut scan: impl FnMut() -> std::io::Resu
     let mut last_accounts = None;
     #[cfg(target_os = "linux")]
     let mut last_hosted = None;
+    #[cfg(target_os = "linux")]
+    let mut reported = super::neighbors::Reported::default();
     while !sink.is_closed() {
         let listeners = match scan() {
             Ok(listeners) => {
@@ -148,12 +150,20 @@ fn run(agent_id: &str, sink: &EventSink, mut scan: impl FnMut() -> std::io::Resu
             let changed = due || last_hosted.as_ref() != Some(&hosted);
             (hosted, changed)
         };
+        #[cfg(target_os = "linux")]
+        let (network, due) = {
+            let network = super::neighbors::snapshot();
+            let changed = due || reported.due(&network);
+            (network, changed)
+        };
         if due {
             let event = inventory_event(agent_id, &listeners, cloud, os.as_deref(), package_of);
             #[cfg(target_os = "linux")]
             let event = with_local_accounts(event, accounts.as_deref());
             #[cfg(target_os = "linux")]
             let event = with_hosted(event, &hosted);
+            #[cfg(target_os = "linux")]
+            let event = with_network(event, &network);
             if !sink.send(event) {
                 return;
             }
@@ -161,6 +171,7 @@ fn run(agent_id: &str, sink: &EventSink, mut scan: impl FnMut() -> std::io::Resu
             {
                 last_accounts = accounts;
                 last_hosted = Some(hosted);
+                reported.sent(network);
             }
             last = Some((fp, Instant::now()));
         }
@@ -190,6 +201,15 @@ fn with_local_accounts(
 fn with_hosted(mut event: AgentEvent, hosted: &[super::hosted::Hosted]) -> AgentEvent {
     if let Ok(mut raw) = serde_json::from_str::<Value>(&event.raw_json) {
         raw["device"]["containers"] = super::hosted::to_json(hosted);
+        event.raw_json = raw.to_string();
+    }
+    event
+}
+
+#[cfg(target_os = "linux")]
+fn with_network(mut event: AgentEvent, network: &super::neighbors::Network) -> AgentEvent {
+    if let Ok(mut raw) = serde_json::from_str::<Value>(&event.raw_json) {
+        raw["device"]["network"] = super::neighbors::to_json(network);
         event.raw_json = raw.to_string();
     }
     event

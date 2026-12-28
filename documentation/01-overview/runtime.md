@@ -123,7 +123,7 @@
 | 20 | `asset-retire-close` | `server/main.go:677` | 1m | 退役资产未结事件兜底结案（`assetretire.Closer.Run`） | 总是 | — |
 | 21 | `attempt-outcome` | `server/main.go:680` | 120s（下限 10s） | 认证失败族确定性未得手核验（`server/internal/attemptoutcome/closer.go:67`） | `ATTEMPT_QUIET_HOURS>0`（默认 6） | `ATTEMPT_QUIET_HOURS`（6）、`ATTEMPT_CHECK_SECONDS`（120） |
 | 22 | `suppression-review` | `server/main.go:695` | 5m | 抑制草案兜底评审（`server/internal/suppressreview/review.go:257`） | 总是 | — |
-| 23 | `assetmap` | `server/main.go:932` | 1m（AI 标注刷新 24h） | 设备清单物化、依赖边、攻击面标注（`server/internal/assetmap/engine.go:57`） | 总是 | `ASSET_ANNOTATE_REFRESH_HOURS`（24） |
+| 23 | `assetmap` | `server/main.go:932` | 1m（AI 标注刷新 24h） | 设备清单物化、依赖边、攻击面标注（`server/internal/assetmap/engine.go:58`） | 总是 | `ASSET_ANNOTATE_REFRESH_HOURS`（24） |
 | 24 | `ipinfo` | `server/main.go:945` | 1m | 公网目的地址背景信息补全（PTR/离线库/VT） | 总是 | `IPDB_DIR`、`VT_PER_MINUTE`（4）、`VT_PER_DAY`（500）、`IPINFO_TTL_DAYS`（7） |
 | 25 | `auditchain` | `server/main.go:975` | 5s（全量校验 10m） | 审计链封存与校验（`server/internal/auditchain/auditchain.go:53`） | 配了 `COMMAND_SIGNING_KEY_FILE` | `COMMAND_SIGNING_KEY_FILE` |
 | 26 | `command-verification` | `server/main.go:1019` | 30s | 非 exec 处置指令效果自动核验（`server/internal/response/verification.go:478`） | `RESPONSE_ENABLED != true` 时启动 | `RESPONSE_ENABLED` |

@@ -66,7 +66,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 - `LookupAssetRecent`（`server/internal/changerecords/render.go:106`）供控制台资产详情，默认 20 条。
 - 渲染 `RenderMarkdown`（`server/internal/changerecords/render.go:188`）：固定章节头 `## 外部变更记录（外部变更记录：仅作佐证，不是权威事实；…）`，每行 `- [repo@8位sha] RFC3339 改动文件数=N 资产=… 线索=… 标题="…"`；`ToPromptItems`（`server/internal/changerecords/render.go:219`）输出结构化字段 `source/repo/short_sha/committed_at/title/file_count/assets/clues`。所有不可信文本经 `sanitizeSingleLine`（`server/internal/changerecords/render.go:263`）去换行、控制字符与行首 `#>`，防止提交标题伪造 Markdown 章节；`SourceDisclaimer` 常量见 `server/internal/changerecords/render.go:26`。
 - 注入点（均为只读上下文，不产生告警或事件）：
-  - 事件研判：`appendChangeRecords`（`server/internal/triage/engine.go:1365`）把窗口内记录渲染进研判提示；
+  - 事件研判：`appendChangeRecords`（`server/internal/triage/engine.go:1455`）把窗口内记录渲染进研判提示；
   - Copilot 事件调查：`server/internal/agentchat/subjects.go:174` 以 `corroborating_changes` 与 `corroborating_changes_note` 挂载（`server/internal/agentchat/subjects.go:176`）；
   - 独立结案审计：`corroboratingChanges`（`server/internal/closurereview/benign.go:245`）作为独立于权威事实的佐证节。
 
@@ -144,7 +144,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 ### 4.1 采集配置与上报
 
 - 开关：采集配置 `collectResources`（`server/internal/api/agentconfig.go:30`），缺省 `false`（`agent/src/collector/config.rs:43`）；控制台资产详情「采集配置」中默认关闭（`web/src/pages/AssetDetailPage.tsx:71`）。`GET/PUT /api/assets/{id}/config`（analyst 可写，`server/internal/api/agentconfig.go:33`、`server/internal/api/agentconfig.go:60`），配置随 agent 下次注册（重连或重启）生效；关闭开关时 server 立即清空已存样本（`server/internal/api/agentconfig.go:84`），并拒绝 agent 重连前按旧配置上报的样本（见 4.2）。PUT 记 `agent_config_set` 审计（`server/internal/api/agentconfig.go:96`）。
-- 采样（`agent/src/collector/resources.rs:1`）：Linux/Windows 下开启后启动即采一次，之后每 60 秒一次（`INTERVAL`，`agent/src/collector/resources.rs:17`；启动点 `agent/src/collector/mod.rs:187`）。`cpuPercent` 取相邻两次采样差值（0–100），首个样本省略；负载 `load1/load5/load15` 仅 Linux 有；内存/交换区可用量夹到总量以内；磁盘只留本地真实文件系统（排除 tmpfs、overlay、proc/sysfs、fuse、nfs/cifs/smb 等，`agent/src/collector/resources.rs:136`），同一设备只留最短挂载点，最多 64 项，挂载点/文件系统名清控制字符并截 512/32 字节（`agent/src/collector/resources.rs:183`）。
+- 采样（`agent/src/collector/resources.rs:1`）：Linux/Windows 下开启后启动即采一次，之后每 60 秒一次（`INTERVAL`，`agent/src/collector/resources.rs:17`；启动点 `agent/src/collector/mod.rs:189`）。`cpuPercent` 取相邻两次采样差值（0–100），首个样本省略；负载 `load1/load5/load15` 仅 Linux 有；内存/交换区可用量夹到总量以内；磁盘只留本地真实文件系统（排除 tmpfs、overlay、proc/sysfs、fuse、nfs/cifs/smb 等，`agent/src/collector/resources.rs:136`），同一设备只留最短挂载点，最多 64 项，挂载点/文件系统名清控制字符并截 512/32 字节（`agent/src/collector/resources.rs:183`）。
 - 上报：样本放在 `ReportHealth` 的 `health_json` 顶层 `resources` 字段（`server/internal/grpcsvc/health.go:51`），不改 proto。agent 仅在当前一轮采集有样本且未超过 5 分钟时附带（`RESOURCES_MAX_AGE`，`agent/src/health.rs:20`、`agent/src/health.rs:297`）；关闭开关时字段不出现。
 
 ### 4.2 服务端校验、存储与过期
@@ -169,7 +169,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 ## 5. 资产元数据、分类与分组（概览）
 
-当前 `assets` 表**没有通用 `tags` 列**；资产分类与画像由下列字段表达（`server/ent/schema/asset.go:86` 起）：
+当前 `assets` 表**没有通用 `tags` 列**；资产分类与画像由下列字段表达（`server/ent/schema/asset.go:88` 起）：
 
 | 类别 | 字段 | 写入接口与权限 | 说明 |
 |---|---|---|---|

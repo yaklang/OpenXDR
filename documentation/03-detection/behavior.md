@@ -1,6 +1,6 @@
 # 行为基线检测
 
-行为基线检测是一组"先学习正常、再发现新变化"的合成检测与来源归属机制：UEBA 首次出现（新进程）、外联心跳（新的规律公网外联）、已知自动化（运维 SSH 自动化与容器健康检查）、平台指令归属（cmdorigin），以及围绕采集端存活与失联的 liveness。它们大多以单活后台任务（`cluster.RunLeader`）扫描事件表，命中后直接写 `alerts` 表并复用同一套关联、研判、抑制与通知通路；已知自动化与平台指令则给告警打归属标记，让来源已知的告警不进关联与研判。入口在 `server/main.go:591`（`startAnalytics`）、`server/main.go:1093`（`startLiveness`）、`server/main.go:1106`（`startAutomation`）与 `server/internal/ingest/processor.go:343`。
+行为基线检测是一组"先学习正常、再发现新变化"的合成检测与来源归属机制：UEBA 首次出现（新进程）、外联心跳（新的规律公网外联）、已知自动化（运维 SSH 自动化与容器健康检查）、平台指令归属（cmdorigin），以及围绕采集端存活与失联的 liveness。它们大多以单活后台任务（`cluster.RunLeader`）扫描事件表，命中后直接写 `alerts` 表并复用同一套关联、研判、抑制与通知通路；已知自动化与平台指令则给告警打归属标记，让来源已知的告警不进关联与研判。入口在 `server/main.go:591`（`startAnalytics`）、`server/main.go:1093`（`startLiveness`）、`server/main.go:1106`（`startAutomation`）与 `server/internal/ingest/processor.go:348`。
 
 > 基线：v0.7.0（2026-12-16），以当前代码为准。相关文档：[检测与降噪主链路](pipeline.md)、[误报抑制与良性链](suppress.md)、[关联引擎](correlation.md)、[AI 事件研判](triage.md)、[事件模型](../01-overview/events.md)、[端点采集 agent](../02-collection/agent.md)、[冷归档](../07-platform/archive.md)。
 
@@ -100,22 +100,22 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 
 ### 4.1 登录归属与命中条件
 
-- agent 把 sshd 认证成功日志里的用户、来源地址、公钥指纹（及 `key_type`、`auth_method`、审计会话号 `uid`）挂到该登录会话所有进程上，事件顶层写 `login_session`（`agent/src/collector/sshsession.rs:56`、`agent/src/collector/mod.rs:1006`）；进程、文件事件带登录归属（`agent/src/collector/mod.rs:1006`、`agent/src/collector/fswatch.rs:1531`），网络与 DNS 事件不带。出处按 journald 内核凭据核对，会话归属按 `/proc/<pid>/sessionid`，只支持 Linux 主机直接 SSH 登录；认不出就不标，告警照常（多告警而非漏告警）。
+- agent 把 sshd 认证成功日志里的用户、来源地址、公钥指纹（及 `key_type`、`auth_method`、审计会话号 `uid`）挂到该登录会话所有进程上，事件顶层写 `login_session`（`agent/src/collector/sshsession.rs:56`、`agent/src/collector/mod.rs:1008`）；进程、文件事件带登录归属（`agent/src/collector/mod.rs:1008`、`agent/src/collector/fswatch.rs:1531`），网络与 DNS 事件不带。出处按 journald 内核凭据核对，会话归属按 `/proc/<pid>/sessionid`，只支持 Linux 主机直接 SSH 登录；认不出就不标，告警照常（多告警而非漏告警）。
 - server 侧 `Session` 读取 `login_session.user/src_ip/key_fp/auth_method`，`src_ip` 与 `key_fp` 至少有一个（`server/internal/automation/automation.go:46`–`54`）。
 - 命中 `Source.Matches`（`server/internal/automation/automation.go:65`–`84`）：登记条件中非空项全部满足；`key_fingerprint`、`source_cidr` 至少有一个（只按用户名谁都能冒充）；来源地址解析不了（sshd 开 `UseDNS` 记成主机名）按不匹配。
-- `Of`（`server/internal/automation/automation.go:88`–`118`）：按资产所在组取未撤销且 `expires_at > 事件时间` 的条目，按 `created_at` 取最早一条命中，并累加 `matched_count`、更新 `last_matched_at`。**只对 agent 上报的事件调用**（`server/internal/ingest/processor.go` 与 UEBA 均有 `source=="agent"` 判断）；平台指令优先——`from.command != nil` 时不再查可信来源（`server/internal/ingest/processor.go:343`–`341`）。
+- `Of`（`server/internal/automation/automation.go:88`–`118`）：按资产所在组取未撤销且 `expires_at > 事件时间` 的条目，按 `created_at` 取最早一条命中，并累加 `matched_count`、更新 `last_matched_at`。**只对 agent 上报的事件调用**（`server/internal/ingest/processor.go` 与 UEBA 均有 `source=="agent"` 判断）；平台指令优先——`from.command != nil` 时不再查可信来源（`server/internal/ingest/processor.go:348`–`346`）。
 - 识别条件校验 `Criteria.Normalize`（`server/internal/automation/automation.go:245`–`275`）：指纹形如 `SHA256:<43 位 base64>`；只填网段时 IPv4 不宽于 /24、IPv6 不宽于 /64（`minBits`，`server/internal/automation/automation.go:277`）；用户名不超过 64 字且无空白；有效期上限 `MaxDays=365`（`server/internal/automation/automation.go:234`）。不提供按命令行或进程名放行。
 
 ### 4.2 告警挂接、去重与高危例外
 
-- `processor.go` 对每条命中查来源（`server/internal/ingest/processor.go:343`–`341`），写入 `alerts.automation_id`、`automation_watch`、`healthcheck`、`command_id`（`server/internal/ingest/processor.go:501`–`491`）；字段定义见 `server/ent/schema/alert.go:28`–`35`。
-- 单独去重：去重指纹追加 `|auto:<来源ID>`、`|healthcheck`、`|cmd:<指令ID>`（`server/internal/ingest/processor.go:540`–`561`），否则之后同规则的真实命中会被并进已知来源告警里跟着不进关联。
+- `processor.go` 对每条命中查来源（`server/internal/ingest/processor.go:348`–`346`），写入 `alerts.automation_id`、`automation_watch`、`healthcheck`、`command_id`（`server/internal/ingest/processor.go:506`–`496`）；字段定义见 `server/ent/schema/alert.go:28`–`35`。
+- 单独去重：去重指纹追加 `|auto:<来源ID>`、`|healthcheck`、`|cmd:<指令ID>`（`server/internal/ingest/processor.go:545`–`566`），否则之后同规则的真实命中会被并进已知来源告警里跟着不进关联。
 - 高危例外 `automation.Watch`（`server/internal/automation/automation.go:154`–`176`）：情报命中（`intel:` 前缀）、`syntheticWatch` 列名的合成规则（爆破得手、内部横向喷洒、控制面变更、核心节点 agent 失联、agent 被停止、审计篡改、SSH 新钥匙，`server/internal/automation/automation.go:142`–`150`），或规则带高危战术/技术：
   - 战术 `credential-access`、`defense-impairment`、`impact`；技术前缀 `T1003`、`T1070`、`T1562`、`T1485`、`T1486`、`T1490`、`T1098.004`（`server/internal/automation/automation.go:124`–`133`）。
   - 低/中危（severity ≤ 3）且规则声明的全部技术都在窄列表 `T1222`、`T1553`、`T1565`、`T1070.006` 内时豁免，避免常规 chmod、更新根证书、改通用配置被当高危（`server/internal/automation/automation.go:134`–`139`、`server/internal/automation/automation.go:179`–`206`）。
   - 在规则目录里找不到的规则 `Watch` 兜底为高危（拿不准不放过），`KnownCritical` 不算（供关联判断复发归并，`server/internal/automation/automation.go:159`–`164`）。
 - 挂接与排除：`Counted()` 定义"进关联与态势统计"的告警为 `(automation_id IS NULL AND NOT healthcheck) OR automation_watch`（`server/internal/automation/automation.go:218`）。关联只取 `incident_id IS NULL`、`command_id IS NULL`、`Counted()`（`server/internal/correlate/engine.go:141`）；总览统计同样排除（`server/internal/api/stats.go:96`、`server/internal/api/stats.go:123`）；自主响应快路径排除 `command_id`、`healthcheck` 与非 `noTrustSignals` 的 `automation_id`（`server/internal/containment/containment.go:595`），研判结论驱动的处置排除三者（`server/internal/containment/verdict.go:166`）。关联还以 `KnownCritical` 判断"高危不被吸收"（`server/internal/correlate/engine.go:165`）。
-- 高危例外标 `automation_watch=true`，照常进关联、研判与推送；研判明细注明来源（`server/internal/triage/engine.go:1045`–`1042`），控制台 `AutomationTag` / `HealthcheckTag` 以橙色标注（`web/src/components/AutomationTag.tsx:7`、`web/src/components/AutomationTag.tsx:22`）。
+- 高危例外标 `automation_watch=true`，照常进关联、研判与推送；研判明细注明来源（`server/internal/triage/engine.go:1050`–`1047`），控制台 `AutomationTag` / `HealthcheckTag` 以橙色标注（`web/src/components/AutomationTag.tsx:7`、`web/src/components/AutomationTag.tsx:22`）。
 
 ### 4.3 自动识别
 
@@ -167,10 +167,10 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 
 dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `nc -z 127.0.0.1 4822`、`timeout 3 bash -c '</dev/tcp/...'`），命中端口扫描、`/dev/tcp` 探测等规则。
 
-- agent 侧（Linux，`healthcheck_of`，`agent/src/collector/mod.rs:660`–`696`，父进程是否在容器外见 `parent_outside` 698–738）：只认 `runtime=="docker"`；命令行与容器 `Healthcheck.Test` 逐字相同且父进程在容器外，或健康检查进程的后代/原地 exec。`healthcheck_cmd` 还原 `CMD` 与 `CMD-SHELL`（默认 `/bin/sh -c`），`NONE` 或读不到配置返回空（`agent/src/collector/container.rs:310`–`332`）；结果缓存 60 秒（`agent/src/collector/container.rs:263`）、最多 4096 项（`agent/src/collector/container.rs:14`、`281`），docker 数据目录按 daemon.json → dockerd 参数 → `/var/lib/docker` 识别（`agent/src/collector/container.rs:207`）。非 Linux 不打标（`agent/src/collector/mod.rs:739`）。
+- agent 侧（Linux，`healthcheck_of`，`agent/src/collector/mod.rs:662`–`698`，父进程是否在容器外见 `parent_outside` 698–738）：只认 `runtime=="docker"`；命令行与容器 `Healthcheck.Test` 逐字相同且父进程在容器外，或健康检查进程的后代/原地 exec。`healthcheck_cmd` 还原 `CMD` 与 `CMD-SHELL`（默认 `/bin/sh -c`），`NONE` 或读不到配置返回空（`agent/src/collector/container.rs:310`–`332`）；结果缓存 60 秒（`agent/src/collector/container.rs:263`）、最多 4096 项（`agent/src/collector/container.rs:14`、`281`），docker 数据目录按 daemon.json → dockerd 参数 → `/var/lib/docker` 识别（`agent/src/collector/container.rs:207`）。非 Linux 不打标（`agent/src/collector/mod.rs:741`）。
 - 事件上 `container.healthcheck=true`（`agent/src/collector/registry.rs:29`–`37`）；server `automation.Healthcheck` 要求 `container.healthcheck==true` 且 `container.runtime=="docker"`（`server/internal/automation/automation.go:225`–`229`）。
 - 处理口径与可信来源完全相同：`alerts.healthcheck=true`、去重追加 `|healthcheck`、不进关联与研判、不计态势统计；高危例外（`automation.Watch`）标 `automation_watch=true` 照常进关联、研判与推送；UEBA 首次出现同样标注（`server/internal/ueba/engine.go:225`）；平台指令优先。只信 agent 上报的事件（processor 与 UEBA 都判 `source=="agent"`）；时序、爆破得手、心跳等合成告警不走这条路径。
-- 与周期折叠的交互：agent 周期行为折叠键含 `runtime:uid:healthcheck`（`agent/src/collector/periodic.rs:56`–`68`），折叠命令行中的长十六进制串（≥16）与纯数字（≥5）归一为 `#`（`agent/src/collector/periodic.rs:77`–`98`），使 docker 健康检查每次随机 runc/exec 命令行也能攒到阈值（10 分钟 20 次，`agent/src/collector/periodic.rs:21`–`23`）；汇总事件保留 `container.healthcheck`（`agent/src/collector/periodic.rs:186`）。平台指令拉起的进程从不折叠（`agent/src/collector/mod.rs:822`–`832`），折叠开关 `collapsePeriodic` 默认开启（`agent/src/collector/config.rs:41`）。
+- 与周期折叠的交互：agent 周期行为折叠键含 `runtime:uid:healthcheck`（`agent/src/collector/periodic.rs:56`–`68`），折叠命令行中的长十六进制串（≥16）与纯数字（≥5）归一为 `#`（`agent/src/collector/periodic.rs:77`–`98`），使 docker 健康检查每次随机 runc/exec 命令行也能攒到阈值（10 分钟 20 次，`agent/src/collector/periodic.rs:21`–`23`）；汇总事件保留 `container.healthcheck`（`agent/src/collector/periodic.rs:186`）。平台指令拉起的进程从不折叠（`agent/src/collector/mod.rs:824`–`834`），折叠开关 `collapsePeriodic` 默认开启（`agent/src/collector/config.rs:41`）。
 - 限制：旧 agent 不打标，server 照常告警；命令含未配置健康检查、配置缓存尚未落盘、父进程说不清时不标（认不出就照常告警）；Windows 与 podman/containerd 等非 docker runtime 不打标。
 
 ## 5. 平台指令触发的告警（`server/internal/cmdorigin`）
@@ -179,8 +179,8 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 
 ### 5.1 agent 打标
 
-- 执行指令时设置环境变量 `OPENXDR_COMMAND_ID=<cmd.id>`（`agent/src/respond/exec.rs:30`，常量 `agent/src/collector/mod.rs:113`）。进程采集只认 **agent 直接子进程**上的该变量（`command_env`，`agent/src/collector/mod.rs:563`；非 Linux 返回空，`agent/src/collector/mod.rs:585`），后代沿父进程注册表继承，`sh`/`bash` 未 exec 的子 shell 顺着未登记父进程向上追最多 4 层（`command_of`，`agent/src/collector/mod.rs:532`–`562`）。Windows 读不到别的进程环境变量，暂不打标。
-- 进程、文件、网络、DNS 事件带 `platform_command.uid`（`agent/src/collector/mod.rs:1003`、`agent/src/collector/fswatch.rs:1581`、`agent/src/collector/netwatch.rs:118`、`agent/src/collector/dnswatch.rs:701`）；退出事件沿用注册表记录。周期折叠不折平台指令进程（`agent/src/collector/mod.rs:822`–`832`）。
+- 执行指令时设置环境变量 `OPENXDR_COMMAND_ID=<cmd.id>`（`agent/src/respond/exec.rs:30`，常量 `agent/src/collector/mod.rs:115`）。进程采集只认 **agent 直接子进程**上的该变量（`command_env`，`agent/src/collector/mod.rs:565`；非 Linux 返回空，`agent/src/collector/mod.rs:587`），后代沿父进程注册表继承，`sh`/`bash` 未 exec 的子 shell 顺着未登记父进程向上追最多 4 层（`command_of`，`agent/src/collector/mod.rs:534`–`564`）。Windows 读不到别的进程环境变量，暂不打标。
+- 进程、文件、网络、DNS 事件带 `platform_command.uid`（`agent/src/collector/mod.rs:1005`、`agent/src/collector/fswatch.rs:1581`、`agent/src/collector/netwatch.rs:118`、`agent/src/collector/dnswatch.rs:701`）；退出事件沿用注册表记录。周期折叠不折平台指令进程（`agent/src/collector/mod.rs:824`–`834`）。
 
 ### 5.2 server 核对
 
@@ -196,7 +196,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 
 ### 5.4 告警处理与边界
 
-- 主处理路径 `server/internal/ingest/processor.go:343` 核对后写 `alerts.command_id`，去重指纹追加 `|cmd:<ID>`（`server/internal/ingest/processor.go:564`–`553`），不进关联（`server/internal/correlate/engine.go:141`）、不计态势统计（`server/internal/api/stats.go:96`）、不进自主响应快路径（`server/internal/containment/containment.go:595`）与研判结论处置（`server/internal/containment/verdict.go:166`）。
+- 主处理路径 `server/internal/ingest/processor.go:348` 核对后写 `alerts.command_id`，去重指纹追加 `|cmd:<ID>`（`server/internal/ingest/processor.go:569`–`558`），不进关联（`server/internal/correlate/engine.go:141`）、不计态势统计（`server/internal/api/stats.go:96`）、不进自主响应快路径（`server/internal/containment/containment.go:595`）与研判结论处置（`server/internal/containment/verdict.go:166`）。
 - 其它告警路径：时序告警（`server/internal/ingest/temporal_alert.go:62`）、爆破得手（`server/internal/ingest/auth_sequence.go:73`）核对 `command_id`；内部横向喷洒用 `knownOrigin` 把平台指令/已知自动化/健康检查的入站事件排除在"被告警命中的入站"之外（`server/internal/ingest/lateral_spray.go:142`–`147`）。
 - UEBA 与心跳用 `cmdorigin.Of` 排除指令拉起的进程与连接（`server/internal/ueba/engine.go:259`、`server/internal/beacon/engine.go:222`）。
 - 查询视图 `alerts` / `alert_events` 暴露 `command_id`（`server/internal/queryrole/queryrole.go:231`–`242`），AI 组只读视图可排除；资产详情的指令列表按规则汇总（见 [REST API](../07-platform/api.md)）。
@@ -249,7 +249,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 | `beacon_baselines` | `asset_id`, `flow`, `first_seen`；唯一 `(asset_id, flow)` | `server/internal/beacon/engine.go:316` |
 | `trusted_sources` | 见 `server/ent/schema/trustedsource.go:24`–`86`；`origin` 默认 `manual`；部分唯一索引 `(group_id, key_fingerprint, login_user) WHERE origin='auto'`；`pinned`、`evidence`、`notice`、`revoke_cause`、`revoke_incident_id`、`confirmed_at`、`deleted_at` | API 与 `server/internal/automation/sweep.go` |
 | `ssh_logins` | 事件 ID 主键，`ts`, `group_id`, `asset_id`, `login_user`, `src_ip`, `auth_method`, `key_fp`, `key_type`, `recorded_at`；索引 `(group_id, ts)`、`(asset_id, ts)`、`(ts)`（`server/ent/schema/sshlogin.go:19`–`40`） | `server/internal/automation/sweep.go:119` |
-| `alerts`（新增列） | `command_id`、`automation_id`、`automation_watch`、`healthcheck`（`server/ent/schema/alert.go:28`–`35`），索引 `command_id`、`automation_id` | `server/internal/ingest/processor.go:502`、UEBA/心跳 |
+| `alerts`（新增列） | `command_id`、`automation_id`、`automation_watch`、`healthcheck`（`server/ent/schema/alert.go:28`–`35`），索引 `command_id`、`automation_id` | `server/internal/ingest/processor.go:507`、UEBA/心跳 |
 | `assets`（状态列） | `collector_health`、`sensor_health`、`silent_since`、`health_problem`、`sensor_problem`、`health_dropped`、`health_dropped_at`（`server/ent/schema/asset.go:34`–`65`） | `grpcsvc`、`liveness` |
 | `settings` | `automation.login_cursor`（登录台账游标）、`archive.beacon.scan`（心跳扫描完成标记） | `automation/sweep.go`、`beacon/engine.go` |
 
@@ -309,7 +309,7 @@ dockerd 每隔几秒在容器里执行配置好的 `HEALTHCHECK` 命令（如 `n
 | `server/internal/liveness/stopped.go` | 停止告知判定、`xdr:agent-stopped` 告警与去重 |
 | `server/internal/liveness/health.go` | 采集健康、丢事件、时钟偏差、探针健康巡视与通知 |
 | `server/internal/selfwatch/selfwatch.go` | 平台节点 agent 失联与 Patroni 动态配置变更 |
-| `server/internal/ingest/processor.go` | 告警来源归属、去重指纹、`alerts` 字段写入（`server/internal/ingest/processor.go:343`–`561`） |
+| `server/internal/ingest/processor.go` | 告警来源归属、去重指纹、`alerts` 字段写入（`server/internal/ingest/processor.go:348`–`566`） |
 | `server/internal/ingest/temporal_alert.go`、`auth_sequence.go`、`lateral_spray.go` | 时序/爆破/横向喷洒的指令与已知来源核对 |
 | `server/internal/grpcsvc/health.go` | 采集健康快照与停止告知校验 |
 | `server/internal/api/trustedsources.go` | 可信来源 REST API、候选解释、告警/事件来源标注 |

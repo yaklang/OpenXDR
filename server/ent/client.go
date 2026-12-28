@@ -60,6 +60,7 @@ import (
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
+	"openxdr/server/ent/neighbor"
 	"openxdr/server/ent/processbaseline"
 	"openxdr/server/ent/question"
 	"openxdr/server/ent/report"
@@ -195,6 +196,8 @@ type Client struct {
 	Intent *IntentClient
 	// Memory is the client for interacting with the Memory builders.
 	Memory *MemoryClient
+	// Neighbor is the client for interacting with the Neighbor builders.
+	Neighbor *NeighborClient
 	// ProcessBaseline is the client for interacting with the ProcessBaseline builders.
 	ProcessBaseline *ProcessBaselineClient
 	// Question is the client for interacting with the Question builders.
@@ -299,6 +302,7 @@ func (c *Client) init() {
 	c.IntelConfirmation = NewIntelConfirmationClient(c.config)
 	c.Intent = NewIntentClient(c.config)
 	c.Memory = NewMemoryClient(c.config)
+	c.Neighbor = NewNeighborClient(c.config)
 	c.ProcessBaseline = NewProcessBaselineClient(c.config)
 	c.Question = NewQuestionClient(c.config)
 	c.Report = NewReportClient(c.config)
@@ -462,6 +466,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		IntelConfirmation:       NewIntelConfirmationClient(cfg),
 		Intent:                  NewIntentClient(cfg),
 		Memory:                  NewMemoryClient(cfg),
+		Neighbor:                NewNeighborClient(cfg),
 		ProcessBaseline:         NewProcessBaselineClient(cfg),
 		Question:                NewQuestionClient(cfg),
 		Report:                  NewReportClient(cfg),
@@ -552,6 +557,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		IntelConfirmation:       NewIntelConfirmationClient(cfg),
 		Intent:                  NewIntentClient(cfg),
 		Memory:                  NewMemoryClient(cfg),
+		Neighbor:                NewNeighborClient(cfg),
 		ProcessBaseline:         NewProcessBaselineClient(cfg),
 		Question:                NewQuestionClient(cfg),
 		Report:                  NewReportClient(cfg),
@@ -613,7 +619,7 @@ func (c *Client) Use(hooks ...Hook) {
 		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
 		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
 		c.IntegrationToken, c.Intel, c.IntelAllow, c.IntelConfirmation, c.Intent,
-		c.Memory, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
+		c.Memory, c.Neighbor, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
 		c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session, c.SessionMessage,
 		c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression, c.Task, c.TaskRun,
 		c.TrafficSource, c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision,
@@ -637,7 +643,7 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
 		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
 		c.IntegrationToken, c.Intel, c.IntelAllow, c.IntelConfirmation, c.Intent,
-		c.Memory, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
+		c.Memory, c.Neighbor, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
 		c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session, c.SessionMessage,
 		c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression, c.Task, c.TaskRun,
 		c.TrafficSource, c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision,
@@ -748,6 +754,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Intent.mutate(ctx, m)
 	case *MemoryMutation:
 		return c.Memory.mutate(ctx, m)
+	case *NeighborMutation:
+		return c.Neighbor.mutate(ctx, m)
 	case *ProcessBaselineMutation:
 		return c.ProcessBaseline.mutate(ctx, m)
 	case *QuestionMutation:
@@ -7538,6 +7546,139 @@ func (c *MemoryClient) mutate(ctx context.Context, m *MemoryMutation) (Value, er
 	}
 }
 
+// NeighborClient is a client for the Neighbor schema.
+type NeighborClient struct {
+	config
+}
+
+// NewNeighborClient returns a client for the Neighbor from the given config.
+func NewNeighborClient(c config) *NeighborClient {
+	return &NeighborClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `neighbor.Hooks(f(g(h())))`.
+func (c *NeighborClient) Use(hooks ...Hook) {
+	c.hooks.Neighbor = append(c.hooks.Neighbor, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `neighbor.Intercept(f(g(h())))`.
+func (c *NeighborClient) Intercept(interceptors ...Interceptor) {
+	c.inters.Neighbor = append(c.inters.Neighbor, interceptors...)
+}
+
+// Create returns a builder for creating a Neighbor entity.
+func (c *NeighborClient) Create() *NeighborCreate {
+	mutation := newNeighborMutation(c.config, OpCreate)
+	return &NeighborCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of Neighbor entities.
+func (c *NeighborClient) CreateBulk(builders ...*NeighborCreate) *NeighborCreateBulk {
+	return &NeighborCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *NeighborClient) MapCreateBulk(slice any, setFunc func(*NeighborCreate, int)) *NeighborCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &NeighborCreateBulk{err: fmt.Errorf("calling to NeighborClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*NeighborCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &NeighborCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for Neighbor.
+func (c *NeighborClient) Update() *NeighborUpdate {
+	mutation := newNeighborMutation(c.config, OpUpdate)
+	return &NeighborUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *NeighborClient) UpdateOne(_m *Neighbor) *NeighborUpdateOne {
+	mutation := newNeighborMutation(c.config, OpUpdateOne, withNeighbor(_m))
+	return &NeighborUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *NeighborClient) UpdateOneID(id uuid.UUID) *NeighborUpdateOne {
+	mutation := newNeighborMutation(c.config, OpUpdateOne, withNeighborID(id))
+	return &NeighborUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for Neighbor.
+func (c *NeighborClient) Delete() *NeighborDelete {
+	mutation := newNeighborMutation(c.config, OpDelete)
+	return &NeighborDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *NeighborClient) DeleteOne(_m *Neighbor) *NeighborDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *NeighborClient) DeleteOneID(id uuid.UUID) *NeighborDeleteOne {
+	builder := c.Delete().Where(neighbor.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &NeighborDeleteOne{builder}
+}
+
+// Query returns a query builder for Neighbor.
+func (c *NeighborClient) Query() *NeighborQuery {
+	return &NeighborQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeNeighbor},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a Neighbor entity by its id.
+func (c *NeighborClient) Get(ctx context.Context, id uuid.UUID) (*Neighbor, error) {
+	return c.Query().Where(neighbor.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *NeighborClient) GetX(ctx context.Context, id uuid.UUID) *Neighbor {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *NeighborClient) Hooks() []Hook {
+	return c.hooks.Neighbor
+}
+
+// Interceptors returns the client interceptors.
+func (c *NeighborClient) Interceptors() []Interceptor {
+	return c.inters.Neighbor
+}
+
+func (c *NeighborClient) mutate(ctx context.Context, m *NeighborMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&NeighborCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&NeighborUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&NeighborUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&NeighborDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown Neighbor mutation op: %q", m.Op())
+	}
+}
+
 // ProcessBaselineClient is a client for the ProcessBaseline schema.
 type ProcessBaselineClient struct {
 	config
@@ -10475,10 +10616,10 @@ type (
 		Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
 		IntegrationAttempt, IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
-		IntelAllow, IntelConfirmation, Intent, Memory, ProcessBaseline, Question,
-		Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session,
-		SessionMessage, Setting, StandingRule, StandingRuleRun, Suppression, Task,
-		TaskRun, TrafficSource, TriageRun, TrustedSource, User, VerdictRevision,
+		IntelAllow, IntelConfirmation, Intent, Memory, Neighbor, ProcessBaseline,
+		Question, Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin,
+		Session, SessionMessage, Setting, StandingRule, StandingRuleRun, Suppression,
+		Task, TaskRun, TrafficSource, TriageRun, TrustedSource, User, VerdictRevision,
 		VulnRecord, Zone []ent.Hook
 	}
 	inters struct {
@@ -10490,10 +10631,10 @@ type (
 		Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
 		IntegrationAttempt, IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
-		IntelAllow, IntelConfirmation, Intent, Memory, ProcessBaseline, Question,
-		Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session,
-		SessionMessage, Setting, StandingRule, StandingRuleRun, Suppression, Task,
-		TaskRun, TrafficSource, TriageRun, TrustedSource, User, VerdictRevision,
+		IntelAllow, IntelConfirmation, Intent, Memory, Neighbor, ProcessBaseline,
+		Question, Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin,
+		Session, SessionMessage, Setting, StandingRule, StandingRuleRun, Suppression,
+		Task, TaskRun, TrafficSource, TriageRun, TrustedSource, User, VerdictRevision,
 		VulnRecord, Zone []ent.Interceptor
 	}
 )

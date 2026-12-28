@@ -1656,6 +1656,16 @@ func ContainersNotNil() predicate.Asset {
 	return predicate.Asset(sql.FieldNotNull(FieldContainers))
 }
 
+// NetworkIsNil applies the IsNil predicate on the "network" field.
+func NetworkIsNil() predicate.Asset {
+	return predicate.Asset(sql.FieldIsNull(FieldNetwork))
+}
+
+// NetworkNotNil applies the NotNil predicate on the "network" field.
+func NetworkNotNil() predicate.Asset {
+	return predicate.Asset(sql.FieldNotNull(FieldNetwork))
+}
+
 // SoftwareIsNil applies the IsNil predicate on the "software" field.
 func SoftwareIsNil() predicate.Asset {
 	return predicate.Asset(sql.FieldIsNull(FieldSoftware))

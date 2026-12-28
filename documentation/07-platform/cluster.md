@@ -113,8 +113,8 @@ Stream 配置见 `server/internal/eventbus/bus.go:146-173`：
 - 投递语义是 **at-least-once**，不是 exactly-once。接入端用来源稳定字段经 SHA-256 派生确定性 UUID v8（`ingest.StableID`，`server/internal/ingest/envelope.go:81-95`）；agent/sensor/syslog 的 ID 组成见 `server/internal/grpcsvc/agent.go:330-332`、`server/internal/grpcsvc/sensor.go:130-131`、`server/internal/syslog/server.go:254`。
 - 落库用 `INSERT INTO events ... ON CONFLICT DO NOTHING`；`RowsAffected()==0` 视为重复事件，不再执行检测派生（`server/internal/ingest/processor.go:257-269`）。分区表主键为 `(id, ts)`，老表为 `id`（`server/internal/ingest/processor.go:258`）。
 - 同一认证身份（资产 + 用户名）在事务内用 `pg_advisory_xact_lock("auth-sequence|...")` 串行（`server/internal/ingest/processor.go:225-232`）；内部横向喷洒按来源 IP 另加事务锁（`server/internal/ingest/lateral_spray.go:57`）。
-- 告警去重状态在 `alert_dedup_state` 表（建表见 `server/internal/ingest/processor.go:56-62`）。同一告警指纹在事务内取 `pg_advisory_xact_lock(fingerprint)` 串行，窗口判断与计数更新不会跨节点竞争（`server/internal/ingest/processor.go:451-489`）。
-- 指纹默认由「规则 ID + PartitionKey + 指纹后缀」组成；爆破得手再拼用户名，平台指令/已知自动化/健康检查各有后缀（`server/internal/ingest/processor.go:540-571`）。去重窗口由 `ALERT_DEDUP_WINDOW_MINUTES` 控制，默认 5 分钟（`server/main.go:255`、`server/internal/ingest/processor.go:466-471`）；原 incident 已 `closed` / `authorized` / `false_positive` 时打破窗口新建告警（`server/internal/ingest/processor.go:470-471`）。
+- 告警去重状态在 `alert_dedup_state` 表（建表见 `server/internal/ingest/processor.go:56-62`）。同一告警指纹在事务内取 `pg_advisory_xact_lock(fingerprint)` 串行，窗口判断与计数更新不会跨节点竞争（`server/internal/ingest/processor.go:456-494`）。
+- 指纹默认由「规则 ID + PartitionKey + 指纹后缀」组成；爆破得手再拼用户名，平台指令/已知自动化/健康检查各有后缀（`server/internal/ingest/processor.go:545-576`）。去重窗口由 `ALERT_DEDUP_WINDOW_MINUTES` 控制，默认 5 分钟（`server/main.go:255`、`server/internal/ingest/processor.go:471-476`）；原 incident 已 `closed` / `authorized` / `false_positive` 时打破窗口新建告警（`server/internal/ingest/processor.go:475-476`）。
 - 已启用冷归档重传判重时，`archivedBefore` 在插入前检查（`server/internal/ingest/processor.go:233-255`）；详见 [冷归档](archive.md)。
 
 ### 2.5 失败与重投策略
@@ -393,7 +393,7 @@ HA 追加告警（`deploy/ha/openxdr-ha-alerts.yml:4-30`）：`OpenXDRHostLost`�
 
 ## 8. 已知限制
 
-1. **at-least-once，不是 exactly-once**：重投与来源重试可能多次到达；靠稳定 ID 主键、`ON CONFLICT DO NOTHING` 与 `alert_dedup_state` 事务锁保证结果幂等（`server/internal/ingest/processor.go:257-269`、`server/internal/ingest/processor.go:451-489`）。
+1. **at-least-once，不是 exactly-once**：重投与来源重试可能多次到达；靠稳定 ID 主键、`ON CONFLICT DO NOTHING` 与 `alert_dedup_state` 事务锁保证结果幂等（`server/internal/ingest/processor.go:257-269`、`server/internal/ingest/processor.go:456-494`）。
 2. **分片并行度等于 `QUEUE_SHARDS`**：每分片 `MaxAckPending=1`，同分片严格串行；默认 32 个分片。通用连接器另占一条串行通道，不计入分片数。提高 `MaxAckPending` 会破坏同资产顺序（`deploy/ha/README.md:154`、`server/internal/eventbus/bus.go:193-197`）。
 3. **非数据类的持久错误会卡分片**：`dropPoison` 只丢弃已确认的数据错误（`ingest.ErrInvalid` 或 SQLSTATE 22 类）；其它永久性错误会无限 NAK 重投并阻塞该分片，需要修复代码或人工处理（`server/internal/eventbus/bus.go:238-274`）。
 4. **解码失败的坏消息直接 Term 丢弃**：不重投，只留日志与 `stage="decode"` 指标（`server/internal/eventbus/bus.go:224-229`）。

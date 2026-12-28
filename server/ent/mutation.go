@@ -56,6 +56,7 @@ import (
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/ent/memory"
+	"openxdr/server/ent/neighbor"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/processbaseline"
 	"openxdr/server/ent/question"
@@ -146,6 +147,7 @@ const (
 	TypeIntelConfirmation       = "IntelConfirmation"
 	TypeIntent                  = "Intent"
 	TypeMemory                  = "Memory"
+	TypeNeighbor                = "Neighbor"
 	TypeProcessBaseline         = "ProcessBaseline"
 	TypeQuestion                = "Question"
 	TypeReport                  = "Report"
@@ -9368,6 +9370,8 @@ type AssetMutation struct {
 	inventory_at           *time.Time
 	containers             *json.RawMessage
 	appendcontainers       json.RawMessage
+	network                *json.RawMessage
+	appendnetwork          json.RawMessage
 	software               *json.RawMessage
 	appendsoftware         json.RawMessage
 	software_at            *time.Time
@@ -11092,6 +11096,71 @@ func (m *AssetMutation) ResetContainers() {
 	delete(m.clearedFields, asset.FieldContainers)
 }
 
+// SetNetwork sets the "network" field.
+func (m *AssetMutation) SetNetwork(jm json.RawMessage) {
+	m.network = &jm
+	m.appendnetwork = nil
+}
+
+// Network returns the value of the "network" field in the mutation.
+func (m *AssetMutation) Network() (r json.RawMessage, exists bool) {
+	v := m.network
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNetwork returns the old "network" field's value of the Asset entity.
+// If the Asset object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AssetMutation) OldNetwork(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNetwork is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNetwork requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNetwork: %w", err)
+	}
+	return oldValue.Network, nil
+}
+
+// AppendNetwork adds jm to the "network" field.
+func (m *AssetMutation) AppendNetwork(jm json.RawMessage) {
+	m.appendnetwork = append(m.appendnetwork, jm...)
+}
+
+// AppendedNetwork returns the list of values that were appended to the "network" field in this mutation.
+func (m *AssetMutation) AppendedNetwork() (json.RawMessage, bool) {
+	if len(m.appendnetwork) == 0 {
+		return nil, false
+	}
+	return m.appendnetwork, true
+}
+
+// ClearNetwork clears the value of the "network" field.
+func (m *AssetMutation) ClearNetwork() {
+	m.network = nil
+	m.appendnetwork = nil
+	m.clearedFields[asset.FieldNetwork] = struct{}{}
+}
+
+// NetworkCleared returns if the "network" field was cleared in this mutation.
+func (m *AssetMutation) NetworkCleared() bool {
+	_, ok := m.clearedFields[asset.FieldNetwork]
+	return ok
+}
+
+// ResetNetwork resets all changes to the "network" field.
+func (m *AssetMutation) ResetNetwork() {
+	m.network = nil
+	m.appendnetwork = nil
+	delete(m.clearedFields, asset.FieldNetwork)
+}
+
 // SetSoftware sets the "software" field.
 func (m *AssetMutation) SetSoftware(jm json.RawMessage) {
 	m.software = &jm
@@ -12331,7 +12400,7 @@ func (m *AssetMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AssetMutation) Fields() []string {
-	fields := make([]string, 0, 49)
+	fields := make([]string, 0, 50)
 	if m.hostname != nil {
 		fields = append(fields, asset.FieldHostname)
 	}
@@ -12421,6 +12490,9 @@ func (m *AssetMutation) Fields() []string {
 	}
 	if m.containers != nil {
 		fields = append(fields, asset.FieldContainers)
+	}
+	if m.network != nil {
+		fields = append(fields, asset.FieldNetwork)
 	}
 	if m.software != nil {
 		fields = append(fields, asset.FieldSoftware)
@@ -12547,6 +12619,8 @@ func (m *AssetMutation) Field(name string) (ent.Value, bool) {
 		return m.InventoryAt()
 	case asset.FieldContainers:
 		return m.Containers()
+	case asset.FieldNetwork:
+		return m.Network()
 	case asset.FieldSoftware:
 		return m.Software()
 	case asset.FieldSoftwareAt:
@@ -12654,6 +12728,8 @@ func (m *AssetMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldInventoryAt(ctx)
 	case asset.FieldContainers:
 		return m.OldContainers(ctx)
+	case asset.FieldNetwork:
+		return m.OldNetwork(ctx)
 	case asset.FieldSoftware:
 		return m.OldSoftware(ctx)
 	case asset.FieldSoftwareAt:
@@ -12910,6 +12986,13 @@ func (m *AssetMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetContainers(v)
+		return nil
+	case asset.FieldNetwork:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNetwork(v)
 		return nil
 	case asset.FieldSoftware:
 		v, ok := value.(json.RawMessage)
@@ -13182,6 +13265,9 @@ func (m *AssetMutation) ClearedFields() []string {
 	if m.FieldCleared(asset.FieldContainers) {
 		fields = append(fields, asset.FieldContainers)
 	}
+	if m.FieldCleared(asset.FieldNetwork) {
+		fields = append(fields, asset.FieldNetwork)
+	}
 	if m.FieldCleared(asset.FieldSoftware) {
 		fields = append(fields, asset.FieldSoftware)
 	}
@@ -13333,6 +13419,9 @@ func (m *AssetMutation) ClearField(name string) error {
 		return nil
 	case asset.FieldContainers:
 		m.ClearContainers()
+		return nil
+	case asset.FieldNetwork:
+		m.ClearNetwork()
 		return nil
 	case asset.FieldSoftware:
 		m.ClearSoftware()
@@ -13488,6 +13577,9 @@ func (m *AssetMutation) ResetField(name string) error {
 		return nil
 	case asset.FieldContainers:
 		m.ResetContainers()
+		return nil
+	case asset.FieldNetwork:
+		m.ResetNetwork()
 		return nil
 	case asset.FieldSoftware:
 		m.ResetSoftware()
@@ -50060,6 +50152,554 @@ func (m *MemoryMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *MemoryMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown Memory edge %s", name)
+}
+
+// NeighborMutation represents an operation that mutates the Neighbor nodes in the graph.
+type NeighborMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *uuid.UUID
+	asset_id      *uuid.UUID
+	ip            *string
+	mac           *string
+	first_seen    *time.Time
+	last_seen     *time.Time
+	clearedFields map[string]struct{}
+	done          bool
+	oldValue      func(context.Context) (*Neighbor, error)
+	predicates    []predicate.Neighbor
+}
+
+var _ ent.Mutation = (*NeighborMutation)(nil)
+
+// neighborOption allows management of the mutation configuration using functional options.
+type neighborOption func(*NeighborMutation)
+
+// newNeighborMutation creates new mutation for the Neighbor entity.
+func newNeighborMutation(c config, op Op, opts ...neighborOption) *NeighborMutation {
+	m := &NeighborMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeNeighbor,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withNeighborID sets the ID field of the mutation.
+func withNeighborID(id uuid.UUID) neighborOption {
+	return func(m *NeighborMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *Neighbor
+		)
+		m.oldValue = func(ctx context.Context) (*Neighbor, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().Neighbor.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withNeighbor sets the old Neighbor of the mutation.
+func withNeighbor(node *Neighbor) neighborOption {
+	return func(m *NeighborMutation) {
+		m.oldValue = func(context.Context) (*Neighbor, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m NeighborMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m NeighborMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of Neighbor entities.
+func (m *NeighborMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *NeighborMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *NeighborMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().Neighbor.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetAssetID sets the "asset_id" field.
+func (m *NeighborMutation) SetAssetID(u uuid.UUID) {
+	m.asset_id = &u
+}
+
+// AssetID returns the value of the "asset_id" field in the mutation.
+func (m *NeighborMutation) AssetID() (r uuid.UUID, exists bool) {
+	v := m.asset_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAssetID returns the old "asset_id" field's value of the Neighbor entity.
+// If the Neighbor object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NeighborMutation) OldAssetID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAssetID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAssetID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAssetID: %w", err)
+	}
+	return oldValue.AssetID, nil
+}
+
+// ResetAssetID resets all changes to the "asset_id" field.
+func (m *NeighborMutation) ResetAssetID() {
+	m.asset_id = nil
+}
+
+// SetIP sets the "ip" field.
+func (m *NeighborMutation) SetIP(s string) {
+	m.ip = &s
+}
+
+// IP returns the value of the "ip" field in the mutation.
+func (m *NeighborMutation) IP() (r string, exists bool) {
+	v := m.ip
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIP returns the old "ip" field's value of the Neighbor entity.
+// If the Neighbor object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NeighborMutation) OldIP(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIP is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIP requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIP: %w", err)
+	}
+	return oldValue.IP, nil
+}
+
+// ResetIP resets all changes to the "ip" field.
+func (m *NeighborMutation) ResetIP() {
+	m.ip = nil
+}
+
+// SetMAC sets the "mac" field.
+func (m *NeighborMutation) SetMAC(s string) {
+	m.mac = &s
+}
+
+// MAC returns the value of the "mac" field in the mutation.
+func (m *NeighborMutation) MAC() (r string, exists bool) {
+	v := m.mac
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMAC returns the old "mac" field's value of the Neighbor entity.
+// If the Neighbor object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NeighborMutation) OldMAC(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMAC is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMAC requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMAC: %w", err)
+	}
+	return oldValue.MAC, nil
+}
+
+// ResetMAC resets all changes to the "mac" field.
+func (m *NeighborMutation) ResetMAC() {
+	m.mac = nil
+}
+
+// SetFirstSeen sets the "first_seen" field.
+func (m *NeighborMutation) SetFirstSeen(t time.Time) {
+	m.first_seen = &t
+}
+
+// FirstSeen returns the value of the "first_seen" field in the mutation.
+func (m *NeighborMutation) FirstSeen() (r time.Time, exists bool) {
+	v := m.first_seen
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFirstSeen returns the old "first_seen" field's value of the Neighbor entity.
+// If the Neighbor object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NeighborMutation) OldFirstSeen(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFirstSeen is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFirstSeen requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFirstSeen: %w", err)
+	}
+	return oldValue.FirstSeen, nil
+}
+
+// ResetFirstSeen resets all changes to the "first_seen" field.
+func (m *NeighborMutation) ResetFirstSeen() {
+	m.first_seen = nil
+}
+
+// SetLastSeen sets the "last_seen" field.
+func (m *NeighborMutation) SetLastSeen(t time.Time) {
+	m.last_seen = &t
+}
+
+// LastSeen returns the value of the "last_seen" field in the mutation.
+func (m *NeighborMutation) LastSeen() (r time.Time, exists bool) {
+	v := m.last_seen
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastSeen returns the old "last_seen" field's value of the Neighbor entity.
+// If the Neighbor object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NeighborMutation) OldLastSeen(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastSeen is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastSeen requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastSeen: %w", err)
+	}
+	return oldValue.LastSeen, nil
+}
+
+// ResetLastSeen resets all changes to the "last_seen" field.
+func (m *NeighborMutation) ResetLastSeen() {
+	m.last_seen = nil
+}
+
+// Where appends a list predicates to the NeighborMutation builder.
+func (m *NeighborMutation) Where(ps ...predicate.Neighbor) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the NeighborMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *NeighborMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.Neighbor, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *NeighborMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *NeighborMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (Neighbor).
+func (m *NeighborMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *NeighborMutation) Fields() []string {
+	fields := make([]string, 0, 5)
+	if m.asset_id != nil {
+		fields = append(fields, neighbor.FieldAssetID)
+	}
+	if m.ip != nil {
+		fields = append(fields, neighbor.FieldIP)
+	}
+	if m.mac != nil {
+		fields = append(fields, neighbor.FieldMAC)
+	}
+	if m.first_seen != nil {
+		fields = append(fields, neighbor.FieldFirstSeen)
+	}
+	if m.last_seen != nil {
+		fields = append(fields, neighbor.FieldLastSeen)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *NeighborMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case neighbor.FieldAssetID:
+		return m.AssetID()
+	case neighbor.FieldIP:
+		return m.IP()
+	case neighbor.FieldMAC:
+		return m.MAC()
+	case neighbor.FieldFirstSeen:
+		return m.FirstSeen()
+	case neighbor.FieldLastSeen:
+		return m.LastSeen()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *NeighborMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case neighbor.FieldAssetID:
+		return m.OldAssetID(ctx)
+	case neighbor.FieldIP:
+		return m.OldIP(ctx)
+	case neighbor.FieldMAC:
+		return m.OldMAC(ctx)
+	case neighbor.FieldFirstSeen:
+		return m.OldFirstSeen(ctx)
+	case neighbor.FieldLastSeen:
+		return m.OldLastSeen(ctx)
+	}
+	return nil, fmt.Errorf("unknown Neighbor field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *NeighborMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case neighbor.FieldAssetID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAssetID(v)
+		return nil
+	case neighbor.FieldIP:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIP(v)
+		return nil
+	case neighbor.FieldMAC:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMAC(v)
+		return nil
+	case neighbor.FieldFirstSeen:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFirstSeen(v)
+		return nil
+	case neighbor.FieldLastSeen:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastSeen(v)
+		return nil
+	}
+	return fmt.Errorf("unknown Neighbor field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *NeighborMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *NeighborMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *NeighborMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown Neighbor numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *NeighborMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *NeighborMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *NeighborMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown Neighbor nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *NeighborMutation) ResetField(name string) error {
+	switch name {
+	case neighbor.FieldAssetID:
+		m.ResetAssetID()
+		return nil
+	case neighbor.FieldIP:
+		m.ResetIP()
+		return nil
+	case neighbor.FieldMAC:
+		m.ResetMAC()
+		return nil
+	case neighbor.FieldFirstSeen:
+		m.ResetFirstSeen()
+		return nil
+	case neighbor.FieldLastSeen:
+		m.ResetLastSeen()
+		return nil
+	}
+	return fmt.Errorf("unknown Neighbor field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *NeighborMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *NeighborMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *NeighborMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *NeighborMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *NeighborMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *NeighborMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *NeighborMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown Neighbor unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *NeighborMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown Neighbor edge %s", name)
 }
 
 // ProcessBaselineMutation represents an operation that mutates the ProcessBaseline nodes in the graph.

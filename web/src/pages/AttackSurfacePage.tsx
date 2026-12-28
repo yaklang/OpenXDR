@@ -9,6 +9,7 @@ import {
   createZone, deleteZone, fetchAttackSurface, fetchVulnSummary, fetchZones, saveServiceNote, updateZone, type AttackSurface, type BlindSpot, type ExposedService, type ServiceNote, type ZoneKind, type ZoneRow,
 } from '../api'
 import { useCanAct, useSession } from '../app/session'
+import { DeviceInfo } from '../components/DeviceInfo'
 import { useCanChat, useHandoff } from '../components/Handoff'
 import { SurfaceGraph, surfaceDeviceKinds } from '../components/SurfaceGraph'
 import { CritTag, ExposureTag, ZoneTag, useZoneColor } from '../components/AssetProfile'
@@ -56,6 +57,7 @@ export function AttackSurfacePage() {
   const [levelFilter, setLevelFilter] = useState('')
   const [riskFilter, setRiskFilter] = useState('')
   const [picked, setPicked] = useState<ExposedService | null>(null)
+  const [showUnconfirmed, setShowUnconfirmed] = useState(false)
   const blindRef = useRef<HTMLDivElement>(null)
   const query = useQuery({ queryKey: ['attackSurface', group?.id], queryFn: () => fetchAttackSurface(group!.id), enabled: !!group })
   // 暴露服务的已知漏洞：按资产拿汇总，用服务进程所属的包对上
@@ -172,11 +174,16 @@ export function AttackSurfacePage() {
               ]} />}
           </TableCard>
           <div ref={blindRef} style={{ scrollMarginTop: 64 }}>
-            <TableCard title={t('blindTitle')}>
-              <Table<BlindSpot> rowKey="ip" loading={query.isPending} dataSource={s?.blind ?? []} pagination={{ defaultPageSize: 10, showSizeChanger: true, hideOnSinglePage: true }}
-                scroll={{ x: 900 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
+            <TableCard title={t('blindTitle')} extra={
+              <Space size={12} wrap>
+                <Typography.Text className="card-hint" type="secondary" style={{ fontSize: 12 }}>{t('deviceHint')}</Typography.Text>
+                {!!s?.summary.unconfirmed && <Space size={6}><Switch size="small" checked={showUnconfirmed} onChange={setShowUnconfirmed} aria-label={t('showUnconfirmed', { n: s.summary.unconfirmed })} />{t('showUnconfirmed', { n: s.summary.unconfirmed })}</Space>}
+              </Space>}>
+              <Table<BlindSpot> rowKey="ip" loading={query.isPending} dataSource={(s?.blind ?? []).filter(b => b.confirmed !== false || showUnconfirmed)} pagination={{ defaultPageSize: 10, showSizeChanger: true, hideOnSinglePage: true }}
+                scroll={{ x: 1160 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
                 columns={[
                   { title: t('thIP'), dataIndex: 'ip', width: 165, sorter: (a, b) => a.ip.localeCompare(b.ip), render: v => <Typography.Text className="mono" copyable>{v}</Typography.Text> },
+                  { title: t('thDevice'), width: 260, render: (_, b) => b.confirmed !== false || b.device ? <DeviceInfo device={b.device} /> : <Typography.Text type="secondary">{t('devMaybeEmpty')}</Typography.Text> },
                   { title: t('zoneLabel'), width: 120, render: (_, b) => <ZoneTag zone={b.zone} /> },
                   { title: t('thPorts'), dataIndex: 'ports', render: (v: string[]) => v.length ? v.map(p => <Tag key={p} className="mono">{p}</Tag>) : '-' },
                   { title: t('thAccessed'), dataIndex: 'accessed', render: (v: string[]) => v.length ? v.map(p => <Tag key={p} className="mono">{p}</Tag>) : '-' },

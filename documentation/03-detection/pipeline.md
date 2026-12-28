@@ -43,9 +43,9 @@
 1. **接入归一化**：各接入点只做来源核验、字段归一化、资产归属与稳定 ID 计算，不跑检测（`server/internal/ingest/envelope.go:19-20`）。
 2. **信封校验**：`Envelope.Validate` 校验版本（`EnvelopeVersion = 1`）、必填字段、来源专属元数据与合法 JSON（`server/internal/ingest/envelope.go:43-79`）。
 3. **幂等落库**：`events` 表 `INSERT ... ON CONFLICT DO NOTHING`，已存在（`RowsAffected==0`）即返回 `stored=false`，不重复产生告警（`server/internal/ingest/processor.go:258-269`）。
-4. **检测**：Sigma 基础规则（+ 控制台自定义 Overlay）求值，再与情报命中合并成统一的 `intel.Hit` 序列（`server/internal/ingest/processor.go:307-340`）。
-5. **抑制**：命中被抑制规则时直接 `continue`，不进入告警去重（`server/internal/ingest/processor.go:360-363`）。
-6. **告警与去重**：`upsertAlert` 按指纹在事务内串行，窗口内累加 `count`/`last_ts`，窗口外新建 `alerts` 行并更新 `alert_dedup_state`（`server/internal/ingest/processor.go:436-515`）。
+4. **检测**：Sigma 基础规则（+ 控制台自定义 Overlay）求值，再与情报命中合并成统一的 `intel.Hit` 序列（`server/internal/ingest/processor.go:312-345`）。
+5. **抑制**：命中被抑制规则时直接 `continue`，不进入告警去重（`server/internal/ingest/processor.go:365-368`）。
+6. **告警与去重**：`upsertAlert` 按指纹在事务内串行，窗口内累加 `count`/`last_ts`，窗口外新建 `alerts` 行并更新 `alert_dedup_state`（`server/internal/ingest/processor.go:441-520`）。
 7. **异步循环**：关联、研判、通知、行为基线、清理、审计与自动结案各自以 `cluster.RunLeader` 单活运行（`server/main.go:592-688`、`server/main.go:333-340` 等）。
 
 ## 各接入路径差异
@@ -98,7 +98,7 @@
 
 - 仅经集成 API `POST /api/integration/v1/av/events`（需 `av:write`、恰好授权一个组），单条 JSON ≤256 KiB，202 表示队列已接收（`server/internal/integration/service.go:178`、:332-333、`server/internal/av/http.go:15`）。
 - `av.Parse` 校验并规范化：`verdict` 仅 `malicious`/`suspicious`/`clean`，哈希与 TLSH（70 位十六进制，可带 `T1`）归一（`server/internal/av/eve.go:76`、:157）；`AVEnvelope` 生成稳定 ID 与指纹后缀（`server/internal/ingest/av.go:18`）。
-- 消费事务内 `avHit` 核对时间与 `class_uid`，按组匹配资产；`clean` 只落事件，`malicious` / `suspicious` 产出 `av:<engine>:<signature>` 命中（级别 4 / 3，`server/internal/av/eve.go:199`、:211）；告警带 `integration_id` 与 `group_id`（取自集成凭据，`server/internal/ingest/processor.go:497-500`），按第三方证据只提出处置。详见 [文件检测与 AV](av.md)。
+- 消费事务内 `avHit` 核对时间与 `class_uid`，按组匹配资产；`clean` 只落事件，`malicious` / `suspicious` 产出 `av:<engine>:<signature>` 命中（级别 4 / 3，`server/internal/av/eve.go:199`、:211）；告警带 `integration_id` 与 `group_id`（取自集成凭据，`server/internal/ingest/processor.go:502-505`），按第三方证据只提出处置。详见 [文件检测与 AV](av.md)。
 
 ### flowinput（ntopng / nProbe）
 
@@ -153,12 +153,12 @@
 
 ## 检测求值：Sigma、情报与自定义规则
 
-- 事件先落库，再对 `Raw` 解析为 map 并注入 actor（`sigma.WithActor(raw, e.Username)`）（`server/internal/ingest/processor.go:298-303`）。
-- 配置了时序规则时，`snapshot.EvaluateBase` 求值基础规则，再叠加 `sigma.Overlay.EvaluateCustom`；时序候选由 `snapshot.CandidateRules` + `snapshot.Observe` 在同一事务内记录（`server/internal/ingest/processor.go:307-327`）。被禁用的内置规则在时序拿到完整命中后才由 `DropDisabled` 去掉（`server/internal/ingest/processor.go:328-331`）。
-- 未配置时序规则时直接调用 `p.Rules.Evaluate`（`server/internal/ingest/processor.go:313-315`）。
-- 情报：`intel.Detections(baseHits, iocs)` 把 Sigma 命中（`Hit{RuleID, Severity}`）与情报命中合并为有序命中序列（`server/internal/ingest/processor.go:332-337`、`server/internal/intel/store.go:28-39`）。情报命中的规则 ID 为 `intel:<kind>:<value>`（kind 为 `ip` / `domain` / `hash` / `fuzzy`）（`server/internal/intel/store.go:223`）；`sigma.TitleOf` 对无规则文件的情报 ID 生成可读标题（`server/internal/sigma/engine.go:798-816`）。 落在情报白名单（IP 网段、域名及其子域、精确哈希或 TLSH 模糊哈希，`server/internal/intel/store.go:324`）里的值撞上情报不出命中，只累加白名单条目的计数，见 [部署与使用手册](../deployment.md#33-内置-ioc-与订阅源)。
-- Suricata 与连接器派生的 `external *intel.Hit` 直接追加到命中序列（`server/internal/ingest/processor.go:338-340`）。
-- 连接器事件只做单事件检测。情报命中按级别降序、规则 ID 升序取前 8，提交后记录超限日志，按省略的命中数累计 `openxdr_pipeline_failures_total{stage="connector_intel_truncated"}`（`server/internal/ingest/processor.go:182-193`、`server/internal/ingest/connector.go:21-29`）。求值前删掉 `unmapped`（`server/internal/ingest/processor.go:302`），不写时序候选（`server/internal/ingest/processor.go:317-327`），不认平台指令与已知自动化标记（`server/internal/ingest/processor.go:341-353`），也不进爆破得手与横向喷洒（`server/internal/ingest/processor.go:375-377`）。
+- 事件先落库，再对 `Raw` 解析为 map 并注入 actor（`sigma.WithActor(raw, e.Username)`）（`server/internal/ingest/processor.go:298-308`）。
+- 配置了时序规则时，`snapshot.EvaluateBase` 求值基础规则，再叠加 `sigma.Overlay.EvaluateCustom`；时序候选由 `snapshot.CandidateRules` + `snapshot.Observe` 在同一事务内记录（`server/internal/ingest/processor.go:312-332`）。被禁用的内置规则在时序拿到完整命中后才由 `DropDisabled` 去掉（`server/internal/ingest/processor.go:333-336`）。
+- 未配置时序规则时直接调用 `p.Rules.Evaluate`（`server/internal/ingest/processor.go:318-320`）。
+- 情报：`intel.Detections(baseHits, iocs)` 把 Sigma 命中（`Hit{RuleID, Severity}`）与情报命中合并为有序命中序列（`server/internal/ingest/processor.go:337-342`、`server/internal/intel/store.go:28-39`）。情报命中的规则 ID 为 `intel:<kind>:<value>`（kind 为 `ip` / `domain` / `hash` / `fuzzy`）（`server/internal/intel/store.go:223`）；`sigma.TitleOf` 对无规则文件的情报 ID 生成可读标题（`server/internal/sigma/engine.go:798-816`）。 落在情报白名单（IP 网段、域名及其子域、精确哈希或 TLSH 模糊哈希，`server/internal/intel/store.go:324`）里的值撞上情报不出命中，只累加白名单条目的计数，见 [部署与使用手册](../deployment.md#33-内置-ioc-与订阅源)。
+- Suricata 与连接器派生的 `external *intel.Hit` 直接追加到命中序列（`server/internal/ingest/processor.go:343-345`）。
+- 连接器事件只做单事件检测。情报命中按级别降序、规则 ID 升序取前 8，提交后记录超限日志，按省略的命中数累计 `openxdr_pipeline_failures_total{stage="connector_intel_truncated"}`（`server/internal/ingest/processor.go:182-193`、`server/internal/ingest/connector.go:21-29`）。求值前删掉 `unmapped`（`server/internal/ingest/processor.go:302`），不写时序候选（`server/internal/ingest/processor.go:322-332`），不认平台指令与已知自动化标记（`server/internal/ingest/processor.go:346-358`），也不进爆破得手与横向喷洒（`server/internal/ingest/processor.go:380-382`）。
 - 自定义规则：`startCustomRules` 构造 `sigma.Overlay{Base: base}` 与 `customrule.Loader`，读库失败先只用规则目录，按 `RULES_RELOAD_SECONDS` 周期热加载（`server/main.go:987-996`）。详见 [Sigma 规则引擎](sigma.md)。
 
 ### 合成检测与时序告警
@@ -169,8 +169,8 @@
 
 - 加载：`suppress.New(client, SUPPRESSION_RELOAD_SECONDS)`，启动时在 `builtin-suppressions` 锁内 `SyncBuiltins` 同步 `rules/benign-chains`，随后后台 `Run` 周期重载与计数回写（`server/main.go:155`、`server/main.go:194-204`）。
 - 判断：`SuppressedWithLineage(ruleID, assetID, raw, lineage, now)` 通过 `CoveringWithLineage` 依次匹配显式条目与通配条目，命中时累加内存计数（`server/internal/suppress/store.go:156-182`）；过期条目跳过；内置良性链额外受低危/高危类别硬闸门约束（`server/internal/suppress/store.go:186-212`）。`Flush` 把累计命中次数回写数据库（`server/internal/suppress/store.go:228-235`）。
-- 血缘：仅当存在生效规则引用 `ancestor.*` 条件（`NeedsLineage`）时才在事务内 `ResolveLineage` 回查多跳父进程（`server/internal/ingest/processor.go:354-357`、`server/internal/suppress/conditions.go:273-275`）。
-- **不占去重槽位**：被抑制的命中直接 `continue`，既不入 `alerts` 也不更新 `alert_dedup_state`（`server/internal/ingest/processor.go:360-363`）。
+- 血缘：仅当存在生效规则引用 `ancestor.*` 条件（`NeedsLineage`）时才在事务内 `ResolveLineage` 回查多跳父进程（`server/internal/ingest/processor.go:359-362`、`server/internal/suppress/conditions.go:273-275`）。
+- **不占去重槽位**：被抑制的命中直接 `continue`，既不入 `alerts` 也不更新 `alert_dedup_state`（`server/internal/ingest/processor.go:365-368`）。
 - 时序、爆破得手与横向喷洒各自在 `upsertAlert` 前调用 `Suppressed`（`server/internal/ingest/temporal_alert.go:59-61`、`server/internal/ingest/auth_sequence.go:70`、`server/internal/ingest/lateral_spray.go:72`）。
 - 误报统计 `fpstats` 生成抑制草案交 `suppressreview` AI 审计员评审；`suppressclose` 在抑制生效后回溯结案。详见 [误报抑制](suppress.md)。
 
@@ -190,22 +190,22 @@
 
 ### 指纹与窗口
 
-- 指纹：`ruleID + "|" + partition_key + fingerprintSuffix`；爆破得手再附 `|username`；平台指令附 `|cmd:<id>`；已知自动化附 `|auto:<id>`；健康检查附 `|healthcheck`；连接器事件附 `|connector:<集成 ID>`，不与第一方告警合并计数（`server/internal/ingest/processor.go:540-574`）。
-- 并发：同一指纹用 `pg_advisory_xact_lock(hashtextextended(fingerprint,0))` 在事务内串行，集群多节点不竞争（`server/internal/ingest/processor.go:451-455`）。
-- 窗口：默认 `ALERT_DEDUP_WINDOW_MINUTES`（默认 5 分钟，`server/main.go:255`）；`xdr:internal-lateral-spray` 使用独立 `SprayWindow = 60min`（`server/internal/ingest/processor.go:465-469`、`server/internal/ingest/lateral_spray.go:31`）。
-- 命中窗口内（`e.Timestamp >= first` 且 `e.Timestamp - first < window`）且原告警所属 incident 未结案（非 `closed`/`authorized`/`false_positive`）：`alerts.count+1`、`last_ts=GREATEST(...)`，更新 `alert_dedup_state.last_ts`，并返回 `created=false`（`server/internal/ingest/processor.go:470-489`）。
-- 已结案（`closed`/`authorized`/`false_positive`）时打破去重，建新告警重新进关联与研判（`server/internal/ingest/processor.go:470-471`）。
-- 并入新证据时，若 incident 已研判且命中晚于 `triaged_at`，或首次研判进行中（`open` 且 `triage_started_at` 非空），置 `evidence_at=now()`、清 `closure_proposal`，让研判重看（`server/internal/ingest/processor.go:475-483`）。
+- 指纹：`ruleID + "|" + partition_key + fingerprintSuffix`；爆破得手再附 `|username`；平台指令附 `|cmd:<id>`；已知自动化附 `|auto:<id>`；健康检查附 `|healthcheck`；连接器事件附 `|connector:<集成 ID>`，不与第一方告警合并计数（`server/internal/ingest/processor.go:545-579`）。
+- 并发：同一指纹用 `pg_advisory_xact_lock(hashtextextended(fingerprint,0))` 在事务内串行，集群多节点不竞争（`server/internal/ingest/processor.go:456-460`）。
+- 窗口：默认 `ALERT_DEDUP_WINDOW_MINUTES`（默认 5 分钟，`server/main.go:255`）；`xdr:internal-lateral-spray` 使用独立 `SprayWindow = 60min`（`server/internal/ingest/processor.go:470-474`、`server/internal/ingest/lateral_spray.go:31`）。
+- 命中窗口内（`e.Timestamp >= first` 且 `e.Timestamp - first < window`）且原告警所属 incident 未结案（非 `closed`/`authorized`/`false_positive`）：`alerts.count+1`、`last_ts=GREATEST(...)`，更新 `alert_dedup_state.last_ts`，并返回 `created=false`（`server/internal/ingest/processor.go:475-494`）。
+- 已结案（`closed`/`authorized`/`false_positive`）时打破去重，建新告警重新进关联与研判（`server/internal/ingest/processor.go:475-476`）。
+- 并入新证据时，若 incident 已研判且命中晚于 `triaged_at`，或首次研判进行中（`open` 且 `triage_started_at` 非空），置 `evidence_at=now()`、清 `closure_proposal`，让研判重看（`server/internal/ingest/processor.go:480-488`）。
 
 ### 告警落库
 
-窗口外新建：`alerts` 字段 `id`（UUIDv7）、`ts`、`rule_id`、`severity`、`event_id`、`asset_id`、`count=1`、`last_ts=ts`、`command_id`、`automation_id`、`automation_watch`、`healthcheck`、`detail`、`integration_id`、`group_id`（后两列只有连接器与 AV 扫描集成告警非空，取自接入凭据）；随后 `INSERT INTO alert_dedup_state ... ON CONFLICT(fingerprint) DO UPDATE`（`server/internal/ingest/processor.go:501-511`、`server/ent/schema/alert.go:18-42`）。`alerts` 索引含 `incident_id`、`(asset_id, ts)`、`command_id`、`automation_id`、`(group_id, ts)`（`server/ent/schema/alert.go:53-61`）。无事件的合成告警（横向喷洒）跳过事件引用检查（`server/internal/ingest/processor.go:442-450`）。
+窗口外新建：`alerts` 字段 `id`（UUIDv7）、`ts`、`rule_id`、`severity`、`event_id`、`asset_id`、`count=1`、`last_ts=ts`、`command_id`、`automation_id`、`automation_watch`、`healthcheck`、`detail`、`integration_id`、`group_id`（后两列只有连接器与 AV 扫描集成告警非空，取自接入凭据）；随后 `INSERT INTO alert_dedup_state ... ON CONFLICT(fingerprint) DO UPDATE`（`server/internal/ingest/processor.go:506-516`、`server/ent/schema/alert.go:18-42`）。`alerts` 索引含 `incident_id`、`(asset_id, ts)`、`command_id`、`automation_id`、`(group_id, ts)`（`server/ent/schema/alert.go:53-61`）。无事件的合成告警（横向喷洒）跳过事件引用检查（`server/internal/ingest/processor.go:447-455`）。
 
 ## 合成告警源全表
 
 | 规则 ID | 级别 | 产生位置 | 触发条件 |
 |---|---|---|---|
-| `xdr:bruteforce-success` | 5 | `server/internal/ingest/auth_sequence.go:22` | 同资产同用户 10 分钟内 ≥5 次失败（`status_id=2`）后出现成功（`status_id=1`）；失败迟到时向后回看 10 分钟内的成功事件；`temporal_matches` 占位防重复；指纹附用户名（`server/internal/ingest/processor.go:559-561`） |
+| `xdr:bruteforce-success` | 5 | `server/internal/ingest/auth_sequence.go:22` | 同资产同用户 10 分钟内 ≥5 次失败（`status_id=2`）后出现成功（`status_id=1`）；失败迟到时向后回看 10 分钟内的成功事件；`temporal_matches` 占位防重复；指纹附用户名（`server/internal/ingest/processor.go:564-566`） |
 | `xdr:internal-lateral-spray` | 5 | `server/internal/ingest/lateral_spray.go:39` | 同一源主机地址 60 分钟内在 ≥3 台其他纳管主机出现登录失败或计入关联的告警（syslog 来源不计）；告警落源主机、无事件；去重窗口 60 分钟；证据保留 24 小时（`server/internal/ingest/lateral_spray.go:30-35`、`server/internal/ingest/lateral_spray.go:67-82`） |
 | `xdr:new-process` | 由 UEBA 引擎定 | `server/internal/ueba` | 学习期满资产上首次出现的可执行文件（常量见 `server/internal/sigma/engine.go:750-751`） |
 | `xdr:beacon` | 由 beacon 引擎定 | `server/internal/beacon` | 学习期满资产上新出现的规律公网外联（常量见 `server/internal/sigma/engine.go:753-754`） |
@@ -225,20 +225,20 @@
 
 - agent 给执行平台指令拉起的进程及后代打 `raw.platform_command.uid`；server 不盲信：要求 `commands` 表中确实存在该指令、发给同一资产、`kind='exec'`、创建时间不晚于事件 1 分钟、指令完成后再宽限 `Linger = 1h`（`server/internal/cmdorigin/cmdorigin.go:25-59`）。
 - 宿主机 agent 从外部看到的 LXC 进程没有标记：仅当事件带 `observed_by` 时，沿父进程最多追溯 `maxAncestors = 6` 代，确认是 `openxdr-agent` 拉起的 `sh -c <指令原文>` 且与同一时段 exec 指令逐字一致（`server/internal/cmdorigin/cmdorigin.go:32-45`、`server/internal/cmdorigin/cmdorigin.go:70-110`）。
-- 核对通过的告警写入 `alerts.command_id` 并在指纹附加 `|cmd:<id>`，与真实命中分开去重；这类告警照常留痕但不进关联与研判，也不计入横向喷洒的 `alerted`（`server/internal/ingest/processor.go:343-373`、`server/internal/ingest/processor.go:562-565`）。
+- 核对通过的告警写入 `alerts.command_id` 并在指纹附加 `|cmd:<id>`，与真实命中分开去重；这类告警照常留痕但不进关联与研判，也不计入横向喷洒的 `alerted`（`server/internal/ingest/processor.go:348-378`、`server/internal/ingest/processor.go:567-570`）。
 
 ## 已知自动化（server/internal/automation）
 
 - 登记的可信自动化来源（`TrustedSource`）按 SSH 登录归属（公钥指纹、来源 CIDR、登录用户）匹配登录会话（`server/internal/automation/automation.go:46-139`）；`Of` 返回命中的来源 ID。
-- 平台指令优先于已知自动化：只有 `from.command == nil` 且来源为 `agent` 时才判定自动化（`server/internal/ingest/processor.go:346-352`）。
+- 平台指令优先于已知自动化：只有 `from.command == nil` 且来源为 `agent` 时才判定自动化（`server/internal/ingest/processor.go:351-357`）。
 - `Watch(ruleID, rules)`：情报命中、`syntheticWatch` 列名合成规则、规则库中标为高危战术/技术的规则仍进关联与研判；低中级（severity 1–3）且仅常规低危技术的规则不算高危；查不到的规则按「拿不准就放过」算高危（`server/internal/automation/automation.go:152-215`）。`KnownCritical` 只认确知高危（`server/internal/automation/automation.go:159-164`）。
-- 告警写 `automation_id`、`automation_watch`，指纹附 `|auto:<id>`；`Counted()` 谓词用于筛选进关联与态势统计的告警（`server/internal/automation/automation.go:217-220`、`server/internal/ingest/processor.go:566-569`）。
+- 告警写 `automation_id`、`automation_watch`，指纹附 `|auto:<id>`；`Counted()` 谓词用于筛选进关联与态势统计的告警（`server/internal/automation/automation.go:217-220`、`server/internal/ingest/processor.go:571-574`）。
 - 后台 `Auto.Run` 单活循环按登录规律与告警结论自动识别、续期、停用；`MaxDays = 365` 为有效期上限（`server/internal/automation/automation.go:233-234`、`server/main.go:1106-1132`）。配置默认值见 `automation.DefaultConfig()`，取值范围由运行参数注册表校验（有效期 1–365，其余从 1 起，环境变量越界拒绝启动），`MinDays > WindowDays` 时按 `WindowDays` 算（`server/main.go:1118`）。详见 [行为基线检测](behavior.md)。
 
 ## 容器健康检查
 
-- 判定：事件体 `container.healthcheck == true` 且 `container.runtime == "docker"`（`server/internal/automation/automation.go:222-229`）；标记来自 agent 对 HEALTHCHECK 进程及后代的识别，仅对 `Source == "agent"` 的事件判定（`server/internal/ingest/processor.go:347-352`）。
-- 告警写 `healthcheck=true`，指纹附 `|healthcheck`；不进关联与研判，也不计入横向喷洒的 `alerted`，但高危例外（`hitFrom.watch`）仍进（`server/internal/ingest/processor.go:364-373`、`server/internal/ingest/processor.go:570-572`）。
+- 判定：事件体 `container.healthcheck == true` 且 `container.runtime == "docker"`（`server/internal/automation/automation.go:222-229`）；标记来自 agent 对 HEALTHCHECK 进程及后代的识别，仅对 `Source == "agent"` 的事件判定（`server/internal/ingest/processor.go:352-357`）。
+- 告警写 `healthcheck=true`，指纹附 `|healthcheck`；不进关联与研判，也不计入横向喷洒的 `alerted`，但高危例外（`hitFrom.watch`）仍进（`server/internal/ingest/processor.go:369-378`、`server/internal/ingest/processor.go:575-577`）。
 - `automation.Counted()` 把健康检查告警排除出关联统计，除非 `automation_watch=true`（`server/internal/automation/automation.go:218-220`）。
 
 ## 告警与 incident 状态机
@@ -269,7 +269,7 @@
 
 - 统一口径在 `server/internal/review/retriage.go`：`Retriage()` 谓词为 `status=triaged` 且 `evidence_at > triaged_at`；`Urgent()` 为 `status=triaged` 且 `urgent_at > triaged_at`（`server/internal/review/retriage.go:28-44`）。
 - 关联引擎对升级类证据（级别高于 incident 已有最高级别，或该 incident 首次出现的高危例外规则）记 `urgent_at`；普通新证据只记 `evidence_at`（`server/internal/correlate/engine.go:276-324`）。
-- 研判队列：`urgent` 不等冷却、排最前；普通 `Retriage` 需距上次研判满 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 30 分钟）；至少留 `retriageSlots=1` 个名额给重研判；只含连接器告警的事件另占至多 1 个名额，受 `CONNECTOR_TRIAGE_PER_HOUR` 限额（`server/internal/triage/engine.go:176-178`、`server/internal/triage/engine.go:234-292`）。详见 [AI 研判](triage.md)。
+- 研判队列：`urgent` 不等冷却、排最前；普通 `Retriage` 需距上次研判满 `AI_RETRIAGE_COOLDOWN_MINUTES`（默认 30 分钟）；至少留 `retriageSlots=1` 个名额给重研判；只含连接器告警的事件另占至多 1 个名额，受 `CONNECTOR_TRIAGE_PER_HOUR` 限额（`server/internal/triage/engine.go:178-180`、`server/internal/triage/engine.go:236-294`）。详见 [AI 研判](triage.md)。
 
 ### ManualLock 与人工接管
 
@@ -498,7 +498,7 @@
 - **整批事务**：`ProcessBatch` 任一环节出错整批回滚。连接器批处理超时或有非法数据时逐条重做，仅丢弃确认非法的行，暂时性 DB 错误原样重投（`server/internal/ingest/processor.go:107-176`、`server/internal/eventbus/bus.go:271-298`）。
 - **拿不准就拒绝**：信封字段不一致（时间/conn_tuple/class_uid）报错；Suricata/flow 资产在 ±5 分钟外不猜归属；组内 IP 对应多台资产不归属（`server/internal/ingest/suricata.go:54-66`、`server/internal/ingest/flow.go:41-48`、`server/internal/ingest/suricata.go:89-100`）。
 - **时序规则配置但无有效快照**时 `ProcessBatch` 返回错误，事件不落库（`server/internal/ingest/processor.go:121-127`）。
-- **告警窗口**：指纹粒度到规则+主机（+文件路径等后缀），同主机同规则窗口内换命令行仍合并；高危规则靠 `evidence_at` 触发重研判，而非新告警（`server/internal/ingest/processor.go:475-483`）。
+- **告警窗口**：指纹粒度到规则+主机（+文件路径等后缀），同主机同规则窗口内换命令行仍合并；高危规则靠 `evidence_at` 触发重研判，而非新告警（`server/internal/ingest/processor.go:480-488`）。
 - **无事件的合成告警**（横向喷洒）不绑定 `event_id`；受害主机 detail 只列地址不列主机名，避免跨组泄露（`server/internal/ingest/lateral_spray.go:75-87`）。
 - **单机直连**没有持久队列与跨节点重放能力；`NATS_URL` 未配时跨节点指令路由为 nil（`server/main.go:1169-1172`）。
 - **Authentik 事件**：`startAuthentik` 仅在总线为 nil 时不接入；单机直连总线非 nil，照常轮询发布（`server/main.go:1214-1217`）。

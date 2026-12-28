@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/internal/devices"
 )
 
 // ExposedService 一个对外监听的服务：在哪台资产、哪个区域、暴露到什么程度、谁连过
@@ -41,6 +42,8 @@ type SurfacePeer struct {
 	Label string `json:"label"`
 	Kind  string `json:"kind"` // asset / discovered / managed / internet
 	Zone  Zone   `json:"zone"`
+	// 未纳管地址背后的设备
+	Device *devices.Device `json:"device,omitempty"`
 }
 
 // SurfacePath 一条观测到的访问路径：访问方 → 某台资产的某个服务
@@ -54,13 +57,16 @@ type SurfacePath struct {
 // Blind 盲区：与本组资产有往来、却没有纳管的内网地址。
 // Ports 是它被本组连过的端口，Accessed 是它访问过的本组服务
 type Blind struct {
-	IP       string    `json:"ip"`
-	Zone     Zone      `json:"zone"`
-	Ports    []string  `json:"ports"`
-	Accessed []string  `json:"accessed"`
-	SeenBy   []string  `json:"seenBy"`
-	Count    int64     `json:"count"`
-	LastSeen time.Time `json:"lastSeen"`
+	IP       string          `json:"ip"`
+	Zone     Zone            `json:"zone"`
+	Ports    []string        `json:"ports"`
+	Accessed []string        `json:"accessed"`
+	SeenBy   []string        `json:"seenBy"`
+	Count    int64           `json:"count"`
+	LastSeen time.Time       `json:"lastSeen"`
+	Device   *devices.Device `json:"device,omitempty"`
+	// Confirmed 确实有一台设备；false 多半是扫描扫过的空地址或容器地址，不计入 Summary.Blind
+	Confirmed bool `json:"confirmed"`
 }
 
 type Surface struct {
@@ -70,6 +76,8 @@ type Surface struct {
 		Internal int `json:"internal"`
 		High     int `json:"high"`
 		Blind    int `json:"blind"`
+		// 多半不是一台设备：扫描扫过的空地址，或主机容器网段里的地址
+		Unconfirmed int `json:"unconfirmed"`
 		// 还没上报监听端口的资产（旧版 agent 或刚接入），攻击面对它们是空的
 		NoInventory []string `json:"noInventory"`
 	} `json:"summary"`
@@ -110,12 +118,11 @@ func (g *Group) Surface() Surface {
 	labels := map[service]map[string]bool{}
 	public := map[service]bool{}
 	blind := map[string]*Blind{}
-	// unmanaged 未纳管的内网地址：公网、别组资产都不算盲区
-	unmanaged := func(ep endpoint) bool { return ep.asset == nil && ep.id != "internet" && !ep.managed }
 	touch := func(ep, peer endpoint, l *ent.AssetLink) *Blind {
 		b := blind[ep.ip.String()]
 		if b == nil {
-			b = &Blind{IP: ep.ip.String(), Zone: Classify([]netip.Addr{ep.ip}, nil, nil, g.Zones), Ports: []string{}, Accessed: []string{}}
+			b = &Blind{IP: ep.ip.String(), Zone: Classify([]netip.Addr{ep.ip}, nil, nil, g.Zones), Ports: []string{}, Accessed: []string{},
+				Device: g.device(ep.ip), Confirmed: g.real(ep.ip)}
 			blind[b.IP] = b
 		}
 		if !slices.Contains(b.SeenBy, peer.asset.Hostname) {
@@ -150,13 +157,13 @@ func (g *Group) Surface() Surface {
 			}
 			labels[k][label(src)] = true
 			public[k] = public[k] || src.id == "internet"
-			if unmanaged(src) {
+			if g.unmanaged(src) {
 				b := touch(src, dst, l)
 				b.Accessed = add(b.Accessed, dst.asset.Hostname+":"+strconv.Itoa(l.DstPort))
 			}
 			continue
 		}
-		if src.asset != nil && unmanaged(dst) {
+		if src.asset != nil && g.unmanaged(dst) {
 			b := touch(dst, src, l)
 			b.Ports = add(b.Ports, port)
 		}
@@ -261,7 +268,7 @@ func (g *Group) Surface() Surface {
 		case ep.managed:
 			p.Kind, p.Zone = "managed", Classify([]netip.Addr{ep.ip}, nil, nil, g.Zones)
 		default:
-			p.Kind, p.Zone = "discovered", Classify([]netip.Addr{ep.ip}, nil, nil, g.Zones)
+			p.Kind, p.Zone, p.Device = "discovered", Classify([]netip.Addr{ep.ip}, nil, nil, g.Zones), g.device(ep.ip)
 		}
 		s.Peers = append(s.Peers, p)
 	}
@@ -273,13 +280,17 @@ func (g *Group) Surface() Surface {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Hostname, b.Hostname), cmp.Compare(a.Port, b.Port))
 	})
 	for _, b := range blind {
+		if b.Confirmed {
+			s.Summary.Blind++
+		} else {
+			s.Summary.Unconfirmed++
+		}
 		slices.Sort(b.Ports)
 		slices.Sort(b.Accessed)
 		slices.Sort(b.SeenBy)
 		s.Blind = append(s.Blind, *b)
 	}
 	slices.SortFunc(s.Blind, func(a, b Blind) int { return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.IP, b.IP)) })
-	s.Summary.Blind = len(s.Blind)
 	return s
 }
 

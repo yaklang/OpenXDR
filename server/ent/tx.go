@@ -112,6 +112,8 @@ type Tx struct {
 	Intent *IntentClient
 	// Memory is the client for interacting with the Memory builders.
 	Memory *MemoryClient
+	// Neighbor is the client for interacting with the Neighbor builders.
+	Neighbor *NeighborClient
 	// ProcessBaseline is the client for interacting with the ProcessBaseline builders.
 	ProcessBaseline *ProcessBaselineClient
 	// Question is the client for interacting with the Question builders.
@@ -336,6 +338,7 @@ func (tx *Tx) init() {
 	tx.IntelConfirmation = NewIntelConfirmationClient(tx.config)
 	tx.Intent = NewIntentClient(tx.config)
 	tx.Memory = NewMemoryClient(tx.config)
+	tx.Neighbor = NewNeighborClient(tx.config)
 	tx.ProcessBaseline = NewProcessBaselineClient(tx.config)
 	tx.Question = NewQuestionClient(tx.config)
 	tx.Report = NewReportClient(tx.config)

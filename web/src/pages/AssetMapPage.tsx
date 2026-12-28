@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router'
 import { fetchAssetMap, type AssetMap, type MapNode } from '../api'
 import { useSession } from '../app/session'
 import { useTheme } from '../app/theme'
+import { DeviceInfo } from '../components/DeviceInfo'
 import { Ago } from '../components/Ago'
 import { AssetGraph, classifyMapEdge, type Selection } from '../components/AssetGraph'
 import { AssetProfileView, CritTag, ZoneTag, useZoneColor } from '../components/AssetProfile'
@@ -237,6 +238,12 @@ function NodeDetail({ node, graph, canEdit, isGroupAdmin }: { node: MapNode; gra
       <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
         {t(node.kind === 'internet' ? 'nodeInternetHint' : node.kind === 'managed' ? 'nodeOtherGroupHint' : 'nodeUnmanagedHint')}
       </Typography.Paragraph>
+      {node.device && (
+        <div>
+          <Typography.Text strong>{t('thDevice')}</Typography.Text>
+          <div style={{ marginTop: 8 }}><DeviceInfo device={node.device} /></div>
+        </div>
+      )}
       {node.ports?.length ? (
         <div>
           <Typography.Text strong>{t('portsSeen')}</Typography.Text>

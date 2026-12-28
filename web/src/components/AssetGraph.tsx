@@ -1,3 +1,4 @@
+import { deviceText } from './DeviceInfo'
 import { CompressOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons'
 import { Button, Space, Tooltip, theme } from 'antd'
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationNodeDatum } from 'd3-force'
@@ -651,6 +652,7 @@ export function AssetGraph({
     (!q ||
       n.label.toLowerCase().includes(q) ||
       (n.role ?? '').toLowerCase().includes(q) ||
+      (n.device?.name ?? '').toLowerCase().includes(q) ||
       deviceLabel(kind, locale).toLowerCase().includes(q))
 
   const onPointerDown = (e: PointerEvent) => {
@@ -883,6 +885,8 @@ export function AssetGraph({
                 node.role ||
                 (node.kind === 'asset' || node.kind === 'managed'
                   ? deviceLabel(deviceKind, locale)
+                  : node.device?.name
+                  ? node.device.name
                   : node.ports?.length
                     ? clipText(node.ports.slice(0, 2).join(' '), 20)
                     : '')
@@ -1032,6 +1036,7 @@ export function AssetGraph({
                     {[
                       node.kind === 'internet' ? t('mapLegendInternet') : node.label,
                       `${deviceLabel(deviceKind, locale)}${node.role && node.role !== deviceLabel(deviceKind, locale) ? ` · ${node.role}` : ''}`,
+                      node.device ? deviceText(node.device, t) : null,
                       node.kind !== 'internet' ? zoneName(node.zone, t) : null,
                       node.ports?.join(' '),
                     ]

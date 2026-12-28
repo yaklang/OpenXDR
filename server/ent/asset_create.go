@@ -374,6 +374,12 @@ func (_c *AssetCreate) SetContainers(v json.RawMessage) *AssetCreate {
 	return _c
 }
 
+// SetNetwork sets the "network" field.
+func (_c *AssetCreate) SetNetwork(v json.RawMessage) *AssetCreate {
+	_c.mutation.SetNetwork(v)
+	return _c
+}
+
 // SetSoftware sets the "software" field.
 func (_c *AssetCreate) SetSoftware(v json.RawMessage) *AssetCreate {
 	_c.mutation.SetSoftware(v)
@@ -888,6 +894,10 @@ func (_c *AssetCreate) createSpec() (*Asset, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Containers(); ok {
 		_spec.SetField(asset.FieldContainers, field.TypeJSON, value)
 		_node.Containers = value
+	}
+	if value, ok := _c.mutation.Network(); ok {
+		_spec.SetField(asset.FieldNetwork, field.TypeJSON, value)
+		_node.Network = value
 	}
 	if value, ok := _c.mutation.Software(); ok {
 		_spec.SetField(asset.FieldSoftware, field.TypeJSON, value)
