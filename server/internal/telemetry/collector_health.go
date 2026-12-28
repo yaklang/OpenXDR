@@ -17,7 +17,7 @@ FROM assets a, jsonb_each(a.collector_health->'capabilities') c
 WHERE a.agent_id IS NOT NULL AND a.silent_since IS NULL
   AND jsonb_typeof(a.collector_health->'capabilities') = 'object'
   AND (a.collector_health->>'receivedAt')::timestamptz > now() - interval '5 minutes'
-  AND c.value->>'state' IN ('degraded', 'unavailable')
+  AND c.key <> 'netblock' AND c.value->>'state' IN ('degraded', 'unavailable')
 GROUP BY 1, 2, 3`
 
 // collectorHealth 采集降级的主机数，抓取时现查：健康巡视只在 leader 上跑，指标若由巡视设置，

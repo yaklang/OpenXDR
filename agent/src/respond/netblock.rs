@@ -15,7 +15,7 @@ const MIN_PREFIX_V6: u8 = 48;
 /// 域名解析出的地址上限，防止通配解析把整片地址都封了
 const MAX_RESOLVED: usize = 32;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Net {
     pub addr: IpAddr,
     pub prefix: u8,
@@ -243,7 +243,21 @@ fn server_addrs() -> Vec<IpAddr> {
         .unwrap_or_default()
 }
 
+#[cfg(target_os = "linux")]
+mod lease;
+
+pub fn lease_available() -> bool {
+    #[cfg(target_os = "linux")]
+    return lease::available();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
 pub fn block(cmd: &Command) -> Outcome {
+    #[cfg(not(target_os = "linux"))]
+    if cmd.lease_expires_unix != 0 {
+        return Outcome::unsupported("本平台不支持网络封锁本地到期");
+    }
     let (target, nets) = match parse_target(&cmd.target) {
         Ok(v) => v,
         Err(e) => return Outcome::failed(e),
@@ -252,11 +266,13 @@ pub fn block(cmd: &Command) -> Outcome {
         return Outcome::failed(format!("拒绝执行：{e}"));
     }
     let list = nets.iter().map(Net::render).collect::<Vec<_>>().join(", ");
-    match platform::add(&target, &nets) {
-        Ok(()) => Outcome::ok(format!(
-            "已封锁 {target}（{list}）的进出通信{}",
-            platform::save()
-        )),
+    #[cfg(target_os = "linux")]
+    let result = lease::block(&target, &nets, cmd.lease_expires_unix);
+    #[cfg(not(target_os = "linux"))]
+    let result = platform::add(&target, &nets).map(|_| String::new());
+    match result {
+        Ok(note) => Outcome::ok(format!("已封锁 {target}（{list}）的进出通信{note}")),
+        Err(e) if e.starts_with("already_blocked:") => Outcome::failed(e),
         Err(e) => Outcome::failed(format!("封锁失败：{e}")),
     }
 }
@@ -267,21 +283,21 @@ pub fn unblock(cmd: &Command) -> Outcome {
         Ok(t) => t,
         Err(_) => return Outcome::failed("解除目标必须是当初封锁时的 IP、网段或域名"),
     };
-    match platform::remove(&target) {
+    #[cfg(target_os = "linux")]
+    let result = lease::unblock(&target);
+    #[cfg(not(target_os = "linux"))]
+    let result = platform::remove(&target);
+    match result {
         Ok(0) => Outcome::ok(format!("{target} 当前未被封锁")),
-        Ok(n) => Outcome::ok(format!(
-            "已解除 {target} 的封锁（{n} 条规则）{}",
-            platform::save()
-        )),
+        Ok(n) => Outcome::ok(format!("已解除 {target} 的封锁（{n} 条规则）")),
         Err(e) => Outcome::failed(format!("解除封锁失败：{e}")),
     }
 }
 
 /// 开机后恢复封锁：内核规则重启即丢，平台却还当它在生效。agent 启动时调用一次
 pub fn restore() {
-    if let Some(msg) = platform::restore() {
-        eprintln!("{msg}");
-    }
+    #[cfg(target_os = "linux")]
+    lease::start();
 }
 
 #[cfg(target_os = "linux")]
@@ -293,64 +309,13 @@ mod platform {
 
     const TABLE: &str = "openxdr_block";
     /// nftables 内核集合元素 comment 最大长度（字节）
-    const MAX_NFT_COMMENT: usize = 128;
+    pub(super) const MAX_NFT_COMMENT: usize = 128;
 
     /// 集合中的一条规范化元素：网段 + 关联到它的所有 `(规范目标, 原始网段)` 归属
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Entry {
         pub net: Net,
         pub owners: Vec<(String, Net)>,
-    }
-
-    /// 封锁表的落盘副本：nft 的文本格式能原样恢复，元素注释（原始目标）也在里面
-    fn saved() -> std::path::PathBuf {
-        crate::enroll::default_env_file().with_file_name("netblock.nft")
-    }
-
-    /// 每次封锁、解除后把整张表存下来。存不下不影响这次处置，但要在结果里说明重启后不会保留
-    pub fn save() -> String {
-        let write = || -> Result<(), String> {
-            let table = nft(&["list", "table", "inet", TABLE], None)?;
-            let path = saved();
-            let tmp = path.with_extension("nft.tmp");
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                let mut f = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .mode(0o600)
-                    .open(&tmp)
-                    .map_err(|e| e.to_string())?;
-                f.write_all(table.as_bytes()).map_err(|e| e.to_string())?;
-                f.sync_all().map_err(|e| e.to_string())?;
-            }
-            std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
-        };
-        match write() {
-            Ok(()) => String::new(),
-            Err(e) => format!("；规则未能落盘（{e}），主机重启后不会保留"),
-        }
-    }
-
-    /// 内核里没有封锁表、落盘副本在：原样载入。表已存在（agent 重启而主机没重启）不动它
-    pub fn restore() -> Option<String> {
-        let path = saved();
-        if !path.exists() || nft(&["list", "table", "inet", TABLE], None).is_ok() {
-            return None;
-        }
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) => return Some(format!("读不到封锁副本 {}：{e}", path.display())),
-        };
-        Some(match nft(&["-f", "-"], Some(&text)) {
-            Ok(_) => {
-                // 老副本可能缺少 forward 链，顺手补齐
-                let _ = ensure();
-                format!("已从 {} 恢复开机前的网络封锁", path.display())
-            }
-            Err(e) => format!("恢复网络封锁失败：{e}"),
-        })
     }
 
     /// 仅用于初始化新表（含 input / output / forward 三条链）
@@ -394,27 +359,35 @@ mod platform {
         nft(&["-f", "-"], Some(&init_table_script())).map(|_| ())
     }
 
-    pub fn add(target: &str, nets: &[Net]) -> Result<(), String> {
+    /// 升级前的表只有 nft 注释记录归属。读取失败时不能把永久封锁误认成空表。
+    pub(super) fn import(legacy: Option<&str>) -> Result<Vec<Entry>, String> {
+        let tables = nft(&["list", "tables"], None)?;
+        let name = format!("table inet {TABLE}");
+        if !tables.lines().any(|l| l.trim() == name) {
+            let Some(text) = legacy else {
+                return Ok(Vec::new());
+            };
+            nft(&["-f", "-"], Some(text))?;
+        }
         ensure()?;
-        let mut script = String::new();
-        for (set, is_v4) in [("b4", true), ("b6", false)] {
-            let subset: Vec<Net> = nets
-                .iter()
-                .filter(|n| n.addr.is_ipv4() == is_v4)
-                .cloned()
-                .collect();
-            if subset.is_empty() {
-                continue;
-            }
-            let existing = nft(&["-j", "list", "set", "inet", TABLE, set], None)
-                .map(|j| parse_entries(&j))
-                .unwrap_or_default();
-            script.push_str(&plan_add(set, &existing, target, &subset)?);
+        let mut entries = Vec::new();
+        for set in ["b4", "b6"] {
+            let json = nft(&["-j", "list", "set", "inet", TABLE, set], None)?;
+            let parsed = parse_entries(&json)?;
+            entries.extend(parsed);
         }
-        if script.is_empty() {
-            return Ok(());
-        }
+        Ok(entries)
+    }
+
+    /// 两个集合在同一笔 nft 事务内切换，读者看不到空表或过期的中间态。
+    pub(super) fn install(elements: &str) -> Result<(), String> {
+        ensure()?;
+        let script = format!("flush set inet {TABLE} b4\nflush set inet {TABLE} b6\n{elements}");
         nft(&["-f", "-"], Some(&script)).map(|_| ())
+    }
+
+    pub(super) fn available() -> bool {
+        nft(&["-j", "list", "tables"], None).is_ok()
     }
 
     /// 把一组 `(target, net)` 归并为互不重叠的最小覆盖集合元素（宽网段优先吸收窄网段与同 IP 多目标）
@@ -459,7 +432,7 @@ mod platform {
         items.sort();
         items.dedup();
         // 超出内核上限时整项丢掉放不下的归属，只按项截断，decode_comment 照样能逐项解析。
-        // 丢掉的目标封锁照样生效（元素还在），只是解除它时认不出、要等其余目标都解除
+        // 完整归属以落盘副本为准，解封与到期不依赖这里截断后的注释。
         let mut comment = String::new();
         for item in &items {
             let sep = usize::from(!comment.is_empty());
@@ -505,108 +478,31 @@ mod platform {
         out
     }
 
-    /// 按前后元素集差异生成单事务 nft 增量脚本（先 delete 变动旧项，再 add 变动新项）
-    fn diff_script(set: &str, old: &[Entry], new: &[Entry]) -> Result<String, String> {
-        let encode_all = |list: &[Entry]| -> Result<Vec<(Net, String)>, String> {
-            list.iter()
-                .map(|e| Ok((e.net.clone(), encode_comment(&e.net, &e.owners)?)))
-                .collect()
-        };
-        let old_enc = encode_all(old)?;
-        let new_enc = encode_all(new)?;
-
+    pub(super) fn render(owners: Vec<(String, Net)>) -> Result<String, String> {
         let mut script = String::new();
-        for (net, comment) in &old_enc {
-            if !new_enc.iter().any(|(n, c)| n == net && c == comment) {
-                script.push_str(&format!(
-                    "delete element inet {TABLE} {set} {{ {} }}\n",
-                    net.render()
-                ));
-            }
-        }
-        for (net, comment) in &new_enc {
-            if !old_enc.iter().any(|(n, c)| n == net && c == comment) {
-                script.push_str(&format!(
-                    "add element inet {TABLE} {set} {{ {} comment \"{comment}\" }}\n",
-                    net.render()
-                ));
-            }
+        for entry in reconcile(owners) {
+            let set = if entry.net.addr.is_ipv4() { "b4" } else { "b6" };
+            let comment = encode_comment(&entry.net, &entry.owners)?;
+            script.push_str(&format!(
+                "add element inet {TABLE} {set} {{ {} comment \"{comment}\" }}\n",
+                entry.net.render()
+            ));
         }
         Ok(script)
     }
 
-    /// 计算新增封锁目标后的单事务 nft 脚本，自动合并同 IP 多目标与重叠 CIDR，避免 interval 冲突或注释覆盖
-    pub fn plan_add(
-        set: &str,
-        existing: &[Entry],
-        target: &str,
-        nets: &[Net],
-    ) -> Result<String, String> {
-        let mut owners: Vec<(String, Net)> = existing
-            .iter()
-            .flat_map(|e| e.owners.iter().cloned())
-            .collect();
-        for n in nets {
-            owners.push((target.to_string(), n.clone()));
-        }
-        let next = reconcile(owners);
-        diff_script(set, existing, &next)
-    }
-
-    /// 计算解除封锁目标后的单事务 nft 脚本及受影响的引用条数；仍有其他目标引用时不误解封
-    pub fn plan_remove(
-        set: &str,
-        existing: &[Entry],
-        target: &str,
-    ) -> Result<(String, usize), String> {
-        let mut removed = 0usize;
-        let mut kept: Vec<(String, Net)> = Vec::new();
-        for e in existing {
-            for (t, n) in &e.owners {
-                if t == target {
-                    removed += 1;
-                } else {
-                    kept.push((t.clone(), n.clone()));
-                }
-            }
-        }
-        if removed == 0 {
-            return Ok((String::new(), 0));
-        }
-        let next = reconcile(kept);
-        let script = diff_script(set, existing, &next)?;
-        Ok((script, removed))
-    }
-
-    pub fn remove(target: &str) -> Result<usize, String> {
-        let mut script = String::new();
-        let mut total_removed = 0usize;
-        for set in ["b4", "b6"] {
-            let Ok(json) = nft(&["-j", "list", "set", "inet", TABLE, set], None) else {
-                continue; // 表或集合不存在：本来就没封锁
-            };
-            let existing = parse_entries(&json);
-            let (part, n) = plan_remove(set, &existing, target)?;
-            script.push_str(&part);
-            total_removed += n;
-        }
-        if total_removed == 0 {
-            return Ok(0);
-        }
-        if !script.is_empty() {
-            nft(&["-f", "-"], Some(&script))?;
-        }
-        Ok(total_removed)
-    }
-
     /// 从 nft -j 的集合列表解析全部元素及其归属目标
-    pub fn parse_entries(json: &str) -> Vec<Entry> {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
-            return Vec::new();
-        };
+    pub fn parse_entries(json: &str) -> Result<Vec<Entry>, String> {
+        let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let set = v["nftables"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|item| item.get("set"))
+            .ok_or("无法读取 nft 封锁集合")?;
         let mut out = Vec::new();
-        for item in v["nftables"].as_array().into_iter().flatten() {
-            for e in item["set"]["elem"].as_array().into_iter().flatten() {
+        if let Some(elements) = set.get("elem") {
+            for e in elements.as_array().ok_or("无法识别 nft 封锁集合")? {
                 let elem = &e["elem"];
                 let val = &elem["val"];
                 let net = match (val.as_str(), val["prefix"]["addr"].as_str()) {
@@ -622,17 +518,19 @@ mod platform {
                     ),
                     _ => None,
                 };
-                let Some(net) = net else {
-                    continue;
-                };
-                let owners = elem["comment"]
-                    .as_str()
-                    .map(|c| decode_comment(&net, c))
-                    .unwrap_or_default();
+                let net = net.ok_or("无法识别 nft 封锁地址")?;
+                let owners = decode_comment(&net, elem["comment"].as_str().ok_or("封锁缺少归属")?);
+                if owners.is_empty()
+                    || owners
+                        .iter()
+                        .any(|(t, _)| super::normalize_target_str(t).is_err())
+                {
+                    return Err("无法识别 nft 封锁归属".into());
+                }
                 out.push(Entry { net, owners });
             }
         }
-        out
+        Ok(out)
     }
 
     /// 元素带注释记原始目标：保留给单测及格式化展示
@@ -654,6 +552,7 @@ mod platform {
     pub fn matching(json: &str, target: &str) -> Vec<Net> {
         let norm = super::normalize_target_str(target).unwrap_or_else(|_| target.to_string());
         parse_entries(json)
+            .unwrap()
             .into_iter()
             .filter(|e| e.owners.iter().any(|(t, _)| t == &norm))
             .map(|e| e.net)
@@ -692,14 +591,6 @@ mod platform {
 mod platform {
     use super::Net;
 
-    /// Windows 防火墙规则本身就持久，重启后仍在
-    pub fn save() -> String {
-        String::new()
-    }
-
-    pub fn restore() -> Option<String> {
-        None
-    }
     use crate::respond::powershell;
 
     const GROUP: &str = "OpenXDR Block";
@@ -751,12 +642,6 @@ mod platform {
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 mod platform {
     use super::Net;
-    pub fn save() -> String {
-        String::new()
-    }
-    pub fn restore() -> Option<String> {
-        None
-    }
     pub fn add(_: &str, _: &[Net]) -> Result<(), String> {
         Err("本平台不支持网络封锁".into())
     }
@@ -893,11 +778,12 @@ mod tests {
         );
 
         // 再加一个解析到同一 IP 的域名：封锁照样成功
-        let script = platform::plan_add(
-            "b4",
-            &entries,
-            "cdn-99.example.com",
-            std::slice::from_ref(&ip),
+        let script = platform::render(
+            entries
+                .into_iter()
+                .flat_map(|e| e.owners)
+                .chain([("cdn-99.example.com".to_string(), ip)])
+                .collect(),
         );
         assert!(script.is_ok(), "{script:?}");
     }
@@ -921,74 +807,26 @@ mod tests {
         let ip_net = parse_target("1.2.3.4").unwrap().1[0].clone();
         let cidr_net = parse_target("1.2.3.0/24").unwrap().1[0].clone();
 
-        // 1) a.example.com 与 b.example.com 指向同一 IP
-        let s1 =
-            platform::plan_add("b4", &[], "a.example.com", std::slice::from_ref(&ip_net)).unwrap();
-        assert_eq!(
-            s1,
-            "add element inet openxdr_block b4 { 1.2.3.4/32 comment \"a.example.com\" }\n"
-        );
-        let after_a = platform::reconcile(vec![("a.example.com".into(), ip_net.clone())]);
-
-        let s2 = platform::plan_add(
-            "b4",
-            &after_a,
-            "b.example.com",
-            std::slice::from_ref(&ip_net),
-        )
-        .unwrap();
-        assert!(s2.contains("delete element inet openxdr_block b4 { 1.2.3.4/32 }\n"));
-        assert!(s2.contains(
-            "add element inet openxdr_block b4 { 1.2.3.4/32 comment \"a.example.com,b.example.com\" }\n"
-        ));
-        let after_ab = platform::reconcile(vec![
-            ("a.example.com".into(), ip_net.clone()),
-            ("b.example.com".into(), ip_net.clone()),
-        ]);
-
-        // 解封 a.example.com：b.example.com 仍引用该 IP，保留封锁并更新注释
-        let (rem_a, n_a) = platform::plan_remove("b4", &after_ab, "a.example.com").unwrap();
-        assert_eq!(n_a, 1);
-        assert!(rem_a.contains("delete element inet openxdr_block b4 { 1.2.3.4/32 }\n"));
-        assert!(rem_a.contains(
-            "add element inet openxdr_block b4 { 1.2.3.4/32 comment \"b.example.com\" }\n"
-        ));
-
-        // 2) 重叠 CIDR：已有 1.2.3.4/32，再封 1.2.3.0/24，合并为超网并保留原目标记录
-        let s_overlap = platform::plan_add(
-            "b4",
-            &after_a,
-            "1.2.3.0/24",
-            std::slice::from_ref(&cidr_net),
-        )
-        .unwrap();
-        assert!(s_overlap.contains("delete element inet openxdr_block b4 { 1.2.3.4/32 }\n"));
-        assert!(s_overlap.contains(
-            "add element inet openxdr_block b4 { 1.2.3.0/24 comment \"1.2.3.0/24,a.example.com=1.2.3.4/32\" }\n"
-        ));
+        let a = ("a.example.com".to_string(), ip_net.clone());
+        let b = ("b.example.com".to_string(), ip_net.clone());
+        let cidr = ("1.2.3.0/24".to_string(), cidr_net.clone());
+        let script = platform::render(vec![a.clone(), b]).unwrap();
+        assert!(script.contains("1.2.3.4/32 comment \"a.example.com,b.example.com\""));
+        let script = platform::render(vec![a.clone(), cidr]).unwrap();
+        assert!(script.contains("1.2.3.0/24 comment \"1.2.3.0/24,a.example.com=1.2.3.4/32\""));
 
         // 从 nft -j 解析合并后的元素，再解封 1.2.3.0/24：应精准恢复 a.example.com 的 1.2.3.4/32
         let json = r#"{"nftables":[{"set":{"name":"b4","elem":[
             {"elem":{"val":{"prefix":{"addr":"1.2.3.0","len":24}},"comment":"1.2.3.0/24,a.example.com=1.2.3.4/32"}}
         ]}}]}"#;
-        let parsed = platform::parse_entries(json);
-        let (rem_cidr, n_cidr) = platform::plan_remove("b4", &parsed, "1.2.3.0/24").unwrap();
-        assert_eq!(n_cidr, 1);
-        assert!(rem_cidr.contains("delete element inet openxdr_block b4 { 1.2.3.0/24 }\n"));
-        assert!(rem_cidr.contains(
-            "add element inet openxdr_block b4 { 1.2.3.4/32 comment \"a.example.com\" }\n"
-        ));
+        let parsed = platform::parse_entries(json).unwrap();
+        assert!(parsed[0].owners.contains(&a));
 
         // 兼容旧的非规范 IPv6 comment 也能被规范目标匹配解封
         let v6_json = r#"{"nftables":[{"set":{"name":"b6","elem":[
             {"elem":{"val":"2001:db8::1","comment":"2001:0db8::1"}}
         ]}}]}"#;
-        let v6_entries = platform::parse_entries(v6_json);
-        let (rem_v6, n_v6) = platform::plan_remove("b6", &v6_entries, "2001:db8::1").unwrap();
-        assert_eq!(n_v6, 1);
-        assert_eq!(
-            rem_v6,
-            "delete element inet openxdr_block b6 { 2001:db8::1/128 }\n"
-        );
+        assert_eq!(platform::matching(v6_json, "2001:db8::1").len(), 1);
+        assert!(platform::parse_entries("{}").is_err());
     }
 }

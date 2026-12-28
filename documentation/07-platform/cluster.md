@@ -215,7 +215,7 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 其它错误照原样处理：
 
 - 事件发布超时等「可能已写入」的错误不重试，直接返回给来源端；即便误判，`Nats-Msg-Id` 去重窗口与事件稳定 ID 主键也保证重发不产生重复事件（`server/internal/eventbus/bus.go:316`、`server/internal/eventbus/bus.go:397-398`）。
-- 指令投递超时、连接中断等可能已下发的失败不重试；`Hub` 按 `deliveryConfirmedFailed` 判断：离线或远端明确拒收记 `failed`，其余记 `unknown` 并禁止自动重试（`server/internal/response/router.go:143-147`、`server/internal/response/hub.go:261-275`）。
+- 指令投递超时、连接中断等可能已下发的失败不重试；`Hub` 按 `deliveryConfirmedFailed` 判断：离线或远端明确拒收记 `failed`，其余记 `unknown` 并禁止自动重试（`server/internal/response/router.go:143-147`、`server/internal/response/hub.go:270-284`）。
 - 重试超限后返回最后一次错误，判定口径与重试前相同（`server/internal/natsretry/retry.go:20`）。
 - 事件发布瞬断的集成测试见 `server/internal/eventbus/bus_integration_test.go:41`；时序/退避测试见 `server/internal/natsretry/timing_test.go:12`。
 
@@ -226,8 +226,8 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 - agent 在某个 server 建立 gRPC 指令流时，`Attach` 注册队列订阅 `openxdr.commands.<agentID>`（队列组 `agent-<agentID>`）与在线探测订阅 `openxdr.presence.<agentID>`（队列组 `presence-<agentID>`），并广播 `openxdr.evict.<agentID>` 让同 agent 在其他节点的残留订阅退订、关闭旧通道（`server/internal/response/router.go:48-97`）。
 - 投递 `Deliver` 用 NATS request/reply 发到 `openxdr.commands.<agentID>`；单次请求超时 10 秒（`natsRequestTimeout`），注册后 flush 超时 5 秒（`natsFlushTimeout`）（`server/internal/response/router.go:39-44`、`server/internal/response/router.go:106-132`）。
 - 远端订阅者收到后调用本地 `deliver`：成功回 `ok`；失败回错误文本；无法解码回 `invalid`（`server/internal/response/router.go:52-63`）。
-- 单机直连（`Hub.Router == nil`）且本地未找到 agent 通道时，指令记 `failed`「agent 未连接指令通道」（`server/internal/response/hub.go:258-260`）。
-- 跨节点投递成功后 `Hub.mark` 只把 `pending` 改为 `sent`，防止快速回执先到后又被改回 `sent`（`server/internal/response/hub.go:409-420`）；写入通道失败记 `unknown` 交人核实，不重放（`server/internal/response/hub.go:455-459`）。`ErrDeliveryUnknown` 语义：已尝试投递，调用方不能当未执行而重试（`server/internal/response/hub.go:33-34`）。
+- 单机直连（`Hub.Router == nil`）且本地未找到 agent 通道时，指令记 `failed`「agent 未连接指令通道」（`server/internal/response/hub.go:267-269`）。
+- 跨节点投递成功后 `Hub.mark` 只把 `pending` 改为 `sent`，防止快速回执先到后又被改回 `sent`（`server/internal/response/hub.go:436-447`）；写入通道失败记 `unknown` 交人核实，不重放（`server/internal/response/hub.go:482-486`）。`ErrDeliveryUnknown` 语义：已尝试投递，调用方不能当未执行而重试（`server/internal/response/hub.go:33-34`）。
 
 ### 4.3 跨节点 AI 会话路由
 

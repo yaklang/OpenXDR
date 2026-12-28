@@ -51,7 +51,7 @@ type problem struct{ key, text string }
 func healthProblems(h healthSnapshot, dropping bool, dropped int64) []problem {
 	var out []problem
 	for name, c := range h.Capabilities {
-		if c.State != "degraded" && c.State != "unavailable" {
+		if name == "netblock" || (c.State != "degraded" && c.State != "unavailable") {
 			continue
 		}
 		label := capabilityNames[name]

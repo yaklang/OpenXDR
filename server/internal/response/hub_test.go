@@ -437,3 +437,30 @@ func TestHubConcurrentAttachOnlineDetachRace(t *testing.T) {
 		t.Fatalf("并发压测后存在路由订阅泄漏: active=%d", got)
 	}
 }
+
+func TestNetworkLeaseValidation(t *testing.T) {
+	now := time.Unix(1700000000, 123)
+	for _, tc := range []struct {
+		kind   string
+		offset time.Duration
+		valid  bool
+	}{
+		{"block_network", -time.Second, false},
+		{"block_network", time.Millisecond, false}, // 下发精度为秒
+		{"block_network", time.Second, true},
+		{"block_network", 7 * 24 * time.Hour, true},
+		{"block_network", 7*24*time.Hour + time.Nanosecond, false},
+		{"unblock_network", time.Hour, false},
+		{"exec", time.Hour, false},
+	} {
+		until := now.Add(tc.offset)
+		req := Request{Kind: tc.kind, LeaseUntil: &until}
+		if err := req.validateLease(now); (err == nil) != tc.valid {
+			t.Errorf("%s %s: %v", tc.kind, tc.offset, err)
+		}
+	}
+	permanent := Request{Kind: "block_network"}
+	if permanent.validateLease(now) != nil || permanent.toProto(uuid.New()).LeaseExpiresUnix != 0 {
+		t.Fatal("未指定时间的封锁应保持永久")
+	}
+}

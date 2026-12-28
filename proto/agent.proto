@@ -56,6 +56,8 @@ message Command {
   // 签名覆盖的是这串原始字节，不依赖两端对 protobuf 的重新编码一致
   bytes envelope = 10;
   bytes signature = 11;
+  // 仅 BLOCK_NETWORK 使用：agent 本地解除的 Unix 秒，0 表示不自动解除
+  int64 lease_expires_unix = 12;
 }
 
 // 签名信封的内容：绑定目标 agent 与有效期，抓到的指令换不了主机、也不能无限期重放

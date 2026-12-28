@@ -271,6 +271,17 @@ impl Health {
         out
     }
     fn json(&self) -> String {
+        // 响应能力仅随快照上报，不参与采集通道的活性或降级判定。
+        let mut capabilities = self.capabilities();
+        let active = crate::respond::netblock::lease_available();
+        capabilities.insert(
+            "netblock".into(),
+            Capability {
+                path: if active { "nft-lease" } else { "" }.into(),
+                state: if active { "active" } else { "unavailable" }.into(),
+                ..Default::default()
+            },
+        );
         let snapshot = Snapshot {
             receipts: self
                 .receipts
@@ -288,7 +299,7 @@ impl Health {
             queue_limit_bytes: self.limit.load(Ordering::Relaxed),
             dropped_events: self.dropped.load(Ordering::Relaxed),
             write_blocked: self.write_blocked.load(Ordering::Relaxed),
-            capabilities: self.capabilities(),
+            capabilities,
             stopping: self
                 .stopping
                 .lock()
@@ -350,6 +361,7 @@ mod tests {
         let next = health.begin(&[("process", true), ("network", false)]);
         health.capability(first, "process", "etw", "active");
         let value: serde_json::Value = serde_json::from_str(&health.json()).unwrap();
+        assert_eq!(value["capabilities"]["netblock"]["state"], "unavailable");
         assert_eq!(value["capabilities"]["process"]["state"], "unknown");
         assert_eq!(value["capabilities"]["network"]["state"], "disabled");
         health.capability(next, "process", "netlink", "active");

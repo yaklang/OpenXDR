@@ -217,6 +217,15 @@ func (h *Hub) issue(ctx context.Context, req Request) (*ent.Command, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := req.validateLease(createdAt); err != nil {
+		// 回查已成功建单的同一请求时，即使租约已经过期也不能重复投递。
+		if req.CommandID != uuid.Nil && req.Kind == "block_network" {
+			if prior, lookupErr := h.DB.Command.Get(ctx, req.CommandID); lookupErr == nil && sameCommandIntent(prior, a.ID, req) {
+				return prior, nil
+			}
+		}
+		return nil, err
+	}
 	cmdID := req.CommandID
 	create := h.DB.Command.Create().
 		SetCreatedAt(createdAt).
@@ -310,6 +319,21 @@ type Request struct {
 	TimeoutMS uint32
 	// 封锁、隔离文件、锁定账号的目标，下发前须经 NormalizeTarget
 	Target string
+	// 仅供内部 block_network 调用方设置。随签名指令投递，不落 commands 表，不参与幂等比较。
+	LeaseUntil *time.Time `json:"-"`
+}
+
+func (r Request) validateLease(now time.Time) error {
+	if r.LeaseUntil == nil {
+		return nil
+	}
+	if r.Kind != "block_network" {
+		return errors.New("只有 block_network 可指定本地解除时间")
+	}
+	if r.LeaseUntil.Unix() <= now.Unix() || r.LeaseUntil.After(now.Add(7*24*time.Hour)) {
+		return errors.New("本地解除时间必须晚于当前时间且不超过 7 天")
+	}
+	return nil
 }
 
 func (r Request) toProto(id uuid.UUID) *pb.Command {
@@ -320,6 +344,9 @@ func (r Request) toProto(id uuid.UUID) *pb.Command {
 		AllowEndpoints: r.AllowEndpoints,
 		TimeoutMs:      r.TimeoutMS,
 		Target:         r.Target,
+	}
+	if r.LeaseUntil != nil {
+		cmd.LeaseExpiresUnix = r.LeaseUntil.Unix()
 	}
 	if r.Cmd != nil {
 		cmd.Cmd = *r.Cmd

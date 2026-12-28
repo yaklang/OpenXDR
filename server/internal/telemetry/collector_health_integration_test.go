@@ -37,7 +37,7 @@ func TestCollectorHealthMetric(t *testing.T) {
 		silent bool
 		caps   map[string]any
 	}{
-		{"win1", now, false, map[string]any{"process": silent, "network": map[string]any{"path": "etw", "state": "active"}}},
+		{"win1", now, false, map[string]any{"netblock": map[string]any{"state": "unavailable"}, "process": silent, "network": map[string]any{"path": "etw", "state": "active"}}},
 		{"win2", now, false, map[string]any{"process": silent, "files": map[string]any{"path": "inotify", "state": "degraded"}}},
 		{"stale", now.Add(-10 * time.Minute), false, map[string]any{"process": silent}},
 		{"gone", now, true, map[string]any{"process": silent}},

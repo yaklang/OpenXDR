@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -356,6 +357,40 @@ func TestLinuxExecutionReceipts(t *testing.T) {
 			if stored := db.Command.GetX(ctx, cmd.ID); stored.Status != want || stored.CompletedAt == nil {
 				t.Fatalf("%s 回执应为 %s，实际 %+v", kind, want, stored)
 			}
+		}
+	}
+}
+
+func TestIssueNetworkLease(t *testing.T) {
+	ctx, client := testdb.New(t)
+	agentID := uuid.New()
+	asset, err := client.Asset.Create().SetHostname("edge").SetAgentID(agentID).Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewHub(client, true)
+	ch := hub.Attach(agentID)
+	past := time.Now().Add(-time.Minute)
+	req := Request{CommandID: uuid.New(), AssetID: asset.ID, Kind: "block_network", Target: "192.0.2.1", IssuedBy: "admin", LeaseUntil: &past}
+	if _, err := hub.Issue(ctx, req); err == nil {
+		t.Fatal("首次下发不能带过期租约")
+	}
+	until := time.Now().Add(time.Hour)
+	req.LeaseUntil = &until
+	cmd, err := hub.Issue(ctx, req)
+	if err != nil || cmd.Status != "sent" {
+		t.Fatalf("下发失败 %v %v", cmd, err)
+	}
+	sent := <-ch
+	var signed pb.SignedCommand
+	if err := proto.Unmarshal(sent.Envelope, &signed); err != nil || signed.Command.GetLeaseExpiresUnix() != until.Unix() {
+		t.Fatalf("签名信封缺少到期时间 %v %v", signed.Command, err)
+	}
+	for _, retry := range []*time.Time{nil, &past, new(until.Add(time.Minute))} {
+		req.LeaseUntil = retry
+		prior, err := hub.Issue(ctx, req)
+		if err != nil || prior.ID != cmd.ID || len(ch) != 0 {
+			t.Fatalf("幂等重试失败 %v %v", prior, err)
 		}
 	}
 }
