@@ -579,6 +579,111 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /intel:
+    get:
+      operationId: exportIntel
+      tags:
+      - intel
+      security:
+      - BearerToken: []
+      summary: Export threat indicators for sensors and firewalls
+      description: |-
+        Requires `intel:read`. Indicators added by people (`manual`) or confirmed in an incident
+        (`confirmed`) are global. `blocked` lists the public addresses and networks being blocked
+        on assets of the authorized groups, until their lease ends.
+        Expired and allowlisted indicators, fuzzy hashes and values that are not a valid public
+        address, domain or digest are left out. Notes are never exported.
+      parameters:
+      - name: format
+        in: query
+        schema:
+          type: string
+          enum: [json, csv]
+          default: json
+      - name: kinds
+        in: query
+        description: Comma-separated. `ip` includes networks.
+        style: form
+        explode: false
+        schema:
+          type: array
+          items:
+            type: string
+            enum: [ip, domain, hash]
+          default: [ip, domain, hash]
+      - name: sources
+        in: query
+        description: |-
+          Comma-separated. Subscriptions (`feed:<id>`), `virustotal`, `import` and the names of your own
+          imports are exported only when listed here. Check the terms of the provider first.
+        style: form
+        explode: false
+        schema:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          default: [manual, confirmed, blocked]
+      - name: If-None-Match
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: All matching indicators, sorted by type and value.
+          headers:
+            ETag:
+              description: Changes with the indicators, not with `generatedAt`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntelExport'
+            text/csv:
+              schema:
+                type: string
+              example: |
+                type,value,source,confidence,tags,expires
+                ip,203.0.113.7,openxdr:manual,,severity:4,
+                cidr,198.51.100.0/24,openxdr:blocked,,,2026-01-02T03:04:05Z
+        '304':
+          description: Unchanged since the ETag in `If-None-Match`.
+          headers:
+            ETag:
+              description: The current ETag.
+              schema:
+                type: string
+        '400':
+          description: Unknown or repeated parameter, or an unknown value.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or revoked credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Missing `intel:read` scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited, see `Retry-After`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable, or more than 100000 indicators match. The list is never truncated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     BearerToken:
@@ -993,6 +1098,44 @@ components:
         generatedAt:
           type: string
           format: date-time
+    IntelExport:
+      type: object
+      required:
+      - generatedAt
+      - indicators
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        indicators:
+          type: array
+          items:
+            type: object
+            required:
+            - type
+            - value
+            - source
+            - severity
+            - expires
+            properties:
+              type:
+                type: string
+                enum: [ip, cidr, domain, md5, sha1, sha256]
+              value:
+                type: string
+              source:
+                type: string
+                example: openxdr:manual
+              severity:
+                type: integer
+                minimum: 1
+                maximum: 5
+                nullable: true
+                description: "`null` for `openxdr:blocked`."
+              expires:
+                type: string
+                format: date-time
+                nullable: true
     ConnectorEventRecord:
       description: A single NDJSON line representing an accepted OCSF 1.10.0 event class (`2004`, `4001`, or `4003`).
       oneOf:

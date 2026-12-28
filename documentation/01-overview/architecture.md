@@ -125,7 +125,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 
 | 决策 | 做法与依据 |
 |---|---|
-| 规则命中与情报命中同管线 | IOC 碰撞产出 `intel:<kind>:<value>` 形式的 rule_id，与 Sigma 命中共享抑制、去重、关联、研判；没有第二套告警逻辑（`server/internal/intel/store.go:27`、`server/internal/intel/store.go:216`） |
+| 规则命中与情报命中同管线 | IOC 碰撞产出 `intel:<kind>:<value>` 形式的 rule_id，与 Sigma 命中共享抑制、去重、关联、研判；没有第二套告警逻辑（`server/internal/intel/store.go:27`、`server/internal/intel/store.go:222`） |
 | 匹配热路径在内存，幂等与去重在 DB 事务 | 规则、抑制、情报在各节点内存原子快照求值并周期热加载；事件主键、去重状态、租约必须经过共享 PostgreSQL（`server/internal/sigma/engine.go:644`、`server/internal/ingest/processor.go:107`） |
 | 最终一致 vs 强一致 | 规则（默认 30s）、抑制（默认 30s）、情报（默认 30s）允许节点间短暂不一致；事件 ID、告警去重、单活任务租约用共享强一致状态（`server/main.go:184`、`server/main.go:572`） |
 | 关联优先级 | 进程血缘（跨时间窗，`findByLineage`）> 受害方横向证据（`findPeer`）> 同归属桶时间窗（`findWindow`）> 同实体复发（`findRecurrence`）> 源主机连接横向（`findByLateral`）；高危告警不被已判良性的旧 incident 吸收（`server/internal/correlate/engine.go:240`） |
@@ -157,7 +157,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 
 - 响应指令由 `Hub.seal` 装入 `SignedCommand`（绑定指令 ID、目标 agent、签发时间、动作参数），Ed25519 签名带域分隔前缀 `openxdr-command-v1\0`，有效期 1 小时；agent 侧 TOFU 固定公钥验签（`server/internal/response/sign.go:20`、`server/internal/response/sign.go:55`）。
 - 主机凭据（文档导入、SSH 纳管、集成 Token 等）用 `HOST_CREDENTIAL_KEY` 派生密钥 AES-GCM 加密；密钥必须是 base64 编码的 32 字节，未配置则不能保存凭据（`server/internal/hostimport/vault.go:24`、`server/internal/hostimport/vault.go:34`、`server/internal/hostimport/vault.go:52`）。
-- 外部集成 API `/api/integration/v1/` 使用独立身份与作用域（`assets:read`、`incidents:read`、`tickets:write`、`incidents:resolve`、`suricata:write`、`flows:write`、`av:write`、`events:write`、`intents:write`），Token 只存 SHA-256、可吊销并带过期时间；不使用浏览器用户上下文（`server/internal/integration/service.go:34`、`server/internal/integration/service.go:49`）。
+- 外部集成 API `/api/integration/v1/` 使用独立身份与作用域（`assets:read`、`incidents:read`、`tickets:write`、`incidents:resolve`、`suricata:write`、`flows:write`、`av:write`、`events:write`、`intents:write`、`intel:read`），Token 只存 SHA-256、可吊销并带过期时间；不使用浏览器用户上下文（`server/internal/integration/service.go:34`、`server/internal/integration/service.go:49`）。
 - 在线接入 `/api/enroll/` 免登录、靠令牌注册；`/api/decoy-runtime/`、`/api/deception-runtime/` 按诱饵开关闸门；`/metrics` 与 `/healthz`、`/readyz` 由 `publicMux` 在认证中间件之外挂载（`server/main.go:1558`）。
 
 ## 6. 完整模块地图

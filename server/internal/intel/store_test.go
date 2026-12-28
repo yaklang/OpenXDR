@@ -189,6 +189,8 @@ func TestParseAllow(t *testing.T) {
 		{"1.2.3.4", "ip", "1.2.3.4/32"},
 		{"::ffff:1.2.3.4", "ip", "1.2.3.4/32"},
 		{"10.1.2.3/16", "ip", "10.1.0.0/16"},
+		{"::ffff:203.0.113.9/120", "ip", "203.0.113.0/24"},
+		{"::ffff:203.0.113.8/128", "ip", "203.0.113.8/32"},
 		{"2001:db8::1", "ip", "2001:db8::1/128"},
 		{" *.CDN.Example.com. ", "domain", "cdn.example.com"},
 	} {
@@ -197,7 +199,7 @@ func TestParseAllow(t *testing.T) {
 			t.Errorf("ParseAllow(%q) = %s %s %v，期望 %s %s", c.in, kind, value, err, c.kind, c.value)
 		}
 	}
-	for _, bad := range []string{"", "com", "0.0.0.0/0", "1.0.0.0/7", "::/15", "a..b.com", ".example.com", "evil.com/path", "exa mple.com"} {
+	for _, bad := range []string{"", "com", "0.0.0.0/0", "1.0.0.0/7", "::/15", "::ffff:0.0.0.0/96", "::ffff:1.0.0.0/103", "::ffff:1.2.3.4/95", "a..b.com", ".example.com", "evil.com/path", "exa mple.com"} {
 		if _, _, err := ParseAllow(bad); err == nil {
 			t.Errorf("ParseAllow(%q) 应拒绝", bad)
 		}

@@ -317,7 +317,7 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 | `openxdr_integration_attempts_retained` | GaugeVec | `result` | 保留期内投递尝试数，非永久累计值 | `server/internal/telemetry/integration.go:20`、`server/internal/telemetry/integration.go:40` |
 | `openxdr_integration_oldest_pending_seconds` | Gauge | 无 | 最老 `pending`/`sending` 记录的等待秒数 | `server/internal/telemetry/integration.go:21`、`server/internal/telemetry/integration.go:62` |
 | `openxdr_integration_metrics_up` | Gauge | 无 | 集成队列指标查询是否成功（1/0） | `server/internal/telemetry/integration.go:22`、`server/internal/telemetry/integration.go:67-71` |
-| `openxdr_integration_rate_limited_total` | CounterVec | `kind`（`all`、`write`、`events`、`backpressure`） | 集成 API 被限流或背压拒绝的请求数；进程内累计，重启清零 | `server/internal/integration/service.go:30-31`、`server/internal/integration/service.go:254-267` |
+| `openxdr_integration_rate_limited_total` | CounterVec | `kind`（`all`、`write`、`events`、`backpressure`） | 集成 API 被限流或背压拒绝的请求数；进程内累计，重启清零 | `server/internal/integration/service.go:30-31`、`server/internal/integration/service.go:258-271` |
 | `openxdr_notify_configured` | Gauge | 无 | 通知推送目标是否已配置（1/0） | `server/internal/notify/health.go:199`、`server/internal/notify/health.go:222-229` |
 | `openxdr_notify_pending_incidents` | Gauge | 无 | 需人工处理、创建超过 15 分钟仍未推送的事件数 | `server/internal/notify/health.go:200`、`server/internal/notify/health.go:230` |
 | `openxdr_notify_consecutive_failures` | Gauge | 无 | 即时与日报两档中较大的连续发送失败次数 | `server/internal/notify/health.go:201`、`server/internal/notify/health.go:231` |

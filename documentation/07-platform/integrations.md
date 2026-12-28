@@ -23,7 +23,7 @@
 - 集成独立于 `users`：`integrations` 表存名称（≤100 字）、用途（≤1000 字）、负责人 `owner_id`、`enabled`（默认 false）、`scopes`、`permission_version`（默认 1，每次修改 +1）、回写策略（`resolution_enabled`、`allowed_resolutions`、`allow_malicious_false_positive`），见 `server/ent/schema/integration.go:11`。
 - 负责人只用于联系与追责，不继承其权限；删除用户时若仍有启用中的集成负责，返回 409"请先转交或停用该用户负责的系统集成"（`server/internal/api/users.go:108`）。
 - 授权组存 `integration_groups`（`integration_id + group_id` 唯一）；空集合表示没有任何资源权限，不表示全部组。集成不开放未分组资源，也没有全局 admin scope（`server/ent/schema/integration.go:26`）。
-- 有效权限 = 集成启用 + Token 未吊销未过期 + 集成与 Token 都含所需 scope + 资源处于当前授权组；资源范围每次请求实时查库（`server/internal/integration/service.go:188`、:250、:268）。
+- 有效权限 = 集成启用 + Token 未吊销未过期 + 集成与 Token 都含所需 scope + 资源处于当前授权组；资源范围每次请求实时查库（`server/internal/integration/service.go:189`、:254、:272）。
 
 ### 2.2 Scope 与限制
 
@@ -40,15 +40,16 @@
 | `av:write` | `POST /av/events`、`GET /av/rules` | AV 扫描结论写入须恰好授权一个组；规则下发只要求 scope（见 [文件检测与 AV](../03-detection/av.md)） |
 | `events:write` | `POST /events`、`GET /events/{id}` | 通用 OCSF 1.10.0 连接器事件写入与状态回查；集成终身绑定恰好一个组，建后不可改组 |
 | `intents:write` | `POST /intents` | 登记运维意图 |
+| `intel:read` | `GET /intel` | 导出威胁情报；情报库是全局的，正在封锁的地址只给授权组的（见 [§13](#13-情报导出)） |
 
 `ValidScopes` 要求非空、无重复、全部在白名单内（`server/internal/integration/service.go:36`）。管理员保存集成时另有限制：`resolutionEnabled` 必须同时含 `incidents:resolve` 且有允许状态（`server/internal/api/integrations.go:177`）；含 `suricata:write`、`flows:write`、`events:write` 或 `av:write` 的集成必须恰好授权 1 个组（`server/internal/api/integrations.go:190`）；含 `events:write` 或曾签发过 `events:write` 令牌的集成禁止更改授权组（写过连接器事件的集成必然签发过）（返回 `409 conflict`，换组须新建集成，`server/internal/api/integrations.go:96-110`、`:233-241`）。
 
 ### 2.3 Token 生命周期
 
 - 创建：`POST /api/system-integrations/{id}/tokens`（`server/internal/api/integrations.go:295`）。`days` 默认 90（0 省略时），范围 1–365；`scopes` 必须是集成 scope 的子集。明文 `"oxi_" + base64.RawURLEncoding(32 字节随机)`（:337），数据库只存 SHA-256 摘要 `token_hash` 与展示前缀 `prefix`（前 12 字符，:338），明文仅在创建响应返回一次。
-- 校验：`Authorization: Bearer oxi_…`，长度 ≤256（`server/internal/integration/service.go:181`）；查 `token_hash` 唯一、未吊销、未过期；集成须启用、负责人用户存在（:206）。Token 不放 URL。
+- 校验：`Authorization: Bearer oxi_…`，长度 ≤256（`server/internal/integration/service.go:182`）；查 `token_hash` 唯一、未吊销、未过期；集成须启用、负责人用户存在（:207）。Token 不放 URL。
 - 吊销：`DELETE /api/system-integrations/{id}/tokens/{tokenId}` 置 `revoked=true`，返回 204（`server/internal/api/integrations.go:353`）。轮换 = 签第二枚 → 切换 → 吊销旧枚，不自动续期。
-- 使用元数据：`last_used_at`、`last_remote_addr`，每 ≥1 分钟最多更新一次（`server/internal/integration/service.go:282`）。
+- 使用元数据：`last_used_at`、`last_remote_addr`，每 ≥1 分钟最多更新一次（`server/internal/integration/service.go:286`）。
 - 未配 `HOST_CREDENTIAL_KEY` 时签发 Token 返回 409"签发的 Token 无法使用"（`server/internal/api/integrations.go:314`）。
 
 ### 2.4 管理端 API（仅全局 admin）
@@ -74,7 +75,7 @@
 
 ## 3. `/api/integration/v1` 全端点
 
-挂载于 `publicMux`（`server/main.go:1595`），不走 cookie 中间件，也不接受 cookie（`server/internal/integration/service.go:158`）。认证链：`HOST_CREDENTIAL_KEY` 存在 → `CursorKey` ≥32 字节 → `Bearer oxi_` → Token/集成/负责人 → 路由所需 scope → 限流 → 组授权。每次请求 15 秒超时（:186）；响应带 `X-Request-ID`、`Cache-Control: no-store`。
+挂载于 `publicMux`（`server/main.go:1595`），不走 cookie 中间件，也不接受 cookie（`server/internal/integration/service.go:158`）。认证链：`HOST_CREDENTIAL_KEY` 存在 → `CursorKey` ≥32 字节 → `Bearer oxi_` → Token/集成/负责人 → 路由所需 scope → 限流 → 组授权。每次请求 15 秒超时（:187）；响应带 `X-Request-ID`、`Cache-Control: no-store`。
 
 ### 3.1 端点表
 
@@ -93,12 +94,13 @@
 | `POST /events` | `events:write` | OCSF 1.10.0 NDJSON 批次（1–500 条，≤1 MiB，单条 ≤64 KiB，投影后 ≤256 KiB；受 `CONNECTOR_INGEST_ENABLED` 开关控制） | 202 `{events:[{line,id,unmapped}]}` |
 | `GET /events/{id}` | `events:write` | 按本集成提交返回的事件 UUID 查询落库与关联告警状态 | 200 `{id,status,time,classUid,assetId,assetRole,alerts}` |
 | `POST /intents` | `intents:write` | `facts.IntentBody`（≤16 KiB） | 201 `{id,ref,startsAt,expiresAt,late}` |
+| `GET /intel` | `intel:read` | `format`（`json` 默认 / `csv`）、`kinds`、`sources`、`If-None-Match`（见 [§13](#13-情报导出)） | 200 JSON 或 CSV / 304 |
 
-路由注册见 `server/internal/integration/service.go:160-172`（`av/events` 与 `av/rules` 在 `:167-168`），兜底 404 在 `:173`。未知路径或方法返回 404 `not_found`（`:246-249`）。
+路由注册见 `server/internal/integration/service.go:160-173`（`av/events` 与 `av/rules` 在 `:167-168`），兜底 404 在 `:174`。未知路径或方法返回 404 `not_found`（`:250-253`）。
 
 ### 3.2 认证、限流与错误
 
-- 限流按集成 ID 每节点内存令牌桶，重启清零、集群总量随节点数增加（`server/internal/integration/service.go:95`、:122）：所有常规调用 20 令牌突发、每秒补 1（即 60 次/分钟），429 带 `Retry-After: 1`；非 GET 另限 10 令牌、每 6 秒补 1，429 带 `Retry-After: 6`（:262-267）。`suricata:write`、`flows:write` 与 `av:write` 属于持续数据流，不受人工限流（:255）。`POST /events` 不走请求数限流，改为每节点每集成的独立令牌桶（`CONNECTOR_EVENTS_PER_MINUTE`，每分钟默认 30000 单位，下限 512，运行参数热生效）。读完正文、解析前扣 `max(行数, ceil(字节数/2048))`，末尾换行不另计一行，单批上限 512，无效批次也扣（`server/internal/integration/events.go:133-167`、`server/internal/integration/events.go:201-210`）；连接器事件走独立的队列通道，与 agent 等第一方采集互不排队；配置了 NATS 且这条通道积压超过 `DefaultConnectorBacklogLimit`（1000 条消息，每条最多 64 个事件，`server/internal/integration/events.go:29-30`）或最近 60 秒没有成功采样时返回 `429 backpressure`（带 `Retry-After: 10`）。启动后若还没采过样，首次请求先采一次（`server/internal/eventbus/bus.go:60-76`）。单机直连不触发队列背压。拒绝计数导出 `openxdr_integration_rate_limited_total{kind="all"|"write"|"events"|"backpressure"}`（:31）。
+- 限流按集成 ID 每节点内存令牌桶，重启清零、集群总量随节点数增加（`server/internal/integration/service.go:95`、:122）：所有常规调用 20 令牌突发、每秒补 1（即 60 次/分钟），429 带 `Retry-After: 1`；非 GET 另限 10 令牌、每 6 秒补 1，429 带 `Retry-After: 6`（:266-271）。`suricata:write`、`flows:write` 与 `av:write` 属于持续数据流，不受人工限流（:259）。`POST /events` 不走请求数限流，改为每节点每集成的独立令牌桶（`CONNECTOR_EVENTS_PER_MINUTE`，每分钟默认 30000 单位，下限 512，运行参数热生效）。读完正文、解析前扣 `max(行数, ceil(字节数/2048))`，末尾换行不另计一行，单批上限 512，无效批次也扣（`server/internal/integration/events.go:133-167`、`server/internal/integration/events.go:201-210`）；连接器事件走独立的队列通道，与 agent 等第一方采集互不排队；配置了 NATS 且这条通道积压超过 `DefaultConnectorBacklogLimit`（1000 条消息，每条最多 64 个事件，`server/internal/integration/events.go:29-30`）或最近 60 秒没有成功采样时返回 `429 backpressure`（带 `Retry-After: 10`）。启动后若还没采过样，首次请求先采一次（`server/internal/eventbus/bus.go:60-76`）。单机直连不触发队列背压。拒绝计数导出 `openxdr_integration_rate_limited_total{kind="all"|"write"|"events"|"backpressure"}`（:31）。
 - 统一错误 `{error:{code,message,requestId}}`（`server/internal/integration/service.go:155`）；`POST /events` 校验失败时附加 `error.lines=[{code,line,field?,message}]`（最多 50 行，其中 `code` 取 `expired`/`clock_ahead`/`too_large`/`invalid`）。错误码：`invalid_argument`、`invalid_cursor`、`unauthorized`、`forbidden`、`not_found`、`conflict`、`idempotency_conflict`、`payload_too_large`、`rate_limited`、`backpressure`、`not_enabled`、`unavailable`、`locked`、`invalid_request`。
 - 状态码：400 参数/游标；401 凭据无效/集成停用/负责人不可用；403 缺 scope 或权限变化；404 不存在或不在授权组（两者同一应答，不给范围外行加锁，见 `server/internal/integration/tickets.go:102`）；409 幂等或版本冲突；413 超 256 KiB（`POST /events` 为 1 MiB）；429 限流或队列积压；503 未配置主密钥、认证/查询/队列不可用，或连接器接入未启用。
 
@@ -230,10 +232,10 @@
 
 ## 8. Suricata EVE 接入（同一集成身份）
 
-`POST /api/integration/v1/suricata/events`（`server/internal/integration/service.go:295`）与独立接入路径共用 `suricata.Accept`（`server/internal/suricata/http.go:15`）：
+`POST /api/integration/v1/suricata/events`（`server/internal/integration/service.go:299`）与独立接入路径共用 `suricata.Accept`（`server/internal/suricata/http.go:15`）：
 
-- 集成须恰好授权一个组；`s.Suricata` 为空时 503。来源 `Origin{Observer: 集成 ID, GroupID: 唯一授权组, Received: now}`（`server/internal/integration/service.go:305`），EVE 报文内的身份字段不采信。
-- 上限 256 KiB（`server/internal/suricata/http.go:11`），只接受 `event_type=alert`（`server/internal/suricata/eve.go:60`）；400/413/503 映射为 `invalid_argument` / `payload_too_large` / `unavailable`（`server/internal/integration/service.go:306-309`）。
+- 集成须恰好授权一个组；`s.Suricata` 为空时 503。来源 `Origin{Observer: 集成 ID, GroupID: 唯一授权组, Received: now}`（`server/internal/integration/service.go:309`），EVE 报文内的身份字段不采信。
+- 上限 256 KiB（`server/internal/suricata/http.go:11`），只接受 `event_type=alert`（`server/internal/suricata/eve.go:60`）；400/413/503 映射为 `invalid_argument` / `payload_too_large` / `unavailable`（`server/internal/integration/service.go:310-313`）。
 - 成功 202 表示已进入持久事件队列，不表示已落库或已研判。`SuricataEnvelope`（`server/internal/ingest/suricata.go:19`）生成 `ClassUID=2004`、`Source=suricata`、稳定 ID；消费时按组内资产 IP 归属、东西向两端各出一份证据并关联，规则标 `target` 只归属该端（`server/internal/ingest/suricata.go:40`）。详见 [Suricata EVE 告警接入](../02-collection/suricata.md)。
 
 ## 9. 资产导出（浏览器侧）
@@ -257,12 +259,12 @@
 
 ## 10. OpenAPI 契约与差异
 
-`documentation/openapi/integration-v1.yaml`（1150 行，原与旧 `docs/openapi/integration-v1.yaml` 一致，仅第 324 行 Suricata 说明链接为 `documentation/02-collection/suricata.md`；本次补入 `/av/events`、`/av/rules` 及 `AVEvent` / `AVRule` / `AVRulesResponse` schema，另含 `/events`、`/events/{id}` 与 `Connector*` schema）为 `/api/integration/v1` 的机器契约，servers 为 `/api/integration/v1`，Bearer 方案 `oxi_`。当前差异（按代码核实，契约未覆盖或表述偏差）：
+`documentation/openapi/integration-v1.yaml`（1293 行，原与旧 `docs/openapi/integration-v1.yaml` 一致，仅第 324 行 Suricata 说明链接为 `documentation/02-collection/suricata.md`；本次补入 `/av/events`、`/av/rules` 及 `AVEvent` / `AVRule` / `AVRulesResponse` schema，另含 `/events`、`/events/{id}` 与 `Connector*` schema，以及 `/intel` 与 `IntelExport`）为 `/api/integration/v1` 的机器契约，servers 为 `/api/integration/v1`，Bearer 方案 `oxi_`。当前差异（按代码核实，契约未覆盖或表述偏差）：
 
 | 项 | 契约 | 代码事实 |
 |---|---|---|
 | `flows/{source}/events` | 未收录 | 已实现 `POST /api/integration/v1/flows/{source}/events`（`server/internal/integration/flows.go:10`） |
-| `av/events`、`av/rules` | 已收录（`av:write`） | 与代码一致：`POST /av/events`（单条 ≤256 KiB、202、恰好一个组）与 `GET /av/rules`（仅启用规则、不按组过滤；总内容 >4 MiB 返回 503）（`server/internal/integration/service.go:315-316`、`server/internal/integration/avrules.go:15`） |
+| `av/events`、`av/rules` | 已收录（`av:write`） | 与代码一致：`POST /av/events`（单条 ≤256 KiB、202、恰好一个组）与 `GET /av/rules`（仅启用规则、不按组过滤；总内容 >4 MiB 返回 503）（`server/internal/integration/service.go:319-320`、`server/internal/integration/avrules.go:15`） |
 | `intents` | 未收录 | 已实现 `POST /api/integration/v1/intents`（`server/internal/integration/intents.go:19`） |
 | 管理端接口 | 未收录 | `/api/system-integrations*` 订阅、Token、投递、出站清单为浏览器 cookie API |
 | Suricata 说明 | 已改为 `documentation/02-collection/suricata.md`（`documentation/openapi/integration-v1.yaml:324`） | 与契约一致 |
@@ -324,6 +326,29 @@
 
 总开关打开后，主研判遇到含可回查告警的事件，会多一个工具 `query_traffic`，每个模型会话最多查 6 次。它与人工查询共用上面的地址与时间窗、组隔离、并发和熔断，并发额度也合在一起算，所以研判进行时人工查询可能短暂返回 `busy`。看过流量内容的结论带 `external_evidence`，不自动结案，处置只提建议。没有这类告警的事件和开关关闭时，研判与原来完全一样。字段范围、证据台账与限制见 [AI 事件研判](../03-detection/triage.md#52-流量回查query_traffic)。
 
+## 13. 情报导出
+
+`GET /api/integration/v1/intel` 把平台的情报交给探针、WAF 等设备匹配，需要 `intel:read`（`server/internal/integration/intelexport.go`、`server/internal/intel/export.go`）。只读，对方定期来取，平台不主动推送。
+
+| 参数 | 取值 | 默认 |
+|---|---|---|
+| `format` | `json` / `csv` | `json` |
+| `kinds` | `ip`、`domain`、`hash`，逗号分隔 | 全部 |
+| `sources` | 逗号分隔的来源名，见下 | `manual,confirmed,blocked` |
+
+- `manual`（人工添加）与 `confirmed`（事件确认）取自全局情报库；`blocked` 是授权组现有资产上正在生效的公网 IP 与网段封锁，到期时间就是租约，同一地址封在几台主机上只列一条、取最晚的到期时间。没有租约的封锁（人工直接下发的 `block_network` 指令）不在其中。
+- 第三方订阅（`feed:<id>`）、`virustotal`、`import` 及自定义导入来源要显式写出才导出，是否允许转给别的设备由管理员按供应商条款判断。库里没有的自定义来源名回 400；整个来源撤销后同样如此，须把它从 `sources` 里去掉。
+- 不导出：已过期的、模糊哈希、情报白名单里的、非公网地址，以及写法不合规的取值（如带 `*.` 的域名、网址、只有一级的名字）——接收方遇到一行坏数据通常拒收整份。网段与白名单有重叠就整段不给。白名单放行的是子域、情报是父域时，父域仍会导出，接收方要自己放行那个子域。
+- 备注、命中次数、告警与处置原因一律不导出。
+- 强 ETag 按内容计算，与生成时刻无关，各节点一致；带 `If-None-Match` 且没有变化回 304（按弱比较，经 nginx 压缩改写的 `W/` 也认）。
+- 超过 100,000 条回 503，不截断；收窄 `kinds` 或 `sources`。未知或重复的参数、未知取值回 400。与其他读接口共用限流。
+
+CSV 列为 `type,value,source,confidence,tags,expires`，没有条目时仍有表头。`type` 是 `ip` / `cidr` / `domain` / `md5` / `sha1` / `sha256`，`source` 带 `openxdr:` 前缀，`confidence` 留空，`tags` 是 `severity:1` 到 `severity:5`，`expires` 是 RFC 3339 或空。JSON 为 `{generatedAt, indicators:[{type,value,source,severity,expires}]}`。`blocked` 没有级别，CSV 里 `tags` 为空、JSON 里 `severity` 为 `null`。
+
+接收方命中 `openxdr:blocked` 只宜当佐证：被封的扫描器会一直来，逐次告警就是刷屏。
+
+`source` 只是文件里的一列，别的情报源也能写 `openxdr:manual` 抬高级别，或写 `openxdr:blocked` 把告警压掉。接收方要按自己配置的情报源名认，不能只看这一列。omniel 在告警 `detail` 的 `feed` 里给出配置名，连接器只信名为 `openxdr`（`--openxdr-feed` 可改）的源；没有 `feed` 的旧版 omniel 按普通情报源处理。
+
 ## 源码地图
 
 | 路径 | 职责 |
@@ -337,8 +362,9 @@
 | `server/internal/integration/flows.go` | `POST /flows/{source}/events` 接入 handler |
 | `server/internal/integration/events.go` | `POST /events`、`GET /events/{id}` 通用连接器事件入口、按行数和字节数限流、队列背压与批发布 |
 | `server/internal/integration/intents.go` | `POST /intents` 运维意图登记 handler |
-| `server/internal/integration/*_test.go` | 15 个单元/集成测试文件（含端到端、订阅、投递、重试、清理、AV 接入） |
+| `server/internal/integration/*_test.go` | 19 个单元/集成测试文件（含端到端、订阅、投递、重试、清理、AV 接入） |
 | `server/internal/integration/avrules.go` | `GET /av/rules` 下发全局启用规则 |
+| `server/internal/integration/intelexport.go`、`server/internal/intel/export.go` | `GET /intel` 情报导出：参数、ETag、CSV；筛选、白名单与取值校验 |
 | `server/internal/av/` | AV 扫描结论解析校验（`eve.go`）与单条接入 `Accept`（`http.go`） |
 | `server/internal/flowinput/flow.go` | ntopng/nProbe 标签式 JSON 归一化与校验 |
 | `server/internal/flowinput/testdata/` | ntopng 7.0 原生导出样本与说明 |
