@@ -55,7 +55,7 @@ incident(open/新证据)
 
 ### 3.1 重研判三时刻
 
-incident 状态机：`open`（尚无可用结论：新事件、分析师重开）→ `triaged`；`closed` / `authorized` / `false_positive` 为终态（`server/ent/schema/incident.go:15-16`）。研判后再并入证据不改状态，只记 `evidence_at`（普通新证据）与 `urgent_at`（升级类：级别高于已有最高级别或首次出现的高危例外规则）（`server/ent/schema/incident.go:46-49`）。口径统一在 `review/retriage.go`：`Retriage` = `triaged` 且 `evidence_at > triaged_at`（`server/internal/review/retriage.go:28-30`）；`Urgent` = `triaged` 且 `urgent_at > triaged_at`（`server/internal/review/retriage.go:33-35`）；`triaged_at` 为空按「从未研判」比较，有新证据即待重研判（`server/internal/review/retriage.go:19-25`）。
+incident 状态机：`open`（尚无可用结论：新事件、分析师重开）→ `triaged`；`closed` / `authorized` / `false_positive` 为终态（`server/ent/schema/incident.go:16-17`）。研判后再并入证据不改状态，只记 `evidence_at`（普通新证据）与 `urgent_at`（升级类：级别高于已有最高级别或首次出现的高危例外规则）（`server/ent/schema/incident.go:47-50`）。口径统一在 `review/retriage.go`：`Retriage` = `triaged` 且 `evidence_at > triaged_at`（`server/internal/review/retriage.go:28-30`）；`Urgent` = `triaged` 且 `urgent_at > triaged_at`（`server/internal/review/retriage.go:33-35`）；`triaged_at` 为空按「从未研判」比较，有新证据即待重研判（`server/internal/review/retriage.go:19-25`）。
 
 `triaged_at` 记的是本次**开始取上下文的时刻**，再往前让 1 秒（`clockSkew`，`server/internal/triage/engine.go:195`、`446`）防节点间时钟差，研判期间并入的证据仍晚于它，不会被本轮吞掉。
 
@@ -237,7 +237,7 @@ Solaris `CompletionGate`（`SettlePreset=evidence_gate`）在结论出厂前用 
 
 ### 8.2 ManualLock 与并发保护
 
-- `IncidentWork.ManualLock` / `ManualOwner` 表示明确人工接管，与系统自动 `escalated` 区分（`server/ent/schema/incident.go:81-96`）。`FollowupIncident` 在 `ManualLock` 且 `allowManualLocked=false` 时返回 `ErrManualLocked`（`server/internal/triage/followup.go:27`、`228-230`、`323-325`）；`canEnrich` 在 `ManualLock` 时跳过增强（`server/internal/triage/enrichment.go:138-141`）；Copilot `dispatch_entity_session` 的 followup 固定 `allowLocked=false`（`server/internal/agentchat/copilot_dispatch.go:384-399`）。人工将事件改回 `open` 时写入 `ManualOwner`（`server/internal/api/api.go:440`）；当前 `server/` 内未找到写 `ManualLock=true` 的代码路径（未验证是否有外部写入）。
+- `IncidentWork.ManualLock` / `ManualOwner` 表示明确人工接管，与系统自动 `escalated` 区分（`server/ent/schema/incident.go:85-100`）。`FollowupIncident` 在 `ManualLock` 且 `allowManualLocked=false` 时返回 `ErrManualLocked`（`server/internal/triage/followup.go:27`、`228-230`、`323-325`）；`canEnrich` 在 `ManualLock` 时跳过增强（`server/internal/triage/enrichment.go:138-141`）；Copilot `dispatch_entity_session` 的 followup 固定 `allowLocked=false`（`server/internal/agentchat/copilot_dispatch.go:384-399`）。人工将事件改回 `open` 时写入 `ManualOwner`（`server/internal/api/api.go:440`）；当前 `server/` 内未找到写 `ManualLock=true` 的代码路径（未验证是否有外部写入）。
 - 并发与旧上下文：落库用 `lockInvestigationScope`（事件 `FOR UPDATE`、告警/资产 `FOR SHARE`）并在事务内复核归组；`beginRun` 心跳租约防多节点重复执行；`triageOne` 更新条件绑定 `triage_started_at` 与 `triage_count`；`commitEnrichmentOutcome` 绑定 `triage_count == baseRound`；`FollowupIncident` 在锁内复核状态、ManualLock 与 `triage_count` 未变（`server/internal/triage/followup.go:315-328`）。
 
 ### 8.3 Probe / Followup / ForkSeed

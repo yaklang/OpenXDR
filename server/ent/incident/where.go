@@ -146,6 +146,16 @@ func WorkNextCheckAt(v time.Time) predicate.Incident {
 	return predicate.Incident(sql.FieldEQ(FieldWorkNextCheckAt, v))
 }
 
+// SiteKey applies equality check predicate on the "site_key" field. It's identical to SiteKeyEQ.
+func SiteKey(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldEQ(FieldSiteKey, v))
+}
+
+// SiteTs applies equality check predicate on the "site_ts" field. It's identical to SiteTsEQ.
+func SiteTs(v time.Time) predicate.Incident {
+	return predicate.Incident(sql.FieldEQ(FieldSiteTs, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Incident {
 	return predicate.Incident(sql.FieldEQ(FieldCreatedAt, v))
@@ -1149,6 +1159,131 @@ func WorkNextCheckAtIsNil() predicate.Incident {
 // WorkNextCheckAtNotNil applies the NotNil predicate on the "work_next_check_at" field.
 func WorkNextCheckAtNotNil() predicate.Incident {
 	return predicate.Incident(sql.FieldNotNull(FieldWorkNextCheckAt))
+}
+
+// SiteKeyEQ applies the EQ predicate on the "site_key" field.
+func SiteKeyEQ(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldEQ(FieldSiteKey, v))
+}
+
+// SiteKeyNEQ applies the NEQ predicate on the "site_key" field.
+func SiteKeyNEQ(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldNEQ(FieldSiteKey, v))
+}
+
+// SiteKeyIn applies the In predicate on the "site_key" field.
+func SiteKeyIn(vs ...string) predicate.Incident {
+	return predicate.Incident(sql.FieldIn(FieldSiteKey, vs...))
+}
+
+// SiteKeyNotIn applies the NotIn predicate on the "site_key" field.
+func SiteKeyNotIn(vs ...string) predicate.Incident {
+	return predicate.Incident(sql.FieldNotIn(FieldSiteKey, vs...))
+}
+
+// SiteKeyGT applies the GT predicate on the "site_key" field.
+func SiteKeyGT(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldGT(FieldSiteKey, v))
+}
+
+// SiteKeyGTE applies the GTE predicate on the "site_key" field.
+func SiteKeyGTE(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldGTE(FieldSiteKey, v))
+}
+
+// SiteKeyLT applies the LT predicate on the "site_key" field.
+func SiteKeyLT(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldLT(FieldSiteKey, v))
+}
+
+// SiteKeyLTE applies the LTE predicate on the "site_key" field.
+func SiteKeyLTE(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldLTE(FieldSiteKey, v))
+}
+
+// SiteKeyContains applies the Contains predicate on the "site_key" field.
+func SiteKeyContains(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldContains(FieldSiteKey, v))
+}
+
+// SiteKeyHasPrefix applies the HasPrefix predicate on the "site_key" field.
+func SiteKeyHasPrefix(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldHasPrefix(FieldSiteKey, v))
+}
+
+// SiteKeyHasSuffix applies the HasSuffix predicate on the "site_key" field.
+func SiteKeyHasSuffix(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldHasSuffix(FieldSiteKey, v))
+}
+
+// SiteKeyIsNil applies the IsNil predicate on the "site_key" field.
+func SiteKeyIsNil() predicate.Incident {
+	return predicate.Incident(sql.FieldIsNull(FieldSiteKey))
+}
+
+// SiteKeyNotNil applies the NotNil predicate on the "site_key" field.
+func SiteKeyNotNil() predicate.Incident {
+	return predicate.Incident(sql.FieldNotNull(FieldSiteKey))
+}
+
+// SiteKeyEqualFold applies the EqualFold predicate on the "site_key" field.
+func SiteKeyEqualFold(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldEqualFold(FieldSiteKey, v))
+}
+
+// SiteKeyContainsFold applies the ContainsFold predicate on the "site_key" field.
+func SiteKeyContainsFold(v string) predicate.Incident {
+	return predicate.Incident(sql.FieldContainsFold(FieldSiteKey, v))
+}
+
+// SiteTsEQ applies the EQ predicate on the "site_ts" field.
+func SiteTsEQ(v time.Time) predicate.Incident {
+	return predicate.Incident(sql.FieldEQ(FieldSiteTs, v))
+}
+
+// SiteTsNEQ applies the NEQ predicate on the "site_ts" field.
+func SiteTsNEQ(v time.Time) predicate.Incident {
+	return predicate.Incident(sql.FieldNEQ(FieldSiteTs, v))
+}
+
+// SiteTsIn applies the In predicate on the "site_ts" field.
+func SiteTsIn(vs ...time.Time) predicate.Incident {
+	return predicate.Incident(sql.FieldIn(FieldSiteTs, vs...))
+}
+
+// SiteTsNotIn applies the NotIn predicate on the "site_ts" field.
+func SiteTsNotIn(vs ...time.Time) predicate.Incident {
+	return predicate.Incident(sql.FieldNotIn(FieldSiteTs, vs...))
+}
+
+// SiteTsGT applies the GT predicate on the "site_ts" field.
+func SiteTsGT(v time.Time) predicate.Incident {
+	return predicate.Incident(sql.FieldGT(FieldSiteTs, v))
+}
+
+// SiteTsGTE applies the GTE predicate on the "site_ts" field.
+func SiteTsGTE(v time.Time) predicate.Incident {
+	return predicate.Incident(sql.FieldGTE(FieldSiteTs, v))
+}
+
+// SiteTsLT applies the LT predicate on the "site_ts" field.
+func SiteTsLT(v time.Time) predicate.Incident {
+	return predicate.Incident(sql.FieldLT(FieldSiteTs, v))
+}
+
+// SiteTsLTE applies the LTE predicate on the "site_ts" field.
+func SiteTsLTE(v time.Time) predicate.Incident {
+	return predicate.Incident(sql.FieldLTE(FieldSiteTs, v))
+}
+
+// SiteTsIsNil applies the IsNil predicate on the "site_ts" field.
+func SiteTsIsNil() predicate.Incident {
+	return predicate.Incident(sql.FieldIsNull(FieldSiteTs))
+}
+
+// SiteTsNotNil applies the NotNil predicate on the "site_ts" field.
+func SiteTsNotNil() predicate.Incident {
+	return predicate.Incident(sql.FieldNotNull(FieldSiteTs))
 }
 
 // HasAlerts applies the HasEdge predicate on the "alerts" edge.

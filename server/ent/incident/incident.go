@@ -59,6 +59,10 @@ const (
 	FieldWork = "work"
 	// FieldWorkNextCheckAt holds the string denoting the work_next_check_at field in the database.
 	FieldWorkNextCheckAt = "work_next_check_at"
+	// FieldSiteKey holds the string denoting the site_key field in the database.
+	FieldSiteKey = "site_key"
+	// FieldSiteTs holds the string denoting the site_ts field in the database.
+	FieldSiteTs = "site_ts"
 	// EdgeAlerts holds the string denoting the alerts edge name in mutations.
 	EdgeAlerts = "alerts"
 	// Table holds the table name of the incident in the database.
@@ -97,6 +101,8 @@ var Columns = []string{
 	FieldClosureProposal,
 	FieldWork,
 	FieldWorkNextCheckAt,
+	FieldSiteKey,
+	FieldSiteTs,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -220,6 +226,16 @@ func ByTriageRetryAt(opts ...sql.OrderTermOption) OrderOption {
 // ByWorkNextCheckAt orders the results by the work_next_check_at field.
 func ByWorkNextCheckAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldWorkNextCheckAt, opts...).ToFunc()
+}
+
+// BySiteKey orders the results by the site_key field.
+func BySiteKey(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSiteKey, opts...).ToFunc()
+}
+
+// BySiteTs orders the results by the site_ts field.
+func BySiteTs(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSiteTs, opts...).ToFunc()
 }
 
 // ByAlertsCount orders the results by alerts count.

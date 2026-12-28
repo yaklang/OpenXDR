@@ -193,6 +193,10 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 	// 复发：byEntity 是批内同资产同规则同实体（精确键与粗键各一份）最近归属的 incident，seen 记各 incident 批内已有的实体
 	byEntity := map[string]*ent.Incident{}
 	seen := map[string]bool{}
+	// siteSeen 批内各 incident 里按网站认的外部规则已有的最高级别。strict 收了这类高危告警的已有 incident：
+	// 同级重复不会再唤起研判，选定之后若被并发改判良性就整批重来，不能让高危悄悄落进良性里
+	siteSeen := map[string]int16{}
+	strict := map[uuid.UUID]bool{}
 	// 级别升高的已有 incident：清掉推送标记，研判后按新级别重新决定是否推送
 	escalate := map[uuid.UUID]bool{}
 
@@ -215,6 +219,9 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 				coarseEntity = al.AssetID.String() + "|" + originRule(al) + "|~" + coarse
 			}
 		}
+
+		// 没认出资产的连接器告警按网站认复发，见 siteScope
+		site := siteScope(al)
 
 		// 高危不按粗键复发：粗键置空，批内缓存与库里回查都只认精确键
 		recurCoarse, recurCoarseKey := coarseEntity, coarse
@@ -252,21 +259,29 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 			inc = cached
 		} else if found, err := e.findRecurrence(ctx, al, key, recurCoarseKey); err == nil {
 			inc = found
+		} else if found, err := e.findSite(ctx, al, site, high); err == nil {
+			inc = found
 		} else if found, peer, err := e.findByLateral(ctx, al, byPeer); err == nil {
 			inc = found
 			lateralFrom = peer
 		}
 		if inc == nil {
 			fresh = true
-			inc, err = e.DB.Incident.Create().
+			create := e.DB.Incident.Create().
 				SetGraph(json.RawMessage("{}")).
-				SetTitle(e.title(al)).
-				Save(ctx)
+				SetTitle(e.title(al))
+			if site != "" {
+				create.SetSiteKey(siteKey(al, site)).SetSiteTs(al.Ts)
+			}
+			inc, err = create.Save(ctx)
 			if err != nil {
 				return err
 			}
 			created[inc.ID] = true
 			maxSev[inc.ID] = al.Severity
+		}
+		if site != "" && high && !created[inc.ID] {
+			strict[inc.ID] = true
 		}
 		if _, ok := maxSev[inc.ID]; !ok {
 			if maxSev[inc.ID], err = e.maxSeverity(ctx, inc.ID); err != nil {
@@ -284,6 +299,10 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 		if w := windows[bucket]; al.RuleID != sigma.RuleLateralSpray {
 			if w.incident == nil || w.incident.ID != inc.ID {
 				w = window{incident: inc}
+				// 按网站并回的来源没有自己的锚点，与库里回查一样以开案时刻为准，切批在哪里结果都一样
+				if inc.SiteTs != nil {
+					w.anchor = *inc.SiteTs
+				}
 			}
 			if fresh || renews(al, inc.ID) {
 				w.anchor = al.Ts
@@ -315,6 +334,9 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 			pairKey += al.AssetID.String()
 		}
 		novel := func() bool {
+			if site != "" {
+				return e.siteNovel(ctx, al, site, inc.ID, siteSeen)
+			}
 			if !crit(al.RuleID) {
 				return al.AssetID == nil && al.IntegrationID == nil || !pairs[pairKey] && !e.pairIn(ctx, inc.ID, al)
 			}
@@ -362,6 +384,9 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 		if !created[incID] {
 			upd.Where(incident.StatusIn("open", "triaged"))
 		}
+		if strict[incID] {
+			upd.Where(notBenign())
+		}
 		if evidence[incID] {
 			upd.SetEvidenceAt(now).ClearClosureProposal()
 		}
@@ -380,6 +405,17 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 		}
 		if n == 0 {
 			return errIncidentClosed
+		}
+		// 正在研判的看不到这条高危，不能让它跟着旧快照的结论走：记成新证据，研判完再看一遍。
+		// 上面已锁住这一行，研判要么已经开始、这里看得到，要么等提交后才开始、读得到这条告警
+		if strict[incID] {
+			// 锁住之后重新取时：等锁期间才开始的研判，快照可能比前面取的时刻还晚
+			n, err := e.DB.Incident.Update().Where(incident.IDEQ(incID), incident.TriageStartedAtNotNil()).
+				SetEvidenceAt(time.Now()).ClearClosureProposal().Save(ctx)
+			if err != nil {
+				return err
+			}
+			evidence[incID] = evidence[incID] || n > 0
 		}
 		kind := incidentstate.EvidenceUpdated
 		if created[incID] {

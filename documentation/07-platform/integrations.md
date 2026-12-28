@@ -120,7 +120,7 @@
 
 - 资产：`WHERE group_id IN (授权组)`（`server/internal/integration/read.go:130`）；DTO 字段 `id, hostname, os, osDisplay, ipAddrs, groupId, agentId, agentVersion, sensorVersion, firstSeen, lastSeen, sensorSeen, resources`（:108）。`resources` 来自 `hostres.ViewOf`（`server/internal/hostres/hostres.go:127`）：最新一份主机资源样本加 `stale`（超过 5 分钟为 true，`server/internal/hostres/hostres.go:24`），无样本为 `null`。
 - 事件：`incidentScope` 要求事件**有告警**且**所有告警都归在授权组**（`server/internal/integration/read.go:188`；口径见 `server/internal/alertscope/scope.go:16-38`：有资产看资产当前的组，没有资产看告警自带的 `group_id`）；无告警或含未归属告警的事件不开放，跨组事件任一告警不在范围内即不可见。DTO 仅 `revision, id, createdAt, status, title, resolution, resolvedBy, resolvedAt`（:192），不含原始日志、进程命令行、事件图、AI 研判全文。
-- 事件版本 `incidents.integration_revision`（`server/ent/schema/incident.go:27`，默认 0），由 `incidentstate.Record` 在业务事务内 `+1`（`server/internal/incidentstate/events.go:44`）；13 个包/文件调用 `incidentstate.Record`（correlate、triage、api、closurereview、suppressclose、attemptoutcome、assetretire、integration、decoyreview 等），覆盖人工、AI 与后台变更入口。
+- 事件版本 `incidents.integration_revision`（`server/ent/schema/incident.go:28`，默认 0），由 `incidentstate.Record` 在业务事务内 `+1`（`server/internal/incidentstate/events.go:44`）；13 个包/文件调用 `incidentstate.Record`（correlate、triage、api、closurereview、suppressclose、attemptoutcome、assetretire、integration、decoyreview 等），覆盖人工、AI 与后台变更入口。
 
 ### 3.5 写接口事务与幂等
 

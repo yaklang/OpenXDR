@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"entgo.io/ent"
+	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
@@ -55,6 +56,9 @@ func (Incident) Fields() []ent.Field {
 		field.JSON("closure_proposal", &ClosureProposal{}).Optional(),
 		field.JSON("work", &IncidentWork{}).Optional(),
 		field.Time("work_next_check_at").Optional().Nillable(),
+		// 没认出资产的外部告警开出来的事件：开出它的（规则, 集成, 组, 网站）摘要与告警时刻，新建时写入不再改，按网站归并用
+		field.String("site_key").Optional().Nillable().StructTag(`json:"-"`),
+		field.Time("site_ts").Optional().Nillable().StructTag(`json:"-"`),
 	}
 }
 
@@ -96,7 +100,10 @@ type IncidentWork struct {
 }
 
 func (Incident) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("status", "work_next_check_at")}
+	return []ent.Index{
+		index.Fields("status", "work_next_check_at"),
+		index.Fields("site_key", "site_ts").Annotations(entsql.IndexWhere("site_key IS NOT NULL")),
+	}
 }
 
 // WorkReceipt 受控调查工具的服务端回执引用，保留失败状态供下一轮避免盲目重发。

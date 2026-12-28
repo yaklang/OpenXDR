@@ -13,7 +13,7 @@
 | 遏制提示词与材料结构 | `server/internal/closurereview/contained.go:20`、`server/internal/closurereview/contained.go:47-52` | 独立审计口径 `containedPrompt`；材料字段 `containments` / `receipts` / `quiet_since` / `quiet_hours` |
 | 实体比对与重开 | `server/internal/closurereview/contained_evidence.go:59`、`server/internal/closurereview/contained_evidence.go:194` | 抽取锚点实体、SQL 定向查新证据；`ReopenContained` 在关联事务中重开 |
 | 分级与等级复用 | `server/internal/containment/tier.go:32-60` | 核心资产判定复用 `containment.EffectiveTier` |
-| 人工接管与工作状态 | `server/ent/schema/incident.go:84-86`、`server/internal/incidentwork/work.go:72-81` | `work.manual_owner` / `work.manual_lock` 区分明确人工接管与系统自动升级 |
+| 人工接管与工作状态 | `server/ent/schema/incident.go:88-90`、`server/internal/incidentwork/work.go:72-81` | `work.manual_owner` / `work.manual_lock` 区分明确人工接管与系统自动升级 |
 
 ## 2. 结案流程
 

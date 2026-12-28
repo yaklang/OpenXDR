@@ -37597,6 +37597,8 @@ type IncidentMutation struct {
 	closure_proposal        **schema.ClosureProposal
 	work                    **schema.IncidentWork
 	work_next_check_at      *time.Time
+	site_key                *string
+	site_ts                 *time.Time
 	clearedFields           map[string]struct{}
 	alerts                  map[uuid.UUID]struct{}
 	removedalerts           map[uuid.UUID]struct{}
@@ -38801,6 +38803,104 @@ func (m *IncidentMutation) ResetWorkNextCheckAt() {
 	delete(m.clearedFields, incident.FieldWorkNextCheckAt)
 }
 
+// SetSiteKey sets the "site_key" field.
+func (m *IncidentMutation) SetSiteKey(s string) {
+	m.site_key = &s
+}
+
+// SiteKey returns the value of the "site_key" field in the mutation.
+func (m *IncidentMutation) SiteKey() (r string, exists bool) {
+	v := m.site_key
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSiteKey returns the old "site_key" field's value of the Incident entity.
+// If the Incident object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IncidentMutation) OldSiteKey(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSiteKey is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSiteKey requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSiteKey: %w", err)
+	}
+	return oldValue.SiteKey, nil
+}
+
+// ClearSiteKey clears the value of the "site_key" field.
+func (m *IncidentMutation) ClearSiteKey() {
+	m.site_key = nil
+	m.clearedFields[incident.FieldSiteKey] = struct{}{}
+}
+
+// SiteKeyCleared returns if the "site_key" field was cleared in this mutation.
+func (m *IncidentMutation) SiteKeyCleared() bool {
+	_, ok := m.clearedFields[incident.FieldSiteKey]
+	return ok
+}
+
+// ResetSiteKey resets all changes to the "site_key" field.
+func (m *IncidentMutation) ResetSiteKey() {
+	m.site_key = nil
+	delete(m.clearedFields, incident.FieldSiteKey)
+}
+
+// SetSiteTs sets the "site_ts" field.
+func (m *IncidentMutation) SetSiteTs(t time.Time) {
+	m.site_ts = &t
+}
+
+// SiteTs returns the value of the "site_ts" field in the mutation.
+func (m *IncidentMutation) SiteTs() (r time.Time, exists bool) {
+	v := m.site_ts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSiteTs returns the old "site_ts" field's value of the Incident entity.
+// If the Incident object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *IncidentMutation) OldSiteTs(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSiteTs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSiteTs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSiteTs: %w", err)
+	}
+	return oldValue.SiteTs, nil
+}
+
+// ClearSiteTs clears the value of the "site_ts" field.
+func (m *IncidentMutation) ClearSiteTs() {
+	m.site_ts = nil
+	m.clearedFields[incident.FieldSiteTs] = struct{}{}
+}
+
+// SiteTsCleared returns if the "site_ts" field was cleared in this mutation.
+func (m *IncidentMutation) SiteTsCleared() bool {
+	_, ok := m.clearedFields[incident.FieldSiteTs]
+	return ok
+}
+
+// ResetSiteTs resets all changes to the "site_ts" field.
+func (m *IncidentMutation) ResetSiteTs() {
+	m.site_ts = nil
+	delete(m.clearedFields, incident.FieldSiteTs)
+}
+
 // AddAlertIDs adds the "alerts" edge to the Alert entity by ids.
 func (m *IncidentMutation) AddAlertIDs(ids ...uuid.UUID) {
 	if m.alerts == nil {
@@ -38889,7 +38989,7 @@ func (m *IncidentMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *IncidentMutation) Fields() []string {
-	fields := make([]string, 0, 22)
+	fields := make([]string, 0, 24)
 	if m.created_at != nil {
 		fields = append(fields, incident.FieldCreatedAt)
 	}
@@ -38956,6 +39056,12 @@ func (m *IncidentMutation) Fields() []string {
 	if m.work_next_check_at != nil {
 		fields = append(fields, incident.FieldWorkNextCheckAt)
 	}
+	if m.site_key != nil {
+		fields = append(fields, incident.FieldSiteKey)
+	}
+	if m.site_ts != nil {
+		fields = append(fields, incident.FieldSiteTs)
+	}
 	return fields
 }
 
@@ -39008,6 +39114,10 @@ func (m *IncidentMutation) Field(name string) (ent.Value, bool) {
 		return m.Work()
 	case incident.FieldWorkNextCheckAt:
 		return m.WorkNextCheckAt()
+	case incident.FieldSiteKey:
+		return m.SiteKey()
+	case incident.FieldSiteTs:
+		return m.SiteTs()
 	}
 	return nil, false
 }
@@ -39061,6 +39171,10 @@ func (m *IncidentMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldWork(ctx)
 	case incident.FieldWorkNextCheckAt:
 		return m.OldWorkNextCheckAt(ctx)
+	case incident.FieldSiteKey:
+		return m.OldSiteKey(ctx)
+	case incident.FieldSiteTs:
+		return m.OldSiteTs(ctx)
 	}
 	return nil, fmt.Errorf("unknown Incident field %s", name)
 }
@@ -39224,6 +39338,20 @@ func (m *IncidentMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetWorkNextCheckAt(v)
 		return nil
+	case incident.FieldSiteKey:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSiteKey(v)
+		return nil
+	case incident.FieldSiteTs:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSiteTs(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Incident field %s", name)
 }
@@ -39341,6 +39469,12 @@ func (m *IncidentMutation) ClearedFields() []string {
 	if m.FieldCleared(incident.FieldWorkNextCheckAt) {
 		fields = append(fields, incident.FieldWorkNextCheckAt)
 	}
+	if m.FieldCleared(incident.FieldSiteKey) {
+		fields = append(fields, incident.FieldSiteKey)
+	}
+	if m.FieldCleared(incident.FieldSiteTs) {
+		fields = append(fields, incident.FieldSiteTs)
+	}
 	return fields
 }
 
@@ -39402,6 +39536,12 @@ func (m *IncidentMutation) ClearField(name string) error {
 		return nil
 	case incident.FieldWorkNextCheckAt:
 		m.ClearWorkNextCheckAt()
+		return nil
+	case incident.FieldSiteKey:
+		m.ClearSiteKey()
+		return nil
+	case incident.FieldSiteTs:
+		m.ClearSiteTs()
 		return nil
 	}
 	return fmt.Errorf("unknown Incident nullable field %s", name)
@@ -39476,6 +39616,12 @@ func (m *IncidentMutation) ResetField(name string) error {
 		return nil
 	case incident.FieldWorkNextCheckAt:
 		m.ResetWorkNextCheckAt()
+		return nil
+	case incident.FieldSiteKey:
+		m.ResetSiteKey()
+		return nil
+	case incident.FieldSiteTs:
+		m.ResetSiteTs()
 		return nil
 	}
 	return fmt.Errorf("unknown Incident field %s", name)

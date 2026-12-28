@@ -64,6 +64,10 @@ type Incident struct {
 	Work *schema.IncidentWork `json:"work,omitempty"`
 	// WorkNextCheckAt holds the value of the "work_next_check_at" field.
 	WorkNextCheckAt *time.Time `json:"work_next_check_at,omitempty"`
+	// SiteKey holds the value of the "site_key" field.
+	SiteKey *string `json:"-"`
+	// SiteTs holds the value of the "site_ts" field.
+	SiteTs *time.Time `json:"-"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the IncidentQuery when eager-loading is set.
 	Edges        IncidentEdges `json:"edges"`
@@ -97,9 +101,9 @@ func (*Incident) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case incident.FieldIntegrationRevision, incident.FieldTriageCount, incident.FieldTriageFailures:
 			values[i] = new(sql.NullInt64)
-		case incident.FieldStatus, incident.FieldTitle, incident.FieldResolution, incident.FieldResolvedBy, incident.FieldResolutionSource:
+		case incident.FieldStatus, incident.FieldTitle, incident.FieldResolution, incident.FieldResolvedBy, incident.FieldResolutionSource, incident.FieldSiteKey:
 			values[i] = new(sql.NullString)
-		case incident.FieldCreatedAt, incident.FieldNotifiedAt, incident.FieldResolvedAt, incident.FieldTriagedAt, incident.FieldTriageStartedAt, incident.FieldTriageHeartbeatAt, incident.FieldEvidenceAt, incident.FieldUrgentAt, incident.FieldTriageRetryAt, incident.FieldWorkNextCheckAt:
+		case incident.FieldCreatedAt, incident.FieldNotifiedAt, incident.FieldResolvedAt, incident.FieldTriagedAt, incident.FieldTriageStartedAt, incident.FieldTriageHeartbeatAt, incident.FieldEvidenceAt, incident.FieldUrgentAt, incident.FieldTriageRetryAt, incident.FieldWorkNextCheckAt, incident.FieldSiteTs:
 			values[i] = new(sql.NullTime)
 		case incident.FieldID:
 			values[i] = new(uuid.UUID)
@@ -277,6 +281,20 @@ func (_m *Incident) assignValues(columns []string, values []any) error {
 				_m.WorkNextCheckAt = new(time.Time)
 				*_m.WorkNextCheckAt = value.Time
 			}
+		case incident.FieldSiteKey:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field site_key", values[i])
+			} else if value.Valid {
+				_m.SiteKey = new(string)
+				*_m.SiteKey = value.String
+			}
+		case incident.FieldSiteTs:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field site_ts", values[i])
+			} else if value.Valid {
+				_m.SiteTs = new(time.Time)
+				*_m.SiteTs = value.Time
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -407,6 +425,16 @@ func (_m *Incident) String() string {
 	builder.WriteString(", ")
 	if v := _m.WorkNextCheckAt; v != nil {
 		builder.WriteString("work_next_check_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := _m.SiteKey; v != nil {
+		builder.WriteString("site_key=")
+		builder.WriteString(*v)
+	}
+	builder.WriteString(", ")
+	if v := _m.SiteTs; v != nil {
+		builder.WriteString("site_ts=")
 		builder.WriteString(v.Format(time.ANSIC))
 	}
 	builder.WriteByte(')')

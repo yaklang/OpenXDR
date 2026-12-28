@@ -300,6 +300,34 @@ func (_c *IncidentCreate) SetNillableWorkNextCheckAt(v *time.Time) *IncidentCrea
 	return _c
 }
 
+// SetSiteKey sets the "site_key" field.
+func (_c *IncidentCreate) SetSiteKey(v string) *IncidentCreate {
+	_c.mutation.SetSiteKey(v)
+	return _c
+}
+
+// SetNillableSiteKey sets the "site_key" field if the given value is not nil.
+func (_c *IncidentCreate) SetNillableSiteKey(v *string) *IncidentCreate {
+	if v != nil {
+		_c.SetSiteKey(*v)
+	}
+	return _c
+}
+
+// SetSiteTs sets the "site_ts" field.
+func (_c *IncidentCreate) SetSiteTs(v time.Time) *IncidentCreate {
+	_c.mutation.SetSiteTs(v)
+	return _c
+}
+
+// SetNillableSiteTs sets the "site_ts" field if the given value is not nil.
+func (_c *IncidentCreate) SetNillableSiteTs(v *time.Time) *IncidentCreate {
+	if v != nil {
+		_c.SetSiteTs(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *IncidentCreate) SetID(v uuid.UUID) *IncidentCreate {
 	_c.mutation.SetID(v)
@@ -532,6 +560,14 @@ func (_c *IncidentCreate) createSpec() (*Incident, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.WorkNextCheckAt(); ok {
 		_spec.SetField(incident.FieldWorkNextCheckAt, field.TypeTime, value)
 		_node.WorkNextCheckAt = &value
+	}
+	if value, ok := _c.mutation.SiteKey(); ok {
+		_spec.SetField(incident.FieldSiteKey, field.TypeString, value)
+		_node.SiteKey = &value
+	}
+	if value, ok := _c.mutation.SiteTs(); ok {
+		_spec.SetField(incident.FieldSiteTs, field.TypeTime, value)
+		_node.SiteTs = &value
 	}
 	if nodes := _c.mutation.AlertsIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{

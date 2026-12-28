@@ -178,7 +178,7 @@
 
 ### 6.4 事件字段
 
-`incident` 表相关字段（`server/ent/schema/incident.go:29-57`）：`ai_verdict`、`notified_at`、`triaged_at`、`evidence_at`、`urgent_at`、`triage_failures`（默认 0）、`work`、`work_next_check_at`。`notified_at` 是"已处理（推送或静默）"标记，不等于送达。
+`incident` 表相关字段（`server/ent/schema/incident.go:30-58`）：`ai_verdict`、`notified_at`、`triaged_at`、`evidence_at`、`urgent_at`、`triage_failures`（默认 0）、`work`、`work_next_check_at`。`notified_at` 是"已处理（推送或静默）"标记，不等于送达。
 
 ## 7. 失败策略与限制
 
