@@ -100,6 +100,7 @@ var (
 		"allowlisted":         "地址在执行器的白名单里",
 		"proxy_not_confirmed": "执行器没有确认访客直连本机，封锁可能误伤代理后面的所有人",
 		"no_site":             "执行器上没有配置网站",
+		"not_enforced":        "网站没有处于拦截模式，封了也不会拦",
 		"capacity":            "执行器的名单已满",
 		"expired":             "任务到执行器时已过期",
 		"wrong_executor":      "任务不是发给这个执行器的",
@@ -341,6 +342,7 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 		if err != nil {
 			return err
 		}
+		ai = ai && (inc.Work == nil || !inc.Work.ManualLock)
 		for _, al := range alerts {
 			if len(seen) == maxVerdictActions {
 				break
@@ -365,6 +367,9 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 					return err
 				} else if own {
 					continue
+				}
+				if !strings.HasPrefix(al.RuleID, connector.RulePrefix) {
+					signal = SignalVerdict // 平台规则的告警不按来源分开，次数说明不了这个地址
 				}
 			} else if !fromSource(host, ev, doc) {
 				continue
@@ -837,6 +842,23 @@ func (e *Engine) actionFor(ctx context.Context, db *ent.Client, x *ent.Executor,
 	if c.State != entcontainment.StatePending || c.ExpiresAt == nil || !c.ExpiresAt.After(now) || c.DecidedBy == nil || *c.DecidedBy == "" {
 		return p, "处置已不在待执行状态", nil
 	}
+	// AI 批准之后、WAF 来取之前，开关可能关了，事件也可能结案、改判或由人接管
+	if *c.DecidedBy == commandgate.ReviewerActor {
+		on, err := e.AIBlocks(ctx, x)
+		if err != nil {
+			return p, "", err
+		}
+		if !on {
+			return p, "AI 审批已关闭", nil
+		}
+		inc, err := blockIncident(ctx, db, c)
+		if err != nil {
+			return p, "", err
+		}
+		if _, ok := blockable(inc); !ok {
+			return p, "事件已结案、改判或由人接管", nil
+		}
+	}
 	host, err := db.Asset.Get(ctx, cmd.AssetID)
 	if err != nil {
 		return p, "", err
@@ -1009,9 +1031,14 @@ func sweepExecutorCommands(ctx context.Context, db *ent.Client) error {
 
 // expireBlock 封锁到期：执行器按任务里的到期时间自己解封，平台只收记录。
 // 清掉在途的解除指令，免得它之后超时又把已到期的封锁对账回生效中
+// 结束时间记实际到期的时刻，不记对账的时刻：到期之后、对账之前来的新告警不能算旧的
 func (e *Engine) expireBlock(ctx context.Context, c *ent.Containment) error {
+	ended := e.now()
+	if c.ExpiresAt != nil && c.ExpiresAt.Before(ended) {
+		ended = *c.ExpiresAt
+	}
 	n, err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), entcontainment.ExpiresAtLTE(e.now())).
-		SetState(entcontainment.StateExpired).SetEndedAt(e.now()).ClearLiftCommandID().
+		SetState(entcontainment.StateExpired).SetEndedAt(ended).ClearLiftCommandID().
 		SetReason(appendReasonOnce(c.Reason, "已到期，由执行器自行解封")).Save(ctx)
 	if err != nil {
 		return err

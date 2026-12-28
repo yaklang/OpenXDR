@@ -249,11 +249,15 @@ func Reconcile(ctx context.Context, db *ent.Client, now time.Time) error {
 				if c.State != entcontainment.StateFailed {
 					suffix := classifyFailure(c.Kind, cmd.Status, cmd.Detail)
 					reason := appendReasonOnce(c.Reason, suffix)
+					ended := now
+					if cmd.CompletedAt != nil {
+						ended = *cmd.CompletedAt
+					}
 					n, err := db.Containment.Update().Where(
 						entcontainment.IDEQ(c.ID),
 						entcontainment.StateEQ(c.State),
 						entcontainment.CommandIDEQ(cmdID),
-					).SetState(entcontainment.StateFailed).ClearExpiresAt().SetEndedAt(now).SetReason(reason).Save(ctx)
+					).SetState(entcontainment.StateFailed).ClearExpiresAt().SetEndedAt(ended).SetReason(reason).Save(ctx)
 					if err != nil {
 						return err
 					}

@@ -239,7 +239,7 @@ func envelope(ev event, assetID uuid.UUID, assetOS string) (ingest.Envelope, boo
 	}
 	src := map[string]any{}
 	if ip, err := netip.ParseAddr(ev.ClientIP); err == nil {
-		src["ip"] = ip.String()
+		src["ip"] = ip.Unmap().String()
 	}
 	if ev.Context.Geo.Country != "" {
 		src["location"] = map[string]any{"country": ev.Context.Geo.Country, "city": ev.Context.Geo.City}

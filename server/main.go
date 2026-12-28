@@ -473,7 +473,7 @@ func main() {
 
 // leaderLeases 本文件里 cluster.RunLeader 的调用数（含按配置才启动的）：拿到租约的节点每个任务长期占一条连接。
 // 增删单活任务时同步改，TestLeaderLeasesMatchMain 核对
-const leaderLeases = 35
+const leaderLeases = 36
 
 // openStore 连接数据库，在 schema 锁里建表并完成各模块的库结构迁移。
 func openStore(ctx context.Context, dsn string) (*sql.DB, *ent.Client) {
@@ -1050,6 +1050,9 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 	engine.ExecutorsEnabled = executors == "true"
 	if skipped := unprotected(allowlist); engine.ExecutorsEnabled && len(skipped) > 0 {
 		slog.Warn("ISOLATION_ALLOW 里不是数字 IP 的条目不能防止平台自身地址在 WAF 上被封，请补上对应的数字 IP", "entries", skipped)
+	}
+	if engine.ExecutorsEnabled && os.Getenv("TRUSTED_PROXIES") == "" {
+		slog.Warn("未配置 TRUSTED_PROXIES：控制台前面若有反向代理，登录地址记的是代理的，平台用户自己的公网地址就不能自动避免在 WAF 上被封")
 	}
 	go cluster.RunLeader(ctx, db, "containment", engine.Run)
 	if engine.ExecutorsEnabled {

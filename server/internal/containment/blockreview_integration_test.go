@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -499,4 +500,314 @@ func TestAIBlockQueueRetryFairness(t *testing.T) {
 		}
 	}
 	t.Errorf("四轮未处理第 4 条，请求顺序 %v", seen)
+}
+
+func TestAIBlockEdgeExpiryGap(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	addr := "203.0.113.1"
+	until := a.now.Add(-10 * time.Second)
+	prior := a.client.Containment.Create().SetAssetID(a.host.ID).SetGroupID(a.group).SetExecutorID(a.x.ID).
+		SetCreatedAt(until.Add(-4 * time.Hour)).SetExpiresAt(until).SetBlockHours(4).SetTarget(addr).
+		SetKind(KindBlockAddress).SetKey(a.host.ID.String() + "|" + KindBlockAddress + "|" + addr).SetState(entcontainment.StateActive).
+		SetRole(entcontainment.RoleVictim).SetAlertID(a.report(addr).ID).SetSignal(SignalAIReview).SetReason("测试").SaveX(a.ctx)
+	a.now = a.now.Add(115 * time.Second) // report 的事件时间固定在模拟时钟之前 120 秒
+	reviewBatch(t, a, 1, 1, "suspicious")
+	a.now = a.now.Add(-115 * time.Second)
+	if err := a.e.expireBlock(a.ctx, prior); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := a.e.blockSources(a.ctx, a.x, a.now)
+	if err != nil || len(rows) != 1 || !rows[0].last.After(until) {
+		t.Fatal(rows, err)
+	}
+	a.review()
+	if len(a.asked) != 1 {
+		t.Errorf("到期后 %v 新告警，对账晚 %v，有候选但评审 %d 次", rows[0].last.Sub(until), a.now.Sub(until), len(a.asked))
+	}
+}
+
+func TestAIBlockEdgeRefill(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	a.now = a.now.Add(-58 * time.Minute)
+	reviewBatch(t, a, 1, 30, "suspicious")
+	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.blocks()) != 30 {
+		t.Fatal("没有填满")
+	}
+	a.now = a.now.Add(10 * time.Second)
+	inc := reviewBatch(t, a, 31, 1, "malicious")
+	a.now = a.now.Add(58*time.Minute - 10*time.Second)
+	if err := a.e.reactVerdict(a.ctx, inc); err != nil {
+		t.Fatal(err)
+	}
+	a.review()
+	if len(a.asked) != 5 {
+		t.Fatal("首轮未腾出 5 个名额")
+	}
+	a.now = a.now.Add(15 * time.Second)
+	a.review()
+	for _, c := range a.blocks() {
+		if c.Target == "203.0.113.31" {
+			return
+		}
+	}
+	t.Errorf("满队时第 31 个地址在窗口内，腾出空位后没有补入，共 %d 条", len(a.blocks()))
+}
+
+func TestAIBlockEdgePartial(t *testing.T) {
+	a := aiSetup(t)
+	var als []*ent.Alert
+	for i := range 21 {
+		al := a.report("203.0.113.1")
+		als = append(als, al.Update().SetRuleID(fmt.Sprintf("ext:waf:%d", i)).SaveX(a.ctx))
+	}
+	inc := a.incidentWith(t, "suspicious", 95, als...)
+	f, err := a.e.blockFacts(a.ctx, a.x, &ent.Containment{Target: "203.0.113.1"}, inc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.WAFAlerts) < 21 && !f.Partial {
+		t.Errorf("21 条不同规则仅返回 %d 条，partial=%v", len(f.WAFAlerts), f.Partial)
+	}
+}
+
+func TestAIBlockEdgeDecisionStates(t *testing.T) {
+	a := aiSetup(t)
+	reviewBatch(t, a, 1, 2, "suspicious")
+	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+		t.Fatal(err)
+	}
+	a.now = a.now.Add(70 * time.Minute)
+	rows := a.blocks()
+	if len(rows) != 2 {
+		t.Fatal("预期 2 条")
+	}
+	for i, state := range []entcontainment.State{entcontainment.StateHeld, entcontainment.StateSkipped} {
+		c, err := a.e.closeProposal(a.ctx, rows[i], state, "测试", commandgate.ReviewerActor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.EndedAt == nil || !c.EndedAt.Equal(a.now) {
+			t.Fatal(state, c.EndedAt)
+		}
+		if !blockSettled([]*ent.Containment{c}, a.now.Add(time.Minute), a.now.Add(30*time.Minute)) ||
+			blockSettled([]*ent.Containment{c}, a.now.Add(time.Minute), a.now.Add(61*time.Minute)) {
+			t.Fatal(state)
+		}
+	}
+}
+
+func TestAIBlockEdgeExpiredBudget(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	reviewBatch(t, a, 1, 2, "suspicious")
+	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+		t.Fatal(err)
+	}
+	rows := a.blocks()
+	if len(rows) != 2 {
+		t.Fatal("预期 2 条")
+	}
+	rows[1].Update().SetExpiresAt(a.now.Add(2 * time.Second)).ExecX(a.ctx)
+	a.during = func() { a.now = a.now.Add(3 * time.Second) }
+	a.review()
+	if len(a.asked) != 1 {
+		t.Errorf("第 2 条已过期但仍问模型，总调用 %d 次", len(a.asked))
+	}
+}
+
+// 回执已经落库，模拟 65 分钟后对账任务恢复。
+func TestAIBlockEdgeFailureClock(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	a.now = a.now.Add(-70 * time.Minute)
+	reviewBatch(t, a, 1, 1, "suspicious")
+	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+		t.Fatal(err)
+	}
+	c := a.blocks()[0]
+	done := a.now.Add(5 * time.Minute)
+	cmd := a.client.Command.Create().SetKind(KindBlockAddress).SetTarget(c.Target).SetAssetID(c.AssetID).SetExecutorID(a.x.ID).SetIssuedBy(commandgate.ReviewerActor).SetCreatedAt(a.now).SetStatus("failed").SetCompletedAt(done).SaveX(a.ctx)
+	c.Update().SetState(entcontainment.StatePending).SetCommandID(cmd.ID).SetDecidedBy(commandgate.ReviewerActor).ExecX(a.ctx)
+	a.now = a.now.Add(70 * time.Minute)
+	if err := Reconcile(a.ctx, a.client, a.now); err != nil {
+		t.Fatal(err)
+	}
+	c = a.blocks()[0]
+	if c.State != entcontainment.StateFailed || c.EndedAt == nil {
+		t.Fatal("失败状态或结束时间缺失")
+	}
+	reviewBatch(t, a, 1, 1, "suspicious")
+	a.review()
+	if len(a.asked) != 1 {
+		t.Errorf("失败回执后已过 65 分钟，有新告警，ended_at 比 completed_at 晚 %v，送审 %d 次", c.EndedAt.Sub(done), len(a.asked))
+	}
+}
+
+func TestAIBlockEdgeAttemptReservation(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	reviewBatch(t, a, 1, 2, "suspicious")
+	a.during = func() {
+		match := a.asked[len(a.asked)-1].Address
+		for _, c := range a.blocks() {
+			if c.Target == match && c.AiAsks == 1 && c.AiAskedAt != nil && c.AiAskedAt.Equal(a.now) {
+				return
+			}
+		}
+		t.Fatal("调用前未落库")
+	}
+	a.fail = fmt.Errorf("测试无结果")
+	if err := a.e.ReviewBlocks(a.ctx); err == nil {
+		t.Fatal("连续两次失败应停止")
+	}
+	if len(a.asked) != 2 {
+		t.Fatal("失败次数不符")
+	}
+}
+
+// AI 批准之后、WAF 来取之前情况变了：不再下发
+func TestAIBlockRecheckedAtClaim(t *testing.T) {
+	for name, change := range map[string]func(*aiWAF, *ent.Incident){
+		"没变":      nil,
+		"关 AI 审批": func(a *aiWAF, _ *ent.Incident) { a.x.Update().SetAiApprove(false).ExecX(a.ctx) },
+		"关自主响应": func(a *aiWAF, _ *ent.Incident) {
+			if err := a.e.Config.Save(a.ctx, Config{Scope: ScopeAll}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"关自动处置": func(a *aiWAF, _ *ent.Incident) { a.e.Verdicts = fixed(VerdictPolicy{ProposeConfidence: 70}) },
+		"结案":    func(a *aiWAF, inc *ent.Incident) { inc.Update().SetStatus("closed").ExecX(a.ctx) },
+		"人工接管": func(a *aiWAF, inc *ent.Incident) {
+			inc.Update().SetWork(&schema.IncidentWork{ManualLock: true}).ExecX(a.ctx)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := aiSetup(t)
+			a.e.Config = &Store{DB: a.client}
+			if err := a.e.Config.Save(a.ctx, Config{Enabled: true, Scope: ScopeAll}); err != nil {
+				t.Fatal(err)
+			}
+			inc := a.incidentWith(t, "suspicious", 80, a.report(attacker))
+			a.review()
+			if rows := a.blocks(); len(rows) != 1 || rows[0].State != entcontainment.StatePending {
+				t.Fatalf("应已批准：%+v", rows)
+			}
+			want := 1
+			if change != nil {
+				change(a, inc)
+				want = 0
+			}
+			if got := a.claim(); len(got) != want {
+				t.Fatalf("领到 %d 条，预期 %d", len(got), want)
+			}
+		})
+	}
+}
+
+// 免自动处置的主机，前面的 WAF 也不交给 AI
+func TestAIBlockExemptHost(t *testing.T) {
+	a := aiSetup(t)
+	a.e.Verdicts = fixed(VerdictPolicy{Auto: true, AutoConfidence: 90, ProposeConfidence: 70, Exempt: map[string]bool{a.host.Hostname: true}})
+	a.incidentWith(t, "suspicious", 80, a.report(attacker))
+	a.review()
+	if len(a.asked) != 0 || len(a.blocks()) != 0 {
+		t.Fatalf("问了 %d 次，封锁 %d 条", len(a.asked), len(a.blocks()))
+	}
+}
+
+// from 改成指定规则、来源的一条告警
+func (a *aiWAF) from(src, rule, source string, integration *uuid.UUID, severity int16) *ent.Alert {
+	al := a.report(src)
+	u := al.Update().SetRuleID(rule).SetSeverity(severity).SetCount(21)
+	if integration != nil {
+		u.SetIntegrationID(*integration)
+	} else {
+		u.ClearIntegrationID()
+	}
+	a.client.Event.UpdateOneID(*al.EventID).SetSource(source).ExecX(a.ctx)
+	return u.SaveX(a.ctx)
+}
+
+// 平台规则的告警不按来源分开计数，21 次可能都是别人的：不能据此送审，做旁证也只算一次；
+// 别的集成报的谁都能编，不进材料
+func TestAIBlockEvidenceIsTheirs(t *testing.T) {
+	a := aiSetup(t)
+	other := uuid.New()
+	folded := a.from("198.51.100.55", "11111111-1111-1111-1111-111111111111", connector.Source, &a.source, 4)
+	inc := a.incidentWith(t, "malicious", 95, folded,
+		a.report(attacker),
+		a.from(attacker, "ext:other:rce", connector.Source, &other, 5),
+		a.from(attacker, "agent-rule", "agent", nil, 4))
+	a.review()
+	if len(a.asked) != 1 || a.asked[0].Address != attacker {
+		t.Fatalf("只该审 %s：%+v", attacker, a.asked)
+	}
+	f := a.asked[0]
+	if len(f.WAFAlerts) != 1 || len(f.OtherAlerts) != 1 || f.OtherAlerts[0].Rule != "agent-rule" || f.OtherAlerts[0].Count != 1 {
+		t.Fatalf("材料不对：waf=%+v other=%+v", f.WAFAlerts, f.OtherAlerts)
+	}
+	if err := a.e.proposeBlocks(a.ctx, inc, "测试"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range a.blocks() {
+		if c.Target == "198.51.100.55" && c.Signal != SignalVerdict {
+			t.Fatalf("应由人批准：%+v", c)
+		}
+	}
+}
+
+// 攻击之后再刷低危告警、发无害请求，挤不掉真正的载荷
+func TestAIBlockFloodKeepsPayload(t *testing.T) {
+	a := aiSetup(t)
+	var rows []*ent.Alert
+	add := func(rule string, severity int16, message string, age time.Duration) {
+		al := a.from(attacker, rule, connector.Source, &a.source, severity)
+		at := a.now.Add(-age)
+		a.client.Event.UpdateOneID(*al.EventID).SetTs(at).SetRaw(json.RawMessage(
+			fmt.Sprintf(`{"src_endpoint":{"ip":%q},"message":%q}`, attacker, message))).ExecX(a.ctx)
+		rows = append(rows, al.Update().SetTs(at).SetLastTs(at).SaveX(a.ctx))
+	}
+	add("ext:waf:rce", 5, "GET /.env; id", 10*time.Minute)
+	for i := range 5 {
+		add("ext:waf:rce", 5, fmt.Sprintf("Googlebot %d", i), 9*time.Minute)
+	}
+	for i := range maxFactRules + 2 {
+		add(fmt.Sprintf("ext:waf:low-%d", i), 3, "probe", time.Minute)
+	}
+	f, err := a.e.blockFacts(a.ctx, a.x, &ent.Containment{Target: attacker}, a.incidentWith(t, "suspicious", 70, rows...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Partial || len(f.WAFAlerts) != maxFactRules || f.WAFAlerts[0].Rule != "ext:waf:rce" || !slices.Contains(f.WAFAlerts[0].Samples, "GET /.env; id") {
+		t.Fatalf("载荷被挤掉了：%+v", f.WAFAlerts[0])
+	}
+}
+
+// 归属、登录历史与转发头都要让 AI 看到；双栈写法也认得出是同一个地址
+func TestAIBlockAddressFacts(t *testing.T) {
+	a := aiSetup(t)
+	a.client.IPInfo.Create().SetIP(attacker).SetIpdbAsn(4134).SetIpdbOrg("Example Telecom").SetIpdbCountry("CN").SetPtr("nat.example.net").ExecX(a.ctx)
+	if _, err := a.db.ExecContext(a.ctx, `INSERT INTO auth_events(event_id,asset_id,ts,src_ip,service,source_kind,account,success) VALUES
+ ($1,$3,$4,'::ffff:`+attacker+`','sshd','agent','ops',true), ($2,$3,$4,'`+attacker+`','sshd','agent','root',false)`,
+		uuid.New(), uuid.New(), a.host.ID, a.now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	al := a.report(attacker).Update().SetCount(50).SaveX(a.ctx)
+	mapped := a.from(attacker, "agent-rule", "agent", nil, 4)
+	a.client.Event.UpdateOneID(*mapped.EventID).SetRaw(json.RawMessage(`{"src_endpoint":{"ip":"::ffff:` + attacker + `"}}`)).ExecX(a.ctx)
+	f, err := a.e.blockFacts(a.ctx, a.x, &ent.Containment{Target: attacker}, a.incidentWith(t, "suspicious", 70, al, mapped))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Network == nil || f.Network.Org != "Example Telecom" || f.Network.PTR != "nat.example.net" || f.Logins != 1 {
+		t.Fatalf("地址信息不对：%+v 登录 %d", f.Network, f.Logins)
+	}
+	if len(f.WAFAlerts) != 1 || f.WAFAlerts[0].Forwarded != 50 || f.WAFAlerts[0].ForwardedAddresses != 1 || len(f.OtherAlerts) != 1 {
+		t.Fatalf("告警材料不对：%+v %+v", f.WAFAlerts, f.OtherAlerts)
+	}
 }
