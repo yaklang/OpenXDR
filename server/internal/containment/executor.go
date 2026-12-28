@@ -2,7 +2,8 @@ package containment
 
 // 外部执行器（WAF）：在入口封单个公网 IP。平台不连执行器，由它用集成令牌来取任务、报结果。
 //
-//   - 只有人批准才会产生 block_address 指令：快路径、边界联动与自动处置都到不了这里（decide 直接拒绝这个动作）
+//   - block_address 指令只从 approveBlock 产生：默认由人批准，执行器开了 ai_approve 的由 AI 审计员逐条批准（blockreview.go）。
+//     快路径、边界联动与自动处置都到不了这里（decide 直接拒绝这个动作）
 //   - 指令带 executor_id，从不进 agent 的 Hub；领取、超时、回执、解除、到期各自用条件更新，多节点同时来抢也只有一个成功
 //   - 封锁的到期时间随任务一起签名下发，执行器自己到点解封，平台到点只收记录，不续期也不请 AI 复核
 //   - 回执只是对方的说法：不算处置成功的证据，不能让事件结案（closurereview）
@@ -40,6 +41,7 @@ import (
 	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/clockskew"
+	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/connector"
 	"openxdr/server/internal/decoy"
 	"openxdr/server/internal/facts"
@@ -125,7 +127,8 @@ func ParseBlockAddress(s string) (string, error) {
 	return a.String(), nil
 }
 
-// protectedAddress 不能封的地址，返回原因。批准与下发两个时刻各查一次；approver 是批准人，remote 是其当前请求的地址
+// protectedAddress 不能封的地址，返回原因。批准与下发两个时刻各查一次；approver 是批准人，remote 是其当前请求的地址。
+// 批准的是 AI 审计员时没有「自己的地址」，改为护住所有人最近登录平台用过的地址
 func (e *Engine) protectedAddress(ctx context.Context, db *ent.Client, host *ent.Asset, address, approver, remote string) (string, error) {
 	if canonical, err := ParseBlockAddress(address); err != nil || canonical != address {
 		return address + " 不是规范的公网 IP", nil
@@ -147,14 +150,19 @@ func (e *Engine) protectedAddress(ctx context.Context, db *ent.Client, host *ent
 		return "", nil
 	}
 	// 登录会话最长 7 天。只认成功登录与批准动作：登录失败也记审计，攻击者填个管理员用户名就能让自己封不掉
-	remotes, err := db.AuditLog.Query().Where(auditlog.UsernameEQ(approver), auditlog.ActionIn("login", "containment_approved"),
-		auditlog.TsGTE(time.Now().Add(-7*24*time.Hour))).Unique(true).Select(auditlog.FieldRemoteAddr).Strings(ctx)
+	logins := db.AuditLog.Query().Where(auditlog.ActionIn("login", "containment_approved"), auditlog.TsGTE(time.Now().Add(-7*24*time.Hour)))
+	who := "平台用户最近的登录地址"
+	if approver != commandgate.ReviewerActor {
+		logins.Where(auditlog.UsernameEQ(approver))
+		who = "批准人 " + approver + " 的登录地址"
+	}
+	remotes, err := logins.Unique(true).Select(auditlog.FieldRemoteAddr).Strings(ctx)
 	if err != nil {
 		return "", err
 	}
 	for _, r := range append(remotes, remote) {
 		if a, err := netip.ParseAddr(r); err == nil && a.Unmap() == ip {
-			return address + " 是批准人 " + approver + " 的登录地址", nil
+			return address + " 是" + who, nil
 		}
 	}
 	return "", nil
@@ -287,7 +295,7 @@ func ownAddress(host *ent.Asset, ip string) bool {
 }
 
 // proposeBlocks 研判为恶意的事件里，落在执行器所保护主机上的告警来自公网：提出在执行器上封锁来源。
-// 永远只提出，自动处置全开也一样
+// 只提出：由人批准，执行器开了 ai_approve 的交 AI 审计员
 func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because string) error {
 	if !e.ExecutorsEnabled {
 		return nil
@@ -329,6 +337,7 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 			return err
 		}
 		seen := map[string]bool{}
+		ai := e.AIBlocks(ctx, x)
 		for _, al := range alerts {
 			if len(seen) == maxVerdictActions {
 				break
@@ -343,6 +352,10 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 			if err != nil || seen[address] {
 				continue
 			}
+			signal := SignalVerdict
+			if ai {
+				signal = SignalAIReview
+			}
 			if ev.Source == connector.Source && x.AlertIntegrationID != nil && ptr(al.IntegrationID) == *x.AlertIntegrationID {
 				// 来源是自己的主机，是自己人往外打，不是访客
 				if own, err := e.groupAddress(ctx, x.GroupID, address); err != nil {
@@ -352,13 +365,15 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 				}
 			} else if !fromSource(host, ev, doc) {
 				continue
+			} else if ev.Source == connector.Source || ev.Source == "av" {
+				signal = SignalVerdict // 不是这台 WAF 报的第三方内容，别人伪造一条就能让 AI 封掉任意地址：照旧由人批准
 			}
 			seen[address] = true
 			why := because + "，在 " + x.Label + " 封锁来源 " + address
 			if len(connector.ForwardedFor(ev.Raw)) > 0 {
 				why += "（请求带代理转发头，这个地址可能是代理，封锁会误伤代理后面的其他人）"
 			}
-			if _, err := e.proposeBlock(ctx, x, al, address, DefaultBlockHours, SignalVerdict, why); err != nil && !errors.Is(err, ErrBlockRejected) {
+			if _, err := e.proposeBlock(ctx, x, al, address, DefaultBlockHours, signal, why); err != nil && !errors.Is(err, ErrBlockRejected) {
 				return err
 			}
 		}
@@ -376,7 +391,11 @@ func (e *Engine) proposeBlock(ctx context.Context, x *ent.Executor, al *ent.Aler
 	if !guarded(x, host) {
 		return nil, fmt.Errorf("%w：被保护的主机已下线或移出本组", ErrBlockRejected)
 	}
-	if reason, err := e.protectedAddress(ctx, e.DB, host, address, "", ""); err != nil {
+	approver := ""
+	if signal == SignalAIReview {
+		approver = commandgate.ReviewerActor
+	}
+	if reason, err := e.protectedAddress(ctx, e.DB, host, address, approver, ""); err != nil {
 		return nil, err
 	} else if reason != "" {
 		return nil, fmt.Errorf("%w：%s", ErrBlockRejected, reason)
@@ -396,6 +415,13 @@ func (e *Engine) proposeBlock(ctx context.Context, x *ent.Executor, al *ent.Aler
 		exists, err := e.DB.Containment.Query().Where(entcontainment.KeyEQ(key), open).Exist(ctx)
 		if err != nil {
 			return err
+		}
+		if !exists && signal == SignalAIReview {
+			prior, err := e.DB.Containment.Query().Where(entcontainment.KeyEQ(key), entcontainment.CreatedAtGTE(e.now().Add(-2*blockMemory))).All(ctx)
+			if err != nil {
+				return err
+			}
+			exists, hours = blockSettled(prior, al, e.now()), blockHoursFor(prior, e.now())
 		}
 		if exists {
 			return fmt.Errorf("%w：%s 已有待审批、生效中或处理过的封锁", ErrBlockRejected, address)
@@ -528,6 +554,9 @@ func (e *Engine) approveBlock(ctx context.Context, c *ent.Containment, actor, re
 	}
 	if code := e.ExecutorReady(x); code != "" {
 		return nil, fmt.Errorf("%w：%s", ErrExecutorUnavailable, executorReasons[code])
+	}
+	if actor == commandgate.ReviewerActor && !e.AIBlocks(ctx, x) {
+		return nil, fmt.Errorf("%w：这个执行器现在不由 AI 审批", ErrExecutorUnavailable)
 	}
 	host, err := e.DB.Asset.Get(ctx, c.AssetID)
 	if err != nil {
@@ -1061,7 +1090,7 @@ var ErrExecutorSource = errors.New("告警集成须授权 events:write，且与�
 var ErrExecutorBusy = errors.New("还有待审批或生效中的封锁，先处理完再改被保护的主机或删除")
 
 // SaveExecutor 新建或修改集成的执行器配置。换主机要等手上的封锁都结束，免得解封找不到原来的位置
-func SaveExecutor(ctx context.Context, tx *ent.Tx, integration, group, asset uuid.UUID, source *uuid.UUID, label string, enabled bool) (*ent.Executor, error) {
+func SaveExecutor(ctx context.Context, tx *ent.Tx, integration, group, asset uuid.UUID, source *uuid.UUID, label string, enabled, aiApprove bool) (*ent.Executor, error) {
 	// 锁住主机行：与主机换组互斥，绑定之后它不会再离开这个组
 	host, err := tx.Asset.Query().Where(entasset.IDEQ(asset), entasset.GroupIDEQ(group), entasset.RetiredAtIsNil()).
 		Where(func(s *entsql.Selector) { s.ForUpdate() }).Exist(ctx)
@@ -1090,14 +1119,14 @@ func SaveExecutor(ctx context.Context, tx *ent.Tx, integration, group, asset uui
 		}
 	}
 	if x == nil {
-		return tx.Executor.Create().SetIntegrationID(integration).SetGroupID(group).SetAssetID(asset).SetNillableAlertIntegrationID(source).SetLabel(label).SetEnabled(enabled).Save(ctx)
+		return tx.Executor.Create().SetIntegrationID(integration).SetGroupID(group).SetAssetID(asset).SetNillableAlertIntegrationID(source).SetLabel(label).SetEnabled(enabled).SetAiApprove(aiApprove).Save(ctx)
 	}
 	if x.AssetID != asset || x.GroupID != group {
 		if err := executorIdle(ctx, tx, x.ID); err != nil {
 			return nil, err
 		}
 	}
-	update := tx.Executor.UpdateOne(x).SetGroupID(group).SetAssetID(asset).SetLabel(label).SetEnabled(enabled)
+	update := tx.Executor.UpdateOne(x).SetGroupID(group).SetAssetID(asset).SetLabel(label).SetEnabled(enabled).SetAiApprove(aiApprove)
 	if source == nil {
 		return update.ClearAlertIntegrationID().Save(ctx)
 	}

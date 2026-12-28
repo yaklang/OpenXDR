@@ -45,8 +45,8 @@
 | `identity-maintenance` | `directory.RunMaintenance` | 保留 `IDENTITY_RUN_RETENTION_DAYS` 默认 30 天 | `server/main.go:567`、`server/main.go:571` |
 | `identity-graph` | `identity.RunGraph` | 每 1 分钟一轮，单轮超时 5 分钟，失败下轮重试 | `server/main.go:571`、`server/internal/identity/graph.go:21` |
 | `asset-retire-close` | `assetretire.Closer.Run` | 每 1 分钟兜底结案纯退役资产遗留事件 | `server/main.go:677`、`server/internal/assetretire/retire.go:128` |
-| `vuln-sync` | `vuln.Syncer.Run` | `VULN_SYNC_HOURS` 默认 24（0 关闭）；OSV 基址 `VULN_OSV_URL`，默认 `https://osv-vulnerabilities.storage.googleapis.com`；`VULN_DIR` 指向离线目录时不联网 | `server/main.go:1534-1537`、`server/internal/vuln/sync.go:26` |
-| `authentik-events` | `authentik.Poller.Run` | 每 30 秒；需 `AUTHENTIK_URL`、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 与事件总线 | `server/main.go:1219-1220` |
+| `vuln-sync` | `vuln.Syncer.Run` | `VULN_SYNC_HOURS` 默认 24（0 关闭）；OSV 基址 `VULN_OSV_URL`，默认 `https://osv-vulnerabilities.storage.googleapis.com`；`VULN_DIR` 指向离线目录时不联网 | `server/main.go:1537-1540`、`server/internal/vuln/sync.go:26` |
+| `authentik-events` | `authentik.Poller.Run` | 每 30 秒；需 `AUTHENTIK_URL`、`AUTHENTIK_RESPONSE_TOKEN`、`AUTHENTIK_ASSET` 与事件总线 | `server/main.go:1222-1223` |
 
 ## 边界与相邻分部
 

@@ -12,7 +12,7 @@ import { TableCard } from './Page'
 import { TableActions } from './TableActions'
 import { errText } from './format'
 
-interface FormValues { assetId: string; alertIntegrationId?: string; label: string; enabled: boolean }
+interface FormValues { assetId: string; alertIntegrationId?: string; label: string; enabled: boolean; aiApprove: boolean }
 // 集成还能不能报告警：停用或被收回 events:write 就收不到了
 const reports = (i: IntegrationRow) => i.enabled && i.scopes.includes('events:write')
 interface Row { integration: IntegrationRow; executor?: ExecutorRow }
@@ -48,7 +48,7 @@ export function ExecutorsCard({ integrations }: { integrations: IntegrationRow[]
   }
   const openEdit = (row: Row) => {
     form.resetFields()
-    form.setFieldsValue({ assetId: row.executor?.assetId, alertIntegrationId: row.executor?.alertIntegrationId ?? undefined, label: row.executor?.label ?? '', enabled: row.executor?.enabled ?? true })
+    form.setFieldsValue({ assetId: row.executor?.assetId, alertIntegrationId: row.executor?.alertIntegrationId ?? undefined, label: row.executor?.label ?? '', enabled: row.executor?.enabled ?? true, aiApprove: row.executor?.aiApprove ?? false })
     setEditing(row)
   }
 
@@ -90,7 +90,7 @@ export function ExecutorsCard({ integrations }: { integrations: IntegrationRow[]
             },
             {
               title: t('executorState'), render: (_, { executor: x }) =>
-                x ? <ExecutorTags enabled={x.enabled} online={x.online} /> : <Tag>{t('executorUnset')}</Tag>,
+                x ? <Space size={4} wrap><ExecutorTags enabled={x.enabled} online={x.online} />{x.aiApprove && <Tag color="purple">{t('executorAITag')}</Tag>}</Space> : <Tag>{t('executorUnset')}</Tag>,
             },
             { title: t('executorLastSeen'), render: (_, r) => r.executor?.lastSeenAt ? <Ago iso={r.executor.lastSeenAt} /> : '—' },
             {
@@ -118,6 +118,7 @@ export function ExecutorsCard({ integrations }: { integrations: IntegrationRow[]
           {assets.isError && <LoadError error={assets.error} onRetry={() => assets.refetch()} />}
           <Form.Item name="label" label={t('executorLabel')} extra={t('executorLabelHint')} rules={[{ required: true, whitespace: true, max: 100 }]}><Input maxLength={100} /></Form.Item>
           <Form.Item name="enabled" label={t('executorEnabled')} extra={t('executorEnabledHint')} valuePropName="checked"><Switch /></Form.Item>
+          <Form.Item name="aiApprove" label={t('executorAIApprove')} extra={t('executorAIApproveHint')} valuePropName="checked"><Switch /></Form.Item>
         </Form>
       </Modal>
     </TableCard>

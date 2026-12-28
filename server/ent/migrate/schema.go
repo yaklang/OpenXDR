@@ -1041,6 +1041,7 @@ var (
 		{Name: "alert_integration_id", Type: field.TypeUUID, Nullable: true},
 		{Name: "label", Type: field.TypeString, Size: 100},
 		{Name: "enabled", Type: field.TypeBool, Default: false},
+		{Name: "ai_approve", Type: field.TypeBool, Default: false},
 		{Name: "last_seen_at", Type: field.TypeTime, Nullable: true},
 	}
 	// ExecutorsTable holds the schema information for the "executors" table.

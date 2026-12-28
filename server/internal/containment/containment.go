@@ -74,6 +74,10 @@ type Engine struct {
 	EdgeHosts func() []string
 	// ExecutorsEnabled 外部执行器（WAF）封 IP 的开关（EXECUTOR_RESPONSE_ENABLED）：关着不提也不派新的封锁，解封照发，见 executor.go
 	ExecutorsEnabled bool
+	// BlockJudge 判断一条 WAF 封锁批不批，空则用 Runtime 问模型，见 blockreview.go
+	BlockJudge BlockJudge
+	// 问模型没结果的封锁下次可重试的时刻，只在 AI 审批循环里读写
+	blockRetry map[uuid.UUID]time.Time
 	// 已处理过的结论：事件 → 研判时刻，只在单活循环里读写
 	verdictSeen map[uuid.UUID]time.Time
 	// 误报自动解除失败后的退避时刻：处置 ID → 下次可重试时刻，只在单活循环里读写

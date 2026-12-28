@@ -15,6 +15,8 @@ import (
 	"openxdr/server/ent/question"
 	"openxdr/server/ent/setting"
 	"openxdr/server/internal/cluster"
+	"openxdr/server/internal/commandgate"
+	responsecontainment "openxdr/server/internal/containment"
 	"openxdr/server/internal/questions"
 	"openxdr/server/internal/review"
 )
@@ -148,11 +150,11 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 	if err != nil {
 		return Text{}, nil, err
 	}
-	pending, err := n.DB.Containment.Query().Where(containment.StateEQ(containment.StateProposed), containment.ExpiresAtGT(now)).Count(ctx)
+	pending, err := n.DB.Containment.Query().Where(containment.StateEQ(containment.StateProposed), containment.SignalNEQ(responsecontainment.SignalAIReview), containment.ExpiresAtGT(now)).Count(ctx)
 	if err != nil {
 		return Text{}, nil, err
 	}
-	expired := 0
+	expired, blocked := 0, 0
 	if !prev.At.IsZero() {
 		// 补发按实际成功时刻划窗。审批超时写入 ended_at，人工驳回另有 decided_by。
 		since := prev.At
@@ -161,6 +163,13 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 		}
 		expired, err = n.DB.Containment.Query().Where(containment.StateEQ(containment.StateDeclined), containment.DecidedByIsNil(),
 			containment.EndedAtGT(since), containment.EndedAtLTE(now)).Count(ctx)
+		if err != nil {
+			return Text{}, nil, err
+		}
+		// AI 审批的 WAF 封锁不逐条通知，在这里报个数
+		blocked, err = n.DB.Containment.Query().Where(containment.SignalEQ(responsecontainment.SignalAIReview), containment.DecidedByEQ(commandgate.ReviewerActor),
+			containment.StateIn(containment.StatePending, containment.StateActive, containment.StateExpired, containment.StateLifted),
+			containment.CreatedAtGT(since), containment.CreatedAtLTE(now)).Count(ctx)
 		if err != nil {
 			return Text{}, nil, err
 		}
@@ -236,6 +245,9 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 	fmt.Fprintf(&b, "待复核 %d 起，待答 %d 个，处置提议待批 %d 个", len(rows), len(qs), pending)
 	if !prev.At.IsZero() {
 		fmt.Fprintf(&b, "，上次日报以来过期 %d 个", expired)
+	}
+	if blocked > 0 {
+		fmt.Fprintf(&b, "；AI 在 WAF 上封锁了 %d 个地址", blocked)
 	}
 	return Text{Title: "OpenXDR 日报", Body: b.String()}, listed, nil
 }

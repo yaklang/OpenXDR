@@ -28,6 +28,8 @@ const (
 	FieldLabel = "label"
 	// FieldEnabled holds the string denoting the enabled field in the database.
 	FieldEnabled = "enabled"
+	// FieldAiApprove holds the string denoting the ai_approve field in the database.
+	FieldAiApprove = "ai_approve"
 	// FieldLastSeenAt holds the string denoting the last_seen_at field in the database.
 	FieldLastSeenAt = "last_seen_at"
 	// Table holds the table name of the executor in the database.
@@ -44,6 +46,7 @@ var Columns = []string{
 	FieldAlertIntegrationID,
 	FieldLabel,
 	FieldEnabled,
+	FieldAiApprove,
 	FieldLastSeenAt,
 }
 
@@ -64,6 +67,8 @@ var (
 	LabelValidator func(string) error
 	// DefaultEnabled holds the default value on creation for the "enabled" field.
 	DefaultEnabled bool
+	// DefaultAiApprove holds the default value on creation for the "ai_approve" field.
+	DefaultAiApprove bool
 	// DefaultID holds the default value on creation for the "id" field.
 	DefaultID func() uuid.UUID
 )
@@ -109,6 +114,11 @@ func ByLabel(opts ...sql.OrderTermOption) OrderOption {
 // ByEnabled orders the results by the enabled field.
 func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldEnabled, opts...).ToFunc()
+}
+
+// ByAiApprove orders the results by the ai_approve field.
+func ByAiApprove(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAiApprove, opts...).ToFunc()
 }
 
 // ByLastSeenAt orders the results by the last_seen_at field.

@@ -1052,6 +1052,9 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 		slog.Warn("ISOLATION_ALLOW 里不是数字 IP 的条目不能防止平台自身地址在 WAF 上被封，请补上对应的数字 IP", "entries", skipped)
 	}
 	go cluster.RunLeader(ctx, db, "containment", engine.Run)
+	if engine.ExecutorsEnabled {
+		go cluster.RunLeader(ctx, db, "waf-block-review", engine.RunBlockReviews)
+	}
 	return engine, store
 }
 

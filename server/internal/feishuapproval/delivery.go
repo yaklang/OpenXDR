@@ -296,10 +296,10 @@ func (s *Service) enqueue(ctx context.Context, c Config) error {
 	return nil
 }
 
-// enqueueContainments 待审批处置推给资产所在组的 admin，口径与命令审批相同
+// enqueueContainments 待审批处置推给资产所在组的 admin，口径与命令审批相同；交 AI 审批的（containment.SignalAIReview）不推
 func (s *Service) enqueueContainments(ctx context.Context, c Config) error {
 	rows, err := s.SQL.QueryContext(ctx, `SELECT p.id,p.group_id,p.expires_at,b.user_id,b.tenant,b.open_id
- FROM (SELECT id,group_id,expires_at,created_at FROM containments WHERE state='proposed' AND group_id IS NOT NULL AND expires_at>now() ORDER BY created_at LIMIT 200) p
+ FROM (SELECT id,group_id,expires_at,created_at FROM containments WHERE state='proposed' AND signal<>'ai:review' AND group_id IS NOT NULL AND expires_at>now() ORDER BY created_at LIMIT 200) p
  JOIN feishu_approval_bindings b ON b.app_id=$1
  WHERE NOT EXISTS(SELECT 1 FROM feishu_approval_deliveries d WHERE d.containment_id=p.id AND d.user_id=b.user_id AND d.app_id=$1 AND d.revision=$2)
  ORDER BY p.created_at`, c.AppID, c.Revision)

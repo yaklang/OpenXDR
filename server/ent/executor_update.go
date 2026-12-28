@@ -119,6 +119,20 @@ func (_u *ExecutorUpdate) SetNillableEnabled(v *bool) *ExecutorUpdate {
 	return _u
 }
 
+// SetAiApprove sets the "ai_approve" field.
+func (_u *ExecutorUpdate) SetAiApprove(v bool) *ExecutorUpdate {
+	_u.mutation.SetAiApprove(v)
+	return _u
+}
+
+// SetNillableAiApprove sets the "ai_approve" field if the given value is not nil.
+func (_u *ExecutorUpdate) SetNillableAiApprove(v *bool) *ExecutorUpdate {
+	if v != nil {
+		_u.SetAiApprove(*v)
+	}
+	return _u
+}
+
 // SetLastSeenAt sets the "last_seen_at" field.
 func (_u *ExecutorUpdate) SetLastSeenAt(v time.Time) *ExecutorUpdate {
 	_u.mutation.SetLastSeenAt(v)
@@ -213,6 +227,9 @@ func (_u *ExecutorUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(executor.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.AiApprove(); ok {
+		_spec.SetField(executor.FieldAiApprove, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.LastSeenAt(); ok {
 		_spec.SetField(executor.FieldLastSeenAt, field.TypeTime, value)
@@ -326,6 +343,20 @@ func (_u *ExecutorUpdateOne) SetEnabled(v bool) *ExecutorUpdateOne {
 func (_u *ExecutorUpdateOne) SetNillableEnabled(v *bool) *ExecutorUpdateOne {
 	if v != nil {
 		_u.SetEnabled(*v)
+	}
+	return _u
+}
+
+// SetAiApprove sets the "ai_approve" field.
+func (_u *ExecutorUpdateOne) SetAiApprove(v bool) *ExecutorUpdateOne {
+	_u.mutation.SetAiApprove(v)
+	return _u
+}
+
+// SetNillableAiApprove sets the "ai_approve" field if the given value is not nil.
+func (_u *ExecutorUpdateOne) SetNillableAiApprove(v *bool) *ExecutorUpdateOne {
+	if v != nil {
+		_u.SetAiApprove(*v)
 	}
 	return _u
 }
@@ -454,6 +485,9 @@ func (_u *ExecutorUpdateOne) sqlSave(ctx context.Context) (_node *Executor, err 
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(executor.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.AiApprove(); ok {
+		_spec.SetField(executor.FieldAiApprove, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.LastSeenAt(); ok {
 		_spec.SetField(executor.FieldLastSeenAt, field.TypeTime, value)

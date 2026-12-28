@@ -87,6 +87,20 @@ func (_c *ExecutorCreate) SetNillableEnabled(v *bool) *ExecutorCreate {
 	return _c
 }
 
+// SetAiApprove sets the "ai_approve" field.
+func (_c *ExecutorCreate) SetAiApprove(v bool) *ExecutorCreate {
+	_c.mutation.SetAiApprove(v)
+	return _c
+}
+
+// SetNillableAiApprove sets the "ai_approve" field if the given value is not nil.
+func (_c *ExecutorCreate) SetNillableAiApprove(v *bool) *ExecutorCreate {
+	if v != nil {
+		_c.SetAiApprove(*v)
+	}
+	return _c
+}
+
 // SetLastSeenAt sets the "last_seen_at" field.
 func (_c *ExecutorCreate) SetLastSeenAt(v time.Time) *ExecutorCreate {
 	_c.mutation.SetLastSeenAt(v)
@@ -158,6 +172,10 @@ func (_c *ExecutorCreate) defaults() {
 		v := executor.DefaultEnabled
 		_c.mutation.SetEnabled(v)
 	}
+	if _, ok := _c.mutation.AiApprove(); !ok {
+		v := executor.DefaultAiApprove
+		_c.mutation.SetAiApprove(v)
+	}
 	if _, ok := _c.mutation.ID(); !ok {
 		v := executor.DefaultID()
 		_c.mutation.SetID(v)
@@ -188,6 +206,9 @@ func (_c *ExecutorCreate) check() error {
 	}
 	if _, ok := _c.mutation.Enabled(); !ok {
 		return &ValidationError{Name: "enabled", err: errors.New(`ent: missing required field "Executor.enabled"`)}
+	}
+	if _, ok := _c.mutation.AiApprove(); !ok {
+		return &ValidationError{Name: "ai_approve", err: errors.New(`ent: missing required field "Executor.ai_approve"`)}
 	}
 	return nil
 }
@@ -251,6 +272,10 @@ func (_c *ExecutorCreate) createSpec() (*Executor, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Enabled(); ok {
 		_spec.SetField(executor.FieldEnabled, field.TypeBool, value)
 		_node.Enabled = value
+	}
+	if value, ok := _c.mutation.AiApprove(); ok {
+		_spec.SetField(executor.FieldAiApprove, field.TypeBool, value)
+		_node.AiApprove = value
 	}
 	if value, ok := _c.mutation.LastSeenAt(); ok {
 		_spec.SetField(executor.FieldLastSeenAt, field.TypeTime, value)

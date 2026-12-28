@@ -46,8 +46,12 @@ const cancellable = (c: Containment) => !!c.executor && c.state === 'pending' &&
 
 const LIFT_PROGRESS: Record<string, MsgKey> = { pending: 'cmtLiftWaiting', sent: 'cmtLiftTaken', unknown: 'cmtLiftNoReceipt' }
 
+// 交给 AI 审批的 WAF 封锁；人也可以抢先批准或驳回
+const AI_REVIEW = 'ai:review'
+
 // WAF 上的封锁与解封都要等对方来取，按指令状态细分；其余处置照旧
 const stateKey = (c: Containment): MsgKey => {
+  if (c.state === 'proposed' && c.signal === AI_REVIEW) return 'cmtAIReviewing'
   if (!c.executor || (c.state !== 'pending' && c.state !== 'active')) return STATE[c.state].key
   if (c.liftStatus && LIFT_PROGRESS[c.liftStatus]) return LIFT_PROGRESS[c.liftStatus]
   if (c.state === 'active') return STATE.active.key

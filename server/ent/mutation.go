@@ -30288,6 +30288,7 @@ type ExecutorMutation struct {
 	alert_integration_id *uuid.UUID
 	label                *string
 	enabled              *bool
+	ai_approve           *bool
 	last_seen_at         *time.Time
 	clearedFields        map[string]struct{}
 	done                 bool
@@ -30664,6 +30665,42 @@ func (m *ExecutorMutation) ResetEnabled() {
 	m.enabled = nil
 }
 
+// SetAiApprove sets the "ai_approve" field.
+func (m *ExecutorMutation) SetAiApprove(b bool) {
+	m.ai_approve = &b
+}
+
+// AiApprove returns the value of the "ai_approve" field in the mutation.
+func (m *ExecutorMutation) AiApprove() (r bool, exists bool) {
+	v := m.ai_approve
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAiApprove returns the old "ai_approve" field's value of the Executor entity.
+// If the Executor object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ExecutorMutation) OldAiApprove(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAiApprove is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAiApprove requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAiApprove: %w", err)
+	}
+	return oldValue.AiApprove, nil
+}
+
+// ResetAiApprove resets all changes to the "ai_approve" field.
+func (m *ExecutorMutation) ResetAiApprove() {
+	m.ai_approve = nil
+}
+
 // SetLastSeenAt sets the "last_seen_at" field.
 func (m *ExecutorMutation) SetLastSeenAt(t time.Time) {
 	m.last_seen_at = &t
@@ -30747,7 +30784,7 @@ func (m *ExecutorMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ExecutorMutation) Fields() []string {
-	fields := make([]string, 0, 8)
+	fields := make([]string, 0, 9)
 	if m.created_at != nil {
 		fields = append(fields, executor.FieldCreatedAt)
 	}
@@ -30768,6 +30805,9 @@ func (m *ExecutorMutation) Fields() []string {
 	}
 	if m.enabled != nil {
 		fields = append(fields, executor.FieldEnabled)
+	}
+	if m.ai_approve != nil {
+		fields = append(fields, executor.FieldAiApprove)
 	}
 	if m.last_seen_at != nil {
 		fields = append(fields, executor.FieldLastSeenAt)
@@ -30794,6 +30834,8 @@ func (m *ExecutorMutation) Field(name string) (ent.Value, bool) {
 		return m.Label()
 	case executor.FieldEnabled:
 		return m.Enabled()
+	case executor.FieldAiApprove:
+		return m.AiApprove()
 	case executor.FieldLastSeenAt:
 		return m.LastSeenAt()
 	}
@@ -30819,6 +30861,8 @@ func (m *ExecutorMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldLabel(ctx)
 	case executor.FieldEnabled:
 		return m.OldEnabled(ctx)
+	case executor.FieldAiApprove:
+		return m.OldAiApprove(ctx)
 	case executor.FieldLastSeenAt:
 		return m.OldLastSeenAt(ctx)
 	}
@@ -30878,6 +30922,13 @@ func (m *ExecutorMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetEnabled(v)
+		return nil
+	case executor.FieldAiApprove:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAiApprove(v)
 		return nil
 	case executor.FieldLastSeenAt:
 		v, ok := value.(time.Time)
@@ -30970,6 +31021,9 @@ func (m *ExecutorMutation) ResetField(name string) error {
 		return nil
 	case executor.FieldEnabled:
 		m.ResetEnabled()
+		return nil
+	case executor.FieldAiApprove:
+		m.ResetAiApprove()
 		return nil
 	case executor.FieldLastSeenAt:
 		m.ResetLastSeenAt()

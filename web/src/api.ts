@@ -2647,11 +2647,13 @@ export interface ExecutorRow {
   alertIntegrationId: string | null
   label: string
   enabled: boolean
+  // 封锁由 AI 审批，不等人
+  aiApprove: boolean
   online: boolean
   lastSeenAt: string | null
 }
 export const fetchExecutors = () => get<{ enabled: boolean; publicKey: string; items: ExecutorRow[] }>('/api/executors')
-export const saveExecutor = (integrationId: string, body: { assetId: string; alertIntegrationId: string | null; label: string; enabled: boolean }) => send('PUT', `/api/executors/${integrationId}`, body)
+export const saveExecutor = (integrationId: string, body: { assetId: string; alertIntegrationId: string | null; label: string; enabled: boolean; aiApprove: boolean }) => send('PUT', `/api/executors/${integrationId}`, body)
 export const deleteExecutor = (integrationId: string) => send('DELETE', `/api/executors/${integrationId}`)
 
 export interface SyslogStatus {
