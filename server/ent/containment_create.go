@@ -279,6 +279,34 @@ func (_c *ContainmentCreate) SetNillableBlockHours(v *int) *ContainmentCreate {
 	return _c
 }
 
+// SetAiAsks sets the "ai_asks" field.
+func (_c *ContainmentCreate) SetAiAsks(v int) *ContainmentCreate {
+	_c.mutation.SetAiAsks(v)
+	return _c
+}
+
+// SetNillableAiAsks sets the "ai_asks" field if the given value is not nil.
+func (_c *ContainmentCreate) SetNillableAiAsks(v *int) *ContainmentCreate {
+	if v != nil {
+		_c.SetAiAsks(*v)
+	}
+	return _c
+}
+
+// SetAiAskedAt sets the "ai_asked_at" field.
+func (_c *ContainmentCreate) SetAiAskedAt(v time.Time) *ContainmentCreate {
+	_c.mutation.SetAiAskedAt(v)
+	return _c
+}
+
+// SetNillableAiAskedAt sets the "ai_asked_at" field if the given value is not nil.
+func (_c *ContainmentCreate) SetNillableAiAskedAt(v *time.Time) *ContainmentCreate {
+	if v != nil {
+		_c.SetAiAskedAt(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *ContainmentCreate) SetID(v uuid.UUID) *ContainmentCreate {
 	_c.mutation.SetID(v)
@@ -344,6 +372,10 @@ func (_c *ContainmentCreate) defaults() {
 		v := containment.DefaultBlockHours
 		_c.mutation.SetBlockHours(v)
 	}
+	if _, ok := _c.mutation.AiAsks(); !ok {
+		v := containment.DefaultAiAsks
+		_c.mutation.SetAiAsks(v)
+	}
 	if _, ok := _c.mutation.ID(); !ok {
 		v := containment.DefaultID()
 		_c.mutation.SetID(v)
@@ -397,6 +429,9 @@ func (_c *ContainmentCreate) check() error {
 	}
 	if _, ok := _c.mutation.BlockHours(); !ok {
 		return &ValidationError{Name: "block_hours", err: errors.New(`ent: missing required field "Containment.block_hours"`)}
+	}
+	if _, ok := _c.mutation.AiAsks(); !ok {
+		return &ValidationError{Name: "ai_asks", err: errors.New(`ent: missing required field "Containment.ai_asks"`)}
 	}
 	return nil
 }
@@ -524,6 +559,14 @@ func (_c *ContainmentCreate) createSpec() (*Containment, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.BlockHours(); ok {
 		_spec.SetField(containment.FieldBlockHours, field.TypeInt, value)
 		_node.BlockHours = value
+	}
+	if value, ok := _c.mutation.AiAsks(); ok {
+		_spec.SetField(containment.FieldAiAsks, field.TypeInt, value)
+		_node.AiAsks = value
+	}
+	if value, ok := _c.mutation.AiAskedAt(); ok {
+		_spec.SetField(containment.FieldAiAskedAt, field.TypeTime, value)
+		_node.AiAskedAt = &value
 	}
 	return _node, _spec
 }

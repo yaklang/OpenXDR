@@ -438,6 +438,47 @@ func (_u *ContainmentUpdate) AddBlockHours(v int) *ContainmentUpdate {
 	return _u
 }
 
+// SetAiAsks sets the "ai_asks" field.
+func (_u *ContainmentUpdate) SetAiAsks(v int) *ContainmentUpdate {
+	_u.mutation.ResetAiAsks()
+	_u.mutation.SetAiAsks(v)
+	return _u
+}
+
+// SetNillableAiAsks sets the "ai_asks" field if the given value is not nil.
+func (_u *ContainmentUpdate) SetNillableAiAsks(v *int) *ContainmentUpdate {
+	if v != nil {
+		_u.SetAiAsks(*v)
+	}
+	return _u
+}
+
+// AddAiAsks adds value to the "ai_asks" field.
+func (_u *ContainmentUpdate) AddAiAsks(v int) *ContainmentUpdate {
+	_u.mutation.AddAiAsks(v)
+	return _u
+}
+
+// SetAiAskedAt sets the "ai_asked_at" field.
+func (_u *ContainmentUpdate) SetAiAskedAt(v time.Time) *ContainmentUpdate {
+	_u.mutation.SetAiAskedAt(v)
+	return _u
+}
+
+// SetNillableAiAskedAt sets the "ai_asked_at" field if the given value is not nil.
+func (_u *ContainmentUpdate) SetNillableAiAskedAt(v *time.Time) *ContainmentUpdate {
+	if v != nil {
+		_u.SetAiAskedAt(*v)
+	}
+	return _u
+}
+
+// ClearAiAskedAt clears the value of the "ai_asked_at" field.
+func (_u *ContainmentUpdate) ClearAiAskedAt() *ContainmentUpdate {
+	_u.mutation.ClearAiAskedAt()
+	return _u
+}
+
 // Mutation returns the ContainmentMutation object of the builder.
 func (_u *ContainmentUpdate) Mutation() *ContainmentMutation {
 	return _u.mutation
@@ -607,6 +648,18 @@ func (_u *ContainmentUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	}
 	if value, ok := _u.mutation.AddedBlockHours(); ok {
 		_spec.AddField(containment.FieldBlockHours, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AiAsks(); ok {
+		_spec.SetField(containment.FieldAiAsks, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedAiAsks(); ok {
+		_spec.AddField(containment.FieldAiAsks, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AiAskedAt(); ok {
+		_spec.SetField(containment.FieldAiAskedAt, field.TypeTime, value)
+	}
+	if _u.mutation.AiAskedAtCleared() {
+		_spec.ClearField(containment.FieldAiAskedAt, field.TypeTime)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -1037,6 +1090,47 @@ func (_u *ContainmentUpdateOne) AddBlockHours(v int) *ContainmentUpdateOne {
 	return _u
 }
 
+// SetAiAsks sets the "ai_asks" field.
+func (_u *ContainmentUpdateOne) SetAiAsks(v int) *ContainmentUpdateOne {
+	_u.mutation.ResetAiAsks()
+	_u.mutation.SetAiAsks(v)
+	return _u
+}
+
+// SetNillableAiAsks sets the "ai_asks" field if the given value is not nil.
+func (_u *ContainmentUpdateOne) SetNillableAiAsks(v *int) *ContainmentUpdateOne {
+	if v != nil {
+		_u.SetAiAsks(*v)
+	}
+	return _u
+}
+
+// AddAiAsks adds value to the "ai_asks" field.
+func (_u *ContainmentUpdateOne) AddAiAsks(v int) *ContainmentUpdateOne {
+	_u.mutation.AddAiAsks(v)
+	return _u
+}
+
+// SetAiAskedAt sets the "ai_asked_at" field.
+func (_u *ContainmentUpdateOne) SetAiAskedAt(v time.Time) *ContainmentUpdateOne {
+	_u.mutation.SetAiAskedAt(v)
+	return _u
+}
+
+// SetNillableAiAskedAt sets the "ai_asked_at" field if the given value is not nil.
+func (_u *ContainmentUpdateOne) SetNillableAiAskedAt(v *time.Time) *ContainmentUpdateOne {
+	if v != nil {
+		_u.SetAiAskedAt(*v)
+	}
+	return _u
+}
+
+// ClearAiAskedAt clears the value of the "ai_asked_at" field.
+func (_u *ContainmentUpdateOne) ClearAiAskedAt() *ContainmentUpdateOne {
+	_u.mutation.ClearAiAskedAt()
+	return _u
+}
+
 // Mutation returns the ContainmentMutation object of the builder.
 func (_u *ContainmentUpdateOne) Mutation() *ContainmentMutation {
 	return _u.mutation
@@ -1236,6 +1330,18 @@ func (_u *ContainmentUpdateOne) sqlSave(ctx context.Context) (_node *Containment
 	}
 	if value, ok := _u.mutation.AddedBlockHours(); ok {
 		_spec.AddField(containment.FieldBlockHours, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AiAsks(); ok {
+		_spec.SetField(containment.FieldAiAsks, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedAiAsks(); ok {
+		_spec.AddField(containment.FieldAiAsks, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AiAskedAt(); ok {
+		_spec.SetField(containment.FieldAiAskedAt, field.TypeTime, value)
+	}
+	if _u.mutation.AiAskedAtCleared() {
+		_spec.ClearField(containment.FieldAiAskedAt, field.TypeTime)
 	}
 	_node = &Containment{config: _u.config}
 	_spec.Assign = _node.assignValues

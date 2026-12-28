@@ -63,7 +63,11 @@ type Containment struct {
 	// ExecutorID holds the value of the "executor_id" field.
 	ExecutorID *uuid.UUID `json:"executor_id,omitempty"`
 	// BlockHours holds the value of the "block_hours" field.
-	BlockHours   int `json:"block_hours,omitempty"`
+	BlockHours int `json:"block_hours,omitempty"`
+	// AiAsks holds the value of the "ai_asks" field.
+	AiAsks int `json:"ai_asks,omitempty"`
+	// AiAskedAt holds the value of the "ai_asked_at" field.
+	AiAskedAt    *time.Time `json:"ai_asked_at,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -74,11 +78,11 @@ func (*Containment) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case containment.FieldGroupID, containment.FieldIncidentID, containment.FieldSourceAssetID, containment.FieldCommandID, containment.FieldLiftCommandID, containment.FieldExecutorID:
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
-		case containment.FieldPid, containment.FieldReviews, containment.FieldBlockHours:
+		case containment.FieldPid, containment.FieldReviews, containment.FieldBlockHours, containment.FieldAiAsks:
 			values[i] = new(sql.NullInt64)
 		case containment.FieldKind, containment.FieldTarget, containment.FieldKey, containment.FieldSignal, containment.FieldRole, containment.FieldState, containment.FieldReason, containment.FieldLiftedBy, containment.FieldDecidedBy:
 			values[i] = new(sql.NullString)
-		case containment.FieldCreatedAt, containment.FieldExpiresAt, containment.FieldEndedAt:
+		case containment.FieldCreatedAt, containment.FieldExpiresAt, containment.FieldEndedAt, containment.FieldAiAskedAt:
 			values[i] = new(sql.NullTime)
 		case containment.FieldID, containment.FieldAssetID, containment.FieldAlertID:
 			values[i] = new(uuid.UUID)
@@ -251,6 +255,19 @@ func (_m *Containment) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.BlockHours = int(value.Int64)
 			}
+		case containment.FieldAiAsks:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field ai_asks", values[i])
+			} else if value.Valid {
+				_m.AiAsks = int(value.Int64)
+			}
+		case containment.FieldAiAskedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field ai_asked_at", values[i])
+			} else if value.Valid {
+				_m.AiAskedAt = new(time.Time)
+				*_m.AiAskedAt = value.Time
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -375,6 +392,14 @@ func (_m *Containment) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("block_hours=")
 	builder.WriteString(fmt.Sprintf("%v", _m.BlockHours))
+	builder.WriteString(", ")
+	builder.WriteString("ai_asks=")
+	builder.WriteString(fmt.Sprintf("%v", _m.AiAsks))
+	builder.WriteString(", ")
+	if v := _m.AiAskedAt; v != nil {
+		builder.WriteString("ai_asked_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
 	builder.WriteByte(')')
 	return builder.String()
 }

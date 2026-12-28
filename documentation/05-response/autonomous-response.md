@@ -8,7 +8,7 @@
 
 | 原则 | 在代码中的落点 |
 |---|---|
-| 确定性信号秒级遏制，不等模型 | 快路径每 5 秒一轮扫描 `containments` 信号告警（`server/internal/containment/containment.go:138`，`server/main.go:1029`） |
+| 确定性信号秒级遏制，不等模型 | 快路径每 5 秒一轮扫描 `containments` 信号告警（`server/internal/containment/containment.go:136`，`server/main.go:1029`） |
 | 研判结论按级别处置 | 慢路径把 `malicious`/`suspicious` 结论变成自动执行或待审批处置（`server/internal/containment/verdict.go:77`） |
 | 每个决定写理由 | 所有决定（含跳过、熔断、失败）都落 `containments` 表并带 `reason`，同时写审计（`server/ent/schema/containment.go:42`） |
 | 每次处置可撤回 | 封锁、隔离主机、隔离容器走租约到期自动解除；人工解除走 `containment.Lift`（`server/internal/containment/lift.go:31`） |
@@ -135,18 +135,18 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 ## 4. containment 自主响应引擎
 
-代码在 `server/internal/containment`，单活 `cluster.RunLeader`（`server/main.go:1054`），每 5 秒一轮（`server/internal/containment/containment.go:121`）。`Tick`（`server/internal/containment/containment.go:138`）顺序：`tickCore` 执行 `reconcile` 对账 → 开关开着时 `react` 快路径与 `reactVerdicts` 慢路径 → `expireProposals` → `liftCleared` → `expire` 到期租约 → `response.AutoVerifyCommands` 自动效果核验；末尾独立执行 `notifyPendingProposals` 扫描推送恶意待审批提议，互不阻塞。
+代码在 `server/internal/containment`，单活 `cluster.RunLeader`（`server/main.go:1054`），每 5 秒一轮（`server/internal/containment/containment.go:119`）。`Tick`（`server/internal/containment/containment.go:136`）顺序：`tickCore` 执行 `reconcile` 对账 → 开关开着时 `react` 快路径与 `reactVerdicts` 慢路径 → `expireProposals` → `liftCleared` → `expire` 到期租约 → `response.AutoVerifyCommands` 自动效果核验；末尾独立执行 `notifyPendingProposals` 扫描推送恶意待审批提议，互不阻塞。
 
 ### 4.1 开关、范围与配置
 
 - `containment.Store`（`server/internal/containment/config.go:31`）把 `enabled` / `scope` 存 `settings` 表键 `containment`（`server/internal/containment/config.go:13`），各节点每轮读取；`CONTAINMENT_ENABLED` / `CONTAINMENT_SCOPE` 非空即锁定为环境变量值（`server/internal/containment/config.go:39`、`server/internal/containment/config.go:50`）。默认关闭、范围 `lab`。读配置失败本轮按关闭处理；配置损坏报错（"拿不准就不动手"）。
-- `scope=lab` 只处置攻击涉及主机里至少有一台实验等级的（`server/internal/containment/containment.go:656`）；`all` 不限。
+- `scope=lab` 只处置攻击涉及主机里至少有一台实验等级的（`server/internal/containment/containment.go:654`）；`all` 不限。
 - 关闭只停新处置：对账、到期复核/解除、误报解除照常。
 - `RESPONSE_ENABLED` 未开时引擎不启动，只跑 `command-verification` 自动核验单活任务（`server/main.go:1013`）；状态接口照样可查（`server/internal/containment/status.go:30`）。
 
 ### 4.2 快路径信号与处置
 
-`signalAlerts`（`server/internal/containment/signals.go:56`）只认以下合成检测与 `intel:` 前缀且级别 ≥ 4 的情报命中（`intelMinSeverity`，`server/internal/containment/signals.go:23`）；排除平台指令、容器健康检查引起的告警与一切带 `integration_id` 的告警（连接器与 AV 扫描集成，`server/internal/containment/signals.go:57`）；模糊哈希命中（`intel:fuzzy:`）只告警不进快路径（`server/internal/containment/signals.go:60`）。回看 1 小时（`lookback`，`server/internal/containment/containment.go:101`）；已知自动化对 `noTrustSignals` 不豁免（`server/internal/containment/containment.go:599`、`server/internal/containment/signals.go:46`）。AV 扫描集成的恶意告警另由 `react` 查 `avProposalAlerts`（`integration_id` 非空、`av:` 前缀、级别 ≥ 4，`server/internal/containment/signals.go:65-67`、`server/internal/containment/containment.go:629-651`）只提出隔离等人工批准；`confirmed` 来源的 IOC 命中同样只提出（见下表）。
+`signalAlerts`（`server/internal/containment/signals.go:56`）只认以下合成检测与 `intel:` 前缀且级别 ≥ 4 的情报命中（`intelMinSeverity`，`server/internal/containment/signals.go:23`）；排除平台指令、容器健康检查引起的告警与一切带 `integration_id` 的告警（连接器与 AV 扫描集成，`server/internal/containment/signals.go:57`）；模糊哈希命中（`intel:fuzzy:`）只告警不进快路径（`server/internal/containment/signals.go:60`）。回看 1 小时（`lookback`，`server/internal/containment/containment.go:99`）；已知自动化对 `noTrustSignals` 不豁免（`server/internal/containment/containment.go:597`、`server/internal/containment/signals.go:46`）。AV 扫描集成的恶意告警另由 `react` 查 `avProposalAlerts`（`integration_id` 非空、`av:` 前缀、级别 ≥ 4，`server/internal/containment/signals.go:65-67`、`server/internal/containment/containment.go:627-649`）只提出隔离等人工批准；`confirmed` 来源的 IOC 命中同样只提出（见下表）。
 
 | 信号 | 规则 ID / 识别 | 处置（`planFor`，`server/internal/containment/signals.go:69`） |
 |---|---|---|
@@ -163,7 +163,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 - 四条 Sigma 信号规则由 `SignalRules`（`server/internal/containment/signals.go:49`）声明，控制台不允许禁用（`server/internal/api/customrules_import.go:393`）。
 - 来源容器认定：查来源主机窗口内 `class_uid=4001` 出站事件里 `container.uid`（排除 `qemu`，`server/internal/containment/signals.go:482`）。NAT 下受害方只看得到宿主机地址。
-- `execHead`（`server/internal/containment/containment.go:887`）处理原地 exec：按同主机/同 PID/同父进程找最近启动事件的新 GUID，避免按旧 GUID 杀进程被身份校验拒绝。
+- `execHead`（`server/internal/containment/containment.go:885`）处理原地 exec：按同主机/同 PID/同父进程找最近启动事件的新 GUID，避免按旧 GUID 杀进程被身份校验拒绝。
 
 ### 4.3 慢路径：研判结论驱动的分级处置
 
@@ -192,20 +192,20 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 ### 4.5 租约、到期复核与解除
 
-- 键 `asset|kind|target`（`server/internal/containment/containment.go:584`）：同键同时只有一条 `pending/active`；新证据把 `expires_at` 推到最后证据 + `TTL`（`CONTAINMENT_TTL_HOURS` 默认 24，`server/main.go:1027`、`server/internal/containment/containment.go:676`）。
-- 可逆动作（`leases`，`server/internal/containment/containment.go:110`）：`isolate_host`、`block_network`、`isolate_container`，回执成功才 `active`；其余一次性执行记 `executed`，不自动恢复。租约状态在 `Reconcile`（`server/internal/containment/containment.go:200`）按指令回执推进：`sent/pending/unknown/unsupported` 不视为成功，`unknown` 绝不自动重发。
-- **到期**（`expire`，`server/internal/containment/containment.go:940`）：配了模型（`Runtime.Configured` 或旧 `LLM.Enabled`）先请 AI 复核，只给计数与摘要（`reviewFacts`，`server/internal/containment/review.go:151`）：本租约期双方主机 3 级+告警（去掉 7 天前基线活动、平台指令/自动化、误报或 AI 良性且 <5 级，看过连接器内容得出的良性不算；连接器告警不计）、来源 24h 喷洒数、被隔离容器 1h 活动；结论只允许 `lift`/`extend`，`extend` 续一个 TTL，输出认不出/模型出错按续期但 1 小时后再问（`reviewRetry`，`server/internal/containment/review.go:22`）；租约满 7 天（`maxLease`，`server/internal/containment/review.go:19`）直接解除。没配模型直接解除。
+- 键 `asset|kind|target`（`server/internal/containment/containment.go:582`）：同键同时只有一条 `pending/active`；新证据把 `expires_at` 推到最后证据 + `TTL`（`CONTAINMENT_TTL_HOURS` 默认 24，`server/main.go:1027`、`server/internal/containment/containment.go:674`）。
+- 可逆动作（`leases`，`server/internal/containment/containment.go:108`）：`isolate_host`、`block_network`、`isolate_container`，回执成功才 `active`；其余一次性执行记 `executed`，不自动恢复。租约状态在 `Reconcile`（`server/internal/containment/containment.go:198`）按指令回执推进：`sent/pending/unknown/unsupported` 不视为成功，`unknown` 绝不自动重发。
+- **到期**（`expire`，`server/internal/containment/containment.go:938`）：配了模型（`Runtime.Configured` 或旧 `LLM.Enabled`）先请 AI 复核，只给计数与摘要（`reviewFacts`，`server/internal/containment/review.go:151`）：本租约期双方主机 3 级+告警（去掉 7 天前基线活动、平台指令/自动化、误报或 AI 良性且 <5 级，看过连接器内容得出的良性不算；连接器告警不计）、来源 24h 喷洒数、被隔离容器 1h 活动；结论只允许 `lift`/`extend`，`extend` 续一个 TTL，输出认不出/模型出错按续期但 1 小时后再问（`reviewRetry`，`server/internal/containment/review.go:22`）；租约满 7 天（`maxLease`，`server/internal/containment/review.go:19`）直接解除。没配模型直接解除。
 - 到期复核的告警计数不含连接器告警，外部产品持续上报不能让租约一直续下去（`server/internal/containment/review.go:187-204`）。
-- 解除指令下发失败（agent 离线）推迟 5 分钟重试（`liftRetry`，`server/internal/containment/containment.go:107`），租约保持生效；解除指令链用确定性 ID（`liftCommandID`，`server/internal/containment/containment.go:414`），避免活锁。
-- **人工解除** `Lift`（`server/internal/containment/lift.go:31`）：`active`、`executed` 与初次指令 `unknown` 的 `pending` 可解除（`Liftable`，`server/internal/containment/lift.go:209`）；SSO 账号经 `LiftSSO`（`server/internal/containment/sso.go:116`）。解除时间之前的证据不再触发同一处置，之后的新证据照样触发（`server/internal/containment/containment.go:700`）。结束进程撤不回（`reverse` 无映射，`server/internal/containment/lift.go:15`）。
+- 解除指令下发失败（agent 离线）推迟 5 分钟重试（`liftRetry`，`server/internal/containment/containment.go:105`），租约保持生效；解除指令链用确定性 ID（`liftCommandID`，`server/internal/containment/containment.go:412`），避免活锁。
+- **人工解除** `Lift`（`server/internal/containment/lift.go:31`）：`active`、`executed` 与初次指令 `unknown` 的 `pending` 可解除（`Liftable`，`server/internal/containment/lift.go:209`）；SSO 账号经 `LiftSSO`（`server/internal/containment/sso.go:116`）。解除时间之前的证据不再触发同一处置，之后的新证据照样触发（`server/internal/containment/containment.go:698`）。结束进程撤不回（`reverse` 无映射，`server/internal/containment/lift.go:15`）。
 - **误报结案解除** `liftCleared`（`server/internal/containment/cleared.go:31`）：触发告警所在事件在处置后按 `false_positive` 结案，走同一条解除，操作者 `system:false_positive`（`server/internal/containment/cleared.go:18`）；按 `closed` 结案的不解除；每轮最多处理 50 条。
-- **管理通道不封锁**：封锁目标落在生效的 `channel` 事实（VPN 出口、跳板、运维代理，全局或资产所在组）里时记 `skipped` 并写明事实编号（`server/internal/containment/containment.go:712`、`server/internal/containment/channel.go:15`）。
+- **管理通道不封锁**：封锁目标落在生效的 `channel` 事实（VPN 出口、跳板、运维代理，全局或资产所在组）里时记 `skipped` 并写明事实编号（`server/internal/containment/containment.go:710`、`server/internal/containment/channel.go:15`）。
 
 ### 4.6 熔断与幂等
 
-- `fuse`（`server/internal/containment/containment.go:905`）：统计近 1 小时 `pending/active/expired/executed/lifted` 数量，达到 `CONTAINMENT_MAX_PER_HOUR`（默认 10，`server/main.go:1028`）即熔断；组内同时隔离的主机数达到纳管数的 20%（至少 1 台，`groupIsolationPercent`，`server/internal/containment/containment.go:104`）也熔断。被挡下的记 `held`，**不补执行**。`failed` 不计入，避免几台离线主机顶满熔断。
-- 熔断检查与 `pending` 预占在 `withFuseLock` 内完成（进程互斥 + PG 咨询锁 `containment-fuse`，`server/internal/containment/containment.go:91`），指令下发在锁外，防并发审批或快慢路径突破上限；落库失败绝不调用 `Hub.Issue`。
-- 幂等：行 ID 由告警 + 键派生（`initialContainmentID`，`server/internal/containment/containment.go:406`），指令 ID 由告警 + 键派生（`initialCommandID`，`server/internal/containment/containment.go:410`）；同一告警已为同键做过决定（含 `skipped`/`held`）不再决定（`server/internal/containment/containment.go:705`）。
+- `fuse`（`server/internal/containment/containment.go:903`）：统计近 1 小时 `pending/active/expired/executed/lifted` 数量，达到 `CONTAINMENT_MAX_PER_HOUR`（默认 10，`server/main.go:1028`）即熔断；组内同时隔离的主机数达到纳管数的 20%（至少 1 台，`groupIsolationPercent`，`server/internal/containment/containment.go:102`）也熔断。被挡下的记 `held`，**不补执行**。`failed` 不计入，避免几台离线主机顶满熔断。
+- 熔断检查与 `pending` 预占在 `withFuseLock` 内完成（进程互斥 + PG 咨询锁 `containment-fuse`，`server/internal/containment/containment.go:89`），指令下发在锁外，防并发审批或快慢路径突破上限；落库失败绝不调用 `Hub.Issue`。
+- 幂等：行 ID 由告警 + 键派生（`initialContainmentID`，`server/internal/containment/containment.go:404`），指令 ID 由告警 + 键派生（`initialCommandID`，`server/internal/containment/containment.go:408`）；同一告警已为同键做过决定（含 `skipped`/`held`）不再决定（`server/internal/containment/containment.go:703`）。
 - 状态接口 `StatusOf`（`server/internal/containment/status.go:30`）给出 `tripped`（近 1 小时 `executed + pending >= MaxPerHour`，`server/internal/containment/status.go:64`）、`active`、`pending`、`heldLastHour`、`ttlHours`、锁定标志。
 
 ### 4.7 边界网关、SSO 停用与待审批
@@ -218,7 +218,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 `containments` 表（`server/ent/schema/containment.go:16`）字段：`asset_id`、`group_id`、`kind`、`target`、`pid`、`key`、`signal`、`alert_id`、`incident_id`、`source_asset_id`、`role`（source/victim/host/edge）、`state`（10 个状态，见 `server/ent/schema/containment.go:42`）、`reason`、`command_id`、`lift_command_id`、`executor_id`、`block_hours`、`expires_at`、`ended_at`、`lifted_by`、`decided_by`、`reviews`。索引 `key+state`、`state+expires_at`、`alert_id`、`created_at`。
 
-审计动作（`audit.System`，`server/internal/audit/audit.go:35`；用户操作 `audit.Log`）：`containment`、`containment_proposed`、`containment_held`、`containment_failed`、`containment_extended`、`containment_expired`、`containment_lifted`、`containment_config_updated`、`containment_approved`、`containment_approve_failed`、`containment_declined`、`containment_block_requested`、`executor_saved`、`executor_deleted`（`server/internal/containment/containment.go:859`、`server/internal/containment/containment.go:793`、`server/internal/containment/containment.go:1014`、`server/internal/api/containments.go:270`、`server/internal/api/containments.go:310`、`server/internal/api/containments.go:343-349`）。
+审计动作（`audit.System`，`server/internal/audit/audit.go:35`；用户操作 `audit.Log`）：`containment`、`containment_proposed`、`containment_held`、`containment_failed`、`containment_extended`、`containment_expired`、`containment_lifted`、`containment_config_updated`、`containment_approved`、`containment_approve_failed`、`containment_declined`、`containment_block_requested`、`executor_saved`、`executor_deleted`（`server/internal/containment/containment.go:857`、`server/internal/containment/containment.go:791`、`server/internal/containment/containment.go:1012`、`server/internal/api/containments.go:270`、`server/internal/api/containments.go:310`、`server/internal/api/containments.go:343-349`）。
 
 ### 4.9 外部执行器：在 WAF 上封锁地址
 
@@ -227,30 +227,30 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 **开关与配置**
 
 - `EXECUTOR_RESPONSE_ENABLED` 默认关，只能用环境变量开，还需要 `RESPONSE_ENABLED=true` 与指令签名私钥；写错值拒绝启动（`server/main.go:1008`）。集群要全部节点升级后再打开。关掉后不再提出、批准和派发封锁，已经生效的封锁仍可解除。
-- 全局管理员在「系统集成」里给一个只授权 `actions:execute`、绑定一个组的集成配置执行器：保护哪台主机、显示什么网站名、是否启用、是否由 AI 审批（默认否）（`executors` 表，`server/ent/schema/executor.go`）。每个集成、每个组至多一个。绑着执行器的主机不能换组或移出组，所在的组也不能删，先删执行器；集成去掉 `actions:execute` 或换授权组同样要先删。还有没结束的封锁时不能换主机或删除（`server/internal/containment/executor.go:1148`）。
-- 执行器可以再指定「告警集成」：同一台 WAF 用来报告警的那个集成，须授权 `events:write` 且同组（`server/internal/containment/executor.go:1087`）。一台 WAF 后面常有多台主机、多个网站，有的回源地址对不上任何资产；指定之后，它报的攻击来源都在它上面提出封锁，不管告警归到哪台主机、有没有归属（`server/internal/containment/executor.go:262`）。来源是本组在册主机自己地址的除外（`server/internal/containment/executor.go:284`）。这些告警也不再让后面的主机去封来源或隔离整机：主机看到的来源是 WAF 自己（`server/internal/containment/executor.go:267`、`server/internal/containment/verdict.go:164`）；同一主机上平台自己采集的证据、同一集成交的 AV 结论照常处置。告警集成后来停用或被收回权限时绑定保留，控制台标出来。
+- 全局管理员在「系统集成」里给一个只授权 `actions:execute`、绑定一个组的集成配置执行器：保护哪台主机、显示什么网站名、是否启用、是否由 AI 审批（默认否）（`executors` 表，`server/ent/schema/executor.go`）。每个集成、每个组至多一个。绑着执行器的主机不能换组或移出组，所在的组也不能删，先删执行器；集成去掉 `actions:execute` 或换授权组同样要先删。还有没结束的封锁时不能换主机或删除（`server/internal/containment/executor.go:1167`）。
+- 执行器可以再指定「告警集成」：同一台 WAF 用来报告警的那个集成，须授权 `events:write` 且同组（`server/internal/containment/executor.go:1106`）。一台 WAF 后面常有多台主机、多个网站，有的回源地址对不上任何资产；指定之后，它报的攻击来源都在它上面提出封锁，不管告警归到哪台主机、有没有归属（`server/internal/containment/executor.go:262`）。来源是本组在册主机自己地址的除外（`server/internal/containment/executor.go:284`）。这些告警也不再让后面的主机去封来源或隔离整机：主机看到的来源是 WAF 自己（`server/internal/containment/executor.go:267`、`server/internal/containment/verdict.go:164`）；同一主机上平台自己采集的证据、同一集成交的 AV 结论照常处置。告警集成后来停用或被收回权限时绑定保留，控制台标出来。
 - 一分钟内来取过任务算在线（`server/internal/containment/executor.go:64`）。
 
 **从提出到结束**
 
-1. **提出**：事件研判为恶意、过了提出门槛，且落在受保护主机上（或由告警集成报来）的告警来自公网地址时，自动提出封锁，默认 4 小时；自动提出还要求自主响应已开启，手动提出不要求。WAF 告警常只有来源、按 `device` 归到主机：没有别的目的地址、来源也不是主机自己的地址，就算外面打进来的（`server/internal/containment/executor.go:299`）。这类来源不在主机上封（主机看到的来源是 WAF 自己）；主机有启用的执行器、证据又都来自 WAF 时，也不提出隔离主机。组管理员也可以在事件页从事件里的地址（连接来源、连接目的、转发头所报来源）选一个手动提出，转发头里的标明未经核实，时长 1 / 4 / 12 / 24 小时（`server/internal/containment/executor.go:513`）。请求带代理转发头、结论含第三方未核实内容时，理由里会写明；批准确认框显示全部理由，并固定提醒代理或公司出口后面的人都会被挡。
-2. **批准**：执行器离线、停用或开关关着时不能批准，处置保持待审批（`server/internal/containment/executor.go:547`）。批准时检查保护与限额：命中保护记 `skipped`，超限记 `held`，这两种都不记 `containment_approved` 审计，改记 `containment_approve_failed`。限额是每组每小时 10 个、同时生效 50 个，与自主响应的熔断互不占用（`server/internal/containment/executor.go:641`）。
-3. **领取**：WAF 来取时再检查一次保护，通过的任务签名后发出，同一条只发一次（`server/internal/containment/executor.go:738`）。签名与 agent 指令用同一把私钥，前缀不同，不能互相冒用。
-4. **回执**：成功后转 `active`；失败写明原因。签发 5 分钟没人取记失败；取走 2 分钟没有回执记结果未知，不重发，晚到的回执照样算数（`server/internal/containment/executor.go:978`）。WAF 上已有更早到期的同地址封锁时，按那个时间显示（`server/internal/containment/executor.go:957`）。
-5. **提前解除**：还没被领取的直接作废，不再发解封；已领取、还在等结果的不能解除；已生效的和结果未知的下发 `unblock_address`，WAF 报成功后才记 `lifted`，解封没人取则恢复原状，可以再点（`server/internal/containment/executor.go:1008`）。事件按误报结案时自动走同一套：未领取的作废，已生效与结果未知的发解封，还在等结果的等有了结果再处理。
-6. **到期**：到期时间随任务一起签名下发，WAF 自己解封，平台到点只记 `expired`：不发解封、不续期，也不请 AI 复核（`server/internal/containment/executor.go:993`）。
+1. **提出**：事件研判为恶意、过了提出门槛，且落在受保护主机上（或由告警集成报来）的告警来自公网地址时，自动提出封锁，默认 4 小时；自动提出还要求自主响应已开启，手动提出不要求。WAF 告警常只有来源、按 `device` 归到主机：没有别的目的地址、来源也不是主机自己的地址，就算外面打进来的（`server/internal/containment/executor.go:299`）。这类来源不在主机上封（主机看到的来源是 WAF 自己）；主机有启用的执行器、证据又都来自 WAF 时，也不提出隔离主机。组管理员也可以在事件页从事件里的地址（连接来源、连接目的、转发头所报来源）选一个手动提出，转发头里的标明未经核实，时长 1 / 4 / 12 / 24 小时（`server/internal/containment/executor.go:528`）。请求带代理转发头、结论含第三方未核实内容时，理由里会写明；批准确认框显示全部理由，并固定提醒代理或公司出口后面的人都会被挡。
+2. **批准**：执行器离线、停用或开关关着时不能批准，处置保持待审批（`server/internal/containment/executor.go:562`）。批准时检查保护与限额：命中保护记 `skipped`，超限记 `held`，这两种都不记 `containment_approved` 审计，改记 `containment_approve_failed`。限额是每组每小时 10 个、同时生效 50 个，与自主响应的熔断互不占用（`server/internal/containment/executor.go:660`）。
+3. **领取**：WAF 来取时再检查一次保护，通过的任务签名后发出，同一条只发一次（`server/internal/containment/executor.go:757`）。签名与 agent 指令用同一把私钥，前缀不同，不能互相冒用。
+4. **回执**：成功后转 `active`；失败写明原因。签发 5 分钟没人取记失败；取走 2 分钟没有回执记结果未知，不重发，晚到的回执照样算数（`server/internal/containment/executor.go:997`）。WAF 上已有更早到期的同地址封锁时，按那个时间显示（`server/internal/containment/executor.go:976`）。
+5. **提前解除**：还没被领取的直接作废，不再发解封；已领取、还在等结果的不能解除；已生效的和结果未知的下发 `unblock_address`，WAF 报成功后才记 `lifted`，解封没人取则恢复原状，可以再点（`server/internal/containment/executor.go:1027`）。事件按误报结案时自动走同一套：未领取的作废，已生效与结果未知的发解封，还在等结果的等有了结果再处理。
+6. **到期**：到期时间随任务一起签名下发，WAF 自己解封，平台到点只记 `expired`：不发解封、不续期，也不请 AI 复核（`server/internal/containment/executor.go:1012`）。
 
 **由 AI 审批**（`executors.ai_approve`，默认关）
 
 同时满足这些条件才生效，缺一条就照旧等人批准：执行器启用、自主响应开启、`AUTO_RESPONSE_ENABLED` 没有关、配好了 AI 模型。
 
-- **送审什么**：告警集成最近一小时报来、级别 ≥ 3 的告警里的公网连接来源，每 15 秒看一次。事件要已研判为恶意**或可疑**，仍未结案，没有人工锁定；不看事件置信度，也不等事件重新研判，因为并进同一起事件的后来访客往往不会再触发研判。转发头里的地址不送审。别的连接器或 AV 集成报来的，内容可以伪造，只在研判为恶意时提出，照旧等人批准；平台自己采集到的入站来源，研判为恶意时也交 AI。
+- **送审什么**：告警集成最近一小时报来、级别 ≥ 3 的告警里的公网连接来源，先按地址归并，一个地址刷再多告警也挤不掉别的；每轮审完隔 15 秒再看。事件要已研判为恶意**或可疑**，仍未结案，没有人工锁定；不看事件置信度，也不等事件重新研判，因为并进同一起事件的后来访客往往不会再触发研判。转发头里的地址不送审。别的连接器或 AV 集成报来的，内容可以伪造，只在研判为恶意时提出，照旧等人批准；平台自己采集到的入站来源，研判为恶意时也交 AI（没选告警集成时只有这一类）。
 - **AI 看什么**：这个地址 24 小时内在这台 WAF 上触发的规则、次数、网站与样本，组里其他检测看到的同一来源，登记的归属，七天内的封锁记录，以及事件结论。每次都是没有工具的独立会话，告警文本按不可信输入处理；拿不准就驳回。
 - **批准后**：走与人批准相同的保护、限额、签名、领取与到期。另外护住 7 天内**任何**平台用户成功登录用过的地址。首次封 4 小时，七天内到期过又来的封 24 小时。批准前再查一次事件与开关，中途结案、改判、被人接管或关掉开关都不下发。
-- **不再封的**：人提前解除或驳回过的地址，七天内 AI 不再封；AI 驳回、WAF 执行失败或限额挡下的，一小时后又有新告警才重新送审。
-- **用量**：每轮最多问 5 次模型，每小时最多 60 次，每个执行器最多积压 30 条。执行器离线或封锁限额已满时先不问。
-- **模型出错**：不当批准也不当驳回，五分钟后重试，过了审批期限作废。关掉 AI 审批后，没审完的退回待人批准。
-- **留痕**：处置记录的来源是 `ai:review`，审批人 `ai-reviewer`，理由写在记录里；审计动作 `containment_ai_reviewed`。不发飞书审批卡片和即时通知，日报里报上次日报以来封了几个。人随时可以抢先批准或驳回，也可以提前解除。
+- **不再封的**：人提前解除或驳回过的、事件按误报结案自动解除的地址，七天内 AI 不再封。AI 驳回、WAF 执行失败、限额挡下或超时作废的，从有结果的时刻起隔一小时，且那之后有过新告警才重新送审；正常到期的，有新告警就重新送审。
+- **用量**：每轮最多审 5 次，每小时最多 60 次，出错的也算；一次里换备用模型重试不另算。每个执行器最多积压 30 条，满了以后 WAF 报来的等腾出位置再提，平台自己采集到的改由人批准。执行器离线或封锁限额已满时先不问。
+- **模型出错**：不当批准也不当驳回，五分钟后排到没问过的后面重试，过了审批期限作废；连续两条没结果就整轮停五分钟。关掉 AI 审批或停用执行器后，没审完的退回待人批准。
+- **留痕**：处置记录的来源是 `ai:review`，审批人 `ai-reviewer`，理由写在记录里；审计动作 `containment_ai_reviewed`。不发飞书审批卡片和即时通知，日报里报上次日报以来 WAF 回报封成了几个地址。人随时可以抢先批准或驳回，也可以提前解除。
 
 **不能封的地址**（`server/internal/containment/executor.go:132`）：非公网地址（含 `0.0.0.0/8`、`192.0.0.0/24`、`198.18.0.0/15`、`240.0.0.0/4`；IPv6 只认 `2000::/3`，并排除 `2001::/23`、`2001:db8::/32`、`2002::/16`）；`ISOLATION_ALLOW` 里的地址，只认数字 IP，写成域名或网段的护不住，启动时告警；登记为管理通道的地址；批准人当前请求的地址，以及 7 天内成功登录、批准处置时用过的地址。平台在反向代理后面时必须配对 `TRUSTED_PROXIES`，否则记下的是代理地址，认不出批准人；从飞书批准时拿不到当前地址，只能核对登录记录。地址有 `owner:ip:` 归属事实时不拦，但在批准处提醒。
 
@@ -357,8 +357,8 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 ## 9. 失败策略、边界与已知限制
 
-- **拿不准就不动手**：自主响应配置读取/损坏失败按关闭处理（`server/internal/containment/containment.go:177`）；`CONTAINMENT_ENABLED`/`CONTAINMENT_SCOPE` 值非法启动失败（`server/internal/containment/config.go:39`）；目标校验失败、缺进程 GUID、未配 `ISOLATION_ALLOW` 记 `skipped`；`unknown` 绝不自动重发；到期复核模型出错按续期，最长 7 天强制解除。
-- **只停新处置**：开关关闭后已有租约照常对账、到期或人工解除（`server/internal/containment/containment.go:136`）。
+- **拿不准就不动手**：自主响应配置读取/损坏失败按关闭处理（`server/internal/containment/containment.go:175`）；`CONTAINMENT_ENABLED`/`CONTAINMENT_SCOPE` 值非法启动失败（`server/internal/containment/config.go:39`）；目标校验失败、缺进程 GUID、未配 `ISOLATION_ALLOW` 记 `skipped`；`unknown` 绝不自动重发；到期复核模型出错按续期，最长 7 天强制解除。
+- **只停新处置**：开关关闭后已有租约照常对账、到期或人工解除（`server/internal/containment/containment.go:134`）。
 - **一次性动作不自动恢复**：结束进程、隔离文件、锁定账号、SSO 停用不自动恢复，恢复由人做；结束进程不可撤回。
 - **WAF 封锁以对方回执为准**：平台不核实 WAF 是否真的封了，也不因此结案；同一出口 IP 后面的其他访问者会一起被挡，AI 审批也可能看错；误封时提前解除即可，之后七天 AI 不会再封它。执行器长期离线或配置已删除时，解封送不到，靠 WAF 到期自行解除。
 - **核心资产自保**：核心等级不隔离主机/容器、不隔离文件、不锁账号、反弹 shell 只告警；平台节点按监听清单或容器名自动认定；监听清单由 agent 上报，失陷主机可伪造成核心，但核心只让自己免于隔离，受害方照样封锁它（`server/internal/containment/tier.go:25`）。

@@ -545,6 +545,10 @@ func init() {
 	containmentDescBlockHours := containmentFields[23].Descriptor()
 	// containment.DefaultBlockHours holds the default value on creation for the block_hours field.
 	containment.DefaultBlockHours = containmentDescBlockHours.Default.(int)
+	// containmentDescAiAsks is the schema descriptor for ai_asks field.
+	containmentDescAiAsks := containmentFields[24].Descriptor()
+	// containment.DefaultAiAsks holds the default value on creation for the ai_asks field.
+	containment.DefaultAiAsks = containmentDescAiAsks.Default.(int)
 	// containmentDescID is the schema descriptor for id field.
 	containmentDescID := containmentFields[0].Descriptor()
 	// containment.DefaultID holds the default value on creation for the id field.

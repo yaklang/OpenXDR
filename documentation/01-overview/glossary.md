@@ -58,7 +58,7 @@
 | 指令签名 | command signing | 用 `COMMAND_SIGNING_KEY_FILE` 的 Ed25519 私钥把指令 ID、目标、时间与动作参数签入信封；agent TOFU 钉住公钥验签，开启响应必须配置 | `server/internal/response/sign.go:55`、`server/main.go:1765`、:224 |
 | 响应 Hub | response.Hub | 维护在线 agent 指令缓冲并签发/投递指令、回收回执；缓冲满则拒绝新指令 | `server/internal/response/hub.go:43`、:168 |
 | 处置租约 | TTL / lease | 自动处置带到期时间，默认 24 小时；到期自动解除，AI 续期最长 7 天，人工可提前解除 | `server/main.go:1027`、`server/internal/containment/review.go:19` |
-| 处置状态机 | containment state | `proposed` → `pending` → `active` / `executed` / `failed` / `declined` / `lifted` / `expired` 等 | `server/ent/containment/containment.go:141` |
+| 处置状态机 | containment state | `proposed` → `pending` → `active` / `executed` / `failed` / `declined` / `lifted` / `expired` 等 | `server/ent/containment/containment.go:149` |
 | 熔断 | fuse | 一小时内已生效与待确认处置达到 `CONTAINMENT_MAX_PER_HOUR`（默认 10）即熔断，新决定只记录不执行 | `server/internal/containment/status.go:64`、`server/main.go:1028` |
 | 边界网关 | edge host | `CONTAINMENT_EDGE_HOSTS` 指定的公网入口主机；封锁公网地址时在网关上一并执行 `block_network` | `server/internal/containment/edge.go:14`、`server/main.go:1047` |
 | 处置等级 | response tier | 资产响应等级 `lab` / `production` / `core`（人工指定 > 区域 > 资产 > 默认 `production`），决定能否自动隔离主机 | `server/internal/containment/tier.go:16`、:32 |

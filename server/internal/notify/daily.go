@@ -10,6 +10,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/alert"
+	"openxdr/server/ent/command"
 	"openxdr/server/ent/containment"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/question"
@@ -166,13 +167,13 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 		if err != nil {
 			return Text{}, nil, err
 		}
-		// AI 审批的 WAF 封锁不逐条通知，在这里报个数
-		blocked, err = n.DB.Containment.Query().Where(containment.SignalEQ(responsecontainment.SignalAIReview), containment.DecidedByEQ(commandgate.ReviewerActor),
-			containment.StateIn(containment.StatePending, containment.StateActive, containment.StateExpired, containment.StateLifted),
-			containment.CreatedAtGT(since), containment.CreatedAtLTE(now)).Count(ctx)
+		// AI 审批的 WAF 封锁不逐条通知，在这里报个数：按 WAF 报成功的时刻算，后来解除的也算
+		addresses, err := n.DB.Command.Query().Where(command.KindEQ(responsecontainment.KindBlockAddress), command.IssuedByEQ(commandgate.ReviewerActor),
+			command.StatusEQ("succeeded"), command.CompletedAtGT(since), command.CompletedAtLTE(now)).Unique(true).Select(command.FieldTarget).Strings(ctx)
 		if err != nil {
 			return Text{}, nil, err
 		}
+		blocked = len(addresses)
 	}
 
 	seen := make(map[string]bool, len(prev.Listed))

@@ -337,7 +337,10 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 			return err
 		}
 		seen := map[string]bool{}
-		ai := e.AIBlocks(ctx, x)
+		ai, err := e.AIBlocks(ctx, x)
+		if err != nil {
+			return err
+		}
 		for _, al := range alerts {
 			if len(seen) == maxVerdictActions {
 				break
@@ -373,7 +376,14 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 			if len(connector.ForwardedFor(ev.Raw)) > 0 {
 				why += "（请求带代理转发头，这个地址可能是代理，封锁会误伤代理后面的其他人）"
 			}
-			if _, err := e.proposeBlock(ctx, x, al, address, DefaultBlockHours, signal, why); err != nil && !errors.Is(err, ErrBlockRejected) {
+			_, err = e.proposeBlock(ctx, x, al, address, DefaultBlockHours, signal, why)
+			if errors.Is(err, errBlockQueueFull) {
+				// WAF 自己报的，扫描循环会接着提；平台自己采集到的只有这一次机会，改由人批准
+				if err = nil; ev.Source != connector.Source {
+					_, err = e.proposeBlock(ctx, x, al, address, DefaultBlockHours, SignalVerdict, why)
+				}
+			}
+			if err != nil && !errors.Is(err, ErrBlockRejected) {
 				return err
 			}
 		}
@@ -421,7 +431,12 @@ func (e *Engine) proposeBlock(ctx context.Context, x *ent.Executor, al *ent.Aler
 			if err != nil {
 				return err
 			}
-			exists, hours = blockSettled(prior, al, e.now()), blockHoursFor(prior, e.now())
+			exists, hours = blockSettled(prior, lastOf(al), e.now()), blockHoursFor(prior, e.now())
+			if full, err := e.blockQueueFull(ctx, x.ID); err != nil {
+				return err
+			} else if full && !exists {
+				return errBlockQueueFull
+			}
 		}
 		if exists {
 			return fmt.Errorf("%w：%s 已有待审批、生效中或处理过的封锁", ErrBlockRejected, address)
@@ -555,8 +570,12 @@ func (e *Engine) approveBlock(ctx context.Context, c *ent.Containment, actor, re
 	if code := e.ExecutorReady(x); code != "" {
 		return nil, fmt.Errorf("%w：%s", ErrExecutorUnavailable, executorReasons[code])
 	}
-	if actor == commandgate.ReviewerActor && !e.AIBlocks(ctx, x) {
-		return nil, fmt.Errorf("%w：这个执行器现在不由 AI 审批", ErrExecutorUnavailable)
+	if actor == commandgate.ReviewerActor {
+		if on, err := e.AIBlocks(ctx, x); err != nil {
+			return nil, err
+		} else if !on {
+			return nil, fmt.Errorf("%w：这个执行器现在不由 AI 审批", ErrExecutorUnavailable)
+		}
 	}
 	host, err := e.DB.Asset.Get(ctx, c.AssetID)
 	if err != nil {

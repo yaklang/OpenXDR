@@ -54,6 +54,9 @@ func (Containment) Fields() []ent.Field {
 		// 仅 block_address：由哪个外部执行器执行、批准后封多少小时
 		field.UUID("executor_id", uuid.UUID{}).Optional().Nillable(),
 		field.Int("block_hours").Default(0),
+		// 仅 AI 审批的封锁：问过模型几次、最近一次什么时候问的。问之前就记下，出错和换节点都不会漏记
+		field.Int("ai_asks").Default(0),
+		field.Time("ai_asked_at").Optional().Nillable(),
 	}
 }
 

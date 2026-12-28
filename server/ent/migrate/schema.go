@@ -732,6 +732,8 @@ var (
 		{Name: "reviews", Type: field.TypeInt, Default: 0},
 		{Name: "executor_id", Type: field.TypeUUID, Nullable: true},
 		{Name: "block_hours", Type: field.TypeInt, Default: 0},
+		{Name: "ai_asks", Type: field.TypeInt, Default: 0},
+		{Name: "ai_asked_at", Type: field.TypeTime, Nullable: true},
 	}
 	// ContainmentsTable holds the schema information for the "containments" table.
 	ContainmentsTable = &schema.Table{

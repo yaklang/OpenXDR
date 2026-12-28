@@ -497,7 +497,7 @@ func (e *Engine) ApproveFrom(ctx context.Context, c *ent.Containment, actor, rem
 // closeProposal 待审批处置批准时没能执行：按 state 结束并记下批准人
 func (e *Engine) closeProposal(ctx context.Context, c *ent.Containment, state entcontainment.State, reason, actor string) (*ent.Containment, error) {
 	n, err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
-		SetState(state).SetReason(reason).SetDecidedBy(actor).ClearExpiresAt().Save(ctx)
+		SetState(state).SetReason(reason).SetDecidedBy(actor).SetEndedAt(e.now()).ClearExpiresAt().Save(ctx)
 	if err != nil {
 		return nil, err
 	}

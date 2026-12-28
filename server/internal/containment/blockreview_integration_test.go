@@ -310,3 +310,193 @@ func TestAIBlockForeignAlertNeedsHuman(t *testing.T) {
 		t.Fatalf("应等人批准：%+v", rows)
 	}
 }
+
+// reviewBatch 一批来源各报一条，挂进同一起事件
+func reviewBatch(t *testing.T, a *aiWAF, start, n int, verdict string) *ent.Incident {
+	t.Helper()
+	var rows []*ent.Alert
+	for i := start; i < start+n; i++ {
+		rows = append(rows, a.report(fmt.Sprintf("203.0.113.%d", i)))
+	}
+	return a.incidentWith(t, verdict, 95, rows...)
+}
+
+func TestAIBlockQueueHourlyCalls(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	a.now = a.now.Add(-70 * time.Minute)
+	reviewBatch(t, a, 1, 5, "suspicious")
+	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.blocks()) != 5 {
+		t.Fatal("未形成积压")
+	}
+	a.now = a.now.Add(70 * time.Minute)
+	reviewBatch(t, a, 6, 60, "suspicious")
+	for range 13 {
+		a.review()
+		a.now = a.now.Add(15 * time.Second)
+	}
+	if len(a.asked) > 60 {
+		t.Errorf("13 轮共调用 %d 次，预期最多 60", len(a.asked))
+	}
+}
+
+func TestAIBlockQueueDecisionClock(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	a.now = a.now.Add(-70 * time.Minute)
+	reviewBatch(t, a, 1, 1, "suspicious")
+	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+		t.Fatal(err)
+	}
+	a.now = a.now.Add(70 * time.Minute)
+	a.review()
+	if len(a.asked) != 1 {
+		t.Fatal("首条未审")
+	}
+	a.now = a.now.Add(3 * time.Minute)
+	reviewBatch(t, a, 1, 1, "suspicious")
+	a.review()
+	if len(a.asked) != 1 {
+		t.Errorf("驳回后 3 分钟内共问 %d 次，预期 1", len(a.asked))
+	}
+}
+
+func TestAIBlockQueueQueueCapacity(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	reviewBatch(t, a, 1, 30, "suspicious")
+	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.blocks()) != 30 {
+		t.Fatal("预置队列未满")
+	}
+	inc := reviewBatch(t, a, 31, 1, "malicious")
+	if err := a.e.reactVerdict(a.ctx, inc); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(a.blocks()); n > 30 {
+		t.Errorf("同一执行器 %d 条，预期最多 30", n)
+	}
+}
+
+func TestAIBlockQueueWindowProgress(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	a.now = a.now.Add(-time.Minute)
+	inc := reviewBatch(t, a, 1, 1, "suspicious")
+	a.now = a.now.Add(time.Minute)
+	var rows []*ent.Alert
+	for range 500 {
+		rows = append(rows, a.report("203.0.113.2"))
+	}
+	a.incidentWith(t, "suspicious", 95, rows...)
+	for range 3 {
+		a.review()
+		a.now = a.now.Add(15 * time.Second)
+	}
+	if len(a.asked) != 2 {
+		t.Errorf("连续 3 轮评审了 %d 个地址，预期 2", len(a.asked))
+	}
+	f, err := a.e.blockFacts(a.ctx, a.x, &ent.Containment{Target: "203.0.113.1"}, inc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.WAFAlerts) == 0 {
+		t.Error("较早地址在 24 小时内有 1 条记录，聚合结果为 0")
+	}
+}
+
+// 换节点接管：退避时刻存在库里，不会马上再问
+func TestAIBlockQueueRetryOnHandoff(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	a.fail = fmt.Errorf("模拟模型超时")
+	reviewBatch(t, a, 1, 1, "suspicious")
+	a.review()
+	a.now = a.now.Add(15 * time.Second)
+	next := a.verdictEngine()
+	next.ExecutorsEnabled = true
+	next.BlockJudge = a.e.BlockJudge
+	a.fail = nil
+	if err := next.ReviewBlocks(a.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.asked) != 1 {
+		t.Errorf("换引擎后 15 秒内共问 %d 次，预期 1", len(a.asked))
+	}
+}
+
+func TestAIBlockQueueManualHandoff(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	reviewBatch(t, a, 1, 1, "suspicious")
+	if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+		t.Fatal(err)
+	}
+	a.x.Update().SetEnabled(false).SetAiApprove(false).ExecX(a.ctx)
+	a.review()
+	if rows := a.blocks(); len(rows) != 1 || rows[0].Signal != SignalVerdict {
+		t.Errorf("同时停用并关闭 AI 后仍是 %s，预期退回人工", rows[0].Signal)
+	}
+}
+
+func TestAIBlockQueueConcurrentQueue(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	inc := reviewBatch(t, a, 1, 1, "malicious")
+	next := a.verdictEngine()
+	next.ExecutorsEnabled = true
+	next.BlockJudge = a.e.BlockJudge
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	go func() { <-start; done <- a.e.proposeBlocks(a.ctx, inc, "测试") }()
+	go func() { <-start; done <- next.sweepBlocks(a.ctx, a.x) }()
+	close(start)
+	first, second := <-done, <-done
+	if first != nil || second != nil {
+		t.Fatalf("并发提出出错 %v %v", first, second)
+	}
+	if n := len(a.blocks()); n != 1 {
+		t.Errorf("并发提出得到 %d 条，预期 1", n)
+	}
+}
+
+// 两条材料固定问不出结果，也不能挡住后面的
+func TestAIBlockQueueRetryFairness(t *testing.T) {
+	a := aiSetup(t)
+	a.approve = false
+	for i := 1; i <= 4; i++ {
+		reviewBatch(t, a, i, 1, "suspicious")
+		if err := a.e.sweepBlocks(a.ctx, a.x); err != nil {
+			t.Fatal(err)
+		}
+		a.now = a.now.Add(time.Second)
+	}
+	a.during = func() {
+		a.fail = nil
+		switch a.asked[len(a.asked)-1].Address {
+		case "203.0.113.1", "203.0.113.3":
+			a.fail = fmt.Errorf("模拟该条材料处理失败")
+		}
+	}
+	for i := 0; i < 4; i++ {
+		err := a.e.ReviewBlocks(a.ctx)
+		if err == nil {
+			a.now = a.now.Add(blockReviewInterval)
+		} else {
+			a.now = a.now.Add(blockReviewBackoff)
+		}
+	}
+	var seen []string
+	for _, f := range a.asked {
+		seen = append(seen, f.Address)
+		if f.Address == "203.0.113.4" {
+			return
+		}
+	}
+	t.Errorf("四轮未处理第 4 条，请求顺序 %v", seen)
+}

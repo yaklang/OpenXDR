@@ -61,6 +61,10 @@ const (
 	FieldExecutorID = "executor_id"
 	// FieldBlockHours holds the string denoting the block_hours field in the database.
 	FieldBlockHours = "block_hours"
+	// FieldAiAsks holds the string denoting the ai_asks field in the database.
+	FieldAiAsks = "ai_asks"
+	// FieldAiAskedAt holds the string denoting the ai_asked_at field in the database.
+	FieldAiAskedAt = "ai_asked_at"
 	// Table holds the table name of the containment in the database.
 	Table = "containments"
 )
@@ -91,6 +95,8 @@ var Columns = []string{
 	FieldReviews,
 	FieldExecutorID,
 	FieldBlockHours,
+	FieldAiAsks,
+	FieldAiAskedAt,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -112,6 +118,8 @@ var (
 	DefaultReviews int
 	// DefaultBlockHours holds the default value on creation for the "block_hours" field.
 	DefaultBlockHours int
+	// DefaultAiAsks holds the default value on creation for the "ai_asks" field.
+	DefaultAiAsks int
 	// DefaultID holds the default value on creation for the "id" field.
 	DefaultID func() uuid.UUID
 )
@@ -293,4 +301,14 @@ func ByExecutorID(opts ...sql.OrderTermOption) OrderOption {
 // ByBlockHours orders the results by the block_hours field.
 func ByBlockHours(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldBlockHours, opts...).ToFunc()
+}
+
+// ByAiAsks orders the results by the ai_asks field.
+func ByAiAsks(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAiAsks, opts...).ToFunc()
+}
+
+// ByAiAskedAt orders the results by the ai_asked_at field.
+func ByAiAskedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAiAskedAt, opts...).ToFunc()
 }
