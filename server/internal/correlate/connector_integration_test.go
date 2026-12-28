@@ -352,6 +352,7 @@ func TestConnectorSiteBatchBoundary(t *testing.T) {
 	}{
 		"补报不改变事件是谁开的":    {[]in{{"c1", "a", "ext:a:x", 3, 60 * m, 1}, {"c1", "b", "ext:a:y", 3, 62 * m, 1}, {"c2", "a", "ext:a:x", 3, 10 * m, 1}, {"c3", "b", "ext:a:y", 3, 5 * m, 2}}, 2},
 		"补报另开的不抢在新的前面":   {[]in{{"c1", "a", "ext:a:x", 3, 10 * m, 1}, {"c2", "a", "ext:a:x", 3, 40 * m, 2}, {"c3", "a", "ext:a:x", 3, 2 * m, 1}}, 2},
+		"补报早于窗口也照开案时刻算":  {[]in{{"c1", "a", "ext:a:x", 3, 28 * m, 1}, {"c1", "c", "ext:a:z", 3, 35 * m, 1}, {"c2", "a", "ext:a:x", 2, 4 * m, 1}, {"c2", "b", "ext:a:y", 4, 1 * m, 1}}, 3},
 		"低危并回后同来源照开头算窗口": {[]in{{"c1", "a", "ext:a:x", 3, 15 * m, 1}, {"c2", "a", "ext:a:x", 2, 10 * m, 1}, {"c2", "b", "ext:a:y", 3, 8 * m, 1}}, 2},
 	} {
 		for _, split := range []bool{false, true} {
@@ -360,7 +361,7 @@ func TestConnectorSiteBatchBoundary(t *testing.T) {
 			i, g := uuid.New(), uuid.New()
 			var als []*ent.Alert
 			for n, a := range c.ins {
-				if n == 1 || split && n == c.cut {
+				if n > 0 && n < c.cut || split && n == c.cut {
 					f.run()
 				}
 				als = append(als, f.siteAlert(i, g, a.client, a.site, a.rule, a.sev, a.ago))
@@ -400,6 +401,26 @@ func TestConnectorSiteBenignRace(t *testing.T) {
 		f.run()
 		if !fired || f.incident(next).ID == inc.ID {
 			t.Fatalf("来源 %s：高危告警留在了并发改判良性的事件里（触发=%v）", client, fired)
+		}
+	}
+}
+
+// 正在研判时并进来的同级高危：模型没看到，研判完要再看一遍；没在研判的照常只计数
+func TestConnectorSiteHighDuringTriage(t *testing.T) {
+	for _, running := range []bool{true, false} {
+		f := newSiteFixture(t)
+		i, g := uuid.New(), uuid.New()
+		first := f.siteAlert(i, g, "c1", "a.test", "ext:a:x", 4, 3*time.Hour)
+		f.run()
+		inc := f.incident(first)
+		f.triaged(inc, "suspicious")
+		if running {
+			f.db.Incident.UpdateOne(inc).SetTriageStartedAt(f.now).ExecX(f.ctx)
+		}
+		next := f.siteAlert(i, g, "c2", "a.test", "ext:a:x", 4, time.Minute)
+		f.run()
+		if got := f.incident(next); got.ID != inc.ID || (got.EvidenceAt != nil) != running {
+			t.Fatalf("研判中=%v：同一事件=%v evidence=%v", running, got.ID == inc.ID, got.EvidenceAt)
 		}
 	}
 }

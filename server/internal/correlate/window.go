@@ -134,7 +134,11 @@ func (e *Engine) findWindow(ctx context.Context, al *ent.Alert, high bool, renew
 		}
 		s, ok := started[inc.ID]
 		if !ok {
-			s = e.startedSince(ctx, inc.ID, since)
+			if inc.SiteTs != nil {
+				s = !inc.SiteTs.Before(since) // 补报的更早告警不改变开案时刻，与批内锚点同一口径
+			} else {
+				s = e.startedSince(ctx, inc.ID, since)
+			}
 			started[inc.ID] = s
 		}
 		if s {

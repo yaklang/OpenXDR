@@ -299,8 +299,8 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 		if w := windows[bucket]; al.RuleID != sigma.RuleLateralSpray {
 			if w.incident == nil || w.incident.ID != inc.ID {
 				w = window{incident: inc}
-				// 按网站并回的来源没有自己的锚点，与库里回查一样以 incident 的开头为准，切批在哪里结果都一样
-				if site != "" && inc.SiteTs != nil {
+				// 按网站并回的来源没有自己的锚点，与库里回查一样以开案时刻为准，切批在哪里结果都一样
+				if inc.SiteTs != nil {
 					w.anchor = *inc.SiteTs
 				}
 			}
@@ -405,6 +405,13 @@ func (e *Engine) batchTx(ctx context.Context, tx *ent.Tx, in intake) error {
 		}
 		if n == 0 {
 			return errIncidentClosed
+		}
+		// 正在研判的看不到这条高危，不能让它跟着旧快照的结论走：记成新证据，研判完再看一遍。
+		// 上面已锁住这一行，研判要么已经开始、这里看得到，要么等提交后才开始、读得到这条告警
+		if strict[incID] {
+			if err := e.DB.Incident.Update().Where(incident.IDEQ(incID), incident.TriageStartedAtNotNil()).SetEvidenceAt(now).Exec(ctx); err != nil {
+				return err
+			}
 		}
 		kind := incidentstate.EvidenceUpdated
 		if created[incID] {
