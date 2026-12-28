@@ -13,6 +13,8 @@ import { TableActions } from './TableActions'
 import { errText } from './format'
 
 interface FormValues { assetId: string; alertIntegrationId?: string; label: string; enabled: boolean }
+// 集成还能不能报告警：停用或被收回 events:write 就收不到了
+const reports = (i: IntegrationRow) => i.enabled && i.scopes.includes('events:write')
 interface Row { integration: IntegrationRow; executor?: ExecutorRow }
 
 // 外部执行器：把一个授权了 actions:execute 的集成对应到它保护的主机
@@ -80,7 +82,12 @@ export function ExecutorsCard({ integrations }: { integrations: IntegrationRow[]
             { title: t('group'), render: (_, r) => r.integration.groupIds.map(id => groups.find(g => g.id === id)?.name ?? id).join(', ') || '—' },
             { title: t('executorLabel'), render: (_, r) => r.executor?.label ?? '—' },
             { title: t('executorHost'), render: (_, r) => r.executor ? r.executor.assetHostname || r.executor.assetId : '—' },
-            { title: t('executorAlertSource'), render: (_, r) => integrations.find(i => i.id === r.executor?.alertIntegrationId)?.name ?? '—' },
+            {
+              title: t('executorAlertSource'), render: (_, r) => {
+                const source = integrations.find(i => i.id === r.executor?.alertIntegrationId)
+                return source ? <Space size={4} wrap>{source.name}{!reports(source) && <Tag color="warning">{t('executorAlertSourceLost')}</Tag>}</Space> : '—'
+              },
+            },
             {
               title: t('executorState'), render: (_, { executor: x }) =>
                 x ? <ExecutorTags enabled={x.enabled} online={x.online} /> : <Tag>{t('executorUnset')}</Tag>,
@@ -106,7 +113,7 @@ export function ExecutorsCard({ integrations }: { integrations: IntegrationRow[]
             <Select showSearch={{ optionFilterProp: 'label' }} loading={assets.isPending} options={(assets.data ?? []).filter(a => a.groupId === groupId).map(a => ({ value: a.id, label: a.hostname }))} />
           </Form.Item>
           <Form.Item name="alertIntegrationId" label={t('executorAlertSource')} extra={t('executorAlertSourceHint')}>
-            <Select allowClear showSearch={{ optionFilterProp: 'label' }} options={integrations.filter(i => i.scopes.includes('events:write') && i.groupIds[0] === groupId).map(i => ({ value: i.id, label: i.name }))} />
+            <Select allowClear showSearch={{ optionFilterProp: 'label' }} options={integrations.filter(i => i.id === editing?.executor?.alertIntegrationId || i.scopes.includes('events:write') && i.groupIds[0] === groupId).map(i => ({ value: i.id, label: reports(i) ? i.name : `${i.name} (${t('executorAlertSourceLost')})` }))} />
           </Form.Item>
           {assets.isError && <LoadError error={assets.error} onRetry={() => assets.refetch()} />}
           <Form.Item name="label" label={t('executorLabel')} extra={t('executorLabelHint')} rules={[{ required: true, whitespace: true, max: 100 }]}><Input maxLength={100} /></Form.Item>

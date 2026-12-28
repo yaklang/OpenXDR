@@ -36,6 +36,7 @@ import (
 	"openxdr/server/ent/fact"
 	entintegration "openxdr/server/ent/integration"
 	"openxdr/server/ent/integrationgroup"
+	"openxdr/server/ent/predicate"
 	"openxdr/server/internal/alertscope"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/clockskew"
@@ -249,18 +250,32 @@ func (e *Engine) hasExecutor(ctx context.Context, asset uuid.UUID) (bool, error)
 	return e.DB.Executor.Query().Where(executor.EnabledEQ(true), executor.AssetIDEQ(asset)).Exist(ctx)
 }
 
-// seenBy 告警是不是执行器所在的那台 WAF 自己报的
-func seenBy(x *ent.Executor, al *ent.Alert) bool {
-	return x.AlertIntegrationID != nil && al.IntegrationID != nil && *al.IntegrationID == *x.AlertIntegrationID &&
-		al.GroupID != nil && *al.GroupID == x.GroupID
+// reportedBy 执行器所在的那台 WAF 自己报的告警。同一个集成也可能交 AV 结论，那不算
+func reportedBy(x *ent.Executor) predicate.Alert {
+	return alert.And(alert.IntegrationIDEQ(*x.AlertIntegrationID), alert.GroupIDEQ(x.GroupID), alert.HasEventWith(event.SourceEQ(connector.Source)))
 }
 
-// reporters 登记了告警集成的启用执行器
-func (e *Engine) reporters(ctx context.Context) ([]*ent.Executor, error) {
+// notAtWAF 去掉各台 WAF 自己报的告警：攻击止步于 WAF 或经它转来，来源在它上面封；主机看到的来源是 WAF，不必动主机
+func (e *Engine) notAtWAF(ctx context.Context) (predicate.Alert, error) {
+	all := func(*entsql.Selector) {}
 	if !e.ExecutorsEnabled {
-		return nil, nil
+		return all, nil
 	}
-	return e.DB.Executor.Query().Where(executor.EnabledEQ(true), executor.AlertIntegrationIDNotNil()).All(ctx)
+	rows, err := e.DB.Executor.Query().Where(executor.EnabledEQ(true), executor.AlertIntegrationIDNotNil()).All(ctx)
+	if err != nil || len(rows) == 0 {
+		return all, err
+	}
+	var at []predicate.Alert
+	for _, x := range rows {
+		at = append(at, reportedBy(x))
+	}
+	return alert.Not(alert.Or(at...)), nil
+}
+
+// groupAddress 是不是本组在册主机自己的地址。不看事件上的归属：归属先认 device，迟到的事件也不归属
+func (e *Engine) groupAddress(ctx context.Context, group uuid.UUID, ip string) (bool, error) {
+	hosts, err := e.DB.Asset.Query().Where(entasset.GroupIDEQ(group), entasset.RetiredAtIsNil()).Select(entasset.FieldID, entasset.FieldIPAddrs).All(ctx)
+	return slices.ContainsFunc(hosts, func(h *ent.Asset) bool { return ownAddress(h, ip) }), err
 }
 
 func ownAddress(host *ent.Asset, ip string) bool {
@@ -298,7 +313,7 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 		}
 		scope := alert.AssetIDEQ(x.AssetID)
 		if x.AlertIntegrationID != nil {
-			scope = alert.Or(scope, alert.And(alert.IntegrationIDEQ(*x.AlertIntegrationID), alert.GroupIDEQ(x.GroupID)))
+			scope = alert.Or(scope, reportedBy(x))
 		}
 		alerts, err := e.DB.Alert.Query().
 			Where(alert.IncidentIDEQ(inc.ID), scope, alert.SeverityGTE(verdictMinSeverity),
@@ -328,8 +343,14 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 			if err != nil || seen[address] {
 				continue
 			}
-			// 来源对上了自己的主机，是自己人往外打，不是访客
-			if seenBy(x, al) && doc.Metadata.AssetRole == "source" || !seenBy(x, al) && !fromSource(host, ev, doc) {
+			if ev.Source == connector.Source && x.AlertIntegrationID != nil && ptr(al.IntegrationID) == *x.AlertIntegrationID {
+				// 来源是自己的主机，是自己人往外打，不是访客
+				if own, err := e.groupAddress(ctx, x.GroupID, address); err != nil {
+					return err
+				} else if own {
+					continue
+				}
+			} else if !fromSource(host, ev, doc) {
 				continue
 			}
 			seen[address] = true
@@ -1050,7 +1071,12 @@ func SaveExecutor(ctx context.Context, tx *ent.Tx, integration, group, asset uui
 	if !host {
 		return nil, ErrExecutorAsset
 	}
-	if source != nil {
+	x, err := tx.Executor.Query().Where(executor.IntegrationIDEQ(integration)).Where(func(s *entsql.Selector) { s.ForUpdate() }).Only(ctx)
+	if err != nil && !ent.IsNotFound(err) {
+		return nil, err
+	}
+	// 没换的不再查：它后来被收回了权限，也要能改别的项、停用执行器
+	if source != nil && (x == nil || x.GroupID != group || ptr(x.AlertIntegrationID) != *source) {
 		i, err := tx.Integration.Query().Where(entintegration.IDEQ(*source)).Only(ctx)
 		if err != nil && !ent.IsNotFound(err) {
 			return nil, err
@@ -1063,12 +1089,8 @@ func SaveExecutor(ctx context.Context, tx *ent.Tx, integration, group, asset uui
 			return nil, ErrExecutorSource
 		}
 	}
-	x, err := tx.Executor.Query().Where(executor.IntegrationIDEQ(integration)).Where(func(s *entsql.Selector) { s.ForUpdate() }).Only(ctx)
-	if ent.IsNotFound(err) {
+	if x == nil {
 		return tx.Executor.Create().SetIntegrationID(integration).SetGroupID(group).SetAssetID(asset).SetNillableAlertIntegrationID(source).SetLabel(label).SetEnabled(enabled).Save(ctx)
-	}
-	if err != nil {
-		return nil, err
 	}
 	if x.AssetID != asset || x.GroupID != group {
 		if err := executorIdle(ctx, tx, x.ID); err != nil {

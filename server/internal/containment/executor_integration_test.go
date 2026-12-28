@@ -470,7 +470,7 @@ func TestExecutorProposesFromFirebreakAlert(t *testing.T) {
 
 // WAF 用另一个集成报告警：来源都在它上面封，告警归到哪台主机、有没有归属都一样；主机侧不封也不隔离
 func TestExecutorProposesFromOwnAlerts(t *testing.T) {
-	const attack = `{"src_endpoint":{"ip":"203.0.113.7"}}`
+	const attack, own = `{"src_endpoint":{"ip":"203.0.113.7"}}`, `{"src_endpoint":{"ip":"203.0.113.50"}}`
 	for _, tc := range []struct {
 		name, evidence, role string
 		host, foreign, moved bool
@@ -480,7 +480,9 @@ func TestExecutorProposesFromOwnAlerts(t *testing.T) {
 		{name: "归到别的主机", evidence: attack, role: "destination", host: true, want: true},
 		{name: "别的集成报的", evidence: attack, foreign: true},
 		{name: "别的组的告警", evidence: attack, moved: true},
-		{name: "来源是自己的主机", evidence: attack, role: "source", host: true},
+		{name: "来源是自己的主机", evidence: own, role: "source", host: true},
+		{name: "来源是自己的主机但按 device 归属", evidence: own, role: "device", host: true},
+		{name: "来源是自己的主机但迟到没归属", evidence: own},
 		{name: "来源是内网代理", evidence: `{"src_endpoint":{"ip":"10.1.1.1"},"http_request":{"x_forwarded_for":["203.0.113.7"]}}`, role: "destination", host: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -494,6 +496,7 @@ func TestExecutorProposesFromOwnAlerts(t *testing.T) {
 			}
 			body, _ := json.Marshal(map[string]any{"metadata": map[string]any{"asset_role": tc.role}, "src_endpoint": ev["src_endpoint"], "evidences": []any{ev}})
 			behind := w.fixture.host(t, "app", "10.66.1.190", nil, "")
+			w.fixture.host(t, "edge", "10.66.1.191", nil, "").Update().SetIPAddrs([]string{"10.66.1.191", "203.0.113.50"}).ExecX(w.ctx)
 			al := w.alertOn(t, behind, "ext:waf:sqli", 2004, "", string(body))
 			group := w.group
 			if tc.moved {
@@ -522,6 +525,49 @@ func TestExecutorProposesFromOwnAlerts(t *testing.T) {
 			}
 			w.activate(rows[0])
 		})
+	}
+}
+
+// 同一事件里 WAF 的告警再多，也不能挤掉主机自己的证据；同一个集成交的 AV 结论照常隔离文件
+func TestExecutorOwnAlertsKeepHostActions(t *testing.T) {
+	w := wafSetup(t)
+	source := uuid.New()
+	w.x = w.x.Update().SetAlertIntegrationID(source).SaveX(w.ctx)
+	w.e.Verdicts = fixed(VerdictPolicy{ProposeConfidence: 70})
+	behind := w.fixture.host(t, "app", "10.66.1.190", nil, "")
+	var alerts []*ent.Alert
+	external := func(from, body string) {
+		al := w.alertOn(t, behind, "ext:x", 2004, "", body)
+		w.client.Alert.UpdateOne(al).SetSeverity(5).SetGroupID(w.group).SetIntegrationID(source).ExecX(w.ctx)
+		w.client.Event.UpdateOneID(*al.EventID).SetSource(from).ExecX(w.ctx)
+		alerts = append(alerts, al)
+	}
+	for range 55 {
+		external(connector.Source, `{"metadata":{"asset_role":"destination"},"src_endpoint":{"ip":"203.0.113.7"}}`)
+	}
+	// 认不出更小处置对象的主机证据：兜底提出隔离整机，依据是它而不是 WAF 告警
+	first := w.alertOn(t, behind, "host:x", 1001, "", `{}`)
+	alerts = append(alerts, first)
+	w.incidentWith(t, "malicious", 99, alerts...)
+	w.tick()
+	kinds := func() map[string]*ent.Containment {
+		out := map[string]*ent.Containment{}
+		for _, c := range w.client.Containment.Query().AllX(w.ctx) {
+			out[c.Kind] = c
+		}
+		return out
+	}
+	got := kinds()
+	if len(got) != 2 || got[KindBlockAddress] == nil || got["isolate_host"] == nil || got["isolate_host"].AlertID != first.ID {
+		t.Fatalf("主机处置应以主机自己的证据提出：%+v", got)
+	}
+
+	alerts = nil
+	external("av", `{"av":{"verdict":"malicious"},"file":{"path":"/srv/www/shell.php"}}`)
+	w.incidentWith(t, "malicious", 99, alerts...)
+	w.tick()
+	if got := kinds(); len(got) != 3 || got["quarantine_file"] == nil || got["quarantine_file"].Target != "/srv/www/shell.php" {
+		t.Fatalf("AV 文件应照常提出隔离：%+v", got)
 	}
 }
 
@@ -908,6 +954,10 @@ func TestSaveAndDeleteExecutor(t *testing.T) {
 	}
 	if got := w.client.Executor.GetX(w.ctx, w.x.ID).AlertIntegrationID; got == nil || *got != *good {
 		t.Fatalf("告警集成没存上：%v", got)
+	}
+	w.client.Integration.UpdateOneID(*good).SetScopes([]string{"assets:read"}).ExecX(w.ctx)
+	if err := saveSource(good); err != nil {
+		t.Fatalf("告警集成被收回权限后，执行器的其他项仍应能保存：%v", err)
 	}
 	if err := saveSource(nil); err != nil || w.client.Executor.GetX(w.ctx, w.x.ID).AlertIntegrationID != nil {
 		t.Fatalf("应能清空告警集成：%v", err)
