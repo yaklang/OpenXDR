@@ -56,7 +56,7 @@ message Command {
   // 签名覆盖的是这串原始字节，不依赖两端对 protobuf 的重新编码一致
   bytes envelope = 10;
   bytes signature = 11;
-  // 仅 BLOCK_NETWORK 使用：agent 本地解除的 Unix 秒，0 表示不自动解除
+  // BLOCK_NETWORK：agent 本地解除的 Unix 秒，0 表示不自动解除。UNBLOCK_NETWORK：非 0 表示只解除带期限的封锁，已转为不到期的保留
   int64 lease_expires_unix = 12;
 }
 

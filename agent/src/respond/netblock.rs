@@ -284,7 +284,7 @@ pub fn unblock(cmd: &Command) -> Outcome {
         Err(_) => return Outcome::failed("解除目标必须是当初封锁时的 IP、网段或域名"),
     };
     #[cfg(target_os = "linux")]
-    let result = lease::unblock(&target);
+    let result = lease::unblock(&target, cmd.lease_expires_unix != 0);
     #[cfg(not(target_os = "linux"))]
     let result = platform::remove(&target);
     match result {

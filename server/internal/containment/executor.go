@@ -438,7 +438,7 @@ func (e *Engine) proposeBlock(ctx context.Context, p blockPoint, al *ent.Alert, 
 			return err
 		}
 		if !exists && p.gateway != nil {
-			if exists, err = heldByOthers(ctx, e.DB, host.ID, address, nil); err != nil {
+			if exists, err = heldByOthers(ctx, e.DB, host.ID, address); err != nil {
 				return err
 			}
 		}
@@ -457,9 +457,18 @@ func (e *Engine) proposeBlock(ctx context.Context, p blockPoint, al *ent.Alert, 
 		if exists {
 			return fmt.Errorf("%w：%s 已有待审批、生效中或处理过的封锁", ErrBlockRejected, address)
 		}
-		create := e.DB.Containment.Create()
+		tx, err := e.DB.Tx(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		create := tx.Containment.Create()
 		if p.waf != nil {
 			create.SetExecutorID(p.waf.ID)
+		} else if ok, err := gatewayStays(ctx, tx, p.gateway); err != nil {
+			return err
+		} else if !ok {
+			return fmt.Errorf("%w：网关封锁点已删除或换了主机", ErrBlockRejected)
 		}
 		saved, err = create.SetCreatedAt(e.now()).
 			SetAssetID(host.ID).SetGroupID(p.group).SetBlockHours(hours).
@@ -467,7 +476,14 @@ func (e *Engine) proposeBlock(ctx context.Context, p blockPoint, al *ent.Alert, 
 			SetSignal(signal).SetAlertID(al.ID).SetNillableIncidentID(al.IncidentID).
 			SetRole(role).SetState(entcontainment.StateProposed).
 			SetReason(why).SetExpiresAt(e.now().Add(ttl)).Save(ctx)
-		return err
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		saved = saved.Unwrap()
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -1057,9 +1073,6 @@ func (e *Engine) expireBlock(ctx context.Context, c *ent.Containment) error {
 		ended = *c.ExpiresAt
 	}
 	why := "已到期，由执行器自行解封"
-	if !External(c.Kind) {
-		why = "已到期；这个地址另有人手动封锁，那一条保留"
-	}
 	n, err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), entcontainment.ExpiresAtLTE(e.now())).
 		SetState(entcontainment.StateExpired).SetEndedAt(ended).ClearLiftCommandID().
 		SetReason(appendReasonOnce(c.Reason, why)).Save(ctx)

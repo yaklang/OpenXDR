@@ -3,10 +3,10 @@
 package containment
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -103,8 +103,8 @@ func TestAIGatewayBlock(t *testing.T) {
 	a.client.Containment.UpdateOne(rows[0]).SetExpiresAt(a.e.now().Add(-time.Second)).ExecX(a.ctx)
 	a.tick()
 	sent = a.received("web")
-	if len(sent) != 1 || sent[0].Kind != pb.CommandKind_UNBLOCK_NETWORK {
-		t.Fatalf("到期应下发解除：%+v", sent)
+	if len(sent) != 1 || sent[0].Kind != pb.CommandKind_UNBLOCK_NETWORK || sent[0].LeaseExpiresUnix == 0 {
+		t.Fatalf("到期应下发解除，只解带期限的：%+v", sent)
 	}
 	a.succeed(sent[0].Id)
 	a.tick()
@@ -205,19 +205,119 @@ func TestAIGatewayWhere(t *testing.T) {
 	}
 }
 
-// 封着的时候有人又手动封了同一个地址：平台这条到期不能把人封的解掉
+// 封着的时候有人又手动封了同一个地址：到期与提前解除都只解带期限的那条，人封的由 agent 保留，也不再叠新的
 func TestAIGatewayKeepsManualBlock(t *testing.T) {
+	for name, end := range map[string]func(a *aiGateway){
+		"到期": func(a *aiGateway) {
+			a.client.Containment.UpdateOne(a.onGateway()[0]).SetExpiresAt(a.e.now().Add(-time.Second)).ExecX(a.ctx)
+			a.tick()
+		},
+		"提前解除": func(a *aiGateway) {
+			if _, err := Lift(a.ctx, a.client, a.hub, a.onGateway()[0], "ada", ""); err != nil {
+				a.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := gatewaySetup(t)
+			a.incidentWith(t, "suspicious", 60, a.flow(attacker, "", nil))
+			a.review()
+			a.succeed(a.received("web")[0].Id)
+			a.tick()
+			a.client.Command.Create().SetCreatedAt(time.Now()).SetKind("block_network").SetTarget(attacker).SetAssetID(a.host.ID).
+				SetStatus("succeeded").SetIssuedBy("boss").ExecX(a.ctx)
+			end(a)
+			sent := a.received("web")
+			if len(sent) != 1 || sent[0].Kind != pb.CommandKind_UNBLOCK_NETWORK || sent[0].LeaseExpiresUnix == 0 {
+				t.Fatalf("应只解带期限的：%+v", sent)
+			}
+			a.succeed(sent[0].Id)
+			a.tick()
+			if held, err := heldByOthers(a.ctx, a.client, a.host.ID, attacker); err != nil || !held {
+				t.Fatalf("人封的还在：%v %v", held, err)
+			}
+		})
+	}
+}
+
+// 到期时 agent 离线：它自己会解，平台等它回来再确认，不改到期时间
+func TestAIGatewayExpiresOffline(t *testing.T) {
 	a := gatewaySetup(t)
 	a.incidentWith(t, "suspicious", 60, a.flow(attacker, "", nil))
 	a.review()
 	a.succeed(a.received("web")[0].Id)
 	a.tick()
-	a.client.Command.Create().SetCreatedAt(time.Now().Add(time.Minute)).SetKind("block_network").SetTarget(attacker).SetAssetID(a.host.ID).
-		SetStatus("succeeded").SetIssuedBy("boss").ExecX(a.ctx)
-	a.client.Containment.UpdateOne(a.onGateway()[0]).SetExpiresAt(a.e.now().Add(-time.Second)).ExecX(a.ctx)
+	a.hub.Detach(*a.host.AgentID, a.inbox["web"])
+	until := a.e.now().Add(-time.Second).Truncate(time.Second)
+	a.client.Containment.UpdateOne(a.onGateway()[0]).SetExpiresAt(until).ExecX(a.ctx)
 	a.tick()
-	if got := a.onGateway()[0]; got.State != entcontainment.StateExpired || !strings.Contains(got.Reason, "手动封锁") || len(a.received("web")) != 0 {
-		t.Fatalf("应只收记录：%+v", got)
+	if got := a.onGateway()[0]; got.State != entcontainment.StateActive || !got.ExpiresAt.Equal(until) || got.LiftCommandID != nil {
+		t.Fatalf("应原样等着：%+v", got)
+	}
+	a.inbox["web"] = a.hub.Attach(*a.host.AgentID)
+	a.tick()
+	if sent := a.received("web"); len(sent) != 1 || sent[0].Kind != pb.CommandKind_UNBLOCK_NETWORK {
+		t.Fatalf("回来后应确认解除：%+v", sent)
+	}
+}
+
+// 批准后还没建指令就断了：占着限额，过了宽限期记失败，不补发
+func TestAIGatewayUnsent(t *testing.T) {
+	a := gatewaySetup(t)
+	pending := func(started time.Duration) *ent.Containment {
+		id := uuid.New()
+		return a.client.Containment.Create().SetGroupID(a.group).SetAssetID(a.host.ID).SetKind(kindBlockNetwork).SetTarget("203.0.113.9").SetKey(id.String()).
+			SetAlertID(uuid.New()).SetSignal(SignalAIReview).SetReason("扫描").SetRole("edge").SetState("pending").SetBlockHours(4).SetCommandID(id).
+			SetExpiresAt(a.e.now().Add(4*time.Hour - started)).SaveX(a.ctx)
+	}
+	fresh := pending(time.Minute)
+	for range maxGatewayBlocksPerHour - 1 {
+		pending(time.Minute)
+	}
+	if held, err := a.e.gatewayQuota(a.ctx, a.host.ID); err != nil || held == "" {
+		t.Fatalf("还没建指令的也要占限额：%q %v", held, err)
+	}
+	stale := pending(6 * time.Minute)
+	a.tick()
+	if got := a.client.Containment.GetX(a.ctx, stale.ID); got.State != entcontainment.StateFailed {
+		t.Fatalf("应记失败：%+v", got)
+	}
+	if got := a.client.Containment.GetX(a.ctx, fresh.ID); got.State != entcontainment.StatePending || len(a.received("web")) != 0 {
+		t.Fatalf("宽限期内不动：%+v", got)
+	}
+}
+
+// 问模型期间有人登录成功：不封。普通封锁到期过不算惯犯，仍从 4 小时起
+func TestAIGatewayWhileAsking(t *testing.T) {
+	a := gatewaySetup(t)
+	a.client.Containment.Create().SetGroupID(a.group).SetAssetID(a.host.ID).SetKind(kindBlockNetwork).SetTarget(attacker).
+		SetKey(action{asset: a.host, kind: kindBlockNetwork, target: attacker}.key()).SetAlertID(uuid.New()).SetSignal("spray").SetReason("喷洒").
+		SetRole("edge").SetState("expired").SetCreatedAt(a.e.now().Add(-48 * time.Hour)).SetEndedAt(a.e.now().Add(-47 * time.Hour)).ExecX(a.ctx)
+	judge := a.e.BlockJudge
+	a.e.BlockJudge = func(ctx context.Context, material string) (bool, string, error) {
+		if _, err := a.db.Exec(`INSERT INTO auth_events(event_id,asset_id,ts,src_ip,service,source_kind,account,success) VALUES($1,$2,$3,$4,'sshd','agent','ada',true)`,
+			uuid.New(), a.host.ID, time.Now(), attacker); err != nil {
+			t.Fatal(err)
+		}
+		return judge(ctx, material)
+	}
+	a.incidentWith(t, "malicious", 99, a.flow(attacker, "", nil))
+	a.review()
+	rows := a.onGateway()
+	if got := rows[len(rows)-1]; len(a.asked) != 1 || got.CommandID != nil || got.State != entcontainment.StateSkipped || got.BlockHours != DefaultBlockHours {
+		t.Fatalf("应放弃，时长应是首次的：%+v", got)
+	}
+}
+
+// 扫描期间封锁点被删：不留下没人能批的提案
+func TestAIGatewayGone(t *testing.T) {
+	a := gatewaySetup(t)
+	al := a.flow(attacker, "", nil)
+	a.incidentWith(t, "malicious", 99, al)
+	a.client.Gateway.DeleteOne(a.g).ExecX(a.ctx)
+	_, err := a.e.proposeBlock(a.ctx, gatewayPoint(a.g), al, attacker, DefaultBlockHours, SignalAIReview, "扫描")
+	if !errors.Is(err, ErrBlockRejected) || len(a.onGateway()) != 0 {
+		t.Fatalf("应拒绝：%v", err)
 	}
 }
 

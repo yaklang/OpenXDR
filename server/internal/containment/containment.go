@@ -944,6 +944,9 @@ func (e *Engine) fuse(ctx context.Context, a action) (string, error) {
 // 初次指令结果未知（unknown）而停在 pending 的租约同样到期处理：可能已经生效，不能永远封着、占着隔离配额
 func (e *Engine) expire(ctx context.Context) error {
 	now := e.now()
+	if err := e.dropUnsent(ctx, now); err != nil {
+		return err
+	}
 	due, err := e.DB.Containment.Query().
 		Where(entcontainment.ExpiresAtLTE(now), entcontainment.Or(
 			entcontainment.StateEQ(entcontainment.StateActive),
@@ -958,17 +961,6 @@ func (e *Engine) expire(ctx context.Context) error {
 				return err
 			}
 			continue
-		}
-		if timedBlock(c) {
-			// 有人又手动封了同一个地址：平台这条到期只收记录，不把人封的解掉
-			if manual, err := heldByOthers(ctx, e.DB, c.AssetID, c.Target, c.CommandID); err != nil {
-				return err
-			} else if manual && c.LiftCommandID == nil {
-				if err := e.expireBlock(ctx, c); err != nil {
-					return err
-				}
-				continue
-			}
 		}
 		existingCmd, cmdID, prevFailedID, err := resolveLiftCommand(ctx, e.DB, c)
 		if err != nil {
@@ -1006,6 +998,9 @@ func (e *Engine) expire(ctx context.Context) error {
 		}
 		// LiftCommandID 已是 cmdID 却没有这条指令：上次预留后在建单前失败或进程中断，接着用同一个 ID 下发（Hub.Issue 按 ID 幂等）。
 		// 预留了就说明上次已经决定解除，不再请 AI 复核：续期的 update 要求 LiftCommandID 为空、匹配不到，只会每轮白调模型、租约冻住
+		if timedBlock(c) && !e.agentOnline(ctx, c.AssetID) {
+			continue // agent 按同一时刻自己解除，等它回来再确认；不改到期时间，免得看起来延长了
+		}
 		reviewed := prevFailedID != uuid.Nil || c.LiftCommandID != nil || timedBlock(c)
 		reason := c.Reason
 		if !reviewed {
@@ -1050,6 +1045,7 @@ func (e *Engine) expire(ctx context.Context) error {
 		kind := leases[c.Kind]
 		cmd, issueErr := e.Hub.Issue(ctx, response.Request{
 			CommandID: cmdID, AssetID: c.AssetID, Kind: kind, Target: c.Target, IncidentID: c.IncidentID, IssuedBy: "auto",
+			LeasedOnly: timedBlock(c),
 		})
 		// 管理员并发解除已用同一 cmdID 建单（IssuedBy 不同导致主键冲突）：不误判失败，也不覆盖管理员原因与到期时间
 		if cmd == nil && ent.IsConstraintError(issueErr) {

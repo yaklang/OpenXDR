@@ -70,7 +70,7 @@ OpenXDR 的告警规则层：`server/internal/sigma` 是单事件 Sigma 兼容�
 ### 2.4 logsource：product 与 category
 
 - `product` 只认 `windows` / `linux` / `macos`（`knownProducts`，`server/internal/sigma/engine.go:210-212`）；其它（`zeek`、`aws`、`m365` 等）按"数据源未覆盖"跳过。
-- 求值时 `r.Product` 非空且资产 OS 已知时必须相等；资产 OS 为空不做限制（宁可多看一眼）。OS 在接入侧统一转小写（`server/internal/grpcsvc/agent.go:295`、`server/internal/grpcsvc/sensor.go:191`）。
+- 求值时 `r.Product` 非空且资产 OS 已知时必须相等；资产 OS 为空不做限制（宁可多看一眼）。OS 在接入侧统一转小写（`server/internal/grpcsvc/agent.go:301`、`server/internal/grpcsvc/sensor.go:191`）。
 - `category` 映射到 OCSF `class_uid`（`categoryMap`，`server/internal/sigma/engine.go:86-119`），未知 category 拒绝加载。既无 `category` 又无 `product` 的规则拒绝加载（`server/internal/sigma/engine.go:929-933`）。
 - `category` 未写、只写 `product` 的规则 `ClassUID=0`，对所有 class 求值（再按 OS 过滤）。
 

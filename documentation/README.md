@@ -214,7 +214,7 @@ agent 与流量探针把事件送入 server，经确定性检测、降噪、关�
 | 路径 | 职责 | 关键入口 |
 |---|---|---|
 | `server/main.go` | 启动装配：`DATABASE_URL`（`server/main.go:149`）、HTTP `:8080`（`server/main.go:274`）、gRPC `:8081`（`server/main.go:1300`）、syslog（`server/main.go:1290`）、`publicMux` 外层路由（`server/main.go:461`）、36 个单活任务（`server/main.go:478`） | `main()` |
-| `server/internal/{grpcsvc,syslog,suricata,flowinput,ingest}` | 接入与归一化、幂等处理器、去重（`alert_dedup_state` 建表 `server/internal/ingest/processor.go:56`、查表 `server/internal/ingest/processor.go:465`） | `server/internal/grpcsvc/agent.go:149`、`server/internal/syslog/server.go:72` |
+| `server/internal/{grpcsvc,syslog,suricata,flowinput,ingest}` | 接入与归一化、幂等处理器、去重（`alert_dedup_state` 建表 `server/internal/ingest/processor.go:56`、查表 `server/internal/ingest/processor.go:465`） | `server/internal/grpcsvc/agent.go:155`、`server/internal/syslog/server.go:72` |
 | `server/internal/{eventbus,eventpart,eventarchive,eventsearch,cluster,natsretry}` | JetStream 分片队列（`server/internal/eventbus/bus.go:115`）、advisory lock 单活（`server/internal/cluster/leader.go:38`）、events 分区（`server/internal/eventpart/schema.go:40`）、冷归档与检索 | `server/internal/eventarchive/backfill.go`、`server/internal/eventsearch/eventsearch.go` |
 | `server/internal/{sigma,customrule,intel,suppress,fpstats,suppressreview,suppressclose,correlate,temporal,ueba,beacon,automation,cmdorigin,av,vtlookup}` | 规则求值（`server/internal/sigma/engine.go:644`）、自定义规则、情报、抑制与审计、关联、时序与行为基线 | `server/internal/suppress/store.go`、`server/internal/correlate/engine.go` |
 | `server/internal/{triage,review,closurereview,attemptoutcome,notify}` | AI 研判（`server/internal/triage/engine.go:154`）、统一复核口径、自动结案、通知 | `server/internal/closurereview/review.go`、`server/internal/attemptoutcome/closer.go` |

@@ -75,7 +75,7 @@ web (React)：总览 / 事件 / 资产图谱 / 规则 / 自主响应 / 审计 / 
 
 | 路径 | 归一化位置 | class_uid | 来源字段 `source` | 幂等键 | 源码 |
 |---|---|---|---|---|---|
-| agent 事件 | agent 侧已是 OCSF 风格，server 清洗并补资产 | 由 agent 上报 | `agent` | `StableID(agent_id, ts, class, process_guid, parent, conn_tuple, raw)` | `server/internal/grpcsvc/agent.go:314`、`server/internal/grpcsvc/agent.go:330` |
+| agent 事件 | agent 侧已是 OCSF 风格，server 清洗并补资产 | 由 agent 上报 | `agent` | `StableID(agent_id, ts, class, process_guid, parent, conn_tuple, raw)` | `server/internal/grpcsvc/agent.go:320`、`server/internal/grpcsvc/agent.go:336` |
 | sensor 会话 | server 侧 `flowRaw` 转 OCSF | 4001 网络活动 / 4003 DNS（有 `DnsQuery`） | `sensor` | `StableID(sensor_id, start, end, conn_tuple, raw)` | `server/internal/grpcsvc/sensor.go:108`、`server/internal/grpcsvc/sensor.go:221` |
 | syslog | server 侧解析并归一化 | 私有 100001 | `syslog` | `StableID("syslog", origin, ts, app, pid, content)` | `server/internal/syslog/server.go:27`、`server/internal/syslog/server.go:232` |
 | ntopng / nProbe flow | server 侧 `FlowEnvelope` | 4001 | `ntopng` / `nprobe` | `StableID(source, group, observer, raw)`；消费时复核组与资产 | `server/internal/ingest/flow.go:12`、`server/internal/ingest/flow.go:22` |

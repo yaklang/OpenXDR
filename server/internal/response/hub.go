@@ -321,9 +321,14 @@ type Request struct {
 	Target string
 	// 仅供内部 block_network 调用方设置。随签名指令投递，不落 commands 表，不参与幂等比较。
 	LeaseUntil *time.Time `json:"-"`
+	// 仅供内部 unblock_network 调用方设置：只解带期限的那条，期间被人改成不到期的由 agent 保留
+	LeasedOnly bool `json:"-"`
 }
 
 func (r Request) validateLease(now time.Time) error {
+	if r.LeasedOnly && r.Kind != "unblock_network" {
+		return errors.New("只有 unblock_network 可限定只解带期限的封锁")
+	}
 	if r.LeaseUntil == nil {
 		return nil
 	}
@@ -347,6 +352,9 @@ func (r Request) toProto(id uuid.UUID) *pb.Command {
 	}
 	if r.LeaseUntil != nil {
 		cmd.LeaseExpiresUnix = r.LeaseUntil.Unix()
+	}
+	if r.LeasedOnly {
+		cmd.LeaseExpiresUnix = 1
 	}
 	if r.Cmd != nil {
 		cmd.Cmd = *r.Cmd

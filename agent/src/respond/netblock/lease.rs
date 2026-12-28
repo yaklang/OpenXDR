@@ -143,6 +143,10 @@ impl Rules {
         Ok(())
     }
 
+    fn permanent(&self, target: &str) -> bool {
+        self.0.get(target).is_some_and(|b| b.deadline.is_none())
+    }
+
     fn needs_expiry_check(&self, now: &Clock) -> bool {
         self.0
             .values()
@@ -346,9 +350,14 @@ pub(super) fn block(target: &str, nets: &[Net], until: i64) -> Result<String, St
     })
 }
 
-pub(super) fn unblock(target: &str) -> Result<usize, String> {
+/// leased_only：平台收自己那条定时封锁，期间被人改成不到期的保留
+pub(super) fn unblock(target: &str, leased_only: bool) -> Result<usize, String> {
     with_state(|state, _| {
         let mut next = state.rules.clone();
+        if leased_only && next.permanent(target) {
+            state.flush()?;
+            return Ok(0);
+        }
         let Some(old) = next.0.remove(target) else {
             state.flush()?;
             return Ok(0);
@@ -542,7 +551,7 @@ mod tests {
         let err = rules.add(&target, &nets, 130, &now).unwrap_err();
         assert!(err.starts_with("already_blocked:"));
         assert!(!rules.expire(&clock(150, 100)));
-        assert!(rules.0[&target].deadline.is_none());
+        assert!(rules.permanent(&target) && !rules.permanent("192.0.2.2"));
     }
 
     #[test]

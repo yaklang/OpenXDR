@@ -41,7 +41,7 @@ PostgreSQL：events（稳定 ID 主键幂等）→ 规则/情报/时序 → 告�
 
 | 来源 | PartitionKey | 源码 |
 |---|---|---|
-| agent | 归属到资产时用 `asset_id`，否则用 `agent_id` | `server/internal/grpcsvc/agent.go:319-322` |
+| agent | 归属到资产时用 `asset_id`，否则用 `agent_id` | `server/internal/grpcsvc/agent.go:325-328` |
 | sensor | 归属到资产时用 `asset_id`，否则用源 IP `SrcIp` | `server/internal/grpcsvc/sensor.go:126-129` |
 | syslog | 归属到资产时用 `asset_id`，否则用主机名或来源 IP | `server/internal/syslog/server.go:250-253` |
 | ntopng/nProbe flow | 来源 + 接入组 + observer（无资产时） | `server/internal/ingest/flow.go:21-22` |
@@ -104,13 +104,13 @@ Stream 配置见 `server/internal/eventbus/bus.go:146-173`：
 - 只有一条时仍按单事件发布；多条时以 JSON 数组发布，消息 ID 为 `StableID("queue-batch-v1", body)`（`server/internal/eventbus/batch.go:78-90`）。
 - 消费端 `decodeMessage` 兼容单事件与数组；数组必须 1..64 条、全部通过 `Validate()`、且 `PartitionKey` 相同（连接器事件除外，但不能与第一方混批），否则解码失败并 Term（`server/internal/eventbus/batch.go:116-141`）。
 - 多条批消息由 `Processor.ProcessBatch` 在**同一事务**内处理并提交整批事件与派生状态（`server/internal/eventbus/batch.go:143-152`、`server/internal/ingest/processor.go:106-201`）。
-- agent 上报流在满批、2 秒定时刷新或流结束时发布；sensor 按 `BatchSize` 或 256 KiB 阈值调用 `PublishBatch`（`server/internal/grpcsvc/agent.go:226-234`、`server/internal/grpcsvc/agent.go:342-343`、`server/internal/grpcsvc/sensor.go:138-146`、`deploy/ha/README.md:188`）。
+- agent 上报流在满批、2 秒定时刷新或流结束时发布；sensor 按 `BatchSize` 或 256 KiB 阈值调用 `PublishBatch`（`server/internal/grpcsvc/agent.go:232-240`、`server/internal/grpcsvc/agent.go:348-349`、`server/internal/grpcsvc/sensor.go:138-146`、`deploy/ha/README.md:188`）。
 - 两阶段启用：先保持 `QUEUE_BATCH_SIZE=1` 升级所有节点，确认旧消费者退出后再统一设为 `64`。回退到不认识批消息的旧版本前，必须把所有发布节点恢复为 `1` 并等各分片 `num_pending=0`、`num_ack_pending=0`；否则旧消费者会把批消息当非法信封终止处理（`deploy/ha/README.md:183-198`）。
 - 通用连接器接入：全部节点升级后才能开 `CONNECTOR_INGEST_ENABLED`。旧节点不消费连接器通道，消息留在队列里等新节点；回退前先关掉开关并等 `shard="connector"` 归零，见 [安全边界清单](security.md#10-安全边界清单)。
 
 ### 2.4 幂等与告警去重
 
-- 投递语义是 **at-least-once**，不是 exactly-once。接入端用来源稳定字段经 SHA-256 派生确定性 UUID v8（`ingest.StableID`，`server/internal/ingest/envelope.go:81-95`）；agent/sensor/syslog 的 ID 组成见 `server/internal/grpcsvc/agent.go:330-332`、`server/internal/grpcsvc/sensor.go:130-131`、`server/internal/syslog/server.go:254`。
+- 投递语义是 **at-least-once**，不是 exactly-once。接入端用来源稳定字段经 SHA-256 派生确定性 UUID v8（`ingest.StableID`，`server/internal/ingest/envelope.go:81-95`）；agent/sensor/syslog 的 ID 组成见 `server/internal/grpcsvc/agent.go:336-338`、`server/internal/grpcsvc/sensor.go:130-131`、`server/internal/syslog/server.go:254`。
 - 落库用 `INSERT INTO events ... ON CONFLICT DO NOTHING`；`RowsAffected()==0` 视为重复事件，不再执行检测派生（`server/internal/ingest/processor.go:257-269`）。分区表主键为 `(id, ts)`，老表为 `id`（`server/internal/ingest/processor.go:258`）。
 - 同一认证身份（资产 + 用户名）在事务内用 `pg_advisory_xact_lock("auth-sequence|...")` 串行（`server/internal/ingest/processor.go:225-232`）；内部横向喷洒按来源 IP 另加事务锁（`server/internal/ingest/lateral_spray.go:57`）。
 - 告警去重状态在 `alert_dedup_state` 表（建表见 `server/internal/ingest/processor.go:56-62`）。同一告警指纹在事务内取 `pg_advisory_xact_lock(fingerprint)` 串行，窗口判断与计数更新不会跨节点竞争（`server/internal/ingest/processor.go:456-494`）。
@@ -227,7 +227,7 @@ JetStream 流 leader 切换的一两秒内，server 用 `natsretry` 做有界重
 - 投递 `Deliver` 用 NATS request/reply 发到 `openxdr.commands.<agentID>`；单次请求超时 10 秒（`natsRequestTimeout`），注册后 flush 超时 5 秒（`natsFlushTimeout`）（`server/internal/response/router.go:39-44`、`server/internal/response/router.go:106-132`）。
 - 远端订阅者收到后调用本地 `deliver`：成功回 `ok`；失败回错误文本；无法解码回 `invalid`（`server/internal/response/router.go:52-63`）。
 - 单机直连（`Hub.Router == nil`）且本地未找到 agent 通道时，指令记 `failed`「agent 未连接指令通道」（`server/internal/response/hub.go:267-269`）。
-- 跨节点投递成功后 `Hub.mark` 只把 `pending` 改为 `sent`，防止快速回执先到后又被改回 `sent`（`server/internal/response/hub.go:436-447`）；写入通道失败记 `unknown` 交人核实，不重放（`server/internal/response/hub.go:482-486`）。`ErrDeliveryUnknown` 语义：已尝试投递，调用方不能当未执行而重试（`server/internal/response/hub.go:33-34`）。
+- 跨节点投递成功后 `Hub.mark` 只把 `pending` 改为 `sent`，防止快速回执先到后又被改回 `sent`（`server/internal/response/hub.go:444-455`）；写入通道失败记 `unknown` 交人核实，不重放（`server/internal/response/hub.go:490-494`）。`ErrDeliveryUnknown` 语义：已尝试投递，调用方不能当未执行而重试（`server/internal/response/hub.go:33-34`）。
 
 ### 4.3 跨节点 AI 会话路由
 

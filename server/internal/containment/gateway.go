@@ -28,6 +28,7 @@ import (
 	entgateway "openxdr/server/ent/gateway"
 	entintegration "openxdr/server/ent/integration"
 	"openxdr/server/ent/integrationgroup"
+	"openxdr/server/ent/predicate"
 	"openxdr/server/internal/commandgate"
 	"openxdr/server/internal/connector"
 )
@@ -41,6 +42,8 @@ const (
 
 	// 认 WAF 保护哪些网站时回看多久的告警
 	wafSitesWindow = 7 * 24 * time.Hour
+	// unsentGrace 批准之后这么久还没建出指令，就是下发时断了
+	unsentGrace = 5 * time.Minute
 
 	// gatewayLeasePath agent 健康状态里 netblock 这一项的取值：封锁能在本地到期
 	gatewayLeasePath = "nft-lease"
@@ -134,8 +137,9 @@ func (e *Engine) gatewayQuota(ctx context.Context, asset uuid.UUID) (string, err
 	hour, err := e.DB.Containment.Query().Where(mine, entcontainment.CommandIDNotNil(), entcontainment.StateNEQ(entcontainment.StateFailed),
 		func(s *entsql.Selector) {
 			s.Where(entsql.P(func(b *entsql.Builder) {
-				b.WriteString("EXISTS (SELECT 1 FROM commands cmd WHERE cmd.id = ").WriteString(s.C(entcontainment.FieldCommandID)).
-					WriteString(" AND cmd.created_at > ").Arg(e.now().Add(-time.Hour)).WriteString(")")
+				// 刚批准、还没建指令的也算，否则两条同时批准会超
+				b.WriteString("(").WriteString(s.C(entcontainment.FieldState)).WriteString(" = 'pending' OR EXISTS (SELECT 1 FROM commands cmd WHERE cmd.id = ").
+					WriteString(s.C(entcontainment.FieldCommandID)).WriteString(" AND cmd.created_at > ").Arg(e.now().Add(-time.Hour)).WriteString("))")
 			}))
 		}).Count(ctx)
 	if err != nil {
@@ -154,11 +158,15 @@ func (e *Engine) gatewayQuota(ctx context.Context, asset uuid.UUID) (string, err
 	return "", nil
 }
 
-// heldByOthers 网关上另有一条对这个地址的封锁，不是 mine 下发的：有人手动封的。
-// 那条没有到期时间，不能再叠一条会到期的，也不能因为平台这条到期把它解掉
-func heldByOthers(ctx context.Context, db *ent.Client, asset uuid.UUID, address string, mine *uuid.UUID) (bool, error) {
+// heldByOthers 网关上另有一条对这个地址的封锁，不是定时封锁下发的：有人手动封的，或边界联动封的。
+// 那条没有本地到期时间，不能再叠一条会到期的。定时封锁自己的下发与解除都不算
+func heldByOthers(ctx context.Context, db *ent.Client, asset uuid.UUID, address string) (bool, error) {
 	last, err := db.Command.Query().Where(entcommand.AssetIDEQ(asset), entcommand.TargetEQ(address), entcommand.ExecutorIDIsNil(),
-		entcommand.KindIn(kindBlockNetwork, "unblock_network"), entcommand.StatusIn("pending", "sent", "succeeded", "unknown")).
+		entcommand.KindIn(kindBlockNetwork, "unblock_network"), entcommand.StatusIn("pending", "sent", "succeeded", "unknown"),
+		func(s *entsql.Selector) {
+			s.Where(entsql.ExprP(`NOT EXISTS (SELECT 1 FROM containments c WHERE c.asset_id = ` + s.C(entcommand.FieldAssetID) +
+				` AND c.block_hours > 0 AND ` + s.C(entcommand.FieldID) + ` IN (c.command_id, c.lift_command_id))`))
+		}).
 		Order(ent.Desc(entcommand.FieldCreatedAt), ent.Desc(entcommand.FieldID)).First(ctx)
 	if ent.IsNotFound(err) {
 		return false, nil
@@ -166,7 +174,44 @@ func heldByOthers(ctx context.Context, db *ent.Client, asset uuid.UUID, address 
 	if err != nil {
 		return false, err
 	}
-	return last.Kind == kindBlockNetwork && last.ID != ptr(mine), nil
+	return last.Kind == kindBlockNetwork, nil
+}
+
+// gatewayStays 锁住封锁点再落提案：与删除、换主机互斥，不留下没人能批的提案
+func gatewayStays(ctx context.Context, tx *ent.Tx, g *ent.Gateway) (bool, error) {
+	return tx.Gateway.Query().Where(entgateway.IDEQ(g.ID), entgateway.AssetIDEQ(g.AssetID)).
+		Where(func(s *entsql.Selector) { s.ForShare() }).Exist(ctx)
+}
+
+func (e *Engine) agentOnline(ctx context.Context, asset uuid.UUID) bool {
+	host, err := e.DB.Asset.Get(ctx, asset)
+	return err == nil && host.AgentID != nil && e.Hub != nil && e.Hub.Online(*host.AgentID)
+}
+
+// dropUnsent 批准后还没建指令进程就断了：确定没有下发，记失败，不补发，免得占着限额、挡住删除
+func (e *Engine) dropUnsent(ctx context.Context, now time.Time) error {
+	rows, err := e.DB.Containment.Query().Where(entcontainment.KindEQ(kindBlockNetwork), entcontainment.BlockHoursGT(0),
+		entcontainment.StateEQ(entcontainment.StatePending), entcontainment.CommandIDNotNil(), unsent()).All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range rows {
+		if c.ExpiresAt == nil || now.Before(c.ExpiresAt.Add(unsentGrace-time.Duration(c.BlockHours)*time.Hour)) {
+			continue
+		}
+		if err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StatePending), unsent()).
+			SetState(entcontainment.StateFailed).SetEndedAt(now).SetReason(appendReasonOnce(c.Reason, "下发中断，没有执行")).Exec(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unsent 处置指令还没建单
+func unsent() predicate.Containment {
+	return func(s *entsql.Selector) {
+		s.Where(entsql.ExprP(`NOT EXISTS (SELECT 1 FROM commands cmd WHERE cmd.id = ` + s.C(entcontainment.FieldCommandID) + `)`))
+	}
 }
 
 // managedAddress 是不是平台管着的主机（不分组）自己的地址：在入口封掉，等于断开自己人
@@ -207,6 +252,12 @@ func (e *Engine) approveGateway(ctx context.Context, c *ent.Containment, actor, 
 	if err != nil {
 		return nil, err
 	}
+	// 问模型的这段时间里也可能有人登录成功
+	if actor == commandgate.ReviewerActor && reason == "" {
+		if reason, err = e.signedIn(ctx, g.GroupID, c.Target); err != nil {
+			return nil, err
+		}
+	}
 	if reason != "" {
 		return e.closeProposal(ctx, c, entcontainment.StateSkipped, why+"；目标不能处置："+reason, actor)
 	}
@@ -224,7 +275,7 @@ func (e *Engine) approveGateway(ctx context.Context, c *ent.Containment, actor, 
 		busy, err := e.DB.Containment.Query().Where(entcontainment.KeyEQ(c.Key), entcontainment.IDNEQ(c.ID),
 			entcontainment.StateIn(entcontainment.StatePending, entcontainment.StateActive)).Exist(ctx)
 		if err == nil && !busy {
-			busy, err = heldByOthers(ctx, e.DB, c.AssetID, c.Target, nil)
+			busy, err = heldByOthers(ctx, e.DB, c.AssetID, c.Target)
 		}
 		if err != nil {
 			return err
@@ -276,6 +327,15 @@ func (e *Engine) gatewayProtected(ctx context.Context, host *ent.Asset, address,
 		reason = address + " 是平台管理的主机自己的地址"
 	}
 	return reason, err
+}
+
+// signedIn 近 7 天有人从这个地址成功登录过本组主机或单点登录：AI 不在入口封它，留给人
+func (e *Engine) signedIn(ctx context.Context, group uuid.UUID, address string) (string, error) {
+	n, _, err := e.logins(ctx, group, address, e.now())
+	if n == 0 {
+		return "", err
+	}
+	return fmt.Sprintf("近 7 天有 %d 次从这个地址成功登录，不在网关上自动封锁", n), err
 }
 
 var gatewayReasons = map[string]string{

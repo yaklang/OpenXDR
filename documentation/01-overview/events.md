@@ -15,7 +15,7 @@ OpenXDR 采用 OCSF 风格的事件模型：采集端把系统活动组装成 JS
 | `class_uid` | int | OCSF 风格类别编号，见第 2 节 |
 | `source` | text | 接入来源：`agent` / `sensor` / `syslog` / `suricata` / `ntopng` / `nprobe` / `authentik` / `connector`（通用连接器，具体是哪个集成写在 `metadata.observer`，`server/internal/connector/event.go:14`） |
 | `asset_id` | UUID 可空 | 归属资产；agent 按 `agent_id` 查，sensor 按源/目的 IP，syslog 按源 IP/主机名，suricata、flowinput 与 connector 在消费事务内按组与地址复核 |
-| `process_guid` | UUID 可空 | agent 生成的进程全局标识；server 仅在可解析为合法 UUID 时写入（`server/internal/grpcsvc/agent.go:323-328`） |
+| `process_guid` | UUID 可空 | agent 生成的进程全局标识；server 仅在可解析为合法 UUID 时写入（`server/internal/grpcsvc/agent.go:329-334`） |
 | `parent_process_guid` | UUID 可空 | 父进程 GUID，进程血缘唯一来源；空表示父进程未被观察到 |
 | `username` | text 可空 | 事件主体用户名（进程、认证等）；空串在落库时转为 NULL（`server/internal/ingest/processor.go:534-539`） |
 | `conn_tuple` | text 可空 | 统一五元组 `proto:src:sport>dst:dport`，网络类关联与规则的统一键 |
@@ -106,7 +106,7 @@ agent 侧统一在 `process_event` 组装（`agent/src/collector/mod.rs:889`）�
 - **进程上下文取决于采集路径**：Linux fanotify 路径带 `process.pid/name/file.path`、`username`、`process_guid`、`parent_process_guid`，并在可用时带 `login_session`（`agent/src/collector/fswatch.rs:1486-1536`）；inotify 路径（`agent/src/collector/fswatch.rs:1475-1483`）、Windows RDCW（`agent/src/collector/fswatch_win.rs:305-322`）、persistwatch 文件事件（`agent/src/collector/persistwatch.rs:972-980`）只有路径与动作，无进程上下文。
 - **计划任务文件事件**另带 `task.actions`（任务 XML 动作，一行一个，Exec 为「命令 参数」、ComHandler 为 `com:{CLSID}`；删除事件为旧动作，任务文件读不到时省略），修改且动作变化时带 `task.prev_actions`（`agent/src/collector/persistwatch.rs:950-970,725`）。
 - **WMI 永久事件订阅**用 1001：伪路径落在 `file.path`，实例属性在 `wmi.data`（删除事件为被删实例旧属性）（`agent/src/collector/persistwatch.rs:982-990`）。
-- 文件事件告警指纹追加 `|file.path`（`server/internal/grpcsvc/agent.go:299-311`），同一规则命中不同文件不会合并。
+- 文件事件告警指纹追加 `|file.path`（`server/internal/grpcsvc/agent.go:305-317`），同一规则命中不同文件不会合并。
 
 ### 3002 认证
 
@@ -395,13 +395,13 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 | 标识 | 规则 | 来源 |
 |---|---|---|
-| 进程 GUID | agent 侧 UUID v4（`agent/src/collector/registry.rs:190-200`），pid 复用即覆盖；父 GUID 查不到为空；退出事件复用启动 GUID；server 只接受合法 UUID | `agent/src/collector/mod.rs:889-1026`、`server/internal/grpcsvc/agent.go:323-328` |
+| 进程 GUID | agent 侧 UUID v4（`agent/src/collector/registry.rs:190-200`），pid 复用即覆盖；父 GUID 查不到为空；退出事件复用启动 GUID；server 只接受合法 UUID | `agent/src/collector/mod.rs:889-1026`、`server/internal/grpcsvc/agent.go:329-334` |
 | `conn_tuple` | `proto:src:sport>dst:dport`；源地址未知时留空（仅 agent UDP 出站）；IPv6 用 `net.JoinHostPort` 带方括号 | `agent/src/collector/netwatch.rs:138-145`、`server/internal/grpcsvc/sensor.go:211-217`、`server/internal/flowinput/flow.go:25-27` |
-| `asset_id` | agent 按 `agent_id` 查在线资产；sensor 源 IP 优先、未纳管时目的 IP；syslog 源 IP/受信转发器/hostname；suricata 与 flowinput 消费时按组与 IP 租约复核；connector 消费时按组与设备、源、目的依次匹配 | `server/internal/grpcsvc/agent.go:284-297`、`server/internal/grpcsvc/sensor.go:204-209`、`server/internal/syslog/server.go:310-335` |
+| `asset_id` | agent 按 `agent_id` 查在线资产；sensor 源 IP 优先、未纳管时目的 IP；syslog 源 IP/受信转发器/hostname；suricata 与 flowinput 消费时按组与 IP 租约复核；connector 消费时按组与设备、源、目的依次匹配 | `server/internal/grpcsvc/agent.go:290-303`、`server/internal/grpcsvc/sensor.go:204-209`、`server/internal/syslog/server.go:310-335` |
 | `container.uid` | docker 系前 12 位容器 ID、LXC/QEMU 为 VMID；`runtime` 为 docker/podman/containerd/cri-o/lxc/qemu/nspawn | `agent/src/collector/registry.rs:28-40`、`agent/src/collector/container.rs:130-182` |
 | `username` | agent 进程/认证事件带；Linux 由 uid 查 passwd（查不到退化为数字串），Windows 为 `DOMAIN\user`；留空表示未解析 | `agent/src/collector/mod.rs:996` 附近、`agent/src/collector/authwatch_win.rs:490-524` |
 | 事件 ID | `StableID`：各来源稳定字段以 NUL 分隔做 SHA-256，取前 16 字节并置 UUID version 8 位型；重传/重放得到同一 ID | `server/internal/ingest/envelope.go:79-96` |
-| 告警指纹 | `RuleID + "|" + PartitionKey + FingerprintSuffix`，再追加爆破用户名、`|cmd:`、`|auto:`、`|healthcheck`；文件事件后缀 `|file.path`，Suricata `|group|observer|src>dst`，flowinput `|group|observer`，时序 `|temporal:<rev>|group:<group>`；连接器事件一律加 `|connector:<集成 ID>`，自报检测再加 `|src>dst`，不与第一方告警互相去重 | `server/internal/ingest/processor.go:545-579`、`server/internal/grpcsvc/agent.go:299-311`、`server/internal/ingest/suricata.go:32`、`server/internal/ingest/flow.go:23`、`server/internal/ingest/temporal_alert.go:37` |
+| 告警指纹 | `RuleID + "|" + PartitionKey + FingerprintSuffix`，再追加爆破用户名、`|cmd:`、`|auto:`、`|healthcheck`；文件事件后缀 `|file.path`，Suricata `|group|observer|src>dst`，flowinput `|group|observer`，时序 `|temporal:<rev>|group:<group>`；连接器事件一律加 `|connector:<集成 ID>`，自报检测再加 `|src>dst`，不与第一方告警互相去重 | `server/internal/ingest/processor.go:545-579`、`server/internal/grpcsvc/agent.go:305-317`、`server/internal/ingest/suricata.go:32`、`server/internal/ingest/flow.go:23`、`server/internal/ingest/temporal_alert.go:37` |
 
 ## 5. 事件入库路径与归一化差异
 
@@ -409,7 +409,7 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 | 接入路径 | 归一化位置 | 资产归属 | raw 处理 | 批处理 / 幂等 |
 |---|---|---|---|---|
-| agent（gRPC `ReportEvents`） | agent 侧组装，server **不做字段级归一化**（`server/internal/grpcsvc/agent.go:240-263,314-345`） | 按 `agent_id` 查在线资产，缓存到流结束（`server/internal/grpcsvc/agent.go:284-297`） | `raw_json` 解析失败替换 `{}`；`sanitizeRawJSON` 递归剥 NUL 并 `redact`；稳定 ID 含清洗后的 raw（`server/internal/grpcsvc/agent.go:330-338`、`server/internal/grpcsvc/sanitize.go:13-24`、`server/internal/redact/json.go:6-23`） | 2 秒定时 flush（`agent.go:147,153-162`）；攒够 `eventbus.BatchSize` 或 256 KiB 立即 flush（`server/internal/grpcsvc/agent.go:342-344`）；agent 落盘批次 1–500 条 / 4 MiB（`agent/src/spool.rs:28-29`），在线 1s/128 条、积压 30s/500 条（`agent/src/delivery.rs:104-108`），发送按 64 条分段（`agent/src/delivery.rs:214-221`） |
+| agent（gRPC `ReportEvents`） | agent 侧组装，server **不做字段级归一化**（`server/internal/grpcsvc/agent.go:246-269,320-351`） | 按 `agent_id` 查在线资产，缓存到流结束（`server/internal/grpcsvc/agent.go:290-303`） | `raw_json` 解析失败替换 `{}`；`sanitizeRawJSON` 递归剥 NUL 并 `redact`；稳定 ID 含清洗后的 raw（`server/internal/grpcsvc/agent.go:336-344`、`server/internal/grpcsvc/sanitize.go:13-24`、`server/internal/redact/json.go:6-23`） | 2 秒定时 flush（`agent.go:147,153-162`）；攒够 `eventbus.BatchSize` 或 256 KiB 立即 flush（`server/internal/grpcsvc/agent.go:348-350`）；agent 落盘批次 1–500 条 / 4 MiB（`agent/src/spool.rs:28-29`），在线 1s/128 条、积压 30s/500 条（`agent/src/delivery.rs:104-108`），发送按 64 条分段（`agent/src/delivery.rs:214-221`） |
 | sensor（gRPC `ReportFlows`） | server `flowRaw` 组装 4001/4003（`server/internal/grpcsvc/sensor.go:108-146,221-298`） | 源 IP 优先、未纳管按目的 IP（`server/internal/grpcsvc/sensor.go:204-209`） | 走 `sanitizeRawJSON`（NUL + 凭据），StableID 用清洗后的 raw（`server/internal/grpcsvc/sensor.go:124-132`） | 达到 `BatchSize` 或 256 KiB 发布（`server/internal/grpcsvc/sensor.go:138-145`）；sensor 侧 256 条/2 秒攒批（`sensor/src/report.rs:14-15`），可选 gzip |
 | syslog（UDP/TCP） | `server/internal/syslog/server.go:232-260` | 源 IP/受信转发器/hostname 三级（`server/internal/syslog/server.go:310-335`） | `message` 过 `redact.String`；附加 `audit`、`src_endpoint.ip`（`server.go:234,245`） | 单事件发布，StableID 含来源/时间/App/ProcID/正文（`server/internal/syslog/server.go:254`） |
 | suricata（HTTP） | `ingest.SuricataEnvelope`（`server/internal/ingest/suricata.go:19-33`） | 消费事务内按组与 IP 租约（±5 分钟）复核（`server/internal/ingest/suricata.go:35-85`） | 外层 raw 由 server 组装，EVE 原文放 `suricata` 键 | StableID 含 group/observer/EVE 原文 |
@@ -428,13 +428,13 @@ server 侧归一化（`server/internal/syslog/server.go:232-260`），`activity_
 
 | RPC | 消息 | 关键行为 |
 |---|---|---|
-| `Register` | `RegisterRequest` → `RegisterResponse` | 按主机名取/建资产，下发 `agent_id`（UUID v7，重注册复用）、采集配置 `config_json`、升级哈希/平台/发布签名、指令验签公钥 `command_signer`（`server/internal/grpcsvc/agent.go:46-90`） |
+| `Register` | `RegisterRequest` → `RegisterResponse` | 按主机名取/建资产，下发 `agent_id`（UUID v7，重注册复用）、采集配置 `config_json`、升级哈希/平台/发布签名、指令验签公钥 `command_signer`（`server/internal/grpcsvc/agent.go:46-96`） |
 | `ReportHealth` | `HealthRequest` → `HealthAck` | 独立状态通道，不进入事件积压队列；核对证书身份后解析健康快照（`server/internal/grpcsvc/health.go:182-205`） |
 | `ReportSSHKeys` | `ReportSSHKeysRequest` → 空 | SSH 授权钥匙盘点快照（仅指纹、账号、选项、注释，不含公钥原文），写入 sshkeys（`server/internal/grpcsvc/sshkeys.go:20-62`、`server/internal/sshkeys/sshkeys.go:176`） |
 | `ReportEvents` | 客户端流 `AgentEvent` → `ReportAck{received}` | 一条长连接批量推，见第 5 节 |
 | `Commands` | 双向流 `CommandResult` ↔ `Command` | agent 主动连出等指令并回传结果；首条空 `command_id` 认领连接（`proto/agent.proto:19-21,97-114`） |
 | `ReportCommandResult` | `CommandResult` → `CommandResultAck` | 独立回执确认，只代表结果已持久化，不授权重新执行 |
-| `DownloadAgent` | `DownloadRequest` → 流 `AgentChunk` | 按 `platform` + `sha256` 分块下载，每块 256 KiB（`server/internal/grpcsvc/agent.go:109-139`），哈希已变化则拒绝 |
+| `DownloadAgent` | `DownloadRequest` → 流 `AgentChunk` | 按 `platform` + `sha256` 分块下载，每块 256 KiB（`server/internal/grpcsvc/agent.go:115-145`），哈希已变化则拒绝 |
 
 `AgentEvent` 字段（`proto/agent.proto:150-162`）：`agent_id`、`ts_unix_ns`、`class_uid`、`process_guid`、`username`、`conn_tuple`、`raw_json`、`parent_process_guid`、`dropped_events`（采集队列溢出累计数，只在增长时告警）。
 
@@ -471,7 +471,7 @@ Sigma 标准字段名经 `fieldMap` 映射到 `raw` 内 dot path，未映射字�
 ## 9. 失败策略、边界与已知限制
 
 - **拿不准不编造**：agent 在进程退出、容器、进程名、模块路径、UDP 源地址、DNS 服务器等缺失时省略字段或留空，不填默认假值（`agent/src/collector/netwatch.rs:95-128`、`agent/src/collector/kmodwatch.rs:151-173`）。
-- **raw 解析失败替换 `{}`**：agent 上报的 `raw_json` 非法 JSON 时 server 替换为 `{}` 并继续入库（`server/internal/grpcsvc/agent.go:256-260`）；消费端 unmarshal 失败同样按空 map 求值（`server/internal/ingest/processor.go:298-301`）。
+- **raw 解析失败替换 `{}`**：agent 上报的 `raw_json` 非法 JSON 时 server 替换为 `{}` 并继续入库（`server/internal/grpcsvc/agent.go:262-266`）；消费端 unmarshal 失败同样按空 map 求值（`server/internal/ingest/processor.go:298-301`）。
 - **NUL 与凭据**：入库前统一清洗，NUL 剥除、已知格式凭据替换 `***`；只认格式明确的几类，宁可漏抹不改坏文本（`server/internal/redact/redact.go:1-8`）。
 - **不可变与幂等**：原始事件只增不改，重复投递由 `StableID` + 主键 `ON CONFLICT DO NOTHING` 吸收；告警去重状态单独累计。分区、归档与 `EVENT_ARCHIVE_DEDUP` 的交互见 [事件按天分区](../07-platform/partitioning.md) 与 [冷归档](../07-platform/archive.md)。
 - **采集路径可见性差异**：inotify/RDCW/persistwatch 无进程上下文；Windows ETW Stop 与轮询消失的退出事件字段很少；sensor 无进程与用户；TLS 证书仅 ≤1.2 可见；DNS `rcode_id=0` 有「NOERROR vs 未抓到应答」歧义；4104 分片不跨片重组。

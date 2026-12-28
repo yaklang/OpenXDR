@@ -54,7 +54,7 @@
 | 术语 | 英文 / 代码标识 | 一句话定义 | 源码与详情 |
 |---|---|---|---|
 | 自主响应 | containment | 快路径对确定性高危信号、慢路径按研判 `response_tier`（`observe` / `contain` / `isolate`）分级下发真实处置；默认 TTL 24 小时、每小时上限 10 次 | `server/internal/containment/containment.go:48`、:119、`server/main.go:1030`，[autonomous-response.md](../05-response/autonomous-response.md) |
-| 响应指令 | response command | 下发到 agent 的签名指令：`kill_process`、`isolate_host`、`isolate_container`、`block_network`、`quarantine_file`、`block_execution`、`disable_account`、`exec` 等；`RESPONSE_ENABLED` 默认关闭，指令一律真执行 | `server/internal/response/hub.go:395`、`server/main.go:223`，[autonomous-response.md](../05-response/autonomous-response.md) |
+| 响应指令 | response command | 下发到 agent 的签名指令：`kill_process`、`isolate_host`、`isolate_container`、`block_network`、`quarantine_file`、`block_execution`、`disable_account`、`exec` 等；`RESPONSE_ENABLED` 默认关闭，指令一律真执行 | `server/internal/response/hub.go:403`、`server/main.go:223`，[autonomous-response.md](../05-response/autonomous-response.md) |
 | 指令签名 | command signing | 用 `COMMAND_SIGNING_KEY_FILE` 的 Ed25519 私钥把指令 ID、目标、时间与动作参数签入信封；agent TOFU 钉住公钥验签，开启响应必须配置 | `server/internal/response/sign.go:55`、`server/main.go:1769`、:224 |
 | 响应 Hub | response.Hub | 维护在线 agent 指令缓冲并签发/投递指令、回收回执；缓冲满则拒绝新指令 | `server/internal/response/hub.go:43`、:168 |
 | 处置租约 | TTL / lease | 自动处置带到期时间，默认 24 小时；到期自动解除，AI 续期最长 7 天，人工可提前解除 | `server/main.go:1030`、`server/internal/containment/review.go:19` |

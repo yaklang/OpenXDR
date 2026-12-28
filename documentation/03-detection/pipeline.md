@@ -58,7 +58,7 @@
 
 | 接入路径 | Source | ClassUID | 稳定 ID 组成 | partition_key | 资产归属 | 入口 |
 |---|---|---|---|---|---|---|
-| agent（gRPC） | `agent` | agent 上报值 | agent_id、ts、class_uid、process_guid、parent_guid、conn_tuple、raw | 资产 ID，未归属用 agent_id | 按 `agent_id` 查未退役资产，流内缓存 | `server/internal/grpcsvc/agent.go:314` |
+| agent（gRPC） | `agent` | agent 上报值 | agent_id、ts、class_uid、process_guid、parent_guid、conn_tuple、raw | 资产 ID，未归属用 agent_id | 按 `agent_id` 查未退役资产，流内缓存 | `server/internal/grpcsvc/agent.go:320` |
 | sensor（gRPC） | `sensor` | `4001` 网络、`4003` DNS | sensor_id、start/end ns、conn_tuple、raw | 资产 ID，未归属用 `SrcIp` | 源 IP 优先，否则目的 IP（内存缓存索引） | `server/internal/grpcsvc/sensor.go:108` |
 | syslog（UDP+TCP） | `syslog` | `100001` | `syslog`、origin、ts、app、procid、清洗后正文 | 资产 ID，未归属用 hostname/源 IP | 源 IP 优先；受信转发器或未命中 IP 时按 hostname | `server/internal/syslog/server.go:232` |
 | Suricata EVE（HTTP） | `suricata` | `2004` | `suricata`、group、observer、raw | `suricata\|<group>\|<observer>\|<attacker>`，归属后改资产 ID | 消费时按组内 IP 唯一匹配，±5 分钟闸门 | `server/internal/ingest/suricata.go:19` |
@@ -69,9 +69,9 @@
 
 ### agent：`grpcsvc` → 发布
 
-- `ReportEvents` 单流串行处理，定时 flush（`server/internal/grpcsvc/agent.go:149-185`）；`handle` 先按 `agent_id` 核验证书身份（首次出现），再解析资产、清洗 raw（`server/internal/grpcsvc/agent.go:240-281`）。
-- `publish` 计算 `StableID` 并组装信封（`server/internal/grpcsvc/agent.go:314-346`）；`FingerprintSuffix` 仅对文件事件（class_uid 1001）附加 `|路径`，避免同规则命中不同文件被合并（`server/internal/grpcsvc/agent.go:301-311`）。
-- 攒批：达到 `eventbus.BatchSize(Events)` 或 256 KiB 即 `flush`，断流前尽力 flush 已收事件（`server/internal/grpcsvc/agent.go:226-237`、`server/internal/grpcsvc/agent.go:342-344`）。
+- `ReportEvents` 单流串行处理，定时 flush（`server/internal/grpcsvc/agent.go:155-191`）；`handle` 先按 `agent_id` 核验证书身份（首次出现），再解析资产、清洗 raw（`server/internal/grpcsvc/agent.go:246-287`）。
+- `publish` 计算 `StableID` 并组装信封（`server/internal/grpcsvc/agent.go:320-352`）；`FingerprintSuffix` 仅对文件事件（class_uid 1001）附加 `|路径`，避免同规则命中不同文件被合并（`server/internal/grpcsvc/agent.go:307-317`）。
+- 攒批：达到 `eventbus.BatchSize(Events)` 或 256 KiB 即 `flush`，断流前尽力 flush 已收事件（`server/internal/grpcsvc/agent.go:232-243`、`server/internal/grpcsvc/agent.go:348-350`）。
 
 ### sensor：4001 / 4003 与资产归属
 
@@ -143,7 +143,7 @@
 ### 幂等、毒消息与重试
 
 - **幂等**：`events` 主键（分区表为 `(id, ts)`）由稳定 ID 保证；`INSERT ... ON CONFLICT DO NOTHING` 命中即跳过后续检测（`server/internal/ingest/processor.go:257-269`）。冷归档切走分区后，`EVENT_ARCHIVE_DEDUP=1` 启用 `archivedBefore` 先查后插判重（`server/internal/ingest/processor.go:233-255`、`server/main.go:1152-1172`），详见 [冷归档](../07-platform/archive.md)。
-- **毒消息**：`ingest.ErrInvalid` 和 SQLSTATE 22 类（如 jsonb 拒收 NUL 的 22P05）视为数据本身非法；整批失败时 `dropPoison` 逐条重做，好的照常入库、坏的丢弃并记 `poison` 指标，避免无限 Nak 卡死 `MaxAckPending(1)` 的分片（`server/internal/eventbus/bus.go:269-298`）。sensor 在入队前清洗 NUL 与凭据，StableID 也基于清洗后的 raw（`server/internal/grpcsvc/sensor.go:123-131`）；agent 的 `Raw` 经 `sanitizeRawJSON` 清洗，但 StableID 用清洗前的 raw（`server/internal/grpcsvc/agent.go:330-338`）；syslog 只对 `Content` 做凭据脱敏，StableID 基于脱敏后的 `Content`（`server/internal/syslog/server.go:232-260`）。
+- **毒消息**：`ingest.ErrInvalid` 和 SQLSTATE 22 类（如 jsonb 拒收 NUL 的 22P05）视为数据本身非法；整批失败时 `dropPoison` 逐条重做，好的照常入库、坏的丢弃并记 `poison` 指标，避免无限 Nak 卡死 `MaxAckPending(1)` 的分片（`server/internal/eventbus/bus.go:269-298`）。sensor 在入队前清洗 NUL 与凭据，StableID 也基于清洗后的 raw（`server/internal/grpcsvc/sensor.go:123-131`）；agent 的 `Raw` 经 `sanitizeRawJSON` 清洗，但 StableID 用清洗前的 raw（`server/internal/grpcsvc/agent.go:336-344`）；syslog 只对 `Content` 做凭据脱敏，StableID 基于脱敏后的 `Content`（`server/internal/syslog/server.go:232-260`）。
 - **重试**：`natsretry.Default` 为首次 100ms、上限 1s、总预算 5s（`server/internal/natsretry/retry.go:17`）；只重试能证明「流未收下」的错误（无响应、raft not leader、集群非 leader 10009），超时等不确定错误交来源重投（`server/internal/eventbus/bus.go:312-408`、`server/internal/natsretry/retry.go:21`）。消费失败按 `NakWithDelay(1s)` 重投（`server/internal/eventbus/bus.go:247-250`）。详见 [队列与集群](../07-platform/cluster.md)。
 - **关闭**：`Close` 排空订阅与 NATS，最多等待 10 秒，避免 DB 先于消费者关闭（`server/internal/eventbus/bus.go:424-437`）。
 

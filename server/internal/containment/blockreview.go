@@ -471,7 +471,7 @@ func blockSettled(prior []*ent.Containment, last, now time.Time) bool {
 // blockHoursFor 封过、到期后又来的封得更久
 func blockHoursFor(prior []*ent.Containment, now time.Time) int {
 	if slices.ContainsFunc(prior, func(c *ent.Containment) bool {
-		return c.State == entcontainment.StateExpired && c.EndedAt != nil && c.EndedAt.After(now.Add(-blockMemory))
+		return c.State == entcontainment.StateExpired && c.BlockHours > 0 && c.EndedAt != nil && c.EndedAt.After(now.Add(-blockMemory))
 	}) {
 		return repeatBlockHours
 	}
@@ -594,7 +594,11 @@ func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment) (bool, erro
 	}
 	// 入口一封，那边的人所有服务都用不了：有人正常登录过的地址不问模型，留给人
 	if p.gateway != nil && facts.Logins > 0 {
-		return false, e.rejectBlock(ctx, p, c, fmt.Sprintf("近 7 天有 %d 次从这个地址成功登录，不在网关上自动封锁", facts.Logins))
+		reason, err := e.signedIn(ctx, p.group, c.Target)
+		if err != nil {
+			return false, err
+		}
+		return false, e.rejectBlock(ctx, p, c, reason)
 	}
 	material, err := json.Marshal(facts)
 	if err != nil {
@@ -759,12 +763,18 @@ func (e *Engine) evidence(ctx context.Context, p blockPoint) (waf, traffic []uui
 	return waf, traffic, nil
 }
 
-// blockAddress 填上平台自己知道的这个地址：属于哪个网络，有没有人从这里登录过
-func (e *Engine) blockAddress(ctx context.Context, group uuid.UUID, f *blockFacts) error {
-	if err := e.SQL.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE l.success), count(*) FILTER (WHERE NOT l.success)
+// logins 最近 7 天从这个地址登录本组主机或单点登录，成功与失败各多少次
+func (e *Engine) logins(ctx context.Context, group uuid.UUID, address string, now time.Time) (ok, failed int, err error) {
+	err = e.SQL.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE l.success), count(*) FILTER (WHERE NOT l.success)
  FROM auth_events l JOIN assets h ON h.id = l.asset_id
  WHERE l.src_ip = ANY(string_to_array($1, ',')) AND l.ts >= $2 AND h.retired_at IS NULL AND (h.group_id = $3 OR l.source_kind = 'authentik')`,
-		bothForms(f.Address), f.Now.Add(-blockMemory), group).Scan(&f.Logins, &f.FailedLogins); err != nil {
+		bothForms(address), now.Add(-blockMemory), group).Scan(&ok, &failed)
+	return ok, failed, err
+}
+
+// blockAddress 填上平台自己知道的这个地址：属于哪个网络，有没有人从这里登录过
+func (e *Engine) blockAddress(ctx context.Context, group uuid.UUID, f *blockFacts) (err error) {
+	if f.Logins, f.FailedLogins, err = e.logins(ctx, group, f.Address, f.Now); err != nil {
 		return err
 	}
 	n := blockNetwork{}

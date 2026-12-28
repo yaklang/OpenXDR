@@ -36,7 +36,7 @@
 
 命令行子命令（`agent/src/main.rs:37-52`）：`version`、`status [--brief]`、`uninstall-check`、`enroll-request <目录>`、`enroll-apply <目录>`。
 
-注册请求字段：hostname、os（仅 family，如 `linux`/`windows`）、非回环 IP 列表、agent_version、arch、自身二进制 SHA-256（`agent/src/main.rs:381-390`、`proto/agent.proto:124-131`）。server 在 `RegisterResponse` 返回 `agent_id`（UUID）、`config_json`、可选升级三元组（`upgrade_sha256` / `upgrade_platform` / `upgrade_signature`）与 `command_signer` 公钥（`proto/agent.proto:133-148`；server 侧 `server/internal/grpcsvc/agent.go:46-90`）。
+注册请求字段：hostname、os（仅 family，如 `linux`/`windows`）、非回环 IP 列表、agent_version、arch、自身二进制 SHA-256（`agent/src/main.rs:381-390`、`proto/agent.proto:124-131`）。server 在 `RegisterResponse` 返回 `agent_id`（UUID）、`config_json`、可选升级三元组（`upgrade_sha256` / `upgrade_platform` / `upgrade_signature`）与 `command_signer` 公钥（`proto/agent.proto:133-148`；server 侧 `server/internal/grpcsvc/agent.go:46-96`）。
 
 ### 1.3 gRPC 接口（`proto/agent.proto:9-24`）
 
@@ -48,7 +48,7 @@
 | `ReportSSHKeys` | 一元 | Linux SSH 授权钥匙观测快照（`agent/src/collector/sshkeys.rs:185-240`） |
 | `Commands` | 双向流 | 首条 `CommandResult` 仅带 `agent_id` 认领连接，之后收签名指令、回流结果 |
 | `ReportCommandResult` | 一元 | 独立回执重传（断线不取消执行，结果落盘后重试） |
-| `DownloadAgent` | 服务端流 | 自动升级安装包下载（256 KiB 分块，`server/internal/grpcsvc/agent.go:109-110`） |
+| `DownloadAgent` | 服务端流 | 自动升级安装包下载（256 KiB 分块，`server/internal/grpcsvc/agent.go:115-116`） |
 
 ### 1.4 mTLS 与环境变量（`agent/src/tls.rs:9-35`）
 
