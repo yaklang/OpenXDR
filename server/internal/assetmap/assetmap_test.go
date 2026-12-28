@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -527,7 +528,7 @@ func TestContainerAddressesAreListedButNotCounted(t *testing.T) {
 	web.Network = json.RawMessage(`{"interfaces":[{"name":"docker0","addrs":["172.17.0.1/16"],"container":true}],"guests":[]}`)
 	g.Links = append(g.Links, &ent.AssetLink{SrcIP: "172.17.5.9", DstIP: "10.0.0.2", DstPort: 5432, Proto: "tcp", Count: 9, LastSeen: time.Now()})
 	before := g.Surface().Summary
-	g.Devices = map[uuid.UUID]*devices.Set{*web.GroupID: devices.Build([]*ent.Asset{web}, nil)}
+	g.Devices = map[uuid.UUID]*devices.Set{*web.GroupID: devices.Build([]*ent.Asset{web}, nil, nil)}
 	s := g.Surface()
 	if s.Summary.Blind != before.Blind-1 || s.Summary.Unconfirmed != before.Unconfirmed+1 {
 		t.Fatalf("容器地址不算盲区：%+v → %+v", before, s.Summary)
@@ -546,7 +547,7 @@ func TestDevicesComeFromTheGroupInContact(t *testing.T) {
 	g.Assets = g.World.Assets
 	now := time.Now()
 	g.Devices = map[uuid.UUID]*devices.Set{
-		*other.GroupID: devices.Build([]*ent.Asset{other}, []*ent.Neighbor{{AssetID: other.ID, IP: "10.0.0.60", MAC: "bc:24:11:00:00:01", LastSeen: now}}),
+		*other.GroupID: devices.Build([]*ent.Asset{other}, nil, []*ent.Neighbor{{AssetID: other.ID, IP: "10.0.0.60", MAC: "bc:24:11:00:00:01", LastSeen: now}}),
 	}
 	db := g.Assets[1]
 	g.Links = append(g.Links, &ent.AssetLink{SrcIP: "10.0.0.2", SrcAssetID: &db.ID, DstIP: "10.0.0.60", DstPort: 22, Proto: "tcp", Count: 1, LastSeen: now})
@@ -559,5 +560,25 @@ func TestDevicesComeFromTheGroupInContact(t *testing.T) {
 		if n.Label == "10.0.0.60" {
 			t.Fatal("不该画出来")
 		}
+	}
+}
+
+// 对几个地址的全端口扫描留下几十万条边时，图谱也要很快画出来
+func TestGraphWithScannedPorts(t *testing.T) {
+	g := testGroup(t)
+	db, now := g.Assets[1], time.Now()
+	for h := range 3 {
+		for p := range 60000 {
+			g.Links = append(g.Links, &ent.AssetLink{SrcIP: "10.0.0.2", SrcAssetID: &db.ID, DstIP: "36.1.1." + strconv.Itoa(h), DstPort: p + 1, Proto: "tcp", Process: "scan", Count: 1, LastSeen: now})
+		}
+	}
+	start := time.Now()
+	for _, e := range g.Graph(now).Edges {
+		if e.From == db.ID.String() && e.To == "internet" && (len(e.Ports) != 60000 || len(e.Processes) != 1) {
+			t.Fatalf("端口与进程应去重：%d %v", len(e.Ports), e.Processes)
+		}
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("画图用了 %s", d)
 	}
 }

@@ -113,7 +113,7 @@ func TestConsoleRouteRegistration(t *testing.T) {
 			t.Fatalf("错误的模型用途 %q", feature)
 		}
 		return llm
-	}, &assetmap.Engine{LLM: llm}, nil)
+	}, &assetmap.Engine{LLM: llm}, nil, nil)
 	if !llm.NoThinking || llm.MaxTokens != triage.ShortReplyTokens {
 		t.Error("未应用日志解释的模型限制")
 	}

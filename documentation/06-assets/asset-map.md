@@ -75,7 +75,7 @@ ipinfo.Enricher(leader, 1m)
 
 ### 3.3 容器地址归属
 
-`hostedAddrs`（`server/internal/assetmap/view.go:115`）把纳管主机上容器（或别的网络命名空间）的地址归到那台主机，避免图谱上多出「未纳管主机」：
+`hostedAddrs`（`server/internal/assetmap/view.go:119`）把纳管主机上容器（或别的网络命名空间）的地址归到那台主机，避免图谱上多出「未纳管主机」：
 
 - 优先采用 agent 清单 `device.containers` 上报的地址（只被动接收连接的容器也认得出）；
 - 其次从 `asset_links` 推断：`src_asset_id` 对应主机、源地址是私网、又不是任何资产登记地址的，归到该主机；
@@ -85,7 +85,7 @@ ipinfo.Enricher(leader, 1m)
 
 `server/internal/devices` 用 MAC 把未纳管的内网地址对到一台设备，图谱、攻击面与研判上下文共用。数据全部来自 agent 已有的清单，不扫描。**结果只供展示与研判参考**：不建资产，不参与归属、关联与处置；清单里的 `device.network` 在规则与情报匹配前就拿掉（`server/internal/ingest/processor.go:306`），邻居表里有个恶意地址不等于主机连过它。
 
-写入时每份清单的邻居都算，按（资产, 地址, MAC）合并首次与最近时间（`server/internal/assetmap/engine.go:328`），主机时钟超前的按平台当前时间记；30 天没再看到的每小时清理。读取时按组判断（`At`，`server/internal/devices/devices.go:263`），依次为：
+写入时每份清单的邻居都算，按（资产, 地址, MAC）合并首次与最近时间（`server/internal/assetmap/engine.go:328`），主机时钟超前的按平台当前时间记；30 天没再看到的每小时清理。读取时按组判断（`At`，`server/internal/devices/devices.go:275`），依次为：
 
 | 情况 | 结论 |
 |---|---|
@@ -96,7 +96,9 @@ ipinfo.Enricher(leader, 1m)
 | MAC 出现在几台机器上（克隆），或应答了 8 个以上的地址 | 不给名称，只给网卡厂商 |
 | 没有邻居记录，但在本组主机的容器网段里、又不在局域网段里 | 容器网段地址 |
 
-厂商取自随程序内置的 IEEE 前缀表（`server/internal/devices/oui.go`），随机 MAC 查不到。不同组的内网常是两个地方的同一段地址，所以不跨组合并；「全部组」视图只问和这个地址有往来的组，几个组各有说法时不给设备（`server/internal/assetmap/view.go:188`）。
+厂商取自随程序内置的 IEEE 前缀表（`server/internal/devices/oui.go`），随机 MAC 查不到。不同组的内网常是两个地方的同一段地址，所以邻居不跨组合并；「全部组」视图只问和这个地址有往来的组，几个组各有说法时不给设备（`server/internal/assetmap/view.go:192`）。
+
+主机或虚拟机属于别的组时，名称默认只有全局管理员能看到，组成员与研判只得到网卡厂商。虚拟化宿主机单独分在一组时，可打开运行参数 `DEVICE_NAMES_ACROSS_GROUPS`（默认关，`server/internal/runparam/registry.go:89`），让组成员与研判也看到（`server/internal/devices/devices.go:174`）。
 
 ## 4. 区域、暴露级别与攻击面
 
@@ -111,7 +113,7 @@ ipinfo.Enricher(leader, 1m)
 | `external` 公网区 | 带公网地址，或组管理员定义的公网网段 |
 | `cloud` 云上 | agent 读到云元数据，`Name` 为云厂商标识 |
 
-`Exposure`（`server/internal/assetmap/zone.go:75`）给出暴露级别：公网区或云上有公网 IP 算 `internet`；资产任一登记地址是公网地址也算 `internet`；`dmz` 区域算 `dmz`；其余 `internal`。网段在 API 层校验并规范成网络地址写法（`server/internal/api/assetmap.go:447`），每组最多 64 个；删除区域时把指派到它的资产 `zone_id` 清空，回到自动划分（`server/internal/api/assetmap.go:151`）。
+`Exposure`（`server/internal/assetmap/zone.go:75`）给出暴露级别：公网区或云上有公网 IP 算 `internet`；资产任一登记地址是公网地址也算 `internet`；`dmz` 区域算 `dmz`；其余 `internal`。网段在 API 层校验并规范成网络地址写法（`server/internal/api/assetmap.go:453`），每组最多 64 个；删除区域时把指派到它的资产 `zone_id` 清空，回到自动划分（`server/internal/api/assetmap.go:157`）。
 
 ### 4.2 攻击面与风险分
 
@@ -131,12 +133,12 @@ ipinfo.Enricher(leader, 1m)
 
 - **访问来源**：按地址列出并排序，最多 10 个（`Peers`）；`PeerCount` 为去重后的来源数；来源里出现 `internet` 节点时 `FromPublic=true`，这是实际被外部访问的证据而非推测。通配地址上的服务，资产任一登记地址收到的连接都算它的来源。
 - **汇总**：`Summary.Internet / DMZ / Internal` 按暴露级别计数；`High` 统计风险 `high` 且非 `internal` 的暴露面；`Blind` 为盲区数量；`NoInventory` 列出 `inventory_at` 为空（旧版 agent 或刚接入）的资产主机名。
-- **盲区 `Blind`**（`server/internal/assetmap/surface.go:59`）：与本组资产有往来、未纳管的内网地址，分 `Ports`（本组连过它的端口）与 `Accessed`（它访问过的本组服务）两个方向；公网、别组已纳管资产不算盲区；别组资产只露 IP、不露主机名。带上认出来的设备。`Confirmed` 表示那里确实有一台设备（`server/internal/assetmap/view.go:205`）：在有往来的组的邻居表里、主动连过主机，或同一个服务被连过至少 4 次（`minContacts`，`server/internal/assetmap/view.go:36`，次数只是推断，反复连一台已下线的机器也会算进来）。其余多半是扫描扫过的空地址，与容器网段地址一样计入 `Summary.Unconfirmed`、不计入 `Blind`，页面默认收起，可用开关显示。
+- **盲区 `Blind`**（`server/internal/assetmap/surface.go:59`）：与本组资产有往来、未纳管的内网地址，分 `Ports`（本组连过它的端口）与 `Accessed`（它访问过的本组服务）两个方向；公网、别组已纳管资产不算盲区；别组资产只露 IP、不露主机名。带上认出来的设备。`Confirmed` 表示那里确实有一台设备（`server/internal/assetmap/view.go:209`）：在有往来的组的邻居表里、主动连过主机，或同一个服务被连过至少 4 次（`minContacts`，`server/internal/assetmap/view.go:36`，次数只是推断，反复连一台已下线的机器也会算进来）。其余多半是扫描扫过的空地址，与容器网段地址一样计入 `Summary.Unconfirmed`、不计入 `Blind`，页面默认收起，可用开关显示。
 - **图上的访问方**（`server/internal/assetmap/surface.go:40`）：`asset` 本组资产、`discovered` 未纳管地址、`managed` 别组资产、`internet` 公网；`SurfacePath` 按（来源、资产、服务）聚合连接数。
 
 ### 4.3 资产图谱视图
 
-`Group.Graph`（`server/internal/assetmap/view.go:296`）生成前端图：节点类型为 `asset` / `discovered` / `managed` / `internet`；同一对节点的连接合并为一条边，端口与进程去重，计数相加、`last_seen` 取最大。未确认有设备的未纳管地址不画；其余未纳管与别组节点按连接量保留前 300 个（`maxDiscovered`，`server/internal/assetmap/view.go:293`）。连公网的边附带 `Targets`：按地址列出连接量最多的 20 个公网目的（`maxTargets`，`server/internal/assetmap/view.go:402`），带背景信息与 AI 推断的用途/调查结论（`WithNotes`，`server/internal/assetmap/ipinfo.go:528`）。边上的 `Note` 先取发起方 `relation_notes`，再取反方向（`server/internal/assetmap/view.go:419`）。`LoadGroup`（`server/internal/assetmap/view.go:46`）只取最近 30 天内出现、且源资产/源 IP/目的 IP 触及本组资产的边；`LoadAll`（`server/internal/assetmap/view.go:52`）只给全局管理员，把全平台当一个组，跨组连接连成主机到主机。
+`Group.Graph`（`server/internal/assetmap/view.go:316`）生成前端图：节点类型为 `asset` / `discovered` / `managed` / `internet`；同一对节点的连接合并为一条边，端口与进程去重，计数相加、`last_seen` 取最大。未确认有设备的未纳管地址不画；其余未纳管与别组节点按连接量保留前 300 个（`maxDiscovered`，`server/internal/assetmap/view.go:313`）。连公网的边附带 `Targets`：按地址列出连接量最多的 20 个公网目的（`maxTargets`，`server/internal/assetmap/view.go:423`），带背景信息与 AI 推断的用途/调查结论（`WithNotes`，`server/internal/assetmap/ipinfo.go:528`）。边上的 `Note` 先取发起方 `relation_notes`，再取反方向（`server/internal/assetmap/view.go:440`）。`LoadGroup`（`server/internal/assetmap/view.go:46`）只取最近 30 天内出现、且源资产/源 IP/目的 IP 触及本组资产的边；`LoadAll`（`server/internal/assetmap/view.go:52`）只给全局管理员，把全平台当一个组，跨组连接连成主机到主机。
 
 ## 5. AI 标注
 
@@ -240,7 +242,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 |---|---|---|
 | `ai` AI 识别 | 资产标注时，把端口表认不出、且没有更高结论的对外监听列为 `unknownServices`，模型凭进程名与路径命名；写入 `ServiceNote{Source:"ai"}`（`server/internal/assetmap/annotate.go:462` 的写回循环） | 只覆盖自己写过的，不覆盖调查与人工 |
 | `investigation` 已调查 | 在服务详情点「调查」唤起 Copilot，AI 上机只读查证后用 `identify` 工具写回（`server/internal/agentchat/identify.go:29`） | 覆盖 AI 识别，不覆盖人工；遇到人工结论返回 `locked` |
-| `human` 人工 | 服务详情里「标注服务」，`PUT /api/assets/{id}/services`（`server/internal/api/assetmap.go:383`） | 最高；清除后回到 AI 识别或端口推测 |
+| `human` 人工 | 服务详情里「标注服务」，`PUT /api/assets/{id}/services`（`server/internal/api/assetmap.go:389`） | 最高；清除后回到 AI 识别或端口推测 |
 
 优先级由 `sourceRank` 定义：`ai=1`、`investigation=2`、`human=3`（`server/internal/assetmap/services.go:31`）。`SetServiceNote`（`server/internal/assetmap/services.go:53`）在事务里 `FOR UPDATE` 锁资产行：资产上必须存在该监听，旧来源优先级更高时返回 `errLowerSource`；`Name` 为空表示清除，同样遵守优先级。`CleanNote`（`server/internal/assetmap/services.go:87`）截断名称 32 字、说明 300 字，风险只接受 `high / medium / low` 或空；`Risk` 覆盖按端口推测的风险档，进而影响风险分。
 
@@ -250,24 +252,24 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 ## 接口
 
-`api.AssetMap`（`server/internal/api/assetmap.go:28`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1562`、`server/main.go:1563`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
+`api.AssetMap`（`server/internal/api/assetmap.go:29`）在 `registerAIRoutes` 中挂到总路由（`server/main.go:1563`、`server/main.go:1564`；路径清单 `server/internal/api/assetmap.go:22`）。读接口按组 viewer，写操作按组角色；`aiEnabled` 返回 false 时拒绝标注请求，图谱与攻击面照常可用。
 
 | 方法与路径 | 权限 | 说明 | 源码 |
 |---|---|---|---|
-| `GET /api/asset-map` | 组 viewer；`groupId=all` 仅全局 admin | `groupId` 必填；返回 `Graph`（节点/边） | `server/internal/api/assetmap.go:46` |
-| `GET /api/attack-surface` | 组 viewer | 返回 `Surface`（暴露面、盲区、访问方、路径） | `server/internal/api/assetmap.go:72` |
-| `GET /api/zones` | 组 viewer | 列出组内区域定义 | `server/internal/api/assetmap.go:88` |
-| `POST /api/zones` | 组 admin | 新建区域，审计 `zone_created` | `server/internal/api/assetmap.go:104` |
-| `PUT /api/zones/{id}` | 组 admin | 修改区域（组不能换），审计 `zone_updated` | `server/internal/api/assetmap.go:125` |
-| `DELETE /api/zones/{id}` | 组 admin | 删除区域并清空资产指派，审计 `zone_deleted` | `server/internal/api/assetmap.go:151` |
-| `GET /api/assets/{id}/profile` | 组 viewer（资产在范围内） | 资产画像：区域、暴露、云、监听、服务说明、出入向与统计、公网明细、标注与锁定字段、`aiEnabled` | `server/internal/api/assetmap.go:174` |
-| `PUT /api/assets/{id}/profile` | 组 analyst（范围内） | 改角色/说明/重要程度并锁定，或 `unlock` 交还 AI 并请求重标；审计 `asset_profile_updated` | `server/internal/api/assetmap.go:224` |
-| `PUT /api/assets/{id}/zone` | 组 admin | 手工指派区域，`zoneId=null` 回到自动划分；审计 `asset_zone_assigned` | `server/internal/api/assetmap.go:301` |
-| `PUT /api/assets/{id}/response-tier` | 组 admin | 指定 `lab / production / core` 并锁定，`null` 解锁并请 AI 重定级；审计 `asset_response_tier` | `server/internal/api/assetmap.go:341` |
-| `PUT /api/assets/{id}/services` | 组 analyst（范围内） | 人工标注服务说明，`name` 空表示清除；审计 `asset_service_noted` | `server/internal/api/assetmap.go:383` |
-| `POST /api/assets/{id}/annotate` | 组 analyst（范围内） | 请求重新 AI 标注；未配置模型返回 503 | `server/internal/api/assetmap.go:419` |
+| `GET /api/asset-map` | 组 viewer；`groupId=all` 仅全局 admin | `groupId` 必填；返回 `Graph`（节点/边） | `server/internal/api/assetmap.go:52` |
+| `GET /api/attack-surface` | 组 viewer | 返回 `Surface`（暴露面、盲区、访问方、路径） | `server/internal/api/assetmap.go:78` |
+| `GET /api/zones` | 组 viewer | 列出组内区域定义 | `server/internal/api/assetmap.go:94` |
+| `POST /api/zones` | 组 admin | 新建区域，审计 `zone_created` | `server/internal/api/assetmap.go:110` |
+| `PUT /api/zones/{id}` | 组 admin | 修改区域（组不能换），审计 `zone_updated` | `server/internal/api/assetmap.go:131` |
+| `DELETE /api/zones/{id}` | 组 admin | 删除区域并清空资产指派，审计 `zone_deleted` | `server/internal/api/assetmap.go:157` |
+| `GET /api/assets/{id}/profile` | 组 viewer（资产在范围内） | 资产画像：区域、暴露、云、监听、服务说明、出入向与统计、公网明细、标注与锁定字段、`aiEnabled` | `server/internal/api/assetmap.go:180` |
+| `PUT /api/assets/{id}/profile` | 组 analyst（范围内） | 改角色/说明/重要程度并锁定，或 `unlock` 交还 AI 并请求重标；审计 `asset_profile_updated` | `server/internal/api/assetmap.go:230` |
+| `PUT /api/assets/{id}/zone` | 组 admin | 手工指派区域，`zoneId=null` 回到自动划分；审计 `asset_zone_assigned` | `server/internal/api/assetmap.go:307` |
+| `PUT /api/assets/{id}/response-tier` | 组 admin | 指定 `lab / production / core` 并锁定，`null` 解锁并请 AI 重定级；审计 `asset_response_tier` | `server/internal/api/assetmap.go:347` |
+| `PUT /api/assets/{id}/services` | 组 analyst（范围内） | 人工标注服务说明，`name` 空表示清除；审计 `asset_service_noted` | `server/internal/api/assetmap.go:389` |
+| `POST /api/assets/{id}/annotate` | 组 analyst（范围内） | 请求重新 AI 标注；未配置模型返回 503 | `server/internal/api/assetmap.go:425` |
 
-区域请求校验（`server/internal/api/assetmap.go:447`）：名称 1–64 字、`kind` 为 `internal / dmz / external / cloud`、`cidrs` 最多 64 个且规范成网络地址写法、`responseTier` 为 `lab / production / core` 或 null；同名区域返回 409。`profile` 更新中角色 1–32 字、说明不超过 300 字、重要程度 1–5；`unlock` 校验 `assetmap.Lockable`，但错误文案写的是 `role / summary / criticality`（`server/internal/api/assetmap.go:288`）。
+区域请求校验（`server/internal/api/assetmap.go:453`）：名称 1–64 字、`kind` 为 `internal / dmz / external / cloud`、`cidrs` 最多 64 个且规范成网络地址写法、`responseTier` 为 `lab / production / core` 或 null；同名区域返回 409。`profile` 更新中角色 1–32 字、说明不超过 300 字、重要程度 1–5；`unlock` 校验 `assetmap.Lockable`，但错误文案写的是 `role / summary / criticality`（`server/internal/api/assetmap.go:294`）。
 
 前端页面：`/asset-map` → `AssetMapPage`（`web/src/App.tsx:107`、`web/src/pages/AssetMapPage.tsx:133`），支持搜索、隐藏/显示未纳管与互联网节点、全局 admin 的「全部组」开关；点击节点显示资产画像或未纳管/别组/互联网说明，点击边显示关系说明、端口、进程、计数、最近活动与公网目的明细。`/attack-surface` → `AttackSurfacePage`（`web/src/App.tsx:108`、`web/src/pages/AttackSurfacePage.tsx:49`），默认图视图（互联网与各区域 → 资产卡片与对外服务行 → 观测访问路径），可切列表按风险分排序；「隐藏低危」默认开启，但有公网访问的低危服务仍显示；顶部汇总卡、无清单资产提示、盲区、网段与区域抽屉（`web/src/pages/AttackSurfacePage.tsx:346`）、服务详情抽屉（`web/src/pages/AttackSurfacePage.tsx:256`）。资产画像组件 `AssetProfileView`（`web/src/components/AssetProfile.tsx:138`）同时用于资产图谱节点、资产详情页与资产详情侧栏。
 

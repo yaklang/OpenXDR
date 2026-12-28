@@ -427,7 +427,7 @@ func main() {
 	routes.Handle("/api/settings/telemetry/", telemetryAPI)
 	// 冷归档读取默认关闭：EVENT_ARCHIVE_READ=1 才把连接交给 /api/events 与问 AI 入口，关着时行为与改动前一致
 	archiveRead := archiveConn(ctx, db)
-	registerAIRoutes(ctx, routes, client, archiveRead, llmFor, assetEngine, aiRT)
+	registerAIRoutes(ctx, routes, client, archiveRead, llmFor, assetEngine, aiRT, params)
 	integrations := api.Integrations(client, credentialVault, outboundAllow)
 	routes.Handle("/api/system-integrations", integrations)
 	routes.Handle("/api/system-integrations/", integrations)
@@ -959,6 +959,7 @@ func startTriage(ctx context.Context, db *sql.DB, client *ent.Client, rules sigm
 		EvidenceGateEnabled:     func() bool { return params.Bool("TRIAGE_COMPLETION_GATE") },
 		EnrichmentEnabled:       func() bool { return params.Bool("TRIAGE_ASYNC_ENRICHMENT") },
 		AdversarialCheckEnabled: func() bool { return params.Bool("TRIAGE_ADVERSARIAL_CHECK") },
+		SharedDeviceNames:       func() bool { return params.Bool("DEVICE_NAMES_ACROSS_GROUPS") },
 		Interval:                time.Duration(getenvInt("AI_INTERVAL_SECONDS", 30)) * time.Second,
 		Cooldown:                func() time.Duration { return params.Minutes("AI_RETRIAGE_COOLDOWN_MINUTES") },
 		ExternalPerHour:         func() int { return params.Int("CONNECTOR_TRIAGE_PER_HOUR") },
@@ -1551,7 +1552,7 @@ func registerSettingsRoutes(routes *http.ServeMux, db *sql.DB, client *ent.Clien
 // registerAIRoutes 日志检索「问 AI」与资产图谱接口。conn 是冷归档读取连接（受
 // EVENT_ARCHIVE_READ 闸门控制，由调用方传入）：热表查不到的日志按 id 定位冷事件，
 // 与 /api/events 共用同一个受控连接。
-func registerAIRoutes(ctx context.Context, routes *http.ServeMux, client *ent.Client, conn *sql.DB, llmFor func(string) *triage.LLM, assetEngine *assetmap.Engine, aiRT *airuntime.Runtime) {
+func registerAIRoutes(ctx context.Context, routes *http.ServeMux, client *ent.Client, conn *sql.DB, llmFor func(string) *triage.LLM, assetEngine *assetmap.Engine, aiRT *airuntime.Runtime, params *runparam.Store) {
 	// 日志检索里的「问 AI」：交互式调用，优先经统一 Solaris 运行时执行
 	explainLLM := llmFor("explain")
 	explainLLM.NoThinking, explainLLM.MaxTokens = true, triage.ShortReplyTokens
@@ -1559,7 +1560,7 @@ func registerAIRoutes(ctx context.Context, routes *http.ServeMux, client *ent.Cl
 	for _, path := range api.EventAIPaths {
 		routes.Handle(path, eventAI)
 	}
-	assetMap := api.AssetMap(client, func() bool { return assetEngine.AIEnabled(ctx) })
+	assetMap := api.AssetMap(client, func() bool { return assetEngine.AIEnabled(ctx) }, func() bool { return params.Bool("DEVICE_NAMES_ACROSS_GROUPS") })
 	for _, path := range api.AssetMapPaths {
 		routes.Handle(path, assetMap)
 	}

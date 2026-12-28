@@ -42,18 +42,18 @@ type contact struct {
 	groups    map[uuid.UUID]bool
 }
 
-// LoadGroup 只取最近 linkTTL 内还出现过的边
-func LoadGroup(ctx context.Context, db *ent.Client, groupID uuid.UUID) (*Group, error) {
-	return load(ctx, db, func(a *ent.Asset) bool { return a.GroupID != nil && *a.GroupID == groupID },
+// LoadGroup 只取最近 linkTTL 内还出现过的边；shared 时未纳管地址也能对到别组的主机与虚拟机，会露出名称
+func LoadGroup(ctx context.Context, db *ent.Client, groupID uuid.UUID, shared bool) (*Group, error) {
+	return load(ctx, db, func(a *ent.Asset) bool { return a.GroupID != nil && *a.GroupID == groupID }, shared,
 		db.Zone.Query().Where(zone.GroupIDEQ(groupID)))
 }
 
 // LoadAll 全平台当成一个组：跨组的连接连成主机到主机的边。只给全局 admin，别组主机名不受组隔离保护
 func LoadAll(ctx context.Context, db *ent.Client) (*Group, error) {
-	return load(ctx, db, func(*ent.Asset) bool { return true }, db.Zone.Query())
+	return load(ctx, db, func(*ent.Asset) bool { return true }, true, db.Zone.Query())
 }
 
-func load(ctx context.Context, db *ent.Client, keep func(*ent.Asset) bool, zones *ent.ZoneQuery) (*Group, error) {
+func load(ctx context.Context, db *ent.Client, keep func(*ent.Asset) bool, shared bool, zones *ent.ZoneQuery) (*Group, error) {
 	w, err := LoadWorld(ctx, db)
 	if err != nil {
 		return nil, err
@@ -88,7 +88,11 @@ func load(ctx context.Context, db *ent.Client, keep func(*ent.Asset) bool, zones
 	}
 	g.Devices = map[uuid.UUID]*devices.Set{}
 	for id, list := range byGroup {
-		if g.Devices[id], err = devices.Of(ctx, db, list); err != nil {
+		var others []*ent.Asset
+		if shared {
+			others = slices.DeleteFunc(slices.Clone(w.Assets), func(a *ent.Asset) bool { return ptr(a.GroupID) == id })
+		}
+		if g.Devices[id], err = devices.Of(ctx, db, list, others); err != nil {
 			return nil, err
 		}
 	}
@@ -254,6 +258,22 @@ func (g *Group) unmanaged(ep endpoint) bool {
 	return ep.asset == nil && ep.id != "internet" && !ep.managed
 }
 
+// seenValues 按归属查重。对一个地址的全端口扫描能有几万个端口，逐个在切片里找会慢到页面超时
+type seenValues map[struct {
+	owner any
+	value string
+}]bool
+
+func (s seenValues) first(owner any, value string) bool {
+	k := struct {
+		owner any
+		value string
+	}{owner, value}
+	dup := s[k]
+	s[k] = true
+	return !dup
+}
+
 // Node 图谱节点
 type Node struct {
 	ID          string          `json:"id"`
@@ -309,6 +329,7 @@ func (g *Group) Graph(now time.Time) Graph {
 	edges := map[pair]*Edge{}
 	targets := map[pair][]hit{}
 	weight := map[string]int64{}
+	seen := seenValues{}
 	for _, l := range g.Links {
 		src, dst := g.resolve(l.SrcIP, l.SrcAssetID), g.resolve(l.DstIP, nil)
 		if src.id == dst.id || (src.asset == nil && dst.asset == nil) {
@@ -339,7 +360,7 @@ func (g *Group) Graph(now time.Time) Graph {
 			nodes[ep.id] = n
 		}
 		if n := nodes[dst.id]; n.Kind == "discovered" || n.Kind == "managed" {
-			if !slices.Contains(n.Ports, port) {
+			if seen.first(n, port) {
 				n.Ports = append(n.Ports, port)
 			}
 		}
@@ -351,10 +372,10 @@ func (g *Group) Graph(now time.Time) Graph {
 			e = &Edge{From: src.id, To: dst.id, Note: g.note(src, dst), Processes: []string{}}
 			edges[k] = e
 		}
-		if !slices.Contains(e.Ports, port) {
+		if seen.first(e, port) {
 			e.Ports = append(e.Ports, port)
 		}
-		if l.Process != "" && !slices.Contains(e.Processes, l.Process) {
+		if l.Process != "" && seen.first(k, l.Process) {
 			e.Processes = append(e.Processes, l.Process)
 		}
 		e.Count += l.Count

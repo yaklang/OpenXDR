@@ -92,7 +92,7 @@ func TestEnricherRound(t *testing.T) {
 	}
 
 	// 图谱：公网边按地址合并、带背景信息与本组资产给的用途
-	g, err := LoadGroup(ctx, client, group.ID)
+	g, err := LoadGroup(ctx, client, group.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestEnricherIPDB(t *testing.T) {
 		t.Fatalf("VirusTotal 不该覆盖离线库字段，离线库未到期不重查: %+v", r)
 	}
 
-	g, err := LoadGroup(ctx, client, group.ID)
+	g, err := LoadGroup(ctx, client, group.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestEnricherManyCandidates(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("应走到逐个查询那一步: calls=%d", calls.Load())
 	}
-	g, err := LoadGroup(ctx, client, group.ID)
+	g, err := LoadGroup(ctx, client, group.ID, false)
 	if err != nil {
 		t.Fatalf("LoadGroup 在超过 65535 个公网对端时不应失败: %v", err)
 	}

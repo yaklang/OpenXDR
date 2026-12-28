@@ -90,7 +90,7 @@ func TestEngineMaterializesLinksAndInventory(t *testing.T) {
 		t.Fatalf("续扫计数: %d", l.Count)
 	}
 
-	g, err := LoadGroup(ctx, client, group.ID)
+	g, err := LoadGroup(ctx, client, group.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestEngineUnspecifiedSource(t *testing.T) {
 		}
 	}
 
-	g, err := LoadGroup(ctx, client, group.ID)
+	g, err := LoadGroup(ctx, client, group.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestFactsPeerStats(t *testing.T) {
 	link("10.0.0.1", "10.0.0.2", 6379, 12, now)
 	link("10.0.0.9", "10.0.0.1", 443, 7, now)
 
-	g, err := LoadGroup(ctx, client, group.ID)
+	g, err := LoadGroup(ctx, client, group.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestLoadAllJoinsGroups(t *testing.T) {
 	client.AssetLink.Create().SetSrcIP("10.0.0.1").SetSrcAssetID(app.ID).SetDstIP("10.0.0.2").SetDstPort(5432).SetProto("tcp").
 		SetProcess("java").SetCount(5).SetFirstSeen(now).SetLastSeen(now).SaveX(ctx)
 
-	byGroup, err := LoadGroup(ctx, client, ga.ID)
+	byGroup, err := LoadGroup(ctx, client, ga.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}

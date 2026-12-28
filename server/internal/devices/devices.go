@@ -138,7 +138,7 @@ type owner struct {
 	many   bool // 几台都有这个 MAC（克隆出来的虚拟机），谁也不算
 }
 
-// Set 一个组里主机看到的邻居与它们知道的虚拟机。不同组的内网常是两个地方的同一段地址，不跨组合并
+// Set 一个组里主机看到的邻居，与认得出的主机、虚拟机。不同组的内网常是两个地方的同一段地址，邻居不跨组合并
 type Set struct {
 	byIP       map[netip.Addr][]*ent.Neighbor // 新的在前
 	perMAC     map[string]int
@@ -148,38 +148,49 @@ type Set struct {
 	managed    map[netip.Addr]bool
 }
 
-// Load 一个组里未退役主机的邻居
-func Load(ctx context.Context, db *ent.Client, group uuid.UUID) (*Set, error) {
-	assets, err := db.Asset.Query().Where(asset.GroupIDEQ(group), asset.RetiredAtIsNil()).
-		Select(asset.FieldID, asset.FieldHostname, asset.FieldIPAddrs, asset.FieldNetwork).All(ctx)
+// Load 一个组里未退役主机的邻居；shared 时别组的主机与虚拟机也能认出来
+func Load(ctx context.Context, db *ent.Client, group uuid.UUID, shared bool) (*Set, error) {
+	q := db.Asset.Query().Where(asset.RetiredAtIsNil())
+	if !shared {
+		q = q.Where(asset.GroupIDEQ(group))
+	}
+	all, err := q.Select(asset.FieldHostname, asset.FieldIPAddrs, asset.FieldNetwork, asset.FieldGroupID).All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return Of(ctx, db, assets)
-}
-
-// Of 给定主机看到的邻居，应是同一个组的
-func Of(ctx context.Context, db *ent.Client, assets []*ent.Asset) (*Set, error) {
-	var ids []uuid.UUID
-	var live []*ent.Asset
-	for _, a := range assets {
-		if a.RetiredAt == nil {
-			live = append(live, a)
-			ids = append(ids, a.ID)
+	var assets, others []*ent.Asset
+	for _, a := range all {
+		if a.GroupID != nil && *a.GroupID == group {
+			assets = append(assets, a)
+		} else {
+			others = append(others, a)
 		}
 	}
-	if len(ids) == 0 {
-		return Build(nil, nil), nil
+	return Of(ctx, db, assets, others)
+}
+
+// Of assets 是同一个组的主机，只用它们看到的邻居；others 是别组的主机，只拿来认 MAC。
+// 认出来会露出别组的主机名与虚拟机名，看的人无权时别传
+func Of(ctx context.Context, db *ent.Client, assets, others []*ent.Asset) (*Set, error) {
+	retired := func(a *ent.Asset) bool { return a.RetiredAt != nil }
+	assets = slices.DeleteFunc(slices.Clone(assets), retired)
+	others = slices.DeleteFunc(slices.Clone(others), retired)
+	if len(assets) == 0 {
+		return Build(nil, nil, nil), nil
+	}
+	ids := make([]uuid.UUID, len(assets))
+	for i, a := range assets {
+		ids[i] = a.ID
 	}
 	rows, err := db.Neighbor.Query().Where(neighbor.AssetIDIn(ids...), neighbor.LastSeenGT(time.Now().Add(-TTL))).All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return Build(live, rows), nil
+	return Build(assets, others, rows), nil
 }
 
-// Build 由主机与它们看到的邻居拼出来，应是同一个组的
-func Build(assets []*ent.Asset, rows []*ent.Neighbor) *Set {
+// Build 由主机与它们看到的邻居拼出来，参数含义见 Of
+func Build(assets, others []*ent.Asset, rows []*ent.Neighbor) *Set {
 	d := &Set{byIP: map[netip.Addr][]*ent.Neighbor{}, perMAC: map[string]int{}, owners: map[string]*owner{}, managed: map[netip.Addr]bool{}}
 	own := map[string]*owner{}
 	guests := map[string]*owner{}
@@ -191,9 +202,10 @@ func Build(assets []*ent.Asset, rows []*ent.Neighbor) *Set {
 		}
 		m[mac] = &owner{id: id, device: dev}
 	}
-	for _, a := range assets {
+	for idx, a := range slices.Concat(assets, others) {
+		mine := idx < len(assets)
 		for _, s := range a.IPAddrs {
-			if ip, err := netip.ParseAddr(s); err == nil {
+			if ip, err := netip.ParseAddr(s); err == nil && mine {
 				d.managed[ip.Unmap()] = true
 			}
 		}
@@ -203,7 +215,7 @@ func Build(assets []*ent.Asset, rows []*ent.Neighbor) *Set {
 		}
 		for _, i := range n.Interfaces {
 			for _, s := range i.Addrs {
-				if p, err := netip.ParsePrefix(s); err == nil && !p.IsSingleIP() {
+				if p, err := netip.ParsePrefix(s); err == nil && !p.IsSingleIP() && mine {
 					if i.Container {
 						d.containers = append(d.containers, p.Masked())
 					} else {

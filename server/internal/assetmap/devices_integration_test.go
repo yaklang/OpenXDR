@@ -63,7 +63,7 @@ func TestNeighborsNameUnmanagedAddresses(t *testing.T) {
 		t.Fatalf("首次与最近时间不对：%s %s", n.FirstSeen, n.LastSeen)
 	}
 
-	g, err := LoadGroup(ctx, client, here.ID)
+	g, err := LoadGroup(ctx, client, here.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestNeighborsInOneBatch(t *testing.T) {
 	if _, err := e.batch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	set, err := devices.Load(ctx, client, group.ID)
+	set, err := devices.Load(ctx, client, group.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}

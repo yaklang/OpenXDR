@@ -6,7 +6,7 @@
 
 ## 1. 总览与组件
 
-`notify` 是集群单活任务（`server/main.go:1082-1088`）。即时扫描和日报各有独立的定时循环，任一档重试都不会阻塞另一档。失联与恢复、采集异常与恢复、审批、维护停止、自动化停用、AI 停摆与恢复、用量突增、资源压力、紧急报告仍即时推送。
+`notify` 是集群单活任务（`server/main.go:1083-1089`）。即时扫描和日报各有独立的定时循环，任一档重试都不会阻塞另一档。失联与恢复、采集异常与恢复、审批、维护停止、自动化停用、AI 停摆与恢复、用量突增、资源压力、紧急报告仍即时推送。
 
 | 组件 | 职责 | 关键位置 |
 |---|---|---|
@@ -47,7 +47,7 @@
 ### 2.3 启用边界与重新推送
 
 - `notify.since` 持久化：首次由控制台配置的保存时间（`settings.updated_at`）或当前时间确定；通知停用时删除，重新启用重新起算（`server/internal/notify/settings.go:84-120`）。
-- 新结论的等级高于原来时，研判侧清 `notified_at`，下个周期重新判定推送；变轻或同级不清。等级依次为：良性、可疑、可疑且需立即知情（`downgraded_from` 为 `malicious`，或 `response_tier` 为 `contain`/`isolate`）、恶意（`verdictRank`，`server/internal/triage/engine.go:591`）。没有可用结论与可疑同级，所以没等到结论就先推过的，之后要求处置或判恶意会再推；升级后等不到新结论先推的同样按没有结论算。重开的事件看旧结论推没推过（`pushedBeforeReopen`）：推过的不为同等结论重推；没推就结案的（只落了静默标记）、重开后没等到结论先推的、查不到状态变更记录的，降低基线重新决定。主研判、深度增强与追问共用 `rearm`（`server/internal/triage/engine.go:610`）。
+- 新结论的等级高于原来时，研判侧清 `notified_at`，下个周期重新判定推送；变轻或同级不清。等级依次为：良性、可疑、可疑且需立即知情（`downgraded_from` 为 `malicious`，或 `response_tier` 为 `contain`/`isolate`）、恶意（`verdictRank`，`server/internal/triage/engine.go:593`）。没有可用结论与可疑同级，所以没等到结论就先推过的，之后要求处置或判恶意会再推；升级后等不到新结论先推的同样按没有结论算。重开的事件看旧结论推没推过（`pushedBeforeReopen`）：推过的不为同等结论重推；没推就结案的（只落了静默标记）、重开后没等到结论先推的、查不到状态变更记录的，降低基线重新决定。主研判、深度增强与追问共用 `rearm`（`server/internal/triage/engine.go:612`）。
 - 从读取事件到落标期间改判的（定性、`downgraded_from` 或 `response_tier` 变了），这一次不落 `notified_at`，日报也不会读到这次旧判定（`sameVerdict`，`server/internal/notify/notify.go:287`），下一轮按新结论重新决定；只改了摘要、置信度的照常落标记，不重推。
 
 ## 3. 待复核口径与 review 的关系
@@ -148,12 +148,12 @@
 
 | 变量 | 默认 | 说明 | 位置 |
 |---|---|---|---|
-| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:1060` |
-| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:1061` |
-| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:1062` |
-| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:1063` |
-| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:1069` |
-| `NOTIFY_TRIAGE_WAIT_MINUTES` | `0`（跟随模型超时） | 等研判结论上限 | `server/main.go:1075-1080` |
+| `WEBHOOK_URL` | 空 | 推送地址；控制台保存后以库为准 | `server/main.go:1061` |
+| `WEBHOOK_FORMAT` | `generic` | generic/dingtalk/feishu/wecom | `server/main.go:1062` |
+| `WEBHOOK_LINK_BASE` | 空 | 控制台链接前缀 | `server/main.go:1063` |
+| `WEBHOOK_MIN_SEVERITY` | 0 | 最低推送级别，0 全推 | `server/main.go:1064` |
+| `WEBHOOK_INTERVAL_SECONDS` | 30 | 扫描周期 | `server/main.go:1070` |
+| `NOTIFY_TRIAGE_WAIT_MINUTES` | `0`（跟随模型超时） | 等研判结论上限 | `server/main.go:1076-1081` |
 
 ### 6.2 控制台设置与加密
 
