@@ -2588,6 +2588,10 @@ export interface Containment {
   liftedBy: string | null
   decidedBy: string | null
   liftable: boolean
+  // 以下仅 WAF 上的封锁有值；unavailable 是不能批准的原因
+  executor?: { label: string; enabled: boolean; online: boolean; unavailable?: 'off' | 'disabled' | 'offline' | 'removed' }
+  blockHours?: number
+  addressOwner?: string
 }
 export interface ContainmentStatus {
   enabled: boolean
@@ -2608,9 +2612,34 @@ export const fetchContainments = (page: number, pageSize: number, state: string)
 export const fetchContainmentStatus = () => get<ContainmentStatus>('/api/containments/status')
 export const saveContainmentConfig = async (enabled: boolean, scope: 'lab' | 'all'): Promise<ContainmentStatus> =>
   (await send('PUT', '/api/containments/config', { enabled, scope })).json()
-export const liftContainment = (id: string, reason: string) => send('POST', `/api/containments/${id}/lift`, { reason })
-export const approveContainment = (id: string) => send('POST', `/api/containments/${id}/approve`)
+export const liftContainment = async (id: string, reason: string): Promise<Containment> => (await send('POST', `/api/containments/${id}/lift`, { reason })).json()
+export const approveContainment = async (id: string): Promise<Containment> => (await send('POST', `/api/containments/${id}/approve`)).json()
 export const declineContainment = (id: string, reason: string) => send('POST', `/api/containments/${id}/decline`, { reason })
+
+// 在 WAF 上封锁来源地址：提出之后仍要在自主响应页批准
+export interface BlockOptions {
+  executors: { id: string; label: string; online: boolean; candidates: { address: string; from: 'source' | 'destination' | 'forwarded'; owner?: string }[] }[]
+  hours: number[]
+  defaultHours: number
+}
+export const fetchBlockOptions = (incidentId: string) => get<BlockOptions>(`/api/containments/block-options?incidentId=${incidentId}`)
+export const requestBlock = (body: { incidentId: string; executorId: string; address: string; hours: number }) => send('POST', '/api/containments/block', body)
+
+// 外部执行器（WAF）：每个集成至多一个，保护一台主机
+export interface ExecutorRow {
+  id: string
+  integrationId: string
+  groupId: string
+  assetId: string
+  assetHostname: string
+  label: string
+  enabled: boolean
+  online: boolean
+  lastSeenAt: string | null
+}
+export const fetchExecutors = () => get<{ enabled: boolean; publicKey: string; items: ExecutorRow[] }>('/api/executors')
+export const saveExecutor = (integrationId: string, body: { assetId: string; label: string; enabled: boolean }) => send('PUT', `/api/executors/${integrationId}`, body)
+export const deleteExecutor = (integrationId: string) => send('DELETE', `/api/executors/${integrationId}`)
 
 export interface SyslogStatus {
   address: string

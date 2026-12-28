@@ -18,6 +18,7 @@ import (
 	"openxdr/server/ent/containment"
 	entintel "openxdr/server/ent/intel"
 	"openxdr/server/ent/predicate"
+	"openxdr/server/internal/facts"
 )
 
 // SourceBlocked 导出里正在生效的封锁；不在 intels 里，来自 containments
@@ -30,7 +31,7 @@ const MaxExport = 100_000
 var ErrTooMany = errors.New("情报条目超过导出上限")
 
 // blockKinds 目标是网络地址、按租约到期解除的处置
-var blockKinds = []string{"block_network"}
+var blockKinds = []string{"block_network", "block_address"}
 
 // Indicator 导出给外部系统的一条情报。备注可能写着事件细节，不在其中；封锁没有级别
 type Indicator struct {
@@ -149,7 +150,7 @@ var digestTypes = map[int]string{32: "md5", 40: "sha1", 64: "sha256"}
 func (s *Store) exportable(kind, value string, now time.Time) (string, string, bool) {
 	switch kind {
 	case "ip":
-		p, err := parseNetwork(value)
+		p, err := facts.Prefix(value)
 		if err != nil || !publicNetwork(p) {
 			return "", "", false
 		}
@@ -176,30 +177,6 @@ func (s *Store) exportable(kind, value string, now time.Time) (string, string, b
 		return typ, value, true
 	}
 	return "", "", false
-}
-
-func parseNetwork(value string) (netip.Prefix, error) {
-	if a, err := netip.ParseAddr(value); err == nil {
-		a = a.Unmap()
-		return a.Prefix(a.BitLen())
-	}
-	return parsePrefix(value)
-}
-
-// parsePrefix 解析网段。::ffff:a.b.c.0/120 就是那个 IPv4 网段，还原后才能与 IPv4 地址比较；
-// 不足 96 位的映射写法对应不上任何 IPv4 网段，不收。
-func parsePrefix(value string) (netip.Prefix, error) {
-	p, err := netip.ParsePrefix(value)
-	if err != nil {
-		return p, err
-	}
-	if p.Addr().Is4In6() {
-		if p.Bits() < 96 {
-			return netip.Prefix{}, errors.New("IPv4 映射网段不足 96 位")
-		}
-		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
-	}
-	return p.Masked(), nil
 }
 
 var (

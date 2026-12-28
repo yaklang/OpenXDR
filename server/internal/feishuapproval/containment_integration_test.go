@@ -4,6 +4,8 @@ package feishuapproval
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,5 +101,30 @@ func TestContainmentCards(t *testing.T) {
 	f.s.DB.Containment.UpdateOne(stale).SetState(entcontainment.StateDeclined).ExecX(f.ctx)
 	if _, err := f.s.decideCard(f.ctx, f.c, "tenant", "open-1", "message-3", nonce, "approve"); err == nil {
 		t.Fatal("已在平台处理过的处置不能再从卡片批准")
+	}
+}
+
+// WAF 封锁的卡片写明网站、时长、离线与地址归属
+func TestContainmentCardForBlockAddress(t *testing.T) {
+	f := setup(t)
+	x := f.s.DB.Executor.Create().SetIntegrationID(uuid.New()).SetGroupID(f.group).SetAssetID(f.asset.ID).SetLabel("shop").SetEnabled(true).SaveX(f.ctx)
+	f.s.DB.Fact.Create().SetKind("owner").SetSubject("owner:ip:203.0.113.7").SetGroupID(f.group).SetContent("合作方出口").SetCreatedBy("ada").ExecX(f.ctx)
+	c := f.s.DB.Containment.UpdateOne(proposed(t, f)).SetKind("block_address").SetExecutorID(x.ID).SetBlockHours(12).SaveX(f.ctx)
+	text := func() string {
+		raw, _ := json.Marshal(f.s.containmentCard(f.ctx, delivery{Nonce: "n"}, c))
+		return string(raw)
+	}
+	for _, want := range []string{"block_address", "203.0.113.7", "12 小时", "网站：shop", "WAF 当前离线", "合作方出口", "代理或公司出口"} {
+		if !strings.Contains(text(), want) {
+			t.Errorf("卡片缺少 %q：%s", want, text())
+		}
+	}
+	f.s.DB.Executor.UpdateOne(x).SetLastSeenAt(time.Now()).ExecX(f.ctx)
+	if strings.Contains(text(), "离线") {
+		t.Fatal("在线时不应提示离线")
+	}
+	f.s.DB.Executor.UpdateOne(x).SetEnabled(false).ExecX(f.ctx)
+	if got := text(); !strings.Contains(got, "已停用") || strings.Contains(got, "离线") {
+		t.Fatalf("停用应单独说明：%s", got)
 	}
 }

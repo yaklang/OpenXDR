@@ -265,7 +265,7 @@ func TestEnqueueDuringReconnect(t *testing.T) {
 }
 
 func TestStorable(t *testing.T) {
-	if got := storable("bash\x00-c\x00ls\xff"); got != "bash␀-c␀ls�" {
+	if got := Storable("bash\x00-c\x00ls\xff"); got != "bash␀-c␀ls�" {
 		t.Fatalf("%q", got)
 	}
 }

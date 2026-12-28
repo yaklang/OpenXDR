@@ -51,6 +51,10 @@ const (
 	FieldTruncated = "truncated"
 	// FieldCompletedAt holds the string denoting the completed_at field in the database.
 	FieldCompletedAt = "completed_at"
+	// FieldExecutorID holds the string denoting the executor_id field in the database.
+	FieldExecutorID = "executor_id"
+	// FieldClaimedAt holds the string denoting the claimed_at field in the database.
+	FieldClaimedAt = "claimed_at"
 	// EdgeAsset holds the string denoting the asset edge name in mutations.
 	EdgeAsset = "asset"
 	// Table holds the table name of the command in the database.
@@ -85,6 +89,8 @@ var Columns = []string{
 	FieldStderr,
 	FieldTruncated,
 	FieldCompletedAt,
+	FieldExecutorID,
+	FieldClaimedAt,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -205,6 +211,16 @@ func ByTruncated(opts ...sql.OrderTermOption) OrderOption {
 // ByCompletedAt orders the results by the completed_at field.
 func ByCompletedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCompletedAt, opts...).ToFunc()
+}
+
+// ByExecutorID orders the results by the executor_id field.
+func ByExecutorID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldExecutorID, opts...).ToFunc()
+}
+
+// ByClaimedAt orders the results by the claimed_at field.
+func ByClaimedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldClaimedAt, opts...).ToFunc()
 }
 
 // ByAssetField orders the results by asset field.

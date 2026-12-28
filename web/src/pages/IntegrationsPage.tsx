@@ -1,5 +1,6 @@
 import { ChangeSourcesCard } from '../components/ChangeSourcesCard'
 import { ConnectorCard } from '../components/ConnectorCard'
+import { ExecutorsCard } from '../components/ExecutorsCard'
 import { SyslogIngestionCard } from '../components/SyslogIngestionCard'
 import { TrafficSourcesCard } from '../components/TrafficSourcesCard'
 import { TableActions } from '../components/TableActions'
@@ -35,7 +36,7 @@ export function IntegrationsPage() {
   const users = useQuery({ queryKey: ['users'], queryFn: fetchUsers })
   const outbound = useQuery({ queryKey: ['outboundAllow'], queryFn: fetchOutboundAllow, enabled: allowOpen })
   const tokens = useQuery({ queryKey: ['integrationTokens', tokensFor?.id], queryFn: () => fetchIntegrationTokens(tokensFor!.id), enabled: !!tokensFor })
-  const scopeOptions = [{ value: 'assets:read', label: t('integrationAssetsRead') }, { value: 'incidents:read', label: t('integrationIncidentsRead') }, { value: 'tickets:write', label: t('integrationTicketsWrite') }, { value: 'incidents:resolve', label: t('integrationResolve') }, { value: 'suricata:write', label: t('integrationSuricataWrite') }, { value: 'flows:write', label: t('integrationFlowsWrite') }, { value: 'events:write', label: t('integrationEventsWrite') }, { value: 'av:write', label: t('integrationAVWrite') }, { value: 'intents:write', label: t('integrationIntentsWrite') }, { value: 'intel:read', label: t('integrationIntelRead') }]
+  const scopeOptions = [{ value: 'assets:read', label: t('integrationAssetsRead') }, { value: 'incidents:read', label: t('integrationIncidentsRead') }, { value: 'tickets:write', label: t('integrationTicketsWrite') }, { value: 'incidents:resolve', label: t('integrationResolve') }, { value: 'suricata:write', label: t('integrationSuricataWrite') }, { value: 'flows:write', label: t('integrationFlowsWrite') }, { value: 'events:write', label: t('integrationEventsWrite') }, { value: 'av:write', label: t('integrationAVWrite') }, { value: 'intents:write', label: t('integrationIntentsWrite') }, { value: 'intel:read', label: t('integrationIntelRead') }, { value: 'actions:execute', label: t('integrationActionsExecute') }]
   const run = async (fn: () => Promise<void>) => {
     if (lock.current) return
     lock.current = true; setBusy(true)
@@ -54,6 +55,7 @@ export function IntegrationsPage() {
     <SyslogIngestionCard />
     <ChangeSourcesCard />
     <TrafficSourcesCard />
+    <ExecutorsCard integrations={query.data ?? []} />
     <Alert type="info" showIcon title={t('integrationFlowsWrite')} description={t('integrationFlowsHint')} style={{ marginBottom: 16 }} />
     <Alert type="info" showIcon title={t('integrationAVWrite')} description={t('integrationAVHint')} style={{ marginBottom: 16 }} />
     <TableCard>

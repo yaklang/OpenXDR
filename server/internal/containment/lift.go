@@ -16,6 +16,7 @@ var reverse = map[string]string{
 	"isolate_host":      "unisolate_host",
 	"isolate_container": "unisolate_container",
 	"block_network":     "unblock_network",
+	KindBlockAddress:    KindUnblockAddress,
 	"quarantine_file":   "restore_file",
 	"disable_account":   "enable_account",
 	// SSO 账号由 server 直接调 Authentik 恢复，不经 agent（见 sso.go 的 LiftSSO）
@@ -41,6 +42,12 @@ func Lift(ctx context.Context, db *ent.Client, hub *response.Hub, c *ent.Contain
 	}
 	if curr.Kind == KindSSO {
 		return nil, errors.New("SSO 账号恢复须经身份源接口（LiftSSO），不能经 agent 下发")
+	}
+	if External(curr.Kind) {
+		if !hub.Enabled {
+			return nil, errors.New("响应能力未启用（RESPONSE_ENABLED），解封送不到执行器；封锁会在到期时由执行器自行解除")
+		}
+		return liftBlock(ctx, db, curr.ID, actor, why)
 	}
 	reason := buildManualLiftReason(curr.Reason, actor, why)
 
@@ -198,11 +205,11 @@ var liftableStates = []entcontainment.State{entcontainment.StateActive, entconta
 
 // Liftable 这条处置现在能不能人工解除或恢复。initial 是初次处置指令的回执状态：
 // 结果未知（unknown）而停在 pending 的可能已经生效，允许解除，下发恢复动作兜底；
-// 仍在途（sent/pending）的不行，恢复动作可能抢在处置前面执行
+// 仍在途（sent/pending）的不行，恢复动作可能抢在处置前面执行。外部执行器的任务还没被取走（pending）时可以直接作废
 func Liftable(c *ent.Containment, initial string) bool {
 	_, ok := reverse[c.Kind]
 	return ok && (c.State == entcontainment.StateActive || c.State == entcontainment.StateExecuted ||
-		c.State == entcontainment.StatePending && initial == "unknown" && c.Kind != KindSSO)
+		c.State == entcontainment.StatePending && (initial == "unknown" && c.Kind != KindSSO || initial == "pending" && External(c.Kind)))
 }
 
 // initialStatus 停在 pending 的处置的初次指令回执状态；其他状态用不到，返回空

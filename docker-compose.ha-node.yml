@@ -89,6 +89,8 @@ services:
       # 自主响应，默认关闭；SCOPE=lab 只处置实验等级的来源
       CONTAINMENT_ENABLED: ${CONTAINMENT_ENABLED:-}
       CONTAINMENT_SCOPE: ${CONTAINMENT_SCOPE:-}
+      # 在 WAF 等外部执行器上封锁单个公网地址：默认关闭，还需要 RESPONSE_ENABLED 与指令签名私钥；每次都要组管理员批准
+      EXECUTOR_RESPONSE_ENABLED: ${EXECUTOR_RESPONSE_ENABLED:-false}
       # 边界网关的主机名（逗号分隔）：公网地址的封锁在这些主机上一并执行，不配不启用
       CONTAINMENT_EDGE_HOSTS: ${CONTAINMENT_EDGE_HOSTS:-}
       # SSO（Authentik）：登录事件接入与爆破得手时停用账号，四项见 documentation/deployment.md

@@ -68,6 +68,8 @@ type Tx struct {
 	EnrollToken *EnrollTokenClient
 	// Event is the client for interacting with the Event builders.
 	Event *EventClient
+	// Executor is the client for interacting with the Executor builders.
+	Executor *ExecutorClient
 	// ExternalTicket is the client for interacting with the ExternalTicket builders.
 	ExternalTicket *ExternalTicketClient
 	// Fact is the client for interacting with the Fact builders.
@@ -312,6 +314,7 @@ func (tx *Tx) init() {
 	tx.DecoyRevision = NewDecoyRevisionClient(tx.config)
 	tx.EnrollToken = NewEnrollTokenClient(tx.config)
 	tx.Event = NewEventClient(tx.config)
+	tx.Executor = NewExecutorClient(tx.config)
 	tx.ExternalTicket = NewExternalTicketClient(tx.config)
 	tx.Fact = NewFactClient(tx.config)
 	tx.Finding = NewFindingClient(tx.config)

@@ -495,6 +495,7 @@ func RunAutoVerification(ctx context.Context, db *sql.DB, interval time.Duration
 
 // AutoVerifyCommands 服务端单活有界自动核验近期处置指令（由 containment.Engine.Tick 与后台单活循环调用）：
 //   - 对 kill_process：若存在同资产下发后结构化匹配的进程退出事件（source=agent, class_uid=1007, process_guid 相等, activity_id=2）且指令已 succeeded，记录 effective；
+//   - 外部执行器的任务不核验：回执只是对方的说法，主机上也没有可对照的事件；
 //   - 若无确定性后验退出事件（或为其他动作类型/指令未成功），仅幂等记录一条 inconclusive（含下发前已退出的 context_only 归类），不重复追加；
 //   - 若此前记为 inconclusive 的成功 kill_process 随后收到延迟到达的确定性退出事件，自动补记一条 effective 后收敛。
 func AutoVerifyCommands(ctx context.Context, db *sql.DB, now time.Time) error {
@@ -510,7 +511,7 @@ func AutoVerifyCommands(ctx context.Context, db *sql.DB, now time.Time) error {
 	rows, err := db.QueryContext(ctx, `SELECT c.id, c.asset_id, a.group_id, c.kind, c.status, c.created_at, c.pid, c.process_guid, COALESCE(c.target,''), COALESCE(c.detail,'')
  FROM commands c
  JOIN assets a ON a.id = c.asset_id
- WHERE c.kind <> 'exec'
+ WHERE c.kind <> 'exec' AND c.executor_id IS NULL
    AND a.group_id IS NOT NULL
    AND c.status IN ('succeeded','failed','unsupported','unknown')
    AND c.created_at >= $1 AND c.created_at <= $2

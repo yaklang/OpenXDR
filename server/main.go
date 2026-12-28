@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -379,6 +380,8 @@ func main() {
 	routes.Handle("/api/custom-rules/", api.CustomRules(client, rules, customRules))
 	routes.Handle("PUT /api/rules/{id}/enabled", api.RuleToggle(client, rules, customRules))
 	routes.Handle("/api/containments", api.Containments(client, hub, containmentEngine, containmentConfig))
+	routes.Handle("/api/executors", api.Executors(client, hub, containmentEngine))
+	routes.Handle("/api/executors/", api.Executors(client, hub, containmentEngine))
 	routes.Handle("/api/containments/", api.Containments(client, hub, containmentEngine, containmentConfig))
 	deceptionStore := &decoy.Store{DB: client, EnvOn: os.Getenv("DECEPTION_ENABLED")}
 	if err := deceptionStore.Validate(); err != nil {
@@ -453,7 +456,7 @@ func main() {
 		routes.Handle(p, api.GateDeception(deceptionStore, http.StatusNotFound, coreHandler))
 	}
 	routes.Handle("/", coreHandler)
-	mux := publicMux(auth.Middleware(client, routes), db, client, registry, enrollSvc, dists, events, webhook.Send, deceptionStore, params, intelStore)
+	mux := publicMux(auth.Middleware(client, routes), db, client, registry, enrollSvc, dists, events, webhook.Send, deceptionStore, params, intelStore, containmentEngine)
 	// 经反向代理时还原客户端地址，登录退避与审计才按真人计
 	trustedProxies, err := realip.Parse(os.Getenv("TRUSTED_PROXIES"))
 	if err != nil {
@@ -1001,7 +1004,15 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 		slog.Error("自主响应配置错误", "err", err)
 		os.Exit(1)
 	}
+	executors := os.Getenv("EXECUTOR_RESPONSE_ENABLED")
+	if executors != "" && executors != "true" && executors != "false" {
+		slog.Error("EXECUTOR_RESPONSE_ENABLED 只能是 true 或 false")
+		os.Exit(1)
+	}
 	if !hub.Enabled {
+		if executors == "true" {
+			slog.Warn("EXECUTOR_RESPONSE_ENABLED 需要 RESPONSE_ENABLED=true，外部执行器不启用")
+		}
 		if store.EnvOn == "true" {
 			slog.Warn("CONTAINMENT_ENABLED 需要 RESPONSE_ENABLED=true，自主响应不启动")
 		}
@@ -1034,6 +1045,10 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 		EdgeHosts: func() []string {
 			return strings.FieldsFunc(params.Get("CONTAINMENT_EDGE_HOSTS"), func(r rune) bool { return r == ',' || r == ' ' })
 		},
+	}
+	engine.ExecutorsEnabled = executors == "true"
+	if skipped := unprotected(allowlist); engine.ExecutorsEnabled && len(skipped) > 0 {
+		slog.Warn("ISOLATION_ALLOW 里不是数字 IP 的条目不能防止平台自身地址在 WAF 上被封，请补上对应的数字 IP", "entries", skipped)
 	}
 	go cluster.RunLeader(ctx, db, "containment", engine.Run)
 	return engine, store
@@ -1555,7 +1570,7 @@ func registerAIRoutes(ctx context.Context, routes *http.ServeMux, client *ent.Cl
 }
 
 // publicMux 外层路由：指标、健康检查与免登录的接入端点，其余交给需登录的 app。
-func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prometheus.Registry, enrollSvc *enroll.Service, dists enroll.Dists, events eventbus.Bus, notify func(ctx context.Context, title, body, path string) error, deceptionStore *decoy.Store, params *runparam.Store, intelStore *intel.Store) *http.ServeMux {
+func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prometheus.Registry, enrollSvc *enroll.Service, dists enroll.Dists, events eventbus.Bus, notify func(ctx context.Context, title, body, path string) error, deceptionStore *decoy.Store, params *runparam.Store, intelStore *intel.Store, executors *containment.Engine) *http.ServeMux {
 	mux := http.NewServeMux()
 	// 集成 API 的闸门是控制台里由全局管理员启用的集成与签发的 Token，不再另设全局开关；
 	// 游标密钥由 HOST_CREDENTIAL_KEY 派生，没配主密钥时集成 API 返回 503
@@ -1592,6 +1607,9 @@ func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prome
 		AV: func(ctx context.Context, origin av.Origin, event av.Event) error {
 			return events.Publish(ctx, ingest.AVEnvelope(origin, event))
 		}}
+	if executors != nil {
+		integrationAPI.Actions = executors
+	}
 	mux.Handle("/api/integration/v1/", integrationAPI.Handler())
 	mux.Handle("/metrics", telemetry.Handler(registry))
 	// 接入端点免登录：安装脚本与二进制公开，注册靠令牌
@@ -1675,6 +1693,11 @@ func isolationAllowlist() []string {
 	}
 	slog.Warn("未配置 ISOLATION_ALLOW，主机隔离将被 agent 拒绝执行")
 	return nil
+}
+
+// unprotected 放行清单里认不出数字 IP 的条目（域名、网段）：WAF 封锁按 IP 比对，护不住它们
+func unprotected(allowlist []string) []string {
+	return slices.DeleteFunc(slices.Clone(allowlist), func(s string) bool { return len(response.ProtectedAddrs([]string{s})) > 0 })
 }
 
 // hostSet 逗号分隔的主机名清单转集合。

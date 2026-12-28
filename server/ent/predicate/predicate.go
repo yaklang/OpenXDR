@@ -87,6 +87,9 @@ type EnrollToken func(*sql.Selector)
 // Event is the predicate function for event builders.
 type Event func(*sql.Selector)
 
+// Executor is the predicate function for executor builders.
+type Executor func(*sql.Selector)
+
 // ExternalTicket is the predicate function for externalticket builders.
 type ExternalTicket func(*sql.Selector)
 

@@ -83,6 +83,14 @@ func TestCovers(t *testing.T) {
 		{"fd00:1:2::/64", "fd00:1::/32", false},
 		{"10.66.0.0/16", "fd00:1::/64", false},
 		{"10.66.0.0/16", "not-an-ip", false},
+		// IPv4 映射写法就是那个 IPv4 地址或网段
+		{"::ffff:203.0.113.10", "203.0.113.10", true},
+		{"::ffff:203.0.113.0/120", "203.0.113.10", true},
+		{"::ffff:203.0.113.0/120", "203.0.114.10", false},
+		{"203.0.113.0/24", "::ffff:203.0.113.10", true},
+		{"203.0.113.0/24", "::ffff:203.0.113.0/121", true},
+		{"::ffff:0:0/95", "203.0.113.10", false},
+		{"fe80::1%eth0", "fe80::1", false},
 	}
 	for _, tc := range cases {
 		if got := Covers(tc.cidr, tc.target); got != tc.want {

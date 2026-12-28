@@ -26,6 +26,7 @@ import (
 	entcontainment "openxdr/server/ent/containment"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/commandgate"
+	responsecontainment "openxdr/server/internal/containment"
 )
 
 // 官方 SDK 的默认日志包含事件内容和长连接 URL；这里禁止输出这些凭据与命令。
@@ -311,19 +312,6 @@ func (s *Service) containmentOutcomeBlocks(outcome, nonce string) error {
 	}
 }
 
-// containmentApprovedEffective 仅在批准后实际进入待回执/生效/已执行态时才写 containment_approved 审计。
-func containmentApprovedEffective(res *ent.Containment) bool {
-	if res == nil {
-		return false
-	}
-	switch res.State {
-	case entcontainment.StatePending, entcontainment.StateActive, entcontainment.StateExecuted:
-		return true
-	default:
-		return false
-	}
-}
-
 type containmentApproveHooks struct {
 	audit         func(action string)
 	stillProposed func(ctx context.Context) (bool, error)
@@ -507,7 +495,7 @@ func (s *Service) approveContainment(ctx context.Context, p *ent.Containment, ac
 		}
 		return
 	}
-	if containmentApprovedEffective(res) {
+	if responsecontainment.Approved(res) {
 		finalizeOutcome(false)
 		writeAudit("containment_approved")
 		finalizeCard("已批准，正在下发；结果以 OpenXDR 自主响应页的记录为准。")

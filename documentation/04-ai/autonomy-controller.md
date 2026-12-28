@@ -19,7 +19,7 @@
 
 | 组件 | 职责 | 入口 |
 |---|---|---|
-| `facts` | 事实校验、按组/资产/登录身份查找、意图登记校验与查找、引用编号 `F-`/`I-` | `server/internal/facts/facts.go:259` |
+| `facts` | 事实校验、按组/资产/登录身份查找、意图登记校验与查找、引用编号 `F-`/`I-` | `server/internal/facts/facts.go:270` |
 | `standingrules` | 10 个封闭动作模板（8 条内置种子 + 2 条按主机长期授权模板）、待办匹配、预探针、方案构建、三档执行、提议对账、降级 | `server/internal/standingrules/runner.go:85` |
 | `questions` | 问题规范化、确定性查找、主题合并、作答写回、关联待办重排队、续期/作废/补查/受阻待办单活循环、群消息摘要 | `server/internal/questions/questions.go:157` |
 | `memories` | 组内长期记忆读取与“待复核”提示 | `server/internal/memories/memories.go:36` |
@@ -37,26 +37,26 @@
 | `kind` | `subject` 约定 | 语义 | 校验要点 |
 |---|---|---|---|
 | `key` | `SHA256:` 开头的公钥指纹 | 持有人、所在机器、用途、可登录范围 | 指纹前缀 + 长度（`server/internal/facts/facts.go:64`）；可标 `shared` |
-| `channel` | IP 或 CIDR（统一成网段） | 来源地址归属（如运维出口、办公机） | `Prefix` 解析并掩码（`server/internal/facts/facts.go:92`） |
+| `channel` | IP 或 CIDR（统一成网段） | 来源地址归属（如运维出口、办公机） | `Prefix` 解析并掩码（`server/internal/facts/facts.go:108`） |
 | `asset_role` | 空，配合 `asset_id` | 主机角色与业务归属 | 必须指定 `assetId` |
 | `decision` | 主题字符串 | 管理员常设决定 | `subject` 必填 |
 | `change` | 空，配合 `asset_id`；总控写回时为 `<类型>:change:<资产>/<变更标识>` | 已授权变更 | 必须指定 `assetId` |
 
 表结构见 `server/ent/schema/fact.go:21`（表名 `facts`，`server/ent/fact/fact.go:50`）：`id`、`kind`、`subject`、`group_id`（空为全局）、`asset_id`、`holder`（`user:<用户名>` 或 `integration:<集成 ID>`）、`shared`（仅 `key` 有效，`server/internal/facts/facts.go:84`）、`content`、`source`（默认 `human`）、`created_by`、`expires_at`、`retired_at`/`retired_by`、`cited_count`、`last_cited_at`。索引：`(kind, subject)`、`asset_id`（`server/ent/schema/fact.go:49`）。
 
-“有效”由 `facts.Live` 定义：未停用且未过期（`server/internal/facts/facts.go:124`）。停用只是隐藏，引用过它的研判仍能解释依据；`cited_count` 在引用时累加（`facts.Cite`，`server/internal/facts/facts.go:362`）。
+“有效”由 `facts.Live` 定义：未停用且未过期（`server/internal/facts/facts.go:135`）。停用只是隐藏，引用过它的研判仍能解释依据；`cited_count` 在引用时累加（`facts.Cite`，`server/internal/facts/facts.go:373`）。
 
 ### 2.2 引用编号与上下文注入
 
-- 编号规则：`F-<UUID 末 8 位>`、`I-<UUID 末 8 位>`、`R-<UUID 末 8 位>`、`Q-<UUID 末 8 位>`，分别由 `facts.Ref`（`server/internal/facts/facts.go:374`）、`standingrules.Ref`（`server/internal/standingrules/catalog.go:194`）、`questions.Ref`（`server/internal/questions/questions.go:58`）生成。
-- `facts.Lookup`（`server/internal/facts/facts.go:259`）按组裁剪（全局事实所有组可见）并只取有效事实：`asset_role`/`change` 按 `asset_id`，`decision` 按资产或全局，`key` 按登录指纹，`channel` 用 `Covers` 匹配登录来源地址，这两类登记了 `asset_id` 的只对那台主机上的登录成立（`Applies`，`server/internal/facts/facts.go:238`）；意图要指纹、来源地址、主机、时间四项都对上（`covering`，`server/internal/facts/facts.go:343`，提前结束 `ended_at` 截断）。最多取 200 条，依次为钥匙、通道、主机事实、全局决定；钥匙与通道匹配完才计数，超限时先丢全局决定并标明（`Brief.More`）。
-- `facts.Render`（`server/internal/facts/facts.go:404`）渲染进研判上下文：事实一节写明“只在事实写明的范围内成立，不外推到其他主机、身份或行为”，绑定主机的钥匙与通道同时写出指纹或网段与主机名；意图一节写明“只能解释与登记用途类别一致、在登记主机与时间窗内的行为”，高危行为不因意图成立而视为授权，事后补登只作参考。
-- 接入点：研判 `server/internal/triage/engine.go:1289`（`factsPart`，引用时 `facts.Cite`）、对抗复核材料 `server/internal/triage/review_material.go`（`reviewFacts`）；良性结案审计 `server/internal/closurereview/benign.go:291`（`facts.Lookup`）并叠加已答问题写回的事实 `questions.FactsForIncident`（`server/internal/closurereview/benign.go:295`）；运维会话结案核验 `server/internal/closurereview/ops.go:428`（`verifyOpsBasis`）；运维巡检/对话 `facts.ForGroup`（`server/internal/facts/facts.go:544`，最多 100 条，`server/internal/agentchat/service.go:722`）。
+- 编号规则：`F-<UUID 末 8 位>`、`I-<UUID 末 8 位>`、`R-<UUID 末 8 位>`、`Q-<UUID 末 8 位>`，分别由 `facts.Ref`（`server/internal/facts/facts.go:385`）、`standingrules.Ref`（`server/internal/standingrules/catalog.go:194`）、`questions.Ref`（`server/internal/questions/questions.go:58`）生成。
+- `facts.Lookup`（`server/internal/facts/facts.go:270`）按组裁剪（全局事实所有组可见）并只取有效事实：`asset_role`/`change` 按 `asset_id`，`decision` 按资产或全局，`key` 按登录指纹，`channel` 用 `Covers` 匹配登录来源地址，这两类登记了 `asset_id` 的只对那台主机上的登录成立（`Applies`，`server/internal/facts/facts.go:249`）；意图要指纹、来源地址、主机、时间四项都对上（`covering`，`server/internal/facts/facts.go:354`，提前结束 `ended_at` 截断）。最多取 200 条，依次为钥匙、通道、主机事实、全局决定；钥匙与通道匹配完才计数，超限时先丢全局决定并标明（`Brief.More`）。
+- `facts.Render`（`server/internal/facts/facts.go:415`）渲染进研判上下文：事实一节写明“只在事实写明的范围内成立，不外推到其他主机、身份或行为”，绑定主机的钥匙与通道同时写出指纹或网段与主机名；意图一节写明“只能解释与登记用途类别一致、在登记主机与时间窗内的行为”，高危行为不因意图成立而视为授权，事后补登只作参考。
+- 接入点：研判 `server/internal/triage/engine.go:1289`（`factsPart`，引用时 `facts.Cite`）、对抗复核材料 `server/internal/triage/review_material.go`（`reviewFacts`）；良性结案审计 `server/internal/closurereview/benign.go:291`（`facts.Lookup`）并叠加已答问题写回的事实 `questions.FactsForIncident`（`server/internal/closurereview/benign.go:295`）；运维会话结案核验 `server/internal/closurereview/ops.go:428`（`verifyOpsBasis`）；运维巡检/对话 `facts.ForGroup`（`server/internal/facts/facts.go:555`，最多 100 条，`server/internal/agentchat/service.go:722`）。
 - 外部变更记录（GitHub 提交等）**不是**权威事实，在材料中单独成节 `corroborating_changes`，不生成 `F-` 编号、不满足主机事实兜底（详见 [外部变更记录](../06-assets/changes.md) 与 `server/internal/triage/engine.go:1365`）。
 
 ### 2.3 主机事实兜底与单项变更边界
 
-- `HostKinds = {asset_role, change}`（`server/internal/facts/facts.go:129`）；`HostCoverage`（`server/internal/facts/facts.go:136`）只认资产角色与**主机级**已授权变更，排除总控按单项变更写回的 `authorization:change:` / `permission:change:` 主题事实。`HostRefs`（`server/internal/facts/facts.go:155`）返回这些事实的 `F-` 编号，供高危良性结论的 `severe_hosts` 兜底（`server/internal/closurereview/benign.go:200`）。
+- `HostKinds = {asset_role, change}`（`server/internal/facts/facts.go:140`）；`HostCoverage`（`server/internal/facts/facts.go:147`）只认资产角色与**主机级**已授权变更，排除总控按单项变更写回的 `authorization:change:` / `permission:change:` 主题事实。`HostRefs`（`server/internal/facts/facts.go:166`）返回这些事实的 `F-` 编号，供高危良性结论的 `severe_hosts` 兜底（`server/internal/closurereview/benign.go:200`）。
 - 单项变更批准只作上下文，不算主机级业务兜底；`review.SevereBenign` 口径同步收紧（见 [复核与自动结案](../03-detection/closure.md)）。
 
 ### 2.4 运维意图（intents）
@@ -66,15 +66,15 @@
 | 项 | 约束 | 源码 |
 |---|---|---|
 | 登录身份 | 公钥指纹 + 单个来源 IP 必须同时对上 | `server/ent/schema/intent.go:26` |
-| 主机 | 1–20 台，不许通配；须在登记人可写组内 | `server/internal/facts/facts.go:45`、`server/internal/facts/facts.go:182` |
+| 主机 | 1–20 台，不许通配；须在登记人可写组内 | `server/internal/facts/facts.go:45`、`server/internal/facts/facts.go:193` |
 | 用途类别 | 固定目录 `deploy` / `troubleshoot` / `migrate` / `inspect` / `test` / `maintenance` / `backup`；`note` 自由文本给人看，**不进模型** | `server/internal/facts/facts.go:35`、`server/ent/schema/intent.go:32` |
-| 时长 | ≤ 4 小时；不能预登记未来（容忍 1 分钟） | `server/internal/facts/facts.go:47`、`server/internal/facts/facts.go:190` |
-| 事后补登 | 开始后 2 小时内允许，标 `late=true`，研判只作参考，不能单凭它判良性 | `server/internal/facts/facts.go:49`、`server/internal/facts/facts.go:193` |
-| 归属校验 | 只能为事实库中登记在自己名下（`holder`）的有效 `key` 与 `channel` 登记 | `server/internal/facts/facts.go:180` |
+| 时长 | ≤ 4 小时；不能预登记未来（容忍 1 分钟） | `server/internal/facts/facts.go:47`、`server/internal/facts/facts.go:201` |
+| 事后补登 | 开始后 2 小时内允许，标 `late=true`，研判只作参考，不能单凭它判良性 | `server/internal/facts/facts.go:49`、`server/internal/facts/facts.go:204` |
+| 归属校验 | 只能为事实库中登记在自己名下（`holder`）的有效 `key` 与 `channel` 登记 | `server/internal/facts/facts.go:191` |
 | 提前结束 | `POST /api/intents/{id}/end`；仅登记人或管理员 | `server/internal/api/control.go:419` |
 
-- 登记凭据与 SSH 钥匙分开：控制台账号（`user:<用户名>`）或集成 Token（scope `intents:write`，`server/internal/integration/service.go:34`、`server/internal/integration/service.go:237`），只偷到 SSH 钥匙的人登记不了。
-- 登记与审计同事务（`intent_registered`）；提交后仅对陌生组合（近 30 天内同一登记人、同一钥匙、同一来源与同一用途类别未登记过本次全部主机；已被人工撤销的历史不算熟悉依据）、事后补登或历史查询失败即时推送通知，熟悉组合只留审计，见 `facts.Register`（`server/internal/facts/facts.go:448`）。
+- 登记凭据与 SSH 钥匙分开：控制台账号（`user:<用户名>`）或集成 Token（scope `intents:write`，`server/internal/integration/service.go:34`、`server/internal/integration/service.go:250`），只偷到 SSH 钥匙的人登记不了。
+- 登记与审计同事务（`intent_registered`）；提交后仅对陌生组合（近 30 天内同一登记人、同一钥匙、同一来源与同一用途类别未登记过本次全部主机；已被人工撤销的历史不算熟悉依据）、事后补登或历史查询失败即时推送通知，熟悉组合只留审计，见 `facts.Register`（`server/internal/facts/facts.go:459`）。
 - 表 `intents`（`server/ent/schema/intent.go:19`）：`created_by`、`key_fingerprint`、`source_addr`、`asset_ids`、`category`、`note`、`starts_at`、`expires_at`、`ended_at`、`ended_by`、`late`；索引 `(key_fingerprint, expires_at)`。
 - 运维会话结案路径：每机非共享钥匙 + 登录前登记的有效意图 + 非高危规则 + 安静窗口等确定性前置核验通过后交独立审计，按 `closed`、`resolution_source = "ops_session"` 结案（`server/internal/closurereview/ops.go:36`、`server/internal/closurereview/ops.go:75`），详见 [已遏制威胁结案](../05-response/contained-closure.md)。
 
@@ -82,7 +82,7 @@
 
 ### 3.1 动作模板目录
 
-模板定义在 `server/internal/standingrules/catalog.go:55`（共 10 个，`Templates()` 返回副本 `server/internal/standingrules/catalog.go:177`；`LookupTemplate` 在 `server/internal/standingrules/catalog.go:184`）。前 8 条 `Builtin: true`，由 `SeedBuiltins` 幂等写入、默认 `enabled=false`（`server/internal/standingrules/catalog.go:199`，在 `server/main.go:514` 启动时调用）；后 2 条为按主机长期授权模板（`RequiresHostScope`），需管理员建规矩时显式指定组与主机。
+模板定义在 `server/internal/standingrules/catalog.go:55`（共 10 个，`Templates()` 返回副本 `server/internal/standingrules/catalog.go:177`；`LookupTemplate` 在 `server/internal/standingrules/catalog.go:184`）。前 8 条 `Builtin: true`，由 `SeedBuiltins` 幂等写入、默认 `enabled=false`（`server/internal/standingrules/catalog.go:199`，在 `server/main.go:517` 启动时调用）；后 2 条为按主机长期授权模板（`RequiresHostScope`），需管理员建规矩时显式指定组与主机。
 
 | 模板 key | 名称 | 默认档位 | 允许档位 | 默认窗口 | 默认冷却（分钟） | 关键参数 |
 |---|---|---|---|---|---|---|
@@ -113,7 +113,7 @@
 
 `MatchFinding`（`server/internal/standingrules/catalog.go:396`）只匹配 `enabled=true`、`status=open`、组与资产范围相符的待办；先用可选 `condition.keywords` 匹配，再按模板关键词匹配待办 `key + title + detail`（如磁盘容量、swap/OOM、崩溃循环、管理端口等）。
 
-Runner 单活（`server/main.go:355`，`server/internal/standingrules/runner.go:85`，默认间隔 1 分钟，`server/internal/standingrules/runner.go:30`）每轮 `Tick`（`server/internal/standingrules/runner.go:105`）：
+Runner 单活（`server/main.go:356`，`server/internal/standingrules/runner.go:85`，默认间隔 1 分钟，`server/internal/standingrules/runner.go:30`）每轮 `Tick`（`server/internal/standingrules/runner.go:105`）：
 
 1. `reconcilePendingApprovals`（`server/internal/standingrules/runner.go:595`）推进上一轮已批准的提议（审批过期、拒绝、目标变化、待办已结案等都会收敛 run 状态）。
 2. 读启用的规矩；取 `open` 且未被人/会话领走（租约空闲）的待办最多 200 条，按 `first_seen` 升序。
@@ -171,8 +171,8 @@ Runner 单活（`server/main.go:355`，`server/internal/standingrules/runner.go:
 | 平台记录 | 意图只作 `Context` 参考，不构成授权结论；平台指令/退役/停机保留作为 `Records` |
 
 - 答得出：返回依据编号，记事实引用 `facts.Cite`，落审计 `controller_answered`（`server/internal/questions/questions.go:157`）。自由文本到结构化主题的映射由提问方在工具调用里完成，合并靠规范化主题键，总控本身不用模型。
-- 单活循环 `questions.Run`（`server/internal/questions/digest.go:361`，5 分钟 ticker，`server/main.go:338`）依次：`ReopenCrossChangeAnswers`（变更跨问题作答存量回滚，`server/internal/questions/change.go:82`）、`VoidSweep`（关联待办与事件全结且悬置 > 24h 作废为 `voided`、`choice=voided_resolved`，`server/internal/questions/digest.go:146`）、`BackfillSweep`（确定性收敛：能答的自动答 `choice=auto_lookup`，`answered_by=system`；否则把 `Context` 证据固定挂上，`server/internal/questions/digest.go:235`）、`BlockedSweep`、`RenewalSweep`。
-- 资产退役时同步把只涉已退役主机的待答问题置 `voided`（`choice=voided_retired`，`server/internal/assetretire/retire.go:483`），把未结待办按“资产已退役”关闭；停机保留应答问题（`server/internal/assetretire/park.go:240`）。
+- 单活循环 `questions.Run`（`server/internal/questions/digest.go:361`，5 分钟 ticker，`server/main.go:339`）依次：`ReopenCrossChangeAnswers`（变更跨问题作答存量回滚，`server/internal/questions/change.go:82`）、`VoidSweep`（关联待办与事件全结且悬置 > 24h 作废为 `voided`、`choice=voided_resolved`，`server/internal/questions/digest.go:146`）、`BackfillSweep`（确定性收敛：能答的自动答 `choice=auto_lookup`，`answered_by=system`；否则把 `Context` 证据固定挂上，`server/internal/questions/digest.go:235`）、`BlockedSweep`、`RenewalSweep`。
+- 资产退役时同步把只涉已退役主机的待答问题置 `voided`（`choice=voided_retired`，`server/internal/assetretire/retire.go:485`），把未结待办按“资产已退役”关闭；停机保留应答问题（`server/internal/assetretire/park.go:240`）。
 
 ### 4.4 管理员作答与重新评估
 
@@ -186,7 +186,7 @@ Runner 单活（`server/main.go:355`，`server/internal/standingrules/runner.go:
 
 ## 5. SSH 钥匙盘点与认领
 
-- 采集：agent 以 root 上报 `AuthorizedKeysFile` / `AuthorizedKeysCommand` 覆盖的授权钥匙，只报指纹（`SHA256:<43 位 base64>`，`server/internal/sshkeys/sshkeys.go:53`）、注释、账号与选项，不报公钥原文；快照通过 gRPC `ReportSSHKeys` 上报（`proto/agent.proto:15`、`proto/agent.proto:181`），由 `sshkeys.Service.IngestSnapshot` 物化（`server/internal/sshkeys/sshkeys.go:176`，在 `server/main.go:277` 注入 gRPC）。详见 [主机接入与 SSH 纳管](../02-collection/enrollment.md)。
+- 采集：agent 以 root 上报 `AuthorizedKeysFile` / `AuthorizedKeysCommand` 覆盖的授权钥匙，只报指纹（`SHA256:<43 位 base64>`，`server/internal/sshkeys/sshkeys.go:53`）、注释、账号与选项，不报公钥原文；快照通过 gRPC `ReportSSHKeys` 上报（`proto/agent.proto:15`、`proto/agent.proto:181`），由 `sshkeys.Service.IngestSnapshot` 物化（`server/internal/sshkeys/sshkeys.go:176`，在 `server/main.go:278` 注入 gRPC）。详见 [主机接入与 SSH 纳管](../02-collection/enrollment.md)。
 - 观测不是事实：`List`（`server/internal/sshkeys/sshkeys.go:823`）把钥匙观测与 `ssh_logins` 交叉比对，得到 `usageStatus`（`active` 在用 / `idle` 90 天无登录，`IdleWindow`，`server/internal/sshkeys/sshkeys.go:43`）与 `claimStatus`（`claimed` / `unclaimed`，`server/internal/sshkeys/sshkeys.go:793`）；在用的排前面（`compareKeyRows`，`server/internal/sshkeys/sshkeys.go:975`）。
 - 认领：仅管理员通过 `POST /api/ssh-keys/claim` 确认持有人、所在机器、用途（可标 `shared`、设有效期 0–3650 天），写回一条 `source=human` 的 `key` 事实并审计 `fact_created`（`server/internal/api/sshkeys.go:59`）；重复认领返回 409。公钥注释只作提示。
 - 新钥匙：`handleNewKey`（`server/internal/sshkeys/sshkeys.go:578`）查写入它的登录会话、照常告警（`xdr:new-ssh-key`），并可生成待批移除提议（`EnsureRemovalProposal`，`server/internal/sshkeys/sshkeys.go:738`；`POST /api/ssh-keys/{id}/propose-removal`，`server/internal/api/sshkeys.go:178`），**从不自动删除**。
@@ -260,7 +260,7 @@ P2 代码在 `server/internal/questions`（问题、确定性查找、合并、�
 
 **重新评估**：待办——问题自己的 `finding_ids` 里 `open` 待办解除阻塞、交回平台（`work_owner=ai`）、下次复查设为现在（`requeue`，`server/internal/questions/answer.go:331`）。事件——结案审计快照指纹本来就包含材料里的权威事实一节；作答写回的事实除按资产、登录身份、组被正常查到外，还会按“已答问题关联了这个事件”直接并进该事件的权威事实一节（`questions.FactsForIncident`，`server/internal/questions/questions.go:538`），快照必然变化，“同快照不再重审”自动失效，审计员按新事实重审。
 
-**到期提醒**：单活任务 `questions-renewal`（`server/main.go:338`）每小时扫一次作答写回的授权与权限事实（主题以 `authorization:` / `permission:` 开头），到期前 3 天（`RenewBefore`，`server/internal/questions/questions.go:52`）提一个 `authorization` / `fact` 问题进同一队列；同一到期周期只问一次，续期后到期时间后移才进入下一周期；管理员手工录入的事实不在此列（`RenewalSweep`，`server/internal/questions/digest.go:113`）。
+**到期提醒**：单活任务 `questions-renewal`（`server/main.go:339`）每小时扫一次作答写回的授权与权限事实（主题以 `authorization:` / `permission:` 开头），到期前 3 天（`RenewBefore`，`server/internal/questions/questions.go:52`）提一个 `authorization` / `fact` 问题进同一队列；同一到期周期只问一次，续期后到期时间后移才进入下一周期；管理员手工录入的事实不在此列（`RenewalSweep`，`server/internal/questions/digest.go:113`）。
 
 **已知取舍**：
 - `decision` 主题事实不带资产时会进入该组所有事件的审计材料，一次作答会让组内被拒过的事件全部重审一轮（与改事实的现有效果一致）。

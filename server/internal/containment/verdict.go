@@ -64,7 +64,7 @@ var ErrNotProposed = errors.New("这条处置不在待审批状态")
 type verdictOf struct {
 	Verdict    string `json:"verdict"`
 	Confidence int    `json:"confidence"`
-	// held 达到自动处置条件却只提出的原因，附在每条处置的理由后面
+	// held 含第三方未核实内容的说明，附在每条处置的理由后面；达到自动门槛的还写明为什么只提出
 	held string
 }
 
@@ -113,19 +113,23 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 	}
 	p := get(e.Verdicts)
 	auto := p.Auto && v.Verdict == "malicious" && v.Confidence >= p.AutoConfidence
-	if auto {
-		// 第三方连接器自报的内容伪造一条就能左右结论：只提出，由人批准，原因写进处置记录与通知。
-		// 标记之外再查一遍告警，研判之后才并进来的、没有标记的旧结论也要挡住
-		external, err := e.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.External()).Exist(ctx)
-		if err != nil {
-			return err
-		}
-		if external {
-			auto, v.held = false, "，结论含第三方连接器或 AV 扫描集成提交的未核实内容，不自动执行，须人工批准"
-		}
-	}
 	if !auto && (p.ProposeConfidence <= 0 || v.Confidence < p.ProposeConfidence) {
 		return nil
+	}
+	// 第三方连接器自报的内容伪造一条就能左右结论：只提出，由人批准，原因写进处置记录与通知。
+	// 标记之外再查一遍告警，研判之后才并进来的、没有标记的旧结论也要挡住
+	external, err := e.DB.Incident.Query().Where(incident.IDEQ(inc.ID), review.External()).Exist(ctx)
+	if err != nil {
+		return err
+	}
+	if external {
+		v.held = "，结论含第三方连接器或 AV 扫描集成提交的未核实内容"
+		if auto {
+			auto, v.held = false, v.held+"，不自动执行，须人工批准"
+			if p.ProposeConfidence <= 0 || v.Confidence < p.ProposeConfidence {
+				return nil
+			}
+		}
 	}
 	steps, err := e.verdictPlan(ctx, inc, v, auto)
 	if err != nil {
@@ -141,6 +145,9 @@ func (e *Engine) reactVerdict(ctx context.Context, inc *ent.Incident) error {
 		if _, err := e.propose(ctx, s.alert, s.action, s.last); err != nil {
 			return err
 		}
+	}
+	if v.Verdict == "malicious" {
+		return e.proposeBlocks(ctx, inc, fmt.Sprintf("事件「%s」研判为恶意（置信度 %d）%s", title(inc), v.Confidence, v.held))
 	}
 	return nil
 }
@@ -172,6 +179,8 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 		alert   *ent.Alert
 		last    time.Time
 		actions []action
+		// other 有不是「前面的设备看到公网来源」的证据；全是这种证据时，来源在设备上封，与主机本身无关
+		other bool
 	}
 	hosts := map[uuid.UUID]*hostPlan{}
 	var order []uuid.UUID
@@ -200,8 +209,10 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 			return nil, err
 		}
 		if ev == nil {
+			hp.other = true
 			continue
 		}
+		hp.other = hp.other || !fromDevice(hp.host, ev)
 		for _, a := range e.evidenceActions(ctx, hp.host, hp.tier, ev, because) {
 			if seen[a.key()] {
 				continue
@@ -218,6 +229,13 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 			// 认不出更小的处置对象：实验等级才自动隔离整机，生产只提出，核心不动
 			if hp.tier == TierCore {
 				continue
+			}
+			if !hp.other {
+				if guarded, err := e.hasExecutor(ctx, hp.host.ID); err != nil {
+					return nil, err
+				} else if guarded {
+					continue
+				}
 			}
 			a := action{asset: hp.host, kind: "isolate_host", role: "host", alert: hp.alert,
 				why: because + "，证据里认不出可单独处置的进程、容器或外部地址，隔离本机"}
@@ -267,10 +285,11 @@ func (e *Engine) evidenceActions(ctx context.Context, host *ent.Asset, tier stri
 		out = append(out, e.killProcess(host, ev, doc, "", because+"，结束涉事进程 "+doc.Process.Name))
 	}
 	peer := doc.Dst.IP
-	if ev.ClassUID == 3002 || external && doc.Metadata.AssetRole == "destination" || !external && doc.Connection.Direction == "inbound" {
+	if fromSource(host, ev, doc) {
 		peer = doc.Src.IP
 	}
-	if public(peer) {
+	// 主机前面的设备（WAF）看到的来源，主机上看到的是设备自己：在主机上封不住
+	if public(peer) && !fromDevice(host, ev) {
 		out = append(out, action{asset: host, kind: "block_network", target: peer, role: "host",
 			why: because + "，封锁涉事外部地址 " + peer})
 	}
@@ -290,11 +309,21 @@ func (e *Engine) exited(ctx context.Context, host *ent.Asset, ev *ent.Event, doc
 	return err == nil && gone
 }
 
-// public 公网地址才自动封：内网、回环、链路本地、组播都不是
+var (
+	globalV6 = netip.MustParsePrefix("2000::/3")
+	// 看着像公网、其实不会是真实对端的地址段。IPv4 的文档示例段不在内，执行器自己会拒
+	reserved = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4"),
+		netip.MustParsePrefix("2001::/23"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2002::/16"),
+	}
+)
+
+// public 公网地址才能封：内网、回环、链路本地、组播、保留段与 IPv6 过渡地址都不是
 func public(ip string) bool {
 	a, err := netip.ParseAddr(ip)
-	return err == nil && a.IsGlobalUnicast() && !a.IsPrivate() && !a.Is4In6() &&
-		!netip.MustParsePrefix("100.64.0.0/10").Contains(a)
+	return err == nil && a.IsGlobalUnicast() && !a.IsPrivate() && (a.Is4() || globalV6.Contains(a)) &&
+		!slices.ContainsFunc(reserved, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
 func lastOf(al *ent.Alert) time.Time {
@@ -315,6 +344,9 @@ func title(inc *ent.Incident) string {
 func (e *Engine) propose(ctx context.Context, al *ent.Alert, a action, last time.Time) (bool, error) {
 	if a.skip != "" {
 		return false, nil
+	}
+	if External(a.kind) {
+		return false, errors.New(a.kind + " 只能经 proposeBlock 提出")
 	}
 	key := a.key()
 	preds := []predicate.Containment{
@@ -370,8 +402,16 @@ func (e *Engine) expireProposals(ctx context.Context) error {
 
 // Approve 组管理员批准待审批处置：按快路径同一流程下发（目标校验、熔断、租约），租约从批准时算起
 func (e *Engine) Approve(ctx context.Context, c *ent.Containment, actor string) (*ent.Containment, error) {
+	return e.ApproveFrom(ctx, c, actor, "")
+}
+
+// ApproveFrom 同 Approve，remote 是批准人当前请求的来源地址（飞书卡片上批准的没有）：不能把自己封在外面
+func (e *Engine) ApproveFrom(ctx context.Context, c *ent.Containment, actor, remote string) (*ent.Containment, error) {
 	if c.State != entcontainment.StateProposed || c.ExpiresAt == nil || !c.ExpiresAt.After(e.now()) {
 		return nil, ErrNotProposed
+	}
+	if External(c.Kind) {
+		return e.approveBlock(ctx, c, actor, remote)
 	}
 	host, err := e.DB.Asset.Get(ctx, c.AssetID)
 	if err != nil {
@@ -387,19 +427,8 @@ func (e *Engine) Approve(ctx context.Context, c *ent.Containment, actor string) 
 	if err != nil {
 		return nil, err
 	}
-	end := func(state entcontainment.State, reason string) (*ent.Containment, error) {
-		n, err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
-			SetState(state).SetReason(reason).SetDecidedBy(actor).ClearExpiresAt().Save(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if n == 0 {
-			return nil, ErrNotProposed
-		}
-		return e.DB.Containment.Get(ctx, c.ID)
-	}
 	if skip != "" {
-		return end(entcontainment.StateSkipped, a.why+"；"+skip)
+		return e.closeProposal(ctx, c, entcontainment.StateSkipped, a.why+"；"+skip, actor)
 	}
 	var finished *ent.Containment
 	var pending *ent.Containment
@@ -410,7 +439,7 @@ func (e *Engine) Approve(ctx context.Context, c *ent.Containment, actor string) 
 			return err
 		}
 		if busy {
-			finished, err = end(entcontainment.StateDeclined, a.why+"；同一处置已在生效，不重复下发")
+			finished, err = e.closeProposal(ctx, c, entcontainment.StateDeclined, a.why+"；同一处置已在生效，不重复下发", actor)
 			return err
 		}
 		held, err := e.fuse(ctx, a)
@@ -418,7 +447,7 @@ func (e *Engine) Approve(ctx context.Context, c *ent.Containment, actor string) 
 			return err
 		}
 		if held != "" {
-			finished, err = end(entcontainment.StateHeld, a.why+"；"+held)
+			finished, err = e.closeProposal(ctx, c, entcontainment.StateHeld, a.why+"；"+held, actor)
 			return err
 		}
 		upd := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
@@ -457,6 +486,19 @@ func (e *Engine) Approve(ctx context.Context, c *ent.Containment, actor string) 
 		if err := e.decide(ctx, al, nil, ea, e.now()); err != nil {
 			return nil, err
 		}
+	}
+	return e.DB.Containment.Get(ctx, c.ID)
+}
+
+// closeProposal 待审批处置批准时没能执行：按 state 结束并记下批准人
+func (e *Engine) closeProposal(ctx context.Context, c *ent.Containment, state entcontainment.State, reason, actor string) (*ent.Containment, error) {
+	n, err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
+		SetState(state).SetReason(reason).SetDecidedBy(actor).ClearExpiresAt().Save(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, ErrNotProposed
 	}
 	return e.DB.Containment.Get(ctx, c.ID)
 }
@@ -687,6 +729,12 @@ func (e *Engine) formatProposalLine(ctx context.Context, c *ent.Containment) str
 			impact = fmt.Sprintf("阻断该主机，并按配置尝试边界网关（%s）", lease)
 		}
 		return fmt.Sprintf("· 封锁外部地址｜%s 封锁 %s｜%s｜截止 %s", hostname, c.Target, impact, until)
+	case KindBlockAddress:
+		label := hostname
+		if x, err := e.DB.Executor.Get(ctx, ptr(c.ExecutorID)); err == nil {
+			label = x.Label
+		}
+		return fmt.Sprintf("· 在 WAF 封锁｜%s 封锁 %s｜批准后封 %d 小时，到期自行解封｜截止 %s", label, c.Target, c.BlockHours, until)
 	default:
 		return fmt.Sprintf("· %s｜%s %s｜%s｜截止 %s", c.Kind, hostname, c.Target, c.Reason, until)
 	}

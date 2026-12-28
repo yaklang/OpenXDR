@@ -251,6 +251,34 @@ func (_c *ContainmentCreate) SetNillableReviews(v *int) *ContainmentCreate {
 	return _c
 }
 
+// SetExecutorID sets the "executor_id" field.
+func (_c *ContainmentCreate) SetExecutorID(v uuid.UUID) *ContainmentCreate {
+	_c.mutation.SetExecutorID(v)
+	return _c
+}
+
+// SetNillableExecutorID sets the "executor_id" field if the given value is not nil.
+func (_c *ContainmentCreate) SetNillableExecutorID(v *uuid.UUID) *ContainmentCreate {
+	if v != nil {
+		_c.SetExecutorID(*v)
+	}
+	return _c
+}
+
+// SetBlockHours sets the "block_hours" field.
+func (_c *ContainmentCreate) SetBlockHours(v int) *ContainmentCreate {
+	_c.mutation.SetBlockHours(v)
+	return _c
+}
+
+// SetNillableBlockHours sets the "block_hours" field if the given value is not nil.
+func (_c *ContainmentCreate) SetNillableBlockHours(v *int) *ContainmentCreate {
+	if v != nil {
+		_c.SetBlockHours(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *ContainmentCreate) SetID(v uuid.UUID) *ContainmentCreate {
 	_c.mutation.SetID(v)
@@ -312,6 +340,10 @@ func (_c *ContainmentCreate) defaults() {
 		v := containment.DefaultReviews
 		_c.mutation.SetReviews(v)
 	}
+	if _, ok := _c.mutation.BlockHours(); !ok {
+		v := containment.DefaultBlockHours
+		_c.mutation.SetBlockHours(v)
+	}
 	if _, ok := _c.mutation.ID(); !ok {
 		v := containment.DefaultID()
 		_c.mutation.SetID(v)
@@ -362,6 +394,9 @@ func (_c *ContainmentCreate) check() error {
 	}
 	if _, ok := _c.mutation.Reviews(); !ok {
 		return &ValidationError{Name: "reviews", err: errors.New(`ent: missing required field "Containment.reviews"`)}
+	}
+	if _, ok := _c.mutation.BlockHours(); !ok {
+		return &ValidationError{Name: "block_hours", err: errors.New(`ent: missing required field "Containment.block_hours"`)}
 	}
 	return nil
 }
@@ -481,6 +516,14 @@ func (_c *ContainmentCreate) createSpec() (*Containment, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Reviews(); ok {
 		_spec.SetField(containment.FieldReviews, field.TypeInt, value)
 		_node.Reviews = value
+	}
+	if value, ok := _c.mutation.ExecutorID(); ok {
+		_spec.SetField(containment.FieldExecutorID, field.TypeUUID, value)
+		_node.ExecutorID = &value
+	}
+	if value, ok := _c.mutation.BlockHours(); ok {
+		_spec.SetField(containment.FieldBlockHours, field.TypeInt, value)
+		_node.BlockHours = value
 	}
 	return _node, _spec
 }

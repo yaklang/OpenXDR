@@ -80,7 +80,7 @@ var commandKinds = map[string]bool{
 	"block_network": true, "unblock_network": true, "quarantine_file": true, "restore_file": true,
 	"disable_account": true, "enable_account": true, "isolate_container": true, "unisolate_container": true,
 	"block_execution": true, "unblock_execution": true, "uninstall_agent": true,
-	"disable_sso_account": true,
+	"disable_sso_account": true, "block_address": true, "unblock_address": true,
 }
 
 func normalizeCommandKind(k string) string {

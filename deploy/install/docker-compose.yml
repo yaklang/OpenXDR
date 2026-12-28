@@ -97,6 +97,8 @@ services:
       # 自主响应：确定性信号命中直接遏制，默认关闭；SCOPE=lab 只处置涉及实验等级主机的攻击，all 不限
       CONTAINMENT_ENABLED: ${CONTAINMENT_ENABLED:-}
       CONTAINMENT_SCOPE: ${CONTAINMENT_SCOPE:-}
+      # 在 WAF 等外部执行器上封锁单个公网地址：默认关闭，还需要 RESPONSE_ENABLED 与指令签名私钥；每次都要组管理员批准
+      EXECUTOR_RESPONSE_ENABLED: ${EXECUTOR_RESPONSE_ENABLED:-false}
       # 原始事件保留天数（默认 30）：留空在控制台「系统设置 → 运行参数」改，填了即锁定
       RETENTION_DAYS: ${RETENTION_DAYS:-}
       # 跨事件的计数与序列检测（开发中，默认关闭）：在 .env 写 TEMPORAL_RULES_PATH=/opt/openxdr/temporal-rules 开启，规则已随镜像带上

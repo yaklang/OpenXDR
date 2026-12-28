@@ -20,7 +20,7 @@ func (Containment) Fields() []ent.Field {
 		// 执行处置的资产与它所在的组（组可见性按它判断）
 		field.UUID("asset_id", uuid.UUID{}),
 		field.UUID("group_id", uuid.UUID{}).Optional().Nillable(),
-		// isolate_host / block_network；target 是封锁的地址
+		// isolate_host / block_network；target 是封锁的地址。block_address 在外部执行器（WAF）上封，必须由人批准
 		field.String("kind"),
 		field.String("target").Optional(),
 		// 结束进程用：target 是进程 GUID，这里是 PID（agent 两个都核对）
@@ -51,6 +51,9 @@ func (Containment) Fields() []ent.Field {
 		field.String("decided_by").Optional().Nillable(),
 		// 到期时 AI 复核后续期的次数（见 containment.review）
 		field.Int("reviews").Default(0),
+		// 仅 block_address：由哪个外部执行器执行、批准后封多少小时
+		field.UUID("executor_id", uuid.UUID{}).Optional().Nillable(),
+		field.Int("block_hours").Default(0),
 	}
 }
 

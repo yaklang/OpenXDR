@@ -16,6 +16,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 	"openxdr/server/ent"
+	"openxdr/server/ent/executor"
 	"openxdr/server/ent/group"
 	"openxdr/server/ent/integration"
 	"openxdr/server/ent/integrationgroup"
@@ -191,6 +192,14 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 			integrationapi.Error(w, 400, "invalid_argument", "事件、告警、流量与 AV 写入须恰好授权一个组")
 			return
 		}
+		if slices.Contains(body.Scopes, integrationapi.ScopeActions) && len(body.GroupIDs) != 1 {
+			integrationapi.Error(w, 400, "invalid_argument", "执行封锁任务须恰好授权一个组")
+			return
+		}
+		if integrationapi.ActionsConflict(body.Scopes) {
+			integrationapi.Error(w, 400, "invalid_argument", "actions:execute 不能与任何写入权限或 incidents:resolve 放在同一个集成，请分开建两个集成")
+			return
+		}
 		tx, err := db.Tx(r.Context())
 		if integrationFailure(w, err) {
 			return
@@ -237,6 +246,16 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 				}
 				if locked {
 					integrationapi.Error(w, 409, "conflict", "写入事件的集成终身绑定单个组，不能更改授权组，请新建集成")
+					return
+				}
+			}
+			if !slices.Equal(oldGroups, body.GroupIDs) || !slices.Contains(body.Scopes, integrationapi.ScopeActions) {
+				configured, err := tx.Executor.Query().Where(executor.IntegrationIDEQ(id)).Exist(r.Context())
+				if integrationFailure(w, err) {
+					return
+				}
+				if configured {
+					integrationapi.Error(w, 409, "conflict", "这个集成配了执行器，先删除执行器再更改授权组或去掉 actions:execute")
 					return
 				}
 			}

@@ -141,6 +141,16 @@ func CompletedAt(v time.Time) predicate.Command {
 	return predicate.Command(sql.FieldEQ(FieldCompletedAt, v))
 }
 
+// ExecutorID applies equality check predicate on the "executor_id" field. It's identical to ExecutorIDEQ.
+func ExecutorID(v uuid.UUID) predicate.Command {
+	return predicate.Command(sql.FieldEQ(FieldExecutorID, v))
+}
+
+// ClaimedAt applies equality check predicate on the "claimed_at" field. It's identical to ClaimedAtEQ.
+func ClaimedAt(v time.Time) predicate.Command {
+	return predicate.Command(sql.FieldEQ(FieldClaimedAt, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Command {
 	return predicate.Command(sql.FieldEQ(FieldCreatedAt, v))
@@ -1069,6 +1079,106 @@ func CompletedAtIsNil() predicate.Command {
 // CompletedAtNotNil applies the NotNil predicate on the "completed_at" field.
 func CompletedAtNotNil() predicate.Command {
 	return predicate.Command(sql.FieldNotNull(FieldCompletedAt))
+}
+
+// ExecutorIDEQ applies the EQ predicate on the "executor_id" field.
+func ExecutorIDEQ(v uuid.UUID) predicate.Command {
+	return predicate.Command(sql.FieldEQ(FieldExecutorID, v))
+}
+
+// ExecutorIDNEQ applies the NEQ predicate on the "executor_id" field.
+func ExecutorIDNEQ(v uuid.UUID) predicate.Command {
+	return predicate.Command(sql.FieldNEQ(FieldExecutorID, v))
+}
+
+// ExecutorIDIn applies the In predicate on the "executor_id" field.
+func ExecutorIDIn(vs ...uuid.UUID) predicate.Command {
+	return predicate.Command(sql.FieldIn(FieldExecutorID, vs...))
+}
+
+// ExecutorIDNotIn applies the NotIn predicate on the "executor_id" field.
+func ExecutorIDNotIn(vs ...uuid.UUID) predicate.Command {
+	return predicate.Command(sql.FieldNotIn(FieldExecutorID, vs...))
+}
+
+// ExecutorIDGT applies the GT predicate on the "executor_id" field.
+func ExecutorIDGT(v uuid.UUID) predicate.Command {
+	return predicate.Command(sql.FieldGT(FieldExecutorID, v))
+}
+
+// ExecutorIDGTE applies the GTE predicate on the "executor_id" field.
+func ExecutorIDGTE(v uuid.UUID) predicate.Command {
+	return predicate.Command(sql.FieldGTE(FieldExecutorID, v))
+}
+
+// ExecutorIDLT applies the LT predicate on the "executor_id" field.
+func ExecutorIDLT(v uuid.UUID) predicate.Command {
+	return predicate.Command(sql.FieldLT(FieldExecutorID, v))
+}
+
+// ExecutorIDLTE applies the LTE predicate on the "executor_id" field.
+func ExecutorIDLTE(v uuid.UUID) predicate.Command {
+	return predicate.Command(sql.FieldLTE(FieldExecutorID, v))
+}
+
+// ExecutorIDIsNil applies the IsNil predicate on the "executor_id" field.
+func ExecutorIDIsNil() predicate.Command {
+	return predicate.Command(sql.FieldIsNull(FieldExecutorID))
+}
+
+// ExecutorIDNotNil applies the NotNil predicate on the "executor_id" field.
+func ExecutorIDNotNil() predicate.Command {
+	return predicate.Command(sql.FieldNotNull(FieldExecutorID))
+}
+
+// ClaimedAtEQ applies the EQ predicate on the "claimed_at" field.
+func ClaimedAtEQ(v time.Time) predicate.Command {
+	return predicate.Command(sql.FieldEQ(FieldClaimedAt, v))
+}
+
+// ClaimedAtNEQ applies the NEQ predicate on the "claimed_at" field.
+func ClaimedAtNEQ(v time.Time) predicate.Command {
+	return predicate.Command(sql.FieldNEQ(FieldClaimedAt, v))
+}
+
+// ClaimedAtIn applies the In predicate on the "claimed_at" field.
+func ClaimedAtIn(vs ...time.Time) predicate.Command {
+	return predicate.Command(sql.FieldIn(FieldClaimedAt, vs...))
+}
+
+// ClaimedAtNotIn applies the NotIn predicate on the "claimed_at" field.
+func ClaimedAtNotIn(vs ...time.Time) predicate.Command {
+	return predicate.Command(sql.FieldNotIn(FieldClaimedAt, vs...))
+}
+
+// ClaimedAtGT applies the GT predicate on the "claimed_at" field.
+func ClaimedAtGT(v time.Time) predicate.Command {
+	return predicate.Command(sql.FieldGT(FieldClaimedAt, v))
+}
+
+// ClaimedAtGTE applies the GTE predicate on the "claimed_at" field.
+func ClaimedAtGTE(v time.Time) predicate.Command {
+	return predicate.Command(sql.FieldGTE(FieldClaimedAt, v))
+}
+
+// ClaimedAtLT applies the LT predicate on the "claimed_at" field.
+func ClaimedAtLT(v time.Time) predicate.Command {
+	return predicate.Command(sql.FieldLT(FieldClaimedAt, v))
+}
+
+// ClaimedAtLTE applies the LTE predicate on the "claimed_at" field.
+func ClaimedAtLTE(v time.Time) predicate.Command {
+	return predicate.Command(sql.FieldLTE(FieldClaimedAt, v))
+}
+
+// ClaimedAtIsNil applies the IsNil predicate on the "claimed_at" field.
+func ClaimedAtIsNil() predicate.Command {
+	return predicate.Command(sql.FieldIsNull(FieldClaimedAt))
+}
+
+// ClaimedAtNotNil applies the NotNil predicate on the "claimed_at" field.
+func ClaimedAtNotNil() predicate.Command {
+	return predicate.Command(sql.FieldNotNull(FieldClaimedAt))
 }
 
 // HasAsset applies the HasEdge predicate on the "asset" edge.

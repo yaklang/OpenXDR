@@ -76,7 +76,9 @@ func Retire(ctx context.Context, db *ent.Client, a *ent.Asset, actor, reason str
 	}
 	why := "主机已下线（" + actor + "：" + reason + "）"
 	open, err := tx.Containment.Query().Where(entcontainment.AssetIDEQ(a.ID),
-		entcontainment.StateIn(entcontainment.StateProposed, entcontainment.StatePending, entcontainment.StateActive)).All(ctx)
+		entcontainment.StateIn(entcontainment.StateProposed, entcontainment.StatePending, entcontainment.StateActive),
+		// 外部执行器上的封锁不在这台主机上：没批准的照样作废，其余留着，仍可提前解除或等到期
+		entcontainment.Or(entcontainment.ExecutorIDIsNil(), entcontainment.StateEQ(entcontainment.StateProposed))).All(ctx)
 	if err != nil {
 		return nil, err
 	}

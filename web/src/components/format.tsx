@@ -197,6 +197,8 @@ const COMMAND_KIND: Record<string, MsgKey> = {
   unblock_execution: 'unblockExecution',
   uninstall_agent: 'uninstallAgent',
   scan_file: 'scanFile',
+  block_address: 'blockAddress',
+  unblock_address: 'unblockAddress',
 }
 
 export const commandKind = (kind: string, t: (k: MsgKey) => string) => (COMMAND_KIND[kind] ? t(COMMAND_KIND[kind]) : kind)

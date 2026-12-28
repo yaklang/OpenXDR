@@ -14,6 +14,7 @@ import (
 	entasset "openxdr/server/ent/asset"
 	entcommand "openxdr/server/ent/command"
 	entcontainment "openxdr/server/ent/containment"
+	entexecutor "openxdr/server/ent/executor"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/containment"
@@ -23,8 +24,10 @@ import (
 // Containments 自主响应的决策记录、熔断状态、开关与人工解除。engine 为 nil 表示没开 RESPONSE_ENABLED（记录照样可查、可解除）
 func Containments(db *ent.Client, hub *response.Hub, engine *containment.Engine, config *containment.Store) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/containments", listContainments(db))
+	mux.HandleFunc("GET /api/containments", listContainments(db, engine))
 	mux.HandleFunc("GET /api/containments/status", containmentStatus(db, engine))
+	mux.HandleFunc("GET /api/containments/block-options", blockOptions(db, engine))
+	mux.HandleFunc("POST /api/containments/block", proposeBlock(db, engine))
 	mux.HandleFunc("PUT /api/containments/config", saveContainmentConfig(db, engine, config))
 	mux.HandleFunc("POST /api/containments/{id}/lift", liftContainment(db, hub, engine))
 	mux.HandleFunc("POST /api/containments/{id}/approve", decideContainment(db, engine, true))
@@ -56,10 +59,66 @@ type containmentRow struct {
 	LiftedBy       *string    `json:"liftedBy"`
 	DecidedBy      *string    `json:"decidedBy"`
 	Liftable       bool       `json:"liftable"`
+	// 以下仅在外部执行器（WAF）上的封锁有值
+	Executor     *containmentExecutor `json:"executor,omitempty"`
+	BlockHours   int                  `json:"blockHours,omitempty"`
+	AddressOwner string               `json:"addressOwner,omitempty"`
+}
+
+// containmentExecutor 封锁落在哪个执行器上；Unavailable 是不能批准的原因码（off / disabled / offline / removed）
+type containmentExecutor struct {
+	Label       string `json:"label"`
+	Enabled     bool   `json:"enabled"`
+	Online      bool   `json:"online"`
+	Unavailable string `json:"unavailable,omitempty"`
+}
+
+// externalFields 给外部执行器上的封锁补执行器状态；待审批的再带上平台登记过的地址归属，提醒批准人别封到自己人
+func externalFields(r *http.Request, db *ent.Client, engine *containment.Engine, rows []*ent.Containment, out []containmentRow) error {
+	var ids []uuid.UUID
+	proposed := false
+	for _, c := range rows {
+		if containment.External(c.Kind) {
+			ids = append(ids, ptrID(c.ExecutorID))
+			proposed = proposed || c.State == entcontainment.StateProposed
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	found, err := db.Executor.Query().Where(entexecutor.IDIn(ids...)).All(r.Context())
+	if err != nil {
+		return err
+	}
+	executors := map[uuid.UUID]*ent.Executor{}
+	for _, x := range found {
+		executors[x.ID] = x
+	}
+	var owners containment.AddressOwners
+	if proposed {
+		if owners, err = containment.LoadAddressOwners(r.Context(), db); err != nil {
+			return err
+		}
+	}
+	for i, c := range rows {
+		if !containment.External(c.Kind) {
+			continue
+		}
+		x := executors[ptrID(c.ExecutorID)]
+		out[i].BlockHours = c.BlockHours
+		out[i].Executor = &containmentExecutor{Unavailable: engine.ExecutorReady(x)}
+		if x != nil {
+			out[i].Executor.Label, out[i].Executor.Enabled, out[i].Executor.Online = x.Label, x.Enabled, containment.ExecutorOnline(x)
+		}
+		if c.State == entcontainment.StateProposed {
+			out[i].AddressOwner = owners.Of(c.GroupID, c.Target)
+		}
+	}
+	return nil
 }
 
 // listContainments 决策记录，按组可见；来源主机在别组时不给主机名
-func listContainments(db *ent.Client) http.HandlerFunc {
+func listContainments(db *ent.Client, engine *containment.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s, ok := requireScope(w, r, db, "viewer")
 		if !ok {
@@ -104,7 +163,7 @@ func listContainments(db *ent.Client) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		out, err := containmentRows(r, db, s, rows)
+		out, err := containmentRows(r, db, engine, s, rows)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -113,7 +172,7 @@ func listContainments(db *ent.Client) http.HandlerFunc {
 	}
 }
 
-func containmentRows(r *http.Request, db *ent.Client, s scope, rows []*ent.Containment) ([]containmentRow, error) {
+func containmentRows(r *http.Request, db *ent.Client, engine *containment.Engine, s scope, rows []*ent.Containment) ([]containmentRow, error) {
 	var assetIDs, commandIDs []uuid.UUID
 	for _, c := range rows {
 		assetIDs = append(assetIDs, c.AssetID)
@@ -164,7 +223,7 @@ func containmentRows(r *http.Request, db *ent.Client, s scope, rows []*ent.Conta
 		}
 		out[i] = row
 	}
-	return out, nil
+	return out, externalFields(r, db, engine, rows, out)
 }
 
 func ptrID(id *uuid.UUID) uuid.UUID {
@@ -250,7 +309,7 @@ func liftContainment(db *ent.Client, hub *response.Hub, engine *containment.Engi
 		}
 		audit.Log(r.Context(), db, r, "containment_lifted", c.ID.String(), c.Kind+" "+c.Target+" "+strings.TrimSpace(body.Reason))
 		s, _ := scopeOf(r.Context(), db, "viewer")
-		rows, err := containmentRows(r, db, s, []*ent.Containment{lifted})
+		rows, err := containmentRows(r, db, engine, s, []*ent.Containment{lifted})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -283,12 +342,14 @@ func decideContainment(db *ent.Client, engine *containment.Engine, approve bool)
 		var err error
 		action := "containment_approved"
 		if approve {
-			decided, err = engine.Approve(r.Context(), c, actor)
+			if decided, err = engine.ApproveFrom(r.Context(), c, actor, audit.RemoteAddr(r)); err == nil && !containment.Approved(decided) {
+				action, reason = "containment_approve_failed", "没有执行（"+string(decided.State)+"）："+decided.Reason
+			}
 		} else {
 			action = "containment_declined"
 			decided, err = engine.Decline(r.Context(), c, actor, reason)
 		}
-		if errors.Is(err, containment.ErrNotProposed) {
+		if errors.Is(err, containment.ErrNotProposed) || errors.Is(err, containment.ErrExecutorUnavailable) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
@@ -298,7 +359,7 @@ func decideContainment(db *ent.Client, engine *containment.Engine, approve bool)
 		}
 		audit.Log(r.Context(), db, r, action, c.ID.String(), c.Kind+" "+c.Target+" "+reason)
 		s, _ := scopeOf(r.Context(), db, "viewer")
-		rows, err := containmentRows(r, db, s, []*ent.Containment{decided})
+		rows, err := containmentRows(r, db, engine, s, []*ent.Containment{decided})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

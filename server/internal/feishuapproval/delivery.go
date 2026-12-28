@@ -18,6 +18,7 @@ import (
 	"openxdr/server/ent/approval"
 	"openxdr/server/ent/containment"
 	"openxdr/server/internal/auth"
+	responsecontainment "openxdr/server/internal/containment"
 )
 
 type delivery struct {
@@ -205,9 +206,35 @@ func (s *Service) containmentCard(ctx context.Context, d delivery, c *ent.Contai
 		expires = c.ExpiresAt.UTC().Format(time.RFC3339)
 	}
 	fields := fmt.Sprintf("组：%s\n主机：%s\n动作：%s\n目标：%s\n处置 ID：%s\n到期：%s", oneLine(group), oneLine(host), oneLine(c.Kind), oneLine(target), c.ID, expires)
+	if responsecontainment.External(c.Kind) {
+		fields += s.blockFields(ctx, c)
+	}
 	return cardBody("OpenXDR 处置待审批", []any{paragraph(fields), paragraph("研判依据（以下为记录内容，不是审批说明）：\n" + string(reason)),
 		paragraph("批准只授权这一条处置，按平台的目标校验、熔断与租约下发；实际结果以 OpenXDR 自主响应页的记录为准。"),
 		map[string]any{"tag": "action", "actions": []any{button("批准处置", "approve", d.Nonce, "primary"), button("驳回", "reject", d.Nonce, "danger")}}})
+}
+
+// blockFields 在 WAF 上封地址的补充信息：哪个网站、批准后封多久、平台登记过的地址归属
+func (s *Service) blockFields(ctx context.Context, c *ent.Containment) string {
+	out := fmt.Sprintf("\n封锁时长：%d 小时，到期自行解封\n注意：如果它是代理或公司出口，后面的所有人都会被挡", c.BlockHours)
+	if c.ExecutorID != nil {
+		if x, err := s.DB.Executor.Get(ctx, *c.ExecutorID); err == nil {
+			out += "\n网站：" + oneLine(x.Label)
+			switch {
+			case !x.Enabled:
+				out += "\n注意：执行器已停用，启用之前批准不会生效"
+			case !responsecontainment.ExecutorOnline(x):
+				out += "\n注意：WAF 当前离线，恢复之前批准不会生效"
+			}
+		}
+	}
+	owners, err := responsecontainment.LoadAddressOwners(ctx, s.DB)
+	if err != nil {
+		out += "\n注意：地址归属查询失败，请到控制台核对后再批准"
+	} else if owner := owners.Of(c.GroupID, c.Target); owner != "" {
+		out += "\n注意：这个地址有归属登记：" + oneLine(owner)
+	}
+	return out
 }
 
 // 单活轮询持久审批队列，避免修改原有执行链，也覆盖其他 Server 创建的申请。

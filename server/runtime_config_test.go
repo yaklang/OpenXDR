@@ -165,3 +165,10 @@ func TestTriageAndAgentChatShareRuntimeWithoutAskControllerCollision(t *testing.
 		})
 	}
 }
+
+func TestUnprotectedAllowEntries(t *testing.T) {
+	got := unprotected([]string{"203.0.113.10:8081", "xdr.example.com:8081", "203.0.113.10", "203.0.113.0/24", "[2001:db8::2]:8081"})
+	if !slices.Equal(got, []string{"xdr.example.com:8081", "203.0.113.0/24"}) {
+		t.Fatalf("认不出的条目不对：%v", got)
+	}
+}
