@@ -15,6 +15,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/asset"
+	"openxdr/server/internal/collectoridentity"
 	"openxdr/server/pb"
 )
 
@@ -24,7 +25,7 @@ import (
 // 注册、上报、认领指令流都会核对；"sensor:<hostname>" 是该主机上流量探针的身份，
 // 只能以这个主机名注册、上报抓包状态与会话。两种证书互不通用：探针证书进不了 agent 通道，
 // agent 证书进不了探针通道，失陷的网关拿探针证书下发不了指令、也冒充不了 agent。
-// 通用证书（gencerts 的 openxdr-collector、旧发证）不受限，按主机签发后即可消除。
+// mTLS 拒绝旧版通用证书，在线签发的证书还须与当前登记的指纹一致。
 
 const (
 	kindHost   = "host"
@@ -43,7 +44,7 @@ func certIdentity(ctx context.Context) (kind, host string) {
 	}
 	cn := tlsInfo.State.VerifiedChains[0][0].Subject.CommonName
 	for _, k := range []string{kindHost, kindSensor} {
-		if h, ok := strings.CutPrefix(cn, k+":"); ok {
+		if h, ok := strings.CutPrefix(cn, k+":"); ok && h != "" {
 			return k, h
 		}
 	}
@@ -65,6 +66,9 @@ func sensorHostname(ctx context.Context) (string, bool) {
 // checkService 证书用途与所调服务对得上：绑定证书只能进自己那条通道。
 func checkService(ctx context.Context, fullMethod string) error {
 	kind, _ := certIdentity(ctx)
+	if p, ok := peer.FromContext(ctx); ok && p.AuthInfo != nil && kind == "" {
+		return status.Error(codes.PermissionDenied, "必须使用 host: 或 sensor: 主机绑定证书")
+	}
 	switch {
 	case kind == kindSensor && strings.HasPrefix(fullMethod, "/"+pb.AgentService_ServiceDesc.ServiceName+"/"):
 		return status.Error(codes.PermissionDenied, "流量探针证书不能访问 agent 通道")
@@ -76,7 +80,22 @@ func checkService(ctx context.Context, fullMethod string) error {
 
 // Interceptors 在所有 RPC 之前核对证书用途，放在 handler 之外，新加的 RPC 不会漏检；
 // 同时开启 HTTP/2 PING 保活，穿过四层负载均衡空闲超时并及时收回失联对端的半开指令通道。
-func Interceptors() []grpc.ServerOption {
+func Interceptors(clients ...*ent.Client) []grpc.ServerOption {
+	check := func(ctx context.Context, method string) error {
+		if err := checkService(ctx, method); err != nil {
+			return err
+		}
+		kind, host := certIdentity(ctx)
+		if kind == "" || len(clients) == 0 || clients[0] == nil {
+			return nil
+		}
+		p, _ := peer.FromContext(ctx)
+		tlsInfo := p.AuthInfo.(credentials.TLSInfo)
+		if err := collectoridentity.Check(ctx, clients[0], kind, host, tlsInfo.State.VerifiedChains[0][0]); err != nil {
+			return status.Error(codes.PermissionDenied, err.Error())
+		}
+		return nil
+	}
 	return []grpc.ServerOption{
 		grpc.KeepaliveParams(keepalive.ServerParameters{
 			Time:    60 * time.Second,
@@ -87,18 +106,37 @@ func Interceptors() []grpc.ServerOption {
 			PermitWithoutStream: true,
 		}),
 		grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-			if err := checkService(ctx, info.FullMethod); err != nil {
+			if err := check(ctx, info.FullMethod); err != nil {
 				return nil, err
 			}
 			return handler(ctx, req)
 		}),
 		grpc.ChainStreamInterceptor(func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-			if err := checkService(ss.Context(), info.FullMethod); err != nil {
+			if err := check(ss.Context(), info.FullMethod); err != nil {
 				return err
 			}
-			return handler(srv, ss)
+			return handler(srv, &identityStream{ServerStream: ss, check: func() error { return check(ss.Context(), info.FullMethod) }})
 		}),
 	}
+}
+
+// 每次接收遥测与下发指令前重查，不能让重签前建立的长连接保留旧权限。
+type identityStream struct {
+	grpc.ServerStream
+	check func() error
+}
+
+func (s *identityStream) RecvMsg(m any) error {
+	if err := s.ServerStream.RecvMsg(m); err != nil {
+		return err
+	}
+	return s.check()
+}
+func (s *identityStream) SendMsg(m any) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	return s.ServerStream.SendMsg(m)
 }
 
 // verifyAgentID 校验声称的 agent_id 属于证书绑定的主机，并统一拒绝已下线资产。

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -49,11 +50,12 @@ func CustomRules(db *ent.Client, rules *sigma.Overlay, loader *customrule.Loader
 	})
 	mux.HandleFunc("DELETE /api/custom-rules/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		if err := db.CustomRule.DeleteOneID(id).Exec(r.Context()); err != nil {
+		if err := mutateRule(r, db, "custom_rule_deleted", id, "", func(ctx context.Context, client *ent.Client) error {
+			return client.CustomRule.DeleteOneID(id).Exec(ctx)
+		}); err != nil {
 			customRuleError(w, err)
 			return
 		}
-		audit.Log(r.Context(), db, r, "custom_rule_deleted", id, "")
 		reloadCustomRules(r, loader)
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -120,9 +122,14 @@ func saveCustomRule(db *ent.Client, rules *sigma.Overlay, loader *customrule.Loa
 			return
 		}
 		actor := auth.From(r.Context()).Username
-		var err error
+		tx, err := db.Tx(r.Context())
+		if err != nil {
+			http.Error(w, "开启规则事务失败", 500)
+			return
+		}
+		defer tx.Rollback()
 		if id == "" {
-			err = db.CustomRule.Create().SetID(rule.ID).SetContent(body.Content).SetEnabled(body.Enabled).
+			err = tx.CustomRule.Create().SetID(rule.ID).SetContent(body.Content).SetEnabled(body.Enabled).
 				SetCreatedBy(actor).SetUpdatedBy(actor).Exec(r.Context())
 			if ent.IsConstraintError(err) {
 				http.Error(w, "已有同 id 的自定义规则", http.StatusConflict)
@@ -133,14 +140,21 @@ func saveCustomRule(db *ent.Client, rules *sigma.Overlay, loader *customrule.Loa
 				http.Error(w, "不能修改规则 id，换 id 请新建", http.StatusBadRequest)
 				return
 			}
-			err = db.CustomRule.UpdateOneID(id).SetContent(body.Content).SetEnabled(body.Enabled).SetUpdatedBy(actor).Exec(r.Context())
+			err = tx.CustomRule.UpdateOneID(id).SetContent(body.Content).SetEnabled(body.Enabled).SetUpdatedBy(actor).Exec(r.Context())
 		}
 		if err != nil {
 			customRuleError(w, err)
 			return
 		}
 		detail, _ := json.Marshal(map[string]any{"title": rule.Title, "enabled": body.Enabled})
-		audit.Log(r.Context(), db, r, map[bool]string{true: "custom_rule_created", false: "custom_rule_updated"}[id == ""], rule.ID, string(detail))
+		if err := audit.Checked(r.Context(), tx.AuditLog.Create(), audit.Actor(r.Context()), audit.RemoteAddr(r), map[bool]string{true: "custom_rule_created", false: "custom_rule_updated"}[id == ""], rule.ID, string(detail)); err != nil {
+			http.Error(w, "规则变更审计失败，未提交", 500)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			http.Error(w, "规则变更提交失败", 500)
+			return
+		}
 		reloadCustomRules(r, loader)
 		writeJSON(w, map[string]string{"id": rule.ID})
 	}

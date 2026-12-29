@@ -121,6 +121,8 @@ type Engine struct {
 	// ExternalPerHour 只含第三方连接器告警的事件每小时最多自动研判多少次，0 不自动研判；nil 不限。
 	// 深度增强与对抗复核都挂在一次研判上，随之受限
 	ExternalPerHour func() int
+	// 只有 IP 情报告警的事件由确定性策略处理，不调用模型，也不伪造研判结论。
+	SkipIPIntelOnly bool
 	// Rules 用于把上下文里的规则 UUID 翻译成标题，模型看得懂才判得准
 	Rules interface{ TitleOf(id string) string }
 	// EndpointEvidence 受控端点只读模板补证回调（由 agentchat/commandgate 注入），nil 表示未启用
@@ -239,6 +241,15 @@ func (e *Engine) batch(ctx context.Context) error {
 //     两类都按上次研判时刻排（刚研判过的排后面），升级类在前，至少留 retriageSlots 个名额，新事件不满时补满；
 //   - 失败退避中的都不取；
 //   - 只含第三方连接器告警的事件不进上面几类，另占至多一个名额（externalTurn），灌多少都挤不掉第一方。
+func (e *Engine) eligibleForTriage() *ent.IncidentQuery {
+	q := e.DB.Incident.Query()
+	if e.SkipIPIntelOnly {
+		q.Where(incident.Or(incident.Not(incident.HasAlerts()),
+			incident.HasAlertsWith(alert.Not(alert.RuleIDHasPrefix("intel:ip:")))))
+	}
+	return q
+}
+
 func (e *Engine) queue(ctx context.Context, now time.Time) ([]*ent.Incident, error) {
 	if err := e.pauseExhaustedCapabilityWork(ctx, now); err != nil {
 		return nil, err
@@ -267,7 +278,7 @@ func orderByPriority(s *sql.Selector) {
 func (e *Engine) ownQueue(ctx context.Context, now time.Time) ([]*ent.Incident, error) {
 	own := incident.Not(review.ExternalOnly())
 	ready := incident.Or(incident.TriageRetryAtIsNil(), incident.TriageRetryAtLTE(now))
-	fresh, err := e.DB.Incident.Query().
+	fresh, err := e.eligibleForTriage().
 		Where(incident.StatusEQ("open"), ready, own).
 		Order(orderByPriority, ent.Asc(incident.FieldCreatedAt)).
 		Limit(batchSize).
@@ -275,7 +286,7 @@ func (e *Engine) ownQueue(ctx context.Context, now time.Time) ([]*ent.Incident, 
 	if err != nil {
 		return nil, err
 	}
-	urgent, err := e.DB.Incident.Query().
+	urgent, err := e.eligibleForTriage().
 		Where(review.Urgent(), ready, own).
 		Order(lastLooked).
 		Limit(batchSize).
@@ -283,7 +294,7 @@ func (e *Engine) ownQueue(ctx context.Context, now time.Time) ([]*ent.Incident, 
 	if err != nil {
 		return nil, err
 	}
-	due, err := e.DB.Incident.Query().
+	due, err := e.eligibleForTriage().
 		Where(review.Retriage(), incident.Not(review.Urgent()), ready, own,
 			incident.Or(incident.TriagedAtIsNil(), incident.TriagedAtLTE(now.Add(-get(e.Cooldown))))).
 		Order(lastLooked).
@@ -299,14 +310,14 @@ func (e *Engine) ownQueue(ctx context.Context, now time.Time) ([]*ent.Incident, 
 		return queued, nil
 	}
 	// 能力升级只使用空余名额，每批最多一条，不挤占新事件和新增证据。
-	upgrade, err := e.DB.Incident.Query().Where(capabilityDue(now, get(e.Cooldown)), own).
+	upgrade, err := e.eligibleForTriage().Where(capabilityDue(now, get(e.Cooldown)), own).
 		Order(lastLooked).Limit(1).All(ctx)
 	if err != nil {
 		return nil, err
 	}
 	queued = append(queued, upgrade...)
 	if len(queued) < batchSize {
-		followup, err := e.DB.Incident.Query().Where(ready, own, incidentwork.Due(now), incident.Not(capabilityPending())).Order(ent.Asc(incident.FieldWorkNextCheckAt)).Limit(1).All(ctx)
+		followup, err := e.eligibleForTriage().Where(ready, own, incidentwork.Due(now), incident.Not(capabilityPending())).Order(ent.Asc(incident.FieldWorkNextCheckAt)).Limit(1).All(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -344,7 +355,7 @@ AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.incident_id = %[1]s AND a.integra
 	}
 	ready := incident.Or(incident.TriageRetryAtIsNil(), incident.TriageRetryAtLTE(now))
 	cooled := incident.Or(incident.TriagedAtIsNil(), incident.TriagedAtLTE(now.Add(-get(e.Cooldown))))
-	return e.DB.Incident.Query().
+	return e.eligibleForTriage().
 		Where(review.ExternalOnly(), ready, incident.Or(
 			incident.StatusEQ("open"),
 			review.Urgent(),
@@ -391,6 +402,12 @@ func (e *Engine) backoff(ctx context.Context, inc *ent.Incident, now time.Time) 
 
 // triageOne 研判一个 incident 并落库。取上下文的时刻记为 triaged_at：研判期间并进来的证据晚于它，仍算待重研判
 func (e *Engine) triageOne(ctx context.Context, inc *ent.Incident) (runErr error) {
+	if e.SkipIPIntelOnly {
+		eligible, err := e.eligibleForTriage().Where(incident.IDEQ(inc.ID)).Exist(ctx)
+		if err != nil || !eligible {
+			return err
+		}
+	}
 	started := time.Now().UTC().Truncate(time.Microsecond)
 	useSolaris := e.Runtime != nil && e.Runtime.Configured(ctx, false)
 

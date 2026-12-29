@@ -201,6 +201,30 @@ func TestRetriageUrgentAndInFlight(t *testing.T) {
 }
 
 // 队列：新事件优先且占多数名额，重研判至少一个保底名额（升级类在前），新事件不满时重研判补满
+func TestIPIntelOnlySkipsModelButMixedIncidentIsQueued(t *testing.T) {
+	ctx, client := testdb.New(t)
+	f := &retriageFixture{t: t, ctx: ctx, client: client}
+	e := &Engine{DB: client, SkipIPIntelOnly: true}
+	now := time.Now()
+	ipOnly := client.Incident.Create().SetStatus("open").SetTitle("仅 IP 情报").SetGraph(json.RawMessage(`{}`)).
+		SetCreatedAt(now.Add(-time.Minute)).SaveX(ctx)
+	mixed := f.fresh("混合告警", now)
+	f.evidence(ipOnly, "intel:ip:198.51.100.7", 2, true)
+	f.evidence(mixed, "intel:ip:198.51.100.8", 4, true)
+	f.evidence(mixed, "other-rule", 3, false)
+	queued, err := e.queue(ctx, now)
+	if err != nil || !slices.Equal(ids(queued), []uuid.UUID{mixed.ID}) {
+		t.Fatalf("只有混合事件应进入研判队列：%v / %v", ids(queued), err)
+	}
+	// 模型未配置；纯情报事件即使绕过队列进入单条入口，也不能触达模型。
+	if err := e.triageOne(ctx, ipOnly); err != nil {
+		t.Fatal(err)
+	}
+	if client.TriageRun.Query().CountX(ctx) != 0 {
+		t.Fatal("跳过模型不能生成研判运行记录")
+	}
+}
+
 func TestRetriageQueueFairness(t *testing.T) {
 	ctx, client := testdb.New(t)
 	f := &retriageFixture{t: t, ctx: ctx, client: client}

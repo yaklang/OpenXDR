@@ -265,3 +265,5 @@ check the environment first and ask me which domain or IP the console should use
 | `agent/src/collector/linux.rs`、`agent/src/log.rs`、`agent/src/upgrade.rs` | eBPF memlock 抬升、Windows 日志滚动、自动升级与 `.prev` |
 | `deploy/ha/backup.py`、`deploy/ha/backup-recovery.md` | HA 节点外逻辑备份与隔离恢复验收 |
 | `docker-compose.yml` | 从源码构建的本地编排（含 `DYGK_SOURCE` 与 AI 环境变量默认值） |
+
+?????????? `client.crt` ? Agent ????????????????????????????????

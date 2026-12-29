@@ -3,6 +3,7 @@ package containment
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,6 +22,8 @@ import (
 
 // intelMinSeverity 情报命中要达到的级别才自动处置；低级别条目多是泛化的扫描源，误伤面大
 const intelMinSeverity = 4
+
+const intelIPPrefix = "intel:ip:"
 
 // RuleDatabaseShell rules/lnx_database_spawns_shell.yml：数据库服务进程拉起 shell（COPY FROM PROGRAM、UDF）。
 // 数据库正常运行不派生这些进程，确定性足够进快路径
@@ -53,11 +56,15 @@ func SignalRules() []string {
 // signalAlerts 快路径的信号：只认确定性的合成检测与高级别精确情报命中，不认 Sigma 规则与 AI 结论，
 // 也不认第三方连接器或 AV 扫描集成提交的事件触发的告警（它们的告警带 integration_id，只提出处置等人工批准）。
 // 模糊哈希（intel:fuzzy:）只是相似，不等于同一文件，命中只告警，不进快路径。
-func signalAlerts() predicate.Alert {
+func (e *Engine) signalAlerts() predicate.Alert {
+	intelSignal := alert.And(alert.RuleIDHasPrefix("intel:"), alert.SeverityGTE(intelMinSeverity), alert.Not(alert.RuleIDHasPrefix("intel:fuzzy:")))
+	if e.AutoBlockIntelIP {
+		intelSignal = alert.Or(intelSignal, alert.RuleIDHasPrefix(intelIPPrefix))
+	}
 	return alert.And(alert.IntegrationIDIsNil(), alert.Or(
 		alert.RuleIDIn(sigma.RuleLateralSpray, sigma.RuleBruteforceSuccess, RuleDatabaseShell,
 			RuleContainerEscape, RuleReleaseAgent, RuleShellStdio),
-		alert.And(alert.RuleIDHasPrefix("intel:"), alert.SeverityGTE(intelMinSeverity), alert.Not(alert.RuleIDHasPrefix("intel:fuzzy:"))),
+		intelSignal,
 	))
 }
 
@@ -218,6 +225,9 @@ func (e *Engine) planBruteforce(ctx context.Context, al *ent.Alert) (plan, error
 //   - 域名：只封锁；DNS 归属可能落在本机的解析服务上，不结束进程
 //   - 文件哈希：进程本身的哈希命中就结束进程；文件隔离（核心资产不隔离文件，隔离错了可能停掉关键服务）
 func (e *Engine) planIntel(ctx context.Context, al *ent.Alert) (plan, error) {
+	if e.AutoBlockIntelIP && strings.HasPrefix(al.RuleID, intelIPPrefix) {
+		return e.planLocalIntelIP(ctx, al)
+	}
 	kind, value, ok := strings.Cut(strings.TrimPrefix(al.RuleID, "intel:"), ":")
 	if !ok || value == "" {
 		return plan{}, nil
@@ -327,6 +337,48 @@ func (e *Engine) planAV(ctx context.Context, al *ent.Alert) (plan, error) {
 		a.skip = "核心资产不自动隔离文件，隔离错了可能停掉关键服务"
 	}
 	return plan{actions: []action{a}}, nil
+}
+
+// 只从仍有效的 IP 情报生成本机封禁，不从关联事件推导其他目标。
+func (e *Engine) planLocalIntelIP(ctx context.Context, al *ent.Alert) (plan, error) {
+	value := strings.TrimPrefix(al.RuleID, intelIPPrefix)
+	ip, err := netip.ParseAddr(value)
+	if err != nil || ip.Zone() != "" || al.AssetID == nil {
+		return plan{}, nil
+	}
+	valid, err := e.DB.Intel.Query().Where(entintel.KindEQ(entintel.KindIP), entintel.ValueEQ(ip.Unmap().String()),
+		entintel.CreatedAtLTE(al.Ts),
+		entintel.Or(entintel.ExpiresAtIsNil(), entintel.ExpiresAtGT(e.now()))).Exist(ctx)
+	if err != nil || !valid {
+		return plan{}, err
+	}
+	host, err := e.DB.Asset.Get(ctx, *al.AssetID)
+	if err != nil {
+		return plan{}, err
+	}
+	skip, err := e.localIntelIPScope(ctx, host)
+	if err != nil {
+		return plan{}, err
+	}
+	if get(e.Verdicts).Exempt[host.Hostname] {
+		skip = "主机在自动响应豁免名单内，不自动封锁"
+	}
+	return plan{actions: []action{{asset: host, kind: "block_network", target: ip.Unmap().String(), role: "host",
+		skip: skip, why: "命中有效 IP 情报，仅在告警主机封锁该地址", intelLocalBlock: true}}}, nil
+}
+
+func (e *Engine) localIntelIPScope(ctx context.Context, host *ent.Asset) (string, error) {
+	if !e.IntelIPIncludeProduction {
+		return e.scoped(ctx, host)
+	}
+	tier, _, err := e.tier(ctx, host)
+	if err != nil {
+		return "", err
+	}
+	if tier == TierLab || tier == TierProduction {
+		return "", nil
+	}
+	return "IP 情报自动封禁仅适用于实验和生产等级主机，核心资产不自动执行", nil
 }
 
 // planDatabaseShell 数据库拉起 shell：数据库主机就是被打的一方。结束这个 shell；PostgreSQL 的进程标题里有发起

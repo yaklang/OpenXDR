@@ -138,7 +138,8 @@ export function ContainmentPage() {
       <Space orientation="vertical" size={16} style={{ width: '100%' }}>
         {st?.unavailable && <Alert type="info" showIcon title={t('cmtUnavailable')} />}
         {st && !st.unavailable && !st.enabled && <Alert type="info" showIcon title={t(isAdmin && !st.enabledLocked ? 'cmtDisabledAdmin' : 'cmtDisabled')} />}
-        {st?.tripped && <Alert type="warning" showIcon title={t('cmtTripped', { n: st.executedLastHour, max: st.maxPerHour ?? 0 })} />}
+        {st?.tripped && <Alert type="warning" showIcon title={t('cmtTripped', { n: st.executedLastHour + (st.pendingLastHour ?? 0), max: st.maxPerHour ?? 0 })} />}
+        {st?.intelIPTripped && <Alert type="warning" showIcon title={t('cmtIntelIPTripped', { n: st.intelIPLastHour ?? 0, max: st.intelIPMaxPerHour ?? 0 })} />}
         {st && (
           <Card size="small">
             <Descriptions size="small" column={{ xs: 2, md: 3, xl: 6 }}>
@@ -155,7 +156,8 @@ export function ContainmentPage() {
               </Descriptions.Item>
               <Descriptions.Item label={t('cmtTTL')}>{st.ttlHours ? t('cmtHours', { n: st.ttlHours }) : '-'}</Descriptions.Item>
               <Descriptions.Item label={t('cmtActiveCount')}>{st.active}</Descriptions.Item>
-              <Descriptions.Item label={t('cmtLastHour')}>{st.maxPerHour ? `${st.executedLastHour} / ${st.maxPerHour}` : st.executedLastHour}</Descriptions.Item>
+              <Descriptions.Item label={t('cmtLastHour')}>{st.maxPerHour ? `${st.executedLastHour + (st.pendingLastHour ?? 0)} / ${st.maxPerHour}` : st.executedLastHour}</Descriptions.Item>
+              {st.intelIPMaxPerHour && <Descriptions.Item label={t('cmtIntelIPQuota')}>{st.intelIPLastHour ?? 0} / {st.intelIPMaxPerHour}</Descriptions.Item>}
               <Descriptions.Item label={t('cmtHeldLastHour')}>{st.heldLastHour}</Descriptions.Item>
             </Descriptions>
           </Card>

@@ -24,7 +24,7 @@ func readArtifact(t *testing.T, dir, name string) []byte {
 
 func TestIssuedIdentities(t *testing.T) {
 	dir := t.TempDir()
-	if err := run(dir, "collector.example.test", []string{"east", "west"}); err != nil {
+	if err := run(dir, "collector.example.test", []string{"east", "west", "sensor:north"}); err != nil {
 		t.Fatal(err)
 	}
 	ca, _, err := loadCA(dir)
@@ -38,7 +38,7 @@ func TestIssuedIdentities(t *testing.T) {
 		usage            x509.ExtKeyUsage
 	}{
 		{"server", "collector.example.test", x509.ExtKeyUsageServerAuth},
-		{"client", "openxdr-collector", x509.ExtKeyUsageClientAuth},
+		{"sensor-north", "sensor:north", x509.ExtKeyUsageClientAuth},
 		{"agent-east", "host:east", x509.ExtKeyUsageClientAuth},
 		{"agent-west", "host:west", x509.ExtKeyUsageClientAuth},
 	} {
@@ -102,7 +102,7 @@ func TestIssuedIdentities(t *testing.T) {
 			t.Fatalf("签名密钥类型 %T", k)
 		}
 		if runtime.GOOS != "windows" {
-			for _, file := range []string{"ca.key", "server.key", "client.key", "agent-east.key", "agent-west.key", "command-signing.key"} {
+			for _, file := range []string{"ca.key", "server.key", "agent-east.key", "agent-west.key", "command-signing.key"} {
 				st, err := os.Stat(filepath.Join(dir, file))
 				if err != nil {
 					t.Fatal(err)
@@ -136,5 +136,22 @@ func TestIncompleteCAFailsClosed(t *testing.T) {
 				t.Fatal("失败后仍出现服务端证书", err)
 			}
 		})
+	}
+}
+
+func TestCollectorName(t *testing.T) {
+	for _, tc := range []struct{ arg, file, cn string }{
+		{"prod-k8s05", "agent-prod-k8s05", "host:prod-k8s05"},
+		{"sensor:gw01", "sensor-gw01", "sensor:gw01"},
+	} {
+		file, cn, err := collectorName(tc.arg)
+		if err != nil || file != tc.file || cn != tc.cn {
+			t.Fatalf("签发主体不符：%q, %q, %v", file, cn, err)
+		}
+	}
+	for _, invalid := range []string{"sensor:", "../gw01", "sensor:../gw01"} {
+		if _, _, err := collectorName(invalid); err == nil {
+			t.Fatalf("应拒绝无效主机名：%q", invalid)
+		}
 	}
 }
