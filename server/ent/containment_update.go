@@ -479,6 +479,86 @@ func (_u *ContainmentUpdate) ClearAiAskedAt() *ContainmentUpdate {
 	return _u
 }
 
+// SetVerify sets the "verify" field.
+func (_u *ContainmentUpdate) SetVerify(v containment.Verify) *ContainmentUpdate {
+	_u.mutation.SetVerify(v)
+	return _u
+}
+
+// SetNillableVerify sets the "verify" field if the given value is not nil.
+func (_u *ContainmentUpdate) SetNillableVerify(v *containment.Verify) *ContainmentUpdate {
+	if v != nil {
+		_u.SetVerify(*v)
+	}
+	return _u
+}
+
+// ClearVerify clears the value of the "verify" field.
+func (_u *ContainmentUpdate) ClearVerify() *ContainmentUpdate {
+	_u.mutation.ClearVerify()
+	return _u
+}
+
+// SetVerifyNote sets the "verify_note" field.
+func (_u *ContainmentUpdate) SetVerifyNote(v string) *ContainmentUpdate {
+	_u.mutation.SetVerifyNote(v)
+	return _u
+}
+
+// SetNillableVerifyNote sets the "verify_note" field if the given value is not nil.
+func (_u *ContainmentUpdate) SetNillableVerifyNote(v *string) *ContainmentUpdate {
+	if v != nil {
+		_u.SetVerifyNote(*v)
+	}
+	return _u
+}
+
+// ClearVerifyNote clears the value of the "verify_note" field.
+func (_u *ContainmentUpdate) ClearVerifyNote() *ContainmentUpdate {
+	_u.mutation.ClearVerifyNote()
+	return _u
+}
+
+// SetVerifiedAt sets the "verified_at" field.
+func (_u *ContainmentUpdate) SetVerifiedAt(v time.Time) *ContainmentUpdate {
+	_u.mutation.SetVerifiedAt(v)
+	return _u
+}
+
+// SetNillableVerifiedAt sets the "verified_at" field if the given value is not nil.
+func (_u *ContainmentUpdate) SetNillableVerifiedAt(v *time.Time) *ContainmentUpdate {
+	if v != nil {
+		_u.SetVerifiedAt(*v)
+	}
+	return _u
+}
+
+// ClearVerifiedAt clears the value of the "verified_at" field.
+func (_u *ContainmentUpdate) ClearVerifiedAt() *ContainmentUpdate {
+	_u.mutation.ClearVerifiedAt()
+	return _u
+}
+
+// SetVerifyNotice sets the "verify_notice" field.
+func (_u *ContainmentUpdate) SetVerifyNotice(v string) *ContainmentUpdate {
+	_u.mutation.SetVerifyNotice(v)
+	return _u
+}
+
+// SetNillableVerifyNotice sets the "verify_notice" field if the given value is not nil.
+func (_u *ContainmentUpdate) SetNillableVerifyNotice(v *string) *ContainmentUpdate {
+	if v != nil {
+		_u.SetVerifyNotice(*v)
+	}
+	return _u
+}
+
+// ClearVerifyNotice clears the value of the "verify_notice" field.
+func (_u *ContainmentUpdate) ClearVerifyNotice() *ContainmentUpdate {
+	_u.mutation.ClearVerifyNotice()
+	return _u
+}
+
 // Mutation returns the ContainmentMutation object of the builder.
 func (_u *ContainmentUpdate) Mutation() *ContainmentMutation {
 	return _u.mutation
@@ -521,6 +601,11 @@ func (_u *ContainmentUpdate) check() error {
 	if v, ok := _u.mutation.State(); ok {
 		if err := containment.StateValidator(v); err != nil {
 			return &ValidationError{Name: "state", err: fmt.Errorf(`ent: validator failed for field "Containment.state": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.Verify(); ok {
+		if err := containment.VerifyValidator(v); err != nil {
+			return &ValidationError{Name: "verify", err: fmt.Errorf(`ent: validator failed for field "Containment.verify": %w`, err)}
 		}
 	}
 	return nil
@@ -660,6 +745,30 @@ func (_u *ContainmentUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	}
 	if _u.mutation.AiAskedAtCleared() {
 		_spec.ClearField(containment.FieldAiAskedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.Verify(); ok {
+		_spec.SetField(containment.FieldVerify, field.TypeEnum, value)
+	}
+	if _u.mutation.VerifyCleared() {
+		_spec.ClearField(containment.FieldVerify, field.TypeEnum)
+	}
+	if value, ok := _u.mutation.VerifyNote(); ok {
+		_spec.SetField(containment.FieldVerifyNote, field.TypeString, value)
+	}
+	if _u.mutation.VerifyNoteCleared() {
+		_spec.ClearField(containment.FieldVerifyNote, field.TypeString)
+	}
+	if value, ok := _u.mutation.VerifiedAt(); ok {
+		_spec.SetField(containment.FieldVerifiedAt, field.TypeTime, value)
+	}
+	if _u.mutation.VerifiedAtCleared() {
+		_spec.ClearField(containment.FieldVerifiedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.VerifyNotice(); ok {
+		_spec.SetField(containment.FieldVerifyNotice, field.TypeString, value)
+	}
+	if _u.mutation.VerifyNoticeCleared() {
+		_spec.ClearField(containment.FieldVerifyNotice, field.TypeString)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -1131,6 +1240,86 @@ func (_u *ContainmentUpdateOne) ClearAiAskedAt() *ContainmentUpdateOne {
 	return _u
 }
 
+// SetVerify sets the "verify" field.
+func (_u *ContainmentUpdateOne) SetVerify(v containment.Verify) *ContainmentUpdateOne {
+	_u.mutation.SetVerify(v)
+	return _u
+}
+
+// SetNillableVerify sets the "verify" field if the given value is not nil.
+func (_u *ContainmentUpdateOne) SetNillableVerify(v *containment.Verify) *ContainmentUpdateOne {
+	if v != nil {
+		_u.SetVerify(*v)
+	}
+	return _u
+}
+
+// ClearVerify clears the value of the "verify" field.
+func (_u *ContainmentUpdateOne) ClearVerify() *ContainmentUpdateOne {
+	_u.mutation.ClearVerify()
+	return _u
+}
+
+// SetVerifyNote sets the "verify_note" field.
+func (_u *ContainmentUpdateOne) SetVerifyNote(v string) *ContainmentUpdateOne {
+	_u.mutation.SetVerifyNote(v)
+	return _u
+}
+
+// SetNillableVerifyNote sets the "verify_note" field if the given value is not nil.
+func (_u *ContainmentUpdateOne) SetNillableVerifyNote(v *string) *ContainmentUpdateOne {
+	if v != nil {
+		_u.SetVerifyNote(*v)
+	}
+	return _u
+}
+
+// ClearVerifyNote clears the value of the "verify_note" field.
+func (_u *ContainmentUpdateOne) ClearVerifyNote() *ContainmentUpdateOne {
+	_u.mutation.ClearVerifyNote()
+	return _u
+}
+
+// SetVerifiedAt sets the "verified_at" field.
+func (_u *ContainmentUpdateOne) SetVerifiedAt(v time.Time) *ContainmentUpdateOne {
+	_u.mutation.SetVerifiedAt(v)
+	return _u
+}
+
+// SetNillableVerifiedAt sets the "verified_at" field if the given value is not nil.
+func (_u *ContainmentUpdateOne) SetNillableVerifiedAt(v *time.Time) *ContainmentUpdateOne {
+	if v != nil {
+		_u.SetVerifiedAt(*v)
+	}
+	return _u
+}
+
+// ClearVerifiedAt clears the value of the "verified_at" field.
+func (_u *ContainmentUpdateOne) ClearVerifiedAt() *ContainmentUpdateOne {
+	_u.mutation.ClearVerifiedAt()
+	return _u
+}
+
+// SetVerifyNotice sets the "verify_notice" field.
+func (_u *ContainmentUpdateOne) SetVerifyNotice(v string) *ContainmentUpdateOne {
+	_u.mutation.SetVerifyNotice(v)
+	return _u
+}
+
+// SetNillableVerifyNotice sets the "verify_notice" field if the given value is not nil.
+func (_u *ContainmentUpdateOne) SetNillableVerifyNotice(v *string) *ContainmentUpdateOne {
+	if v != nil {
+		_u.SetVerifyNotice(*v)
+	}
+	return _u
+}
+
+// ClearVerifyNotice clears the value of the "verify_notice" field.
+func (_u *ContainmentUpdateOne) ClearVerifyNotice() *ContainmentUpdateOne {
+	_u.mutation.ClearVerifyNotice()
+	return _u
+}
+
 // Mutation returns the ContainmentMutation object of the builder.
 func (_u *ContainmentUpdateOne) Mutation() *ContainmentMutation {
 	return _u.mutation
@@ -1186,6 +1375,11 @@ func (_u *ContainmentUpdateOne) check() error {
 	if v, ok := _u.mutation.State(); ok {
 		if err := containment.StateValidator(v); err != nil {
 			return &ValidationError{Name: "state", err: fmt.Errorf(`ent: validator failed for field "Containment.state": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.Verify(); ok {
+		if err := containment.VerifyValidator(v); err != nil {
+			return &ValidationError{Name: "verify", err: fmt.Errorf(`ent: validator failed for field "Containment.verify": %w`, err)}
 		}
 	}
 	return nil
@@ -1342,6 +1536,30 @@ func (_u *ContainmentUpdateOne) sqlSave(ctx context.Context) (_node *Containment
 	}
 	if _u.mutation.AiAskedAtCleared() {
 		_spec.ClearField(containment.FieldAiAskedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.Verify(); ok {
+		_spec.SetField(containment.FieldVerify, field.TypeEnum, value)
+	}
+	if _u.mutation.VerifyCleared() {
+		_spec.ClearField(containment.FieldVerify, field.TypeEnum)
+	}
+	if value, ok := _u.mutation.VerifyNote(); ok {
+		_spec.SetField(containment.FieldVerifyNote, field.TypeString, value)
+	}
+	if _u.mutation.VerifyNoteCleared() {
+		_spec.ClearField(containment.FieldVerifyNote, field.TypeString)
+	}
+	if value, ok := _u.mutation.VerifiedAt(); ok {
+		_spec.SetField(containment.FieldVerifiedAt, field.TypeTime, value)
+	}
+	if _u.mutation.VerifiedAtCleared() {
+		_spec.ClearField(containment.FieldVerifiedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.VerifyNotice(); ok {
+		_spec.SetField(containment.FieldVerifyNotice, field.TypeString, value)
+	}
+	if _u.mutation.VerifyNoticeCleared() {
+		_spec.ClearField(containment.FieldVerifyNotice, field.TypeString)
 	}
 	_node = &Containment{config: _u.config}
 	_spec.Assign = _node.assignValues

@@ -1,0 +1,54 @@
+package traffic
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+
+	"openxdr/server/ent"
+	"openxdr/server/ent/trafficsource"
+	"openxdr/server/internal/containment"
+)
+
+// Contacts 一个外部地址在这段时间里与本组的连接，供核对网关封锁有没有生效。最多看最近 50 条
+func (i *Investigator) Contacts(ctx context.Context, group uuid.UUID, target string, from, to time.Time) (containment.Contacts, string, error) {
+	if !i.Enabled() {
+		return containment.Contacts{}, "disabled", nil
+	}
+	src, err := i.DB.TrafficSource.Query().Where(trafficsource.GroupIDEQ(group), trafficsource.Enabled(true)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return containment.Contacts{}, "no_source", nil
+	}
+	if err != nil {
+		return containment.Contacts{}, "", err
+	}
+	answer, reason := i.Lookup(ctx, src, Query{Window: Window{Address: target, From: from.UTC(), To: to.UTC()}, Filters: Filters{View: "sessions"}, Limit: 50})
+	if reason != "" {
+		return containment.Contacts{}, reason, nil
+	}
+	out := containment.Contacts{Partial: answer.Truncated}
+	for _, item := range answer.Items {
+		out.Items = append(out.Items, contact(item.(map[string]any), target))
+	}
+	return out, "", nil
+}
+
+// contact 从一条会话里取出我们这一端，以及它有没有应答
+func contact(s map[string]any, target string) containment.Contact {
+	ours, sent, back := s["destination"].(map[string]any), "ToDestination", "ToSource"
+	if src := s["source"].(map[string]any); address(src["ip"].(string)) != address(target) {
+		ours, sent, back = src, back, sent
+	}
+	c := containment.Contact{Host: ours["ip"].(string), Start: s["start"].(time.Time)}
+	c.Port, _ = ours["port"].(int64)
+	for _, unit := range []string{"packets", "bytes"} {
+		in, ok := s[unit+sent].(int64)
+		out, ok2 := s[unit+back].(int64)
+		if ok && ok2 {
+			c.Counted, c.Sent, c.Answered = true, in > 0, in > 0 && out > 0
+			break
+		}
+	}
+	return c
+}

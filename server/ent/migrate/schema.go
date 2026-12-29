@@ -734,6 +734,10 @@ var (
 		{Name: "block_hours", Type: field.TypeInt, Default: 0},
 		{Name: "ai_asks", Type: field.TypeInt, Default: 0},
 		{Name: "ai_asked_at", Type: field.TypeTime, Nullable: true},
+		{Name: "verify", Type: field.TypeEnum, Nullable: true, Enums: []string{"blocked", "quiet", "answered", "elsewhere", "unknown"}},
+		{Name: "verify_note", Type: field.TypeString, Nullable: true},
+		{Name: "verified_at", Type: field.TypeTime, Nullable: true},
+		{Name: "verify_notice", Type: field.TypeString, Nullable: true},
 	}
 	// ContainmentsTable holds the schema information for the "containments" table.
 	ContainmentsTable = &schema.Table{

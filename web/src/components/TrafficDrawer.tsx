@@ -2,28 +2,13 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Drawer, Empty, Flex, Input, Result, Space, Table, Tabs, Tag, Typography } from 'antd'
 import { useState } from 'react'
 import { fetchAlertTraffic, type AlertRow, type TrafficAnswer, type TrafficEndpoint, type TrafficQuery, type TrafficRecord, type TrafficSession } from '../api'
-import { useI18n, type MsgKey } from '../i18n'
+import { useI18n } from '../i18n'
 import { Refreshed } from './Ago'
 import { LoadError } from './LoadError'
 import { useWideTable } from './Page'
 import { fmtTime } from './format'
 import { fmtBytes } from './HostResources'
-
-// retry：过一会儿或收窄后可能就查得到；其余是这条告警本身或配置决定的，重试没用
-const REASONS: Record<string, { key: MsgKey; retry?: boolean }> = {
-  disabled: { key: 'trafficReason_disabled' },
-  no_source: { key: 'trafficReason_no_source' },
-  multi_group: { key: 'trafficReason_multi_group' },
-  no_asset: { key: 'trafficReason_no_asset' },
-  no_address: { key: 'trafficReason_no_address' },
-  asset_moved: { key: 'trafficReason_asset_moved' },
-  not_connector: { key: 'trafficReason_not_connector' },
-  busy: { key: 'trafficReason_busy', retry: true },
-  circuit_open: { key: 'trafficReason_circuit_open', retry: true },
-  timeout: { key: 'trafficReason_timeout', retry: true },
-  source_error: { key: 'trafficReason_source_error', retry: true },
-  invalid_answer: { key: 'trafficReason_invalid_answer', retry: true },
-}
+import { REASONS } from './trafficReasons'
 
 // 合同（traffic-query-v1）里各协议的字段，按阅读顺序
 const FIELDS = [

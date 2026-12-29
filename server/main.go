@@ -244,7 +244,7 @@ func main() {
 	}
 	notifySettings, webhook := startNotify(ctx, db, client, rules, func() bool { return triageEngine.Enabled(ctx) }, conf, params, aiAlerts)
 	startMaintenance(ctx, db, client, hub, webhook.Send, params)
-	containmentEngine, containmentConfig := startContainment(ctx, db, client, hub, allowlist, llmFor("containment"), aiRT, ipDB, webhook.Send, params)
+	containmentEngine, containmentConfig := startContainment(ctx, db, client, hub, allowlist, llmFor("containment"), aiRT, ipDB, webhook.Send, params, trafficLookup.Contacts)
 	// 自身监控：平台节点的 agent 掉线；配了 SELFWATCH_PATRONI_URL（HA 部署）再盯 Patroni 动态配置
 	go cluster.RunLeader(ctx, db, "selfwatch", (&selfwatch.Watch{
 		DB: client, PatroniURL: os.Getenv("SELFWATCH_PATRONI_URL"), Interval: time.Minute,
@@ -475,7 +475,7 @@ func main() {
 
 // leaderLeases 本文件里 cluster.RunLeader 的调用数（含按配置才启动的）：拿到租约的节点每个任务长期占一条连接。
 // 增删单活任务时同步改，TestLeaderLeasesMatchMain 核对
-const leaderLeases = 36
+const leaderLeases = 37
 
 // openStore 连接数据库，在 schema 锁里建表并完成各模块的库结构迁移。
 func openStore(ctx context.Context, dsn string) (*sql.DB, *ent.Client) {
@@ -1001,7 +1001,7 @@ func startCustomRules(ctx context.Context, client *ent.Client, base sigma.Catalo
 // startContainment 自主响应：确定性信号命中后按角色与处置等级直接遏制。开关与范围在控制台改，
 // CONTAINMENT_ENABLED / CONTAINMENT_SCOPE 设了就是锁定值；仍受 RESPONSE_ENABLED 约束
 func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *response.Hub, allowlist []string, llm *triage.LLM, aiRT *airuntime.Runtime, ipDB *ipdb.DB,
-	notify func(ctx context.Context, title, text, path string) error, params *runparam.Store) (*containment.Engine, *containment.Store) {
+	notify func(ctx context.Context, title, text, path string) error, params *runparam.Store, contacts containment.ContactLookup) (*containment.Engine, *containment.Store) {
 	store := &containment.Store{DB: client, EnvOn: os.Getenv("CONTAINMENT_ENABLED"), EnvScope: os.Getenv("CONTAINMENT_SCOPE")}
 	if err := store.Validate(); err != nil {
 		slog.Error("自主响应配置错误", "err", err)
@@ -1042,7 +1042,8 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 				Exempt:            hostSet(params.Get("AUTO_RESPONSE_EXEMPT")),
 			}
 		},
-		Notify: notify,
+		Notify:   notify,
+		Contacts: contacts,
 		// SSO 账号停用：配了 Authentik 处置令牌才有；AUTHENTIK_PROTECTED 里的账号与超级管理员、服务账号永远不停用
 		SSO: authentikAccounts(),
 		// 边界网关：公网地址的封锁在这些主机上一并执行（逗号分隔的主机名，不配就不启用）
@@ -1059,6 +1060,7 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 	}
 	go cluster.RunLeader(ctx, db, "containment", engine.Run)
 	go cluster.RunLeader(ctx, db, "waf-block-review", engine.RunBlockReviews)
+	go cluster.RunLeader(ctx, db, "gateway-block-verify", engine.RunVerify)
 	return engine, store
 }
 

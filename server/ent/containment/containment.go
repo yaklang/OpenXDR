@@ -65,6 +65,14 @@ const (
 	FieldAiAsks = "ai_asks"
 	// FieldAiAskedAt holds the string denoting the ai_asked_at field in the database.
 	FieldAiAskedAt = "ai_asked_at"
+	// FieldVerify holds the string denoting the verify field in the database.
+	FieldVerify = "verify"
+	// FieldVerifyNote holds the string denoting the verify_note field in the database.
+	FieldVerifyNote = "verify_note"
+	// FieldVerifiedAt holds the string denoting the verified_at field in the database.
+	FieldVerifiedAt = "verified_at"
+	// FieldVerifyNotice holds the string denoting the verify_notice field in the database.
+	FieldVerifyNotice = "verify_notice"
 	// Table holds the table name of the containment in the database.
 	Table = "containments"
 )
@@ -97,6 +105,10 @@ var Columns = []string{
 	FieldBlockHours,
 	FieldAiAsks,
 	FieldAiAskedAt,
+	FieldVerify,
+	FieldVerifyNote,
+	FieldVerifiedAt,
+	FieldVerifyNotice,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -177,6 +189,32 @@ func StateValidator(s State) error {
 		return nil
 	default:
 		return fmt.Errorf("containment: invalid enum value for state field: %q", s)
+	}
+}
+
+// Verify defines the type for the "verify" enum field.
+type Verify string
+
+// Verify values.
+const (
+	VerifyBlocked   Verify = "blocked"
+	VerifyQuiet     Verify = "quiet"
+	VerifyAnswered  Verify = "answered"
+	VerifyElsewhere Verify = "elsewhere"
+	VerifyUnknown   Verify = "unknown"
+)
+
+func (v Verify) String() string {
+	return string(v)
+}
+
+// VerifyValidator is a validator for the "verify" field enum values. It is called by the builders before save.
+func VerifyValidator(v Verify) error {
+	switch v {
+	case VerifyBlocked, VerifyQuiet, VerifyAnswered, VerifyElsewhere, VerifyUnknown:
+		return nil
+	default:
+		return fmt.Errorf("containment: invalid enum value for verify field: %q", v)
 	}
 }
 
@@ -311,4 +349,24 @@ func ByAiAsks(opts ...sql.OrderTermOption) OrderOption {
 // ByAiAskedAt orders the results by the ai_asked_at field.
 func ByAiAskedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAiAskedAt, opts...).ToFunc()
+}
+
+// ByVerify orders the results by the verify field.
+func ByVerify(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldVerify, opts...).ToFunc()
+}
+
+// ByVerifyNote orders the results by the verify_note field.
+func ByVerifyNote(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldVerifyNote, opts...).ToFunc()
+}
+
+// ByVerifiedAt orders the results by the verified_at field.
+func ByVerifiedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldVerifiedAt, opts...).ToFunc()
+}
+
+// ByVerifyNotice orders the results by the verify_notice field.
+func ByVerifyNotice(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldVerifyNotice, opts...).ToFunc()
 }

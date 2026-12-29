@@ -58,6 +58,14 @@ func (Containment) Fields() []ent.Field {
 		// 仅 AI 审批的封锁：问过模型几次、最近一次什么时候问的。问之前就记下，出错和换节点都不会漏记
 		field.Int("ai_asks").Default(0),
 		field.Time("ai_asked_at").Optional().Nillable(),
+		// 仅网关上定时的封锁：生效一段时间后回查流量，看它是不是真的挡住了（见 containment/verify.go）。
+		// blocked 还在来但没人应答 / quiet 没再出现 / answered 经网关仍有应答 / elsewhere 不经网关仍有应答 / unknown 查不到。
+		// verify_note 是仍有应答的地址，或查不到的原因码；verified_at 是最近一次查的时间
+		field.Enum("verify").Values("blocked", "quiet", "answered", "elsewhere", "unknown").Optional().Nillable(),
+		field.String("verify_note").Optional(),
+		field.Time("verified_at").Optional().Nillable(),
+		// 没挡住的通知还没发出去：ai_stopped 当时停掉了 AI 审批 / answered 没有停；发出去就清空
+		field.String("verify_notice").Optional(),
 	}
 }
 
