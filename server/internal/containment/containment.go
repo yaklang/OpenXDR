@@ -86,7 +86,8 @@ type Engine struct {
 	// 误报自动解除失败后的退避时刻：处置 ID → 下次可重试时刻，只在单活循环里读写
 	clearedBackoff map[uuid.UUID]time.Time
 	// fuseMu 进程内串行化熔断计数与状态预占，配合 SQL 咨询锁防止并发审批或快慢路径突破熔断上限
-	fuseMu sync.Mutex
+	fuseMu         sync.Mutex
+	PlatformOrigin func(context.Context) string
 }
 
 // withFuseLock 串行化熔断计数检查与 pending 状态预占：进程内用互斥锁，配置了数据库句柄时叠加集群咨询锁。

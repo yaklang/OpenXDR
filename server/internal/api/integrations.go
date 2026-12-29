@@ -169,35 +169,8 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		if !integrationDecode(w, r, &body) {
 			return
 		}
-		for _, status := range body.AllowedResolutions {
-			if !slices.Contains([]string{"open", "closed", "authorized", "false_positive"}, status) {
-				integrationapi.Error(w, 400, "invalid_argument", "回写状态无效")
-				return
-			}
-		}
-		if len(body.AllowedResolutions) > 4 || body.ResolutionEnabled && (!slices.Contains(body.Scopes, "incidents:resolve") || len(body.AllowedResolutions) == 0) {
-			integrationapi.Error(w, 400, "invalid_argument", "启用回写必须授权 scope 和允许的状态")
-			return
-		}
-		body.Name = strings.TrimSpace(body.Name)
-		body.Purpose = strings.TrimSpace(body.Purpose)
-		if body.Name == "" || utf8.RuneCountInString(body.Name) > 100 || utf8.RuneCountInString(body.Purpose) > 1000 || !integrationapi.ValidScopes(body.Scopes) || len(body.GroupIDs) > 1000 {
-			integrationapi.Error(w, 400, "invalid_argument", "名称、用途、scope 或组数量无效")
-			return
-		}
-		slices.SortFunc(body.GroupIDs, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
-		body.GroupIDs = slices.Compact(body.GroupIDs)
-		// Suricata 告警、流量、通用事件与 AV 扫描结论按集成的唯一授权组归属，多组时无从判断写入哪个组
-		if (slices.Contains(body.Scopes, "suricata:write") || slices.Contains(body.Scopes, "flows:write") || slices.Contains(body.Scopes, "events:write") || slices.Contains(body.Scopes, "av:write")) && len(body.GroupIDs) != 1 {
-			integrationapi.Error(w, 400, "invalid_argument", "事件、告警、流量与 AV 写入须恰好授权一个组")
-			return
-		}
-		if slices.Contains(body.Scopes, integrationapi.ScopeActions) && len(body.GroupIDs) != 1 {
-			integrationapi.Error(w, 400, "invalid_argument", "执行封锁任务须恰好授权一个组")
-			return
-		}
-		if integrationapi.ActionsConflict(body.Scopes) {
-			integrationapi.Error(w, 400, "invalid_argument", "actions:execute 不能与任何写入权限或 incidents:resolve 放在同一个集成，请分开建两个集成")
+		if msg := validateIntegration(&body); msg != "" {
+			integrationapi.Error(w, 400, "invalid_argument", msg)
 			return
 		}
 		tx, err := db.Tx(r.Context())
@@ -349,12 +322,7 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 				return
 			}
 		}
-		secret := make([]byte, 32)
-		if _, err = rand.Read(secret); integrationFailure(w, err) {
-			return
-		}
-		plain := "oxi_" + base64.RawURLEncoding.EncodeToString(secret)
-		row, err := tx.IntegrationToken.Create().SetIntegrationID(id).SetTokenHash(integrationapi.TokenHash(plain)).SetPrefix(plain[:12]).SetScopes(body.Scopes).SetExpiresAt(time.Now().Add(time.Duration(body.Days) * 24 * time.Hour)).Save(r.Context())
+		row, plain, err := issueIntegrationToken(r.Context(), tx, id, body.Scopes, body.Days)
 		if integrationFailure(w, err) {
 			return
 		}
@@ -457,4 +425,44 @@ func mapOutboundAllow(mux *http.ServeMux, db *ent.Client, allow *integrationapi.
 		}
 		integrationapi.JSON(w, 200, view{entries, false})
 	})
+}
+
+func validateIntegration(body *integrationInput) string {
+	for _, status := range body.AllowedResolutions {
+		if !slices.Contains([]string{"open", "closed", "authorized", "false_positive"}, status) {
+			return "回写状态无效"
+		}
+	}
+	if len(body.AllowedResolutions) > 4 || body.ResolutionEnabled && (!slices.Contains(body.Scopes, "incidents:resolve") || len(body.AllowedResolutions) == 0) {
+		return "启用回写必须授权 scope 和允许的状态"
+	}
+	body.Name = strings.TrimSpace(body.Name)
+	body.Purpose = strings.TrimSpace(body.Purpose)
+	if body.Name == "" || utf8.RuneCountInString(body.Name) > 100 || utf8.RuneCountInString(body.Purpose) > 1000 || !integrationapi.ValidScopes(body.Scopes) || len(body.GroupIDs) > 1000 {
+		return "名称、用途、scope 或组数量无效"
+	}
+	slices.SortFunc(body.GroupIDs, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	body.GroupIDs = slices.Compact(body.GroupIDs)
+	// Suricata 告警、流量、通用事件与 AV 扫描结论按集成的唯一授权组归属，多组时无从判断写入哪个组
+	if (slices.Contains(body.Scopes, "suricata:write") || slices.Contains(body.Scopes, "flows:write") || slices.Contains(body.Scopes, "events:write") || slices.Contains(body.Scopes, "av:write")) && len(body.GroupIDs) != 1 {
+		return "事件、告警、流量与 AV 写入须恰好授权一个组"
+	}
+	if slices.Contains(body.Scopes, integrationapi.ScopeActions) && len(body.GroupIDs) != 1 {
+		return "执行封锁任务须恰好授权一个组"
+	}
+	if integrationapi.ActionsConflict(body.Scopes) {
+		return "actions:execute 不能与任何写入权限或 incidents:resolve 放在同一个集成，请分开建两个集成"
+	}
+
+	return ""
+}
+
+func issueIntegrationToken(ctx context.Context, tx *ent.Tx, id uuid.UUID, scopes []string, days int) (*ent.IntegrationToken, string, error) {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return nil, "", err
+	}
+	plain := "oxi_" + base64.RawURLEncoding.EncodeToString(secret)
+	row, err := tx.IntegrationToken.Create().SetIntegrationID(id).SetTokenHash(integrationapi.TokenHash(plain)).SetPrefix(plain[:12]).SetScopes(scopes).SetExpiresAt(time.Now().UTC().Add(time.Duration(days) * 24 * time.Hour)).Save(ctx)
+	return row, plain, err
 }

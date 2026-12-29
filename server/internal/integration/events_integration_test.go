@@ -245,6 +245,60 @@ func TestConnectorEventsEndpointAuthAndStatusLookup(t *testing.T) {
 		t.Fatalf("非连接器事件应 404: %d", w.Code)
 	}
 
+	// 批量处置按请求顺序返回，折叠的事件也能找到告警。别的身份与组不能借此读到内容。
+	const lookup = "/api/integration/v1/events/dispositions"
+	svc.PlatformOrigin = func(context.Context) string { return "https://example.org" }
+	const addr = "203.0.113.47"
+	if _, err := db.ExecContext(ctx, `UPDATE events SET raw=raw||jsonb_build_object('src_endpoint',jsonb_build_object('ip',$1::text)) WHERE id=$2`, addr, ev2ID); err != nil {
+		t.Fatal(err)
+	}
+	db.Containment.Create().SetGroupID(gA.ID).SetAssetID(assetRow.ID).SetKind("block_network").SetTarget(addr).SetKey("a").SetAlertID(onlyAlert.ID).SetSignal("test").SetRole("victim").SetState("active").SetReason("hidden-detail").SetDecidedBy("hidden-actor").SaveX(ctx)
+	db.Containment.Create().SetGroupID(gB.ID).SetAssetID(assetRow.ID).SetKind("block_network").SetTarget(addr).SetKey("b").SetAlertID(onlyAlert.ID).SetSignal("test").SetRole("victim").SetState("active").SetVerify("elsewhere").SetReason("hidden-group").SaveX(ctx)
+	ids := []uuid.UUID{ev1ID, ev2ID, ev3ID, agentEvID, uuid.New()}
+	for len(ids) < 200 {
+		ids = append(ids, uuid.New())
+	}
+	request := func(token string, want int) []disposition {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"ids": ids, "future": true})
+		resp := doReq("POST", lookup, token, string(b))
+		if resp.Code != want || strings.Contains(resp.Body.String(), "hidden-") || strings.Contains(resp.Body.String(), "elsewhere") {
+			t.Fatalf("批查失败或泄漏：%d", resp.Code)
+		}
+		if want != 200 {
+			return nil
+		}
+		var data struct{ Items []disposition }
+		if err := json.Unmarshal(resp.Body.Bytes(), &data); err != nil || len(data.Items) != len(ids) {
+			t.Fatal("处置响应不完整")
+		}
+		return data.Items
+	}
+	items := request(tokA, 200)
+	if items[0].Alerted || items[0].Status != "stored" || items[1].Incident == nil || items[1].Incident.ID != inc.ID || items[1].Block.State != "active" || items[1].Block.Approver != "person" || items[1].Block.URL == "" || items[2].Incident == nil || items[2].Block.State != "none" || items[3].Status != "not_found" {
+		t.Fatalf("处置不符：%+v", items[:4])
+	}
+	for _, x := range request(tokB, 200) {
+		if x.Status != "not_found" || x.Alerted || x.Incident != nil || x.Block.State != "none" {
+			t.Fatal("别的集成可见")
+		}
+	}
+	request(tokAReadOnly, 403)
+	for _, status := range []string{"false_positive", "authorized"} {
+		db.Incident.UpdateOne(inc).SetStatus(status).SetAiVerdict(json.RawMessage(`{"verdict":"malicious"}`)).ExecX(ctx)
+		if x := request(tokA, 200)[1].Incident; x == nil || x.Verdict != "benign" {
+			t.Fatal("人工结论优先")
+		}
+	}
+	db.Alert.Create().SetTs(now).SetSeverity(2).SetRuleID("other").SetGroupID(gB.ID).SetIncidentID(inc.ID).SaveX(ctx)
+	if request(tokA, 200)[1].Incident != nil {
+		t.Fatal("跨组事件泄漏")
+	}
+	ids = append(ids, uuid.New())
+	request(tokA, 400)
+	ids = nil
+	request(tokA, 400)
+
 	// 8. 异常多组授权 -> 403
 	db.IntegrationGroup.Create().SetIntegrationID(intA.ID).SetGroupID(gB.ID).SaveX(ctx)
 	if w := doReq("POST", "/api/integration/v1/events", tokA, validNDJSON); w.Code != 403 {

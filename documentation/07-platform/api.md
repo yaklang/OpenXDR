@@ -86,7 +86,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 
 - 控制台 API 成功响应为 JSON（`Content-Type: application/json`，`camelCase` 字段）；时间字段为 Go `time.Time` 的 RFC 3339（含纳秒）序列化；ID 为 UUID 字符串；空集合多数返回 `[]`，部分聚合端点返回 `{items, ...}`。
 - 失败响应统一用 `http.Error`：**纯文本**错误信息 + 状态码（不是 JSON）。常见状态码：`400` 参数/请求体无效、`401 未登录`、`403 当前角色无此权限` / `无组内权限` / `请求来源不受信任`、`404` 不存在或作用域外、`409` 状态冲突（已撤销、重复、审批过期等）、`422` 导出超限、`429` 文档解析繁忙或登录限速、`500` 服务端错误、`502` 下游失败、`503` AI/SSH 纳管未启用。
-- 例外：集成管理端点（`/api/system-integrations*`）复用 `integration.Error`，返回 JSON `{"error":{"code","message","requestId"}}`（`server/internal/integration/service.go:166`）；`/api/integration/v1/*` 同样使用该 JSON 错误体。
+- 例外：集成管理端点（`/api/system-integrations*`）复用 `integration.Error`，返回 JSON `{"error":{"code","message","requestId"}}`（`server/internal/integration/service.go:167`）；`/api/integration/v1/*` 同样使用该 JSON 错误体。
 - 报告与导出：`GET /api/incidents/{id}/report` 返回 `text/markdown` 附件；`GET /api/agent-reports/{id}/html` 返回 `text/html` 并带 CSP；`/pdf` 返回 `application/pdf`；`POST /api/assets/export` 返回 CSV 或 JSON 文件流并带 `X-Request-ID`；SSE 端点返回 `text/event-stream`。
 - 401 在前端会触发 `SESSION_EXPIRED` 事件（`web/src/api.ts:172-177`）。
 
@@ -98,7 +98,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | 待办列表分页 | `limit` 默认 500、夹在 1–500；`offset`；`X-Total-Count`，不足时 `X-Truncated: 1` | `server/internal/api/findings.go:92-128` |
 | 事件检索 | `limit` 默认 100，有效范围 1–200（`maxEventRows`）；游标 `cursor`（base64url `ts|id`）；`truncated`、`nextCursor` 在响应体；`X-Truncated` 与 `X-Archive-Coverage` 为调试头 | `server/internal/api/events.go:27`、:176-224 |
 | 指令列表 | 不传 `page` 返回数组（默认 limit 100）；传 `page` 需 `pageSize` 默认 20、1–100，返回 `{items,total}`；`view=summary` 省略大字段 | `server/internal/api/commands.go:256-284` |
-| 自主响应列表 | `page` 默认 1、`pageSize` 默认 20、1–100，返回 `{items,total}` | `server/internal/api/containments.go:207-216` |
+| 自主响应列表 | `page` 默认 1、`pageSize` 默认 20、1–100，返回 `{items,total}` | `server/internal/api/containments.go:208-217` |
 | 事件归并视图 | 最多扫最近 `groupScanMax` 条，超出标 `X-Truncated: 1`；`X-Total-Count` | `server/internal/api/incidentbatch.go:206-208` |
 | 审计列表 | 最近 500 条，`q` 关键词匹配用户/动作/目标/详情，满 500 条标 `X-Truncated: 1` | `server/internal/api/users.go:191-212` |
 | 批量上限 | 待办批量状态 1–200 条；incident 批量结案 1–`batchResolveMax`；批量待办查询 `ids` 最多 10 个；host-import 文档、资产导出勾选 1–10000 个 | `server/internal/api/findings.go:74-78`、:180；`server/internal/api/incidentbatch.go:231`；`server/internal/api/assetexport.go:28`、:88 |
@@ -372,11 +372,11 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | 方法 路径 | 最低角色 | 说明 |
 |---|---|---|
 | `GET /api/containments` | viewer（作用域） | `state`（逗号分隔多值）、`assetId`、`page`（默认 1）、`pageSize`（默认 20，1–100）；`{items,total}`；网关封锁验证过的带 `verify`（`result` 为 `blocked` / `quiet` / `answered` / `elsewhere` / `unknown`，另有 `note`、`at`）；跨组来源主机名隐藏（`server/internal/api/containments.go:28`、:131-159） |
-| `GET /api/containments/status` | viewer | 熔断与引擎状态（`server/internal/api/containments.go:29`） |
-| `PUT /api/containments/config` | admin | `containment.Config`；`RESPONSE_ENABLED` 未开时启用 409；锁定时 409（`server/internal/api/containments.go:32`、:251-273） |
-| `POST /api/containments/{id}/lift` | analyst（资产作用域） | `{reason?}`；SSO 账号走 Authentik 恢复；不可解除 409；返回行（`server/internal/api/containments.go:33`、:275-319） |
-| `POST /api/containments/{id}/approve` | viewer（handler 组 admin） | `{reason?}`；仅待批准处置；引擎未开 409（`server/internal/api/containments.go:34`、:321-361） |
-| `POST /api/containments/{id}/decline` | viewer（handler 组 admin） | 同上，驳回（`server/internal/api/containments.go:35`） |
+| `GET /api/containments/status` | viewer | 熔断与引擎状态（`server/internal/api/containments.go:30`） |
+| `PUT /api/containments/config` | admin | `containment.Config`；`RESPONSE_ENABLED` 未开时启用 409；锁定时 409（`server/internal/api/containments.go:33`、:251-273） |
+| `POST /api/containments/{id}/lift` | analyst（资产作用域） | `{reason?}`；SSO 账号走 Authentik 恢复；不可解除 409；返回行（`server/internal/api/containments.go:34`、:275-319） |
+| `POST /api/containments/{id}/approve` | viewer（handler 组 admin） | `{reason?}`；仅待批准处置；引擎未开 409（`server/internal/api/containments.go:35`、:321-361） |
+| `POST /api/containments/{id}/decline` | viewer（handler 组 admin） | 同上，驳回（`server/internal/api/containments.go:36`） |
 | `GET /api/containments/block-options` | viewer（handler 组 admin） | `incidentId` 必填；本事件里可在 WAF 上封锁的地址（`from` 为 `source` / `destination` / `forwarded`）、执行器与可选时长（`server/internal/api/executors.go:170`） |
 | `POST /api/containments/block` | viewer（handler 组 admin） | `{incidentId,executorId,address,hours}`；只提出，仍需批准；不能封的地址或未启用 409（`server/internal/api/executors.go:222`） |
 
@@ -536,19 +536,26 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 
 | 方法 路径 | 最低角色 | 说明 |
 |---|---|---|
+| `GET /api/links` | admin | 产品、组、能力状态、最近活动、24 小时次数、令牌到期与未使用的接入码编号（`server/internal/api/link_status.go:98`） |
+| `POST /api/links` | admin | 登记 `{product,name,groupId,alertIntegrationId?,executorId?,trafficSourceId?}`，引用必须同组且未被占用。执行器编号用执行身份的集成编号 |
+| `DELETE /api/links/{id}` | admin | 只删除登记，保留配置与令牌 |
+| `POST /api/links/codes` | admin | `{product,groupId,name,capabilities,assetId?,linkId?}`，重接指定 linkId，首次执行指定 assetId。201 仅本次返回接入码 |
+| `DELETE /api/links/codes/{id}` | admin | 作废未用接入码 |
+| `POST /api/links/{id}/check` | admin | 检查并返回该对接各能力状态 |
+| `GET /api/containments/addresses/{ip}` | viewer | 按组返回地址归属、历史、证据和其他组处置数量 |
 | `GET /api/system-integrations` | admin | 集成列表（含授权组、scope、解析回写设置）；能写事件的集成另带 `connector: {lastUsedAt,alerts24h,lastAlertAt}`（`server/internal/api/connectoractivity.go:61`）（`server/internal/api/integrations.go:119`） |
-| `POST /api/system-integrations` | admin | 新建集成，64 KiB 严格 JSON；201（`server/internal/api/integrations.go:280`） |
-| `PUT /api/system-integrations/{id}` | admin | 更新集成，权限版本递增；配了执行器时换组或去掉 `actions:execute` 返回 409（`server/internal/api/integrations.go:281`） |
-| `GET /api/system-integrations/{id}/tokens` | admin | Token 列表（不返明文）（`server/internal/api/integrations.go:282`） |
-| `POST /api/system-integrations/{id}/tokens` | admin | `{days(默认 90，1–365),scopes[]}`；scope 须在集成授权内；`HOST_CREDENTIAL_KEY` 未配 409；201 仅此次返回 `oxi_...`（`server/internal/api/integrations.go:300-357`） |
-| `DELETE /api/system-integrations/{id}/tokens/{tokenId}` | admin | 吊销 Token（`server/internal/api/integrations.go:358`） |
-| `GET /api/system-integrations/outbound-allow` | admin | Webhook 内网放行清单与是否被 `INTEGRATION_WEBHOOK_ALLOW` 锁定（`server/internal/api/integrations.go:408`） |
-| `PUT /api/system-integrations/outbound-allow` | admin | `{entries[]}`；锁定时 409（`server/internal/api/integrations.go:415-446`） |
+| `POST /api/system-integrations` | admin | 新建集成，64 KiB 严格 JSON；201（`server/internal/api/integrations.go:267`） |
+| `PUT /api/system-integrations/{id}` | admin | 更新集成，权限版本递增；配了执行器时换组或去掉 `actions:execute` 返回 409（`server/internal/api/integrations.go:268`） |
+| `GET /api/system-integrations/{id}/tokens` | admin | Token 列表（不返明文）（`server/internal/api/integrations.go:269`） |
+| `POST /api/system-integrations/{id}/tokens` | admin | `{days(默认 90，1–365),scopes[]}`；scope 须在集成授权内；`HOST_CREDENTIAL_KEY` 未配 409；201 仅此次返回 `oxi_...`（`server/internal/api/integrations.go:287-339`） |
+| `DELETE /api/system-integrations/{id}/tokens/{tokenId}` | admin | 吊销 Token（`server/internal/api/integrations.go:340`） |
+| `GET /api/system-integrations/outbound-allow` | admin | Webhook 内网放行清单与是否被 `INTEGRATION_WEBHOOK_ALLOW` 锁定（`server/internal/api/integrations.go:390`） |
+| `PUT /api/system-integrations/outbound-allow` | admin | `{entries[]}`；锁定时 409（`server/internal/api/integrations.go:397-427`） |
 | `GET /api/system-integrations/{id}/deliveries` | admin | 订阅投递记录；筛选 `status/subscriptionId/from/to/limit/offset`（每键仅一次）；返回 `{items,total,limit,offset,truncated,summary{counts,oldestPendingAt}}`（`server/internal/api/integrationsubscriptions.go:339-442`） |
 | `GET /api/system-integrations/{id}/deliveries/{deliveryId}/attempts` | admin | 最近 100 次尝试（`server/internal/api/integrationsubscriptions.go:443-474`） |
 | `POST /api/system-integrations/{id}/deliveries/{deliveryId}/retry` | admin | 重试投递（`server/internal/api/integrationsubscriptions.go:475`） |
 | `GET/POST/PUT/DELETE /api/system-integrations/{id}/subscriptions` | admin | 事件订阅配置（前端引用；实现见 `server/internal/api/integrationsubscriptions.go`） |
-| `GET/POST /api/system-integrations/traffic-sources`、`PUT/DELETE /{id}`、`POST /{id}/test` | admin | [流量源管理与测试](integrations.md#12-从事件回查流量)（`server/internal/api/traffic_sources.go:34`） |
+| `GET/POST /api/system-integrations/traffic-sources`、`PUT/DELETE /{id}`、`POST /{id}/test` | admin | [流量源管理与测试](integrations.md#12-从事件回查流量)（`server/internal/api/traffic_sources.go:33`） |
 | `GET/POST /api/system-integrations/change-sources`、`PUT/DELETE /{id}`、`POST /{id}/sync` | admin | 见“变更记录” |
 | `GET /api/executors`、`PUT/DELETE /api/executors/{集成 ID}` | admin | 外部执行器配置 `{assetId,alertIntegrationId,label,enabled}`，`alertIntegrationId` 省略即清空；列表另返回开关状态与平台公钥；有未结束的封锁时换主机、删除返回 409（`server/internal/api/executors.go:43`） |
 | `GET/POST /api/gateways`、`PUT/DELETE /api/gateways/{id}` | admin | 网关封锁点 `{assetId,label,alertIntegrationIds,enabled,aiApprove}`；行里带 `online` 与不能封的原因 `unavailable`（`off` / `disabled` / `offline` / `removed` / `no_lease`）；主机或探针集成不合要求 400，主机已是封锁点、还有未结束的封锁时换主机或删除 409（`server/internal/api/gateways.go:35`） |
@@ -559,12 +566,12 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 
 **认证与通用行为**：
 
-- 凭据：`Authorization: Bearer oxi_<base64url>`；Token 哈希存库，须未吊销、未过期，所属集成启用且负责人用户存在（`server/internal/integration/service.go:202-223`）。
-- 游标密钥由 `HOST_CREDENTIAL_KEY` 派生；未配置时整个集成 API 返回 `503 unavailable`（`server/main.go:1587-1594`、`server/internal/integration/service.go:191-194`）。
-- 单请求超时 15 秒（`server/internal/integration/service.go:200`）；响应带 `X-Request-ID` 与 `Cache-Control: no-store`。
-- 错误体：`{"error":{"code","message","requestId"}}`（`POST /events` 行校验失败另附 `error.lines`）；code 包括 `unauthorized`、`forbidden`、`not_found`、`invalid_argument`、`invalid_cursor`、`rate_limited`、`backpressure`、`not_enabled`、`payload_too_large`、`unavailable`（`server/internal/integration/service.go:166-168`、:186。
+- 凭据：`Authorization: Bearer oxi_<base64url>`；Token 哈希存库，须未吊销、未过期，所属集成启用且负责人用户存在（`server/internal/integration/service.go:204-225`）。
+- 游标密钥由 `HOST_CREDENTIAL_KEY` 派生；未配置时整个集成 API 返回 `503 unavailable`（`server/main.go:1587-1594`、`server/internal/integration/service.go:193-196`）。
+- 单请求超时 15 秒（`server/internal/integration/service.go:202`）；响应带 `X-Request-ID` 与 `Cache-Control: no-store`。
+- 错误体：`{"error":{"code","message","requestId"}}`（`POST /events` 行校验失败另附 `error.lines`）；code 包括 `unauthorized`、`forbidden`、`not_found`、`invalid_argument`、`invalid_cursor`、`rate_limited`、`backpressure`、`not_enabled`、`payload_too_large`、`unavailable`（`server/internal/integration/service.go:167-169`、:186。
 - Scope 集合：`assets:read`、`incidents:read`、`tickets:write`、`incidents:resolve`、`suricata:write`、`flows:write`、`av:write`、`events:write`、`intents:write`、`actions:execute`、`intel:read`；**集成与 Token 两者都须包含所需 scope**（`server/internal/integration/service.go:33-34`、:266。
-- 限速：读/常规请求按集成令牌桶 20 令牌、每秒补 1；写请求 10 令牌、每 6 秒补 1；超限 429 并带 `Retry-After`（读 1s、写 6s）；`suricata:write`、`flows:write` 与 `av:write` 持续数据流不限速；`POST /events` 按节点和集成独立限速（`CONNECTOR_EVENTS_PER_MINUTE`，默认每分钟 30000 单位，下限 512）。读完正文即扣 `max(行数, ceil(字节数/2048))`，单批封顶 512，校验失败也扣。连接器队列积压超过 1000 条消息或 60 秒内无成功采样时返回 429 `backpressure`（`server/internal/integration/service.go:106-159`、`server/internal/integration/events.go`）。
+- 限速：读/常规请求按集成令牌桶 20 令牌、每秒补 1；写请求 10 令牌、每 6 秒补 1；超限 429 并带 `Retry-After`（读 1s、写 6s）；`suricata:write`、`flows:write` 与 `av:write` 持续数据流不限速；`POST /events` 按节点和集成独立限速（`CONNECTOR_EVENTS_PER_MINUTE`，默认每分钟 30000 单位，下限 512）。读完正文即扣 `max(行数, ceil(字节数/2048))`，单批封顶 512，校验失败也扣。连接器队列积压超过 1000 条消息或 60 秒内无成功采样时返回 429 `backpressure`（`server/internal/integration/service.go:107-160`、`server/internal/integration/events.go`）。
 - 授权组：Token 可见资产与事件限于集成被授予的组（`integration_groups`）；读列表用签名游标分页（`limit` 默认 100、1–500；`cursor` 绑定路径、查询、集成/Token ID、权限版本、scope 与组集合，有效期 1 小时，授权变化即失效）（`server/internal/integration/read.go:72-110`）。
 - 写接口要求 `Idempotency-Key`（1–200 字节、无首尾空白与换行）、不接受查询参数、body 上限 16 KiB 且严格字段（`server/internal/integration/tickets.go:53-63`、:70-80）。
 
@@ -573,20 +580,20 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | 方法 路径 | 所需 scope | 说明 |
 |---|---|---|
 | `GET /api/integration/v1/assets` | `assets:read` | 授权组内资产分页，返回 `{items,hasMore,nextCursor,observedAt}`；支持 `limit`、`cursor`（`server/internal/integration/read.go:130-180`） |
-| `GET /api/integration/v1/assets/{id}` | `assets:read` | 单资产（须在授权组）（`server/internal/integration/service.go:172`） |
+| `GET /api/integration/v1/assets/{id}` | `assets:read` | 单资产（须在授权组）（`server/internal/integration/service.go:173`） |
 | `GET /api/integration/v1/incidents` | `incidents:read` | 授权组内 incident 分页（`server/internal/integration/read.go:216`） |
-| `GET /api/integration/v1/incidents/{id}` | `incidents:read` | 单 incident（`server/internal/integration/service.go:174`） |
+| `GET /api/integration/v1/incidents/{id}` | `incidents:read` | 单 incident（`server/internal/integration/service.go:175`） |
 | `PUT /api/integration/v1/incidents/{id}/tickets/{externalId}` | `tickets:write` | 回写外部工单 `{url,status,title}`；需 `Idempotency-Key`（`server/internal/integration/tickets.go`） |
 | `POST /api/integration/v1/incidents/{id}/resolution` | `incidents:resolve` | 受控结果回写（`server/internal/integration/tickets.go`） |
-| `POST /api/integration/v1/suricata/events` | `suricata:write` | 接收 Suricata EVE 告警入持久事件队列（`server/internal/integration/service.go:177`） |
-| `POST /api/integration/v1/av/events` | `av:write` | 接收一条 AV 扫描结论入持久事件队列；单条 ≤256 KiB、恰好授权一个组、202（`server/internal/integration/service.go:178`、`:333-349`） |
-| `GET /api/integration/v1/av/rules` | `av:write` | 下发全部启用 AV 规则（不按组过滤）；总内容 >4 MiB 返回 503（`server/internal/integration/service.go:179`、`server/internal/integration/avrules.go:15`） |
+| `POST /api/integration/v1/suricata/events` | `suricata:write` | 接收 Suricata EVE 告警入持久事件队列（`server/internal/integration/service.go:178`） |
+| `POST /api/integration/v1/av/events` | `av:write` | 接收一条 AV 扫描结论入持久事件队列；单条 ≤256 KiB、恰好授权一个组、202（`server/internal/integration/service.go:179`、`:333-349`） |
+| `GET /api/integration/v1/av/rules` | `av:write` | 下发全部启用 AV 规则（不按组过滤）；总内容 >4 MiB 返回 503（`server/internal/integration/service.go:180`、`server/internal/integration/avrules.go:15`） |
 | `POST /api/integration/v1/flows/{source}/events` | `flows:write` | `source` 为 `ntopng` 或 `nprobe`；要求恰好授权一个组；body ≤256 KiB；202；队列不可用 503（`server/internal/integration/flows.go`） |
 | `POST /api/integration/v1/events` | `events:write` | 通用 OCSF 1.10.0（2004/4001/4003）NDJSON 批次接入（≤500 条、≤1 MiB、单条 ≤64 KiB，投影后 ≤256 KiB，`evidences` 最多 32 组）；终身单组；受 `CONNECTOR_INGEST_ENABLED` 开关与 `CONNECTOR_EVENTS_PER_MINUTE` 每节点额度约束；整批校验与单条编码超队列上限均回 400（`error.lines` 含 `code`: `expired`/`clock_ahead`/`too_large`/`invalid`，最多 50 行），整批超 1 MiB 回 413，成功 202，积压/超速 429，未启用 503 `not_enabled`（`server/internal/integration/events.go`） |
 | `GET /api/integration/v1/events/{id}` | `events:write` | 回查本集成提交的事件落库状态、归属资产角色及关联/折叠告警；不存在、未落库或属其他集成均返回 404（`server/internal/integration/events.go`） |
 | `POST /api/integration/v1/intents` | `intents:write` | 集成身份登记运维意图；主机限于授权组；201 `{id,ref,startsAt,expiresAt,late}`（`server/internal/integration/intents.go`） |
 | `POST /api/integration/v1/actions/claim` | `actions:execute` | 外部执行器取已批准的封锁与解封任务，最多 10 条，可长轮询 10 秒（`server/internal/integration/actions.go:50`） |
-| `POST /api/integration/v1/actions/{id}/receipt` | `actions:execute` | 回报任务结果；重复提交幂等，结果不同 409（`server/internal/integration/actions.go:78`） |
+| `POST /api/integration/v1/actions/{id}/receipt` | `actions:execute` | 回报任务结果；重复提交幂等，结果不同 409（`server/internal/integration/actions.go:79`） |
 | `GET /api/integration/v1/intel` | `intel:read` | 导出情报（JSON 或 CSV）：`format`、`kinds`、`sources`；强 ETag / 304，超过 10 万条 503；`blocked` 限授权组（`server/internal/integration/intelexport.go`，见 [情报导出](integrations.md#13-情报导出)） |
 
 ## 对接示例
@@ -660,7 +667,7 @@ curl -s -H 'Authorization: Bearer oxi_<token>' \
 - **事件检索覆盖度**：关键词 `q` 不搜索冷块（`keyword_not_searched`），热表关键词检索超时有 `hot_keyword_degraded`，冷读默认关闭（`EVENT_ARCHIVE_READ=1` 才启用）；冷块损坏返回 500 而非部分结果（`server/internal/api/events.go:30-50`、:262-350）。
 - **AI 相关接口依赖运行时/模型**：未启用 Pi 时 `agent-sessions` 写入、copilot、fork-copilot 返回 503；未配置模型时事件解读返回 503；`/api/ai/events` 在运行时未启用时 503（`server/internal/api/events.go` 之外见 `server/internal/api/eventai.go:134`、`server/internal/api/ai_observability.go:47`）。
 - **诱饵全局开关**：关闭时管理面 404（`GateDeception`），`/api/deception/config` 仍可读；欺骗引擎控制通道走 Unix socket 免 cookie（`server/internal/api/deception_config.go:14-30`、`server/main.go:455-459`）。
-- **集成 API 依赖主密钥**：`HOST_CREDENTIAL_KEY` 未配置时 `/api/integration/v1` 返回 503，控制台签发 Token 返回 409；限速状态在进程内，重启清零（`server/internal/integration/service.go:106-159`、:190-193）。
+- **集成 API 依赖主密钥**：`HOST_CREDENTIAL_KEY` 未配置时 `/api/integration/v1` 返回 503，控制台签发 Token 返回 409；限速状态在进程内，重启清零（`server/internal/integration/service.go:107-160`、:190-193）。
 - **批量原子性**：incident 批量结案整批同事务；findings 批量先查全部存在性与组权限；导出在可重复读事务中取快照并限 10000 条 / 30 秒（`server/internal/api/incidentbatch.go:219-301`、`server/internal/api/findings.go:173-215`、`server/internal/api/assetexport.go:134-160`）。
 - **（未验证）**：`GET/PUT /api/settings/repair-policy` 的具体方法与请求体、规则启停之外（`PUT /api/rules/{id}/enabled` 已有）的规则接口细节、`GET/POST/PUT/DELETE /api/system-integrations/{id}/subscriptions` 的完整字段、部分诱饵写接口的组角色校验层级，本次未逐行读取对应 handler，以源码为准。
 

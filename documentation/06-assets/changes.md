@@ -159,7 +159,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 | 入口 | 位置 | 内容 |
 |---|---|---|
 | `GET /api/assets` | `server/internal/api/api.go:563`、`server/internal/api/api.go:592` | 每行带 `resources`（`hostres.View`，含 `stale`），没开或没上报过为 `null` |
-| `GET /api/integration/v1/assets`、`/assets/{id}` | `server/internal/integration/read.go:122`、`server/internal/integration/service.go:171` | 资产 DTO 带 `resources`，供北塔等运维大屏按 JSON 拉取；见 [外部系统集成](../07-platform/integrations.md) |
+| `GET /api/integration/v1/assets`、`/assets/{id}` | `server/internal/integration/read.go:122`、`server/internal/integration/service.go:172` | 资产 DTO 带 `resources`，供北塔等运维大屏按 JSON 拉取；见 [外部系统集成](../07-platform/integrations.md) |
 | 资产详情资源卡片 | `web/src/pages/AssetDetailPage.tsx:474`、`web/src/components/HostResources.tsx:27` | CPU/负载/内存/交换区/开机时长/磁盘用量；过期整体标灰并显示 `stale` 标签，用量 ≥90% 标红 |
 
 ### 4.4 版本顺序与边界

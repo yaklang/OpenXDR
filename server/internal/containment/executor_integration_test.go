@@ -3,6 +3,7 @@
 package containment
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -175,6 +176,7 @@ func TestExecutorDisabledProposesNothing(t *testing.T) {
 // 批准、领取、成功、提前解除全程；agent 的通道与回执碰不到它
 func TestExecutorLifecycle(t *testing.T) {
 	w := wafSetup(t)
+	w.e.PlatformOrigin = func(context.Context) string { return "https://example.org" }
 	c := w.manual(attacker, 12)
 	c = w.approve(c)
 	cmd := w.client.Command.GetX(w.ctx, *c.CommandID)
@@ -203,7 +205,7 @@ func TestExecutorLifecycle(t *testing.T) {
 	expires, _ := time.Parse(time.RFC3339, p.ExpiresAt)
 	issued, _ := time.Parse(time.RFC3339, p.IssuedAt)
 	claimBy, _ := time.Parse(time.RFC3339, p.ClaimBy)
-	if p.V != 1 || p.ID != cmd.ID || p.Executor != w.integration || p.Group != w.group || p.Address != attacker || p.Blocks != nil ||
+	if p.Approver != "person" || p.URL != "https://example.org/containment/addresses/"+attacker || p.V != 1 || p.ID != cmd.ID || p.Executor != w.integration || p.Group != w.group || p.Address != attacker || p.Blocks != nil ||
 		claimBy.Sub(issued) != 5*time.Minute || expires.Sub(issued) < 12*time.Hour-time.Second || expires.Sub(issued) > 12*time.Hour || len([]rune(p.Reason)) > 120 {
 		t.Fatalf("任务内容不对：%+v", p)
 	}
@@ -590,7 +592,7 @@ func TestExecutorProtection(t *testing.T) {
 	if got := w.state(approved, entcontainment.StateFailed); !strings.Contains(got.Reason, "管理通道") {
 		t.Fatalf("应写明原因：%s", got.Reason)
 	}
-	if got := w.approve(proposed); got.State != entcontainment.StateSkipped || !strings.Contains(got.Reason, "管理通道") {
+	if got := w.approve(proposed); got.State != entcontainment.StateSkipped || RefusalCode(string(got.State), BlockApprover(got.DecidedBy), got.Reason) != "registered" {
 		t.Fatalf("批准时命中保护：%+v", got)
 	}
 	w.client.Fact.Delete().ExecX(w.ctx)
@@ -605,7 +607,7 @@ func TestExecutorProtection(t *testing.T) {
 		t.Fatal("批准人自己的登录地址不能下发")
 	}
 	here := w.manual("203.0.113.10", 4)
-	if got, err := w.e.ApproveFrom(w.ctx, here, "boss", "::ffff:203.0.113.10"); err != nil || got.State != entcontainment.StateSkipped {
+	if got, err := w.e.ApproveFrom(w.ctx, here, "boss", "::ffff:203.0.113.10"); err != nil || got.State != entcontainment.StateSkipped || RefusalCode(string(got.State), BlockApprover(got.DecidedBy), got.Reason) != "logged_in" {
 		t.Fatalf("不能封自己当前的地址：%+v %v", got, err)
 	}
 

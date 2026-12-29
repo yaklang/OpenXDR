@@ -89,26 +89,26 @@
 
 ### Suricata EVE 接入
 
-- 仅经集成 API `POST /api/integration/v1/suricata/events`（需 `suricata:write`、恰好授权一个组），来源组来自授权、报文内身份字段不采信（`server/internal/integration/service.go:177`、`server/internal/integration/service.go:315-330`）。
+- 仅经集成 API `POST /api/integration/v1/suricata/events`（需 `suricata:write`、恰好授权一个组），来源组来自授权、报文内身份字段不采信（`server/internal/integration/service.go:178`、`server/internal/integration/service.go:317-332`）。
 - `Accept` 限 256 KiB，解析成功且队列确认持久接收才回 202，失败回 503 让来源重传（`server/internal/suricata/http.go:11-33`）。详见 [Suricata 接入](../02-collection/suricata.md)。
 - 告警规则 ID 为 `suricata:<gid>:<sid>`，严重度 `5 - min(signature severity, 4)`（`server/internal/suricata/eve.go:120-124`）。
 - 消费时 `suricataHit` 重新核对：信封与原始 EVE 的时间/conn_tuple/class_uid 不一致即报错；接收距事件超过 5 分钟不归属；标了 `target` 只归属该端，否则两端各自唯一匹配资产时拆成两份证据（目的端用派生稳定 ID）（`server/internal/ingest/suricata.go:40-87`）。组内某 IP 在事件时刻恰好对应一台在线资产才归属，重复 IP 不猜（`server/internal/ingest/suricata.go:90-100`）。
 
 ### AV 扫描结论接入（`av:write`）
 
-- 仅经集成 API `POST /api/integration/v1/av/events`（需 `av:write`、恰好授权一个组），单条 JSON ≤256 KiB，202 表示队列已接收（`server/internal/integration/service.go:178`、:332-333、`server/internal/av/http.go:15`）。
+- 仅经集成 API `POST /api/integration/v1/av/events`（需 `av:write`、恰好授权一个组），单条 JSON ≤256 KiB，202 表示队列已接收（`server/internal/integration/service.go:179`、:332-333、`server/internal/av/http.go:15`）。
 - `av.Parse` 校验并规范化：`verdict` 仅 `malicious`/`suspicious`/`clean`，哈希与 TLSH（70 位十六进制，可带 `T1`）归一（`server/internal/av/eve.go:76`、:157）；`AVEnvelope` 生成稳定 ID 与指纹后缀（`server/internal/ingest/av.go:18`）。
 - 消费事务内 `avHit` 核对时间与 `class_uid`，按组匹配资产；`clean` 只落事件，`malicious` / `suspicious` 产出 `av:<engine>:<signature>` 命中（级别 4 / 3，`server/internal/av/eve.go:199`、:211）；告警带 `integration_id` 与 `group_id`（取自集成凭据，`server/internal/ingest/processor.go:502-505`），按第三方证据只提出处置。详见 [文件检测与 AV](av.md)。
 
 ### flowinput（ntopng / nProbe）
 
-- 入口 `POST /api/integration/v1/flows/ntopng/events` 与 `.../flows/nprobe/events`（`flows:write`）（`server/internal/integration/service.go:180`、`server/internal/integration/service.go:246`）。
+- 入口 `POST /api/integration/v1/flows/ntopng/events` 与 `.../flows/nprobe/events`（`flows:write`）（`server/internal/integration/service.go:181`、`server/internal/integration/service.go:248`）。
 - `flowinput.Parse` 归一化标签式 JSON：IP 取 `IPV4_*`/`IPV6_*`（排除 unspecified/multicast），协议号转名，时间支持 `FLOW_START_MILLISECONDS`/`FLOW_START_SEC` 及 ntopng 的 `FIRST_SWITCHED`，保留原始 JSON 并按键排序保证重传幂等（`server/internal/flowinput/flow.go:35-115`）。
 - 消费时 `flowAsset` 重新解析并核对时间/conn_tuple/class_uid 一致，接收偏差超过 ±5 分钟不归属，按发起端优先、再目的端归属（`server/internal/ingest/flow.go:27-57`）。详见 [外部系统集成](../07-platform/integrations.md)。
 
 ### 通用连接器事件
 
-- 入口 `POST /api/integration/v1/events`（`events:write`、恰好授权一个组），默认关闭，由 `CONNECTOR_INGEST_ENABLED` 开启（`server/internal/integration/events.go:169-256`）。先查连接器通道积压（超过 1000 条消息或近 60 秒无成功采样回 429 `backpressure`）。读完正文、解析前扣 `max(行数, ceil(字节数/2048))`，最多 512，无效批次也扣（`server/internal/integration/events.go:183-231`）。
+- 入口 `POST /api/integration/v1/events`（`events:write`、恰好授权一个组），默认关闭，由 `CONNECTOR_INGEST_ENABLED` 开启（`server/internal/integration/events.go:169-257`）。先查连接器通道积压（超过 1000 条消息或近 60 秒无成功采样回 429 `backpressure`）。读完正文、解析前扣 `max(行数, ceil(字节数/2048))`，最多 512，无效批次也扣（`server/internal/integration/events.go:183-231`）。
 - 接入节点只解析、投影和发布；消费端 `prepareEvents` 按来源分发，连接器走 `connectorHit`（`server/internal/ingest/processor.go:203-222`、`server/internal/ingest/connector.go:56-108`）。
 - 迟到重传不依赖 `EVENT_ARCHIVE_DEDUP`：事件时间落在归档边界内时直接查归档定位，已归档的不再落库、不再产出告警。仅 `ErrLocatorIncomplete` 记日志和指标后放行，其他定位错误回滚重试（`server/internal/ingest/processor.go:204-213`、`server/internal/ingest/connector.go:144-155`）。
 - 事件模型见 [事件模型](../01-overview/events.md#通用连接器事件200440014003)，对接方法见 [编写连接器](../07-platform/connector-guide.md)。

@@ -850,6 +850,12 @@ func TestAIBlockClaimOneConnection(t *testing.T) {
 	a.e.Verdicts = fixed(VerdictPolicy{Auto: true, ProposeConfidence: 70, Exempt: map[string]bool{"other": true}})
 	a.incidentWith(t, "suspicious", 80, a.report(attacker))
 	a.review()
+	a.e.PlatformOrigin = func(ctx context.Context) string {
+		if err := a.db.PingContext(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return "https://example.org"
+	}
 	a.db.SetMaxOpenConns(1)
 	defer a.db.SetMaxOpenConns(0)
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)

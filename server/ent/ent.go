@@ -55,9 +55,12 @@ import (
 	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
+	"openxdr/server/ent/linkactivity"
+	"openxdr/server/ent/linkcode"
 	"openxdr/server/ent/memory"
 	"openxdr/server/ent/neighbor"
 	"openxdr/server/ent/processbaseline"
+	"openxdr/server/ent/productlink"
 	"openxdr/server/ent/question"
 	"openxdr/server/ent/report"
 	"openxdr/server/ent/reportread"
@@ -194,9 +197,12 @@ func checkColumn(t, c string) error {
 			intelallow.Table:              intelallow.ValidColumn,
 			intelconfirmation.Table:       intelconfirmation.ValidColumn,
 			intent.Table:                  intent.ValidColumn,
+			linkactivity.Table:            linkactivity.ValidColumn,
+			linkcode.Table:                linkcode.ValidColumn,
 			memory.Table:                  memory.ValidColumn,
 			neighbor.Table:                neighbor.ValidColumn,
 			processbaseline.Table:         processbaseline.ValidColumn,
+			productlink.Table:             productlink.ValidColumn,
 			question.Table:                question.ValidColumn,
 			report.Table:                  report.ValidColumn,
 			reportread.Table:              reportread.ValidColumn,

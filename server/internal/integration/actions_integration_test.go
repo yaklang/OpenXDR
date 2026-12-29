@@ -71,6 +71,9 @@ func TestActionEndpoints(t *testing.T) {
 		t.Fatal("身份只能取自令牌所属集成")
 	}
 	call(exec, "claim", `{"wait":10}`, 200, "")
+	if db.LinkActivity.Query().CountX(ctx) != 0 {
+		t.Fatal("空轮询不计任务")
+	}
 	if fake.wait != 10*time.Second {
 		t.Fatalf("等待时间不对：%v", fake.wait)
 	}
@@ -83,6 +86,9 @@ func TestActionEndpoints(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(call(exec, "claim", `{}`, 200, "")), &out); err != nil || len(out.Actions) != 1 {
 		t.Fatal(out, err)
+	}
+	if db.LinkActivity.Query().OnlyX(ctx).Total != 1 {
+		t.Fatal("应按实际领取任务计数")
 	}
 	if p, err := base64.StdEncoding.DecodeString(out.Actions[0].Payload); err != nil || string(p) != `{"v":1}` {
 		t.Fatalf("原文应逐字节保留：%s %v", p, err)

@@ -223,8 +223,8 @@ TCP :8080 (HTTP_ADDR)
 
 - **核心资产**：`RunsServer(a)` 一律核心，优先级最高，压过人工指定、区域与 AI 定级（`server/internal/containment/tier.go:25-35`）；监听清单来自 agent，失陷主机可自报核心，但核心只让自己免于隔离，受害方照样封锁它（:26）。
 - **核心限制**：核心资产不自动隔离主机/容器/文件、不自动锁定账号、不自动结束进程（只告警或只封锁来源），平台节点互封会切断控制面故跳过（`server/internal/containment/signals.go:153`、:203、:264、:405、:433；`server/internal/containment/verdict.go:233-247`）。SSO 账号停用在 Authentik 上，与能否登主机无关，核心资产照样处置（`server/internal/containment/signals.go:202`）。
-- **隔离自保**：`ISOLATION_ALLOW`（隔离时放行地址）未配置时不做主机隔离并告警；同时用于挡住封锁 server 自己（`server/main.go:1690-1706`、`server/internal/containment/containment.go:52`、`server/internal/response/target.go:142-153`）。
-- **熔断**：`CONTAINMENT_MAX_PER_HOUR`（默认 10）一小时内自动处置上限；一个组同时隔离主机数上限为纳管数的 20%（至少 1 台，`groupIsolationPercent = 20`）；计数在进程锁 + 数据库咨询锁内完成（`server/main.go:1031`、`server/internal/containment/containment.go:92-101`、:101-102、:869-897）。全局默认：`CONTAINMENT_TTL_HOURS=24`、`CONTAINMENT_ENABLED`/`CONTAINMENT_SCOPE` 环境变量锁定值、`AUTO_RESPONSE_ENABLED` 非 `false` 才自动（`server/main.go:1002-1053`）。
+- **隔离自保**：`ISOLATION_ALLOW`（隔离时放行地址）未配置时不做主机隔离并告警；同时用于挡住封锁 server 自己（`server/main.go:1690-1706`、`server/internal/containment/containment.go:53`、`server/internal/response/target.go:142-153`）。
+- **熔断**：`CONTAINMENT_MAX_PER_HOUR`（默认 10）一小时内自动处置上限；一个组同时隔离主机数上限为纳管数的 20%（至少 1 台，`groupIsolationPercent = 20`）；计数在进程锁 + 数据库咨询锁内完成（`server/main.go:1031`、`server/internal/containment/containment.go:93-102`、:101-102、:869-897）。全局默认：`CONTAINMENT_TTL_HOURS=24`、`CONTAINMENT_ENABLED`/`CONTAINMENT_SCOPE` 环境变量锁定值、`AUTO_RESPONSE_ENABLED` 非 `false` 才自动（`server/main.go:1002-1053`）。
 
 ## 7. 地址还原、时钟偏斜与凭据脱敏
 
@@ -265,7 +265,7 @@ TCP :8080 (HTTP_ADDR)
 
 - `HOST_CREDENTIAL_KEY` 必须是 base64 编码的 32 字节密钥（`decodeKey`），否则 `NewVault` 报错；`main.go` 加载失败记录「凭据加密配置无效」并退出启动（`server/internal/hostimport/vault.go:23-39`、:51-57、`server/main.go:839-851`）。
 - 加密为 AES-256-GCM：随机 nonce 前置、`binding` 作为 AAD（把密文绑定到记录 ID/字段名，防止密文搬家），明文用完 `clear` 清零（`server/internal/hostimport/vault.go:59-102`）。`Seal`/`Open` 封装 `hostimport.Secret{password, privateKey, passphrase}` JSON；未配置密钥时 `Seal` 报「未配置 HOST_CREDENTIAL_KEY，不能保存凭据」，`Open` 报「凭据不可解密」（:15-19、:60-61、:92-100）。
-- `DeriveKey(key, purpose)` 用 HKDF-SHA256 从同一把主密钥派生 32 字节子密钥，各 HA 节点自然一致，不必另配环境变量（`:41-49`）。当前用途：集成 API 游标签名密钥 `openxdr/integration-cursor/v1`（`server/main.go:1586-1594`）。未配置主密钥时集成 API 返回 503（`server/internal/integration/service.go:190-192`）。
+- `DeriveKey(key, purpose)` 用 HKDF-SHA256 从同一把主密钥派生 32 字节子密钥，各 HA 节点自然一致，不必另配环境变量（`:41-49`）。当前用途：集成 API 游标签名密钥 `openxdr/integration-cursor/v1`（`server/main.go:1586-1594`）。未配置主密钥时集成 API 返回 503（`server/internal/integration/service.go:192-194`）。
 - 落库加密的调用点：控制台 AI/情报密钥（`setting:ai:<field>`、`setting:ai:provider:<id>`，`server/internal/aiconf/aiconf.go:614-629`、`server/internal/aiconf/providers.go:132`）、主机导入凭据（`server/internal/hostimport/service.go:91`）、集成订阅出站密钥（`integration-subscription:<id>`，`server/internal/api/integrationsubscriptions.go:61`）、变更源只读令牌（`server/internal/changerecords/github.go:96-127`）。未配主密钥时控制台保存密钥被拒（`aiconf.ErrNoVault`，`server/internal/aiconf/aiconf.go:474`），出站投递只维护队列与保留期（`server/main.go:1751-1766`）。
 - 部署注意：HA 各节点 `HOST_CREDENTIAL_KEY` 必须一致；丢失后已加密数据无法解密；一行安装脚本自动生成（`deploy/install/install.sh:106`）。
 - **匿名遥测的同意与脱敏边界**：默认关闭，仅 admin 可改（`/api/settings/telemetry`），可随时「撤销并忘记」；开启后 `installSalt` 由 `HOST_CREDENTIAL_KEY`（AES-256-GCM，AAD 绑定 `setting:telemetry:salt`）加密存 `settings` 表（未配置时 `vaultAvailable=false`，不降级明文）；模型名原样上传；结构化字段 HMAC 假名化、文本经 22 条清洗规则 + 发送前自检（不过检整条丢弃），Webhook/密钥/主机名/IP/路径等明文不传；完整边界与载荷见 [匿名使用遥测](telemetry.md)。

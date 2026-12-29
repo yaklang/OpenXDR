@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"entgo.io/ent/dialect/sql"
@@ -23,7 +22,7 @@ import (
 
 type Traffic struct{ traffic.Investigator }
 
-func (t *Traffic) enabled() bool { return t != nil && t.Enabled() }
+func (t *Traffic) enabled() bool { return t != nil && t.Enabled != nil && t.Enabled() }
 
 const trafficSources = "/api/system-integrations/traffic-sources"
 
@@ -98,16 +97,13 @@ func (t *Traffic) save(w http.ResponseWriter, r *http.Request) {
 		invalid("必须填写名称（最多 100 字符）和启用状态")
 		return
 	}
-	if u, err := integrationapi.ValidateTarget(body.URL); err != nil || u.ForceQuery || strings.Contains(body.URL, "#") {
+	if !validTrafficURL(body.URL) {
 		invalid("请填写无凭据、查询参数和片段的 HTTPS 地址")
 		return
 	}
-	if body.Ca != nil {
-		*body.Ca = strings.TrimSpace(*body.Ca)
-		if _, err := traffic.Roots(*body.Ca); err != nil {
-			invalid("CA 必须为 PEM 格式的证书")
-			return
-		}
+	if body.Ca != nil && !validTrafficCA(body.Ca) {
+		invalid("CA 必须为 PEM 格式的证书")
+		return
 	}
 	ctx := r.Context()
 	tx, err := t.DB.Tx(ctx)
@@ -159,19 +155,16 @@ func (t *Traffic) save(w http.ResponseWriter, r *http.Request) {
 	var hint string
 	if body.Token != nil {
 		token := strings.TrimSpace(*body.Token)
-		if token == "" || len(token) > 1024 || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+		if !validTrafficToken(token) {
 			invalid("访问令牌格式无效")
 			return
 		}
-		sealed, err = t.Vault.Seal(hostimport.Secret{Password: token}, traffic.Binding(id))
+		sealed, hint, err = sealTrafficToken(t.Vault, id, token)
 		if err != nil {
 			integrationapi.Error(w, 503, "vault_unavailable", "无法加密访问令牌，请检查 HOST_CREDENTIAL_KEY")
 			return
 		}
-		hint = "••••"
-		if len(token) >= 8 {
-			hint += token[len(token)-4:]
-		}
+
 	}
 	var saved *ent.TrafficSource
 	status := 200
@@ -231,8 +224,7 @@ func (t *Traffic) test(w http.ResponseWriter, r *http.Request) {
 	if integrationFailure(w, audit.Checked(ctx, t.DB.AuditLog.Create(), audit.Actor(ctx), audit.RemoteAddr(r), "traffic_source_test", id.String(), "")) {
 		return
 	}
-	now := time.Now().UTC()
-	_, reason := t.Lookup(ctx, src, traffic.Query{Window: traffic.Window{Address: "192.0.2.1", From: now.Add(-time.Minute), To: now}, Filters: traffic.Filters{View: "sessions"}, Limit: 1})
+	_, reason := t.Lookup(ctx, src, trafficTestQuery())
 	result := map[string]any{"ok": reason == ""}
 	if reason != "" {
 		result["error"] = reason
@@ -258,4 +250,25 @@ func deleteTrafficSource(r *http.Request, tx *ent.Tx, id uuid.UUID) error {
 		return err
 	}
 	return audit.Checked(ctx, tx.AuditLog.Create(), audit.Actor(ctx), audit.RemoteAddr(r), "traffic_source_deleted", id.String(), "")
+}
+
+func validTrafficURL(raw string) bool {
+	u, err := integrationapi.ValidateTarget(raw)
+	return err == nil && !u.ForceQuery && !strings.Contains(raw, "#")
+}
+func validTrafficCA(ca *string) bool {
+	*ca = strings.TrimSpace(*ca)
+	_, err := traffic.Roots(*ca)
+	return err == nil
+}
+func validTrafficToken(token string) bool {
+	return !(token == "" || len(token) > 1024 || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) >= 0)
+}
+func sealTrafficToken(vault *hostimport.Vault, id uuid.UUID, token string) ([]byte, string, error) {
+	sealed, err := vault.Seal(hostimport.Secret{Password: token}, traffic.Binding(id))
+	hint := "••••"
+	if len(token) >= 8 {
+		hint += token[len(token)-4:]
+	}
+	return sealed, hint, err
 }

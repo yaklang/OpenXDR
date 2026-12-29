@@ -60,9 +60,12 @@ import (
 	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
+	"openxdr/server/ent/linkactivity"
+	"openxdr/server/ent/linkcode"
 	"openxdr/server/ent/memory"
 	"openxdr/server/ent/neighbor"
 	"openxdr/server/ent/processbaseline"
+	"openxdr/server/ent/productlink"
 	"openxdr/server/ent/question"
 	"openxdr/server/ent/report"
 	"openxdr/server/ent/reportread"
@@ -197,12 +200,18 @@ type Client struct {
 	IntelConfirmation *IntelConfirmationClient
 	// Intent is the client for interacting with the Intent builders.
 	Intent *IntentClient
+	// LinkActivity is the client for interacting with the LinkActivity builders.
+	LinkActivity *LinkActivityClient
+	// LinkCode is the client for interacting with the LinkCode builders.
+	LinkCode *LinkCodeClient
 	// Memory is the client for interacting with the Memory builders.
 	Memory *MemoryClient
 	// Neighbor is the client for interacting with the Neighbor builders.
 	Neighbor *NeighborClient
 	// ProcessBaseline is the client for interacting with the ProcessBaseline builders.
 	ProcessBaseline *ProcessBaselineClient
+	// ProductLink is the client for interacting with the ProductLink builders.
+	ProductLink *ProductLinkClient
 	// Question is the client for interacting with the Question builders.
 	Question *QuestionClient
 	// Report is the client for interacting with the Report builders.
@@ -305,9 +314,12 @@ func (c *Client) init() {
 	c.IntelAllow = NewIntelAllowClient(c.config)
 	c.IntelConfirmation = NewIntelConfirmationClient(c.config)
 	c.Intent = NewIntentClient(c.config)
+	c.LinkActivity = NewLinkActivityClient(c.config)
+	c.LinkCode = NewLinkCodeClient(c.config)
 	c.Memory = NewMemoryClient(c.config)
 	c.Neighbor = NewNeighborClient(c.config)
 	c.ProcessBaseline = NewProcessBaselineClient(c.config)
+	c.ProductLink = NewProductLinkClient(c.config)
 	c.Question = NewQuestionClient(c.config)
 	c.Report = NewReportClient(c.config)
 	c.ReportRead = NewReportReadClient(c.config)
@@ -470,9 +482,12 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		IntelAllow:              NewIntelAllowClient(cfg),
 		IntelConfirmation:       NewIntelConfirmationClient(cfg),
 		Intent:                  NewIntentClient(cfg),
+		LinkActivity:            NewLinkActivityClient(cfg),
+		LinkCode:                NewLinkCodeClient(cfg),
 		Memory:                  NewMemoryClient(cfg),
 		Neighbor:                NewNeighborClient(cfg),
 		ProcessBaseline:         NewProcessBaselineClient(cfg),
+		ProductLink:             NewProductLinkClient(cfg),
 		Question:                NewQuestionClient(cfg),
 		Report:                  NewReportClient(cfg),
 		ReportRead:              NewReportReadClient(cfg),
@@ -562,9 +577,12 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		IntelAllow:              NewIntelAllowClient(cfg),
 		IntelConfirmation:       NewIntelConfirmationClient(cfg),
 		Intent:                  NewIntentClient(cfg),
+		LinkActivity:            NewLinkActivityClient(cfg),
+		LinkCode:                NewLinkCodeClient(cfg),
 		Memory:                  NewMemoryClient(cfg),
 		Neighbor:                NewNeighborClient(cfg),
 		ProcessBaseline:         NewProcessBaselineClient(cfg),
+		ProductLink:             NewProductLinkClient(cfg),
 		Question:                NewQuestionClient(cfg),
 		Report:                  NewReportClient(cfg),
 		ReportRead:              NewReportReadClient(cfg),
@@ -625,9 +643,10 @@ func (c *Client) Use(hooks ...Hook) {
 		c.Integration, c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
 		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
 		c.IntegrationToken, c.Intel, c.IntelAllow, c.IntelConfirmation, c.Intent,
-		c.Memory, c.Neighbor, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
-		c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session, c.SessionMessage,
-		c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression, c.Task, c.TaskRun,
+		c.LinkActivity, c.LinkCode, c.Memory, c.Neighbor, c.ProcessBaseline,
+		c.ProductLink, c.Question, c.Report, c.ReportRead, c.SSHKeyBaseline,
+		c.SSHKeyObservation, c.SSHLogin, c.Session, c.SessionMessage, c.Setting,
+		c.StandingRule, c.StandingRuleRun, c.Suppression, c.Task, c.TaskRun,
 		c.TrafficSource, c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision,
 		c.VulnRecord, c.Zone,
 	} {
@@ -649,9 +668,10 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.Integration, c.IntegrationAttempt, c.IntegrationDelivery, c.IntegrationEvent,
 		c.IntegrationGroup, c.IntegrationIdempotency, c.IntegrationSubscription,
 		c.IntegrationToken, c.Intel, c.IntelAllow, c.IntelConfirmation, c.Intent,
-		c.Memory, c.Neighbor, c.ProcessBaseline, c.Question, c.Report, c.ReportRead,
-		c.SSHKeyBaseline, c.SSHKeyObservation, c.SSHLogin, c.Session, c.SessionMessage,
-		c.Setting, c.StandingRule, c.StandingRuleRun, c.Suppression, c.Task, c.TaskRun,
+		c.LinkActivity, c.LinkCode, c.Memory, c.Neighbor, c.ProcessBaseline,
+		c.ProductLink, c.Question, c.Report, c.ReportRead, c.SSHKeyBaseline,
+		c.SSHKeyObservation, c.SSHLogin, c.Session, c.SessionMessage, c.Setting,
+		c.StandingRule, c.StandingRuleRun, c.Suppression, c.Task, c.TaskRun,
 		c.TrafficSource, c.TriageRun, c.TrustedSource, c.User, c.VerdictRevision,
 		c.VulnRecord, c.Zone,
 	} {
@@ -760,12 +780,18 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.IntelConfirmation.mutate(ctx, m)
 	case *IntentMutation:
 		return c.Intent.mutate(ctx, m)
+	case *LinkActivityMutation:
+		return c.LinkActivity.mutate(ctx, m)
+	case *LinkCodeMutation:
+		return c.LinkCode.mutate(ctx, m)
 	case *MemoryMutation:
 		return c.Memory.mutate(ctx, m)
 	case *NeighborMutation:
 		return c.Neighbor.mutate(ctx, m)
 	case *ProcessBaselineMutation:
 		return c.ProcessBaseline.mutate(ctx, m)
+	case *ProductLinkMutation:
+		return c.ProductLink.mutate(ctx, m)
 	case *QuestionMutation:
 		return c.Question.mutate(ctx, m)
 	case *ReportMutation:
@@ -7554,6 +7580,272 @@ func (c *IntentClient) mutate(ctx context.Context, m *IntentMutation) (Value, er
 	}
 }
 
+// LinkActivityClient is a client for the LinkActivity schema.
+type LinkActivityClient struct {
+	config
+}
+
+// NewLinkActivityClient returns a client for the LinkActivity from the given config.
+func NewLinkActivityClient(c config) *LinkActivityClient {
+	return &LinkActivityClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `linkactivity.Hooks(f(g(h())))`.
+func (c *LinkActivityClient) Use(hooks ...Hook) {
+	c.hooks.LinkActivity = append(c.hooks.LinkActivity, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `linkactivity.Intercept(f(g(h())))`.
+func (c *LinkActivityClient) Intercept(interceptors ...Interceptor) {
+	c.inters.LinkActivity = append(c.inters.LinkActivity, interceptors...)
+}
+
+// Create returns a builder for creating a LinkActivity entity.
+func (c *LinkActivityClient) Create() *LinkActivityCreate {
+	mutation := newLinkActivityMutation(c.config, OpCreate)
+	return &LinkActivityCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of LinkActivity entities.
+func (c *LinkActivityClient) CreateBulk(builders ...*LinkActivityCreate) *LinkActivityCreateBulk {
+	return &LinkActivityCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *LinkActivityClient) MapCreateBulk(slice any, setFunc func(*LinkActivityCreate, int)) *LinkActivityCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &LinkActivityCreateBulk{err: fmt.Errorf("calling to LinkActivityClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*LinkActivityCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &LinkActivityCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for LinkActivity.
+func (c *LinkActivityClient) Update() *LinkActivityUpdate {
+	mutation := newLinkActivityMutation(c.config, OpUpdate)
+	return &LinkActivityUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *LinkActivityClient) UpdateOne(_m *LinkActivity) *LinkActivityUpdateOne {
+	mutation := newLinkActivityMutation(c.config, OpUpdateOne, withLinkActivity(_m))
+	return &LinkActivityUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *LinkActivityClient) UpdateOneID(id uuid.UUID) *LinkActivityUpdateOne {
+	mutation := newLinkActivityMutation(c.config, OpUpdateOne, withLinkActivityID(id))
+	return &LinkActivityUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for LinkActivity.
+func (c *LinkActivityClient) Delete() *LinkActivityDelete {
+	mutation := newLinkActivityMutation(c.config, OpDelete)
+	return &LinkActivityDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *LinkActivityClient) DeleteOne(_m *LinkActivity) *LinkActivityDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *LinkActivityClient) DeleteOneID(id uuid.UUID) *LinkActivityDeleteOne {
+	builder := c.Delete().Where(linkactivity.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &LinkActivityDeleteOne{builder}
+}
+
+// Query returns a query builder for LinkActivity.
+func (c *LinkActivityClient) Query() *LinkActivityQuery {
+	return &LinkActivityQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeLinkActivity},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a LinkActivity entity by its id.
+func (c *LinkActivityClient) Get(ctx context.Context, id uuid.UUID) (*LinkActivity, error) {
+	return c.Query().Where(linkactivity.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *LinkActivityClient) GetX(ctx context.Context, id uuid.UUID) *LinkActivity {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *LinkActivityClient) Hooks() []Hook {
+	return c.hooks.LinkActivity
+}
+
+// Interceptors returns the client interceptors.
+func (c *LinkActivityClient) Interceptors() []Interceptor {
+	return c.inters.LinkActivity
+}
+
+func (c *LinkActivityClient) mutate(ctx context.Context, m *LinkActivityMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&LinkActivityCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&LinkActivityUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&LinkActivityUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&LinkActivityDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown LinkActivity mutation op: %q", m.Op())
+	}
+}
+
+// LinkCodeClient is a client for the LinkCode schema.
+type LinkCodeClient struct {
+	config
+}
+
+// NewLinkCodeClient returns a client for the LinkCode from the given config.
+func NewLinkCodeClient(c config) *LinkCodeClient {
+	return &LinkCodeClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `linkcode.Hooks(f(g(h())))`.
+func (c *LinkCodeClient) Use(hooks ...Hook) {
+	c.hooks.LinkCode = append(c.hooks.LinkCode, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `linkcode.Intercept(f(g(h())))`.
+func (c *LinkCodeClient) Intercept(interceptors ...Interceptor) {
+	c.inters.LinkCode = append(c.inters.LinkCode, interceptors...)
+}
+
+// Create returns a builder for creating a LinkCode entity.
+func (c *LinkCodeClient) Create() *LinkCodeCreate {
+	mutation := newLinkCodeMutation(c.config, OpCreate)
+	return &LinkCodeCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of LinkCode entities.
+func (c *LinkCodeClient) CreateBulk(builders ...*LinkCodeCreate) *LinkCodeCreateBulk {
+	return &LinkCodeCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *LinkCodeClient) MapCreateBulk(slice any, setFunc func(*LinkCodeCreate, int)) *LinkCodeCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &LinkCodeCreateBulk{err: fmt.Errorf("calling to LinkCodeClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*LinkCodeCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &LinkCodeCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for LinkCode.
+func (c *LinkCodeClient) Update() *LinkCodeUpdate {
+	mutation := newLinkCodeMutation(c.config, OpUpdate)
+	return &LinkCodeUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *LinkCodeClient) UpdateOne(_m *LinkCode) *LinkCodeUpdateOne {
+	mutation := newLinkCodeMutation(c.config, OpUpdateOne, withLinkCode(_m))
+	return &LinkCodeUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *LinkCodeClient) UpdateOneID(id uuid.UUID) *LinkCodeUpdateOne {
+	mutation := newLinkCodeMutation(c.config, OpUpdateOne, withLinkCodeID(id))
+	return &LinkCodeUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for LinkCode.
+func (c *LinkCodeClient) Delete() *LinkCodeDelete {
+	mutation := newLinkCodeMutation(c.config, OpDelete)
+	return &LinkCodeDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *LinkCodeClient) DeleteOne(_m *LinkCode) *LinkCodeDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *LinkCodeClient) DeleteOneID(id uuid.UUID) *LinkCodeDeleteOne {
+	builder := c.Delete().Where(linkcode.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &LinkCodeDeleteOne{builder}
+}
+
+// Query returns a query builder for LinkCode.
+func (c *LinkCodeClient) Query() *LinkCodeQuery {
+	return &LinkCodeQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeLinkCode},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a LinkCode entity by its id.
+func (c *LinkCodeClient) Get(ctx context.Context, id uuid.UUID) (*LinkCode, error) {
+	return c.Query().Where(linkcode.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *LinkCodeClient) GetX(ctx context.Context, id uuid.UUID) *LinkCode {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *LinkCodeClient) Hooks() []Hook {
+	return c.hooks.LinkCode
+}
+
+// Interceptors returns the client interceptors.
+func (c *LinkCodeClient) Interceptors() []Interceptor {
+	return c.inters.LinkCode
+}
+
+func (c *LinkCodeClient) mutate(ctx context.Context, m *LinkCodeMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&LinkCodeCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&LinkCodeUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&LinkCodeUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&LinkCodeDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown LinkCode mutation op: %q", m.Op())
+	}
+}
+
 // MemoryClient is a client for the Memory schema.
 type MemoryClient struct {
 	config
@@ -7950,6 +8242,139 @@ func (c *ProcessBaselineClient) mutate(ctx context.Context, m *ProcessBaselineMu
 		return (&ProcessBaselineDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown ProcessBaseline mutation op: %q", m.Op())
+	}
+}
+
+// ProductLinkClient is a client for the ProductLink schema.
+type ProductLinkClient struct {
+	config
+}
+
+// NewProductLinkClient returns a client for the ProductLink from the given config.
+func NewProductLinkClient(c config) *ProductLinkClient {
+	return &ProductLinkClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `productlink.Hooks(f(g(h())))`.
+func (c *ProductLinkClient) Use(hooks ...Hook) {
+	c.hooks.ProductLink = append(c.hooks.ProductLink, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `productlink.Intercept(f(g(h())))`.
+func (c *ProductLinkClient) Intercept(interceptors ...Interceptor) {
+	c.inters.ProductLink = append(c.inters.ProductLink, interceptors...)
+}
+
+// Create returns a builder for creating a ProductLink entity.
+func (c *ProductLinkClient) Create() *ProductLinkCreate {
+	mutation := newProductLinkMutation(c.config, OpCreate)
+	return &ProductLinkCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of ProductLink entities.
+func (c *ProductLinkClient) CreateBulk(builders ...*ProductLinkCreate) *ProductLinkCreateBulk {
+	return &ProductLinkCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ProductLinkClient) MapCreateBulk(slice any, setFunc func(*ProductLinkCreate, int)) *ProductLinkCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ProductLinkCreateBulk{err: fmt.Errorf("calling to ProductLinkClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ProductLinkCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ProductLinkCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for ProductLink.
+func (c *ProductLinkClient) Update() *ProductLinkUpdate {
+	mutation := newProductLinkMutation(c.config, OpUpdate)
+	return &ProductLinkUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ProductLinkClient) UpdateOne(_m *ProductLink) *ProductLinkUpdateOne {
+	mutation := newProductLinkMutation(c.config, OpUpdateOne, withProductLink(_m))
+	return &ProductLinkUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ProductLinkClient) UpdateOneID(id uuid.UUID) *ProductLinkUpdateOne {
+	mutation := newProductLinkMutation(c.config, OpUpdateOne, withProductLinkID(id))
+	return &ProductLinkUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for ProductLink.
+func (c *ProductLinkClient) Delete() *ProductLinkDelete {
+	mutation := newProductLinkMutation(c.config, OpDelete)
+	return &ProductLinkDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ProductLinkClient) DeleteOne(_m *ProductLink) *ProductLinkDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ProductLinkClient) DeleteOneID(id uuid.UUID) *ProductLinkDeleteOne {
+	builder := c.Delete().Where(productlink.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ProductLinkDeleteOne{builder}
+}
+
+// Query returns a query builder for ProductLink.
+func (c *ProductLinkClient) Query() *ProductLinkQuery {
+	return &ProductLinkQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeProductLink},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a ProductLink entity by its id.
+func (c *ProductLinkClient) Get(ctx context.Context, id uuid.UUID) (*ProductLink, error) {
+	return c.Query().Where(productlink.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ProductLinkClient) GetX(ctx context.Context, id uuid.UUID) *ProductLink {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *ProductLinkClient) Hooks() []Hook {
+	return c.hooks.ProductLink
+}
+
+// Interceptors returns the client interceptors.
+func (c *ProductLinkClient) Interceptors() []Interceptor {
+	return c.inters.ProductLink
+}
+
+func (c *ProductLinkClient) mutate(ctx context.Context, m *ProductLinkMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ProductLinkCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ProductLinkUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ProductLinkUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ProductLinkDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown ProductLink mutation op: %q", m.Op())
 	}
 }
 
@@ -10757,11 +11182,11 @@ type (
 		Gateway, Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
 		IntegrationAttempt, IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
-		IntelAllow, IntelConfirmation, Intent, Memory, Neighbor, ProcessBaseline,
-		Question, Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin,
-		Session, SessionMessage, Setting, StandingRule, StandingRuleRun, Suppression,
-		Task, TaskRun, TrafficSource, TriageRun, TrustedSource, User, VerdictRevision,
-		VulnRecord, Zone []ent.Hook
+		IntelAllow, IntelConfirmation, Intent, LinkActivity, LinkCode, Memory,
+		Neighbor, ProcessBaseline, ProductLink, Question, Report, ReportRead,
+		SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting,
+		StandingRule, StandingRuleRun, Suppression, Task, TaskRun, TrafficSource,
+		TriageRun, TrustedSource, User, VerdictRevision, VulnRecord, Zone []ent.Hook
 	}
 	inters struct {
 		AIJob, AIPolicy, AISessionBinding, AISkill, AIUsage, AVRule, AgentSession,
@@ -10772,11 +11197,12 @@ type (
 		Gateway, Group, GroupMember, HostCredential, IPInfo, Incident, Integration,
 		IntegrationAttempt, IntegrationDelivery, IntegrationEvent, IntegrationGroup,
 		IntegrationIdempotency, IntegrationSubscription, IntegrationToken, Intel,
-		IntelAllow, IntelConfirmation, Intent, Memory, Neighbor, ProcessBaseline,
-		Question, Report, ReportRead, SSHKeyBaseline, SSHKeyObservation, SSHLogin,
-		Session, SessionMessage, Setting, StandingRule, StandingRuleRun, Suppression,
-		Task, TaskRun, TrafficSource, TriageRun, TrustedSource, User, VerdictRevision,
-		VulnRecord, Zone []ent.Interceptor
+		IntelAllow, IntelConfirmation, Intent, LinkActivity, LinkCode, Memory,
+		Neighbor, ProcessBaseline, ProductLink, Question, Report, ReportRead,
+		SSHKeyBaseline, SSHKeyObservation, SSHLogin, Session, SessionMessage, Setting,
+		StandingRule, StandingRuleRun, Suppression, Task, TaskRun, TrafficSource,
+		TriageRun, TrustedSource, User, VerdictRevision, VulnRecord,
+		Zone []ent.Interceptor
 	}
 )
 
