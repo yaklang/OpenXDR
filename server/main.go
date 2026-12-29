@@ -430,9 +430,9 @@ func main() {
 	// 冷归档读取默认关闭：EVENT_ARCHIVE_READ=1 才把连接交给 /api/events 与问 AI 入口，关着时行为与改动前一致
 	archiveRead := archiveConn(ctx, db)
 	registerAIRoutes(ctx, routes, client, archiveRead, llmFor, assetEngine, aiRT, params)
-	integrations := api.Integrations(client, credentialVault, outboundAllow)
-	routes.Handle("/api/system-integrations", integrations)
-	routes.Handle("/api/system-integrations/", integrations)
+	// 产品对接与高级设置共用集成身份、出站策略和流量源。
+	links := productLinks(trafficLookup, containmentEngine, hub, notifySettings, params)
+	links.MapAdmin(routes)
 	startIntegrationDelivery(ctx, client, credentialVault, outboundAllow)
 	changeSyncer := &changerecords.Syncer{
 		DB:       client,
@@ -458,7 +458,7 @@ func main() {
 		routes.Handle(p, api.GateDeception(deceptionStore, http.StatusNotFound, coreHandler))
 	}
 	routes.Handle("/", coreHandler)
-	mux := publicMux(auth.Middleware(client, routes), db, client, registry, enrollSvc, dists, events, webhook.Send, deceptionStore, params, intelStore, containmentEngine)
+	mux := publicMux(auth.Middleware(client, routes), db, client, registry, enrollSvc, dists, events, webhook.Send, deceptionStore, params, intelStore, links)
 	// 经反向代理时还原客户端地址，登录退避与审计才按真人计
 	trustedProxies, err := realip.Parse(os.Getenv("TRUSTED_PROXIES"))
 	if err != nil {
@@ -1580,7 +1580,7 @@ func registerAIRoutes(ctx context.Context, routes *http.ServeMux, client *ent.Cl
 }
 
 // publicMux 外层路由：指标、健康检查与免登录的接入端点，其余交给需登录的 app。
-func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prometheus.Registry, enrollSvc *enroll.Service, dists enroll.Dists, events eventbus.Bus, notify func(ctx context.Context, title, body, path string) error, deceptionStore *decoy.Store, params *runparam.Store, intelStore *intel.Store, executors *containment.Engine) *http.ServeMux {
+func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prometheus.Registry, enrollSvc *enroll.Service, dists enroll.Dists, events eventbus.Bus, notify func(ctx context.Context, title, body, path string) error, deceptionStore *decoy.Store, params *runparam.Store, intelStore *intel.Store, links *api.Links) *http.ServeMux {
 	mux := http.NewServeMux()
 	// 集成 API 的闸门是控制台里由全局管理员启用的集成与签发的 Token，不再另设全局开关；
 	// 游标密钥由 HOST_CREDENTIAL_KEY 派生，没配主密钥时集成 API 返回 503
@@ -1617,8 +1617,8 @@ func publicMux(app http.Handler, db *sql.DB, client *ent.Client, registry *prome
 		AV: func(ctx context.Context, origin av.Origin, event av.Event) error {
 			return events.Publish(ctx, ingest.AVEnvelope(origin, event))
 		}}
-	if executors != nil {
-		integrationAPI.Actions = executors
+	if links != nil {
+		links.MapPublic(mux, integrationAPI)
 	}
 	mux.Handle("/api/integration/v1/", integrationAPI.Handler())
 	mux.Handle("/metrics", telemetry.Handler(registry))
@@ -1782,4 +1782,20 @@ func commandSigner(enabled bool) ed25519.PrivateKey {
 		os.Exit(1)
 	}
 	return key
+}
+
+func productLinks(trafficLookup *api.Traffic, containmentEngine *containment.Engine, hub *response.Hub, notifySettings *notify.Settings, params *runparam.Store) *api.Links {
+	links := &api.Links{Traffic: trafficLookup, Engine: containmentEngine, PublicKey: hub.SignerPublic(),
+		ConnectorEnabled: func() bool { return params.Bool("CONNECTOR_INGEST_ENABLED") },
+		Origin: func(ctx context.Context) string {
+			target, err := notifySettings.Current(ctx)
+			if err != nil {
+				return ""
+			}
+			return api.PlatformOrigin(target.LinkBase)
+		}}
+	if containmentEngine != nil {
+		containmentEngine.PlatformOrigin = links.Origin
+	}
+	return links
 }

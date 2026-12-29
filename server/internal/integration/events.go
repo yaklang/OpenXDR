@@ -240,6 +240,7 @@ func (s *Service) postEvents(w http.ResponseWriter, r *http.Request) {
 		Error(w, 503, "unavailable", "the batch could not be accepted and some events may already be stored; keep it and resend it unchanged")
 		return
 	}
+	RecordActivity(r.Context(), s.DB, p.Integration.ID, "alerts", len(events))
 	acks := make([]connectorEventAck, len(events))
 	for i, ev := range events {
 		unmapped := ev.Unmapped

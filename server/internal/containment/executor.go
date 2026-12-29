@@ -729,6 +729,8 @@ type SignedAction struct {
 }
 
 type actionPayload struct {
+	Approver  string     `json:"approver,omitempty"`
+	URL       string     `json:"url,omitempty"`
 	V         int        `json:"v"`
 	ID        uuid.UUID  `json:"id"`
 	Executor  uuid.UUID  `json:"executor"`
@@ -871,6 +873,12 @@ func (e *Engine) actionFor(ctx context.Context, db *ent.Client, x *ent.Executor,
 		return p, "", err
 	}
 	p.Reason = shortReason(c.Reason)
+	if c.DecidedBy != nil && *c.DecidedBy != "" {
+		p.Approver = BlockApprover(c.DecidedBy)
+	}
+	if e.PlatformOrigin != nil {
+		p.URL = AddressURL(e.PlatformOrigin(ctx), p.Address)
+	}
 	if cmd.Kind == KindUnblockAddress {
 		if c.CommandID == nil {
 			return p, "找不到原来的封锁任务", nil
@@ -1237,4 +1245,26 @@ func executorIdle(ctx context.Context, tx *ent.Tx, id uuid.UUID) error {
 		return ErrExecutorBusy
 	}
 	return nil
+}
+
+// BlockApprover 对外只公开批准方式，不给操作人姓名。
+func BlockApprover(actor *string) string {
+	if actor == nil || *actor == "" {
+		return "auto"
+	}
+	if *actor == commandgate.ReviewerActor {
+		return "ai"
+	}
+	return "person"
+}
+
+func AddressURL(origin, address string) string {
+	if !strings.HasPrefix(origin, "https://") {
+		return ""
+	}
+	ip, err := netip.ParseAddr(address)
+	if err != nil || ip.Zone() != "" {
+		return ""
+	}
+	return origin + "/containment/addresses/" + ip.Unmap().String()
 }

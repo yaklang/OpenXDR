@@ -142,6 +142,8 @@ func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (A
 		defer stop()
 		if err := upd.Exec(saveCtx); err != nil {
 			slog.Warn("流量源状态未能保存", "source", src.ID, "err", err)
+		} else if reason == "" {
+			integration.RecordActivity(saveCtx, c.DB, src.ID, "lookup", 1)
 		}
 	}
 	return answer, reason

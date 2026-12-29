@@ -112,12 +112,18 @@ type Tx struct {
 	IntelConfirmation *IntelConfirmationClient
 	// Intent is the client for interacting with the Intent builders.
 	Intent *IntentClient
+	// LinkActivity is the client for interacting with the LinkActivity builders.
+	LinkActivity *LinkActivityClient
+	// LinkCode is the client for interacting with the LinkCode builders.
+	LinkCode *LinkCodeClient
 	// Memory is the client for interacting with the Memory builders.
 	Memory *MemoryClient
 	// Neighbor is the client for interacting with the Neighbor builders.
 	Neighbor *NeighborClient
 	// ProcessBaseline is the client for interacting with the ProcessBaseline builders.
 	ProcessBaseline *ProcessBaselineClient
+	// ProductLink is the client for interacting with the ProductLink builders.
+	ProductLink *ProductLinkClient
 	// Question is the client for interacting with the Question builders.
 	Question *QuestionClient
 	// Report is the client for interacting with the Report builders.
@@ -340,9 +346,12 @@ func (tx *Tx) init() {
 	tx.IntelAllow = NewIntelAllowClient(tx.config)
 	tx.IntelConfirmation = NewIntelConfirmationClient(tx.config)
 	tx.Intent = NewIntentClient(tx.config)
+	tx.LinkActivity = NewLinkActivityClient(tx.config)
+	tx.LinkCode = NewLinkCodeClient(tx.config)
 	tx.Memory = NewMemoryClient(tx.config)
 	tx.Neighbor = NewNeighborClient(tx.config)
 	tx.ProcessBaseline = NewProcessBaselineClient(tx.config)
+	tx.ProductLink = NewProductLinkClient(tx.config)
 	tx.Question = NewQuestionClient(tx.config)
 	tx.Report = NewReportClient(tx.config)
 	tx.ReportRead = NewReportReadClient(tx.config)

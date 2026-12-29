@@ -72,6 +72,7 @@ func (Containment) Fields() []ent.Field {
 func (Containment) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("key", "state"),
+		index.Fields("target", "group_id", "created_at"),
 		index.Fields("state", "expires_at"),
 		index.Fields("alert_id"),
 		index.Fields("created_at"),

@@ -46,9 +46,10 @@ const (
 )
 
 type Engine struct {
-	DB  *ent.Client
-	SQL *sql.DB
-	Hub *response.Hub
+	PlatformOrigin func(context.Context) string
+	DB             *ent.Client
+	SQL            *sql.DB
+	Hub            *response.Hub
 	// 隔离主机时放行的地址（ISOLATION_ALLOW），为空则不做隔离，同时用来挡住封锁 server 自己
 	AllowEndpoints []string
 	// 开关与范围，每轮从控制台配置读取；为 nil 时（测试）按 Scope 常开

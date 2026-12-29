@@ -443,6 +443,135 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /link:
+    post:
+      operationId: redeemLinkCode
+      tags: [links]
+      security: []
+      description: 使用接入码兑换凭据。仅 HTTPS，不跟随重定向。15 分钟内有效，成功后不能重用。只认平台保存的授权。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, product, name]
+              properties:
+                code:
+                  type: string
+                  writeOnly: true
+                  description: 一次性接入码，禁止记录
+                product: {type: string, enum: [waf, ndr]}
+                version: {type: string}
+                name: {type: string, minLength: 1, maxLength: 100}
+                lookup:
+                  type: object
+                  description: 仅获准回查的网络探针可提供
+                  required: [url, token]
+                  properties:
+                    url: {type: string, format: uri}
+                    token: {type: string, writeOnly: true, maxLength: 1024}
+                    ca: {type: string, description: PEM 格式的 CA 证书}
+      responses:
+        '200':
+          description: 仅本次返回明文，须保存全部授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LinkResult'
+        '400':
+          description: 参数或能力无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 接入码无效、过期、已用或已作废
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同组已有同类对接或资源冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 来源地址请求过多
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 无法兑换
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /events/dispositions:
+    post:
+      operationId: eventDispositions
+      tags: [events]
+      security:
+      - BearerToken: []
+      description: 需要 events:write 和唯一授权组。仅查询本身份上报的编号，建议每分钟至多一次。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: {type: string, format: uuid}
+      responses:
+        '200':
+          description: 按输入顺序返回，未落库与无权查看均为 not_found
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EventDisposition'
+        '400':
+          description: 编号或数量无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 凭据无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 授权不足
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 请求过多
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 暂时无法查询
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /events:
     post:
       operationId: postConnectorEvents
@@ -1426,6 +1555,79 @@ components:
           description: Alerts produced by or deduplicated from this event.
           items:
             $ref: '#/components/schemas/ConnectorEventAlert'
+    LinkResult:
+      type: object
+      required: [platformUrl, group, grants]
+      properties:
+        platformUrl: {type: string, format: uri}
+        group:
+          type: object
+          required: [id, name]
+          properties:
+            id: {type: string, format: uuid}
+            name: {type: string}
+        grants:
+          type: array
+          description: 上报与执行分别授权，仅回查时为空数组
+          items:
+            type: object
+            required: [capabilities, integrationId, token, scopes, expiresAt]
+            properties:
+              capabilities:
+                type: array
+                items: {type: string, enum: [alerts, intel, actions]}
+              integrationId: {type: string, format: uuid}
+              token: {type: string, format: password}
+              scopes:
+                type: array
+                items: {type: string, enum: ['events:write', 'intel:read', 'actions:execute']}
+              expiresAt: {type: string, format: date-time}
+        executor:
+          type: object
+          required: [executorId, groupId, publicKey]
+          properties:
+            executorId: {type: string, format: uuid, description: 执行身份的集成编号}
+            groupId: {type: string, format: uuid}
+            publicKey: {type: string, format: byte, description: Ed25519 公钥}
+        lookup:
+          type: object
+          required: [status]
+          properties:
+            status: {type: string, enum: [pending, skipped]}
+    EventDisposition:
+      type: object
+      required: [id, status, alerted, incident, block]
+      properties:
+        id: {type: string, format: uuid}
+        status: {type: string, enum: [stored, not_found]}
+        alerted: {type: boolean}
+        incident:
+          type: object
+          nullable: true
+          required: [id, verdict]
+          properties:
+            id: {type: string, format: uuid}
+            verdict: {type: string, enum: [pending, benign, suspicious, malicious]}
+            url: {type: string, format: uri}
+        block:
+          type: object
+          required: [state]
+          properties:
+            state: {type: string, enum: [none, proposed, active, ended, refused]}
+            address: {type: string}
+            point:
+              type: object
+              required: [kind, label]
+              properties:
+                kind: {type: string, enum: [waf, gateway, host]}
+                label: {type: string}
+            approver: {type: string, enum: [ai, person, auto]}
+            startedAt: {type: string, format: date-time}
+            expiresAt: {type: string, format: date-time}
+            endedAt: {type: string, format: date-time}
+            reason: {type: string, enum: [own_address, registered, logged_in, ai_declined, person_declined, limit, failed, other], description: 只在 refused 时提供}
+            verify: {type: string, enum: [blocked, quiet, answered, elsewhere, unknown]}
+            url: {type: string, format: uri}
     SignedAction:
       type: object
       required:
@@ -1439,7 +1641,7 @@ components:
         signature:
           type: string
           format: byte
-          description: Ed25519 签名，被签内容是 "openxdr-action-v1" 加一个零字节，再接 payload 原文；公钥由管理员从控制台抄录
+          description: Ed25519 签名，被签内容是 "openxdr-action-v1" 加一个零字节，再接 payload 原文；公钥由管理员从控制台抄录或在接入码兑换时提供
     Action:
       type: object
       description: SignedAction.payload 解码后的内容
@@ -1482,6 +1684,8 @@ components:
         issuedAt:
           type: string
           format: date-time
+        approver: {type: string, enum: [ai, person]}
+        url: {type: string, format: uri, description: 验签后仅显示与平台同源的 HTTPS 地址}
         claimBy:
           type: string
           format: date-time

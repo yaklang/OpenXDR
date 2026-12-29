@@ -56,10 +56,13 @@ import (
 	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
+	"openxdr/server/ent/linkactivity"
+	"openxdr/server/ent/linkcode"
 	"openxdr/server/ent/memory"
 	"openxdr/server/ent/neighbor"
 	"openxdr/server/ent/predicate"
 	"openxdr/server/ent/processbaseline"
+	"openxdr/server/ent/productlink"
 	"openxdr/server/ent/question"
 	"openxdr/server/ent/report"
 	"openxdr/server/ent/reportread"
@@ -148,9 +151,12 @@ const (
 	TypeIntelAllow              = "IntelAllow"
 	TypeIntelConfirmation       = "IntelConfirmation"
 	TypeIntent                  = "Intent"
+	TypeLinkActivity            = "LinkActivity"
+	TypeLinkCode                = "LinkCode"
 	TypeMemory                  = "Memory"
 	TypeNeighbor                = "Neighbor"
 	TypeProcessBaseline         = "ProcessBaseline"
+	TypeProductLink             = "ProductLink"
 	TypeQuestion                = "Question"
 	TypeReport                  = "Report"
 	TypeReportRead              = "ReportRead"
@@ -50802,6 +50808,1680 @@ func (m *IntentMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown Intent edge %s", name)
 }
 
+// LinkActivityMutation represents an operation that mutates the LinkActivity nodes in the graph.
+type LinkActivityMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *uuid.UUID
+	source_id     *uuid.UUID
+	capability    *string
+	slot          *int
+	addslot       *int
+	last_at       *time.Time
+	total         *int64
+	addtotal      *int64
+	clearedFields map[string]struct{}
+	done          bool
+	oldValue      func(context.Context) (*LinkActivity, error)
+	predicates    []predicate.LinkActivity
+}
+
+var _ ent.Mutation = (*LinkActivityMutation)(nil)
+
+// linkactivityOption allows management of the mutation configuration using functional options.
+type linkactivityOption func(*LinkActivityMutation)
+
+// newLinkActivityMutation creates new mutation for the LinkActivity entity.
+func newLinkActivityMutation(c config, op Op, opts ...linkactivityOption) *LinkActivityMutation {
+	m := &LinkActivityMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeLinkActivity,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withLinkActivityID sets the ID field of the mutation.
+func withLinkActivityID(id uuid.UUID) linkactivityOption {
+	return func(m *LinkActivityMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *LinkActivity
+		)
+		m.oldValue = func(ctx context.Context) (*LinkActivity, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().LinkActivity.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withLinkActivity sets the old LinkActivity of the mutation.
+func withLinkActivity(node *LinkActivity) linkactivityOption {
+	return func(m *LinkActivityMutation) {
+		m.oldValue = func(context.Context) (*LinkActivity, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m LinkActivityMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m LinkActivityMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of LinkActivity entities.
+func (m *LinkActivityMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *LinkActivityMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *LinkActivityMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().LinkActivity.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetSourceID sets the "source_id" field.
+func (m *LinkActivityMutation) SetSourceID(u uuid.UUID) {
+	m.source_id = &u
+}
+
+// SourceID returns the value of the "source_id" field in the mutation.
+func (m *LinkActivityMutation) SourceID() (r uuid.UUID, exists bool) {
+	v := m.source_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSourceID returns the old "source_id" field's value of the LinkActivity entity.
+// If the LinkActivity object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkActivityMutation) OldSourceID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSourceID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSourceID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSourceID: %w", err)
+	}
+	return oldValue.SourceID, nil
+}
+
+// ResetSourceID resets all changes to the "source_id" field.
+func (m *LinkActivityMutation) ResetSourceID() {
+	m.source_id = nil
+}
+
+// SetCapability sets the "capability" field.
+func (m *LinkActivityMutation) SetCapability(s string) {
+	m.capability = &s
+}
+
+// Capability returns the value of the "capability" field in the mutation.
+func (m *LinkActivityMutation) Capability() (r string, exists bool) {
+	v := m.capability
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCapability returns the old "capability" field's value of the LinkActivity entity.
+// If the LinkActivity object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkActivityMutation) OldCapability(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCapability is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCapability requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCapability: %w", err)
+	}
+	return oldValue.Capability, nil
+}
+
+// ResetCapability resets all changes to the "capability" field.
+func (m *LinkActivityMutation) ResetCapability() {
+	m.capability = nil
+}
+
+// SetSlot sets the "slot" field.
+func (m *LinkActivityMutation) SetSlot(i int) {
+	m.slot = &i
+	m.addslot = nil
+}
+
+// Slot returns the value of the "slot" field in the mutation.
+func (m *LinkActivityMutation) Slot() (r int, exists bool) {
+	v := m.slot
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSlot returns the old "slot" field's value of the LinkActivity entity.
+// If the LinkActivity object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkActivityMutation) OldSlot(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSlot is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSlot requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSlot: %w", err)
+	}
+	return oldValue.Slot, nil
+}
+
+// AddSlot adds i to the "slot" field.
+func (m *LinkActivityMutation) AddSlot(i int) {
+	if m.addslot != nil {
+		*m.addslot += i
+	} else {
+		m.addslot = &i
+	}
+}
+
+// AddedSlot returns the value that was added to the "slot" field in this mutation.
+func (m *LinkActivityMutation) AddedSlot() (r int, exists bool) {
+	v := m.addslot
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetSlot resets all changes to the "slot" field.
+func (m *LinkActivityMutation) ResetSlot() {
+	m.slot = nil
+	m.addslot = nil
+}
+
+// SetLastAt sets the "last_at" field.
+func (m *LinkActivityMutation) SetLastAt(t time.Time) {
+	m.last_at = &t
+}
+
+// LastAt returns the value of the "last_at" field in the mutation.
+func (m *LinkActivityMutation) LastAt() (r time.Time, exists bool) {
+	v := m.last_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastAt returns the old "last_at" field's value of the LinkActivity entity.
+// If the LinkActivity object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkActivityMutation) OldLastAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastAt: %w", err)
+	}
+	return oldValue.LastAt, nil
+}
+
+// ResetLastAt resets all changes to the "last_at" field.
+func (m *LinkActivityMutation) ResetLastAt() {
+	m.last_at = nil
+}
+
+// SetTotal sets the "total" field.
+func (m *LinkActivityMutation) SetTotal(i int64) {
+	m.total = &i
+	m.addtotal = nil
+}
+
+// Total returns the value of the "total" field in the mutation.
+func (m *LinkActivityMutation) Total() (r int64, exists bool) {
+	v := m.total
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTotal returns the old "total" field's value of the LinkActivity entity.
+// If the LinkActivity object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkActivityMutation) OldTotal(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTotal is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTotal requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTotal: %w", err)
+	}
+	return oldValue.Total, nil
+}
+
+// AddTotal adds i to the "total" field.
+func (m *LinkActivityMutation) AddTotal(i int64) {
+	if m.addtotal != nil {
+		*m.addtotal += i
+	} else {
+		m.addtotal = &i
+	}
+}
+
+// AddedTotal returns the value that was added to the "total" field in this mutation.
+func (m *LinkActivityMutation) AddedTotal() (r int64, exists bool) {
+	v := m.addtotal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTotal resets all changes to the "total" field.
+func (m *LinkActivityMutation) ResetTotal() {
+	m.total = nil
+	m.addtotal = nil
+}
+
+// Where appends a list predicates to the LinkActivityMutation builder.
+func (m *LinkActivityMutation) Where(ps ...predicate.LinkActivity) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the LinkActivityMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *LinkActivityMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.LinkActivity, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *LinkActivityMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *LinkActivityMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (LinkActivity).
+func (m *LinkActivityMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *LinkActivityMutation) Fields() []string {
+	fields := make([]string, 0, 5)
+	if m.source_id != nil {
+		fields = append(fields, linkactivity.FieldSourceID)
+	}
+	if m.capability != nil {
+		fields = append(fields, linkactivity.FieldCapability)
+	}
+	if m.slot != nil {
+		fields = append(fields, linkactivity.FieldSlot)
+	}
+	if m.last_at != nil {
+		fields = append(fields, linkactivity.FieldLastAt)
+	}
+	if m.total != nil {
+		fields = append(fields, linkactivity.FieldTotal)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *LinkActivityMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case linkactivity.FieldSourceID:
+		return m.SourceID()
+	case linkactivity.FieldCapability:
+		return m.Capability()
+	case linkactivity.FieldSlot:
+		return m.Slot()
+	case linkactivity.FieldLastAt:
+		return m.LastAt()
+	case linkactivity.FieldTotal:
+		return m.Total()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *LinkActivityMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case linkactivity.FieldSourceID:
+		return m.OldSourceID(ctx)
+	case linkactivity.FieldCapability:
+		return m.OldCapability(ctx)
+	case linkactivity.FieldSlot:
+		return m.OldSlot(ctx)
+	case linkactivity.FieldLastAt:
+		return m.OldLastAt(ctx)
+	case linkactivity.FieldTotal:
+		return m.OldTotal(ctx)
+	}
+	return nil, fmt.Errorf("unknown LinkActivity field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *LinkActivityMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case linkactivity.FieldSourceID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSourceID(v)
+		return nil
+	case linkactivity.FieldCapability:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCapability(v)
+		return nil
+	case linkactivity.FieldSlot:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSlot(v)
+		return nil
+	case linkactivity.FieldLastAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastAt(v)
+		return nil
+	case linkactivity.FieldTotal:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTotal(v)
+		return nil
+	}
+	return fmt.Errorf("unknown LinkActivity field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *LinkActivityMutation) AddedFields() []string {
+	var fields []string
+	if m.addslot != nil {
+		fields = append(fields, linkactivity.FieldSlot)
+	}
+	if m.addtotal != nil {
+		fields = append(fields, linkactivity.FieldTotal)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *LinkActivityMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case linkactivity.FieldSlot:
+		return m.AddedSlot()
+	case linkactivity.FieldTotal:
+		return m.AddedTotal()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *LinkActivityMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case linkactivity.FieldSlot:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSlot(v)
+		return nil
+	case linkactivity.FieldTotal:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTotal(v)
+		return nil
+	}
+	return fmt.Errorf("unknown LinkActivity numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *LinkActivityMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *LinkActivityMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *LinkActivityMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown LinkActivity nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *LinkActivityMutation) ResetField(name string) error {
+	switch name {
+	case linkactivity.FieldSourceID:
+		m.ResetSourceID()
+		return nil
+	case linkactivity.FieldCapability:
+		m.ResetCapability()
+		return nil
+	case linkactivity.FieldSlot:
+		m.ResetSlot()
+		return nil
+	case linkactivity.FieldLastAt:
+		m.ResetLastAt()
+		return nil
+	case linkactivity.FieldTotal:
+		m.ResetTotal()
+		return nil
+	}
+	return fmt.Errorf("unknown LinkActivity field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *LinkActivityMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *LinkActivityMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *LinkActivityMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *LinkActivityMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *LinkActivityMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *LinkActivityMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *LinkActivityMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown LinkActivity unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *LinkActivityMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown LinkActivity edge %s", name)
+}
+
+// LinkCodeMutation represents an operation that mutates the LinkCode nodes in the graph.
+type LinkCodeMutation struct {
+	config
+	op                 Op
+	typ                string
+	id                 *uuid.UUID
+	digest             *[]byte
+	product            *string
+	name               *string
+	group_id           *uuid.UUID
+	capabilities       *[]string
+	appendcapabilities []string
+	asset_id           *uuid.UUID
+	link_id            *uuid.UUID
+	issuer_id          *uuid.UUID
+	expires_at         *time.Time
+	attempts           *int
+	addattempts        *int
+	used_at            *time.Time
+	revoked_at         *time.Time
+	clearedFields      map[string]struct{}
+	done               bool
+	oldValue           func(context.Context) (*LinkCode, error)
+	predicates         []predicate.LinkCode
+}
+
+var _ ent.Mutation = (*LinkCodeMutation)(nil)
+
+// linkcodeOption allows management of the mutation configuration using functional options.
+type linkcodeOption func(*LinkCodeMutation)
+
+// newLinkCodeMutation creates new mutation for the LinkCode entity.
+func newLinkCodeMutation(c config, op Op, opts ...linkcodeOption) *LinkCodeMutation {
+	m := &LinkCodeMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeLinkCode,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withLinkCodeID sets the ID field of the mutation.
+func withLinkCodeID(id uuid.UUID) linkcodeOption {
+	return func(m *LinkCodeMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *LinkCode
+		)
+		m.oldValue = func(ctx context.Context) (*LinkCode, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().LinkCode.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withLinkCode sets the old LinkCode of the mutation.
+func withLinkCode(node *LinkCode) linkcodeOption {
+	return func(m *LinkCodeMutation) {
+		m.oldValue = func(context.Context) (*LinkCode, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m LinkCodeMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m LinkCodeMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of LinkCode entities.
+func (m *LinkCodeMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *LinkCodeMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *LinkCodeMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().LinkCode.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetDigest sets the "digest" field.
+func (m *LinkCodeMutation) SetDigest(b []byte) {
+	m.digest = &b
+}
+
+// Digest returns the value of the "digest" field in the mutation.
+func (m *LinkCodeMutation) Digest() (r []byte, exists bool) {
+	v := m.digest
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDigest returns the old "digest" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldDigest(ctx context.Context) (v []byte, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDigest is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDigest requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDigest: %w", err)
+	}
+	return oldValue.Digest, nil
+}
+
+// ResetDigest resets all changes to the "digest" field.
+func (m *LinkCodeMutation) ResetDigest() {
+	m.digest = nil
+}
+
+// SetProduct sets the "product" field.
+func (m *LinkCodeMutation) SetProduct(s string) {
+	m.product = &s
+}
+
+// Product returns the value of the "product" field in the mutation.
+func (m *LinkCodeMutation) Product() (r string, exists bool) {
+	v := m.product
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldProduct returns the old "product" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldProduct(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldProduct is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldProduct requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldProduct: %w", err)
+	}
+	return oldValue.Product, nil
+}
+
+// ResetProduct resets all changes to the "product" field.
+func (m *LinkCodeMutation) ResetProduct() {
+	m.product = nil
+}
+
+// SetName sets the "name" field.
+func (m *LinkCodeMutation) SetName(s string) {
+	m.name = &s
+}
+
+// Name returns the value of the "name" field in the mutation.
+func (m *LinkCodeMutation) Name() (r string, exists bool) {
+	v := m.name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldName returns the old "name" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldName: %w", err)
+	}
+	return oldValue.Name, nil
+}
+
+// ResetName resets all changes to the "name" field.
+func (m *LinkCodeMutation) ResetName() {
+	m.name = nil
+}
+
+// SetGroupID sets the "group_id" field.
+func (m *LinkCodeMutation) SetGroupID(u uuid.UUID) {
+	m.group_id = &u
+}
+
+// GroupID returns the value of the "group_id" field in the mutation.
+func (m *LinkCodeMutation) GroupID() (r uuid.UUID, exists bool) {
+	v := m.group_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGroupID returns the old "group_id" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldGroupID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGroupID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGroupID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGroupID: %w", err)
+	}
+	return oldValue.GroupID, nil
+}
+
+// ResetGroupID resets all changes to the "group_id" field.
+func (m *LinkCodeMutation) ResetGroupID() {
+	m.group_id = nil
+}
+
+// SetCapabilities sets the "capabilities" field.
+func (m *LinkCodeMutation) SetCapabilities(s []string) {
+	m.capabilities = &s
+	m.appendcapabilities = nil
+}
+
+// Capabilities returns the value of the "capabilities" field in the mutation.
+func (m *LinkCodeMutation) Capabilities() (r []string, exists bool) {
+	v := m.capabilities
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCapabilities returns the old "capabilities" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldCapabilities(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCapabilities is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCapabilities requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCapabilities: %w", err)
+	}
+	return oldValue.Capabilities, nil
+}
+
+// AppendCapabilities adds s to the "capabilities" field.
+func (m *LinkCodeMutation) AppendCapabilities(s []string) {
+	m.appendcapabilities = append(m.appendcapabilities, s...)
+}
+
+// AppendedCapabilities returns the list of values that were appended to the "capabilities" field in this mutation.
+func (m *LinkCodeMutation) AppendedCapabilities() ([]string, bool) {
+	if len(m.appendcapabilities) == 0 {
+		return nil, false
+	}
+	return m.appendcapabilities, true
+}
+
+// ResetCapabilities resets all changes to the "capabilities" field.
+func (m *LinkCodeMutation) ResetCapabilities() {
+	m.capabilities = nil
+	m.appendcapabilities = nil
+}
+
+// SetAssetID sets the "asset_id" field.
+func (m *LinkCodeMutation) SetAssetID(u uuid.UUID) {
+	m.asset_id = &u
+}
+
+// AssetID returns the value of the "asset_id" field in the mutation.
+func (m *LinkCodeMutation) AssetID() (r uuid.UUID, exists bool) {
+	v := m.asset_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAssetID returns the old "asset_id" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldAssetID(ctx context.Context) (v *uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAssetID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAssetID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAssetID: %w", err)
+	}
+	return oldValue.AssetID, nil
+}
+
+// ClearAssetID clears the value of the "asset_id" field.
+func (m *LinkCodeMutation) ClearAssetID() {
+	m.asset_id = nil
+	m.clearedFields[linkcode.FieldAssetID] = struct{}{}
+}
+
+// AssetIDCleared returns if the "asset_id" field was cleared in this mutation.
+func (m *LinkCodeMutation) AssetIDCleared() bool {
+	_, ok := m.clearedFields[linkcode.FieldAssetID]
+	return ok
+}
+
+// ResetAssetID resets all changes to the "asset_id" field.
+func (m *LinkCodeMutation) ResetAssetID() {
+	m.asset_id = nil
+	delete(m.clearedFields, linkcode.FieldAssetID)
+}
+
+// SetLinkID sets the "link_id" field.
+func (m *LinkCodeMutation) SetLinkID(u uuid.UUID) {
+	m.link_id = &u
+}
+
+// LinkID returns the value of the "link_id" field in the mutation.
+func (m *LinkCodeMutation) LinkID() (r uuid.UUID, exists bool) {
+	v := m.link_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLinkID returns the old "link_id" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldLinkID(ctx context.Context) (v *uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLinkID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLinkID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLinkID: %w", err)
+	}
+	return oldValue.LinkID, nil
+}
+
+// ClearLinkID clears the value of the "link_id" field.
+func (m *LinkCodeMutation) ClearLinkID() {
+	m.link_id = nil
+	m.clearedFields[linkcode.FieldLinkID] = struct{}{}
+}
+
+// LinkIDCleared returns if the "link_id" field was cleared in this mutation.
+func (m *LinkCodeMutation) LinkIDCleared() bool {
+	_, ok := m.clearedFields[linkcode.FieldLinkID]
+	return ok
+}
+
+// ResetLinkID resets all changes to the "link_id" field.
+func (m *LinkCodeMutation) ResetLinkID() {
+	m.link_id = nil
+	delete(m.clearedFields, linkcode.FieldLinkID)
+}
+
+// SetIssuerID sets the "issuer_id" field.
+func (m *LinkCodeMutation) SetIssuerID(u uuid.UUID) {
+	m.issuer_id = &u
+}
+
+// IssuerID returns the value of the "issuer_id" field in the mutation.
+func (m *LinkCodeMutation) IssuerID() (r uuid.UUID, exists bool) {
+	v := m.issuer_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIssuerID returns the old "issuer_id" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldIssuerID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIssuerID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIssuerID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIssuerID: %w", err)
+	}
+	return oldValue.IssuerID, nil
+}
+
+// ResetIssuerID resets all changes to the "issuer_id" field.
+func (m *LinkCodeMutation) ResetIssuerID() {
+	m.issuer_id = nil
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (m *LinkCodeMutation) SetExpiresAt(t time.Time) {
+	m.expires_at = &t
+}
+
+// ExpiresAt returns the value of the "expires_at" field in the mutation.
+func (m *LinkCodeMutation) ExpiresAt() (r time.Time, exists bool) {
+	v := m.expires_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExpiresAt returns the old "expires_at" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldExpiresAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExpiresAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExpiresAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExpiresAt: %w", err)
+	}
+	return oldValue.ExpiresAt, nil
+}
+
+// ResetExpiresAt resets all changes to the "expires_at" field.
+func (m *LinkCodeMutation) ResetExpiresAt() {
+	m.expires_at = nil
+}
+
+// SetAttempts sets the "attempts" field.
+func (m *LinkCodeMutation) SetAttempts(i int) {
+	m.attempts = &i
+	m.addattempts = nil
+}
+
+// Attempts returns the value of the "attempts" field in the mutation.
+func (m *LinkCodeMutation) Attempts() (r int, exists bool) {
+	v := m.attempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAttempts returns the old "attempts" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldAttempts(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAttempts is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAttempts requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAttempts: %w", err)
+	}
+	return oldValue.Attempts, nil
+}
+
+// AddAttempts adds i to the "attempts" field.
+func (m *LinkCodeMutation) AddAttempts(i int) {
+	if m.addattempts != nil {
+		*m.addattempts += i
+	} else {
+		m.addattempts = &i
+	}
+}
+
+// AddedAttempts returns the value that was added to the "attempts" field in this mutation.
+func (m *LinkCodeMutation) AddedAttempts() (r int, exists bool) {
+	v := m.addattempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetAttempts resets all changes to the "attempts" field.
+func (m *LinkCodeMutation) ResetAttempts() {
+	m.attempts = nil
+	m.addattempts = nil
+}
+
+// SetUsedAt sets the "used_at" field.
+func (m *LinkCodeMutation) SetUsedAt(t time.Time) {
+	m.used_at = &t
+}
+
+// UsedAt returns the value of the "used_at" field in the mutation.
+func (m *LinkCodeMutation) UsedAt() (r time.Time, exists bool) {
+	v := m.used_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUsedAt returns the old "used_at" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldUsedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUsedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUsedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUsedAt: %w", err)
+	}
+	return oldValue.UsedAt, nil
+}
+
+// ClearUsedAt clears the value of the "used_at" field.
+func (m *LinkCodeMutation) ClearUsedAt() {
+	m.used_at = nil
+	m.clearedFields[linkcode.FieldUsedAt] = struct{}{}
+}
+
+// UsedAtCleared returns if the "used_at" field was cleared in this mutation.
+func (m *LinkCodeMutation) UsedAtCleared() bool {
+	_, ok := m.clearedFields[linkcode.FieldUsedAt]
+	return ok
+}
+
+// ResetUsedAt resets all changes to the "used_at" field.
+func (m *LinkCodeMutation) ResetUsedAt() {
+	m.used_at = nil
+	delete(m.clearedFields, linkcode.FieldUsedAt)
+}
+
+// SetRevokedAt sets the "revoked_at" field.
+func (m *LinkCodeMutation) SetRevokedAt(t time.Time) {
+	m.revoked_at = &t
+}
+
+// RevokedAt returns the value of the "revoked_at" field in the mutation.
+func (m *LinkCodeMutation) RevokedAt() (r time.Time, exists bool) {
+	v := m.revoked_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRevokedAt returns the old "revoked_at" field's value of the LinkCode entity.
+// If the LinkCode object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LinkCodeMutation) OldRevokedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRevokedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRevokedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRevokedAt: %w", err)
+	}
+	return oldValue.RevokedAt, nil
+}
+
+// ClearRevokedAt clears the value of the "revoked_at" field.
+func (m *LinkCodeMutation) ClearRevokedAt() {
+	m.revoked_at = nil
+	m.clearedFields[linkcode.FieldRevokedAt] = struct{}{}
+}
+
+// RevokedAtCleared returns if the "revoked_at" field was cleared in this mutation.
+func (m *LinkCodeMutation) RevokedAtCleared() bool {
+	_, ok := m.clearedFields[linkcode.FieldRevokedAt]
+	return ok
+}
+
+// ResetRevokedAt resets all changes to the "revoked_at" field.
+func (m *LinkCodeMutation) ResetRevokedAt() {
+	m.revoked_at = nil
+	delete(m.clearedFields, linkcode.FieldRevokedAt)
+}
+
+// Where appends a list predicates to the LinkCodeMutation builder.
+func (m *LinkCodeMutation) Where(ps ...predicate.LinkCode) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the LinkCodeMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *LinkCodeMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.LinkCode, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *LinkCodeMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *LinkCodeMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (LinkCode).
+func (m *LinkCodeMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *LinkCodeMutation) Fields() []string {
+	fields := make([]string, 0, 12)
+	if m.digest != nil {
+		fields = append(fields, linkcode.FieldDigest)
+	}
+	if m.product != nil {
+		fields = append(fields, linkcode.FieldProduct)
+	}
+	if m.name != nil {
+		fields = append(fields, linkcode.FieldName)
+	}
+	if m.group_id != nil {
+		fields = append(fields, linkcode.FieldGroupID)
+	}
+	if m.capabilities != nil {
+		fields = append(fields, linkcode.FieldCapabilities)
+	}
+	if m.asset_id != nil {
+		fields = append(fields, linkcode.FieldAssetID)
+	}
+	if m.link_id != nil {
+		fields = append(fields, linkcode.FieldLinkID)
+	}
+	if m.issuer_id != nil {
+		fields = append(fields, linkcode.FieldIssuerID)
+	}
+	if m.expires_at != nil {
+		fields = append(fields, linkcode.FieldExpiresAt)
+	}
+	if m.attempts != nil {
+		fields = append(fields, linkcode.FieldAttempts)
+	}
+	if m.used_at != nil {
+		fields = append(fields, linkcode.FieldUsedAt)
+	}
+	if m.revoked_at != nil {
+		fields = append(fields, linkcode.FieldRevokedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *LinkCodeMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case linkcode.FieldDigest:
+		return m.Digest()
+	case linkcode.FieldProduct:
+		return m.Product()
+	case linkcode.FieldName:
+		return m.Name()
+	case linkcode.FieldGroupID:
+		return m.GroupID()
+	case linkcode.FieldCapabilities:
+		return m.Capabilities()
+	case linkcode.FieldAssetID:
+		return m.AssetID()
+	case linkcode.FieldLinkID:
+		return m.LinkID()
+	case linkcode.FieldIssuerID:
+		return m.IssuerID()
+	case linkcode.FieldExpiresAt:
+		return m.ExpiresAt()
+	case linkcode.FieldAttempts:
+		return m.Attempts()
+	case linkcode.FieldUsedAt:
+		return m.UsedAt()
+	case linkcode.FieldRevokedAt:
+		return m.RevokedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *LinkCodeMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case linkcode.FieldDigest:
+		return m.OldDigest(ctx)
+	case linkcode.FieldProduct:
+		return m.OldProduct(ctx)
+	case linkcode.FieldName:
+		return m.OldName(ctx)
+	case linkcode.FieldGroupID:
+		return m.OldGroupID(ctx)
+	case linkcode.FieldCapabilities:
+		return m.OldCapabilities(ctx)
+	case linkcode.FieldAssetID:
+		return m.OldAssetID(ctx)
+	case linkcode.FieldLinkID:
+		return m.OldLinkID(ctx)
+	case linkcode.FieldIssuerID:
+		return m.OldIssuerID(ctx)
+	case linkcode.FieldExpiresAt:
+		return m.OldExpiresAt(ctx)
+	case linkcode.FieldAttempts:
+		return m.OldAttempts(ctx)
+	case linkcode.FieldUsedAt:
+		return m.OldUsedAt(ctx)
+	case linkcode.FieldRevokedAt:
+		return m.OldRevokedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown LinkCode field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *LinkCodeMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case linkcode.FieldDigest:
+		v, ok := value.([]byte)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDigest(v)
+		return nil
+	case linkcode.FieldProduct:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetProduct(v)
+		return nil
+	case linkcode.FieldName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetName(v)
+		return nil
+	case linkcode.FieldGroupID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGroupID(v)
+		return nil
+	case linkcode.FieldCapabilities:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCapabilities(v)
+		return nil
+	case linkcode.FieldAssetID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAssetID(v)
+		return nil
+	case linkcode.FieldLinkID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLinkID(v)
+		return nil
+	case linkcode.FieldIssuerID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIssuerID(v)
+		return nil
+	case linkcode.FieldExpiresAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExpiresAt(v)
+		return nil
+	case linkcode.FieldAttempts:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAttempts(v)
+		return nil
+	case linkcode.FieldUsedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUsedAt(v)
+		return nil
+	case linkcode.FieldRevokedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRevokedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown LinkCode field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *LinkCodeMutation) AddedFields() []string {
+	var fields []string
+	if m.addattempts != nil {
+		fields = append(fields, linkcode.FieldAttempts)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *LinkCodeMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case linkcode.FieldAttempts:
+		return m.AddedAttempts()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *LinkCodeMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case linkcode.FieldAttempts:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddAttempts(v)
+		return nil
+	}
+	return fmt.Errorf("unknown LinkCode numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *LinkCodeMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(linkcode.FieldAssetID) {
+		fields = append(fields, linkcode.FieldAssetID)
+	}
+	if m.FieldCleared(linkcode.FieldLinkID) {
+		fields = append(fields, linkcode.FieldLinkID)
+	}
+	if m.FieldCleared(linkcode.FieldUsedAt) {
+		fields = append(fields, linkcode.FieldUsedAt)
+	}
+	if m.FieldCleared(linkcode.FieldRevokedAt) {
+		fields = append(fields, linkcode.FieldRevokedAt)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *LinkCodeMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *LinkCodeMutation) ClearField(name string) error {
+	switch name {
+	case linkcode.FieldAssetID:
+		m.ClearAssetID()
+		return nil
+	case linkcode.FieldLinkID:
+		m.ClearLinkID()
+		return nil
+	case linkcode.FieldUsedAt:
+		m.ClearUsedAt()
+		return nil
+	case linkcode.FieldRevokedAt:
+		m.ClearRevokedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown LinkCode nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *LinkCodeMutation) ResetField(name string) error {
+	switch name {
+	case linkcode.FieldDigest:
+		m.ResetDigest()
+		return nil
+	case linkcode.FieldProduct:
+		m.ResetProduct()
+		return nil
+	case linkcode.FieldName:
+		m.ResetName()
+		return nil
+	case linkcode.FieldGroupID:
+		m.ResetGroupID()
+		return nil
+	case linkcode.FieldCapabilities:
+		m.ResetCapabilities()
+		return nil
+	case linkcode.FieldAssetID:
+		m.ResetAssetID()
+		return nil
+	case linkcode.FieldLinkID:
+		m.ResetLinkID()
+		return nil
+	case linkcode.FieldIssuerID:
+		m.ResetIssuerID()
+		return nil
+	case linkcode.FieldExpiresAt:
+		m.ResetExpiresAt()
+		return nil
+	case linkcode.FieldAttempts:
+		m.ResetAttempts()
+		return nil
+	case linkcode.FieldUsedAt:
+		m.ResetUsedAt()
+		return nil
+	case linkcode.FieldRevokedAt:
+		m.ResetRevokedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown LinkCode field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *LinkCodeMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *LinkCodeMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *LinkCodeMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *LinkCodeMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *LinkCodeMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *LinkCodeMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *LinkCodeMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown LinkCode unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *LinkCodeMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown LinkCode edge %s", name)
+}
+
 // MemoryMutation represents an operation that mutates the Memory nodes in the graph.
 type MemoryMutation struct {
 	config
@@ -52539,6 +54219,668 @@ func (m *ProcessBaselineMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *ProcessBaselineMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown ProcessBaseline edge %s", name)
+}
+
+// ProductLinkMutation represents an operation that mutates the ProductLink nodes in the graph.
+type ProductLinkMutation struct {
+	config
+	op                   Op
+	typ                  string
+	id                   *uuid.UUID
+	product              *string
+	name                 *string
+	group_id             *uuid.UUID
+	alert_integration_id *uuid.UUID
+	executor_id          *uuid.UUID
+	traffic_source_id    *uuid.UUID
+	clearedFields        map[string]struct{}
+	done                 bool
+	oldValue             func(context.Context) (*ProductLink, error)
+	predicates           []predicate.ProductLink
+}
+
+var _ ent.Mutation = (*ProductLinkMutation)(nil)
+
+// productlinkOption allows management of the mutation configuration using functional options.
+type productlinkOption func(*ProductLinkMutation)
+
+// newProductLinkMutation creates new mutation for the ProductLink entity.
+func newProductLinkMutation(c config, op Op, opts ...productlinkOption) *ProductLinkMutation {
+	m := &ProductLinkMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeProductLink,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withProductLinkID sets the ID field of the mutation.
+func withProductLinkID(id uuid.UUID) productlinkOption {
+	return func(m *ProductLinkMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *ProductLink
+		)
+		m.oldValue = func(ctx context.Context) (*ProductLink, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().ProductLink.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withProductLink sets the old ProductLink of the mutation.
+func withProductLink(node *ProductLink) productlinkOption {
+	return func(m *ProductLinkMutation) {
+		m.oldValue = func(context.Context) (*ProductLink, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m ProductLinkMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m ProductLinkMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of ProductLink entities.
+func (m *ProductLinkMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *ProductLinkMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *ProductLinkMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().ProductLink.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetProduct sets the "product" field.
+func (m *ProductLinkMutation) SetProduct(s string) {
+	m.product = &s
+}
+
+// Product returns the value of the "product" field in the mutation.
+func (m *ProductLinkMutation) Product() (r string, exists bool) {
+	v := m.product
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldProduct returns the old "product" field's value of the ProductLink entity.
+// If the ProductLink object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProductLinkMutation) OldProduct(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldProduct is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldProduct requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldProduct: %w", err)
+	}
+	return oldValue.Product, nil
+}
+
+// ResetProduct resets all changes to the "product" field.
+func (m *ProductLinkMutation) ResetProduct() {
+	m.product = nil
+}
+
+// SetName sets the "name" field.
+func (m *ProductLinkMutation) SetName(s string) {
+	m.name = &s
+}
+
+// Name returns the value of the "name" field in the mutation.
+func (m *ProductLinkMutation) Name() (r string, exists bool) {
+	v := m.name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldName returns the old "name" field's value of the ProductLink entity.
+// If the ProductLink object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProductLinkMutation) OldName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldName: %w", err)
+	}
+	return oldValue.Name, nil
+}
+
+// ResetName resets all changes to the "name" field.
+func (m *ProductLinkMutation) ResetName() {
+	m.name = nil
+}
+
+// SetGroupID sets the "group_id" field.
+func (m *ProductLinkMutation) SetGroupID(u uuid.UUID) {
+	m.group_id = &u
+}
+
+// GroupID returns the value of the "group_id" field in the mutation.
+func (m *ProductLinkMutation) GroupID() (r uuid.UUID, exists bool) {
+	v := m.group_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGroupID returns the old "group_id" field's value of the ProductLink entity.
+// If the ProductLink object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProductLinkMutation) OldGroupID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGroupID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGroupID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGroupID: %w", err)
+	}
+	return oldValue.GroupID, nil
+}
+
+// ResetGroupID resets all changes to the "group_id" field.
+func (m *ProductLinkMutation) ResetGroupID() {
+	m.group_id = nil
+}
+
+// SetAlertIntegrationID sets the "alert_integration_id" field.
+func (m *ProductLinkMutation) SetAlertIntegrationID(u uuid.UUID) {
+	m.alert_integration_id = &u
+}
+
+// AlertIntegrationID returns the value of the "alert_integration_id" field in the mutation.
+func (m *ProductLinkMutation) AlertIntegrationID() (r uuid.UUID, exists bool) {
+	v := m.alert_integration_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAlertIntegrationID returns the old "alert_integration_id" field's value of the ProductLink entity.
+// If the ProductLink object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProductLinkMutation) OldAlertIntegrationID(ctx context.Context) (v *uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAlertIntegrationID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAlertIntegrationID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAlertIntegrationID: %w", err)
+	}
+	return oldValue.AlertIntegrationID, nil
+}
+
+// ClearAlertIntegrationID clears the value of the "alert_integration_id" field.
+func (m *ProductLinkMutation) ClearAlertIntegrationID() {
+	m.alert_integration_id = nil
+	m.clearedFields[productlink.FieldAlertIntegrationID] = struct{}{}
+}
+
+// AlertIntegrationIDCleared returns if the "alert_integration_id" field was cleared in this mutation.
+func (m *ProductLinkMutation) AlertIntegrationIDCleared() bool {
+	_, ok := m.clearedFields[productlink.FieldAlertIntegrationID]
+	return ok
+}
+
+// ResetAlertIntegrationID resets all changes to the "alert_integration_id" field.
+func (m *ProductLinkMutation) ResetAlertIntegrationID() {
+	m.alert_integration_id = nil
+	delete(m.clearedFields, productlink.FieldAlertIntegrationID)
+}
+
+// SetExecutorID sets the "executor_id" field.
+func (m *ProductLinkMutation) SetExecutorID(u uuid.UUID) {
+	m.executor_id = &u
+}
+
+// ExecutorID returns the value of the "executor_id" field in the mutation.
+func (m *ProductLinkMutation) ExecutorID() (r uuid.UUID, exists bool) {
+	v := m.executor_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExecutorID returns the old "executor_id" field's value of the ProductLink entity.
+// If the ProductLink object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProductLinkMutation) OldExecutorID(ctx context.Context) (v *uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExecutorID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExecutorID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExecutorID: %w", err)
+	}
+	return oldValue.ExecutorID, nil
+}
+
+// ClearExecutorID clears the value of the "executor_id" field.
+func (m *ProductLinkMutation) ClearExecutorID() {
+	m.executor_id = nil
+	m.clearedFields[productlink.FieldExecutorID] = struct{}{}
+}
+
+// ExecutorIDCleared returns if the "executor_id" field was cleared in this mutation.
+func (m *ProductLinkMutation) ExecutorIDCleared() bool {
+	_, ok := m.clearedFields[productlink.FieldExecutorID]
+	return ok
+}
+
+// ResetExecutorID resets all changes to the "executor_id" field.
+func (m *ProductLinkMutation) ResetExecutorID() {
+	m.executor_id = nil
+	delete(m.clearedFields, productlink.FieldExecutorID)
+}
+
+// SetTrafficSourceID sets the "traffic_source_id" field.
+func (m *ProductLinkMutation) SetTrafficSourceID(u uuid.UUID) {
+	m.traffic_source_id = &u
+}
+
+// TrafficSourceID returns the value of the "traffic_source_id" field in the mutation.
+func (m *ProductLinkMutation) TrafficSourceID() (r uuid.UUID, exists bool) {
+	v := m.traffic_source_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTrafficSourceID returns the old "traffic_source_id" field's value of the ProductLink entity.
+// If the ProductLink object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ProductLinkMutation) OldTrafficSourceID(ctx context.Context) (v *uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTrafficSourceID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTrafficSourceID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTrafficSourceID: %w", err)
+	}
+	return oldValue.TrafficSourceID, nil
+}
+
+// ClearTrafficSourceID clears the value of the "traffic_source_id" field.
+func (m *ProductLinkMutation) ClearTrafficSourceID() {
+	m.traffic_source_id = nil
+	m.clearedFields[productlink.FieldTrafficSourceID] = struct{}{}
+}
+
+// TrafficSourceIDCleared returns if the "traffic_source_id" field was cleared in this mutation.
+func (m *ProductLinkMutation) TrafficSourceIDCleared() bool {
+	_, ok := m.clearedFields[productlink.FieldTrafficSourceID]
+	return ok
+}
+
+// ResetTrafficSourceID resets all changes to the "traffic_source_id" field.
+func (m *ProductLinkMutation) ResetTrafficSourceID() {
+	m.traffic_source_id = nil
+	delete(m.clearedFields, productlink.FieldTrafficSourceID)
+}
+
+// Where appends a list predicates to the ProductLinkMutation builder.
+func (m *ProductLinkMutation) Where(ps ...predicate.ProductLink) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the ProductLinkMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *ProductLinkMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.ProductLink, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *ProductLinkMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *ProductLinkMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (ProductLink).
+func (m *ProductLinkMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *ProductLinkMutation) Fields() []string {
+	fields := make([]string, 0, 6)
+	if m.product != nil {
+		fields = append(fields, productlink.FieldProduct)
+	}
+	if m.name != nil {
+		fields = append(fields, productlink.FieldName)
+	}
+	if m.group_id != nil {
+		fields = append(fields, productlink.FieldGroupID)
+	}
+	if m.alert_integration_id != nil {
+		fields = append(fields, productlink.FieldAlertIntegrationID)
+	}
+	if m.executor_id != nil {
+		fields = append(fields, productlink.FieldExecutorID)
+	}
+	if m.traffic_source_id != nil {
+		fields = append(fields, productlink.FieldTrafficSourceID)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *ProductLinkMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case productlink.FieldProduct:
+		return m.Product()
+	case productlink.FieldName:
+		return m.Name()
+	case productlink.FieldGroupID:
+		return m.GroupID()
+	case productlink.FieldAlertIntegrationID:
+		return m.AlertIntegrationID()
+	case productlink.FieldExecutorID:
+		return m.ExecutorID()
+	case productlink.FieldTrafficSourceID:
+		return m.TrafficSourceID()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *ProductLinkMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case productlink.FieldProduct:
+		return m.OldProduct(ctx)
+	case productlink.FieldName:
+		return m.OldName(ctx)
+	case productlink.FieldGroupID:
+		return m.OldGroupID(ctx)
+	case productlink.FieldAlertIntegrationID:
+		return m.OldAlertIntegrationID(ctx)
+	case productlink.FieldExecutorID:
+		return m.OldExecutorID(ctx)
+	case productlink.FieldTrafficSourceID:
+		return m.OldTrafficSourceID(ctx)
+	}
+	return nil, fmt.Errorf("unknown ProductLink field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ProductLinkMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case productlink.FieldProduct:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetProduct(v)
+		return nil
+	case productlink.FieldName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetName(v)
+		return nil
+	case productlink.FieldGroupID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGroupID(v)
+		return nil
+	case productlink.FieldAlertIntegrationID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAlertIntegrationID(v)
+		return nil
+	case productlink.FieldExecutorID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExecutorID(v)
+		return nil
+	case productlink.FieldTrafficSourceID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTrafficSourceID(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ProductLink field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *ProductLinkMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *ProductLinkMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ProductLinkMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown ProductLink numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *ProductLinkMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(productlink.FieldAlertIntegrationID) {
+		fields = append(fields, productlink.FieldAlertIntegrationID)
+	}
+	if m.FieldCleared(productlink.FieldExecutorID) {
+		fields = append(fields, productlink.FieldExecutorID)
+	}
+	if m.FieldCleared(productlink.FieldTrafficSourceID) {
+		fields = append(fields, productlink.FieldTrafficSourceID)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *ProductLinkMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *ProductLinkMutation) ClearField(name string) error {
+	switch name {
+	case productlink.FieldAlertIntegrationID:
+		m.ClearAlertIntegrationID()
+		return nil
+	case productlink.FieldExecutorID:
+		m.ClearExecutorID()
+		return nil
+	case productlink.FieldTrafficSourceID:
+		m.ClearTrafficSourceID()
+		return nil
+	}
+	return fmt.Errorf("unknown ProductLink nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *ProductLinkMutation) ResetField(name string) error {
+	switch name {
+	case productlink.FieldProduct:
+		m.ResetProduct()
+		return nil
+	case productlink.FieldName:
+		m.ResetName()
+		return nil
+	case productlink.FieldGroupID:
+		m.ResetGroupID()
+		return nil
+	case productlink.FieldAlertIntegrationID:
+		m.ResetAlertIntegrationID()
+		return nil
+	case productlink.FieldExecutorID:
+		m.ResetExecutorID()
+		return nil
+	case productlink.FieldTrafficSourceID:
+		m.ResetTrafficSourceID()
+		return nil
+	}
+	return fmt.Errorf("unknown ProductLink field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *ProductLinkMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *ProductLinkMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *ProductLinkMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *ProductLinkMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *ProductLinkMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *ProductLinkMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *ProductLinkMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown ProductLink unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *ProductLinkMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown ProductLink edge %s", name)
 }
 
 // QuestionMutation represents an operation that mutates the Question nodes in the graph.
