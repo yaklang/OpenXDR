@@ -29,3 +29,20 @@ func TestSecretAuditRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestHeadersAuditRedaction(t *testing.T) {
+	value := "header-secret-value"
+	p := aiconf.Patch{Headers: &[]aiconf.HeaderPatch{{Name: "X-Secret", Value: &value}}}
+	got := changedFields(p)
+	if !strings.Contains(got, "headers") || strings.Contains(got, value) {
+		t.Fatalf("审计不应泄露请求头值: %q", got)
+	}
+}
+
+func TestAIConfigSecretsRedacted(t *testing.T) {
+	c := aiconf.Config{APIKey: "key-123456", Headers: aiconf.HeaderSet{{Name: "X-Tenant", Value: "tenant-abcdef"}}}
+	got := redact("key-123456 rejected with tenant-abcdef", aiConfigSecrets(c)...)
+	if strings.Contains(got, "key-123456") || strings.Contains(got, "tenant-abcdef") {
+		t.Fatalf("错误信息应隐藏密钥与请求头值: %q", got)
+	}
+}

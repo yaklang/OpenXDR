@@ -46,6 +46,8 @@ type LLM struct {
 	MaxRetries func() int
 	// Endpoint 每次调用时取地址、模型与密钥（控制台可改）；为空用上面的固定值
 	Endpoint func() (baseURL, model, apiKey string)
+	// Headers 自定义请求头（控制台可改），随主端点发送；为空不附加
+	Headers func() []modelroute.Header
 	// OnUsage 调用成功后报告用量，供用量概览；为空不记
 	OnUsage func(model string, input, output int)
 	// FallbackModels 逗号分隔的有序备用模型；只对纯文本请求生效。
@@ -196,10 +198,14 @@ func makeTool(name, description string, parameters string) Tool {
 // 最终答案的 JSON 提取交给 parseVerdict 的容错逻辑。
 func (l *LLM) Chat(ctx context.Context, msgs []Message, tools []Tool) (Message, error) {
 	baseURL, model, apiKey := l.endpoint()
-	return l.chatFallback(ctx, baseURL, model, apiKey, msgs, tools)
+	ep := modelroute.Endpoint{BaseURL: baseURL, Model: model, APIKey: apiKey}
+	if l.Headers != nil {
+		ep.Headers = l.Headers()
+	}
+	return l.chatFallback(ctx, ep, msgs, tools)
 }
 
-func (l *LLM) chatOnce(ctx context.Context, baseURL, model, apiKey string, msgs []Message, tools []Tool) (Message, error) {
+func (l *LLM) chatOnce(ctx context.Context, ep modelroute.Endpoint, msgs []Message, tools []Tool) (Message, error) {
 	retries := l.effectiveRetries()
 	var lastErr error
 	for attempt := range retries + 1 {
@@ -213,7 +219,7 @@ func (l *LLM) chatOnce(ctx context.Context, baseURL, model, apiKey string, msgs 
 			case <-timer.C:
 			}
 		}
-		msg, err := l.chatAttempt(ctx, baseURL, model, apiKey, msgs, tools)
+		msg, err := l.chatAttempt(ctx, ep, msgs, tools)
 		if err == nil {
 			return msg, nil
 		}
@@ -225,7 +231,8 @@ func (l *LLM) chatOnce(ctx context.Context, baseURL, model, apiKey string, msgs 
 	return Message{}, lastErr
 }
 
-func (l *LLM) chatAttempt(ctx context.Context, baseURL, model, apiKey string, msgs []Message, tools []Tool) (Message, error) {
+func (l *LLM) chatAttempt(ctx context.Context, ep modelroute.Endpoint, msgs []Message, tools []Tool) (Message, error) {
+	baseURL, model, apiKey := ep.BaseURL, ep.Model, ep.APIKey
 	payload := map[string]any{
 		"model":       model,
 		"messages":    msgs,
@@ -261,6 +268,9 @@ func (l *LLM) chatAttempt(ctx context.Context, baseURL, model, apiKey string, ms
 		baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return Message{}, err
+	}
+	for _, h := range ep.Headers {
+		req.Header.Set(h.Name, h.Value)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	// Go 订阅按会话归属请求；仅对该供应商域名发送专用标识，不从模型输入接受 headers。

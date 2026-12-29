@@ -1734,12 +1734,16 @@ export const testNotifySettings = (s: NotifySettings) => send('POST', '/api/sett
 // AI 与外部情报配置：密钥只回是否已设与末四位；source 标明每项来自控制台还是环境变量
 export type AIProtocol = 'chat-completions' | 'openai-responses' | 'anthropic-messages'
 export type AIReasoningEffort = '' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export interface AIHeaderView { name: string; hint?: string }
+export interface AIHeaderPatch { name: string; value?: string }
 export interface AIProvider {
   id: string; name: string; baseUrl: string; protocol?: AIProtocol; model: string; piModel: string; fallbackModels: string; enabled: boolean
   apiKeySet: boolean; apiKeyHint?: string
+  headers: AIHeaderView[]
 }
-export type AIProviderPatch = Omit<AIProvider, 'apiKeySet' | 'apiKeyHint'> & { apiKey?: string }
+export type AIProviderPatch = Omit<AIProvider, 'apiKeySet' | 'apiKeyHint' | 'headers'> & { apiKey?: string; headers?: AIHeaderPatch[] }
 export interface AISettings {
+  headers: AIHeaderView[]
   providers: AIProvider[]
   baseUrl: string; protocol: AIProtocol; model: string; piModel: string; fallbackModels: string; reasoningEffort: AIReasoningEffort
   contextWindow: number; maxOutputTokens: number; requestTimeoutSeconds: number; maxRetries: number; taskMaxRunning: number
@@ -1750,6 +1754,7 @@ export interface AISettings {
 }
 // 只发改动的项；密钥传空串表示清空；reset 里的项回到环境变量
 export interface AISettingsPatch {
+  headers?: AIHeaderPatch[]
   providers?: AIProviderPatch[]
   baseUrl?: string; protocol?: AIProtocol; model?: string; piModel?: string; fallbackModels?: string; reasoningEffort?: AIReasoningEffort
   contextWindow?: number; maxOutputTokens?: number; requestTimeoutSeconds?: number; maxRetries?: number; taskMaxRunning?: number

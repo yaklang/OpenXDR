@@ -16,6 +16,7 @@ import (
 	"time"
 
 	solarisagent "github.com/LordCasser/solaris-agent/go/v2"
+	"openxdr/server/internal/modelroute"
 )
 
 const (
@@ -69,6 +70,7 @@ type ProviderConfig struct {
 	BaseURL        string
 	Protocol       string
 	APIKey         string
+	Headers        []modelroute.Header
 	Model          string
 	PiModel        string
 	FallbackModels string
@@ -80,6 +82,7 @@ type Config struct {
 	BaseURL               string
 	Protocol              string
 	APIKey                string
+	Headers               []modelroute.Header
 	Model                 string
 	PiModel               string
 	FallbackModels        string
@@ -117,6 +120,9 @@ type Catalog struct {
 	modelOwners map[string][]string
 	// modelMaxOutput 记录每个完整目录键的最大输出上限，用于在发起会话前夹紧请求值，避免触发 Solaris invalid-sampling。
 	modelMaxOutput map[string]uint64
+	// emptyHeaders 记录值为空的请求头（providerId -> 名称 -> ""）。Solaris SDK 不接受空值请求头，
+	// 目录先不把空值请求头写进 Provider，运行时协议包装在请求发出前补回，保持发送空头的语义。
+	emptyHeaders map[string]map[string]string
 	// failoverModels / piFailoverModels 分别记录非 Pi（研判/审计）与 Pi（助手/定时任务）用途的有序故障切换候选列表。
 	failoverModels   []string
 	piFailoverModels []string
@@ -244,6 +250,7 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 		creds:                 make(map[string]credEntry),
 		modelOwners:           make(map[string][]string),
 		modelMaxOutput:        make(map[string]uint64),
+		emptyHeaders:          make(map[string]map[string]string),
 	}
 
 	type providerDraft struct {
@@ -251,6 +258,7 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 		protocol   string
 		baseURL    string
 		apiKey     string
+		headers    []modelroute.Header
 		credRef    string
 		modelSpecs map[string]ExtraModel
 		modelOrder []string
@@ -290,6 +298,7 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 			protocol:   NormalizeProtocol(cfg.Protocol),
 			baseURL:    baseURL,
 			apiKey:     cfg.APIKey,
+			headers:    cfg.Headers,
 			credRef:    CredentialRefPrimary,
 			modelSpecs: make(map[string]ExtraModel),
 		}
@@ -314,6 +323,7 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 			protocol:   NormalizeProtocol(p.Protocol),
 			baseURL:    baseURL,
 			apiKey:     p.APIKey,
+			headers:    p.Headers,
 			credRef:    CredentialRefBackupPrefix + p.ID,
 			modelSpecs: make(map[string]ExtraModel),
 		}
@@ -400,6 +410,26 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 			},
 			"models": models,
 		}
+		if len(d.headers) > 0 {
+			headers := make(map[string]any, len(d.headers))
+			empty := make(map[string]string)
+			for _, h := range d.headers {
+				if h.Name == "" {
+					continue
+				}
+				if h.Value == "" {
+					empty[h.Name] = ""
+					continue
+				}
+				headers[h.Name] = h.Value
+			}
+			if len(headers) > 0 {
+				prov["endpoint"] = map[string]any{"headers": headers}
+			}
+			if len(empty) > 0 {
+				cat.emptyHeaders[d.id] = empty
+			}
+		}
 		if outputLimitField != "" && d.protocol == ProtocolChatCompletions {
 			prov["outputLimitField"] = outputLimitField
 		}
@@ -429,13 +459,15 @@ func BuildCatalog(cfg Config, extra []ExtraModel, outputLimitField string) Catal
 
 func computeCatalogFingerprint(cat Catalog) string {
 	fpPayload := struct {
-		Providers             []map[string]any `json:"providers"`
-		ContextWindow         uint64           `json:"contextWindow"`
-		MaxOutputTokens       uint64           `json:"maxOutputTokens"`
-		RequestTimeoutSeconds int              `json:"requestTimeoutSeconds"`
-		MaxRetries            int              `json:"maxRetries"`
+		Providers             []map[string]any             `json:"providers"`
+		EmptyHeaders          map[string]map[string]string `json:"emptyHeaders,omitempty"`
+		ContextWindow         uint64                       `json:"contextWindow"`
+		MaxOutputTokens       uint64                       `json:"maxOutputTokens"`
+		RequestTimeoutSeconds int                          `json:"requestTimeoutSeconds"`
+		MaxRetries            int                          `json:"maxRetries"`
 	}{
 		Providers:             cat.Providers,
+		EmptyHeaders:          cat.emptyHeaders,
 		ContextWindow:         cat.ContextWindow,
 		MaxOutputTokens:       cat.MaxOutputTokens,
 		RequestTimeoutSeconds: cat.RequestTimeoutSeconds,
@@ -547,6 +579,10 @@ func (c Catalog) mergeRetiredActiveModels(prev Catalog, activeModels map[string]
 	if merged.creds == nil {
 		merged.creds = make(map[string]credEntry)
 	}
+	merged.emptyHeaders = maps.Clone(c.emptyHeaders)
+	if merged.emptyHeaders == nil {
+		merged.emptyHeaders = make(map[string]map[string]string)
+	}
 	merged.modelOwners = make(map[string][]string, len(c.modelOwners))
 	for k, v := range c.modelOwners {
 		merged.modelOwners[k] = slices.Clone(v)
@@ -589,6 +625,11 @@ func (c Catalog) mergeRetiredActiveModels(prev Catalog, activeModels map[string]
 			cloned := cloneProviderMap(prevProv)
 			cloned["models"] = retainedEntries
 			merged.Providers = append(merged.Providers, cloned)
+			if extra := prev.emptyHeaders[pid]; len(extra) > 0 {
+				if _, exists := merged.emptyHeaders[pid]; !exists {
+					merged.emptyHeaders[pid] = extra
+				}
+			}
 			if authMap, _ := cloned["auth"].(map[string]any); authMap != nil {
 				if credRef, _ := authMap["credentialRef"].(string); credRef != "" {
 					if ce, hasCred := prev.creds[credRef]; hasCred {

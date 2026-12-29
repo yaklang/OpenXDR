@@ -30,6 +30,7 @@
 - **TLSH 模糊哈希、确认 IOC 与白名单**：agent 文件活动事件（1001 的 Create/Update，≤32 MiB）附 `file.sha256` 与 `file.tlsh`，在单独线程里计算，不拖慢文件监控；`intels` 与 `intel_allows` 新增 `kind=fuzzy`（70 位十六进制 TLSH，可带 `T1` 前缀），`POST /api/intel` 与批量导入自动识别 70 位 TLSH 并归一，按 TLSH 距离 ≤ `FUZZY_MATCH_THRESHOLD`（默认 30）命中 `intel:fuzzy:<tlsh>`；情报白名单支持精确哈希（32/40/64 位十六进制）与 TLSH 模糊哈希；模糊命中只告警（`intel:fuzzy:<tlsh>`，级别 4），不进自主响应快路径、不自动结束进程或隔离文件。详见[文件检测与 AV](documentation/03-detection/av.md)。
 - **本机文件扫描 `scan_file`**：新增指令（`POST /api/commands`，`kind:"scan_file"`，`target` 为文件绝对路径），agent 计算 SHA-256 / TLSH，本机配置了 `clamdscan` / `yara` 时执行扫描，stdout 返回 JSON 报告；扫描器出错或文件中途变化时结论为 `unknown`；与 `exec` 一样并发执行，不挡住隔离等指令；只读、不改文件、不自动写 IOC；控制台事件处置面板可下发。详见[文件检测与 AV](documentation/03-detection/av.md#3-本机文件扫描-scan_file)。
 - **VirusTotal 文件报告查询**：`POST /api/intel/vt/lookup`（analyst）按哈希查询文件报告，返回统计、TLSH 与前 10 个恶意/可疑引擎（`engines[].verdict` / `result`）；同一哈希跨节点串行、缓存 48 小时、额度共用 `VT_PER_MINUTE` / `VT_PER_DAY`，404 视为未收录；结果不自动写 IOC，控制台「加入 IOC 库」仅 admin 可点；审计 `intel.vt_file.lookup` / `_failed`。详见[文件检测与 AV](documentation/03-detection/av.md#9-virustotal-文件报告查询)。
+- **AI 模型设置可配置自定义请求头**：主服务和各备用供应商均可添加最多 16 个自定义请求头，位于接口协议下方、API 密钥上方，与普通表单项样式一致；设置页只显示名称与末 4 位提示，值可为空，实际值加密落库；覆盖 `/models`、连通性测试、事件研判与备用切换，Anthropic 协议下可覆盖默认 `anthropic-version`。拒绝认证类等保留头与非法名称/值，修改接口地址后须重新输入全部请求头或清空，避免把已存凭据带到新地址。未配置 `HOST_CREDENTIAL_KEY` 时不能保存请求头值。详见 [AI 运行时](documentation/04-ai/runtime.md#41-aiconf配置来源加密与热更新)。
 
 ### 变更
 

@@ -83,6 +83,8 @@ type Config struct {
 	BaseURL   string
 	Protocol  string
 	APIKey    string
+	// 自定义请求头；值可能与密钥一样敏感，只在内存使用、加密落库、不回显
+	Headers HeaderSet
 	// 事件研判与资产标注用的模型；空表示不启用
 	Model string
 	// AI 助手与定时任务（Pi）用的模型；空表示不启用
@@ -181,6 +183,7 @@ func (c Config) RuntimeConfig() airuntime.Config {
 		BaseURL:               c.BaseURL,
 		Protocol:              NormalizeProtocol(c.Protocol),
 		APIKey:                c.APIKey,
+		Headers:               c.Headers.List(),
 		Model:                 c.Model,
 		PiModel:               c.PiModel,
 		FallbackModels:        c.FallbackModels,
@@ -201,6 +204,7 @@ func (c Config) RuntimeConfig() airuntime.Config {
 			BaseURL:        p.BaseURL,
 			Protocol:       NormalizeProtocol(p.Protocol),
 			APIKey:         p.APIKey,
+			Headers:        p.Headers.List(),
 			Model:          p.Model,
 			PiModel:        p.PiModel,
 			FallbackModels: p.FallbackModels,
@@ -213,6 +217,7 @@ func (c Config) RuntimeConfig() airuntime.Config {
 // stored 库里存的：字段为空表示没在控制台改过，用环境变量
 type stored struct {
 	Providers             []providerStored `json:"providers,omitempty"`
+	Headers               *[]headerStored  `json:"headers,omitempty"`
 	FallbackModels        *string          `json:"fallbackModels,omitempty"`
 	BaseURL               *string          `json:"baseUrl,omitempty"`
 	Protocol              *string          `json:"protocol,omitempty"`
@@ -328,6 +333,14 @@ func (s *Store) merge(raw stored) Config {
 	if raw.VTAlertMin != nil {
 		c.VTAlertMin = *raw.VTAlertMin
 	}
+	if raw.Headers != nil {
+		if hs, ok := s.openHeaders(*raw.Headers, mainHeaderBinding); ok {
+			c.Headers = hs
+		} else {
+			slog.Error("控制台保存的自定义请求头无法解密或校验失败，已忽略全部请求头")
+			c.Headers = HeaderSet{}
+		}
+	}
 	c.APIKey = s.open(raw.APIKey, "apiKey", c.APIKey)
 	c.ThreatBookKey = s.open(raw.ThreatBookKey, "threatBookKey", c.ThreatBookKey)
 	c.VTKey = s.open(raw.VTKey, "vtKey", c.VTKey)
@@ -363,6 +376,7 @@ func (s *Store) usable(sec *secret, field string) *secret {
 
 // View 给界面看的：密钥只说有没有、末四位，每项标明来自控制台还是环境变量
 type View struct {
+	Headers               []HeaderView      `json:"headers"`
 	ThreatBookKeySet      bool              `json:"threatBookKeySet"`
 	ThreatBookKeyHint     string            `json:"threatBookKeyHint,omitempty"`
 	Providers             []ProviderView    `json:"providers"`
@@ -417,6 +431,7 @@ func (s *Store) View(ctx context.Context) (View, error) {
 	mark("vtKey", vtKey != nil)
 	mark("threatBookKey", threatBookKey != nil)
 	return View{
+		Headers:        headerViews(c.Headers),
 		Providers:      providerViews(c),
 		FallbackModels: c.FallbackModels, BaseURL: c.BaseURL, Protocol: NormalizeProtocol(c.Protocol), Model: c.Model, PiModel: c.PiModel, ReasoningEffort: c.ReasoningEffort,
 		ContextWindow: c.EffectiveContextWindow(), MaxOutputTokens: c.EffectiveMaxOutputTokens(),
@@ -446,6 +461,7 @@ func tail(s string) string {
 // Patch 一次修改：nil 不动；Reset 里列出的项回到环境变量。密钥传空串表示清空
 type Patch struct {
 	ThreatBookKey         *string          `json:"threatBookKey"`
+	Headers               *[]HeaderPatch   `json:"headers"`
 	Providers             *[]ProviderPatch `json:"providers"`
 	FallbackModels        *string          `json:"fallbackModels"`
 	BaseURL               *string          `json:"baseUrl"`
@@ -475,6 +491,11 @@ var ErrNoVault = errors.New("未配置 HOST_CREDENTIAL_KEY，不能在控制台�
 
 // Check 校验修改，不合法直接拒绝
 func (p Patch) Check() error {
+	if p.Headers != nil {
+		if err := checkHeaderPatches(*p.Headers); err != nil {
+			return err
+		}
+	}
 	if p.Providers != nil {
 		if err := checkProviders(*p.Providers); err != nil {
 			return err
@@ -558,7 +579,20 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 	if err != nil {
 		return err
 	}
+	// 库里有请求头密文时，即便当前密钥解不开（生效配置里看不到），换地址也不能把旧密文留给新地址
+	storedMainHeaders := raw.Headers != nil && len(*raw.Headers) > 0
 	before := s.merge(raw)
+	if p.Headers != nil {
+		oldHeaders := []headerStored(nil)
+		if raw.Headers != nil {
+			oldHeaders = *raw.Headers
+		}
+		resolved, err := s.saveHeaders(oldHeaders, *p.Headers, mainHeaderBinding)
+		if err != nil {
+			return err
+		}
+		raw.Headers = &resolved
+	}
 	if p.Providers != nil {
 		raw.Providers, err = s.saveProviders(raw.Providers, *p.Providers)
 		if err != nil {
@@ -689,6 +723,12 @@ func (s *Store) Save(ctx context.Context, p Patch) error {
 	if err := s.checkKeyReuse(before, after, p); err != nil {
 		return err
 	}
+	if storedMainHeaders && p.Headers == nil && strings.TrimRight(after.BaseURL, "/") != strings.TrimRight(before.BaseURL, "/") {
+		return ErrHeaderReuse
+	}
+	if err := checkHeaderReuse(before, after, p); err != nil {
+		return err
+	}
 	value, err := json.Marshal(raw)
 	if err != nil {
 		return err
@@ -728,7 +768,15 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 			if v.APIKey != nil {
 				key = *v.APIKey
 			}
-			c.Providers[i] = Provider{ID: v.ID, Name: v.Name, BaseURL: strings.TrimRight(v.BaseURL, "/"), Protocol: strings.TrimSpace(v.Protocol), APIKey: key, Model: v.Model, PiModel: v.PiModel, FallbackModels: v.FallbackModels, Enabled: v.Enabled}
+			headers := old[v.ID].Headers
+			if v.Headers != nil {
+				list, err := resolveHeaderPatches(*v.Headers, old[v.ID].Headers.List())
+				if err != nil {
+					return Config{}, err
+				}
+				headers = headerSetOf(list)
+			}
+			c.Providers[i] = Provider{ID: v.ID, Name: v.Name, BaseURL: strings.TrimRight(v.BaseURL, "/"), Protocol: strings.TrimSpace(v.Protocol), APIKey: key, Headers: headers, Model: v.Model, PiModel: v.PiModel, FallbackModels: v.FallbackModels, Enabled: v.Enabled}
 		}
 	}
 	for _, r := range p.Reset {
@@ -763,6 +811,13 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 			c.VTKey = s.Default.VTKey
 		}
 	}
+	if p.Headers != nil {
+		list, err := resolveHeaderPatches(*p.Headers, c.Headers.List())
+		if err != nil {
+			return Config{}, err
+		}
+		c.Headers = headerSetOf(list)
+	}
 	for _, f := range []struct{ in, out *string }{{p.FallbackModels, &c.FallbackModels}, {p.BaseURL, &c.BaseURL}, {p.Protocol, &c.Protocol}, {p.Model, &c.Model}, {p.PiModel, &c.PiModel}, {p.ReasoningEffort, &c.ReasoningEffort}, {p.APIKey, &c.APIKey}, {p.VTKey, &c.VTKey}, {p.ThreatBookKey, &c.ThreatBookKey}} {
 		if f.in != nil {
 			*f.out = *f.in
@@ -790,6 +845,9 @@ func (s *Store) Preview(ctx context.Context, p Patch) (Config, error) {
 		return Config{}, err
 	}
 	if err := s.checkKeyReuse(before, c, p); err != nil {
+		return Config{}, err
+	}
+	if err := checkHeaderReuse(before, c, p); err != nil {
 		return Config{}, err
 	}
 	return c, nil

@@ -98,13 +98,16 @@ func decodeTarget(w http.ResponseWriter, r *http.Request) (notify.Target, bool) 
 // vtBase 测试时替换
 var vtBase = "https://www.virustotal.com"
 
+// AI 设置请求体上限：4 套备用服务各 16 个请求头值（≤1 KiB）加 JSON 转义后仍需有余量。
+const maxAISettingsBody = 128 << 10
+
 func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *sql.DB) {
 	mux.HandleFunc("POST /api/settings/ai/models", func(w http.ResponseWriter, r *http.Request) {
 		var p struct {
 			aiconf.Patch
 			ProviderID string `json:"providerId"`
 		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&p) != nil {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAISettingsBody)).Decode(&p) != nil {
 			http.Error(w, "请求体不是合法 JSON", http.StatusBadRequest)
 			return
 		}
@@ -117,7 +120,7 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 			found := false
 			for _, v := range c.Providers {
 				if v.ID == p.ProviderID {
-					c.BaseURL, c.Protocol, c.APIKey = v.BaseURL, v.Protocol, v.APIKey
+					c.BaseURL, c.Protocol, c.APIKey, c.Headers = v.BaseURL, v.Protocol, v.APIKey, v.Headers
 					found = true
 					break
 				}
@@ -129,7 +132,7 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 		}
 		ids, err := aiconf.Models(r.Context(), c)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			http.Error(w, redact(err.Error(), aiConfigSecrets(c)...), http.StatusBadGateway)
 			return
 		}
 		writeJSON(w, map[string]any{"models": ids})
@@ -144,13 +147,13 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 	})
 	mux.HandleFunc("PUT /api/settings/ai", func(w http.ResponseWriter, r *http.Request) {
 		var p aiconf.Patch
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&p) != nil {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAISettingsBody)).Decode(&p) != nil {
 			http.Error(w, "请求体不是合法 JSON", http.StatusBadRequest)
 			return
 		}
 		if err := ai.Save(r.Context(), p); err != nil {
 			code := http.StatusInternalServerError
-			if errors.Is(err, aiconf.ErrNoVault) || errors.Is(err, aiconf.ErrKeyReuse) || errors.Is(err, aiconf.ErrInvalidConfig) || p.Check() != nil {
+			if errors.Is(err, aiconf.ErrNoVault) || errors.Is(err, aiconf.ErrKeyReuse) || errors.Is(err, aiconf.ErrHeaderReuse) || errors.Is(err, aiconf.ErrInvalidConfig) || p.Check() != nil {
 				code = http.StatusBadRequest
 			}
 			http.Error(w, err.Error(), code)
@@ -171,7 +174,7 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 			aiconf.Patch
 			Target string `json:"target"`
 		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body) != nil {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAISettingsBody)).Decode(&body) != nil {
 			http.Error(w, "请求体不是合法 JSON", http.StatusBadRequest)
 			return
 		}
@@ -199,17 +202,18 @@ func mapAISettings(mux *http.ServeMux, db *ent.Client, ai *aiconf.Store, sqlDB *
 			if aiconf.NormalizeProtocol(c.Protocol) != aiconf.ProtocolChatCompletions {
 				r, err := airuntime.TestConnection(ctx, c.RuntimeConfig(), model)
 				if err != nil {
-					http.Error(w, "调用失败："+redact(err.Error(), c.APIKey), http.StatusBadGateway)
+					http.Error(w, "调用失败："+redact(err.Error(), aiConfigSecrets(c)...), http.StatusBadGateway)
 					return
 				}
 				reply = r
 				break
 			}
 			llm := triage.NewLLM(c.BaseURL, model, c.APIKey, timeout)
+			llm.Headers = c.Headers.List
 			llm.MaxTokens, llm.NoThinking = 16, true
 			msg, err := llm.Chat(ctx, []triage.Message{{Role: "user", Content: "只回复 OK"}}, nil)
 			if err != nil {
-				http.Error(w, "调用失败："+redact(err.Error(), c.APIKey), http.StatusBadGateway)
+				http.Error(w, "调用失败："+redact(err.Error(), aiConfigSecrets(c)...), http.StatusBadGateway)
 				return
 			}
 			reply = msg.Content
@@ -280,7 +284,7 @@ func vtPing(ctx context.Context, key string) error {
 func changedFields(p aiconf.Patch) string {
 	var out []string
 	for name, set := range map[string]bool{
-		"providers": p.Providers != nil, "fallbackModels": p.FallbackModels != nil,
+		"headers": p.Headers != nil, "providers": p.Providers != nil, "fallbackModels": p.FallbackModels != nil,
 		"baseUrl": p.BaseURL != nil, "protocol": p.Protocol != nil,
 		"model": p.Model != nil, "piModel": p.PiModel != nil,
 		"reasoningEffort":       p.ReasoningEffort != nil,
@@ -307,10 +311,27 @@ func changedFields(p aiconf.Patch) string {
 	return strings.Join(out, "、")
 }
 
-// redact 错误信息里不能带出密钥
-func redact(s, secret string) string {
-	if secret == "" {
-		return s
+// aiConfigSecrets 请求头值按敏感凭据处理，错误信息里同样不能带出
+func aiConfigSecrets(c aiconf.Config) []string {
+	out := make([]string, 0, 1+len(c.Headers))
+	if c.APIKey != "" {
+		out = append(out, c.APIKey)
 	}
-	return strings.ReplaceAll(s, secret, "[已隐藏]")
+	for _, h := range c.Headers.List() {
+		if h.Value != "" {
+			out = append(out, h.Value)
+		}
+	}
+	return out
+}
+
+// redact 错误信息里不能带出密钥与请求头值
+func redact(s string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		s = strings.ReplaceAll(s, secret, "[已隐藏]")
+	}
+	return s
 }

@@ -81,7 +81,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 ### 5.1 `POST /api/integration/v1/av/events`
 
 - 路由与鉴权：`POST /api/integration/v1/av/events` 需 `av:write`（`server/internal/integration/service.go:179`、:239-244），集成须恰好授权一个组，否则 403（`server/internal/integration/service.go:338-339`）。来源组、集成与观察者由服务端设为集成授权组与集成 ID（`av.Origin`，`server/internal/av/eve.go:19`；`IntegrationID` 必须非空，`Valid`，`server/internal/av/eve.go:34`），报文内身份字段一律不采信。
-- 接收：`av.Accept`（`server/internal/av/http.go:15`）读单条 JSON ≤256 KiB（`MaxEventBytes`，`server/internal/av/http.go:11`），解析校验成功后 `events.Publish(ctx, ingest.AVEnvelope(origin, event))`（`server/main.go:1617-1618`）；**队列确认持久接收**才返回 202。失败返回 400（事件无效，修正后再发）/ 403（缺 scope 或授权组不是恰好一个）/ 413（超 256 KiB）/ 503（暂时不可用，保留原事件重传）；统一错误体 `{error:{code,message,requestId}}`。`av:write` 属持续数据流，不受人工调用限流（`server/internal/integration/service.go:276-277`）。
+- 接收：`av.Accept`（`server/internal/av/http.go:15`）读单条 JSON ≤256 KiB（`MaxEventBytes`，`server/internal/av/http.go:11`），解析校验成功后 `events.Publish(ctx, ingest.AVEnvelope(origin, event))`（`server/main.go:1619-1620`）；**队列确认持久接收**才返回 202。失败返回 400（事件无效，修正后再发）/ 403（缺 scope 或授权组不是恰好一个）/ 413（超 256 KiB）/ 503（暂时不可用，保留原事件重传）；统一错误体 `{error:{code,message,requestId}}`。`av:write` 属持续数据流，不受人工调用限流（`server/internal/integration/service.go:276-277`）。
 - 事件 JSON（`server/internal/av/eve.go:48`）：
   - `eventId`（可选，≤256，无 NUL/换行；缺省由字段确定性拼出，`CanonicalID`，`server/internal/av/eve.go:239`）
   - `timestamp` 带时区 RFC3339（UTC 化）
@@ -146,7 +146,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 ### 8.3 控制台
 
-- 路由 `/av-rules`（`web/src/App.tsx:116`，admin-only）与导航「检测配置 → AV 规则」（`web/src/app/nav.tsx:60`）；页面 `AVRulesPage`（`web/src/pages/AVRulesPage.tsx:15`）列出规则、按引擎筛选、新建（引擎/名称/内容）、编辑内容（引擎与名称不可改）、启停与删除。API 封装见 `web/src/api.ts:2759`（`fetchAVRules`）、:2721`（`createAVRule`）、:2723`（`updateAVRule`）、:2725`（`deleteAVRule`）。文案中英同步见 `web/src/i18n.tsx:841`、:2073`、:4161`、:5435`。
+- 路由 `/av-rules`（`web/src/App.tsx:116`，admin-only）与导航「检测配置 → AV 规则」（`web/src/app/nav.tsx:60`）；页面 `AVRulesPage`（`web/src/pages/AVRulesPage.tsx:15`）列出规则、按引擎筛选、新建（引擎/名称/内容）、编辑内容（引擎与名称不可改）、启停与删除。API 封装见 `web/src/api.ts:2764`（`fetchAVRules`）、:2726`（`createAVRule`）、:2728`（`updateAVRule`）、:2730`（`deleteAVRule`）。文案中英同步见 `web/src/i18n.tsx:841`、:2073`、:4173`、:5447`。
 
 ## 9. VirusTotal 文件报告查询
 
@@ -155,7 +155,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 - **上游边界**：GET `https://www.virustotal.com/api/v3/files/<hash>`（`x-apikey` 头，默认 `DefaultBaseURL`，`server/internal/vtlookup/client.go:23`），禁止重定向（避免把密钥带去别的域名），响应 ≤256 KiB（`maxResponseBytes`，`server/internal/vtlookup/client.go:177`）。401/403 视为 Key 被拒；429 视为额度耗尽；其它非 200 为上游错误。
 - **缓存与额度（跨节点）**：`Service.Lookup`（`server/internal/vtlookup/service.go:46`）对同一哈希加 PostgreSQL advisory lock `openxdr:vtfile-query:<hash>`（`server/internal/vtlookup/service.go:65`），跨节点串行同一哈希的查询并贯穿 HTTP 调用；额度锁 `openxdr:vtfile-quota` 只在读/预留/保存额度时短暂持有，不覆盖 HTTP 调用（`server/internal/vtlookup/service.go:82-91`、`unlockAdvisory` 在 `:128`）；不同哈希可并发、共享额度不超发。缓存存 `settings` 表 `vtfile:cache:<hash>`，有效期 48 小时（`CacheTTL`，`server/internal/vtlookup/client.go:180`），命中返回 `cached:true` 且不扣额度；每次成功查询顺带清理 2 天前的缓存行（`server/internal/vtlookup/service.go:111`）。额度存 `settings` 表 `vtfile:quota`，按 UTC 分钟 / 日重置（`reserve`，`server/internal/vtlookup/service.go:29`），**先预留后查询**，响应不确定也计费；额度上限取运行参数 `VT_PER_MINUTE`（默认 4）/ `VT_PER_DAY`（默认 500），与地址背景补全的 `ipinfo` 任务共用同一组参数（`server/main.go:369-372`）。额度记录损坏拒绝查询（不静默清零）。缓存只保留 2 天，避免过期查询记录长期占用 `settings`。
 - **不自动写 IOC**：查询结果只作研判参考；控制台提供「人工确认加入 IOC 库」按钮，把该哈希以 `source=virustotal`、severity 4、30 天有效期录入（`web/src/components/VTFileLookup.tsx:94`，已存在 409 时提示）。查询与失败分别记审计 `intel.vt_file.lookup` / `intel.vt_file.lookup_failed`（`server/internal/api/vtlookup.go:53`、:59`）。
-- **控制台**：`VTFileLookup`（`web/src/components/VTFileLookup.tsx:12`）挂在「威胁情报」页（`web/src/pages/IntelPage.tsx:307`）；输入哈希后显示统计、文件元信息、TLSH、引擎表（前 10 条，列 `verdict` / `result`）与缓存标记；未配置、额度用尽、无效哈希分别提示（`web/src/i18n.tsx:775`）。「加入 IOC 库」按钮仅 admin 可点（`web/src/components/VTFileLookup.tsx:102`）；威胁情报页的导入、按来源撤销与单条撤销同样仅 admin 可操作（`web/src/pages/IntelPage.tsx:303`、:322`、:346`）。API 封装 `lookupVTFile`（`web/src/api.ts:2730`）。
+- **控制台**：`VTFileLookup`（`web/src/components/VTFileLookup.tsx:12`）挂在「威胁情报」页（`web/src/pages/IntelPage.tsx:307`）；输入哈希后显示统计、文件元信息、TLSH、引擎表（前 10 条，列 `verdict` / `result`）与缓存标记；未配置、额度用尽、无效哈希分别提示（`web/src/i18n.tsx:775`）。「加入 IOC 库」按钮仅 admin 可点（`web/src/components/VTFileLookup.tsx:102`）；威胁情报页的导入、按来源撤销与单条撤销同样仅 admin 可操作（`web/src/pages/IntelPage.tsx:303`、:322`、:346`）。API 封装 `lookupVTFile`（`web/src/api.ts:2735`）。
 - **与后台 ipinfo 的区分**：`ipinfo` 单活任务按地址查 `ip_addresses/{ip}`、自动把达阈值的结果写 IOC（`server/internal/assetmap/ipinfo.go`）；文件查询按需、人工发起、不自动写库，两者共用 `VT_PER_MINUTE` / `VT_PER_DAY` 但缓存分开。
 
 ## 10. 响应与处置联动

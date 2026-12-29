@@ -18,10 +18,15 @@ func Models(ctx context.Context, c Config) ([]string, error) {
 	if err != nil {
 		return nil, errors.New("模型服务地址无效")
 	}
+	for _, h := range c.Headers.List() {
+		req.Header.Set(h.Name, h.Value)
+	}
 	if c.APIKey != "" {
 		if NormalizeProtocol(c.Protocol) == ProtocolAnthropicMessages {
 			req.Header.Set("x-api-key", c.APIKey)
-			req.Header.Set("anthropic-version", "2023-06-01")
+			if req.Header.Get("anthropic-version") == "" {
+				req.Header.Set("anthropic-version", "2023-06-01")
+			}
 		} else {
 			req.Header.Set("Authorization", "Bearer "+c.APIKey)
 		}

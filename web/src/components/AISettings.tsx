@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, App, Button, Card, Col, Form, Input, InputNumber, Row, Select, Skeleton, Space, Switch, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Col, Form, Input, InputNumber, Row, Select, Skeleton, Space, Switch, Tag, Typography, type FormInstance } from 'antd'
 import { useState, type RefObject } from 'react'
-import { fetchAIModels, fetchAISettings, saveAISettings, testAISettings, type AISettings, type AISettingsPatch, type AIProviderPatch } from '../api'
+import { fetchAIModels, fetchAISettings, saveAISettings, testAISettings, type AIHeaderPatch, type AIHeaderView, type AISettings, type AISettingsPatch, type AIProviderPatch } from '../api'
 import { useI18n } from '../i18n'
 import { LoadError } from './LoadError'
 import { errText, uuid4 } from './format'
@@ -28,6 +28,66 @@ function SecretField({ name, label, set, hint, view, onReset, onClear, extra }: 
         </Form.Item>
         {set && <Button disabled={!view.canSaveSecrets} onClick={onClear}>{t('secretClear')}</Button>}
       </Space.Compact>
+    </Form.Item>
+  )
+}
+
+type HeaderFormValue = { name?: string; value?: string }
+
+// 表单行转成提交用的请求头补丁：未改名也未填值的新空行忽略；已保存的同名项留空沿用旧值，新请求头留空则保存空值
+function headersPatch(rows: HeaderFormValue[] | undefined, saved: AIHeaderView[]): AIHeaderPatch[] {
+  const savedNames = new Set((saved || []).map(h => h.name.toLowerCase()))
+  const out: AIHeaderPatch[] = []
+  for (const row of rows || []) {
+    const name = (row?.name || '').trim()
+    const value = row?.value || ''
+    if (!name && !value) continue
+    if (value !== '') out.push({ name, value })
+    else if (savedNames.has(name.toLowerCase())) out.push({ name })
+    else out.push({ name, value: '' })
+  }
+  return out
+}
+
+function HeaderRow({ form, index, watchPath, saved, canSave, onRemove }: {
+  form: FormInstance; index: number; watchPath: (string | number)[]; saved: AIHeaderView[]; canSave: boolean; onRemove: () => void
+}) {
+  const { t } = useI18n()
+  const nameField = [...watchPath, index, 'name']
+  const rowName = Form.useWatch(nameField, form) as string | undefined
+  const savedHeader = (saved || []).find(h => h.name.toLowerCase() === (rowName || '').trim().toLowerCase())
+  return (
+    <Space align="start" wrap style={{ display: 'flex', marginBottom: 8 }}>
+      <Form.Item name={[index, 'name']} rules={[{ required: true, whitespace: true, message: t('aiHeaderNameRequired') }]} style={{ marginBottom: 0 }}>
+        <Input placeholder={t('aiHeaderNamePlaceholder')} aria-label={t('aiHeaderName')} maxLength={64} style={{ width: 200 }} />
+      </Form.Item>
+      <Form.Item name={[index, 'value']} style={{ marginBottom: 0 }}>
+        <Input.Password autoComplete="new-password" aria-label={t('aiHeaderValue')} disabled={!canSave} maxLength={1024}
+          placeholder={savedHeader
+            ? (savedHeader.hint ? t('aiHeaderKeep', { hint: `····${savedHeader.hint}` }) : t('aiHeaderKeepNoHint'))
+            : t('aiHeaderValuePlaceholder')}
+          style={{ width: 260 }} />
+      </Form.Item>
+      <Button danger onClick={onRemove}>{t('aiHeaderRemove')}</Button>
+    </Space>
+  )
+}
+
+function HeadersEditor({ form, listName, watchPath, label, saved, canSave }: {
+  form: FormInstance; listName: string | (string | number)[]; watchPath: (string | number)[]; label: string; saved: AIHeaderView[]; canSave: boolean
+}) {
+  const { t } = useI18n()
+  return (
+    <Form.Item label={label} style={{ marginBottom: 16 }}>
+      <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>{t('aiHeadersHint')}</Typography.Paragraph>
+      <Form.List name={listName}>
+        {(fields, { add, remove }) => <>
+          {fields.map(({ key, name: index }) => (
+            <HeaderRow key={key} form={form} index={index} watchPath={watchPath} saved={saved} canSave={canSave} onRemove={() => remove(index)} />
+          ))}
+          <Button disabled={!canSave || fields.length >= 16} onClick={() => add({ name: '', value: '' })}>{t('aiAddHeader')}</Button>
+        </>}
+      </Form.List>
     </Form.Item>
   )
 }
@@ -107,16 +167,28 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
       'baseUrl', 'protocol', 'model', 'piModel', 'fallbackModels', 'reasoningEffort',
       'contextWindow', 'maxOutputTokens', 'requestTimeoutSeconds', 'maxRetries', 'taskMaxRunning',
     ], ['apiKey']),
-    providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => ({
-      id: p.id, name: p.name, baseUrl: p.baseUrl, protocol: p.protocol || 'chat-completions', model: p.model || '', piModel: p.piModel || '',
-      fallbackModels: p.fallbackModels || '', enabled: p.enabled ?? false,
-      ...(p.apiKey ? { apiKey: p.apiKey } : clearedProviders[p.id] ? { apiKey: '' } : {}),
-    })),
+    headers: headersPatch(form.getFieldValue('headers'), view.headers || []),
+    providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => {
+      const savedProvider = view.providers?.find(x => x.id === p.id)
+      return {
+        id: p.id, name: p.name, baseUrl: p.baseUrl, protocol: p.protocol || 'chat-completions', model: p.model || '', piModel: p.piModel || '',
+        fallbackModels: p.fallbackModels || '', enabled: p.enabled ?? false,
+        headers: headersPatch(p.headers, savedProvider?.headers || []),
+        ...(p.apiKey ? { apiKey: p.apiKey } : clearedProviders[p.id] ? { apiKey: '' } : {}),
+      }
+    }),
   })
+  const clearHeaderValues = (rows: HeaderFormValue[] | undefined) => (rows || []).map(h => ({ name: h.name, value: undefined }))
   const commit = async () => {
     if (!(await save(patch()))) return false
     setClearedProviders({})
-    form.setFieldsValue({ apiKey: '', providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => ({ ...p, apiKey: undefined })) })
+    form.setFieldsValue({
+      apiKey: '',
+      headers: clearHeaderValues(form.getFieldValue('headers')),
+      providers: (form.getFieldValue('providers') || []).map((p: AIProviderPatch) => ({
+        ...p, apiKey: undefined, headers: clearHeaderValues(p.headers as HeaderFormValue[] | undefined),
+      })),
+    })
     return true
   }
   if (submitRef) submitRef.current = async () => {
@@ -138,6 +210,7 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
         <Form.Item name="protocol" label={<Space>{t('aiProtocol')}<Source field="protocol" view={view} onReset={reset} /></Space>} extra={t('aiProtocolHint')}>
           <Select style={{ maxWidth: 320 }} options={protocolOptions} />
         </Form.Item>
+        <HeadersEditor form={form} listName="headers" watchPath={['headers']} label={t('aiHeaders')} saved={view.headers || []} canSave={view.canSaveSecrets} />
         <SecretField name="apiKey" label={t('aiApiKey')} set={view.apiKeySet} hint={view.apiKeyHint} view={view} onReset={reset}
           onClear={() => save({ apiKey: '' }, t('secretCleared'))} />
         <Button loading={discovering} style={{ marginBottom: 16 }} onClick={async () => {
@@ -245,6 +318,7 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
                 <Form.Item name={[name, 'enabled']} valuePropName="checked" label={t('aiProviderEnabled')}><Switch /></Form.Item>
                 <Form.Item name={[name, 'baseUrl']} label={t('aiBaseUrl')} rules={[{ required: true, pattern: /^https?:\/\/\S+$/ }]}><Input placeholder="https://…/v1" /></Form.Item>
                 <Form.Item name={[name, 'protocol']} label={t('aiProtocol')} initialValue="chat-completions"><Select options={protocolOptions} /></Form.Item>
+                <HeadersEditor form={form} listName={[name, 'headers']} watchPath={['providers', name, 'headers']} label={t('aiHeaders')} saved={saved?.headers || []} canSave={view.canSaveSecrets} />
                 <Form.Item label={t('aiApiKey')} extra={t('aiProviderKeyHint')}>
                   <Space.Compact style={{ width: '100%' }}>
                     <Form.Item name={[name, 'apiKey']} noStyle><Input.Password autoComplete="new-password" disabled={!view.canSaveSecrets}
@@ -269,7 +343,7 @@ export function AIModelSettings({ submitRef }: { submitRef?: RefObject<(() => Pr
                 </Form.Item>
               </Card>
             })}
-            <Button disabled={fields.length >= 4} style={{ marginBottom: 16 }} onClick={() => add({ id: uuid4(), name: '', baseUrl: '', protocol: 'chat-completions', model: '', piModel: '', fallbackModels: '', enabled: false })}>{t('aiAddProvider')}</Button>
+            <Button disabled={fields.length >= 4} style={{ marginBottom: 16 }} onClick={() => add({ id: uuid4(), name: '', baseUrl: '', protocol: 'chat-completions', model: '', piModel: '', fallbackModels: '', enabled: false, headers: [] })}>{t('aiAddProvider')}</Button>
           </>}
         </Form.List>
         <Button type="primary" htmlType="submit" loading={busy}>{t('save')}</Button>

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"openxdr/server/internal/modelroute"
 	"strings"
 	"testing"
 	"time"
@@ -21,14 +22,14 @@ func TestSlowInferenceIsReportedAsTimeout(t *testing.T) {
 	}))
 	defer srv.Close()
 	l := NewLLM(srv.URL, "m", "", 100*time.Millisecond)
-	_, err := l.chatOnce(context.Background(), srv.URL, "m", "", []Message{{Role: "user", Content: "x"}}, nil)
+	_, err := l.chatOnce(context.Background(), modelroute.Endpoint{BaseURL: srv.URL, Model: "m"}, []Message{{Role: "user", Content: "x"}}, nil)
 	var transport *LLMTransportError
 	if !errors.As(err, &transport) || transport.Timeout != 100*time.Millisecond || !strings.Contains(err.Error(), "AI_TIMEOUT_SECONDS") {
 		t.Fatalf("应报推理超时：%v", err)
 	}
 	close(release)
 	srv.Close()
-	_, err = l.chatOnce(context.Background(), srv.URL, "m", "", []Message{{Role: "user", Content: "x"}}, nil)
+	_, err = l.chatOnce(context.Background(), modelroute.Endpoint{BaseURL: srv.URL, Model: "m"}, []Message{{Role: "user", Content: "x"}}, nil)
 	if !errors.As(err, &transport) || transport.Timeout != 0 || err.Error() != "连接推理服务失败" {
 		t.Fatalf("连不上应报连接失败：%v", err)
 	}

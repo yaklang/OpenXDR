@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"openxdr/server/internal/modelroute"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,8 +19,24 @@ var modelCooldown = struct {
 	until map[[32]byte]time.Time
 }{until: make(map[[32]byte]time.Time)}
 
-func cooldownKey(base, key, model string) [32]byte {
-	return sha256.Sum256([]byte(base + "\x00" + key + "\x00" + model))
+func headerKey(headers []modelroute.Header) string {
+	if len(headers) == 0 {
+		return ""
+	}
+	pairs := make([]string, 0, len(headers))
+	for _, h := range headers {
+		pairs = append(pairs, strings.ToLower(h.Name)+"\x01"+h.Value)
+	}
+	slices.Sort(pairs)
+	return strings.Join(pairs, "\x02")
+}
+
+func endpointKey(ep modelroute.Endpoint) string {
+	return ep.BaseURL + "\x00" + ep.APIKey + "\x00" + ep.Model + "\x00" + headerKey(ep.Headers)
+}
+
+func cooldownKey(ep modelroute.Endpoint) [32]byte {
+	return sha256.Sum256([]byte(endpointKey(ep)))
 }
 
 // LLMTransportError 不携带地址、凭据或上游诊断正文。Timeout 非零表示连上了、但在客户端超时内没等到完整回答：
@@ -45,8 +62,9 @@ func (l *LLM) transportError(err error) *LLMTransportError {
 	return &LLMTransportError{}
 }
 
-func (l *LLM) chatFallback(ctx context.Context, base, primary, key string, msgs []Message, tools []Tool) (Message, error) {
-	models := []modelroute.Endpoint{{BaseURL: base, APIKey: key, Model: primary}}
+func (l *LLM) chatFallback(ctx context.Context, primaryEP modelroute.Endpoint, msgs []Message, tools []Tool) (Message, error) {
+	base, primary, key := primaryEP.BaseURL, primaryEP.Model, primaryEP.APIKey
+	models := []modelroute.Endpoint{primaryEP}
 	textOnly := true
 	for _, msg := range msgs {
 		for _, part := range msg.Parts {
@@ -60,19 +78,20 @@ func (l *LLM) chatFallback(ctx context.Context, base, primary, key string, msgs 
 		for _, m := range strings.Split(l.FallbackModels(), ",") {
 			if m != "" && !seen[m] && len(models) < 9 {
 				seen[m] = true
-				models = append(models, modelroute.Endpoint{BaseURL: base, APIKey: key, Model: m})
+				models = append(models, modelroute.Endpoint{BaseURL: base, APIKey: key, Model: m, Headers: primaryEP.Headers})
 			}
 		}
 	}
 	hasProviders := false
 	if primary != "" && textOnly && l.FallbackEndpoints != nil {
-		seen := map[modelroute.Endpoint]bool{}
+		seen := map[string]bool{}
 		for _, v := range models {
-			seen[v] = true
+			seen[endpointKey(v)] = true
 		}
 		for _, v := range l.FallbackEndpoints() {
-			if v.Model != "" && !seen[v] && len(models) < 25 {
-				seen[v] = true
+			k := endpointKey(v)
+			if v.Model != "" && !seen[k] && len(models) < 25 {
+				seen[k] = true
 				models = append(models, v)
 				hasProviders = true
 			}
@@ -80,20 +99,20 @@ func (l *LLM) chatFallback(ctx context.Context, base, primary, key string, msgs 
 	}
 	// 未启用备用模型时维持原调用行为，也方便管理员直接测试主模型。
 	if len(models) == 1 {
-		return l.chatOnce(ctx, base, primary, key, msgs, tools)
+		return l.chatOnce(ctx, models[0], msgs, tools)
 	}
 	var last error
 	skipped := map[[32]byte]bool{}
 	for _, candidate := range models {
-		base, key, model := candidate.BaseURL, candidate.APIKey, candidate.Model
-		group := cooldownKey(base, key, "")
+		groupEP := modelroute.Endpoint{BaseURL: candidate.BaseURL, APIKey: candidate.APIKey, Headers: candidate.Headers}
+		group := cooldownKey(groupEP)
 		if skipped[group] {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
 			return Message{}, err
 		}
-		id := cooldownKey(base, key, model)
+		id := cooldownKey(candidate)
 		modelCooldown.Lock()
 		until := modelCooldown.until[id]
 		groupUntil := modelCooldown.until[group]
@@ -101,7 +120,7 @@ func (l *LLM) chatFallback(ctx context.Context, base, primary, key string, msgs 
 		if time.Now().Before(until) || time.Now().Before(groupUntil) {
 			continue
 		}
-		msg, err := l.chatOnce(ctx, base, model, key, msgs, tools)
+		msg, err := l.chatOnce(ctx, candidate, msgs, tools)
 		if err == nil {
 			return msg, nil
 		}

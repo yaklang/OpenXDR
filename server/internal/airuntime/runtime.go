@@ -191,6 +191,13 @@ type Runtime struct {
 	defenseScope   string
 }
 
+// emptyHeadersFor 返回指定服务商目录中值为空的自定义请求头，供协议包装在请求发出前补回。
+func (r *Runtime) emptyHeadersFor(providerID string) map[string]string {
+	r.credMu.RLock()
+	defer r.credMu.RUnlock()
+	return r.catalog.emptyHeaders[providerID]
+}
+
 // New 创建 OpenXDR 统一 AI 运行时（不立即接触磁盘；首次请求或显式 SyncConfig 时启动 AgentServer）。
 func New(opts Options) (*Runtime, error) {
 	if opts.DataDir == "" {
@@ -234,6 +241,7 @@ func New(opts Options) (*Runtime, error) {
 		toolOwners:     make(map[string]string),
 		extraSet:       make(map[string]struct{}),
 	}
+	rt.proto = emptyHeaderProtocol{Protocol: rt.proto, headers: rt.emptyHeadersFor}
 	for _, td := range opts.RegisteredTools {
 		if td != nil && td.Name != "" {
 			if _, exists := rt.tools[td.Name]; !exists {

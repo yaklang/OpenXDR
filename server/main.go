@@ -910,6 +910,7 @@ func newAIConf(client *ent.Client, credentialVault *hostimport.Vault) *aiconf.St
 func newLLM(client *ent.Client, conf func() aiconf.Config, feature string) *triage.LLM {
 	l := triage.NewLLM("", "", "", 0)
 	l.Endpoint = func() (string, string, string) { c := conf(); return c.BaseURL, c.Model, c.APIKey }
+	l.Headers = func() []modelroute.Header { return conf().Headers.List() }
 	l.RequestTimeout = func() time.Duration { return conf().EffectiveRequestTimeout() }
 	l.MaxRetries = func() int { return conf().EffectiveMaxRetries() }
 	l.MaxOutputTokens = func() int { return conf().EffectiveMaxOutputTokens() }
@@ -1461,6 +1462,7 @@ func loadEnroll(client *ent.Client, onlineWindow func() time.Duration) *enroll.S
 func newImportLLM(conf func() aiconf.Config, model string) *triage.LLM {
 	l := triage.NewLLM("", "", "", 0)
 	l.NoThinking, l.MaxTokens = true, 16384
+	l.Headers = func() []modelroute.Header { return conf().Headers.List() }
 	l.RequestTimeout = func() time.Duration { return conf().EffectiveRequestTimeout() }
 	l.MaxRetries = func() int { return conf().EffectiveMaxRetries() }
 	l.MaxOutputTokens = func() int { return conf().EffectiveMaxOutputTokens() }

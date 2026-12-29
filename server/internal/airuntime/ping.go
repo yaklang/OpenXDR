@@ -32,6 +32,7 @@ func TestConnection(ctx context.Context, cfg Config, model string) (string, erro
 		BaseURL:               cfg.BaseURL,
 		Protocol:              NormalizeProtocol(cfg.Protocol),
 		APIKey:                cfg.APIKey,
+		Headers:               cfg.Headers,
 		Model:                 model,
 		ContextWindow:         cfg.ContextWindow,
 		MaxOutputTokens:       cfg.MaxOutputTokens,
