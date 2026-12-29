@@ -26,6 +26,7 @@ import (
 func Containments(db *ent.Client, hub *response.Hub, engine *containment.Engine, config *containment.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/containments", listContainments(db, engine))
+	mux.HandleFunc("GET /api/containments/addresses/{ip}", containmentAddress(db, engine))
 	mux.HandleFunc("GET /api/containments/status", containmentStatus(db, engine))
 	mux.HandleFunc("GET /api/containments/block-options", blockOptions(db, engine))
 	mux.HandleFunc("POST /api/containments/block", proposeBlock(db, engine))

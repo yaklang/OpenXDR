@@ -52,9 +52,12 @@ import (
 	"openxdr/server/ent/intelconfirmation"
 	"openxdr/server/ent/intent"
 	"openxdr/server/ent/ipinfo"
+	"openxdr/server/ent/linkactivity"
+	"openxdr/server/ent/linkcode"
 	"openxdr/server/ent/memory"
 	"openxdr/server/ent/neighbor"
 	"openxdr/server/ent/processbaseline"
+	"openxdr/server/ent/productlink"
 	"openxdr/server/ent/question"
 	"openxdr/server/ent/report"
 	"openxdr/server/ent/reportread"
@@ -1220,6 +1223,22 @@ func init() {
 	intentDescID := intentFields[0].Descriptor()
 	// intent.DefaultID holds the default value on creation for the id field.
 	intent.DefaultID = intentDescID.Default.(func() uuid.UUID)
+	linkactivityFields := schema.LinkActivity{}.Fields()
+	_ = linkactivityFields
+	// linkactivityDescID is the schema descriptor for id field.
+	linkactivityDescID := linkactivityFields[0].Descriptor()
+	// linkactivity.DefaultID holds the default value on creation for the id field.
+	linkactivity.DefaultID = linkactivityDescID.Default.(func() uuid.UUID)
+	linkcodeFields := schema.LinkCode{}.Fields()
+	_ = linkcodeFields
+	// linkcodeDescAttempts is the schema descriptor for attempts field.
+	linkcodeDescAttempts := linkcodeFields[10].Descriptor()
+	// linkcode.DefaultAttempts holds the default value on creation for the attempts field.
+	linkcode.DefaultAttempts = linkcodeDescAttempts.Default.(int)
+	// linkcodeDescID is the schema descriptor for id field.
+	linkcodeDescID := linkcodeFields[0].Descriptor()
+	// linkcode.DefaultID holds the default value on creation for the id field.
+	linkcode.DefaultID = linkcodeDescID.Default.(func() uuid.UUID)
 	memoryFields := schema.Memory{}.Fields()
 	_ = memoryFields
 	// memoryDescCreatedAt is the schema descriptor for created_at field.
@@ -1248,6 +1267,12 @@ func init() {
 	processbaselineDescID := processbaselineFields[0].Descriptor()
 	// processbaseline.DefaultID holds the default value on creation for the id field.
 	processbaseline.DefaultID = processbaselineDescID.Default.(func() uuid.UUID)
+	productlinkFields := schema.ProductLink{}.Fields()
+	_ = productlinkFields
+	// productlinkDescID is the schema descriptor for id field.
+	productlinkDescID := productlinkFields[0].Descriptor()
+	// productlink.DefaultID holds the default value on creation for the id field.
+	productlink.DefaultID = productlinkDescID.Default.(func() uuid.UUID)
 	questionFields := schema.Question{}.Fields()
 	_ = questionFields
 	// questionDescCreatedAt is the schema descriptor for created_at field.

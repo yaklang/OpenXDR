@@ -76,7 +76,7 @@
 | `server/internal/sigma/engine.go:468` | `LoadDir` 加载 Sigma 规则目录 |
 | `server/internal/triage/engine.go:154`、`server/internal/triage/engine.go:393` | 研判循环 `Run` 与单 incident 研判 `triageOne` |
 | `server/internal/correlate/engine.go:59` | 关联引擎循环 `Engine.Run` |
-| `server/internal/containment/containment.go:124` | 自主响应循环 `Engine.Run` |
+| `server/internal/containment/containment.go:125` | 自主响应循环 `Engine.Run` |
 | `server/internal/response/hub.go:62`、`server/internal/response/sign.go:55` | 响应 Hub 与指令签名 `seal` |
 | `server/internal/airuntime/runtime.go:195` | `New` 构造进程内 AI 运行时 |
 | `server/internal/assetmap/engine.go:58` | 资产图谱循环 `Engine.Run` |

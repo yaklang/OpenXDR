@@ -127,7 +127,7 @@
 | 24 | `ipinfo` | `server/main.go:947` | 1m | 公网目的地址背景信息补全（PTR/离线库/VT） | 总是 | `IPDB_DIR`、`VT_PER_MINUTE`（4）、`VT_PER_DAY`（500）、`IPINFO_TTL_DAYS`（7） |
 | 25 | `auditchain` | `server/main.go:978` | 5s（全量校验 10m） | 审计链封存与校验（`server/internal/auditchain/auditchain.go:53`） | 配了 `COMMAND_SIGNING_KEY_FILE` | `COMMAND_SIGNING_KEY_FILE` |
 | 26 | `command-verification` | `server/main.go:1022` | 30s | 非 exec 处置指令效果自动核验（`server/internal/response/verification.go:478`） | `RESPONSE_ENABLED != true` 时启动 | `RESPONSE_ENABLED` |
-| 27 | `containment` | `server/main.go:1061` | 5s | 自主响应快/慢路径、租约对账（`server/internal/containment/containment.go:124`） | `RESPONSE_ENABLED=true` | `RESPONSE_ENABLED`、`CONTAINMENT_*` |
+| 27 | `containment` | `server/main.go:1061` | 5s | 自主响应快/慢路径、租约对账（`server/internal/containment/containment.go:125`） | `RESPONSE_ENABLED=true` | `RESPONSE_ENABLED`、`CONTAINMENT_*` |
 | 28 | `notify` | `server/main.go:1091` | 30s | Webhook 推送、待复核与待答问题日报、findings 通知（`server/internal/notify/notify.go:64`） | 总是 | `WEBHOOK_INTERVAL_SECONDS`（30） |
 | 29 | `liveness` | `server/main.go:1110` | 1m（首次等待 `SilentAfter`） | 采集端失联、采集健康、探针状态巡视（`server/internal/liveness/liveness.go:34`） | 总是 | `AGENT_SILENT_MINUTES`（10）、`COLLECTOR_DROP_ALERT`（1000） |
 | 30 | `automation` | `server/main.go:1147` | 300s | 已知自动化识别/续期/停用（`server/internal/automation/sweep.go:57`） | 总是（总开关关闭仍收集登录与停用） | `AUTOMATION_AUTO_*` |
@@ -228,7 +228,7 @@ JetStream 关键参数与校验（`server/internal/eventbus/bus.go:115`）：
 | `openxdr_archive_dedup_failopen_total` | Counter，`stage` | 冷归档判重 fail-open 的事件数（`boundary`/`lookup`） | `server/internal/telemetry/metrics.go:50` |
 | `openxdr_collector_capability_problem_hosts` | Gauge，`capability`、`state`、`silent` | 在线、5 分钟内更新过快照、能力处于 `degraded`/`unavailable` 的主机数；抓取时现查库，查询失败只告警不让 `/metrics` 失败 | `server/internal/telemetry/collector_health.go:14`、`server/internal/telemetry/collector_health.go:33`、`server/internal/telemetry/collector_health.go:47` |
 | `openxdr_integration_deliveries` / `_attempts_retained` / `_oldest_pending_seconds` / `_metrics_up` | Gauge，`status`/`result` | 保留期内投递与尝试数、最老 pending/sending 等待秒数、查询是否成功；`_metrics_up=0` 时其余指标可能缺失 | `server/internal/telemetry/integration.go:19`、`server/internal/telemetry/integration.go:39`、`server/internal/telemetry/integration.go:62` |
-| `openxdr_integration_rate_limited_total` | Counter，`kind`（`all`/`write`/`events`/`backpressure`） | 集成 API 限流与背压拒绝数（进程内累计，重启清零）；`suricata:write`/`flows:write`/`av:write` 持续数据流不按请求数限流 | `server/internal/integration/service.go:31`、`server/internal/integration/service.go:277`、`server/internal/integration/service.go:284` |
+| `openxdr_integration_rate_limited_total` | Counter，`kind`（`all`/`write`/`events`/`backpressure`） | 集成 API 限流与背压拒绝数（进程内累计，重启清零）；`suricata:write`/`flows:write`/`av:write` 持续数据流不按请求数限流 | `server/internal/integration/service.go:31`、`server/internal/integration/service.go:279`、`server/internal/integration/service.go:286` |
 | `openxdr_notify_configured` / `_pending_incidents` / `_consecutive_failures` / `_last_success_timestamp_seconds` | Gauge | 推送目标是否配置、需人工处理且创建超 15 分钟未推送的事件数、两档连续失败次数的较大值、最近成功时间；抓取时现查库 | `server/internal/notify/health.go:197`、`server/internal/notify/health.go:199`–`server/internal/notify/health.go:202` |
 | `openxdr_audit_sealed_seq` | GaugeFunc | 审计链已封存最大编号（3s 超时查询）；仅启用审计链时注册 | `server/main.go:979`、`server/main.go:980` |
 

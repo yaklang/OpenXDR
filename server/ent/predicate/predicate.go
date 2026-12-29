@@ -153,6 +153,12 @@ type IntelConfirmation func(*sql.Selector)
 // Intent is the predicate function for intent builders.
 type Intent func(*sql.Selector)
 
+// LinkActivity is the predicate function for linkactivity builders.
+type LinkActivity func(*sql.Selector)
+
+// LinkCode is the predicate function for linkcode builders.
+type LinkCode func(*sql.Selector)
+
 // Memory is the predicate function for memory builders.
 type Memory func(*sql.Selector)
 
@@ -161,6 +167,9 @@ type Neighbor func(*sql.Selector)
 
 // ProcessBaseline is the predicate function for processbaseline builders.
 type ProcessBaseline func(*sql.Selector)
+
+// ProductLink is the predicate function for productlink builders.
+type ProductLink func(*sql.Selector)
 
 // Question is the predicate function for question builders.
 type Question func(*sql.Selector)

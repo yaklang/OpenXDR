@@ -95,12 +95,13 @@ type Service struct {
 	// Notify 运维意图登记的实时推送；为空时不推
 	Notify func(ctx context.Context, title, body, path string) error
 	// Intel 外部工单回写事件状态时确认/撤销 IOC；为空时只改状态
-	Intel        *intel.Store
-	mu           sync.Mutex
-	buckets      map[uuid.UUID]bucket
-	writeBuckets map[uuid.UUID]bucket
-	eventBuckets map[uuid.UUID]bucket
-	now          func() time.Time
+	Intel          *intel.Store
+	mu             sync.Mutex
+	buckets        map[uuid.UUID]bucket
+	writeBuckets   map[uuid.UUID]bucket
+	eventBuckets   map[uuid.UUID]bucket
+	now            func() time.Time
+	PlatformOrigin func(context.Context) string
 }
 
 func (s *Service) allow(id uuid.UUID) bool {
@@ -179,6 +180,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /api/integration/v1/av/rules", s.avRules)
 	mux.HandleFunc("POST /api/integration/v1/flows/{source}/events", s.flowEvents)
 	mux.HandleFunc("POST /api/integration/v1/intents", s.intents)
+	mux.HandleFunc("POST /api/integration/v1/events/dispositions", s.dispositions)
 	mux.HandleFunc("POST /api/integration/v1/events", s.postEvents)
 	mux.HandleFunc("GET /api/integration/v1/events/{id}", s.getEvent)
 	mux.HandleFunc("POST /api/integration/v1/actions/claim", s.claimActions)
@@ -249,7 +251,7 @@ func (s *Service) Handler() http.Handler {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/integration/v1/intents" {
 			needed = "intents:write"
 		}
-		if r.Method == http.MethodPost && r.URL.Path == "/api/integration/v1/events" {
+		if r.Method == http.MethodPost && (r.URL.Path == "/api/integration/v1/events" || r.URL.Path == "/api/integration/v1/events/dispositions") {
 			needed = "events:write"
 		}
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/integration/v1/events/") {
@@ -272,7 +274,7 @@ func (s *Service) Handler() http.Handler {
 			return
 		}
 		// 告警、流量、通用事件与 AV 写入是持续数据流：suricata/flows 由队列背压约束，POST /events 单独按行数和字节数限流与背压，不走面向人工调用的请求数限流
-		ingest := needed == "suricata:write" || needed == "flows:write" || (needed == "events:write" && r.Method == http.MethodPost) || needed == "av:write"
+		ingest := needed == "suricata:write" || needed == "flows:write" || (needed == "events:write" && r.Method == http.MethodPost && r.URL.Path == "/api/integration/v1/events") || needed == "av:write"
 		if !ingest && !s.allow(i.ID) {
 			RateLimitedRequests.WithLabelValues("all").Inc()
 			w.Header().Set("Retry-After", "1")

@@ -596,6 +596,30 @@ func (f IntentFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, erro
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.IntentMutation", m)
 }
 
+// The LinkActivityFunc type is an adapter to allow the use of ordinary
+// function as LinkActivity mutator.
+type LinkActivityFunc func(context.Context, *ent.LinkActivityMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f LinkActivityFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.LinkActivityMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.LinkActivityMutation", m)
+}
+
+// The LinkCodeFunc type is an adapter to allow the use of ordinary
+// function as LinkCode mutator.
+type LinkCodeFunc func(context.Context, *ent.LinkCodeMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f LinkCodeFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.LinkCodeMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.LinkCodeMutation", m)
+}
+
 // The MemoryFunc type is an adapter to allow the use of ordinary
 // function as Memory mutator.
 type MemoryFunc func(context.Context, *ent.MemoryMutation) (ent.Value, error)
@@ -630,6 +654,18 @@ func (f ProcessBaselineFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Va
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ProcessBaselineMutation", m)
+}
+
+// The ProductLinkFunc type is an adapter to allow the use of ordinary
+// function as ProductLink mutator.
+type ProductLinkFunc func(context.Context, *ent.ProductLinkMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f ProductLinkFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.ProductLinkMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ProductLinkMutation", m)
 }
 
 // The QuestionFunc type is an adapter to allow the use of ordinary

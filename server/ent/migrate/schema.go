@@ -751,6 +751,11 @@ var (
 				Columns: []*schema.Column{ContainmentsColumns[7], ContainmentsColumns[13]},
 			},
 			{
+				Name:    "containment_target_group_id_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{ContainmentsColumns[5], ContainmentsColumns[3], ContainmentsColumns[1]},
+			},
+			{
 				Name:    "containment_state_expires_at",
 				Unique:  false,
 				Columns: []*schema.Column{ContainmentsColumns[13], ContainmentsColumns[17]},
@@ -1660,6 +1665,57 @@ var (
 			},
 		},
 	}
+	// LinkActivitiesColumns holds the columns for the "link_activities" table.
+	LinkActivitiesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "source_id", Type: field.TypeUUID},
+		{Name: "capability", Type: field.TypeString},
+		{Name: "slot", Type: field.TypeInt},
+		{Name: "last_at", Type: field.TypeTime},
+		{Name: "total", Type: field.TypeInt64},
+	}
+	// LinkActivitiesTable holds the schema information for the "link_activities" table.
+	LinkActivitiesTable = &schema.Table{
+		Name:       "link_activities",
+		Columns:    LinkActivitiesColumns,
+		PrimaryKey: []*schema.Column{LinkActivitiesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "linkactivity_source_id_capability_slot",
+				Unique:  true,
+				Columns: []*schema.Column{LinkActivitiesColumns[1], LinkActivitiesColumns[2], LinkActivitiesColumns[3]},
+			},
+		},
+	}
+	// LinkCodesColumns holds the columns for the "link_codes" table.
+	LinkCodesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "digest", Type: field.TypeBytes},
+		{Name: "product", Type: field.TypeString},
+		{Name: "name", Type: field.TypeString},
+		{Name: "group_id", Type: field.TypeUUID},
+		{Name: "capabilities", Type: field.TypeJSON},
+		{Name: "asset_id", Type: field.TypeUUID, Nullable: true},
+		{Name: "link_id", Type: field.TypeUUID, Nullable: true},
+		{Name: "issuer_id", Type: field.TypeUUID},
+		{Name: "expires_at", Type: field.TypeTime},
+		{Name: "attempts", Type: field.TypeInt, Default: 0},
+		{Name: "used_at", Type: field.TypeTime, Nullable: true},
+		{Name: "revoked_at", Type: field.TypeTime, Nullable: true},
+	}
+	// LinkCodesTable holds the schema information for the "link_codes" table.
+	LinkCodesTable = &schema.Table{
+		Name:       "link_codes",
+		Columns:    LinkCodesColumns,
+		PrimaryKey: []*schema.Column{LinkCodesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "linkcode_expires_at",
+				Unique:  false,
+				Columns: []*schema.Column{LinkCodesColumns[9]},
+			},
+		},
+	}
 	// MemoriesColumns holds the columns for the "memories" table.
 	MemoriesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -1729,6 +1785,29 @@ var (
 				Name:    "processbaseline_asset_id_exe_path",
 				Unique:  true,
 				Columns: []*schema.Column{ProcessBaselinesColumns[1], ProcessBaselinesColumns[2]},
+			},
+		},
+	}
+	// ProductLinksColumns holds the columns for the "product_links" table.
+	ProductLinksColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "product", Type: field.TypeString},
+		{Name: "name", Type: field.TypeString},
+		{Name: "group_id", Type: field.TypeUUID},
+		{Name: "alert_integration_id", Type: field.TypeUUID, Unique: true, Nullable: true},
+		{Name: "executor_id", Type: field.TypeUUID, Unique: true, Nullable: true},
+		{Name: "traffic_source_id", Type: field.TypeUUID, Unique: true, Nullable: true},
+	}
+	// ProductLinksTable holds the schema information for the "product_links" table.
+	ProductLinksTable = &schema.Table{
+		Name:       "product_links",
+		Columns:    ProductLinksColumns,
+		PrimaryKey: []*schema.Column{ProductLinksColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "productlink_group_id_product",
+				Unique:  true,
+				Columns: []*schema.Column{ProductLinksColumns[3], ProductLinksColumns[1]},
 			},
 		},
 	}
@@ -2441,9 +2520,12 @@ var (
 		IntelAllowsTable,
 		IntelConfirmationsTable,
 		IntentsTable,
+		LinkActivitiesTable,
+		LinkCodesTable,
 		MemoriesTable,
 		NeighborsTable,
 		ProcessBaselinesTable,
+		ProductLinksTable,
 		QuestionsTable,
 		ReportsTable,
 		ReportReadsTable,

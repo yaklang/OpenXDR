@@ -74,14 +74,14 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 ```
 
 - 升级：先把**全部 server 节点**升到带 AV 接入的版本，再新建 `av:write` 集成、启动扫描节点。多节点滚动升级期间旧节点不认识 AV 消息，会按普通事件落库、不出告警，事后重传也补不上。
-- 集成前置：控制台「产品对接」新建集成，scope 勾 `av:write` 并**恰好授权一个组**（`server/internal/api/integrations.go:191`），签发 Token 写入 `OPENXDR_TOKEN`。节点只需访问 server 的 `/api/integration/v1/av/*`；`/scan` 的 `AV_KEY` 与 `OPENXDR_TOKEN` 都是密钥，放 `.env` 不提交仓库。
+- 集成前置：控制台「产品对接」新建集成，scope 勾 `av:write` 并**恰好授权一个组**（`server/internal/api/integrations.go:447`），签发 Token 写入 `OPENXDR_TOKEN`。节点只需访问 server 的 `/api/integration/v1/av/*`；`/scan` 的 `AV_KEY` 与 `OPENXDR_TOKEN` 都是密钥，放 `.env` 不提交仓库。
 
 ## 5. AV 事件接入与告警
 
 ### 5.1 `POST /api/integration/v1/av/events`
 
-- 路由与鉴权：`POST /api/integration/v1/av/events` 需 `av:write`（`server/internal/integration/service.go:178`、:239-244），集成须恰好授权一个组，否则 403（`server/internal/integration/service.go:336-337`）。来源组、集成与观察者由服务端设为集成授权组与集成 ID（`av.Origin`，`server/internal/av/eve.go:19`；`IntegrationID` 必须非空，`Valid`，`server/internal/av/eve.go:34`），报文内身份字段一律不采信。
-- 接收：`av.Accept`（`server/internal/av/http.go:15`）读单条 JSON ≤256 KiB（`MaxEventBytes`，`server/internal/av/http.go:11`），解析校验成功后 `events.Publish(ctx, ingest.AVEnvelope(origin, event))`（`server/main.go:1617-1618`）；**队列确认持久接收**才返回 202。失败返回 400（事件无效，修正后再发）/ 403（缺 scope 或授权组不是恰好一个）/ 413（超 256 KiB）/ 503（暂时不可用，保留原事件重传）；统一错误体 `{error:{code,message,requestId}}`。`av:write` 属持续数据流，不受人工调用限流（`server/internal/integration/service.go:274-275`）。
+- 路由与鉴权：`POST /api/integration/v1/av/events` 需 `av:write`（`server/internal/integration/service.go:179`、:239-244），集成须恰好授权一个组，否则 403（`server/internal/integration/service.go:338-339`）。来源组、集成与观察者由服务端设为集成授权组与集成 ID（`av.Origin`，`server/internal/av/eve.go:19`；`IntegrationID` 必须非空，`Valid`，`server/internal/av/eve.go:34`），报文内身份字段一律不采信。
+- 接收：`av.Accept`（`server/internal/av/http.go:15`）读单条 JSON ≤256 KiB（`MaxEventBytes`，`server/internal/av/http.go:11`），解析校验成功后 `events.Publish(ctx, ingest.AVEnvelope(origin, event))`（`server/main.go:1617-1618`）；**队列确认持久接收**才返回 202。失败返回 400（事件无效，修正后再发）/ 403（缺 scope 或授权组不是恰好一个）/ 413（超 256 KiB）/ 503（暂时不可用，保留原事件重传）；统一错误体 `{error:{code,message,requestId}}`。`av:write` 属持续数据流，不受人工调用限流（`server/internal/integration/service.go:276-277`）。
 - 事件 JSON（`server/internal/av/eve.go:48`）：
   - `eventId`（可选，≤256，无 NUL/换行；缺省由字段确定性拼出，`CanonicalID`，`server/internal/av/eve.go:239`）
   - `timestamp` 带时区 RFC3339（UTC 化）
@@ -141,7 +141,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 ### 8.2 集成下发
 
-- `GET /api/integration/v1/av/rules`（`server/internal/integration/avrules.go:15`）需 `av:write`（`server/internal/integration/service.go:179`、:242-244），**不按组过滤**，只返回 `enabled=true` 的规则，响应 `{rules:[{engine,name,version,sha256,content,updatedAt}], generatedAt}`（UTC）；启用的规则总内容超过 4 MiB 返回 503 并提示精简规则（`server/internal/integration/avrules.go:12`、:36-37）。集成不必恰好授权一个组（与写入不同）；不受人工限流。
+- `GET /api/integration/v1/av/rules`（`server/internal/integration/avrules.go:15`）需 `av:write`（`server/internal/integration/service.go:180`、:242-244），**不按组过滤**，只返回 `enabled=true` 的规则，响应 `{rules:[{engine,name,version,sha256,content,updatedAt}], generatedAt}`（UTC）；启用的规则总内容超过 4 MiB 返回 503 并提示精简规则（`server/internal/integration/avrules.go:12`、:36-37）。集成不必恰好授权一个组（与写入不同）；不受人工限流。
 - 扫描节点按 `engine+name+version+sha256` 判断变化，内容变化才重写并重载 / 重编译；YARA 编译失败保留旧版本；停用或删除的规则由节点 `removeStale` 从平台规则目录清掉（ClamAV 同步重载）。
 
 ### 8.3 控制台
@@ -160,7 +160,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 ## 10. 响应与处置联动
 
-- **AV 恶意文件只提出隔离**：AV 告警带 `integration_id`，不进快路径自动执行（`signalAlerts` 排除 `integration_id` 非空的告警，`server/internal/containment/signals.go:56-62`）；`react` 另查 `avProposalAlerts`（`integration_id` 非空、`av:` 前缀、级别 ≥ 4，`server/internal/containment/signals.go:70-72`、`server/internal/containment/containment.go:666-691`），`planAV`（`server/internal/containment/signals.go:298-330`）核对事件原文 `av.verdict=="malicious"` 且 `file.path` 非空，提出 `quarantine_file` 等组管理员批准（`propose`，`server/internal/containment/verdict.go:364`；有效期取 `RESPONSE_PROPOSAL_TTL_HOURS`，未注入时默认 4 小时，`server/internal/containment/verdict.go:59`、`:368-371`）；核心资产只记跳过，范围外资产跳过；`suspicious`（级别 3）不提出。AV 结论不含进程归属，不结束进程。
+- **AV 恶意文件只提出隔离**：AV 告警带 `integration_id`，不进快路径自动执行（`signalAlerts` 排除 `integration_id` 非空的告警，`server/internal/containment/signals.go:56-62`）；`react` 另查 `avProposalAlerts`（`integration_id` 非空、`av:` 前缀、级别 ≥ 4，`server/internal/containment/signals.go:70-72`、`server/internal/containment/containment.go:667-692`），`planAV`（`server/internal/containment/signals.go:298-330`）核对事件原文 `av.verdict=="malicious"` 且 `file.path` 非空，提出 `quarantine_file` 等组管理员批准（`propose`，`server/internal/containment/verdict.go:364`；有效期取 `RESPONSE_PROPOSAL_TTL_HOURS`，未注入时默认 4 小时，`server/internal/containment/verdict.go:59`、`:368-371`）；核心资产只记跳过，范围外资产跳过；`suspicious`（级别 3）不提出。AV 结论不含进程归属，不结束进程。
 - **模糊哈希只告警**：`intel:fuzzy:<tlsh>` 命中不进快路径（`signalAlerts` 排除 `intel:fuzzy:` 前缀，`server/internal/containment/signals.go:60`），也不产生任何自动处置动作——TLSH 距离 ≤ 阈值只表示相似，不等于同一文件；`planIntel` 只处理 `ip` / `domain` / `hash`，`confirmed` IOC 命中只提出。精确哈希 `intel:hash:` 分支行为不变（`manual` / `feed` 来源自动结束进程 + 隔离文件，核心不隔离；`confirmed` 来源只提出）。
 - **与 `scan_file` 的区别**：`scan_file` 只在终端本机扫描并回执，不触发平台告警；要让结论进入平台，用集中扫描节点（`avscanner`）或把文件哈希作为 IOC / 走情报确认。`scan_file` 回执里的哈希可由人/AI 查看后手工加入 IOC，或对文件所在主机下发 `quarantine_file` 等处置。
 - **处置闸门**：AV 提出隔离与 `confirmed` IOC 提出的处置同样受 `RESPONSE_ENABLED`、指令签名、隔离放行、处置等级、熔断与 TTL 租约约束，批准后按快路径同一流程下发（`Approve`，`server/internal/containment/verdict.go:436`）；详见 [自主响应与响应处置](../05-response/autonomous-response.md)。
