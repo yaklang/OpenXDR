@@ -3298,3 +3298,78 @@ export const uploadTelemetryNow = async (): Promise<TelemetryUploadRecord> =>
   (await send('POST', '/api/settings/telemetry/upload-now', {})).json()
 export const forgetTelemetry = async (): Promise<TelemetryView> =>
   (await send('POST', '/api/settings/telemetry/forget', {})).json()
+
+// 产品对接。明文接入码只由签发请求返回，不进入查询缓存。
+export type LinkProduct = 'waf' | 'ndr'
+export type LinkCapability = 'alerts' | 'intel' | 'lookup' | 'actions'
+export interface CapabilityStatus {
+  name: LinkCapability
+  status: 'ok' | 'idle' | 'error' | 'off' | 'pending'
+  lastAt?: string
+  count24h: number
+  expiresAt?: string
+}
+export interface LinkRegistration {
+  product: LinkProduct
+  name: string
+  groupId: string
+  alertIntegrationId?: string
+  executorId?: string
+  trafficSourceId?: string
+}
+export interface ProductLink extends LinkRegistration {
+  id: string
+  groupName: string
+  aiApprove: boolean
+  capabilities: CapabilityStatus[]
+}
+export interface LinkCodeInput extends Pick<LinkRegistration, 'product' | 'name' | 'groupId'> {
+  capabilities: LinkCapability[]
+  assetId?: string
+  linkId?: string
+}
+export interface PendingCode extends LinkCodeInput { id: string; expiresAt: string }
+export interface LinkCode { id: string; code: string; expiresAt: string }
+export const fetchLinks = () => get<{ items: ProductLink[]; codes: PendingCode[]; platformUrl: string }>('/api/links')
+export const registerLink = (body: LinkRegistration) => send('POST', '/api/links', body)
+export const removeLink = (id: string) => send('DELETE', `/api/links/${id}`)
+export const issueLinkCode = async (body: LinkCodeInput): Promise<LinkCode> => (await send('POST', '/api/links/codes', body)).json()
+export const revokeLinkCode = (id: string) => send('DELETE', `/api/links/codes/${id}`)
+export const checkLink = async (id: string): Promise<ProductLink> => (await send('POST', `/api/links/${id}/check`)).json()
+
+export interface AddressDecision {
+  id: string
+  groupId?: string
+  createdAt: string
+  point: string
+  state: ContainmentState
+  reason?: string
+  approver?: 'person' | 'ai' | 'auto'
+  verify?: BlockVerify
+  verifiedAt?: string
+  expiresAt?: string
+  endedAt?: string
+  liftable: boolean
+}
+export interface AddressEvidence {
+  groupId?: string
+  source: string
+  rule: string
+  site?: string
+  count: number
+  lastAt: string
+  httpStatus?: string
+  incidentId?: string
+}
+export interface AddressDetails {
+  address: string
+  org: string
+  country: string
+  owners: string[]
+  logins7d: number
+  otherCount: number
+  total: number
+  history: AddressDecision[]
+  evidence: AddressEvidence[]
+}
+export const fetchAddress = (ip: string) => get<AddressDetails>(`/api/containments/addresses/${encodeURIComponent(ip)}`)

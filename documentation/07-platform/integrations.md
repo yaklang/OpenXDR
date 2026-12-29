@@ -72,9 +72,17 @@
 | GET | `/api/system-integrations/{id}/deliveries/{deliveryId}/attempts` | 单投递最近 100 次尝试 |
 | POST | `/api/system-integrations/{id}/deliveries/{deliveryId}/retry` | 仅 `dead` 且原消息仍在时可重放 |
 
-浏览器侧页面为 `web/src/pages/IntegrationsPage.tsx`（路由 `/integrations`，`web/src/App.tsx:123`）与 `web/src/components/IntegrationSubscriptions.tsx`。审计 actor 为操作人用户；集成 API 的写操作 actor 为 `integration:<集成 UUID>`。
+浏览器入口为 `web/src/pages/LinksPage.tsx`，高级设置见 `web/src/pages/IntegrationsPage.tsx`（路由 `/integrations`，`web/src/App.tsx:124`）与 `web/src/components/IntegrationSubscriptions.tsx`。审计 actor 为操作人用户；集成 API 的写操作 actor 为 `integration:<集成 UUID>`。
 
 ### 2.5 产品对接与换令牌
+
+全局管理员在「系统管理 → 产品对接」查看每个产品和网关。原有的集成身份、令牌、订阅、执行器和流量源等配置都在「高级设置」中。
+
+1. **已有配置**可选「登记为产品对接」，选择产品、资产组和同组未占用的配置。登记和移除登记都保留配置与令牌。
+2. **首次接入**选「接入产品」，填写名称并勾选能力。复制接入码到产品端。弹窗显示剩余时间，关闭后无法再查看。未兑换的码可以在列表中作废。
+3. **重新接入**从产品卡进入，仅勾选本次要增加或换令牌的能力。回查显示「待确认」时，点「核对回查源」，核实地址和证书配置后测试、启用。
+
+[浅色界面](../images/screenshots/links-zh.png) · [深色界面](../images/screenshots/links-en.png)
 
 管理员在通知设置的 `LinkBase` 填写控制台 HTTPS 源。未保存设置时取 `WEBHOOK_LINK_BASE`。不能带路径、凭据、查询参数或片段。没有可用地址时不签发接入码，处置查询和签名载荷省略链接。主机安装用的 `ENROLL_PUBLIC_URL` 不参与计算。
 
@@ -316,7 +324,7 @@
 ### 配置与测试
 
 1. 部署实现[流量查询 v1 合同](../openapi/traffic-query-v1.yaml)的单探针适配器。给它单独签发只读访问令牌，探针凭据只放在适配器端。私网目标须先按[出站白名单](#6-出站白名单与地址校验)放行。
-2. 所有 server 节点配置相同的 `HOST_CREDENTIAL_KEY`。全局管理员在系统集成中为资产组新建流量源，填写名称、HTTPS 基址（不含 `/v1/query`）、适配器令牌和启用状态。使用私有证书时附加 PEM 格式的 CA 证书。平台校验证书链和主机名，拒绝重定向。
+2. 所有 server 节点配置相同的 `HOST_CREDENTIAL_KEY`。全局管理员在「产品对接 → 高级设置」为资产组新建流量源，填写名称、HTTPS 基址（不含 `/v1/query`）、适配器令牌和启用状态。使用私有证书时附加 PEM 格式的 CA 证书。平台校验证书链和主机名，拒绝重定向。
 3. 测试连接会查文档示例地址 `192.0.2.1` 最近一分钟的会话，最多一条。空数组也表示测试成功。即使总开关或流量源关闭，管理员仍可测试。测试通过后在运行参数中打开 `TRAFFIC_LOOKUP_ENABLED`（默认关闭）。
 4. 在事件详情点告警旁的「查看流量」，查看会话或协议记录。告警带 Community ID 时先只列告警那条会话，去掉标签后列出这段时间最近 50 条，可再按对端 IP 或应用协议收窄；没有识别出应用协议的会话按传输协议算。会话计数覆盖整个会话。空列表仅表示本次无匹配，数据可能已过期或未被探针采集。
 
@@ -378,7 +386,7 @@ WAF 等外部执行器用集成令牌来取「封锁 / 解封单个公网 IP」�
 
 1. 先把全部 server 节点升级到同一版本，再在部署配置设 `EXECUTOR_RESPONSE_ENABLED=true`（还需要 `RESPONSE_ENABLED=true` 与指令签名私钥），重启所有 server 节点。
 2. 新建集成：只授权 `actions:execute`（可加只读 scope），恰好一个组，签发令牌。配了执行器之后，要去掉这个 scope 或换组得先删执行器。
-3. 在「产品对接 → 外部执行器」指定保护的主机与网站名；WAF 自己也往平台报告警时，再选它的告警集成，后面有多台主机或多个网站都能覆盖；想不等人批准，再打开「由 AI 审批」；并把页面上的平台公钥抄进执行器配置。执行器不要用首次连接时拿到的公钥。
+3. 在「产品对接 → 高级设置 → 外部执行器」指定保护的主机与网站名；WAF 自己也往平台报告警时，再选它的告警集成，后面有多台主机或多个网站都能覆盖；想不等人批准，再打开「由 AI 审批」；并把页面上的平台公钥抄进执行器配置。执行器不要用首次连接时拿到的公钥。
 
 **取任务**：`POST /actions/claim`，`wait` 是没有任务时最多等几秒。集成没配执行器或组不对时返回 503 `not_enabled`。平台开关关着或执行器停用时仍返回 200，只给解封任务。每次调用都会更新在线时间。
 

@@ -161,7 +161,7 @@ C2 心跳的典型样子是同一进程隔近似固定间隔反复连同一个�
 | DELETE | `/api/trusted-sources/{id}` | 组 admin | 隐藏并停用（保留记录，自动识别记得被否决过） | `trusted_source_deleted` |
 | GET | `/api/trusted-sources/candidates?groupId=` | 组 admin | 用同一套 `Assess` 解释近期 SSH 登录为什么（没）被识别；额外原因 `covered` / `declined` / `disabled`，最多 100 条 | — |
 
-路由定义在 `server/internal/api/trustedsources.go:135`–`371`（candidates 的原始连接路由挂在 `server/main.go:364`），候选逻辑在 `server/internal/api/trustedsources.go:446`–`510`。控制台页面 `/trusted-sources` 见 `web/src/App.tsx:121`、`web/src/app/nav.tsx:62`；告警与事件列表的 `automation` / `healthcheck` 标注见 `server/internal/api/api.go:116`–`118`、`server/internal/api/trustedsources.go:86`。
+路由定义在 `server/internal/api/trustedsources.go:135`–`371`（candidates 的原始连接路由挂在 `server/main.go:364`），候选逻辑在 `server/internal/api/trustedsources.go:446`–`510`。控制台页面 `/trusted-sources` 见 `web/src/App.tsx:122`、`web/src/app/nav.tsx:62`；告警与事件列表的 `automation` / `healthcheck` 标注见 `server/internal/api/api.go:116`–`118`、`server/internal/api/trustedsources.go:86`。
 
 ### 4.5 容器健康检查
 
