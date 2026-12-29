@@ -24,7 +24,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `server/main.go` | 进程入口与装配：`main()`（`server/main.go:137`）、`HTTP_ADDR` 默认 `:8080`（`server/main.go:274`）、`GRPC_ADDR` 默认 `:8081`（`server/main.go:1300`）、路由与中间件挂接（`server/main.go:461`）、`publicMux` 免登录前缀与 `/metrics` `/healthz` `/readyz`（`server/main.go:1581`、`server/main.go:1622-1628`）、`startEventBus` 与 `NATS_URL`（`server/main.go:1142`、`server/main.go:1176`）、`EVENT_ARCHIVE_DEDUP`（`server/main.go:1156`） |
+| `server/main.go` | 进程入口与装配：`main()`（`server/main.go:137`）、`HTTP_ADDR` 默认 `:8080`（`server/main.go:274`）、`GRPC_ADDR` 默认 `:8081`（`server/main.go:1301`）、路由与中间件挂接（`server/main.go:461`）、`publicMux` 免登录前缀与 `/metrics` `/healthz` `/readyz`（`server/main.go:1582`、`server/main.go:1623-1629`）、`startEventBus` 与 `NATS_URL`（`server/main.go:1143`、`server/main.go:1177`）、`EVENT_ARCHIVE_DEDUP`（`server/main.go:1157`） |
 | `server/internal/api/` | REST 路由装配 `Handler`（`server/internal/api/api.go:137`）与 81 个非测试 Go 源文件按域拆分（另有 `api.go` 路由装配） |
 | `server/internal/auth/` | 会话认证、CSRF、登录限速、RBAC：`Middleware`（`server/internal/auth/auth.go:187`）、`Allowed`（`server/internal/auth/auth.go:128`）、`Bootstrap`（`server/internal/auth/auth.go:159`） |
 | `server/internal/audit/`、`auditchain/` | 操作审计 `Log`（`server/internal/audit/audit.go:30`）；审计哈希链封存与 `Verify`（`server/internal/auditchain/auditchain.go:168`） |

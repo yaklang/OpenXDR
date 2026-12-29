@@ -2604,7 +2604,10 @@ export interface Containment {
   executor?: { label: string; enabled: boolean; online: boolean; unavailable?: BlockUnavailable }
   blockHours?: number
   addressOwner?: string
+  // 网关封锁生效后回查流量：note 是仍有应答的地址，或查不到的原因码
+  verify?: { result: BlockVerify; note?: string; at: string }
 }
+export type BlockVerify = 'blocked' | 'quiet' | 'answered' | 'elsewhere' | 'unknown'
 export type BlockUnavailable = 'off' | 'disabled' | 'offline' | 'removed' | 'no_lease'
 export interface ContainmentStatus {
   enabled: boolean

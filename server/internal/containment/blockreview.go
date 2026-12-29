@@ -293,6 +293,9 @@ func (e *Engine) RunBlockReviews(ctx context.Context) {
 			slog.Error("AI 审批封锁失败，稍后重试", "err", err)
 			wait = blockReviewBackoff
 		}
+		if err := e.verifyBlocks(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("核对网关封锁效果失败，稍后重试", "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

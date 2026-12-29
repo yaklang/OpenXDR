@@ -145,7 +145,7 @@
 
 **失败策略**：`Judge` 返回的错误包了 `ErrUnavailable`（模型调不通、回复被截断）时草案不动、留待下一轮（`server/internal/suppressreview/review.go:199`）；`ctx` 取消返回错误；其余错误（收到回复但不合格，如 JSON 不合规）按拒绝记下 `审计员评审失败：...`；`commandreview.Verdict` 解析回复（`server/internal/suppressreview/review.go:87`）。
 
-**当场评审 + 兜底循环**：`Submit`（`server/internal/suppressreview/review.go:298`）起 goroutine 评审单条，不阻塞生成方；`Run`（`server/internal/suppressreview/review.go:257`）按 `Interval = 5 分钟` 周期执行 `Sweep`，经 `cluster.RunLeader(..., "suppression-review")` 单活（`server/main.go:697`）。`Sweep`（`server/internal/suppressreview/review.go:274`）只扫 `status=proposed`、`asset_id` 非空、`created_at < now - settle`（`settle = 5 分钟`，`server/internal/suppressreview/review.go:254`，给生成时那次评审留时间）的草案，按 `(created_at, id)` 游标分页（每页 50）扫完，留人工的草案不挡后面的可评审草案；模型调不通即结束本轮，不对坏端点逐条重试。AI 会话提议时由 `agentchat` 当场调用 `ReviewSuppression`（`server/main.go:1413`、`server/internal/agentchat/suppress.go:134`），批准/拒绝结果直接返回给会话，调不通时提示草案待评审、后台自动重试、不要重复提交。
+**当场评审 + 兜底循环**：`Submit`（`server/internal/suppressreview/review.go:298`）起 goroutine 评审单条，不阻塞生成方；`Run`（`server/internal/suppressreview/review.go:257`）按 `Interval = 5 分钟` 周期执行 `Sweep`，经 `cluster.RunLeader(..., "suppression-review")` 单活（`server/main.go:697`）。`Sweep`（`server/internal/suppressreview/review.go:274`）只扫 `status=proposed`、`asset_id` 非空、`created_at < now - settle`（`settle = 5 分钟`，`server/internal/suppressreview/review.go:254`，给生成时那次评审留时间）的草案，按 `(created_at, id)` 游标分页（每页 50）扫完，留人工的草案不挡后面的可评审草案；模型调不通即结束本轮，不对坏端点逐条重试。AI 会话提议时由 `agentchat` 当场调用 `ReviewSuppression`（`server/main.go:1414`、`server/internal/agentchat/suppress.go:134`），批准/拒绝结果直接返回给会话，调不通时提示草案待评审、后台自动重试、不要重复提交。
 
 ## 6. 抑制回溯结案（suppressclose）
 
@@ -226,7 +226,7 @@
 - **fpstats 只认独立人工结论**：系统自动结案、`ai_proposal`、`ai_review`、`external_integration`、`suppression`、viewer/已删账号/`system`/`ai-reviewer` 均不计入；`authorized` 既不算误报也不算属实；高危及以上规则不靠统计出草案；`xdr:*` 规则（除 AI 一路按实体）不出整条规则草案。
 - **统计窗口与样本边界**：`fpstats` 只统计 `command_id IS NULL` 的告警；事件体过保留期的命中按「读不到」从严处理；`suppressreview` 材料最多看最近 200 次命中、样本截断（理由 1000、依据 2000、值 300 字）；tokens 匹配对截断命令行（末尾 `…`）或含换行的命令行一律不命中。
 - **回溯结案范围**：仅 `open`/`triaged`、已研判 `benign`、无人工接管/锁定、全部告警均有可读事件且被生效抑制覆盖的事件；每轮每条抑制最多 200×10 条，积压分多轮收；人工或系统已处理的事件不覆盖。
-- **控制台可见性**：`matched_count` 仅在 `Run` 周期或停机时回写，短时间内的增量在内存中；重载失败只记日志、保留旧索引（`server/internal/suppress/store.go:106`）。抑制列表对命令行 `contains`/`endswith` 条件显示红色「可被绕过」标签与迁移提示（新建已不允许，旧数据仍加载生效，`web/src/pages/SuppressionsPage.tsx:28-31`、`web/src/pages/SuppressionsPage.tsx:159`、`web/src/i18n.tsx:2057-2058`）。
+- **控制台可见性**：`matched_count` 仅在 `Run` 周期或停机时回写，短时间内的增量在内存中；重载失败只记日志、保留旧索引（`server/internal/suppress/store.go:106`）。抑制列表对命令行 `contains`/`endswith` 条件显示红色「可被绕过」标签与迁移提示（新建已不允许，旧数据仍加载生效，`web/src/pages/SuppressionsPage.tsx:28-31`、`web/src/pages/SuppressionsPage.tsx:159`、`web/src/i18n.tsx:2070-2071`）。
 - **未验证点**：`deploy/ha/release.sh` 对 `local/` 的保留行为沿用 `rules/benign-chains/README.md` 描述，未逐行核对脚本。
 
 ## 10. 改动检查清单

@@ -77,6 +77,8 @@ type Engine struct {
 	ExecutorsEnabled bool
 	// BlockJudge 判断一条 WAF 封锁批不批，空则用 Runtime 问模型，见 blockreview.go
 	BlockJudge BlockJudge
+	// Contacts 回查一个外部地址与本组的连接，用来核对网关封锁有没有生效；nil 不核对，见 verify.go
+	Contacts ContactLookup
 	// IPDB 离线 IP 归属库，给 AI 认地址用；空或库缺失就不给
 	IPDB *ipdb.DB
 	// 已处理过的结论：事件 → 研判时刻，只在单活循环里读写

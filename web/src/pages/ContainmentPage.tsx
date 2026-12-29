@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, App, Button, Card, Descriptions, Input, Popconfirm, Select, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { approveContainment, declineContainment, fetchAssets, fetchContainments, fetchContainmentStatus, liftContainment, saveContainmentConfig, type Containment, type ContainmentState, type ContainmentStatus } from '../api'
+import { approveContainment, declineContainment, fetchAssets, fetchContainments, fetchContainmentStatus, liftContainment, saveContainmentConfig, type BlockVerify, type Containment, type ContainmentState, type ContainmentStatus } from '../api'
 import { useCanAct, useSession } from '../app/session'
 import { EmptyHint } from '../components/Ago'
 import { ExecutorTags } from '../components/ExecutorTags'
@@ -12,7 +12,8 @@ import { LoadError } from '../components/LoadError'
 import { FilterCard, Page, STICKY_HEADER, useWideTable } from '../components/Page'
 import { TableActions } from '../components/TableActions'
 import { CommandStatusTag, commandKind, errText, fmtTime } from '../components/format'
-import { useI18n, type MsgKey } from '../i18n'
+import { REASONS } from '../components/trafficReasons'
+import { useI18n, type MsgKey, type T } from '../i18n'
 
 const STATE: Record<ContainmentState, { key: MsgKey; color: string }> = {
   pending: { key: 'cmtPending', color: 'processing' },
@@ -69,6 +70,20 @@ const liftResult = (c: Containment): MsgKey => {
 
 const UNAVAILABLE: Record<'off' | 'disabled' | 'offline' | 'removed' | 'no_lease', MsgKey> = {
   off: 'cmtExecutorOff', disabled: 'cmtExecutorDisabled', offline: 'cmtExecutorOffline', removed: 'cmtExecutorRemoved', no_lease: 'cmtGatewayNoLease',
+}
+
+// 网关封锁生效后回查流量的结果
+const VERIFY: Record<BlockVerify, { label: MsgKey; hint: MsgKey; type: 'success' | 'secondary' | 'warning' | 'danger' }> = {
+  blocked: { label: 'cmtVerifyBlocked', hint: 'cmtVerifyBlockedHint', type: 'success' },
+  quiet: { label: 'cmtVerifyQuiet', hint: 'cmtVerifyQuietHint', type: 'secondary' },
+  answered: { label: 'cmtVerifyAnswered', hint: 'cmtVerifyAnsweredHint', type: 'danger' },
+  elsewhere: { label: 'cmtVerifyElsewhere', hint: 'cmtVerifyElsewhereHint', type: 'warning' },
+  unknown: { label: 'cmtVerifyUnknown', hint: 'cmtVerifyUnknownHint', type: 'secondary' },
+}
+
+const whereText = (v: NonNullable<Containment['verify']>, t: T) => {
+  if (v.result !== 'unknown') return v.note ?? ''
+  return REASONS[v.note ?? ''] ? t(REASONS[v.note ?? ''].key) : t('trafficReasonUnknown', { reason: v.note ?? '' })
 }
 
 // 离当前还剩多久，页面 15 秒刷新一次
@@ -223,7 +238,16 @@ export function ContainmentPage() {
               { title: t('cmtRole'), dataIndex: 'role', width: 90, render: (v: Containment['role'], c) => <Tooltip title={c.sourceHostname ? t('cmtSourceIs', { host: c.sourceHostname }) : undefined}>{t(ROLE[v])}</Tooltip> },
               {
                 title: t('thStatus'), dataIndex: 'state', width: 110,
-                render: (v: ContainmentState, c) => <Tooltip title={c.decidedBy ? t('cmtDecidedBy', { who: c.decidedBy }) : undefined}><Tag color={STATE[v].color}>{t(stateKey(c))}</Tag></Tooltip>,
+                render: (v: ContainmentState, c) => (
+                  <>
+                    <Tooltip title={c.decidedBy ? t('cmtDecidedBy', { who: c.decidedBy }) : undefined}><Tag color={STATE[v].color}>{t(stateKey(c))}</Tag></Tooltip>
+                    {c.verify && (
+                      <Tooltip title={t(VERIFY[c.verify.result].hint, { address: c.target, where: whereText(c.verify, t), time: fmtTime(c.verify.at) })}>
+                        <div><Typography.Text type={VERIFY[c.verify.result].type} style={{ fontSize: 12 }}>{t(VERIFY[c.verify.result].label)}</Typography.Text></div>
+                      </Tooltip>
+                    )}
+                  </>
+                ),
               },
               { title: t('reason'), dataIndex: 'reason', render: v => <Clamp text={v} /> },
               {

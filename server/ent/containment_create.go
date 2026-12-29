@@ -307,6 +307,48 @@ func (_c *ContainmentCreate) SetNillableAiAskedAt(v *time.Time) *ContainmentCrea
 	return _c
 }
 
+// SetVerify sets the "verify" field.
+func (_c *ContainmentCreate) SetVerify(v containment.Verify) *ContainmentCreate {
+	_c.mutation.SetVerify(v)
+	return _c
+}
+
+// SetNillableVerify sets the "verify" field if the given value is not nil.
+func (_c *ContainmentCreate) SetNillableVerify(v *containment.Verify) *ContainmentCreate {
+	if v != nil {
+		_c.SetVerify(*v)
+	}
+	return _c
+}
+
+// SetVerifyNote sets the "verify_note" field.
+func (_c *ContainmentCreate) SetVerifyNote(v string) *ContainmentCreate {
+	_c.mutation.SetVerifyNote(v)
+	return _c
+}
+
+// SetNillableVerifyNote sets the "verify_note" field if the given value is not nil.
+func (_c *ContainmentCreate) SetNillableVerifyNote(v *string) *ContainmentCreate {
+	if v != nil {
+		_c.SetVerifyNote(*v)
+	}
+	return _c
+}
+
+// SetVerifiedAt sets the "verified_at" field.
+func (_c *ContainmentCreate) SetVerifiedAt(v time.Time) *ContainmentCreate {
+	_c.mutation.SetVerifiedAt(v)
+	return _c
+}
+
+// SetNillableVerifiedAt sets the "verified_at" field if the given value is not nil.
+func (_c *ContainmentCreate) SetNillableVerifiedAt(v *time.Time) *ContainmentCreate {
+	if v != nil {
+		_c.SetVerifiedAt(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *ContainmentCreate) SetID(v uuid.UUID) *ContainmentCreate {
 	_c.mutation.SetID(v)
@@ -432,6 +474,11 @@ func (_c *ContainmentCreate) check() error {
 	}
 	if _, ok := _c.mutation.AiAsks(); !ok {
 		return &ValidationError{Name: "ai_asks", err: errors.New(`ent: missing required field "Containment.ai_asks"`)}
+	}
+	if v, ok := _c.mutation.Verify(); ok {
+		if err := containment.VerifyValidator(v); err != nil {
+			return &ValidationError{Name: "verify", err: fmt.Errorf(`ent: validator failed for field "Containment.verify": %w`, err)}
+		}
 	}
 	return nil
 }
@@ -567,6 +614,18 @@ func (_c *ContainmentCreate) createSpec() (*Containment, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.AiAskedAt(); ok {
 		_spec.SetField(containment.FieldAiAskedAt, field.TypeTime, value)
 		_node.AiAskedAt = &value
+	}
+	if value, ok := _c.mutation.Verify(); ok {
+		_spec.SetField(containment.FieldVerify, field.TypeEnum, value)
+		_node.Verify = &value
+	}
+	if value, ok := _c.mutation.VerifyNote(); ok {
+		_spec.SetField(containment.FieldVerifyNote, field.TypeString, value)
+		_node.VerifyNote = value
+	}
+	if value, ok := _c.mutation.VerifiedAt(); ok {
+		_spec.SetField(containment.FieldVerifiedAt, field.TypeTime, value)
+		_node.VerifiedAt = &value
 	}
 	return _node, _spec
 }

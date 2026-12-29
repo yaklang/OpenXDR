@@ -64,6 +64,14 @@ type containmentRow struct {
 	Executor     *containmentExecutor `json:"executor,omitempty"`
 	BlockHours   int                  `json:"blockHours,omitempty"`
 	AddressOwner string               `json:"addressOwner,omitempty"`
+	// 网关封锁生效后回查流量的结果；note 是仍有应答的地址或查不到的原因码
+	Verify *containmentVerify `json:"verify,omitempty"`
+}
+
+type containmentVerify struct {
+	Result string    `json:"result"`
+	Note   string    `json:"note,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // containmentExecutor 封锁落在哪个封锁点上；Unavailable 是不能批准的原因码（off / disabled / offline / removed，网关还有 no_lease）
@@ -130,6 +138,9 @@ func gatewayFields(r *http.Request, db *ent.Client, engine *containment.Engine, 
 			continue
 		}
 		out[i].BlockHours = c.BlockHours
+		if c.Verify != nil && c.VerifiedAt != nil {
+			out[i].Verify = &containmentVerify{Result: string(*c.Verify), Note: c.VerifyNote, At: *c.VerifiedAt}
+		}
 		p := points[c.AssetID]
 		if p == nil {
 			g, err := db.Gateway.Query().Where(entgateway.AssetIDEQ(c.AssetID)).Only(r.Context())

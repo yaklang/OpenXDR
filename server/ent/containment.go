@@ -67,7 +67,13 @@ type Containment struct {
 	// AiAsks holds the value of the "ai_asks" field.
 	AiAsks int `json:"ai_asks,omitempty"`
 	// AiAskedAt holds the value of the "ai_asked_at" field.
-	AiAskedAt    *time.Time `json:"ai_asked_at,omitempty"`
+	AiAskedAt *time.Time `json:"ai_asked_at,omitempty"`
+	// Verify holds the value of the "verify" field.
+	Verify *containment.Verify `json:"verify,omitempty"`
+	// VerifyNote holds the value of the "verify_note" field.
+	VerifyNote string `json:"verify_note,omitempty"`
+	// VerifiedAt holds the value of the "verified_at" field.
+	VerifiedAt   *time.Time `json:"verified_at,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -80,9 +86,9 @@ func (*Containment) scanValues(columns []string) ([]any, error) {
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
 		case containment.FieldPid, containment.FieldReviews, containment.FieldBlockHours, containment.FieldAiAsks:
 			values[i] = new(sql.NullInt64)
-		case containment.FieldKind, containment.FieldTarget, containment.FieldKey, containment.FieldSignal, containment.FieldRole, containment.FieldState, containment.FieldReason, containment.FieldLiftedBy, containment.FieldDecidedBy:
+		case containment.FieldKind, containment.FieldTarget, containment.FieldKey, containment.FieldSignal, containment.FieldRole, containment.FieldState, containment.FieldReason, containment.FieldLiftedBy, containment.FieldDecidedBy, containment.FieldVerify, containment.FieldVerifyNote:
 			values[i] = new(sql.NullString)
-		case containment.FieldCreatedAt, containment.FieldExpiresAt, containment.FieldEndedAt, containment.FieldAiAskedAt:
+		case containment.FieldCreatedAt, containment.FieldExpiresAt, containment.FieldEndedAt, containment.FieldAiAskedAt, containment.FieldVerifiedAt:
 			values[i] = new(sql.NullTime)
 		case containment.FieldID, containment.FieldAssetID, containment.FieldAlertID:
 			values[i] = new(uuid.UUID)
@@ -268,6 +274,26 @@ func (_m *Containment) assignValues(columns []string, values []any) error {
 				_m.AiAskedAt = new(time.Time)
 				*_m.AiAskedAt = value.Time
 			}
+		case containment.FieldVerify:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field verify", values[i])
+			} else if value.Valid {
+				_m.Verify = new(containment.Verify)
+				*_m.Verify = containment.Verify(value.String)
+			}
+		case containment.FieldVerifyNote:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field verify_note", values[i])
+			} else if value.Valid {
+				_m.VerifyNote = value.String
+			}
+		case containment.FieldVerifiedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field verified_at", values[i])
+			} else if value.Valid {
+				_m.VerifiedAt = new(time.Time)
+				*_m.VerifiedAt = value.Time
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -398,6 +424,19 @@ func (_m *Containment) String() string {
 	builder.WriteString(", ")
 	if v := _m.AiAskedAt; v != nil {
 		builder.WriteString("ai_asked_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	if v := _m.Verify; v != nil {
+		builder.WriteString("verify=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("verify_note=")
+	builder.WriteString(_m.VerifyNote)
+	builder.WriteString(", ")
+	if v := _m.VerifiedAt; v != nil {
+		builder.WriteString("verified_at=")
 		builder.WriteString(v.Format(time.ANSIC))
 	}
 	builder.WriteByte(')')
