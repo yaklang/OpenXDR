@@ -298,7 +298,7 @@ type Command struct {
 	// 签名覆盖的是这串原始字节，不依赖两端对 protobuf 的重新编码一致
 	Envelope  []byte `protobuf:"bytes,10,opt,name=envelope,proto3" json:"envelope,omitempty"`
 	Signature []byte `protobuf:"bytes,11,opt,name=signature,proto3" json:"signature,omitempty"`
-	// 仅 BLOCK_NETWORK 使用：agent 本地解除的 Unix 秒，0 表示不自动解除
+	// BLOCK_NETWORK：agent 本地解除的 Unix 秒，0 表示不自动解除。UNBLOCK_NETWORK：非 0 表示只解除带期限的封锁，已转为不到期的保留
 	LeaseExpiresUnix int64 `protobuf:"varint,12,opt,name=lease_expires_unix,json=leaseExpiresUnix,proto3" json:"lease_expires_unix,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache

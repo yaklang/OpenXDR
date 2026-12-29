@@ -8,8 +8,8 @@
 
 | 概念 | 含义 | 源码依据 |
 |---|---|---|
-| `succeeded` | agent 动作回执成功，只说明执行器报告完成，不等于预期安全效果成立 | `server/internal/response/hub.go:425`、`server/ent/schema/command.go:25` |
-| `unknown` | 投递或执行结果未知（断线、超时、agent 中断等）；不能据此认定动作没有执行 | `server/internal/response/hub.go:532`、`agent/src/receipts.rs:137` |
+| `succeeded` | agent 动作回执成功，只说明执行器报告完成，不等于预期安全效果成立 | `server/internal/response/hub.go:433`、`server/ent/schema/command.go:25` |
+| `unknown` | 投递或执行结果未知（断线、超时、agent 中断等）；不能据此认定动作没有执行 | `server/internal/response/hub.go:540`、`agent/src/receipts.rs:137` |
 | `effective` / `ineffective` / `inconclusive` | 复核结论，是判断标签而非动作回执；只有机器结论通过确定性证据校验时才能写前两者 | `server/internal/response/verification.go:421` |
 
 复核记录按 `source` 分开存储，来源之间互不覆盖：
@@ -50,7 +50,7 @@ AI：会话工具 verify_command
 
 ### 2.2 系统自动核验
 
-`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:501`）。启动时在 `migrateSchema` 中建表（`server/main.go:523`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:1020`、`server/main.go:1021`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:1030`、`server/main.go:1058`、`server/internal/containment/containment.go:170`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
+`AutoVerifyCommands` 是单活、有界的周期任务（`server/internal/response/verification.go:501`）。启动时在 `migrateSchema` 中建表（`server/main.go:525`）；`RESPONSE_ENABLED` 非 `true` 时由 `cluster.RunLeader` 的 `command-verification` 任务每 30 秒调用 `RunAutoVerification`（`server/main.go:1022`、`server/main.go:1023`）；`RESPONSE_ENABLED=true` 时 `containment.Engine.Run` 的 `Tick` 末尾调用（`server/main.go:1032`、`server/main.go:1060`、`server/internal/containment/containment.go:170`）。`RunAutoVerification` 在 `interval <= 0` 时退回 30 秒，先立即跑一轮再按 ticker 等待（`server/internal/response/verification.go:478`）。
 
 ### 2.3 AI 会话核验
 
@@ -96,7 +96,7 @@ OCSF 1007 的 `activity_id=1` 为进程启动、`2` 为进程退出（`agent/src
 
 ### 3.5 执行回执的语义边界
 
-带期限的 `block_network` 成功回执仅确认下发时的封锁。agent 离线到期解除不会改写原回执，复核当前效果仍需独立证据（`agent/src/respond/netblock/lease.rs:276-290`）。
+带期限的 `block_network` 成功回执仅确认下发时的封锁。agent 离线到期解除不会改写原回执，复核当前效果仍需独立证据（`agent/src/respond/netblock/lease.rs:280-294`）。
 
 `command_status` 只读查询当前会话组内资产的指令最新回执，不依赖该组是否配置 SQL 查询身份；参数仅 `{"command": UUID}`，输出带 `effect=not_assessed_by_this_tool`、`retry=not_authorized_by_this_tool`（`server/internal/agentchat/command_status.go:20`、`server/internal/agentchat/command_status.go:46`、`server/internal/agentchat/command_status.go:56`）。资产换组后旧会话查不到；不存在与组外返回相同错误；不重新执行、不修改状态。
 
@@ -122,7 +122,7 @@ agent 在执行前先持久预留，执行后先落盘再上报，重启只补�
 | 预留 | `reserve` 写入状态为 `UNSPECIFIED` 的占位和 `seen`；已有记录或 `seen` 命中返回 `false`（不重执行）；记录满或写盘失败拒绝执行新指令（`agent/src/receipts.rs:219`） |
 | 完成落盘 | `finish` 写临时文件、同步、原子替换并同步目录；写盘失败保留内存结果每 5 秒重试，不重执行；进程此时退出，下次启动把占位按“执行被打断、结果未知、未重执行”上报（`agent/src/receipts.rs:137`、`agent/src/main.rs:597`） |
 | 上报循环 | 每 5 秒一轮，逐条调用 `ReportCommandResult`，单条超时 15 秒；`command_id` 匹配的 ACK 才删除；旧 server 返回 `Unimplemented` 视为已走指令流送达并删除；`NotFound`/`PermissionDenied`/`InvalidArgument` 移入隔离区；身份变更后的旧回执也移入隔离区（`agent/src/receipts.rs:295`、`agent/src/receipts.rs:336`、`agent/src/receipts.rs:385`、`agent/src/receipts.rs:392`） |
-| 服务端 ACK | `ReportCommandResult` 校验 UUID、状态枚举与 agent 身份；`Hub.Complete` 持久化成功或指令已有合法终态才 ACK；`ErrReceiptRejected` 返回 `NotFound`，其他失败返回 `Unavailable` 保留重传（`server/internal/grpcsvc/command_receipts.go:17`、`server/internal/response/hub.go:532`） |
+| 服务端 ACK | `ReportCommandResult` 校验 UUID、状态枚举与 agent 身份；`Hub.Complete` 持久化成功或指令已有合法终态才 ACK；`ErrReceiptRejected` 返回 `NotFound`，其他失败返回 `Unavailable` 保留重传（`server/internal/grpcsvc/command_receipts.go:17`、`server/internal/response/hub.go:540`） |
 | 流兼容 | agent 完成落盘后仍顺着 `Commands` 双向流回一份供旧 server 使用；新 server 重复收到按终态幂等。`Commands` 的 `Complete` 失败会结束流并解除在线通道（`agent/src/main.rs:601`、`server/internal/grpcsvc/commands.go:62`） |
 | 健康快照 | 上报可选 `receipts: {pending, incomplete}`：`pending` 是已落盘待确认的终态，`incomplete` 含执行中及中断占位；服务端校验两者各自及合计不超过 256（`agent/src/health.rs:65`、`server/internal/grpcsvc/health.go:152`、`web/src/components/CollectorHealth.tsx:38`） |
 
@@ -132,7 +132,7 @@ agent 在执行前先持久预留，执行后先落盘再上报，重启只补�
 
 ### 4.1 HTTP API
 
-路由在 `registerSQLRoutes` 注册并包在 `auth.Middleware` 内（`server/main.go:1511`、`server/main.go:1512`、`server/main.go:1513`、`server/main.go:459`），受会话认证与来源保护约束（`server/internal/auth/auth.go:187`、`server/internal/auth/csrf.go:14`）。
+路由在 `registerSQLRoutes` 注册并包在 `auth.Middleware` 内（`server/main.go:1511`、`server/main.go:1512`、`server/main.go:1513`、`server/main.go:461`），受会话认证与来源保护约束（`server/internal/auth/auth.go:187`、`server/internal/auth/csrf.go:14`）。
 
 | 方法与路径 | 行为 | 权限 | 主要响应/错误 |
 |---|---|---|---|
@@ -169,11 +169,11 @@ POST 请求体（`server/internal/api/command_verification.go:50`、`server/inte
 - 保存时禁用表单并显示进度；失败保留输入并提示刷新历史确认是否已保存（`web/src/components/CommandVerificationDrawer.tsx:58`、`web/src/components/CommandVerificationDrawer.tsx:81`）。
 - 历史按页展示（每页 10 条，前端分页），截断时显示提示；证据原文仅在展开时请求详情，分别展示下发后证据与下发前上下文；来源、方法、会话 ID、记录者与复核时指令状态分列显示（`web/src/components/CommandVerificationDrawer.tsx:99`、`web/src/components/CommandVerificationDrawer.tsx:101`、`web/src/components/CommandVerificationDrawer.tsx:113`）。
 - 查询 key 含用户/角色/组信息 `scope`，`gcTime: 0`，抽屉关闭即移除缓存；抽屉 key 含 `command.id:asset.groupId`，资产换组重建抽屉（`web/src/components/CommandVerificationDrawer.tsx:50`、`web/src/components/CommandVerificationDrawer.tsx:56`、`web/src/pages/AssetDetailPage.tsx:408`）。
-- 中文与英文文案成对维护（`web/src/i18n.tsx:244`、`web/src/i18n.tsx:3781`）；API 类型见 `web/src/api.ts:460`。
+- 中文与英文文案成对维护（`web/src/i18n.tsx:244`、`web/src/i18n.tsx:3796`）；API 类型见 `web/src/api.ts:460`。
 
 ## 5. 数据模型与存储
 
-`command_verifications` 由原生 SQL 创建，不在 `server/ent/schema/` 中；`EnsureVerificationSchema` 使用 `CREATE TABLE IF NOT EXISTS` 与 `ADD COLUMN IF NOT EXISTS` 幂等升级（`server/internal/response/verification.go:69`），并在启动迁移的 schema 锁内调用（`server/main.go:523`）。
+`command_verifications` 由原生 SQL 创建，不在 `server/ent/schema/` 中；`EnsureVerificationSchema` 使用 `CREATE TABLE IF NOT EXISTS` 与 `ADD COLUMN IF NOT EXISTS` 幂等升级（`server/internal/response/verification.go:69`），并在启动迁移的 schema 锁内调用（`server/main.go:525`）。
 
 | 字段 | 类型/约束 | 说明 |
 |---|---|---|

@@ -75,7 +75,7 @@ web (React)：总览 / 事件 / 资产图谱 / 规则 / 自主响应 / 审计 / 
 
 | 路径 | 归一化位置 | class_uid | 来源字段 `source` | 幂等键 | 源码 |
 |---|---|---|---|---|---|
-| agent 事件 | agent 侧已是 OCSF 风格，server 清洗并补资产 | 由 agent 上报 | `agent` | `StableID(agent_id, ts, class, process_guid, parent, conn_tuple, raw)` | `server/internal/grpcsvc/agent.go:314`、`server/internal/grpcsvc/agent.go:330` |
+| agent 事件 | agent 侧已是 OCSF 风格，server 清洗并补资产 | 由 agent 上报 | `agent` | `StableID(agent_id, ts, class, process_guid, parent, conn_tuple, raw)` | `server/internal/grpcsvc/agent.go:320`、`server/internal/grpcsvc/agent.go:336` |
 | sensor 会话 | server 侧 `flowRaw` 转 OCSF | 4001 网络活动 / 4003 DNS（有 `DnsQuery`） | `sensor` | `StableID(sensor_id, start, end, conn_tuple, raw)` | `server/internal/grpcsvc/sensor.go:108`、`server/internal/grpcsvc/sensor.go:221` |
 | syslog | server 侧解析并归一化 | 私有 100001 | `syslog` | `StableID("syslog", origin, ts, app, pid, content)` | `server/internal/syslog/server.go:27`、`server/internal/syslog/server.go:232` |
 | ntopng / nProbe flow | server 侧 `FlowEnvelope` | 4001 | `ntopng` / `nprobe` | `StableID(source, group, observer, raw)`；消费时复核组与资产 | `server/internal/ingest/flow.go:12`、`server/internal/ingest/flow.go:22` |
@@ -127,14 +127,14 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 |---|---|
 | 规则命中与情报命中同管线 | IOC 碰撞产出 `intel:<kind>:<value>` 形式的 rule_id，与 Sigma 命中共享抑制、去重、关联、研判；没有第二套告警逻辑（`server/internal/intel/store.go:28`、`server/internal/intel/store.go:223`） |
 | 匹配热路径在内存，幂等与去重在 DB 事务 | 规则、抑制、情报在各节点内存原子快照求值并周期热加载；事件主键、去重状态、租约必须经过共享 PostgreSQL（`server/internal/sigma/engine.go:644`、`server/internal/ingest/processor.go:107`） |
-| 最终一致 vs 强一致 | 规则（默认 30s）、抑制（默认 30s）、情报（默认 30s）允许节点间短暂不一致；事件 ID、告警去重、单活任务租约用共享强一致状态（`server/main.go:185`、`server/main.go:575`） |
+| 最终一致 vs 强一致 | 规则（默认 30s）、抑制（默认 30s）、情报（默认 30s）允许节点间短暂不一致；事件 ID、告警去重、单活任务租约用共享强一致状态（`server/main.go:185`、`server/main.go:577`） |
 | 关联优先级 | 进程血缘（跨时间窗，`findByLineage`）> 受害方横向证据（`findPeer`）> 同归属桶时间窗（`findWindow`）> 同实体复发（`findRecurrence`）> 源主机连接横向（`findByLateral`）；高危告警不被已判良性的旧 incident 吸收（`server/internal/correlate/engine.go:247`） |
 | 事件不可变、告警可变 | 原始事件只增不改；告警 `count/last_ts` 随去重更新；incident 状态与图随关联/研判演进；清理只删无引用的过期事件（`server/internal/janitor/aisessions.go`） |
 | 采集端降级而非失败 | Linux 进程采集 eBPF → netlink proc connector → 轮询逐级回落；Windows ETW → 轮询；网络、退出码、文件监控各自独立降级；上报堵塞丢弃并计数，不反压采集（`agent/src/collector/mod.rs:3`、`agent/src/collector/linux.rs:5`） |
 | 拿不准就拒绝 | 未实现修饰符直接判规则不兼容；TLS 三变量必须同时配置，否则报错不降级明文；坏配置拒绝启动；自主响应配置损坏按关闭；容器/WSL2 中 netlink 不可用主动退轮询（`server/internal/sigma/engine.go:996`、`server/internal/grpcsvc/tls.go:25`、`server/internal/containment/config.go:49-59`） |
 | AI 边界 | 研判与 Copilot/定时任务统一走进程内 Solaris Go SDK（`airuntime`）；triage 仅只读调查工具 + 证据门禁 + `ManualLock`；exec 绑定组权限、名单、AI 审计员评审与硬拒绝清单；模型输出与工具结果视为不可信输入（`server/internal/triage/engine.go:112`、`server/internal/triage/followup.go:26`） |
 | 危险能力默认关闭 | `RESPONSE_ENABLED` 默认 false；指令真执行无演练；`COMMAND_SIGNING_KEY_FILE` 端到端 Ed25519 签名；`ISOLATION_ALLOW` 隔离自保；自主响应 `CONTAINMENT_ENABLED` 默认关、默认仅 `lab`；一小时内处置上限熔断（`server/internal/response/hub.go:43`、`server/internal/containment/containment.go:122`、`server/internal/containment/containment.go:918`） |
-| 单活 lease | 后台循环用 PostgreSQL advisory lock（`pg_try_advisory_lock(hashtextextended("openxdr:"+name,0))`）独占连接；连接失效立即取消任务、其他节点 5s 轮询接管；`leaderLeases = 36`（`server/internal/cluster/leader.go:38`、`server/main.go:476`） |
+| 单活 lease | 后台循环用 PostgreSQL advisory lock（`pg_try_advisory_lock(hashtextextended("openxdr:"+name,0))`）独占连接；连接失效立即取消任务、其他节点 5s 轮询接管；`leaderLeases = 36`（`server/internal/cluster/leader.go:38`、`server/main.go:478`） |
 
 ## 5. 身份与安全边界
 
@@ -150,7 +150,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 - 三角色 `viewer(1) / analyst(2) / admin(3)`，集中式 `minRole(method, path)` 表：`/api/system-integrations`、`/api/users`、`/api/audit`、`/api/settings` 等 admin；GET 默认 viewer；其余写操作默认 analyst，部分按组权限在 handler 内二次校验（`server/internal/auth/auth.go:41`、`server/internal/auth/auth.go:47`）。
 - 登录失败按源 IP 指数退避：免费 5 次，30s 起、移位封顶 7（约 64 分钟），map 上限 10000 键；用户不存在用 dummy bcrypt 哈希陪跑（`server/internal/auth/throttle.go:14`、`server/internal/auth/auth.go:270`）。
 - 跨源写保护由 `protectOrigin` 统一判定 `Sec-Fetch-Site` / Origin 与 Host，可信来源来自 `TRUSTED_ORIGINS` 与 `ENROLL_PUBLIC_URL`（`server/internal/auth/csrf.go:14`）。
-- 经反向代理时 `realip.Middleware` 按 `TRUSTED_PROXIES` 还原客户端地址，登录退避与审计按真人计（`server/main.go:466`）。
+- 经反向代理时 `realip.Middleware` 按 `TRUSTED_PROXIES` 还原客户端地址，登录退避与审计按真人计（`server/main.go:468`）。
 - 操作审计 `audit.Log` / `audit.System` 落库；`auditchain` 单活任务把未封存审计按 `(ts,id)` 编号并用 HMAC 链封存，链密钥由指令签名私钥派生、不在库里，篡改或删中间条目产生 5 级 `xdr:audit-tamper`（`server/internal/auditchain/auditchain.go:39`、`server/internal/auditchain/auditchain.go:53`）。
 
 ### 5.3 响应指令、凭据与外部集成
@@ -327,7 +327,7 @@ agent 事件的 `partition_key` 为 `asset_id`（未归属时为 `agent_id`）�
 
 ### 6.5 启动装配与单活任务
 
-`server/main.go` 按固定顺序装配：`openStore`（schema 锁内建表与迁移，`server/main.go:479`、`server/main.go:505`）→ 目录同步 → 抑制与 AI 运行时 → 情报 → 规则加载与自定义 Overlay → 内置良性链同步 → 资产图谱 → 响应 Hub → 研判 → 通知 → 自主响应 → 审计链 → 事件总线 → syslog → Authentik → 认证引导 → HTTP 路由与 `publicMux` → gRPC → 优雅退出（`serveUntilDone`，`server/main.go:1640`）。全部 `start*` 函数、`leaderLeases = 36` 个 `cluster.RunLeader` 单活任务、连接池默认值（`leaderLeases + QUEUE_SHARDS + 32`，默认 100）与 `publicMux` 路由见 [运行时与启动装配](runtime.md)。
+`server/main.go` 按固定顺序装配：`openStore`（schema 锁内建表与迁移，`server/main.go:481`、`server/main.go:507`）→ 目录同步 → 抑制与 AI 运行时 → 情报 → 规则加载与自定义 Overlay → 内置良性链同步 → 资产图谱 → 响应 Hub → 研判 → 通知 → 自主响应 → 审计链 → 事件总线 → syslog → Authentik → 认证引导 → HTTP 路由与 `publicMux` → gRPC → 优雅退出（`serveUntilDone`，`server/main.go:1640`）。全部 `start*` 函数、`leaderLeases = 36` 个 `cluster.RunLeader` 单活任务、连接池默认值（`leaderLeases + QUEUE_SHARDS + 32`，默认 100）与 `publicMux` 路由见 [运行时与启动装配](runtime.md)。
 
 ## 7. 运行形态
 

@@ -99,6 +99,7 @@ func Lift(ctx context.Context, db *ent.Client, hub *response.Hub, c *ent.Contain
 	kind := reverse[curr.Kind]
 	cmd, issueErr := hub.Issue(ctx, response.Request{
 		CommandID: cmdID, AssetID: curr.AssetID, Kind: kind, Target: curr.Target, IncidentID: curr.IncidentID, IssuedBy: actor,
+		LeasedOnly: timedBlock(curr),
 	})
 	// 自动到期（IssuedBy="auto"）与人工解除并发竞争同一预留 cmdID 时，Hub.Issue 会因 IssuedBy 不同返回主键冲突；
 	// 查出已建好的同一解除指令走统一结算路径，避免暴露原始 DB 约束错误。

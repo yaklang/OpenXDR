@@ -15,6 +15,7 @@ import (
 	entcommand "openxdr/server/ent/command"
 	entcontainment "openxdr/server/ent/containment"
 	entexecutor "openxdr/server/ent/executor"
+	entgateway "openxdr/server/ent/gateway"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/auth"
 	"openxdr/server/internal/containment"
@@ -59,13 +60,13 @@ type containmentRow struct {
 	LiftedBy       *string    `json:"liftedBy"`
 	DecidedBy      *string    `json:"decidedBy"`
 	Liftable       bool       `json:"liftable"`
-	// 以下仅在外部执行器（WAF）上的封锁有值
+	// 以下仅在 WAF 与网关上定时的封锁有值
 	Executor     *containmentExecutor `json:"executor,omitempty"`
 	BlockHours   int                  `json:"blockHours,omitempty"`
 	AddressOwner string               `json:"addressOwner,omitempty"`
 }
 
-// containmentExecutor 封锁落在哪个执行器上；Unavailable 是不能批准的原因码（off / disabled / offline / removed）
+// containmentExecutor 封锁落在哪个封锁点上；Unavailable 是不能批准的原因码（off / disabled / offline / removed，网关还有 no_lease）
 type containmentExecutor struct {
 	Label       string `json:"label"`
 	Enabled     bool   `json:"enabled"`
@@ -82,6 +83,9 @@ func externalFields(r *http.Request, db *ent.Client, engine *containment.Engine,
 			ids = append(ids, ptrID(c.ExecutorID))
 			proposed = proposed || c.State == entcontainment.StateProposed
 		}
+	}
+	if err := gatewayFields(r, db, engine, rows, out); err != nil {
+		return err
 	}
 	if len(ids) == 0 {
 		return nil
@@ -111,6 +115,48 @@ func externalFields(r *http.Request, db *ent.Client, engine *containment.Engine,
 			out[i].Executor.Label, out[i].Executor.Enabled, out[i].Executor.Online = x.Label, x.Enabled, containment.ExecutorOnline(x)
 		}
 		if c.State == entcontainment.StateProposed {
+			out[i].AddressOwner = owners.Of(c.GroupID, c.Target)
+		}
+	}
+	return nil
+}
+
+// gatewayFields 给网关上定时的封锁补封锁点状态，字段与 WAF 上的一样
+func gatewayFields(r *http.Request, db *ent.Client, engine *containment.Engine, rows []*ent.Containment, out []containmentRow) error {
+	points := map[uuid.UUID]*containmentExecutor{}
+	var owners containment.AddressOwners
+	for i, c := range rows {
+		if containment.External(c.Kind) || c.BlockHours == 0 {
+			continue
+		}
+		out[i].BlockHours = c.BlockHours
+		p := points[c.AssetID]
+		if p == nil {
+			g, err := db.Gateway.Query().Where(entgateway.AssetIDEQ(c.AssetID)).Only(r.Context())
+			if err != nil && !ent.IsNotFound(err) {
+				return err
+			}
+			code, err := engine.GatewayReady(r.Context(), g)
+			if err != nil {
+				return err
+			}
+			p = &containmentExecutor{Unavailable: code}
+			if g != nil {
+				p.Label, p.Enabled = g.Label, g.Enabled
+				if p.Online, err = engine.GatewayOnline(r.Context(), g); err != nil {
+					return err
+				}
+			}
+			points[c.AssetID] = p
+		}
+		out[i].Executor = p
+		if c.State == entcontainment.StateProposed {
+			if owners == nil {
+				var err error
+				if owners, err = containment.LoadAddressOwners(r.Context(), db); err != nil {
+					return err
+				}
+			}
 			out[i].AddressOwner = owners.Of(c.GroupID, c.Target)
 		}
 	}

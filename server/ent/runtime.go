@@ -34,6 +34,7 @@ import (
 	"openxdr/server/ent/externalticket"
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
+	"openxdr/server/ent/gateway"
 	"openxdr/server/ent/group"
 	"openxdr/server/ent/groupmember"
 	"openxdr/server/ent/hostcredential"
@@ -849,6 +850,46 @@ func init() {
 	findingDescID := findingFields[0].Descriptor()
 	// finding.DefaultID holds the default value on creation for the id field.
 	finding.DefaultID = findingDescID.Default.(func() uuid.UUID)
+	gatewayFields := schema.Gateway{}.Fields()
+	_ = gatewayFields
+	// gatewayDescCreatedAt is the schema descriptor for created_at field.
+	gatewayDescCreatedAt := gatewayFields[1].Descriptor()
+	// gateway.DefaultCreatedAt holds the default value on creation for the created_at field.
+	gateway.DefaultCreatedAt = gatewayDescCreatedAt.Default.(func() time.Time)
+	// gatewayDescLabel is the schema descriptor for label field.
+	gatewayDescLabel := gatewayFields[4].Descriptor()
+	// gateway.LabelValidator is a validator for the "label" field. It is called by the builders before save.
+	gateway.LabelValidator = func() func(string) error {
+		validators := gatewayDescLabel.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(label string) error {
+			for _, fn := range fns {
+				if err := fn(label); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// gatewayDescAlertIntegrationIds is the schema descriptor for alert_integration_ids field.
+	gatewayDescAlertIntegrationIds := gatewayFields[5].Descriptor()
+	// gateway.DefaultAlertIntegrationIds holds the default value on creation for the alert_integration_ids field.
+	gateway.DefaultAlertIntegrationIds = gatewayDescAlertIntegrationIds.Default.([]uuid.UUID)
+	// gatewayDescEnabled is the schema descriptor for enabled field.
+	gatewayDescEnabled := gatewayFields[6].Descriptor()
+	// gateway.DefaultEnabled holds the default value on creation for the enabled field.
+	gateway.DefaultEnabled = gatewayDescEnabled.Default.(bool)
+	// gatewayDescAiApprove is the schema descriptor for ai_approve field.
+	gatewayDescAiApprove := gatewayFields[7].Descriptor()
+	// gateway.DefaultAiApprove holds the default value on creation for the ai_approve field.
+	gateway.DefaultAiApprove = gatewayDescAiApprove.Default.(bool)
+	// gatewayDescID is the schema descriptor for id field.
+	gatewayDescID := gatewayFields[0].Descriptor()
+	// gateway.DefaultID holds the default value on creation for the id field.
+	gateway.DefaultID = gatewayDescID.Default.(func() uuid.UUID)
 	groupFields := schema.Group{}.Fields()
 	_ = groupFields
 	// groupDescCreatedAt is the schema descriptor for created_at field.

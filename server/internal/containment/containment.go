@@ -691,7 +691,7 @@ func (e *Engine) decide(ctx context.Context, al *ent.Alert, source *ent.Asset, a
 		return err
 	}
 	for _, active := range inFlight {
-		if _, lease := leases[a.kind]; lease && active.LiftCommandID == nil && (active.ExpiresAt == nil || expires.After(*active.ExpiresAt)) {
+		if _, lease := leases[a.kind]; lease && !timedBlock(active) && active.LiftCommandID == nil && (active.ExpiresAt == nil || expires.After(*active.ExpiresAt)) {
 			if err := active.Update().SetExpiresAt(expires).Exec(ctx); err != nil {
 				return err
 			}
@@ -909,7 +909,7 @@ ORDER BY e.ts DESC LIMIT 1`, asset, guid, since.Add(-time.Minute), e.now(), strc
 // 否则几台没装 agent 的受害主机就能把熔断顶满
 func (e *Engine) fuse(ctx context.Context, a action) (string, error) {
 	executed, err := e.DB.Containment.Query().
-		Where(entcontainment.CreatedAtGTE(e.now().Add(-time.Hour)), entcontainment.KindNEQ(KindBlockAddress),
+		Where(entcontainment.CreatedAtGTE(e.now().Add(-time.Hour)), entcontainment.KindNEQ(KindBlockAddress), entcontainment.BlockHoursEQ(0),
 			entcontainment.StateIn(entcontainment.StatePending, entcontainment.StateActive, entcontainment.StateExpired, entcontainment.StateExecuted, entcontainment.StateLifted)).
 		Count(ctx)
 	if err != nil {
@@ -944,6 +944,9 @@ func (e *Engine) fuse(ctx context.Context, a action) (string, error) {
 // 初次指令结果未知（unknown）而停在 pending 的租约同样到期处理：可能已经生效，不能永远封着、占着隔离配额
 func (e *Engine) expire(ctx context.Context) error {
 	now := e.now()
+	if err := e.dropUnsent(ctx, now); err != nil {
+		return err
+	}
 	due, err := e.DB.Containment.Query().
 		Where(entcontainment.ExpiresAtLTE(now), entcontainment.Or(
 			entcontainment.StateEQ(entcontainment.StateActive),
@@ -995,7 +998,10 @@ func (e *Engine) expire(ctx context.Context) error {
 		}
 		// LiftCommandID 已是 cmdID 却没有这条指令：上次预留后在建单前失败或进程中断，接着用同一个 ID 下发（Hub.Issue 按 ID 幂等）。
 		// 预留了就说明上次已经决定解除，不再请 AI 复核：续期的 update 要求 LiftCommandID 为空、匹配不到，只会每轮白调模型、租约冻住
-		reviewed := prevFailedID != uuid.Nil || c.LiftCommandID != nil
+		if timedBlock(c) && !e.agentOnline(ctx, c.AssetID) {
+			continue // agent 按同一时刻自己解除，等它回来再确认；不改到期时间，免得看起来延长了
+		}
+		reviewed := prevFailedID != uuid.Nil || c.LiftCommandID != nil || timedBlock(c)
 		reason := c.Reason
 		if !reviewed {
 			switch {
@@ -1039,6 +1045,7 @@ func (e *Engine) expire(ctx context.Context) error {
 		kind := leases[c.Kind]
 		cmd, issueErr := e.Hub.Issue(ctx, response.Request{
 			CommandID: cmdID, AssetID: c.AssetID, Kind: kind, Target: c.Target, IncidentID: c.IncidentID, IssuedBy: "auto",
+			LeasedOnly: timedBlock(c),
 		})
 		// 管理员并发解除已用同一 cmdID 建单（IssuedBy 不同导致主键冲突）：不误判失败，也不覆盖管理员原因与到期时间
 		if cmd == nil && ent.IsConstraintError(issueErr) {

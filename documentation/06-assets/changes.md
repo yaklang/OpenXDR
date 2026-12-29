@@ -13,7 +13,7 @@
 | 主机资源指标 | `server/internal/hostres` + `server/internal/grpcsvc/health.go` | 校验 agent 随健康上报带来的资源样本，计算过期标记 | `assets.resources`（仅最新一份） |
 | 资产元数据/分组 | `server/internal/api`（`contacts.go` / `assetmap.go` / `groups.go` / `agentconfig.go`） | 负责人、位置、备注、标注、区域、分组与采集配置 | `assets`、`contacts`、`zones`、`groups`、`group_members` |
 
-启动装配：`change-records` 与 `asset-retire-close` 都是经 `cluster.RunLeader` 的单活任务（`server/main.go:441`、`server/main.go:677`）；卸载回执回调接在 `hub.Uninstalled`（`server/main.go:225`）。运行形态与单活机制见 [服务端运行时与启动装配](../01-overview/runtime.md)。
+启动装配：`change-records` 与 `asset-retire-close` 都是经 `cluster.RunLeader` 的单活任务（`server/main.go:443`、`server/main.go:679`）；卸载回执回调接在 `hub.Uninstalled`（`server/main.go:225`）。运行形态与单活机制见 [服务端运行时与启动装配](../01-overview/runtime.md)。
 
 ## 2. 外部变更记录（changerecords）
 
@@ -29,7 +29,7 @@
 
 ### 2.2 增量同步（`Syncer`）
 
-常量（`server/internal/changerecords/sync.go:23`）：默认周期 5 分钟（`CHANGE_SYNC_INTERVAL_SECONDS` 可覆盖，下限 30 秒、默认 300 秒，`server/main.go:439`）、首次回溯 14 天、重关联窗口 30 天、游标重叠 1 分钟、每页 100 条、单轮最多 10 页（`server/internal/changerecords/sync.go:25-30`）。
+常量（`server/internal/changerecords/sync.go:23`）：默认周期 5 分钟（`CHANGE_SYNC_INTERVAL_SECONDS` 可覆盖，下限 30 秒、默认 300 秒，`server/main.go:441`）、首次回溯 14 天、重关联窗口 30 天、游标重叠 1 分钟、每页 100 条、单轮最多 10 页（`server/internal/changerecords/sync.go:25-30`）。
 
 流程（`syncSourceLocked`，`server/internal/changerecords/sync.go:122`）：
 
@@ -81,7 +81,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 | POST | `/api/system-integrations/change-sources/{id}/sync` | 全局 admin | 立即单源同步并重关联近 30 天；同步器未就绪 503，缺密钥 503，其他失败 502 `sync_failed`；成功 `{added, source}`（`server/internal/api/changerecords.go:324`） |
 | GET | `/api/assets/{id}/change-records?limit=` | viewer（组作用域） | 单台资产最近关联记录，默认 20、上限 100，越界值回退默认（`server/internal/api/changerecords.go:394`） |
 
-管理路由由 `adminGuard` 限定全局 admin（非 admin 403，`server/internal/api/changerecords.go:362`）；保存、删除、手动同步分别审计 `change_source_saved`、`change_source_deleted`、`change_source_synced`（`server/internal/api/changerecords.go:273`、`server/internal/api/changerecords.go:315`、`server/internal/api/changerecords.go:342`）。控制台入口：系统集成页的 `ChangeSourcesCard`（`web/src/pages/IntegrationsPage.tsx:56`），资产详情「关联变更记录」标签页（`web/src/pages/AssetDetailPage.tsx:618`，组件 `web/src/components/AssetChangeRecords.tsx:8`，拉 30 条）。限制：仅 GitHub；不存 diff/文件内容；不校验提交签名（任何有仓库写权限者可伪造提交说明）；匹配宁漏勿串；删除来源会连同已入库记录与关联一起删除。
+管理路由由 `adminGuard` 限定全局 admin（非 admin 403，`server/internal/api/changerecords.go:362`）；保存、删除、手动同步分别审计 `change_source_saved`、`change_source_deleted`、`change_source_synced`（`server/internal/api/changerecords.go:273`、`server/internal/api/changerecords.go:315`、`server/internal/api/changerecords.go:342`）。控制台入口：系统集成页的 `ChangeSourcesCard`（`web/src/pages/IntegrationsPage.tsx:57`），资产详情「关联变更记录」标签页（`web/src/pages/AssetDetailPage.tsx:618`，组件 `web/src/components/AssetChangeRecords.tsx:8`，拉 30 条）。限制：仅 GitHub；不存 diff/文件内容；不校验提交签名（任何有仓库写权限者可伪造提交说明）；匹配宁漏勿串；删除来源会连同已入库记录与关联一起删除。
 
 ## 3. 资产生命周期（assetretire）
 
@@ -111,11 +111,11 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 - `POST /api/assets/{id}/uninstall`（`server/internal/api/assetuninstall.go:20`）：组 admin；`reason` 必填 ≤500 字符；已退役或无 agent 返回 409，存在 `pending/active` 处置也返回 409；经 `hub.Issue` 下发 `uninstall_agent`（下发人记为登录用户名），立即返回 202 `{commandId, status}`，审计 `agent_uninstall_requested`（`server/internal/api/assetuninstall.go:58`）。`hub.Issue` 要求 `RESPONSE_ENABLED=true`，否则失败（`server/internal/response/hub.go:186`）。
 - agent 侧 `uninstall`（`agent/src/respond/uninstall.rs:49`）先查本机残留处置（主机隔离/隔离表副本、网络封锁、执行拦截、隔离文件，`agent/src/respond/uninstall.rs:18`），有残留回执失败；否则安排卸载脚本几秒后停止并删除自身，先回执成功。
-- 回执成功时 `hub` 调用 `Uninstalled`（`server/internal/response/hub.go:585`，回调接在 `server/main.go:225`）→ `assetretire.Uninstalled`（`server/internal/assetretire/uninstall.go:15`）以 `cmd.IssuedBy` 为操作人、原因「已卸载 agent（指令 …）」调用 `Retire`，再记系统审计 `asset_retired`（`server/internal/assetretire/uninstall.go:28`）。先下线再停自身，最后上报的停止动作不会变成篡改告警；失败只记日志，管理员仍可手动下线。旧版 agent 收到该指令回执失败，需先升级（`CHANGELOG.md:157`）。
+- 回执成功时 `hub` 调用 `Uninstalled`（`server/internal/response/hub.go:593`，回调接在 `server/main.go:225`）→ `assetretire.Uninstalled`（`server/internal/assetretire/uninstall.go:15`）以 `cmd.IssuedBy` 为操作人、原因「已卸载 agent（指令 …）」调用 `Retire`，再记系统审计 `asset_retired`（`server/internal/assetretire/uninstall.go:28`）。先下线再停自身，最后上报的停止动作不会变成篡改告警；失败只记日志，管理员仍可手动下线。旧版 agent 收到该指令回执失败，需先升级（`CHANGELOG.md:158`）。
 
 ### 3.4 退役资产未结项兜底（`assetretire.Closer`）
 
-`Closer`（`server/internal/assetretire/retire.go:122`）经 `cluster.RunLeader` 单活运行，间隔默认 1 分钟（`server/main.go:677`），批大小 200（`server/internal/assetretire/retire.go:49`）；`Sweep` 供测试或按需触发（`server/internal/assetretire/retire.go:150`）。每轮三件事（`sweepAll`，`server/internal/assetretire/retire.go:155`）：
+`Closer`（`server/internal/assetretire/retire.go:122`）经 `cluster.RunLeader` 单活运行，间隔默认 1 分钟（`server/main.go:679`），批大小 200（`server/internal/assetretire/retire.go:49`）；`Sweep` 供测试或按需触发（`server/internal/assetretire/retire.go:150`）。每轮三件事（`sweepAll`，`server/internal/assetretire/retire.go:155`）：
 
 | 对象 | 条件 | 动作 | 审计/记录 |
 |---|---|---|---|
@@ -164,7 +164,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 ### 4.4 版本顺序与边界
 
-- **先升 server 再开开关**：旧 server 的 `decodeHealth` 用 `DisallowUnknownFields`（`server/internal/grpcsvc/health.go:106`），带 `resources` 的整条健康上报都会被拒，采集状态停在旧快照；多节点部署须全部节点升级后再开启 `collectResources`。agent 侧需使用支持该采集的版本（v0.7.0 新增，`CHANGELOG.md:93`）。
+- **先升 server 再开开关**：旧 server 的 `decodeHealth` 用 `DisallowUnknownFields`（`server/internal/grpcsvc/health.go:106`），带 `resources` 的整条健康上报都会被拒，采集状态停在旧快照；多节点部署须全部节点升级后再开启 `collectResources`。agent 侧需使用支持该采集的版本（v0.7.0 新增，`CHANGELOG.md:94`）。
 - 边界：只存最新样本、无历史与趋势；不做 SNMP/IPMI；容器内 agent 如实报容器视角；阈值告警与告警联动由接入方负责；停机保留与已退役主机不再更新；关闭开关会清空旧样本。
 
 ## 5. 资产元数据、分类与分组（概览）
@@ -173,7 +173,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 | 类别 | 字段 | 写入接口与权限 | 说明 |
 |---|---|---|---|
-| 归属与分组 | `group_id` | `PUT /api/groups/{id}/assets/{assetId}`、`DELETE /api/groups/{id}/assets/{assetId}`（`server/internal/api/groups.go:85`） | 一台主机至多属一个组；未分组资产仅全局 admin 可见可管（`server/internal/api/scope.go:21`）；迁组/退组/删组自动清负责人（`server/internal/api/groups.go:198`、`server/internal/api/groups.go:373`） |
+| 归属与分组 | `group_id` | `PUT /api/groups/{id}/assets/{assetId}`、`DELETE /api/groups/{id}/assets/{assetId}`（`server/internal/api/groups.go:89`） | 一台主机至多属一个组；未分组资产仅全局 admin 可见可管（`server/internal/api/scope.go:21`）；迁组/退组/删组自动清负责人（`server/internal/api/groups.go:202`、`server/internal/api/groups.go:377`） |
 | 元数据 | `owner_contact_id`、`location`、`notes` | `PUT /api/assets/{id}/metadata`（组 analyst，`server/internal/api/contacts.go:278`） | 负责人须同组联系人，未分组资产不能指定；位置 ≤128 字、备注 ≤2000 字；空串清空；审计 `asset_metadata_updated`（`server/internal/api/contacts.go:358`）；资产列表不返回联系人邮箱与手机 |
 | 画像标注 | `role`、`summary`、`criticality`（1–5）、`annotation_reason`、`relation_notes`、`locked_fields`、`annotated_at`、`annotated_facts`、`annotate_requested_at` | `PUT /api/assets/{id}/profile`（组 analyst，`server/internal/api/assetmap.go:230`）、`POST /api/assets/{id}/annotate` | 人工改 `role`/`summary`/`criticality`/`response_tier` 即写入 `locked_fields`，AI 不再覆盖；`unlock` 可解锁并触发重新标注（`server/internal/assetmap/annotate.go:45`、`server/internal/api/assetmap.go:265`）；审计 `asset_profile_updated`（`server/internal/api/assetmap.go:252`） |
 | 区域与响应等级 | `zone_id`、`response_tier`、`response_tier_reason` | `PUT /api/assets/{id}/zone`、`PUT /api/assets/{id}/response-tier`（组 admin，`server/internal/api/assetmap.go:307`、`server/internal/api/assetmap.go:347`） | 区域定义按组（`zones` 表，`server/ent/schema/zone.go:14`）；区域指派审计 `asset_zone_assigned`（`server/internal/api/assetmap.go:340`）；详细判定见 [资产图谱与攻击面](asset-map.md) |

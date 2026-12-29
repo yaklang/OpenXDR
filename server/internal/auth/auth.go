@@ -61,8 +61,8 @@ func minRole(method, path string) string {
 	// 自主响应开关影响全部主机
 	case path == "/api/containments/config":
 		return "admin"
-	// 外部执行器能在 WAF 上封地址，配置只有 admin 能看能改
-	case strings.HasPrefix(path, "/api/executors"):
+	// 外部执行器与网关能封地址，配置只有 admin 能看能改
+	case strings.HasPrefix(path, "/api/executors"), strings.HasPrefix(path, "/api/gateways"):
 		return "admin"
 	// 诱饵功能全局开关：读取开放给已登录用户（前端据此隐藏导航），修改仅全局 admin
 	case path == "/api/deception/config" && method != http.MethodGet:

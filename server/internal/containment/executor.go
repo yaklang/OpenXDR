@@ -381,11 +381,11 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 			if len(connector.ForwardedFor(ev.Raw)) > 0 {
 				why += "（请求带代理转发头，这个地址可能是代理，封锁会误伤代理后面的其他人）"
 			}
-			_, err = e.proposeBlock(ctx, x, al, address, DefaultBlockHours, signal, why)
+			_, err = e.proposeBlock(ctx, wafPoint(x), al, address, DefaultBlockHours, signal, why)
 			if errors.Is(err, errBlockQueueFull) {
 				// WAF 自己报的，扫描循环会接着提；平台自己采集到的只有这一次机会，改由人批准
 				if err = nil; ev.Source != connector.Source {
-					_, err = e.proposeBlock(ctx, x, al, address, DefaultBlockHours, SignalVerdict, why)
+					_, err = e.proposeBlock(ctx, wafPoint(x), al, address, DefaultBlockHours, SignalVerdict, why)
 				}
 			}
 			if err != nil && !errors.Is(err, ErrBlockRejected) {
@@ -398,19 +398,25 @@ func (e *Engine) proposeBlocks(ctx context.Context, inc *ent.Incident, because s
 
 // proposeBlock 记一条待审批的封锁。同地址已有待审批或生效中的不重复提；
 // 自动提出的还要求这条告警没为它做过决定、人工解除之后有新证据
-func (e *Engine) proposeBlock(ctx context.Context, x *ent.Executor, al *ent.Alert, address string, hours int, signal, why string) (*ent.Containment, error) {
-	host, err := e.DB.Asset.Get(ctx, x.AssetID)
+func (e *Engine) proposeBlock(ctx context.Context, p blockPoint, al *ent.Alert, address string, hours int, signal, why string) (*ent.Containment, error) {
+	host, err := e.DB.Asset.Get(ctx, p.asset)
 	if err != nil {
 		return nil, err
 	}
-	if !guarded(x, host) {
+	protected, role := e.gatewayProtected, entcontainment.RoleEdge
+	if p.waf != nil {
+		protected, role = func(ctx context.Context, host *ent.Asset, address, approver, remote string) (string, error) {
+			return e.protectedAddress(ctx, e.DB, host, address, approver, remote)
+		}, entcontainment.RoleVictim
+	}
+	if p.waf != nil && !guarded(p.waf, host) || p.gateway != nil && !gatewayHost(p.gateway, host) {
 		return nil, fmt.Errorf("%w：被保护的主机已下线或移出本组", ErrBlockRejected)
 	}
 	approver := ""
 	if signal == SignalAIReview {
 		approver = commandgate.ReviewerActor
 	}
-	if reason, err := e.protectedAddress(ctx, e.DB, host, address, approver, ""); err != nil {
+	if reason, err := protected(ctx, host, address, approver, ""); err != nil {
 		return nil, err
 	} else if reason != "" {
 		return nil, fmt.Errorf("%w：%s", ErrBlockRejected, reason)
@@ -419,7 +425,7 @@ func (e *Engine) proposeBlock(ctx context.Context, x *ent.Executor, al *ent.Aler
 	if ttl <= 0 {
 		ttl = defaultProposalTTL
 	}
-	key := action{asset: host, kind: KindBlockAddress, target: address}.key()
+	key := action{asset: host, kind: p.kind, target: address}.key()
 	var saved *ent.Containment
 	err = e.withFuseLock(ctx, func() error {
 		open := entcontainment.StateIn(entcontainment.StateProposed, entcontainment.StatePending, entcontainment.StateActive)
@@ -431,13 +437,18 @@ func (e *Engine) proposeBlock(ctx context.Context, x *ent.Executor, al *ent.Aler
 		if err != nil {
 			return err
 		}
+		if !exists && p.gateway != nil {
+			if exists, err = heldByOthers(ctx, e.DB, host.ID, address); err != nil {
+				return err
+			}
+		}
 		if !exists && signal == SignalAIReview {
 			prior, err := e.DB.Containment.Query().Where(entcontainment.KeyEQ(key), entcontainment.CreatedAtGTE(e.now().Add(-2*blockMemory))).All(ctx)
 			if err != nil {
 				return err
 			}
 			exists, hours = blockSettled(prior, lastOf(al), e.now()), blockHoursFor(prior, e.now())
-			if full, err := e.blockQueueFull(ctx, x.ID); err != nil {
+			if full, err := e.blockQueueFull(ctx, p); err != nil {
 				return err
 			} else if full && !exists {
 				return errBlockQueueFull
@@ -446,18 +457,38 @@ func (e *Engine) proposeBlock(ctx context.Context, x *ent.Executor, al *ent.Aler
 		if exists {
 			return fmt.Errorf("%w：%s 已有待审批、生效中或处理过的封锁", ErrBlockRejected, address)
 		}
-		saved, err = e.DB.Containment.Create().SetCreatedAt(e.now()).
-			SetAssetID(host.ID).SetGroupID(x.GroupID).SetExecutorID(x.ID).SetBlockHours(hours).
-			SetKind(KindBlockAddress).SetTarget(address).SetKey(key).
+		tx, err := e.DB.Tx(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		create := tx.Containment.Create()
+		if p.waf != nil {
+			create.SetExecutorID(p.waf.ID)
+		} else if ok, err := gatewayStays(ctx, tx, p.gateway); err != nil {
+			return err
+		} else if !ok {
+			return fmt.Errorf("%w：网关封锁点已删除或换了主机", ErrBlockRejected)
+		}
+		saved, err = create.SetCreatedAt(e.now()).
+			SetAssetID(host.ID).SetGroupID(p.group).SetBlockHours(hours).
+			SetKind(p.kind).SetTarget(address).SetKey(key).
 			SetSignal(signal).SetAlertID(al.ID).SetNillableIncidentID(al.IncidentID).
-			SetRole(entcontainment.RoleVictim).SetState(entcontainment.StateProposed).
+			SetRole(role).SetState(entcontainment.StateProposed).
 			SetReason(why).SetExpiresAt(e.now().Add(ttl)).Save(ctx)
-		return err
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		saved = saved.Unwrap()
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	audit.System(ctx, e.DB, "containment_proposed", al.ID.String(), fmt.Sprintf("%s %s %s（%d 小时）：%s", x.Label, KindBlockAddress, address, hours, why))
+	audit.System(ctx, e.DB, "containment_proposed", al.ID.String(), fmt.Sprintf("%s %s %s（%d 小时）：%s", p.label, p.kind, address, hours, why))
 	return saved, nil
 }
 
@@ -560,7 +591,7 @@ func (e *Engine) ProposeBlock(ctx context.Context, executorID, incidentID uuid.U
 	if candidates[i].From == "forwarded" {
 		why += "（来自代理转发头，可被伪造，未经核实）"
 	}
-	return e.proposeBlock(ctx, x, candidates[i].alert, address, hours, SignalManual, why)
+	return e.proposeBlock(ctx, wafPoint(x), candidates[i].alert, address, hours, SignalManual, why)
 }
 
 // approveBlock 批准一条封锁：查执行器在线、目标保护与限额，然后在同一事务里建指令并转为待执行，等执行器来取
@@ -1041,14 +1072,15 @@ func (e *Engine) expireBlock(ctx context.Context, c *ent.Containment) error {
 	if c.ExpiresAt != nil && c.ExpiresAt.Before(ended) {
 		ended = *c.ExpiresAt
 	}
+	why := "已到期，由执行器自行解封"
 	n, err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(c.State), entcontainment.ExpiresAtLTE(e.now())).
 		SetState(entcontainment.StateExpired).SetEndedAt(ended).ClearLiftCommandID().
-		SetReason(appendReasonOnce(c.Reason, "已到期，由执行器自行解封")).Save(ctx)
+		SetReason(appendReasonOnce(c.Reason, why)).Save(ctx)
 	if err != nil {
 		return err
 	}
 	if n > 0 {
-		audit.System(ctx, e.DB, "containment_expired", c.ID.String(), c.Kind+" "+c.Target+"（到期，由执行器自行解封）")
+		audit.System(ctx, e.DB, "containment_expired", c.ID.String(), c.Kind+" "+c.Target+"（"+why+"）")
 	}
 	return nil
 }

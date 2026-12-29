@@ -14,7 +14,7 @@
 | B 集成 API | 集成身份、Token、按组授权、`/api/integration/v1` 只读接口、OpenAPI | 已实现：`server/internal/integration/service.go:169`、`server/internal/api/integrations.go:115`、`documentation/openapi/integration-v1.yaml` | 另含 `flows:write`、`suricata:write`、`av:write`、`events:write`、`intents:write`（超出设计稿 B 的首期范围，已随 v0.7.0 实现） |
 | C 事件工单联动 | 事务发件箱、多目标订阅、重试/租约、外部工单、受控回写、重放 | 已实现：`server/internal/integration/worker.go:37`、`server/internal/integration/tickets.go:193`、`server/internal/api/integrationsubscriptions.go:87` | 只提供通用契约，无厂商内置连接器、无可视化工作流；未连接真实厂商生产工单系统（未验证） |
 
-与设计稿相比，当前实现新增了 `flows:write`（ntopng / nProbe 流量）与 `intents:write`（运维意图登记），并把 Suricata EVE 接入并入同一身份体系；`incident` 状态新增 `authorized` 枚举（见 `CHANGELOG.md:94`、`CHANGELOG.md:111`）。阶段 C 的"集成 API 默认关闭"闸门已简化为：控制台里全局管理员启用集成并签发有效 Token，无额外全局开关（`server/main.go:1584`）；但 `HOST_CREDENTIAL_KEY` 未配置时整个集成 API 返回 503、不能签发 Token 或建订阅。
+与设计稿相比，当前实现新增了 `flows:write`（ntopng / nProbe 流量）与 `intents:write`（运维意图登记），并把 Suricata EVE 接入并入同一身份体系；`incident` 状态新增 `authorized` 枚举（见 `CHANGELOG.md:95`、`CHANGELOG.md:112`）。阶段 C 的"集成 API 默认关闭"闸门已简化为：控制台里全局管理员启用集成并签发有效 Token，无额外全局开关（`server/main.go:1584`）；但 `HOST_CREDENTIAL_KEY` 未配置时整个集成 API 返回 503、不能签发 Token 或建订阅。
 
 ## 2. 集成身份与 Token
 
@@ -55,7 +55,7 @@
 
 ### 2.4 管理端 API（仅全局 admin）
 
-`server/internal/api/integrations.go:404-414` 的中间件要求 cookie 会话角色为 `admin`；`/api/system-integrations*` 也在 `server/internal/auth/auth.go:51` 要求 admin。路由挂在 `server/main.go:432`。
+`server/internal/api/integrations.go:404-414` 的中间件要求 cookie 会话角色为 `admin`；`/api/system-integrations*` 也在 `server/internal/auth/auth.go:51` 要求 admin。路由挂在 `server/main.go:434`。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -208,7 +208,7 @@
 
 ## 6. 出站白名单与地址校验
 
-- 内网目标默认拒绝，须显式放行。生效清单来源：`INTEGRATION_WEBHOOK_ALLOW`（逗号分隔）非空时作为锁定值、控制台只读；否则读 `settings` 表键 `integration.outbound_allow`（JSON 字符串数组），控制台保存即生效、各节点一致（`server/internal/integration/outbound.go:119`、:127、`server/main.go:431`）。锁定值启动时经 `CleanAllow` 校验，无效则 `os.Exit(1)`（`server/main.go:1758`）。
+- 内网目标默认拒绝，须显式放行。生效清单来源：`INTEGRATION_WEBHOOK_ALLOW`（逗号分隔）非空时作为锁定值、控制台只读；否则读 `settings` 表键 `integration.outbound_allow`（JSON 字符串数组），控制台保存即生效、各节点一致（`server/internal/integration/outbound.go:119`、:127、`server/main.go:433`）。锁定值启动时经 `CleanAllow` 校验，无效则 `os.Exit(1)`（`server/main.go:1758`）。
 - `CleanAllow`（`server/internal/integration/outbound.go:160`）：每项须是精确域名（≤253 字符）或 CIDR，小写去重，最多 200 项；保存时审计 `integration_outbound_allow`（`server/internal/api/integrations.go:440`）。锁定状态 `PUT` 返回 409 `locked`（:434）。
 - `ParseOutboundPolicy`（`server/internal/integration/outbound.go:30`）：域名与 CIDR 混排，域名不得含 `/ : * ? # @` 或空格。解析失败时报错而不是放宽：`Policy` 错误使本次投递按暂时失败重试（:146–`:155`）。
 - 地址判定 `permits`（`:61`）：非全局单播、环回、链路本地单播一律拒绝；始终拒绝 `0.0.0.0/8`、`240.0.0.0/4`、`100.100.100.200/32`（云元数据）、`64:ff9b::/96`、`64:ff9b:1::/48`；私有地址与 `100.64.0.0/10` 仅在精确域名或 CIDR 命中时放行；其余公网地址默认放行。
@@ -366,7 +366,7 @@ WAF 等外部执行器用集成令牌来取「封锁 / 解封单个公网 IP」�
 
 **取任务**：`POST /actions/claim`，`wait` 是没有任务时最多等几秒。集成没配执行器或组不对时返回 503 `not_enabled`。平台开关关着或执行器停用时仍返回 200，只给解封任务。每次调用都会更新在线时间。
 
-`payload` 是 base64 的 JSON 原文，`signature` 是 base64 的 `Ed25519("openxdr-action-v1\0" + 原文)`（`server/internal/containment/executor.go:714`）。**先对收到的原文验签，再解析**，不要重新序列化。执行器还应核对 `executor`、`group` 是自己，`claimBy` 没过，并按任务 `id` 去重。
+`payload` 是 base64 的 JSON 原文，`signature` 是 base64 的 `Ed25519("openxdr-action-v1\0" + 原文)`（`server/internal/containment/executor.go:745`）。**先对收到的原文验签，再解析**，不要重新序列化。执行器还应核对 `executor`、`group` 是自己，`claimBy` 没过，并按任务 `id` 去重。
 
 ```json
 {"v":1,"id":"…","executor":"<集成 UUID>","group":"<组 UUID>","action":"block_address",

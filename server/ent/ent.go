@@ -37,6 +37,7 @@ import (
 	"openxdr/server/ent/externalticket"
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
+	"openxdr/server/ent/gateway"
 	"openxdr/server/ent/group"
 	"openxdr/server/ent/groupmember"
 	"openxdr/server/ent/hostcredential"
@@ -175,6 +176,7 @@ func checkColumn(t, c string) error {
 			externalticket.Table:          externalticket.ValidColumn,
 			fact.Table:                    fact.ValidColumn,
 			finding.Table:                 finding.ValidColumn,
+			gateway.Table:                 gateway.ValidColumn,
 			group.Table:                   group.ValidColumn,
 			groupmember.Table:             groupmember.ValidColumn,
 			hostcredential.Table:          hostcredential.ValidColumn,

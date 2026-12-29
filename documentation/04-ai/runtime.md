@@ -30,13 +30,13 @@ airuntime.Runtime
 
 周边包：`aiconf`（控制台可改配置与密钥加密）、`modelroute`（仅内存传递的端点三元组）、`aiskills`（L1' 策略与 L2/L3 Skill）、`queryrole`（组只读 DB 身份）、`aijob`（后台 AI 任务）、`piruntime`（仅保留契约类型）、`agentchat` / `triage`（画像与工具面注册）。
 
-画像注册在启动时集中完成（`server/main.go:817-821`）：`triage.EnsureSolarisSurface`（`server/internal/triage/solaris.go:250`，研判调查员 / 综合 / 专家 / 深度增强）与 `agentchat.EnsureSolarisSurface`（`server/internal/agentchat/solaris.go:309`，`xdr-chat-assistant`、`xdr-task-runner`、`xdr-task-runner-large`、`xdr-task-worker`），底座另有兜底画像 `xdr-default`（`server/internal/airuntime/runtime.go:28`）。
+画像注册在启动时集中完成（`server/main.go:819-823`）：`triage.EnsureSolarisSurface`（`server/internal/triage/solaris.go:250`，研判调查员 / 综合 / 专家 / 深度增强）与 `agentchat.EnsureSolarisSurface`（`server/internal/agentchat/solaris.go:309`，`xdr-chat-assistant`、`xdr-task-runner`、`xdr-task-runner-large`、`xdr-task-worker`），底座另有兜底画像 `xdr-default`（`server/internal/airuntime/runtime.go:28`）。
 
 ## 2. 会话与轮次执行
 
 ### 2.1 节点归属与本地持久化
 
-- 会话数据卷由 `SOLARIS_DATA_DIR` 指定（默认 `./data/solaris`，`server/main.go:781`），Solaris 以 `LayoutPerSessionDir` + `LockScopeVolume` 落盘（`server/internal/airuntime/runtime.go:955-956`）。
+- 会话数据卷由 `SOLARIS_DATA_DIR` 指定（默认 `./data/solaris`，`server/main.go:783`），Solaris 以 `LayoutPerSessionDir` + `LockScopeVolume` 落盘（`server/internal/airuntime/runtime.go:955-956`）。
 - 节点标识优先取 `NODE_ID`；为空时首次取主机名写入 `<SOLARIS_DATA_DIR>/node-id` 并固定，之后一律读文件（`server/internal/airuntime/runtime.go:260-285`），避免容器重建后主机名变化导致旧会话归属对不上。
 - `LocalSessionAccessor`（`server/internal/airuntime/accessor.go:57`）对打开的会话句柄做引用计数：`ReleaseSession` 仅在最后一个持有者归还时关闭底层句柄（`server/internal/airuntime/accessor.go:122`），避免只读追问关掉正在运行的研判/对话。
 - 归属校验 `CheckNodeOwnership`（`server/internal/airuntime/accessor.go:73`）：`ownerNodeID` 非空且不等于本节点即返回 `ErrWrongNode`，API 层映射 HTTP 409，绝不静默覆写。
@@ -116,7 +116,7 @@ airuntime.Runtime
 - 五维字段：`input` / `output` / `cacheRead` / `cacheWrite` / `reasoning`，另加调用次数 `calls`（`server/internal/airuntime/usage.go:13-20`）。缓存命中率分母取 `max(input, cacheRead)`（`server/internal/airuntime/usage.go:34-40`）。
 - `ParseWatchUsageEvent`（`server/internal/airuntime/usage.go:68`）从 `WatchEvent(type="usage")` 投影 `UsageEvent`；`Feature` 取值含 `command_review` / `suppress_review` / `finding_review` / `closure_review` / `containment_review` / `annotate` / `explain` / `host_import` / `triage` / `chat` / `task`（`server/internal/airuntime/usage.go:44-47`）。
 - 落库：`aiconf.Record5DContext` 写 `ai_usages` 表（`feature`、`model`、`input`、`output`、`cache_read`、`cache_write`、`reasoning`、`calls`、`ts`，见 `server/ent/schema/aiusage.go:16-29` 与 `server/internal/aiconf/usage.go:28-45`），单次写超时 5 秒，失败只告警不影响调用。
-- `usageQueue`（`server/main.go:704-778`）：容量 256 的异步队列，`OnUsage` 推送非 `chat`/`task` 的用量（`server/main.go:802-813`）；`chat`/`task` 已由 `agentchat` 增量投影到 `session_messages`，不重复写 `ai_usages`（`server/main.go:806-810`）。队列满时丢弃并告警；优雅停机最多等 10 秒排空，超时取消在途写入并放弃剩余统计（`server/main.go:166`）。
+- `usageQueue`（`server/main.go:706-780`）：容量 256 的异步队列，`OnUsage` 推送非 `chat`/`task` 的用量（`server/main.go:804-815`）；`chat`/`task` 已由 `agentchat` 增量投影到 `session_messages`，不重复写 `ai_usages`（`server/main.go:808-812`）。队列满时丢弃并告警；优雅停机最多等 10 秒排空，超时取消在途写入并放弃剩余统计（`server/main.go:166`）。
 - 查询：`GET /api/settings/ai/usage?days=&tz=`（`server/internal/api/settings.go:239`）：`days` 1–365 默认 30，`tz` 非法或空回退 `UTC`；`aiconf.Usage`（`server/internal/aiconf/usage.go:107`）合并 `session_messages`（chat/task）与 `ai_usages`（其余 feature，排除 chat/task）按天/用途/模型聚合并给出用量 Top 10 会话（`server/internal/aiconf/usage.go:82-105`）。
 
 ## 4. 模型调用与容灾
@@ -127,7 +127,7 @@ airuntime.Runtime
 - 来源优先级：控制台保存值 > 环境变量默认值；`View.Source` 逐项标注 `console` / `env`（`server/internal/aiconf/aiconf.go:391-430`）。`Patch.Reset` 可把项恢复回环境变量（可重置白名单见 `server/internal/aiconf/aiconf.go:547-551`）。
 - 密钥加密：使用与主机凭据相同的 `HOST_CREDENTIAL_KEY`（`hostimport.Vault`），作用域为 `setting:ai:<field>` 与 `setting:ai:provider:<id>`（`server/internal/aiconf/aiconf.go:345`, `server/internal/aiconf/providers.go:99,132`）；未配 `HOST_CREDENTIAL_KEY` 时拒绝在控制台保存密钥（`ErrNoVault`，`server/internal/aiconf/aiconf.go:474`）。解不开时主服务密钥退回环境变量（`server/internal/aiconf/aiconf.go:339-352`），备用服务密钥解不开则停用该服务（`server/internal/aiconf/providers.go:93-104`）。
 - 换地址防密钥复用：`checkKeyReuse`（`server/internal/aiconf/aiconf.go:813-830`）要求更换 `baseUrl` 时必须同时提供新密钥或先清空旧密钥，否则 `ErrKeyReuse`；`Preview` 用表单未保存值校验（`server/internal/aiconf/aiconf.go:714`）。
-- 保存后热更新：`Save` 成功触发 `OnChange`，`startAIRuntime` 在 10 秒超时内调用 `rt.SyncConfig`（`server/main.go:825-835`），目录指纹变化即 `UpdateSurface`；`ErrNotConfigured` 静默忽略。
+- 保存后热更新：`Save` 成功触发 `OnChange`，`startAIRuntime` 在 10 秒超时内调用 `rt.SyncConfig`（`server/main.go:827-837`），目录指纹变化即 `UpdateSurface`；`ErrNotConfigured` 静默忽略。
 - 校验（`Patch.Check`，`server/internal/aiconf/aiconf.go:477-545`）：`baseUrl` 须 http(s)、无内嵌凭据/查询/片段；`protocol` 三选一；`reasoningEffort` 七档或空；数值区间见下文「配置」；主服务 `fallbackModels` 最多 8 个（逗号分隔、无空白、不重复）；备用服务最多 4 套、每套最多 3 个备用模型（`server/internal/aiconf/providers.go:56-79`）；备用服务 ID 匹配 `^[a-zA-Z0-9_-]{1,40}$`；模型名 ≤128、密钥 ≤512 且无空白；`vtAlertMin` 0–100。改上下文窗口或最大输出时要求最大输出 ≤ 窗口一半（`checkConfigRelations`，`server/internal/aiconf/aiconf.go:800-811`）；只改窗口且旧值被夹紧时自动下调输出保持原有效值（`server/internal/aiconf/aiconf.go:783-787`）。
 
 ### 4.2 模型目录与协议
@@ -206,7 +206,7 @@ airuntime.Runtime
 | 角色约束 | `LOGIN NOCREATEROLE CONNECTION LIMIT 5`、`search_path=<schema>`、`default_transaction_read_only=on`、`statement_timeout='5s'`、`jit=off`、仅 `GRANT SELECT` 组内视图 | `server/internal/queryrole/queryrole.go:299-310` |
 | 视图 | 18 个 `security_barrier` 视图：`assets` `findings` `suppressions` `trusted_sources` `memories` `asset_links` `ip_infos` `managed_addresses` `reports` `events` `alerts` `alert_events` `incidents` `commands` `identity_accounts` `identities` `identity_links` `identity_linux_logins`；`alerts` 与 `alert_events` 含没有资产但 `group_id` 属于本组的连接器告警，末列 `integration_id` 标明来源集成（`server/internal/queryrole/queryrole.go:176-181`、`server/internal/queryrole/queryrole.go:231-242`），`events` 仍只含本组资产的事件 | `server/internal/queryrole/queryrole.go:183-311` |
 | 组过滤 | 写死在视图定义中（模型 SQL 改不了会话变量）；`managed_addresses` 仅暴露「是否本组」不泄露别组主机名 | `server/internal/queryrole/queryrole.go:220-225` |
-| 生命周期 | 启动 `Reconcile` 补齐/刷新所有组（`server/main.go:1356-1360`）；`POST /api/groups` 调 `Ensure`、`DELETE /api/groups/{id}` 调 `Drop`（`server/internal/api/groups.go:154,191`） | `server/internal/queryrole/queryrole.go:72-96`, `:145-171` |
+| 生命周期 | 启动 `Reconcile` 补齐/刷新所有组（`server/main.go:1356-1360`）；`POST /api/groups` 调 `Ensure`、`DELETE /api/groups/{id}` 调 `Drop`（`server/internal/api/groups.go:158,195`） | `server/internal/queryrole/queryrole.go:72-96`, `:145-171` |
 | 兼容清理 | 启动后 `DropDryRun` 删除 `commands` / `agent_sessions` / `approvals` / `tasks` 的遗留 `dry_run` 列（5s 锁等待，失败下次重试） | `server/internal/queryrole/queryrole.go:422-452` |
 
 `ViewColumns`（`server/internal/queryrole/queryrole.go:322`）由 `ddl()` 反推视图列清单，仅用于核对模型可见列与定义是否漂移；视图定义仍是唯一口径。`agentchat/query.go` 每次查询前还会复核角色属性。
@@ -222,49 +222,49 @@ airuntime.Runtime
 | 僵死判定 | `staleAfter = runTimeout + 1m`；`ViewOf` 把超时仍 `running` 的显示为 `failed`（「服务重启打断了这次调用，请重新发起」） | `server/internal/aijob/aijob.go:24-27`, `:46-54` |
 | 单活约束 | 部分唯一索引 `ai_jobs_one_running(kind, subject, variant, owner) WHERE status='running'`；建索引前先清理僵死/重复行 | `server/internal/aijob/aijob.go:74-87` |
 | 保留期 | `explain` 7 天、`host_import` 1 小时；每次 `Start` 前 `prune` | `server/internal/aijob/aijob.go:30`, `:160-166` |
-| 启动接线 | `main.go` 启动阶段 `aijob.EnsureSchema` | `server/main.go:520` |
+| 启动接线 | `main.go` 启动阶段 `aijob.EnsureSchema` | `server/main.go:522` |
 | 调用方 | 日志「问 AI」`explain`（`server/internal/api/eventai.go:120-198`）与运维文档导入 `host_import`（`server/internal/api/hostimport_ai.go:75-156`） | — |
 
 `piruntime`（`server/internal/piruntime/runtime.go`）已不含执行器，仅保留 `Tool` / `Request` / `Event` / `Result` / `Handler` / `Observer` 契约类型，供 `agentchat` 兼容层与回调签名引用；实际推理全部在 `airuntime`。
 
 ## 8. 配置
 
-`server/main.go` 启动时读取 AI 相关环境变量；数值项经 `parseAIEnvInt`（`server/main.go:852-874`）：格式错误或越界直接退出启动，`AI_CONTEXT_WINDOW` 的兼容变量 `PI_CONTEXT_WINDOW=0` 视为取默认。下表带「控制台」标记的项可在「系统设置 → AI 模型」覆盖（存 `settings` 表 `ai`，15 秒内全节点生效）。
+`server/main.go` 启动时读取 AI 相关环境变量；数值项经 `parseAIEnvInt`（`server/main.go:854-876`）：格式错误或越界直接退出启动，`AI_CONTEXT_WINDOW` 的兼容变量 `PI_CONTEXT_WINDOW=0` 视为取默认。下表带「控制台」标记的项可在「系统设置 → AI 模型」覆盖（存 `settings` 表 `ai`，15 秒内全节点生效）。
 
 ### 8.1 模型与运行参数
 
 | 环境变量 | 默认值 | 范围/说明 | 源码 |
 |---|---|---|---|
-| `AI_BASE_URL`（控制台） | `http://localhost:11434/v1` | 主服务端点；http(s)、无内嵌凭据/查询/片段 | `server/main.go:898`, `server/internal/aiconf/aiconf.go:477-496` |
-| `AI_PROTOCOL`（控制台） | 空 → `chat-completions` | `chat-completions` / `openai-responses` / `anthropic-messages` | `server/main.go:898`, `server/internal/aiconf/aiconf.go:45-69` |
-| `AI_API_KEY`（控制台） | 空 | 主服务密钥；控制台保存需 `HOST_CREDENTIAL_KEY` | `server/main.go:898`, `server/internal/aiconf/aiconf.go:474` |
-| `AI_MODEL`（控制台） | 空（关闭研判/标注） | 研判、审计、标注等平台调用模型 | `server/main.go:899`, `server/internal/aiconf/aiconf.go:87` |
-| `PI_MODEL`（控制台） | 空（关闭助手/任务） | 助手与定时任务模型 | `server/main.go:899`, `server/internal/aiconf/aiconf.go:89` |
+| `AI_BASE_URL`（控制台） | `http://localhost:11434/v1` | 主服务端点；http(s)、无内嵌凭据/查询/片段 | `server/main.go:900`, `server/internal/aiconf/aiconf.go:477-496` |
+| `AI_PROTOCOL`（控制台） | 空 → `chat-completions` | `chat-completions` / `openai-responses` / `anthropic-messages` | `server/main.go:900`, `server/internal/aiconf/aiconf.go:45-69` |
+| `AI_API_KEY`（控制台） | 空 | 主服务密钥；控制台保存需 `HOST_CREDENTIAL_KEY` | `server/main.go:900`, `server/internal/aiconf/aiconf.go:474` |
+| `AI_MODEL`（控制台） | 空（关闭研判/标注） | 研判、审计、标注等平台调用模型 | `server/main.go:901`, `server/internal/aiconf/aiconf.go:87` |
+| `PI_MODEL`（控制台） | 空（关闭助手/任务） | 助手与定时任务模型 | `server/main.go:901`, `server/internal/aiconf/aiconf.go:89` |
 | 控制台 `fallbackModels` | 空（关闭同服务切换） | 逗号分隔，最多 8 个；主服务备用模型 | `server/internal/aiconf/aiconf.go:490-504` |
-| `AI_REASONING_EFFORT`（控制台） | 空（不传） | `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max` | `server/main.go:899`, `server/internal/aiconf/aiconf.go:71-79` |
-| `AI_CONTEXT_WINDOW`（兼容 `PI_CONTEXT_WINDOW`，控制台） | `128000` | 16384–4194304；兼容变量 `0` 取默认 | `server/main.go:877-878`, `server/internal/aiconf/aiconf.go:27-29` |
-| `AI_MAX_OUTPUT_TOKENS`（兼容 `PI_MAX_OUTPUT_TOKENS`，控制台） | `32768` | 8192–262144；低于 8192 启动时向上夹紧并告警；超窗口一半按一半生效 | `server/main.go:879-889`, `server/internal/aiconf/aiconf.go:30-32`, `:138-148` |
-| `AI_TIMEOUT_SECONDS`（控制台） | `300` | 10–3600 秒；同作流式空闲看门狗与结构化审计超时 | `server/main.go:890-891`, `server/internal/aiconf/aiconf.go:33-35` |
-| `AI_MAX_RETRIES`（控制台） | `2` | 0–9；`MaxAttempts = retries + 1` | `server/main.go:892-893`, `server/internal/aiconf/aiconf.go:36-38` |
-| `AI_OUTPUT_LIMIT_FIELD` | `max_tokens` | 可设 `max_completion_tokens`（仅 chat-completions） | `server/main.go:793` |
-| `AI_USE_ENV_PROXY` | `false` | `true`/`1` 时遵循 `HTTP_PROXY`；默认 `ProxyNone` 避免内网端点被误代理 | `server/main.go:794`, `server/internal/airuntime/runtime.go:92` |
-| `AI_VISION_MODEL` | 空（回退 `AI_MODEL`） | 文档导入截图/扫描件视觉模型；作为额外模型补录 | `server/main.go:782`, `:1406-1408` |
+| `AI_REASONING_EFFORT`（控制台） | 空（不传） | `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max` | `server/main.go:901`, `server/internal/aiconf/aiconf.go:71-79` |
+| `AI_CONTEXT_WINDOW`（兼容 `PI_CONTEXT_WINDOW`，控制台） | `128000` | 16384–4194304；兼容变量 `0` 取默认 | `server/main.go:879-880`, `server/internal/aiconf/aiconf.go:27-29` |
+| `AI_MAX_OUTPUT_TOKENS`（兼容 `PI_MAX_OUTPUT_TOKENS`，控制台） | `32768` | 8192–262144；低于 8192 启动时向上夹紧并告警；超窗口一半按一半生效 | `server/main.go:881-891`, `server/internal/aiconf/aiconf.go:30-32`, `:138-148` |
+| `AI_TIMEOUT_SECONDS`（控制台） | `300` | 10–3600 秒；同作流式空闲看门狗与结构化审计超时 | `server/main.go:892-893`, `server/internal/aiconf/aiconf.go:33-35` |
+| `AI_MAX_RETRIES`（控制台） | `2` | 0–9；`MaxAttempts = retries + 1` | `server/main.go:894-895`, `server/internal/aiconf/aiconf.go:36-38` |
+| `AI_OUTPUT_LIMIT_FIELD` | `max_tokens` | 可设 `max_completion_tokens`（仅 chat-completions） | `server/main.go:795` |
+| `AI_USE_ENV_PROXY` | `false` | `true`/`1` 时遵循 `HTTP_PROXY`；默认 `ProxyNone` 避免内网端点被误代理 | `server/main.go:796`, `server/internal/airuntime/runtime.go:92` |
+| `AI_VISION_MODEL` | 空（回退 `AI_MODEL`） | 文档导入截图/扫描件视觉模型；作为额外模型补录 | `server/main.go:784`, `:1406-1408` |
 | `AI_TEMPLATE_NO_THINKING` | `false` | 仅旧 LLM 路径（Solaris 运行时未配置时的回退、测试连接、资产标注回退、无运行时的审计员等）：对认不出的模型关思考时同时发 DeepSeek 与 GLM/Qwen 模板参数；Solaris 运行时改用 `AI_REASONING_EFFORT=none`（控制台「默认推理强度」），v0.7.0 起编排与一行安装不再透传 | `server/internal/triage/llm.go:27-29`, `server/internal/triage/llm.go:243-245` |
-| `AI_INTERVAL_SECONDS` | `30` | 事件自动研判调度轮询周期 | `server/main.go:963` |
-| `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` | 新证据重研判冷却 | `server/main.go:964` |
-| `CONNECTOR_TRIAGE_PER_HOUR` | `30` | 只含连接器告警的事件每小时研判次数，0 不自动研判 | `server/main.go:965` |
-| `HOST_CREDENTIAL_KEY` | 空 | 控制台密钥/备用服务密钥加密主钥匙；未配则不能保存密钥 | `server/main.go:839-850` |
+| `AI_INTERVAL_SECONDS` | `30` | 事件自动研判调度轮询周期 | `server/main.go:965` |
+| `AI_RETRIAGE_COOLDOWN_MINUTES` | `30` | 新证据重研判冷却 | `server/main.go:966` |
+| `CONNECTOR_TRIAGE_PER_HOUR` | `30` | 只含连接器告警的事件每小时研判次数，0 不自动研判 | `server/main.go:967` |
+| `HOST_CREDENTIAL_KEY` | 空 | 控制台密钥/备用服务密钥加密主钥匙；未配则不能保存密钥 | `server/main.go:841-852` |
 | 控制台备用服务 `providers` | 空 | 最多 4 套，每套最多 3 个备用模型；独立密钥与端点 | `server/internal/aiconf/providers.go:56-79` |
-| 控制台外部情报 | `THREATBOOK_API_KEY` / `VT_API_KEY` / `IPINFO_PTR=true` / `VT_ALERT_MIN_ENGINES=3` | 均可控制台覆盖（`vtAlertMin` 0–100） | `server/main.go:902-903`, `server/internal/aiconf/aiconf.go:536-538` |
+| 控制台外部情报 | `THREATBOOK_API_KEY` / `VT_API_KEY` / `IPINFO_PTR=true` / `VT_ALERT_MIN_ENGINES=3` | 均可控制台覆盖（`vtAlertMin` 0–100） | `server/main.go:904-905`, `server/internal/aiconf/aiconf.go:536-538` |
 
 ### 8.2 运行时、会话与沙箱
 
 | 环境变量 | 默认值 | 说明 | 源码 |
 |---|---|---|---|
-| `SOLARIS_DATA_DIR` | `./data/solaris` | Solaris 持久会话卷（会话目录、skills、artifacts、node-id） | `server/main.go:781` |
-| `NODE_ID` | 空（首次取主机名写入 `<SOLARIS_DATA_DIR>/node-id` 后固定） | 会话归属与 NATS 路由主题 `openxdr.ai.node.<NODE_ID>` | `server/main.go:791`, `server/internal/airuntime/runtime.go:260-285` |
-| `SOLARIS_SESSION_TTL_DAYS` | `14` | 归档会话保留天数（最少 1），janitor 清理 | `server/main.go:958` |
-| `SOLARIS_SESSION_MAX_MB` | `2048` | 单节点会话存储软上限（MiB），超出按 LRU 回收已结束会话 | `server/main.go:646` |
+| `SOLARIS_DATA_DIR` | `./data/solaris` | Solaris 持久会话卷（会话目录、skills、artifacts、node-id） | `server/main.go:783` |
+| `NODE_ID` | 空（首次取主机名写入 `<SOLARIS_DATA_DIR>/node-id` 后固定） | 会话归属与 NATS 路由主题 `openxdr.ai.node.<NODE_ID>` | `server/main.go:793`, `server/internal/airuntime/runtime.go:260-285` |
+| `SOLARIS_SESSION_TTL_DAYS` | `14` | 归档会话保留天数（最少 1），janitor 清理 | `server/main.go:960` |
+| `SOLARIS_SESSION_MAX_MB` | `2048` | 单节点会话存储软上限（MiB），超出按 LRU 回收已结束会话 | `server/main.go:648` |
 | `NATS_URL` | 空 | 配置后启用跨节点会话路由与 Skill 热同步广播 | `server/main.go:168`, `:246` |
 | `TASK_DELEGATION_MIN_ASSETS` | `10` | 大组定时任务启用并行只读子巡检员门槛；`0` 显式关闭（内部置 -1） | `server/main.go:1392-1396` |
 | `PI_TIMEOUT_SECONDS` | `14400` | 一轮对话/任务总超时（秒），含模型与工具 | `server/main.go:1397`, `:1333-1335` |
@@ -278,7 +278,7 @@ airuntime.Runtime
 | `SANDBOX_CA_FILE` | 空 | 校验 `sandboxd` 证书的 CA；空用系统根证书 | `server/main.go:1371` |
 | `SCHEDULE_SPREAD_MINUTES` | `15`（0 关闭） | 定时任务按组错峰窗口，见下节 | `server/main.go:1424` |
 | `SCHEDULE_INTERVAL_SECONDS` | `30` | 调度器检查周期 | `server/main.go:1428` |
-| `SCHEDULE_MAX_RUNNING`（控制台） | `0`（不限） | 全集群同时运行定时任务会话上限，0–64；见下节 | `server/main.go:894-895`, `server/internal/aiconf/aiconf.go:40-42` |
+| `SCHEDULE_MAX_RUNNING`（控制台） | `0`（不限） | 全集群同时运行定时任务会话上限，0–64；见下节 | `server/main.go:896-897`, `server/internal/aiconf/aiconf.go:40-42` |
 
 > 说明：`PI_MODEL` / `PI_TIMEOUT_SECONDS` / `PI_MAX_TURNS` / `PI_GROUP_DAILY_TOKENS` / `PI_HISTORY_FOLD_KB` / `PI_APPROVAL_TIMEOUT_SECONDS` / `PI_QUERY_DATABASE_URLS` 为历史命名，当前仍在用；`PI_CONTEXT_WINDOW` / `PI_MAX_OUTPUT_TOKENS` 作为兼容回退读取。`SCHEDULE_MAX_RUNNING` 经 `aiconf.Config.TaskMaxRunning` 可在控制台热更新（`server/internal/aiconf/aiconf.go:163-176`）。
 
@@ -311,7 +311,7 @@ airuntime.Runtime
 所有定时任务会话共用同一个模型端点，两个组的每日巡检曾同一分钟开跑把每轮推理从 5–17 秒拖到平均 98 秒并双双超时。现有两道闸门：
 
 - **错峰** `SCHEDULE_SPREAD_MINUTES`（默认 15，0 关闭；`server/main.go:1424`）：每个组在计划时间后固定偏移 `fnv64a(任务 ID, 组 ID) mod 窗口` 秒开跑，窗口 = `min(SCHEDULE_SPREAD_MINUTES, 这一轮到下一轮间隔的 1/4)`（`server/internal/schedule/spread.go`）。偏移只取决于任务与组；周期短的任务窗口随之缩小，不越过下一次计划时间；不同任务在同一组上也各自错开。任务页「下次上班」按偏移后时间显示；立即运行与停机打断的重跑不错峰。
-- **并发上限** `SCHEDULE_MAX_RUNNING` / 控制台 `taskMaxRunning`（默认 0 不限，上限 64；`server/main.go:894-895`）：全集群同时运行的定时任务会话不超过上限。计数以库里 `kind=task`、`status=running` 的会话为准，再与本节点在跑数取大，覆盖失败重试换会话间隙；leader 切换后上一任未收尾会话仍占额度，进程被强杀留下的会话要等执行期限清理后才释放。人发起的 `kind=chat` 不计入也不受限。
+- **并发上限** `SCHEDULE_MAX_RUNNING` / 控制台 `taskMaxRunning`（默认 0 不限，上限 64；`server/main.go:896-897`）：全集群同时运行的定时任务会话不超过上限。计数以库里 `kind=task`、`status=running` 的会话为准，再与本节点在跑数取大，覆盖失败重试换会话间隙；leader 切换后上一任未收尾会话仍占额度，进程被强杀留下的会话要等执行期限清理后才释放。人发起的 `kind=chat` 不计入也不受限。
 - **排队与跳过**：拉不起的到期项排队，每次检查按「立即运行 > 被打断的重跑 > 定时触发、同类按开跑时刻先后」拉起；排队满这一轮的周期仍未轮到就跳过并记 `skipped` 运行，下一轮从跳过时刻起算；排队起点只在 leader 内存，leader 切换后重新起算；被打断的重跑超过 12 小时自然不再重跑。
 - **立即运行** `POST /api/tasks/{id}/run` 是人触发的：不错峰，受并发上限但排在最前，不抢占已在跑的会话，同样排满一个周期未轮到会跳过。
 - 默认不限适合云端 API 并行推理；小并发自建端点应设上限，并给值班人工对话留出余量（端点稳定并行 N 路则设 N−1 以下）。

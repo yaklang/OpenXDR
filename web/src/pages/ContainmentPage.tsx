@@ -42,17 +42,19 @@ const POLICY: { signal: MsgKey; action: MsgKey }[] = [
 ]
 
 // WAF 还没取走的封锁，解除就是直接取消
-const cancellable = (c: Containment) => !!c.executor && c.state === 'pending' && c.commandStatus === 'pending'
+// 封在 WAF 上，而不是网关主机的 agent 上
+const onWAF = (c: Containment) => !!c.executor && c.kind !== 'block_network'
+const cancellable = (c: Containment) => onWAF(c) && c.state === 'pending' && c.commandStatus === 'pending'
 
 const LIFT_PROGRESS: Record<string, MsgKey> = { pending: 'cmtLiftWaiting', sent: 'cmtLiftTaken', unknown: 'cmtLiftNoReceipt' }
 
-// 交给 AI 审批的 WAF 封锁；人也可以抢先批准或驳回
+// 交给 AI 审批的 WAF、网关封锁；人也可以抢先批准或驳回
 const AI_REVIEW = 'ai:review'
 
 // WAF 上的封锁与解封都要等对方来取，按指令状态细分；其余处置照旧
 const stateKey = (c: Containment): MsgKey => {
   if (c.state === 'proposed' && c.signal === AI_REVIEW) return 'cmtAIReviewing'
-  if (!c.executor || (c.state !== 'pending' && c.state !== 'active')) return STATE[c.state].key
+  if (!onWAF(c) || (c.state !== 'pending' && c.state !== 'active')) return STATE[c.state].key
   if (c.liftStatus && LIFT_PROGRESS[c.liftStatus]) return LIFT_PROGRESS[c.liftStatus]
   if (c.state === 'active') return STATE.active.key
   return c.commandStatus === 'sent' ? 'cmtTaken' : c.commandStatus === 'unknown' ? 'cmtNoReceipt' : c.commandStatus === 'pending' ? 'cmtWaiting' : STATE.pending.key
@@ -60,13 +62,13 @@ const stateKey = (c: Containment): MsgKey => {
 
 // 解除之后按服务端返回的最新状态说话：任务作废了才算取消
 const liftResult = (c: Containment): MsgKey => {
-  if (!c.executor) return 'cmtLiftDone'
+  if (!onWAF(c)) return 'cmtLiftDone'
   if (c.state === 'lifted') return c.commandStatus === 'failed' ? 'cmtCancelDone' : 'cmtLiftConfirmed'
   return LIFT_PROGRESS[c.liftStatus ?? ''] ?? 'cmtLiftDone'
 }
 
-const UNAVAILABLE: Record<'off' | 'disabled' | 'offline' | 'removed', MsgKey> = {
-  off: 'cmtExecutorOff', disabled: 'cmtExecutorDisabled', offline: 'cmtExecutorOffline', removed: 'cmtExecutorRemoved',
+const UNAVAILABLE: Record<'off' | 'disabled' | 'offline' | 'removed' | 'no_lease', MsgKey> = {
+  off: 'cmtExecutorOff', disabled: 'cmtExecutorDisabled', offline: 'cmtExecutorOffline', removed: 'cmtExecutorRemoved', no_lease: 'cmtGatewayNoLease',
 }
 
 // 离当前还剩多久，页面 15 秒刷新一次
@@ -242,7 +244,7 @@ export function ContainmentPage() {
                     fixed: wideTable ? 'right' as const : undefined,
                     render: (_: unknown, c: Containment) => {
                       const groupId = assetGroups[c.assetId]
-                      const blocked = c.executor?.unavailable && t(UNAVAILABLE[c.executor.unavailable])
+                      const blocked = c.executor?.unavailable && t(c.executor.unavailable === 'offline' && !onWAF(c) ? 'cmtGatewayOffline' : UNAVAILABLE[c.executor.unavailable])
                       if (c.state === 'proposed') {
                         return canAdmin(groupId) ? (
                           <TableActions>
@@ -250,7 +252,7 @@ export function ContainmentPage() {
                               <Popconfirm title={t('cmtApproveConfirm')} disabled={actingId !== null || !!blocked} onConfirm={() => decide(c.id, true)}
                                 description={c.executor && (
                                   <div style={{ maxWidth: 360 }}>
-                                    {t('cmtApproveBlock', { address: c.target, site: c.executor.label, hours: c.blockHours ?? 0 })}
+                                    {t(onWAF(c) ? 'cmtApproveBlock' : 'cmtApproveGateway', { address: c.target, site: c.executor.label, hours: c.blockHours ?? 0 })}
                                     <Typography.Paragraph type="secondary" style={{ margin: '8px 0 0', maxHeight: 160, overflow: 'auto' }}>{c.reason}</Typography.Paragraph>
                                     {c.addressOwner && <Alert type="warning" showIcon style={{ marginTop: 8 }} title={t('cmtAddressOwner', { owner: c.addressOwner })} />}
                                   </div>

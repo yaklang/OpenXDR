@@ -111,8 +111,8 @@ HTTP 状态映射：令牌无效 401；在线/改组/未归组 409；用途不�
 
 - `Platform(os, arch)` 把 `x86_64`/`aarch64` 映射为 `amd64`/`arm64`，不支持返回空（`server/internal/enroll/dist.go:66-75`）。
 - `SHA256` 按 `size + modTime` 缓存文件哈希（`server/internal/enroll/dist.go:106-135`）。
-- 自动升级开关 `AGENT_AUTO_UPGRADE`：**只要不等于字符串 `"false"` 即开启**（`server/main.go:1316-1318`）。agent 注册时若上报了 `binary_sha256` 且与分发目录当前哈希不同，server 在 `RegisterResponse` 下发 `upgrade_platform`/`upgrade_sha256`/`upgrade_signature`（`server/internal/grpcsvc/agent.go:81-88`、`server/internal/grpcsvc/sensor_control.go:61-68`）。
-- 下载走已认证的 gRPC 分块流，每块 256 KiB；server 只发与请求哈希一致的包，分发目录刚换版时返回 `FailedPrecondition` 让 agent 下次重连重来（`server/internal/grpcsvc/agent.go:109-123`、`server/internal/grpcsvc/sensor_control.go:72-77`）。
+- 自动升级开关 `AGENT_AUTO_UPGRADE`：**只要不等于字符串 `"false"` 即开启**（`server/main.go:1316-1318`）。agent 注册时若上报了 `binary_sha256` 且与分发目录当前哈希不同，server 在 `RegisterResponse` 下发 `upgrade_platform`/`upgrade_sha256`/`upgrade_signature`（`server/internal/grpcsvc/agent.go:87-94`、`server/internal/grpcsvc/sensor_control.go:61-68`）。
+- 下载走已认证的 gRPC 分块流，每块 256 KiB；server 只发与请求哈希一致的包，分发目录刚换版时返回 `FailedPrecondition` 让 agent 下次重连重来（`server/internal/grpcsvc/agent.go:115-129`、`server/internal/grpcsvc/sensor_control.go:72-77`）。
 - agent/sensor 端流程：验发布签名 → 下载（大小上限 256 MiB）→ 校验哈希 → 新二进制跑 `version` 自检 → 旧版改名 `.prev` → 就位 → 退出码 75 由守护拉起；任一步失败保持旧版运行（`agent/src/upgrade.rs:1-28`、:54-65、`agent/src/main.rs:141-159`、`sensor/src/upgrade.rs:1-29`、:55-77）。托盘不随 agent 自动升级（`server/internal/enroll/dist.go:50-51`）。
 
 ### 安装包发布签名
@@ -161,7 +161,7 @@ HTTP 状态映射：令牌无效 401；在线/改组/未归组 409；用途不�
 
 | 项目 | 实现 |
 |---|---|
-| 主密钥 | `HOST_CREDENTIAL_KEY`：base64 编码的 32 字节；格式错或未配时 `loadCredentialVault` 返回 nil（空）或启动退出（格式错）（`server/internal/hostimport/vault.go:51-57`、`server/main.go:837-848`） |
+| 主密钥 | `HOST_CREDENTIAL_KEY`：base64 编码的 32 字节；格式错或未配时 `loadCredentialVault` 返回 nil（空）或启动退出（格式错）（`server/internal/hostimport/vault.go:51-57`、`server/main.go:839-850`） |
 | 加密 | AES-256-GCM；`Seal` 将 `{password, privateKey, passphrase}` JSON 封存，随机 nonce 前置（`server/internal/hostimport/vault.go:15-38`、:59-77） |
 | 绑定（AAD） | `["host-credential:v1", id, assetId, groupId, address, port, username, kind, hostKey]`；换地址/用户/指纹也无法复用（`server/internal/hostimport/service.go:30-34`） |
 | 派生 | `DeriveKey(key, purpose)` 用 HKDF-SHA256 派生 32 字节子密钥，各 HA 节点一致；当前用于集成 API 游标 `openxdr/integration-cursor/v1`（`server/internal/hostimport/vault.go:41-49`、`server/main.go:1584-1591`） |

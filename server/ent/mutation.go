@@ -38,6 +38,7 @@ import (
 	"openxdr/server/ent/externalticket"
 	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
+	"openxdr/server/ent/gateway"
 	"openxdr/server/ent/group"
 	"openxdr/server/ent/groupmember"
 	"openxdr/server/ent/hostcredential"
@@ -129,6 +130,7 @@ const (
 	TypeExternalTicket          = "ExternalTicket"
 	TypeFact                    = "Fact"
 	TypeFinding                 = "Finding"
+	TypeGateway                 = "Gateway"
 	TypeGroup                   = "Group"
 	TypeGroupMember             = "GroupMember"
 	TypeHostCredential          = "HostCredential"
@@ -34755,6 +34757,678 @@ func (m *FindingMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *FindingMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown Finding edge %s", name)
+}
+
+// GatewayMutation represents an operation that mutates the Gateway nodes in the graph.
+type GatewayMutation struct {
+	config
+	op                          Op
+	typ                         string
+	id                          *uuid.UUID
+	created_at                  *time.Time
+	group_id                    *uuid.UUID
+	asset_id                    *uuid.UUID
+	label                       *string
+	alert_integration_ids       *[]uuid.UUID
+	appendalert_integration_ids []uuid.UUID
+	enabled                     *bool
+	ai_approve                  *bool
+	clearedFields               map[string]struct{}
+	done                        bool
+	oldValue                    func(context.Context) (*Gateway, error)
+	predicates                  []predicate.Gateway
+}
+
+var _ ent.Mutation = (*GatewayMutation)(nil)
+
+// gatewayOption allows management of the mutation configuration using functional options.
+type gatewayOption func(*GatewayMutation)
+
+// newGatewayMutation creates new mutation for the Gateway entity.
+func newGatewayMutation(c config, op Op, opts ...gatewayOption) *GatewayMutation {
+	m := &GatewayMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeGateway,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withGatewayID sets the ID field of the mutation.
+func withGatewayID(id uuid.UUID) gatewayOption {
+	return func(m *GatewayMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *Gateway
+		)
+		m.oldValue = func(ctx context.Context) (*Gateway, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().Gateway.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withGateway sets the old Gateway of the mutation.
+func withGateway(node *Gateway) gatewayOption {
+	return func(m *GatewayMutation) {
+		m.oldValue = func(context.Context) (*Gateway, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m GatewayMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m GatewayMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of Gateway entities.
+func (m *GatewayMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *GatewayMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *GatewayMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().Gateway.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *GatewayMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *GatewayMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the Gateway entity.
+// If the Gateway object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GatewayMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *GatewayMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetGroupID sets the "group_id" field.
+func (m *GatewayMutation) SetGroupID(u uuid.UUID) {
+	m.group_id = &u
+}
+
+// GroupID returns the value of the "group_id" field in the mutation.
+func (m *GatewayMutation) GroupID() (r uuid.UUID, exists bool) {
+	v := m.group_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGroupID returns the old "group_id" field's value of the Gateway entity.
+// If the Gateway object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GatewayMutation) OldGroupID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGroupID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGroupID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGroupID: %w", err)
+	}
+	return oldValue.GroupID, nil
+}
+
+// ResetGroupID resets all changes to the "group_id" field.
+func (m *GatewayMutation) ResetGroupID() {
+	m.group_id = nil
+}
+
+// SetAssetID sets the "asset_id" field.
+func (m *GatewayMutation) SetAssetID(u uuid.UUID) {
+	m.asset_id = &u
+}
+
+// AssetID returns the value of the "asset_id" field in the mutation.
+func (m *GatewayMutation) AssetID() (r uuid.UUID, exists bool) {
+	v := m.asset_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAssetID returns the old "asset_id" field's value of the Gateway entity.
+// If the Gateway object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GatewayMutation) OldAssetID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAssetID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAssetID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAssetID: %w", err)
+	}
+	return oldValue.AssetID, nil
+}
+
+// ResetAssetID resets all changes to the "asset_id" field.
+func (m *GatewayMutation) ResetAssetID() {
+	m.asset_id = nil
+}
+
+// SetLabel sets the "label" field.
+func (m *GatewayMutation) SetLabel(s string) {
+	m.label = &s
+}
+
+// Label returns the value of the "label" field in the mutation.
+func (m *GatewayMutation) Label() (r string, exists bool) {
+	v := m.label
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLabel returns the old "label" field's value of the Gateway entity.
+// If the Gateway object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GatewayMutation) OldLabel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLabel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLabel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLabel: %w", err)
+	}
+	return oldValue.Label, nil
+}
+
+// ResetLabel resets all changes to the "label" field.
+func (m *GatewayMutation) ResetLabel() {
+	m.label = nil
+}
+
+// SetAlertIntegrationIds sets the "alert_integration_ids" field.
+func (m *GatewayMutation) SetAlertIntegrationIds(u []uuid.UUID) {
+	m.alert_integration_ids = &u
+	m.appendalert_integration_ids = nil
+}
+
+// AlertIntegrationIds returns the value of the "alert_integration_ids" field in the mutation.
+func (m *GatewayMutation) AlertIntegrationIds() (r []uuid.UUID, exists bool) {
+	v := m.alert_integration_ids
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAlertIntegrationIds returns the old "alert_integration_ids" field's value of the Gateway entity.
+// If the Gateway object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GatewayMutation) OldAlertIntegrationIds(ctx context.Context) (v []uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAlertIntegrationIds is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAlertIntegrationIds requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAlertIntegrationIds: %w", err)
+	}
+	return oldValue.AlertIntegrationIds, nil
+}
+
+// AppendAlertIntegrationIds adds u to the "alert_integration_ids" field.
+func (m *GatewayMutation) AppendAlertIntegrationIds(u []uuid.UUID) {
+	m.appendalert_integration_ids = append(m.appendalert_integration_ids, u...)
+}
+
+// AppendedAlertIntegrationIds returns the list of values that were appended to the "alert_integration_ids" field in this mutation.
+func (m *GatewayMutation) AppendedAlertIntegrationIds() ([]uuid.UUID, bool) {
+	if len(m.appendalert_integration_ids) == 0 {
+		return nil, false
+	}
+	return m.appendalert_integration_ids, true
+}
+
+// ResetAlertIntegrationIds resets all changes to the "alert_integration_ids" field.
+func (m *GatewayMutation) ResetAlertIntegrationIds() {
+	m.alert_integration_ids = nil
+	m.appendalert_integration_ids = nil
+}
+
+// SetEnabled sets the "enabled" field.
+func (m *GatewayMutation) SetEnabled(b bool) {
+	m.enabled = &b
+}
+
+// Enabled returns the value of the "enabled" field in the mutation.
+func (m *GatewayMutation) Enabled() (r bool, exists bool) {
+	v := m.enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEnabled returns the old "enabled" field's value of the Gateway entity.
+// If the Gateway object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GatewayMutation) OldEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEnabled: %w", err)
+	}
+	return oldValue.Enabled, nil
+}
+
+// ResetEnabled resets all changes to the "enabled" field.
+func (m *GatewayMutation) ResetEnabled() {
+	m.enabled = nil
+}
+
+// SetAiApprove sets the "ai_approve" field.
+func (m *GatewayMutation) SetAiApprove(b bool) {
+	m.ai_approve = &b
+}
+
+// AiApprove returns the value of the "ai_approve" field in the mutation.
+func (m *GatewayMutation) AiApprove() (r bool, exists bool) {
+	v := m.ai_approve
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAiApprove returns the old "ai_approve" field's value of the Gateway entity.
+// If the Gateway object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GatewayMutation) OldAiApprove(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAiApprove is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAiApprove requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAiApprove: %w", err)
+	}
+	return oldValue.AiApprove, nil
+}
+
+// ResetAiApprove resets all changes to the "ai_approve" field.
+func (m *GatewayMutation) ResetAiApprove() {
+	m.ai_approve = nil
+}
+
+// Where appends a list predicates to the GatewayMutation builder.
+func (m *GatewayMutation) Where(ps ...predicate.Gateway) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the GatewayMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *GatewayMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.Gateway, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *GatewayMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *GatewayMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (Gateway).
+func (m *GatewayMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *GatewayMutation) Fields() []string {
+	fields := make([]string, 0, 7)
+	if m.created_at != nil {
+		fields = append(fields, gateway.FieldCreatedAt)
+	}
+	if m.group_id != nil {
+		fields = append(fields, gateway.FieldGroupID)
+	}
+	if m.asset_id != nil {
+		fields = append(fields, gateway.FieldAssetID)
+	}
+	if m.label != nil {
+		fields = append(fields, gateway.FieldLabel)
+	}
+	if m.alert_integration_ids != nil {
+		fields = append(fields, gateway.FieldAlertIntegrationIds)
+	}
+	if m.enabled != nil {
+		fields = append(fields, gateway.FieldEnabled)
+	}
+	if m.ai_approve != nil {
+		fields = append(fields, gateway.FieldAiApprove)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *GatewayMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case gateway.FieldCreatedAt:
+		return m.CreatedAt()
+	case gateway.FieldGroupID:
+		return m.GroupID()
+	case gateway.FieldAssetID:
+		return m.AssetID()
+	case gateway.FieldLabel:
+		return m.Label()
+	case gateway.FieldAlertIntegrationIds:
+		return m.AlertIntegrationIds()
+	case gateway.FieldEnabled:
+		return m.Enabled()
+	case gateway.FieldAiApprove:
+		return m.AiApprove()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *GatewayMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case gateway.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case gateway.FieldGroupID:
+		return m.OldGroupID(ctx)
+	case gateway.FieldAssetID:
+		return m.OldAssetID(ctx)
+	case gateway.FieldLabel:
+		return m.OldLabel(ctx)
+	case gateway.FieldAlertIntegrationIds:
+		return m.OldAlertIntegrationIds(ctx)
+	case gateway.FieldEnabled:
+		return m.OldEnabled(ctx)
+	case gateway.FieldAiApprove:
+		return m.OldAiApprove(ctx)
+	}
+	return nil, fmt.Errorf("unknown Gateway field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GatewayMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case gateway.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case gateway.FieldGroupID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGroupID(v)
+		return nil
+	case gateway.FieldAssetID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAssetID(v)
+		return nil
+	case gateway.FieldLabel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLabel(v)
+		return nil
+	case gateway.FieldAlertIntegrationIds:
+		v, ok := value.([]uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAlertIntegrationIds(v)
+		return nil
+	case gateway.FieldEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEnabled(v)
+		return nil
+	case gateway.FieldAiApprove:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAiApprove(v)
+		return nil
+	}
+	return fmt.Errorf("unknown Gateway field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *GatewayMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *GatewayMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GatewayMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown Gateway numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *GatewayMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *GatewayMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *GatewayMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown Gateway nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *GatewayMutation) ResetField(name string) error {
+	switch name {
+	case gateway.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case gateway.FieldGroupID:
+		m.ResetGroupID()
+		return nil
+	case gateway.FieldAssetID:
+		m.ResetAssetID()
+		return nil
+	case gateway.FieldLabel:
+		m.ResetLabel()
+		return nil
+	case gateway.FieldAlertIntegrationIds:
+		m.ResetAlertIntegrationIds()
+		return nil
+	case gateway.FieldEnabled:
+		m.ResetEnabled()
+		return nil
+	case gateway.FieldAiApprove:
+		m.ResetAiApprove()
+		return nil
+	}
+	return fmt.Errorf("unknown Gateway field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *GatewayMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *GatewayMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *GatewayMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *GatewayMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *GatewayMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *GatewayMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *GatewayMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown Gateway unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *GatewayMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown Gateway edge %s", name)
 }
 
 // GroupMutation represents an operation that mutates the Group nodes in the graph.

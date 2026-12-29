@@ -70,6 +70,12 @@ func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.Reg
 		Exec(ctx); err != nil {
 		return nil, err
 	}
+	// 重新注册可能是换了版本：上一个进程能不能让封锁在本地到期不作数，等它自己的健康快照
+	if s.SQL != nil {
+		if _, err := s.SQL.ExecContext(ctx, `UPDATE assets SET collector_health = collector_health #- '{capabilities,netblock}' WHERE id = $1 AND collector_health IS NOT NULL`, a.ID); err != nil {
+			return nil, err
+		}
+	}
 	// 采集配置随注册下发：agent 断线重连会重新注册，改配置最迟一次重连后生效
 	resp := &pb.RegisterResponse{
 		AgentId:    agentID.String(),
