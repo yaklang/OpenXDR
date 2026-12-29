@@ -378,7 +378,7 @@ WAF 只护得住它后面的网站。别的网站和服务被打时，AI 可以�
 | 端点 | 权限 | 说明 | 源码 |
 |---|---|---|---|
 | `GET /api/containments` | viewer（按组可见） | 决策记录分页，可按 `state`（逗号分隔）、`assetId` 筛选；附指令状态、可解除标志、`sourceHostname`（跨组不给） | `server/internal/api/containments.go:179` |
-| `GET /api/containments/addresses/{ip}` | viewer（按组可见） | 最近 100 条处置、近一天最多 100 条相关告警、归属、近 7 天登录次数。其他组只计处置条数，理由原文仅全局管理员可见 | `server/internal/api/containment_address.go:58` |
+| `GET /api/containments/addresses/{ip}` | viewer（按组可见） | 最近 100 条处置、近 7 天最多 100 条相关告警、归属、近 7 天登录次数。其他组只计处置条数，可见记录的理由与处置列表一致 | `server/internal/api/containment_address.go:58` |
 | `GET /api/containments/status` | 已登录 | 开关、范围、TTL、熔断计数与 `tripped`；未开响应时 `unavailable=true` | `server/internal/api/containments.go:295` |
 | `PUT /api/containments/config` | 平台 admin（`auth.minRole`，`server/internal/auth/auth.go:62`） | 改开关与范围，写审计；环境变量锁定返回 409；`RESPONSE_ENABLED` 未开不能开启 | `server/internal/api/containments.go:307` |
 | `POST /api/containments/{id}/lift` | 组 analyst | 人工解除/恢复，可带 `reason`；SSO 走 `LiftSSO`；不可撤回返回 409，下发失败 502 | `server/internal/api/containments.go:334` |

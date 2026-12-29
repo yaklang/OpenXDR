@@ -312,6 +312,23 @@ func (l *Links) issue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	needsHost := slices.Contains(b.Capabilities, "actions") && (x == nil || x.ExecutorID == nil)
+	needsLookup := slices.Contains(b.Capabilities, "lookup") && (x == nil || x.TrafficSourceID == nil)
+	if needsHost || needsLookup {
+		var exists bool
+		if needsHost {
+			exists, err = tx.Executor.Query().Where(executor.GroupIDEQ(b.GroupID)).Exist(ctx)
+		} else {
+			exists, err = tx.TrafficSource.Query().Where(trafficsource.GroupIDEQ(b.GroupID)).Exist(ctx)
+		}
+		if err != nil {
+			linkError(w, err)
+			return
+		}
+		if exists {
+			iapi.Error(w, 409, "conflict", "请先登记该组已有的执行器或回查源")
+			return
+		}
+	}
 	if needsHost != (b.AssetID != nil) {
 		linkError(w, errLinkInput)
 		return
@@ -341,4 +358,26 @@ func (l *Links) issue(w http.ResponseWriter, r *http.Request) {
 	header, _ := json.Marshal(linkHeader{origin, b.Product, b.Capabilities})
 	encode := base64.RawURLEncoding.EncodeToString
 	iapi.JSON(w, 201, map[string]any{"id": c.ID, "code": "oxl1." + encode(header) + "." + c.ID.String() + "." + encode(secret), "expiresAt": c.ExpiresAt})
+}
+
+func deleteGroupLinks(r *http.Request, tx *ent.Tx, gid uuid.UUID) error {
+	ctx := r.Context()
+	if _, err := tx.ProductLink.Delete().Where(productlink.GroupIDEQ(gid)).Exec(ctx); err != nil {
+		return err
+	}
+	ids, err := tx.LinkCode.Query().Where(linkcode.GroupIDEQ(gid), linkcode.UsedAtIsNil(), linkcode.RevokedAtIsNil(), linkLock).IDs(ctx)
+	if err != nil {
+		return err
+	}
+	if len(ids) > 0 {
+		if err = tx.LinkCode.Update().Where(linkcode.IDIn(ids...)).SetRevokedAt(time.Now()).Exec(ctx); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err = audit.Checked(ctx, tx.AuditLog.Create(), audit.Actor(ctx), audit.RemoteAddr(r), "link_code_revoked", id.String(), "group_deleted"); err != nil {
+				return err
+			}
+		}
+	}
+	return deleteGroupTrafficSource(r, tx, gid)
 }

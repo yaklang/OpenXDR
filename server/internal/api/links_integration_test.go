@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -85,7 +86,7 @@ type issuedCode struct {
 func (f *linkFixture) issue(t *testing.T, product string, link *uuid.UUID, caps ...string) issuedCode {
 	t.Helper()
 	req := codeRequest{Product: product, GroupID: f.g.ID, Name: "instance", Capabilities: caps, LinkID: link}
-	if product == "waf" && link == nil {
+	if slices.Contains(caps, "actions") && (link == nil || f.db.ProductLink.GetX(f.ctx, *link).ExecutorID == nil) {
 		req.AssetID = &f.host.ID
 	}
 	var c issuedCode
@@ -170,7 +171,13 @@ func TestLinkConcurrentAndRotate(t *testing.T) {
 	if !x.Enabled || x.AiApprove || *x.AlertIntegrationID != out.Grants[0].IntegrationID || x.IntegrationID != out.Grants[1].IntegrationID || out.Executor["executorId"] != x.IntegrationID.String() {
 		t.Fatal("执行器绑定错误")
 	}
-	db.Executor.UpdateOne(x).SetAiApprove(true).ExecX(ctx)
+	now := time.Now().UTC().Truncate(time.Second)
+	db.Executor.UpdateOne(x).SetAiApprove(true).SetLastSeenAt(now).ExecX(ctx)
+	var summary struct{ Items []linkSummary }
+	linkExpect(t, linkCall(f.api, f.admin, "GET", "/api/links", nil), 200, &summary)
+	if a := summary.Items[0].Capabilities[0]; a.Name != "actions" || a.Count24h != 0 || a.LastAt == nil || !a.LastAt.Equal(now) {
+		t.Fatal("最近联系时间应来自执行器，空轮询不能算作封锁")
+	}
 	c = f.issue(t, "waf", &link.ID, "actions")
 	var next exchangeResult
 	linkExpect(t, f.exchange(c.Code, "waf", nil), 200, &next)
@@ -253,16 +260,70 @@ func TestLinkAddressScope(t *testing.T) {
 	other := db.Group.Create().SetName("hidden").SaveX(ctx)
 	host := db.Asset.Create().SetHostname("hidden").SetGroupID(other.ID).SaveX(ctx)
 	for _, a := range []*ent.Asset{f.host, host} {
-		ev := db.Event.Create().SetSource("agent").SetTs(time.Now()).SetClassUID(4001).SetAssetID(a.ID).SetRaw(json.RawMessage(`{"src_endpoint":{"ip":"203.0.113.47"}}`)).SaveX(ctx)
-		al := db.Alert.Create().SetAssetID(a.ID).SetRuleID(a.Hostname).SetSeverity(3).SetTs(time.Now()).SetEventID(ev.ID).SaveX(ctx)
-		db.Containment.Create().SetAssetID(a.ID).SetGroupID(*a.GroupID).SetKind("block_network").SetTarget("203.0.113.47").SetKey(a.Hostname).SetSignal("test").SetAlertID(al.ID).SetRole("victim").SetState("active").SetReason("hidden reason").SaveX(ctx)
+		ev := db.Event.Create().SetSource("agent").SetTs(time.Now().Add(-6 * 24 * time.Hour)).SetClassUID(4001).SetAssetID(a.ID).SetRaw(json.RawMessage(`{"src_endpoint":{"ip":"203.0.113.47"}}`)).SaveX(ctx)
+		al := db.Alert.Create().SetAssetID(a.ID).SetRuleID(a.Hostname).SetSeverity(3).SetTs(ev.Ts).SetEventID(ev.ID).SaveX(ctx)
+		db.Containment.Create().SetAssetID(a.ID).SetGroupID(*a.GroupID).SetKind("block_network").SetTarget("203.0.113.47").SetKey(a.Hostname).SetSignal("test").SetAlertID(al.ID).SetRole("victim").SetState("active").SetReason(a.Hostname + " reason").SaveX(ctx)
 	}
 	h := Containments(db, nil, nil, nil)
 	w := linkCall(h, viewer, "GET", "/api/containments/addresses/203.0.113.47", nil)
 	var data addressDetails
 	linkExpect(t, w, 200, &data)
-	if data.OtherCount != 1 || len(data.History) != 1 || len(data.Evidence) != 1 || data.History[0].Liftable || strings.Contains(w.Body.String(), "hidden") || strings.Contains(w.Body.String(), other.ID.String()) {
+	if data.OtherCount != 1 || len(data.History) != 1 || len(data.Evidence) != 1 || data.History[0].Liftable || data.History[0].Reason != "host reason" || strings.Contains(w.Body.String(), "hidden") || strings.Contains(w.Body.String(), other.ID.String()) {
 		t.Fatal("地址记录未按组过滤")
 	}
 	linkExpect(t, linkCall(h, viewer, "GET", "/api/containments/addresses/invalid", nil), 400, nil)
+}
+
+func TestLinkWAFInStages(t *testing.T) {
+	for _, first := range []string{"alerts", "actions"} {
+		t.Run(first, func(t *testing.T) {
+			f := newLinkFixture(t)
+			db, ctx := f.db, f.ctx
+			c := f.issue(t, "waf", nil, first)
+			linkExpect(t, f.exchange(c.Code, "waf", nil), 200, nil)
+			link := db.ProductLink.Query().OnlyX(ctx)
+			second := "alerts"
+			if first == "alerts" {
+				second = "actions"
+			}
+			c = f.issue(t, "waf", &link.ID, second)
+			linkExpect(t, f.exchange(c.Code, "waf", nil), 200, nil)
+			x := db.Executor.Query().OnlyX(ctx)
+			link = db.ProductLink.GetX(ctx, link.ID)
+			if x.AlertIntegrationID == nil || *x.AlertIntegrationID != *link.AlertIntegrationID {
+				t.Fatal("分步接入后告警来源未绑定")
+			}
+			manual := db.Integration.Create().SetName("manual").SetOwnerID(f.admin.ID).SetPurpose("manual").SetScopes([]string{"events:write"}).SaveX(ctx)
+			db.IntegrationGroup.Create().SetIntegrationID(manual.ID).SetGroupID(f.g.ID).ExecX(ctx)
+			db.Executor.UpdateOne(x).SetAlertIntegrationID(manual.ID).SetAiApprove(true).ExecX(ctx)
+			c = f.issue(t, "waf", &link.ID, "alerts", "actions")
+			linkExpect(t, f.exchange(c.Code, "waf", nil), 200, nil)
+			x = db.Executor.GetX(ctx, x.ID)
+			if *x.AlertIntegrationID != manual.ID || !x.AiApprove {
+				t.Fatal("重接覆盖了手工配置")
+			}
+		})
+	}
+}
+
+func TestLinkExistingResourcesAndGroupDeletion(t *testing.T) {
+	f := newLinkFixture(t)
+	ctx, db := f.ctx, f.db
+	c := f.issue(t, "ndr", nil, "lookup")
+	linkExpect(t, f.exchange(c.Code, "ndr", &lookupInput{URL: "https://probe.example.org", Token: uuid.NewString()}), 200, nil)
+	link := db.ProductLink.Query().OnlyX(ctx)
+	linkExpect(t, linkCall(f.api, f.admin, "DELETE", "/api/links/"+link.ID.String(), nil), 204, nil)
+	linkExpect(t, linkCall(f.api, f.admin, "POST", "/api/links/codes", codeRequest{Name: "probe", Product: "ndr", GroupID: f.g.ID, Capabilities: []string{"lookup"}}), 409, nil)
+	x := db.Executor.Create().SetIntegrationID(uuid.New()).SetGroupID(f.g.ID).SetAssetID(f.host.ID).SetLabel("manual").SaveX(ctx)
+	linkExpect(t, linkCall(f.api, f.admin, "POST", "/api/links/codes", codeRequest{Name: "waf", Product: "waf", GroupID: f.g.ID, AssetID: &f.host.ID, Capabilities: []string{"actions"}}), 409, nil)
+	db.Executor.DeleteOne(x).ExecX(ctx)
+	linkExpect(t, linkCall(f.api, f.admin, "POST", "/api/links", map[string]any{"groupId": f.g.ID, "name": "manual", "product": "ndr", "trafficSourceId": link.TrafficSourceID}), 201, nil)
+	pending := f.issue(t, "waf", nil, "alerts")
+	mux := http.NewServeMux()
+	mapGroups(mux, db, nil)
+	linkExpect(t, linkCall(mux, f.admin, "DELETE", "/api/groups/"+f.g.ID.String(), nil), 204, nil)
+	if db.ProductLink.Query().CountX(ctx) != 0 || db.LinkCode.GetX(ctx, pending.ID).RevokedAt == nil || db.LinkCode.GetX(ctx, c.ID).RevokedAt != nil {
+		t.Fatal("组删除未清理对接或误改已用码")
+	}
+	linkExpect(t, f.exchange(pending.Code, "waf", nil), 401, nil)
 }

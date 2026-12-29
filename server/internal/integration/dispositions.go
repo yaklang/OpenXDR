@@ -120,7 +120,7 @@ func (s *Service) eventDispositions(ctx context.Context, source, gid uuid.UUID, 
 	}
 	visible := map[uuid.UUID]*eventIncident{}
 	if len(incidents) > 0 {
-		incs, err := s.DB.Incident.Query().Where(incident.IDIn(incidents...), alertscope.Incident(gid)).Select(incident.FieldID, incident.FieldAiVerdict).All(ctx)
+		incs, err := s.DB.Incident.Query().Where(incident.IDIn(incidents...), alertscope.Incident(gid)).Select(incident.FieldID, incident.FieldStatus, incident.FieldAiVerdict).All(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -129,6 +129,9 @@ func (s *Service) eventDispositions(ctx context.Context, source, gid uuid.UUID, 
 				Verdict string `json:"verdict"`
 			}
 			_ = json.Unmarshal(inc.AiVerdict, &v)
+			if inc.Status == "authorized" || inc.Status == "false_positive" {
+				v.Verdict = "benign"
+			}
 			switch v.Verdict {
 			case "malicious", "suspicious", "benign":
 			default:
@@ -219,7 +222,7 @@ func (s *Service) addressBlocks(ctx context.Context, gid uuid.UUID, addresses []
 		default:
 			b.State = "refused"
 			b.StartedAt = nil
-			b.Reason = refusalCode(state, b.Approver, reason)
+			b.Reason = containment.RefusalCode(state, b.Approver, reason)
 		}
 		for _, at := range []*time.Time{b.StartedAt, b.ExpiresAt, b.EndedAt} {
 			if at != nil {
@@ -236,25 +239,4 @@ func (s *Service) addressBlocks(ctx context.Context, gid uuid.UUID, addresses []
 		out[b.Address] = b
 	}
 	return out, rows.Err()
-}
-
-func refusalCode(state, actor, reason string) string {
-	switch {
-	case state == "failed":
-		return "failed"
-	case state == "held" || strings.Contains(reason, "上限"):
-		return "limit"
-	case strings.Contains(reason, "已登记的管理通道"):
-		return "registered"
-	case strings.Contains(reason, "登录地址") || strings.Contains(reason, "成功登录"):
-		return "logged_in"
-	case strings.Contains(reason, "平台自身地址") || strings.Contains(reason, "自身 IP"):
-		return "own_address"
-	case state == "declined" && actor == "ai":
-		return "ai_declined"
-	case state == "declined" && actor == "person":
-		return "person_declined"
-	default:
-		return "other"
-	}
 }

@@ -73,7 +73,7 @@ func (s *Service) exportIntel(w http.ResponseWriter, r *http.Request) {
 		Error(w, 503, "unavailable", "the query is temporarily unavailable")
 		return
 	}
-	RecordActivity(r.Context(), s.DB, p.Integration.ID, "intel", 1)
+	RecordActivity(r.Context(), s.DB, p.Integration.ID, "intel", 0)
 	var body []byte
 	if format == "csv" {
 		body = intelCSV(indicators)

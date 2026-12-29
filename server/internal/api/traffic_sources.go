@@ -224,10 +224,6 @@ func (t *Traffic) test(w http.ResponseWriter, r *http.Request) {
 	if integrationFailure(w, audit.Checked(ctx, t.DB.AuditLog.Create(), audit.Actor(ctx), audit.RemoteAddr(r), "traffic_source_test", id.String(), "")) {
 		return
 	}
-	if !src.Enabled {
-		integrationapi.JSON(w, 200, map[string]any{"ok": false, "error": "disabled"})
-		return
-	}
 	_, reason := t.Lookup(ctx, src, trafficTestQuery())
 	result := map[string]any{"ok": reason == ""}
 	if reason != "" {

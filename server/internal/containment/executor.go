@@ -729,8 +729,6 @@ type SignedAction struct {
 }
 
 type actionPayload struct {
-	Approver  string     `json:"approver,omitempty"`
-	URL       string     `json:"url,omitempty"`
 	V         int        `json:"v"`
 	ID        uuid.UUID  `json:"id"`
 	Executor  uuid.UUID  `json:"executor"`
@@ -742,6 +740,8 @@ type actionPayload struct {
 	ClaimBy   string     `json:"claimBy"`
 	ExpiresAt string     `json:"expiresAt,omitempty"`
 	Blocks    *uuid.UUID `json:"blocks,omitempty"`
+	Approver  string     `json:"approver,omitempty"`
+	URL       string     `json:"url,omitempty"`
 }
 
 func (e *Engine) sign(p actionPayload) (SignedAction, error) {
@@ -802,6 +802,10 @@ func (e *Engine) claimOnce(ctx context.Context, integration, group uuid.UUID) ([
 	if err != nil {
 		return nil, err
 	}
+	origin := ""
+	if e.PlatformOrigin != nil {
+		origin = e.PlatformOrigin(ctx)
+	}
 	tx, err := e.DB.Tx(ctx)
 	if err != nil {
 		return nil, err
@@ -832,7 +836,7 @@ func (e *Engine) claimOnce(ctx context.Context, integration, group uuid.UUID) ([
 	}
 	out := []SignedAction{}
 	for _, cmd := range cmds {
-		p, refused, err := e.actionFor(ctx, db, x, cmd, ai && x.AiApprove, now)
+		p, refused, err := e.actionFor(ctx, db, x, cmd, ai && x.AiApprove, now, origin)
 		if err != nil {
 			return nil, err
 		}
@@ -855,7 +859,7 @@ func (e *Engine) claimOnce(ctx context.Context, integration, group uuid.UUID) ([
 }
 
 // actionFor 组装任务内容；封锁在这里再查一遍保护，refused 非空表示不能下发。ai 表示现在还允许 AI 审批
-func (e *Engine) actionFor(ctx context.Context, db *ent.Client, x *ent.Executor, cmd *ent.Command, ai bool, now time.Time) (p actionPayload, refused string, err error) {
+func (e *Engine) actionFor(ctx context.Context, db *ent.Client, x *ent.Executor, cmd *ent.Command, ai bool, now time.Time, origin string) (p actionPayload, refused string, err error) {
 	if cmd.Target == nil {
 		return p, "指令没有目标地址", nil
 	}
@@ -876,9 +880,7 @@ func (e *Engine) actionFor(ctx context.Context, db *ent.Client, x *ent.Executor,
 	if c.DecidedBy != nil && *c.DecidedBy != "" {
 		p.Approver = BlockApprover(c.DecidedBy)
 	}
-	if e.PlatformOrigin != nil {
-		p.URL = AddressURL(e.PlatformOrigin(ctx), p.Address)
-	}
+	p.URL = AddressURL(origin, p.Address)
 	if cmd.Kind == KindUnblockAddress {
 		if c.CommandID == nil {
 			return p, "找不到原来的封锁任务", nil
@@ -1267,4 +1269,26 @@ func AddressURL(origin, address string) string {
 		return ""
 	}
 	return origin + "/containment/addresses/" + ip.Unmap().String()
+}
+
+// RefusalCode 对外只给有限的拒绝分类，任何未知理由都不回传原文。
+func RefusalCode(state, actor, reason string) string {
+	switch {
+	case state == "failed":
+		return "failed"
+	case state == "held" || strings.Contains(reason, "上限"):
+		return "limit"
+	case strings.Contains(reason, "已登记的管理通道"):
+		return "registered"
+	case strings.Contains(reason, "登录地址") || strings.Contains(reason, "成功登录"):
+		return "logged_in"
+	case strings.Contains(reason, "平台自身地址") || strings.Contains(reason, "自身 IP"):
+		return "own_address"
+	case state == "declined" && actor == "ai":
+		return "ai_declined"
+	case state == "declined" && actor == "person":
+		return "person_declined"
+	default:
+		return "other"
+	}
 }

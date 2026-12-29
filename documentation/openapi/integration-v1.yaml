@@ -1607,7 +1607,7 @@ components:
           required: [id, verdict]
           properties:
             id: {type: string, format: uuid}
-            verdict: {type: string, enum: [pending, benign, suspicious, malicious]}
+            verdict: {type: string, enum: [pending, benign, suspicious, malicious], description: 误报或已授权时返回 benign，其余采用 AI 研判}
             url: {type: string, format: uri}
         block:
           type: object

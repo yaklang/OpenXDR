@@ -592,7 +592,7 @@ func TestExecutorProtection(t *testing.T) {
 	if got := w.state(approved, entcontainment.StateFailed); !strings.Contains(got.Reason, "管理通道") {
 		t.Fatalf("应写明原因：%s", got.Reason)
 	}
-	if got := w.approve(proposed); got.State != entcontainment.StateSkipped || !strings.Contains(got.Reason, "管理通道") {
+	if got := w.approve(proposed); got.State != entcontainment.StateSkipped || RefusalCode(string(got.State), BlockApprover(got.DecidedBy), got.Reason) != "registered" {
 		t.Fatalf("批准时命中保护：%+v", got)
 	}
 	w.client.Fact.Delete().ExecX(w.ctx)
@@ -607,7 +607,7 @@ func TestExecutorProtection(t *testing.T) {
 		t.Fatal("批准人自己的登录地址不能下发")
 	}
 	here := w.manual("203.0.113.10", 4)
-	if got, err := w.e.ApproveFrom(w.ctx, here, "boss", "::ffff:203.0.113.10"); err != nil || got.State != entcontainment.StateSkipped {
+	if got, err := w.e.ApproveFrom(w.ctx, here, "boss", "::ffff:203.0.113.10"); err != nil || got.State != entcontainment.StateSkipped || RefusalCode(string(got.State), BlockApprover(got.DecidedBy), got.Reason) != "logged_in" {
 		t.Fatalf("不能封自己当前的地址：%+v %v", got, err)
 	}
 

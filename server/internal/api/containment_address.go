@@ -119,10 +119,7 @@ func readAddress(r *http.Request, db *ent.Client, e *engine.Engine, s scope, ip 
 		if c.State != containment.StateProposed {
 			x.Approver = engine.BlockApprover(c.DecidedBy)
 		}
-		// 理由可能引用跨组事件，非全局管理员只看状态和可见证据。
-		if s.all {
-			x.Reason = row.Reason
-		}
+		x.Reason = row.Reason
 		if c.Verify != nil {
 			x.Verify = string(*c.Verify)
 			x.VerifiedAt = c.VerifiedAt
@@ -174,12 +171,13 @@ func readAddress(r *http.Request, db *ent.Client, e *engine.Engine, s scope, ip 
 	return out, err
 }
 
-// 限定最近一天的可见告警，再按编号查事件。只展示该来源的结构化字段。
+// 限定最近七天的可见告警，再按编号查事件。只展示该来源的结构化字段。
+// OFFSET 0 阻止拉平子查询，避免反过来按来源地址扫描整周事件。
 func addressAlerts(ctx context.Context, db *ent.Client, s scope, groups, addresses string) ([]addressEvidence, error) {
 	rows, err := db.QueryContext(ctx, `WITH visible AS MATERIALIZED (
  SELECT a.event_id,a.incident_id,a.integration_id,a.rule_id,a.count,coalesce(a.last_ts,a.ts) AS last_at,
  CASE WHEN a.asset_id IS NULL THEN a.group_id ELSE h.group_id END AS gid
- FROM alerts a LEFT JOIN assets h ON h.id=a.asset_id WHERE a.ts>=now()-interval '24 hours' AND a.event_id IS NOT NULL
+ FROM alerts a LEFT JOIN assets h ON h.id=a.asset_id WHERE a.ts>=now()-interval '7 days' AND a.event_id IS NOT NULL
  AND ($2 OR (CASE WHEN a.asset_id IS NULL THEN a.group_id ELSE h.group_id END=ANY(string_to_array($3,',')::uuid[])
  AND (a.group_id IS NULL OR a.group_id=ANY(string_to_array($3,',')::uuid[]))))
 )
@@ -187,9 +185,12 @@ SELECT a.gid,a.incident_id,coalesce(l.name,e.source),a.rule_id,
  coalesce(e.raw#>>'{evidences,0,http_request,url,hostname}',e.raw#>>'{dst_endpoint,hostname}',''),
  CASE WHEN a.integration_id IS NULL THEN 1 ELSE a.count END,a.last_at,
  coalesce(e.raw#>>'{evidences,0,http_response,code}',e.raw#>>'{http_response,code}','')
- FROM visible a JOIN events e ON e.id=a.event_id
+ FROM visible a JOIN LATERAL (
+   SELECT e.source,e.raw FROM events e WHERE e.id=a.event_id AND e.ts>=now()-interval '8 days' AND e.ts<now()+interval '1 day'
+   OFFSET 0
+ ) e ON true
  LEFT JOIN product_links l ON l.alert_integration_id=a.integration_id AND l.group_id=a.gid
- WHERE e.ts>=now()-interval '2 days' AND e.ts<now()+interval '1 day' AND e.raw#>>'{src_endpoint,ip}'=ANY(string_to_array($1,','))
+ WHERE e.raw#>>'{src_endpoint,ip}'=ANY(string_to_array($1,','))
  AND (a.integration_id IS NULL OR (e.raw#>>'{metadata,observer}'=a.integration_id::text AND e.raw#>>'{metadata,group_id}'=a.gid::text))
  ORDER BY a.last_at DESC LIMIT 100`, addresses, s.all, groups)
 	if err != nil {

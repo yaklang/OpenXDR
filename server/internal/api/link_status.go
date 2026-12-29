@@ -36,10 +36,10 @@ type linkSummary struct {
 	Capabilities       []linkCapability `json:"capabilities"`
 }
 
-// 只查对接的授权和分钟桶。连接器上报按接收条数，其他能力按成功请求次数。
+// 只查对接的授权和分钟桶。连接器上报按接收条数，执行按任务数，回查按成功次数，情报只看最近一次。
 // 同一权限有多枚令牌时显示最近到期的一枚，已过期的令牌不会掩盖有效的。
 const linkSummarySQL = `SELECT l.id,l.product,l.name,l.group_id,g.name,l.alert_integration_id,l.executor_id,l.traffic_source_id,
- coalesce(x.ai_approve,false),c.cap,stats.last_at,coalesce(stats.total,0),tok.expiry,
+ coalesce(x.ai_approve,false),c.cap,CASE WHEN c.cap='actions' THEN x.last_seen_at ELSE stats.last_at END,coalesce(stats.total,0),tok.expiry,
  CASE WHEN c.cap='lookup' THEN
    CASE WHEN t.id IS NULL THEN 'error' WHEN NOT t.enabled THEN 'pending'
         WHEN NOT $2 THEN 'off' WHEN t.last_error_at IS NOT NULL AND (t.last_success_at IS NULL OR t.last_error_at>t.last_success_at) THEN 'error' ELSE 'idle' END
@@ -78,7 +78,7 @@ func (l *Links) summaries(ctx context.Context, id *uuid.UUID) ([]linkSummary, er
 		if err = rows.Scan(&x.ID, &x.Product, &x.Name, &x.GroupID, &x.GroupName, &x.AlertIntegrationID, &x.ExecutorID, &x.TrafficSourceID, &x.AIApprove, &c.Name, &c.LastAt, &c.Count24h, &c.ExpiresAt, &c.Status); err != nil {
 			return nil, err
 		}
-		if c.Status == "idle" && c.Name != "actions" && c.Count24h > 0 {
+		if c.Status == "idle" && c.Name != "actions" && c.LastAt != nil && time.Since(*c.LastAt) < 24*time.Hour {
 			c.Status = "ok"
 		}
 		for _, t := range []*time.Time{c.LastAt, c.ExpiresAt} {

@@ -71,7 +71,9 @@ func (s *Service) claimActions(w http.ResponseWriter, r *http.Request) {
 		actionError(w, err)
 		return
 	}
-	RecordActivity(r.Context(), s.DB, p.Integration.ID, "actions", 1)
+	if len(actions) > 0 {
+		RecordActivity(r.Context(), s.DB, p.Integration.ID, "actions", len(actions))
+	}
 	JSON(w, 200, map[string]any{"actions": actions})
 }
 

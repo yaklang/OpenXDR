@@ -16,13 +16,17 @@ func RecordActivity(ctx context.Context, db *ent.Client, id uuid.UUID, capabilit
 		return
 	}
 	now := time.Now().UTC()
+	slot := (now.Unix() / 60) % 1440
+	if capability == "intel" {
+		slot = 0
+	} // 情报只记最近一次拉取
 	_, err := db.ExecContext(ctx, `INSERT INTO link_activities AS a (id,source_id,capability,slot,last_at,total)
  VALUES ($1,$2,$3,$4,$5,$6)
  ON CONFLICT (source_id,capability,slot) DO UPDATE SET
  last_at=greatest(a.last_at,excluded.last_at),
  total=CASE WHEN date_trunc('minute',a.last_at)=date_trunc('minute',excluded.last_at)
  THEN a.total+excluded.total ELSE excluded.total END
- WHERE date_trunc('minute',a.last_at)<=date_trunc('minute',excluded.last_at)`, uuid.New(), id, capability, (now.Unix()/60)%1440, now, n)
+ WHERE date_trunc('minute',a.last_at)<=date_trunc('minute',excluded.last_at)`, uuid.New(), id, capability, slot, now, n)
 	if err != nil {
 		slog.Warn("对接次数未能保存", "source", id, "capability", capability)
 	}

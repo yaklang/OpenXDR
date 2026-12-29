@@ -121,7 +121,28 @@ func (l *Links) redeem(r *http.Request, id uuid.UUID, secret string, b exchangeR
 		return nil, err
 	}
 	defer tx.Rollback()
-	c, err := tx.LinkCode.Query().Where(linkcode.IDEQ(id), linkLock).Only(ctx)
+	// 与删除资产组的锁顺序一致。预读只定位签发人与组，授权、次数和状态在锁住码后重新检查。
+	meta, err := tx.LinkCode.Query().Where(linkcode.IDEQ(id)).Select(linkcode.FieldGroupID, linkcode.FieldIssuerID).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, errLinkCode
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.User.Query().Where(user.IDEQ(meta.IssuerID), user.RoleEQ("admin"), linkLock).Only(ctx); err != nil {
+		if ent.IsNotFound(err) {
+			return nil, errLinkCode
+		}
+		return nil, err
+	}
+	g, err := tx.Group.Query().Where(group.IDEQ(meta.GroupID), linkLock).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, errLinkCode
+	}
+	if err != nil {
+		return nil, err
+	}
+	c, err := tx.LinkCode.Query().Where(linkcode.IDEQ(id), linkcode.GroupIDEQ(g.ID), linkcode.IssuerIDEQ(meta.IssuerID), linkLock).Only(ctx)
 	if ent.IsNotFound(err) {
 		return nil, errLinkCode
 	}
@@ -152,13 +173,6 @@ func (l *Links) redeem(r *http.Request, id uuid.UUID, secret string, b exchangeR
 	lookup := slices.Contains(caps, "lookup")
 	if b.Lookup != nil && !lookup || lookup && len(caps) == 1 && b.Lookup == nil {
 		return nil, errLinkInput
-	}
-	if _, err = tx.User.Query().Where(user.IDEQ(c.IssuerID), user.RoleEQ("admin"), linkLock).Only(ctx); err != nil {
-		return nil, err
-	}
-	g, err := tx.Group.Query().Where(group.IDEQ(c.GroupID), linkLock).Only(ctx)
-	if err != nil {
-		return nil, err
 	}
 	var link *ent.ProductLink
 	if c.LinkID == nil {
@@ -193,6 +207,9 @@ func (l *Links) redeem(r *http.Request, id uuid.UUID, secret string, b exchangeR
 		out.Grants = append(out.Grants, grant)
 	}
 	if slices.Contains(caps, "actions") {
+		if (link.ExecutorID == nil) != (c.AssetID != nil) {
+			return nil, errLinkConflict
+		}
 		if len(l.PublicKey) == 0 {
 			return nil, errLinkUnavailable
 		}
@@ -200,24 +217,14 @@ func (l *Links) redeem(r *http.Request, id uuid.UUID, secret string, b exchangeR
 		if err != nil {
 			return nil, err
 		}
-		if link.ExecutorID == nil {
-			if c.AssetID == nil {
-				return nil, errLinkInput
-			}
-			var source *uuid.UUID
-			if slices.Contains(caps, "alerts") {
-				source = link.AlertIntegrationID
-			}
-			_, err = containment.SaveExecutor(ctx, tx, grant.IntegrationID, g.ID, *c.AssetID, source, c.Name, true, false)
-		} else {
-			_, err = tx.Executor.Query().Where(executor.IntegrationIDEQ(grant.IntegrationID), executor.GroupIDEQ(g.ID), linkLock).Only(ctx)
-		}
-		if err != nil {
-			return nil, err
-		}
 		link.ExecutorID = &grant.IntegrationID
 		out.Grants = append(out.Grants, grant)
 		out.Executor = map[string]any{"executorId": grant.IntegrationID, "groupId": g.ID, "publicKey": base64.StdEncoding.EncodeToString(l.PublicKey)}
+	}
+	if link.ExecutorID != nil {
+		if err = bindLinkExecutor(ctx, tx, link, c); err != nil {
+			return nil, err
+		}
 	}
 	if lookup {
 		status := "skipped"
@@ -346,4 +353,22 @@ func (l *Links) linkLookup(ctx context.Context, tx *ent.Tx, link *ent.ProductLin
 		err = upd.Exec(ctx)
 	}
 	return &id, err
+}
+
+// 分步接入时，等两个身份都存在再补告警来源。管理员另配的来源优先。
+func bindLinkExecutor(ctx context.Context, tx *ent.Tx, link *ent.ProductLink, c *ent.LinkCode) error {
+	id := *link.ExecutorID
+	if c.AssetID != nil {
+		_, err := containment.SaveExecutor(ctx, tx, id, link.GroupID, *c.AssetID, link.AlertIntegrationID, c.Name, true, false)
+		return err
+	}
+	x, err := tx.Executor.Query().Where(executor.IntegrationIDEQ(id), executor.GroupIDEQ(link.GroupID), linkLock).Only(ctx)
+	if err != nil {
+		return err
+	}
+	if link.AlertIntegrationID == nil || x.AlertIntegrationID != nil {
+		return nil
+	}
+	_, err = containment.SaveExecutor(ctx, tx, id, x.GroupID, x.AssetID, link.AlertIntegrationID, x.Label, x.Enabled, x.AiApprove)
+	return err
 }

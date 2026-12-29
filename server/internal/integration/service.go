@@ -71,10 +71,9 @@ type bucket struct {
 	at     time.Time
 }
 type Service struct {
-	PlatformOrigin func(context.Context) string
-	Flows          func(context.Context, flowinput.Origin, flowinput.Event) error
-	DB             *ent.Client
-	CursorKey      []byte
+	Flows     func(context.Context, flowinput.Origin, flowinput.Event) error
+	DB        *ent.Client
+	CursorKey []byte
 	// Suricata 把通过认证的 EVE 告警写入持久事件队列；为空时该接口不可用
 	Suricata func(context.Context, suricata.Origin, suricata.Event) error
 	// Events 批量发布通过校验的通用连接器事件；为空时该接口不可用
@@ -96,12 +95,13 @@ type Service struct {
 	// Notify 运维意图登记的实时推送；为空时不推
 	Notify func(ctx context.Context, title, body, path string) error
 	// Intel 外部工单回写事件状态时确认/撤销 IOC；为空时只改状态
-	Intel        *intel.Store
-	mu           sync.Mutex
-	buckets      map[uuid.UUID]bucket
-	writeBuckets map[uuid.UUID]bucket
-	eventBuckets map[uuid.UUID]bucket
-	now          func() time.Time
+	Intel          *intel.Store
+	mu             sync.Mutex
+	buckets        map[uuid.UUID]bucket
+	writeBuckets   map[uuid.UUID]bucket
+	eventBuckets   map[uuid.UUID]bucket
+	now            func() time.Time
+	PlatformOrigin func(context.Context) string
 }
 
 func (s *Service) allow(id uuid.UUID) bool {

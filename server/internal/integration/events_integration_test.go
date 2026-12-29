@@ -284,6 +284,12 @@ func TestConnectorEventsEndpointAuthAndStatusLookup(t *testing.T) {
 		}
 	}
 	request(tokAReadOnly, 403)
+	for _, status := range []string{"false_positive", "authorized"} {
+		db.Incident.UpdateOne(inc).SetStatus(status).SetAiVerdict(json.RawMessage(`{"verdict":"malicious"}`)).ExecX(ctx)
+		if x := request(tokA, 200)[1].Incident; x == nil || x.Verdict != "benign" {
+			t.Fatal("人工结论优先")
+		}
+	}
 	db.Alert.Create().SetTs(now).SetSeverity(2).SetRuleID("other").SetGroupID(gB.ID).SetIncidentID(inc.ID).SaveX(ctx)
 	if request(tokA, 200)[1].Incident != nil {
 		t.Fatal("跨组事件泄漏")
