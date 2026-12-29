@@ -28,7 +28,7 @@ import { CollectorHealth, SensorHealth } from '../components/CollectorHealth'
 import { AssetProfileView } from '../components/AssetProfile'
 import { HostResourcesCard } from '../components/HostResources'
 import { LoadError } from '../components/LoadError'
-import { Page, WIDE_ONLY, useWideTable } from '../components/Page'
+import { Page, ROOMY_ONLY, WIDE_ONLY, useRoomyTable, useWideTable } from '../components/Page'
 import { eventSummary } from '../components/eventSummary'
 import {
   CLASS_KEY, CommandStatusTag, HostStateBadge, IncidentStatusTag, SeverityTag, commandKind, errText, fmtTime, hostSeen,
@@ -106,7 +106,7 @@ function ConfigTab({ assetId, canEdit }: { assetId: string; canEdit: boolean }) 
 
   if (isPending) return <Skeleton active />
   return (
-    <Form form={form} layout="horizontal" labelCol={{ span: 6 }} wrapperCol={{ span: 14 }} onFinish={save} disabled={!canEdit} style={{ maxWidth: 760 }}>
+    <Form form={form} layout="horizontal" labelWrap labelCol={{ span: 6 }} wrapperCol={{ span: 14 }} onFinish={save} disabled={!canEdit} style={{ maxWidth: 760 }}>
       <Alert type="info" showIcon title={t('cfgHint')} description={t('cfgSysmonHint')} style={{ marginBottom: 20 }} />
       {SWITCHES.map(s => (
         <Form.Item key={s.name} name={s.name} label={t(s.key)} valuePropName="checked"
@@ -205,6 +205,10 @@ function AssetDetail() {
 
   // 手机上标题换行完整显示，不截断成看不出是什么的半句
   const wideTable = useWideTable()
+  const roomy = useRoomyTable()
+  const detections = (v: CommandRow['detections']) => v?.length
+    ? <Tooltip title={t('commandDetectionsHint')}><span>{v.map(d => <Tag key={d.ruleId} color="orange" variant="filled" title={d.author && t('ruleBy', { author: d.author })}>{d.title || d.ruleId} ×{d.count}</Tag>)}</span></Tooltip>
+    : null
   const rowLink = useRowLink<IncidentSummary>(r => `/incidents/${r.id}`)
   useEffect(() => { if (incidents.data) saveQueue(incidents.data.items) }, [incidents.data])
   useRemember(asset && { to: `/assets/${asset.id}`, label: asset.hostname, kind: 'asset' })
@@ -544,7 +548,7 @@ function AssetDetail() {
                         <Input allowClear size="small" prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
                           placeholder={t('searchFindings')} value={findingQ} onChange={e => setFindingQ(e.target.value)} style={{ width: 220 }} />
                       </div>
-                      <Table<FindingRow> size="small" rowKey="id" scroll={{ x: 700 }} loading={findings.isPending} dataSource={filteredFindings}
+                      <Table<FindingRow> size="small" rowKey="id" scroll={{ x: 600 }} loading={findings.isPending} dataSource={filteredFindings}
                         pagination={{ current: findingPage, pageSize: 10, total: findingQ ? filteredFindings.length : findings.data?.total, showSizeChanger: false, hideOnSinglePage: true, onChange: setFindingPage }}
                         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('noFindings')} /> }}
                         expandable={{ expandedRowRender: f => <div className="ev-expand"><pre className="json-block" style={{ whiteSpace: 'pre-wrap' }}>{f.detail || '-'}</pre></div> }}
@@ -552,7 +556,7 @@ function AssetDetail() {
                           { title: t('thSeverity'), dataIndex: 'severity', width: 95, sorter: (a, b) => FINDING_SEVERITY[a.severity] - FINDING_SEVERITY[b.severity], render: v => <SeverityTag value={FINDING_SEVERITY[v as FindingRow['severity']]} /> },
                           { title: t('thTitle'), dataIndex: 'title', render: v => <span style={{ overflowWrap: 'anywhere' }}>{v}</span> },
                           { title: t('thStatus'), dataIndex: 'status', width: 100, sorter: (a, b) => a.status.localeCompare(b.status), render: v => <Tag>{t(FINDING_STATUS_KEY[v as FindingRow['status']])}</Tag> },
-                          { title: t('thLastConfirmed'), dataIndex: 'lastSeen', width: 170, sorter: (a, b) => a.lastSeen.localeCompare(b.lastSeen), render: fmtTime },
+                          { title: t('thLastConfirmed'), dataIndex: 'lastSeen', width: 110, sorter: (a, b) => a.lastSeen.localeCompare(b.lastSeen), render: fmtTime },
                         ]} />
                     </>
                   ),
@@ -581,10 +585,10 @@ function AssetDetail() {
                         </Button>
                       </div>
                       {events.data?.truncated && <Alert type="info" showIcon title={t('listTruncated', { n: events.data.items.length })} style={{ marginBottom: 12 }} />}
-                      <Table<EventRow> size="small" rowKey="id" scroll={{ x: 700 }} loading={events.isPending} dataSource={filteredEvents} pagination={{ pageSize: 20, hideOnSinglePage: true }}
+                      <Table<EventRow> size="small" rowKey="id" scroll={{ x: 600 }} loading={events.isPending} dataSource={filteredEvents} pagination={{ pageSize: 20, hideOnSinglePage: true }}
                         expandable={{ expandedRowRender: r => <pre className="json-block">{JSON.stringify(r.raw, null, 2)}</pre> }}
                         columns={[
-                          { title: t('thTime'), dataIndex: 'ts', sorter: (a, b) => a.ts.localeCompare(b.ts), render: fmtTime, width: 170 },
+                          { title: t('thTime'), dataIndex: 'ts', sorter: (a, b) => a.ts.localeCompare(b.ts), render: fmtTime, width: 110 },
                           { title: t('thClass'), dataIndex: 'classUid', width: 100, sorter: (a, b) => a.classUid - b.classUid, render: v => (CLASS_KEY[v] ? t(CLASS_KEY[v]) : v) },
                           { title: t('thDetail'), render: (_, r) => <Clamp mono text={eventSummary(r.classUid, r.raw, t) || r.connTuple} /> },
                           { title: t('thUser'), dataIndex: 'username', width: 120, sorter: (a, b) => (a.username ?? '').localeCompare(b.username ?? ''), render: v => v ?? '-' },
@@ -596,20 +600,17 @@ function AssetDetail() {
                   key: 'commands',
                   label: t('tabCommands'),
                   children: commands.isError ? <LoadError error={commands.error} onRetry={() => commands.refetch()} /> : (
-                    <Table<CommandRow> size="small" rowKey="id" scroll={{ x: 1140 }} loading={commands.isPending} dataSource={commands.data?.items ?? []} pagination={{ current: commandPage, pageSize: 10, total: commands.data?.total ?? 0, onChange: setCommandPage, showSizeChanger: false, hideOnSinglePage: true }}
+                    <Table<CommandRow> size="small" rowKey="id" scroll={{ x: roomy ? 940 : 600 }} loading={commands.isPending} dataSource={commands.data?.items ?? []} pagination={{ current: commandPage, pageSize: 10, total: commands.data?.total ?? 0, onChange: setCommandPage, showSizeChanger: false, hideOnSinglePage: true }}
                       locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('noCommands')} /> }}
                       columns={[
-                        { title: t('thTime'), dataIndex: 'createdAt', sorter: (a, b) => a.createdAt.localeCompare(b.createdAt), render: fmtTime, width: 170 },
-                        { title: t('thAction'), dataIndex: 'kind', width: 200, sorter: (a, b) => a.kind.localeCompare(b.kind), render: (v, c) => <>{commandKind(v, t)}{c.target && <Typography.Text className="mono" type="secondary" style={{ display: 'block', fontSize: 12 }}>{c.target}</Typography.Text>}</> },
+                        { title: t('thTime'), dataIndex: 'createdAt', sorter: (a, b) => a.createdAt.localeCompare(b.createdAt), render: fmtTime, width: 110 },
+                        { title: t('thAction'), dataIndex: 'kind', width: roomy ? 190 : undefined, sorter: (a, b) => a.kind.localeCompare(b.kind), render: (v, c) => <>{commandKind(v, t)}{c.target && <Typography.Text className="mono" type="secondary" style={{ display: 'block', fontSize: 12 }}>{c.target}</Typography.Text>}{!roomy && detections(c.detections)}</> },
                         { title: t('thStatus'), dataIndex: 'status', width: 100, sorter: (a, b) => a.status.localeCompare(b.status), render: v => <CommandStatusTag value={v} /> },
                         { title: t('thCreatedBy'), dataIndex: 'issuedBy', width: 110, sorter: (a, b) => a.issuedBy.localeCompare(b.issuedBy) },
-                        { title: t('verificationTitle'), width: 100, render: (_, row: CommandRow) => <Button size="small" onClick={() => setVerifying(row)}>{t('verificationTitle')}</Button> },
-                        { title: t('thResult'), width: 140, render: (_, row) => <Button type="link" onClick={() => setCommandDetail(row.id)}>{t('commandViewDetail')}</Button> },
+                        { title: t('verificationTitle'), width: 112, render: (_, row: CommandRow) => <><Button size="small" onClick={() => setVerifying(row)}>{t('verificationTitle')}</Button>{!roomy && <Button type="link" size="small" onClick={() => setCommandDetail(row.id)}>{t('commandViewDetail')}</Button>}</> },
+                        { responsive: ROOMY_ONLY, title: t('thResult'), width: 110, render: (_, row) => <Button type="link" onClick={() => setCommandDetail(row.id)}>{t('commandViewDetail')}</Button> },
                         {
-                          title: t('thDetections'), dataIndex: 'detections', width: 220,
-                          render: (v: CommandRow['detections']) => v?.length
-                            ? <Tooltip title={t('commandDetectionsHint')}>{v.map(d => <Tag key={d.ruleId} color="orange" variant="filled" title={d.author && t('ruleBy', { author: d.author })}>{d.title || d.ruleId} ×{d.count}</Tag>)}</Tooltip>
-                            : null,
+                          responsive: ROOMY_ONLY, title: t('thDetections'), dataIndex: 'detections', render: detections,
                         },
                       ]} />
                   ),

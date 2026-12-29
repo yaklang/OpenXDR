@@ -78,7 +78,7 @@
 }
 
 :global(html[data-theme="dark"]) .surface {
-  background: color-mix(in srgb, #1c1d21 94%, transparent);
+  background: color-mix(in srgb, #1c202a 94%, transparent);
   border-color: color-mix(in srgb, var(--ant-color-primary) 32%, rgba(255, 255, 255, 0.14));
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--ant-color-primary) 16%, transparent),

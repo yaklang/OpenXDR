@@ -94,16 +94,16 @@ export function ApprovalsPage() {
   const all = approvals.data ?? []
   const pending = all.filter(a => a.status === 'pending')
   const columns = (withActions: boolean) => [
-    { title: t('thTime'), dataIndex: 'created_at', width: 170, render: fmtTime },
-    { title: t('thHostname'), dataIndex: 'asset_id', width: 140, render: (v: string) => <HostLink id={v} /> },
+    { title: t('thTime'), dataIndex: 'created_at', width: 110, render: fmtTime },
+    { title: t('thHostname'), dataIndex: 'asset_id', width: 124, render: (v: string) => <HostLink id={v} /> },
     { title: t('apCmd'), dataIndex: 'cmd', render: (v: string) => <code className="cmd-cell">{v}</code> },
-    { title: t('apRequester'), width: 140, render: (_: unknown, a: Approval) => <Space size={4}><Tag>{a.origin === 'ai' ? 'AI' : t('human')}</Tag>{a.requested_by}</Space> },
-    { title: t('apSession'), dataIndex: 'session_id', width: 118, render: (v?: string) => (v ? <SessionRecordLink sessionId={v} /> : '-') },
+    { title: t('apRequester'), width: 130, render: (_: unknown, a: Approval) => <Space size={4}><Tag>{a.origin === 'ai' ? 'AI' : t('human')}</Tag>{a.requested_by}</Space> },
+    { title: t('apSession'), dataIndex: 'session_id', width: 136, render: (v?: string) => (v ? <SessionRecordLink sessionId={v} /> : '-') },
     ...(withActions
       ? [
-          { title: t('apExpiresAt'), dataIndex: 'expires_at', width: 170, render: fmtTime },
+          { title: t('apExpiresAt'), dataIndex: 'expires_at', width: 110, render: fmtTime },
           {
-            title: t('actions'), width: 150,
+            title: t('actions'), width: 184,
             render: (_: unknown, a: Approval) => (
               <ApprovalActions approval={a} onDecided={() => { void approvals.refetch() }} />
             ),
@@ -123,12 +123,12 @@ export function ApprovalsPage() {
             {
               key: 'pending',
               label: t('apTabQueue', { n: pending.length }),
-              children: approvals.isError ? <LoadError error={approvals.error} onRetry={() => approvals.refetch()} /> : <Table<Approval> sticky={STICKY_HEADER} scroll={{ x: 1050 }} rowKey="id" size="small" loading={approvals.isPending} dataSource={pending} pagination={false} columns={columns(true)} locale={{ emptyText: <EmptyHint title={t('apNone')} hint={t('apNoneHint')} /> }} />,
+              children: approvals.isError ? <LoadError error={approvals.error} onRetry={() => approvals.refetch()} /> : <Table<Approval> sticky={STICKY_HEADER} scroll={{ x: 940 }} rowKey="id" size="small" loading={approvals.isPending} dataSource={pending} pagination={false} columns={columns(true)} locale={{ emptyText: <EmptyHint title={t('apNone')} hint={t('apNoneHint')} /> }} />,
             },
             {
               key: 'history',
               label: t('apTabHistory'),
-              children: approvals.isError ? <LoadError error={approvals.error} onRetry={() => approvals.refetch()} /> : <Table<Approval> sticky={STICKY_HEADER} scroll={{ x: 1050 }} rowKey="id" size="small" dataSource={all.filter(a => a.status !== 'pending')} pagination={{ pageSize: 20, hideOnSinglePage: true }} columns={columns(false)} />,
+              children: approvals.isError ? <LoadError error={approvals.error} onRetry={() => approvals.refetch()} /> : <Table<Approval> sticky={STICKY_HEADER} scroll={{ x: 940 }} rowKey="id" size="small" dataSource={all.filter(a => a.status !== 'pending')} pagination={{ pageSize: 20, hideOnSinglePage: true }} columns={columns(false)} />,
             },
             {
               key: 'policies',

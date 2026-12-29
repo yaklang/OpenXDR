@@ -242,7 +242,7 @@ func (e *Engine) sendVerifyNotices(ctx context.Context) error {
 	}
 	text := fmt.Sprintf("%s 在网关上封锁后，仍能从 %s 得到应答。请检查这个地址的流量是否真的经过网关主机。", c.Target, c.VerifyNote)
 	if c.VerifyNotice == noticeAIStopped {
-		text += "\n这个网关已停用 AI 审批，查清后到「系统集成」重新打开。"
+		text += "\n这个网关已停用 AI 审批，查清后到「产品对接」重新打开。"
 	}
 	if err := e.Notify(ctx, "网关封锁没有挡住 "+c.Target, text, "/containment"); err != nil {
 		return fmt.Errorf("通知未能发出: %w", err)

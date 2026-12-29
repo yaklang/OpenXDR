@@ -119,7 +119,7 @@ func TestText(t *testing.T) {
 	for _, want := range []string{
 		"🚨【OpenXDR】可疑进程链",
 		"🤖 AI 判定: 🔴 恶意（置信度 85%）",
-		"🔥 最高级别: 高危（告警 12 条）",
+		"🔥 最高等级: 高危（告警 12 条）",
 		"📌 AI 摘要（模型判断）: 存在攻击链",
 		"🔍 AI 自治取证: 已自主完成 3 轮排查\n",
 		"⚡ 建议动作: 🛑 审核隔离/阻断响应 / 🎯 按指标横向排查",
@@ -142,7 +142,7 @@ func TestTextDowngraded(t *testing.T) {
 		Summary: `运维例行操作，判良性。\n\n取证：C:\new\nginx.exe`,
 	})
 	want := "⚠️【OpenXDR】计划任务持久化\n" +
-		"🤖 AI 判定: 🟡 可疑（置信度 55%）｜🔥 最高级别: 高危（告警 1 条）\n" +
+		"🤖 AI 判定: 🟡 可疑（置信度 55%）｜🔥 最高等级: 高危（告警 1 条）\n" +
 		"⚖️ 原判良性，复核未通过，现按可疑处理。原因: 没有变更记录支撑\n" +
 		"📌 原判摘要（未通过复核，仅供参考）: 运维例行操作，判良性。\n"
 	if got != want {
@@ -152,7 +152,7 @@ func TestTextDowngraded(t *testing.T) {
 
 func TestTextBenignSeverity(t *testing.T) {
 	for sev, high := range map[int16]bool{2: false, 3: false, 4: true, 5: true} {
-		if got := text(Message{Verdict: "benign", Severity: sev}); strings.Contains(got, "级别高") != high || !strings.Contains(got, "需人工复核") {
+		if got := text(Message{Verdict: "benign", Severity: sev}); strings.Contains(got, "等级高") != high || !strings.Contains(got, "需人工复核") {
 			t.Errorf("级别 %d：\n%s", sev, got)
 		}
 	}

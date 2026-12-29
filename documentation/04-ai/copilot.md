@@ -21,7 +21,7 @@ Solaris 运行时（见 [AI 运行时](runtime.md)）之上。本文说明 Copil
 | `CopilotDrawer` | 悬浮窗与全屏抽屉；活跃会话/查看会话/消息/任务板/审批分别以 5s/5s/4s/6s/3s 轮询兜底，SSE 订阅 `/api/agent-sessions/{id}/events`，终态丢失时轮询补齐；Esc 逐级退回；外部点击收起 | `web/src/components/CopilotDrawer.tsx:230`、`web/src/components/CopilotDrawer.tsx:240`、`web/src/components/CopilotDrawer.tsx:324`、`web/src/components/CopilotDrawer.tsx:371`、`web/src/components/CopilotDrawer.tsx:527`、`web/src/components/CopilotDrawer.tsx:790` |
 | `LiveAgentBar` | 顶栏实时条：订阅 `/api/ai/events` SSE，每秒刷新计时，展示运行中会话、Solaris 版本，点击回到会话 | `web/src/components/LiveAgentBar.tsx:41`、`web/src/components/LiveAgentBar.tsx:57`、`web/src/components/LiveAgentBar.tsx:104`、`web/src/components/LiveAgentBar.tsx:142` |
 | `Handoff` | 从事件/资产页交接：打开 Copilot 填草稿；单对象自动作为 `subjects` 挂载 | `web/src/components/Handoff.tsx:26` |
-| 布局挂载 | `Layout` 引入 Provider、`<LiveAgentBar />` 与 `<CopilotDrawer />` | `web/src/app/Layout.tsx:23`、`web/src/app/Layout.tsx:510`、`web/src/app/Layout.tsx:577` |
+| 布局挂载 | `Layout` 引入 Provider、`<LiveAgentBar />` 与 `<CopilotDrawer />` | `web/src/app/Layout.tsx:20`、`web/src/app/Layout.tsx:350`、`web/src/app/Layout.tsx:375` |
 
 - **后台运行、关页面不中断**：会话运行在服务端 goroutine 中，前端只订阅事件；关闭抽屉或刷新页面后重新打开，
   `GET /api/copilot/active` 取回最近活跃会话（`server/internal/api/ai_revisions.go:146`），SSE 先发快照再推增量

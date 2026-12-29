@@ -249,7 +249,7 @@ DATABASE_URL=<只读副本> TEMPORAL_RULES_PATH=../temporal-rules \
 - `GET /api/temporal-rule-snapshots?limit=&alertId=`：列出最近版本（`limit` 默认 20，1–100），返回 `revision`、`createdAt`、`format`、`baseRuleCount`、`temporalRules`（`server/internal/api/temporal_rules.go:27`、:35）。带 `alertId` 时只返回调用者可见告警所绑定的版本（全局 admin 或告警资产所在组成员），看不到的按不存在处理（:57）。
 - `GET /api/temporal-rule-snapshots/{revision}?rule=<ID>`：经 `temporal.ViewArchive` 校验哈希后返回当时时序规则原文、元数据及引用的基础规则原文；`rule` 过滤无匹配 404，版本不存在 404，归档被改动/格式不支持 500（`server/internal/api/temporal_rules.go:88`、:104、:110）。
 - 只有全局 `admin` / `analyst` 可读，角色每次从库里取，降权立即生效（`server/internal/api/temporal_rules.go:133`）。
-- 告警详情中的「查看命中时规则」入口：`TemporalRuleAtAlert` 先按 `alertId` 查版本，再取该版本规则原文（`web/src/components/TemporalRuleAtAlert.tsx:11`、`web/src/pages/IncidentDetailPage.tsx:276`）；单事件告警、旧版本（无 `alert_id`）或 viewer 不显示入口。
+- 告警详情中的「查看命中时规则」入口：`TemporalRuleAtAlert` 先按 `alertId` 查版本，再取该版本规则原文（`web/src/components/TemporalRuleAtAlert.tsx:11`、`web/src/pages/IncidentDetailPage.tsx:277`）；单事件告警、旧版本（无 `alert_id`）或 viewer 不显示入口。
 
 ## 10. 清理与生命周期
 

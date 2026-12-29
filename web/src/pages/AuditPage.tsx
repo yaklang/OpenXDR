@@ -202,19 +202,19 @@ export function AuditPage() {
         {data?.truncated && <Alert type="info" showIcon style={{ marginBottom: 14 }} title={t('listTruncated', { n: data.items.length })} />}
         {isError ? <LoadError error={error} onRetry={() => refetch()} /> : <Table<AuditRow>
           sticky={STICKY_HEADER}
-          scroll={{ x: 1100 }}
+          scroll={{ x: 980 }}
           size="small"
           rowKey="id"
           loading={isPending}
           dataSource={rows}
           pagination={{ defaultPageSize: 50, showSizeChanger: true, hideOnSinglePage: true }}
           columns={[
-            { title: t('thTime'), dataIndex: 'ts', width: 180, sorter: (a, b) => a.ts.localeCompare(b.ts), render: fmtTime },
-            { title: t('thUser'), dataIndex: 'username', width: 130, sorter: (a, b) => a.username.localeCompare(b.username), render: v => (ACTOR[v] ? <Tooltip title={v}>{t(ACTOR[v])}</Tooltip> : v) },
-            { title: t('thAction'), dataIndex: 'action', width: 155, sorter: (a, b) => a.action.localeCompare(b.action), render: v => <Tag color={ACTION[v]?.color}>{ACTION[v] ? t(ACTION[v].key) : v}</Tag> },
-            { title: t('thTarget'), dataIndex: 'target', width: 220, sorter: (a, b) => (a.target ?? '').localeCompare(b.target ?? ''), render: v => <Clamp mono text={v} /> },
+            { title: t('thTime'), dataIndex: 'ts', width: 160, sorter: (a, b) => a.ts.localeCompare(b.ts), render: fmtTime },
+            { title: t('thUser'), dataIndex: 'username', width: 116, sorter: (a, b) => a.username.localeCompare(b.username), render: v => (ACTOR[v] ? <Tooltip title={v}>{t(ACTOR[v])}</Tooltip> : v) },
+            { title: t('thAction'), dataIndex: 'action', width: 166, sorter: (a, b) => a.action.localeCompare(b.action), render: v => <Tag color={ACTION[v]?.color}>{ACTION[v] ? t(ACTION[v].key) : v}</Tag> },
+            { title: t('thTarget'), dataIndex: 'target', width: 200, sorter: (a, b) => (a.target ?? '').localeCompare(b.target ?? ''), render: v => <Clamp mono text={v} /> },
             { title: t('thDetail'), dataIndex: 'detail', render: v => <Clamp text={v} /> },
-            { title: t('thIP2'), dataIndex: 'remoteAddr', width: 150, sorter: (a, b) => (a.remoteAddr ?? '').localeCompare(b.remoteAddr ?? '') },
+            { title: t('thIP2'), dataIndex: 'remoteAddr', width: 130, sorter: (a, b) => (a.remoteAddr ?? '').localeCompare(b.remoteAddr ?? '') },
           ]}
         />}
       </FilterCard>

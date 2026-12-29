@@ -1,5 +1,5 @@
 import { deviceText } from './DeviceInfo'
-import { QuestionCircleOutlined } from '@ant-design/icons'
+import { QuestionCircleOutlined, RobotOutlined, UserOutlined } from '@ant-design/icons'
 import { Tag, Tooltip, Typography, theme } from 'antd'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
@@ -430,9 +430,7 @@ export function SurfaceGraph({ surface, hideLow, onPick }: { surface: AttackSurf
                         fontWeight: 600,
                         fontSize: 13,
                         lineHeight: 1.3,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
+                        overflowWrap: 'anywhere',
                       }}
                     >
                       {c.label}
@@ -486,14 +484,13 @@ export function SurfaceGraph({ surface, hideLow, onPick }: { surface: AttackSurf
                       </svg>
                     </Tooltip>
                     <span className="mono" style={{ width: 66, flexShrink: 0 }}>{e.proto}/{e.port}</span>
-                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: unknown ? token.colorWarning : undefined }}>
+                    <span title={e.service.name || e.process} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: unknown ? token.colorWarning : undefined }}>
                       {unknown ? <><QuestionCircleOutlined /> {e.process || t('serviceUnknown')}</> : e.service.name}
                     </span>
                     {e.note && (
-                      <Tooltip title={e.note.note}>
-                        <Tag style={{ marginInlineEnd: 0, fontSize: 11 }} variant="filled" color={e.note.source === 'ai' ? 'purple' : 'cyan'}>
-                          {t(SOURCE_KEY[e.note.source])}
-                        </Tag>
+                      <Tooltip title={`${t(SOURCE_KEY[e.note.source])}: ${e.note.note}`}>
+                        <Tag aria-label={t(SOURCE_KEY[e.note.source])} style={{ marginInlineEnd: 0, fontSize: 11, paddingInline: 5 }} variant="filled" color={e.note.source === 'ai' ? 'purple' : 'cyan'}
+                          icon={e.note.source === 'ai' ? <RobotOutlined /> : <UserOutlined />} />
                       </Tooltip>
                     )}
                     <Tag style={{ marginInlineEnd: 0, fontSize: 11 }} variant="filled" color={e.service.risk === 'high' ? 'orange' : e.service.risk === 'medium' ? 'gold' : 'blue'}>

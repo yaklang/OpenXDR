@@ -81,7 +81,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 | POST | `/api/system-integrations/change-sources/{id}/sync` | 全局 admin | 立即单源同步并重关联近 30 天；同步器未就绪 503，缺密钥 503，其他失败 502 `sync_failed`；成功 `{added, source}`（`server/internal/api/changerecords.go:324`） |
 | GET | `/api/assets/{id}/change-records?limit=` | viewer（组作用域） | 单台资产最近关联记录，默认 20、上限 100，越界值回退默认（`server/internal/api/changerecords.go:394`） |
 
-管理路由由 `adminGuard` 限定全局 admin（非 admin 403，`server/internal/api/changerecords.go:362`）；保存、删除、手动同步分别审计 `change_source_saved`、`change_source_deleted`、`change_source_synced`（`server/internal/api/changerecords.go:273`、`server/internal/api/changerecords.go:315`、`server/internal/api/changerecords.go:342`）。控制台入口：系统集成页的 `ChangeSourcesCard`（`web/src/pages/IntegrationsPage.tsx:57`），资产详情「关联变更记录」标签页（`web/src/pages/AssetDetailPage.tsx:618`，组件 `web/src/components/AssetChangeRecords.tsx:8`，拉 30 条）。限制：仅 GitHub；不存 diff/文件内容；不校验提交签名（任何有仓库写权限者可伪造提交说明）；匹配宁漏勿串；删除来源会连同已入库记录与关联一起删除。
+管理路由由 `adminGuard` 限定全局 admin（非 admin 403，`server/internal/api/changerecords.go:362`）；保存、删除、手动同步分别审计 `change_source_saved`、`change_source_deleted`、`change_source_synced`（`server/internal/api/changerecords.go:273`、`server/internal/api/changerecords.go:315`、`server/internal/api/changerecords.go:342`）。控制台入口：系统集成页的 `ChangeSourcesCard`（`web/src/pages/IntegrationsPage.tsx:57`），资产详情「关联变更记录」标签页（`web/src/pages/AssetDetailPage.tsx:619`，组件 `web/src/components/AssetChangeRecords.tsx:8`，拉 30 条）。限制：仅 GitHub；不存 diff/文件内容；不校验提交签名（任何有仓库写权限者可伪造提交说明）；匹配宁漏勿串；删除来源会连同已入库记录与关联一起删除。
 
 ## 3. 资产生命周期（assetretire）
 
@@ -111,7 +111,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 
 - `POST /api/assets/{id}/uninstall`（`server/internal/api/assetuninstall.go:20`）：组 admin；`reason` 必填 ≤500 字符；已退役或无 agent 返回 409，存在 `pending/active` 处置也返回 409；经 `hub.Issue` 下发 `uninstall_agent`（下发人记为登录用户名），立即返回 202 `{commandId, status}`，审计 `agent_uninstall_requested`（`server/internal/api/assetuninstall.go:58`）。`hub.Issue` 要求 `RESPONSE_ENABLED=true`，否则失败（`server/internal/response/hub.go:186`）。
 - agent 侧 `uninstall`（`agent/src/respond/uninstall.rs:49`）先查本机残留处置（主机隔离/隔离表副本、网络封锁、执行拦截、隔离文件，`agent/src/respond/uninstall.rs:18`），有残留回执失败；否则安排卸载脚本几秒后停止并删除自身，先回执成功。
-- 回执成功时 `hub` 调用 `Uninstalled`（`server/internal/response/hub.go:593`，回调接在 `server/main.go:225`）→ `assetretire.Uninstalled`（`server/internal/assetretire/uninstall.go:15`）以 `cmd.IssuedBy` 为操作人、原因「已卸载 agent（指令 …）」调用 `Retire`，再记系统审计 `asset_retired`（`server/internal/assetretire/uninstall.go:28`）。先下线再停自身，最后上报的停止动作不会变成篡改告警；失败只记日志，管理员仍可手动下线。旧版 agent 收到该指令回执失败，需先升级（`CHANGELOG.md:158`）。
+- 回执成功时 `hub` 调用 `Uninstalled`（`server/internal/response/hub.go:593`，回调接在 `server/main.go:225`）→ `assetretire.Uninstalled`（`server/internal/assetretire/uninstall.go:15`）以 `cmd.IssuedBy` 为操作人、原因「已卸载 agent（指令 …）」调用 `Retire`，再记系统审计 `asset_retired`（`server/internal/assetretire/uninstall.go:28`）。先下线再停自身，最后上报的停止动作不会变成篡改告警；失败只记日志，管理员仍可手动下线。旧版 agent 收到该指令回执失败，需先升级（`CHANGELOG.md:163`）。
 
 ### 3.4 退役资产未结项兜底（`assetretire.Closer`）
 
@@ -135,7 +135,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 | POST | `/api/assets/{id}/unpark` | 资产所在组 admin | 未保留 409 | `asset_unparked`（`server/internal/api/assetretire.go:77`） |
 | POST | `/api/assets/{id}/uninstall` | 资产所在组 admin | 见 3.3 | `agent_uninstall_requested`；回执后 `asset_retired` |
 
-路由注册在 `server/internal/api/api.go:185`；权限走 `assetInScope(..., "admin")`（`server/internal/api/scope.go:116`）。控制台：资产列表状态筛选含 `parked`/`retired`（`web/src/pages/AssetsPage.tsx:244`），`hostState` 判定顺序 `retired` 优先于 `parked`（`web/src/components/format.tsx:141`）；资产详情顶部有退役/保留横幅与对应按钮（`web/src/pages/AssetDetailPage.tsx:393`）。
+路由注册在 `server/internal/api/api.go:185`；权限走 `assetInScope(..., "admin")`（`server/internal/api/scope.go:116`）。控制台：资产列表状态筛选含 `parked`/`retired`（`web/src/pages/AssetsPage.tsx:244`），`hostState` 判定顺序 `retired` 优先于 `parked`（`web/src/components/format.tsx:141`）；资产详情顶部有退役/保留横幅与对应按钮（`web/src/pages/AssetDetailPage.tsx:397`）。
 
 ## 4. 主机资源指标（hostres）
 
@@ -160,11 +160,11 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 |---|---|---|
 | `GET /api/assets` | `server/internal/api/api.go:563`、`server/internal/api/api.go:592` | 每行带 `resources`（`hostres.View`，含 `stale`），没开或没上报过为 `null` |
 | `GET /api/integration/v1/assets`、`/assets/{id}` | `server/internal/integration/read.go:122`、`server/internal/integration/service.go:172` | 资产 DTO 带 `resources`，供北塔等运维大屏按 JSON 拉取；见 [外部系统集成](../07-platform/integrations.md) |
-| 资产详情资源卡片 | `web/src/pages/AssetDetailPage.tsx:474`、`web/src/components/HostResources.tsx:27` | CPU/负载/内存/交换区/开机时长/磁盘用量；过期整体标灰并显示 `stale` 标签，用量 ≥90% 标红 |
+| 资产详情资源卡片 | `web/src/pages/AssetDetailPage.tsx:478`、`web/src/components/HostResources.tsx:27` | CPU/负载/内存/交换区/开机时长/磁盘用量；过期整体标灰并显示 `stale` 标签，用量 ≥90% 标红 |
 
 ### 4.4 版本顺序与边界
 
-- **先升 server 再开开关**：旧 server 的 `decodeHealth` 用 `DisallowUnknownFields`（`server/internal/grpcsvc/health.go:106`），带 `resources` 的整条健康上报都会被拒，采集状态停在旧快照；多节点部署须全部节点升级后再开启 `collectResources`。agent 侧需使用支持该采集的版本（v0.7.0 新增，`CHANGELOG.md:94`）。
+- **先升 server 再开开关**：旧 server 的 `decodeHealth` 用 `DisallowUnknownFields`（`server/internal/grpcsvc/health.go:106`），带 `resources` 的整条健康上报都会被拒，采集状态停在旧快照；多节点部署须全部节点升级后再开启 `collectResources`。agent 侧需使用支持该采集的版本（v0.7.0 新增，`CHANGELOG.md:99`）。
 - 边界：只存最新样本、无历史与趋势；不做 SNMP/IPMI；容器内 agent 如实报容器视角；阈值告警与告警联动由接入方负责；停机保留与已退役主机不再更新；关闭开关会清空旧样本。
 
 ## 5. 资产元数据、分类与分组（概览）

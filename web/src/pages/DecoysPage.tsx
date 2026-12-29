@@ -7,7 +7,7 @@ import { useSession } from '../app/session'
 import { Ago } from '../components/Ago'
 import { HostLink } from '../components/HostLink'
 import { LoadError } from '../components/LoadError'
-import { Page, TableCard } from '../components/Page'
+import { Page, ROOMY_ONLY, TableCard, useRoomyTable } from '../components/Page'
 import { DeceptionEngine, DeceptionReleases, DeceptionStatus } from '../components/DeceptionEngine'
 import { errText } from '../components/format'
 import { useI18n, type MsgKey } from '../i18n'
@@ -36,6 +36,7 @@ export function DecoysPage() {
 
 function GroupDecoys({ groupId }: { groupId: string }) {
   const { t } = useI18n()
+  const roomy = useRoomyTable()
   const { message } = App.useApp()
   const { group, isAdmin, canWrite } = useSession()
   const canReview = isAdmin || (canWrite && (group?.role === 'admin' || group?.role === 'analyst'))
@@ -89,17 +90,17 @@ function GroupDecoys({ groupId }: { groupId: string }) {
         <Table<DecoyDeployment>
           rowKey="id" loading={rows.isPending} dataSource={rows.data?.items ?? []} pagination={false} scroll={{ x: 850 }}
           columns={[
-            { title: t('thHostname'), dataIndex: 'asset_id', render: id => <HostLink id={id} /> },
-            { title: t('decoysKind'), dataIndex: 'kind' },
-            { title: t('decoysResource'), dataIndex: 'resource', render: (v, row) => v || row.port },
-            { title: t('decoysProfile'), dataIndex: 'profile', render: id => t(id === 'decoy' ? 'decoysIdentify' : id === 'pause' ? 'decoysPause' : 'decoysPadding') },
-            { title: t('decoysTemplate'), dataIndex: 'template' },
+            { title: t('thHostname'), dataIndex: 'asset_id', render: (id, row) => <><HostLink id={id} />{!roomy && <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}>{[row.kind, row.resource || row.port].filter(Boolean).join(' · ')}</Typography.Text>}</> },
+            { responsive: ROOMY_ONLY, title: t('decoysKind'), dataIndex: 'kind' },
+            { responsive: ROOMY_ONLY, title: t('decoysResource'), dataIndex: 'resource', render: (v, row) => v || row.port },
+            { title: t('decoysProfile'), dataIndex: 'profile', render: (id, row) => <>{t(id === 'decoy' ? 'decoysIdentify' : id === 'pause' ? 'decoysPause' : 'decoysPadding')}{!roomy && <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}>{row.template}</Typography.Text>}</> },
+            { responsive: ROOMY_ONLY, title: t('decoysTemplate'), dataIndex: 'template' },
             { title: t('deceptionEngine'), render: (_, row) => <Tag>{t(row.active_revision_id ? 'deceptionManaged' : 'deceptionLegacy')}</Tag> },
             { title: t('decoysStatus'), dataIndex: 'status', render: status => <Tag color={status === 'registered' ? 'blue' : 'default'}>{t(status === 'registered' ? 'decoysRegistered' : 'decoysRevoked')}</Tag> },
             { title: t('decoysRuntime'), render: (_, row) => <Space orientation="vertical" size={0}><Tag>{t(({ unreported: 'decoysUnreported', starting: 'decoysStarting', running: 'decoysRunning', stopped: 'decoysStopped', failed: 'decoysFailed', stale: 'decoysStale', stopping: 'decoysStopping' } as const)[row.runtime_status ?? 'unreported'])}</Tag>{row.runtime_seen_at && <Ago iso={row.runtime_seen_at} />}{row.active_revision_id && <><Typography.Text type="secondary">{t('deceptionPending')}: {row.runtime_pending ?? t('deceptionNotReported')}</Typography.Text>{row.runtime_error && <Typography.Text type="danger">{t(runtimeErrors[row.runtime_error] ?? 'deceptionLoadFailed')}</Typography.Text>}<Typography.Text type="secondary">{t('deceptionEntranceUnverified')}</Typography.Text></>}</Space> },
             { title: t('decoysInstallState'), render: (_, row) => <Tag>{t(({ idle: 'decoysInstallIdle', installing: 'decoysInstalling', installed: 'decoysInstalled', unconfirmed: 'decoysInstallUnconfirmed' } as const)[row.install_state ?? 'idle'])}</Tag> },
-            { title: t('decoysCreated'), dataIndex: 'created_at', render: at => <Ago iso={at} /> },
-            { title: t('decoysOperator'), dataIndex: 'created_by' },
+            { title: t('decoysCreated'), dataIndex: 'created_at', render: (at, row) => <><Ago iso={at} />{!roomy && <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}>{row.created_by}</Typography.Text>}</> },
+            { responsive: ROOMY_ONLY, title: t('decoysOperator'), dataIndex: 'created_by' },
             { title: t('actions'), render: (_, row) => <Space wrap>
               <Button size="small" onClick={() => setObserving(row.id)}>{t('decoysEvents')}</Button>
               {canManage && row.status === 'registered' && <>

@@ -33,7 +33,7 @@ export function AIAccuracy() {
 
   const columns = (keyTitle: string, label: (r: AccuracyRow) => React.ReactNode) => [
     { title: keyTitle, key: 'key', ellipsis: true, render: (_: unknown, r: AccuracyRow) => label(r) },
-    { title: t('accReviewed'), dataIndex: 'reviewed', width: 90, align: 'right' as const },
+    { title: t('accReviewed'), dataIndex: 'reviewed', width: 116, align: 'right' as const },
     { title: t('accMissRate'), key: 'miss', width: 120, align: 'right' as const, render: (_: unknown, r: AccuracyRow) => <Rate n={r.missed} d={r.aiBenign} bad /> },
     { title: t('accFalseRate'), key: 'false', width: 120, align: 'right' as const, render: (_: unknown, r: AccuracyRow) => <Rate n={r.falseAlarm} d={r.aiAlarm} /> },
     { title: t('accAuthorized'), dataIndex: 'authorized', width: 96, align: 'right' as const },
@@ -90,8 +90,8 @@ export function AIAccuracy() {
               columns={columns(t('thRule'), r => r.title || <span className="mono">{r.key}</span>)} />
           </TableCard>
           <Row gutter={[20, 20]}>
-            <Col xs={24} xl={12}><TableCard title={t('accMissed')} style={{ height: '100%' }}>{cases(data.missed, t('accMissedEmpty'))}</TableCard></Col>
-            <Col xs={24} xl={12}><TableCard title={t('accFalseAlarms')} style={{ height: '100%' }}>{cases(data.falseAlarms, t('accFalseEmpty'))}</TableCard></Col>
+            <Col xs={24} xxl={12}><TableCard title={t('accMissed')} style={{ height: '100%' }}>{cases(data.missed, t('accMissedEmpty'))}</TableCard></Col>
+            <Col xs={24} xxl={12}><TableCard title={t('accFalseAlarms')} style={{ height: '100%' }}>{cases(data.falseAlarms, t('accFalseEmpty'))}</TableCard></Col>
           </Row>
         </>
       )}

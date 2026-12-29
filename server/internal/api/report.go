@@ -89,7 +89,7 @@ func renderReport(d reportData) string {
 	fmt.Fprintf(&b, "| 事件 ID | `%s` |\n", d.ID)
 	fmt.Fprintf(&b, "| 发生时间 | %s |\n", d.CreatedAt.Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(&b, "| 当前状态 | %s |\n", nameOr(statusName, d.Status))
-	fmt.Fprintf(&b, "| 最高级别 | %s |\n", nameOr(severityName, maxSeverity(d.Alerts)))
+	fmt.Fprintf(&b, "| 最高等级 | %s |\n", nameOr(severityName, maxSeverity(d.Alerts)))
 	fmt.Fprintf(&b, "| 告警条数 | %d |\n", len(d.Alerts))
 	if len(d.Hosts) > 0 {
 		fmt.Fprintf(&b, "| 涉及主机 | %s |\n", strings.Join(d.Hosts, ", "))
@@ -133,7 +133,7 @@ func renderReport(d reportData) string {
 	if len(d.Alerts) == 0 {
 		b.WriteString("无告警明细。\n\n")
 	} else {
-		b.WriteString("| 时间 | 级别 | 规则 | 次数 | 证据 |\n|---|---|---|---|---|\n")
+		b.WriteString("| 时间 | 等级 | 规则 | 次数 | 证据 |\n|---|---|---|---|---|\n")
 		for _, a := range d.Alerts {
 			span := a.Ts.Format("01-02 15:04:05")
 			if a.LastTs != nil && a.LastTs.After(a.Ts) {

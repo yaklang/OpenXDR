@@ -45,10 +45,10 @@ export function IdentityObservations({ asset }: { asset: Asset }) {
     {query.isError ? <LoadError error={query.error} onRetry={() => query.refetch()} /> : <>
       {query.data?.truncated && <Alert type="info" showIcon title={t('identityTruncated', { n: items.length })} />}
       <Table<IdentityObservation> size="small" rowKey="eventId" loading={query.isPending} dataSource={items}
-        scroll={{ x: 620 }} pagination={{ current: currentPage, onChange: setPage, pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
+        scroll={{ x: 600 }} pagination={{ current: currentPage, onChange: setPage, pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('identityEmpty')} /> }}
         columns={[
-          { title: t('thTime'), dataIndex: 'ts', width: 170, render: fmtTime },
+          { title: t('thTime'), dataIndex: 'ts', width: 110, render: fmtTime },
           { title: t('thUser'), dataIndex: 'name', render: (v: string | null) => <span style={{ overflowWrap: 'anywhere' }}>{v || '—'}</span> },
           { title: t('thResult'), dataIndex: 'success', width: 120, render: (value: boolean | null) => <Tag color={value === true ? 'blue' : value === false ? 'warning' : undefined}>{t(value === true ? 'identitySucceeded' : value === false ? 'identityFailed' : 'identityResultUnknown')}</Tag> },
           { title: t('identityState'), dataIndex: 'state', width: 140, render: (value: string) => <Tag color={value === 'invalid' ? 'warning' : undefined}>{t(states[value] ?? 'identityUnknown')}</Tag> },

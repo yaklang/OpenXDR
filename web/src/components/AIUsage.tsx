@@ -158,7 +158,7 @@ export function AIUsageOverview() {
                 <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: '16px 0 0' }}>{t('usageFeatureHint')}</Typography.Paragraph>
               </Card>
             </Col>
-            <Col xs={24} xl={12}>
+            <Col xs={24} xxl={12}>
               <TableCard title={t('usageByModel')} style={{ height: '100%' }}>
                 <Table size="small" scroll={{ x: 680 }} rowKey="model" pagination={false} dataSource={models}
                   locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
@@ -169,11 +169,11 @@ export function AIUsageOverview() {
                     { title: t('usageOutput'), dataIndex: 'output', width: 76, align: 'right', render: (v: number) => compact(v) },
                     { title: t('usageCacheRead'), dataIndex: 'cacheRead', width: 108, align: 'right', render: (v: number, row: Sum) => (v ? `${compact(v)} (${hitRate(row)}%)` : '-') },
                     { title: t('usageCacheWrite'), dataIndex: 'cacheWrite', width: 82, align: 'right', render: (v: number) => (v ? compact(v) : '-') },
-                    { title: t('usageReasoning'), dataIndex: 'reasoning', width: 76, align: 'right', render: (v: number) => (v ? compact(v) : '-') },
+                    { title: t('usageReasoning'), dataIndex: 'reasoning', width: 92, align: 'right', render: (v: number) => (v ? compact(v) : '-') },
                   ]} />
               </TableCard>
             </Col>
-            <Col xs={24} xl={12}>
+            <Col xs={24} xxl={12}>
               <TableCard title={t('usageTopSessions')} style={{ height: '100%' }}>
                 <Table<AIUsageTop> size="small" scroll={{ x: 520 }} rowKey="id" pagination={false} dataSource={query.data.top}
                   locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}

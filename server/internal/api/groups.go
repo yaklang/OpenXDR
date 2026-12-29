@@ -42,7 +42,7 @@ type groupRow struct {
 }
 
 // errExecutorBound 封锁按主机所在的组查看和解除：主机换了组，原来的组就管不到自己 WAF 和网关上的封锁了
-var errExecutorBound = errors.New("还绑着外部执行器或网关封锁点，请先在「系统集成」里删除再操作")
+var errExecutorBound = errors.New("还绑着外部执行器或网关封锁点，请先在「产品对接」里删除再操作")
 
 // blockPointFree 主机或组没有绑着执行器和网关封锁点；调用前先锁住主机或集成行，保存这两种配置与此互斥
 func blockPointFree(ctx context.Context, tx *ent.Tx, waf predicate.Executor, gateway predicate.Gateway) error {

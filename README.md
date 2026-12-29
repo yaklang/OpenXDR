@@ -45,7 +45,7 @@
 
 <sub>截图来自虚构的演示环境，主机、地址与域名均为示例。</sub>
 
-<p align="center"><img src="documentation/images/screenshots/overview-zh.png" alt="态势总览" width="100%"></p>
+<p align="center"><img src="documentation/images/screenshots/overview-zh.png" alt="总览" width="100%"></p>
 
 <table>
 <tr>

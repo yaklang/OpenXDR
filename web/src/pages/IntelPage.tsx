@@ -7,6 +7,7 @@ import { useMemo, useRef, useState } from 'react'
 import { addCustomIntelFeed, addIntelAllow, deleteCustomIntelFeed, deleteIntel, deleteIntelAllow, fetchIntel, fetchIntelAllowlist, fetchIntelFeeds, fetchIntelSources, importIntel, revokeIntelSource, saveIntelFeeds, syncIntelFeeds, type CustomFeedInput, type IntelAllowRow, type IntelFeeds, type IntelRow } from '../api'
 import { useSession } from '../app/session'
 import { LoadError } from '../components/LoadError'
+import { Clamp } from '../components/Clamp'
 import { Page, STICKY_HEADER, TableCard } from '../components/Page'
 import { SeverityTag, fmtTime, errText } from '../components/format'
 import { useI18n, type MsgKey } from '../i18n'
@@ -109,10 +110,10 @@ function FeedsCard() {
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('intelFeedNoHits')} /> }}
         columns={[
           { title: t('thKind'), dataIndex: 'kind', width: 95, sorter: (a, b) => a.kind.localeCompare(b.kind), render: v => <Tag>{kindLabel(v, t)}</Tag> },
-          { title: t('thValue'), dataIndex: 'value', sorter: (a, b) => a.value.localeCompare(b.value), render: (v, r) => <Typography.Text className="mono" copyable title={r.note ?? ''}>{v}</Typography.Text> },
+          { title: t('thValue'), dataIndex: 'value', sorter: (a, b) => a.value.localeCompare(b.value), render: (v, r) => <Typography.Text className="mono" copyable title={r.note ?? ''} style={{ overflowWrap: 'anywhere' }}>{v}</Typography.Text> },
           { title: t('thSource'), dataIndex: 'source', width: 160, sorter: (a, b) => (a.source ?? '').localeCompare(b.source ?? '') },
           { title: t('thHits'), dataIndex: 'matchedCount', width: 95, align: 'right', sorter: (a, b) => a.matchedCount - b.matchedCount },
-          { title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 170, sorter: (a, b) => (a.lastMatchedAt ?? '').localeCompare(b.lastMatchedAt ?? ''), render: fmtTime },
+          { title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 110, sorter: (a, b) => (a.lastMatchedAt ?? '').localeCompare(b.lastMatchedAt ?? ''), render: fmtTime },
         ]}
       />
       </>}
@@ -202,11 +203,11 @@ function AllowlistCard() {
         columns={[
           { title: t('thKind'), dataIndex: 'kind', width: 95, render: v => <Tag>{kindLabel(v, t)}</Tag> },
           { title: t('thValue'), dataIndex: 'value', render: v => <Typography.Text className="mono" copyable>{v}</Typography.Text> },
-          { title: t('reason'), dataIndex: 'reason', ellipsis: { showTitle: true } },
+          { title: t('reason'), dataIndex: 'reason', render: v => <Clamp text={v} /> },
           { title: t('thCreatedBy'), dataIndex: 'createdBy', width: 110 },
           { title: t('thHits'), dataIndex: 'matchedCount', width: 80, align: 'right' },
-          { title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 170, render: fmtTime },
-          { title: t('thExpires'), dataIndex: 'expiresAt', width: 170, render: v => (v ? fmtTime(v) : t('longTerm')) },
+          { title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 110, render: fmtTime },
+          { title: t('thExpires'), dataIndex: 'expiresAt', width: 110, render: v => (v ? fmtTime(v) : t('longTerm')) },
           ...(isAdmin
             ? [{
                 title: t('actions'), width: 90,
@@ -329,7 +330,7 @@ export function IntelPage() {
       >
         {isError ? <LoadError error={error} onRetry={() => refetch()} /> : <Table<IntelRow>
           sticky={STICKY_HEADER}
-          scroll={{ x: 1100 }}
+          scroll={{ x: 960 }}
           rowKey="id"
           loading={isPending}
           dataSource={rows}
@@ -337,12 +338,12 @@ export function IntelPage() {
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(hasFilters ? 'noMatch' : 'noIntel')} /> }}
           columns={[
             { title: t('thKind'), dataIndex: 'kind', width: 95, sorter: (a, b) => a.kind.localeCompare(b.kind), render: v => <Tag>{kindLabel(v, t)}</Tag> },
-            { title: t('thValue'), dataIndex: 'value', sorter: (a, b) => a.value.localeCompare(b.value), render: (v, r) => <Typography.Text className="mono" copyable title={r.note ?? ''}>{v}</Typography.Text> },
-            { title: t('thSource'), dataIndex: 'source', width: 140, sorter: (a, b) => (a.source ?? '').localeCompare(b.source ?? '') },
+            { title: t('thValue'), dataIndex: 'value', sorter: (a, b) => a.value.localeCompare(b.value), render: (v, r) => <Typography.Text className="mono" copyable title={r.note ?? ''} style={{ overflowWrap: 'anywhere' }}>{v}</Typography.Text> },
+            { title: t('thSource'), dataIndex: 'source', width: 120, sorter: (a, b) => (a.source ?? '').localeCompare(b.source ?? '') },
             { title: t('thSeverity'), dataIndex: 'severity', width: 95, sorter: (a, b) => a.severity - b.severity, render: v => <SeverityTag value={v} /> },
             { title: t('thHits'), dataIndex: 'matchedCount', width: 95, align: 'right', sorter: (a, b) => a.matchedCount - b.matchedCount },
-            { title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 170, sorter: (a, b) => (a.lastMatchedAt ?? '').localeCompare(b.lastMatchedAt ?? ''), render: fmtTime },
-            { title: t('thExpires'), dataIndex: 'expiresAt', width: 170, sorter: (a, b) => (a.expiresAt ?? '9999').localeCompare(b.expiresAt ?? '9999'), render: v => (v ? fmtTime(v) : t('longTerm')) },
+            { title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 110, sorter: (a, b) => (a.lastMatchedAt ?? '').localeCompare(b.lastMatchedAt ?? ''), render: fmtTime },
+            { title: t('thExpires'), dataIndex: 'expiresAt', width: 110, sorter: (a, b) => (a.expiresAt ?? '9999').localeCompare(b.expiresAt ?? '9999'), render: v => (v ? fmtTime(v) : t('longTerm')) },
             ...(isAdmin
               ? [{
                   title: t('actions'), width: 90,

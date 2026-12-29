@@ -45,7 +45,7 @@ export function HostResourcesCard({ res }: { res: HostResources }) {
 
   return (
     <Col span={24}>
-      <Card size="small" title={t('resTitle')} style={stale ? { opacity: 0.65 } : undefined}
+      <Card size="small" title={t('resTitle')}
         extra={
           <Flex gap={6} align="center">
             {stale && <Tooltip title={t('resStaleHint')}><Tag style={{ margin: 0 }}>{t('resStale')}</Tag></Tooltip>}

@@ -88,7 +88,7 @@ export function ChangeSourcesCard() {
           loading={query.isPending}
           dataSource={items}
           pagination={false}
-          scroll={{ x: 860 }}
+          scroll={{ x: 940 }}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('changeSourceEmpty')} /> }}
           columns={[
             {
@@ -102,14 +102,14 @@ export function ChangeSourcesCard() {
             },
             {
               title: t('changeSourceBranch'),
-              width: 130,
+              width: 96,
               render: (_, row) => row.branch
                 ? <Tag className="mono">{row.branch}</Tag>
                 : <Typography.Text type="secondary">{t('changeSourceBranchDefault')}</Typography.Text>,
             },
             {
               title: t('changeSourceToken'),
-              width: 150,
+              width: 140,
               render: (_, row) => row.hasToken
                 ? <Tag color="blue">{t('changeSourceTokenConfigured', { hint: row.tokenHint || '' })}</Tag>
                 : <Typography.Text type="secondary">{t('changeSourceTokenNone')}</Typography.Text>,
@@ -122,11 +122,11 @@ export function ChangeSourcesCard() {
             {
               title: t('changeSourceRecords'),
               dataIndex: 'recordCount',
-              width: 110,
+              width: 84,
             },
             {
               title: t('changeSourceLastSync'),
-              width: 220,
+              width: 180,
               render: (_, row) => (
                 <Space orientation="vertical" size={2}>
                   <span>{row.lastSyncedAt ? fmtTime(row.lastSyncedAt) : t('changeSourceNeverSynced')}</span>

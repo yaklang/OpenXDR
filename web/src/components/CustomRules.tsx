@@ -259,7 +259,7 @@ export function CustomRules() {
             preserveSelectedRowKeys: true,
           } : undefined}
           pagination={{ defaultPageSize: 30, showSizeChanger: true, hideOnSinglePage: true }}
-          scroll={{ x: 1020 }}
+          scroll={{ x: 960 }}
           locale={{ emptyText: <EmptyHint title={t('customRuleEmpty')} hint={t('customRuleEmptyHint')} /> }}
           columns={[
             {
@@ -281,7 +281,7 @@ export function CustomRules() {
               sorter: (a, b) => Number(a.enabled) - Number(b.enabled),
               render: (v: boolean, r) => <Switch size="small" checked={v} disabled={!isAdmin} onChange={on => void toggle(r, on)} />,
             },
-            { title: t('customRuleUpdated'), dataIndex: 'updatedAt', width: 220, sorter: (a, b) => a.updatedAt.localeCompare(b.updatedAt), render: (v, r) => `${fmtTime(v)} · ${r.updatedBy}` },
+            { title: t('customRuleUpdated'), dataIndex: 'updatedAt', width: 170, sorter: (a, b) => a.updatedAt.localeCompare(b.updatedAt), render: (v, r) => `${fmtTime(v)} · ${r.updatedBy}` },
             {
               title: '', width: 140, align: 'right',
               render: (_, r) => (

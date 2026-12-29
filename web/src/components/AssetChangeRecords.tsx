@@ -24,7 +24,7 @@ export function AssetChangeRecords({ assetId }: { assetId: string }) {
         rowKey="id"
         loading={query.isPending}
         dataSource={query.data ?? []}
-        scroll={{ x: 820 }}
+        scroll={{ x: 600 }}
         pagination={{ pageSize: 15, hideOnSinglePage: true }}
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('assetChangesEmpty')} /> }}
         expandable={{
@@ -53,12 +53,12 @@ export function AssetChangeRecords({ assetId }: { assetId: string }) {
           {
             title: t('changeCommittedAt'),
             dataIndex: 'committedAt',
-            width: 170,
+            width: 110,
             render: fmtTime,
           },
           {
             title: t('changeRepoAndSha'),
-            width: 240,
+            width: 130,
             render: (_, r) => (
               <Space size={6} wrap>
                 <Typography.Text className="mono" style={{ fontSize: 12.5 }}>{r.repo}</Typography.Text>
@@ -73,17 +73,17 @@ export function AssetChangeRecords({ assetId }: { assetId: string }) {
           {
             title: t('changeAuthor'),
             dataIndex: 'author',
-            width: 140,
+            width: 88,
             render: v => v || '—',
           },
           {
             title: t('changeFilesCount'),
             dataIndex: 'fileCount',
-            width: 100,
+            width: 64,
           },
           {
             title: t('changeClues'),
-            width: 190,
+            width: 110,
             render: (_, r) => (
               <Space size={[4, 4]} wrap>
                 {r.clues.map(c => <Tag key={c} variant="filled" className="mono">{c}</Tag>)}

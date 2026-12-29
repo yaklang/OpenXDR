@@ -14,15 +14,15 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
+  height: 28px;
   max-width: 340px;
-  padding: 0 13px 0 7px;
+  padding: 0 12px 0 4px;
   border-radius: 999px;
   border: 1px solid var(--ant-color-border-secondary);
   background: var(--ant-color-bg-container);
   color: var(--ant-color-text);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
@@ -55,8 +55,8 @@
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   flex: none;
 }
 
@@ -193,7 +193,7 @@
 }
 
 :global(html[data-theme="dark"]) .popover {
-  background: #1c1d21;
+  background: #1c202a;
   border-color: rgba(255, 255, 255, 0.14);
   box-shadow:
     0 24px 64px rgba(0, 0, 0, 0.56),

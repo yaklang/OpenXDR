@@ -34,7 +34,7 @@ export function zoneName(z: ZoneRef, t: (k: MsgKey) => string) {
 
 export function ZoneTag({ zone, detail }: { zone: ZoneRef; detail?: boolean }) {
   const { t } = useI18n()
-  const color = useZoneColor()(zone.kind)
+  const color = { external: 'red', dmz: 'orange', cloud: 'blue', internal: 'green' }[zone.kind]
   return (
     <Tooltip title={`${t(ZONE_KEY[zone.kind])} · ${t(SOURCE_KEY[zone.source])}`}>
       <Tag color={color} variant="outlined">{zoneName(zone, t)}{detail && zone.name && ` · ${t(ZONE_KEY[zone.kind])}`}</Tag>

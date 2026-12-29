@@ -273,7 +273,7 @@ export function AssetsPage() {
       >
         {isError ? <LoadError error={error} onRetry={() => refetch()} /> : <Table<Asset>
           sticky={STICKY_HEADER}
-          scroll={wideTable ? { x: Math.max(1100, visibleCols.length * 165) } : undefined}
+          scroll={wideTable ? { x: Math.max(980, visibleCols.length * 140) } : undefined}
           locale={{ emptyText: <EmptyHint title={t(hasFilters ? 'noMatch' : 'noAssets')} hint={hasFilters ? undefined : t('noAssetsHint')} /> }}
           rowKey="id"
           rowClassName="row-link"
@@ -293,13 +293,13 @@ export function AssetsPage() {
             { key: 'hostname', title: t('thHostname'), dataIndex: 'hostname', sorter: (a: Asset, b: Asset) => a.hostname.localeCompare(b.hostname), render: (v: string, a: Asset) => <Link to={`/assets/${a.id}`}>{v}</Link> },
             {
               key: 'os',
-              responsive: WIDE_ONLY, title: 'OS', dataIndex: 'os', width: 150,
+              responsive: WIDE_ONLY, title: 'OS', dataIndex: 'os', width: 145,
               sorter: (a: Asset, b: Asset) => (a.osDisplay ?? a.os ?? '').localeCompare(b.osDisplay ?? b.os ?? ''),
               render: (_: unknown, a: Asset) => a.osDisplay ?? a.os ?? '-',
             },
             {
               key: 'ip',
-              responsive: WIDE_ONLY, title: t('thIP'), dataIndex: 'ipAddrs', width: 190,
+              responsive: WIDE_ONLY, title: t('thIP'), dataIndex: 'ipAddrs', width: 165,
               sorter: (a: Asset, b: Asset) => (a.ipAddrs?.[0] ?? '').localeCompare(b.ipAddrs?.[0] ?? ''),
               // 只列首个地址，其余（多是容器网桥）收进 +N，免得一台 docker 主机撑出十几行高
               render: (v: string[] | undefined) => v?.length ? (
@@ -311,21 +311,21 @@ export function AssetsPage() {
             },
             {
               key: 'group',
-              responsive: WIDE_ONLY, title: t('group'), dataIndex: 'groupId', width: 200,
+              responsive: WIDE_ONLY, title: t('group'), dataIndex: 'groupId', width: 164,
               sorter: (a: Asset, b: Asset) => (groups.find(g => g.id === a.groupId)?.name ?? '').localeCompare(groups.find(g => g.id === b.groupId)?.name ?? ''),
               render: (v: string | null, a: Asset) => isAdmin
-                ? <Select size="small" style={{ width: 170 }} value={v ?? UNGROUPED} options={groupOptions} onChange={g => move(a, g)} />
+                ? <Select size="small" style={{ width: 140 }} value={v ?? UNGROUPED} options={groupOptions} onChange={g => move(a, g)} />
                 : groups.find(g => g.id === v)?.name ?? <Tag>{t('ungrouped')}</Tag>,
             },
             {
               key: 'source',
-              responsive: WIDE_ONLY, title: t('thSource'), dataIndex: 'agentId', width: 140,
+              responsive: WIDE_ONLY, title: t('thSource'), dataIndex: 'agentId', width: 100,
               sorter: (a: Asset, b: Asset) => assetSource(a).localeCompare(assetSource(b)),
               render: (v: string | null, a: Asset) => v || a.sensorSeen ? <Space size={4}>{v && <Tag>agent</Tag>}{a.sensorSeen && <Tag>sensor</Tag>}</Space> : <Tag>{t(imported(a) ? 'hostImportedSource' : 'sourceLog')}</Tag>,
             },
             {
               key: 'lastSeen',
-              title: t('thLastSeen'), dataIndex: 'lastSeen', width: wideTable ? 180 : 120,
+              title: t('thLastSeen'), dataIndex: 'lastSeen', width: 110,
               render: (_: unknown, a: Asset) => imported(a) ? '—' : <Ago iso={hostSeen(a)} />,
               sorter: (a: Asset, b: Asset) => hostSeen(a).localeCompare(hostSeen(b)),
             },

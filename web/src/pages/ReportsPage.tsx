@@ -145,8 +145,8 @@ export function ReportsPage() {
                 </div>
               ),
             },
-            { title: t('reportLevel'), dataIndex: 'level', width: 95, sorter: (a, b) => (LEVEL[a.level]?.rank ?? 0) - (LEVEL[b.level]?.rank ?? 0), render: (v: AgentReport['level']) => <Tag color={LEVEL[v]?.color}>{t(LEVEL[v]?.key ?? 'reportLevelAttention')}</Tag> },
-            { responsive: WIDE_ONLY, title: t('thCreatedAt'), dataIndex: 'created_at', width: 190, sorter: (a, b) => a.created_at.localeCompare(b.created_at), render: fmtTime },
+            { title: t('reportLevel'), dataIndex: 'level', width: 128, sorter: (a, b) => (LEVEL[a.level]?.rank ?? 0) - (LEVEL[b.level]?.rank ?? 0), render: (v: AgentReport['level']) => <Tag color={LEVEL[v]?.color}>{t(LEVEL[v]?.key ?? 'reportLevelAttention')}</Tag> },
+            { responsive: WIDE_ONLY, title: t('thCreatedAt'), dataIndex: 'created_at', width: 170, sorter: (a, b) => a.created_at.localeCompare(b.created_at), render: fmtTime },
             { responsive: WIDE_ONLY, title: t('sourceSession'), dataIndex: 'session_id', width: 140, render: v => <SessionRecordLink sessionId={v} /> },
             {
               responsive: WIDE_ONLY, title: t('actions'), width: 200,

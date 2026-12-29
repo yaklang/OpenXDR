@@ -152,9 +152,9 @@ export function RulesPage() {
           { title: t('thSeverity'), dataIndex: 'severity', width: 95, render: v => <SeverityTag value={v} />, sorter: (a, b) => a.severity - b.severity },
           { title: t('thClass'), dataIndex: 'classUid', width: 115, sorter: (a, b) => a.classUid - b.classUid, render: v => (CLASS_KEY[v] ? t(CLASS_KEY[v]) : v || t('allClasses')) },
           { title: t('thPlatform'), dataIndex: 'product', width: 115, sorter: (a, b) => (a.product ?? '').localeCompare(b.product ?? ''), render: v => v || '-' },
-          { title: t('thDataSource'), width: 190, sorter: (a, b) => Number(a.ingested) - Number(b.ingested), render: (_, r) => (r.ingested ? <Tag>{r.kind ? t('temporalRuleSource') : sourceLabel(r, t)}</Tag> : <Tag color="warning">{t('noDataSource')}</Tag>) },
+          { title: t('thDataSource'), width: 170, sorter: (a, b) => Number(a.ingested) - Number(b.ingested), render: (_, r) => (r.ingested ? <Tag>{r.kind ? t('temporalRuleSource') : sourceLabel(r, t)}</Tag> : <Tag color="warning">{t('noDataSource')}</Tag>) },
           {
-            title: '', width: 92, align: 'right',
+            title: '', width: 112, align: 'right',
             render: (_, r) => r.kind ? (
               <Tooltip title={t('ruleBacktestTemporalUnsupported')}>
                 <Button size="small" type="text" disabled icon={<ExperimentOutlined />}>{t('ruleBacktestBtn')}</Button>

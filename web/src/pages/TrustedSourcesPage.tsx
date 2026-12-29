@@ -9,10 +9,10 @@ import {
   type TrustedCandidate, type TrustedSource,
 } from '../api'
 import { useSession } from '../app/session'
-import { EmptyHint } from '../components/Ago'
+import { Ago, EmptyHint } from '../components/Ago'
 import { LoadError } from '../components/LoadError'
 import { ModalForm } from '../components/ModalForm'
-import { FilterCard, Page, STICKY_HEADER, useWideTable } from '../components/Page'
+import { FilterCard, Page, ROOMY_ONLY, STICKY_HEADER, useRoomyTable, useWideTable } from '../components/Page'
 import { errText, fmtTime } from '../components/format'
 import { useI18n, type MsgKey } from '../i18n'
 
@@ -48,6 +48,7 @@ export function TrustedSourcesPage() {
   const groupId = group?.id ?? ''
   const manage = isAdmin || group?.role === 'admin'
   const wideTable = useWideTable()
+  const roomy = useRoomyTable()
   const [recentOpen, setRecentOpen] = useState(false)
   const [q, setQ] = useState('')
   const [originFilter, setOriginFilter] = useState('')
@@ -203,11 +204,11 @@ export function TrustedSourcesPage() {
           loading={sources.isPending && !!groupId}
           dataSource={rows}
           pagination={{ defaultPageSize: 20, showSizeChanger: true, hideOnSinglePage: true }}
-          scroll={{ x: 1400 }}
+          scroll={{ x: roomy ? 1280 : 980 }}
           locale={{ emptyText: <EmptyHint title={t(hasFilters ? 'noMatch' : 'tsEmpty')} hint={hasFilters ? undefined : t('tsEmptyHint')} /> }}
           columns={[
             {
-              title: t('tsName'), dataIndex: 'name', width: 220,
+              title: t('tsName'), dataIndex: 'name',
               sorter: (a, b) => a.name.localeCompare(b.name),
               render: (v: string, s) => (
                 <Space orientation="vertical" size={2}>
@@ -219,20 +220,23 @@ export function TrustedSourcesPage() {
                 </Space>
               ),
             },
-            { title: t('tsStatus'), key: 'state', width: 110, sorter: (a, b) => sourceState(a).localeCompare(sourceState(b)), render: (_, s) => status(s) },
-            { title: t('tsIdentity'), key: 'identity', width: 240, render: (_, s) => identity(s) },
-            { title: t('tsEvidence'), key: 'evidence', width: 260, render: (_, s) => evidence(s) },
+            { title: t('tsStatus'), key: 'state', width: 96, sorter: (a, b) => sourceState(a).localeCompare(sourceState(b)), render: (_, s) => status(s) },
+            { title: t('tsIdentity'), key: 'identity', width: 220, render: (_, s) => identity(s) },
+            { title: t('tsEvidence'), key: 'evidence', width: 210, render: (_, s) => evidence(s) },
             {
-              title: <Tooltip title={t('tsMatchedHint')}>{t('tsMatched')}</Tooltip>, dataIndex: 'matchedCount', width: 100, align: 'right',
+              title: <Tooltip title={t('tsMatchedHint')}>{t('tsMatched')}</Tooltip>, dataIndex: 'matchedCount', width: 122, align: 'right',
               sorter: (a, b) => a.matchedCount - b.matchedCount,
               // 放过的告警按指纹或来源在日志检索里翻
-              render: (v: number, s) => (v && (s.keyFingerprint || s.sourceCidr)
-                ? <Link to={`/events?${new URLSearchParams({ q: s.keyFingerprint ?? s.sourceCidr!.replace(/\/\d+$/, ''), hours: '168' })}`}>{v}</Link>
-                : v),
+              render: (v: number, s) => <>
+                {v && (s.keyFingerprint || s.sourceCidr)
+                  ? <Link to={`/events?${new URLSearchParams({ q: s.keyFingerprint ?? s.sourceCidr!.replace(/\/\d+$/, ''), hours: '168' })}`}>{v}</Link>
+                  : v}
+                {!roomy && s.lastMatchedAt && <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}><Ago iso={s.lastMatchedAt} /></Typography.Text>}
+              </>,
             },
-            { title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 150, sorter: (a, b) => (a.lastMatchedAt ?? '').localeCompare(b.lastMatchedAt ?? ''), render: fmtTime },
-            { title: t('thExpires'), dataIndex: 'expiresAt', width: 150, sorter: (a, b) => a.expiresAt.localeCompare(b.expiresAt), render: fmtTime },
-            ...(manage ? [{ title: t('actions'), key: 'act', width: 170, fixed: wideTable ? 'right' as const : undefined, render: (_: unknown, s: TrustedSource) => actions(s) }] : []),
+            { responsive: ROOMY_ONLY, title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 110, sorter: (a, b) => (a.lastMatchedAt ?? '').localeCompare(b.lastMatchedAt ?? ''), render: fmtTime },
+            { title: t('thExpires'), dataIndex: 'expiresAt', width: 110, sorter: (a, b) => a.expiresAt.localeCompare(b.expiresAt), render: fmtTime },
+            ...(manage ? [{ title: t('actions'), key: 'act', width: 120, fixed: wideTable ? 'right' as const : undefined, render: (_: unknown, s: TrustedSource) => actions(s) }] : []),
           ]}
         />}
       </FilterCard>
@@ -251,11 +255,11 @@ export function TrustedSourcesPage() {
               loading={candidates.isPending}
               dataSource={candidates.data ?? []}
               pagination={{ pageSize: 10, hideOnSinglePage: true }}
-              scroll={{ x: 1080 }}
+              scroll={{ x: 940 }}
               locale={{ emptyText: <EmptyHint title={t('tsNoCandidates')} hint={t('tsNoCandidatesHint')} /> }}
               columns={[
                 {
-                  title: t('tsIdentity'), key: 'id', width: 260,
+                  title: t('tsIdentity'), key: 'id',
                   sorter: (a, b) => a.user.localeCompare(b.user),
                   render: (_, c) => (
                     <Space orientation="vertical" size={0}>
@@ -266,17 +270,17 @@ export function TrustedSourcesPage() {
                     </Space>
                   ),
                 },
-                { title: t('tsLoginStats'), key: 'logins', width: 160, sorter: (a, b) => a.logins - b.logins, render: (_, c) => t('tsLoginStatsValue', { days: c.days, logins: c.logins, hosts: c.hosts }) },
+                { title: t('tsLoginStats'), key: 'logins', width: 150, sorter: (a, b) => a.logins - b.logins, render: (_, c) => t('tsLoginStatsValue', { days: c.days, logins: c.logins, hosts: c.hosts }) },
                 {
-                  title: t('tsVerdicts'), key: 'verdicts', width: 250,
+                  title: t('tsVerdicts'), key: 'verdicts', width: 200,
                   sorter: (a, b) => a.alerts - b.alerts,
                   render: (_, c) => (c.alerts
                     ? t('tsVerdictsValue', { alerts: c.alerts, parts: parts(c.humanBenign, c.aiBenign, c.pending) })
                     : <Typography.Text type="secondary">{t('tsVerdictsNone')}</Typography.Text>),
                 },
-                { title: t('tsLastSeen'), dataIndex: 'lastSeen', width: 155, sorter: (a, b) => a.lastSeen.localeCompare(b.lastSeen), render: fmtTime },
+                { title: t('tsLastSeen'), dataIndex: 'lastSeen', width: 110, sorter: (a, b) => a.lastSeen.localeCompare(b.lastSeen), render: fmtTime },
                 {
-                  title: t('tsStatus'), key: 'reason', width: 260,
+                  title: t('tsStatus'), key: 'reason', width: 220,
                   render: (_, c) => (
                     <Space size={4} wrap>
                       <Typography.Text type={c.reason === 'covered' || c.reason === 'eligible' ? 'success' : undefined}>{t(`tsReason_${c.reason}` as MsgKey)}</Typography.Text>

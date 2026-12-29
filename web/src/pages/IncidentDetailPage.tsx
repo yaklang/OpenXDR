@@ -20,7 +20,7 @@ import { IncidentGraph } from '../components/IncidentGraph'
 import { ProcessTreeGraph } from '../components/ProcessTreeGraph'
 import { neighbors, type QueueItem } from '../components/incidentQueue'
 import { LoadError } from '../components/LoadError'
-import { Page, useWideTable } from '../components/Page'
+import { Page, ROOMY_ONLY, useRoomyTable, useWideTable } from '../components/Page'
 import { BlockAddressCard } from '../components/BlockAddressCard'
 import { ResponsePanel } from '../components/ResponsePanel'
 import { ResolveModal } from '../components/ResolveModal'
@@ -132,6 +132,7 @@ export function IncidentDetailPage() {
   const canTraffic = groupRole === 'admin' || groupRole === 'analyst'
   const queue = neighbors(id)
   const wide = useWideTable()
+  const roomy = useRoomyTable()
   const step = (to: string | undefined) => to && navigate(`/incidents/${to}`)
   useKeys({ j: () => step(queue.next), k: () => step(queue.prev) })
   useRemember(inc && { to: `/incidents/${inc.id}`, label: inc.title ?? inc.id, kind: 'incident' })
@@ -282,11 +283,11 @@ export function IncidentDetailPage() {
                   ) : t('noRawEvent')}
                 </> }}
                 columns={[
-                  { title: t('thFirst'), dataIndex: 'ts', render: fmtTime, width: 170 },
-                  { title: t('thLast'), dataIndex: 'lastTs', render: fmtTime, width: 170 },
-                  { title: t('thHostname'), dataIndex: 'hostname', width: 150, render: (v, a) => (a.assetId ? <Link to={`/assets/${a.assetId}`}>{v || a.assetId.slice(-8)}</Link> : v || '-') },
+                  { title: t('thFirst'), dataIndex: 'ts', width: 110, render: (v, a) => <>{fmtTime(v)}{!roomy && a.lastTs && a.lastTs !== a.ts && <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}>→ {fmtTime(a.lastTs)}</Typography.Text>}</> },
+                  { responsive: ROOMY_ONLY, title: t('thLast'), dataIndex: 'lastTs', render: fmtTime, width: 110 },
+                  { title: t('thHostname'), dataIndex: 'hostname', width: 120, render: (v, a) => (a.assetId ? <Link to={`/assets/${a.assetId}`}>{v || a.assetId.slice(-8)}</Link> : v || '-') },
                   { title: t('thRule'), dataIndex: 'ruleTitle', render: (_, a) => <Space size={4} wrap><Tooltip title={a.ruleAuthor && t('ruleBy', { author: a.ruleAuthor })}><span><RuleLink alert={a} /></span></Tooltip><IntegrationTag value={a.integration} /><AutomationTag value={a.automation} /><HealthcheckTag value={a.healthcheck} /></Space> },
-                  { title: t('thSeverity'), dataIndex: 'severity', render: v => <SeverityTag value={v} />, width: 90 },
+                  { title: t('thSeverity'), dataIndex: 'severity', render: v => <SeverityTag value={v} />, width: 76 },
                   { title: t('thCount'), dataIndex: 'count', align: 'right', width: 70 },
                   {
                     // 前后各 10 分钟的原始日志：判断告警之前发生了什么、之后有没有后续

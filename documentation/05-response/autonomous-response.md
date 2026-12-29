@@ -237,7 +237,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 **开关与配置**
 
 - `EXECUTOR_RESPONSE_ENABLED` 默认关，只能用环境变量开，还需要 `RESPONSE_ENABLED=true` 与指令签名私钥；写错值拒绝启动（`server/main.go:1010`）。集群要全部节点升级后再打开。关掉后不再提出、批准和派发封锁，已经生效的封锁仍可解除。
-- 全局管理员在「系统集成」里给一个只授权 `actions:execute`、绑定一个组的集成配置执行器：保护哪台主机、显示什么网站名、是否启用、是否由 AI 审批（默认否）（`executors` 表，`server/ent/schema/executor.go`）。每个集成、每个组至多一个。绑着执行器的主机不能换组或移出组，所在的组也不能删，先删执行器；集成去掉 `actions:execute` 或换授权组同样要先删。还有没结束的封锁时不能换主机或删除（`server/internal/containment/executor.go:1238`）。
+- 全局管理员在「产品对接」里给一个只授权 `actions:execute`、绑定一个组的集成配置执行器：保护哪台主机、显示什么网站名、是否启用、是否由 AI 审批（默认否）（`executors` 表，`server/ent/schema/executor.go`）。每个集成、每个组至多一个。绑着执行器的主机不能换组或移出组，所在的组也不能删，先删执行器；集成去掉 `actions:execute` 或换授权组同样要先删。还有没结束的封锁时不能换主机或删除（`server/internal/containment/executor.go:1238`）。
 - 执行器可以再指定「告警集成」：同一台 WAF 用来报告警的那个集成，须授权 `events:write` 且同组（`server/internal/containment/executor.go:1177`）。一台 WAF 后面常有多台主机、多个网站，有的回源地址对不上任何资产；指定之后，它报的攻击来源都在它上面提出封锁，不管告警归到哪台主机、有没有归属（`server/internal/containment/executor.go:263`）。来源是本组在册主机自己地址的除外（`server/internal/containment/executor.go:285`）。这些告警也不再让后面的主机去封来源或隔离整机：主机看到的来源是 WAF 自己（`server/internal/containment/executor.go:268`、`server/internal/containment/verdict.go:164`）；同一主机上平台自己采集的证据、同一集成交的 AV 结论照常处置。告警集成后来停用或被收回权限时绑定保留，控制台标出来。
 - 一分钟内来取过任务算在线（`server/internal/containment/executor.go:64`）。
 
@@ -291,7 +291,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 WAF 只护得住它后面的网站。别的网站和服务被打时，AI 可以在公网入口的网关主机上封锁来源地址。网关就是一台装了 agent、公网流量都要经过的主机，封锁走普通的 `block_network` 指令，不需要新的接入方式。实现在 `server/internal/containment/gateway.go`，与 WAF 共用一套审批流程（`server/internal/containment/blockreview.go`）。
 
-**配置**：全局管理员在「系统集成 → 网关封锁点」选网关主机、写名称、选流量探针报告警用的集成，再决定是否启用、是否由 AI 审批（默认否）（`gateways` 表，`server/ent/schema/gateway.go`）。探针集成须授权 `events:write` 且与网关同组，不能是 WAF 执行器的告警集成。绑着封锁点的主机不能换组或移出组，所在的组也不能删；还有待审批或生效中的封锁时，不能换主机或删除。需要 `RESPONSE_ENABLED=true` 与指令签名私钥，不需要 `EXECUTOR_RESPONSE_ENABLED`。
+**配置**：全局管理员在「产品对接 → 网关封锁点」选网关主机、写名称、选流量探针报告警用的集成，再决定是否启用、是否由 AI 审批（默认否）（`gateways` 表，`server/ent/schema/gateway.go`）。探针集成须授权 `events:write` 且与网关同组，不能是 WAF 执行器的告警集成。绑着封锁点的主机不能换组或移出组，所在的组也不能删；还有待审批或生效中的封锁时，不能换主机或删除。需要 `RESPONSE_ENABLED=true` 与指令签名私钥，不需要 `EXECUTOR_RESPONSE_ENABLED`。
 
 **agent 要能自己到期**：平台或网络断开时发不出解封指令，所以只对能在本地到期的 agent 下发。agent 在健康快照里报 `netblock` 为 `nft-lease` 且 `active` 才算，否则显示「agent 版本过旧」，不能批准。agent 重新连上时先清掉旧快照里的这一项，等它自己再报，免得换回旧版本后还当它支持。
 
@@ -397,10 +397,10 @@ WAF 只护得住它后面的网站。别的网站和服务被打时，AI 可以�
 
 页面：
 
-- 控制台「运营 → 自主响应」路由 `/containment`（`web/src/app/nav.tsx:31`、`web/src/App.tsx:119`）：`ContainmentPage`（`web/src/pages/ContainmentPage.tsx:94`）展示状态/开关/范围/TTL/熔断、可按状态筛选的决策记录、人工解除/恢复、批准/驳回、只读策略矩阵（`web/src/pages/ContainmentPage.tsx:316`）；每 15 秒刷新。
-- 事件详情页 `ResponsePanel`（`web/src/pages/IncidentDetailPage.tsx:345`、`web/src/components/ResponsePanel.tsx:24`）：隔离/解除与带目标动作下发，二次确认；没开 `RESPONSE_ENABLED`（`/api/containments/status` 的 `unavailable`）时不显示处置按钮，改为提示如何开启；指令详情 `CommandDetailDrawer`；资产详情页有指令标签页（`web/src/pages/AssetDetailPage.tsx:596`）。
-- 事件详情页「在 WAF 上封锁地址」（`web/src/components/BlockAddressCard.tsx`）：组管理员可见，事件里没有可封的地址时不显示；「系统集成」页「外部执行器」卡（`web/src/components/ExecutorsCard.tsx`）配置执行器、查看平台公钥。自主响应页对这类处置另显示网站名、停用与在线状态、封锁和解封各走到哪一步与剩余时间。
-- 「系统集成」页「网关封锁点」卡（`web/src/components/GatewaysCard.tsx`）：配置网关主机、流量探针与 AI 审批，显示在线状态与 agent 是否过旧。
+- 控制台「运营 → 自主响应」路由 `/containment`（`web/src/app/nav.tsx:31`、`web/src/App.tsx:119`）：`ContainmentPage`（`web/src/pages/ContainmentPage.tsx:94`）展示状态/开关/范围/TTL/熔断、可按状态筛选的决策记录、人工解除/恢复、批准/驳回、只读策略矩阵（`web/src/pages/ContainmentPage.tsx:319`）；每 15 秒刷新。
+- 事件详情页 `ResponsePanel`（`web/src/pages/IncidentDetailPage.tsx:346`、`web/src/components/ResponsePanel.tsx:24`）：隔离/解除与带目标动作下发，二次确认；没开 `RESPONSE_ENABLED`（`/api/containments/status` 的 `unavailable`）时不显示处置按钮，改为提示如何开启；指令详情 `CommandDetailDrawer`；资产详情页有指令标签页（`web/src/pages/AssetDetailPage.tsx:600`）。
+- 事件详情页「在 WAF 上封锁地址」（`web/src/components/BlockAddressCard.tsx`）：组管理员可见，事件里没有可封的地址时不显示；「产品对接」页「外部执行器」卡（`web/src/components/ExecutorsCard.tsx`）配置执行器、查看平台公钥。自主响应页对这类处置另显示网站名、停用与在线状态、封锁和解封各走到哪一步与剩余时间。
+- 「产品对接」页「网关封锁点」卡（`web/src/components/GatewaysCard.tsx`）：配置网关主机、流量探针与 AI 审批，显示在线状态与 agent 是否过旧。
 - 审计页有处置动作的展示映射（`web/src/pages/AuditPage.tsx:74`）。
 
 ## 9. 失败策略、边界与已知限制

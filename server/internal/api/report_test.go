@@ -41,7 +41,7 @@ func TestRenderReportFull(t *testing.T) {
 		"# 安全事件报告：反弹 shell @ web01",
 		"019fe07d-87b8-74f3-b677-c91be5f89793",
 		"| 当前状态 | 已研判 |",
-		"| 最高级别 | 严重 |",
+		"| 最高等级 | 严重 |",
 		"web01, db01",
 		"**恶意**（置信度 92%）",
 		"确认为反弹 shell 外连",

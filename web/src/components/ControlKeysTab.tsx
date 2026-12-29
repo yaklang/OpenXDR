@@ -135,13 +135,13 @@ export function ControlKeysTab({ sshKeys }: { sshKeys: UseQueryResult<SSHKeysRes
           loading={sshKeys.isPending}
           dataSource={rows}
           pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }}
-          scroll={{ x: 1280 }}
+          scroll={{ x: 980 }}
           locale={{ emptyText: <EmptyHint title={t('keyEmpty')} hint={t('keyEmptyHint')} /> }}
           columns={[
             {
               title: t('keyShortFp'),
               dataIndex: 'fingerprint',
-              width: 210,
+              width: 170,
               render: (v: string, r) => (
                 <Flex vertical gap={2} align="flex-start">
                   <Tooltip title={v}>
@@ -156,7 +156,6 @@ export function ControlKeysTab({ sshKeys }: { sshKeys: UseQueryResult<SSHKeysRes
             {
               title: t('keyComment'),
               dataIndex: 'comment',
-              width: 220,
               render: (v: string) =>
                 v ? (
                   <Flex gap={6} align="center" wrap>
@@ -174,7 +173,7 @@ export function ControlKeysTab({ sshKeys }: { sshKeys: UseQueryResult<SSHKeysRes
             {
               title: t('thHostname'),
               key: 'host',
-              width: 150,
+              width: 120,
               render: (_, r) => (
                 <Tooltip title={r.filePath}>
                   <span><HostLink id={r.assetId} fallback={r.hostname} /></span>
@@ -184,7 +183,7 @@ export function ControlKeysTab({ sshKeys }: { sshKeys: UseQueryResult<SSHKeysRes
             {
               title: t('keyAccount'),
               dataIndex: 'account',
-              width: 120,
+              width: 96,
               render: (v: string, r) => {
                 const who = [r.addedByUser, r.addedByIp, r.addedByKeyFp ? shortKeyFp(r.addedByKeyFp) : ''].filter(Boolean).join(' @ ')
                 const node = <span className="mono" style={{ fontSize: 12.5 }}>{v}</span>
@@ -194,13 +193,13 @@ export function ControlKeysTab({ sshKeys }: { sshKeys: UseQueryResult<SSHKeysRes
             {
               title: t('keyOptions'),
               dataIndex: 'options',
-              width: 180,
+              width: 130,
               render: (opts: string[]) =>
                 opts && opts.length > 0 ? (
                   <Flex wrap gap={4}>
                     {opts.map((opt, idx) => (
                       <Tooltip key={idx} title={opt}>
-                        <Tag className="mono" style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <Tag className="mono" style={{ maxWidth: 106, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {opt}
                         </Tag>
                       </Tooltip>
@@ -213,7 +212,7 @@ export function ControlKeysTab({ sshKeys }: { sshKeys: UseQueryResult<SSHKeysRes
             {
               title: t('keyLastLogin'),
               key: 'lastLogin',
-              width: 190,
+              width: 108,
               render: (_, r) =>
                 r.lastLoginAt ? (
                   <Flex vertical gap={0}>
@@ -233,7 +232,7 @@ export function ControlKeysTab({ sshKeys }: { sshKeys: UseQueryResult<SSHKeysRes
             {
               title: t('thStatus'),
               key: 'status',
-              width: 220,
+              width: 130,
               render: (_, r) => (
                 <Flex wrap gap={4} align="center">
                   {r.usageStatus === 'active' ? (
@@ -269,7 +268,7 @@ export function ControlKeysTab({ sshKeys }: { sshKeys: UseQueryResult<SSHKeysRes
                   {
                     title: t('actions'),
                     key: 'act',
-                    width: 150,
+                    width: 100,
                     fixed: 'right' as const,
                     render: (_: unknown, r: SSHKeyObservation) => (
                       <TableActions>
