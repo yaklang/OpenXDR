@@ -698,10 +698,6 @@ export function AssetGraph({
         onPointerUp={onPointerUp}
         onPointerLeave={() => { drag.current = null }}
       >
-        <div className="iso-stage-coord mono">
-          OPENXDR / ASSET TOPOLOGY
-          <span>ISO 30° · {nodes.length} NODES</span>
-        </div>
 
         <svg width="100%" height={height} role="img" aria-label={t('navAssetMap')}>
           <defs>

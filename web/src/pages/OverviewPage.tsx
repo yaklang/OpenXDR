@@ -70,7 +70,7 @@ function ActionCenter({ items }: { items: { icon: ReactNode; label: string; coun
           <Link key={i.to} to={i.to} className="action-row">
             <span className="action-icon" style={{ color: i.count ? i.color : token.colorTextQuaternary, background: i.count ? `${i.color}16` : token.colorFillTertiary }}>{i.icon}</span>
             <Typography.Text style={{ flex: 1 }}>{i.label}</Typography.Text>
-            <span className="action-count mono" style={{ color: i.count ? token.colorText : token.colorTextQuaternary }}>{i.count ?? '-'}</span>
+            <span className="action-count mono" style={{ color: i.count ? token.colorText : token.colorTextTertiary }}>{i.count ?? '-'}</span>
             <RightOutlined style={{ color: token.colorTextQuaternary, fontSize: 11 }} />
           </Link>
         ))}
@@ -129,7 +129,7 @@ function AiOps() {
   )
 }
 
-// 态势总览：先回答"今天挡掉多少噪声、还剩几件事要我处理"，再看趋势、分布与明细
+// 总览：先回答"今天挡掉多少噪声、还剩几件事要我处理"，再看趋势、分布与明细
 export function OverviewPage() {
   const { t } = useI18n()
   const { token } = theme.useToken()

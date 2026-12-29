@@ -180,7 +180,13 @@ export function IncidentsPage() {
   }
 
   return (
-    <Page title={t('navIncidents')} subtitle={t('incidentsSubtitle')}>
+    <Page title={t('navIncidents')} subtitle={t('incidentsSubtitle')} extra={(
+      <Segmented
+        value={view}
+        onChange={v => go({ view: String(v) })}
+        options={[{ value: 'list', label: t('viewList') }, { value: 'groups', label: t('viewGroups') }]}
+      />
+    )}>
       <FilterCard
         onReset={hasClientFilter ? () => { setQ(''); setSevFilter(0); setVerdictFilter('') } : undefined}
         extra={(
@@ -209,11 +215,6 @@ export function IncidentsPage() {
         filters={
           <Space wrap>
             <Segmented
-              value={view}
-              onChange={v => go({ view: String(v) })}
-              options={[{ value: 'list', label: t('viewList') }, { value: 'groups', label: t('viewGroups') }]}
-            />
-            <Segmented
               value={status}
               onChange={v => go({ status: String(v) })}
               options={[
@@ -225,11 +226,11 @@ export function IncidentsPage() {
                 ] : []),
               ]}
             />
-            <Input.Search allowClear style={{ width: 220 }} placeholder={t('searchIncidents')} value={q} onChange={e => setQ(e.target.value)} />
-            <Select aria-label={t('thSeverity')} style={{ width: 130 }} value={sevFilter} onChange={setSevFilter}
+            <Input.Search allowClear style={{ width: 190 }} placeholder={t('searchIncidents')} value={q} onChange={e => setQ(e.target.value)} />
+            <Select aria-label={t('thSeverity')} style={{ width: 104 }} value={sevFilter} onChange={setSevFilter}
               options={[{ value: 0, label: t('allSeverities') }, ...[5, 4, 3, 2, 1].map(n => ({ value: n, label: t(`sev${n}` as 'sev1') }))]} />
             {view === 'list' && (
-              <Select aria-label={t('thVerdict')} style={{ width: 135 }} value={verdictFilter} onChange={setVerdictFilter}
+              <Select aria-label={t('thVerdict')} style={{ width: 104 }} value={verdictFilter} onChange={setVerdictFilter}
                 options={[
                   { value: '', label: t('allVerdicts') },
                   { value: 'malicious', label: t('verdictMalicious') },
@@ -257,7 +258,7 @@ export function IncidentsPage() {
           <Table<IncidentSummary>
             className="incidents-table"
             sticky={STICKY_HEADER}
-            scroll={wideTable ? { x: anyActable ? 1080 : 880 } : undefined}
+            scroll={wideTable ? { x: anyActable ? 980 : 880 } : undefined}
             rowKey="id"
             rowClassName={r => (flash.has(r.id) ? 'row-link row-flash' : 'row-link')}
             onRow={rowLink}

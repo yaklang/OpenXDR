@@ -430,9 +430,7 @@ export function SurfaceGraph({ surface, hideLow, onPick }: { surface: AttackSurf
                         fontWeight: 600,
                         fontSize: 13,
                         lineHeight: 1.3,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
+                        overflowWrap: 'anywhere',
                       }}
                     >
                       {c.label}
@@ -486,7 +484,7 @@ export function SurfaceGraph({ surface, hideLow, onPick }: { surface: AttackSurf
                       </svg>
                     </Tooltip>
                     <span className="mono" style={{ width: 66, flexShrink: 0 }}>{e.proto}/{e.port}</span>
-                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: unknown ? token.colorWarning : undefined }}>
+                    <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', color: unknown ? token.colorWarning : undefined }}>
                       {unknown ? <><QuestionCircleOutlined /> {e.process || t('serviceUnknown')}</> : e.service.name}
                     </span>
                     {e.note && (

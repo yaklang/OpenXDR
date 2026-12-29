@@ -488,11 +488,11 @@ func text(m Message) string {
 			label = m.Verdict
 		}
 		if m.Verdict == "benign" && m.Severity >= review.Severity {
-			label = "🟢 良性，但级别高需人工复核"
+			label = "🟢 良性，但等级高需人工复核"
 		}
-		fmt.Fprintf(&b, "🤖 AI 判定: %s（置信度 %d%%）｜%s 最高级别: %s（告警 %d 条）\n", label, m.Confidence, sevIcon, sev, m.AlertCount)
+		fmt.Fprintf(&b, "🤖 AI 判定: %s（置信度 %d%%）｜%s 最高等级: %s（告警 %d 条）\n", label, m.Confidence, sevIcon, sev, m.AlertCount)
 	} else {
-		fmt.Fprintf(&b, "%s 最高级别: %s（告警 %d 条）\n", sevIcon, sev, m.AlertCount)
+		fmt.Fprintf(&b, "%s 最高等级: %s（告警 %d 条）\n", sevIcon, sev, m.AlertCount)
 	}
 	downgraded := m.DowngradedFrom != ""
 	if downgraded {

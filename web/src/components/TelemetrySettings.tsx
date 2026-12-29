@@ -192,11 +192,11 @@ export function TelemetrySettings() {
             size="small"
             rowKey="batchId"
             pagination={false}
-            scroll={{ x: 760 }}
+            scroll={{ x: 700 }}
             dataSource={uploads}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
             columns={[
-              { title: t('telemetryUploadTime'), dataIndex: 'sentAt', width: 170, render: (v: string) => fmtTime(v) },
+              { title: t('telemetryUploadTime'), dataIndex: 'sentAt', width: 110, render: (v: string) => fmtTime(v) },
               {
                 title: t('telemetryUploadWindow'), dataIndex: 'windowFrom', width: 190,
                 render: (_: unknown, r) => `${r.windowFrom}${r.windowTo && r.windowTo !== r.windowFrom ? ` ~ ${r.windowTo}` : ''}`,

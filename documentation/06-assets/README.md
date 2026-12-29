@@ -8,7 +8,7 @@
 
 | 文档 | 讲什么 | 什么时候读 |
 |---|---|---|
-| [资产图谱与攻击面](asset-map.md) | 5001/5020 清单物化、依赖边 `asset_links`、区域与暴露级别、风险分、AI 标注与字段锁定、`graphqueue` 持久待办、公网地址背景（离线 IP 归属库 / PTR / VT）、图谱与攻击面接口 | 看资产关系与暴露面；改 `assetmap` / `graphqueue` / agent 设备清单；排查图谱漏数或重建 |
+| [资产图谱与攻击面](asset-map.md) | 5001/5020 清单物化、依赖边 `asset_links`、区域与暴露等级、风险分、AI 标注与字段锁定、`graphqueue` 持久待办、公网地址背景（离线 IP 归属库 / PTR / VT）、图谱与攻击面接口 | 看资产关系与暴露面；改 `assetmap` / `graphqueue` / agent 设备清单；排查图谱漏数或重建 |
 | [身份来源与关联](identity.md) | Windows 4624/4625 与 Linux 登录归一化、Linux 本地账号快照、目录同步（Keycloak / Entra ID / Authentik / AD-LDAP）、全局身份图强证据合并、Authentik SSO 登录事件与账号停用、`sshkeys` 授权钥匙交叉比对 | 接入目录或 SSO 来源；查账号归属与候选合并；改 `identity` / `sshkeys` |
 | [软件漏洞](vulns.md) | agent 5020 软件清单采集、`assets.software` 物化、OSV 按生态同步 `vuln_records`、dpkg 版本比较、CVSS 3.x、查询时匹配与暴露服务标注 | 查主机漏洞与攻击面漏洞列；改 `vuln` 或 agent 软件清单；配置 `VULN_DIR` / `VULN_SYNC_HOURS` |
 | [外部变更记录与资产生命周期](changes.md) | `changerecords` GitHub 变更源同步/匹配/渲染；`assetretire` 退役、恢复、停机保留、卸载自动退役与未结项兜底；`hostres` 主机资源样本与过期视图；资产元数据、联系人、区域与分组概览 | 接外部变更源；下线/恢复/卸载主机；改 `assetretire` / `hostres` / `changerecords` |

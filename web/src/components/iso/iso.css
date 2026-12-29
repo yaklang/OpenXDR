@@ -13,9 +13,9 @@
   --dv-badge: #f8fafc;
   --dv-offline: #7c8798;
   --dv-threat: var(--ant-color-error, #d1242f);
-  --brand-main: #155eef;
-  --brand-accent: #7cb4ff;
-  --iso-stage-bg: #f7f9fb;
+  --brand-main: #0d746c;
+  --brand-accent: #7fd6ca;
+  --iso-stage-bg: #f1f3f6;
 }
 
 html[data-theme="dark"] {
@@ -32,13 +32,13 @@ html[data-theme="dark"] {
   --dv-badge: #2c3442;
   --dv-offline: #647084;
   --dv-threat: var(--ant-color-error, #f43f5e);
-  --brand-main: #5b9bff;
-  --brand-accent: #a8ceff;
-  --iso-stage-bg: #11161f;
+  --brand-main: #2da697;
+  --brand-accent: #a6e6dd;
+  --iso-stage-bg: #1c202a;
 }
 
 .dv {
-  --dv-accent: var(--iso-accent, var(--ant-color-primary, #155eef));
+  --dv-accent: var(--iso-accent, var(--ant-color-primary, #0d746c));
   --dv-glass-ink: color-mix(in srgb, var(--dv-accent) 72%, #ffffff);
   stroke-linejoin: round;
   stroke-linecap: round;
@@ -259,23 +259,6 @@ html:not([data-theme="dark"]) .brand-logo[data-contrast="light"] {
   border-right: 1.5px solid;
   border-bottom: 1.5px solid;
 }
-.iso-stage-coord {
-  position: absolute;
-  top: 10px;
-  left: 26px;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  color: var(--ant-color-text-tertiary);
-  pointer-events: none;
-}
-.iso-stage-coord span {
-  opacity: 0.72;
-}
-
 .iso-node-group {
   transition: opacity 0.18s ease;
 }

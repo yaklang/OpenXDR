@@ -406,7 +406,7 @@ func Integrations(db *ent.Client, vault *hostimport.Vault, allow *integrationapi
 		w.Header().Set("Cache-Control", "no-store")
 		u := auth.From(r.Context())
 		if u == nil || u.Role != "admin" {
-			integrationapi.Error(w, 403, "forbidden", "仅全局管理员可管理系统集成")
+			integrationapi.Error(w, 403, "forbidden", "仅全局管理员可管理产品对接")
 			return
 		}
 		mux.ServeHTTP(w, r)

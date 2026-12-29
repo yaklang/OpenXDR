@@ -240,7 +240,7 @@ func validateBuiltinChain(c *BuiltinChain, byID map[string]*sigma.Rule) error {
 			return errors.New("rules 含空元素")
 		}
 		if r != WildcardRule && byID != nil && !builtinAllowedInMap(r, byID, true) {
-			return fmt.Errorf("规则 %q 超出内置良性链允许范围（高危级别或高危战术/技术）或不存在", r)
+			return fmt.Errorf("规则 %q 超出内置良性链允许范围（高危等级或高危战术/技术）或不存在", r)
 		}
 		if !slices.Contains(cleaned, r) {
 			cleaned = append(cleaned, r)

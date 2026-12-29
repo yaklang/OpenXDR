@@ -6,7 +6,7 @@ import { Link, useLocation } from 'react-router'
 import { crumbsOf } from '../app/nav'
 import { useI18n } from '../i18n'
 
-// 页面骨架：对标 FireBreak .page-heading 紧凑命令栏（标题 + 竖线副标题 + 右侧操作按钮；详情页保留返回上级面包屑）
+// 页面骨架：一行页头（标题、一句说明、右侧操作按钮），详情页上面多一行返回上级的面包屑
 export function Page({ title, subtitle, extra, crumb, children }: {
   title: ReactNode
   subtitle?: ReactNode
@@ -42,8 +42,12 @@ export function Page({ title, subtitle, extra, crumb, children }: {
 export const WIDE_ONLY: Breakpoint[] = ['md']
 export const useWideTable = () => !!Grid.useBreakpoint().md
 
-// 长列表的表头吸在顶栏下面（顶栏高 48），往下翻也知道每列是什么
-export const STICKY_HEADER = { offsetHeader: 48 }
+// 列多的表：1600 以上才单独成列，再窄就并进主列，不用横向拖着看
+export const ROOMY_ONLY: Breakpoint[] = ['xxl']
+export const useRoomyTable = () => !!Grid.useBreakpoint().xxl
+
+// 长列表的表头吸在顶栏下面（顶栏高 52），往下翻也知道每列是什么
+export const STICKY_HEADER = { offsetHeader: 52 }
 
 // 表格卡片统一保留边缘与底部留白；不裁剪容器，避免破坏吸顶表头和焦点轮廓。
 export function TableCard({ children, toolbar, className, ...props }: Omit<CardProps, 'styles'> & { toolbar?: ReactNode }) {

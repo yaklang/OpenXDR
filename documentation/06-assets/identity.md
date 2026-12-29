@@ -86,7 +86,7 @@ Agent `local_accounts.rs` 只读 `/etc/passwd` 的 name、UID、GID、shell，�
 
 `GET /api/local-account-snapshots/{eventId}`（`server/internal/api/local_accounts.go:98`）返回快照元数据与 `items`（`name`、`uid`、`gid`、`shell`，按名称排序，`server/internal/api/local_accounts.go:113-122`）；`observed` 空清单返回 `[]`，`unavailable/invalid` 的 `items` 与 `accountCount` 为 null；不可见或不存在统一 404（`server/internal/api/local_accounts.go:124-127`）。列表接口是有界历史列表，无历史游标；不返回原始事件或凭据，不推断账号启用状态。
 
-Web：资产详情「本地账号清单」标签（`web/src/pages/AssetDetailPage.tsx:619`、`web/src/components/LocalAccounts.tsx:26`），顶部嵌入 `AssetIdentityAccounts`，快照列表默认 24 小时、可选 1/6/24/72/168 小时、每 15 秒刷新，展开才请求账号详情（`web/src/components/LocalAccounts.tsx:13`、`web/src/components/LocalAccounts.tsx:31`、`web/src/components/LocalAccounts.tsx:58`）。
+Web：资产详情「本地账号清单」标签（`web/src/pages/AssetDetailPage.tsx:620`、`web/src/components/LocalAccounts.tsx:26`），顶部嵌入 `AssetIdentityAccounts`，快照列表默认 24 小时、可选 1/6/24/72/168 小时、每 15 秒刷新，展开才请求账号详情（`web/src/components/LocalAccounts.tsx:13`、`web/src/components/LocalAccounts.tsx:31`、`web/src/components/LocalAccounts.tsx:58`）。
 
 ### 3.3 Linux 同名历史清单候选
 
@@ -256,7 +256,7 @@ AD/LDAP 使用 `kind:"ad"` 或 `"ldap"`、`url`、`baseDN`、`bindUserEnv`、`bi
 
 - 身份列表 `web/src/pages/IdentitiesPage.tsx`（路由 `/identities`，`web/src/App.tsx:105`）：按当前组、可搜索、按类型过滤、翻页、系统账号开关（`web/src/pages/IdentitiesPage.tsx:41-46`）。
 - 身份详情 `web/src/pages/IdentityDetailPage.tsx`（`/identities/:id`，`web/src/App.tsx:106`）：链接账号与依据、证据、登录统计、人工链接撤销；合并候选确认/拒绝/撤销拒绝；撤销历史（`web/src/pages/IdentityDetailPage.tsx:31-152`）。
-- 资产详情：`IdentityObservations` 标签（`web/src/pages/AssetDetailPage.tsx:620`）与 `LocalAccounts` 标签（`web/src/pages/AssetDetailPage.tsx:619`）；后者顶部 `AssetIdentityAccounts`（`web/src/components/LocalAccounts.tsx:33`、`web/src/components/AssetIdentityAccounts.tsx:17`）列出账号与近期登录、跳转身份、未关联登录与待处理数。
+- 资产详情：`IdentityObservations` 标签（`web/src/pages/AssetDetailPage.tsx:621`）与 `LocalAccounts` 标签（`web/src/pages/AssetDetailPage.tsx:620`）；后者顶部 `AssetIdentityAccounts`（`web/src/components/LocalAccounts.tsx:33`、`web/src/components/AssetIdentityAccounts.tsx:17`）列出账号与近期登录、跳转身份、未关联登录与待处理数。
 - AI 只读视图：`queryrole` 在组 schema 建 `identity_accounts`、`identities`、`identity_links`、`identity_linux_logins` 四个 `security_barrier` 视图（`server/internal/queryrole/queryrole.go:261-280`；手工版 `deploy/pi-query/group-views.sql:116-139`），账号与资产须仍在组内；`identity_linux_logins` 按账号键左连 `identity_accounts`（`server/internal/queryrole/queryrole.go:278-279`）。
 
 ## 6. Authentik SSO 登录事件与账号停用

@@ -111,7 +111,7 @@ func mapUsers(api *http.ServeMux, db *ent.Client) {
 			return
 		}
 		if active {
-			http.Error(w, "请先转交或停用该用户负责的系统集成", 409)
+			http.Error(w, "请先转交或停用该用户负责的产品对接", 409)
 			return
 		}
 		// 会话与组成员关系一并清掉，删号即离场

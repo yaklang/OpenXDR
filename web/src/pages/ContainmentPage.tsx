@@ -9,7 +9,7 @@ import { EmptyHint } from '../components/Ago'
 import { ExecutorTags } from '../components/ExecutorTags'
 import { HostLink } from '../components/HostLink'
 import { LoadError } from '../components/LoadError'
-import { FilterCard, Page, STICKY_HEADER, useWideTable } from '../components/Page'
+import { FilterCard, Page, ROOMY_ONLY, STICKY_HEADER, useRoomyTable, useWideTable } from '../components/Page'
 import { TableActions } from '../components/TableActions'
 import { CommandStatusTag, commandKind, errText, fmtTime } from '../components/format'
 import { REASONS } from '../components/trafficReasons'
@@ -96,6 +96,9 @@ function remaining(expiresAt: string, t: ReturnType<typeof useI18n>['t']) {
 export function ContainmentPage() {
   const { t } = useI18n()
   const wideTable = useWideTable()
+  const roomy = useRoomyTable()
+  const signal = (c: Containment) => (c.incidentId ? <Link to={`/incidents/${c.incidentId}`}>{c.signal}</Link> : c.signal)
+  const command = (c: Containment) => c.commandStatus && <Tooltip title={c.commandDetail}><span><CommandStatusTag value={c.commandStatus} /></span></Tooltip>
   const { message } = App.useApp()
   const client = useQueryClient()
   const { canWrite, isAdmin, groups } = useSession()
@@ -223,21 +226,21 @@ export function ContainmentPage() {
             dataSource={data?.items}
             pagination={{ current: page, pageSize, total: data?.total, showSizeChanger: true, hideOnSinglePage: true,
               onChange: (p, s) => { setPage(p); setPageSize(s) } }}
-            scroll={{ x: 1500 }}
+            scroll={{ x: roomy ? 1200 : 980 }}
             locale={{ emptyText: <EmptyHint title={t('cmtEmpty')} hint={t('cmtEmptyHint')} /> }}
             columns={[
-              { title: t('thTime'), dataIndex: 'createdAt', width: 165, render: fmtTime },
-              { title: t('thHostname'), dataIndex: 'assetId', width: 150, render: (v, c) => <><HostLink id={v} fallback={c.assetHostname} />{c.executor && <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.executor.label} </Typography.Text>{c.executor.unavailable !== 'removed' && <ExecutorTags enabled={c.executor.enabled} online={c.executor.online} />}</div>}</> },
+              { title: t('thTime'), dataIndex: 'createdAt', width: 110, render: fmtTime },
+              { title: t('thHostname'), dataIndex: 'assetId', width: 130, render: (v, c) => <><HostLink id={v} fallback={c.assetHostname} />{c.executor && <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.executor.label} </Typography.Text>{c.executor.unavailable !== 'removed' && <ExecutorTags enabled={c.executor.enabled} online={c.executor.online} />}</div>}</> },
               {
-                title: t('cmtAction'), dataIndex: 'kind', width: 200,
+                title: t('cmtAction'), dataIndex: 'kind', width: 175,
                 render: (v: string, c) => {
                   const arg = v === 'kill_process' ? `pid ${c.pid}` : c.target
                   return <span>{commandKind(v, t)} {arg && <Typography.Text code style={{ fontSize: 12 }}>{arg}</Typography.Text>}</span>
                 },
               },
-              { title: t('cmtRole'), dataIndex: 'role', width: 90, render: (v: Containment['role'], c) => <Tooltip title={c.sourceHostname ? t('cmtSourceIs', { host: c.sourceHostname }) : undefined}>{t(ROLE[v])}</Tooltip> },
+              { title: t('cmtRole'), dataIndex: 'role', width: 80, render: (v: Containment['role'], c) => <Tooltip title={c.sourceHostname ? t('cmtSourceIs', { host: c.sourceHostname }) : undefined}>{t(ROLE[v])}</Tooltip> },
               {
-                title: t('thStatus'), dataIndex: 'state', width: 110,
+                title: t('thStatus'), dataIndex: 'state', width: 104,
                 render: (v: ContainmentState, c) => (
                   <>
                     <Tooltip title={c.decidedBy ? t('cmtDecidedBy', { who: c.decidedBy }) : undefined}><Tag color={STATE[v].color}>{t(stateKey(c))}</Tag></Tooltip>
@@ -249,22 +252,22 @@ export function ContainmentPage() {
                   </>
                 ),
               },
-              { title: t('reason'), dataIndex: 'reason', render: v => <Clamp text={v} /> },
+              { title: t('reason'), dataIndex: 'reason', render: (v, c) => <><Clamp text={v} />{!roomy && <div style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{signal(c)} {command(c)}</div>}</> },
               {
-                title: t('cmtCommand'), dataIndex: 'commandStatus', width: 100,
-                render: (v: string | undefined, c) => (v ? <Tooltip title={c.commandDetail}><span><CommandStatusTag value={v} /></span></Tooltip> : '-'),
+                responsive: ROOMY_ONLY, title: t('cmtCommand'), dataIndex: 'commandStatus', width: 100,
+                render: (_, c) => command(c) ?? '-',
               },
               {
-                title: t('cmtUntil'), dataIndex: 'expiresAt', width: 165,
+                title: t('cmtUntil'), dataIndex: 'expiresAt', width: 110,
                 render: (v: string | null, c) => (c.endedAt ? <Tooltip title={c.liftedBy ? t('cmtLiftedBy', { who: c.liftedBy }) : undefined}>{fmtTime(c.endedAt)}</Tooltip> : v ? <>{fmtTime(v)}{c.executor && c.state === 'active' && <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{remaining(v, t)}</Typography.Text></div>}</> : '-'),
               },
               {
-                title: t('cmtSignal'), dataIndex: 'signal', width: 180,
-                render: (v: string, c) => (c.incidentId ? <Link to={`/incidents/${c.incidentId}`}>{v}</Link> : v),
+                responsive: ROOMY_ONLY, title: t('cmtSignal'), dataIndex: 'signal', width: 170,
+                render: (_, c) => signal(c),
               },
               ...(canActAny
                 ? [{
-                    title: t('actions'), width: 140,
+                    title: t('actions'), width: 124,
                     fixed: wideTable ? 'right' as const : undefined,
                     render: (_: unknown, c: Containment) => {
                       const groupId = assetGroups[c.assetId]

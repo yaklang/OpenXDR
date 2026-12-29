@@ -90,8 +90,8 @@ export function AIAccuracy() {
               columns={columns(t('thRule'), r => r.title || <span className="mono">{r.key}</span>)} />
           </TableCard>
           <Row gutter={[20, 20]}>
-            <Col xs={24} xl={12}><TableCard title={t('accMissed')} style={{ height: '100%' }}>{cases(data.missed, t('accMissedEmpty'))}</TableCard></Col>
-            <Col xs={24} xl={12}><TableCard title={t('accFalseAlarms')} style={{ height: '100%' }}>{cases(data.falseAlarms, t('accFalseEmpty'))}</TableCard></Col>
+            <Col xs={24} xxl={12}><TableCard title={t('accMissed')} style={{ height: '100%' }}>{cases(data.missed, t('accMissedEmpty'))}</TableCard></Col>
+            <Col xs={24} xxl={12}><TableCard title={t('accFalseAlarms')} style={{ height: '100%' }}>{cases(data.falseAlarms, t('accFalseEmpty'))}</TableCard></Col>
           </Row>
         </>
       )}

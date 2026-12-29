@@ -145,7 +145,7 @@ CLI 入口 `server/deception/runner/ssh.go:19`：`-listen` 默认 `127.0.0.1:222
 
 ## 控制台登记
 
-资产菜单的「诱饵管理」页（路由 `/decoys`，仅全局开启诱饵功能后显示，`web/src/app/nav.tsx:42`、`web/src/app/Layout.tsx:233`）按当前组显示登记。页面表单默认 `kind=ssh`、`profile=decoy`、`port=2222`（`web/src/pages/DecoysPage.tsx:119`），可选四种载体与三种内置策略；模板版本由服务端按 `Lookup` 确定，不接受自定义正文或模板覆盖。组管理员（`group.role === 'admin'`，全局至少 analyst）或全局管理员可登记、撤销与签发令牌（`server/internal/api/decoys.go:217-236`、`web/src/pages/DecoysPage.tsx:41-42`）。
+资产菜单的「诱饵管理」页（路由 `/decoys`，仅全局开启诱饵功能后显示，`web/src/app/nav.tsx:42`、`web/src/app/Layout.tsx:207`）按当前组显示登记。页面表单默认 `kind=ssh`、`profile=decoy`、`port=2222`（`web/src/pages/DecoysPage.tsx:119`），可选四种载体与三种内置策略；模板版本由服务端按 `Lookup` 确定，不接受自定义正文或模板覆盖。组管理员（`group.role === 'admin'`，全局至少 analyst）或全局管理员可登记、撤销与签发令牌（`server/internal/api/decoys.go:217-236`、`web/src/pages/DecoysPage.tsx:41-42`）。
 
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |

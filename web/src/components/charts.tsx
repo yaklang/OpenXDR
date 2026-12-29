@@ -3,10 +3,10 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useTheme } from '../app/theme'
 
-// 图表配色：单序列采用 Gemini 主色蓝，亮暗各取校验通过的一档；级别用固定状态色
+// 图表配色：单序列用主色翠青，亮暗各取校验通过的一档；级别用固定状态色
 export function useSeriesColor() {
   const { dark } = useTheme()
-  return dark ? '#4c8df6' : '#0b57d0'
+  return dark ? '#2da697' : '#0d746c'
 }
 
 export const SEVERITY_COLOR: Record<number, string> = {
@@ -118,8 +118,8 @@ export function BarList({ items, max, dim, labelWidth = '38%' }: {
           <>
             <div className="bar-label">{i.label}</div>
             <div className="bar-track">
-              <div className="bar-fill" style={{ width: `calc((100% - 56px) * ${i.value / top})`, minWidth: i.value ? 4 : 0, background: i.color }} />
-              <Typography.Text style={{ fontSize: 12, color: token.colorTextSecondary, fontVariantNumeric: 'tabular-nums' }}>{i.value.toLocaleString()}</Typography.Text>
+              <div className="bar-fill" style={{ width: `calc((100% - 80px) * ${i.value / top})`, minWidth: i.value ? 4 : 0, background: i.color }} />
+              <Typography.Text style={{ fontSize: 12, color: token.colorTextSecondary, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{i.value.toLocaleString()}</Typography.Text>
             </div>
           </>
         )

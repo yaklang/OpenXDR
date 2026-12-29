@@ -19,7 +19,7 @@ import { Ago, EmptyHint } from './Ago'
 import { Clamp } from './Clamp'
 import { HostLink } from './HostLink'
 import { LoadError } from './LoadError'
-import { STICKY_HEADER, TableCard } from './Page'
+import { ROOMY_ONLY, STICKY_HEADER, TableCard, useRoomyTable } from './Page'
 import { TableActions } from './TableActions'
 import { errText, fmtTime } from './format'
 
@@ -92,6 +92,7 @@ export function StandingRulesTab({
   onCloseAdd: () => void
 }) {
   const { t } = useI18n()
+  const roomy = useRoomyTable()
   const { message } = App.useApp()
   const client = useQueryClient()
   const { isAdmin, groups } = useSession()
@@ -233,7 +234,7 @@ export function StandingRulesTab({
           dataSource={all}
           pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }}
           rowClassName={r => (r.ref === refId ? 'row-focus' : '')}
-          scroll={{ x: 1280 }}
+          scroll={{ x: 980 }}
           locale={{ emptyText: <EmptyHint title={t('ruleEmpty')} /> }}
           columns={[
             {
@@ -252,10 +253,11 @@ export function StandingRulesTab({
             {
               title: t('ruleName'),
               dataIndex: 'name',
-              width: 240,
+              width: roomy ? 220 : undefined,
               render: (v: string, r) => (
                 <Flex vertical gap={3}>
                   <Typography.Text strong>{v}</Typography.Text>
+                  {!roomy && <Clamp text={r.conditionSummary} />}
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                     {r.groupId
                       ? `${r.groupName || r.groupId} · ${(r.hostnames && r.hostnames.length > 0) ? r.hostnames.join(', ') : t('ruleScopeAllHosts')}`
@@ -266,6 +268,7 @@ export function StandingRulesTab({
               ),
             },
             {
+              responsive: ROOMY_ONLY,
               title: t('ruleCondition'),
               dataIndex: 'conditionSummary',
               render: (v: string) => <Clamp text={v} />,
@@ -273,13 +276,13 @@ export function StandingRulesTab({
             {
               title: t('ruleTier'),
               dataIndex: 'tier',
-              width: 195,
+              width: 188,
               render: (tier: StandingRuleTier, r) => (
                 <Flex vertical gap={4} align="flex-start">
                   {isAdmin && r.allowedTiers.length > 1 ? (
                     <Select<StandingRuleTier>
                       size="small"
-                      style={{ width: 175 }}
+                      style={{ width: 164 }}
                       value={tier}
                       disabled={busyId === r.id}
                       onChange={next => mutate(r.id, () => updateStandingRule(r.id, { tier: next }))}
@@ -299,7 +302,7 @@ export function StandingRulesTab({
             {
               title: t('ruleHits'),
               key: 'hits',
-              width: 140,
+              width: 104,
               align: 'right',
               sorter: (a, b) => a.hits30d - b.hits30d,
               render: (_, r) => (
@@ -311,7 +314,7 @@ export function StandingRulesTab({
             {
               title: t('ruleLastRun'),
               dataIndex: 'lastRunAt',
-              width: 165,
+              width: 100,
               render: (v: string | null, r) =>
                 v ? (
                   <Flex vertical gap={2} align="flex-start">
@@ -329,7 +332,7 @@ export function StandingRulesTab({
             {
               title: t('ruleEnabled'),
               dataIndex: 'enabled',
-              width: 95,
+              width: 64,
               render: (v: boolean, r) =>
                 isAdmin ? (
                   <Switch

@@ -8,7 +8,7 @@ import { LoadError } from './components/LoadError'
 import { LoginPage } from './pages/LoginPage'
 import { SetupGate } from './welcome/SetupGate'
 
-// Webhook 里的老链接是 /?incident= 与 /?session=，默认首页为态势总览；会话链接自动在悬浮 Copilot 打开
+// Webhook 里的老链接是 /?incident= 与 /?session=，默认首页为总览；会话链接自动在悬浮 Copilot 打开
 function Home() {
   const [params] = useSearchParams()
   const incident = params.get('incident')
@@ -18,7 +18,7 @@ function Home() {
   return <Navigate to="/overview" replace />
 }
 
-// 兼容历史 /chat 与 /chat/:sessionId 深链接：立即回退到态势总览并在悬浮 Copilot 中打开目标会话，不保留独立 AI 对话页
+// 兼容历史 /chat 与 /chat/:sessionId 深链接：立即回退到总览并在悬浮 Copilot 中打开目标会话，不保留独立 AI 对话页
 function ChatLegacyRedirect() {
   const { sessionId } = useParams()
   const [params] = useSearchParams()

@@ -7,9 +7,9 @@ import { Link } from 'react-router'
 import { SessionRecordLink } from '../components/SessionRecordLink'
 import { deleteSuppression, fetchAssets, fetchSuppressions, reviewSuppression, setSuppressionEnabled, type SuppressCondition, type SuppressEvidence, type Suppression } from '../api'
 import { useSession } from '../app/session'
-import { EmptyHint } from '../components/Ago'
+import { Ago, EmptyHint } from '../components/Ago'
 import { HostLink } from '../components/HostLink'
-import { FilterCard, Page, STICKY_HEADER, useWideTable } from '../components/Page'
+import { FilterCard, Page, ROOMY_ONLY, STICKY_HEADER, useRoomyTable, useWideTable } from '../components/Page'
 import { fmtTime, errText } from '../components/format'
 import { useI18n, type MsgKey } from '../i18n'
 import { LoadError } from '../components/LoadError'
@@ -38,6 +38,16 @@ function condValueText(c: SuppressCondition): string {
 export function SuppressionsPage() {
   const { t } = useI18n()
   const wideTable = useWideTable()
+  const roomy = useRoomyTable()
+  const creator = (s: Suppression) => {
+    if (s.createdBy === 'builtin') return <Tag color="blue">{t('supBuiltin')}</Tag>
+    if (s.evidence) {
+      const ai = s.evidence.basis === 'ai_benign'
+      const label = t(ai ? 'supFromAIStats' : 'supFromStats')
+      return <Popover title={label} content={<StatsEvidence e={s.evidence} />}><Tag color={ai ? 'orange' : 'cyan'} style={{ cursor: 'help' }}>{label}</Tag></Popover>
+    }
+    return s.sessionId ? <Space size={4}><Tag color="purple" variant="filled">AI</Tag><SessionRecordLink sessionId={s.sessionId} /></Space> : <Typography.Text type="secondary">{s.createdBy}</Typography.Text>
+  }
   const { message } = App.useApp()
   const client = useQueryClient()
   const { canWrite, isAdmin, groups } = useSession()
@@ -122,21 +132,24 @@ export function SuppressionsPage() {
           loading={isPending}
           dataSource={rows}
           pagination={{ defaultPageSize: 20, showSizeChanger: true, hideOnSinglePage: true }}
-          scroll={{ x: 1700 }}
+          scroll={{ x: roomy ? 1240 : 980 }}
           locale={{ emptyText: <EmptyHint title={t(hasFilters ? 'noMatch' : 'noSuppressions')} hint={hasFilters ? undefined : t('noSuppressionsHint')} /> }}
           columns={[
             {
-              title: t('thRule'), dataIndex: 'ruleTitle', width: 240,
+              title: t('thRule'), dataIndex: 'ruleTitle', width: roomy ? 220 : undefined,
               sorter: (a, b) => (a.builtinTitle ?? a.ruleTitle ?? a.ruleId).localeCompare(b.builtinTitle ?? b.ruleTitle ?? b.ruleId),
-              render: (v, s) => s.builtinTitle ? (
-                <div>
-                  <Tooltip title={s.builtinKey ?? s.ruleId}><Typography.Text strong>{s.builtinTitle}</Typography.Text></Tooltip>
-                  <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{s.ruleId === '*' ? t('supWildcardRules') : (v ?? s.ruleId)}</Typography.Text></div>
-                </div>
-              ) : <Tooltip title={s.ruleId}>{v ?? s.ruleId}</Tooltip>,
+              render: (v, s) => <>
+                {s.builtinTitle ? (
+                  <div>
+                    <Tooltip title={s.builtinKey ?? s.ruleId}><Typography.Text strong>{s.builtinTitle}</Typography.Text></Tooltip>
+                    <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{s.ruleId === '*' ? t('supWildcardRules') : (v ?? s.ruleId)}</Typography.Text></div>
+                  </div>
+                ) : <Tooltip title={s.ruleId}>{v ?? s.ruleId}</Tooltip>}
+                {!roomy && <div style={{ marginTop: 4 }}><Clamp text={s.reason} />{creator(s)}</div>}
+              </>,
             },
             {
-              title: t('thStatus'), dataIndex: 'status', width: 105,
+              title: t('thStatus'), dataIndex: 'status', width: 96,
               sorter: (a, b) => a.status.localeCompare(b.status),
               render: (v: Suppression['status'], s) => (
                 <Tag color={v === 'proposed' ? 'gold' : v === 'rejected' || v === 'disabled' ? 'default' : 'green'}>
@@ -146,9 +159,9 @@ export function SuppressionsPage() {
                 </Tag>
               ),
             },
-            { title: t('thScope'), dataIndex: 'assetId', width: 130, render: v => (v ? <HostLink id={v} /> : <Tag color="warning">{t('allHosts')}</Tag>) },
+            { title: t('thScope'), dataIndex: 'assetId', width: 104, render: v => (v ? <HostLink id={v} /> : <Tag color="warning">{t('allHosts')}</Tag>) },
             {
-              title: t('supConditions'), dataIndex: 'conditions', width: 360,
+              title: t('supConditions'), dataIndex: 'conditions', width: 260,
               render: (v: Suppression['conditions']) => (v?.length
                 ? v.map((c, idx) => {
                     const val = condValueText(c)
@@ -163,22 +176,18 @@ export function SuppressionsPage() {
                   })
                 : <Tag color="warning">{t('supWholeRule')}</Tag>),
             },
-            { title: t('reason'), dataIndex: 'reason', render: v => <Clamp text={v} /> },
-            { title: t('thMatched'), dataIndex: 'matchedCount', width: 110, align: 'right', sorter: (a, b) => a.matchedCount - b.matchedCount },
-            { title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 165, sorter: (a, b) => (a.lastMatchedAt ?? '').localeCompare(b.lastMatchedAt ?? ''), render: fmtTime },
-            { title: t('thExpires'), dataIndex: 'expiresAt', width: 165, sorter: (a, b) => (a.expiresAt ?? '9999').localeCompare(b.expiresAt ?? '9999'), render: v => (v ? fmtTime(v) : t('longTerm')) },
+            { responsive: ROOMY_ONLY, title: t('reason'), dataIndex: 'reason', render: v => <Clamp text={v} /> },
+            { title: t('thMatched'), dataIndex: 'matchedCount', width: 104, align: 'right', sorter: (a, b) => a.matchedCount - b.matchedCount, render: (v, s) => <>{v}{!roomy && s.lastMatchedAt && <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}><Ago iso={s.lastMatchedAt} /></Typography.Text>}</> },
+            { responsive: ROOMY_ONLY, title: t('thLastMatched'), dataIndex: 'lastMatchedAt', width: 110, sorter: (a, b) => (a.lastMatchedAt ?? '').localeCompare(b.lastMatchedAt ?? ''), render: fmtTime },
+            { title: t('thExpires'), dataIndex: 'expiresAt', width: 110, sorter: (a, b) => (a.expiresAt ?? '9999').localeCompare(b.expiresAt ?? '9999'), render: v => (v ? fmtTime(v) : t('longTerm')) },
             {
-              title: t('thCreatedBy'), dataIndex: 'createdBy', width: 125,
+              responsive: ROOMY_ONLY, title: t('thCreatedBy'), dataIndex: 'createdBy', width: 125,
               sorter: (a, b) => a.createdBy.localeCompare(b.createdBy),
-              render: (v: string, s) => (s.createdBy === 'builtin'
-                ? <Tag color="blue">{t('supBuiltin')}</Tag>
-                : s.evidence
-                  ? <Popover title={t(s.evidence.basis === 'ai_benign' ? 'supFromAIStats' : 'supFromStats')} content={<StatsEvidence e={s.evidence} />}><Tag color={s.evidence.basis === 'ai_benign' ? 'orange' : 'cyan'} style={{ cursor: 'help' }}>{t(s.evidence.basis === 'ai_benign' ? 'supFromAIStats' : 'supFromStats')}</Tag></Popover>
-                  : s.sessionId ? <Space size={4}><Tag color="purple" variant="filled">AI</Tag><SessionRecordLink sessionId={s.sessionId} /></Space> : v),
+              render: (_, s) => creator(s),
             },
             ...(canWrite
               ? [{
-                  title: t('actions'), width: 130,
+                  title: t('actions'), width: 110,
                   // 表格要横向滚动才看得全：宽屏把操作列钉在右侧，批准 / 拒绝不用先拖滚动条；窄屏钉住会盖掉一半表格
                   fixed: wideTable ? 'right' as const : undefined,
                   render: (_: unknown, s: Suppression) => (

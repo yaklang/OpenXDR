@@ -43,7 +43,7 @@ export function IncidentGroupTable({ groups, loading, emptyText, actable, onReso
     <Table<IncidentGroup>
       className="incidents-table"
       sticky={STICKY_HEADER}
-      scroll={wideTable ? { x: anyActable ? 1120 : 960 } : undefined}
+      scroll={wideTable ? { x: anyActable ? 980 : 900 } : undefined}
       rowKey="key"
       loading={loading}
       dataSource={groups}
@@ -81,10 +81,10 @@ export function IncidentGroupTable({ groups, loading, emptyText, actable, onReso
             {!wideTable && <div><SeverityTag value={g.severity} /> <HostLink id={g.assetId} fallback={g.hostname ?? '-'} /> · {g.count}</div>}
           </>,
         },
-        { responsive: WIDE_ONLY, title: t('thHostname'), dataIndex: 'assetId', width: 132, ellipsis: true, sorter: (a, b) => (a.hostname ?? '').localeCompare(b.hostname ?? ''), render: (v, g) => <HostLink id={v} fallback={g.hostname ?? '-'} /> },
+        { responsive: WIDE_ONLY, title: t('thHostname'), dataIndex: 'assetId', width: 124, sorter: (a, b) => (a.hostname ?? '').localeCompare(b.hostname ?? ''), render: (v, g) => <HostLink id={v} fallback={g.hostname ?? '-'} /> },
         { responsive: WIDE_ONLY, title: t('thIncidentCount'), dataIndex: 'count', width: 86, align: 'right', sorter: (a, b) => a.count - b.count },
         {
-          responsive: WIDE_ONLY, title: t('thVerdictMix'), width: 200,
+          responsive: WIDE_ONLY, title: t('thVerdictMix'), width: 140,
           render: (_, g) => {
             const proposals = g.incidents.filter(r => r.closureProposal).length
             return (
@@ -100,7 +100,7 @@ export function IncidentGroupTable({ groups, loading, emptyText, actable, onReso
         { responsive: WIDE_ONLY, title: t('groupFirstAt'), dataIndex: 'firstAt', width: 96, sorter: (a, b) => a.firstAt.localeCompare(b.firstAt), render: v => <span style={{ whiteSpace: 'nowrap' }}><Ago iso={v} /></span> },
         { responsive: WIDE_ONLY, title: t('groupLastAt'), dataIndex: 'lastAt', width: 96, sorter: (a, b) => a.lastAt.localeCompare(b.lastAt), render: v => <span style={{ whiteSpace: 'nowrap' }}><Ago iso={v} /></span> },
         ...(anyActable ? [{
-          title: '', width: wideTable ? 174 : 96,
+          title: '', width: wideTable ? 160 : 96,
           render: (_: unknown, g: IncidentGroup) => {
             const rows = g.incidents.filter(actable)
             if (!rows.length) return null

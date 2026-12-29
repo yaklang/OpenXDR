@@ -36,7 +36,7 @@ const depthOf = (rules: number) => Math.min(rules, 3) - 1
 // T1059.001 → https://attack.mitre.org/techniques/T1059/001/
 const mitreUrl = (id: string) => `https://attack.mitre.org/techniques/${id.replace('.', '/')}/`
 
-// 覆盖矩阵：一行排开全部战术（像 ATT&CK Navigator，放不下就横向滚动），空列不是排版问题，是检测缺口——让"没防住哪一环"无法被忽略
+// 覆盖矩阵：按杀伤链顺序排开全部战术（放不下就换行），空列不是排版问题，是检测缺口——让"没防住哪一环"无法被忽略
 export function AttackMatrix() {
   const { t, locale } = useI18n()
   const { token } = theme.useToken()
@@ -72,29 +72,27 @@ export function AttackMatrix() {
           </Space>
         </Flex>
       )}
-      <div className="matrix-scroll">
-        <div className="matrix" style={{ gridTemplateColumns: `repeat(${cov?.tactics.length ?? 14}, minmax(96px, 1fr))` }}>
-          {cov?.tactics.map(col => (
-            <div key={col.tactic} className="matrix-col">
-              <div className="matrix-head" style={{ borderBottomColor: col.rules ? token.colorPrimary : token.colorError }}>
-                <Typography.Text strong style={{ fontSize: 13 }}>{TACTIC[col.tactic]?.[locale === 'zh' ? 0 : 1] ?? col.tactic}</Typography.Text>
-                <Typography.Text type={col.rules ? 'secondary' : 'danger'} style={{ fontSize: 12 }}>
-                  {col.rules ? t('attackCellRules', { n: col.rules }) : t('attackNoCoverage')}
-                </Typography.Text>
-              </div>
-              <div className="matrix-cells">
-                {(col.techniques ?? []).map(cell => {
-                  const c = cell.hasData ? depth[depthOf(cell.rules)] : { bg: token.colorFillSecondary, fg: token.colorTextTertiary }
-                  return (
-                    <Tooltip key={cell.id} title={<>{cell.hasData ? t('attackCellRules', { n: cell.rules }) : t('noDataSource')}<br />{t('attackOpenMitre')}</>}>
-                      <a className="matrix-cell" href={mitreUrl(cell.id)} target="_blank" rel="noopener noreferrer" style={{ background: c.bg, color: c.fg }}>{cell.id}</a>
-                    </Tooltip>
-                  )
-                })}
-              </div>
+      <div className="matrix">
+        {cov?.tactics.map(col => (
+          <div key={col.tactic} className="matrix-col">
+            <div className="matrix-head" style={{ borderBottomColor: col.rules ? token.colorPrimary : token.colorError }}>
+              <Typography.Text strong style={{ fontSize: 13 }}>{TACTIC[col.tactic]?.[locale === 'zh' ? 0 : 1] ?? col.tactic}</Typography.Text>
+              <Typography.Text type={col.rules ? 'secondary' : 'danger'} style={{ fontSize: 12 }}>
+                {col.rules ? t('attackCellRules', { n: col.rules }) : t('attackNoCoverage')}
+              </Typography.Text>
             </div>
-          ))}
-        </div>
+            <div className="matrix-cells">
+              {(col.techniques ?? []).map(cell => {
+                const c = cell.hasData ? depth[depthOf(cell.rules)] : { bg: token.colorFillSecondary, fg: token.colorTextTertiary }
+                return (
+                  <Tooltip key={cell.id} title={<>{cell.hasData ? t('attackCellRules', { n: cell.rules }) : t('noDataSource')}<br />{t('attackOpenMitre')}</>}>
+                    <a className="matrix-cell" href={mitreUrl(cell.id)} target="_blank" rel="noopener noreferrer" style={{ background: c.bg, color: c.fg }}>{cell.id}</a>
+                  </Tooltip>
+                )
+              })}
+            </div>
+          </div>
+        ))}
       </div>
     </Card>
   )

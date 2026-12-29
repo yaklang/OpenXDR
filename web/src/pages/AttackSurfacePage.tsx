@@ -15,7 +15,7 @@ import { SurfaceGraph, surfaceDeviceKinds } from '../components/SurfaceGraph'
 import { CritTag, ExposureTag, ZoneTag, useZoneColor } from '../components/AssetProfile'
 import { LoadError } from '../components/LoadError'
 import { ScoreTag } from '../components/AssetVulns'
-import { Page, TableCard } from '../components/Page'
+import { Page, ROOMY_ONLY, TableCard, useRoomyTable } from '../components/Page'
 import { errText, fmtTime } from '../components/format'
 import { ArchitectureLegend } from '../components/iso/ArchitectureLegend'
 import { IsoDeviceBadge } from '../components/iso/IsoDevice'
@@ -48,6 +48,7 @@ function Stat({ label, value, tone, active, onClick }: { label: string; value: R
 
 export function AttackSurfacePage() {
   const { t } = useI18n()
+  const roomy = useRoomyTable()
   const { token } = theme.useToken()
   const { group, isAdmin } = useSession()
   const [zonesOpen, setZonesOpen] = useState(false)
@@ -141,36 +142,37 @@ export function AttackSurfacePage() {
                 options={[{ value: 'graph', label: t('viewGraph') }, { value: 'list', label: t('viewList') }]} />
             </Space>}>
             {view === 'graph' ? (s ? <SurfaceGraph surface={s} hideLow={hideLow} onPick={setPicked} /> : <Skeleton active style={{ padding: 24 }} />) : <Table<ExposedService> rowKey={e => `${e.assetId}/${e.proto}/${e.port}`} loading={query.isPending} dataSource={filteredExposures}
-              scroll={{ x: 1100 }} pagination={{ defaultPageSize: 20, showSizeChanger: true, hideOnSinglePage: true }}
+              scroll={{ x: roomy ? 1240 : 950 }} pagination={{ defaultPageSize: 20, showSizeChanger: true, hideOnSinglePage: true }}
               locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(hasFilters ? 'noMatch' : 'surfaceEmpty')} /> }}
               columns={[
-                { title: t('thScore'), dataIndex: 'score', width: 96, sorter: (a, b) => a.score - b.score, render: v => <Typography.Text strong>{v}</Typography.Text> },
-                { title: t('thHostname'), dataIndex: 'hostname', width: 150, sorter: (a, b) => a.hostname.localeCompare(b.hostname), render: (v, e) => <Link to={`/assets/${e.assetId}`}>{v}</Link> },
-                { title: t('thService'), width: 260, sorter: (a, b) => a.port - b.port, render: (_, e) => (
+                { title: t('thScore'), dataIndex: 'score', width: 92, sorter: (a, b) => a.score - b.score, render: v => <Typography.Text strong>{v}</Typography.Text> },
+                { title: t('thHostname'), dataIndex: 'hostname', width: 140, sorter: (a, b) => a.hostname.localeCompare(b.hostname), render: (v, e) => <Link to={`/assets/${e.assetId}`}>{v}</Link> },
+                { title: t('thService'), sorter: (a, b) => a.port - b.port, render: (_, e) => (
                   <Space size={4} wrap>
                     <span className="mono">{e.proto}/{e.port}</span>
                     <Typography.Text type={e.service.name ? 'secondary' : 'warning'}>{e.service.name || t('serviceUnknown')}</Typography.Text>
                     {e.note && <NoteTag note={e.note} />}
                     <Tag color={RISK[e.service.risk].color}>{t(RISK[e.service.risk].key)}</Tag>
+                    {!roomy && <Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>{[e.process, e.addrs.join(', ')].filter(Boolean).join(' · ')}</Typography.Text>}
                   </Space>
                 ) },
-                { title: t('thLevel'), dataIndex: 'level', width: 130, sorter: (a, b) => (LEVEL_RANK[a.level] ?? 0) - (LEVEL_RANK[b.level] ?? 0), render: (v, e) => <Space size={4} wrap><ExposureTag level={v} />{e.fromPublic && <Tag color="volcano">{t('fromPublicTag')}</Tag>}</Space> },
-                { title: t('zoneLabel'), width: 120, render: (_, e) => <ZoneTag zone={e.zone} /> },
-                { title: t('criticality'), dataIndex: 'criticality', width: 110, sorter: (a, b) => (a.criticality ?? 0) - (b.criticality ?? 0), render: v => <CritTag value={v} /> },
-                { title: t('listenProcess'), dataIndex: 'process', width: 130, sorter: (a, b) => (a.process ?? '').localeCompare(b.process ?? ''), render: v => v ?? '-' },
+                { title: t('thLevel'), dataIndex: 'level', width: 104, sorter: (a, b) => (LEVEL_RANK[a.level] ?? 0) - (LEVEL_RANK[b.level] ?? 0), render: (v, e) => <Space size={4} wrap><ExposureTag level={v} />{e.fromPublic && <Tag color="volcano">{t('fromPublicTag')}</Tag>}</Space> },
+                { title: t('zoneLabel'), width: 104, render: (_, e) => <ZoneTag zone={e.zone} /> },
+                { title: t('criticality'), dataIndex: 'criticality', width: 96, sorter: (a, b) => (a.criticality ?? 0) - (b.criticality ?? 0), render: v => <CritTag value={v} /> },
+                { responsive: ROOMY_ONLY, title: t('listenProcess'), dataIndex: 'process', width: 120, sorter: (a, b) => (a.process ?? '').localeCompare(b.process ?? ''), render: v => v ?? '-' },
                 {
-                  title: t('tabVulns'), width: 150, render: (_, e) => {
+                  title: t('tabVulns'), width: 112, render: (_, e) => {
                     const v = vulnOf(e)
                     return v ? <Link to={`/assets/${e.assetId}?tab=vulns`} style={{ whiteSpace: 'nowrap' }}><ScoreTag score={v.maxScore} />{t('vulnOnSurface', { n: v.vulns })}</Link> : '-'
                   },
                 },
-                { title: t('thBind'), dataIndex: 'addrs', width: 150, render: (v: string[]) => <span className="mono">{v.join(', ')}</span> },
-                { title: t('thPeers'), sorter: (a, b) => a.peerCount - b.peerCount, render: (_, e) => e.peerCount === 0 ? '-' : (
+                { responsive: ROOMY_ONLY, title: t('thBind'), dataIndex: 'addrs', width: 130, render: (v: string[]) => <span className="mono">{v.join(', ')}</span> },
+                { title: t('thPeers'), width: 120, sorter: (a, b) => a.peerCount - b.peerCount, render: (_, e) => e.peerCount === 0 ? '-' : (
                   <Tooltip title={(e.peers ?? []).join(', ')}>
                     <span>{(e.peers ?? []).slice(0, 3).join(', ')}{e.peerCount > 3 && ` +${e.peerCount - 3}`}</span>
                   </Tooltip>
                 ) },
-                { title: t('actions'), width: 90, fixed: 'right', render: (_, e) => <Button type="link" size="small" onClick={() => setPicked(e)}>{t('serviceDetail')}</Button> },
+                { title: t('actions'), width: 84, fixed: 'right', render: (_, e) => <Button type="link" size="small" onClick={() => setPicked(e)}>{t('serviceDetail')}</Button> },
               ]} />}
           </TableCard>
           <div ref={blindRef} style={{ scrollMarginTop: 64 }}>
@@ -180,16 +182,16 @@ export function AttackSurfacePage() {
                 {!!s?.summary.unconfirmed && <Space size={6}><Switch size="small" checked={showUnconfirmed} onChange={setShowUnconfirmed} aria-label={t('showUnconfirmed', { n: s.summary.unconfirmed })} />{t('showUnconfirmed', { n: s.summary.unconfirmed })}</Space>}
               </Space>}>
               <Table<BlindSpot> rowKey="ip" loading={query.isPending} dataSource={(s?.blind ?? []).filter(b => b.confirmed !== false || showUnconfirmed)} pagination={{ defaultPageSize: 10, showSizeChanger: true, hideOnSinglePage: true }}
-                scroll={{ x: 1160 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
+                scroll={{ x: 980 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
                 columns={[
-                  { title: t('thIP'), dataIndex: 'ip', width: 165, sorter: (a, b) => a.ip.localeCompare(b.ip), render: v => <Typography.Text className="mono" copyable>{v}</Typography.Text> },
-                  { title: t('thDevice'), width: 260, render: (_, b) => b.confirmed !== false || b.device ? <DeviceInfo device={b.device} /> : <Typography.Text type="secondary">{t('devMaybeEmpty')}</Typography.Text> },
-                  { title: t('zoneLabel'), width: 120, render: (_, b) => <ZoneTag zone={b.zone} /> },
+                  { title: t('thIP'), dataIndex: 'ip', width: 144, sorter: (a, b) => a.ip.localeCompare(b.ip), render: v => <Typography.Text className="mono" copyable>{v}</Typography.Text> },
+                  { title: t('thDevice'), width: 190, render: (_, b) => b.confirmed !== false || b.device ? <DeviceInfo device={b.device} /> : <Typography.Text type="secondary">{t('devMaybeEmpty')}</Typography.Text> },
+                  { title: t('zoneLabel'), width: 104, render: (_, b) => <ZoneTag zone={b.zone} /> },
                   { title: t('thPorts'), dataIndex: 'ports', render: (v: string[]) => v.length ? v.map(p => <Tag key={p} className="mono">{p}</Tag>) : '-' },
                   { title: t('thAccessed'), dataIndex: 'accessed', render: (v: string[]) => v.length ? v.map(p => <Tag key={p} className="mono">{p}</Tag>) : '-' },
-                  { title: t('thSeenBy'), dataIndex: 'seenBy', render: (v: string[]) => v.join(', ') },
-                  { title: t('thConnCount'), dataIndex: 'count', width: 115, align: 'right', sorter: (a, b) => a.count - b.count },
-                  { title: t('thLastActive'), dataIndex: 'lastSeen', width: 170, sorter: (a, b) => a.lastSeen.localeCompare(b.lastSeen), render: fmtTime },
+                  { title: t('thSeenBy'), dataIndex: 'seenBy', render: (v: string[]) => <span style={{ overflowWrap: 'anywhere' }}>{v.join(', ')}</span> },
+                  { title: t('thConnCount'), dataIndex: 'count', width: 88, align: 'right', sorter: (a, b) => a.count - b.count },
+                  { title: t('thLastActive'), dataIndex: 'lastSeen', width: 110, sorter: (a, b) => a.lastSeen.localeCompare(b.lastSeen), render: fmtTime },
                 ]} />
             </TableCard>
           </div>

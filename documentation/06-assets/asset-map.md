@@ -100,7 +100,7 @@ ipinfo.Enricher(leader, 1m)
 
 主机或虚拟机属于别的组时，名称默认只有全局管理员能看到，组成员与研判只得到网卡厂商。虚拟化宿主机单独分在一组时，可打开运行参数 `DEVICE_NAMES_ACROSS_GROUPS`（默认关，`server/internal/runparam/registry.go:89`），让组成员与研判也看到（`server/internal/devices/devices.go:174`）。
 
-## 4. 区域、暴露级别与攻击面
+## 4. 区域、暴露等级与攻击面
 
 ### 4.1 区域判定
 
@@ -113,17 +113,17 @@ ipinfo.Enricher(leader, 1m)
 | `external` 公网区 | 带公网地址，或组管理员定义的公网网段 |
 | `cloud` 云上 | agent 读到云元数据，`Name` 为云厂商标识 |
 
-`Exposure`（`server/internal/assetmap/zone.go:75`）给出暴露级别：公网区或云上有公网 IP 算 `internet`；资产任一登记地址是公网地址也算 `internet`；`dmz` 区域算 `dmz`；其余 `internal`。网段在 API 层校验并规范成网络地址写法（`server/internal/api/assetmap.go:453`），每组最多 64 个；删除区域时把指派到它的资产 `zone_id` 清空，回到自动划分（`server/internal/api/assetmap.go:157`）。
+`Exposure`（`server/internal/assetmap/zone.go:75`）给出暴露等级：公网区或云上有公网 IP 算 `internet`；资产任一登记地址是公网地址也算 `internet`；`dmz` 区域算 `dmz`；其余 `internal`。网段在 API 层校验并规范成网络地址写法（`server/internal/api/assetmap.go:453`），每组最多 64 个；删除区域时把指派到它的资产 `zone_id` 清空，回到自动划分（`server/internal/api/assetmap.go:157`）。
 
 ### 4.2 攻击面与风险分
 
 `Group.Surface`（`server/internal/assetmap/surface.go:103`）把每台资产的每个（协议, 端口）算作一条暴露面：回环监听跳过，绑在 `0.0.0.0` 与 `::` 的双栈监听合成一条，`addrs` 并列；绑在具体公网地址上的服务直接升为 `internet`。`ExposedService`（`server/internal/assetmap/surface.go:17`）带进程、所属包、重要程度、观测访问来源与 `fromPublic` 标记。
 
-风险分 `Score`（`server/internal/assetmap/surface.go:94`）= 暴露级别权重 × 端口风险权重 × 重要程度（未标注按 3）：
+风险分 `Score`（`server/internal/assetmap/surface.go:94`）= 暴露等级权重 × 端口风险权重 × 重要程度（未标注按 3）：
 
 | 因子 | 取值 |
 |---|---|
-| 暴露级别 | `internet` 20 / `dmz` 6 / `internal` 2（`server/internal/assetmap/surface.go:90`） |
+| 暴露等级 | `internet` 20 / `dmz` 6 / `internal` 2（`server/internal/assetmap/surface.go:90`） |
 | 端口风险 | `high` 3 / `medium` 2 / `low` 1（`server/internal/assetmap/surface.go:91`） |
 | 重要程度 | AI 标注或人工指定的 1–5，未标注按 3 |
 
@@ -132,7 +132,7 @@ ipinfo.Enricher(leader, 1m)
 攻击面输出的其他约定：
 
 - **访问来源**：按地址列出并排序，最多 10 个（`Peers`）；`PeerCount` 为去重后的来源数；来源里出现 `internet` 节点时 `FromPublic=true`，这是实际被外部访问的证据而非推测。通配地址上的服务，资产任一登记地址收到的连接都算它的来源。
-- **汇总**：`Summary.Internet / DMZ / Internal` 按暴露级别计数；`High` 统计风险 `high` 且非 `internal` 的暴露面；`Blind` 为盲区数量；`NoInventory` 列出 `inventory_at` 为空（旧版 agent 或刚接入）的资产主机名。
+- **汇总**：`Summary.Internet / DMZ / Internal` 按暴露等级计数；`High` 统计风险 `high` 且非 `internal` 的暴露面；`Blind` 为盲区数量；`NoInventory` 列出 `inventory_at` 为空（旧版 agent 或刚接入）的资产主机名。
 - **盲区 `Blind`**（`server/internal/assetmap/surface.go:59`）：与本组资产有往来、未纳管的内网地址，分 `Ports`（本组连过它的端口）与 `Accessed`（它访问过的本组服务）两个方向；公网、别组已纳管资产不算盲区；别组资产只露 IP、不露主机名。带上认出来的设备。`Confirmed` 表示那里确实有一台设备（`server/internal/assetmap/view.go:209`）：在有往来的组的邻居表里、主动连过主机，或同一个服务被连过至少 4 次（`minContacts`，`server/internal/assetmap/view.go:36`，次数只是推断，反复连一台已下线的机器也会算进来）。其余多半是扫描扫过的空地址，与容器网段地址一样计入 `Summary.Unconfirmed`、不计入 `Blind`，页面默认收起，可用开关显示。
 - **图上的访问方**（`server/internal/assetmap/surface.go:40`）：`asset` 本组资产、`discovered` 未纳管地址、`managed` 别组资产、`internet` 公网；`SurfacePath` 按（来源、资产、服务）聚合连接数。
 
@@ -144,9 +144,9 @@ ipinfo.Enricher(leader, 1m)
 
 ### 5.1 事实与触发
 
-`FactsOf`（`server/internal/assetmap/annotate.go:203`）汇总一台资产的事实：主机名、系统、地址、区域与暴露级别、云环境、监听（含回环标注）、端口表认不出且尚无更高结论的 `unknownServices`、内网出/入向依赖（对端按同组主机名显示）、公网目的地址个数与最多 30 个明细、见过的最多 80 个程序路径。`OutboundDetails` / `InboundDetails` 与 `PeerStat` 只给详情页，不进模型事实；对端列表经 `capSorted` 截断到 40（`server/internal/assetmap/annotate.go:318`）。发给模型前再经 `forModel`（`server/internal/assetmap/annotate.go:100`）把每个公网地址的端口截到 20 个、末尾注明总数——被全端口扫描过的地址能有上万个端口，整份事实会超过 Solaris 单条记录 1 MiB 的上限；详情页仍拿完整列表。
+`FactsOf`（`server/internal/assetmap/annotate.go:203`）汇总一台资产的事实：主机名、系统、地址、区域与暴露等级、云环境、监听（含回环标注）、端口表认不出且尚无更高结论的 `unknownServices`、内网出/入向依赖（对端按同组主机名显示）、公网目的地址个数与最多 30 个明细、见过的最多 80 个程序路径。`OutboundDetails` / `InboundDetails` 与 `PeerStat` 只给详情页，不进模型事实；对端列表经 `capSorted` 截断到 40（`server/internal/assetmap/annotate.go:318`）。发给模型前再经 `forModel`（`server/internal/assetmap/annotate.go:100`）把每个公网地址的端口截到 20 个、末尾注明总数——被全端口扫描过的地址能有上万个端口，整份事实会超过 Solaris 单条记录 1 MiB 的上限；详情页仍拿完整列表。
 
-事实指纹 `fingerprint`（`server/internal/assetmap/annotate.go:92`，带 `v2:` 前缀）只哈希主机名、系统、区域、暴露级别、云、监听与未知服务；程序清单、公网目的地址、高频变化的内网出/入向对端及连接次数/时间不进指纹（连接关系仍照常喂给模型，并随 24 小时定时刷新更新），避免依赖边抖动导致反复调模型。存量资产的旧裸十六进制指纹在下次检查时静默就地升级为 `v2:` 指纹（不改 `annotated_at`、不触发上线全网重标）。
+事实指纹 `fingerprint`（`server/internal/assetmap/annotate.go:92`，带 `v2:` 前缀）只哈希主机名、系统、区域、暴露等级、云、监听与未知服务；程序清单、公网目的地址、高频变化的内网出/入向对端及连接次数/时间不进指纹（连接关系仍照常喂给模型，并随 24 小时定时刷新更新），避免依赖边抖动导致反复调模型。存量资产的旧裸十六进制指纹在下次检查时静默就地升级为 `v2:` 指纹（不改 `annotated_at`、不触发上线全网重标）。
 
 `annotateDue`（`server/internal/assetmap/annotate.go:112`）每轮最多标 3 台（`annotatePerRound`，`server/internal/assetmap/annotate.go:31`），已退役（`retired_at` 非空）的资产不再标注：
 
@@ -246,7 +246,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 优先级由 `sourceRank` 定义：`ai=1`、`investigation=2`、`human=3`（`server/internal/assetmap/services.go:31`）。`SetServiceNote`（`server/internal/assetmap/services.go:53`）在事务里 `FOR UPDATE` 锁资产行：资产上必须存在该监听，旧来源优先级更高时返回 `errLowerSource`；`Name` 为空表示清除，同样遵守优先级。`CleanNote`（`server/internal/assetmap/services.go:87`）截断名称 32 字、说明 300 字，风险只接受 `high / medium / low` 或空；`Risk` 覆盖按端口推测的风险档，进而影响风险分。
 
-调查入口在 `web/src/pages/AttackSurfacePage.tsx:272`：点「调查」关闭抽屉，用 `useHandoff`（`web/src/components/Handoff.tsx:26`）打开 Orchestrator Copilot 并填入可编辑草稿，提示词要求只读核查软件、服务单元与访问必要性、给出风险评估与建议，不修改配置或重启服务（`web/src/i18n.tsx:2424`）。调查会话里的命令照常受命令名单与审批约束，详见 [Orchestrator Copilot、会话与工具](../04-ai/copilot.md) 与 [命令执行闸门与审批](../04-ai/command-gate.md)。
+调查入口在 `web/src/pages/AttackSurfacePage.tsx:274`：点「调查」关闭抽屉，用 `useHandoff`（`web/src/components/Handoff.tsx:26`）打开 Orchestrator Copilot 并填入可编辑草稿，提示词要求只读核查软件、服务单元与访问必要性、给出风险评估与建议，不修改配置或重启服务（`web/src/i18n.tsx:2424`）。调查会话里的命令照常受命令名单与审批约束，详见 [Orchestrator Copilot、会话与工具](../04-ai/copilot.md) 与 [命令执行闸门与审批](../04-ai/command-gate.md)。
 
 **公网外联调查结论**同构地存在 `assets.egress_notes`，键为公网地址（`server/internal/assetmap/egress.go:21`）：`egress` 工具（`server/internal/agentchat/egress.go:29`）以 `investigation` 来源写入；`SetEgressNote`（`server/internal/assetmap/egress.go:31`）只收这台主机最近 30 天确实连过的公网地址，对不上时返回最近连过的最多 10 个公网地址（`server/internal/assetmap/egress.go:71`）；优先级与服务说明相同。当前 HTTP API 未见写入 `egress_notes` 的人工端点，人工可通过资产标注的 `relation_notes` 给用途（未发现独立人工 API，按当前代码记录）。
 
@@ -271,7 +271,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 
 区域请求校验（`server/internal/api/assetmap.go:453`）：名称 1–64 字、`kind` 为 `internal / dmz / external / cloud`、`cidrs` 最多 64 个且规范成网络地址写法、`responseTier` 为 `lab / production / core` 或 null；同名区域返回 409。`profile` 更新中角色 1–32 字、说明不超过 300 字、重要程度 1–5；`unlock` 校验 `assetmap.Lockable`，但错误文案写的是 `role / summary / criticality`（`server/internal/api/assetmap.go:294`）。
 
-前端页面：`/asset-map` → `AssetMapPage`（`web/src/App.tsx:107`、`web/src/pages/AssetMapPage.tsx:133`），支持搜索、隐藏/显示未纳管与互联网节点、全局 admin 的「全部组」开关；点击节点显示资产画像或未纳管/别组/互联网说明，点击边显示关系说明、端口、进程、计数、最近活动与公网目的明细。`/attack-surface` → `AttackSurfacePage`（`web/src/App.tsx:108`、`web/src/pages/AttackSurfacePage.tsx:49`），默认图视图（互联网与各区域 → 资产卡片与对外服务行 → 观测访问路径），可切列表按风险分排序；「隐藏低危」默认开启，但有公网访问的低危服务仍显示；顶部汇总卡、无清单资产提示、盲区、网段与区域抽屉（`web/src/pages/AttackSurfacePage.tsx:346`）、服务详情抽屉（`web/src/pages/AttackSurfacePage.tsx:256`）。资产画像组件 `AssetProfileView`（`web/src/components/AssetProfile.tsx:138`）同时用于资产图谱节点、资产详情页与资产详情侧栏。
+前端页面：`/asset-map` → `AssetMapPage`（`web/src/App.tsx:107`、`web/src/pages/AssetMapPage.tsx:133`），支持搜索、隐藏/显示未纳管与互联网节点、全局 admin 的「全部组」开关；点击节点显示资产画像或未纳管/别组/互联网说明，点击边显示关系说明、端口、进程、计数、最近活动与公网目的明细。`/attack-surface` → `AttackSurfacePage`（`web/src/App.tsx:108`、`web/src/pages/AttackSurfacePage.tsx:49`），默认图视图（互联网与各区域 → 资产卡片与对外服务行 → 观测访问路径），可切列表按风险分排序；「隐藏低危」默认开启，但有公网访问的低危服务仍显示；顶部汇总卡、无清单资产提示、盲区、网段与区域抽屉（`web/src/pages/AttackSurfacePage.tsx:348`）、服务详情抽屉（`web/src/pages/AttackSurfacePage.tsx:258`）。资产画像组件 `AssetProfileView`（`web/src/components/AssetProfile.tsx:138`）同时用于资产图谱节点、资产详情页与资产详情侧栏。
 
 ## 配置与环境变量
 
@@ -307,7 +307,7 @@ WHERE id='assetmap.delivery' AND value='"legacy"'::jsonb;
 | `server/internal/assetmap/inventory.go` | 5001 监听/云/系统名/容器与 5020 软件清单解析清洗 |
 | `server/internal/assetmap/links.go` | 连接归一化、源地址补全、依赖判定、事件→边身份 |
 | `server/internal/assetmap/ports.go` | 端口→服务名/类别/风险档表 |
-| `server/internal/assetmap/zone.go` | 区域判定、公私地址、暴露级别 |
+| `server/internal/assetmap/zone.go` | 区域判定、公私地址、暴露等级 |
 | `server/internal/assetmap/surface.go` | 暴露面、风险分、访问来源、盲区与汇总 |
 | `server/internal/assetmap/view.go` | 按组加载图谱原料、容器地址归属、图谱节点/边、公网目的明细 |
 | `server/internal/assetmap/annotate.go` | 事实汇总、指纹、标注调度、模型调用、输出校验、锁定写入 |

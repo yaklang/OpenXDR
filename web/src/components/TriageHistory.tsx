@@ -36,18 +36,18 @@ export function TriageHistory({ id }: { id: string }) {
     <Typography.Text type="secondary">{t('triageRunHint')}</Typography.Text>
     {open && <div style={{ marginTop: 14 }}>
       {query.isError && <LoadError error={query.error} onRetry={() => query.refetch()} />}
-      <Table<TriageRun> size="small" rowKey="id" loading={query.isPending} dataSource={query.data?.items ?? []} pagination={false} scroll={{ x: 1060 }} columns={[
-        { title: t('thTime'), width: 170, render: (_, row) => fmtTime(row.started_at) },
+      <Table<TriageRun> size="small" rowKey="id" loading={query.isPending} dataSource={query.data?.items ?? []} pagination={false} scroll={{ x: 900 }} columns={[
+        { title: t('thTime'), width: 110, render: (_, row) => fmtTime(row.started_at) },
         // 推理没在超时内跑完不是研判失败：推理慢，稍后原样重试
-        { title: t('thStatus'), width: 130, render: (_, row) => <Tag color={row.status === 'failed' ? 'error' : row.status === 'succeeded' ? 'success' : 'default'}>{row.status === 'running' && !row.heartbeat_valid ? t('triageRunUnknown') : row.error_code === 'inference_timeout' ? t('triageRunSlow') : t(statuses[row.status])}</Tag> },
-        { title: t('triageRunTrigger'), width: 120, render: (_, row) => t(row.trigger.startsWith('capability_upgrade_v') ? 'triageRunCapability' : triggers[row.trigger as keyof typeof triggers] ?? 'triageRunUnknown') },
-        { title: t('triageRunWait'), width: 95, render: (_, row) => row.ready_at ? seconds(Math.max(0, Date.parse(row.started_at) - Date.parse(row.ready_at))) : '—' },
-        { title: t('triageRunDuration'), width: 105, render: (_, row) => row.status === 'running' ? '—' : row.error_code === 'lease_replaced' ? t('triageRunUnknown') : seconds(row.duration_ms) },
-        { title: t('triageRunModel'), width: 190, render: (_, row) => `${row.model || '—'} · ${row.model_calls ?? 0} / ${seconds(row.model_ms)}` },
-        { title: t('triageRunTools'), width: 150, render: (_, row) => `${row.tool_calls ?? 0} / ${seconds(row.tool_ms)} (${row.tool_errors ?? 0})` },
+        { title: t('thStatus'), width: 100, render: (_, row) => <Tag color={row.status === 'failed' ? 'error' : row.status === 'succeeded' ? 'success' : 'default'}>{row.status === 'running' && !row.heartbeat_valid ? t('triageRunUnknown') : row.error_code === 'inference_timeout' ? t('triageRunSlow') : t(statuses[row.status])}</Tag> },
+        { title: t('triageRunTrigger'), width: 100, render: (_, row) => t(row.trigger.startsWith('capability_upgrade_v') ? 'triageRunCapability' : triggers[row.trigger as keyof typeof triggers] ?? 'triageRunUnknown') },
+        { title: t('triageRunWait'), width: 84, render: (_, row) => row.ready_at ? seconds(Math.max(0, Date.parse(row.started_at) - Date.parse(row.ready_at))) : '—' },
+        { title: t('triageRunDuration'), width: 84, render: (_, row) => row.status === 'running' ? '—' : row.error_code === 'lease_replaced' ? t('triageRunUnknown') : seconds(row.duration_ms) },
+        { title: t('triageRunModel'), render: (_, row) => `${row.model || '—'} · ${row.model_calls ?? 0} / ${seconds(row.model_ms)}` },
+        { title: t('triageRunTools'), width: 120, render: (_, row) => `${row.tool_calls ?? 0} / ${seconds(row.tool_ms)} (${row.tool_errors ?? 0})` },
         {
           title: 'Token',
-          width: 155,
+          width: 120,
           render: (_, row) => {
             const total = (row.input_tokens ?? 0) + (row.output_tokens ?? 0)
             const cacheRead = row.cache_read_tokens ?? 0

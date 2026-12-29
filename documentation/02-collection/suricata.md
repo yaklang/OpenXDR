@@ -20,7 +20,7 @@ OpenXDR 接收外部 Suricata 已产生的 EVE `alert` 事件，经独立集成 
 
 接入走[外部系统集成 API](../deployment.md#外部系统集成-api)，没有 Suricata 专属环境变量。前提是已配置 `HOST_CREDENTIAL_KEY`（base64 编码 32 字节密钥，`server/internal/hostimport/vault.go:51-57`）；`publicMux` 用它经 HKDF 派生游标密钥 `openxdr/integration-cursor/v1`，密钥格式无效则启动即退出，未配置则集成 API 返回 503（`server/main.go:1587-1623`、`server/internal/hostimport/vault.go:42-49`）。
 
-1. 全局管理员在控制台「系统集成」创建并启用集成（`/api/system-integrations`，仅 `admin` 可管理，`server/internal/api/integrations.go:404-414`）。
+1. 全局管理员在控制台「产品对接」创建并启用集成（`/api/system-integrations`，仅 `admin` 可管理，`server/internal/api/integrations.go:404-414`）。
 2. scopes 勾选「Suricata 告警写入」（`suricata:write`），授权组**恰好一个**；保存时含 `suricata:write`、`flows:write`、`events:write` 或 `av:write` 而组数不为 1 直接 400（`server/internal/api/integrations.go:191-194`）。运行时授权组数不为 1 也回 403（`server/internal/integration/service.go:318-320`）。
 3. 为该集成签发 Token（`POST /api/system-integrations/{id}/tokens`）：Token scope 必须是集成 scope 子集（`server/internal/api/integrations.go:346-351`）；有效期 `days` 缺省 90、范围 1..365（`server/internal/api/integrations.go:326-332`）；明文 `oxi_` + 32 字节随机数的 base64url，仅在签发响应中出现一次，库里只存 SHA-256 摘要与前 12 字符前缀（`server/internal/api/integrations.go:352-357`、`server/internal/integration/service.go:58-61`）。未配主密钥时签发返回 409（`server/internal/api/integrations.go:333-336`）。
 4. 吊销 `DELETE /api/system-integrations/{id}/tokens/{tokenId}` 置 `revoked=true`（`server/internal/api/integrations.go:372-403`）；到期、吊销、集成停用均在下一次请求认证时立即生效（`server/internal/integration/service.go:202-223`）。

@@ -9,7 +9,7 @@ import { useCopilotContext } from '../app/copilot'
 import { useCanAct, useSession } from '../app/session'
 import { useCanChat, useHandoff } from '../components/Handoff'
 import { HostLink } from '../components/HostLink'
-import { FilterCard, Page, STICKY_HEADER, useWideTable } from '../components/Page'
+import { FilterCard, Page, ROOMY_ONLY, STICKY_HEADER, useRoomyTable, useWideTable } from '../components/Page'
 import { Ago, EmptyHint, Refreshed } from '../components/Ago'
 import { LoadError } from '../components/LoadError'
 import { ResolveModal } from '../components/ResolveModal'
@@ -108,6 +108,7 @@ function FindingWorkDetails({ finding: f, onCommand }: { finding: FindingRow; on
 // 运维待办：展示平台跟进责任与复查计划，人工操作仍单独记录。
 export function FindingsPage() {
   const wideTable = useWideTable()
+  const roomy = useRoomyTable()
   const { t } = useI18n()
   const { message } = App.useApp()
   const client = useQueryClient()
@@ -295,7 +296,7 @@ export function FindingsPage() {
         )}
         {isError ? <LoadError error={error} onRetry={() => refetch()} /> : <Table<FindingRow>
           sticky={STICKY_HEADER}
-          scroll={{ x: 1590 }}
+          scroll={{ x: roomy ? 1260 : 980 }}
           tableLayout="fixed"
           rowKey="id"
           rowSelection={{ selectedRowKeys: selected, onChange: keys => setSelected(keys as string[]), getCheckboxProps: f => ({ disabled: !selectable(f) }) }}
@@ -313,15 +314,15 @@ export function FindingsPage() {
             </div>,
           }}
           columns={[
-            { title: t('thSeverity'), dataIndex: 'severity', width: 95, sorter: (a, b) => SEVERITY[a.severity].rank - SEVERITY[b.severity].rank, render: (v: FindingRow['severity']) => <Tag color={SEVERITY[v]?.color}>{t(SEVERITY[v]?.key ?? 'sev1')}</Tag> },
-            { title: t('thTitle'), dataIndex: 'title', sorter: (a, b) => a.title.localeCompare(b.title), render: (v, f) => <Space orientation="vertical" size={0} style={{ width: '100%', overflowWrap: 'anywhere' }}><span>{v}</span><Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>{f.key}</Typography.Text></Space> },
-            { title: t('findingWorkColumn'), width: 190, render: (_, f) => <FindingWorkSummary finding={f} /> },
-            { title: t('thHostname'), dataIndex: 'assetId', width: 140, sorter: (a, b) => (a.hostname ?? '').localeCompare(b.hostname ?? ''), render: (v, f) => <HostLink id={v} fallback={f.hostname} /> },
-            { title: t('group'), dataIndex: 'groupId', width: 120, sorter: (a, b) => (groups.find(g => g.id === a.groupId)?.name ?? '').localeCompare(groups.find(g => g.id === b.groupId)?.name ?? ''), render: v => groups.find(g => g.id === v)?.name ?? v.slice(0, 8) },
-            { title: t('thFirstSeen'), dataIndex: 'firstSeen', width: 115, sorter: (a, b) => a.firstSeen.localeCompare(b.firstSeen), render: v => <Ago iso={v} /> },
-            { title: t('thLastConfirmed'), dataIndex: 'lastSeen', width: 115, sorter: (a, b) => a.lastSeen.localeCompare(b.lastSeen), render: v => <Ago iso={v} /> },
+            { title: t('thSeverity'), dataIndex: 'severity', width: 84, sorter: (a, b) => SEVERITY[a.severity].rank - SEVERITY[b.severity].rank, render: (v: FindingRow['severity']) => <Tag color={SEVERITY[v]?.color}>{t(SEVERITY[v]?.key ?? 'sev1')}</Tag> },
+            { title: t('thTitle'), dataIndex: 'title', sorter: (a, b) => a.title.localeCompare(b.title), render: (v, f) => <Space orientation="vertical" size={0} style={{ width: '100%', overflowWrap: 'anywhere' }}><span>{v}</span><Typography.Text type="secondary" style={{ fontSize: 12 }}>{!roomy && <><HostLink id={f.assetId} fallback={f.hostname} /> · {groups.find(g => g.id === f.groupId)?.name ?? f.groupId.slice(0, 8)} · </>}<span className="mono">{f.key}</span></Typography.Text></Space> },
+            { title: t('findingWorkColumn'), width: 170, render: (_, f) => <FindingWorkSummary finding={f} /> },
+            { responsive: ROOMY_ONLY, title: t('thHostname'), dataIndex: 'assetId', width: 130, sorter: (a, b) => (a.hostname ?? '').localeCompare(b.hostname ?? ''), render: (v, f) => <HostLink id={v} fallback={f.hostname} /> },
+            { responsive: ROOMY_ONLY, title: t('group'), dataIndex: 'groupId', width: 120, sorter: (a, b) => (groups.find(g => g.id === a.groupId)?.name ?? '').localeCompare(groups.find(g => g.id === b.groupId)?.name ?? ''), render: v => groups.find(g => g.id === v)?.name ?? v.slice(0, 8) },
+            { responsive: ROOMY_ONLY, title: t('thFirstSeen'), dataIndex: 'firstSeen', width: 104, sorter: (a, b) => a.firstSeen.localeCompare(b.firstSeen), render: v => <Ago iso={v} /> },
+            { title: t('thLastConfirmed'), dataIndex: 'lastSeen', width: 104, sorter: (a, b) => a.lastSeen.localeCompare(b.lastSeen), render: v => <Ago iso={v} /> },
             {
-              title: t('thStatus'), dataIndex: 'status', width: 110,
+              title: t('thStatus'), dataIndex: 'status', width: 92,
               sorter: (a, b) => a.status.localeCompare(b.status),
               render: (v: FindingRow['status'], f) => (
                 <Tooltip title={f.note && t('noteBy', { who: f.resolvedBy ?? '', note: f.note })}>
@@ -330,7 +331,7 @@ export function FindingsPage() {
               ),
             },
             {
-              title: t('actions'), width: 256, fixed: wideTable ? 'right' : undefined,
+              title: t('actions'), width: roomy ? 256 : 168, fixed: wideTable ? 'right' : undefined,
               render: (_, f) => (
                 <TableActions>
                   {f.sessionId && <SessionRecordLink sessionId={f.sessionId} />}

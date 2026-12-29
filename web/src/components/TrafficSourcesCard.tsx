@@ -100,7 +100,7 @@ export function TrafficSourcesCard() {
           loading={query.isPending}
           dataSource={items}
           pagination={false}
-          scroll={{ x: 1080 }}
+          scroll={{ x: 940 }}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('trafficSourceEmpty')} /> }}
           columns={[
             {
@@ -112,7 +112,7 @@ export function TrafficSourcesCard() {
                 </Space>
               ),
             },
-            { title: t('group'), dataIndex: 'groupName', width: 140 },
+            { title: t('group'), dataIndex: 'groupName', width: 120 },
             {
               title: t('trafficSourceToken'),
               width: 150,
@@ -125,7 +125,7 @@ export function TrafficSourcesCard() {
             },
             {
               title: t('trafficSourceState'),
-              width: 220,
+              width: 180,
               render: (_, row) => failing(row) ? (
                 <Space orientation="vertical" size={2}>
                   <span>{t('trafficSourceFailure')} · <Ago iso={row.lastErrorAt} /></span>

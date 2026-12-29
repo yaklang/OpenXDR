@@ -21,7 +21,7 @@ export interface NavGroup {
   admin?: boolean
 }
 
-// 菜单即信息架构：态势总览为主入口，AI 交互以全站悬浮 Copilot（可展开全屏）呈现，原有能力按运营动线归组
+// 菜单即信息架构：总览为主入口，AI 交互以全站悬浮 Copilot（可展开全屏）呈现，原有能力按运营动线归组
 export const NAV: (NavItem | NavGroup)[] = [
   { path: '/overview', key: 'navOverview', icon: <DashboardOutlined />, hotkey: 'o' },
   {

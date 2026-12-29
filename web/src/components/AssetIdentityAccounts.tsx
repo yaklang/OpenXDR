@@ -34,15 +34,15 @@ export function AssetIdentityAccounts({ asset }: { asset: Asset }) {
     {query.isError ? <LoadError error={query.error} onRetry={() => query.refetch()} /> : <>
       {!!data?.pending && <Alert type="info" showIcon title={t('assetAccountsPending', { n: data.pending })} />}
       {data?.truncated && <Alert type="info" showIcon title={t('identityAccountsTruncated')} />}
-      <Table<IdentityAccount> size="small" rowKey="id" loading={query.isPending} dataSource={data?.accounts ?? []} scroll={{ x: 720 }}
+      <Table<IdentityAccount> size="small" rowKey="id" loading={query.isPending} dataSource={data?.accounts ?? []} scroll={{ x: 600 }}
         pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('assetAccountsEmpty')} /> }}
         columns={[
           { title: t('thUser'), key: 'account', render: (_, a) => <AccountName account={a} /> },
-          { title: t('identityLogins'), dataIndex: 'logins', width: 240, render: v => <LoginSummary stat={v} /> },
-          { title: t('identityLastInInventory'), dataIndex: 'lastSeen', width: 170, render: fmtTime },
+          { title: t('identityLogins'), dataIndex: 'logins', width: 190, render: v => <LoginSummary stat={v} /> },
+          { title: t('identityLastInInventory'), dataIndex: 'lastSeen', width: 110, render: fmtTime },
           {
-            title: t('identityName'), key: 'identity', width: 200,
+            title: t('identityName'), key: 'identity', width: 140,
             render: (_, a) => a.identityId
               ? <Space size={4} wrap><BasisTag basis={a.basis} /><Link to={`/identities/${a.identityId}`}>{t('identityOpen')}</Link></Space>
               : <Typography.Text type="secondary">{t('identityNotLinked')}</Typography.Text>,
@@ -50,12 +50,12 @@ export function AssetIdentityAccounts({ asset }: { asset: Asset }) {
         ]} />
       {(data?.unmatched.length ?? 0) > 0 && <>
         <Typography.Text strong>{t('assetAccountsUnmatched')}</Typography.Text>
-        <Table<UnmatchedLogin> size="small" rowKey={u => `${u.name}:${u.state}`} dataSource={data?.unmatched ?? []} scroll={{ x: 720 }}
+        <Table<UnmatchedLogin> size="small" rowKey={u => `${u.name}:${u.state}`} dataSource={data?.unmatched ?? []} scroll={{ x: 600 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
           columns={[
             { title: t('thUser'), dataIndex: 'name', render: v => <span style={{ overflowWrap: 'anywhere' }}>{v}</span> },
-            { title: t('loginMatchState'), dataIndex: 'state', width: 200, render: (v: UnmatchedLogin['state']) => <Tag color="warning">{t(UNMATCHED[v] ?? 'identityUnknown')}</Tag> },
-            { title: t('identityLogins'), key: 'logins', width: 240, render: (_, u) => <LoginSummary stat={u} /> },
+            { title: t('loginMatchState'), dataIndex: 'state', width: 160, render: (v: UnmatchedLogin['state']) => <Tag color="warning">{t(UNMATCHED[v] ?? 'identityUnknown')}</Tag> },
+            { title: t('identityLogins'), key: 'logins', width: 190, render: (_, u) => <LoginSummary stat={u} /> },
           ]} />
       </>}
     </>}

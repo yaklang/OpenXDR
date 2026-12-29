@@ -163,13 +163,13 @@ POST 请求体（`server/internal/api/command_verification.go:50`、`server/inte
 
 ### 4.3 管理控制台入口
 
-「资产详情 → 指令 → 效果复核」打开 `CommandVerificationDrawer`（`web/src/pages/AssetDetailPage.tsx:606`、`web/src/components/CommandVerificationDrawer.tsx:46`）。`canEdit` 由 `useCanActIn(asset.groupId)` 计算：全局 admin，或全局非 viewer 且组内为 admin/analyst（`web/src/app/session.tsx:59`、`web/src/app/session.tsx:84`、`web/src/pages/AssetDetailPage.tsx:179`）。
+「资产详情 → 指令 → 效果复核」打开 `CommandVerificationDrawer`（`web/src/pages/AssetDetailPage.tsx:610`、`web/src/components/CommandVerificationDrawer.tsx:46`）。`canEdit` 由 `useCanActIn(asset.groupId)` 计算：全局 admin，或全局非 viewer 且组内为 admin/analyst（`web/src/app/session.tsx:59`、`web/src/app/session.tsx:84`、`web/src/pages/AssetDetailPage.tsx:179`）。
 
 - 表单默认 `outcome=inconclusive`、`eventIds=[]`；校验字节长度（`TextEncoder` ≤4000）、UUID 格式、非零、去重、最多 20 条，明确结论至少 1 条（`web/src/components/CommandVerificationDrawer.tsx:73`、`web/src/components/CommandVerificationDrawer.tsx:80`、`web/src/components/CommandVerificationDrawer.tsx:88`）。
 - 保存时禁用表单并显示进度；失败保留输入并提示刷新历史确认是否已保存（`web/src/components/CommandVerificationDrawer.tsx:58`、`web/src/components/CommandVerificationDrawer.tsx:81`）。
 - 历史按页展示（每页 10 条，前端分页），截断时显示提示；证据原文仅在展开时请求详情，分别展示下发后证据与下发前上下文；来源、方法、会话 ID、记录者与复核时指令状态分列显示（`web/src/components/CommandVerificationDrawer.tsx:99`、`web/src/components/CommandVerificationDrawer.tsx:101`、`web/src/components/CommandVerificationDrawer.tsx:113`）。
-- 查询 key 含用户/角色/组信息 `scope`，`gcTime: 0`，抽屉关闭即移除缓存；抽屉 key 含 `command.id:asset.groupId`，资产换组重建抽屉（`web/src/components/CommandVerificationDrawer.tsx:50`、`web/src/components/CommandVerificationDrawer.tsx:56`、`web/src/pages/AssetDetailPage.tsx:408`）。
-- 中文与英文文案成对维护（`web/src/i18n.tsx:244`、`web/src/i18n.tsx:3812`）；API 类型见 `web/src/api.ts:460`。
+- 查询 key 含用户/角色/组信息 `scope`，`gcTime: 0`，抽屉关闭即移除缓存；抽屉 key 含 `command.id:asset.groupId`，资产换组重建抽屉（`web/src/components/CommandVerificationDrawer.tsx:50`、`web/src/components/CommandVerificationDrawer.tsx:56`、`web/src/pages/AssetDetailPage.tsx:412`）。
+- 中文与英文文案成对维护（`web/src/i18n.tsx:244`、`web/src/i18n.tsx:3804`）；API 类型见 `web/src/api.ts:460`。
 
 ## 5. 数据模型与存储
 

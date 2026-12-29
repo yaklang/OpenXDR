@@ -230,7 +230,7 @@ function FactsTab({ facts, refId, adding, onAdded }: { facts: UseQueryResult<Fac
           dataSource={rows}
           pagination={pagination}
           rowClassName={rowClassName}
-          scroll={{ x: 1200 }}
+          scroll={{ x: 980 }}
           locale={{ emptyText: <EmptyHint title={t('factEmpty')} hint={t('factEmptyHint')} /> }}
           columns={[
             {
@@ -240,11 +240,11 @@ function FactsTab({ facts, refId, adding, onAdded }: { facts: UseQueryResult<Fac
                 {f.retiredAt && <Tooltip title={`${f.retiredBy ?? ''} · ${fmtTime(f.retiredAt)}`}><Tag>{t('factRetired')}</Tag></Tooltip>}
               </Flex>,
             },
-            { title: t('factSubject'), key: 'subject', width: 210, render: (_, f) => <FactSubject f={f} /> },
-            { title: t('factHolder'), dataIndex: 'holder', width: 130, ellipsis: { showTitle: false }, render: (v: string, f) => (v ? <Tooltip title={v}><span>{f.holderName || v}</span></Tooltip> : '-') },
+            { title: t('factSubject'), key: 'subject', width: 190, render: (_, f) => <FactSubject f={f} /> },
+            { title: t('factHolder'), dataIndex: 'holder', width: 110, render: (v: string, f) => (v ? <Tooltip title={v}><span>{f.holderName || v}</span></Tooltip> : '-') },
             { title: t('factContent'), dataIndex: 'content', render: v => <Clamp text={v} /> },
             {
-              title: t('thSource'), dataIndex: 'source', width: 120,
+              title: t('thSource'), dataIndex: 'source', width: 100,
               render: (v: string, f) => <Flex vertical gap={2} align="flex-start"><Tag variant="filled">{t(`factSource_${v}` as MsgKey)}</Tag><Typography.Text type="secondary" style={{ fontSize: 12 }}>{f.createdBy}</Typography.Text></Flex>,
             },
             { title: t('thExpires'), dataIndex: 'expiresAt', width: 90, sorter: (a, b) => (a.expiresAt ?? '9999').localeCompare(b.expiresAt ?? '9999'), render: (_, f) => expiry(f) },
@@ -253,7 +253,7 @@ function FactsTab({ facts, refId, adding, onAdded }: { facts: UseQueryResult<Fac
               render: (v: number, f) => <Flex vertical gap={0}><span>{v}</span>{f.lastCitedAt && <Typography.Text type="secondary" style={{ fontSize: 12 }}><Ago iso={f.lastCitedAt} /></Typography.Text>}</Flex>,
             },
             ...(isAdmin ? [{
-              title: t('actions'), key: 'act', width: 130, fixed: 'right' as const,
+              title: t('actions'), key: 'act', width: 110, fixed: 'right' as const,
               render: (_: unknown, f: Fact) => !f.retiredAt && (
                 <TableActions>
                   <Button type="link" size="small" onClick={() => setEditing(f)}>{t('factEdit')}</Button>
@@ -395,13 +395,13 @@ function IntentsTab({ intents, refId }: { intents: UseQueryResult<Intent[]>; ref
           dataSource={rows}
           pagination={pagination}
           rowClassName={rowClassName}
-          scroll={{ x: 1200 }}
+          scroll={{ x: 980 }}
           locale={{ emptyText: <EmptyHint title={t(view === 'active' ? 'intentEmpty' : 'intentHistoryEmpty')} hint={view === 'active' ? t('intentEmptyHint') : undefined} /> }}
           columns={[
             { title: t('factRef'), dataIndex: 'ref', width: 130, render: (v: string) => <Typography.Text className="mono" copyable style={{ fontSize: 12.5 }}>{v}</Typography.Text> },
-            { title: t('intentBy'), dataIndex: 'createdBy', width: 200, ellipsis: { showTitle: false }, render: (v: string, i) => <Tooltip title={v}><span>{i.createdByName || v}</span></Tooltip> },
+            { title: t('intentBy'), dataIndex: 'createdBy', width: 120, render: (v: string, i) => <Tooltip title={v}><span>{i.createdByName || v}</span></Tooltip> },
             {
-              title: t('intentHosts'), dataIndex: 'assetIds', width: 220,
+              title: t('intentHosts'), dataIndex: 'assetIds', width: 170,
               render: (v: string[], i) => <Flex wrap gap={6}>{v.map((id, n) => <HostLink key={id} id={id} fallback={i.hostnames?.[n]} />)}</Flex>,
             },
             {
@@ -412,12 +412,12 @@ function IntentsTab({ intents, refId }: { intents: UseQueryResult<Intent[]>; ref
               </Flex>,
             },
             {
-              title: t('intentWindow'), key: 'window', width: 260, sorter: (a, b) => a.startsAt.localeCompare(b.startsAt),
+              title: t('intentWindow'), key: 'window', width: 200, sorter: (a, b) => a.startsAt.localeCompare(b.startsAt),
               render: (_, i) => <Flex wrap gap={6} align="center"><span>{fmtTime(i.startsAt)} – {fmtTime(i.expiresAt)}</span>{i.late && <Tooltip title={t('intentLateHint')}><Tag color="orange">{t('intentLate')}</Tag></Tooltip>}</Flex>,
             },
-            { title: t('thStatus'), key: 'status', width: 110, render: (_, i) => status(i) },
+            { title: t('thStatus'), key: 'status', width: 96, render: (_, i) => status(i) },
             {
-              title: t('actions'), key: 'act', width: 110,
+              title: t('actions'), key: 'act', width: 90,
               render: (_, i) => i.active && (isAdmin || i.createdBy === `user:${me.username}`) && (
                 <Popconfirm title={t('intentConfirmEnd')} onConfirm={() => end(i.id)}>
                   <Button type="link" size="small" danger>{t('intentEnd')}</Button>

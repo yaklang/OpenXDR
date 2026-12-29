@@ -79,7 +79,7 @@ export function AVRulesPage() {
           rowKey="id"
           size="small"
           loading={isPending}
-          scroll={{ x: 1000 }}
+          scroll={{ x: 960 }}
           dataSource={data ?? []}
           pagination={{ defaultPageSize: 20, hideOnSinglePage: true }}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('avRuleEmpty')} /> }}
@@ -90,7 +90,7 @@ export function AVRulesPage() {
             { title: t('avRuleSHA256'), dataIndex: 'sha256', width: 140, render: v => <Typography.Text className="mono" copyable={{ text: v }}>{String(v ?? '').slice(0, 12)}</Typography.Text> },
             { title: t('avRuleEnabled'), dataIndex: 'enabled', width: 90, render: (v, r) => <Switch size="small" checked={v} loading={togglingId === r.id} disabled={!isAdmin || togglingId === r.id} onChange={on => void toggle(r, on)} /> },
             { title: t('avRuleUpdatedBy'), dataIndex: 'updatedBy', width: 120, render: v => v || '—' },
-            { title: t('avRuleUpdatedAt'), dataIndex: 'updatedAt', width: 170, render: fmtTime },
+            { title: t('avRuleUpdatedAt'), dataIndex: 'updatedAt', width: 160, render: fmtTime },
             ...(isAdmin
               ? [{
                   title: t('actions'), width: 150,

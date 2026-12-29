@@ -141,7 +141,7 @@ func (in CustomFeedInput) validate() (string, error) {
 		return "", errors.New("格式只能是 list、hosts 或 threatfox")
 	}
 	if in.Severity < 1 || in.Severity > 5 {
-		return "", errors.New("级别须在 1–5 之间")
+		return "", errors.New("等级须在 1–5 之间")
 	}
 	u, err := url.Parse(in.URL)
 	if err != nil || len(in.URL) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {

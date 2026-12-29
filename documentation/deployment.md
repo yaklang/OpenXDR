@@ -113,7 +113,7 @@ echo '*.* @<server>:514' >> /etc/rsyslog.conf && systemctl restart rsyslog
 
 ### ntopng / nProbe 流量
 
-控制台「系统集成」启用 `flows:write` 并唯一绑定组，签发 Token 后通过 HTTPS 导入标签式 JSON，无需新增监听端口（`POST /api/integration/v1/...`，见 [外部系统集成](07-platform/integrations.md) 与 [流量接入说明](../integrations/flows/README.md)）。支持 IPv4/IPv6、协议、端口、首包时间与双向计数；归属与检索边界见 `integrations/flows/README.md`。Suricata EVE 接入见 [Suricata EVE 告警接入](02-collection/suricata.md)。
+控制台「产品对接」启用 `flows:write` 并唯一绑定组，签发 Token 后通过 HTTPS 导入标签式 JSON，无需新增监听端口（`POST /api/integration/v1/...`，见 [外部系统集成](07-platform/integrations.md) 与 [流量接入说明](../integrations/flows/README.md)）。支持 IPv4/IPv6、协议、端口、首包时间与双向计数；归属与检索边界见 `integrations/flows/README.md`。Suricata EVE 接入见 [Suricata EVE 告警接入](02-collection/suricata.md)。
 
 ## 3. 威胁情报
 
@@ -124,7 +124,7 @@ echo '*.* @<server>:514' >> /etc/rsyslog.conf && systemctl restart rsyslog
 ### 3.2 VirusTotal 文件报告查询与集中 AV 扫描
 
 - **VirusTotal 文件查询**：「系统设置 → 外部情报查询」填 `VT_API_KEY`（或 `vtKey`），「威胁情报」页输入 32/40/64 位十六进制哈希调 `POST /api/intel/vt/lookup`（analyst，`server/internal/api/vtlookup.go:17`）。查询发给 `www.virustotal.com/api/v3/files/{hash}`，只列 malicious/suspicious 前 10 引擎（`verdict` / `result`）；同一哈希跨节点串行；结果缓存 48 小时、跨节点额度共用 `VT_PER_MINUTE=4` / `VT_PER_DAY=500`；404 视为未收录；**不自动写 IOC**（控制台按钮人工加入 `source=virustotal`，仅 admin 可点）。详见 [文件检测与 AV](03-detection/av.md#9-virustotal-文件报告查询)。
-- **集中 AV 扫描节点**：仓库 `deploy/av/` 提供独立 Docker 编排（ClamAV + YARA + `server/cmd/avscanner`，默认 `127.0.0.1:8095`），不默认并入安装编排。前置：全部 server 节点都已升级到带 AV 接入的版本（旧节点会把扫描结论当普通事件落库、不出告警），控制台「系统集成」新建 `av:write` 集成并**恰好授权一个组**，签发 Token 写入 `.env` 的 `OPENXDR_TOKEN`；`AV_KEY` 为 `POST /scan` 的 Bearer 密钥。一键启动：
+- **集中 AV 扫描节点**：仓库 `deploy/av/` 提供独立 Docker 编排（ClamAV + YARA + `server/cmd/avscanner`，默认 `127.0.0.1:8095`），不默认并入安装编排。前置：全部 server 节点都已升级到带 AV 接入的版本（旧节点会把扫描结论当普通事件落库、不出告警），控制台「产品对接」新建 `av:write` 集成并**恰好授权一个组**，签发 Token 写入 `.env` 的 `OPENXDR_TOKEN`；`AV_KEY` 为 `POST /scan` 的 Bearer 密钥。一键启动：
 
 ```bash
 cp deploy/av/.env.example deploy/av/.env
@@ -138,7 +138,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 
 - **IOC 库**：恶意 IP / 域名 / 文件哈希 / TLSH 模糊哈希（`kind=fuzzy`，70 位十六进制）；事件入库时自动碰撞，命中即告警并走去重、抑制、关联。域名按后缀匹配；精确哈希匹配 agent 上报的 exe / 文件 SHA-256 等；TLSH 模糊哈希按距离 ≤ `FUZZY_MATCH_THRESHOLD`（默认 30）匹配，命中规则 `intel:fuzzy:<tlsh>`（只告警，不触发自动处置）。手工 `POST /api/intel` 可显式 `kind:"fuzzy"`；结案 `closed` 或 AI 研判恶意（`INTEL_CONFIRM_AI_ENABLED` 默认关）时把事件顶层 `file` 的 SHA-256 与 TLSH（1001 Create/Update 或 AV 判恶意，排除系统路径）写入 `source=confirmed` IOC（默认 90 天），改判 `false_positive` 撤销；`confirmed` IOC 命中只提出处置。详见 [检测与降噪主链路](03-detection/pipeline.md) 与 [文件检测与 AV](03-detection/av.md)。
 - **订阅源**（`server/internal/intel/feeds.go:75-83`）：默认开启 Feodo Tracker、Emerging Threats 两个免密钥公开源；可选 NetAPI（默认关闭，近 48 小时蜜罐攻击 IP，CC BY 4.0，需注明来源）。单活每 `INTEL_FEED_INTERVAL_HOURS`（默认 6）小时拉取（`server/main.go:587`），条目有效期为其 8 倍；内网与保留地址不入库；手工同值优先；关掉的源立即清空（`server/internal/intel/feeds.go:222-262`）。控制台「威胁情报」可开关、立即同步、查看命中。
-- **自定义订阅**（`server/internal/intel/feeds_custom.go:80-186`）：需要账号或密钥的源不内置，管理员在「威胁情报 → 添加订阅」填名称、HTTPS 地址、格式、级别，可选一个认证头。格式 `list`（一行一条，IP / 域名 / 哈希按形态识别，IP 可带端口）、`hosts`（hosts 文件取域名）、`threatfox`（ThreatFox CSV 压缩包，只取最近 14 天首次出现的条目，URL 只收主机是 IP 的，`server/internal/intel/feeds.go:521`）。地址与认证头以 `HOST_CREDENTIAL_KEY` 加密（未配置时不能添加），接口与审计只出现主机名；下载不跟随重定向，出站与 Webhook 推送共用「系统集成」放行清单；最多 20 个，新建即开启并同步，删除后条目立即清掉；更换 `HOST_CREDENTIAL_KEY` 后旧自定义源无法解密，需删除重建。接 abuse.ch（需申请 Auth-Key）：ThreatFox 填 `https://threatfox-api.abuse.ch/v2/files/exports/<Auth-Key>/full.csv.zip`、格式 `threatfox`；URLhaus 填 `https://urlhaus-api.abuse.ch/v2/files/exports/<Auth-Key>/hostfile.txt`、格式 `hosts`。旧版内置的 ThreatFox、URLhaus 与 `ABUSE_CH_AUTH_KEY` 已移除：升级后视为关闭、残留条目清掉。
+- **自定义订阅**（`server/internal/intel/feeds_custom.go:80-186`）：需要账号或密钥的源不内置，管理员在「威胁情报 → 添加订阅」填名称、HTTPS 地址、格式、等级，可选一个认证头。格式 `list`（一行一条，IP / 域名 / 哈希按形态识别，IP 可带端口）、`hosts`（hosts 文件取域名）、`threatfox`（ThreatFox CSV 压缩包，只取最近 14 天首次出现的条目，URL 只收主机是 IP 的，`server/internal/intel/feeds.go:521`）。地址与认证头以 `HOST_CREDENTIAL_KEY` 加密（未配置时不能添加），接口与审计只出现主机名；下载不跟随重定向，出站与 Webhook 推送共用「产品对接」放行清单；最多 20 个，新建即开启并同步，删除后条目立即清掉；更换 `HOST_CREDENTIAL_KEY` 后旧自定义源无法解密，需删除重建。接 abuse.ch（需申请 Auth-Key）：ThreatFox 填 `https://threatfox-api.abuse.ch/v2/files/exports/<Auth-Key>/full.csv.zip`、格式 `threatfox`；URLhaus 填 `https://urlhaus-api.abuse.ch/v2/files/exports/<Auth-Key>/hostfile.txt`、格式 `hosts`。旧版内置的 ThreatFox、URLhaus 与 `ABUSE_CH_AUTH_KEY` 已移除：升级后视为关闭、残留条目清掉。
 - **手工批量导入**：`POST /api/intel/import`（`server/internal/api/intel.go:162-238`），body `text`（一行一条，类型自动识别：IP / 32/40/64 位精确哈希 / 70 位 TLSH（可带 `T1` 前缀，归一） / 域名）、`source`（默认 `import`，不得以 `feed:` 开头）、`severity`（默认 4，1–5）、`expiresInDays`（0 长期）、`replace`（替换该来源）。单次上限 10 MiB。
 - **情报白名单**（`server/internal/api/intelallow.go:37`）：情报源把自家在用的共用基础设施（CDN、VPN 出口、合作方）列进去时，管理员在「威胁情报 → 情报白名单」加 IP、网段、域名（含子域）、精确文件哈希（32/40/64 位十六进制）或 TLSH 模糊哈希（70 位，距离阈值内放行），必须写原因，可设有效期。命中白名单的值不论来自哪个订阅、导入或手工条目都不出情报告警，被挡掉的次数计在白名单条目的「命中」上；增删记审计 `intel_allow_created` / `intel_allow_deleted`。网段 IPv4 至少 /8、IPv6 至少 /16，域名至少两级（`server/internal/intel/store.go:389`）。只管情报命中，Sigma 规则的告警仍按 [误报抑制](#4-误报抑制) 处理。
 
@@ -395,8 +395,8 @@ server 全部通过环境变量配置，均有默认值；通知、AI 模型、�
 
 无需额外环境变量，只要求已配置 `HOST_CREDENTIAL_KEY`（安装脚本默认生成）。游标签名密钥由它按用途派生（`server/main.go:1588-1599`），集群各节点一致；更换主密钥只让 1 小时内旧游标失效，Token 仍按库中摘要与到期/吊销验证。没有主密钥时集成 API 返回 503，控制台不签发 Token、不建订阅（`server/main.go:1586-1619`）。
 
-- **闸门在控制台**：只有全局管理员能在「系统集成」创建并启用集成、配置负责人/授权组/scopes、签发 Token；没有启用的集成与有效 Token 即无外部访问。Token 不得放进 URL。
-- **出站推送**：默认只允许公网 HTTPS；内网工单在「系统集成 → 内网推送放行」填精确域名或 CIDR，或由 `INTEGRATION_WEBHOOK_ALLOW` 锁定（`server/main.go:433`）。环回、链路本地、元数据地址始终拒绝；目标 URL 不得带 userinfo、查询参数或片段；不跟随重定向、不继承 HTTP 代理；DNS 校验与实际拨号同址；TLS 证书必须有效。投递 worker 多节点由数据库租约协调（`server/main.go:1751-1762`、`server/internal/integration/worker.go:171-179`）。
+- **闸门在控制台**：只有全局管理员能在「产品对接」创建并启用集成、配置负责人/授权组/scopes、签发 Token；没有启用的集成与有效 Token 即无外部访问。Token 不得放进 URL。
+- **出站推送**：默认只允许公网 HTTPS；内网工单在「产品对接 → 内网推送放行」填精确域名或 CIDR，或由 `INTEGRATION_WEBHOOK_ALLOW` 锁定（`server/main.go:433`）。环回、链路本地、元数据地址始终拒绝；目标 URL 不得带 userinfo、查询参数或片段；不跟随重定向、不继承 HTTP 代理；DNS 校验与实际拨号同址；TLS 证书必须有效。投递 worker 多节点由数据库租约协调（`server/main.go:1751-1762`、`server/internal/integration/worker.go:171-179`）。
 - **队列语义**：暂停订阅消息原地保留，停用集成取消未发消息；暂停积压超 24 小时转 dead，可清理前重放；终态记录保留 30 天；幂等结果保留 7 天。指标 `openxdr_integration_deliveries`、`openxdr_integration_oldest_pending_seconds`、`openxdr_integration_attempts_retained` 与 429 计数；队列指标为数据库全局快照，跨节点取 max（`server/internal/telemetry`，见 [队列、集群与可观测性](07-platform/cluster.md#健康与指标)）。
 - **AV 写入**：`av:write` 集成恰好授权一个组，`POST /api/integration/v1/av/events` 单条 ≤256 KiB、202 表示队列已接收；`GET /api/integration/v1/av/rules` 下发全部启用规则。见 [文件检测与 AV](03-detection/av.md)。
 - **接口与契约**：完整端点、权限、资产导出、事件订阅、工单回写、flowinput 与限制见 [外部系统集成](07-platform/integrations.md)；只读 API 见 [REST API 参考](07-platform/api.md#外部系统只读-api)；机器契约 [OpenAPI](openapi/integration-v1.yaml)。
