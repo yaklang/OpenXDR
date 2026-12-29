@@ -227,27 +227,25 @@ func (e *Engine) notBlocked(ctx context.Context, c *ent.Containment, where strin
 	return tx.Commit()
 }
 
-// sendVerifyNotices 发没挡住的通知，发出去才清掉；一直发不出去的一天后不再试
+// sendVerifyNotices 发没挡住的通知，发出去才清掉；一直发不出去的一天后不再试。每轮只发一条，免得积压时拖过别的封锁的验证时限
 func (e *Engine) sendVerifyNotices(ctx context.Context) error {
 	if e.Notify == nil {
 		return nil
 	}
-	rows, err := e.DB.Containment.Query().Where(entcontainment.VerifyNoticeIn(noticeAIStopped, noticeAnswered),
-		entcontainment.VerifiedAtGT(e.now().Add(-24*time.Hour))).Order(ent.Asc(entcontainment.FieldVerifiedAt)).All(ctx)
+	c, err := e.DB.Containment.Query().Where(entcontainment.VerifyNoticeIn(noticeAIStopped, noticeAnswered),
+		entcontainment.VerifiedAtGT(e.now().Add(-24*time.Hour))).Order(ent.Asc(entcontainment.FieldVerifiedAt)).First(ctx)
+	if ent.IsNotFound(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	for _, c := range rows {
-		text := fmt.Sprintf("%s 在网关上封锁后，仍能从 %s 得到应答。请检查这个地址的流量是否真的经过网关主机。", c.Target, c.VerifyNote)
-		if c.VerifyNotice == noticeAIStopped {
-			text += "\n这个网关已停用 AI 审批，查清后到「系统集成」重新打开。"
-		}
-		if err := e.Notify(ctx, "网关封锁没有挡住 "+c.Target, text, "/containment"); err != nil {
-			return fmt.Errorf("通知未能发出: %w", err)
-		}
-		if err := e.DB.Containment.UpdateOneID(c.ID).ClearVerifyNotice().Exec(ctx); err != nil {
-			return err
-		}
+	text := fmt.Sprintf("%s 在网关上封锁后，仍能从 %s 得到应答。请检查这个地址的流量是否真的经过网关主机。", c.Target, c.VerifyNote)
+	if c.VerifyNotice == noticeAIStopped {
+		text += "\n这个网关已停用 AI 审批，查清后到「系统集成」重新打开。"
 	}
-	return nil
+	if err := e.Notify(ctx, "网关封锁没有挡住 "+c.Target, text, "/containment"); err != nil {
+		return fmt.Errorf("通知未能发出: %w", err)
+	}
+	return e.DB.Containment.UpdateOneID(c.ID).ClearVerifyNotice().Exec(ctx)
 }
