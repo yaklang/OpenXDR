@@ -13,7 +13,7 @@ import { fetchIntegrations, fetchIntegrationTokens, fetchOutboundAllow, fetchUse
 import { useSession } from '../app/session'
 import { IntegrationSubscriptions } from '../components/IntegrationSubscriptions'
 import { LoadError } from '../components/LoadError'
-import { Page, TableCard } from '../components/Page'
+import { TableCard } from '../components/Page'
 import { errText, fmtTime } from '../components/format'
 import { useI18n } from '../i18n'
 
@@ -41,7 +41,10 @@ export function IntegrationsPage() {
   const run = async (fn: () => Promise<void>) => {
     if (lock.current) return
     lock.current = true; setBusy(true)
-    try { await fn(); await client.invalidateQueries({ queryKey: ['integrations'] }); await client.invalidateQueries({ queryKey: ['integrationTokens'] }) }
+    try {
+      await fn()
+      await Promise.all(['integrations', 'integrationTokens', 'links'].map(key => client.invalidateQueries({ queryKey: [key] })))
+    }
     catch (e) { message.error(errText(e, t)) }
     finally { lock.current = false; setBusy(false) }
   }
@@ -51,7 +54,8 @@ export function IntegrationsPage() {
     setEditing(row ?? 'new')
   }
   const openTokens = (row: IntegrationRow) => { setTokensFor(row); setTokenScopes(row.scopes); setPlain(null); setDays(90) }
-  return <Page title={t('navIntegrations')} subtitle={t('integrationHint')} extra={<Space><Button onClick={() => { setAllowText(undefined); setAllowOpen(true) }}>{t('integrationOutboundAllow')}</Button><Button type="primary" icon={<PlusOutlined />} onClick={() => edit()}>{t('create')}</Button></Space>}>
+  return <>
+    <Space wrap style={{ marginBottom: 16 }}><Button onClick={() => { setAllowText(undefined); setAllowOpen(true) }}>{t('integrationOutboundAllow')}</Button><Button icon={<PlusOutlined />} onClick={() => edit()}>{t('linkNewIdentity')}</Button></Space>
     <ConnectorCard rows={query.data ?? []} />
     <SyslogIngestionCard />
     <ChangeSourcesCard />
@@ -70,7 +74,7 @@ export function IntegrationsPage() {
         { title: t('integrationActions'), render: (_, row) => <TableActions><Button size="small" onClick={() => edit(row)}>{t('integrationEdit')}</Button><Button size="small" onClick={() => openTokens(row)}>{t('integrationTokens')}</Button><Button size="small" onClick={() => setSubscriptionsFor(row)}>{t('integrationSubscriptions')}</Button></TableActions> },
       ]} />}
     </TableCard>
-    <Modal title={t('navIntegrations')} open={!!editing} onCancel={() => setEditing(null)} confirmLoading={busy} okText={t('save')} onOk={() => form.submit()}>
+    <Modal title={t(editing === 'new' ? 'linkNewIdentity' : 'linkEditIdentity')} open={!!editing} onCancel={() => setEditing(null)} confirmLoading={busy} okText={t('save')} onOk={() => form.submit()}>
       <Form form={form} layout="vertical" onFinish={body => run(async () => { await saveIntegration(body, editing && editing !== 'new' ? editing.id : undefined); setEditing(null) })}>
         <Form.Item name="name" label={t('integrationName')} rules={[{ required: true, whitespace: true, max: 100 }]}><Input maxLength={100} /></Form.Item>
         <Form.Item name="purpose" label={t('integrationPurpose')}><Input.TextArea maxLength={1000} /></Form.Item>
@@ -116,5 +120,5 @@ export function IntegrationsPage() {
     <Drawer open={!!subscriptionsFor} title={t('integrationSubscriptions')} size="large" onClose={() => setSubscriptionsFor(null)} destroyOnHidden>
       {subscriptionsFor && <IntegrationSubscriptions integration={subscriptionsFor} />}
     </Drawer>
-  </Page>
+  </>
 }

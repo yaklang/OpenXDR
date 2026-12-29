@@ -27,7 +27,7 @@
 | `proto/agent.proto` | `Command`/`SignedCommand`/`CommandKind`（16 种 `proto/agent.proto:70`，`SCAN_FILE=16` 在 `proto/agent.proto:98`）与 `CommandResult`、`ReportCommandResult` 契约 |
 | `agent/src/respond/` | 各动作执行：`mod.rs` 分发（`agent/src/respond/mod.rs:109-139`）、`process.rs`、`isolate_linux.rs`/`isolate_windows.rs`、`container.rs`、`netblock.rs`、`quarantine.rs`、`account.rs`、`exec.rs`（输出上限 64 KiB `agent/src/respond/exec.rs:20`）、`scan.rs`（本机 `scan_file`，`agent/src/respond/scan.rs:90`）、`execblock*.rs`、`uninstall.rs`、`signed.rs`（验签 `agent/src/respond/signed.rs:24`） |
 | `agent/src/main.rs`、`receipts.rs` | 指令流与断线 5 秒重连（`agent/src/main.rs:230-233`）、持久回执队列与防重放（`agent/src/receipts.rs:34`） |
-| `web/src/pages/ContainmentPage.tsx`、`AssetDetailPage.tsx`、`web/src/components/ResponsePanel.tsx`、`CommandVerificationDrawer.tsx`、`CommandDetailDrawer.tsx` | 自主响应页（路由 `web/src/App.tsx:119`）、事件页处置面板、资产详情指令与效果复核抽屉（`web/src/pages/AssetDetailPage.tsx:411-412`） |
+| `web/src/pages/ContainmentPage.tsx`、`AssetDetailPage.tsx`、`web/src/components/ResponsePanel.tsx`、`CommandVerificationDrawer.tsx`、`CommandDetailDrawer.tsx` | 自主响应页（路由 `web/src/App.tsx:120`）、事件页处置面板、资产详情指令与效果复核抽屉（`web/src/pages/AssetDetailPage.tsx:411-412`） |
 | `server/main.go`、`server/cmd/gencerts/main.go` | `Hub` 与 `startContainment` 装配及默认值（`server/main.go:223`、`server/main.go:1003`、`server/main.go:1030-1051`）、`ISOLATION_ALLOW`（`server/main.go:1692`）、`commandSigner`（`server/main.go:1770`）、`closureReviewer`（`server/main.go:212`）、签名密钥生成（`server/cmd/gencerts/main.go:198`） |
 | `deploy/pilot/verify-response.py`、`response-verification.md` | Windows 处置后只读状态复核探针与实测边界说明（见 [deploy/pilot/response-verification.md](../../deploy/pilot/response-verification.md)） |
 

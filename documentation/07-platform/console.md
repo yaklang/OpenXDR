@@ -18,7 +18,7 @@
 | Markdown | `react-markdown ^10.1.0`、`remark-gfm ^4.0.1` | `web/package.json:21`、`web/package.json:23`；模型输出不渲染原始 HTML（`web/src/components/Markdown.tsx:14`） |
 | 质量工具 | `oxlint ^1.75.0`、`@types/*` | `web/package.json:33`；`npm run lint` 即 `oxlint`（`web/package.json:9`） |
 
-启动装配顺序：`web/src/main.tsx:18` 依次包 `I18nProvider` → `ThemeProvider` → `QueryClientProvider` → `App`。`App` 先取 `/api/me`（`web/src/App.tsx:135`）：pending 显示全屏 Spin，失败显示 `LoadError` 可重试，未登录渲染 `LoginPage`；已登录后包 `SessionProvider` 与 `SetupGate`，再挂载 `RouterProvider`（`web/src/App.tsx:139-144`）。`QueryClient` 默认查询失败最多重试 1 次，`Unauthorized` 不重试，窗口重新聚焦不自动刷新（`web/src/main.tsx:12`）；任一 API 返回 401 会派发 `openxdr:session-expired`，由 `web/src/main.tsx:16` 统一清会话。
+启动装配顺序：`web/src/main.tsx:18` 依次包 `I18nProvider` → `ThemeProvider` → `QueryClientProvider` → `App`。`App` 先取 `/api/me`（`web/src/App.tsx:136`）：pending 显示全屏 Spin，失败显示 `LoadError` 可重试，未登录渲染 `LoginPage`；已登录后包 `SessionProvider` 与 `SetupGate`，再挂载 `RouterProvider`（`web/src/App.tsx:140-145`）。`QueryClient` 默认查询失败最多重试 1 次，`Unauthorized` 不重试，窗口重新聚焦不自动刷新（`web/src/main.tsx:12`）；任一 API 返回 401 会派发 `openxdr:session-expired`，由 `web/src/main.tsx:16` 统一清会话。
 
 ```text
 main.tsx
@@ -59,14 +59,15 @@ main.tsx
 | `/av-rules` | `AVRulesPage` | 是 | admin-only（`web/src/App.tsx:116`）；平台 AV 规则（ClamAV / YARA）新建、编辑、启停与删除，见 [文件检测与 AV](../03-detection/av.md) |
 | `/attack` | `<Navigate to="/rules?tab=attack">` | 否 | 老链接兼容（`web/src/App.tsx:118`） |
 | `/containment` | `ContainmentPage` | 是 | 自主响应策略、生效处置与撤回；WAF 封锁另显示网站名、在线状态、领取进度与剩余时间，离线时不能批准；网关封锁显示网关名和生效后的验证结果，agent 离线或过旧时不能批准 |
+| `/containment/addresses/:ip` | `AddressPage` | 是 | 按自主响应权限查看地址归属、近七天告警、封锁验证与处置历史，有权限时可提前解封 |
 | `/suppressions` | `SuppressionsPage` | 是 | 抑制规则与误报草案 |
 | `/trusted-sources` | `TrustedSourcesPage` | 是 | 已知自动化来源 |
 | `/intel` | `IntelPage` | 是 | 威胁情报与订阅 |
-| `/integrations` | `IntegrationsPage` | 是 | admin-only（`web/src/App.tsx:123`）；顶部「通用连接器」卡（`web/src/components/ConnectorCard.tsx:14`）显示事件入口是否开启、接入步骤与各连接器近况；「外部执行器」卡（`web/src/components/ExecutorsCard.tsx`）配置 WAF 保护的主机并显示平台公钥；「网关封锁点」卡（`web/src/components/GatewaysCard.tsx`）配置公网入口主机与流量探针 |
-| `/users` | `UsersPage` | 是 | admin-only（`web/src/App.tsx:124`） |
-| `/groups` | `GroupsPage` | 是 | admin-only（`web/src/App.tsx:125`） |
-| `/audit` | `AuditPage` | 是 | admin-only（`web/src/App.tsx:126`） |
-| `/settings` | `SettingsPage` | 是 | admin-only（`web/src/App.tsx:127`）；标签记在地址栏；标签含通知、AI 模型、AI 知识、外部情报、AI 用量、研判准确度、匿名遥测、运行参数（`RunParamsSettings`，按组改阈值与开关，环境变量锁定的项只读，见 [deployment.md](../deployment.md#运行参数控制台可改)）、功能开关（`web/src/pages/SettingsPage.tsx:17`） |
+| `/integrations` | `LinksPage` | 是 | 全局管理员查看产品和网关状态、生成接入码、登记既有配置。「高级设置」保留集成身份、令牌、连接器、流量源、执行器与网关等配置，见[产品对接](integrations.md#25-产品对接与换令牌) |
+| `/users` | `UsersPage` | 是 | admin-only（`web/src/App.tsx:125`） |
+| `/groups` | `GroupsPage` | 是 | admin-only（`web/src/App.tsx:126`） |
+| `/audit` | `AuditPage` | 是 | admin-only（`web/src/App.tsx:127`） |
+| `/settings` | `SettingsPage` | 是 | admin-only（`web/src/App.tsx:128`）；标签记在地址栏；标签含通知、AI 模型、AI 知识、外部情报、AI 用量、研判准确度、匿名遥测、运行参数（`RunParamsSettings`，按组改阈值与开关，环境变量锁定的项只读，见 [deployment.md](../deployment.md#运行参数控制台可改)）、功能开关（`web/src/pages/SettingsPage.tsx:17`） |
 | `/welcome` | `WelcomeReplay` | 是 | 重看欢迎流程，不改初始化状态（`web/src/welcome/WelcomeReplay.tsx:8-14`） |
 | `*` | `NotFound` | 否 | 404 结果页，可回 `/overview`（`web/src/App.tsx:38-49`） |
 
@@ -89,7 +90,7 @@ main.tsx
 | 检测配置 | `navGroupDetect` | `/rules`（`d`）、`/av-rules`、`/suppressions`、`/trusted-sources`、`/intel` | 全部用户（`/av-rules` 页面本身 admin-only；导航见 `web/src/app/nav.tsx:60`） |
 | 系统管理 | `navGroupSystem` | `/settings`、`/integrations`、`/users`、`/groups`、`/audit` | 仅全局 `admin`（`web/src/app/nav.tsx:67-76`） |
 
-分组中文名见 `web/src/i18n.tsx:831-839`、`web/src/i18n.tsx:1031`、`web/src/i18n.tsx:2196`（英文对应 `web/src/i18n.tsx:4388` 起：`navGroupOps`/`navGroupAuto`/`navGroupDetect`；`navGroupSystem` 在 `web/src/i18n.tsx:4588`，`navGroupAssets` 在 `web/src/i18n.tsx:5732`）。`crumbsOf()` 用路径第一段反查分组与页面，供详情页面包屑和文档标题共用（`web/src/app/nav.tsx:80-89`）。
+分组中文名见 `web/src/i18n.tsx:831-839`、`web/src/i18n.tsx:1031`、`web/src/i18n.tsx:2196`（英文对应 `web/src/i18n.tsx:4476` 起：`navGroupOps`/`navGroupAuto`/`navGroupDetect`；`navGroupSystem` 在 `web/src/i18n.tsx:4676`，`navGroupAssets` 在 `web/src/i18n.tsx:5820`）。`crumbsOf()` 用路径第一段反查分组与页面，供详情页面包屑和文档标题共用（`web/src/app/nav.tsx:80-89`）。
 
 菜单条目右侧显示待办计数，与总览共用同一份查询缓存（`web/src/app/Layout.tsx:25-48`）：`/incidents` 用 `stats.reviewIncidents`（30s 轮询）、`/findings` 用 open 总数（60s）、`/approvals` 用 pending 数（仅组 admin，10s）、`/suppressions` 用 `status === 'proposed'`（60s）、`/control` 用 open 问题数（60s）、`/reports` 用未读且 `level !== 'ok'` 的报告数（30s）。浏览器标签页标题带待复核数：`(n) 页面 · OpenXDR`（`web/src/app/Layout.tsx:193-199`）。
 
@@ -187,16 +188,16 @@ main.tsx
 
 ## 6. i18n 约定
 
-`web/src/i18n.tsx` 是自制轻量字典（6170 行）：
+`web/src/i18n.tsx` 使用轻量级双语字典。
 
-- 中文词典 `zh`（`web/src/i18n.tsx:4`）与英文词典 `en`（`web/src/i18n.tsx:3564`）；`MsgKey = keyof typeof zh`（`web/src/i18n.tsx:3562`），英文以 `satisfies Record<MsgKey, string>` 约束（`web/src/i18n.tsx:7092`），**缺键或多余键编译不过**。新增可见文案必须中英文同时维护（`web/README.md:23`）。
-- `I18nProvider` 默认 `zh`，仅当 `localStorage['locale'] === 'en'` 用 `en`（`web/src/i18n.tsx:7105-7111`）；切换同步写 `localStorage['locale']` 与 `document.documentElement.lang`（`zh-CN` / `en`，`web/src/i18n.tsx:7107-7110`）。
-- `t(key, vars?)` 取当前词典，`{name}` 占位符按 `vars` 顺序替换（`web/src/i18n.tsx:7112-7116`）；页面通过 `useI18n()` 获取 `locale/setLocale/t`（`web/src/i18n.tsx:7120`）。键名按功能前缀分组（`nav*`、`incident*`、`finding*`、`copilot*`、`shell*`、`iso*` 等）。
+- 中文词典 `zh`（`web/src/i18n.tsx:4`）与英文词典 `en`（`web/src/i18n.tsx:3652`）；`MsgKey = keyof typeof zh`（`web/src/i18n.tsx:3650`），英文以 `satisfies Record<MsgKey, string>` 约束（`web/src/i18n.tsx:7268`），**缺键或多余键编译不过**。新增可见文案必须中英文同时维护（`web/README.md:23`）。
+- `I18nProvider` 默认 `zh`，仅当 `localStorage['locale'] === 'en'` 用 `en`（`web/src/i18n.tsx:7281-7287`）；切换同步写 `localStorage['locale']` 与 `document.documentElement.lang`（`zh-CN` / `en`，`web/src/i18n.tsx:7283-7286`）。
+- `t(key, vars?)` 取当前词典，`{name}` 占位符按 `vars` 顺序替换（`web/src/i18n.tsx:7288-7292`）；页面通过 `useI18n()` 获取 `locale/setLocale/t`（`web/src/i18n.tsx:7296`）。键名按功能前缀分组（`nav*`、`incident*`、`finding*`、`copilot*`、`shell*`、`iso*` 等）。
 - 语言切换入口在顶栏、账号菜单、命令面板、登录页与欢迎页；欢迎页文案另在 `web/src/welcome/copy.ts` 中按 locale 维护，协议正文在 `AGREEMENT`（`web/src/welcome/copy.ts:109-113`）。少数服务端原始文本（如数据源括号中的采集端）在英文界面可能保留中文，见 `web/src/pages/RulesPage.tsx:21`。
 
 ## 7. 首次引导与欢迎流程
 
-`SetupGate` 包在路由外层（`web/src/App.tsx:141-143`），读取 `GET /api/setup`（`SetupState`：`agreementVersion`、`accepted`、`acceptedBy`、`acceptedAt`、`onboarded`，`web/src/api.ts:1703-1712`）：
+`SetupGate` 包在路由外层（`web/src/App.tsx:142-144`），读取 `GET /api/setup`（`SetupState`：`agreementVersion`、`accepted`、`acceptedBy`、`acceptedAt`、`onboarded`，`web/src/api.ts:1703-1712`）：
 
 | 条件 | 渲染 | 源码 |
 |---|---|---|

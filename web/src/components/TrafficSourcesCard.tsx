@@ -17,7 +17,7 @@ interface FormValues { name: string; groupId: string; url: string; token: string
 // 成功与失败各记一个时刻，只有失败更晚才算当前有问题
 const failing = (row: TrafficSourceRow) => !!row.lastErrorAt && (!row.lastSuccessAt || Date.parse(row.lastErrorAt) > Date.parse(row.lastSuccessAt))
 
-export function TrafficSourcesCard() {
+export function TrafficSourcesCard({ reviewId }: { reviewId?: string }) {
   const { t } = useI18n()
   const { message } = App.useApp()
   const { groups } = useSession()
@@ -39,7 +39,7 @@ export function TrafficSourcesCard() {
     } catch (e) {
       message.error(errText(e, t))
     } finally {
-      await client.invalidateQueries({ queryKey: ['trafficSources'] })
+      await Promise.all(['trafficSources', 'links'].map(key => client.invalidateQueries({ queryKey: [key] })))
       lock.current = false
       setBusy(false)
       setTestingId(null)
@@ -86,7 +86,7 @@ export function TrafficSourcesCard() {
           {query.data && <Tag color={query.data.lookupEnabled ? 'green' : 'default'}>{t(query.data.lookupEnabled ? 'trafficLookupOn' : 'trafficLookupOff')}</Tag>}
           <Refreshed at={query.dataUpdatedAt} fetching={query.isFetching} onRefresh={() => query.refetch()} />
         </Space>
-        <Button icon={<PlusOutlined />} disabled={!query.data?.vaultConfigured} onClick={() => openEdit()}>{t('trafficSourceAdd')}</Button>
+        {!reviewId && <Button icon={<PlusOutlined />} disabled={!query.data?.vaultConfigured} onClick={() => openEdit()}>{t('trafficSourceAdd')}</Button>}
       </div>
       <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>{t('trafficSourcesHint')}</Typography.Paragraph>
       {!vaultConfigured && <Alert type="warning" showIcon title={t('trafficNoVault')} style={{ marginBottom: 12 }} />}
@@ -98,7 +98,7 @@ export function TrafficSourcesCard() {
           size="small"
           rowKey="id"
           loading={query.isPending}
-          dataSource={items}
+          dataSource={reviewId ? items.filter(i => i.id === reviewId) : items}
           pagination={false}
           scroll={{ x: 940 }}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('trafficSourceEmpty')} /> }}
@@ -142,9 +142,9 @@ export function TrafficSourcesCard() {
                 <TableActions>
                   <Button size="small" loading={testingId === row.id} disabled={busy} onClick={() => test(row)}>{t('testConnection')}</Button>
                   <Button size="small" disabled={busy} onClick={() => openEdit(row)}>{t('integrationEdit')}</Button>
-                  <Popconfirm title={t('trafficSourceDeleteConfirm')} onConfirm={() => run(async () => { await deleteTrafficSource(row.id) })}>
+                  {!reviewId && <Popconfirm title={t('trafficSourceDeleteConfirm')} onConfirm={() => run(async () => { await deleteTrafficSource(row.id) })}>
                     <Button size="small" danger disabled={busy}>{t('del')}</Button>
-                  </Popconfirm>
+                  </Popconfirm>}
                 </TableActions>
               ),
             },
