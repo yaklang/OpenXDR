@@ -81,7 +81,7 @@ docker compose -f deploy/av/docker-compose.yml --env-file deploy/av/.env up -d -
 ### 5.1 `POST /api/integration/v1/av/events`
 
 - 路由与鉴权：`POST /api/integration/v1/av/events` 需 `av:write`（`server/internal/integration/service.go:178`、:239-244），集成须恰好授权一个组，否则 403（`server/internal/integration/service.go:336-337`）。来源组、集成与观察者由服务端设为集成授权组与集成 ID（`av.Origin`，`server/internal/av/eve.go:19`；`IntegrationID` 必须非空，`Valid`，`server/internal/av/eve.go:34`），报文内身份字段一律不采信。
-- 接收：`av.Accept`（`server/internal/av/http.go:15`）读单条 JSON ≤256 KiB（`MaxEventBytes`，`server/internal/av/http.go:11`），解析校验成功后 `events.Publish(ctx, ingest.AVEnvelope(origin, event))`（`server/main.go:1616-1617`）；**队列确认持久接收**才返回 202。失败返回 400（事件无效，修正后再发）/ 403（缺 scope 或授权组不是恰好一个）/ 413（超 256 KiB）/ 503（暂时不可用，保留原事件重传）；统一错误体 `{error:{code,message,requestId}}`。`av:write` 属持续数据流，不受人工调用限流（`server/internal/integration/service.go:274-275`）。
+- 接收：`av.Accept`（`server/internal/av/http.go:15`）读单条 JSON ≤256 KiB（`MaxEventBytes`，`server/internal/av/http.go:11`），解析校验成功后 `events.Publish(ctx, ingest.AVEnvelope(origin, event))`（`server/main.go:1617-1618`）；**队列确认持久接收**才返回 202。失败返回 400（事件无效，修正后再发）/ 403（缺 scope 或授权组不是恰好一个）/ 413（超 256 KiB）/ 503（暂时不可用，保留原事件重传）；统一错误体 `{error:{code,message,requestId}}`。`av:write` 属持续数据流，不受人工调用限流（`server/internal/integration/service.go:274-275`）。
 - 事件 JSON（`server/internal/av/eve.go:48`）：
   - `eventId`（可选，≤256，无 NUL/换行；缺省由字段确定性拼出，`CanonicalID`，`server/internal/av/eve.go:239`）
   - `timestamp` 带时区 RFC3339（UTC 化）

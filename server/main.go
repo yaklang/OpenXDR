@@ -475,7 +475,7 @@ func main() {
 
 // leaderLeases 本文件里 cluster.RunLeader 的调用数（含按配置才启动的）：拿到租约的节点每个任务长期占一条连接。
 // 增删单活任务时同步改，TestLeaderLeasesMatchMain 核对
-const leaderLeases = 36
+const leaderLeases = 37
 
 // openStore 连接数据库，在 schema 锁里建表并完成各模块的库结构迁移。
 func openStore(ctx context.Context, dsn string) (*sql.DB, *ent.Client) {
@@ -1060,6 +1060,7 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 	}
 	go cluster.RunLeader(ctx, db, "containment", engine.Run)
 	go cluster.RunLeader(ctx, db, "waf-block-review", engine.RunBlockReviews)
+	go cluster.RunLeader(ctx, db, "gateway-block-verify", engine.RunVerify)
 	return engine, store
 }
 

@@ -14,5 +14,7 @@ export const REASONS: Record<string, { key: MsgKey; retry?: boolean }> = {
   timeout: { key: 'trafficReason_timeout', retry: true },
   source_error: { key: 'trafficReason_source_error', retry: true },
   no_counts: { key: 'trafficReason_no_counts' },
+  shared_address: { key: 'trafficReason_shared_address' },
+  not_at_gateway: { key: 'trafficReason_not_at_gateway' },
   invalid_answer: { key: 'trafficReason_invalid_answer', retry: true },
 }

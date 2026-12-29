@@ -21,19 +21,20 @@ func TestContact(t *testing.T) {
 	packets := func(to, back int64) map[string]any {
 		return map[string]any{"packetsToDestination": to, "packetsToSource": back}
 	}
-	want := func(counted, answered bool) containment.Contact {
-		return containment.Contact{Host: "10.1.1.100", Port: 443, Start: start, Counted: counted, Answered: answered}
+	want := func(counted, sent, answered bool) containment.Contact {
+		return containment.Contact{Host: "10.1.1.100", Port: 443, Start: start, Counted: counted, Sent: sent, Answered: answered}
 	}
 	for name, c := range map[string]struct {
 		row  map[string]any
 		want containment.Contact
 	}{
-		"没应答":       {row(them, us, packets(3, 0)), want(true, false)},
-		"有应答":       {row(them, us, packets(3, 2)), want(true, true)},
-		"方向记反也一样":   {row(us, them, packets(2, 3)), want(true, true)},
-		"只有字节数":     {row(them, us, map[string]any{"bytesToDestination": int64(60), "bytesToSource": int64(0)}), want(true, false)},
-		"没给数量":      {row(them, us, nil), want(false, false)},
-		"只给一个方向看不出": {row(them, us, map[string]any{"packetsToDestination": int64(3)}), want(false, false)},
+		"没应答":       {row(them, us, packets(3, 0)), want(true, true, false)},
+		"有应答":       {row(them, us, packets(3, 2)), want(true, true, true)},
+		"方向记反也一样":   {row(us, them, packets(2, 3)), want(true, true, true)},
+		"只有字节数":     {row(them, us, map[string]any{"bytesToDestination": int64(60), "bytesToSource": int64(0)}), want(true, true, false)},
+		"只有我们往外连":   {row(us, them, packets(3, 0)), want(true, false, false)},
+		"没给数量":      {row(them, us, nil), want(false, false, false)},
+		"只给一个方向看不出": {row(them, us, map[string]any{"packetsToDestination": int64(3)}), want(false, false, false)},
 	} {
 		if got := contact(c.row, target); got != c.want {
 			t.Errorf("%s：得到 %+v", name, got)
