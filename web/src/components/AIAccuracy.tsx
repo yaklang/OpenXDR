@@ -33,7 +33,7 @@ export function AIAccuracy() {
 
   const columns = (keyTitle: string, label: (r: AccuracyRow) => React.ReactNode) => [
     { title: keyTitle, key: 'key', ellipsis: true, render: (_: unknown, r: AccuracyRow) => label(r) },
-    { title: t('accReviewed'), dataIndex: 'reviewed', width: 90, align: 'right' as const },
+    { title: t('accReviewed'), dataIndex: 'reviewed', width: 116, align: 'right' as const },
     { title: t('accMissRate'), key: 'miss', width: 120, align: 'right' as const, render: (_: unknown, r: AccuracyRow) => <Rate n={r.missed} d={r.aiBenign} bad /> },
     { title: t('accFalseRate'), key: 'false', width: 120, align: 'right' as const, render: (_: unknown, r: AccuracyRow) => <Rate n={r.falseAlarm} d={r.aiAlarm} /> },
     { title: t('accAuthorized'), dataIndex: 'authorized', width: 96, align: 'right' as const },

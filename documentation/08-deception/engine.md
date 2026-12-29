@@ -150,7 +150,7 @@ OpenXDR 主 docker compose（同一 .env）
 
 复核触发：`decoy.AutoReview` 只对 `marker_used`、`ssh_marker_followed`、`dygk_triggered` 自动开单，严重度 3；访问类可人工复核，严重度 2（`server/internal/decoy/catalog.go:20`、`server/internal/decoy/catalog.go:24`）。触发键由修订、类型、会话及重开后缀组成；同会话挂到已有复核单，若原单已结则新开（`server/internal/api/deception.go:490`、`server/internal/api/decoyreview.go:114`）。复核事件使用 `source=decoy`、`class_uid=0`、`attribution=unconfirmed`，告警规则为 `decoy.observation.<kind>`（`server/internal/api/decoyreview.go:84`、`server/internal/api/decoyreview.go:97`、`server/internal/decoy/catalog.go:17`）。仅有诱饵观察时只站内复核，不触发自动主机隔离；人工或 AI 复核口径与既有诱饵一致。
 
-控制台在「资产 → 诱饵管理」展示运行状态、待补传数量（未上报显示“未上报”）、错误码与入口“未验证”，并提供引擎配置/修订/停止与版本准入入口（`web/src/pages/DecoysPage.tsx:15`、`web/src/pages/DecoysPage.tsx:99`、`web/src/pages/DecoysPage.tsx:106`、`web/src/components/DeceptionEngine.tsx:9`、`web/src/components/DeceptionEngine.tsx:39`、`web/src/components/DeceptionEngine.tsx:91`）。
+控制台在「资产 → 诱饵管理」展示运行状态、待补传数量（未上报显示“未上报”）、错误码与入口“未验证”，并提供引擎配置/修订/停止与版本准入入口（`web/src/pages/DecoysPage.tsx:15`、`web/src/pages/DecoysPage.tsx:100`、`web/src/pages/DecoysPage.tsx:107`、`web/src/components/DeceptionEngine.tsx:9`、`web/src/components/DeceptionEngine.tsx:39`、`web/src/components/DeceptionEngine.tsx:91`）。
 
 ## 7. 上游源码集成、构建、升级与回退
 

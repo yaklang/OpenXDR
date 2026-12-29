@@ -224,7 +224,7 @@ export function TrustedSourcesPage() {
             { title: t('tsIdentity'), key: 'identity', width: 220, render: (_, s) => identity(s) },
             { title: t('tsEvidence'), key: 'evidence', width: 210, render: (_, s) => evidence(s) },
             {
-              title: <Tooltip title={t('tsMatchedHint')}>{t('tsMatched')}</Tooltip>, dataIndex: 'matchedCount', width: 100, align: 'right',
+              title: <Tooltip title={t('tsMatchedHint')}>{t('tsMatched')}</Tooltip>, dataIndex: 'matchedCount', width: 122, align: 'right',
               sorter: (a, b) => a.matchedCount - b.matchedCount,
               // 放过的告警按指纹或来源在日志检索里翻
               render: (v: number, s) => <>

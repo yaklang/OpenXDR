@@ -71,7 +71,7 @@ export function IncidentGroupTable({ groups, loading, emptyText, actable, onReso
         ),
       }}
       columns={[
-        { responsive: WIDE_ONLY, title: t('thSeverity'), dataIndex: 'severity', width: 78, sorter: (a, b) => a.severity - b.severity, render: v => <SeverityTag value={v} /> },
+        { responsive: WIDE_ONLY, title: t('thSeverity'), dataIndex: 'severity', width: 92, sorter: (a, b) => a.severity - b.severity, render: v => <SeverityTag value={v} /> },
         {
           title: t('thRule'), dataIndex: 'ruleId',
           sorter: (a, b) => (a.ruleTitle ?? a.ruleId).localeCompare(b.ruleTitle ?? b.ruleId),

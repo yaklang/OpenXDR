@@ -211,7 +211,7 @@ export function AuditPage() {
           columns={[
             { title: t('thTime'), dataIndex: 'ts', width: 160, sorter: (a, b) => a.ts.localeCompare(b.ts), render: fmtTime },
             { title: t('thUser'), dataIndex: 'username', width: 116, sorter: (a, b) => a.username.localeCompare(b.username), render: v => (ACTOR[v] ? <Tooltip title={v}>{t(ACTOR[v])}</Tooltip> : v) },
-            { title: t('thAction'), dataIndex: 'action', width: 140, sorter: (a, b) => a.action.localeCompare(b.action), render: v => <Tag color={ACTION[v]?.color}>{ACTION[v] ? t(ACTION[v].key) : v}</Tag> },
+            { title: t('thAction'), dataIndex: 'action', width: 166, sorter: (a, b) => a.action.localeCompare(b.action), render: v => <Tag color={ACTION[v]?.color}>{ACTION[v] ? t(ACTION[v].key) : v}</Tag> },
             { title: t('thTarget'), dataIndex: 'target', width: 200, sorter: (a, b) => (a.target ?? '').localeCompare(b.target ?? ''), render: v => <Clamp mono text={v} /> },
             { title: t('thDetail'), dataIndex: 'detail', render: v => <Clamp text={v} /> },
             { title: t('thIP2'), dataIndex: 'remoteAddr', width: 130, sorter: (a, b) => (a.remoteAddr ?? '').localeCompare(b.remoteAddr ?? '') },

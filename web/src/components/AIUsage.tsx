@@ -169,7 +169,7 @@ export function AIUsageOverview() {
                     { title: t('usageOutput'), dataIndex: 'output', width: 76, align: 'right', render: (v: number) => compact(v) },
                     { title: t('usageCacheRead'), dataIndex: 'cacheRead', width: 108, align: 'right', render: (v: number, row: Sum) => (v ? `${compact(v)} (${hitRate(row)}%)` : '-') },
                     { title: t('usageCacheWrite'), dataIndex: 'cacheWrite', width: 82, align: 'right', render: (v: number) => (v ? compact(v) : '-') },
-                    { title: t('usageReasoning'), dataIndex: 'reasoning', width: 76, align: 'right', render: (v: number) => (v ? compact(v) : '-') },
+                    { title: t('usageReasoning'), dataIndex: 'reasoning', width: 92, align: 'right', render: (v: number) => (v ? compact(v) : '-') },
                   ]} />
               </TableCard>
             </Col>

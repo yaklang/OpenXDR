@@ -153,7 +153,7 @@ Linux 下 `WatchFile` 用 inotify 监视 `IN_OPEN|IN_DELETE_SELF|IN_MOVE_SELF|IN
 | `/api/deception/releases`、`/api/decoys/{id}/revisions`、`/stop` | 引擎版本与修订管理 | `server/internal/api/deception.go:84` |
 | `/api/deception-runtime/v1/deployments/{id}/...` | 版本化运行协议 | `server/internal/api/deception.go:329` |
 
-控制台页面为 `web/src/pages/DecoysPage.tsx`（路由 `/decoys`，`web/src/App.tsx:102`），每 15 秒刷新列表（`web/src/pages/DecoysPage.tsx:62`），展示载体、资源、策略、模板、运行状态、安装状态与观察；操作含登记、签发令牌、远程安装、撤销、查看观察、提交复核，以及引擎修订面板 `web/src/components/DeceptionEngine.tsx`。全局开关在「系统设置 → 功能开关」（`web/src/pages/SettingsPage.tsx:46`）。
+控制台页面为 `web/src/pages/DecoysPage.tsx`（路由 `/decoys`，`web/src/App.tsx:102`），每 15 秒刷新列表（`web/src/pages/DecoysPage.tsx:63`），展示载体、资源、策略、模板、运行状态、安装状态与观察；操作含登记、签发令牌、远程安装、撤销、查看观察、提交复核，以及引擎修订面板 `web/src/components/DeceptionEngine.tsx`。全局开关在「系统设置 → 功能开关」（`web/src/pages/SettingsPage.tsx:46`）。
 
 ## 12. 验证
 

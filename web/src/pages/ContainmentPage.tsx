@@ -232,7 +232,7 @@ export function ContainmentPage() {
               { title: t('thTime'), dataIndex: 'createdAt', width: 110, render: fmtTime },
               { title: t('thHostname'), dataIndex: 'assetId', width: 130, render: (v, c) => <><HostLink id={v} fallback={c.assetHostname} />{c.executor && <div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{c.executor.label} </Typography.Text>{c.executor.unavailable !== 'removed' && <ExecutorTags enabled={c.executor.enabled} online={c.executor.online} />}</div>}</> },
               {
-                title: t('cmtAction'), dataIndex: 'kind', width: 175,
+                title: t('cmtAction'), dataIndex: 'kind', width: 165,
                 render: (v: string, c) => {
                   const arg = v === 'kill_process' ? `pid ${c.pid}` : c.target
                   return <span>{commandKind(v, t)} {arg && <Typography.Text code style={{ fontSize: 12 }}>{arg}</Typography.Text>}</span>
@@ -240,7 +240,7 @@ export function ContainmentPage() {
               },
               { title: t('cmtRole'), dataIndex: 'role', width: 80, render: (v: Containment['role'], c) => <Tooltip title={c.sourceHostname ? t('cmtSourceIs', { host: c.sourceHostname }) : undefined}>{t(ROLE[v])}</Tooltip> },
               {
-                title: t('thStatus'), dataIndex: 'state', width: 104,
+                title: t('thStatus'), dataIndex: 'state', width: 136,
                 render: (v: ContainmentState, c) => (
                   <>
                     <Tooltip title={c.decidedBy ? t('cmtDecidedBy', { who: c.decidedBy }) : undefined}><Tag color={STATE[v].color}>{t(stateKey(c))}</Tag></Tooltip>

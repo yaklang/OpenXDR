@@ -149,7 +149,7 @@ export function SuppressionsPage() {
               </>,
             },
             {
-              title: t('thStatus'), dataIndex: 'status', width: 96,
+              title: t('thStatus'), dataIndex: 'status', width: 120,
               sorter: (a, b) => a.status.localeCompare(b.status),
               render: (v: Suppression['status'], s) => (
                 <Tag color={v === 'proposed' ? 'gold' : v === 'rejected' || v === 'disabled' ? 'default' : 'green'}>
@@ -161,7 +161,7 @@ export function SuppressionsPage() {
             },
             { title: t('thScope'), dataIndex: 'assetId', width: 104, render: v => (v ? <HostLink id={v} /> : <Tag color="warning">{t('allHosts')}</Tag>) },
             {
-              title: t('supConditions'), dataIndex: 'conditions', width: 260,
+              title: t('supConditions'), dataIndex: 'conditions', width: 240,
               render: (v: Suppression['conditions']) => (v?.length
                 ? v.map((c, idx) => {
                     const val = condValueText(c)

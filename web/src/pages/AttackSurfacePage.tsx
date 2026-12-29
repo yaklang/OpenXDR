@@ -112,7 +112,7 @@ export function AttackSurfacePage() {
                 <>
                   {hasFilters && s && <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>{t('filteredCount', { n: filteredExposures.length, total: s.exposures.length })}</Typography.Text>}
                   <Input.Search allowClear size="small" style={{ width: 220 }} placeholder={t('searchSurface')} value={q} onChange={e => setQ(e.target.value)} />
-                  <Select size="small" aria-label={t('thLevel')} style={{ width: 135 }} value={levelFilter} onChange={setLevelFilter}
+                  <Select size="small" aria-label={t('thLevel')} style={{ width: 170 }} value={levelFilter} onChange={setLevelFilter}
                     options={[
                       { value: '', label: t('allLevels') },
                       { value: 'internet', label: t('exposureInternet') },
@@ -146,7 +146,7 @@ export function AttackSurfacePage() {
               locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(hasFilters ? 'noMatch' : 'surfaceEmpty')} /> }}
               columns={[
                 { title: t('thScore'), dataIndex: 'score', width: 92, sorter: (a, b) => a.score - b.score, render: v => <Typography.Text strong>{v}</Typography.Text> },
-                { title: t('thHostname'), dataIndex: 'hostname', width: 140, sorter: (a, b) => a.hostname.localeCompare(b.hostname), render: (v, e) => <Link to={`/assets/${e.assetId}`}>{v}</Link> },
+                { title: t('thHostname'), dataIndex: 'hostname', width: 124, sorter: (a, b) => a.hostname.localeCompare(b.hostname), render: (v, e) => <Link to={`/assets/${e.assetId}`}>{v}</Link> },
                 { title: t('thService'), sorter: (a, b) => a.port - b.port, render: (_, e) => (
                   <Space size={4} wrap>
                     <span className="mono">{e.proto}/{e.port}</span>
@@ -167,12 +167,12 @@ export function AttackSurfacePage() {
                   },
                 },
                 { responsive: ROOMY_ONLY, title: t('thBind'), dataIndex: 'addrs', width: 130, render: (v: string[]) => <span className="mono">{v.join(', ')}</span> },
-                { title: t('thPeers'), width: 120, sorter: (a, b) => a.peerCount - b.peerCount, render: (_, e) => e.peerCount === 0 ? '-' : (
+                { title: t('thPeers'), width: 116, sorter: (a, b) => a.peerCount - b.peerCount, render: (_, e) => e.peerCount === 0 ? '-' : (
                   <Tooltip title={(e.peers ?? []).join(', ')}>
                     <span>{(e.peers ?? []).slice(0, 3).join(', ')}{e.peerCount > 3 && ` +${e.peerCount - 3}`}</span>
                   </Tooltip>
                 ) },
-                { title: t('actions'), width: 84, fixed: 'right', render: (_, e) => <Button type="link" size="small" onClick={() => setPicked(e)}>{t('serviceDetail')}</Button> },
+                { title: t('actions'), width: 116, fixed: 'right', render: (_, e) => <Button type="link" size="small" onClick={() => setPicked(e)}>{t('serviceDetail')}</Button> },
               ]} />}
           </TableCard>
           <div ref={blindRef} style={{ scrollMarginTop: 64 }}>

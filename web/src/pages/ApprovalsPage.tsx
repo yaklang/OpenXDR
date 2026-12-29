@@ -95,15 +95,15 @@ export function ApprovalsPage() {
   const pending = all.filter(a => a.status === 'pending')
   const columns = (withActions: boolean) => [
     { title: t('thTime'), dataIndex: 'created_at', width: 110, render: fmtTime },
-    { title: t('thHostname'), dataIndex: 'asset_id', width: 140, render: (v: string) => <HostLink id={v} /> },
+    { title: t('thHostname'), dataIndex: 'asset_id', width: 124, render: (v: string) => <HostLink id={v} /> },
     { title: t('apCmd'), dataIndex: 'cmd', render: (v: string) => <code className="cmd-cell">{v}</code> },
-    { title: t('apRequester'), width: 140, render: (_: unknown, a: Approval) => <Space size={4}><Tag>{a.origin === 'ai' ? 'AI' : t('human')}</Tag>{a.requested_by}</Space> },
-    { title: t('apSession'), dataIndex: 'session_id', width: 118, render: (v?: string) => (v ? <SessionRecordLink sessionId={v} /> : '-') },
+    { title: t('apRequester'), width: 130, render: (_: unknown, a: Approval) => <Space size={4}><Tag>{a.origin === 'ai' ? 'AI' : t('human')}</Tag>{a.requested_by}</Space> },
+    { title: t('apSession'), dataIndex: 'session_id', width: 136, render: (v?: string) => (v ? <SessionRecordLink sessionId={v} /> : '-') },
     ...(withActions
       ? [
           { title: t('apExpiresAt'), dataIndex: 'expires_at', width: 110, render: fmtTime },
           {
-            title: t('actions'), width: 150,
+            title: t('actions'), width: 184,
             render: (_: unknown, a: Approval) => (
               <ApprovalActions approval={a} onDecided={() => { void approvals.refetch() }} />
             ),
