@@ -39,6 +39,8 @@ func TestJudgeContacts(t *testing.T) {
 		"不认识的主机也算绕过":   {[]Contact{at("10.9.9.9", 1, answered)}, false, entcontainment.VerifyElsewhere, "10.9.9.9:443"},
 		"看不出有没有应答":     {[]Contact{at("10.1.1.100", 1, uncounted)}, false, entcontainment.VerifyUnknown, "no_counts"},
 		"主备共用的地址说不清":   {[]Contact{at("10.1.1.99", 1, answered)}, false, entcontainment.VerifyUnknown, "shared_address"},
+		"挡了一条，另一条说不清":  {[]Contact{at("10.1.1.100", 1), at("10.1.1.99", 1, answered)}, false, entcontainment.VerifyUnknown, "shared_address"},
+		"共用的地址没人应答":    {[]Contact{at("10.1.1.99", 1)}, false, entcontainment.VerifyBlocked, ""},
 		"只有我们往外连":      {[]Contact{at("10.1.1.100", 1, silent)}, false, entcontainment.VerifyUnknown, "not_at_gateway"},
 		"只打了别的主机":      {[]Contact{at("10.1.1.7", 1)}, false, entcontainment.VerifyUnknown, "not_at_gateway"},
 		"IPv4 映射地址同样认": {[]Contact{at("::ffff:10.1.1.100", 1, answered)}, false, entcontainment.VerifyAnswered, "[::ffff:10.1.1.100]:443"},

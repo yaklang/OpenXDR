@@ -180,6 +180,11 @@ func VerifiedAt(v time.Time) predicate.Containment {
 	return predicate.Containment(sql.FieldEQ(FieldVerifiedAt, v))
 }
 
+// VerifyNotice applies equality check predicate on the "verify_notice" field. It's identical to VerifyNoticeEQ.
+func VerifyNotice(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldEQ(FieldVerifyNotice, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Containment {
 	return predicate.Containment(sql.FieldEQ(FieldCreatedAt, v))
@@ -1588,6 +1593,81 @@ func VerifiedAtIsNil() predicate.Containment {
 // VerifiedAtNotNil applies the NotNil predicate on the "verified_at" field.
 func VerifiedAtNotNil() predicate.Containment {
 	return predicate.Containment(sql.FieldNotNull(FieldVerifiedAt))
+}
+
+// VerifyNoticeEQ applies the EQ predicate on the "verify_notice" field.
+func VerifyNoticeEQ(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldEQ(FieldVerifyNotice, v))
+}
+
+// VerifyNoticeNEQ applies the NEQ predicate on the "verify_notice" field.
+func VerifyNoticeNEQ(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldNEQ(FieldVerifyNotice, v))
+}
+
+// VerifyNoticeIn applies the In predicate on the "verify_notice" field.
+func VerifyNoticeIn(vs ...string) predicate.Containment {
+	return predicate.Containment(sql.FieldIn(FieldVerifyNotice, vs...))
+}
+
+// VerifyNoticeNotIn applies the NotIn predicate on the "verify_notice" field.
+func VerifyNoticeNotIn(vs ...string) predicate.Containment {
+	return predicate.Containment(sql.FieldNotIn(FieldVerifyNotice, vs...))
+}
+
+// VerifyNoticeGT applies the GT predicate on the "verify_notice" field.
+func VerifyNoticeGT(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldGT(FieldVerifyNotice, v))
+}
+
+// VerifyNoticeGTE applies the GTE predicate on the "verify_notice" field.
+func VerifyNoticeGTE(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldGTE(FieldVerifyNotice, v))
+}
+
+// VerifyNoticeLT applies the LT predicate on the "verify_notice" field.
+func VerifyNoticeLT(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldLT(FieldVerifyNotice, v))
+}
+
+// VerifyNoticeLTE applies the LTE predicate on the "verify_notice" field.
+func VerifyNoticeLTE(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldLTE(FieldVerifyNotice, v))
+}
+
+// VerifyNoticeContains applies the Contains predicate on the "verify_notice" field.
+func VerifyNoticeContains(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldContains(FieldVerifyNotice, v))
+}
+
+// VerifyNoticeHasPrefix applies the HasPrefix predicate on the "verify_notice" field.
+func VerifyNoticeHasPrefix(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldHasPrefix(FieldVerifyNotice, v))
+}
+
+// VerifyNoticeHasSuffix applies the HasSuffix predicate on the "verify_notice" field.
+func VerifyNoticeHasSuffix(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldHasSuffix(FieldVerifyNotice, v))
+}
+
+// VerifyNoticeIsNil applies the IsNil predicate on the "verify_notice" field.
+func VerifyNoticeIsNil() predicate.Containment {
+	return predicate.Containment(sql.FieldIsNull(FieldVerifyNotice))
+}
+
+// VerifyNoticeNotNil applies the NotNil predicate on the "verify_notice" field.
+func VerifyNoticeNotNil() predicate.Containment {
+	return predicate.Containment(sql.FieldNotNull(FieldVerifyNotice))
+}
+
+// VerifyNoticeEqualFold applies the EqualFold predicate on the "verify_notice" field.
+func VerifyNoticeEqualFold(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldEqualFold(FieldVerifyNotice, v))
+}
+
+// VerifyNoticeContainsFold applies the ContainsFold predicate on the "verify_notice" field.
+func VerifyNoticeContainsFold(v string) predicate.Containment {
+	return predicate.Containment(sql.FieldContainsFold(FieldVerifyNotice, v))
 }
 
 // And groups predicates with the AND operator between them.

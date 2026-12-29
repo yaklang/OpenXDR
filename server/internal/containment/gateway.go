@@ -293,13 +293,8 @@ func (e *Engine) approveGateway(ctx context.Context, c *ent.Containment, actor, 
 			return err
 		}
 		until := e.now().Add(time.Duration(c.BlockHours) * time.Hour).Truncate(time.Second)
-		n, err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
-			SetState(entcontainment.StatePending).SetCommandID(cmdID).SetReason(why).SetDecidedBy(actor).SetExpiresAt(until).Save(ctx)
-		if err != nil {
+		if err := e.reserveGateway(ctx, g, c, actor, why, cmdID, until); err != nil {
 			return err
-		}
-		if n == 0 {
-			return ErrNotProposed
 		}
 		req.LeaseUntil, req.IssuedBy = &until, actor
 		pending, err = e.DB.Containment.Get(ctx, c.ID)
@@ -314,6 +309,32 @@ func (e *Engine) approveGateway(ctx context.Context, c *ent.Containment, actor, 
 		return nil, err
 	}
 	return e.DB.Containment.Get(ctx, c.ID)
+}
+
+// reserveGateway 把提案转成待下发。锁住封锁点再看一次开关：前面检查之后可能刚停用，或验证发现挡不住、刚停掉 AI 审批
+func (e *Engine) reserveGateway(ctx context.Context, g *ent.Gateway, c *ent.Containment, actor, why string, cmdID uuid.UUID, until time.Time) error {
+	tx, err := e.DB.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	ready, err := tx.Gateway.Query().Where(entgateway.IDEQ(g.ID), entgateway.AssetIDEQ(c.AssetID), entgateway.EnabledEQ(true)).
+		Where(func(s *entsql.Selector) { s.ForShare() }).Only(ctx)
+	if ent.IsNotFound(err) || err == nil && actor == commandgate.ReviewerActor && !ready.AiApprove {
+		return fmt.Errorf("%w：封锁点刚停用、删除，或不再由 AI 审批", ErrExecutorUnavailable)
+	}
+	if err != nil {
+		return err
+	}
+	n, err := tx.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
+		SetState(entcontainment.StatePending).SetCommandID(cmdID).SetReason(why).SetDecidedBy(actor).SetExpiresAt(until).Save(ctx)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotProposed
+	}
+	return tx.Commit()
 }
 
 // gatewayProtected 入口封锁的目标保护：与 WAF 相同，另加平台管着的所有主机

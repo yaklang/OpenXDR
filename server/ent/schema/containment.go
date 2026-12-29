@@ -64,6 +64,8 @@ func (Containment) Fields() []ent.Field {
 		field.Enum("verify").Values("blocked", "quiet", "answered", "elsewhere", "unknown").Optional().Nillable(),
 		field.String("verify_note").Optional(),
 		field.Time("verified_at").Optional().Nillable(),
+		// 没挡住的通知还没发出去：ai_stopped 当时停掉了 AI 审批 / answered 没有停；发出去就清空
+		field.String("verify_notice").Optional(),
 	}
 }
 

@@ -539,6 +539,26 @@ func (_u *ContainmentUpdate) ClearVerifiedAt() *ContainmentUpdate {
 	return _u
 }
 
+// SetVerifyNotice sets the "verify_notice" field.
+func (_u *ContainmentUpdate) SetVerifyNotice(v string) *ContainmentUpdate {
+	_u.mutation.SetVerifyNotice(v)
+	return _u
+}
+
+// SetNillableVerifyNotice sets the "verify_notice" field if the given value is not nil.
+func (_u *ContainmentUpdate) SetNillableVerifyNotice(v *string) *ContainmentUpdate {
+	if v != nil {
+		_u.SetVerifyNotice(*v)
+	}
+	return _u
+}
+
+// ClearVerifyNotice clears the value of the "verify_notice" field.
+func (_u *ContainmentUpdate) ClearVerifyNotice() *ContainmentUpdate {
+	_u.mutation.ClearVerifyNotice()
+	return _u
+}
+
 // Mutation returns the ContainmentMutation object of the builder.
 func (_u *ContainmentUpdate) Mutation() *ContainmentMutation {
 	return _u.mutation
@@ -743,6 +763,12 @@ func (_u *ContainmentUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	}
 	if _u.mutation.VerifiedAtCleared() {
 		_spec.ClearField(containment.FieldVerifiedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.VerifyNotice(); ok {
+		_spec.SetField(containment.FieldVerifyNotice, field.TypeString, value)
+	}
+	if _u.mutation.VerifyNoticeCleared() {
+		_spec.ClearField(containment.FieldVerifyNotice, field.TypeString)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -1274,6 +1300,26 @@ func (_u *ContainmentUpdateOne) ClearVerifiedAt() *ContainmentUpdateOne {
 	return _u
 }
 
+// SetVerifyNotice sets the "verify_notice" field.
+func (_u *ContainmentUpdateOne) SetVerifyNotice(v string) *ContainmentUpdateOne {
+	_u.mutation.SetVerifyNotice(v)
+	return _u
+}
+
+// SetNillableVerifyNotice sets the "verify_notice" field if the given value is not nil.
+func (_u *ContainmentUpdateOne) SetNillableVerifyNotice(v *string) *ContainmentUpdateOne {
+	if v != nil {
+		_u.SetVerifyNotice(*v)
+	}
+	return _u
+}
+
+// ClearVerifyNotice clears the value of the "verify_notice" field.
+func (_u *ContainmentUpdateOne) ClearVerifyNotice() *ContainmentUpdateOne {
+	_u.mutation.ClearVerifyNotice()
+	return _u
+}
+
 // Mutation returns the ContainmentMutation object of the builder.
 func (_u *ContainmentUpdateOne) Mutation() *ContainmentMutation {
 	return _u.mutation
@@ -1508,6 +1554,12 @@ func (_u *ContainmentUpdateOne) sqlSave(ctx context.Context) (_node *Containment
 	}
 	if _u.mutation.VerifiedAtCleared() {
 		_spec.ClearField(containment.FieldVerifiedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.VerifyNotice(); ok {
+		_spec.SetField(containment.FieldVerifyNotice, field.TypeString, value)
+	}
+	if _u.mutation.VerifyNoticeCleared() {
+		_spec.ClearField(containment.FieldVerifyNotice, field.TypeString)
 	}
 	_node = &Containment{config: _u.config}
 	_spec.Assign = _node.assignValues

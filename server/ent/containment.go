@@ -73,7 +73,9 @@ type Containment struct {
 	// VerifyNote holds the value of the "verify_note" field.
 	VerifyNote string `json:"verify_note,omitempty"`
 	// VerifiedAt holds the value of the "verified_at" field.
-	VerifiedAt   *time.Time `json:"verified_at,omitempty"`
+	VerifiedAt *time.Time `json:"verified_at,omitempty"`
+	// VerifyNotice holds the value of the "verify_notice" field.
+	VerifyNotice string `json:"verify_notice,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -86,7 +88,7 @@ func (*Containment) scanValues(columns []string) ([]any, error) {
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
 		case containment.FieldPid, containment.FieldReviews, containment.FieldBlockHours, containment.FieldAiAsks:
 			values[i] = new(sql.NullInt64)
-		case containment.FieldKind, containment.FieldTarget, containment.FieldKey, containment.FieldSignal, containment.FieldRole, containment.FieldState, containment.FieldReason, containment.FieldLiftedBy, containment.FieldDecidedBy, containment.FieldVerify, containment.FieldVerifyNote:
+		case containment.FieldKind, containment.FieldTarget, containment.FieldKey, containment.FieldSignal, containment.FieldRole, containment.FieldState, containment.FieldReason, containment.FieldLiftedBy, containment.FieldDecidedBy, containment.FieldVerify, containment.FieldVerifyNote, containment.FieldVerifyNotice:
 			values[i] = new(sql.NullString)
 		case containment.FieldCreatedAt, containment.FieldExpiresAt, containment.FieldEndedAt, containment.FieldAiAskedAt, containment.FieldVerifiedAt:
 			values[i] = new(sql.NullTime)
@@ -294,6 +296,12 @@ func (_m *Containment) assignValues(columns []string, values []any) error {
 				_m.VerifiedAt = new(time.Time)
 				*_m.VerifiedAt = value.Time
 			}
+		case containment.FieldVerifyNotice:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field verify_notice", values[i])
+			} else if value.Valid {
+				_m.VerifyNotice = value.String
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -439,6 +447,9 @@ func (_m *Containment) String() string {
 		builder.WriteString("verified_at=")
 		builder.WriteString(v.Format(time.ANSIC))
 	}
+	builder.WriteString(", ")
+	builder.WriteString("verify_notice=")
+	builder.WriteString(_m.VerifyNotice)
 	builder.WriteByte(')')
 	return builder.String()
 }

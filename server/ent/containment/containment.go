@@ -71,6 +71,8 @@ const (
 	FieldVerifyNote = "verify_note"
 	// FieldVerifiedAt holds the string denoting the verified_at field in the database.
 	FieldVerifiedAt = "verified_at"
+	// FieldVerifyNotice holds the string denoting the verify_notice field in the database.
+	FieldVerifyNotice = "verify_notice"
 	// Table holds the table name of the containment in the database.
 	Table = "containments"
 )
@@ -106,6 +108,7 @@ var Columns = []string{
 	FieldVerify,
 	FieldVerifyNote,
 	FieldVerifiedAt,
+	FieldVerifyNotice,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -361,4 +364,9 @@ func ByVerifyNote(opts ...sql.OrderTermOption) OrderOption {
 // ByVerifiedAt orders the results by the verified_at field.
 func ByVerifiedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldVerifiedAt, opts...).ToFunc()
+}
+
+// ByVerifyNotice orders the results by the verify_notice field.
+func ByVerifyNotice(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldVerifyNotice, opts...).ToFunc()
 }

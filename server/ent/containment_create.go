@@ -349,6 +349,20 @@ func (_c *ContainmentCreate) SetNillableVerifiedAt(v *time.Time) *ContainmentCre
 	return _c
 }
 
+// SetVerifyNotice sets the "verify_notice" field.
+func (_c *ContainmentCreate) SetVerifyNotice(v string) *ContainmentCreate {
+	_c.mutation.SetVerifyNotice(v)
+	return _c
+}
+
+// SetNillableVerifyNotice sets the "verify_notice" field if the given value is not nil.
+func (_c *ContainmentCreate) SetNillableVerifyNotice(v *string) *ContainmentCreate {
+	if v != nil {
+		_c.SetVerifyNotice(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *ContainmentCreate) SetID(v uuid.UUID) *ContainmentCreate {
 	_c.mutation.SetID(v)
@@ -626,6 +640,10 @@ func (_c *ContainmentCreate) createSpec() (*Containment, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.VerifiedAt(); ok {
 		_spec.SetField(containment.FieldVerifiedAt, field.TypeTime, value)
 		_node.VerifiedAt = &value
+	}
+	if value, ok := _c.mutation.VerifyNotice(); ok {
+		_spec.SetField(containment.FieldVerifyNotice, field.TypeString, value)
+		_node.VerifyNotice = value
 	}
 	return _node, _spec
 }

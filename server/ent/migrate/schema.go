@@ -737,6 +737,7 @@ var (
 		{Name: "verify", Type: field.TypeEnum, Nullable: true, Enums: []string{"blocked", "quiet", "answered", "elsewhere", "unknown"}},
 		{Name: "verify_note", Type: field.TypeString, Nullable: true},
 		{Name: "verified_at", Type: field.TypeTime, Nullable: true},
+		{Name: "verify_notice", Type: field.TypeString, Nullable: true},
 	}
 	// ContainmentsTable holds the schema information for the "containments" table.
 	ContainmentsTable = &schema.Table{

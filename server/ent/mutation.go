@@ -21743,6 +21743,7 @@ type ContainmentMutation struct {
 	verify          *containment.Verify
 	verify_note     *string
 	verified_at     *time.Time
+	verify_notice   *string
 	clearedFields   map[string]struct{}
 	done            bool
 	oldValue        func(context.Context) (*Containment, error)
@@ -23136,6 +23137,55 @@ func (m *ContainmentMutation) ResetVerifiedAt() {
 	delete(m.clearedFields, containment.FieldVerifiedAt)
 }
 
+// SetVerifyNotice sets the "verify_notice" field.
+func (m *ContainmentMutation) SetVerifyNotice(s string) {
+	m.verify_notice = &s
+}
+
+// VerifyNotice returns the value of the "verify_notice" field in the mutation.
+func (m *ContainmentMutation) VerifyNotice() (r string, exists bool) {
+	v := m.verify_notice
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldVerifyNotice returns the old "verify_notice" field's value of the Containment entity.
+// If the Containment object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ContainmentMutation) OldVerifyNotice(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldVerifyNotice is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldVerifyNotice requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldVerifyNotice: %w", err)
+	}
+	return oldValue.VerifyNotice, nil
+}
+
+// ClearVerifyNotice clears the value of the "verify_notice" field.
+func (m *ContainmentMutation) ClearVerifyNotice() {
+	m.verify_notice = nil
+	m.clearedFields[containment.FieldVerifyNotice] = struct{}{}
+}
+
+// VerifyNoticeCleared returns if the "verify_notice" field was cleared in this mutation.
+func (m *ContainmentMutation) VerifyNoticeCleared() bool {
+	_, ok := m.clearedFields[containment.FieldVerifyNotice]
+	return ok
+}
+
+// ResetVerifyNotice resets all changes to the "verify_notice" field.
+func (m *ContainmentMutation) ResetVerifyNotice() {
+	m.verify_notice = nil
+	delete(m.clearedFields, containment.FieldVerifyNotice)
+}
+
 // Where appends a list predicates to the ContainmentMutation builder.
 func (m *ContainmentMutation) Where(ps ...predicate.Containment) {
 	m.predicates = append(m.predicates, ps...)
@@ -23170,7 +23220,7 @@ func (m *ContainmentMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ContainmentMutation) Fields() []string {
-	fields := make([]string, 0, 28)
+	fields := make([]string, 0, 29)
 	if m.created_at != nil {
 		fields = append(fields, containment.FieldCreatedAt)
 	}
@@ -23255,6 +23305,9 @@ func (m *ContainmentMutation) Fields() []string {
 	if m.verified_at != nil {
 		fields = append(fields, containment.FieldVerifiedAt)
 	}
+	if m.verify_notice != nil {
+		fields = append(fields, containment.FieldVerifyNotice)
+	}
 	return fields
 }
 
@@ -23319,6 +23372,8 @@ func (m *ContainmentMutation) Field(name string) (ent.Value, bool) {
 		return m.VerifyNote()
 	case containment.FieldVerifiedAt:
 		return m.VerifiedAt()
+	case containment.FieldVerifyNotice:
+		return m.VerifyNotice()
 	}
 	return nil, false
 }
@@ -23384,6 +23439,8 @@ func (m *ContainmentMutation) OldField(ctx context.Context, name string) (ent.Va
 		return m.OldVerifyNote(ctx)
 	case containment.FieldVerifiedAt:
 		return m.OldVerifiedAt(ctx)
+	case containment.FieldVerifyNotice:
+		return m.OldVerifyNotice(ctx)
 	}
 	return nil, fmt.Errorf("unknown Containment field %s", name)
 }
@@ -23589,6 +23646,13 @@ func (m *ContainmentMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetVerifiedAt(v)
 		return nil
+	case containment.FieldVerifyNotice:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetVerifyNotice(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Containment field %s", name)
 }
@@ -23715,6 +23779,9 @@ func (m *ContainmentMutation) ClearedFields() []string {
 	if m.FieldCleared(containment.FieldVerifiedAt) {
 		fields = append(fields, containment.FieldVerifiedAt)
 	}
+	if m.FieldCleared(containment.FieldVerifyNotice) {
+		fields = append(fields, containment.FieldVerifyNotice)
+	}
 	return fields
 }
 
@@ -23773,6 +23840,9 @@ func (m *ContainmentMutation) ClearField(name string) error {
 		return nil
 	case containment.FieldVerifiedAt:
 		m.ClearVerifiedAt()
+		return nil
+	case containment.FieldVerifyNotice:
+		m.ClearVerifyNotice()
 		return nil
 	}
 	return fmt.Errorf("unknown Containment nullable field %s", name)
@@ -23865,6 +23935,9 @@ func (m *ContainmentMutation) ResetField(name string) error {
 		return nil
 	case containment.FieldVerifiedAt:
 		m.ResetVerifiedAt()
+		return nil
+	case containment.FieldVerifyNotice:
+		m.ResetVerifyNotice()
 		return nil
 	}
 	return fmt.Errorf("unknown Containment field %s", name)
