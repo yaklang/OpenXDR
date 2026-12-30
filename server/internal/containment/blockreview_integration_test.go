@@ -865,3 +865,69 @@ func TestAIBlockClaimOneConnection(t *testing.T) {
 		t.Fatalf("领到 %d 条：%v", len(got), err)
 	}
 }
+
+// banned WAF 按访客封禁时报的告警，ban 是那次封禁的编号
+func (a *aiWAF) banned(src, ban string) *ent.Alert {
+	al := a.report(src)
+	body, _ := json.Marshal(map[string]any{"src_endpoint": map[string]any{"ip": src}, "metadata": map[string]any{"correlation_uid": ban}})
+	a.client.Event.UpdateOneID(*al.EventID).SetRaw(body).ExecX(a.ctx)
+	return al
+}
+
+// 扫描器带着同一个会话不停换代理出口：WAF 按访客拦下，每个出口报一条、编号相同。不逐个封，也不花模型；
+// 自己还做了别的，或者看不全它做了什么的，照常送审
+func TestAIBlockRotatingVisitor(t *testing.T) {
+	a := aiSetup(t)
+	var all []*ent.Alert
+	want := map[string]bool{} // 地址 → 该不该送审
+	for i := range rotatingAddresses {
+		ip := fmt.Sprintf("203.0.113.%d", 10+i)
+		all, want[ip] = append(all, a.banned(ip, "ban-1")), false
+	}
+	all = append(all, a.banned("203.0.113.10", "ban-1")) // 重复命中不多算地址
+	alone, probed, merged := "203.0.113.50", "203.0.113.60", "203.0.113.70"
+	want[alone], want[probed], want[merged] = true, true, true
+	all = append(all, a.banned(alone, "ban-2"), a.banned(probed, "ban-1"), a.report(probed),
+		a.banned(merged, "ban-1").Update().SetCount(2).SaveX(a.ctx))
+	a.incidentWith(t, "suspicious", 62, all...)
+	a.tick()
+	a.review()
+	a.review()
+
+	asked := map[string]int{}
+	for _, f := range a.asked {
+		asked[f.Address]++
+	}
+	rows := a.blocks()
+	if len(rows) != len(want) {
+		t.Fatalf("每个地址一条记录，应有 %d 条，实际 %d", len(want), len(rows))
+	}
+	for _, c := range rows {
+		if want[c.Target] {
+			if asked[c.Target] != 1 || c.State != entcontainment.StatePending {
+				t.Errorf("%s 应送审一次并批准：问了 %d 次，%s", c.Target, asked[c.Target], c.State)
+			}
+		} else if asked[c.Target] != 0 || c.State != entcontainment.StateDeclined || !strings.Contains(c.Reason, "换了 7 个地址") {
+			t.Errorf("%s 应直接驳回：问了 %d 次，%s %s", c.Target, asked[c.Target], c.State, c.Reason)
+		}
+	}
+}
+
+// 换地址不够多的，比如手机在移动网络和 Wi-Fi 之间切换，照常送审
+func TestAIBlockFewAddresses(t *testing.T) {
+	a := aiSetup(t)
+	var all []*ent.Alert
+	for i := range rotatingAddresses - 1 {
+		all = append(all, a.banned(fmt.Sprintf("203.0.113.%d", 10+i), "ban-1"))
+	}
+	a.incidentWith(t, "suspicious", 62, all...)
+	a.tick()
+	a.review()
+	asked := map[string]bool{}
+	for _, f := range a.asked {
+		asked[f.Address] = true
+	}
+	if len(a.asked) != rotatingAddresses-1 || len(asked) != rotatingAddresses-1 {
+		t.Fatalf("应逐个送审一次，实际问了 %d 次、%d 个地址", len(a.asked), len(asked))
+	}
+}
