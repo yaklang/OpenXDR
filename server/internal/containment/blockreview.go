@@ -609,7 +609,7 @@ func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment) (bool, erro
 			return false, err
 		}
 		if n >= rotatingAddresses {
-			return false, e.rejectBlock(ctx, p, c, fmt.Sprintf("同一个访客一天内换了 %d 个地址，WAF 已按访客拦住；这个地址只是临时出口，封它没用，还会误伤别人", n))
+			return false, e.rejectBlock(ctx, p, c, fmt.Sprintf("同一个访客一天内换了 %d 个地址，WAF 当时已按访客拦住；这个地址只是临时出口，封它没用，还会误伤别人", n))
 		}
 	}
 	material, err := json.Marshal(facts)
@@ -756,15 +756,16 @@ func (e *Engine) blockFacts(ctx context.Context, p blockPoint, c *ent.Containmen
 
 // rotating 这个地址只是 WAF 已经拦下的访客临时用的出口时，返回那个访客用过几个地址。
 // WAF 按访客封禁时在 metadata.correlation_uid 里写明是哪一次封禁，换了地址编号不变。代理池的出口用一次就换，
-// 背后多是普通人家的宽带，逐个封挡不住它。只要有一条告警没带编号，就说明这个地址自己也做了别的，返回 0，照常送审
+// 背后多是普通人家的宽带，逐个封挡不住它。只要有一条告警没带编号，就说明这个地址自己也做了别的；
+// 合并过的告警只留着第一次的编号，后来的看不到。这两种都返回 0，照常送审
 func (e *Engine) rotating(ctx context.Context, p blockPoint, address string, since time.Time) (n int, err error) {
 	err = e.SQL.QueryRowContext(ctx, `WITH hits AS MATERIALIZED (
- SELECT a.integration_id AS source, e.raw #>> '{metadata,correlation_uid}' AS ban, e.raw #>> '{src_endpoint,ip}' AS address
+ SELECT a.integration_id AS source, e.raw #>> '{metadata,correlation_uid}' AS ban, e.raw #>> '{src_endpoint,ip}' AS address, a.count > 1 AS merged
  FROM alerts a JOIN events e ON e.id = a.event_id AND e.ts = a.ts
  WHERE a.group_id = $1 AND a.integration_id = ANY(string_to_array($2, ',')::uuid[]) AND a.ts >= $3 AND e.ts >= $3
  AND a.rule_id LIKE '`+connector.RulePrefix+`%' AND e.source = $4)
 SELECT COALESCE(min((SELECT count(DISTINCT o.address) FROM hits o WHERE o.source = m.source AND o.ban = m.ban)), 0)
- FROM (SELECT DISTINCT source, ban FROM hits WHERE address = ANY(string_to_array($5, ','))) m`,
+ FROM (SELECT DISTINCT source, CASE WHEN NOT merged THEN ban END AS ban FROM hits WHERE address = ANY(string_to_array($5, ','))) m`,
 		p.group, joinIDs(p.sources), since, connector.Source, bothForms(address)).Scan(&n)
 	return n, err
 }
