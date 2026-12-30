@@ -267,7 +267,7 @@ TCP :8080 (HTTP_ADDR)
 - 加密为 AES-256-GCM：随机 nonce 前置、`binding` 作为 AAD（把密文绑定到记录 ID/字段名，防止密文搬家），明文用完 `clear` 清零（`server/internal/hostimport/vault.go:59-102`）。`Seal`/`Open` 封装 `hostimport.Secret{password, privateKey, passphrase}` JSON；未配置密钥时 `Seal` 报「未配置 HOST_CREDENTIAL_KEY，不能保存凭据」，`Open` 报「凭据不可解密」（:15-19、:60-61、:92-100）。
 - `DeriveKey(key, purpose)` 用 HKDF-SHA256 从同一把主密钥派生 32 字节子密钥，各 HA 节点自然一致，不必另配环境变量（`:41-49`）。当前用途：集成 API 游标签名密钥 `openxdr/integration-cursor/v1`（`server/main.go:1586-1594`）。未配置主密钥时集成 API 返回 503（`server/internal/integration/service.go:192-194`）。
 - 落库加密的调用点：控制台 AI/情报密钥（`setting:ai:<field>`、`setting:ai:provider:<id>`，`server/internal/aiconf/aiconf.go:614-629`、`server/internal/aiconf/providers.go:132`）、主机导入凭据（`server/internal/hostimport/service.go:91`）、集成订阅出站密钥（`integration-subscription:<id>`，`server/internal/api/integrationsubscriptions.go:61`）、变更源只读令牌（`server/internal/changerecords/github.go:96-127`）。未配主密钥时控制台保存密钥被拒（`aiconf.ErrNoVault`，`server/internal/aiconf/aiconf.go:474`），出站投递只维护队列与保留期（`server/main.go:1751-1766`）。
-- 部署注意：HA 各节点 `HOST_CREDENTIAL_KEY` 必须一致；丢失后已加密数据无法解密；一行安装脚本自动生成（`deploy/install/install.sh:106`）。
+- 部署注意：HA 各节点 `HOST_CREDENTIAL_KEY` 必须一致；丢失后已加密数据无法解密；一行安装脚本自动生成（`deploy/install/install.sh:133`）。
 - **匿名遥测的同意与脱敏边界**：默认关闭，仅 admin 可改（`/api/settings/telemetry`），可随时「撤销并忘记」；开启后 `installSalt` 由 `HOST_CREDENTIAL_KEY`（AES-256-GCM，AAD 绑定 `setting:telemetry:salt`）加密存 `settings` 表（未配置时 `vaultAvailable=false`，不降级明文）；模型名原样上传；结构化字段 HMAC 假名化、文本经 22 条清洗规则 + 发送前自检（不过检整条丢弃），Webhook/密钥/主机名/IP/路径等明文不传；完整边界与载荷见 [匿名使用遥测](telemetry.md)。
 
 ### 8.2 TLS / mTLS（server/internal/grpcsvc/tls.go）

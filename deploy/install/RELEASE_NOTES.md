@@ -22,6 +22,7 @@ Or ask your AI agent: *"Install OpenXDR __OPENXDR_VERSION__ on this server follo
 | 附件 | 说明 |
 |---|---|
 | `install.sh` / `docker-compose.yml` | 一行安装脚本与它使用的编排文件 |
+| `bundle.sh` | 打离线安装包：在能联网的机器上运行，拷进内网安装 |
 | `docker-compose.syslog.yml` / `nats.conf` | 可选的 syslog 接入编排与 NATS 配置 |
 | `openxdr-agent-linux-amd64` | 端点 agent，静态链接带 eBPF，新老发行版通用（控制台接入会自动下发，一般不用手动下载） |
 | `openxdr-agent-linux-arm64` | 同上，arm64（ARM 云主机、国产 ARM 服务器、树莓派等） |

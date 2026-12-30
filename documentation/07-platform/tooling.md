@@ -217,7 +217,7 @@
 
 ### 6.4 `deploy/install/install.sh` 流程要点
 
-1. **前置检查**（`deploy/install/install.sh:26`）：须 root、Docker、Docker Compose v2、Docker 守护运行；参数 `<控制台域名或 IP>` 缺省时从默认路由推断本机地址；校验 80/443/8081 未被他人占用。
+1. **前置检查**（`deploy/install/install.sh:36`）：须 root、Docker、Docker Compose v2、Docker 守护运行；参数 `<控制台域名或 IP>` 缺省时从默认路由推断本机地址；校验 80/443/8081 未被他人占用。
 2. **TLS 模式判定**（`:44-60`）：`OPENXDR_TLS=acme` 或 `internal`；默认按地址判断，解析到公网 IP 的域名用 acme，其余（私有/回环/IP）用 internal；`OPENXDR_EMAIL` 校验格式。
 3. **下载与密钥**（`:85` 起）：下载对应版本 `docker-compose.yml`、`nats.conf`；`.env` 权限 600，缺失时生成 `POSTGRES_PASSWORD`、`ADMIN_PASSWORD`、`HOST_CREDENTIAL_KEY`；已有值原样保留，可重复执行升级。
 4. **拉取与证书**（`:109`、`:115`）：拉 `ghcr.io/yaklang/openxdr-server:<version>`；首次安装、地址变化或缺少 `command-signing.key` 时用镜像内 `openxdr-gencerts` 签发证书；`certs/` 属主设为 uid 10001、私钥 600；`caddy-certs/` 只放 Caddy 需要的 CA 与服务端证书，不暴露 `ca.key` 与签名私钥。
@@ -257,7 +257,7 @@
 - **控制台冒烟不替代真实部署验收**：`validation/web/smoke.py` 用固定数据替代全部 API，未知 API、未定义写操作、外部资源请求与未捕获页面异常均使测试失败；不验证实际情报源或生产部署（`validation/web/README.md:3-5`）。
 - **独立欺骗引擎镜像默认不发布**：上游当前 UNLICENSED，`deception-engine.yml` 的 `image` job 需管理员开启 `DYGK_DISTRIBUTION_AUTHORIZED`；`native` job 仍产出 `decoyhost` 安装包（`.github/workflows/deception-engine.yml:37`）。
 - **服务端镜像内置时序规则但默认不启用**：需设 `TEMPORAL_RULES_PATH`（如 `/opt/openxdr/temporal-rules` 或 HA 的 `/temporal-rules/current`）才加载（`server/Dockerfile:52`、`docker-compose.ha-node.yml` 挂载注释）。
-- **安装脚本假设 Linux + Docker**：需要 Docker、Compose v2、80/443/8081 可用；`internal` 模式需被纳管主机先信任自建 CA（`deploy/install/install.sh:26`、:213`）。
+- **安装脚本假设 Linux + Docker**：需要 Docker、Compose v2、80/443/8081 可用；`internal` 模式需被纳管主机先信任自建 CA（`deploy/install/install.sh:36`、:213`）。
 - **本地链与部署差异**：带内网域名/私有仓库地址的良性链不进仓库，放节点 `rules/benign-chains/local/`，ID 不得与仓库重复（`rules/benign-chains/README.md:26-28`）。
 
 ## 源码地图

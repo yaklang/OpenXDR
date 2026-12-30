@@ -4,6 +4,7 @@
 #
 # 做的事：检查 Docker → 下载编排文件 → 生成数据库口令、admin 口令与凭据加密密钥 → 签发 mTLS 证书 →
 # 写 Caddyfile（公网域名自动申请 Let's Encrypt 证书，内网地址用自建 CA）→ 拉起 → 等就绪 → 打印登录信息。
+# 离线安装：用 bundle.sh 打的包，解开后执行里面的 install.sh，脚本旁边有镜像包就不再联网。
 # 可重复执行：已有的口令、密钥与 CA 原样保留，只更新版本与服务端证书，所以升级也是再跑一遍。
 #
 # 环境变量：
@@ -20,6 +21,15 @@ DIR=${OPENXDR_DIR:-/opt/openxdr}
 REPO=https://github.com/yaklang/OpenXDR
 if [ "$VERSION" = latest ]; then BASE=${OPENXDR_BASE_URL:-$REPO/releases/latest/download}; else BASE=${OPENXDR_BASE_URL:-$REPO/releases/download/$VERSION}; fi
 
+# 离线包：镜像、编排文件都在脚本旁边。管道执行时 $0 是 sh，不会误认
+OFFLINE=""
+case $0 in
+  *install.sh)
+    SRC=$(cd "$(dirname "$0")" && pwd)
+    for f in "$SRC"/images-*.tar.gz; do if [ -f "$f" ]; then OFFLINE=$f; fi; done
+    ;;
+esac
+
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[31m错误：\033[0m%s\n' "$*" >&2; exit 1; }
 
@@ -28,6 +38,17 @@ die() { printf '\033[31m错误：\033[0m%s\n' "$*" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || die "没有找到 Docker。先安装：curl -fsSL https://get.docker.com | sh"
 docker compose version >/dev/null 2>&1 || die "需要 Docker Compose v2（docker compose 子命令）"
 docker info >/dev/null 2>&1 || die "Docker 守护进程没在运行"
+if [ -n "$OFFLINE" ]; then
+  case $(docker version --format '{{.Server.Arch}}') in
+    amd64) want=images-amd64.tar.gz ;;
+    arm64) want=images-arm64.tar.gz ;;
+    *) want="" ;;
+  esac
+  [ "$(basename "$OFFLINE")" = "$want" ] || die "离线包与这台机器的架构不符：包里是 $(basename "$OFFLINE")，这里需要 ${want:-amd64 或 arm64 的机器}"
+  [ "$VERSION" != latest ] || die "离线包里没有写明版本，请用 bundle.sh 重新打包"
+  say "校验离线包"
+  (cd "$SRC" && sha256sum -c SHA256SUMS >/dev/null) || die "离线包不完整或被改过，请重新拷贝"
+fi
 
 HOST=${1:-}
 if [ -z "$HOST" ]; then
@@ -85,9 +106,15 @@ done
 # ---- 文件与密钥 ----
 mkdir -p "$DIR/certs"
 cd "$DIR"
-say "下载编排文件（$VERSION）"
-curl -fsSL "$BASE/docker-compose.yml" -o docker-compose.yml.new || die "下载失败：$BASE/docker-compose.yml"
-curl -fsSL "$BASE/nats.conf" -o nats.conf.new || die "下载失败：$BASE/nats.conf"
+if [ -n "$OFFLINE" ]; then
+  say "取用离线包里的编排文件（$VERSION）"
+  cp "$SRC/docker-compose.yml" docker-compose.yml.new
+  cp "$SRC/nats.conf" nats.conf.new
+else
+  say "下载编排文件（$VERSION）"
+  curl -fsSL "$BASE/docker-compose.yml" -o docker-compose.yml.new || die "下载失败：$BASE/docker-compose.yml"
+  curl -fsSL "$BASE/nats.conf" -o nats.conf.new || die "下载失败：$BASE/nats.conf"
+fi
 NATS_CHANGED=""
 if [ -f nats.conf ] && ! cmp -s nats.conf.new nats.conf 2>/dev/null; then
   NATS_CHANGED=1
@@ -109,8 +136,17 @@ put OPENXDR_HOST "$HOST"
 put OPENXDR_VERSION "$VERSION"
 
 IMAGE=ghcr.io/yaklang/openxdr-server:$VERSION
-say "拉取镜像"
-docker compose --progress quiet pull
+if [ -n "$OFFLINE" ]; then
+  say "导入镜像（几分钟）"
+  gzip -dc "$OFFLINE" | docker load >/dev/null
+  # 少了镜像就停在这里，不让后面去联网拉
+  for image in $(docker compose config --images); do
+    docker image inspect "$image" >/dev/null 2>&1 || die "离线包里缺少镜像 $image"
+  done
+else
+  say "拉取镜像"
+  docker compose --progress quiet pull
+fi
 
 # 首次安装、地址变了或缺指令签名私钥（旧版装的）才签（沿用已有 CA 与签名私钥）；私钥给 server 容器里的 openxdr 用户（uid 10001）读
 CHANGED=""
@@ -191,7 +227,7 @@ cmp -s Caddyfile.new Caddyfile 2>/dev/null || CHANGED=1
 mv Caddyfile.new Caddyfile
 
 say "启动"
-docker compose --progress quiet up -d --remove-orphans
+docker compose --progress quiet up -d --remove-orphans ${OFFLINE:+--pull never}
 # 挂载的 nats.conf 变更不会触发容器重建；先重启 nats 加载新配置，再重启 server 避免等待退避
 if [ -n "$NATS_CHANGED" ]; then
   docker compose --progress quiet restart nats
@@ -237,5 +273,9 @@ cat <<EOF
 下一步：
   1. 登录后在「系统设置 → AI 模型」填模型端点（任意 OpenAI 兼容服务），AI 研判与 AI 助手随即可用
   2. 「资产 → 添加主机」选组，复制安装命令到主机上执行；防火墙需放行 443 与 8081
-  3. 升级：再执行一遍安装命令，或修改 $DIR/.env 的 OPENXDR_VERSION 后 docker compose pull && docker compose up -d
 EOF
+if [ -n "$OFFLINE" ]; then
+  echo "  3. 升级：拷入新版离线包，解开后执行里面的 install.sh $HOST"
+else
+  echo "  3. 升级：再执行一遍安装命令，或修改 $DIR/.env 的 OPENXDR_VERSION 后 docker compose pull && docker compose up -d"
+fi
