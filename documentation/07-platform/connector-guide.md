@@ -132,6 +132,12 @@ without a port and at most 256 bytes. Alerts for different sites are kept apart,
 name. It is never used to find the asset, to match threat intelligence or to respond. Prefer the name of the configured
 site over the raw `Host` header, and leave the field out if there is none: an empty name rejects the line.
 
+If the product bans a visitor rather than an address, put an opaque ID of that ban in `metadata.correlation_uid` on every
+alert the ban causes, and keep it the same when the visitor changes address. Never use a session ID, cookie or account
+name as the value. When one ban shows up from 5 or more addresses within 24 hours, the AI reviewer does not block those
+addresses one by one: the visitor is already stopped, and the addresses usually belong to a proxy pool. Leave the field
+out when an alert covers several bans.
+
 ### 4001 and 4003
 
 At least one of `src_endpoint` and `dst_endpoint` needs a valid `ip`. The source is the side that
