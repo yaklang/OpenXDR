@@ -245,7 +245,7 @@ AI 发起、命中高风险名单的命令默认由 `commandreview.Reviewer` 当
 1. 飞书开放平台创建企业自建应用并启用机器人，将审批人纳入可用范围；开通 `im:message:send_as_bot` 与 `im:message.p2p_msg:readonly`。
 2. 事件与回调均选长连接，分别订阅 `im.message.receive_v1` 与 `card.action.trigger`，发布生效。
 3. 服务器只需出站 HTTPS/WSS 连接 `open.feishu.cn`，无需新增公网回调端口；有调用 IP 白名单时加入服务器出口 IP。
-4. 部署需配置持久的 `HOST_CREDENTIAL_KEY`（`deploy/install/install.sh:106` 默认生成；`docker-compose.yml`、`deploy/install/docker-compose.yml:58` 注入），否则无法加密保存 App Secret，审批配置不可用。
+4. 部署需配置持久的 `HOST_CREDENTIAL_KEY`（`deploy/install/install.sh:133` 默认生成；`docker-compose.yml`、`deploy/install/docker-compose.yml:58` 注入），否则无法加密保存 App Secret，审批配置不可用。
 5. 全局管理员在控制台填写 App ID、App Secret 并启用；保存后 `revision` 变化，旧卡片失效，仍待审批的申请按新配置重新投递。
 
 ### 7.3 长连接与投递循环
