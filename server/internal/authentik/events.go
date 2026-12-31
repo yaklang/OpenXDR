@@ -108,6 +108,10 @@ const (
 // 首次启动只回看这么久：更早的登录失败早已过了爆破判定窗口，补进来只会造出过期的告警
 const firstLookback = time.Hour
 
+// 游标时刻上的事件每轮都会再取到一次，只在这段时间内重发（靠稳定 ID 去重）：
+// 长期没有新登录时，更老的事件可能已过保留期，再发会被当成新事件重新告警
+const boundaryReplay = time.Hour
+
 // Poller 定时拉 Authentik 的登录事件，挂到运行 Authentik 的资产上发进事件总线
 type Poller struct {
 	API             *Client
@@ -144,6 +148,8 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("找不到运行 Authentik 的资产 %s：%w", p.Host, err)
 	}
 	var batch []event
+	polledFrom := time.Now().UTC()
+	latestByAction := map[string]time.Time{}
 	var cutoff time.Time // 有截断时只发到各截断动作留下的最新一条中最早的那个时刻，游标停在这里
 	for action := range actions {
 		since, err := p.cursorFor(ctx, action)
@@ -157,6 +163,10 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 		if truncated && (cutoff.IsZero() || got[0].Created.Before(cutoff)) {
 			cutoff = got[0].Created
 		}
+		if idle := polledFrom.Add(-firstLookback); len(got) == 0 && since.Before(idle) {
+			// 这种事件一直没有也推进游标，否则每轮都从很久以前翻起；留出回看时长，容忍时钟偏差与晚到的事件
+			latestByAction[action] = idle
+		}
 		batch = append(batch, got...)
 	}
 	sort.Slice(batch, func(i, j int) bool { return batch[i].Created.Before(batch[j].Created) })
@@ -167,7 +177,6 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 	if a.Os != nil {
 		os = *a.Os
 	}
-	latestByAction := map[string]time.Time{}
 	for _, ev := range batch {
 		env, ok := envelope(ev, a.ID, os)
 		if ok {
@@ -196,7 +205,9 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 }
 
 // fetch 倒序翻到早于游标为止，只留最旧的 maxPages 页（仍是倒序）：倒序只有翻到游标才连续，
-// 积压超过上限时 truncated 为真，调用方只处理到留下的最新一条，更新的下轮再取，中间不丢
+// 积压超过上限时 truncated 为真，调用方只处理到留下的最新一条，更新的下轮再取，中间不丢。
+// Authentik 的 action 是包含匹配，查 login 会带回 login_failed；actions 才是精确匹配，但旧版本不认、会忽略它。
+// 两个都带上，再按动作名自己筛一遍：混进来的事件不发、不算积压，也不影响游标
 func (p *Poller) fetch(ctx context.Context, action string, since time.Time) (out []event, truncated bool, err error) {
 	for page := 1; ; page++ {
 		var resp struct {
@@ -205,13 +216,16 @@ func (p *Poller) fetch(ctx context.Context, action string, since time.Time) (out
 			} `json:"pagination"`
 			Results []event `json:"results"`
 		}
-		q := url.Values{"action": {action}, "ordering": {"-created"}, "page_size": {"100"}, "page": {fmt.Sprint(page)}}
+		q := url.Values{"action": {action}, "actions": {action}, "ordering": {"-created"}, "page_size": {"100"}, "page": {fmt.Sprint(page)}}
 		if err := p.API.do(ctx, http.MethodGet, "events/events/?"+q.Encode(), nil, &resp); err != nil {
 			return nil, false, err
 		}
 		for _, ev := range resp.Results {
 			if ev.Created.Before(since) {
 				return out, truncated, nil
+			}
+			if ev.Action != action || ev.Created.Equal(since) && time.Since(since) > boundaryReplay {
+				continue
 			}
 			out = append(out, ev)
 			if len(out) > maxPages*100 {

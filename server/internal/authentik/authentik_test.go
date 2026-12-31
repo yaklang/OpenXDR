@@ -138,9 +138,9 @@ func TestAccountsNeverDisableAdminsOrServiceAccounts(t *testing.T) {
 	}
 }
 
-// 拉取：倒序翻页，翻到早于游标的就停
+// 拉取：倒序翻页，翻到早于游标的就停；正好在游标上的只在近期重取，老的不再取回来
 func TestFetchStopsAtCursor(t *testing.T) {
-	base := time.Date(2026, 11, 9, 8, 0, 0, 0, time.UTC)
+	base := time.Now().UTC().Truncate(time.Second)
 	pages := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pages++
@@ -148,15 +148,20 @@ func TestFetchStopsAtCursor(t *testing.T) {
 		var res []map[string]any
 		start := map[string]int{"1": 0, "2": 100}[page]
 		for i := start; i < start+100; i++ {
-			res = append(res, map[string]any{"pk": itoa(i), "action": "login_failed", "created": base.Add(-time.Duration(i) * time.Minute)})
+			res = append(res, map[string]any{"pk": itoa(i), "action": "login_failed", "created": base.Add(-time.Duration(i) * 10 * time.Second)})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"pagination": map[string]int{"next": 2}, "results": res})
 	}))
 	defer srv.Close()
 	p := &Poller{API: &Client{BaseURL: srv.URL, Token: "t"}}
-	got, truncated, err := p.fetch(context.Background(), "login_failed", base.Add(-150*time.Minute))
+	got, truncated, err := p.fetch(context.Background(), "login_failed", base.Add(-1500*time.Second))
 	if err != nil || len(got) != 151 || pages != 2 || truncated {
 		t.Fatalf("应取到游标为止的 151 条、翻 2 页：%d 条 %d 页 %v %v", len(got), pages, truncated, err)
+	}
+	base, pages = base.Add(-24*time.Hour), 0
+	got, truncated, err = p.fetch(context.Background(), "login_failed", base.Add(-1500*time.Second))
+	if err != nil || len(got) != 150 || pages != 2 || truncated {
+		t.Fatalf("游标上的老事件不应再取：%d 条 %d 页 %v %v", len(got), pages, truncated, err)
 	}
 }
 

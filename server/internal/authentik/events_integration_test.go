@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,5 +103,83 @@ func testBacklog(t *testing.T, failedUser string) {
 	}
 	if bus.ok != 1 || !polled() {
 		t.Fatalf("追上后应发出成功登录并更新轮询时刻：成功 %d polled=%v", bus.ok, polled())
+	}
+}
+
+// 仿真 Authentik 的事件接口：action 是包含匹配，actions 是精确匹配（旧版本忽略它）
+func fakeEvents(t *testing.T, exact bool, events []map[string]any) (*httptest.Server, *int) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		q := r.URL.Query()
+		page, _ := strconv.Atoi(q.Get("page"))
+		var hit []map[string]any
+		for _, ev := range events {
+			name := ev["action"].(string)
+			if strings.Contains(name, q.Get("action")) && (!exact || q.Get("actions") == "" || name == q.Get("actions")) {
+				hit = append(hit, ev)
+			}
+		}
+		from, to, next := min((page-1)*100, len(hit)), min(page*100, len(hit)), 0
+		if to < len(hit) {
+			next = page + 1
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"pagination": map[string]int{"next": next}, "results": hit[from:to]})
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &calls
+}
+
+// 长期没有成功登录时，查成功登录带回来的失败事件不能反复重发，更不能攒满上限后把新的失败登录挡在外面
+func TestFailuresAloneNeverStallPolling(t *testing.T) {
+	for name, exact := range map[string]bool{"支持 actions": true, "旧版本忽略 actions": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx, client := testdb.New(t)
+			db, err := sql.Open("pgx", os.Getenv("INTEGRATION_DATABASE_URL"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			client.Asset.Create().SetHostname("sso").SaveX(ctx)
+			now := time.Now().UTC().Truncate(time.Second)
+			failure := func(i int, at time.Time) map[string]any {
+				return map[string]any{"pk": "f" + itoa(i), "action": "login_failed", "created": at,
+					"user": map[string]any{"username": "AnonymousUser"}, "context": map[string]any{"username": "alice"}}
+			}
+			// 成功登录的游标停在 30 天前，之后的失败已超过每轮上限，且都早已发过
+			var events []map[string]any
+			for i := range maxPages*100 + 50 {
+				events = append(events, failure(i, now.Add(-48*time.Hour-time.Duration(i)*time.Minute)))
+			}
+			srv, calls := fakeEvents(t, exact, events)
+			bus := &countingBus{}
+			p := &Poller{API: &Client{BaseURL: srv.URL, Token: "t"}, DB: client, SQL: db, Events: bus, Host: "sso"}
+			if err := p.saveFor(ctx, "login", now.Add(-30*24*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.saveFor(ctx, "login_failed", now.Add(-48*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := p.Poll(ctx); err != nil || n != 0 || bus.failed != 0 {
+				t.Fatalf("已发过的失败登录不应重发：n=%d 失败 %d err=%v", n, bus.failed, err)
+			}
+			if !client.Setting.Query().Where(setting.IDEQ(PolledAtKey)).ExistX(ctx) {
+				t.Fatal("没有积压时应更新轮询时刻")
+			}
+			*calls = 0
+			if _, err := p.Poll(ctx); err != nil || *calls != len(actions) {
+				t.Fatalf("没有新事件时每种只该查一页，实际请求 %d 次 err=%v", *calls, err)
+			}
+			// 新的失败与成功登录都要能进来
+			events = append([]map[string]any{
+				{"pk": "ok", "action": "login", "created": now, "user": map[string]any{"username": "alice"}},
+				failure(-1, now.Add(-time.Second)),
+			}, events...)
+			srv2, _ := fakeEvents(t, exact, events)
+			p.API.BaseURL = srv2.URL
+			if _, err := p.Poll(ctx); err != nil || bus.failed != 1 || bus.ok != 1 {
+				t.Fatalf("新登录应各发一条：成功 %d 失败 %d err=%v", bus.ok, bus.failed, err)
+			}
+		})
 	}
 }
