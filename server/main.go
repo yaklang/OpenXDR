@@ -951,6 +951,7 @@ func startAssetMap(ctx context.Context, db *sql.DB, client *ent.Client, llmFor f
 // startTriage 研判引擎：AI 带只读调查工具逐个研判 incident。结论驱动的处置在自主响应引擎里（containment/verdict.go）
 func startTriage(ctx context.Context, db *sql.DB, client *ent.Client, rules sigma.Catalog, llmFor func(string) *triage.LLM, aiRT *airuntime.Runtime, params *runparam.Store, lookup triage.TrafficReader) *triage.Engine {
 	return &triage.Engine{
+		SkipIPIntelOnly:         intelIPAutoBlockEnabled(),
 		DB:                      client,
 		SQL:                     db,
 		Traffic:                 lookup,
@@ -966,6 +967,10 @@ func startTriage(ctx context.Context, db *sql.DB, client *ent.Client, rules sigm
 		Cooldown:                func() time.Duration { return params.Minutes("AI_RETRIAGE_COOLDOWN_MINUTES") },
 		ExternalPerHour:         func() int { return params.Int("CONNECTOR_TRIAGE_PER_HOUR") },
 	}
+}
+
+func intelIPAutoBlockEnabled() bool {
+	return os.Getenv("RESPONSE_ENABLED") == "true" && os.Getenv("CONTAINMENT_AUTO_BLOCK_INTEL_IP") == "true"
 }
 
 // startAuditChain 审计防篡改：有指令签名私钥才启用（链密钥由它派生，不在库里）。返回链密钥，没启用为 nil
@@ -1047,6 +1052,10 @@ func startContainment(ctx context.Context, db *sql.DB, client *ent.Client, hub *
 		// SSO 账号停用：配了 Authentik 处置令牌才有；AUTHENTIK_PROTECTED 里的账号与超级管理员、服务账号永远不停用
 		SSO: authentikAccounts(),
 		// 边界网关：公网地址的封锁在这些主机上一并执行（逗号分隔的主机名，不配就不启用）
+		RequireBlockApproval:     true,
+		AutoBlockIntelIP:         intelIPAutoBlockEnabled(),
+		IntelIPMaxPerHour:        getenvInt("CONTAINMENT_INTEL_IP_MAX_PER_HOUR", 10),
+		IntelIPIncludeProduction: os.Getenv("CONTAINMENT_INTEL_IP_INCLUDE_PRODUCTION") == "true",
 		EdgeHosts: func() []string {
 			return strings.FieldsFunc(params.Get("CONTAINMENT_EDGE_HOSTS"), func(r rune) bool { return r == ',' || r == ' ' })
 		},
@@ -1314,7 +1323,7 @@ func startGRPC(db *sql.DB, client *ent.Client, hub *response.Hub, suppressions *
 		slog.Warn("gRPC 未启用 mTLS，采集端通信为明文，仅适合本机调试")
 	}
 	// 证书用途核对在所有 RPC 之前：探针证书进不了 agent 通道，反之亦然
-	grpcServer := grpc.NewServer(append(tlsOpts, grpcsvc.Interceptors()...)...)
+	grpcServer := grpc.NewServer(append(tlsOpts, grpcsvc.Interceptors(client)...)...)
 	// 采集端安装包：一键接入从这里下载，在线 agent / sensor 也按这里的版本自动升级（AGENT_AUTO_UPGRADE=false 都关闭）
 	dists := enroll.NewDists(os.Getenv("AGENT_DIST_DIR"))
 	autoUpgrade := func() bool { return params.Bool("AGENT_AUTO_UPGRADE") }

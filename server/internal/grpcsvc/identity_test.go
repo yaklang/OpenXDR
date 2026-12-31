@@ -33,7 +33,7 @@ func TestCertHostname(t *testing.T) {
 	}{
 		{"绑定证书", ctxWithCN("host:web01"), "web01", true},
 		{"探针证书不是 agent 身份", ctxWithCN("sensor:web01"), "", false},
-		{"通用证书不受限", ctxWithCN("openxdr-collector"), "", false},
+		{"通用证书未绑定", ctxWithCN("openxdr-collector"), "", false},
 		{"明文连接不受限", context.Background(), "", false},
 	}
 	for _, c := range cases {
@@ -50,7 +50,7 @@ func TestCertHostname(t *testing.T) {
 	}
 }
 
-// 证书用途与服务交叉：探针证书进不了 agent 通道，agent 证书进不了探针通道，通用证书两边都能进。
+// 证书用途与服务交叉：绑定证书只进同用途通道，通用证书两边都拒绝。
 func TestCheckService(t *testing.T) {
 	agent := "/openxdr.agent.v1.AgentService/Commands"
 	sensor := "/openxdr.sensor.v1.SensorService/ReportFlows"
@@ -62,8 +62,10 @@ func TestCheckService(t *testing.T) {
 		{"host:web01", sensor, false},
 		{"sensor:gw01", sensor, true},
 		{"sensor:gw01", agent, false},
-		{"openxdr-collector", agent, true},
-		{"openxdr-collector", sensor, true},
+		{"openxdr-collector", agent, false},
+		{"openxdr-collector", sensor, false},
+		{"host:", agent, false},
+		{"sensor:", sensor, false},
 	}
 	for _, c := range cases {
 		if err := checkService(ctxWithCN(c.cn), c.method); (err == nil) != c.ok {

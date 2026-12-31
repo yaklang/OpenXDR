@@ -44,6 +44,9 @@ type Server struct {
 }
 
 func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.RegisterResponse, error) {
+	if err := checkService(ctx, "/"+pb.AgentService_ServiceDesc.ServiceName+"/Register"); err != nil {
+		return nil, err
+	}
 	// 绑定证书只能注册自己的主机名，防止认领他人身份拿走 agent_id
 	if host, bound := certHostname(ctx); bound && host != req.Hostname {
 		return nil, status.Error(codes.PermissionDenied, "hostname 与证书绑定的主机不符")

@@ -70,6 +70,7 @@ const RESOLUTION_SOURCE: Record<string, { key: MsgKey; hint?: MsgKey; color: str
   ops_session: { key: 'resSourceOpsSession', hint: 'resSourceOpsSessionHint', color: 'purple', system: true },
   asset_retired: { key: 'resSourceAssetRetired', color: 'default', system: true },
   ai_review: { key: 'resSourceAiReview', color: 'purple', system: true },
+  intel_ip_block: { key: 'resSourceIntelIPBlock', color: 'cyan', system: true },
   suppression: { key: 'resSourceSuppression', color: 'geekblue', system: true },
   ai_verdict: { key: 'resSourceAiVerdict', color: 'blue', system: false },
   ai_proposal: { key: 'resSourceAiProposal', color: 'blue', system: false },

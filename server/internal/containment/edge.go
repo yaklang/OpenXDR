@@ -13,7 +13,7 @@ import (
 // 攻击来源在入口挡住，网关后面所有对外服务一起受保护。内网地址不上边界，原动作不该执行的边界也不执行
 func (e *Engine) edgeActions(ctx context.Context, a action) ([]action, error) {
 	edges := get(e.EdgeHosts)
-	if a.kind != "block_network" || a.role == "edge" || len(edges) == 0 || !public(a.target) {
+	if a.kind != "block_network" || a.intelLocalBlock || a.role == "edge" || len(edges) == 0 || !public(a.target) {
 		return nil, nil
 	}
 	hosts, err := e.DB.Asset.Query().

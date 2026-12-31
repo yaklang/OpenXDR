@@ -3,6 +3,7 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -227,16 +228,19 @@ func importCustomRules(db *ent.Client, rules *sigma.Overlay, loader *customrule.
 				return
 			}
 		}
+		if len(toInsert) > 0 {
+			detail, _ := json.Marshal(map[string]any{"imported": len(toInsert), "skipped": skipped, "unsupported": unsupported, "failed": failed, "enabled": enabled})
+			if err := audit.Checked(r.Context(), tx.AuditLog.Create(), audit.Actor(r.Context()), audit.RemoteAddr(r), "custom_rule_imported", fmt.Sprintf("%d", len(toInsert)), string(detail)); err != nil {
+				http.Error(w, "规则变更审计失败，未提交", http.StatusInternalServerError)
+				return
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 
 		if len(toInsert) > 0 {
-			detail, _ := json.Marshal(map[string]any{
-				"imported": len(toInsert), "skipped": skipped, "unsupported": unsupported, "failed": failed, "enabled": enabled,
-			})
-			audit.Log(r.Context(), db, r, "custom_rule_imported", fmt.Sprintf("%d", len(toInsert)), string(detail))
 			if enabled {
 				reloadCustomRules(r, loader)
 			}
@@ -346,18 +350,23 @@ func batchCustomRules(db *ent.Client, loader *customrule.Loader) http.HandlerFun
 			return
 		}
 		actor := auth.From(r.Context()).Username
+		tx, err := db.Tx(r.Context())
+		if err != nil {
+			http.Error(w, "开启规则事务失败", 500)
+			return
+		}
+		defer tx.Rollback()
 		var affected int
-		var err error
 		switch body.Action {
 		case "enable", "disable":
 			enabled := body.Action == "enable"
-			affected, err = db.CustomRule.Update().
+			affected, err = tx.CustomRule.Update().
 				Where(entcustomrule.IDIn(body.IDs...)).
 				SetEnabled(enabled).
 				SetUpdatedBy(actor).
 				Save(r.Context())
 		case "delete":
-			affected, err = db.CustomRule.Delete().
+			affected, err = tx.CustomRule.Delete().
 				Where(entcustomrule.IDIn(body.IDs...)).
 				Exec(r.Context())
 		default:
@@ -370,7 +379,14 @@ func batchCustomRules(db *ent.Client, loader *customrule.Loader) http.HandlerFun
 		}
 		// 删掉的行查不回来，审计里留下这次点名的规则 ID
 		detail, _ := json.Marshal(map[string]any{"action": body.Action, "requested": len(body.IDs), "affected": affected, "ids": body.IDs})
-		audit.Log(r.Context(), db, r, "custom_rule_batch", body.Action, string(detail))
+		if err := audit.Checked(r.Context(), tx.AuditLog.Create(), audit.Actor(r.Context()), audit.RemoteAddr(r), "custom_rule_batch", body.Action, string(detail)); err != nil {
+			http.Error(w, "规则变更审计失败，未提交", 500)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			http.Error(w, "规则变更提交失败", 500)
+			return
+		}
 		reloadCustomRules(r, loader)
 		writeJSON(w, map[string]int{"affected": affected})
 	}
@@ -420,12 +436,13 @@ func RuleToggle(db *ent.Client, rules *sigma.Overlay, loader *customrule.Loader)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		} else if exists {
-			if err := db.CustomRule.UpdateOneID(id).SetEnabled(body.Enabled).SetUpdatedBy(actor).Exec(r.Context()); err != nil {
+			detail, _ := json.Marshal(map[string]any{"enabled": body.Enabled, "custom": true})
+			if err := mutateRule(r, db, "rule_toggled", id, string(detail), func(ctx context.Context, client *ent.Client) error {
+				return client.CustomRule.UpdateOneID(id).SetEnabled(body.Enabled).SetUpdatedBy(actor).Exec(ctx)
+			}); err != nil {
 				customRuleError(w, err)
 				return
 			}
-			detail, _ := json.Marshal(map[string]any{"enabled": body.Enabled, "custom": true})
-			audit.Log(r.Context(), db, r, "rule_toggled", id, string(detail))
 			reloadCustomRules(r, loader)
 			writeJSON(w, map[string]any{"id": id, "enabled": body.Enabled})
 			return
@@ -448,12 +465,13 @@ func RuleToggle(db *ent.Client, rules *sigma.Overlay, loader *customrule.Loader)
 			return
 		}
 
-		if err := customrule.SetDisabled(r.Context(), db, id, !body.Enabled); err != nil {
+		detail, _ := json.Marshal(map[string]any{"title": target.Title, "enabled": body.Enabled, "custom": false})
+		if err := customrule.SetDisabledAudited(r.Context(), db, id, !body.Enabled, func(ctx context.Context, client *ent.Client) error {
+			return audit.Checked(ctx, client.AuditLog.Create(), audit.Actor(ctx), audit.RemoteAddr(r), "rule_toggled", id, string(detail))
+		}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		detail, _ := json.Marshal(map[string]any{"title": target.Title, "enabled": body.Enabled, "custom": false})
-		audit.Log(r.Context(), db, r, "rule_toggled", id, string(detail))
 		reloadCustomRules(r, loader)
 		writeJSON(w, map[string]any{"id": id, "enabled": body.Enabled})
 	}

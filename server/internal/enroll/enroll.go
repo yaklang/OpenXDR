@@ -39,6 +39,7 @@ import (
 	"openxdr/server/ent"
 	"openxdr/server/ent/asset"
 	"openxdr/server/ent/enrolltoken"
+	"openxdr/server/internal/collectoridentity"
 )
 
 // 令牌有效期上限：批量装机够用，泄露了也不会长期有效
@@ -198,15 +199,28 @@ func (s *Service) Enroll(ctx context.Context, token string, req Request) (*ent.A
 			// 用令牌重新接入是管理员的明确动作：下线的主机就此恢复
 			a, err = a.Update().SetGroupID(t.GroupID).ClearRetiredAt().ClearRetiredBy().ClearRetiredReason().Save(ctx)
 		}
+		if err == nil && cert != nil {
+			identityKind := "host"
+			if kind == KindSensor {
+				identityKind = "sensor"
+			}
+			err = collectoridentity.Set(ctx, tx.Client(), identityKind, req.Hostname, cert)
+		}
+		if err != nil {
+			return err
+		}
+		// 用量、资产和证书一并提交，避免接入失败时旧证书先失效。
+		err = tx.EnrollToken.UpdateOneID(t.ID).
+			Where(enrolltoken.RevokedEQ(false), enrolltoken.ExpiresAtGT(time.Now())).
+			AddUses(1).Exec(ctx)
+		if ent.IsNotFound(err) {
+			return ErrToken
+		}
 		return err
 	}); err != nil {
 		return nil, Grant{}, err
 	}
 	a = a.Unwrap()
-	// 不放进上面的事务：同一令牌批量装机时都要改这一行，会互相冲突
-	if err := s.DB.EnrollToken.UpdateOne(t).AddUses(1).Exec(ctx); err != nil {
-		return nil, Grant{}, err
-	}
 
 	grant := Grant{Server: s.GRPCURL}
 	if cert != nil {

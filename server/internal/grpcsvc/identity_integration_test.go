@@ -38,9 +38,9 @@ func TestIdentityEnforcement(t *testing.T) {
 		t.Fatalf("冒名注册应 PermissionDenied，got %v", err)
 	}
 
-	// 通用证书注册任意主机：不受限（sensor / 旧发证的兼容路径）
-	if _, err := srv.Register(ctxWithCN("openxdr-collector"), &pb.RegisterRequest{Hostname: "db01"}); err != nil {
-		t.Fatalf("通用证书注册应放行: %v", err)
+	// 通用证书不得注册其他主机。
+	if _, err := srv.Register(ctxWithCN("openxdr-collector"), &pb.RegisterRequest{Hostname: "db01"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("通用证书必须被拒绝: %v", err)
 	}
 
 	event := func(agentID string) *pb.AgentEvent {
@@ -60,7 +60,7 @@ func TestIdentityEnforcement(t *testing.T) {
 	}
 
 	// 持 web01 证书冒用 db01 的 agent_id：断流
-	dbResp, err := srv.Register(ctxWithCN("openxdr-collector"), &pb.RegisterRequest{Hostname: "db01"})
+	dbResp, err := srv.Register(ctxWithCN("host:db01"), &pb.RegisterRequest{Hostname: "db01"})
 	if err != nil {
 		t.Fatal(err)
 	}

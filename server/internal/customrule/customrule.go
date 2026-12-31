@@ -64,6 +64,11 @@ func SaveDisabled(ctx context.Context, db *ent.Client, ids []string) error {
 
 // SetDisabled 在行锁下把一条内置规则加入或移出禁用清单：两个管理员同时各改一条，读改写不能互相覆盖
 func SetDisabled(ctx context.Context, db *ent.Client, id string, disabled bool) error {
+	return SetDisabledAudited(ctx, db, id, disabled, nil)
+}
+
+// SetDisabledAudited 在禁用设置同一事务中执行必要审计。
+func SetDisabledAudited(ctx context.Context, db *ent.Client, id string, disabled bool, record func(context.Context, *ent.Client) error) error {
 	// 行不存在时没有东西可锁，先占位；并发占位撞主键的那个不用管，行已经在了
 	if err := db.Setting.Create().SetID(DisabledRulesSettingKey).SetValue(json.RawMessage("[]")).Exec(ctx); err != nil && !ent.IsConstraintError(err) {
 		return err
@@ -86,6 +91,11 @@ func SetDisabled(ctx context.Context, db *ent.Client, id string, disabled bool) 
 	}
 	if err := SaveDisabled(ctx, tx.Client(), next); err != nil {
 		return err
+	}
+	if record != nil {
+		if err := record(ctx, tx.Client()); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
