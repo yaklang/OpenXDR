@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -198,10 +199,10 @@ func gatewayPoint(g *ent.Gateway) blockPoint {
 	return blockPoint{gateway: g, label: g.Label, group: g.GroupID, asset: g.AssetID, kind: kindBlockNetwork, sources: g.AlertIntegrationIds}
 }
 
-// trusted 能据它转发的告警在这个封锁点上封锁的网关主机：只有它自己，别的网关转发的在这里封也挡不住
-func (p blockPoint) trusted() []uuid.UUID {
+// trusted 能据它转发的告警在这个封锁点上封锁的网关：只有它自己，别的网关转发的在这里封也挡不住
+func (p blockPoint) trusted() []*ent.Gateway {
 	if p.gateway != nil && p.gateway.TrustForwarded {
-		return []uuid.UUID{p.asset}
+		return []*ent.Gateway{p.gateway}
 	}
 	return nil
 }
@@ -519,7 +520,8 @@ func (e *Engine) judgeBlocks(ctx context.Context, points []blockPoint) error {
 	rows, err := e.DB.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateProposed), entcontainment.SignalEQ(SignalAIReview),
 		entcontainment.Or(here...), entcontainment.ExpiresAtGT(now),
 		entcontainment.Or(entcontainment.AiAskedAtIsNil(), entcontainment.AiAskedAtLTE(now.Add(-blockReviewBackoff)))).
-		Order(ent.Asc(entcontainment.FieldAiAsks), ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).All(ctx)
+		// 只回查过流量、没问过模型的也排到没查过的后面，一直查不出结果的不会占住别人的机会
+		Order(ent.Asc(entcontainment.FieldAiAsks), entcontainment.ByAiAskedAt(entsql.OrderNullsFirst()), ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).All(ctx)
 	if err != nil || len(rows) == 0 {
 		return err
 	}
@@ -534,12 +536,12 @@ func (e *Engine) judgeBlocks(ctx context.Context, points []blockPoint) error {
 		budget -= used[0].Sum
 	}
 	budget = min(maxBlockReviewsPerRound, budget)
-	failed, lookups := 0, true
+	failed, down := 0, map[uuid.UUID]bool{}
 	for _, c := range rows {
 		if budget <= 0 {
 			return nil
 		}
-		asked, err := e.judgeBlock(ctx, c, lookups)
+		asked, err := e.judgeBlock(ctx, c, c.GroupID == nil || !down[*c.GroupID])
 		if asked {
 			budget--
 		}
@@ -549,7 +551,7 @@ func (e *Engine) judgeBlocks(ctx context.Context, points []blockPoint) error {
 				failed = 0
 			}
 		case errors.Is(err, errLookupFailed):
-			lookups = false // 每次要等到超时，这一轮别再查了，不耽误其他的
+			down[ptr(c.GroupID)] = true // 每次要等到超时，这一轮别再问这个组的流量源，不耽误其他的
 		case errors.Is(err, errBlockJudge) && ctx.Err() == nil:
 			// 单条没结果的放一放；接连失败多半是模型不通，整轮停下
 			if failed++; failed > 1 {
@@ -649,13 +651,16 @@ func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment, lookups boo
 		}
 	}
 	alone := p.waf != nil && len(facts.OtherAlerts) == 0
+	if slices.ContainsFunc(facts.TrafficAlerts, func(b *blockAlert) bool { return b.ViaGateway < b.Count }) {
+		alone = false // 自己直接连进来过
+	}
 	if alone && len(facts.TrafficAlerts) > 0 { // 网关转发去 WAF 护着的网站的，WAF 自己也报了，还是同一件事
 		covered, err := e.wafSites(ctx, p.group, p.sources, facts.Now)
 		if err != nil {
 			return false, err
 		}
 		alone = !facts.Partial && !slices.ContainsFunc(facts.TrafficAlerts, func(b *blockAlert) bool {
-			return b.ViaGateway < b.Count || len(b.Sites) == 0 || len(b.Sites) == maxFactSites || slices.ContainsFunc(b.Sites, func(s string) bool { return !covered[s] })
+			return len(b.Sites) == 0 || len(b.Sites) == maxFactSites || slices.ContainsFunc(b.Sites, func(s string) bool { return !covered[s] })
 		})
 	}
 	if alone {
@@ -683,6 +688,12 @@ func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment, lookups boo
 	}
 	reason = clipLine(reason, maxActionReason)
 	if !approve {
+		// 批准时在 reserveGateway 里锁住再比；驳回只是一小时内不再看，不用锁
+		if p.gateway != nil {
+			if g, err := e.gatewayOf(ctx, c); err != nil || g == nil || !sameEvidence(g, p.gateway) {
+				return true, err
+			}
+		}
 		return true, e.rejectBlock(ctx, p, c, reason)
 	}
 	// 问模型的这段时间里，事件可能已经结案、改判或被人接管
@@ -826,7 +837,7 @@ SELECT COALESCE(min((SELECT count(DISTINCT o.address) FROM hits o WHERE o.source
 }
 
 // evidence 同组里 WAF 与全流量探针各是哪些集成，以及认哪些网关转发的。两边的证据合在一起看；网关上只认它自己转发的
-func (e *Engine) evidence(ctx context.Context, p blockPoint) (waf, traffic, trusted []uuid.UUID, err error) {
+func (e *Engine) evidence(ctx context.Context, p blockPoint) (waf, traffic []uuid.UUID, trusted []*ent.Gateway, err error) {
 	if e.ExecutorsEnabled {
 		xs, err := e.DB.Executor.Query().Where(executor.GroupIDEQ(p.group), executor.EnabledEQ(true), executor.AlertIntegrationIDNotNil()).All(ctx)
 		if err != nil {

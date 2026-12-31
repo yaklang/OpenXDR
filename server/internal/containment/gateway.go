@@ -56,17 +56,23 @@ const (
 const inboundTCP = `e.raw #>> '{metadata,asset_role}' = 'destination' AND e.raw #>> '{evidences,0,connection_info,protocol_name}' = 'tcp'
  AND e.raw #>> '{evidences,0,connection_info,direction_id}' = '1'`
 
-// forwardedBy 由 trusted 里的网关主机转发、收下时已核对过访客地址的告警。
-// 每次都按当时的配置认是哪台网关转发的：只看记下的 visitor_ip，关掉信任、换了主机之后旧告警还会算数，也会算到别的网关头上
-func forwardedBy(trusted []uuid.UUID) string {
-	if len(trusted) == 0 {
-		return "false"
+// forwardedBy 由 trusted 里的网关转发、来自它自己选定的探针、收下时已核对过访客地址的告警。
+// 每次都按当时的配置认：只看记下的 visitor_ip，关掉信任、换了主机或探针之后旧告警还会算数，也会算到别的网关头上
+func forwardedBy(trusted []*ent.Gateway) string {
+	mine := []string{"false"}
+	for _, g := range trusted {
+		mine = append(mine, `a.asset_id = '`+g.AssetID.String()+`' AND a.integration_id = ANY(string_to_array('`+joinIDs(g.AlertIntegrationIds)+`', ',')::uuid[])`)
 	}
-	return `(e.raw #>> '{metadata,visitor_ip}' IS NOT NULL AND a.asset_id = ANY(string_to_array('` + joinIDs(trusted) + `', ',')::uuid[]))`
+	return `(e.raw #>> '{metadata,visitor_ip}' IS NOT NULL AND (` + strings.Join(mine, " OR ") + `))`
+}
+
+// sameEvidence 两份封锁点配置认的证据一样
+func sameEvidence(a, b *ent.Gateway) bool {
+	return a.AssetID == b.AssetID && a.TrustForwarded == b.TrustForwarded && slices.Equal(a.AlertIntegrationIds, b.AlertIntegrationIds)
 }
 
 // openedBy 能算到访客头上的探针告警：直接连进来的，以及 trusted 这些网关转发的
-func openedBy(trusted []uuid.UUID) string {
+func openedBy(trusted []*ent.Gateway) string {
 	return " AND (" + inboundTCP + " OR " + forwardedBy(trusted) + ")"
 }
 
@@ -236,8 +242,9 @@ const (
 	visitBefore, visitAfter = 30 * time.Minute, 5 * time.Minute
 	visitPatience           = 15 * time.Minute
 	visitRetry              = time.Minute
-	// 会话太多没列全时，最多按网关的几个地址分别再查
-	maxVisitPeers = 8
+	// 会话太多没列全时，最多按网关的几个地址分别再查，一次核对总共最多查几回
+	maxVisitPeers   = 8
+	maxVisitLookups = 12
 
 	noLookup = "没有流量回查，核对不了网关转发时写的访客地址"
 )
@@ -262,10 +269,18 @@ func (e *Engine) visited(ctx context.Context, p blockPoint, c *ent.Containment) 
 	if to.After(now) {
 		to = now
 	}
-	// 先不限对端；它连别处的太多、没列全时，再只查它和网关之间的
-	peers := []string{""}
-	for i := 0; i < len(peers); i++ {
-		found, reason, err := e.Contacts(ctx, p.group, c.Target, peers[i], last.Add(-visitBefore), to)
+	// 先不限对端；它连别处的太多、没列全时，再只查它和网关之间的，还列不全就接着往前翻
+	type page struct {
+		peer string
+		to   time.Time
+	}
+	from, pages, more := last.Add(-visitBefore), []page{{"", to}}, false
+	for i := 0; i < len(pages); i++ {
+		if i == maxVisitLookups {
+			more = true
+			break
+		}
+		found, reason, err := e.Contacts(ctx, p.group, c.Target, pages[i].peer, from, pages[i].to)
 		if err != nil {
 			return "", 0, false, err
 		}
@@ -280,12 +295,31 @@ func (e *Engine) visited(ctx context.Context, p blockPoint, c *ent.Containment) 
 				return "", 0, false, nil
 			}
 		}
-		if i == 0 && found.Partial {
-			peers = append(peers, reachable(host)...)
+		switch {
+		case !found.Partial:
+		case i == 0:
+			for _, peer := range reachable(host) {
+				pages = append(pages, page{peer, to})
+			}
+		default:
+			next := pages[i]
+			for _, x := range found.Items {
+				if x.Start.Before(next.to) {
+					next.to = x.Start
+				}
+			}
+			if next.to.After(from) && next.to.Before(pages[i].to) {
+				pages = append(pages, next)
+			} else {
+				more = true
+			}
 		}
 	}
 	if now.Before(last.Add(visitPatience)) {
 		return "", visitRetry, false, nil
+	}
+	if more {
+		return "这个地址和网关之间的连接太多，没查全，确认不了转发时写的访客地址", 0, false, nil
 	}
 	return "流量里没看到这个地址连过网关，转发时写的访客地址可能是伪造的", 0, false, nil
 }
@@ -425,7 +459,7 @@ func (e *Engine) reserveGateway(ctx context.Context, g, judged *ent.Gateway, c *
 	if err != nil {
 		return err
 	}
-	if judged != nil && (ready.TrustForwarded != judged.TrustForwarded || !slices.Equal(ready.AlertIntegrationIds, judged.AlertIntegrationIds)) {
+	if judged != nil && !sameEvidence(ready, judged) {
 		return fmt.Errorf("%w：封锁点认哪些证据刚改过，要重新审", ErrExecutorUnavailable)
 	}
 	n, err := tx.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).

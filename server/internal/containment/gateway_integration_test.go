@@ -580,6 +580,12 @@ func TestAIGatewayProxiedElsewhere(t *testing.T) {
 			t.Errorf("%s 的材料应有 %d 条探针告警：%+v %v", p.label, want, f.TrafficAlerts, err)
 		}
 	}
+	// 第一台换掉探针，第二台还用着：第一台以前转发的，WAF 审批时也不再算
+	a.client.Gateway.UpdateOneID(a.g.ID).SetAlertIntegrationIds([]uuid.UUID{uuid.New()}).ExecX(a.ctx)
+	if f, err := a.e.blockFacts(a.ctx, wafPoint(a.x), a.onGateway()[0], a.client.Incident.Query().OnlyX(a.ctx)); err != nil || len(f.TrafficAlerts) != 0 {
+		t.Errorf("换掉的探针报的不该进材料：%+v %v", f.TrafficAlerts, err)
+	}
+	a.client.Gateway.UpdateOneID(a.g.ID).SetAlertIntegrationIds([]uuid.UUID{a.probe}).ExecX(a.ctx)
 	// 还没提出就换了主机
 	a.client.Containment.Delete().ExecX(a.ctx)
 	a.client.Gateway.DeleteOne(second).ExecX(a.ctx)
@@ -605,23 +611,38 @@ func TestAIGatewayDirectBeyondMaterial(t *testing.T) {
 	}
 }
 
-// 访客连别处的会话太多、没列全：再只查它和网关之间的
+// 访客的会话太多、没列全：再只查它和网关之间的，还列不全就往前翻，翻够了仍没有才驳回
 func TestAIGatewayProxiedPartial(t *testing.T) {
-	for want, answered := range map[entcontainment.State]bool{entcontainment.StatePending: true, entcontainment.StateDeclined: false} {
-		t.Run(string(want), func(t *testing.T) {
+	for name, c := range map[string]struct {
+		found   int // 第几回查到，0 表示一直没有
+		lookups int
+		want    entcontainment.State
+	}{
+		"网关那边查到": {2, 2, entcontainment.StatePending},
+		"往前翻到":   {4, 4, entcontainment.StatePending},
+		"翻够了没有":  {0, maxVisitLookups, entcontainment.StateDeclined},
+	} {
+		t.Run(name, func(t *testing.T) {
 			a := gatewaySetup(t)
 			a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
 			a.incidentWith(t, "malicious", 99, a.proxied(attacker, ""))
 			now := time.Now().Add(visitPatience + time.Second)
 			a.e.Now = func() time.Time { return now }
-			var peers []string
-			a.e.Contacts = func(_ context.Context, _ uuid.UUID, _, peer string, _, _ time.Time) (Contacts, string, error) {
-				peers = append(peers, peer)
-				return Contacts{Partial: true, Items: []Contact{{Host: map[bool]string{true: "10.66.1.99", false: peer}[peer == ""], TCP: true, Answered: peer == "" || answered}}}, "", nil
+			n := 0
+			var before time.Time
+			a.e.Contacts = func(_ context.Context, _ uuid.UUID, _, peer string, _, to time.Time) (Contacts, string, error) {
+				if n++; n == 1 {
+					return Contacts{Partial: true, Items: []Contact{{Host: "10.66.1.99", TCP: true, Answered: true, Start: to}}}, "", nil
+				}
+				if peer != a.host.IPAddrs[0] || n > 2 && !to.Equal(before) {
+					t.Errorf("第 %d 回查的不对：%s %s", n, peer, to)
+				}
+				before = to.Add(-time.Minute)
+				return Contacts{Partial: true, Items: []Contact{{Host: peer, TCP: true, Answered: n == c.found, Start: before}}}, "", nil
 			}
 			a.review()
-			if rows := a.onGateway(); len(rows) != 1 || rows[0].State != want || len(peers) != 2 || peers[1] != a.host.IPAddrs[0] {
-				t.Fatalf("%v %+v", peers, rows)
+			if rows := a.onGateway(); len(rows) != 1 || rows[0].State != c.want || n != c.lookups {
+				t.Fatalf("查了 %d 回：%+v", n, rows)
 			}
 		})
 	}
@@ -652,5 +673,53 @@ func TestAIGatewayLookupDown(t *testing.T) {
 	a.review()
 	if len(a.asked) != 3 {
 		t.Fatalf("恢复后应接着审：%+v", a.asked)
+	}
+}
+
+// 前面的一直查不出结果，后面的也轮得到
+func TestAIGatewayLookupFair(t *testing.T) {
+	a := gatewaySetup(t)
+	a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
+	const last = 24
+	var all []*ent.Alert
+	for i := range last + 1 {
+		at := time.Now().Add(time.Duration(i-60) * time.Second)
+		all = append(all, a.proxied(fmt.Sprintf("203.0.113.%d", 100+i), "").Update().SetLastTs(at).SaveX(a.ctx))
+	}
+	a.incidentWith(t, "malicious", 99, all...)
+	a.e.Contacts = func(_ context.Context, _ uuid.UUID, address, _ string, _, _ time.Time) (Contacts, string, error) {
+		if address == fmt.Sprintf("203.0.113.%d", 100+last) {
+			return Contacts{Items: []Contact{{Host: a.host.IPAddrs[0], TCP: true, Answered: true}}}, "", nil
+		}
+		return Contacts{}, "timeout", nil
+	}
+	start := time.Now()
+	for i := range 30 {
+		now := start.Add(time.Duration(i) * 16 * time.Second)
+		a.e.Now = func() time.Time { return now }
+		a.review()
+	}
+	if len(a.asked) != 1 {
+		t.Fatalf("查得到的那条应已送审：%d", len(a.asked))
+	}
+}
+
+// 问模型期间关掉信任，模型说不封也不算数：它自己直接连进来的证据要重新看
+func TestAIGatewayRejectedOnOldSettings(t *testing.T) {
+	a := gatewaySetup(t)
+	a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
+	a.incidentWith(t, "malicious", 99, a.proxied(attacker, ""), a.flow(attacker, "", nil))
+	a.approve = false
+	a.during = func() { a.client.Gateway.UpdateOneID(a.g.ID).SetTrustForwarded(false).ExecX(a.ctx) }
+	a.review()
+	if rows := a.onGateway(); len(rows) != 1 || rows[0].State != entcontainment.StateProposed {
+		t.Fatalf("旧配置下的驳回不算：%+v", rows)
+	}
+	a.approve, a.during = true, nil
+	now := time.Now().Add(blockReviewBackoff + time.Second)
+	a.e.Now = func() time.Time { return now }
+	a.review()
+	if rows := a.onGateway(); rows[0].CommandID == nil || len(a.asked) != 2 || a.asked[1].TrafficAlerts[0].ViaGateway != 0 {
+		t.Fatalf("应按新配置重审：%+v", rows)
 	}
 }
