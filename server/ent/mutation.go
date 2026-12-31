@@ -35071,6 +35071,7 @@ type GatewayMutation struct {
 	appendalert_integration_ids []uuid.UUID
 	enabled                     *bool
 	ai_approve                  *bool
+	trust_forwarded             *bool
 	clearedFields               map[string]struct{}
 	done                        bool
 	oldValue                    func(context.Context) (*Gateway, error)
@@ -35448,6 +35449,42 @@ func (m *GatewayMutation) ResetAiApprove() {
 	m.ai_approve = nil
 }
 
+// SetTrustForwarded sets the "trust_forwarded" field.
+func (m *GatewayMutation) SetTrustForwarded(b bool) {
+	m.trust_forwarded = &b
+}
+
+// TrustForwarded returns the value of the "trust_forwarded" field in the mutation.
+func (m *GatewayMutation) TrustForwarded() (r bool, exists bool) {
+	v := m.trust_forwarded
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTrustForwarded returns the old "trust_forwarded" field's value of the Gateway entity.
+// If the Gateway object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GatewayMutation) OldTrustForwarded(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTrustForwarded is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTrustForwarded requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTrustForwarded: %w", err)
+	}
+	return oldValue.TrustForwarded, nil
+}
+
+// ResetTrustForwarded resets all changes to the "trust_forwarded" field.
+func (m *GatewayMutation) ResetTrustForwarded() {
+	m.trust_forwarded = nil
+}
+
 // Where appends a list predicates to the GatewayMutation builder.
 func (m *GatewayMutation) Where(ps ...predicate.Gateway) {
 	m.predicates = append(m.predicates, ps...)
@@ -35482,7 +35519,7 @@ func (m *GatewayMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GatewayMutation) Fields() []string {
-	fields := make([]string, 0, 7)
+	fields := make([]string, 0, 8)
 	if m.created_at != nil {
 		fields = append(fields, gateway.FieldCreatedAt)
 	}
@@ -35503,6 +35540,9 @@ func (m *GatewayMutation) Fields() []string {
 	}
 	if m.ai_approve != nil {
 		fields = append(fields, gateway.FieldAiApprove)
+	}
+	if m.trust_forwarded != nil {
+		fields = append(fields, gateway.FieldTrustForwarded)
 	}
 	return fields
 }
@@ -35526,6 +35566,8 @@ func (m *GatewayMutation) Field(name string) (ent.Value, bool) {
 		return m.Enabled()
 	case gateway.FieldAiApprove:
 		return m.AiApprove()
+	case gateway.FieldTrustForwarded:
+		return m.TrustForwarded()
 	}
 	return nil, false
 }
@@ -35549,6 +35591,8 @@ func (m *GatewayMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldEnabled(ctx)
 	case gateway.FieldAiApprove:
 		return m.OldAiApprove(ctx)
+	case gateway.FieldTrustForwarded:
+		return m.OldTrustForwarded(ctx)
 	}
 	return nil, fmt.Errorf("unknown Gateway field %s", name)
 }
@@ -35606,6 +35650,13 @@ func (m *GatewayMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetAiApprove(v)
+		return nil
+	case gateway.FieldTrustForwarded:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTrustForwarded(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Gateway field %s", name)
@@ -35676,6 +35727,9 @@ func (m *GatewayMutation) ResetField(name string) error {
 		return nil
 	case gateway.FieldAiApprove:
 		m.ResetAiApprove()
+		return nil
+	case gateway.FieldTrustForwarded:
+		m.ResetTrustForwarded()
 		return nil
 	}
 	return fmt.Errorf("unknown Gateway field %s", name)

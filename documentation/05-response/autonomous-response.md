@@ -298,6 +298,13 @@ WAF 只护得住它后面的网站。别的网站和服务被打时，AI 可以�
 
 **哪些证据能送审**：只认探针报来、来源确实是对方主动连进来的 TCP 告警，三条都要满足：被打的是本组资产（`metadata.asset_role=destination`）、协议是 TCP、连接器写明方向为入站（`evidences[].connection_info.direction_id=1`）。没写方向的不送审：探针告警里的「来源」有时其实是服务器的应答。UDP 的来源地址可以伪造，也不送审。级别、时间窗、事件状态的要求与 WAF 相同。
 
+**经网关转发的攻击**：网关解开 HTTPS 再转发时，探针能看到内容的那段连接来源是网关自己，访客地址只在 `X-Forwarded-For` 里。封锁点上打开「识别经网关转发的攻击」（`trust_forwarded`，默认否）后，这类告警按转发头里的访客地址送审，两步都过才算：
+
+1. 收告警时核对（`server/internal/ingest/connector.go` 的 `visitor`）：告警来自这个封锁点选定的探针，来源就是网关主机，协议是 TCP，方向写明为内部（`direction_id=3`，来源是发起方），转发头里只有一个地址。都符合才把它记进 `metadata.visitor_ip`，送审、处置查询与地址页都按它算；别处写的转发头照旧只作线索。
+2. 封之前回查流量（`gateway.go` 的 `visited`）：告警前 30 分钟到后 5 分钟之间，这个地址确实和网关有一条双方都发过包的 TCP 连接。暂时查不到每分钟再查一次，告警过去 15 分钟仍没有就驳回；没开流量回查或没有流量源的直接驳回。它自己另有直接连进来的告警时不用再查。
+
+只有网关的反向代理会用真实连接地址**覆盖**访客自带的 `X-Forwarded-For` 时才能打开（Caddy 默认如此，nginx 要写 `proxy_set_header X-Forwarded-For $remote_addr`，不能用会保留原值的 `$proxy_add_x_forwarded_for`）。网关前面还有 CDN 或别的代理时不要打开：那时连着网关的是它们，封掉会挡住所有访客。只用 HTTP/3 访问的来源查不到 TCP 连接，不会封。
+
 **在哪里封**：一个地址 24 小时内被 WAF 报过，就归 WAF 封；只有探针看到它还在打 WAF 没报过的网站时，才另在网关上送审。AI 看到的材料里，WAF 与探针的证据分开列。
 
 **不会封的地址**：除 [§4.9](#49-外部执行器在-waf-上封锁地址) 的保护外，再加上平台管理的任何主机的地址，以及七天内从它成功登录过本组主机或单点登录的地址，后者不问 AI 直接驳回；问 AI 期间才有人登录成功的，批准前再查一次。网关上已有人手动封锁的地址不再重复封。
@@ -379,7 +386,7 @@ WAF 只护得住它后面的网站。别的网站和服务被打时，AI 可以�
 | 端点 | 权限 | 说明 | 源码 |
 |---|---|---|---|
 | `GET /api/containments` | viewer（按组可见） | 决策记录分页，可按 `state`（逗号分隔）、`assetId` 筛选；附指令状态、可解除标志、`sourceHostname`（跨组不给） | `server/internal/api/containments.go:179` |
-| `GET /api/containments/addresses/{ip}` | viewer（按组可见） | 最近 100 条处置、近 7 天最多 100 条相关告警、归属、近 7 天登录次数。其他组只计处置条数，可见记录的理由与处置列表一致 | `server/internal/api/containment_address.go:58` |
+| `GET /api/containments/addresses/{ip}` | viewer（按组可见） | 最近 100 条处置、近 7 天最多 100 条相关告警、归属、近 7 天登录次数。其他组只计处置条数，可见记录的理由与处置列表一致 | `server/internal/api/containment_address.go:59` |
 | `GET /api/containments/status` | 已登录 | 开关、范围、TTL、熔断计数与 `tripped`；未开响应时 `unavailable=true` | `server/internal/api/containments.go:295` |
 | `PUT /api/containments/config` | 平台 admin（`auth.minRole`，`server/internal/auth/auth.go:62`） | 改开关与范围，写审计；环境变量锁定返回 409；`RESPONSE_ENABLED` 未开不能开启 | `server/internal/api/containments.go:307` |
 | `POST /api/containments/{id}/lift` | 组 analyst | 人工解除/恢复，可带 `reason`；SSO 走 `LiftSSO`；不可撤回返回 409，下发失败 502 | `server/internal/api/containments.go:334` |
@@ -388,7 +395,7 @@ WAF 只护得住它后面的网站。别的网站和服务被打时，AI 可以�
 | `GET /api/containments/block-options?incidentId=` | 组 admin | 本事件里可在 WAF 上封锁的地址与执行器 | `server/internal/api/executors.go:170` |
 | `POST /api/containments/block` | 组 admin | 手动提出封锁，仍需批准；不能封的地址返回 409 | `server/internal/api/executors.go:222` |
 | `GET /api/executors`、`PUT` / `DELETE /api/executors/{集成 ID}` | 平台 admin | 执行器配置、在线状态与平台公钥 | `server/internal/api/executors.go:43` |
-| `GET` / `POST /api/gateways`、`PUT` / `DELETE /api/gateways/{id}` | 平台 admin | 网关封锁点配置与状态 | `server/internal/api/gateways.go:35` |
+| `GET` / `POST /api/gateways`、`PUT` / `DELETE /api/gateways/{id}` | 平台 admin | 网关封锁点配置与状态 | `server/internal/api/gateways.go:36` |
 | `POST /api/commands` | 资产所在组 analyst | 下发非 exec/exec 指令；目标校验；`isolate_host` 自动带 `selfEndpoints`；写 `command_issued` 审计；202 返回 | `server/internal/api/commands.go:102` |
 | `GET /api/commands`、`GET /api/commands/{id}` | viewer（按组） | 指令列表（支持 `summary`/`full`、分页、按 incident/asset 过滤）与详情，含 `detections` 汇总 | `server/internal/api/commands.go:205`、`server/internal/api/commands.go:225` |
 | `POST /api/assets/{id}/uninstall` | 组 admin，必填原因 | 有生效处置（pending/active）返回 409；下发 `uninstall_agent` | `server/internal/api/assetuninstall.go:20` |

@@ -158,6 +158,7 @@ func (e *Event) finding(m map[string]any) error {
 		e.ConnTuple = tuple(ev)
 		break
 	}
+	e.Proxied = e.proxied(evidence)
 	return nil
 }
 

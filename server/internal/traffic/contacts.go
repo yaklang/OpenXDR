@@ -40,7 +40,7 @@ func contact(s map[string]any, target string) containment.Contact {
 	if src := s["source"].(map[string]any); address(src["ip"].(string)) != address(target) {
 		ours, sent, back = src, back, sent
 	}
-	c := containment.Contact{Host: ours["ip"].(string), Start: s["start"].(time.Time)}
+	c := containment.Contact{Host: ours["ip"].(string), Start: s["start"].(time.Time), TCP: s["transport"] == "tcp"}
 	c.Port, _ = ours["port"].(int64)
 	for _, unit := range []string{"packets", "bytes"} {
 		in, ok := s[unit+sent].(int64)

@@ -396,3 +396,113 @@ func TestGatewayConfig(t *testing.T) {
 		t.Fatalf("还有封锁不能删：%v", err)
 	}
 }
+
+// proxied 网关解开 HTTPS 后转发的请求：连接来源是网关，访客由 ingest 核对后记在 visitor_ip
+func (a *aiGateway) proxied(visitor, site string) *ent.Alert {
+	return a.flow("10.66.1.183", site, func(raw map[string]any) {
+		raw["metadata"] = map[string]any{"asset_role": "source", "visitor_ip": visitor}
+		evidence := raw["evidences"].([]any)[0].(map[string]any)
+		evidence["connection_info"].(map[string]any)["direction_id"] = 3
+		request, _ := evidence["http_request"].(map[string]any)
+		if request == nil {
+			request = map[string]any{}
+		}
+		request["x_forwarded_for"] = []string{visitor}
+		evidence["http_request"] = request
+	})
+}
+
+// 网关转发的攻击：打开信任、流量里也查到访客那时连着网关，才在网关上封访客
+func TestAIGatewayProxied(t *testing.T) {
+	a := gatewaySetup(t)
+	a.incidentWith(t, "suspicious", 60, a.proxied(attacker, "console.example"))
+	own := Contact{Host: a.host.IPAddrs[0], Port: 443, TCP: true, Counted: true, Sent: true, Answered: true}
+	var found Contacts
+	reason, calls := "", 0
+	a.e.Contacts = func(_ context.Context, group uuid.UUID, address string, from, to time.Time) (Contacts, string, error) {
+		calls++
+		if group != a.group || address != attacker || !from.Before(to) {
+			t.Errorf("回查条件不对：%s %s %s–%s", group, address, from, to)
+		}
+		return found, reason, nil
+	}
+	a.review()
+	if len(a.onGateway()) != 0 {
+		t.Fatal("没打开信任不该提出")
+	}
+	a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
+	a.review()
+	if rows := a.onGateway(); len(rows) != 1 || rows[0].State != entcontainment.StateProposed || rows[0].Target != attacker || len(a.asked) != 0 || calls != 1 {
+		t.Fatalf("还没查到连接，应先等着、不问模型：%+v 查了 %d 次", rows, calls)
+	}
+	a.review()
+	if calls != 1 {
+		t.Fatal("没到时间不该再查")
+	}
+	now := time.Now().Add(visitRetry + time.Second)
+	a.e.Now = func() time.Time { return now }
+	found.Items = []Contact{own}
+	a.review()
+	rows := a.onGateway()
+	if len(rows) != 1 || rows[0].CommandID == nil || len(a.asked) != 1 {
+		t.Fatalf("查到了应送审并封锁：%+v", rows)
+	}
+	if f := a.asked[0]; len(f.TrafficAlerts) != 1 || f.TrafficAlerts[0].ViaGateway != 1 || f.TrafficAlerts[0].Forwarded != 0 || f.TrafficAlerts[0].Sites[0] != "console.example" {
+		t.Fatalf("材料不对：%+v", f.TrafficAlerts)
+	}
+}
+
+// 流量里没有访客自己与网关的连接：转发头可能是伪造的，不封
+func TestAIGatewayProxiedForged(t *testing.T) {
+	udp := Contact{Host: "10.66.1.183", Counted: true, Sent: true, Answered: true}
+	silent, other := udp, udp
+	silent.TCP, silent.Answered = true, false
+	other.TCP, other.Host = true, "10.66.1.99"
+	for name, c := range map[string]struct {
+		reason string
+		after  time.Duration
+		items  []Contact
+		want   entcontainment.State
+	}{
+		"等够了还没有":   {"", visitPatience, []Contact{udp, silent, other}, entcontainment.StateDeclined},
+		"没有流量回查":   {"no_source", 0, nil, entcontainment.StateDeclined},
+		"一时查不到，再等": {"timeout", visitPatience, nil, entcontainment.StateProposed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := gatewaySetup(t)
+			a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
+			a.incidentWith(t, "malicious", 99, a.proxied(attacker, ""))
+			now := time.Now().Add(c.after + time.Second)
+			a.e.Now = func() time.Time { return now }
+			a.e.Contacts = func(context.Context, uuid.UUID, string, time.Time, time.Time) (Contacts, string, error) {
+				return Contacts{Items: c.items}, c.reason, nil
+			}
+			a.review()
+			if rows := a.onGateway(); len(rows) != 1 || rows[0].State != c.want || rows[0].CommandID != nil || len(a.asked) != 0 {
+				t.Fatalf("%+v", rows)
+			}
+		})
+	}
+}
+
+// 换地址的访客经网关打 WAF 护着的网站，探针也会看到同一批请求：仍算临时出口，不逐个封；还打了别的网站的照常送审
+func TestAIBlockRotatingSeenByProbe(t *testing.T) {
+	a := gatewaySetup(t)
+	a.g = a.g.Update().SetTrustForwarded(true).SetAiApprove(false).SaveX(a.ctx)
+	const hop, wider = "203.0.113.10", "203.0.113.11"
+	all := []*ent.Alert{a.report("203.0.113.90"), a.proxied(hop, "shop.example"), a.proxied(wider, "console.example")}
+	for i := range rotatingAddresses {
+		all = append(all, a.banned(fmt.Sprintf("203.0.113.%d", 10+i), "ban-1"))
+	}
+	a.incidentWith(t, "suspicious", 62, all...)
+	a.tick()
+	a.review()
+	a.review()
+	asked := map[string]bool{}
+	for _, f := range a.asked {
+		asked[f.Address] = true
+	}
+	if asked[hop] || !asked[wider] {
+		t.Fatalf("送审的不对：%v", asked)
+	}
+}

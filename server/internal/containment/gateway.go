@@ -5,6 +5,8 @@ package containment
 //   - 由网关主机自己的 agent 执行 block_network，走现有的签名指令、回执对账与解除；只是时长固定，到期就解，不续期
 //   - 到期时间随指令下发，agent 到点自己解除，平台断线也不会一直封着。做不到的旧版 agent 不能当封锁点
 //   - 证据来自全流量探针：只认它明确标成「外面主动连进来的 TCP」的告警。应答包的来源是服务器，UDP 的来源可以伪造，都不能拿来封
+//   - 网关替访客转发的请求（例如它解开 HTTPS 之后）来源是网关自己。管理员打开 trust_forwarded 才认它写的访客地址，
+//     并且封之前要在流量里查到这个地址那时连着网关，见 visited
 //   - WAF 报过的来源归 WAF 封，除非探针看到它还在打 WAF 之外的网站
 //   - 影响所有网站，限额比 WAF 低；近 7 天有人正常登录过的地址 AI 不封
 
@@ -50,8 +52,16 @@ const (
 )
 
 // inboundTCP 探针标明外面主动连进来的 TCP 连接：OCSF direction_id 1，来源就是发起方
-const inboundTCP = ` AND e.raw #>> '{metadata,asset_role}' = 'destination' AND e.raw #>> '{evidences,0,connection_info,protocol_name}' = 'tcp'
+const inboundTCP = `e.raw #>> '{metadata,asset_role}' = 'destination' AND e.raw #>> '{evidences,0,connection_info,protocol_name}' = 'tcp'
  AND e.raw #>> '{evidences,0,connection_info,direction_id}' = '1'`
+
+// openedBy 能算到访客头上的探针告警；forwarded 表示网关转发的也算
+func openedBy(forwarded bool) string {
+	if forwarded {
+		return " AND (" + inboundTCP + " OR e.raw #>> '{metadata,visitor_ip}' IS NOT NULL)"
+	}
+	return " AND " + inboundTCP
+}
 
 // GatewayNoLease 网关上的 agent 做不到本地到期。其余原因码与执行器共用
 const GatewayNoLease = "no_lease"
@@ -212,6 +222,50 @@ func unsent() predicate.Containment {
 	return func(s *entsql.Selector) {
 		s.Where(entsql.ExprP(`NOT EXISTS (SELECT 1 FROM commands cmd WHERE cmd.id = ` + s.C(entcontainment.FieldCommandID) + `)`))
 	}
+}
+
+const (
+	// 网关转发的请求，前后多久内访客应当连着网关；会话记录可能要等连接结束才有，这么久还没有就算没连过
+	visitBefore, visitAfter = 30 * time.Minute, 5 * time.Minute
+	visitPatience           = 15 * time.Minute
+	visitRetry              = time.Minute
+)
+
+// visited 访客地址只见于网关写的转发头时，封之前先在流量里核对：那段时间它确实和网关有一条双方都发过包的 TCP 连接。
+// 代理万一没覆盖访客自带的转发头，伪造的地址过不了这一关。no 非空表示不封，wait 表示现在还说不清，过一会儿再查
+func (e *Engine) visited(ctx context.Context, p blockPoint, c *ent.Containment) (no string, wait bool, err error) {
+	if e.Contacts == nil {
+		return "没有流量回查，核对不了网关转发时写的访客地址", false, nil
+	}
+	al, err := e.DB.Alert.Get(ctx, c.AlertID)
+	if err != nil {
+		return "", false, err
+	}
+	host, err := e.DB.Asset.Get(ctx, p.asset)
+	if err != nil {
+		return "", false, err
+	}
+	now, last := e.now(), lastOf(al)
+	to := last.Add(visitAfter)
+	if to.After(now) {
+		to = now
+	}
+	found, reason, err := e.Contacts(ctx, p.group, c.Target, last.Add(-visitBefore), to)
+	if err != nil {
+		return "", false, err
+	}
+	for _, x := range found.Items {
+		if x.TCP && x.Answered && ownAddress(host, x.Host) {
+			return "", false, nil
+		}
+	}
+	switch {
+	case reason == "disabled" || reason == "no_source":
+		return "没有流量回查，核对不了网关转发时写的访客地址", false, nil
+	case reason != "" || now.Before(last.Add(visitPatience)):
+		return "", true, nil
+	}
+	return "流量里没看到这个地址连过网关，转发时写的访客地址可能是伪造的", false, nil
 }
 
 // managedAddress 是不是平台管着的主机（不分组）自己的地址：在入口封掉，等于断开自己人
@@ -384,23 +438,16 @@ func (e *Engine) elsewhere(ctx context.Context, g *ent.Gateway, sources []blockS
 	if err != nil {
 		return nil, err
 	}
-	var guarded map[string]bool
+	var covered map[string]bool
 	out := sources[:0:0]
 	for _, s := range sources {
 		if _, ok := seen[canonicalIP(s.address)]; !ok {
 			out = append(out, s)
 			continue
 		}
-		if guarded == nil {
-			guarded = map[string]bool{}
-			all, err := e.reportedSites(ctx, g.GroupID, ids, "", now.Add(-wafSitesWindow))
-			if err != nil {
+		if covered == nil {
+			if covered, err = e.wafSites(ctx, g.GroupID, ids, now); err != nil {
 				return nil, err
-			}
-			for _, sites := range all {
-				for site := range sites {
-					guarded[site] = true
-				}
 			}
 		}
 		theirs, err := e.reportedSites(ctx, g.GroupID, g.AlertIntegrationIds, s.address, now.Add(-blockFactWindow))
@@ -408,7 +455,7 @@ func (e *Engine) elsewhere(ctx context.Context, g *ent.Gateway, sources []blockS
 			return nil, err
 		}
 		for site := range theirs[canonicalIP(s.address)] {
-			if !guarded[site] {
+			if !covered[site] {
 				out = append(out, s)
 				break
 			}
@@ -417,12 +464,27 @@ func (e *Engine) elsewhere(ctx context.Context, g *ent.Gateway, sources []blockS
 	return out, nil
 }
 
+// wafSites 这些 WAF 集成最近报过的网站，就当是 WAF 护着的
+func (e *Engine) wafSites(ctx context.Context, group uuid.UUID, wafs []uuid.UUID, now time.Time) (map[string]bool, error) {
+	all, err := e.reportedSites(ctx, group, wafs, "", now.Add(-wafSitesWindow))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, sites := range all {
+		for site := range sites {
+			out[site] = true
+		}
+	}
+	return out, nil
+}
+
 // reportedSites 这些集成报过的来源地址与各自打过的网站；address 非空只看这一个
 func (e *Engine) reportedSites(ctx context.Context, group uuid.UUID, integrations []uuid.UUID, address string, since time.Time) (map[string]map[string]bool, error) {
-	rows, err := e.SQL.QueryContext(ctx, `SELECT DISTINCT e.raw #>> '{src_endpoint,ip}', COALESCE(e.raw #>> '{evidences,0,http_request,url,hostname}', '')
+	rows, err := e.SQL.QueryContext(ctx, `SELECT DISTINCT `+connector.SourceSQL+`, COALESCE(e.raw #>> '{evidences,0,http_request,url,hostname}', '')
  FROM alerts a JOIN events e ON e.id = a.event_id AND e.ts = a.ts
  WHERE a.group_id = $1 AND a.integration_id = ANY(string_to_array($2, ',')::uuid[]) AND a.ts >= $3 AND e.ts >= $3 AND e.source = $4
- AND a.rule_id LIKE '`+connector.RulePrefix+`%' AND e.raw #>> '{src_endpoint,ip}' IS NOT NULL AND ($5 = '' OR e.raw #>> '{src_endpoint,ip}' = ANY(string_to_array($5, ',')))`,
+ AND a.rule_id LIKE '`+connector.RulePrefix+`%' AND `+connector.SourceSQL+` IS NOT NULL AND ($5 = '' OR `+connector.SourceSQL+` = ANY(string_to_array($5, ',')))`,
 		group, joinIDs(integrations), since, connector.Source, bothFormsOrAll(address))
 	if err != nil {
 		return nil, err
@@ -483,6 +545,7 @@ type GatewayInput struct {
 	AlertIntegrationIDs []uuid.UUID `json:"alertIntegrationIds"`
 	Enabled             bool        `json:"enabled"`
 	AIApprove           bool        `json:"aiApprove"`
+	TrustForwarded      bool        `json:"trustForwarded"`
 }
 
 // SaveGateway 新建（id 为空）或修改封锁点。换主机要等手上的封锁都结束
@@ -538,10 +601,10 @@ func SaveGateway(ctx context.Context, tx *ent.Tx, id *uuid.UUID, in GatewayInput
 	}
 	if g == nil {
 		return tx.Gateway.Create().SetGroupID(*host.GroupID).SetAssetID(host.ID).SetLabel(in.Label).SetAlertIntegrationIds(sources).
-			SetEnabled(in.Enabled).SetAiApprove(in.AIApprove).Save(ctx)
+			SetEnabled(in.Enabled).SetAiApprove(in.AIApprove).SetTrustForwarded(in.TrustForwarded).Save(ctx)
 	}
 	return tx.Gateway.UpdateOne(g).SetGroupID(*host.GroupID).SetAssetID(host.ID).SetLabel(in.Label).SetAlertIntegrationIds(sources).
-		SetEnabled(in.Enabled).SetAiApprove(in.AIApprove).Save(ctx)
+		SetEnabled(in.Enabled).SetAiApprove(in.AIApprove).SetTrustForwarded(in.TrustForwarded).Save(ctx)
 }
 
 // DeleteGateway 删除封锁点，历史处置保留

@@ -10,6 +10,25 @@ import (
 // maxForwarded 一条证据里转发链最长多少跳
 const maxForwarded = 16
 
+// SourceSQL 事件 e 里是谁发的请求：经可信网关转发的取网关写的访客地址（见 ingest 的 visitor），其余取连接来源
+const SourceSQL = `COALESCE(e.raw #>> '{metadata,visitor_ip}', e.raw #>> '{src_endpoint,ip}')`
+
+// directionLateral OCSF direction_id：内部主机连内部主机，来源是发起方
+const directionLateral = 3
+
+// proxied 代理替访客向内网发起的 TCP 请求里，代理写的访客地址；写了不止一个就说不清是谁写的，返回空
+func (e *Event) proxied(evidence []any) string {
+	if len(evidence) != 1 || len(e.Forwarded) != 1 || !strings.HasPrefix(e.ConnTuple, "tcp:") {
+		return ""
+	}
+	info := object(object(evidence[0])["connection_info"])
+	ip, err := netip.ParseAddr(e.Forwarded[0])
+	if err != nil || ip.Zone() != "" || info["direction_id"] == nil || num(info["direction_id"]) != directionLateral {
+		return ""
+	}
+	return ip.Unmap().String()
+}
+
 // ForwardedFor 告警事件里代理请求头所报的来源地址（evidences[].http_request.x_forwarded_for）。
 // 两端地址只到代理为止时，它指出是谁发的请求；但请求头可以伪造，只作线索，不用于归属、关联或自动处置。
 // 事件原文不可信，解析不了就当没有。

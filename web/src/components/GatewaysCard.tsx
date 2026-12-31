@@ -48,7 +48,7 @@ export function GatewaysCard({ integrations }: { integrations: IntegrationRow[] 
   const openEdit = (row: GatewayRow | 'new') => {
     const g = row === 'new' ? undefined : row
     form.resetFields()
-    form.setFieldsValue({ assetId: g?.assetId, label: g?.label ?? '', alertIntegrationIds: g?.alertIntegrationIds ?? [], enabled: g?.enabled ?? true, aiApprove: g?.aiApprove ?? false })
+    form.setFieldsValue({ assetId: g?.assetId, label: g?.label ?? '', alertIntegrationIds: g?.alertIntegrationIds ?? [], enabled: g?.enabled ?? true, aiApprove: g?.aiApprove ?? false, trustForwarded: g?.trustForwarded ?? false })
     setEditing(row)
   }
   const sourceName = (i: IntegrationRow) => reports(i) ? i.name : `${i.name} (${t('executorAlertSourceLost')})`
@@ -106,6 +106,7 @@ export function GatewaysCard({ integrations }: { integrations: IntegrationRow[] 
           </Form.Item>
           <Form.Item name="enabled" label={t('executorEnabled')} extra={t('gatewayEnabledHint')} valuePropName="checked"><Switch /></Form.Item>
           <Form.Item name="aiApprove" label={t('executorAIApprove')} extra={t('gatewayAIApproveHint')} valuePropName="checked"><Switch /></Form.Item>
+          <Form.Item name="trustForwarded" label={t('gatewayTrustForwarded')} extra={t('gatewayTrustForwardedHint')} valuePropName="checked"><Switch /></Form.Item>
         </Form>
       </Modal>
     </TableCard>

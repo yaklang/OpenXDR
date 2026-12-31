@@ -87,6 +87,20 @@ func (_c *GatewayCreate) SetNillableAiApprove(v *bool) *GatewayCreate {
 	return _c
 }
 
+// SetTrustForwarded sets the "trust_forwarded" field.
+func (_c *GatewayCreate) SetTrustForwarded(v bool) *GatewayCreate {
+	_c.mutation.SetTrustForwarded(v)
+	return _c
+}
+
+// SetNillableTrustForwarded sets the "trust_forwarded" field if the given value is not nil.
+func (_c *GatewayCreate) SetNillableTrustForwarded(v *bool) *GatewayCreate {
+	if v != nil {
+		_c.SetTrustForwarded(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *GatewayCreate) SetID(v uuid.UUID) *GatewayCreate {
 	_c.mutation.SetID(v)
@@ -152,6 +166,10 @@ func (_c *GatewayCreate) defaults() {
 		v := gateway.DefaultAiApprove
 		_c.mutation.SetAiApprove(v)
 	}
+	if _, ok := _c.mutation.TrustForwarded(); !ok {
+		v := gateway.DefaultTrustForwarded
+		_c.mutation.SetTrustForwarded(v)
+	}
 	if _, ok := _c.mutation.ID(); !ok {
 		v := gateway.DefaultID()
 		_c.mutation.SetID(v)
@@ -185,6 +203,9 @@ func (_c *GatewayCreate) check() error {
 	}
 	if _, ok := _c.mutation.AiApprove(); !ok {
 		return &ValidationError{Name: "ai_approve", err: errors.New(`ent: missing required field "Gateway.ai_approve"`)}
+	}
+	if _, ok := _c.mutation.TrustForwarded(); !ok {
+		return &ValidationError{Name: "trust_forwarded", err: errors.New(`ent: missing required field "Gateway.trust_forwarded"`)}
 	}
 	return nil
 }
@@ -248,6 +269,10 @@ func (_c *GatewayCreate) createSpec() (*Gateway, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.AiApprove(); ok {
 		_spec.SetField(gateway.FieldAiApprove, field.TypeBool, value)
 		_node.AiApprove = value
+	}
+	if value, ok := _c.mutation.TrustForwarded(); ok {
+		_spec.SetField(gateway.FieldTrustForwarded, field.TypeBool, value)
+		_node.TrustForwarded = value
 	}
 	return _node, _spec
 }

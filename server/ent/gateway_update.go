@@ -126,6 +126,20 @@ func (_u *GatewayUpdate) SetNillableAiApprove(v *bool) *GatewayUpdate {
 	return _u
 }
 
+// SetTrustForwarded sets the "trust_forwarded" field.
+func (_u *GatewayUpdate) SetTrustForwarded(v bool) *GatewayUpdate {
+	_u.mutation.SetTrustForwarded(v)
+	return _u
+}
+
+// SetNillableTrustForwarded sets the "trust_forwarded" field if the given value is not nil.
+func (_u *GatewayUpdate) SetNillableTrustForwarded(v *bool) *GatewayUpdate {
+	if v != nil {
+		_u.SetTrustForwarded(*v)
+	}
+	return _u
+}
+
 // Mutation returns the GatewayMutation object of the builder.
 func (_u *GatewayUpdate) Mutation() *GatewayMutation {
 	return _u.mutation
@@ -205,6 +219,9 @@ func (_u *GatewayUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AiApprove(); ok {
 		_spec.SetField(gateway.FieldAiApprove, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.TrustForwarded(); ok {
+		_spec.SetField(gateway.FieldTrustForwarded, field.TypeBool, value)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -322,6 +339,20 @@ func (_u *GatewayUpdateOne) SetNillableAiApprove(v *bool) *GatewayUpdateOne {
 	return _u
 }
 
+// SetTrustForwarded sets the "trust_forwarded" field.
+func (_u *GatewayUpdateOne) SetTrustForwarded(v bool) *GatewayUpdateOne {
+	_u.mutation.SetTrustForwarded(v)
+	return _u
+}
+
+// SetNillableTrustForwarded sets the "trust_forwarded" field if the given value is not nil.
+func (_u *GatewayUpdateOne) SetNillableTrustForwarded(v *bool) *GatewayUpdateOne {
+	if v != nil {
+		_u.SetTrustForwarded(*v)
+	}
+	return _u
+}
+
 // Mutation returns the GatewayMutation object of the builder.
 func (_u *GatewayUpdateOne) Mutation() *GatewayMutation {
 	return _u.mutation
@@ -431,6 +462,9 @@ func (_u *GatewayUpdateOne) sqlSave(ctx context.Context) (_node *Gateway, err er
 	}
 	if value, ok := _u.mutation.AiApprove(); ok {
 		_spec.SetField(gateway.FieldAiApprove, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.TrustForwarded(); ok {
+		_spec.SetField(gateway.FieldTrustForwarded, field.TypeBool, value)
 	}
 	_node = &Gateway{config: _u.config}
 	_spec.Assign = _node.assignValues

@@ -50,6 +50,8 @@ type Event struct {
 	DstIP    string
 	// Forwarded 2004 的代理请求头所报的来源，见 ForwardedFor
 	Forwarded []string
+	// Proxied 其中由代理替访客向内网发起的那种，见 proxied。是不是可信的代理由 ingest 核对
+	Proxied string
 	// Sites 2004 的请求访问的网站，见 Sites
 	Sites []string
 	// ConnTuple 与 sensor 同构，端点或端口不全时为空
