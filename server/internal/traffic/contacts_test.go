@@ -12,7 +12,7 @@ func TestContact(t *testing.T) {
 	const target = "203.0.113.9"
 	them, us := map[string]any{"ip": target, "port": int64(4000)}, map[string]any{"ip": "10.1.1.100", "port": int64(443)}
 	row := func(src, dst map[string]any, counts map[string]any) map[string]any {
-		m := map[string]any{"source": src, "destination": dst, "start": start}
+		m := map[string]any{"source": src, "destination": dst, "start": start, "end": start.Add(time.Minute)}
 		for k, v := range counts {
 			m[k] = v
 		}
@@ -22,7 +22,7 @@ func TestContact(t *testing.T) {
 		return map[string]any{"packetsToDestination": to, "packetsToSource": back}
 	}
 	want := func(counted, sent, answered bool) containment.Contact {
-		return containment.Contact{Host: "10.1.1.100", Port: 443, Start: start, Counted: counted, Sent: sent, Answered: answered}
+		return containment.Contact{Host: "10.1.1.100", Port: 443, Start: start, End: start.Add(time.Minute), Counted: counted, Sent: sent, Answered: answered}
 	}
 	for name, c := range map[string]struct {
 		row  map[string]any

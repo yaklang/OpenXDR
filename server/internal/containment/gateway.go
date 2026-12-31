@@ -11,6 +11,7 @@ package containment
 //   - 影响所有网站，限额比 WAF 低；近 7 天有人正常登录过的地址 AI 不封
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -303,9 +304,9 @@ func (e *Engine) visited(ctx context.Context, p blockPoint, c *ent.Containment) 
 			}
 		default:
 			next := pages[i]
-			for _, x := range found.Items {
-				if x.Start.Before(next.to) {
-					next.to = x.Start
+			for _, x := range found.Items { // 按最后活动时间从新到旧列的：用开始时间翻，会跳过长连接期间的短连接
+				if last := cmp.Or(x.End, x.Start); last.Before(next.to) {
+					next.to = last
 				}
 			}
 			if next.to.After(from) && next.to.Before(pages[i].to) {

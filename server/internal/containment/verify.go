@@ -48,9 +48,9 @@ const (
 type Contact struct {
 	Host string
 	Port int64
-	// Start 连接开始的时间
-	Start time.Time
-	TCP   bool
+	// Start 连接开始的时间；End 最后活动的时间，流量源没给就是零值
+	Start, End time.Time
+	TCP        bool
 	// Counted 流量源给了两个方向的包数或字节数；没给就看不出有没有应答
 	Counted bool
 	// Sent 外部地址发来过包；Answered 我们也回了包

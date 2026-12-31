@@ -638,7 +638,7 @@ func TestAIGatewayProxiedPartial(t *testing.T) {
 					t.Errorf("第 %d 回查的不对：%s %s", n, peer, to)
 				}
 				before = to.Add(-time.Minute)
-				return Contacts{Partial: true, Items: []Contact{{Host: peer, TCP: true, Answered: n == c.found, Start: before}}}, "", nil
+				return Contacts{Partial: true, Items: []Contact{{Host: peer, TCP: true, Answered: n == c.found, Start: before.Add(-time.Hour), End: before}}}, "", nil
 			}
 			a.review()
 			if rows := a.onGateway(); len(rows) != 1 || rows[0].State != c.want || n != c.lookups {
@@ -693,14 +693,21 @@ func TestAIGatewayLookupFair(t *testing.T) {
 		}
 		return Contacts{}, "timeout", nil
 	}
+	fails := 1
+	a.e.BlockJudge = func(context.Context, string) (bool, string, error) { // 第一次模型也没答上来，之后还得轮得到
+		if fails--; fails >= 0 {
+			return false, "", errors.New("模型暂时不通")
+		}
+		return true, "扫描", nil
+	}
 	start := time.Now()
-	for i := range 30 {
+	for i := range 60 {
 		now := start.Add(time.Duration(i) * 16 * time.Second)
 		a.e.Now = func() time.Time { return now }
 		a.review()
 	}
-	if len(a.asked) != 1 {
-		t.Fatalf("查得到的那条应已送审：%d", len(a.asked))
+	if n := a.client.Containment.Query().Where(entcontainment.CommandIDNotNil()).CountX(a.ctx); n != 1 || fails >= 0 {
+		t.Fatalf("查得到的那条应已批准：%d", n)
 	}
 }
 

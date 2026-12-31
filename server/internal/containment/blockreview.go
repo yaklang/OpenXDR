@@ -520,8 +520,8 @@ func (e *Engine) judgeBlocks(ctx context.Context, points []blockPoint) error {
 	rows, err := e.DB.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateProposed), entcontainment.SignalEQ(SignalAIReview),
 		entcontainment.Or(here...), entcontainment.ExpiresAtGT(now),
 		entcontainment.Or(entcontainment.AiAskedAtIsNil(), entcontainment.AiAskedAtLTE(now.Add(-blockReviewBackoff)))).
-		// 只回查过流量、没问过模型的也排到没查过的后面，一直查不出结果的不会占住别人的机会
-		Order(ent.Asc(entcontainment.FieldAiAsks), entcontainment.ByAiAskedAt(entsql.OrderNullsFirst()), ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).All(ctx)
+		// 按上次问模型或回查流量的时间轮着来，一直没结果的不会占住别人的机会
+		Order(entcontainment.ByAiAskedAt(entsql.OrderNullsFirst()), ent.Asc(entcontainment.FieldAiAsks), ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).All(ctx)
 	if err != nil || len(rows) == 0 {
 		return err
 	}
