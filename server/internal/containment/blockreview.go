@@ -400,6 +400,9 @@ func (e *Engine) sweepBlocks(ctx context.Context, p blockPoint) error {
 			continue
 		}
 		why := fmt.Sprintf("事件「%s」研判为%s（置信度 %d），在 %s 封锁来源 %s", title(al.Edges.Incident), map[string]string{"malicious": "恶意", "suspicious": "可疑"}[v.Verdict], v.Confidence, p.label, address)
+		if s.claimed { // AI 审批会自己查，退回给人时得让人知道
+			why += "（取自网关转发时写的访客地址，人工批准前先在流量里核对它连过网关）"
+		}
 		_, err = e.proposeBlock(ctx, p, al, address, DefaultBlockHours, SignalAIReview, why)
 		if errors.Is(err, errBlockQueueFull) {
 			return nil // 下一轮腾出位置再接着提
@@ -424,6 +427,8 @@ type blockSource struct {
 	address string
 	alert   uuid.UUID
 	last    time.Time
+	// claimed 地址取自网关转发时写的转发头
+	claimed bool
 }
 
 // blockSources 证据来源在送审窗口内报来、事件还能据以封锁的来源，每个地址取最新一条告警，先来的先审。
@@ -434,8 +439,8 @@ func (e *Engine) blockSources(ctx context.Context, p blockPoint, now time.Time) 
 		opened = openedBy(p.trusted())
 	}
 	// 只认来源自己的规则：平台规则命中的告警不按来源地址分开计数，后来的攻击会算到先来的访客头上
-	rows, err := e.SQL.QueryContext(ctx, `SELECT address, id, last FROM (
- SELECT DISTINCT ON (`+connector.SourceSQL+`) `+connector.SourceSQL+` AS address, a.id, COALESCE(a.last_ts, a.ts) AS last
+	rows, err := e.SQL.QueryContext(ctx, `SELECT address, id, last, claimed FROM (
+ SELECT DISTINCT ON (`+connector.SourceSQL+`) `+connector.SourceSQL+` AS address, a.id, COALESCE(a.last_ts, a.ts) AS last, e.raw #>> '{metadata,visitor_ip}' IS NOT NULL AS claimed
  FROM alerts a JOIN events e ON e.id = a.event_id AND e.ts = a.ts JOIN incidents i ON i.id = a.incident_id
  WHERE a.group_id = $1 AND a.integration_id = ANY(string_to_array($2, ',')::uuid[]) AND a.ts >= $3 AND COALESCE(a.last_ts, a.ts) >= $4 AND a.severity >= $5
  AND a.command_id IS NULL AND a.automation_id IS NULL AND NOT a.healthcheck AND a.rule_id LIKE '`+connector.RulePrefix+`%' AND e.source = $6 AND e.ts >= $3
@@ -450,7 +455,7 @@ func (e *Engine) blockSources(ctx context.Context, p blockPoint, now time.Time) 
 	var out []blockSource
 	for rows.Next() {
 		var s blockSource
-		if err := rows.Scan(&s.address, &s.alert, &s.last); err != nil {
+		if err := rows.Scan(&s.address, &s.alert, &s.last, &s.claimed); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

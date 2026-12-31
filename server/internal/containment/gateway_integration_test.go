@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -432,7 +433,7 @@ func TestAIGatewayProxied(t *testing.T) {
 	}
 	a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
 	a.review()
-	if rows := a.onGateway(); len(rows) != 1 || rows[0].State != entcontainment.StateProposed || rows[0].Target != attacker || len(a.asked) != 0 || calls != 1 {
+	if rows := a.onGateway(); len(rows) != 1 || rows[0].State != entcontainment.StateProposed || rows[0].Target != attacker || len(a.asked) != 0 || calls != 1 || !strings.Contains(rows[0].Reason, "人工批准前") {
 		t.Fatalf("还没查到连接，应先等着、不问模型：%+v 查了 %d 次", rows, calls)
 	}
 	a.review()
