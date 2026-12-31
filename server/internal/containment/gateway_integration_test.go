@@ -419,7 +419,7 @@ func TestAIGatewayProxied(t *testing.T) {
 	own := Contact{Host: a.host.IPAddrs[0], Port: 443, TCP: true, Counted: true, Sent: true, Answered: true}
 	var found Contacts
 	reason, calls := "", 0
-	a.e.Contacts = func(_ context.Context, group uuid.UUID, address string, from, to time.Time) (Contacts, string, error) {
+	a.e.Contacts = func(_ context.Context, group uuid.UUID, address, _ string, from, to time.Time) (Contacts, string, error) {
 		calls++
 		if group != a.group || address != attacker || !from.Before(to) {
 			t.Errorf("回查条件不对：%s %s %s–%s", group, address, from, to)
@@ -474,7 +474,7 @@ func TestAIGatewayProxiedForged(t *testing.T) {
 			a.incidentWith(t, "malicious", 99, a.proxied(attacker, ""))
 			now := time.Now().Add(c.after + time.Second)
 			a.e.Now = func() time.Time { return now }
-			a.e.Contacts = func(context.Context, uuid.UUID, string, time.Time, time.Time) (Contacts, string, error) {
+			a.e.Contacts = func(context.Context, uuid.UUID, string, string, time.Time, time.Time) (Contacts, string, error) {
 				return Contacts{Items: c.items}, c.reason, nil
 			}
 			a.review()
@@ -485,12 +485,12 @@ func TestAIGatewayProxiedForged(t *testing.T) {
 	}
 }
 
-// 换地址的访客经网关打 WAF 护着的网站，探针也会看到同一批请求：仍算临时出口，不逐个封；还打了别的网站的照常送审
+// 换地址的访客经网关打 WAF 护着的网站，探针也会看到同一批请求：仍算临时出口，不逐个封；还打了别的网站、或自己直接连进来过的照常送审
 func TestAIBlockRotatingSeenByProbe(t *testing.T) {
 	a := gatewaySetup(t)
 	a.g = a.g.Update().SetTrustForwarded(true).SetAiApprove(false).SaveX(a.ctx)
-	const hop, wider = "203.0.113.10", "203.0.113.11"
-	all := []*ent.Alert{a.report("203.0.113.90"), a.proxied(hop, "shop.example"), a.proxied(wider, "console.example")}
+	const hop, wider, plain = "203.0.113.10", "203.0.113.11", "203.0.113.12"
+	all := []*ent.Alert{a.report("203.0.113.90"), a.proxied(hop, "shop.example"), a.proxied(wider, "console.example"), a.flow(plain, "shop.example", nil)}
 	for i := range rotatingAddresses {
 		all = append(all, a.banned(fmt.Sprintf("203.0.113.%d", 10+i), "ban-1"))
 	}
@@ -502,7 +502,155 @@ func TestAIBlockRotatingSeenByProbe(t *testing.T) {
 	for _, f := range a.asked {
 		asked[f.Address] = true
 	}
-	if asked[hop] || !asked[wider] {
+	if asked[hop] || !asked[wider] || !asked[plain] {
 		t.Fatalf("送审的不对：%v", asked)
+	}
+}
+
+// connected 流量里查得到访客连着网关；返回查了几次
+func (a *aiGateway) connected() *int {
+	calls := 0
+	a.e.Contacts = func(context.Context, uuid.UUID, string, string, time.Time, time.Time) (Contacts, string, error) {
+		calls++
+		return Contacts{Items: []Contact{{Host: a.host.IPAddrs[0], TCP: true, Counted: true, Sent: true, Answered: true}}}, "", nil
+	}
+	return &calls
+}
+
+// 关掉信任或换掉探针后，之前的转发告警不再算数：正在问模型的那次作废，等着回查的直接驳回
+func TestAIGatewayProxiedRevoked(t *testing.T) {
+	for name, revoke := range map[string]func(*ent.GatewayUpdateOne) *ent.GatewayUpdateOne{
+		"关掉信任": func(u *ent.GatewayUpdateOne) *ent.GatewayUpdateOne { return u.SetTrustForwarded(false) },
+		"换了探针": func(u *ent.GatewayUpdateOne) *ent.GatewayUpdateOne {
+			return u.SetAlertIntegrationIds([]uuid.UUID{uuid.New()})
+		},
+	} {
+		for _, asking := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s，正在问模型=%v", name, asking), func(t *testing.T) {
+				a := gatewaySetup(t)
+				a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
+				a.incidentWith(t, "malicious", 99, a.proxied(attacker, ""))
+				change := func() { revoke(a.client.Gateway.UpdateOneID(a.g.ID)).ExecX(a.ctx) }
+				if asking {
+					a.connected()
+					a.during = change
+				} else {
+					a.e.Contacts = func(context.Context, uuid.UUID, string, string, time.Time, time.Time) (Contacts, string, error) {
+						return Contacts{}, "", nil
+					}
+				}
+				a.review()
+				if rows := a.onGateway(); len(rows) != 1 || rows[0].State != entcontainment.StateProposed || rows[0].CommandID != nil {
+					t.Fatalf("不该下发：%+v", rows)
+				}
+				a.during = nil
+				if !asking {
+					change()
+				}
+				a.connected()
+				now := time.Now().Add(blockReviewBackoff + time.Second)
+				a.e.Now = func() time.Time { return now }
+				asked := len(a.asked)
+				a.review()
+				if rows := a.onGateway(); len(rows) != 1 || rows[0].State != entcontainment.StateDeclined || rows[0].CommandID != nil || len(a.asked) != asked {
+					t.Fatalf("应驳回且不再问模型：%+v", rows)
+				}
+			})
+		}
+	}
+}
+
+// 两台网关用同一个探针，或者封锁点换了主机：只有转发它的那台能据此封
+func TestAIGatewayProxiedElsewhere(t *testing.T) {
+	a := gatewaySetup(t)
+	a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
+	calls := a.connected()
+	other := a.client.Asset.Create().SetHostname("gw2").SetGroupID(a.group).SetAgentID(uuid.New()).SetIPAddrs([]string{"10.66.1.184"}).SaveX(a.ctx)
+	second := a.client.Gateway.Create().SetGroupID(a.group).SetAssetID(other.ID).SetLabel("另一个入口").SetAlertIntegrationIds([]uuid.UUID{a.probe}).
+		SetEnabled(true).SetAiApprove(true).SetTrustForwarded(true).SaveX(a.ctx)
+	a.incidentWith(t, "malicious", 99, a.proxied(attacker, "console.example"))
+	a.review()
+	if rows := a.onGateway(); len(rows) != 1 || rows[0].AssetID != a.host.ID || rows[0].CommandID == nil || *calls != 1 {
+		t.Fatalf("只该在转发它的网关上封：%+v", rows)
+	}
+	// 证据材料同样只算自己转发的；WAF 审批时哪台转发的都算
+	for want, p := range map[int]blockPoint{0: gatewayPoint(second), 1: wafPoint(a.x)} {
+		f, err := a.e.blockFacts(a.ctx, p, a.onGateway()[0], a.client.Incident.Query().OnlyX(a.ctx))
+		if err != nil || len(f.TrafficAlerts) != want {
+			t.Errorf("%s 的材料应有 %d 条探针告警：%+v %v", p.label, want, f.TrafficAlerts, err)
+		}
+	}
+	// 还没提出就换了主机
+	a.client.Containment.Delete().ExecX(a.ctx)
+	a.client.Gateway.DeleteOne(second).ExecX(a.ctx)
+	a.client.Gateway.UpdateOneID(a.g.ID).SetAssetID(other.ID).ExecX(a.ctx)
+	a.review()
+	if rows := a.onGateway(); len(rows) != 0 {
+		t.Fatalf("旧主机转发的不该算到新主机头上：%+v", rows)
+	}
+}
+
+// 严重的转发告警规则太多，把它直接连进来的那条挤出了材料：仍算直接连过，不用回查
+func TestAIGatewayDirectBeyondMaterial(t *testing.T) {
+	a := gatewaySetup(t)
+	a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
+	all := []*ent.Alert{a.flow(attacker, "", nil).Update().SetSeverity(3).SaveX(a.ctx)}
+	for i := range maxFactRules {
+		all = append(all, a.proxied(attacker, "").Update().SetRuleID(fmt.Sprintf("ext:ndr:r%d", i)).SetSeverity(5).SaveX(a.ctx))
+	}
+	a.incidentWith(t, "malicious", 99, all...)
+	a.review()
+	if rows := a.onGateway(); len(rows) != 1 || rows[0].CommandID == nil || len(a.asked) != 1 || !a.asked[0].Partial {
+		t.Fatalf("没有流量回查也该照常审批：%+v", rows)
+	}
+}
+
+// 访客连别处的会话太多、没列全：再只查它和网关之间的
+func TestAIGatewayProxiedPartial(t *testing.T) {
+	for want, answered := range map[entcontainment.State]bool{entcontainment.StatePending: true, entcontainment.StateDeclined: false} {
+		t.Run(string(want), func(t *testing.T) {
+			a := gatewaySetup(t)
+			a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
+			a.incidentWith(t, "malicious", 99, a.proxied(attacker, ""))
+			now := time.Now().Add(visitPatience + time.Second)
+			a.e.Now = func() time.Time { return now }
+			var peers []string
+			a.e.Contacts = func(_ context.Context, _ uuid.UUID, _, peer string, _, _ time.Time) (Contacts, string, error) {
+				peers = append(peers, peer)
+				return Contacts{Partial: true, Items: []Contact{{Host: map[bool]string{true: "10.66.1.99", false: peer}[peer == ""], TCP: true, Answered: peer == "" || answered}}}, "", nil
+			}
+			a.review()
+			if rows := a.onGateway(); len(rows) != 1 || rows[0].State != want || len(peers) != 2 || peers[1] != a.host.IPAddrs[0] {
+				t.Fatalf("%v %+v", peers, rows)
+			}
+		})
+	}
+}
+
+// 流量源不通：一轮只等一次超时，不耽误别的；恢复之后接着审
+func TestAIGatewayLookupDown(t *testing.T) {
+	a := gatewaySetup(t)
+	a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
+	a.incidentWith(t, "malicious", 99, a.proxied(attacker, ""), a.proxied("203.0.113.61", ""), a.flow("203.0.113.62", "", nil))
+	calls := 0
+	a.e.Contacts = func(context.Context, uuid.UUID, string, string, time.Time, time.Time) (Contacts, string, error) {
+		calls++
+		return Contacts{}, "timeout", nil
+	}
+	a.review()
+	if calls != 1 || len(a.asked) != 1 || a.asked[0].Address != "203.0.113.62" {
+		t.Fatalf("查了 %d 次，送审 %+v", calls, a.asked)
+	}
+	a.review()
+	a.review()
+	if calls != 2 {
+		t.Fatalf("各查一次后应隔一阵再查：%d", calls)
+	}
+	a.connected()
+	now := time.Now().Add(blockReviewBackoff + time.Second)
+	a.e.Now = func() time.Time { return now }
+	a.review()
+	if len(a.asked) != 3 {
+		t.Fatalf("恢复后应接着审：%+v", a.asked)
 	}
 }

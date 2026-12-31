@@ -64,6 +64,7 @@ const (
 	maxFactRules     = 20
 	maxFactSamples   = 5
 	maxFactSampleLen = 200
+	maxFactSites     = 10
 	maxFactForwarded = 20
 
 	// 同一个访客一天内从这么多地址被 WAF 拦下，就算在不停换出口
@@ -195,6 +196,14 @@ func wafPoint(x *ent.Executor) blockPoint {
 
 func gatewayPoint(g *ent.Gateway) blockPoint {
 	return blockPoint{gateway: g, label: g.Label, group: g.GroupID, asset: g.AssetID, kind: kindBlockNetwork, sources: g.AlertIntegrationIds}
+}
+
+// trusted 能据它转发的告警在这个封锁点上封锁的网关主机：只有它自己，别的网关转发的在这里封也挡不住
+func (p blockPoint) trusted() []uuid.UUID {
+	if p.gateway != nil && p.gateway.TrustForwarded {
+		return []uuid.UUID{p.asset}
+	}
+	return nil
 }
 
 // here 在这个封锁点上的封锁
@@ -421,7 +430,7 @@ type blockSource struct {
 func (e *Engine) blockSources(ctx context.Context, p blockPoint, now time.Time) ([]blockSource, error) {
 	opened := ""
 	if p.gateway != nil {
-		opened = openedBy(p.gateway.TrustForwarded)
+		opened = openedBy(p.trusted())
 	}
 	// 只认来源自己的规则：平台规则命中的告警不按来源地址分开计数，后来的攻击会算到先来的访客头上
 	rows, err := e.SQL.QueryContext(ctx, `SELECT address, id, last FROM (
@@ -525,12 +534,12 @@ func (e *Engine) judgeBlocks(ctx context.Context, points []blockPoint) error {
 		budget -= used[0].Sum
 	}
 	budget = min(maxBlockReviewsPerRound, budget)
-	failed := 0
+	failed, lookups := 0, true
 	for _, c := range rows {
 		if budget <= 0 {
 			return nil
 		}
-		asked, err := e.judgeBlock(ctx, c)
+		asked, err := e.judgeBlock(ctx, c, lookups)
 		if asked {
 			budget--
 		}
@@ -539,6 +548,8 @@ func (e *Engine) judgeBlocks(ctx context.Context, points []blockPoint) error {
 			if asked {
 				failed = 0
 			}
+		case errors.Is(err, errLookupFailed):
+			lookups = false // 每次要等到超时，这一轮别再查了，不耽误其他的
 		case errors.Is(err, errBlockJudge) && ctx.Err() == nil:
 			// 单条没结果的放一放；接连失败多半是模型不通，整轮停下
 			if failed++; failed > 1 {
@@ -571,8 +582,11 @@ func (e *Engine) pointOf(ctx context.Context, c *ent.Containment) (blockPoint, b
 	return wafPoint(x), true, nil
 }
 
-// judgeBlock 审一条，返回有没有问过模型。封锁点离线、限额满时先不问，等能执行了再说
-func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment) (bool, error) {
+// errLookupFailed 流量源没答上来，核对不了访客地址
+var errLookupFailed = errors.New("流量回查没有结果")
+
+// judgeBlock 审一条，返回有没有问过模型。封锁点离线、限额满时先不问，等能执行了再说；lookups 为否时，要回查流量的留到下一轮
+func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment, lookups bool) (bool, error) {
 	p, ok, err := e.pointOf(ctx, c)
 	if err != nil || !ok {
 		return false, err
@@ -605,27 +619,43 @@ func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment) (bool, erro
 		}
 		return false, e.rejectBlock(ctx, p, c, reason)
 	}
-	if p.gateway != nil && !slices.ContainsFunc(facts.TrafficAlerts, func(b *blockAlert) bool { return b.Count > b.ViaGateway }) {
-		no, wait, err := e.visited(ctx, p, c)
+	if p.gateway != nil {
+		direct, forwarded, err := e.backing(ctx, p, c.Target, facts.Now.Add(-blockFactWindow))
 		if err != nil {
 			return false, err
 		}
-		if wait { // 不算问过模型，只借它的间隔隔一会儿再来
-			return false, e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
-				SetAiAskedAt(facts.Now.Add(visitRetry - blockReviewBackoff)).Exec(ctx)
+		if !direct && !forwarded {
+			return false, e.rejectBlock(ctx, p, c, "据以送审的告警已经不算数：封锁点不再认网关转发的来源，或换了证据来源")
 		}
-		if no != "" {
-			return false, e.rejectBlock(ctx, p, c, no)
+		if !direct {
+			if !lookups {
+				return false, nil
+			}
+			no, wait, failed, err := e.visited(ctx, p, c)
+			if err != nil {
+				return false, err
+			}
+			if no != "" {
+				return false, e.rejectBlock(ctx, p, c, no)
+			}
+			if wait > 0 { // 不算问过模型，只借它的间隔隔一会儿再来
+				err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
+					SetAiAskedAt(facts.Now.Add(wait - blockReviewBackoff)).Exec(ctx)
+				if err == nil && failed {
+					err = errLookupFailed
+				}
+				return false, err
+			}
 		}
 	}
 	alone := p.waf != nil && len(facts.OtherAlerts) == 0
-	if alone && len(facts.TrafficAlerts) > 0 { // 探针在 WAF 护着的网站上看到的，还是同一件事
+	if alone && len(facts.TrafficAlerts) > 0 { // 网关转发去 WAF 护着的网站的，WAF 自己也报了，还是同一件事
 		covered, err := e.wafSites(ctx, p.group, p.sources, facts.Now)
 		if err != nil {
 			return false, err
 		}
-		alone = !slices.ContainsFunc(facts.TrafficAlerts, func(b *blockAlert) bool {
-			return len(b.Sites) == 0 || slices.ContainsFunc(b.Sites, func(s string) bool { return !covered[s] })
+		alone = !facts.Partial && !slices.ContainsFunc(facts.TrafficAlerts, func(b *blockAlert) bool {
+			return b.ViaGateway < b.Count || len(b.Sites) == 0 || len(b.Sites) == maxFactSites || slices.ContainsFunc(b.Sites, func(s string) bool { return !covered[s] })
 		})
 	}
 	if alone {
@@ -663,9 +693,9 @@ func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment) (bool, erro
 		return true, e.rejectBlock(ctx, p, c, "事件已结案、改判或由人接管")
 	}
 	c.Reason += "；AI 审计员：" + reason
-	out, err := e.Approve(ctx, c, commandgate.ReviewerActor)
+	out, err := e.approve(ctx, c, commandgate.ReviewerActor, "", p.gateway)
 	if errors.Is(err, ErrNotProposed) || errors.Is(err, ErrExecutorUnavailable) {
-		return true, nil // 人先处理了，或执行器刚离线、开关刚关掉
+		return true, nil // 人先处理了，或执行器刚离线、配置刚改过
 	}
 	if err != nil {
 		return true, err
@@ -746,7 +776,7 @@ func (e *Engine) blockFacts(ctx context.Context, p blockPoint, c *ent.Containmen
 	if err = e.blockAddress(ctx, p.group, &f); err != nil {
 		return f, err
 	}
-	waf, traffic, forwarded, err := e.evidence(ctx, p)
+	waf, traffic, trusted, err := e.evidence(ctx, p)
 	if err != nil {
 		return f, err
 	}
@@ -758,7 +788,7 @@ func (e *Engine) blockFacts(ctx context.Context, p blockPoint, c *ent.Containmen
 		}
 	}
 	if len(traffic) > 0 {
-		if f.TrafficAlerts, more[1], err = e.blockAlerts(ctx, reported, openedBy(forwarded), connector.Source, c.Target, p.group, traffic, since); err != nil {
+		if f.TrafficAlerts, more[1], err = e.blockAlerts(ctx, reported, openedBy(trusted), connector.Source, c.Target, p.group, traffic, since); err != nil {
 			return f, err
 		}
 	}
@@ -795,12 +825,12 @@ SELECT COALESCE(min((SELECT count(DISTINCT o.address) FROM hits o WHERE o.source
 	return n, err
 }
 
-// evidence 同组里 WAF 与全流量探针各是哪些集成，以及网关转发的算不算。两边的证据合在一起看，在哪个封锁点审批都一样
-func (e *Engine) evidence(ctx context.Context, p blockPoint) (waf, traffic []uuid.UUID, forwarded bool, err error) {
+// evidence 同组里 WAF 与全流量探针各是哪些集成，以及认哪些网关转发的。两边的证据合在一起看；网关上只认它自己转发的
+func (e *Engine) evidence(ctx context.Context, p blockPoint) (waf, traffic, trusted []uuid.UUID, err error) {
 	if e.ExecutorsEnabled {
 		xs, err := e.DB.Executor.Query().Where(executor.GroupIDEQ(p.group), executor.EnabledEQ(true), executor.AlertIntegrationIDNotNil()).All(ctx)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, err
 		}
 		for _, x := range xs {
 			waf = append(waf, *x.AlertIntegrationID)
@@ -808,13 +838,15 @@ func (e *Engine) evidence(ctx context.Context, p blockPoint) (waf, traffic []uui
 	}
 	gs, err := e.DB.Gateway.Query().Where(entgateway.GroupIDEQ(p.group), entgateway.EnabledEQ(true)).All(ctx)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, nil, err
 	}
 	for _, g := range gs {
 		traffic = append(traffic, g.AlertIntegrationIds...)
-		forwarded = forwarded || g.TrustForwarded
+		if p.waf != nil {
+			trusted = append(trusted, gatewayPoint(g).trusted()...)
+		}
 	}
-	return waf, traffic, forwarded, nil
+	return waf, traffic, append(trusted, p.trusted()...), nil
 }
 
 // logins 最近 7 天从这个地址登录本组主机或单点登录，成功与失败各多少次
@@ -934,7 +966,7 @@ SELECT a.rule_id, a.severity, a.count, a.ts, COALESCE(a.last_ts, a.ts), e.raw FR
 			b.ForwardedAddresses = len(b.claims)
 		}
 		for _, site := range connector.Sites(raw) {
-			if site = clipLine(site, 100); len(b.Sites) < 10 && !slices.Contains(b.Sites, site) {
+			if site = clipLine(site, 100); len(b.Sites) < maxFactSites && !slices.Contains(b.Sites, site) {
 				b.Sites = append(b.Sites, site)
 			}
 		}

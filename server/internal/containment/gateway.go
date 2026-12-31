@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -55,12 +56,18 @@ const (
 const inboundTCP = `e.raw #>> '{metadata,asset_role}' = 'destination' AND e.raw #>> '{evidences,0,connection_info,protocol_name}' = 'tcp'
  AND e.raw #>> '{evidences,0,connection_info,direction_id}' = '1'`
 
-// openedBy 能算到访客头上的探针告警；forwarded 表示网关转发的也算
-func openedBy(forwarded bool) string {
-	if forwarded {
-		return " AND (" + inboundTCP + " OR e.raw #>> '{metadata,visitor_ip}' IS NOT NULL)"
+// forwardedBy 由 trusted 里的网关主机转发、收下时已核对过访客地址的告警。
+// 每次都按当时的配置认是哪台网关转发的：只看记下的 visitor_ip，关掉信任、换了主机之后旧告警还会算数，也会算到别的网关头上
+func forwardedBy(trusted []uuid.UUID) string {
+	if len(trusted) == 0 {
+		return "false"
 	}
-	return " AND " + inboundTCP
+	return `(e.raw #>> '{metadata,visitor_ip}' IS NOT NULL AND a.asset_id = ANY(string_to_array('` + joinIDs(trusted) + `', ',')::uuid[]))`
+}
+
+// openedBy 能算到访客头上的探针告警：直接连进来的，以及 trusted 这些网关转发的
+func openedBy(trusted []uuid.UUID) string {
+	return " AND (" + inboundTCP + " OR " + forwardedBy(trusted) + ")"
 }
 
 // GatewayNoLease 网关上的 agent 做不到本地到期。其余原因码与执行器共用
@@ -229,43 +236,80 @@ const (
 	visitBefore, visitAfter = 30 * time.Minute, 5 * time.Minute
 	visitPatience           = 15 * time.Minute
 	visitRetry              = time.Minute
+	// 会话太多没列全时，最多按网关的几个地址分别再查
+	maxVisitPeers = 8
+
+	noLookup = "没有流量回查，核对不了网关转发时写的访客地址"
 )
 
 // visited 访客地址只见于网关写的转发头时，封之前先在流量里核对：那段时间它确实和网关有一条双方都发过包的 TCP 连接。
-// 代理万一没覆盖访客自带的转发头，伪造的地址过不了这一关。no 非空表示不封，wait 表示现在还说不清，过一会儿再查
-func (e *Engine) visited(ctx context.Context, p blockPoint, c *ent.Containment) (no string, wait bool, err error) {
+// 代理万一没覆盖访客自带的转发头，伪造的地址过不了这一关。no 非空表示不封；wait 不为 0 表示现在还说不清，隔这么久再查；
+// failed 表示是流量源没答上来，不是没查到
+func (e *Engine) visited(ctx context.Context, p blockPoint, c *ent.Containment) (no string, wait time.Duration, failed bool, err error) {
 	if e.Contacts == nil {
-		return "没有流量回查，核对不了网关转发时写的访客地址", false, nil
+		return noLookup, 0, false, nil
 	}
 	al, err := e.DB.Alert.Get(ctx, c.AlertID)
 	if err != nil {
-		return "", false, err
+		return "", 0, false, err
 	}
 	host, err := e.DB.Asset.Get(ctx, p.asset)
 	if err != nil {
-		return "", false, err
+		return "", 0, false, err
 	}
 	now, last := e.now(), lastOf(al)
 	to := last.Add(visitAfter)
 	if to.After(now) {
 		to = now
 	}
-	found, reason, err := e.Contacts(ctx, p.group, c.Target, last.Add(-visitBefore), to)
-	if err != nil {
-		return "", false, err
-	}
-	for _, x := range found.Items {
-		if x.TCP && x.Answered && ownAddress(host, x.Host) {
-			return "", false, nil
+	// 先不限对端；它连别处的太多、没列全时，再只查它和网关之间的
+	peers := []string{""}
+	for i := 0; i < len(peers); i++ {
+		found, reason, err := e.Contacts(ctx, p.group, c.Target, peers[i], last.Add(-visitBefore), to)
+		if err != nil {
+			return "", 0, false, err
+		}
+		if reason == "disabled" || reason == "no_source" {
+			return noLookup, 0, false, nil
+		}
+		if reason != "" { // 流量源恢复了就接着审，一直不通则到期作废
+			return "", blockReviewBackoff, true, nil
+		}
+		for _, x := range found.Items {
+			if x.TCP && x.Answered && ownAddress(host, x.Host) {
+				return "", 0, false, nil
+			}
+		}
+		if i == 0 && found.Partial {
+			peers = append(peers, reachable(host)...)
 		}
 	}
-	switch {
-	case reason == "disabled" || reason == "no_source":
-		return "没有流量回查，核对不了网关转发时写的访客地址", false, nil
-	case reason != "" || now.Before(last.Add(visitPatience)):
-		return "", true, nil
+	if now.Before(last.Add(visitPatience)) {
+		return "", visitRetry, false, nil
 	}
-	return "流量里没看到这个地址连过网关，转发时写的访客地址可能是伪造的", false, nil
+	return "流量里没看到这个地址连过网关，转发时写的访客地址可能是伪造的", 0, false, nil
+}
+
+// reachable 主机上别的机器连得到的地址，最多几个
+func reachable(host *ent.Asset) (out []string) {
+	for _, s := range host.IPAddrs {
+		if a, err := netip.ParseAddr(s); err == nil && a.IsGlobalUnicast() && len(out) < maxVisitPeers {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// backing 现在还能据以在这个网关上封这个地址的告警：有没有它直接连进来的，有没有这个网关转发的。
+// 不从送审材料里看：材料有条数上限，次要的会被挤掉
+func (e *Engine) backing(ctx context.Context, p blockPoint, address string, since time.Time) (direct, forwarded bool, err error) {
+	err = e.SQL.QueryRowContext(ctx, `SELECT COALESCE(bool_or(`+inboundTCP+`), false), COALESCE(bool_or(`+forwardedBy(p.trusted())+`), false)
+ FROM alerts a JOIN events e ON e.id = a.event_id AND e.ts = a.ts
+ WHERE a.group_id = $1 AND a.integration_id = ANY(string_to_array($2, ',')::uuid[]) AND a.ts >= $3 AND e.ts >= $3 AND a.severity >= $4
+ AND a.command_id IS NULL AND a.automation_id IS NULL AND NOT a.healthcheck AND a.rule_id LIKE '`+connector.RulePrefix+`%' AND e.source = $5
+ AND `+connector.SourceSQL+` = ANY(string_to_array($6, ','))`,
+		p.group, joinIDs(p.sources), since, verdictMinSeverity, connector.Source, bothForms(address)).Scan(&direct, &forwarded)
+	return direct, forwarded, err
 }
 
 // managedAddress 是不是平台管着的主机（不分组）自己的地址：在入口封掉，等于断开自己人
@@ -276,8 +320,8 @@ func (e *Engine) managedAddress(ctx context.Context, address string) (bool, erro
 	return own, err
 }
 
-// approveGateway 批准一条网关封锁并下发。限额与目标保护在这里再查一次
-func (e *Engine) approveGateway(ctx context.Context, c *ent.Containment, actor, remote string) (*ent.Containment, error) {
+// approveGateway 批准一条网关封锁并下发。限额与目标保护在这里再查一次。judged 是 AI 判断时的封锁点配置，人批准时为 nil
+func (e *Engine) approveGateway(ctx context.Context, c *ent.Containment, actor, remote string, judged *ent.Gateway) (*ent.Containment, error) {
 	g, err := e.gatewayOf(ctx, c)
 	if err != nil {
 		return nil, err
@@ -347,7 +391,7 @@ func (e *Engine) approveGateway(ctx context.Context, c *ent.Containment, actor, 
 			return err
 		}
 		until := e.now().Add(time.Duration(c.BlockHours) * time.Hour).Truncate(time.Second)
-		if err := e.reserveGateway(ctx, g, c, actor, why, cmdID, until); err != nil {
+		if err := e.reserveGateway(ctx, g, judged, c, actor, why, cmdID, until); err != nil {
 			return err
 		}
 		req.LeaseUntil, req.IssuedBy = &until, actor
@@ -365,8 +409,9 @@ func (e *Engine) approveGateway(ctx context.Context, c *ent.Containment, actor, 
 	return e.DB.Containment.Get(ctx, c.ID)
 }
 
-// reserveGateway 把提案转成待下发。锁住封锁点再看一次开关：前面检查之后可能刚停用，或验证发现挡不住、刚停掉 AI 审批
-func (e *Engine) reserveGateway(ctx context.Context, g *ent.Gateway, c *ent.Containment, actor, why string, cmdID uuid.UUID, until time.Time) error {
+// reserveGateway 把提案转成待下发。锁住封锁点再看一次开关：前面检查之后可能刚停用，或验证发现挡不住、刚停掉 AI 审批。
+// 问模型期间改过认哪些证据的，那次判断不算数，按新配置重新审
+func (e *Engine) reserveGateway(ctx context.Context, g, judged *ent.Gateway, c *ent.Containment, actor, why string, cmdID uuid.UUID, until time.Time) error {
 	tx, err := e.DB.Tx(ctx)
 	if err != nil {
 		return err
@@ -379,6 +424,9 @@ func (e *Engine) reserveGateway(ctx context.Context, g *ent.Gateway, c *ent.Cont
 	}
 	if err != nil {
 		return err
+	}
+	if judged != nil && (ready.TrustForwarded != judged.TrustForwarded || !slices.Equal(ready.AlertIntegrationIds, judged.AlertIntegrationIds)) {
+		return fmt.Errorf("%w：封锁点认哪些证据刚改过，要重新审", ErrExecutorUnavailable)
 	}
 	n, err := tx.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
 		SetState(entcontainment.StatePending).SetCommandID(cmdID).SetReason(why).SetDecidedBy(actor).SetExpiresAt(until).Save(ctx)
@@ -434,10 +482,12 @@ func (e *Engine) elsewhere(ctx context.Context, g *ent.Gateway, sources []blockS
 	for _, x := range wafs {
 		ids = append(ids, *x.AlertIntegrationID)
 	}
-	seen, err := e.reportedSites(ctx, g.GroupID, ids, "", now.Add(-blockFactWindow))
+	seen, err := e.reportedSites(ctx, g.GroupID, ids, "", "", now.Add(-blockFactWindow))
 	if err != nil {
 		return nil, err
 	}
+	// 别的网关转发的，在这里封也挡不住
+	here := " AND (e.raw #>> '{metadata,visitor_ip}' IS NULL OR " + forwardedBy(gatewayPoint(g).trusted()) + ")"
 	var covered map[string]bool
 	out := sources[:0:0]
 	for _, s := range sources {
@@ -450,7 +500,7 @@ func (e *Engine) elsewhere(ctx context.Context, g *ent.Gateway, sources []blockS
 				return nil, err
 			}
 		}
-		theirs, err := e.reportedSites(ctx, g.GroupID, g.AlertIntegrationIds, s.address, now.Add(-blockFactWindow))
+		theirs, err := e.reportedSites(ctx, g.GroupID, g.AlertIntegrationIds, s.address, here, now.Add(-blockFactWindow))
 		if err != nil {
 			return nil, err
 		}
@@ -466,7 +516,7 @@ func (e *Engine) elsewhere(ctx context.Context, g *ent.Gateway, sources []blockS
 
 // wafSites 这些 WAF 集成最近报过的网站，就当是 WAF 护着的
 func (e *Engine) wafSites(ctx context.Context, group uuid.UUID, wafs []uuid.UUID, now time.Time) (map[string]bool, error) {
-	all, err := e.reportedSites(ctx, group, wafs, "", now.Add(-wafSitesWindow))
+	all, err := e.reportedSites(ctx, group, wafs, "", "", now.Add(-wafSitesWindow))
 	if err != nil {
 		return nil, err
 	}
@@ -479,12 +529,12 @@ func (e *Engine) wafSites(ctx context.Context, group uuid.UUID, wafs []uuid.UUID
 	return out, nil
 }
 
-// reportedSites 这些集成报过的来源地址与各自打过的网站；address 非空只看这一个
-func (e *Engine) reportedSites(ctx context.Context, group uuid.UUID, integrations []uuid.UUID, address string, since time.Time) (map[string]map[string]bool, error) {
+// reportedSites 这些集成报过的来源地址与各自打过的网站；address 非空只看这一个，event 另外限定触发事件
+func (e *Engine) reportedSites(ctx context.Context, group uuid.UUID, integrations []uuid.UUID, address, event string, since time.Time) (map[string]map[string]bool, error) {
 	rows, err := e.SQL.QueryContext(ctx, `SELECT DISTINCT `+connector.SourceSQL+`, COALESCE(e.raw #>> '{evidences,0,http_request,url,hostname}', '')
  FROM alerts a JOIN events e ON e.id = a.event_id AND e.ts = a.ts
  WHERE a.group_id = $1 AND a.integration_id = ANY(string_to_array($2, ',')::uuid[]) AND a.ts >= $3 AND e.ts >= $3 AND e.source = $4
- AND a.rule_id LIKE '`+connector.RulePrefix+`%' AND `+connector.SourceSQL+` IS NOT NULL AND ($5 = '' OR `+connector.SourceSQL+` = ANY(string_to_array($5, ',')))`,
+ AND a.rule_id LIKE '`+connector.RulePrefix+`%' AND `+connector.SourceSQL+` IS NOT NULL AND ($5 = '' OR `+connector.SourceSQL+` = ANY(string_to_array($5, ',')))`+event,
 		group, joinIDs(integrations), since, connector.Source, bothFormsOrAll(address))
 	if err != nil {
 		return nil, err

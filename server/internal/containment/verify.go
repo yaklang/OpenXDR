@@ -63,8 +63,8 @@ type Contacts struct {
 	Partial bool
 }
 
-// ContactLookup 回查 address 在这段时间里与本组的连接。查不到时返回原因码
-type ContactLookup func(ctx context.Context, group uuid.UUID, address string, from, to time.Time) (found Contacts, reason string, err error)
+// ContactLookup 回查 address 在这段时间里与本组的连接，peer 非空只看它与这个地址之间的。查不到时返回原因码
+type ContactLookup func(ctx context.Context, group uuid.UUID, address, peer string, from, to time.Time) (found Contacts, reason string, err error)
 
 // RunVerify 单活循环。回查要等流量源应答，不和封锁审批挤在一起
 func (e *Engine) RunVerify(ctx context.Context) {
@@ -126,7 +126,7 @@ func (e *Engine) verifyBlock(ctx context.Context, c *ent.Containment) error {
 	if to.Sub(from) > time.Hour {
 		to = from.Add(time.Hour)
 	}
-	found, reason, err := e.Contacts(ctx, *c.GroupID, c.Target, from, to)
+	found, reason, err := e.Contacts(ctx, *c.GroupID, c.Target, "", from, to)
 	if err != nil {
 		return err
 	}

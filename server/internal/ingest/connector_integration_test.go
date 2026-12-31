@@ -467,4 +467,16 @@ func TestConnectorGatewayVisitor(t *testing.T) {
 	check("不是选定的探针", "192.0.2.1", "tcp", 3, one, "")
 	g.Update().SetEnabled(false).SetAlertIntegrationIds([]uuid.UUID{o.IntegrationID}).ExecX(ctx)
 	check("封锁点停用", "192.0.2.1", "tcp", 3, one, "")
+
+	// 打开之前的同一种告警还在合并窗口里：打开之后的另算一条，不然看不出访客是谁
+	client.Gateway.UpdateOneID(g.ID).SetEnabled(true).SetTrustForwarded(false).ExecX(ctx)
+	const late = `["203.0.113.77"]`
+	before := client.Alert.Query().CountX(ctx)
+	check("打开之前", "192.0.2.1", "tcp", 3, late, "")
+	client.Gateway.UpdateOneID(g.ID).SetTrustForwarded(true).ExecX(ctx)
+	check("打开之后", "192.0.2.1", "tcp", 3, late, "203.0.113.77")
+	check("再来一次", "192.0.2.1", "tcp", 3, late, "203.0.113.77")
+	if n := client.Alert.Query().CountX(ctx) - before; n != 2 {
+		t.Errorf("应是两条告警，得到 %d", n)
+	}
 }

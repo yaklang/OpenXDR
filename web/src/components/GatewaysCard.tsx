@@ -96,7 +96,7 @@ export function GatewaysCard({ integrations }: { integrations: IntegrationRow[] 
         <Form form={form} layout="vertical" onFinish={v => run(() => saveGateway(current?.id, { ...v, label: v.label.trim() }))}>
           <Form.Item name="label" label={t('gatewayLabel')} extra={t('executorLabelHint')} rules={[{ required: true, whitespace: true, max: 100 }]}><Input maxLength={100} /></Form.Item>
           <Form.Item name="assetId" label={t('gatewayHost')} rules={[{ required: true }]}>
-            <Select showSearch={{ optionFilterProp: 'label' }} loading={assets.isPending} onChange={() => form.setFieldValue('alertIntegrationIds', [])}
+            <Select showSearch={{ optionFilterProp: 'label' }} loading={assets.isPending} onChange={() => form.setFieldsValue({ alertIntegrationIds: [], trustForwarded: false })}
               options={(assets.data ?? []).filter(a => a.groupId).map(a => ({ value: a.id, label: a.hostname }))} />
           </Form.Item>
           {assets.isError && <LoadError error={assets.error} onRetry={() => assets.refetch()} />}

@@ -11,8 +11,8 @@ import (
 	"openxdr/server/internal/containment"
 )
 
-// Contacts 一个外部地址在这段时间里与本组的连接，供核对网关封锁有没有生效。最多看最近 50 条
-func (i *Investigator) Contacts(ctx context.Context, group uuid.UUID, target string, from, to time.Time) (containment.Contacts, string, error) {
+// Contacts 一个外部地址在这段时间里与本组的连接，供核对网关封锁有没有生效、网关写的访客地址是真是假。最多看最近 50 条，peer 非空只看与它之间的
+func (i *Investigator) Contacts(ctx context.Context, group uuid.UUID, target, peer string, from, to time.Time) (containment.Contacts, string, error) {
 	if !i.Enabled() {
 		return containment.Contacts{}, "disabled", nil
 	}
@@ -23,7 +23,7 @@ func (i *Investigator) Contacts(ctx context.Context, group uuid.UUID, target str
 	if err != nil {
 		return containment.Contacts{}, "", err
 	}
-	answer, reason := i.Lookup(ctx, src, Query{Window: Window{Address: target, From: from.UTC(), To: to.UTC()}, Filters: Filters{View: "sessions"}, Limit: 50})
+	answer, reason := i.Lookup(ctx, src, Query{Window: Window{Address: target, From: from.UTC(), To: to.UTC()}, Filters: Filters{View: "sessions", Peer: peer}, Limit: 50})
 	if reason != "" {
 		return containment.Contacts{}, reason, nil
 	}

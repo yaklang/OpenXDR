@@ -108,6 +108,10 @@ func connectorHit(ctx context.Context, tx *sql.Tx, in Envelope) (Envelope, *inte
 	if len(event.Sites) > 0 {
 		pair += "@" + strings.Join(event.Sites, ",")
 	}
+	// 核对过的访客另算一条：并进核对之前的告警里，就看不出后来的是谁了
+	if visitor, _ := meta["visitor_ip"].(string); visitor != "" {
+		pair += "~" + visitor
+	}
 	e.FingerprintSuffix = "|" + pair + "|" + event.ContainerUID
 	return e, &intel.Hit{RuleID: connector.RuleID(o.IntegrationID, f.AnalyticUID), Severity: int16(f.Severity), Detail: f.Title}, nil
 }
