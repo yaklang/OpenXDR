@@ -65,7 +65,7 @@
 | AV 扫描结论（HTTP） | `av` | `2004` | `av`、group、observer、`CanonicalID`（eventId 或字段确定性拼出） | `av\|<group>\|<observer>\|<AssetKey>`，归属后改资产 ID | 消费时组内主机名优先、IP 其次，恰好一台才归属 | `server/internal/av/eve.go:239`、`server/internal/ingest/av.go:18` |
 | flowinput（ntopng/nProbe） | `ntopng` / `nprobe` | `4001` | source、group、observer、raw | `source\|group\|observer`，归属后改资产 ID | 消费时 `flowAsset` 再核对 | `server/internal/ingest/flow.go:12` |
 | 通用连接器（HTTP） | `connector` | `2004` / `4001` / `4003` | `connector`、集成 ID、`metadata.uid`、时间、原始行摘要 | `connector\|<集成 ID>\|<源 IP、设备或事件 ID>`，归属后改资产 ID | 消费时在授权组内按设备、源、目的依次匹配，迟到超过 10 分钟不归属 | `server/internal/ingest/connector.go:37` |
-| Authentik 登录 | `authentik` | `3002` | `authentik`、事件 PK | 资产 ID | 挂到 `AUTHENTIK_ASSET` 主机 | `server/internal/authentik/events.go:228` |
+| Authentik 登录 | `authentik` | `3002` | `authentik`、事件 PK | 资产 ID | 挂到 `AUTHENTIK_ASSET` 主机 | `server/internal/authentik/events.go:242` |
 
 ### agent：`grpcsvc` → 发布
 
@@ -116,7 +116,7 @@
 ### Authentik 登录事件
 
 - 需 `AUTHENTIK_URL`（https）与 `AUTHENTIK_RESPONSE_TOKEN`，并指定 `AUTHENTIK_ASSET`；总线为 nil 时跳过（`server/main.go:1219-1227`、`server/main.go:1202-1208`）。单机直连模式 `NewDirect` 也返回非 nil 总线，因此直连下同样轮询并直接发布。
-- `envelope` 把 Authentik 事件映射为 `ClassUID=3002`、`Source="authentik"`，ID 为 `StableID("authentik", ev.PK)`（`server/internal/authentik/events.go:228-261`）。单活循环 `authentik-events` 定时拉取（`server/main.go:1229`）。
+- `envelope` 把 Authentik 事件映射为 `ClassUID=3002`、`Source="authentik"`，ID 为 `StableID("authentik", ev.PK)`（`server/internal/authentik/events.go:242-275`）。单活循环 `authentik-events` 定时拉取（`server/main.go:1229`）。
 
 ### events.Publish 与信封
 
