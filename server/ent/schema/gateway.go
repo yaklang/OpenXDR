@@ -25,5 +25,7 @@ func (Gateway) Fields() []ent.Field {
 		field.Bool("enabled").Default(false),
 		// 由 AI 审计员逐个地址审批，不等人。关着就不会自动提出
 		field.Bool("ai_approve").Default(false),
+		// 管理员确认这台主机的反向代理会用真实连接地址覆盖访客自带的转发头。打开后才认它转发时写的访客地址
+		field.Bool("trust_forwarded").Default(false),
 	}
 }

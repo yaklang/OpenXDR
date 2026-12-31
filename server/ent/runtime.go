@@ -889,6 +889,10 @@ func init() {
 	gatewayDescAiApprove := gatewayFields[7].Descriptor()
 	// gateway.DefaultAiApprove holds the default value on creation for the ai_approve field.
 	gateway.DefaultAiApprove = gatewayDescAiApprove.Default.(bool)
+	// gatewayDescTrustForwarded is the schema descriptor for trust_forwarded field.
+	gatewayDescTrustForwarded := gatewayFields[8].Descriptor()
+	// gateway.DefaultTrustForwarded holds the default value on creation for the trust_forwarded field.
+	gateway.DefaultTrustForwarded = gatewayDescTrustForwarded.Default.(bool)
 	// gatewayDescID is the schema descriptor for id field.
 	gatewayDescID := gatewayFields[0].Descriptor()
 	// gateway.DefaultID holds the default value on creation for the id field.

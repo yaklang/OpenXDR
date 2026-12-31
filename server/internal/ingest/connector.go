@@ -84,6 +84,11 @@ func connectorHit(ctx context.Context, tx *sql.Tx, in Envelope) (Envelope, *inte
 			if named {
 				meta["asset_by"] = "hostname" // 同一端点上的 IP 没有核实过，不能当成这台资产的地址
 			}
+			if role == "source" {
+				if err := visitor(ctx, tx, &e, event, meta); err != nil {
+					return e, nil, err
+				}
+			}
 		}
 	}
 	e.Raw, err = json.Marshal(raw)
@@ -103,8 +108,29 @@ func connectorHit(ctx context.Context, tx *sql.Tx, in Envelope) (Envelope, *inte
 	if len(event.Sites) > 0 {
 		pair += "@" + strings.Join(event.Sites, ",")
 	}
+	// 核对过的访客另算一条：并进核对之前的告警里，就看不出后来的是谁了
+	if visitor, _ := meta["visitor_ip"].(string); visitor != "" {
+		pair += "~" + visitor
+	}
 	e.FingerprintSuffix = "|" + pair + "|" + event.ContainerUID
 	return e, &intel.Hit{RuleID: connector.RuleID(o.IntegrationID, f.AnalyticUID), Severity: int16(f.Severity), Detail: f.Title}, nil
+}
+
+// visitor 网关封锁点自己转发的请求，记下它写的访客地址。只认管理员确认过会覆盖转发头的网关，且告警来自它选定的探针；
+// 别处写的转发头谁都能伪造，照旧只作线索
+func visitor(ctx context.Context, tx *sql.Tx, e *Envelope, event connector.Event, meta map[string]any) error {
+	if event.Proxied == "" || e.AssetID == nil {
+		return nil
+	}
+	var trusted bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM gateways WHERE asset_id = $1 AND group_id = $2 AND enabled AND trust_forwarded
+ AND alert_integration_ids @> to_jsonb($3::text))`, *e.AssetID, e.Connector.GroupID, e.Connector.IntegrationID.String()).Scan(&trusted); err != nil {
+		return err
+	}
+	if trusted {
+		meta["visitor_ip"] = event.Proxied
+	}
+	return nil
 }
 
 // 同一候选有多台资产时继续下一候选；锁住匹配行直至提交，避免归属期间资产转组。

@@ -28,6 +28,8 @@ const (
 	FieldEnabled = "enabled"
 	// FieldAiApprove holds the string denoting the ai_approve field in the database.
 	FieldAiApprove = "ai_approve"
+	// FieldTrustForwarded holds the string denoting the trust_forwarded field in the database.
+	FieldTrustForwarded = "trust_forwarded"
 	// Table holds the table name of the gateway in the database.
 	Table = "gateways"
 )
@@ -42,6 +44,7 @@ var Columns = []string{
 	FieldAlertIntegrationIds,
 	FieldEnabled,
 	FieldAiApprove,
+	FieldTrustForwarded,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -65,6 +68,8 @@ var (
 	DefaultEnabled bool
 	// DefaultAiApprove holds the default value on creation for the "ai_approve" field.
 	DefaultAiApprove bool
+	// DefaultTrustForwarded holds the default value on creation for the "trust_forwarded" field.
+	DefaultTrustForwarded bool
 	// DefaultID holds the default value on creation for the "id" field.
 	DefaultID func() uuid.UUID
 )
@@ -105,4 +110,9 @@ func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
 // ByAiApprove orders the results by the ai_approve field.
 func ByAiApprove(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAiApprove, opts...).ToFunc()
+}
+
+// ByTrustForwarded orders the results by the trust_forwarded field.
+func ByTrustForwarded(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTrustForwarded, opts...).ToFunc()
 }

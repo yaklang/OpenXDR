@@ -1185,6 +1185,7 @@ var (
 		{Name: "alert_integration_ids", Type: field.TypeJSON},
 		{Name: "enabled", Type: field.TypeBool, Default: false},
 		{Name: "ai_approve", Type: field.TypeBool, Default: false},
+		{Name: "trust_forwarded", Type: field.TypeBool, Default: false},
 	}
 	// GatewaysTable holds the schema information for the "gateways" table.
 	GatewaysTable = &schema.Table{

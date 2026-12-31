@@ -431,3 +431,52 @@ func TestConnectorIntelLimit(t *testing.T) {
 		t.Fatalf("第一方应保留全部情报，总计 %d", n)
 	}
 }
+
+// 只有打开了信任的网关、它选定的探针、网关自己发起的 TCP 请求，才认转发头里的访客地址；报文里自带的不算
+func TestConnectorGatewayVisitor(t *testing.T) {
+	p, client, db := testProcessor(t)
+	defer client.Close()
+	defer db.Close()
+	ctx := context.Background()
+	o := connectorOrigin()
+	host := client.Asset.Create().SetHostname("gw").SetGroupID(o.GroupID).SetIPAddrs([]string{"192.0.2.1"}).SetFirstSeen(o.Received.Add(-time.Hour)).SetLastSeen(o.Received).SaveX(ctx)
+	g := client.Gateway.Create().SetGroupID(o.GroupID).SetAssetID(host.ID).SetLabel("入口").SetAlertIntegrationIds([]uuid.UUID{o.IntegrationID}).SetEnabled(true).SetTrustForwarded(true).SaveX(ctx)
+	n := 0
+	check := func(name, src, protocol string, direction int, forwarded, want string) {
+		t.Helper()
+		n++
+		fields := findingFields + fmt.Sprintf(`,"evidences":[{"src_endpoint":{"ip":"%s","port":40000},"dst_endpoint":{"ip":"192.0.2.2","port":80},"connection_info":{"protocol_name":"%s","direction_id":%d},"http_request":{"x_forwarded_for":%s}}]`, src, protocol, direction, forwarded)
+		e := connectorRowFrom(t, o, strings.Replace(connectorBody(2004, o.Received, fields), `"uid":"row"`, fmt.Sprintf(`"visitor_ip":"198.51.100.1","uid":"%d"`, n), 1))
+		if err := p.Process(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := db.QueryRow(`SELECT coalesce(raw #>> '{metadata,visitor_ip}','') FROM events WHERE id=$1`, e.ID).Scan(&got); err != nil || got != want {
+			t.Errorf("%s：记的访客是 %q，应为 %q %v", name, got, want, err)
+		}
+	}
+	const one = `["203.0.113.1"]`
+	check("网关转发", "192.0.2.1", "tcp", 3, one, "203.0.113.1")
+	check("写了不止一个", "192.0.2.1", "tcp", 3, `["198.51.100.7","203.0.113.1"]`, "")
+	check("没说明谁发起的", "192.0.2.1", "tcp", 0, one, "")
+	check("UDP", "192.0.2.1", "udp", 3, one, "")
+	check("别的主机转发", "192.0.2.9", "tcp", 3, one, "")
+	g = g.Update().SetTrustForwarded(false).SaveX(ctx)
+	check("没打开信任", "192.0.2.1", "tcp", 3, one, "")
+	g = g.Update().SetTrustForwarded(true).SetAlertIntegrationIds([]uuid.UUID{uuid.New()}).SaveX(ctx)
+	check("不是选定的探针", "192.0.2.1", "tcp", 3, one, "")
+	g.Update().SetEnabled(false).SetAlertIntegrationIds([]uuid.UUID{o.IntegrationID}).ExecX(ctx)
+	check("封锁点停用", "192.0.2.1", "tcp", 3, one, "")
+
+	// 打开之前的同一种告警还在合并窗口里：打开之后的另算一条，不然看不出访客是谁
+	client.Gateway.UpdateOneID(g.ID).SetEnabled(true).SetTrustForwarded(false).ExecX(ctx)
+	const late = `["203.0.113.77"]`
+	before := client.Alert.Query().CountX(ctx)
+	check("打开之前", "192.0.2.1", "tcp", 3, late, "")
+	client.Gateway.UpdateOneID(g.ID).SetTrustForwarded(true).ExecX(ctx)
+	check("打开之后", "192.0.2.1", "tcp", 3, late, "203.0.113.77")
+	check("再来一次", "192.0.2.1", "tcp", 3, late, "203.0.113.77")
+	if n := client.Alert.Query().CountX(ctx) - before; n != 2 {
+		t.Errorf("应是两条告警，得到 %d", n)
+	}
+}

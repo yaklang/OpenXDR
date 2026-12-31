@@ -411,6 +411,11 @@ func (e *Engine) Approve(ctx context.Context, c *ent.Containment, actor string) 
 
 // ApproveFrom 同 Approve，remote 是批准人当前请求的来源地址（飞书卡片上批准的没有）：不能把自己封在外面
 func (e *Engine) ApproveFrom(ctx context.Context, c *ent.Containment, actor, remote string) (*ent.Containment, error) {
+	return e.approve(ctx, c, actor, remote, nil)
+}
+
+// approve judged 是 AI 判断网关封锁时看到的封锁点配置，见 reserveGateway
+func (e *Engine) approve(ctx context.Context, c *ent.Containment, actor, remote string, judged *ent.Gateway) (*ent.Containment, error) {
 	if c.State != entcontainment.StateProposed || c.ExpiresAt == nil || !c.ExpiresAt.After(e.now()) {
 		return nil, ErrNotProposed
 	}
@@ -418,7 +423,7 @@ func (e *Engine) ApproveFrom(ctx context.Context, c *ent.Containment, actor, rem
 		return e.approveBlock(ctx, c, actor, remote)
 	}
 	if timedBlock(c) {
-		return e.approveGateway(ctx, c, actor, remote)
+		return e.approveGateway(ctx, c, actor, remote, judged)
 	}
 	host, err := e.DB.Asset.Get(ctx, c.AssetID)
 	if err != nil {

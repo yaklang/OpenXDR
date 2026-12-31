@@ -182,13 +182,13 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 | 条件 | 行为 |
 |---|---|
 | `malicious` 且置信度 ≥ `AUTO_RESPONSE_MIN_CONFIDENCE`（默认 90），`AUTO_RESPONSE_ENABLED` 非 false，且没有连接器证据 | 自动执行，受范围、`AUTO_RESPONSE_EXEMPT`、熔断约束（`server/main.go:1038`、`server/internal/containment/verdict.go:115-116`） |
-| `suspicious` 或 `malicious` 但不满足上一行，置信度 ≥ `RESPONSE_PROPOSE_MIN_CONFIDENCE`（默认 70） | 提出处置 `proposed`，有效期 `RESPONSE_PROPOSAL_TTL_HOURS`（默认 4h），超时 `declined`（`server/internal/containment/verdict.go:390`）；组管理员批准或驳回，由 `Tick` 末尾 `notifyPendingProposals` 按状态扫描仅推送活跃事件（`open`/`triaged`）中当前为 `malicious` 的未通知提议（发前重读、每轮至多 3 个事件，`server/internal/containment/verdict.go:539`），已通知 ID 存 `settings` 键 `containment.proposal_notified` 并自动剪枝 |
+| `suspicious` 或 `malicious` 但不满足上一行，置信度 ≥ `RESPONSE_PROPOSE_MIN_CONFIDENCE`（默认 70） | 提出处置 `proposed`，有效期 `RESPONSE_PROPOSAL_TTL_HOURS`（默认 4h），超时 `declined`（`server/internal/containment/verdict.go:390`）；组管理员批准或驳回，由 `Tick` 末尾 `notifyPendingProposals` 按状态扫描仅推送活跃事件（`open`/`triaged`）中当前为 `malicious` 的未通知提议（发前重读、每轮至多 3 个事件，`server/internal/containment/verdict.go:544`），已通知 ID 存 `settings` 键 `containment.proposal_notified` 并自动剪枝 |
 | 低于门槛 | 不动 |
 
-- **连接器或 AV 集成证据只提出、不自动执行**：结论带 `external_evidence`（模型看过连接器或 AV 集成内容，见 [研判引擎](../03-detection/triage.md)），或事件里有任何一条带 `integration_id` 的告警（连接器与 AV 扫描集成），都按提出处理，由组管理员批准（在 WAF 上封锁它自己报来的来源可以交给 AI 审批，见 [4.9](#49-外部执行器在-waf-上封锁地址)）；处置理由写明是因为连接器或 AV 集成的未核实内容，处置记录与通知（按 `review.External()`）都看得到（`server/internal/containment/verdict.go:115-116`、`server/internal/containment/verdict.go:178`、`server/internal/containment/verdict.go:642`）。后一条挡住研判之后才并进来的告警和没有标记的旧结论。
+- **连接器或 AV 集成证据只提出、不自动执行**：结论带 `external_evidence`（模型看过连接器或 AV 集成内容，见 [研判引擎](../03-detection/triage.md)），或事件里有任何一条带 `integration_id` 的告警（连接器与 AV 扫描集成），都按提出处理，由组管理员批准（在 WAF 上封锁它自己报来的来源可以交给 AI 审批，见 [4.9](#49-外部执行器在-waf-上封锁地址)）；处置理由写明是因为连接器或 AV 集成的未核实内容，处置记录与通知（按 `review.External()`）都看得到（`server/internal/containment/verdict.go:115-116`、`server/internal/containment/verdict.go:178`、`server/internal/containment/verdict.go:647`）。后一条挡住研判之后才并进来的告警和没有标记的旧结论。
 - 处置对象只从告警触发事件取（`evidenceActions`，`server/internal/containment/verdict.go:267`）：docker 容器（非核心）→ 隔离容器；否则进程事件（PID > 1 且未退出）→ 结束进程；公网目的/来源地址 → 封锁。内网地址不封（交快路径）。连接器事件里的进程与容器没有经平台核实，不作处置对象，只取公网对端，方向按 `metadata.asset_role` 判断（`server/internal/containment/verdict.go:284-312`）；AV 集成判恶意的文件（`source=av`、`av.verdict=malicious`、`file.path` 非空）提 `quarantine_file`（核心资产跳过，`server/internal/containment/verdict.go:271-280`）。每事件最多 10 个动作（`server/internal/containment/verdict.go:53`），依据告警级别 ≥ 3（`server/internal/containment/verdict.go:59`）。
 - 认不出更小对象时才隔离主机：仅实验等级自动执行；生产只提出、核心不动（`server/internal/containment/verdict.go:234`、`server/internal/containment/verdict.go:255`）。
-- `Approve`（`server/internal/containment/verdict.go:408`）按快路径同一流程下发（目标校验、熔断、租约从批准时算起）；批准公网封锁时连同边界网关一并封锁（`server/internal/containment/verdict.go:487`）。组管理员审批也可经飞书卡片（`server/internal/feishuapproval/store.go:39`）。
+- `Approve`（`server/internal/containment/verdict.go:408`）按快路径同一流程下发（目标校验、熔断、租约从批准时算起）；批准公网封锁时连同边界网关一并封锁（`server/internal/containment/verdict.go:492`）。组管理员审批也可经飞书卡片（`server/internal/feishuapproval/store.go:39`）。
 
 ### 4.4 角色与处置等级
 
@@ -220,9 +220,9 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 ### 4.7 边界网关、SSO 停用与待审批
 
-- **边界网关**：`CONTAINMENT_EDGE_HOSTS`（逗号/空格分隔主机名，`server/main.go:1051`）。公网地址的 `block_network` 在这些在线、未退役、有 agent 的主机上以 `role=edge` 再封一份，同一租约；内网地址不上边界，原动作 `skip` 时边界也跳过（`server/internal/containment/edge.go:14`、`server/internal/containment/edge.go:37`）。批准的待审批公网封锁批准时一并上边界（`server/internal/containment/verdict.go:487`）。
+- **边界网关**：`CONTAINMENT_EDGE_HOSTS`（逗号/空格分隔主机名，`server/main.go:1051`）。公网地址的 `block_network` 在这些在线、未退役、有 agent 的主机上以 `role=edge` 再封一份，同一租约；内网地址不上边界，原动作 `skip` 时边界也跳过（`server/internal/containment/edge.go:14`、`server/internal/containment/edge.go:37`）。批准的待审批公网封锁批准时一并上边界（`server/internal/containment/verdict.go:492`）。
 - **SSO 停用**：`AUTHENTIK_URL`（须 `https://`）与 `AUTHENTIK_RESPONSE_TOKEN` 同时配才启用（`server/main.go:1203`）。`disableSSO`（`server/internal/containment/sso.go:24`）先熔断检查并落 `pending` 再调 Authentik，成功 `executed`、失败 `failed`；`LiftSSO` 调 `Enable` 恢复。`AUTHENTIK_PROTECTED`、超级管理员、非 `internal/external` 服务账号永远不停用（`server/internal/authentik/account.go:50`）；停用后尝试作废已登录会话（`server/internal/authentik/account.go:93`）。停在 `pending` 超 5 分钟（`ssoPendingStale`，`server/internal/containment/sso.go:81`）按已停用转 `executed`，可人工恢复。SSO 登录事件由 `authentik.Poller` 每 30 秒拉取挂到 `AUTHENTIK_ASSET` 资产（`server/main.go:1223`、`server/internal/authentik/events.go:228`）。
-- **待审批**：`proposed` 卡片/通知，`POST /api/containments/{id}/approve|decline` 或飞书卡片；同一键已有生效处置时批准记 `declined`，熔断时记 `held`（`server/internal/containment/verdict.go:442`）。
+- **待审批**：`proposed` 卡片/通知，`POST /api/containments/{id}/approve|decline` 或飞书卡片；同一键已有生效处置时批准记 `declined`，熔断时记 `held`（`server/internal/containment/verdict.go:447`）。
 
 ### 4.8 状态、页面与审计
 
@@ -258,7 +258,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 - **送审什么**：告警集成最近 4 小时报来、级别 ≥ 3 的告警里的公网连接来源，先按地址归并，一个地址刷再多告警也挤不掉别的；每轮审完隔 15 秒再看。事件要已研判为恶意**或可疑**，仍未结案，没有人工锁定；不看事件置信度，也不等事件重新研判，因为并进同一起事件的后来访客往往不会再触发研判。转发头里的地址不送审。只认 WAF 自己给出规则的告警（`ext:`）：平台规则命中的告警不按来源分开计数，后来的攻击会算到先来的访客头上。别的连接器或 AV 集成报来的，内容可以伪造，只在研判为恶意时提出，照旧等人批准；平台自己采集到的入站来源，研判为恶意时也交 AI（没选告警集成时只有这一类）。
 - **AI 看什么**：这个地址 24 小时内在这台 WAF 上触发的规则、次数、网站与样本（严重的在前，之后刷再多低危也挤不掉；样本取最新、最早与最长的，最多 5 条），平台自己采集到的同一来源（别的集成报的不给），登记的归属，所属网络与反向解析（后台还没查到时直接查本地离线库），七天内从它登录本组主机或单点登录成功、失败的次数，七天内的封锁记录，以及事件结论。每次都是没有工具的独立会话，告警文本按不可信输入处理；拿不准就驳回。
-- **不停换地址的扫描**：WAF 按访客封禁时，会在告警的 `metadata.correlation_uid` 里写明是哪一次封禁，换了地址编号不变。同一编号 24 小时内在 5 个以上地址出现，说明对方在用代理池，WAF 当时已经按访客拦住，这些地址只是用一次就换的出口，直接驳回并写明原因，不问模型。只要这个地址还有别的告警（没带编号的、探针看到的、平台自己采集的），或告警合并过、看不全它做了什么，就照常送审。
+- **不停换地址的扫描**：WAF 按访客封禁时，会在告警的 `metadata.correlation_uid` 里写明是哪一次封禁，换了地址编号不变。同一编号 24 小时内在 5 个以上地址出现，说明对方在用代理池，WAF 当时已经按访客拦住，这些地址只是用一次就换的出口，直接驳回并写明原因，不问模型。只要这个地址还有别的告警（没带编号的、探针看到的、平台自己采集的；网关转发去 WAF 报过的网站的不算，那是同一批请求），或告警合并过、看不全它做了什么，就照常送审。
 - **批准后**：走与人批准相同的保护、限额、签名、领取与到期。另外护住 7 天内**任何**平台用户成功登录用过的地址。首次封 4 小时，七天内到期过又来的封 24 小时。批准前、WAF 来取时各再查一次事件与开关，中途结案、改判、被人接管或关掉开关都不下发。
 - **不再封的**：人提前解除或驳回过的、事件按误报结案自动解除的地址，七天内 AI 不再封。AI 驳回、WAF 执行失败、限额挡下或超时作废的，从有结果的时刻起隔一小时，且那之后有过新告警才重新送审；正常到期的，有新告警就重新送审。
 - **用量**：每轮最多审 5 次，每小时最多 60 次，出错的也算；一次里换备用模型重试不另算。每个执行器最多积压 30 条，满了以后 WAF 报来的等腾出位置再提，4 小时内还排不上的不再送审，平台自己采集到的改由人批准。执行器离线或封锁限额已满时先不问。
@@ -297,6 +297,17 @@ WAF 只护得住它后面的网站。别的网站和服务被打时，AI 可以�
 **agent 要能自己到期**：平台或网络断开时发不出解封指令，所以只对能在本地到期的 agent 下发。agent 在健康快照里报 `netblock` 为 `nft-lease` 且 `active` 才算，否则显示「agent 版本过旧」，不能批准。agent 重新连上时先清掉旧快照里的这一项，等它自己再报，免得换回旧版本后还当它支持。
 
 **哪些证据能送审**：只认探针报来、来源确实是对方主动连进来的 TCP 告警，三条都要满足：被打的是本组资产（`metadata.asset_role=destination`）、协议是 TCP、连接器写明方向为入站（`evidences[].connection_info.direction_id=1`）。没写方向的不送审：探针告警里的「来源」有时其实是服务器的应答。UDP 的来源地址可以伪造，也不送审。级别、时间窗、事件状态的要求与 WAF 相同。
+
+**经网关转发的攻击**：网关解开 HTTPS 再转发时，探针能看到内容的那段连接来源是网关自己，访客地址只在 `X-Forwarded-For` 里。封锁点上打开「识别经网关转发的攻击」（`trust_forwarded`，默认否）后，这类告警按转发头里的访客地址送审，两步都过才算：
+
+1. 收告警时核对（`server/internal/ingest/connector.go` 的 `visitor`）：告警来自这个封锁点选定的探针，来源就是网关主机，协议是 TCP，方向写明为内部（`direction_id=3`，来源是发起方），转发头里只有一个地址。都符合才把它记进 `metadata.visitor_ip`，送审、处置查询与地址页都按它算；别处写的转发头照旧只作线索。
+2. 封之前回查流量（`gateway.go` 的 `visited`）：告警前 30 分钟到后 5 分钟之间，这个地址确实和网关有一条双方都发过包的 TCP 连接。还没看到每分钟再查一次，告警过去 15 分钟仍没有就驳回；会话太多没列全时，再只查它和网关之间的，还列不全就往前翻，一次最多查 12 回，仍说不清的驳回并写明原因。流量源没答上来的隔 5 分钟再查，恢复了接着审，一直不通则到期作废。没开流量回查或没有流量源的直接驳回。它自己另有直接连进来的中危以上告警时不用再查。这一步只在 AI 审批时做：退回给人批准的，理由里会写明地址取自转发头，批准前先在流量里核对。
+
+哪台网关转发的，就只在哪台上据此封锁。关掉这个开关或换了证据来源后，之前的转发告警不再算数：等着审批的驳回，正在问 AI 的那次不管结论如何都作废，按新配置重审。
+
+多节点滚动升级时，等所有节点都升级完再打开；要退回旧版本，先把它关掉，并等网关上待 AI 审批的封锁都有了结果。旧版本不会做上面的核对，留下的会照旧送审。
+
+只有网关的反向代理会用真实连接地址**覆盖**访客自带的 `X-Forwarded-For` 时才能打开（Caddy 默认如此，nginx 要写 `proxy_set_header X-Forwarded-For $remote_addr`，不能用会保留原值的 `$proxy_add_x_forwarded_for`）。网关前面还有 CDN 或别的代理时不要打开：那时连着网关的是它们，封掉会挡住所有访客。只用 HTTP/3 访问的来源查不到 TCP 连接，不会封。
 
 **在哪里封**：一个地址 24 小时内被 WAF 报过，就归 WAF 封；只有探针看到它还在打 WAF 没报过的网站时，才另在网关上送审。AI 看到的材料里，WAF 与探针的证据分开列。
 
@@ -379,7 +390,7 @@ WAF 只护得住它后面的网站。别的网站和服务被打时，AI 可以�
 | 端点 | 权限 | 说明 | 源码 |
 |---|---|---|---|
 | `GET /api/containments` | viewer（按组可见） | 决策记录分页，可按 `state`（逗号分隔）、`assetId` 筛选；附指令状态、可解除标志、`sourceHostname`（跨组不给） | `server/internal/api/containments.go:179` |
-| `GET /api/containments/addresses/{ip}` | viewer（按组可见） | 最近 100 条处置、近 7 天最多 100 条相关告警、归属、近 7 天登录次数。其他组只计处置条数，可见记录的理由与处置列表一致 | `server/internal/api/containment_address.go:58` |
+| `GET /api/containments/addresses/{ip}` | viewer（按组可见） | 最近 100 条处置、近 7 天最多 100 条相关告警、归属、近 7 天登录次数。其他组只计处置条数，可见记录的理由与处置列表一致 | `server/internal/api/containment_address.go:59` |
 | `GET /api/containments/status` | 已登录 | 开关、范围、TTL、熔断计数与 `tripped`；未开响应时 `unavailable=true` | `server/internal/api/containments.go:295` |
 | `PUT /api/containments/config` | 平台 admin（`auth.minRole`，`server/internal/auth/auth.go:62`） | 改开关与范围，写审计；环境变量锁定返回 409；`RESPONSE_ENABLED` 未开不能开启 | `server/internal/api/containments.go:307` |
 | `POST /api/containments/{id}/lift` | 组 analyst | 人工解除/恢复，可带 `reason`；SSO 走 `LiftSSO`；不可撤回返回 409，下发失败 502 | `server/internal/api/containments.go:334` |
@@ -388,7 +399,7 @@ WAF 只护得住它后面的网站。别的网站和服务被打时，AI 可以�
 | `GET /api/containments/block-options?incidentId=` | 组 admin | 本事件里可在 WAF 上封锁的地址与执行器 | `server/internal/api/executors.go:170` |
 | `POST /api/containments/block` | 组 admin | 手动提出封锁，仍需批准；不能封的地址返回 409 | `server/internal/api/executors.go:222` |
 | `GET /api/executors`、`PUT` / `DELETE /api/executors/{集成 ID}` | 平台 admin | 执行器配置、在线状态与平台公钥 | `server/internal/api/executors.go:43` |
-| `GET` / `POST /api/gateways`、`PUT` / `DELETE /api/gateways/{id}` | 平台 admin | 网关封锁点配置与状态 | `server/internal/api/gateways.go:35` |
+| `GET` / `POST /api/gateways`、`PUT` / `DELETE /api/gateways/{id}` | 平台 admin | 网关封锁点配置与状态 | `server/internal/api/gateways.go:36` |
 | `POST /api/commands` | 资产所在组 analyst | 下发非 exec/exec 指令；目标校验；`isolate_host` 自动带 `selfEndpoints`；写 `command_issued` 审计；202 返回 | `server/internal/api/commands.go:102` |
 | `GET /api/commands`、`GET /api/commands/{id}` | viewer（按组） | 指令列表（支持 `summary`/`full`、分页、按 incident/asset 过滤）与详情，含 `detections` 汇总 | `server/internal/api/commands.go:205`、`server/internal/api/commands.go:225` |
 | `POST /api/assets/{id}/uninstall` | 组 admin，必填原因 | 有生效处置（pending/active）返回 409；下发 `uninstall_agent` | `server/internal/api/assetuninstall.go:20` |
@@ -414,7 +425,7 @@ WAF 只护得住它后面的网站。别的网站和服务被打时，AI 可以�
 - **核心资产自保**：核心等级不隔离主机/容器、不隔离文件、不锁账号、反弹 shell 只告警；平台节点按监听清单或容器名自动认定；监听清单由 agent 上报，失陷主机可伪造成核心，但核心只让自己免于隔离，受害方照样封锁它（`server/internal/containment/tier.go:25`）。
 - **容器隔离局限**：仅 Linux；`network_mode: host` 容器拒绝；容器重启换网络命名空间后隔离失效——当前代码只在到期复核事实里给 `containerActiveLastHour`（`server/internal/containment/review.go:179`），**没有自动重新隔离**（旧设计稿中"租约期内自动重新隔离"在代码中未见实现，agent 注释也写明复查由 server 负责，`agent/src/respond/container.rs:5`）。
 - **来源容器回放语料局限**：`validation/campaign/2026-11-02-prowl-pivot.json` 回放验收仍以隔离整机为主（`server/internal/correlate/campaign_replay_integration_test.go:70`）。
-- **事后报告通知未接**：自主响应通知目前仅用于恶意事件的待审批处置（`server/internal/containment/verdict.go:539`）与夜间维护停手（`server/internal/maintenance/maintenance.go:415`），执行结果仍以页面与审计为准。
+- **事后报告通知未接**：自主响应通知目前仅用于恶意事件的待审批处置（`server/internal/containment/verdict.go:544`）与夜间维护停手（`server/internal/maintenance/maintenance.go:415`），执行结果仍以页面与审计为准。
 - **主机隔离依赖外部工具**：Linux 需 `nft`；agent 通过完整 `nft list tables` 确认表状态，提交超时且清理未确认时保守按已生效保留自动解封租约（`agent/src/respond/isolate_linux.rs:86`）。
 - **执行拦截可选**：Linux 需 `execblock` 特性与 BPF LSM/IMA，Windows 用 WDAC 并拒绝拦截有效签名文件（`agent/src/respond/execblock.rs:9`）。
 - **卸载前置**：平台侧存在 pending/active 处置即拒绝（`server/internal/api/assetuninstall.go:42`）；agent 本机再查主机隔离、网络封锁、执行拦截、隔离文件（`agent/src/respond/uninstall.rs:18`）。

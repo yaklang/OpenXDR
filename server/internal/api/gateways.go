@@ -26,6 +26,7 @@ type gatewayRow struct {
 	AlertIntegrationIDs []uuid.UUID `json:"alertIntegrationIds"`
 	Enabled             bool        `json:"enabled"`
 	AIApprove           bool        `json:"aiApprove"`
+	TrustForwarded      bool        `json:"trustForwarded"`
 	Online              bool        `json:"online"`
 	// Unavailable 现在不能封的原因码：off / disabled / offline / removed / no_lease，能封为空
 	Unavailable string `json:"unavailable,omitempty"`
@@ -36,7 +37,7 @@ func Gateways(db *ent.Client, engine *containment.Engine) http.Handler {
 	mux := http.NewServeMux()
 	row := func(r *http.Request, g *ent.Gateway) (gatewayRow, error) {
 		out := gatewayRow{ID: g.ID, GroupID: g.GroupID, AssetID: g.AssetID, Label: g.Label, AlertIntegrationIDs: g.AlertIntegrationIds,
-			Enabled: g.Enabled, AIApprove: g.AiApprove}
+			Enabled: g.Enabled, AIApprove: g.AiApprove, TrustForwarded: g.TrustForwarded}
 		a, err := db.Asset.Query().Where(entasset.IDEQ(g.AssetID)).Only(r.Context())
 		if err != nil && !ent.IsNotFound(err) {
 			return out, err

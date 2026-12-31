@@ -2668,6 +2668,8 @@ export interface GatewayInput {
   alertIntegrationIds: string[]
   enabled: boolean
   aiApprove: boolean
+  // 网关会用真实连接地址覆盖访客自带的转发头，它转发的请求按它写的访客地址算
+  trustForwarded: boolean
 }
 export interface GatewayRow extends GatewayInput {
   id: string

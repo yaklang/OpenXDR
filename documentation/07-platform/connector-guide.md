@@ -124,8 +124,13 @@ Put process, container, file and user inside `evidences[]`. At the top level the
 If `src_endpoint` is a reverse proxy, put the client it names in `evidences[].http_request.x_forwarded_for`, an array
 of 1 to 16 IP addresses. An empty array or anything that is not an address rejects the line. Alerts from different
 clients are kept apart, and triage and the console show the address as a claim that has not been verified. It is never
-used to find the asset, to correlate, to match threat intelligence or to respond. Send it only when the proxy sets the
+used to find the asset, to correlate or to match threat intelligence. Send it only when the proxy sets the
 header itself: a header that clients can write lets an attacker name anyone.
+
+There is one case where the platform may block that address. If an administrator has marked the proxy as a gateway whose
+forwarded addresses can be trusted, the platform accepts a TCP alert with a single address, sent from the gateway, with
+`direction_id` 3 (lateral). It then checks in traffic records that the client was connected to the gateway. Use 3 only
+when you know that the proxy opened the connection and the server answered.
 
 If the product protects several websites, put the one the request was for in `evidences[].http_request.url.hostname`,
 without a port and at most 256 bytes. Alerts for different sites are kept apart, and triage and the console show the

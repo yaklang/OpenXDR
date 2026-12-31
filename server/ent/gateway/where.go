@@ -80,6 +80,11 @@ func AiApprove(v bool) predicate.Gateway {
 	return predicate.Gateway(sql.FieldEQ(FieldAiApprove, v))
 }
 
+// TrustForwarded applies equality check predicate on the "trust_forwarded" field. It's identical to TrustForwardedEQ.
+func TrustForwarded(v bool) predicate.Gateway {
+	return predicate.Gateway(sql.FieldEQ(FieldTrustForwarded, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Gateway {
 	return predicate.Gateway(sql.FieldEQ(FieldCreatedAt, v))
@@ -283,6 +288,16 @@ func AiApproveEQ(v bool) predicate.Gateway {
 // AiApproveNEQ applies the NEQ predicate on the "ai_approve" field.
 func AiApproveNEQ(v bool) predicate.Gateway {
 	return predicate.Gateway(sql.FieldNEQ(FieldAiApprove, v))
+}
+
+// TrustForwardedEQ applies the EQ predicate on the "trust_forwarded" field.
+func TrustForwardedEQ(v bool) predicate.Gateway {
+	return predicate.Gateway(sql.FieldEQ(FieldTrustForwarded, v))
+}
+
+// TrustForwardedNEQ applies the NEQ predicate on the "trust_forwarded" field.
+func TrustForwardedNEQ(v bool) predicate.Gateway {
+	return predicate.Gateway(sql.FieldNEQ(FieldTrustForwarded, v))
 }
 
 // And groups predicates with the AND operator between them.

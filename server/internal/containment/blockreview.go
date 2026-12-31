@@ -4,7 +4,7 @@ package containment
 // 批准即下发，不等人。两边看到的合成一份材料，判断一次。
 //
 //   - 单独一个循环：问模型要几秒到几十秒，不能拖住自主响应的主循环
-//   - WAF 只看它自己报的（以及第一方入站）告警里的连接来源，网关只看全流量探针标明外面主动连进来的；转发头里的地址、别的集成报的地址到不了这里
+//   - WAF 只看它自己报的（以及第一方入站）告警里的连接来源，网关只看全流量探针标明外面主动连进来的，以及可信网关转发的；其他转发头里的地址、别的集成报的地址到不了这里
 //   - 事件要先研判过，且结论是恶意或可疑、没有人工接管；证据按地址重新整理，不照搬事件结论
 //   - 批准走 approveBlock 同一条路：保护、限额、签名、时长、到期一样不少，另外护住所有人最近登录平台用过的地址
 //   - 模型出错就等着重试，到期作废，不当批准也不当驳回；开关一关，没审完的退回给人
@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
@@ -64,6 +65,7 @@ const (
 	maxFactRules     = 20
 	maxFactSamples   = 5
 	maxFactSampleLen = 200
+	maxFactSites     = 10
 	maxFactForwarded = 20
 
 	// 同一个访客一天内从这么多地址被 WAF 拦下，就算在不停换出口
@@ -83,7 +85,7 @@ trafficAlerts24h 只有特征规则的名字，看不到请求原文，名字吓
 - owner 写明是自己人、客户、合作方或授权测试。写着「不认识」「未授权」的不算自己人；
 - successfulLogins7d 大于 0、failedLogins7d 很少，又没有明确的攻击载荷：多半是自己人。失败很多说明是撞库，带攻击载荷说明账号可能被盗用，都不能因为登录成功过就驳回；
 - 只有零星的、正常访客、搜索引擎或监控探测也会触发的命中；
-- 它是 CDN、代理、搜索引擎或多人共用的出口，且大部分是正常访问。以 network 为准；forwarded、forwardedAddresses 只表示请求自带转发头，攻击者能随意编出很多个，单凭它们不能驳回；
+- 它是 CDN、代理、搜索引擎或多人共用的出口，且大部分是正常访问。以 network 为准；viaGateway 是网关解开 HTTPS 后转发的请求，来源已由平台核对，与直接连进来的一样算它做的；forwarded、forwardedAddresses 只表示请求自带转发头，攻击者能随意编出很多个，单凭它们不能驳回；
 - 事实不足以判断；partial 为真表示告警太多只统计了一部分，不算不足；没有 network 只是还没查到归属，也不算不足，按行为本身判断。之后再有新告警会重新送审，拿不准就驳回。
 incident 可能讲的是同一起事件里别的地址，不能算到这个地址头上，它做了什么只看 wafAlerts24h、trafficAlerts24h 与 otherAlerts24h。
 successfulLogins7d、failedLogins7d 只统计本组主机和单点登录，不含网站自己的登录：为 0 说明不了网站有没有被撞库。
@@ -152,9 +154,11 @@ type blockAlert struct {
 	First    time.Time `json:"first"`
 	Last     time.Time `json:"last"`
 	// Forwarded 有多少次命中的请求自带转发头，ForwardedAddresses 是其中不同地址的个数（数到 20 为止）
-	Forwarded          int      `json:"forwarded,omitempty"`
-	ForwardedAddresses int      `json:"forwardedAddresses,omitempty"`
-	Samples            []string `json:"samples,omitempty"`
+	Forwarded          int `json:"forwarded,omitempty"`
+	ForwardedAddresses int `json:"forwardedAddresses,omitempty"`
+	// ViaGateway 其中有多少次是网关转发的，来源取自网关写的访客地址
+	ViaGateway int      `json:"viaGateway,omitempty"`
+	Samples    []string `json:"samples,omitempty"`
 
 	claims map[string]bool
 }
@@ -193,6 +197,14 @@ func wafPoint(x *ent.Executor) blockPoint {
 
 func gatewayPoint(g *ent.Gateway) blockPoint {
 	return blockPoint{gateway: g, label: g.Label, group: g.GroupID, asset: g.AssetID, kind: kindBlockNetwork, sources: g.AlertIntegrationIds}
+}
+
+// trusted 能据它转发的告警在这个封锁点上封锁的网关：只有它自己，别的网关转发的在这里封也挡不住
+func (p blockPoint) trusted() []*ent.Gateway {
+	if p.gateway != nil && p.gateway.TrustForwarded {
+		return []*ent.Gateway{p.gateway}
+	}
+	return nil
 }
 
 // here 在这个封锁点上的封锁
@@ -388,6 +400,9 @@ func (e *Engine) sweepBlocks(ctx context.Context, p blockPoint) error {
 			continue
 		}
 		why := fmt.Sprintf("事件「%s」研判为%s（置信度 %d），在 %s 封锁来源 %s", title(al.Edges.Incident), map[string]string{"malicious": "恶意", "suspicious": "可疑"}[v.Verdict], v.Confidence, p.label, address)
+		if s.claimed { // AI 审批会自己查，退回给人时得让人知道
+			why += "（取自网关转发时写的访客地址，人工批准前先在流量里核对它连过网关）"
+		}
 		_, err = e.proposeBlock(ctx, p, al, address, DefaultBlockHours, SignalAIReview, why)
 		if errors.Is(err, errBlockQueueFull) {
 			return nil // 下一轮腾出位置再接着提
@@ -412,23 +427,25 @@ type blockSource struct {
 	address string
 	alert   uuid.UUID
 	last    time.Time
+	// claimed 地址取自网关转发时写的转发头
+	claimed bool
 }
 
 // blockSources 证据来源在送审窗口内报来、事件还能据以封锁的来源，每个地址取最新一条告警，先来的先审。
 // 告警与它的触发事件时间相同（ingest 写入时取自事件），连上时间条件才只查当天的分区
 func (e *Engine) blockSources(ctx context.Context, p blockPoint, now time.Time) ([]blockSource, error) {
-	direct := ""
+	opened := ""
 	if p.gateway != nil {
-		direct = inboundTCP
+		opened = openedBy(p.trusted())
 	}
 	// 只认来源自己的规则：平台规则命中的告警不按来源地址分开计数，后来的攻击会算到先来的访客头上
-	rows, err := e.SQL.QueryContext(ctx, `SELECT address, id, last FROM (
- SELECT DISTINCT ON (e.raw #>> '{src_endpoint,ip}') e.raw #>> '{src_endpoint,ip}' AS address, a.id, COALESCE(a.last_ts, a.ts) AS last
+	rows, err := e.SQL.QueryContext(ctx, `SELECT address, id, last, claimed FROM (
+ SELECT DISTINCT ON (`+connector.SourceSQL+`) `+connector.SourceSQL+` AS address, a.id, COALESCE(a.last_ts, a.ts) AS last, e.raw #>> '{metadata,visitor_ip}' IS NOT NULL AS claimed
  FROM alerts a JOIN events e ON e.id = a.event_id AND e.ts = a.ts JOIN incidents i ON i.id = a.incident_id
  WHERE a.group_id = $1 AND a.integration_id = ANY(string_to_array($2, ',')::uuid[]) AND a.ts >= $3 AND COALESCE(a.last_ts, a.ts) >= $4 AND a.severity >= $5
  AND a.command_id IS NULL AND a.automation_id IS NULL AND NOT a.healthcheck AND a.rule_id LIKE '`+connector.RulePrefix+`%' AND e.source = $6 AND e.ts >= $3
  AND i.status IN ('open', 'triaged') AND i.ai_verdict ->> 'verdict' IN ('malicious', 'suspicious') AND COALESCE(i.work ->> 'manual_lock', 'false') <> 'true'
- AND e.raw #>> '{src_endpoint,ip}' IS NOT NULL`+direct+`
+ AND `+connector.SourceSQL+` IS NOT NULL`+opened+`
  ORDER BY 1, 3 DESC, a.id DESC) s ORDER BY last, id`,
 		p.group, joinIDs(p.sources), now.Add(-blockFactWindow), now.Add(-blockSweepWindow), verdictMinSeverity, connector.Source)
 	if err != nil {
@@ -438,7 +455,7 @@ func (e *Engine) blockSources(ctx context.Context, p blockPoint, now time.Time) 
 	var out []blockSource
 	for rows.Next() {
 		var s blockSource
-		if err := rows.Scan(&s.address, &s.alert, &s.last); err != nil {
+		if err := rows.Scan(&s.address, &s.alert, &s.last, &s.claimed); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -508,7 +525,8 @@ func (e *Engine) judgeBlocks(ctx context.Context, points []blockPoint) error {
 	rows, err := e.DB.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateProposed), entcontainment.SignalEQ(SignalAIReview),
 		entcontainment.Or(here...), entcontainment.ExpiresAtGT(now),
 		entcontainment.Or(entcontainment.AiAskedAtIsNil(), entcontainment.AiAskedAtLTE(now.Add(-blockReviewBackoff)))).
-		Order(ent.Asc(entcontainment.FieldAiAsks), ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).All(ctx)
+		// 按上次问模型或回查流量的时间轮着来，一直没结果的不会占住别人的机会
+		Order(entcontainment.ByAiAskedAt(entsql.OrderNullsFirst()), ent.Asc(entcontainment.FieldAiAsks), ent.Asc(entcontainment.FieldCreatedAt), ent.Asc(entcontainment.FieldID)).All(ctx)
 	if err != nil || len(rows) == 0 {
 		return err
 	}
@@ -523,12 +541,12 @@ func (e *Engine) judgeBlocks(ctx context.Context, points []blockPoint) error {
 		budget -= used[0].Sum
 	}
 	budget = min(maxBlockReviewsPerRound, budget)
-	failed := 0
+	failed, down := 0, map[uuid.UUID]bool{}
 	for _, c := range rows {
 		if budget <= 0 {
 			return nil
 		}
-		asked, err := e.judgeBlock(ctx, c)
+		asked, err := e.judgeBlock(ctx, c, c.GroupID == nil || !down[*c.GroupID])
 		if asked {
 			budget--
 		}
@@ -537,6 +555,8 @@ func (e *Engine) judgeBlocks(ctx context.Context, points []blockPoint) error {
 			if asked {
 				failed = 0
 			}
+		case errors.Is(err, errLookupFailed):
+			down[ptr(c.GroupID)] = true // 每次要等到超时，这一轮别再问这个组的流量源，不耽误其他的
 		case errors.Is(err, errBlockJudge) && ctx.Err() == nil:
 			// 单条没结果的放一放；接连失败多半是模型不通，整轮停下
 			if failed++; failed > 1 {
@@ -569,8 +589,11 @@ func (e *Engine) pointOf(ctx context.Context, c *ent.Containment) (blockPoint, b
 	return wafPoint(x), true, nil
 }
 
-// judgeBlock 审一条，返回有没有问过模型。封锁点离线、限额满时先不问，等能执行了再说
-func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment) (bool, error) {
+// errLookupFailed 流量源没答上来，核对不了访客地址
+var errLookupFailed = errors.New("流量回查没有结果")
+
+// judgeBlock 审一条，返回有没有问过模型。封锁点离线、限额满时先不问，等能执行了再说；lookups 为否时，要回查流量的留到下一轮
+func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment, lookups bool) (bool, error) {
 	p, ok, err := e.pointOf(ctx, c)
 	if err != nil || !ok {
 		return false, err
@@ -603,7 +626,49 @@ func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment) (bool, erro
 		}
 		return false, e.rejectBlock(ctx, p, c, reason)
 	}
-	if p.waf != nil && len(facts.TrafficAlerts) == 0 && len(facts.OtherAlerts) == 0 {
+	if p.gateway != nil {
+		direct, forwarded, err := e.backing(ctx, p, c.Target, facts.Now.Add(-blockFactWindow))
+		if err != nil {
+			return false, err
+		}
+		if !direct && !forwarded {
+			return false, e.rejectBlock(ctx, p, c, "据以送审的告警已经不算数：封锁点不再认网关转发的来源，或换了证据来源")
+		}
+		if !direct {
+			if !lookups {
+				return false, nil
+			}
+			no, wait, failed, err := e.visited(ctx, p, c)
+			if err != nil {
+				return false, err
+			}
+			if no != "" {
+				return false, e.rejectBlock(ctx, p, c, no)
+			}
+			if wait > 0 { // 不算问过模型，只借它的间隔隔一会儿再来
+				err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
+					SetAiAskedAt(facts.Now.Add(wait - blockReviewBackoff)).Exec(ctx)
+				if err == nil && failed {
+					err = errLookupFailed
+				}
+				return false, err
+			}
+		}
+	}
+	alone := p.waf != nil && len(facts.OtherAlerts) == 0
+	if slices.ContainsFunc(facts.TrafficAlerts, func(b *blockAlert) bool { return b.ViaGateway < b.Count }) {
+		alone = false // 自己直接连进来过
+	}
+	if alone && len(facts.TrafficAlerts) > 0 { // 网关转发去 WAF 护着的网站的，WAF 自己也报了，还是同一件事
+		covered, err := e.wafSites(ctx, p.group, p.sources, facts.Now)
+		if err != nil {
+			return false, err
+		}
+		alone = !facts.Partial && !slices.ContainsFunc(facts.TrafficAlerts, func(b *blockAlert) bool {
+			return len(b.Sites) == 0 || len(b.Sites) == maxFactSites || slices.ContainsFunc(b.Sites, func(s string) bool { return !covered[s] })
+		})
+	}
+	if alone {
 		n, err := e.rotating(ctx, p, c.Target, facts.Now.Add(-blockFactWindow))
 		if err != nil {
 			return false, err
@@ -628,6 +693,12 @@ func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment) (bool, erro
 	}
 	reason = clipLine(reason, maxActionReason)
 	if !approve {
+		// 批准时在 reserveGateway 里锁住再比；驳回只是一小时内不再看，不用锁
+		if p.gateway != nil {
+			if g, err := e.gatewayOf(ctx, c); err != nil || g == nil || !sameEvidence(g, p.gateway) {
+				return true, err
+			}
+		}
 		return true, e.rejectBlock(ctx, p, c, reason)
 	}
 	// 问模型的这段时间里，事件可能已经结案、改判或被人接管
@@ -638,9 +709,9 @@ func (e *Engine) judgeBlock(ctx context.Context, c *ent.Containment) (bool, erro
 		return true, e.rejectBlock(ctx, p, c, "事件已结案、改判或由人接管")
 	}
 	c.Reason += "；AI 审计员：" + reason
-	out, err := e.Approve(ctx, c, commandgate.ReviewerActor)
+	out, err := e.approve(ctx, c, commandgate.ReviewerActor, "", p.gateway)
 	if errors.Is(err, ErrNotProposed) || errors.Is(err, ErrExecutorUnavailable) {
-		return true, nil // 人先处理了，或执行器刚离线、开关刚关掉
+		return true, nil // 人先处理了，或执行器刚离线、配置刚改过
 	}
 	if err != nil {
 		return true, err
@@ -721,7 +792,7 @@ func (e *Engine) blockFacts(ctx context.Context, p blockPoint, c *ent.Containmen
 	if err = e.blockAddress(ctx, p.group, &f); err != nil {
 		return f, err
 	}
-	waf, traffic, err := e.evidence(ctx, p)
+	waf, traffic, trusted, err := e.evidence(ctx, p)
 	if err != nil {
 		return f, err
 	}
@@ -733,7 +804,7 @@ func (e *Engine) blockFacts(ctx context.Context, p blockPoint, c *ent.Containmen
 		}
 	}
 	if len(traffic) > 0 {
-		if f.TrafficAlerts, more[1], err = e.blockAlerts(ctx, reported, inboundTCP, connector.Source, c.Target, p.group, traffic, since); err != nil {
+		if f.TrafficAlerts, more[1], err = e.blockAlerts(ctx, reported, openedBy(trusted), connector.Source, c.Target, p.group, traffic, since); err != nil {
 			return f, err
 		}
 	}
@@ -770,12 +841,12 @@ SELECT COALESCE(min((SELECT count(DISTINCT o.address) FROM hits o WHERE o.source
 	return n, err
 }
 
-// evidence 同组里 WAF 与全流量探针各是哪些集成。两边的证据合在一起看，在哪个封锁点审批都一样
-func (e *Engine) evidence(ctx context.Context, p blockPoint) (waf, traffic []uuid.UUID, err error) {
+// evidence 同组里 WAF 与全流量探针各是哪些集成，以及认哪些网关转发的。两边的证据合在一起看；网关上只认它自己转发的
+func (e *Engine) evidence(ctx context.Context, p blockPoint) (waf, traffic []uuid.UUID, trusted []*ent.Gateway, err error) {
 	if e.ExecutorsEnabled {
 		xs, err := e.DB.Executor.Query().Where(executor.GroupIDEQ(p.group), executor.EnabledEQ(true), executor.AlertIntegrationIDNotNil()).All(ctx)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		for _, x := range xs {
 			waf = append(waf, *x.AlertIntegrationID)
@@ -783,12 +854,15 @@ func (e *Engine) evidence(ctx context.Context, p blockPoint) (waf, traffic []uui
 	}
 	gs, err := e.DB.Gateway.Query().Where(entgateway.GroupIDEQ(p.group), entgateway.EnabledEQ(true)).All(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, g := range gs {
 		traffic = append(traffic, g.AlertIntegrationIds...)
+		if p.waf != nil {
+			trusted = append(trusted, gatewayPoint(g).trusted()...)
+		}
 	}
-	return waf, traffic, nil
+	return waf, traffic, append(trusted, p.trusted()...), nil
 }
 
 // logins 最近 7 天从这个地址登录本组主机或单点登录，成功与失败各多少次
@@ -844,7 +918,7 @@ func (e *Engine) blockAlerts(ctx context.Context, where, event, sources, address
  AND a.rule_id NOT LIKE '`+decoy.ObservationRulePrefix+`%' AND `+where+`)
 SELECT a.rule_id, a.severity, a.count, a.ts, COALESCE(a.last_ts, a.ts), e.raw FROM a JOIN events e ON e.id = a.event_id
  WHERE e.ts >= $4::timestamptz - interval '1 day' AND e.ts < $4::timestamptz + interval '3 days'
- AND e.source = ANY(string_to_array($6, ',')) AND e.raw #>> '{src_endpoint,ip}' = ANY(string_to_array($1, ','))`+event+`
+ AND e.source = ANY(string_to_array($6, ',')) AND `+connector.SourceSQL+` = ANY(string_to_array($1, ','))`+event+`
  ORDER BY a.severity DESC, a.ts DESC, a.id DESC LIMIT $5`, bothForms(address), group, joinIDs(integrations), since, maxFactAlerts+1, sources)
 	if err != nil {
 		return nil, false, err
@@ -874,6 +948,9 @@ SELECT a.rule_id, a.severity, a.count, a.ts, COALESCE(a.last_ts, a.ts), e.raw FR
 			Finding struct {
 				Title string `json:"title"`
 			} `json:"finding_info"`
+			Metadata struct {
+				Visitor string `json:"visitor_ip"`
+			} `json:"metadata"`
 		}
 		_ = json.Unmarshal(raw, &doc)
 		b := byRule[rule]
@@ -893,7 +970,9 @@ SELECT a.rule_id, a.severity, a.count, a.ts, COALESCE(a.last_ts, a.ts), e.raw FR
 		if last.After(b.Last) {
 			b.Last = last
 		}
-		if claims := connector.ForwardedFor(raw); len(claims) > 0 {
+		if doc.Metadata.Visitor != "" {
+			b.ViaGateway += count
+		} else if claims := connector.ForwardedFor(raw); len(claims) > 0 {
 			b.Forwarded += count
 			for _, claim := range claims {
 				if len(b.claims) < maxFactForwarded {
@@ -903,7 +982,7 @@ SELECT a.rule_id, a.severity, a.count, a.ts, COALESCE(a.last_ts, a.ts), e.raw FR
 			b.ForwardedAddresses = len(b.claims)
 		}
 		for _, site := range connector.Sites(raw) {
-			if site = clipLine(site, 100); len(b.Sites) < 10 && !slices.Contains(b.Sites, site) {
+			if site = clipLine(site, 100); len(b.Sites) < maxFactSites && !slices.Contains(b.Sites, site) {
 				b.Sites = append(b.Sites, site)
 			}
 		}

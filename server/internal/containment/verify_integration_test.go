@@ -38,7 +38,7 @@ func TestGatewayVerify(t *testing.T) {
 	}
 	asked, reason := 0, "timeout"
 	var contacts []Contact
-	a.e.Contacts = func(_ context.Context, group uuid.UUID, address string, from, to time.Time) (Contacts, string, error) {
+	a.e.Contacts = func(_ context.Context, group uuid.UUID, address, _ string, from, to time.Time) (Contacts, string, error) {
 		asked++
 		if group != a.group || address != attacker || !from.Equal(began.Add(verifyGrace)) || !to.Equal(now) {
 			t.Errorf("回查条件不对：%s %s %s–%s", group, address, from, to)
@@ -116,13 +116,13 @@ func TestGatewayReserve(t *testing.T) {
 	c := a.client.Containment.Create().SetAssetID(a.host.ID).SetGroupID(a.group).SetKind(kindBlockNetwork).SetTarget(attacker).SetKey("k").
 		SetSignal(SignalAIReview).SetAlertID(al.ID).SetRole(entcontainment.RoleEdge).SetState(entcontainment.StateProposed).SetReason("x").SetBlockHours(4).SaveX(a.ctx)
 	until := time.Now().Add(4 * time.Hour)
-	if err := a.e.reserveGateway(a.ctx, a.g, c, commandgate.ReviewerActor, "x", uuid.New(), until); !errors.Is(err, ErrExecutorUnavailable) {
+	if err := a.e.reserveGateway(a.ctx, a.g, nil, c, commandgate.ReviewerActor, "x", uuid.New(), until); !errors.Is(err, ErrExecutorUnavailable) {
 		t.Fatalf("AI 审批已停用，应拒绝：%v", err)
 	}
-	if err := a.e.reserveGateway(a.ctx, a.g, c, "boss", "x", uuid.New(), until); err != nil {
+	if err := a.e.reserveGateway(a.ctx, a.g, nil, c, "boss", "x", uuid.New(), until); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.e.reserveGateway(a.ctx, a.g, c, "boss", "x", uuid.New(), until); !errors.Is(err, ErrNotProposed) {
+	if err := a.e.reserveGateway(a.ctx, a.g, nil, c, "boss", "x", uuid.New(), until); !errors.Is(err, ErrNotProposed) {
 		t.Fatalf("同一条只能批准一次：%v", err)
 	}
 }

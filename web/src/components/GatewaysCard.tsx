@@ -48,7 +48,7 @@ export function GatewaysCard({ integrations }: { integrations: IntegrationRow[] 
   const openEdit = (row: GatewayRow | 'new') => {
     const g = row === 'new' ? undefined : row
     form.resetFields()
-    form.setFieldsValue({ assetId: g?.assetId, label: g?.label ?? '', alertIntegrationIds: g?.alertIntegrationIds ?? [], enabled: g?.enabled ?? true, aiApprove: g?.aiApprove ?? false })
+    form.setFieldsValue({ assetId: g?.assetId, label: g?.label ?? '', alertIntegrationIds: g?.alertIntegrationIds ?? [], enabled: g?.enabled ?? true, aiApprove: g?.aiApprove ?? false, trustForwarded: g?.trustForwarded ?? false })
     setEditing(row)
   }
   const sourceName = (i: IntegrationRow) => reports(i) ? i.name : `${i.name} (${t('executorAlertSourceLost')})`
@@ -96,7 +96,7 @@ export function GatewaysCard({ integrations }: { integrations: IntegrationRow[] 
         <Form form={form} layout="vertical" onFinish={v => run(() => saveGateway(current?.id, { ...v, label: v.label.trim() }))}>
           <Form.Item name="label" label={t('gatewayLabel')} extra={t('executorLabelHint')} rules={[{ required: true, whitespace: true, max: 100 }]}><Input maxLength={100} /></Form.Item>
           <Form.Item name="assetId" label={t('gatewayHost')} rules={[{ required: true }]}>
-            <Select showSearch={{ optionFilterProp: 'label' }} loading={assets.isPending} onChange={() => form.setFieldValue('alertIntegrationIds', [])}
+            <Select showSearch={{ optionFilterProp: 'label' }} loading={assets.isPending} onChange={() => form.setFieldsValue({ alertIntegrationIds: [], trustForwarded: false })}
               options={(assets.data ?? []).filter(a => a.groupId).map(a => ({ value: a.id, label: a.hostname }))} />
           </Form.Item>
           {assets.isError && <LoadError error={assets.error} onRetry={() => assets.refetch()} />}
@@ -106,6 +106,7 @@ export function GatewaysCard({ integrations }: { integrations: IntegrationRow[] 
           </Form.Item>
           <Form.Item name="enabled" label={t('executorEnabled')} extra={t('gatewayEnabledHint')} valuePropName="checked"><Switch /></Form.Item>
           <Form.Item name="aiApprove" label={t('executorAIApprove')} extra={t('gatewayAIApproveHint')} valuePropName="checked"><Switch /></Form.Item>
+          <Form.Item name="trustForwarded" label={t('gatewayTrustForwarded')} extra={t('gatewayTrustForwardedHint')} valuePropName="checked"><Switch /></Form.Item>
         </Form>
       </Modal>
     </TableCard>

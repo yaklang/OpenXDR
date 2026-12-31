@@ -15,6 +15,7 @@ import (
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/ipinfo"
 	"openxdr/server/internal/auth"
+	"openxdr/server/internal/connector"
 	engine "openxdr/server/internal/containment"
 	iapi "openxdr/server/internal/integration"
 )
@@ -190,7 +191,7 @@ SELECT a.gid,a.incident_id,coalesce(l.name,e.source),a.rule_id,
    OFFSET 0
  ) e ON true
  LEFT JOIN product_links l ON l.alert_integration_id=a.integration_id AND l.group_id=a.gid
- WHERE e.raw#>>'{src_endpoint,ip}'=ANY(string_to_array($1,','))
+ WHERE `+connector.SourceSQL+`=ANY(string_to_array($1,','))
  AND (a.integration_id IS NULL OR (e.raw#>>'{metadata,observer}'=a.integration_id::text AND e.raw#>>'{metadata,group_id}'=a.gid::text))
  ORDER BY a.last_at DESC LIMIT 100`, addresses, s.all, groups)
 	if err != nil {

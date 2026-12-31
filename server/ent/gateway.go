@@ -32,8 +32,10 @@ type Gateway struct {
 	// Enabled holds the value of the "enabled" field.
 	Enabled bool `json:"enabled,omitempty"`
 	// AiApprove holds the value of the "ai_approve" field.
-	AiApprove    bool `json:"ai_approve,omitempty"`
-	selectValues sql.SelectValues
+	AiApprove bool `json:"ai_approve,omitempty"`
+	// TrustForwarded holds the value of the "trust_forwarded" field.
+	TrustForwarded bool `json:"trust_forwarded,omitempty"`
+	selectValues   sql.SelectValues
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -43,7 +45,7 @@ func (*Gateway) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case gateway.FieldAlertIntegrationIds:
 			values[i] = new([]byte)
-		case gateway.FieldEnabled, gateway.FieldAiApprove:
+		case gateway.FieldEnabled, gateway.FieldAiApprove, gateway.FieldTrustForwarded:
 			values[i] = new(sql.NullBool)
 		case gateway.FieldLabel:
 			values[i] = new(sql.NullString)
@@ -116,6 +118,12 @@ func (_m *Gateway) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.AiApprove = value.Bool
 			}
+		case gateway.FieldTrustForwarded:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field trust_forwarded", values[i])
+			} else if value.Valid {
+				_m.TrustForwarded = value.Bool
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -172,6 +180,9 @@ func (_m *Gateway) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("ai_approve=")
 	builder.WriteString(fmt.Sprintf("%v", _m.AiApprove))
+	builder.WriteString(", ")
+	builder.WriteString("trust_forwarded=")
+	builder.WriteString(fmt.Sprintf("%v", _m.TrustForwarded))
 	builder.WriteByte(')')
 	return builder.String()
 }

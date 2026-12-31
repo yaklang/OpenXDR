@@ -71,7 +71,7 @@ func (s *Service) dispositions(w http.ResponseWriter, r *http.Request) {
 
 // 一次批查事件与告警关联。去重后多条事件可指向同一告警，来源地址始终从本次事件取。
 // 事件归属核对接入时的身份与组，告警还须满足资产当前归组。
-const eventDispositionSQL = `SELECT DISTINCT ON (e.id) e.id,coalesce(e.raw#>>'{src_endpoint,ip}',''),a.id IS NOT NULL,a.incident_id
+const eventDispositionSQL = `SELECT DISTINCT ON (e.id) e.id,coalesce(` + connector.SourceSQL + `,''),a.id IS NOT NULL,a.incident_id
  FROM events e
  LEFT JOIN connector_event_alerts ca ON ca.event_id=e.id AND ca.ts=e.ts
  LEFT JOIN alerts a ON a.id=ca.alert_id AND a.integration_id=$2 AND a.group_id=$3

@@ -86,8 +86,12 @@ func TestGatewayConsole(t *testing.T) {
 	call(admin, "POST", "/api/gateways", body, 409, nil)
 	path := "/api/gateways/" + row.ID.String()
 	call(admin, "PUT", path, with("enabled", false), 200, &row)
-	if row.Enabled || row.Unavailable != "disabled" {
+	if row.Enabled || row.Unavailable != "disabled" || row.TrustForwarded {
 		t.Fatalf("停用后不对：%+v", row)
+	}
+	call(admin, "PUT", path, map[string]any{"assetId": host.ID, "label": "入口", "alertIntegrationIds": []uuid.UUID{probe.ID}, "trustForwarded": true}, 200, &row)
+	if !row.TrustForwarded {
+		t.Fatal("应存下信任转发头")
 	}
 
 	if got := call(admin, "PUT", "/api/groups/"+g2.ID.String()+"/assets/"+host.ID.String(), nil, 409, nil); !strings.Contains(got, "网关封锁点") {
@@ -107,7 +111,7 @@ func TestGatewayConsole(t *testing.T) {
 	db.Containment.UpdateOne(c).SetState("lifted").ExecX(ctx)
 	call(admin, "DELETE", path, nil, 204, nil)
 	call(admin, "DELETE", path, nil, 404, nil)
-	for action, want := range map[string]int{"gateway_saved": 2, "gateway_deleted": 1} {
+	for action, want := range map[string]int{"gateway_saved": 3, "gateway_deleted": 1} {
 		if n := db.AuditLog.Query().Where(entauditlog.ActionEQ(action)).CountX(ctx); n != want {
 			t.Fatalf("%s 应记 %d 条审计，实际 %d", action, want, n)
 		}
