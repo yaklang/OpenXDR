@@ -96,9 +96,10 @@ successfulLogins7d、failedLogins7d 只统计本组主机和单点登录，不�
 const blockRequestRules = `
 材料里还有 requests：探针数出的这个地址从 from 到 to 一共发了多少网站请求，含没触发告警的：direct 是直接发来的，viaGateway 是网关解开 HTTPS 后转发的，两组可能是同一批，不要相加；paths、sites 是不同路径、不同网站的个数，status4xx 是被拒绝或不存在的次数。它只有数量，用来看清告警背后是什么。上面的驳回条件仍然优先：owner 写明是自己人、客户、合作方或授权测试的，扫得再多也驳回；有人正常登录过、没有攻击载荷的同样驳回。
 - 几十个以上不同路径、大半是 status4xx，或者扫了五个以上网站、status4xx 占三成以上：是在扫描，告警只有几次、只有宽泛特征也可以批准；
-- 请求成百上千、几乎没有 status4xx：是正常使用，没有明确的攻击载荷就驳回；有攻击载荷特征但一共只命中一两次的，多半是正常网址撞上了规则，也驳回；
-- status4xx 很多，但 paths 只有一两个：多半是登录过期的客户端在反复重试，不算扫描；
-- 总量只有几十次以内，或者两组里少了一组：既不能拿来加重，也说明不了它无害，不算事实不足，只看告警。`
+- 请求成百上千、涉及几十个以上不同路径、几乎没有 status4xx：是正常使用。trafficAlerts24h 只有规则名，其中没有指名具体漏洞利用（EXPLOIT、CVE、RCE）的，包括写着 SQL Injection、XSS 的，都只是网址里有相似的字，看不到载荷，不算带攻击载荷；零星命中一两次是正常网址撞上了规则，驳回。只刷一两个路径的不算正常使用。正常请求再多也抵消不了的，照旧批准：命中诱饵或蜜罐，wafAlerts24h 里写明的攻击载荷或敏感路径探测，trafficAlerts24h 里指名具体漏洞利用的；
+- status4xx 很多，但 paths 只有一两个：多半是登录过期的客户端在反复重试，不算扫描；告警本身指向爆破、撞库或攻击载荷的，不按这条放过；
+- direct、viaGateway 缺了一组，通常只是那一侧加密了或没有网关转发，按给出的那一组看；
+- 给出的总量只有几十次以内，或 partial 为真（没数全）：既不能拿来加重，也说明不了它无害，不算事实不足，只看告警；只有宽泛特征又不到 5 次的仍然驳回。`
 
 type blockReviewOutput struct {
 	Approve bool   `json:"approve"`
@@ -879,10 +880,17 @@ func (e *Engine) countRequests(ctx context.Context, p blockPoint, f *blockFacts)
 	var gateways []string
 	for _, g := range f.trusted {
 		host, err := e.DB.Asset.Get(ctx, g.AssetID)
+		if ent.IsNotFound(err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		gateways = append(gateways, reachable(host)...)
+		for _, a := range reachable(host) {
+			if !slices.Contains(gateways, a) {
+				gateways = append(gateways, a)
+			}
+		}
 	}
 	out := blockRequests{From: to.Add(-requestWindow), To: to}
 	found, reason, err := e.Requests(ctx, p.group, f.Address, gateways, out.From, out.To)

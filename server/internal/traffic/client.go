@@ -59,6 +59,16 @@ type Client struct {
 type version struct {
 	id      uuid.UUID
 	updated int64
+	// optional 只作参考的查询（activity）另算额度与熔断：它慢了、坏了，不能耽误核对访客地址和封锁效果
+	optional bool
+}
+
+// limits 同时最多几个，连着失败几次就停五分钟，一次最多等多久
+func (v version) limits() (active, failures int, timeout time.Duration) {
+	if v.optional {
+		return 1, 2, 4 * time.Second
+	}
+	return 2, 5, 10 * time.Second
 }
 
 type state struct {
@@ -76,7 +86,7 @@ func (c *Client) enter(id version, now time.Time) string {
 	if now.Before(s.until) {
 		return "circuit_open"
 	}
-	if s.active >= 2 {
+	if active, _, _ := id.limits(); s.active >= active {
 		return "busy"
 	}
 	s.active++
@@ -95,7 +105,7 @@ func (c *Client) leave(id version, reason string, now time.Time) {
 		s.failures = 0
 	default:
 		s.failures++
-		if s.failures >= 5 {
+		if _, failures, _ := id.limits(); s.failures >= failures {
 			s.until = now.Add(5 * time.Minute)
 			s.failures = 0
 		}
@@ -137,17 +147,18 @@ func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (A
 	if !q.valid() {
 		return Answer{}, "invalid_argument"
 	}
-	key := version{src.ID, src.UpdatedAt.UnixNano()}
+	key := version{src.ID, src.UpdatedAt.UnixNano(), q.View == "activity"}
 	if reason := c.enter(key, time.Now()); reason != "" {
 		return Answer{}, reason
 	}
 	q.Version = 1
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	_, _, timeout := key.limits()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	answer, reason := c.fetch(ctx, src, q)
 	now := time.Now()
 	c.leave(key, reason, now)
-	if reason != "invalid_argument" && reason != "canceled" {
+	if reason != "invalid_argument" && reason != "canceled" && !key.optional {
 		// 旧配置在途请求不覆盖新配置的状态，状态写入本身不改变配置版本。
 		upd := c.DB.TrafficSource.Update().Where(trafficsource.IDEQ(src.ID), trafficsource.UpdatedAtEQ(src.UpdatedAt)).SetUpdatedAt(src.UpdatedAt)
 		if reason == "" {

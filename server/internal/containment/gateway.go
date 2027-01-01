@@ -328,8 +328,8 @@ func (e *Engine) visited(ctx context.Context, p blockPoint, c *ent.Containment) 
 // reachable 主机上别的机器连得到的地址，最多几个
 func reachable(host *ent.Asset) (out []string) {
 	for _, s := range host.IPAddrs {
-		if a, err := netip.ParseAddr(s); err == nil && a.IsGlobalUnicast() && len(out) < maxVisitPeers {
-			out = append(out, s)
+		if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" && a.IsGlobalUnicast() && len(out) < maxVisitPeers {
+			out = append(out, a.Unmap().String())
 		}
 	}
 	return out

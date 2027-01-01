@@ -138,7 +138,7 @@ func TestLimits(t *testing.T) {
 		}
 		c.leave(id, reason, now)
 	}
-	if c.enter(id, now.Add(299*time.Second)) != "circuit_open" || c.enter(version{id.id, 2}, now) != "" || c.enter(id, now.Add(5*time.Minute)) != "" {
+	if c.enter(id, now.Add(299*time.Second)) != "circuit_open" || c.enter(version{id: id.id, updated: 2}, now) != "" || c.enter(id, now.Add(5*time.Minute)) != "" {
 		t.Fatal("熔断或恢复时间错误")
 	}
 }
@@ -197,6 +197,31 @@ func TestActivity(t *testing.T) {
 	}
 	if q.Filters.Valid() {
 		t.Error("控制台不能查 activity")
+	}
+}
+
+// 数请求总量只作参考：它连着失败，不能把核对访客地址、封后验证用的查询也停掉
+func TestActivityBreakerIsSeparate(t *testing.T) {
+	c, now := &Client{}, time.Now()
+	main := version{id: uuid.New()}
+	optional := main
+	optional.optional = true
+	for range 2 {
+		if r := c.enter(optional, now); r != "" {
+			t.Fatal(r)
+		}
+		if r := c.enter(optional, now); r != "busy" {
+			t.Fatal("同时只该有一个", r)
+		}
+		c.leave(optional, "timeout", now)
+	}
+	if r := c.enter(optional, now); r != "circuit_open" {
+		t.Fatal(r)
+	}
+	for range 2 {
+		if r := c.enter(main, now); r != "" {
+			t.Fatal("受了牵连", r)
+		}
 	}
 }
 

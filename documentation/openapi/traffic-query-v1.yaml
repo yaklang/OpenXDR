@@ -136,7 +136,7 @@ components:
     Activity:
       type: object
       description: >-
-        How many HTTP requests the address made in the time range. Never lists a request, path or host. A part
+        How many unencrypted HTTP/1.x requests the address made in the time range. Never lists a request, path or host. A part
         without requests is left out. A plaintext request to a proxy may be counted in both parts.
       properties:
         direct:
