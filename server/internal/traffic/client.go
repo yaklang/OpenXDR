@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +28,24 @@ type Query struct {
 	Version int `json:"version"`
 	Window
 	Filters
-	Limit int `json:"limit"`
+	// Via 只用于 activity：认哪些代理地址写的转发头
+	Via   []string `json:"via,omitempty"`
+	Limit int      `json:"limit,omitempty"`
 }
+
+// valid activity 只数请求，别的条件对它都不起作用，流量源见到会拒绝
+func (q Query) valid() bool {
+	if !address(q.Address).IsValid() || q.From.After(q.To) || q.To.Sub(q.From) > time.Hour {
+		return false
+	}
+	if q.View == "activity" {
+		return q.Filters == Filters{View: "activity"} && q.Limit == 0 && len(q.Via) <= maxVia &&
+			!slices.ContainsFunc(q.Via, func(s string) bool { return !address(s).IsValid() })
+	}
+	return q.Filters.Valid() && q.Via == nil && q.Limit >= 1 && q.Limit <= 50
+}
+
+const maxVia = 8
 
 type Client struct {
 	DB     *ent.Client
@@ -117,7 +134,7 @@ func Roots(ca string) (*x509.CertPool, error) {
 
 // Lookup 测试和人工查询共用并发额度、熔断与状态记录。
 func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (Answer, string) {
-	if !q.Filters.Valid() || !address(q.Address).IsValid() || q.From.After(q.To) || q.To.Sub(q.From) > time.Hour || q.Limit < 1 || q.Limit > 50 {
+	if !q.valid() {
 		return Answer{}, "invalid_argument"
 	}
 	key := version{src.ID, src.UpdatedAt.UnixNano()}

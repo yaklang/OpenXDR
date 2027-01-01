@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"openxdr/server/internal/containment"
 	"slices"
 	"strings"
 	"testing"
@@ -139,6 +140,63 @@ func TestLimits(t *testing.T) {
 	}
 	if c.enter(id, now.Add(299*time.Second)) != "circuit_open" || c.enter(version{id.id, 2}, now) != "" || c.enter(id, now.Add(5*time.Minute)) != "" {
 		t.Fatal("熔断或恢复时间错误")
+	}
+}
+
+func TestActivity(t *testing.T) {
+	q := testQuery()
+	q.Filters, q.Limit, q.Via = Filters{View: "activity"}, 0, []string{"192.0.2.100"}
+	if b, _ := json.Marshal(q); string(b) != `{"version":1,"address":"192.0.2.1","from":"2026-01-01T00:00:00Z","to":"2026-01-01T00:01:00Z","view":"activity","via":["192.0.2.100"]}` {
+		t.Fatal(string(b))
+	}
+	const count = `{"requests":9,"paths":7,"sites":2,"status2xx":1,"status3xx":1,"status4xx":6,"status5xx":0,"first":"2026-01-01T00:00:00Z","last":"2026-01-01T00:01:00Z","sample":"/secret"}`
+	const body = `{"version":1,"truncated":false,"activity":{"forwarded":` + count + `}}`
+	got, reason := q.decode([]byte(body), "")
+	want := containment.RequestCount{Requests: 9, Paths: 7, Sites: 2, Status2xx: 1, Status3xx: 1, Status4xx: 6, First: q.From, Last: q.To}
+	if reason != "" || got.Requests.Direct != nil || got.Requests.ViaGateway == nil || *got.Requests.ViaGateway != want || got.Requests.Partial {
+		t.Fatalf("%s %+v", reason, got.Requests)
+	}
+	if got, reason := q.decode([]byte(`{"version":1,"truncated":true,"activity":{}}`), ""); reason != "" || got.Requests != (containment.Requests{Partial: true}) {
+		t.Fatalf("没有请求：%s %+v", reason, got.Requests)
+	}
+	for _, bad := range []string{
+		strings.Replace(body, `"requests":9`, `"requests":7`, 1), // 各类应答加起来比请求还多
+		strings.Replace(body, `"requests":9`, `"requests":-1`, 1),
+		strings.Replace(body, `"paths":7,`, ``, 1),
+		strings.Replace(body, `"sites":2`, `"sites":"2"`, 1),
+		strings.Replace(body, `"status2xx":1`, `"status2xx":9223372036854775807`, 1),
+		strings.Replace(body, `00:01:00Z`, `00:01:01Z`, 1), // 超出查询范围
+		strings.Replace(body, count, `[]`, 1),
+		strings.Replace(body, `"activity"`, `"sessions"`, 1),
+		strings.Replace(body, `"truncated":false`, `"truncated":null`, 1),
+	} {
+		if _, reason := q.decode([]byte(bad), ""); reason != "invalid_answer" {
+			t.Error("接受不合约的响应", bad)
+		}
+	}
+	direct := q
+	direct.Via = nil
+	if _, reason := direct.decode([]byte(body), ""); reason != "invalid_answer" {
+		t.Error("没说认哪个代理，不该有转发的计数")
+	}
+	if !q.valid() || !direct.valid() {
+		t.Error("正常的查询")
+	}
+	for name, change := range map[string]func(*Query){
+		"别的条件不起作用": func(q *Query) { q.Protocol = "http" },
+		"条数":       func(q *Query) { q.Limit = 5 },
+		"代理不是地址":   func(q *Query) { q.Via = []string{"proxy.example"} },
+		"代理太多":     func(q *Query) { q.Via = slices.Repeat(q.Via, maxVia+1) },
+		"超过一小时":    func(q *Query) { q.To = q.From.Add(time.Hour + 1) },
+		"别的视图不认代理": func(q *Query) { q.View, q.Limit = "sessions", 50 },
+	} {
+		c := q
+		if change(&c); c.valid() {
+			t.Error("应拒绝：" + name)
+		}
+	}
+	if q.Filters.Valid() {
+		t.Error("控制台不能查 activity")
 	}
 }
 

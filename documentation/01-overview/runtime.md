@@ -127,7 +127,7 @@
 | 24 | `ipinfo` | `server/main.go:947` | 1m | 公网目的地址背景信息补全（PTR/离线库/VT） | 总是 | `IPDB_DIR`、`VT_PER_MINUTE`（4）、`VT_PER_DAY`（500）、`IPINFO_TTL_DAYS`（7） |
 | 25 | `auditchain` | `server/main.go:978` | 5s（全量校验 10m） | 审计链封存与校验（`server/internal/auditchain/auditchain.go:53`） | 配了 `COMMAND_SIGNING_KEY_FILE` | `COMMAND_SIGNING_KEY_FILE` |
 | 26 | `command-verification` | `server/main.go:1022` | 30s | 非 exec 处置指令效果自动核验（`server/internal/response/verification.go:478`） | `RESPONSE_ENABLED != true` 时启动 | `RESPONSE_ENABLED` |
-| 27 | `containment` | `server/main.go:1061` | 5s | 自主响应快/慢路径、租约对账（`server/internal/containment/containment.go:125`） | `RESPONSE_ENABLED=true` | `RESPONSE_ENABLED`、`CONTAINMENT_*` |
+| 27 | `containment` | `server/main.go:1061` | 5s | 自主响应快/慢路径、租约对账（`server/internal/containment/containment.go:127`） | `RESPONSE_ENABLED=true` | `RESPONSE_ENABLED`、`CONTAINMENT_*` |
 | 28 | `notify` | `server/main.go:1091` | 30s | Webhook 推送、待复核与待答问题日报、findings 通知（`server/internal/notify/notify.go:64`） | 总是 | `WEBHOOK_INTERVAL_SECONDS`（30） |
 | 29 | `liveness` | `server/main.go:1110` | 1m（首次等待 `SilentAfter`） | 采集端失联、采集健康、探针状态巡视（`server/internal/liveness/liveness.go:34`） | 总是 | `AGENT_SILENT_MINUTES`（10）、`COLLECTOR_DROP_ALERT`（1000） |
 | 30 | `automation` | `server/main.go:1147` | 300s | 已知自动化识别/续期/停用（`server/internal/automation/sweep.go:57`） | 总是（总开关关闭仍收集登录与停用） | `AUTOMATION_AUTO_*` |
@@ -136,8 +136,8 @@
 | 33 | `schedule` | `server/main.go:1441` | 30s | 预设任务同步与到期拉起（`server/internal/schedule/scheduler.go:86`） | 常驻；`PiModel` 非空才真正调度（`server/internal/schedule/scheduler.go:219`） | `TASKS_PATH`、`SCHEDULE_*`、`PI_TIMEOUT_SECONDS` |
 | 34 | `vuln-sync` | `server/main.go:1546` | 24h | OSV 漏洞库同步（`server/internal/vuln/sync.go:69`） | `VULN_SYNC_HOURS>0`（默认 24） | `VULN_SYNC_HOURS`、`VULN_OSV_URL`、`VULN_DIR` |
 | 35 | `telemetry-upload` | `server/main.go:423` | 10m（`TELEMETRY_INTERVAL_SECONDS`） | 开启且昨日未成功时构建并上传匿名遥测（`upload.Service.Run`） | 总是；控制台开启才真正上传 | `TELEMETRY_ENDPOINT`、`TELEMETRY_INTERVAL_SECONDS`、`TELEMETRY_DISABLED` |
-| 36 | `waf-block-review` | `server/main.go:1061` | 15s（模型出错后 5m） | WAF 与网关封锁由 AI 审批：提出、判断、批准或驳回（`server/internal/containment/blockreview.go:188`） | 自主响应开启；WAF 另需 `EXECUTOR_RESPONSE_ENABLED=true` | `RESPONSE_ENABLED`、`EXECUTOR_RESPONSE_ENABLED` |
-| 37 | `gateway-block-verify` | `server/main.go:1063` | 30s | 网关封锁生效后回查流量，挡不住时停用这个网关的 AI 审批（`server/internal/containment/verify.go:70`） | 自主响应开启；开了流量回查才有结果 | `RESPONSE_ENABLED`、`TRAFFIC_LOOKUP_ENABLED` |
+| 36 | `waf-block-review` | `server/main.go:1061` | 15s（模型出错后 5m） | WAF 与网关封锁由 AI 审批：提出、判断、批准或驳回（`server/internal/containment/blockreview.go:207`） | 自主响应开启；WAF 另需 `EXECUTOR_RESPONSE_ENABLED=true` | `RESPONSE_ENABLED`、`EXECUTOR_RESPONSE_ENABLED` |
+| 37 | `gateway-block-verify` | `server/main.go:1063` | 30s | 网关封锁生效后回查流量，挡不住时停用这个网关的 AI 审批（`server/internal/containment/verify.go:94`） | 自主响应开启；开了流量回查才有结果 | `RESPONSE_ENABLED`、`TRAFFIC_LOOKUP_ENABLED` |
 
 **非单活（各节点都跑）的常驻循环**：`suppressions.Run`（`server/main.go:204`，重载周期 `SUPPRESSION_RELOAD_SECONDS` 默认 30s）、`intelStore.Run`（`server/main.go:579`）、`customrule.Loader.Run`（`server/main.go:997`）、`chat.Recover`（`server/main.go:1416`，1m）、`queryRoles.Reconcile`（`server/main.go:1358`，启动一次）、`janitorEngine.RunLocalAISessionSweeper`（`server/main.go:646`，本机 `SOLARIS_DATA_DIR` 独立回收）、`syslog.Server.Run`（`server/main.go:1296`）、`integration.Worker.Run`（`server/main.go:1765`）。`loadDetectionRules`（`server/detection_rules.go:11`）与 `startCustomRules`（`server/main.go:991`）的规则热重载（`RULES_RELOAD_SECONDS`）也由各节点各自执行（`server/main.go:187`、`server/main.go:192`）。
 

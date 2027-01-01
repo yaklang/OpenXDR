@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -450,6 +451,40 @@ func TestAIGatewayProxied(t *testing.T) {
 	}
 	if f := a.asked[0]; len(f.TrafficAlerts) != 1 || f.TrafficAlerts[0].ViaGateway != 1 || f.TrafficAlerts[0].Forwarded != 0 || f.TrafficAlerts[0].Sites[0] != "console.example" {
 		t.Fatalf("材料不对：%+v", f.TrafficAlerts)
+	}
+}
+
+// 送审时带上这个地址的请求总量：转发的只认打开了信任的网关；数不到照常审
+func TestAIBlockRequestTotals(t *testing.T) {
+	a := gatewaySetup(t)
+	al := a.proxied(attacker, "console.example")
+	a.incidentWith(t, "suspicious", 60, al, a.flow(attacker, "shop.example", nil))
+	total := &RequestCount{Requests: 554, Paths: 272, Sites: 2, Status4xx: 553, First: al.Ts, Last: al.Ts}
+	reason, calls, trusted := "timeout", 0, false
+	a.e.Requests = func(_ context.Context, group uuid.UUID, address string, gateways []string, from, to time.Time) (Requests, string, error) {
+		calls++
+		if group != a.group || address != attacker || to.Sub(from) != requestWindow || to.After(a.e.now()) || to.Before(al.Ts) || from.After(al.Ts) {
+			t.Errorf("条件不对：%s %s %s–%s", group, address, from, to)
+		}
+		if want := reachable(a.host); trusted && !slices.Equal(gateways, want) || !trusted && gateways != nil {
+			t.Errorf("认的网关地址不对：%v", gateways)
+		}
+		return Requests{ViaGateway: total}, reason, nil
+	}
+	a.approve = false
+	a.review()
+	if calls != 1 || len(a.asked) != 1 || a.asked[0].Requests != nil {
+		t.Fatalf("数不到也应照常送审，不带总量：查了 %d 次，%+v", calls, a.asked)
+	}
+	a.client.Containment.Delete().ExecX(a.ctx)
+	a.g = a.g.Update().SetTrustForwarded(true).SaveX(a.ctx)
+	reason, trusted = "", true
+	a.review()
+	a.client.Containment.Delete().ExecX(a.ctx)
+	total = nil
+	a.review()
+	if calls != 3 || len(a.asked) != 3 || a.asked[1].Requests == nil || a.asked[1].Requests.Direct != nil || a.asked[1].Requests.ViaGateway.Status4xx != 553 || a.asked[2].Requests != nil {
+		t.Fatalf("材料里应有总量：查了 %d 次，%+v", calls, a.asked)
 	}
 }
 

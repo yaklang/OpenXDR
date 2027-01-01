@@ -168,6 +168,9 @@ another match. Return 200 with an empty array for no matches. Answer within 8 se
 the protocol fields listed in the contract. Omit bodies, queries, credentials, cookies and raw summaries.
 Use a dedicated read-only adapter token and keep sensor credentials on the adapter.
 
+The view `activity` is optional. It returns request counts for one address and lets the AI that reviews blocks
+tell a scan from normal use. Answer 400 if you do not support it. Reviews then work without the counts.
+
 ### Unknown fields
 
 Fields outside the subset are not an error. They are stored under `unmapped`, listed in the response, and no

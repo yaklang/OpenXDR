@@ -69,7 +69,10 @@ components:
           enum: [1]
         view:
           type: string
-          enum: [sessions, records]
+          enum: [sessions, records, activity]
+          description: >-
+            activity only counts HTTP requests and takes no other condition than via. A source that does not
+            support it answers 400.
         address:
           type: string
           description: IPv4 or IPv6 address that must be the source or the destination of every item
@@ -80,6 +83,14 @@ components:
           type: string
           format: date-time
           description: Not before from, at most one hour later. Both bounds are inclusive.
+        via:
+          type: array
+          maxItems: 8
+          items:
+            type: string
+          description: >-
+            For activity only. IPv4 or IPv6 addresses of proxies to trust. A request one of them sent counts
+            for the address that is last in its X-Forwarded-For.
         peer:
           type: string
           description: IPv4 or IPv6 address of the other endpoint
@@ -96,10 +107,11 @@ components:
           minimum: 1
           maximum: 50
           default: 50
+          description: Not for activity
     Answer:
       type: object
       required: [version, truncated]
-      description: Contains sessions or records, whichever view was asked for.
+      description: Contains sessions, records or activity, whichever view was asked for.
       properties:
         version:
           type: integer
@@ -119,6 +131,53 @@ components:
           maxItems: 50
           items:
             $ref: '#/components/schemas/Record'
+        activity:
+          $ref: '#/components/schemas/Activity'
+    Activity:
+      type: object
+      description: >-
+        How many HTTP requests the address made in the time range. Never lists a request, path or host. A part
+        without requests is left out. A plaintext request to a proxy may be counted in both parts.
+      properties:
+        direct:
+          $ref: '#/components/schemas/RequestCount'
+        forwarded:
+          $ref: '#/components/schemas/RequestCount'
+    RequestCount:
+      type: object
+      required: [requests, paths, sites, status2xx, status3xx, status4xx, status5xx, first, last]
+      properties:
+        requests:
+          type: integer
+          format: int64
+          minimum: 1
+        paths:
+          type: integer
+          format: int64
+          description: Distinct paths without their query strings. May be an estimate above 65536.
+        sites:
+          type: integer
+          format: int64
+          description: Distinct host names
+        status2xx:
+          type: integer
+          format: int64
+        status3xx:
+          type: integer
+          format: int64
+        status4xx:
+          type: integer
+          format: int64
+        status5xx:
+          type: integer
+          format: int64
+          description: Requests whose response was not seen are in none of the four
+        first:
+          type: string
+          format: date-time
+        last:
+          type: string
+          format: date-time
     Endpoint:
       type: object
       required: [ip]
