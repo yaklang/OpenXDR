@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +28,24 @@ type Query struct {
 	Version int `json:"version"`
 	Window
 	Filters
-	Limit int `json:"limit"`
+	// Via 只用于 activity：认哪些代理地址写的转发头
+	Via   []string `json:"via,omitempty"`
+	Limit int      `json:"limit,omitempty"`
 }
+
+// valid activity 只数请求，别的条件对它都不起作用，流量源见到会拒绝
+func (q Query) valid() bool {
+	if !address(q.Address).IsValid() || q.From.After(q.To) || q.To.Sub(q.From) > time.Hour {
+		return false
+	}
+	if q.View == "activity" {
+		return q.Filters == Filters{View: "activity"} && q.Limit == 0 && len(q.Via) <= maxVia &&
+			!slices.ContainsFunc(q.Via, func(s string) bool { return !address(s).IsValid() })
+	}
+	return q.Filters.Valid() && q.Via == nil && q.Limit >= 1 && q.Limit <= 50
+}
+
+const maxVia = 8
 
 type Client struct {
 	DB     *ent.Client
@@ -42,6 +59,16 @@ type Client struct {
 type version struct {
 	id      uuid.UUID
 	updated int64
+	// optional 只作参考的查询（activity）另算额度与熔断：它慢了、坏了，不能耽误核对访客地址和封锁效果
+	optional bool
+}
+
+// limits 同时最多几个，连着失败几次就停五分钟，一次最多等多久
+func (v version) limits() (active, failures int, timeout time.Duration) {
+	if v.optional {
+		return 1, 2, 4 * time.Second
+	}
+	return 2, 5, 10 * time.Second
 }
 
 type state struct {
@@ -59,7 +86,7 @@ func (c *Client) enter(id version, now time.Time) string {
 	if now.Before(s.until) {
 		return "circuit_open"
 	}
-	if s.active >= 2 {
+	if active, _, _ := id.limits(); s.active >= active {
 		return "busy"
 	}
 	s.active++
@@ -78,7 +105,7 @@ func (c *Client) leave(id version, reason string, now time.Time) {
 		s.failures = 0
 	default:
 		s.failures++
-		if s.failures >= 5 {
+		if _, failures, _ := id.limits(); s.failures >= failures {
 			s.until = now.Add(5 * time.Minute)
 			s.failures = 0
 		}
@@ -117,20 +144,21 @@ func Roots(ca string) (*x509.CertPool, error) {
 
 // Lookup 测试和人工查询共用并发额度、熔断与状态记录。
 func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (Answer, string) {
-	if !q.Filters.Valid() || !address(q.Address).IsValid() || q.From.After(q.To) || q.To.Sub(q.From) > time.Hour || q.Limit < 1 || q.Limit > 50 {
+	if !q.valid() {
 		return Answer{}, "invalid_argument"
 	}
-	key := version{src.ID, src.UpdatedAt.UnixNano()}
+	key := version{src.ID, src.UpdatedAt.UnixNano(), q.View == "activity"}
 	if reason := c.enter(key, time.Now()); reason != "" {
 		return Answer{}, reason
 	}
 	q.Version = 1
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	_, _, timeout := key.limits()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	answer, reason := c.fetch(ctx, src, q)
 	now := time.Now()
 	c.leave(key, reason, now)
-	if reason != "invalid_argument" && reason != "canceled" {
+	if reason != "invalid_argument" && reason != "canceled" && !key.optional {
 		// 旧配置在途请求不覆盖新配置的状态，状态写入本身不改变配置版本。
 		upd := c.DB.TrafficSource.Update().Where(trafficsource.IDEQ(src.ID), trafficsource.UpdatedAtEQ(src.UpdatedAt)).SetUpdatedAt(src.UpdatedAt)
 		if reason == "" {

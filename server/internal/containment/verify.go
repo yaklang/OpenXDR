@@ -66,6 +66,30 @@ type Contacts struct {
 // ContactLookup 回查 address 在这段时间里与本组的连接，peer 非空只看它与这个地址之间的。查不到时返回原因码
 type ContactLookup func(ctx context.Context, group uuid.UUID, address, peer string, from, to time.Time) (found Contacts, reason string, err error)
 
+// RequestCount 一段时间里的网站请求计数，不含任何一条请求的内容。Status* 是各类应答的次数，没看到应答的不在其中
+type RequestCount struct {
+	Requests  int64     `json:"requests"`
+	Paths     int64     `json:"paths"`
+	Sites     int64     `json:"sites"`
+	Status2xx int64     `json:"status2xx"`
+	Status3xx int64     `json:"status3xx"`
+	Status4xx int64     `json:"status4xx"`
+	Status5xx int64     `json:"status5xx"`
+	First     time.Time `json:"first"`
+	Last      time.Time `json:"last"`
+}
+
+// Requests 一个外部地址的网站请求总量：Direct 它自己发的，ViaGateway 网关解开 HTTPS 后替它转发的，没有就是 nil。
+// 明文请求在网关前后各出现一次，两边不能相加。Partial 表示流量源没数完
+type Requests struct {
+	Direct     *RequestCount `json:"direct,omitempty"`
+	ViaGateway *RequestCount `json:"viaGateway,omitempty"`
+	Partial    bool          `json:"partial,omitempty"`
+}
+
+// RequestLookup 数 address 在这段时间里的网站请求，gateways 是认哪些代理地址写的转发头。查不到时返回原因码
+type RequestLookup func(ctx context.Context, group uuid.UUID, address string, gateways []string, from, to time.Time) (found Requests, reason string, err error)
+
 // RunVerify 单活循环。回查要等流量源应答，不和封锁审批挤在一起
 func (e *Engine) RunVerify(ctx context.Context) {
 	if e.Contacts == nil {

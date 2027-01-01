@@ -10,12 +10,15 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"openxdr/server/internal/containment"
 	"openxdr/server/internal/redact"
 )
 
 type Answer struct {
 	Truncated bool
 	Items     []any
+	// Requests 只有 activity 才有
+	Requests containment.Requests
 }
 
 var fieldNames = map[string][]string{
@@ -225,6 +228,14 @@ func (q Query) decode(body []byte, token string) (Answer, string) {
 		return Answer{}, "invalid_answer"
 	}
 	truncated, ok := m["truncated"].(bool)
+	if q.View == "activity" {
+		found, valid := q.requests(m["activity"])
+		if !ok || !valid {
+			return Answer{}, "invalid_answer"
+		}
+		found.Partial = truncated
+		return Answer{Truncated: truncated, Requests: found}, ""
+	}
 	items, list := m[q.View].([]any)
 	_, sessions := m["sessions"]
 	_, records := m["records"]
@@ -239,5 +250,47 @@ func (q Query) decode(body []byte, token string) (Answer, string) {
 		}
 		items[i] = item
 	}
-	return Answer{truncated, items}, ""
+	return Answer{Truncated: truncated, Items: items}, ""
+}
+
+func (q Query) requests(v any) (out containment.Requests, ok bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return out, false
+	}
+	for key, dst := range map[string]**containment.RequestCount{"direct": &out.Direct, "forwarded": &out.ViaGateway} {
+		if part, exists := m[key]; exists {
+			if *dst, ok = q.count(part); !ok {
+				return out, false
+			}
+		}
+	}
+	return out, len(q.Via) > 0 || out.ViaGateway == nil
+}
+
+func (q Query) count(v any) (*containment.RequestCount, bool) {
+	m, _ := v.(map[string]any)
+	c := &containment.RequestCount{}
+	for key, dst := range map[string]*int64{"requests": &c.Requests, "paths": &c.Paths, "sites": &c.Sites,
+		"status2xx": &c.Status2xx, "status3xx": &c.Status3xx, "status4xx": &c.Status4xx, "status5xx": &c.Status5xx} {
+		n, ok := integer(m[key])
+		if !ok || n < 0 {
+			return nil, false
+		}
+		*dst = n
+	}
+	var err, err2 error
+	c.First, err = timestamp(m["first"])
+	c.Last, err2 = timestamp(m["last"])
+	if err != nil || err2 != nil || c.First.Before(q.From) || c.Last.Before(c.First) || c.Last.After(q.To) || c.Requests == 0 {
+		return nil, false
+	}
+	// 逐个减，别让超大的数加溢出
+	rest := c.Requests
+	for _, n := range []int64{c.Status2xx, c.Status3xx, c.Status4xx, c.Status5xx} {
+		if rest -= n; rest < 0 {
+			return nil, false
+		}
+	}
+	return c, true
 }
