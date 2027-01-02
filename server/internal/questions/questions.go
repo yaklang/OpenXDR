@@ -402,6 +402,11 @@ func Lookup(ctx context.Context, db *ent.Client, req Request, now time.Time) (*R
 			// 存量裸 UUID 主题没有标识，任何事实都不代答；资产角色只作上下文
 			if changeKey(req.Subject) != "" {
 				match = append(match, fact.SubjectEQ(own))
+				old, err := archivedChange(ctx, db, req, own, now)
+				if err != nil {
+					return nil, err
+				}
+				res.Facts = append(res.Facts, old...)
 			}
 			roles, err := db.Fact.Query().Where(append(where, fact.AssetIDEQ(id), fact.KindEQ("asset_role"))...).Limit(10).All(ctx)
 			if err != nil {

@@ -161,7 +161,7 @@ func safeHost(h string) string {
 }
 
 // RenewalSweep 仅对结构化标记为正向授权（effect=grant）的到期事实在到期前 RenewBefore 提问续期，
-// 按「组 × 到期日 × 类型 × 对象类型」合成批量续期问题（subject_kind=renewal）；否定与说明性结论不再提问。
+// 按「组 × 到期日 × 类型 × 对象类型」合成批量续期问题（subject_kind=renewal）；否定与说明性结论不再提问，单项变更的授权到期直接归档也不提问。
 // 每次先幂等回填存量事实的 effect、作废存量未答的单条续期问题，再把新进窗口的正向授权合入对应批次；同一到期周期只问一次
 func RenewalSweep(ctx context.Context, db *ent.Client, now time.Time) (int, error) {
 	if _, err := backfillFactEffects(ctx, db); err != nil {
@@ -235,7 +235,7 @@ func RenewalSweep(ctx context.Context, db *ent.Client, now time.Time) (int, erro
 		for _, f := range rows {
 			cursor = f.ID
 			authKind, batchSubject, ok := renewalBucket(f)
-			if !ok {
+			if !ok || singleChange(f) {
 				continue
 			}
 			if slices.ContainsFunc(askedBaselines[f.ID], func(base time.Time) bool {
