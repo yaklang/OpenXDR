@@ -3421,8 +3421,12 @@ export interface AddressEvidence {
   groupId?: string
   source: string
   rule: string
+  ruleName?: string
   site?: string
+  method?: string
+  path?: string
   count: number
+  hits?: number
   lastAt: string
   httpStatus?: string
   incidentId?: string

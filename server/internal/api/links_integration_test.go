@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -270,6 +271,20 @@ func TestLinkAddressScope(t *testing.T) {
 	linkExpect(t, w, 200, &data)
 	if data.OtherCount != 1 || len(data.History) != 1 || len(data.Evidence) != 1 || data.History[0].Liftable || data.History[0].Reason != "host reason" || strings.Contains(w.Body.String(), "hidden") || strings.Contains(w.Body.String(), other.ID.String()) {
 		t.Fatal("地址记录未按组过滤")
+	}
+	// 地址详情复用 connector.HTTPRequests，路径段里的令牌与矩阵参数必须脱敏
+	waf := db.Integration.Create().SetName("waf-ev").SetOwnerID(f.admin.ID).SetPurpose("manual").SetScopes([]string{"events:write"}).SaveX(ctx)
+	evRaw := fmt.Sprintf(`{"count":12,"metadata":{"observer":%q,"group_id":%q},"src_endpoint":{"ip":"203.0.113.47"},"finding_info":{"analytic":{"name":"敏感探测"}},"evidences":[{"http_request":{"http_method":"GET","url":{"hostname":"shop.example","path":"/reset-password/Abc123456;jsessionid=SECRET"}}}]}`, waf.ID, f.g.ID)
+	wev := db.Event.Create().SetSource("connector").SetTs(time.Now().Add(-time.Hour)).SetClassUID(2004).SetRaw(json.RawMessage(evRaw)).SaveX(ctx)
+	db.Alert.Create().SetGroupID(f.g.ID).SetIntegrationID(waf.ID).SetRuleID("ext:" + waf.ID.String() + ":ban:other").SetSeverity(4).SetTs(wev.Ts).SetEventID(wev.ID).SaveX(ctx)
+	w2 := linkCall(h, viewer, "GET", "/api/containments/addresses/203.0.113.47", nil)
+	var data2 addressDetails
+	linkExpect(t, w2, 200, &data2)
+	if strings.Contains(w2.Body.String(), "Abc123456") || strings.Contains(w2.Body.String(), "SECRET") {
+		t.Fatalf("地址详情页泄露了令牌或矩阵参数：%s", w2.Body.String())
+	}
+	if len(data2.Evidence) < 1 || data2.Evidence[0].Path != "/reset-password/***" || data2.Evidence[0].Method != "GET" || data2.Evidence[0].Hits != 12 || data2.Evidence[0].RuleName != "敏感探测" {
+		t.Fatalf("地址详情证据口径不对：%+v", data2.Evidence)
 	}
 	linkExpect(t, linkCall(h, viewer, "GET", "/api/containments/addresses/invalid", nil), 400, nil)
 }

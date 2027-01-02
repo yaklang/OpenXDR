@@ -116,6 +116,8 @@ The schemas are authoritative. This is the part that needs explaining.
 | `is_alert`, `activity_id` | An alert is created only for `is_alert: true` with `activity_id: 1` (Create). Everything else is stored as evidence |
 | `finding_info.title` | Required for alerts. The server trims the title and replaces runs of whitespace and control characters, including line breaks, with one space. Include visible text |
 | `finding_info.analytic.uid` | Required for alerts. Use a stable rule identifier without control characters. The alert's rule ID is `ext:<integration ID>:<analytic uid>` |
+| `finding_info.analytic.name` | Optional human-readable rule or policy name shown in triage, AI block reviews and the console |
+| `count` | Optional positive integer (`>= 1`) recording how many times the rule or block matched in this event window |
 | `device` | The affected host, if you know it. Not the sensor that saw the traffic. `hostname` must equal the asset's hostname |
 | `evidences[]` | Up to 32 entries with `src_endpoint`, `dst_endpoint`, `connection_info`, `process`, `container`, `file`, `user`, `http_request`. The endpoints are read from the first entry that has any. All of it is optional |
 
@@ -136,6 +138,14 @@ If the product protects several websites, put the one the request was for in `ev
 without a port and at most 256 bytes. Alerts for different sites are kept apart, and triage and the console show the
 name. It is never used to find the asset, to match threat intelligence or to respond. Prefer the name of the configured
 site over the raw `Host` header, and leave the field out if there is none: an empty name rejects the line.
+
+For HTTP detections or WAF bans, you can also send `evidences[].http_request.http_method` (1 to 16 ASCII letters or `-`,
+normalized to uppercase, such as `GET` or `POST`), `evidences[].http_request.url.path` (starting with `/`, up to 512
+bytes, with query string `?…` and fragment `#…` stripped—no `?`, `#`, whitespace or control characters),
+`finding_info.analytic.name` and top-level `count` (`>= 1`). Never include cookies, tokens, query parameter values or
+request bodies. Invalid values in `count`, `http_method` or `url.path` are ignored and stored under `unmapped` instead
+of rejecting the event. These fields are shown in triage, AI block reviews and the console as leads only: they never
+affect attribution, deduplication, threat intelligence or automatic response.
 
 If the product bans a visitor rather than an address, put an opaque ID of that ban in `metadata.correlation_uid` on every
 alert the ban causes, and keep it the same when the visitor changes address. Never use a session ID, cookie or account

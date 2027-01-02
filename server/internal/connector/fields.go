@@ -28,6 +28,7 @@ var activities = map[int][]int64{
 var classes = map[int]fields{
 	ClassDetectionFinding: {
 		"is_alert":     "bool",
+		"count":        "posint",
 		"finding_info": fields{"uid": "uid", "title": "string", "desc": "string", "analytic": fields{"uid": "uid", "name": "string", "type_id": "int", "type": "string", "version": "string"}},
 		"device":       fields{"uid": "uid", "ip": "ip", "hostname": "uid", "name": "string", "type_id": "int"},
 		"evidences": array{
@@ -35,7 +36,7 @@ var classes = map[int]fields{
 			"process":   process,
 			"container": fields{"name": "string", "uid": "string", "runtime": "string", "image": fields{"name": "string", "uid": "string", "tag": "string"}},
 			"file":      file, "user": user,
-			"http_request": fields{"x_forwarded_for": "ips", "url": fields{"hostname": "uid"}},
+			"http_request": fields{"x_forwarded_for": "ips", "http_method": "method", "url": fields{"hostname": "uid", "path": "url_path"}},
 		},
 	},
 	ClassNetworkActivity: {

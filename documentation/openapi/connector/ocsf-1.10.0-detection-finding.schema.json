@@ -50,6 +50,12 @@
       "description": "UTC epoch milliseconds at or after time, at most five minutes ahead. OpenXDR adds a late-arrival convention to OCSF. Events received more than ten minutes after end_time (or time if absent) remain unattributed."
     },
     "message": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854775807,
+      "description": "How many times the detection or block matched within the event window. Values outside this constraint are ignored and stored under unmapped instead of rejecting the line."
+    },
     "is_alert": {"type": "boolean"},
     "finding_info": {
       "type": "object",
@@ -122,6 +128,13 @@
                 "items": {"type": "string", "anyOf": [{"format": "ipv4"}, {"format": "ipv6"}]},
                 "description": "Who a reverse proxy says sent the request, when src_endpoint is the proxy. A lead only: never used for attribution or automatic response."
               },
+              "http_method": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16,
+                "pattern": "^[A-Za-z][A-Za-z-]{0,15}$",
+                "description": "HTTP request method such as GET or POST, normalized to uppercase. A lead only: never used for attribution or automatic response. Values outside this constraint are ignored and stored under unmapped instead of rejecting the line."
+              },
               "url": {
                 "type": "object",
                 "properties": {
@@ -131,6 +144,13 @@
                     "pattern": "\\S",
                     "maxLength": 256,
                     "description": "The website the request was for, without a port. Limited to 256 UTF-8 bytes. A lead only: never used for attribution, threat intelligence or automatic response."
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "pattern": "^/[^?#\\s\\u0000-\\u001f\\u007f-\\u009f]*$",
+                    "description": "Request path starting with /, with query string and fragment stripped, up to 512 UTF-8 bytes. Must not contain query parameters, tokens, cookies or bodies. A lead only: never used for attribution, threat intelligence or automatic response. Values outside this constraint are ignored and stored under unmapped instead of rejecting the line."
                   }
                 }
               }

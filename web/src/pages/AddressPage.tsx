@@ -70,10 +70,13 @@ export function AddressPage() {
                 pagination={{ pageSize: 6, hideOnSinglePage: true, showSizeChanger: false }} scroll={{ x: 640 }} locale={{ emptyText: t('linkNoAlerts') }}
                 columns={[
                   { title: t('thSource'), width: 120, render: (_, a) => <><div>{a.source}</div><Typography.Text type="secondary">{groupName(a.groupId)}</Typography.Text></> },
-                  { title: t('thRule'), render: (_, a) => <Clamp text={a.rule.replace(/^ext:[a-f0-9-]{36}:/i, '')} /> },
+                  { title: t('thRule'), render: (_, a) => <>
+                    <Clamp text={a.ruleName || a.rule.replace(/^ext:[a-f0-9-]{36}:/i, '')} />
+                    {a.path && <Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>{[a.method, a.path].filter(Boolean).join(' ')}</Typography.Text>}
+                  </> },
                   { title: t('linkWebsite'), width: 120, render: (_, a) => a.site || '—' },
                   { title: 'HTTP', width: 70, render: (_, a) => a.httpStatus || '—' },
-                  { title: t('thCount'), width: 70, dataIndex: 'count', align: 'right' },
+                  { title: t('thCount'), width: 70, align: 'right', render: (_, a) => a.hits ? <>{a.count}<Typography.Text type="secondary" style={{ fontSize: 12 }}> ({a.hits})</Typography.Text></> : a.count },
                   { title: t('thLast'), width: 175, render: (_, a) => <><div className="mono">{fmtTime(a.lastAt)}</div>{a.incidentId && <Link to={`/incidents/${a.incidentId}`}>{t('linkOpenIncident')}</Link>}</> },
                 ]} />
             </TableCard>
