@@ -13,7 +13,10 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/alert"
+	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
+	"openxdr/server/ent/incident"
 	"openxdr/server/ent/question"
 	"openxdr/server/internal/audit"
 	"openxdr/server/internal/facts"
@@ -55,6 +58,52 @@ func normalizeChange(subject string) (string, error) {
 		return "", errors.New("变更须带变更标识（小写字母、数字与 . _ -，不超过 80 位），同一项变更每次用同一个标识")
 	}
 	return ChangeSubject(id, key), nil
+}
+
+// singleChange 事实是否只批准某一项变更。变更做完就完了，到期直接归档，不问续期
+func singleChange(f *ent.Fact) bool {
+	_, rest, _ := strings.Cut(f.Subject, ":")
+	return strings.HasPrefix(rest, "change:")
+}
+
+// archivedChange 单项变更的授权到期后，仍能回答到期前那件旧事，免得翻出旧事件又问一遍。
+// 是不是旧事只看平台自己的记录：事件在到期后没有新告警，或待办在到期前就有；说不清的照常提问
+func archivedChange(ctx context.Context, db *ent.Client, req Request, own string, now time.Time) ([]*ent.Fact, error) {
+	if req.Incident == nil && req.Finding == nil {
+		return nil, nil
+	}
+	q := db.Fact.Query().Where(fact.SubjectEQ(own), fact.RetiredAtIsNil(), fact.ExpiresAtLTE(now))
+	if len(req.Groups) > 0 {
+		q = q.Where(fact.Or(fact.GroupIDIsNil(), fact.GroupIDIn(req.Groups...)))
+	}
+	f, err := q.Order(ent.Desc(fact.FieldExpiresAt)).First(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	end := *f.ExpiresAt
+	if req.At != nil && req.At.After(end) {
+		return nil, nil
+	}
+	if req.Finding != nil {
+		ok, err := db.Finding.Query().Where(finding.IDEQ(*req.Finding), finding.FirstSeenLTE(end)).Exist(ctx)
+		if err != nil || !ok {
+			return nil, err
+		}
+	}
+	if req.Incident != nil {
+		ok, err := db.Incident.Query().Where(incident.IDEQ(*req.Incident), incident.CreatedAtLTE(end)).Exist(ctx)
+		if err != nil || !ok {
+			return nil, err
+		}
+		newer, err := db.Alert.Query().Where(alert.IncidentIDEQ(*req.Incident), alert.Or(alert.TsGT(end), alert.LastTsGT(end))).Exist(ctx)
+		if err != nil || newer {
+			return nil, err
+		}
+	}
+	return []*ent.Fact{f}, nil
 }
 
 // changeFactSubject 作答写回的变更事实主题：带变更标识；存量问题没有标识，按问题编号补一个，只回答这一个问题

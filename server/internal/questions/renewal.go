@@ -164,7 +164,7 @@ func voidLegacyRenewals(ctx context.Context, db *ent.Client, now time.Time) (int
 		}
 		n, err := tx.Question.Update().Where(question.IDEQ(q.ID), question.StatusEQ("open")).
 			SetStatus("voided").SetAnsweredBy("system").SetAnsweredAt(now).
-			SetAnswer(&schema.QuestionAnswer{Choice: "voided_superseded", Content: "续期提醒已改按批合并，此单条问题作废"}).Save(ctx)
+			SetAnswer(&schema.QuestionAnswer{Choice: "voided_superseded", Content: "续期提醒已改按批合并，单项变更不再问续期，此单条问题作废"}).Save(ctx)
 		if err == nil && n == 1 {
 			detail := fmt.Sprintf("%s %s fact %s 已作废：续期提醒已改按批合并", Ref(q.ID), q.Kind, q.Subject)
 			err = audit.Checked(ctx, tx.AuditLog.Create(), "system", "server", "question_voided", q.ID.String(), detail)

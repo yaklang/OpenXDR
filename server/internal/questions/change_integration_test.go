@@ -127,3 +127,66 @@ func TestReopenCrossChangeAnswers(t *testing.T) {
 		t.Fatalf("只剩存量 permission 问题待答：%d", n)
 	}
 }
+
+// 单项变更的授权到期不问续期；归档后只回答到期前的旧事，到期后又发生的照常提问
+func TestSingleChangeArchivesWithoutRenewal(t *testing.T) {
+	ctx, db := testdb.New(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	g := db.Group.Create().SetName("ops").SaveX(ctx)
+	h := db.Asset.Create().SetHostname("pve1").SetGroupID(g.ID).SaveX(ctx)
+	end := now.Add(48 * time.Hour)
+	req := Request{Kind: "authorization", SubjectKind: "change", Subject: ChangeSubject(h.ID, "destroy-vm176"), Groups: []uuid.UUID{g.ID}, Source: "ask_controller"}
+	first, err := Ask(ctx, db, req, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := answer(t, ctx, db, first.Question.ID, AnswerInput{Choice: "grant", Content: "删除临时机", ExpiresInDays: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Fact.UpdateOneID(out.Fact.ID).SetExpiresAt(end).ExecX(ctx)
+	if n, err := RenewalSweep(ctx, db, now); err != nil || n != 0 || db.Question.Query().Where(question.SubjectKindEQ("renewal")).CountX(ctx) != 0 {
+		t.Fatalf("单项变更不该问续期：%d %v", n, err)
+	}
+
+	later := end.Add(time.Hour)
+	before, after := end.Add(-time.Hour), end.Add(30*time.Minute)
+	incidentAt := func(created time.Time, alerts ...time.Time) *uuid.UUID {
+		in := db.Incident.Create().SetTitle("t").SetGraph(json.RawMessage(`{}`)).SetCreatedAt(created).SaveX(ctx)
+		for _, ts := range alerts {
+			db.Alert.Create().SetRuleID("r").SetSeverity(3).SetTs(ts).SetIncidentID(in.ID).SaveX(ctx)
+		}
+		return &in.ID
+	}
+	for _, c := range []struct {
+		name     string
+		incident *uuid.UUID
+		at       *time.Time
+		want     bool
+	}{
+		{"旧事件", incidentAt(before, before), nil, true},
+		{"旧事件写明发生时刻", incidentAt(before, before), &before, true},
+		{"没有事件也没有待办", nil, &before, false},
+		{"到期后的新事件谎报旧时刻", incidentAt(after, after), &before, false},
+		{"旧事件到期后又来新告警", incidentAt(before, before, after), nil, false},
+		{"发生在到期之后", incidentAt(before, before), &after, false},
+	} {
+		r := req
+		r.Incident, r.At = c.incident, c.at
+		res, err := Lookup(ctx, db, r, later)
+		if err != nil || res.Answered != c.want {
+			t.Errorf("%s：应为 %v，得到 %+v %v", c.name, c.want, res, err)
+		}
+	}
+	other := req
+	other.Subject, other.Incident = ChangeSubject(h.ID, "destroy-vm177"), incidentAt(before, before)
+	if res, err := Lookup(ctx, db, other, later); err != nil || res.Answered {
+		t.Fatalf("归档的授权不能代答另一项变更：%+v %v", res, err)
+	}
+	r := req
+	r.Incident = incidentAt(before, before)
+	db.Fact.UpdateOneID(out.Fact.ID).SetRetiredAt(now).ExecX(ctx)
+	if res, err := Lookup(ctx, db, r, later); err != nil || res.Answered {
+		t.Fatalf("人工停用的授权不能再用：%+v %v", res, err)
+	}
+}
