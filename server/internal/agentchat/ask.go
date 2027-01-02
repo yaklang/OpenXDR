@@ -63,7 +63,7 @@ func (s *Service) ask(ctx context.Context, session *ent.AgentSession, args json.
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return "", errors.New("ask_controller 参数包含额外内容")
 	}
-	if body.Subject.Kind == "rule" || body.Subject.Kind == "fact" {
+	if body.Subject.Kind == "rule" || body.Subject.Kind == "fact" || body.Subject.Kind == "renewal" {
 		return "", errors.New("subject.kind 只能是 key / ip / asset / domain / change")
 	}
 	req := questions.Request{Kind: body.Type, SubjectKind: body.Subject.Kind, Subject: body.Subject.Value, At: body.At,

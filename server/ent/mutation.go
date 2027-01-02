@@ -32265,6 +32265,7 @@ type FactMutation struct {
 	holder         *string
 	shared         *bool
 	content        *string
+	effect         *string
 	source         *string
 	created_by     *string
 	expires_at     *time.Time
@@ -32733,6 +32734,42 @@ func (m *FactMutation) ResetContent() {
 	m.content = nil
 }
 
+// SetEffect sets the "effect" field.
+func (m *FactMutation) SetEffect(s string) {
+	m.effect = &s
+}
+
+// Effect returns the value of the "effect" field in the mutation.
+func (m *FactMutation) Effect() (r string, exists bool) {
+	v := m.effect
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEffect returns the old "effect" field's value of the Fact entity.
+// If the Fact object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *FactMutation) OldEffect(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEffect is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEffect requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEffect: %w", err)
+	}
+	return oldValue.Effect, nil
+}
+
+// ResetEffect resets all changes to the "effect" field.
+func (m *FactMutation) ResetEffect() {
+	m.effect = nil
+}
+
 // SetSource sets the "source" field.
 func (m *FactMutation) SetSource(s string) {
 	m.source = &s
@@ -33091,7 +33128,7 @@ func (m *FactMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *FactMutation) Fields() []string {
-	fields := make([]string, 0, 16)
+	fields := make([]string, 0, 17)
 	if m.created_at != nil {
 		fields = append(fields, fact.FieldCreatedAt)
 	}
@@ -33118,6 +33155,9 @@ func (m *FactMutation) Fields() []string {
 	}
 	if m.content != nil {
 		fields = append(fields, fact.FieldContent)
+	}
+	if m.effect != nil {
+		fields = append(fields, fact.FieldEffect)
 	}
 	if m.source != nil {
 		fields = append(fields, fact.FieldSource)
@@ -33166,6 +33206,8 @@ func (m *FactMutation) Field(name string) (ent.Value, bool) {
 		return m.Shared()
 	case fact.FieldContent:
 		return m.Content()
+	case fact.FieldEffect:
+		return m.Effect()
 	case fact.FieldSource:
 		return m.Source()
 	case fact.FieldCreatedBy:
@@ -33207,6 +33249,8 @@ func (m *FactMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldShared(ctx)
 	case fact.FieldContent:
 		return m.OldContent(ctx)
+	case fact.FieldEffect:
+		return m.OldEffect(ctx)
 	case fact.FieldSource:
 		return m.OldSource(ctx)
 	case fact.FieldCreatedBy:
@@ -33292,6 +33336,13 @@ func (m *FactMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetContent(v)
+		return nil
+	case fact.FieldEffect:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEffect(v)
 		return nil
 	case fact.FieldSource:
 		v, ok := value.(string)
@@ -33471,6 +33522,9 @@ func (m *FactMutation) ResetField(name string) error {
 		return nil
 	case fact.FieldContent:
 		m.ResetContent()
+		return nil
+	case fact.FieldEffect:
+		m.ResetEffect()
 		return nil
 	case fact.FieldSource:
 		m.ResetSource()
@@ -54940,35 +54994,37 @@ func (m *ProductLinkMutation) ResetEdge(name string) error {
 // QuestionMutation represents an operation that mutates the Question nodes in the graph.
 type QuestionMutation struct {
 	config
-	op                 Op
-	typ                string
-	id                 *uuid.UUID
-	created_at         *time.Time
-	updated_at         *time.Time
-	kind               *string
-	subject_kind       *string
-	subject            *string
-	status             *string
-	group_ids          *[]uuid.UUID
-	appendgroup_ids    []uuid.UUID
-	incident_ids       *[]uuid.UUID
-	appendincident_ids []uuid.UUID
-	finding_ids        *[]uuid.UUID
-	appendfinding_ids  []uuid.UUID
-	evidence           *[]schema.QuestionEvidence
-	appendevidence     []schema.QuestionEvidence
-	asked_count        *int
-	addasked_count     *int
-	created_by         *string
-	answer             **schema.QuestionAnswer
-	answered_by        *string
-	answered_at        *time.Time
-	fact_id            *uuid.UUID
-	rule_id            *uuid.UUID
-	clearedFields      map[string]struct{}
-	done               bool
-	oldValue           func(context.Context) (*Question, error)
-	predicates         []predicate.Question
+	op                  Op
+	typ                 string
+	id                  *uuid.UUID
+	created_at          *time.Time
+	updated_at          *time.Time
+	kind                *string
+	subject_kind        *string
+	subject             *string
+	status              *string
+	group_ids           *[]uuid.UUID
+	appendgroup_ids     []uuid.UUID
+	incident_ids        *[]uuid.UUID
+	appendincident_ids  []uuid.UUID
+	finding_ids         *[]uuid.UUID
+	appendfinding_ids   []uuid.UUID
+	evidence            *[]schema.QuestionEvidence
+	appendevidence      []schema.QuestionEvidence
+	renewal_items       *[]schema.RenewalItem
+	appendrenewal_items []schema.RenewalItem
+	asked_count         *int
+	addasked_count      *int
+	created_by          *string
+	answer              **schema.QuestionAnswer
+	answered_by         *string
+	answered_at         *time.Time
+	fact_id             *uuid.UUID
+	rule_id             *uuid.UUID
+	clearedFields       map[string]struct{}
+	done                bool
+	oldValue            func(context.Context) (*Question, error)
+	predicates          []predicate.Question
 }
 
 var _ ent.Mutation = (*QuestionMutation)(nil)
@@ -55551,6 +55607,71 @@ func (m *QuestionMutation) ResetEvidence() {
 	delete(m.clearedFields, question.FieldEvidence)
 }
 
+// SetRenewalItems sets the "renewal_items" field.
+func (m *QuestionMutation) SetRenewalItems(si []schema.RenewalItem) {
+	m.renewal_items = &si
+	m.appendrenewal_items = nil
+}
+
+// RenewalItems returns the value of the "renewal_items" field in the mutation.
+func (m *QuestionMutation) RenewalItems() (r []schema.RenewalItem, exists bool) {
+	v := m.renewal_items
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRenewalItems returns the old "renewal_items" field's value of the Question entity.
+// If the Question object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *QuestionMutation) OldRenewalItems(ctx context.Context) (v []schema.RenewalItem, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRenewalItems is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRenewalItems requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRenewalItems: %w", err)
+	}
+	return oldValue.RenewalItems, nil
+}
+
+// AppendRenewalItems adds si to the "renewal_items" field.
+func (m *QuestionMutation) AppendRenewalItems(si []schema.RenewalItem) {
+	m.appendrenewal_items = append(m.appendrenewal_items, si...)
+}
+
+// AppendedRenewalItems returns the list of values that were appended to the "renewal_items" field in this mutation.
+func (m *QuestionMutation) AppendedRenewalItems() ([]schema.RenewalItem, bool) {
+	if len(m.appendrenewal_items) == 0 {
+		return nil, false
+	}
+	return m.appendrenewal_items, true
+}
+
+// ClearRenewalItems clears the value of the "renewal_items" field.
+func (m *QuestionMutation) ClearRenewalItems() {
+	m.renewal_items = nil
+	m.appendrenewal_items = nil
+	m.clearedFields[question.FieldRenewalItems] = struct{}{}
+}
+
+// RenewalItemsCleared returns if the "renewal_items" field was cleared in this mutation.
+func (m *QuestionMutation) RenewalItemsCleared() bool {
+	_, ok := m.clearedFields[question.FieldRenewalItems]
+	return ok
+}
+
+// ResetRenewalItems resets all changes to the "renewal_items" field.
+func (m *QuestionMutation) ResetRenewalItems() {
+	m.renewal_items = nil
+	m.appendrenewal_items = nil
+	delete(m.clearedFields, question.FieldRenewalItems)
+}
+
 // SetAskedCount sets the "asked_count" field.
 func (m *QuestionMutation) SetAskedCount(i int) {
 	m.asked_count = &i
@@ -55922,7 +56043,7 @@ func (m *QuestionMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *QuestionMutation) Fields() []string {
-	fields := make([]string, 0, 17)
+	fields := make([]string, 0, 18)
 	if m.created_at != nil {
 		fields = append(fields, question.FieldCreatedAt)
 	}
@@ -55952,6 +56073,9 @@ func (m *QuestionMutation) Fields() []string {
 	}
 	if m.evidence != nil {
 		fields = append(fields, question.FieldEvidence)
+	}
+	if m.renewal_items != nil {
+		fields = append(fields, question.FieldRenewalItems)
 	}
 	if m.asked_count != nil {
 		fields = append(fields, question.FieldAskedCount)
@@ -56002,6 +56126,8 @@ func (m *QuestionMutation) Field(name string) (ent.Value, bool) {
 		return m.FindingIds()
 	case question.FieldEvidence:
 		return m.Evidence()
+	case question.FieldRenewalItems:
+		return m.RenewalItems()
 	case question.FieldAskedCount:
 		return m.AskedCount()
 	case question.FieldCreatedBy:
@@ -56045,6 +56171,8 @@ func (m *QuestionMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldFindingIds(ctx)
 	case question.FieldEvidence:
 		return m.OldEvidence(ctx)
+	case question.FieldRenewalItems:
+		return m.OldRenewalItems(ctx)
 	case question.FieldAskedCount:
 		return m.OldAskedCount(ctx)
 	case question.FieldCreatedBy:
@@ -56137,6 +56265,13 @@ func (m *QuestionMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetEvidence(v)
+		return nil
+	case question.FieldRenewalItems:
+		v, ok := value.([]schema.RenewalItem)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRenewalItems(v)
 		return nil
 	case question.FieldAskedCount:
 		v, ok := value.(int)
@@ -56244,6 +56379,9 @@ func (m *QuestionMutation) ClearedFields() []string {
 	if m.FieldCleared(question.FieldEvidence) {
 		fields = append(fields, question.FieldEvidence)
 	}
+	if m.FieldCleared(question.FieldRenewalItems) {
+		fields = append(fields, question.FieldRenewalItems)
+	}
 	if m.FieldCleared(question.FieldAnswer) {
 		fields = append(fields, question.FieldAnswer)
 	}
@@ -56284,6 +56422,9 @@ func (m *QuestionMutation) ClearField(name string) error {
 		return nil
 	case question.FieldEvidence:
 		m.ClearEvidence()
+		return nil
+	case question.FieldRenewalItems:
+		m.ClearRenewalItems()
 		return nil
 	case question.FieldAnswer:
 		m.ClearAnswer()
@@ -56337,6 +56478,9 @@ func (m *QuestionMutation) ResetField(name string) error {
 		return nil
 	case question.FieldEvidence:
 		m.ResetEvidence()
+		return nil
+	case question.FieldRenewalItems:
+		m.ResetRenewalItems()
 		return nil
 	case question.FieldAskedCount:
 		m.ResetAskedCount()

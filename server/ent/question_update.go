@@ -179,6 +179,24 @@ func (_u *QuestionUpdate) ClearEvidence() *QuestionUpdate {
 	return _u
 }
 
+// SetRenewalItems sets the "renewal_items" field.
+func (_u *QuestionUpdate) SetRenewalItems(v []schema.RenewalItem) *QuestionUpdate {
+	_u.mutation.SetRenewalItems(v)
+	return _u
+}
+
+// AppendRenewalItems appends value to the "renewal_items" field.
+func (_u *QuestionUpdate) AppendRenewalItems(v []schema.RenewalItem) *QuestionUpdate {
+	_u.mutation.AppendRenewalItems(v)
+	return _u
+}
+
+// ClearRenewalItems clears the value of the "renewal_items" field.
+func (_u *QuestionUpdate) ClearRenewalItems() *QuestionUpdate {
+	_u.mutation.ClearRenewalItems()
+	return _u
+}
+
 // SetAskedCount sets the "asked_count" field.
 func (_u *QuestionUpdate) SetAskedCount(v int) *QuestionUpdate {
 	_u.mutation.ResetAskedCount()
@@ -418,6 +436,17 @@ func (_u *QuestionUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if _u.mutation.EvidenceCleared() {
 		_spec.ClearField(question.FieldEvidence, field.TypeJSON)
 	}
+	if value, ok := _u.mutation.RenewalItems(); ok {
+		_spec.SetField(question.FieldRenewalItems, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedRenewalItems(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, question.FieldRenewalItems, value)
+		})
+	}
+	if _u.mutation.RenewalItemsCleared() {
+		_spec.ClearField(question.FieldRenewalItems, field.TypeJSON)
+	}
 	if value, ok := _u.mutation.AskedCount(); ok {
 		_spec.SetField(question.FieldAskedCount, field.TypeInt, value)
 	}
@@ -622,6 +651,24 @@ func (_u *QuestionUpdateOne) AppendEvidence(v []schema.QuestionEvidence) *Questi
 // ClearEvidence clears the value of the "evidence" field.
 func (_u *QuestionUpdateOne) ClearEvidence() *QuestionUpdateOne {
 	_u.mutation.ClearEvidence()
+	return _u
+}
+
+// SetRenewalItems sets the "renewal_items" field.
+func (_u *QuestionUpdateOne) SetRenewalItems(v []schema.RenewalItem) *QuestionUpdateOne {
+	_u.mutation.SetRenewalItems(v)
+	return _u
+}
+
+// AppendRenewalItems appends value to the "renewal_items" field.
+func (_u *QuestionUpdateOne) AppendRenewalItems(v []schema.RenewalItem) *QuestionUpdateOne {
+	_u.mutation.AppendRenewalItems(v)
+	return _u
+}
+
+// ClearRenewalItems clears the value of the "renewal_items" field.
+func (_u *QuestionUpdateOne) ClearRenewalItems() *QuestionUpdateOne {
+	_u.mutation.ClearRenewalItems()
 	return _u
 }
 
@@ -893,6 +940,17 @@ func (_u *QuestionUpdateOne) sqlSave(ctx context.Context) (_node *Question, err 
 	}
 	if _u.mutation.EvidenceCleared() {
 		_spec.ClearField(question.FieldEvidence, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.RenewalItems(); ok {
+		_spec.SetField(question.FieldRenewalItems, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedRenewalItems(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, question.FieldRenewalItems, value)
+		})
+	}
+	if _u.mutation.RenewalItemsCleared() {
+		_spec.ClearField(question.FieldRenewalItems, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.AskedCount(); ok {
 		_spec.SetField(question.FieldAskedCount, field.TypeInt, value)

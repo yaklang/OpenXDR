@@ -355,3 +355,138 @@ func TestQuestionAndIntentListScopeBeforeLimit(t *testing.T) {
 		t.Fatalf("本组涉及的两条问题都应看得到：%d", len(qs))
 	}
 }
+
+// 批量续期 API：组权限隔离（只看得到自己组的批次与事实）、挑着答、单条失败不连累、不可扩大范围、非管理员不能作答
+func TestRenewalBatchAPIAndGroupScope(t *testing.T) {
+	ctx, client := testdb.New(t)
+	g1 := client.Group.Create().SetName("ops").SaveX(ctx)
+	g2 := client.Group.Create().SetName("other").SaveX(ctx)
+	admin := client.User.Create().SetUsername("root").SetPasswordHash("x").SetRole("admin").SaveX(ctx)
+	ana := client.User.Create().SetUsername("ana").SetPasswordHash("x").SetRole("analyst").SaveX(ctx)
+	client.GroupMember.Create().SetGroupID(g1.ID).SetUserID(ana.ID).SetRole("admin").SaveX(ctx)
+
+	now := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+	exp := now.Add(48 * time.Hour)
+	mkGrant := func(gid *uuid.UUID, host string) uuid.UUID {
+		var groups []uuid.UUID
+		if gid != nil {
+			groups = []uuid.UUID{*gid}
+		}
+		res, err := questions.Ask(ctx, client, questions.Request{Kind: "authorization", SubjectKind: "domain", Subject: host, Groups: groups}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := client.Tx(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := questions.Answer(ctx, tx, res.Question.ID, questions.AnswerInput{Choice: "grant", Content: "授权 " + host, ExpiresInDays: 30}, "root", "127.0.0.1", now)
+		if err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		client.Fact.UpdateOneID(out.Fact.ID).SetExpiresAt(exp).ExecX(ctx)
+		return out.Fact.ID
+	}
+
+	f1 := mkGrant(&g1.ID, "a.ops.example.com")
+	f2 := mkGrant(&g1.ID, "b.ops.example.com")
+	f3 := mkGrant(&g1.ID, "c.ops.example.com")
+	_ = mkGrant(&g2.ID, "secret.other.example.com")
+	_ = mkGrant(nil, "global.example.com")
+
+	if added, err := questions.RenewalSweep(ctx, client, now); err != nil || added != 5 {
+		t.Fatalf("RenewalSweep: added=%d err=%v", added, err)
+	}
+
+	h := Control(client, nil)
+	asAdmin := httptest.NewServer(as(admin, h))
+	t.Cleanup(asAdmin.Close)
+	asAna := httptest.NewServer(as(ana, h))
+	t.Cleanup(asAna.Close)
+
+	get := func(s *httptest.Server, path string, v any) int {
+		t.Helper()
+		resp, err := http.Get(s.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if v != nil {
+			_ = json.NewDecoder(resp.Body).Decode(v)
+		}
+		return resp.StatusCode
+	}
+	post := func(s *httptest.Server, path, body string, v any) int {
+		t.Helper()
+		resp, err := http.Post(s.URL+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if v != nil {
+			_ = json.NewDecoder(resp.Body).Decode(v)
+		}
+		return resp.StatusCode
+	}
+
+	// 1. 组用户只看到本组（g1）的续期批次，看不到 g2 与全局
+	var anaRows, adminRows []questionRow
+	if code := get(asAna, "/api/questions?status=open", &anaRows); code != http.StatusOK || len(anaRows) != 1 || anaRows[0].SubjectKind != "renewal" || anaRows[0].RenewalSummary == nil || anaRows[0].RenewalSummary.Total != 3 {
+		t.Fatalf("组用户应只看到本组 1 个批次（含 3 条）：code=%d rows=%+v", code, anaRows)
+	}
+	if code := get(asAdmin, "/api/questions?status=open", &adminRows); code != http.StatusOK || len(adminRows) != 3 {
+		t.Fatalf("平台管理员应看到全部 3 个批次（g1/g2/global）：code=%d len=%d", code, len(adminRows))
+	}
+
+	g1BatchID := anaRows[0].ID
+	var otherBatchID uuid.UUID
+	for _, r := range adminRows {
+		if r.ID != g1BatchID {
+			otherBatchID = r.ID
+			break
+		}
+	}
+	if code := get(asAna, "/api/questions/"+otherBatchID.String(), nil); code != http.StatusForbidden {
+		t.Fatalf("组用户看他组/全局续期批次应返回 403：%d", code)
+	}
+
+	// 2. 组用户可查看本组批次明细，但不能作答
+	var detail questionDetail
+	if code := get(asAna, "/api/questions/"+g1BatchID.String(), &detail); code != http.StatusOK || len(detail.RenewalItems) != 3 {
+		t.Fatalf("本组批次详情应含 3 条明细：code=%d len=%d", code, len(detail.RenewalItems))
+	}
+	if code := post(asAna, "/api/questions/"+g1BatchID.String()+"/answer", `{"choice":"grant"}`, nil); code != http.StatusForbidden {
+		t.Fatalf("非平台管理员不能作答续期批次：%d", code)
+	}
+
+	// 3. 平台管理员挑着答：f1 续 15 天，f2 不续，f3 传非法天数 500（单条失败不连累前两条）
+	var ans1 struct {
+		QuestionStatus string                        `json:"questionStatus"`
+		Succeeded      int                           `json:"succeeded"`
+		Failed         int                           `json:"failed"`
+		Remaining      int                           `json:"remaining"`
+		RenewalResults []questions.RenewalItemResult `json:"renewalResults"`
+	}
+	body1 := fmt.Sprintf(`{"items":[{"factId":"%s","choice":"grant","expiresInDays":15},{"factId":"%s","choice":"deny"},{"factId":"%s","choice":"grant","expiresInDays":500}]}`, f1, f2, f3)
+	if code := post(asAdmin, "/api/questions/"+g1BatchID.String()+"/answer", body1, &ans1); code != http.StatusOK || ans1.Succeeded != 2 || ans1.Failed != 1 || ans1.Remaining != 1 || ans1.QuestionStatus != "open" {
+		t.Fatalf("部分作答结果异常：code=%d res=%+v", code, ans1)
+	}
+
+	// 4. 再答完剩余 f3，问题关闭
+	var ans2 struct {
+		QuestionStatus string `json:"questionStatus"`
+		Succeeded      int    `json:"succeeded"`
+		Remaining      int    `json:"remaining"`
+	}
+	body2 := fmt.Sprintf(`{"items":[{"factId":"%s","choice":"grant","expiresInDays":30}]}`, f3)
+	if code := post(asAdmin, "/api/questions/"+g1BatchID.String()+"/answer", body2, &ans2); code != http.StatusOK || ans2.Succeeded != 1 || ans2.Remaining != 0 || ans2.QuestionStatus != "answered" {
+		t.Fatalf("补答最后一条应结案：code=%d res=%+v", code, ans2)
+	}
+	if code := post(asAdmin, "/api/questions/"+g1BatchID.String()+"/answer", `{"choice":"grant"}`, nil); code != http.StatusConflict {
+		t.Fatalf("已结案批次再答应返回 409：%d", code)
+	}
+}

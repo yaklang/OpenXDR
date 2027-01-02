@@ -131,6 +131,20 @@ func (_c *FactCreate) SetContent(v string) *FactCreate {
 	return _c
 }
 
+// SetEffect sets the "effect" field.
+func (_c *FactCreate) SetEffect(v string) *FactCreate {
+	_c.mutation.SetEffect(v)
+	return _c
+}
+
+// SetNillableEffect sets the "effect" field if the given value is not nil.
+func (_c *FactCreate) SetNillableEffect(v *string) *FactCreate {
+	if v != nil {
+		_c.SetEffect(*v)
+	}
+	return _c
+}
+
 // SetSource sets the "source" field.
 func (_c *FactCreate) SetSource(v string) *FactCreate {
 	_c.mutation.SetSource(v)
@@ -290,6 +304,10 @@ func (_c *FactCreate) defaults() {
 		v := fact.DefaultShared
 		_c.mutation.SetShared(v)
 	}
+	if _, ok := _c.mutation.Effect(); !ok {
+		v := fact.DefaultEffect
+		_c.mutation.SetEffect(v)
+	}
 	if _, ok := _c.mutation.Source(); !ok {
 		v := fact.DefaultSource
 		_c.mutation.SetSource(v)
@@ -326,6 +344,9 @@ func (_c *FactCreate) check() error {
 	}
 	if _, ok := _c.mutation.Content(); !ok {
 		return &ValidationError{Name: "content", err: errors.New(`ent: missing required field "Fact.content"`)}
+	}
+	if _, ok := _c.mutation.Effect(); !ok {
+		return &ValidationError{Name: "effect", err: errors.New(`ent: missing required field "Fact.effect"`)}
 	}
 	if _, ok := _c.mutation.Source(); !ok {
 		return &ValidationError{Name: "source", err: errors.New(`ent: missing required field "Fact.source"`)}
@@ -406,6 +427,10 @@ func (_c *FactCreate) createSpec() (*Fact, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Content(); ok {
 		_spec.SetField(fact.FieldContent, field.TypeString, value)
 		_node.Content = value
+	}
+	if value, ok := _c.mutation.Effect(); ok {
+		_spec.SetField(fact.FieldEffect, field.TypeString, value)
+		_node.Effect = value
 	}
 	if value, ok := _c.mutation.Source(); ok {
 		_spec.SetField(fact.FieldSource, field.TypeString, value)

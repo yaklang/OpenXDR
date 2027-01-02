@@ -495,6 +495,16 @@ func EvidenceNotNil() predicate.Question {
 	return predicate.Question(sql.FieldNotNull(FieldEvidence))
 }
 
+// RenewalItemsIsNil applies the IsNil predicate on the "renewal_items" field.
+func RenewalItemsIsNil() predicate.Question {
+	return predicate.Question(sql.FieldIsNull(FieldRenewalItems))
+}
+
+// RenewalItemsNotNil applies the NotNil predicate on the "renewal_items" field.
+func RenewalItemsNotNil() predicate.Question {
+	return predicate.Question(sql.FieldNotNull(FieldRenewalItems))
+}
+
 // AskedCountEQ applies the EQ predicate on the "asked_count" field.
 func AskedCountEQ(v int) predicate.Question {
 	return predicate.Question(sql.FieldEQ(FieldAskedCount, v))

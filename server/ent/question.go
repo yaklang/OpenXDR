@@ -40,6 +40,8 @@ type Question struct {
 	FindingIds []uuid.UUID `json:"finding_ids,omitempty"`
 	// Evidence holds the value of the "evidence" field.
 	Evidence []schema.QuestionEvidence `json:"evidence,omitempty"`
+	// RenewalItems holds the value of the "renewal_items" field.
+	RenewalItems []schema.RenewalItem `json:"renewal_items,omitempty"`
 	// AskedCount holds the value of the "asked_count" field.
 	AskedCount int `json:"asked_count,omitempty"`
 	// CreatedBy holds the value of the "created_by" field.
@@ -64,7 +66,7 @@ func (*Question) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case question.FieldFactID, question.FieldRuleID:
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
-		case question.FieldGroupIds, question.FieldIncidentIds, question.FieldFindingIds, question.FieldEvidence, question.FieldAnswer:
+		case question.FieldGroupIds, question.FieldIncidentIds, question.FieldFindingIds, question.FieldEvidence, question.FieldRenewalItems, question.FieldAnswer:
 			values[i] = new([]byte)
 		case question.FieldAskedCount:
 			values[i] = new(sql.NullInt64)
@@ -161,6 +163,14 @@ func (_m *Question) assignValues(columns []string, values []any) error {
 			} else if value != nil && len(*value) > 0 {
 				if err := json.Unmarshal(*value, &_m.Evidence); err != nil {
 					return fmt.Errorf("unmarshal field evidence: %w", err)
+				}
+			}
+		case question.FieldRenewalItems:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field renewal_items", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.RenewalItems); err != nil {
+					return fmt.Errorf("unmarshal field renewal_items: %w", err)
 				}
 			}
 		case question.FieldAskedCount:
@@ -276,6 +286,9 @@ func (_m *Question) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("evidence=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Evidence))
+	builder.WriteString(", ")
+	builder.WriteString("renewal_items=")
+	builder.WriteString(fmt.Sprintf("%v", _m.RenewalItems))
 	builder.WriteString(", ")
 	builder.WriteString("asked_count=")
 	builder.WriteString(fmt.Sprintf("%v", _m.AskedCount))

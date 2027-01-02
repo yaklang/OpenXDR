@@ -36,6 +36,7 @@ type factRow struct {
 	HolderName  string     `json:"holderName"`
 	Shared      bool       `json:"shared,omitempty"`
 	Content     string     `json:"content"`
+	Effect      string     `json:"effect,omitempty"`
 	Source      string     `json:"source"`
 	CreatedBy   string     `json:"createdBy"`
 	ExpiresAt   *time.Time `json:"expiresAt"`
@@ -462,7 +463,7 @@ func assetIDs(f *ent.Fact) []uuid.UUID {
 
 func toFactRow(f *ent.Fact, names map[uuid.UUID]string) factRow {
 	row := factRow{ID: f.ID, Ref: facts.Ref("F", f.ID), CreatedAt: f.CreatedAt, UpdatedAt: f.UpdatedAt, Kind: f.Kind, Subject: f.Subject,
-		GroupID: f.GroupID, AssetID: f.AssetID, Holder: f.Holder, Shared: f.Shared, Content: f.Content, Source: f.Source, CreatedBy: f.CreatedBy,
+		GroupID: f.GroupID, AssetID: f.AssetID, Holder: f.Holder, Shared: f.Shared, Content: f.Content, Effect: f.Effect, Source: f.Source, CreatedBy: f.CreatedBy,
 		HolderName: f.Holder, ExpiresAt: f.ExpiresAt, RetiredAt: f.RetiredAt, RetiredBy: f.RetiredBy, CitedCount: f.CitedCount, LastCitedAt: f.LastCitedAt}
 	if f.AssetID != nil {
 		row.Hostname = names[*f.AssetID]

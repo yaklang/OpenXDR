@@ -146,7 +146,8 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 	if err != nil {
 		return Text{}, nil, err
 	}
-	qs, err := n.DB.Question.Query().Where(question.StatusEQ("open")).Select(question.FieldID, question.FieldKind, question.FieldSubjectKind, question.FieldSubject).
+	qs, err := n.DB.Question.Query().Where(question.StatusEQ("open")).
+		Select(question.FieldID, question.FieldKind, question.FieldSubjectKind, question.FieldSubject, question.FieldRenewalItems).
 		Order(ent.Asc(question.FieldCreatedAt, question.FieldID)).All(ctx)
 	if err != nil {
 		return Text{}, nil, err
@@ -201,13 +202,22 @@ func (n *Notifier) dailyMessage(ctx context.Context, t Target, prev daily, now t
 		}
 		events = append(events, title)
 	}
+	renewalBatches, renewalFacts := 0, 0
 	for _, q := range qs {
 		key := "q:" + q.ID.String()
 		listed = append(listed, key)
 		if prev.At.IsZero() || seen[key] {
 			continue
 		}
+		if q.SubjectKind == "renewal" || q.SubjectKind == "fact" {
+			renewalBatches++
+			renewalFacts += questions.RenewalPendingCount(q)
+			continue
+		}
 		asks = append(asks, questions.Ref(q.ID)+" "+questions.KindNames[q.Kind]+"｜"+questions.Label(q.SubjectKind, q.Subject, nil))
+	}
+	if renewalBatches > 0 {
+		asks = append(asks, questions.RenewalSummaryLine(renewalBatches, renewalFacts))
 	}
 	needsAction := len(events)+len(asks) > 0 || pending > 0 || prev.ActionOverflow > 0
 	for _, note := range prev.Notes {

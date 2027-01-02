@@ -121,7 +121,7 @@ HTTP 细节（`doGitHubJSON`，`server/internal/changerecords/github.go:263`）�
 |---|---|---|---|
 | 未结事件（`open`/`triaged`） | 全部告警都挂在已退役资产上（无空资产告警、无非退役资产告警），且 `Work` 无 `ManualLock`、`ManualOwner` 为空（`server/internal/assetretire/retire.go:240`） | 置 `closed`、`resolved_by=system`（`review.ClosedBy`）、`resolution_source=asset_retired`（`server/internal/assetretire/retire.go:47`）、`resolved_at=now`、`resolution` 说明、清 `closure_proposal`；刷新 `incidentwork` 并记状态流转（origin `asset_retired`） | `incident_status` 审计，actor `system`（`server/internal/assetretire/retire.go:278`） |
 | 未结运维待办（`open`） | 所属资产已退役（单资产立即扫，或全局子查询） | 置 `resolved`、`resolved_by=system`、`wake_on=human_reopen`、备注「资产已退役：…」，清租约 | `finding_status` 审计（`server/internal/assetretire/retire.go:422`） |
-| 未答总控问题（`open`，`subject_kind` 非 `rule`/`fact`） | 主题为 `asset`/`change` 时资产已退役，或至少关联一条待办/事件，且关联待办与事件的告警全部落在已退役资产上（`retiredAssetsForQuestion`，`server/internal/assetretire/retire.go:494`） | 置 `voided`、`answered_by=system`、`answer.choice=voided_retired`，**不写事实** | `question_voided` 审计（`server/internal/assetretire/retire.go:485`） |
+| 未答总控问题（`open`，`subject_kind` 非 `rule`/`fact`/`renewal`） | 主题为 `asset`/`change` 时资产已退役，或至少关联一条待办/事件，且关联待办与事件的告警全部落在已退役资产上（`retiredAssetsForQuestion`，`server/internal/assetretire/retire.go:494`） | 置 `voided`、`answered_by=system`、`answer.choice=voided_retired`，**不写事实** | `question_voided` 审计（`server/internal/assetretire/retire.go:485`） |
 
 事件与问题按 UUID 游标分页扫完；待办每轮只取 200 条，靠周期循环补齐。`Retire` 当次用 `sweepAsset` 只扫该资产告警；兜底循环用 `sweepAll` 扫全部退役资产。总控问题日汇总遇到只靠退役资产命中的问题会跳过自动作答，统一交给 `assetretire` 标 `voided_retired`，保持口径一致（`server/internal/questions/digest.go:247`）。
 

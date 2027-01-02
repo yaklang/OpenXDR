@@ -160,9 +160,13 @@ func TestAuthorizationExpiresAndAsksRenewal(t *testing.T) {
 	if n, _ := RenewalSweep(ctx, db, now); n != 0 {
 		t.Fatal("同一到期周期只问一次")
 	}
-	rq := db.Question.Query().Where(question.SubjectKindEQ("fact"), question.StatusEQ("open")).OnlyX(ctx)
-	if _, err := answer(t, ctx, db, rq.ID, AnswerInput{Choice: "grant", ExpiresInDays: 30}); err != nil {
-		t.Fatal(err)
+	rq := db.Question.Query().Where(question.SubjectKindEQ("renewal"), question.StatusEQ("open")).OnlyX(ctx)
+	if len(rq.RenewalItems) != 1 || rq.RenewalItems[0].FactID != out.Fact.ID {
+		t.Fatalf("批量续期应包含该事实：%+v", rq.RenewalItems)
+	}
+	resOut, err := AnswerRenewalBatch(ctx, db, rq.ID, AnswerInput{Choice: "grant", ExpiresInDays: 30}, "admin", "127.0.0.1", now)
+	if err != nil || resOut.Succeeded != 1 || resOut.Failed != 0 || resOut.QuestionStatus != "answered" {
+		t.Fatalf("续期作答失败：%v %+v", err, resOut)
 	}
 	f := db.Fact.GetX(ctx, out.Fact.ID)
 	if f.ExpiresAt.Before(now.Add(31 * 24 * time.Hour)) {

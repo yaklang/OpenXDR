@@ -106,6 +106,12 @@ func (_c *QuestionCreate) SetEvidence(v []schema.QuestionEvidence) *QuestionCrea
 	return _c
 }
 
+// SetRenewalItems sets the "renewal_items" field.
+func (_c *QuestionCreate) SetRenewalItems(v []schema.RenewalItem) *QuestionCreate {
+	_c.mutation.SetRenewalItems(v)
+	return _c
+}
+
 // SetAskedCount sets the "asked_count" field.
 func (_c *QuestionCreate) SetAskedCount(v int) *QuestionCreate {
 	_c.mutation.SetAskedCount(v)
@@ -359,6 +365,10 @@ func (_c *QuestionCreate) createSpec() (*Question, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Evidence(); ok {
 		_spec.SetField(question.FieldEvidence, field.TypeJSON, value)
 		_node.Evidence = value
+	}
+	if value, ok := _c.mutation.RenewalItems(); ok {
+		_spec.SetField(question.FieldRenewalItems, field.TypeJSON, value)
+		_node.RenewalItems = value
 	}
 	if value, ok := _c.mutation.AskedCount(); ok {
 		_spec.SetField(question.FieldAskedCount, field.TypeInt, value)

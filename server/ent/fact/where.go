@@ -100,6 +100,11 @@ func Content(v string) predicate.Fact {
 	return predicate.Fact(sql.FieldEQ(FieldContent, v))
 }
 
+// Effect applies equality check predicate on the "effect" field. It's identical to EffectEQ.
+func Effect(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldEQ(FieldEffect, v))
+}
+
 // Source applies equality check predicate on the "source" field. It's identical to SourceEQ.
 func Source(v string) predicate.Fact {
 	return predicate.Fact(sql.FieldEQ(FieldSource, v))
@@ -583,6 +588,71 @@ func ContentEqualFold(v string) predicate.Fact {
 // ContentContainsFold applies the ContainsFold predicate on the "content" field.
 func ContentContainsFold(v string) predicate.Fact {
 	return predicate.Fact(sql.FieldContainsFold(FieldContent, v))
+}
+
+// EffectEQ applies the EQ predicate on the "effect" field.
+func EffectEQ(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldEQ(FieldEffect, v))
+}
+
+// EffectNEQ applies the NEQ predicate on the "effect" field.
+func EffectNEQ(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldNEQ(FieldEffect, v))
+}
+
+// EffectIn applies the In predicate on the "effect" field.
+func EffectIn(vs ...string) predicate.Fact {
+	return predicate.Fact(sql.FieldIn(FieldEffect, vs...))
+}
+
+// EffectNotIn applies the NotIn predicate on the "effect" field.
+func EffectNotIn(vs ...string) predicate.Fact {
+	return predicate.Fact(sql.FieldNotIn(FieldEffect, vs...))
+}
+
+// EffectGT applies the GT predicate on the "effect" field.
+func EffectGT(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldGT(FieldEffect, v))
+}
+
+// EffectGTE applies the GTE predicate on the "effect" field.
+func EffectGTE(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldGTE(FieldEffect, v))
+}
+
+// EffectLT applies the LT predicate on the "effect" field.
+func EffectLT(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldLT(FieldEffect, v))
+}
+
+// EffectLTE applies the LTE predicate on the "effect" field.
+func EffectLTE(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldLTE(FieldEffect, v))
+}
+
+// EffectContains applies the Contains predicate on the "effect" field.
+func EffectContains(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldContains(FieldEffect, v))
+}
+
+// EffectHasPrefix applies the HasPrefix predicate on the "effect" field.
+func EffectHasPrefix(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldHasPrefix(FieldEffect, v))
+}
+
+// EffectHasSuffix applies the HasSuffix predicate on the "effect" field.
+func EffectHasSuffix(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldHasSuffix(FieldEffect, v))
+}
+
+// EffectEqualFold applies the EqualFold predicate on the "effect" field.
+func EffectEqualFold(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldEqualFold(FieldEffect, v))
+}
+
+// EffectContainsFold applies the ContainsFold predicate on the "effect" field.
+func EffectContainsFold(v string) predicate.Fact {
+	return predicate.Fact(sql.FieldContainsFold(FieldEffect, v))
 }
 
 // SourceEQ applies the EQ predicate on the "source" field.

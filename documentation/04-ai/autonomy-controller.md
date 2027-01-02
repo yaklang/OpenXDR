@@ -12,7 +12,7 @@
 |---|---|---|---|
 | P1a | 权威事实库、运维意图登记、研判/结案审计引用、`/control` 页面 | 已实现 | `server/internal/facts/facts.go:32`、`server/internal/api/control.go:125` |
 | P1b | SSH 钥匙盘点与认领、常设规矩（模板、三档执行、连续出错降级、run 记录） | 已实现 | `server/internal/sshkeys/sshkeys.go:176`、`server/internal/standingrules/catalog.go:199` |
-| P2 | 提问协议 `ask_controller`、主题合并、待答问题、每日群消息、作答写回与重新评估、续期提醒 | 已实现 | `server/internal/questions/questions.go:157`、`server/internal/questions/digest.go:361` |
+| P2 | 提问协议 `ask_controller`、主题合并、待答问题、每日群消息、作答写回与重新评估、批量续期提醒 | 已实现 | `server/internal/questions/questions.go:161`、`server/internal/questions/digest.go:500` |
 | P3 | 根因归并、平台级单一执行者、优先级与预算 | 设计阶段，未发现独立 `controller` 包 | 见 [09-history/autonomy-controller-design.md](../09-history/autonomy-controller-design.md) |
 
 ### 1.2 组件与职责
@@ -21,10 +21,10 @@
 |---|---|---|
 | `facts` | 事实校验、按组/资产/登录身份查找、意图登记校验与查找、引用编号 `F-`/`I-` | `server/internal/facts/facts.go:270` |
 | `standingrules` | 10 个封闭动作模板（8 条内置种子 + 2 条按主机长期授权模板）、待办匹配、预探针、方案构建、三档执行、提议对账、降级 | `server/internal/standingrules/runner.go:85` |
-| `questions` | 问题规范化、确定性查找、主题合并、作答写回、关联待办重排队、续期/作废/补查/受阻待办单活循环、群消息摘要 | `server/internal/questions/questions.go:157` |
+| `questions` | 问题规范化、确定性查找、主题合并、作答写回、关联待办重排队、批量续期/存量收敛/作废/补查/受阻待办单活循环、群消息摘要 | `server/internal/questions/questions.go:161` |
 | `memories` | 组内长期记忆读取与“待复核”提示 | `server/internal/memories/memories.go:36` |
 | `sshkeys` | agent 上报的 authorized_keys 快照物化、登录交叉比对、新钥匙告警与移除提议 | `server/internal/sshkeys/sshkeys.go:176` |
-| `api` | `/api/facts`、`/api/intents`、`/api/standing-rules`、`/api/questions`、`/api/ssh-keys`、`/api/memories` | `server/internal/api/control.go:125`、`server/internal/api/standing_rules.go:101`、`server/internal/api/questions.go:204` |
+| `api` | `/api/facts`、`/api/intents`、`/api/standing-rules`、`/api/questions`、`/api/ssh-keys`、`/api/memories` | `server/internal/api/control.go:125`、`server/internal/api/standing_rules.go:101`、`server/internal/api/questions.go:275` |
 | `notify` | 日报合并待答问题 | `server/internal/notify/daily.go:139` |
 | web | `/control` 总控页（概览、待答问题、钥匙、事实、意图、常设规矩） | `web/src/pages/ControlPage.tsx:24` |
 
@@ -42,7 +42,7 @@
 | `decision` | 主题字符串 | 管理员常设决定 | `subject` 必填 |
 | `change` | 空，配合 `asset_id`；总控写回时为 `<类型>:change:<资产>/<变更标识>` | 已授权变更 | 必须指定 `assetId` |
 
-表结构见 `server/ent/schema/fact.go:21`（表名 `facts`，`server/ent/fact/fact.go:50`）：`id`、`kind`、`subject`、`group_id`（空为全局）、`asset_id`、`holder`（`user:<用户名>` 或 `integration:<集成 ID>`）、`shared`（仅 `key` 有效，`server/internal/facts/facts.go:84`）、`content`、`source`（默认 `human`）、`created_by`、`expires_at`、`retired_at`/`retired_by`、`cited_count`、`last_cited_at`。索引：`(kind, subject)`、`asset_id`（`server/ent/schema/fact.go:49`）。
+表结构见 `server/ent/schema/fact.go:21`（表名 `facts`，`server/ent/fact/fact.go:50`）：`id`、`kind`、`subject`、`group_id`（空为全局）、`asset_id`、`holder`（`user:<用户名>` 或 `integration:<集成 ID>`）、`shared`（仅 `key` 有效，`server/internal/facts/facts.go:84`）、`content`、`effect`（结构化结论方向：`grant` 授权/准许、`deny` 不授权/不准许/不认识、空为说明性或手工录入；仅 `grant` 触发到期续期）、`source`（默认 `human`）、`created_by`、`expires_at`、`retired_at`/`retired_by`、`cited_count`、`last_cited_at`。索引：`(kind, subject)`、`asset_id`（`server/ent/schema/fact.go:52`）。
 
 “有效”由 `facts.Live` 定义：未停用且未过期（`server/internal/facts/facts.go:135`）。停用只是隐藏，引用过它的研判仍能解释依据；`cited_count` 在引用时累加（`facts.Cite`，`server/internal/facts/facts.go:373`）。
 
@@ -137,10 +137,10 @@ Runner 单活（`server/main.go:356`，`server/internal/standingrules/runner.go:
 
 ### 4.1 问题模型与主题合并
 
-- 类型 `kind`：`owner` / `authorization` / `policy` / `permission`；主题对象 `subject_kind`：`key` / `ip` / `asset` / `domain` / `change` / `rule` / `fact`（`server/internal/questions/questions.go:36`、`server/internal/questions/questions.go:39`）。
-- 规范化 `Normalize`（`server/internal/questions/questions.go:105`）：域名小写、去尾点、保留完整主机名，**不归到注册域**（避免授权扩大）；地址去多余写法；变更主题 `<资产 UUID>/<变更标识>`（标识匹配 `^[a-z0-9][a-z0-9._-]{0,79}$`，`server/internal/questions/change.go:26`、`server/internal/questions/change.go:29`）。
-- 表 `questions`（`server/ent/schema/question.go:44`，表名 `server/ent/question/question.go:52`）：`kind`、`subject_kind`、`subject`、`status`（默认 `open`，另有 `answered` / `voided`）、`group_ids`、`incident_ids`、`finding_ids`、`evidence`、`asked_count`（默认 1）、`created_by`、`answer`（`QuestionAnswer`：`choice` / `holder` / `content` / `ruleId` / `tier` / `scope` / `expiresAt`）、`answered_by`、`answered_at`、`fact_id`、`rule_id`。
-- 唯一约束：部分唯一索引 `question_open_subject` 在 `status='open'` 上唯一约束 `(kind, subject_kind, subject)`（`server/ent/schema/question.go:73`）；并发提问撞索引重试为合并（`questions.Ask`，`server/internal/questions/questions.go:157`）。
+- 类型 `kind`：`owner` / `authorization` / `policy` / `permission`；主题对象 `subject_kind`：`key` / `ip` / `asset` / `domain` / `change` / `rule` / `fact`（兼容存量单条续期）/ `renewal`（批量续期，`server/internal/questions/questions.go:36`、`server/internal/questions/questions.go:39`）。
+- 规范化 `Normalize`（`server/internal/questions/questions.go:105`）：域名小写、去尾点、保留完整主机名，**不归到注册域**（避免授权扩大）；地址去多余写法；变更主题 `<资产 UUID>/<变更标识>`（标识匹配 `^[a-z0-9][a-z0-9._-]{0,79}$`，`server/internal/questions/change.go:26`、`server/internal/questions/change.go:29`）；批量续期主题 `<组 UUID 或 global>/<YYYY-MM-DD>/<对象类型>`（`server/internal/questions/renewal.go:57`）。
+- 表 `questions`（`server/ent/schema/question.go:56`，表名 `server/ent/question/question.go:52`）：`kind`、`subject_kind`、`subject`、`status`（默认 `open`，另有 `answered` / `voided`）、`group_ids`、`incident_ids`、`finding_ids`、`evidence`、`renewal_items`（批量续期明细与逐条处理记录，`server/ent/schema/question.go:26`）、`asked_count`（默认 1）、`created_by`、`answer`（`QuestionAnswer`：`choice` / `holder` / `content` / `ruleId` / `tier` / `scope` / `expiresAt`）、`answered_by`、`answered_at`、`fact_id`、`rule_id`。
+- 唯一约束：部分唯一索引 `question_open_subject` 在 `status='open'` 上唯一约束 `(kind, subject_kind, subject)`（`server/ent/schema/question.go:89`）；并发提问撞索引重试为合并（`questions.Ask`，`server/internal/questions/questions.go:161`）。
 - 合并时追加关联组、事件、待办（各最多 200，`maxRefs`）与证据（最近 20，`maxEvidence`），`asked_count` 累计；`maxNote=500`（`server/internal/questions/questions.go:47`）。
 - 同批问题：`BatchKeys`（`server/internal/questions/batch.go:14`）认同一结案审计拒绝里同类型、同对象类型、同一事件同一审计快照的 `ip`/`domain`/`key` 问题；列表给出 `siblings`，作答带 `siblings: true` 时 `AnswerBatch`（`server/internal/questions/batch.go:49`）一并作答（各自写事实、各自落审计）；父域范围答复不外推；资产、变更、规矩不成批。
 
@@ -153,11 +153,11 @@ Runner 单活（`server/main.go:356`，`server/internal/standingrules/runner.go:
 | 常设规矩 `human` 档 | 提 `policy` / `rule` 问题，同一规矩合并；管理员已写决定则总控直接答 | `server/internal/standingrules/runner.go:239` |
 | 结案审计 | 良性/运维会话审计拒绝时返回结构化 `missing_facts`（最多 3 条，只用于拒绝），服务端核对材料原文后提问；主机缺口由 `askHost` 提 `authorization` / `asset` 问题 | `server/internal/closurereview/review.go:64`、`server/internal/closurereview/missing.go:19`、`server/internal/closurereview/stall.go:73` |
 | 受阻待办兜底 | `BlockedSweep` 对卡在 `humanBlockers` 且未挂问题的待办提变更类问题 | `server/internal/questions/blocked.go:18`、`server/internal/questions/blocked.go:23` |
-| 授权续期 | `RenewalSweep` 对 `authorization:` / `permission:` 主题有效事实到期前 3 天提 `authorization` / `fact` 问题，同一到期周期只问一次 | `server/internal/questions/digest.go:113`、`server/internal/questions/questions.go:52` |
+| 授权续期 | `RenewalSweep` 先幂等回填存量事实的结构化 `effect`（`backfillFactEffects`）并条件作废存量未答的单条续期问题（`voidLegacyRenewals`），随后同轮按事实把 `effect=grant` 且距到期 ≤ 3 天的合成批量续期问题（`subject_kind=renewal`）；否定（`deny`）与说明性结论不问续期，同一到期周期只问一次 | `server/internal/questions/digest.go:166`、`server/internal/questions/renewal.go:111`、`server/internal/questions/renewal.go:152`、`server/internal/questions/questions.go:52` |
 
 ### 4.3 确定性查找（`questions.Lookup`）
 
-`Lookup`（`server/internal/questions/questions.go:342`）不调用模型，事实按组裁剪、只取有效：
+`Lookup`（`server/internal/questions/questions.go:346`）不调用模型，事实按组裁剪、只取有效：
 
 | 问题类型 | 确定性答案来源 |
 |---|---|
@@ -165,23 +165,23 @@ Runner 单活（`server/main.go:356`，`server/internal/standingrules/runner.go:
 | `authorization` / `permission` / `policy`（`key`） | 已答的 `<类型>:key:<指纹>` 决定事实；已有有效 `key` 归属事实但尚无授权决定时，把 `key` 事实挂进 `Context` 与问题证据，不直接作答 |
 | 授权/权限（`domain`） | 完整主机名事实 `<类型>:domain:<主机名>`，或后缀链上的父域事实 `<类型>:domain-tree:<父域>`（只往上匹配）；共享托管/外带/隧道类域不给父域范围（名单写死在 `server/internal/questions/domain.go:12`，`DomainScopes` 在 `server/internal/questions/domain.go:42`） |
 | 授权/权限（`asset`） | 同类型、同主机的主机级作答 `<类型>:asset:<资产>`；管理员在事实页直接录入的 `change` 事实（主题无前缀）算主机级授权；单项变更作答不算 |
-| `change` | 只认变更标识完全相同的 `<类型>:change:<资产>/<标识>`；资产角色只作背景；带 `at` 时平台自己下发、成功执行、时间窗覆盖该时刻的写指令是答案（`changeRecords`，`server/internal/questions/questions.go:471`） |
+| `change` | 只认变更标识完全相同的 `<类型>:change:<资产>/<标识>`；资产角色只作背景；带 `at` 时平台自己下发、成功执行、时间窗覆盖该时刻的写指令是答案（`changeRecords`，`server/internal/questions/questions.go:478`） |
 | `rule` | 规矩已不是 `human` 档即以规矩为答复 |
-| `fact` | 续期问题：事实已停用/无到期/已不在提醒窗口即视为已答 |
+| `fact` / `renewal` | 单条存量续期事实已停用/无到期/已不在提醒窗口视为已答；批量续期由 `settleRenewalBatch` 逐条收敛过期/停用/已续条目并统一结案（`server/internal/questions/renewal.go:397`） |
 | 平台记录 | 意图只作 `Context` 参考，不构成授权结论；平台指令/退役/停机保留作为 `Records` |
 
-- 答得出：返回依据编号，记事实引用 `facts.Cite`，落审计 `controller_answered`（`server/internal/questions/questions.go:157`）。自由文本到结构化主题的映射由提问方在工具调用里完成，合并靠规范化主题键，总控本身不用模型。
-- 单活循环 `questions.Run`（`server/internal/questions/digest.go:361`，5 分钟 ticker，`server/main.go:339`）依次：`ReopenCrossChangeAnswers`（变更跨问题作答存量回滚，`server/internal/questions/change.go:82`）、`VoidSweep`（关联待办与事件全结且悬置 > 24h 作废为 `voided`、`choice=voided_resolved`，`server/internal/questions/digest.go:146`）、`BackfillSweep`（确定性收敛：能答的自动答 `choice=auto_lookup`，`answered_by=system`；否则把 `Context` 证据固定挂上，`server/internal/questions/digest.go:235`）、`BlockedSweep`、`RenewalSweep`。
+- 答得出：返回依据编号，记事实引用 `facts.Cite`，落审计 `controller_answered`（`server/internal/questions/questions.go:161`）。自由文本到结构化主题的映射由提问方在工具调用里完成，合并靠规范化主题键，总控本身不用模型。
+- 单活循环 `questions.Run`（`server/internal/questions/digest.go:500`，5 分钟 ticker，`server/main.go:339`）依次：`ReopenCrossChangeAnswers`（变更跨问题作答存量回滚，`server/internal/questions/change.go:82`）、`RenewalSweep`（结构化回填 `effect`、单条存量续期作废与新到期授权批量入队）、`VoidSweep`（关联待办与事件全结且悬置 > 24h 作废为 `voided`、`choice=voided_resolved`，`server/internal/questions/digest.go:275`）、`BackfillSweep`（确定性收敛与批量续期过期清理，`server/internal/questions/digest.go:364`）、`BlockedSweep`。
 - 资产退役时同步把只涉已退役主机的待答问题置 `voided`（`choice=voided_retired`，`server/internal/assetretire/retire.go:485`），把未结待办按“资产已退役”关闭；停机保留应答问题（`server/internal/assetretire/park.go:240`）。
 
 ### 4.4 管理员作答与重新评估
 
-- 只有平台管理员能作答（`server/internal/api/questions.go:398`）；写回、标已答、审计 `question_answered`、关联待办重排队在同一事务（`questions.Answer`，`server/internal/questions/answer.go:65`）。
-- 表单按问题类型：`owner` → `claim`（持有人 + 用途）或 `unknown`；`authorization`/`permission` → `grant` / `deny`、范围、有效期默认 30 天、1–365 天（`DefaultGrantDays`/`MaxGrantDays`，`server/internal/questions/answer.go:26`、`server/internal/questions/answer.go:28`）；`policy` → `rule`（改规矩档位，档位须在模板允许范围，`server/internal/api/questions.go:398` 预校验）或 `decision`；`fact` 续期 → `grant`（在原到期时间上延长）或 `deny`。
-- 域名问题范围：默认仅此主机名（主题 `<类型>:domain:<主机名>`），可选 `DomainScopes` 给出的某一级父域（`<类型>:domain-tree:<父域>`）；共享类域服务端同样拒绝（`subjectFor`，`server/internal/questions/answer.go:129`）。
-- 写回语义：“不认识”“不授权”写成 `decision` 事实，避免被当作资产角色/已授权变更兜底；`asset`/`change` 的 `grant` 写成 `change` 事实；其余写 `key` / `channel` / `asset_role` / `decision`（`owner`，`server/internal/questions/answer.go:194`；`grant`，`server/internal/questions/answer.go:228`）；`renew` 延长原事实到期时间并审计 `fact_renewed`（`server/internal/questions/answer.go:258`）。
-- 重新评估：`requeue`（`server/internal/questions/answer.go:331`）按问题自己的 `finding_ids` 找 `open` 待办，清阻塞、`work_owner=ai`、下次复查设为现在；事件不改状态，新事实进入结案审计“权威事实”一节使快照指纹变化，审计员自然重审；API 作答后还会把关联 `open`/`triaged` 事件的 `work_next_check_at` 提前（`server/internal/api/questions.go:398`）。已答答复也会注入待办跟进/命令评审材料（`server/internal/questions/questions.go:520`，`server/internal/findingreview/review.go:204`、`server/internal/commandreview/review.go:239`）。
-- 每日 09:00（`DISPLAY_TZ`）的[日报](../03-detection/notify.md)列出新增待答问题，最多 5 行。存量只报总数，重启后沿用 `notify.daily` 中上次成功发送的编号集合。
+- 只有平台管理员能作答（`server/internal/api/questions.go:529`）；普通问题写回、标已答、审计 `question_answered`、关联待办重排队在同一事务（`questions.Answer`，`server/internal/questions/answer.go:68`）；批量续期问题走 `AnswerRenewalBatch`（`server/internal/questions/renewal.go:258`），可一次全部续期、全部不续或逐条挑着答，每条事实在独立短事务内校验、仅更新原事实 `expires_at`（不扩大授权范围）并落独立审计（`fact_renewed` / `fact_renewal_declined`），单条校验失败或数据库错误只影响该条且完整返回前面已成功条目，全部条目决定后结案、未答条目按期失效且绝不自动续期。
+- 表单按问题类型：`owner` → `claim`（持有人 + 用途）或 `unknown`；`authorization`/`permission` → `grant` / `deny`、范围、有效期默认 30 天、1–365 天（`DefaultGrantDays`/`MaxGrantDays`，`server/internal/questions/answer.go:29`、`server/internal/questions/answer.go:31`）；`policy` → `rule`（改规矩档位，档位须在模板允许范围，`server/internal/api/questions.go:570` 预校验）或 `decision`；`fact` / `renewal` 续期 → 逐条或整批 `grant`（在原到期时间上延长）或 `deny`。
+- 域名问题范围：默认仅此主机名（主题 `<类型>:domain:<主机名>`），可选 `DomainScopes` 给出的某一级父域（`<类型>:domain-tree:<父域>`）；共享类域服务端同样拒绝（`subjectFor`，`server/internal/questions/answer.go:138`）。
+- 写回语义：“不认识”“不授权”写成 `decision` 事实并带结构化 `effect=deny`，避免被当作资产角色/已授权变更兜底且到期不问续期；`asset`/`change` 的 `grant` 写成 `change` 事实并带 `effect=grant`；其余写 `key` / `channel` / `asset_role` / `decision`（`owner`，`server/internal/questions/answer.go:203`；`grant`，`server/internal/questions/answer.go:238`）；`renew` / `AnswerRenewalBatch` 延长原事实到期时间并审计 `fact_renewed`（`server/internal/questions/answer.go:268`、`server/internal/questions/renewal.go:319`）。
+- 重新评估：`requeue`（`server/internal/questions/answer.go:344`）按问题自己的 `finding_ids` 找 `open` 待办，清阻塞、`work_owner=ai`、下次复查设为现在；事件不改状态，新事实进入结案审计“权威事实”一节使快照指纹变化，审计员自然重审；API 作答后还会把关联 `open`/`triaged` 事件的 `work_next_check_at` 提前（`server/internal/api/questions.go:599`）。已答答复也会注入待办跟进/命令评审材料（`server/internal/questions/questions.go:527`，`server/internal/findingreview/review.go:204`、`server/internal/commandreview/review.go:239`）。
+- 每日 09:00（`DISPLAY_TZ`）的[日报](../03-detection/notify.md)列出新增待答问题，最多 5 行，其中全部新增续期问题合计成一行（`授权续期｜N 批共 M 条授权即将到期`）。存量只报总数，重启后沿用 `notify.daily` 中上次成功发送的编号集合。
 - 控制台 `/control` 页面六个标签：`overview` / `questions` / `keys` / `facts` / `intents` / `rules`（`web/src/pages/ControlPage.tsx:24`）；`?ref=F-…` / `I-…` / `R-…` 可定位并高亮对应行。权限：viewer 只读；analyst 可登记自己名下通道/钥匙的意图、在所属组写记忆；admin 才能作答、认领钥匙、增改停用事实与规矩、删除自定义规矩。所有写操作留审计，不提供批量“全部同意”。
 
 ## 5. SSH 钥匙盘点与认领
@@ -216,16 +216,16 @@ Runner 单活（`server/main.go:356`，`server/internal/standingrules/runner.go:
 
 ### 7.2 状态机
 
-- 问题：`open` → `answered`（管理员、`auto_lookup` 或停机保留 `parked`）或 `voided`（`voided_resolved` / `voided_retired`）；`ReopenCrossChangeAnswers` 可把误自动作答的 change 问题置回 `open` 并审计 `question_reopened`（`server/internal/questions/change.go:82`）。
+- 问题：`open` → `answered`（管理员、`auto_lookup` 或停机保留 `parked`）或 `voided`（`voided_resolved` / `voided_retired` / `voided_superseded` / `voided_expired`）；`ReopenCrossChangeAnswers` 可把误自动作答的 change 问题置回 `open` 并审计 `question_reopened`（`server/internal/questions/change.go:82`）。
 - 常设规矩：`enabled` 开关；`tier` 可由管理员改，或 `auto` 连续失败 2 次自动降为 `propose`；改档位清零 `consecutive_failures` 与降级字段。
 - 规矩 run：`pending_approval` → `succeeded` / `failed` / `rejected` / `expired`；`human` 直接 `queued_human`；条件不满足或探针失败记 `skipped`（6 小时内不重复）。
 - 意图：`starts_at` 生效，`expires_at` 自动失效，`ended_at` 提前结束。
 
 ### 7.3 权限与审计
 
-- 读：viewer 及以上，按组作用域裁剪（事实、意图、规矩、问题、记忆、钥匙）；非全局管理员仅见涉及本组的问题、只计可见事件/待办（`visibleQuestion`，`server/internal/api/questions.go:115`）。
+- 读：viewer 及以上，按组作用域裁剪（事实、意图、规矩、问题、记忆、钥匙）；非全局管理员仅见涉及本组的问题、只计可见事件/待办（`visibleQuestion`，`server/internal/api/questions.go:166`）。
 - 写：admin 可增改停用事实、认领钥匙、增改删规矩（内置规矩不可删，只能停用，`server/internal/api/standing_rules.go:342`）、作答问题；analyst 可登记名下意图、写组内记忆；意图只能由登记人或 admin 结束。
-- 审计事件：`fact_created` / `fact_updated` / `fact_retired`、`intent_registered` / `intent_ended`、`standing_rule_created` / `standing_rule_deleted` / `standing_rule_tier_changed`、`standing_rule_queued_human` / `proposed` / `auto_executed` / `auto_failed` / `degraded` / `proposal_executed` / `proposal_failed`、`controller_answered`、`question_created` / `question_answered` / `question_voided` / `question_reopened`、`fact_renewed`、`memory_create` / `memory_update` / `memory_delete`、`asset_parked`。
+- 审计事件：`fact_created` / `fact_updated` / `fact_retired`、`intent_registered` / `intent_ended`、`standing_rule_created` / `standing_rule_deleted` / `standing_rule_tier_changed`、`standing_rule_queued_human` / `proposed` / `auto_executed` / `auto_failed` / `degraded` / `proposal_executed` / `proposal_failed`、`controller_answered`、`question_created` / `question_answered` / `question_voided` / `question_reopened`、`fact_renewed` / `fact_renewal_declined`、`memory_create` / `memory_update` / `memory_delete`、`asset_parked`。
 
 ### 7.4 边界与已知限制
 
@@ -240,9 +240,9 @@ Runner 单活（`server/main.go:356`，`server/internal/standingrules/runner.go:
 
 ## P2 实现说明（2026-11-15）
 
-P2 代码在 `server/internal/questions`（问题、确定性查找、合并、作答、续期提醒、群消息摘要），表 `questions`（`server/ent/schema/question.go:44`）。
+P2 代码在 `server/internal/questions`（问题、确定性查找、合并、作答、批量续期提醒、群消息摘要），表 `questions`（`server/ent/schema/question.go:56`）。
 
-**问题与合并**：类型（`owner` / `authorization` / `policy` / `permission`）与主题对象（`key` 指纹、`ip` 地址或网段、`asset` 资产、`domain` 域名、`change` 资产上的变更、`rule` 常设规矩、`fact` 到期事实）。主题先规范化：域名小写、去尾点，保留完整主机名，**不归到注册域**（避免把单个 COS 桶授权扩大成整个云厂商）；地址去掉多余写法。控制台按注册域分组展示，每个问题仍各自作答。同一 `(kind, subject_kind, subject)` 同时只有一条待答（部分唯一索引 `question_open_subject`，并发提问撞索引就重试为合并），合并时追加关联组、事件、待办（各最多 200）与证据（最近 20 条），`asked_count` 累计被问次数（`server/internal/questions/questions.go:210`、`server/internal/questions/questions.go:272`）。
+**问题与合并**：类型（`owner` / `authorization` / `policy` / `permission`）与主题对象（`key` 指纹、`ip` 地址或网段、`asset` 资产、`domain` 域名、`change` 资产上的变更、`rule` 常设规矩、`fact` 兼容单条到期事实、`renewal` 批量续期）。主题先规范化：域名小写、去尾点，保留完整主机名，**不归到注册域**（避免把单个 COS 桶授权扩大成整个云厂商）；地址去掉多余写法。控制台按注册域分组展示，每个问题仍各自作答。同一 `(kind, subject_kind, subject)` 同时只有一条待答（部分唯一索引 `question_open_subject`，并发提问撞索引就重试为合并），合并时追加关联组、事件、待办（各最多 200）与证据（最近 20 条），`asked_count` 累计被问次数（`server/internal/questions/questions.go:214`、`server/internal/questions/questions.go:276`）。
 
 **提问入口**：
 - Pi 会话工具 `ask_controller`（沙箱里是 `xdr ask`）：`{type, subject:{kind,value}, question, finding_id?, incident_id?, at?}`；change 问题必须带 `change_key`（带待办且没给时按 `finding-<key>` 生成）。组、证据引用与提问人由会话确定：主机、待办、事件必须属于本组，跟进任务只能引用本轮领取的待办；模型不能就规矩或事实提问。每个会话最多新开 10 个问题，合并不限（`server/internal/agentchat/ask.go:45`）。
@@ -250,17 +250,17 @@ P2 代码在 `server/internal/questions`（问题、确定性查找、合并、�
 - 常设规矩 `human` 档：不再逐条推送，改为提 `policy` / `rule` 问题，同一规矩合并成一条；管理员对规矩写过决定的，总控直接答复，待办交回平台（`server/internal/standingrules/runner.go:239`）。管理员改档位后同一待办按新档位再走一次。
 - 结案审计：良性/运维会话审计员回复多一个结构化字段 `missing_facts`（最多 3 条，只用于拒绝）：拒绝原因是行为落在已登记事实范围之外时，列出缺的事实 `{kind: authorization|owner|policy, subject_kind: domain|ip|key|asset, subject}`。服务端核对后才提问：域名、地址、指纹必须在审计材料原文里出现过，主机名必须是本事件的主机（换成资产 ID）；对不上的丢弃（`server/internal/closurereview/missing.go:44`）。提问在审计结论落库之后做，失败只记日志（`server/internal/closurereview/missing.go:19`）。
 
-**确定性查找**（`questions.Lookup`，不调用模型）：事实按组裁剪、只取有效；钥匙归属看 `key` 事实，授权/权限/策略看已答的 `<类型>:key:<指纹>` 决定事实（已有有效 `key` 归属但尚未作答授权时，把 `key` 事实固定挂进 `Context` 与问题证据，避免管理员再翻事实表）；地址归属看覆盖它的 `channel` 事实；主机归属看 `asset_role`；主机或变更授权看该主机的 `change` 事实（管理员直接录入的也算）；已退役主机直接用退役记录作答；`parked_at` 停机保留主机用停机保留记录回答归属/策略；平台自身组件（服务端配置环境变量、`TLS_CERT_FILE` 证书 SAN、通知 `linkBase` 及在线资产上的 `openxdr-server` / `sandboxd` / `openxdr-witness` 等进程与容器确定性识别）在归属类问题上直接答“这是 OpenXDR 平台自身组件”（`server/internal/questions/platform.go:287`）；域名还按后缀链往上匹配 `<类型>:domain-tree:<父域>`；规矩已非人工档就以规矩为答复；变更类带 `at` 时平台自己下发、成功执行、窗口覆盖该时刻的写指令是答案（`server/internal/questions/questions.go:471`）。运维意图只作参考附上，不构成授权结论。答得出返回依据编号、记一次事实引用、落审计 `controller_answered`。
+**确定性查找**（`questions.Lookup`，不调用模型）：事实按组裁剪、只取有效；钥匙归属看 `key` 事实，授权/权限/策略看已答的 `<类型>:key:<指纹>` 决定事实（已有有效 `key` 归属但尚未作答授权时，把 `key` 事实固定挂进 `Context` 与问题证据，避免管理员再翻事实表）；地址归属看覆盖它的 `channel` 事实；主机归属看 `asset_role`；主机或变更授权看该主机的 `change` 事实（管理员直接录入的也算）；已退役主机直接用退役记录作答；`parked_at` 停机保留主机用停机保留记录回答归属/策略；平台自身组件（服务端配置环境变量、`TLS_CERT_FILE` 证书 SAN、通知 `linkBase` 及在线资产上的 `openxdr-server` / `sandboxd` / `openxdr-witness` 等进程与容器确定性识别）在归属类问题上直接答“这是 OpenXDR 平台自身组件”（`server/internal/questions/platform.go:287`）；域名还按后缀链往上匹配 `<类型>:domain-tree:<父域>`；规矩已非人工档就以规矩为答复；变更类带 `at` 时平台自己下发、成功执行、窗口覆盖该时刻的写指令是答案（`server/internal/questions/questions.go:478`）。运维意图只作参考附上，不构成授权结论。答得出返回依据编号、记一次事实引用、落审计 `controller_answered`。
 
 **过时与退役收敛**：资产退役时（及单活兜底循环）把只涉已退役主机的待答问题按“资产已退役，问题作废”（`status=voided`，`choice=voided_retired`）关闭并审计 `question_voided`；关联待办与事件均已解决/关闭、悬置超过 24 小时（`StaleQuestionAge`，`server/internal/questions/digest.go:26`）仍未作答的问题由 `VoidSweep` 自动作废（`choice=voided_resolved`，不写事实）；停机保留（`asset_parked`）收敛静默待办与“是否计划停机”问题（`server/internal/assetretire/park.go:240`）。
 
-**每日群消息**只列问题编号、类型和受限对象标签，附 `/control?tab=questions` 链接。指纹截短、域名去链接化，不放作答令牌、提问原文、钥匙注释、命令行和审计理由（`server/internal/notify/daily.go:139`）。
+**每日群消息**只列问题编号、类型和受限对象标签（全部新增续期问题合计成一行），附 `/control?tab=questions` 链接。指纹截短、域名去链接化，不放作答令牌、提问原文、钥匙注释、命令行和审计理由（`server/internal/notify/daily.go:139`）。
 
-**作答**：控制台总控页“待答问题”标签（菜单徽标为待答数），卡片显示一句话与影响面，展开才看关联事件、待办与证据原文（标明不可信）。只有平台管理员能作答；表单按类型：归属 → 认领（持有人、用途）或不认识；授权/权限 → 授权或不授权、范围、有效期（默认 30 天，1–365）；策略 → 调整规矩档位或写入决定；续期 → 续期（在原到期时间上延长）或不续期。域名问题可选“仅此主机名”或“整个 `<父域>`”（`DomainScopes` 从主机名逐级往上取到注册域；共享托管/外带/隧道类域不给父域，服务端同样拒绝，`server/internal/questions/domain.go:42`）。“不认识”“不授权”也写成 `decision` 事实，同类问题下次由总控直接答复；它们不会被当作高危告警的业务兜底。写回、标已答、审计 `question_answered`、关联待办重新排队在同一事务里；不提供批量同意（`server/internal/questions/answer.go:65`）。
+**作答**：控制台总控页“待答问题”标签（菜单徽标为待答数），卡片显示一句话与影响面，展开才看关联事件、待办、续期清单与证据原文（标明不可信）。只有平台管理员能作答；表单按类型：归属 → 认领（持有人、用途）或不认识；授权/权限 → 授权或不授权、范围、有效期（默认 30 天，1–365）；策略 → 调整规矩档位或写入决定；批量续期 → 列出同批各条授权，支持全部续期、全部不续或逐条挑着答，每条独立事务写回与审计（单条失败不连累其余，不扩大范围，不自动续期）。域名问题可选“仅此主机名”或“整个 `<父域>`”（`DomainScopes` 从主机名逐级往上取到注册域；共享托管/外带/隧道类域不给父域，服务端同样拒绝，`server/internal/questions/domain.go:42`）。“不认识”“不授权”写成 `decision` 事实并带 `effect=deny`，同类问题下次由总控直接答复，到期后默认即不授权故不再问续期；它们不会被当作高危告警的业务兜底（`server/internal/questions/answer.go:68`、`server/internal/questions/renewal.go:258`）。
 
-**重新评估**：待办——问题自己的 `finding_ids` 里 `open` 待办解除阻塞、交回平台（`work_owner=ai`）、下次复查设为现在（`requeue`，`server/internal/questions/answer.go:331`）。事件——结案审计快照指纹本来就包含材料里的权威事实一节；作答写回的事实除按资产、登录身份、组被正常查到外，还会按“已答问题关联了这个事件”直接并进该事件的权威事实一节（`questions.FactsForIncident`，`server/internal/questions/questions.go:538`），快照必然变化，“同快照不再重审”自动失效，审计员按新事实重审。
+**重新评估**：待办——问题自己的 `finding_ids` 里 `open` 待办解除阻塞、交回平台（`work_owner=ai`）、下次复查设为现在（`requeue`，`server/internal/questions/answer.go:344`）。事件——结案审计快照指纹本来就包含材料里的权威事实一节；作答写回的事实除按资产、登录身份、组被正常查到外，还会按“已答问题关联了这个事件”直接并进该事件的权威事实一节（`questions.FactsForIncident`，`server/internal/questions/questions.go:545`），快照必然变化，“同快照不再重审”自动失效，审计员按新事实重审。
 
-**到期提醒**：单活任务 `questions-renewal`（`server/main.go:339`）每小时扫一次作答写回的授权与权限事实（主题以 `authorization:` / `permission:` 开头），到期前 3 天（`RenewBefore`，`server/internal/questions/questions.go:52`）提一个 `authorization` / `fact` 问题进同一队列；同一到期周期只问一次，续期后到期时间后移才进入下一周期；管理员手工录入的事实不在此列（`RenewalSweep`，`server/internal/questions/digest.go:113`）。
+**到期提醒**：单活任务 `questions-renewal`（`server/main.go:339`）每 5 分钟运行一轮：`backfillFactEffects` 按原已答问题的结构化 `answer.choice` 回填存量事实的 `effect`（不猜文字），`voidLegacyRenewals` 条件作废存量未答的单条续期问题，同轮 `RenewalSweep` 仅对 `effect=grant` 的授权与权限事实在到期前 3 天（`RenewBefore`，`server/internal/questions/questions.go:52`）按「组 × 到期日 × 类型 × 对象类型」合成 `renewal` 批次问题；同一到期周期只问一次，续期后到期时间后移才进入下一周期；管理员手工录入与否定结论均不触发续期（`RenewalSweep`，`server/internal/questions/digest.go:166`）。
 
 **已知取舍**：
 - `decision` 主题事实不带资产时会进入该组所有事件的审计材料，一次作答会让组内被拒过的事件全部重审一轮（与改事实的现有效果一致）。
@@ -280,6 +280,7 @@ P2 代码在 `server/internal/questions`（问题、确定性查找、合并、�
 | `server/internal/questions/change.go` | 变更主题 `<资产>/<标识>`、存量跨问题作答回滚 |
 | `server/internal/questions/domain.go` | 注册域、父域范围、共享托管/外带/隧道域名单 |
 | `server/internal/questions/digest.go` | `Run` 单活循环、`Digest`、`RenewalSweep`、`VoidSweep`、`BackfillSweep` |
+| `server/internal/questions/renewal.go` | 存量 `effect` 结构化回填、单条存量续期收敛、批量续期逐条独立事务作答与过期清理 |
 | `server/internal/questions/batch.go` | 同批问题 `BatchKeys` / `Siblings` / `AnswerBatch` |
 | `server/internal/questions/blocked.go` | 受阻待办 `BlockedSweep` |
 | `server/internal/questions/platform.go` | 平台自身组件确定性识别（环境变量、证书 SAN、进程/容器） |

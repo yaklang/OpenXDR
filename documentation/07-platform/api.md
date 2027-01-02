@@ -484,9 +484,9 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `PATCH /api/standing-rules/{id}` | analyst（handler 平台 admin） | 部分更新，`clearGroup` 清组归属；32 KiB（`server/internal/api/standing_rules.go:218-341`） |
 | `DELETE /api/standing-rules/{id}` | analyst（handler 平台 admin） | 删除（`server/internal/api/standing_rules.go:342`） |
 | `GET /api/standing-rules/{id}/runs` | viewer | 运行记录；`skipped=1` 过滤跳过项（`server/internal/api/standing_rules.go:372-400`） |
-| `GET /api/questions` | viewer（作用域） | `status` 默认 `open`，可 `answered/voided`；最多 500；含同批兄弟问题（`server/internal/api/questions.go:205-280`） |
-| `GET /api/questions/{id}` | viewer（作用域） | 详情与证据，按组过滤关联事件/待办/会话（`server/internal/api/questions.go:281-397`） |
-| `POST /api/questions/{id}/answer` | admin | `questions.AnswerInput`（严格字段，16 KiB）；同事务写回事实或常设规矩、审计、重排关联待办；201/200（`server/internal/api/questions.go:398-440`） |
+| `GET /api/questions` | viewer（作用域） | `status` 默认 `open`，可 `answered/voided`；最多 500；含同批兄弟问题与批量续期汇总（`server/internal/api/questions.go:276-350`） |
+| `GET /api/questions/{id}` | viewer（作用域） | 详情、证据与批量续期条目清单，按组过滤关联事件/待办/会话与事实（`server/internal/api/questions.go:352-527`） |
+| `POST /api/questions/{id}/answer` | admin | `questions.AnswerInput`（严格字段，16 KiB）；普通问题同事务写回事实或常设规矩、审计、重排关联待办；批量续期按 `items` 或整批 `choice` 逐条独立事务写回与审计（单条失败不连累其余）；200（`server/internal/api/questions.go:529-605`） |
 
 ## 用户、审计与入职
 

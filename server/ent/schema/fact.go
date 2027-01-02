@@ -35,6 +35,9 @@ func (Fact) Fields() []ent.Field {
 		// 多人或多机共用的钥匙（仅 kind=key 有效）：无法唯一定位具体操作主体，不作为运维会话自动结案依据
 		field.Bool("shared").Default(false),
 		field.Text("content"),
+		// 结论方向：授权/权限作答写回 grant（授权/准许）或 deny（不授权/不准许），归属 unknown 写 deny；
+		// 空表示说明性、归属认领或手工录入事实。只有 grant 到期前才提问续期
+		field.String("effect").Default(""),
 		field.String("source").Default("human"),
 		field.String("created_by"),
 		field.Time("expires_at").Optional().Nillable(),

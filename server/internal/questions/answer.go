@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"openxdr/server/ent"
+	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
 	"openxdr/server/ent/question"
 	"openxdr/server/ent/schema"
@@ -48,6 +49,8 @@ type AnswerInput struct {
 	ExpiresInDays int        `json:"expiresInDays"`
 	// Siblings 同一答复一并用到同批问题上（见 BatchKeys）
 	Siblings bool `json:"siblings"`
+	// Items 批量续期问题（subject_kind=renewal）的逐条作答；为空且 Choice 为 grant/deny 时对全部待决定条目生效
+	Items []RenewalDecision `json:"items,omitempty"`
 }
 
 // ErrAnswered 问题已经答过（并发作答或重复提交）
@@ -63,12 +66,18 @@ type Outcome struct {
 // Answer 在调用方的事务里写回事实或常设规矩、标记问题已答、落审计，并把关联待办解除阻塞重新排队。
 // 事件不在这里改：新事实进入结案审计的权威事实一节，快照指纹变化后审计员自然重审
 func Answer(ctx context.Context, tx *ent.Tx, id uuid.UUID, in AnswerInput, actor, remote string, now time.Time) (*Outcome, error) {
-	q, err := tx.Question.Get(ctx, id)
+	q, err := tx.Question.Query().Where(question.IDEQ(id)).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if q.Status != "open" {
 		return nil, ErrAnswered
+	}
+	if q.SubjectKind == "renewal" {
+		return nil, ErrInvalid{errors.New("批量续期问题须走逐条续期接口")}
+	}
+	if len(in.Items) > 0 {
+		return nil, ErrInvalid{errors.New("只有批量续期问题支持 items 参数")}
 	}
 	in.Holder, in.Content = strings.TrimSpace(in.Holder), strings.TrimSpace(in.Content)
 	if utf8.RuneCountInString(in.Content) > maxContent || utf8.RuneCountInString(in.Holder) > 200 {
@@ -167,7 +176,7 @@ func expiry(days int, now time.Time) (time.Time, error) {
 }
 
 // createFact 写一条人工事实；资产类事实的组跟资产走，与控制台录入一致
-func createFact(ctx context.Context, tx *ent.Tx, q *ent.Question, kind, subject, holder, content, actor string, expires *time.Time) (*ent.Fact, error) {
+func createFact(ctx context.Context, tx *ent.Tx, q *ent.Question, kind, subject, holder, content, effect, actor string, expires *time.Time) (*ent.Fact, error) {
 	var assetID *uuid.UUID
 	group := scopeGroup(q)
 	if id, ok := SubjectAsset(q.SubjectKind, q.Subject); ok {
@@ -182,7 +191,7 @@ func createFact(ctx context.Context, tx *ent.Tx, q *ent.Question, kind, subject,
 		return nil, ErrInvalid{err}
 	}
 	f, err := tx.Fact.Create().SetKind(kind).SetSubject(subject).SetNillableGroupID(group).SetNillableAssetID(assetID).
-		SetHolder(holder).SetContent(content).SetSource("human").SetCreatedBy(actor).SetNillableExpiresAt(expires).Save(ctx)
+		SetHolder(holder).SetContent(content).SetEffect(effect).SetSource("human").SetCreatedBy(actor).SetNillableExpiresAt(expires).Save(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +201,7 @@ func createFact(ctx context.Context, tx *ent.Tx, q *ent.Question, kind, subject,
 
 // owner 归属：钥匙 → key 事实，地址 → channel 事实，主机 → asset_role 事实，其余写决定或变更事实
 func owner(ctx context.Context, tx *ent.Tx, q *ent.Question, in AnswerInput, record *schema.QuestionAnswer, actor string, out *Outcome) error {
-	holder, content := in.Holder, in.Content
+	holder, content, effect := in.Holder, in.Content, ""
 	switch in.Choice {
 	case "claim":
 		if holder == "" || content == "" {
@@ -201,6 +210,7 @@ func owner(ctx context.Context, tx *ent.Tx, q *ent.Question, in AnswerInput, rec
 		content = "持有人 " + holder + "，用途：" + content
 	case "unknown":
 		holder = ""
+		effect = effectDeny
 		content = strings.TrimSpace("管理员不认识这个对象，未授权，按可疑对待。" + content)
 	default:
 		return ErrInvalid{errors.New("归属问题只能认领（claim）或不认识（unknown）")}
@@ -220,11 +230,11 @@ func owner(ctx context.Context, tx *ent.Tx, q *ent.Question, in AnswerInput, rec
 	case q.SubjectKind == "asset":
 		kind = "asset_role"
 	}
-	out.Fact, err = createFact(ctx, tx, q, kind, subject, holder, content, actor, nil)
+	out.Fact, err = createFact(ctx, tx, q, kind, subject, holder, content, effect, actor, nil)
 	return err
 }
 
-// grant 授权与权限：一律带到期时间，到期前 RenewBefore 自动再问一次
+// grant 授权与权限：一律带到期时间；只有 grant 写 effect=grant（到期前提醒续期），deny 写 effect=deny（到期后默认即不授权，不再提醒）
 func grant(ctx context.Context, tx *ent.Tx, q *ent.Question, in AnswerInput, record *schema.QuestionAnswer, actor string, now time.Time, out *Outcome) error {
 	if in.Content == "" {
 		return ErrInvalid{errors.New("须写明授权范围")}
@@ -250,13 +260,13 @@ func grant(ctx context.Context, tx *ent.Tx, q *ent.Question, in AnswerInput, rec
 	if in.Choice == "grant" && (q.SubjectKind == "asset" || q.SubjectKind == "change") {
 		kind = "change"
 	}
-	out.Fact, err = createFact(ctx, tx, q, kind, subject, "", prefix+scope+in.Content, actor, &exp)
+	out.Fact, err = createFact(ctx, tx, q, kind, subject, "", prefix+scope+in.Content, in.Choice, actor, &exp)
 	return err
 }
 
-// renew 授权到期续期：续期即延长原事实的到期时间；不续期则让它按时失效
+// renew 存量单条授权到期续期：续期即延长原事实的到期时间；不续期则让它按时失效
 func renew(ctx context.Context, tx *ent.Tx, q *ent.Question, in AnswerInput, record *schema.QuestionAnswer, actor, remote string, now time.Time, out *Outcome) error {
-	f, err := tx.Fact.Get(ctx, uuid.MustParse(q.Subject))
+	f, err := tx.Fact.Query().Where(fact.IDEQ(uuid.MustParse(q.Subject))).Where(func(s *sql.Selector) { s.ForUpdate() }).Only(ctx)
 	if err != nil {
 		return ErrInvalid{errors.New("要续期的事实不存在")}
 	}
@@ -269,6 +279,9 @@ func renew(ctx context.Context, tx *ent.Tx, q *ent.Question, in AnswerInput, rec
 	}
 	if f.RetiredAt != nil {
 		return ErrInvalid{errors.New("事实已停用，不能续期")}
+	}
+	if f.Effect == effectDeny {
+		return ErrInvalid{errors.New("否定结论无需续期")}
 	}
 	exp, err := expiry(in.ExpiresInDays, now)
 	if err != nil {
@@ -296,7 +309,7 @@ func policy(ctx context.Context, tx *ent.Tx, q *ent.Question, in AnswerInput, re
 		if err != nil {
 			return err
 		}
-		out.Fact, err = createFact(ctx, tx, q, "decision", subject, "", scope+in.Content, actor, nil)
+		out.Fact, err = createFact(ctx, tx, q, "decision", subject, "", scope+in.Content, "", actor, nil)
 		return err
 	case "rule":
 	default:
