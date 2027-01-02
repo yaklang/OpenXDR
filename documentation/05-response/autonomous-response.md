@@ -173,7 +173,7 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 
 - 四条 Sigma 信号规则由 `SignalRules`（`server/internal/containment/signals.go:49`）声明，控制台不允许禁用（`server/internal/api/customrules_import.go:393`）。
 - 来源容器认定：查来源主机窗口内 `class_uid=4001` 出站事件里 `container.uid`（排除 `qemu`，`server/internal/containment/signals.go:482`）。NAT 下受害方只看得到宿主机地址。
-- `execHead`（`server/internal/containment/containment.go:897`）处理原地 exec：按同主机/同 PID/同父进程找最近启动事件的新 GUID，避免按旧 GUID 杀进程被身份校验拒绝。
+- `execHead`（`server/internal/containment/containment.go:898`）处理原地 exec：按同主机/同 PID/同父进程（同时核对 `parent_process_guid`）顺序追踪启动事件的新 GUID，遇到当前实例的退出事件立即停止，避免按旧 GUID 杀进程被身份校验拒绝，也绝不跨过退出事件追到复用 PID 的新进程。
 
 ### 4.3 慢路径：研判结论驱动的分级处置
 
@@ -182,13 +182,13 @@ CommandResult ── 指令流或 ReportCommandResult ── Hub.Complete() ─�
 | 条件 | 行为 |
 |---|---|
 | `malicious` 且置信度 ≥ `AUTO_RESPONSE_MIN_CONFIDENCE`（默认 90），`AUTO_RESPONSE_ENABLED` 非 false，且没有连接器证据 | 自动执行，受范围、`AUTO_RESPONSE_EXEMPT`、熔断约束（`server/main.go:1038`、`server/internal/containment/verdict.go:115-116`） |
-| `suspicious` 或 `malicious` 但不满足上一行，置信度 ≥ `RESPONSE_PROPOSE_MIN_CONFIDENCE`（默认 70） | 提出处置 `proposed`，有效期 `RESPONSE_PROPOSAL_TTL_HOURS`（默认 4h），超时 `declined`（`server/internal/containment/verdict.go:390`）；组管理员批准或驳回，由 `Tick` 末尾 `notifyPendingProposals` 按状态扫描仅推送活跃事件（`open`/`triaged`）中当前为 `malicious` 的未通知提议（发前重读、每轮至多 3 个事件，`server/internal/containment/verdict.go:544`），已通知 ID 存 `settings` 键 `containment.proposal_notified` 并自动剪枝 |
+| `suspicious` 或 `malicious` 但不满足上一行，置信度 ≥ `RESPONSE_PROPOSE_MIN_CONFIDENCE`（默认 70） | 提出处置 `proposed`，有效期 `RESPONSE_PROPOSAL_TTL_HOURS`（默认 4h），超时 `declined`（`server/internal/containment/verdict.go:517`）；等待期间若涉事进程收到 agent 退出事件，`expireProposals` 复用 `processExited` 自动收为 `declined` 并写明原因（`server/internal/containment/verdict.go:530-559`）；组管理员批准或驳回，由 `Tick` 末尾 `notifyPendingProposals` 按状态扫描仅推送活跃事件（`open`/`triaged`）中当前为 `malicious` 的未通知提议（发前重读、每轮至多 3 个事件，`server/internal/containment/verdict.go:701`），已通知 ID 存 `settings` 键 `containment.proposal_notified` 并自动剪枝 |
 | 低于门槛 | 不动 |
 
 - **连接器或 AV 集成证据只提出、不自动执行**：结论带 `external_evidence`（模型看过连接器或 AV 集成内容，见 [研判引擎](../03-detection/triage.md)），或事件里有任何一条带 `integration_id` 的告警（连接器与 AV 扫描集成），都按提出处理，由组管理员批准（在 WAF 上封锁它自己报来的来源可以交给 AI 审批，见 [4.9](#49-外部执行器在-waf-上封锁地址)）；处置理由写明是因为连接器或 AV 集成的未核实内容，处置记录与通知（按 `review.External()`）都看得到（`server/internal/containment/verdict.go:115-116`、`server/internal/containment/verdict.go:178`、`server/internal/containment/verdict.go:647`）。后一条挡住研判之后才并进来的告警和没有标记的旧结论。
-- 处置对象只从告警触发事件取（`evidenceActions`，`server/internal/containment/verdict.go:267`）：docker 容器（非核心）→ 隔离容器；否则进程事件（PID > 1 且未退出）→ 结束进程；公网目的/来源地址 → 封锁。内网地址不封（交快路径）。连接器事件里的进程与容器没有经平台核实，不作处置对象，只取公网对端，方向按 `metadata.asset_role` 判断（`server/internal/containment/verdict.go:284-312`）；AV 集成判恶意的文件（`source=av`、`av.verdict=malicious`、`file.path` 非空）提 `quarantine_file`（核心资产跳过，`server/internal/containment/verdict.go:271-280`）。每事件最多 10 个动作（`server/internal/containment/verdict.go:53`），依据告警级别 ≥ 3（`server/internal/containment/verdict.go:59`）。
-- 认不出更小对象时才隔离主机：仅实验等级自动执行；生产只提出、核心不动（`server/internal/containment/verdict.go:234`、`server/internal/containment/verdict.go:255`）。
-- `Approve`（`server/internal/containment/verdict.go:408`）按快路径同一流程下发（目标校验、熔断、租约从批准时算起）；批准公网封锁时连同边界网关一并封锁（`server/internal/containment/verdict.go:492`）。组管理员审批也可经飞书卡片（`server/internal/feishuapproval/store.go:39`）。
+- 处置对象只从告警触发事件取（`evidenceActions`，`server/internal/containment/verdict.go:370`）：docker 容器（非核心）→ 隔离容器；否则进程事件（PID > 1 且未退出）→ 结束进程；公网目的/来源地址 → 封锁。内网地址不封（交快路径）。可疑结论下，主机上只认出已退出的进程时不提隔离整机；达到自动执行条件的恶意结论照旧。慢路径待审批的 `kill_process` 同一事件、同一主机最多保留一条开着的提议（`selectKillProposal`，`server/internal/containment/verdict.go:291`）：同轮有多个未决候选时优先选进程树里最靠上的祖先、无祖先关系则取最新，并在理由中注明「另有 N 个相关进程」；该条执行、驳回、过期或自动收掉后，事件再有新结论时照常重提剩余候选；快路径与慢路径高置信自动执行保持原样。连接器事件里的进程与容器没有经平台核实，不作处置对象，只取公网对端，方向按 `metadata.asset_role` 判断（`server/internal/containment/verdict.go:374-409`）；AV 集成判恶意的文件（`source=av`、`av.verdict=malicious`、`file.path` 非空）提 `quarantine_file`（核心资产跳过，`server/internal/containment/verdict.go:375-383`）。每事件最多 10 个动作（`server/internal/containment/verdict.go:53`），依据告警级别 ≥ 3（`server/internal/containment/verdict.go:59`）。
+- 认不出更小对象时才隔离主机：仅实验等级自动执行；生产只提出、核心不动（`server/internal/containment/verdict.go:240`、`server/internal/containment/verdict.go:262`）。
+- `Approve`（`server/internal/containment/verdict.go:565`）按快路径同一流程下发（目标校验、熔断、租约从批准时算起）；批准公网封锁时连同边界网关一并封锁（`server/internal/containment/verdict.go:649`）。组管理员审批也可经飞书卡片（`server/internal/feishuapproval/store.go:39`）。
 
 ### 4.4 角色与处置等级
 

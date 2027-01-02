@@ -11,10 +11,16 @@ logsource:
   category: process_creation
   product: linux
 detection:
-  selection:
+  selection_cmd:
     CommandLine|contains:
-      - 'whoami'
       - 'uname -a'
       - 'cat /etc/passwd'
-  condition: selection
+  # whoami 按排除法匹配：前后非标识符/路径连接符且后非 '='（排除 libwhoami-*.rlib、whoami-*.o、--extern whoami=...）
+  selection_whoami:
+    CommandLine|re: '(^|[^A-Za-z0-9_.-])whoami($|[^A-Za-z0-9_.=-])'
+  # 编译 whoami crate 本身时 rustc 命令行含 --crate-name whoami
+  filter_rustc_crate:
+    Image|endswith: '/rustc'
+    CommandLine|contains: '--crate-name whoami'
+  condition: selection_cmd or (selection_whoami and not filter_rustc_crate)
 level: medium

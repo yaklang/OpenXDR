@@ -185,6 +185,8 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 		actions []action
 		// other 有不是「前面的设备看到公网来源」的证据；全是这种证据时，来源在设备上封，与主机本身无关
 		other bool
+		// sawExited 证据里认出已退出进程；sawNonProcess 有非进程事件或无进程身份的证据，避免仅有已退出进程时误升级整机隔离
+		sawExited, sawNonProcess bool
 	}
 	hosts := map[uuid.UUID]*hostPlan{}
 	var order []uuid.UUID
@@ -214,10 +216,14 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 		}
 		if ev == nil {
 			hp.other = true
+			hp.sawNonProcess = true
 			continue
 		}
 		hp.other = hp.other || !fromDevice(hp.host, ev)
-		for _, a := range e.evidenceActions(ctx, hp.host, hp.tier, ev, because) {
+		acts, sawExited, sawNonProc := e.evidenceActions(ctx, hp.host, hp.tier, ev, because)
+		hp.sawExited = hp.sawExited || sawExited
+		hp.sawNonProcess = hp.sawNonProcess || sawNonProc
+		for _, a := range acts {
 			if seen[a.key()] {
 				continue
 			}
@@ -230,6 +236,10 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 	for _, id := range order {
 		hp := hosts[id]
 		if len(hp.actions) == 0 {
+			// 只认出已退出的进程时不提出隔离整机；高置信恶意的照旧，木马跑完就退很常见
+			if !hp.auto && hp.sawExited && !hp.sawNonProcess {
+				continue
+			}
 			// 认不出更小的处置对象：实验等级才自动隔离整机，生产只提出，核心不动
 			if hp.tier == TierCore {
 				continue
@@ -248,15 +258,109 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 			}
 			hp.actions = append(hp.actions, a)
 		}
+		var killCandidates []action
 		for _, a := range hp.actions {
+			auto := hp.auto && (a.kind != "isolate_host" || hp.tier == TierLab)
+			if !auto && a.kind == "kill_process" {
+				killCandidates = append(killCandidates, a)
+				continue
+			}
 			if len(steps) == maxVerdictActions {
 				return steps, nil
 			}
-			auto := hp.auto && (a.kind != "isolate_host" || hp.tier == TierLab)
 			steps = append(steps, verdictStep{alert: a.alert, action: a, last: lastOf(a.alert), auto: auto})
+		}
+		if len(killCandidates) > 0 {
+			picked, ok, err := e.selectKillProposal(ctx, inc.ID, hp.host.ID, killCandidates)
+			if err != nil {
+				return nil, err
+			}
+			if ok && len(steps) < maxVerdictActions {
+				steps = append(steps, verdictStep{alert: picked.alert, action: picked, last: lastOf(picked.alert), auto: false})
+			}
 		}
 	}
 	return steps, nil
+}
+
+func (e *Engine) hasOpenKillProposal(ctx context.Context, incidentID, assetID uuid.UUID) (bool, error) {
+	return e.DB.Containment.Query().Where(entcontainment.IncidentIDEQ(incidentID), entcontainment.AssetIDEQ(assetID),
+		entcontainment.KindEQ("kill_process"), entcontainment.StateEQ(entcontainment.StateProposed)).Exist(ctx)
+}
+
+// selectKillProposal 同事件同主机最多一条待批准的 kill_process 提议；多个未决候选优先进程树最靠上的，无祖先关系取最新。
+func (e *Engine) selectKillProposal(ctx context.Context, incidentID, assetID uuid.UUID, candidates []action) (action, bool, error) {
+	if open, err := e.hasOpenKillProposal(ctx, incidentID, assetID); err != nil || open {
+		return action{}, false, err
+	}
+	keys := make([]string, 0, len(candidates))
+	for _, a := range candidates {
+		if a.skip == "" && a.alert != nil {
+			keys = append(keys, a.key())
+		}
+	}
+	if len(keys) == 0 {
+		return action{}, false, nil
+	}
+	existing, err := e.DB.Containment.Query().Where(entcontainment.KeyIn(keys...)).
+		Select(entcontainment.FieldKey, entcontainment.FieldAlertID, entcontainment.FieldState, entcontainment.FieldDecidedBy).All(ctx)
+	if err != nil {
+		return action{}, false, err
+	}
+	seenKey, seenAlert := map[string]bool{}, map[uuid.UUID]bool{}
+	for _, r := range existing {
+		seenAlert[r.AlertID] = true
+		if r.State != entcontainment.StateSkipped && r.State != entcontainment.StateHeld &&
+			(r.State != entcontainment.StateDeclined || (r.DecidedBy != nil && *r.DecidedBy != "")) {
+			seenKey[r.Key] = true
+		}
+	}
+	var pending []action
+	for _, a := range candidates {
+		if a.skip == "" && a.alert != nil && !seenKey[a.key()] && !seenAlert[a.alert.ID] {
+			pending = append(pending, a)
+		}
+	}
+	if len(pending) == 0 {
+		return action{}, false, nil
+	}
+	picked := pending[0]
+	if len(pending) > 1 {
+		byGUID := make(map[uuid.UUID]int, len(pending))
+		for i, a := range pending {
+			if g, err := uuid.Parse(a.target); err == nil {
+				byGUID[g] = i
+			}
+		}
+		hasAnc, isAnc, parents := make([]bool, len(pending)), make([]bool, len(pending)), map[uuid.UUID]uuid.UUID{}
+		for i, a := range pending {
+			for cur, seen := a.parentGUID, map[uuid.UUID]bool{}; len(seen) < 16 && cur != uuid.Nil && !seen[cur]; {
+				seen[cur] = true
+				if j, ok := byGUID[cur]; ok && j != i {
+					hasAnc[i], isAnc[j] = true, true
+				}
+				next, ok := parents[cur]
+				if !ok && e.SQL != nil {
+					var pg uuid.NullUUID
+					if e.SQL.QueryRowContext(ctx, `SELECT parent_process_guid FROM events WHERE asset_id=$1 AND class_uid=1007 AND process_guid=$2 AND parent_process_guid IS NOT NULL LIMIT 1`,
+						assetID, cur).Scan(&pg) == nil && pg.Valid {
+						next = pg.UUID
+					}
+					parents[cur] = next
+				}
+				cur = next
+			}
+		}
+		best := 0
+		for i := range pending {
+			if !hasAnc[i] && (hasAnc[best] || (isAnc[i] && !isAnc[best]) || (isAnc[i] == isAnc[best] && pending[i].eventTs.After(pending[best].eventTs))) {
+				best = i
+			}
+		}
+		picked = pending[best]
+		picked.why += fmt.Sprintf("（另有 %d 个相关进程）", len(pending)-1)
+	}
+	return picked, true, nil
 }
 
 // evidenceActions 一条告警触发事件里能单独处置的对象：容器里的就隔离容器（不再结束其中的进程），
@@ -264,10 +368,9 @@ func (e *Engine) verdictPlan(ctx context.Context, inc *ent.Incident, v verdictOf
 // 纳管主机之间的处置交给快路径的确定性信号。
 // 第三方连接器报的进程与容器没有平台核实过的身份，不作为处置对象；AV 扫描集成判恶意的文件隔离该文件
 // （核心资产不隔离文件）。AV 告警带 integration_id，结论按外部证据只提出、等人工批准。
-func (e *Engine) evidenceActions(ctx context.Context, host *ent.Asset, tier string, ev *ent.Event, because string) []action {
+func (e *Engine) evidenceActions(ctx context.Context, host *ent.Asset, tier string, ev *ent.Event, because string) (out []action, sawExited, sawNonProcess bool) {
 	var doc eventDoc
 	_ = json.Unmarshal(ev.Raw, &doc)
-	var out []action
 	external := ev.Source == connector.Source || ev.Source == "av"
 	switch {
 	case external:
@@ -278,6 +381,8 @@ func (e *Engine) evidenceActions(ctx context.Context, host *ent.Asset, tier stri
 				a.skip = "核心资产不自动隔离文件，隔离错了可能停掉关键服务"
 			}
 			out = append(out, a)
+		} else {
+			sawNonProcess = true
 		}
 		// 连接器报的进程与容器没有平台核实过的身份，不作为处置对象
 	case doc.Container.UID != "" && doc.Container.Runtime == "docker":
@@ -285,8 +390,14 @@ func (e *Engine) evidenceActions(ctx context.Context, host *ent.Asset, tier stri
 			out = append(out, action{asset: host, kind: "isolate_container", target: doc.Container.UID, role: "host",
 				why: because + "，隔离涉事容器 " + container{doc.Container.UID, doc.Container.Name}.label()})
 		}
-	case ev.ClassUID == 1007 && ev.ProcessGUID != nil && doc.Process.PID > 1 && !e.exited(ctx, host, ev, doc):
-		out = append(out, e.killProcess(host, ev, doc, "", because+"，结束涉事进程 "+doc.Process.Name))
+	case ev.ClassUID == 1007 && ev.ProcessGUID != nil && doc.Process.PID > 1:
+		if (doc.ActivityID == 2 && ev.Source == "agent") || e.processExited(ctx, host.ID, *ev.ProcessGUID, doc.Process.PID, ev.Ts) {
+			sawExited = true
+		} else {
+			out = append(out, e.killProcess(host, ev, doc, "", because+"，结束涉事进程 "+doc.Process.Name))
+		}
+	default:
+		sawNonProcess = true
 	}
 	peer := doc.Dst.IP
 	if fromSource(host, ev, doc) {
@@ -297,19 +408,22 @@ func (e *Engine) evidenceActions(ctx context.Context, host *ent.Asset, tier stri
 		out = append(out, action{asset: host, kind: "block_network", target: peer, role: "host",
 			why: because + "，封锁涉事外部地址 " + peer})
 	}
-	return out
+	return out, sawExited, sawNonProcess
 }
 
-// exited 涉事进程（原地 exec 过的取当前那个）的退出事件已经到了：结束它没有意义，不提。
-// agent 不单独上报 2 秒内成功退出的进程，这类判断不了，照常处置；查询出错也照常处置
-func (e *Engine) exited(ctx context.Context, host *ent.Asset, ev *ent.Event, doc eventDoc) bool {
-	guid, err := e.execHead(ctx, host.ID, *ev.ProcessGUID, doc.Process.PID, ev.Ts)
+// processExited 涉事进程（原地 exec 过的取当前那个）的退出事件已经到了：结束它没有意义，不提或自动收掉。
+// agent 不单独上报 2 秒内成功退出的进程，这类拿不准就保留；查询出错也保留
+func (e *Engine) processExited(ctx context.Context, assetID, guid uuid.UUID, pid uint32, since time.Time) bool {
+	if e.SQL == nil || guid == uuid.Nil || pid == 0 {
+		return false
+	}
+	head, err := e.execHead(ctx, assetID, guid, pid, since)
 	if err != nil {
 		return false
 	}
 	var gone bool
-	err = e.SQL.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE asset_id=$1 AND class_uid=1007
-  AND ts>=$2 AND ts<=$3 AND process_guid=$4 AND raw->>'activity_id'='2')`, host.ID, ev.Ts.Add(-time.Minute), e.now(), guid).Scan(&gone)
+	err = e.SQL.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE asset_id=$1 AND source='agent' AND class_uid=1007
+  AND ts>=$2 AND ts<=$3 AND process_guid=$4 AND raw->>'activity_id'='2')`, assetID, since.Add(-time.Minute), e.now(), head).Scan(&gone)
 	return err == nil && gone
 }
 
@@ -352,6 +466,20 @@ func (e *Engine) propose(ctx context.Context, al *ent.Alert, a action, last time
 	if External(a.kind) {
 		return false, errors.New(a.kind + " 只能经 proposeBlock 提出")
 	}
+	if a.kind == "kill_process" {
+		since := a.eventTs
+		if since.IsZero() {
+			since = al.Ts
+		}
+		if guid, err := uuid.Parse(a.target); err == nil && e.processExited(ctx, a.asset.ID, guid, a.pid, since) {
+			return false, nil
+		}
+		if al.IncidentID != nil {
+			if open, err := e.hasOpenKillProposal(ctx, *al.IncidentID, a.asset.ID); err != nil || open {
+				return false, err
+			}
+		}
+	}
 	key := a.key()
 	preds := []predicate.Containment{
 		entcontainment.StateIn(entcontainment.StateProposed, entcontainment.StatePending, entcontainment.StateActive),
@@ -386,7 +514,7 @@ func (e *Engine) propose(ctx context.Context, al *ent.Alert, a action, last time
 	return true, nil
 }
 
-// expireProposals 过了审批期限的作废，不默认执行
+// expireProposals 过了审批期限的作废，不默认执行；等待期间涉事进程已退出的结束进程提议一并自动收掉
 func (e *Engine) expireProposals(ctx context.Context) error {
 	now := e.now()
 	due, err := e.DB.Containment.Query().
@@ -399,6 +527,36 @@ func (e *Engine) expireProposals(ctx context.Context) error {
 			SetState(entcontainment.StateDeclined).SetEndedAt(now).ClearExpiresAt().
 			SetReason(c.Reason + "；审批超时未批准，作废").Exec(ctx); err != nil {
 			return err
+		}
+	}
+	if e.SQL == nil {
+		return nil
+	}
+	kills, err := e.DB.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateProposed), entcontainment.KindEQ("kill_process")).All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range kills {
+		guid, err := uuid.Parse(c.Target)
+		if err != nil || c.Pid == 0 {
+			continue
+		}
+		since := c.CreatedAt
+		if al, err := e.DB.Alert.Get(ctx, c.AlertID); err == nil {
+			since = al.Ts
+			if ev, err := e.eventOf(ctx, al); err == nil && ev != nil {
+				since = ev.Ts
+			}
+		}
+		if !e.processExited(ctx, c.AssetID, guid, c.Pid, since) {
+			continue
+		}
+		if n, err := e.DB.Containment.Update().Where(entcontainment.IDEQ(c.ID), entcontainment.StateEQ(entcontainment.StateProposed)).
+			SetState(entcontainment.StateDeclined).SetEndedAt(now).ClearExpiresAt().
+			SetReason(appendReasonOnce(c.Reason, "涉事进程已退出，自动作废")).Save(ctx); err != nil {
+			return err
+		} else if n > 0 {
+			audit.System(ctx, e.DB, "containment_proposal_closed", c.ID.String(), fmt.Sprintf("kill_process PID %d：涉事进程已退出，自动作废", c.Pid))
 		}
 	}
 	return nil
@@ -717,7 +875,7 @@ func (e *Engine) formatProposalLine(ctx context.Context, c *ent.Containment) str
 			if doc.ActivityID == 2 {
 				exited = true
 			} else if hostErr == nil && ev.ProcessGUID != nil && e.SQL != nil {
-				exited = e.exited(ctx, host, ev, doc)
+				exited = e.processExited(ctx, host.ID, *ev.ProcessGUID, doc.Process.PID, ev.Ts)
 			}
 		}
 		impact := "若仍在运行则终止（可能已退出，按身份核对）"

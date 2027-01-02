@@ -20,6 +20,185 @@ cases:
         name: whoami
         cmd_line: "whoami"
 
+  - name: 良性对照：rustc（/usr/local/rustup）调 cc 链接 libwhoami-*.rlib 不误报
+    technique: T1033
+    source: ci rustc->cc libwhoami
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      process:
+        name: cc
+        file:
+          path: /usr/bin/cc
+        cmd_line: "/usr/bin/cc -m64 /build/target/release/deps/app-1a2b.o /build/target/release/deps/libwhoami-9f8e1a2b.rlib -o /build/target/release/deps/app-1a2b"
+        parent_process:
+          name: rustc
+          file:
+            path: /usr/local/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/rustc
+          cmd_line: "/usr/local/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/rustc --crate-name app src/main.rs"
+
+  - name: 良性对照：cc 拉起 collect2 链接 libwhoami-*.rlib 不误报
+    technique: T1033
+    source: ci cc->collect2 libwhoami
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      process:
+        name: collect2
+        file:
+          path: /usr/lib/gcc/x86_64-linux-gnu/12/collect2
+        cmd_line: "/usr/lib/gcc/x86_64-linux-gnu/12/collect2 -plugin /usr/lib/gcc/x86_64-linux-gnu/12/liblto_plugin.so /build/target/release/deps/libwhoami-9f8e1a2b.rlib -o /build/target/release/deps/app-1a2b"
+        parent_process:
+          name: cc
+          file:
+            path: /usr/bin/cc
+          cmd_line: "/usr/bin/cc -m64 /build/target/release/deps/libwhoami-9f8e1a2b.rlib"
+
+  - name: 良性对照：rustc 通过 --extern whoami= 引用依赖库不误报
+    technique: T1033
+    source: ci rustc extern whoami
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      process:
+        name: rustc
+        file:
+          path: /usr/local/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/rustc
+        cmd_line: "/usr/local/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/rustc --crate-name app --extern whoami=/build/target/release/deps/libwhoami-9f8e1a2b.rlib src/main.rs"
+
+  - name: 良性对照：rustc 编译 whoami 库本身（--crate-name whoami）不误报
+    technique: T1033
+    source: ci rustc crate whoami
+    class: 1007
+    os: linux
+    expect: undetected
+    event:
+      activity_id: 1
+      process:
+        name: rustc
+        file:
+          path: /usr/local/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/rustc
+        cmd_line: "/usr/local/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin/rustc --crate-name whoami --edition=2021 /cargo/registry/src/whoami-1.5.2/src/lib.rs"
+
+  - name: 侦察命令变形：重定向、花括号展开与反斜杠调用 whoami 仍要抓到
+    technique: T1033
+    source: evasion whoami redirect
+    class: 1007
+    os: linux
+    expect: detected
+    event:
+      activity_id: 1
+      process:
+        name: sh
+        file:
+          path: /bin/sh
+        cmd_line: "sh -c \"whoami>/tmp/x\""
+
+  - name: 侦察命令变形：花括号展开 {whoami,} 仍要抓到
+    technique: T1033
+    source: evasion whoami brace
+    class: 1007
+    os: linux
+    expect: detected
+    event:
+      activity_id: 1
+      process:
+        name: bash
+        file:
+          path: /bin/bash
+        cmd_line: "bash -c '{whoami,}'"
+
+  - name: 侦察命令变形：反斜杠转义 \\whoami 仍要抓到
+    technique: T1033
+    source: evasion whoami backslash
+    class: 1007
+    os: linux
+    expect: detected
+    event:
+      activity_id: 1
+      process:
+        name: sh
+        file:
+          path: /bin/sh
+        cmd_line: "sh -c '\\whoami'"
+
+  - name: 仿冒绕过：非 rustc 进程夹带 --crate-name whoami 仍要抓到
+    technique: T1033
+    source: counterfactual rustc crate filter
+    class: 1007
+    os: linux
+    expect: detected
+    event:
+      activity_id: 1
+      process:
+        name: sh
+        file:
+          path: /bin/sh
+        cmd_line: "sh -c 'whoami # --crate-name whoami'"
+
+  - name: 真 Webshell：Web 服务拉起 shell 调用 cc 编译提权程序仍要抓到
+    technique: T1059.004
+    source: webshell compile privesc
+    class: 1007
+    os: linux
+    expect: detected
+    event:
+      activity_id: 1
+      process:
+        name: sh
+        file:
+          path: /bin/sh
+        cmd_line: "sh -c \"cc -o /tmp/priv /tmp/priv.c && /tmp/priv\""
+        parent_process:
+          name: nginx
+          file:
+            path: /usr/sbin/nginx
+          cmd_line: "nginx: worker process"
+
+  - name: 真 Webshell：shell 执行 whoami 并调用 cc 编译提权程序仍要抓到
+    technique: T1033
+    source: webshell recon and compile privesc
+    class: 1007
+    os: linux
+    expect: detected
+    event:
+      activity_id: 1
+      process:
+        name: sh
+        file:
+          path: /bin/sh
+        cmd_line: "sh -c \"whoami && cc -o /tmp/priv /tmp/priv.c && /tmp/priv\""
+        parent_process:
+          name: apache2
+          file:
+            path: /usr/sbin/apache2
+          cmd_line: "/usr/sbin/apache2 -k start"
+
+  - name: 真 Webshell：Web 服务直接拉起 whoami 仍命中 Webshell 特征
+    technique: T1505.003
+    source: webshell direct whoami
+    class: 1007
+    os: linux
+    expect: detected
+    event:
+      activity_id: 1
+      process:
+        name: whoami
+        file:
+          path: /usr/bin/whoami
+        cmd_line: "/usr/bin/whoami"
+        parent_process:
+          name: nginx
+          file:
+            path: /usr/sbin/nginx
+          cmd_line: "nginx: worker process"
+
   - name: 读取 passwd 枚举账号
     technique: T1087.001
     source: atomic T1087.001
