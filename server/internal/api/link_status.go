@@ -17,11 +17,14 @@ import (
 )
 
 type linkCapability struct {
-	Name      string     `json:"name"`
-	Status    string     `json:"status"`
-	LastAt    *time.Time `json:"lastAt,omitempty"`
-	Count24h  int64      `json:"count24h"`
-	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	Name              string     `json:"name"`
+	Status            string     `json:"status"`
+	LastAt            *time.Time `json:"lastAt,omitempty"`
+	Count24h          int64      `json:"count24h"`
+	ExpiresAt         *time.Time `json:"expiresAt,omitempty"`
+	ActivityStatus    string     `json:"activityStatus,omitempty"`
+	ActivityCheckedAt *time.Time `json:"activityCheckedAt,omitempty"`
+	ActivityError     string     `json:"activityError,omitempty"`
 }
 type linkSummary struct {
 	ID                 uuid.UUID        `json:"id"`
@@ -49,7 +52,10 @@ const linkSummarySQL = `SELECT l.id,l.product,l.name,l.group_id,g.name,l.alert_i
  WHEN NOT i.enabled OR (c.cap='alerts' AND NOT $3) OR (c.cap='actions' AND (NOT $4 OR NOT x.enabled)) THEN 'off'
  WHEN tok.expiry IS NULL OR tok.expiry<=now() THEN 'error'
  WHEN c.cap='actions' AND (x.last_seen_at IS NULL OR x.last_seen_at<$5) THEN 'idle'
- WHEN c.cap='actions' THEN 'ok' ELSE 'idle' END
+ WHEN c.cap='actions' THEN 'ok' ELSE 'idle' END,
+ CASE WHEN c.cap='lookup' THEN coalesce(t.activity_status,'') ELSE '' END,
+ CASE WHEN c.cap='lookup' THEN t.activity_checked_at ELSE NULL END,
+ CASE WHEN c.cap='lookup' THEN coalesce(t.activity_error,'') ELSE '' END
 FROM product_links l JOIN groups g ON g.id=l.group_id
 LEFT JOIN executors x ON x.integration_id=l.executor_id AND x.group_id=l.group_id
 LEFT JOIN traffic_sources t ON t.id=l.traffic_source_id AND t.group_id=l.group_id
@@ -75,13 +81,13 @@ func (l *Links) summaries(ctx context.Context, id *uuid.UUID) ([]linkSummary, er
 	for rows.Next() {
 		var x linkSummary
 		var c linkCapability
-		if err = rows.Scan(&x.ID, &x.Product, &x.Name, &x.GroupID, &x.GroupName, &x.AlertIntegrationID, &x.ExecutorID, &x.TrafficSourceID, &x.AIApprove, &c.Name, &c.LastAt, &c.Count24h, &c.ExpiresAt, &c.Status); err != nil {
+		if err = rows.Scan(&x.ID, &x.Product, &x.Name, &x.GroupID, &x.GroupName, &x.AlertIntegrationID, &x.ExecutorID, &x.TrafficSourceID, &x.AIApprove, &c.Name, &c.LastAt, &c.Count24h, &c.ExpiresAt, &c.Status, &c.ActivityStatus, &c.ActivityCheckedAt, &c.ActivityError); err != nil {
 			return nil, err
 		}
 		if c.Status == "idle" && c.Name != "actions" && c.LastAt != nil && time.Since(*c.LastAt) < 24*time.Hour {
 			c.Status = "ok"
 		}
-		for _, t := range []*time.Time{c.LastAt, c.ExpiresAt} {
+		for _, t := range []*time.Time{c.LastAt, c.ExpiresAt, c.ActivityCheckedAt} {
 			if t != nil {
 				*t = t.UTC()
 			}
@@ -136,6 +142,8 @@ func (l *Links) check(w http.ResponseWriter, r *http.Request) {
 			_, reason := l.Traffic.Lookup(ctx, src, trafficTestQuery())
 			if reason != "" {
 				lookupFailed = true
+			} else {
+				l.Traffic.Lookup(ctx, src, trafficActivityTestQuery())
 			}
 		}
 	}
@@ -160,4 +168,9 @@ func (l *Links) check(w http.ResponseWriter, r *http.Request) {
 func trafficTestQuery() traffic.Query {
 	now := time.Now().UTC()
 	return traffic.Query{Window: traffic.Window{Address: "192.0.2.1", From: now.Add(-time.Minute), To: now}, Filters: traffic.Filters{View: "sessions"}, Limit: 1}
+}
+
+func trafficActivityTestQuery() traffic.Query {
+	now := time.Now().UTC()
+	return traffic.Query{Window: traffic.Window{Address: "192.0.2.1", From: now.Add(-time.Minute), To: now}, Filters: traffic.Filters{View: "activity"}}
 }

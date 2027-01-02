@@ -101,6 +101,10 @@ func TestTrafficLookup(t *testing.T) {
 			fmt.Fprint(w, `{"version":1,"truncated":false,"sessions":[]}`)
 			return
 		}
+		if q.View == "activity" {
+			w.WriteHeader(400)
+			return
+		}
 		if q.Address != "192.0.2.7" || q.Protocol != "http" || q.Peer != "192.0.2.8" || q.CommunityID != "1:abc" {
 			t.Error("错误的查询范围")
 		}

@@ -67886,26 +67886,29 @@ func (m *TaskRunMutation) ResetEdge(name string) error {
 // TrafficSourceMutation represents an operation that mutates the TrafficSource nodes in the graph.
 type TrafficSourceMutation struct {
 	config
-	op              Op
-	typ             string
-	id              *uuid.UUID
-	created_at      *time.Time
-	updated_at      *time.Time
-	name            *string
-	group_id        *uuid.UUID
-	url             *string
-	secret          *[]byte
-	token_hint      *string
-	ca              *string
-	enabled         *bool
-	last_success_at *time.Time
-	last_error_at   *time.Time
-	last_error      *string
-	created_by      *string
-	clearedFields   map[string]struct{}
-	done            bool
-	oldValue        func(context.Context) (*TrafficSource, error)
-	predicates      []predicate.TrafficSource
+	op                  Op
+	typ                 string
+	id                  *uuid.UUID
+	created_at          *time.Time
+	updated_at          *time.Time
+	name                *string
+	group_id            *uuid.UUID
+	url                 *string
+	secret              *[]byte
+	token_hint          *string
+	ca                  *string
+	enabled             *bool
+	last_success_at     *time.Time
+	last_error_at       *time.Time
+	last_error          *string
+	activity_status     *string
+	activity_checked_at *time.Time
+	activity_error      *string
+	created_by          *string
+	clearedFields       map[string]struct{}
+	done                bool
+	oldValue            func(context.Context) (*TrafficSource, error)
+	predicates          []predicate.TrafficSource
 }
 
 var _ ent.Mutation = (*TrafficSourceMutation)(nil)
@@ -68470,6 +68473,127 @@ func (m *TrafficSourceMutation) ResetLastError() {
 	m.last_error = nil
 }
 
+// SetActivityStatus sets the "activity_status" field.
+func (m *TrafficSourceMutation) SetActivityStatus(s string) {
+	m.activity_status = &s
+}
+
+// ActivityStatus returns the value of the "activity_status" field in the mutation.
+func (m *TrafficSourceMutation) ActivityStatus() (r string, exists bool) {
+	v := m.activity_status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldActivityStatus returns the old "activity_status" field's value of the TrafficSource entity.
+// If the TrafficSource object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TrafficSourceMutation) OldActivityStatus(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldActivityStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldActivityStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldActivityStatus: %w", err)
+	}
+	return oldValue.ActivityStatus, nil
+}
+
+// ResetActivityStatus resets all changes to the "activity_status" field.
+func (m *TrafficSourceMutation) ResetActivityStatus() {
+	m.activity_status = nil
+}
+
+// SetActivityCheckedAt sets the "activity_checked_at" field.
+func (m *TrafficSourceMutation) SetActivityCheckedAt(t time.Time) {
+	m.activity_checked_at = &t
+}
+
+// ActivityCheckedAt returns the value of the "activity_checked_at" field in the mutation.
+func (m *TrafficSourceMutation) ActivityCheckedAt() (r time.Time, exists bool) {
+	v := m.activity_checked_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldActivityCheckedAt returns the old "activity_checked_at" field's value of the TrafficSource entity.
+// If the TrafficSource object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TrafficSourceMutation) OldActivityCheckedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldActivityCheckedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldActivityCheckedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldActivityCheckedAt: %w", err)
+	}
+	return oldValue.ActivityCheckedAt, nil
+}
+
+// ClearActivityCheckedAt clears the value of the "activity_checked_at" field.
+func (m *TrafficSourceMutation) ClearActivityCheckedAt() {
+	m.activity_checked_at = nil
+	m.clearedFields[trafficsource.FieldActivityCheckedAt] = struct{}{}
+}
+
+// ActivityCheckedAtCleared returns if the "activity_checked_at" field was cleared in this mutation.
+func (m *TrafficSourceMutation) ActivityCheckedAtCleared() bool {
+	_, ok := m.clearedFields[trafficsource.FieldActivityCheckedAt]
+	return ok
+}
+
+// ResetActivityCheckedAt resets all changes to the "activity_checked_at" field.
+func (m *TrafficSourceMutation) ResetActivityCheckedAt() {
+	m.activity_checked_at = nil
+	delete(m.clearedFields, trafficsource.FieldActivityCheckedAt)
+}
+
+// SetActivityError sets the "activity_error" field.
+func (m *TrafficSourceMutation) SetActivityError(s string) {
+	m.activity_error = &s
+}
+
+// ActivityError returns the value of the "activity_error" field in the mutation.
+func (m *TrafficSourceMutation) ActivityError() (r string, exists bool) {
+	v := m.activity_error
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldActivityError returns the old "activity_error" field's value of the TrafficSource entity.
+// If the TrafficSource object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TrafficSourceMutation) OldActivityError(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldActivityError is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldActivityError requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldActivityError: %w", err)
+	}
+	return oldValue.ActivityError, nil
+}
+
+// ResetActivityError resets all changes to the "activity_error" field.
+func (m *TrafficSourceMutation) ResetActivityError() {
+	m.activity_error = nil
+}
+
 // SetCreatedBy sets the "created_by" field.
 func (m *TrafficSourceMutation) SetCreatedBy(s string) {
 	m.created_by = &s
@@ -68540,7 +68664,7 @@ func (m *TrafficSourceMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *TrafficSourceMutation) Fields() []string {
-	fields := make([]string, 0, 13)
+	fields := make([]string, 0, 16)
 	if m.created_at != nil {
 		fields = append(fields, trafficsource.FieldCreatedAt)
 	}
@@ -68577,6 +68701,15 @@ func (m *TrafficSourceMutation) Fields() []string {
 	if m.last_error != nil {
 		fields = append(fields, trafficsource.FieldLastError)
 	}
+	if m.activity_status != nil {
+		fields = append(fields, trafficsource.FieldActivityStatus)
+	}
+	if m.activity_checked_at != nil {
+		fields = append(fields, trafficsource.FieldActivityCheckedAt)
+	}
+	if m.activity_error != nil {
+		fields = append(fields, trafficsource.FieldActivityError)
+	}
 	if m.created_by != nil {
 		fields = append(fields, trafficsource.FieldCreatedBy)
 	}
@@ -68612,6 +68745,12 @@ func (m *TrafficSourceMutation) Field(name string) (ent.Value, bool) {
 		return m.LastErrorAt()
 	case trafficsource.FieldLastError:
 		return m.LastError()
+	case trafficsource.FieldActivityStatus:
+		return m.ActivityStatus()
+	case trafficsource.FieldActivityCheckedAt:
+		return m.ActivityCheckedAt()
+	case trafficsource.FieldActivityError:
+		return m.ActivityError()
 	case trafficsource.FieldCreatedBy:
 		return m.CreatedBy()
 	}
@@ -68647,6 +68786,12 @@ func (m *TrafficSourceMutation) OldField(ctx context.Context, name string) (ent.
 		return m.OldLastErrorAt(ctx)
 	case trafficsource.FieldLastError:
 		return m.OldLastError(ctx)
+	case trafficsource.FieldActivityStatus:
+		return m.OldActivityStatus(ctx)
+	case trafficsource.FieldActivityCheckedAt:
+		return m.OldActivityCheckedAt(ctx)
+	case trafficsource.FieldActivityError:
+		return m.OldActivityError(ctx)
 	case trafficsource.FieldCreatedBy:
 		return m.OldCreatedBy(ctx)
 	}
@@ -68742,6 +68887,27 @@ func (m *TrafficSourceMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetLastError(v)
 		return nil
+	case trafficsource.FieldActivityStatus:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetActivityStatus(v)
+		return nil
+	case trafficsource.FieldActivityCheckedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetActivityCheckedAt(v)
+		return nil
+	case trafficsource.FieldActivityError:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetActivityError(v)
+		return nil
 	case trafficsource.FieldCreatedBy:
 		v, ok := value.(string)
 		if !ok {
@@ -68785,6 +68951,9 @@ func (m *TrafficSourceMutation) ClearedFields() []string {
 	if m.FieldCleared(trafficsource.FieldLastErrorAt) {
 		fields = append(fields, trafficsource.FieldLastErrorAt)
 	}
+	if m.FieldCleared(trafficsource.FieldActivityCheckedAt) {
+		fields = append(fields, trafficsource.FieldActivityCheckedAt)
+	}
 	return fields
 }
 
@@ -68804,6 +68973,9 @@ func (m *TrafficSourceMutation) ClearField(name string) error {
 		return nil
 	case trafficsource.FieldLastErrorAt:
 		m.ClearLastErrorAt()
+		return nil
+	case trafficsource.FieldActivityCheckedAt:
+		m.ClearActivityCheckedAt()
 		return nil
 	}
 	return fmt.Errorf("unknown TrafficSource nullable field %s", name)
@@ -68848,6 +69020,15 @@ func (m *TrafficSourceMutation) ResetField(name string) error {
 		return nil
 	case trafficsource.FieldLastError:
 		m.ResetLastError()
+		return nil
+	case trafficsource.FieldActivityStatus:
+		m.ResetActivityStatus()
+		return nil
+	case trafficsource.FieldActivityCheckedAt:
+		m.ResetActivityCheckedAt()
+		return nil
+	case trafficsource.FieldActivityError:
+		m.ResetActivityError()
 		return nil
 	case trafficsource.FieldCreatedBy:
 		m.ResetCreatedBy()

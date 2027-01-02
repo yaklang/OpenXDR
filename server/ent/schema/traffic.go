@@ -28,6 +28,9 @@ func (TrafficSource) Fields() []ent.Field {
 		field.Time("last_success_at").Optional().Nillable(),
 		field.Time("last_error_at").Optional().Nillable(),
 		field.String("last_error").Default(""),
+		field.String("activity_status").Default(""),
+		field.Time("activity_checked_at").Optional().Nillable(),
+		field.String("activity_error").Default(""),
 		field.String("created_by"),
 	}
 }

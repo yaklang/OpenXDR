@@ -2267,6 +2267,9 @@ var (
 		{Name: "last_success_at", Type: field.TypeTime, Nullable: true},
 		{Name: "last_error_at", Type: field.TypeTime, Nullable: true},
 		{Name: "last_error", Type: field.TypeString, Default: ""},
+		{Name: "activity_status", Type: field.TypeString, Default: ""},
+		{Name: "activity_checked_at", Type: field.TypeTime, Nullable: true},
+		{Name: "activity_error", Type: field.TypeString, Default: ""},
 		{Name: "created_by", Type: field.TypeString},
 	}
 	// TrafficSourcesTable holds the schema information for the "traffic_sources" table.

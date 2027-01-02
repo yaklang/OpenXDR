@@ -2824,6 +2824,8 @@ export const saveChangeSource = async (body: ChangeSourceInput, id?: string): Pr
 export const deleteChangeSource = (id: string) => send('DELETE', `/api/system-integrations/change-sources/${id}`)
 export const syncChangeSource = async (id: string): Promise<{ added: number; source: ChangeSourceRow }> =>
   (await send('POST', `/api/system-integrations/change-sources/${id}/sync`)).json()
+export type TrafficActivityStatus = '' | 'ok' | 'unsupported' | 'error'
+
 // 流量源：每组最多一条，令牌只写不读
 export interface TrafficSourceRow {
   id: string
@@ -2837,6 +2839,9 @@ export interface TrafficSourceRow {
   lastSuccessAt: string | null
   lastErrorAt: string | null
   lastError: string
+  activityStatus?: TrafficActivityStatus
+  activityCheckedAt?: string | null
+  activityError?: string
 }
 
 // token、ca 省略表示不变，ca 传空串表示清除；所属组建好后不能改
@@ -2854,7 +2859,7 @@ export const fetchTrafficSources = () =>
 export const saveTrafficSource = (body: TrafficSourceInput, id?: string) =>
   send(id ? 'PUT' : 'POST', id ? `/api/system-integrations/traffic-sources/${id}` : '/api/system-integrations/traffic-sources', body)
 export const deleteTrafficSource = (id: string) => send('DELETE', `/api/system-integrations/traffic-sources/${id}`)
-export const testTrafficSource = async (id: string): Promise<{ ok: boolean; error?: string }> =>
+export const testTrafficSource = async (id: string): Promise<{ ok: boolean; error?: string; activityStatus?: TrafficActivityStatus; activityError?: string }> =>
   (await send('POST', `/api/system-integrations/traffic-sources/${id}/test`)).json()
 
 export interface TrafficEndpoint { ip: string; port?: number }
@@ -3310,6 +3315,9 @@ export interface CapabilityStatus {
   lastAt?: string
   count24h: number
   expiresAt?: string
+  activityStatus?: TrafficActivityStatus
+  activityCheckedAt?: string
+  activityError?: string
 }
 export interface LinkRegistration {
   product: LinkProduct

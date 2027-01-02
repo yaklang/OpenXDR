@@ -536,7 +536,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 
 | 方法 路径 | 最低角色 | 说明 |
 |---|---|---|
-| `GET /api/links` | admin | 产品、组、能力状态、最近活动、24 小时次数、令牌到期与未使用的接入码编号（`server/internal/api/link_status.go:98`） |
+| `GET /api/links` | admin | 产品、组、能力状态（回查能力另附只读 `activityStatus`/`activityCheckedAt`/`activityError`）、最近活动、24 小时次数、令牌到期与未使用的接入码编号（`server/internal/api/link_status.go:104`） |
 | `POST /api/links` | admin | 登记 `{product,name,groupId,alertIntegrationId?,executorId?,trafficSourceId?}`，引用必须同组且未被占用。执行器编号用执行身份的集成编号 |
 | `DELETE /api/links/{id}` | admin | 只删除登记，保留配置与令牌 |
 | `POST /api/links/codes` | admin | `{product,groupId,name,capabilities,assetId?,linkId?}`，重接指定 linkId，首次执行指定 assetId。201 仅本次返回接入码 |
@@ -555,7 +555,7 @@ OpenXDR 服务端的控制台 REST API 挂在 `:8080`（`HTTP_ADDR`），由 `se
 | `GET /api/system-integrations/{id}/deliveries/{deliveryId}/attempts` | admin | 最近 100 次尝试（`server/internal/api/integrationsubscriptions.go:443-474`） |
 | `POST /api/system-integrations/{id}/deliveries/{deliveryId}/retry` | admin | 重试投递（`server/internal/api/integrationsubscriptions.go:475`） |
 | `GET/POST/PUT/DELETE /api/system-integrations/{id}/subscriptions` | admin | 事件订阅配置（前端引用；实现见 `server/internal/api/integrationsubscriptions.go`） |
-| `GET/POST /api/system-integrations/traffic-sources`、`PUT/DELETE /{id}`、`POST /{id}/test` | admin | [流量源管理与测试](integrations.md#12-从事件回查流量)（`server/internal/api/traffic_sources.go:33`） |
+| `GET/POST /api/system-integrations/traffic-sources`、`PUT/DELETE /{id}`、`POST /{id}/test` | admin | [流量源管理与测试](integrations.md#12-从事件回查流量)（`server/internal/api/traffic_sources.go:34`） |
 | `GET/POST /api/system-integrations/change-sources`、`PUT/DELETE /{id}`、`POST /{id}/sync` | admin | 见“变更记录” |
 | `GET /api/executors`、`PUT/DELETE /api/executors/{集成 ID}` | admin | 外部执行器配置 `{assetId,alertIntegrationId,label,enabled}`，`alertIntegrationId` 省略即清空；列表另返回开关状态与平台公钥；有未结束的封锁时换主机、删除返回 409（`server/internal/api/executors.go:43`） |
 | `GET/POST /api/gateways`、`PUT/DELETE /api/gateways/{id}` | admin | 网关封锁点 `{assetId,label,alertIntegrationIds,enabled,aiApprove,trustForwarded}`；行里带 `online` 与不能封的原因 `unavailable`（`off` / `disabled` / `offline` / `removed` / `no_lease`）；主机或探针集成不合要求 400，主机已是封锁点、还有未结束的封锁时换主机或删除 409（`server/internal/api/gateways.go:36`） |

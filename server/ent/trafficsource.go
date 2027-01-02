@@ -42,6 +42,12 @@ type TrafficSource struct {
 	LastErrorAt *time.Time `json:"last_error_at,omitempty"`
 	// LastError holds the value of the "last_error" field.
 	LastError string `json:"last_error,omitempty"`
+	// ActivityStatus holds the value of the "activity_status" field.
+	ActivityStatus string `json:"activity_status,omitempty"`
+	// ActivityCheckedAt holds the value of the "activity_checked_at" field.
+	ActivityCheckedAt *time.Time `json:"activity_checked_at,omitempty"`
+	// ActivityError holds the value of the "activity_error" field.
+	ActivityError string `json:"activity_error,omitempty"`
 	// CreatedBy holds the value of the "created_by" field.
 	CreatedBy    string `json:"created_by,omitempty"`
 	selectValues sql.SelectValues
@@ -56,9 +62,9 @@ func (*TrafficSource) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case trafficsource.FieldEnabled:
 			values[i] = new(sql.NullBool)
-		case trafficsource.FieldName, trafficsource.FieldURL, trafficsource.FieldTokenHint, trafficsource.FieldCa, trafficsource.FieldLastError, trafficsource.FieldCreatedBy:
+		case trafficsource.FieldName, trafficsource.FieldURL, trafficsource.FieldTokenHint, trafficsource.FieldCa, trafficsource.FieldLastError, trafficsource.FieldActivityStatus, trafficsource.FieldActivityError, trafficsource.FieldCreatedBy:
 			values[i] = new(sql.NullString)
-		case trafficsource.FieldCreatedAt, trafficsource.FieldUpdatedAt, trafficsource.FieldLastSuccessAt, trafficsource.FieldLastErrorAt:
+		case trafficsource.FieldCreatedAt, trafficsource.FieldUpdatedAt, trafficsource.FieldLastSuccessAt, trafficsource.FieldLastErrorAt, trafficsource.FieldActivityCheckedAt:
 			values[i] = new(sql.NullTime)
 		case trafficsource.FieldID, trafficsource.FieldGroupID:
 			values[i] = new(uuid.UUID)
@@ -157,6 +163,25 @@ func (_m *TrafficSource) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.LastError = value.String
 			}
+		case trafficsource.FieldActivityStatus:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field activity_status", values[i])
+			} else if value.Valid {
+				_m.ActivityStatus = value.String
+			}
+		case trafficsource.FieldActivityCheckedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field activity_checked_at", values[i])
+			} else if value.Valid {
+				_m.ActivityCheckedAt = new(time.Time)
+				*_m.ActivityCheckedAt = value.Time
+			}
+		case trafficsource.FieldActivityError:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field activity_error", values[i])
+			} else if value.Valid {
+				_m.ActivityError = value.String
+			}
 		case trafficsource.FieldCreatedBy:
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field created_by", values[i])
@@ -237,6 +262,17 @@ func (_m *TrafficSource) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("last_error=")
 	builder.WriteString(_m.LastError)
+	builder.WriteString(", ")
+	builder.WriteString("activity_status=")
+	builder.WriteString(_m.ActivityStatus)
+	builder.WriteString(", ")
+	if v := _m.ActivityCheckedAt; v != nil {
+		builder.WriteString("activity_checked_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("activity_error=")
+	builder.WriteString(_m.ActivityError)
 	builder.WriteString(", ")
 	builder.WriteString("created_by=")
 	builder.WriteString(_m.CreatedBy)

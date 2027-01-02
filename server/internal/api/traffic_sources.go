@@ -55,7 +55,9 @@ func MapTraffic(routes *http.ServeMux, t *Traffic) *Traffic {
 
 func trafficRow(s *ent.TrafficSource, name string) map[string]any {
 	return map[string]any{"id": s.ID, "name": s.Name, "groupId": s.GroupID, "groupName": name, "url": s.URL,
-		"tokenHint": s.TokenHint, "hasCa": s.Ca != "", "enabled": s.Enabled, "lastSuccessAt": s.LastSuccessAt, "lastErrorAt": s.LastErrorAt, "lastError": s.LastError}
+		"tokenHint": s.TokenHint, "hasCa": s.Ca != "", "enabled": s.Enabled,
+		"lastSuccessAt": s.LastSuccessAt, "lastErrorAt": s.LastErrorAt, "lastError": s.LastError,
+		"activityStatus": s.ActivityStatus, "activityCheckedAt": s.ActivityCheckedAt, "activityError": s.ActivityError}
 }
 
 func (t *Traffic) list(w http.ResponseWriter, r *http.Request) {
@@ -113,6 +115,7 @@ func (t *Traffic) save(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	creating := r.Method == http.MethodPost
 	var id, gid uuid.UUID
+	var urlChanged bool
 	if creating {
 		if body.GroupID == nil || body.Token == nil {
 			invalid("必须指定资产组和访问令牌")
@@ -137,7 +140,8 @@ func (t *Traffic) save(w http.ResponseWriter, r *http.Request) {
 			invalid("不可更换资产组")
 			return
 		}
-		if cur.URL != body.URL && body.Token == nil {
+		urlChanged = cur.URL != body.URL
+		if urlChanged && body.Token == nil {
 			invalid("修改地址时必须重新填写令牌")
 			return
 		}
@@ -177,6 +181,9 @@ func (t *Traffic) save(w http.ResponseWriter, r *http.Request) {
 		upd := tx.TrafficSource.UpdateOneID(id).SetName(body.Name).SetURL(body.URL).SetNillableCa(body.Ca).SetEnabled(*body.Enabled)
 		if sealed != nil {
 			upd.SetSecret(sealed).SetTokenHint(hint)
+		}
+		if urlChanged || sealed != nil || body.Ca != nil {
+			upd.SetActivityStatus("").ClearActivityCheckedAt().SetActivityError("")
 		}
 		saved, err = upd.Save(ctx)
 	}
@@ -228,6 +235,14 @@ func (t *Traffic) test(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{"ok": reason == ""}
 	if reason != "" {
 		result["error"] = reason
+	} else {
+		t.Lookup(ctx, src, trafficActivityTestQuery())
+		if refreshed, err := t.DB.TrafficSource.Get(ctx, id); err == nil && refreshed.ActivityStatus != "" {
+			result["activityStatus"] = refreshed.ActivityStatus
+			if refreshed.ActivityError != "" {
+				result["activityError"] = refreshed.ActivityError
+			}
+		}
 	}
 	integrationapi.JSON(w, 200, result)
 }

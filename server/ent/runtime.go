@@ -1621,6 +1621,14 @@ func init() {
 	trafficsourceDescLastError := trafficsourceFields[12].Descriptor()
 	// trafficsource.DefaultLastError holds the default value on creation for the last_error field.
 	trafficsource.DefaultLastError = trafficsourceDescLastError.Default.(string)
+	// trafficsourceDescActivityStatus is the schema descriptor for activity_status field.
+	trafficsourceDescActivityStatus := trafficsourceFields[13].Descriptor()
+	// trafficsource.DefaultActivityStatus holds the default value on creation for the activity_status field.
+	trafficsource.DefaultActivityStatus = trafficsourceDescActivityStatus.Default.(string)
+	// trafficsourceDescActivityError is the schema descriptor for activity_error field.
+	trafficsourceDescActivityError := trafficsourceFields[15].Descriptor()
+	// trafficsource.DefaultActivityError holds the default value on creation for the activity_error field.
+	trafficsource.DefaultActivityError = trafficsourceDescActivityError.Default.(string)
 	// trafficsourceDescID is the schema descriptor for id field.
 	trafficsourceDescID := trafficsourceFields[0].Descriptor()
 	// trafficsource.DefaultID holds the default value on creation for the id field.

@@ -178,6 +178,54 @@ func (_u *TrafficSourceUpdate) SetNillableLastError(v *string) *TrafficSourceUpd
 	return _u
 }
 
+// SetActivityStatus sets the "activity_status" field.
+func (_u *TrafficSourceUpdate) SetActivityStatus(v string) *TrafficSourceUpdate {
+	_u.mutation.SetActivityStatus(v)
+	return _u
+}
+
+// SetNillableActivityStatus sets the "activity_status" field if the given value is not nil.
+func (_u *TrafficSourceUpdate) SetNillableActivityStatus(v *string) *TrafficSourceUpdate {
+	if v != nil {
+		_u.SetActivityStatus(*v)
+	}
+	return _u
+}
+
+// SetActivityCheckedAt sets the "activity_checked_at" field.
+func (_u *TrafficSourceUpdate) SetActivityCheckedAt(v time.Time) *TrafficSourceUpdate {
+	_u.mutation.SetActivityCheckedAt(v)
+	return _u
+}
+
+// SetNillableActivityCheckedAt sets the "activity_checked_at" field if the given value is not nil.
+func (_u *TrafficSourceUpdate) SetNillableActivityCheckedAt(v *time.Time) *TrafficSourceUpdate {
+	if v != nil {
+		_u.SetActivityCheckedAt(*v)
+	}
+	return _u
+}
+
+// ClearActivityCheckedAt clears the value of the "activity_checked_at" field.
+func (_u *TrafficSourceUpdate) ClearActivityCheckedAt() *TrafficSourceUpdate {
+	_u.mutation.ClearActivityCheckedAt()
+	return _u
+}
+
+// SetActivityError sets the "activity_error" field.
+func (_u *TrafficSourceUpdate) SetActivityError(v string) *TrafficSourceUpdate {
+	_u.mutation.SetActivityError(v)
+	return _u
+}
+
+// SetNillableActivityError sets the "activity_error" field if the given value is not nil.
+func (_u *TrafficSourceUpdate) SetNillableActivityError(v *string) *TrafficSourceUpdate {
+	if v != nil {
+		_u.SetActivityError(*v)
+	}
+	return _u
+}
+
 // SetCreatedBy sets the "created_by" field.
 func (_u *TrafficSourceUpdate) SetCreatedBy(v string) *TrafficSourceUpdate {
 	_u.mutation.SetCreatedBy(v)
@@ -298,6 +346,18 @@ func (_u *TrafficSourceUpdate) sqlSave(ctx context.Context) (_node int, err erro
 	}
 	if value, ok := _u.mutation.LastError(); ok {
 		_spec.SetField(trafficsource.FieldLastError, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ActivityStatus(); ok {
+		_spec.SetField(trafficsource.FieldActivityStatus, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ActivityCheckedAt(); ok {
+		_spec.SetField(trafficsource.FieldActivityCheckedAt, field.TypeTime, value)
+	}
+	if _u.mutation.ActivityCheckedAtCleared() {
+		_spec.ClearField(trafficsource.FieldActivityCheckedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.ActivityError(); ok {
+		_spec.SetField(trafficsource.FieldActivityError, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.CreatedBy(); ok {
 		_spec.SetField(trafficsource.FieldCreatedBy, field.TypeString, value)
@@ -472,6 +532,54 @@ func (_u *TrafficSourceUpdateOne) SetNillableLastError(v *string) *TrafficSource
 	return _u
 }
 
+// SetActivityStatus sets the "activity_status" field.
+func (_u *TrafficSourceUpdateOne) SetActivityStatus(v string) *TrafficSourceUpdateOne {
+	_u.mutation.SetActivityStatus(v)
+	return _u
+}
+
+// SetNillableActivityStatus sets the "activity_status" field if the given value is not nil.
+func (_u *TrafficSourceUpdateOne) SetNillableActivityStatus(v *string) *TrafficSourceUpdateOne {
+	if v != nil {
+		_u.SetActivityStatus(*v)
+	}
+	return _u
+}
+
+// SetActivityCheckedAt sets the "activity_checked_at" field.
+func (_u *TrafficSourceUpdateOne) SetActivityCheckedAt(v time.Time) *TrafficSourceUpdateOne {
+	_u.mutation.SetActivityCheckedAt(v)
+	return _u
+}
+
+// SetNillableActivityCheckedAt sets the "activity_checked_at" field if the given value is not nil.
+func (_u *TrafficSourceUpdateOne) SetNillableActivityCheckedAt(v *time.Time) *TrafficSourceUpdateOne {
+	if v != nil {
+		_u.SetActivityCheckedAt(*v)
+	}
+	return _u
+}
+
+// ClearActivityCheckedAt clears the value of the "activity_checked_at" field.
+func (_u *TrafficSourceUpdateOne) ClearActivityCheckedAt() *TrafficSourceUpdateOne {
+	_u.mutation.ClearActivityCheckedAt()
+	return _u
+}
+
+// SetActivityError sets the "activity_error" field.
+func (_u *TrafficSourceUpdateOne) SetActivityError(v string) *TrafficSourceUpdateOne {
+	_u.mutation.SetActivityError(v)
+	return _u
+}
+
+// SetNillableActivityError sets the "activity_error" field if the given value is not nil.
+func (_u *TrafficSourceUpdateOne) SetNillableActivityError(v *string) *TrafficSourceUpdateOne {
+	if v != nil {
+		_u.SetActivityError(*v)
+	}
+	return _u
+}
+
 // SetCreatedBy sets the "created_by" field.
 func (_u *TrafficSourceUpdateOne) SetCreatedBy(v string) *TrafficSourceUpdateOne {
 	_u.mutation.SetCreatedBy(v)
@@ -622,6 +730,18 @@ func (_u *TrafficSourceUpdateOne) sqlSave(ctx context.Context) (_node *TrafficSo
 	}
 	if value, ok := _u.mutation.LastError(); ok {
 		_spec.SetField(trafficsource.FieldLastError, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ActivityStatus(); ok {
+		_spec.SetField(trafficsource.FieldActivityStatus, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ActivityCheckedAt(); ok {
+		_spec.SetField(trafficsource.FieldActivityCheckedAt, field.TypeTime, value)
+	}
+	if _u.mutation.ActivityCheckedAtCleared() {
+		_spec.ClearField(trafficsource.FieldActivityCheckedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.ActivityError(); ok {
+		_spec.SetField(trafficsource.FieldActivityError, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.CreatedBy(); ok {
 		_spec.SetField(trafficsource.FieldCreatedBy, field.TypeString, value)
