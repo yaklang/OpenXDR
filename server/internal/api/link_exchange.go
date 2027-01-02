@@ -346,7 +346,8 @@ func (l *Links) linkLookup(ctx context.Context, tx *ent.Tx, link *ent.ProductLin
 	if old == nil {
 		err = tx.TrafficSource.Create().SetID(id).SetGroupID(link.GroupID).SetName(link.Name).SetURL(b.URL).SetCa(b.CA).SetSecret(sealed).SetTokenHint(hint).SetCreatedBy(issuer.String()).SetEnabled(false).Exec(ctx)
 	} else {
-		upd := tx.TrafficSource.UpdateOne(old).SetURL(b.URL).SetCa(b.CA).SetSecret(sealed).SetTokenHint(hint)
+		upd := tx.TrafficSource.UpdateOne(old).SetURL(b.URL).SetCa(b.CA).SetSecret(sealed).SetTokenHint(hint).
+			SetActivityStatus("").ClearActivityCheckedAt().SetActivityError("")
 		if old.URL != b.URL || old.Ca != b.CA {
 			upd.SetEnabled(false).ClearLastSuccessAt().ClearLastErrorAt().SetLastError("")
 		}

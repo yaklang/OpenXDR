@@ -1103,6 +1103,7 @@ var (
 		{Name: "holder", Type: field.TypeString, Default: ""},
 		{Name: "shared", Type: field.TypeBool, Default: false},
 		{Name: "content", Type: field.TypeString, Size: 2147483647},
+		{Name: "effect", Type: field.TypeString, Default: ""},
 		{Name: "source", Type: field.TypeString, Default: "human"},
 		{Name: "created_by", Type: field.TypeString},
 		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
@@ -1825,6 +1826,7 @@ var (
 		{Name: "incident_ids", Type: field.TypeJSON, Nullable: true},
 		{Name: "finding_ids", Type: field.TypeJSON, Nullable: true},
 		{Name: "evidence", Type: field.TypeJSON, Nullable: true},
+		{Name: "renewal_items", Type: field.TypeJSON, Nullable: true},
 		{Name: "asked_count", Type: field.TypeInt, Default: 1},
 		{Name: "created_by", Type: field.TypeString},
 		{Name: "answer", Type: field.TypeJSON, Nullable: true},
@@ -2267,6 +2269,9 @@ var (
 		{Name: "last_success_at", Type: field.TypeTime, Nullable: true},
 		{Name: "last_error_at", Type: field.TypeTime, Nullable: true},
 		{Name: "last_error", Type: field.TypeString, Default: ""},
+		{Name: "activity_status", Type: field.TypeString, Default: ""},
+		{Name: "activity_checked_at", Type: field.TypeTime, Nullable: true},
+		{Name: "activity_error", Type: field.TypeString, Default: ""},
 		{Name: "created_by", Type: field.TypeString},
 	}
 	// TrafficSourcesTable holds the schema information for the "traffic_sources" table.

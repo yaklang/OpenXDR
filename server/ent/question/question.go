@@ -34,6 +34,8 @@ const (
 	FieldFindingIds = "finding_ids"
 	// FieldEvidence holds the string denoting the evidence field in the database.
 	FieldEvidence = "evidence"
+	// FieldRenewalItems holds the string denoting the renewal_items field in the database.
+	FieldRenewalItems = "renewal_items"
 	// FieldAskedCount holds the string denoting the asked_count field in the database.
 	FieldAskedCount = "asked_count"
 	// FieldCreatedBy holds the string denoting the created_by field in the database.
@@ -65,6 +67,7 @@ var Columns = []string{
 	FieldIncidentIds,
 	FieldFindingIds,
 	FieldEvidence,
+	FieldRenewalItems,
 	FieldAskedCount,
 	FieldCreatedBy,
 	FieldAnswer,

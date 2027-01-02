@@ -32,6 +32,8 @@ const (
 	FieldShared = "shared"
 	// FieldContent holds the string denoting the content field in the database.
 	FieldContent = "content"
+	// FieldEffect holds the string denoting the effect field in the database.
+	FieldEffect = "effect"
 	// FieldSource holds the string denoting the source field in the database.
 	FieldSource = "source"
 	// FieldCreatedBy holds the string denoting the created_by field in the database.
@@ -62,6 +64,7 @@ var Columns = []string{
 	FieldHolder,
 	FieldShared,
 	FieldContent,
+	FieldEffect,
 	FieldSource,
 	FieldCreatedBy,
 	FieldExpiresAt,
@@ -94,6 +97,8 @@ var (
 	DefaultHolder string
 	// DefaultShared holds the default value on creation for the "shared" field.
 	DefaultShared bool
+	// DefaultEffect holds the default value on creation for the "effect" field.
+	DefaultEffect string
 	// DefaultSource holds the default value on creation for the "source" field.
 	DefaultSource string
 	// DefaultCitedCount holds the default value on creation for the "cited_count" field.
@@ -153,6 +158,11 @@ func ByShared(opts ...sql.OrderTermOption) OrderOption {
 // ByContent orders the results by the content field.
 func ByContent(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldContent, opts...).ToFunc()
+}
+
+// ByEffect orders the results by the effect field.
+func ByEffect(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEffect, opts...).ToFunc()
 }
 
 // BySource orders the results by the source field.

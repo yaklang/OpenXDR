@@ -200,7 +200,7 @@ func TestAIBlockMemory(t *testing.T) {
 	old(2 * time.Hour)
 	a.approve = true
 	again()
-	if c := last(); c.State != entcontainment.StatePending || len(a.asked) != 2 || len(a.asked[1].Previous) != 1 || a.asked[1].Previous[0].State != "declined" {
+	if c := last(); c.State != entcontainment.StatePending || len(a.asked) != 2 || len(a.asked[1].Previous) != 1 || a.asked[1].Previous[0].State != "declined" || a.asked[1].Previous[0].By != "ai" {
 		t.Fatalf("过了冷却、又有新告警应重新审：%+v %+v", c, a.asked)
 	}
 	// 到期后又来
@@ -929,5 +929,138 @@ func TestAIBlockFewAddresses(t *testing.T) {
 	}
 	if len(a.asked) != rotatingAddresses-1 || len(asked) != rotatingAddresses-1 {
 		t.Fatalf("应逐个送审一次，实际问了 %d 次、%d 个地址", len(a.asked), len(asked))
+	}
+}
+
+// WAF 补了规则名、方法、去参路径和命中次数时，blockFacts 应带出这些字段；缺字段时省略、行为不变
+func TestAIBlockStructuredWAFEvidence(t *testing.T) {
+	a := aiSetup(t)
+	al := a.from(attacker, "ext:waf:ban:other", connector.Source, &a.source, 4)
+	body, _ := json.Marshal(map[string]any{
+		"count":        24,
+		"src_endpoint": map[string]any{"ip": attacker},
+		"message":      "count=24; ban_source=ai_autonomy; reason=AI自动封禁(敏感信息探测)",
+		"finding_info": map[string]any{"title": "entity.ban shop.example (ban:other)", "analytic": map[string]any{"uid": "ban:other", "name": "敏感文件探测"}},
+		"evidences": []any{
+			map[string]any{"http_request": map[string]any{"http_method": "GET", "url": map[string]any{"hostname": "shop.example", "path": "/.env"}}},
+			map[string]any{"http_request": map[string]any{"http_method": "POST", "url": map[string]any{"path": "/wp-login.php"}}},
+		},
+	})
+	a.client.Event.UpdateOneID(*al.EventID).SetRaw(body).ExecX(a.ctx)
+	f, err := a.e.blockFacts(a.ctx, wafPoint(a.x), &ent.Containment{Target: attacker}, a.incidentWith(t, "suspicious", 60, al))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.WAFAlerts) != 1 {
+		t.Fatalf("WAFAlerts 数量不对：%+v", f.WAFAlerts)
+	}
+	got := f.WAFAlerts[0]
+	if got.Hits != 24 || !slices.Equal(got.RuleNames, []string{"敏感文件探测"}) || !slices.Equal(got.Paths, []string{"GET /.env", "POST /wp-login.php"}) {
+		t.Fatalf("结构化证据未提取：%+v", got)
+	}
+
+	// 缺这些字段时 JSON 里不输出 ruleNames / hits / paths
+	plain := a.report("203.0.113.9")
+	f2, err := a.e.blockFacts(a.ctx, wafPoint(a.x), &ent.Containment{Target: "203.0.113.9"}, a.incidentWith(t, "suspicious", 60, plain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(f2.WAFAlerts[0])
+	for _, field := range []string{`"ruleNames"`, `"hits"`, `"paths"`} {
+		if strings.Contains(string(raw), field) {
+			t.Fatalf("缺字段时不应出现 %s：%s", field, raw)
+		}
+	}
+}
+
+// count、http_method、url.path 格式不合格时：连接器仍收下告警（移入 unmapped），审批材料里不会带出这些坏值
+func TestAIBlockMalformedOptionalFieldsIgnored(t *testing.T) {
+	a := aiSetup(t)
+	badIP := "203.0.113.42"
+	nowMs := a.now.UnixMilli()
+	lines := []string{
+		fmt.Sprintf(`{"metadata":{"uid":"bad-1","version":"1.10.0","product":{"name":"waf"}},"class_uid":2004,"category_uid":2,"activity_id":1,"type_uid":200401,"severity_id":4,"time":%d,"is_alert":true,"count":0,"finding_info":{"uid":"f-1","title":"entity.ban shop.example (ban:other)","analytic":{"uid":"ban:other"}},"evidences":[{"src_endpoint":{"ip":%q},"http_request":{"url":{"hostname":"shop.example"}}}]}`, nowMs, badIP),
+		fmt.Sprintf(`{"metadata":{"uid":"bad-2","version":"1.10.0","product":{"name":"waf"}},"class_uid":2004,"category_uid":2,"activity_id":1,"type_uid":200401,"severity_id":4,"time":%d,"is_alert":true,"finding_info":{"uid":"f-2","title":"entity.ban shop.example (ban:other)","analytic":{"uid":"ban:other"}},"evidences":[{"src_endpoint":{"ip":%q},"http_request":{"http_method":"GET / HTTP/1.1","url":{"hostname":"shop.example"}}}]}`, nowMs, badIP),
+		fmt.Sprintf(`{"metadata":{"uid":"bad-3","version":"1.10.0","product":{"name":"waf"}},"class_uid":2004,"category_uid":2,"activity_id":1,"type_uid":200401,"severity_id":4,"time":%d,"is_alert":true,"finding_info":{"uid":"f-3","title":"entity.ban shop.example (ban:other)","analytic":{"uid":"ban:other"}},"evidences":[{"src_endpoint":{"ip":%q},"http_request":{"url":{"hostname":"shop.example","path":"/.env?token=secret"}}}]}`, nowMs, badIP),
+	}
+	events, bad, err := connector.ParseBatch([]byte(strings.Join(lines, "\n")), a.now)
+	if err != nil || len(bad) != 0 || len(events) != 3 {
+		t.Fatalf("三条坏辅助字段事件都应收下：events=%d bad=%+v err=%v", len(events), bad, err)
+	}
+	var alerts []*ent.Alert
+	for _, ev := range events {
+		if len(ev.Unmapped) != 1 {
+			t.Fatalf("坏字段应落入 unmapped：%v", ev.Unmapped)
+		}
+		al := a.from(badIP, "ext:waf:ban:other", connector.Source, &a.source, 4).Update().SetCount(1).SaveX(a.ctx)
+		a.client.Event.UpdateOneID(*al.EventID).SetRaw(ev.Fields).ExecX(a.ctx)
+		alerts = append(alerts, al)
+	}
+	f, err := a.e.blockFacts(a.ctx, wafPoint(a.x), &ent.Containment{Target: badIP}, a.incidentWith(t, "suspicious", 60, alerts...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.WAFAlerts) != 1 || f.WAFAlerts[0].Count != 3 || f.WAFAlerts[0].Hits != 0 || len(f.WAFAlerts[0].Paths) != 0 {
+		t.Fatalf("审批材料不应带出坏值：%+v", f.WAFAlerts[0])
+	}
+	raw, _ := json.Marshal(f.WAFAlerts[0])
+	for _, leak := range []string{`"hits"`, `"paths"`, `token=secret`, `HTTP/1.1`} {
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("审批材料泄露了不合格字段 %s：%s", leak, raw)
+		}
+	}
+}
+
+// 折叠告警经 connector_event_alerts 补齐后续事件的路径与 hits；路径超上限留两头并报省略数；hits 饱和且只累 WAF
+func TestAIBlockFoldedAndFloodedPaths(t *testing.T) {
+	a := aiSetup(t)
+	if _, err := a.db.ExecContext(a.ctx, `CREATE TABLE IF NOT EXISTS connector_event_alerts (
+		event_id uuid NOT NULL, alert_id uuid NOT NULL REFERENCES alerts(id) ON DELETE CASCADE, ts timestamptz NOT NULL, PRIMARY KEY(event_id, alert_id)
+	); CREATE INDEX IF NOT EXISTS connector_event_alerts_alert ON connector_event_alerts(alert_id);`); err != nil {
+		t.Fatal(err)
+	}
+	ip := "203.0.113.88"
+	// 首条代表告警是普通路径，后续折叠进来的事件带 /.env 和 count=20
+	lead := a.from(ip, "ext:waf:ban:other", connector.Source, &a.source, 4).Update().SetCount(2).SaveX(a.ctx)
+	leadRaw, _ := json.Marshal(map[string]any{
+		"count": 1, "src_endpoint": map[string]any{"ip": ip}, "message": "count=1",
+		"finding_info": map[string]any{"title": "ban", "analytic": map[string]any{"name": "rule-0"}},
+		"evidences":    []any{map[string]any{"http_request": map[string]any{"http_method": "GET", "url": map[string]any{"hostname": "shop.example", "path": "/products/list"}}}},
+	})
+	a.client.Event.UpdateOneID(*lead.EventID).SetRaw(leadRaw).ExecX(a.ctx)
+	followAt := a.now.Add(-2 * time.Minute)
+	followRaw, _ := json.Marshal(map[string]any{
+		"count": 20, "src_endpoint": map[string]any{"ip": ip}, "message": "count=20",
+		"finding_info": map[string]any{"title": "ban", "analytic": map[string]any{"name": "敏感文件探测"}},
+		"evidences":    []any{map[string]any{"http_request": map[string]any{"http_method": "GET", "url": map[string]any{"hostname": "shop.example", "path": "/.env"}}}},
+	})
+	followEv := a.client.Event.Create().SetSource(connector.Source).SetTs(followAt).SetClassUID(2004).SetRaw(followRaw).SaveX(a.ctx)
+	if _, err := a.db.ExecContext(a.ctx, `INSERT INTO connector_event_alerts(event_id, alert_id, ts) VALUES ($1,$2,$3),($4,$2,$5)`,
+		*lead.EventID, lead.ID, lead.Ts, followEv.ID, followAt); err != nil {
+		t.Fatal(err)
+	}
+	// 再追加 12 条更新的普通路径告警，验证不会挤掉早前的 /.env，且 pathsOmitted / ruleNamesOmitted 正确
+	alerts := []*ent.Alert{lead}
+	for i := range 12 {
+		at := a.now.Add(-time.Duration(12-i) * time.Second)
+		al := a.from(ip, "ext:waf:ban:other", connector.Source, &a.source, 4).Update().SetCount(1).SetTs(at).SetLastTs(at).SaveX(a.ctx)
+		body, _ := json.Marshal(map[string]any{
+			"count": 1, "src_endpoint": map[string]any{"ip": ip},
+			"finding_info": map[string]any{"title": "ban", "analytic": map[string]any{"name": fmt.Sprintf("flood-rule-%d", i)}},
+			"evidences":    []any{map[string]any{"http_request": map[string]any{"http_method": "GET", "url": map[string]any{"path": fmt.Sprintf("/page/%d", i)}}}},
+		})
+		a.client.Event.UpdateOneID(*al.EventID).SetTs(at).SetRaw(body).ExecX(a.ctx)
+		alerts = append(alerts, al)
+	}
+	f, err := a.e.blockFacts(a.ctx, wafPoint(a.x), &ent.Containment{Target: ip}, a.incidentWith(t, "suspicious", 60, alerts...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.WAFAlerts[0]
+	if got.Hits != 33 || len(got.Paths) != maxFactPaths || got.PathsOmitted != 4 || !slices.Contains(got.Paths, "GET /.env") {
+		t.Fatalf("折叠补查或防挤出不对：%+v", got)
+	}
+	if len(got.RuleNames) != maxFactPaths || got.RuleNamesOmitted != 4 || !slices.Contains(got.RuleNames, "敏感文件探测") {
+		t.Fatalf("规则名防挤出不对：%+v", got)
 	}
 }

@@ -578,11 +578,13 @@ func appendReasonOnce(base, suffix string) string {
 
 // action 一条计划中的处置：在 asset 上做 kind。target 是封锁的地址、隔离的文件、锁定的账号或结束的进程 GUID
 type action struct {
-	asset  *ent.Asset
-	kind   string
-	target string
-	pid    uint32
-	role   string
+	asset      *ent.Asset
+	kind       string
+	target     string
+	pid        uint32
+	eventTs    time.Time
+	parentGUID uuid.UUID
+	role       string
 	// 非空表示按规则就不该自动执行，记 skipped
 	skip string
 	// 进决策记录与审计的理由
@@ -891,23 +893,50 @@ func (e *Engine) dispatch(ctx context.Context, c *ent.Containment, a action, req
 	return nil
 }
 
-// execHead 进程原地 exec 之后的当前 GUID：sh -c 只有一条命令时直接 exec 成那个程序（COPY TO PROGRAM 'sleep 90'
-// 就是 sh 变成 sleep），PID 与父进程不变，agent 给新程序登记新 GUID，拿告警事件的旧 GUID 去结束会被 agent 按身份不符拒绝。
-// 找同一主机、同一 PID、同一父进程、不早于它的最近一条启动事件；找不到就是它自己
+// execHead 进程原地 exec 之后的当前 GUID：顺序追踪同主机同 PID 同父进程的 agent 启动事件；
+// 遇本实例退出事件即停，绝不追到复用 PID 的新进程。
 func (e *Engine) execHead(ctx context.Context, asset, guid uuid.UUID, pid uint32, since time.Time) (uuid.UUID, error) {
-	var head uuid.UUID
-	err := e.SQL.QueryRowContext(ctx, `WITH origin AS (
-  SELECT ts, raw->'process'->'parent_process'->>'pid' AS ppid FROM events
-  WHERE asset_id=$1 AND class_uid=1007 AND ts>=$3 AND ts<=$4 AND process_guid=$2 LIMIT 1)
-SELECT e.process_guid FROM events e, origin o
-WHERE e.asset_id=$1 AND e.class_uid=1007 AND e.ts>=o.ts AND e.ts<=$4 AND e.process_guid IS NOT NULL
-  AND e.raw->'process'->>'pid'=$5 AND e.raw->>'activity_id'='1'
-  AND e.raw->'process'->'parent_process'->>'pid' IS NOT DISTINCT FROM o.ppid
-ORDER BY e.ts DESC LIMIT 1`, asset, guid, since.Add(-time.Minute), e.now(), strconv.FormatUint(uint64(pid), 10)).Scan(&head)
-	if errors.Is(err, sql.ErrNoRows) {
+	if e.SQL == nil || guid == uuid.Nil || pid == 0 {
 		return guid, nil
 	}
-	return head, err
+	var oTs time.Time
+	var oAct, oPPID string
+	var oPGUID uuid.NullUUID
+	err := e.SQL.QueryRowContext(ctx, `SELECT ts, COALESCE(raw->>'activity_id',''), COALESCE(raw->'process'->'parent_process'->>'pid',''), parent_process_guid
+FROM events WHERE asset_id=$1 AND class_uid=1007 AND ts>=$3 AND ts<=$4 AND process_guid=$2 ORDER BY ts ASC LIMIT 1`,
+		asset, guid, since.Add(-time.Minute), e.now()).Scan(&oTs, &oAct, &oPPID, &oPGUID)
+	if errors.Is(err, sql.ErrNoRows) || oAct == "2" {
+		return guid, nil
+	}
+	if err != nil {
+		return guid, err
+	}
+	rows, err := e.SQL.QueryContext(ctx, `SELECT process_guid, parent_process_guid, COALESCE(raw->>'activity_id',''), COALESCE(raw->'process'->'parent_process'->>'pid','')
+FROM events WHERE asset_id=$1 AND source='agent' AND class_uid=1007 AND ts>=$2 AND ts<=$3
+  AND raw->'process'->>'pid'=$4 AND raw->>'activity_id' IN ('1','2') ORDER BY ts ASC, id ASC LIMIT 200`,
+		asset, oTs, e.now(), strconv.FormatUint(uint64(pid), 10))
+	if err != nil {
+		return guid, err
+	}
+	defer rows.Close()
+	cur, curPGUID := guid, oPGUID
+	for rows.Next() {
+		var rGUID, rPGUID uuid.NullUUID
+		var rAct, rPPID string
+		if err := rows.Scan(&rGUID, &rPGUID, &rAct, &rPPID); err != nil {
+			return cur, err
+		}
+		if rAct == "2" && rGUID.Valid && rGUID.UUID == cur {
+			return cur, nil
+		}
+		if rAct == "1" && rGUID.Valid && rGUID.UUID != cur && rPPID == oPPID && (!curPGUID.Valid || !rPGUID.Valid || curPGUID.UUID == rPGUID.UUID) {
+			cur = rGUID.UUID
+			if !curPGUID.Valid && rPGUID.Valid {
+				curPGUID = rPGUID
+			}
+		}
+	}
+	return cur, rows.Err()
 }
 
 // fuse 熔断：返回非空表示挡下。计入真正生效过与待确认（pending）的处置；确定没送到的（failed）不算，

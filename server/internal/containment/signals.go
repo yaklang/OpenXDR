@@ -515,7 +515,11 @@ func (e *Engine) killProcess(host *ent.Asset, ev *ent.Event, doc eventDoc, outOf
 	if ev.ProcessGUID != nil {
 		guid = ev.ProcessGUID.String()
 	}
-	return action{asset: host, kind: "kill_process", target: guid, pid: doc.Process.PID, role: "host", skip: outOfScope, why: why}
+	var parentGUID uuid.UUID
+	if ev.ParentProcessGUID != nil {
+		parentGUID = *ev.ParentProcessGUID
+	}
+	return action{asset: host, kind: "kill_process", target: guid, pid: doc.Process.PID, eventTs: ev.Ts, parentGUID: parentGUID, role: "host", skip: outOfScope, why: why}
 }
 
 // eventOf 告警的触发事件；合成告警或事件已过保留期时为 nil

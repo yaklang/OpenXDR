@@ -38,6 +38,12 @@ const (
 	FieldLastErrorAt = "last_error_at"
 	// FieldLastError holds the string denoting the last_error field in the database.
 	FieldLastError = "last_error"
+	// FieldActivityStatus holds the string denoting the activity_status field in the database.
+	FieldActivityStatus = "activity_status"
+	// FieldActivityCheckedAt holds the string denoting the activity_checked_at field in the database.
+	FieldActivityCheckedAt = "activity_checked_at"
+	// FieldActivityError holds the string denoting the activity_error field in the database.
+	FieldActivityError = "activity_error"
 	// FieldCreatedBy holds the string denoting the created_by field in the database.
 	FieldCreatedBy = "created_by"
 	// Table holds the table name of the trafficsource in the database.
@@ -59,6 +65,9 @@ var Columns = []string{
 	FieldLastSuccessAt,
 	FieldLastErrorAt,
 	FieldLastError,
+	FieldActivityStatus,
+	FieldActivityCheckedAt,
+	FieldActivityError,
 	FieldCreatedBy,
 }
 
@@ -89,6 +98,10 @@ var (
 	DefaultEnabled bool
 	// DefaultLastError holds the default value on creation for the "last_error" field.
 	DefaultLastError string
+	// DefaultActivityStatus holds the default value on creation for the "activity_status" field.
+	DefaultActivityStatus string
+	// DefaultActivityError holds the default value on creation for the "activity_error" field.
+	DefaultActivityError string
 	// DefaultID holds the default value on creation for the "id" field.
 	DefaultID func() uuid.UUID
 )
@@ -154,6 +167,21 @@ func ByLastErrorAt(opts ...sql.OrderTermOption) OrderOption {
 // ByLastError orders the results by the last_error field.
 func ByLastError(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLastError, opts...).ToFunc()
+}
+
+// ByActivityStatus orders the results by the activity_status field.
+func ByActivityStatus(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldActivityStatus, opts...).ToFunc()
+}
+
+// ByActivityCheckedAt orders the results by the activity_checked_at field.
+func ByActivityCheckedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldActivityCheckedAt, opts...).ToFunc()
+}
+
+// ByActivityError orders the results by the activity_error field.
+func ByActivityError(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldActivityError, opts...).ToFunc()
 }
 
 // ByCreatedBy orders the results by the created_by field.

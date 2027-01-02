@@ -142,6 +142,18 @@ func Roots(ca string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
+// ActivityStatus 把已发往流量源的 activity 查询结果归类为展示状态：ok（可用）、unsupported（不支持）、error（最近失败）。
+func ActivityStatus(reason string) (status, errCode string) {
+	switch reason {
+	case "":
+		return "ok", ""
+	case "invalid_argument":
+		return "unsupported", ""
+	default:
+		return "error", reason
+	}
+}
+
 // Lookup 测试和人工查询共用并发额度、熔断与状态记录。
 func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (Answer, string) {
 	if !q.valid() {
@@ -158,20 +170,31 @@ func (c *Client) Lookup(ctx context.Context, src *ent.TrafficSource, q Query) (A
 	answer, reason := c.fetch(ctx, src, q)
 	now := time.Now()
 	c.leave(key, reason, now)
-	if reason != "invalid_argument" && reason != "canceled" && !key.optional {
-		// 旧配置在途请求不覆盖新配置的状态，状态写入本身不改变配置版本。
-		upd := c.DB.TrafficSource.Update().Where(trafficsource.IDEQ(src.ID), trafficsource.UpdatedAtEQ(src.UpdatedAt)).SetUpdatedAt(src.UpdatedAt)
-		if reason == "" {
-			upd.SetLastSuccessAt(now)
-		} else {
-			upd.SetLastErrorAt(now).SetLastError(reason)
-		}
-		saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer stop()
-		if err := upd.Exec(saveCtx); err != nil {
-			slog.Warn("流量源状态未能保存", "source", src.ID, "err", err)
-		} else if reason == "" {
-			integration.RecordActivity(saveCtx, c.DB, src.ID, "lookup", 1)
+	if c.DB != nil && reason != "canceled" {
+		if !key.optional && reason != "invalid_argument" {
+			// 旧配置在途请求不覆盖新配置的状态，状态写入本身不改变配置版本。
+			upd := c.DB.TrafficSource.Update().Where(trafficsource.IDEQ(src.ID), trafficsource.UpdatedAtEQ(src.UpdatedAt)).SetUpdatedAt(src.UpdatedAt)
+			if reason == "" {
+				upd.SetLastSuccessAt(now)
+			} else {
+				upd.SetLastErrorAt(now).SetLastError(reason)
+			}
+			saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer stop()
+			if err := upd.Exec(saveCtx); err != nil {
+				slog.Warn("流量源状态未能保存", "source", src.ID, "err", err)
+			} else if reason == "" {
+				integration.RecordActivity(saveCtx, c.DB, src.ID, "lookup", 1)
+			}
+		} else if key.optional {
+			status, errCode := ActivityStatus(reason)
+			upd := c.DB.TrafficSource.Update().Where(trafficsource.IDEQ(src.ID), trafficsource.UpdatedAtEQ(src.UpdatedAt)).SetUpdatedAt(src.UpdatedAt).
+				SetActivityStatus(status).SetActivityCheckedAt(now).SetActivityError(errCode)
+			saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer stop()
+			if err := upd.Exec(saveCtx); err != nil {
+				slog.Warn("流量源请求总量状态未能保存", "source", src.ID, "err", err)
+			}
 		}
 	}
 	return answer, reason

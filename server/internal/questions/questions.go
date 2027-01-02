@@ -36,13 +36,13 @@ import (
 var Kinds = []string{"owner", "authorization", "policy", "permission"}
 
 // SubjectKinds 主题对象类型
-var SubjectKinds = []string{"key", "ip", "asset", "domain", "change", "rule", "fact"}
+var SubjectKinds = []string{"key", "ip", "asset", "domain", "change", "rule", "fact", "renewal"}
 
 // KindNames 给人看的类型名
 var KindNames = map[string]string{"owner": "归属", "authorization": "授权", "policy": "策略", "permission": "权限"}
 
 // SubjectNames 给人看的主题对象名
-var SubjectNames = map[string]string{"key": "钥匙", "ip": "地址", "asset": "主机", "domain": "域名", "change": "变更", "rule": "常设规矩", "fact": "到期事实"}
+var SubjectNames = map[string]string{"key": "钥匙", "ip": "地址", "asset": "主机", "domain": "域名", "change": "变更", "rule": "常设规矩", "fact": "到期事实", "renewal": "到期授权"}
 
 const (
 	maxEvidence = 20
@@ -113,6 +113,8 @@ func Normalize(kind, subjectKind, subject string) (string, error) {
 		return "", errors.New("常设规矩只能问策略")
 	case subjectKind == "fact" && kind != "authorization":
 		return "", errors.New("到期事实只能问授权续期")
+	case subjectKind == "renewal" && kind != "authorization" && kind != "permission":
+		return "", errors.New("批量续期只能是授权或权限问题")
 	}
 	switch subjectKind {
 	case "key":
@@ -138,6 +140,12 @@ func Normalize(kind, subjectKind, subject string) (string, error) {
 		return d, nil
 	case "change":
 		return normalizeChange(subject)
+	case "renewal":
+		groupKey, dateKey, targetKind, ok := ParseRenewalBatchSubject(subject)
+		if !ok {
+			return "", errors.New("批量续期主题须为 <组 UUID 或 global>/<YYYY-MM-DD>/<对象类型>")
+		}
+		return groupKey + "/" + dateKey + "/" + targetKind, nil
 	default: // asset rule fact
 		id, err := uuid.Parse(subject)
 		if err != nil {
@@ -424,7 +432,7 @@ func Lookup(ctx context.Context, db *ent.Client, req Request, now time.Time) (*R
 			res.Records = append(res.Records, Record{Ref: facts.Ref("R", rule.ID), Kind: "standing_rule", Detail: "常设规矩已定为 " + string(rule.Tier) + " 档"})
 		}
 	case "fact":
-		// 续期问题：事实已续过（不在提醒窗口内）就不用再问
+		// 续期问题：事实已续过（不在提醒窗口内）就不用再问；存量单条过期/非正向授权由 ConsolidateLegacyRenewals 标作废
 		f, err := db.Fact.Get(ctx, uuid.MustParse(req.Subject))
 		if err != nil && !ent.IsNotFound(err) {
 			return nil, err
@@ -432,6 +440,9 @@ func Lookup(ctx context.Context, db *ent.Client, req Request, now time.Time) (*R
 		if f == nil || f.RetiredAt != nil || f.ExpiresAt == nil || f.ExpiresAt.After(now.Add(RenewBefore)) {
 			res.Answered = true
 		}
+		return res, nil
+	case "renewal":
+		// 批量续期问题由 reconcileRenewalBatches 逐条收敛，不走通用 auto_lookup
 		return res, nil
 	}
 	var rows []*ent.Fact

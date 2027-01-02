@@ -291,8 +291,9 @@ func TestMaliciousProposalCrashRecoveryRetryAndPrune(t *testing.T) {
 	web := f.host(t, "web", "10.66.1.183", nil, "")
 	app := f.host(t, "app", "10.66.1.184", nil, "")
 	al1 := f.alertOn(t, web, "rule-x", 1007, "", curlShell)
+	alKeep := f.alertOn(t, app, "rule-keep", 1007, "", `{"activity_id":1,"process":{"pid":4243,"name":"nc","file":{"path":"/usr/bin/nc"}}}`)
 	al2 := f.alertOn(t, app, "rule-y", 1007, "", `{"dst_endpoint":{"ip":"198.51.100.9"},"connection_info":{"direction":"outbound"}}`)
-	f.incidentWith(t, "malicious", 80, al1)
+	f.incidentWith(t, "malicious", 80, al1, alKeep)
 	f.incidentWith(t, "malicious", 80, al2)
 
 	// 1. 模拟提议已落库但未发送通知即进程崩溃（先仅用 Notify=nil 入库）
@@ -301,8 +302,8 @@ func TestMaliciousProposalCrashRecoveryRetryAndPrune(t *testing.T) {
 	if err := crash.Tick(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.client.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateProposed)).CountX(f.ctx); n != 3 {
-		t.Fatalf("应已落库 3 条提议：%d", n)
+	if n := f.client.Containment.Query().Where(entcontainment.StateEQ(entcontainment.StateProposed)).CountX(f.ctx); n != 4 {
+		t.Fatalf("应已落库 4 条提议：%d", n)
 	}
 
 	// 2. 重启后新实例首次通知失败：遇到第一个失败当轮立即停止，不逐条拖住循环
@@ -326,7 +327,7 @@ func TestMaliciousProposalCrashRecoveryRetryAndPrune(t *testing.T) {
 		t.Fatalf("首次失败应立刻停止本轮不再尝试后续事件：attempts=%d bodies=%d", attempts, len(bodies))
 	}
 
-	// 期间：事件 1 的封锁被驳回、涉事进程退出；事件 2 的封锁被批准
+	// 期间：事件 1 的封锁被驳回、web 上 sh(4242) 退出而 app 上 nc(4243) 仍存活；事件 2 的封锁被批准
 	block1 := f.client.Containment.Query().Where(entcontainment.TargetEQ("203.0.113.7")).OnlyX(f.ctx)
 	if _, err := restarted.Decline(f.ctx, block1, "admin", "误报"); err != nil {
 		t.Fatal(err)
@@ -339,7 +340,7 @@ func TestMaliciousProposalCrashRecoveryRetryAndPrune(t *testing.T) {
 	f.client.Event.Create().SetTs(ev.Ts.Add(5 * time.Second)).SetClassUID(1007).SetSource("agent").SetAssetID(web.ID).
 		SetProcessGUID(*ev.ProcessGUID).SetRaw(json.RawMessage(`{"activity_id":2,"process":{"pid":4242,"name":"sh"}}`)).SaveX(f.ctx)
 
-	// 3. 下一轮渠道恢复：只推仍为 proposed 的进程提议，已批准/已驳回的绝不推，已退出进程注明无需终止
+	// 3. 下一轮渠道恢复：已退出的 sh(4242) 已自动收掉，只推仍存活的 nc(4243)，已批准/已驳回的绝不推
 	fail = false
 	f.now = f.now.Add(10 * time.Second)
 	if err := restarted.Tick(f.ctx); err != nil {
@@ -351,8 +352,8 @@ func TestMaliciousProposalCrashRecoveryRetryAndPrune(t *testing.T) {
 	if strings.Contains(bodies[0], "203.0.113.7") || strings.Contains(bodies[0], "198.51.100.9") {
 		t.Fatalf("已驳回或已批准的提议不应推送：\n%s", bodies[0])
 	}
-	if !strings.Contains(bodies[0], "涉事进程已退出，无需终止") {
-		t.Fatalf("已退出进程应注明无需终止：\n%s", bodies[0])
+	if strings.Contains(bodies[0], "PID 4242") || !strings.Contains(bodies[0], "进程 nc（PID 4243）") {
+		t.Fatalf("已退出的 sh(4242) 应自动收掉，仅推送存活的 nc(4243)：\n%s", bodies[0])
 	}
 
 	// 4. 再跑一轮不重复推；审批到期后自动剪掉 settings 中的旧 ID

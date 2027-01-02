@@ -69,7 +69,7 @@
 
 ### 4.1 日报内容
 
-只有新增待复核事件、新增待答问题、有效期内的待批提议或常设规矩自动执行以外的运维消息，才会让首行提示「今天需要你动手」。只有存量时首行写「今天不用动手」。新增待复核事件按「规则 @ 主机」合并，只截短规则名，保留主机和补充说明。新增待答问题只列编号、类型和受限对象标签，不放证据、命令或作答令牌。每节最多 5 行，超出显示「另有 N 条」。末行列出待复核、待答和有效期内的待批提议总数。从第二份日报起，另列上次成功日报以来因审批超时作废的提议数，按 `ended_at` 统计，排除人工驳回和到期解除的处置。没有新增也发一行。交 AI 审批的 WAF 封锁不算待批提议，也不逐条通知，日报末尾报上次日报以来 WAF 回报封成了几个地址。
+只有新增待复核事件、新增待答问题、有效期内的待批提议或常设规矩自动执行以外的运维消息，才会让首行提示「今天需要你动手」。只有存量时首行写「今天不用动手」。新增待复核事件按「规则 @ 主机」合并，只截短规则名，保留主机和补充说明。新增待答问题只列编号、类型和受限对象标签，全部新增授权续期问题合计成一行（`授权续期｜N 批共 M 条授权即将到期`），不放证据、命令或作答令牌。每节最多 5 行，超出显示「另有 N 条」。末行列出待复核、待答和有效期内的待批提议总数。从第二份日报起，另列上次成功日报以来因审批超时作废的提议数，按 `ended_at` 统计，排除人工驳回和到期解除的处置。没有新增也发一行。交 AI 审批的 WAF 封锁不算待批提议，也不逐条通知，日报末尾报上次日报以来 WAF 回报封成了几个地址。
 
 - 事件取 `review.Needed()` 中非纯诱饵、已落 `notified_at` 且达到最低级别的集合。包括缺事实的高危良性和转人工的事件。日报不重新判断即时档位。已即时推送但仍待复核的事件也在首次进入日报时提醒一次。
 - 待答问题取状态为 `open` 的集合，按编号与上次成功发送的集合求差，算法与事件相同。结案或作答后从下一份快照移除，以后重开会再列。两次快照之间关闭又重开的同一编号仍算存量。
@@ -95,7 +95,7 @@
 
 ### 4.5 处置待审批与运维意图通知
 
-- **处置待审批**：自主响应单活 `Tick` 末尾独立调用 `notifyPendingProposals`（`server/internal/containment/containment.go:144-152`、`server/internal/containment/verdict.go:544`），按当前状态扫描仍为 `proposed`、未过期、`signal=ai:verdict` 且所属事件仍处于活跃态（`open`/`triaged`，与 `reactVerdicts` 共用 `activeVerdictIncidents`，`server/internal/containment/verdict.go:72`）、当前结论为 `malicious` 的提议，减去 `settings` 键 `containment.proposal_notified` 中的已通知 ID 集合后按事件分组推送。进入每个事件发送前会重读最新事件与提议状态（已结案、改判或已被批准/驳回/过期的直接跳过不记账）；每轮至多发送 3 个事件（`maxProposalNoticesPerTick`，`server/internal/containment/verdict.go:538`），余下留待下轮继续。`suspicious` 事件的提议照常入库、可审批与超时作废，不推送群消息；后续若改判为恶意或进程在入库后尚未通知即重启，均由状态扫描自动补推。推送成功才写入已通知 ID 并顺带清理已离开 `proposed` 的旧 ID；发送失败本轮即停、下轮自动重试，且不阻塞对账与到期解除。推送正文每条一行写清动作、目标、影响与 `DISPLAY_TZ` 审批截止时刻（`server/internal/containment/verdict.go:670-767`），已退出的进程不写成仍在运行，外部连接器证据按 `review.External()` 判定。
+- **处置待审批**：自主响应单活 `Tick` 末尾独立调用 `notifyPendingProposals`（`server/internal/containment/containment.go:144-152`、`server/internal/containment/verdict.go:701`），按当前状态扫描仍为 `proposed`、未过期、`signal=ai:verdict` 且所属事件仍处于活跃态（`open`/`triaged`，与 `reactVerdicts` 共用 `activeVerdictIncidents`，`server/internal/containment/verdict.go:72`）、当前结论为 `malicious` 的提议，减去 `settings` 键 `containment.proposal_notified` 中的已通知 ID 集合后按事件分组推送。进入每个事件发送前会重读最新事件与提议状态（已结案、改判、等待期间进程退出自动作废或已被批准/驳回/过期的直接跳过不记账）；每轮至多发送 3 个事件（`maxProposalNoticesPerTick`，`server/internal/containment/verdict.go:695`），余下留待下轮继续。`suspicious` 事件的提议照常入库、可审批与超时作废，不推送群消息；后续若改判为恶意或进程在入库后尚未通知即重启，均由状态扫描自动补推。推送成功才写入已通知 ID 并顺带清理已离开 `proposed` 的旧 ID；发送失败本轮即停、下轮自动重试，且不阻塞对账与到期解除。推送正文每条一行写清动作、目标、影响与 `DISPLAY_TZ` 审批截止时刻（`server/internal/containment/verdict.go:827-924`），已退出的进程不写成仍在运行，外部连接器证据按 `review.External()` 判定。
 - **运维意图登记**：`facts.Register` 在写入事务前查询同一登记人过去 30 天内未被人工结束（`ended_at IS NULL`）的历史登记（`server/internal/facts/facts.go:493-496`、`server/internal/facts/facts.go:607`）。同一登记人、同一钥匙指纹、同一来源地址与同一用途类别在 30 天内登记过本次全部主机且非事后补登时，只留审计不推送；首次登记、新钥匙、新来源、新组合、新用途类别、新主机、事后补登或历史查询失败均即时推送，正文说明推送原因、按 `DISPLAY_TZ` 展示截止时刻，集成身份显示集成名称而非 `integration:<id>`（`server/internal/facts/facts.go:519-530`、`server/internal/facts/facts.go:686`）。
 - **通知正文时区**：处置待审批、运维意图、主机失联、agent 被停止与流量探针失联等通知正文均按 `DISPLAY_TZ`（`server/main.go:145` `triage.SetDisplayLocation`）格式化并附带时区偏移，避免容器默认 UTC 引起误读。
 

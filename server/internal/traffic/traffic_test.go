@@ -198,6 +198,17 @@ func TestActivity(t *testing.T) {
 	if q.Filters.Valid() {
 		t.Error("控制台不能查 activity")
 	}
+	for reason, want := range map[string][2]string{
+		"":                 {"ok", ""},
+		"invalid_argument": {"unsupported", ""},
+		"timeout":          {"error", "timeout"},
+		"source_error":     {"error", "source_error"},
+	} {
+		st, code := ActivityStatus(reason)
+		if st != want[0] || code != want[1] {
+			t.Errorf("ActivityStatus(%q) = (%q, %q), want %v", reason, st, code, want)
+		}
+	}
 }
 
 // 数请求总量只作参考：它连着失败，不能把核对访客地址、封后验证用的查询也停掉

@@ -246,6 +246,18 @@ func filter(m map[string]any, schema fields, prefix string, extra map[string]any
 			}
 		case string:
 			if err := scalar(m, k, typ); err != nil {
+				// 后来扩进白名单的辅助字段不合格时，按原来不认识字段收进 unmapped，不让已有接入方 400
+				if typ == "posint" || typ == "method" || typ == "url_path" {
+					// 坏路径也裁掉参数并遮掉令牌，不留进事件原文
+					if raw, ok := v.(string); ok && typ == "url_path" {
+						raw, _, _ = strings.Cut(raw, "?")
+						raw, _, _ = strings.Cut(raw, "#")
+						v = sanitizeURLPath(raw)
+					}
+					extra[path] = v
+					delete(m, k)
+					continue
+				}
 				return invalid(path)
 			}
 		}
@@ -256,11 +268,23 @@ func filter(m map[string]any, schema fields, prefix string, extra map[string]any
 func scalar(m map[string]any, k, typ string) error {
 	v := m[k]
 	switch typ {
-	case "int", "port", "protocol", "direction":
+	case "int", "posint", "port", "protocol", "direction":
 		n, ok := v.(int64)
-		if !ok || n < 0 || typ == "port" && n > 65535 || typ == "protocol" && n > 255 || typ == "direction" && n > 4 && n != 99 {
+		if !ok || n < 0 || typ == "posint" && n < 1 || typ == "port" && n > 65535 || typ == "protocol" && n > 255 || typ == "direction" && n > 4 && n != 99 {
 			return invalid(k)
 		}
+	case "method":
+		s := str(v)
+		if !validHTTPMethod(s) {
+			return invalid(k)
+		}
+		m[k] = strings.ToUpper(s)
+	case "url_path":
+		if !validURLPath(str(v)) {
+			return invalid(k)
+		}
+		// 事件原文会给研判 AI 和查看者看，入库前就遮掉令牌
+		m[k] = sanitizeURLPath(str(v))
 	case "object":
 		if object(v) == nil {
 			return invalid(k)

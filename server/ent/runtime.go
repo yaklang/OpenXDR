@@ -799,12 +799,16 @@ func init() {
 	factDescShared := factFields[8].Descriptor()
 	// fact.DefaultShared holds the default value on creation for the shared field.
 	fact.DefaultShared = factDescShared.Default.(bool)
+	// factDescEffect is the schema descriptor for effect field.
+	factDescEffect := factFields[10].Descriptor()
+	// fact.DefaultEffect holds the default value on creation for the effect field.
+	fact.DefaultEffect = factDescEffect.Default.(string)
 	// factDescSource is the schema descriptor for source field.
-	factDescSource := factFields[10].Descriptor()
+	factDescSource := factFields[11].Descriptor()
 	// fact.DefaultSource holds the default value on creation for the source field.
 	fact.DefaultSource = factDescSource.Default.(string)
 	// factDescCitedCount is the schema descriptor for cited_count field.
-	factDescCitedCount := factFields[15].Descriptor()
+	factDescCitedCount := factFields[16].Descriptor()
 	// fact.DefaultCitedCount holds the default value on creation for the cited_count field.
 	fact.DefaultCitedCount = factDescCitedCount.Default.(int)
 	// factDescID is the schema descriptor for id field.
@@ -1294,7 +1298,7 @@ func init() {
 	// question.DefaultStatus holds the default value on creation for the status field.
 	question.DefaultStatus = questionDescStatus.Default.(string)
 	// questionDescAskedCount is the schema descriptor for asked_count field.
-	questionDescAskedCount := questionFields[11].Descriptor()
+	questionDescAskedCount := questionFields[12].Descriptor()
 	// question.DefaultAskedCount holds the default value on creation for the asked_count field.
 	question.DefaultAskedCount = questionDescAskedCount.Default.(int)
 	// questionDescID is the schema descriptor for id field.
@@ -1621,6 +1625,14 @@ func init() {
 	trafficsourceDescLastError := trafficsourceFields[12].Descriptor()
 	// trafficsource.DefaultLastError holds the default value on creation for the last_error field.
 	trafficsource.DefaultLastError = trafficsourceDescLastError.Default.(string)
+	// trafficsourceDescActivityStatus is the schema descriptor for activity_status field.
+	trafficsourceDescActivityStatus := trafficsourceFields[13].Descriptor()
+	// trafficsource.DefaultActivityStatus holds the default value on creation for the activity_status field.
+	trafficsource.DefaultActivityStatus = trafficsourceDescActivityStatus.Default.(string)
+	// trafficsourceDescActivityError is the schema descriptor for activity_error field.
+	trafficsourceDescActivityError := trafficsourceFields[15].Descriptor()
+	// trafficsource.DefaultActivityError holds the default value on creation for the activity_error field.
+	trafficsource.DefaultActivityError = trafficsourceDescActivityError.Default.(string)
 	// trafficsourceDescID is the schema descriptor for id field.
 	trafficsourceDescID := trafficsourceFields[0].Descriptor()
 	// trafficsource.DefaultID holds the default value on creation for the id field.

@@ -1163,7 +1163,7 @@ export const deleteStandingRule = (id: string) => send('DELETE', `/api/standing-
 
 // 总控待答问题：子 Agent 与结案审计答不了的归属、授权、策略、权限问题，按主题合并，只有平台管理员在这里作答
 export type QuestionKind = 'owner' | 'authorization' | 'policy' | 'permission'
-export type QuestionSubjectKind = 'key' | 'ip' | 'asset' | 'domain' | 'change' | 'rule' | 'fact'
+export type QuestionSubjectKind = 'key' | 'ip' | 'asset' | 'domain' | 'change' | 'rule' | 'fact' | 'renewal'
 export interface QuestionAnswer {
   choice: string
   holder?: string
@@ -1172,6 +1172,47 @@ export interface QuestionAnswer {
   tier?: StandingRuleTier
   scope?: string
   expiresAt?: string
+}
+export interface RenewalSummary {
+  expiryDate: string
+  targetKind: string
+  total: number
+  pending: number
+  renewed: number
+  declined: number
+  skipped: number
+}
+export interface RenewalItemView {
+  factId: string
+  factRef: string
+  factKind: string
+  subject: string
+  subjectLabel: string
+  content: string
+  createdBy: string
+  assetId?: string
+  hostname?: string
+  expiresAt?: string
+  baselineExpiresAt: string
+  retired?: boolean
+  expired?: boolean
+  decision?: string
+  newExpiresAt?: string
+  decidedBy?: string
+  decidedAt?: string
+}
+export interface RenewalDecisionInput {
+  factId: string
+  choice: 'grant' | 'deny'
+  expiresInDays?: number
+}
+export interface RenewalItemResult {
+  factId: string
+  factRef: string
+  choice: string
+  status: 'renewed' | 'declined' | 'failed'
+  expiresAt?: string
+  error?: string
 }
 export interface Question {
   id: string
@@ -1198,6 +1239,8 @@ export interface Question {
   scopes?: string[]
   // 同一次结案审计拒绝里一并提出的同类待答问题，作答时可一并答掉
   siblings?: { id: string; ref: string; subjectLabel: string }[]
+  // 批量续期问题汇总
+  renewalSummary?: RenewalSummary
 }
 export interface QuestionEvidence {
   at: string
@@ -1213,11 +1256,12 @@ export interface QuestionDetail extends Question {
   evidence: QuestionEvidence[]
   incidents: { id: string; title: string; status: string }[]
   findings: { id: string; title: string; hostname: string; status: string }[]
+  renewalItems?: RenewalItemView[]
 }
 export const fetchQuestions = (status: 'open' | 'answered' | 'voided' = 'open') => get<Question[]>(`/api/questions?status=${status}`)
 export const fetchQuestion = (id: string) => get<QuestionDetail>(`/api/questions/${encodeURIComponent(id)}`)
 export async function answerQuestion(id: string, body: {
-  choice: string
+  choice?: string
   scope?: string
   holder?: string
   content?: string
@@ -1225,7 +1269,19 @@ export async function answerQuestion(id: string, body: {
   tier?: StandingRuleTier
   expiresInDays?: number
   siblings?: boolean
-}): Promise<{ factRef?: string; ruleRef?: string; requeuedFindings: number; siblingsAnswered?: number }> {
+  items?: RenewalDecisionInput[]
+}): Promise<{
+  factRef?: string
+  ruleRef?: string
+  requeuedFindings: number
+  siblingsAnswered?: number
+  questionStatus?: string
+  succeeded?: number
+  failed?: number
+  remaining?: number
+  renewalResults?: RenewalItemResult[]
+  warning?: string
+}> {
   return (await send('POST', `/api/questions/${encodeURIComponent(id)}/answer`, body)).json()
 }
 export const fetchStandingRuleRuns = (id: string) => get<StandingRuleRun[]>(`/api/standing-rules/${encodeURIComponent(id)}/runs`)
@@ -2824,6 +2880,8 @@ export const saveChangeSource = async (body: ChangeSourceInput, id?: string): Pr
 export const deleteChangeSource = (id: string) => send('DELETE', `/api/system-integrations/change-sources/${id}`)
 export const syncChangeSource = async (id: string): Promise<{ added: number; source: ChangeSourceRow }> =>
   (await send('POST', `/api/system-integrations/change-sources/${id}/sync`)).json()
+export type TrafficActivityStatus = '' | 'ok' | 'unsupported' | 'error'
+
 // 流量源：每组最多一条，令牌只写不读
 export interface TrafficSourceRow {
   id: string
@@ -2837,6 +2895,9 @@ export interface TrafficSourceRow {
   lastSuccessAt: string | null
   lastErrorAt: string | null
   lastError: string
+  activityStatus?: TrafficActivityStatus
+  activityCheckedAt?: string | null
+  activityError?: string
 }
 
 // token、ca 省略表示不变，ca 传空串表示清除；所属组建好后不能改
@@ -2854,7 +2915,7 @@ export const fetchTrafficSources = () =>
 export const saveTrafficSource = (body: TrafficSourceInput, id?: string) =>
   send(id ? 'PUT' : 'POST', id ? `/api/system-integrations/traffic-sources/${id}` : '/api/system-integrations/traffic-sources', body)
 export const deleteTrafficSource = (id: string) => send('DELETE', `/api/system-integrations/traffic-sources/${id}`)
-export const testTrafficSource = async (id: string): Promise<{ ok: boolean; error?: string }> =>
+export const testTrafficSource = async (id: string): Promise<{ ok: boolean; error?: string; activityStatus?: TrafficActivityStatus; activityError?: string }> =>
   (await send('POST', `/api/system-integrations/traffic-sources/${id}/test`)).json()
 
 export interface TrafficEndpoint { ip: string; port?: number }
@@ -3310,6 +3371,9 @@ export interface CapabilityStatus {
   lastAt?: string
   count24h: number
   expiresAt?: string
+  activityStatus?: TrafficActivityStatus
+  activityCheckedAt?: string
+  activityError?: string
 }
 export interface LinkRegistration {
   product: LinkProduct
@@ -3357,8 +3421,12 @@ export interface AddressEvidence {
   groupId?: string
   source: string
   rule: string
+  ruleName?: string
   site?: string
+  method?: string
+  path?: string
   count: number
+  hits?: number
   lastAt: string
   httpStatus?: string
   incidentId?: string

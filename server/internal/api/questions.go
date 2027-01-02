@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
@@ -13,6 +14,7 @@ import (
 
 	"openxdr/server/ent"
 	"openxdr/server/ent/agentsession"
+	"openxdr/server/ent/fact"
 	"openxdr/server/ent/finding"
 	"openxdr/server/ent/incident"
 	"openxdr/server/ent/question"
@@ -48,6 +50,38 @@ type questionRow struct {
 	Scopes      []string `json:"scopes,omitempty"`
 	// 同一次结案审计拒绝里一并提出的同类待答问题：作答时可一并答掉
 	Siblings []questionSibling `json:"siblings,omitempty"`
+	// 批量续期问题（subjectKind=renewal）的汇总信息
+	RenewalSummary *renewalSummary `json:"renewalSummary,omitempty"`
+}
+
+type renewalSummary struct {
+	ExpiryDate string `json:"expiryDate"`
+	TargetKind string `json:"targetKind"`
+	Total      int    `json:"total"`
+	Pending    int    `json:"pending"`
+	Renewed    int    `json:"renewed"`
+	Declined   int    `json:"declined"`
+	Skipped    int    `json:"skipped"`
+}
+
+type renewalItemView struct {
+	FactID            uuid.UUID  `json:"factId"`
+	FactRef           string     `json:"factRef"`
+	FactKind          string     `json:"factKind"`
+	Subject           string     `json:"subject"`
+	SubjectLabel      string     `json:"subjectLabel"`
+	Content           string     `json:"content"`
+	CreatedBy         string     `json:"createdBy"`
+	AssetID           *uuid.UUID `json:"assetId,omitempty"`
+	Hostname          string     `json:"hostname,omitempty"`
+	ExpiresAt         *time.Time `json:"expiresAt,omitempty"`
+	BaselineExpiresAt time.Time  `json:"baselineExpiresAt"`
+	Retired           bool       `json:"retired,omitempty"`
+	Expired           bool       `json:"expired,omitempty"`
+	Decision          string     `json:"decision,omitempty"`
+	NewExpiresAt      *time.Time `json:"newExpiresAt,omitempty"`
+	DecidedBy         string     `json:"decidedBy,omitempty"`
+	DecidedAt         *time.Time `json:"decidedAt,omitempty"`
 }
 
 type questionSibling struct {
@@ -58,9 +92,10 @@ type questionSibling struct {
 
 type questionDetail struct {
 	questionRow
-	Evidence  []schema.QuestionEvidence `json:"evidence"`
-	Incidents []questionIncident        `json:"incidents"`
-	Findings  []questionFinding         `json:"findings"`
+	Evidence     []schema.QuestionEvidence `json:"evidence"`
+	Incidents    []questionIncident        `json:"incidents"`
+	Findings     []questionFinding         `json:"findings"`
+	RenewalItems []renewalItemView         `json:"renewalItems,omitempty"`
 }
 
 type questionIncident struct {
@@ -91,6 +126,22 @@ func toQuestionRow(q *ent.Question, names map[uuid.UUID]string) questionRow {
 	if q.SubjectKind == "rule" {
 		id := uuid.MustParse(q.Subject)
 		row.RuleID = &id
+	}
+	if q.SubjectKind == "renewal" {
+		row.SubjectLabel = questions.RenewalBatchLabel(q.Kind, q.Subject)
+		_, dateKey, targetKind, ok := questions.ParseRenewalBatchSubject(q.Subject)
+		total, pending, renewed, declined, skipped := questions.RenewalBatchCounts(q.RenewalItems)
+		if ok || total > 0 {
+			row.RenewalSummary = &renewalSummary{
+				ExpiryDate: dateKey,
+				TargetKind: targetKind,
+				Total:      total,
+				Pending:    pending,
+				Renewed:    renewed,
+				Declined:   declined,
+				Skipped:    skipped,
+			}
+		}
 	}
 	if q.FactID != nil {
 		row.FactRef = facts.Ref("F", *q.FactID)
@@ -197,6 +248,26 @@ func countIn(ids []uuid.UUID, visible map[uuid.UUID]bool) int {
 		}
 	}
 	return n
+}
+
+func renewalFactSubjectLabel(f *ent.Fact, names map[uuid.UUID]string) string {
+	parts := strings.SplitN(f.Subject, ":", 3)
+	if len(parts) == 3 {
+		switch parts[1] {
+		case "domain":
+			return questions.Label("domain", parts[2], names)
+		case "domain-tree":
+			return questions.Label("domain", parts[2], names) + "（含子域）"
+		case "key", "ip", "asset", "change":
+			return questions.Label(parts[1], parts[2], names)
+		}
+	}
+	if f.AssetID != nil {
+		if h := names[*f.AssetID]; h != "" {
+			return h
+		}
+	}
+	return facts.Ref("F", f.ID)
 }
 
 // registerQuestionRoutes 总控待答问题：viewer 可看（证据只在这里显示），只有平台管理员能作答；
@@ -383,9 +454,69 @@ func registerQuestionRoutes(mux *http.ServeMux, db *ent.Client) {
 				assets = append(assets, aid)
 			}
 		}
+		// 批量续期问题：按组作用域加载各条待续期事实明细（非全局 admin 只返回本组事实与本组主机名）
+		var renewalFacts map[uuid.UUID]*ent.Fact
+		if q.SubjectKind == "renewal" && len(q.RenewalItems) > 0 {
+			fIDs := make([]uuid.UUID, 0, len(q.RenewalItems))
+			for _, it := range q.RenewalItems {
+				fIDs = append(fIDs, it.FactID)
+			}
+			fRows, err := db.Fact.Query().Where(fact.IDIn(fIDs...)).All(ctx)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			renewalFacts = make(map[uuid.UUID]*ent.Fact, len(fRows))
+			for _, f := range fRows {
+				if !s.all && (f.GroupID == nil || !slices.Contains(s.groups, *f.GroupID)) {
+					continue
+				}
+				renewalFacts[f.ID] = f
+				if f.AssetID != nil && s.has(*f.AssetID) {
+					assets = append(assets, *f.AssetID)
+				}
+			}
+		}
 		names := hostnamesOf(ctx, db, assets)
 		for _, f := range rows {
 			d.Findings = append(d.Findings, questionFinding{ID: f.ID, Title: f.Title, Hostname: names[f.AssetID], Status: f.Status})
+		}
+		if q.SubjectKind == "renewal" && len(q.RenewalItems) > 0 {
+			now := time.Now()
+			d.RenewalItems = make([]renewalItemView, 0, len(q.RenewalItems))
+			for _, it := range q.RenewalItems {
+				f, ok := renewalFacts[it.FactID]
+				if !ok && !s.all {
+					continue
+				}
+				view := renewalItemView{
+					FactID:            it.FactID,
+					FactRef:           facts.Ref("F", it.FactID),
+					BaselineExpiresAt: it.BaselineExpiresAt,
+					Decision:          it.Decision,
+					NewExpiresAt:      it.NewExpiresAt,
+					DecidedBy:         it.DecidedBy,
+					DecidedAt:         it.DecidedAt,
+				}
+				if f != nil {
+					view.FactKind = f.Kind
+					view.Subject = f.Subject
+					view.SubjectLabel = renewalFactSubjectLabel(f, names)
+					view.Content = f.Content
+					view.CreatedBy = f.CreatedBy
+					view.AssetID = f.AssetID
+					if f.AssetID != nil {
+						view.Hostname = names[*f.AssetID]
+					}
+					view.ExpiresAt = f.ExpiresAt
+					view.Retired = f.RetiredAt != nil
+					view.Expired = f.ExpiresAt != nil && !f.ExpiresAt.After(now)
+				} else {
+					view.SubjectLabel = view.FactRef
+					view.Retired = true
+				}
+				d.RenewalItems = append(d.RenewalItems, view)
+			}
 		}
 		d.questionRow = toQuestionRow(q, names)
 		if !s.all {
@@ -411,6 +542,35 @@ func registerQuestionRoutes(mux *http.ServeMux, db *ent.Client) {
 		dec.DisallowUnknownFields()
 		if dec.Decode(&body) != nil {
 			http.Error(w, "请求无效", http.StatusBadRequest)
+			return
+		}
+		if q.SubjectKind == "renewal" {
+			res, err := questions.AnswerRenewalBatch(r.Context(), db, q.ID, body, cur.Username, audit.RemoteAddr(r), time.Now())
+			var invalid questions.ErrInvalid
+			switch {
+			case errors.As(err, &invalid):
+				http.Error(w, invalid.Error(), http.StatusBadRequest)
+				return
+			case errors.Is(err, questions.ErrAnswered):
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			case err != nil:
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			resp := map[string]any{
+				"requeuedFindings": 0,
+				"siblingsAnswered": 0,
+				"questionStatus":   res.QuestionStatus,
+				"succeeded":        res.Succeeded,
+				"failed":           res.Failed,
+				"remaining":        res.Remaining,
+				"renewalResults":   res.Results,
+			}
+			if res.Warning != "" {
+				resp["warning"] = res.Warning
+			}
+			writeJSON(w, resp)
 			return
 		}
 		// 档位须在规矩模板允许的范围内（如「指向不存在目标的密钥」固定为 human）

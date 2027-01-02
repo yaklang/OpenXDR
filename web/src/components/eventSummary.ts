@@ -25,6 +25,16 @@ export const forwardedFor = (r: Raw): string[] =>
 // 请求访问的网站：一台 WAF 后面有很多网站
 export const sitesOf = (r: Raw): string[] =>
   [...new Set((Array.isArray(r.evidences) ? r.evidences : []).map((e: Raw) => e?.http_request?.url?.hostname))].filter((s): s is string => typeof s === 'string' && s !== '')
+// 请求方法与去掉参数的路径
+export const httpRequestsOf = (r: Raw): string[] =>
+  [...new Set((Array.isArray(r.evidences) ? r.evidences : []).map((e: Raw) => {
+    const rawPath = e?.http_request?.url?.path
+    if (typeof rawPath !== 'string' || !rawPath) return ''
+    const path = rawPath.split(/[?#]/, 1)[0].replace(/;[^/]*/g, '')
+    if (!path) return ''
+    const method = typeof e?.http_request?.http_method === 'string' ? e.http_request.http_method : ''
+    return method ? `${method} ${path}` : path
+  }))].filter(Boolean)
 const inContainer = (r: Raw) => {
   const label = containerLabel(r.container)
   return label ? `[${label}]` : undefined

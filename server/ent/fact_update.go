@@ -159,6 +159,20 @@ func (_u *FactUpdate) SetNillableContent(v *string) *FactUpdate {
 	return _u
 }
 
+// SetEffect sets the "effect" field.
+func (_u *FactUpdate) SetEffect(v string) *FactUpdate {
+	_u.mutation.SetEffect(v)
+	return _u
+}
+
+// SetNillableEffect sets the "effect" field if the given value is not nil.
+func (_u *FactUpdate) SetNillableEffect(v *string) *FactUpdate {
+	if v != nil {
+		_u.SetEffect(*v)
+	}
+	return _u
+}
+
 // SetSource sets the "source" field.
 func (_u *FactUpdate) SetSource(v string) *FactUpdate {
 	_u.mutation.SetSource(v)
@@ -371,6 +385,9 @@ func (_u *FactUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.Content(); ok {
 		_spec.SetField(fact.FieldContent, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.Effect(); ok {
+		_spec.SetField(fact.FieldEffect, field.TypeString, value)
+	}
 	if value, ok := _u.mutation.Source(); ok {
 		_spec.SetField(fact.FieldSource, field.TypeString, value)
 	}
@@ -553,6 +570,20 @@ func (_u *FactUpdateOne) SetContent(v string) *FactUpdateOne {
 func (_u *FactUpdateOne) SetNillableContent(v *string) *FactUpdateOne {
 	if v != nil {
 		_u.SetContent(*v)
+	}
+	return _u
+}
+
+// SetEffect sets the "effect" field.
+func (_u *FactUpdateOne) SetEffect(v string) *FactUpdateOne {
+	_u.mutation.SetEffect(v)
+	return _u
+}
+
+// SetNillableEffect sets the "effect" field if the given value is not nil.
+func (_u *FactUpdateOne) SetNillableEffect(v *string) *FactUpdateOne {
+	if v != nil {
+		_u.SetEffect(*v)
 	}
 	return _u
 }
@@ -798,6 +829,9 @@ func (_u *FactUpdateOne) sqlSave(ctx context.Context) (_node *Fact, err error) {
 	}
 	if value, ok := _u.mutation.Content(); ok {
 		_spec.SetField(fact.FieldContent, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.Effect(); ok {
+		_spec.SetField(fact.FieldEffect, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.Source(); ok {
 		_spec.SetField(fact.FieldSource, field.TypeString, value)

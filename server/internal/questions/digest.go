@@ -49,16 +49,66 @@ func Digest(ctx context.Context, db *ent.Client, limit int) (int, []string, erro
 			names[h.ID] = h.Hostname
 		}
 	}
-	lines := make([]string, 0, min(len(rows), limit))
-	for i, q := range rows {
-		if i == limit {
-			lines = append(lines, fmt.Sprintf("…另有 %d 个", len(rows)-limit))
-			break
+	var renewalQuestions, renewalFacts int
+	var entries []string
+	for _, q := range rows {
+		if q.SubjectKind == "renewal" || q.SubjectKind == "fact" {
+			renewalQuestions++
+			renewalFacts += RenewalPendingCount(q)
+			continue
 		}
-		lines = append(lines, fmt.Sprintf("%s %s｜%s %s｜%d 个事件、%d 条待办", Ref(q.ID), KindNames[q.Kind], SubjectNames[q.SubjectKind],
+		entries = append(entries, fmt.Sprintf("%s %s｜%s %s｜%d 个事件、%d 条待办", Ref(q.ID), KindNames[q.Kind], SubjectNames[q.SubjectKind],
 			Label(q.SubjectKind, q.Subject, names), len(q.IncidentIds), len(q.FindingIds)))
 	}
+	if renewalQuestions > 0 {
+		entries = append(entries, RenewalSummaryLine(renewalQuestions, renewalFacts))
+	}
+	lines := make([]string, 0, min(len(entries), limit)+1)
+	for i, line := range entries {
+		if i == limit {
+			lines = append(lines, fmt.Sprintf("…另有 %d 项", len(entries)-limit))
+			break
+		}
+		lines = append(lines, line)
+	}
 	return len(rows), lines, nil
+}
+
+var renewalTargetNames = map[string]string{
+	"key": "钥匙", "ip": "地址", "domain": "域名", "asset": "主机", "change": "变更", "other": "其他",
+}
+
+// RenewalBatchLabel 批量续期问题的受限短标签（不含攻击者可控原文，无点号链接化）
+func RenewalBatchLabel(kind, subject string) string {
+	_, dateKey, targetKind, ok := ParseRenewalBatchSubject(subject)
+	if !ok {
+		return subject
+	}
+	name := KindNames[kind]
+	if name == "" {
+		name = "授权"
+	}
+	return fmt.Sprintf("%s 到期的%s%s", dateKey, renewalTargetNames[targetKind], name)
+}
+
+// RenewalSummaryLine 把续期问题合并为群消息/摘要里的一行（不含攻击者可控文本）
+func RenewalSummaryLine(batchQuestions, factCount int) string {
+	if batchQuestions <= 1 {
+		return fmt.Sprintf("授权续期｜%d 条授权即将到期", factCount)
+	}
+	return fmt.Sprintf("授权续期｜%d 批共 %d 条授权即将到期", batchQuestions, factCount)
+}
+
+// RenewalPendingCount 单条或批量续期问题当前待处理的授权条数
+func RenewalPendingCount(q *ent.Question) int {
+	if q.SubjectKind != "renewal" {
+		return 1
+	}
+	if total, pending, _, _, _ := RenewalBatchCounts(q.RenewalItems); pending > 0 {
+		return pending
+	} else {
+		return total
+	}
 }
 
 // Label 主题对象的短标签：指纹截短、域名去链接化、主机名只留安全字符
@@ -89,6 +139,8 @@ func Label(kind, subject string, hostnames map[uuid.UUID]string) string {
 		return facts.Ref("R", uuid.MustParse(subject))
 	case "fact":
 		return facts.Ref("F", uuid.MustParse(subject))
+	case "renewal":
+		return RenewalBatchLabel("authorization", subject)
 	}
 	return subject
 }
@@ -108,38 +160,115 @@ func safeHost(h string) string {
 	return b.String()
 }
 
-// RenewalSweep 授权类事实（作答写回的 authorization: / permission: 主题）到期前 RenewBefore 提一个「是否续期」的问题；
-// 同一到期周期只问一次，续期后到期时间后移才进入下一周期
+// RenewalSweep 仅对结构化标记为正向授权（effect=grant）的到期事实在到期前 RenewBefore 提问续期，
+// 按「组 × 到期日 × 类型 × 对象类型」合成批量续期问题（subject_kind=renewal）；否定与说明性结论不再提问。
+// 每次先幂等回填存量事实的 effect、作废存量未答的单条续期问题，再把新进窗口的正向授权合入对应批次；同一到期周期只问一次
 func RenewalSweep(ctx context.Context, db *ent.Client, now time.Time) (int, error) {
-	rows, err := db.Fact.Query().Where(facts.Live(now), fact.ExpiresAtLTE(now.Add(RenewBefore)),
-		fact.Or(fact.SubjectHasPrefix("authorization:"), fact.SubjectHasPrefix("permission:"))).Limit(200).All(ctx)
+	if _, err := backfillFactEffects(ctx, db); err != nil {
+		return 0, err
+	}
+	if _, err := voidLegacyRenewals(ctx, db, now); err != nil {
+		return 0, err
+	}
+
+	// 预加载近期的批量续期与已答旧单条续期记录，用于 O(1) 判断同一到期周期是否已问过
+	lookback := now.Add(-2*RenewBefore - 24*time.Hour)
+	existingBatches, err := db.Question.Query().
+		Where(
+			question.SubjectKindEQ("renewal"),
+			question.StatusIn("open", "answered"),
+			question.UpdatedAtGTE(lookback),
+		).
+		All(ctx)
 	if err != nil {
 		return 0, err
 	}
-	n := 0
-	for _, f := range rows {
-		asked, err := db.Question.Query().Where(question.SubjectKindEQ("fact"), question.SubjectEQ(f.ID.String()),
-			question.CreatedAtGTE(f.ExpiresAt.Add(-RenewBefore-time.Hour))).Exist(ctx)
-		if err != nil {
-			return n, err
+	askedBaselines := make(map[uuid.UUID][]time.Time)
+	for _, bq := range existingBatches {
+		for _, it := range bq.RenewalItems {
+			askedBaselines[it.FactID] = append(askedBaselines[it.FactID], it.BaselineExpiresAt)
 		}
-		if asked {
+	}
+	legacyAnswered, err := db.Question.Query().
+		Where(
+			question.SubjectKindEQ("fact"),
+			question.StatusEQ("answered"),
+			question.CreatedAtGTE(lookback),
+		).
+		All(ctx)
+	if err != nil {
+		return 0, err
+	}
+	legacyDeniedAt := make(map[uuid.UUID][]time.Time)
+	for _, lq := range legacyAnswered {
+		if lq.Answer == nil || lq.Answer.Choice != "deny" {
 			continue
 		}
-		req := Request{Kind: "authorization", SubjectKind: "fact", Subject: f.ID.String(), Source: "renewal", Ref: facts.Ref("F", f.ID),
-			Note: "授权事实将于 " + f.ExpiresAt.Format(time.RFC3339) + " 到期：" + f.Content, CreatedBy: "system"}
-		if f.GroupID != nil {
-			req.Groups = []uuid.UUID{*f.GroupID}
+		if fid, pErr := uuid.Parse(lq.Subject); pErr == nil {
+			legacyDeniedAt[fid] = append(legacyDeniedAt[fid], lq.CreatedAt)
 		}
-		if f.AssetID != nil {
-			req.Assets = []uuid.UUID{*f.AssetID}
-		}
-		if _, err := Ask(ctx, db, req, now); err != nil {
-			return n, err
-		}
-		n++
 	}
-	return n, nil
+
+	type bucketKey struct {
+		kind    string
+		subject string
+	}
+	buckets := make(map[bucketKey][]*ent.Fact)
+	var bucketOrder []bucketKey
+
+	var cursor uuid.UUID
+	for {
+		rows, err := db.Fact.Query().
+			Where(
+				facts.Live(now),
+				fact.EffectEQ(effectGrant),
+				fact.ExpiresAtLTE(now.Add(RenewBefore)),
+				fact.Or(fact.SubjectHasPrefix("authorization:"), fact.SubjectHasPrefix("permission:")),
+				fact.IDGT(cursor),
+			).
+			Order(ent.Asc(fact.FieldID)).
+			Limit(renewalPage).
+			All(ctx)
+		if err != nil {
+			return 0, err
+		}
+		for _, f := range rows {
+			cursor = f.ID
+			authKind, batchSubject, ok := renewalBucket(f)
+			if !ok {
+				continue
+			}
+			if slices.ContainsFunc(askedBaselines[f.ID], func(base time.Time) bool {
+				return base.Sub(*f.ExpiresAt).Abs() <= time.Minute
+			}) {
+				continue
+			}
+			cycleStart := f.ExpiresAt.Add(-RenewBefore - time.Hour)
+			if slices.ContainsFunc(legacyDeniedAt[f.ID], func(at time.Time) bool {
+				return !at.Before(cycleStart)
+			}) {
+				continue
+			}
+			bk := bucketKey{kind: authKind, subject: batchSubject}
+			if _, exists := buckets[bk]; !exists {
+				bucketOrder = append(bucketOrder, bk)
+			}
+			buckets[bk] = append(buckets[bk], f)
+		}
+		if len(rows) < renewalPage {
+			break
+		}
+	}
+
+	addedTotal := 0
+	for _, bk := range bucketOrder {
+		added, err := upsertRenewalBatch(ctx, db, bk.kind, bk.subject, buckets[bk], now)
+		if err != nil {
+			return addedTotal, err
+		}
+		addedTotal += added
+	}
+	return addedTotal, nil
 }
 
 // VoidSweep 把关联待办与事件全部已解决/已关闭、且悬置超过 StaleQuestionAge 的待答问题自动作废并留审计（不写事实）
@@ -238,6 +367,16 @@ func BackfillSweep(ctx context.Context, db *ent.Client, now time.Time) (answered
 		return 0, 0, err
 	}
 	for _, q := range rows {
+		if q.SubjectKind == "renewal" {
+			_, _, closed, err := settleRenewalBatch(ctx, db, q.ID, "system", "server", now)
+			if err != nil {
+				return answered, enriched, err
+			}
+			if closed {
+				answered++
+			}
+			continue
+		}
 		req := Request{Kind: q.Kind, SubjectKind: q.SubjectKind, Subject: q.Subject, Groups: q.GroupIds}
 		res, err := Lookup(ctx, db, req, now)
 		if err != nil {
@@ -369,6 +508,11 @@ func Run(ctx context.Context, db *ent.Client) {
 	}
 	for {
 		now := time.Now()
+		if n, err := RenewalSweep(ctx, db, now); err != nil && ctx.Err() == nil {
+			slog.Error("授权到期续期提问失败", "err", err)
+		} else if n > 0 {
+			slog.Info("已提出或收敛授权续期问题", "count", n)
+		}
 		if n, err := VoidSweep(ctx, db, now); err != nil && ctx.Err() == nil {
 			slog.Error("过时问题自动作废失败", "err", err)
 		} else if n > 0 {
@@ -383,11 +527,6 @@ func Run(ctx context.Context, db *ent.Client) {
 			slog.Error("受阻待办提问失败", "err", err)
 		} else if n > 0 {
 			slog.Info("受阻待办已提问总控", "count", n)
-		}
-		if n, err := RenewalSweep(ctx, db, now); err != nil && ctx.Err() == nil {
-			slog.Error("授权到期续期提问失败", "err", err)
-		} else if n > 0 {
-			slog.Info("已提出授权续期问题", "count", n)
 		}
 		select {
 		case <-ctx.Done():

@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -24,8 +25,12 @@ type addressEvidence struct {
 	GroupID    *uuid.UUID `json:"groupId"`
 	Source     string     `json:"source"`
 	Rule       string     `json:"rule"`
+	RuleName   string     `json:"ruleName,omitempty"`
 	Site       string     `json:"site,omitempty"`
+	Method     string     `json:"method,omitempty"`
+	Path       string     `json:"path,omitempty"`
 	Count      int        `json:"count"`
+	Hits       int        `json:"hits,omitempty"`
 	LastAt     time.Time  `json:"lastAt"`
 	HTTPStatus string     `json:"httpStatus,omitempty"`
 	IncidentID *uuid.UUID `json:"incidentId,omitempty"`
@@ -184,8 +189,10 @@ func addressAlerts(ctx context.Context, db *ent.Client, s scope, groups, address
 )
 SELECT a.gid,a.incident_id,coalesce(l.name,e.source),a.rule_id,
  coalesce(e.raw#>>'{evidences,0,http_request,url,hostname}',e.raw#>>'{dst_endpoint,hostname}',''),
- CASE WHEN a.integration_id IS NULL THEN 1 ELSE a.count END,a.last_at,
- coalesce(e.raw#>>'{evidences,0,http_response,code}',e.raw#>>'{http_response,code}','')
+ CASE WHEN a.integration_id IS NULL THEN 1 ELSE a.count END,
+ a.last_at,
+ coalesce(e.raw#>>'{evidences,0,http_response,code}',e.raw#>>'{http_response,code}',''),
+ e.raw
  FROM visible a JOIN LATERAL (
    SELECT e.source,e.raw FROM events e WHERE e.id=a.event_id AND e.ts>=now()-interval '8 days' AND e.ts<now()+interval '1 day'
    OFFSET 0
@@ -202,8 +209,18 @@ SELECT a.gid,a.incident_id,coalesce(l.name,e.source),a.rule_id,
 	var ids []uuid.UUID
 	for rows.Next() {
 		var a addressEvidence
-		if err = rows.Scan(&a.GroupID, &a.IncidentID, &a.Source, &a.Rule, &a.Site, &a.Count, &a.LastAt, &a.HTTPStatus); err != nil {
+		var raw json.RawMessage
+		if err = rows.Scan(&a.GroupID, &a.IncidentID, &a.Source, &a.Rule, &a.Site, &a.Count, &a.LastAt, &a.HTTPStatus, &raw); err != nil {
 			return nil, err
+		}
+		a.RuleName = connector.AnalyticName(raw)
+		a.Hits = connector.HitCount(raw)
+		if reqs := connector.HTTPRequests(raw); len(reqs) > 0 {
+			if m, p, ok := strings.Cut(reqs[0], " "); ok {
+				a.Method, a.Path = m, p
+			} else {
+				a.Path = reqs[0]
+			}
 		}
 		if a.IncidentID != nil {
 			ids = append(ids, *a.IncidentID)

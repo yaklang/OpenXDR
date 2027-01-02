@@ -115,6 +115,21 @@ func LastError(v string) predicate.TrafficSource {
 	return predicate.TrafficSource(sql.FieldEQ(FieldLastError, v))
 }
 
+// ActivityStatus applies equality check predicate on the "activity_status" field. It's identical to ActivityStatusEQ.
+func ActivityStatus(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldEQ(FieldActivityStatus, v))
+}
+
+// ActivityCheckedAt applies equality check predicate on the "activity_checked_at" field. It's identical to ActivityCheckedAtEQ.
+func ActivityCheckedAt(v time.Time) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldEQ(FieldActivityCheckedAt, v))
+}
+
+// ActivityError applies equality check predicate on the "activity_error" field. It's identical to ActivityErrorEQ.
+func ActivityError(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldEQ(FieldActivityError, v))
+}
+
 // CreatedBy applies equality check predicate on the "created_by" field. It's identical to CreatedByEQ.
 func CreatedBy(v string) predicate.TrafficSource {
 	return predicate.TrafficSource(sql.FieldEQ(FieldCreatedBy, v))
@@ -713,6 +728,186 @@ func LastErrorEqualFold(v string) predicate.TrafficSource {
 // LastErrorContainsFold applies the ContainsFold predicate on the "last_error" field.
 func LastErrorContainsFold(v string) predicate.TrafficSource {
 	return predicate.TrafficSource(sql.FieldContainsFold(FieldLastError, v))
+}
+
+// ActivityStatusEQ applies the EQ predicate on the "activity_status" field.
+func ActivityStatusEQ(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldEQ(FieldActivityStatus, v))
+}
+
+// ActivityStatusNEQ applies the NEQ predicate on the "activity_status" field.
+func ActivityStatusNEQ(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldNEQ(FieldActivityStatus, v))
+}
+
+// ActivityStatusIn applies the In predicate on the "activity_status" field.
+func ActivityStatusIn(vs ...string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldIn(FieldActivityStatus, vs...))
+}
+
+// ActivityStatusNotIn applies the NotIn predicate on the "activity_status" field.
+func ActivityStatusNotIn(vs ...string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldNotIn(FieldActivityStatus, vs...))
+}
+
+// ActivityStatusGT applies the GT predicate on the "activity_status" field.
+func ActivityStatusGT(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldGT(FieldActivityStatus, v))
+}
+
+// ActivityStatusGTE applies the GTE predicate on the "activity_status" field.
+func ActivityStatusGTE(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldGTE(FieldActivityStatus, v))
+}
+
+// ActivityStatusLT applies the LT predicate on the "activity_status" field.
+func ActivityStatusLT(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldLT(FieldActivityStatus, v))
+}
+
+// ActivityStatusLTE applies the LTE predicate on the "activity_status" field.
+func ActivityStatusLTE(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldLTE(FieldActivityStatus, v))
+}
+
+// ActivityStatusContains applies the Contains predicate on the "activity_status" field.
+func ActivityStatusContains(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldContains(FieldActivityStatus, v))
+}
+
+// ActivityStatusHasPrefix applies the HasPrefix predicate on the "activity_status" field.
+func ActivityStatusHasPrefix(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldHasPrefix(FieldActivityStatus, v))
+}
+
+// ActivityStatusHasSuffix applies the HasSuffix predicate on the "activity_status" field.
+func ActivityStatusHasSuffix(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldHasSuffix(FieldActivityStatus, v))
+}
+
+// ActivityStatusEqualFold applies the EqualFold predicate on the "activity_status" field.
+func ActivityStatusEqualFold(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldEqualFold(FieldActivityStatus, v))
+}
+
+// ActivityStatusContainsFold applies the ContainsFold predicate on the "activity_status" field.
+func ActivityStatusContainsFold(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldContainsFold(FieldActivityStatus, v))
+}
+
+// ActivityCheckedAtEQ applies the EQ predicate on the "activity_checked_at" field.
+func ActivityCheckedAtEQ(v time.Time) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldEQ(FieldActivityCheckedAt, v))
+}
+
+// ActivityCheckedAtNEQ applies the NEQ predicate on the "activity_checked_at" field.
+func ActivityCheckedAtNEQ(v time.Time) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldNEQ(FieldActivityCheckedAt, v))
+}
+
+// ActivityCheckedAtIn applies the In predicate on the "activity_checked_at" field.
+func ActivityCheckedAtIn(vs ...time.Time) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldIn(FieldActivityCheckedAt, vs...))
+}
+
+// ActivityCheckedAtNotIn applies the NotIn predicate on the "activity_checked_at" field.
+func ActivityCheckedAtNotIn(vs ...time.Time) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldNotIn(FieldActivityCheckedAt, vs...))
+}
+
+// ActivityCheckedAtGT applies the GT predicate on the "activity_checked_at" field.
+func ActivityCheckedAtGT(v time.Time) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldGT(FieldActivityCheckedAt, v))
+}
+
+// ActivityCheckedAtGTE applies the GTE predicate on the "activity_checked_at" field.
+func ActivityCheckedAtGTE(v time.Time) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldGTE(FieldActivityCheckedAt, v))
+}
+
+// ActivityCheckedAtLT applies the LT predicate on the "activity_checked_at" field.
+func ActivityCheckedAtLT(v time.Time) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldLT(FieldActivityCheckedAt, v))
+}
+
+// ActivityCheckedAtLTE applies the LTE predicate on the "activity_checked_at" field.
+func ActivityCheckedAtLTE(v time.Time) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldLTE(FieldActivityCheckedAt, v))
+}
+
+// ActivityCheckedAtIsNil applies the IsNil predicate on the "activity_checked_at" field.
+func ActivityCheckedAtIsNil() predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldIsNull(FieldActivityCheckedAt))
+}
+
+// ActivityCheckedAtNotNil applies the NotNil predicate on the "activity_checked_at" field.
+func ActivityCheckedAtNotNil() predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldNotNull(FieldActivityCheckedAt))
+}
+
+// ActivityErrorEQ applies the EQ predicate on the "activity_error" field.
+func ActivityErrorEQ(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldEQ(FieldActivityError, v))
+}
+
+// ActivityErrorNEQ applies the NEQ predicate on the "activity_error" field.
+func ActivityErrorNEQ(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldNEQ(FieldActivityError, v))
+}
+
+// ActivityErrorIn applies the In predicate on the "activity_error" field.
+func ActivityErrorIn(vs ...string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldIn(FieldActivityError, vs...))
+}
+
+// ActivityErrorNotIn applies the NotIn predicate on the "activity_error" field.
+func ActivityErrorNotIn(vs ...string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldNotIn(FieldActivityError, vs...))
+}
+
+// ActivityErrorGT applies the GT predicate on the "activity_error" field.
+func ActivityErrorGT(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldGT(FieldActivityError, v))
+}
+
+// ActivityErrorGTE applies the GTE predicate on the "activity_error" field.
+func ActivityErrorGTE(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldGTE(FieldActivityError, v))
+}
+
+// ActivityErrorLT applies the LT predicate on the "activity_error" field.
+func ActivityErrorLT(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldLT(FieldActivityError, v))
+}
+
+// ActivityErrorLTE applies the LTE predicate on the "activity_error" field.
+func ActivityErrorLTE(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldLTE(FieldActivityError, v))
+}
+
+// ActivityErrorContains applies the Contains predicate on the "activity_error" field.
+func ActivityErrorContains(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldContains(FieldActivityError, v))
+}
+
+// ActivityErrorHasPrefix applies the HasPrefix predicate on the "activity_error" field.
+func ActivityErrorHasPrefix(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldHasPrefix(FieldActivityError, v))
+}
+
+// ActivityErrorHasSuffix applies the HasSuffix predicate on the "activity_error" field.
+func ActivityErrorHasSuffix(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldHasSuffix(FieldActivityError, v))
+}
+
+// ActivityErrorEqualFold applies the EqualFold predicate on the "activity_error" field.
+func ActivityErrorEqualFold(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldEqualFold(FieldActivityError, v))
+}
+
+// ActivityErrorContainsFold applies the ContainsFold predicate on the "activity_error" field.
+func ActivityErrorContainsFold(v string) predicate.TrafficSource {
+	return predicate.TrafficSource(sql.FieldContainsFold(FieldActivityError, v))
 }
 
 // CreatedByEQ applies the EQ predicate on the "created_by" field.

@@ -100,7 +100,7 @@ export function TrafficSourcesCard({ reviewId }: { reviewId?: string }) {
           loading={query.isPending}
           dataSource={reviewId ? items.filter(i => i.id === reviewId) : items}
           pagination={false}
-          scroll={{ x: 940 }}
+          scroll={{ x: 1110 }}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('trafficSourceEmpty')} /> }}
           columns={[
             {
@@ -134,6 +134,29 @@ export function TrafficSourcesCard({ reviewId }: { reviewId?: string }) {
               ) : row.lastSuccessAt
                 ? <>{t('trafficSourceSuccess')} · <Ago iso={row.lastSuccessAt} /></>
                 : <Typography.Text type="secondary">{t('trafficSourceNever')}</Typography.Text>,
+            },
+            {
+              title: t('trafficActivityTitle'),
+              width: 170,
+              render: (_, row) => row.activityStatus === 'ok' ? (
+                <Space size={4} wrap>
+                  <Tag color="green" style={{ marginInlineEnd: 0 }}>{t('trafficActivityOk')}</Tag>
+                  {row.activityCheckedAt && <Ago iso={row.activityCheckedAt} />}
+                </Space>
+              ) : row.activityStatus === 'unsupported' ? (
+                <Space size={4} wrap>
+                  <Tag color="orange" style={{ marginInlineEnd: 0 }}>{t('trafficActivityUnsupported')}</Tag>
+                  {row.activityCheckedAt && <Ago iso={row.activityCheckedAt} />}
+                </Space>
+              ) : row.activityStatus === 'error' ? (
+                <Space orientation="vertical" size={2}>
+                  <Space size={4} wrap>
+                    <Tag color="red" style={{ marginInlineEnd: 0 }}>{t('trafficActivityError')}</Tag>
+                    {row.activityCheckedAt && <Ago iso={row.activityCheckedAt} />}
+                  </Space>
+                  {row.activityError && <Typography.Text type="danger" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{row.activityError}</Typography.Text>}
+                </Space>
+              ) : <Typography.Text type="secondary">{t('trafficActivityNever')}</Typography.Text>,
             },
             {
               title: t('integrationActions'),

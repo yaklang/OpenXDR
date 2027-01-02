@@ -198,7 +198,7 @@ func TestConnectorSites(t *testing.T) {
 		t.Fatal(e.Sites, Sites(e.Fields), err)
 	}
 	if len(e.Unmapped) != 1 || !strings.Contains(e.Unmapped[0], "url.path") {
-		t.Fatal("网站名以外的网址内容不该被认下", e.Unmapped)
+		t.Fatal("带参数的路径不该被认下，应按未映射保留", e.Unmapped)
 	}
 	if e.Device.Hostname != "" || e.SrcIP != "" || e.DstIP != "" {
 		t.Fatal("网站名不能当成主机", e.Device, e.SrcIP, e.DstIP)
@@ -211,6 +211,121 @@ func TestConnectorSites(t *testing.T) {
 	for _, raw := range []string{`{"evidences":"x"}`, `{"evidences":[{"http_request":{"url":"x"}}]}`, `null`} {
 		if got := Sites([]byte(raw)); got != nil {
 			t.Errorf("%s 得到 %v", raw, got)
+		}
+	}
+}
+
+func TestConnectorHTTPRequestAndCount(t *testing.T) {
+	now := time.UnixMilli(1800000000000)
+	row := func(extra string) []byte {
+		return []byte(`{"metadata":{"uid":"one","version":"1.10.0","product":{"name":"example"}},"class_uid":2004,"category_uid":2,"activity_id":1,"type_uid":200401,"severity_id":4,"time":1800000000000,"finding_info":{"uid":"id","title":"alert","analytic":{"uid":"ban:other","name":"敏感信息探测"}},"is_alert":true` + extra + `}`)
+	}
+	e, err := parse(row(`,"count":18,"evidences":[{"src_endpoint":{"ip":"198.51.100.7"},"http_request":{"http_method":"get","url":{"hostname":"shop.example.com","path":"/.env"}}},{"http_request":{"http_method":"GET","url":{"path":"/.env"}}},{"http_request":{"http_method":"POST","url":{"path":"/wp-login.php"}}},{"http_request":{"http_method":"HEAD"}}]`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Unmapped) != 0 {
+		t.Fatalf("应全部在白名单内：%v", e.Unmapped)
+	}
+	if HitCount(e.Fields) != 18 || AnalyticName(e.Fields) != "敏感信息探测" {
+		t.Fatalf("count=%d name=%q", HitCount(e.Fields), AnalyticName(e.Fields))
+	}
+	reqs := HTTPRequests(e.Fields)
+	if len(reqs) != 2 || reqs[0] != "GET /.env" || reqs[1] != "POST /wp-login.php" {
+		t.Fatalf("HTTPRequests 不对：%+v", reqs)
+	}
+	// 新增的辅助字段不合格时不能 400 拒收整条告警，而是移入 unmapped 忽略
+	for _, tc := range []struct{ extra, unmapped string }{
+		{`,"count":0`, "count"},
+		{`,"count":-1`, "count"},
+		{`,"count":"5"`, "count"},
+		{`,"evidences":[{"http_request":{"http_method":"GET / HTTP/1.1"}}]`, "evidences[0].http_request.http_method"},
+		{`,"evidences":[{"http_request":{"http_method":"1GET"}}]`, "evidences[0].http_request.http_method"},
+		{`,"evidences":[{"http_request":{"http_method":"` + strings.Repeat("A", 17) + `"}}]`, "evidences[0].http_request.http_method"},
+		{`,"evidences":[{"http_request":{"url":{"path":"/.env?token=secret"}}}]`, "evidences[0].http_request.url.path"},
+		{`,"evidences":[{"http_request":{"url":{"path":"/.env#frag"}}}]`, "evidences[0].http_request.url.path"},
+		{`,"evidences":[{"http_request":{"url":{"path":"http://example.com/.env"}}}]`, "evidences[0].http_request.url.path"},
+		{`,"evidences":[{"http_request":{"url":{"path":"/a b"}}}]`, "evidences[0].http_request.url.path"},
+		{`,"evidences":[{"http_request":{"url":{"path":"/` + strings.Repeat("a", 512) + `"}}}]`, "evidences[0].http_request.url.path"},
+	} {
+		got, err := parse(row(tc.extra), now)
+		if err != nil {
+			t.Errorf("不合格辅助字段不应拒收告警 %s: %v", tc.extra, err)
+			continue
+		}
+		if len(got.Unmapped) != 1 || got.Unmapped[0] != tc.unmapped {
+			t.Errorf("应将 %s 移入 unmapped，得到 %v", tc.unmapped, got.Unmapped)
+		}
+		if HitCount(got.Fields) != 0 || len(HTTPRequests(got.Fields)) != 0 {
+			t.Errorf("不合格值不应进入提取结果：count=%d reqs=%v", HitCount(got.Fields), HTTPRequests(got.Fields))
+		}
+		// 带 ?/# 的坏路径落入 unmapped 前必须裁掉参数和片段
+		if strings.Contains(string(got.Fields), "token=secret") || strings.Contains(string(got.Fields), "#frag") {
+			t.Errorf("坏路径的参数或片段泄露进了投影：%s", got.Fields)
+		}
+	}
+	// 读脏数据时忽略非法值
+	for _, raw := range []string{
+		`null`,
+		`{"count":-5,"finding_info":{"analytic":{"name":"  "}},"evidences":[{"http_request":{"http_method":"BAD METHOD","url":{"path":"/.env?token=1"}}}]}`,
+	} {
+		if HitCount([]byte(raw)) != 0 || AnalyticName([]byte(raw)) != "" || len(HTTPRequests([]byte(raw))) != 0 {
+			t.Errorf("脏数据应返回空：%s", raw)
+		}
+	}
+}
+
+func TestConnectorHTTPPathRedaction(t *testing.T) {
+	jwt := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+	cases := []struct{ in, want string }{
+		// 必须保留的攻击特征、UUID、纯数字与普通路径
+		{"/.env", "GET /.env"},
+		{"/.git/config", "GET /.git/config"},
+		{"/wp-login.php", "GET /wp-login.php"},
+		{"/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php", "GET /vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php"},
+		{"/actuator/gateway/routes", "GET /actuator/gateway/routes"},
+		{"/cgi-bin/luci/;stok=/locale", "GET /cgi-bin/luci/locale"},
+		{"/orders/550e8400-e29b-41d4-a716-446655440000/1234567890", "GET /orders/550e8400-e29b-41d4-a716-446655440000/1234567890"},
+		{"/share/550e8400-e29b-41d4-a716-446655440000/987654321", "GET /share/***/987654321"},
+		{"/reset-password/complete", "GET /reset-password/complete"},
+		{"/api/check-health-status-endpoint", "GET /api/check-health-status-endpoint"},
+		{"/..;/manager/html", "GET /..;/manager/html"},
+		{"/.git/", "GET /.git/"},
+		{"/backup-2024.database.sql", "GET /backup-2024.database.sql"},
+		{"/token/wp-login.php", "GET /token/wp-login.php"},
+		// 必须脱敏的矩阵参数、JWT、长随机串、敏感前缀后续段
+		{"/app;jsessionid=SECRET123/home", "GET /app/home"},
+		{"/;jsessionid=SECRET123", "GET /"},
+		{"/auth/" + jwt, "GET /auth/***"},
+		{"/files/0123456789abcdef0123456789abcdef", "GET /files/***"},
+		{"/callback/Ab3xK9mPq2Rs7TvW1yZ4", "GET /callback/***"},
+		{"/reset-password/Abc12345", "GET /reset-password/***"},
+		{"/verify/9f8e7d6c/extraToken99", "GET /verify/***/***"},
+		{"/webhooks/T0123456/B8901234/XyZ987654321", "GET /webhooks/***/***/***"},
+		{"/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw1/getMe", "GET /bot123456789:***/getMe"},
+		{"/magic/a1b2c3d4", "GET /magic/***"},
+		{"/invite/TeamCode99", "GET /invite/***"},
+	}
+	for _, tc := range cases {
+		raw := []byte(`{"evidences":[{"http_request":{"http_method":"GET","url":{"path":"` + tc.in + `"}}}]}`)
+		got := HTTPRequests(raw)
+		if len(got) != 1 || got[0] != tc.want {
+			t.Errorf("路径 %q：期望 %q，得到 %v", tc.in, tc.want, got)
+		}
+	}
+}
+
+// 事件原文会进研判上下文和详情页，令牌在入库前就要遮掉，合格与不合格的路径都一样
+func TestConnectorPathRedactedBeforeStorage(t *testing.T) {
+	for _, in := range []string{"/reset/Abc12345", "/reset/Abc12345?next=Zz998877", "https://a.example/reset/Abc12345#Zz998877"} {
+		m := map[string]any{"path": in}
+		extra := map[string]any{}
+		if err := filter(m, fields{"path": "url_path"}, "", extra); err != nil {
+			t.Fatal(err)
+		}
+		got := str(m["path"]) + str(extra["path"])
+		if !strings.Contains(got, "/reset/***") || strings.Contains(got, "Abc12345") || strings.Contains(got, "Zz998877") {
+			t.Errorf("%q 入库前没有遮干净：%q", in, got)
 		}
 	}
 }

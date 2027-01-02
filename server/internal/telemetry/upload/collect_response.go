@@ -682,7 +682,7 @@ func normalizeQuestionKind(k string) string {
 
 func normalizeQuestionSubject(s string) string {
 	switch s {
-	case "key", "ip", "asset", "domain", "change", "rule", "fact":
+	case "key", "ip", "asset", "domain", "change", "rule", "fact", "renewal":
 		return s
 	default:
 		return "fact"
@@ -691,7 +691,7 @@ func normalizeQuestionSubject(s string) string {
 
 func normalizeQuestionChoice(s string) string {
 	switch s {
-	case "grant", "deny", "claim", "unknown", "rule", "decision", "voided_resolved", "auto_lookup":
+	case "grant", "deny", "partial", "claim", "unknown", "rule", "decision", "voided_resolved", "voided_retired", "voided_superseded", "voided_expired", "auto_lookup":
 		return s
 	default:
 		return ""

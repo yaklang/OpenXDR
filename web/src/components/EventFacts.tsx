@@ -1,7 +1,7 @@
 import { Descriptions, Tag, Typography } from 'antd'
 import type { ReactNode } from 'react'
 import { useI18n } from '../i18n'
-import { RCODE, containerLabel, fmtDuration, forwardedFor, isInbound, protocolOf, rcodeOf, sitesOf } from './eventSummary'
+import { RCODE, containerLabel, fmtDuration, forwardedFor, httpRequestsOf, isInbound, protocolOf, rcodeOf, sitesOf } from './eventSummary'
 
 type Raw = Record<string, any>
 
@@ -52,10 +52,14 @@ export function EventFacts({ classUid, raw, username }: { classUid: number; raw:
 
   if (classUid === 2004) {
     if (r.src_endpoint || r.dst_endpoint) add('conn', t('factConnection'), <span className="mono">{endpoint(r.src_endpoint) || '?'} → {endpoint(r.dst_endpoint) || '?'}</span>)
+    add('ruleName', t('factRuleName'), typeof r.finding_info?.analytic?.name === 'string' && r.finding_info.analytic.name)
     const from = forwardedFor(r)
     add('forwarded', t('factForwarded'), from.length > 0 && <>{mono(from.join(', '))}<Typography.Text type="secondary"> · {t('factForwardedHint')}</Typography.Text></>)
     const sites = sitesOf(r)
     add('site', t('factSite'), sites.length > 0 && mono(sites.join(', ')))
+    const reqs = httpRequestsOf(r)
+    add('httpReq', t('factHttpRequest'), reqs.length > 0 && mono(reqs.join(', ')))
+    if (typeof r.count === 'number' && r.count > 0) add('hitCount', t('factHitCount'), r.count)
   }
 
   if (classUid === 4001 && (r.src_endpoint || r.dst_endpoint)) {

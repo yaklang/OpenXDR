@@ -36,6 +36,8 @@ type Fact struct {
 	Shared bool `json:"shared,omitempty"`
 	// Content holds the value of the "content" field.
 	Content string `json:"content,omitempty"`
+	// Effect holds the value of the "effect" field.
+	Effect string `json:"effect,omitempty"`
 	// Source holds the value of the "source" field.
 	Source string `json:"source,omitempty"`
 	// CreatedBy holds the value of the "created_by" field.
@@ -64,7 +66,7 @@ func (*Fact) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case fact.FieldCitedCount:
 			values[i] = new(sql.NullInt64)
-		case fact.FieldKind, fact.FieldSubject, fact.FieldHolder, fact.FieldContent, fact.FieldSource, fact.FieldCreatedBy, fact.FieldRetiredBy:
+		case fact.FieldKind, fact.FieldSubject, fact.FieldHolder, fact.FieldContent, fact.FieldEffect, fact.FieldSource, fact.FieldCreatedBy, fact.FieldRetiredBy:
 			values[i] = new(sql.NullString)
 		case fact.FieldCreatedAt, fact.FieldUpdatedAt, fact.FieldExpiresAt, fact.FieldRetiredAt, fact.FieldLastCitedAt:
 			values[i] = new(sql.NullTime)
@@ -146,6 +148,12 @@ func (_m *Fact) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field content", values[i])
 			} else if value.Valid {
 				_m.Content = value.String
+			}
+		case fact.FieldEffect:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field effect", values[i])
+			} else if value.Valid {
+				_m.Effect = value.String
 			}
 		case fact.FieldSource:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -259,6 +267,9 @@ func (_m *Fact) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("content=")
 	builder.WriteString(_m.Content)
+	builder.WriteString(", ")
+	builder.WriteString("effect=")
+	builder.WriteString(_m.Effect)
 	builder.WriteString(", ")
 	builder.WriteString("source=")
 	builder.WriteString(_m.Source)

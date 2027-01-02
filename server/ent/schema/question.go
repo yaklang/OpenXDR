@@ -22,6 +22,18 @@ type QuestionEvidence struct {
 	Note string `json:"note,omitempty"`
 }
 
+// RenewalItem 批量续期问题里的一条到期授权事实与逐条处理状态
+type RenewalItem struct {
+	FactID uuid.UUID `json:"factId"`
+	// BaselineExpiresAt 这条事实进入本批次时的原到期时间（用于判断同一到期周期只问一次）
+	BaselineExpiresAt time.Time `json:"baselineExpiresAt"`
+	// Decision 空（待决定）/ grant（已续期）/ deny（不续期）/ skipped（已停用、已过期或已外部续期）
+	Decision     string     `json:"decision,omitempty"`
+	NewExpiresAt *time.Time `json:"newExpiresAt,omitempty"`
+	DecidedBy    string     `json:"decidedBy,omitempty"`
+	DecidedAt    *time.Time `json:"decidedAt,omitempty"`
+}
+
 // QuestionAnswer 管理员的结构化作答
 type QuestionAnswer struct {
 	// grant 授权/续期；deny 不授权/不续期；claim 认领归属；unknown 不认识；rule 改规矩档位；decision 写决定
@@ -48,9 +60,9 @@ func (Question) Fields() []ent.Field {
 		field.Time("updated_at").Default(time.Now).UpdateDefault(time.Now),
 		// owner 归属 / authorization 授权 / policy 策略 / permission 权限
 		field.String("kind"),
-		// key 公钥指纹 / ip 地址 / asset 资产 / domain 域名 / change 资产上的变更 / rule 常设规矩 / fact 到期续期的事实
+		// key 公钥指纹 / ip 地址 / asset 资产 / domain 域名 / change 资产上的变更 / rule 常设规矩 / fact 单条到期事实（兼容存量）/ renewal 同批到期授权合并续期
 		field.String("subject_kind"),
-		// 规范化后的对象：指纹、地址、资产 UUID、注册域名、规矩或事实 UUID
+		// 规范化后的对象：指纹、地址、资产 UUID、注册域名、规矩或事实 UUID、或 <组或global>/<到期日>/<对象类型>
 		field.String("subject"),
 		field.String("status").Default("open"),
 		// 证据涉及的组，列表按它裁剪可见范围；作答写回事实时只有一个组就写到该组，否则写全局
@@ -58,6 +70,8 @@ func (Question) Fields() []ent.Field {
 		field.JSON("incident_ids", []uuid.UUID{}).Optional(),
 		field.JSON("finding_ids", []uuid.UUID{}).Optional(),
 		field.JSON("evidence", []QuestionEvidence{}).Optional(),
+		// 批量续期问题（subject_kind=renewal）包含的待续期事实与逐条处理状态
+		field.JSON("renewal_items", []RenewalItem{}).Optional(),
 		// 被问到的次数（含合并）
 		field.Int("asked_count").Default(1),
 		field.String("created_by"),

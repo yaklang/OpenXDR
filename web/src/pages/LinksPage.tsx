@@ -24,6 +24,12 @@ const statuses: Record<CapabilityStatus['status'], { key: MsgKey; color: 'succes
   pending: { key: 'linkPending', color: 'warning' },
 }
 
+const activityStates: Record<'ok' | 'unsupported' | 'error', { key: MsgKey; color: 'success' | 'warning' | 'error' }> = {
+  ok: { key: 'trafficActivityOk', color: 'success' },
+  unsupported: { key: 'trafficActivityUnsupported', color: 'warning' },
+  error: { key: 'trafficActivityError', color: 'error' },
+}
+
 function CardLine({ label, children }: { label: string; children: ReactNode }) {
   return <Flex align="center" justify="space-between" gap={8} wrap style={{ borderBottom: '1px solid var(--ant-color-border-secondary)', padding: '10px 0' }}>
     <Typography.Text>{label}</Typography.Text>{children}
@@ -33,10 +39,17 @@ function CardLine({ label, children }: { label: string; children: ReactNode }) {
 function CapabilityLine({ cap, ai }: { cap: CapabilityStatus; ai: boolean }) {
   const { t } = useI18n()
   const state = statuses[cap.status]
+  const activity = cap.name === 'lookup' && cap.activityStatus ? activityStates[cap.activityStatus] : undefined
+  const activityText = activity
+    ? (cap.activityStatus === 'error' && cap.activityError
+      ? `${t('trafficActivityLabel', { state: t(activity.key) })} (${cap.activityError})`
+      : t('trafficActivityLabel', { state: t(activity.key) }))
+    : undefined
   return <Flex align="center" justify="space-between" gap={8} wrap style={{ borderBottom: '1px solid var(--ant-color-border-secondary)', padding: '9px 0' }}>
     <Space orientation="vertical" size={1}>
       <Typography.Text>{t(CAPABILITY_NAMES[cap.name] ?? 'linkUnknown')}</Typography.Text>
       <Badge status={state?.color ?? 'default'} text={t(state?.key ?? 'linkUnknown')} />
+      {activity && activityText && <Badge status={activity.color} text={<Typography.Text type="secondary" style={{ fontSize: 12 }}>{activityText}</Typography.Text>} />}
     </Space>
     <Space orientation="vertical" align="end" size={1}>
       <Typography.Text type="secondary">{cap.lastAt ? <Ago iso={cap.lastAt} /> : t('linkNever')}</Typography.Text>

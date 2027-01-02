@@ -432,7 +432,7 @@ func sweepQuestions(ctx context.Context, db *ent.Client, now time.Time) (int, er
 	closed := 0
 	for {
 		ids, err := db.Question.Query().
-			Where(question.StatusEQ("open"), question.SubjectKindNotIn("rule", "fact"), question.IDGT(cursor)).
+			Where(question.StatusEQ("open"), question.SubjectKindNotIn("rule", "fact", "renewal"), question.IDGT(cursor)).
 			Order(ent.Asc(question.FieldID)).Limit(sweepBatch).IDs(ctx)
 		if err != nil {
 			return closed, err
@@ -464,7 +464,7 @@ func closeRetiredQuestion(ctx context.Context, db *ent.Client, id uuid.UUID, now
 	if ent.IsNotFound(err) {
 		return false, nil
 	}
-	if err != nil || q.Status != "open" || q.SubjectKind == "rule" || q.SubjectKind == "fact" {
+	if err != nil || q.Status != "open" || q.SubjectKind == "rule" || q.SubjectKind == "fact" || q.SubjectKind == "renewal" {
 		return false, err
 	}
 	retired, ok, err := retiredAssetsForQuestion(ctx, tx, q)
